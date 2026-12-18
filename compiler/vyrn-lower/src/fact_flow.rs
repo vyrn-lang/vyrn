@@ -160,9 +160,16 @@ fn unfolded(
             return None;
         }
         let params = (g.params.iter())
-            .map(|p| vyrn_frontend::ast::Param { clause: None, ..p.clone() })
+            .map(|p| vyrn_frontend::ast::Param {
+                clause: None,
+                ..p.clone()
+            })
             .collect();
-        let synth = Function { params, ret_clause: Some(body(g)?), ..g.clone() };
+        let synth = Function {
+            params,
+            ret_clause: Some(body(g)?),
+            ..g.clone()
+        };
         let atoms = opaques(&synth, decls, orders).ok()?;
         let arg = |j: usize| match s.atom.args.get(j.checked_sub(1)?)? {
             Element::Side(side) => side.alone().cloned(),
@@ -170,7 +177,10 @@ fn unfolded(
         };
         (atoms.into_iter())
             .map(|(k, a)| match k {
-                None => Some(Stated { atom: a.atom.at(&arg)?, says: s.says.clone() }),
+                None => Some(Stated {
+                    atom: a.atom.at(&arg)?,
+                    says: s.says.clone(),
+                }),
                 Some(_) => None,
             })
             .collect()
@@ -178,7 +188,9 @@ fn unfolded(
     let mut out = Vec::new();
     for (k, s) in opaque {
         match (k, k.is_none().then(|| unfold(s)).flatten()) {
-            (None, Some(atoms)) if !atoms.is_empty() => out.extend(atoms.into_iter().map(|a| (None, a))),
+            (None, Some(atoms)) if !atoms.is_empty() => {
+                out.extend(atoms.into_iter().map(|a| (None, a)))
+            }
             _ => out.push((*k, s.clone())),
         }
     }

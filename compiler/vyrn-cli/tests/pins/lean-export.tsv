@@ -42,3 +42,4 @@ examples/reverse.vyrn	exported	4	12	17
 examples/structural.vyrn	exported	2	1665	1856
 std/lawful.vyrn	exported	27	138	165
 std/mapmodel.vyrn	exported	8	42	58
+std/seqmodel.vyrn	exported	7	1676	1867

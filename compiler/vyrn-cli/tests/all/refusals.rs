@@ -3689,7 +3689,7 @@ fn a_typed_receiver_reaches_only_its_impls_member() {
     let dir = common::scratch("std-keyed-reach");
     let std_dir = std_copy(&dir);
     let module = "export protocol Sized {\n    fn heft(read self) -> Int64\n}\n\n\
-        export type Box = { n: Int64 }\n\nexport type Bag = { n: Int64 }\n\n\
+        export type Box = { export n: Int64 }\n\nexport type Bag = { export n: Int64 }\n\n\
         impl Sized for Box {\n    fn heft(read self) -> Int64 {\n        return self.n\n    }\n}\n\n\
         impl Sized for Bag {\n    fn heft(read self) -> Int64 {\n        let wrong: Bool = 5\n        return self.n\n    }\n}\n";
     std::fs::write(std_dir.join("sized.vyrn"), module).expect("write std/sized.vyrn");

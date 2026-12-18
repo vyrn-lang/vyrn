@@ -171,7 +171,7 @@ fn union_decl(name: String, members: Vec<Type>, types: &dyn Decls) -> TypeDecl {
         predicate,
         members,
         annotations: Vec::new(),
-        private_fields: Vec::new(),
+        private_fields: Default::default(),
         measure: None,
         line: 0,
     }

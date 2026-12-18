@@ -5457,7 +5457,7 @@ fn a_containers_own_remove_takes_the_method_form() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("bag.vyrn"),
-        "export type Bag = { items: Array<Int64> }\n\
+        "export type Bag = { export items: Array<Int64> }\n\
          impl Bag {\n\
          fn add(modify self, v: Int64) -> Int64 { self.items.push(v)\n return self.items.length }\n\
          fn remove(modify self, i: Int64) -> Bool { let x = self.items.swapRemove(i)\n return true }\n\
@@ -6079,8 +6079,8 @@ fn hover_and_hints_name_a_renamed_type_as_its_module_wrote_it() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("cfg.vyrn"),
-        "export type Cfg = { m: String }\n\
-         export type Wrap = { inner: Cfg }\n\
+        "export type Cfg = { export m: String }\n\
+         export type Wrap = { export inner: Cfg }\n\
          export fn make() -> Cfg { return Cfg { m: \"a\" } }\n\
          export fn read(c: Cfg) -> Int64 { return 1 }\n\
          export fn wrap() -> Wrap { return Wrap { inner: make() } }\n",

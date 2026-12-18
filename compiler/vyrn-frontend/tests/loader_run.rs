@@ -856,7 +856,8 @@ import { print } from \"std/io\"\nimport { assertEq } from \"std/assert\"\n";
     fn local_binding_shadows_a_namespace() {
         // A local `api` shadows the namespace; `api.field` is then field access on
         // the local record, not a qualified reference.
-        let api = "export type T = { export field: Int64 } export fn mk() -> T { return T { field: 9 } }";
+        let api =
+            "export type T = { export field: Int64 } export fn mk() -> T { return T { field: 9 } }";
         let root = "import * as api from \"./api\" \
                     fn main() -> Int64 { \
                         let rec = api.mk() \

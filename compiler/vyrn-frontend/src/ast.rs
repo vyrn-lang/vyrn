@@ -1008,7 +1008,7 @@ pub struct TypeDecl {
     /// The fields of its outermost record that are not marked `export`: only
     /// its own module reads, writes or builds them. A declaration the
     /// compiler writes (a schema's, a codec's) has none.
-    pub private_fields: Vec<String>,
+    pub private_fields: Private,
     /// The part of a value that `x.length` reads in a clause: the one its
     /// `impl Length` member's result clause states the length equals, so
     /// `where value == self.data.length` gives `data.length`. `None` without
@@ -1019,6 +1019,56 @@ pub struct TypeDecl {
     /// value the prover cannot show holds it is refused.
     pub proved: bool,
     pub line: usize,
+}
+
+/// The positions of a record's fields not marked `export`: the first 64 as
+/// bits, so a declaration holds nothing on the heap for them, and any past
+/// those by name.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Private {
+    bits: u64,
+    rest: Vec<String>,
+}
+
+impl Private {
+    /// Marks the field at `at`, written `name`, private.
+    pub fn mark(&mut self, at: usize, name: &str) {
+        match at {
+            0..64 => self.bits |= 1 << at,
+            _ => self.rest.push(name.to_string()),
+        }
+    }
+
+    /// Whether the field at `at`, written `name`, is private.
+    pub fn holds(&self, at: usize, name: &str) -> bool {
+        match at {
+            0..64 => self.bits & (1 << at) != 0,
+            _ => self.rest.iter().any(|n| n == name),
+        }
+    }
+}
+
+impl TypeDecl {
+    /// Whether field `field` of the declaration's record is private to its
+    /// module.
+    pub fn private_field(&self, field: &str) -> bool {
+        let Type::Record(fs) = &self.base else {
+            return false;
+        };
+        (fs.iter().position(|f| f.name == field))
+            .is_some_and(|i| self.private_fields.holds(i, field))
+    }
+
+    /// The first field of the declaration's record that is private to its
+    /// module, if any.
+    pub fn first_private_field(&self) -> Option<&str> {
+        let Type::Record(fs) = &self.base else {
+            return None;
+        };
+        (fs.iter().enumerate())
+            .find(|(i, f)| self.private_fields.holds(*i, &f.name))
+            .map(|(_, f)| f.name.as_str())
+    }
 }
 
 /// `intrinsic type Name<T> { field: T, .. }`: a type the compiler supplies,

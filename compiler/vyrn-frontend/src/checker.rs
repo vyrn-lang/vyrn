@@ -3250,13 +3250,18 @@ impl<'a> Checker<'a> {
     /// private field of a parameter, or of the result, is refused. An impl's
     /// member is public wherever its type reaches.
     fn check_clause_fields(&self, f: &Function) -> Result<(), Diagnostic> {
-        let public = f.exported || !f.export_to.is_empty() || crate::ast::owner_of(&f.name).is_some();
+        let public =
+            f.exported || !f.export_to.is_empty() || crate::ast::owner_of(&f.name).is_some();
         if !public {
             return Ok(());
         }
         let ty_of = |n: &str, value: &Type| match n {
             "value" => Some(value.clone()),
-            _ => f.params.iter().find(|p| p.name.as_str() == n).map(|p| p.ty.clone()),
+            _ => f
+                .params
+                .iter()
+                .find(|p| p.name.as_str() == n)
+                .map(|p| p.ty.clone()),
         };
         let clauses = (f.params.iter())
             .filter_map(|p| p.clause.as_ref().map(|c| (c, &p.ty)))
@@ -3269,7 +3274,7 @@ impl<'a> Checker<'a> {
                         let ty = ty_of(name, value).map(|t| self.base_named(&t));
                         if let Some(Some(d)) = ty.map(|t| t.and_then(|n| self.decl(&n))) {
                             // A root's declaration is read by no other module.
-                            let private = d.module.is_some() && d.private_fields.iter().any(|x| x == field);
+                            let private = d.module.is_some() && d.private_field(field);
                             if found.is_none() && private {
                                 found = Some((field.clone(), d.name.clone()));
                             }
@@ -3280,8 +3285,18 @@ impl<'a> Checker<'a> {
             });
             if let Some((field, ty)) = found {
                 let name = self.spellings.written(f.name.as_str());
-                let ty = ty.rsplit_once('$').map_or(ty.as_str(), |(_, t)| t).to_string();
-                return Err(cerr_at!(f.line, f.name_span(self.spellings), ClausePrivateField, name, field, ty));
+                let ty = ty
+                    .rsplit_once('$')
+                    .map_or(ty.as_str(), |(_, t)| t)
+                    .to_string();
+                return Err(cerr_at!(
+                    f.line,
+                    f.name_span(self.spellings),
+                    ClausePrivateField,
+                    name,
+                    field,
+                    ty
+                ));
             }
         }
         Ok(())
@@ -5525,11 +5540,17 @@ impl<'a> Checker<'a> {
     /// Refuses `verb` on field `field` of `ty` where the field is private and
     /// this module is not the one that declares `ty`. Code a generator wrote
     /// reads as its own module, which a banner names.
-    fn field_visible(&self, ty: &Type, field: &str, verb: &str, line: usize) -> Result<(), Diagnostic> {
+    fn field_visible(
+        &self,
+        ty: &Type,
+        field: &str,
+        verb: &str,
+        line: usize,
+    ) -> Result<(), Diagnostic> {
         let (Type::Named(n) | Type::App(Head::Decl(n), _)) = ty else {
             return Ok(());
         };
-        let Some(d) = self.decl(n).filter(|d| d.private_fields.iter().any(|f| f == field)) else {
+        let Some(d) = self.decl(n).filter(|d| d.private_field(field)) else {
             return Ok(());
         };
         let here = self.frame.borrow().here.clone();
@@ -5557,7 +5578,7 @@ impl<'a> Checker<'a> {
         fn_ret: Option<&Type>,
     ) -> Result<Type, Diagnostic> {
         let decl = self.decl(name);
-        if let Some(f) = decl.and_then(|d| d.private_fields.first()) {
+        if let Some(f) = decl.and_then(|d| d.first_private_field()) {
             self.field_visible(&Type::Named(name.into()), f, "build", line)?;
         }
         // A generation record has no declaration; `types::record_fields` states its

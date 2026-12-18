@@ -838,7 +838,7 @@ struct Build<'a> {
     member_anns: Vec<Annotation>,
     /// The fields of a `type` declaration's outermost record not marked
     /// `export`, drained into its [`TypeDecl::private_fields`].
-    member_private: Vec<String>,
+    member_private: crate::ast::Private,
     /// Extra statements from a one-statement desugar. `stmt` returns the first and
     /// stashes the rest here; `block` drains them right after.
     extra_stmts: Vec<Stmt>,
@@ -933,7 +933,7 @@ impl<'a> Build<'a> {
             aliases: Default::default(),
             field_preds: None,
             member_anns: Vec::new(),
-            member_private: Vec::new(),
+            member_private: Default::default(),
             extra_stmts: Vec::new(),
             consts: Params::lease(),
         }
@@ -949,7 +949,7 @@ impl<'a> Build<'a> {
             aliases: Default::default(),
             field_preds: None,
             member_anns: Vec::new(),
-            member_private: Vec::new(),
+            member_private: Default::default(),
             extra_stmts: Vec::new(),
             consts: Params::default(),
         }
@@ -2253,7 +2253,7 @@ impl<'a> Build<'a> {
                     predicate: Some(pred),
                     members: Vec::new(),
                     annotations: Vec::new(),
-                    private_fields: Vec::new(),
+                    private_fields: Default::default(),
                     measure: None,
                     line,
                 });
@@ -2347,13 +2347,15 @@ impl<'a> Build<'a> {
         let outer = self.field_preds.take();
         let mut local: Vec<(String, Expr)> = Vec::new();
         let mut fields = Vec::new();
+        let mut at = 0;
         self.list_to(&Tok::RBrace, |b| {
             let anns = b.annotations();
             let exported = b.eat(&Tok::Export);
             let name = b.ident();
             if outer.is_some() && !exported {
-                b.member_private.push(name.clone());
+                b.member_private.mark(at, &name);
             }
+            at += 1;
             b.member_anns.extend(anns.into_iter().map(|a| Annotation {
                 member: Some(name.clone()),
                 ..a
@@ -3880,7 +3882,7 @@ impl<'a> Build<'a> {
             aliases: std::mem::take(&mut self.aliases),
             field_preds: None,
             member_anns: Vec::new(),
-            member_private: Vec::new(),
+            member_private: Default::default(),
             extra_stmts: Vec::new(),
             consts: std::mem::take(&mut self.consts),
         };
