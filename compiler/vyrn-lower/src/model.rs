@@ -5783,6 +5783,6 @@ mod tests {
             vec![equal.clone(), equal.scale(-1)],
             Raises::Where,
         ));
-        assert_eq!(sliced(ss.clone(), test), ss);
+        assert_eq!(sliced(ss.clone(), test, false), ss);
     }
 }
