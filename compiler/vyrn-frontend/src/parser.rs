@@ -991,6 +991,34 @@ impl<'a> Build<'a> {
         }
     }
 
+    /// A function's `where` clause, with the bounds a guard puts on it:
+    /// `where K: LawfulHash => self.has(k)`.
+    fn where_clause(&mut self) -> (crate::ast::Bounds, Option<Expr>) {
+        let mut bounds = crate::ast::Bounds::default();
+        if !self.eat(&Tok::Where) {
+            return (bounds, None);
+        }
+        let guarded = matches!(self.peek(), Tok::Ident(_))
+            && *self.peek_next() == Tok::Colon
+            && matches!(self.peek_nth(2), Tok::Ident(_));
+        if guarded {
+            loop {
+                let tp = self.ident();
+                self.eat(&Tok::Colon);
+                let mut bs = vec![self.ident()];
+                while self.eat(&Tok::Plus) {
+                    bs.push(self.ident());
+                }
+                bounds.extend(&tp, bs);
+                if !self.eat(&Tok::Comma) {
+                    break;
+                }
+            }
+            self.eat(&Tok::FatArrow);
+        }
+        (bounds, Some(self.expr()))
+    }
+
     /// The token the event after the next consumed, as [`Self::peek`].
     fn peek_next(&self) -> &Tok {
         self.peek_nth(1)
@@ -1912,12 +1940,12 @@ impl<'a> Build<'a> {
             more = self.eat(&Tok::Comma);
         }
         self.eat(&Tok::RParen);
-        let (ret, result_cap, ret_clause) = if self.eat(&Tok::Arrow) {
+        let (ret, result_cap, (clause_bounds, ret_clause)) = if self.eat(&Tok::Arrow) {
             let rc = self.result_capability();
             let ty = self.type_();
-            (ty, rc, self.eat(&Tok::Where).then(|| self.expr()))
+            (ty, rc, self.where_clause())
         } else {
-            (Type::Unit, None, None)
+            (Type::Unit, None, Default::default())
         };
         let body = match intrinsic {
             true => {
@@ -1942,6 +1970,7 @@ impl<'a> Build<'a> {
                 params,
                 ret,
                 ret_clause,
+                clause_bounds,
                 body: Body::Written(body),
                 line,
                 col,
@@ -2609,7 +2638,7 @@ impl<'a> Build<'a> {
             true => self.type_(),
             false => Type::Unit,
         };
-        let ret_clause = self.eat(&Tok::Where).then(|| self.expr());
+        let (clause_bounds, ret_clause) = self.where_clause();
         let body = self.skimmable_block((line, col), start, skips, bodies);
         let proof = self.proof_block();
         self.consts.close(mark);
@@ -2624,6 +2653,7 @@ impl<'a> Build<'a> {
             params,
             ret,
             ret_clause,
+            clause_bounds,
             body: Body::Written(body),
             line,
             col,
@@ -2695,7 +2725,7 @@ impl<'a> Build<'a> {
             },
             false => Type::Unit,
         };
-        let ret_clause = self.eat(&Tok::Where).then(|| self.expr());
+        let (clause_bounds, ret_clause) = self.where_clause();
         let mut effects = Vec::new();
         if self.eat_word("effects") {
             effects.push(self.ident());
@@ -2713,6 +2743,7 @@ impl<'a> Build<'a> {
             is_intrinsic: true,
             effects,
             ret_clause,
+            clause_bounds,
             ..Function::synth(name, params, ret, Vec::new())
         }
     }
@@ -2754,6 +2785,7 @@ impl<'a> Build<'a> {
             params,
             ret,
             ret_clause: None,
+            clause_bounds: Default::default(),
             body: Body::Written(body),
             line,
             col,

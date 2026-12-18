@@ -70,6 +70,7 @@ mod parser_census;
 mod places;
 mod plan;
 mod project;
+mod proved;
 mod provenance;
 mod reads;
 mod recheck;

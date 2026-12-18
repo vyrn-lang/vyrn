@@ -120,7 +120,7 @@ pub(crate) struct Facts<'a> {
 
 /// What a function's clauses state that the judgment reads: the parameters'
 /// facts, the result's, and the opaque atoms ([`opaques`]).
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Clauses {
     requires: Vec<Requirement>,
     guarantees: Vec<Guarantee>,
@@ -587,11 +587,24 @@ impl<'a> Facts<'a> {
 
     /// The `atSet` a store `m[k] = v` into a value of type `ty` calls, where
     /// its declaration states a clause.
-    fn store(&self, ty: &Type) -> Option<Decl<'_>> {
+    fn store(&self, ty: &Type) -> Option<(Decl<'_>, Vec<(String, Bound)>)> {
         let key = vyrn_frontend::types::built_in_key(ty)?;
         let (name, _) = self.intrinsic.get_key_value(store_name(key).as_str())?;
         let f = prelude::built_in_member(STORE.name(), key, STORE.member(0))?;
-        Some(Decl { f, name, at: None })
+        // The impl's type parameters, which the receiver's type arguments bind.
+        let solved = match ty {
+            Type::App(_, args) => (f.type_params.iter().zip(args))
+                .filter_map(|(p, a)| Some((p.name.clone(), Bound::Type(a.ty()?.clone()))))
+                .collect(),
+            _ => Vec::new(),
+        };
+        Some((Decl { f, name, at: None }, solved))
+    }
+
+    /// [`vyrn_frontend::proved::unmet`] over the program.
+    fn unmet(&self, f: &Function, solved: &[(String, Bound)]) -> Option<(Type, String)> {
+        let arg_of = |tp: &str| solved.iter().find(|(p, _)| p == tp).map(|(_, b)| b);
+        vyrn_frontend::proved::unmet(self.program, f, &arg_of)
     }
 
     /// The clauses of `d`; `None` where it states none.
@@ -1098,6 +1111,13 @@ struct Judge<'a> {
     /// Per enclosing loop, the states its `continue`s and `break`s leave.
     loops: Vec<(Vec<State>, Vec<State>)>,
     refused: Vec<(usize, Rule)>,
+    /// Each call whose clause's bound its types did not meet: its line, the
+    /// callee as spelled, the type and the protocol. A clause it would have
+    /// stated is named in a refusal that needs it.
+    unmet: Vec<(usize, String, Type, String)>,
+    /// Whether the instance's types do not meet the bound of the function's
+    /// own result clause, which then states nothing and is not checked.
+    gated: bool,
     /// The summaries the walk reads, as [`Facts::summaries`] indexes them.
     told: &'a [Vec<Fact>],
     /// Where a summary is solved, the state and the name at each return the
@@ -1150,7 +1170,13 @@ impl<'a> Judge<'a> {
         told: &'a [Vec<Fact>],
     ) -> Self {
         let program = facts.program;
+        let gated = b.decl.is_some_and(|d| {
+            let f = &program.functions[d.index()];
+            !f.clause_bounds.is_empty()
+                && vyrn_frontend::proved::unmet(program, f, &|tp| subst.get(tp)).is_some()
+        });
         Judge {
+            gated,
             body,
             facts,
             name: (b.decl).map_or(&b.body.name, |d| &program.functions[d.index()].name),
@@ -1164,6 +1190,7 @@ impl<'a> Judge<'a> {
             certify: false,
             loops: Vec::new(),
             refused: Vec::new(),
+            unmet: Vec::new(),
             told,
             returned: None,
             steps: Vec::new(),
@@ -1453,17 +1480,17 @@ impl<'a> Judge<'a> {
                                     Place::Name(m) => self
                                         .facts
                                         .store(&self.body.names[m.index()].ty)
-                                        .map(|d| (d, *m, k)),
+                                        .map(|(d, solved)| (d, solved, *m, k)),
                                     _ => None,
                                 },
                                 _ => None,
                             };
-                            if let Some((d, m, k)) = stored {
+                            if let Some((d, solved, m, k)) = stored {
                                 let args = [
                                     (Arg::Val(Val::Name(m)), Capability::Modify),
                                     (Arg::Val(k.clone()), Capability::Read),
                                 ];
-                                self.call(&mut st, d, &args, &[], None, *line);
+                                self.call(&mut st, d, &args, &solved, None, *line);
                                 return st;
                             }
                             st.lose(r, Write::Store, *line);
@@ -2038,6 +2065,37 @@ impl<'a> Judge<'a> {
         }
         let none = Clauses::default();
         let c = self.facts.stated(d).unwrap_or(&none);
+        // A clause whose bound the call's types do not meet states nothing
+        // of the result: the call keeps only what the parameters need.
+        let gated;
+        let c = match f.clause_bounds.is_empty() {
+            true => c,
+            false => match self.facts.unmet(f, &self.receiver_args(f, solved, args)) {
+                None => c,
+                Some((ty, b)) => {
+                    if self.record {
+                        let spelled = match d.at {
+                            Some(_) => self.body.spelled(d.name).to_string(),
+                            // `IndexStore$Map$atSet` reads as `Map.atSet`.
+                            None => match d.name.rsplitn(3, '$').collect::<Vec<_>>()[..] {
+                                [m, key, _] => format!("{key}.{m}"),
+                                _ => prelude::method_surface(d.name).to_string(),
+                            },
+                        };
+                        self.unmet.push((line, spelled, ty, b));
+                    }
+                    gated = Clauses {
+                        requires: c.requires.clone(),
+                        opaque: (c.opaque.iter())
+                            .filter(|(k, _)| k.is_some())
+                            .cloned()
+                            .collect(),
+                        ..Clauses::default()
+                    };
+                    &gated
+                }
+            },
+        };
         let (reqs, guars) = (&c.requires[..], &c.guarantees[..]);
         let spelled = match d.at {
             Some(_) => self.body.spelled(d.name),
@@ -2359,7 +2417,8 @@ impl<'a> Judge<'a> {
             0 => r.map(Val::Name),
             j => body.params.get(j - 1).map(|n| Val::Name(*n)),
         };
-        for fr in self.frames.iter().filter(|fr| fr.every) {
+        let gated = self.gated;
+        for fr in self.frames.iter().filter(|fr| fr.every && !gated) {
             let o = (fr.atom.with(&at)).map(|o| self.typed(&o, &[]));
             let Some(o) = o else { continue };
             if st.dead || st.same.contains(&(o.clone(), fr.key)) || !self.record {
@@ -2377,7 +2436,7 @@ impl<'a> Judge<'a> {
             let name = body.spelled(self.name).to_string();
             self.refused.push((line, rule!(FrameUnkept, name, state)));
         }
-        for (_, s) in opaque.iter().filter(|(k, _)| k.is_none()) {
+        for (_, s) in opaque.iter().filter(|(k, _)| k.is_none() && !gated) {
             let o = (s.atom.with(&at)).map(|o| self.typed(&o, &[]));
             if !o.as_ref().is_some_and(|o| st.shows(o)) {
                 let name = body.spelled(self.name);
@@ -2389,7 +2448,7 @@ impl<'a> Judge<'a> {
         // atom of `when`, which holds wherever the implication is read. A
         // literal `Some(..)` or `None` holds one under the other variant.
         let made = r.and_then(|r| literal(body, r, self.facts.program));
-        for i in self.implied {
+        for i in self.implied.iter().filter(|_| !gated) {
             if let (Some((c, _)), Some(m)) = (Implied::variant(&i.when), made) {
                 if c != m {
                     continue;
@@ -2454,9 +2513,48 @@ impl<'a> Judge<'a> {
                 *at,
                 rule!(OpaqueBroken, write = w.word(), clause = says, need, line),
             ),
-            None => (line, rule!(OpaqueUnshown, clause = says, need)),
+            None => match self.unmet.iter().rev().find(|(at, ..)| *at <= line) {
+                Some((at, callee, ty, b)) => (
+                    line,
+                    rule!(
+                        OpaqueUnmet,
+                        clause = says,
+                        need,
+                        callee,
+                        at = *at,
+                        ty = ty.to_string(),
+                        b
+                    ),
+                ),
+                None => (line, rule!(OpaqueUnshown, clause = says, need)),
+            },
         };
         self.refused.push((at, rule));
+    }
+
+    /// The type arguments of a call of `f`: `solved`, and where it binds no
+    /// parameter of the impl a member comes from, the receiver's type
+    /// arguments, which bind the impl's parameters, the last of `f`'s.
+    fn receiver_args(
+        &self,
+        f: &Function,
+        solved: &[(String, Bound)],
+        args: &[(Arg, Capability)],
+    ) -> Vec<(String, Bound)> {
+        let mut out = solved.to_vec();
+        let recv = match args.first().and_then(|(a, _)| arg_val(a)) {
+            Some(Val::Name(n)) => Some(&self.body.names[n.index()].ty),
+            _ => None,
+        };
+        if let Some(Type::App(_, targs)) = recv {
+            let at = f.type_params.len().saturating_sub(targs.len());
+            for (p, a) in f.type_params[at..].iter().zip(targs) {
+                if let (false, Some(t)) = (out.iter().any(|(q, _)| *q == p.name), a.ty()) {
+                    out.push((p.name.clone(), Bound::Type(t.clone())));
+                }
+            }
+        }
+        out
     }
 
     /// Whether the callee `d` answers `Bool`, so a branch on a call of it

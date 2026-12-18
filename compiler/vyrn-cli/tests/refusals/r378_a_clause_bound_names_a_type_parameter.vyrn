@@ -1,0 +1,9 @@
+// A clause's bound is met at each call by the type there, so it names one of
+// the function's type parameters.
+fn count<T: Eq>(xs: Array<T>) -> Int64 where U: Ord => value >= 0 {
+    return xs.length
+}
+
+fn main() -> Int64 {
+    return 0
+}

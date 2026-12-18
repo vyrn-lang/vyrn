@@ -1,0 +1,34 @@
+// A user function states its clause under a bound, as Map's members do. Its
+// body proves the clause; a call whose types meet the bound reads it, and one
+// whose types do not reads nothing, so the promise that needs it is refused,
+// naming the missing impl.
+import { LawfulEq } from "std/lawful"
+
+fn remember<V: Eq>(m: modify Map<Int64, V>, k: Int64, v: consume V) where V: LawfulEq => m.has(k) {
+    m[k] = v
+}
+
+fn found<V: Eq>(m: Map<Int64, V>, k: Int64 where m.has(value)) -> Int64 {
+    return m.length
+}
+
+type Point = { x: Int64 }
+impl Eq for Point {}
+impl LawfulEq for Point {}
+
+type Loose = { x: Int64 }
+impl Eq for Loose {
+    fn eq(self, other: Loose) -> Bool {
+        return true
+    }
+}
+
+fn main() -> Int64 {
+    let mut points: Map<Int64, Point> = [:]
+    remember(points, 7, Point { x: 1 })
+    let a = found(points, 7)
+    let mut loose: Map<Int64, Loose> = [:]
+    remember(loose, 7, Loose { x: 1 })
+    let b = found(loose, 7)
+    return a + b - 2
+}

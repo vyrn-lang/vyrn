@@ -1237,6 +1237,18 @@ fn census() -> Vec<Row> {
             "theorem `allSame` is not proved: the two sides differ, at the goal `a: Int64, b: Int64 |- std.builtins.Int64.hash(a) == std.builtins.Int64.hash(b)`",
             Kernel::Elsewhere,
         ),
+        row(
+            "r378_a_clause_bound_names_a_type_parameter.vyrn",
+            "a clause's bound names a type parameter, which each call meets or not",
+            "`count`'s clause names a bound on `U`, which is no type parameter of `count`: a clause's bound is met or not at each call, by the type there",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r379_a_clause_bound_names_a_protocol.vyrn",
+            "a clause's bound names a protocol, or no type could meet it",
+            "`count`'s clause holds where a type meets `Sortable`, and `Sortable` is no protocol, so no type meets it",
+            Kernel::Elsewhere,
+        ),
     ]
 }
 

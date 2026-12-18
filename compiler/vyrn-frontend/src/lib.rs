@@ -37,6 +37,7 @@ pub mod prelude;
 pub mod prim;
 pub mod prof;
 pub mod project;
+pub mod proved;
 pub mod reader;
 pub mod recognizer;
 pub mod regex;

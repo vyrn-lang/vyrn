@@ -1433,9 +1433,15 @@ fn seeded<'a>(
             }));
             b.body.assumes = assumed;
             b.body.promises = promises;
-            // A clause the checker refused states nothing. Only a function
-            // with a clause spells its name, which costs an allocation.
-            if f.ret_clause.is_some() {
+            // A clause the checker refused states nothing, and neither does
+            // one whose bound the instance's types do not meet. Only a
+            // function with a clause spells its name, which costs an
+            // allocation.
+            let stated = f.ret_clause.is_some()
+                && (f.clause_bounds.is_empty()
+                    || vyrn_frontend::proved::unmet(program, f, &|tp| inst.subst.get(tp))
+                        .is_none());
+            if stated {
                 let func = b.body.spelled(&f.name).to_string();
                 b.body.ensures = vyrn_frontend::core::check::Ensures::of(
                     f,
@@ -1462,7 +1468,7 @@ fn seeded<'a>(
             b.block(body, &mut out)?;
             cut(&mut out);
             b.body.stmts = out;
-            if f.ret_clause.is_some() {
+            if stated {
                 let decls = b.proto.types();
                 let implied = vyrn_frontend::core::check::implications(f, decls, &program.orders);
                 b.body.implied = implied.unwrap_or_default();

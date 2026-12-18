@@ -1502,6 +1502,10 @@ pub struct Function {
     /// and the `read` parameters, which a check at every return states and
     /// every direct caller assumes ([`crate::core::check::ensures`]).
     pub ret_clause: Option<Expr>,
+    /// The bounds `where K: LawfulHash => ..` puts on the clause: it holds,
+    /// and a caller assumes it, only where each parameter meets its bounds.
+    /// Empty for a clause that holds at every call.
+    pub clause_bounds: Bounds,
     pub body: Body,
     pub line: usize,
     /// 1-based column of the NAME, in Unicode scalar values; `0` for a
@@ -1660,6 +1664,7 @@ impl Function {
             params,
             ret,
             ret_clause: None,
+            clause_bounds: Bounds::default(),
             body: Body::Written(Block { id: Id::NEW, stmts }),
             line: 0,
             col: 0,

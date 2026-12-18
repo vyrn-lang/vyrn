@@ -1,0 +1,27 @@
+// A key whose `==` ignores case proves no `LawfulHash`. It is still a map
+// key: stores, reads and `has` run as before, checked where they run.
+type Name = { text: String }
+
+impl Eq for Name {
+    fn eq(self, other: Name) -> Bool {
+        return self.text.toLower() == other.text.toLower()
+    }
+}
+
+impl Hashable for Name {
+    fn hash(self) -> UInt64 {
+        return self.text.toLower().hash()
+    }
+}
+
+fn main() -> Int64 {
+    let mut ages: Map<Name, Int64> = [:]
+    ages[Name { text: "Ada" }] = 36
+    if !ages.has(Name { text: "ADA" }) {
+        return 2
+    }
+    return match ages[Name { text: "ada" }] {
+        Some(a) => a - 36,
+        None => 1,
+    }
+}
