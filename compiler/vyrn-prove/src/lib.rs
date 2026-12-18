@@ -764,7 +764,29 @@ impl Prover<'_> {
             return Ok((*x, Vec::new()));
         }
         let n = self.s.store().name(name);
+        if self.s.env().get(n).is_none() {
+            if let Some(c) = self.ctor_named(g, name)? {
+                return self.constant(g, c);
+            }
+        }
         self.constant(g, n)
+    }
+
+    /// The constructor `name` of the inductive the goal is of: `apply intro`
+    /// proves `p && q` from `p` and `q`, and `apply inl` proves `p || q`
+    /// from `p`, as `cases` names their arms.
+    fn ctor_named(&mut self, g: &Goal, name: &str) -> Res<Option<Name>> {
+        let t = self.s.whnf(g.target);
+        let t = self.kernel(g, t)?;
+        let Some((ind, _)) = self.s.store().head_const(t) else {
+            return Ok(None);
+        };
+        let ctors: Vec<Name> = match self.s.env().get(ind).map(|c| &c.kind) {
+            Some(Kind::Inductive { ctors, .. }) => ctors.to_vec(),
+            _ => return Ok(None),
+        };
+        let c = self.s.store().name_str(ind, name);
+        Ok(ctors.contains(&c).then_some(c))
     }
 
     /// The constant `n` at fresh universe levels, which a match solves.
@@ -824,7 +846,13 @@ impl Prover<'_> {
     fn apply(&mut self, h: usize, g: &Goal, t: &Term) -> Res<Vec<(usize, Goal)>> {
         let (e, levels) = self.term(g, t)?;
         let ty = self.s.infer(e);
-        let ty = self.kernel(g, ty)?;
+        let mut ty = self.kernel(g, ty)?;
+        // `h: a != b` applies as the implication `a == b ==> False` it is.
+        let not = self.s.store().name("Not");
+        if self.s.store().head_const(ty).is_some_and(|(n, _)| n == not) {
+            let t = self.s.whnf(ty);
+            ty = self.kernel(g, t)?;
+        }
         let (all, _) = self.open_pis(ty, usize::MAX);
         for k in (0..=all.len()).rev() {
             let (mv, concl) = self.open_pis(ty, k);
@@ -836,6 +864,27 @@ impl Prover<'_> {
             let ok = self.s.is_def_eq(concl, g.target);
             if !self.kernel(g, ok)? {
                 continue;
+            }
+            // An argument the conclusion fixes fixes the arguments and
+            // universes its type names: `r: fn(V, V) -> Bool` fixes `V` by
+            // the type of `r`'s value, and `V` its universe. Only where the
+            // conclusion left an argument unknown.
+            if mv.iter().any(|x| m.get(*x).is_none()) {
+                for _ in 0..2 {
+                    for &y in &mv {
+                        let Some(v) = m.get(y) else {
+                            continue;
+                        };
+                        let want = self.s.local_type(y);
+                        let want = m.subst(self.s.store(), want);
+                        let got = self.s.infer(v);
+                        let got = self.kernel(g, got)?;
+                        let mut tried = m.clone();
+                        if tried.matches(self.s.store(), want, got) {
+                            m = tried;
+                        }
+                    }
+                }
             }
             // A premise that names an argument the conclusion leaves unknown
             // fixes it by the hypothesis it matches: `apply extendedSnoc`
@@ -858,6 +907,32 @@ impl Prover<'_> {
                     let mut tried = m.clone();
                     if tried.matches(self.s.store(), want, t) {
                         m = tried;
+                        break;
+                    }
+                }
+            }
+            // An instance the conclusion leaves unknown, such as `K`'s
+            // decision of `==`, is the hypothesis of its type.
+            for &x in &mv {
+                if m.get(x).is_some() {
+                    continue;
+                }
+                let at = self.s.local_type(x);
+                let at = m.subst(self.s.store(), at);
+                if mv.iter().any(|y| self.mentions(at, *y)) {
+                    continue;
+                }
+                let sort = self.sort_of(g, at)?;
+                if self.s.store().level_is_zero(sort) {
+                    continue;
+                }
+                for &(_, hx) in &g.hyps {
+                    let t = self.s.infer(hx);
+                    if self.kernel(g, t)? == at {
+                        let mut tried = m.clone();
+                        if tried.matches(self.s.store(), x, hx) {
+                            m = tried;
+                        }
                         break;
                     }
                 }
@@ -981,6 +1056,44 @@ impl Prover<'_> {
                 if let Some(proof) = self.refuted(g, dom, h, p)? {
                     return Ok(Some(self.s.bind(false, &[h], proof)));
                 }
+                if let Some(proof) = self.denied(g, dom, h, p)? {
+                    return Ok(Some(self.s.bind(false, &[h], proof)));
+                }
+            }
+        }
+        // A hypothesis `n: Not q` beside one of `q` proves any goal.
+        let not = self.s.store().name("Not");
+        for &(_, n) in &g.hyps {
+            let t = self.s.infer(n);
+            let t = self.kernel(g, t)?;
+            let st = self.s.store();
+            if !st.head_const(t).is_some_and(|(h, _)| h == not) {
+                continue;
+            }
+            let q = st.spine(t).1[0];
+            if let Some(r) = self.refl(g, q)? {
+                let st = self.s.store();
+                let falsity = st.app(n, r);
+                let zero = st.zero();
+                let rec = self.cnst("False.rec", &[zero]);
+                let f = self.cnst("False", &[]);
+                let x = self.s.local(f);
+                let motive = self.s.bind(false, &[x], target);
+                return Ok(Some(self.s.store().apps(rec, &[motive, falsity])));
+            }
+            for &(_, a) in &g.hyps {
+                let ta = self.s.infer(a);
+                if self.kernel(g, ta)? != q {
+                    continue;
+                }
+                let st = self.s.store();
+                let falsity = st.app(n, a);
+                let zero = st.zero();
+                let rec = self.cnst("False.rec", &[zero]);
+                let f = self.cnst("False", &[]);
+                let x = self.s.local(f);
+                let motive = self.s.bind(false, &[x], target);
+                return Ok(Some(self.s.store().apps(rec, &[motive, falsity])));
             }
         }
         // A hypothesis of two constructors' equality refutes itself, so it
@@ -1009,6 +1122,31 @@ impl Prover<'_> {
 
     /// A proof of `p` from `h`, a proof of `dom`, where `dom` equates values
     /// of different constructors.
+    /// A proof of `p` from `h : Not q` where reflexivity proves `q`: the
+    /// premise denies what holds, so `False.rec` gives any goal.
+    fn denied(&mut self, g: &Goal, dom: ExprId, h: ExprId, p: ExprId) -> Res<Option<ExprId>> {
+        let st = self.s.store();
+        let not = st.name("Not");
+        let q = match st.head_const(dom) {
+            Some((n, _)) if n == not => match st.spine(dom).1.as_slice() {
+                [q] => *q,
+                _ => return Ok(None),
+            },
+            _ => return Ok(None),
+        };
+        let Some(r) = self.refl(g, q)? else {
+            return Ok(None);
+        };
+        let st = self.s.store();
+        let falsity = st.app(h, r);
+        let zero = st.zero();
+        let rec = self.cnst("False.rec", &[zero]);
+        let f = self.cnst("False", &[]);
+        let x = self.s.local(f);
+        let motive = self.s.bind(false, &[x], p);
+        Ok(Some(self.s.store().apps(rec, &[motive, falsity])))
+    }
+
     fn refuted(&mut self, g: &Goal, dom: ExprId, h: ExprId, p: ExprId) -> Res<Option<ExprId>> {
         let Some((u, ty, a, b)) = self.eq_sides(dom) else {
             return Ok(None);

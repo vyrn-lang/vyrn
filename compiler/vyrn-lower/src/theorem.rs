@@ -1711,9 +1711,26 @@ impl<'a> Elab<'a> {
     /// The level `u` of the type `ty : Type u`.
     fn universe(&mut self, ty: ExprId) -> Res<LevelId> {
         let l = self.sort_level(ty)?;
-        match self.env.store.level_node(l) {
-            Level::Succ(u) => Ok(u),
-            _ => Err("a type argument that is a proposition".into()),
+        self.below(l)
+            .ok_or_else(|| "a type argument that is a proposition".into())
+    }
+
+    /// The `u` of a level that is `u + 1`, where every choice of its
+    /// parameters makes it no `Prop`: `Type u` of a function type `V -> W`
+    /// is `imax (u + 1) (v + 1)`, which is `max u v + 1`.
+    fn below(&mut self, l: LevelId) -> Option<LevelId> {
+        let st = &mut self.env.store;
+        match st.level_node(l) {
+            Level::Succ(u) => Some(u),
+            Level::Max(a, b) => {
+                let (a, b) = (self.below(a)?, self.below(b)?);
+                Some(self.env.store.level(Level::Max(a, b)))
+            }
+            Level::IMax(a, b) if st.level_never_zero(b) => {
+                let (a, b) = (self.below(a)?, self.below(b)?);
+                Some(self.env.store.level(Level::Max(a, b)))
+            }
+            _ => None,
         }
     }
 
@@ -2268,10 +2285,18 @@ impl<'a> Elab<'a> {
             }
             Expr::Binary { op, lhs, rhs, .. } => {
                 // A literal operand takes the other operand's type.
+                let truth = matches!(op, BinOp::Eq | BinOp::NotEq);
                 let (l, r) = if matches!(**lhs, Expr::Int(..)) {
                     let r = self.expr(rhs, want, scope)?;
                     let t = self.type_of(r)?;
                     (self.expr(lhs, Some(t), scope)?, r)
+                } else if truth && matches!(**rhs, Expr::Bool(..)) {
+                    // Against a `Bool` literal, the other side is a `Bool`:
+                    // `(x || y) == true` is the decision of `x || y`.
+                    let b = self.env.store.name("Bool");
+                    let b = self.env.store.cnst(b, &[]);
+                    let l = self.expr(lhs, Some(b), scope)?;
+                    (l, self.expr(rhs, Some(b), scope)?)
                 } else {
                     let relation = matches!(op, BinOp::Eq | BinOp::NotEq) || order(*op).is_some();
                     let l = self.expr(lhs, want.filter(|_| !relation), scope)?;
