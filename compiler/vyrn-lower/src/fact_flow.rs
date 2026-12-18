@@ -2102,7 +2102,17 @@ impl<'a> Judge<'a> {
             None => prelude::method_surface(d.name),
         };
         let callee = format!("the call to `{spelled}`");
-        let arg = |j: usize| args.get(j).and_then(|(a, _)| arg_val(a));
+        // A `read` argument that is a structural copy of a name the body never
+        // writes is that name's value: what the clause says of the copy it
+        // says of the source.
+        let body = self.body;
+        let arg = |j: usize| match args.get(j)? {
+            (a, Capability::Read) => match arg_val(a)? {
+                Val::Name(n) => Some(Val::Name(copied_from(body, n).unwrap_or(n))),
+                v => Some(v),
+            },
+            (a, _) => arg_val(a),
+        };
         for (_, s) in c.opaque.iter().filter(|(k, _)| k.is_some()) {
             let o = (s.atom.with(&arg)).map(|o| self.typed(&o, solved));
             if !o.as_ref().is_some_and(|o| st.shows(o)) {
@@ -2720,6 +2730,29 @@ fn literal<'b>(body: &'b Body, r: Name, program: &Program) -> Option<&'b str> {
 }
 
 /// What the `let` of `r` in `body` binds, where no row stores into `r`.
+/// The name `n` is a structural copy of (`let n = @copy(read m)`), where the
+/// body never writes `m` and binds `n` once: the two hold one value.
+fn copied_from(body: &Body, n: Name) -> Option<Name> {
+    let Rhs::Call {
+        kind: Callee::Reserved,
+        callee,
+        args,
+        ..
+    } = let_of(body, n)?
+    else {
+        return None;
+    };
+    let [(a, Capability::Read)] = args.as_slice() else {
+        return None;
+    };
+    let (true, Some(Val::Name(m))) = (callee == crate::core::COPY, arg_val(a)) else {
+        return None;
+    };
+    let state = vyrn_frontend::own::StateCallees::new();
+    let on = crate::kernel::Root::N(m);
+    (!crate::kernel::writes(&body.stmts, on, "", &body.names, None, &state)).then_some(m)
+}
+
 fn let_of(body: &Body, r: Name) -> Option<&Rhs> {
     let mut made = None;
     for (s, _) in vyrn_frontend::core::rows(&body.stmts) {

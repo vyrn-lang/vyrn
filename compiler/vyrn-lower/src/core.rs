@@ -437,6 +437,8 @@ pub fn builtin_rows() -> &'static [(&'static str, Spec)] {
 /// The callee an operator's operands are arguments of: a String `+` is
 /// `@concat`, and every other operator reads its operands the same way.
 const OPERANDS: &str = "@concat";
+/// The reserved callee of a structural copy.
+pub(crate) const COPY: &str = "@copy";
 
 /// The row [`builtin_rows`] holds for `name`. A routed name has a row per
 /// route; a generator host's build takes [`vyrn_frontend::loader::routed_builtin`]'s.
@@ -7039,7 +7041,7 @@ impl<'a> Builder<'a> {
         let copied = self.answered(Role::Copy, e);
         let (callee, kind, solved) = match copied {
             Some((id, f, solved)) => (f, Callee::Fn(id), solved),
-            None => ("@copy".to_string(), Callee::Reserved, Vec::new()),
+            None => (COPY.to_string(), Callee::Reserved, Vec::new()),
         };
         Ok(Rhs::Call {
             callee,
@@ -8297,7 +8299,7 @@ impl<'a> Builder<'a> {
                 .is_ok_and(|t| vyrn_frontend::types::resolved(&t, self.proto.types()).is_string());
             if string {
                 let v = if prelude::boxes_a_copy(arg, string) {
-                    let copy = self.call("@copy", args, line, Some(Type::string()), None, out)?;
+                    let copy = self.call(COPY, args, line, Some(Type::string()), None, out)?;
                     let c = self.temp(Type::string(), line);
                     self.bind(c, copy, out);
                     Val::Name(c)

@@ -1,11 +1,20 @@
 // A user function states its clause under a bound, as Map's members do. Its
 // body proves the clause; a call whose types meet the bound reads it, and one
 // whose types do not reads nothing, so the promise that needs it is refused,
-// naming the missing impl.
-import { LawfulEq } from "std/lawful"
+// naming the missing impl. A generic key stored as a copy is the key the
+// clause names: the copy is its value.
+import { LawfulEq, LawfulHash } from "std/lawful"
 
 fn remember<V: Eq>(m: modify Map<Int64, V>, k: Int64, v: consume V) where V: LawfulEq => m.has(k) {
     m[k] = v
+}
+
+fn keep<K: Hashable, V>(m: modify Map<K, V>, k: K, v: consume V) where K: LawfulHash => m.has(k) {
+    m[k.copy()] = v
+}
+
+fn kept<K: Hashable, V>(m: Map<K, V>, k: K where m.has(value)) -> Int64 {
+    return m.length
 }
 
 fn found<V: Eq>(m: Map<Int64, V>, k: Int64 where m.has(value)) -> Int64 {
@@ -15,6 +24,8 @@ fn found<V: Eq>(m: Map<Int64, V>, k: Int64 where m.has(value)) -> Int64 {
 type Point = { x: Int64 }
 impl Eq for Point {}
 impl LawfulEq for Point {}
+impl Hashable for Point {}
+impl LawfulHash for Point {}
 
 type Loose = { x: Int64 }
 impl Eq for Loose {
@@ -30,5 +41,9 @@ fn main() -> Int64 {
     let mut loose: Map<Int64, Loose> = [:]
     remember(loose, 7, Loose { x: 1 })
     let b = found(loose, 7)
-    return a + b - 2
+    let mut byPoint: Map<Point, Int64> = [:]
+    let p = Point { x: 2 }
+    keep(byPoint, p, 1)
+    let c = kept(byPoint, p)
+    return a + b + c - 3
 }
