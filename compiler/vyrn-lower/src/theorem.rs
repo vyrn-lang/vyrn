@@ -300,6 +300,12 @@ struct Elab<'a> {
     /// declaring: a law it proves states `==` on the type, which then
     /// takes no decision.
     deciding: Vec<Name>,
+    /// The type key of the impl whose theorem is being proved: a tactic's
+    /// `Self.m` names its member.
+    me: Option<String>,
+    /// Each program function the logic made opaque, by its linked name, and
+    /// why its body has no meaning there.
+    opaque: HashMap<String, String>,
     root: std::rc::Rc<str>,
     /// `root` interned, once a theorem is named.
     root_name: Option<Name>,
@@ -371,6 +377,8 @@ impl<'a> Elab<'a> {
             declared: HashMap::new(),
             paths: Default::default(),
             deciding: Vec::new(),
+            me: None,
+            opaque: HashMap::new(),
             root,
             root_name: None,
             lctx: Vec::new(),
@@ -514,6 +522,8 @@ impl<'a> Elab<'a> {
             let me = self.ty(of, &scope)?;
             scope.types.push((ast::SELF.to_string(), me));
         }
+        self.me = (t.of.as_ref())
+            .and_then(|of| vyrn_frontend::types::type_key(of).map(|k| k.to_string()));
         for p in &t.params {
             let ty = self.ty(&p.ty, &scope)?;
             let x = self.local(ty);
@@ -889,6 +899,10 @@ impl<'a> Elab<'a> {
         match self.function(name) {
             Some(f) => {
                 let c = self.func(f)?.c;
+                // A tactic names a function to read its body.
+                if let Some(why) = self.opaque.get(f.name.as_str()) {
+                    return Err(why.clone());
+                }
                 let (n, _) = self
                     .env
                     .store
@@ -917,7 +931,12 @@ impl<'a> Elab<'a> {
         let t = p.lemmas.iter().find(same)?;
         let n = self.theorem_name(t);
         if self.env.get(n).is_none() {
-            let why = match self.theorem(t, None) {
+            // The cited theorem's `Self` is its own impl's; the citing one's
+            // comes back after it.
+            let me = self.me.take();
+            let proved = self.theorem(t, None);
+            self.me = me;
+            let why = match proved {
                 Ok(()) => None,
                 Err(Fail::Elab(why)) => Some(why),
                 Err(Fail::Open(u)) => Some(self.unsolved(u)),
@@ -938,16 +957,27 @@ impl<'a> Elab<'a> {
         let Expr::Var { name: tn, .. } = ty else {
             return Err("a tactic's argument is a name or a type's member".into());
         };
+        // `Self` is the type whose impl the theorem is proved for.
+        let tn = match &self.me {
+            Some(me) if tn == ast::SELF => self.program.spellings.written(me).to_string(),
+            _ => tn.clone(),
+        };
+        let tn = &tn;
         if let Some(t) = self.cited(&format!("{tn}.{m}")) {
             return t;
         }
-        let key = match self.named(tn) {
-            Some(d) => d.name.to_string(),
-            None => tn.clone(),
+        let key = match (self.named(tn), &self.me) {
+            (_, Some(me)) if self.program.spellings.written(me) == tn => me.clone(),
+            (Some(d), _) => d.name.to_string(),
+            _ => tn.clone(),
         };
         let c = (self.member_fn(&key, m)?)
             .ok_or_else(|| format!("no impl gives `{tn}` a member `{m}`"))?
             .c;
+        // A tactic names a member to read its body.
+        if let Some(why) = (self.linked_member(&key, m)).and_then(|l| self.opaque.get(&l)) {
+            return Err(format!("`{tn}.{m}` has no meaning in the logic: {why}"));
+        }
         let (n, _) = self
             .env
             .store
@@ -1717,7 +1747,19 @@ impl<'a> Elab<'a> {
             _ => self.block(f, stmts, ret, &scope),
         };
         self.open.pop();
-        let value = value?;
+        // A body the logic has no meaning for makes the function opaque, as
+        // a built-in's intrinsic is: a proof may rewrite its calls, never
+        // read through one. A recursive call outside its `match` stays an
+        // error, as does a result type with no value.
+        let (value, opaque) = match value {
+            Ok(v) => (v, false),
+            Err(why) if why.contains("calls itself") => return Err(why),
+            Err(why) => {
+                let w = self.inhabitant(ret, 4).ok_or_else(|| why.clone())?;
+                self.opaque.insert(shown.to_string(), why);
+                (w, true)
+            }
+        };
         let mut s = self.s();
         let value = s.bind(false, &xs, value);
         let ty = s.bind(true, &xs, ret);
@@ -1738,12 +1780,20 @@ impl<'a> Elab<'a> {
                 }
             }
             None => {
-                let decl = Decl::Def {
-                    name: n,
-                    params: levels,
-                    ty,
-                    value,
-                    hint: Hint::Regular(0),
+                let decl = match opaque {
+                    true => Decl::Opaque {
+                        name: n,
+                        params: levels,
+                        ty,
+                        value,
+                    },
+                    false => Decl::Def {
+                        name: n,
+                        params: levels,
+                        ty,
+                        value,
+                        hint: Hint::Regular(0),
+                    },
                 };
                 (self.env.add(decl))
                     .map_err(|e| format!("the logic kernel refuses `{shown}`: {e:?}"))?;
@@ -1856,14 +1906,14 @@ impl<'a> Elab<'a> {
         let motive = self.env.store.lam(ind_ty, target);
         let mut minors = Vec::new();
         for (k, short) in ctors {
+            // The arm of the constructor, else the arm of every other.
             let arm = (arms.iter())
                 .find(|a| matches!(&a.pattern, ast::Pattern::Variant(v, ..) if *v == short))
+                .or_else(|| (arms.iter()).find(|a| a.pattern == ast::Pattern::Other))
                 .ok_or_else(|| format!("no arm matches `{short}`"))?;
-            let ast::Pattern::Variant(_, binders, _) = &arm.pattern else {
-                unreachable!()
-            };
-            let Some(arm_body) = arm.body.as_expr() else {
-                return Err("an arm in the logic is an expression".into());
+            let binders = match &arm.pattern {
+                ast::Pattern::Variant(_, binders, _) => &binders[..],
+                _ => &[],
             };
             // The constructor's fields after the type's parameters, then an
             // induction hypothesis for each field of the matched type.
@@ -1879,15 +1929,21 @@ impl<'a> Elab<'a> {
             let r: Rec;
             let mut fields = Vec::new();
             let mut inner = scope.clone();
-            for b in binders {
+            // Each field of the constructor; the arm names those it binds.
+            loop {
                 let ctor_whnf = self.s().whnf(ctor_ty).map_err(|e| format!("{e:?}"))?;
                 let vyrn_logic::Expr::Pi(d, body) = self.env.store.node(ctor_whnf) else {
-                    return Err(format!("`{short}` has fewer fields than the arm binds"));
+                    break;
                 };
                 let x = self.local(d);
                 ctor_ty = self.env.store.instantiate(body, &[x]);
-                inner.locals.push((b.name.clone(), x));
+                if let Some(b) = binders.get(fields.len()) {
+                    inner.locals.push((b.name.clone(), x));
+                }
                 fields.push(x);
+            }
+            if fields.len() < binders.len() {
+                return Err(format!("`{short}` has fewer fields than the arm binds"));
             }
             // In the arm the matched local is its pattern, as Lean's match
             // generalizes its discriminant: a minor premise that read the
@@ -1922,7 +1978,10 @@ impl<'a> Elab<'a> {
                 };
                 inner.rec = Some(&r);
             }
-            let v = self.body(f, arm_body, ret, &inner)?;
+            let v = match &arm.body {
+                ast::ArmBody::Expr(e) => self.body(f, e, ret, &inner)?,
+                ast::ArmBody::Block(b) => self.block(f, &b.stmts, ret, &inner)?,
+            };
             let bound: Vec<ExprId> = (fields.iter().copied())
                 .chain(ihs.iter().map(|p| p.1))
                 .chain(ys)
@@ -1944,6 +2003,13 @@ impl<'a> Elab<'a> {
     fn block(&mut self, f: &Function, stmts: &[Stmt], ret: ExprId, scope: &Scope) -> Res<ExprId> {
         match stmts {
             [Stmt::Return { value: Some(e), .. }, ..] => self.body(f, e, ret, scope),
+            // A `match` that ends the body: each arm's block returns.
+            [Stmt::Expr(
+                Expr::Match {
+                    scrutinee, arms, ..
+                },
+                _,
+            )] => self.matched(f, scrutinee, arms, ret, scope, false),
             [Stmt::If {
                 cond,
                 then_block,
@@ -1967,6 +2033,16 @@ impl<'a> Elab<'a> {
                 let want = ty.as_ref().map(|t| self.ty(t, scope)).transpose()?;
                 let x = self.expr(value, want, scope)?;
                 let mut inner = scope.clone();
+                // A value whose own type is not the declared one, a literal
+                // `Int` of a `let n: Int64`, is the argument of a function of
+                // the declared type, so a member call names that type's impl.
+                if let Some(w) = want.filter(|w| self.type_of(x).is_ok_and(|t| t != *w)) {
+                    let y = self.local(w);
+                    inner.locals.push((name.clone(), y));
+                    let body = self.block(f, rest, ret, &inner)?;
+                    let lam = self.s().bind(false, &[y], body);
+                    return Ok(self.env.store.app(lam, x));
+                }
                 inner.locals.push((name.clone(), x));
                 self.block(f, rest, ret, &inner)
             }
@@ -2057,13 +2133,30 @@ impl<'a> Elab<'a> {
         if self.env.store.head_const(t).is_some() {
             return Ok(v);
         }
-        let inst = vyrn_prove::decision(&mut self.s(), v).ok_or_else(|| {
+        let inst = match vyrn_prove::decision(&mut self.s(), v) {
+            Some(inst) => Some(inst),
+            None => self.own_decision(v)?,
+        };
+        let inst = inst.ok_or_else(|| {
             let shown = vyrn_frontend::core::check::spelled(e);
             format!("`{shown}` has no decision in the logic")
         })?;
         let decide = self.env.store.name("Decidable.decide");
         let decide = self.env.store.cnst(decide, &[]);
         Ok(self.env.store.apps(decide, &[v, inst]))
+    }
+
+    /// The decision of an equation `a == b` by `a`'s own type, where the
+    /// type `==` compares at, what it unfolds to, has none: `String` unfolds
+    /// to a list, and its own `LawfulEq` impl decides it.
+    fn own_decision(&mut self, p: ExprId) -> Res<Option<ExprId>> {
+        let Some((_, _, a, b)) = vyrn_prove::eq_sides(&mut self.s(), p) else {
+            return Ok(None);
+        };
+        let own = self.s().infer(a).map_err(|e| format!("{e:?}"))?;
+        self.lawful_decision(own)?;
+        let dec = vyrn_prove::dec_eq(&mut self.s(), own);
+        Ok(dec.map(|d| self.env.store.apps(d, &[a, b])))
     }
 
     /// `e` as written, of the type `want` when it names one.
@@ -2077,15 +2170,26 @@ impl<'a> Elab<'a> {
                     .head_const(t)
                     .ok_or("a literal at no named type")?;
                 let of = self.env.store.name_str(tn, "ofNat");
-                if self.env.get(of).is_none() {
-                    return Err(format!(
+                let lit = self.env.store.nat_lit((*n as u64).into());
+                if self.env.get(of).is_some() {
+                    let of = self.env.store.cnst(of, &[]);
+                    return Ok(self.env.store.app(of, lit));
+                }
+                // A type defined as `Int`, as each run-time integer is,
+                // takes the literal as `Int`'s natural number.
+                let model = self.s().whnf(t).map_err(|e| format!("{e:?}"))?;
+                let int = self.env.store.name(vyrn_logic::INT[0]);
+                match self.env.store.head_const(model) {
+                    Some((h, _)) if h == int => {
+                        let of = self.env.store.name(vyrn_logic::INT[1]);
+                        let of = self.env.store.cnst(of, &[]);
+                        Ok(self.env.store.app(of, lit))
+                    }
+                    _ => Err(format!(
                         "the logic's export has no `{}`",
                         self.env.store.show_name(of)
-                    ));
+                    )),
                 }
-                let of = self.env.store.cnst(of, &[]);
-                let lit = self.env.store.nat_lit((*n as u64).into());
-                Ok(self.env.store.app(of, lit))
             }
             Expr::Bool(b, _) => {
                 let b = self
@@ -2149,8 +2253,8 @@ impl<'a> Elab<'a> {
                 expr,
                 ..
             } => {
-                let prop = self.env.store.sort(self.env.store.zero());
-                let p = self.expr(expr, Some(prop), scope)?;
+                // A `Bool` operand is `b == true`, as a condition reads one.
+                let p = self.prop(expr, scope)?;
                 Ok(self.not(p))
             }
             Expr::Binary { op, lhs, rhs, .. } => {

@@ -172,6 +172,7 @@ pub enum Tactic {
 /// A term a tactic names: a hypothesis or a constant by name, a term the
 /// caller built in the session's store, or a closed function of the named
 /// hypotheses, applied to them where the tactic runs.
+#[derive(Clone)]
 pub enum Term {
     Name(String),
     /// A constant by its kernel name.
@@ -289,7 +290,7 @@ impl Sum {
 type Res<T> = Result<T, Unsolved>;
 
 /// `@Eq.{u} ty a b` as `(u, ty, a, b)`.
-fn eq_sides(s: &mut Session, e: ExprId) -> Option<(LevelId, ExprId, ExprId, ExprId)> {
+pub fn eq_sides(s: &mut Session, e: ExprId) -> Option<(LevelId, ExprId, ExprId, ExprId)> {
     let eq = s.env().eq();
     let st = s.store();
     let (head, args) = st.spine(e);
@@ -478,7 +479,7 @@ impl Prover<'_> {
     /// Runs `script`, whose first tactic is the `at`th of the whole script's
     /// preorder, on `goals`.
     fn run(&mut self, mut goals: Vec<(usize, Goal)>, script: &[Tactic], mut at: usize) -> Res<()> {
-        for t in script {
+        for (i, t) in script.iter().enumerate() {
             if goals.is_empty() {
                 return Err(Unsolved {
                     goal: None,
@@ -498,7 +499,15 @@ impl Prover<'_> {
                 trace.len() - 1
             });
             let (h, g) = goals.remove(0);
-            let opened = self.step(h, &g, t, at)?;
+            // A script's last `simp` may close what it leaves by assuming
+            // the premise ([`Prover::contextual`]).
+            let opened = match t {
+                Tactic::Simp(items) if i + 1 == script.len() => {
+                    let open = self.simp(h, &g, items)?;
+                    self.contextual(open, items)?
+                }
+                _ => self.step(h, &g, t, at)?,
+            };
             goals.splice(0..0, opened);
             if let (Some(i), Some(now)) = (traced, self.seen(&goals)) {
                 if let Some(Seen::Step { after, .. }) = self.trace.as_mut().map(|t| &mut t[i]) {
@@ -588,6 +597,40 @@ impl Prover<'_> {
                 None => Err(self.fail(g, "the two sides differ")),
             },
         }
+    }
+
+    /// The goals a script's last `simp` left, `open`, unless the one it left
+    /// is `p ==> q` that `simp` closes once it assumes `p`: then none. A conjunction `p`
+    /// gives each of its equations, so `x == u && y == v ==> mk(x, y) ==
+    /// mk(u, v)` closes.
+    fn contextual(&mut self, open: Vec<(usize, Goal)>, items: &[Term]) -> Res<Vec<(usize, Goal)>> {
+        let [(h, g)] = &open[..] else {
+            return Ok(open);
+        };
+        let arrow = match self.s.store().node(g.target) {
+            Expr::Pi(_, body) => self.s.store().bvars(body) == 0,
+            _ => false,
+        };
+        if !arrow {
+            return Ok(open);
+        }
+        let (h, g, len) = (*h, g.clone(), self.fills.len());
+        let assumed = "@simp".to_string();
+        let mut closes = || -> Res<bool> {
+            let [(h2, g2)] = &self.intro(h, &g, std::slice::from_ref(&assumed))?[..] else {
+                return Ok(false);
+            };
+            let (h2, g2) = (*h2, g2.clone());
+            let mut with: Vec<Term> = items.to_vec();
+            with.push(Term::Name(assumed.clone()));
+            Ok(self.simp(h2, &g2, &with)?.is_empty())
+        };
+        if closes().unwrap_or(false) {
+            return Ok(Vec::new());
+        }
+        self.fills.truncate(len);
+        self.fills[h] = None;
+        Ok(open)
     }
 
     fn close(&mut self, h: usize, e: ExprId) -> Res<Vec<(usize, Goal)>> {
@@ -1122,17 +1165,31 @@ impl Prover<'_> {
                     // conclusion decides.
                     let ty = self.s.infer(te.0);
                     let ty = self.kernel(g, ty)?;
-                    let mut concl = ty;
-                    while let Expr::Pi(_, b) = self.s.store().node(concl) {
-                        concl = b;
-                    }
-                    let eq = self.s.env().eq();
-                    let st = self.s.store();
-                    let (h, _) = st.spine(concl);
-                    let is_eq = matches!(st.head_const(h), Some((n, _)) if n == eq);
-                    match is_eq || !te.1.is_empty() || concl != ty {
-                        true => eqs.push(te),
-                        false => facts.push((te.0, ty)),
+                    // A conjunction gives each of its sides, `h: a == b &&
+                    // c == d` the two equations.
+                    let mut parts = vec![(te, ty)];
+                    let and = self.s.store().name("And");
+                    while let Some((te, ty)) = parts.pop() {
+                        let sides = applied::<2>(self.s.store(), ty, and);
+                        if let (Some([p, q]), true) = (sides, te.1.is_empty()) {
+                            let st = self.s.store();
+                            let l = st.mk(Expr::Proj(and, 0, te.0));
+                            let r = st.mk(Expr::Proj(and, 1, te.0));
+                            parts.extend([((r, Vec::new()), q), ((l, Vec::new()), p)]);
+                            continue;
+                        }
+                        let mut concl = ty;
+                        while let Expr::Pi(_, b) = self.s.store().node(concl) {
+                            concl = b;
+                        }
+                        let eq = self.s.env().eq();
+                        let st = self.s.store();
+                        let (h, _) = st.spine(concl);
+                        let is_eq = matches!(st.head_const(h), Some((n, _)) if n == eq);
+                        match is_eq || !te.1.is_empty() || concl != ty {
+                            true => eqs.push(te),
+                            false => facts.push((te.0, ty)),
+                        }
                     }
                 }
             }
@@ -2173,7 +2230,9 @@ impl Prover<'_> {
             let dummy = self.s.local(minor);
             rty = self.s.store().instantiate(b, &[dummy]);
             let short = self.short(ctors[i]);
-            let Some(arm) = cases.iter().position(|c| c.ctor == short) else {
+            // A constructor's own case, else the case `_` of every other.
+            let own = cases.iter().position(|c| c.ctor == short);
+            let Some(arm) = own.or_else(|| cases.iter().position(|c| c.ctor == "_")) else {
                 return Err(self.fail(g, &format!("no case for `{short}`")));
             };
             let case = &cases[arm];
@@ -2204,7 +2263,7 @@ impl Prover<'_> {
             binders.push(xs);
         }
         let shorts: Vec<String> = ctors.iter().map(|k| self.short(*k)).collect();
-        if let Some(c) = cases.iter().find(|c| !shorts.contains(&c.ctor)) {
+        if let Some(c) = (cases.iter()).find(|c| c.ctor != "_" && !shorts.contains(&c.ctor)) {
             return Err(self.fail(
                 g,
                 &format!("`{}` is no constructor of `{x}`'s type", c.ctor),
