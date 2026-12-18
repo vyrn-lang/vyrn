@@ -282,6 +282,12 @@ impl ModuleResolver for RecordingResolver<'_> {
 /// collapses duplicate separators.
 pub(crate) fn normalize(path: &str) -> String {
     let slashed = path.replace('\\', "/");
+    // A verbatim path (`\\?\D:\..`, which `canonicalize` gives on Windows)
+    // names the same file as the path after its prefix.
+    let slashed = match slashed.strip_prefix("//?/") {
+        Some(rest) => rest.to_string(),
+        None => slashed,
+    };
     let mut out: Vec<&str> = Vec::new();
     for seg in slashed.split('/') {
         match seg {
@@ -298,7 +304,7 @@ pub(crate) fn normalize(path: &str) -> String {
     }
     let joined = out.join("/");
     // Preserve absolute paths / drive letters ("N:/..", "/..").
-    if path.starts_with('/') && !joined.starts_with('/') {
+    if slashed.starts_with('/') && !joined.starts_with('/') {
         format!("/{joined}")
     } else {
         joined
@@ -9857,6 +9863,18 @@ mod tests {
     // Tests of this module's internals only. A test that runs a linked program
     // needs the driver's engine, and a dev-dependency on `vyrn-cli` would build a
     // second copy of this crate, so those tests live in `tests/loader_run.rs`.
+
+    /// A verbatim path, as `canonicalize` spells one on Windows, keys the
+    /// same module as its plain spelling, so a std module under it keeps its
+    /// `std/` specifier.
+    #[test]
+    fn a_verbatim_path_keys_its_plain_module() {
+        let key = r"\\?\D:\a\vyrn\std\logic.vyrn";
+        assert_eq!(normalize(key), "D:/a/vyrn/std/logic.vyrn");
+        assert_eq!(import_specifier("", key, Some("D:/a/vyrn/std")), "std/logic");
+        let root = r"\\?\D:\a\vyrn\std";
+        assert_eq!(import_specifier("", "D:/a/vyrn/std/lawful.vyrn", Some(root)), "std/lawful");
+    }
 
     /// A torn key would tag entries no other process trusts, for this process's life.
     #[test]
