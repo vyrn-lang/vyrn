@@ -60,7 +60,7 @@ enum Keep {
 
 /// Each export the compiler embeds, the image of it checked that it embeds
 /// instead, and what the image keeps.
-const IMAGES: [(&str, &str, Keep); 4] = [
+const IMAGES: [(&str, &str, Keep); 3] = [
     (
         "cert.ndjson",
         "cert.image",
@@ -72,8 +72,31 @@ const IMAGES: [(&str, &str, Keep); 4] = [
         "toy.image",
         Keep::Names(&["Vyrn.toy_sound", "Vyrn.Toy.refute", "Vyrn.Env.zero"]),
     ),
-    ("seq.ndjson", "seq.image", Keep::Prefix("Vyrn.Seq.")),
 ];
+
+/// std/seqmodel's theorems, proved from its Vyrn source: the image the
+/// fact judgment's certificates read.
+fn seq_model() -> Env {
+    let path = repo_root().join("std/seqmodel.vyrn");
+    let opts = vyrn_frontend::loader::LoadOptions {
+        std_root: Some(slash(&repo_root().join("std"))),
+        expansions: vyrn_frontend::project::Expansions::shared(),
+        ..Default::default()
+    };
+    let engine = vyrn_genwasm::engine();
+    let src = std::fs::read_to_string(&path).expect("std/seqmodel.vyrn");
+    let loaded = vyrn_lower::load_warned(
+        &src,
+        &slash(&path),
+        &opts,
+        &vyrn_frontend::loader::DiskResolver,
+        Some(&*engine),
+    );
+    let Ok((program, _)) = loaded.0 else {
+        panic!("std/seqmodel loads");
+    };
+    vyrn_lower::theorem::library(&program, "std.seqmodel").expect("std/seqmodel's theorems prove")
+}
 
 /// `file` checked over the foundation; panics on a refusal.
 fn checked(file: &str) -> Env {
@@ -121,12 +144,18 @@ fn kind(k: &Kind) -> &'static str {
     }
 }
 
-/// Each image is its export checked over the foundation. With
-/// `VYRN_PIN=write` it rewrites the image; otherwise a stale image fails.
+/// Each image is its export checked over the foundation, and `seq.image`
+/// std/seqmodel's theorems proved from its source. With `VYRN_PIN=write` it
+/// rewrites the image; otherwise a stale image fails.
 #[test]
 fn each_image_is_the_checked_export() {
-    for (file, image_file, keep) in IMAGES {
-        let mut env = checked(file);
+    let images = IMAGES.into_iter().map(|(file, image, keep)| (Some(file), image, keep));
+    let seq = (None, "seq.image", Keep::Prefix("std.seqmodel."));
+    for (file, image_file, keep) in images.chain([seq]) {
+        let mut env = match file {
+            Some(file) => checked(file),
+            None => seq_model(),
+        };
         let made = match keep {
             Keep::All => image::write(&env),
             Keep::Names(rs) => {

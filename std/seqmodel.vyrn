@@ -2,7 +2,7 @@
 /// theorems the fact judgment's certificates read about a push, a store,
 /// a prefix and a suffix of one.
 
-import { Nat, List, append } from "std/logic"
+import { Int, Nat, List, append } from "std/logic"
 import { Option } from "std/option"
 
 /// The number of elements of `xs`.
@@ -238,4 +238,814 @@ theorem truncatedPopped<V>(d: V, old: List<V>, xs: List<V>, o: Option<V>) where 
         None => simp(truncated, popped) intro(l) apply lengthZero exact l,
         Some(y) => simp(truncated, popped) intro(h) apply extendedSnoc exact h,
     }
+}
+
+/// The last of `h` and the elements of `t` after it.
+export fn lastFrom<V>(h: V, t: List<V>) -> V {
+    return match t {
+        Nil => h,
+        Cons(x, r) => lastFrom(x, r),
+    }
+}
+
+/// The last element of `xs`, or `d` where it is empty.
+export fn lastOf<V>(d: V, xs: List<V>) -> V {
+    return match xs {
+        Nil => d,
+        Cons(h, t) => lastFrom(h, t),
+    }
+}
+
+/// The last after a push is the pushed value.
+theorem lastFromSnoc<V>(v: V, t: List<V>) where forall h: V, lastFrom(h, snoc(t, v)) == v {
+    induction t {
+        Nil => intro(h) simp(snoc, lastFrom),
+        Cons(x, r), ih => intro(h) simp(snoc, lastFrom, ih),
+    }
+}
+
+/// The last element after a push is the pushed value.
+theorem lastSnoc<V>(d: V, xs: List<V>, v: V) where lastOf(d, snoc(xs, v)) == v {
+    cases xs {
+        Nil => simp(snoc, lastOf, lastFrom),
+        Cons(h, t) => simp(snoc, lastOf, lastFromSnoc),
+    }
+}
+
+/// At most one element: every order holds of it.
+export fn atMostOne<V>(xs: List<V>) -> Prop {
+    return match xs {
+        Nil => xs == Nil,
+        Cons(h, t) => t == Nil,
+    }
+}
+
+/// `a` is before `b` under `r`.
+export fn precedes<V>(r: fn(V, V) -> Bool, a: V, b: V) -> Prop {
+    return r(a, b) == true
+}
+
+/// `a` is not after `b` under `r`.
+export fn notAfter<V>(r: fn(V, V) -> Bool, a: V, b: V) -> Prop {
+    return r(b, a) == false
+}
+
+/// What holds of `b` holds of `a`, where `a` is `b`.
+theorem rewriteBack<A>(p: fn(A) -> Prop, a: A, b: A) where a == b ==> p(b) ==> p(a) {
+    intro(h) rw(h) intro(q) exact q
+}
+
+/// What holds of `a` holds of what `a` equals.
+theorem rewriteForward<A>(p: fn(A) -> Prop, a: A, b: A) where a == b ==> p(a) ==> p(b) {
+    intro(h) rw(h) intro(q) exact q
+}
+
+/// A guard on an empty list never holds.
+theorem vacuous<V>(p: Prop, xs: List<V>) where xs == Nil ==> xs != Nil ==> p {
+    intro(h) rw(h)
+}
+
+/// What follows from an empty list and from a nonempty one holds.
+theorem nilCases<V>(p: Prop, xs: List<V>) where (xs == Nil ==> p) ==> (xs != Nil ==> p) ==> p {
+    cases xs {
+        Nil => intro(h1) intro(h2) apply h1 rfl,
+        Cons(h, t) => intro(h1) intro(h2) apply h2 simp(),
+    }
+}
+
+/// An empty list has at most one element.
+theorem atMostOneNil<V>(xs: List<V>) where xs == Nil ==> atMostOne(xs) {
+    intro(h) rw(h) simp(atMostOne)
+}
+
+/// A push onto an empty list has at most one element.
+theorem atMostOneSnoc<V>(xs: List<V>, v: V) where xs == Nil ==> atMostOne(snoc(xs, v)) {
+    intro(h) rw(h) simp(snoc, atMostOne)
+}
+
+/// `r` with its operands swapped: the order reversed.
+export fn flipped<V>(r: fn(V, V) -> Bool) -> fn(V, V) -> Bool {
+    return (a, b) -> r(b, a)
+}
+
+/// A pop that took nothing leaves an empty list.
+theorem popNone<V>(a: List<V>, b: List<V>, t: Option<V>) where popped(a, b, t) ==> t == None ==> b == Nil {
+    cases t {
+        None => simp(popped) intro(hp) intro(e) exact hp,
+        Some(y) => intro(hp) simp(),
+    }
+}
+
+/// A pop of an empty list took nothing.
+theorem popOfNil<V>(a: List<V>, b: List<V>, t: Option<V>) where popped(a, b, t) ==> a == Nil ==> t == None {
+    cases t {
+        None => intro(hp) intro(h) rfl,
+        Some(y) => cases b {
+            Nil => simp(popped, snoc) intro(hp) rw(hp),
+            Cons(x, r) => simp(popped, snoc) intro(hp) rw(hp),
+        },
+    }
+}
+
+/// A push is not empty.
+theorem snocNotNil<V>(xs: List<V>, v: V) where snoc(xs, v) != Nil {
+    cases xs {
+        Nil => simp(snoc),
+        Cons(h, t) => simp(snoc),
+    }
+}
+
+/// A push is never empty, so its emptiness gives anything.
+theorem snocNil<V>(r: List<V>, y: V, p: Prop) where snoc(r, y) == Nil ==> p {
+    cases r {
+        Nil => simp(snoc),
+        Cons(z, q) => simp(snoc),
+    }
+}
+
+/// A push with at most one element was onto an empty list.
+theorem atMostOneSnocNil<V>(b: List<V>, y: V) where atMostOne(snoc(b, y)) ==> b == Nil {
+    cases b {
+        Nil => intro(h) rfl,
+        Cons(x, r) => simp(snoc, atMostOne) intro(h) apply snocNil exact h,
+    }
+}
+
+/// A pop of a list with at most one element leaves an empty list.
+theorem popAtMostOne<V>(a: List<V>, b: List<V>, t: Option<V>) where popped(a, b, t) ==> atMostOne(a) ==> b == Nil {
+    cases t {
+        None => simp(popped) intro(hp) intro(h) exact hp,
+        Some(y) => simp(popped) intro(hp) rw(hp) apply atMostOneSnocNil,
+    }
+}
+
+/// An arm that binds `Some(y)` of an option known `None` never runs.
+theorem someNone<V>(p: Prop, t: Option<V>, y: V) where t == None ==> t == Some(y) ==> p {
+    intro(h1) rw(h1)
+}
+
+/// A Bool a row bound to `y` answers `b` where it answers it.
+theorem condOf(x: Bool, y: Bool, b: Bool) where x == y ==> x == b ==> y == b {
+    intro(g) rw(g) intro(h) exact h
+}
+
+/// A list equal to a push is not empty.
+theorem eqSnocNotNil<V>(a: List<V>, xs: List<V>, v: V) where a == snoc(xs, v) ==> a != Nil {
+    intro(h) rw(h) apply snocNotNil
+}
+
+/// The last of a list equal to a push is the pushed value.
+theorem eqLastSnoc<V>(d: V, a: List<V>, xs: List<V>, v: V) where a == snoc(xs, v) ==> lastOf(d, a) == v {
+    intro(h) rw(h) apply lastSnoc
+}
+
+/// A pop that took `y` was of a nonempty list.
+theorem popNotNil<V>(a: List<V>, b: List<V>, t: Option<V>, y: V) where popped(a, b, t) ==> t == Some(y) ==> a != Nil {
+    cases t {
+        None => intro(hp) simp(),
+        Some(z) => simp(popped) intro(hp) rw(hp) intro(e) apply snocNotNil,
+    }
+}
+
+/// Before is transitive under a strict weak order.
+theorem weakTransitive<V>(r: fn(V, V) -> Bool, a: V, b: V, c: V) where weak(r) ==> r(a, b) == true ==> r(b, c) == true ==> r(a, c) == true {
+    simp(weak) intro(w) cases w {
+        intro(orders, split) => cases orders {
+            intro(irrefl, trans) => apply trans,
+        },
+    }
+}
+
+/// Anything falls before or after a pair in a strict weak order.
+theorem weakSplit<V>(r: fn(V, V) -> Bool, a: V, b: V, c: V) where weak(r) ==> r(a, c) == true ==> r(a, b) == true || r(b, c) == true {
+    simp(weak) intro(w) cases w {
+        intro(orders, split) => apply split,
+    }
+}
+
+/// `false == true` gives anything.
+theorem falseTrue(p: Prop) where false == true ==> p {
+    simp()
+}
+
+/// A Bool whose truth would make a false one true is false.
+theorem falseOf(x: Bool, q: Bool) where (x == true ==> q == true) ==> q == false ==> x == false {
+    cases q {
+        true => intro(f) simp(),
+        false => cases x {
+            true => intro(f) intro(n) apply falseTrue apply f rfl,
+            false => intro(f) intro(n) rfl,
+        },
+    }
+}
+
+/// `b` is not before `a` where that would put `a` before itself, and it
+/// is not.
+theorem afterBefore<V>(r: fn(V, V) -> Bool, a: V, b: V) where (r(b, a) == true ==> r(a, a) == true) ==> r(a, a) == false ==> r(b, a) == false {
+    intro(f) intro(n) apply falseOf exact f exact n
+}
+
+/// Nothing is after itself.
+theorem notAfterRefl<V>(r: fn(V, V) -> Bool, a: V) where weak(r) ==> notAfter(r, a, a) {
+    simp(notAfter) apply weakIrreflexive
+}
+
+/// What is before is not after.
+theorem notAfterOfPrecedes<V>(r: fn(V, V) -> Bool, a: V, b: V) where weak(r) ==> precedes(r, a, b) ==> notAfter(r, a, b) {
+    simp(precedes, notAfter) intro(w) intro(h) apply afterBefore intro(e) apply weakTransitive exact w exact h exact e apply weakIrreflexive exact w
+}
+
+/// Either of two equal truths gives it.
+theorem orSame(z: Bool) where z == true || z == true ==> z == true {
+    intro(h) cases h {
+        inl(a) => exact a,
+        inr(b) => exact b,
+    }
+}
+
+/// A Bool whose truth would make one of two false ones true is false.
+theorem falseOfOr(x: Bool, p: Bool, q: Bool) where (x == true ==> p == true || q == true) ==> p == false ==> q == false ==> x == false {
+    cases p {
+        true => intro(f) simp(),
+        false => cases q {
+            true => intro(f) intro(hp) simp(),
+            false => cases x {
+                true => intro(f) intro(hp) intro(hq) apply falseTrue apply orSame apply f rfl,
+                false => intro(f) intro(hp) intro(hq) rfl,
+            },
+        },
+    }
+}
+
+/// `c` is not before `a` where a split through `b` would put `c` before
+/// `b` or `b` before `a`, and neither is.
+theorem notBeforeBy<V>(r: fn(V, V) -> Bool, a: V, b: V, c: V) where (r(c, a) == true ==> r(c, b) == true || r(b, a) == true) ==> r(c, b) == false ==> r(b, a) == false ==> r(c, a) == false {
+    intro(f) intro(h1) intro(h2) apply falseOfOr exact f exact h1 exact h2
+}
+
+/// Not after is transitive.
+theorem notAfterTrans<V>(r: fn(V, V) -> Bool, a: V, b: V, c: V) where weak(r) ==> r(b, a) == false ==> r(c, b) == false ==> r(c, a) == false {
+    intro(w) intro(h1) intro(h2) apply notBeforeBy intro(e) apply weakSplit exact w exact e exact h2 exact h1
+}
+
+/// A Bool both true and false gives anything.
+theorem bothTrueFalse(y: Bool, p: Prop) where y == true ==> y == false ==> p {
+    cases y {
+        true => intro(a) simp(),
+        false => simp(),
+    }
+}
+
+/// The left of two truths, where the right is false.
+theorem orLeft(x: Bool, y: Bool) where x == true || y == true ==> y == false ==> x == true {
+    intro(h) cases h {
+        inl(a) => intro(n) exact a,
+        inr(b) => intro(n) apply bothTrueFalse exact b exact n,
+    }
+}
+
+/// The right of two truths, where the left is false.
+theorem orRight(x: Bool, y: Bool) where y == true || x == true ==> y == false ==> x == true {
+    intro(h) cases h {
+        inl(a) => intro(n) apply bothTrueFalse exact a exact n,
+        inr(b) => intro(n) exact b,
+    }
+}
+
+/// Before, then not after, is before.
+theorem precedesNotAfter<V>(r: fn(V, V) -> Bool, a: V, b: V, c: V) where weak(r) ==> r(a, b) == true ==> r(c, b) == false ==> r(a, c) == true {
+    intro(w) intro(h1) intro(h2) apply orLeft apply weakSplit exact w exact h1 exact h2
+}
+
+/// Not after, then before, is before.
+theorem notAfterPrecedes<V>(r: fn(V, V) -> Bool, a: V, b: V, c: V) where weak(r) ==> r(b, a) == false ==> r(b, c) == true ==> r(a, c) == true {
+    intro(w) intro(h1) intro(h2) apply orRight apply weakSplit exact w exact h2 exact h1
+}
+
+/// Before is transitive.
+theorem precedesTrans<V>(r: fn(V, V) -> Bool, a: V, b: V, c: V) where weak(r) ==> precedes(r, a, b) ==> precedes(r, b, c) ==> precedes(r, a, c) {
+    simp(precedes) intro(w) intro(h1) intro(h2) apply weakTransitive exact w exact h1 exact h2
+}
+
+/// Both of two propositions.
+theorem bothOf(p: Prop, q: Prop) where p ==> q ==> p && q {
+    intro(a) intro(b) apply intro exact a exact b
+}
+
+/// Either of two propositions, in the other order.
+theorem orSwap(p: Prop, q: Prop) where q || p ==> p || q {
+    intro(h) cases h {
+        inl(x) => apply inr exact x,
+        inr(y) => apply inl exact y,
+    }
+}
+
+/// A strict weak order reversed is one.
+theorem weakFlipped<V>(r: fn(V, V) -> Bool) where weak(r) ==> weak(flipped(r)) {
+    intro(w) simp(weak, flipped) apply intro apply intro
+    intro(a) simp(flipped) apply weakIrreflexive exact w
+    intro(a) intro(b) intro(c) simp(flipped) intro(h1) intro(h2) apply weakTransitive exact w exact h2 exact h1
+    intro(a) intro(b) intro(c) simp(flipped) intro(h) apply orSwap apply weakSplit exact w exact h
+}
+
+/// Whether `a` is before `b` by `ks` in turn: the first key on which they
+/// differ decides.
+export fn keysBefore<V>(ks: List<fn(V, V) -> Bool>, a: V, b: V) -> Bool {
+    return match ks {
+        Nil => false,
+        Cons(k, rest) => k(a, b) || (!k(b, a) && keysBefore(rest, a, b)),
+    }
+}
+
+/// The order that compares by `ks` in turn.
+export fn lexicographic<V>(ks: List<fn(V, V) -> Bool>) -> fn(V, V) -> Bool {
+    return (a, b) -> keysBefore(ks, a, b)
+}
+
+/// No keys order nothing, a strict weak order.
+theorem weakNoKeys<V>(ks: List<fn(V, V) -> Bool>) where ks == Nil ==> weak(lexicographic(ks)) {
+    intro(e) rw(e) simp(weak) apply intro apply intro
+    intro(a) simp(lexicographic, keysBefore)
+    intro(a) intro(b) intro(c) simp(lexicographic, keysBefore)
+    intro(a) intro(b) intro(c) simp(lexicographic, keysBefore)
+}
+
+/// An `||` that holds has a side that holds.
+theorem orHolds(x: Bool, y: Bool) where (x || y) == true ==> x == true || y == true {
+    cases x {
+        true => intro(h) apply inl rfl,
+        false => cases y {
+            true => intro(h) apply inr rfl,
+            false => simp(),
+        },
+    }
+}
+
+/// An `&&` that holds has both sides holding.
+theorem andHolds(x: Bool, y: Bool) where (x && y) == true ==> x == true && y == true {
+    cases x {
+        true => cases y {
+            true => intro(h) apply intro rfl rfl,
+            false => simp(),
+        },
+        false => simp(),
+    }
+}
+
+/// A `!` that holds is of a false Bool.
+theorem notHolds(x: Bool) where (!x) == true ==> x == false {
+    cases x {
+        true => simp(),
+        false => intro(h) rfl,
+    }
+}
+
+/// An `||` holds where its left side does.
+theorem orOfLeft(x: Bool, y: Bool) where x == true ==> (x || y) == true {
+    intro(h) rw(h) rfl
+}
+
+/// An `||` holds where its right side does.
+theorem orOfRight(x: Bool, y: Bool) where y == true ==> (x || y) == true {
+    intro(h) rw(h) cases x {
+        true => rfl,
+        false => rfl,
+    }
+}
+
+/// `!x && y` holds where `x` is false and `y` holds.
+theorem notAndOf(x: Bool, y: Bool) where x == false ==> y == true ==> (!x && y) == true {
+    intro(h1) intro(h2) rw(h1) rw(h2) rfl
+}
+
+/// A lexicographic order puts nothing before itself.
+theorem keysIrreflexive<V>(ks: List<fn(V, V) -> Bool>, a: V) where weak(lexicographic(ks)) ==> keysBefore(ks, a, a) == false {
+    intro(w) apply weakIrreflexive exact w
+}
+
+/// A Bool that is not true is false.
+theorem falseOfNot(x: Bool) where x != true ==> x == false {
+    cases x {
+        true => simp(),
+        false => intro(h) rfl,
+    }
+}
+
+/// A false Bool is not true.
+theorem notOfFalse(x: Bool) where x == false ==> x != true {
+    intro(h) rw(h)
+}
+
+/// The right of two truths, where the left is not true.
+theorem orRightNot(x: Bool, y: Bool) where y == true || x == true ==> y != true ==> x == true {
+    intro(h) cases h {
+        inl(a) => intro(n) simp(),
+        inr(b) => intro(n) exact b,
+    }
+}
+
+/// What a strict weak order puts before `c`, not after `b`, `b` is
+/// before `c`.
+theorem splitRight<V>(r: fn(V, V) -> Bool, a: V, b: V, c: V) where weak(r) ==> r(a, c) == true ==> r(a, b) != true ==> r(b, c) == true {
+    intro(w) intro(h) intro(n) apply orRightNot apply weakSplit exact w exact h exact n
+}
+
+/// Not before is transitive, as not after.
+theorem notBeforeTrans<V>(r: fn(V, V) -> Bool, a: V, b: V, c: V) where weak(r) ==> r(b, a) != true ==> r(c, b) != true ==> r(c, a) != true {
+    intro(w) intro(h1) intro(h2) intro(f) apply h1 apply splitRight exact w exact f exact h2
+}
+
+/// Either disjunct of each side's second part, where both guards hold.
+theorem eitherTail(x: Prop, y: Prop, p1: Prop, q1: Prop, p2: Prop, q2: Prop) where q1 || q2 ==> p1 ==> p2 ==> (x || p1 && q1) || (y || p2 && q2) {
+    intro(h) intro(g1) intro(g2) cases h {
+        inl(a) => apply inl apply inr apply intro exact g1 exact a,
+        inr(b) => apply inr apply inr apply intro exact g2 exact b,
+    }
+}
+
+/// Keys in turn split where the first key and the rest do.
+theorem keysSplit<V>(k: fn(V, V) -> Bool, rest: List<fn(V, V) -> Bool>, a: V, b: V, c: V) where weak(k) ==> weak(lexicographic(rest)) ==> keysBefore(Cons(k, rest), a, c) == true ==> keysBefore(Cons(k, rest), a, b) == true || keysBefore(Cons(k, rest), b, c) == true {
+    intro(wk) intro(wl) simp(keysBefore) intro(h) cases h {
+        inl(x) => cases k(a, b) {
+            true (e) => apply inl apply inl exact e,
+            false (e) => apply inr apply inl apply splitRight exact wk exact x exact e,
+        },
+        inr(x) => cases x {
+            intro(x1, x2) => cases k(a, b) {
+                true (e1) => apply inl apply inl exact e1,
+                false (e1) => cases k(b, a) {
+                    true (e2) => apply inr apply inl apply precedesNotAfter exact wk exact e2 apply falseOfNot exact x1,
+                    false (e2) => cases k(b, c) {
+                        true (e3) => apply inr apply inl exact e3,
+                        false (e3) => apply eitherTail apply weakSplit exact wl exact x2 exact e2 intro(f) apply x1 apply precedesNotAfter exact wk exact f apply falseOfNot exact e1,
+                    },
+                },
+            },
+        },
+    }
+}
+
+/// Keys in turn are a strict weak order where the first key and the rest
+/// are.
+theorem weakKeys<V>(k: fn(V, V) -> Bool, rest: List<fn(V, V) -> Bool>) where weak(k) ==> weak(lexicographic(rest)) ==> weak(lexicographic(Cons(k, rest))) {
+    intro(wk) intro(wl) simp(weak) apply intro apply intro
+    intro(a) apply falseOfNot simp(lexicographic, keysBefore) intro(h) cases h {
+        inl(x) => apply bothTrueFalse exact x apply weakIrreflexive exact wk,
+        inr(y) => cases y {
+            intro(y1, y2) => apply bothTrueFalse exact y2 apply keysIrreflexive exact wl,
+        },
+    }
+    intro(a) intro(b) intro(c) simp(lexicographic, keysBefore) intro(h1) intro(h2) cases h1 {
+        inl(x) => cases h2 {
+            inl(y) => apply inl apply weakTransitive exact wk exact x exact y,
+            inr(y) => cases y {
+                intro(y1, y2) => apply inl apply precedesNotAfter exact wk exact x apply falseOfNot exact y1,
+            },
+        },
+        inr(x) => cases x {
+            intro(x1, x2) => cases h2 {
+                inl(y) => apply inl apply notAfterPrecedes exact wk apply falseOfNot exact x1 exact y,
+                inr(y) => cases y {
+                    intro(y1, y2) => apply inr apply intro apply notBeforeTrans exact wk exact x1 exact y1 apply weakTransitive exact wl exact x2 exact y2,
+                },
+            },
+        },
+    }
+    intro(a) intro(b) intro(c) simp(lexicographic) apply keysSplit exact wk exact wl
+}
+
+/// Nothing is below itself.
+theorem belowIrreflexive(n: Nat) where below(n, n) == false {
+    induction n {
+        Zero => simp(below),
+        Succ(m), ih => simp(below, ih),
+    }
+}
+
+/// Below is transitive.
+theorem belowTransitive(k: Nat) where forall i: Nat, forall j: Nat, below(i, j) == true ==> below(j, k) == true ==> below(i, k) == true {
+    induction k {
+        Zero => intro(i) intro(j) intro(h1) simp(below),
+        Succ(m), ih => intro(i) cases i {
+            Zero => intro(j) cases j {
+                Zero => simp(below),
+                Succ(j2) => simp(below) intro(h1) intro(h2) rfl,
+            },
+            Succ(i2) => intro(j) cases j {
+                Zero => simp(below),
+                Succ(j2) => simp(below) intro(h1) intro(h2) apply ih exact h1 exact h2,
+            },
+        },
+    }
+}
+
+/// Anything is above `i` or below `k` where `i` is below `k`.
+theorem belowSplit(k: Nat) where forall i: Nat, forall j: Nat, below(i, k) == true ==> below(i, j) == true || below(j, k) == true {
+    induction k {
+        Zero => intro(i) intro(j) simp(below),
+        Succ(m), ih => intro(i) cases i {
+            Zero => intro(j) cases j {
+                Zero => simp(below) intro(h) apply inr rfl,
+                Succ(j2) => simp(below) intro(h) apply inl rfl,
+            },
+            Succ(i2) => intro(j) cases j {
+                Zero => simp(below) intro(h) apply inr rfl,
+                Succ(j2) => simp(below) apply ih,
+            },
+        },
+    }
+}
+
+/// Whether `x < y`, by sign and then by the natural number each holds.
+export fn intBefore(x: Int, y: Int) -> Bool {
+    return match x {
+        OfNat(a) => match y {
+            OfNat(b) => below(a, b),
+            NegSucc(b) => false,
+        },
+        NegSucc(a) => match y {
+            OfNat(b) => true,
+            NegSucc(b) => below(b, a),
+        },
+    }
+}
+
+/// No integer is below itself.
+theorem intIrreflexive(x: Int) where intBefore(x, x) == false {
+    cases x {
+        OfNat(a) => simp(intBefore, belowIrreflexive),
+        NegSucc(a) => simp(intBefore, belowIrreflexive),
+    }
+}
+
+/// Integer order is transitive.
+theorem intTransitive(x: Int, y: Int, z: Int) where intBefore(x, y) == true ==> intBefore(y, z) == true ==> intBefore(x, z) == true {
+    cases x {
+        OfNat(a) => cases y {
+            OfNat(b) => cases z {
+                OfNat(c) => simp(intBefore) intro(h1) intro(h2) apply belowTransitive exact h1 exact h2,
+                NegSucc(c) => simp(intBefore) intro(h1) intro(h2) simp(),
+            },
+            NegSucc(b) => simp(intBefore),
+        },
+        NegSucc(a) => cases y {
+            OfNat(b) => cases z {
+                OfNat(c) => simp(intBefore) intro(h1) intro(h2) rfl,
+                NegSucc(c) => simp(intBefore) intro(h1) intro(h2) simp(),
+            },
+            NegSucc(b) => cases z {
+                OfNat(c) => simp(intBefore) intro(h1) intro(h2) rfl,
+                NegSucc(c) => simp(intBefore) intro(h1) intro(h2) apply belowTransitive exact h2 exact h1,
+            },
+        },
+    }
+}
+
+/// Any integer is above `x` or below `z` where `x` is below `z`.
+theorem intSplit(x: Int, y: Int, z: Int) where intBefore(x, z) == true ==> intBefore(x, y) == true || intBefore(y, z) == true {
+    cases x {
+        OfNat(a) => cases z {
+            OfNat(c) => cases y {
+                OfNat(b) => simp(intBefore) apply belowSplit,
+                NegSucc(b) => simp(intBefore) intro(h) apply inr rfl,
+            },
+            NegSucc(c) => simp(intBefore),
+        },
+        NegSucc(a) => cases z {
+            OfNat(c) => cases y {
+                OfNat(b) => simp(intBefore) intro(h) apply inl rfl,
+                NegSucc(b) => simp(intBefore) intro(h) apply inr rfl,
+            },
+            NegSucc(c) => cases y {
+                OfNat(b) => simp(intBefore) intro(h) apply inl rfl,
+                NegSucc(b) => simp(intBefore) intro(h) apply orSwap apply belowSplit exact h,
+            },
+        },
+    }
+}
+
+/// An integer key: `a` before `b` where `g(a) < g(b)`.
+export fn intKey<V>(g: fn(V) -> Int) -> fn(V, V) -> Bool {
+    return (a, b) -> intBefore(g(a), g(b))
+}
+
+/// An integer key is a strict weak order.
+theorem weakIntKey<V>(g: fn(V) -> Int) where weak(intKey(g)) {
+    simp(weak) apply intro apply intro
+    intro(a) simp(intKey) apply intIrreflexive
+    intro(a) intro(b) intro(c) simp(intKey) intro(h1) intro(h2) apply intTransitive exact h1 exact h2
+    intro(a) intro(b) intro(c) simp(intKey) apply intSplit
+}
+
+/// Whether `x` is before `y` where `false` is before `true`.
+export fn boolBefore(x: Bool, y: Bool) -> Bool {
+    return !x && y
+}
+
+/// No Bool is before itself.
+theorem boolIrreflexive(x: Bool) where boolBefore(x, x) == false {
+    cases x {
+        true => simp(boolBefore),
+        false => simp(boolBefore),
+    }
+}
+
+/// `false` before `true` is transitive.
+theorem boolTransitive(x: Bool, y: Bool, z: Bool) where boolBefore(x, y) == true ==> boolBefore(y, z) == true ==> boolBefore(x, z) == true {
+    cases y {
+        true => simp(boolBefore) intro(h1) intro(h2) cases h2 {
+            intro(p, q) => simp(),
+        },
+        false => simp(boolBefore) intro(h1) cases h1 {
+            intro(p, q) => simp(),
+        },
+    }
+}
+
+/// Any Bool is after `x` or before `z` where `x` is before `z`.
+theorem boolSplit(x: Bool, y: Bool, z: Bool) where boolBefore(x, z) == true ==> boolBefore(x, y) == true || boolBefore(y, z) == true {
+    cases x {
+        true => simp(boolBefore) intro(h) cases h {
+            intro(p, q) => simp(),
+        },
+        false => cases y {
+            true => simp(boolBefore) intro(h) apply inl apply intro simp() rfl,
+            false => simp(boolBefore) intro(h) apply inr exact h,
+        },
+    }
+}
+
+/// A Bool key: `false` before `true`.
+export fn boolKey<V>(g: fn(V) -> Bool) -> fn(V, V) -> Bool {
+    return (a, b) -> boolBefore(g(a), g(b))
+}
+
+/// A Bool key is a strict weak order.
+theorem weakBoolKey<V>(g: fn(V) -> Bool) where weak(boolKey(g)) {
+    simp(weak) apply intro apply intro
+    intro(a) simp(boolKey) apply boolIrreflexive
+    intro(a) intro(b) intro(c) simp(boolKey) intro(h1) intro(h2) apply boolTransitive exact h1 exact h2
+    intro(a) intro(b) intro(c) simp(boolKey) apply boolSplit
+}
+
+/// `below` is a strict weak order on `Nat`.
+theorem weakBelow() where weak(below) {
+    simp(weak) apply intro apply intro
+    intro(a) apply belowIrreflexive
+    intro(a) intro(b) intro(c) intro(h1) intro(h2) apply belowTransitive exact h1 exact h2
+    intro(a) intro(b) intro(c) apply belowSplit
+}
+
+/// Whether the bytes `xs` are before `ys`: the first byte on which they
+/// differ decides, and a prefix is before what extends it.
+export fn bytesBefore(xs: List<Nat>, ys: List<Nat>) -> Bool {
+    return match xs {
+        Nil => match ys {
+            Nil => false,
+            Cons(y, yr) => true,
+        },
+        Cons(x, xr) => match ys {
+            Nil => false,
+            Cons(y, yr) => below(x, y) || (!below(y, x) && bytesBefore(xr, yr)),
+        },
+    }
+}
+
+/// No bytes are before themselves.
+theorem bytesIrreflexive(xs: List<Nat>) where bytesBefore(xs, xs) == false {
+    induction xs {
+        Nil => simp(bytesBefore),
+        Cons(x, xr), ih => simp(bytesBefore, belowIrreflexive, ih),
+    }
+}
+
+/// Byte order is transitive.
+theorem bytesTransitive(xs: List<Nat>) where forall ys: List<Nat>, forall zs: List<Nat>, bytesBefore(xs, ys) == true ==> bytesBefore(ys, zs) == true ==> bytesBefore(xs, zs) == true {
+    induction xs {
+        Nil => intro(ys) cases ys {
+            Nil => intro(zs) simp(bytesBefore),
+            Cons(y, yr) => intro(zs) cases zs {
+                Nil => simp(bytesBefore) intro(h1) simp(),
+                Cons(z, zr) => simp(bytesBefore) intro(h1) intro(h2) rfl,
+            },
+        },
+        Cons(x, xr), ih => intro(ys) cases ys {
+            Nil => intro(zs) simp(bytesBefore),
+            Cons(y, yr) => intro(zs) cases zs {
+                Nil => simp(bytesBefore) intro(h1) simp(),
+                Cons(z, zr) => simp(bytesBefore) intro(h1) intro(h2) cases h1 {
+                    inl(p) => cases h2 {
+                        inl(q) => apply inl apply weakTransitive apply weakBelow exact p exact q,
+                        inr(q) => cases q {
+                            intro(q1, q2) => apply inl apply precedesNotAfter apply weakBelow exact p apply falseOfNot exact q1,
+                        },
+                    },
+                    inr(p) => cases p {
+                        intro(p1, p2) => cases h2 {
+                            inl(q) => apply inl apply notAfterPrecedes apply weakBelow apply falseOfNot exact p1 exact q,
+                            inr(q) => cases q {
+                                intro(q1, q2) => apply inr apply intro apply notBeforeTrans apply weakBelow exact p1 exact q1 apply ih exact p2 exact q2,
+                            },
+                        },
+                    },
+                },
+            },
+        },
+    }
+}
+
+/// A split of bytes that start with a byte each, where their rests split.
+theorem bytesSplitStep(x: Nat, y: Nat, z: Nat, xr: List<Nat>, yr: List<Nat>, zr: List<Nat>) where (bytesBefore(xr, zr) == true ==> bytesBefore(xr, yr) == true || bytesBefore(yr, zr) == true) ==> bytesBefore(Cons(x, xr), Cons(z, zr)) == true ==> bytesBefore(Cons(x, xr), Cons(y, yr)) == true || bytesBefore(Cons(y, yr), Cons(z, zr)) == true {
+    intro(ih) simp(bytesBefore) intro(h) cases h {
+        inl(p) => cases below(x, y) {
+            true (e) => apply inl apply inl exact e,
+            false (e) => apply inr apply inl apply splitRight apply weakBelow exact p exact e,
+        },
+        inr(p) => cases p {
+            intro(p1, p2) => cases below(x, y) {
+                true (e1) => apply inl apply inl exact e1,
+                false (e1) => cases below(y, x) {
+                    true (e2) => apply inr apply inl apply precedesNotAfter apply weakBelow exact e2 apply falseOfNot exact p1,
+                    false (e2) => cases below(y, z) {
+                        true (e3) => apply inr apply inl exact e3,
+                        false (e3) => apply eitherTail apply ih exact p2 exact e2 intro(f) apply p1 apply precedesNotAfter apply weakBelow exact f apply falseOfNot exact e1,
+                    },
+                },
+            },
+        },
+    }
+}
+
+/// Any bytes are after `xs` or before `zs` where `xs` is before `zs`.
+theorem bytesSplit(xs: List<Nat>) where forall ys: List<Nat>, forall zs: List<Nat>, bytesBefore(xs, zs) == true ==> bytesBefore(xs, ys) == true || bytesBefore(ys, zs) == true {
+    induction xs {
+        Nil => intro(ys) cases ys {
+            Nil => intro(zs) cases zs {
+                Nil => simp(bytesBefore),
+                Cons(z, zr) => simp(bytesBefore) intro(h) apply inr rfl,
+            },
+            Cons(y, yr) => intro(zs) simp(bytesBefore) intro(h) apply inl rfl,
+        },
+        Cons(x, xr), ih => intro(ys) cases ys {
+            Nil => intro(zs) cases zs {
+                Nil => simp(bytesBefore),
+                Cons(z, zr) => simp(bytesBefore) intro(h) apply inr rfl,
+            },
+            Cons(y, yr) => intro(zs) cases zs {
+                Nil => simp(bytesBefore),
+                Cons(z, zr) => apply bytesSplitStep apply ih,
+            },
+        },
+    }
+}
+
+/// A byte-string key, compared bytewise.
+export fn bytesKey<V>(g: fn(V) -> List<Nat>) -> fn(V, V) -> Bool {
+    return (a, b) -> bytesBefore(g(a), g(b))
+}
+
+/// A byte-string key is a strict weak order.
+theorem weakBytesKey<V>(g: fn(V) -> List<Nat>) where weak(bytesKey(g)) {
+    simp(weak) apply intro apply intro
+    intro(a) simp(bytesKey) apply bytesIrreflexive
+    intro(a) intro(b) intro(c) simp(bytesKey) intro(h1) intro(h2) apply bytesTransitive exact h1 exact h2
+    intro(a) intro(b) intro(c) simp(bytesKey) apply bytesSplit
+}
+
+/// The last of a list a pop took `y` from is `y`.
+theorem popLastEq<V>(d: V, a: List<V>, b: List<V>, t: Option<V>, y: V) where popped(a, b, t) ==> t == Some(y) ==> lastOf(d, a) == y {
+    cases t {
+        None => intro(hp) simp(),
+        Some(z) => simp(popped) intro(hp) rw(hp) simp(lastSnoc),
+    }
+}
+
+/// A guarded frame keeps an atom at a key other than the call's.
+theorem frameKeep<S, K>(f: fn(S, K) -> Bool, s: S, t: S, k: K, j: K, b: Bool) where (forall i: K, i != k ==> f(t, i) == f(s, i)) ==> f(s, j) == b ==> j != k ==> f(t, j) == b {
+    intro(fr) intro(h) intro(ne) rw(fr) exact h
+}
+
+/// A frame that keeps every key keeps every atom.
+theorem everyKeep<S, K>(f: fn(S, K) -> Bool, s: S, t: S, j: K, b: Bool) where (forall i: K, f(t, i) == f(s, i)) ==> f(s, j) == b ==> f(t, j) == b {
+    intro(fr) intro(h) rw(fr) exact h
+}
+
+/// A guarded frame keeps the key `j` where the atom at its own key has the
+/// same truth before and after.
+theorem frameSameAt<S, K: Eq>(f: fn(S, K) -> Bool, s: S, t: S, k: K, c: Bool, j: K) where (forall i: K, i != k ==> f(t, i) == f(s, i)) ==> f(s, k) == c ==> f(t, k) == c ==> f(t, j) == f(s, j) {
+    intro(fr) intro(hb) intro(ha) cases j == k {
+        true (e) => rw(e) rw(ha) rw(hb),
+        false (e) => apply fr exact e,
+    }
+}
+
+/// A guarded frame keeps every key where the atom at its own key has the
+/// same truth before and after (`m[k] = v` at a key `m` holds).
+theorem frameSame<S, K: Eq>(f: fn(S, K) -> Bool, s: S, t: S, k: K, c: Bool) where (forall i: K, i != k ==> f(t, i) == f(s, i)) ==> f(s, k) == c ==> f(t, k) == c ==> forall j: K, f(t, j) == f(s, j) {
+    intro(fr) intro(hb) intro(ha) intro(j) apply frameSameAt exact fr exact hb exact ha
+}
+
+/// Keeping every key composes.
+theorem sameTrans<S, K>(f: fn(S, K) -> Bool, o: S, s: S, t: S) where (forall j: K, f(t, j) == f(s, j)) ==> (forall j: K, f(s, j) == f(o, j)) ==> forall j: K, f(t, j) == f(o, j) {
+    intro(a) intro(b) intro(j) rw(a) rw(b)
 }

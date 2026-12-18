@@ -98,3 +98,117 @@ fn weak<V>(r: fn(V, V) -> Bool) -> Prop
 `r` is a strict weak order, as a `before` relation: nothing is before
 itself, before is transitive, and anything falls before or after a
 pair in order.
+
+## lastFrom
+
+```vyrn
+fn lastFrom<V>(h: V, t: List<V>) -> V
+```
+
+The last of `h` and the elements of `t` after it.
+
+## lastOf
+
+```vyrn
+fn lastOf<V>(d: V, xs: List<V>) -> V
+```
+
+The last element of `xs`, or `d` where it is empty.
+
+## atMostOne
+
+```vyrn
+fn atMostOne<V>(xs: List<V>) -> Prop
+```
+
+At most one element: every order holds of it.
+
+## precedes
+
+```vyrn
+fn precedes<V>(r: fn(V, V) -> Bool, a: V, b: V) -> Prop
+```
+
+`a` is before `b` under `r`.
+
+## notAfter
+
+```vyrn
+fn notAfter<V>(r: fn(V, V) -> Bool, a: V, b: V) -> Prop
+```
+
+`a` is not after `b` under `r`.
+
+## flipped
+
+```vyrn
+fn flipped<V>(r: fn(V, V) -> Bool) -> fn(V, V) -> Bool
+```
+
+`r` with its operands swapped: the order reversed.
+
+## keysBefore
+
+```vyrn
+fn keysBefore<V>(ks: List<fn(V, V) -> Bool>, a: V, b: V) -> Bool
+```
+
+Whether `a` is before `b` by `ks` in turn: the first key on which they
+differ decides.
+
+## lexicographic
+
+```vyrn
+fn lexicographic<V>(ks: List<fn(V, V) -> Bool>) -> fn(V, V) -> Bool
+```
+
+The order that compares by `ks` in turn.
+
+## intBefore
+
+```vyrn
+fn intBefore(x: Int, y: Int) -> Bool
+```
+
+Whether `x < y`, by sign and then by the natural number each holds.
+
+## intKey
+
+```vyrn
+fn intKey<V>(g: fn(V) -> Int) -> fn(V, V) -> Bool
+```
+
+An integer key: `a` before `b` where `g(a) < g(b)`.
+
+## boolBefore
+
+```vyrn
+fn boolBefore(x: Bool, y: Bool) -> Bool
+```
+
+Whether `x` is before `y` where `false` is before `true`.
+
+## boolKey
+
+```vyrn
+fn boolKey<V>(g: fn(V) -> Bool) -> fn(V, V) -> Bool
+```
+
+A Bool key: `false` before `true`.
+
+## bytesBefore
+
+```vyrn
+fn bytesBefore(xs: List<Nat>, ys: List<Nat>) -> Bool
+```
+
+Whether the bytes `xs` are before `ys`: the first byte on which they
+differ decides, and a prefix is before what extends it.
+
+## bytesKey
+
+```vyrn
+fn bytesKey<V>(g: fn(V) -> List<Nat>) -> fn(V, V) -> Bool
+```
+
+A byte-string key, compared bytewise.

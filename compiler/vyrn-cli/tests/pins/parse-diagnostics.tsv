@@ -1978,7 +1978,7 @@ std/rpc.editor.vyrn	0	cbf29ce484222325	20	15	575d7f57c01048cb
 std/rpc.vyrn	0	cbf29ce484222325	20	17	a1dfec0fffc74b06
 std/runtime.vyrn	0	cbf29ce484222325	20	16	80e8e4d720563eb8
 std/scan.vyrn	0	cbf29ce484222325	20	17	224927c93be62a10
-std/seqmodel.vyrn	0	cbf29ce484222325	20	18	b19c4bf2ef9af33a
+std/seqmodel.vyrn	0	cbf29ce484222325	20	16	5272078dc6a8c203
 std/simd.vyrn	0	cbf29ce484222325	20	18	12e37874d6a91873
 std/slots.vyrn	0	cbf29ce484222325	20	18	a1bf56e3931c05b1
 std/storage.vyrn	0	cbf29ce484222325	20	16	b862f516f26904ab
