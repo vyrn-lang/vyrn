@@ -137,6 +137,13 @@ fn a_whole_body_proof_reads_a_field_array_bound_past_a_try() {
     holds("tries", "compiler/vyrn-cli/tests/cost/tries.vyrn");
 }
 
+/// An early return where two lengths differ leaves them equal for a later loop: `same` reads
+/// `b[i]` below `a.length`.
+#[test]
+fn a_whole_body_proof_reads_the_equality_an_early_return_leaves() {
+    holds("equal", "compiler/vyrn-cli/tests/cost/equal.vyrn");
+}
+
 /// A private function's entry fact, which each caller shows at its call,
 /// lets a whole-body proof read an index bound the callers keep.
 #[test]

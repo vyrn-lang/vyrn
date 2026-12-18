@@ -2977,11 +2977,11 @@ fn candidates(
         before.retain(|(y, p)| !written.iter().any(|w| w == y || p.reads(*w)));
     };
     // Each test's comparison where it holds and where it fails.
-    let mut tests: Vec<(usize, [Poly; 2])> = Vec::new();
+    let mut tests: Vec<(usize, [Vec<Poly>; 2])> = Vec::new();
     for s in ss {
         match s {
             Stmt::Set(x, e) => {
-                tests.retain(|(t, f)| t != x && !f.iter().any(|p| p.reads(*x)));
+                tests.retain(|(t, f)| t != x && !f.iter().flatten().any(|p| p.reads(*x)));
                 if let Some(f) = comparison(e) {
                     tests.push((*x, f));
                 }
@@ -3080,7 +3080,7 @@ fn candidates(
                         }),
                     _ => None,
                 };
-                if let Some(mut p) = past {
+                for mut p in past.into_iter().flatten() {
                     for (x, v) in before.iter().rev() {
                         if p.reads(*x) {
                             p = match p.subst(*x, v) {
@@ -3102,8 +3102,9 @@ fn candidates(
     }
 }
 
-/// The facts comparison `e` gives where it holds and where it fails.
-fn comparison(e: &Ex) -> Option<[Poly; 2]> {
+/// The facts comparison `e` gives where it holds and where it fails; an
+/// inequality gives none where it holds, as no conjunction states it.
+fn comparison(e: &Ex) -> Option<[Vec<Poly>; 2]> {
     let Ex::Op(op, a) = e else {
         return None;
     };
@@ -3111,8 +3112,10 @@ fn comparison(e: &Ex) -> Option<[Poly; 2]> {
     let lt = |x: &Poly, y: &Poly| y.plus(x, -1).shift(-1);
     let le = |x: &Poly, y: &Poly| y.plus(x, -1);
     match *op {
-        "Vyrn.Ex.lt" => Some([lt(&la, &lb), le(&lb, &la)]),
-        "Vyrn.Ex.le" => Some([le(&la, &lb), lt(&lb, &la)]),
+        "Vyrn.Ex.lt" => Some([vec![lt(&la, &lb)], vec![le(&lb, &la)]]),
+        "Vyrn.Ex.le" => Some([vec![le(&la, &lb)], vec![lt(&lb, &la)]]),
+        "Vyrn.Ex.eq" => Some([vec![le(&la, &lb), le(&lb, &la)], Vec::new()]),
+        "Vyrn.Ex.ne" => Some([Vec::new(), vec![le(&la, &lb), le(&lb, &la)]]),
         _ => None,
     }
 }
