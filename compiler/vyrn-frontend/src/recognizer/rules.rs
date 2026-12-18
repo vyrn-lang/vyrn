@@ -1434,6 +1434,7 @@ impl Recognizer<'_> {
                 && (me._params()? || (me.committed(p0) && me.expected("LParen")?))
                 && (me.eat(&Tok::Where) || (me.committed(p0) && me.expected("Where")?))
                 && (({ let old = std::mem::replace(&mut me.flags.nostruct, true); let hit = me._expr()?; me.flags.nostruct = old; hit }) || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?))
+                && ({ let _ = me._tactics()?; true })
                 && ({ let _ = me.eat(&Tok::Semi); true }))
             || { me.back(p0); false }
         });

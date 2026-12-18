@@ -40,17 +40,48 @@ impl<T: Eq> Eq for List<T> {
     }
 }
 
+/// The law of a fold that stops at the first `false`, as a derived `Eq`
+/// does: stopping at `p` or going on to `rest` is `p && rest`.
+theorem foldStop(p: Bool, rest: Bool) where (if !p { p } else { rest }) == (p && rest) {
+    cases p {
+        true => simp,
+        false => simp,
+    }
+}
+
 /// An `Eq` whose `==` is equality: a value equals itself, and two values
 /// it calls equal are the same value. A fact about a map's key reads it.
+///
+/// An impl that writes no proof is given these: they hold for an `==` that
+/// `Eq`'s derivation wrote over fields whose own `==` is lawful, by
+/// `foldStop`.
 export protocol LawfulEq: Eq {
-    theorem reflexive(a: Self) where a.eq(a) == true
-    theorem sound(a: Self) where forall b: Self, a.eq(b) == true ==> a == b
+    theorem reflexive(a: Self) where a.eq(a) == true {
+        cases a {
+            _ => simp(Self.eq, foldStop),
+        }
+    }
+
+    theorem sound(a: Self) where forall b: Self, a.eq(b) == true ==> a == b {
+        cases a {
+            _ => intro(b) cases b {
+                _ => simp(Self.eq, foldStop),
+            },
+        }
+    }
 }
 
 /// A `Hashable` whose `hash` gives values `==` calls equal the same hash,
 /// so a map finds a key by any value equal to it.
+///
+/// An impl that writes no proof is given one: `==` is equality by
+/// `LawfulEq`, so equal values are one value, with one hash.
 export protocol LawfulHash: Hashable + LawfulEq {
-    theorem respects(a: Self) where forall b: Self, a.eq(b) == true ==> a.hash() == b.hash()
+    theorem respects(a: Self) where forall b: Self, a.eq(b) == true ==> a.hash() == b.hash() {
+        intro(b)
+        intro(h)
+        rw(Self.sound)
+    }
 }
 
 impl LawfulEq for Nat {
@@ -222,13 +253,7 @@ impl LawfulEq for UInt64 {
 }
 
 /// `Int64` is the one run-time integer with a `hash`.
-impl LawfulHash for Int64 {
-    theorem respects {
-        intro(b)
-        intro(h)
-        rw(Int64.sound)
-    }
-}
+impl LawfulHash for Int64 {}
 
 /// A `String` is the list of its bytes, and its `==` the list's.
 impl LawfulEq for String {
@@ -245,10 +270,4 @@ impl LawfulEq for String {
 }
 
 /// A `String`'s hash respects its `==`.
-impl LawfulHash for String {
-    theorem respects {
-        intro(b)
-        intro(h)
-        rw(String.sound)
-    }
-}
+impl LawfulHash for String {}

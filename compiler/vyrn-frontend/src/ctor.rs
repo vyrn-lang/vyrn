@@ -594,7 +594,7 @@ fn derived_member(
         _ => return None,
     };
     let ret = own(&sig.ret);
-    let (acc, that_tag) = ("@acc", "@tag");
+    let (acc, that_tag) = ("@acc", "@that");
     // A derivation's expressions are the protocol's text; spelled out here,
     // each reports at the impl that asked for it, its binders replaced by
     // what they stand for.
@@ -614,36 +614,56 @@ fn derived_member(
     };
     let block = |stmts| Block { id: Id::NEW, stmts };
     // The statements of one record or variant: start, each field's step and
-    // its stop, then the finish.
-    let fold = |name: &str, tag: usize, parts: Vec<(Expr, Option<Expr>, String)>| {
-        let tag = Expr::int(tag as i64);
-        let start = at(&d.start.body, &d.start.binders, &[Expr::str(name), tag]);
-        let mut first = Stmt::let_(acc, start, line);
-        if let Stmt::Let { ty, mutable, .. } = &mut first {
-            (*ty, *mutable) = (Some(ret.clone()), !parts.is_empty());
+    // its stop, then the finish. Each value so far is a name of its own,
+    // `@acc0` to `@accN`, as the logic binds each name once.
+    let accs = |k: usize| format!("{acc}{k}");
+    let typed = |name: String, value, ty: &Type| {
+        let mut s = Stmt::let_(name, value, line);
+        if let Stmt::Let { ty: t, .. } = &mut s {
+            *t = Some(ty.clone());
         }
-        let mut stmts = vec![first];
+        s
+    };
+    let bind = |k: usize, value| typed(accs(k), value, &ret);
+    // A variant's index and a field's position are Int64 names, so a clause
+    // may call a member on one: `tag.hash()`.
+    let index = |n: String, k: usize| typed(n, Expr::int(k as i64), &Type::Int);
+    // Each is bound only where its clause names it.
+    let named_tag = d.start.binders.len() > 1;
+    let named_at = d.field.binders.len() > 3 + usize::from(other.is_some());
+    let fold = |name: &str, tag: usize, parts: Vec<(Expr, Option<Expr>, String)>| {
+        let mut stmts = Vec::new();
+        if named_tag {
+            stmts.push(index("@tag".into(), tag));
+        }
+        let tag = Expr::var("@tag", line);
+        let start = at(&d.start.body, &d.start.binders, &[Expr::str(name), tag]);
+        stmts.push(bind(0, start));
+        let n = parts.len();
         for (k, (a, b, field)) in parts.into_iter().enumerate() {
-            let mut with = vec![Expr::var(acc, line), a];
+            let mut with = vec![Expr::var(accs(k), line), a];
             with.extend(b);
-            with.extend([Expr::str(field), Expr::int(k as i64), Expr::str(name)]);
-            stmts.push(Stmt::Assign {
-                name: acc.into(),
-                value: at(&d.field.body, &d.field.binders, &with),
-                line,
-                id: Id::NEW,
-            });
-            if let Some(c) = &d.stop {
+            if named_at {
+                stmts.push(index(format!("@at{k}"), k));
+            }
+            let position = Expr::var(format!("@at{k}"), line);
+            with.extend([Expr::str(field), position, Expr::str(name)]);
+            stmts.push(bind(k + 1, at(&d.field.body, &d.field.binders, &with)));
+            // After the last field, a stop returns what the fold returns,
+            // unless a finish shapes that.
+            let last = k + 1 == n && d.finish.is_none();
+            if let Some(c) = d.stop.as_ref().filter(|_| !last) {
+                with[0] = Expr::var(accs(k + 1), line);
                 stmts.push(Stmt::If {
                     cond: at(c, &d.field.binders, &with),
-                    then_block: block(vec![Stmt::ret(Expr::var(acc, line), line)]),
+                    then_block: block(vec![Stmt::ret(Expr::var(accs(k + 1), line), line)]),
                     else_block: None,
                     line,
                     id: Id::NEW,
                 });
             }
         }
-        let done = Expr::var(acc, line);
+        let done = Expr::var(accs(n), line);
         let done = match &d.finish {
             Some(f) => at(&f.body, &f.binders, &[done]),
             None => done,
@@ -754,11 +774,35 @@ fn derived_member(
     })
 }
 
+/// Gives each impl the proof its protocol states for a theorem the impl
+/// does not prove: `impl LawfulEq for Point {}` proves `reflexive` by
+/// `LawfulEq`'s script, over `Point`.
+fn given_proofs(program: &mut Program) {
+    for b in &mut program.impls {
+        let Some(p) = program.protocols.iter().find(|p| p.name == b.protocol) else {
+            continue;
+        };
+        for t in p.theorems.iter().filter(|t| !t.tactics.is_empty()) {
+            let name = program.spellings.written(t.name.as_str());
+            if b.proofs.iter().any(|q| q.name == name) {
+                continue;
+            }
+            b.proofs.push(crate::ast::ImplProof {
+                name: name.to_string(),
+                tactics: t.tactics.clone(),
+                line: b.line,
+                col: b.col,
+            });
+        }
+    }
+}
+
 /// Adds each theorem an impl proves to [`Program::theorems`], or to
 /// [`Program::lemmas`] for an imported module's impl: its protocol's
 /// statement of it, of the impl's type, with the impl's tactics. It is
 /// named `T.name`, as a tactic cites it.
 pub fn proofs(program: &mut Program) {
+    given_proofs(program);
     let (mut out, mut lemmas) = (Vec::new(), Vec::new());
     for b in &program.impls {
         let Some(p) = program.protocols.iter().find(|p| p.name == b.protocol) else {

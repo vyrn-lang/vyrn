@@ -1988,7 +1988,8 @@ impl<'a> Build<'a> {
         let params = self.params(None);
         self.eat(&Tok::Where);
         let claim = self.expr();
-        // A protocol's theorem states no proof.
+        // A protocol's theorem may state the proof of an impl that writes
+        // none.
         let tactics = match self.eat(&Tok::LBrace) {
             true => self.proof(),
             false => Vec::new(),

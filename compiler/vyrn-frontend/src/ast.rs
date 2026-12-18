@@ -1461,8 +1461,14 @@ impl ImplBlock {
         let mut members = self.methods.iter().chain(&self.places);
         match members.next() {
             Some(f) => f.is_intrinsic || members.any(|f| f.is_intrinsic),
-            // A marker impl of a built-in type, unless it proves theorems.
-            None => self.proofs.is_empty() && crate::types::built_in_key(&self.ty).is_some(),
+            // A marker impl of a built-in type, of a protocol the machine
+            // knows. A source protocol's impl stays: its theorems are proved,
+            // by the impl or by the protocol's own proofs.
+            None => {
+                self.proofs.is_empty()
+                    && crate::types::built_in_key(&self.ty).is_some()
+                    && crate::prelude::protocol_named(&[], &self.protocol).is_some()
+            }
         }
     }
 

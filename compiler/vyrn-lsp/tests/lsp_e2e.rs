@@ -902,8 +902,11 @@ fn main() -> Int64 {
     }));
     let _ = client.read_notification("textDocument/publishDiagnostics");
     let hover = hover_value(&mut client, uri, 1, 2).expect("a hover on a derived impl");
-    assert!(hover.contains("acc = self.x == other.x"), "{hover}");
-    assert!(hover.contains("if !acc {"), "{hover}");
+    assert!(
+        hover.contains("let acc1: Bool = self.x == other.x"),
+        "{hover}"
+    );
+    assert!(hover.contains("if !acc1 {"), "{hover}");
 }
 
 /// The hover's `modify` is the only place that says `t.record(..)` mutates `t`.

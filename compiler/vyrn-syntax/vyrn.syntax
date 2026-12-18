@@ -265,8 +265,9 @@ PItem = doc* ( &'}'
              / PTheorem
              / PDerive
              / PMethod )
-// A theorem each impl proves: its statement, with no proof.
-PTheorem = &('theorem' ident) 'theorem' DeclName TypeBinder? Params 'where' +nostruct(Expr) ';'?
+// A theorem each impl proves: its statement, and the proof an impl that
+// writes none is given.
+PTheorem = &('theorem' ident) 'theorem' DeclName TypeBinder? Params 'where' +nostruct(Expr) Tactics? ';'?
 // How a member derives over a record's fields or an enum's payload, for an
 // impl that writes no members: the value it starts from, given the type's or
 // variant's name and index; the step each field folds in, given the value so

@@ -73,6 +73,7 @@ compiler/vyrn-cli/tests/check/a_declared_show_renders_in_all_three_renderers_2.v
 compiler/vyrn-cli/tests/check/a_declared_show_renders_in_all_three_renderers_3.vyrn	0	cbf29ce484222325	20	16	adbdff6de3bf2cc2
 compiler/vyrn-cli/tests/check/a_declared_show_renders_in_all_three_renderers_4.vyrn	0	cbf29ce484222325	20	18	d54639c2d0d9310a
 compiler/vyrn-cli/tests/check/a_default_must_have_the_members_declared_type.vyrn	0	cbf29ce484222325	20	19	1685a97b0ad899c7
+compiler/vyrn-cli/tests/check/a_derived_key_is_given_its_laws.vyrn	0	cbf29ce484222325	20	17	5734876ee7966a4e
 compiler/vyrn-cli/tests/check/a_derived_member_needs_each_fields_impl.vyrn	0	cbf29ce484222325	20	19	3add6162ac08ca49
 compiler/vyrn-cli/tests/check/a_derived_record_cannot_have_a_where_clause.vyrn	0	cbf29ce484222325	20	19	196b7910d61c0950
 compiler/vyrn-cli/tests/check/a_derived_type_chain_past_its_depth_limit_does_not_resolve.vyrn	0	cbf29ce484222325	20	19	b7c97365f503504e
@@ -403,6 +404,7 @@ compiler/vyrn-cli/tests/check/a_union_flattens_and_keeps_each_member_once_in_sou
 compiler/vyrn-cli/tests/check/a_union_has_no_constructor.vyrn	0	cbf29ce484222325	20	20	34362b2cb021a9e9
 compiler/vyrn-cli/tests/check/a_union_written_in_every_type_position_checks.vyrn	0	cbf29ce484222325	20	18	f86beefb7f8ae529
 compiler/vyrn-cli/tests/check/a_use_of_unsized_int_is_an_unknown_type.vyrn	0	cbf29ce484222325	20	16	066e968c7486723a
+compiler/vyrn-cli/tests/check/a_user_protocol_gives_its_theorems_proof.vyrn	0	cbf29ce484222325	20	20	9ec4d10faf3b7c21
 compiler/vyrn-cli/tests/check/a_user_scoped_type_in_module_state_is_refused.vyrn	0	cbf29ce484222325	20	18	1d9bb0d76f0c5fde
 compiler/vyrn-cli/tests/check/a_validated_record_is_no_member_of_a_union.vyrn	0	cbf29ce484222325	20	17	83ca03e6d6fecbe1
 compiler/vyrn-cli/tests/check/a_value_in_a_nested_store_takes_its_places_type.vyrn	0	cbf29ce484222325	20	16	28a7e057b5a354e0
@@ -512,6 +514,7 @@ compiler/vyrn-cli/tests/check/an_enum_is_no_member_of_a_union.vyrn	0	cbf29ce4842
 compiler/vyrn-cli/tests/check/an_enum_schema_needs_a_variant.vyrn	0	cbf29ce484222325	20	18	88e24d257c037c2e
 compiler/vyrn-cli/tests/check/an_enum_type_cannot_have_a_where_clause.vyrn	0	cbf29ce484222325	20	16	faa46b23d8360a1e
 compiler/vyrn-cli/tests/check/an_enum_with_no_variant_is_refused.vyrn	0	cbf29ce484222325	20	16	ecc15ff805be3f15
+compiler/vyrn-cli/tests/check/an_eq_that_skips_a_field_is_not_given_its_laws.vyrn	0	cbf29ce484222325	20	17	0ba6bcb7bfb08826
 compiler/vyrn-cli/tests/check/an_equal_result_of_an_unsorted_array_is_unsorted.vyrn	0	cbf29ce484222325	20	16	ddbafa38ec9de05e
 compiler/vyrn-cli/tests/check/an_exported_helper_states_the_facts_it_gives.vyrn	0	cbf29ce484222325	20	19	831f8c8933f31ccd
 compiler/vyrn-cli/tests/check/an_exported_helper_that_states_its_order_can_be_searched.vyrn	0	cbf29ce484222325	20	18	f6c707c33a307bdc
@@ -1937,7 +1940,7 @@ std/json5.vyrn	0	cbf29ce484222325	20	18	ac4decb75dfa71c6
 std/jsondec.vyrn	0	cbf29ce484222325	20	18	183102fed6b15aa7
 std/jsonread.vyrn	0	cbf29ce484222325	20	19	088431349d566aa3
 std/keys.vyrn	0	cbf29ce484222325	20	17	f677402895146b1f
-std/lawful.vyrn	0	cbf29ce484222325	20	20	bf7fbcb4bf3bd176
+std/lawful.vyrn	0	cbf29ce484222325	20	18	75f43ed7699a932c
 std/log.vyrn	0	cbf29ce484222325	20	18	0bca4979b5b39ecf
 std/logic.vyrn	0	cbf29ce484222325	20	19	2b9387e8a547ba3d
 std/map.vyrn	0	cbf29ce484222325	20	20	a67fe4e7280a2e43
