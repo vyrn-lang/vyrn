@@ -895,7 +895,19 @@ impl Project {
         source: &str,
         host_calls: &'static [&'static str],
     ) -> Result<Loaded, String> {
-        self.loaded(root, source, host_calls, &|_| false)
+        let loaded = self.loaded(root, source, host_calls, &|_| false)?;
+        // A check that proved the program records the impls its proved
+        // modules prove ([`vyrn_frontend::proved::record`]).
+        let proved = &self.opts.proved;
+        if !proved.is_empty() {
+            let key = dos_to_slash(root);
+            let rel = |m: &Option<vyrn_frontend::ast::Name>| {
+                proved.relative(m.as_deref().unwrap_or(&key))
+            };
+            vyrn_frontend::proved::record(&loaded.0, &proved.book().path, &rel)
+                .map_err(|e| said(e))?;
+        }
+        Ok(loaded)
     }
 
     /// [`Project::checked`] for a report, which also loads a program refused

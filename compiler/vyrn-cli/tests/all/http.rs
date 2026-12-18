@@ -50,13 +50,13 @@ const WIRE: &str = "\
 /// A note id.
 export type Id = Int64 where value >= 1
 /// A stored note.
-export type Note = { id: Id, body: String }
+export type Note = { export id: Id, export body: String }
 /// A lookup by id.
-export type IdReq = { id: Id }
+export type IdReq = { export id: Id }
 /// A page of notes.
-export type NoteList = { items: Array<Note> }
+export type NoteList = { export items: Array<Note> }
 /// A note with the wall-clock stamp `lastModified` reads.
-export type Stamped = { id: Id, at: Int64 }
+export type Stamped = { export id: Id, export at: Int64 }
 /// A fallible lookup, so `notFoundWhen` has an `Err` to read and `createdAt` has
 /// an `Ok` payload to unwrap.
 export type StampedResult = Result<Stamped, String>
@@ -555,9 +555,9 @@ fn a_placeholder_and_a_location_both_convert_between_value_and_wire() {
         &dir,
         "wire.vyrn",
         r#"/// A tag, whose name is free text.
-export type Tag = { name: String }
+export type Tag = { export name: String }
 /// A lookup or a creation by name.
-export type TagReq = { name: String }
+export type TagReq = { export name: String }
 /// A fallible creation, so `createdAt` has an `Ok` payload to fill from.
 export type TagResult = Result<Tag, String>
 "#,

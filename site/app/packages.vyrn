@@ -13,13 +13,13 @@ import { Markup, markupString } from "std/html"
 import { assert, assertEq } from "std/assert"
 import { readFile } from "std/fs"
 
-export type Package = { slug: String, name: String, kind: String, summary: String, exports: Int64, deps: Int64, href: String }
+export type Package = { export slug: String, export name: String, kind: String, export summary: String, exports: Int64, deps: Int64, href: String }
 
 export type Artifact = { name: String, entry: String, target: String }
 
 export type PkgLink = { name: String, href: String }
 
-export type Offer = { path: String, spec: String, alias: String, exports: Array<String> }
+export type Offer = { path: String, export spec: String, alias: String, exports: Array<String> }
 
 fn examplesDir() -> String {
     return "examples"

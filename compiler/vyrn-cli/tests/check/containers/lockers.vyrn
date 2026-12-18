@@ -1,0 +1,38 @@
+// Containers whose clauses callers in another module read: a shelf's map is
+// a public field, a locker's a private one behind a public predicate.
+
+import { LawfulEq } from "std/lawful"
+
+/// A shelf: its map is public, so its clauses name it.
+export type Shelf<V> = { export items: Map<Int64, V> }
+
+impl<V> Shelf<V> {
+    fn put(modify self, k: Int64, v: consume V) where V: LawfulEq => self.items.has(k) {
+        self.items[k] = v
+    }
+}
+
+/// An empty shelf.
+export fn emptyShelf<V>() -> Shelf<V> {
+    return Shelf { items: [:] }
+}
+
+/// A locker: its map is its module's own.
+export type Locker<V> = { items: Map<Int64, V> }
+
+/// Whether the locker holds `k`: the predicate a locker's clauses state.
+export fn holds<V>(l: Locker<V>, k: Int64) -> Bool {
+    return l.items.has(k)
+}
+
+impl<V> Locker<V> {
+    /// Inside this module `holds` reads its body, so the store shows it.
+    fn put(modify self, k: Int64, v: consume V) where V: LawfulEq => holds(self, k) {
+        self.items[k] = v
+    }
+}
+
+/// An empty locker.
+export fn emptyLocker<V>() -> Locker<V> {
+    return Locker { items: [:] }
+}

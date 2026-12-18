@@ -1,6 +1,6 @@
 // Types whose module declares their release, for the take-apart refusals.
 
-export type Kid = { name: String, note: String }
+export type Kid = { export name: String, note: String }
 
 impl Owned for Kid {
     fn release(consume self) {

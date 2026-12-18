@@ -5,4 +5,4 @@ export protocol Greet {
     fn greet(self) -> String
 }
 
-export type Pet = { n: Int64 }
+export type Pet = { export n: Int64 }

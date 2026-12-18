@@ -1,0 +1,1 @@
+a_user_function_states_a_clause_under_a_bound.vyrn:43:0: the call to `found` needs `m.has(value)`, and nothing shows it holds here: `remember` on line 42 states its clause only where `Loose: LawfulEq`, and no impl gives `Loose` that

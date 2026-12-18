@@ -8,10 +8,10 @@
 export type Id = Int64 where value >= 1
 
 /// A stored item.
-export type Item = { id: Id, label: String }
+export type Item = { export id: Id, export label: String }
 
 /// The one-field request.
-export type GetReq = { id: Id }
+export type GetReq = { export id: Id }
 
 /// An application outcome: `Ok(item)` or an `Err` message.
 export type ItemResult = Result<Item, String>

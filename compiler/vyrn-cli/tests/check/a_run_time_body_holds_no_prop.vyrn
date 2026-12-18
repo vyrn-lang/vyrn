@@ -1,0 +1,17 @@
+// A `Prop` exists only in proofs: a run-time body neither holds one nor
+// branches on one.
+fn zero(n: Int64) -> Prop {
+    return n == 0
+}
+
+fn held() -> Int64 {
+    let p = zero(1)
+    return 0
+}
+
+fn main() -> Int64 {
+    if zero(0) {
+        return 0
+    }
+    return held()
+}

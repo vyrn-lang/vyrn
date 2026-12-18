@@ -1,0 +1,23 @@
+// `m[k] = v` states `m.has(k)` where `K: LawfulHash`. A derived key's impls
+// prove both laws, so the store gives the fact.
+import { LawfulEq, LawfulHash } from "std/lawful"
+
+type Point = { x: Int64, y: Int64 }
+impl Eq for Point {}
+impl Hashable for Point {}
+impl LawfulEq for Point {}
+impl LawfulHash for Point {}
+
+type Key<m: Map<K, V>> = K where m.has(value)
+
+fn nameOf(rows: Map<Point, String>, k: Key<rows>) -> Int64 {
+    return k.x
+}
+
+fn main() -> Int64 {
+    let mut rows: Map<Point, String> = [:]
+    let p = Point { x: 1, y: 2 }
+    rows[p] = "a"
+    let key: Key<rows> = p
+    return nameOf(rows, key)
+}

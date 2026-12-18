@@ -168,7 +168,7 @@ fn a_page_shadowed_by_an_earlier_group_is_a_startup_error() {
     write(
         &dir.join("pages/users/[id].vyrn"),
         "import { el, text, Html } from \"std/html\"\n\
-         export type Params = { id: Int64 }\n\
+         export type Params = { export id: Int64 }\n\
          export fn page(p: Params) -> Html { return el(\"main\", [], []) }\n",
     );
     write(
@@ -208,7 +208,7 @@ fn params_segment_mismatch_fails_naming_the_file() {
     write(
         &dir.join("pages/users/[id].vyrn"),
         "import { el, text, Html } from \"std/html\"\n\
-         export type Params = { slug: Int64 }\n\
+         export type Params = { export slug: Int64 }\n\
          export fn page(p: Params) -> Html { return el(\"main\", [], []) }\n",
     );
     write(&dir.join("app.vyrn"), APP);
@@ -243,7 +243,7 @@ fn page_type_error_remaps_to_the_page_module() {
         &dir.join("pages/index.vyrn"),
         "import { el, Html } from \"std/html\"\n\
          import { query, Query } from \"std/ui\"\n\
-         export type Data = { n: Int64 }\n\
+         export type Data = { export n: Int64 }\n\
          fn fetch() -> Data {\n    return Data { n: 1 }\n}\n\
          export fn data() -> Query<Data> {\n    return query(fetch)\n}\n\
          export fn page(d: String) -> Html {\n    return el(\"main\", [], [])\n}\n",
@@ -278,7 +278,7 @@ fn unsupported_param_type_fails_naming_the_file() {
     write(
         &dir.join("pages/tag/[id].vyrn"),
         "import { el, text, Html } from \"std/html\"\n\
-         export type Params = { id: Float64 }\n\
+         export type Params = { export id: Float64 }\n\
          export fn page(p: Params) -> Html { return el(\"main\", [], []) }\n",
     );
     write(&dir.join("app.vyrn"), APP);
@@ -309,12 +309,12 @@ fn string_segment_and_respond_route_end_to_end() {
     write(
         &dir.join("pages/p/[id].vyrn"),
         "import { el, text, Html } from \"std/html\"\n\
-         export type Params = { id: String }\n\
+         export type Params = { export id: String }\n\
          export fn page(p: Params) -> Html { return el(\"h1\", [], [text(\"paste \" + p.id)]) }\n",
     );
     write(
         &dir.join("pages/raw/[id].vyrn"),
-        "export type Params = { id: String }\n\
+        "export type Params = { export id: String }\n\
          export fn respond(p: Params) -> Response {\n\
          return Response { status: 200, contentType: \"text/plain; charset=utf-8\", body: \"raw:\" + p.id, vary: \"\", headers: [:] }\n\
          }\n",
@@ -362,7 +362,7 @@ fn a_string_segment_round_trips_through_the_url_boundary() {
     let dir = scratch("urlboundary");
     write(
         &dir.join("pages/t/[v].vyrn"),
-        "export type Params = { v: String }\n\
+        "export type Params = { export v: String }\n\
          export fn respond(p: Params) -> Response {\n\
          return Response { status: 200, contentType: \"text/plain\", body: \"[\" + p.v + \"]\", vary: \"\", headers: [:] }\n\
          }\n",
@@ -447,7 +447,7 @@ fn vyx_page_with_loader_routes_through_pages_themed() {
          fn fetch(p: Params) -> Validation<Data> {\n\
          return Valid(Data { title: \"Book #\" + p.id.toString() })\n\
          }\n\
-         type Data = { title: String }\n\
+         type Data = { export title: String }\n\
          </script>\n\
          <template>\n\
          <article class=\"book\"><h1>{{ data.title }}</h1><p class=\"p-2\">id {{ id }}</p></article>\n\
@@ -500,13 +500,13 @@ fn route_collision_fails_naming_both_files() {
     write(
         &dir.join("pages/a/[id].vyrn"),
         "import { el, text, Html } from \"std/html\"\n\
-         export type Params = { id: Int64 }\n\
+         export type Params = { export id: Int64 }\n\
          export fn page(p: Params) -> Html { return el(\"main\", [], []) }\n",
     );
     write(
         &dir.join("pages/a/[slug].vyrn"),
         "import { el, text, Html } from \"std/html\"\n\
-         export type Params = { slug: Int64 }\n\
+         export type Params = { export slug: Int64 }\n\
          export fn page(p: Params) -> Html { return el(\"main\", [], []) }\n",
     );
     write(&dir.join("app.vyrn"), APP);
@@ -537,8 +537,8 @@ fn imported_params_type_works_via_the_closure() {
     // exports.
     write(
         &dir.join("shared.vyrn"),
-        "export type Params = { id: Int64 }\n\
-         export type Data = { label: String }\n",
+        "export type Params = { export id: Int64 }\n\
+         export type Data = { export label: String }\n",
     );
     write(
         &dir.join("pages/users/[id].vyrn"),
@@ -628,7 +628,7 @@ fn layout_head_and_error_pages_route_end_to_end() {
          fn fetch(p: Params) -> Result<Data, PageError> {\n\
          if p.id == \"good\" {\n    return Ok(Data { name: \"Good One\" })\n}\n\
          return Err(notFound(\"no id \" + p.id))\n}\n\
-         type Data = { name: String }\n\
+         type Data = { export name: String }\n\
          </script>\n\
          <template>\n<article class=\"book\"><h1>{{ data.name }}</h1></article>\n</template>\n",
     );
@@ -641,7 +641,7 @@ fn layout_head_and_error_pages_route_end_to_end() {
          fn fetch(p: Params) -> Validation<Data> {\n\
          if p.id > 0 {\n    return Valid(Data { n: p.id })\n}\n\
          return Invalid([Issue { key: \"id.pos\", path: \"id\", message: \"must be positive\" }])\n}\n\
-         type Data = { n: Int64 }\n</script>\n\
+         type Data = { export n: Int64 }\n</script>\n\
          <template>\n<p class=\"book\">n {{ data.n }}</p>\n</template>\n",
     );
     // Reads the injected `error` prop.

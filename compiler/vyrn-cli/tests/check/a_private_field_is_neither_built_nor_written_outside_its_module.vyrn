@@ -1,0 +1,18 @@
+// A field not marked `export` is built and written only inside its module;
+// an exported one is read, and a function of the module builds the value.
+import { Tally, tally } from "../refusals/private/tally"
+
+fn build() -> Tally {
+    return Tally { total: 1, count: 1 }
+}
+
+fn bump(t: Tally) -> Tally {
+    let mut u = t
+    u.count = 2
+    return u
+}
+
+fn main() -> Int64 {
+    let t = tally()
+    return t.total
+}

@@ -454,7 +454,7 @@ The walk is search, not trust: its last pass over a body records each row,
 join and loop head with the state before and after it (`factcert::Step`),
 and `factcert::Certifier` proves each order fact a step derives from the
 facts before it and the row's own givens (a push, a pop, a `before` answer,
-a copy), with the theorems of `Vyrn.Seq` from std/logic (`seq.image`). The
+a copy), with the theorems of std/seqmodel (`seq.image`). The
 logic kernel checks every term; a step no term proves is refused
 (`FactUnproved`), so the walk's states are an inductive invariant. An atom
 about the last element of an array that may be empty is vacuous, so a chain
@@ -532,8 +532,10 @@ logic kernel, so their proofs are trusted only as far as the kernel is. The
 test `logicimages::each_image_is_the_checked_export` (vyrn-cli) first
 declares std/logic's linked types from their Vyrn source
 (`vyrn_lower::theorem::foundation`), then checks each export over them and
-writes what its constants reach as `cert.image`, `prove.image`, `toy.image`
-and `seq.image` (`vyrn_logic::image`), so an image holds std/logic's `Nat` as
+writes what its constants reach as `cert.image`, `prove.image` and
+`toy.image` (`vyrn_logic::image`), and std/seqmodel's theorems, proved from
+its Vyrn source (`vyrn_lower::theorem::library`), as `seq.image`, so an image
+holds std/logic's `Nat` as
 Vyrn declares it, never Lean's; `each_link_is_its_vyrn_declaration` is the
 identity test that Lean's linked `Nat` is that declaration. The images are pins that `VYRN_PIN=write` rewrites and
 a stale copy fails. The compiler loads an image without checking it, so

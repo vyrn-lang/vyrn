@@ -18,7 +18,7 @@ export fn pageHeadOf(path: String) -> Head {
     return pageHeadWith(m.title, m.blurb)
 }
 
-export type NavRow = { href: String, label: String }
+export type NavRow = { export href: String, label: String }
 
 export fn themeControl() -> Markup {
     return TrustedMarkup("<button type=\"button\" class=\"theme\" data-theme-cycle aria-label=\"Theme: System. Press to use Light.\">System</button>")

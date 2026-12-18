@@ -5,7 +5,7 @@ import { stripTags, decodeEntities } from "./meta"
 import { Markup } from "std/html"
 import { assert, assertEq } from "std/assert"
 
-export type SearchRow = { name: String, href: String, summary: Markup, count: Int64, exports: Array<String>, q: String, e: String }
+export type SearchRow = { export name: String, href: String, summary: Markup, count: Int64, export exports: Array<String>, q: String, e: String }
 
 /// `inDot` and `outDot` are the classes of the dots before and after the label: `dot` where a code wire attaches, `dot test` where only test wires do, and empty where no wire does.
 export type GraphNode = { name: String, href: String, x: String, ox: String, inDot: String, outDot: String, y: String, tx: String, ty: String, hx: String, hy: String, w: String, uses: String, usedBy: String, label: String }

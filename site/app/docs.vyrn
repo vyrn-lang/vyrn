@@ -6,9 +6,9 @@ import { blurbFrom } from "./meta"
 import { Markup, markupString } from "std/html"
 import { assert, assertEq } from "std/assert"
 
-export type ApiEntry = { name: String, kind: String, sig: Markup, prose: Markup, line: Int64 }
+export type ApiEntry = { export name: String, export kind: String, export sig: Markup, export prose: Markup, export line: Int64 }
 
-export type ApiModule = { name: String, summary: String, count: Int64, language: Bool }
+export type ApiModule = { export name: String, export summary: String, export count: Int64, export language: Bool }
 
 export fn apiModules() -> Array<ApiModule> {
     let mut out: Array<ApiModule> = []
@@ -18,7 +18,7 @@ export fn apiModules() -> Array<ApiModule> {
     return out
 }
 
-export type ApiGroup = { name: String, modules: Array<ApiModule>, icon: String }
+export type ApiGroup = { export name: String, export modules: Array<ApiModule>, export icon: String }
 
 fn groupOf(m: String) -> String {
     let text = ["strings", "text", "scan", "codecs", "hash", "num"]

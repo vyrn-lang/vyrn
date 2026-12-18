@@ -585,8 +585,8 @@ fn import_collision_errors_but_root_index_survives() {
 #[test]
 fn an_imported_field_resolves_to_its_name() {
     let lib = "export type P = {
-    inner: { col: Int64 },
-    col: Int64,
+    export inner: { col: Int64 },
+    export col: Int64,
 }
 ";
     let root = "import { P } from \"./lib\"
@@ -606,7 +606,7 @@ fn f(p: P) -> Int64 {
     let r = resolve(&a, 4, 14).expect("`p.col` resolves");
     assert!(r.definition);
     assert_eq!(r.target_file.as_deref(), Some("lib.vyrn"));
-    assert_eq!((r.target_line, r.target_col, r.target_end_col), (3, 5, 8));
+    assert_eq!((r.target_line, r.target_col, r.target_end_col), (3, 12, 15));
     let inline = resolve(&a, 4, 28);
     assert!(inline.as_ref().is_none_or(|r| !r.definition), "{inline:?}");
 }

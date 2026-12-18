@@ -58,7 +58,7 @@ fn widening_project(dir: &Path, manifest: &str) {
     write(
         dir,
         "shared/wire.vyrn",
-        "export type Note = { id: Int64, text: String }\n",
+        "export type Note = { export id: Int64, export text: String }\n",
     );
     write(
         dir,
@@ -358,7 +358,7 @@ fn a_pages_ssr_half_may_load_from_the_server_that_mounts_it() {
     write(
         &dir,
         "shared/wire.vyrn",
-        "export type Note = { n: Int64 }\n",
+        "export type Note = { export n: Int64 }\n",
     );
     write(
         &dir,

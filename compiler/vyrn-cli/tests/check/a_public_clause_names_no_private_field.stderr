@@ -1,0 +1,1 @@
+containers/badlocker.vyrn:9:8: `Locker.put` is public, and its clause names `Locker`'s private field `items`, which its callers cannot read: state the clause with a public predicate of `Locker`'s module, and prove there the theorems callers need

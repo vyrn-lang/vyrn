@@ -20,18 +20,18 @@ export type Lang = String where value == "vyrn" || value == "text" || value == "
 export type Created = Int64 where value >= 0
 
 /// A stored paste. Every field is validated on every decode boundary.
-export type Paste = { id: PasteId, title: Title, body: Body, lang: Lang, created: Created }
+export type Paste = { export id: PasteId, export title: Title, export body: Body, export lang: Lang, export created: Created }
 
 // ---- request / response shapes ----------------------------------------------
 
 /// The create payload (id + created are server-assigned, not sent by the client).
-export type CreateReq = { title: Title, body: Body, lang: Lang }
+export type CreateReq = { export title: Title, export body: Body, export lang: Lang }
 
 /// A lookup by id.
-export type IdReq = { id: PasteId }
+export type IdReq = { export id: PasteId }
 
 /// A list wrapper, so the wire stays an object.
-export type PasteList = { pastes: Array<Paste> }
+export type PasteList = { export pastes: Array<Paste> }
 
 /// Application outcome: an Err is a 200 carrying {"Err":..}, distinct from a 422
 /// request-validation failure.
@@ -39,4 +39,4 @@ export type PasteResult = Result<Paste, String>
 
 /// The persisted-file shape: the paste array plus the monotonic counter, written
 /// to data/pastes.json through the same codec the RPC wire uses.
-export type StoreFile = { pastes: Array<Paste>, counter: Created }
+export type StoreFile = { export pastes: Array<Paste>, export counter: Created }

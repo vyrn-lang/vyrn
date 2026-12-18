@@ -188,7 +188,7 @@ Variant = Annotation* Ident ('(' list Type sep ',' until ')' ')')?
 
 Global = 'let' 'mut'? n:DeclName (':' Type)? ('=' / ^GlobalNeedsInit(name=n)) Expr ';'?
 
-FnDecl = 'fn' name:DeclName TypeBinder? Params Ret? ('where' +nostruct(Expr))? SkimBody Proof?
+FnDecl = 'fn' name:DeclName TypeBinder? Params Ret? ('where' Guard? +nostruct(Expr))? SkimBody Proof?
 // The tactics that close the body's obligations, each named as `vcgen` names it:
 // `loop.keeps`, `loop2.entry`, `result`, `fits`, `pre(f)`, `promise(x)`.
 Proof = &('proof' '{') 'proof' '{' many PCase until '}' '}'
@@ -213,6 +213,10 @@ DParam = TName (':' Type ('=' ('true' / 'false' / Const))?)?
 // A name a type then reads as bound: `TypeName` sets `scoped` for it.
 TName = Ident
 Params = '(' (Alone / list Param sep ',' until ')') ')'
+// A clause that holds only where its type parameters meet these bounds:
+// `where K: LawfulHash => self.has(k)`.
+Guard = &(Ident ':' Ident) Bound (',' Bound)* '=>'
+Bound = Ident ':' Ident ('+' Ident)*
 Param = Ident ':' Cap? Type ('where' Expr)?
 CapWord = 'read' / 'modify' / 'consume'
 Cap = &(CapWord (ident / 'fn')) CapWord
@@ -312,14 +316,14 @@ IItem = doc* ( &'}' / ?methods t:'type' n:Ident ^ImplAssocTypeOrder(aname=n, pro
 ITheorem = &('theorem' ident) 'theorem' Ident Tactics
 ILet = 'let' Ident ':' Type '=' Expr ';'?
 IMethod = &('intrinsic' 'fn') 'intrinsic' ISig ';'? / ISig SkimBody
-ISig = 'fn' MName TypeBinder? '(' MParams ')' ('->' RCap? Type ('where' +nostruct(Expr))?)?
+ISig = 'fn' MName TypeBinder? '(' MParams ')' ('->' RCap? Type ('where' Guard? +nostruct(Expr))?)?
 // A type's own function: a method takes `self` first, a static takes none.
 OItem = doc* (&'}' / OIntrinsic / OFn)
 // A builtin's declaration: as an Intrinsic's, its name is no DeclName.
 OIntrinsic = &('intrinsic' 'fn') 'intrinsic' 'fn' name:Ident TypeBinder? '(' (Alone / &(SelfCap? 'self') Recv 'self' (',' Param)* / list Param sep ',' until ')') ')'
-             Ret? ('where' Expr)? ';'?
+             Ret? ('where' Guard? Expr)? ';'?
 OFn = 'fn' name:DeclName TypeBinder? '(' (Alone / &(SelfCap? 'self') Recv 'self' (',' Param)* / list Param sep ',' until ')') ')'
-      Ret? ('where' +nostruct(Expr))? SkimBody
+      Ret? ('where' Guard? +nostruct(Expr))? SkimBody
 
 // ------------------------------------------------------------------ types
 
@@ -339,6 +343,7 @@ NamedType = Primitive
           / TypeName (?scoped / '<' list TypeArg sep ',' until '>' Close)?
 Primitive = 'Int64' / 'Int8' / 'Int16' / 'Int32' / 'UInt8' / 'UInt16' / 'UInt32' / 'UInt64'
           / 'Float64' / 'Float32' / 'F32x4' / 'I32x4' / 'Mask32x4' / 'F64x2' / 'Mask64x2'
+          / 'Prop'
           / 'Bool' / 'String' / 'Unit' / 'Logger'
 Constructor = 'Stream' '<' Type Close
             / 'Task' '<' Type Close
@@ -358,7 +363,7 @@ TypeName = Ident
 // Only the outermost record of a `type` declaration may refine a field.
 RecordType = ?collect -collect(+named(RecordBody)) / -named(RecordBody)
 RecordBody = '{' (Alone / list Field sep ',' until '}') '}'
-Field = (?named Annotation* / &'@' ^AnnotationAnonymous)? Ident ':' ( l:'lazy' (?named / ^LazyAnonymous@l) Type (w:'where' Expr (?named / ^WhereAnonymous@w) ^LazyWhere@w)?
+Field = (?named Annotation* / &'@' ^AnnotationAnonymous)? 'export'? Ident ':' ( l:'lazy' (?named / ^LazyAnonymous@l) Type (w:'where' Expr (?named / ^WhereAnonymous@w) ^LazyWhere@w)?
                   / Type (w:'where' Expr (?named / ^WhereAnonymous@w))? )
 
 // ------------------------------------------------------------- statements

@@ -1,0 +1,7 @@
+// Only the module that declares a field reads it, unless the field is `export`.
+import { Tally, tally } from "./private/tally"
+
+fn main() -> Int64 {
+    let t = tally()
+    return t.total + t.count
+}

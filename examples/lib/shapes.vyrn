@@ -2,7 +2,7 @@
 /// None of these exports enter the importer's flat namespace — they
 /// are reached only as `shapes.member`.
 
-export type Point = { x: Int64, y: Int64 }
+export type Point = { export x: Int64, export y: Int64 }
 
 export type Color = enum {
     Red,

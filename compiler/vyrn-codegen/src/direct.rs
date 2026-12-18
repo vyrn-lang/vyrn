@@ -2826,6 +2826,7 @@ fn f_shell(line: usize) -> Function {
         params: Vec::new(),
         ret: Type::Unit,
         ret_clause: None,
+        clause_bounds: Default::default(),
         body: vyrn_frontend::ast::Body::Written(Block {
             id: Id::NEW,
             stmts: Vec::new(),

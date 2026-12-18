@@ -1237,6 +1237,24 @@ fn census() -> Vec<Row> {
             "theorem `allSame` is not proved: the two sides differ, at the goal `a: Int64, b: Int64 |- std.builtins.Int64.hash(a) == std.builtins.Int64.hash(b)`",
             Kernel::Elsewhere,
         ),
+        row(
+            "r378_a_clause_bound_names_a_type_parameter.vyrn",
+            "a clause's bound names a type parameter, which each call meets or not",
+            "`count`'s clause names a bound on `U`, which is no type parameter of `count`: a clause's bound is met or not at each call, by the type there",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r379_a_clause_bound_names_a_protocol.vyrn",
+            "a clause's bound names a protocol, or no type could meet it",
+            "`count`'s clause holds where a type meets `Sortable`, and `Sortable` is no protocol, so no type meets it",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r380_a_private_field_read_from_another_module.vyrn",
+            "a field not marked `export` is read only by the module that declares its type",
+            "`Tally`'s field `count` is private to the module that declares `Tally`, so this module cannot read it: mark the field `export`, or call a function `Tally`'s module exports",
+            Kernel::Elsewhere,
+        ),
     ]
 }
 
@@ -3671,7 +3689,7 @@ fn a_typed_receiver_reaches_only_its_impls_member() {
     let dir = common::scratch("std-keyed-reach");
     let std_dir = std_copy(&dir);
     let module = "export protocol Sized {\n    fn heft(read self) -> Int64\n}\n\n\
-        export type Box = { n: Int64 }\n\nexport type Bag = { n: Int64 }\n\n\
+        export type Box = { export n: Int64 }\n\nexport type Bag = { export n: Int64 }\n\n\
         impl Sized for Box {\n    fn heft(read self) -> Int64 {\n        return self.n\n    }\n}\n\n\
         impl Sized for Bag {\n    fn heft(read self) -> Int64 {\n        let wrong: Bool = 5\n        return self.n\n    }\n}\n";
     std::fs::write(std_dir.join("sized.vyrn"), module).expect("write std/sized.vyrn");
@@ -3719,7 +3737,7 @@ fn a_typed_receiver_reaches_only_its_impls_member() {
 /// that reaches its member only through `+` runs.
 #[test]
 fn a_std_add_impl_reached_by_plus_runs() {
-    let lib = "export type Money = { cents: Int64 }\n\nimpl Add for Money {\n    fn add(self, other: Money) -> Money {\n        return Money { cents: self.cents + other.cents }\n    }\n}\n";
+    let lib = "export type Money = { export cents: Int64 }\n\nimpl Add for Money {\n    fn add(self, other: Money) -> Money {\n        return Money { cents: self.cents + other.cents }\n    }\n}\n";
     let root = "import { Money } from \"std/money\"\n\nfn main() -> Int64 {\n    return (Money { cents: 1 } + Money { cents: 2 }).cents\n}\n";
     assert_eq!(
         std_module_run("std-add-reach", "money", lib, root),
@@ -3730,7 +3748,7 @@ fn a_std_add_impl_reached_by_plus_runs() {
 /// A std `FromString` impl a root reaches only through a literal runs.
 #[test]
 fn a_std_fromstring_impl_reached_by_a_literal_runs() {
-    let lib = "export type Tag = { text: String }\n\nimpl FromString for Tag {\n    fn fromString(s: String) -> Tag {\n        return Tag { text: s + \"!\" }\n    }\n}\n";
+    let lib = "export type Tag = { export text: String }\n\nimpl FromString for Tag {\n    fn fromString(s: String) -> Tag {\n        return Tag { text: s + \"!\" }\n    }\n}\n";
     let root = "import { Tag } from \"std/tag\"\n\nfn main() -> Int64 {\n    let t: Tag = \"hi\"\n    return t.text.byteLength\n}\n";
     assert_eq!(
         std_module_run("std-fromstring-reach", "tag", lib, root),

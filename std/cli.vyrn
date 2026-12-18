@@ -49,7 +49,7 @@ export to "./cli" type CliOpt = {
 }
 
 /// The annotation that names a field's short letter, without its `-`.
-export type Opt = { short: String }
+export type Opt = { export short: String }
 
 /// One option seen in argv: the field it fills, and the text it carried (`""`
 /// for a flag).

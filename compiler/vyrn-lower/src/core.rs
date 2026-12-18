@@ -437,6 +437,8 @@ pub fn builtin_rows() -> &'static [(&'static str, Spec)] {
 /// The callee an operator's operands are arguments of: a String `+` is
 /// `@concat`, and every other operator reads its operands the same way.
 const OPERANDS: &str = "@concat";
+/// The reserved callee of a structural copy.
+pub(crate) const COPY: &str = "@copy";
 
 /// The row [`builtin_rows`] holds for `name`. A routed name has a row per
 /// route; a generator host's build takes [`vyrn_frontend::loader::routed_builtin`]'s.
@@ -1433,9 +1435,16 @@ fn seeded<'a>(
             }));
             b.body.assumes = assumed;
             b.body.promises = promises;
-            // A clause the checker refused states nothing. Only a function
-            // with a clause spells its name, which costs an allocation.
-            if f.ret_clause.is_some() {
+            // A clause the checker refused states nothing, and neither does
+            // one whose bound the instance's types do not meet. Only a
+            // function with a clause spells its name, which costs an
+            // allocation.
+            b.body.unmet = match f.clause_bounds.is_empty() {
+                true => None,
+                false => vyrn_frontend::proved::unmet(program, f, &|tp| inst.subst.get(tp)),
+            };
+            let stated = f.ret_clause.is_some() && b.body.unmet.is_none();
+            if stated {
                 let func = b.body.spelled(&f.name).to_string();
                 b.body.ensures = vyrn_frontend::core::check::Ensures::of(
                     f,
@@ -1462,7 +1471,7 @@ fn seeded<'a>(
             b.block(body, &mut out)?;
             cut(&mut out);
             b.body.stmts = out;
-            if f.ret_clause.is_some() {
+            if stated {
                 let decls = b.proto.types();
                 let implied = vyrn_frontend::core::check::implications(f, decls, &program.orders);
                 b.body.implied = implied.unwrap_or_default();
@@ -1883,6 +1892,7 @@ impl<'a> Builder<'a> {
                 assumes: Vec::new(),
                 released: None,
                 ensures: None,
+                unmet: None,
                 olds: Vec::new(),
                 post: Vec::new(),
                 bounded: false,
@@ -6698,6 +6708,7 @@ impl<'a> Builder<'a> {
                 assumes: Vec::new(),
                 released: None,
                 ensures: None,
+                unmet: None,
                 olds: Vec::new(),
                 post: Vec::new(),
                 bounded: false,
@@ -7033,7 +7044,7 @@ impl<'a> Builder<'a> {
         let copied = self.answered(Role::Copy, e);
         let (callee, kind, solved) = match copied {
             Some((id, f, solved)) => (f, Callee::Fn(id), solved),
-            None => ("@copy".to_string(), Callee::Reserved, Vec::new()),
+            None => (COPY.to_string(), Callee::Reserved, Vec::new()),
         };
         Ok(Rhs::Call {
             callee,
@@ -8291,7 +8302,7 @@ impl<'a> Builder<'a> {
                 .is_ok_and(|t| vyrn_frontend::types::resolved(&t, self.proto.types()).is_string());
             if string {
                 let v = if prelude::boxes_a_copy(arg, string) {
-                    let copy = self.call("@copy", args, line, Some(Type::string()), None, out)?;
+                    let copy = self.call(COPY, args, line, Some(Type::string()), None, out)?;
                     let c = self.temp(Type::string(), line);
                     self.bind(c, copy, out);
                     Val::Name(c)
@@ -10070,9 +10081,7 @@ fn typed(
     let (out, seen) = (&mut r.typed, &mut r.seen);
     let mut found = crate::typed::stores(top, &rules, seen);
     found.extend(crate::typed::loops(top, seen));
-    if program.logic.is_some() {
-        found.extend(crate::typed::logic_values(top, &|t| program.logic_type(t)));
-    }
+    found.extend(crate::typed::logic_values(top, &|t| program.logic_type(t)));
     // One sentence per line: a declaration's predicate is also the body
     // of its constructor, and the instances of a generic function share
     // their groups.

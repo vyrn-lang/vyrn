@@ -6,9 +6,9 @@ import { readFile } from "std/fs"
 
 export type Day = { date: String, commits: Int64, prs: Int64 }
 
-export type Release = { tag: String, date: String }
+export type Release = { export tag: String, export date: String }
 
-export type DataFile = { fields: Array<JsonField>, fixture: Bool, error: String }
+export type DataFile = { export fields: Array<JsonField>, export fixture: Bool, export error: String }
 
 export fn readData(path: String, fixture: String) -> DataFile {
     let real = textOf(path)

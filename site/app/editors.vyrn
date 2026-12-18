@@ -2,9 +2,9 @@ import { blob, installTargets } from "./repo"
 import { Markup, markupString } from "std/html"
 import { assert, assertEq } from "std/assert"
 
-export type Feature = { name: String, what: Markup, path: String, symbol: String }
+export type Feature = { export name: String, export what: Markup, export path: String, export symbol: String }
 
-export type Step = { title: String, command: String, what: Markup }
+export type Step = { export title: String, export command: String, export what: Markup }
 
 fn extensionDir() -> String {
     return "editor/vscode"

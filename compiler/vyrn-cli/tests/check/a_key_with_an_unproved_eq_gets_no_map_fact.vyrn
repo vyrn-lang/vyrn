@@ -1,0 +1,30 @@
+// A key whose `==` ignores case proves no `LawfulHash`, so `m[k] = v` states
+// nothing of the map, and a promise that needs `m.has(k)` is refused, naming
+// the impl that would give it.
+type Name = { text: String }
+
+impl Eq for Name {
+    fn eq(self, other: Name) -> Bool {
+        return self.text.toLower() == other.text.toLower()
+    }
+}
+
+impl Hashable for Name {
+    fn hash(self) -> UInt64 {
+        return self.text.toLower().hash()
+    }
+}
+
+type Key<m: Map<K, V>> = K where m.has(value)
+
+fn lengthOf(rows: Map<Name, Int64>, k: Key<rows>) -> Int64 {
+    return k.text.byteLength
+}
+
+fn main() -> Int64 {
+    let mut rows: Map<Name, Int64> = [:]
+    let n = Name { text: "Ada" }
+    rows[n.copy()] = 1
+    let key: Key<rows> = n
+    return lengthOf(rows, key)
+}

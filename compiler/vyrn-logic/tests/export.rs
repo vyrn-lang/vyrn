@@ -74,9 +74,8 @@ fn init_rechecks() {
 /// certificate's soundness theorem and what its check evaluates, which the
 /// compiler loads at run time;
 /// `prove.ndjson` holds what the tactics of `vyrn-prove` name; `toy.ndjson`
-/// holds what `vyrn_lower::vcgen` applies to a body's model; `seq.ndjson`
-/// holds the rules the fact judgment's certificates apply.
-const LOGIC: [(&str, &[&str]); 5] = [
+/// holds what `vyrn_lower::vcgen` applies to a body's model.
+const LOGIC: [(&str, &[&str]); 4] = [
     (
         "logic.ndjson",
         &[
@@ -117,50 +116,6 @@ const LOGIC: [(&str, &[&str]); 5] = [
     (
         "toy.ndjson",
         &["Vyrn.toy_sound", "Vyrn.Toy.refute", "Vyrn.Env.zero"],
-    ),
-    (
-        "seq.ndjson",
-        &[
-            "Vyrn.Seq.back",
-            "Vyrn.Seq.fwd",
-            "Vyrn.Seq.vacuous",
-            "Vyrn.Seq.nil_cases",
-            "Vyrn.Seq.get_append_left",
-            "Vyrn.Seq.get_snoc",
-            "Vyrn.Seq.last_snoc",
-            "Vyrn.Seq.snoc_ne",
-            "Vyrn.Seq.snoc_last",
-            "Vyrn.Seq.small_nil",
-            "Vyrn.Seq.small_snoc",
-            "Vyrn.Seq.le_refl",
-            "Vyrn.Seq.le_of_lt",
-            "Vyrn.Seq.le_trans",
-            "Vyrn.Seq.lt_le",
-            "Vyrn.Seq.le_lt",
-            "Vyrn.Seq.lt_lt",
-            "Vyrn.Seq.weak_flip",
-            "Vyrn.Seq.weak_nil",
-            "Vyrn.Seq.weak_cons",
-            "Vyrn.Seq.weak_int",
-            "Vyrn.Seq.weak_bool",
-            "Vyrn.Seq.weak_bytes",
-            "Vyrn.Seq.pop_last",
-            "Vyrn.Seq.pop_none",
-            "Vyrn.Seq.pop_of_nil",
-            "Vyrn.Seq.pop_small",
-            "Vyrn.Seq.some_none",
-            "Vyrn.Seq.cond_of",
-            "Vyrn.Seq.eq_snoc_ne",
-            "Vyrn.Seq.eq_last_snoc",
-            "Vyrn.Seq.pop_ne",
-            "Vyrn.Seq.pop_last_eq",
-            "Vyrn.Seq.extends_snoc",
-            "Vyrn.Seq.truncates_pop",
-            "Vyrn.Seq.frame_keep",
-            "Vyrn.Seq.every_keep",
-            "Vyrn.Seq.frame_same",
-            "Vyrn.Seq.same_trans",
-        ],
     ),
 ];
 

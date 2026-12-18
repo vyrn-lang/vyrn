@@ -1,0 +1,43 @@
+// A user container states a clause about the map it holds in a field, under
+// a bound, as Map's members do. A call whose types meet the bound reads the
+// fact on the field; one whose types do not reads nothing, naming the missing
+// impl. Any write of the container, a `modify` call included, drops the fact.
+import { LawfulEq } from "std/lawful"
+
+type Shelf<V> = { items: Map<Int64, V> }
+
+impl<V: Eq> Shelf<V> {
+    fn put(modify self, k: Int64, v: consume V) where V: LawfulEq => self.items.has(k) {
+        self.items[k] = v
+    }
+}
+
+fn label<V>(s: Shelf<V>, k: Int64 where s.items.has(value)) -> Int64 {
+    return k
+}
+
+type Point = { x: Int64 }
+impl Eq for Point {}
+impl LawfulEq for Point {}
+
+type Loose = { x: Int64 }
+impl Eq for Loose {
+    fn eq(self, other: Loose) -> Bool {
+        return true
+    }
+}
+
+fn touch<V>(s: modify Shelf<V>) {
+}
+
+fn main() -> Int64 {
+    let mut s: Shelf<Point> = Shelf { items: [:] }
+    s.put(3, Point { x: 1 })
+    let a = label(s, 3)
+    touch(s)
+    let c = label(s, 3)
+    let mut t: Shelf<Loose> = Shelf { items: [:] }
+    t.put(3, Loose { x: 1 })
+    let b = label(t, 3)
+    return a + b + c - 9
+}

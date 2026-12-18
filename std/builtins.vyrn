@@ -60,7 +60,7 @@ impl<K, V> Index for Map<K, V> {
 /// `m[k] = v` inserts or updates the value at `k`. Afterwards the map holds
 /// `k`, and holds every other key exactly where it held it before.
 impl<K, V> IndexStore for Map<K, V> {
-    intrinsic fn atSet(modify self, k: K) -> modify V where self.has(k) && forall j: K, j != k ==> self.has(j) == old(self).has(j)
+    intrinsic fn atSet(modify self, k: K) -> modify V where K: LawfulHash => self.has(k) && forall j: K, j != k ==> self.has(j) == old(self).has(j)
 }
 
 /// `for k in m` walks a snapshot of the keys in the map's order, as

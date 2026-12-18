@@ -315,6 +315,20 @@ rules! {
     ImplProvesUnstated { protocol, theorem }
         "protocol `{protocol}` states no theorem `{theorem}`: an impl proves only \
         the theorems its protocol states";
+    ClauseBoundNotParam { name, tp }
+        "`{name}`'s clause names a bound on `{tp}`, which is no type parameter of \
+        `{name}`: a clause's bound is met or not at each call, by the type there";
+    ClauseBoundUnknown { name, b }
+        "`{name}`'s clause holds where a type meets `{b}`, and `{b}` is no \
+        protocol, so no type meets it";
+    ClausePrivateField { name, field, ty }
+        "`{name}` is public, and its clause names `{ty}`'s private field \
+        `{field}`, which its callers cannot read: state the clause with a public \
+        predicate of `{ty}`'s module, and prove there the theorems callers need";
+    FieldPrivate { field, ty, verb }
+        "`{ty}`'s field `{field}` is private to the module that declares \
+        `{ty}`, so this module cannot {verb} it: mark the field `export`, or \
+        call a function `{ty}`'s module exports";
     ImplHeadCollides { head, prev, prev_line, key, protocol }
         "`{head}` collides with `{prev}` (line {prev_line}): Vyrn \
         dispatches on the type constructor, so `{key}` may have only one \
@@ -850,6 +864,10 @@ rules! {
         calls only a function that does no more than allocate and trap";
     OpaqueUnshown { clause, need }
         "{need} needs `{clause}`, and nothing shows it holds here";
+    OpaqueUnmet { clause, need, callee, at, ty, b }
+        "{need} needs `{clause}`, and nothing shows it holds here: `{callee}` on \
+        line {at} states its clause only where `{ty}: {b}`, and no impl gives \
+        `{ty}` that";
     OpaqueBroken { write, clause, need, line }
         "this {write} drops `{clause}`, which {need} on line {line} needs";
     FactOrder { word, ty }

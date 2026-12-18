@@ -264,6 +264,15 @@ impl Proved {
         named.then(|| rel.strip_suffix(".vyrn").unwrap_or(&rel).to_string())
     }
 
+    /// The path of the module `key` relative to the manifest's directory,
+    /// without `.vyrn`, whether or not the globs name it; `None` for a module
+    /// outside the directory.
+    pub fn relative(&self, key: &str) -> Option<String> {
+        let path = real_path(key).unwrap_or_else(|| key.replace('\\', "/"));
+        let rel = crate::audience::relative_to(&path, &self.base)?;
+        Some(rel.strip_suffix(".vyrn").unwrap_or(&rel).to_string())
+    }
+
     /// The project's book of laws, its `vyrn.lock`.
     pub fn book(&self) -> crate::laws::Book {
         crate::laws::Book::project(&self.base)
@@ -586,8 +595,9 @@ pub struct Lock {
     pub dirty: bool,
     /// `entries` as read: [`Lock::save`] applies only what changed since.
     loaded: BTreeMap<String, (String, String)>,
-    /// The law rows ([`crate::laws::ROW`]) as read, each with its line
-    /// break, which [`Lock::save`] keeps.
+    /// The law rows ([`crate::laws::ROW`]) and proved-impl rows
+    /// ([`crate::proved::ROW`]) as read, each with its line break, which
+    /// [`Lock::save`] keeps.
     laws: String,
 }
 
@@ -610,7 +620,7 @@ impl Lock {
             if line.trim().is_empty() {
                 continue;
             }
-            if line.starts_with(crate::laws::ROW) {
+            if line.starts_with(crate::laws::ROW) || line.starts_with(crate::proved::ROW) {
                 laws.extend([line, "\n"]);
                 continue;
             }

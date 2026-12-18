@@ -3126,6 +3126,7 @@ std/scan.vyrn	skipUnit	no, it calls `quotedString`, which is not trap-free	no, i
 std/scan.vyrn	until	no, it calls `panic`	no, its effect set is alloc, trap
 std/scan.vyrn	untilStr	no, it calls `panic`	no, its effect set is alloc, trap
 std/scan.vyrn	balanced	no, it calls `panic`	no, its effect set is alloc, trap
+std/seqmodel.vyrn	boolBefore	yes	yes, native
 std/slots.vyrn	takeIdentity	yes	no, its effect set is module-state
 std/storage.vyrn	writeAtomic	yes	no, its effect set is alloc, fs-write, random
 std/storage.vyrn	writeAtomicTemp	yes	no, its effect set is alloc, fs-write

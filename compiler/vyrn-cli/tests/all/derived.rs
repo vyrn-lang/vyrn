@@ -55,15 +55,15 @@ const WIRE: &str = "\
 /// A paste id.
 export type Id = Int64 where value >= 1
 /// A stored paste.
-export type Paste = { id: Id, body: String }
+export type Paste = { export id: Id, export body: String }
 /// A page of pastes.
-export type PasteList = { items: Array<Paste> }
+export type PasteList = { export items: Array<Paste> }
 /// A one-field request.
-export type IdReq = { id: Id }
+export type IdReq = { export id: Id }
 /// The outcome of a lookup.
 export type PasteResult = Result<Paste, String>
 /// A refund request.
-export type RefundReq = { order: Id }
+export type RefundReq = { export order: Id }
 /// A refund outcome.
 export type RefundResult = Result<Id, String>
 ";

@@ -1,0 +1,1 @@
+a_key_with_an_unproved_eq_gets_no_map_fact.vyrn:28:0: the promise of `key` on line 28 needs `rows.has(value)`, and nothing shows it holds here: `Map.atSet` on line 27 states its clause only where `Name: LawfulHash`, and no impl gives `Name` that

@@ -407,6 +407,7 @@ pub const CONTEXTUAL: &[&str] = &[
     "Mask32x4",
     "F64x2",
     "Mask64x2",
+    "Prop",
     "Bool",
     "String",
     "Unit",
