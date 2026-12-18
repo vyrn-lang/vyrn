@@ -12,6 +12,7 @@ compiler/vyrn-cli/tests/check/a_strings_eq_and_hash_are_lawful.vyrn	exported	2	9
 compiler/vyrn-cli/tests/check/a_theorem_cites_a_theorem_an_imported_impl_proves.vyrn	exported	2	61	80
 compiler/vyrn-cli/tests/check/a_theorem_reads_a_function_parameter_a_lambda_and_a_forall.vyrn	exported	2	1663	1854
 compiler/vyrn-cli/tests/check/a_theorem_reads_a_record_and_an_option_of_the_program.vyrn	exported	2	7	14
+compiler/vyrn-cli/tests/check/a_user_protocol_gives_its_theorems_proof.vyrn	exported	1	7	17
 compiler/vyrn-cli/tests/check/a_word_that_is_no_tactic_is_refused.vyrn	refused	-	-	-
 compiler/vyrn-cli/tests/check/an_insertion_sort_that_drops_a_value_is_no_permutation.vyrn	refused	-	-	-
 compiler/vyrn-cli/tests/check/an_insertion_sort_with_its_comparison_swapped_is_not_sorted.vyrn	refused	-	-	-
@@ -39,5 +40,5 @@ examples/linear.vyrn	exported	7	1674	1862
 examples/oddsum.vyrn	exported	1	450	533
 examples/reverse.vyrn	exported	4	12	17
 examples/structural.vyrn	exported	2	1665	1856
-std/lawful.vyrn	exported	26	130	157
+std/lawful.vyrn	exported	27	138	165
 std/mapmodel.vyrn	exported	8	42	58
