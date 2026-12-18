@@ -288,6 +288,19 @@ examples/ctorstd.vyrn	big	yes	no, its effect set is alloc
 examples/ctorstd.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
 examples/ctorstd.vyrn	double	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc
 examples/derive.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/derived.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/derived.vyrn	Int64.pretty	yes	no, its effect set is alloc
+examples/derived.vyrn	String.pretty	yes	no, its effect set is alloc
+examples/derived.vyrn	Int64.before	yes	yes, emulated Int64
+examples/derived.vyrn	String.before	yes	no, `self` is String, not an integer, Bool or a read array of one
+examples/derived.vyrn	Point.eq	yes	no, `self` is Point, not an integer, Bool or a read array of one
+examples/derived.vyrn	Point.hash	yes	no, `self` is Point, not an integer, Bool or a read array of one
+examples/derived.vyrn	Point.pretty	yes	no, its effect set is alloc
+examples/derived.vyrn	Point.before	yes	no, `self` is Point, not an integer, Bool or a read array of one
+examples/derived.vyrn	Shape.eq	yes	no, `self` is Shape, not an integer, Bool or a read array of one
+examples/derived.vyrn	Shape.hash	yes	no, `self` is Shape, not an integer, Bool or a read array of one
+examples/derived.vyrn	Shape.pretty	yes	no, its effect set is alloc
+examples/derived.vyrn	Shape.before	yes	no, `self` is Shape, not an integer, Bool or a read array of one
 examples/domdemo.vyrn	labelFor	yes	no, the result is String, not an integer, Bool or a read array of one
 examples/domdemo.vyrn	counterView	yes	no, its effect set is alloc, module-state
 examples/domdemo.vyrn	inputView	yes	no, its effect set is alloc, module-state
@@ -3020,6 +3033,8 @@ std/runtime.vyrn	strConcat	no, it calls `load64`	no, its effect set is alloc, tr
 std/runtime.vyrn	strAppend	no, it calls `load64`	no, its effect set is alloc, trap
 std/runtime.vyrn	strFromBytes	no, it calls `copy`	no, its effect set is alloc, trap
 std/runtime.vyrn	mapHash	no, it calls `load8`	no, its effect set is trap
+std/runtime.vyrn	hashInt64V	yes	yes, emulated Int64
+std/runtime.vyrn	hashStringV	yes	no, `s` is String, not an integer, Bool or a read array of one
 std/runtime.vyrn	mapKeyStride	yes	yes, emulated Int64
 std/runtime.vyrn	mapProbe	no, it calls `load64`	no, its effect set is trap
 std/runtime.vyrn	mapBytesEq	no, it calls `load8`	no, its effect set is trap
