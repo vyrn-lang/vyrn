@@ -159,6 +159,14 @@ fn a_whole_body_proof_reads_the_length_of_a_stored_list() {
     holds("pins", "compiler/vyrn-cli/tests/cost/pins.vyrn");
 }
 
+/// An inner loop's exit keeps what the outer loop knows about a list it never writes: `relax`
+/// stores `w[i]` below the length its callers give, and `rounds` keeps each list's length
+/// across its calls.
+#[test]
+fn a_whole_body_proof_keeps_an_outer_loops_facts_past_an_inner_loop() {
+    holds("nested", "compiler/vyrn-cli/tests/cost/nested.vyrn");
+}
+
 /// A private function's entry fact, which each caller shows at its call,
 /// lets a whole-body proof read an index bound the callers keep.
 #[test]

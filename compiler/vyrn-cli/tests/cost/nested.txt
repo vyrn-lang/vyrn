@@ -1,0 +1,13 @@
+compiler/vyrn-cli/tests/cost/nested.vyrn
+fn filled(n: Int64, x: Float64) -> Array<Float64>
+   13  loop 1   `push(..)` may allocate when it outgrows its capacity
+fn main() -> Int64
+   58           allocates `String`: rendering a value as text
+summary: allocating rows 1 (0 in loops), growing rows 1 (1 in loops), copies 0 (0 in loops), checks kept 0 (0 in loops), checks proved 4 (4 in loops)
+  filled: trap-free: yes; kernel: no, its effect set is alloc
+    ensures n <= result.length (inferred); each return shows it
+  relax: trap-free: yes, the logic kernel proves its 2 removed checks; kernel: no, `v` is Array<Float64>, and WGSL has no 64-bit float
+    requires n <= v.length and n <= out.length (inferred); every caller shows it: `rounds`
+    ensures n <= result.length and result.length <= out.length and out.length <= result.length (inferred); each return shows it
+  rounds: trap-free: yes, the logic kernel proves its 2 removed checks; kernel: no, its effect set is alloc
+  main: trap-free: yes; kernel: no, its effect set is alloc, write-output, module-state

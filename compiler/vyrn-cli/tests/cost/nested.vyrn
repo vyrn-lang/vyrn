@@ -1,0 +1,60 @@
+// What an outer loop knows about a list an inner loop never writes holds
+// past the inner loop too: `relax`'s store into `w[i]` stays below the
+// length its callers give, and `rounds` keeps that length for each call.
+import { print } from "std/io"
+
+let size = 4
+
+/// `n` copies of `x`.
+fn filled(n: Int64, x: Float64) -> Array<Float64> {
+    let mut out: Array<Float64> = []
+    let mut i = 0
+    while i < n {
+        out.push(x)
+        i = i + 1
+    }
+    return out
+}
+
+/// `out` with each of its first `n` words the sum of `v[0..n]`.
+fn relax(n: Int64, v: Array<Float64>, out: consume Array<Float64>) -> Array<Float64> {
+    let mut w = out
+    let mut i = 0
+    while i < n {
+        let mut sum = 0.0
+        let mut j = 0
+        while j < n {
+            sum = sum + v[j]
+            j = j + 1
+        }
+        w[i] = sum
+        i = i + 1
+    }
+    return w
+}
+
+/// Ten rounds of `relax` through three lists of `n` words.
+fn rounds(n: Int64) -> Float64 {
+    let mut u = filled(n, 1.0)
+    let mut v = filled(n, 0.0)
+    let mut w = filled(n, 0.0)
+    let mut round = 0
+    while round < 10 {
+        w = relax(n, u, w)
+        v = relax(n, w, v)
+        u = relax(n, v, u)
+        round = round + 1
+    }
+    let mut total = 0.0
+    let mut k = 0
+    while k < n {
+        total = total + u[k] * v[k]
+        k = k + 1
+    }
+    return total
+}
+
+fn main() -> Int64 {
+    print(rounds(size).toString())
+    return 0
+}
