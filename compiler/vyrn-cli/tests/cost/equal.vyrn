@@ -1,0 +1,25 @@
+// An early return where two lengths differ leaves them equal for the loop
+// after it, so a whole-body proof bounds an index into either array.
+import { print } from "std/io"
+
+/// Whether `a` and `b` hold the same words: `a[i]` and `b[i]` read below
+/// one length the two share.
+fn same(a: Array<Int64>, b: Array<Int64>) -> Bool {
+    if a.length != b.length {
+        return false
+    }
+    let mut i = 0
+    while i < a.length {
+        if a[i] != b[i] {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+fn main() -> Int64 {
+    print(same([1, 2, 3], [1, 2, 3]).toString())
+    print(same([1, 2], [1, 2, 3]).toString())
+    return 0
+}

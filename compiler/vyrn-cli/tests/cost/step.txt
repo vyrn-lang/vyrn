@@ -1,0 +1,10 @@
+compiler/vyrn-cli/tests/cost/step.vyrn
+fn grown(xs: Array<Int64>, n: Int64) -> Array<Int64>
+   10  loop 1   `push(..)` may allocate when it outgrows its capacity
+fn main() -> Int64
+   24           allocates `String`: rendering a value as text
+summary: allocating rows 1 (0 in loops), growing rows 1 (1 in loops), copies 0 (0 in loops), checks kept 0 (0 in loops), checks proved 1 (0 in loops)
+  grown: trap-free: yes; kernel: no, its effect set is alloc
+    ensures n <= result.length and xs.length <= result.length (inferred); each return shows it
+  third: trap-free: yes, the logic kernel proves its removed check; kernel: no, its effect set is alloc
+  main: trap-free: yes; kernel: no, its effect set is alloc, write-output

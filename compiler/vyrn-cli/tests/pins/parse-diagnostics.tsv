@@ -1074,10 +1074,13 @@ compiler/vyrn-cli/tests/check/where_rule_through_atset.vyrn	0	cbf29ce484222325	2
 compiler/vyrn-cli/tests/checker-rules.vyrn	0	cbf29ce484222325	20	18	57bea8fe532d9113
 compiler/vyrn-cli/tests/cost/clauses.vyrn	0	cbf29ce484222325	20	16	19a78e474aa16fe9
 compiler/vyrn-cli/tests/cost/entries.vyrn	0	cbf29ce484222325	20	17	119a926ae76e11de
+compiler/vyrn-cli/tests/cost/equal.vyrn	0	cbf29ce484222325	20	18	cad2f1926571040e
 compiler/vyrn-cli/tests/cost/invariants.vyrn	0	cbf29ce484222325	20	20	f00c3efb7f58fea3
 compiler/vyrn-cli/tests/cost/kernels.vyrn	0	cbf29ce484222325	20	16	3007bf45b27505ef
+compiler/vyrn-cli/tests/cost/pins.vyrn	0	cbf29ce484222325	20	17	9c31e3af29ef1726
 compiler/vyrn-cli/tests/cost/posts.vyrn	0	cbf29ce484222325	20	19	a575dcd50bf555b7
 compiler/vyrn-cli/tests/cost/reasons.vyrn	0	cbf29ce484222325	20	16	a090ed56af2e44ff
+compiler/vyrn-cli/tests/cost/step.vyrn	0	cbf29ce484222325	20	17	4d760072ad4fc906
 compiler/vyrn-cli/tests/cost/traps.vyrn	0	cbf29ce484222325	20	17	62c291152954d296
 compiler/vyrn-cli/tests/cost/tries.vyrn	0	cbf29ce484222325	20	16	e8cb018fedaecf38
 compiler/vyrn-cli/tests/cost/whole.vyrn	0	cbf29ce484222325	20	16	e72e987a5a6eb934

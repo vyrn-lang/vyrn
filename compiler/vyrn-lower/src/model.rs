@@ -4298,6 +4298,18 @@ impl Arrays<'_> {
             // cannot state leaves the body outside: a proof that covered it
             // would remove a check nothing showed.
             St::Check(c) if self.kept && c.runs() => Some(Stmt::Block(Vec::new())),
+            // A store of one array into a name that holds its length in
+            // its own slot leaves that slot the stored array's length.
+            St::Store {
+                place: Place::Name(n),
+                value: Val::Name(m),
+                ..
+            } if self.view(*n).is_some() && !self.unheld(&Place::Name(*n)) => {
+                match self.length_of(*m) {
+                    Ok(len) => Some(Stmt::Set(n.index(), len)),
+                    Err(_) => self.store_any(&Place::Name(*n)),
+                }
+            }
             St::Store { place, .. } => self.store_any(place),
             // A take leaves its place any value too.
             St::Let(n, Rhs::Take(p)) => {

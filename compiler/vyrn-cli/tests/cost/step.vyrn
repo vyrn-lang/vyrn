@@ -1,0 +1,26 @@
+// A loop that pushes once a turn keeps its counter and the list's length in
+// step, so the result's length bounds a caller's index.
+import { print } from "std/io"
+
+/// `xs` with `n` more words after it.
+fn grown(xs: consume Array<Int64>, n: Int64) -> Array<Int64> {
+    let mut out = xs
+    let mut i = 0
+    while i < n {
+        out.push(i)
+        i = i + 1
+    }
+    return out
+}
+
+/// The third word of a list grown to three.
+fn third() -> Int64 {
+    let mut w: Array<Int64> = []
+    w = grown(w, 3)
+    return w[2]
+}
+
+fn main() -> Int64 {
+    print(third().toString())
+    return 0
+}

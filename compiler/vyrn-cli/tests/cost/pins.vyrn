@@ -1,0 +1,41 @@
+// Two lists a record keeps in step: every body that writes them pushes to
+// both, so a reader bounds an index into one by the other's length.
+import { print } from "std/io"
+
+type Pins = {
+    keys: Array<String>,
+    paths: Array<String>,
+}
+
+/// `pins` with each of `names` pinned to its own path.
+fn pinned(pins: Pins, names: Array<String>) -> Pins {
+    let mut keys = pins.keys.copy()
+    let mut paths = pins.paths.copy()
+    for n in names {
+        if n != "" {
+            keys.push(n.copy())
+            paths.push("/" + n)
+        }
+    }
+    return Pins { keys: keys.copy(), paths: paths.copy() }
+}
+
+/// The path pinned last for `key`, or the empty string.
+fn pathOf(pins: Pins, key: String) -> String {
+    let mut found = ""
+    let mut i = 0
+    while i < pins.keys.length {
+        if pins.keys[i] == key {
+            found = pins.paths[i].copy()
+        }
+        i = i + 1
+    }
+    return found
+}
+
+fn main() -> Int64 {
+    let empty = Pins { keys: [], paths: [] }
+    let pins = pinned(empty, ["a", "b"])
+    print(pathOf(pins, "b"))
+    return 0
+}

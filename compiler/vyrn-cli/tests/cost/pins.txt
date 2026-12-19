@@ -1,0 +1,20 @@
+compiler/vyrn-cli/tests/cost/pins.vyrn
+fn pinned(pins: Pins, names: Array<String>) -> Pins
+   12           copies `Array<String>`
+   13           copies `Array<String>`
+   16  loop 1   copies `String`
+       loop 1   `push(..)` may allocate when it outgrows its capacity
+   17  loop 1   allocates `String`: joining Strings
+       loop 1   `push(..)` may allocate when it outgrows its capacity
+   20           copies `Array<String>` x2
+                allocates `Pins`
+fn pathOf(pins: Pins, key: String) -> String
+   29  loop 1   copies `String`
+fn main() -> Int64
+   37           allocates `Pins`
+   38           allocates `Array<String>`
+summary: allocating rows 4 (1 in loops), growing rows 2 (2 in loops), copies 6 (2 in loops), checks kept 0 (0 in loops), checks proved 3 (3 in loops)
+  pinned: trap-free: yes, the logic kernel proves its removed check; kernel: no, its effect set is alloc
+  pathOf: trap-free: yes, the logic kernel proves its 2 removed checks; kernel: no, its effect set is alloc
+  main: trap-free: yes; kernel: no, its effect set is alloc, write-output
+  type Pins: invariant keys.length <= paths.length and paths.length <= keys.length (inferred); every body that writes one shows it
