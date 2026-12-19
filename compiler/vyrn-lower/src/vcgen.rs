@@ -3008,6 +3008,21 @@ fn candidates(
                 let mut c: Vec<Poly> = pre.to_vec();
                 if whole {
                     c.extend(heads.iter().cloned());
+                    // Two arrays a loop grows or shrinks, or two locals it
+                    // writes that held known values before it, may keep in
+                    // step: each order of a pair is a candidate.
+                    let mut lens: Vec<usize> = (written.iter().copied())
+                        .filter(|w| *w >= model::ATOMS || before.iter().any(|(x, _)| x == w))
+                        .collect();
+                    lens.sort_unstable();
+                    lens.dedup();
+                    for (i, x) in lens.iter().enumerate() {
+                        for y in &lens[i + 1..] {
+                            let d = Poly::var(*x, 1).plus(&Poly::var(*y, 1), -1);
+                            c.push(d.scale(-1));
+                            c.push(d);
+                        }
+                    }
                     // A fact an earlier loop left over what this loop never
                     // writes holds at every turn of it.
                     c.extend(known.iter().filter(|l| stays(l)).cloned());

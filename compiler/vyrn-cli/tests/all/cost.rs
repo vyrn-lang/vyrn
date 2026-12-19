@@ -144,6 +144,13 @@ fn a_whole_body_proof_reads_the_equality_an_early_return_leaves() {
     holds("equal", "compiler/vyrn-cli/tests/cost/equal.vyrn");
 }
 
+/// A loop that grows a list once a turn keeps its counter and the length in step: `grown`
+/// ensures `n <= result.length`, so `third` reads `w[2]`.
+#[test]
+fn a_whole_body_proof_keeps_two_names_a_loop_writes_in_step() {
+    holds("step", "compiler/vyrn-cli/tests/cost/step.vyrn");
+}
+
 /// A private function's entry fact, which each caller shows at its call,
 /// lets a whole-body proof read an index bound the callers keep.
 #[test]
