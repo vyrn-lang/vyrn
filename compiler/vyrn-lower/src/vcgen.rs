@@ -152,6 +152,11 @@ const PREMISES: usize = 1 << 22;
 /// ([`removed`]).
 const GOALS: usize = 1 << 12;
 
+/// The most goals one round of a whole proof's invariant search states:
+/// past it the body is left to the walk, as dropping candidates seldom
+/// brings so many under [`GOALS`].
+const SEARCHED: usize = 1 << 14;
+
 fn and(a: F, b: F) -> F {
     F::And(Box::new(a), Box::new(b))
 }
@@ -2428,6 +2433,7 @@ fn prove_by<E>(
             whole,
             &mut Vec::new(),
             &mut Vec::new(),
+            false,
             &mut cands,
         );
         let ((goals, cs), ss) = loop {
@@ -2438,6 +2444,11 @@ fn prove_by<E>(
                 tags: tags_of(&ss, &cands),
             };
             let (goals, cs) = goals(&vc, &annotated, &pre, &post, t, only)?;
+            // A round far past the cap a whole proof is refused at would
+            // spend its search for nothing.
+            if whole && goals.len() > SEARCHED {
+                return None;
+            }
             let mut dropped = false;
             for g in goals.iter().flat_map(|g| g.leaves(r + 2)) {
                 if let Ob::Inv {
@@ -2971,6 +2982,7 @@ fn candidates(
     whole: bool,
     before: &mut Vec<(usize, Poly)>,
     known: &mut Vec<Poly>,
+    nested: bool,
     cands: &mut Vec<Vec<Poly>>,
 ) {
     let forget = |before: &mut Vec<(usize, Poly)>, written: &[usize]| {
@@ -3026,6 +3038,12 @@ fn candidates(
                     // A fact an earlier loop left over what this loop never
                     // writes holds at every turn of it.
                     c.extend(known.iter().filter(|l| stays(l)).cloned());
+                    // One over what the loop writes may still hold at each
+                    // turn, kept by what the turn assumes: Houdini tries it,
+                    // outside other loops, whose candidates are known here.
+                    if !nested {
+                        c.extend(known.iter().filter(|l| !stays(l)).cloned());
+                    }
                 }
                 // A copy of a local is a candidate only where the loop
                 // writes neither side, so it holds at every turn.
@@ -3059,8 +3077,16 @@ fn candidates(
                         }
                     }
                 }
+                // An inner loop's turns keep what this loop's do where they
+                // write none of it: a whole proof tries this loop's
+                // candidates there too, as the inner loop's exit forgets
+                // every fact its invariant does not state.
+                let mut inner = match whole {
+                    true => c.clone(),
+                    false => Vec::new(),
+                };
                 cands.push(c);
-                candidates(body, pre, whole, &mut Vec::new(), &mut Vec::new(), cands);
+                candidates(body, pre, whole, &mut Vec::new(), &mut inner, true, cands);
                 forget(before, &written);
             }
             Stmt::Ite(_, a, b) => {
@@ -3070,6 +3096,7 @@ fn candidates(
                     whole,
                     &mut before.clone(),
                     &mut known.clone(),
+                    nested,
                     cands,
                 );
                 candidates(
@@ -3078,6 +3105,7 @@ fn candidates(
                     whole,
                     &mut before.clone(),
                     &mut known.clone(),
+                    nested,
                     cands,
                 );
                 let mut written = changes(a);
@@ -3111,7 +3139,16 @@ fn candidates(
                 forget(before, &written);
                 known.retain(|l| !written.iter().any(|w| l.reads(*w)));
             }
-            Stmt::Block(b) => candidates(b, pre, whole, before, known, cands),
+            Stmt::Block(b) => candidates(b, pre, whole, before, known, nested, cands),
+            // What a body assumes on its way, a callee's result clause or an
+            // entry fact its callers show, is known where it is assumed.
+            Stmt::Assume(ps, _) if whole => {
+                for p in ps.iter().filter(|p| !p.ts.is_empty()) {
+                    if !known.contains(p) {
+                        known.push(p.clone());
+                    }
+                }
+            }
             _ => {}
         }
     }
