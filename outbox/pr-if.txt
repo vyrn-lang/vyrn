@@ -1,0 +1,33 @@
+kind: pr
+head: whole-body-index-facts
+base: main
+title: Whole-body proofs: equality exits, lengths kept in step, stored list lengths
+
+Three commits raise whole-body proof coverage from 697 to 706 of 962 bodies, and removed checks from 1,155 to 1,191 of 2,296, with none lost.
+
+## What changed
+
+- 3280505: an `==` or `!=` test that leaves on one side gives later loops the equality as a candidate (702 bodies, 1,169 checks; adds typeMatches, matchesSignature, fnSatisfies, httpMatch, httpSubsumes). Witness: tests/cost/equal.vyrn.
+- 7cc9b87: a loop gets candidates that keep two arrays or counters it writes in step (705 bodies, 1,189 checks; adds clearkeep, mapkeyowned, projection). Witness: tests/cost/step.vyrn.
+- 7cb293e: a list stored into a name keeps its length there, so std/rpc's inferred RpcConfig invariant proves (706 bodies, 1,191 checks; adds rpcPathFor). Witness: tests/cost/pins.vyrn.
+
+Candidates are proved or dropped by the loop's Houdini rounds, so none is assumed. Main proves none of the three witnesses.
+
+## Numbers
+
+| | before | after |
+|---|---|---|
+| lines | | +191 / -7 |
+| bodies proved whole | 697 of 962 | 706 of 962 |
+| removed checks proved whole | 1,155 of 2,296 | 1,191 of 2,296 (none lost) |
+| refusals lost / gained | | none |
+| allocations against main 0761875 | | largest +0.003% (options), no budget |
+| corpus roots moved | | none; three new cost witnesses |
+
+## Gates
+
+- [x] `cargo fmt --all --check`
+- [x] `cargo build --release -p vyrn-cli`, 0 warnings
+- [x] `cargo nextest run --release --workspace` (2,064/2,064)
+- [x] ignored suites with `VYRN_WASM_MANIFEST=check`
+- [x] corpus diff against main: only the new roots (dispatch run 50421488742 green)
