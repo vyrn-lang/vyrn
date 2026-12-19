@@ -4862,6 +4862,22 @@ impl Arrays<'_> {
                 self.sized.push(n.index());
                 Stmt::Block(std::iter::once(empty).chain(pushes).collect())
             }
+            // Any other array literal no loop encloses holds as many
+            // elements as it lists, each any value: its slots are read
+            // nowhere before, so the runs that give them the literal's
+            // elements are the program's.
+            St::Let(n, Rhs::Make(Ctor::Array, vs))
+                if self.slots.list(n.index()) && self.depth == 0 =>
+            {
+                let mut polys = Vec::new();
+                let k = vs.len() as i128;
+                for (a, _) in self.slots.lists(n.index()) {
+                    let len = len_at(a).ok_or("an array past a clause's atoms")?;
+                    polys.extend([Poly::var(len, -1).shift(k), Poly::var(len, 1).shift(-k)]);
+                }
+                self.sized.push(n.index());
+                Stmt::Assume(polys, Vec::new())
+            }
             // A string literal no loop encloses is its bytes, pushed onto
             // an empty array.
             St::Let(n, Rhs::Val(Val::Lit(Lit::Str(text))))
