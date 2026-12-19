@@ -151,6 +151,14 @@ fn a_whole_body_proof_keeps_two_names_a_loop_writes_in_step() {
     holds("step", "compiler/vyrn-cli/tests/cost/step.vyrn");
 }
 
+/// A list stored back into a name keeps its length there: `pinned` pushes onto copies of both
+/// of `Pins`'s lists and stores them, so the record's inferred invariant proves and `pathOf`
+/// reads `paths[i]` below `keys.length`.
+#[test]
+fn a_whole_body_proof_reads_the_length_of_a_stored_list() {
+    holds("pins", "compiler/vyrn-cli/tests/cost/pins.vyrn");
+}
+
 /// A private function's entry fact, which each caller shows at its call,
 /// lets a whole-body proof read an index bound the callers keep.
 #[test]
