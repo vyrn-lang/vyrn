@@ -1463,7 +1463,7 @@ fn template_roots(
 /// Calls `f` on every row of `ss` and every row under it, in program order,
 /// as [`rows`] yields them, without the stack [`rows`] allocates: a walk
 /// scans its body this way each time it starts.
-fn each_row<'s>(ss: &'s [St], f: &mut dyn FnMut(&'s St)) {
+pub(crate) fn each_row<'s>(ss: &'s [St], f: &mut dyn FnMut(&'s St)) {
     for s in ss {
         f(s);
         s.lists().for_each(|l| each_row(l, f));

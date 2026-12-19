@@ -729,28 +729,62 @@ impl World {
         }
         let first = self.summaries().contracts();
         let body = &s.body;
-        let atom = |t: Term| -> String {
-            let Some(n) = t.name() else {
-                return "a bound".into();
-            };
-            let (name, ty) = match n.index().checked_sub(1) {
-                None => ("result".to_string(), None),
-                Some(k) => match body.params.get(k) {
-                    Some(p) => (
+        // The result's type is the type of a name a return hands back.
+        let mut result_ty = None;
+        crate::elide::each_row(&body.stmts, &mut |st| {
+            if let St::Return {
+                value: Some(vyrn_frontend::core::Val::Name(r)),
+                ..
+            } = st
+            {
+                result_ty = result_ty.or(Some(&body.names[r.index()].ty));
+            }
+        });
+        let named = |t: Term| -> Option<(String, Option<&Type>)> {
+            let n = t.name()?;
+            Some(match n.index().checked_sub(1) {
+                None => ("result".to_string(), result_ty),
+                Some(k) => {
+                    let p = body.params.get(k)?;
+                    (
                         body.spoken(*p).into_owned(),
                         Some(&body.names[p.index()].ty),
-                    ),
-                    None => return "a bound".into(),
-                },
+                    )
+                }
+            })
+        };
+        // The value of an array name is each of its elements, `xs[k]`.
+        let element = |t: Term| match (t, named(t)) {
+            (Term::Val(_), Some((name, Some(ty)))) if ty.array_of().is_some() => Some(name),
+            _ => None,
+        };
+        let atom = |t: Term| -> String {
+            let Some((name, ty)) = named(t) else {
+                return "a bound".into();
             };
             match t {
                 Term::Len(_) => format!("{name}.{}", length_word(ty)),
+                _ if element(t).is_some() => format!("{name}[k]"),
                 _ => name,
             }
         };
+        // A fact over an array's elements holds of each: consecutive ones
+        // over the same array share one `all(k in 0..xs.length, ..)`.
         let text = |fs: &[Lin]| {
-            (strongest(fs).into_iter())
-                .map(|l| crate::elide::compare_text(l, atom))
+            let mut parts: Vec<(Option<String>, Vec<String>)> = Vec::new();
+            for l in strongest(fs) {
+                let over = l.terms.iter().find_map(|(t, _)| element(*t));
+                let said = crate::elide::compare_text(l, atom);
+                match parts.last_mut() {
+                    Some((o, ss)) if *o == over && over.is_some() => ss.push(said),
+                    _ => parts.push((over, vec![said])),
+                }
+            }
+            (parts.into_iter())
+                .map(|(over, ss)| match over {
+                    Some(xs) => format!("all(k in 0..{xs}.length, {})", ss.join(" && ")),
+                    None => ss.join(" and "),
+                })
                 .collect::<Vec<_>>()
                 .join(" and ")
         };
