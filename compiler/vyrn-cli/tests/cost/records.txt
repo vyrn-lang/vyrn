@@ -1,0 +1,10 @@
+compiler/vyrn-cli/tests/cost/records.vyrn
+fn pairs() -> Array<Named>
+    9           allocates `Named` x2, `Array<Named>`
+fn main() -> Int64
+   18           allocates `String`: rendering a value as text
+summary: allocating rows 4 (0 in loops), growing rows 0 (0 in loops), copies 0 (0 in loops), checks kept 0 (0 in loops), checks proved 1 (0 in loops)
+  pairs: trap-free: yes; kernel: no, its effect set is alloc
+    ensures result.length >= 2 (inferred); each return shows it
+  second: trap-free: yes, the logic kernel proves its removed check; kernel: no, its effect set is alloc
+  main: trap-free: yes; kernel: no, its effect set is alloc, write-output

@@ -1,0 +1,20 @@
+// An array literal of records holds as many elements as it lists, so a
+// whole-body proof bounds a caller's index into the array it returns.
+import { print } from "std/io"
+
+type Named = { key: String, n: Int64 }
+
+/// Two named counts.
+fn pairs() -> Array<Named> {
+    return [Named { key: "a", n: 1 }, Named { key: "b", n: 2 }]
+}
+
+/// The second count.
+fn second() -> Int64 {
+    return pairs()[1].n
+}
+
+fn main() -> Int64 {
+    print(second().toString())
+    return 0
+}

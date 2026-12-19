@@ -167,6 +167,13 @@ fn a_whole_body_proof_keeps_an_outer_loops_facts_past_an_inner_loop() {
     holds("nested", "compiler/vyrn-cli/tests/cost/nested.vyrn");
 }
 
+/// An array literal of records sets the length of the array it makes: `pairs` ensures
+/// `result.length >= 2`, so `second` reads `pairs()[1]`.
+#[test]
+fn a_whole_body_proof_reads_the_length_of_an_array_literal_of_records() {
+    holds("records", "compiler/vyrn-cli/tests/cost/records.vyrn");
+}
+
 /// A private function's entry fact, which each caller shows at its call,
 /// lets a whole-body proof read an index bound the callers keep.
 #[test]
