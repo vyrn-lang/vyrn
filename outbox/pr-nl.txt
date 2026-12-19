@@ -1,0 +1,37 @@
+kind: pr
+head: whole-body-nested-loops
+base: main
+title: Whole-body proofs: inner loops keep what the outer loop knows
+
+An inner loop's exit no longer forgets the outer loop's facts: whole proofs try the outer loop's candidates in each inner loop, which raises coverage from 706 to 728 of 962 bodies.
+
+## What changed
+
+- 2acc49d: an inner loop's exit forgot every fact its invariant didn't state, so a fact the outer loop held, such as `n <= w.length` over a list the inner loop never writes, was lost past any inner loop. Whole proofs now try the outer loop's candidates in each inner loop. Facts the body assumes (callee result clauses and entry facts) join the candidates later loops try. A loop outside other loops also tries known facts over names it writes. Each candidate is still proved or dropped by the loop's invariant search.
+- An invariant-search round over 16,384 goals (four times the cap at which a whole proof is refused) now stops at once; before, std/strings' caseMapped stated 41,000 goals a round.
+- Witness: tests/cost/nested.vyrn, which main proves for neither function. nbody's cost pin moves.
+
+## Numbers
+
+| | before | after |
+|---|---|---|
+| lines | | +123 / -4 |
+| bodies proved whole | 706 of 962 | 728 of 962 |
+| removed checks proved whole | 1,191 of 2,296 | 1,318 of 2,296 (none lost) |
+| refusals lost / gained | | none |
+| allocations | | equal to main, every root within 0.001% |
+| corpus roots moved | | none; one new cost witness |
+| std/vyx `vyrn why --cost`, 5 interleaved runs | 34.9 s best, 36.0 s median | 38.5 s best, 39.0 s median |
+| coverage scan | 1,472 s | 1,553 s |
+
+Budget: `vyrn why` time on std/vyx grows +10% best (+8% median); std/strings and site/app/apidoc are equal. Builds don't run these proofs.
+
+New bodies include nbody advance and energy, spectralnorm, std/html diffKeyed, std/i18n mfMatch, and the rpc, ui and vyx collision checks.
+
+## Gates
+
+- [x] `cargo fmt --all --check`
+- [x] `cargo build --release -p vyrn-cli`, 0 warnings
+- [x] `cargo nextest run --release --workspace` (2,065/2,065)
+- [x] ignored suites with `VYRN_WASM_MANIFEST=check`
+- [x] corpus diff against main: only the new root (dispatch run 50457867413 green)
