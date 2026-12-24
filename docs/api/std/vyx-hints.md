@@ -24,8 +24,8 @@ import * as _hints from vyxHintsConfigured("./app/widgets", "./vyrn.json")
 { "hints": { "perf/img-size": "off", "a11y/img-alt": "error" } }
 ```
 
-Only rules the template's own text decides are here
-(`docs/research/vyx-hints.md` ranks the rest). A rule that needs a rendered
+Only rules the templates' own text decides are here, and what HTML allows is
+data, `std/htmlspec`. A rule that needs a rendered
 page, the author's intent, or a view across component boundaries would
 fire when unsure. Nine rules are errors: `sec/inline-handler`,
 `sec/unsafe-url`, and seven `html-validate` ports that keep its `"error"`

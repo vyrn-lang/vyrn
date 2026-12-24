@@ -57,6 +57,7 @@ contract	suppliesMember
 contract	matchedMember
 diag	report
 diag	reportHere
+embed	embedFile
 fetch	hostFetch
 fetch	fetch
 fetch	fetchText
@@ -114,6 +115,10 @@ html	markupString
 html	diff
 html	document
 html	withAttr
+htmlspec	htmlSpec
+htmlspec	specHas
+htmlspec	specFlag
+htmlspec	htmlElement
 http.editor	vyrnSymbolMapsHttp
 http	httpRoute
 http	GET

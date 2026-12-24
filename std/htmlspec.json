@@ -1,0 +1,642 @@
+{
+  "elements": {
+    "a": {
+      "is": ["flow", "phrasing", "interactive if href", "transparent"],
+      "operable": true,
+      "never": ["@interactive"],
+      "attrs": ["charset", "coords", "download", "href", "hreflang", "interestfor", "name", "ping", "referrerpolicy", "rel", "rev", "shape", "target", "type"],
+      "removedAttrs": ["charset", "coords", "datafld", "datasrc", "methods", "name", "shape", "urn"]
+    },
+    "abbr": {
+      "is": ["flow", "phrasing"],
+      "holds": ["@phrasing"]
+    },
+    "acronym": {
+      "removed": true
+    },
+    "address": {
+      "is": ["flow"],
+      "never": ["address", "@heading", "@sectioning", "header", "footer"]
+    },
+    "applet": {
+      "removed": true,
+      "attrs": ["align", "alt", "archive", "code", "codebase", "height", "hspace", "name", "object", "vspace", "width"],
+      "removedAttrs": ["datafld", "datasrc"]
+    },
+    "area": {
+      "is": ["flow", "phrasing"],
+      "void": true,
+      "attrs": ["alt", "coords", "download", "href", "hreflang", "interestfor", "nohref", "ping", "referrerpolicy", "rel", "shape", "target", "type"],
+      "removedAttrs": ["nohref"]
+    },
+    "article": {
+      "is": ["flow", "sectioning"],
+      "never": ["main"]
+    },
+    "aside": {
+      "is": ["flow", "sectioning"],
+      "never": ["main"]
+    },
+    "audio": {
+      "is": ["flow", "phrasing", "interactive if controls", "media", "transparent"],
+      "never": ["@media"],
+      "attrs": ["autoplay", "controls", "crossorigin", "loop", "muted", "preload", "src"]
+    },
+    "b": {
+      "is": ["flow", "phrasing"],
+      "holds": ["@phrasing"]
+    },
+    "base": {
+      "void": true,
+      "attrs": ["href", "target"]
+    },
+    "basefont": {
+      "removed": true,
+      "attrs": ["color", "face", "size"]
+    },
+    "bdi": {
+      "is": ["flow", "phrasing"],
+      "holds": ["@phrasing"]
+    },
+    "bdo": {
+      "is": ["flow", "phrasing"],
+      "holds": ["@phrasing"]
+    },
+    "bgsound": {
+      "removed": true
+    },
+    "big": {
+      "removed": true
+    },
+    "blink": {
+      "removed": true
+    },
+    "blockquote": {
+      "is": ["flow"],
+      "attrs": ["cite"]
+    },
+    "body": {
+      "attrs": ["alink", "background", "bgcolor", "link", "text", "vlink"],
+      "removedAttrs": ["alink", "background", "bgcolor", "link", "marginbottom", "marginheight", "marginleft", "marginright", "margintop", "marginwidth", "text", "vlink"]
+    },
+    "br": {
+      "is": ["flow", "phrasing"],
+      "void": true,
+      "attrs": ["clear"],
+      "removedAttrs": ["clear"]
+    },
+    "button": {
+      "is": ["flow", "phrasing", "interactive"],
+      "operable": true,
+      "holds": ["@phrasing"],
+      "never": ["@interactive"],
+      "attrs": ["command", "commandfor", "disabled", "form", "formaction", "formenctype", "formmethod", "formnovalidate", "formtarget", "interestfor", "name", "popovertarget", "popovertargetaction", "type", "value"],
+      "removedAttrs": ["datafld", "dataformatas", "datasrc"]
+    },
+    "canvas": {
+      "is": ["flow", "phrasing", "transparent"],
+      "attrs": ["height", "width"]
+    },
+    "caption": {
+      "never": ["table"],
+      "within": ["table"],
+      "attrs": ["align"],
+      "removedAttrs": ["align"]
+    },
+    "center": {
+      "removed": true
+    },
+    "cite": {
+      "is": ["flow", "phrasing"],
+      "holds": ["@phrasing"]
+    },
+    "code": {
+      "is": ["flow", "phrasing"],
+      "holds": ["@phrasing"]
+    },
+    "col": {
+      "void": true,
+      "within": ["colgroup"],
+      "attrs": ["align", "char", "charoff", "span", "valign", "width"],
+      "removedAttrs": ["align", "char", "charoff", "valign", "width"]
+    },
+    "colgroup": {
+      "holds": ["col", "template"],
+      "within": ["table"],
+      "attrs": ["align", "char", "charoff", "span", "valign", "width"]
+    },
+    "data": {
+      "is": ["flow", "phrasing"],
+      "holds": ["@phrasing"],
+      "attrs": ["value"]
+    },
+    "datalist": {
+      "is": ["flow", "phrasing"],
+      "holds": ["option", "@phrasing"]
+    },
+    "dd": {
+      "within": ["dl", "div"]
+    },
+    "del": {
+      "is": ["flow", "phrasing", "transparent"],
+      "attrs": ["cite", "datetime"]
+    },
+    "details": {
+      "is": ["flow", "interactive"],
+      "operable": true,
+      "attrs": ["name", "open"]
+    },
+    "dfn": {
+      "is": ["flow", "phrasing"],
+      "holds": ["@phrasing"],
+      "never": ["dfn"]
+    },
+    "dialog": {
+      "is": ["flow"],
+      "attrs": ["closedby", "open"]
+    },
+    "dir": {
+      "removed": true,
+      "attrs": ["compact"]
+    },
+    "div": {
+      "is": ["flow"],
+      "attrs": ["align"],
+      "removedAttrs": ["align", "datafld", "dataformatas", "datasrc"]
+    },
+    "dl": {
+      "is": ["flow"],
+      "holds": ["dt", "dd", "div", "script", "template"],
+      "attrs": ["compact"],
+      "removedAttrs": ["compact"]
+    },
+    "dt": {
+      "never": ["header", "footer", "@sectioning", "@heading"],
+      "within": ["dl", "div"]
+    },
+    "em": {
+      "is": ["flow", "phrasing"],
+      "holds": ["@phrasing"]
+    },
+    "embed": {
+      "is": ["flow", "phrasing", "interactive"],
+      "void": true,
+      "attrs": ["height", "src", "type", "width"]
+    },
+    "fieldset": {
+      "is": ["flow"],
+      "attrs": ["disabled", "form", "name"],
+      "removedAttrs": ["datafld"]
+    },
+    "figcaption": {
+      "within": ["figure"]
+    },
+    "figure": {
+      "is": ["flow"]
+    },
+    "font": {
+      "removed": true,
+      "attrs": ["color", "face", "size"]
+    },
+    "footer": {
+      "is": ["flow"],
+      "never": ["header", "footer", "main"]
+    },
+    "form": {
+      "is": ["flow"],
+      "never": ["form"],
+      "attrs": ["accept", "accept-charset", "action", "autocomplete", "enctype", "method", "name", "novalidate", "target"],
+      "removedAttrs": ["accept"]
+    },
+    "frame": {
+      "removed": true,
+      "attrs": ["frameborder", "longdesc", "marginheight", "marginwidth", "name", "noresize", "scrolling", "src"],
+      "removedAttrs": ["datafld", "datasrc"]
+    },
+    "frameset": {
+      "removed": true,
+      "attrs": ["cols", "rows"]
+    },
+    "h1": {
+      "is": ["flow", "heading"],
+      "holds": ["@phrasing"],
+      "attrs": ["align"],
+      "removedAttrs": ["align"]
+    },
+    "h2": {
+      "is": ["flow", "heading"],
+      "holds": ["@phrasing"],
+      "attrs": ["align"],
+      "removedAttrs": ["align"]
+    },
+    "h3": {
+      "is": ["flow", "heading"],
+      "holds": ["@phrasing"],
+      "attrs": ["align"],
+      "removedAttrs": ["align"]
+    },
+    "h4": {
+      "is": ["flow", "heading"],
+      "holds": ["@phrasing"],
+      "attrs": ["align"],
+      "removedAttrs": ["align"]
+    },
+    "h5": {
+      "is": ["flow", "heading"],
+      "holds": ["@phrasing"],
+      "attrs": ["align"],
+      "removedAttrs": ["align"]
+    },
+    "h6": {
+      "is": ["flow", "heading"],
+      "holds": ["@phrasing"],
+      "attrs": ["align"],
+      "removedAttrs": ["align"]
+    },
+    "head": {
+      "attrs": ["profile"],
+      "removedAttrs": ["profile"]
+    },
+    "header": {
+      "is": ["flow"],
+      "never": ["header", "footer", "main"]
+    },
+    "hgroup": {
+      "is": ["flow", "heading"],
+      "holds": ["p", "h1", "h2", "h3", "h4", "h5", "h6", "script", "template"]
+    },
+    "hr": {
+      "is": ["flow"],
+      "void": true,
+      "attrs": ["align", "noshade", "size", "width"],
+      "removedAttrs": ["align", "color", "noshade", "size", "width"]
+    },
+    "html": {
+      "attrs": ["manifest", "version"],
+      "removedAttrs": ["version"]
+    },
+    "i": {
+      "is": ["flow", "phrasing"],
+      "holds": ["@phrasing"]
+    },
+    "iframe": {
+      "is": ["flow", "phrasing", "interactive"],
+      "attrs": ["align", "allow", "allowfullscreen", "allowpaymentrequest", "allowusermedia", "frameborder", "height", "loading", "longdesc", "marginheight", "marginwidth", "name", "referrerpolicy", "sandbox", "scrolling", "src", "srcdoc", "width"],
+      "removedAttrs": ["align", "allowtransparency", "datafld", "datasrc", "frameborder", "hspace", "marginheight", "marginwidth", "scrolling", "vspace"]
+    },
+    "img": {
+      "is": ["flow", "phrasing", "interactive if usemap"],
+      "void": true,
+      "attrs": ["align", "alt", "border", "crossorigin", "decoding", "fetchpriority", "height", "hspace", "ismap", "loading", "longdesc", "name", "referrerpolicy", "sizes", "src", "srcset", "usemap", "vspace", "width"],
+      "removedAttrs": ["align", "border", "datafld", "datasrc", "hspace", "lowsrc", "name", "vspace"]
+    },
+    "input": {
+      "is": ["flow", "phrasing", "interactive unless type=hidden"],
+      "operable": true,
+      "void": true,
+      "attrs": ["accept", "align", "alpha", "alt", "autocomplete", "checked", "colorspace", "dirname", "disabled", "form", "formaction", "formenctype", "formmethod", "formnovalidate", "formtarget", "height", "ismap", "list", "max", "maxlength", "min", "minlength", "multiple", "name", "pattern", "placeholder", "popovertarget", "popovertargetaction", "readonly", "required", "size", "src", "step", "type", "usemap", "value", "width"],
+      "removedAttrs": ["align", "datafld", "dataformatas", "datasrc", "hspace", "ismap", "usemap", "vspace"]
+    },
+    "ins": {
+      "is": ["flow", "phrasing", "transparent"],
+      "attrs": ["cite", "datetime"]
+    },
+    "isindex": {
+      "removed": true,
+      "attrs": ["prompt"]
+    },
+    "kbd": {
+      "is": ["flow", "phrasing"],
+      "holds": ["@phrasing"]
+    },
+    "keygen": {
+      "removed": true
+    },
+    "label": {
+      "is": ["flow", "phrasing", "interactive"],
+      "operable": true,
+      "holds": ["@phrasing"],
+      "never": ["label"],
+      "attrs": ["for", "form"],
+      "removedAttrs": ["datafld", "dataformatas", "datasrc"]
+    },
+    "legend": {
+      "holds": ["@phrasing", "@heading"],
+      "within": ["fieldset", "optgroup"],
+      "attrs": ["align"],
+      "removedAttrs": ["align", "datafld", "dataformatas", "datasrc"]
+    },
+    "li": {
+      "within": ["ul", "ol", "menu"],
+      "attrs": ["type", "value"],
+      "removedAttrs": ["type"]
+    },
+    "link": {
+      "is": ["flow", "phrasing"],
+      "void": true,
+      "attrs": ["as", "blocking", "charset", "color", "crossorigin", "disabled", "fetchpriority", "href", "hreflang", "imagesizes", "imagesrcset", "integrity", "media", "referrerpolicy", "rel", "rev", "sizes", "target", "type"],
+      "removedAttrs": ["charset", "methods", "target", "urn"]
+    },
+    "listing": {
+      "removed": true
+    },
+    "main": {
+      "is": ["flow"]
+    },
+    "map": {
+      "is": ["flow", "phrasing", "transparent"],
+      "attrs": ["name"]
+    },
+    "mark": {
+      "is": ["flow", "phrasing"],
+      "holds": ["@phrasing"]
+    },
+    "marquee": {
+      "removed": true,
+      "removedAttrs": ["datafld", "dataformatas", "datasrc"]
+    },
+    "math": {
+      "is": ["flow", "phrasing"],
+      "opaque": true,
+      "removedAttrs": ["align", "hspace", "name", "vspace"]
+    },
+    "menu": {
+      "is": ["flow"],
+      "holds": ["li", "script", "template"],
+      "attrs": ["compact"]
+    },
+    "meta": {
+      "is": ["flow", "phrasing"],
+      "void": true,
+      "attrs": ["charset", "content", "http-equiv", "media", "name", "scheme"],
+      "removedAttrs": ["scheme"]
+    },
+    "meter": {
+      "is": ["flow", "phrasing"],
+      "holds": ["@phrasing"],
+      "never": ["meter"],
+      "attrs": ["high", "low", "max", "min", "optimum", "value"]
+    },
+    "multicol": {
+      "removed": true
+    },
+    "nav": {
+      "is": ["flow", "sectioning"],
+      "never": ["main"]
+    },
+    "nextid": {
+      "removed": true
+    },
+    "nobr": {
+      "removed": true
+    },
+    "noembed": {
+      "removed": true
+    },
+    "noframes": {
+      "removed": true
+    },
+    "noscript": {
+      "is": ["flow", "phrasing", "transparent"]
+    },
+    "object": {
+      "is": ["flow", "phrasing", "transparent"],
+      "attrs": ["align", "archive", "border", "classid", "codebase", "codetype", "data", "declare", "form", "height", "hspace", "name", "standby", "type", "typemustmatch", "usemap", "vspace", "width"],
+      "removedAttrs": ["align", "archive", "border", "classid", "code", "codebase", "codetype", "datafld", "dataformatas", "datasrc", "declare", "hspace", "standby", "vspace"]
+    },
+    "ol": {
+      "is": ["flow"],
+      "holds": ["li", "script", "template"],
+      "attrs": ["compact", "reversed", "start", "type"],
+      "removedAttrs": ["compact"]
+    },
+    "optgroup": {
+      "within": ["select", "div"],
+      "attrs": ["disabled", "label"]
+    },
+    "option": {
+      "operable": true,
+      "within": ["select", "optgroup", "datalist", "div"],
+      "attrs": ["disabled", "label", "selected", "value"],
+      "removedAttrs": ["dataformatas", "datasrc", "name"]
+    },
+    "output": {
+      "is": ["flow", "phrasing"],
+      "holds": ["@phrasing"],
+      "attrs": ["for", "form", "name"]
+    },
+    "p": {
+      "is": ["flow"],
+      "holds": ["@phrasing"],
+      "attrs": ["align"],
+      "removedAttrs": ["align"]
+    },
+    "param": {
+      "attrs": ["name", "type", "value", "valuetype"],
+      "removedAttrs": ["datafld", "type", "valuetype"]
+    },
+    "picture": {
+      "is": ["flow", "phrasing"],
+      "holds": ["source", "img", "script", "template"]
+    },
+    "plaintext": {
+      "removed": true
+    },
+    "pre": {
+      "is": ["flow"],
+      "holds": ["@phrasing"],
+      "attrs": ["width"],
+      "removedAttrs": ["width"]
+    },
+    "progress": {
+      "is": ["flow", "phrasing"],
+      "holds": ["@phrasing"],
+      "never": ["progress"],
+      "attrs": ["max", "value"]
+    },
+    "q": {
+      "is": ["flow", "phrasing"],
+      "holds": ["@phrasing"],
+      "attrs": ["cite"]
+    },
+    "rb": {},
+    "rp": {},
+    "rt": {},
+    "rtc": {},
+    "ruby": {
+      "is": ["flow", "phrasing"]
+    },
+    "s": {
+      "is": ["flow", "phrasing"],
+      "holds": ["@phrasing"]
+    },
+    "samp": {
+      "is": ["flow", "phrasing"],
+      "holds": ["@phrasing"]
+    },
+    "script": {
+      "is": ["flow", "phrasing"],
+      "attrs": ["async", "blocking", "charset", "crossorigin", "defer", "fetchpriority", "integrity", "language", "nomodule", "referrerpolicy", "src", "type"],
+      "removedAttrs": ["event", "for", "language"]
+    },
+    "search": {
+      "is": ["flow"]
+    },
+    "section": {
+      "is": ["flow", "sectioning"]
+    },
+    "select": {
+      "is": ["flow", "phrasing", "interactive"],
+      "operable": true,
+      "attrs": ["autocomplete", "disabled", "form", "multiple", "name", "required", "size"]
+    },
+    "selectedcontent": {
+      "is": ["flow", "phrasing"]
+    },
+    "slot": {
+      "is": ["flow", "phrasing", "transparent"],
+      "attrs": ["name"]
+    },
+    "small": {
+      "is": ["flow", "phrasing"],
+      "holds": ["@phrasing"]
+    },
+    "source": {
+      "void": true,
+      "within": ["picture", "audio", "video"],
+      "attrs": ["height", "media", "sizes", "src", "srcset", "type", "width"]
+    },
+    "spacer": {
+      "removed": true
+    },
+    "span": {
+      "is": ["flow", "phrasing"],
+      "holds": ["@phrasing"],
+      "removedAttrs": ["datafld", "dataformatas", "datasrc"]
+    },
+    "strike": {
+      "removed": true
+    },
+    "strong": {
+      "is": ["flow", "phrasing"],
+      "holds": ["@phrasing"]
+    },
+    "style": {
+      "is": ["flow"],
+      "attrs": ["blocking", "media", "type"]
+    },
+    "sub": {
+      "is": ["flow", "phrasing"],
+      "holds": ["@phrasing"]
+    },
+    "summary": {
+      "operable": true,
+      "holds": ["@phrasing", "@heading"],
+      "within": ["details"]
+    },
+    "sup": {
+      "is": ["flow", "phrasing"],
+      "holds": ["@phrasing"]
+    },
+    "svg": {
+      "is": ["flow", "phrasing"],
+      "opaque": true
+    },
+    "table": {
+      "is": ["flow"],
+      "holds": ["caption", "colgroup", "thead", "tbody", "tfoot", "tr", "script", "template"],
+      "attrs": ["align", "bgcolor", "border", "cellpadding", "cellspacing", "frame", "rules", "summary", "width"],
+      "removedAttrs": ["align", "background", "bgcolor", "bordercolor", "cellpadding", "cellspacing", "dataformatas", "datapagesize", "datasrc", "frame", "rules", "summary", "width"]
+    },
+    "tbody": {
+      "holds": ["tr", "script", "template"],
+      "within": ["table"],
+      "attrs": ["align", "char", "charoff", "valign"],
+      "removedAttrs": ["align", "background", "char", "charoff", "valign"]
+    },
+    "td": {
+      "within": ["tr"],
+      "attrs": ["abbr", "align", "axis", "bgcolor", "char", "charoff", "colspan", "headers", "height", "nowrap", "rowspan", "scope", "valign", "width"],
+      "removedAttrs": ["align", "axis", "background", "bgcolor", "char", "charoff", "height", "nowrap", "scope", "valign", "width"]
+    },
+    "template": {
+      "is": ["flow", "phrasing"],
+      "opaque": true,
+      "attrs": ["shadowrootclonable", "shadowrootcustomelementregistry", "shadowrootdelegatesfocus", "shadowrootmode", "shadowrootserializable"]
+    },
+    "textarea": {
+      "is": ["flow", "phrasing", "interactive"],
+      "operable": true,
+      "attrs": ["autocomplete", "cols", "dirname", "disabled", "form", "maxlength", "minlength", "name", "placeholder", "readonly", "required", "rows", "wrap"],
+      "removedAttrs": ["datafld", "datasrc"]
+    },
+    "tfoot": {
+      "holds": ["tr", "script", "template"],
+      "within": ["table"],
+      "attrs": ["align", "char", "charoff", "valign"],
+      "removedAttrs": ["align", "background", "char", "charoff", "valign"]
+    },
+    "th": {
+      "never": ["header", "footer", "@sectioning", "@heading"],
+      "within": ["tr"],
+      "attrs": ["abbr", "align", "axis", "bgcolor", "char", "charoff", "colspan", "headers", "height", "nowrap", "rowspan", "scope", "valign", "width"],
+      "removedAttrs": ["align", "axis", "background", "bgcolor", "char", "charoff", "height", "nowrap", "valign", "width"]
+    },
+    "thead": {
+      "holds": ["tr", "script", "template"],
+      "within": ["table"],
+      "attrs": ["align", "char", "charoff", "valign"],
+      "removedAttrs": ["align", "background", "char", "charoff", "valign"]
+    },
+    "time": {
+      "is": ["flow", "phrasing"],
+      "holds": ["@phrasing"],
+      "attrs": ["datetime"]
+    },
+    "title": {},
+    "tr": {
+      "holds": ["td", "th", "script", "template"],
+      "within": ["table", "thead", "tbody", "tfoot"],
+      "attrs": ["align", "bgcolor", "char", "charoff", "valign"],
+      "removedAttrs": ["align", "background", "bgcolor", "char", "charoff", "valign"]
+    },
+    "track": {
+      "void": true,
+      "within": ["audio", "video"],
+      "attrs": ["default", "kind", "label", "src", "srclang"]
+    },
+    "tt": {
+      "removed": true
+    },
+    "u": {
+      "is": ["flow", "phrasing"],
+      "holds": ["@phrasing"]
+    },
+    "ul": {
+      "is": ["flow"],
+      "holds": ["li", "script", "template"],
+      "attrs": ["compact", "type"],
+      "removedAttrs": ["compact", "type"]
+    },
+    "var": {
+      "is": ["flow", "phrasing"],
+      "holds": ["@phrasing"]
+    },
+    "video": {
+      "is": ["flow", "phrasing", "interactive if controls", "media", "transparent"],
+      "never": ["@media"],
+      "attrs": ["autoplay", "controls", "crossorigin", "height", "loop", "muted", "playsinline", "poster", "preload", "src", "width"]
+    },
+    "wbr": {
+      "is": ["flow", "phrasing"],
+      "void": true
+    },
+    "xmp": {
+      "removed": true
+    }
+  },
+  "attrs": ["accesskey", "autocapitalize", "autocorrect", "autofocus", "class", "contenteditable", "dir", "draggable", "enterkeyhint", "exportparts", "focusgroup", "hidden", "id", "inert", "inputmode", "is", "itemid", "itemprop", "itemref", "itemscope", "itemtype", "lang", "nonce", "part", "popover", "slot", "spellcheck", "style", "tabindex", "title", "translate", "writingsuggestions"],
+  "aria": ["aria-activedescendant", "aria-atomic", "aria-autocomplete", "aria-braillelabel", "aria-brailleroledescription", "aria-busy", "aria-checked", "aria-colcount", "aria-colindex", "aria-colspan", "aria-controls", "aria-current", "aria-describedby", "aria-description", "aria-details", "aria-disabled", "aria-dropeffect", "aria-errormessage", "aria-expanded", "aria-flowto", "aria-grabbed", "aria-haspopup", "aria-hidden", "aria-invalid", "aria-keyshortcuts", "aria-label", "aria-labelledby", "aria-level", "aria-live", "aria-modal", "aria-multiline", "aria-multiselectable", "aria-orientation", "aria-owns", "aria-placeholder", "aria-posinset", "aria-pressed", "aria-readonly", "aria-relevant", "aria-required", "aria-roledescription", "aria-rowcount", "aria-rowindex", "aria-rowspan", "aria-selected", "aria-setsize", "aria-sort", "aria-valuemax", "aria-valuemin", "aria-valuenow", "aria-valuetext"],
+  "handlers": ["onabort", "onanimationend", "onbeforeunload", "onblur", "oncanplay", "onchange", "onclick", "oncontextmenu", "oncopy", "oncut", "ondblclick", "ondrag", "ondragend", "ondragenter", "ondragleave", "ondragover", "ondragstart", "ondrop", "onended", "onerror", "onfocus", "onfocusin", "onfocusout", "onhashchange", "oninput", "oninvalid", "onkeydown", "onkeypress", "onkeyup", "onload", "onmessage", "onmousedown", "onmouseenter", "onmouseleave", "onmousemove", "onmouseout", "onmouseover", "onmouseup", "onpaste", "onpause", "onplay", "onpointerdown", "onpointermove", "onpointerup", "onpopstate", "onreset", "onresize", "onscroll", "onsearch", "onselect", "onstorage", "onsubmit", "ontoggle", "ontouchend", "ontouchmove", "ontouchstart", "ontransitionend", "onunload", "onwheel"],
+  "urls": ["action", "data", "formaction", "href", "ping", "poster", "src", "srcdoc", "xlink:href"]
+}

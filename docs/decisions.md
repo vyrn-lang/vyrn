@@ -434,6 +434,7 @@ pull request.
 - `std/storage` writes atomically (temp file, then rename). `fsyncFile` is opt-in, because an fsync per save costs real latency.
 - `std/args` is the minimal argv reader. `std/cli` makes a record type the command: `@cli` on one declaration writes its parse and help beside it, `@Opt` on a field names its short flag, and there is no `--version`. A generator form `cli("./m")` is gone: one form per generator (decided 2026-11-25 by the user).
 - A lint rule is a library (`std/hints`, `std/vyx-hints`), fires only when it is certain, and is waived by `vyrn-ignore <code>` in the input. No lint framework or `vyrn lint`.
+- What HTML allows is data, `std/htmlspec.json`, which `std/htmlspec` types. A rule asks the data for a category or an attribute and names no element of its own.
 - Typed RPC is a library of generators over an ordinary module. An `Err` return is a 200; 422 is reserved for request validation.
 - Each RPC path is derived as `/_/{module}/{name}`. Overrides are data (`rpc.json`), and colliding paths are errors.
 - A procedure is serializable only if the compiler's codec can encode its types. A `Stream` is refused by name and pointed at SSE or WebSocket.
