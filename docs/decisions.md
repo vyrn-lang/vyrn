@@ -95,7 +95,7 @@ pull request.
 - A bare call `f(x)` resolves to the nearest binding first: a local of `fn` type is called through, a local of another type is refused, and only an unbound name reaches a function. Lexical scope, so a local never silently loses to a function.
 - A dot call `x.m(a)` is taken by a local `m` of `fn` type.
 - A function value lowers by defunctionalization: one closed tag per source and a direct call per signature. No function pointer or indirect call exists in any module, because whole-program compilation knows every callee.
-- Captures are read-only snapshots taken where the lambda is evaluated. A lambda may not contain another lambda literal, and a function type may not take or return a function.
+- Captures are read-only snapshots taken where the lambda is evaluated. A stored closure captures a field in place of its record when it reads only fields that own no heap (`core::Builder::kept_captures`): it keeps no copy of the rest and borrows nothing. A field that owns heap is captured with its record, so the refusal of a borrow stands. A lambda may not contain another lambda literal, and a function type may not take or return a function.
 - Function values have no `==` and never cross the wire.
 - A lambda is `x -> e`, `(a, b) -> e` or `() -> e`.
 
