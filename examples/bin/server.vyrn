@@ -16,8 +16,8 @@ import { rpcHandle } from rpc("./server/api")
 import { openapi } from "std/openapi"
 import { openapiJson } from openapi("./server/api/pastes")
 import { pagesWith } from "std/ui"
-import * as appPages from pagesWith("./app/routes", ".")
-import * as rawPages from pagesWith("./server/routes", ".")
+import * as appPages from pagesWith("./app/routes", "", ".")
+import * as rawPages from pagesWith("./server/routes", "", ".")
 import { tw } from "std/tw"
 import * as theme from tw("./theme.json")
 import { mount, surface } from "std/http"

@@ -172,7 +172,7 @@ pub fn roles_for_project(
 ///
 /// ```vyrn
 /// import { pagesWith } from "std/ui"
-/// import { handle } from pagesWith("./routes", ".")
+/// import { handle } from pagesWith("./routes", "", ".")
 /// ```
 ///
 /// makes `./routes` a role governed by the one contract the generator's module

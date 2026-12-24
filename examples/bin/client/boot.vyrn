@@ -11,7 +11,7 @@ import { Html, toHtmlString, diff } from "std/html"
 // client, exporting renderPage(payloadJson) so a soft nav renders the next page
 // itself (vyrn-nav v3) instead of fetching HTML.
 import { pagesClientWith } from "std/ui"
-import { renderPage, resolvePage } from pagesClientWith("../app/routes", "..")
+import { renderPage, resolvePage } from pagesClientWith("../app/routes", "", "..")
 import { assert, assertEq } from "std/assert"
 
 /// An unvalidated mirror of CreateReq — constructing it never traps, so a bad

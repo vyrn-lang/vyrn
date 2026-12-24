@@ -1745,9 +1745,9 @@ gen fn vyxCssImports(pulls: Array<VyxCssPull>) -> Code {
 
 /// `export fn vyxCss() -> Array<String>`: the scoped rules of each component of
 /// `comps` that has a style block, one chunk each in source order, then the chunks
-/// of each of `pulls`, and of the `kit` it calls. `std/ui`'s router serves every chunk its pages reach, each
+/// of each of `pulls`, and of each of the `folders` it calls. `std/ui`'s router serves every chunk its pages reach, each
 /// once, at `/vyx.css`.
-gen fn vyxEmitCss(comps: Array<VyxComp>, pulls: Array<VyxCssPull>, kit: Bool) -> Code {
+gen fn vyxEmitCss(comps: Array<VyxComp>, pulls: Array<VyxCssPull>, folders: Array<String>) -> Code {
     let mut own: Array<Code> = []
     for c in comps {
         if c.css != "" {
@@ -1764,9 +1764,9 @@ gen fn vyxEmitCss(comps: Array<VyxComp>, pulls: Array<VyxCssPull>, kit: Bool) ->
             """)
         k = k + 1
     }
-    if kit {
+    for f in folders {
         more.push(vyrn"""
-            for chunk in vyxKit.vyxCss() {
+            for chunk in \{name(f)}.vyxCss() {
                 out.push(chunk)
             }
             """)
@@ -1846,47 +1846,51 @@ gen fn vyxCopyPart(src: String, s: VyxSpan, a: Int64, b: Int64) -> Code {
 // to `errs`; a provider tag's import, found inside a view, goes to `imports`.
 
 /// The components a capitalized tag can resolve to: sibling `comps` first, then
-/// the provider names in `imported`, then the kit's components in `kit`. When `themed`, every `class`
-/// goes through `vyxTheme.cls(...)` instead of `Cls(...)`.
-type VyxRegistry = { imported: Array<String>, comps: Array<VyxComp>, kit: Array<VyxComp>, themed: Bool }
+/// the provider names in `imported`, then the page's shared folder in `own`, then the
+/// kit's components in `kit`. When `themed`, every `class` goes through
+/// `vyxTheme.cls(...)` instead of `Cls(...)`.
+type VyxRegistry = { imported: Array<String>, comps: Array<VyxComp>, own: Array<VyxComp>, kit: Array<VyxComp>, themed: Bool }
 
-/// Where a module's shared components and classes come from: a directory of `.vyx`
-/// components, `""` for none, and the theme file, `""` for unchecked classes.
-type VyxKit = { dir: String, theme: String }
+/// Where a module's shared components and classes come from: the program's own
+/// directory of `.vyx` components, which call those of the kit in `dir`, each `""` for
+/// none, and the theme file, `""` for unchecked classes.
+type VyxKit = { own: String, dir: String, theme: String }
 
 /// No shared components, and the theme `theme` when it names one.
 fn vyxThemeKit(theme: String) -> VyxKit {
-    return VyxKit { dir: "", theme: theme.copy() }
+    return VyxKit { own: "", dir: "", theme: theme.copy() }
 }
 
-/// The kit in the directory `dir`, whose theme is its `theme.json` when it has one.
-gen fn vyxKitAt(dir: String) -> VyxKit {
+/// The kit in the directory `dir` behind the components in `own`. Its theme is its
+/// `theme.json` when it has one.
+gen fn vyxKitAt(own: String, dir: String) -> VyxKit {
     let theme = dir + "/theme.json"
     return match readFile(theme) {
-        Ok(_) => VyxKit { dir: dir.copy(), theme: theme },
-        Err(_) => VyxKit { dir: dir.copy(), theme: "" },
+        Ok(_) => VyxKit { own: own.copy(), dir: dir.copy(), theme: theme },
+        Err(_) => VyxKit { own: own.copy(), dir: dir.copy(), theme: "" },
     }
 }
 
-/// The components of `kit` that a tag in `comps` calls: a capitalized tag no sibling
-/// file and no import answers. Only those files are read. A tag no file answers is
-/// left to the call, which refuses it.
-gen fn vyxKitComps(comps: Array<VyxComp>, kit: VyxKit, errs: modify Array<VyxErr>) -> Array<VyxComp> {
+/// The components in the directory `dir` that a tag in `comps` calls: a capitalized tag
+/// that no sibling file, no import and none of `nearer` answers. Only those files are
+/// read. A tag no file answers is left to the call, which refuses it.
+gen fn vyxSharedComps(comps: Array<VyxComp>, dir: String, nearer: Array<VyxComp>, errs: modify Array<VyxErr>) -> Array<VyxComp> {
     let mut out: Array<VyxComp> = []
-    if kit.dir == "" {
+    if dir == "" {
         return out
     }
     let names = vyxCompNames(comps)
+    let taken = vyxCompNames(nearer)
     let imported = vyxImportedNames(comps)
     let mut tags: Array<String> = []
     for c in comps {
         vyxTagsOf(c.root, tags)
     }
     for tag in tags {
-        if names.includes(tag) == false && imported.includes(tag) == false {
-            let read = vyxReadFileOf(kit.dir + "/" + tag + ".vyx")
+        if names.includes(tag) == false && taken.includes(tag) == false && imported.includes(tag) == false {
+            let read = vyxReadFileOf(dir + "/" + tag + ".vyx")
             if read.err == "" {
-                let comp = vyxCompileComponent(tag, read.src, kit.dir)
+                let comp = vyxCompileComponent(tag, read.src, dir)
                 for e in comp.errs {
                     errs.push(e.copy())
                 }
@@ -2020,29 +2024,33 @@ gen fn vyxEmitElem(tag: String, isComp: Bool, attrs: Array<vx.VyxAttr>, kids: Ar
 gen fn vyxCompExpr(tag: String, attrs: Array<vx.VyxAttr>, kids: Array<VyxFlow>, line: Int64, path: String, reg: VyxRegistry, src: VyxSource, pre: modify Array<Code>, errs: modify Array<VyxErr>, imports: modify Array<Code>) -> Code {
     let own = vyxLookup(reg.comps, tag)
     if own >= 0 {
-        return vyxCallOf(reg.comps[own], false, tag, attrs, kids, line, path, reg, src, pre, errs, imports)
+        return vyxCallOf(reg.comps[own], "", tag, attrs, kids, line, path, reg, src, pre, errs, imports)
     }
     // No sibling `.vyx` answers the tag; an imported name is a provider.
     if reg.imported.includes(tag) {
         return vyxEmitProvider(tag, attrs, kids, line, path, src, errs, imports)
+    }
+    let nearer = vyxLookup(reg.own, tag)
+    if nearer >= 0 {
+        return vyxCallOf(reg.own[nearer], "vyxOwn", tag, attrs, kids, line, path, reg, src, pre, errs, imports)
     }
     let shared = vyxLookup(reg.kit, tag)
     if shared < 0 {
         errs.push(vyxErr(src.path, line, "`<\{tag}>` names no component \u{2014} a component is a `.vyx` file in the same directory, or a generation-time provider a `<script>` imports"))
         return vyrn"empty()"
     }
-    return vyxCallOf(reg.kit[shared], true, tag, attrs, kids, line, path, reg, src, pre, errs, imports)
+    return vyxCallOf(reg.kit[shared], "vyxKit", tag, attrs, kids, line, path, reg, src, pre, errs, imports)
 }
 
-/// The call of `comp` as `<tag>` wrote it. A `shared` one is the kit's.
-gen fn vyxCallOf(comp: VyxComp, shared: Bool, tag: String, attrs: Array<vx.VyxAttr>, kids: Array<VyxFlow>, line: Int64, path: String, reg: VyxRegistry, src: VyxSource, pre: modify Array<Code>, errs: modify Array<VyxErr>, imports: modify Array<Code>) -> Code {
+/// The call of `comp`, from the module bound to `from`, as `<tag>` wrote it.
+gen fn vyxCallOf(comp: VyxComp, from: String, tag: String, attrs: Array<vx.VyxAttr>, kids: Array<VyxFlow>, line: Int64, path: String, reg: VyxRegistry, src: VyxSource, pre: modify Array<Code>, errs: modify Array<VyxErr>, imports: modify Array<Code>) -> Code {
     let mut args: Array<Code> = []
     for p in comp.script.props {
         let pn = p.name.text.copy()
         let av = vyxDir(src.bytes, attrs, pn)
         if av.found == false {
             if let Some(d) = p.dflt {
-                let dflt = vyxViewName(shared, vyxDefaultFn(comp.fnName, pn))
+                let dflt = vyxViewName(from, vyxDefaultFn(comp.fnName, pn))
                 args.push(vyrn"\{dflt}()")
             } else {
                 errs.push(vyxErr(src.path, line, "`<\{tag}>` is given no `\{pn}`, which its `props` block declares without a default"))
@@ -2092,12 +2100,12 @@ gen fn vyxCallOf(comp: VyxComp, shared: Bool, tag: String, attrs: Array<vx.VyxAt
         pre.push(join(stmts, vyrn"\n"))
         args.push(vyrn"\{name(filled)}")
     }
-    return at(vyxCompCall(vyxViewName(shared, comp.fnName), args, wraps, outer), src.path, line, 1)
+    return at(vyxCompCall(vyxViewName(from, comp.fnName), args, wraps, outer), src.path, line, 1)
 }
 
-/// The function `view` of this module, or of the kit when `shared`.
-gen fn vyxViewName(shared: Bool, view: String) -> Code {
-    return if shared { vyrn"vyxKit.\{name(view)}" } else { vyrn"\{name(view)}" }
+/// The function `view` of the module bound to `from`, or of this one when that is empty.
+gen fn vyxViewName(from: String, view: String) -> Code {
+    return if from == "" { vyrn"\{name(view)}" } else { vyrn"\{name(from)}.\{name(view)}" }
 }
 
 /// The function that answers the default of `prop` of the view `view`.
@@ -2684,9 +2692,10 @@ gen fn vyxEmitRootWrap(root: VyxFlow, reg: VyxRegistry, src: VyxSource, errs: mo
 /// A finding goes to `errs`, and the result is then incomplete.
 gen fn vyxBuildModule(comps: consume Array<VyxComp>, kit: VyxKit, extra: Array<Code>, accessors: Array<String>, skip: Array<String>, errs: modify Array<VyxErr>) -> Code {
     // The registry takes the components: `VyxFlow` has no `copy`.
-    let shared = vyxKitComps(comps, kit, errs)
+    let near = vyxSharedComps(comps, kit.own, [], errs)
+    let shared = vyxSharedComps(comps, kit.dir, near, errs)
     let themed = kit.theme != ""
-    let reg = VyxRegistry { imported: vyxImportedNames(comps), comps: comps, kit: shared, themed: themed }
+    let reg = VyxRegistry { imported: vyxImportedNames(comps), comps: comps, own: near, kit: shared, themed: themed }
     for e in vyxImportConflicts(reg.comps) {
         errs.push(e.copy())
     }
@@ -2704,11 +2713,21 @@ gen fn vyxBuildModule(comps: consume Array<VyxComp>, kit: VyxKit, extra: Array<C
         top.push(vyrn"import { tw } from \"std/tw\"")
         top.push(vyrn"import * as vyxTheme from tw(\{kit.theme})")
     }
+    // Each folder is one module, however many modules call it.
+    let mut folders: Array<String> = []
+    let mut gens: Array<String> = []
+    if reg.own.length > 0 {
+        folders.push("vyxOwn")
+        gens.push(if kit.dir == "" { "components" } else { "componentsWith" })
+        top.push(if kit.dir == "" { vyrn"import * as vyxOwn from components(\{kit.own})" } else { vyrn"import * as vyxOwn from componentsWith(\{kit.own}, \{kit.dir})" })
+    }
     if reg.kit.length > 0 {
-        // The kit is one module, however many modules call it.
-        let from = if themed { vyrn"componentsThemed(\{kit.dir}, \{kit.theme})" } else { vyrn"components(\{kit.dir})" }
-        top.push(vyrn"import * as vyxKit from \{from}")
-        top.push(vyrn"import { \{name(if themed { "componentsThemed" } else { "components" })} } from \"std/vyx\"")
+        folders.push("vyxKit")
+        gens.push(if themed { "componentsThemed" } else { "components" })
+        top.push(if themed { vyrn"import * as vyxKit from componentsThemed(\{kit.dir}, \{kit.theme})" } else { vyrn"import * as vyxKit from components(\{kit.dir})" })
+    }
+    for g in gens {
+        top.push(vyrn"import { \{name(g)} } from \"std/vyx\"")
     }
     top.push(vyxCopyImports(reg.comps, skip))
     let pulls = vyxCssPulls(reg.comps)
@@ -2725,7 +2744,7 @@ gen fn vyxBuildModule(comps: consume Array<VyxComp>, kit: VyxKit, extra: Array<C
         top.push(vyxHelperBlock(c, accessors))
     }
     top.push(join(views, vyrn"\n"))
-    top.push(vyxEmitCss(reg.comps, pulls, reg.kit.length > 0))
+    top.push(vyxEmitCss(reg.comps, pulls, folders))
     top.push(vyxClassMap(reg.comps, themed))
     return join(top, vyrn"\n")
 }
@@ -2977,7 +2996,7 @@ export gen fn componentsThemed(dir: String, theme: String) -> Code {
 /// of the kit. A `theme.json` in the kit is the theme of both. `kit` resolves relative
 /// to the importing module, like `dir`, and a kit of `std` is spelled `std/<name>`.
 export gen fn componentsWith(dir: String, kit: String) -> Code {
-    return vyxComponentsIn(dir, vyxKitAt(kit))
+    return vyxComponentsIn(dir, vyxKitAt("", kit))
 }
 
 /// The body of [`components`], [`componentsThemed`] and [`componentsWith`].
@@ -3835,13 +3854,13 @@ export to "./ui" gen fn vyxPageClient(vyxPath: String) -> Code {
 }
 
 /// [`vyxPage`] with a kit, as [`componentsWith`] takes one.
-export to "./ui" gen fn vyxPageWith(vyxPath: String, kit: String) -> Code {
-    return vyxPageOf(vyxPath, vyxKitAt(kit), false)
+export to "./ui" gen fn vyxPageWith(vyxPath: String, own: String, kit: String) -> Code {
+    return vyxPageOf(vyxPath, vyxKitAt(own, kit), false)
 }
 
 /// [`vyxPageClient`] with a kit.
-export to "./ui" gen fn vyxPageClientWith(vyxPath: String, kit: String) -> Code {
-    return vyxPageOf(vyxPath, vyxKitAt(kit), true)
+export to "./ui" gen fn vyxPageClientWith(vyxPath: String, own: String, kit: String) -> Code {
+    return vyxPageOf(vyxPath, vyxKitAt(own, kit), true)
 }
 
 /// The directory part of `path`, before the last `/`.
@@ -3925,8 +3944,8 @@ export to "./ui" gen fn vyxLayout(vyxPath: String) -> Code {
 }
 
 /// [`vyxLayout`] with a kit.
-export to "./ui" gen fn vyxLayoutWith(vyxPath: String, kit: String) -> Code {
-    return vyxLayoutOf(vyxPath, vyxKitAt(kit))
+export to "./ui" gen fn vyxLayoutWith(vyxPath: String, own: String, kit: String) -> Code {
+    return vyxLayoutOf(vyxPath, vyxKitAt(own, kit))
 }
 
 // `.vyx` error pages: an `error.vyx` is a component the
@@ -3985,8 +4004,8 @@ export to "./ui" gen fn vyxError(vyxPath: String) -> Code {
 }
 
 /// [`vyxError`] with a kit.
-export to "./ui" gen fn vyxErrorWith(vyxPath: String, kit: String) -> Code {
-    return vyxErrorOf(vyxPath, vyxKitAt(kit))
+export to "./ui" gen fn vyxErrorWith(vyxPath: String, own: String, kit: String) -> Code {
+    return vyxErrorOf(vyxPath, vyxKitAt(own, kit))
 }
 
 /// The text of the script section of `src`, or `"none"`.

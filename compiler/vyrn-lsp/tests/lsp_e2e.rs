@@ -2730,7 +2730,7 @@ fn semantic_tokens_classify_constructor_in_vyx_script() {
 
 /// A `pagesWith` app with one themed route, `routes/index.vyx`.
 const PAGES_PAGE_APP: &str = "import { pagesWith } from \"std/ui\"\n\
-    import { route } from pagesWith(\"./routes\", \".\")\n\
+    import { route } from pagesWith(\"./routes\", \"\", \".\")\n\
     fn handle(req: Request) -> Response { return route(req) }\n";
 const PAGES_INDEX: &str = "<script>\n\
     import { format, fromMillis } from \"std/time\"\n\

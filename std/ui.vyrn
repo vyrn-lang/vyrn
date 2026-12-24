@@ -1716,12 +1716,16 @@ gen fn uiParamFieldInits(segs: Array<String>) -> Code {
     return join(parts, vyrn", ")
 }
 
-/// `import * as <alias> from <gen>(<path>[, <kit>])`: a `.vyx` file through a
+/// The folders of components a router's pages share: the program's own, `""` for none,
+/// and the kit behind it.
+type UiKit = { own: String, dir: String }
+
+/// `import * as <alias> from <gen>(<path>[, <own>, <kit>])`: a `.vyx` file through a
 /// nested `std/vyx` generator import.
-gen fn uiGenImport(alias: Name, gen: Name, path: String, kit: Option<String>) -> Code {
+gen fn uiGenImport(alias: Name, gen: Name, path: String, kit: Option<UiKit>) -> Code {
     return match kit {
-        Some(t) => vyrn"""
-            import * as \{alias} from \{gen}(\{path}, \{t})
+        Some(k) => vyrn"""
+            import * as \{alias} from \{gen}(\{path}, \{k.own}, \{k.dir})
 
             """,
         None => vyrn"""
@@ -1732,7 +1736,7 @@ gen fn uiGenImport(alias: Name, gen: Name, path: String, kit: Option<String>) ->
 }
 
 /// `"With"` for the name of a generator that takes a kit, `""` otherwise.
-gen fn uiWith(kit: Option<String>) -> String {
+gen fn uiWith(kit: Option<UiKit>) -> String {
     return match kit {
         Some(_) => "With",
         None => "",
@@ -1740,7 +1744,7 @@ gen fn uiWith(kit: Option<String>) -> String {
 }
 
 /// The page's namespace import `p<n>`; a foreign `Params` comes in beside it.
-gen fn uiEmitImport(p: UiPageInfo, n: Int64, kit: Option<String>) -> Code {
+gen fn uiEmitImport(p: UiPageInfo, n: Int64, kit: Option<UiKit>) -> Code {
     if p.isVyx {
         return uiGenImport(uiNs("p", n), name("vyxPage" + uiWith(kit)), p.modPath + ".vyx", kit)
     }
@@ -1806,7 +1810,7 @@ gen fn uiAnyVyx(pages: Array<UiPageInfo>) -> Bool {
 }
 
 /// The `std/vyx` generators the router's imports call; empty when it calls none.
-gen fn uiVyxGenImports(pages: Array<UiPageInfo>, layouts: Array<UiChrome>, errors: Array<UiChrome>, kit: Option<String>) -> Code {
+gen fn uiVyxGenImports(pages: Array<UiPageInfo>, layouts: Array<UiChrome>, errors: Array<UiChrome>, kit: Option<UiKit>) -> Code {
     let with = uiWith(kit)
     let mut gens: Array<Code> = []
     if uiAnyVyx(pages) {
@@ -1830,7 +1834,7 @@ gen fn uiVyxGenImports(pages: Array<UiPageInfo>, layouts: Array<UiChrome>, error
 /// The router module. With a `kit`, `.vyx` pages, layouts and error pages call its
 /// components and check their classes against its theme.
 /// `call` names the generator call, which slugs the module's symbol map.
-gen fn uiBuildModule(call: String, pages: Array<UiPageInfo>, layouts: Array<UiChrome>, errors: Array<UiChrome>, kit: Option<String>) -> Code {
+gen fn uiBuildModule(call: String, pages: Array<UiPageInfo>, layouts: Array<UiChrome>, errors: Array<UiChrome>, kit: Option<UiKit>) -> Code {
     let mut out = vyrn"""
         import { el, text, empty, toHtmlString, Html, Attr } from "std/html"
         import { noHead, uiDocument } from "std/ui"
@@ -2173,11 +2177,11 @@ gen fn uiLayoutErrs(layouts: Array<UiChrome>) -> Array<UiErr> {
 
 /// The page tree under `dir` as the server router, or with `client` as the
 /// client page bundle; its findings instead when it has any.
-gen fn uiRouter(call: String, dir: String, kit: Option<String>, client: Bool) -> Code {
+gen fn uiRouter(call: String, dir: String, kit: Option<UiKit>, client: Bool) -> Code {
     return uiRouterOf(call, dir, uiScanAll(dir, []), kit, client)
 }
 
-gen fn uiRouterOf(call: String, dir: String, scan: UiScan, kit: Option<String>, client: Bool) -> Code {
+gen fn uiRouterOf(call: String, dir: String, scan: UiScan, kit: Option<UiKit>, client: Bool) -> Code {
     let errs = uiFindings(dir, scan)
     if errs.length > 0 {
         return uiReports(errs)
@@ -2195,12 +2199,12 @@ export gen fn pagesStatic(dir: String) -> Code {
     return uiStaticRouter("pagesStatic(" + dir + ")", dir, None)
 }
 
-/// [`pagesStatic`] with a kit, as [`pagesWith`] takes one.
-export gen fn pagesStaticWith(dir: String, kit: String) -> Code {
-    return uiStaticRouter("pagesStaticWith(" + dir + ")", dir, Some(kit.copy()))
+/// [`pagesStatic`] with shared components, as [`pagesWith`] takes them.
+export gen fn pagesStaticWith(dir: String, own: String, kit: String) -> Code {
+    return uiStaticRouter("pagesStaticWith(" + dir + ")", dir, Some(UiKit { own: own.copy(), dir: kit.copy() }))
 }
 
-gen fn uiStaticRouter(call: String, dir: String, kit: Option<String>) -> Code {
+gen fn uiStaticRouter(call: String, dir: String, kit: Option<UiKit>) -> Code {
     let mut scan = uiScanAll(dir, [])
     let mut pushes: Array<Code> = []
     let mut i = 0
@@ -2251,10 +2255,11 @@ export gen fn pages(dir: String) -> Code {
     return uiRouter("pages(" + dir + ")", dir, None, false)
 }
 
-/// [`pages`], where a `.vyx` page, layout or error page may also call the components
-/// of the folder `kit`, whose `theme.json` checks the classes of them all.
-export gen fn pagesWith(dir: String, kit: String) -> Code {
-    return uiRouter("pagesWith(" + dir + ")", dir, Some(kit.copy()), false)
+/// [`pages`], where a `.vyx` page, layout or error page may also call the components of
+/// the folder `own`, then those of the folder `kit`, which the ones in `own` may call
+/// too. `own` is `""` for none. A `theme.json` in the kit checks the classes of them all.
+export gen fn pagesWith(dir: String, own: String, kit: String) -> Code {
+    return uiRouter("pagesWith(" + dir + ")", dir, Some(UiKit { own: own.copy(), dir: kit.copy() }), false)
 }
 
 // The client page bundle: one client module per `.vyx`
@@ -2442,7 +2447,7 @@ gen fn uiEmitResolvePage(pages: Array<UiPageInfo>) -> Code {
         """
 }
 
-gen fn uiBuildClientModule(pages: Array<UiPageInfo>, errors: Array<UiChrome>, kit: Option<String>) -> Code {
+gen fn uiBuildClientModule(pages: Array<UiPageInfo>, errors: Array<UiChrome>, kit: Option<UiKit>) -> Code {
     let with = uiWith(kit)
     let errGen = name("vyxError" + with)
     let mut out = vyrn"""
@@ -2527,9 +2532,9 @@ export gen fn pagesClient(dir: String) -> Code {
     return uiRouter("pagesClient(" + dir + ")", dir, None, true)
 }
 
-/// [`pagesClient`] with a kit; the server side is [`pagesWith`].
-export gen fn pagesClientWith(dir: String, kit: String) -> Code {
-    return uiRouter("pagesClientWith(" + dir + ")", dir, Some(kit.copy()), true)
+/// [`pagesClient`] with shared components; the server side is [`pagesWith`].
+export gen fn pagesClientWith(dir: String, own: String, kit: String) -> Code {
+    return uiRouter("pagesClientWith(" + dir + ")", dir, Some(UiKit { own: own.copy(), dir: kit.copy() }), true)
 }
 
 /// The text of [`uiDynHelperBody`], for a test.

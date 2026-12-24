@@ -212,10 +212,10 @@ without one is refused.
 ## pagesStaticWith
 
 ```vyrn
-fn pagesStaticWith(dir: String, kit: String) -> Code
+fn pagesStaticWith(dir: String, own: String, kit: String) -> Code
 ```
 
-[`pagesStatic`](#pagesstatic) with a kit, as [`pagesWith`](#pageswith) takes one.
+[`pagesStatic`](#pagesstatic) with shared components, as [`pagesWith`](#pageswith) takes them.
 
 ## pages
 
@@ -228,11 +228,12 @@ Scans `dir` for `.vyrn` and `.vyx` pages and returns the router module.
 ## pagesWith
 
 ```vyrn
-fn pagesWith(dir: String, kit: String) -> Code
+fn pagesWith(dir: String, own: String, kit: String) -> Code
 ```
 
-[`pages`](#pages), where a `.vyx` page, layout or error page may also call the components
-of the folder `kit`, whose `theme.json` checks the classes of them all.
+[`pages`](#pages), where a `.vyx` page, layout or error page may also call the components of
+the folder `own`, then those of the folder `kit`, which the ones in `own` may call
+too. `own` is `""` for none. A `theme.json` in the kit checks the classes of them all.
 
 ## pagesClient
 
@@ -245,7 +246,7 @@ The client page bundle for `dir`.
 ## pagesClientWith
 
 ```vyrn
-fn pagesClientWith(dir: String, kit: String) -> Code
+fn pagesClientWith(dir: String, own: String, kit: String) -> Code
 ```
 
-[`pagesClient`](#pagesclient) with a kit; the server side is [`pagesWith`](#pageswith).
+[`pagesClient`](#pagesclient) with shared components; the server side is [`pagesWith`](#pageswith).
