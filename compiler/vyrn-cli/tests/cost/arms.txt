@@ -1,0 +1,9 @@
+compiler/vyrn-cli/tests/cost/arms.vyrn
+fn upTo(n: Int64) -> Array<Int64>
+   11  loop 1   `push(..)` may allocate when it outgrows its capacity
+fn main() -> Int64
+   30           allocates `Array<Int64>`
+summary: allocating rows 1 (0 in loops), growing rows 1 (1 in loops), copies 0 (0 in loops), checks kept 0 (0 in loops), checks proved 1 (1 in loops)
+  upTo: trap-free: yes; kernel: no, its effect set is alloc
+  skipped: trap-free: yes, the logic kernel proves its removed check; kernel: no, its effect set is alloc
+  main: trap-free: yes; kernel: no, its effect set is alloc, write-output

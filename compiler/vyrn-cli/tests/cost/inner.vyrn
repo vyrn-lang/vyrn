@@ -1,0 +1,25 @@
+// A row of a table is known by its length alone, which is all a clause on
+// that length reads: `firsts` shows `first`'s need of each row it hands on.
+import { print } from "std/io"
+
+/// The first word of `row`.
+fn first(row: Array<Int64> where value.length >= 1) -> Int64 {
+    return row[0]
+}
+
+/// How many rows of `rows` start past 0.
+fn firsts(rows: Array<Array<Int64>>) -> Int64 {
+    let mut found = 0
+    for row in rows {
+        if row.length >= 1 && first(row) > 0 {
+            found = found + 1
+        }
+    }
+    return found
+}
+
+fn main() -> Int64 {
+    let rows: Array<Array<Int64>> = [[1, 2], [], [0]]
+    print(firsts(rows))
+    return 0
+}

@@ -2609,6 +2609,12 @@ fn model_of(
             dirty: dirty.clone(),
             shown: vec![false; dirty.len()],
         };
+        // An array another array is stored into is its length alone, which
+        // its name's slot holds from its first row on: a `let`, or a store
+        // in an arm where the name is declared before the arms.
+        for n in (0..body.names.len()).filter(|n| reassigned[*n]) {
+            m.views[n] = m.havoc_elem(n);
+        }
         let mut ss = m.rows(&body.stmts)?;
         // A record parameter holds its invariants where the body starts, and
         // must hold them again at each return: a write may have changed it.
@@ -3437,6 +3443,7 @@ impl Arrays<'_> {
         };
         let variants = variants.to_vec();
         let start = self.known.clone();
+        let (from, mut every) = (self.sized.len(), None);
         let mut branches = Vec::with_capacity(variants.len());
         for (v, (_, first, ps)) in variants.iter().enumerate() {
             let arm = (arms.iter())
@@ -3462,8 +3469,10 @@ impl Arrays<'_> {
             body.iter().for_each(|s| self.track(s));
             let skip = arm.reads(&Val::Name(on)).len();
             body.extend(self.rows(&arm.body[skip..])?);
+            self.arm_sized(from, &mut every);
             branches.push(body);
         }
+        self.sized.extend(every.unwrap_or_default());
         let test = self.slots.test;
         let mut out = branches.pop().ok_or("a switch on a sum of no variant")?;
         for (v, body) in branches.into_iter().enumerate().rev() {
@@ -3485,6 +3494,7 @@ impl Arrays<'_> {
     /// makes picks the arm, so every arm's runs are the model's.
     fn any_arm(&mut self, on: Name, arms: &[vyrn_frontend::core::Arm]) -> Result<Stmt, Unfit> {
         let start = self.known.clone();
+        let (from, mut every) = (self.sized.len(), None);
         let mut branches = Vec::with_capacity(arms.len());
         for arm in arms {
             self.known = start.clone();
@@ -3497,8 +3507,10 @@ impl Arrays<'_> {
             body.iter().for_each(|s| self.track(s));
             let skip = arm.reads(&Val::Name(on)).len();
             body.extend(self.rows(&arm.body[skip..])?);
+            self.arm_sized(from, &mut every);
             branches.push(body);
         }
+        self.sized.extend(every.unwrap_or_default());
         let mut out = branches.pop().ok_or("a switch of no arm")?;
         for body in branches.into_iter().rev() {
             out =
@@ -3556,13 +3568,32 @@ impl Arrays<'_> {
         }
     }
 
-    /// Whether one of `atoms` reads a name that holds an element of an
-    /// array of arrays, whose slot holds its length, not its array's.
-    fn reads_view(&self, atoms: &[Atom]) -> bool {
-        let names = (0..self.views.len()).filter(|n| self.views[*n].is_some());
-        names
-            .map(|n| Name(n as u32))
-            .any(|n| atoms.iter().any(|a| a.reads(n)))
+    /// A clause's `polys` with the length of each name that holds one in its
+    /// slot ([`Arrays::views`]) read there. An error where the clause reads
+    /// such a name otherwise: no slot holds its elements, and its own slot
+    /// is no value of it.
+    fn view_lengths(&self, polys: Vec<Poly>) -> Result<Vec<Poly>, Unfit> {
+        const PAST: Unfit = "a clause of an element of an array of arrays";
+        let view = |a: usize| self.views.get(a).is_some_and(Option::is_some);
+        let slot = |c: usize| match atomic(c) {
+            Atomic::Read { a, .. } if view(a) && len_at(a) == Some(c) => a,
+            _ => c,
+        };
+        let past = |c: usize| match atomic(c) {
+            Atomic::Local(x) => view(x),
+            Atomic::Read { a, .. } => view(a) && len_at(a) != Some(c),
+        };
+        let read = |p: Poly| {
+            let whole = p.ts.keys().flatten().any(|c| match rel_parts(*c) {
+                Some((_, x, y)) => past(x) || past(y),
+                None => past(*c),
+            });
+            match whole {
+                true => Err(PAST),
+                false => p.rename(slot).ok_or(PAST),
+            }
+        };
+        polys.into_iter().map(read).collect()
     }
 
     /// The type of the elements of the inner array name `n` holds, if it
@@ -3651,6 +3682,19 @@ impl Arrays<'_> {
             None if self.slots.list(v.index()) => Ok(Ex::Len(self.root[v.index()])),
             None => Err("an element of an array of arrays other than an array"),
         }
+    }
+
+    /// [`Arrays::length_of`] `v` as a slot takes it. An array's own length
+    /// has no window the typing reads, so a slot it is set to would lose the
+    /// typing's `0..=MAX`, and so would each slot that one is set to: where
+    /// the rows bound the length, the value states the window.
+    fn bounded(&self, v: Name) -> Result<Ex, Unfit> {
+        Ok(match self.length_of(v)? {
+            Ex::Len(a) if self.sized.contains(&a) => {
+                Ex::Fit(0, MAX as u128 + 1, Box::new(Ex::Len(a)))
+            }
+            len => len,
+        })
     }
 
     /// The pop of the array `p` names: of each of its arrays.
@@ -4307,7 +4351,7 @@ impl Arrays<'_> {
                 value: Val::Name(m),
                 ..
             } if self.view(*n).is_some() && !self.unheld(&Place::Name(*n)) => {
-                match self.length_of(*m) {
+                match self.bounded(*m) {
                     Ok(len) => Some(Stmt::Set(n.index(), len)),
                     Err(_) => self.store_any(&Place::Name(*n)),
                 }
@@ -4461,15 +4505,15 @@ impl Arrays<'_> {
                 if !fresh && self.view(n).is_none() || !self.once[x] {
                     return None;
                 }
-                self.views[x] = Some(self.havoc_elem(n)?);
+                self.views[x] = Some(self.havoc_elem(x)?);
                 Stmt::Set(x, any(length))
             }
         })
     }
 
     /// The type of the elements of array name `n`, a string's bytes.
-    fn havoc_elem(&self, n: Name) -> Option<Type> {
-        let ty = &self.body.names[n.index()].ty;
+    fn havoc_elem(&self, n: usize) -> Option<Type> {
+        let ty = &self.body.names[n].ty;
         match ty.is_string() {
             true => Some(BYTE.clone()),
             false => ty.array_of().cloned(),
@@ -4537,6 +4581,18 @@ impl Arrays<'_> {
         self.rows(ss)
     }
 
+    /// Takes the arrays an arm made, those of [`Arrays::sized`] past `from`,
+    /// and keeps in `every` those each arm so far made. A run that takes
+    /// another arm never makes an array only this one does, so its length
+    /// is bounded past the arms only where every arm bounds it.
+    fn arm_sized(&mut self, from: usize, every: &mut Option<Vec<usize>>) {
+        let own = self.sized.split_off(from);
+        match every {
+            Some(all) => all.retain(|a| own.contains(a)),
+            None => *every = Some(own),
+        }
+    }
+
     /// The set of local `n` to `v`: a `Bool` literal as the comparison of
     /// literals that `wp` splits on, which holds the same value.
     fn set(&self, n: usize, v: &Val) -> Result<Stmt, Unfit> {
@@ -4552,11 +4608,11 @@ impl Arrays<'_> {
 
     fn row(&mut self, s: &St) -> Result<Option<Stmt>, Unfit> {
         Ok(Some(match s {
-            // An array another array is stored into is its length alone: its
-            // name's slot holds it, from each `let` of it on.
+            // An array another array is stored into is its length alone,
+            // which its name's slot holds.
             St::Let(n, rhs) if self.reassigned[n.index()] => {
                 let len = match rhs {
-                    Rhs::Read(Place::Name(m)) | Rhs::Val(Val::Name(m)) => self.length_of(*m)?,
+                    Rhs::Read(Place::Name(m)) | Rhs::Val(Val::Name(m)) => self.bounded(*m)?,
                     Rhs::Make(Ctor::Array, vs) => Ex::Lit(vs.len() as i128),
                     Rhs::Val(Val::Lit(Lit::Str(text))) => Ex::Lit(text.len() as i128),
                     // A copy is as long as what it copies.
@@ -4572,14 +4628,13 @@ impl Arrays<'_> {
                     }
                     _ => return Err("an array of no length the model reads"),
                 };
-                self.views[n.index()] = self.havoc_elem(*n);
                 Stmt::Set(n.index(), len)
             }
             St::Store {
                 place: Place::Name(n),
                 value: Val::Name(m),
                 ..
-            } if self.reassigned[n.index()] => Stmt::Set(n.index(), self.length_of(*m)?),
+            } if self.reassigned[n.index()] => Stmt::Set(n.index(), self.bounded(*m)?),
             St::Store {
                 place: Place::Name(n),
                 value: Val::Lit(Lit::Str(text)),
@@ -5070,8 +5125,13 @@ impl Arrays<'_> {
                         false => self.nested(els, at)?,
                     })));
                 }
+                let (from, mut every) = (self.sized.len(), None);
                 let then = self.nested(then, at.clone())?;
-                Stmt::Ite(cond, then, self.nested(els, at)?)
+                self.arm_sized(from, &mut every);
+                let els = self.nested(els, at)?;
+                self.arm_sized(from, &mut every);
+                self.sized.extend(every.unwrap_or_default());
+                Stmt::Ite(cond, then, els)
             }
             St::Loop {
                 body,
@@ -5081,16 +5141,14 @@ impl Arrays<'_> {
                 let heads = self.heads(*site);
                 let (inv, quants) = match invariant {
                     None => (Vec::new(), Vec::new()),
-                    Some(inv) if self.reads_view(&inv.atoms) => {
-                        return Err("an invariant of an element of an array of arrays")
-                    }
                     Some(inv) => {
                         let at = |n: Name| Some(self.root[n.index()]);
                         let quants = (inv.bounded.iter())
                             .map(|q| quant(q, self.slots, &at, &HashMap::new()));
+                        let polys = clause_polys(&inv.atoms, &inv.products, self.slots)
+                            .ok_or("an invariant outside the fragment")?;
                         (
-                            clause_polys(&inv.atoms, &inv.products, self.slots)
-                                .ok_or("an invariant outside the fragment")?,
+                            self.view_lengths(polys)?,
                             quants
                                 .collect::<Option<_>>()
                                 .ok_or("an invariant quantifier outside the fragment")?,
@@ -5189,19 +5247,16 @@ impl Arrays<'_> {
                 Guard::Clause { atoms, .. } if matches!(c.rule, Raises::Measure { .. }) => {
                     self.measure(atoms, c.rule)?
                 }
-                Guard::Clause { atoms, .. } if self.reads_view(atoms) => {
-                    return Err("a clause of an element of an array of arrays")
-                }
                 Guard::Clause {
                     atoms,
                     or,
                     products,
                     ..
-                } if or.is_empty() => Stmt::Check(
-                    clause_polys(atoms, products, self.slots)
-                        .ok_or("a clause outside the fragment")?,
-                    c.rule,
-                ),
+                } if or.is_empty() => {
+                    let polys = clause_polys(atoms, products, self.slots)
+                        .ok_or("a clause outside the fragment")?;
+                    Stmt::Check(self.view_lengths(polys)?, c.rule)
+                }
                 Guard::Index(p, i) => {
                     let len = match self.inner_len(p) {
                         Some(e) => crate::vcgen::ex_poly(&e).ok_or("an index past the atoms")?,

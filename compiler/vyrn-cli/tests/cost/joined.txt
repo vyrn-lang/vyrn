@@ -1,0 +1,9 @@
+compiler/vyrn-cli/tests/cost/joined.vyrn
+fn upTo(n: Int64) -> Result<Array<Int64>, String>
+    9           allocates `Result<Array<Int64>, String>`
+   14  loop 1   `push(..)` may allocate when it outgrows its capacity
+   17           allocates `Result<Array<Int64>, String>`
+summary: allocating rows 2 (0 in loops), growing rows 1 (1 in loops), copies 0 (0 in loops), checks kept 0 (0 in loops), checks proved 1 (1 in loops)
+  upTo: trap-free: yes; kernel: no, its effect set is alloc
+  positive: trap-free: yes, the logic kernel proves its removed check; kernel: no, its effect set is alloc
+  main: trap-free: yes; kernel: no, its effect set is alloc, write-output

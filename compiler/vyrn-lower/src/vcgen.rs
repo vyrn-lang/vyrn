@@ -3001,6 +3001,7 @@ fn candidates(
                 forget(before, &[*x]);
                 known.retain(|l| !l.reads(*x));
                 let p = match e {
+                    Ex::Fit(_, _, e) if matches!(**e, Ex::Len(_)) => ex_poly(e),
                     Ex::Lit(c) => Some(Poly::constant(*c)),
                     Ex::Len(a) => model::len_at(*a).map(|l| Poly::var(l, 1)),
                     Ex::Var(y) if whole && *y < model::ATOMS && y != x => Some(Poly::var(*y, 1)),
