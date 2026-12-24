@@ -21,6 +21,9 @@ arrays	ArrayN.replace	-> self.length == old(self.length)	-> self[i] == v	-> all(
 assert	panic
 assert	assert
 assert	assertEq
+attr	bindAttr
+attr	bindFlag
+attr	adorn
 bench	minOf
 bench	mean
 bench	median
@@ -57,6 +60,7 @@ contract	suppliesMember
 contract	matchedMember
 diag	report
 diag	reportHere
+embed	embedFile
 fetch	hostFetch
 fetch	fetch
 fetch	fetchText
@@ -114,6 +118,11 @@ html	markupString
 html	diff
 html	document
 html	withAttr
+htmlspec	htmlSpec
+htmlspec	htmlFlags
+htmlspec	specHas
+htmlspec	specFlag
+htmlspec	htmlElement
 http.editor	vyrnSymbolMapsHttp
 http	httpRoute
 http	GET
@@ -606,6 +615,7 @@ vyx	vyxParseTemplate
 vyx	vyxIsIdentifier
 vyx	components
 vyx	componentsThemed
+vyx	componentsWith
 vyx	vyxDataFormIsLazy
 vyx	vyxDataFormHasParams
 vyx	vyxDataRunner
@@ -616,8 +626,12 @@ vyx	vyxPage
 vyx	vyxPageThemed
 vyx	vyxPageClient
 vyx	vyxPageClientThemed
+vyx	vyxPageWith
+vyx	vyxPageClientWith
 vyx	vyxDirOf
 vyx	vyxLayout
 vyx	vyxLayoutThemed
+vyx	vyxLayoutWith
 vyx	vyxError
 vyx	vyxErrorThemed
+vyx	vyxErrorWith

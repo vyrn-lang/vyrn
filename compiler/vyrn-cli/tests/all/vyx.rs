@@ -1134,8 +1134,8 @@ fn an_unchanged_rebuild_regenerates_no_provider() {
     let after_first = stamp(&cache);
     assert_eq!(
         after_first.len(),
-        6,
-        "one entry for the template, one per tag, std/vyx's grammar and catalogue, and the message grammar the catalogue reads: {after_first:?}"
+        9,
+        "one entry for the template, one per tag, std/vyx's grammar and catalogue, the message grammar the catalogue reads, and std/htmlspec's file, its decoder and its flags: {after_first:?}"
     );
     let second = build();
     assert_eq!(first, second, "the cached rebuild rendered differently");
@@ -1521,4 +1521,300 @@ fn a_style_block_warns_of_undefined_classes_and_unused_rules() {
         "{out}"
     );
     assert_eq!(out.matches("warning:").count(), 2, "{out}");
+}
+
+/// A project of `<Btn>` and a page that calls it with `call` as its whole markup.
+fn button_project(tag: &str, call: &str) -> PathBuf {
+    let dir = scratch(tag);
+    write(
+        &dir.join("size.vyrn"),
+        r#"import { AttrText } from "std/attr"
+
+export type Size = enum { Small, Medium }
+
+impl AttrText for Size {
+    fn attrText(self) -> Option<String> {
+        return match self {
+            Small => Some("sm"),
+            Medium => None,
+        }
+    }
+}
+"#,
+    );
+    write(
+        &dir.join("c/Btn.vyx"),
+        r#"<script>
+import { Size } from "../size"
+
+props {
+    size: Size = Medium,
+    label: Option<String> = None,
+    sep: String = ", = }",
+    disabled: Bool = false,
+    kind: String,
+}
+</script>
+<template><button class="btn" :data-size="size" :title="label" :disabled="disabled">{{ kind }}{{ sep }}<slot/></button></template>
+"#,
+    );
+    write(
+        &dir.join("c/Page.vyx"),
+        &format!("<script>\nprops {{ here: Bool }}\n</script>\n<template>\n{call}\n</template>\n"),
+    );
+    write(
+        &dir.join("app.vyrn"),
+        r#"import { components } from "std/vyx"
+import { page } from components("./c")
+import { toHtmlString } from "std/html"
+import { print } from "std/io"
+
+fn main() -> Int64 {
+    print(toHtmlString(page(true)))
+    return 0
+}
+"#,
+    );
+    dir
+}
+
+#[test]
+fn a_prop_left_out_takes_its_default_and_an_empty_attribute_is_left_out() {
+    let dir = button_project("propdefault", "<Btn kind=\"a\">x</Btn>");
+    let (ok, out) = run_app(&dir);
+    assert!(ok, "{out}");
+    assert_eq!(
+        out.trim(),
+        r#"<button class="btn">a, = }x</button>"#,
+        "{out}"
+    );
+}
+
+#[test]
+fn a_tag_passes_its_class_events_and_hyphenated_attributes_to_the_root() {
+    let dir = button_project(
+        "passthrough",
+        r#"<Btn kind="b" :size="Small" disabled class="wide" aria-pressed="true" :aria-current='if here { Some("page") } else { None }' @click="go(3)"/>"#,
+    );
+    let (ok, out) = run_app(&dir);
+    assert!(ok, "{out}");
+    assert_eq!(
+        out.trim(),
+        r#"<button class="btn wide" data-size="sm" disabled="" aria-pressed="true" aria-current="page" data-on-click="go" data-arg-click="3">b, = }</button>"#,
+        "{out}"
+    );
+}
+
+#[test]
+fn a_misused_attribute_is_refused_at_its_tag() {
+    for (tag, call, says) in [
+        (
+            "propunknown",
+            r#"<Btn kind="a" szie="x"/>"#,
+            "`<Btn>` has no prop `szie`",
+        ),
+        ("propmissing", "<Btn/>", "`<Btn>` is given no `kind`"),
+        (
+            "proptype",
+            r#"<Btn kind="a" :disabled='"no"'/>"#,
+            "argument 4 expects Bool, found String",
+        ),
+        (
+            "flagtype",
+            r#"<button :disabled='"false"'>x</button>"#,
+            "expects Bool, found String",
+        ),
+        (
+            "attrtype",
+            "<b :title='1.5'>x</b>",
+            "does not satisfy `AttrText`",
+        ),
+    ] {
+        let dir = button_project(tag, call);
+        let (ok, out) = run_app(&dir);
+        assert!(!ok, "{call} compiled:\n{out}");
+        assert!(out.contains(says), "{call}: {out}");
+        assert!(out.contains("Page.vyx:5:"), "{call} is not placed: {out}");
+    }
+}
+
+#[test]
+fn a_page_parameter_takes_no_default() {
+    let dir = scratch("paramdefault");
+    write(
+        &dir.join("routes/index.vyx"),
+        "<script>\nparams { id: String = \"x\" }\n</script>\n<template><p>{{ params.id }}</p></template>\n",
+    );
+    write(
+        &dir.join("app.vyrn"),
+        "import { pages } from \"std/ui\"\nimport { route } from pages(\"./routes\")\n\nfn main() -> Int64 {\n    return 0\n}\n",
+    );
+    let (ok, out) = run_app(&dir);
+    assert!(!ok, "a default in `params` compiled:\n{out}");
+    assert!(out.contains("a `params` entry has a default"), "{out}");
+}
+
+/// A project of `<Card>`, `<Panel>` over it, and a page whose markup is `call`.
+fn card_project(tag: &str, call: &str) -> PathBuf {
+    let dir = button_project(tag, call);
+    write(
+        &dir.join("c/Card.vyx"),
+        r#"<template><section><h1 v-if="slot_title.length > 0"><slot name="title"/></h1><slot/><p><slot name="foot"><i>none</i> left</slot></p></section></template>"#,
+    );
+    write(
+        &dir.join("c/Panel.vyx"),
+        r#"<template><Card class="panel"><slot name="title" slot="title"/><b><slot/></b></Card></template>"#,
+    );
+    dir
+}
+
+#[test]
+fn a_named_slot_takes_the_children_that_name_it_and_else_its_fallback() {
+    for (tag, call, html) in [
+        (
+            "slotnamed",
+            r#"<Card><i slot="title">T</i>body<em v-for="i in [1, 2]" :key="i" slot="foot">{{ i }}</em></Card>"#,
+            r#"<section><h1><i>T</i></h1>body<p><em data-key="1">1</em><em data-key="2">2</em></p></section>"#,
+        ),
+        (
+            "slotfallback",
+            "<Card>plain</Card>",
+            "<section>plain<p><i>none</i> left</p></section>",
+        ),
+        (
+            "slotforward",
+            r#"<Panel><u v-if="here" slot="title">yes</u><s v-else slot="title">no</s> text</Panel>"#,
+            r#"<section class="panel"><h1><u>yes</u></h1><b> text</b><p><i>none</i> left</p></section>"#,
+        ),
+    ] {
+        let (ok, out) = run_app(&card_project(tag, call));
+        assert!(ok, "{call}: {out}");
+        assert_eq!(out.trim(), html, "{call}");
+    }
+}
+
+#[test]
+fn a_child_that_fills_no_slot_is_refused_in_its_file() {
+    for (tag, call, says) in [
+        (
+            "slotunknown",
+            r#"<Card><b slot="titel">x</b></Card>"#,
+            "`<Card>` has no slot `titel`",
+        ),
+        (
+            "slotsplit",
+            r#"<Card><b v-if="here" slot="title">x</b><b v-else>y</b></Card>"#,
+            "this branch fills another slot than its `v-if`",
+        ),
+        (
+            "slotbound",
+            r#"<Card><b :slot="here">x</b></Card>"#,
+            "`slot` names the slot this fills",
+        ),
+    ] {
+        let (ok, out) = run_app(&card_project(tag, call));
+        assert!(!ok, "{call} compiled:\n{out}");
+        assert!(
+            out.contains(says) && out.contains("Page.vyx:5:"),
+            "{call}: {out}"
+        );
+    }
+}
+
+/// An app whose component calls `call`, with the shared folder `kit` beside it: `Tone`
+/// calls its sibling `Mark`, and both folders declare `Local`.
+fn kit_project(tag: &str, call: &str) -> PathBuf {
+    let dir = scratch(tag);
+    write(
+        &dir.join("kit/Tone.vyx"),
+        "<script>\nprops { tone: String = \"calm\" }\n</script>\n<template><p :data-tone=\"tone\"><Mark/><slot/></p></template>\n<style>\np { color: red }\n</style>\n",
+    );
+    write(&dir.join("kit/Mark.vyx"), "<template><i>*</i></template>");
+    write(
+        &dir.join("kit/Local.vyx"),
+        "<template><b>kit</b></template>",
+    );
+    write(&dir.join("c/Local.vyx"), "<template><b>own</b></template>");
+    write(
+        &dir.join("c/Page.vyx"),
+        &format!("<template>\n<main>{call}</main>\n</template>"),
+    );
+    write(
+        &dir.join("app.vyrn"),
+        r#"import { print } from "std/io"
+import { toHtmlString } from "std/html"
+import { componentsWith } from "std/vyx"
+import { page, vyxCss } from componentsWith("./c", "./kit")
+
+fn main() -> Int64 {
+    print(toHtmlString(page()))
+    for css in vyxCss() {
+        print(css)
+    }
+    return 0
+}
+"#,
+    );
+    dir
+}
+
+#[test]
+fn a_tag_no_own_file_answers_calls_the_kit_and_brings_its_styles() {
+    let dir = kit_project(
+        "kitcall",
+        r#"<Tone>a</Tone><Tone tone="loud" class="big">b</Tone><Local/>"#,
+    );
+    let (ok, out) = run_app(&dir);
+    assert!(ok, "{out}");
+    let scope = out
+        .split_once("<p data-tone=\"calm\" ")
+        .and_then(|(_, rest)| rest.split_once("=\"\">"))
+        .map(|(scope, _)| scope)
+        .unwrap_or_else(|| panic!("no scoped default call: {out}"));
+    let html = format!(
+        r#"<main><p data-tone="calm" {scope}=""><i {scope}="">*</i>a</p><p data-tone="loud" {scope}="" class="big"><i {scope}="">*</i>b</p><b>own</b></main>"#
+    );
+    assert!(out.contains(&html), "{out}");
+    assert_eq!(out.matches("/* kit/Tone.vyx */").count(), 1, "{out}");
+}
+
+#[test]
+fn a_kit_call_is_checked_in_the_file_that_writes_it() {
+    for (tag, call, says) in [
+        (
+            "kitprop",
+            r#"<Tone ton="x"/>"#,
+            "`<Tone>` has no prop `ton`",
+        ),
+        ("kittype", r#"<Tone :tone="3"/>"#, "String"),
+        ("kitnone", "<Nope/>", "`<Nope>` names no component"),
+    ] {
+        let (ok, out) = run_app(&kit_project(tag, call));
+        assert!(!ok, "{call} compiled:\n{out}");
+        assert!(
+            out.contains(says) && out.contains("c/Page.vyx:2:"),
+            "{call}: {out}"
+        );
+    }
+}
+
+#[test]
+fn the_theme_in_a_kit_checks_the_classes_of_both_folders() {
+    let dir = kit_project("kittheme", r#"<b class="p-3">x</b><Tone/>"#);
+    write(
+        &dir.join("kit/theme.json"),
+        r#"{ "colors": {}, "spacing": { "2": "8px" }, "radius": {}, "breakpoints": {}, "variants": [], "safelist": [] }"#,
+    );
+    let (ok, out) = run_app(&dir);
+    assert!(!ok, "an unknown class compiled:\n{out}");
+    assert!(
+        out.contains("c/Page.vyx:2:") && out.contains("does not satisfy `Tw`"),
+        "{out}"
+    );
+    write(
+        &dir.join("c/Page.vyx"),
+        "<template>\n<main class=\"p-2\"><Tone/></main>\n</template>",
+    );
+    let (ok, out) = run_app(&dir);
+    assert!(ok, "{out}");
 }
