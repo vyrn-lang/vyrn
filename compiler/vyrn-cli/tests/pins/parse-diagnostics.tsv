@@ -1788,6 +1788,7 @@ examples/protocol_scalar.vyrn	0	cbf29ce484222325	20	18	3d7b019f05a9a083
 examples/protocolcall.vyrn	0	cbf29ce484222325	20	17	c0ada2553d07c2fc
 examples/protoplace.vyrn	0	cbf29ce484222325	20	16	4502c46524c62369
 examples/protorec.vyrn	0	cbf29ce484222325	20	18	1a0f77b817c331ed
+examples/quotient.vyrn	0	cbf29ce484222325	20	15	2ee08ee762f1e180
 examples/recdepth.vyrn	0	cbf29ce484222325	20	14	427b7204a829ed7d
 examples/record.vyrn	0	cbf29ce484222325	20	16	167c9a2c6bd324b2
 examples/record_literal_parameter_apart_from_the_callers.vyrn	0	cbf29ce484222325	20	16	49de1c2386ef4123
@@ -1970,7 +1971,7 @@ std/arrayprotocols.vyrn	0	cbf29ce484222325	20	20	573126337de6c3b7
 std/arrays.vyrn	0	cbf29ce484222325	20	20	ab9625f5f81c5ed8
 std/assert.vyrn	0	cbf29ce484222325	20	17	dc8b6459388553eb
 std/bench.vyrn	0	cbf29ce484222325	20	16	c84af741bbe55406
-std/bodymodel.vyrn	0	cbf29ce484222325	20	20	ecad2db21cf72dc7
+std/bodymodel.vyrn	0	cbf29ce484222325	20	18	2e4729784348df9a
 std/builtins.vyrn	0	cbf29ce484222325	20	19	c630867fe617d09c
 std/cli.vyrn	0	cbf29ce484222325	20	17	bf7bcf76372cc51a
 std/code.vyrn	0	cbf29ce484222325	20	17	6863376301ef9d30
