@@ -46,6 +46,9 @@ impl Q {
     }
 
     fn add(self, o: Q) -> Option<Q> {
+        if self.d == 1 && o.d == 1 {
+            return Some(Q::int(self.n.checked_add(o.n)?));
+        }
         let g = gcd(self.d, o.d);
         let l = (self.d / g).checked_mul(o.d)?;
         let a = self.n.checked_mul(l / self.d)?;
@@ -61,6 +64,9 @@ impl Q {
     }
 
     fn mul(self, o: Q) -> Option<Q> {
+        if self.d == 1 && o.d == 1 {
+            return Some(Q::int(self.n.checked_mul(o.n)?));
+        }
         let (g1, g2) = (gcd(self.n, o.d).max(1), gcd(o.n, self.d).max(1));
         let n = (self.n / g1).checked_mul(o.n / g2)?;
         let d = (self.d / g2).checked_mul(o.d / g1)?;
@@ -88,27 +94,27 @@ pub fn refute(rows: &[Row]) -> Option<Option<Vec<i128>>> {
     let n = rows.iter().map(|r| r.ts.len()).max().unwrap_or(0);
     // The multipliers `l >= 0` with `sum l_i ts_i[j] = 0` for each `j` and
     // `sum l_i (-c_i) = 1`, each equation with an artificial of its own:
-    // phase one of the simplex method minimizes the artificials' sum.
+    // phase one of the simplex method minimizes the artificials' sum. An
+    // artificial that left the basis never needs to come back, so the table
+    // holds no column for one: `basis` names it by an index from `m` on.
     let eqs = n + 1;
-    let cols = m + eqs;
     let mut t: Vec<Vec<Q>> = Vec::with_capacity(eqs);
     let mut rhs: Vec<Q> = Vec::with_capacity(eqs);
     for j in 0..eqs {
-        let mut row = vec![Q::ZERO; cols];
+        let mut row = vec![Q::ZERO; m];
         for (i, r) in rows.iter().enumerate() {
             row[i] = match j < n {
                 true => Q::int(r.ts.get(j).copied().unwrap_or(0)),
                 false => Q::int(r.c.checked_neg()?),
             };
         }
-        row[m + j] = Q::int(1);
         t.push(row);
         rhs.push(Q::int(i128::from(j == n)));
     }
-    let mut basis: Vec<usize> = (m..cols).collect();
+    let mut basis: Vec<usize> = (m..m + eqs).collect();
     // The objective row: the sum of the equations, whose entries are the
     // reduced costs of maximizing minus the artificials' sum.
-    let mut obj = vec![Q::ZERO; cols];
+    let mut obj = vec![Q::ZERO; m];
     let mut val = Q::ZERO;
     for (row, b) in t.iter().zip(&rhs) {
         for (o, x) in obj.iter_mut().zip(row) {
@@ -116,13 +122,10 @@ pub fn refute(rows: &[Row]) -> Option<Option<Vec<i128>>> {
         }
         val = val.add(*b)?;
     }
-    for c in m..cols {
-        obj[c] = Q::ZERO;
-    }
     for _ in 0..PIVOTS {
         // Bland's rule: the first column that lowers the objective enters,
         // and the first row of the tightest ratio leaves.
-        let Some(enter) = (0..cols).find(|&c| obj[c].positive() && !basis.contains(&c)) else {
+        let Some(enter) = (0..m).find(|&c| obj[c].positive() && !basis.contains(&c)) else {
             if val.n != 0 {
                 return Some(None);
             }
@@ -155,24 +158,27 @@ pub fn refute(rows: &[Row]) -> Option<Option<Vec<i128>>> {
         // end, which phase one never does: its objective is at least 0.
         let (r, _) = leave?;
         let p = t[r][enter];
-        for x in t[r].iter_mut() {
+        for x in t[r].iter_mut().filter(|x| x.n != 0) {
             *x = x.div(p)?;
         }
         rhs[r] = rhs[r].div(p)?;
-        let pivot = t[r].clone();
+        // Most entries are zero, and only the others change a row.
+        let pivot: Vec<(usize, Q)> = (t[r].iter().copied().enumerate())
+            .filter(|(_, x)| x.n != 0)
+            .collect();
         for s in 0..eqs {
             if s == r || t[s][enter].n == 0 {
                 continue;
             }
             let f = t[s][enter];
-            for (x, y) in t[s].iter_mut().zip(&pivot) {
-                *x = x.sub(f.mul(*y)?)?;
+            for (c, y) in &pivot {
+                t[s][*c] = t[s][*c].sub(f.mul(*y)?)?;
             }
             rhs[s] = rhs[s].sub(f.mul(rhs[r])?)?;
         }
         let f = obj[enter];
-        for (x, y) in obj.iter_mut().zip(&pivot) {
-            *x = x.sub(f.mul(*y)?)?;
+        for (c, y) in &pivot {
+            obj[*c] = obj[*c].sub(f.mul(*y)?)?;
         }
         val = val.sub(f.mul(rhs[r])?)?;
         basis[r] = enter;
