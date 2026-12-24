@@ -1,0 +1,37 @@
+kind: pr
+head: whole-body-reassigned-lengths
+base: main
+title: Whole-body proofs: lengths of lists that the arms of an if or match make
+
+Whole-body proofs go from 798 to 809 bodies and from 1,548 to 1,575 removed checks, with none lost.
+
+## What changed
+
+- 2cd2ee1: a list one arm makes is bounded in that arm alone; past the arms only the bounds every arm makes are kept. 798 to 802 bodies. Witness: tests/cost/arms.vyrn.
+- d77b63c: a clause on a list's length reads the length the model holds, for a list known by its length alone. A clause that reads anything else of such a list is refused as before. The model reads 965 bodies, from 962. Witness: tests/cost/inner.vyrn.
+- 8b88073: a list that only the arms store into has the length the taken arm gives it. The value states the `0..=MAX` window, which the proof must show. 802 to 809 bodies. Witness: tests/cost/joined.vyrn.
+
+main proves none of the three witnesses.
+
+## Numbers
+
+| | before | after |
+|---|---|---|
+| lines | | +232 / -30 |
+| bodies proved whole | 798 of 962 | 809 of 965 |
+| removed checks proved whole | 1,548 | 1,575 (none lost) |
+| refusals lost / gained | | none |
+| allocations | | within 0.1% of main over 282 roots |
+| corpus roots moved | | none; three new cost witnesses |
+| std/strings `vyrn why --cost`, best of 5 interleaved | 13.44 s | 14.17 s |
+| std/tw `vyrn why --cost`, best of 5 interleaved | 8.95 s | 9.28 s |
+
+Budget: `vyrn why` on std/strings grows 5.4% and on std/tw 3.7%, for the bodies now read or proved; std/rpc, std/html and std/vyx are within noise. Builds don't run these proofs.
+
+## Gates
+
+- [x] `cargo fmt --all --check`
+- [x] `cargo build --release -p vyrn-cli`, 0 warnings
+- [x] `cargo nextest run --release --workspace` (2,071/2,071)
+- [x] ignored suites with `VYRN_WASM_MANIFEST=check`
+- [x] corpus diff against main: only the new roots (dispatch run 51514803993 green)
