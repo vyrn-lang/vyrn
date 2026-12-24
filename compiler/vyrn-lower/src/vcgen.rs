@@ -90,11 +90,6 @@ fn loop_name(n: usize) -> String {
     }
 }
 
-/// The most goals one round of a whole proof's invariant search states:
-/// past it the body is left to the walk, as dropping candidates seldom
-/// brings so many under [`GOALS`].
-pub(crate) const SEARCHED: usize = 1 << 14;
-
 /// `Ex.poly`.
 pub(crate) fn ex_poly(e: &Ex) -> Option<Poly> {
     let at = |i: usize, a: &[Ex]| ex_poly(&a[i]);

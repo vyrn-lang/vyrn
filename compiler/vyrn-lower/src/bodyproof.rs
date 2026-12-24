@@ -272,8 +272,6 @@ struct Walk<'a> {
     typing: HashSet<ExprId>,
     /// The candidates among them, each by its loop.
     lost: std::collections::BTreeSet<(usize, usize)>,
-    /// How many goals the walk has met.
-    goals: usize,
     /// How many facts its searches have read.
     work: usize,
     /// The splits left to the leaf's search.
@@ -291,7 +289,7 @@ const TRIES: usize = 200;
 /// The most facts the searches of one walk read, counted once for each
 /// search, and [`STEP`] for each step it takes: a body past it is left to the
 /// fact walk.
-const WORK: usize = 1 << 19;
+const WORK: usize = 1 << 20;
 
 /// What one step of a path costs of [`WORK`].
 const STEP: usize = 16;
@@ -2128,8 +2126,7 @@ impl<'a> Walk<'a> {
         if let Some(p) = self.said_by(a, b) {
             return Some(p);
         }
-        self.goals += 1;
-        if self.goals > vcgen::SEARCHED || self.work > WORK {
+        if self.work > WORK {
             return None;
         }
         let given = self.facts.len();
@@ -3266,7 +3263,6 @@ impl<'a> Walk<'a> {
             tags: c.tags,
             reach: c.reach,
             lost: Default::default(),
-            goals: 0,
             work: 0,
             slots,
             arrays,
