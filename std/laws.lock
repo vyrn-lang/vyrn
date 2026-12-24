@@ -81,7 +81,7 @@ event	onInput
 event	onSubmit
 event	onToggle
 event	valuesOf
-event	textOf
+event	reportText
 event	isSet
 event	runHandler
 event	fieldOf
