@@ -1,32 +1,34 @@
 import { assert, assertEq } from "std/assert"
 
-export type PageMeta = { export path: String, export title: String, export blurb: String }
+/// An index page: its path, title and description, and whether it takes the larger
+/// display type.
+export type PageMeta = { export path: String, export title: String, export blurb: String, export landing: Bool }
 
 export fn pageMetas() -> Array<PageMeta> {
     return [
-        PageMeta { path: "/", title: "Vyrn — a systems language with the expressiveness of TypeScript", blurb: "Write the rule, and the compiler proves it, checks it, or tells you why not. A systems language with no garbage collector, for WebAssembly and native code." },
-        PageMeta { path: "/guide", title: "Docs — Vyrn", blurb: "The book, in reading order. Every code block in it is a program this site compiled and ran while it built the page." },
-        PageMeta { path: "/web", title: "Web — Vyrn", blurb: "The web stack, page by page: the view tree, single-file components, routes and RPC, styling and icons — all libraries, none of it compiler." },
-        PageMeta { path: "/tooling", title: "Tooling — Vyrn", blurb: "Everything the vyrn binary does: run and build, test and bench, format and document, and the pins that keep a build reproducible." },
-        PageMeta { path: "/benchmarks", title: "Benchmarks — Vyrn", blurb: "The Benchmarks Game programs against C, Rust, node and bun, with peak memory, the raw table, and a named cause under every deviation." },
-        PageMeta { path: "/docs", title: "Reference — Vyrn", blurb: "Every standard library module and every name it exports, with the signature, the tests and the example programs for each." },
-        PageMeta { path: "/explore", title: "Explore — Vyrn", blurb: "The packages you can install, each with the vyrn add line that installs it and the manifest it resolves to." },
-        PageMeta { path: "/releases", title: "Releases — Vyrn", blurb: "What is published, whether it is safe to depend on, and how a release is made." },
-        PageMeta { path: "/play", title: "Playground — Vyrn", blurb: "Write Vyrn in the page and run it. The compiler front end is WebAssembly and the program never leaves your browser." },
-        PageMeta { path: "/install", title: "Install — Vyrn", blurb: "One command per operating system, what it verifies, and how to build from source. Uninstalling is deleting a directory." },
-        PageMeta { path: "/why-vyrn", title: "Why Vyrn — Vyrn", blurb: "Intent over mechanism: state what must be true of a value, and what a function does with its argument. And the six things Vyrn refuses." },
-        PageMeta { path: "/tooling/editors", title: "Editors — Vyrn", blurb: "One VS Code extension and one language server, both in this repository, both answering from the compiler front end itself." },
-        PageMeta { path: "/docs/graph", title: "The import graph — Vyrn", blurb: "Every import between the standard library's modules, drawn from the import lines themselves." },
+        PageMeta { path: "/", title: "Vyrn — a systems language with the expressiveness of TypeScript", blurb: "Write the rule, and the compiler proves it, checks it, or tells you why not. A systems language with no garbage collector, for WebAssembly and native code.", landing: true },
+        PageMeta { path: "/guide", title: "Docs — Vyrn", blurb: "The book, in reading order. Every code block in it is a program this site compiled and ran while it built the page.", landing: true },
+        PageMeta { path: "/web", title: "Web — Vyrn", blurb: "The web stack, page by page: the view tree, single-file components, routes and RPC, styling and icons — all libraries, none of it compiler.", landing: false },
+        PageMeta { path: "/tooling", title: "Tooling — Vyrn", blurb: "Everything the vyrn binary does: run and build, test and bench, format and document, and the pins that keep a build reproducible.", landing: false },
+        PageMeta { path: "/benchmarks", title: "Benchmarks — Vyrn", blurb: "The Benchmarks Game programs against C, Rust, node and bun, with peak memory, the raw table, and a named cause under every deviation.", landing: true },
+        PageMeta { path: "/docs", title: "Reference — Vyrn", blurb: "Every standard library module and every name it exports, with the signature, the tests and the example programs for each.", landing: true },
+        PageMeta { path: "/explore", title: "Explore — Vyrn", blurb: "The packages you can install, each with the vyrn add line that installs it and the manifest it resolves to.", landing: true },
+        PageMeta { path: "/releases", title: "Releases — Vyrn", blurb: "What is published, whether it is safe to depend on, and how a release is made.", landing: true },
+        PageMeta { path: "/play", title: "Playground — Vyrn", blurb: "Write Vyrn in the page and run it. The compiler front end is WebAssembly and the program never leaves your browser.", landing: true },
+        PageMeta { path: "/install", title: "Install — Vyrn", blurb: "One command per operating system, what it verifies, and how to build from source. Uninstalling is deleting a directory.", landing: true },
+        PageMeta { path: "/why-vyrn", title: "Why Vyrn — Vyrn", blurb: "Intent over mechanism: state what must be true of a value, and what a function does with its argument. And the six things Vyrn refuses.", landing: true },
+        PageMeta { path: "/tooling/editors", title: "Editors — Vyrn", blurb: "One VS Code extension and one language server, both in this repository, both answering from the compiler front end itself.", landing: false },
+        PageMeta { path: "/docs/graph", title: "The import graph — Vyrn", blurb: "Every import between the standard library's modules, drawn from the import lines themselves.", landing: false },
     ]
 }
 
 export fn metaOf(path: String) -> PageMeta {
     for m in pageMetas() {
         if m.path == path {
-            return PageMeta { path: m.path.copy(), title: m.title.copy(), blurb: m.blurb.copy() }
+            return PageMeta { path: m.path.copy(), title: m.title.copy(), blurb: m.blurb.copy(), landing: m.landing }
         }
     }
-    return PageMeta { path: path.copy(), title: "", blurb: "" }
+    return PageMeta { path: path.copy(), title: "", blurb: "", landing: false }
 }
 
 export fn hasMeta(path: String) -> Bool {

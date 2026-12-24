@@ -1,11 +1,16 @@
 import { apiGroups, apiHref } from "./docs"
 import { areaChapters, areaGroups, groupChapters, chapterHref } from "./guide"
 import { book, bookmark, file, archive, link, settings, activity, code } from icons("bytesize", "book bookmark file archive link settings activity code")
-import { Html, Markup, markupString, toMarkup } from "std/html"
+import { covers, hrefOf } from "./nav"
+import { sectionPath } from "./cards"
+import { redirectTarget } from "./redirects"
+import { Html, Markup, toMarkup } from "std/html"
 import { icons, iconAttrs } from "std/icons"
 import { assert, assertEq } from "std/assert"
 
 export type TreeRow = { href: String, label: String, here: String }
+
+export type AreaRow = { href: String, label: String, icon: Markup, here: String }
 
 export type TreeGroup = { name: String, rows: Array<TreeRow>, icon: Markup }
 
@@ -45,16 +50,47 @@ export fn docsTree(current: String) -> Array<TreeGroup> {
     return out
 }
 
-type Area = { key: String, href: String, label: String, icon: String }
+/// A section of the documentation: the route it lives under, which names it.
+type Area = { path: String, label: String, icon: Markup }
 
 fn areas() -> Array<Area> {
     return [
-        Area { key: "guide", href: "/guide.html", label: "Guide", icon: "book" },
-        Area { key: "web", href: "/web.html", label: "Web", icon: "link" },
-        Area { key: "tooling", href: "/tooling.html", label: "Tooling", icon: "settings" },
-        Area { key: "reference", href: "/docs.html", label: "Reference", icon: "code" },
-        Area { key: "benchmarks", href: "/benchmarks.html", label: "Benchmarks", icon: "activity" },
+        Area { path: "/guide", label: "Guide", icon: drawNamed("book") },
+        Area { path: "/web", label: "Web", icon: drawNamed("link") },
+        Area { path: "/tooling", label: "Tooling", icon: drawNamed("settings") },
+        Area { path: "/docs", label: "Reference", icon: drawNamed("code") },
+        Area { path: "/benchmarks", label: "Benchmarks", icon: drawNamed("activity") },
     ]
+}
+
+/// Whether the route `path` sits in a documentation area.
+export fn inDocs(path: String) -> Bool {
+    if redirectTarget(path) != "" {
+        return false
+    }
+    for a in areas() {
+        if covers(a.path, path) {
+            return true
+        }
+    }
+    return false
+}
+
+/// The documentation areas, the one `path` sits in marked.
+export fn areaRows(path: String) -> Array<AreaRow> {
+    let mut out: Array<AreaRow> = []
+    for a in areas() {
+        out.push(AreaRow { href: hrefOf(a.path), label: a.label.copy(), icon: a.icon.copy(), here: if covers(a.path, path) { "true" } else { "" } })
+    }
+    return out
+}
+
+/// `"page"` when the masthead row `href` leads to where the route `path` sits: its own
+/// section, or the book for any documentation page.
+export fn navHere(href: String, path: String) -> String {
+    let book = areas()[0].path
+    let own = redirectTarget(path) == "" && (href == hrefOf(sectionPath(path)) || href == hrefOf(book) && inDocs(path))
+    return if own { "page" } else { "" }
 }
 
 fn shelfGroupIcon(group: String) -> String {
@@ -203,23 +239,29 @@ test "each area's tree covers its shelf, in its named groups" {
     assertEq(last.rows[last.rows.length - 1].label, "Editors")
 }
 
-export fn docSubnav(current: String) -> String {
-    let mut out = ""
-    for it in areas() {
-        let markAttr = if it.key == current { " aria-current=\"true\"" } else { "" }
-        out = out + "<a href=\"" + it.href + "\"" + markAttr + ">" + markupString(drawNamed(it.icon)) + it.label + "</a>"
+test "a documentation page sits in one area, and any other page in none" {
+    for path in ["/docs", "/docs/std/json", "/docs/graph", "/guide/values", "/web/views", "/tooling/editors", "/benchmarks"] {
+        assert(inDocs(path))
+        let mut marked = 0
+        for row in areaRows(path) {
+            if row.here != "" {
+                marked = marked + 1
+            }
+        }
+        assertEq(marked, 1)
     }
-    return out
+    for path in ["/", "/install", "/docs/editors", "/guide/web", "/compare", "/documents"] {
+        assert(!inDocs(path))
+    }
 }
 
-test "the subnav names every area and marks exactly one" {
-    let html = docSubnav("reference")
-    assert(html.contains("/guide.html"))
-    assert(html.contains("/web.html"))
-    assert(html.contains("/tooling.html"))
-    assert(html.contains("/docs.html"))
-    assert(html.contains("/benchmarks.html"))
-    assertEq((html.split("aria-current").length - 1), 1)
-    assert(html.contains("/docs.html\" aria-current"))
-    assertEq((docSubnav("nope").split("aria-current").length - 1), 0)
+test "every documentation page marks Docs, and the home page nothing" {
+    for path in ["/docs", "/docs/std/json", "/guide", "/guide/values", "/web/views", "/tooling", "/tooling/editors"] {
+        assertEq(navHere("/guide.html", path), "page")
+    }
+    for path in ["/docs/editors", "/editors", "/install", "/", "/compare", "/why-vyrn", "/philosophy", "/explore/shelf"] {
+        assertEq(navHere("/guide.html", path), "")
+    }
+    assertEq(navHere("/explore.html", "/explore/shelf"), "page")
+    assertEq(navHere("/explore.html", "/explore"), "page")
 }

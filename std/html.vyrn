@@ -648,9 +648,10 @@ fn listMove(xs: Array<Int64>, from: Int64, to: Int64) -> Array<Int64> {
     return listInsert(without, to, v)
 }
 
-/// A full `<!doctype html>` page. `title` is escaped.
-export fn document(title: String, head: Array<Html>, body: Html) -> String {
-    let mut out = "<!doctype html>\n<html>\n<head>\n"
+/// A full `<!doctype html>` page. `title` is escaped, and `root` holds the
+/// attributes of the `html` element.
+export fn document(title: String, root: Array<Attr>, head: Array<Html>, body: Html) -> String {
+    let mut out = "<!doctype html>\n<html" + renderAttrs(root) + ">\n<head>\n"
     out = out + "<meta charset=\"utf-8\">\n"
     out = out + "<title>" + escapeText(title) + "</title>\n"
     out = out + renderKids(head)

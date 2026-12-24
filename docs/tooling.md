@@ -630,7 +630,7 @@ makes, and its globs are registered relative to its directory. An event that
 creates, changes or deletes a `vyrn.json` withdraws that module's globs and
 registers the manifest then governing its directory. The extension starts the
 server in a workspace that holds a `vyrn.json`, so a `.calc` file opened first is
-served. In a static `class` or a string literal of a `:class`, completion offers the classes `vyrn_frontend::classes` reads, each with its source: the component's own style block (local), the stylesheets the app's layouts link with `stylesheet "..."`, mapped to the files under the manifest's `public` directory, and the files the `stylesheets` globs name (global); the theme's alphabet follows. Hover shows each rule that defines the class with its file and line, local first, and definition jumps to the first. There a name on an
+served. In a static `class` or a string literal of a `:class`, completion offers the classes `vyrn_frontend::classes` reads, each with its source: the component's own style block (local), the stylesheets the app's layouts link with `stylesheet("...")`, mapped to the files under the manifest's `public` directory, and the files the `stylesheets` globs name (global); the theme's alphabet follows. Hover shows each rule that defines the class with its file and line, local first, and definition jumps to the first. There a name on an
 import line the module dropped as a repeat maps to the import that kept it, and
 a component tag to the declaration of the view its file provides, so its hover
 shows the props. The module is analysed as the root's load saw it: its text

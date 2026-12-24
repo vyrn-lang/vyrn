@@ -1,6 +1,6 @@
 //! The CSS classes a `.vyx` component can name, from every source its app has,
 //! in this order: the component's own `<style>` block (local), the stylesheets
-//! the app's layouts link with `stylesheet "..."`, and the files the manifest's
+//! the app's layouts link with `stylesheet("...")`, and the files the manifest's
 //! `stylesheets` globs name (both global). The editor's class completion, hover
 //! and definition and the two style-block warnings ([`warnings`]) read these
 //! rules; a theme's utility alphabet is the editor's to add.
@@ -21,7 +21,7 @@ pub const MAX_STYLESHEETS: usize = 64;
 pub enum Source {
     /// The component's own style block.
     Local,
-    /// A stylesheet an app layout links with `stylesheet "..."`.
+    /// A stylesheet an app layout links with `stylesheet("...")`.
     Linked,
     /// A file the manifest's `stylesheets` globs name.
     Globbed,
@@ -113,11 +113,10 @@ pub fn app_sheet_paths(root: &Path) -> Vec<(PathBuf, Source)> {
     out
 }
 
-/// The stylesheet URLs a layout's `head { .. }` block links: each line whose text
-/// starts with `stylesheet "`, as `std/vyx` reads a head entry.
+/// The stylesheet URLs a layout links: the literal of each `stylesheet("..")`
+/// call, `std/ui`'s node for a linked sheet.
 fn linked_urls(layout: &str) -> Vec<String> {
-    (layout.lines())
-        .filter_map(|l| l.trim().strip_prefix("stylesheet \""))
+    (layout.split("stylesheet(\"").skip(1))
         .filter_map(|rest| rest.split_once('"').map(|(url, _)| url.to_string()))
         .filter(|url| url.starts_with('/'))
         .collect()
@@ -452,7 +451,7 @@ mod tests {
 
     #[test]
     fn a_layout_links_each_head_stylesheet() {
-        let layout = "<script>\nhead {\n    stylesheet \"/a.css\"\n    module \"/m.js\"\n    stylesheet \"https://x/b.css\"\n}\n</script>\n";
-        assert_eq!(linked_urls(layout), ["/a.css"]);
+        let layout = "nodes: [stylesheet(\"/a.css\"), moduleScript(\"/m.js\"), stylesheet(\"https://x/b.css\"), stylesheet(\"/c.css\")]";
+        assert_eq!(linked_urls(layout), ["/a.css", "/c.css"]);
     }
 }

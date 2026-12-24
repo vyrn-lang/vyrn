@@ -168,10 +168,11 @@ Applying the ops in order turns a DOM built from `old` into one built from `new`
 ## document
 
 ```vyrn
-fn document(title: String, head: Array<Html>, body: Html) -> String
+fn document(title: String, root: Array<Attr>, head: Array<Html>, body: Html) -> String
 ```
 
-A full `<!doctype html>` page. `title` is escaped.
+A full `<!doctype html>` page. `title` is escaped, and `root` holds the
+attributes of the `html` element.
 
 ## withAttr
 

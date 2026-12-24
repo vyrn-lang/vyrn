@@ -544,12 +544,12 @@ ui	notFound
 ui	badRequest
 ui	noHead
 ui	withTitle
-ui	withStylesheet
-ui	withModule
-ui	withScript
-ui	withMeta
-ui	headHtml
+ui	stylesheet
+ui	moduleScript
+ui	meta
+ui	joinHeads
 ui	headTitleOf
+ui	uiDocument
 ui	query
 ui	lazy
 ui	paramQuery

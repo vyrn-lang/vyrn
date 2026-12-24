@@ -1,13 +1,13 @@
 <script>
 // The app shell, written once: every page body renders into the <slot/>. The
-// head block owns the stylesheets and the nav-runtime module, so no page repeats
+// `head` owns the stylesheets and the nav-runtime module, so no page repeats
 // that plumbing.
+import { Head, stylesheet, moduleScript } from "std/ui"
 import { i18n } from "std/i18n"
 import * as t from i18n("../../strings")
-head {
-    stylesheet "/theme.css"
-    stylesheet "/style.css"
-    module "/vyrn-runtime/vyrn-nav.js"
+
+export fn head() -> Head {
+    return Head { title: None, root: [], nodes: [stylesheet("/theme.css"), stylesheet("/style.css"), moduleScript("/vyrn-runtime/vyrn-nav.js")] }
 }
 </script>
 

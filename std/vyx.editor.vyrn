@@ -243,7 +243,7 @@ export gen fn vyrnCompleteVyx(root: String, path: String, line: Int64, col: Int6
         }
         let cb = bytes(comp)
         if let Some(part) = vyxClosedScript(comp) {
-            let sc = vyxParseScriptAt(cb, part.body.start, part.body.end, "props", "", cur.tag)
+            let sc = vyxParseScriptAt(cb, part.body.start, part.body.end, "props", cur.tag)
             for p in sc.props {
                 let detail = "prop: " + p.ty.text
                 items.push(vyxItem(p.name.text, "field", detail, cur.from))
@@ -331,7 +331,7 @@ gen fn vyxComponentView(path: String, src: String, stem: String) -> Code {
     let ba = bytes(src)
     let mut params: Array<Code> = []
     if let Some(part) = vyxClosedScript(src) {
-        let sc = vyxParseScriptAt(ba, part.body.start, part.body.end, "props", "", stem)
+        let sc = vyxParseScriptAt(ba, part.body.start, part.body.end, "props", stem)
         for p in sc.props {
             let pn = codeAt(path, p.name.line, p.name.col, p.name.text)
             let pt = codeAt(path, p.ty.line, p.ty.col, p.ty.text)
