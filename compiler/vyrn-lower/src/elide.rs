@@ -7867,7 +7867,7 @@ fn writes_of(ss: &[St], n: Name) -> usize {
 }
 
 /// Per name, [`writes_of`] over `ss`, for a pass that asks it of many names.
-fn writes_count(ss: &[St], names: usize) -> Vec<u32> {
+pub(crate) fn writes_count(ss: &[St], names: usize) -> Vec<u32> {
     let mut out = vec![0; names];
     each_write(ss, &mut |m| out[m.index()] += 1);
     out
