@@ -2512,25 +2512,16 @@ fn widened(body: &Body, n: Name, rhs: &Rhs) -> Option<Name> {
     (to.0 <= from.0 && from.1 <= to.1).then_some(m)
 }
 
-/// Whether each name of `body` is at least zero by its one `let`, and no store
-/// writes it: a length, a literal, a conversion of a narrower word that has
-/// no sign, or another such name.
-fn naturals(body: &Body, once: &[bool]) -> Vec<bool> {
+/// Whether each name of `body` is at least zero by its one `let`, and nothing
+/// else writes it, a store or a call that takes it by `modify`: a length, a
+/// literal, a conversion of a narrower word that has no sign, or another such
+/// name.
+fn naturals(body: &Body) -> Vec<bool> {
     let mut out = vec![false; body.names.len()];
-    let mut stored = vec![false; body.names.len()];
-    crate::elide::each_row(&body.stmts, &mut |s| {
-        if let St::Store {
-            place: Place::Name(n),
-            ..
-        } = s
-        {
-            stored[n.index()] = true;
-        }
-    });
+    let writes = crate::elide::writes_count(&body.stmts, body.names.len());
     crate::elide::each_row(&body.stmts, &mut |s| {
         let St::Let(n, rhs) = s else { return };
-        out[n.index()] = once[n.index()]
-            && !stored[n.index()]
+        out[n.index()] = writes[n.index()] == 1
             && match rhs {
                 Rhs::Read(Place::Field(_, f)) => is_length(f),
                 Rhs::Val(Val::Lit(Lit::Int(c))) => *c >= 0,
@@ -2657,7 +2648,7 @@ fn model_of(
         }
     }
     let once: Vec<bool> = lets.iter().map(|k| *k == 1).collect();
-    let natural = naturals(body, &once);
+    let natural = naturals(body);
     let dirty = match contract {
         Some(_) => dirty(body),
         None => Vec::new(),

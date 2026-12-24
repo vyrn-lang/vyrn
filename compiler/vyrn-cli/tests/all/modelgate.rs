@@ -555,6 +555,65 @@ fn main() -> Int64 {
     );
 }
 
+/// The difference of two values that are at least zero never wraps. A callee
+/// that takes one by `modify` may leave it below zero, and so a copy of it.
+#[test]
+fn a_length_a_callee_may_write_is_no_longer_at_least_zero() {
+    const SRC: &str = "fn sink(n: modify Int64) {
+    n = -9223372036854775807
+}
+
+fn kept(xs: Array<Int64>, ys: Array<Int64>) -> Int64 {
+    let n = xs.length
+    let m = ys.length
+    let d = m - n
+    return if d >= 0 && d < ys.length { ys[d] } else { 0 }
+}
+
+fn lent(xs: Array<Int64>, ys: Array<Int64>) -> Int64 {
+    let mut n = xs.length
+    sink(n)
+    let m = ys.length
+    let d = m - n
+    return if d >= 0 && d < ys.length { ys[d] } else { 0 }
+}
+
+fn copied(xs: Array<Int64>, ys: Array<Int64>) -> Int64 {
+    let mut n = xs.length
+    sink(n)
+    let k = n
+    let m = ys.length
+    let d = m - k
+    return if d >= 0 && d < ys.length { ys[d] } else { 0 }
+}
+
+fn main() -> Int64 {
+    let xs: Array<Int64> = [3, 5]
+    return kept(xs, xs) + lent(xs, xs) + copied(xs, xs)
+}
+";
+    /// Whether `ss` sets local `d` to a difference on every path, with no
+    /// test that it fits.
+    fn exact(ss: &[model::Stmt], d: usize) -> bool {
+        ss.iter().any(|s| match s {
+            model::Stmt::Set(x, model::Ex::Op("Vyrn.Ex.sub", _)) => *x == d,
+            model::Stmt::Block(b) => exact(b, d),
+            _ => false,
+        })
+    }
+    let (program, world) = checked(SRC, "lent.vyrn");
+    let types = vyrn_frontend::types::decl_map(&program);
+    for (name, never_wraps) in [("kept", true), ("lent", false), ("copied", false)] {
+        let body = world.body_of(name).expect("the function has a body");
+        let slots = model::Slots::of(body, &types).expect("the model reads the body");
+        let every = (0..slots.r).collect();
+        let ss = model::removed(body, &slots, model::Wraps(&every), None)
+            .expect("the model reads the body");
+        let d = (body.names.iter().position(|n| n.source == "d")).expect("the body names `d`");
+        assert_eq!(exact(&ss, d), never_wraps, "{name}");
+    }
+}
+
 /// Pushes to two fields in turn keep the fields equal in length: each push
 /// takes and stores its own field, and shows nothing of the record.
 #[test]
