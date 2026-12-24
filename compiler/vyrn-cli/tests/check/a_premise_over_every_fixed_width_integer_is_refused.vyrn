@@ -1,0 +1,76 @@
+// A run-time integer is modelled by `Int`, which holds more than its type. A
+// premise that quantifies over the type asks for all of the model's values,
+// so it is false of the logic where a run finds it true, and would prove
+// anything.
+import { Int, List } from "std/logic"
+import { Ordered } from "std/arith"
+
+type Box = { a: UInt8 }
+
+type Test = { of: fn(UInt8) -> Bool }
+
+type Rule = { holds: fn(Int) -> Prop }
+
+fn allSmall(n: Int) -> Prop {
+    return forall x: UInt8, x <= 255
+}
+
+fn every<T>(p: fn(T) -> Bool) -> Prop {
+    return forall x: T, p(x)
+}
+
+fn eachOf<T>(n: List<T>, p: fn(T) -> Bool) -> Prop {
+    return match n {
+        Nil => true,
+        Cons(h, t) => (forall y: T, p(y)) && eachOf(t, p),
+    }
+}
+
+theorem direct(n: Int) where (forall x: UInt8, !(x == 200)) ==> !(n == 200) {
+    intro(h)
+    apply h
+}
+
+theorem throughAFunction(a: UInt8, p: fn(UInt8) -> Bool) where every(p) ==> a == a {
+    intro(h)
+    rfl
+}
+
+theorem throughARecursion(l: List<UInt8>, p: fn(UInt8) -> Bool) where eachOf(l, p) ==> l == l {
+    intro(h)
+    rfl
+}
+
+theorem throughARecord(a: Box) where (forall b: Box, b.a == a.a) ==> a == a {
+    intro(h)
+    rfl
+}
+
+theorem throughAString(a: String) where !(forall b: String, b == a) {
+    intro(h)
+    rfl
+}
+
+theorem throughAnEquality(n: Int) where ((forall x: UInt8, x <= 255) == (n == n)) ==> n <= 255 {
+    intro(h)
+    rfl
+}
+
+theorem equalFunctions(n: UInt8, f: fn(UInt8) -> Bool, g: fn(UInt8) -> Bool) where f == g ==> f(n) == g(n) {
+    intro(h)
+    rw(h)
+}
+
+theorem equalRecords(a: Test, b: Test) where a == b ==> b == a {
+    intro(h)
+    rw(h)
+}
+
+theorem equalRules(p: Rule) where !(p == Rule { holds: allSmall }) {
+    intro(h)
+    rfl
+}
+
+fn main() -> Int64 {
+    return 0
+}

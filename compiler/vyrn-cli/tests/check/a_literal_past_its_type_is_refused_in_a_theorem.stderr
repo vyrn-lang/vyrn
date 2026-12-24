@@ -1,0 +1,2 @@
+a_literal_past_its_type_is_refused_in_a_theorem.vyrn:4:9: theorem `past` is not proved: integer literal 300 does not fit UInt8 (its range is 0..=255)
+a_literal_past_its_type_is_refused_in_a_theorem.vyrn:9:9: theorem `signed` is not proved: integer literal 18446744073709551615 does not fit Int64 (its range is -9223372036854775808..=9223372036854775807)

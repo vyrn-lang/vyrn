@@ -1,0 +1,49 @@
+// What holds of every `Int` holds of every `UInt8`, so a claim may quantify
+// over one, and a premise may over `Int` or a type parameter.
+import { Int } from "std/logic"
+
+fn every<T>(p: fn(T) -> Bool) -> Prop {
+    return forall x: T, p(x)
+}
+
+theorem concluded(a: UInt8) where a == 255 ==> forall x: UInt8, x == a ==> x == 255 {
+    intro(h, x, e)
+    rw(e)
+    exact h
+}
+
+theorem overInt(a: Int) where (forall x: Int, x == a) ==> 0 == a {
+    intro(h)
+    apply h
+}
+
+theorem overAType<T>(a: T, p: fn(T) -> Bool) where every(p) ==> p(a) == true {
+    simp(every)
+    intro(h)
+    apply h
+}
+
+theorem largest(a: UInt64) where a == 18446744073709551615 ==> a == a {
+    intro(h)
+    rfl
+}
+
+// An equality of functions quantifies over what they take, so one over `Int` or
+// a type parameter may be a premise, and any may be a conclusion.
+theorem equalOverInt(f: fn(Int) -> Bool, g: fn(Int) -> Bool) where f == g ==> g == f {
+    intro(h)
+    rw(h)
+}
+
+theorem equalOverAny<T>(f: fn(T) -> Bool, g: fn(T) -> Bool) where f == g ==> g == f {
+    intro(h)
+    rw(h)
+}
+
+theorem equalAnswers(f: fn(UInt8) -> Bool) where f == f {
+    rfl
+}
+
+fn main() -> Int64 {
+    return 0
+}
