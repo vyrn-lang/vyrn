@@ -555,6 +555,50 @@ fn main() -> Int64 {
     );
 }
 
+/// No array is longer than an allocation may be, so an index below a length
+/// has room for a small step, whether a call made the array or the caller.
+#[test]
+fn a_small_step_below_a_length_does_not_wrap() {
+    proves_whole(
+        "fn escapes(text: String) -> Int64 {
+    let raw = bytes(text)
+    let mut i = 0
+    let mut n = 0
+    while i < raw.length {
+        if raw[i] == 92 && i + 5 < raw.length {
+            n = n + Int64(raw[i + 5])
+            i = i + 6
+        } else {
+            i = i + 1
+        }
+    }
+    return n
+}
+
+fn within(b: Array<UInt8>, e: Int64 where 0 <= value && value <= b.length) -> Int64 {
+    let mut i = 0
+    let mut n = 0
+    while i < e {
+        if b[i] == 92 && i + 5 < e {
+            n = n + Int64(b[i + 5])
+            i = i + 6
+        } else {
+            i = i + 1
+        }
+    }
+    return n
+}
+
+fn main() -> Int64 {
+    let b: Array<UInt8> = [3, 5]
+    return escapes(\"abc\") + within(b, 2)
+}
+",
+        "escapes.vyrn",
+        &[("escapes", 2), ("within", 2)],
+    );
+}
+
 /// The difference of two values that are at least zero never wraps. A callee
 /// that takes one by `modify` may leave it below zero, and so a copy of it.
 #[test]

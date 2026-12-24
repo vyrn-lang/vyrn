@@ -1551,6 +1551,10 @@ impl Poly {
 const MIN: i128 = i64::MIN as i128;
 const MAX: i128 = i64::MAX as i128;
 
+/// The greatest length of an array: an allocation past it traps, so a step
+/// by a word of 32 bits from an index below a length never wraps.
+pub(crate) const LENGTHS: i128 = crate::facts::LEN_MAX as i128;
+
 /// The facts that make atom `a` hold, as the emitted check decides it.
 /// `None` for an atom the model does not read.
 pub fn atom_polys(a: &Atom, slots: &Slots) -> Option<Vec<Poly>> {
@@ -4669,12 +4673,23 @@ impl Arrays<'_> {
         }
     }
 
+    /// Local `x` set to the length `len`, at most [`LENGTHS`].
+    fn length(&self, x: usize, len: Ex) -> Stmt {
+        let set = Stmt::Set(x, len);
+        if !self.kept {
+            return set;
+        }
+        let room = Poly::var(x, -1).shift(LENGTHS);
+        Stmt::Block(vec![set, Stmt::Assume(vec![room], Vec::new())])
+    }
+
     /// Name `n` set to any value of its type: a word to any value of its
     /// window, a record's or a sum's slots each so, and an array, where
     /// `fresh` says this row binds it first, to a name that holds any
     /// length and elements no slot holds ([`Arrays::views`]).
     fn havoc(&mut self, n: Name, fresh: bool) -> Option<Stmt> {
-        let length = Some((0, MAX + 1));
+        let most = if self.kept { LENGTHS } else { MAX };
+        let length = Some((0, most + 1));
         let x = n.index();
         Some(match self.slots.kind(x) {
             Kind::Opaque => Stmt::Block(Vec::new()),
@@ -4880,7 +4895,8 @@ impl Arrays<'_> {
             St::Let(n, Rhs::Read(Place::Field(p, f)))
                 if is_length(f) && self.inner_len(p).is_some() =>
             {
-                Stmt::Set(n.index(), self.inner_len(p).ok_or("matched above")?)
+                let len = self.inner_len(p).ok_or("matched above")?;
+                self.length(n.index(), len)
             }
             St::Let(n, Rhs::Read(Place::Elem(p, _))) if self.inner_elem(p).is_some() => {
                 let any = Ex::Call(OPAQUE, Vec::new(), Vec::new());
@@ -5159,15 +5175,7 @@ impl Arrays<'_> {
                 Stmt::Set(n.index(), Ex::Get(self.of(p)?, Box::new(i)))
             }
             St::Let(n, Rhs::Read(Place::Field(p, f))) if is_length(f) => {
-                let set = Stmt::Set(n.index(), Ex::Len(self.of(p)?));
-                if !self.kept {
-                    return Ok(Some(set));
-                }
-                // An allocation past [`LEN_MAX`] traps, so no array is
-                // longer, and a step by a word of 32 bits up to a length
-                // never wraps.
-                let room = Poly::var(n.index(), -1).shift(i128::from(crate::facts::LEN_MAX));
-                Stmt::Block(vec![set, Stmt::Assume(vec![room], Vec::new())])
+                self.length(n.index(), Ex::Len(self.of(p)?))
             }
             St::Let(n, Rhs::Val(v)) => self.set(n.index(), v)?,
             St::Let(

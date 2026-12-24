@@ -564,7 +564,7 @@ fn prove(
     whole: bool,
 ) -> Result<(), Short> {
     let capped = |goal| Short { goal, capped: true };
-    let pre = precondition(body, slots).ok_or(capped(None))?;
+    let pre = precondition(body, slots, whole).ok_or(capped(None))?;
     let mut cands: Vec<Vec<Poly>> = Vec::new();
     let (before, known) = (&mut Vec::new(), &mut Vec::new());
     candidates(ss, &pre, whole, before, known, None, &mut cands);
@@ -664,8 +664,8 @@ pub fn cases(body: &Body, types: &Types, cases: &[ProofCase]) -> Result<(), Stri
     let unfit = |why| format!("`vcgen` reads no body with {why}");
     let slots = Slots::of(body, types).map_err(unfit)?;
     let ss = model::prog(body, &slots).map_err(unfit)?;
-    let pre =
-        precondition(body, &slots).ok_or("`vcgen` reads no clause outside what the model holds")?;
+    let pre = precondition(body, &slots, false)
+        .ok_or("`vcgen` reads no clause outside what the model holds")?;
     model::post(body, &slots).map_err(|why| format!("`vcgen` reads no clause with {why}"))?;
     let loops = lines(&ss);
     let tactics = |name: &str| {
@@ -783,20 +783,23 @@ fn said(part: Part, body: &Body, slots: &Slots) -> Option<String> {
 }
 
 /// What every entry of `body` holds: its parameters' clauses.
-fn precondition(body: &Body, slots: &Slots) -> Option<Vec<Poly>> {
+fn precondition(body: &Body, slots: &Slots, whole: bool) -> Option<Vec<Poly>> {
     let promised = (body.promises.iter())
         .filter(|(n, _)| body.params.contains(n))
         .flat_map(|(_, p)| &p.atoms);
     let lins = (body.assumes.iter().chain(promised))
         .map(|a| model::atom_polys(a, slots))
         .collect::<Option<Vec<_>>>()?;
-    // A model array is a list, which may be longer than `Int64` counts; a
-    // Vyrn array is not, so every entry holds each length in `0..=MAX`.
+    // A model array is a list, which may be of any length; a Vyrn array is
+    // not, so every entry holds each length in `0..=MAX`. A whole body's
+    // proof knows the ceiling an allocation has; a user's proof does not
+    // rest on it, and its refusal lists what it does rest on.
+    let most = if whole { model::LENGTHS } else { MAX };
     let lengths = (body.params.iter())
         .filter(|p| slots.list(p.index()))
         .map(|p| {
             let len = Poly::var(model::len_at(p.index())?, 1);
-            Some([len.clone(), len.scale(-1).shift(MAX)])
+            Some([len.clone(), len.scale(-1).shift(most)])
         });
     let lengths = lengths.collect::<Option<Vec<_>>>()?;
     let tags = body.params.iter().flat_map(|p| slots.facts(p.index()));
@@ -1287,7 +1290,7 @@ pub struct Refuted {
 pub fn refute(body: &Body, types: &Types) -> Option<Refuted> {
     let slots = Slots::of(body, types).ok()?;
     let ss = model::prog(body, &slots).ok()?;
-    let pre = precondition(body, &slots)?;
+    let pre = precondition(body, &slots, false)?;
     let (params, choices): (Vec<usize>, Vec<Vec<i64>>) = (body.params.iter())
         .flat_map(|p| slots.choices(p.index(), &body.names[p.index()].ty, &|y| values(y, &pre)))
         .unzip();
