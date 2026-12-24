@@ -2054,6 +2054,7 @@ impl<'a> Build<'a> {
             doc,
             line,
             col,
+            end: self.last_end(),
         }
     }
 

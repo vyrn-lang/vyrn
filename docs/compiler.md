@@ -165,6 +165,8 @@ the playground serves an embedded `std/`. The loader:
   builtin its engine calls in what it adds after the load (`loader::GEN_HOST`,
   which `vyrn-genwasm` spells its calls by), and links `std/int64`, whose
   `parse` reads an `Int64` argument;
+  A top-level theorem of the module is cut the same way, and parsed only where
+  a proof the load reads spells its name (`loader::cite`).
 - runs each generator annotation of a module after its imports load
   (`annotate`), on a `TypeCode` and a `ModuleInterface` the module's written
   declarations and its loaded imports give (`schema_reflect::annotated_lit`),

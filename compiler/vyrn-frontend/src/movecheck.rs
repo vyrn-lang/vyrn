@@ -296,7 +296,12 @@ pub fn cited(program: &Program, i: usize) -> Vec<usize> {
 }
 
 /// Every name `t`'s statement and tactics spell.
-fn theorem_names(t: &crate::ast::Theorem) -> Vec<String> {
+pub(crate) fn theorem_names(t: &crate::ast::Theorem) -> Vec<String> {
+    proof_names(Some(&t.claim), &t.tactics)
+}
+
+/// Every name `claim` and `steps` spell.
+pub(crate) fn proof_names(claim: Option<&Expr>, steps: &[crate::ast::TacticAt]) -> Vec<String> {
     fn tactics<'t>(steps: &'t [crate::ast::TacticAt], out: &mut Vec<&'t Expr>) {
         use crate::ast::Tactic;
         for s in steps {
@@ -317,8 +322,8 @@ fn theorem_names(t: &crate::ast::Theorem) -> Vec<String> {
             }
         }
     }
-    let mut exprs = vec![&t.claim];
-    tactics(&t.tactics, &mut exprs);
+    let mut exprs: Vec<&Expr> = claim.into_iter().collect();
+    tactics(steps, &mut exprs);
     let mut out = Vec::new();
     for e in exprs {
         crate::ast::each_expr_in(e, &mut |x| {

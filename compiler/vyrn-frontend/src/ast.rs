@@ -694,6 +694,8 @@ pub struct Theorem {
     pub doc: Option<String>,
     pub line: usize,
     pub col: usize,
+    /// The line and column its last token ends at.
+    pub end: (usize, usize),
 }
 
 /// `theorem name { tactics }` in an impl: the proof of the theorem `name`
