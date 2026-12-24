@@ -3,19 +3,12 @@
 //! (decided 2026-12-17 by the user). A count that drops is written down
 //! here, so it can never grow back.
 
-use std::collections::BTreeSet;
 use std::io::BufReader;
 use std::path::PathBuf;
 use vyrn_logic::{export, Env};
 
-/// The lines of `logic/Logic.lean`.
-const LOGIC_LEAN_LINES: usize = 4222;
-
-/// The constants of Lean's own library that the exports reach together:
-/// each one not declared by `Logic.lean`.
-const INIT_CONSTANTS: usize = 2466;
-
-const EXPORTS: [&str; 3] = ["logic.ndjson", "base.ndjson", "toy.ndjson"];
+/// The constants of Lean's own library that `base.ndjson` holds.
+const INIT_CONSTANTS: usize = 95;
 
 fn logic_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("logic")
@@ -33,32 +26,24 @@ fn ratchet(what: &str, now: usize, pin: usize) {
     );
 }
 
+/// The proofs are Vyrn's: no Lean source is left beside the exports.
 #[test]
-fn logic_lean_never_grows() {
-    let text = std::fs::read_to_string(logic_dir().join("Logic.lean")).expect("Logic.lean");
-    ratchet("Logic.lean", text.lines().count(), LOGIC_LEAN_LINES);
+fn the_logic_holds_no_lean() {
+    let files = std::fs::read_dir(logic_dir()).expect("the logic directory");
+    let lean: Vec<_> = (files.map(|f| f.expect("a directory entry").path()))
+        .filter(|p| p.extension().is_some_and(|e| e == "lean"))
+        .collect();
+    assert!(lean.is_empty(), "write it in Vyrn instead: {lean:?}");
 }
 
 #[test]
 fn the_init_constants_never_grow() {
-    let mut init = BTreeSet::new();
-    for file in EXPORTS {
-        let mut env = Env::default();
-        let input = std::fs::File::open(logic_dir().join(file)).expect("the export file");
-        export::admit(&mut env, BufReader::new(input)).expect("a well-formed export");
-        for c in env.consts() {
-            let name = env.store.show_name(c.name);
-            let own = ["Vyrn.", "std.logic.", "_private.Logic."]
-                .iter()
-                .any(|p| name.starts_with(p));
-            if !own {
-                init.insert(name);
-            }
-        }
-    }
+    let mut env = Env::default();
+    let input = std::fs::File::open(logic_dir().join("base.ndjson")).expect("the export file");
+    export::admit(&mut env, BufReader::new(input)).expect("a well-formed export");
     ratchet(
-        "Lean's Init constants in the exports",
-        init.len(),
+        "Lean's Init constants in the export",
+        env.consts().len(),
         INIT_CONSTANTS,
     );
 }

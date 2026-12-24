@@ -18,12 +18,12 @@ An item is checked only with the pull request that did it and the file or comman
 - [x] Lean's `Init`, exported by `leanexport`, is accepted whole. #433 (`compiler/vyrn-logic/tests/export.rs`, `init_rechecks`, ignored suite).
 - [ ] A refusal corpus with one ill-typed term per `KernelError` row. Open: 9 of the 16 variants are named in no test (`AlreadyDeclared`, `BadProj`, `DuplicateLevel`, `LevelCount`, `NotAFunction`, `NotAType`, `NotClosed`; checked with `git grep` over `compiler/vyrn-logic/tests`).
 
-## Stage 2: model of the toy fragment
+## Stage 2: the model
 
-- [x] `model.rs` for the toy fragment, and the model gate: each toy function evaluated in the kernel equals its wasm run. #438 (`compiler/vyrn-cli/tests/all/modelgate.rs`).
+- [x] `model.rs`, and the model gate: each function the model reads, evaluated in the kernel, equals its wasm run. #438 (`compiler/vyrn-cli/tests/all/modelgate.rs`).
 - [x] `Cert.check` and `check_sound`, reflected, so a proved row's proof is `check_sound c g rfl`. #438 (since 2026-12-24 `theorem followsOf` in `std/arith.vyrn`).
 - [x] `facts::Cert::verify` is a kernel check. #474 (stage 7 step 1, every row).
-- [ ] std/logic's `Int64`, `Run` and `Triple` written in Vyrn. Open: they are Lean in `compiler/vyrn-logic/logic/Logic.lean` (4,222 lines). The linear certificate and its check are std/arith's `Cert` and `check` (2026-12-24).
+- [x] The model of a body and the proof of its verifier written in Vyrn: `std/bodymodel.vyrn` (`outcomeOf`, `wp`, theorem `runs`), 2026-12-24. `Logic.lean` is deleted. The linear certificate and its check are std/arith's `Cert` and `check`.
 
 ## Stage 3: theorems
 
@@ -32,9 +32,9 @@ An item is checked only with the pull request that did it and the file or comman
 - [x] The logic fragment of pure functions, and the refusal of a logic-only value in a run-time body. #438 (`rules.rs`: "exists only in proofs, and a run-time body cannot hold one").
 - [x] B1, logic form: `oddSum(n) == n * n`. #438 (`examples/oddsum.vyrn`, `b1.rs`).
 - [x] B2: `reverse(reverse(xs)) == xs`. #444 (`examples/reverse.vyrn`).
-- [ ] `Nat`, `Int` and `List` in std/logic, written in Vyrn, and the Lean they replace deleted. Open: `Nat` and `List` are in `std/logic.vyrn`; `Int` is not; `Logic.lean` keeps its own `Nat` and `List` (`grep -n '^inductive' compiler/vyrn-logic/logic/Logic.lean`).
+- [x] `Nat`, `Int` and `List` in std/logic, written in Vyrn, and the Lean they replace deleted, 2026-12-24 (`compiler/vyrn-logic/tests/ratchet.rs`, `the_logic_holds_no_lean`).
 - [ ] The rule of 2026-11-25 lifted, and the decision that refinements stop short of full dependent types rewritten. Open: `docs/decisions.md` still states both ("Full dependent types would turn the compiler into a proof assistant"; "No `prove(c)`, no `prove` block, no ghost `let` and no clause function").
-- [ ] The decision that std/logic is Lean source "until stage 3 gives Vyrn theorem syntax" retired. Open: `docs/decisions.md` still states it ("std/logic is Lean source"), and stage 3 has landed. `compiler/vyrn-logic/tests/ratchet.rs` (branch proofs-vyrn-foundation, not on main) holds `Logic.lean` to its line count.
+- [x] The decision that std/logic is Lean source "until stage 3 gives Vyrn theorem syntax" retired, 2026-12-24 (`docs/decisions.md`). Lean's `Init` still gives 95 constants, the connectives and decisions of `base.ndjson`.
 
 ## Stage 4: programs
 
@@ -58,7 +58,7 @@ An item is checked only with the pull request that did it and the file or comman
 - [x] `Map.get` over `Key<m>`. #441 (`std/map.vyrn`, `examples/mapkeys.vyrn`).
 - [x] `factcert` kernel-checks each fact the walk derives. #476, #481, #482.
 - [ ] B3: insertion sort over an array, in place with a `modify` parameter, returns a sorted permutation. Open: `examples/isort.vyrn` (#476) proves it over `List<Nat>` in the logic, not over the array program.
-- [ ] `perm` as a definition. Open: no `perm` in `std/` or `Logic.lean` (`git grep -nwi perm std compiler/vyrn-logic/logic/Logic.lean`).
+- [ ] `perm` as a definition. Open: no `perm` in `std/` (`git grep -nwi perm std`).
 - [ ] The `Map` model in std/logic as a list of distinct keys, and the `sameKeys` clause on `Map`'s `Mappable` impl. Open: no `sameKeys` in `std/`; `std/logic.vyrn` declares no `Map`.
 - [ ] `postulates.tsv` shrinks as std/logic gives builtins definitions. Open: 7 rows (`compiler/vyrn-cli/tests/pins/postulates.tsv`); no target set.
 - [ ] B7: a key proven present in a map, read without `Option`. Open: needs a check against `examples/mapkeys.vyrn`.
@@ -74,7 +74,7 @@ An item is checked only with the pull request that did it and the file or comman
 - [x] The proof model reads every type. #479, #480, #486.
 - [x] Whole-body proofs: `vyrn why --cost` names a body whose removed checks the kernel proves. #486, #487, #488 (613 of 946 bodies the model reads; 934 of 2,292 removed rows).
 - [ ] The walk is search only, and `elide.rs` and `facts.rs` leave the trusted base. Open: 333 bodies with removed checks are not proved whole.
-- [ ] `verdict::trap_free` is a theorem. Open: no `trap_free` in `Logic.lean`.
+- [ ] `verdict::trap_free` is a theorem. Open: no `trapFree` in `std/bodymodel.vyrn`.
 
 ## Stage 8: export gate
 

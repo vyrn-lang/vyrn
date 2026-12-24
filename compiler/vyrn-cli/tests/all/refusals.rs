@@ -983,7 +983,7 @@ fn census() -> Vec<Row> {
         row(
             "r256_a_proof_case_names_an_obligation_of_its_body.vyrn",
             "a proof block's case names an obligation vcgen states for its body",
-            "the proof of `countUp` does not hold: no obligation is named `loop.ends`; the body's are `fits`, `loop.entry`, `loop.keeps`, `result`",
+            "the proof of `countUp` does not hold: no obligation is named `loop.ends`; the body's are `loop.entry`, `fits`, `loop.keeps`, `result`",
             Kernel::Elsewhere,
         ),
         row(
@@ -995,13 +995,13 @@ fn census() -> Vec<Row> {
         row(
             "r258_a_proof_case_omega_cannot_close_is_refused.vyrn",
             "a proof block's obligation no certificate closes is refused, with its goal",
-            "the proof of `countUp` does not hold: `omega; bounds` finds no polynomial proof of `fits`, at the goal `n - i >= 1, i >= 0, s >= 0, -n + 999 >= 0, n >= 0, n - i >= 0 |- -s + 9223372036854775805 >= 0`",
+            "the proof of `countUp` does not hold: `omega; bounds` finds no polynomial proof of `fits`, at the goal `n >= 0, -n + 999 >= 0, n - i >= 1, s >= 0, i >= 0 |- -s + 9223372036854775805 >= 0`",
             Kernel::Elsewhere,
         ),
         row(
             "r301_bounds_needs_a_bound_on_each_factor.vyrn",
             "bounds closes a product's goal only from bounds on its factors",
-            "the proof of `square` does not hold: `bounds` finds no polynomial proof of `fits`, at the goal `a >= 0 |- -a * a + 9223372036854775807 >= 0`",
+            "the proof of `square` does not hold: `bounds` finds no polynomial proof of `fits`, at the goal `a >= 0, a * a >= 0 |- -a * a + 9223372036854775807 >= 0`",
             Kernel::Elsewhere,
         ),
         row(
@@ -1037,7 +1037,7 @@ fn census() -> Vec<Row> {
         row(
             "r317_a_measure_a_halving_turn_may_keep_is_refused.vyrn",
             "a measure the proof cannot show falls on each turn is refused, with its goal",
-            "the proof of `search` does not hold: `omega; bounds` finds no polynomial proof of `loop.ends`, at the goal `-key + xs[mid] >= 1, -key + xs[mid] >= 0, lo + the value of line 9 - mid >= 0, -lo - the value of line 9 + mid >= 0, -mid + 9223372036854775807 >= 0, mid + 9223372036854775808 >= 0, lo - hi + 2 * the value of line 9 + 1 >= 0, -lo + hi - 2 * the value of line 9 >= 0, -lo + hi >= 0, -the value of line 9 + 18446744073709551615 >= 0, the value of line 9 + 9223372036854775808 >= 0, -lo + hi >= 1, -xs.length + 9223372036854775807 >= 0, xs.length >= 0, -hi + xs.length >= 0, -lo + hi >= 0, lo >= 0 |- hi - mid >= 2`",
+            "the proof of `search` does not hold: `omega; bounds` finds no polynomial proof of `loop.ends`, at the goal `xs.length >= 0, lo >= 0, -lo + hi >= 1, xs.length - hi >= 0, -lo + hi - 2 * ((-lo + hi) / 2) >= 0, lo - hi + 2 * ((-lo + hi) / 2) + 1 >= 0, lo + ((-lo + hi) / 2) >= 0, xs.length - lo - ((-lo + hi) / 2) >= 1, -key + xs[lo + ((-lo + hi) / 2)] >= 1, ((-lo + hi) / 2) + 1 >= 0 |- -lo + hi - ((-lo + hi) / 2) >= 2`",
             Kernel::Elsewhere,
         ),
         row(

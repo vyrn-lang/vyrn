@@ -1,40 +1,31 @@
-//! The model: a core body of the toy fragment as a `Vyrn.Stmt` term of
-//! std/logic (`vyrn-logic/logic/Logic.lean`), and the logic kernel that
-//! evaluates such terms.
+//! The model of a core body as the proofs read it: statements over slots,
+//! which `crate::bodyproof` writes as a `Step` of std/bodymodel, and the logic
+//! kernel that checks what is said of it.
 //!
-//! The toy fragment: every name of the body is an integer of any width, a
-//! `Bool`, an array of integers or `Bool`s, or a record whose fields are
-//! `Int64` and `Bool`; a slot is a `Vyrn.Word`, an integer in `[-2^63, 2^64)`, and a
-//! `Bool` is a slot holding 0 or 1. An integer keeps its value in its slot,
-//! and an operation whose result is not an `Int64`, or any conversion,
-//! wraps into its type's [`window`] (`Vyrn.Ex.fit`). Its rows are lets and stores of a value or
-//! of `+ - * == != < <= > >= && || ! -`, lets of an array's length or
-//! element, a store of an element, `push` and `pop`, lets, stores and reads
-//! of a record's fields, a record literal, `if`, loops, blocks, `break`,
-//! `continue`, `return` of a value, traps, index checks, and checks of
-//! clauses whose atoms compare sums with `< <= > >= ==` and no case of `or`.
-//! [`Slots`] places each name in `Vyrn.Env`; a `let` of an array names the
-//! slot of the array it reads. [`prog`] refuses any other body, naming the
-//! first row outside the fragment.
+//! The model reads a body whose names are integers of any width, `Bool`s,
+//! arrays, records and sums of those. A `Bool` is a slot holding 0 or 1. An
+//! integer keeps its value in its slot, and an operation whose result is not
+//! an `Int64`, or any conversion, fits its type's [`window`] ([`Ex::Fit`]).
+//! [`Slots`] places each name; a `let` of an array names the slot of the array
+//! it reads. [`prog`] refuses any other body, naming the first row it does not
+//! read.
 //!
-//! [`prog`] writes the body as [`Stmt`], which mirrors `Vyrn.Stmt` one
-//! constructor to one, and [`term`] writes that as the kernel's term. The
-//! tactics (`crate::vcgen`) read the mirror; only the term is trusted.
+//! What is trusted here is the reading: that the statements do what the body
+//! does, and that what an [`Stmt::Assume`] and a [`Typing`] state holds.
 //!
-//! A polynomial's variables are `Vyrn.Env.vals`'s atoms: a local's slot, or
-//! the code [`len_at`], [`get_at`] or [`lit_at`] gives a read of an array.
+//! A polynomial's variables are atoms: a local's slot, or the code [`len_at`],
+//! [`get_at`] or [`lit_at`] gives a read of an array.
 //!
-//! A clause atom is a list of `Vyrn.Poly`, each meaning `0 <= p`: the
-//! comparison, and where the atom is not two lone operands, each product and
-//! partial sum within `Int64`, which the emitted check requires
-//! (`vyrn_codegen::direct`'s `clause_sum`).
+//! A clause atom is a list of [`Poly`]s, each at least 0: the comparison, and
+//! where the atom is not two lone operands, each product and partial sum within
+//! `Int64`, which the emitted check requires (`vyrn_codegen::direct`'s
+//! `clause_sum`).
 //!
-//! [`Logic`] owns a logic kernel environment loaded from an export of
-//! std/logic. Every term a query builds is released when the query ends
-//! ([`Logic::scoped`]), so a held [`ExprId`] never outlives its query.
+//! [`Logic`] owns a logic kernel environment loaded from an image. Every term
+//! a query builds is released when the query ends ([`Logic::scoped`]), so a
+//! held [`ExprId`] never outlives its query.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::io::BufRead;
 
 use vyrn_frontend::ast::{BinOp, Field, FnId, NodeId, Type, TypeDecl, UnOp};
 use vyrn_frontend::core::check::{
@@ -47,19 +38,19 @@ use vyrn_frontend::core::{
 use vyrn_frontend::prelude::{self, is_length};
 use vyrn_frontend::types::{substitute_bound, Bound};
 pub use vyrn_logic::ExprId;
-use vyrn_logic::{export, image, BigUint, Env, Expr};
+use vyrn_logic::{image, BigUint, Env, Expr};
 
 /// The logic kernel with std/logic loaded.
 pub struct Logic {
     env: Env,
 }
 
-/// A monomial: the product of the atoms it lists, sorted, as `Vyrn.Mono`.
+/// A monomial: the product of the atoms it lists, sorted.
 pub type Mono = Vec<usize>;
 
-/// `Vyrn.atoms`: the atoms below it are locals.
+/// The atoms below it are locals.
 pub const ATOMS: usize = 1 << 20;
-/// `Vyrn.wide`: an element's index, a local or a literal, is below it.
+/// An element's index, a local or a literal, is below it.
 pub const WIDE: usize = 1 << 10;
 
 /// How many fresh locals a proof may take past [`Slots::bound`] and the
@@ -110,7 +101,7 @@ pub type Types = HashMap<String, TypeDecl>;
 enum Kind {
     /// An integer or a `Bool`, in the name's own slot.
     Scalar,
-    /// An array of integers or `Bool`s, the list `Vyrn.Env.a` holds at the
+    /// An array of integers or `Bool`s, the list the state holds at the
     /// name's slot.
     Array { elem: Type },
     /// A record: field `fields[i]` in slot `first + i`, in declaration order.
@@ -360,8 +351,8 @@ fn composite(ty: &Type, types: &Types) -> bool {
 pub const INT64: (i128, u128) = (i64::MIN as i128, 1 << 64);
 
 /// The window an integer type's values fill: its least value and how many
-/// there are; `None` for `Int64`, whose operations wrap in the slot as
-/// `Vyrn.Word.wrap`, and for every type that is no integer. A slot holds
+/// there are; `None` for `Int64`, whose operations fit [`INT64`]
+/// themselves, and for every type that is no integer. A slot holds
 /// `[-2^63, 2^64)`, every width's window.
 fn window(ty: &Type) -> Option<(i128, u128)> {
     let Type::IntN { bits, signed } = *ty else {
@@ -381,9 +372,9 @@ pub fn bounds(ty: &Type) -> Option<(i128, i128)> {
     }
 }
 
-/// A typing, `Vyrn.Typing`: the bounds each slot and each array's elements
+/// A typing: the bounds each slot and each array's elements
 /// keep through a run, by slot; a slot it names no bounds of holds any
-/// `Vyrn.Word`.
+/// value of [`WORD`].
 #[derive(Clone, Debug, Default)]
 pub struct Typing {
     pub v: Vec<(usize, (i128, i128))>,
@@ -394,7 +385,7 @@ pub struct Typing {
     pub t: Vec<(usize, (usize, usize))>,
 }
 
-/// `Vyrn.wordWin`: the bounds of every `Vyrn.Word`.
+/// The bounds of a value of any integer type.
 pub const WORD: (i128, i128) = (i64::MIN as i128, 1 << 64);
 
 impl Typing {
@@ -425,7 +416,7 @@ fn lit_in(v: i64, w: Option<(i128, u128)>) -> i128 {
     }
 }
 
-/// Where the model keeps each name of a body in `Vyrn.Env`: a scalar or an
+/// Where the model keeps each name of a body in its state: a scalar or an
 /// array at the name's index in [`Body::names`]; past the names, a record's
 /// fields and a sum's tag and payloads one slot each, then the slot a
 /// switch decides its arm in, then the result's parts, then the result,
@@ -1222,7 +1213,7 @@ fn code(a: usize, j: usize, r: usize) -> Option<usize> {
     ATOMS.checked_add(q.checked_mul(3)?)?.checked_add(r)
 }
 
-/// `Vyrn.lenAt`: the length of array `a`.
+/// The length of array `a`.
 pub fn len_at(a: usize) -> Option<usize> {
     code(a, 0, 0)
 }
@@ -1320,7 +1311,7 @@ fn pure(rhs: &Rhs) -> bool {
 }
 
 /// Whether the model `ss` reads no oracle and assumes nothing, so
-/// `Vyrn.exec` evaluates it.
+/// a run of it reads only its arguments.
 fn evaluates(ss: &[Stmt]) -> bool {
     fn ex(e: &Ex) -> bool {
         match e {
@@ -1341,12 +1332,12 @@ fn evaluates(ss: &[Stmt]) -> bool {
     })
 }
 
-/// The oracle an inner element of an array of arrays reads: `Vyrn.wp`
-/// reads no call's value, so each read is any value of its window.
+/// The oracle an inner element of an array of arrays reads: a
+/// proof reads no call's value, so each read is any value of its window.
 const OPAQUE: usize = 1 << 20;
 
 /// Any value of window `w`, from `lo` below `hi`: the oracle's, which
-/// `Vyrn.wp` reads as every value there; every word without a window.
+/// a proof reads as every value there; every word without a window.
 fn any(w: Option<(i128, i128)>) -> Ex {
     let call = Ex::Call(OPAQUE, Vec::new(), Vec::new());
     match w {
@@ -1372,12 +1363,12 @@ fn same_lengths(slots: &Slots, x: usize) -> Result<Vec<Poly>, Unfit> {
     Ok(polys)
 }
 
-/// `Vyrn.getAt`: the element of array `a` at local `x`.
+/// The element of array `a` at local `x`.
 pub fn get_at(a: usize, x: usize) -> Option<usize> {
     (x < WIDE).then(|| code(a, x, 1)).flatten()
 }
 
-/// `Vyrn.litAt`: element `j` of array `a`.
+/// Element `j` of array `a`.
 pub fn lit_at(a: usize, j: i128) -> Option<usize> {
     let j = usize::try_from(j).ok().filter(|j| *j < WIDE)?;
     code(a, j, 2)
@@ -1385,7 +1376,7 @@ pub fn lit_at(a: usize, j: i128) -> Option<usize> {
 
 /// What atom `c` reads: a local, or the array, the kind of read (`0` the
 /// length, `1` an element at a local, `2` an element) and the local or the
-/// index, as `Vyrn.Env.vals` decodes it.
+/// index.
 pub enum Atomic {
     Local(usize),
     Read { a: usize, r: usize, j: usize },
@@ -1402,10 +1393,10 @@ pub fn atomic(c: usize) -> Atomic {
     }
 }
 
-/// `Vyrn.span`: each part of a relation atom is an atom code below it.
+/// Each part of a relation atom is an atom code below it.
 pub const SPAN: usize = 1 << 24;
 
-/// `Vyrn.relAt`: relation `k` on the words atoms `x` and `y` hold; `None`
+/// The atom that relation `k` on the words atoms `x` and `y` hold; `None`
 /// where a part is past [`SPAN`] or the code past `usize`.
 pub fn rel_at(k: usize, x: usize, y: usize) -> Option<usize> {
     if x >= SPAN || y >= SPAN {
@@ -1420,7 +1411,7 @@ pub fn rel_at(k: usize, x: usize, y: usize) -> Option<usize> {
     ATOMS.checked_add(q.checked_mul(3)?)
 }
 
-/// `Vyrn.isRel` with `relK`, `relX` and `relY`: the relation and the parts
+/// The relation and the parts
 /// of relation atom `c`.
 pub fn rel_parts(c: usize) -> Option<(usize, usize, usize)> {
     let d = c.checked_sub(ATOMS)?;
@@ -1430,29 +1421,14 @@ pub fn rel_parts(c: usize) -> Option<(usize, usize, usize)> {
     })
 }
 
-/// `Vyrn.dep0`: whether atom `c` is an element at local `x`.
-pub fn dep0(x: usize, c: usize) -> bool {
-    matches!(atomic(c), Atomic::Read { r: 1, j, .. } if j == x)
-}
-
-/// `Vyrn.dep`: whether atom `c` reads local `x` other than as `x`: an
-/// element at it, or a relation atom with a part that reads it.
+/// Whether atom `c` reads local `x` other than as `x`: an element at it, or a
+/// relation atom with a part that reads it.
 fn dep(x: usize, c: usize) -> bool {
-    let reads = |d: usize| d == x || dep0(x, d);
-    dep0(x, c) || rel_parts(c).is_some_and(|(_, a, b)| reads(a) || reads(b))
+    let at = |c: usize| matches!(atomic(c), Atomic::Read { r: 1, j, .. } if j == x);
+    at(c) || rel_parts(c).is_some_and(|(_, a, b)| [a, b].iter().any(|d| *d == x || at(*d)))
 }
 
-/// `Vyrn.readsArr`: whether word atom `d` is an element of array `a`.
-pub fn reads_arr(a: usize, d: usize) -> bool {
-    matches!(atomic(d), Atomic::Read { a: b, r, .. } if r != 0 && b == a)
-}
-
-/// `Vyrn.relOn`: whether `c` is a relation atom over an element of array `a`.
-pub fn rel_on(a: usize, c: usize) -> bool {
-    rel_parts(c).is_some_and(|(_, x, y)| reads_arr(a, x) || reads_arr(a, y))
-}
-
-/// A polynomial `c + sum k * m` over the slots, as `Vyrn.Poly` reads it, and
+/// A polynomial `c + sum k * m` over the slots, and
 /// the fact `0 <= c + ...` where it stands for one. No coefficient is zero.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Poly {
@@ -1518,7 +1494,7 @@ impl Poly {
         Some(out)
     }
 
-    /// `self` with slot `x` replaced by `e`, as `Vyrn.Poly.subst`.
+    /// `self` with slot `x` replaced by `e`.
     pub fn subst(&self, x: usize, e: &Poly) -> Option<Poly> {
         let mut out = Poly::constant(self.c);
         for (m, k) in &self.ts {
@@ -1535,7 +1511,7 @@ impl Poly {
         Some(out)
     }
 
-    /// `Vyrn.Poly.renAll`: `self` with each atom `c` read as `f(c)`.
+    /// `self` with each atom `c` read as `f(c)`.
     pub fn rename(&self, f: impl Fn(usize) -> usize) -> Option<Poly> {
         let mut out = Poly::constant(self.c);
         for (m, k) in &self.ts {
@@ -1548,15 +1524,9 @@ impl Poly {
         Some(out)
     }
 
-    /// Whether a term reads local `x` or an element at it, as `Vyrn.Poly.free`
-    /// denies it.
+    /// Whether a term reads local `x` or an element at it.
     pub fn reads(&self, x: usize) -> bool {
         (self.ts.keys().flatten()).any(|c| *c == x || dep(x, *c))
-    }
-
-    /// Whether no term reads an element at local `x`, as `Vyrn.Poly.clean`.
-    pub fn clean(&self, x: usize) -> bool {
-        (self.ts.keys().flatten()).all(|c| *c == x || !dep(x, *c))
     }
 
     /// Whether every monomial has one slot.
@@ -1565,7 +1535,7 @@ impl Poly {
     }
 
     /// The value at the locals `env` with every array empty, as
-    /// `Vyrn.Env.zero` holds them; `None` past `i128`.
+    /// a sampled run starts; `None` past `i128`.
     pub fn eval(&self, env: &[i128]) -> Option<i128> {
         let at = |c: usize| match atomic(c) {
             Atomic::Local(x) => env[x],
@@ -1582,7 +1552,7 @@ const MIN: i128 = i64::MIN as i128;
 const MAX: i128 = i64::MAX as i128;
 
 /// The facts that make atom `a` hold, as the emitted check decides it.
-/// `None` for an atom outside the toy fragment.
+/// `None` for an atom the model does not read.
 pub fn atom_polys(a: &Atom, slots: &Slots) -> Option<Vec<Poly>> {
     // A comparison of another width compares two lone values, each its
     // integer, so its emitted check reads no sum.
@@ -1668,7 +1638,7 @@ fn side_ex(s: &Side, slots: &Slots) -> Option<Ex> {
         };
         Some(match k {
             1 => e,
-            k => Ex::Op("Vyrn.Ex.mul", vec![Ex::Lit(i128::from(*k)), e]),
+            k => Ex::Op(Calc::Mul, vec![Ex::Lit(i128::from(*k)), e]),
         })
     };
     let mut out: Option<Ex> = None;
@@ -1676,7 +1646,7 @@ fn side_ex(s: &Side, slots: &Slots) -> Option<Ex> {
         let t = term(t)?;
         out = Some(match out {
             None => t,
-            Some(acc) => Ex::Op("Vyrn.Ex.add", vec![acc, t]),
+            Some(acc) => Ex::Op(Calc::Add, vec![acc, t]),
         });
     }
     Some(out.unwrap_or(Ex::Lit(0)))
@@ -1713,7 +1683,7 @@ fn side_ranges(s: &Side, slots: &Slots) -> Option<Vec<Poly>> {
     Some(out)
 }
 
-/// A bounded quantifier of `Vyrn.F`: `body`, a conjunction, holds for each
+/// A bounded quantifier: `body`, a conjunction, holds for each
 /// value of local `k` in `lo..hi`, or for one where `any`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Quant {
@@ -1896,35 +1866,50 @@ pub fn post(body: &Body, slots: &Slots) -> Result<Vec<Quant>, Unfit> {
         .collect()
 }
 
-/// Why a body has no model: the first construct outside the toy fragment.
+/// Why a body has no model: the first construct it does not read.
 pub type Unfit = &'static str;
 
-/// An expression of std/logic's `Vyrn.Ex`: a local, a literal, an array's
-/// length or element (by the array's slot), or the constructor its full name
-/// names (`Vyrn.Ex.add`, ..) over its operands.
+/// An operation on words. A comparison and the three of `Bool` give `1` or
+/// `0`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Calc {
+    Add,
+    Sub,
+    Neg,
+    Mul,
+    Lt,
+    Le,
+    Eq,
+    Ne,
+    Not,
+    And,
+    Or,
+}
+
+/// An expression: a local, a literal, an array's length or element (by the
+/// array's slot), or an operation over its operands.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ex {
     Var(usize),
     Lit(i128),
     Len(usize),
     Get(usize, Box<Ex>),
-    /// `Vyrn.Ex.div`: the operand over a positive literal, rounded toward
+    /// The operand over a positive literal, rounded toward
     /// zero.
     Div(Box<Ex>, u64),
-    /// `Vyrn.Ex.fit`: the operand wrapped into the `m` values from `lo`, as
+    /// The operand, which must lie in the `m` values from `lo`, as
     /// an operation of a type other than `Int64` wraps at its width.
     Fit(i128, u128, Box<Ex>),
-    /// `Vyrn.Ex.rel`: whether relation `k` holds on the two words, as `1`
+    /// Whether relation `k` holds on the two words, as `1`
     /// or `0`; a pure `Bool` call over values of a type parameter.
     Rel(usize, Box<Ex>, Box<Ex>),
-    /// `Vyrn.Ex.call`: call `k` on the arrays and the words of the locals
+    /// Call `k` on the arrays and the words of the locals
     /// it lists, a value the proof reads only through its clause.
     Call(usize, Vec<usize>, Vec<usize>),
-    Op(&'static str, Vec<Ex>),
+    Op(Calc, Vec<Ex>),
 }
 
-/// A statement of std/logic's `Vyrn.Stmt`, as [`term`] writes it. A list of
-/// statements is their `seq`, ending in `skip`. A check carries the rule it
+/// A statement of the model. A check carries the rule it
 /// raises and a loop its clause's line, which only the tactics read.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Stmt {
@@ -1948,15 +1933,9 @@ pub enum Stmt {
     Push(usize, Ex),
     Pop(usize),
     Trap,
-    /// `Vyrn.Stmt.assume`: what a call's clause states of its result, or
+    /// What a call's clause states of its result, or
     /// that a fresh array is empty.
     Assume(Vec<Poly>, Vec<Quant>),
-}
-
-/// The `Vyrn.Stmt` of `body`, built in `logic`'s store, with each loop's
-/// invariant taken from its row.
-pub fn stmt(logic: &mut Logic, body: &Body, slots: &Slots) -> Result<ExprId, Unfit> {
-    Ok(term(logic, &prog(body, slots)?))
 }
 
 /// The statements of `body` over `slots`, each loop's invariant taken from
@@ -1968,32 +1947,27 @@ pub fn prog(body: &Body, slots: &Slots) -> Result<Vec<Stmt>, Unfit> {
 /// [`prog`] with each check a build runs assumed, not shown: past it, a
 /// run of the program holds what it checks. A panic ends the run the same
 /// way. The goals left are the rows a pass removed, and the proof rows.
-/// An `Int64` operation `wraps` names wraps as the wasm does
+/// Where `wraps`, an `Int64` operation wraps as the wasm does
 /// ([`Arrays::wrapping`]), so no goal asks it fits.
 pub fn removed(
     body: &Body,
     slots: &Slots,
-    wraps: Wraps,
+    wraps: bool,
     contract: Option<Contract>,
 ) -> Result<Vec<Stmt>, Unfit> {
+    let mode = if wraps { Mode::Wraps } else { Mode::Assumes };
     let contract = contract.map(|c| Contract { oblige: false, ..c });
-    let ss = model_of(
-        body,
-        slots,
-        &std::cell::Cell::new(true),
-        Mode::Assumes(wraps),
-        contract,
-    )?;
+    let ss = model_of(body, slots, &std::cell::Cell::new(true), mode, contract)?;
     Ok(sliced(ss, slots.test, true))
 }
 
 /// The model of `body` whose goals are those of `shows` it must show, under
-/// what `contracts` gives it ([`Contract`]), the operations `wraps` names
-/// wrapping and every other check assumed; `None` where it shows none.
+/// what `contracts` gives it ([`Contract`]), each operation wrapping and
+/// every other check assumed;
+/// `None` where it shows none.
 pub fn obligations(
     body: &Body,
     slots: &Slots,
-    wraps: Wraps,
     contracts: &Contracts,
     shows: &Contracts,
     types: &Types,
@@ -2008,7 +1982,7 @@ pub fn obligations(
         body,
         slots,
         &std::cell::Cell::new(true),
-        Mode::Assumes(wraps),
+        Mode::Wraps,
         Some(contract),
     )?;
     let ss = only_obligations(ss);
@@ -2020,12 +1994,12 @@ pub fn obligations(
 fn constant(e: &Ex) -> Option<i128> {
     match e {
         Ex::Lit(c) => Some(*c),
-        Ex::Op("Vyrn.Ex.neg", xs) if xs.len() == 1 => constant(&xs[0])?.checked_neg(),
-        Ex::Op(op @ ("Vyrn.Ex.add" | "Vyrn.Ex.sub" | "Vyrn.Ex.mul"), xs) if xs.len() == 2 => {
+        Ex::Op(Calc::Neg, xs) if xs.len() == 1 => constant(&xs[0])?.checked_neg(),
+        Ex::Op(op @ (Calc::Add | Calc::Sub | Calc::Mul), xs) if xs.len() == 2 => {
             let (a, b) = (constant(&xs[0])?, constant(&xs[1])?);
             match *op {
-                "Vyrn.Ex.add" => a.checked_add(b),
-                "Vyrn.Ex.sub" => a.checked_sub(b),
+                Calc::Add => a.checked_add(b),
+                Calc::Sub => a.checked_sub(b),
                 _ => a.checked_mul(b),
             }
         }
@@ -2034,8 +2008,7 @@ fn constant(e: &Ex) -> Option<i128> {
 }
 
 /// `ss` with each check but an invariant's assumed, each trap a run's end,
-/// and no loop's own invariant: what is left shows the invariants alone, and that
-/// each operation read exactly fits.
+/// and no loop's own invariant: what is left shows the invariants alone.
 fn only_obligations(ss: Vec<Stmt>) -> Vec<Stmt> {
     (ss.into_iter())
         .map(|s| match s {
@@ -2610,26 +2583,21 @@ fn entry(body: &Body, slots: &Slots, types: &Types, given: &[crate::facts::Lin])
     given.iter().filter_map(poly).collect()
 }
 
-static NO_LOCALS: std::collections::BTreeSet<usize> = std::collections::BTreeSet::new();
-
 /// What the model makes of a check a build runs and of an `Int64`
 /// operation's overflow.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Mode<'a> {
+enum Mode {
     /// Every check is a goal, and so is each operation's fit.
     Shows,
-    /// A check a build runs is assumed, and the operations it names wrap.
-    Assumes(Wraps<'a>),
+    /// A check a build runs is assumed.
+    Assumes,
+    /// As `Assumes`, and an operation wraps.
+    Wraps,
 }
 
-/// The `Int64` operations a model reads as they wrap, each by the local its
-/// value is set to; every other is a goal that it fits.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Wraps<'a>(pub &'a std::collections::BTreeSet<usize>);
-
 /// Whether the model of `body` reads each row, reads no oracle (a call's
-/// value, [`any`]) and assumes nothing: `Vyrn.exec` evaluates it, and each
-/// run from one entry is the program's one run, traps included.
+/// value, [`any`]) and assumes nothing: each
+/// run of it from one entry is the program's one run, traps included.
 pub fn exact(body: &Body, slots: &Slots) -> bool {
     read_whole(body, slots, Mode::Shows).is_ok_and(|(ss, whole)| whole && evaluates(&ss))
 }
@@ -2716,10 +2684,7 @@ fn model_of(
             reassigned: reassigned.clone(),
             whole: true,
             kept: mode != Mode::Shows,
-            wraps: match mode {
-                Mode::Shows => Wraps(&NO_LOCALS),
-                Mode::Assumes(wraps) => wraps,
-            },
+            wraps: mode == Mode::Wraps,
             contract,
             dirty: dirty.clone(),
             shown: vec![false; dirty.len()],
@@ -3023,7 +2988,7 @@ fn clause_atom(
             let (Some(lp), Some(rp)) = (lp, rp) else {
                 return Err("a comparison outside the fragment");
             };
-            let (le, lt) = ("Vyrn.Ex.le", "Vyrn.Ex.lt");
+            let (le, lt) = (Calc::Le, Calc::Lt);
             let (e, polys) = match (op, o.neg) {
                 (BinOp::LtEq, false) | (BinOp::Gt, true) => {
                     (Ex::Op(le, vec![l, r]), vec![rp.plus(&lp, -1)])
@@ -3222,10 +3187,10 @@ struct Arrays<'a> {
     /// Each `(x, e)` where the rows so far, with no branch or loop between,
     /// set local `x` to `e`, a local or a comparison of locals and literals,
     /// and wrote neither `x` nor a local `e` reads since, so `x` holds the
-    /// value of `e`. `Vyrn.wp` substitutes no expression into a local that
+    /// value of `e`. A proof reads no expression through a local that
     /// an element atom or a branch reads, so an element read and a branch at
     /// a copy `x` of `y` read `y`, and a copy of a comparison sets the
-    /// comparison, which `wp` splits on. Each reads the same value.
+    /// comparison, which a branch splits on. Each reads the same value.
     known: Vec<(usize, Ex)>,
     /// The names no row reads but a drop: a value of a type parameter one
     /// binds is never read.
@@ -3257,7 +3222,7 @@ struct Arrays<'a> {
     /// run ([`removed`]).
     kept: bool,
     /// The `Int64` operations that wrap ([`Arrays::wrapping`]).
-    wraps: Wraps<'a>,
+    wraps: bool,
     /// The record invariants the rows assume and, where it obliges, show.
     contract: Option<Contract<'a>>,
     /// Whether a row may leave each name's record other than as it arrived
@@ -3418,7 +3383,7 @@ impl Arrays<'_> {
             .ok_or("a measure outside the fragment")?;
         if start {
             let at = (side_ex(&a.l, self.slots).zip(side_ex(&a.r, self.slots)))
-                .map(|(l, r)| Ex::Op("Vyrn.Ex.sub", vec![l, r]))
+                .map(|(l, r)| Ex::Op(Calc::Sub, vec![l, r]))
                 .ok_or("a measure outside the fragment")?;
             return Ok(Stmt::Block(vec![
                 Stmt::Check(polys, rule),
@@ -3550,7 +3515,7 @@ impl Arrays<'_> {
 
     /// The switch on sum name `on` over `arms`, as a test of each tag in
     /// order: past the tests of the tags below `v`, `tag < v + 1` holds just
-    /// where the tag is `v`, so each test is a comparison `Vyrn.wp` reads,
+    /// where the tag is `v`, so each test is a comparison a proof reads,
     /// and the last tag needs none, as every value of a sum holds a tag of
     /// its variants ([`Slots::facts`]). A tag's branch sets the binders of
     /// the first arm that takes it from the variant's payloads and runs it.
@@ -3595,14 +3560,14 @@ impl Arrays<'_> {
         let test = self.spare();
         let mut out = branches.pop().ok_or("a switch on a sum of no variant")?;
         for (v, body) in branches.into_iter().enumerate().rev() {
-            let below = Ex::Op("Vyrn.Ex.lt", vec![Ex::Var(tag), Ex::Lit(v as i128 + 1)]);
+            let below = Ex::Op(Calc::Lt, vec![Ex::Var(tag), Ex::Lit(v as i128 + 1)]);
             out = vec![Stmt::Set(test, below), Stmt::Ite(Ex::Var(test), body, out)];
         }
         Ok(Stmt::Block(out))
     }
 
     /// `then` of any value of window `w`, which the test slot holds first:
-    /// `Vyrn.wp` reads an oracle's value only where a set stores it.
+    /// a proof reads an oracle's value only where a set stores it.
     fn through_test(&self, w: Option<(i128, i128)>, then: impl Fn(Ex) -> Stmt) -> Stmt {
         let test = self.slots.test;
         Stmt::Block(vec![Stmt::Set(test, any(w)), then(Ex::Var(test))])
@@ -3654,7 +3619,7 @@ impl Arrays<'_> {
             return Some(Stmt::Set(x, Ex::Lit(c)));
         }
         let natural = |e: &Ex| matches!(e, Ex::Var(y) if self.natural.get(*y) == Some(&true));
-        let le = |a, b| Ex::Op("Vyrn.Ex.le", vec![a, b]);
+        let le = |a, b| Ex::Op(Calc::Le, vec![a, b]);
         // `a + c` lies in `Int64` where `a <= hi - c` for `c >= 0`, and
         // `lo - c <= a` for `c < 0`.
         let by = |a: &Ex, c: i128| match c >= 0 {
@@ -3662,24 +3627,22 @@ impl Arrays<'_> {
             false => le(Ex::Lit(lo - c), a.clone()),
         };
         let room = match (*op, &args[..]) {
-            ("Vyrn.Ex.add", [a, Ex::Lit(c)] | [Ex::Lit(c), a]) => by(a, *c),
-            ("Vyrn.Ex.sub", [a, Ex::Lit(c)]) => by(a, -*c),
+            (Calc::Add, [a, Ex::Lit(c)] | [Ex::Lit(c), a]) => by(a, *c),
+            (Calc::Sub, [a, Ex::Lit(c)]) => by(a, -*c),
             // Two values at least zero differ by a value of `Int64`.
-            ("Vyrn.Ex.sub", [a, b]) if natural(a) && natural(b) => {
+            (Calc::Sub, [a, b]) if natural(a) && natural(b) => {
                 return Some(Stmt::Set(x, e.clone()))
             }
-            ("Vyrn.Ex.sub", [a, b]) if natural(b) => {
-                let least = Ex::Op("Vyrn.Ex.add", vec![Ex::Lit(lo), b.clone()]);
+            (Calc::Sub, [a, b]) if natural(b) => {
+                let least = Ex::Op(Calc::Add, vec![Ex::Lit(lo), b.clone()]);
                 le(least, a.clone())
             }
-            ("Vyrn.Ex.add", [a, b]) if natural(a) || natural(b) => {
+            (Calc::Add, [a, b]) if natural(a) || natural(b) => {
                 let (a, b) = if natural(b) { (a, b) } else { (b, a) };
-                let most = Ex::Op("Vyrn.Ex.sub", vec![Ex::Lit(hi), b.clone()]);
+                let most = Ex::Op(Calc::Sub, vec![Ex::Lit(hi), b.clone()]);
                 le(a.clone(), most)
             }
-            ("Vyrn.Ex.add" | "Vyrn.Ex.sub" | "Vyrn.Ex.mul" | "Vyrn.Ex.neg", _) => {
-                return Some(wrapped)
-            }
+            (Calc::Add | Calc::Sub | Calc::Mul | Calc::Neg, _) => return Some(wrapped),
             _ => return None,
         };
         // A slot no oracle's value passes through holds whether the step has
@@ -4167,7 +4130,7 @@ impl Arrays<'_> {
     /// `then` where result name `n` is at least zero.
     fn where_natural(&self, n: Name, then: Vec<Stmt>) -> Stmt {
         let spare = self.spare();
-        let ge = Ex::Op("Vyrn.Ex.le", vec![Ex::Lit(0), Ex::Var(n.index())]);
+        let ge = Ex::Op(Calc::Le, vec![Ex::Lit(0), Ex::Var(n.index())]);
         Stmt::Block(vec![
             Stmt::Set(spare, ge),
             Stmt::Ite(Ex::Var(spare), then, Vec::new()),
@@ -4202,7 +4165,7 @@ impl Arrays<'_> {
                 };
                 let (tag, _) = self.slots.sum(n.index())?;
                 let spare = self.spare();
-                let is = Ex::Op("Vyrn.Ex.eq", vec![Ex::Var(tag), Ex::Lit(i128::from(*t))]);
+                let is = Ex::Op(Calc::Eq, vec![Ex::Var(tag), Ex::Lit(i128::from(*t))]);
                 Some(Stmt::Block(vec![
                     Stmt::Set(spare, is),
                     Stmt::Ite(Ex::Var(spare), vec![then], Vec::new()),
@@ -4774,7 +4737,7 @@ impl Arrays<'_> {
             let leaf = |e: &Ex| matches!(e, Ex::Var(y) if *y < WIDE) || matches!(e, Ex::Lit(_));
             match e {
                 Ex::Var(y) => *y < WIDE,
-                Ex::Op("Vyrn.Ex.lt" | "Vyrn.Ex.le", a) => a.iter().all(leaf),
+                Ex::Op(Calc::Lt | Calc::Le, a) => a.iter().all(leaf),
                 _ => false,
             }
         };
@@ -4838,7 +4801,7 @@ impl Arrays<'_> {
     fn set(&self, n: usize, v: &Val) -> Result<Stmt, Unfit> {
         let e = match v {
             Val::Lit(Lit::Bool(b)) => {
-                let op = if *b { "Vyrn.Ex.le" } else { "Vyrn.Ex.lt" };
+                let op = if *b { Calc::Le } else { Calc::Lt };
                 Ex::Op(op, vec![Ex::Lit(0), Ex::Lit(0)])
             }
             v => self.settle(self.val_at(v, n)?),
@@ -5029,14 +4992,14 @@ impl Arrays<'_> {
                 };
                 let payload = variants[some].1;
                 let test = self.slots.test;
-                let last = Ex::Op("Vyrn.Ex.sub", vec![Ex::Len(a), Ex::Lit(1)]);
+                let last = Ex::Op(Calc::Sub, vec![Ex::Len(a), Ex::Lit(1)]);
                 let full = vec![
                     Stmt::Set(tag, Ex::Lit(some as i128)),
                     Stmt::Set(payload, Ex::Get(a, Box::new(last))),
                     Stmt::Pop(a),
                 ];
                 let empty = vec![Stmt::Set(tag, Ex::Lit(none as i128))];
-                let nonempty = Ex::Op("Vyrn.Ex.lt", vec![Ex::Lit(0), Ex::Len(a)]);
+                let nonempty = Ex::Op(Calc::Lt, vec![Ex::Lit(0), Ex::Len(a)]);
                 Stmt::Block(vec![
                     Stmt::Set(test, nonempty),
                     Stmt::Ite(Ex::Var(test), full, empty),
@@ -5220,7 +5183,7 @@ impl Arrays<'_> {
                 let e = ex(rhs, self.slots, self.slots.window(n.index()))?;
                 // Where the model shows the removed rows alone, an `Int64`
                 // operation wraps as the wasm does: no goal asks that it fits.
-                let wraps = self.wraps.0.contains(&n.index());
+                let wraps = self.wraps;
                 if wraps && self.slots.window(n.index()).is_none() {
                     if let Some(s) = self.wrapping(n.index(), &e) {
                         return Ok(Some(s));
@@ -5241,14 +5204,8 @@ impl Arrays<'_> {
                         Stmt::Assume(vec![x.plus(&y, -1), y.plus(&x, -1)], Vec::new()),
                     ])));
                 }
-                let wraps = conv
-                    || matches!(
-                        e,
-                        Ex::Op(
-                            "Vyrn.Ex.add" | "Vyrn.Ex.sub" | "Vyrn.Ex.mul" | "Vyrn.Ex.neg",
-                            _
-                        )
-                    );
+                let wraps =
+                    conv || matches!(e, Ex::Op(Calc::Add | Calc::Sub | Calc::Mul | Calc::Neg, _));
                 Stmt::Set(
                     n.index(),
                     match (self.slots.window(n.index()), conv) {
@@ -5422,7 +5379,7 @@ impl Arrays<'_> {
                 }
                 // Each bounded length stays in `0..=MAX`: a pop lowers one
                 // only where it is past 0, and a push raises one only where
-                // it is below `MAX` (`Vyrn.wp`'s room).
+                // it is below `MAX`.
                 for a in &self.sized {
                     let len = Poly::var(len_at(*a).ok_or("an array past a clause's atoms")?, 1);
                     inv.push(len.clone());
@@ -5648,30 +5605,30 @@ fn ex(rhs: &Rhs, slots: &Slots, w: Option<(i128, u128)>) -> Result<Ex, Unfit> {
     let head = match (op, args.len()) {
         // An integer's conversion is its value, wrapped by the let's width.
         (Op::Conv(Type::Int | Type::IntN { .. }), 1) => return Ok(args.remove(0)),
-        (Op::Un(UnOp::Neg), 1) => "Vyrn.Ex.neg",
+        (Op::Un(UnOp::Neg), 1) => Calc::Neg,
         // A Bool is not when it is at most 0, a comparison a branch on the
         // negation reads back.
         (Op::Un(UnOp::Not), 1) => {
             args.push(Ex::Lit(0));
-            "Vyrn.Ex.le"
+            Calc::Le
         }
         (Op::Bin(b), 2) => match b {
-            BinOp::Add => "Vyrn.Ex.add",
-            BinOp::Sub => "Vyrn.Ex.sub",
-            BinOp::Mul => "Vyrn.Ex.mul",
-            BinOp::Eq => "Vyrn.Ex.eq",
-            BinOp::NotEq => "Vyrn.Ex.ne",
-            BinOp::Lt => "Vyrn.Ex.lt",
-            BinOp::LtEq => "Vyrn.Ex.le",
+            BinOp::Add => Calc::Add,
+            BinOp::Sub => Calc::Sub,
+            BinOp::Mul => Calc::Mul,
+            BinOp::Eq => Calc::Eq,
+            BinOp::NotEq => Calc::Ne,
+            BinOp::Lt => Calc::Lt,
+            BinOp::LtEq => Calc::Le,
             BinOp::Gt | BinOp::GtEq => {
                 args.reverse();
                 match b {
-                    BinOp::Gt => "Vyrn.Ex.lt",
-                    _ => "Vyrn.Ex.le",
+                    BinOp::Gt => Calc::Lt,
+                    _ => Calc::Le,
                 }
             }
-            BinOp::And => "Vyrn.Ex.and",
-            BinOp::Or => "Vyrn.Ex.or",
+            BinOp::And => Calc::And,
+            BinOp::Or => Calc::Or,
             BinOp::Div => {
                 return match args.pop() {
                     Some(Ex::Lit(d)) if d >= 1 => Ok(Ex::Div(Box::new(args.remove(0)), d as u64)),
@@ -5697,122 +5654,19 @@ fn val(v: &Val, slots: &Slots, w: Option<(i128, u128)>) -> Result<Ex, Unfit> {
     }
 }
 
-/// The `Vyrn.Stmt` of `ss` in `lg`'s store.
-pub fn term(lg: &mut Logic, ss: &[Stmt]) -> ExprId {
-    let mut out = lg.k("Vyrn.Stmt.skip", 0);
-    for s in ss.iter().rev() {
-        let s = stmt_term(lg, s);
-        out = lg.app("Vyrn.Stmt.seq", 0, &[s, out]);
-    }
-    out
-}
-
-fn stmt_term(lg: &mut Logic, s: &Stmt) -> ExprId {
-    match s {
-        Stmt::Set(x, e) => {
-            let e = ex_term(lg, e);
-            let x = lg.nat(*x as u64);
-            lg.app("Vyrn.Stmt.set", 0, &[x, e])
-        }
-        Stmt::Ite(c, a, b) => {
-            let c = ex_term(lg, c);
-            let (a, b) = (term(lg, a), term(lg, b));
-            lg.app("Vyrn.Stmt.ite", 0, &[c, a, b])
-        }
-        Stmt::Loop {
-            inv, quants, body, ..
-        } => {
-            let inv = lg.conj(inv, quants);
-            let b = term(lg, body);
-            lg.app("Vyrn.Stmt.loop", 0, &[inv, b])
-        }
-        Stmt::Block(body) => term(lg, body),
-        Stmt::Brk => lg.k("Vyrn.Stmt.brk", 0),
-        Stmt::Cont => lg.k("Vyrn.Stmt.cont", 0),
-        Stmt::Ret(e) => {
-            let e = ex_term(lg, e);
-            lg.app("Vyrn.Stmt.ret", 0, &[e])
-        }
-        Stmt::Check(ls, _) => {
-            let ls = lg.polys(ls);
-            lg.app("Vyrn.Stmt.check", 0, &[ls])
-        }
-        Stmt::Store(a, i, e) => {
-            let (a, i, e) = (lg.nat(*a as u64), ex_term(lg, i), ex_term(lg, e));
-            lg.app("Vyrn.Stmt.store", 0, &[a, i, e])
-        }
-        Stmt::Push(a, e) => {
-            let (a, e) = (lg.nat(*a as u64), ex_term(lg, e));
-            lg.app("Vyrn.Stmt.push", 0, &[a, e])
-        }
-        Stmt::Pop(a) => {
-            let a = lg.nat(*a as u64);
-            lg.app("Vyrn.Stmt.pop", 0, &[a])
-        }
-        Stmt::Trap => lg.k("Vyrn.Stmt.trap", 0),
-        Stmt::Assume(ps, qs) => {
-            let f = lg.conj(ps, qs);
-            lg.app("Vyrn.Stmt.assume", 0, &[f])
-        }
-    }
-}
-
-fn ex_term(lg: &mut Logic, e: &Ex) -> ExprId {
-    match e {
-        Ex::Var(x) => {
-            let x = lg.nat(*x as u64);
-            lg.app("Vyrn.Ex.var", 0, &[x])
-        }
-        Ex::Lit(v) => {
-            let i = lg.int(*v);
-            lg.app("Vyrn.Ex.lit", 0, &[i])
-        }
-        Ex::Len(a) => {
-            let a = lg.nat(*a as u64);
-            lg.app("Vyrn.Ex.len", 0, &[a])
-        }
-        Ex::Get(a, i) => {
-            let (a, i) = (lg.nat(*a as u64), ex_term(lg, i));
-            lg.app("Vyrn.Ex.get", 0, &[a, i])
-        }
-        Ex::Div(a, d) => {
-            let (a, d) = (ex_term(lg, a), lg.nat(*d));
-            lg.app("Vyrn.Ex.div", 0, &[a, d])
-        }
-        Ex::Fit(lo, m, a) => {
-            let (lo, m, a) = (lg.int(*lo), lg.nat_wide(*m), ex_term(lg, a));
-            lg.app("Vyrn.Ex.fit", 0, &[lo, m, a])
-        }
-        Ex::Rel(k, a, b) => {
-            let (k, a, b) = (lg.nat(*k as u64), ex_term(lg, a), ex_term(lg, b));
-            lg.app("Vyrn.Ex.rel", 0, &[k, a, b])
-        }
-        Ex::Call(k, xs, ws) => {
-            let (k, xs, ws) = (lg.nat(*k as u64), lg.nats(xs), lg.nats(ws));
-            lg.app("Vyrn.Ex.call", 0, &[k, xs, ws])
-        }
-        Ex::Op(head, args) => {
-            let args: Vec<ExprId> = args.iter().map(|a| ex_term(lg, a)).collect();
-            lg.app(head, 0, &args)
-        }
-    }
-}
-
 impl Logic {
-    /// Loads and re-checks the export `input`; refuses it whole if the
-    /// kernel refuses any declaration.
-    pub fn load(input: impl BufRead) -> Result<Logic, String> {
-        let mut env = Env::default();
-        let report = export::check(&mut env, input)?;
-        match report.refused.first() {
-            Some((name, e)) => Err(format!("`{name}`: {e}")),
-            None => Ok(Logic { env }),
-        }
-    }
-
     /// Loads an image `vyrn_logic::image` wrote from a checked export.
     pub fn from_image(image: &[u8]) -> Result<Logic, String> {
         image::load(image).map(|env| Logic { env })
+    }
+
+    /// The value the definition `name` stands for.
+    pub fn value(&mut self, name: &str) -> ExprId {
+        let n = self.env.store.name(name);
+        match self.env.get(n).map(|c| &c.kind) {
+            Some(vyrn_logic::Kind::Def { value, .. }) => *value,
+            _ => panic!("`{name}` is a definition of the model"),
+        }
     }
 
     /// The store terms are built in, for a term no method here builds.
@@ -5869,227 +5723,46 @@ impl Logic {
         }
     }
 
-    /// The `Vyrn.Typing` of `t`.
-    pub fn typing(&mut self, t: &Typing) -> ExprId {
-        let (nat, int) = (self.nat_ty(), self.k(vyrn_logic::INT[0], 0));
-        let ii = self.app("Prod", 2, &[int, int]);
-        let row = self.app("Prod", 2, &[nat, ii]);
-        let list = |lg: &mut Logic, l: &[(usize, (i128, i128))]| {
-            let rows: Vec<ExprId> = (l.iter())
-                .map(|(x, (lo, hi))| {
-                    let (x, lo, hi) = (lg.nat(*x as u64), lg.int(*lo), lg.int(*hi));
-                    let b = lg.app("Prod.mk", 2, &[int, int, lo, hi]);
-                    lg.app("Prod.mk", 2, &[nat, ii, x, b])
-                })
-                .collect();
-            lg.list(row, &rows)
-        };
-        let (v, a) = (list(self, &t.v), list(self, &t.a));
-        let o = self.nats(&t.o);
-        let nn = self.app("Prod", 2, &[nat, nat]);
-        let row = self.app("Prod", 2, &[nat, nn]);
-        let thens: Vec<ExprId> = (t.t.iter())
-            .map(|(t, (a, b))| {
-                let (t, a, b) = (
-                    self.nat(*t as u64),
-                    self.nat(*a as u64),
-                    self.nat(*b as u64),
-                );
-                let ab = self.app("Prod.mk", 2, &[nat, nat, a, b]);
-                self.app("Prod.mk", 2, &[nat, nn, t, ab])
-            })
-            .collect();
-        let thens = self.list(row, &thens);
-        self.app("Vyrn.Typing.mk", 0, &[v, a, o, thens])
+    /// The weak head normal form of `e` over locals of the types `locals`.
+    pub fn whnf(&mut self, locals: &[ExprId], e: ExprId) -> Option<ExprId> {
+        self.env.session_in(locals).whnf(e).ok()
     }
 
-    /// The list of the naturals `xs`.
-    pub fn nats(&mut self, xs: &[usize]) -> ExprId {
-        self.mono(xs)
-    }
-
-    /// The `List (Prod Nat Int)` of `args`, which `Vyrn.Env.ofArgs` sets.
-    pub fn args(&mut self, args: &[(usize, i64)]) -> ExprId {
-        let (nat, int) = (self.nat_ty(), self.k(vyrn_logic::INT[0], 0));
-        let row = self.app("Prod", 2, &[nat, int]);
-        let rows: Vec<ExprId> = (args.iter())
-            .map(|(x, v)| {
-                let (x, v) = (self.nat(*x as u64), self.int(i128::from(*v)));
-                self.app("Prod.mk", 2, &[nat, int, x, v])
-            })
-            .collect();
-        self.list(row, &rows)
-    }
-
-    /// The list of `xs`, each of type `ty`, a type in `Type`.
-    pub fn list(&mut self, ty: ExprId, xs: &[ExprId]) -> ExprId {
-        let nil = self.k("List.nil", 1);
-        let mut out = self.env.store.app(nil, ty);
-        for x in xs.iter().rev() {
-            out = self.app("List.cons", 1, &[ty, *x, out]);
+    /// Which argument the recursor `head` waits for.
+    pub fn major(&self, head: ExprId) -> Option<usize> {
+        let (n, _) = self.env.store.head_const(head)?;
+        match &self.env.get(n)?.kind {
+            vyrn_logic::Kind::Rec(r) => {
+                Some((r.num_params + r.num_motives + r.num_minors + r.num_indices) as usize)
+            }
+            _ => None,
         }
-        out
     }
 
-    /// The `Vyrn.Mono` of a monomial, a list of slots.
-    fn mono(&mut self, m: &[usize]) -> ExprId {
-        let nat = self.nat_ty();
-        let xs: Vec<ExprId> = m.iter().map(|x| self.nat(*x as u64)).collect();
-        self.list(nat, &xs)
+    /// The natural `e` evaluates to.
+    pub fn nat_value(&mut self, locals: &[ExprId], e: ExprId) -> Option<i128> {
+        let v = self.whnf(locals, e)?;
+        if let Expr::Nat(i) = self.env.store.node(v) {
+            return i128::try_from(self.env.store.nat_value(i)).ok();
+        }
+        let (head, args) = self.env.store.spine(v);
+        let (head, _) = self.env.store.head_const(head)?;
+        match self.env.store.show_name(head) {
+            n if n == vyrn_logic::NAT[1] => Some(0),
+            n if n == vyrn_logic::NAT[2] => Some(self.nat_value(locals, *args.first()?)? + 1),
+            _ => None,
+        }
     }
 
     pub fn nat_ty(&mut self) -> ExprId {
         self.k(vyrn_logic::NAT[0], 0)
     }
 
-    fn mono_ty(&mut self) -> ExprId {
-        self.k("Vyrn.Mono", 0)
-    }
-
-    pub fn poly(&mut self, p: &Poly) -> ExprId {
-        let (int, mono) = (self.k(vyrn_logic::INT[0], 0), self.mono_ty());
-        let pair = self.app("Prod", 2, &[mono, int]);
-        let c = self.int(p.c);
-        let ts: Vec<ExprId> = (p.ts.iter())
-            .map(|(m, k)| {
-                let (m, k) = (self.mono(m), self.int(*k));
-                self.app("Prod.mk", 2, &[mono, int, m, k])
-            })
-            .collect();
-        let ts = self.list(pair, &ts);
-        self.app("Vyrn.Poly.mk", 0, &[c, ts])
-    }
-
-    /// The `Vyrn.F` of each `0 <= l` of `ls`, then each quantifier of `qs`,
-    /// joined by `Vyrn.F.and` and ending in `Vyrn.F.tt`.
-    pub fn conj(&mut self, ls: &[Poly], qs: &[Quant]) -> ExprId {
-        let mut out = self.k("Vyrn.F.tt", 0);
-        for q in qs.iter().rev() {
-            let (k, lo, hi) = (
-                self.nat(q.k.min(u32::MAX as usize) as u64),
-                self.poly(&q.lo),
-                self.poly(&q.hi),
-            );
-            let mut b = self.conj(&q.body, &[]);
-            for (j, lo) in q.inner.iter().rev() {
-                let (j, lo) = (self.nat(*j as u64), lo.clone());
-                let (lo, hi) = (self.poly(&lo), self.poly(&lo.clone().shift(1)));
-                b = self.app("Vyrn.F.all", 0, &[j, lo, hi, b]);
-            }
-            let head = if q.any { "Vyrn.F.any" } else { "Vyrn.F.all" };
-            let plain = q.k == Quant::NONE;
-            let q = {
-                let b = match plain {
-                    true => b,
-                    false => self.app(head, 0, &[k, lo, hi, b]),
-                };
-                (q.guard.iter().rev()).fold(b, |b, g| {
-                    let g = self.poly(g);
-                    let g = self.app("Vyrn.F.atom", 0, &[g]);
-                    self.app("Vyrn.F.imp", 0, &[g, b])
-                })
-            };
-            out = self.app("Vyrn.F.and", 0, &[q, out]);
-        }
-        for l in ls.iter().rev() {
-            let l = self.poly(l);
-            let a = self.app("Vyrn.F.atom", 0, &[l]);
-            out = self.app("Vyrn.F.and", 0, &[a, out]);
-        }
-        out
-    }
-
-    pub fn polys(&mut self, ps: &[Poly]) -> ExprId {
-        let ty = self.k("Vyrn.Poly", 0);
-        let ps: Vec<ExprId> = ps.iter().map(|p| self.poly(p)).collect();
-        self.list(ty, &ps)
-    }
-
-    /// The `Vyrn.PCert` of `uses`: each a multiplier and the premises, by
-    /// number, whose product it scales.
-    pub fn pcert(&mut self, uses: &[(i128, Vec<usize>)]) -> ExprId {
-        let (int, mono) = (self.k(vyrn_logic::INT[0], 0), self.mono_ty());
-        let pair = self.app("Prod", 2, &[int, mono]);
-        let uses: Vec<ExprId> = (uses.iter())
-            .map(|(k, is)| {
-                let (k, is) = (self.int(*k), self.mono(is));
-                self.app("Prod.mk", 2, &[int, mono, k, is])
-            })
-            .collect();
-        self.list(pair, &uses)
-    }
-
-    /// Whether the closed `Bool` term `e` evaluates to `true`.
-    pub fn holds(&mut self, e: ExprId) -> bool {
-        let yes = self.k("Bool.true", 0);
-        self.env.whnf(e).is_ok_and(|v| v == yes)
-    }
-
-    /// The constructor `e` evaluates to, by name, and its arguments;
-    /// `None` where its head is no constant.
-    pub fn ctor(&mut self, e: ExprId) -> Option<(String, Vec<ExprId>)> {
-        let v = self.env.whnf(e).ok()?;
-        let (head, args) = self.env.store.spine(v);
-        let (name, _) = self.env.store.head_const(head)?;
-        Some((self.env.store.show_name(name), args))
-    }
-
-    /// The value of the closed `Int` term `e`; `None` where it does not
-    /// evaluate to a literal.
-    pub fn int_value(&mut self, e: ExprId) -> Option<i128> {
-        let (head, args) = self.ctor(e)?;
-        let n = self.nat_value(*args.first()?)?;
-        match &*head {
-            h if h == vyrn_logic::INT[1] => Some(n),
-            h if h == vyrn_logic::INT[2] => Some(-1 - n),
-            _ => None,
-        }
-    }
-
-    fn nat_value(&mut self, e: ExprId) -> Option<i128> {
-        let v = self.env.whnf(e).ok()?;
-        if let Expr::Nat(i) = self.env.store.node(v) {
-            return i128::try_from(self.env.store.nat_value(i)).ok();
-        }
-        match self.ctor(v)? {
-            (head, _) if head == vyrn_logic::NAT[1] => Some(0),
-            (head, args) if head == vyrn_logic::NAT[2] => Some(self.nat_value(*args.first()?)? + 1),
-            _ => None,
-        }
-    }
-
-    /// The elements of the closed list `e`.
-    pub fn list_value(&mut self, mut e: ExprId) -> Option<Vec<ExprId>> {
-        let mut out = Vec::new();
-        loop {
-            match self.ctor(e)? {
-                (head, _) if head == "List.nil" => return Some(out),
-                (head, args) if head == "List.cons" && args.len() == 3 => {
-                    out.push(args[1]);
-                    e = args[2];
-                }
-                _ => return None,
-            }
-        }
-    }
-
-    /// The value of the closed `Vyrn.Poly` term `e`.
-    pub fn poly_value(&mut self, e: ExprId) -> Option<Poly> {
-        let (head, args) = self.ctor(e)?;
-        let [c, ts] = args[..] else { return None };
-        if head != "Vyrn.Poly.mk" {
-            return None;
-        }
-        let mut out = Poly::constant(self.int_value(c)?);
-        for t in self.list_value(ts)? {
-            let (_, mk) = self.ctor(t)?;
-            let [_, _, m, k] = mk[..] else { return None };
-            let m = (self.list_value(m)?.into_iter())
-                .map(|x| self.nat_value(x).and_then(|x| usize::try_from(x).ok()))
-                .collect::<Option<Mono>>()?;
-            out = out.plus_term(m, self.int_value(k)?);
-        }
-        Some(out)
+    /// `@Eq.refl Bool true`, the proof that a closed `Bool` evaluating to
+    /// `true` is `true`.
+    pub fn refl_true(&mut self) -> ExprId {
+        let (bool, yes) = (self.k("Bool", 0), self.k("Bool.true", 0));
+        self.refl(bool, yes)
     }
 
     /// Checks the closed `value` against the closed type `ty`.
@@ -6105,69 +5778,6 @@ impl Logic {
         let refl = st.name("Eq.refl");
         let refl = st.cnst(refl, &[one]);
         st.apps(refl, &[ty, v])
-    }
-
-    /// `@Eq.refl Bool true`, the proof that a closed `Bool` evaluating to
-    /// `true` is `true`.
-    pub fn refl_true(&mut self) -> ExprId {
-        let (bool, yes) = (self.k("Bool", 0), self.k("Bool.true", 0));
-        self.refl(bool, yes)
-    }
-
-    /// The type `Vyrn.toy_sound` gives: `Triple (fun s => s.typed t /\
-    /// pre.holds s) p (fun v s' => post.holds (s'.set r v))`.
-    pub fn triple(&mut self, r: usize, t: ExprId, p: ExprId, pre: ExprId, post: ExprId) -> ExprId {
-        let env = self.k("Vyrn.Env", 0);
-        let int64 = self.k("Vyrn.Word", 0);
-        let s = self.env.store.bvar(0);
-        let typed = self.app("Vyrn.Env.typed", 0, &[t, s]);
-        let holds = self.app("Vyrn.F.holds", 0, &[s, pre]);
-        let both = self.app("And", 0, &[typed, holds]);
-        let pre_fn = self.env.store.lam(env, both);
-        let (v, s1) = (self.env.store.bvar(1), self.env.store.bvar(0));
-        let r = self.nat(r as u64);
-        let set = self.app("Vyrn.Env.set", 0, &[s1, r, v]);
-        let holds = self.app("Vyrn.F.holds", 0, &[set, post]);
-        let inner = self.env.store.lam(env, holds);
-        let post_fn = self.env.store.lam(int64, inner);
-        self.app("Vyrn.Triple", 0, &[pre_fn, p, post_fn])
-    }
-
-    /// The `Vyrn.Env` with each `(slot, value)` of `args` set and 0 elsewhere.
-    pub fn state(&mut self, args: &[(usize, i64)]) -> ExprId {
-        let mut env = self.k("Vyrn.Env.zero", 0);
-        for (x, v) in args {
-            let (x, v) = (self.nat(*x as u64), self.int(i128::from(*v)));
-            let v = self.app("Vyrn.Word.ofInt", 0, &[v]);
-            env = self.app("Vyrn.Env.set", 0, &[env, x, v]);
-        }
-        env
-    }
-
-    /// What `Vyrn.exec p` gives from [`Logic::state`] of `args`, with `fuel`
-    /// turns for each loop: `Ok(Some(v))` for a return of `v`, `Ok(None)`
-    /// for a trap, `Err` for out of fuel or a term that does not evaluate.
-    pub fn exec(
-        &mut self,
-        p: ExprId,
-        args: &[(usize, i64)],
-        fuel: u64,
-    ) -> Result<Option<i128>, String> {
-        let env = self.state(args);
-        let fuel = self.nat(fuel);
-        let run = self.app("Vyrn.exec", 0, &[p, env, fuel]);
-        let (head, args) = self.ctor(run).ok_or("the run does not evaluate")?;
-        match &*head {
-            "Vyrn.Outcome.ok" => {
-                let v = *args.last().ok_or("an ok without a value")?;
-                self.int_value(v)
-                    .map(Some)
-                    .ok_or_else(|| "a result that is no literal".into())
-            }
-            "Vyrn.Outcome.trap" => Ok(None),
-            "Vyrn.Outcome.out" => Err("out of fuel".into()),
-            other => Err(format!("`{other}` is no outcome")),
-        }
     }
 }
 
@@ -6197,10 +5807,7 @@ mod tests {
         let (test, byte, out, picked) = (9, 2, 3, 1);
         let len = Poly::var(len_at(out).expect("an array's length"), 1);
         let ss = vec![
-            Stmt::Set(
-                picked,
-                Ex::Op("Vyrn.Ex.eq", vec![Ex::Var(byte), Ex::Lit(46)]),
-            ),
+            Stmt::Set(picked, Ex::Op(Calc::Eq, vec![Ex::Var(byte), Ex::Lit(46)])),
             Stmt::Ite(
                 Ex::Var(picked),
                 vec![Stmt::Push(out, Ex::Lit(92)), Stmt::Push(out, Ex::Var(byte))],

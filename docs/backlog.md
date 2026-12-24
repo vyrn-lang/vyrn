@@ -50,7 +50,7 @@ Each item was checked against main at cbe254f on 2026-12-17, with `vyrn` built f
 - `VyxTemplate` holds `err` beside its nodes (`std/vyx.vyrn`), not a sum of the two.
 - `Program.seen` is a public field (`ast::Program`).
 - The doc of `arena_route` (`vyrn-codegen/src/direct.rs`) names `Gen::str_alloc`, which the tree does not define.
-- Bytes above 0x7F outside the tests: `vyrn-lower/src/factcert.rs` (2 lines) and `vcgen.rs` (1 line), besides `Logic.lean`.
+- Bytes above 0x7F outside the tests: `vyrn-lower/src/factcert.rs` (2 lines) and `vcgen.rs` (1 line).
 
 ## Standard library
 
@@ -70,7 +70,6 @@ Each item was checked against main at cbe254f on 2026-12-17, with `vyrn` built f
 
 ## Repository size
 
-- The committed Lean exports in `compiler/vyrn-logic/logic/` are 41.3 MB of NDJSON: `logic.ndjson` 20.6 MB, `toy.ndjson` 20.6 MB, `base.ndjson` 0.1 MB (`ls -la`). The compiler embeds the `.image` files. Blocked by CI replaying the images through the kernel instead (estimated 60 to 80 lines in `vyrn_logic::image`, a guess), or by the proof plan's deletion of `Logic.lean` (`docs/proofs.md`).
 
 ## Generalize audit
 

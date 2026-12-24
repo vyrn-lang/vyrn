@@ -3,7 +3,7 @@
 
 use std::io::BufReader;
 use vyrn_logic::{
-    export, Decl, Env, ExprId, Hint, IndType, Inductive, KernelError, Level, LevelId, Name,
+    export, Decl, Env, Expr, ExprId, Hint, IndType, Inductive, KernelError, Level, LevelId, Name,
 };
 
 struct T {
@@ -479,15 +479,45 @@ fn an_operation_of_std_logic_computes_on_literals() {
     assert!(t.by_rfl("wrongSum", lhs, wrong).is_err());
 }
 
-/// A definition under the name of std/logic's `*` that adds is refused, so
-/// the name computes nothing its definition does not say.
+/// An operand that reads a local it does not depend on is a literal too, and
+/// one that waits for a local unrolls no count beside it.
+#[test]
+fn an_operation_computes_under_locals() {
+    let mut t = T::new();
+    t.nat_eq();
+    t.add("std.logic.Nat.add").unwrap();
+    let nat = t.c("std.logic.Nat", &[]);
+    let add = t.c("std.logic.Nat.add", &[]);
+    let (big, twice) = ["36893488147419103232", "73786976294838206464"]
+        .map(|n| t.env.store.nat_lit(n.parse().unwrap()))
+        .into();
+    let mut s = t.env.session();
+    let x = s.local(nat);
+    let b = s.store().mk(Expr::BVar(0));
+    // `(fun _ => big) x + big`, and `x + big` beside it.
+    let konst = s.store().mk(Expr::Lam(nat, big));
+    let read = s.store().app(konst, x);
+    let sum = s.store().apps(add, &[read, big]);
+    assert_eq!(s.is_def_eq(sum, twice), Ok(true));
+    assert_eq!(s.is_def_eq(sum, big), Ok(false));
+    let waits = s.store().apps(add, &[x, big]);
+    let nested = s.store().apps(add, &[waits, big]);
+    let id = s.store().mk(Expr::Lam(nat, b));
+    let same = s.store().app(id, nested);
+    assert_eq!(s.is_def_eq(same, nested), Ok(true));
+}
+
+/// A definition under the name of std/logic's `*` or std/arith's difference
+/// that adds is refused, so the name computes nothing its definition does not
+/// say.
 #[test]
 fn an_operation_of_std_logic_satisfies_its_equations() {
     let mut t = T::new();
     t.nat_eq();
     t.add("std.logic.Nat.add").unwrap();
-    let mul = "std.logic.Nat.mul";
-    assert_eq!(t.add(mul), Err(KernelError::Operation(mul.into())));
+    for name in ["std.logic.Nat.mul", "std.arith.apart"] {
+        assert_eq!(t.add(name), Err(KernelError::Operation(name.into())));
+    }
 }
 
 /// A constructor `C : Nat -> Nat -> E` under an operation's name is refused:

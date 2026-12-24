@@ -4,9 +4,6 @@ args	flag
 args	opt
 args	positionals
 args	rest
-arith	atomAt
-arith	denote
-arith	holds
 arrays	Array.reserve	-> value.length == self.length	-> all(k in 0..self.length, value[k] == self[k])
 arrays	Array.clear	-> value.length == 0
 arrays	Array.copyFrom	-> value.length == ys.length	-> all(k in 0..ys.length, value[k] == ys[k])

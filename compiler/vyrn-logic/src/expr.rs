@@ -133,7 +133,8 @@ pub enum Expr {
 struct Meta {
     /// One more than the largest loose bound variable; 0 when closed.
     bvars: u32,
-    fvar: bool,
+    /// One more than the largest free variable; 0 when there is none.
+    fvars: u32,
     param: bool,
 }
 
@@ -284,12 +285,12 @@ impl Store {
         let m = |s: &Store, e: ExprId| s.meta[e.0 as usize];
         let join = |a: Meta, b: Meta, under: u32| Meta {
             bvars: a.bvars.max(b.bvars.saturating_sub(under)),
-            fvar: a.fvar || b.fvar,
+            fvars: a.fvars.max(b.fvars),
             param: a.param || b.param,
         };
         let none = Meta {
             bvars: 0,
-            fvar: false,
+            fvars: 0,
             param: false,
         };
         let meta = match x {
@@ -297,7 +298,10 @@ impl Store {
                 bvars: i + 1,
                 ..none
             },
-            Expr::FVar(_) => Meta { fvar: true, ..none },
+            Expr::FVar(i) => Meta {
+                fvars: i + 1,
+                ..none
+            },
             Expr::Sort(l) => Meta {
                 param: self.level_param[l.0 as usize],
                 ..none
@@ -329,7 +333,7 @@ impl Store {
         self.meta[e.0 as usize].bvars
     }
     pub fn has_fvar(&self, e: ExprId) -> bool {
-        self.meta[e.0 as usize].fvar
+        self.meta[e.0 as usize].fvars > 0
     }
     pub fn has_param(&self, e: ExprId) -> bool {
         self.meta[e.0 as usize].param
@@ -505,11 +509,17 @@ impl Store {
     /// would replace with it: the last of `fvars` becomes `BVar(0)`.
     pub fn abstract_fvars(&mut self, e: ExprId, fvars: &[u32]) -> ExprId {
         let n = fvars.len() as u32;
-        if n == 0 || !self.has_fvar(e) {
+        let Some(&oldest) = fvars.iter().min() else {
+            return e;
+        };
+        // A term that mentions only older variables mentions none of these,
+        // and most of what a binder closes over is older than it.
+        let older = |s: &Store, x: ExprId| s.meta[x.0 as usize].fvars <= oldest;
+        if older(self, e) {
             return e;
         }
         self.replace(e, &mut |s, x, d| {
-            if !s.has_fvar(x) {
+            if older(s, x) {
                 return Some(x);
             }
             match s.node(x) {

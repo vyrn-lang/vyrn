@@ -192,10 +192,10 @@ theorem numberTimes<T: Semiring>(m: Nat, n: Nat) where T.fromNat(m * n) == T.fro
 }
 /// An arithmetic expression: a number, an atom by its place in a context,
 /// a sum or a product.
-export type Term = enum { Num(Nat), Atom(Nat), Plus(Term, Term), Times(Term, Term) }
+type Term = enum { Num(Nat), Atom(Nat), Plus(Term, Term), Times(Term, Term) }
 
 /// The atom at `i` of the context `ctx`, zero past its end.
-export fn atomAt<T: Semiring>(ctx: List<T>, i: Nat) -> T {
+fn atomAt<T: Semiring>(ctx: List<T>, i: Nat) -> T {
     return match ctx {
         Nil => T.fromNat(Zero),
         Cons(h, t) => match i {
@@ -206,7 +206,7 @@ export fn atomAt<T: Semiring>(ctx: List<T>, i: Nat) -> T {
 }
 
 /// The number `t` denotes, its atoms read from `ctx`.
-export fn denote<T: Semiring>(ctx: List<T>, t: Term) -> T {
+fn denote<T: Semiring>(ctx: List<T>, t: Term) -> T {
     return match t {
         Num(n) => T.fromNat(n),
         Atom(i) => atomAt(ctx, i),
@@ -592,10 +592,10 @@ theorem numberFloor<T: Ordered>(n: Nat) where T.fromNat(Zero) <= T.fromNat(n) {
 }
 
 /// Orders a certificate may use, each a side at most the other.
-export type Facts = enum { NoFacts, Fact(Term, Term, Facts) }
+type Facts = enum { NoFacts, Fact(Term, Term, Facts) }
 
 /// That each order of `fs` holds of the atoms of `ctx`.
-export fn holds<T: Ordered>(ctx: List<T>, fs: Facts) -> Prop {
+fn holds<T: Ordered>(ctx: List<T>, fs: Facts) -> Prop {
     return match fs {
         NoFacts => true,
         Fact(a, b, r) => denote(ctx, a) <= denote(ctx, b) && holds(ctx, r),
@@ -626,7 +626,7 @@ fn highs(ks: List<Nat>, fs: Facts) -> Term {
 
 /// `omega`'s certificate of an order from others: a weighted sum of them, or
 /// a weighted sum of them divided and rounded, which the rest may use.
-export type Cert = enum {
+type Cert = enum {
     Sum(List<Nat>, Nat, Nat),
     Cut(List<Nat>, Nat, Nat, Term, Term, Nat, Cert),
 }
@@ -1136,7 +1136,8 @@ impl Natural for Nat {
 }
 
 /// `a` less `b`: the integer whose part above zero and part below it are what
-/// is left of `a` and `b` once their common part is taken from both.
+/// is left of `a` and `b` once their common part is taken from both. The kernel
+/// computes it on literals, as it does `Nat`'s operations.
 fn apart(a: Nat, b: Nat) -> Int {
     return match b {
         Zero => OfNat(a),
@@ -1671,4 +1672,45 @@ theorem followsOf(fs: Facts, low: Term, high: Term, c: Cert) where check(fs, low
     intro(h, ctx)
     apply orderOf
     exact h
+}
+
+/// The orders a proof about a body cites, each side with its differences.
+type Claims = enum { NoClaims, Claim(Signed, Signed, Claims) }
+
+/// That each order of `cs` holds of the atoms of `ctx`.
+fn claimed(ctx: List<Int>, cs: Claims) -> Prop {
+    return match cs {
+        NoClaims => true,
+        Claim(a, b, r) => valueOf(ctx, a) <= valueOf(ctx, b) && claimed(ctx, r),
+    }
+}
+
+fn factsOf(cs: Claims) -> Facts {
+    return match cs {
+        NoClaims => NoFacts,
+        Claim(a, b, r) => Fact(cross(a, b), cross(b, a), factsOf(r)),
+    }
+}
+
+theorem eachOf(p: Prop, q: Prop, r: Prop, s: Prop) where (p ==> r) ==> (q ==> s) ==> p && q ==> r && s {
+    intro(h, k, b)
+    cases b { intro(x, y) => apply intro apply h exact x apply k exact y }
+}
+
+theorem claimsHold(ctx: List<Int>, cs: Claims) where claimed(ctx, cs) ==> holds(ctx, factsOf(cs)) {
+    induction cs {
+        NoClaims => simp(claimed, factsOf, holds),
+        Claim(a, b, r), ih => simp(claimed, factsOf, holds) apply eachOf apply raisedOf exact ih,
+    }
+}
+
+/// `orderOf` over the integers for sides with differences: what a proof about
+/// a body cites at each step.
+theorem claimsGive(ctx: List<Int>, cs: Claims, a: Signed, b: Signed, c: Cert) where check(factsOf(cs), cross(a, b), cross(b, a), c) == true ==> claimed(ctx, cs) ==> valueOf(ctx, a) <= valueOf(ctx, b) {
+    intro(h, k)
+    apply loweredOf
+    apply orderOf
+    exact h
+    apply claimsHold
+    exact k
 }
