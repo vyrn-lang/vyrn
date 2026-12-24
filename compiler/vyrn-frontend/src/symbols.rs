@@ -3154,6 +3154,30 @@ fn local_detail(b: &LocalBinding, sp: &Spellings) -> String {
     }
 }
 
+/// ` = enum { Rule(x: T) where claim, .. }` of a proposition declared by its
+/// rules, each claim in the body's `return` at its rule's place.
+fn rules_detail(f: &Function, rules: &[crate::ast::PropRule], sp: &Spellings) -> String {
+    let claims = f.body.written().map_or(&[][..], |b| &b.stmts);
+    let shown = rules.iter().zip(claims).map(|(rule, stmt)| {
+        let mut over = Vec::new();
+        let mut claim = match stmt {
+            Stmt::Return { value, .. } => value.as_ref(),
+            _ => None,
+        };
+        while let Some(Expr::Forall { var, ty, body, .. }) = claim {
+            over.push(format!("{var}: {}", type_to_string(ty, sp)));
+            claim = Some(body);
+        }
+        let over = match over.is_empty() {
+            true => String::new(),
+            false => format!("({})", over.join(", ")),
+        };
+        let claim = (claim.map(|e| crate::unparse::claim(e, sp))).unwrap_or_default();
+        format!(" {}{over} where {claim}", rule.name)
+    });
+    format!(" = enum {{{} }}", shown.collect::<Vec<_>>().join(","))
+}
+
 pub(crate) fn function_detail(f: &Function, sp: &Spellings) -> String {
     let mut types: Vec<&Type> = f.params.iter().map(|p| &p.ty).collect();
     types.push(&f.ret);
@@ -3194,7 +3218,9 @@ pub(crate) fn function_detail(f: &Function, sp: &Spellings) -> String {
     // `extern fn`, `export extern fn` and `mut fn` show
     // their markers: the boundary crossing and its direction, and what makes a
     // procedure a Mutation.
-    let kw = if f.is_export_extern {
+    let kw = if f.rules.is_some() {
+        "type"
+    } else if f.is_export_extern {
         "export extern fn"
     } else if f.is_extern {
         "extern fn"
@@ -3205,6 +3231,7 @@ pub(crate) fn function_detail(f: &Function, sp: &Spellings) -> String {
     };
     let ensures = (f.ret_clause.as_ref())
         .map(|e| format!(" where {}", crate::checker::pred_summary(e)))
+        .or_else(|| Some(rules_detail(f, f.rules.as_deref()?, sp)))
         .unwrap_or_default();
     format!(
         "{} {}{}({}) -> {}{ensures}",
@@ -4688,6 +4715,26 @@ mod tests {
                 "fn show(self) -> String".to_string(),
                 "what show does".to_string()
             )]
+        );
+    }
+
+    /// A proposition reads as its declaration, each rule with its whole claim.
+    #[test]
+    fn a_proposition_shows_its_rules() {
+        let src = "import { Nat } from \"std/logic\"\n\
+                   /// what it says\n\
+                   export type R(a: Nat, b: Nat) -> Prop = enum {\n\
+                   Here(n: Nat) where R(n, n),\n\
+                   Next(m: Nat, n: Nat) where R(m, n) ==> !(m == n) ==> R(m, Succ(n)),\n\
+                   All where (forall x: Nat, R(x, x)) ==> R(Zero, Zero),\n\
+                   }\n";
+        let d = module_doc(src);
+        assert_eq!(d.exports[0].doc.as_deref(), Some("what it says"));
+        assert_eq!(
+            d.exports[0].signature,
+            "type R(a: Nat, b: Nat) -> Prop = enum { Here(n: Nat) where R(n, n), \
+             Next(m: Nat, n: Nat) where R(m, n) ==> (!(m == n)) ==> R(m, Succ(n)), \
+             All where (forall x: Nat, R(x, x)) ==> R(Zero, Zero) }"
         );
     }
 

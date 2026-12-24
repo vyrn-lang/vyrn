@@ -1601,6 +1601,20 @@ pub struct Function {
     pub effects: Vec<String>,
     /// The cases of the `proof` block after the body; empty without one.
     pub proof: Vec<ProofCase>,
+    /// The rules of a proposition declared by them, `type P(..) -> Prop =
+    /// enum { .. }`: then the body holds a `return` of each rule's claim, in
+    /// order, quantified over the rule's parameters. `None` for a function.
+    pub rules: Option<Vec<PropRule>>,
+}
+
+/// A rule of a proposition: a constructor of its proofs, whose claim is the
+/// statement of the function's body at its place.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PropRule {
+    pub name: String,
+    pub doc: Option<String>,
+    pub line: usize,
+    pub col: usize,
 }
 
 /// `case name => tactics` of a function's `proof` block: the tactics that
@@ -1735,6 +1749,7 @@ impl Function {
             is_intrinsic: false,
             effects: Vec::new(),
             proof: Vec::new(),
+            rules: None,
         }
     }
 

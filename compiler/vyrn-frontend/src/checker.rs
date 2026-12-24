@@ -4344,12 +4344,22 @@ impl<'a> Checker<'a> {
     /// Checks `f` with `body` as its body. A `test` or `bench` has a synthetic
     /// head and its real body node, because the record is keyed by address.
     fn function_body(&self, f: &Function, body: &Block) -> Result<(), Diagnostic> {
+        if let Some(rules) = &f.rules {
+            by_rules(f, rules, body)?;
+        }
         self.enter(Frame::of(f, self.host));
         self.errors.borrow_mut().clear();
         // A local shadows a global of the same name.
         let mut scope = Scope::open();
         scope.push(HashMap::new());
-        for p in &f.params {
+        // A rule names what it is about itself: no parameter of the
+        // proposition is in its scope.
+        let params = if f.rules.is_some() {
+            &[]
+        } else {
+            &f.params[..]
+        };
+        for p in params {
             let mutable = p.capability == Capability::Modify;
             self.bind(&mut scope, &p.name, p.ty.clone(), mutable, (p.line, p.col));
         }
@@ -9845,6 +9855,42 @@ pub fn expr_refs(e: &Expr) -> HashSet<String> {
     let mut out = HashSet::new();
     body_expr(e, &HashSet::new(), &mut Refs(&mut out));
     out
+}
+
+/// Whether the rules of the proposition `f`, whose claims `body` holds, are
+/// rules of it: it answers `Prop`, no two share a name, and each concludes it.
+fn by_rules(f: &Function, rules: &[crate::ast::PropRule], body: &Block) -> Result<(), Diagnostic> {
+    let name = DeclName(&f.name);
+    if f.ret != Type::PROP {
+        let why = format!("it answers `{}`, and only a `Prop` has rules", f.ret);
+        return Err(cerr!(f.line; rule!(PropByRules, name, why)));
+    }
+    for (i, (rule, claim)) in rules.iter().zip(&body.stmts).enumerate() {
+        if rules[..i].iter().any(|r| r.name == rule.name) {
+            let why = format!("two of its rules are named `{}`", rule.name);
+            return Err(cerr!(rule.line; rule!(PropByRules, name, why)));
+        }
+        let mut end = match claim {
+            Stmt::Return { value, .. } => value.as_ref(),
+            _ => None,
+        };
+        while let Some(
+            Expr::Forall { body: next, .. }
+            | Expr::Binary {
+                op: BinOp::Implies,
+                rhs: next,
+                ..
+            },
+        ) = end
+        {
+            end = Some(next);
+        }
+        if !matches!(end, Some(Expr::Call { name, .. }) if *name == *f.name) {
+            let why = format!("its rule `{}` concludes another claim", rule.name);
+            return Err(cerr!(rule.line; rule!(PropByRules, name, why)));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

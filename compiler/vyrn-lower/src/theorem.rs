@@ -72,7 +72,9 @@ const LOCAL: &str = "local";
 /// ([`movecheck::proof_keys`]), unless a theorem it does not hold cites it:
 /// the citing proof reads the cited theorem's declaration in the logic.
 pub fn check(program: &Program, traced: bool) -> (Vec<Diagnostic>, Vec<TacticGoals>) {
-    if program.theorems.is_empty() {
+    let by_rules = |f: &&Function| f.rules.is_some() && f.module.is_none();
+    let ruled: Vec<&Function> = program.functions.iter().filter(by_rules).collect();
+    if program.theorems.is_empty() && ruled.is_empty() {
         return Default::default();
     }
     let _p = vyrn_frontend::prof::phase("theorems");
@@ -93,6 +95,14 @@ pub fn check(program: &Program, traced: bool) -> (Vec<Diagnostic>, Vec<TacticGoa
     }
     let mut e = None;
     let (mut diags, mut goals, mut kept) = (Vec::new(), Vec::new(), HashMap::new());
+    for f in ruled {
+        let e = e.get_or_insert_with(|| Elab::new(program, PROVE));
+        if let Err(why) = e.func(f) {
+            let rule = vyrn_frontend::rule!(PropByRules, name = f.name, why);
+            let end = f.col + f.name.as_str().len();
+            diags.push(Diagnostic::refusal(f.line, f.col, "check", rule).at(f.col, end));
+        }
+    }
     for (i, t) in program.theorems.iter().enumerate() {
         let by = t.line as isize;
         let was_served = served[i].is_some();
@@ -325,6 +335,11 @@ struct Elab<'a> {
     /// The bounds of the theorem last given to the prover, which its goals
     /// show.
     stated: ast::Bounds,
+    /// The propositions whose rules are being read, each with the local it
+    /// is until then.
+    reading: Vec<(ExprId, String)>,
+    /// The propositions by rules a premise check is within.
+    ruling: Vec<ExprId>,
     /// What each function and theorem takes by its bounds, and what each
     /// type has to give.
     dicts: vyrn_prove::Dicts,
@@ -448,6 +463,8 @@ impl<'a> Elab<'a> {
             deciding: Vec::new(),
             granted: HashMap::new(),
             stated: Default::default(),
+            reading: Vec::new(),
+            ruling: Vec::new(),
             dicts: vyrn_prove::Dicts::default(),
             bounded: Vec::new(),
             provided: Vec::new(),
@@ -825,7 +842,7 @@ impl<'a> Elab<'a> {
         let ty = self.s().bind(true, &xs, claim);
         if let Some(of) = self.over_many(ty)? {
             return Err(Fail::Elab(format!(
-                "a premise that quantifies over `{of}`, or equates functions of it, ranges over every value of its model, more than a run holds: quantify over a type of the logic, or over a type parameter"
+                "a premise or a rule that quantifies over `{of}`, or equates functions of it, ranges over every value of its model, more than a run holds: quantify over a type of the logic, or over a type parameter"
             )));
         }
         names.extend(t.params.iter().map(|p| p.name.as_str().to_string()));
@@ -870,7 +887,10 @@ impl<'a> Elab<'a> {
             e.narrowed(c).is_some()
         };
         match names.into_iter().any(|n| narrowed(self, n)) {
-            true => self.over_many_in(ty, false),
+            true => {
+                self.ruling.clear();
+                self.over_many_in(ty, false)
+            }
             false => Ok(None),
         }
     }
@@ -913,12 +933,79 @@ impl<'a> Elab<'a> {
         if q != p {
             return self.over_many_in(q, premise);
         }
+        if let Some(found) = self.over_rules(p, &args)? {
+            return Ok(Some(found));
+        }
         // A function's claim that waits for an argument: either side of a
         // premise may quantify in it.
         match self.quantifies(p, &mut Vec::new())? {
             true => Ok(self.held_part(p)),
             false => Ok(None),
         }
+    }
+
+    /// [`Elab::over_many`] of `p`, a proposition by its rules at `args`,
+    /// whichever side it is on. A rule holds of more values in the model than
+    /// in a run where it takes one of a type that holds only some of them, so
+    /// `Big(x: UInt8) where x > 255 ==> Big()` would prove `Big()`. Only a
+    /// value its conclusion is about is the claim's own.
+    fn over_rules(&mut self, p: ExprId, args: &[ExprId]) -> Res<Option<String>> {
+        let of = self.env.store.head_const(p);
+        let kind = of.and_then(|(n, _)| self.env.get(n)).map(|c| &c.kind);
+        let (
+            Some((_, ls)),
+            Some(Kind::Inductive {
+                ctors, num_params, ..
+            }),
+        ) = (of, kind)
+        else {
+            return Ok(None);
+        };
+        let (ctors, params) = (ctors.to_vec(), &args[..*num_params as usize]);
+        let (head, _) = self.env.store.spine(p);
+        let me = self.env.store.apps(head, params);
+        if self.ruling.contains(&me) {
+            return Ok(None);
+        }
+        // Rules that reach ever larger propositions have no last one.
+        if self.ruling.len() > COMPARED {
+            return Ok(self.held_part(p));
+        }
+        self.ruling.push(me);
+        let ls = self.env.store.levels(ls).to_vec();
+        for k in ctors {
+            let c = self.env.get(k).expect("a constructor of the logic");
+            let (own, ty) = (c.params.to_vec(), c.ty);
+            let mut ty = self.env.store.inst_params(ty, &own, &ls);
+            let mut given = params.iter().copied();
+            let mut takes = Vec::new();
+            while let vyrn_logic::Expr::Pi(d, b) = self.env.store.node(ty) {
+                let x = match given.next() {
+                    Some(a) => a,
+                    None => {
+                        takes.push(self.local(d));
+                        takes[takes.len() - 1]
+                    }
+                };
+                ty = self.env.store.instantiate(b, &[x]);
+            }
+            let (_, about) = self.env.store.spine(ty);
+            for x in takes {
+                let d = self.s().local_type(x);
+                let found = match self.is_claim(d)? {
+                    true => match self.over_many_in(d, true)? {
+                        None => self.over_many_in(d, false)?,
+                        found => found,
+                    },
+                    false if about.contains(&x) => None,
+                    false => self.held_part(d),
+                };
+                if found.is_some() {
+                    return Ok(found);
+                }
+            }
+        }
+        Ok(None)
     }
 
     /// [`Elab::over_many`] of the equality `p` of `args`, its type and its
@@ -2479,6 +2566,10 @@ impl<'a> Elab<'a> {
             xs.push(x);
         }
         let ret = self.ty(&f.ret, &scope)?;
+        if let Some(rules) = &f.rules {
+            let heads = xs.len() - f.params.len();
+            return self.ruled(f, rules, stmts, (levels, xs, heads), given);
+        }
         self.open.push(shown.to_string());
         let value = match stmts {
             [Stmt::Return {
@@ -2550,6 +2641,109 @@ impl<'a> Elab<'a> {
             self.dicts.takes.insert(n, given);
         }
         self.fns.insert(f.name.as_str().to_string(), sig);
+        Ok(sig)
+    }
+
+    /// The proposition `f`, given by its rules: an inductive family of
+    /// proofs with a constructor for each rule. Its first `heads` of `xs` are
+    /// its parameters, the types it is over; its own arguments are indices,
+    /// which each rule's claim fixes.
+    fn ruled(
+        &mut self,
+        f: &Function,
+        rules: &[ast::PropRule],
+        claims: &[Stmt],
+        (levels, xs, heads): (Vec<Name>, Vec<ExprId>, usize),
+        given: Vec<vyrn_prove::Given>,
+    ) -> Res<Sig> {
+        let shown = f.name.as_str().to_string();
+        let name = self.linked_name(f);
+        let n = self.env.store.name(&name);
+        let prop = self.env.store.sort(self.env.store.zero());
+        let ty = self.s().bind(true, &xs, prop);
+        let types = f.type_params.len();
+        // While its rules are read the proposition is a local, which the
+        // constant then replaces.
+        let open = self.local(ty);
+        self.fns.insert(shown.clone(), Sig { c: open, types });
+        self.reading.push((open, shown.clone()));
+        let mut scope = Scope::default();
+        for (tp, x) in f.type_params.iter().zip(&xs) {
+            scope.types.push((tp.name.clone(), *x));
+        }
+        let read: Res<Vec<ExprId>> = (claims.iter())
+            .map(|s| match s {
+                Stmt::Return {
+                    value: Some(claim), ..
+                } => self.prop(claim, &scope),
+                _ => Err("a rule with no claim".into()),
+            })
+            .collect();
+        self.fns.remove(&shown);
+        self.reading.pop();
+        let read = read?;
+        for (other, name) in self.reading.clone() {
+            let mut named = false;
+            for &claim in &read {
+                (self.env.store).replace(claim, &mut |_, y, _| {
+                    named |= y == other;
+                    None
+                });
+            }
+            if named {
+                return Err(format!(
+                    "the rules of `{shown}` and of `{name}` name each other"
+                ));
+            }
+        }
+        let st = &mut self.env.store;
+        let ls: Vec<LevelId> = levels.iter().map(|u| st.param(*u)).collect();
+        let c = st.cnst(n, &ls);
+        let mut ctors = Vec::new();
+        for (rule, claim) in rules.iter().zip(read) {
+            let st = &mut self.env.store;
+            let claim = st.replace(claim, &mut |_, y, _| (y == open).then_some(c));
+            let claim = self.s().bind(true, &xs[..heads], claim);
+            ctors.push((self.env.store.name_str(n, &rule.name), claim));
+        }
+        if let Some(held) = self.env.get(n) {
+            // The image declares it: the rules here must be its own.
+            let held = match &held.kind {
+                Kind::Inductive { ctors, .. } => ctors.to_vec(),
+                _ => Vec::new(),
+            };
+            let mut same = held.len() == ctors.len();
+            for (&k, &(own, claim)) in held.iter().zip(&ctors) {
+                let known = self.env.get(k).expect("a constructor of the logic");
+                let (params, ty) = (known.params.to_vec(), known.ty);
+                let ty = self.env.store.inst_params(ty, &params, &ls);
+                same &= k == own
+                    && params.len() == ls.len()
+                    && self.s().is_def_eq(ty, claim).unwrap_or(false);
+            }
+            if !same {
+                return Err(format!("`{shown}` is not the logic's `{name}`"));
+            }
+        } else {
+            let decl = Decl::Inductive(vyrn_logic::Inductive {
+                params: levels,
+                num_params: heads as u32,
+                types: vec![vyrn_logic::IndType { name: n, ty, ctors }],
+            });
+            (self.env.add(decl)).map_err(|e| match e {
+                vyrn_logic::KernelError::NotPositive { ctor, .. } => format!(
+                    "its rule `{}` has a premise that takes a proof of `{shown}`, \
+                     and a rule may only be given one",
+                    ctor.rsplit('.').next().unwrap_or_default()
+                ),
+                e => format!("the logic kernel refuses `{shown}`: {e:?}"),
+            })?;
+        }
+        if !given.is_empty() {
+            self.dicts.takes.insert(n, given);
+        }
+        let sig = Sig { c, types };
+        self.fns.insert(shown, sig);
         Ok(sig)
     }
 
@@ -3369,10 +3563,9 @@ impl<'a> Elab<'a> {
     ) -> Res<ExprId> {
         let kernel = |e: vyrn_logic::KernelError| format!("{e:?}");
         let mut m = Metas::default();
-        let (n, _) = self.env.store.head_const(head).expect("a constant");
-        let own = self
-            .env
-            .get(n)
+        // A proposition whose rules are being read is a local yet.
+        let n = self.env.store.head_const(head).map(|h| h.0);
+        let own = (n.and_then(|n| self.env.get(n)))
             .map(|c| c.params.to_vec())
             .unwrap_or_default();
         let st = &mut self.env.store;
@@ -3413,7 +3606,8 @@ impl<'a> Elab<'a> {
             ty = self.env.store.instantiate(b, &[x]);
         }
         // The members its bounds take, filled once the types are known.
-        let given = self.dicts.takes.get(&n).cloned().unwrap_or_default();
+        let given = n.and_then(|n| self.dicts.takes.get(&n)).cloned();
+        let given = given.unwrap_or_default();
         for _ in &given {
             let (d, b) = self.pi(ty, name)?;
             let x = self.local(d);
