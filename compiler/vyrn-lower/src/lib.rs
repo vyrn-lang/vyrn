@@ -643,25 +643,27 @@ impl<'a, 'r> Walk<'a, 'r> {
     /// the protocol member, which has no body.
     fn dispatched(&mut self, e: &Expr, name: &str, args: &[Expr], form: &CallForm) {
         let via = match form {
-            CallForm::Method => None,
+            CallForm::Method | CallForm::Plain => None,
             CallForm::Protocol(p) => Some(p.as_str()),
             CallForm::Static(f) => return self.static_call(e, f, name, args),
-            CallForm::Plain => return,
         };
-        // The core build follows a call on a type parameter; only one on
-        // `F<A>` waits for the walk, and only a generic impl member has an
-        // instance to follow.
+        // Only a receiver whose type is a parameter waits for the walk, and
+        // only a generic impl member has an instance to follow.
         let written = args
             .first()
             .and_then(|r| self.recorded.node_types.get(&r.id()));
         if !matches!(
             written,
-            Some(Type::App(vyrn_frontend::ast::Head::Param(_), _))
+            Some(Type::Param(_) | Type::App(vyrn_frontend::ast::Head::Param(_), _))
         ) {
             return;
         }
         let generic = |m: &Function| m.name == name && !m.type_params.is_empty();
         if !(self.impls.iter()).any(|i| i.methods.iter().any(generic)) {
+            return;
+        }
+        let plain = matches!(form, CallForm::Plain);
+        if plain && self.functions.iter().any(|f| f.name == name) {
             return;
         }
         let Some(recv) = args.first().and_then(|r| self.recorded(r)) else {
