@@ -543,13 +543,12 @@ gen fn uiStaticHelperName(segs: Array<String>) -> String {
     return uiIdentLead(out + "Path")
 }
 
-/// `href` and the PascalCase static segments: `/users/[id]` -> `hrefUsers`.
+/// `href` and each segment in PascalCase, so a route and one below it differ:
+/// `/users/[id]` -> `hrefUsersId`, `/users/[id]/[tab]` -> `hrefUsersIdTab`.
 gen fn uiDynHelperName(segs: Array<String>) -> String {
     let mut out = "href"
     for s in segs {
-        if uiIsDynSeg(s) == false {
-            out = out + uiSegIdent(s).toAsciiUpperFirst()
-        }
+        out = out + uiSegIdent(if uiIsDynSeg(s) { uiDynName(s) } else { s.copy() }).toAsciiUpperFirst()
     }
     return out
 }
@@ -2617,7 +2616,8 @@ test "String param types are supported and shape their segment regex" {
 test "typed-URL helper names and bodies" {
     assertEq(uiStaticHelperName([]), "rootPath")
     assertEq(uiStaticHelperName(["items"]), "itemsPath")
-    assertEq(uiDynHelperName(["users", "[id]"]), "hrefUsers")
+    assertEq(uiDynHelperName(["users", "[id]"]), "hrefUsersId")
+    assertEq(uiDynHelperName(["[area]", "[page]"]), "hrefAreaPage")
     assertEq(uiHelperBodyText(["users", "[id]"], ["Int64"]), "\"/users/\" + \"\\{id}\"")
     assertEq(uiHelperBodyText(["tags", "[name]"], ["String"]), "\"/tags/\" + \"\\{urlEncode(name)}\"")
 }
@@ -2638,7 +2638,7 @@ test "an awkward slug still makes a legal helper name" {
     assertEq(uiStaticHelperName(["items", "sub-page"]), "itemsSubPagePath")
     assertEq(uiStaticHelperName(["2fa"]), "_2faPath")
     assertEq(uiStaticHelperName(["return"]), "returnPath")
-    assertEq(uiDynHelperName(["sign-in", "[token]"]), "hrefSignIn")
+    assertEq(uiDynHelperName(["sign-in", "[token]"]), "hrefSignInToken")
 }
 
 test "two slugs may reach one helper name \u{2014} that is the collision to report" {

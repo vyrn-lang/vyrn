@@ -1,5 +1,5 @@
 import { pagesStaticWith } from "std/ui"
-import { route, pagePaths, rootPath, docsGraphPath, docsPath, explorePath, webPath, toolingPath, toolingEditorsPath, playPath, hrefDocsStd, hrefExplore } from pagesStaticWith("./app/routes", "./app/parts", "std/components")
+import { route, pagePaths, rootPath, docsGraphPath, docsPath, explorePath, webPath, toolingPath, toolingEditorsPath, playPath, hrefDocsStdModule, hrefExplorePackage } from pagesStaticWith("./app/routes", "./app/parts", "std/components")
 import { navRows } from "./app/nav"
 import { StaticFile, StaticSite, staticHref, staticName, staticProblems, staticRoot, writeStatic } from "std/static"
 import { Card, cardSheet, cardTags, headHtml, imageUrl, plateOf } from "./app/card"
@@ -197,7 +197,7 @@ fn attrValues(html: String, name: String) -> Array<String> {
 
 test "every reference link points at the route the router generated" {
     for m in apiModules() {
-        assertEq(apiHref(m.name), "/" + staticName(hrefDocsStd(m.name)))
+        assertEq(apiHref(m.name), "/" + staticName(hrefDocsStdModule(m.name)))
     }
 }
 
@@ -298,7 +298,7 @@ test "every page carries the theme control, and carries it without a flash" {
 
 test "every name in a module's index points at an export that is on the page" {
     for m in apiModules() {
-        let html = renderedBody(hrefDocsStd(m.name))
+        let html = renderedBody(hrefDocsStdModule(m.name))
         for e in apiEntries(m.name) {
             assert(html.contains("href=\"#e-\{e.name}\""))
             assert(html.contains("id=\"e-\{e.name}\""))
@@ -428,7 +428,7 @@ test "every page says what it is to a crawler, and no two pages say the same" {
     assertEq(blurbs.length, pagePaths().length - moved().length)
     assertEq(websites, 11)
     assert(renderedBody(rootPath()).contains("\"@type\":\"SoftwareApplication\""))
-    let leaf = renderedBody(hrefDocsStd("json"))
+    let leaf = renderedBody(hrefDocsStdModule("json"))
     assertEq(titleOf(leaf), "std/json \u{2014} Vyrn")
     assert(leaf.contains("<meta property=\"og:title\" content=\"std/json\">"))
     assert(leaf.contains("<meta property=\"og:type\" content=\"article\">"))
@@ -452,16 +452,16 @@ test "a title fits a search result, and the site name is only in the tab" {
 
 test "a route's own address is absolute, and its section is the shelf it sits on" {
     assertEq(absoluteUrl(rootPath()), siteOrigin())
-    assertEq(absoluteUrl(hrefDocsStd("json")), siteOrigin() + "docs/std/json.html")
+    assertEq(absoluteUrl(hrefDocsStdModule("json")), siteOrigin() + "docs/std/json.html")
     assert(isIndex(rootPath()))
     assert(isIndex(webPath()))
     assert(isIndex(toolingPath()))
     assert(!isIndex("/guide/values"))
     assert(!isIndex(docsGraphPath()))
     assertEq(articleSection("/guide/values", "article"), "Docs")
-    assertEq(articleSection(hrefDocsStd("json"), "article"), "Reference")
+    assertEq(articleSection(hrefDocsStdModule("json"), "article"), "Reference")
     assertEq(articleSection("/web/views", "article"), "Web")
-    assertEq(articleSection(hrefExplore("shelf"), "article"), "Explore")
+    assertEq(articleSection(hrefExplorePackage("shelf"), "article"), "Explore")
     assertEq(articleSection(docsPath(), "website"), "")
 }
 
@@ -507,7 +507,7 @@ test "every playground link carries base64url and nothing else" {
 test "every export the search offers has an anchor on the page it points at" {
     let mut names = 0
     for row in searchRows() {
-        let html = renderedBody(hrefDocsStd(row.name))
+        let html = renderedBody(hrefDocsStdModule(row.name))
         for name in row.exports {
             assert(html.contains("id=\"e-\{name}\""))
             names = names + 1
@@ -520,8 +520,8 @@ test "the registry publishes one page per package, and an unknown name is a 404"
     let all = packages()
     assert(all.length >= 4)
     for p in all {
-        assertEq(packageHref(p.slug), "/" + staticName(hrefExplore(p.slug)))
-        assertEq(documentStatus(hrefExplore(p.slug)), 200)
+        assertEq(packageHref(p.slug), "/" + staticName(hrefExplorePackage(p.slug)))
+        assertEq(documentStatus(hrefExplorePackage(p.slug)), 200)
     }
     assertEq(documentStatus("/explore/json"), 404)
     assertEq(documentStatus("/explore/nope"), 404)
@@ -530,7 +530,7 @@ test "the registry publishes one page per package, and an unknown name is a 404"
 test "every package page carries the specifier" {
     let mut specs = 0
     for p in packages() {
-        let html = renderedBody(hrefExplore(p.slug))
+        let html = renderedBody(hrefExplorePackage(p.slug))
         let spec = offerOf(p.slug).spec
         assert(spec.startsWith("github:"))
         assert(html.contains("data-spec=\"" + escapedQuotes(spec) + "\""))

@@ -102,11 +102,11 @@ fn emit_gen_shows_the_synthesized_router() {
     );
 
     assert!(
-        src.contains("export fn hrefUsers(id: Int64) -> RoutePath"),
+        src.contains("export fn hrefUsersId(id: Int64) -> RoutePath"),
         "dynamic helper:\n{src}"
     );
     assert!(
-        src.contains("export fn hrefItems(id: Int64) -> RoutePath"),
+        src.contains("export fn hrefItemsId(id: Int64) -> RoutePath"),
         "dynamic helper:\n{src}"
     );
     assert!(
@@ -370,10 +370,10 @@ fn a_string_segment_round_trips_through_the_url_boundary() {
     write(
         &dir.join("app.vyrn"),
         "import { pages } from \"std/ui\"\n\
-         import { route, hrefT } from pages(\"./pages\")\n\
+         import { route, hrefTV } from pages(\"./pages\")\n\
          fn hitAt(path: String) -> Response { return route(Request { method: \"GET\", path: path.copy(), headers: [:], body: \"\" }) }\n\
          fn trip(label: String, v: String) {\n\
-         let h = hrefT(v)\n\
+         let h = hrefTV(v)\n\
          let r = hitAt(h.copy())\n\
          print(\"\\{label}|\\{h}|\\{r.status}|\\{r.body}\")\n\
          }\n\
