@@ -41,6 +41,7 @@ pub mod proved;
 pub mod reader;
 pub mod recognizer;
 pub mod regex;
+pub mod rename;
 pub mod rules;
 pub mod schema;
 pub mod schema_reflect;

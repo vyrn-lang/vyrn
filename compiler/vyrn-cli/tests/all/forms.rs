@@ -303,9 +303,8 @@ fn the_contextual_words_match_their_pin() {
     pin_counts("contextual", "word", &labels, CONTEXTUAL_COLUMNS);
 }
 
-/// The formatter names no form because it formats a token stream.
-/// The LSP names `Expr::Str` once, about a module path, because it is an
-/// adapter over the frontend's answers.
+/// The formatter names no form because it formats a token stream, and the LSP
+/// none because it is an adapter over the frontend's answers.
 #[test]
 fn the_formatter_and_the_lsp_do_not_name_a_form() {
     let all = forms();
@@ -337,11 +336,7 @@ fn the_formatter_and_the_lsp_do_not_name_a_form() {
         .map(|f| (f.clone(), mentions(&lsp, f)))
         .filter(|(_, n)| *n > 0)
         .collect();
-    assert_eq!(
-        named,
-        vec![("Expr::Str".to_string(), 1)],
-        "the LSP names `Expr::Str` once and no other form"
-    );
+    assert_eq!(named, vec![], "the LSP names no form");
 }
 
 // What the corpus writes. The census above prices a form in compiler lines; a
