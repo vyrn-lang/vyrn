@@ -70,8 +70,14 @@ Template grammar (Vue-flavored):
                                 call: a prop by its name, `true` for a bare one;
                                 `class`, `@event` and a hyphenated attribute that
                                 is no prop land on the component's root element
-  @click="handler" / @click="handler(scalar)" (also @input/@change/@submit/...)
-                              -> On(event, "handler", (scalar).toString())
+  <List @select="open(event)"/>  -> the prop `onSelect: fn(T)` of the component,
+                                which calls it with what the code reads as
+                                `event`; a prop of type `fn()` hands it nothing
+  @click="remove(item.id)"    -> On(event, handler): the code runs on the event,
+                                which it reads as `event` (`event.key`, see
+                                `std/event`). It may use the props, the loop
+                                variables and the names of the script, and it
+                                changes state through a function
 
 Whitespace: an all-whitespace run that spans a newline is dropped; a
 same-line whitespace run is one space; other runs collapse to single spaces.

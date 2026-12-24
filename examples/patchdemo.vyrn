@@ -1,5 +1,5 @@
 // The patch protocol.
-import { el, text, cls, keyed, empty, copyHtmlArray, Html, PatchOp, diff } from "std/html"
+import { el, text, cls, keyed, empty, copyHtmlArray, Html, PatchOp, diff, htmlJson, patchJson } from "std/html"
 import { print } from "std/io"
 import { assertEq } from "std/assert"
 
@@ -8,7 +8,7 @@ fn row(id: consume String, label: consume String) -> Html {
 }
 
 fn show(name: String, old: Html, new: Html) -> Int64 {
-    print(name + ": " + toJson(diff(old, new)))
+    print(name + ": " + patchJson(diff(old, new)))
     return 0
 }
 
@@ -54,55 +54,55 @@ fn main() -> Int64 {
 }
 
 test "diff of equal trees is empty" {
-    assertEq(toJson(diff(text("hi"), text("hi"))), "[]")
+    assertEq(patchJson(diff(text("hi"), text("hi"))), "[]")
 }
 
 test "text change is a single OpSetText at the root" {
-    assertEq(toJson(diff(text("a"), text("b"))), "[{\"OpSetText\":[[],\"b\"]}]")
+    assertEq(patchJson(diff(text("a"), text("b"))), "[{\"OpSetText\":[[],\"b\"]}]")
 }
 
 test "an attribute change carries both lists" {
     let a = el("button", [cls("off")], [])
     let b = el("button", [cls("on")], [])
-    assertEq(toJson(diff(a, b)), "[{\"OpSetAttrs\":[[],[{\"Cls\":\"off\"}],[{\"Cls\":\"on\"}]]}]")
+    assertEq(patchJson(diff(a, b)), "[{\"OpSetAttrs\":[[],[{\"Cls\":\"off\"}],[{\"Cls\":\"on\"}]]}]")
 }
 
 test "tag change is an OpReplace" {
     let a = el("div", [], [])
     let b = el("span", [], [])
-    assertEq(toJson(diff(a, b)), "[{\"OpReplace\":[[],{\"El\":[\"span\",[],[]]}]}]")
+    assertEq(patchJson(diff(a, b)), "[{\"OpReplace\":[[],{\"El\":[\"span\",[],[]]}]}]")
 }
 
 test "positional append inserts at the tail" {
     let a = el("ul", [], [text("a")])
     let b = el("ul", [], [text("a"), text("b")])
-    assertEq(toJson(diff(a, b)), "[{\"OpInsert\":[[],1,{\"Text\":\"b\"}]}]")
+    assertEq(patchJson(diff(a, b)), "[{\"OpInsert\":[[],1,{\"Text\":\"b\"}]}]")
 }
 
 test "positional shrink removes the tail" {
     let a = el("ul", [], [text("a"), text("b")])
     let b = el("ul", [], [text("a")])
-    assertEq(toJson(diff(a, b)), "[{\"OpRemove\":[[],1]}]")
+    assertEq(patchJson(diff(a, b)), "[{\"OpRemove\":[[],1]}]")
 }
 
 test "keyed rotate is a single OpMove" {
     let a = el("ul", [], [keyed("1", el("li", [], [])), keyed("2", el("li", [], []))])
     let b = el("ul", [], [keyed("2", el("li", [], [])), keyed("1", el("li", [], []))])
-    assertEq(toJson(diff(a, b)), "[{\"OpMove\":[[],1,0]}]")
+    assertEq(patchJson(diff(a, b)), "[{\"OpMove\":[[],1,0]}]")
 }
 
 test "a child without a key stays beside keyed ones" {
     let a = el("div", [], [el("input", [], []), row("1", "one")])
     let b = el("div", [], [el("input", [], []), row("2", "two"), row("1", "one")])
-    assertEq(toJson(diff(a, a)), "[]")
+    assertEq(patchJson(diff(a, a)), "[]")
     assertEq(diff(a, b).length, 1)
 }
 
 test "one child moves past any number of others" {
     let a = el("ul", [], [row("1", ""), row("2", ""), row("3", ""), row("4", "")])
     let b = el("ul", [], [row("4", ""), row("1", ""), row("2", ""), row("3", "")])
-    assertEq(toJson(diff(a, b)), "[{\"OpMove\":[[],3,0]}]")
-    assertEq(toJson(diff(b, a)), "[{\"OpMove\":[[],0,3]}]")
+    assertEq(patchJson(diff(a, b)), "[{\"OpMove\":[[],3,0]}]")
+    assertEq(patchJson(diff(b, a)), "[{\"OpMove\":[[],0,3]}]")
 }
 
 /// The list `n` counts to in base 5: digit 0 ends it, 1 is a child without a
@@ -170,7 +170,7 @@ test "the ops turn any short list into any other, repeated keys too" {
         let mut b = 0
         while b < 625 {
             let new = listOf(b, "new")
-            assertEq(toJson(patched(old, new)), toJson(new))
+            assertEq(htmlJson(el("ul", [], patched(old, new))), htmlJson(el("ul", [], new)))
             b = b + 1
         }
         a = a + 1

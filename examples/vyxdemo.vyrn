@@ -32,8 +32,6 @@ test "the compiled components render the expected SSR string" {
     assert(html.contains("lots (9)"))
     assert(html.contains("last one"))
     assert(html.contains("3 left"))
-    assert(html.contains("data-on-click=\"removeRow\" data-arg-click=\"1\""))
-    assert(html.contains("data-on-input=\"setQty\""))
     assert(html.contains("<em class=\"hot\" data-v-5f903c28=\"\">"))
 }
 

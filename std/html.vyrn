@@ -1,26 +1,37 @@
 /// The view tree and its string renderer. A view is a pure function
-/// returning `Html`; the server renders it with `toHtmlString`, and the client
-/// ships `toJson(view())` or a `diff` to `web/vyrn-dom.js`, which builds and
-/// patches the DOM.
+/// returning `Html`; the server renders it with `toHtmlString`, and in a browser
+/// `std/dom` sends the `diff` of two to `web/vyrn-dom.js`, which patches the DOM.
 ///
 ///   import { el, text, cls, attr, on, keyed, empty, toHtmlString, document } from "std/html"
 
 // Every buffer decoded here is an ASCII escape of valid UTF-8, so the `Err`
 // arm of the decode is unreachable.
 import { panic } from "std/assert"
+import { EventHandler } from "std/event"
 
-/// An attribute on an element. `On(event, handler, payload)` renders as
-/// `data-on-<event>="handler" data-arg-<event>="payload"`; `web/vyrn-dom.js`
-/// calls the root-exported `export extern fn` named `handler`. `Key(k)` is list
+/// An attribute on an element. `On(event, handler)` runs `handler` on the DOM event
+/// `event`; it stays in the tree, so markup shows nothing of it. `Key(k)` is list
 /// identity for the keyed differ and renders as `data-key="k"`.
 export type Attr = enum {
     Cls(String),
     Id(String),
     A(String, String),
-    On(String, String, String),
+    On(String, EventHandler),
     Key(String) }
 
-impl Eq for Attr {}
+/// Whether two attributes put the same thing on the DOM. Two handlers of one event
+/// do: the element only listens, and the current view holds the code that runs.
+impl Eq for Attr {
+    fn eq(self, other: Attr) -> Bool {
+        return match self {
+            Cls(a) => match other { Cls(b) => a == b, Id(_) => false, A(_, _) => false, On(_, _) => false, Key(_) => false },
+            Id(a) => match other { Id(b) => a == b, Cls(_) => false, A(_, _) => false, On(_, _) => false, Key(_) => false },
+            A(n, v) => match other { A(m, w) => n == m && v == w, Cls(_) => false, Id(_) => false, On(_, _) => false, Key(_) => false },
+            On(a, _) => match other { On(b, _) => a == b, Cls(_) => false, Id(_) => false, A(_, _) => false, Key(_) => false },
+            Key(a) => match other { Key(b) => a == b, Cls(_) => false, Id(_) => false, A(_, _) => false, On(_, _) => false },
+        }
+    }
+}
 
 /// Markup the program vouches for. `Raw` and `v-html` take only this, so no
 /// `String` reaches the page unescaped. `toMarkup` renders a tree, and
@@ -37,15 +48,6 @@ export type Html = enum {
     Text(String),
     Raw(Markup),
     El(String, Array<Attr>, Array<Html>) }
-
-/// A host subscription. An app may export `vyrnSubs() -> String` returning
-/// `toJson(subs())`; after each render `web/vyrn-dom.js` diffs the list by
-/// value and wires what appeared and unwires what went. `Every(ms, handler)`
-/// calls `handler` every `ms` milliseconds; `Keydown(key, handler)` calls it
-/// when `key` (a `KeyboardEvent.key` value) is pressed on the document.
-export type Sub = enum {
-    Every(Int64, String),
-    Keydown(String, String) }
 
 /// Written out because `Html` reaches itself through `El`, and the structural
 /// copy has no bottom to stop at.
@@ -93,8 +95,8 @@ export fn attr(n: consume String, v: consume String) -> Attr {
     return A(n, v)
 }
 
-export fn on(event: consume String, handler: consume String, payload: consume String) -> Attr {
-    return On(event, handler, payload)
+export fn on(event: consume String, handler: consume EventHandler) -> Attr {
+    return On(event, handler)
 }
 
 /// Keying a non-element node returns it unchanged.
@@ -171,7 +173,7 @@ fn nameOk(n: String) -> Bool {
     return true
 }
 
-/// `kind` is `tag`, `attribute` or `event`, for the message.
+/// `kind` is `tag` or `attribute`, for the message.
 fn requireName(kind: String, n: String) {
     if !nameOk(n) {
         panic("html: `" + n + "` is not a usable " + kind + " name \u{2014} a name holds only letters, digits, `-`, `_` and `:`; untrusted text belongs in a VALUE, which is escaped")
@@ -195,7 +197,7 @@ fn renderAttr(a: Attr) -> String {
         Cls(v) => attrPair("class", v),
         Id(v) => attrPair("id", v),
         A(n, v) => attrPair(n, v),
-        On(event, handler, payload) => onPair(event, handler, payload),
+        On(_, _) => "",
         Key(k) => attrPair("data-key", k),
     }
 }
@@ -203,14 +205,6 @@ fn renderAttr(a: Attr) -> String {
 fn attrPair(n: String, v: String) -> String {
     requireName("attribute", n)
     return " " + n + "=\"" + escapeAttr(v) + "\""
-}
-
-/// The event name is part of an attribute name, so it is checked, not escaped.
-fn onPair(event: String, handler: String, payload: String) -> String {
-    requireName("event", event)
-    let mut out = " data-on-" + event + "=\"" + escapeAttr(handler) + "\""
-    out = out + " data-arg-" + event + "=\"" + escapeAttr(payload) + "\""
-    return out
 }
 
 fn renderAttrs(attrs: Array<Attr>) -> String {
@@ -246,7 +240,7 @@ fn renderEl(tag: String, attrs: Array<Attr>, kids: Array<Html>) -> String {
 ///
 /// # Panics
 ///
-/// On a tag, attribute or event name outside `[A-Za-z0-9_:-]`, or children on
+/// On a tag or attribute name outside `[A-Za-z0-9_:-]`, or children on
 /// a void element.
 export fn toHtmlString(h: Html) -> String {
     return match h {
@@ -271,7 +265,7 @@ export fn markupString(m: Markup) -> String {
 }
 
 /// A DOM edit produced by `diff`, applied in order by `web/vyrn-dom.js`; the
-/// wire form is `toJson(diff(a, b))`. A path is a child-index vector from the
+/// wire form is `patchJson(diff(a, b))`. A path is a child-index vector from the
 /// mount root (`[]` the root, `[2, 0]` the first child of its third child).
 /// Each vnode maps to one DOM node, so a vnode index is a `childNodes` index.
 ///
@@ -587,6 +581,97 @@ fn rising(xs: Array<Int64>) -> Array<Bool> {
         at = before[at]
     }
     return marked
+}
+
+// The wire form is what `toJson` writes of these types, but for a handler: a function
+// cannot leave the program, so `On` carries the event's name alone.
+
+/// `h` as the JSON that `web/vyrn-dom.js` builds.
+export fn htmlJson(h: Html) -> String {
+    let mut out: Array<UInt8> = []
+    putHtml(out, h)
+    return String.fromBytesOr(out, "")
+}
+
+/// `ops` as the JSON that `web/vyrn-dom.js` applies.
+export fn patchJson(ops: Array<PatchOp>) -> String {
+    let mut out: Array<UInt8> = []
+    let mut sep = "["
+    for op in ops {
+        put(out, sep)
+        putOp(out, op)
+        sep = ","
+    }
+    put(out, if sep == "[" { "[]" } else { "]" })
+    return String.fromBytesOr(out, "")
+}
+
+fn put(out: modify Array<UInt8>, s: String) {
+    out.append(bytes(s))
+}
+
+fn putHtml(out: modify Array<UInt8>, h: Html) {
+    match h {
+        Empty => put(out, "\"Empty\""),
+        Text(s) => put(out, "{\"Text\":\{toJson(s)}}"),
+        Raw(m) => put(out, "{\"Raw\":\{toJson(m)}}"),
+        El(tag, attrs, kids) => {
+            put(out, "{\"El\":[\{toJson(tag)},")
+            putAttrs(out, attrs)
+            put(out, ",[")
+            let mut i = 0
+            while i < kids.length {
+                if i > 0 {
+                    out.push(',')
+                }
+                putHtml(out, kids[i])
+                i = i + 1
+            }
+            put(out, "]]}")
+        }
+    }
+}
+
+fn putAttrs(out: modify Array<UInt8>, attrs: Array<Attr>) {
+    out.push('[')
+    let mut i = 0
+    while i < attrs.length {
+        if i > 0 {
+            out.push(',')
+        }
+        put(out, match attrs[i] {
+            Cls(v) => "{\"Cls\":\{toJson(v)}}",
+            Id(v) => "{\"Id\":\{toJson(v)}}",
+            A(n, v) => "{\"A\":[\{toJson(n)},\{toJson(v)}]}",
+            On(event, _) => "{\"On\":\{toJson(event)}}",
+            Key(k) => "{\"Key\":\{toJson(k)}}",
+        })
+        i = i + 1
+    }
+    out.push(']')
+}
+
+fn putOp(out: modify Array<UInt8>, op: PatchOp) {
+    match op {
+        OpSetText(path, s) => put(out, "{\"OpSetText\":[\{toJson(path)},\{toJson(s)}"),
+        OpSetAttrs(path, old, new) => {
+            put(out, "{\"OpSetAttrs\":[\{toJson(path)},")
+            putAttrs(out, old)
+            out.push(',')
+            putAttrs(out, new)
+        }
+        OpReplace(path, node) => {
+            put(out, "{\"OpReplace\":[\{toJson(path)},")
+            putHtml(out, node)
+        }
+        OpInsert(path, at, node) => {
+            put(out, "{\"OpInsert\":[\{toJson(path)},\{at},")
+            putHtml(out, node)
+        }
+        OpRemove(path, at) => put(out, "{\"OpRemove\":[\{toJson(path)},\{at}"),
+        OpMove(path, from, to) => put(out, "{\"OpMove\":[\{toJson(path)},\{from},\{to}"),
+    }
+    put(out, "]}")
 }
 
 /// A full `<!doctype html>` page. `title` is escaped.

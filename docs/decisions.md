@@ -451,7 +451,9 @@ pull request.
 - Streams are pull-based. No `channel` and no arrival-order `merge`, because nothing can push.
 - A failing producer yields `Stream<Result<T, E>>`; there is no second error channel.
 - The UI layer (`std/html`, `std/ui`, `std/vyx`, `web/`) needs no compiler change, so anyone can build a competing framework from the same parts.
-- `std/html` escapes values and checks tag, attribute and event names.
+- `std/html` escapes values and checks tag and attribute names.
+- An event handler is a function value the view tree holds. The host reports an event's name, the place of its element in the last view and what it carries, and `std/dom` runs the handlers from there outwards, so markup and the wire hold no handler name and the compiler checks every handler.
+- What an event carries is decided by its name: `events` in `std/htmlspec.json` gives each the constructor in `std/event` that makes its handler. `@name` on a component is the prop `onName` when it declares one, and an event of its root element otherwise.
 - Unescaped markup is a type: `Raw` and `v-html` take `Markup`, built by `toMarkup` or by `TrustedMarkup` for markup the program owns. Vyrn cannot seal a constructor (a variant is program-wide, a record is structural), so the hatch is one named variant a grep finds.
 - The DOM diff runs in wasm and crosses as a list of patch operations in a fixed order, so a naive applier is correct.
 - `.vyx` templates use one Vue-flavoured grammar: `{{ }}`, `v-if`, `v-for` with a required `:key`, `:attr`, `@event`, `<slot/>`. No `v-model`. A component's child fills a named slot with HTML's own `slot` attribute, not Vue's `#name`, so the grammar has no form for it.

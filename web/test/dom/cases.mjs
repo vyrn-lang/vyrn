@@ -3,8 +3,9 @@
 //
 // Each case runs in the page on a mount of its own and answers `[got, want]`
 // pairs by name. In scope: `h(tag, attrs, ...kids)` builds a node (`key` is its
-// key, `@event` its handler and payload), `show(tree)` renders, `$` queries the
-// mount, `noted()` reads the handler log, `effect(name, fn)` registers an effect.
+// key, `@event` what its handler notes), `set(tree)` makes it the view, `show(tree)`
+// also renders it, `$` queries the mount, `noted()` reads what the handlers noted,
+// `effect(name, fn)` registers an effect.
 export const cases = {
   "an input beside a keyed list keeps focus and text"({ h, show, $ }) {
     const view = (...keys) =>
@@ -35,9 +36,9 @@ export const cases = {
     };
   },
 
-  "a new mount takes the whole view and the next patch fits it"({ h, show, app, root, $ }) {
+  "a new mount takes the whole view and the next patch fits it"({ h, set, show, app, root, $ }) {
     show(h("p", {}, "one"));
-    app.exports.show(JSON.stringify(h("ul", {}, h("li", {}, "a"))));
+    set(h("ul", {}, h("li", {}, "a")));
     const next = root.appendChild(document.createElement("section"));
     app.remount(next);
     const built = next.innerHTML;
@@ -140,14 +141,72 @@ export const cases = {
   },
 
   "an event that does not bubble reaches its own element alone"({ h, show, noted, $ }) {
-    show(h("div", { "@focus": ["note", "outer"], "@click": ["note", "div"] },
-      h("button", { "@focus": ["note", "focus"], "@mouseenter": ["note", "enter"] }),
+    show(h("div", { "@focus": "outer", "@click": "div" },
+      h("button", { "@focus": "focus", "@blur": "blur" }),
       h("a", {})));
     $("button").focus();
-    $("button").dispatchEvent(new MouseEvent("mouseenter"));
+    $("button").dispatchEvent(new FocusEvent("blur"));
     $("button").click();
     $("a").dispatchEvent(new FocusEvent("focus"));
-    return { log: [noted(), "focus;enter;div;"] };
+    return { log: [noted(), "focus;blur;div;"] };
+  },
+
+  "an event says what it carries"({ h, show, noted, $ }) {
+    show(h("form", { "@submit": "sent" },
+      h("input", { name: "name", "@input": "typed", "@keydown": "key" }),
+      h("input", { type: "checkbox", name: "box", "@change": "box" }),
+      h("details", { "@toggle": "details" }, h("summary", {})),
+      h("button", { name: "how", value: "fast" })));
+    const [name, box] = $("form").elements;
+    name.dispatchEvent(new KeyboardEvent("keydown", { key: "a", ctrlKey: true, bubbles: true }));
+    name.value = "Ada";
+    name.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    box.click();
+    $("details").dispatchEvent(new ToggleEvent("toggle", { newState: "open", oldState: "closed" }));
+    $("button").click();
+    return { log: [noted(), "key a true;typed Ada false;box on true;details true;sent Ada 3;"] };
+  },
+
+  "an event climbs, and a handler can end that or keep the browser out"({ h, show, noted, $ }) {
+    show(h("div", { "@click": "outer" },
+      h("p", { "@click": "inner" }, h("a", { href: "#kept", "@click": "link prevent" })),
+      h("b", { "@click": "stop" }, h("i", {}))));
+    const click = (s) => $(s).dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    return {
+      "the link's default is off": [click("a"), false],
+      "nothing prevents the other": [click("i"), true],
+      log: [noted(), "link prevent;inner;outer;stop;"],
+    };
+  },
+
+  "a component hands its events to its caller"({ app, noted, $ }) {
+    app.exports.showList("a b");
+    app.rerender();
+    $("p:last-child button").focus();
+    $("p:last-child button").blur();
+    $("p:last-child button").click();
+    app.exports.showList("b a");
+    app.rerender();
+    $("p:last-child button").click();
+    return { log: [noted(), "picked b;b;picked a;a;"] };
+  },
+
+  async "a subscription runs while the view asks for it"({ app, noted }) {
+    const press = () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    app.exports.listen("on");
+    app.rerender();
+    press();
+    const start = performance.now();
+    while (!noted().includes("tick") && performance.now() - start < 5000) await new Promise((go) => setTimeout(go, 5));
+    app.exports.listen("");
+    app.rerender();
+    const heard = noted();
+    press();
+    await new Promise((go) => setTimeout(go, 30));
+    return {
+      heard: [heard.replace(/(tick;)+/, "tick;"), "Escape;tick;"],
+      ended: [noted(), heard],
+    };
   },
 
   "an effect follows its name"({ h, show, effect }) {
@@ -160,15 +219,15 @@ export const cases = {
     return { log: [log, ["+one", "-one", "+two", "-two"]] };
   },
 
-  "a handler waits for the patch its event comes from"({ h, show, app, noted, effect, $ }) {
+  "a handler waits for the patch its event comes from"({ h, set, show, app, noted, effect, $ }) {
     // The browser fires `blur` while the focused input is being removed.
     const rows = (...keys) => h("ul", {}, ...keys.map((k) =>
-      h("li", { key: k }, h("input", { id: k, "@blur": ["note", k], "@focus": ["note", k] }))));
+      h("li", { key: k }, h("input", { id: k, "@blur": `blur ${k}`, "@focus": k }))));
     show(rows("a", "b", "c"));
     $("#a").focus();
     effect("grab", (el) => el.focus());
-    app.exports.show(JSON.stringify(h("ul", {},
-      h("li", { key: "c" }, h("input", { id: "c", "@focus": ["note", "c"], "data-effect": "grab" })))));
+    set(h("ul", {},
+      h("li", { key: "c" }, h("input", { id: "c", "@focus": "c", "data-effect": "grab" }))));
     app.rerender();
     return {
       rows: [$("ul").innerHTML.match(/id="./g), ['id="c']],
@@ -212,21 +271,28 @@ async function drive() {
     El: [
       tag,
       Object.entries(attrs).map(([n, v]) =>
-        n === "key" ? { Key: v } : n[0] === "@" ? { On: [n.slice(1), ...v] } : { A: [n, v] }),
+        n === "key" ? { Key: v } : n[0] === "@" ? { On: [n.slice(1), v] } : { A: [n, v] }),
       kids.map((k) => (typeof k === "string" ? { Text: k } : k)),
     ],
+  });
+  // The view tree under the names of `Node` in `app.vyrn`.
+  const names = { El: "Tag", Text: "Words", A: "Named", Key: "Keyed", On: "Hears" };
+  const written = (tree) => JSON.stringify(tree, (_, v) => {
+    const [[kind, of] = []] = v && typeof v === "object" && !Array.isArray(v) ? Object.entries(v) : [];
+    return kind in names ? { [names[kind]]: of } : v;
   });
   const results = {};
   for (const [name, run] of Object.entries(cases)) {
     const root = document.body.appendChild(document.createElement("div"));
     try {
       const app = await mount(wasm.slice(0), root);
+      const set = (tree) => app.exports.show(written(tree));
       const show = (tree) => {
-        app.exports.show(JSON.stringify(tree));
+        set(tree);
         app.rerender();
       };
       results[name] = await run({
-        h, show, app, root,
+        h, set, show, app, root,
         effect: app.effect,
         $: (s) => root.querySelector(s),
         noted: () => app.exports.noted(),

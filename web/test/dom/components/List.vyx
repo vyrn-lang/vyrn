@@ -1,0 +1,9 @@
+<script>
+import { note } from "../log"
+props { words: Array<String> }
+</script>
+<template>
+<div>
+  <Row v-for="word in words" :key="word" :word="word" @pick="note(event + word)" @click="note(word)"/>
+</div>
+</template>

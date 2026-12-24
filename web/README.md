@@ -238,9 +238,9 @@ server's own 422 issues, and a query-cache dedupe + invalidate demo.
 [`std/html`](../std/html.vyrn) is a pure library: an `Html` payload enum
 (`Empty` / `Text` / `Raw` / `El`) with `Attr` (`Cls` / `Id` / `A` / `On` /
 `Key`), trivial constructors, and a total `toHtmlString` SSR renderer (the
-locked escaping rules, the void-element set, `On` → `data-on-<event>` /
-`data-arg-<event>`). A component is a pure `fn view() -> Html` of module state —
-so SSR (`toHtmlString(view())`) and the client (`toJson(view())`) share it, and
+locked escaping rules, the void-element set; `On` holds a function and prints
+nothing). A component is a pure `fn view() -> Html` of module state, so SSR
+(`toHtmlString(view())`) and the client (`patchView(view())`) share it, and
 views are three-way parity citizens (see [examples/htmltree.vyrn](../examples/htmltree.vyrn)).
 
 **[vyrn-dom.js](vyrn-dom.js) — the client runtime.** Zero deps, beside
@@ -248,38 +248,33 @@ views are three-way parity citizens (see [examples/htmltree.vyrn](../examples/ht
 Architecture, host-side:
 
 - **render:** `mount(bytes, el, opts)` instantiates and calls the exported
-  `vyrnPatch()`, at mount and after every handler. It answers the ops of
+  `vyrnPatch()`, at mount and after every event. It answers the ops of
   `std/html`'s `diff` from the tree it last returned, starting from `Empty`, and
   the host applies them. A child keeps its DOM node by key, or by its place among
   the children without one, so focus, caret and typed text survive.
 - **new mount:** `app.remount(el)` builds the exported `vyrnView()`
-  (= `toJson(view())`) under another element and keeps the instance.
-- **events:** one delegated listener per event type on the mount root; on an
-  event it walks to the nearest `data-on-<type>` and invokes the exported handler
-  by name. An event that does not bubble (`focus`, `mouseenter`) reaches its own
-  element alone. An event a render causes is handled after that render. Locked ABI: every handler is `export extern fn name(arg: String)` —
-  `input`/`change` send the control value, `submit` the `data-arg` payload
-  (+ `preventDefault`), every other event the payload.
-- **subscriptions:** the app may export `vyrnSubs()` (= `toJson(subs())`) of
-  `Sub = Every(ms, handler) | Keydown(key, handler)`; the host reconciles the
-  list by value after each render — appeared wire, disappeared unwire.
+  under another element and keeps the instance.
+- **events:** one delegated listener per event type on the mount root. The host
+  sends `vyrnEvent()` the event's name, the place of its element in the view and
+  what it carries, and [`std/dom`](../std/dom.vyrn) runs the handlers the view
+  holds there and on each element around it. `stopEvent()` ends that climb and
+  `preventDefault()` keeps the browser from its own response, which a `submit`
+  always does. An event that does not bubble (`focus`, `mouseenter`) reaches its
+  own element alone. An event a render causes is handled after that render.
+  [`std/event`](../std/event.vyrn) has what each kind of event carries.
+- **subscriptions:** the app may export `vyrnSubs()` (= `subscribeTo(subs())`) of
+  `Sub = Every(ms, run) | Keydown(key, run)`; the host reconciles the names it gets
+  after each render: appeared wire, disappeared unwire.
 - **effects:** a `data-effect="name"` node invokes a host-registered effect
   (`app.effect(name, fn)` / `opts.effects`) on appear, with an optional cleanup
   returned for disappear; a changed name does both.
 
 ```vyrn
-let mut lastTree: Html = Empty
+import { fireEvent, mountedView, patchView } from "std/dom"
 
-export extern fn vyrnView() -> String {
-    return toJson(view())
-}
-
-export extern fn vyrnPatch() -> String {
-    let next = view()
-    let ops = diff(lastTree, next)
-    lastTree = next
-    return toJson(ops)
-}
+export extern fn vyrnPatch() -> String { return patchView(view()) }
+export extern fn vyrnView() -> String { return mountedView() }
+export extern fn vyrnEvent(event: String) -> Bool { return fireEvent(event) }
 ```
 
 ```js

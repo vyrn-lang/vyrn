@@ -1,0 +1,174 @@
+/// What a DOM event hands its handler, and the handler as a view holds it.
+///
+/// `std/vyx` writes a [`EventHandler`] for each `@event="code"`, and the code reads the
+/// event as `event`. `std/htmlspec.json` says which kind each event name has, and this
+/// module has a constructor of a handler for each kind: `click` is a `Mouse` event, so [`onMouse`]
+/// makes the handler and `event` is a [`MouseEvent`]. A `Plain` event carries nothing, and its
+/// code has no `event`.
+///
+/// ```vyrn
+/// import { KeyEvent } from "std/event"
+///
+/// fn search(e: KeyEvent, query: String) {
+///     if e.key == "Enter" {
+///         run(query)
+///     }
+/// }
+/// ```
+///
+/// `std/dom` runs the handlers in a browser. This module holds no state, so a server
+/// that renders the same view stays free of it.
+
+/// A click, or anything else a pointer does. `button` is 0 for the main one, and the
+/// position is in whole CSS pixels of the viewport.
+export type MouseEvent = {
+    export button: Int64,
+    export clientX: Int64,
+    export clientY: Int64,
+    export altKey: Bool,
+    export ctrlKey: Bool,
+    export metaKey: Bool,
+    export shiftKey: Bool,
+}
+
+/// A turn of the wheel, in whole units of what the browser reports, pixels as a rule.
+export type WheelEvent = {
+    export deltaX: Int64,
+    export deltaY: Int64,
+    export altKey: Bool,
+    export ctrlKey: Bool,
+    export metaKey: Bool,
+    export shiftKey: Bool,
+}
+
+/// A key: `key` is what it types or its name (`"a"`, `"Enter"`), `code` its place on
+/// the keyboard, and `repeat` is true while it is held.
+export type KeyEvent = {
+    export key: String,
+    export code: String,
+    export repeat: Bool,
+    export altKey: Bool,
+    export ctrlKey: Bool,
+    export metaKey: Bool,
+    export shiftKey: Bool,
+}
+
+/// What a form control holds now. `checked` is a checkbox's or a radio button's.
+export type InputEvent = { export value: String, export checked: Bool }
+
+/// One control of a sent form.
+export type FormField = { export name: String, export value: String }
+
+/// The controls a form sends, in order. A file is left out.
+export type SubmitEvent = { export fields: Array<FormField> }
+
+/// Whether a `<details>`, a `<dialog>` or a popover is open now.
+export type ToggleEvent = { export open: Bool }
+
+/// A handler, by the kind of the event it takes.
+export type EventHandler = enum {
+    OnEvent(fn()),
+    OnMouse(fn(MouseEvent)),
+    OnWheel(fn(WheelEvent)),
+    OnKey(fn(KeyEvent)),
+    OnInput(fn(InputEvent)),
+    OnSubmit(fn(SubmitEvent)),
+    OnToggle(fn(ToggleEvent)) }
+
+/// A handler of an event that carries nothing.
+export fn onPlain(run: consume fn()) -> EventHandler {
+    return OnEvent(run)
+}
+
+/// A handler of a pointer's event.
+export fn onMouse(run: consume fn(MouseEvent)) -> EventHandler {
+    return OnMouse(run)
+}
+
+/// A handler of `wheel`.
+export fn onWheel(run: consume fn(WheelEvent)) -> EventHandler {
+    return OnWheel(run)
+}
+
+/// A handler of a key's event.
+export fn onKey(run: consume fn(KeyEvent)) -> EventHandler {
+    return OnKey(run)
+}
+
+/// A handler of `input` and `change`.
+export fn onInput(run: consume fn(InputEvent)) -> EventHandler {
+    return OnInput(run)
+}
+
+/// A handler of `submit`.
+export fn onSubmit(run: consume fn(SubmitEvent)) -> EventHandler {
+    return OnSubmit(run)
+}
+
+/// A handler of `toggle` and `beforetoggle`.
+export fn onToggle(run: consume fn(ToggleEvent)) -> EventHandler {
+    return OnToggle(run)
+}
+
+/// What the host reports of any event. A field the event has not holds zero, `false`
+/// or `""`.
+export type EventData = {
+    export button: Int64,
+    export clientX: Int64,
+    export clientY: Int64,
+    export deltaX: Int64,
+    export deltaY: Int64,
+    export key: String,
+    export code: String,
+    export repeat: Bool,
+    export altKey: Bool,
+    export ctrlKey: Bool,
+    export metaKey: Bool,
+    export shiftKey: Bool,
+    export value: String,
+    export checked: Bool,
+    export open: Bool,
+    export fields: Array<FormField>,
+}
+
+/// The value the form control `name` sends, or `None` when the form sends none.
+export fn fieldOf(e: SubmitEvent, name: String) -> Option<String> {
+    for f in e.fields {
+        if f.name == name {
+            return Some(f.value.copy())
+        }
+    }
+    return None
+}
+
+/// Runs `h` with what its kind takes of `data`.
+export fn runHandler(h: EventHandler, data: EventData) {
+    match h {
+        OnEvent(run) => {
+            run()
+        }
+        OnMouse(run) => {
+            run(MouseEvent { button: data.button, clientX: data.clientX, clientY: data.clientY, altKey: data.altKey, ctrlKey: data.ctrlKey, metaKey: data.metaKey, shiftKey: data.shiftKey })
+        }
+        OnWheel(run) => {
+            run(WheelEvent { deltaX: data.deltaX, deltaY: data.deltaY, altKey: data.altKey, ctrlKey: data.ctrlKey, metaKey: data.metaKey, shiftKey: data.shiftKey })
+        }
+        OnKey(run) => {
+            run(keyOf(data))
+        }
+        OnInput(run) => {
+            run(InputEvent { value: data.value.copy(), checked: data.checked })
+        }
+        OnSubmit(run) => {
+            run(SubmitEvent { fields: data.fields.copy() })
+        }
+        OnToggle(run) => {
+            run(ToggleEvent { open: data.open })
+        }
+    }
+}
+
+/// The key `data` reports.
+export fn keyOf(data: EventData) -> KeyEvent {
+    return KeyEvent { key: data.key.copy(), code: data.code.copy(), repeat: data.repeat, altKey: data.altKey, ctrlKey: data.ctrlKey, metaKey: data.metaKey, shiftKey: data.shiftKey }
+}

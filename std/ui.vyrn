@@ -2392,6 +2392,7 @@ gen fn uiBuildClientModule(pages: Array<UiPageInfo>, errors: Array<UiChrome>, th
         out = out + vyrn"""
             import { \{errGen} } from "std/vyx"
             import { PageError } from "std/ui"
+            import { htmlJson } from "std/html"
 
             """
     }
@@ -2410,7 +2411,7 @@ gen fn uiBuildClientModule(pages: Array<UiPageInfo>, errors: Array<UiChrome>, th
         arms = vyrn"""
             if uiPage == "@error" {
                 return match fromJson<PageError>(uiProps) {
-                    Valid(uiPe) => toJson(uiErrPg0.errorPage(uiPe)),
+                    Valid(uiPe) => htmlJson(uiErrPg0.errorPage(uiPe)),
                     Invalid(uiI) => "__vyrn_fallback__",
                 }
             }

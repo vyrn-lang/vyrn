@@ -4,24 +4,21 @@
 // wasm exports — nothing here is privileged, and a third party could write a
 // competing runtime against the same exports.
 //
-// The Elm Architecture, host-side:
-//   - the app exports `vyrnPatch() -> String`: the ops of std/html's `diff` from
-//     the view it last returned to the current one, starting from `Empty`. We
-//     call it at mount and after every handler, and apply the ops to the DOM.
-//   - it also exports `vyrnView() -> String` (`return toJson(view())`), the whole
-//     view, for `remount` to build under a new element.
-//   - events are delegated: one listener per event type on the mount root. On
-//     an event we walk to the nearest `data-on-<type>` element and invoke the
-//     exported extern handler by name (the locked handler ABI, below).
-//   - subscriptions (`vyrnSubs()`) and imperative effects (`data-effect`) are
-//     declared as data and reconciled by value after each render.
-//
-// Handler ABI (locked): every handler is `export extern fn name(arg: String)`.
-//   input / change   -> the control's current value
-//   submit           -> the payload, and `preventDefault()` is called
-//   any other event  -> the element's `data-arg-<type>` payload
-// Handlers parse/validate their own arg — the same boundary discipline as the
-// rest of Vyrn.
+// The Elm Architecture, host-side. The app exports what `std/dom` answers:
+//   - `vyrnPatch() -> String`: the ops from the view last returned to the current
+//     one, starting from `Empty`. We call it at mount and after every event, and
+//     apply the ops to the DOM.
+//   - `vyrnView() -> String`: the whole view, for `remount` to build under a new
+//     element.
+//   - `vyrnEvent(event: String) -> Bool`: runs the handlers of one event. Events are
+//     delegated, one listener per event type on the mount root, and the view tree in
+//     the program holds the handlers: we say which element the event met, as child
+//     indexes from the root, and the program climbs from there. `true` asks for
+//     `preventDefault()`, which a `submit` always gets.
+//   - `vyrnSubs() -> String`, optional: the names of the timers and page-wide keys
+//     the view listens to. An event of one is reported under its name.
+//   - Imperative effects (`data-effect`) are declared in the view and reconciled
+//     after each render.
 //
 // Usage:
 //   import { mount } from "./vyrn-dom.js";
@@ -62,7 +59,7 @@ function createEl(tag, ns) {
 //   Raw(TrustedMarkup(s)) -> {"Raw": {"TrustedMarkup": s}}
 //   El(tag, attrs, kids)  -> {"El": [tag, [attr…], [html…]]}
 //   Cls/Id/Key(v)         -> {"Cls": v} …            A(n,v) -> {"A": [n, v]}
-//   On(event,handler,pay) -> {"On": [event, handler, payload]}
+//   On(event, handler)    -> {"On": event}
 // ---------------------------------------------------------------------------
 function parseHtml(j, ns) {
   if (j === "Empty") return { kind: "empty", key: null };
@@ -71,7 +68,7 @@ function parseHtml(j, ns) {
     if ("Raw" in j) return { kind: "raw", html: String(j.Raw.TrustedMarkup), key: null };
     if ("El" in j) {
       const [tag, attrsJson, kidsJson] = j.El;
-      const a = parseAttrs(attrsJson || []);
+      const { attrs, events, key } = parseAttrs(attrsJson || []);
       // An `<svg>` opens the SVG namespace for itself and everything under it.
       // The namespace is recorded on the vnode at PARSE time, so every builder
       // and every rebuild during a patch reads it without threading a parameter.
@@ -83,8 +80,9 @@ function parseHtml(j, ns) {
         kind: "el",
         tag: tagName,
         ns: elNs,
-        attrs: a.attrs,
-        key: a.key,
+        attrs,
+        events,
+        key,
         kids: (kidsJson || []).map((k) => parseHtml(k, elNs)),
       };
     }
@@ -95,6 +93,7 @@ function parseHtml(j, ns) {
 
 function parseAttrs(list) {
   const attrs = {}; // final DOM attribute name -> value
+  const events = []; // the event types the view handles on this element
   let key = null;
   for (const at of list) {
     if ("Cls" in at) attrs["class"] = String(at.Cls);
@@ -102,25 +101,21 @@ function parseAttrs(list) {
     else if ("A" in at) {
       const [n, v] = at.A;
       attrs[String(n)] = String(v);
-    } else if ("On" in at) {
-      const [e, h, p] = at.On;
-      // Mirror the SSR wire form so delegation reads the same attributes.
-      attrs[`data-on-${e}`] = String(h);
-      attrs[`data-arg-${e}`] = String(p);
-    } else if ("Key" in at) {
+    } else if ("On" in at) events.push(String(at.On));
+    else if ("Key" in at) {
       key = String(at.Key);
       attrs["data-key"] = key;
     }
   }
-  return { attrs, key };
+  return { attrs, events, key };
 }
 
 // ---------------------------------------------------------------------------
 // Tree → DOM, for a mounted view and for a page `vyrn-nav.js` paints.
 // ---------------------------------------------------------------------------
 
-/// Build `v`, whose `dom` is then its node. `onEvent` hears the type of every
-/// `data-on-<type>` attribute written.
+/// Build `v`, whose `dom` is then its node. `onEvent` hears the type of every event
+/// the view handles.
 function build(v, onEvent) {
   let dom;
   if (v.kind === "empty") {
@@ -140,7 +135,8 @@ function build(v, onEvent) {
       for (const kid of v.kids) dom.appendChild(build(kid, onEvent));
     }
     // After the children: a `<select>` takes its value from its options.
-    patchAttrs(dom, {}, v.attrs, onEvent);
+    patchAttrs(dom, {}, v.attrs);
+    v.events.forEach(onEvent);
   }
   v.dom = dom;
   return dom;
@@ -158,7 +154,7 @@ function isLive(dom, name) {
 /// Write what differs between two attribute lists of the view and nothing else,
 /// so what the user or a script put on the element stays: typed text, `open` on
 /// a dialog, an effect's own attributes.
-function patchAttrs(dom, old, next, onEvent) {
+function patchAttrs(dom, old, next) {
   const live = [];
   for (const name of Object.keys(old)) {
     if (name in next) continue;
@@ -169,7 +165,6 @@ function patchAttrs(dom, old, next, onEvent) {
     if (old[name] === next[name]) continue;
     dom.setAttribute(name, next[name]);
     if (isLive(dom, name)) live.push(name);
-    if (name.startsWith("data-on-")) onEvent(name.slice("data-on-".length));
   }
   // Last, because `type`, `min` and `max` decide which value an input accepts.
   // An unchanged property is not written, which would move the caret.
@@ -224,7 +219,7 @@ function patchStatic(oldV, newV) {
   } else if (newV.kind === "el") {
     const before = newV.dom.value;
     if (!VOID.has(newV.tag)) patchStaticChildren(newV.dom, oldV.kids, newV.kids);
-    patchAttrs(newV.dom, oldV.attrs, newV.attrs, noEvents);
+    patchAttrs(newV.dom, oldV.attrs, newV.attrs);
     if (newV.tag === "select") keepChoice(newV.dom, before);
   }
   // empty: nothing to do
@@ -273,13 +268,45 @@ export function patchPageView(view, json) {
 }
 
 // ---------------------------------------------------------------------------
+// What an event carries: the wire form of std/event's `EventData`. A field the
+// event has not is zero, false or empty.
+// ---------------------------------------------------------------------------
+function eventData(ev) {
+  const at = ev.target ?? {};
+  return {
+    button: ev.button ?? 0,
+    // Whole numbers: reading a fraction would add 3 KB to every client.
+    clientX: Math.round(ev.clientX ?? 0),
+    clientY: Math.round(ev.clientY ?? 0),
+    deltaX: Math.round(ev.deltaX ?? 0),
+    deltaY: Math.round(ev.deltaY ?? 0),
+    key: ev.key ?? "",
+    code: ev.code ?? "",
+    repeat: ev.repeat ?? false,
+    altKey: ev.altKey ?? false,
+    ctrlKey: ev.ctrlKey ?? false,
+    metaKey: ev.metaKey ?? false,
+    shiftKey: ev.shiftKey ?? false,
+    // `<li>` has a numeric `value`, and an editable element has none.
+    value: String(at.value ?? (at.isContentEditable ? at.textContent : "")),
+    checked: at.checked ?? false,
+    open: ev.newState === "open",
+    fields: ev.type === "submit"
+      ? [...new FormData(at, ev.submitter)]
+        .filter(([, value]) => typeof value === "string")
+        .map(([name, value]) => ({ name, value }))
+      : [],
+  };
+}
+
+// ---------------------------------------------------------------------------
 // The runtime instance.
 // ---------------------------------------------------------------------------
 export async function mount(wasmBytes, mountEl, opts = {}) {
   const { effects = {}, onStderr = (text) => console.error(text), ...runHooks } = opts;
   const result = await runVyrn(wasmBytes, { onStderr, ...runHooks });
   const exports = result.exports;
-  for (const name of ["vyrnPatch", "vyrnView"]) {
+  for (const name of ["vyrnPatch", "vyrnView", "vyrnEvent"]) {
     if (typeof exports[name] !== "function") {
       throw new Error(`vyrn-dom: the module does not export \`${name}\`, see web/README.md`);
     }
@@ -287,7 +314,7 @@ export async function mount(wasmBytes, mountEl, opts = {}) {
 
   const effectRegistry = { ...effects };
   const activeEffects = new Map(); // domNode -> { name, cleanup }
-  const activeSubs = new Map(); // subKey -> teardown fn
+  const activeSubs = new Map(); // subscription name -> teardown fn
   const wiredEvents = new Map(); // event type -> teardown of its listeners
   let rootDom = null; // the single mounted DOM node, which path [] resolves to
   let destroyed = false;
@@ -322,15 +349,30 @@ export async function mount(wasmBytes, mountEl, opts = {}) {
     run(render);
   }
 
-  function invoke(handler, arg) {
+  // Report the event `type` of `target`, or of a subscription when null, and answer
+  // whether the program asked to prevent it. An event that waits finds its element
+  // where the DOM has it by then, or is dropped with it.
+  function report(type, bubbles, data, target = null) {
+    let prevented = false;
     run(() => {
-      if (typeof exports[handler] !== "function") {
-        console.warn(`vyrn-dom: no exported handler \`${handler}\``);
-        return;
-      }
-      exports[handler](String(arg));
+      const path = target ? pathOf(target) : [];
+      if (!path) return;
+      prevented = Boolean(exports.vyrnEvent(JSON.stringify({ event: type, path, bubbles, data })));
       render();
     });
+    return prevented;
+  }
+
+  // The child indexes from the root to `node`, or null when it is not under it.
+  function pathOf(node) {
+    const path = [];
+    for (let n = node; n !== rootDom; n = n.parentNode) {
+      if (!n?.parentNode) return null;
+      let at = 0;
+      for (let left = n.previousSibling; left; left = left.previousSibling) at++;
+      path.push(at);
+    }
+    return path.reverse();
   }
 
   // --- delegated events ---------------------------------------------------
@@ -339,23 +381,14 @@ export async function mount(wasmBytes, mountEl, opts = {}) {
   // belongs to its target alone, and on the way up for the rest.
   function ensureDelegated(type) {
     if (wiredEvents.has(type)) return;
-    const hear = (ev, last) => {
-      for (let n = ev.target; n && n !== last; n = n.parentNode) {
-        if (n.nodeType === 1 && n.hasAttribute(`data-on-${type}`)) {
-          let arg;
-          if (type === "input" || type === "change") {
-            arg = n.value != null ? String(n.value) : "";
-          } else {
-            arg = n.getAttribute(`data-arg-${type}`) || "";
-          }
-          if (type === "submit") ev.preventDefault();
-          invoke(n.getAttribute(`data-on-${type}`), arg);
-          return;
-        }
-      }
+    const hear = (ev) => {
+      // The mount element itself is no part of the view.
+      if (ev.target === mountEl) return;
+      if (type === "submit") ev.preventDefault();
+      if (report(type, ev.bubbles, eventData(ev), ev.target)) ev.preventDefault();
     };
-    const down = (ev) => ev.bubbles || hear(ev, ev.target.parentNode);
-    const up = (ev) => ev.bubbles && hear(ev, mountEl.parentNode);
+    const down = (ev) => ev.bubbles || hear(ev);
+    const up = (ev) => ev.bubbles && hear(ev);
     mountEl.addEventListener(type, down, true);
     mountEl.addEventListener(type, up);
     wiredEvents.set(type, () => {
@@ -391,7 +424,9 @@ export async function mount(wasmBytes, mountEl, opts = {}) {
     if (kind === "OpSetText") {
       n.textContent = args[0];
     } else if (kind === "OpSetAttrs") {
-      patchAttrs(n, parseAttrs(args[0]).attrs, parseAttrs(args[1]).attrs, ensureDelegated);
+      const [old, next] = args.map(parseAttrs);
+      patchAttrs(n, old.attrs, next.attrs);
+      next.events.forEach(ensureDelegated);
     } else if (kind === "OpReplace") {
       const dom = build(parseHtml(args[0], nsOf(n.parentNode)), ensureDelegated);
       n.replaceWith(dom);
@@ -437,41 +472,30 @@ export async function mount(wasmBytes, mountEl, opts = {}) {
   }
 
   // --- subscriptions ------------------------------------------------------
-  function parseSub(j) {
-    if (j && typeof j === "object") {
-      if ("Every" in j) return { kind: "Every", ms: Number(j.Every[0]), handler: String(j.Every[1]) };
-      if ("Keydown" in j) return { kind: "Keydown", key: String(j.Keydown[0]), handler: String(j.Keydown[1]) };
-    }
-    return null;
-  }
-  function subKey(s) {
-    return s.kind === "Every" ? `Every|${s.ms}|${s.handler}` : `Keydown|${s.key}|${s.handler}`;
-  }
-  function wireSub(s) {
-    if (s.kind === "Every") {
-      const id = setInterval(() => invoke(s.handler, ""), s.ms);
+  // A name is what to listen to and its detail: `every:1000`, `keydown:Escape`.
+  function wireSub(name) {
+    const colon = name.indexOf(":");
+    const detail = name.slice(colon + 1);
+    if (name.slice(0, colon) === "every") {
+      const id = setInterval(() => report(name, false, eventData({})), Number(detail));
       return () => clearInterval(id);
     }
-    // Keydown: a document-level listener for one key.
     const listener = (ev) => {
-      if (ev.key === s.key) invoke(s.handler, s.key);
+      if (ev.key === detail && report(name, false, eventData(ev))) ev.preventDefault();
     };
     document.addEventListener("keydown", listener);
     return () => document.removeEventListener("keydown", listener);
   }
   function syncSubs() {
     if (typeof exports.vyrnSubs !== "function") return;
-    const next = JSON.parse(exports.vyrnSubs()).map(parseSub).filter(Boolean);
-    const nextKeys = new Set(next.map(subKey));
-    for (const s of next) {
-      const k = subKey(s);
-      if (!activeSubs.has(k)) activeSubs.set(k, wireSub(s));
+    const next = new Set(JSON.parse(exports.vyrnSubs()));
+    for (const name of next) {
+      if (!activeSubs.has(name)) activeSubs.set(name, wireSub(name));
     }
-    for (const k of [...activeSubs.keys()]) {
-      if (!nextKeys.has(k)) {
-        activeSubs.get(k)();
-        activeSubs.delete(k);
-      }
+    for (const [name, teardown] of [...activeSubs]) {
+      if (next.has(name)) continue;
+      teardown();
+      activeSubs.delete(name);
     }
   }
 

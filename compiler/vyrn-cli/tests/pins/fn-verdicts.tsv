@@ -37,28 +37,30 @@ examples/autovalidate.vyrn	where$pRange	yes	yes, emulated Int64
 examples/autovalidate.vyrn	where$cRange	no, it calls `panic`	no, its effect set is trap
 examples/benching.vyrn	hashTo	yes	yes, emulated Int64
 examples/benching.vyrn	main	yes	no, its effect set is write-output
-examples/bin/client/boot.vyrn	oneIssue	yes	no, its effect set is alloc
-examples/bin/client/boot.vyrn	view	yes	no, its effect set is alloc, module-state
-examples/bin/client/boot.vyrn	onPastesCreate	yes	no, its effect set is alloc, module-state
-examples/bin/client/boot.vyrn	afterCreate	yes	no, its effect set is alloc, module-state
-examples/bin/client/boot.vyrn	goToPaste	yes	no, its effect set is alloc, module-state
-examples/bin/client/boot.vyrn	setIssues	yes	no, its effect set is alloc, module-state
-examples/bin/client/boot.vyrn	setDraftTitle	yes	no, its effect set is alloc, module-state
-examples/bin/client/boot.vyrn	setDraftBody	yes	no, its effect set is alloc, module-state
-examples/bin/client/boot.vyrn	setDraftLang	yes	no, its effect set is alloc, module-state
-examples/bin/client/boot.vyrn	submitCreate	no, it calls `pastesCreate`, which is not trap-free	no, its effect set is alloc, extern, module-state, trap
+examples/bin/client/boot.vyrn	view	yes	no, its effect set is alloc, extern, module-state, trap
 examples/bin/client/boot.vyrn	takeNav	yes	no, its effect set is alloc, module-state
-examples/bin/client/boot.vyrn	vyrnView	no, it calls `derive$json$jsonEncoders$t62d5a5c67072e4b3`, which is not trap-free	no, its effect set is alloc, module-state, trap
-examples/bin/client/boot.vyrn	vyrnPatch	no, it calls `diff`, which is not trap-free	no, its effect set is alloc, module-state, trap
+examples/bin/client/boot.vyrn	vyrnPatch	no, it calls `patchView`, which is not trap-free	no, its effect set is alloc, extern, module-state, trap
+examples/bin/client/boot.vyrn	vyrnView	no, it calls `mountedView`, which is not trap-free	no, its effect set is alloc, module-state, trap
+examples/bin/client/boot.vyrn	vyrnEvent	no, it calls `fireEvent`, which is not trap-free	no, its effect set is alloc, extern, module-state, trap
 examples/bin/client/boot.vyrn	vyrnRenderPage	no, it calls `renderPage`, which is not trap-free	no, its effect set is alloc, module-state, trap
 examples/bin/client/boot.vyrn	vyrnResolvePage	no, it calls `resolvePage`, which is not trap-free	no, its effect set is alloc, trap
 examples/bin/client/boot.vyrn	main	yes	yes, emulated Int64
-examples/bin/client/boot.vyrn	Attr.eq	yes	no, `self` is Attr, not an integer, Bool or a read array of one
+examples/bin/client/draft.vyrn	oneIssue	yes	no, its effect set is alloc
+examples/bin/client/draft.vyrn	onPastesCreate	yes	no, its effect set is alloc, module-state
+examples/bin/client/draft.vyrn	afterCreate	yes	no, its effect set is alloc, module-state
+examples/bin/client/draft.vyrn	goToPaste	yes	no, its effect set is alloc, module-state
+examples/bin/client/draft.vyrn	setIssues	yes	no, its effect set is alloc, module-state
+examples/bin/client/draft.vyrn	setDraftTitle	yes	no, its effect set is alloc, module-state
+examples/bin/client/draft.vyrn	setDraftBody	yes	no, its effect set is alloc, module-state
+examples/bin/client/draft.vyrn	setDraftLang	yes	no, its effect set is alloc, module-state
+examples/bin/client/draft.vyrn	submitCreate	no, it calls `pastesCreate`, which is not trap-free	no, its effect set is alloc, extern, module-state, trap
+examples/bin/client/draft.vyrn	takeTarget	yes	no, its effect set is alloc, module-state
+examples/bin/client/draft.vyrn	draft	yes	no, its effect set is alloc, module-state
+examples/bin/client/draft.vyrn	draftIssues	yes	no, its effect set is alloc, module-state
 examples/bin/server.vyrn	runMiddleware	no, it calls a function value	no, its effect set is alloc, write-output, fs-write, clock, random, module-state, trap
 examples/bin/server.vyrn	handle	no, it calls `runMiddleware`, which is not trap-free	no, its effect set is alloc, write-output, fs-write, clock, random, serve, module-state, trap
 examples/bin/server.vyrn	routed	no, it calls `mount`, which is not trap-free	no, its effect set is alloc, write-output, fs-write, clock, random, serve, module-state, trap
 examples/bin/server.vyrn	main	no, it calls `handle`, which is not trap-free	no, its effect set is alloc, write-output, fs-write, clock, random, serve, module-state, trap
-examples/bin/server.vyrn	Attr.eq	yes	no, `self` is Attr, not an integer, Bool or a read array of one
 examples/bin/server/api/pastes.http.vyrn	routes	no, it calls `recent`, which is not trap-free	no, its effect set is alloc, trap
 examples/bin/server/api/pastes.http.vyrn	tailStep	no, it calls `cursorGet`, which is not trap-free	no, its effect set is alloc, module-state, trap
 examples/bin/server/api/pastes.http.vyrn	tail	yes	no, its effect set is alloc, module-state, trap
@@ -125,6 +127,11 @@ examples/bounded_call_dispatches_through_the_bounds_protocol.vyrn	P.keep	yes	no,
 examples/bounded_call_dispatches_through_the_bounds_protocol.vyrn	P.keep	yes	no, `self` is P, not an integer, Bool or a read array of one
 examples/bounded_call_dispatches_through_the_bounds_protocol.vyrn	eats	yes	no, its effect set is alloc
 examples/bounded_call_dispatches_through_the_bounds_protocol.vyrn	keeps	yes	no, `x` is P, not an integer, Bool or a read array of one
+examples/boundgenericimpl.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/boundgenericimpl.vyrn	String.label	yes	no, its effect set is alloc
+examples/boundgenericimpl.vyrn	Option.label	yes	no, its effect set is alloc
+examples/boundgenericimpl.vyrn	called	yes	no, its effect set is alloc, write-output
+examples/boundgenericimpl.vyrn	show	yes	no, its effect set is alloc, write-output
 examples/branch.vyrn	main	yes	yes, emulated Int64
 examples/branchtypes.vyrn	addOne	yes	yes, emulated Int64
 examples/branchtypes.vyrn	first	yes	no, the value of line 12 is Option<Int64>, not an integer, Bool or a read array of one
@@ -322,11 +329,11 @@ examples/domdemo.vyrn	onType	yes	no, its effect set is alloc, module-state
 examples/domdemo.vyrn	onTick	yes	no, its effect set is module-state
 examples/domdemo.vyrn	toggleTimer	yes	no, its effect set is module-state
 examples/domdemo.vyrn	rotate	no, it keeps an index check	no, its effect set is alloc, module-state
-examples/domdemo.vyrn	vyrnView	no, it calls `derive$json$jsonEncoders$t62d5a5c67072e4b3`, which is not trap-free	no, its effect set is alloc, module-state, trap
-examples/domdemo.vyrn	vyrnPatch	no, it calls `diff`, which is not trap-free	no, its effect set is alloc, module-state, trap
-examples/domdemo.vyrn	vyrnSubs	no, it calls `derive$json$jsonEncoders$tf1dc4bb48ad62c4c`, which is not trap-free	no, its effect set is alloc, module-state, trap
+examples/domdemo.vyrn	vyrnPatch	no, it calls `patchView`, which is not trap-free	no, its effect set is alloc, module-state, trap
+examples/domdemo.vyrn	vyrnView	no, it calls `mountedView`, which is not trap-free	no, its effect set is alloc, module-state, trap
+examples/domdemo.vyrn	vyrnEvent	no, it calls `fireEvent`, which is not trap-free	no, its effect set is alloc, module-state
+examples/domdemo.vyrn	vyrnSubs	no, it calls `subscribeTo`, which is not trap-free	no, its effect set is alloc, module-state, trap
 examples/domdemo.vyrn	main	no, it calls `rotate`, which is not trap-free	no, its effect set is alloc, write-output, module-state, trap
-examples/domdemo.vyrn	Attr.eq	yes	no, `self` is Attr, not an integer, Bool or a read array of one
 examples/dot_call_through_a_local_fn_value.vyrn	inc	yes	yes, emulated Int64
 examples/dot_call_through_a_local_fn_value.vyrn	count	yes	yes, emulated Int64
 examples/dot_call_through_a_local_fn_value.vyrn	shout	yes	no, its effect set is gen-only
@@ -495,7 +502,7 @@ examples/fromstring.vyrn	made	yes	no, its effect set is alloc
 examples/fromstring.vyrn	main	yes	no, its effect set is alloc, write-output, module-state
 examples/fromstring.vyrn	Name.fromString	yes	no, its effect set is alloc
 examples/fromstring.vyrn	Name.add	yes	no, its effect set is alloc
-examples/fullstack/client/boot.vyrn	parseId	no, it calls `derive$jsondec$jsonDecoders$t7ead28b954edc299`, which is not trap-free	no, its effect set is alloc
+examples/fullstack/client/boot.vyrn	parseId	yes	no, `s` is String, not an integer, Bool or a read array of one
 examples/fullstack/client/boot.vyrn	setUser	yes	no, its effect set is alloc, module-state
 examples/fullstack/client/boot.vyrn	setIssues	yes	no, its effect set is alloc, module-state
 examples/fullstack/client/boot.vyrn	renderIssues	no, it keeps an index check	no, its effect set is alloc
@@ -503,28 +510,25 @@ examples/fullstack/client/boot.vyrn	showCreated	yes	no, its effect set is alloc,
 examples/fullstack/client/boot.vyrn	onGetUser	no, it calls `renderIssues`, which is not trap-free	no, its effect set is alloc, module-state
 examples/fullstack/client/boot.vyrn	onCreateUser	no, it calls `renderIssues`, which is not trap-free	no, its effect set is alloc, module-state
 examples/fullstack/client/boot.vyrn	onDeleteUser	no, it calls `renderIssues`, which is not trap-free	no, its effect set is alloc, module-state
-examples/fullstack/client/boot.vyrn	view	yes	no, its effect set is alloc, module-state
+examples/fullstack/client/boot.vyrn	view	yes	no, its effect set is alloc, extern, module-state, trap
 examples/fullstack/client/boot.vyrn	setId	yes	no, its effect set is alloc, module-state
 examples/fullstack/client/boot.vyrn	loadUser	no, it calls `usersById`, which is not trap-free	no, its effect set is alloc, extern, module-state, trap
 examples/fullstack/client/boot.vyrn	removeUser	no, it calls `usersDel`, which is not trap-free	no, its effect set is alloc, extern, module-state, trap
 examples/fullstack/client/boot.vyrn	showServerIssues	no, it calls `renderIssues`, which is not trap-free	no, its effect set is alloc, module-state
-examples/fullstack/client/boot.vyrn	vyrnView	no, it calls `derive$json$jsonEncoders$t62d5a5c67072e4b3`, which is not trap-free	no, its effect set is alloc, module-state, trap
-examples/fullstack/client/boot.vyrn	vyrnPatch	no, it calls `diff`, which is not trap-free	no, its effect set is alloc, module-state, trap
+examples/fullstack/client/boot.vyrn	vyrnPatch	no, it calls `patchView`, which is not trap-free	no, its effect set is alloc, extern, module-state, trap
+examples/fullstack/client/boot.vyrn	vyrnView	no, it calls `mountedView`, which is not trap-free	no, its effect set is alloc, module-state, trap
+examples/fullstack/client/boot.vyrn	vyrnEvent	no, it calls `fireEvent`, which is not trap-free	no, its effect set is alloc, extern, module-state, trap
 examples/fullstack/client/boot.vyrn	main	yes	yes, emulated Int64
-examples/fullstack/client/boot.vyrn	Attr.eq	yes	no, `self` is Attr, not an integer, Bool or a read array of one
 examples/fullstack/server.vyrn	handle	no, it calls `route`, which is not trap-free	no, its effect set is alloc, module-state, trap
 examples/fullstack/server.vyrn	main	no, it calls `handle`, which is not trap-free	no, its effect set is alloc, write-output, module-state, trap
-examples/fullstack/server.vyrn	Attr.eq	yes	no, `self` is Attr, not an integer, Bool or a read array of one
 examples/fullstack/server/api/users.http.vyrn	routes	no, it calls `byId`, which is not trap-free	no, its effect set is alloc, trap
 examples/fullstack/server/api/users.vyrn	byId	yes	no, its effect set is alloc
 examples/fullstack/server/api/users.vyrn	create	yes	no, its effect set is alloc
 examples/fullstack/server/api/users.vyrn	del	yes	no, its effect set is alloc
 examples/fullstack/server/pages/index.vyrn	page	yes	no, its effect set is alloc
-examples/fullstack/server/pages/index.vyrn	Attr.eq	yes	no, `self` is Attr, not an integer, Bool or a read array of one
 examples/fullstack/server/pages/users/[id].vyrn	data	yes	no, its effect set is alloc
 examples/fullstack/server/pages/users/[id].vyrn	fetchUser	yes	no, its effect set is alloc
 examples/fullstack/server/pages/users/[id].vyrn	page	yes	no, its effect set is alloc
-examples/fullstack/server/pages/users/[id].vyrn	Attr.eq	yes	no, `self` is Attr, not an integer, Bool or a read array of one
 examples/fullstack/shared/wire.vyrn	where$pAge	yes	yes, emulated Int64
 examples/fullstack/shared/wire.vyrn	where$cAge	no, it calls `panic`	no, its effect set is trap
 examples/fullstack/shared/wire.vyrn	where$pUsername	yes	no, `value` is String, not an integer, Bool or a read array of one
@@ -577,12 +581,11 @@ examples/herofield.vyrn	parityReport	no, it calls `frame`, which is not trap-fre
 examples/herofield.vyrn	main	no, it calls `parityReport`, which is not trap-free	no, its effect set is alloc, write-output, trap
 examples/htmlrefuse.vyrn	untrusted	yes	no, the result is String, not an integer, Bool or a read array of one
 examples/htmlrefuse.vyrn	main	no, it calls `toHtmlString`, which is not trap-free	no, its effect set is alloc, write-output, trap
-examples/htmlrefuse.vyrn	Attr.eq	yes	no, `self` is Attr, not an integer, Bool or a read array of one
-examples/htmltree.vyrn	itemRow	yes	no, its effect set is alloc
-examples/htmltree.vyrn	cartBody	yes	no, its effect set is alloc
+examples/htmltree.vyrn	removeItem	yes	no, its effect set is alloc, write-output
+examples/htmltree.vyrn	itemRow	yes	no, its effect set is alloc, write-output
+examples/htmltree.vyrn	cartBody	yes	no, its effect set is alloc, write-output
 examples/htmltree.vyrn	declaredCopies	no, it calls `toHtmlString`, which is not trap-free	no, its effect set is alloc, write-output, trap
 examples/htmltree.vyrn	main	no, it calls `toHtmlString`, which is not trap-free	no, its effect set is alloc, write-output, trap
-examples/htmltree.vyrn	Attr.eq	yes	no, `self` is Attr, not an integer, Bool or a read array of one
 examples/i18ndemo.vyrn	lookup	yes	no, its effect set is alloc, module-state
 examples/i18ndemo.vyrn	main	yes	no, its effect set is alloc, write-output, module-state
 examples/i18ndemo.vyrn	where$pNavSection	yes	no, `value` is String, not an integer, Bool or a read array of one
@@ -955,18 +958,13 @@ examples/ownership.vyrn	greetingLen	yes	no, its effect set is alloc
 examples/ownership.vyrn	fullName	yes	no, its effect set is alloc
 examples/ownership.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/pages/index.vyrn	page	yes	no, its effect set is alloc
-examples/pages/index.vyrn	Attr.eq	yes	no, `self` is Attr, not an integer, Bool or a read array of one
 examples/pages/items/[id].vyrn	page	yes	no, its effect set is alloc
-examples/pages/items/[id].vyrn	Attr.eq	yes	no, `self` is Attr, not an integer, Bool or a read array of one
 examples/pages/items/index.vyrn	page	yes	no, its effect set is alloc
-examples/pages/items/index.vyrn	Attr.eq	yes	no, `self` is Attr, not an integer, Bool or a read array of one
 examples/pages/users/[id].vyrn	data	yes	no, its effect set is alloc
 examples/pages/users/[id].vyrn	fetchUser	yes	no, its effect set is alloc
 examples/pages/users/[id].vyrn	page	yes	no, its effect set is alloc
-examples/pages/users/[id].vyrn	Attr.eq	yes	no, `self` is Attr, not an integer, Bool or a read array of one
 examples/pagesdemo.vyrn	show	no, it calls `route`, which is not trap-free	no, its effect set is alloc, write-output, trap
 examples/pagesdemo.vyrn	main	no, it calls `show`, which is not trap-free	no, its effect set is alloc, write-output, trap
-examples/pagesdemo.vyrn	Attr.eq	yes	no, `self` is Attr, not an integer, Bool or a read array of one
 examples/part_of_a_temporary.vyrn	pair	yes	no, its effect set is alloc
 examples/part_of_a_temporary.vyrn	other	yes	no, its effect set is alloc
 examples/part_of_a_temporary.vyrn	line	yes	no, its effect set is alloc
@@ -984,7 +982,6 @@ examples/patchdemo.vyrn	main	no, it calls `show`, which is not trap-free	no, its
 examples/patchdemo.vyrn	listOf	yes	no, its effect set is alloc
 examples/patchdemo.vyrn	patched	no, it keeps an index check	no, its effect set is alloc
 examples/patchdemo.vyrn	spliced	no, it keeps an index check	no, its effect set is alloc
-examples/patchdemo.vyrn	Attr.eq	yes	no, `self` is Attr, not an integer, Bool or a read array of one
 examples/payloadkey.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/payloadkey.vyrn	Shape.hash	yes	no, `self` is Shape, not an integer, Bool or a read array of one
 examples/payloadkey.vyrn	Shape.eq	yes	no, `self` is Shape, not an integer, Bool or a read array of one
@@ -1192,57 +1189,63 @@ examples/shadowing.vyrn	applyTo	no, it calls a function value	no, it is not trap
 examples/shadowing.vyrn	shadowedByLambdaParam	no, it calls `applyTo`, which is not trap-free	no, its effect set is alloc, write-output
 examples/shadowing.vyrn	shadowedStringIsStillFreed	yes	no, its effect set is alloc, write-output
 examples/shadowing.vyrn	main	no, it calls `shadowedByLambdaParam`, which is not trap-free	no, its effect set is alloc, write-output
-examples/shelf/client/boot.vyrn	parseId	no, it calls `derive$jsondec$jsonDecoders$td26b40f9d46f6953`, which is not trap-free	no, its effect set is alloc
-examples/shelf/client/boot.vyrn	tagsText	yes	no, its effect set is alloc
-examples/shelf/client/boot.vyrn	renderIssues	yes	no, its effect set is alloc
+examples/shelf/client/boot.vyrn	parseId	yes	no, `s` is String, not an integer, Bool or a read array of one
 examples/shelf/client/boot.vyrn	labels	yes	no, its effect set is alloc, module-state
-examples/shelf/client/boot.vyrn	bookViews	yes	no, its effect set is alloc, module-state
-examples/shelf/client/boot.vyrn	histogram	yes	no, its effect set is alloc
-examples/shelf/client/boot.vyrn	tagViews	yes	no, its effect set is alloc, module-state
-examples/shelf/client/boot.vyrn	listView	yes	no, its effect set is alloc, module-state
+examples/shelf/client/boot.vyrn	listView	yes	no, its effect set is alloc, extern, module-state, trap
 examples/shelf/client/boot.vyrn	detailView	yes	no, its effect set is alloc, module-state
-examples/shelf/client/boot.vyrn	view	yes	no, its effect set is alloc, module-state
-examples/shelf/client/boot.vyrn	onListBooks	yes	no, its effect set is alloc, module-state
-examples/shelf/client/boot.vyrn	setBooks	yes	no, its effect set is alloc, module-state
-examples/shelf/client/boot.vyrn	onGetBook	yes	no, its effect set is alloc, module-state
-examples/shelf/client/boot.vyrn	showDetail	yes	no, its effect set is alloc, module-state
-examples/shelf/client/boot.vyrn	fillDetail	yes	no, its effect set is alloc, module-state
-examples/shelf/client/boot.vyrn	setDetailStatus	yes	no, its effect set is alloc, module-state
-examples/shelf/client/boot.vyrn	onAddBook	no, it calls `afterAdd`, which is not trap-free	no, its effect set is alloc, extern, module-state
-examples/shelf/client/boot.vyrn	afterAdd	no, it calls `addSucceeded`, which is not trap-free	no, its effect set is alloc, extern, module-state
-examples/shelf/client/boot.vyrn	addSucceeded	no, it calls `refetch`, which is not trap-free	no, its effect set is alloc, extern, module-state
-examples/shelf/client/boot.vyrn	onDeleteBook	no, it calls `afterDelete`, which is not trap-free	no, its effect set is alloc, extern, module-state
-examples/shelf/client/boot.vyrn	afterDelete	no, it calls `refetchClear`, which is not trap-free	no, its effect set is alloc, extern, module-state
-examples/shelf/client/boot.vyrn	refetchClear	no, it calls `refetch`, which is not trap-free	no, its effect set is alloc, extern, module-state
-examples/shelf/client/boot.vyrn	onRateBook	no, it calls `afterRate`, which is not trap-free	no, its effect set is alloc, extern, module-state
-examples/shelf/client/boot.vyrn	afterRate	no, it calls `refetch`, which is not trap-free	no, its effect set is alloc, extern, module-state
-examples/shelf/client/boot.vyrn	setIssues	yes	no, its effect set is alloc, module-state
-examples/shelf/client/boot.vyrn	refetch	no, it calls `booksBrowse`, which is not trap-free	no, its effect set is alloc, extern, module-state
-examples/shelf/client/boot.vyrn	bootList	no, it calls `refetch`, which is not trap-free	no, its effect set is alloc, extern, module-state
-examples/shelf/client/boot.vyrn	bootDetail	no, it calls `booksById`, which is not trap-free	no, its effect set is alloc, extern, module-state, trap
-examples/shelf/client/boot.vyrn	setDraftTitle	yes	no, its effect set is alloc, module-state
-examples/shelf/client/boot.vyrn	setDraftUrl	yes	no, its effect set is alloc, module-state
-examples/shelf/client/boot.vyrn	setDraftTags	yes	no, its effect set is alloc, module-state
-examples/shelf/client/boot.vyrn	submitAdd	no, it calls `booksAdd`, which is not trap-free	no, its effect set is alloc, extern, module-state, trap
-examples/shelf/client/boot.vyrn	askDelete	no, it calls `parseId`, which is not trap-free	no, its effect set is alloc, module-state
-examples/shelf/client/boot.vyrn	cancelDelete	yes	no, its effect set is module-state
-examples/shelf/client/boot.vyrn	confirmDelete	no, it calls `deleteById`, which is not trap-free	no, its effect set is alloc, extern, module-state, trap
-examples/shelf/client/boot.vyrn	deleteById	no, it calls `booksDel`, which is not trap-free	no, its effect set is alloc, extern, module-state, trap
-examples/shelf/client/boot.vyrn	cycleRate	no, it calls `booksRate`, which is not trap-free	no, its effect set is alloc, extern, module-state, trap
-examples/shelf/client/boot.vyrn	nextRating	yes	no, its effect set is module-state
-examples/shelf/client/boot.vyrn	showServerIssues	no, it calls `derive$jsondec$jsonDecoders$t1c738c01737dd8fc`, which is not trap-free	no, its effect set is alloc, module-state
-examples/shelf/client/boot.vyrn	setFilter	yes	no, its effect set is alloc, module-state
-examples/shelf/client/boot.vyrn	clearFilter	yes	no, its effect set is module-state
-examples/shelf/client/boot.vyrn	toggleLang	yes	no, its effect set is module-state
-examples/shelf/client/boot.vyrn	vyrnView	no, it calls `derive$json$jsonEncoders$t62d5a5c67072e4b3`, which is not trap-free	no, its effect set is alloc, module-state, trap
-examples/shelf/client/boot.vyrn	vyrnPatch	no, it calls `diff`, which is not trap-free	no, its effect set is alloc, module-state, trap
+examples/shelf/client/boot.vyrn	view	yes	no, its effect set is alloc, extern, module-state, trap
+examples/shelf/client/boot.vyrn	bootList	no, it calls `openList`, which is not trap-free	no, its effect set is alloc, extern, module-state
+examples/shelf/client/boot.vyrn	bootDetail	no, it calls `openDetail`, which is not trap-free	no, its effect set is alloc, extern, module-state, trap
+examples/shelf/client/boot.vyrn	showServerIssues	no, it calls `showIssues`, which is not trap-free	no, its effect set is alloc, module-state
+examples/shelf/client/boot.vyrn	vyrnPatch	no, it calls `patchView`, which is not trap-free	no, its effect set is alloc, extern, module-state, trap
+examples/shelf/client/boot.vyrn	vyrnView	no, it calls `mountedView`, which is not trap-free	no, its effect set is alloc, module-state, trap
+examples/shelf/client/boot.vyrn	vyrnEvent	no, it calls `fireEvent`, which is not trap-free	no, its effect set is alloc, extern, module-state, trap
 examples/shelf/client/boot.vyrn	main	yes	yes, emulated Int64
-examples/shelf/client/boot.vyrn	Attr.eq	yes	no, `self` is Attr, not an integer, Bool or a read array of one
+examples/shelf/client/store.vyrn	tagsText	yes	no, its effect set is alloc
+examples/shelf/client/store.vyrn	renderIssues	yes	no, its effect set is alloc
+examples/shelf/client/store.vyrn	bookViews	yes	no, its effect set is alloc, module-state
+examples/shelf/client/store.vyrn	histogram	yes	no, its effect set is alloc
+examples/shelf/client/store.vyrn	tagViews	yes	no, its effect set is alloc, module-state
+examples/shelf/client/store.vyrn	onListBooks	yes	no, its effect set is alloc, module-state
+examples/shelf/client/store.vyrn	setBooks	yes	no, its effect set is alloc, module-state
+examples/shelf/client/store.vyrn	onGetBook	yes	no, its effect set is alloc, module-state
+examples/shelf/client/store.vyrn	showDetail	yes	no, its effect set is alloc, module-state
+examples/shelf/client/store.vyrn	fillDetail	yes	no, its effect set is alloc, module-state
+examples/shelf/client/store.vyrn	setDetailStatus	yes	no, its effect set is alloc, module-state
+examples/shelf/client/store.vyrn	onAddBook	no, it calls `afterAdd`, which is not trap-free	no, its effect set is alloc, extern, module-state
+examples/shelf/client/store.vyrn	afterAdd	no, it calls `addSucceeded`, which is not trap-free	no, its effect set is alloc, extern, module-state
+examples/shelf/client/store.vyrn	addSucceeded	no, it calls `refetch`, which is not trap-free	no, its effect set is alloc, extern, module-state
+examples/shelf/client/store.vyrn	onDeleteBook	no, it calls `afterDelete`, which is not trap-free	no, its effect set is alloc, extern, module-state
+examples/shelf/client/store.vyrn	afterDelete	no, it calls `refetchClear`, which is not trap-free	no, its effect set is alloc, extern, module-state
+examples/shelf/client/store.vyrn	refetchClear	no, it calls `refetch`, which is not trap-free	no, its effect set is alloc, extern, module-state
+examples/shelf/client/store.vyrn	onRateBook	no, it calls `afterRate`, which is not trap-free	no, its effect set is alloc, extern, module-state
+examples/shelf/client/store.vyrn	afterRate	no, it calls `refetch`, which is not trap-free	no, its effect set is alloc, extern, module-state
+examples/shelf/client/store.vyrn	setIssues	yes	no, its effect set is alloc, module-state
+examples/shelf/client/store.vyrn	refetch	no, it calls `booksBrowse`, which is not trap-free	no, its effect set is alloc, extern, module-state
+examples/shelf/client/store.vyrn	openList	no, it calls `refetch`, which is not trap-free	no, its effect set is alloc, extern, module-state
+examples/shelf/client/store.vyrn	openDetail	no, it calls `booksById`, which is not trap-free	no, its effect set is alloc, extern, module-state, trap
+examples/shelf/client/store.vyrn	setDraftTitle	yes	no, its effect set is alloc, module-state
+examples/shelf/client/store.vyrn	setDraftUrl	yes	no, its effect set is alloc, module-state
+examples/shelf/client/store.vyrn	setDraftTags	yes	no, its effect set is alloc, module-state
+examples/shelf/client/store.vyrn	submitAdd	no, it calls `booksAdd`, which is not trap-free	no, its effect set is alloc, extern, module-state, trap
+examples/shelf/client/store.vyrn	askDelete	yes	no, its effect set is module-state
+examples/shelf/client/store.vyrn	cancelDelete	yes	no, its effect set is module-state
+examples/shelf/client/store.vyrn	confirmDelete	no, it calls `booksDel`, which is not trap-free	no, its effect set is alloc, extern, module-state, trap
+examples/shelf/client/store.vyrn	cycleRate	no, it calls `booksRate`, which is not trap-free	no, its effect set is alloc, extern, module-state, trap
+examples/shelf/client/store.vyrn	nextRating	yes	no, its effect set is module-state
+examples/shelf/client/store.vyrn	showIssues	no, it calls `derive$jsondec$jsonDecoders$t1c738c01737dd8fc`, which is not trap-free	no, its effect set is alloc, module-state
+examples/shelf/client/store.vyrn	setFilter	yes	no, its effect set is alloc, module-state
+examples/shelf/client/store.vyrn	clearFilter	yes	no, its effect set is module-state
+examples/shelf/client/store.vyrn	toggleLang	yes	no, its effect set is module-state
+examples/shelf/client/store.vyrn	inDetail	yes	no, its effect set is module-state
+examples/shelf/client/store.vyrn	detail	yes	no, its effect set is alloc, module-state
+examples/shelf/client/store.vyrn	draft	yes	no, its effect set is alloc, module-state
+examples/shelf/client/store.vyrn	issueText	yes	no, its effect set is alloc, module-state
+examples/shelf/client/store.vyrn	bookCount	yes	no, its effect set is module-state
 examples/shelf/server.vyrn	runMiddleware	no, it calls a function value	no, its effect set is alloc, write-output, module-state
 examples/shelf/server.vyrn	handle	no, it calls `runMiddleware`, which is not trap-free	no, its effect set is alloc, write-output, module-state, trap
 examples/shelf/server.vyrn	routed	no, it calls `graphqlHandle`, which is not trap-free	no, its effect set is alloc, module-state, trap
 examples/shelf/server.vyrn	main	no, it calls `handle`, which is not trap-free	no, its effect set is alloc, write-output, module-state, trap
-examples/shelf/server.vyrn	Attr.eq	yes	no, `self` is Attr, not an integer, Bool or a read array of one
 examples/shelf/server/api/books.vyrn	browse	yes	no, its effect set is alloc, module-state
 examples/shelf/server/api/books.vyrn	byId	yes	no, its effect set is alloc, module-state
 examples/shelf/server/api/books.vyrn	add	yes	no, its effect set is alloc, module-state
@@ -1250,13 +1253,10 @@ examples/shelf/server/api/books.vyrn	del	yes	no, its effect set is alloc, module
 examples/shelf/server/api/books.vyrn	rate	no, it calls `rateBook`, which is not trap-free	no, its effect set is alloc, module-state
 examples/shelf/server/api/books.vyrn	tags	yes	no, its effect set is alloc, module-state
 examples/shelf/server/routes/about.vyrn	page	yes	no, its effect set is alloc, module-state
-examples/shelf/server/routes/about.vyrn	Attr.eq	yes	no, `self` is Attr, not an integer, Bool or a read array of one
 examples/shelf/server/routes/books/[id].vyrn	data	yes	no, its effect set is alloc
 examples/shelf/server/routes/books/[id].vyrn	fetchBook	yes	no, its effect set is alloc, module-state
 examples/shelf/server/routes/books/[id].vyrn	page	yes	no, its effect set is alloc, module-state
-examples/shelf/server/routes/books/[id].vyrn	Attr.eq	yes	no, `self` is Attr, not an integer, Bool or a read array of one
 examples/shelf/server/routes/index.vyrn	page	yes	no, its effect set is alloc, module-state
-examples/shelf/server/routes/index.vyrn	Attr.eq	yes	no, `self` is Attr, not an integer, Bool or a read array of one
 examples/shelf/server/store.vyrn	copyBook	yes	no, its effect set is alloc
 examples/shelf/server/store.vyrn	listBooks	yes	no, its effect set is alloc, module-state
 examples/shelf/server/store.vyrn	getBook	yes	no, its effect set is alloc, module-state
@@ -1271,7 +1271,6 @@ examples/shelf/server/view.vyrn	homePage	yes	no, its effect set is alloc, module
 examples/shelf/server/view.vyrn	pluralRow	yes	no, its effect set is alloc, module-state
 examples/shelf/server/view.vyrn	aboutPage	yes	no, its effect set is alloc, module-state
 examples/shelf/server/view.vyrn	detailPage	yes	no, its effect set is alloc, module-state
-examples/shelf/server/view.vyrn	Attr.eq	yes	no, `self` is Attr, not an integer, Bool or a read array of one
 examples/shelf/shared/util.vyrn	splitTrim	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
 examples/shelf/shared/wire.vyrn	where$pBookId	yes	yes, emulated Int64
 examples/shelf/shared/wire.vyrn	where$cBookId	no, it calls `panic`	no, its effect set is trap
@@ -1520,7 +1519,6 @@ examples/tryplace.vyrn	ensureSlab	yes	no, its effect set is alloc, module-state
 examples/tryplace.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output, module-state, trap
 examples/twdemo.vyrn	badge	no, it calls `toHtmlString`, which is not trap-free	no, its effect set is alloc, trap
 examples/twdemo.vyrn	main	no, it calls `badge`, which is not trap-free	no, its effect set is alloc, write-output, trap
-examples/twdemo.vyrn	Attr.eq	yes	no, `self` is Attr, not an integer, Bool or a read array of one
 examples/unionfind.vyrn	forest	yes	no, its effect set is alloc
 examples/unionfind.vyrn	find	no, it keeps an index check	no, it is not trap-free
 examples/unionfind.vyrn	union	no, it keeps an index check	no, it is not trap-free
@@ -1631,9 +1629,11 @@ examples/vlog.vyrn	where$cMillis	no, it calls `panic`	no, its effect set is trap
 examples/vondemo.vyrn	main	yes	no, its effect set is write-output
 examples/vondemo.vyrn	where$pPort	yes	yes, emulated Int64
 examples/vondemo.vyrn	where$cPort	no, it calls `panic`	no, its effect set is trap
-examples/vyxdemo.vyrn	demo	yes	no, its effect set is alloc
-examples/vyxdemo.vyrn	main	no, it calls `toHtmlString`, which is not trap-free	no, its effect set is alloc, write-output, trap
-examples/vyxdemo.vyrn	Attr.eq	yes	no, `self` is Attr, not an integer, Bool or a read array of one
+examples/vyxcomp/models.vyrn	lastAsked	yes	no, its effect set is alloc, module-state
+examples/vyxcomp/models.vyrn	removeRow	yes	no, its effect set is alloc, module-state
+examples/vyxcomp/models.vyrn	setQty	yes	no, its effect set is alloc, module-state
+examples/vyxdemo.vyrn	demo	yes	no, its effect set is alloc, module-state
+examples/vyxdemo.vyrn	main	no, it calls `toHtmlString`, which is not trap-free	no, its effect set is alloc, write-output, module-state, trap
 examples/waiting.vyrn	wait	yes	no, its effect set is alloc, waits
 examples/waiting.vyrn	pause	yes	no, its effect set is alloc, write-output, waits
 examples/waiting.vyrn	area	yes	no, its effect set is alloc, write-output, waits
@@ -1660,7 +1660,6 @@ site/app/apidoc.vyrn	linked	no, it keeps an index check	no, its effect set is al
 site/app/apidoc.vyrn	summaryOf	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
 site/app/apidoc.vyrn	trusted	yes	no, its effect set is gen-only
 site/app/apidoc.vyrn	apiDocs	no, it calls `exportsOf`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
-site/app/apidoc.vyrn	Attr.eq	yes	no, `self` is Attr, not an integer, Bool or a read array of one
 site/app/bench.vyrn	run1File	yes	no, the result is String, not an integer, Bool or a read array of one
 site/app/bench.vyrn	run1Href	yes	no, its effect set is alloc
 site/app/bench.vyrn	historyFile	yes	no, the result is String, not an integer, Bool or a read array of one
@@ -1736,7 +1735,6 @@ site/app/code.vyrn	terminalHtml	no, it calls `String.split`, which is not trap-f
 site/app/code.vyrn	inlineCode	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
 site/app/code.vyrn	shellOutHtml	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
 site/app/code.vyrn	demoLineHtml	no, it calls `escapeHtml`, which is not trap-free	no, its effect set is alloc, trap
-site/app/code.vyrn	Attr.eq	yes	no, `self` is Attr, not an integer, Bool or a read array of one
 site/app/demo.vyrn	demoPath	yes	no, the result is String, not an integer, Bool or a read array of one
 site/app/demo.vyrn	demoCommand	yes	no, its effect set is alloc
 site/app/demo.vyrn	demoIsFixture	no, it calls `loadDemo`, which is not trap-free	no, its effect set is alloc, fs-read, module-state
@@ -1750,13 +1748,11 @@ site/app/demohl.vyrn	stepsOf	no, it keeps an index check	no, its effect set is a
 site/app/demohl.vyrn	fieldAfter	no, it keeps an index check	no, its effect set is alloc, trap
 site/app/demohl.vyrn	unescapeJson	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
 site/app/demohl.vyrn	looksLikeSource	yes	no, its effect set is alloc
-site/app/demohl.vyrn	Attr.eq	yes	no, `self` is Attr, not an integer, Bool or a read array of one
 site/app/deps.vyrn	usesOf	no, it calls `importsOf`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
 site/app/deps.vyrn	dirsOf	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, fs-list, trap
 site/app/deps.vyrn	walk	no, it calls `dirsOf`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
 site/app/deps.vyrn	depthOf	yes	no, its effect set is alloc
 site/app/deps.vyrn	moduleDeps	no, it calls `vyrnStems`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
-site/app/deps.vyrn	Attr.eq	yes	no, `self` is Attr, not an integer, Bool or a read array of one
 site/app/docs.vyrn	apiModules	yes	no, its effect set is alloc
 site/app/docs.vyrn	groupOf	yes	no, its effect set is alloc
 site/app/docs.vyrn	groupDefs	yes	no, its effect set is alloc
@@ -1770,7 +1766,6 @@ site/app/docs.vyrn	apiTests	yes	no, its effect set is alloc
 site/app/docs.vyrn	apiHref	no, it calls `hrefOf`, which is not trap-free	no, its effect set is alloc, trap
 site/app/docs.vyrn	apiSource	yes	no, its effect set is alloc
 site/app/docs.vyrn	apiSourceLine	yes	no, its effect set is alloc
-site/app/docs.vyrn	Attr.eq	yes	no, `self` is Attr, not an integer, Bool or a read array of one
 site/app/docshell.vyrn		does not check	does not check
 site/app/editors.vyrn	extensionDir	yes	no, the result is String, not an integer, Bool or a read array of one
 site/app/editors.vyrn	serverDir	yes	no, the result is String, not an integer, Bool or a read array of one
@@ -1791,7 +1786,6 @@ site/app/editors.vyrn	otherClose	yes	no, the result is String, not an integer, B
 site/app/editors.vyrn	features	yes	no, its effect set is alloc
 site/app/editors.vyrn	steps	yes	no, its effect set is alloc
 site/app/editors.vyrn	implHref	yes	no, its effect set is alloc
-site/app/editors.vyrn	Attr.eq	yes	no, `self` is Attr, not an integer, Bool or a read array of one
 site/app/facts.vyrn	contentLines	no, it calls `String.lines`, which is not trap-free	no, its effect set is alloc, fs-read, trap
 site/app/facts.vyrn	releaseTagOf	no, it calls `releaseField`, which is not trap-free	no, its effect set is alloc, fs-read, trap
 site/app/facts.vyrn	releaseField	no, it calls `contentLines`, which is not trap-free	no, its effect set is alloc, fs-read, trap
@@ -1809,7 +1803,6 @@ site/app/feed.vyrn	monthName	yes	no, its effect set is alloc
 site/app/feed.vyrn	feedFault	no, it calls `feedOf`, which is not trap-free	no, its effect set is alloc, trap
 site/app/feed.vyrn	linkFault	no, it calls `timesIn`, which is not trap-free	no, its effect set is alloc, trap
 site/app/feed.vyrn	timesIn	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
-site/app/feed.vyrn	Attr.eq	yes	no, `self` is Attr, not an integer, Bool or a read array of one
 site/app/gensrc.vyrn	quotedList	yes	no, its effect set is alloc, gen-only
 site/app/gensrc.vyrn	branch	yes	no, its effect set is gen-only
 site/app/gensrc.vyrn	lookup	yes	no, its effect set is gen-only
@@ -1858,7 +1851,6 @@ site/app/guide.vyrn	demoFor	no, it calls `demosFor`, which is not trap-free	no, 
 site/app/guide.vyrn	guideUseCount	no, it calls `demosFor`, which is not trap-free	no, its effect set is alloc, trap
 site/app/guide.vyrn	demosFor	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
 site/app/guide.vyrn	outsideCode	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
-site/app/guide.vyrn	Attr.eq	yes	no, `self` is Attr, not an integer, Bool or a read array of one
 site/app/guidecode.vyrn	mainTail	yes	no, the result is String, not an integer, Bool or a read array of one
 site/app/guidecode.vyrn	hasDemo	yes	no, `toks` is Array<Token>, not an integer, Bool or a read array of one
 site/app/guidecode.vyrn	fromAfter	no, it keeps an index check	no, it is not trap-free
@@ -1867,7 +1859,6 @@ site/app/guidecode.vyrn	importsOf	no, it keeps an index check	no, its effect set
 site/app/guidecode.vyrn	callsOf	no, it keeps an index check	no, its effect set is alloc
 site/app/guidecode.vyrn	callsIn	no, it calls `callsOf`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 site/app/guidecode.vyrn	guideCode	no, it calls `importsOf`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
-site/app/guidecode.vyrn	Attr.eq	yes	no, `self` is Attr, not an integer, Bool or a read array of one
 site/app/history.vyrn	readData	no, it calls `parseJson`, which is not trap-free	no, its effect set is alloc, fs-read
 site/app/history.vyrn	textOf	yes	no, its effect set is alloc, fs-read
 site/app/history.vyrn	historyPath	yes	no, the result is String, not an integer, Bool or a read array of one
@@ -1890,9 +1881,7 @@ site/app/hl.vyrn	lineStarts	yes	no, its effect set is alloc
 site/app/hl.vyrn	highlightSrc	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 site/app/hl.vyrn	highlightRows	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 site/app/hl.vyrn	vyrnCode	no, it calls `highlightRows`, which is not trap-free	no, its effect set is alloc, trap, gen-only
-site/app/hl.vyrn	Attr.eq	yes	no, `self` is Attr, not an integer, Bool or a read array of one
 site/app/icons.vyrn	Icon	no, it calls `iconProvider`, which is not trap-free	no, its effect set is alloc, trap, gen-only
-site/app/icons.vyrn	Attr.eq	yes	no, `self` is Attr, not an integer, Bool or a read array of one
 site/app/markdown.vyrn	markdownHtml	no, it keeps an index check	no, its effect set is alloc, trap
 site/app/markdown.vyrn	headingLevel	yes	no, its effect set is alloc
 site/app/markdown.vyrn	listKind	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
@@ -1902,7 +1891,6 @@ site/app/markdown.vyrn	inlineHtml	no, it calls `String.split`, which is not trap
 site/app/markdown.vyrn	boldHtml	no, it keeps an index check	no, its effect set is alloc, trap
 site/app/markdown.vyrn	linksHtml	no, it keeps an index check	no, its effect set is alloc, trap
 site/app/markdown.vyrn	urlOf	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
-site/app/markdown.vyrn	Attr.eq	yes	no, `self` is Attr, not an integer, Bool or a read array of one
 site/app/meta.vyrn	pageMetas	yes	no, its effect set is alloc
 site/app/meta.vyrn	metaOf	yes	no, its effect set is alloc
 site/app/meta.vyrn	hasMeta	yes	no, its effect set is alloc
@@ -1923,7 +1911,6 @@ site/app/nav.vyrn	published	no, it calls `String.substring`, which is not trap-f
 site/app/nav.vyrn	hrefOf	no, it calls `published`, which is not trap-free	no, its effect set is alloc, trap
 site/app/nav.vyrn	upTo	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
 site/app/nav.vyrn	navRows	no, it calls `hrefOf`, which is not trap-free	no, its effect set is alloc, trap
-site/app/nav.vyrn	Attr.eq	yes	no, `self` is Attr, not an integer, Bool or a read array of one
 site/app/packages.vyrn	examplesDir	yes	no, the result is String, not an integer, Bool or a read array of one
 site/app/packages.vyrn	projectSlugs	yes	no, its effect set is alloc, fs-read, fs-list, module-state
 site/app/packages.vyrn	fileText	yes	no, its effect set is alloc, fs-read, module-state
@@ -1951,7 +1938,6 @@ site/app/packages.vyrn	addCommand	no, it calls `offerOf`, which is not trap-free
 site/app/packages.vyrn	artifactsOf	no, it calls `manifestFields`, which is not trap-free	no, its effect set is alloc, fs-read, module-state
 site/app/packages.vyrn	withArtifact	yes	no, its effect set is alloc
 site/app/packages.vyrn	manifestFields	no, it calls `parseJson`, which is not trap-free	no, its effect set is alloc, fs-read, module-state
-site/app/packages.vyrn	Attr.eq	yes	no, `self` is Attr, not an integer, Bool or a read array of one
 site/app/pagemd.vyrn	mdUrl	no, it calls `swapExtension`, which is not trap-free	no, its effect set is alloc, trap
 site/app/pagemd.vyrn	mdName	no, it calls `published`, which is not trap-free	no, its effect set is alloc, trap
 site/app/pagemd.vyrn	swapExtension	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
@@ -1971,7 +1957,6 @@ site/app/pagemd.vyrn	attr	no, it calls `String.substring`, which is not trap-fre
 site/app/pagemd.vyrn	upTo	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
 site/app/pagemd.vyrn	collapse	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, trap
 site/app/pagemd.vyrn	askClaudeUrl	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
-site/app/pagemd.vyrn	Attr.eq	yes	no, `self` is Attr, not an integer, Bool or a read array of one
 site/app/play.vyrn	playExamples	yes	no, its effect set is alloc
 site/app/repo.vyrn	exampleCount	yes	yes, emulated Int64
 site/app/repo.vyrn	stdCount	yes	yes, emulated Int64
@@ -1997,7 +1982,6 @@ site/app/search.vyrn	indexJsonOf	no, it calls `emit`, which is not trap-free	no,
 site/app/search.vyrn	indexName	yes	no, the result is String, not an integer, Bool or a read array of one
 site/app/search.vyrn	sectionCount	yes	no, its effect set is alloc
 site/app/search.vyrn	exportCount	yes	no, its effect set is alloc
-site/app/search.vyrn	Attr.eq	yes	no, `self` is Attr, not an integer, Bool or a read array of one
 site/app/snippets.vyrn	vyrnHtml	yes	no, its effect set is alloc
 site/app/snippets.vyrn	vyrnLine	no, it keeps an index check	no, its effect set is alloc
 site/app/snippets.vyrn	vyrnSource	yes	no, `id` is String, not an integer, Bool or a read array of one
@@ -2006,7 +1990,6 @@ site/app/snippets.vyrn	specSet	no, it calls `typeSpecs`, which is not trap-free	
 site/app/snippets.vyrn	typeSpecs	no, it calls `highlightWith`, which is not trap-free	no, its effect set is alloc, trap
 site/app/snippets.vyrn	memorySpecs	no, it calls `highlightWith`, which is not trap-free	no, its effect set is alloc, trap
 site/app/snippets.vyrn	failureSpecs	no, it calls `highlightWith`, which is not trap-free	no, its effect set is alloc, trap
-site/app/snippets.vyrn	Attr.eq	yes	no, `self` is Attr, not an integer, Bool or a read array of one
 site/app/stdgraph.vyrn	searchRows	no, it calls `stripTags`, which is not trap-free	no, its effect set is alloc, trap
 site/app/stdgraph.vyrn	searchGroups	no, it calls `searchRows`, which is not trap-free	no, its effect set is alloc, trap
 site/app/stdgraph.vyrn	depthOf	yes	no, its effect set is alloc, module-state
@@ -2041,7 +2024,6 @@ site/app/stdgraph.vyrn	usedByModule	yes	no, its effect set is alloc
 site/app/stdgraph.vyrn	graphLede	yes	no, its effect set is alloc
 site/app/stdgraph.vyrn	graphIntro	yes	no, the result is String, not an integer, Bool or a read array of one
 site/app/stdgraph.vyrn	graphCaption	yes	no, its effect set is alloc
-site/app/stdgraph.vyrn	Attr.eq	yes	no, `self` is Attr, not an integer, Bool or a read array of one
 site/export.vyrn		does not check	does not check
 site/guide/arrays.vyrn	demo	yes	no, its effect set is alloc
 site/guide/benches.vyrn	hashTo	yes	yes, emulated Int64
@@ -2072,7 +2054,6 @@ site/guide/hello.vyrn	demo	yes	no, the result is String, not an integer, Bool or
 site/guide/html.vyrn	row	yes	no, its effect set is alloc
 site/guide/html.vyrn	view	yes	no, its effect set is alloc
 site/guide/html.vyrn	demo	no, it calls `toHtmlString`, which is not trap-free	no, its effect set is alloc, trap
-site/guide/html.vyrn	Attr.eq	yes	no, `self` is Attr, not an integer, Bool or a read array of one
 site/guide/imports.vyrn	demo	yes	no, its effect set is alloc
 site/guide/lambdas.vyrn	double	yes	yes, emulated Int64
 site/guide/lambdas.vyrn	demo	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc
@@ -2113,6 +2094,17 @@ std/args.vyrn	positionals	no, it keeps an index check	no, its effect set is allo
 std/args.vyrn	rest	yes	no, its effect set is alloc
 std/arrays.vyrn	Array.includes	yes	no, `self` is Array<String>, not an integer, Bool or a read array of one
 std/assert.vyrn	assert	no, it calls `panic`	no, its effect set is alloc, trap
+std/attr.vyrn	bindFlag	yes	no, its effect set is alloc
+std/attr.vyrn	adorn	yes	no, its effect set is alloc
+std/attr.vyrn	adorned	yes	no, its effect set is alloc
+std/attr.vyrn	sameAttr	yes	no, its effect set is alloc
+std/attr.vyrn	attrName	yes	no, its effect set is alloc
+std/attr.vyrn	merged	yes	no, its effect set is alloc
+std/attr.vyrn	printed	no, it calls `toHtmlString`, which is not trap-free	no, its effect set is alloc, trap
+std/attr.vyrn	String.attrText	yes	no, its effect set is alloc
+std/attr.vyrn	Bool.attrText	yes	no, its effect set is alloc
+std/attr.vyrn	Int64.attrText	yes	no, its effect set is alloc
+std/attr.vyrn	AttrTone.attrText	yes	no, its effect set is alloc
 std/bench.vyrn	minOf	no, it keeps an index check	no, it is not trap-free
 std/bench.vyrn	mean	no, it keeps a division check	no, it is not trap-free
 std/bench.vyrn	sortedCopy	no, it keeps an index check	no, its effect set is alloc
@@ -2222,6 +2214,28 @@ std/diag.vyrn	reportHere	no, it calls `oneLine`, which is not trap-free	no, its 
 std/diag.vyrn	word	yes	no, `severity` is Severity, not an integer, Bool or a read array of one
 std/diag.vyrn	oneLine	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, trap
 std/diag.vyrn	atLeastOne	yes	yes, emulated Int64
+std/dom.vyrn	patchView	no, it calls `diff`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/dom.vyrn	mountedView	no, it calls `htmlJson`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/dom.vyrn	subscribeTo	no, it calls `derive$json$jsonEncoders$te9c70457c8a34b43`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/dom.vyrn	subName	yes	no, its effect set is alloc
+std/dom.vyrn	stopEvent	yes	no, its effect set is module-state
+std/dom.vyrn	preventDefault	yes	no, its effect set is module-state
+std/dom.vyrn	fireEvent	no, it calls a function value	no, its effect set is alloc, module-state
+std/dom.vyrn	heldBy	yes	no, its effect set is alloc, module-state
+std/dom.vyrn	collect	no, it keeps an index check	no, its effect set is alloc
+std/dom.vyrn	reported	no, it calls `derive$json$jsonEncoders$t3c1aafa02e650ac0`, which is not trap-free	no, its effect set is alloc, trap
+std/dom.vyrn	hear	yes	no, its effect set is alloc, module-state
+std/embed.vyrn	embedFile	no, it calls `reportHere`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
+std/event.vyrn	onPlain	yes	no, its effect set is alloc
+std/event.vyrn	onMouse	yes	no, its effect set is alloc
+std/event.vyrn	onWheel	yes	no, its effect set is alloc
+std/event.vyrn	onKey	yes	no, its effect set is alloc
+std/event.vyrn	onInput	yes	no, its effect set is alloc
+std/event.vyrn	onSubmit	yes	no, its effect set is alloc
+std/event.vyrn	onToggle	yes	no, its effect set is alloc
+std/event.vyrn	fieldOf	yes	no, its effect set is alloc
+std/event.vyrn	runHandler	no, it calls a function value	no, its effect set is alloc
+std/event.vyrn	keyOf	yes	no, its effect set is alloc
 std/fetch.vyrn	fetch	no, it calls `fetchUnpack`, which is not trap-free	no, its effect set is alloc, waits, net
 std/fetch.vyrn	fetchText	no, it calls `fetch`, which is not trap-free	no, its effect set is alloc, waits, net
 std/fetch.vyrn	fetchField	yes	no, its effect set is alloc
@@ -2358,7 +2372,7 @@ std/hints.vyrn	reportText	no, it calls `earned`, which is not trap-free	no, its 
 std/html.vyrn	copyHtmlArray	yes	no, its effect set is alloc
 std/html.vyrn	el	yes	no, its effect set is alloc
 std/html.vyrn	text	yes	no, its effect set is alloc
-std/html.vyrn	empty	yes	no, the value of line 85 is Html, not an integer, Bool or a read array of one
+std/html.vyrn	empty	yes	no, the value of line 87 is Html, not an integer, Bool or a read array of one
 std/html.vyrn	cls	yes	no, its effect set is alloc
 std/html.vyrn	attr	yes	no, its effect set is alloc
 std/html.vyrn	on	yes	no, its effect set is alloc
@@ -2371,7 +2385,6 @@ std/html.vyrn	requireName	no, it calls `panic`	no, its effect set is alloc, trap
 std/html.vyrn	isVoid	yes	no, its effect set is alloc
 std/html.vyrn	renderAttr	no, it calls `attrPair`, which is not trap-free	no, its effect set is alloc, trap
 std/html.vyrn	attrPair	no, it calls `requireName`, which is not trap-free	no, its effect set is alloc, trap
-std/html.vyrn	onPair	no, it calls `requireName`, which is not trap-free	no, its effect set is alloc, trap
 std/html.vyrn	renderAttrs	no, it calls `renderAttr`, which is not trap-free	no, its effect set is alloc, trap
 std/html.vyrn	renderKids	no, it calls `toHtmlString`, which is not trap-free	no, its effect set is alloc, trap
 std/html.vyrn	renderEl	no, it calls `panic`	no, its effect set is alloc, trap
@@ -2391,11 +2404,24 @@ std/html.vyrn	shift	no, it keeps an index check	no, it is not trap-free
 std/html.vyrn	upTo	no, it keeps an index check	no, it is not trap-free
 std/html.vyrn	lowBit	yes	yes, emulated Int64
 std/html.vyrn	rising	no, it keeps an index check	no, its effect set is alloc
+std/html.vyrn	htmlJson	no, it calls `putHtml`, which is not trap-free	no, its effect set is alloc, trap
+std/html.vyrn	patchJson	no, it calls `putOp`, which is not trap-free	no, its effect set is alloc, trap
+std/html.vyrn	put	yes	no, its effect set is alloc
+std/html.vyrn	putHtml	no, it calls `derive$json$jsonEncoders$t1b359776dc2c060e`, which is not trap-free	no, its effect set is alloc, trap
+std/html.vyrn	putAttrs	no, it calls `derive$json$jsonEncoders$t1b359776dc2c060e`, which is not trap-free	no, its effect set is alloc, trap
+std/html.vyrn	putOp	no, it calls `derive$json$jsonEncoders$t74306b48682b96d5`, which is not trap-free	no, its effect set is alloc, trap
 std/html.vyrn	document	no, it calls `toHtmlString`, which is not trap-free	no, its effect set is alloc, trap
 std/html.vyrn	withAttr	yes	no, its effect set is alloc
 std/html.vyrn	pushed	yes	no, its effect set is alloc
-std/html.vyrn	Html.copy	yes	no, its effect set is alloc
 std/html.vyrn	Attr.eq	yes	no, `self` is Attr, not an integer, Bool or a read array of one
+std/html.vyrn	Html.copy	yes	no, its effect set is alloc
+std/htmlspec.vyrn	htmlSpec	no, it keeps an index check	no, its effect set is alloc, trap
+std/htmlspec.vyrn	htmlNames	no, it calls `htmlSpec`, which is not trap-free	no, its effect set is alloc, trap, gen-only
+std/htmlspec.vyrn	specHas	yes	no, `list` is Option<Array<String>>, not an integer, Bool or a read array of one
+std/htmlspec.vyrn	specFlag	yes	no, `flag` is Option<Bool>, not an integer, Bool or a read array of one
+std/htmlspec.vyrn	htmlElement	yes	no, its effect set is alloc
+std/htmlspec.vyrn	hsNamed	no, it keeps an index check	no, its effect set is alloc, trap
+std/htmlspec.vyrn	hsStrays	no, it calls `hsNamed`, which is not trap-free	no, its effect set is alloc, trap
 std/http.editor.vyrn	vyrnSymbolMapsHttp	yes	no, the result is String, not an integer, Bool or a read array of one
 std/http.vyrn	httpNoRun	yes	no, `req` is Request, not an integer, Bool or a read array of one
 std/http.vyrn	httpNoWhole	yes	no, `req` is Request, not an integer, Bool or a read array of one
@@ -2600,7 +2626,6 @@ std/icons.vyrn	moduleText	no, it calls `iconsCode`, which is not trap-free	no, i
 std/icons.vyrn	providerText	no, it calls `iconProvider`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 std/icons.vyrn	errsText	yes	no, its effect set is alloc
 std/icons.vyrn	toyCollection	yes	no, the result is String, not an integer, Bool or a read array of one
-std/icons.vyrn	Attr.eq	yes	no, `self` is Attr, not an integer, Bool or a read array of one
 std/imports.vyrn	procImports	yes	no, its effect set is alloc, gen-only
 std/imports.vyrn	importBlock	yes	no, its effect set is alloc, gen-only
 std/int64.vyrn	Int64.parse	yes	no, `s` is String, not an integer, Bool or a read array of one
@@ -3375,7 +3400,6 @@ std/ui.editor.vyrn	uiChrome	yes	no, its effect set is alloc
 std/ui.editor.vyrn	vyrnChromeUi	yes	no, its effect set is alloc
 std/ui.editor.vyrn	uiPageView	no, it calls `vyxScriptView`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 std/ui.editor.vyrn	vyrnSourceUi	no, it calls `vyxStemOf`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
-std/ui.editor.vyrn	Attr.eq	yes	no, `self` is Attr, not an integer, Bool or a read array of one
 std/ui.vyrn	pageError	yes	no, its effect set is alloc
 std/ui.vyrn	notFound	yes	no, its effect set is alloc
 std/ui.vyrn	badRequest	yes	no, its effect set is alloc
@@ -3498,7 +3522,6 @@ std/ui.vyrn	pagesClient	no, it calls `uiRouter`, which is not trap-free	no, its 
 std/ui.vyrn	pagesClientThemed	no, it calls `uiRouter`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
 std/ui.vyrn	uiHelperBodyText	no, it calls `uiDynHelperBody`, which is not trap-free	no, its effect set is alloc, gen-only
 std/ui.vyrn	uiTryFnText	no, it calls `uiEmitTryFn`, which is not trap-free	no, its effect set is alloc, gen-only
-std/ui.vyrn	Attr.eq	yes	no, `self` is Attr, not an integer, Bool or a read array of one
 std/ui.vyrn	query	yes	no, its effect set is alloc
 std/von.vyrn	copyVonArray	yes	no, its effect set is alloc
 std/von.vyrn	copyVonFields	yes	no, its effect set is alloc
@@ -3581,42 +3604,40 @@ std/von.vyrn	converted	no, it calls `jsonToVon`, which is not trap-free	no, its 
 std/von.vyrn	nested	yes	no, its effect set is alloc
 std/von.vyrn	Von.copy	yes	no, its effect set is alloc
 std/vyx-hints.vyrn	hintsKey	yes	no, the result is String, not an integer, Bool or a read array of one
-std/vyx-hints.vyrn	vyxHints	no, it calls `vhScan`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
-std/vyx-hints.vyrn	vyxHintsConfigured	no, it calls `vhScan`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
+std/vyx-hints.vyrn	vyxHints	no, it calls `htmlSpec`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
+std/vyx-hints.vyrn	vyxHintsConfigured	no, it calls `htmlSpec`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
 std/vyx-hints.vyrn	vhScan	no, it calls `panic`	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
 std/vyx-hints.vyrn	vhPolicy	no, it calls `policyOf`, which is not trap-free	no, its effect set is alloc, trap
 std/vyx-hints.vyrn	vhModule	yes	no, its effect set is gen-only
-std/vyx-hints.vyrn	vhCheck	no, it calls `vhFindings`, which is not trap-free	no, its effect set is alloc, trap, gen-only
-std/vyx-hints.vyrn	vhFindings	no, it calls `vyxParseTemplate`, which is not trap-free	no, its effect set is alloc, trap
+std/vyx-hints.vyrn	vhFindings	no, it keeps an index check	no, its effect set is alloc, trap
+std/vyx-hints.vyrn	vhTree	no, it calls `vyxParseTemplate`, which is not trap-free	no, its effect set is alloc, trap
+std/vyx-hints.vyrn	vhPlant	no, it keeps an index check	no, its effect set is alloc, trap
+std/vyx-hints.vyrn	vhListOf	yes	no, its effect set is alloc
+std/vyx-hints.vyrn	vhCategories	no, it keeps an index check	no, its effect set is alloc, trap
+std/vyx-hints.vyrn	vhRulesOut	no, it keeps an index check	no, its effect set is alloc, trap
+std/vyx-hints.vyrn	vhNames	yes	no, `list` is Array<String>, not an integer, Bool or a read array of one
+std/vyx-hints.vyrn	vhCallee	yes	no, `set` is Array<VhTree>, not an integer, Bool or a read array of one
+std/vyx-hints.vyrn	vhCalling	no, it keeps an index check	no, it is not trap-free
+std/vyx-hints.vyrn	vhWalk	no, it keeps an index check	no, its effect set is alloc
+std/vyx-hints.vyrn	vhHasText	yes	no, its effect set is alloc
+std/vyx-hints.vyrn	vhFilled	no, it keeps an index check	no, it is not trap-free
+std/vyx-hints.vyrn	vhShown	yes	no, its effect set is alloc
+std/vyx-hints.vyrn	vhMisplaced	yes	no, its effect set is alloc
+std/vyx-hints.vyrn	vhList	yes	no, its effect set is alloc
+std/vyx-hints.vyrn	vhIdOnce	yes	no, its effect set is alloc
 std/vyx-hints.vyrn	vhNodes	no, it calls `vhElem`, which is not trap-free	no, its effect set is alloc, trap
 std/vyx-hints.vyrn	vhElem	no, it keeps an index check	no, its effect set is alloc, trap
-std/vyx-hints.vyrn	vhElemRules	no, it calls `vhDeprecatedTag`, which is not trap-free	no, its effect set is alloc, trap
+std/vyx-hints.vyrn	vhElemRules	no, it calls `vyxAttrValue`, which is not trap-free	no, its effect set is alloc, trap
 std/vyx-hints.vyrn	vhNeedsAlt	no, it calls `vhValue`, which is not trap-free	no, its effect set is alloc, trap
 std/vyx-hints.vyrn	vhNamedByContent	yes	no, `tag` is String, not an integer, Bool or a read array of one
 std/vyx-hints.vyrn	vhIsNameable	no, it calls `vhValue`, which is not trap-free	no, its effect set is alloc, trap
-std/vyx-hints.vyrn	vhIsVoid	yes	no, `tag` is String, not an integer, Bool or a read array of one
-std/vyx-hints.vyrn	vhHasDirectRow	yes	no, `kids` is Array<VyxNode>, not an integer, Bool or a read array of one
-std/vyx-hints.vyrn	vhIsRow	yes	no, `n` is VyxNode, not an integer, Bool or a read array of one
 std/vyx-hints.vyrn	vhSriUrlAttr	no, it calls `vhValue`, which is not trap-free	no, its effect set is alloc, trap
 std/vyx-hints.vyrn	vhIsExternalUrl	yes	no, its effect set is alloc
-std/vyx-hints.vyrn	vhInteractive	yes	no, `tag` is String, not an integer, Bool or a read array of one
-std/vyx-hints.vyrn	vhIsUrlAttr	yes	no, `name` is String, not an integer, Bool or a read array of one
 std/vyx-hints.vyrn	vhIsJavascriptUrl	yes	no, its effect set is alloc
 std/vyx-hints.vyrn	vhStripForScheme	yes	no, its effect set is alloc
 std/vyx-hints.vyrn	vhSlice	yes	no, its effect set is alloc
 std/vyx-hints.vyrn	vhEntityInText	no, it calls `vhEntityIn`, which is not trap-free	no, its effect set is alloc, trap
 std/vyx-hints.vyrn	vhEntityIn	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
-std/vyx-hints.vyrn	vhKnownTag	no, it keeps an index check	no, its effect set is alloc
-std/vyx-hints.vyrn	vhDeprecatedTag	no, it keeps an index check	no, its effect set is alloc
-std/vyx-hints.vyrn	vhAriaAttr	no, it keeps an index check	no, its effect set is alloc
-std/vyx-hints.vyrn	vhDeprecatedAttrOn	yes	no, `tag` is String, not an integer, Bool or a read array of one
-std/vyx-hints.vyrn	vhGlobalAttr	no, it keeps an index check	no, its effect set is alloc
-std/vyx-hints.vyrn	vhElementAttr	yes	no, `tag` is String, not an integer, Bool or a read array of one
-std/vyx-hints.vyrn	vhIsHandlerAttr	yes	no, `name` is String, not an integer, Bool or a read array of one
-std/vyx-hints.vyrn	vhPointerHandler	yes	no, `name` is String, not an integer, Bool or a read array of one
-std/vyx-hints.vyrn	vhKeyboardHandler	yes	no, `name` is String, not an integer, Bool or a read array of one
-std/vyx-hints.vyrn	vhFormHandler	yes	no, `name` is String, not an integer, Bool or a read array of one
-std/vyx-hints.vyrn	vhLoadHandler	yes	no, `name` is String, not an integer, Bool or a read array of one
 std/vyx-hints.vyrn	vhEventOf	yes	no, its effect set is alloc
 std/vyx-hints.vyrn	vhPositive	yes	no, its effect set is alloc
 std/vyx-hints.vyrn	vhHas	yes	no, `attrs` is Array<VyxAttr>, not an integer, Bool or a read array of one
@@ -3626,12 +3647,13 @@ std/vyx-hints.vyrn	vhHasEvent	yes	no, `attrs` is Array<VyxAttr>, not an integer,
 std/vyx-hints.vyrn	vhAnyEvent	yes	no, `attrs` is Array<VyxAttr>, not an integer, Bool or a read array of one
 std/vyx-hints.vyrn	vhHasContent	yes	no, its effect set is alloc
 std/vyx-hints.vyrn	vhNodeHasContent	yes	no, its effect set is alloc
+std/vyx-hints.vyrn	vhMarkOf	no, it calls `vyxAttrValue`, which is not trap-free	no, its effect set is alloc
 std/vyx-hints.vyrn	vhAnchorLine	no, it calls `vyxAttrValue`, which is not trap-free	no, its effect set is alloc
 std/vyx-hints.vyrn	vhAnchorCol	no, it calls `vyxAttrValue`, which is not trap-free	no, its effect set is alloc
-std/vyx-hints.vyrn	checkText	no, it calls `vhFindings`, which is not trap-free	no, its effect set is alloc, trap
+std/vyx-hints.vyrn	checkText	no, it calls `htmlSpec`, which is not trap-free	no, its effect set is alloc, trap
 std/vyx-hints.vyrn	checkOf	no, it calls `checkText`, which is not trap-free	no, its effect set is alloc, trap
 std/vyx-hints.vyrn	fires	no, it calls `checkOf`, which is not trap-free	no, its effect set is alloc, trap
-std/vyx-hints.vyrn	Attr.eq	yes	no, `self` is Attr, not an integer, Bool or a read array of one
+std/vyx-hints.vyrn	beside	no, it calls `htmlSpec`, which is not trap-free	no, its effect set is alloc, trap
 std/vyx.editor.vyrn	vyxNoCursor	yes	no, its effect set is alloc
 std/vyx.editor.vyrn	vyxOffsetAt	yes	yes, emulated Int64
 std/vyx.editor.vyrn	vyxCharColAt	no, it keeps an index check	no, it is not trap-free
@@ -3643,7 +3665,6 @@ std/vyx.editor.vyrn	vyxDirectives	yes	no, its effect set is alloc
 std/vyx.editor.vyrn	vyxElementNames	yes	no, its effect set is alloc
 std/vyx.editor.vyrn	vyxGlobalAttrs	yes	no, its effect set is alloc
 std/vyx.editor.vyrn	vyxElementAttrs	yes	no, its effect set is alloc
-std/vyx.editor.vyrn	vyxEvents	yes	no, its effect set is alloc
 std/vyx.editor.vyrn	vyxItem	yes	no, its effect set is alloc
 std/vyx.editor.vyrn	vyxCapitalized	yes	no, its effect set is alloc
 std/vyx.editor.vyrn	vyrnCompleteVyx	no, it keeps an index check	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
@@ -3654,7 +3675,6 @@ std/vyx.editor.vyrn	vyxStemOf	no, it calls `vyxSlice`, which is not trap-free	no
 std/vyx.editor.vyrn	vyxComponentView	no, it calls `vyxParseScriptAt`, which is not trap-free	no, its effect set is alloc, gen-only
 std/vyx.editor.vyrn	vyrnSourceVyx	no, it calls `vyxStemOf`, which is not trap-free	no, its effect set is alloc, fs-read, gen-only
 std/vyx.editor.vyrn	vyrnDefinitionVyx	no, it keeps an index check	no, its effect set is alloc, fs-read
-std/vyx.editor.vyrn	Attr.eq	yes	no, `self` is Attr, not an integer, Bool or a read array of one
 std/vyx.vyrn	vyxSlice	no, it keeps an index check	no, its effect set is alloc
 std/vyx.vyrn	vyxIsWs	yes	yes, packed UInt8
 std/vyx.vyrn	vyxIsIdent	yes	yes, packed UInt8
@@ -3670,9 +3690,9 @@ std/vyx.vyrn	vyxFindLast	no, it calls `vyxFind`, which is not trap-free	no, it i
 std/vyx.vyrn	vyxCollapseWs	yes	no, its effect set is alloc
 std/vyx.vyrn	vyxEvt	yes	no, `a` is VyxAttr, not an integer, Bool or a read array of one
 std/vyx.vyrn	vyxDyn	yes	no, `a` is VyxAttr, not an integer, Bool or a read array of one
+std/vyx.vyrn	vyxBare	yes	no, `a` is VyxAttr, not an integer, Bool or a read array of one
 std/vyx.vyrn	vyxAttrText	no, it calls `vyxSlice`, which is not trap-free	no, its effect set is alloc, trap
 std/vyx.vyrn	vyxAttrValue	no, it calls `vyxSpanAt`, which is not trap-free	no, its effect set is alloc
-std/vyx.vyrn	vyxScanQuote	yes	no, the loop is no counter loop
 std/vyx.vyrn	vyxErr	yes	no, its effect set is alloc
 std/vyx.vyrn	vyxErrHere	yes	no, its effect set is alloc
 std/vyx.vyrn	vyxCat	yes	no, its effect set is alloc
@@ -3693,15 +3713,19 @@ std/vyx.vyrn	vyxCloseFault	yes	no, its effect set is alloc
 std/vyx.vyrn	vyxDir	no, it calls `vyxAttrValue`, which is not trap-free	no, its effect set is alloc
 std/vyx.vyrn	vyxStripDirectives	yes	no, its effect set is alloc
 std/vyx.vyrn	vyxParseForHead	no, it calls `vyxSlice`, which is not trap-free	no, its effect set is alloc, trap
+std/vyx.vyrn	vyxReading	yes	no, its effect set is alloc
 std/vyx.vyrn	vyxTextOf	yes	no, its effect set is alloc
 std/vyx.vyrn	vyxProcessElem	no, it keeps an index check	no, its effect set is alloc, trap
 std/vyx.vyrn	vyxEndsChain	no, it calls `vyxDir`, which is not trap-free	no, its effect set is alloc
 std/vyx.vyrn	vyxGroupNodes	no, it calls `vyxColAt`, which is not trap-free	no, its effect set is alloc, trap
+std/vyx.vyrn	vyxFills	yes	no, its effect set is alloc
+std/vyx.vyrn	vyxFill	yes	no, its effect set is alloc
 std/vyx.vyrn	vyxBlocksOf	yes	no, its effect set is alloc, gen-only
 std/vyx.vyrn	vyxBlank	no, it keeps an index check	no, it is not trap-free
 std/vyx.vyrn	vyxImportsFirstViolation	yes	no, `sc` is VyxScript, not an integer, Bool or a read array of one
 std/vyx.vyrn	vyxParseScript	no, it calls `vyxParseScriptAt`, which is not trap-free	no, its effect set is alloc, gen-only
 std/vyx.vyrn	vyxParseProps	no, it keeps an index check	no, its effect set is alloc, gen-only
+std/vyx.vyrn	vyxDefaults	yes	no, its effect set is alloc, gen-only
 std/vyx.vyrn	vyxEntryLacksColon	yes	no, its effect set is alloc, gen-only
 std/vyx.vyrn	vyxNoScript	yes	no, its effect set is alloc
 std/vyx.vyrn	vyxImportOf	no, it keeps an index check	no, its effect set is alloc
@@ -3710,9 +3734,8 @@ std/vyx.vyrn	vyxFnIndex	yes	no, `fns` is Array<VyxFn>, not an integer, Bool or a
 std/vyx.vyrn	vyxParseScriptAt	no, it keeps an index check	no, its effect set is alloc, gen-only
 std/vyx.vyrn	vyxScriptErr	yes	no, its effect set is alloc
 std/vyx.vyrn	vyxHelperText	yes	no, its effect set is alloc
-std/vyx.vyrn	vyxUsesChildren	yes	no, it is recursive
-std/vyx.vyrn	vyxNodeUsesChildren	yes	no, it is recursive
-std/vyx.vyrn	vyxIfUsesChildren	yes	no, it is recursive
+std/vyx.vyrn	vyxSlotsIn	yes	no, its effect set is alloc
+std/vyx.vyrn	vyxSlotParam	yes	no, its effect set is alloc
 std/vyx.vyrn	vyxParseTemplate	no, it keeps an index check	no, its effect set is alloc, trap
 std/vyx.vyrn	vyxTemplateOf	no, it calls `vyxGroupFile`, which is not trap-free	no, its effect set is alloc, trap
 std/vyx.vyrn	vyxSectionFault	no, it calls `vyxStrayStyle`, which is not trap-free	no, its effect set is alloc
@@ -3740,12 +3763,22 @@ std/vyx.vyrn	vyxRootLine	no, it keeps an index check	no, it is not trap-free
 std/vyx.vyrn	vyxCompErr	yes	no, its effect set is alloc
 std/vyx.vyrn	vyxCopy	no, it calls `vyxFind`, which is not trap-free	no, its effect set is alloc, gen-only
 std/vyx.vyrn	vyxCopyPart	no, it calls `vyxSlice`, which is not trap-free	no, its effect set is alloc, gen-only
-std/vyx.vyrn	vyxLookup	yes	no, `reg` is VyxRegistry, not an integer, Bool or a read array of one
+std/vyx.vyrn	vyxThemeKit	yes	no, its effect set is alloc
+std/vyx.vyrn	vyxKitAt	yes	no, its effect set is alloc, fs-read
+std/vyx.vyrn	vyxKitComps	no, it calls `vyxCompileComponent`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
+std/vyx.vyrn	vyxTagsIn	yes	no, its effect set is alloc
+std/vyx.vyrn	vyxTagsOf	yes	no, its effect set is alloc
+std/vyx.vyrn	vyxLookup	yes	no, `comps` is Array<VyxComp>, not an integer, Bool or a read array of one
 std/vyx.vyrn	vyxEmitChildren	no, it calls `vyxEmitPush`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 std/vyx.vyrn	vyxEmitPush	no, it calls `vyxEmitIf`, which is not trap-free	no, its effect set is alloc, trap, gen-only
-std/vyx.vyrn	vyxSlotPush	yes	no, its effect set is gen-only
-std/vyx.vyrn	vyxEmitElem	no, it calls `vyxEmitComp`, which is not trap-free	no, its effect set is alloc, trap, gen-only
-std/vyx.vyrn	vyxEmitComp	no, it keeps an index check	no, its effect set is alloc, trap, gen-only
+std/vyx.vyrn	vyxSlotPush	no, it calls `vyxEmitChildren`, which is not trap-free	no, its effect set is alloc, trap, gen-only
+std/vyx.vyrn	vyxEmitElem	no, it calls `vyxCompExpr`, which is not trap-free	no, its effect set is alloc, trap, gen-only
+std/vyx.vyrn	vyxCompExpr	no, it keeps an index check	no, its effect set is alloc, trap, gen-only
+std/vyx.vyrn	vyxCallOf	no, it keeps an index check	no, its effect set is alloc, trap, gen-only
+std/vyx.vyrn	vyxEventProp	no, it calls `vyxSlice`, which is not trap-free	no, its effect set is alloc
+std/vyx.vyrn	vyxEventAt	no, it calls `vyxEventProp`, which is not trap-free	no, its effect set is alloc
+std/vyx.vyrn	vyxViewName	yes	no, its effect set is gen-only
+std/vyx.vyrn	vyxDefaultFn	yes	no, its effect set is alloc
 std/vyx.vyrn	vyxCompCall	yes	no, its effect set is alloc, gen-only
 std/vyx.vyrn	vyxHasProp	yes	no, `props` is Array<VyxProp>, not an integer, Bool or a read array of one
 std/vyx.vyrn	vyxEmitProvider	no, it calls `vyxAttrValue`, which is not trap-free	no, its effect set is alloc, trap, gen-only
@@ -3756,10 +3789,11 @@ std/vyx.vyrn	vyxChildText	yes	no, its effect set is alloc
 std/vyx.vyrn	vyxEmitIf	no, it keeps an index check	no, its effect set is alloc, trap, gen-only
 std/vyx.vyrn	vyxBranch	yes	no, its effect set is gen-only
 std/vyx.vyrn	vyxEmitFor	no, it calls `vyxCopy`, which is not trap-free	no, its effect set is alloc, trap, gen-only
-std/vyx.vyrn	vyxEmitAttrs	no, it calls `vyxAttrValue`, which is not trap-free	no, its effect set is alloc, trap, gen-only
-std/vyx.vyrn	vyxEmitEvent	no, it calls `vyxFind`, which is not trap-free	no, its effect set is alloc, trap, gen-only
+std/vyx.vyrn	vyxEmitAttrs	no, it calls `vyxAttrValue`, which is not trap-free	no, its effect set is alloc, gen-only
+std/vyx.vyrn	vyxListPush	yes	no, its effect set is alloc, gen-only
+std/vyx.vyrn	vyxEmitEvent	no, it calls `vyxAttrValue`, which is not trap-free	no, its effect set is alloc, gen-only
+std/vyx.vyrn	vyxEventCode	no, it calls `vyxMentions`, which is not trap-free	no, its effect set is alloc, gen-only
 std/vyx.vyrn	vyxIsIdentifier	yes	no, its effect set is alloc
-std/vyx.vyrn	vyxHasTopComma	no, it keeps an index check	no, it is not trap-free
 std/vyx.vyrn	vyxImportConflicts	yes	no, its effect set is alloc
 std/vyx.vyrn	vyxIndexOf	yes	no, `xs` is Array<String>, not an integer, Bool or a read array of one
 std/vyx.vyrn	vyxCopyImports	no, it calls `vyxCopyImport`, which is not trap-free	no, its effect set is alloc, gen-only
@@ -3767,10 +3801,9 @@ std/vyx.vyrn	vyxCopyImport	no, it keeps an index check	no, its effect set is all
 std/vyx.vyrn	vyxCopyTail	no, it calls `vyxFind`, which is not trap-free	no, its effect set is alloc, gen-only
 std/vyx.vyrn	vyxEmitComponent	no, it calls `vyxCopy`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 std/vyx.vyrn	vyxEmitRoot	no, it calls `vyxEmitRootElem`, which is not trap-free	no, its effect set is alloc, trap, gen-only
-std/vyx.vyrn	vyxRootSlot	yes	no, its effect set is gen-only
-std/vyx.vyrn	vyxEmitRootElem	no, it calls `vyxEmitComp`, which is not trap-free	no, its effect set is alloc, trap, gen-only
+std/vyx.vyrn	vyxEmitRootElem	no, it calls `vyxCompExpr`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 std/vyx.vyrn	vyxEmitRootWrap	no, it calls `vyxEmitPush`, which is not trap-free	no, its effect set is alloc, trap, gen-only
-std/vyx.vyrn	vyxBuildModule	no, it calls `vyxClassMap`, which is not trap-free	no, its effect set is alloc, trap, gen-only
+std/vyx.vyrn	vyxBuildModule	no, it calls `vyxClassMap`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
 std/vyx.vyrn	vyxClassMap	no, it keeps an index check	no, its effect set is alloc, trap, gen-only
 std/vyx.vyrn	vyxImportedNames	yes	no, its effect set is alloc
 std/vyx.vyrn	vyxHelperBlock	no, it calls `vyxAccessorCopy`, which is not trap-free	no, its effect set is alloc, trap, gen-only
@@ -3781,12 +3814,13 @@ std/vyx.vyrn	vyxCompNames	yes	no, its effect set is alloc
 std/vyx.vyrn	vyxNoSchema	yes	no, its effect set is alloc
 std/vyx.vyrn	vyxNoOrigin	yes	no, its effect set is alloc
 std/vyx.vyrn	vyxEmittedInterface	yes	no, its effect set is alloc
-std/vyx.vyrn	vyxFinish	no, it calls `checkContract`, which is not trap-free	no, its effect set is alloc, trap, gen-only
+std/vyx.vyrn	vyxFinish	no, it calls `checkContract`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
 std/vyx.vyrn	vyxCannotRead	yes	no, its effect set is alloc
 std/vyx.vyrn	vyxReadDir	yes	no, its effect set is alloc, fs-list
 std/vyx.vyrn	vyxReadFileOf	yes	no, its effect set is alloc, fs-read
 std/vyx.vyrn	components	no, it calls `vyxComponentsIn`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
 std/vyx.vyrn	componentsThemed	no, it calls `vyxComponentsIn`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
+std/vyx.vyrn	componentsWith	no, it calls `vyxComponentsIn`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
 std/vyx.vyrn	vyxComponentsIn	no, it calls `vyxSlice`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
 std/vyx.vyrn	vyxDataForm	yes	no, `ret` is String, not an integer, Bool or a read array of one
 std/vyx.vyrn	vyxDataFormIsLazy	yes	yes, emulated Int64
@@ -3830,21 +3864,24 @@ std/vyx.vyrn	vyxEmitClientRenderLoading	yes	no, its effect set is gen-only
 std/vyx.vyrn	vyxCopyIn	no, it calls `vyxFind`, which is not trap-free	no, its effect set is alloc, gen-only
 std/vyx.vyrn	vyxPageFn	yes	no, its effect set is gen-only
 std/vyx.vyrn	vyxLoadFn	yes	no, its effect set is alloc, gen-only
-std/vyx.vyrn	vyxBuildPageModule	no, it keeps an index check	no, its effect set is alloc, trap, gen-only
+std/vyx.vyrn	vyxBuildPageModule	no, it keeps an index check	no, its effect set is alloc, fs-read, trap, gen-only
 std/vyx.vyrn	vyxPageOf	no, it calls `vyxBuildPageModule`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
 std/vyx.vyrn	vyxPage	no, it calls `vyxPageOf`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
 std/vyx.vyrn	vyxPageThemed	no, it calls `vyxPageOf`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
 std/vyx.vyrn	vyxPageClient	no, it calls `vyxPageOf`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
 std/vyx.vyrn	vyxPageClientThemed	no, it calls `vyxPageOf`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
+std/vyx.vyrn	vyxPageWith	no, it calls `vyxPageOf`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
+std/vyx.vyrn	vyxPageClientWith	no, it calls `vyxPageOf`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
 std/vyx.vyrn	vyxDirOf	no, it calls `vyxSlice`, which is not trap-free	no, its effect set is alloc
-std/vyx.vyrn	vyxBuildLayoutModule	no, it calls `vyxCompileAt`, which is not trap-free	no, its effect set is alloc, trap, gen-only
+std/vyx.vyrn	vyxBuildLayoutModule	no, it calls `vyxCompileAt`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
 std/vyx.vyrn	vyxLayoutOf	no, it calls `vyxBuildLayoutModule`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
 std/vyx.vyrn	vyxLayout	no, it calls `vyxLayoutOf`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
 std/vyx.vyrn	vyxLayoutThemed	no, it calls `vyxLayoutOf`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
-std/vyx.vyrn	vyxBuildErrorModule	no, it calls `vyxCompileAt`, which is not trap-free	no, its effect set is alloc, trap, gen-only
+std/vyx.vyrn	vyxLayoutWith	no, it calls `vyxLayoutOf`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
+std/vyx.vyrn	vyxBuildErrorModule	no, it calls `vyxCompileAt`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
 std/vyx.vyrn	vyxErrorOf	no, it calls `vyxBuildErrorModule`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
 std/vyx.vyrn	vyxError	no, it calls `vyxErrorOf`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
 std/vyx.vyrn	vyxErrorThemed	no, it calls `vyxErrorOf`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
+std/vyx.vyrn	vyxErrorWith	no, it calls `vyxErrorOf`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
 std/vyx.vyrn	vyxScriptBodyOf	no, it calls `vyxOutlineOf`, which is not trap-free	no, its effect set is alloc
 std/vyx.vyrn	vyxTemplateBodyOf	no, it calls `vyxOutlineOf`, which is not trap-free	no, its effect set is alloc
-std/vyx.vyrn	Attr.eq	yes	no, `self` is Attr, not an integer, Bool or a read array of one

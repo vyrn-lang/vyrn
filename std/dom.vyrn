@@ -1,0 +1,194 @@
+/// The program's side of a mounted view: what `web/vyrn-dom.js` calls after each
+/// event, and what an event's code may ask of the browser.
+///
+/// A client exports three functions, and a fourth when it has subscriptions:
+///
+/// ```vyrn
+/// import { fireEvent, mountedView, patchView, subscribeTo } from "std/dom"
+///
+/// export extern fn vyrnPatch() -> String { return patchView(view()) }
+/// export extern fn vyrnView() -> String { return mountedView() }
+/// export extern fn vyrnEvent(event: String) -> Bool { return fireEvent(event) }
+/// export extern fn vyrnSubs() -> String { return subscribeTo(subs()) }
+/// ```
+///
+/// The view last rendered stays here with its handlers, and an event finds them by the
+/// place of its element in that view.
+
+import { Attr, Html, diff, el, htmlJson, on, patchJson, text } from "std/html"
+import { EventData, EventHandler, KeyEvent, keyOf, onInput, onPlain, runHandler } from "std/event"
+import { assert, assertEq } from "std/assert"
+
+/// What a view listens to beside its own elements: `Every(ms, run)` runs every `ms`
+/// milliseconds, and `Keydown(key, run)` when `key`, a `KeyboardEvent.key`, goes down
+/// anywhere on the page.
+export type Sub = enum {
+    Every(Int64, fn()),
+    Keydown(String, fn(KeyEvent)) }
+
+/// The view the page shows.
+let mut shown: Html = Empty
+
+/// The subscriptions the page holds.
+let mut held: Array<Sub> = []
+
+let mut stopped: Bool = false
+let mut prevented: Bool = false
+
+/// An event as the host reports it: its name, the child indexes that lead from the root
+/// to its element, and whether it climbs from there. A subscription's is the JSON
+/// [`subscribeTo`] gave for it, and the path is empty.
+type Fired = { event: String, path: Array<Int64>, bubbles: Bool, data: EventData }
+
+/// Makes `next` the view and returns the ops that take the page to it, as JSON.
+export fn patchView(next: consume Html) -> String {
+    let ops = patchJson(diff(shown, next))
+    shown = next
+    return ops
+}
+
+/// The whole view as JSON, for a page that builds it anew under another element.
+export fn mountedView() -> String {
+    return htmlJson(shown)
+}
+
+/// Makes `next` the subscriptions and returns what the host is to listen to, as JSON.
+export fn subscribeTo(next: consume Array<Sub>) -> String {
+    let mut names: Array<String> = []
+    for s in next {
+        names.push(subName(s))
+    }
+    held = next
+    return toJson(names)
+}
+
+/// What the host knows `s` by. Two subscriptions to one thing share a name, and both run.
+fn subName(s: Sub) -> String {
+    return match s {
+        Every(ms, _) => "every:\{ms}",
+        Keydown(key, _) => "keydown:\{key}",
+    }
+}
+
+/// Ends the climb of the event being handled: no handler of an element further out runs.
+/// The other handlers of this element do.
+export fn stopEvent() {
+    stopped = true
+}
+
+/// Keeps the browser from doing what it does on the event being handled, such as
+/// following a link. A form is never sent by the browser, asked or not.
+export fn preventDefault() {
+    prevented = true
+}
+
+/// Runs the handlers of the event `event` describes, a JSON the host writes, from its
+/// element outwards. Whether the browser is to leave it at that.
+export fn fireEvent(event: String) -> Bool {
+    stopped = false
+    prevented = false
+    match fromJson<Fired>(event) {
+        Valid(e) => {
+            for s in heldBy(e.event) {
+                match s {
+                    Every(_, run) => {
+                        run()
+                    }
+                    Keydown(_, run) => {
+                        run(keyOf(e.data))
+                    }
+                }
+            }
+            let mut rings: Array<Array<EventHandler>> = []
+            collect(shown, e, 0, rings)
+            // Innermost last, as the walk went.
+            while rings.length > 0 && stopped == false {
+                if let Some(ring) = rings.pop() {
+                    for h in ring {
+                        runHandler(h, e.data)
+                    }
+                }
+            }
+        }
+        Invalid(_) => {}
+    }
+    return prevented
+}
+
+/// The subscriptions of the name `name`, copied out because one may change them.
+fn heldBy(name: String) -> Array<Sub> {
+    let mut out: Array<Sub> = []
+    for s in held {
+        if subName(s) == name {
+            out.push(s.copy())
+        }
+    }
+    return out
+}
+
+/// Adds the handlers of `e` that `h` and what the path leads to hold, a list for each
+/// element. What a script put below an element is no part of the view, and the path ends
+/// at that element.
+fn collect(h: Html, e: Fired, depth: Int64, rings: modify Array<Array<EventHandler>>) {
+    if let El(_, attrs, kids) = h {
+        if e.bubbles || depth == e.path.length {
+            let mut ring: Array<EventHandler> = []
+            for a in attrs {
+                if let On(name, run) = a {
+                    if name == e.event {
+                        ring.push(run.copy())
+                    }
+                }
+            }
+            if ring.length > 0 {
+                rings.push(ring)
+            }
+        }
+        if depth < e.path.length && e.path[depth] >= 0 && e.path[depth] < kids.length {
+            collect(kids[e.path[depth]], e, depth + 1, rings)
+        }
+    }
+}
+
+/// The JSON a host writes for the event `event` at `path`, with the value `value`.
+fn reported(event: String, path: Array<Int64>, bubbles: Bool, value: String) -> String {
+    return toJson(Fired { event: event.copy(), path: path.copy(), bubbles: bubbles, data: EventData { button: 0, clientX: 0, clientY: 0, deltaX: 0, deltaY: 0, key: value.copy(), code: "", repeat: false, altKey: false, ctrlKey: false, metaKey: false, shiftKey: false, value: value.copy(), checked: false, open: false, fields: [] } })
+}
+
+let mut heard: String = ""
+
+fn hear(what: String) {
+    heard = heard + what + ";"
+}
+
+test "an event climbs from its element, and `stopEvent` and `preventDefault` say how it ends" {
+    heard = ""
+    let ops = patchView(el("div", [on("input", onInput(e -> hear("div \{e.value}"))), on("focus", onPlain(() -> hear("focus")))], [
+        el("p", [on("input", onInput(e -> hear("a \{e.value}")))], [text("a")]),
+        el("p", [on("input", onInput(e -> {
+            stopEvent()
+            preventDefault()
+            hear("b")
+        }))], [text("b")]),
+    ]))
+    assert(ops.startsWith("[{\"OpReplace\":[[],{\"El\":[\"div\",[{\"On\":\"input\"},"))
+    assertEq(fireEvent(reported("input", [0], true, "x")), false)
+    assertEq(heard, "a x;div x;")
+    heard = ""
+    assert(fireEvent(reported("input", [1], true, "x")))
+    assertEq(heard, "b;")
+    heard = ""
+    // Below what the view holds, an event climbs from the last element it knows.
+    assertEq(fireEvent(reported("input", [0, 7, 1], true, "x")), false)
+    assertEq(fireEvent(reported("focus", [0], false, "")), false)
+    assertEq(heard, "a x;div x;")
+    assertEq(fireEvent("no event"), false)
+}
+
+test "a subscription runs under the name the host got" {
+    heard = ""
+    assertEq(subscribeTo([Every(10, () -> hear("tick")), Keydown("Escape", e -> hear(e.key)), Every(10, () -> hear("tock"))]), "[\"every:10\",\"keydown:Escape\",\"every:10\"]")
+    assertEq(fireEvent(reported("every:10", [], false, "")), false)
+    assertEq(fireEvent(reported("keydown:Escape", [], false, "Escape")), false)
+    assertEq(heard, "tick;tock;Escape;")
+}

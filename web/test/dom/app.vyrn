@@ -2,20 +2,85 @@
 /// was last given, so each case writes its own trees and drives the real diff.
 import { panic } from "std/assert"
 import { components } from "std/vyx"
-import { form } from components("./components")
-import { diff, empty, Html } from "std/html"
+import { form, list } from components("./components")
+import { Sub, fireEvent, mountedView, patchView, preventDefault, stopEvent, subscribeTo } from "std/dom"
+import { EventHandler, fieldOf, onInput, onKey, onMouse, onPlain, onSubmit, onToggle } from "std/event"
+import { Attr, el, empty, on, text, Html } from "std/html"
+import { heard, note } from "./log"
+
+/// What JSON can say of a view: an event has its name and what its handler notes.
+type Node = enum { Words(String), Tag(String, Array<At>, Array<Node>) }
+
+type At = enum { Named(String, String), Keyed(String), Hears(String, String) }
 
 let mut tree: Html = Empty
-let mut lastTree: Html = Empty
-let mut log: String = ""
 let mut broken: Bool = false
+let mut listening: Bool = false
 
 /// Makes the JSON tree `arg` the view.
 export extern fn show(arg: String) {
-    tree = match fromJson<Html>(arg) {
-        Valid(h) => h,
-        Invalid(_) => empty(),
+    match fromJson<Node>(arg) {
+        Valid(n) => {
+            tree = built(n)
+        }
+        Invalid(issues) => panic("\{issues[0].path}: \{issues[0].message}"),
     }
+}
+
+fn built(n: Node) -> Html {
+    return match n {
+        Words(s) => text(s.copy()),
+        Tag(tag, attrs, kids) => el(tag.copy(), attrsOf(attrs), kidsOf(kids)),
+    }
+}
+
+fn kidsOf(kids: Array<Node>) -> Array<Html> {
+    let mut out: Array<Html> = []
+    for k in kids {
+        out.push(built(k))
+    }
+    return out
+}
+
+fn attrsOf(attrs: Array<At>) -> Array<Attr> {
+    let mut out: Array<Attr> = []
+    for a in attrs {
+        out.push(match a {
+            Named(n, v) => A(n.copy(), v.copy()),
+            Keyed(k) => Key(k.copy()),
+            Hears(event, what) => on(event.copy(), noting(event, what.copy())),
+        })
+    }
+    return out
+}
+
+/// A handler that notes `what` and what the event says. `stopEvent` and `preventDefault` are asked
+/// for by a `what` that names them.
+fn noting(event: String, what: consume String) -> EventHandler {
+    if event == "keydown" {
+        return onKey(e -> note("\{what} \{e.key} \{e.ctrlKey}"))
+    }
+    if event == "input" || event == "change" {
+        return onInput(e -> note("\{what} \{e.value} \{e.checked}"))
+    }
+    if event == "submit" {
+        return onSubmit(e -> note("\{what} \{fieldOf(e, "name") ?? "none"} \{e.fields.length}"))
+    }
+    if event == "toggle" {
+        return onToggle(e -> note("\{what} \{e.open}"))
+    }
+    if event == "click" {
+        return onMouse(_ -> {
+            note(what)
+            if what.contains("stop") {
+                stopEvent()
+            }
+            if what.contains("prevent") {
+                preventDefault()
+            }
+        })
+    }
+    return onPlain(() -> note(what))
 }
 
 /// Makes the component `Form` the view, with its message when `arg` is not empty.
@@ -23,32 +88,44 @@ export extern fn showForm(arg: String) {
     tree = form(arg != "")
 }
 
+/// Makes the component `List` the view, over the words of `arg`.
+export extern fn showList(arg: String) {
+    tree = list(arg.split(" "))
+}
+
 /// Makes the next view trap.
 export extern fn breakView(arg: String) {
     broken = true
 }
 
-/// Appends `arg` to the log.
-export extern fn note(arg: String) {
-    log = "\{log}\{arg};"
+/// Starts or ends the subscriptions.
+export extern fn listen(arg: String) {
+    listening = arg != ""
 }
 
+/// What the handlers noted.
 export extern fn noted() -> String {
-    return log.copy()
+    return heard()
 }
 
 export extern fn vyrnView() -> String {
-    return toJson(tree)
+    return mountedView()
 }
 
 export extern fn vyrnPatch() -> String {
     if broken {
         panic("the view is broken")
     }
-    let next = tree.copy()
-    let ops = diff(lastTree, next)
-    lastTree = next
-    return toJson(ops)
+    return patchView(tree.copy())
+}
+
+export extern fn vyrnEvent(event: String) -> Bool {
+    return fireEvent(event)
+}
+
+export extern fn vyrnSubs() -> String {
+    let none: Array<Sub> = []
+    return subscribeTo(if listening { [Every(5, () -> note("tick")), Keydown("Escape", e -> note(e.key))] } else { none })
 }
 
 fn main() -> Int64 {

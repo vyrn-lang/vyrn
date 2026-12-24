@@ -51,9 +51,9 @@
 <p class="sub">
   <code>examples/domdemo.vyrn</code> is a pure <code>view()</code> over module
   state. The wasm module exports <code>vyrnPatch()</code>,
-  <code>vyrnView()</code>, <code>vyrnSubs()</code> and one <code>export extern fn</code> per handler;
-  <code>vyrn-dom.js</code> builds the DOM, delegates events by name, applies the
-  diff after every handler (keyed lists preserve nodes), and reconciles the
+  <code>vyrnView()</code>, <code>vyrnEvent()</code> and <code>vyrnSubs()</code>;
+  <code>vyrn-dom.js</code> builds the DOM, reports each event, applies the
+  diff after it (keyed lists preserve nodes), and reconciles the
   <code>Every</code> subscription by value. No framework, no toolchain in the page.
   <a href="./eventloop.html">← event-loop demo</a>
 </p>

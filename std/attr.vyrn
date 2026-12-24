@@ -24,6 +24,7 @@
 /// only, because `disabled="false"` disables.
 
 import { Html, Attr, toHtmlString } from "std/html"
+import { EventHandler } from "std/event"
 import { assertEq } from "std/assert"
 
 /// A value an attribute can hold. `None` leaves the attribute out.
@@ -117,7 +118,7 @@ fn attrName(a: Attr) -> String {
         Id(_) => "id",
         A(n, _) => n.copy(),
         Key(_) => "data-key",
-        On(_, _, _) => "",
+        On(_, _) => "",
     }
 }
 
@@ -167,8 +168,8 @@ test "a flag is there or it is not" {
 }
 
 test "a caller's class joins, its attribute replaces, and its event adds" {
-    let own = El("a", [Cls("btn"), A("title", "x"), On("click", "one", "")], [])
-    let out = adorn(own, [Cls("wide"), A("title", "y"), A("data-k", "1"), On("click", "two", "")])
-    assertEq(toHtmlString(out), toHtmlString(El("a", [Cls("btn wide"), A("title", "y"), On("click", "one", ""), A("data-k", "1"), On("click", "two", "")], [])))
+    let own = El("a", [Cls("btn"), A("title", "x"), On("click", OnEvent(() -> {}))], [])
+    let out = adorn(own, [Cls("wide"), A("title", "y"), A("data-k", "1"), On("click", OnEvent(() -> {}))])
+    assertEq(toHtmlString(out), toHtmlString(El("a", [Cls("btn wide"), A("title", "y"), On("click", OnEvent(() -> {})), A("data-k", "1"), On("click", OnEvent(() -> {}))], [])))
     assertEq(toHtmlString(adorn(Text("t"), [Cls("x")])), "t")
 }

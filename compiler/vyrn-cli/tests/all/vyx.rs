@@ -101,11 +101,11 @@ fn emit_gen_shows_the_synthesized_component_module() {
     );
 
     assert!(
-        src.contains("On(\"click\", \"removeRow\", (item.id).toString())"),
+        src.contains("let kr_2_a1: Attr = On(\"click\", vyxEvent.onMouse(event -> {\n        let item = kr_2_a1_item\n        removeRow(item.id)\n    }))"),
         "event lowering:\n{src}"
     );
     assert!(
-        src.contains("On(\"input\", \"setQty\""),
+        src.contains("setQty(item, event.value)"),
         "input event:\n{src}"
     );
     assert!(src.contains("Cls(\"row\")"), "class -> Cls:\n{src}");
@@ -173,20 +173,88 @@ fn unknown_component_fails_naming_the_tag() {
     assert!(err.contains("Missing"), "diagnostic names the tag:\n{err}");
 }
 
+/// The code of an event is checked where it stands, as an expression of the template is.
 #[test]
-fn non_scalar_event_arg_fails() {
-    let dir = scratch("nonscalar");
-    write(
-        &dir.join("comp/Widget.vyx"),
-        "<template>\n<button @click=\"go(a, b)\">x</button>\n</template>\n",
-    );
-    write(&dir.join("app.vyrn"), APP);
-    let (ok, err) = run_app(&dir);
-    assert!(!ok, "a multi-argument event handler must fail to load");
-    assert!(
-        err.contains("passes more than one argument"),
-        "non-scalar diagnostic:\n{err}"
-    );
+fn a_wrong_event_is_refused_at_its_attribute() {
+    const PICK: &str = "fn pick(id: Int64) {}\n";
+    for (tag, call, says) in [
+        (
+            "evname",
+            "@clik=\"pick(1)\"",
+            "`@clik` is no event a browser sends",
+        ),
+        (
+            "evbare",
+            "@click=\"pick\"",
+            "`@click` names `pick` and does not call it",
+        ),
+        ("evempty", "@click", "`@click` runs nothing"),
+        ("evmissing", "@click=\"pik(1)\"", "pik"),
+        (
+            "evtype",
+            "@click='pick(\"a\")'",
+            "expects Int64, found String",
+        ),
+        ("evfield", "@click=\"pick(event.value)\"", "value"),
+        ("evplain", "@focus=\"pick(event.button)\"", "event"),
+    ] {
+        let dir = scratch(tag);
+        write(
+            &dir.join("comp/Widget.vyx"),
+            &format!(
+                "<script>\n{PICK}</script>\n<template>\n<button {call}>x</button>\n</template>\n"
+            ),
+        );
+        write(&dir.join("app.vyrn"), APP);
+        let (ok, err) = run_app(&dir);
+        assert!(!ok, "{call} must be refused");
+        assert!(err.contains(says), "{call}:\n{err}");
+        assert!(err.contains("Widget.vyx:5:"), "{call}, at its line:\n{err}");
+    }
+}
+
+/// `@pick` on a component is its prop `onPick`, whose type says what `event` is.
+#[test]
+fn a_component_event_fills_a_function_prop() {
+    for (tag, call, says) in [
+        ("cevok", "@pick=\"take(event)\"", ""),
+        (
+            "cevtype",
+            "@pick=\"take(event)\" @done=\"take(event)\"",
+            "event",
+        ),
+        ("cevmissing", "", "`<Item>` is given no `onPick`"),
+        (
+            "cevplain",
+            "@pick=\"take(event)\" @label=\"take(1)\"",
+            "its prop `onLabel`, which holds no function",
+        ),
+        (
+            "cevnone",
+            "@pick=\"take(event)\" @gone=\"take(1)\"",
+            "no prop `onGone` takes it",
+        ),
+        (
+            "cevtwice",
+            "@pick=\"take(event)\" :onPick=\"take\"",
+            "`:onPick` gives it too",
+        ),
+    ] {
+        let dir = scratch(tag);
+        write(
+            &dir.join("comp/Item.vyx"),
+            "<script>\nprops { onPick: fn(Int64), onDone: fn() = () -> {}, onLabel: String = \"x\" }\n</script>\n\
+             <template>\n<button @click=\"onPick(3)\" @blur=\"onDone()\">{{ onLabel }}</button>\n</template>\n",
+        );
+        write(
+            &dir.join("comp/Widget.vyx"),
+            &format!("<script>\nfn take(n: Int64) {{}}\n</script>\n<template>\n<p>\n<Item {call}/>\n</p>\n</template>\n"),
+        );
+        write(&dir.join("app.vyrn"), APP);
+        let (ok, err) = run_app(&dir);
+        assert_eq!(ok, says.is_empty(), "{call}:\n{err}");
+        assert!(err.contains(says), "{call}:\n{err}");
+    }
 }
 
 #[test]
@@ -727,41 +795,6 @@ fn an_empty_template_is_found_not_missing() {
     );
 }
 
-/// The arity guard counts brackets, and `>` is a comparison: counted as a bracket,
-/// it hides the comma and the generator emits an unparseable call.
-#[test]
-fn a_comparison_in_a_multi_arg_event_still_reports_the_arity() {
-    let dir = scratch("cmpevent");
-    write(
-        &dir.join("comp/Widget.vyx"),
-        "<template>\n<button @click=\"pick(a > b, c)\">x</button>\n</template>\n",
-    );
-    write(&dir.join("app.vyrn"), APP);
-    let (ok, err) = run_app(&dir);
-    assert!(!ok, "a multi-argument event handler must fail to load");
-    assert!(
-        err.contains("passes more than one argument"),
-        "the arity diagnostic, not a parse error:\n{err}"
-    );
-    assert!(
-        !err.contains("expected RParen"),
-        "the generator must not emit unparseable Vyrn:\n{err}"
-    );
-}
-
-#[test]
-fn a_comparison_inside_a_single_event_argument_compiles() {
-    let dir = scratch("cmpone");
-    write(
-        &dir.join("comp/Widget.vyx"),
-        "<script>\nprops { a: Int64, b: Int64 }\n</script>\n\
-         <template>\n<button @click=\"pick(a > b)\">x</button>\n</template>\n",
-    );
-    write(&dir.join("app.vyrn"), APP);
-    let (ok, err) = run_app(&dir);
-    assert!(ok, "one comparison is one argument:\n{err}");
-}
-
 /// `<script>` bodies whose first `</script>` sits in a string or a comment. An import
 /// and a `props` block follow each, so a scanner that reaches them saw past the decoy.
 const DECOY_SCRIPTS: &[(&str, &str)] = &[
@@ -1135,7 +1168,7 @@ fn an_unchanged_rebuild_regenerates_no_provider() {
     assert_eq!(
         after_first.len(),
         9,
-        "one entry for the template, one per tag, std/vyx's grammar and catalogue, the message grammar the catalogue reads, and std/htmlspec's file, its decoder and its flags: {after_first:?}"
+        "one entry for the template, one per tag, std/vyx's grammar and catalogue, the message grammar the catalogue reads, and std/htmlspec's file, its decoder and its names: {after_first:?}"
     );
     let second = build();
     assert_eq!(first, second, "the cached rebuild rendered differently");
@@ -1187,6 +1220,8 @@ const ALLOWED_CAPITALIZED_LITERALS: &[&str] = &[
     "UiErrorBody",
     "UiLayoutBody",
     "UiPageBody",
+    // The kind of an event that carries nothing, from `std/htmlspec.json`.
+    "Plain",
 ];
 
 #[test]
@@ -1594,13 +1629,13 @@ fn a_prop_left_out_takes_its_default_and_an_empty_attribute_is_left_out() {
 fn a_tag_passes_its_class_events_and_hyphenated_attributes_to_the_root() {
     let dir = button_project(
         "passthrough",
-        r#"<Btn kind="b" :size="Small" disabled class="wide" aria-pressed="true" :aria-current='if here { Some("page") } else { None }' @click="go(3)"/>"#,
+        r#"<Btn kind="b" :size="Small" disabled class="wide" aria-pressed="true" :aria-current='if here { Some("page") } else { None }' @click="here.toString()"/>"#,
     );
     let (ok, out) = run_app(&dir);
     assert!(ok, "{out}");
     assert_eq!(
         out.trim(),
-        r#"<button class="btn wide" data-size="sm" disabled="" aria-pressed="true" aria-current="page" data-on-click="go" data-arg-click="3">b, = }</button>"#,
+        r#"<button class="btn wide" data-size="sm" disabled="" aria-pressed="true" aria-current="page">b, = }</button>"#,
         "{out}"
     );
 }
