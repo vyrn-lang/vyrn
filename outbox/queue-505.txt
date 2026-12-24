@@ -1,3 +1,0 @@
-kind: queue
-number: 505
-sha: 2721ed427085919ef4e88091526791790be0880a
