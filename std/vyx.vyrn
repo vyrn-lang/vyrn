@@ -118,7 +118,7 @@ import { Html } from "std/html"
 // `std/json`'s writer makes that lossless.
 import { Json, JsonField, emit } from "std/json"
 import { report, reportHere, Severity } from "std/diag"
-import { join, arm, ifChain, ifChainOr } from "std/code"
+import { join, arm, ifChainOr } from "std/code"
 import { Symbol, symbol, strField, symbolMapFn } from "std/symbolmap"
 import { catalogue } from "std/i18n"
 import { syntax } from "std/syntax"
@@ -1969,8 +1969,9 @@ fn vyxChildText(kids: Array<VyxFlow>) -> String {
 }
 
 /// Emits a `v-if` chain: each branch fills its own accumulator, then splices
-/// into `acc`; a missing `v-else` pushes nothing. Each condition shows its
-/// errors at its own `.vyx` column.
+/// into `acc`. Without a `v-else`, no branch taken pushes `empty()`, so the
+/// siblings after it keep their places and their DOM nodes. Each condition shows
+/// its errors at its own `.vyx` column.
 gen fn vyxEmitIf(conds: Array<VyxSpan>, bodies: Array<VyxBody>, els: VyxBody, has: Bool, acc: String, path: String, reg: VyxRegistry, src: VyxSource, errs: modify Array<VyxErr>, imports: modify Array<Code>) -> Code {
     let mut arms: Array<Code> = []
     let mut bi = 0
@@ -1986,7 +1987,7 @@ gen fn vyxEmitIf(conds: Array<VyxSpan>, bodies: Array<VyxBody>, els: VyxBody, ha
         let inner = vyxEmitChildren(els.nodes, eacc, path + "_be", reg, src, errs, imports)
         return ifChainOr(arms, vyxBranch(eacc, inner, acc))
     }
-    return ifChain(arms)
+    return ifChainOr(arms, vyrn"\{name(acc)}.push(empty())")
 }
 
 /// One branch: fill `bacc` with `inner`, then splice it into `acc`.

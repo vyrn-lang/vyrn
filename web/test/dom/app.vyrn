@@ -1,6 +1,8 @@
 /// The client `web/test/dom.test.mjs` mounts. Its view is whatever tree `show`
 /// was last given, so each case writes its own trees and drives the real diff.
 import { panic } from "std/assert"
+import { components } from "std/vyx"
+import { form } from components("./components")
 import { diff, empty, Html } from "std/html"
 
 let mut tree: Html = Empty
@@ -14,6 +16,11 @@ export extern fn show(arg: String) {
         Valid(h) => h,
         Invalid(_) => empty(),
     }
+}
+
+/// Makes the component `Form` the view, with its message when `arg` is not empty.
+export extern fn showForm(arg: String) {
+    tree = form(arg != "")
 }
 
 /// Makes the next view trap.

@@ -187,6 +187,21 @@ export const cases = {
     }
     return { thrown: [String(thrown), "Error: the module exited with code 1"] };
   },
+
+  "what follows a v-if keeps its element when it switches"({ app, $ }) {
+    app.exports.showForm("");
+    app.rerender();
+    const input = $("input");
+    app.exports.showForm("refused");
+    app.rerender();
+    const shown = [$("form").textContent, $("input") === input];
+    app.exports.showForm("");
+    app.rerender();
+    return {
+      shown: [shown, ["refused", true]],
+      hidden: [[$("form").textContent, $("input") === input], ["", true]],
+    };
+  },
 };
 
 // Runs in the page: every case in turn, then the results back to the server.
