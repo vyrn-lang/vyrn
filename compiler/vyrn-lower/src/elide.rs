@@ -610,11 +610,11 @@ impl Summaries {
 
 /// Whether the model's contracts read term `t` of a fact a body states: the
 /// value or the length of its result or of a parameter, or of a parameter's
-/// field. A field of the result may be the payload of an `Option`, which no
-/// slot of the model names.
+/// field, or the integer a variant of its result holds ([`payload`]).
 fn part(t: &Term) -> bool {
     match t {
         Term::Val(_) | Term::Len(_) => true,
+        Term::Field(n, i) if n.index() == 0 => payload(*i).is_some(),
         Term::Field(n, _) | Term::Col(n, _) => n.index() >= 1,
         _ => false,
     }
@@ -3874,10 +3874,17 @@ fn unslot(i: u32) -> (u64, usize, u32) {
     (u64::from(i >> 20), ((i >> 10) & 0x3FF) as usize, i & 0x3FF)
 }
 
+/// The tag of the variant and the position in it of the integer that field
+/// `i` of an enum result names, or `None` for a field of a record there.
+pub fn payload(i: u32) -> Option<(u64, usize)> {
+    let (t, p, f) = unslot(i);
+    (f == WHOLE).then_some((t, p))
+}
+
 /// The variants of the enum `ty` resolves to. An enum or the name of one is
 /// borrowed: copying a long enum at each row cost each program that matches
 /// on one in time quadratic in its variants.
-fn enum_variants<'t>(
+pub(crate) fn enum_variants<'t>(
     ty: &'t Type,
     decls: &'t HashMap<String, TypeDecl>,
 ) -> Option<Cow<'t, [vyrn_frontend::ast::EnumVariant]>> {

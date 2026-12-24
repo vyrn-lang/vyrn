@@ -774,8 +774,16 @@ impl World {
                 let f = fs.get(i as usize)?;
                 Some((format!("{name}.{}", f.name), length_word(Some(&f.ty))))
             };
+            // What a variant of an enum result holds, by the variant's name.
+            let held = |i: u32| {
+                let (t, _) = crate::elide::payload(i)?;
+                let vs = crate::elide::enum_variants(ty?, self.ownership.proto.types())?;
+                let v = vs.get(usize::try_from(t).ok()?)?;
+                Some(format!("{name}'s `{}` value", v.name))
+            };
             match t {
                 Term::Len(_) => format!("{name}.{}", length_word(ty)),
+                Term::Field(r, i) if r.index() == 0 => held(i).unwrap_or("a field".into()),
                 Term::Field(_, i) => field(i).map_or("a field".into(), |(f, _)| f),
                 Term::Col(_, i) => {
                     field(i).map_or("a field's length".into(), |(f, l)| format!("{f}.{l}"))
