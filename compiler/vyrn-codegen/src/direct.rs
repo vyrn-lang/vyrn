@@ -431,6 +431,7 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
         log_fd: matches!(program.log_sink, LogSink::File(_)).then(|| m.reserve(4, 4)),
         audit,
         profile,
+        named: vyrn_frontend::loader::named_build(),
         waits,
         seed: Caches::default(),
     };
@@ -625,7 +626,7 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
             let body = emit_here(&mut m, &cx, |log| {
                 lower_shape(log, &cx, walk, &ty, &holes, line)
             })?;
-            fill_named(&mut m, index, body, &format!("{} {ty}", walk.word()))?;
+            fill_named(&mut m, index, body, format_args!("{} {ty}", walk.word()))?;
             cx.reg.borrow_mut().shapes.done += 1;
             continue;
         }
@@ -639,7 +640,7 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
             let body = emit_here(&mut m, &cx, |log| {
                 lower_dispatcher(log, &cx, &sig_ty, &dsig)
             })?;
-            fill_named(&mut m, dsig.index, body, &format!("call {sig_ty}"))?;
+            fill_named(&mut m, dsig.index, body, format_args!("call {sig_ty}"))?;
             cx.reg.borrow_mut().dispatch.done += 1;
             continue;
         }
@@ -1926,6 +1927,8 @@ struct Base<'a> {
     /// Whether this is a profile build: the `SITE` global, the audit's rows and the operation
     /// counters.
     profile: bool,
+    /// Whether each row's line is kept ([`vyrn_frontend::loader::named_build`]).
+    named: bool,
     /// An audited build emits `std/runtime`'s `audit` calls and `_start`
     /// arms the instrument. Otherwise the calls are dropped and [`wasm::Module::sweep`] takes the
     /// bodies.
@@ -3101,10 +3104,15 @@ fn lower_fn(m: &mut Log, f: &Function, cx: &Cx<'_>) -> Result<Frame, String> {
 
 /// Fills function `index` with `body` and, in a named build
 /// ([`vyrn_frontend::loader::named_build`]), names it for the `name` section.
-fn fill_named(m: &mut Module, index: u32, body: Frame, name: &str) -> Result<(), String> {
+fn fill_named(
+    m: &mut Module,
+    index: u32,
+    body: Frame,
+    name: impl std::fmt::Display,
+) -> Result<(), String> {
     m.fill(index, body)?;
     if vyrn_frontend::loader::named_build() {
-        m.name(index, name);
+        m.name(index, &name.to_string());
     }
     Ok(())
 }
@@ -12075,6 +12083,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
     /// Marks where row `s` begins ([`Frame::line`]). A row this pass made up has no line and
     /// stays with the row before it.
     fn core_line(&self, b: &mut Frame, s: &St) {
+        if !self.cx.named {
+            return;
+        }
         let line = match s {
             St::Let(n, _) => self.body().names[n.index()].line,
             St::Store { line, .. }
@@ -17697,6 +17708,7 @@ mod tests {
             log_fd: None,
             audit: false,
             profile: false,
+            named: false,
             waits: None,
             // Every index 0: a `Cx` for a type-level test never emits a call.
             rt: Rt::default(),
