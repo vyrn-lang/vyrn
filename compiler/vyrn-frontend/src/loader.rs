@@ -6430,6 +6430,43 @@ fn resolve_aliases(
         }
     }
 
+    // Types and variants share one namespace in the linked program, so a type
+    // named like another module's variant is renamed apart while no module sees
+    // both flat: the type declared or imported by its name, and the enum
+    // declared or imported. A module that sees both is the checker's
+    // VariantClashesWithType.
+    let linked = || modules.iter().filter(|m| m.injected.is_none());
+    for of in linked() {
+        for e in &of.program.type_decls {
+            for v in crate::types::declared_variants(e).unwrap_or_default() {
+                if !name_module_count.contains_key(v.name.as_str()) {
+                    continue;
+                }
+                for at in linked().filter(|m| home(m) != home(of)) {
+                    let named = |t: &TypeDecl| t.name == v.name && !is_injected(t);
+                    let sees = |m: &Module, target: &Module, name: &str, flat: bool| {
+                        home(m) == home(target)
+                            || (m.program.imports.iter().zip(&m.import_targets)).any(
+                                |(imp, key)| {
+                                    *key == target.key
+                                        && imp.names.iter().any(|n| {
+                                            n.original == name && !(flat && n.alias.is_some())
+                                        })
+                                },
+                            )
+                    };
+                    if at.program.type_decls.iter().any(named)
+                        && !modules
+                            .iter()
+                            .any(|m| sees(m, at, &v.name, true) && sees(m, of, &e.name, false))
+                    {
+                        rename_apart(&mut foreign_renames, &at.key, &v.name);
+                    }
+                }
+            }
+        }
+    }
+
     // Pass 2: per-module reference-rewrite maps (alias or local -> resolved decl).
     let mut rewrites: HashMap<String, HashMap<String, String>> = HashMap::new();
     for m in modules.iter() {
