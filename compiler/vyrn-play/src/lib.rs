@@ -4,7 +4,10 @@
 //! grammar loader's) and [`play_compile`] (the bytes
 //! `vyrn build --target wasm` writes). [`play_complete`], [`play_hover`] and
 //! [`play_signature`] answer the editor from the analysis `vyrn-lsp` serves,
-//! at a 1-based line and char column. `site/public/play-worker.js` runs the
+//! at a 1-based line and char column, and [`play_definition`],
+//! [`play_rename`], [`play_format`], [`play_tests`], [`play_test`] and
+//! [`play_why`] are its go to definition and rename, `vyrn fmt`, `vyrn test`
+//! and `vyrn why`. `site/public/play-worker.js` runs the
 //! module with `web/wasi-min.js`; this crate cannot, because it is one. `std/`
 //! is embedded by `build.rs`; a relative import reads the project's other tabs
 //! ([`Project`]).
@@ -12,15 +15,15 @@
 //! Calling convention: `input_ptr(n)` reserves `n` bytes to write; an entry
 //! point takes the length and returns the result length, and [`play_tokens`] and
 //! [`play_check`] take the tab's kind, which [`play_files`] gives, before the text, and
-//! [`play_check`], [`play_compile`] and the three cursor questions take the
-//! [`Project`] after it;
-//! `result_ptr()` says where the result is. The result is UTF-8 JSON, or from [`play_compile`] a
-//! wasm module, told apart by the first byte (`\0asm` against `{`). A memory
+//! every call but [`play_tokens`] and [`play_tests`] takes the [`Project`] after it;
+//! `result_ptr()` says where the result is. The result is UTF-8 JSON, or from
+//! [`play_compile`] and [`play_test`] a wasm module, told apart by the first byte (`\0asm` against `{`). A memory
 //! growth detaches `memory.buffer`, so the page re-reads both pointers after
 //! every call.
 
 use std::cell::RefCell;
 
+use vyrn_frontend::ast::Program;
 use vyrn_frontend::classify::code_runs;
 use vyrn_frontend::diagnostics::{Diagnostic, Severity};
 use vyrn_frontend::lexer::{self, Tok};
@@ -28,6 +31,8 @@ use vyrn_frontend::loader::{normalize, LoadOptions, MapResolver};
 use vyrn_frontend::manifest::{language_entry, language_of, languages_of, Language};
 use vyrn_frontend::rules::{IntoHole, Rule};
 use vyrn_frontend::schema::Json;
+use vyrn_frontend::symbols::{After, ShownGoal};
+use vyrn_frontend::{analyze_judged, bodies, fmt, parser, prelude, prelude_document, rename};
 use vyrn_frontend::{
     analyze_linked, member_completions, member_context, resolve, scope_completions, string_context,
     string_literal_completions, Analysis, Completion, Resolution, SymbolKind,
@@ -642,13 +647,7 @@ fn load(
     project: &Project,
     expansions: std::sync::Arc<vyrn_frontend::project::Expansions>,
 ) -> (
-    Result<
-        (
-            vyrn_frontend::ast::Program,
-            std::sync::Arc<vyrn_lower::World>,
-        ),
-        Vec<Diagnostic>,
-    >,
+    Result<(Program, std::sync::Arc<vyrn_lower::World>), Vec<Diagnostic>>,
     Vec<Diagnostic>,
 ) {
     let files = std::sync::Arc::new(project.resolver());
@@ -689,6 +688,18 @@ fn grammar_check_json(src: &str) -> String {
 /// The program as a wasm module from the direct backend, or the diagnostics of
 /// one that did not compile. Warnings are left to `play_check`.
 fn compile_result(src: &str, project: &Project) -> Vec<u8> {
+    module_or_diags(src, project, |program, world| {
+        vyrn_codegen::direct::compile(program, world)
+    })
+}
+
+/// The module `compile` makes of the checked program, or the diagnostics of one
+/// that did not check or compile.
+fn module_or_diags(
+    src: &str,
+    project: &Project,
+    compile: impl FnOnce(&Program, std::sync::Arc<vyrn_lower::World>) -> Result<Vec<u8>, String>,
+) -> Vec<u8> {
     // The load and the backend must walk one expansion of each desugared site
     // (`schemaOf<T>()`, a user container's `a[i]`), or the core's rows, keyed
     // by the load's nodes, miss the backend's.
@@ -697,7 +708,7 @@ fn compile_result(src: &str, project: &Project) -> Vec<u8> {
         Ok(p) => p,
         Err(diags) => return format!("{{\"diagnostics\":{}}}", diags_json(&diags)).into_bytes(),
     };
-    match vyrn_codegen::direct::compile(&program, world) {
+    match compile(&program, world) {
         Ok(bytes) => bytes,
         // A backend refusal is a diagnostic with no position.
         Err(e) => {
@@ -705,6 +716,279 @@ fn compile_result(src: &str, project: &Project) -> Vec<u8> {
             format!("{{\"diagnostics\":[{}]}}", diag_json(&d)).into_bytes()
         }
     }
+}
+
+/// The `test` blocks of a text in declaration order, `{"tests":[{"name","line"}]}`.
+/// Call `k` of the module [`play_test`] answers runs the one at index `k`.
+#[no_mangle]
+pub extern "C" fn play_tests(src_len: usize) -> usize {
+    with_input(src_len, |src| {
+        let tests = lexer::lex(src).map(|t| parser::parse_accum(t).0.tests);
+        let rows = (tests.unwrap_or_default().iter())
+            .map(|t| format!("{{\"name\":{},\"line\":{}}}", json_str(&t.name), t.line))
+            .collect::<Vec<_>>();
+        format!("{{\"tests\":[{}]}}", rows.join(",")).into_bytes()
+    })
+}
+
+/// Compiles the `test` blocks of `input[..src_len]` as `vyrn test` does, one
+/// export per block ([`bodies::door`]), or answers the JSON diagnostics.
+#[no_mangle]
+pub extern "C" fn play_test(src_len: usize, project_len: usize) -> usize {
+    with_project(src_len, project_len, |src, project| {
+        module_or_diags(src, project, |program, _| {
+            let lifted = bodies::lift(program, &program.tests);
+            let world = vyrn_lower::analyze(&lifted);
+            let reach = vyrn_codegen::direct::gen_reach(&lifted, &world);
+            match (0..program.tests.len()).find(|k| reach.contains(&bodies::door(*k))) {
+                Some(k) => Err(format!(
+                    "the test {:?} calls a generator, which runs only under `vyrn test`",
+                    program.tests[k].name
+                )),
+                None => vyrn_codegen::direct::compile(&lifted, world),
+            }
+        })
+    })
+}
+
+/// The text of a project's own tab as `vyrn fmt` writes it: `{"text"}`, or
+/// `{"error","line","col"}`, or `{}` for a file `vyrn fmt` leaves alone.
+#[no_mangle]
+pub extern "C" fn play_format(src_len: usize, project_len: usize) -> usize {
+    with_project(src_len, project_len, |src, project| {
+        match fmt::formats(project.root()).then(|| fmt::fmt(src)) {
+            None => "{}".to_string(),
+            Some(Ok(text)) => format!("{{\"text\":{}}}", json_str(&text)),
+            Some(Err(d)) => format!(
+                "{{\"error\":{},\"line\":{},\"col\":{}}}",
+                json_str(&d.message),
+                d.line,
+                d.col
+            ),
+        }
+        .into_bytes()
+    })
+}
+
+/// Where the name at the cursor is declared: `{"file","line","col","endCol"}`,
+/// or `{}` for a name no source declares. A file that is no tab, of `std/` or
+/// the compiler, carries its `"text"` too.
+#[no_mangle]
+pub extern "C" fn play_definition(
+    src_len: usize,
+    project_len: usize,
+    line: usize,
+    col: usize,
+) -> usize {
+    with_project(src_len, project_len, |src, project| {
+        (resolve(&analysis(src, project), line, col).filter(|r| r.definition))
+            .and_then(|r| definition_json(&r, project))
+            .unwrap_or("{}".to_string())
+            .into_bytes()
+    })
+}
+
+/// The files the compiler's own declarations show as: the table of builtins and
+/// the prelude's source.
+const BUILTINS: &str = "vyrn/builtins.vyrn";
+const PRELUDE: &str = "vyrn/prelude.vyrn";
+
+fn definition_json(r: &Resolution, project: &Project) -> Option<String> {
+    let at = (r.target_line, r.target_col, r.target_end_col);
+    let (file, (line, col, end), text) = match (&r.builtin, &r.generated, &r.target_file) {
+        (Some(row), ..) => {
+            let doc = prelude_document(Some("std"), &project.resolver(), &|_, _| None);
+            (BUILTINS, *doc.rows.get(*row)?, Some(doc.text))
+        }
+        (_, Some(_), _) => return None,
+        (.., None) => (project.root(), at, None),
+        (.., Some(f)) if f == prelude::FILE => (PRELUDE, at, Some(prelude::source().to_string())),
+        (.., Some(f)) => match std_modules::STD.iter().find(|(key, _)| key == f) {
+            Some((key, text)) => (*key, at, Some(text.to_string())),
+            None => (f.as_str(), at, None),
+        },
+    };
+    let text = text.map_or(String::new(), |t| format!(",\"text\":{}", json_str(&t)));
+    Some(format!(
+        "{{\"file\":{},\"line\":{line},\"col\":{col},\"endCol\":{end}{text}}}",
+        json_str(file)
+    ))
+}
+
+/// Renames the declaration the cursor names to the `new_len` bytes after the
+/// project, in every `.vyrn` tab: `{"edits":{path:[[line,col,endCol,new]]}}`,
+/// or `{"error"}` with why it cannot. With no new name it answers the current
+/// one, `{"name"}`. The cursor may be on a use in any tab.
+#[no_mangle]
+pub extern "C" fn play_rename(
+    src_len: usize,
+    project_len: usize,
+    new_len: usize,
+    line: usize,
+    col: usize,
+) -> usize {
+    let len = project_len.saturating_add(new_len);
+    with_input(src_len.saturating_add(len), |all| {
+        let project_end = src_len.saturating_add(project_len);
+        match (
+            all.get(..src_len),
+            all.get(src_len..project_end),
+            all.get(project_end..),
+        ) {
+            (Some(src), Some(project), Some(new)) => {
+                rename_json(src, Project::of(project), line, col, new)
+                    .unwrap_or_else(|why| format!("{{\"error\":{}}}", json_str(&why)))
+            }
+            _ => "{}".to_string(),
+        }
+        .into_bytes()
+    })
+}
+
+fn rename_json(
+    src: &str,
+    mut project: Project,
+    line: usize,
+    col: usize,
+    new: &str,
+) -> Result<String, String> {
+    let root = project.root().to_string();
+    project.files.retain(|(path, _)| *path != root);
+    project.files.push((root, src.to_string()));
+    let mut found = analysis(src, &project);
+    let mut at = (line, col);
+    // A use renames the declaration it stands for, where that is.
+    if let Some(r) = resolve(&found, line, col).filter(|r| r.definition) {
+        if r.generated.is_some() || r.builtin.is_some() {
+            return Err(format!(
+                "`{}` is declared in no tab of this project",
+                r.name
+            ));
+        }
+        if let Some(file) = r.target_file {
+            let tab = project.files.iter().find(|(path, _)| *path == file);
+            let (_, text) = tab.ok_or_else(|| {
+                format!(
+                    "`{}` is declared in `{file}`, which no rename edits",
+                    r.name
+                )
+            })?;
+            let text = text.clone();
+            project.path = file;
+            found = analysis(&text, &project);
+        }
+        at = (r.target_line, r.target_col);
+    }
+    let target = rename::target_at(&found, project.root(), at.0, at.1)?;
+    if new.is_empty() {
+        return Ok(format!("{{\"name\":{}}}", json_str(&target.name)));
+    }
+    let sources = |names: &[&str]| {
+        Ok((project.files.iter())
+            .filter(|(path, text)| {
+                path.ends_with(".vyrn") && names.iter().any(|n| text.contains(n))
+            })
+            .map(|(path, text)| rename::Source {
+                path: path.clone(),
+                body: text.clone(),
+            })
+            .collect())
+    };
+    let (opts, files) = (options(Default::default()), project.resolver());
+    let maps = &found.symbol_maps;
+    let edits = rename::edits(&target, new, maps, &found, &opts, &files, &sources)?;
+    let file = |(path, edits): &(String, Vec<rename::NameEdit>)| {
+        let rows = (edits.iter())
+            .map(|e| format!("[{},{},{},{}]", e.line, e.col, e.end_col, json_str(&e.new)));
+        format!(
+            "{}:[{}]",
+            json_str(path),
+            rows.collect::<Vec<_>>().join(",")
+        )
+    };
+    let files = edits.iter().map(file).collect::<Vec<_>>();
+    Ok(format!("{{\"edits\":{{{}}}}}", files.join(",")))
+}
+
+/// What the compiler decided about a text, as `vyrn why` prints it:
+///
+/// - `"functions"`: `{"name","line","rows":[{"line","verb","text"}]}`, each row
+///   a copy, an allocation, or a check with why it stays or goes.
+/// - `"proofs"`: `[line, text]`, the proof of each check it removed.
+/// - `"goals"`: `{"case","from","to","before","after"}` per tactic and `case` arm
+///   of a theorem, each goal `{"hyps","target"}`; `after` is null for an arm and
+///   for a tactic that fails.
+///
+/// Each list is empty for a program that does not check.
+#[no_mangle]
+pub extern "C" fn play_why(src_len: usize, project_len: usize) -> usize {
+    with_project(src_len, project_len, |src, project| {
+        why_json(src, project).into_bytes()
+    })
+}
+
+fn why_json(src: &str, project: &Project) -> String {
+    let files = std::sync::Arc::new(project.resolver());
+    let engine = engine(files.clone());
+    let opts = options(Default::default());
+    let a = analyze_judged(
+        src,
+        Some((project.root(), &opts, &*files)),
+        Some(&*engine),
+        &vyrn_lower::JUDGE_ROWS,
+    );
+    let list = |rows: Vec<String>| format!("[{}]", rows.join(","));
+    let functions = a.cost.iter().map(|f| {
+        let rows = f.lines.iter().map(|r| {
+            format!(
+                "{{\"line\":{},\"verb\":\"{}\",\"text\":{}}}",
+                r.line,
+                r.verb,
+                json_str(&r.text)
+            )
+        });
+        format!(
+            "{{\"name\":{},\"line\":{},\"rows\":{}}}",
+            json_str(&a.spellings.written(&f.name)),
+            f.line,
+            list(rows.collect())
+        )
+    });
+    let proofs = (a.proofs.iter()).map(|(line, text)| format!("[{line},{}]", json_str(text)));
+    let shown = |goals: &[ShownGoal]| {
+        list(
+            (goals.iter())
+                .map(|g| {
+                    format!(
+                        "{{\"hyps\":{},\"target\":{}}}",
+                        list(g.hyps.iter().map(|h| json_str(h)).collect()),
+                        json_str(&g.target)
+                    )
+                })
+                .collect(),
+        )
+    };
+    let goals = a.goals.iter().map(|g| {
+        format!(
+            "{{\"case\":{},\"from\":[{},{}],\"to\":[{},{}],\"before\":{},\"after\":{}}}",
+            json_str(&g.case),
+            g.from.line,
+            g.from.col,
+            g.to.line,
+            g.to.col,
+            shown(&g.before),
+            match &g.after {
+                After::Goals(gs) => shown(gs),
+                _ => "null".to_string(),
+            }
+        )
+    });
+    format!(
+        "{{\"functions\":{},\"proofs\":{},\"goals\":{}}}",
+        list(functions.collect()),
+        list(proofs.collect()),
+        list(goals.collect())
+    )
 }
 
 /// Completions at the 1-based `(line, col)` cursor, `col` in chars:
@@ -1424,5 +1708,93 @@ mod tests {
         }
         let broken = [("vyrn.json", "{"), ("m.vyrn", "")];
         assert!(file_row(&broken, "m.vyrn").contains("\"kind\":\"vyrn\""));
+    }
+
+    fn project(tabs: &[(&str, &str)], open: &str) -> Project {
+        Project {
+            path: open.to_string(),
+            files: (tabs.iter())
+                .map(|(p, t)| (p.to_string(), t.to_string()))
+                .collect(),
+        }
+    }
+
+    const SHAPE: &str = "export fn area(w: Int64) -> Int64 {\n    return w * w\n}\n";
+    const USER: &str = "import { area } from \"./shape\"\nimport { print } from \"std/io\"\n\nfn main() -> Int64 {\n    print(\"\\{area(3)}\")\n    return area(2)\n}\n";
+
+    #[test]
+    fn a_definition_is_a_tab_or_carries_the_text_of_its_file() {
+        let p = project(
+            &[("a/shape.vyrn", SHAPE), ("a/main.vyrn", USER)],
+            "a/main.vyrn",
+        );
+        let at = |line, col| {
+            let r = resolve(&analysis(USER, &p), line, col).filter(|r| r.definition);
+            r.and_then(|r| definition_json(&r, &p)).unwrap_or_default()
+        };
+        assert_eq!(
+            at(6, 13),
+            r#"{"file":"a/shape.vyrn","line":1,"col":11,"endCol":15}"#
+        );
+        assert!(
+            at(5, 6).starts_with(r#"{"file":"std/io.vyrn","line":"#),
+            "{}",
+            at(5, 6)
+        );
+        assert!(at(5, 6).contains(r#","text":""#));
+    }
+
+    /// From a use in another tab, a rename edits the declaration, the import and
+    /// each call, and nothing in `std/`.
+    #[test]
+    fn a_rename_from_a_use_edits_every_tab() {
+        let open = || {
+            project(
+                &[("a/shape.vyrn", SHAPE), ("a/main.vyrn", USER)],
+                "a/main.vyrn",
+            )
+        };
+        assert_eq!(
+            rename_json(USER, open(), 6, 13, "").unwrap(),
+            r#"{"name":"area"}"#
+        );
+        assert_eq!(
+            rename_json(USER, open(), 6, 13, "square").unwrap(),
+            r#"{"edits":{"a/shape.vyrn":[[1,11,15,"square"]],"a/main.vyrn":[[1,10,14,"square"],[5,14,18,"square"],[6,12,16,"square"]]}}"#
+        );
+        let why = rename_json(USER, open(), 5, 6, "say").unwrap_err();
+        assert!(why.contains("std/io.vyrn"), "{why}");
+        assert!(rename_json(USER, open(), 6, 13, "two words").is_err());
+    }
+
+    #[test]
+    fn tests_compile_to_one_export_each() {
+        let src = "import { assertEq } from \"std/assert\"\n\nfn two() -> Int64 {\n    return 2\n}\n\ntest \"holds\" {\n    assertEq(two(), 2)\n}\n\ntest \"fails\" {\n    assertEq(two(), 3)\n}\n";
+        let bytes = module_or_diags(src, &Project::default(), |p, _| {
+            assert_eq!(p.tests.len(), 2);
+            let lifted = bodies::lift(p, &p.tests);
+            vyrn_codegen::direct::compile(&lifted, vyrn_lower::analyze(&lifted))
+        });
+        assert!(
+            bytes.starts_with(b"\0asm"),
+            "{}",
+            String::from_utf8_lossy(&bytes)
+        );
+        for k in 0..2 {
+            let door = bodies::door(k);
+            assert!(bytes.windows(door.len()).any(|w| w == door.as_bytes()));
+        }
+    }
+
+    #[test]
+    fn why_says_which_checks_stay_and_shows_a_theorems_goals() {
+        let src = "fn at(xs: Array<Int64>, i: Int64) -> Int64 {\n    return xs[i]\n}\n\nexport fn first(xs: Array<Int64>, i: Int64) -> Int64 {\n    return at(xs, i)\n}\n";
+        let why = why_json(src, &Project::default());
+        assert!(why.contains(r#""name":"at""#), "{why}");
+        assert!(why.contains(r#""line":2,"verb":"check kept""#), "{why}");
+        let src = include_str!("../../../examples/reverse.vyrn");
+        let why = why_json(src, &Project::default());
+        assert!(why.contains(r#""goals":[{"case":""#), "{why}");
+        assert!(why.contains(r#""target":""#), "{why}");
     }
 }

@@ -1963,6 +1963,8 @@ site/play/input/main.vyrn	0	cbf29ce484222325	20	18	a79c483318fedeb9
 site/play/modules/main.vyrn	0	cbf29ce484222325	20	19	4ab9985952fe0702
 site/play/modules/shape.vyrn	0	cbf29ce484222325	20	16	d8a1c451f2f3fe39
 site/play/ownership/main.vyrn	0	cbf29ce484222325	20	16	767d47a58aa14ca3
+site/play/proof/main.vyrn	0	cbf29ce484222325	20	17	68cf1f2f54ba6a55
+site/play/tests/main.vyrn	0	cbf29ce484222325	20	17	0c0813994cdecaa7
 site/play/trap/main.vyrn	0	cbf29ce484222325	20	16	c1d97dc36198e8d4
 site/play/types/main.vyrn	0	cbf29ce484222325	20	13	072ad4f5195a1186
 std/args.vyrn	0	cbf29ce484222325	20	13	6801cc8382c9747d
