@@ -1601,7 +1601,7 @@ examples/ctorstatic.vyrn	0	cbf29ce484222325	20	17	b6fb45b51d9309ba
 examples/ctorstd.vyrn	0	cbf29ce484222325	20	19	546d685308b58c8c
 examples/derive.vyrn	0	cbf29ce484222325	20	19	44e554ccbf6481ca
 examples/derived.vyrn	0	cbf29ce484222325	20	18	5a9bb691288cadec
-examples/domdemo.vyrn	0	cbf29ce484222325	20	19	c7fb490a7c642c02
+examples/domdemo.vyrn	0	cbf29ce484222325	20	20	c66647ab78b612bc
 examples/dot_call_through_a_local_fn_value.vyrn	0	cbf29ce484222325	20	19	81ef8a41a329db35
 examples/dotsize.vyrn	0	cbf29ce484222325	20	17	4dd4cf40ac763386
 examples/dropparam.vyrn	0	cbf29ce484222325	20	19	0546b414a2c51034
@@ -1640,7 +1640,7 @@ examples/foreach.vyrn	0	cbf29ce484222325	20	17	50ba2dd8b7adaabe
 examples/freednames.vyrn	0	cbf29ce484222325	20	20	449564a4f773f536
 examples/freelist.vyrn	0	cbf29ce484222325	20	20	9187e652cc8990f4
 examples/fromstring.vyrn	0	cbf29ce484222325	20	19	58fd9a534b291172
-examples/fullstack/client/boot.vyrn	0	cbf29ce484222325	20	17	191bf3aa22b3c4fc
+examples/fullstack/client/boot.vyrn	0	cbf29ce484222325	20	19	36304dd6c79e789b
 examples/fullstack/server/api/users.http.vyrn	0	cbf29ce484222325	20	16	440fc510c682641a
 examples/fullstack/server/api/users.vyrn	0	cbf29ce484222325	20	17	ffb1d6dfaba9e87b
 examples/fullstack/server/pages/index.vyrn	0	cbf29ce484222325	20	18	30322ee47d839e5b
@@ -1761,7 +1761,7 @@ examples/pages/items/index.vyrn	0	cbf29ce484222325	20	19	148a2e8ee4cac128
 examples/pages/users/[id].vyrn	0	cbf29ce484222325	20	18	63dd6458a193d1b3
 examples/pagesdemo.vyrn	0	cbf29ce484222325	20	18	4f5d984633110b58
 examples/part_of_a_temporary.vyrn	0	cbf29ce484222325	20	20	9d1fc421403b26ef
-examples/patchdemo.vyrn	0	cbf29ce484222325	20	19	775616f6d328241f
+examples/patchdemo.vyrn	0	cbf29ce484222325	20	17	5ac8b14cf4671eb7
 examples/payloadkey.vyrn	0	cbf29ce484222325	20	17	c84ef006dfeebf2e
 examples/permute.vyrn	0	cbf29ce484222325	20	16	bf0ab8562551a5b4
 examples/pidigits.vyrn	0	cbf29ce484222325	20	17	c619121947c68cba
@@ -1930,7 +1930,7 @@ site/app/repo.vyrn	0	cbf29ce484222325	20	19	135dc356cd8acd2c
 site/app/search.vyrn	0	cbf29ce484222325	20	20	cf601b628c48a97c
 site/app/snippets.vyrn	0	cbf29ce484222325	20	18	6ddfb1521fd5c6a0
 site/app/stdgraph.vyrn	0	cbf29ce484222325	20	19	f43d9a4c86b27864
-site/export.vyrn	0	cbf29ce484222325	20	18	f5dc9a397d969b91
+site/export.vyrn	0	cbf29ce484222325	20	16	16b86180b8643dc7
 site/guide/arrays.vyrn	0	cbf29ce484222325	20	18	c6d1f6ed61ae4f95
 site/guide/benches.vyrn	0	cbf29ce484222325	20	18	f1923995d9433a1a
 site/guide/capabilities.vyrn	0	cbf29ce484222325	20	17	db68787c198874d2
@@ -1981,7 +1981,7 @@ std/grammar.vyrn	0	cbf29ce484222325	20	17	7ee02ac010682691
 std/graphql.vyrn	0	cbf29ce484222325	20	16	34e92913ac428b58
 std/hash.vyrn	0	cbf29ce484222325	20	17	75e91dbe5d110b17
 std/hints.vyrn	0	cbf29ce484222325	20	17	7d183f1a6a535360
-std/html.vyrn	0	cbf29ce484222325	20	19	b9fac022c7087df9
+std/html.vyrn	0	cbf29ce484222325	20	16	f45f3f4f786a6b72
 std/http.editor.vyrn	0	cbf29ce484222325	20	14	a17c8a55c97c81ae
 std/http.vyrn	0	cbf29ce484222325	20	18	4d82c3e72d3b821e
 std/i18n.vyrn	0	cbf29ce484222325	20	18	eefa2e6bcda57bb1
@@ -2032,10 +2032,10 @@ std/time.vyrn	0	cbf29ce484222325	20	16	8c4d8303ceb065f1
 std/tw.editor.vyrn	0	cbf29ce484222325	20	15	cd03084d14a3c131
 std/tw.vyrn	0	cbf29ce484222325	20	17	43e25aa5d4d1fbbe
 std/ui.editor.vyrn	0	cbf29ce484222325	20	15	41ac1b4369862d5f
-std/ui.vyrn	0	cbf29ce484222325	20	18	49b72c4411fb7145
+std/ui.vyrn	0	cbf29ce484222325	20	18	d7141b06aead69bf
 std/uint32.vyrn	0	cbf29ce484222325	20	16	e65e3495154c3621
 std/uint64.vyrn	0	cbf29ce484222325	20	16	e97141993a27e8f5
 std/von.vyrn	0	cbf29ce484222325	20	19	1ab3a7026d734f9b
 std/vyx-hints.vyrn	0	cbf29ce484222325	20	20	016822d88aeb0dc2
 std/vyx.editor.vyrn	0	cbf29ce484222325	20	17	5385fd9f8be7e676
-std/vyx.vyrn	0	cbf29ce484222325	20	15	539556b1448a1dc2
+std/vyx.vyrn	0	cbf29ce484222325	20	15	566ce6dc4e8e9ea2
