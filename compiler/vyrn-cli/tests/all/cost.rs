@@ -174,6 +174,27 @@ fn a_whole_body_proof_keeps_a_for_loops_index_past_an_inner_loop() {
     holds("forloops", "compiler/vyrn-cli/tests/cost/forloops.vyrn");
 }
 
+/// A list one arm makes is bounded in that arm alone: `skipped` keeps its other bounds past
+/// the arms, so its loop reads `xs`.
+#[test]
+fn a_whole_body_proof_keeps_only_the_list_bounds_every_arm_makes() {
+    holds("arms", "compiler/vyrn-cli/tests/cost/arms.vyrn");
+}
+
+/// A clause on a row's length reads the length the model holds for it: `firsts` shows
+/// `first`'s need of each row.
+#[test]
+fn a_whole_body_proof_reads_a_clause_on_an_inner_lists_length() {
+    holds("inner", "compiler/vyrn-cli/tests/cost/inner.vyrn");
+}
+
+/// A list the arms of a `match` store has the length the taken arm gives it: `positive` reads
+/// `words` below it.
+#[test]
+fn a_whole_body_proof_reads_the_length_an_arm_stores() {
+    holds("joined", "compiler/vyrn-cli/tests/cost/joined.vyrn");
+}
+
 /// An array literal of records sets the length of the array it makes: `pairs` ensures
 /// `result.length >= 2`, so `second` reads `pairs()[1]`.
 #[test]
