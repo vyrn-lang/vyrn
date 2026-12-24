@@ -454,7 +454,7 @@ pull request.
 - `std/html` escapes values and checks tag, attribute and event names.
 - Unescaped markup is a type: `Raw` and `v-html` take `Markup`, built by `toMarkup` or by `TrustedMarkup` for markup the program owns. Vyrn cannot seal a constructor (a variant is program-wide, a record is structural), so the hatch is one named variant a grep finds.
 - The DOM diff runs in wasm and crosses as a list of patch operations in a fixed order, so a naive applier is correct.
-- `.vyx` templates use one Vue-flavoured grammar: `{{ }}`, `v-if`, `v-for` with a required `:key`, `:attr`, `@event`, `<slot/>`. No `v-model`.
+- `.vyx` templates use one Vue-flavoured grammar: `{{ }}`, `v-if`, `v-for` with a required `:key`, `:attr`, `@event`, `<slot/>`. No `v-model`. A component's child fills a named slot with HTML's own `slot` attribute, not Vue's `#name`, so the grammar has no form for it.
 - `std/vyx` names no component. Every capitalized tag is a sibling `.vyx` file or an imported provider, so it is not a framework.
 - A `.vyx` attribute's text is its value's `std/attr:AttrText`, and `None` leaves it out. An attribute HTML reads by presence takes a `Bool` only, since `disabled="false"` disables; the list is `flags` in `std/htmlspec.json`.
 - A component's tag takes its props, and passes `class`, `@event` and hyphenated names to the component's root element. Any other name is refused as a misspelled prop. A prop with a default may be left out; a page's `params` take none.

@@ -1653,3 +1653,70 @@ fn a_page_parameter_takes_no_default() {
     assert!(!ok, "a default in `params` compiled:\n{out}");
     assert!(out.contains("a `params` entry has a default"), "{out}");
 }
+
+/// A project of `<Card>`, `<Panel>` over it, and a page whose markup is `call`.
+fn card_project(tag: &str, call: &str) -> PathBuf {
+    let dir = button_project(tag, call);
+    write(
+        &dir.join("c/Card.vyx"),
+        r#"<template><section><h1 v-if="slot_title.length > 0"><slot name="title"/></h1><slot/><p><slot name="foot"><i>none</i> left</slot></p></section></template>"#,
+    );
+    write(
+        &dir.join("c/Panel.vyx"),
+        r#"<template><Card class="panel"><slot name="title" slot="title"/><b><slot/></b></Card></template>"#,
+    );
+    dir
+}
+
+#[test]
+fn a_named_slot_takes_the_children_that_name_it_and_else_its_fallback() {
+    for (tag, call, html) in [
+        (
+            "slotnamed",
+            r#"<Card><i slot="title">T</i>body<em v-for="i in [1, 2]" :key="i" slot="foot">{{ i }}</em></Card>"#,
+            r#"<section><h1><i>T</i></h1>body<p><em data-key="1">1</em><em data-key="2">2</em></p></section>"#,
+        ),
+        (
+            "slotfallback",
+            "<Card>plain</Card>",
+            "<section>plain<p><i>none</i> left</p></section>",
+        ),
+        (
+            "slotforward",
+            r#"<Panel><u v-if="here" slot="title">yes</u><s v-else slot="title">no</s> text</Panel>"#,
+            r#"<section class="panel"><h1><u>yes</u></h1><b> text</b><p><i>none</i> left</p></section>"#,
+        ),
+    ] {
+        let (ok, out) = run_app(&card_project(tag, call));
+        assert!(ok, "{call}: {out}");
+        assert_eq!(out.trim(), html, "{call}");
+    }
+}
+
+#[test]
+fn a_child_that_fills_no_slot_is_refused_in_its_file() {
+    for (tag, call, says) in [
+        (
+            "slotunknown",
+            r#"<Card><b slot="titel">x</b></Card>"#,
+            "`<Card>` has no slot `titel`",
+        ),
+        (
+            "slotsplit",
+            r#"<Card><b v-if="here" slot="title">x</b><b v-else>y</b></Card>"#,
+            "this branch fills another slot than its `v-if`",
+        ),
+        (
+            "slotbound",
+            r#"<Card><b :slot="here">x</b></Card>"#,
+            "`slot` names the slot this fills",
+        ),
+    ] {
+        let (ok, out) = run_app(&card_project(tag, call));
+        assert!(!ok, "{call} compiled:\n{out}");
+        assert!(
+            out.contains(says) && out.contains("Page.vyx:5:"),
+            "{call}: {out}"
+        );
+    }
+}

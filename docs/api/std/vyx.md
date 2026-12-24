@@ -49,7 +49,10 @@ Template grammar (Vue-flavored):
   {{ expr }}                  -> text((expr).toString())     (escaped)
   v-html="expr"               -> Raw(expr) as the element's content; `expr` is a
                                 `Markup`, which `Raw` never escapes
-  <slot/>                     -> splices the trailing children param
+  <slot/> / <slot name="x">fallback</slot>  -> what the caller put in the slot, or
+                                the fallback when that is nothing. A child fills a
+                                named slot with `slot="x"`; the view holds it as
+                                `slot_x: Array<Html>`, the unnamed one as `children`
   v-if="c" / v-else-if="c" / v-else   -> nested Empty-elided conditionals; a
                                 v-else-if/v-else must be the next element
                                 sibling (whitespace and comments between are

@@ -47,7 +47,10 @@
 ///   {{ expr }}                  -> text((expr).toString())     (escaped)
 ///   v-html="expr"               -> Raw(expr) as the element's content; `expr` is a
 ///                                 `Markup`, which `Raw` never escapes
-///   <slot/>                     -> splices the trailing children param
+///   <slot/> / <slot name="x">fallback</slot>  -> what the caller put in the slot, or
+///                                 the fallback when that is nothing. A child fills a
+///                                 named slot with `slot="x"`; the view holds it as
+///                                 `slot_x: Array<Html>`, the unnamed one as `children`
 ///   v-if="c" / v-else-if="c" / v-else   -> nested Empty-elided conditionals; a
 ///                                 v-else-if/v-else must be the next element
 ///                                 sibling (whitespace and comments between are
@@ -342,7 +345,10 @@ export type VyxSpan = { export text: String, export line: Int64, export col: Int
 /// - `VNText(text)`: literal text, each whitespace run collapsed to one space.
 /// - `VNInterp(expr)`: `{{ expr }}`, the expression trimmed.
 /// - `VNRaw(expr)`: the value of `v-html`.
-/// - `VNChildren`: `<slot/>`.
+/// - `VNSlot(name, fallback)`: `<slot name="...">`, `""` for the unnamed one, and what
+///   it shows when the caller fills it with nothing.
+/// - `VNFill(slot, node)`: a component's child that fills its named slot; `node` holds
+///   the one node.
 /// - `VNElem(tag, isComp, attrs, kids, line)`: an element, or a component when `tag`
 ///   starts with an uppercase letter (`isComp`). `line` is the `<`'s.
 /// - `VNIf(conds, bodies, elseBody, hasElse)`: a `v-if` chain, one body per condition.
@@ -356,7 +362,8 @@ type VyxFlow = enum {
     VNText(String),
     VNInterp(VyxSpan),
     VNRaw(VyxSpan),
-    VNChildren,
+    VNSlot(String, Array<VyxFlow>),
+    VNFill(String, Array<VyxFlow>),
     VNElem(String, Bool, Array<vx.VyxAttr>, Array<VyxFlow>, Int64),
     VNIf(Array<VyxSpan>, Array<VyxBody>, VyxBody, Bool),
     VNFor(String, VyxSpan, VyxSpan, Array<VyxFlow>, Int64, Int64) }
@@ -583,14 +590,16 @@ fn vyxDir(ba: Array<UInt8>, attrs: Array<vx.VyxAttr>, name: String) -> VyxDir {
     return VyxDir { found: false, value: "", dyn: false, bare: false, line: 0, col: 0 }
 }
 
-/// `attrs` without the structural directives (and `key` when `dropKey`).
-fn vyxStripDirectives(attrs: Array<vx.VyxAttr>, dropKey: Bool) -> Array<vx.VyxAttr> {
+/// `attrs` without the structural directives, without `key` when `dropKey` and
+/// without `slot` when `dropSlot`.
+fn vyxStripDirectives(attrs: Array<vx.VyxAttr>, dropKey: Bool, dropSlot: Bool) -> Array<vx.VyxAttr> {
     let mut out: Array<vx.VyxAttr> = []
     for a in attrs {
         let n = a.name.text
         let structural = n == "v-if" || n == "v-else-if" || n == "v-else" || n == "v-for" || n == "v-html"
         let isKey = dropKey && vyxEvt(a) == false && n == "key"
-        if structural == false && isKey == false {
+        let isSlot = dropSlot && vyxEvt(a) == false && n == "slot"
+        if structural == false && isKey == false && isSlot == false {
             out.push(a.copy())
         }
     }
@@ -647,11 +656,20 @@ fn vyxTextOf(raw: String) -> String {
 }
 
 /// Compiles one element: groups its children, applies `v-html`, and wraps a `v-for`
-/// element into `VNFor`. A `<slot/>` is `VNChildren`.
-gen fn vyxProcessElem(e: vx.VyxElem, src: VyxSource) -> VyxOne {
+/// element into `VNFor`. A `<slot/>` is `VNSlot`.
+gen fn vyxProcessElem(e: vx.VyxElem, src: VyxSource, inComp: Bool) -> VyxOne {
     let tag = e.tag.text
     if tag == "slot" {
-        return VyxOne { node: VNChildren, errs: [] }
+        let named = vyxDir(src.bytes, e.attrs, "name")
+        let fallback = match e.body {
+            Some(kids) => vyxGroupNodes(kids.nodes, src, false),
+            None => VyxGroup { nodes: [], errs: [] },
+        }
+        let mut errs = fallback.errs.copy()
+        if named.found && (named.dyn || vyxIsIdentifier(named.value) == false) {
+            errs.push(vyxErrAt(src.path, named.line, named.col, "a slot's name is one identifier, written as `name=\"title\"`"))
+        }
+        return VyxOne { node: VNSlot(consume named.value, consume fallback.nodes), errs: errs }
     }
     let isComp = bytes(tag)[0] >= 'A' && bytes(tag)[0] <= 'Z'
     let line = vyxLineAt(src.bytes, e.start)
@@ -661,7 +679,7 @@ gen fn vyxProcessElem(e: vx.VyxElem, src: VyxSource) -> VyxOne {
     if vhtml.found {
         childNodes = [VNRaw(VyxSpan { text: consume vhtml.value, line: vhtml.line, col: vhtml.col })]
     } else if let Some(kids) = e.body {
-        let g = vyxGroupNodes(kids.nodes, src)
+        let g = vyxGroupNodes(kids.nodes, src, isComp)
         childNodes = consume g.nodes
         errs = consume g.errs
     }
@@ -673,12 +691,12 @@ gen fn vyxProcessElem(e: vx.VyxElem, src: VyxSource) -> VyxOne {
         }
         let h = vyxParseForHead(vfor.value, src.path, vfor.line)
         errs = vyxCat(errs, h.errs)
-        let elem = VNElem(tag.copy(), isComp, vyxStripDirectives(e.attrs, true), childNodes, line)
+        let elem = VNElem(tag.copy(), isComp, vyxStripDirectives(e.attrs, true, inComp), childNodes, line)
         let iter = vyxSpanIn(vfor.value, vfor.line, vfor.col, h.iterAt, h.iter)
         let keySpan = VyxSpan { text: consume key.value, line: key.line, col: key.col }
         return VyxOne { node: VNFor(h.var.copy(), iter, keySpan, [elem], vfor.line, vfor.col), errs: errs }
     }
-    return VyxOne { node: VNElem(tag.copy(), isComp, vyxStripDirectives(e.attrs, false), childNodes, line), errs: errs }
+    return VyxOne { node: VNElem(tag.copy(), isComp, vyxStripDirectives(e.attrs, false, inComp), childNodes, line), errs: errs }
 }
 
 /// Whether `n` ends an open `v-if` chain: whitespace and a chained directive do not.
@@ -693,15 +711,18 @@ fn vyxEndsChain(n: vx.VyxNode, ba: Array<UInt8>) -> Bool {
 /// Groups a sibling list into the control flow: a `v-if` chain becomes one `VNIf`, a
 /// `v-for` element a `VNFor`, a `v-html` element's content one `VNRaw`. The chain is a
 /// running accumulator: a head opens it, `v-else-if` appends, `v-else` closes it, and
-/// any other node or the end flushes it.
-gen fn vyxGroupNodes(nodes: Array<vx.VyxNode>, src: VyxSource) -> VyxGroup {
+/// any other node or the end flushes it. A node with a `slot` attribute that stands
+/// directly `inComp`, a component's tag, is a `VNFill`.
+gen fn vyxGroupNodes(nodes: Array<vx.VyxNode>, src: VyxSource, inComp: Bool) -> VyxGroup {
     let mut out: Array<VyxFlow> = []
     let mut errs: Array<VyxErr> = []
     let mut conds: Array<VyxSpan> = []
     let mut bodies: Array<VyxBody> = []
+    // The slot the open chain fills.
+    let mut slot = ""
     for n in nodes {
         if conds.length > 0 && vyxEndsChain(n, src.bytes) {
-            out.push(VNIf(conds, bodies, VyxBody { nodes: [] }, false))
+            out.push(vyxFill(slot, VNIf(conds, bodies, VyxBody { nodes: [] }, false)))
             conds = []
             bodies = []
         }
@@ -722,9 +743,18 @@ gen fn vyxGroupNodes(nodes: Array<vx.VyxNode>, src: VyxSource) -> VyxGroup {
                 let head = vyxDir(src.bytes, e.attrs, "v-if")
                 let chained = vyxDir(src.bytes, e.attrs, "v-else-if")
                 let last = vyxDir(src.bytes, e.attrs, "v-else")
+                let fills = vyxDir(src.bytes, e.attrs, "slot")
+                let into = if inComp { fills.value.copy() } else { "" }
+                if inComp && fills.found && (fills.dyn || vyxIsIdentifier(fills.value) == false) {
+                    errs.push(vyxErrAt(src.path, fills.line, fills.col, "`slot` names the slot this fills, written as `slot=\"title\"`"))
+                }
+                if conds.length > 0 && into != slot {
+                    errs.push(vyxErr(src.path, line, "this branch fills another slot than its `v-if` \u{2014} give every branch the same `slot`, or write two `v-if`s"))
+                }
                 if e.tag.text != "slot" && head.found {
                     conds.push(VyxSpan { text: consume head.value, line: head.line, col: head.col })
-                    let p = vyxProcessElem(e, src)
+                    slot = into
+                    let p = vyxProcessElem(e, src, inComp)
                     errs = vyxCat(errs, p.errs)
                     bodies.push(VyxBody { nodes: [consume p.node] })
                 } else if e.tag.text != "slot" && chained.found {
@@ -732,7 +762,7 @@ gen fn vyxGroupNodes(nodes: Array<vx.VyxNode>, src: VyxSource) -> VyxGroup {
                         errs.push(vyxRow(src.path, line, ElseIfOrphan))
                     } else {
                         conds.push(VyxSpan { text: consume chained.value, line: chained.line, col: chained.col })
-                        let p = vyxProcessElem(e, src)
+                        let p = vyxProcessElem(e, src, inComp)
                         errs = vyxCat(errs, p.errs)
                         bodies.push(VyxBody { nodes: [consume p.node] })
                     }
@@ -740,24 +770,37 @@ gen fn vyxGroupNodes(nodes: Array<vx.VyxNode>, src: VyxSource) -> VyxGroup {
                     if conds.length == 0 {
                         errs.push(vyxRow(src.path, line, ElseOrphan))
                     } else {
-                        let p = vyxProcessElem(e, src)
+                        let p = vyxProcessElem(e, src, inComp)
                         errs = vyxCat(errs, p.errs)
-                        out.push(VNIf(conds, bodies, VyxBody { nodes: [consume p.node] }, true))
+                        out.push(vyxFill(slot, VNIf(conds, bodies, VyxBody { nodes: [consume p.node] }, true)))
                         conds = []
                         bodies = []
                     }
                 } else {
-                    let p = vyxProcessElem(e, src)
+                    let p = vyxProcessElem(e, src, inComp)
                     errs = vyxCat(errs, p.errs)
-                    out.push(consume p.node)
+                    out.push(vyxFill(into, consume p.node))
                 }
             }
         }
     }
     if conds.length > 0 {
-        out.push(VNIf(conds, bodies, VyxBody { nodes: [] }, false))
+        out.push(vyxFill(slot, VNIf(conds, bodies, VyxBody { nodes: [] }, false)))
     }
     return VyxGroup { nodes: out, errs: errs }
+}
+
+/// The named slot `n` fills, or `""` for the unnamed one.
+fn vyxFills(n: VyxFlow) -> String {
+    if let VNFill(slot, _) = n {
+        return slot.copy()
+    }
+    return ""
+}
+
+/// `node`, as what fills `slot` when it names one.
+fn vyxFill(slot: String, node: consume VyxFlow) -> VyxFlow {
+    return if slot == "" { node } else { VNFill(slot.copy(), [node]) }
 }
 
 /// One `props` or `params` entry, `name: Type`, and the default of `name: Type = expr`.
@@ -1149,44 +1192,41 @@ type VyxComp = {
     src: VyxSource,
     script: VyxScript,
     root: VyxFlow,
-    takesChildren: Bool,
+    slots: Array<String>,
     css: String,
     classes: Array<VyxClassUse>,
     errs: Array<VyxErr>,
 }
 
-/// Whether any node in `nodes` (transitively) is `<slot/>`.
-fn vyxUsesChildren(nodes: Array<VyxFlow>) -> Bool {
+/// Adds the names of the slots `nodes` hold at any depth to `out`, each once.
+fn vyxSlotsIn(nodes: Array<VyxFlow>, out: modify Array<String>) {
     for n in nodes {
-        if vyxNodeUsesChildren(n) {
-            return true
+        match n {
+            VNSlot(name, fallback) => {
+                if out.includes(name) == false {
+                    out.push(name.copy())
+                }
+                vyxSlotsIn(fallback, out)
+            }
+            VNFill(slot, node) => { vyxSlotsIn(node, out) }
+            VNElem(t, c, a, kids, l) => { vyxSlotsIn(kids, out) }
+            VNIf(conds, bodies, els, has) => {
+                for b in bodies {
+                    vyxSlotsIn(b.nodes, out)
+                }
+                vyxSlotsIn(els.nodes, out)
+            }
+            VNFor(v, it, k, body, l, c) => { vyxSlotsIn(body, out) }
+            VNText(s) => {}
+            VNInterp(x) => {}
+            VNRaw(x) => {}
         }
     }
-    return false
 }
 
-fn vyxNodeUsesChildren(n: VyxFlow) -> Bool {
-    return match n {
-        VNChildren => true,
-        VNElem(t, c, a, kids, l) => vyxUsesChildren(kids),
-        VNIf(conds, bodies, els, has) => vyxIfUsesChildren(bodies, els, has),
-        VNFor(v, it, k, body, l, c) => vyxUsesChildren(body),
-        VNText(s) => false,
-        VNInterp(x) => false,
-        VNRaw(x) => false,
-    }
-}
-
-fn vyxIfUsesChildren(bodies: Array<VyxBody>, els: VyxBody, has: Bool) -> Bool {
-    for b in bodies {
-        if vyxUsesChildren(b.nodes) {
-            return true
-        }
-    }
-    if has {
-        return vyxUsesChildren(els.nodes)
-    }
-    return false
+/// The view parameter that holds what fills the slot `name`.
+fn vyxSlotParam(name: String) -> String {
+    return if name == "" { "children" } else { "slot_" + name }
 }
 
 /// The parsed `<template>` of a `.vyx` source: its top-level nodes in the tree
@@ -1400,25 +1440,26 @@ gen fn vyxCompileAt(source: String, compName: String, srcPath: String, kw: Strin
     // A lone non-whitespace text run is no element either.
     let rootIsText = match roots[0] {
         VNElem(_, _, _, _, _) => false,
+        VNFill(_, _) => false,
         VNText(_) => true,
         VNInterp(_) => false,
         VNRaw(_) => false,
-        VNChildren => false,
+        VNSlot(_, _) => false,
         VNIf(_, _, _, _) => false,
         VNFor(_, _, _, _, _, _) => false,
     }
     if rootIsText {
         return vyxCompErr(compName, fnName, srcPath, [vyxRow(srcPath, 0, NoElement)])
     }
-    // The root moves into the component (`VyxFlow` has no `copy`), so the flag
-    // that reads it is computed first.
-    let mut root = VNChildren
+    // The root moves into the component (`VyxFlow` has no `copy`), so the slots
+    // are read first.
+    let mut slots: Array<String> = []
+    vyxSlotsIn(roots, slots)
+    let mut root = VNText("")
     for r in consume roots {
         root = r
     }
-    // The node itself, not `[root]`: an array literal would take the root.
-    let takesChildren = vyxNodeUsesChildren(root)
-    return VyxComp { name: compName.copy(), fnName: fnName, src: read.src.copy(), script: script, root: root, takesChildren: takesChildren, css: read.css.copy(), classes: read.classes.copy(), errs: [] }
+    return VyxComp { name: compName.copy(), fnName: fnName, src: read.src.copy(), script: script, root: root, slots: slots, css: read.css.copy(), classes: read.classes.copy(), errs: [] }
 }
 
 /// The control flow of `file`, once each element closed under its own name. A close
@@ -1433,7 +1474,7 @@ gen fn vyxGroupFile(file: vx.VyxFile, src: VyxSource) -> VyxGroup {
             let line = vyxLineAt(src.bytes, stray.start)
             return VyxGroup { nodes: [], errs: [vyxRow(src.path, line, StrayClose(stray.name.text.copy()))] }
         }
-        return vyxGroupNodes(section.body.nodes, src)
+        return vyxGroupNodes(section.body.nodes, src, false)
     }
     return VyxGroup { nodes: [], errs: [vyxRow(src.path, 0, NoTemplate)] }
 }
@@ -1742,7 +1783,8 @@ fn vyxElementRoots(nodes: consume Array<VyxFlow>) -> Array<VyxFlow> {
             VNElem(tag, isComp, attrs, kids, l) => true,
             VNInterp(x) => true,
             VNRaw(x) => true,
-            VNChildren => true,
+            VNSlot(_, _) => true,
+            VNFill(_, _) => true,
             VNIf(cc, bb, ee, hh) => true,
             VNFor(v, it, kk, bd, l, c) => true,
         }
@@ -1760,14 +1802,15 @@ fn vyxRootLine(roots: Array<VyxFlow>) -> Int64 {
         VNInterp(x) => x.line,
         VNRaw(x) => x.line,
         VNFor(v, it, kk, bd, l, c) => l,
-        VNChildren => 0,
+        VNSlot(_, _) => 0,
+        VNFill(_, _) => 0,
         VNText(s) => 0,
         VNIf(cc, bb, ee, hh) => 0,
     }
 }
 
 fn vyxCompErr(name: String, fnName: String, srcPath: String, errs: Array<VyxErr>) -> VyxComp {
-    return VyxComp { name: name.copy(), fnName: fnName.copy(), src: VyxSource { path: srcPath.copy(), bytes: [], scope: "" }, script: vyxNoScript([], []), root: VNText(""), takesChildren: false, css: "", classes: [], errs: errs.copy() }
+    return VyxComp { name: name.copy(), fnName: fnName.copy(), src: VyxSource { path: srcPath.copy(), bytes: [], scope: "" }, script: vyxNoScript([], []), root: VNText(""), slots: [], css: "", classes: [], errs: errs.copy() }
 }
 
 /// `s`, copied from `src` where it stands, one line at a time: a copy maps its first
@@ -1826,18 +1869,30 @@ gen fn vyxEmitPush(n: VyxFlow, acc: String, path: String, reg: VyxRegistry, src:
         VNText(s) => vyrn"\{a}.push(text(\{s}))",
         VNInterp(x) => at(vyrn"\{a}.push(text((\{vyxCopy(src.path, x)}).toString()))", src.path, x.line, x.col),
         VNRaw(x) => at(vyrn"\{a}.push(Raw((\{vyxCopy(src.path, x)}).copy()))", src.path, x.line, x.col),
-        VNChildren => vyxSlotPush(acc),
+        VNSlot(slot, fallback) => vyxSlotPush(slot, fallback, acc, path, reg, src, errs, imports),
+        VNFill(slot, node) => vyxEmitChildren(node, acc, path, reg, src, errs, imports),
         VNElem(tag, isComp, attrs, kids, l) => vyxEmitElem(tag, isComp, attrs, kids, l, acc, path, reg, src, errs, imports),
         VNIf(conds, bodies, els, has) => vyxEmitIf(conds, bodies, els, has, acc, path, reg, src, errs, imports),
         VNFor(v, it, k, body, l, c) => vyxEmitFor(v, it, k, body, l, c, acc, path, reg, src, errs, imports),
     }
 }
 
-/// `<slot/>`: the children move into `acc`.
-gen fn vyxSlotPush(acc: String) -> Code {
-    return vyrn"""
-        for vyxCh in consume children {
+/// `<slot>`: what fills it moves into `acc`, or its fallback when nothing does.
+gen fn vyxSlotPush(slot: String, fallback: Array<VyxFlow>, acc: String, path: String, reg: VyxRegistry, src: VyxSource, errs: modify Array<VyxErr>, imports: modify Array<Code>) -> Code {
+    let filled = name(vyxSlotParam(slot))
+    let splice = vyrn"""
+        for vyxCh in consume \{filled} {
             \{name(acc)}.push(vyxCh)
+        }
+        """
+    if fallback.length == 0 {
+        return splice
+    }
+    return vyrn"""
+        if \{filled}.length == 0 {
+            \{vyxEmitChildren(fallback, acc, path, reg, src, errs, imports)}
+        } else {
+            \{splice}
         }
         """
 }
@@ -1911,17 +1966,27 @@ gen fn vyxCompExpr(tag: String, attrs: Array<vx.VyxAttr>, kids: Array<VyxFlow>, 
     }
     let wraps = passed.length > 0 || src.scope != ""
     let outer = if wraps { vyxEmitAttrs(passed, reg, src, "k" + path, pre, errs) } else { vyrn"" }
-    let hasKids = vyxChildText(kids).trimAscii().byteLength > 0 || kids.length > 0
-    if comp.takesChildren {
-        let kacc = name("k" + path)
-        let body = vyxEmitChildren(kids, "k" + path, path, reg, src, errs, imports)
-        args.push(vyrn"\{kacc}")
-        pre.push(vyrn"""
-            let mut \{kacc}: Array<Html> = []
-            \{body}
-            """)
-    } else if hasKids {
+    if vyxChildText(kids).byteLength > 0 && comp.slots.includes("") == false {
         errs.push(vyxErr(src.path, line, "`<\{tag}>` is given children, and its `<template>` has no `<slot/>` to put them in"))
+    }
+    for n in kids {
+        let slot = vyxFills(n)
+        if slot != "" && comp.slots.includes(slot) == false {
+            errs.push(vyxErr(src.path, line, "`<\{tag}>` has no slot `\{slot}` \u{2014} its `<template>` names a slot as `<slot name=\"\{slot}\"/>`"))
+        }
+    }
+    for slot in comp.slots {
+        let filled = "k" + path + "_" + vyxSlotParam(slot)
+        let mut stmts: Array<Code> = [vyrn"let mut \{name(filled)}: Array<Html> = []"]
+        let mut j = 0
+        for n in kids {
+            if vyxFills(n) == slot {
+                stmts.push(vyxEmitPush(n, filled, path + "_" + j.toString(), reg, src, errs, imports))
+            }
+            j = j + 1
+        }
+        pre.push(join(stmts, vyrn"\n"))
+        args.push(vyrn"\{name(filled)}")
     }
     return at(vyxCompCall(comp.fnName, args, wraps, outer), src.path, line, 1)
 }
@@ -2037,7 +2102,8 @@ fn vyxChildText(kids: Array<VyxFlow>) -> String {
             VNText(s) => s,
             VNInterp(x) => "x",
             VNRaw(x) => "x",
-            VNChildren => "c",
+            VNSlot(_, _) => "c",
+            VNFill(_, _) => "",
             VNElem(t, c, a, k, l) => "e",
             VNIf(cc, bb, ee, hh) => "i",
             VNFor(v, it, kk, bd, l, c) => "f",
@@ -2387,7 +2453,7 @@ gen fn vyxCopyTail(src: String, imp: VyxImport, from: Int64) -> Code {
 
 /// A component's view: `fn name(<props>, <extra>, children: Array<Html>) ->
 /// Html`, its props copied from the `.vyx`, the synthesized parameters `extra`
-/// after them, and `children` only when the template uses `<slot/>`.
+/// after them, and one parameter per slot of its template.
 gen fn vyxEmitComponent(comp: VyxComp, reg: VyxRegistry, extra: Array<Code>, errs: modify Array<VyxErr>, imports: modify Array<Code>) -> Code {
     let mut params: Array<Code> = []
     for p in comp.script.props {
@@ -2396,9 +2462,9 @@ gen fn vyxEmitComponent(comp: VyxComp, reg: VyxRegistry, extra: Array<Code>, err
     for x in extra {
         params.push(x)
     }
-    if comp.takesChildren {
-        // The slot splice moves the children into the view's accumulator.
-        params.push(vyrn"children: consume Array<Html>")
+    for slot in comp.slots {
+        // The slot splice moves what fills it into the view's accumulator.
+        params.push(vyrn"\{name(vyxSlotParam(slot))}: consume Array<Html>")
     }
     let list = join(params, vyrn", ")
     let body = vyxEmitRoot(comp.root, reg, comp.src, errs, imports)
@@ -2428,21 +2494,11 @@ gen fn vyxEmitRoot(root: VyxFlow, reg: VyxRegistry, src: VyxSource, errs: modify
         VNText(s) => vyrn"return text(\{s})",
         VNInterp(x) => at(vyrn"return text((\{vyxCopy(src.path, x)}).toString())", src.path, x.line, x.col),
         VNRaw(x) => at(vyrn"return Raw(\{vyxCopy(src.path, x)})", src.path, x.line, x.col),
-        VNChildren => vyxRootSlot(),
+        VNSlot(slot, fallback) => vyxEmitRootWrap(root, reg, src, errs, imports),
+        VNFill(slot, node) => vyrn"",
         VNIf(cc, bb, ee, hh) => vyxEmitRootWrap(root, reg, src, errs, imports),
         VNFor(v, it, k, bd, l, c) => vyxEmitRootWrap(root, reg, src, errs, imports),
     }
-}
-
-/// A root `<slot/>`: the children in a `<div>`.
-gen fn vyxRootSlot() -> Code {
-    return vyrn"""
-        let mut kr: Array<Html> = []
-        for vyxCh in consume children {
-            kr.push(vyxCh)
-        }
-        return el("div", [], kr)
-        """
 }
 
 gen fn vyxEmitRootElem(tag: String, isComp: Bool, attrs: Array<vx.VyxAttr>, kids: Array<VyxFlow>, line: Int64, reg: VyxRegistry, src: VyxSource, errs: modify Array<VyxErr>, imports: modify Array<Code>) -> Code {
@@ -2464,7 +2520,7 @@ gen fn vyxEmitRootElem(tag: String, isComp: Bool, attrs: Array<vx.VyxAttr>, kids
         """
 }
 
-/// A root that is a bare `v-if` or `v-for`, pushed into a `<div>` wrapper.
+/// A root that is a bare `v-if`, `v-for` or `<slot/>`, pushed into a `<div>` wrapper.
 gen fn vyxEmitRootWrap(root: VyxFlow, reg: VyxRegistry, src: VyxSource, errs: modify Array<VyxErr>, imports: modify Array<Code>) -> Code {
     let pushed = vyxEmitPush(root, "kr", "r", reg, src, errs, imports)
     return vyrn"""
@@ -2681,8 +2737,8 @@ gen fn vyxEmittedInterface(comps: Array<VyxComp>) -> ModuleInterface {
         for p in c.script.props {
             ps.push(ParamInfo { name: p.name.text.copy(), spelling: p.ty.text.copy(), schema: vyxNoSchema(), uncodable: "" })
         }
-        if c.takesChildren {
-            ps.push(ParamInfo { name: "children", spelling: "consume Array<Html>", schema: vyxNoSchema(), uncodable: "" })
+        for slot in c.slots {
+            ps.push(ParamInfo { name: vyxSlotParam(slot), spelling: "consume Array<Html>", schema: vyxNoSchema(), uncodable: "" })
         }
         fns.push(FnInfo { name: c.fnName.copy(), params: ps, ret: "Html", retSchema: vyxNoSchema(), retUncodable: "", mutates: false, origin: vyxNoOrigin() })
     }
@@ -3791,7 +3847,7 @@ gen fn vyxBuildLayoutModule(source: String, srcPath: String, themed: Bool, theme
     if comp.errs.length > 0 {
         return vyxReports(comp.errs)
     }
-    if comp.takesChildren == false {
+    if comp.slots.includes("") == false {
         return reportHere(
             Error,
             "the layout in `\{vyxDirOf(srcPath)}` has no `<slot/>` \u{2014} a layout wraps its page, so it must say where the page goes",
@@ -3933,7 +3989,7 @@ test "a simple component compiles to a view function" {
     let comp = vyxCompileComponent("Item", src, "./c")
     assertEq(comp.errs.length, 0)
     assertEq(comp.fnName, "item")
-    assertEq(comp.takesChildren, false)
+    assertEq(comp.slots.length, 0)
 }
 
 test "a missing v-for key is a generation diagnostic" {
@@ -4016,7 +4072,7 @@ test "a component uses children when the template has a slot" {
     let src = "<template><section><slot/></section></template>"
     let comp = vyxCompileComponent("Shell", src, "./c")
     assertEq(comp.errs.length, 0)
-    assert(comp.takesChildren)
+    assert(comp.slots.includes(""))
 }
 
 test "a single-quoted attr value carries a string literal expression" {

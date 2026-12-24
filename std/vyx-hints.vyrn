@@ -152,7 +152,7 @@ gen fn vhFindings(p: HintPolicy, spec: HtmlSpec, set: Array<VhTree>, at: Int64) 
     let mut open: Array<VhOpen> = []
     let mut frames: Array<VhFrame> = []
     let mut ids: Array<VhId> = []
-    vhWalk(set, set[at].top, top, open, frames, ids, found)
+    vhWalk(set, set[at].top, None, top, open, frames, ids, found)
     // Only a template carrying a marker pays for the waiver audit.
     if src.contains("vyrn-ignore") {
         for w in unusedWaivers(p, src, found) {
@@ -172,9 +172,13 @@ type VhTree = { tag: String, path: String, src: String, ast: VyxTemplate, nodes:
 /// a `v-if`, `v-else-if` or `v-else` guards it and `loop` that a `v-for` repeats it.
 /// `at` is its place in the file and `idAt` its id's. `known` says HTML has rules for
 /// what it holds.
-/// `is` holds its categories as `@name`, those its attributes settle included.
+/// `name` is the slot a `<slot/>` is and `slot` the one a component's child fills, `""`
+/// for the unnamed one; `text` says it holds text of its own. `is` holds its categories as `@name`, those its attributes settle included.
 type VhNode = {
     tag: String,
+    name: String,
+    slot: String,
+    text: Bool,
     id: String,
     cond: Bool,
     loop: Bool,
@@ -195,9 +199,9 @@ type VhNode = {
 /// `cond` that a condition guards it.
 type VhAt = { tree: Int64, frame: Int64, site: Int64, loop: Bool, cond: Bool }
 
-/// A component call the walk is inside: its first child, for the callee's `<slot/>`,
+/// A component call the walk is inside: its first child and whether it holds text, for the callee's `<slot/>`,
 /// and the caller's own place.
-type VhFrame = { kid: Int64, from: VhAt }
+type VhFrame = { kid: Int64, text: Bool, from: VhAt }
 
 /// An element the walk is inside. `site` is the node of the checked file it comes from.
 type VhOpen = { tag: String, by: String, site: Int64, known: Bool, passes: Bool, holds: Array<String>, never: Array<String> }
@@ -224,6 +228,9 @@ fn vhPlant(spec: HtmlSpec, from: Array<vx.VyxNode>, ba: Array<UInt8>, opaque: Bo
             let el = htmlElement(spec, if opaque { "" } else { e.tag.text })
             out.push(VhNode {
                 tag: e.tag.text.copy(),
+                name: vhValue(e.attrs, "name"),
+                slot: vhValue(e.attrs, "slot"),
+                text: vhHasText(e.body),
                 id: vhValue(e.attrs, "id"),
                 cond: vhHasAny(e.attrs, "v-if", "v-else-if", "v-else"),
                 loop: vhHas(e.attrs, "v-for"),
@@ -323,10 +330,11 @@ fn vhCalling(callee: Int64, at: VhAt, frames: Array<VhFrame>) -> Bool {
 }
 
 /// Walks the page a template renders: the siblings from `first`, each component call
-/// replaced by its template and each `<slot/>` by the caller's children. A finding is
+/// replaced by its template and each `<slot/>` by the caller's children that fill it, or
+/// by its own when none does. `only` limits the siblings to those that fill one slot. A finding is
 /// raised in the file that puts its two elements together, and only there: a fault
 /// inside one component is that component's.
-fn vhWalk(set: Array<VhTree>, first: Int64, at: VhAt, open: modify Array<VhOpen>, frames: modify Array<VhFrame>, ids: modify Array<VhId>, out: modify Array<Finding>) {
+fn vhWalk(set: Array<VhTree>, first: Int64, only: Option<String>, at: VhAt, open: modify Array<VhOpen>, frames: modify Array<VhFrame>, ids: modify Array<VhId>, out: modify Array<Finding>) {
     let mut i = first
     while i >= 0 {
         let n = set[at.tree].nodes[i].copy()
@@ -339,8 +347,14 @@ fn vhWalk(set: Array<VhTree>, first: Int64, at: VhAt, open: modify Array<VhOpen>
             cond: at.cond || n.cond,
         }
         let callee = vhCallee(set, n.tag)
+        if (only ?? n.slot) != n.slot {
+            i = n.next
+            continue
+        }
         if n.tag == "slot" {
-            if at.frame >= 0 {
+            if at.frame < 0 || vhFilled(set, frames[at.frame], n.name) == false {
+                vhWalk(set, n.kid, None, here, open, frames, ids, out)
+            } else {
                 let f = frames[at.frame].copy()
                 let back = VhAt {
                     tree: f.from.tree,
@@ -349,13 +363,13 @@ fn vhWalk(set: Array<VhTree>, first: Int64, at: VhAt, open: modify Array<VhOpen>
                     loop: here.loop,
                     cond: here.cond || f.from.cond,
                 }
-                vhWalk(set, f.kid, back, open, frames, ids, out)
+                vhWalk(set, f.kid, Some(n.name.copy()), back, open, frames, ids, out)
             }
         } else if callee >= 0 {
             if vhCalling(callee, at, frames) == false {
-                frames.push(VhFrame { kid: n.kid, from: here.copy() })
+                frames.push(VhFrame { kid: n.kid, text: n.text, from: here.copy() })
                 let inner = VhAt { tree: callee, frame: frames.length - 1, site: site, loop: here.loop, cond: here.cond }
-                vhWalk(set, set[callee].top, inner, open, frames, ids, out)
+                vhWalk(set, set[callee].top, None, inner, open, frames, ids, out)
                 frames.pop()
             }
         } else {
@@ -380,11 +394,43 @@ fn vhWalk(set: Array<VhTree>, first: Int64, at: VhAt, open: modify Array<VhOpen>
                 vhIdOnce(n.id, mine, here, mark, ids, out)
             }
             open.push(mine)
-            vhWalk(set, n.kid, here, open, frames, ids, out)
+            vhWalk(set, n.kid, None, here, open, frames, ids, out)
             open.pop()
         }
         i = n.next
     }
+}
+
+/// Whether a tag's children `body` hold text or an interpolation.
+fn vhHasText(body: Option<vx.VyxKids>) -> Bool {
+    if let Some(kids) = body {
+        for k in kids.nodes {
+            let elem = match k {
+                VyxNodeVyxElem(_) => true,
+                VyxNodeVyxText(_) => false,
+                VyxNodeVyxInterp(_) => false,
+            }
+            if elem == false && vhNodeHasContent(k) {
+                return true
+            }
+        }
+    }
+    return false
+}
+
+/// Whether the caller of `f` wrote something that fills the slot `name`.
+fn vhFilled(set: Array<VhTree>, f: VhFrame, name: String) -> Bool {
+    if name == "" && f.text {
+        return true
+    }
+    let mut i = f.kid
+    while i >= 0 {
+        if set[f.from.tree].nodes[i].slot == name {
+            return true
+        }
+        i = set[f.from.tree].nodes[i].next
+    }
+    return false
 }
 
 /// A place in the checked file a finding anchors at.
@@ -1206,6 +1252,17 @@ test "a component's static id fires where the page repeats the component" {
     assert(beside(field, "<div><Part/><Part/></div>").contains("a11y/dup-id"))
     assert(beside(field, "<ul><li v-for=\"r in rows\" :key=\"r\"><Part/></li></ul>").contains("a11y/dup-id"))
     assert(beside(field, "<div><Part/></div>") == "")
+}
+
+test "a child is judged in the slot it fills, and a fallback where it stands" {
+    let part = "<section><p><slot name=\"line\"/></p><slot><li>none</li></slot></section>"
+    assert(beside(part, "<Part><b slot=\"line\">x</b><div>y</div></Part>") == "")
+    assert(beside(part, "<Part><div slot=\"line\">x</div></Part>").contains("`<p>` (from `<Part>`) may not hold `<div>`"))
+    assert(beside("<b><slot><div>none</div></slot></b>", "<p><Part>x</Part></p>") == "")
+    assert(beside("<b><slot><div>none</div></slot></b>", "<p><Part/></p>") == "")
+    assert(beside("<i><slot><button type=\"button\">b</button></slot></i>", "<a href=\"/x\"><Part>x</Part></a>") == "")
+    assert(beside("<i><slot><button type=\"button\">b</button></slot></i>", "<a href=\"/x\"><Part/></a>").contains("`<button>` (from `<Part>`) is inside `<a>`"))
+    assert(fires(part, "html/content-model"))
 }
 
 test "a component that calls itself is walked once" {
