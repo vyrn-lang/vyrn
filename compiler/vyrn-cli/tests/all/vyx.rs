@@ -346,6 +346,67 @@ fn a_component_with_state_is_found_through_those_without() {
     assert!(!gen.contains("local_at("), "{gen}");
 }
 
+/// Components declare the same names, each its own: in a hole of a string, in a type, an
+/// event and an argument, past a field, a label and a loop variable of the name. A prop may
+/// have the name of a `std/html` function the module calls.
+#[test]
+fn components_declare_the_same_names() {
+    let dir = scratch("ownnames");
+    write(
+        &dir.join("c/A.vyx"),
+        r#"<script>
+props { row: Row, on: String, text: String = "t" }
+state { on: Bool = false }
+type Row = { toggle: Int64, label: String }
+fn toggle(state: modify State) { state.on = !state.on }
+fn label(r: Row) -> String {
+  let label = "a"
+  return "\{label} \{mark(r)} \{r.label}"
+}
+fn marks() -> Array<String> { return ["z"] }
+fn mark(r: Row) -> String { return "A" + r.toggle.toString() }
+</script>
+<template><b @click="toggle(state)">{{ label(row) }} {{ "\{mark(row)}" }}<i v-for="mark in marks()" :key="mark">{{ mark }}</i>{{ text }}</b></template>
+"#,
+    );
+    write(
+        &dir.join("c/B.vyx"),
+        r#"<script>
+import { row } from "../r"
+state { on: Bool = false }
+type Row = { toggle: Int64, label: String }
+fn toggle(state: modify State) { state.on = true }
+fn mark(r: Row) -> String { return "B" + r.label }
+fn a() -> String { return "own a" }
+</script>
+<template><p @click="toggle(state)">{{ mark(Row { toggle: 1, label: a() }) }}<A :row="Row { toggle: row(), label: a() }" on="x"/></p></template>
+"#,
+    );
+    write(&dir.join("vyrn.json"), "{}");
+    write(
+        &dir.join("r.vyrn"),
+        "export fn row() -> Int64 { return 7 }\n",
+    );
+    write(
+        &dir.join("app.vyrn"),
+        r#"import { components } from "std/vyx"
+import { print } from "std/io"
+import { toHtmlString } from "std/html"
+import { b } from components("./c")
+fn main() -> Int64 {
+    print(toHtmlString(b()))
+    return 0
+}
+"#,
+    );
+    let (ok, out) = run_app(&dir);
+    assert!(ok, "{out}");
+    assert!(
+        out.contains("Bown a") && out.contains("a A7 own a A7") && out.contains("z</i>t<"),
+        "{out}"
+    );
+}
+
 /// A page's state starts from what the page loaded.
 #[test]
 fn a_page_and_its_layout_have_state() {
@@ -1342,6 +1403,7 @@ const ALLOWED_CAPITALIZED_LITERALS: &[&str] = &[
     // Type spellings the generated module writes, and the name a script gives the
     // type of its `state` block.
     "State",
+    "Attr",
     "Data",
     "Html",
     "PageError",
