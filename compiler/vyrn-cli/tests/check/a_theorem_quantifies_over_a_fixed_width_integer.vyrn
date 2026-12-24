@@ -28,6 +28,22 @@ theorem largest(a: UInt64) where a == 18446744073709551615 ==> a == a {
     rfl
 }
 
+// An equality of functions quantifies over what they take, so one over `Int` or
+// a type parameter may be a premise, and any may be a conclusion.
+theorem equalOverInt(f: fn(Int) -> Bool, g: fn(Int) -> Bool) where f == g ==> g == f {
+    intro(h)
+    rw(h)
+}
+
+theorem equalOverAny<T>(f: fn(T) -> Bool, g: fn(T) -> Bool) where f == g ==> g == f {
+    intro(h)
+    rw(h)
+}
+
+theorem equalAnswers(f: fn(UInt8) -> Bool) where f == f {
+    rfl
+}
+
 fn main() -> Int64 {
     return 0
 }

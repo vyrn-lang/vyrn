@@ -326,6 +326,9 @@ const CONNECTIVES: [BinOp; 3] = [BinOp::And, BinOp::Or, BinOp::Implies];
 /// The operators [`op_member`] answers.
 const OPS: [BinOp; 3] = [BinOp::Add, BinOp::Mul, BinOp::Lt];
 
+/// The most types [`Elab::compares`] looks at in one type.
+const COMPARED: usize = 1 << 10;
+
 struct Elab<'a> {
     program: &'a Program,
     env: Env,
@@ -847,7 +850,7 @@ impl<'a> Elab<'a> {
         let ty = self.s().bind(true, &xs, claim);
         if let Some(of) = self.over_many(ty)? {
             return Err(Fail::Elab(format!(
-                "a premise that quantifies over `{of}` ranges over every value of its model, more than a run holds: quantify over a type of the logic, or over a type parameter"
+                "a premise that quantifies over `{of}`, or equates functions of it, ranges over every value of its model, more than a run holds: quantify over a type of the logic, or over a type parameter"
             )));
         }
         names.extend(t.params.iter().map(|p| p.name.as_str().to_string()));
@@ -929,7 +932,7 @@ impl<'a> Elab<'a> {
             _ => {}
         }
         if self.env.store.head_const(head).map(|h| h.0) == Some(self.env.eq()) {
-            return Ok(None);
+            return self.over_many_equal(p, &args, premise);
         }
         let q = self.s().whnf(p).map_err(|e| format!("{e:?}"))?;
         if q != p {
@@ -941,6 +944,97 @@ impl<'a> Elab<'a> {
             true => Ok(self.held_part(p)),
             false => Ok(None),
         }
+    }
+
+    /// [`Elab::over_many`] of the equality `p` of `args`, its type and its
+    /// sides. Two equal claims prove each other, so each side is a premise
+    /// and a conclusion. Two functions are equal where they agree on every
+    /// value of the model, so their equality quantifies over their domain.
+    fn over_many_equal(
+        &mut self,
+        p: ExprId,
+        args: &[ExprId],
+        premise: bool,
+    ) -> Res<Option<String>> {
+        let (over, claims) = self.compares(args[0])?;
+        if premise && over.is_some() {
+            return Ok(over);
+        }
+        if !claims {
+            return Ok(None);
+        }
+        let of = self.s().whnf(args[0]).map_err(|e| format!("{e:?}"))?;
+        if self.is_prop(of) {
+            for (side, premise) in [(1, true), (1, false), (2, true), (2, false)] {
+                let found = self.over_many_in(args[side], premise)?;
+                if found.is_some() {
+                    return Ok(found);
+                }
+            }
+            return Ok(None);
+        }
+        // A claim within a function or a value: nothing here tells its side.
+        match self.quantifies(p, &mut Vec::new())? {
+            true => Ok(self.held_part(p)),
+            false => Ok(None),
+        }
+    }
+
+    /// What an equality at the type `t` compares, in `t` or in a field of a
+    /// value of it: a type a function takes that holds only some of its
+    /// model's values, and whether there is a claim.
+    fn compares(&mut self, t: ExprId) -> Res<(Option<String>, bool)> {
+        let (mut over, mut claims) = (None, false);
+        let (mut todo, mut seen) = (vec![t], Vec::new());
+        while let Some(t) = todo.pop() {
+            let t = self.s().whnf(t).map_err(|e| format!("{e:?}"))?;
+            if seen.contains(&t) {
+                continue;
+            }
+            seen.push(t);
+            // A type whose fields hold ever larger ones of its own has no
+            // last one to look at.
+            if seen.len() > COMPARED {
+                return Ok((over.or_else(|| self.held_part(t)), true));
+            }
+            match self.env.store.node(t) {
+                vyrn_logic::Expr::Pi(d, b) => {
+                    over = over.or_else(|| self.held_part(d));
+                    let x = self.local(d);
+                    todo.push(self.env.store.instantiate(b, &[x]));
+                }
+                vyrn_logic::Expr::Sort(_) => claims |= self.is_prop(t),
+                _ => {
+                    let (head, args) = self.env.store.spine(t);
+                    let of = self.env.store.head_const(head).map(|h| h.0);
+                    let of = of.and_then(|n| self.env.get(n)).map(|c| &c.kind);
+                    let Some(Kind::Inductive {
+                        ctors, num_params, ..
+                    }) = of
+                    else {
+                        continue;
+                    };
+                    let (ctors, params) = (ctors.to_vec(), *num_params as usize);
+                    for k in ctors {
+                        let Some(mut c) = self.env.get(k).map(|c| c.ty) else {
+                            continue;
+                        };
+                        let mut given = args.iter().take(params).copied();
+                        while let vyrn_logic::Expr::Pi(d, b) = self.env.store.node(c) {
+                            let x = match given.next() {
+                                Some(a) => a,
+                                None => {
+                                    todo.push(d);
+                                    self.local(d)
+                                }
+                            };
+                            c = self.env.store.instantiate(b, &[x]);
+                        }
+                    }
+                }
+            }
+        }
+        Ok((over, claims))
     }
 
     /// Whether `t` is a proposition.
@@ -2519,9 +2613,14 @@ impl<'a> Elab<'a> {
         }
     }
 
-    /// Whether `ty` is `Prop`, the sort of claims.
-    fn is_prop(&self, ty: ExprId) -> bool {
-        matches!(self.env.store.node(ty), vyrn_logic::Expr::Sort(l) if l == self.env.store.zero())
+    /// Whether `ty` is `Prop`, the sort of claims, however its level is
+    /// written.
+    fn is_prop(&mut self, ty: ExprId) -> bool {
+        let zero = self.env.store.zero();
+        match self.env.store.node(ty) {
+            vyrn_logic::Expr::Sort(l) => self.env.store.level_eq(l, zero),
+            _ => false,
+        }
     }
 
     /// `match x { arms }` of type `ret`, `x` a local: the recursor of its
