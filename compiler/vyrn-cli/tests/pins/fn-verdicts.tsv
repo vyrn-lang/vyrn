@@ -1691,17 +1691,28 @@ site/app/bench.vyrn	benchRuns	no, it calls `scalarAt`, which is not trap-free	no
 site/app/bench.vyrn	envRows	no, it calls `textAt`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
 site/app/bench.vyrn	numOf	no, it keeps an index check	no, its effect set is alloc
 site/app/bench.vyrn	rowCount	yes	no, `l` is Lane, not an integer, Bool or a read array of one
-site/app/cards.vyrn	cardNodes	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, trap
-site/app/cards.vyrn	property	yes	no, its effect set is alloc
-site/app/cards.vyrn	metaContent	yes	no, its effect set is alloc
-site/app/cards.vyrn	attrOf	yes	no, its effect set is alloc
-site/app/cards.vyrn	field	yes	no, its effect set is alloc
-site/app/cards.vyrn	linkedData	yes	no, its effect set is alloc
-site/app/cards.vyrn	isIndex	no, it calls `sectionPath`, which is not trap-free	no, its effect set is alloc, trap
-site/app/cards.vyrn	sectionPath	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
-site/app/cards.vyrn	articleSection	no, it calls `sectionPath`, which is not trap-free	no, its effect set is alloc, trap
-site/app/cards.vyrn	absoluteUrl	no, it calls `staticName`, which is not trap-free	no, its effect set is alloc, trap
-site/app/cards.vyrn	withoutSiteName	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
+site/app/card.vyrn	cardWidth	yes	yes, emulated Int64
+site/app/card.vyrn	cardHeight	yes	yes, emulated Int64
+site/app/card.vyrn	cardImage	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
+site/app/card.vyrn	imageUrl	yes	no, its effect set is alloc
+site/app/card.vyrn	cardTags	yes	no, its effect set is alloc
+site/app/card.vyrn	property	yes	no, its effect set is alloc
+site/app/card.vyrn	named	yes	no, its effect set is alloc
+site/app/card.vyrn	headHtml	no, it calls `toHtmlString`, which is not trap-free	no, its effect set is alloc, trap
+site/app/card.vyrn	plateOf	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, module-state, trap
+site/app/card.vyrn	pagePlate	no, it calls `commandHtml`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, module-state, trap
+site/app/card.vyrn	counted	yes	no, its effect set is alloc
+site/app/card.vyrn	lastSegment	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
+site/app/card.vyrn	listPlate	no, it calls `inlineCode`, which is not trap-free	no, its effect set is alloc, trap
+site/app/card.vyrn	commandHtml	no, it calls `shellHtml`, which is not trap-free	no, its effect set is alloc, trap
+site/app/card.vyrn	modulePlate	no, it calls `escapeHtml`, which is not trap-free	no, its effect set is alloc, trap
+site/app/card.vyrn	packagePlate	no, it calls `escapeHtml`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, module-state, trap
+site/app/card.vyrn	chapterPlate	no, it calls `String.trimEnd`, which is not trap-free	no, its effect set is alloc, trap
+site/app/card.vyrn	releasePlate	no, it calls `escapeHtml`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
+site/app/card.vyrn	benchPlate	no, it calls `frontLanes`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
+site/app/card.vyrn	graphPlate	no, it calls `escapeHtml`, which is not trap-free	no, its effect set is alloc, module-state, trap
+site/app/card.vyrn	cardSheet	no, it calls `cardHtml`, which is not trap-free	no, its effect set is alloc, trap
+site/app/card.vyrn	cardHtml	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, trap
 site/app/code.vyrn	rustWords	yes	no, its effect set is alloc
 site/app/code.vyrn	tsWords	yes	no, its effect set is alloc
 site/app/code.vyrn	goWords	yes	no, its effect set is alloc
@@ -1718,6 +1729,18 @@ site/app/code.vyrn	terminalHtml	no, it calls `String.split`, which is not trap-f
 site/app/code.vyrn	inlineCode	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
 site/app/code.vyrn	shellOutHtml	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
 site/app/code.vyrn	demoLineHtml	no, it calls `escapeHtml`, which is not trap-free	no, its effect set is alloc, trap
+site/app/crawler.vyrn	cardNodes	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, module-state, trap
+site/app/crawler.vyrn	cardOf	no, it calls `cardImage`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, module-state, trap
+site/app/crawler.vyrn	statedCard	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, module-state, trap
+site/app/crawler.vyrn	metaContent	yes	no, its effect set is alloc
+site/app/crawler.vyrn	attrOf	yes	no, its effect set is alloc
+site/app/crawler.vyrn	field	yes	no, its effect set is alloc
+site/app/crawler.vyrn	linkedData	yes	no, its effect set is alloc
+site/app/crawler.vyrn	isIndex	no, it calls `sectionPath`, which is not trap-free	no, its effect set is alloc, trap
+site/app/crawler.vyrn	sectionPath	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
+site/app/crawler.vyrn	articleSection	no, it calls `sectionPath`, which is not trap-free	no, its effect set is alloc, trap
+site/app/crawler.vyrn	absoluteUrl	no, it calls `staticName`, which is not trap-free	no, its effect set is alloc, trap
+site/app/crawler.vyrn	withoutSiteName	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
 site/app/demo.vyrn	demoPath	yes	no, the result is String, not an integer, Bool or a read array of one
 site/app/demo.vyrn	demoCommand	yes	no, its effect set is alloc
 site/app/demo.vyrn	demoIsFixture	no, it calls `loadDemo`, which is not trap-free	no, its effect set is alloc, fs-read, module-state
