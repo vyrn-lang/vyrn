@@ -4,16 +4,19 @@
 - [std/arith](std/arith.md) — Arithmetic in the logic, proved in Vyrn: the laws a number type states, and the theorems the `ring` and `omega` tactics rest on.
 - [std/arrays](std/arrays.md) — Higher-order array helpers such as `any` and `sortBy`, and std's impls of
 - [std/assert](std/assert.md) — `panic`, which ends the program, and the checks a `test` block runs.
+- [std/attr](std/attr.md) — What a bound `.vyx` attribute may hold, and how it lands on an element.
 - [std/bench](std/bench.md) — The runtime the `vyrn bench` transform links against.
 - [std/bodymodel](std/bodymodel.md) — The model of a function body: what a run of its statements does, what must
 - [std/cli](std/cli.md) — The command line is a record type, and `@cli` writes its parser and help.
 - [std/code](std/code.md) — The `Code` helpers a generator writes in Vyrn: list forms over code quotes.
 - [std/codecs](std/codecs.md) — Hex, base64 and percent encoding over UTF-8 bytes. These are the
 - [std/columns](std/columns.md) — A record type laid out as one array per field.
+- [std/components](std/components.md) — The records that the components in `std/components` take, and the folder itself.
 - [std/connect](std/connect.md) — Connect wire compatibility as a library, built on
 - [std/content](std/content.md) — Data files and Markdown pages as typed values, read while a program compiles.
 - [std/contract](std/contract.md) — Check a module against a module contract.
 - [std/diag](std/diag.md) — A generator reports a diagnostic, anchored in a file it read.
+- [std/embed](std/embed.md) — A file's text, read while the program compiles and linked as a constant.
 - [std/fetch](std/fetch.md) — Outbound HTTP: `fetch` sends a request and waits for its response while the
 - [std/float32](std/float32.md) — The home of `Float32`: its builtin methods, which the machine supplies.
 - [std/float64](std/float64.md) — The home of `Float64`: its builtin methods, which the machine supplies.
@@ -24,6 +27,7 @@
 - [std/hash](std/hash.md) — Non-cryptographic byte hashing, and SHA-1 for the
 - [std/hints](std/hints.md) — Policy for checking libraries: per-project rule levels and per-line waivers.
 - [std/html](std/html.md) — The view tree and its string renderer. A view is a pure function
+- [std/htmlspec](std/htmlspec.md) — What HTML allows: its elements, their attributes and what each may hold.
 - [std/http](std/http.md) — The REST projection: hand-written routes over the same
 - [std/http.editor](std/http.editor.md) — Editor support for the generators `std/http` exports.
 - [std/i18n](std/i18n.md) — Typed translations as a generator library.

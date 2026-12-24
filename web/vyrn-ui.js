@@ -1,0 +1,279 @@
+// vyrn-ui.js - what the components of std/components cannot do from HTML alone.
+//
+// Plain, dependency-free JavaScript, a sibling of vyrn-nav.js. It reads roles and
+// attributes and names no component, so any markup that states the same thing gets the
+// same behaviour:
+//
+//   role="tablist"      a tab shows the pane its aria-controls names; arrow keys, Home
+//                       and End move along aria-orientation and the text direction
+//   role="menu"         a popover menu takes focus when it opens; arrow keys, Home, End
+//                       and letters move, Tab and a chosen item close it
+//   data-cycle          a button steps the attribute it names on <html> through the
+//                       data-value of its children, and keeps the choice in data-store
+//   data-copy           a button copies the nearest data-copy-source, says data-done or
+//                       data-failed for a moment and announces it
+//   data-spy            the link to the section being read gets aria-current="location"
+//
+// Every listener sits on the document, so markup that arrives later needs no setup.
+// A page that must not flash the default first sets the stored value itself, in <head>.
+// Without this file a menu and a dialog still open and close, the tabs are links to
+// their panes, and the copy and theme buttons are hidden.
+
+const SPOKEN_MS = 1600;
+const SPY_LINE = 0.25;
+
+const modified = (e) => e.metaKey || e.ctrlKey || e.shiftKey || e.altKey;
+const own = (root, sel, within) => [...root.querySelectorAll(sel)].filter((el) => el.closest(within) === root);
+
+// --- tabs --------------------------------------------------------------------
+
+const paneOf = (tab) => document.getElementById(tab.getAttribute("aria-controls"));
+const tabsOf = (list) => own(list, '[role="tab"]', '[role="tablist"]');
+
+function select(list, chosen) {
+  for (const tab of tabsOf(list)) {
+    const on = tab === chosen;
+    tab.setAttribute("aria-selected", String(on));
+    tab.tabIndex = on ? 0 : -1;
+    paneOf(tab)?.setAttribute("data-state", on ? "active" : "inactive");
+  }
+}
+
+// The hash wins, as it does for the CSS that shows a pane without this file.
+function syncTabs(root = document) {
+  const target = location.hash.length > 1 && document.getElementById(decodeURIComponent(location.hash.slice(1)));
+  for (const list of root.querySelectorAll('[role="tablist"]')) {
+    const tabs = tabsOf(list);
+    const chosen =
+      (target && tabs.find((t) => paneOf(t)?.contains(target))) ||
+      tabs.find((t) => t.getAttribute("aria-selected") === "true") ||
+      tabs[0];
+    if (chosen) select(list, chosen);
+  }
+}
+
+// Which of `count` items the key `key` moves to from `at`, or -1 when it moves to none.
+export function moveBy(key, at, count, { vertical = false, rtl = false } = {}) {
+  if (count === 0) return -1;
+  if (key === "Home") return 0;
+  if (key === "End") return count - 1;
+  const [back, on] = vertical ? ["ArrowUp", "ArrowDown"] : rtl ? ["ArrowRight", "ArrowLeft"] : ["ArrowLeft", "ArrowRight"];
+  if (key === on) return (at + 1) % count;
+  if (key === back) return (at - 1 + count) % count;
+  return -1;
+}
+
+function tabClick(e, tab) {
+  if (e.button || modified(e)) return;
+  e.preventDefault();
+  select(tab.closest('[role="tablist"]'), tab);
+}
+
+function tabKey(e, tab) {
+  if (modified(e)) return;
+  const list = tab.closest('[role="tablist"]');
+  const tabs = tabsOf(list);
+  if (e.key === " ") {
+    e.preventDefault();
+    select(list, tab);
+    return;
+  }
+  const to = moveBy(e.key, tabs.indexOf(tab), tabs.length, {
+    vertical: list.getAttribute("aria-orientation") === "vertical",
+    rtl: getComputedStyle(list).direction === "rtl",
+  });
+  if (to < 0) return;
+  e.preventDefault();
+  select(list, tabs[to]);
+  tabs[to].focus();
+}
+
+// --- menu --------------------------------------------------------------------
+
+const itemsOf = (menu) => own(menu, '[role="menuitem"]', '[role="menu"]');
+
+// The first of `texts` after `at` that starts with `letter`, or -1.
+export function nextWith(letter, at, texts) {
+  for (let k = 1; k <= texts.length; k += 1) {
+    const i = (at + k) % texts.length;
+    if (texts[i].trim().toLowerCase().startsWith(letter.toLowerCase())) return i;
+  }
+  return -1;
+}
+
+function menuKey(e, item) {
+  if (modified(e) && e.key !== "Tab") return;
+  const menu = item.closest('[role="menu"]');
+  if (e.key === "Tab") {
+    if (menu.matches(":popover-open")) menu.hidePopover();
+    return;
+  }
+  const items = itemsOf(menu);
+  const at = items.indexOf(item);
+  let to = moveBy(e.key, at, items.length, { vertical: true });
+  if (to < 0 && e.key.length === 1 && e.key !== " ") to = nextWith(e.key, at, items.map((i) => i.textContent));
+  if (to < 0) return;
+  e.preventDefault();
+  items[to].focus();
+}
+
+function openMenu(e, btn) {
+  const menu = btn.popoverTargetElement;
+  if (modified(e) || !["ArrowDown", "ArrowUp"].includes(e.key) || !menu || menu.matches(":popover-open")) return;
+  e.preventDefault();
+  btn.click();
+}
+
+// --- a choice kept on the document -------------------------------------------
+
+const storage = (use) => {
+  try {
+    return use(localStorage);
+  } catch {
+    return null;
+  }
+};
+
+const valuesOf = (btn) => [...btn.querySelectorAll("[data-value]")].map((c) => c.getAttribute("data-value"));
+
+function showChoice(value, btn) {
+  const root = document.documentElement;
+  if (value) root.setAttribute(btn.dataset.cycle, value);
+  else root.removeAttribute(btn.dataset.cycle);
+  for (const c of btn.querySelectorAll("[data-value]")) {
+    c.setAttribute("data-state", c.dataset.value === value ? "active" : "inactive");
+  }
+}
+
+function syncChoices() {
+  for (const btn of document.querySelectorAll("[data-cycle]")) {
+    const kept = storage((s) => s.getItem(btn.dataset.store)) ?? "";
+    showChoice(valuesOf(btn).includes(kept) ? kept : "", btn);
+  }
+}
+
+function cycle(btn) {
+  const values = valuesOf(btn);
+  const now = document.documentElement.getAttribute(btn.dataset.cycle) ?? "";
+  const value = values[(values.indexOf(now) + 1) % values.length];
+  storage((s) => (value ? s.setItem(btn.dataset.store, value) : s.removeItem(btn.dataset.store)));
+  syncChoices();
+  announce(btn.innerText);
+}
+
+// --- copy --------------------------------------------------------------------
+
+export function nearestSource(btn) {
+  for (let at = btn.parentElement; at; at = at.parentElement) {
+    const found = at.querySelector("[data-copy-source]");
+    if (found) return found;
+  }
+  return null;
+}
+
+let region = null;
+
+// A region has to stand in the page before its text changes for a reader to say it.
+function announce(message) {
+  if (!region?.isConnected) {
+    region = document.createElement("div");
+    region.setAttribute("role", "status");
+    // Styles set from a script pass a policy that refuses style attributes in markup.
+    Object.assign(region.style, { position: "absolute", width: "1px", height: "1px", overflow: "hidden", clipPath: "inset(50%)" });
+    document.body.append(region);
+  }
+  region.textContent = message;
+}
+
+const labels = new WeakMap();
+
+async function copy(btn) {
+  const source = nearestSource(btn);
+  if (!source) return;
+  const ok = await navigator.clipboard?.writeText(source.textContent.trim()).then(() => true, () => false);
+  if (!ok) getSelection().selectAllChildren(source);
+  const said = btn.getAttribute(ok ? "data-done" : "data-failed") ?? "";
+  const was = labels.get(btn) ?? { text: btn.textContent };
+  clearTimeout(was.timer);
+  btn.textContent = said;
+  btn.setAttribute("data-state", ok ? "copied" : "failed");
+  announce(said);
+  was.timer = setTimeout(() => {
+    btn.textContent = was.text;
+    btn.removeAttribute("data-state");
+    labels.delete(btn);
+  }, SPOKEN_MS);
+  labels.set(btn, was);
+}
+
+// --- the section being read --------------------------------------------------
+
+function spy() {
+  for (const nav of document.querySelectorAll("[data-spy]")) {
+    let current = null;
+    let last = null;
+    for (const link of nav.querySelectorAll('a[href^="#"]')) {
+      const section = document.getElementById(decodeURIComponent(link.hash.slice(1)));
+      if (!section) continue;
+      last = link;
+      if (!current || section.getBoundingClientRect().top <= innerHeight * SPY_LINE) current = link;
+    }
+    const end = innerHeight + scrollY >= document.documentElement.scrollHeight - 2;
+    if (end && scrollY > 0) current = last;
+    const old = nav.querySelector('[aria-current="location"]');
+    if (old === current) continue;
+    old?.removeAttribute("aria-current");
+    current?.setAttribute("aria-current", "location");
+  }
+}
+
+// --- the document ------------------------------------------------------------
+
+function refresh() {
+  syncTabs();
+  syncChoices();
+  spy();
+}
+
+if (typeof document !== "undefined") {
+  document.addEventListener("click", (e) => {
+    const tab = e.target.closest('[role="tab"][aria-controls]');
+    if (tab) return tabClick(e, tab);
+    const btn = e.target.closest("[data-copy]");
+    if (btn) return copy(btn);
+    const step = e.target.closest("[data-cycle]");
+    if (step) return cycle(step);
+    const menu = e.target.closest('[role="menuitem"]')?.closest('[role="menu"]');
+    if (menu?.matches(":popover-open")) menu.hidePopover();
+  });
+  // A toggle event does not bubble, so the document hears it on the way down.
+  document.addEventListener(
+    "toggle",
+    (e) => {
+      if (e.newState === "open" && e.target.matches('[role="menu"]')) itemsOf(e.target)[0]?.focus();
+    },
+    true
+  );
+  document.addEventListener("keydown", (e) => {
+    const tab = e.target.closest?.('[role="tab"][aria-controls]');
+    if (tab) return tabKey(e, tab);
+    const item = e.target.closest?.('[role="menuitem"]');
+    if (item?.closest('[role="menu"]')) return menuKey(e, item);
+    const opener = e.target.closest?.('[aria-haspopup="menu"][popovertarget]');
+    if (opener) openMenu(e, opener);
+  });
+  let asked = false;
+  const soon = () => {
+    if (asked) return;
+    asked = true;
+    requestAnimationFrame(() => {
+      asked = false;
+      spy();
+    });
+  };
+  addEventListener("scroll", soon, { passive: true });
+  addEventListener("resize", soon, { passive: true });
+  addEventListener("hashchange", () => syncTabs());
+  document.addEventListener("vyrn:nav-end", refresh);
+  refresh();
+}

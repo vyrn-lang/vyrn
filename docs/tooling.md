@@ -813,6 +813,9 @@ a dependency.
   promise of the result, settled when its task ends.
 - `vyrn-dom.js`: applies the patch stream `std/html` computes in wasm.
 - `vyrn-nav.js`: soft navigation between server-rendered pages.
+- `vyrn-ui.js`: keys for `role="tablist"` and `role="menu"`, copy buttons (`data-copy`),
+  the current section (`data-spy`) and a choice kept on `<html>` (`data-cycle`), for
+  `std/components` and any markup that states the same.
 - `vyrn-rpc.js`, `vyrn-query.js`: the client halves of `std/rpc` and page data.
 
 `web/build.ps1` builds the demo modules.

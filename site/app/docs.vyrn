@@ -19,7 +19,7 @@ export fn apiModules() -> Array<ApiModule> {
     return out
 }
 
-export type ApiGroup = { export name: String, export modules: Array<ApiModule> }
+export type ApiGroup = { export name: String, export modules: Array<ApiModule>, export icon: String }
 
 /// The groups of the site's data that hold modules, in its order.
 export fn apiGroups() -> Array<ApiGroup> {
@@ -33,7 +33,7 @@ export fn apiGroups() -> Array<ApiGroup> {
                 }
             }
             if mods.length > 0 {
-                out.push(ApiGroup { name: g.name.copy(), modules: mods })
+                out.push(ApiGroup { name: g.name.copy(), modules: mods, icon: g.icon.copy() })
             }
         }
     }

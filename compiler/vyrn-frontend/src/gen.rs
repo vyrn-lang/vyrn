@@ -664,14 +664,21 @@ pub struct GenInputs<'a> {
     pub checked: bool,
 }
 
-/// Answers `appPath`: the resolver key `resolved` spelled from `project`, which
-/// is empty for the working directory. On Windows the comparison folds ASCII case.
+/// Answers `appPath` for the argument `arg`: the resolver key `resolved` spelled from
+/// `project`, which is empty for the working directory. A key outside the project answers
+/// as spelled when the spelling is one of `aliased`, such as a path under `std/`. On
+/// Windows the comparison folds ASCII case.
 ///
 /// # Errors
 ///
-/// The trap message when `resolved` lies outside `project`: an answer there
+/// The trap message for any other key outside `project`: an answer there
 /// would spell the machine's layout.
-pub fn app_path(project: &str, resolved: &str) -> Result<String, String> {
+pub fn app_path(
+    project: &str,
+    aliased: &[(String, String)],
+    arg: &str,
+    resolved: &str,
+) -> Result<String, String> {
     // A key is as relative as the path the CLI was handed, and the manifest's
     // directory may be absolute: the key is then spelled from the working
     // directory, which need not be the project's.
@@ -693,15 +700,28 @@ pub fn app_path(project: &str, resolved: &str) -> Result<String, String> {
     };
     let base = fold(project.trim_end_matches('/'));
     let under = fold(&key);
+    let spelled = || under_alias(aliased, arg).map(|_| crate::loader::normalize_key(arg));
     if base.is_empty() {
+        let outside = project.is_empty() && (absolute(&key) || key.starts_with("../"));
+        if let Some(spelling) = spelled().filter(|_| outside) {
+            return Ok(spelling);
+        }
         return Ok(key.trim_start_matches('/').to_string());
     }
     let rel = under
         .strip_prefix(&base)
         .and_then(|r| r.strip_prefix('/'))
         .map(|r| key[key.len() - r.len()..].to_string());
-    rel.ok_or_else(|| {
+    rel.or_else(spelled).ok_or_else(|| {
         format!("`appPath` answers only a path inside the project `{project}`, and `{resolved}` is outside it")
+    })
+}
+
+/// The key of the alias whose spelling `arg` is or lies under, and the rest of `arg`.
+fn under_alias<'a>(aliased: &'a [(String, String)], arg: &'a str) -> Option<(&'a str, &'a str)> {
+    aliased.iter().find_map(|(spelling, key)| {
+        let rest = arg.strip_prefix(spelling.as_str())?;
+        (rest.is_empty() || rest.starts_with('/')).then_some((key.as_str(), rest))
     })
 }
 
@@ -709,19 +729,19 @@ pub fn app_path(project: &str, resolved: &str) -> Result<String, String> {
 /// checks that it stays under one of the generator's declared input roots.
 /// Returns the resolver key, or the scoping trap message.
 ///
-/// An argument in `aliased` resolves to the key the loader gave
-/// that manifest dependency: a lock-pinned remote key or a path under the
-/// manifest's directory, which path arithmetic cannot reach. The input-root
-/// check still decides on the resolved key. The wasm generation engine
-/// mediates its host imports with this same rule.
+/// An argument in `aliased`, or a path under one, resolves by the key the loader gave
+/// that spelling: a lock-pinned remote key, or a path under the manifest's directory
+/// or std's, which path arithmetic cannot reach. The input-root check still decides on
+/// the resolved key. The wasm generation engine mediates its host imports with this
+/// same rule.
 pub fn gen_scoped_path(
     importer_dir: &str,
     allowed: &[String],
     aliased: &[(String, String)],
     arg: &str,
 ) -> Result<String, String> {
-    let resolved = match aliased.iter().find(|(spelling, _)| spelling == arg) {
-        Some((_, key)) => key.clone(),
+    let resolved = match under_alias(aliased, arg) {
+        Some((key, rest)) => crate::loader::normalize_key(&format!("{key}{rest}")),
         None => {
             let joined = if importer_dir.is_empty() {
                 arg.to_string()
@@ -1340,6 +1360,34 @@ fn adopt(src: &str, g: &str) -> Result<Derived, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_path_under_an_alias_resolves_by_its_key_and_answers_as_spelled() {
+        let aliased = [("std/kit".to_string(), "/opt/vyrn/std/kit".to_string())];
+        let allowed = ["app/std/kit".to_string(), "/opt/vyrn/std/kit".to_string()];
+        let scoped = |arg: &str| gen_scoped_path("app", &allowed, &aliased, arg);
+        assert_eq!(scoped("std/kit").unwrap(), "/opt/vyrn/std/kit");
+        let key = scoped("std/kit/Btn.vyx").unwrap();
+        assert_eq!(key, "/opt/vyrn/std/kit/Btn.vyx");
+        assert_eq!(
+            app_path("/home/me/app", &aliased, "std/kit/Btn.vyx", &key).unwrap(),
+            "std/kit/Btn.vyx"
+        );
+        for project in ["", "/opt/vyrn"] {
+            assert_eq!(
+                app_path(project, &aliased, "std/kit/Btn.vyx", &key).unwrap(),
+                "std/kit/Btn.vyx"
+            );
+        }
+        let vendored = [("ui".to_string(), "vendor/ui".to_string())];
+        assert_eq!(
+            app_path("", &vendored, "ui/Btn.vyx", "vendor/ui/Btn.vyx").unwrap(),
+            "vendor/ui/Btn.vyx"
+        );
+        assert!(app_path("/home/me/app", &[], "std/kit/Btn.vyx", &key).is_err());
+        assert!(scoped("std/kit/../secret.vyrn").is_err());
+        assert!(scoped("std/kitten").is_err());
+    }
 
     /// Two builds of one size written inside the slack differ by their bytes.
     #[test]
