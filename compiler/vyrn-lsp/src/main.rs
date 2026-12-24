@@ -1091,13 +1091,29 @@ fn handle_hover(server: &Server, params: serde_json::Value) -> Option<Hover> {
     let cost = cost_hover(server, uri, &text, p.text_document_position_params.position);
     let goal =
         (is_vyrn_uri(uri).then(|| lookup(server, uri)).flatten()).and_then(|(analysis, _)| {
-            let g = goals_at(&analysis, line, col)?.before.first()?.clone();
+            let at = goals_at(&analysis, line, col)?;
+            // On the word that opens a tactic, what the tactic does comes first.
+            let says = (text.lines().nth(at.from.line - 1))
+                .and_then(|l| l.get(at.from.col - 1..))
+                .map(|l| {
+                    l.split(|c: char| !c.is_ascii_lowercase())
+                        .next()
+                        .unwrap_or("")
+                })
+                .filter(|w| line == at.from.line && col < at.from.col + w.len())
+                .and_then(vyrn_frontend::tactics::row)
+                .map(|r| format!("```vyrn\n{}\n```\n{}\n\n", r.form, r.says));
+            let g = at.before.first()?.clone();
             let lines: Vec<String> = g
                 .hyps
                 .into_iter()
                 .chain([format!("|- {}", g.target)])
                 .collect();
-            Some(format!("```vyrn\n{}\n```", lines.join("\n")))
+            Some(format!(
+                "{}```vyrn\n{}\n```",
+                says.unwrap_or_default(),
+                lines.join("\n")
+            ))
         });
     let parts: Vec<String> = [ordinary, note, cost.as_ref().map(|c| c.0.clone()), goal]
         .into_iter()

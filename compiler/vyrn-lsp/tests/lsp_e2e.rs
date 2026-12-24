@@ -8085,6 +8085,23 @@ fn a_case_arm_shows_its_goal() {
     assert!(hover.contains("|- "), "{hover}");
 }
 
+/// The hover of the word that opens a tactic says what the tactic does, then its goal;
+/// the rest of the tactic shows the goal alone.
+#[test]
+fn a_tactics_word_says_what_it_does() {
+    let mut client = spawn_client();
+    let uri = "file:///goals/word.vyrn";
+    did_open(&mut client, uri, "vyrn", ODD_SUM);
+    let _ = read_diags_for(&mut client, "word");
+    let says = vyrn_frontend::tactics::row("simp").unwrap().says;
+    let (line, ch) = pos_after(ODD_SUM, "Zero => si");
+    let hover = hover_value(&mut client, uri, line, ch).expect("a hover on the word");
+    assert!(hover.contains(says) && hover.contains("|- "), "{hover}");
+    let (line, ch) = pos_after(ODD_SUM, "Zero => simp(");
+    let hover = hover_value(&mut client, uri, line, ch).expect("a hover on the lemma");
+    assert!(!hover.contains(says), "{hover}");
+}
+
 /// Off every tactic there are no goals.
 #[test]
 fn no_goals_off_a_tactic() {

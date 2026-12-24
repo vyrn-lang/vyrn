@@ -318,7 +318,7 @@ fn mid(xs: Array<Int64>, lo: Int64 where value >= 0 && value < xs.length, hi: In
 - `half` bounds half a width by the array's length, and `lo` states that it is in range, so `lo + q` is a sum the compiler shows stays within `-2^62..=2^62`. In `mid`, every clause check and the result clause are proved, and a binary search that calls `mid` runs no index check (`examples/bsearch.vyrn`).
 - A sum or difference states a fact only where the compiler shows it exact. Elsewhere it may wrap, and `vyrn why --cost` says ``the sum `a + b` may wrap``.
 
-A `theorem` states a proposition over its parameters and proves it with tactics, in the logic, which is Lean 4's type theory. It emits no code.
+A `theorem` states a proposition over its parameters and proves it with tactics, in the logic, which is Lean 4's type theory. It emits no code. [tactics.md](tactics.md) says what each tactic does.
 
 ```vyrn
 theorem oddSumSquare(n: Nat) where oddSum(n) == n * n {

@@ -93,6 +93,7 @@ mod strpred;
 mod surface;
 mod symbolmap;
 mod syntaxgate;
+mod tacticdoc;
 mod testing;
 mod testsweep;
 mod text;
