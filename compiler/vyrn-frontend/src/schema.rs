@@ -1438,7 +1438,8 @@ mod tests {
         let src = "type Ends = { least: -9223372036854775808, most: 18446744073709551615 }\n\
                    type Rule = UInt64 where value == 18446744073709551615\n\
                    fn main() -> Int64 { return 0 }";
-        let program = crate::check(src).unwrap();
+        let mut program = crate::check(src).unwrap();
+        crate::ctor::name_unions(&mut program);
         let types = crate::types::decl_map(&program);
         let ends = crate::types::json_schema_string(&types["Ends"], &types);
         assert!(
