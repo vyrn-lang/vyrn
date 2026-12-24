@@ -113,6 +113,7 @@ export const cases = {
     const { makePageView, patchPageView } = await import("/vyrn-dom.js");
     const page = (c, ...options) =>
       h("main", {},
+        ...options.map((o) => h("p", { key: o }, o)),
         h("input", { class: c, value: "initial" }),
         h("select", { value: "b" }, ...options.map((o) => h("option", {}, o))));
     const view = makePageView(page("a"));
@@ -121,9 +122,20 @@ export const cases = {
     input.value = "typed";
     patchPageView(view, page("b", "a", "b"));
     return {
-      class: [input.className, "b"],
+      class: [root.querySelector("input").className, "b"],
+      "the same element": [root.querySelector("input") === input, true],
       text: [input.value, "typed"],
       select: [select.value, "b"],
+    };
+  },
+
+  "a shape a patch adds is an SVG element"({ h, show, $ }) {
+    show(h("svg", {}, h("g", {})));
+    show(h("svg", {}, h("g", {}, h("circle", {})), h("path", {})));
+    show(h("svg", {}, h("g", {}, h("rect", {})), h("path", {})));
+    return {
+      inserted: [$("path") instanceof SVGPathElement, true],
+      replaced: [$("rect") instanceof SVGRectElement, true],
     };
   },
 };

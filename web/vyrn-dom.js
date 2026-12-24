@@ -46,6 +46,9 @@ const VOID = new Set([
 // at 0x0 and paints nothing, so every chart on a page would be invisible.
 const SVG_NS = "http://www.w3.org/2000/svg";
 
+/// The `ns` a child of `parent` is parsed in.
+const nsOf = (parent) => (parent.namespaceURI === SVG_NS ? SVG_NS : null);
+
 /// Create an element in `ns`, or in the document's default namespace when null.
 function createEl(tag, ns) {
   return ns ? document.createElementNS(ns, tag) : document.createElement(tag);
@@ -227,40 +230,22 @@ function patchStatic(oldV, newV) {
   // empty: nothing to do
 }
 
+/// Pair children by key, the nth child without one with the nth without one.
 function patchStaticChildren(parent, oldK, newK) {
-  const keyed = oldK.some((v) => v.key != null) || newK.some((v) => v.key != null);
-  if (keyed) return patchStaticKeyed(parent, oldK, newK);
-  const common = Math.min(oldK.length, newK.length);
-  for (let i = 0; i < common; i++) patchStatic(oldK[i], newK[i]);
-  for (let i = oldK.length - 1; i >= common; i--) {
-    const v = oldK[i];
-    if (v.dom && v.dom.parentNode === parent) parent.removeChild(v.dom);
-  }
-  for (let i = common; i < newK.length; i++) parent.appendChild(build(newK[i], noEvents));
-}
-
-function patchStaticKeyed(parent, oldK, newK) {
-  const oldByKey = new Map();
-  for (const v of oldK) if (v.key != null) oldByKey.set(v.key, v);
-  const newDoms = [];
-  for (const nv of newK) {
-    const ov = nv.key != null ? oldByKey.get(nv.key) : null;
-    if (ov && sameStatic(ov, nv)) {
-      patchStatic(ov, nv);
-      oldByKey.delete(nv.key);
-    } else {
-      build(nv, noEvents);
-    }
-    newDoms.push(nv.dom);
-  }
-  const keep = new Set(newDoms);
+  const left = new Map();
   for (const v of oldK) {
-    if (v.dom && v.dom.parentNode === parent && !keep.has(v.dom)) parent.removeChild(v.dom);
+    if (!left.has(v.key)) left.set(v.key, []);
+    left.get(v.key).push(v);
   }
-  for (let i = 0; i < newDoms.length; i++) {
-    const ref = parent.childNodes[i] || null;
-    if (ref !== newDoms[i]) parent.insertBefore(newDoms[i], ref);
+  for (const nv of newK) {
+    const ov = left.get(nv.key)?.shift();
+    if (ov) patchStatic(ov, nv);
+    else build(nv, noEvents);
   }
+  for (const rest of left.values()) for (const v of rest) v.dom.remove();
+  newK.forEach((v, i) => {
+    if (parent.childNodes[i] !== v.dom) parent.insertBefore(v.dom, parent.childNodes[i] ?? null);
+  });
 }
 
 /// Build a page view from a JSON `Html` tree, RETAINING the vnode so a later
@@ -370,12 +355,12 @@ export async function mount(wasmBytes, mountEl, opts = {}) {
     } else if (kind === "OpSetAttrs") {
       patchAttrs(n, parseAttrs(args[0]).attrs, parseAttrs(args[1]).attrs, ensureDelegated);
     } else if (kind === "OpReplace") {
-      const dom = build(parseHtml(args[0]), ensureDelegated);
+      const dom = build(parseHtml(args[0], nsOf(n.parentNode)), ensureDelegated);
       n.replaceWith(dom);
       if (n === rootDom) rootDom = dom;
     } else if (kind === "OpInsert") {
       const [at, tree] = args;
-      n.insertBefore(build(parseHtml(tree), ensureDelegated), n.childNodes[at] || null);
+      n.insertBefore(build(parseHtml(tree, nsOf(n)), ensureDelegated), n.childNodes[at] || null);
     } else if (kind === "OpRemove") {
       n.childNodes[args[0]].remove();
     } else if (kind === "OpMove") {
