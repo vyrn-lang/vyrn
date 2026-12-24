@@ -466,13 +466,9 @@ impl<'b, 'a> Block<'b, 'a> {
     /// A local for a binder of domain `d`, without the elaborator's
     /// annotations `outParam`, `semiOutParam`, `optParam` and `autoParam`, as Lean's kernel makes it.
     fn local(&mut self, mut d: ExprId) -> ExprId {
-        let k = &self.tc.env.k;
-        let marks = [
-            (k.out_param, 1),
-            (k.semi_out_param, 1),
-            (k.opt_param, 2),
-            (k.auto_param, 2),
-        ];
+        let Some(marks) = self.tc.env.k.lean.as_ref().map(|l| l.marks) else {
+            return self.tc.local(d);
+        };
         loop {
             let (h, args) = self.tc.env.store.spine(d);
             match self.tc.env.store.node(h) {
@@ -893,11 +889,14 @@ impl<'b, 'a> Block<'b, 'a> {
 
 /// Declares `Quot`, `Quot.mk`, `Quot.lift` and `Quot.ind` with the types Lean gives them.
 pub(crate) fn add_quot(env: &mut Env) -> Res<()> {
-    let [quot, mk, lift, ind] = env.k.quot;
-    for n in env.k.quot {
+    let Some(lean) = &env.k.lean else {
+        return Err(KernelError::Quot("the logic has no quotients"));
+    };
+    let (eq, names) = (lean.eq, lean.quot);
+    let [quot, mk, lift, ind] = names;
+    for n in names {
         env.fresh(n)?;
     }
-    let eq = env.k.eq;
     let Some(c) = env.get(eq) else {
         return Err(KernelError::Quot("`Eq` is not declared"));
     };

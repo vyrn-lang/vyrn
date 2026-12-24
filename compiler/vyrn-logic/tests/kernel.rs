@@ -372,6 +372,8 @@ fn only_the_three_axioms_are_accepted() {
 #[test]
 fn quot_needs_eq() {
     let mut t = T::new();
+    assert!(t.env.add(Decl::Quot).is_err());
+    let mut t = T::with(Env::lean());
     assert_eq!(
         t.env.add(Decl::Quot),
         Err(KernelError::Quot("`Eq` is not declared"))
@@ -402,7 +404,7 @@ const NAT_COMM: &str = include_str!("natcomm.ndjson");
 
 #[test]
 fn lean_export_of_nat_add_comm_checks() {
-    let mut env = Env::default();
+    let mut env = Env::lean();
     let r = export::check(&mut env, BufReader::new(NAT_COMM.as_bytes())).unwrap();
     assert_eq!((r.accepted, r.refused.len()), (37, 0));
 }
@@ -427,7 +429,7 @@ const MATCH_ARMS: &str = include_str!("matcharms.ndjson");
 /// `big` arm would add the literal in unary.
 #[test]
 fn a_matcher_unfolds_before_its_arms_compare() {
-    let mut env = Env::default();
+    let mut env = Env::lean();
     let r = export::check(&mut env, BufReader::new(MATCH_ARMS.as_bytes())).unwrap();
     assert_eq!((r.accepted, r.refused.len()), (42, 0));
 }
@@ -437,7 +439,7 @@ fn a_wrong_recursor_in_an_export_is_refused() {
     let at = NAT_COMM.find("\"rhs\":").expect("a recursor rule") + "\"rhs\":".len();
     let end = at + NAT_COMM[at..].find(|c: char| !c.is_ascii_digit()).unwrap();
     let tampered = format!("{}0{}", &NAT_COMM[..at], &NAT_COMM[end..]);
-    let mut env = Env::default();
+    let mut env = Env::lean();
     let r = export::check(&mut env, BufReader::new(tampered.as_bytes())).unwrap();
     let (_, e) = &r.refused[0];
     assert!(matches!(
@@ -451,7 +453,7 @@ fn a_wrong_recursor_in_an_export_is_refused() {
 
 #[test]
 fn nat_literals_compute() {
-    let mut env = Env::default();
+    let mut env = Env::lean();
     export::check(&mut env, BufReader::new(NAT_COMM.as_bytes())).unwrap();
     let mut t = T::with(env);
     let add = t.c("Nat.add", &[]);
@@ -525,7 +527,7 @@ fn an_operation_of_std_logic_satisfies_its_equations() {
 #[test]
 fn a_constructor_takes_no_name_the_kernel_computes() {
     for name in ["std.logic.Nat.add", "Nat.add", "Nat.log2"] {
-        let mut t = T::new();
+        let mut t = T::with(Env::lean());
         t.nat_eq();
         let (nat, e, ty) = (t.c("std.logic.Nat", &[]), t.c("E", &[]), t.sort(1));
         let ctor = t.pi(nat, e);
@@ -715,4 +717,46 @@ fn the_axiom_is_taken_by_its_statement() {
     };
     assert!(matches!(stated(false), Err(KernelError::Axiom(_))));
     assert!(stated(true).is_ok());
+}
+
+/// The logic trusts none of Lean's names: `Nat.add` is a constant like any
+/// other, and an axiom of Lean's is refused.
+#[test]
+fn the_logic_has_none_of_leans_rules() {
+    let mut t = T::new();
+    t.nat_eq();
+    t.add("Nat.add").unwrap();
+    let nat = t.c("std.logic.Nat", &[]);
+    let ty = {
+        let inner = t.pi(nat, nat);
+        t.pi(nat, inner)
+    };
+    let name = t.n("Nat.mul");
+    let (params, value) = (vec![], t.c("Nat.add", &[]));
+    let hint = Hint::Regular(2);
+    t.env
+        .add(Decl::Def {
+            name,
+            params,
+            ty,
+            value,
+            hint,
+        })
+        .unwrap();
+    let mul = t.c("Nat.mul", &[]);
+    let two = t.num(2);
+    let three = t.num(3);
+    let (lhs, five, six) = (t.app(mul, &[two, three]), t.num(5), t.num(6));
+    assert_eq!(t.by_rfl("itsDefinition", lhs, five), Ok(()));
+    assert!(t.by_rfl("itsName", lhs, six).is_err());
+    let sort = t.sort(0);
+    for axiom in ["propext", "Quot.sound", "Classical.choice"] {
+        let name = t.n(axiom);
+        let r = t.env.add(Decl::Axiom {
+            name,
+            params: vec![],
+            ty: sort,
+        });
+        assert_eq!(r, Err(KernelError::Axiom(axiom.into())));
+    }
 }

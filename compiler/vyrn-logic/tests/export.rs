@@ -40,7 +40,7 @@ fn init_rechecks() {
     let path = export_file();
     let start = std::time::Instant::now();
     let run = move || {
-        let mut env = Env::default();
+        let mut env = Env::lean();
         let input =
             BufReader::with_capacity(1 << 20, std::fs::File::open(path).expect("the export file"));
         export::check(&mut env, input).expect("a well-formed export")
@@ -104,7 +104,7 @@ fn an_image_writes_back_as_its_export() {
         let roots: Vec<_> = env.consts().iter().map(|c| c.name).collect();
         let mut out = Vec::new();
         export::write(&env, &roots, &mut out).expect("every root is a constant");
-        let mut again = Env::default();
+        let mut again = Env::lean();
         let report = export::check(&mut again, &out[..]).expect("a well-formed export");
         let refused: Vec<&str> = report.refused.iter().map(|r| r.0.as_str()).collect();
         assert_eq!(refused, Vec::<&str>::new(), "{image_file}");

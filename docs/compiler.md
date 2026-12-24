@@ -498,25 +498,25 @@ no cycle.
 `vyrn-logic` is the logic kernel, kept apart from "the kernel" above, which
 judges ownership. It checks terms of Lean 4's type theory: universes,
 dependent functions, `let`, inductive families (mutual and nested) with the
-recursors it derives, projections and structure eta, quotients, proof
-irrelevance, and `Nat` and `String` literals with Lean's arithmetic on
-literals.
+recursors it derives, projections and structure eta, proof irrelevance, and
+`Nat` literals with std/logic's arithmetic on them.
 
 Its trusted base is the crate: the term store (`expr.rs`), the level order
 (`level.rs`), inference and definitional equality (`tc.rs`), and inductive
-types and quotients (`inductive.rs`). Vyrn's one axiom is std/logic's
+types (`inductive.rs`). Vyrn's one axiom is std/logic's
 `extensional`, an `intrinsic theorem`: two claims that give each other are
-equal. `Env::add` takes it with that statement alone. For Lean's own exports it
-also takes `propext`, `Quot.sound` and `Classical.choice`, and it refuses any
-other, `sorryAx` included.
-The literal arithmetic trusts that the constants named `Nat.add` and its
-siblings compute what their names say, as Lean's kernel does.
+equal. `Env::add` takes it with that statement alone and refuses any other.
+The literal arithmetic trusts no name: a definition computes on literals only
+once it satisfies its operation's equations.
 
 `Env::add` checks one declaration and adds it, or adds nothing.
 `export::check` reads Lean's NDJSON export (format 3.1.0, `leanexport` of
 Lean 4.36.0) and adds each declaration; it compares each recursor the file
 carries with the one the kernel derived, and never takes one from the file.
-The ignored test `init_rechecks` re-checks Lean's whole `Init` this way.
+The ignored test `init_rechecks` re-checks Lean's whole `Init` this way, in an
+`Env::lean()`, which adds the rules Lean's kernel has and the logic does not:
+arithmetic trusted by Lean's names, `String` literals, quotients and Lean's
+three axioms. No proof of Vyrn's is checked in one.
 `Env::check` checks a term against a type and adds nothing; `Env::whnf`
 evaluates a closed term.
 

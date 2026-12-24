@@ -4,10 +4,9 @@
 //! an impredicative `Prop`, dependent functions, `let`, constants with
 //! universe parameters, inductive families (mutual and nested) with the
 //! recursors the kernel derives, structure projections and structure eta,
-//! quotients, definitional proof irrelevance, and natural-number and string
-//! literals. The axiom is std/logic's [`EXTENSIONAL`], and for Lean's exports
-//! `propext`, `Quot.sound` and `Classical.choice`;
-//! `Env::add` refuses any other.
+//! definitional proof irrelevance, and natural-number
+//! literals. The axiom is std/logic's [`EXTENSIONAL`]; `Env::add` refuses any
+//! other. Strings, quotients and Lean's axioms are in an [`Env::lean`] alone.
 //!
 //! # Data model
 //!
@@ -37,14 +36,11 @@
 //!
 //! # Trusted beyond the rules
 //!
-//! The literal extensions trust that the constants named `Nat.add`, `Nat.sub`,
-//! `Nat.mul`, `Nat.div`, `Nat.mod`, `Nat.gcd`, `Nat.beq`, `Nat.ble`,
-//! `Nat.land`, `Nat.lor`, `Nat.xor`, `Nat.shiftLeft`, `Nat.shiftRight`,
-//! `Nat.pow` and `Nat.log2` compute what their names say, as Lean's kernel
-//! does; Lean's `Init` defines them so. Vyrn's own operations
-//! ([`NAT_OPS`]) are not trusted: `Env::add` accepts a definition of such a
-//! name only where its defining equations hold, which fix its value at every
-//! pair of literals.
+//! Nothing by its name alone: Vyrn's operations on literals ([`NAT_OPS`]) are
+//! accepted only where their definitions satisfy their equations, which fix
+//! the value at every pair of literals, and the axiom only with its statement.
+//! An [`Env::lean`] alone trusts, as Lean's kernel does, that `Nat.add` and
+//! its siblings compute what their names say.
 
 pub mod export;
 mod expr;
@@ -359,59 +355,41 @@ pub(crate) struct Known {
     pub nat: Name,
     pub nat_zero: Name,
     pub nat_succ: Name,
-    /// `Nat.add` through `Nat.pow`, in the order `tc::nat_binop` reads them.
-    pub nat_ops: [Name; 14],
     /// The constants [`NAT_OPS`] names.
     pub own_ops: [Name; 5],
     /// `Int`'s two constructors.
     pub int: [Name; 2],
-    pub nat_log2: Name,
     pub bool_true: Name,
     pub bool_false: Name,
+    /// [`EQ`], the logic's equality.
+    pub equal: Name,
+    pub extensional: Name,
+    /// Lean's own rules, in an [`Env::lean`] alone.
+    pub lean: Option<Box<Lean>>,
+}
+
+/// The names Lean's kernel has rules for and the logic does not.
+pub(crate) struct Lean {
+    /// `Nat.add` through `Nat.pow`, in the order `tc::reduce_nat` reads them.
+    pub nat_ops: [Name; 14],
+    pub nat_log2: Name,
     pub string: Name,
     pub string_of_list: Name,
     pub char: Name,
     pub char_of_nat: Name,
     pub list_nil: Name,
     pub list_cons: Name,
-    /// Lean's `Eq`, which `Quot` takes.
+    /// `Eq`, which `Quot` takes.
     pub eq: Name,
-    /// [`EQ`], the logic's own.
-    pub equal: Name,
-    pub extensional: Name,
-    pub out_param: Name,
-    pub semi_out_param: Name,
-    pub opt_param: Name,
-    pub auto_param: Name,
     pub quot: [Name; 4],
     pub axioms: [Name; 3],
+    /// The elaborator's annotations on a binder's type, each with how many
+    /// arguments it takes.
+    pub marks: [(Name, usize); 4],
 }
 
-impl Known {
-    /// [`NAT`]'s names.
-    pub fn literals(&self) -> [Name; 3] {
-        [self.nat, self.nat_zero, self.nat_succ]
-    }
-
-    /// Whether the kernel reduces `n` applied to literals to its value.
-    pub fn computed(&self, n: Name) -> bool {
-        self.nat_ops.contains(&n) || self.own_ops.contains(&n) || n == self.nat_log2
-    }
-}
-
-/// The accepted constants and the store their terms live in.
-pub struct Env {
-    pub store: Store,
-    index: Vec<u32>,
-    consts: Vec<Const>,
-    pub(crate) k: Known,
-    /// Set by [`export::admit`]: `add` skips the type and value checks.
-    trusted: bool,
-}
-
-impl Default for Env {
-    fn default() -> Self {
-        let mut s = Store::default();
+impl Lean {
+    fn new(s: &mut Store) -> Lean {
         let ops = [
             "add",
             "sub",
@@ -428,16 +406,9 @@ impl Default for Env {
             "shiftRight",
             "pow",
         ];
-        let k = Known {
-            nat: s.name(NAT[0]),
-            nat_zero: s.name(NAT[1]),
-            nat_succ: s.name(NAT[2]),
+        Lean {
             nat_ops: ops.map(|o| s.name(&format!("Nat.{o}"))),
-            own_ops: NAT_OPS.map(|o| s.name(o)),
-            int: [INT[1], INT[2]].map(|o| s.name(o)),
             nat_log2: s.name("Nat.log2"),
-            bool_true: s.name(ON),
-            bool_false: s.name(OFF),
             string: s.name("String"),
             string_of_list: s.name("String.ofList"),
             char: s.name("Char"),
@@ -445,26 +416,76 @@ impl Default for Env {
             list_nil: s.name("List.nil"),
             list_cons: s.name("List.cons"),
             eq: s.name("Eq"),
-            equal: s.name(EQ),
-            extensional: s.name(EXTENSIONAL),
-            out_param: s.name("outParam"),
-            semi_out_param: s.name("semiOutParam"),
-            opt_param: s.name("optParam"),
-            auto_param: s.name("autoParam"),
             quot: ["Quot", "Quot.mk", "Quot.lift", "Quot.ind"].map(|q| s.name(q)),
             axioms: ["propext", "Quot.sound", "Classical.choice"].map(|a| s.name(a)),
+            marks: [
+                ("outParam", 1),
+                ("semiOutParam", 1),
+                ("optParam", 2),
+                ("autoParam", 2),
+            ]
+            .map(|(m, takes)| (s.name(m), takes)),
+        }
+    }
+}
+
+impl Known {
+    /// [`NAT`]'s names.
+    pub fn literals(&self) -> [Name; 3] {
+        [self.nat, self.nat_zero, self.nat_succ]
+    }
+
+    /// Whether the kernel reduces `n` applied to literals to its value.
+    pub fn computed(&self, n: Name) -> bool {
+        self.own_ops.contains(&n)
+            || (self.lean.as_ref()).is_some_and(|l| l.nat_ops.contains(&n) || l.nat_log2 == n)
+    }
+}
+
+/// The accepted constants and the store their terms live in.
+pub struct Env {
+    pub store: Store,
+    index: Vec<u32>,
+    consts: Vec<Const>,
+    pub(crate) k: Known,
+}
+
+impl Default for Env {
+    fn default() -> Self {
+        let mut s = Store::default();
+        let k = Known {
+            nat: s.name(NAT[0]),
+            nat_zero: s.name(NAT[1]),
+            nat_succ: s.name(NAT[2]),
+            own_ops: NAT_OPS.map(|o| s.name(o)),
+            int: [INT[1], INT[2]].map(|o| s.name(o)),
+            bool_true: s.name(ON),
+            bool_false: s.name(OFF),
+            equal: s.name(EQ),
+            extensional: s.name(EXTENSIONAL),
+            lean: None,
         };
         Env {
             store: s,
             index: Vec::new(),
             consts: Vec::new(),
             k,
-            trusted: false,
         }
     }
 }
 
 impl Env {
+    /// An environment that also has the rules Lean's kernel has and the
+    /// logic does not: arithmetic on `Nat` literals under Lean's names,
+    /// `String` literals, `Quot` and Lean's three axioms. It re-checks what
+    /// Lean exports, which is how this kernel is tested; no proof of Vyrn's
+    /// is checked in one.
+    pub fn lean() -> Env {
+        let mut env = Env::default();
+        env.k.lean = Some(Box::new(Lean::new(&mut env.store)));
+        env
+    }
+
     /// The name of the logic's equality, std/logic's [`EQ`].
     pub fn eq(&self) -> Name {
         self.k.equal
@@ -613,7 +634,8 @@ impl Env {
             Decl::Inductive(ind) => return inductive::add(self, ind),
             Decl::Axiom { name, params, ty } => {
                 let stated = name == self.k.extensional && ty == self.extensional();
-                if !stated && !self.k.axioms.contains(&name) {
+                let lean = self.k.lean.as_ref();
+                if !stated && !lean.is_some_and(|l| l.axioms.contains(&name)) {
                     return Err(KernelError::Axiom(self.store.show_name(name)));
                 }
                 (name, params, ty, Kind::Axiom, None)
@@ -656,9 +678,6 @@ impl Env {
         }
         let mark = self.store.mark();
         let checked = (|| {
-            if self.trusted {
-                return Ok(());
-            }
             let mut tc = Tc::new(self, params.clone());
             let level = tc.check_type(ty)?;
             if matches!(kind, Kind::Theorem { .. }) && !tc.env.store.level_is_zero(level) {
