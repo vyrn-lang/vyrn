@@ -3237,3 +3237,44 @@ impl<'a> Walk<'a> {
         ))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `let x = 7`, `return x`, which ends with no more than 8: the kernel
+    /// takes the proof for that statement alone. With 9 for the 7 in the
+    /// statement, in the proof or in both, it refuses.
+    #[test]
+    fn a_tampered_proof_of_a_body_is_refused() {
+        let ss = [Stmt::Set(0, Ex::Lit(7)), Stmt::Ret(Ex::Var(0))];
+        let post = [Quant::plain(vec![Poly::var(1, -1).shift(8)], Vec::new())];
+        let claim = Claim {
+            ss: &ss,
+            pre: &[],
+            post: &post,
+            r: 1,
+            typing: &Typing::default(),
+            tags: &[],
+            reach: &|_| Reach::Linear,
+            say: &|_| None,
+        };
+        let checks = walk(&claim, |w, ds| {
+            let (ty, proof) = w.whole(ds).expect("a proof");
+            let mut nine = |e: ExprId| {
+                let st = w.lg.store();
+                st.replace(e, &mut |st, x, _| match st.node(x) {
+                    Expr::Nat(i) if *st.nat_value(i) == 7u32.into() => {
+                        Some(st.nat_lit(9u32.into()))
+                    }
+                    _ => None,
+                })
+            };
+            let (ty9, proof9) = (nine(ty), nine(proof));
+            assert!(ty9 != ty && proof9 != proof);
+            [(ty, proof), (ty9, proof), (ty, proof9), (ty9, proof9)]
+                .map(|(ty, proof)| w.lg.check(ty, proof).is_ok())
+        });
+        assert_eq!(checks, Some([true, false, false, false]));
+    }
+}
