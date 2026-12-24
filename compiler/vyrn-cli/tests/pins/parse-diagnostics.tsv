@@ -1079,6 +1079,7 @@ compiler/vyrn-cli/tests/cost/equal.vyrn	0	cbf29ce484222325	20	18	cad2f1926571040
 compiler/vyrn-cli/tests/cost/forloops.vyrn	0	cbf29ce484222325	20	19	996a037deae0cc4f
 compiler/vyrn-cli/tests/cost/inner.vyrn	0	cbf29ce484222325	20	19	e349cbffdd0e6e8e
 compiler/vyrn-cli/tests/cost/invariants.vyrn	0	cbf29ce484222325	20	20	f00c3efb7f58fea3
+compiler/vyrn-cli/tests/cost/joined.vyrn	0	cbf29ce484222325	20	16	d329c4e6ed59cb94
 compiler/vyrn-cli/tests/cost/kernels.vyrn	0	cbf29ce484222325	20	16	3007bf45b27505ef
 compiler/vyrn-cli/tests/cost/nested.vyrn	0	cbf29ce484222325	20	18	c203335c543b1daf
 compiler/vyrn-cli/tests/cost/pins.vyrn	0	cbf29ce484222325	20	17	9c31e3af29ef1726

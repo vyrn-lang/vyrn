@@ -188,6 +188,13 @@ fn a_whole_body_proof_reads_a_clause_on_an_inner_lists_length() {
     holds("inner", "compiler/vyrn-cli/tests/cost/inner.vyrn");
 }
 
+/// A list the arms of a `match` store has the length the taken arm gives it: `positive` reads
+/// `words` below it.
+#[test]
+fn a_whole_body_proof_reads_the_length_an_arm_stores() {
+    holds("joined", "compiler/vyrn-cli/tests/cost/joined.vyrn");
+}
+
 /// An array literal of records sets the length of the array it makes: `pairs` ensures
 /// `result.length >= 2`, so `second` reads `pairs()[1]`.
 #[test]

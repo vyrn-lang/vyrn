@@ -1,0 +1,39 @@
+// The list the arms of a `match` hand on has no value before them, so its
+// length is the one an arm stores: `positive` reads `words` past the match
+// below that length, in a step that stays in `Int64`.
+import { print } from "std/io"
+
+/// Every word below `n`, in order, or an error where there is none.
+fn upTo(n: Int64) -> Result<Array<Int64>, String> {
+    if n <= 0 {
+        return Err("no words")
+    }
+    let mut out: Array<Int64> = []
+    let mut i = 0
+    while i < n {
+        out.push(i)
+        i = i + 1
+    }
+    return Ok(out)
+}
+
+/// How many words below `n` are past 0.
+fn positive(n: Int64) -> Int64 {
+    let words = match upTo(n) {
+        Ok(ws) => ws,
+        Err(_) => [],
+    }
+    let mut found = 0
+    for w in words {
+        if w > 0 {
+            found = found + 1
+        }
+    }
+    return found
+}
+
+fn main() -> Int64 {
+    print(positive(4))
+    print(positive(0))
+    return 0
+}

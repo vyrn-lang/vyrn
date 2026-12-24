@@ -2609,6 +2609,12 @@ fn model_of(
             dirty: dirty.clone(),
             shown: vec![false; dirty.len()],
         };
+        // An array another array is stored into is its length alone, which
+        // its name's slot holds from its first row on: a `let`, or a store
+        // in an arm where the name is declared before the arms.
+        for n in (0..body.names.len()).filter(|n| reassigned[*n]) {
+            m.views[n] = m.havoc_elem(n);
+        }
         let mut ss = m.rows(&body.stmts)?;
         // A record parameter holds its invariants where the body starts, and
         // must hold them again at each return: a write may have changed it.
@@ -3678,6 +3684,19 @@ impl Arrays<'_> {
         }
     }
 
+    /// [`Arrays::length_of`] `v` as a slot takes it. An array's own length
+    /// has no window the typing reads, so a slot it is set to would lose the
+    /// typing's `0..=MAX`, and so would each slot that one is set to: where
+    /// the rows bound the length, the value states the window.
+    fn bounded(&self, v: Name) -> Result<Ex, Unfit> {
+        Ok(match self.length_of(v)? {
+            Ex::Len(a) if self.sized.contains(&a) => {
+                Ex::Fit(0, MAX as u128 + 1, Box::new(Ex::Len(a)))
+            }
+            len => len,
+        })
+    }
+
     /// The pop of the array `p` names: of each of its arrays.
     fn pop(&self, p: &Place) -> Result<Stmt, Unfit> {
         let a = self.of(p)?;
@@ -4332,7 +4351,7 @@ impl Arrays<'_> {
                 value: Val::Name(m),
                 ..
             } if self.view(*n).is_some() && !self.unheld(&Place::Name(*n)) => {
-                match self.length_of(*m) {
+                match self.bounded(*m) {
                     Ok(len) => Some(Stmt::Set(n.index(), len)),
                     Err(_) => self.store_any(&Place::Name(*n)),
                 }
@@ -4486,15 +4505,15 @@ impl Arrays<'_> {
                 if !fresh && self.view(n).is_none() || !self.once[x] {
                     return None;
                 }
-                self.views[x] = Some(self.havoc_elem(n)?);
+                self.views[x] = Some(self.havoc_elem(x)?);
                 Stmt::Set(x, any(length))
             }
         })
     }
 
     /// The type of the elements of array name `n`, a string's bytes.
-    fn havoc_elem(&self, n: Name) -> Option<Type> {
-        let ty = &self.body.names[n.index()].ty;
+    fn havoc_elem(&self, n: usize) -> Option<Type> {
+        let ty = &self.body.names[n].ty;
         match ty.is_string() {
             true => Some(BYTE.clone()),
             false => ty.array_of().cloned(),
@@ -4589,11 +4608,11 @@ impl Arrays<'_> {
 
     fn row(&mut self, s: &St) -> Result<Option<Stmt>, Unfit> {
         Ok(Some(match s {
-            // An array another array is stored into is its length alone: its
-            // name's slot holds it, from each `let` of it on.
+            // An array another array is stored into is its length alone,
+            // which its name's slot holds.
             St::Let(n, rhs) if self.reassigned[n.index()] => {
                 let len = match rhs {
-                    Rhs::Read(Place::Name(m)) | Rhs::Val(Val::Name(m)) => self.length_of(*m)?,
+                    Rhs::Read(Place::Name(m)) | Rhs::Val(Val::Name(m)) => self.bounded(*m)?,
                     Rhs::Make(Ctor::Array, vs) => Ex::Lit(vs.len() as i128),
                     Rhs::Val(Val::Lit(Lit::Str(text))) => Ex::Lit(text.len() as i128),
                     // A copy is as long as what it copies.
@@ -4609,14 +4628,13 @@ impl Arrays<'_> {
                     }
                     _ => return Err("an array of no length the model reads"),
                 };
-                self.views[n.index()] = self.havoc_elem(*n);
                 Stmt::Set(n.index(), len)
             }
             St::Store {
                 place: Place::Name(n),
                 value: Val::Name(m),
                 ..
-            } if self.reassigned[n.index()] => Stmt::Set(n.index(), self.length_of(*m)?),
+            } if self.reassigned[n.index()] => Stmt::Set(n.index(), self.bounded(*m)?),
             St::Store {
                 place: Place::Name(n),
                 value: Val::Lit(Lit::Str(text)),
