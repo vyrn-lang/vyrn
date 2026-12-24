@@ -6087,6 +6087,7 @@ impl<'a> Builder<'a> {
                 true
             }
             Expr::Call { name, args, .. } => args.iter().all(|a| {
+                let by_value = self.calls_value(name);
                 let is_root_read = match a {
                     Expr::Var { name: v, .. } => v == root,
                     _ => vyrn_frontend::ast::place_path(a).is_some_and(|(r, _)| r == root),
@@ -6094,7 +6095,9 @@ impl<'a> Builder<'a> {
                 if !is_root_read {
                     return self.read_only_mentions(a, root, out);
                 }
-                if !mc::call_may_forward(name, &self.own.place_names, self.program.intrinsics()) {
+                if by_value
+                    || !mc::call_may_forward(name, &self.own.place_names, self.program.intrinsics())
+                {
                     true
                 } else if self.declares(name)
                     && !name.starts_with('@')
@@ -6204,17 +6207,23 @@ impl<'a> Builder<'a> {
         if mc::arg_verdict(&s) == mc::ArgVerdict::Released {
             return true;
         }
-        // A call through a fn value has no capability row, but every target
-        // reads every argument and keeps nothing: a named function by
-        // `Checker::reads_every_param`, a lambda by its frame's `read`
-        // parameters. As in `examples/rpc.vyrn`'s `cb(Done(..))`.
-        self.lookup(callee).is_some_and(|n| {
-            let ty = &self.body.names[n.index()].ty;
-            matches!(
-                &*vyrn_frontend::types::resolved(ty, &self.proto.types()),
-                Type::Fn(..)
-            )
-        })
+        self.calls_value(callee)
+    }
+
+    /// Whether a call to `callee` goes through a function value in scope or in
+    /// module state. Every target reads every argument and keeps nothing: a
+    /// named function by `Checker::reads_every_param`, a lambda by its frame's
+    /// `read` parameters. As in `examples/rpc.vyrn`'s `cb(Done(..))`.
+    fn calls_value(&self, callee: &str) -> bool {
+        let decls = self.proto.types();
+        let is_fn =
+            |ty: &Type| matches!(&*vyrn_frontend::types::resolved(ty, &decls), Type::Fn(..));
+        if let Some(n) = self.lookup(callee) {
+            return is_fn(&self.body.names[n.index()].ty);
+        }
+        self.declared(callee).is_none()
+            && (self.program.globals.iter())
+                .any(|g| g.name == callee && g.ty.as_ref().is_some_and(is_fn))
     }
 
     /// The type a forced `lazy` field read yields, where it owns heap.
