@@ -518,24 +518,23 @@ evaluates a closed term.
 `vyrn-logic/logic/Logic.lean` is std/logic until Vyrn has theorem syntax:
 `Int64` over `Int` with wrapping operations, the toy fragment's expressions
 and statements, their run in a state-and-failure monad with fuel (`Run`,
-`Outcome`, `Run.loop`), `Triple`, the reflected certificate check
-`Cert.check` with `check_sound` over the linear form `Lin`, polynomials
+`Outcome`, `Run.loop`), `Triple`, polynomials
 `Poly` (a constant and one term per sorted monomial) with the certificate
 check `PCert.check`, the toy verifier `Toy.check` over polynomials with
 `toy_sound`. Lean elaborates it; `leanexport` writes `logic.ndjson` (every
-theorem), `cert.ndjson` (what a certificate check evaluates), `toy.ndjson`
-(what a body's proof applies) and `base.ndjson` (the connectives, equality
+theorem), `toy.ndjson` (what a body's proof applies) and `base.ndjson` (the connectives, equality
 and decisions of Lean's own library that the elaborator and the tactics
 name). The test `std_logic_rechecks` re-checks each through the
 logic kernel, so their proofs are trusted only as far as the kernel is. The
 test `logicimages::each_image_is_the_checked_export` (vyrn-cli) first
 declares std/logic's linked types from their Vyrn source
-(`vyrn_lower::theorem::foundation`), then checks `cert.ndjson` and
-`toy.ndjson` over them and writes what their constants reach as `cert.image`
-and `toy.image` (`vyrn_logic::image`). `base.image` is `base.ndjson` alone,
+(`vyrn_lower::theorem::foundation`), then checks
+`toy.ndjson` over them and writes what its constants reach as `toy.image`
+(`vyrn_logic::image`). `base.image` is `base.ndjson` alone,
 `proofs.image` is std/arith's theorems proved from its Vyrn source over
 `base.image`, `prove.image` is the same with each theorem by its statement
-alone and without the lemmas only std/arith's own proofs cite, and `seq.image` is std/seqmodel's
+alone and without the lemmas only std/arith's own proofs cite, `cert.image` holds
+only what its `followsOf` reaches, and `seq.image` is std/seqmodel's
 (`vyrn_lower::theorem::library`), so an image holds std/logic's `Nat` as
 Vyrn declares it, never Lean's; `each_link_is_its_vyrn_declaration` is the
 identity test that Lean's linked `Nat` is that declaration. A module
@@ -651,11 +650,14 @@ check runs it, so it is a fact of mathematical integers. `model::Logic` holds th
 of std/logic loaded and evaluates terms in it.
 
 `facts::Cert::verify` has the logic kernel check a proof that a certificate
-closes its goal: it reflects a `Cert::Sum` and each `Cert::Scaled` around it
-as `Vyrn.Cert`, each term numbered by its order, and checks the term
-`Vyrn.check_sound c g rfl` against `Vyrn.Valid c.hyps g`; the `rfl` holds
-only where `Vyrn.Cert.check c g` evaluates to `true`. The kernel loads
-`cert.image`, which keeps `check_sound` as its statement alone, on a
+closes its goal: it writes each form as an order of two std/arith `Term`s, its
+negative part at most its positive one, each term numbered by its order, and a
+`Cert::Sum` as std/arith's own, and checks the term `followsOf fs low high c
+rfl` against `follows fs low high`: over the integers, `low <= high` wherever
+each of `fs` holds. The `rfl` holds only where std/arith's `check` evaluates
+to `true`. A goal proved divided by a factor of its coefficients is the same
+sum, that many times. The kernel loads
+`cert.image`, which keeps `followsOf` as its statement alone, on a
 process's first question, under one lock with the answers, so a process
 that asks none pays nothing. A check row the walk removes is removed only
 on such a term for each of its goals; a literal divisor's goal is its

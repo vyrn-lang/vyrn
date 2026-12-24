@@ -224,19 +224,6 @@ fn total<T: Semiring>(ctx: List<T>, p: Poly) -> T {
     }
 }
 
-fn same(a: Nat, b: Nat) -> Bool {
-    return match a {
-        Zero => match b {
-            Zero => true,
-            Succ(k) => false,
-        },
-        Succ(j) => match b {
-            Zero => false,
-            Succ(k) => same(j, k),
-        },
-    }
-}
-
 fn sameAtoms(a: List<Nat>, b: List<Nat>) -> Bool {
     return match a {
         Nil => match b {
@@ -245,7 +232,7 @@ fn sameAtoms(a: List<Nat>, b: List<Nat>) -> Bool {
         },
         Cons(x, s) => match b {
             Nil => false,
-            Cons(y, t) => same(x, y) && sameAtoms(s, t),
+            Cons(y, t) => x.eq(y) && sameAtoms(s, t),
         },
     }
 }
@@ -258,7 +245,7 @@ fn samePoly(a: Poly, b: Poly) -> Bool {
         },
         More(c, m, r) => match b {
             None0 => false,
-            More(d, n, s) => same(c, d) && sameAtoms(m, n) && samePoly(r, s),
+            More(d, n, s) => c.eq(d) && sameAtoms(m, n) && samePoly(r, s),
         },
     }
 }
@@ -272,7 +259,7 @@ fn before(a: List<Nat>, b: List<Nat>) -> Bool {
         },
         Cons(x, s) => match b {
             Nil => false,
-            Cons(y, t) => if x < y { true } else { if same(x, y) { before(s, t) } else { false } },
+            Cons(y, t) => if x < y { true } else { if x.eq(y) { before(s, t) } else { false } },
         },
     }
 }
@@ -337,15 +324,15 @@ fn norm(t: Term) -> Poly {
     }
 }
 
-theorem sameSound(a: Nat) where forall b: Nat, same(a, b) == true ==> a == b {
+theorem sameSound(a: Nat) where forall b: Nat, a.eq(b) == true ==> a == b {
     induction a {
         Zero => intro(b) cases b {
             Zero => intro(h) rfl,
-            Succ(k) => simp(same),
+            Succ(k) => simp(Nat.eq),
         },
         Succ(j), ih => intro(b) cases b {
-            Zero => simp(same),
-            Succ(k) => simp(same) intro(h) rw(ih),
+            Zero => simp(Nat.eq),
+            Succ(k) => simp(Nat.eq) intro(h) rw(ih),
         },
     }
 }
@@ -1472,4 +1459,18 @@ impl Ordered for Int {
         apply sameInt
         omega
     }
+}
+
+/// That over the integers `low` is at most `high` wherever each of `fs` holds.
+fn follows(fs: Facts, low: Term, high: Term) -> Prop {
+    return forall ctx: List<Int>, holds(ctx, fs) ==> denote(ctx, low) <= denote(ctx, high)
+}
+
+/// The compiler's certificate for a check it removes: `orderOf` over the
+/// integers, whatever values its atoms have.
+theorem followsOf(fs: Facts, low: Term, high: Term, c: Cert) where check(fs, low, high, c) == true ==> follows(fs, low, high) {
+    simp(follows)
+    intro(h, ctx)
+    apply orderOf
+    exact h
 }

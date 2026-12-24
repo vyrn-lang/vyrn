@@ -70,25 +70,20 @@ fn init_rechecks() {
 }
 
 /// The std/logic exports and the declarations each closes over. `logic.ndjson`
-/// holds every theorem the compiler applies; `cert.ndjson` holds only a
-/// certificate's soundness theorem and what its check evaluates, which the
-/// compiler loads at run time;
-/// `base.ndjson` holds the constants of Lean's own that the elaborator and the
-/// tactics of `vyrn-prove` name; `toy.ndjson`
-/// holds what `vyrn_lower::vcgen` applies to a body's model.
-const LOGIC: [(&str, &[&str]); 4] = [
+/// holds every theorem the compiler applies from Lean; `base.ndjson` holds
+/// the constants of Lean's own that the elaborator and the tactics of
+/// `vyrn-prove` name; `toy.ndjson` holds what `vyrn_lower::vcgen` applies to a body's model.
+const LOGIC: [(&str, &[&str]); 3] = [
     (
         "logic.ndjson",
         &[
             "Vyrn.toy_sound",
-            "Vyrn.check_sound",
             "Vyrn.Triple.refute",
             "Vyrn.Toy.refute",
             "Vyrn.exec",
             "Vyrn.Env.zero",
         ],
     ),
-    ("cert.ndjson", &["Vyrn.check_sound"]),
     (
         "base.ndjson",
         &[

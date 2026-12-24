@@ -63,18 +63,11 @@ enum Keep {
 
 /// Each export the compiler embeds, the image of it checked that it embeds
 /// instead, and what the image keeps.
-const IMAGES: [(&str, &str, Keep); 2] = [
-    (
-        "cert.ndjson",
-        "cert.image",
-        Keep::Names(&["Vyrn.check_sound"]),
-    ),
-    (
-        "toy.ndjson",
-        "toy.image",
-        Keep::Names(&["Vyrn.toy_sound", "Vyrn.Toy.refute", "Vyrn.Env.zero"]),
-    ),
-];
+const IMAGES: [(&str, &str, Keep); 1] = [(
+    "toy.ndjson",
+    "toy.image",
+    Keep::Names(&["Vyrn.toy_sound", "Vyrn.Toy.refute", "Vyrn.Env.zero"]),
+)];
 
 /// The theorems of the std module at the kernel path `name`, `std.arith`,
 /// proved from its Vyrn source.
@@ -170,7 +163,8 @@ fn kind(k: &Kind) -> &'static str {
 /// Each image is its export checked over the foundation, or a std module's
 /// theorems proved from its source: `proofs.image` is std/arith and what it
 /// reads, over `base.image`, `prove.image` the statements of it a check reads,
-/// and `prove.laws` what its theorems take by their bounds. With `VYRN_PIN=write` it rewrites the image;
+/// `cert.image` the one theorem a removed check applies, and `prove.laws` what
+/// its theorems take by their bounds. With `VYRN_PIN=write` it rewrites the image;
 /// otherwise a stale image fails. The compiler embeds the images, so where
 /// `base.image` or `proofs.image` moved, the images after it are written by
 /// the next run.
@@ -191,6 +185,11 @@ fn each_image_is_the_checked_export() {
             Box::new(arith),
             "prove.image",
             Keep::Named("std.arith.", laws),
+        ),
+        (
+            Box::new(arith),
+            "cert.image",
+            Keep::Names(&["std.arith.followsOf"]),
         ),
         (
             Box::new(|| proved("std.seqmodel").0),

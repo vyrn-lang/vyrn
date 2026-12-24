@@ -17,6 +17,12 @@ theorem between(a: Int, b: Int) where a <= b ==> b < a + 1 ==> a == b {
     omega
 }
 
+// The kernel compares two literals at once, not one unit at a time.
+theorem past(a: Int) where a < 1099511627776 ==> a + 1 < 1099511627778 {
+    intro(h)
+    omega
+}
+
 fn main() -> Int64 {
     return 0
 }
