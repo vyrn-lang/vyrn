@@ -86,6 +86,21 @@ theorem argument(p: fn(Prop) -> Prop) where p(Small()) ==> p(Small()) {
     exact h
 }
 
+theorem twice(p: fn(Prop) -> Prop) where p(p(Small())) ==> p(p(Small())) {
+    intro(h)
+    exact h
+}
+
+theorem thrice(p: fn(Prop) -> Prop, q: fn(Prop) -> Prop) where p(q(p(Small()))) ==> p(q(p(Small()))) {
+    intro(h)
+    exact h
+}
+
+theorem branchInAnArgument(p: fn(Prop) -> Prop, b: Bool) where p(inABranch(b)) ==> p(inABranch(b)) {
+    intro(h)
+    exact h
+}
+
 theorem value(p: fn(Prop) -> Nat) where p(Small()) == p(Small()) {
     rfl
 }

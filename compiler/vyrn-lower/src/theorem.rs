@@ -377,8 +377,11 @@ struct Elab<'a> {
     reading: Vec<(ExprId, String)>,
     /// The propositions by rules a premise check is within.
     ruling: Vec<ExprId>,
-    /// The terms [`Elab::over_waiting`] has looked in.
+    /// The claims [`Elab::over_waiting`] has looked in.
     waited: std::collections::HashSet<ExprId>,
+    /// The terms [`Elab::over_claims`] has met. A claim among them may wait
+    /// for an argument, and is then still to look in.
+    met: std::collections::HashSet<ExprId>,
     /// What each function and theorem takes by its bounds, and what each
     /// type has to give.
     dicts: vyrn_prove::Dicts,
@@ -507,6 +510,7 @@ impl<'a> Elab<'a> {
             reading: Vec::new(),
             ruling: Vec::new(),
             waited: Default::default(),
+            met: Default::default(),
             dicts: vyrn_prove::Dicts::default(),
             bounded: Vec::new(),
             provided: Vec::new(),
@@ -972,6 +976,7 @@ impl<'a> Elab<'a> {
             true => {
                 self.ruling.clear();
                 self.waited.clear();
+                self.met.clear();
                 self.over_many_in(ty, false)
             }
             false => Ok(None),
@@ -1043,7 +1048,7 @@ impl<'a> Elab<'a> {
     /// premise and as a conclusion.
     fn over_claims(&mut self, mut todo: Vec<ExprId>) -> Res<Option<String>> {
         while let Some(e) = todo.pop() {
-            if !self.waited.insert(e) {
+            if !self.met.insert(e) {
                 continue;
             }
             match self.env.store.node(e) {
