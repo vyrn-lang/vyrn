@@ -2546,6 +2546,30 @@ impl Prover<'_> {
         (made && self.s.is_def_eq(e, number).unwrap_or(false)).then_some(n)
     }
 
+    /// The `Term` of `e`, `ctor` of `sides`: one number where both are, and
+    /// `e` computes to it. The kernel then compares two literals at once; with
+    /// a local in the term's atoms it would add them one unit at a time.
+    fn joined(&mut self, ctor: &str, e: ExprId, sides: [ExprId; 2], ops: Ops) -> ExprId {
+        let num = self.arith("Term.Num", &[]);
+        let value = |s: &mut Self, t: ExprId| {
+            let st = s.s.store();
+            let (head, args) = st.spine(t);
+            match (head == num, args.first().map(|n| st.node(*n))) {
+                (true, Some(Expr::Nat(i))) => Some(st.nat_value(i).clone()),
+                _ => None,
+            }
+        };
+        if let [Some(x), Some(y)] = sides.map(|t| value(self, t)) {
+            let n = if ctor == "Plus" { x + y } else { x * y };
+            let n = self.s.store().nat_lit(n);
+            let number = self.s.store().app(ops.literal, n);
+            if self.s.is_def_eq(number, e).unwrap_or(false) {
+                return self.part("Num", &[n]);
+            }
+        }
+        self.part(ctor, &sides)
+    }
+
     /// `e` as a `std.arith.Term` over `atoms`. A constructor application
     /// that is definitionally `x + 1` or `0` reads as that.
     fn reflect(&mut self, g: &Goal, e: ExprId, ops: Ops, atoms: &mut Vec<ExprId>) -> Res<ExprId> {
@@ -2554,7 +2578,7 @@ impl Prover<'_> {
         if let (&[x, y], Some((_, ctor))) = (&args[..], op.iter().find(|o| o.0 == head)) {
             let x = self.reflect(g, x, ops, atoms)?;
             let y = self.reflect(g, y, ops, atoms)?;
-            return Ok(self.part(ctor, &[x, y]));
+            return Ok(self.joined(ctor, e, [x, y], ops));
         }
         if let Some(n) = self.numeral(e, ops) {
             return Ok(self.part("Num", &[n]));
@@ -2863,7 +2887,7 @@ impl Prover<'_> {
                 self.linear(g, y, ops, atoms)?,
             );
             let sum = x.1.plus(&y.1).ok_or_else(|| self.fail(g, past))?;
-            return Ok((self.part("Plus", &[x.0, y.0]), sum));
+            return Ok((self.joined("Plus", e, [x.0, y.0], ops), sum));
         }
         if let (true, &[x, y]) = (head == ops.mul, &args[..]) {
             for (k, x, left) in [(x, y, true), (y, x, false)] {
@@ -2874,7 +2898,7 @@ impl Prover<'_> {
                 let n = self.part("Num", &[n]);
                 let sum = x.1.times(k).ok_or_else(|| self.fail(g, past))?;
                 let sides = if left { [n, x.0] } else { [x.0, n] };
-                return Ok((self.part("Times", &sides), sum));
+                return Ok((self.joined("Times", e, sides, ops), sum));
             }
         }
         if let Some((n, k)) = small(self, e) {

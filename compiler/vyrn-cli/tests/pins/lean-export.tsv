@@ -28,7 +28,7 @@ compiler/vyrn-cli/tests/check/ring_and_omega_need_no_literal_in_the_file.vyrn	ex
 compiler/vyrn-cli/tests/check/ring_and_omega_need_the_types_laws.vyrn	refused	-	-	-
 compiler/vyrn-cli/tests/check/ring_and_omega_prove_for_a_programs_own_type.vyrn	exported	20	243	281
 compiler/vyrn-cli/tests/check/ring_and_omega_prove_for_any_type_with_the_laws.vyrn	exported	3	171	207
-compiler/vyrn-cli/tests/check/ring_and_omega_prove_over_the_integers.vyrn	exported	4	277	316
+compiler/vyrn-cli/tests/check/ring_and_omega_prove_over_the_integers.vyrn	exported	5	279	318
 compiler/vyrn-cli/tests/check/rw_discharges_a_premise_a_hypothesis_states.vyrn	exported	1	58	83
 compiler/vyrn-cli/tests/check/simp_unfolds_an_operator_by_its_member.vyrn	exported	2	9	14
 compiler/vyrn-cli/tests/refusals/r174_a_theorem_its_tactics_do_not_prove.vyrn	refused	-	-	-
