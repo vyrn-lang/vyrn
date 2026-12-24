@@ -590,7 +590,7 @@ uikit	invalid
 uikit	switchRole
 uikit	headOf
 uikit	cellsOf
-uikit	rows
+uikit	countTo
 uikit	reached
 uikit	initials
 uint32	UInt32.clz

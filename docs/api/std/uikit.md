@@ -60,10 +60,10 @@ fn switchRole(on: Bool) -> Option<String>
 
 The role of a checkbox shown as a switch when `on`.
 
-## Row
+## TableRow
 
 ```vyrn
-type Row = { id: String, cells: Array<String> }
+type TableRow = { id: String, cells: Array<String> }
 ```
 
 One row of a `<Table>`: its `id` in the table, and a text per column, the first of
@@ -80,7 +80,7 @@ A cell after a row's first, `at` its column.
 ## headOf
 
 ```vyrn
-fn headOf(row: Row) -> String
+fn headOf(row: TableRow) -> String
 ```
 
 The text that names `row`.
@@ -88,18 +88,18 @@ The text that names `row`.
 ## cellsOf
 
 ```vyrn
-fn cellsOf(row: Row) -> Array<Cell>
+fn cellsOf(row: TableRow) -> Array<Cell>
 ```
 
 The cells of `row` after its first.
 
-## rows
+## countTo
 
 ```vyrn
-fn rows(n: Int64) -> Array<Int64>
+fn countTo(n: Int64) -> Array<Int64>
 ```
 
-`0` to `n - 1`.
+`0` to `n - 1`, one per line of a `<Skeleton>`.
 
 ## reached
 

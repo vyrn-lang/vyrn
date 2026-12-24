@@ -1,7 +1,7 @@
 <script>
 import { vyxCss } from theme("./ui.json")
 import { theme } from "std/theme"
-import { rows } from "std/uikit"
+import { countTo } from "std/uikit"
 
 props {
     label: String,
@@ -9,7 +9,7 @@ props {
 }
 </script>
 <template>
-<div class="skeleton" role="status"><span class="said">{{ label }}</span><span v-for="n in rows(lines)" :key="n" class="line" aria-hidden="true"></span></div>
+<div class="skeleton" role="status"><span class="said">{{ label }}</span><span v-for="n in countTo(lines)" :key="n" class="line" aria-hidden="true"></span></div>
 </template>
 <style>
 .skeleton { display: grid; gap: 0.5rem; }

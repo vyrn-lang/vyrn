@@ -1914,8 +1914,8 @@ fn a_table_names_itself_its_columns_and_its_rows() {
     let (ok, out) = kit_page(
         "uikittable",
         "std/uikit",
-        "import { Row } from \"std/uikit\"",
-        r#"<Table caption="Plans" :columns='["Plan", "Seats"]' :rows='[Row { id: "f", cells: ["Free", "1"] }]'/><Progress label="Up" :value="Some(140)"/><Avatar name="Ada Lovelace"/>"#,
+        "import { TableRow } from \"std/uikit\"",
+        r#"<Table caption="Plans" :columns='["Plan", "Seats"]' :rows='[TableRow { id: "f", cells: ["Free", "1"] }]'/><Progress label="Up" :value="Some(140)"/><Avatar name="Ada Lovelace"/>"#,
     );
     assert!(ok, "{out}");
     for part in [

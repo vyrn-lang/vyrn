@@ -49,18 +49,18 @@ export fn switchRole(on: Bool) -> Option<String> {
 
 /// One row of a `<Table>`: its `id` in the table, and a text per column, the first of
 /// which names the row.
-export type Row = { export id: String, export cells: Array<String> }
+export type TableRow = { export id: String, export cells: Array<String> }
 
 /// A cell after a row's first, `at` its column.
 export type Cell = { export at: Int64, export text: String }
 
 /// The text that names `row`.
-export fn headOf(row: Row) -> String {
+export fn headOf(row: TableRow) -> String {
     return if row.cells.length > 0 { row.cells[0].copy() } else { "" }
 }
 
 /// The cells of `row` after its first.
-export fn cellsOf(row: Row) -> Array<Cell> {
+export fn cellsOf(row: TableRow) -> Array<Cell> {
     let mut out: Array<Cell> = []
     let mut at = 0
     for c in row.cells {
@@ -72,8 +72,8 @@ export fn cellsOf(row: Row) -> Array<Cell> {
     return out
 }
 
-/// `0` to `n - 1`.
-export fn rows(n: Int64) -> Array<Int64> {
+/// `0` to `n - 1`, one per line of a `<Skeleton>`.
+export fn countTo(n: Int64) -> Array<Int64> {
     let mut out: Array<Int64> = []
     let mut at = 0
     while at < n {
@@ -134,7 +134,7 @@ test "progress stays within its bounds" {
 }
 
 test "a row's first cell names it" {
-    let row = Row { id: "a", cells: ["Plan", "Free", "Free"] }
+    let row = TableRow { id: "a", cells: ["Plan", "Free", "Free"] }
     assertEq(headOf(row), "Plan")
     assertEq(cellsOf(row).length, 2)
 }

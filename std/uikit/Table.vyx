@@ -1,12 +1,12 @@
 <script>
 import { vyxCss } from theme("./ui.json")
 import { theme } from "std/theme"
-import { Row, cellsOf, headOf } from "std/uikit"
+import { TableRow, cellsOf, headOf } from "std/uikit"
 
 props {
     caption: String,
     columns: Array<String>,
-    rows: Array<Row>,
+    rows: Array<TableRow>,
 }
 </script>
 <template>
