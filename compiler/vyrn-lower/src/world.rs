@@ -586,13 +586,13 @@ impl World {
         self.contracts.get_or_init(|| {
             let _p = vyrn_frontend::prof::phase("vcgen: contracts");
             let mut kept = self.summaries().contracts();
-            // A generic function's row and its instances' rows run one
-            // body under several types: none states a `post` here.
-            let generic: HashSet<FnId> = (self.fns.rows.iter())
-                .filter_map(|r| Some(r.generic.as_ref()?.0))
-                .collect();
-            kept.post
-                .retain(|f, _| !generic.contains(f) && self.fns.rows[f.index()].generic.is_none());
+            // A body's returns show the facts of the row it names, which for
+            // a generic function is an instance's: a row whose body names
+            // another shows nothing, so it states nothing.
+            kept.post.retain(|f, _| {
+                let body = self.bodies.get(f).and_then(Option::as_ref);
+                body.is_some_and(|s| s.body.id == Some(*f))
+            });
             if (kept.is_empty() && kept.pre.is_empty() && kept.post.is_empty())
                 || self.bodies.values().any(Option::is_none)
             {
@@ -625,22 +625,10 @@ impl World {
                 assumes.extend(Item::entries(kept, id));
                 shows.extend(Item::posts(kept, id));
                 for (st, _) in frames.iter().flat_map(|b| rows(&b.stmts)) {
-                    if let St::Let(
-                        _,
-                        Rhs::Call {
-                            kind: Callee::Fn(g),
-                            ..
-                        },
-                    )
-                    | St::Do {
-                        rhs:
-                            Rhs::Call {
-                                kind: Callee::Fn(g),
-                                ..
-                            },
-                        ..
-                    } = st
-                    {
+                    let (St::Let(_, rhs) | St::Do { rhs, .. }) = st else {
+                        continue;
+                    };
+                    if let Some(g) = &kept.runs(rhs) {
                         for item in Item::entries(kept, *g) {
                             if !shows.contains(&item) {
                                 shows.push(item);
@@ -926,12 +914,39 @@ impl World {
         }
     }
 
+    /// The rows `body`'s calls may run: for a call to a generic function the
+    /// instance its solved type arguments spell, and the function's own row
+    /// and every instance where they spell none.
+    fn ran(&self, body: &Body) -> Vec<FnId> {
+        let sums = self.summaries();
+        let mut out = Vec::new();
+        for (st, _) in frames(body).into_iter().flat_map(|b| rows(&b.stmts)) {
+            let (St::Let(_, rhs) | St::Do { rhs, .. }) = st else {
+                continue;
+            };
+            match (sums.runs(rhs), rhs) {
+                (Some(f), _) => out.push(f),
+                (
+                    None,
+                    Rhs::Call {
+                        kind: Callee::Fn(g),
+                        ..
+                    },
+                ) => out.extend(sums.instances_of(*g).chain([*g])),
+                _ => {}
+            }
+        }
+        out.sort_by_key(|f| f.index());
+        out.dedup();
+        out
+    }
+
     /// The recursion group of each of `ids`: two bodies share one where
     /// each reaches the other by calls, and a body that calls itself
     /// shares its own with itself.
     fn groups(&self, ids: &[FnId]) -> HashMap<FnId, usize> {
         let calls: HashMap<FnId, Vec<FnId>> = (ids.iter())
-            .filter_map(|f| Some((*f, callees(&self.bodies.get(f)?.as_ref()?.body))))
+            .filter_map(|f| Some((*f, self.ran(&self.bodies.get(f)?.as_ref()?.body))))
             .collect();
         let reach = |f: FnId| -> HashSet<FnId> {
             let mut seen = HashSet::new();
@@ -1067,7 +1082,7 @@ impl World {
             }
             let types = self.ownership.proto.types();
             let state = Arc::clone(&self.state_uses);
-            crate::elide::summaries(bodies, types, &closed, records, instances, state)
+            crate::elide::summaries(bodies, types, &closed, records, Arc::new(instances), state)
         })
     }
 
@@ -1476,6 +1491,7 @@ impl Item {
     fn only(&self, kept: &Contracts) -> Contracts {
         let mut only = Contracts {
             group: kept.group.clone(),
+            instances: Arc::clone(&kept.instances),
             ..Contracts::default()
         };
         match self {

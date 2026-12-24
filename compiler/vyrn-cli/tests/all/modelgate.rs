@@ -464,6 +464,51 @@ fn main() -> Int64 {
     );
 }
 
+/// A call of a generic function reads what its instance states, and a
+/// generic record keeps invariants as any record does.
+#[test]
+fn generic_functions_and_records_have_contracts() {
+    proves_whole(
+        "type Rows<T> = { items: Array<T>, seats: Array<Int64> }
+
+fn within<T>(xs: Array<T>, i: Int64) -> Bool {
+    if i < 0 || i >= xs.length {
+        return false
+    }
+    return true
+}
+
+fn at(xs: Array<Int64>, i: Int64) -> Int64 {
+    if within(xs, i) {
+        return xs[i]
+    }
+    return 0
+}
+
+fn join<T>(r: modify Rows<T>, v: consume T) {
+    let seat = r.seats.length
+    r.items.push(v)
+    r.seats.push(seat)
+}
+
+fn seat(r: Rows<Int64>, i: Int64) -> Int64 {
+    if i < 0 || i >= r.items.length {
+        return 0
+    }
+    return r.seats[i]
+}
+
+fn main() -> Int64 {
+    let mut r: Rows<Int64> = Rows { items: [], seats: [] }
+    join(r, 7)
+    return at(r.items, 0) + seat(r, 0)
+}
+",
+        "generic.vyrn",
+        &[("at", 1), ("seat", 1)],
+    );
+}
+
 fn slot(body: &vyrn_frontend::core::Body, name: &str) -> vyrn_frontend::core::Name {
     let at = (body.names.iter()).position(|n| n.source == name);
     vyrn_frontend::core::Name(at.expect("the name is in the body") as u32)

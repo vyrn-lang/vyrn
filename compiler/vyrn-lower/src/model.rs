@@ -159,8 +159,8 @@ fn record_of(ty: &Type, types: &Types) -> Option<Vec<Field>> {
     (!fields.is_empty() && fields.iter().all(|f| bounds(&f.ty).is_some())).then_some(fields)
 }
 
-/// The fields of the record `ty` names, where it names one of no type
-/// parameter.
+/// The fields of the record `ty` names, a generic one's at its type
+/// arguments.
 fn record_fields(ty: &Type, types: &Types) -> Option<Vec<Field>> {
     match ty {
         Type::Record(fs) => Some(fs.clone()),
@@ -168,6 +168,9 @@ fn record_fields(ty: &Type, types: &Types) -> Option<Vec<Field>> {
             Type::Record(fs) if types[n.as_str()].type_params.is_empty() => Some(fs.clone()),
             _ => None,
         },
+        Type::App(vyrn_frontend::ast::Head::Decl(_), _) => {
+            vyrn_frontend::types::record_fields(ty, types).map(|fs| fs.into_owned())
+        }
         _ => None,
     }
 }
@@ -2365,9 +2368,9 @@ pub type Invariant = Vec<(Part, i64)>;
 /// What whole-body proofs assume of a program and every body shows.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Contracts {
-    /// The invariants each record declaration of no type parameter keeps,
-    /// by its name: every value of it a run meets holds each, but a record
-    /// a body writes field by field, between its writes.
+    /// The invariants each record declaration keeps, a generic one's at any
+    /// type arguments, by its name: every value of it a run meets holds
+    /// each, but a record a body writes field by field, between its writes.
     pub of: BTreeMap<String, Vec<Invariant>>,
     /// The facts each body assumes where it starts, over its parameters'
     /// values and lengths, a parameter `k` named `Name(k + 1)`: every call
@@ -2381,6 +2384,9 @@ pub struct Contracts {
     /// Each body's recursion: bodies of one group reach each other by calls.
     /// A call within a group assumes no `post`, so none is read circularly.
     pub group: HashMap<FnId, usize>,
+    /// The instances of each generic function: a call of one reads the
+    /// contracts of the instance it runs.
+    pub instances: std::sync::Arc<crate::elide::Instances>,
     /// Each declaration whose invariants a body failed to show, by the
     /// first such body: what `vyrn why` names.
     pub broken: BTreeMap<String, FnId>,
@@ -2391,6 +2397,11 @@ pub struct Contracts {
 }
 
 impl Contracts {
+    /// The row whose body call row `rhs` runs ([`crate::elide::runs`]).
+    pub(crate) fn runs(&self, rhs: &Rhs) -> Option<FnId> {
+        crate::elide::runs(&self.instances, rhs)
+    }
+
     /// Whether no record declaration keeps an invariant.
     pub fn is_empty(&self) -> bool {
         self.of.values().all(Vec::is_empty)
@@ -2416,20 +2427,14 @@ pub struct Contract<'a> {
 /// fields' flat names take ([`flat`]): the record's own, and each record
 /// field's, by the field's name and a dot.
 fn record_decls(ty: &Type, types: &Types, prefix: &str, out: &mut Vec<(String, String)>) {
-    let Type::Named(d) = ty else {
+    let (Type::Named(d) | Type::App(vyrn_frontend::ast::Head::Decl(d), _)) = ty else {
         return;
     };
-    let Some(decl) = types.get(d.as_str()) else {
+    let Some(fs) = record_fields(ty, types).filter(|_| out.len() <= WIDE) else {
         return;
     };
-    let Type::Record(fs) = &decl.base else {
-        return;
-    };
-    if !decl.type_params.is_empty() || out.len() > WIDE {
-        return;
-    }
     out.push((prefix.to_string(), d.to_string()));
-    for f in fs {
+    for f in &fs {
         record_decls(&f.ty, types, &format!("{prefix}{}.", f.name), out);
     }
 }
@@ -3856,7 +3861,9 @@ impl Arrays<'_> {
             return Some(None);
         };
         match ty_of(self, b) {
-            Some(Type::Named(d)) => Some(Some(d.to_string())),
+            Some(Type::Named(d) | Type::App(vyrn_frontend::ast::Head::Decl(d), _)) => {
+                Some(Some(d.to_string()))
+            }
             Some(_) => Some(None),
             None => None,
         }
@@ -3941,15 +3948,12 @@ impl Arrays<'_> {
         let (St::Let(_, rhs) | St::Do { rhs, .. }) = s else {
             return None;
         };
-        let Rhs::Call {
-            kind: Callee::Fn(g),
-            args,
-            ..
-        } = rhs
-        else {
+        let Rhs::Call { args, .. } = rhs else {
             return None;
         };
-        let facts = self.contract?.shows.pre.get(g)?;
+        let contracts = self.contract?.shows;
+        let g = contracts.runs(rhs)?;
+        let facts = contracts.pre.get(&g)?;
         let arg = |t: &Term| -> Option<Poly> {
             let k = t.name()?.index().checked_sub(1)?;
             let a = match &args.get(k)?.0 {
@@ -4091,27 +4095,18 @@ impl Arrays<'_> {
     fn post_assumed(&self, s: &St) -> Vec<Stmt> {
         use crate::facts::Term;
         use vyrn_frontend::ast::Capability;
-        let (n, g, args) = match s {
-            St::Let(
-                n,
-                Rhs::Call {
-                    kind: Callee::Fn(g),
-                    args,
-                    ..
-                },
-            ) => (Some(*n), *g, args),
-            St::Do {
-                rhs:
-                    Rhs::Call {
-                        kind: Callee::Fn(g),
-                        args,
-                        ..
-                    },
-                ..
-            } => (None, *g, args),
+        let (n, rhs) = match s {
+            St::Let(n, rhs) => (Some(*n), rhs),
+            St::Do { rhs, .. } => (None, rhs),
             _ => return Vec::new(),
         };
+        let Rhs::Call { args, .. } = rhs else {
+            return Vec::new();
+        };
         let Some(c) = self.contract else {
+            return Vec::new();
+        };
+        let Some(g) = c.contracts.runs(rhs) else {
             return Vec::new();
         };
         let Some((post, when)) = c.contracts.post.get(&g) else {

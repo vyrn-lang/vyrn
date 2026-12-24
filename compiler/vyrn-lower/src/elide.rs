@@ -252,7 +252,7 @@ pub struct Summary {
 #[derive(Debug, Default)]
 pub struct Summaries {
     at: HashMap<FnId, usize>,
-    instances: Instances,
+    instances: Arc<Instances>,
     values: Vec<Summary>,
     /// Bodies [`summaries`] decided as [`decide`] decides them, each served
     /// once ([`Summaries::decided`]).
@@ -557,6 +557,7 @@ impl Summaries {
             of: by_decl.collect(),
             pre: self.entries(),
             post: self.posts(),
+            instances: Arc::clone(&self.instances),
             ..Default::default()
         }
     }
@@ -684,7 +685,7 @@ fn instance(instances: &Instances, rhs: &Rhs) -> Option<FnId> {
 /// argument is bound: an instance's row for a call to a generic function.
 /// `None` for any other call, and for one whose `solved` no instance's type
 /// arguments equal.
-fn runs(instances: &Instances, rhs: &Rhs) -> Option<FnId> {
+pub(crate) fn runs(instances: &Instances, rhs: &Rhs) -> Option<FnId> {
     let Rhs::Call {
         kind: Callee::Fn(g),
         solved,
@@ -735,7 +736,7 @@ pub fn summaries<'a>(
     decls: &HashMap<String, TypeDecl>,
     closed: &HashSet<FnId>,
     records: Option<&Records>,
-    instances: Instances,
+    instances: Arc<Instances>,
     state: Arc<HashMap<FnId, StateUse>>,
 ) -> Summaries {
     let mut bodies: Vec<(FnId, &Body)> = bodies.collect();
