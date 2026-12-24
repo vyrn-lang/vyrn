@@ -359,6 +359,8 @@ struct Elab<'a> {
     /// The type key of the impl whose theorem is being proved: a tactic's
     /// `Self.m` names its member.
     me: Option<String>,
+    /// The module of the theorem whose tactics are read, `None` for the root.
+    within: Option<ast::Name>,
     /// Each program function the logic made opaque, by its linked name, and
     /// why its body has no meaning there.
     opaque: HashMap<String, String>,
@@ -473,6 +475,7 @@ impl<'a> Elab<'a> {
             provided: Vec::new(),
             counted: 0,
             me: None,
+            within: None,
             opaque: HashMap::new(),
             root,
             std,
@@ -849,16 +852,12 @@ impl<'a> Elab<'a> {
             false => t.type_params.iter().map(|p| p.name.clone()).collect(),
         };
         let outer = std::mem::replace(&mut self.bounded, bounded);
-        for step in &t.tactics {
-            match self.tactic(&step.tactic, &scope) {
-                Ok(t) => script.push(t),
-                Err(why) => {
-                    self.bounded = outer;
-                    return Err(why.into());
-                }
-            }
-        }
-        self.bounded = outer;
+        let cites = std::mem::replace(&mut self.within, t.module.clone());
+        let steps: Res<Vec<_>> = (t.tactics.iter())
+            .map(|step| self.tactic(&step.tactic, &scope))
+            .collect();
+        (self.bounded, self.within) = (outer, cites);
+        script.extend(steps?);
         self.stated.clone_from(&t.type_bounds);
         let value = vyrn_prove::prove(&mut self.env, ty, &script, &self.dicts, trace)
             .map_err(Fail::Open)?;
@@ -1379,7 +1378,19 @@ impl<'a> Elab<'a> {
                 None => vyrn_prove::Term::Name(t.name.as_str().to_string()),
             }));
         }
-        let t = p.lemmas.iter().find(same)?;
+        // A module's own theorem comes first, then its own function: an
+        // imported module may name a theorem of its own the same.
+        let own = |m: &Option<ast::Name>| *m == self.within;
+        let t = match p.lemmas.iter().filter(same).find(|t| own(&t.module)) {
+            Some(t) => t,
+            None => {
+                let named = |f: &&Function| p.spellings.written(&f.name) == written;
+                if (p.functions.iter().filter(named)).any(|f| own(&f.module)) {
+                    return None;
+                }
+                p.lemmas.iter().find(same)?
+            }
+        };
         let n = self.theorem_name(t);
         self.taken(t, n);
         if self.env.get(n).is_none() {
