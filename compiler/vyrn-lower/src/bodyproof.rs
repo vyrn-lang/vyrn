@@ -3036,10 +3036,19 @@ impl Lower<'_> {
         self.slots.insert(x);
         self.ex(e);
         let any = |out: &mut Vec<Do>| {
-            out.push(Do::Forget(vec![x], Vec::new()));
             let w = vcgen::win_t(e, self.t);
             let own = self.t.slot(x);
             let w = (w.0.max(own.0), w.1.min(own.1));
+            // Words that turn unknown one after the other do so in one step:
+            // the kernel goes through the whole state for each step.
+            if let [.., Do::Forget(xs, _), Do::Typed(ws, _)] = &mut out[..] {
+                if ws.iter().map(|w| w.0).eq(xs.iter().copied()) && !xs.contains(&x) {
+                    xs.push(x);
+                    ws.push((x, w));
+                    return;
+                }
+            }
+            out.push(Do::Forget(vec![x], Vec::new()));
             out.push(Do::Typed(vec![(x, w)], Vec::new()));
         };
         match e {
