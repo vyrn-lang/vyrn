@@ -3662,9 +3662,16 @@ impl Program {
         self.logic.as_ref() == Some(module)
     }
 
-    /// The name of the std/logic type `ty` holds, if any: a value of it exists
-    /// only in proofs.
+    /// The name of the std/logic type `ty` holds, if any, itself or through a
+    /// type the program declares over one: a value of it exists only in
+    /// proofs.
     pub fn logic_type(&self, ty: &Type) -> Option<String> {
+        self.logic_in(ty, &mut Vec::new())
+    }
+
+    /// [`Program::logic_type`], past the declarations of `seen`: a recursive
+    /// type names itself.
+    fn logic_in<'p>(&'p self, ty: &Type, seen: &mut Vec<&'p str>) -> Option<String> {
         let mut found = None;
         crate::types::walk_type(ty, &mut |t| {
             if found.is_none() && *t == Type::PROP {
@@ -3674,9 +3681,14 @@ impl Program {
                 return;
             }
             if let (None, Type::Named(k) | Type::App(Head::Decl(k), _)) = (&found, t) {
-                let logic = |d: &TypeDecl| &d.name == k && self.logic_only(&d.module);
-                if self.type_decls.iter().any(logic) {
+                let Some(d) = self.type_decls.iter().find(|d| &d.name == k) else {
+                    return;
+                };
+                if self.logic_only(&d.module) {
                     found = Some(k.to_string());
+                } else if !seen.contains(&d.name.as_str()) {
+                    seen.push(d.name.as_str());
+                    found = self.logic_in(&d.base, seen);
                 }
             }
         });
