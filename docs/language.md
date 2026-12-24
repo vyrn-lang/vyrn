@@ -49,6 +49,7 @@ A file holds these top-level forms, in any order:
 | `fn`, `gen fn`, `mut fn`, `extern fn`, `export extern fn`, `intrinsic fn` | Functions. |
 | `type` | A record, an enum, a refinement type or an alias. |
 | `intrinsic type` | A type the compiler supplies, declared in its home (std only). |
+| `intrinsic theorem` | A statement the logic takes with no proof, an axiom (std only). |
 | `protocol`, `impl` | Named method sets and their implementations. |
 | `contract` | The exports a module may have, read by generators. |
 | `let`, `let mut` | Module state. |

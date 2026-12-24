@@ -1324,6 +1324,16 @@ impl<'a> Build<'a> {
                     line,
                 });
             }
+            _ if self.at_word("intrinsic") && !matches!(self.peek_next(), Tok::Fn) => {
+                self.at += 1;
+                let mut t = self.theorem(doc);
+                t.is_intrinsic = true;
+                self.eat_semi();
+                match imported {
+                    true => program.lemmas.push(t),
+                    false => program.theorems.push(t),
+                }
+            }
             _ if self.at_word("intrinsic") => {
                 let mut f = self.intrinsic_function(None);
                 f.doc = doc;
@@ -2049,6 +2059,7 @@ impl<'a> Build<'a> {
             params,
             claim,
             tactics,
+            is_intrinsic: false,
             of: None,
             module: None,
             doc,

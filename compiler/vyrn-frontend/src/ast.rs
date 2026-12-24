@@ -686,6 +686,9 @@ pub struct Theorem {
     pub params: Vec<Param>,
     pub claim: Expr,
     pub tactics: Vec<TacticAt>,
+    /// Whether the logic takes it with no proof: an `intrinsic theorem`,
+    /// which only a std module declares.
+    pub is_intrinsic: bool,
     /// The type an impl proves a protocol's theorem of, which `Self`
     /// names; `None` for a theorem written on its own.
     pub of: Option<Type>,

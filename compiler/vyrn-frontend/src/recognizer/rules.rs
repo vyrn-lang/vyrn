@@ -159,7 +159,8 @@ impl Recognizer<'_> {
                     && ((
                     me.eat(&Tok::Fn)
                     || me.eat(&Tok::Type)
-                ) || (me.committed(p0) && me.expected("Type")?)))
+                    || me.word("theorem")
+                ) || (me.committed(p0) && me.expected("\"theorem\"")?)))
                 || { me.back(p0); false }
             })
             || ({
@@ -407,6 +408,7 @@ impl Recognizer<'_> {
             || me._extern()?
             || me._intrinsic()?
             || me._intrinsic_type()?
+            || me._axiom()?
             || me._test()?
             || me._bench()?
             || me._theorem()?
@@ -1131,6 +1133,23 @@ impl Recognizer<'_> {
                 && (me._decl_name()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
                 && ({ let _ = me._decl_binder()?; true })
                 && ({ let _ = me._record_body()?; true })
+                && ({ let _ = me.eat(&Tok::Semi); true }))
+            || { me.back(p0); false }
+        });
+        Ok(hit)
+    }
+
+    fn _axiom(&mut self) -> R {
+        let me = self;
+        let hit = ({
+            let p0 = me.save();
+            ((matches!(me.peek(), Tok::Ident(w) if w == "intrinsic") && matches!(me.ahead(1), Tok::Ident(w) if w == "theorem"))
+                && (me.word("intrinsic") || (me.committed(p0) && me.expected("\"intrinsic\"")?))
+                && (me.word("theorem") || (me.committed(p0) && me.expected("\"theorem\"")?))
+                && (me._decl_name()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
+                && (me._params()? || (me.committed(p0) && me.expected("LParen")?))
+                && (me.eat(&Tok::Where) || (me.committed(p0) && me.expected("Where")?))
+                && (({ let old = std::mem::replace(&mut me.flags.nostruct, true); let hit = me._expr()?; me.flags.nostruct = old; hit }) || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?))
                 && ({ let _ = me.eat(&Tok::Semi); true }))
             || { me.back(p0); false }
         });

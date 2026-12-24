@@ -7539,6 +7539,12 @@ fn link(
                 errors.push(load_error(&m.key, root_key, t.line, rule));
             }
         }
+        for t in (m.program.theorems.iter().chain(&m.program.lemmas)).filter(|t| t.is_intrinsic) {
+            if outside_std() {
+                let rule = rule!(IntrinsicTheoremOutsideStd, name = t.name);
+                errors.push(load_error(&m.key, root_key, t.line, rule));
+            }
+        }
         let members = (m.program.impls.iter()).flat_map(|i| i.methods.iter().chain(&i.places));
         for f in members.filter(|f| f.is_intrinsic) {
             if outside_std() {
