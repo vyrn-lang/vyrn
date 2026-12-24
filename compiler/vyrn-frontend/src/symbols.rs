@@ -169,6 +169,9 @@ pub struct Analysis {
     /// The goals at each tactic and `case` arm of the root's theorems, read
     /// from [`Judged::goals`].
     pub goals: Vec<TacticGoals>,
+    /// How the check left each theorem of the root, read from
+    /// [`Judged::theorems`].
+    pub theorems: Vec<TheoremNote>,
     /// The functions that wait, read from [`Judged::waits`]; a function's hover says so.
     pub waits: Vec<String>,
     /// The root's island literals, read from [`Judged::islands`]: the editor
@@ -198,6 +201,27 @@ impl std::fmt::Display for ShownGoal {
             false => write!(f, "{} |- {}", self.hyps.join(", "), self.target),
         }
     }
+}
+
+/// How the check left one theorem of the root, for a lens above it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TheoremNote {
+    /// 1-based line: the theorem's own, or the impl's for one its protocol
+    /// proves for it.
+    pub line: usize,
+    /// Its written name, `Point.sound` for one an impl proves.
+    pub name: String,
+    pub state: TheoremState,
+    /// How many later theorems of the file cite it by name.
+    pub cited: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TheoremState {
+    Proved,
+    Refused,
+    /// An `intrinsic theorem`, which the logic takes with no proof.
+    Axiom,
 }
 
 /// What a theorem's proof saw at one tactic or `case` arm, written from
@@ -446,6 +470,9 @@ pub struct Judged {
     /// The goals at each tactic and arm of the root's theorems; empty unless
     /// the judge traces goals.
     pub goals: Vec<TacticGoals>,
+    /// How each of the root's theorems was left; empty where [`Self::goals`]
+    /// is not traced, and for a program an earlier check refused.
+    pub theorems: Vec<TheoremNote>,
     /// The linked name of each function whose effect set holds `waits`; empty for a program
     /// the kernel did not judge.
     pub waits: Vec<String>,
@@ -617,6 +644,7 @@ fn analyze_inner(
     let mut islands = Vec::new();
     let mut proofs = Vec::new();
     let mut goals = Vec::new();
+    let mut theorems = Vec::new();
     let locals = match &mut checked {
         Some(prog) => {
             let cs = crate::prof::phase("check: the analysis's own");
@@ -632,6 +660,7 @@ fn analyze_inner(
                     contracts = judged.contracts;
                     proofs = judged.proofs;
                     goals = judged.goals;
+                    theorems = judged.theorems;
                     waits = judged.waits;
                     islands = judged.islands;
                     (judged.diagnostics, judged.binders)
@@ -886,6 +915,7 @@ fn analyze_inner(
         contracts,
         proofs,
         goals,
+        theorems,
         waits,
         islands,
         module_hashes,
@@ -995,6 +1025,7 @@ fn empty_analysis(diagnostics: Vec<Diagnostic>) -> Analysis {
         contracts: Vec::new(),
         proofs: Vec::new(),
         goals: Vec::new(),
+        theorems: Vec::new(),
         waits: Vec::new(),
         islands: Vec::new(),
         module_hashes: Default::default(),

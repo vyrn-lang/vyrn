@@ -128,6 +128,7 @@ fn check(
                     contracts: Vec::new(),
                     proofs: Vec::new(),
                     goals: Vec::new(),
+                    theorems: Vec::new(),
                     waits: Vec::new(),
                     islands: Vec::new(),
                 };
@@ -183,9 +184,12 @@ fn check(
         diags.extend(floor::decide(p, Some(&reached)));
     }
     // A theorem is proved over a program the rest accepts.
-    let mut seen = Vec::new();
+    let (mut seen, mut theorems) = (Vec::new(), Vec::new());
     if diags.is_empty() {
         let (found, traced) = crate::theorem::check(program, goals);
+        if goals {
+            theorems = crate::theorem::notes(program, &found);
+        }
         diags.extend(found);
         seen = traced;
     }
@@ -201,6 +205,7 @@ fn check(
         contracts: Vec::new(),
         proofs: Vec::new(),
         goals: seen,
+        theorems,
         waits: Vec::new(),
         islands,
     };

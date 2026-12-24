@@ -19,7 +19,8 @@ use vyrn_frontend::ast::{self, BinOp, Expr, Function, Program, Stmt, Type};
 use vyrn_frontend::diagnostics::Diagnostic;
 use vyrn_frontend::movecheck;
 use vyrn_frontend::prelude::Role;
-use vyrn_frontend::symbols::{After, ShownGoal, TacticGoals};
+use vyrn_frontend::rules::{Hole, Rule};
+use vyrn_frontend::symbols::{After, ShownGoal, TacticGoals, TheoremNote, TheoremState};
 use vyrn_logic::{image, Decl, Env, ExprId, Hint, Kind, Level, LevelId, Name, Session};
 use vyrn_prove::{Metas, Open, Seen};
 
@@ -129,6 +130,40 @@ pub fn check(program: &Program, traced: bool) -> (Vec<Diagnostic>, Vec<TacticGoa
         m.put_proofs(kept);
     }
     (diags, goals)
+}
+
+/// How [`check`] left each theorem of `program`, where `refused` is what it
+/// answered.
+pub fn notes(program: &Program, refused: &[Diagnostic]) -> Vec<TheoremNote> {
+    let mut cited = vec![0; program.theorems.len()];
+    for i in 0..cited.len() {
+        for j in movecheck::cited(program, i) {
+            cited[j] += 1;
+        }
+    }
+    (program.theorems.iter().zip(cited))
+        .map(|(t, cited)| {
+            let name = program.spellings.written(t.name.as_str()).to_string();
+            let of_it = |d: &Diagnostic| match &d.rule {
+                Some(Rule::TheoremUnproved { name, .. }) => {
+                    matches!(name, Hole::Text(n) if n == t.name.as_str())
+                }
+                _ => false,
+            };
+            let unproved = refused.iter().any(of_it);
+            let state = match (unproved, t.is_intrinsic) {
+                (true, _) => TheoremState::Refused,
+                (false, true) => TheoremState::Axiom,
+                (false, false) => TheoremState::Proved,
+            };
+            TheoremNote {
+                line: t.line,
+                name,
+                state,
+                cited,
+            }
+        })
+        .collect()
 }
 
 /// The axioms the theorem `t` of `program` rests on, sorted, as Lean's
