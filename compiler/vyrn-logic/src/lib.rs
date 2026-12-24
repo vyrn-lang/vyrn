@@ -40,7 +40,7 @@
 //! `Nat.mul`, `Nat.div`, `Nat.mod`, `Nat.gcd`, `Nat.beq`, `Nat.ble`,
 //! `Nat.land`, `Nat.lor`, `Nat.xor`, `Nat.shiftLeft`, `Nat.shiftRight`,
 //! `Nat.pow` and `Nat.log2` compute what their names say, as Lean's kernel
-//! does; Lean's `Init` defines them so. std/logic's own operations
+//! does; Lean's `Init` defines them so. Vyrn's own operations
 //! ([`NAT_OPS`]) are not trusted: `Env::add` accepts a definition of such a
 //! name only where its defining equations hold, which fix its value at every
 //! pair of literals.
@@ -269,13 +269,15 @@ pub type Res<T> = Result<T, KernelError>;
 /// [`LEAN_LINKS`].
 pub const NAT: [&str; 3] = ["std.logic.Nat", "std.logic.Nat.Zero", "std.logic.Nat.Succ"];
 
-/// std/logic's `+`, `*`, `==` and `<` on `Nat`, which the kernel computes on
-/// literals once their definitions satisfy their equations.
-pub const NAT_OPS: [&str; 4] = [
+/// std/logic's `+`, `*`, `==` and `<` on `Nat` and std/arith's difference of
+/// two, an `Int`, which the kernel computes on literals once their definitions
+/// satisfy their equations.
+pub const NAT_OPS: [&str; 5] = [
     "std.logic.Nat.add",
     "std.logic.Nat.mul",
     "std.logic.Nat.eq",
     "std.logic.Nat.less",
+    "std.arith.apart",
 ];
 
 /// The path the logic names each run-time scalar type under: `Int64` is
@@ -322,7 +324,9 @@ pub(crate) struct Known {
     /// `Nat.add` through `Nat.pow`, in the order `tc::nat_binop` reads them.
     pub nat_ops: [Name; 14],
     /// The constants [`NAT_OPS`] names.
-    pub own_ops: [Name; 4],
+    pub own_ops: [Name; 5],
+    /// `Int`'s two constructors.
+    pub int: [Name; 2],
     pub nat_log2: Name,
     pub bool_true: Name,
     pub bool_false: Name,
@@ -388,6 +392,7 @@ impl Default for Env {
             nat_succ: s.name(NAT[2]),
             nat_ops: ops.map(|o| s.name(&format!("Nat.{o}"))),
             own_ops: NAT_OPS.map(|o| s.name(o)),
+            int: [INT[1], INT[2]].map(|o| s.name(o)),
             nat_log2: s.name("Nat.log2"),
             bool_true: s.name("Bool.true"),
             bool_false: s.name("Bool.false"),

@@ -13,8 +13,10 @@ use crate::expr::{Expr, ExprId, FxMap, FxSet, LevelId, LevelsId, Name};
 use crate::{Env, KernelError, Kind, QuotKind, Res};
 use num_bigint::BigUint;
 
-/// `<` on literals, past the operations Lean's names index.
+/// `<` and the difference of two literals, past the operations Lean's names
+/// index.
 const LESS: usize = 14;
+const APART: usize = 15;
 
 pub(crate) struct Tc<'a> {
     pub env: &'a mut Env,
@@ -26,6 +28,8 @@ pub(crate) struct Tc<'a> {
     infer_cache: FxMap<(ExprId, bool), ExprId>,
     whnf_cache: FxMap<ExprId, ExprId>,
     core_cache: FxMap<ExprId, ExprId>,
+    /// The operands [`Tc::literal`] found to be no literal.
+    stuck: FxSet<ExprId>,
     /// A union-find forest of expressions proved equal.
     eqv: FxMap<ExprId, ExprId>,
     failed: FxSet<(ExprId, ExprId)>,
@@ -45,6 +49,7 @@ impl<'a> Tc<'a> {
             infer_cache: FxMap::default(),
             whnf_cache: FxMap::default(),
             core_cache: FxMap::default(),
+            stuck: FxSet::default(),
             eqv: FxMap::default(),
             failed: FxSet::default(),
         }
@@ -651,6 +656,42 @@ impl<'a> Tc<'a> {
         Some(self.env.store.apps(v, &args))
     }
 
+    /// The literal `e` evaluates to, an operand of one of Vyrn's operations.
+    /// Unlike [`Tc::nat_value`] it unfolds no operation of one that is none:
+    /// `x * 1000000` of a local `x` would unroll to a million additions. A
+    /// successor it evaluates to is read only where `succ`.
+    fn literal(&mut self, e: ExprId, succ: bool) -> Res<Option<BigUint>> {
+        if !self.env.store.has_fvar(e) {
+            return self.nat_value(e);
+        }
+        if self.stuck.contains(&e) {
+            return Ok(None);
+        }
+        let mut t = e;
+        loop {
+            t = self.whnf_core(t, false)?;
+            let head = self.env.store.head_const(t).map(|(n, _)| n);
+            if !succ && head == Some(self.env.k.nat_succ) {
+                return Ok(None);
+            }
+            if let Some(v) = self.reduce_nat(t)? {
+                return self.nat_value(v);
+            }
+            let k = &self.env.k;
+            let stops = head.is_none_or(|n| n == k.nat_succ || k.own_ops.contains(&n));
+            match self.unfold(t).filter(|_| !stops) {
+                Some(u) => t = u,
+                None => break,
+            }
+        }
+        // `t` is a literal or `Zero`, or waits for a local.
+        if !self.env.store.has_fvar(t) {
+            return self.nat_value(t);
+        }
+        self.stuck.insert(e);
+        Ok(None)
+    }
+
     fn nat_value(&mut self, e: ExprId) -> Res<Option<BigUint>> {
         let e = self.whnf(e)?;
         Ok(match self.node(e) {
@@ -667,11 +708,13 @@ impl<'a> Tc<'a> {
         let k = &self.env.k;
         let (nat, zero, succ) = (k.nat, k.nat_zero, k.nat_succ);
         let (add, truth) = (k.own_ops[0], [k.bool_false, k.bool_true]);
+        let int = k.int;
         let st = &mut self.env.store;
         let nat = st.cnst(nat, &[]);
         let (zero, succ) = (st.cnst(zero, &[]), st.cnst(succ, &[]));
         let add = st.cnst(add, &[]);
         let [ff, tt] = truth.map(|b| st.cnst(b, &[]));
+        let [above, below] = int.map(|c| st.cnst(c, &[]));
         let (x, y) = (self.local(nat), self.local(nat));
         let st = &mut self.env.store;
         let (sx, sy) = (st.app(succ, x), st.app(succ, y));
@@ -682,7 +725,8 @@ impl<'a> Tc<'a> {
             0 => vec![(x0, x), (xs, st.app(succ, xy))],
             1 => vec![(x0, zero), (xs, st.apps(add, &[xy, x]))],
             2 => vec![(zz, tt), (zs, ff), (sz, ff), (ss, xy)],
-            _ => vec![(zz, ff), (zs, tt), (sz, ff), (ss, xy)],
+            3 => vec![(zz, ff), (zs, tt), (sz, ff), (ss, xy)],
+            _ => vec![(x0, st.app(above, x)), (zs, st.app(below, y)), (ss, xy)],
         };
         for (l, r) in equations {
             if !self.is_def_eq(l, r)? {
@@ -692,18 +736,22 @@ impl<'a> Tc<'a> {
         Ok(true)
     }
 
-    /// The `Nat` literal operations, on closed literal arguments.
+    /// The `Nat` literal operations, on arguments that evaluate to literals.
+    /// Lean's are tried on closed ones alone, as its kernel does; Vyrn's also
+    /// where an argument reads a local it does not depend on, as a run in an
+    /// unknown world does, since their definitions count one at a time.
     fn reduce_nat(&mut self, e: ExprId) -> Res<Option<ExprId>> {
-        if self.env.store.has_fvar(e) {
-            return Ok(None);
-        }
         let Some((n, _)) = self.env.store.head_const(e) else {
             return Ok(None);
         };
+        let own = n == self.env.k.nat_succ || self.env.k.own_ops.contains(&n);
+        if !own && self.env.store.has_fvar(e) {
+            return Ok(None);
+        }
         let k = &self.env.k;
-        // std/logic's `+`, `*`, `==` and `<` are Lean's operations 0, 2 and 6,
-        // and one Lean has no name for.
-        let own = |o: usize| [0, 2, 6, LESS][o];
+        // Vyrn's `+`, `*` and `==` are Lean's operations 0, 2 and 6, and Lean
+        // has no name for its `<` and its difference.
+        let own = |o: usize| [0, 2, 6, LESS, APART][o];
         let op = (k.nat_ops.iter().position(|&o| o == n))
             .or_else(|| k.own_ops.iter().position(|&o| o == n).map(own));
         let unary = n == k.nat_succ || n == k.nat_log2;
@@ -715,7 +763,9 @@ impl<'a> Tc<'a> {
             if args.len() != 1 {
                 return Ok(None);
             }
-            let Some(a) = self.nat_value(args[0])? else {
+            // A successor of a successor is a count under way, as an unfolded
+            // `x + 1000000` is: following it would take a step for each.
+            let Some(a) = self.literal(args[0], false)? else {
                 return Ok(None);
             };
             let r = if n == self.env.k.nat_succ {
@@ -728,10 +778,10 @@ impl<'a> Tc<'a> {
         if args.len() != 2 {
             return Ok(None);
         }
-        let Some(a) = self.nat_value(args[0])? else {
+        let Some(a) = self.literal(args[0], true)? else {
             return Ok(None);
         };
-        let Some(b) = self.nat_value(args[1])? else {
+        let Some(b) = self.literal(args[1], true)? else {
             return Ok(None);
         };
         let small = |b: &BigUint| u32::try_from(b).ok().filter(|&b| b <= 1 << 24);
@@ -772,6 +822,17 @@ impl<'a> Tc<'a> {
                 Err(_) => BigUint::ZERO,
             },
             LESS => return bool_of(self, a < b),
+            APART => {
+                let [above, below] = self.env.k.int;
+                let (c, n) = if a < b {
+                    (below, b - a - 1u32)
+                } else {
+                    (above, a - b)
+                };
+                let st = &mut self.env.store;
+                let (c, n) = (st.cnst(c, &[]), st.nat_lit(n));
+                return Ok(Some(st.app(c, n)));
+            }
             _ => match small(&b) {
                 Some(b) => a.pow(b),
                 None => return Ok(None),
