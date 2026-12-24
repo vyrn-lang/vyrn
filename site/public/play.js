@@ -49,13 +49,14 @@ export function mountPlay(root, opts = {}) {
   let play = null;
   let checkTimer = null;
   let ide = null;
-  const kindOf = (textarea) => (ide ? ide.kindOf(textarea) : "vyrn");
+  const kindOf = async (textarea) => (ide ? ide.kindOf(textarea) : "vyrn");
 
   // The painter of a textarea and its layer. A text that does not lex has no spans, and keeps the ones it carries.
   const painterOf = (t, code) =>
     painter(t, code, async (src) => {
-      const kind = kindOf(t);
-      if (!play || !kind) return null;
+      if (!play) return null;
+      const kind = await kindOf(t);
+      if (!kind) return null;
       return play.tokens(src, kind).then((answer) => answer.spans || null, () => null);
     });
   const paint = painterOf(input, layer);
@@ -89,15 +90,11 @@ export function mountPlay(root, opts = {}) {
     }
     const host = srcHost();
     const src = host.value;
-    const kind = kindOf(host);
-    if (!src.trim() || !kind) {
-      showDiags(null);
-      return;
-    }
     checking = true;
-    let diags;
+    let diags = null;
     try {
-      diags = (await play.check(src, kind, project())).diagnostics;
+      const kind = await kindOf(host);
+      if (src.trim() && kind) diags = (await play.check(src, kind, project())).diagnostics;
     } catch (err) {
       const message = err.deep ? "this program is nested too deep for the browser to check" : err.message;
       diags = [{ line: 0, col: 0, severity: "error", message }];
@@ -129,8 +126,8 @@ export function mountPlay(root, opts = {}) {
     status.textContent = label;
   }
 
-  function run() {
-    if (!play || kindOf(srcHost()) !== "vyrn") return;
+  async function run() {
+    if (!play || (await kindOf(srcHost())) !== "vyrn") return;
     showDiags(null);
     runBtn.disabled = true;
     setLabel(runBtn, "Running", "busy");

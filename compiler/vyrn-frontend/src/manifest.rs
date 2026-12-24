@@ -138,10 +138,30 @@ pub struct Manifest {
 /// One `languages` entry: the files a glob relative to the manifest's
 /// directory names, and the module that reads them, an import specifier
 /// resolved against that directory. `None` leaves the files to no module.
+/// `icon` is the svg an editor shows on them, relative to that directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Language {
     pub files: String,
     pub module: Option<String>,
+    pub icon: Option<String>,
+}
+
+/// Returns the entry that decides the file at `rel`, a slash path relative to
+/// the manifest's directory: the last whose glob names it.
+pub fn language_entry<'a>(languages: &'a [Language], rel: &str) -> Option<&'a Language> {
+    languages.iter().rfind(|l| glob_path(&l.files, rel))
+}
+
+/// Reads the `languages` key of the manifest text `json` in directory
+/// `slash_dir`, with `exists` for the files of its project. It serves a host
+/// whose project is not on a filesystem.
+pub fn languages_of(
+    json: &str,
+    slash_dir: &str,
+    exists: &dyn Fn(&str) -> bool,
+) -> Result<Vec<Language>, String> {
+    let doc = crate::schema::parse_json(json)?;
+    languages(doc.get("languages"), slash_dir, exists)
 }
 
 /// The toolchain's own languages: entries before a project's, so a project's
@@ -162,7 +182,7 @@ pub fn language_of(m: Option<&Manifest>, path: &str) -> Option<(String, Option<S
     let path = path.replace('\\', "/");
     let own = m.and_then(|m| {
         let rel = crate::audience::relative_to(&path, &m.dir)?;
-        let last = m.languages.iter().rfind(|l| glob_path(&l.files, &rel))?;
+        let last = language_entry(&m.languages, &rel)?;
         Some((format!("{}/vyrn.json", m.dir), last.module.clone()))
     });
     own.or_else(|| {
@@ -410,7 +430,11 @@ pub fn glob_segs(glob: &str) -> Vec<&str> {
 /// `{ "files": glob, "module": specifier or null }`, in order. A relative
 /// module is a file of the project, which must exist; any other specifier
 /// resolves as an import does.
-fn languages(key: Option<&Json>, slash_dir: &str) -> Result<Vec<Language>, String> {
+fn languages(
+    key: Option<&Json>,
+    slash_dir: &str,
+    exists: &dyn Fn(&str) -> bool,
+) -> Result<Vec<Language>, String> {
     let Some(key) = key else {
         return Ok(Vec::new());
     };
@@ -432,12 +456,20 @@ fn languages(key: Option<&Json>, slash_dir: &str) -> Result<Vec<Language>, Strin
         let relative = |m: &&String| m.starts_with("./") || m.starts_with("../");
         if let Some(m) = module.as_ref().filter(relative) {
             let file = format!("{}/{m}.vyrn", slash_dir.trim_end_matches('/'));
-            if !Path::new(&file).is_file() {
+            if !exists(&file) {
                 return Err(format!("{at} ({files}): no module {m}.vyrn"));
             }
         }
+        let icon = match v.get("icon") {
+            Some(Json::Str(i)) => Some(i.clone()),
+            _ => None,
+        };
         let files = files.clone();
-        Ok(Language { files, module })
+        Ok(Language {
+            files,
+            module,
+            icon,
+        })
     };
     (items.iter().enumerate())
         .map(|(i, v)| entry(i, v))
@@ -507,7 +539,9 @@ fn from_doc(doc: Json, slash_dir: String) -> Result<Manifest, String> {
     let proved = str_list("proved")?;
     // A relative module is a file of the project, which must exist; any other
     // specifier resolves as an import does.
-    let languages = languages(doc.get("languages"), &slash_dir)?;
+    let languages = languages(doc.get("languages"), &slash_dir, &|f| {
+        Path::new(f).is_file()
+    })?;
     // An unknown tool name is refused where it is written: a typo that declared
     // nothing would leave the build on PATH, a silent fallback.
     let toolchain = str_map("toolchain", "names to version strings")?;

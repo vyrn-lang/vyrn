@@ -5,7 +5,6 @@ import { zipOf } from "./play-zip.js";
 import { editorKeys } from "./play-keys.js";
 import { openMenu } from "./play-menu.js";
 import { bindIntel } from "./play-intel.js";
-import { languageIcon } from "./play-langs.js";
 
 const KEY_FILES = "vyrn.play.files.v1";
 const KEY_FOLDERS = "vyrn.play.folders.v1";
@@ -14,9 +13,10 @@ const KEY_SESSION = "vyrn.play.session.v1";
 const WELCOME = "__welcome";
 
 const makeGroup = (els) => Object.assign({ tabs: [], active: null }, els);
-// What play.wasm reads a file as, by its extension. It neither colours nor checks a file of any other.
-const kindOf = (name) => (/\.syntax$/.test(name) ? "syntax" : /\.(vyrn|vyx|von)$/.test(name) ? "vyrn" : "");
-const KIND_NAMES = { vyrn: "Vyrn", syntax: "Syntax", "": "Plain text" };
+// A name typed without an extension gets this one.
+const NEW_EXT = ".vyrn";
+const withExt = (name) => (/\.[^.]+$/.test(name) ? name : name + NEW_EXT);
+const isManifest = (name) => /(^|\/)vyrn\.json$/.test(name);
 const labelOf = (name) => (name === WELCOME ? "Welcome" : name.slice(name.lastIndexOf("/") + 1));
 
 function read(k, fallback) {
@@ -141,6 +141,36 @@ export function mountIde(root, core) {
       const want = !ready() || busy || !g.active || kindOf(g.active) !== "vyrn";
       // Only on change: the observer below watches this button, so every write re-enters here.
       if (g.runBtn.disabled !== want) g.runBtn.disabled = want;
+  // What the compiler says of each file, by path: the kind it reads it as, its language's name and its icon. The names
+  // and the manifests decide it, so only a change to those asks again.
+  let rows = {};
+  let asked = { key: null, answer: null };
+  function askRows() {
+    if (!api()) return Promise.resolve(rows);
+    const files = Object.fromEntries([...userFiles].map(([name, text]) => [name, isManifest(name) ? text : ""]));
+    const key = JSON.stringify(files);
+    if (asked.key === key) return asked.answer;
+    const mine = { key, answer: null };
+    mine.answer = api()
+      .files({ files })
+      .then(
+        (a) => {
+          if (asked === mine) showRows(a.files);
+          return a.files;
+        },
+        () => ({}),
+      );
+    asked = mine;
+    return mine.answer;
+  }
+  function showRows(found) {
+    rows = found;
+    for (const g of groups()) renderTabsG(g);
+    updateRunState();
+    syncChrome();
+  }
+  const kindOf = (name) => rows[name]?.kind ?? "";
+
     }
   }
   new MutationObserver(updateRunState).observe(runBtn, { attributes: true, attributeFilter: ["disabled", "data-state"] });
@@ -190,7 +220,7 @@ export function mountIde(root, core) {
   function syncChrome() {
     if (scopeEl) scopeEl.textContent = isShared() ? "Shared project" : "Explorer";
     if (crumbs) crumbs.textContent = focusedG.active && focusedG.active !== WELCOME ? focusedG.active.split("/").join(" \u203a ") : "Welcome";
-    if (kindEl) kindEl.textContent = focusedG.active && focusedG.active !== WELCOME ? KIND_NAMES[kindOf(focusedG.active)] : "";
+    if (kindEl) kindEl.textContent = rows[focusedG.active]?.name ?? "";
     renderFiles();
     persistSession();
   }
@@ -316,6 +346,7 @@ export function mountIde(root, core) {
       }
       syncG(g);
     });
+        if (isManifest(g.active)) askRows();
     ["keyup", "click"].forEach((ev) => g.input.addEventListener(ev, () => syncG(g)));
     g.input.addEventListener("scroll", () => {
       if (g.gutter) g.gutter.scrollTop = g.input.scrollTop;
@@ -472,7 +503,7 @@ export function mountIde(root, core) {
   const sendRight = (name) => sendTo(name, ensureSplit(), groups().find((g) => g.tabs.includes(name)) || null);
 
   function paintIcon(el, name) {
-    const svg = languageIcon(userFiles, name);
+    const svg = userFiles.get(rows[name]?.icon);
     if (svg) el.style.setProperty("--ico", `url("data:image/svg+xml,${encodeURIComponent(svg)}")`);
   }
   function renderTabsG(g) {
@@ -544,6 +575,7 @@ export function mountIde(root, core) {
         const row = document.createElement("button");
         row.type = "button";
         row.className = "idefile" + (node.dir ? " dir" : "");
+    askRows();
         row.dataset.path = node.name;
         row.style.setProperty("--depth", depth);
         row.dataset.ico = node.dir ? (collapsed.has(node.name) ? "folder" : "folder-open") : "file";
@@ -681,8 +713,7 @@ export function mountIde(root, core) {
     const field = inlineField(base, isDir ? base.length : base.replace(/\.[^.]*$/, "").length, (v) => {
       if (v && v !== base && !v.includes("/")) {
         let to = dir + v;
-        if (!isDir && !/\.[^.]+$/.test(to)) to += ".vyrn";
-        if (!isDir) to = freshName(to);
+        if (!isDir) to = freshName(withExt(to));
         renamePath(name, to, isDir);
       } else {
         renderFiles();
@@ -692,7 +723,7 @@ export function mountIde(root, core) {
     else filesBox.append(field);
   }
   function newEntryInline(kind, prefix) {
-    const field = inlineField(kind === "file" ? "untitled.vyrn" : "folder", kind === "file" ? "untitled".length : "folder".length, (v) => {
+    const field = inlineField(kind === "file" ? withExt("untitled") : "folder", kind === "file" ? "untitled".length : "folder".length, (v) => {
       if (!v || v.includes("/")) {
         renderFiles();
         return;
@@ -703,9 +734,7 @@ export function mountIde(root, core) {
         renderFiles();
         return;
       }
-      let name = prefix + v;
-      if (!/\.[^.]+$/.test(name)) name += ".vyrn";
-      name = freshName(name);
+      const name = freshName(withExt(prefix + v));
       userFiles.set(name, "");
       persistFiles();
       activateIn(focusedG === gB ? gB : gA, name);
@@ -889,6 +918,7 @@ export function mountIde(root, core) {
     if (!g.minimap) return;
     const jump = (e) => {
       const rect = g.minimap.getBoundingClientRect();
+    askRows();
       const mapH = Math.min(rect.height, g.mmtext ? g.mmtext.scrollHeight : rect.height);
       const frac = Math.max(0, Math.min(1, (e.clientY - rect.top) / mapH));
       g.input.scrollTop = frac * g.input.scrollHeight - g.input.clientHeight / 2;
@@ -912,7 +942,7 @@ export function mountIde(root, core) {
       return;
     }
     if (location.hash.startsWith("#c=") && input.value) {
-      openShared([["shared.vyrn", input.value]], "shared.vyrn");
+      openShared([[withExt("shared"), input.value]]);
       return;
     }
     if (session && session.a) {
@@ -945,5 +975,5 @@ export function mountIde(root, core) {
     startCompiler();
   });
 
-  return { srcHost: () => focusedG.input, project: () => projectOf(focusedG.active), kindOf: (textarea) => kindOf(groups().find((g) => g.input === textarea)?.active ?? ""), onPlayReady, shareHash };
+  return { srcHost: () => focusedG.input, project: () => projectOf(focusedG.active), kindOf: async (textarea) => (await askRows())[groups().find((g) => g.input === textarea)?.active]?.kind ?? "", onPlayReady, shareHash };
 }

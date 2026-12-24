@@ -835,10 +835,14 @@ local is typed and no import is linked, so completion after a `.` analyses the
 line with a placeholder member name, and signature help on an open call
 analyses the line with the call closed. The editor underlines each diagnostic
 `play_check` returns, its own span or, without a column, its line's text, and
-shows its sentence on hover. `play_tokens` and `play_check` take the tab's kind
-with its text: a `.vyrn`, `.vyx` or `.von` tab is Vyrn, a `.syntax` tab is checked by
-`vyrn_syntax::load` and coloured by `vyrn_syntax::colour` reading it with
-`syntax.syntax`, and a tab of any other kind is neither. Run runs a Vyrn tab only.
+shows its sentence on hover. `play_files` says what each tab of the project is:
+its kind, the name of its language and its icon. The last `languages` entry of
+the nearest `vyrn.json` that names the tab decides, as for the compiler, else
+the extensions `editor/vscode/package.json` registers. A `vyrn` tab is checked
+and run as Vyrn, a `syntax` tab is checked by `vyrn_syntax::load` and coloured by
+`vyrn_syntax::colour` reading it with `syntax.syntax`, and a tab of any other
+language, or of none, is neither. `play_tokens` and `play_check` take the kind
+with the text, so the page holds no list of kinds.
 The module runs off the page's thread. `site/public/play-compiler.js` compiles
 it once per page and shares two workers (`play-worker.js`) between the page's
 editors: one answers the colours and the cursor, one checks and compiles, so a

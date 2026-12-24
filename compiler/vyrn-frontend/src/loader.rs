@@ -280,7 +280,7 @@ impl ModuleResolver for RecordingResolver<'_> {
 
 /// Normalizes a slash-separated path lexically: resolves `.` and `..` and
 /// collapses duplicate separators.
-pub(crate) fn normalize(path: &str) -> String {
+pub fn normalize(path: &str) -> String {
     let slashed = path.replace('\\', "/");
     // A verbatim path (`\\?\D:\..`, which `canonicalize` gives on Windows)
     // names the same file as the path after its prefix.
