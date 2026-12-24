@@ -21,6 +21,7 @@ compiler/vyrn-cli/tests/boundaries/where-let.vyrn	0	cbf29ce484222325	20	18	79389
 compiler/vyrn-cli/tests/boundaries/where-record.vyrn	0	cbf29ce484222325	20	17	6764a5e189311dd2
 compiler/vyrn-cli/tests/boundaries/where-result.vyrn	0	cbf29ce484222325	20	19	c00a9bee91d6e839
 compiler/vyrn-cli/tests/boundaries/where-scalar.vyrn	0	cbf29ce484222325	20	17	ae50e4e92155ca32
+compiler/vyrn-cli/tests/check/Nat.vyrn	0	cbf29ce484222325	20	17	111653ed4e88d12b
 compiler/vyrn-cli/tests/check/a_binder_in_an_initializer_shadows_later_state.vyrn	0	cbf29ce484222325	20	17	b4acd00b22aee51a
 compiler/vyrn-cli/tests/check/a_binding_shadows_a_variant_of_its_name.vyrn	0	cbf29ce484222325	20	18	f55b13e3a35c0d8e
 compiler/vyrn-cli/tests/check/a_block_lambda_to_a_generic_parameter_needs_its_return_type.vyrn	0	cbf29ce484222325	20	16	1d271b9f47217e8f
@@ -273,6 +274,7 @@ compiler/vyrn-cli/tests/check/a_prelude_protocol_method_and_a_function_of_one_na
 compiler/vyrn-cli/tests/check/a_prelude_protocol_method_keeps_its_types.vyrn	0	cbf29ce484222325	20	15	be728b02e96e6def
 compiler/vyrn-cli/tests/check/a_private_field_is_neither_built_nor_written_outside_its_module.vyrn	0	cbf29ce484222325	20	18	c1e29f759fa1c27b
 compiler/vyrn-cli/tests/check/a_private_helper_that_sorts_needs_no_clause.vyrn	0	cbf29ce484222325	20	19	e975c33bb5cc4a3f
+compiler/vyrn-cli/tests/check/a_programs_nat_module_names_no_kernel_operation.vyrn	0	cbf29ce484222325	20	20	374e0ef9737abbfa
 compiler/vyrn-cli/tests/check/a_programs_own_nat_is_its_own_type_in_the_logic.vyrn	0	cbf29ce484222325	20	19	f2ea07f7baf43a53
 compiler/vyrn-cli/tests/check/a_projection_answers_the_method_form_too_1.vyrn	0	cbf29ce484222325	20	16	f054c2fe0257e4b7
 compiler/vyrn-cli/tests/check/a_projection_cannot_return_a_local_that_shadows_a_parameter.vyrn	0	cbf29ce484222325	20	19	3aa856a9c957f5bf
