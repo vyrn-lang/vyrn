@@ -1,145 +1,65 @@
+/// The playground's templates: `site/play/templates.json` names them in order,
+/// and each one's folder holds its files, `main.vyrn` among them, and the lines
+/// of its standard input in `stdin.txt`.
 import { assert, assertEq } from "std/assert"
+import { listDir, readFile } from "std/fs"
 
-export type Example = { id: String, title: String, src: String, stdin: String }
+type Row = { id: String, title: String }
+
+export type ExampleFile = { export name: String, export text: String }
+
+export type Example = { export id: String, export title: String, export files: Array<ExampleFile>, export stdin: String }
 
 export fn playExamples() -> Array<Example> {
-    return [
-        Example {
-            id: "hello",
-            title: "Hello",
-            src: "import { print } from \"std/io\"
-
-fn main() -> Int64 {
-    print(\"hello\")
-    return 0
-}
-",
-            stdin: "",
-        },
-        Example {
-            id: "types",
-            title: "Types that carry their rule",
-            src: "import { print } from \"std/io\"
-
-type Age = Int64 where value >= 18
-
-fn admit(n: Int64) -> Int64 {
-    // `Age?(n)` is None when the rule fails, so untrusted input never traps.
-    return match Age?(n) {
-        Some(a) => a,
-        None => 0 - 1,
-    }
-}
-
-fn main() -> Int64 {
-    print(admit(30))
-    print(admit(5))
-    // Uncomment the next line. The compiler refuses it, and says why.
-    // let bad = Age(5)
-    return 0
-}
-",
-            stdin: "",
-        },
-        Example {
-            id: "ownership",
-            title: "Ownership is a word on a parameter",
-            src: "import { print } from \"std/io\"
-
-type Ticket = { id: Int64, seats: Int64 }
-
-fn seatCount(t: read Ticket) -> Int64 { return t.seats }
-fn addSeat(t: modify Ticket) { t.seats = t.seats + 1 }
-fn redeem(t: consume Ticket) -> Int64 { return t.id }
-
-fn main() -> Int64 {
-    let mut t = Ticket { id: 7, seats: 2 }
-    print(seatCount(t))
-    addSeat(t)
-    print(seatCount(t))
-    print(redeem(t))
-    // `t` was consumed above. Name it again and the compiler refuses:
-    // print(seatCount(t))
-    return 0
-}
-",
-            stdin: "",
-        },
-        Example {
-            id: "fib",
-            title: "Recursion",
-            src: "import { print } from \"std/io\"
-
-fn fib(n: Int64) -> Int64 {
-    if n < 2 { return n }
-    return fib(n - 1) + fib(n - 2)
-}
-
-fn main() -> Int64 {
-    let mut i = 0
-    while i <= 15 {
-        print(fib(i))
-        i = i + 1
-    }
-    return 0
-}
-",
-            stdin: "",
-        },
-        Example {
-            id: "input",
-            title: "Reading standard input",
-            src: "import { print } from \"std/io\"
-
-// The lines in the standard input box below arrive here, one per call.
-// At the end of them `readLine()` answers None, exactly as a pipe does.
-fn main() -> Int64 {
-    let mut n = 0
-    while let Some(line) = readLine() {
-        print(\"\\{n}: \\{line}\")
-        n = n + 1
-    }
-    print(\"\\{n} line(s)\")
-    return 0
-}
-",
-            stdin: "alpha
-beta
-gamma
-",
-        },
-        Example {
-            id: "trap",
-            title: "A trap, and the exit code",
-            src: "import { panic } from \"std/assert\"
-import { print } from \"std/io\"
-
-// A trap writes to standard error and the program exits non-zero — the same
-// channels a terminal gives it.
-fn main() -> Int64 {
-    print(\"before\")
-    panic(\"this is a trap\")
-    return 0
-}
-",
-            stdin: "",
-        },
-    ]
-}
-
-test "every example is a whole program with a unique id" {
-    let all = playExamples()
-    assert(all.length > 0)
-    for e in all {
-        assert(e.id.byteLength > 0)
-        assert(e.title.byteLength > 0)
-        assert(e.src.contains("fn main() -> Int64"))
-        let mut seen = 0
-        for other in playExamples() {
-            if other.id == e.id {
-                seen = seen + 1
+    let mut out: Array<Example> = []
+    for row in rows() {
+        let dir = "site/play/" + row.id
+        let mut files: Array<ExampleFile> = []
+        for name in namesIn(dir) {
+            if name != "stdin.txt" {
+                files.push(ExampleFile { name: name.copy(), text: textOf(dir + "/" + name) })
             }
         }
-        assertEq(seen, 1)
+        out.push(Example { id: row.id.copy(), title: row.title.copy(), files: files, stdin: textOf(dir + "/stdin.txt") })
+    }
+    return out
+}
+
+fn rows() -> Array<Row> {
+    return match fromJson<Array<Row>>(textOf("site/play/templates.json")) {
+        Valid(found) => found.copy(),
+        Invalid(why) => [],
+    }
+}
+
+fn namesIn(dir: String) -> Array<String> {
+    return match listDir(dir) {
+        Ok(names) => names.copy(),
+        Err(why) => [],
+    }
+}
+
+fn textOf(path: String) -> String {
+    return match readFile(path) {
+        Ok(text) => text.copy(),
+        Err(why) => "",
+    }
+}
+
+test "every folder of site/play is a listed template with a main.vyrn" {
+    let all = playExamples()
+    assert(all.length > 0)
+    // The folders, and templates.json.
+    assertEq(namesIn("site/play").length, all.length + 1)
+    for e in all {
+        assert(e.title.byteLength > 0)
+        let mut mains = 0
+        for f in e.files {
+            assert(f.text.byteLength > 0)
+            if f.name == "main.vyrn" {
+                mains = mains + 1
+            }
+        }
+        assertEq(mains, 1)
     }
 }

@@ -24,26 +24,21 @@ export function mountPlay(root, opts = {}) {
   const input = $("[data-play-src]", root);
   const layer = $("[data-play-hl]", root);
   const stdin = $("[data-play-stdin]", root);
-  const stdinBox = $("[data-play-stdin-box]", root);
   const outPane = $("[data-play-out]", root);
   const diagPane = $("[data-play-diags]", root);
   const status = $("[data-play-status]", root);
   const runBtn = $("[data-play-run]", root);
   const shareBtn = $("[data-play-share]", root);
   const resetBtn = $("[data-play-reset]", root);
-  const picker = $("[data-play-pick]", root);
   if (!input || !layer || !runBtn) return;
   const idleText = outPane.textContent.trim() || "Not run yet.";
 
   stopWorker();
 
   const examples = new Map();
-  for (const pre of $$("[data-play-example]", root)) {
-    examples.set(pre.dataset.playExample, { src: pre.textContent, stdin: "" });
-  }
-  for (const pre of $$("[data-play-example-stdin]", root)) {
-    const e = examples.get(pre.dataset.playExampleStdin);
-    if (e) e.stdin = pre.textContent;
+  for (const box of $$("[data-play-example]", root)) {
+    const files = $$("[data-play-file]", box).map((pre) => [pre.dataset.playFile, pre.textContent]);
+    examples.set(box.dataset.playExample, { files, stdin: $("[data-play-example-stdin]", box).textContent });
   }
 
   let play = null;
@@ -157,17 +152,6 @@ export function mountPlay(root, opts = {}) {
 
   let original = input.value;
 
-  function load(id) {
-    const e = examples.get(id);
-    if (!e) return;
-    input.value = e.src;
-    original = e.src;
-    if (stdin) stdin.value = e.stdin;
-    if (stdinBox) stdinBox.open = e.stdin.length > 0;
-    paint(true);
-    scheduleCheck();
-  }
-
   input.addEventListener("input", edited);
   input.addEventListener("scroll", () => scrollLayer(input, layer));
 
@@ -205,13 +189,6 @@ export function mountPlay(root, opts = {}) {
     });
   }
 
-  if (picker) {
-    picker.addEventListener("change", () => {
-      load(picker.value);
-      history.replaceState(null, "", location.pathname);
-    });
-  }
-
   ide = mountIde(root, { input, layer, editor, runBtn, stdin, examples, diagPane, paint, painterOf, scheduleCheck, ready: () => play !== null, startCompiler, api: () => play });
   const srcHost = ide ? ide.srcHost : () => input;
   // The tab being read and every tab's text: a relative import or a generator's
@@ -231,9 +208,6 @@ export function mountPlay(root, opts = {}) {
   if (fromLink !== null) {
     input.value = fromLink;
     original = fromLink;
-    if (picker) picker.value = "";
-  } else if (picker && picker.value) {
-    load(picker.value);
   }
   paint(true);
 

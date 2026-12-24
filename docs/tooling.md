@@ -865,10 +865,14 @@ generator whose module calls `moduleInterface`, `moduleCode`, `contractOf` or
 `codeAt` fails with a sentence naming the call, unless the lowering refuses its
 program, which is then what the page shows.
 A diagnostic in another tab names its file.
-A `languages` entry of a tab's nearest `vyrn.json` may name `"icon"`, a path to an
-svg relative to that manifest; the tab and its explorer row show it in the text
-colour, for the last entry whose glob matches, as the compiler reads the entries.
-The compiler ignores the key.
+A `languages` entry may name `"icon"`, a path to an svg relative to its manifest;
+the tab and its explorer row show it in the text colour.
+
+The templates are data: `site/play/templates.json` lists them in order, and each
+one's folder holds its files, `main.vyrn` among them, and the lines of its
+standard input in `stdin.txt`. A template of one file opens as a file, a larger
+one as a folder. Every one is a corpus root, and
+`site/test/playtemplates.test.mjs` compiles each with `play.wasm`.
 
 It is outside the workspace, and the build must run from its own directory,
 because `.cargo/config.toml` there sets the linker's stack size:

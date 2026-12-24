@@ -130,17 +130,17 @@ export function mountIde(root, core) {
     }
   }
 
+  function freshFolder(base) {
+    const taken = (dir) => folders.has(dir) || [...userFiles.keys()].some((name) => name.startsWith(dir + "/"));
+    let dir = base;
+    for (let i = 2; taken(dir); i++) dir = base + "-" + i;
+    return dir;
+  }
+
   const gA = makeGroup({ paint, strip: tabsBox, input, layer, gutter, curline, editorEl: editor, main: $(".idemain", root), runBtn, minimap, mmtext, mmview });
   let gB = null;
   let focusedG = gA;
 
-  function updateRunState() {
-    const busy = runBtn.dataset.state === "busy";
-    for (const g of groups()) {
-      if (!g.runBtn) continue;
-      const want = !ready() || busy || !g.active || kindOf(g.active) !== "vyrn";
-      // Only on change: the observer below watches this button, so every write re-enters here.
-      if (g.runBtn.disabled !== want) g.runBtn.disabled = want;
   // What the compiler says of each file, by path: the kind it reads it as, its language's name and its icon. The names
   // and the manifests decide it, so only a change to those asks again.
   let rows = {};
@@ -171,6 +171,13 @@ export function mountIde(root, core) {
   }
   const kindOf = (name) => rows[name]?.kind ?? "";
 
+  function updateRunState() {
+    const busy = runBtn.dataset.state === "busy";
+    for (const g of groups()) {
+      if (!g.runBtn) continue;
+      const want = !ready() || busy || !g.active || kindOf(g.active) !== "vyrn";
+      // Only on change: the observer below watches this button, so every write re-enters here.
+      if (g.runBtn.disabled !== want) g.runBtn.disabled = want;
     }
   }
   new MutationObserver(updateRunState).observe(runBtn, { attributes: true, attributeFilter: ["disabled", "data-state"] });
@@ -339,6 +346,7 @@ export function mountIde(root, core) {
       if (g.active && g.active !== WELCOME) {
         userFiles.set(g.active, g.input.value);
         persistFiles();
+        if (isManifest(g.active)) askRows();
       }
       if (g !== gA) {
         g.paint();
@@ -346,7 +354,6 @@ export function mountIde(root, core) {
       }
       syncG(g);
     });
-        if (isManifest(g.active)) askRows();
     ["keyup", "click"].forEach((ev) => g.input.addEventListener(ev, () => syncG(g)));
     g.input.addEventListener("scroll", () => {
       if (g.gutter) g.gutter.scrollTop = g.input.scrollTop;
@@ -568,6 +575,7 @@ export function mountIde(root, core) {
     return childrenOf;
   }
   function renderFiles() {
+    askRows();
     filesBox.textContent = "";
     const childrenOf = treeOf();
     const emit = (dir, depth) => {
@@ -575,7 +583,6 @@ export function mountIde(root, core) {
         const row = document.createElement("button");
         row.type = "button";
         row.className = "idefile" + (node.dir ? " dir" : "");
-    askRows();
         row.dataset.path = node.name;
         row.style.setProperty("--depth", depth);
         row.dataset.ico = node.dir ? (collapsed.has(node.name) ? "folder" : "folder-open") : "file";
@@ -779,8 +786,12 @@ export function mountIde(root, core) {
       const id = b.dataset.playTpl;
       const e = examples.get(id);
       if (!e) return;
-      const name = freshName(id + ".vyrn");
-      userFiles.set(name, e.src);
+      // One file is named after its template; more are a folder of that name.
+      const one = e.files.length === 1;
+      const dir = one ? "" : freshFolder(id) + "/";
+      const names = e.files.map(([file]) => (one ? freshName(withExt(id)) : dir + file));
+      e.files.forEach(([, text], i) => userFiles.set(names[i], text));
+      const name = names.find((n) => /(^|\/)main\.[^/]+$/.test(n)) || names[0];
       persistFiles();
       if (stdin && e.stdin) stdin.value = e.stdin;
       activateIn(gA, name);
@@ -907,6 +918,7 @@ export function mountIde(root, core) {
   }
 
   const onPlayReady = () => {
+    askRows();
     for (const g of groups()) {
       g.paint(true);
       syncG(g);
@@ -918,7 +930,6 @@ export function mountIde(root, core) {
     if (!g.minimap) return;
     const jump = (e) => {
       const rect = g.minimap.getBoundingClientRect();
-    askRows();
       const mapH = Math.min(rect.height, g.mmtext ? g.mmtext.scrollHeight : rect.height);
       const frac = Math.max(0, Math.min(1, (e.clientY - rect.top) / mapH));
       g.input.scrollTop = frac * g.input.scrollHeight - g.input.clientHeight / 2;

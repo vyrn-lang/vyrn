@@ -1925,7 +1925,7 @@ site/app/meta.vyrn	0	cbf29ce484222325	20	17	e0ce864bb197a443
 site/app/nav.vyrn	0	cbf29ce484222325	20	18	837973ffa51e5869
 site/app/packages.vyrn	0	cbf29ce484222325	20	19	39fda1b7663b46c1
 site/app/pagemd.vyrn	0	cbf29ce484222325	20	16	b083339f8c0b07bb
-site/app/play.vyrn	0	cbf29ce484222325	20	20	4631044333c3d5b3
+site/app/play.vyrn	0	cbf29ce484222325	20	19	b2b543bb87c581c9
 site/app/repo.vyrn	0	cbf29ce484222325	20	19	135dc356cd8acd2c
 site/app/search.vyrn	0	cbf29ce484222325	20	20	cf601b628c48a97c
 site/app/snippets.vyrn	0	cbf29ce484222325	20	18	6ddfb1521fd5c6a0
@@ -1957,6 +1957,14 @@ site/guide/tests.vyrn	0	cbf29ce484222325	20	17	66c89a4fefae2d22
 site/guide/text.vyrn	0	cbf29ce484222325	20	16	0fdc1f5c9b204738
 site/guide/validated.vyrn	0	cbf29ce484222325	20	17	d1e850aad57527a3
 site/markup.vyrn	0	cbf29ce484222325	20	19	8e2dd4dc99721422
+site/play/fib/main.vyrn	0	cbf29ce484222325	20	16	14207b808896822c
+site/play/hello/main.vyrn	0	cbf29ce484222325	20	15	a87dbab7e22f5714
+site/play/input/main.vyrn	0	cbf29ce484222325	20	18	a79c483318fedeb9
+site/play/modules/main.vyrn	0	cbf29ce484222325	20	19	4ab9985952fe0702
+site/play/modules/shape.vyrn	0	cbf29ce484222325	20	16	d8a1c451f2f3fe39
+site/play/ownership/main.vyrn	0	cbf29ce484222325	20	16	767d47a58aa14ca3
+site/play/trap/main.vyrn	0	cbf29ce484222325	20	16	c1d97dc36198e8d4
+site/play/types/main.vyrn	0	cbf29ce484222325	20	13	072ad4f5195a1186
 std/args.vyrn	0	cbf29ce484222325	20	13	6801cc8382c9747d
 std/arith.vyrn	0	cbf29ce484222325	20	20	1414f2a675d5df2a
 std/arrayprotocols.vyrn	0	cbf29ce484222325	20	20	573126337de6c3b7
