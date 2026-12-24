@@ -544,7 +544,7 @@
     },
     "table": {
       "is": ["flow"],
-      "holds": ["caption", "colgroup", "thead", "tbody", "tfoot", "tr", "script", "template"],
+      "holds": ["caption", "colgroup", "thead", "tbody", "tfoot", "script", "template"],
       "attrs": ["align", "bgcolor", "border", "cellpadding", "cellspacing", "frame", "rules", "summary", "width"],
       "removedAttrs": ["align", "background", "bgcolor", "bordercolor", "cellpadding", "cellspacing", "dataformatas", "datapagesize", "datasrc", "frame", "rules", "summary", "width"]
     },
@@ -596,7 +596,7 @@
     "title": {},
     "tr": {
       "holds": ["td", "th", "script", "template"],
-      "within": ["table", "thead", "tbody", "tfoot"],
+      "within": ["thead", "tbody", "tfoot"],
       "attrs": ["align", "bgcolor", "char", "charoff", "valign"],
       "removedAttrs": ["align", "background", "bgcolor", "char", "charoff", "valign"]
     },

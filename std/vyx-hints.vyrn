@@ -23,15 +23,14 @@
 /// ```
 ///
 /// Only rules the templates' own text decides are here, and what HTML allows is
-/// data, `std/htmlspec`. A rule that needs a rendered
-/// page, the author's intent, or a view across component boundaries would
-/// fire when unsure. Nine rules are errors: `sec/inline-handler`,
-/// `sec/unsafe-url`, and seven `html-validate` ports that keep its `"error"`
-/// preset severity. The rest are warnings.
+/// data, `std/htmlspec`. Nesting and ids are judged with every component call
+/// replaced by its template, so a button component inside a link is an error in
+/// the file that puts it there. A rule that needs a rendered page or the author's
+/// intent would fire when unsure.
 
 import { reportHere, Severity } from "std/diag"
 import { Finding, earned, findingsText, noPolicy, policyOf, reports, unusedWaivers, HintPolicy } from "std/hints"
-import { vyxAttrText, vyxAttrValue, vyxDyn, vyxEvt, vyxParseTemplate } from "std/vyx"
+import { vyxAttrText, vyxAttrValue, vyxDyn, vyxEvt, vyxParseTemplate, VyxTemplate } from "std/vyx"
 import { syntax } from "std/syntax"
 import * as vx from syntax("std/vyx.syntax")
 import { join } from "std/code"
@@ -97,6 +96,7 @@ gen fn vhScan(p: HintPolicy, spec: HtmlSpec, dir: String, out: modify Array<Code
         return 0
     }
     let mut checked = 0
+    let mut set: Array<VhTree> = []
     for name in listed.names {
         if name.endsWith("/") {
             let bare = name.slice(0, name.byteLength - 1) ?? panic("vhScan: the cut is at the listing's own ASCII `/`")
@@ -110,12 +110,17 @@ gen fn vhScan(p: HintPolicy, spec: HtmlSpec, dir: String, out: modify Array<Code
             if got.err != "" {
                 out.push(reportHere(Error, "vyx-hints: cannot read the component `\{path}`: \{got.err}"))
             } else {
-                out.push(vhCheck(p, spec, got.src, path))
-                checked = checked + 1
+                let tag = name.slice(0, name.byteLength - 4) ?? panic("vhScan: the cut is before the name's own ASCII `.vyx`")
+                set.push(vhTree(spec, tag, path, got.src))
             }
         }
     }
-    return checked
+    let mut i = 0
+    while i < set.length {
+        out.push(reports(p, set[i].src, set[i].path, vhFindings(p, spec, set, i)))
+        i = i + 1
+    }
+    return checked + set.length
 }
 
 /// A parsed policy, or the refusal that explains why there is none.
@@ -137,21 +142,17 @@ gen fn vhModule(checked: Int64) -> Code {
         """
 }
 
-/// Every report `src` (the text of the `.vyx` file at `file`) earns.
-gen fn vhCheck(p: HintPolicy, spec: HtmlSpec, src: String, file: String) -> Code {
-    return reports(p, src, file, vhFindings(p, spec, src))
-}
-
-/// What the rules find in `src` under `p`, the waiver audit included.
-gen fn vhFindings(p: HintPolicy, spec: HtmlSpec, src: String) -> Array<Finding> {
+/// What the rules find in the template at `at` of `set`, the `.vyx` files of one
+/// directory, under `p`, the waiver audit included.
+gen fn vhFindings(p: HintPolicy, spec: HtmlSpec, set: Array<VhTree>, at: Int64) -> Array<Finding> {
     let mut found: Array<Finding> = []
-    let t = vyxParseTemplate(src)
-    if t.err != "" {
-        // The compile already fails with a better message; lint advice about
-        // half a tree would bury it.
-        return found
-    }
-    vhNodes(t.nodes, spec, bytes(src), false, false, false, false, found)
+    let src = set[at].src
+    vhNodes(set[at].ast.nodes, spec, bytes(src), false, false, false, found)
+    let top = VhAt { tree: at, frame: -1, site: -1, loop: false, cond: false }
+    let mut open: Array<VhOpen> = []
+    let mut frames: Array<VhFrame> = []
+    let mut ids: Array<VhId> = []
+    vhWalk(set, set[at].top, top, open, frames, ids, found)
     // Only a template carrying a marker pays for the waiver audit.
     if src.contains("vyrn-ignore") {
         for w in unusedWaivers(p, src, found) {
@@ -161,11 +162,314 @@ gen fn vhFindings(p: HintPolicy, spec: HtmlSpec, src: String) -> Array<Finding> 
     return found
 }
 
+/// One `.vyx` file: the tag that calls it, its path and text, and its template as
+/// nodes that name their first child and next sibling by index, -1 for none. `top`
+/// is the first root. A template that does not parse is empty: the compile already
+/// fails with a better message, and advice about half a tree would bury it.
+type VhTree = { tag: String, path: String, src: String, ast: VyxTemplate, nodes: Array<VhNode>, top: Int64 }
+
+/// One tag of a template and what HTML says of it. `id` is its static id, `cond` says
+/// a `v-if`, `v-else-if` or `v-else` guards it and `loop` that a `v-for` repeats it.
+/// `at` is its place in the file and `idAt` its id's. `known` says HTML has rules for
+/// what it holds.
+/// `is` holds its categories as `@name`, those its attributes settle included.
+type VhNode = {
+    tag: String,
+    id: String,
+    cond: Bool,
+    loop: Bool,
+    at: VhMark,
+    idAt: VhMark,
+    is: Array<String>,
+    known: Bool,
+    holds: Array<String>,
+    never: Array<String>,
+    within: Array<String>,
+    kid: Int64,
+    next: Int64,
+}
+
+/// Where a walk stands: in the template at `tree`, which the call `frame` opened, or
+/// -1 in the checked file itself. `site` is the call in the checked file that brought
+/// the walk here, -1 for its own markup. `loop` says a `v-for` repeats this place and
+/// `cond` that a condition guards it.
+type VhAt = { tree: Int64, frame: Int64, site: Int64, loop: Bool, cond: Bool }
+
+/// A component call the walk is inside: its first child, for the callee's `<slot/>`,
+/// and the caller's own place.
+type VhFrame = { kid: Int64, from: VhAt }
+
+/// An element the walk is inside. `site` is the node of the checked file it comes from.
+type VhOpen = { tag: String, by: String, site: Int64, known: Bool, passes: Bool, holds: Array<String>, never: Array<String> }
+
+/// A static id the walk passed and the node of the checked file it comes from.
+type VhId = { id: String, site: Int64 }
+
+gen fn vhTree(spec: HtmlSpec, tag: String, path: String, src: String) -> VhTree {
+    let t = vyxParseTemplate(src)
+    let mut nodes: Array<VhNode> = []
+    let top = vhPlant(spec, t.nodes, bytes(src), false, nodes)
+    return VhTree { tag: tag.copy(), path: path.copy(), src: src.copy(), ast: consume t, nodes: nodes, top: top }
+}
+
+/// Adds the elements of `from` to `out` and returns the first one's index. HTML says
+/// nothing of an element inside an opaque one, which `opaque` marks.
+fn vhPlant(spec: HtmlSpec, from: Array<vx.VyxNode>, ba: Array<UInt8>, opaque: Bool, out: modify Array<VhNode>) -> Int64 {
+    let mut first = -1
+    let mut last = -1
+    for n in from {
+        if let VyxNodeVyxElem(e) = n {
+            let i = out.length
+            let at = VhMark { line: vhAnchorLine(ba, e.attrs, lineAt(ba, e.start)), col: vhAnchorCol(ba, e.attrs) }
+            let el = htmlElement(spec, if opaque { "" } else { e.tag.text })
+            out.push(VhNode {
+                tag: e.tag.text.copy(),
+                id: vhValue(e.attrs, "id"),
+                cond: vhHasAny(e.attrs, "v-if", "v-else-if", "v-else"),
+                loop: vhHas(e.attrs, "v-for"),
+                idAt: vhMarkOf(ba, e.attrs, "id", at),
+                at: at,
+                is: vhCategories(vhListOf(el.is), e.attrs),
+                known: opaque == false && specFlag(el.opaque) == false && spec.elements.has(e.tag.text),
+                holds: vhListOf(el.holds),
+                never: vhListOf(el.never),
+                within: vhListOf(el.within),
+                kid: -1,
+                next: -1,
+            })
+            if last < 0 {
+                first = i
+            } else {
+                out[last].next = i
+            }
+            last = i
+            if let Some(kids) = e.body {
+                let kid = vhPlant(spec, kids.nodes, ba, opaque || specFlag(el.opaque), out)
+                out[i].kid = kid
+            }
+        }
+    }
+    return first
+}
+
+/// A list the data may leave out.
+fn vhListOf(list: Option<Array<String>>) -> Array<String> {
+    return match list {
+        Some(xs) => xs.copy(),
+        None => [],
+    }
+}
+
+/// The categories of `is` that hold for an element with `attrs`, as `@name`. A bound
+/// value is unknown here, so a category its value would refuse does not hold.
+fn vhCategories(is: Array<String>, attrs: Array<vx.VyxAttr>) -> Array<String> {
+    let mut out: Array<String> = []
+    for c in is {
+        let words = c.split(" ")
+        let holds = words.length < 3 || (if words[1] == "if" { vhHas(attrs, words[2]) } else { vhRulesOut(attrs, words[2]) })
+        if holds {
+            out.push("@" + words[0])
+        }
+    }
+    return out
+}
+
+/// Whether `attrs` rules out `test`, a `name=value`: the attribute is absent, or it
+/// has a static value that differs.
+fn vhRulesOut(attrs: Array<vx.VyxAttr>, test: String) -> Bool {
+    let pair = test.split("=")
+    let has = vhValue(attrs, pair[0])
+    return vhHas(attrs, pair[0]) == false || (has != "" && has != pair[1])
+}
+
+/// Whether `list` names the element `n` or one of its categories.
+fn vhNames(list: Array<String>, n: VhNode) -> Bool {
+    if list.includes(n.tag) {
+        return true
+    }
+    for c in n.is {
+        if list.includes(c) {
+            return true
+        }
+    }
+    return false
+}
+
+/// The index of the component `tag` in `set`, or -1: a component is a sibling file.
+fn vhCallee(set: Array<VhTree>, tag: String) -> Int64 {
+    let mut i = 0
+    while i < set.length {
+        if set[i].tag == tag {
+            return i
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+/// Whether the walk at `at` is already inside a call of `callee`. The chain of calls
+/// that opened this template holds each file once, so the walk ends.
+fn vhCalling(callee: Int64, at: VhAt, frames: Array<VhFrame>) -> Bool {
+    let mut tree = at.tree
+    let mut f = at.frame
+    while f >= 0 {
+        if tree == callee {
+            return true
+        }
+        tree = frames[f].from.tree
+        f = frames[f].from.frame
+    }
+    return tree == callee
+}
+
+/// Walks the page a template renders: the siblings from `first`, each component call
+/// replaced by its template and each `<slot/>` by the caller's children. A finding is
+/// raised in the file that puts its two elements together, and only there: a fault
+/// inside one component is that component's.
+fn vhWalk(set: Array<VhTree>, first: Int64, at: VhAt, open: modify Array<VhOpen>, frames: modify Array<VhFrame>, ids: modify Array<VhId>, out: modify Array<Finding>) {
+    let mut i = first
+    while i >= 0 {
+        let n = set[at.tree].nodes[i].copy()
+        let site = if at.site < 0 { i } else { at.site }
+        let here = VhAt {
+            tree: at.tree,
+            frame: at.frame,
+            site: at.site,
+            loop: at.loop || n.loop,
+            cond: at.cond || n.cond,
+        }
+        let callee = vhCallee(set, n.tag)
+        if n.tag == "slot" {
+            if at.frame >= 0 {
+                let f = frames[at.frame].copy()
+                let back = VhAt {
+                    tree: f.from.tree,
+                    frame: f.from.frame,
+                    site: f.from.site,
+                    loop: here.loop,
+                    cond: here.cond || f.from.cond,
+                }
+                vhWalk(set, f.kid, back, open, frames, ids, out)
+            }
+        } else if callee >= 0 {
+            if vhCalling(callee, at, frames) == false {
+                frames.push(VhFrame { kid: n.kid, from: here.copy() })
+                let inner = VhAt { tree: callee, frame: frames.length - 1, site: site, loop: here.loop, cond: here.cond }
+                vhWalk(set, set[callee].top, inner, open, frames, ids, out)
+                frames.pop()
+            }
+        } else {
+            let by = if at.site < 0 { "" } else { set[at.tree].tag.copy() }
+            let mine = VhOpen {
+                tag: n.tag.copy(),
+                by: by,
+                site: site,
+                known: n.known,
+                passes: n.is.includes("@transparent"),
+                holds: n.holds.copy(),
+                never: n.never.copy(),
+            }
+            let said = vhMisplaced(n, mine, open)
+            let root = if frames.length == 0 { at.tree } else { frames[0].from.tree }
+            if said != "" {
+                let mark = set[root].nodes[site].at
+                out.push(Finding { code: "html/content-model", dflt: Error, line: mark.line, col: mark.col, message: said })
+            }
+            if n.id != "" {
+                let mark = if at.site < 0 { n.idAt } else { set[root].nodes[site].at }
+                vhIdOnce(n.id, mine, here, mark, ids, out)
+            }
+            open.push(mine)
+            vhWalk(set, n.kid, here, open, frames, ids, out)
+            open.pop()
+        }
+        i = n.next
+    }
+}
+
+/// A place in the checked file a finding anchors at.
+type VhMark = { line: Int64, col: Int64 }
+
+/// `<tag>`, and the component that wrote it when the checked file did not.
+fn vhShown(o: VhOpen) -> String {
+    return if o.by == "" { "`<\{o.tag}>`" } else { "`<\{o.tag}>` (from `<\{o.by}>`)" }
+}
+
+/// Why the element `n`, seen as `mine`, may not stand inside `open`, or `""`. A pair
+/// one component wrote both halves of is that component's to report.
+fn vhMisplaced(n: VhNode, mine: VhOpen, open: Array<VhOpen>) -> String {
+    if open.length == 0 {
+        return ""
+    }
+    let parent = open.length - 1
+    if n.within.length > 0 {
+        if open[parent].known && open[parent].passes == false && open[parent].site != mine.site && n.within.includes(open[parent].tag) == false {
+            return "\{vhShown(mine)} stands in \{vhShown(open[parent])}, and HTML allows it only in \{vhList(n.within)}; a browser moves it or drops its tag"
+        }
+        return ""
+    }
+    // An element that names no category is a removed or a custom one.
+    if n.is.length == 0 {
+        return ""
+    }
+    // A transparent element holds what its own parent may hold.
+    let mut p = parent
+    while p >= 0 && open[p].passes {
+        p = p - 1
+    }
+    if p >= 0 && open[p].holds.length > 0 && open[p].site != mine.site && vhNames(open[p].holds, n) == false {
+        return "\{vhShown(open[p])} may not hold \{vhShown(mine)}; it holds \{vhList(open[p].holds)}, and a browser that reads the page builds another tree"
+    }
+    for o in open {
+        if o.site != mine.site && vhNames(o.never, n) {
+            return "\{vhShown(mine)} is inside \{vhShown(o)}, which may hold none at any depth; a click or a reader cannot tell the two apart"
+        }
+    }
+    return ""
+}
+
+/// `li`, `script` as "`<li>` or `<script>`", and a category as "phrasing content".
+fn vhList(names: Array<String>) -> String {
+    let mut out = ""
+    let mut i = 0
+    while i < names.length {
+        if i > 0 {
+            out = out + (if i == names.length - 1 { " or " } else { ", " })
+        }
+        out = out + (if names[i].startsWith("@") { vhSlice(names[i], 1, names[i].byteLength) + " content" } else { "`<\{names[i]}>`" })
+        i = i + 1
+    }
+    return out
+}
+
+/// Reports the static id `id` of `mine` where the page may render it more than once:
+/// a `v-for` repeats it, or another node of the checked file has it and no condition
+/// guards either.
+fn vhIdOnce(id: String, mine: VhOpen, at: VhAt, mark: VhMark, ids: modify Array<VhId>, out: modify Array<Finding>) {
+    let mut why = if at.loop { "a `v-for` renders it once per row" } else { "" }
+    if at.cond == false {
+        for x in ids {
+            if x.id == id && x.site != mine.site {
+                why = "another element of this page has it"
+            }
+        }
+        ids.push(VhId { id: id.copy(), site: mine.site })
+    }
+    if why != "" {
+        out.push(Finding {
+            code: "a11y/dup-id",
+            dflt: Warning,
+            line: mark.line,
+            col: mark.col,
+            message: "`id=\"\{id}\"` on \{vhShown(mine)} is not unique: \{why}; write `:id` with the row key or a prop in it",
+        })
+    }
+}
+
 fn vhNodes(
     nodes: Array<vx.VyxNode>,
     spec: HtmlSpec,
     ba: Array<UInt8>,
-    inFor: Bool,
     inLabel: Bool,
     inForm: Bool,
     inForeign: Bool,
@@ -176,9 +480,9 @@ fn vhNodes(
             // `<slot/>` is where a caller's markup goes, which its own file checks.
             if e.tag.text != "slot" {
                 if let Some(kids) = e.body {
-                    vhElem(e, kids.nodes, spec, ba, inFor, inLabel, inForm, inForeign, out)
+                    vhElem(e, kids.nodes, spec, ba, inLabel, inForm, inForeign, out)
                 } else {
-                    vhElem(e, [], spec, ba, inFor, inLabel, inForm, inForeign, out)
+                    vhElem(e, [], spec, ba, inLabel, inForm, inForeign, out)
                 }
             }
         }
@@ -191,7 +495,6 @@ fn vhElem(
     kids: Array<vx.VyxNode>,
     spec: HtmlSpec,
     ba: Array<UInt8>,
-    inFor: Bool,
     inLabel: Bool,
     inForm: Bool,
     inForeign: Bool,
@@ -203,13 +506,12 @@ fn vhElem(
     // A component call renders markup its tag name does not reveal; its own
     // file is checked on its own terms, so only its children are walked.
     if isComp == false {
-        vhElemRules(tag, attrs, kids, spec, lineAt(ba, e.start), ba, inFor, inLabel, inForm, inForeign, out)
+        vhElemRules(tag, attrs, kids, spec, lineAt(ba, e.start), ba, inLabel, inForm, inForeign, out)
     }
     vhNodes(
         kids,
         spec,
         ba,
-        inFor || vhHas(attrs, "v-for"),
         inLabel || tag == "label",
         inForm || tag == "form",
         inForeign || tag == "svg" || tag == "math",
@@ -226,7 +528,6 @@ fn vhElemRules(
     spec: HtmlSpec,
     line: Int64,
     ba: Array<UInt8>,
-    inFor: Bool,
     inLabel: Bool,
     inForm: Bool,
     inForeign: Bool,
@@ -295,17 +596,6 @@ fn vhElemRules(
                 line: v.line,
                 col: v.col,
                 message: "`tabindex=\"\{v.text}\"` reorders focus for the whole page; use `0`, or `-1` for a programmatic target",
-            })
-        }
-        // a11y/dup-id. A `v-for` body renders once per row, so a static id is
-        // duplicated by construction.
-        if a.name.text == "id" && vyxDyn(a) == false && v.text != "" && (inFor || vhHas(attrs, "v-for")) {
-            out.push(Finding {
-                code: "a11y/dup-id",
-                dflt: Warning,
-                line: v.line,
-                col: v.col,
-                message: "`id=\"\{v.text}\"` is inside a `v-for`, so every row renders the same id; write `:id` with the row key in it",
             })
         }
         // sec/blank-target. Browsers imply `noopener`; the rule is about the
@@ -506,17 +796,6 @@ fn vhElemRules(
             message: "`<input>` has no `type`, so the browser makes it `text`; write the type you mean",
         })
     }
-    // html/prefer-tbody. The browser inserts the missing `<tbody>`, so every
-    // `table > tr` selector misses.
-    if tag == "table" && vhHasDirectRow(kids) {
-        out.push(Finding {
-            code: "html/prefer-tbody",
-            dflt: Error,
-            line: aLine,
-            col: aCol,
-            message: "`<table>` holds `<tr>` directly; the browser inserts a `<tbody>` anyway, so write one",
-        })
-    }
     // html/void-content. `.vyx` accepts `<img>x</img>`, but a browser renders
     // `<img>x`: the content leaves the element.
     if specFlag(el.void) && vhHasContent(kids) {
@@ -573,24 +852,6 @@ fn vhIsNameable(tag: String, attrs: Array<vx.VyxAttr>) -> Bool {
     }
     let ty = vhValue(attrs, "type")
     return ty != "hidden" && ty != "submit" && ty != "reset" && ty != "button" && ty != "image"
-}
-
-/// Whether a `<tr>` is a direct child. Rows inside `<thead>`, `<tbody>` or
-/// `<tfoot>` are that section's children.
-fn vhHasDirectRow(kids: Array<vx.VyxNode>) -> Bool {
-    for k in kids {
-        if vhIsRow(k) {
-            return true
-        }
-    }
-    return false
-}
-
-fn vhIsRow(n: vx.VyxNode) -> Bool {
-    if let VyxNodeVyxElem(e) = n {
-        return e.tag.text == "tr"
-    }
-    return false
 }
 
 /// The URL attribute that must carry an `integrity` here, or `""` for an
@@ -781,6 +1042,17 @@ fn vhNodeHasContent(n: vx.VyxNode) -> Bool {
     return true
 }
 
+/// The place of the attribute `name`, or `otherwise` when it is absent.
+fn vhMarkOf(ba: Array<UInt8>, attrs: Array<vx.VyxAttr>, name: String, otherwise: VhMark) -> VhMark {
+    for a in attrs {
+        if vyxEvt(a) == false && a.name.text == name {
+            let v = vyxAttrValue(ba, a)
+            return VhMark { line: v.line, col: v.col }
+        }
+    }
+    return otherwise.copy()
+}
+
 /// The first attribute's line, or `line` when there is none. An element has no column
 /// here, and the first attribute is on the tag.
 fn vhAnchorLine(ba: Array<UInt8>, attrs: Array<vx.VyxAttr>, line: Int64) -> Int64 {
@@ -799,7 +1071,10 @@ fn vhAnchorCol(ba: Array<UInt8>, attrs: Array<vx.VyxAttr>) -> Int64 {
 
 /// The reports `vhCheck` writes, as text a test can read.
 gen fn checkText(p: HintPolicy, src: String, file: String) -> String {
-    return findingsText(earned(p, src, vhFindings(p, htmlSpec(), src)), file)
+    let spec = htmlSpec()
+    let mut set: Array<VhTree> = []
+    set.push(vhTree(spec, "Page", file, src))
+    return findingsText(earned(p, src, vhFindings(p, spec, set, 0)), file)
 }
 
 /// A one-element template around `markup`, checked with no policy.
@@ -875,6 +1150,68 @@ test "a static id inside a v-for fires; outside one, or bound, it does not" {
     assert(fires("<ul><li><b id=\"row\">x</b></li></ul>", "a11y/dup-id") == false)
 }
 
+test "the same id twice on a page fires, unless a condition guards one" {
+    assert(fires("<div><b id=\"x\">1</b><i id=\"x\">2</i></div>", "a11y/dup-id"))
+    assert(fires("<div><b v-if=\"on\" id=\"x\">1</b><i v-else id=\"x\">2</i></div>", "a11y/dup-id") == false)
+}
+
+test "an element where HTML does not allow it fires; its allowed places do not" {
+    assert(fires("<p>a<div>b</div></p>", "html/content-model"))
+    assert(fires("<p>a<b>b</b></p>", "html/content-model") == false)
+    assert(fires("<table><tr><td>1</td></tr></table>", "html/content-model"))
+    assert(fires("<table><tbody><tr><td>1</td></tr></tbody></table>", "html/content-model") == false)
+    assert(fires("<div><li>x</li></div>", "html/content-model"))
+    assert(fires("<ul><li>x</li></ul>", "html/content-model") == false)
+    assert(fires("<button type=\"button\"><b><a href=\"/x\">x</a></b></button>", "html/content-model"))
+    assert(fires("<button type=\"button\"><b><a>x</a></b></button>", "html/content-model") == false)
+}
+
+test "a transparent element holds what its parent may hold" {
+    assert(fires("<div><a href=\"/x\"><div>x</div></a></div>", "html/content-model") == false)
+    assert(fires("<p><a href=\"/x\"><div>x</div></a></p>", "html/content-model"))
+}
+
+test "a hidden input is not interactive, and a bound type is not judged" {
+    assert(fires("<a href=\"/x\"><input type=\"text\" aria-label=\"q\"/></a>", "html/content-model"))
+    assert(fires("<a href=\"/x\"><input type=\"hidden\"/></a>", "html/content-model") == false)
+    assert(fires("<a href=\"/x\"><input :type=\"kind\" aria-label=\"q\"/></a>", "html/content-model") == false)
+}
+
+test "the content of svg follows no HTML rule" {
+    assert(fires("<p><svg><title>t</title><a href=\"/x\"><g/></a></svg></p>", "html/content-model") == false)
+}
+
+/// The reports for `Page.vyx` holding `page`, beside a `Part.vyx` holding `part`.
+gen fn beside(part: String, page: String) -> String {
+    let spec = htmlSpec()
+    let mut set: Array<VhTree> = []
+    set.push(vhTree(spec, "Part", "Part.vyx", "<template>\n" + part + "\n</template>\n"))
+    set.push(vhTree(spec, "Page", "Page.vyx", "<template>\n" + page + "\n</template>\n"))
+    return findingsText(earned(noPolicy(), set[1].src, vhFindings(noPolicy(), spec, set, 1)), "Page.vyx")
+}
+
+test "a component is judged where it is placed, and its slot where it is written" {
+    let button = "<button type=\"button\"><slot/></button>"
+    assert(beside(button, "<a href=\"/x\"><Part>go</Part></a>").contains("`<button>` (from `<Part>`) is inside `<a>`"))
+    assert(beside(button, "<Part><a href=\"/x\">go</a></Part>").contains("`<a>` is inside `<button>` (from `<Part>`)"))
+    assert(beside(button, "<div><Part>go</Part></div>") == "")
+}
+
+test "a fault inside a component is reported in its own file only" {
+    assert(beside("<p><div>x</div></p>", "<Part/>") == "")
+}
+
+test "a component's static id fires where the page repeats the component" {
+    let field = "<b id=\"f\">x</b>"
+    assert(beside(field, "<div><Part/><Part/></div>").contains("a11y/dup-id"))
+    assert(beside(field, "<ul><li v-for=\"r in rows\" :key=\"r\"><Part/></li></ul>").contains("a11y/dup-id"))
+    assert(beside(field, "<div><Part/></div>") == "")
+}
+
+test "a component that calls itself is walked once" {
+    assert(beside("<div><Part/></div>", "<Part/>") == "")
+}
+
 test "target=_blank without noreferrer fires" {
     assert(fires("<a href=\"/x\" target=\"_blank\">x</a>", "sec/blank-target"))
     assert(fires("<a href=\"/x\" target=\"_blank\" rel=\"noopener noreferrer\">x</a>", "sec/blank-target") == false)
@@ -935,14 +1272,6 @@ test "an input without type fires; any type, static or bound, does not" {
     assert(fires("<input name=\"q\" id=\"q\" type=\"search\"/>", "html/input-type") == false)
     assert(fires("<input name=\"q\" id=\"q\" :type=\"kind\"/>", "html/input-type") == false)
     assert(fires("<textarea id=\"q\"></textarea>", "html/input-type") == false)
-}
-
-test "a tr directly inside a table fires; one inside thead, tbody or tfoot does not" {
-    assert(fires("<table><tr><td>1</td></tr></table>", "html/prefer-tbody"))
-    assert(fires("<table><tbody><tr><td>1</td></tr></tbody></table>", "html/prefer-tbody") == false)
-    assert(fires("<table><thead><tr><th scope=\"col\">N</th></tr></thead></table>", "html/prefer-tbody") == false)
-    assert(fires("<table><tfoot><tr><td>1</td></tr></tfoot></table>", "html/prefer-tbody") == false)
-    assert(fires("<div><table><tbody><tr><td>1</td></tr></tbody></table></div>", "html/prefer-tbody") == false)
 }
 
 test "content inside a void element fires; a self-closed void does not" {

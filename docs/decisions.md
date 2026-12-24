@@ -435,6 +435,8 @@ pull request.
 - `std/args` is the minimal argv reader. `std/cli` makes a record type the command: `@cli` on one declaration writes its parse and help beside it, `@Opt` on a field names its short flag, and there is no `--version`. A generator form `cli("./m")` is gone: one form per generator (decided 2026-11-25 by the user).
 - A lint rule is a library (`std/hints`, `std/vyx-hints`), fires only when it is certain, and is waived by `vyrn-ignore <code>` in the input. No lint framework or `vyrn lint`.
 - What HTML allows is data, `std/htmlspec.json`, which `std/htmlspec` types. A rule asks the data for a category or an attribute and names no element of its own.
+- `std/vyx-hints` judges nesting and ids on the page a component renders, each call replaced by its template and each `<slot/>` by the caller's children, and reports in the file that joins the two elements. A fault inside one component is reported in that component only.
+- The component library uses the browser's own behaviour first (`<details>`, `<dialog>`, `popover`), its server HTML works with no script, and its variants are data. The design is `docs/design/components.md`.
 - Typed RPC is a library of generators over an ordinary module. An `Err` return is a 200; 422 is reserved for request validation.
 - Each RPC path is derived as `/_/{module}/{name}`. Overrides are data (`rpc.json`), and colliding paths are errors.
 - A procedure is serializable only if the compiler's codec can encode its types. A `Stream` is refused by name and pointed at SSE or WebSocket.

@@ -1908,7 +1908,7 @@ site/app/code.vyrn	0	cbf29ce484222325	20	18	a5bed5e0214ebb64
 site/app/demo.vyrn	0	cbf29ce484222325	20	18	672c9e47bcf13bd3
 site/app/demohl.vyrn	0	cbf29ce484222325	20	18	aedbd38fd9e4bb3c
 site/app/deps.vyrn	0	cbf29ce484222325	20	18	e877728d7ac30f29
-site/app/docs.vyrn	0	cbf29ce484222325	20	18	7514d241a35c3901
+site/app/docs.vyrn	0	cbf29ce484222325	20	18	8e77e0980cb37c16
 site/app/docshell.vyrn	0	cbf29ce484222325	20	18	06bf3c4eea276830
 site/app/editors.vyrn	0	cbf29ce484222325	20	19	831143f0d55bcd57
 site/app/facts.vyrn	0	cbf29ce484222325	20	17	8cdac04af0a0d830
@@ -2038,6 +2038,6 @@ std/ui.vyrn	0	cbf29ce484222325	20	18	49b72c4411fb7145
 std/uint32.vyrn	0	cbf29ce484222325	20	16	e65e3495154c3621
 std/uint64.vyrn	0	cbf29ce484222325	20	16	e97141993a27e8f5
 std/von.vyrn	0	cbf29ce484222325	20	19	1ab3a7026d734f9b
-std/vyx-hints.vyrn	0	cbf29ce484222325	20	18	7befcfcd422c242b
+std/vyx-hints.vyrn	0	cbf29ce484222325	20	17	e5d36f612580bbd7
 std/vyx.editor.vyrn	0	cbf29ce484222325	20	17	5385fd9f8be7e676
 std/vyx.vyrn	0	cbf29ce484222325	20	15	539556b1448a1dc2

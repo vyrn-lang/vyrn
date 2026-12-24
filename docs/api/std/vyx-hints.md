@@ -25,11 +25,10 @@ import * as _hints from vyxHintsConfigured("./app/widgets", "./vyrn.json")
 ```
 
 Only rules the templates' own text decides are here, and what HTML allows is
-data, `std/htmlspec`. A rule that needs a rendered
-page, the author's intent, or a view across component boundaries would
-fire when unsure. Nine rules are errors: `sec/inline-handler`,
-`sec/unsafe-url`, and seven `html-validate` ports that keep its `"error"`
-preset severity. The rest are warnings.
+data, `std/htmlspec`. Nesting and ids are judged with every component call
+replaced by its template, so a button component inside a link is an error in
+the file that puts it there. A rule that needs a rendered page or the author's
+intent would fire when unsure.
 
 ## vyxHints
 
