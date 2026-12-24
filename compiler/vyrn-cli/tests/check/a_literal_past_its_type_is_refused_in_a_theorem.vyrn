@@ -1,0 +1,16 @@
+// A literal in a claim fits its type, as one in a body does.
+import { Int } from "std/logic"
+
+theorem past(a: UInt8) where a == 300 ==> a == 300 {
+    intro(h)
+    exact h
+}
+
+theorem signed(a: Int64) where a == 18446744073709551615 ==> a == a {
+    intro(h)
+    rfl
+}
+
+fn main() -> Int64 {
+    return 0
+}
