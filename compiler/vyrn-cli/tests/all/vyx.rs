@@ -1134,8 +1134,8 @@ fn an_unchanged_rebuild_regenerates_no_provider() {
     let after_first = stamp(&cache);
     assert_eq!(
         after_first.len(),
-        6,
-        "one entry for the template, one per tag, std/vyx's grammar and catalogue, and the message grammar the catalogue reads: {after_first:?}"
+        9,
+        "one entry for the template, one per tag, std/vyx's grammar and catalogue, the message grammar the catalogue reads, and std/htmlspec's file, its decoder and its flags: {after_first:?}"
     );
     let second = build();
     assert_eq!(first, second, "the cached rebuild rendered differently");
@@ -1521,4 +1521,135 @@ fn a_style_block_warns_of_undefined_classes_and_unused_rules() {
         "{out}"
     );
     assert_eq!(out.matches("warning:").count(), 2, "{out}");
+}
+
+/// A project of `<Btn>` and a page that calls it with `call` as its whole markup.
+fn button_project(tag: &str, call: &str) -> PathBuf {
+    let dir = scratch(tag);
+    write(
+        &dir.join("size.vyrn"),
+        r#"import { AttrText } from "std/attr"
+
+export type Size = enum { Small, Medium }
+
+impl AttrText for Size {
+    fn attrText(self) -> Option<String> {
+        return match self {
+            Small => Some("sm"),
+            Medium => None,
+        }
+    }
+}
+"#,
+    );
+    write(
+        &dir.join("c/Btn.vyx"),
+        r#"<script>
+import { Size } from "../size"
+
+props {
+    size: Size = Medium,
+    label: Option<String> = None,
+    sep: String = ", = }",
+    disabled: Bool = false,
+    kind: String,
+}
+</script>
+<template><button class="btn" :data-size="size" :title="label" :disabled="disabled">{{ kind }}{{ sep }}<slot/></button></template>
+"#,
+    );
+    write(
+        &dir.join("c/Page.vyx"),
+        &format!("<script>\nprops {{ here: Bool }}\n</script>\n<template>\n{call}\n</template>\n"),
+    );
+    write(
+        &dir.join("app.vyrn"),
+        r#"import { components } from "std/vyx"
+import { page } from components("./c")
+import { toHtmlString } from "std/html"
+import { print } from "std/io"
+
+fn main() -> Int64 {
+    print(toHtmlString(page(true)))
+    return 0
+}
+"#,
+    );
+    dir
+}
+
+#[test]
+fn a_prop_left_out_takes_its_default_and_an_empty_attribute_is_left_out() {
+    let dir = button_project("propdefault", "<Btn kind=\"a\">x</Btn>");
+    let (ok, out) = run_app(&dir);
+    assert!(ok, "{out}");
+    assert_eq!(
+        out.trim(),
+        r#"<button class="btn">a, = }x</button>"#,
+        "{out}"
+    );
+}
+
+#[test]
+fn a_tag_passes_its_class_events_and_hyphenated_attributes_to_the_root() {
+    let dir = button_project(
+        "passthrough",
+        r#"<Btn kind="b" :size="Small" disabled class="wide" aria-pressed="true" :aria-current='if here { Some("page") } else { None }' @click="go(3)"/>"#,
+    );
+    let (ok, out) = run_app(&dir);
+    assert!(ok, "{out}");
+    assert_eq!(
+        out.trim(),
+        r#"<button class="btn wide" data-size="sm" disabled="" aria-pressed="true" aria-current="page" data-on-click="go" data-arg-click="3">b, = }</button>"#,
+        "{out}"
+    );
+}
+
+#[test]
+fn a_misused_attribute_is_refused_at_its_tag() {
+    for (tag, call, says) in [
+        (
+            "propunknown",
+            r#"<Btn kind="a" szie="x"/>"#,
+            "`<Btn>` has no prop `szie`",
+        ),
+        ("propmissing", "<Btn/>", "`<Btn>` is given no `kind`"),
+        (
+            "proptype",
+            r#"<Btn kind="a" :disabled='"no"'/>"#,
+            "argument 4 expects Bool, found String",
+        ),
+        (
+            "flagtype",
+            r#"<button :disabled='"false"'>x</button>"#,
+            "expects Bool, found String",
+        ),
+        (
+            "attrtype",
+            "<b :title='1.5'>x</b>",
+            "does not satisfy `AttrText`",
+        ),
+    ] {
+        let dir = button_project(tag, call);
+        let (ok, out) = run_app(&dir);
+        assert!(!ok, "{call} compiled:\n{out}");
+        assert!(out.contains(says), "{call}: {out}");
+        assert!(out.contains("Page.vyx:5:"), "{call} is not placed: {out}");
+    }
+}
+
+#[test]
+fn a_page_parameter_takes_no_default() {
+    let dir = scratch("paramdefault");
+    write(
+        &dir.join("routes/index.vyx"),
+        "<script>\nparams { id: String = \"x\" }\n</script>\n<template><p>{{ params.id }}</p></template>\n",
+    );
+    write(
+        &dir.join("app.vyrn"),
+        "import { pages } from \"std/ui\"\nimport { route } from pages(\"./routes\")\n\nfn main() -> Int64 {\n    return 0\n}\n",
+    );
+    let (ok, out) = run_app(&dir);
+    assert!(!ok, "a default in `params` compiled:\n{out}");
+    assert!(out.contains("a `params` entry has a default"), "{out}");
 }

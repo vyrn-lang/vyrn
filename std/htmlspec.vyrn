@@ -8,6 +8,7 @@
 
 import { embedFile } from "std/embed"
 import { embedded } from embedFile("std/htmlspec.json")
+import { join } from "std/code"
 import { panic, assert, assertEq } from "std/assert"
 
 /// One element. A missing field states no fact.
@@ -32,11 +33,12 @@ export type HtmlElement = {
 }
 
 /// The whole vocabulary: `attrs` are the global attributes, `aria` the closed ARIA
-/// set, `handlers` the inline script handlers and `urls` the attributes that hold a URL.
+/// set, `flags` the attributes HTML reads by their presence alone, `handlers` the inline script handlers and `urls` the attributes that hold a URL.
 export type HtmlSpec = {
     export elements: Map<String, HtmlElement>,
     export attrs: Array<String>,
     export aria: Array<String>,
+    export flags: Array<String>,
     export handlers: Array<String>,
     export urls: Array<String>,
 }
@@ -48,6 +50,16 @@ export fn htmlSpec() -> HtmlSpec {
         Valid(s) => s,
         Invalid(issues) => panic("htmlspec: std/htmlspec.json: \{issues[0].path}: \{issues[0].message}"),
     }
+}
+
+/// Writes `isHtmlFlag(name) -> Bool`, whether HTML reads the attribute `name` by its
+/// presence alone. A generator asks it without decoding the file again.
+export gen fn htmlFlags() -> Code {
+    let mut names: Array<Code> = []
+    for f in htmlSpec().flags {
+        names.push(vyrn"\{f}")
+    }
+    return vyrn"export fn isHtmlFlag(name: String) -> Bool { return [\{join(names, vyrn", ")}].includes(name) }"
 }
 
 /// Whether `list` holds `name`. A missing list holds nothing.

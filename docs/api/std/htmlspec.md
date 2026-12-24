@@ -26,11 +26,11 @@ descendants refused at any depth, and the parents allowed. The contents of an
 ## HtmlSpec
 
 ```vyrn
-type HtmlSpec = { elements: Map<String, HtmlElement>, attrs: Array<String>, aria: Array<String>, handlers: Array<String>, urls: Array<String> }
+type HtmlSpec = { elements: Map<String, HtmlElement>, attrs: Array<String>, aria: Array<String>, flags: Array<String>, handlers: Array<String>, urls: Array<String> }
 ```
 
 The whole vocabulary: `attrs` are the global attributes, `aria` the closed ARIA
-set, `handlers` the inline script handlers and `urls` the attributes that hold a URL.
+set, `flags` the attributes HTML reads by their presence alone, `handlers` the inline script handlers and `urls` the attributes that hold a URL.
 
 ## htmlSpec
 
@@ -40,6 +40,15 @@ fn htmlSpec() -> HtmlSpec
 
 The facts of `std/htmlspec.json`. It decodes the file on each call, so a caller
 asks once and passes the answer on.
+
+## htmlFlags
+
+```vyrn
+fn htmlFlags() -> Code
+```
+
+Writes `isHtmlFlag(name) -> Bool`, whether HTML reads the attribute `name` by its
+presence alone. A generator asks it without decoding the file again.
 
 ## specHas
 

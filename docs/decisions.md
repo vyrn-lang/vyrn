@@ -456,6 +456,8 @@ pull request.
 - The DOM diff runs in wasm and crosses as a list of patch operations in a fixed order, so a naive applier is correct.
 - `.vyx` templates use one Vue-flavoured grammar: `{{ }}`, `v-if`, `v-for` with a required `:key`, `:attr`, `@event`, `<slot/>`. No `v-model`.
 - `std/vyx` names no component. Every capitalized tag is a sibling `.vyx` file or an imported provider, so it is not a framework.
+- A `.vyx` attribute's text is its value's `std/attr:AttrText`, and `None` leaves it out. An attribute HTML reads by presence takes a `Bool` only, since `disabled="false"` disables; the list is `flags` in `std/htmlspec.json`.
+- A component's tag takes its props, and passes `class`, `@event` and hyphenated names to the component's root element. Any other name is refused as a misspelled prop. A prop with a default may be left out; a page's `params` take none.
 - `std/vyx`'s public API is `components`, `componentsThemed`, the `Component` contract and the read-only template tree (`vyxParseTemplate`, `VyxTemplate`, and the types `std/vyx.syntax` writes) for generators and tools. What only `std/ui` needs is `export to` it, the generators its router imports included (`vyxPage`, `vyxLayout`, `vyxError` and their themed and client forms); a user mounts a page through `pages`.
 - Pages declare data through `export fn data()` returning `Query`, `Lazy`, `ParamQuery` or `ParamLazy`, and head through `export fn head()`. Laziness is in the type name.
 - A layout is the nearest `layout.vyx`; a load failure renders the nearest `error.vyx`.

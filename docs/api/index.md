@@ -4,6 +4,7 @@
 - [std/arith](std/arith.md) — Arithmetic in the logic, proved in Vyrn: the laws a number type states, and the theorems the `ring` and `omega` tactics rest on.
 - [std/arrays](std/arrays.md) — Higher-order array helpers such as `any` and `sortBy`, and std's impls of
 - [std/assert](std/assert.md) — `panic`, which ends the program, and the checks a `test` block runs.
+- [std/attr](std/attr.md) — What a bound `.vyx` attribute may hold, and how it lands on an element.
 - [std/bench](std/bench.md) — The runtime the `vyrn bench` transform links against.
 - [std/bodymodel](std/bodymodel.md) — The model of a function body: what a run of its statements does, what must
 - [std/cli](std/cli.md) — The command line is a record type, and `@cli` writes its parser and help.

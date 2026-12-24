@@ -13,7 +13,8 @@ layouts and error pages through `vyxPage`, `vyxLayout` and `vyxError`.
 
 A `.vyx` file has three sections:
   <script>   -- optional: a `props { name: Type, ... }` block (the view fn's
-               parameters), `import` lines (copied as written, so a
+               parameters; `name: Type = expr` may be left out of a call),
+               `import` lines (copied as written, so a
                relative path resolves beside the `.vyx`; a name a sibling
                already imports from the same path is dropped), and plain
                `fn`/`let`/`type` helpers (module-private).
@@ -54,10 +55,15 @@ Template grammar (Vue-flavored):
                                 sibling (whitespace and comments between are
                                 fine)
   v-for="x in expr"  (+ required :key="expr")   -> keyed loop
-  :name="expr"  (incl. :class, :value)          -> dynamic attribute
+  :name="expr"  (incl. :class, :value)          -> dynamic attribute: the text of
+                                any `std/attr:AttrText`, and nothing for `None`;
+                                a `Bool` for one HTML reads by presence (`disabled`)
   name="..."                  -> static attribute (`class` is checked when
                                 themed)
-  <Capitalized :p="e" q="s"/> / <Capitalized>...</Capitalized>  -> component call
+  <Capitalized :p="e" q="s" r/> / <Capitalized>...</Capitalized>  -> component
+                                call: a prop by its name, `true` for a bare one;
+                                `class`, `@event` and a hyphenated attribute that
+                                is no prop land on the component's root element
   @click="handler" / @click="handler(scalar)" (also @input/@change/@submit/...)
                               -> On(event, "handler", (scalar).toString())
 

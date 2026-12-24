@@ -21,6 +21,9 @@ arrays	ArrayN.replace	-> self.length == old(self.length)	-> self[i] == v	-> all(
 assert	panic
 assert	assert
 assert	assertEq
+attr	bindAttr
+attr	bindFlag
+attr	adorn
 bench	minOf
 bench	mean
 bench	median
@@ -116,6 +119,7 @@ html	diff
 html	document
 html	withAttr
 htmlspec	htmlSpec
+htmlspec	htmlFlags
 htmlspec	specHas
 htmlspec	specFlag
 htmlspec	htmlElement
