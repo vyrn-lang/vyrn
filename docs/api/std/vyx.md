@@ -21,7 +21,8 @@ A `.vyx` file has three sections:
                relative path resolves beside the `.vyx`; a name a sibling
                already imports from the same path is dropped), and plain
                `fn`/`let`/`type` helpers (module-private).
-  <template> -- exactly one root element, compiled to the view fn body.
+  <template> -- exactly one root element, compiled to the view fn body. A `v-if`
+               with a `v-else` is a root too: each branch is one.
   <style>    -- optional, last: CSS scoped to the component. A component with a
                block stamps `data-v-<id>` on every element its template writes,
                where `id` is 8 hex digits of the FNV-1a hash of the file's

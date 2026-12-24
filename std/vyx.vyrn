@@ -19,7 +19,8 @@
 ///                relative path resolves beside the `.vyx`; a name a sibling
 ///                already imports from the same path is dropped), and plain
 ///                `fn`/`let`/`type` helpers (module-private).
-///   <template> -- exactly one root element, compiled to the view fn body.
+///   <template> -- exactly one root element, compiled to the view fn body. A `v-if`
+///                with a `v-else` is a root too: each branch is one.
 ///   <style>    -- optional, last: CSS scoped to the component. A component with a
 ///                block stamps `data-v-<id>` on every element its template writes,
 ///                where `id` is 8 hex digits of the FNV-1a hash of the file's
@@ -2622,7 +2623,11 @@ gen fn vyxEmitRoot(root: VyxFlow, reg: VyxRegistry, src: VyxSource, errs: modify
         VNRaw(x) => at(vyrn"return Raw(\{vyxCopy(src.path, x)})", src.path, x.line, x.col),
         VNSlot(slot, fallback) => vyxEmitRootWrap(root, reg, src, errs, imports),
         VNFill(slot, node) => vyrn"",
-        VNIf(cc, bb, ee, hh) => vyxEmitRootWrap(root, reg, src, errs, imports),
+        VNIf(conds, bodies, els, has) => if has && vyxOneEach(bodies, els) {
+            vyxEmitRootIf(conds, bodies, els, reg, src, errs, imports)
+        } else {
+            vyxEmitRootWrap(root, reg, src, errs, imports)
+        },
         VNFor(v, it, k, bd, l, c) => vyxEmitRootWrap(root, reg, src, errs, imports),
     }
 }
@@ -2646,7 +2651,30 @@ gen fn vyxEmitRootElem(tag: String, isComp: Bool, attrs: Array<vx.VyxAttr>, kids
         """
 }
 
-/// A root that is a bare `v-if`, `v-for` or `<slot/>`, pushed into a `<div>` wrapper.
+/// Whether each branch holds one node, so one of them is always the root.
+fn vyxOneEach(bodies: Array<VyxBody>, els: VyxBody) -> Bool {
+    for b in bodies {
+        if b.nodes.length != 1 {
+            return false
+        }
+    }
+    return els.nodes.length == 1
+}
+
+/// A root that is a `v-if` with a `v-else`: each branch returns its own element.
+gen fn vyxEmitRootIf(conds: Array<VyxSpan>, bodies: Array<VyxBody>, els: VyxBody, reg: VyxRegistry, src: VyxSource, errs: modify Array<VyxErr>, imports: modify Array<Code>) -> Code {
+    let mut arms: Array<Code> = []
+    let mut i = 0
+    while i < conds.length {
+        let cond = at(vyxCopy(src.path, conds[i]), src.path, conds[i].line, conds[i].col)
+        arms.push(arm(cond, vyxEmitRoot(bodies[i].nodes[0], reg, src, errs, imports)))
+        i = i + 1
+    }
+    return ifChainOr(arms, vyxEmitRoot(els.nodes[0], reg, src, errs, imports))
+}
+
+/// A root that may be no element or several (a `v-if` with no `v-else`, a `v-for` or a
+/// `<slot/>`), pushed into a `<div>` wrapper.
 gen fn vyxEmitRootWrap(root: VyxFlow, reg: VyxRegistry, src: VyxSource, errs: modify Array<VyxErr>, imports: modify Array<Code>) -> Code {
     let pushed = vyxEmitPush(root, "kr", "r", reg, src, errs, imports)
     return vyrn"""
