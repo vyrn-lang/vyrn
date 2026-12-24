@@ -408,6 +408,16 @@ pub fn line_col(src: &str, offset: usize) -> (usize, usize) {
     lines.of(src, offset)
 }
 
+/// Returns the byte offset of 1-based `line` and character column `col` of `src`,
+/// the inverse of [`line_col`]; the end of the line where the column is past it.
+pub(crate) fn offset_of(src: &str, line: usize, col: usize) -> usize {
+    let mut lines = src.split_inclusive('\n');
+    let start: usize = lines.by_ref().take(line - 1).map(str::len).sum();
+    let text = lines.next().unwrap_or("");
+    let at = text.char_indices().nth(col - 1);
+    start + at.map_or(text.len(), |(i, _)| i)
+}
+
 /// The 1-based line and character column of a byte offset, counted on from
 /// the offset asked before.
 #[derive(Clone, Copy)]
