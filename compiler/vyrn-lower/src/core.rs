@@ -2930,6 +2930,42 @@ impl<'a> Builder<'a> {
             .or_else(|| self.ty_of(e).ok().map(Cow::into_owned))
     }
 
+    /// The machine operator `op` over `vals`, typed `ret`. Outside a generic
+    /// body the checker types an operator by its operands' base. An instance
+    /// types `v + v` by what it solved `T` to: a refinement type there takes
+    /// the base's result through its constructor, which checks the rule.
+    fn operated(
+        &mut self,
+        op: Op,
+        vals: Vec<Val>,
+        ret: Option<Type>,
+        line: usize,
+        out: &mut Vec<St>,
+    ) -> Rhs {
+        let ruled = match &ret {
+            Some(t @ Type::Named(n)) if vyrn_frontend::types::built_in_key(t).is_none() => {
+                vyrn_frontend::validate::of(self.proto.types().get(n.as_str()))
+            }
+            _ => None,
+        };
+        let Some(d) = ruled else {
+            return Rhs::Prim(op, vals, ret);
+        };
+        let (callee, base) = (d.name.clone(), d.base.clone());
+        let t = self.temp(base.clone(), line);
+        self.bind(t, Rhs::Prim(op, vals, Some(base)), out);
+        Rhs::Call {
+            callee,
+            args: vec![(Arg::Val(Val::Name(t)), Capability::Consume)],
+            write_back: false,
+            kind: Callee::Named,
+            ret,
+            solved: Vec::new(),
+            targets: Vec::new(),
+            awaits: None,
+        }
+    }
+
     fn ty_of(&self, e: &Expr) -> Result<Cow<'a, Type>, Gap> {
         match self.types.get(&e.id()) {
             Some(t) => Ok(Cow::Borrowed(t)),
@@ -7368,11 +7404,10 @@ impl<'a> Builder<'a> {
             Expr::Forall { line, .. } | Expr::Bounded { line, .. } => {
                 gap("a quantifier, which the checker refuses in a body", *line)
             }
-            Expr::Unary { op, expr, .. } => Ok(Rhs::Prim(
-                Op::Un(*op),
-                vec![self.read_val(expr, out)?],
-                self.produced(e),
-            )),
+            Expr::Unary { op, expr, line, .. } => {
+                let v = self.read_val(expr, out)?;
+                Ok(self.operated(Op::Un(*op), vec![v], self.produced(e), *line, out))
+            }
             Expr::Binary {
                 op,
                 lhs,
@@ -7423,7 +7458,7 @@ impl<'a> Builder<'a> {
                         self.produced(e),
                     ));
                 }
-                Ok(Rhs::Prim(Op::Bin(*op), vec![a, b], self.produced(e)))
+                Ok(self.operated(Op::Bin(*op), vec![a, b], self.produced(e), *line, out))
             }
             Expr::Field { expr, field, .. } => {
                 if let Some(inner) = self.deferred_of(e) {
@@ -8501,7 +8536,7 @@ impl<'a> Builder<'a> {
             let a = self.read_arg(l, out, OPERANDS, 0)?;
             let b = self.read_arg(r, out, OPERANDS, 1)?;
             self.frame.drain -= 1;
-            return Ok(Rhs::Prim(Op::Bin(op), vec![a, b], ret));
+            return Ok(self.operated(Op::Bin(op), vec![a, b], ret, line, out));
         } else if let Some(recv) = self.measured(name, args) {
             // A length member called by name reads the length, as its field
             // form does: `s.byteLength()` is `s.byteLength`.
