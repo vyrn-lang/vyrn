@@ -1,3 +1,0 @@
-kind: queue
-number: 504
-sha: 8b88073ada6fccf887f1405d14aa3c69c7344488
