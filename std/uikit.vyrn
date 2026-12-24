@@ -1,0 +1,53 @@
+/// What the components in `std/uikit` share, and the folder itself.
+///
+/// A component of the folder reads the theme `std/uikit/ui.json` through `std/theme`. A
+/// field takes its label as a prop with no default, so a field without a name does not
+/// compile, and its `name` is its id, which the ids of its hint and its error follow.
+///
+/// ```text
+/// import { componentsWith } from "std/vyx"
+/// import { signup } from componentsWith("./components", "std/uikit")
+/// ```
+
+import { assertEq } from "std/assert"
+
+/// The kinds of `<input>` that take typed text.
+export type FieldKind = String where value =~ "text|email|password|search|tel|url|number|date|time"
+
+/// The id of the hint of the field `name`.
+export fn hintId(name: String) -> String {
+    return name + "-hint"
+}
+
+/// The id of the error of the field `name`.
+export fn errorId(name: String) -> String {
+    return name + "-error"
+}
+
+/// The value of `aria-describedby` on the field `name`: its error, then its hint, each
+/// where it has text.
+export fn noted(name: String, hint: String, error: String) -> Option<String> {
+    let mut ids: Array<String> = []
+    if error != "" {
+        ids.push(errorId(name))
+    }
+    if hint != "" {
+        ids.push(hintId(name))
+    }
+    return if ids.length == 0 { None } else { Some(String.join(ids, " ")) }
+}
+
+/// The value of `aria-invalid` on a field whose error is `error`.
+export fn invalid(error: String) -> Option<String> {
+    return if error == "" { None } else { Some("true") }
+}
+
+/// The role of a checkbox shown as a switch when `on`.
+export fn switchRole(on: Bool) -> Option<String> {
+    return if on { Some("switch") } else { None }
+}
+
+test "a field names only the notes it has" {
+    assertEq(noted("mail", "", "") ?? "none", "none")
+    assertEq(noted("mail", "a", "b") ?? "none", "mail-error mail-hint")
+}

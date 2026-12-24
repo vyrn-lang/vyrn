@@ -76,6 +76,7 @@
 - [std/tw.editor](std/tw.editor.md) — Editor support for the theme modules `std/tw` writes.
 - [std/ui](std/ui.md) — File-based routing as a generator: `pages(dir)` scans a
 - [std/ui.editor](std/ui.editor.md) — Editor support for the `.vyx` pages `std/ui` claims.
+- [std/uikit](std/uikit.md) — What the components in `std/uikit` share, and the folder itself.
 - [std/uint32](std/uint32.md) — The home of `UInt32`: its builtin methods, which the machine supplies.
 - [std/uint64](std/uint64.md) — The home of `UInt64`: its builtin methods, which the machine supplies.
 - [std/von](std/von.md) — VON, Vyrn Object Notation, Vyrn's literal grammar saved to a file.

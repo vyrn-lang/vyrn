@@ -3522,6 +3522,13 @@ std/ui.vyrn	pagesClientThemed	no, it calls `uiRouter`, which is not trap-free	no
 std/ui.vyrn	uiHelperBodyText	no, it calls `uiDynHelperBody`, which is not trap-free	no, its effect set is alloc, gen-only
 std/ui.vyrn	uiTryFnText	no, it calls `uiEmitTryFn`, which is not trap-free	no, its effect set is alloc, gen-only
 std/ui.vyrn	query	yes	no, its effect set is alloc
+std/uikit.vyrn	hintId	yes	no, its effect set is alloc
+std/uikit.vyrn	errorId	yes	no, its effect set is alloc
+std/uikit.vyrn	noted	yes	no, its effect set is alloc
+std/uikit.vyrn	invalid	yes	no, its effect set is alloc
+std/uikit.vyrn	switchRole	yes	no, its effect set is alloc
+std/uikit.vyrn	where$pFieldKind	yes	no, `value` is String, not an integer, Bool or a read array of one
+std/uikit.vyrn	where$cFieldKind	no, it calls `panic`	no, its effect set is trap
 std/von.vyrn	copyVonArray	yes	no, its effect set is alloc
 std/von.vyrn	copyVonFields	yes	no, its effect set is alloc
 std/von.vyrn	copyVonEntries	yes	no, its effect set is alloc

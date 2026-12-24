@@ -1870,6 +1870,46 @@ fn a_styled_component_states_its_variants_and_serves_the_theme_once() {
 }
 
 #[test]
+fn a_field_has_a_name_and_points_at_its_notes() {
+    let (ok, out) = kit_page(
+        "uikitfield",
+        "std/uikit",
+        "",
+        r#"<Input label="Email" name="mail" kind="email" hint="h" error="e"/><Checkbox label="News" name="news" switch checked/>"#,
+    );
+    assert!(ok, "{out}");
+    for part in [
+        r#"<label class="label" for="mail""#,
+        r#"id="mail" name="mail""#,
+        r#"aria-invalid="true" aria-describedby="mail-error mail-hint""#,
+        r#"class="note" id="mail-hint""#,
+        r#"class="fault" id="mail-error""#,
+        r#"role="switch" id="news" name="news" value="on" checked="""#,
+    ] {
+        assert!(out.contains(part), "no {part} in {out}");
+    }
+    for (tag, call, says) in [
+        (
+            "uikitunnamed",
+            r#"<Input name="mail"/>"#,
+            "`<Input>` is given no `label`",
+        ),
+        (
+            "uikitkind",
+            r#"<Input label="a" name="b" kind="emial"/>"#,
+            "does not satisfy `FieldKind`",
+        ),
+    ] {
+        let (ok, out) = kit_page(tag, "std/uikit", "", call);
+        assert!(!ok, "{call} compiled:\n{out}");
+        assert!(
+            out.contains(says) && out.contains("c/Page.vyx:5:"),
+            "{call}: {out}"
+        );
+    }
+}
+
+#[test]
 fn a_theme_whose_text_cannot_be_read_on_its_colour_is_refused() {
     let dir = kit_project("themecontrast", "");
     write(

@@ -4,6 +4,9 @@
     "--ui-text": "light-dark(#111827, #e5e7eb)",
     "--ui-muted": "light-dark(#4b5563, #9ca3af)",
     "--ui-line": "light-dark(#d1d5db, #374151)",
+    "--ui-control": "light-dark(#6b7280, #7d8696)",
+    "--ui-fault": "light-dark(#b91c1c, #fca5a5)",
+    "--ui-tick": "light-dark(#1d4ed8, #93b4ff)",
     "--ui-radius": "0.5rem",
     "--ui-gap": "0.5rem"
   },
@@ -40,6 +43,9 @@
   "contrast": [
     { "text": "--ui-text", "on": "--ui-page", "over": "--ui-page", "least": 4.5 },
     { "text": "--ui-muted", "on": "--ui-page", "over": "--ui-page", "least": 4.5 },
+    { "text": "--ui-fault", "on": "--ui-page", "over": "--ui-page", "least": 4.5 },
+    { "text": "--ui-control", "on": "--ui-page", "over": "--ui-page", "least": 3 },
+    { "text": "--ui-tick", "on": "--ui-page", "over": "--ui-page", "least": 3 },
     { "text": "--ui-mark", "on": "--ui-face", "over": "--ui-page", "least": 4.5 }
   ]
 }
