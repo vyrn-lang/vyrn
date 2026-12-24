@@ -247,12 +247,13 @@ views are three-way parity citizens (see [examples/htmltree.vyrn](../examples/ht
 `wasi-min.js`, talking to ordinary wasm exports (nothing privileged). The Elm
 Architecture, host-side:
 
-- **boot:** `mount(bytes, el, opts)` instantiates, calls the exported
-  `vyrnView()` (= `toJson(view())`), parses the JSON `Html` tree, builds the DOM.
-- **update:** after any handler returns it calls `vyrnView()` again and diffs
-  new vs. retained — **keyed** where `Key` attrs are present (a reused node is
-  *moved*, so input value / caret / focus survive a reorder), positional
-  otherwise — patching minimally.
+- **render:** `mount(bytes, el, opts)` instantiates and calls the exported
+  `vyrnPatch()`, at mount and after every handler. It answers the ops of
+  `std/html`'s `diff` from the tree it last returned, starting from `Empty`, and
+  the host applies them. A child keeps its DOM node by key, or by its place among
+  the children without one, so focus, caret and typed text survive.
+- **new mount:** `app.remount(el)` builds the exported `vyrnView()`
+  (= `toJson(view())`) under another element and keeps the instance.
 - **events:** one delegated listener per event type on the mount root; on an
   event it walks to the nearest `data-on-<type>` and invokes the exported handler
   by name. Locked ABI: every handler is `export extern fn name(arg: String)` —
@@ -264,6 +265,21 @@ Architecture, host-side:
 - **effects:** a `data-effect="name"` node invokes a host-registered effect
   (`app.effect(name, fn)` / `opts.effects`) on appear, with an optional cleanup
   returned for disappear.
+
+```vyrn
+let mut lastTree: Html = Empty
+
+export extern fn vyrnView() -> String {
+    return toJson(view())
+}
+
+export extern fn vyrnPatch() -> String {
+    let next = view()
+    let ops = diff(lastTree, next)
+    lastTree = next
+    return toJson(ops)
+}
+```
 
 ```js
 import { mount } from "./vyrn-dom.js";

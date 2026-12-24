@@ -8,15 +8,15 @@
 ///
 /// What changed vs. the string-getter version: the page no longer polls
 /// `uiUser()` / `uiIssues()` and hand-builds DOM. Instead this module exposes a
-/// pure `view()` over its module state and exports `vyrnView() = toJson(view())`;
-/// `web/vyrn-dom.js` renders and diffs it. UI events (an id input, two buttons)
+/// pure `view()` over its module state and exports `vyrnPatch`, whose ops
+/// `web/vyrn-dom.js` applies. UI events (an id input, two buttons)
 /// dispatch to the `export extern fn` handlers by name, which fire the same
 /// typed round trips. When a reply lands, the dispatcher updates module state
-/// and the host re-renders (the page re-invokes `vyrnView()` after each
+/// and the host re-renders (the page calls `rerender()` after each
 /// completion). Server behavior and the wire protocol are identical.
 import { usersById, usersCreate, usersDel, GetUserReq, CreateUserReq, User, DeleteReq, DeleteResult, RpcReply, RpcIssue, rpcIssuesFrom } from client("../server/api")
 import { client } from "std/rpc"
-import { toHtmlString, Html } from "std/html"
+import { diff, Html } from "std/html"
 import { components } from "std/vyx"
 import { app } from components("../app/components")
 
@@ -34,6 +34,7 @@ type IssueBag = { issues: Array<RpcIssue> }
 let mut userLine: String = "(none yet)"
 let mut issueLine: String = ""
 let mut idText: String = "7"
+let mut lastTree: Html = Empty
 
 fn parseId(s: String) -> Int64 {
     return match fromJson<IntId>(s) {
@@ -147,9 +148,17 @@ export extern fn showServerIssues(arg: String) {
     }
 }
 
-/// The view, as JSON, for `web/vyrn-dom.js`.
+/// The whole view, which `web/vyrn-dom.js` builds under a new mount.
 export extern fn vyrnView() -> String {
     return toJson(view())
+}
+
+/// The ops from the view last returned to the current one.
+export extern fn vyrnPatch() -> String {
+    let next = view()
+    let ops = diff(lastTree, next)
+    lastTree = next
+    return toJson(ops)
 }
 
 fn main() -> Int64 {

@@ -5,11 +5,11 @@
 // competing runtime against the same exports.
 //
 // The Elm Architecture, host-side:
-//   - the app exports `vyrnView() -> String` (one line: `return toJson(view())`).
-//     We call it, parse the JSON `Html` tree, and build the DOM under a mount.
-//   - after any handler returns we call `vyrnView()` again, DIFF the new tree
-//     against the retained old one (keyed where `Key` attrs are present,
-//     positional otherwise), and patch the real DOM minimally.
+//   - the app exports `vyrnPatch() -> String`: the ops of std/html's `diff` from
+//     the view it last returned to the current one, starting from `Empty`. We
+//     call it at mount and after every handler, and apply the ops to the DOM.
+//   - it also exports `vyrnView() -> String` (`return toJson(view())`), the whole
+//     view, for `remount` to build under a new element.
 //   - events are delegated: one listener per event type on the mount root. On
 //     an event we walk to the nearest `data-on-<type>` element and invoke the
 //     exported extern handler by name (the locked handler ABI, below).
@@ -81,9 +81,7 @@ function parseHtml(j, ns) {
         tag: tagName,
         ns: elNs,
         attrs: a.attrs,
-        on: a.on,
         key: a.key,
-        effect: a.effect,
         kids: (kidsJson || []).map((k) => parseHtml(k, elNs)),
       };
     }
@@ -94,19 +92,15 @@ function parseHtml(j, ns) {
 
 function parseAttrs(list) {
   const attrs = {}; // final DOM attribute name -> value
-  const on = {}; // eventType -> { handler, payload }
   let key = null;
-  let effect = null;
   for (const at of list) {
     if ("Cls" in at) attrs["class"] = String(at.Cls);
     else if ("Id" in at) attrs["id"] = String(at.Id);
     else if ("A" in at) {
       const [n, v] = at.A;
       attrs[String(n)] = String(v);
-      if (n === "data-effect") effect = String(v);
     } else if ("On" in at) {
       const [e, h, p] = at.On;
-      on[String(e)] = { handler: String(h), payload: String(p) };
       // Mirror the SSR wire form so delegation reads the same attributes.
       attrs[`data-on-${e}`] = String(h);
       attrs[`data-arg-${e}`] = String(p);
@@ -115,7 +109,7 @@ function parseAttrs(list) {
       attrs["data-key"] = key;
     }
   }
-  return { attrs, on, key, effect };
+  return { attrs, key };
 }
 
 // ---------------------------------------------------------------------------
@@ -163,8 +157,8 @@ export function renderTree(json) {
 // the payload arrives; diffing the two trees patches ONLY the region that changed
 // (the data region), leaving the shell — and the island mount inside it — exactly
 // where it was, so the form never repaints and the wasm instance is never touched.
-// No events/effects here: pages are pure (see buildStatic). The differ mirrors
-// mount()'s internal keyed reconciliation, but standalone over retained vnodes.
+// No events/effects here: pages are pure (see buildStatic). The tree comes
+// from the server as JSON, so this one differ runs here and not in wasm.
 // ---------------------------------------------------------------------------
 function sameStatic(a, b) {
   if (a.kind !== b.kind) return false;
@@ -260,29 +254,19 @@ export function patchPageView(view, json) {
 // ---------------------------------------------------------------------------
 export async function mount(wasmBytes, mountEl, opts = {}) {
   const { effects = {}, ...runHooks } = opts;
-  // vyrnView / vyrnSubs / vyrnPatch return Strings; the module says so itself,
-  // in its `vyrn:exports` section.
   const result = await runVyrn(wasmBytes, runHooks);
   const exports = result.exports;
-  if (typeof exports.vyrnView !== "function") {
-    throw new Error(
-      "vyrn-dom: the module does not export `vyrnView` — add " +
-        "`export extern fn vyrnView() -> String { return toJson(view()) }`"
-    );
+  for (const name of ["vyrnPatch", "vyrnView"]) {
+    if (typeof exports[name] !== "function") {
+      throw new Error(`vyrn-dom: the module does not export \`${name}\`, see web/README.md`);
+    }
   }
-
-  // Protocol negotiation (host-side): if the module exports
-  // `vyrnPatch`, the wasm side owns the diff — we boot from `vyrnView()` once,
-  // then apply the op stream `vyrnPatch()` returns on every render. If it does
-  // NOT, we keep today's full `vyrnView()` + JS-diff loop, untouched.
-  const hasPatch = typeof exports.vyrnPatch === "function";
 
   const effectRegistry = { ...effects };
   const activeEffects = new Map(); // domNode -> { name, cleanup }
   const activeSubs = new Map(); // subKey -> teardown fn
   const wiredEvents = new Map(); // event type -> the delegated root listener
-  let current = null; // the retained root vnode (full-view loop only)
-  let rootDom = null; // the single mounted DOM node (patch loop: path [] resolves here)
+  let rootDom = null; // the single mounted DOM node, which path [] resolves to
   let destroyed = false;
 
   // --- invoke an exported handler, then re-render -------------------------
@@ -328,7 +312,7 @@ export async function mount(wasmBytes, mountEl, opts = {}) {
       dom = document.createTextNode(v.text);
     } else if (v.kind === "raw") {
       // A single wrapper (display:contents, invisible to layout) keeps the
-      // vnode↔DOM mapping 1:1 for diffing while emitting arbitrary markup.
+      // vnode↔DOM mapping 1:1, so a path indexes `childNodes`.
       dom = document.createElement("span");
       dom.style.display = "contents";
       dom.setAttribute("data-vyrn-raw", "");
@@ -340,7 +324,6 @@ export async function mount(wasmBytes, mountEl, opts = {}) {
         for (const kid of v.kids) dom.appendChild(createNode(kid));
       }
     }
-    v.dom = dom;
     return dom;
   }
 
@@ -377,76 +360,6 @@ export async function mount(wasmBytes, mountEl, opts = {}) {
     }
   }
 
-  // --- diffing ------------------------------------------------------------
-  function sameType(a, b) {
-    if (a.kind !== b.kind) return false;
-    if (a.kind === "el") return a.tag === b.tag;
-    return true;
-  }
-
-  function removeVnode(parent, v) {
-    // unmount effects nested under this node happen in the post-render sweep;
-    // here we only detach the DOM.
-    if (v.dom && v.dom.parentNode === parent) parent.removeChild(v.dom);
-  }
-
-  function patchNode(parent, oldV, newV) {
-    if (!sameType(oldV, newV)) {
-      const dom = createNode(newV);
-      if (oldV.dom && oldV.dom.parentNode) oldV.dom.parentNode.replaceChild(dom, oldV.dom);
-      return;
-    }
-    // same type: reuse the DOM node
-    newV.dom = oldV.dom;
-    if (newV.kind === "text") {
-      if (oldV.text !== newV.text) newV.dom.textContent = newV.text;
-    } else if (newV.kind === "raw") {
-      if (oldV.html !== newV.html) newV.dom.innerHTML = newV.html;
-    } else if (newV.kind === "el") {
-      applyAttrs(newV.dom, oldV.attrs, newV.attrs);
-      if (!VOID.has(newV.tag)) patchChildren(newV.dom, oldV.kids, newV.kids);
-    }
-    // empty: nothing to do
-  }
-
-  function patchChildren(parent, oldV, newV) {
-    const keyed = oldV.some((v) => v.key != null) || newV.some((v) => v.key != null);
-    if (keyed) return patchKeyed(parent, oldV, newV);
-    const common = Math.min(oldV.length, newV.length);
-    for (let i = 0; i < common; i++) patchNode(parent, oldV[i], newV[i]);
-    for (let i = oldV.length - 1; i >= common; i--) removeVnode(parent, oldV[i]);
-    for (let i = common; i < newV.length; i++) parent.appendChild(createNode(newV[i]));
-  }
-
-  // Keyed reconciliation: reuse the DOM node for a matching key (so input
-  // focus / caret / scroll survive a reorder), create new keys, drop gone keys,
-  // then order the parent's children to match the new sequence.
-  function patchKeyed(parent, oldV, newV) {
-    const oldByKey = new Map();
-    for (const v of oldV) if (v.key != null) oldByKey.set(v.key, v);
-    const newDoms = [];
-    for (const nv of newV) {
-      const ov = nv.key != null ? oldByKey.get(nv.key) : null;
-      if (ov && sameType(ov, nv)) {
-        patchNode(parent, ov, nv); // sets nv.dom = ov.dom, patches in place
-        oldByKey.delete(nv.key);
-      } else {
-        nv.dom = createNode(nv);
-      }
-      newDoms.push(nv.dom);
-    }
-    const keep = new Set(newDoms);
-    for (const v of oldV) {
-      if (v.dom && v.dom.parentNode === parent && !keep.has(v.dom)) parent.removeChild(v.dom);
-    }
-    // Place each desired node at its index (insertBefore also MOVES an existing
-    // node, so reused DOM is relocated, not recreated).
-    for (let i = 0; i < newDoms.length; i++) {
-      const ref = parent.childNodes[i] || null;
-      if (ref !== newDoms[i]) parent.insertBefore(newDoms[i], ref);
-    }
-  }
-
   // --- the patch protocol -------------------------------------------------
   // `vyrnPatch()` returns a `PatchOp` stream (std/html's `diff`). Paths are
   // child-index vectors from the mount root; each vnode is exactly one DOM node
@@ -468,7 +381,7 @@ export async function mount(wasmBytes, mountEl, opts = {}) {
   // attrs come from the LIVE element's attributes (form `value`/`checked` are
   // never attributes — they stay live properties, so a reorder or an unrelated
   // attr change never clobbers a typed value; only a changed `value`/`checked`
-  // in the view rewrites the property, exactly as the full-view loop does).
+  // in the view rewrites the property).
   function reconcileAttrs(el, attrsJson) {
     const parsed = parseAttrs(attrsJson || []);
     const oldAttrs = {};
@@ -534,11 +447,11 @@ export async function mount(wasmBytes, mountEl, opts = {}) {
     applyOps(ops || []);
   }
 
-  // Effect reconciliation for the patch loop: the new vnode tree never reaches
-  // JS (only ops do), so effects are keyed off the LIVE DOM — inserts, removes,
-  // and replaces that add/drop a `data-effect` element fire the registry both
-  // ways by construction.
-  function runEffectsDom() {
+  // --- effects (imperative escape hatch) ----------------------------------
+  // The view tree never reaches JS (only ops do), so effects are keyed off the
+  // LIVE DOM — inserts, removes, and replaces that add/drop a `data-effect`
+  // element fire the registry both ways by construction.
+  function runEffects() {
     const seen = new Map();
     if (rootDom && rootDom.nodeType === 1 && rootDom.hasAttribute("data-effect")) {
       seen.set(rootDom, rootDom.getAttribute("data-effect"));
@@ -547,33 +460,6 @@ export async function mount(wasmBytes, mountEl, opts = {}) {
     for (const el of scope.querySelectorAll("[data-effect]")) {
       seen.set(el, el.getAttribute("data-effect"));
     }
-    for (const [dom, name] of seen) {
-      if (!activeEffects.has(dom)) {
-        const reg = effectRegistry[name];
-        const cleanup = typeof reg === "function" ? reg(dom) : null;
-        activeEffects.set(dom, { name, cleanup });
-      }
-    }
-    for (const [dom, info] of [...activeEffects]) {
-      if (!seen.has(dom)) {
-        if (typeof info.cleanup === "function") info.cleanup(dom);
-        activeEffects.delete(dom);
-      }
-    }
-  }
-
-  // --- effects (imperative escape hatch) ----------------------------------
-  function collectEffects(v, out) {
-    if (!v) return;
-    if (v.kind === "el") {
-      if (v.effect && v.dom) out.set(v.dom, v.effect);
-      for (const k of v.kids) collectEffects(k, out);
-    }
-  }
-
-  function runEffects() {
-    const seen = new Map();
-    collectEffects(current, seen);
     for (const [dom, name] of seen) {
       if (!activeEffects.has(dom)) {
         const reg = effectRegistry[name];
@@ -635,35 +521,18 @@ export async function mount(wasmBytes, mountEl, opts = {}) {
   }
 
   // --- the render loop ----------------------------------------------------
-  function readView() {
-    return parseHtml(JSON.parse(exports.vyrnView()));
-  }
-
   function rerender() {
     if (destroyed) return;
-    if (hasPatch) {
-      patchTick();
-      runEffectsDom();
-      syncSubs();
-      return;
-    }
-    const next = readView();
-    patchChildren(mountEl, [current], [next]);
-    current = next;
+    patchTick();
     runEffects();
     syncSubs();
   }
 
-  // Re-attach this instance's view to a NEW mount element after a soft nav.
-  // The wasm instance — and all of its module state — is untouched;
-  // only the per-mount DOM / effect / subscription / delegated-event state is
-  // reset and rebuilt against the fresh node. For the patch protocol we
-  // deliberately rebuild from the FULL `vyrnView()` rather than `vyrnPatch()`:
-  // the new mount node is empty, but wasm's retained `lastTree` still equals the
-  // current view (a navigation never changes module state), so a full paint
-  // restores the DOM↔`lastTree` invariant the op stream relies on — no need to
-  // reset wasm-side state we cannot reach from here. Subsequent `rerender()`s
-  // then patch from `rootDom` exactly as before.
+  // Re-attach this instance's view to a NEW mount element after a soft nav. The
+  // wasm instance and all of its module state are untouched; the per-mount DOM,
+  // effects, subscriptions and delegated listeners are rebuilt. The new element
+  // is empty, so it takes the whole view. `vyrnPatch` runs first and its ops are
+  // dropped, so that the tree it diffs from next is the one built here.
   function remount(newEl) {
     if (destroyed) return;
     // Tear down the OLD mount's DOM-bound state (its element is being discarded).
@@ -674,37 +543,20 @@ export async function mount(wasmBytes, mountEl, opts = {}) {
     }
     activeEffects.clear();
     wiredEvents.clear(); // delegated listeners re-attach to the new element
-    current = null;
-    rootDom = null;
-    // Rebuild from the full view against the new element.
     mountEl = newEl;
     mountEl.textContent = "";
-    current = readView();
-    const dom = createNode(current);
-    mountEl.appendChild(dom);
-    rootDom = dom; // the patch loop's nodeAt() resolves from here after re-mount
+    exports.vyrnPatch();
+    rootDom = createNode(parseHtml(JSON.parse(exports.vyrnView())));
+    mountEl.appendChild(rootDom);
     runEffects();
     syncSubs();
   }
 
-  // initial mount
+  // The first patch, from `Empty`, replaces this comment with the view.
   mountEl.textContent = "";
-  if (hasPatch) {
-    // Boot the patch loop: start from an empty root, then the FIRST patch (a
-    // diff of `Empty` against the initial view) builds the tree — so the boot
-    // primes wasm's retained `lastTree` and constructs the DOM in one step,
-    // through the same op applier every later render uses.
-    rootDom = document.createComment("");
-    mountEl.appendChild(rootDom);
-    patchTick();
-    runEffectsDom();
-    syncSubs();
-  } else {
-    current = readView();
-    mountEl.appendChild(createNode(current));
-    runEffects();
-    syncSubs();
-  }
+  rootDom = document.createComment("");
+  mountEl.appendChild(rootDom);
+  rerender();
 
   return {
     exports,

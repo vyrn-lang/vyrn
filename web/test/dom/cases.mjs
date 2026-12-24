@@ -34,6 +34,19 @@ export const cases = {
       gone: [c.isConnected, false],
     };
   },
+
+  "a new mount takes the whole view and the next patch fits it"({ h, show, app, root, $ }) {
+    show(h("p", {}, "one"));
+    app.exports.show(JSON.stringify(h("ul", {}, h("li", {}, "a"))));
+    const next = root.appendChild(document.createElement("section"));
+    app.remount(next);
+    const built = next.innerHTML;
+    show(h("ul", {}, h("li", {}, "a"), h("li", {}, "b")));
+    return {
+      built: [built, "<ul><li>a</li></ul>"],
+      patched: [next.innerHTML, "<ul><li>a</li><li>b</li></ul>"],
+    };
+  },
 };
 
 // Runs in the page: every case in turn, then the results back to the server.

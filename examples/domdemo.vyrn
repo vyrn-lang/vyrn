@@ -1,5 +1,5 @@
 // The client side of the UI layer, driven by `web/vyrn-dom.js`.
-import { el, text, cls, attr, on, keyed, empty, toHtmlString, Html, Attr, Sub } from "std/html"
+import { el, text, cls, attr, on, keyed, empty, toHtmlString, diff, Html, Attr, Sub } from "std/html"
 import { print } from "std/io"
 
 let mut count: Int64 = 0
@@ -7,6 +7,7 @@ let mut ticks: Int64 = 0
 let mut typed: String = ""
 let mut timerOn: Bool = true
 let mut order: Array<Int64> = [1, 2, 3, 4]
+let mut lastTree: Html = Empty
 
 fn labelFor(id: Int64) -> String {
     if id == 1 {
@@ -138,9 +139,15 @@ export extern fn rotate(arg: String) {
     order = next
 }
 
-// Exports `vyrnView` and no `vyrnPatch` on purpose: the witness for the host's full-view fallback.
 export extern fn vyrnView() -> String {
     return toJson(view())
+}
+
+export extern fn vyrnPatch() -> String {
+    let next = view()
+    let ops = diff(lastTree, next)
+    lastTree = next
+    return toJson(ops)
 }
 
 export extern fn vyrnSubs() -> String {
