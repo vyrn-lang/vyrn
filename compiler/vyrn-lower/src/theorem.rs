@@ -914,10 +914,29 @@ impl<'a> Elab<'a> {
         // A member of a type parameter: its operator, or a method of its
         // first argument.
         let member = named(head);
-        if let (Some((_, m)), [x, xs @ ..]) = (
+        if let (Some((tp, m)), [x, xs @ ..]) = (
             member.as_deref().and_then(|n| n.rsplit_once('.')),
             &args[..],
         ) {
+            let unbound = |p: &&ast::ProtocolDecl| {
+                (p.methods.iter()).any(|s| s.name == m && s.recv.is_none())
+            };
+            if self.granting(&self.stated, tp).iter().any(unbound) {
+                let of = ast::CallForm::Static(tp.to_string());
+                let args = args.iter().map(|a| self.unelab(*a, names)).collect();
+                return match (st.node(*x), m == Role::FromNat.member(0)) {
+                    (vyrn_logic::Expr::Nat(_), true) => self.unelab(*x, names),
+                    _ => Expr::Call {
+                        name: m.to_string(),
+                        args,
+                        form: of,
+                        mark: ast::Mark::Plain,
+                        type_args: Vec::new(),
+                        line: 0,
+                        id: ast::Id::NEW,
+                    },
+                };
+            }
             let op = OPS
                 .into_iter()
                 .find(|op| op_member(*op).is_some_and(|(_, o)| o == m));
@@ -2695,6 +2714,16 @@ impl<'a> Elab<'a> {
                 }
                 self.call(name, &[], want, scope)
             }
+            // `Length.none()`: the member the type's impl gives.
+            Expr::Call {
+                name,
+                args,
+                form: ast::CallForm::Method,
+                ..
+            } if self.owner(args, scope).is_some() => {
+                let of = self.owner(args, scope).expect("just found");
+                self.member_named(of, name, &args[1..], scope)
+            }
             Expr::Call {
                 name,
                 args,
@@ -2726,6 +2755,13 @@ impl<'a> Elab<'a> {
                 let sig = self.method(name, &args[0], scope)?;
                 self.instance(name, sig.c, sig.types, args, want, scope)
             }
+            // `T.fromNat(n)`: the member `T`'s bound gives.
+            Expr::Call {
+                name,
+                args,
+                form: ast::CallForm::Static(of),
+                ..
+            } => self.member_named(of, name, args, scope),
             Expr::Call { name, args, .. } => self.call(name, args, want, scope),
             Expr::Binary { op, lhs, rhs, .. } if connective(*op).is_some() => {
                 let l = self.prop(lhs, scope)?;
@@ -3088,6 +3124,35 @@ impl<'a> Elab<'a> {
             out = self.env.store.app(out, x);
         }
         Ok(self.env.store.apps(out, &xs))
+    }
+
+    /// The declared type a member call's first argument names, where no local
+    /// has that name.
+    fn owner<'e>(&self, args: &'e [Expr], scope: &Scope) -> Option<&'e str> {
+        let Some(Expr::Var { name, .. }) = args.first() else {
+            return None;
+        };
+        let local = scope.locals.iter().any(|(n, _)| n == name);
+        let mut types = self.program.type_decls.iter();
+        (!local && types.any(|d| d.name == *name)).then_some(name)
+    }
+
+    /// The member `name`, which takes no receiver, of the type or type
+    /// parameter `of`, applied to `args`.
+    fn member_named(&mut self, of: &str, name: &str, args: &[Expr], scope: &Scope) -> Res<ExprId> {
+        let param = scope.types.iter().rev().find(|(n, _)| n == of).map(|t| t.1);
+        let ty = match param {
+            Some(t) => t,
+            None => self.ty(&Type::Named(of.into()), scope)?,
+        };
+        let mut f = self.member_of(ty, name)?;
+        for a in args {
+            let ft = self.type_of(f)?;
+            let (d, _) = self.pi(ft, name)?;
+            let x = self.expr(a, Some(d), scope)?;
+            f = self.env.store.app(f, x);
+        }
+        Ok(f)
     }
 
     /// The member `m` of the type `ty`, by its bound or its impl.

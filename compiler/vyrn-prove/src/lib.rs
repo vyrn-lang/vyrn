@@ -2060,7 +2060,8 @@ impl Prover<'_> {
     }
 
     /// Each application of `f` in `t`, an outer one before those in its
-    /// arguments; never a partial application inside a fuller one.
+    /// arguments; never a partial application inside a fuller one. An `f`
+    /// that takes nothing is its own application.
     fn calls(&mut self, t: ExprId, f: Name, out: &mut Vec<ExprId>) {
         let st = self.s.store();
         let (head, args) = st.spine(t);
@@ -2075,6 +2076,17 @@ impl Prover<'_> {
             Expr::Lam(a, b) | Expr::Pi(a, b) => vec![a, b],
             Expr::Let(a, b, c) => vec![a, b, c],
             Expr::Proj(_, _, a) => vec![a],
+            Expr::Const(n, _) if n == f => {
+                let kind = self.s.env().get(f).map(|k| &k.kind);
+                let value = match kind {
+                    Some(Kind::Def { value, .. }) => Some(*value),
+                    _ => None,
+                };
+                if value.is_some_and(|v| !matches!(self.s.store().node(v), Expr::Lam(..))) {
+                    out.push(t);
+                }
+                Vec::new()
+            }
             _ => Vec::new(),
         };
         for k in kids {
@@ -2103,7 +2115,8 @@ impl Prover<'_> {
         let stuck = (st.head_const(r)).is_some_and(|(n, _)| {
             matches!(self.s.env().get(n).map(|k| &k.kind), Some(Kind::Rec(_)))
         });
-        Ok((!stuck && r != unfolded && r != c).then_some(r))
+        let moved = r != unfolded || args.is_empty();
+        Ok((!stuck && moved && r != c).then_some(r))
     }
 
     /// `r`, an unfolding of `head` applied to `args` whose definition is

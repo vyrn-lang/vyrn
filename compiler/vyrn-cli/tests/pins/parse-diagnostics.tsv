@@ -169,6 +169,7 @@ compiler/vyrn-cli/tests/check/a_lane_index_must_be_a_constant_in_range_1.vyrn	0	
 compiler/vyrn-cli/tests/check/a_lane_index_must_be_a_constant_in_range_2.vyrn	0	cbf29ce484222325	20	15	7968be47a898c9a1
 compiler/vyrn-cli/tests/check/a_lane_index_must_be_a_constant_in_range_3.vyrn	0	cbf29ce484222325	20	18	3a743f045741b436
 compiler/vyrn-cli/tests/check/a_lane_index_must_be_a_constant_in_range_4.vyrn	0	cbf29ce484222325	20	15	ee76e2aeeba15154
+compiler/vyrn-cli/tests/check/a_law_names_a_member_without_a_receiver.vyrn	0	cbf29ce484222325	20	19	48ac3162e083415a
 compiler/vyrn-cli/tests/check/a_law_with_no_step_gives_no_more_than_its_clause.vyrn	0	cbf29ce484222325	20	17	c5657c0d5dc3f65b
 compiler/vyrn-cli/tests/check/a_law_with_no_step_holds_its_clause_of_the_arguments.vyrn	0	cbf29ce484222325	20	17	c5657c0d5dc3f65b
 compiler/vyrn-cli/tests/check/a_lazy_field_must_name_a_real_type.vyrn	0	cbf29ce484222325	20	19	0c291befb163ec2c
