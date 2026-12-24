@@ -550,6 +550,7 @@ compiler/vyrn-cli/tests/check/an_extern_string_parameter_may_not_be_consume_1.vy
 compiler/vyrn-cli/tests/check/an_extern_string_parameter_may_not_be_consume_2.vyrn	0	cbf29ce484222325	20	20	d0c370779220e785
 compiler/vyrn-cli/tests/check/an_impl_block_away_from_its_type_is_refused.vyrn	0	cbf29ce484222325	20	19	6015060e5168ea1c
 compiler/vyrn-cli/tests/check/an_impl_block_reaches_its_functions_by_type_and_by_value.vyrn	0	cbf29ce484222325	20	17	ca4afb5450409aac
+compiler/vyrn-cli/tests/check/an_impl_fixes_an_associated_type_once.vyrn	0	cbf29ce484222325	20	18	cc61b2ee4093cc22
 compiler/vyrn-cli/tests/check/an_impl_may_demand_less_than_its_protocol.vyrn	0	cbf29ce484222325	20	17	177a3fa7a9ae074e
 compiler/vyrn-cli/tests/check/an_impl_of_an_undeclared_protocol_is_refused.vyrn	0	cbf29ce484222325	20	20	8be3a63e27291f56
 compiler/vyrn-cli/tests/check/an_impl_of_greet_for_pet_1.vyrn	0	cbf29ce484222325	20	20	bbae61cb7f893592
