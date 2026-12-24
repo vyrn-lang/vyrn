@@ -347,6 +347,9 @@ fn outputOf(site: StaticSite) -> StaticOutput {
     for f in site.files {
         files.push(f.copy())
     }
+    for f in servedFiles(site, pages, files) {
+        files.push(f.copy())
+    }
     if let Some(origin) = site.origin {
         files.push(StaticFile { name: "sitemap.xml", body: FileText(sitemapOf(origin, pages)) })
     }
@@ -363,13 +366,42 @@ fn outputOf(site: StaticSite) -> StaticOutput {
     return StaticOutput { files: files, problems: problems }
 }
 
+/// The files that `pages` link to and `route` answers itself, such as the style
+/// sheet of its components: each that is no page, once, unless `made` has it.
+fn servedFiles(site: StaticSite, pages: Array<PageFacts>, made: Array<StaticFile>) -> Array<StaticFile> {
+    let route = site.route
+    let mut asked: Map<String, Bool> = [:]
+    for path in site.paths {
+        asked[path.copy()] = true
+        asked[staticHref(path)] = true
+    }
+    for f in made {
+        asked["/" + f.name] = true
+    }
+    let mut out: Array<StaticFile> = []
+    for page in pages {
+        for url in page.links {
+            let target = pathOf(url)
+            if !isRooted(url) || (asked[target] ?? false) {
+                continue
+            }
+            asked[target.copy()] = true
+            let served = route(Request { method: "GET", path: target.copy(), headers: [:], body: "" })
+            if served.status == 200 && !served.contentType.startsWith("text/html") {
+                out.push(StaticFile { name: target.substring(1, target.byteLength), body: FileText(served.body.copy()) })
+            }
+        }
+    }
+    return out
+}
+
 /// What [`writeStatic`] finds wrong with `site`, with nothing written.
 export fn staticProblems(site: StaticSite) -> Array<String> {
     return outputOf(site).problems
 }
 
-/// Writes every page of `site`, its data and its files under `dir`, and returns
-/// what is wrong: a page that does not answer 200, a link that leads nowhere, a
+/// Writes every page of `site`, its data, its files and what else its route serves
+/// to them under `dir`, and returns what is wrong: a page that does not answer 200, a link that leads nowhere, a
 /// page without a title or a description or with another page's, a file that is
 /// empty or not written. The directories must be there.
 export fn writeStatic(site: StaticSite, dir: String) -> Array<String> {
@@ -433,7 +465,10 @@ fn demoRoute(req: Request) -> Response {
         return Response { status: 200, contentType: "application/json", body: "{}", vary: "", headers: [:] }
     }
     if req.path == "/" {
-        return demoPage("Home", "<a href=\"/a#one\">a</a><a href=\"/a.css\">s</a><a href=\"/play#c=1\">p</a>")
+        return demoPage("Home", "<a href=\"/a#one\">a</a><a href=\"/a.css\">s</a><a href=\"/own.css\">o</a><a href=\"/play#c=1\">p</a>")
+    }
+    if req.path == "/own.css" {
+        return Response { status: 200, contentType: "text/css", body: "b {}", vary: "", headers: [:] }
     }
     if req.path == "/a" {
         return demoPage("A", "<h2 id=\"one\">One</h2><a href=\"#one\">1</a>")
@@ -464,8 +499,8 @@ test "a sound site has its pages, its data, its files and a sitemap" {
     for f in made.files {
         names.push(f.name.copy())
     }
-    assertEq(String.join(names, " "), "index.html index.data.json a.html a.data.json play.html play.data.json a.css sitemap.xml")
-    assert(match made.files[7].body {
+    assertEq(String.join(names, " "), "index.html index.data.json a.html a.data.json play.html play.data.json a.css own.css sitemap.xml")
+    assert(match made.files[8].body {
         FileText(xml) => xml.contains("<loc>https://x.test/s/</loc>") && xml.contains("<loc>https://x.test/s/a.html</loc>"),
         FileCopy(_) => false,
     })
