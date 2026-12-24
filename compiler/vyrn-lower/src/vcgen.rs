@@ -3176,10 +3176,12 @@ fn comparison(e: &Ex) -> Option<[Vec<Poly>; 2]> {
     }
 }
 
-/// Whether `ss` never falls through: it ends in a return, a jump or a trap.
+/// Whether `ss` never falls through: it ends in a return, a jump, a trap or
+/// an assumption no run passes.
 fn diverges(ss: &[Stmt]) -> bool {
     match ss.last() {
         Some(Stmt::Ret(_) | Stmt::Brk | Stmt::Cont | Stmt::Trap) => true,
+        Some(Stmt::Assume(ps, _)) => ps.iter().any(|p| p.ts.is_empty() && p.c < 0),
         Some(Stmt::Block(b)) => diverges(b),
         Some(Stmt::Ite(_, a, b)) => diverges(a) && diverges(b),
         _ => false,
