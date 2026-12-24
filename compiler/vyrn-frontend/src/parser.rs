@@ -2051,6 +2051,7 @@ impl<'a> Build<'a> {
         let params = self.params(None);
         self.eat(&Tok::Where);
         let claim = self.expr();
+        let stated = self.last_end();
         // A protocol's theorem may state the proof of an impl that writes
         // none.
         let tactics = match self.eat(&Tok::LBrace) {
@@ -2074,6 +2075,7 @@ impl<'a> Build<'a> {
             doc,
             line,
             col,
+            stated,
             end: self.last_end(),
         }
     }

@@ -708,6 +708,8 @@ pub struct Theorem {
     pub doc: Option<String>,
     pub line: usize,
     pub col: usize,
+    /// The line and column its statement ends at, before its tactics.
+    pub stated: (usize, usize),
     /// The line and column its last token ends at.
     pub end: (usize, usize),
 }
