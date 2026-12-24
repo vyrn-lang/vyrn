@@ -4,7 +4,7 @@ import { chapterSlugs, chapterOf, chapterHref } from "./guide"
 import { packages, packageHref } from "./packages"
 import { pageMetas, stripTags, decodeEntities } from "./meta"
 import { hasRelease, releaseTag, releaseDate, releasePre } from "./repo"
-import { hrefOf } from "./nav"
+import { staticHref } from "std/static"
 import { assert, assertEq } from "std/assert"
 
 /// One-byte keys keep the index small; `widgets.js` is the only reader.
@@ -13,7 +13,7 @@ export type FindRow = { s: String, t: String, u: String, d: String }
 export fn rows() -> Array<FindRow> {
     let mut out: Array<FindRow> = []
     for m in pageMetas() {
-        out.push(FindRow { s: "Docs", t: m.title.copy(), u: hrefOf(m.path), d: m.blurb.copy() })
+        out.push(FindRow { s: "Docs", t: m.title.copy(), u: staticHref(m.path), d: m.blurb.copy() })
     }
     for slug in chapterSlugs() {
         let ch = chapterOf(slug)
@@ -32,10 +32,10 @@ export fn rows() -> Array<FindRow> {
     for p in packages() {
         out.push(FindRow { s: "Packages", t: p.name.copy(), u: packageHref(p.slug), d: oneLine(p.summary) })
     }
-    out.push(FindRow { s: "Releases", t: "Releases", u: hrefOf("/releases"), d: "Every published release, and how a release is made." })
+    out.push(FindRow { s: "Releases", t: "Releases", u: staticHref("/releases"), d: "Every published release, and how a release is made." })
     if hasRelease() {
         let kind = if releasePre() { "pre-release" } else { "release" }
-        out.push(FindRow { s: "Releases", t: releaseTag(), u: hrefOf("/releases"), d: "Published \{releaseDate()} as a \{kind}." })
+        out.push(FindRow { s: "Releases", t: releaseTag(), u: staticHref("/releases"), d: "Published \{releaseDate()} as a \{kind}." })
     }
     return out
 }

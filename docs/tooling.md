@@ -874,9 +874,12 @@ cargo test --release
 
 The website is a Vyrn program. `site/app/` holds the pages and helpers,
 `site/app/routes/` the `.vyx` pages, `site/guide/` the guide chapters, and
-`site/export.vyrn` the static export. `pages()` from `std/ui` builds the router;
-the export calls it once per path and writes each page twice: the document as
-`<name>.html` and the soft-navigation payload as `<name>.data.json`.
+`site/export.vyrn` the static export. `pagesStatic()` from `std/ui` builds the
+router and lists every path, and `writeStatic()` from `std/static` writes each
+page twice: the document as `<name>.html` and the soft-navigation payload as
+`<name>.data.json`. It writes the site's other files and `sitemap.xml` beside
+them, and refuses a link that leads nowhere and two pages with one title or
+description.
 
 ```
 mkdir -p out/docs/std out/guide out/web out/tooling out/explore
@@ -889,8 +892,8 @@ node --test "site/test/*.test.mjs"
 The export cannot create directories or spawn processes, so the caller makes
 the directories and the scripts record `history.json` and `demo.json`; the
 export refuses to publish without them. `site/release.txt` holds the newest
-published tag. The export checks that every internal link resolves, and the
-node tests serve `out/` under a path prefix and fetch every page and link.
+published tag. The node tests serve `out/` under a path prefix and fetch every
+page and link.
 
 `site.yml` runs this on every pull request, plus `vyrn test` over each site
 module, `vyrn run site/markup.vyrn` (the template hints) and `vyrn fmt --check`.

@@ -472,6 +472,11 @@ slots	remove
 slots	count
 slots	capacity
 slots	handles
+static	staticName
+static	staticHref
+static	staticRoot
+static	staticProblems
+static	writeStatic
 storage	writeAtomic
 stream	cursorGet
 stream	cursorSet

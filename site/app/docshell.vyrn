@@ -1,7 +1,8 @@
 import { apiGroups, apiHref } from "./docs"
 import { areaChapters, areaGroups, groupChapters, chapterHref } from "./guide"
 import { book, bookmark, file, archive, link, settings, activity, code } from icons("bytesize", "book bookmark file archive link settings activity code")
-import { covers, hrefOf } from "./nav"
+import { covers } from "./nav"
+import { staticHref } from "std/static"
 import { sectionPath } from "./cards"
 import { redirectTarget } from "./redirects"
 import { Html, Markup, toMarkup } from "std/html"
@@ -80,7 +81,7 @@ export fn inDocs(path: String) -> Bool {
 export fn areaRows(path: String) -> Array<AreaRow> {
     let mut out: Array<AreaRow> = []
     for a in areas() {
-        out.push(AreaRow { href: hrefOf(a.path), label: a.label.copy(), icon: a.icon.copy(), here: if covers(a.path, path) { "true" } else { "" } })
+        out.push(AreaRow { href: staticHref(a.path), label: a.label.copy(), icon: a.icon.copy(), here: if covers(a.path, path) { "true" } else { "" } })
     }
     return out
 }
@@ -89,7 +90,7 @@ export fn areaRows(path: String) -> Array<AreaRow> {
 /// section, or the book for any documentation page.
 export fn navHere(href: String, path: String) -> String {
     let book = areas()[0].path
-    let own = redirectTarget(path) == "" && (href == hrefOf(sectionPath(path)) || href == hrefOf(book) && inDocs(path))
+    let own = redirectTarget(path) == "" && (href == staticHref(sectionPath(path)) || href == staticHref(book) && inDocs(path))
     return if own { "page" } else { "" }
 }
 

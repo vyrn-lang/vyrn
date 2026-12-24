@@ -1,6 +1,7 @@
 import { pagesStatic } from "std/ui"
-import { route, pagePaths, rootPath, whyVyrnPath, installPath, docsGraphPath, releasesPath, docsPath, explorePath, guidePath, webPath, toolingPath, toolingEditorsPath, benchmarksPath, playPath, hrefDocsStd, hrefGuide, hrefWeb, hrefTooling, hrefExplore } from pagesStatic("./app/routes")
-import { published, navRows, upTo } from "./app/nav"
+import { route, pagePaths, rootPath, docsGraphPath, docsPath, explorePath, webPath, toolingPath, toolingEditorsPath, playPath, hrefDocsStd, hrefGuide, hrefWeb, hrefTooling, hrefExplore } from pagesStatic("./app/routes")
+import { navRows } from "./app/nav"
+import { StaticFile, StaticSite, staticHref, staticName, staticProblems, staticRoot, writeStatic } from "std/static"
 import { isIndex, articleSection, absoluteUrl, withoutSiteName } from "./app/cards"
 import { redirects, redirectTarget } from "./app/redirects"
 import { siteSheet } from "./app/theme"
@@ -14,15 +15,11 @@ import { packages, packageHref, offerOf, addCommand } from "./app/packages"
 import { features } from "./app/editors"
 import { indexJsonOf, indexName, rows } from "./app/search"
 import { metaOf, blurbLimit, blurbFloor } from "./app/meta"
-import { mdPaths, mdName, mdUrl, markdownOf } from "./app/pagemd"
-import { feedName, feedUrl, feedXml, feedItemCount } from "./app/feed"
+import { mdPaths, mdName, markdownOf } from "./app/pagemd"
+import { feedName, feedXml } from "./app/feed"
 import { print } from "std/io"
 import { assert, assertEq } from "std/assert"
-import { readFile, writeFile, listDir } from "std/fs"
-
-fn sitePaths() -> Array<String> {
-    return pagePaths()
-}
+import { readFile, listDir } from "std/fs"
 
 fn documentRequest(path: String) -> Request {
     return Request { method: "GET", path: path.copy(), headers: ["accept": "text/html"], body: "" }
@@ -30,10 +27,6 @@ fn documentRequest(path: String) -> Request {
 
 fn dataRequest(path: String) -> Request {
     return Request { method: "GET", path: path.copy(), headers: ["accept": "application/json"], body: "" }
-}
-
-fn payloadName(name: String) -> String {
-    return name.substring(0, name.byteLength - 5) + ".data.json"
 }
 
 fn titleOf(html: String) -> String {
@@ -54,93 +47,55 @@ fn between(html: String, open: String, close: String) -> String {
     return ""
 }
 
-/// A link to the root itself becomes `./` on a top-level page, because an empty `href` is refused.
-fn relativize(text: String, path: String) -> String {
-    let up = upTo(path)
-    let home = if up.byteLength == 0 { "./" } else { up.copy() }
-    let homed = text.replace(" href=\"/\"", " href=\"" + home + "\"").replace(" href=\\\"/\\\"", " href=\\\"" + home + "\\\"")
-    let plain = homed.replace(" href=\"/", " href=\"" + up).replace(" src=\"/", " src=\"" + up)
-    return plain.replace(" href=\\\"/", " href=\\\"" + up).replace(" src=\\\"/", " src=\\\"" + up)
-}
-
-fn emit(file: String, body: String) -> Int64 {
-    return match writeFile(file, body) {
-        Ok(done) => 0,
-        Err(why) => failed(file, why),
-    }
-}
-
-fn failed(what: String, why: String) -> Int64 {
-    print("FAIL \{what}: \{why}")
-    return 1
-}
-
-fn exportPath(outDir: String, path: String) -> Int64 {
-    let name = published(path)
-    let status = documentStatus(path)
-    if status != 200 {
-        print("FAIL \{path} -> \{status}")
-        return 1
-    }
-    let document = publishedDocument(path)
-    let mut bad = emit("\{outDir}/\{name}", document)
-    let json = payloadName(name)
-    let payload = relativize(renderedData(path), path)
-    bad = bad + emit("\{outDir}/\{json}", payload)
-    print("\{path} -> \{name} (\{renderedBody(path).byteLength} bytes) + \{json} (\{payload.byteLength} bytes)")
-    return bad
-}
-
-/// Every script in `site/public`, and the files from elsewhere in the
-/// repository. A binary file, such as `play.wasm`, is written by
-/// `.github/workflows/site.yml`.
-/// A file the export copies: from `source` under the root to `name` in the output.
-type Asset = { source: String, name: String }
-
-fn assets() -> Array<Asset> {
-    let mut out: Array<Asset> = [
-        Asset { source: "web/wasi-min.js", name: "wasi-min.js" },
-        Asset { source: "web/vyrn-nav.js", name: "vyrn-nav.js" },
-        Asset { source: "web/vyrn-dom.js", name: "vyrn-dom.js" },
-        Asset { source: "editor/vscode/icons/vyrn.svg", name: "favicon.svg" },
-        Asset { source: "install.sh", name: "install.sh" },
-        Asset { source: "install.ps1", name: "install.ps1" },
+/// The files of the site that are no page. A file built by another program, such
+/// as `play.wasm`, is written by `.github/workflows/site.yml`.
+fn siteFiles() -> Array<StaticFile> {
+    let mut out: Array<StaticFile> = [
+        copied("wasi-min.js", "web/wasi-min.js"),
+        copied("vyrn-nav.js", "web/vyrn-nav.js"),
+        copied("vyrn-dom.js", "web/vyrn-dom.js"),
+        copied("favicon.svg", "editor/vscode/icons/vyrn.svg"),
+        copied("install.sh", "install.sh"),
+        copied("install.ps1", "install.ps1"),
         // GitHub Pages serves `.txt` as `text/plain`, so the link shows the script.
-        Asset { source: "install.sh", name: "install.sh.txt" },
-        Asset { source: "install.ps1", name: "install.ps1.txt" },
+        copied("install.sh.txt", "install.sh"),
+        copied("install.ps1.txt", "install.ps1"),
+        written("style.css", siteSheet() ?? ""),
+        written(indexName(), indexJsonOf(rows())),
+        written(feedName(), feedXml()),
     ]
-    let public = match listDir("site/public") {
-        Ok(names) => names.copy(),
-        Err(why) => [],
-    }
+    let public = listDir("site/public") ?? []
     for name in consume public {
         if name.endsWith(".js") {
-            out.push(Asset { source: "site/public/\{name}", name: name })
+            out.push(copied(name, "site/public/\{name}"))
         }
+    }
+    for path in mdPaths() {
+        out.push(written(mdName(path), markdownOf(path)))
     }
     return out
 }
 
-fn copyAsset(outDir: String, source: String, name: String) -> Int64 {
-    return match readFile(source) {
-        Ok(body) => written(outDir, source, name, body),
-        Err(why) => failed(source, why),
-    }
+fn copied(name: String, from: String) -> StaticFile {
+    return StaticFile { name: name.copy(), body: FileCopy(from.copy()) }
 }
 
-fn writeStylesheet(outDir: String) -> Int64 {
-    return match siteSheet() {
-        Ok(sheet) => written(outDir, "site/public/css", "style.css", sheet),
-        Err(why) => failed("site/public/css", why),
-    }
+fn written(name: String, body: String) -> StaticFile {
+    return StaticFile { name: name.copy(), body: FileText(body.copy()) }
 }
 
-fn written(outDir: String, source: String, name: String, body: String) -> Int64 {
-    if body.byteLength == 0 {
-        print("FAIL \{source}: read, but empty \u{2014} the site links it, so it cannot be nothing")
-        return 1
-    }
-    return emit("\{outDir}/\{name}", body)
+fn site() -> StaticSite {
+    return StaticSite { route: route, paths: pagePaths(), origin: Some(siteOrigin()), files: siteFiles(), stateful: [playPath()] }
+}
+
+test "the export finds nothing wrong with the site" {
+    assertEq(String.join(staticProblems(site()), "\n"), "")
+}
+
+/// The index's ceiling is 8,000 bytes gzipped, which `site/test/search.test.mjs`
+/// checks; this program cannot gzip, so it checks the raw size.
+test "the search index is small" {
+    assert(indexJsonOf(rows()).byteLength <= 80000)
 }
 
 fn missingHistory() -> Bool {
@@ -193,53 +148,16 @@ fn main() -> Int64 {
     if missingHistory() || missingDemo() {
         return 1
     }
-    let mut failures = 0
-    for path in sitePaths() {
-        failures = failures + exportPath(outDir, path)
+    let made = site()
+    let problems = writeStatic(made, outDir)
+    for p in problems {
+        print("FAIL \{p}")
     }
-    for asset in assets() {
-        failures = failures + copyAsset(outDir, asset.source, asset.name)
-    }
-    failures = failures + writeStylesheet(outDir)
-    for path in mdPaths() {
-        failures = failures + writeMarkdown(outDir, path)
-    }
-    failures = failures + writeIndex(outDir)
-    failures = failures + writeFeed(outDir)
-    if failures > 0 {
-        print("export failed: \{failures} file(s)")
+    if problems.length > 0 {
         return 1
     }
-    print("exported \{sitePaths().length} route(s) and \{assets().length} asset(s) to \{outDir}")
+    print("exported \{made.paths.length} page(s) and \{made.files.length} file(s) to \{outDir}")
     return 0
-}
-
-fn writeMarkdown(outDir: String, path: String) -> Int64 {
-    let md = markdownOf(path)
-    if md.byteLength == 0 {
-        print("FAIL \{mdName(path)}: no markdown for \{path}")
-        return 1
-    }
-    print("\{path} -> \{mdName(path)} (\{md.byteLength} bytes)")
-    return emit("\{outDir}/\{mdName(path)}", md)
-}
-
-fn writeFeed(outDir: String) -> Int64 {
-    print("\{feedName()} (\{feedItemCount()} item(s))")
-    return emit("\{outDir}/\{feedName()}", feedXml())
-}
-
-/// This program cannot gzip, so it checks the raw size; `site/test/search.test.mjs` checks the gzip.
-fn writeIndex(outDir: String) -> Int64 {
-    let all = rows()
-    let json = indexJsonOf(all)
-    if json.byteLength > 80000 {
-        print("FAIL \{indexName()}: \{json.byteLength} bytes of index, ceiling 80,000 raw")
-        print("     The ceiling is 8,000 gzipped; this is the raw check the export can make.")
-        return 1
-    }
-    print("\{indexName()} (\{all.length} entries, \{json.byteLength} bytes)")
-    return emit("\{outDir}/\{indexName()}", json)
 }
 
 fn attrValues(html: String, name: String) -> Array<String> {
@@ -256,16 +174,9 @@ fn attrValues(html: String, name: String) -> Array<String> {
     return out
 }
 
-fn fragmentOf(href: String) -> Array<String> {
-    return match href.indexOf("#") {
-        Some(at) => [href.substring(0, at), href.substring(at + 1, href.byteLength)],
-        None => [href.copy(), ""],
-    }
-}
-
 test "every reference link points at the route the router generated" {
     for m in apiModules() {
-        assertEq(apiHref(m.name), "/" + published(hrefDocsStd(m.name)))
+        assertEq(apiHref(m.name), "/" + staticName(hrefDocsStd(m.name)))
     }
 }
 
@@ -276,8 +187,8 @@ test "a module the reference does not cover answers 404, not an empty page" {
 test "every navigation row points at a route that exists" {
     for row in navRows() {
         let mut found = false
-        for path in sitePaths() {
-            if row.href == "/" + published(path) {
+        for path in pagePaths() {
+            if row.href == "/" + staticName(path) {
                 found = true
             }
         }
@@ -286,7 +197,7 @@ test "every navigation row points at a route that exists" {
 }
 
 test "every route answers 200 as a document and as data" {
-    for path in sitePaths() {
+    for path in pagePaths() {
         assertEq(documentStatus(path), 200)
         assert(renderedData(path).byteLength > 0)
     }
@@ -304,7 +215,7 @@ test "every published document marks exactly one thing in its masthead" {
     for row in navRows() {
         targets.push(row.href.copy())
     }
-    for path in sitePaths() {
+    for path in pagePaths() {
         let html = renderedBody(path)
         let mut marked = 0
         for href in targets {
@@ -323,14 +234,14 @@ test "each renamed route publishes a stub that carries the reader to the new one
         assertEq(documentStatus(old), 200)
         assertEq(route(dataRequest(old)).status, 200)
         assertEq(documentStatus(to), 200)
-        let doc = publishedDocument(old)
-        let hop = upTo(old) + published(to)
+        let doc = renderedBody(old)
+        let hop = staticRoot(old) + staticName(to)
         assert(doc.contains("<meta http-equiv=\"refresh\" content=\"0; url=\{hop}\">"))
         assert(doc.contains("<link rel=\"canonical\" href=\"\{hop}\">"))
-        assert(doc.contains("<a href=\"\{hop}\">"))
+        assert(doc.contains("<a href=\"\{staticHref(to)}\">"))
         assert(!doc.contains("aria-current=\"page\""))
         assertEq(redirectTarget(to).byteLength, 0)
-        assert(!publishedDocument(to).contains("http-equiv=\"refresh\""))
+        assert(!renderedBody(to).contains("http-equiv=\"refresh\""))
     }
     assertEq(redirectTarget("/philosophy"), "/why-vyrn")
     assertEq(redirectTarget("/editors"), "/tooling/editors")
@@ -343,8 +254,7 @@ test "each renamed route publishes a stub that carries the reader to the new one
 
 test "every page carries the theme control, and carries it without a flash" {
     for path in ["/", "/docs/std/json", "/benchmarks"] {
-        let doc = publishedDocument(path)
-        let up = upTo(path)
+        let doc = renderedBody(path)
         let head = doc.split("<body")[0]
         let mark = "<meta charset=\"utf-8\">"
         assert(doc.split("</title>\n")[1].startsWith("<meta name=\"color-scheme\" content=\"light dark\"><meta name=\"theme-color\""))
@@ -357,8 +267,8 @@ test "every page carries the theme control, and carries it without a flash" {
         assert(head.contains("localStorage.getItem(\"vyrn.theme\")"))
         assert(head.contains("r.setAttribute(\"data-theme\",t)"))
         assert(head.contains("r.setAttribute(\"data-js\",\"on\")"))
-        assert(!doc.contains("<script src=\"" + up + "theme.js\">"))
-        assert(head.contains("<script type=\"module\" src=\"" + up + "theme.js\">"))
+        assert(!doc.contains("<script src=\"/theme.js\">"))
+        assert(head.contains("<script type=\"module\" src=\"/theme.js\">"))
         assertEq(countOf(doc, "data-theme-cycle"), 1)
         assertEq(countOf(doc, "<button type=\"button\" class=\"theme\" data-theme-cycle aria-label=\"Theme: System. Press to use Light.\">System</button>"), 1)
         assertEq(countOf(doc, "class=\"skip\" href=\"#main\""), 1)
@@ -374,17 +284,6 @@ test "every name in a module's index points at an export that is on the page" {
             assert(html.contains("id=\"e-\{e.name}\""))
         }
     }
-}
-
-let mut renderedPages: Map<String, String> = [:]
-
-fn publishedDocument(path: String) -> String {
-    if let Some(hit) = renderedPages[path] {
-        return hit.copy()
-    }
-    let doc = relativize(renderedBody(path), path)
-    renderedPages[path.copy()] = doc.copy()
-    return doc
 }
 
 let mut documentAnswers: Map<String, Response> = [:]
@@ -421,51 +320,16 @@ fn countOf(hay: String, needle: String) -> Int64 {
     return hay.split(needle).length - 1
 }
 
-test "a URL is written relative to the document that carries it" {
-    assertEq(relativize("<a href=\"/docs.html\">", "/"), "<a href=\"docs.html\">")
-    assertEq(relativize("<link href=\"/style.css\"><script src=\"/widgets.js\">", "/"), "<link href=\"style.css\"><script src=\"widgets.js\">")
-    assertEq(relativize("<a href=\"/docs.html\">", "/guide/values"), "<a href=\"../docs.html\">")
-    assertEq(relativize("<script src=\"/widgets.js\">", "/docs/std/json"), "<script src=\"../../widgets.js\">")
-    assertEq(relativize("<a href=\"#main\">", "/docs/std/json"), "<a href=\"#main\">")
-    assertEq(relativize("<a href=\"/\">", "/"), "<a href=\"./\">")
-    assertEq(relativize("<a href=\"/\">", "/guide/values"), "<a href=\"../\">")
-    assertEq(relativize("<a href=\"https://x/y\">", "/guide/values"), "<a href=\"https://x/y\">")
-    assertEq(relativize("<a data-key=\"/docs.html\">", "/guide/values"), "<a data-key=\"/docs.html\">")
-    assertEq(relativize("{\"p\":\"<a href=\\\"/docs.html\\\">\"}", "/guide/values"), "{\"p\":\"<a href=\\\"../docs.html\\\">\"}")
-}
-
-test "no published document names a root that only one host has" {
-    for path in sitePaths() {
-        let doc = publishedDocument(path)
-        if countOf(doc, "=\"/") != countOf(doc, "data-key=\"/") {
-            print("FAIL \{path}: a root-absolute URL survived relativize")
-        }
-        assertEq(countOf(doc, "=\"/"), countOf(doc, "data-key=\"/"))
-        assertEq(countOf(doc, " href=\"\""), 0)
-        assertEq(countOf(doc, " src=\"\""), 0)
-        assertEq(countOf(relativize(renderedData(path), path), "=\\\"/"), 0)
-    }
-    assert(publishedDocument("/").contains("<link rel=\"stylesheet\" href=\"style.css\">"))
-    assert(publishedDocument("/docs/std/json").contains("<link rel=\"stylesheet\" href=\"../../style.css\">"))
-    assert(publishedDocument("/docs/std/json").contains("<script type=\"module\" src=\"../../widgets.js\">"))
-    assert(publishedDocument("/guide/values").contains("<link rel=\"icon\" href=\"../favicon.svg\" type=\"image/svg+xml\">"))
-}
-
-test "a payload sits beside its document" {
-    assertEq(payloadName("index.html"), "index.data.json")
-    assertEq(payloadName("why-vyrn.html"), "why-vyrn.data.json")
-}
-
 test "every published document declares its language" {
-    for path in sitePaths() {
+    for path in pagePaths() {
         assert(renderedBody(path).contains("<html lang=\"en\""))
     }
 }
 
 test "the display type step reaches nine pages" {
     let mut stamped = 0
-    for path in sitePaths() {
-        let on = countOf(publishedDocument(path), "<html lang=\"en\" data-landing=\"\">")
+    for path in pagePaths() {
+        let on = countOf(renderedBody(path), "<html lang=\"en\" data-landing=\"\">")
         assertEq(on, if metaOf(path).landing { 1 } else { 0 })
         stamped = stamped + on
     }
@@ -477,45 +341,14 @@ test "the version the pages feature is the newest one the repository has" {
     if rows.length > 0 {
         assertEq(releaseTag(), rows[rows.length - 1].tag)
     }
-    for path in sitePaths() {
+    for path in pagePaths() {
         if path != "/releases" {
             for row in rows {
                 if row.tag != releaseTag() {
-                    assert(!publishedDocument(path).contains(row.tag))
+                    assert(!renderedBody(path).contains(row.tag))
                 }
             }
         }
-    }
-}
-
-test "every script in site/public is published" {
-    let mut published: Array<String> = []
-    for asset in assets() {
-        published.push(asset.name.copy())
-    }
-    let listing = match listDir("site/public") {
-        Ok(names) => names.copy(),
-        Err(why) => [],
-    }
-    assert(listing.includes("theme.js"))
-    for name in listing {
-        if name.endsWith(".js") {
-            assert(published.includes(name))
-        }
-    }
-}
-
-test "every published document points at an icon this export writes" {
-    let mut copied = false
-    for asset in assets() {
-        if asset.name == "favicon.svg" {
-            copied = true
-        }
-    }
-    assert(copied)
-    for path in sitePaths() {
-        let html = renderedBody(path)
-        assert(html.contains("<link rel=\"icon\" href=\"/favicon.svg\" type=\"image/svg+xml\">"))
     }
 }
 
@@ -523,8 +356,8 @@ test "every page says what it is to a crawler, and no two pages say the same" {
     let mut blurbs: Array<String> = []
     let mut titles: Array<String> = []
     let mut websites = 0
-    for path in sitePaths() {
-        let doc = publishedDocument(path)
+    for path in pagePaths() {
+        let doc = renderedBody(path)
         if redirectTarget(path).byteLength > 0 {
             assert(!doc.contains("og:title"))
             continue
@@ -562,10 +395,10 @@ test "every page says what it is to a crawler, and no two pages say the same" {
         blurbs.push(blurb.copy())
         titles.push(title.copy())
     }
-    assertEq(blurbs.length, sitePaths().length - redirects().length)
+    assertEq(blurbs.length, pagePaths().length - redirects().length)
     assertEq(websites, 11)
-    assert(publishedDocument(rootPath()).contains("\"@type\":\"SoftwareApplication\""))
-    let leaf = publishedDocument(hrefDocsStd("json"))
+    assert(renderedBody(rootPath()).contains("\"@type\":\"SoftwareApplication\""))
+    let leaf = renderedBody(hrefDocsStd("json"))
     assertEq(titleOf(leaf), "std/json \u{2014} Vyrn")
     assert(leaf.contains("<meta property=\"og:title\" content=\"std/json\">"))
     assert(leaf.contains("<meta property=\"og:type\" content=\"article\">"))
@@ -574,8 +407,8 @@ test "every page says what it is to a crawler, and no two pages say the same" {
 }
 
 test "a title fits a search result, and the site name is only in the tab" {
-    for path in sitePaths() {
-        let title = titleOf(publishedDocument(path))
+    for path in pagePaths() {
+        let title = titleOf(renderedBody(path))
         let ceiling = if path == rootPath() { 65 } else { 60 }
         assert(title.byteLength <= ceiling)
     }
@@ -622,66 +455,11 @@ test "an attribute scan reads the values and stops at the quote" {
     assertEq(ids[1], "y")
     assertEq(attrValues("<b>", "id").length, 0)
     assertEq(attrValues("<li data-id=\"x\" id=\"y\">", "id").length, 1)
-    let cross = fragmentOf("/compare.html#numbers")
-    assertEq(cross[0], "/compare.html")
-    assertEq(cross[1], "numbers")
-    let here = fragmentOf("#graph")
-    assertEq(here[0], "")
-    assertEq(here[1], "graph")
-    assertEq(fragmentOf("/docs.html")[1], "")
-}
-
-test "every fragment the site writes lands on an element that is there" {
-    let mut files: Array<String> = []
-    let mut links: Array<Array<String>> = []
-    let mut ids: Array<Array<String>> = []
-    for path in sitePaths() {
-        let html = renderedBody(path)
-        files.push("/" + published(path))
-        links.push(attrValues(html, "href"))
-        ids.push(attrValues(html, "id"))
-    }
-    let mut checked = 0
-    let mut i = 0
-    while i < links.length {
-        for href in links[i] {
-            let parts = fragmentOf(href)
-            if parts[1].byteLength > 0 && !parts[0].startsWith("http") {
-                let mut target = i
-                if parts[0].byteLength > 0 {
-                    target = 0 - 1
-                    let mut k = 0
-                    while k < files.length {
-                        if files[k] == parts[0] {
-                            target = k
-                        }
-                        k = k + 1
-                    }
-                    // `/play.html` has its own test.
-                    if parts[0] != "/play.html" {
-                        if target < 0 {
-                            print("FAIL \{files[i]}: \{href} names a page this export does not write")
-                        }
-                        assert(target >= 0)
-                    }
-                }
-                if target >= 0 && parts[0] != "/play.html" {
-                    if !ids[target].includes(parts[1]) {
-                        print("FAIL \{files[i]}: \{href} lands on no id of that page")
-                    }
-                    assert(ids[target].includes(parts[1]))
-                    checked = checked + 1
-                }
-            }
-        }
-        i = i + 1
-    }
-    assert(checked > 200)
 }
 
 test "every playground link carries base64url and nothing else" {
     let mut links = 0
-    for path in sitePaths() {
+    for path in pagePaths() {
         for href in attrValues(renderedBody(path), "href") {
             if href.startsWith("/play.html#c=") {
                 let code = href.substring(13, href.byteLength)
@@ -712,7 +490,7 @@ test "the registry publishes one page per package, and an unknown name is a 404"
     let all = packages()
     assert(all.length >= 4)
     for p in all {
-        assertEq(packageHref(p.slug), "/" + published(hrefExplore(p.slug)))
+        assertEq(packageHref(p.slug), "/" + staticName(hrefExplore(p.slug)))
         assertEq(documentStatus(hrefExplore(p.slug)), 200)
     }
     assertEq(documentStatus("/explore/json"), 404)
@@ -791,7 +569,7 @@ test "each shelf publishes one page per chapter, and an unknown slug is a 404" {
             hrefGuide(slug)
         }
         assertEq(documentStatus(path), 200)
-        assertEq("/" + published(path), chapterHref(slug))
+        assertEq("/" + staticName(path), chapterHref(slug))
     }
     assertEq(documentStatus("/guide/nope"), 404)
     assertEq(documentStatus("/web/values"), 404)

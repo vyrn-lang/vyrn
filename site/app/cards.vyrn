@@ -1,7 +1,7 @@
 import { Head, PageAt, meta } from "std/ui"
 import { Html, Attr, el } from "std/html"
 import { emit as jsonText, Json, JsonField } from "std/json"
-import { published } from "./nav"
+import { staticName } from "std/static"
 import { siteOrigin } from "./repo"
 import { metaOf, hasMeta } from "./meta"
 import { assert, assertEq } from "std/assert"
@@ -120,7 +120,7 @@ export fn absoluteUrl(path: String) -> String {
     if path == "/" {
         return siteOrigin()
     }
-    return siteOrigin() + published(path)
+    return siteOrigin() + staticName(path)
 }
 
 export fn withoutSiteName(title: String) -> String {

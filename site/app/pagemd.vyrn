@@ -1,6 +1,6 @@
 import { chapterOf, chapterSlugs, chapterHref, chapterArea, blockOf, blockSource } from "./guide"
 import { apiModules, apiEntries, apiIntro, apiHref } from "./docs"
-import { published } from "./nav"
+import { staticName } from "std/static"
 import { siteOrigin } from "./repo"
 import { decodeEntities } from "./meta"
 import { urlEncode } from "std/codecs"
@@ -14,7 +14,7 @@ export fn mdUrl(pageHref: String) -> String {
 }
 
 export fn mdName(path: String) -> String {
-    return swapExtension(published(path), ".md")
+    return swapExtension(staticName(path), ".md")
 }
 
 fn swapExtension(name: String, ext: String) -> String {
@@ -204,12 +204,12 @@ fn tagName(tag: String) -> String {
 fn attr(tag: String, key: String) -> String {
     let needle = "\{key}=\""
     return match tag.indexOf(needle) {
-        Some(at) => upTo(tag.substring(at + needle.byteLength, tag.byteLength), "\""),
+        Some(at) => staticRoot(tag.substring(at + needle.byteLength, tag.byteLength), "\""),
         None => "",
     }
 }
 
-fn upTo(text: String, close: String) -> String {
+fn staticRoot(text: String, close: String) -> String {
     return match text.indexOf(close) {
         Some(end) => text.substring(0, end),
         None => text.copy(),

@@ -5,7 +5,7 @@ import { apiHref, apiKnown, apiModules } from "./docs"
 import { examplesUsing } from "./stdgraph"
 import { blob } from "./repo"
 import { ghSpec } from "./github"
-import { hrefOf } from "./nav"
+import { staticHref } from "std/static"
 import { blurbFrom } from "./meta"
 import { entriesOf } from "./gensrc"
 import { markdownHtml } from "./markdown"
@@ -101,7 +101,7 @@ export fn packageBlurb(p: Package) -> String {
 }
 
 export fn packageHref(slug: String) -> String {
-    return hrefOf("/explore/" + slug)
+    return staticHref("/explore/" + slug)
 }
 
 export fn packageSource(slug: String) -> String {

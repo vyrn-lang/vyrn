@@ -56,6 +56,7 @@
 - [std/seqmodel](std/seqmodel.md) — The logic's model of an array: a list of its elements, and the
 - [std/simd](std/simd.md) — The home of the SIMD vector types and the comparison masks: their builtin
 - [std/slots](std/slots.md) — A generational slab over `Array`, in Vyrn.
+- [std/static](std/static.md)
 - [std/storage](std/storage.md)
 - [std/stream](std/stream.md) — The linear `Stream<T>` combinators, written in Vyrn.
 - [std/strings](std/strings.md)

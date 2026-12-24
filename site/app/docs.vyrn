@@ -1,6 +1,6 @@
 import { apiDocs } from "./apidoc"
 import { docModules, docLanguages, docSummary, docIntro, docEntries, docTests, docCount } from apiDocs("../../std")
-import { hrefOf } from "./nav"
+import { staticHref } from "std/static"
 import { blob } from "./repo"
 import { blurbFrom } from "./meta"
 import { Markup, markupString } from "std/html"
@@ -95,7 +95,7 @@ export fn apiTests(m: String) -> Array<String> {
 }
 
 export fn apiHref(m: String) -> String {
-    return hrefOf("/docs/std/" + m)
+    return staticHref("/docs/std/" + m)
 }
 
 export fn apiSource(m: String) -> String {

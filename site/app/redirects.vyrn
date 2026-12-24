@@ -1,6 +1,6 @@
 import { Html, el } from "std/html"
 import { movedChapters, Redirect } from "./guide"
-import { published, upTo } from "./nav"
+import { staticName, staticRoot } from "std/static"
 import { assertEq } from "std/assert"
 
 export fn redirects() -> Array<Redirect> {
@@ -32,7 +32,7 @@ export fn redirectNodes(path: String) -> Array<Html> {
     if to == "" {
         return []
     }
-    let hop = upTo(path) + published(to)
+    let hop = staticRoot(path) + staticName(to)
     return [
         el("meta", [A("http-equiv", "refresh"), A("content", "0; url=\{hop}")], []),
         el("link", [A("rel", "canonical"), A("href", hop)], []),
