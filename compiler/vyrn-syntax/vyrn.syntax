@@ -118,6 +118,8 @@ word = (alpha / '_') (alnum / '_')*
 splice = '\0' (alnum / '_' / '\0')*
 ident = !reserved word
 int = digit+ !('.' digit)
+// An `int` past `Int64`'s maximum too, which a `UInt64` holds.
+whole = int
 number = digit+ ('.' digit+)?
 
 string = q:'"""' (!'"""' strItem)* ('"""' / ^UnterminatedString@q)
@@ -331,7 +333,7 @@ Type = Inter ('|' Inter)*
 Inter = TypeAtom ('&' TypeAtom)*
 nest TypeAtom = RecordType / FnType / Literal / DottedType / NamedType
 // The one value a literal type holds, and what a literal arm compares with.
-Literal = plainStr / '-'? int / 'true' / 'false'
+Literal = plainStr / '-'? whole / 'true' / 'false'
 // A declaration's type argument: a type, a constant, `true` or `false`, which the checker
 // holds to the parameter's kind. Arithmetic over constants is a constant.
 TypeArg = &(int !'|' / '(' / ('min' / 'max') '(' / ident ('.' ident)? ('+' / '-' / '*' / '/' / '%')) Const / ('true' / 'false') !'|' / 'self' / Type

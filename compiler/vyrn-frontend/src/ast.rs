@@ -1864,13 +1864,19 @@ pub struct Param {
 /// A constant a type or a `match` arm spells: `"GET"`, `-1`, `true`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Literal {
-    /// Every `Int64` and `UInt64` value.
+    /// An `Int64` or `UInt64` value, or one below both ([`Literal::fits`]).
     Int(i128),
     Bool(bool),
     Str(String),
 }
 
 impl Literal {
+    /// Whether a type holds the literal: the grammar takes a `-` before any
+    /// digits, and none holds less than `Int64`'s minimum.
+    pub fn fits(&self) -> bool {
+        !matches!(self, Literal::Int(n) if *n < i64::MIN.into())
+    }
+
     /// The type the literal has where nothing else gives it one.
     pub fn ty(&self) -> Type {
         match self {
@@ -1884,11 +1890,13 @@ impl Literal {
         }
     }
 
-    /// The literal `e` spells. An `Expr::Int` past `Int64`'s maximum reads as
-    /// `None`: its base says whether the bits are a `UInt64`.
-    pub fn of(e: &Expr) -> Option<Literal> {
+    /// The literal of type `base` that `e` spells. An `Expr::Int` holds a
+    /// `UInt64`'s bits.
+    pub fn of(e: &Expr, base: &Type) -> Option<Literal> {
+        let unsigned = matches!(base, Type::IntN { signed: false, .. });
         match e {
-            Expr::Int(n, _) if *n >= 0 => Some(Literal::Int((*n).into())),
+            Expr::Int(n, _) if unsigned => Some(Literal::Int((*n as u64).into())),
+            Expr::Int(n, _) => Some(Literal::Int((*n).into())),
             Expr::Byte(b, _) => Some(Literal::Int((*b).into())),
             Expr::Bool(b, _) => Some(Literal::Bool(*b)),
             Expr::Str(s, _) => Some(Literal::Str(s.clone())),
@@ -1896,7 +1904,9 @@ impl Literal {
                 op: UnOp::Neg,
                 expr,
                 ..
-            } => match Literal::of(expr)? {
+            } => match Literal::of(expr, base)? {
+                // `Int64`'s minimum is the negation of its own bits.
+                Literal::Int(n) if n == i64::MIN.into() => Some(Literal::Int(n)),
                 Literal::Int(n) => Some(Literal::Int(-n)),
                 _ => None,
             },

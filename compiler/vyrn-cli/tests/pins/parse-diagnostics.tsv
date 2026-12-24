@@ -197,7 +197,9 @@ compiler/vyrn-cli/tests/check/a_literal_past_its_type_is_refused_in_a_theorem.vy
 compiler/vyrn-cli/tests/check/a_literal_some_carries_its_payload_facts.vyrn	0	cbf29ce484222325	20	18	26c3ea751349f833
 compiler/vyrn-cli/tests/check/a_literal_that_settles_nothing_names_the_annotation_1.vyrn	0	cbf29ce484222325	20	20	36c5457d6faa43b7
 compiler/vyrn-cli/tests/check/a_literal_that_settles_nothing_names_the_annotation_2.vyrn	0	cbf29ce484222325	20	17	6105b1ed4c4f55d2
+compiler/vyrn-cli/tests/check/a_literal_type_holds_every_64_bit_integer.vyrn	0	cbf29ce484222325	20	17	6f4bfba087b5c01a
 compiler/vyrn-cli/tests/check/a_literal_type_holds_its_one_value.vyrn	0	cbf29ce484222325	20	16	c0129d950dbd753b
+compiler/vyrn-cli/tests/check/a_literal_type_past_int64s_minimum_is_refused.vyrn	0	cbf29ce484222325	20	19	9ff8a9b67b97b77f
 compiler/vyrn-cli/tests/check/a_local_fn_value_shadows_a_consuming_function.vyrn	0	cbf29ce484222325	20	18	d733c49c6deeb634
 compiler/vyrn-cli/tests/check/a_local_hides_a_function_in_call_position.vyrn	0	cbf29ce484222325	20	18	e9be16bca80a0e82
 compiler/vyrn-cli/tests/check/a_local_set_again_before_a_loop_keeps_nothing.vyrn	0	cbf29ce484222325	20	15	87e78278a61b81cd

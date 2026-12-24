@@ -2247,7 +2247,7 @@ impl Recognizer<'_> {
             || ({
                 let p0 = me.save();
                 (({ let _ = me.eat(&Tok::Minus); true })
-                    && (me.eat_if(matches!(me.peek(), Tok::Int(0..))) || (me.committed(p0) && me.expected("\"\"")?)))
+                    && (me.eat_if(matches!(me.peek(), Tok::Int(_))) || (me.committed(p0) && me.expected("\"\"")?)))
                 || { me.back(p0); false }
             })
             || me.eat(&Tok::True)

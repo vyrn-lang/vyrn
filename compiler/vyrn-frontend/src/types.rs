@@ -473,24 +473,24 @@ pub fn predicate_bounds(pred: &Expr) -> (Option<i64>, Option<i64>) {
     (None, None)
 }
 
-/// The values a `where` predicate allows, where it is `value == L`, or an `||`
+/// The values a `where` predicate over `base` allows, where it is `value == L`, or an `||`
 /// of such comparisons: the finite set a literal type or a union of them holds.
-pub fn predicate_literals(pred: &Expr) -> Option<Vec<Literal>> {
+pub fn predicate_literals(pred: &Expr, base: &Type) -> Option<Vec<Literal>> {
     let Expr::Binary { op, lhs, rhs, .. } = pred else {
         return None;
     };
     match op {
         BinOp::Or => {
-            let mut ls = predicate_literals(lhs)?;
-            for l in predicate_literals(rhs)? {
+            let mut ls = predicate_literals(lhs, base)?;
+            for l in predicate_literals(rhs, base)? {
                 if !ls.contains(&l) {
                     ls.push(l);
                 }
             }
             Some(ls)
         }
-        BinOp::Eq if is_value(lhs) => Some(vec![Literal::of(rhs)?]),
-        BinOp::Eq if is_value(rhs) => Some(vec![Literal::of(lhs)?]),
+        BinOp::Eq if is_value(lhs) => Some(vec![Literal::of(rhs, base)?]),
+        BinOp::Eq if is_value(rhs) => Some(vec![Literal::of(lhs, base)?]),
         _ => None,
     }
 }
@@ -881,7 +881,9 @@ fn intn_schema(bits: u8, signed: bool, extra: &[(String, String)]) -> String {
 /// The schema for a named declaration: a validated scalar carries its `where`
 /// constraints; anything else defers to its base.
 fn named_schema(decl: &TypeDecl, cx: &mut SchemaCx) -> String {
-    if let Some(ls) = decl.predicate.as_ref().and_then(predicate_literals) {
+    if let Some(ls) = (decl.predicate.as_ref())
+        .and_then(|p| predicate_literals(p, &resolve(&decl.base, cx.types)))
+    {
         let ls: Vec<String> = ls.iter().map(literal_json).collect();
         return match &ls[..] {
             [l] => format!("{{\"const\":{l}}}"),
@@ -1912,7 +1914,11 @@ pub fn canonical_union(ms: &[Type], types: &dyn Decls) -> Result<Type, UnionFaul
             _ => None,
         };
         let base = resolve(&m, types);
-        if !base.is_scalar() || rule.is_some_and(|d| !d.type_params.is_empty()) {
+        // A literal still here is one no type holds.
+        if matches!(m, Type::Literal(_))
+            || !base.is_scalar()
+            || rule.is_some_and(|d| !d.type_params.is_empty())
+        {
             return Err(UnionFault::Member(m));
         }
         match &first {

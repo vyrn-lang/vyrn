@@ -3257,6 +3257,9 @@ impl<'a> Checker<'a> {
                     }
                 }
             }
+            Type::Literal(l) if !l.fits() => {
+                return Err(cerr!(line, IntOutOfRange, text = l.to_string()))
+            }
             Type::Union(ms) => {
                 for m in ms {
                     self.ensure_type_exists(m, line)?;
@@ -3784,9 +3787,9 @@ impl<'a> Checker<'a> {
             }
             return Ok(());
         }
-        // A union alias `ctor::name_unions` left forms no union, and this
-        // refuses it; a `where` over a union falls to the scalar base refusal.
-        if matches!(t.base, Type::Union(_)) && t.predicate.is_none() {
+        // A literal or a union `ctor::name_unions` left forms no type, and this
+        // refuses it; a `where` over one falls to the scalar base refusal.
+        if matches!(t.base, Type::Union(_) | Type::Literal(_)) && t.predicate.is_none() {
             return self.ensure_type_exists(&t.base, t.line);
         }
         // A function type alias is interchangeable with its structural form.

@@ -1434,6 +1434,23 @@ mod tests {
     }
 
     #[test]
+    fn a_literal_type_past_int64s_maximum_is_written_unsigned() {
+        let src = "type Ends = { least: -9223372036854775808, most: 18446744073709551615 }\n\
+                   type Rule = UInt64 where value == 18446744073709551615\n\
+                   fn main() -> Int64 { return 0 }";
+        let program = crate::check(src).unwrap();
+        let types = crate::types::decl_map(&program);
+        let ends = crate::types::json_schema_string(&types["Ends"], &types);
+        assert!(
+            ends.contains(r#""least":{"const":-9223372036854775808}"#)
+                && ends.contains(r#""most":{"const":18446744073709551615}"#),
+            "{ends}"
+        );
+        let rule = crate::types::json_schema_string(&types["Rule"], &types);
+        assert!(rule.contains(r#""const":18446744073709551615"#), "{rule}");
+    }
+
+    #[test]
     fn a_const_and_an_enum_of_constants_import_as_literal_types() {
         let base = |doc: &str| {
             let decls = synthesize(doc, Some(&["R".to_string()]), "t.json")?;

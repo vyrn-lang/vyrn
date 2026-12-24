@@ -204,8 +204,9 @@ fn union_decl(name: String, members: Vec<Type>, types: &dyn Decls) -> TypeDecl {
 /// the name of a declaration [`literal_decl`] writes and `Port | Age` of one
 /// [`union_decl`] writes, and `type Get = "GET"` or `type Open = Port | Age`
 /// becomes that declaration itself. A union of one member is that member, and one
-/// whose base absorbed the rest is the base. A union that forms none
-/// ([`crate::types::canonical_union`]) stays, for the checker to refuse.
+/// whose base absorbed the rest is the base. A literal no type holds, and a
+/// union that forms none ([`crate::types::canonical_union`]), stay for the
+/// checker to refuse.
 /// Running it again names only what the last run did not.
 pub fn name_unions(program: &mut Program) {
     // A program that writes neither pays one walk and no allocation.
@@ -227,6 +228,9 @@ pub fn name_unions(program: &mut Program) {
     if literals {
         for d in (program.type_decls.iter_mut()).filter(|d| d.predicate.is_none()) {
             if let Type::Literal(l) = &d.base {
+                if !l.fits() {
+                    continue;
+                }
                 let of = number(literal_decl(d.name.clone(), l));
                 (d.base, d.predicate) = (of.base, of.predicate);
             }
@@ -237,6 +241,9 @@ pub fn name_unions(program: &mut Program) {
         let mut made: Vec<TypeDecl> = Vec::new();
         each_written_type(program, &mut |t, _| {
             let Type::Literal(l) = t else { return };
+            if !l.fits() {
+                return;
+            }
             let n = l.to_string();
             if known.insert(n.clone()) {
                 made.push(number(literal_decl(n.clone(), l)));
