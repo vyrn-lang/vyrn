@@ -293,7 +293,7 @@ impl From<String> for Fail {
 /// ([`order`]). The elaborator and the printer read this one table.
 fn op_member(op: BinOp) -> Option<(&'static str, &'static str)> {
     match vyrn_frontend::prelude::operator_role(op)? {
-        (r @ (Role::Add | Role::Mul | Role::Ord), false, false) => Some((r.name(), r.member(0))),
+        (r, false, false) if r.arithmetic() || r == Role::Ord => Some((r.name(), r.member(0))),
         _ => None,
     }
 }
@@ -325,6 +325,9 @@ const CONNECTIVES: [BinOp; 3] = [BinOp::And, BinOp::Or, BinOp::Implies];
 
 /// The operators [`op_member`] answers.
 const OPS: [BinOp; 3] = [BinOp::Add, BinOp::Mul, BinOp::Lt];
+
+/// The most types [`Elab::compares`] looks at in one type.
+const COMPARED: usize = 1 << 10;
 
 struct Elab<'a> {
     program: &'a Program,
@@ -359,6 +362,8 @@ struct Elab<'a> {
     /// The type key of the impl whose theorem is being proved: a tactic's
     /// `Self.m` names its member.
     me: Option<String>,
+    /// The module of the theorem whose tactics are read, `None` for the root.
+    within: Option<ast::Name>,
     /// Each program function the logic made opaque, by its linked name, and
     /// why its body has no meaning there.
     opaque: HashMap<String, String>,
@@ -473,6 +478,7 @@ impl<'a> Elab<'a> {
             provided: Vec::new(),
             counted: 0,
             me: None,
+            within: None,
             opaque: HashMap::new(),
             root,
             std,
@@ -842,6 +848,11 @@ impl<'a> Elab<'a> {
         }
         let claim = self.prop(&t.claim, &scope)?;
         let ty = self.s().bind(true, &xs, claim);
+        if let Some(of) = self.over_many(ty)? {
+            return Err(Fail::Elab(format!(
+                "a premise that quantifies over `{of}`, or equates functions of it, ranges over every value of its model, more than a run holds: quantify over a type of the logic, or over a type parameter"
+            )));
+        }
         names.extend(t.params.iter().map(|p| p.name.as_str().to_string()));
         let mut script = vec![vyrn_prove::Tactic::Intro(names)];
         let bounded = match t.type_bounds.is_empty() {
@@ -849,16 +860,12 @@ impl<'a> Elab<'a> {
             false => t.type_params.iter().map(|p| p.name.clone()).collect(),
         };
         let outer = std::mem::replace(&mut self.bounded, bounded);
-        for step in &t.tactics {
-            match self.tactic(&step.tactic, &scope) {
-                Ok(t) => script.push(t),
-                Err(why) => {
-                    self.bounded = outer;
-                    return Err(why.into());
-                }
-            }
-        }
-        self.bounded = outer;
+        let cites = std::mem::replace(&mut self.within, t.module.clone());
+        let steps: Res<Vec<_>> = (t.tactics.iter())
+            .map(|step| self.tactic(&step.tactic, &scope))
+            .collect();
+        (self.bounded, self.within) = (outer, cites);
+        script.extend(steps?);
         self.stated.clone_from(&t.type_bounds);
         let value = vyrn_prove::prove(&mut self.env, ty, &script, &self.dicts, trace)
             .map_err(Fail::Open)?;
@@ -874,6 +881,237 @@ impl<'a> Elab<'a> {
         };
         (self.env.add(decl))
             .map_err(|e| Fail::Elab(format!("the logic kernel refuses the proof: {e:?}")))
+    }
+
+    /// A type a premise of the statement `ty` quantifies over that holds only
+    /// some of its model's values, where there is one. A claim proved of all
+    /// the model's values holds of a run's, but a premise that asks for all
+    /// of them asks more than a run does: `(forall x: UInt8, x < 256) ==> p`
+    /// would prove every `p`.
+    fn over_many(&mut self, ty: ExprId) -> Res<Option<String>> {
+        let names: Vec<Name> = self.types.keys().copied().collect();
+        let narrowed = |e: &mut Self, n: Name| {
+            let c = e.env.store.cnst(n, &[]);
+            e.narrowed(c).is_some()
+        };
+        match names.into_iter().any(|n| narrowed(self, n)) {
+            true => self.over_many_in(ty, false),
+            false => Ok(None),
+        }
+    }
+
+    /// [`Elab::over_many`] of the proposition `p`, a premise if `premise`.
+    fn over_many_in(&mut self, p: ExprId, premise: bool) -> Res<Option<String>> {
+        let node = self.env.store.node(p);
+        if let vyrn_logic::Expr::Pi(d, b) = node {
+            let of_props = self.is_claim(d)?;
+            let found = match of_props {
+                true => self.over_many_in(d, !premise)?,
+                false if premise => self.held_part(d),
+                false => None,
+            };
+            if found.is_some() {
+                return Ok(found);
+            }
+            let x = self.local(d);
+            let b = self.env.store.instantiate(b, &[x]);
+            return self.over_many_in(b, premise);
+        }
+        let (head, args) = self.env.store.spine(p);
+        let of = self.env.store.head_const(head).map(|h| h.0);
+        let of = of.map(|n| self.env.store.show_name(n));
+        match of.as_deref() {
+            Some("Not") => return self.over_many_in(args[0], !premise),
+            Some("And" | "Or") => {
+                let l = self.over_many_in(args[0], premise)?;
+                return match l {
+                    Some(l) => Ok(Some(l)),
+                    None => self.over_many_in(args[1], premise),
+                };
+            }
+            _ => {}
+        }
+        if self.env.store.head_const(head).map(|h| h.0) == Some(self.env.eq()) {
+            return self.over_many_equal(p, &args, premise);
+        }
+        let q = self.s().whnf(p).map_err(|e| format!("{e:?}"))?;
+        if q != p {
+            return self.over_many_in(q, premise);
+        }
+        // A function's claim that waits for an argument: either side of a
+        // premise may quantify in it.
+        match self.quantifies(p, &mut Vec::new())? {
+            true => Ok(self.held_part(p)),
+            false => Ok(None),
+        }
+    }
+
+    /// [`Elab::over_many`] of the equality `p` of `args`, its type and its
+    /// sides. Two equal claims prove each other, so each side is a premise
+    /// and a conclusion. Two functions are equal where they agree on every
+    /// value of the model, so their equality quantifies over their domain.
+    fn over_many_equal(
+        &mut self,
+        p: ExprId,
+        args: &[ExprId],
+        premise: bool,
+    ) -> Res<Option<String>> {
+        let (over, claims) = self.compares(args[0])?;
+        if premise && over.is_some() {
+            return Ok(over);
+        }
+        if !claims {
+            return Ok(None);
+        }
+        let of = self.s().whnf(args[0]).map_err(|e| format!("{e:?}"))?;
+        if self.is_prop(of) {
+            for (side, premise) in [(1, true), (1, false), (2, true), (2, false)] {
+                let found = self.over_many_in(args[side], premise)?;
+                if found.is_some() {
+                    return Ok(found);
+                }
+            }
+            return Ok(None);
+        }
+        // A claim within a function or a value: nothing here tells its side.
+        match self.quantifies(p, &mut Vec::new())? {
+            true => Ok(self.held_part(p)),
+            false => Ok(None),
+        }
+    }
+
+    /// What an equality at the type `t` compares, in `t` or in a field of a
+    /// value of it: a type a function takes that holds only some of its
+    /// model's values, and whether there is a claim.
+    fn compares(&mut self, t: ExprId) -> Res<(Option<String>, bool)> {
+        let (mut over, mut claims) = (None, false);
+        let (mut todo, mut seen) = (vec![t], Vec::new());
+        while let Some(t) = todo.pop() {
+            let t = self.s().whnf(t).map_err(|e| format!("{e:?}"))?;
+            if seen.contains(&t) {
+                continue;
+            }
+            seen.push(t);
+            // A type whose fields hold ever larger ones of its own has no
+            // last one to look at.
+            if seen.len() > COMPARED {
+                return Ok((over.or_else(|| self.held_part(t)), true));
+            }
+            match self.env.store.node(t) {
+                vyrn_logic::Expr::Pi(d, b) => {
+                    over = over.or_else(|| self.held_part(d));
+                    let x = self.local(d);
+                    todo.push(self.env.store.instantiate(b, &[x]));
+                }
+                vyrn_logic::Expr::Sort(_) => claims |= self.is_prop(t),
+                _ => {
+                    let (head, args) = self.env.store.spine(t);
+                    let of = self.env.store.head_const(head).map(|h| h.0);
+                    let of = of.and_then(|n| self.env.get(n)).map(|c| &c.kind);
+                    let Some(Kind::Inductive {
+                        ctors, num_params, ..
+                    }) = of
+                    else {
+                        continue;
+                    };
+                    let (ctors, params) = (ctors.to_vec(), *num_params as usize);
+                    for k in ctors {
+                        let Some(mut c) = self.env.get(k).map(|c| c.ty) else {
+                            continue;
+                        };
+                        let mut given = args.iter().take(params).copied();
+                        while let vyrn_logic::Expr::Pi(d, b) = self.env.store.node(c) {
+                            let x = match given.next() {
+                                Some(a) => a,
+                                None => {
+                                    todo.push(d);
+                                    self.local(d)
+                                }
+                            };
+                            c = self.env.store.instantiate(b, &[x]);
+                        }
+                    }
+                }
+            }
+        }
+        Ok((over, claims))
+    }
+
+    /// Whether `t` is a proposition.
+    fn is_claim(&mut self, t: ExprId) -> Res<bool> {
+        let sort = self.sort_level(t)?;
+        let zero = self.env.store.zero();
+        Ok(self.env.store.level_eq(sort, zero))
+    }
+
+    /// Whether `e`, or a definition it names, quantifies over a type.
+    fn quantifies(&mut self, e: ExprId, seen: &mut Vec<Name>) -> Res<bool> {
+        let (mut found, mut names) = (false, Vec::new());
+        let node = |st: &vyrn_logic::Store, e| st.node(e);
+        (self.env.store).replace(e, &mut |st, y, _| {
+            match node(st, y) {
+                vyrn_logic::Expr::Pi(..) => found = true,
+                vyrn_logic::Expr::Const(n, _) => names.push(n),
+                _ => {}
+            }
+            None
+        });
+        for n in names {
+            if found || seen.contains(&n) {
+                continue;
+            }
+            seen.push(n);
+            if let Some(Kind::Def { value, .. }) = self.env.get(n).map(|c| &c.kind) {
+                let value = *value;
+                found = self.quantifies(value, seen)?;
+            }
+        }
+        Ok(found)
+    }
+
+    /// A built-in type that holds only some of its model's values and that
+    /// `e` names, itself or within a type it names or a local's type.
+    fn held_part(&mut self, e: ExprId) -> Option<String> {
+        let (mut todo, mut seen) = (vec![e], Vec::new());
+        while let Some(e) = todo.pop() {
+            let mut names = Vec::new();
+            let mut locals = Vec::new();
+            (self.env.store).replace(e, &mut |st, y, _| {
+                match st.node(y) {
+                    vyrn_logic::Expr::Const(n, _) => names.push(n),
+                    vyrn_logic::Expr::FVar(_) => locals.push(y),
+                    _ => {}
+                }
+                None
+            });
+            for x in locals {
+                let t = self.s().local_type(x);
+                if !seen.contains(&t) {
+                    seen.push(t);
+                    todo.push(t);
+                }
+            }
+            for n in names {
+                let c = self.env.store.cnst(n, &[]);
+                if seen.contains(&c) {
+                    continue;
+                }
+                seen.push(c);
+                if let Some(key) = self.narrowed(c) {
+                    return Some(key);
+                }
+                match self.env.get(n).map(|c| &c.kind) {
+                    Some(Kind::Def { value, .. }) => todo.push(*value),
+                    Some(Kind::Inductive { ctors, .. }) => {
+                        let ctors = ctors.to_vec();
+                        let tys = ctors.iter().filter_map(|&k| self.env.get(k));
+                        todo.extend(tys.map(|c| c.ty));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        None
     }
 
     /// `u` in Vyrn: the reason, then its goal.
@@ -1379,7 +1617,19 @@ impl<'a> Elab<'a> {
                 None => vyrn_prove::Term::Name(t.name.as_str().to_string()),
             }));
         }
-        let t = p.lemmas.iter().find(same)?;
+        // A module's own theorem comes first, then its own function: an
+        // imported module may name a theorem of its own the same.
+        let own = |m: &Option<ast::Name>| *m == self.within;
+        let t = match p.lemmas.iter().filter(same).find(|t| own(&t.module)) {
+            Some(t) => t,
+            None => {
+                let named = |f: &&Function| p.spellings.written(&f.name) == written;
+                if (p.functions.iter().filter(named)).any(|f| own(&f.module)) {
+                    return None;
+                }
+                p.lemmas.iter().find(same)?
+            }
+        };
         let n = self.theorem_name(t);
         self.taken(t, n);
         if self.env.get(n).is_none() {
@@ -1499,12 +1749,7 @@ impl<'a> Elab<'a> {
     fn key_of(&mut self, r: ExprId) -> Res<String> {
         // The receiver's own type names its impl: `Int8`'s, not the `Int`
         // it unfolds to.
-        let t = self.s().infer(r).map_err(|e| format!("{e:?}"))?;
-        let named = (self.env.store.head_const(t)).filter(|(n, _)| self.types.contains_key(n));
-        let t = match named {
-            Some(_) => t,
-            None => self.type_of(r)?,
-        };
+        let t = self.type_of(r)?;
         let (tn, _) = (self.env.store.head_const(t)).ok_or("a receiver of no named type")?;
         let key = self.types.get(&tn).ok_or("a receiver of no logic type")?;
         Ok(key.clone())
@@ -1533,8 +1778,8 @@ impl<'a> Elab<'a> {
 
     /// The built-in type `key`'s intrinsic member `m`, of the protocol's
     /// signature `sig`: its model's member `m` where the model's type has
-    /// one, so `Int64`'s `eq` is `Int`'s, else a constant of its type the
-    /// logic knows nothing of.
+    /// one and the answer is no built-in type's value, so `Int64`'s `eq` is
+    /// `Int`'s, else a constant of its type the logic knows nothing of.
     fn intrinsic(
         &mut self,
         assoc: &[String],
@@ -1576,14 +1821,21 @@ impl<'a> Elab<'a> {
         let n = st.name(&linked);
         let c = st.cnst(n, &[]);
         if self.env.get(n).is_none() {
-            let value = self.modeled(key, m, &xs)?;
+            // A built-in type holds only some of its model's values: a sum
+            // of `Int`s can leave `UInt8`, whose own sum wraps. So the
+            // model's member speaks for one that answers `Bool`, never for
+            // one that answers a built-in type.
+            let value = match self.narrowed(ret) {
+                Some(_) => None,
+                None => self.modeled(key, m, &xs)?,
+            };
             let decl = match value {
                 Some(value) => Decl::Def {
                     name: n,
                     params: Vec::new(),
                     ty,
                     value,
-                    hint: Hint::Regular(0),
+                    hint: self.env.regular(value),
                 },
                 // No axiom: an opaque function of a value of its result
                 // type, which no proof sees through.
@@ -1981,7 +2233,7 @@ impl<'a> Elab<'a> {
             params: Vec::new(),
             ty: dty,
             value,
-            hint: Hint::Regular(0),
+            hint: self.env.regular(value),
         };
         (self.env.add(decl))
             .map_err(|e| format!("the logic kernel refuses `{key}`'s decision of `==`: {e:?}"))
@@ -2308,7 +2560,7 @@ impl<'a> Elab<'a> {
                         params: levels,
                         ty,
                         value,
-                        hint: Hint::Regular(0),
+                        hint: self.env.regular(value),
                     },
                 };
                 (self.env.add(decl))
@@ -2361,9 +2613,14 @@ impl<'a> Elab<'a> {
         }
     }
 
-    /// Whether `ty` is `Prop`, the sort of claims.
-    fn is_prop(&self, ty: ExprId) -> bool {
-        matches!(self.env.store.node(ty), vyrn_logic::Expr::Sort(l) if l == self.env.store.zero())
+    /// Whether `ty` is `Prop`, the sort of claims, however its level is
+    /// written.
+    fn is_prop(&mut self, ty: ExprId) -> bool {
+        let zero = self.env.store.zero();
+        match self.env.store.node(ty) {
+            vyrn_logic::Expr::Sort(l) => self.env.store.level_eq(l, zero),
+            _ => false,
+        }
     }
 
     /// `match x { arms }` of type `ret`, `x` a local: the recursor of its
@@ -2766,6 +3023,19 @@ impl<'a> Elab<'a> {
                 if let Some(f) = self.granted(model, Role::FromNat.member(0)) {
                     return Ok(self.env.store.app(f, lit));
                 }
+                let own = self.narrowed(t);
+                let own = own.and_then(|k| vyrn_frontend::types::numeric_conv_target(&k));
+                let fits = match own {
+                    Some(Type::Int) => Some((64, true)),
+                    Some(Type::IntN { bits, signed }) => Some((bits, signed)),
+                    _ => None,
+                };
+                if let Some((bits, signed)) = fits {
+                    let v = vyrn_frontend::checker::literal_value(*n);
+                    if let Some(no) = vyrn_frontend::checker::misfit("integer", v, bits, signed) {
+                        return Err(no);
+                    }
+                }
                 let int = self.env.store.name(vyrn_logic::INT[0]);
                 let of = match self.env.store.head_const(model) {
                     Some((h, _)) if h == int => {
@@ -2899,7 +3169,9 @@ impl<'a> Elab<'a> {
                 };
                 match op {
                     BinOp::Eq | BinOp::NotEq => {
+                        // `==` compares values, which are the model's.
                         let t = self.type_of(l)?;
+                        let t = self.s().whnf(t).map_err(|e| format!("{e:?}"))?;
                         self.lawful_decision(t)?;
                         let level = self.sort_level(t)?;
                         let eq = self.env.eq();
@@ -2921,6 +3193,16 @@ impl<'a> Elab<'a> {
                         let t = self.type_of(l)?;
                         if let Some(f) = self.granted(t, member) {
                             return Ok(self.env.store.apps(f, &[l, r]));
+                        }
+                        // A literal is a term of the model, so the built-in
+                        // type is the one either operand or the context has.
+                        let of = [Some(t), Some(self.type_of(r)?), want];
+                        let of = of.into_iter().flatten().find_map(|t| self.narrowed(t));
+                        if let Some(key) = of {
+                            let sig = (self.member_fn(&key, member)?).ok_or_else(|| {
+                                format!("no `{role}` impl of `{key}` is in scope")
+                            })?;
+                            return Ok(self.env.store.apps(sig.c, &[l, r]));
                         }
                         let (tn, _) = self
                             .env
@@ -3314,10 +3596,22 @@ impl<'a> Elab<'a> {
         Ok((st.cnst(n, &levels), num_params as usize))
     }
 
+    /// The type of `e`, unfolded to one the program names: `UInt8` stays
+    /// `UInt8`, whose sum is not the sum of the `Int` it unfolds to.
     fn type_of(&mut self, e: ExprId) -> Res<ExprId> {
-        let mut s = self.s();
-        let t = s.infer(e).map_err(|e| format!("{e:?}"))?;
-        s.whnf(t).map_err(|e| format!("{e:?}"))
+        let t = self.s().infer(e).map_err(|e| format!("{e:?}"))?;
+        match self.env.store.head_const(t) {
+            Some((n, _)) if self.types.contains_key(&n) => Ok(t),
+            _ => self.s().whnf(t).map_err(|e| format!("{e:?}")),
+        }
+    }
+
+    /// The built-in type `t` is, whose values are only some of its model's.
+    fn narrowed(&mut self, t: ExprId) -> Option<String> {
+        let (n, _) = self.env.store.head_const(t)?;
+        let key = self.types.get(&n)?;
+        let own = format!("{}.{key}", vyrn_logic::BUILTINS);
+        (self.env.store.name(&own) == n).then(|| key.clone())
     }
 }
 

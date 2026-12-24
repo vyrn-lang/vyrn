@@ -1,0 +1,2 @@
+a_key_whose_eq_wraps_is_not_lawful.vyrn:14:9: theorem `same` is not proved: `omega` finds no linear proof, at the goal `x: UInt8, u: UInt8, h: std.builtins.UInt8.mul(x, OfNat(128)) == std.builtins.UInt8.mul(u, OfNat(128)) |- x == u`
+a_key_whose_eq_wraps_is_not_lawful.vyrn:24:13: theorem `Key.sound` is not proved: `same` names no hypothesis or constant, at the goal `x: UInt8, u: UInt8, h: std.builtins.UInt8.mul(x, OfNat(128)) == std.builtins.UInt8.mul(u, OfNat(128)) |- .. == ..`

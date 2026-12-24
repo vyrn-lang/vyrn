@@ -1,6 +1,22 @@
 takes 1 0 Add add
 takes 2 0 Mul mul
 takes 3 0 FromNat fromNat
+takes 4 0 Sub sub
+takes 5 0 std.arith.Semiring sumSwap
+takes 6 0 std.arith.Semiring sumGroup
+takes 7 0 std.arith.Semiring sumZero
+takes 8 0 std.arith.Semiring timesSwap
+takes 9 0 std.arith.Semiring timesGroup
+takes 10 0 std.arith.Semiring timesSum
+takes 11 0 std.arith.Semiring timesZero
+takes 12 0 std.arith.Semiring timesOne
+takes 13 0 std.arith.Semiring numberNext
+takes 14 0 std.arith.Ring restore
+takes 15 0 std.arith.Ring undo
+by std.arith.differenceOf
+takes 1 0 Add add
+takes 2 0 Mul mul
+takes 3 0 FromNat fromNat
 takes 4 0 std.arith.Semiring sumSwap
 takes 5 0 std.arith.Semiring sumGroup
 takes 6 0 std.arith.Semiring sumZero
@@ -31,17 +47,43 @@ takes 18 0 std.arith.Ordered next
 takes 19 0 std.arith.Ordered rise
 takes 20 0 std.arith.Ordered meet
 by std.arith.atLeastOf std.arith.atMostOf std.arith.beforeOf std.arith.meetOf std.arith.nextOf std.arith.orderOf
+takes 2 0 Add add
+takes 3 0 Mul mul
+takes 4 0 FromNat fromNat
+takes 5 0 Sub sub
+takes 6 0 Ord less
+takes 7 0 std.arith.Semiring sumSwap
+takes 8 0 std.arith.Semiring sumGroup
+takes 9 0 std.arith.Semiring sumZero
+takes 10 0 std.arith.Semiring timesSwap
+takes 11 0 std.arith.Semiring timesGroup
+takes 12 0 std.arith.Semiring timesSum
+takes 13 0 std.arith.Semiring timesZero
+takes 14 0 std.arith.Semiring timesOne
+takes 15 0 std.arith.Semiring numberNext
+takes 16 0 std.arith.Ring restore
+takes 17 0 std.arith.Ring undo
+takes 18 0 std.arith.Ordered loose
+takes 19 0 std.arith.Ordered reach
+takes 20 0 std.arith.Ordered shift
+takes 21 0 std.arith.Ordered next
+takes 22 0 std.arith.Ordered rise
+takes 23 0 std.arith.Ordered meet
+by std.arith.loweredOf std.arith.raisedOf
 type std.logic.Int
 has Add add std.arith.Add$Int$add
 has FromNat fromNat std.arith.FromNat$Int$fromNat
 has Mul mul std.arith.Mul$Int$mul
 has Ord less std.arith.Ord$Int$less
+has Sub sub std.arith.Sub$Int$sub
 has std.arith.Ordered loose std.arith.Int.loose
 has std.arith.Ordered meet std.arith.Int.meet
 has std.arith.Ordered next std.arith.Int.next
 has std.arith.Ordered reach std.arith.Int.reach
 has std.arith.Ordered rise std.arith.Int.rise
 has std.arith.Ordered shift std.arith.Int.shift
+has std.arith.Ring restore std.arith.Int.restore
+has std.arith.Ring undo std.arith.Int.undo
 has std.arith.Semiring numberNext std.arith.Int.numberNext
 has std.arith.Semiring sumGroup std.arith.Int.sumGroup
 has std.arith.Semiring sumSwap std.arith.Int.sumSwap

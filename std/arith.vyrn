@@ -41,6 +41,14 @@ export protocol Ordered: Semiring + Ord {
     theorem meet(a: Self, b: Self) where a <= b ==> b <= a ==> a == b
 }
 
+/// A [`Semiring`] whose sums can be undone, so `ring` and `omega` also read
+/// `-` over it.
+export protocol Ring: Semiring + Sub {
+    theorem restore(a: Self, b: Self) where (a - b) + b == a
+
+    theorem undo(a: Self, b: Self) where (a + b) - b == a
+}
+
 /// An [`Ordered`] type with nothing below zero, which `omega` then uses of
 /// every value.
 export protocol Natural: Ordered {
@@ -1208,6 +1216,12 @@ impl Mul for Int {
     }
 }
 
+impl Sub for Int {
+    fn sub(self, other: Int) -> Int {
+        return apart(over(self) + under(other), under(self) + over(other))
+    }
+}
+
 impl FromNat for Int {
     fn fromNat(n: Nat) -> Int {
         return OfNat(n)
@@ -1459,6 +1473,190 @@ impl Ordered for Int {
         apply sameInt
         omega
     }
+}
+
+theorem restoreBy(a: Nat, u: Nat, b: Nat, v: Nat) where over(apart(a + v, u + b)) + (u + b) == a + v + under(apart(a + v, u + b)) ==> over(apart(a + v, u + b)) + b + u == a + (under(apart(a + v, u + b)) + v) {
+    intro(h)
+    omega
+}
+
+theorem undoBy(a: Nat, u: Nat, b: Nat, v: Nat) where over(apart(a + b, u + v)) + (u + v) == a + b + under(apart(a + b, u + v)) ==> over(apart(a + b, u + v)) + v + u == a + (under(apart(a + b, u + v)) + b) {
+    intro(h)
+    omega
+}
+
+impl Ring for Int {
+    theorem restore {
+        simp(Int.sub, Int.add)
+        apply rebuilt
+        apply restoreBy
+        apply balance
+    }
+
+    theorem undo {
+        simp(Int.sub, Int.add)
+        apply rebuilt
+        apply undoBy
+        apply balance
+    }
+}
+
+/// An expression with differences: its value is the value of [`up`] less that
+/// of [`down`], neither of which has one.
+type Signed = enum { Whole(Term), Total(Signed, Signed), Minus(Signed, Signed), Product(Signed, Signed) }
+
+/// The value `s` denotes, its atoms read from `ctx`.
+fn valueOf<T: Ring>(ctx: List<T>, s: Signed) -> T {
+    return match s {
+        Whole(t) => denote(ctx, t),
+        Total(a, b) => valueOf(ctx, a) + valueOf(ctx, b),
+        Minus(a, b) => valueOf(ctx, a) - valueOf(ctx, b),
+        Product(a, b) => valueOf(ctx, a) * valueOf(ctx, b),
+    }
+}
+
+/// Which part of a [`Signed`]: what it adds, or what it takes away.
+type Part = enum { Up, Down }
+
+fn part(s: Signed, p: Part) -> Term {
+    return match s {
+        Whole(t) => match p {
+            Up => t,
+            Down => Num(Zero),
+        },
+        Total(a, b) => Plus(part(a, p), part(b, p)),
+        Minus(a, b) => match p {
+            Up => Plus(part(a, Up), part(b, Down)),
+            Down => Plus(part(a, Down), part(b, Up)),
+        },
+        Product(a, b) => match p {
+            Up => Plus(Times(part(a, Up), part(b, Up)), Times(part(a, Down), part(b, Down))),
+            Down => Plus(Times(part(a, Up), part(b, Down)), Times(part(a, Down), part(b, Up))),
+        },
+    }
+}
+
+theorem minusBy<T: Ring>(x: T, y: T, v: T, a: T, b: T, d: T, e: T) where x == v + y ==> a == x + d ==> b == y + e ==> a + e == v + (d + b) {
+    intro(h, i, j)
+    rw(i, j, h)
+    ring
+}
+
+theorem timesBy<T: Ring>(x: T, y: T, a: T, b: T, d: T, e: T) where a == x + d ==> b == y + e ==> a * b + d * e == x * y + (a * e + d * b) {
+    intro(h, i)
+    rw(h, i)
+    ring
+}
+
+theorem totalBy<T: Ring>(x: T, y: T, a: T, b: T, d: T, e: T) where a == x + d ==> b == y + e ==> a + b == x + y + (d + e) {
+    intro(h, i)
+    rw(h, i)
+    ring
+}
+
+/// What a [`Signed`] adds is its value and what it takes away.
+theorem parts<T: Ring>(ctx: List<T>, s: Signed) where denote(ctx, part(s, Up)) == valueOf(ctx, s) + denote(ctx, part(s, Down)) {
+    induction s {
+        Whole(t) => simp(valueOf, part, denote, sumNone),
+        Total(a, b), iha, ihb => simp(valueOf, part, denote) apply totalBy exact iha exact ihb,
+        Minus(a, b), iha, ihb => simp(valueOf, part, denote) apply minusBy apply flip apply T.restore exact iha exact ihb,
+        Product(a, b), iha, ihb => simp(valueOf, part, denote) apply timesBy exact iha exact ihb,
+    }
+}
+
+/// `a == b` or `a <= b` moved to sums alone: what each side adds with what the
+/// other takes away.
+fn cross(a: Signed, b: Signed) -> Term {
+    return Plus(part(a, Up), part(b, Down))
+}
+
+theorem sameBy<T: Ring>(x: T, y: T, p: T, q: T, c: T) where p == q ==> x == p - c ==> y == q - c ==> x == y {
+    intro(h, i, j)
+    rw(i, j, h)
+}
+
+theorem cancelBy<T: Ring>(x: T, y: T, c: T) where x + c == y + c ==> x == (x + c) - c ==> y == (y + c) - c ==> x == y {
+    intro(h, i, j)
+    apply sameBy
+    exact h
+    exact i
+    exact j
+}
+
+/// Two values that one addition makes equal are equal.
+theorem cancel<T: Ring>(x: T, y: T, c: T) where x + c == y + c ==> x == y {
+    intro(h)
+    apply cancelBy
+    exact h
+    apply flip
+    apply T.undo
+    apply flip
+    apply T.undo
+}
+
+theorem crossedBy<T: Semiring>(x: T, y: T, d: T, e: T) where x + (d + e) == x + d + e ==> y + (d + e) == y + e + d ==> x + d + e == y + e + d ==> x + (d + e) == y + (d + e) {
+    intro(h, i)
+    rw(h, i)
+    intro(j)
+    exact j
+}
+
+theorem crossed<T: Ring>(x: T, y: T, a: T, b: T, d: T, e: T) where a == x + d ==> b == y + e ==> a + e == b + d ==> x + (d + e) == y + (d + e) {
+    intro(h, i)
+    rw(h, i)
+    apply crossedBy
+    ring
+    ring
+}
+
+theorem differenceBy<T: Ring>(x: T, y: T, a: T, b: T, d: T, e: T) where (x + (d + e) == y + (d + e) ==> x == y) ==> a == x + d ==> b == y + e ==> a + e == b + d ==> x == y {
+    intro(k, h, i, j)
+    apply k
+    apply crossed
+    exact h
+    exact i
+    exact j
+}
+
+theorem crossValues<T: Ring>(ctx: List<T>, a: Signed, b: Signed) where denote(ctx, cross(a, b)) == denote(ctx, cross(b, a)) ==> valueOf(ctx, a) == valueOf(ctx, b) {
+    simp(cross, denote)
+    apply differenceBy
+    apply cancel
+    apply parts
+    apply parts
+}
+
+/// `ring`'s certificate where the sides have differences.
+theorem differenceOf<T: Ring>(ctx: List<T>, a: Signed, b: Signed) where samePoly(norm(cross(a, b)), norm(cross(b, a))) == true ==> valueOf(ctx, a) == valueOf(ctx, b) {
+    intro(h)
+    apply crossValues
+    apply ringOf
+    exact h
+}
+
+theorem raisedBy<T: Ring + Ordered>(x: T, y: T, a: T, b: T, d: T, e: T) where a == x + d ==> b == y + e ==> x <= y ==> a + e <= b + d {
+    intro(h, i, j)
+    omega
+}
+
+theorem loweredBy<T: Ring + Ordered>(x: T, y: T, a: T, b: T, d: T, e: T) where a == x + d ==> b == y + e ==> a + e <= b + d ==> x <= y {
+    intro(h, i, j)
+    omega
+}
+
+/// An order of two values, as one of sums alone, which `orderOf` reads.
+theorem raisedOf<T: Ring + Ordered>(ctx: List<T>, a: Signed, b: Signed) where valueOf(ctx, a) <= valueOf(ctx, b) ==> denote(ctx, cross(a, b)) <= denote(ctx, cross(b, a)) {
+    simp(cross, denote)
+    apply raisedBy
+    apply parts
+    apply parts
+}
+
+theorem loweredOf<T: Ring + Ordered>(ctx: List<T>, a: Signed, b: Signed) where denote(ctx, cross(a, b)) <= denote(ctx, cross(b, a)) ==> valueOf(ctx, a) <= valueOf(ctx, b) {
+    simp(cross, denote)
+    apply loweredBy
+    apply parts
+    apply parts
 }
 
 /// That over the integers `low` is at most `high` wherever each of `fs` holds.

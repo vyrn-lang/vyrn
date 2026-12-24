@@ -23,6 +23,17 @@ theorem past(a: Int) where a < 1099511627776 ==> a + 1 < 1099511627778 {
     omega
 }
 
+fn within(v: Int) -> Prop {
+    return 0 <= v + 1099511627776
+}
+
+// A sum of two literals is one, whatever locals the theorem has.
+theorem room(a: Int) where a <= 9 ==> within(2) {
+    simp(within)
+    intro(h)
+    omega
+}
+
 fn main() -> Int64 {
     return 0
 }

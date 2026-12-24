@@ -1,0 +1,29 @@
+// Two values of one constructor differ where a field does, at any depth, so
+// `simp` proves them unequal and closes a goal whose hypothesis equates them.
+import { Nat, Int, List } from "std/logic"
+import { Ordered } from "std/arith"
+
+fn same(a: Int, b: Int) -> Prop {
+    return a == b
+}
+
+theorem unfolded() where !same(2, 1) {
+    simp(same)
+}
+
+theorem numbers() where OfNat(2) != OfNat(1) {
+    simp()
+}
+
+theorem lists(x: Int, xs: List<Int>) where Cons(x, Cons(OfNat(3), xs)) != Cons(x, Cons(OfNat(5), xs)) {
+    simp()
+}
+
+theorem premise(p: Prop) where OfNat(2) == OfNat(1) ==> p {
+    simp()
+}
+
+theorem hypothesis(p: Prop) where OfNat(1) == OfNat(0) ==> p {
+    intro(h)
+    simp(h)
+}

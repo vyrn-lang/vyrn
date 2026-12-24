@@ -1,0 +1,37 @@
+// A type that proves std/arith's `Ring` has a `-` that undoes its `+`, which
+// `ring` and `omega` read: std's `Int`, and any type under the bound.
+import { Ordered, Ring } from "std/arith"
+import { Int } from "std/logic"
+
+theorem squares(a: Int, b: Int) where (a - b) * (a + b) == a * a - b * b {
+    ring
+}
+
+theorem left(n: Int, i: Int) where i < n ==> 0 <= n - i - 1 {
+    intro(h)
+    omega
+}
+
+theorem same(a: Int, b: Int, c: Int) where a - b == c ==> a == c + b {
+    intro(h)
+    omega
+}
+
+// The two sides of a difference may both be large.
+theorem room(i: Int, n: Int) where i <= n - 1099511627776 ==> i + (1099511627776 - 1) < n {
+    intro(h)
+    omega
+}
+
+theorem apart<T: Ring>(a: T, b: T, c: T) where a - (b - c) == a + c - b {
+    ring
+}
+
+theorem closer<T: Ring + Ordered>(a: T, b: T, c: T) where a <= b ==> 2 * (a - c) <= 2 * b - c - c {
+    intro(h)
+    omega
+}
+
+fn main() -> Int64 {
+    return 0
+}

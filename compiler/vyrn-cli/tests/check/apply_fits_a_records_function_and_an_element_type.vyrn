@@ -1,0 +1,77 @@
+// `apply` fits a conclusion that reads a record's function, one that a goal
+// states with a lambda already applied, and a theorem over any element type
+// whose type only a premise fixes.
+
+import { Nat, Int, List } from "std/logic"
+import { Ordered } from "std/arith"
+import { lengthOf } from "std/seqmodel"
+
+type Rules = { decides: fn(Prop) -> Bool }
+
+fn decided(d: fn(Prop) -> Bool, p: Prop) -> Bool {
+    return d(p)
+}
+
+theorem kept(r: Rules, p: Prop) where decided(r.decides, p) == true ==> decided(r.decides, p) == true {
+    intro(h)
+    exact h
+}
+
+theorem fitsField(r: Rules, p: Int) where decided(r.decides, p == 0) == true ==> decided(r.decides, p == 0) == true {
+    intro(h)
+    apply kept
+    exact h
+}
+
+fn same(n: Nat) -> Nat {
+    return match n {
+        Zero => Zero,
+        Succ(k) => Succ(same(k)),
+    }
+}
+
+theorem sameIs(n: Nat) where same(n) == n {
+    induction n {
+        Zero => rfl,
+        Succ(k), ih => simp(same, ih),
+    }
+}
+
+type Way = enum { Go(Nat), Stay }
+
+fn through(w: Way, f: fn(Nat) -> Nat) -> Nat {
+    return match w {
+        Go(n) => same(f(n)),
+        Stay => 0,
+    }
+}
+
+theorem sameOf(a: Nat, b: Nat) where a == b ==> same(a) == same(b) {
+    intro(h)
+    rw(h)
+}
+
+theorem fitsApplied(n: Nat) where through(Go(n), x -> same(x)) == through(Go(n), x -> x) {
+    simp(through)
+    apply sameOf
+    apply sameIs
+}
+
+theorem holds<T>(xs: List<T>, ys: List<T>, p: fn(List<T>) -> Prop, q: Prop) where lengthOf(xs) == lengthOf(ys) ==> p(xs) ==> (p(xs) ==> q) ==> q {
+    intro(e, h, k)
+    apply k
+    exact h
+}
+
+theorem fitsElement(on: List<Bool>, xs: List<List<Int>>, ys: List<List<Int>>, p: fn(List<List<Int>>) -> Prop) where lengthOf(xs) == lengthOf(ys) ==> p(xs) ==> p(xs) {
+    intro(e, h)
+    apply holds
+    exact e
+    exact h
+    intro(k)
+    exact k
+}
+
+fn main() -> Int64 {
+    return 0
+}
