@@ -4,6 +4,7 @@
 pub mod artifacts;
 pub mod ast;
 pub mod audience;
+pub mod bodies;
 pub mod checker;
 pub mod classes;
 pub mod classify;
