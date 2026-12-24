@@ -3325,6 +3325,12 @@ pub struct MatchArm {
     pub body: ArmBody,
 }
 
+impl MatchArm {
+    pub fn new(pattern: Pattern, body: ArmBody) -> MatchArm {
+        MatchArm { pattern, body }
+    }
+}
+
 /// A pattern in a `match` arm. Only [`Pattern::Variant`] can be written; a
 /// desugar builds the others.
 #[derive(Debug, Clone, PartialEq)]
@@ -3346,6 +3352,11 @@ pub enum Pattern {
 }
 
 impl Pattern {
+    /// Returns the pattern of a variant no source spells.
+    pub fn variant(name: impl Into<String>, binders: Vec<Binder>) -> Pattern {
+        Pattern::Variant(name.into(), binders, Id::NEW)
+    }
+
     /// Returns the names the pattern binds, in order.
     ///
     /// A desugar's binder is `@`-prefixed, so a reader that indexes source
@@ -3492,6 +3503,17 @@ impl Expr {
     /// The 1-based column of the name this node spells, 0 for a node that spells none.
     pub fn col(&self) -> usize {
         slot!(self, &).col()
+    }
+
+    /// Returns `match scrutinee { arms }` at `line`, as a value, with no id yet.
+    pub fn matching(scrutinee: Expr, arms: Vec<MatchArm>, line: usize) -> Self {
+        Expr::Match {
+            scrutinee: Box::new(scrutinee),
+            arms,
+            stmt_pos: false,
+            line,
+            id: Id::NEW,
+        }
     }
 
     /// The pattern, scrutinee and two blocks of a parsed `if let`: a statement

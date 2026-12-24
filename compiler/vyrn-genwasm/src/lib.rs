@@ -575,26 +575,20 @@ fn at_type(e: Expr, ty: &Type, parse: Option<&str>) -> Option<Expr> {
         return Some(e);
     }
     let option = vyrn_frontend::sums::option();
-    Some(Expr::Match {
-        id: Id::NEW,
-        stmt_pos: false,
-        scrutinee: Box::new(Expr::call(parse?, vec![e], 0)),
-        arms: vec![
-            MatchArm {
-                pattern: Pattern::Variant(
-                    option.success().into(),
-                    vec![Binder::synthetic("v")],
-                    Id::NEW,
-                ),
-                body: ArmBody::Expr(Expr::var("v", 0)),
-            },
-            MatchArm {
-                pattern: Pattern::Variant(option.failure().into(), Vec::new(), Id::NEW),
-                body: ArmBody::Expr(Expr::int(0)),
-            },
+    Some(Expr::matching(
+        Expr::call(parse?, vec![e], 0),
+        vec![
+            MatchArm::new(
+                Pattern::variant(option.success(), vec![Binder::synthetic("v")]),
+                ArmBody::Expr(Expr::var("v", 0)),
+            ),
+            MatchArm::new(
+                Pattern::variant(option.failure(), Vec::new()),
+                ArmBody::Expr(Expr::int(0)),
+            ),
         ],
-        line: 0,
-    })
+        0,
+    ))
 }
 
 /// Appends an entry point per reachable structured builtin, plus its decoders.

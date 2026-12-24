@@ -420,10 +420,7 @@ pub(crate) fn binop(tok: &Tok) -> Option<BinOp> {
 /// `if let P = e { A } else { B }` as the statement `match e { P => { A },
 /// _ => { B } }`, which [`Expr::as_if_let`] reads back.
 fn if_let(pattern: Pattern, scrutinee: Expr, then: Block, els: Option<Block>, line: usize) -> Stmt {
-    let arm = |pattern, b| MatchArm {
-        pattern,
-        body: ArmBody::Block(b),
-    };
+    let arm = |pattern, b| MatchArm::new(pattern, ArmBody::Block(b));
     let els = els.unwrap_or(Block {
         id: Id::NEW,
         stmts: Vec::new(),
@@ -3148,26 +3145,24 @@ impl<'a> Build<'a> {
                     }
                 })
                 .collect();
-            let m = Expr::Match {
-                id: Id::NEW,
-                stmt_pos: false,
-                scrutinee: Box::new(scrut.clone()),
-                arms: vec![
-                    MatchArm {
-                        pattern: Pattern::Variant(variant.clone(), arm_binds, Id::NEW),
-                        body: ArmBody::Expr(Expr::var(b.name.clone(), line)),
-                    },
-                    MatchArm {
-                        pattern: Pattern::Other,
-                        body: ArmBody::Expr(Expr::call(
+            let m = Expr::matching(
+                scrut.clone(),
+                vec![
+                    MatchArm::new(
+                        Pattern::variant(variant.clone(), arm_binds),
+                        ArmBody::Expr(Expr::var(b.name.clone(), line)),
+                    ),
+                    MatchArm::new(
+                        Pattern::Other,
+                        ArmBody::Expr(Expr::call(
                             crate::ast::PANIC_AT,
                             vec![Expr::str(msg.clone())],
                             line,
                         )),
-                    },
+                    ),
                 ],
                 line,
-            };
+            );
             stmts.push(Stmt::Let {
                 id: Id::NEW,
                 name: b.name.clone(),
@@ -3392,22 +3387,20 @@ impl<'a> Build<'a> {
     /// so `a` may be an `Option` or a `Result`. The `@` binders cannot collide, and
     /// nesting shadows harmlessly because only the `Success` arm reads one.
     fn nullish(lhs: Expr, rhs: Expr, line: usize) -> Expr {
-        Expr::Match {
-            id: Id::NEW,
-            stmt_pos: false,
-            scrutinee: Box::new(lhs),
-            arms: vec![
-                MatchArm {
-                    pattern: Pattern::Success(Binder::synthetic("@v")),
-                    body: ArmBody::Expr(Expr::var("@v", line)),
-                },
-                MatchArm {
-                    pattern: Pattern::Failure(Binder::synthetic("@e")),
-                    body: ArmBody::Expr(rhs),
-                },
+        Expr::matching(
+            lhs,
+            vec![
+                MatchArm::new(
+                    Pattern::Success(Binder::synthetic("@v")),
+                    ArmBody::Expr(Expr::var("@v", line)),
+                ),
+                MatchArm::new(
+                    Pattern::Failure(Binder::synthetic("@e")),
+                    ArmBody::Expr(rhs),
+                ),
             ],
             line,
-        }
+        )
     }
 
     /// An operand, starting at its first token.
@@ -4039,15 +4032,9 @@ impl<'a> Build<'a> {
                 Tok::LBrace => ArmBody::Block(b.block()),
                 _ => ArmBody::Expr(b.expr()),
             };
-            arms.push(MatchArm { pattern, body });
+            arms.push(MatchArm::new(pattern, body));
         });
-        Expr::Match {
-            id: Id::NEW,
-            scrutinee: Box::new(scrutinee),
-            arms,
-            stmt_pos: false,
-            line,
-        }
+        Expr::matching(scrutinee, arms, line)
     }
 
     /// Desugars the `std/storage` helpers at the call site, where the
@@ -4089,105 +4076,77 @@ impl<'a> Build<'a> {
                 vec![args[0].clone(), call("toJson", vec![args[1].clone()])],
             )),
             ("load", 2) => {
-                let decoded = Expr::Match {
-                    id: Id::NEW,
-                    stmt_pos: false,
-                    scrutinee: Box::new(decode(&args[0], var("@t"))),
-                    arms: vec![
-                        MatchArm {
-                            pattern: Pattern::Variant(
-                                "Valid".to_string(),
-                                vec![Binder::synthetic("@v")],
-                                Id::NEW,
-                            ),
-                            body: ArmBody::Expr(call("Loaded", vec![var("@v")])),
-                        },
-                        MatchArm {
-                            pattern: Pattern::Variant(
-                                "Invalid".to_string(),
-                                vec![Binder::synthetic("@i")],
-                                Id::NEW,
-                            ),
-                            body: ArmBody::Expr(call("Corrupt", vec![var("@i")])),
-                        },
+                let decoded = Expr::matching(
+                    decode(&args[0], var("@t")),
+                    vec![
+                        MatchArm::new(
+                            Pattern::variant("Valid", vec![Binder::synthetic("@v")]),
+                            ArmBody::Expr(call("Loaded", vec![var("@v")])),
+                        ),
+                        MatchArm::new(
+                            Pattern::variant("Invalid", vec![Binder::synthetic("@i")]),
+                            ArmBody::Expr(call("Corrupt", vec![var("@i")])),
+                        ),
                     ],
                     line,
-                };
-                Some(Expr::Match {
-                    id: Id::NEW,
-                    stmt_pos: false,
-                    scrutinee: Box::new(call(crate::loader::FS_READ_FILE, vec![args[1].clone()])),
-                    arms: vec![
-                        MatchArm {
-                            pattern: Pattern::Variant(
-                                crate::sums::result().success().into(),
+                );
+                Some(Expr::matching(
+                    call(crate::loader::FS_READ_FILE, vec![args[1].clone()]),
+                    vec![
+                        MatchArm::new(
+                            Pattern::variant(
+                                crate::sums::result().success(),
                                 vec![Binder::synthetic("@t")],
-                                Id::NEW,
                             ),
-                            body: ArmBody::Expr(decoded),
-                        },
-                        MatchArm {
-                            pattern: Pattern::Variant(
-                                crate::sums::result().failure().into(),
+                            ArmBody::Expr(decoded),
+                        ),
+                        MatchArm::new(
+                            Pattern::variant(
+                                crate::sums::result().failure(),
                                 vec![Binder::synthetic("@e")],
-                                Id::NEW,
                             ),
-                            body: ArmBody::Expr(var("Missing")),
-                        },
+                            ArmBody::Expr(var("Missing")),
+                        ),
                     ],
                     line,
-                })
+                ))
             }
             ("loadOr", 3) => {
                 let default = args[2].clone();
-                let decoded = Expr::Match {
-                    id: Id::NEW,
-                    stmt_pos: false,
-                    scrutinee: Box::new(decode(&args[0], var("@t"))),
-                    arms: vec![
-                        MatchArm {
-                            pattern: Pattern::Variant(
-                                "Valid".to_string(),
-                                vec![Binder::synthetic("@v")],
-                                Id::NEW,
-                            ),
-                            body: ArmBody::Expr(var("@v")),
-                        },
-                        MatchArm {
-                            pattern: Pattern::Variant(
-                                "Invalid".to_string(),
-                                vec![Binder::synthetic("@i")],
-                                Id::NEW,
-                            ),
-                            body: ArmBody::Expr(default.clone()),
-                        },
+                let decoded = Expr::matching(
+                    decode(&args[0], var("@t")),
+                    vec![
+                        MatchArm::new(
+                            Pattern::variant("Valid", vec![Binder::synthetic("@v")]),
+                            ArmBody::Expr(var("@v")),
+                        ),
+                        MatchArm::new(
+                            Pattern::variant("Invalid", vec![Binder::synthetic("@i")]),
+                            ArmBody::Expr(default.clone()),
+                        ),
                     ],
                     line,
-                };
-                Some(Expr::Match {
-                    id: Id::NEW,
-                    stmt_pos: false,
-                    scrutinee: Box::new(call(crate::loader::FS_READ_FILE, vec![args[1].clone()])),
-                    arms: vec![
-                        MatchArm {
-                            pattern: Pattern::Variant(
-                                crate::sums::result().success().into(),
+                );
+                Some(Expr::matching(
+                    call(crate::loader::FS_READ_FILE, vec![args[1].clone()]),
+                    vec![
+                        MatchArm::new(
+                            Pattern::variant(
+                                crate::sums::result().success(),
                                 vec![Binder::synthetic("@t")],
-                                Id::NEW,
                             ),
-                            body: ArmBody::Expr(decoded),
-                        },
-                        MatchArm {
-                            pattern: Pattern::Variant(
-                                crate::sums::result().failure().into(),
+                            ArmBody::Expr(decoded),
+                        ),
+                        MatchArm::new(
+                            Pattern::variant(
+                                crate::sums::result().failure(),
                                 vec![Binder::synthetic("@e")],
-                                Id::NEW,
                             ),
-                            body: ArmBody::Expr(default),
-                        },
+                            ArmBody::Expr(default),
+                        ),
                     ],
                     line,
-                })
+                ))
             }
             _ => None,
         }
