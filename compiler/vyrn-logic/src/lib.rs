@@ -38,7 +38,8 @@
 //!
 //! Nothing by its name alone: Vyrn's operations on literals ([`NAT_OPS`]) are
 //! accepted only where their definitions satisfy their equations, which fix
-//! the value at every pair of literals, and the axiom only with its statement.
+//! the value at every pair of literals, and the axiom only with its statement,
+//! over an equality that has the one rule `Equal(a, a)`.
 //! An [`Env::lean`] alone trusts, as Lean's kernel does, that `Nat.add` and
 //! its siblings compute what their names say.
 
@@ -507,6 +508,38 @@ impl Env {
             .fold(same, |to, d| s.pi(d, to))
     }
 
+    /// Whether [`EQ`] is the family of its one rule, `Equal(a, a)`. Over
+    /// another family of that name [`EXTENSIONAL`] would state another axiom.
+    fn equality_is_least(&mut self) -> bool {
+        let Some(c) = self.get(self.k.equal) else {
+            return false;
+        };
+        let (Kind::Inductive { ctors, .. }, [u]) = (&c.kind, &c.params[..]) else {
+            return false;
+        };
+        let (&[refl], u, ty) = (&ctors[..], *u, c.ty) else {
+            return false;
+        };
+        let Some(rule) = self.get(refl) else {
+            return false;
+        };
+        let ([v], rule) = (&rule.params[..], rule.ty) else {
+            return false;
+        };
+        let v = *v;
+        let (equal, s) = (self.k.equal, &mut self.store);
+        let (u, v, zero) = (s.param(u), s.param(v), s.zero());
+        let (of, over) = (s.succ(u), s.succ(v));
+        let (prop, of, over) = (s.sort(zero), s.sort(of), s.sort(over));
+        let b: Vec<ExprId> = (0..2).map(|i| s.bvar(i)).collect();
+        let family = s.pi(b[1], prop);
+        let family = s.pi(b[0], family);
+        let equal = s.cnst(equal, &[v]);
+        let same = s.apps(equal, &[b[1], b[0], b[0]]);
+        let same = s.pi(b[0], same);
+        ty == s.pi(of, family) && rule == s.pi(over, same)
+    }
+
     pub fn get(&self, n: Name) -> Option<&Const> {
         match self.index.get(n.0 as usize) {
             Some(&i) if i > 0 => Some(&self.consts[i as usize - 1]),
@@ -633,7 +666,9 @@ impl Env {
             Decl::Quot => return inductive::add_quot(self),
             Decl::Inductive(ind) => return inductive::add(self, ind),
             Decl::Axiom { name, params, ty } => {
-                let stated = name == self.k.extensional && ty == self.extensional();
+                let stated = name == self.k.extensional
+                    && ty == self.extensional()
+                    && self.equality_is_least();
                 let lean = self.k.lean.as_ref();
                 if !stated && !lean.is_some_and(|l| l.axioms.contains(&name)) {
                     return Err(KernelError::Axiom(self.store.show_name(name)));

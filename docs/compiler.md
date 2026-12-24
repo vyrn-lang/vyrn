@@ -505,7 +505,8 @@ Its trusted base is the crate: the term store (`expr.rs`), the level order
 (`level.rs`), inference and definitional equality (`tc.rs`), and inductive
 types (`inductive.rs`). Vyrn's one axiom is std/logic's
 `extensional`, an `intrinsic theorem`: two claims that give each other are
-equal. `Env::add` takes it with that statement alone and refuses any other.
+equal. `Env::add` takes it with that statement alone, over an `Equal` whose one
+rule is `Equal(a, a)`, and refuses any other.
 The literal arithmetic trusts no name: a definition computes on literals only
 once it satisfies its operation's equations.
 

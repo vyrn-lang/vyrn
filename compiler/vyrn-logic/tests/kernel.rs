@@ -665,9 +665,18 @@ fn a_projection_reduces_before_the_other_side_unfolds() {
 }
 
 /// std/logic's axiom is taken with its own statement: a kernel that read its
-/// name alone would take `forall p q: Prop, p == q` for it.
+/// name alone would take `forall p q: Prop, p == q` for it, and one that read
+/// `Equal`'s name alone would take it over any other family.
 #[test]
 fn the_axiom_is_taken_by_its_statement() {
+    assert!(matches!(axiom(false, true), Err(KernelError::Axiom(_))));
+    assert!(matches!(axiom(true, false), Err(KernelError::Axiom(_))));
+    assert_eq!(axiom(true, true), Ok(()));
+}
+
+/// Adds the axiom, with its `premises` or without, over an `Equal` with its
+/// one rule if `least`, or with a second, `any(a, b): Equal(a, b)`.
+fn axiom(premises: bool, least: bool) -> Result<(), KernelError> {
     let mut t = T::new();
     t.nat_eq();
     let (u, lu) = t.u();
@@ -686,37 +695,40 @@ fn the_axiom_is_taken_by_its_statement() {
         let mid = t.pi(t.b(0), same);
         t.pi(sort, mid)
     };
+    let mut ctors = vec![(t.n(vyrn_logic::REFL), refl)];
+    if !least {
+        let any = t.app(equal, &[t.b(2), t.b(1), t.b(0)]);
+        let any = t.pi(t.b(1), any);
+        let any = t.pi(t.b(0), any);
+        ctors.push((t.n("std.logic.Equal.any"), t.pi(sort, any)));
+    }
     let d = Inductive {
         params: vec![u],
         num_params: 2,
         types: vec![IndType {
             name: t.n(vyrn_logic::EQ),
             ty,
-            ctors: vec![(t.n(vyrn_logic::REFL), refl)],
+            ctors,
         }],
     };
     t.env.add(Decl::Inductive(d)).unwrap();
     let zero = t.env.store.zero();
     let same = t.c(vyrn_logic::EQ, &[zero]);
-    let mut stated = |premises: bool| {
-        let (p, q) = if premises { (3, 2) } else { (1, 0) };
-        let mut ty = t.app(same, &[prop, t.b(p), t.b(q)]);
-        if premises {
-            let (there, back) = (t.pi(t.b(1), t.b(1)), t.pi(t.b(1), t.b(3)));
-            ty = t.pi(back, ty);
-            ty = t.pi(there, ty);
-        }
-        ty = t.pi(prop, ty);
-        ty = t.pi(prop, ty);
-        let name = t.n(vyrn_logic::EXTENSIONAL);
-        t.env.add(Decl::Axiom {
-            name,
-            params: vec![],
-            ty,
-        })
-    };
-    assert!(matches!(stated(false), Err(KernelError::Axiom(_))));
-    assert!(stated(true).is_ok());
+    let (p, q) = if premises { (3, 2) } else { (1, 0) };
+    let mut ty = t.app(same, &[prop, t.b(p), t.b(q)]);
+    if premises {
+        let (there, back) = (t.pi(t.b(1), t.b(1)), t.pi(t.b(1), t.b(3)));
+        ty = t.pi(back, ty);
+        ty = t.pi(there, ty);
+    }
+    ty = t.pi(prop, ty);
+    ty = t.pi(prop, ty);
+    let name = t.n(vyrn_logic::EXTENSIONAL);
+    t.env.add(Decl::Axiom {
+        name,
+        params: vec![],
+        ty,
+    })
 }
 
 /// The logic trusts none of Lean's names: `Nat.add` is a constant like any
