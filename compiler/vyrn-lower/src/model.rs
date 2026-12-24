@@ -3562,13 +3562,32 @@ impl Arrays<'_> {
         }
     }
 
-    /// Whether one of `atoms` reads a name that holds an element of an
-    /// array of arrays, whose slot holds its length, not its array's.
-    fn reads_view(&self, atoms: &[Atom]) -> bool {
-        let names = (0..self.views.len()).filter(|n| self.views[*n].is_some());
-        names
-            .map(|n| Name(n as u32))
-            .any(|n| atoms.iter().any(|a| a.reads(n)))
+    /// A clause's `polys` with the length of each name that holds one in its
+    /// slot ([`Arrays::views`]) read there. An error where the clause reads
+    /// such a name otherwise: no slot holds its elements, and its own slot
+    /// is no value of it.
+    fn view_lengths(&self, polys: Vec<Poly>) -> Result<Vec<Poly>, Unfit> {
+        const PAST: Unfit = "a clause of an element of an array of arrays";
+        let view = |a: usize| self.views.get(a).is_some_and(Option::is_some);
+        let slot = |c: usize| match atomic(c) {
+            Atomic::Read { a, .. } if view(a) && len_at(a) == Some(c) => a,
+            _ => c,
+        };
+        let past = |c: usize| match atomic(c) {
+            Atomic::Local(x) => view(x),
+            Atomic::Read { a, .. } => view(a) && len_at(a) != Some(c),
+        };
+        let read = |p: Poly| {
+            let whole = p.ts.keys().flatten().any(|c| match rel_parts(*c) {
+                Some((_, x, y)) => past(x) || past(y),
+                None => past(*c),
+            });
+            match whole {
+                true => Err(PAST),
+                false => p.rename(slot).ok_or(PAST),
+            }
+        };
+        polys.into_iter().map(read).collect()
     }
 
     /// The type of the elements of the inner array name `n` holds, if it
@@ -5104,16 +5123,14 @@ impl Arrays<'_> {
                 let heads = self.heads(*site);
                 let (inv, quants) = match invariant {
                     None => (Vec::new(), Vec::new()),
-                    Some(inv) if self.reads_view(&inv.atoms) => {
-                        return Err("an invariant of an element of an array of arrays")
-                    }
                     Some(inv) => {
                         let at = |n: Name| Some(self.root[n.index()]);
                         let quants = (inv.bounded.iter())
                             .map(|q| quant(q, self.slots, &at, &HashMap::new()));
+                        let polys = clause_polys(&inv.atoms, &inv.products, self.slots)
+                            .ok_or("an invariant outside the fragment")?;
                         (
-                            clause_polys(&inv.atoms, &inv.products, self.slots)
-                                .ok_or("an invariant outside the fragment")?,
+                            self.view_lengths(polys)?,
                             quants
                                 .collect::<Option<_>>()
                                 .ok_or("an invariant quantifier outside the fragment")?,
@@ -5212,19 +5229,16 @@ impl Arrays<'_> {
                 Guard::Clause { atoms, .. } if matches!(c.rule, Raises::Measure { .. }) => {
                     self.measure(atoms, c.rule)?
                 }
-                Guard::Clause { atoms, .. } if self.reads_view(atoms) => {
-                    return Err("a clause of an element of an array of arrays")
-                }
                 Guard::Clause {
                     atoms,
                     or,
                     products,
                     ..
-                } if or.is_empty() => Stmt::Check(
-                    clause_polys(atoms, products, self.slots)
-                        .ok_or("a clause outside the fragment")?,
-                    c.rule,
-                ),
+                } if or.is_empty() => {
+                    let polys = clause_polys(atoms, products, self.slots)
+                        .ok_or("a clause outside the fragment")?;
+                    Stmt::Check(self.view_lengths(polys)?, c.rule)
+                }
                 Guard::Index(p, i) => {
                     let len = match self.inner_len(p) {
                         Some(e) => crate::vcgen::ex_poly(&e).ok_or("an index past the atoms")?,

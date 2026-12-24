@@ -181,6 +181,13 @@ fn a_whole_body_proof_keeps_only_the_list_bounds_every_arm_makes() {
     holds("arms", "compiler/vyrn-cli/tests/cost/arms.vyrn");
 }
 
+/// A clause on a row's length reads the length the model holds for it: `firsts` shows
+/// `first`'s need of each row.
+#[test]
+fn a_whole_body_proof_reads_a_clause_on_an_inner_lists_length() {
+    holds("inner", "compiler/vyrn-cli/tests/cost/inner.vyrn");
+}
+
 /// An array literal of records sets the length of the array it makes: `pairs` ensures
 /// `result.length >= 2`, so `second` reads `pairs()[1]`.
 #[test]
