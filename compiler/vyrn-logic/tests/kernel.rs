@@ -514,6 +514,53 @@ fn a_constructor_takes_no_name_the_kernel_computes() {
     }
 }
 
+/// The type of the literals has the constructors the kernel reads literals
+/// as. A type of its name with one more value, a constructor of its
+/// constructor's name elsewhere, and a definition of either are refused.
+#[test]
+fn the_literals_type_has_zero_and_succ_alone() {
+    let mut t = T::new();
+    let (nat, ty) = (t.c("std.logic.Nat", &[]), t.sort(1));
+    let step = t.pi(nat, nat);
+    let mut three = |ctors: Vec<(&str, ExprId)>, name: &str| {
+        let ctors = ctors.into_iter().map(|(n, ty)| (t.n(n), ty)).collect();
+        let name = t.n(name);
+        t.env.add(Decl::Inductive(Inductive {
+            params: vec![],
+            num_params: 0,
+            types: vec![IndType { name, ty, ctors }],
+        }))
+    };
+    let (zero, succ) = ("std.logic.Nat.Zero", "std.logic.Nat.Succ");
+    let refused = |n: &str| Err(KernelError::Literals(n.into()));
+    let more = vec![(zero, nat), (succ, step), ("std.logic.Nat.More", nat)];
+    assert_eq!(three(more, "std.logic.Nat"), refused("std.logic.Nat"));
+    let swapped = vec![(succ, step), (zero, nat)];
+    assert_eq!(three(swapped, "std.logic.Nat"), refused("std.logic.Nat"));
+    let e = t.c("E", &[]);
+    let d = Inductive {
+        params: vec![],
+        num_params: 0,
+        types: vec![IndType {
+            name: t.n("E"),
+            ty,
+            ctors: vec![(t.n(zero), e)],
+        }],
+    };
+    assert_eq!(t.env.add(Decl::Inductive(d)), refused(zero));
+    let prop = t.sort(0);
+    let name = t.n("std.logic.Nat");
+    let def = Decl::Def {
+        name,
+        params: vec![],
+        ty,
+        value: prop,
+        hint: Hint::Abbrev,
+    };
+    assert_eq!(t.env.add(def), refused("std.logic.Nat"));
+    t.nat_eq();
+}
+
 /// `slow n x` recurses on `n` one step at a time, so unfolding it on a large
 /// literal never ends. Compared with `inst.1 n x`, where `inst := S.mk slow`,
 /// the kernel reduces the projection first, as Lean does, and never unfolds
