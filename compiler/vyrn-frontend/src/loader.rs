@@ -2153,6 +2153,7 @@ fn load_modules(
                     benches: Vec::new(),
                     theorems: Vec::new(),
                     lemmas: Vec::new(),
+                    theorem_imports: Default::default(),
                     logic: None,
                     run_queue: None,
                     log_level: DEFAULT_LOG_LEVEL,
@@ -2726,13 +2727,19 @@ struct Row {
 /// A theorem an interface cut whole: a line of [`Interface::laws`].
 struct Law<'a> {
     name: &'a str,
-    /// The line and column of its `theorem`.
+    /// The line and column its text starts at.
     at: (usize, usize),
-    /// Its text, `theorem` to its `}`, as a byte range of the module's.
+    /// Its text, `theorem` or `export` to its `}`, as a byte range of the module's.
     span: std::ops::Range<usize>,
 }
 
 impl<'a> Law<'a> {
+    /// What follows `theorem ` or `export theorem ` at the start of `text`.
+    fn body(text: &str) -> Option<&str> {
+        let own = text.strip_prefix("export ").unwrap_or(text);
+        own.strip_prefix("theorem ")
+    }
+
     /// The law of `t`, a theorem `text` declares at the top level; `None`
     /// where its place is not one the formatter gives, and it stays whole.
     fn of(t: &'a crate::ast::Theorem, text: &str, starts: &[usize]) -> Option<Law<'a>> {
@@ -2741,7 +2748,7 @@ impl<'a> Law<'a> {
         let last = *starts.get(t.end.0.checked_sub(1)?)?;
         let tail = text[last..].lines().next()?;
         let (end, close) = (tail.char_indices()).nth(t.end.1.checked_sub(2)?)?;
-        let own = (line.strip_prefix("theorem ")).is_some_and(|l| l.starts_with(t.name.as_str()));
+        let own = Law::body(line).is_some_and(|l| l.starts_with(t.name.as_str()));
         (own && close == '}').then(|| Law {
             name: t.name.as_str(),
             at: (t.line, 1),
@@ -2761,7 +2768,7 @@ impl<'a> Law<'a> {
         let (at, from, to) = (num()?, num()?, num()?);
         let name = words.next()?;
         let whole = text.get(from..to)?;
-        (whole.starts_with("theorem ") && whole.ends_with('}')).then_some(Law {
+        (Law::body(whole).is_some() && whole.ends_with('}')).then_some(Law {
             name,
             at: (at, 1),
             span: from..to,
@@ -4652,6 +4659,7 @@ fn exported_mut(p: &mut Program) -> impl Iterator<Item = &mut bool> {
         .chain(p.type_decls.iter_mut().map(|t| &mut t.exported))
         .chain(p.protocols.iter_mut().map(|x| &mut x.exported))
         .chain(p.contracts.iter_mut().map(|c| &mut c.exported))
+        .chain((p.theorems.iter_mut().chain(&mut p.lemmas)).map(|t| &mut t.exported))
 }
 
 /// The parameters and the result of the `gen fn` `name` that module `m`
@@ -6137,6 +6145,107 @@ fn decl_modules_mut(p: &mut Program) -> impl Iterator<Item = &mut Option<Name>> 
         .chain(p.globals.iter_mut().map(|g| &mut g.module))
 }
 
+/// Takes each theorem an import names out of `modules`' imports, and answers
+/// what each binds. A theorem is no declaration of the flat namespace: only a
+/// tactic names one, by its module's own names and these, so the link renames
+/// none. An import of any other name stays, for [`resolve_aliases`].
+fn theorem_imports(
+    modules: &mut [Module],
+    errors: &mut Vec<Diagnostic>,
+    root_key: &str,
+    opts: &LoadOptions,
+) -> Vec<crate::ast::TheoremImport> {
+    let stated = |m: &Module| {
+        let all = m.program.theorems.iter().chain(&m.program.lemmas);
+        all.map(|t| (t.name.to_string(), t.exported, t.export_to.clone()))
+            .collect::<Vec<_>>()
+    };
+    let of: HashMap<String, Vec<_>> = (modules.iter())
+        .map(|m| (m.key.clone(), stated(m)))
+        .filter(|(_, ts)| !ts.is_empty())
+        .collect();
+    if of.is_empty() {
+        return Vec::new();
+    }
+    let module = |key: &str| (key != root_key).then(|| Name::from(key));
+    let mut real_paths = HashMap::new();
+    let mut out = Vec::new();
+    for m in modules.iter_mut() {
+        let own: HashSet<String> = (decls(&m.program).map(|d| d.name.to_string()))
+            .chain((of.get(&m.key).into_iter().flatten()).map(|t| t.0.clone()))
+            .collect();
+        let mut locals: HashMap<String, usize> = HashMap::new();
+        for l in m.program.imports.iter().flat_map(|i| &i.names) {
+            *locals.entry(l.local().to_string()).or_default() += 1;
+        }
+        let mut taken = Vec::new();
+        for (at, (imp, target)) in (m.program.imports.iter())
+            .zip(&m.import_targets)
+            .enumerate()
+        {
+            let Some(ts) = of.get(target) else { continue };
+            let bind = |local: String, name: &str| crate::ast::TheoremImport {
+                into: module(&m.key),
+                local,
+                from: module(target),
+                name: name.to_string(),
+            };
+            let mut admitted = |to: &[String]| {
+                let author = author_of(m, imp.line, imp.col);
+                admits(to, target, author, opts, &mut real_paths)
+            };
+            if let Some(ns) = &imp.namespace {
+                for (name, _, to) in ts.iter().filter(|t| t.1) {
+                    if admitted(to) {
+                        out.push(bind(format!("{ns}.{name}"), name));
+                    }
+                }
+            }
+            for (i, n) in imp.names.iter().enumerate() {
+                let Some((name, exported, to)) = ts.iter().find(|t| t.0 == n.original) else {
+                    continue;
+                };
+                taken.push((at, i));
+                let local = n.local();
+                let refused = if !exported {
+                    let target = spoken(&m.key, target, opts);
+                    Some(rule!(NotExported, name, target))
+                } else if !admitted(to) {
+                    Some(exported_only_to(name, to, target, &m.key, opts))
+                } else if locals[local] > 1 {
+                    Some(rule!(ImportedTwice, local))
+                } else if own.contains(local) {
+                    Some(match n.alias {
+                        Some(_) => rule!(AliasClashes, local),
+                        None => {
+                            let of = |key| spoken(&m.key, key, opts);
+                            rule!(
+                                DeclaredByBoth,
+                                name,
+                                first = of(target),
+                                second = of(&m.key)
+                            )
+                        }
+                    })
+                } else {
+                    None
+                };
+                match refused {
+                    Some(rule) => {
+                        let d = Diagnostic::refusal(imp.line, n.col, "load", rule);
+                        errors.push(in_module(d, &m.key, root_key));
+                    }
+                    None => out.push(bind(local.to_string(), name)),
+                }
+            }
+        }
+        for (at, i) in taken.into_iter().rev() {
+            m.program.imports[at].names.remove(i);
+        }
+    }
+    out
+}
+
 /// Resolves import aliases into the flat namespace, before the
 /// alias-unaware registration, visibility and merge steps.
 ///
@@ -7381,6 +7490,7 @@ fn link(
     // Fold import aliases into the flat namespace first.
     let alias_span = crate::prof::phase("link: resolve_aliases");
     let homes = linked_homes(&modules, root_key, opts);
+    let theorem_imports = theorem_imports(&mut modules, &mut errors, root_key, opts);
     let spellings = resolve_aliases(&mut modules, &mut errors, root_key, opts, &homes);
     drop(alias_span);
     let index_span = crate::prof::phase("link: index");
@@ -8113,6 +8223,7 @@ fn link(
     program.impls.retain(|i| !i.is_built_in());
     program.impls.extend(extra_impls);
     program.lemmas = extra_lemmas;
+    program.theorem_imports = theorem_imports.into();
     // Init order: `modules` pushes each module after its imports and
     // the root last, so `extra_globals` is already post-order over the import
     // graph, and the root's globals go last.
@@ -8609,10 +8720,10 @@ fn binds(f: &Function, v: &str) -> bool {
     bound
 }
 
-/// Parses each theorem of a std module's interface that a proof cites: one
-/// the root or an imported module writes, an impl's or a protocol's, and in
-/// turn one a theorem read here holds. An imported theorem serves only the
-/// proofs that spell it, so any other is never lexed.
+/// Parses each theorem of a std module's interface that an import names or a
+/// proof cites: one the root or an imported module writes, an impl's or a
+/// protocol's, and in turn one a theorem read here holds. An imported theorem
+/// serves only the proofs that spell it, so any other is never lexed.
 fn cite(modules: &mut [Module]) -> Result<(), Vec<Diagnostic>> {
     let cuts: Vec<Option<Rc<Parsed>>> = modules.iter().map(|m| m.cut.clone()).collect();
     let laws = |mi: usize| {
@@ -8634,6 +8745,9 @@ fn cite(modules: &mut [Module]) -> Result<(), Vec<Diagnostic>> {
         for q in p.impls.iter().flat_map(|i| &i.proofs) {
             cited.extend(crate::movecheck::proof_names(None, &q.tactics));
         }
+        // An alias or a namespace hides the name its proofs cite.
+        let names = p.imports.iter().flat_map(|i| &i.names);
+        cited.extend(names.map(|n| n.original.clone()));
     }
     let mut read: HashSet<(usize, String)> = HashSet::new();
     while !cited.is_empty() {

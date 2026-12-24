@@ -456,7 +456,7 @@ theorem ringOf<T: Semiring>(ctx: List<T>, a: Term, b: Term) where samePoly(norm(
     exact h
 }
 
-theorem falseOf(p: Bool) where p != true ==> p == false {
+export theorem falseOf(p: Bool) where p != true ==> p == false {
     cases p {
         true => simp,
         false => intro(h) rfl,

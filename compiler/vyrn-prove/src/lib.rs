@@ -217,6 +217,8 @@ pub enum Tactic {
 #[derive(Clone)]
 pub enum Term {
     Name(String),
+    /// A hypothesis by name; where there is none, the refusal.
+    Hyp(String, String),
     /// A constant by its kernel name.
     Const(Name),
     Expr(ExprId),
@@ -814,7 +816,9 @@ impl Prover<'_> {
             }
             Tactic::Apply(term) => self.apply(h, g, term),
             Tactic::Induction(x, cases) => self.split(h, g, x, cases, true, at),
-            Tactic::Cases(Term::Name(x), cases) if g.hyps.iter().any(|(n, _)| n == x) => {
+            Tactic::Cases(Term::Name(x) | Term::Hyp(x, _), cases)
+                if g.hyps.iter().any(|(n, _)| n == x) =>
+            {
                 self.split(h, g, x, cases, false, at)
             }
             Tactic::Cases(t, cases) => {
@@ -943,11 +947,14 @@ impl Prover<'_> {
                 let e = self.s.store().apps(*f, &xs);
                 return Ok((self.beta(e), Vec::new()));
             }
-            Term::Name(n) => n,
+            Term::Name(n) | Term::Hyp(n, _) => n,
             Term::Const(n) => return self.constant(g, *n),
         };
         if let Some((_, x)) = g.hyps.iter().rev().find(|(n, _)| n == name) {
             return Ok((*x, Vec::new()));
+        }
+        if let Term::Hyp(_, why) = t {
+            return Err(self.fail(g, why));
         }
         let n = self.s.store().name(name);
         if self.s.env().get(n).is_none() {

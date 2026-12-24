@@ -767,6 +767,7 @@ fn build(
         benches: Vec::new(),
         theorems: Vec::new(),
         lemmas: Vec::new(),
+        theorem_imports: Default::default(),
         logic: None,
         run_queue: None,
         log_level: DEFAULT_LOG_LEVEL,
@@ -1328,6 +1329,8 @@ impl<'a> Build<'a> {
                 self.at += 1;
                 let mut t = self.theorem(doc);
                 t.is_intrinsic = true;
+                t.exported = exported;
+                t.export_to = export_to;
                 self.eat_semi();
                 match imported {
                     true => program.lemmas.push(t),
@@ -1343,7 +1346,9 @@ impl<'a> Build<'a> {
             }
             _ if self.at_word("logging") => self.logging_config(program),
             _ if self.at_word("theorem") => {
-                let t = self.theorem(doc);
+                let mut t = self.theorem(doc);
+                t.exported = exported;
+                t.export_to = export_to;
                 match imported {
                     true => program.lemmas.push(t),
                     false => program.theorems.push(t),
@@ -1816,6 +1821,7 @@ impl<'a> Build<'a> {
                 let tactics = self.proof();
                 proofs.push(crate::ast::ImplProof {
                     name,
+                    given: false,
                     tactics,
                     line,
                     col,
@@ -2060,7 +2066,10 @@ impl<'a> Build<'a> {
             claim,
             tactics,
             is_intrinsic: false,
+            exported: false,
+            export_to: Vec::new(),
             of: None,
+            given_by: None,
             module: None,
             doc,
             line,
