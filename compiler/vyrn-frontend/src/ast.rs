@@ -3196,6 +3196,7 @@ pub enum Expr {
         /// directly in statement position, where a block arm is legal. Every
         /// other synthesized `match` is false.
         stmt_pos: bool,
+        nest: Option<Box<Nest>>,
         line: usize,
         id: Id,
     },
@@ -3322,12 +3323,39 @@ impl ArmBody {
 #[derive(Debug, Clone, PartialEq)]
 pub struct MatchArm {
     pub pattern: Pattern,
+    /// Other names of the payloads, each with the binder it stands for. Only
+    /// [`crate::patterns`] gives one.
+    pub alias: Vec<(Binder, String)>,
     pub body: ArmBody,
+}
+
+/// What a `match` made of a written pattern carries to the passes that judge it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Nest {
+    /// The pattern around the payload the `match` reads, `{}` in its place.
+    pub within: Option<String>,
+    pub fault: Option<Fault>,
+    /// Whether the last arm is a `let`'s `else`, which must leave the block.
+    pub leaves: bool,
+}
+
+/// A written pattern the checker refuses.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Fault {
+    pub at: (usize, usize),
+    pub width: usize,
+    /// The name an alternative does not bind; `None` where no value reaches the
+    /// pattern.
+    pub unbound: Option<String>,
 }
 
 impl MatchArm {
     pub fn new(pattern: Pattern, body: ArmBody) -> MatchArm {
-        MatchArm { pattern, body }
+        MatchArm {
+            pattern,
+            alias: Vec::new(),
+            body,
+        }
     }
 }
 
@@ -3511,6 +3539,7 @@ impl Expr {
             scrutinee: Box::new(scrutinee),
             arms,
             stmt_pos: false,
+            nest: None,
             line,
             id: Id::NEW,
         }
@@ -3532,9 +3561,11 @@ impl Expr {
             [MatchArm {
                 pattern,
                 body: ArmBody::Block(then),
+                ..
             }, MatchArm {
                 pattern: Pattern::Other,
                 body: ArmBody::Block(els),
+                ..
             }] => Some((pattern, scrutinee, then, els)),
             _ => None,
         }
@@ -3987,6 +4018,7 @@ impl Numbering {
                         self.leaf(at);
                     }
                     self.binders(a.pattern.binders_mut());
+                    self.binders(a.alias.iter_mut().map(|(b, _)| b).collect());
                     match &mut a.body {
                         ArmBody::Expr(x) => self.expr(x),
                         ArmBody::Block(b) => self.block(b),
@@ -4206,13 +4238,13 @@ macro_rules! body_scope_descent {
 
             /// Sees an arm's pattern, at the `match`'s line, before the arm's
             /// bindings join the scope.
-            fn arm_pattern(
+            fn arm(
                 &mut self,
-                p: &$($lt)? $($mut_)? $crate::ast::Pattern,
+                arm: &$($lt)? $($mut_)? $crate::ast::MatchArm,
                 line: usize,
                 locals: &::std::collections::HashSet<String>,
             ) {
-                let _ = (p, line, locals);
+                let _ = (arm, line, locals);
             }
         }
 
@@ -4356,8 +4388,9 @@ macro_rules! body_scope_descent {
                     $ex(scrutinee, locals, v);
                     for arm in arms {
                         let mut inner = locals.clone();
-                        v.arm_pattern(&$($mut_)? arm.pattern, l, &inner);
-                        for b in arm.pattern.binders() {
+                        v.arm(arm, l, &inner);
+                        let named = arm.alias.iter().map(|(b, _)| b);
+                        for b in arm.pattern.binders().iter().chain(named.clone()) {
                             v.bind(
                                 b.name.as_str(),
                                 b.line,
@@ -4367,8 +4400,11 @@ macro_rules! body_scope_descent {
                             );
                         }
                         if V::SCOPED {
-                            for b in arm.pattern.bindings().into_iter().filter(|b| v.shadows(b)) {
-                                inner.insert(b.to_string());
+                            let named = named.map(|b| b.name.as_str());
+                            for b in arm.pattern.bindings().into_iter().chain(named) {
+                                if v.shadows(b) {
+                                    inner.insert(b.to_string());
+                                }
                             }
                         }
                         match &$($mut_)? arm.body {

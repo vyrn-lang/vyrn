@@ -33,6 +33,7 @@ pub mod origin;
 pub mod own;
 pub mod par;
 pub mod parser;
+pub mod patterns;
 pub mod prelude;
 pub mod prim;
 pub mod prof;

@@ -13,6 +13,7 @@
 use crate::ast::*;
 use crate::diagnostics::Diagnostic;
 use crate::lexer::{Hole, Spelling, Tok, Token};
+use crate::patterns::{self, Pat};
 use crate::recognizer::{self, Cx, Event, HoleRun, Kind, Run, View};
 use crate::rules::{rule, Rule};
 use std::collections::HashSet;
@@ -419,17 +420,18 @@ pub(crate) fn binop(tok: &Tok) -> Option<BinOp> {
 
 /// `if let P = e { A } else { B }` as the statement `match e { P => { A },
 /// _ => { B } }`, which [`Expr::as_if_let`] reads back.
-fn if_let(pattern: Pattern, scrutinee: Expr, then: Block, els: Option<Block>, line: usize) -> Stmt {
-    let arm = |pattern, b| MatchArm::new(pattern, ArmBody::Block(b));
+fn if_let(pat: Pat, scrutinee: Expr, then: Block, els: Option<Block>, line: usize) -> Stmt {
     let els = els.unwrap_or(Block {
         id: Id::NEW,
         stmts: Vec::new(),
     });
+    let (arms, nest) = patterns::flat(vec![(pat, ArmBody::Block(then))], Some(els), line);
     let m = Expr::Match {
         id: Id::NEW,
         stmt_pos: true,
+        nest,
         scrutinee: Box::new(scrutinee),
-        arms: vec![arm(pattern, then), arm(Pattern::Other, els)],
+        arms,
         line,
     };
     Stmt::expr(m)
@@ -657,7 +659,14 @@ fn discarded(mut e: Expr, line: usize) -> Stmt {
                 continue;
             };
             let line = x.line();
-            if let Some(s) = stored(x, line) {
+            let made = match x {
+                Expr::Match { nest: Some(n), .. } if n.within.is_some() => Some(discarded(
+                    std::mem::replace(x, Expr::Bool(false, Id::NEW)),
+                    line,
+                )),
+                _ => stored(x, line),
+            };
+            if let Some(s) = made {
                 let stmts = vec![s];
                 arm.body = ArmBody::Block(Block { id: Id::NEW, stmts });
             }
@@ -703,13 +712,13 @@ pub(crate) fn fork_marks(view: View<'_>, open: usize, answers: &HashSet<String>)
     matches!(b.postfix(), Expr::Call { .. })
 }
 
-/// The variant, the binders and the scrutinee of the refutable `let` at event
-/// `open`.
+/// The pattern and the scrutinee of the refutable `let` at event `open`, and
+/// whether it has an `else`.
 pub(crate) fn ref_let_parts(
     view: View<'_>,
     open: usize,
     answers: &HashSet<String>,
-) -> (String, Vec<Binder>, Expr) {
+) -> (Pat, Expr, bool) {
     Build::read(view, open, answers).ref_let_parts()
 }
 
@@ -3015,13 +3024,21 @@ impl<'a> Build<'a> {
     fn block(&mut self) -> Block {
         let id = Id::started(self.binder_pos());
         self.eat(&Tok::LBrace);
+        let stmts = self.stmts();
+        self.eat(&Tok::RBrace);
+        Block { id, stmts }
+    }
+
+    /// The statements up to the brace that closes their block, or to the end of
+    /// a quote.
+    fn stmts(&mut self) -> Vec<Stmt> {
         let mut stmts = Vec::new();
         loop {
+            if matches!(self.event(), Event::Close(_)) {
+                return stmts;
+            }
             match self.peek() {
-                Tok::RBrace => {
-                    self.at += 1;
-                    break;
-                }
+                Tok::RBrace => return stmts,
                 // A stray `///` inside a body is discarded, and a semicolon is an optional
                 // separator.
                 Tok::Doc(_) | Tok::Semi => self.at += 1,
@@ -3032,7 +3049,6 @@ impl<'a> Build<'a> {
                 }
             }
         }
-        Block { id, stmts }
     }
 
     /// Top-level module state: `let [mut] name [: Type] = init`. The
@@ -3113,25 +3129,52 @@ impl<'a> Build<'a> {
         head
     }
 
-    fn ref_let_parts(&mut self) -> (String, Vec<Binder>, Expr) {
+    fn ref_let_parts(&mut self) -> (Pat, Expr, bool) {
         self.at += 1;
-        let variant = self.ident();
-        self.eat(&Tok::LParen);
-        let binds = self.binders_to_paren();
+        let pat = self.pattern();
         self.eat(&Tok::Eq);
-        let scrut = self.expr();
-        self.eat_semi();
-        (variant, binds, scrut)
+        (pat, self.expr(), self.peek() == &Tok::Else)
     }
 
-    /// `let Variant(a, b) = v`: binds the payloads in the enclosing
-    /// scope, or traps. Each binder is a `let` of a `match` whose default arm
-    /// ([`Pattern::Other`]) panics with the canonical wording; unused positions get
-    /// unspellable `@` binders.
+    /// `let P = e else { .. }`: `if let P = e` over the rest of the block, whose
+    /// `else` must leave it. With no `else`, one that panics with the canonical
+    /// wording.
+    ///
+    /// `let Variant(a, b) = v` of a name `v` binds in the enclosing scope, which a
+    /// projection's prologue needs: each binder is a `let` of a `match` whose
+    /// default arm ([`Pattern::Other`]) panics; unused positions get unspellable
+    /// `@` binders.
     fn refutable_let(&mut self, line: usize) -> Stmt {
-        let (variant, binds, scrut) = self.ref_let_parts();
+        let (pat, scrut, has_else) = self.ref_let_parts();
+        let els = has_else.then(|| {
+            self.at += 1;
+            self.block()
+        });
+        self.eat_semi();
         self.at += 1;
+        let Pat::Variant(variant, ..) = &pat else {
+            unreachable!("a `let` pattern is a variant");
+        };
         let msg = format!("let `{variant}(..)` did not match");
+        let (variant, binds) = match (pat.as_flat(), &scrut) {
+            (Some(Pattern::Variant(v, binds, _)), Expr::Var { .. }) if els.is_none() => (v, binds),
+            _ => {
+                let fail = Expr::call(crate::ast::PANIC_AT, vec![Expr::str(msg)], line);
+                let els = els.unwrap_or(Block {
+                    id: Id::NEW,
+                    stmts: vec![Stmt::expr(fail)],
+                });
+                let rest = Block {
+                    id: Id::NEW,
+                    stmts: self.stmts(),
+                };
+                let mut s = if_let(pat, scrut, rest, Some(els), line);
+                if let Stmt::Expr(Expr::Match { nest, .. }, _) = &mut s {
+                    nest.get_or_insert_default().leaves = true;
+                }
+                return s;
+            }
+        };
         let mut stmts = Vec::new();
         for (j, b) in binds.iter().enumerate() {
             let arm_binds: Vec<Binder> = binds
@@ -4023,7 +4066,7 @@ impl<'a> Build<'a> {
         self.eat(&Tok::LBrace);
         let mut arms = Vec::new();
         self.list_to(&Tok::RBrace, |b| {
-            let pattern = b.pattern();
+            let pat = b.pattern();
             b.eat(&Tok::FatArrow);
             // `pat => { stmts }` is a block arm: a bare `{` starts no
             // expression, so the brace decides. The checker allows one only in statement
@@ -4032,9 +4075,17 @@ impl<'a> Build<'a> {
                 Tok::LBrace => ArmBody::Block(b.block()),
                 _ => ArmBody::Expr(b.expr()),
             };
-            arms.push(MatchArm::new(pattern, body));
+            arms.push((pat, body));
         });
-        Expr::matching(scrutinee, arms, line)
+        let (arms, nest) = patterns::flat(arms, None, line);
+        Expr::Match {
+            id: Id::NEW,
+            scrutinee: Box::new(scrutinee),
+            arms,
+            stmt_pos: false,
+            nest,
+            line,
+        }
     }
 
     /// Desugars the `std/storage` helpers at the call site, where the
@@ -4205,17 +4256,54 @@ impl<'a> Build<'a> {
 
     /// Every identifier is a variant name, `Some`, `None`, `Ok` and `Err` included.
     /// `ns.Color.Red`: the loader checks `ns` and reduces the path to the variant name.
-    fn pattern(&mut self) -> Pattern {
+    fn pattern(&mut self) -> Pat {
+        let first = self.pat_atom();
+        if self.peek() != &Tok::Pipe {
+            return first;
+        }
+        let mut all = vec![first];
+        while self.eat(&Tok::Pipe) {
+            all.push(self.pat_atom());
+        }
+        Pat::Any(all)
+    }
+
+    fn pat_atom(&mut self) -> Pat {
         let at = Id::started(self.binder_pos());
         let mut name = self.ident();
         while self.eat(&Tok::Dot) {
             name = format!("{name}.{}", self.ident());
         }
-        let binds = match self.eat(&Tok::LParen) {
-            true => self.binders_to_paren(),
-            false => Vec::new(),
+        let mut kids = Vec::new();
+        if self.eat(&Tok::LParen) {
+            self.list_to(&Tok::RParen, |b| kids.push(b.payload()));
+        }
+        Pat::Variant(name, kids, at)
+    }
+
+    /// A pattern on a payload, where a name alone binds it unless it starts with
+    /// a capital, as a variant does.
+    fn payload(&mut self) -> Pat {
+        let bind = |p: Pat| match p {
+            Pat::Variant(name, kids, at)
+                if kids.is_empty()
+                    && !name.contains('.')
+                    && !name.starts_with(char::is_uppercase) =>
+            {
+                let (line, col) = at.start();
+                Pat::Bind(Binder {
+                    name,
+                    line,
+                    col,
+                    id: at,
+                })
+            }
+            p => p,
         };
-        Pattern::Variant(name, binds, at)
+        match self.pattern() {
+            Pat::Any(ps) => Pat::Any(ps.into_iter().map(bind).collect()),
+            p => bind(p),
+        }
     }
 }
 

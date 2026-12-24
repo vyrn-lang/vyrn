@@ -7194,10 +7194,10 @@ impl BodyVisitMut for NsResolver<'_> {
         true
     }
 
-    fn arm_pattern(&mut self, p: &mut Pattern, line: usize, _locals: &HashSet<String>) {
+    fn arm(&mut self, a: &mut MatchArm, line: usize, _locals: &HashSet<String>) {
         // An `ns.Enum.Variant` pattern becomes the bare variant: variants are
         // global, and the enum need only be an exported member of the namespace.
-        if let Pattern::Variant(v, ..) = p {
+        if let Pattern::Variant(v, ..) = &mut a.pattern {
             if let Some(idx) = v.find('.') {
                 let ns = v[..idx].to_string();
                 let rest = &v[idx + 1..];
@@ -9382,10 +9382,10 @@ impl<'a> BodyVisit<'a> for RefNames<'a, '_> {
         true
     }
 
-    fn arm_pattern(&mut self, p: &'a Pattern, line: usize, locals: &HashSet<String>) {
+    fn arm(&mut self, a: &'a MatchArm, line: usize, locals: &HashSet<String>) {
         // The variant constructor is a reference; its binds are new locals. The
         // four built-in sum names have no declaration.
-        if let Pattern::Variant(v, ..) = p {
+        if let Pattern::Variant(v, ..) = &a.pattern {
             if !locals.contains(v) && !is_sum_arm(v) {
                 self.out.push((v.into(), line, "variant"));
             }
@@ -9602,9 +9602,9 @@ impl BodyVisitMut for Renamer<'_> {
         true
     }
 
-    fn arm_pattern(&mut self, p: &mut Pattern, _line: usize, _locals: &HashSet<String>) {
+    fn arm(&mut self, a: &mut MatchArm, _line: usize, _locals: &HashSet<String>) {
         // A `match` arm always constructs; it is never a declaration reference.
-        self.rename_variant(p);
+        self.rename_variant(&mut a.pattern);
     }
 }
 

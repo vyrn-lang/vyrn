@@ -569,12 +569,15 @@ let text = match s {
 }
 ```
 
-- A pattern is a variant name with one binder per payload. There are no wildcard arms, no nested patterns and no literal patterns; write an arm per variant, and bind an unused payload to `_`.
+- A pattern is a variant name with one pattern per payload. A payload's pattern is a binder, `_`, or another variant, as in `Some(Circle(r))`. A lone name on a payload binds it, unless it starts with a capital letter: then it is a variant without a payload, as in `Some(Red)`. There are no literal patterns.
+- `|` separates alternatives, at any depth: `Some(Red | Green) => .., Some(Blue) | None => ..`. Each side binds the same names. The body is compiled once per alternative, so a long body belongs in a function.
+- Arms are tried in order. An arm that no value reaches is refused, and so is a `match` that misses a value: `` `match` is missing variant `Two(Green, Red)` ``.
+- `_` and a binder take the payload of an arm, never a variant the `match` leaves out. There is no wildcard arm: after `Some(Red) => ..`, an arm `Some(_) => ..` is refused, and `Some(Green | Blue) => ..` is written instead.
 - `match` is an expression, and its arms unify to one type, or to a union of refinement types ([Refinement types](#refinement-types)). An arm that calls `panic` has type `Never` and fits any arm type.
 - In statement position an arm may be a block: `Wide(a, b) => { .. }`. A block arm yields no value.
 - `match consume s { .. }` moves the payloads out of `s`.
 
-`if let` reads one variant and ignores the others. `while let` loops while the pattern matches, and evaluates its scrutinee once per turn.
+`if let` tests one pattern, which may nest and hold alternatives, and its `else` runs for every other value. `while let` loops while the pattern matches, and evaluates its scrutinee once per turn.
 
 ```vyrn
 import { print } from "std/io"
@@ -589,7 +592,16 @@ while let Some(v) = next() {
 }
 ```
 
-A refutable `let` binds a variant's payloads in the enclosing scope, and traps when the value is another variant: `let Tagged(tag, n) = entry`. The trap reads ``let `Tagged(..)` did not match (file:line)``. The binders borrow the payload the value still owns.
+A `let` with a pattern binds the payloads for the rest of the block. Its `else` runs when the value does not match, and must leave the block: with `return`, `break`, `continue` or a call that never returns.
+
+```vyrn
+fn widthOf(o: Option<Shape>) -> Int64 {
+    let Some(Rect(w, _)) = o else { return 0 }
+    return w
+}
+```
+
+With no `else` the `let` traps: `let Tagged(tag, n) = entry` stops with ``let `Tagged(..)` did not match (file:line)`` on another variant. The binders borrow the payload the value still owns. A `let` pattern binds something, or has an `else`, and holds no `|`.
 
 ## Failure
 

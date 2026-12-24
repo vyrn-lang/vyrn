@@ -703,6 +703,7 @@ fn derived_member(
                 scrutinee: Box::new(scrutinee),
                 arms,
                 stmt_pos,
+                nest: None,
                 line,
                 id: Id::NEW,
             };

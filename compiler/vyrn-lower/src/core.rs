@@ -503,19 +503,24 @@ fn traps(s: &St) -> bool {
 /// A row after one that ends is never reached. A loop may run zero times or
 /// be left by a `break`, so it ends nothing.
 pub(crate) fn returns(ss: &[St]) -> bool {
+    ends(ss, false)
+}
+
+/// Whether every path through `ss` leaves the block it is in: by a `return`, a
+/// `trap` or, where `jumps`, a `break` or a `continue`.
+fn ends(ss: &[St], jumps: bool) -> bool {
     ss.iter().any(|s| match s {
         St::Return { .. } | St::Trap => true,
-        St::If { then, els, .. } => returns(then) && returns(els),
-        St::Switch { arms, .. } => !arms.is_empty() && arms.iter().all(|a| returns(&a.body)),
-        St::Block { body, .. } => returns(body),
+        St::Break { .. } | St::Continue { .. } => jumps,
+        St::If { then, els, .. } => ends(then, jumps) && ends(els, jumps),
+        St::Switch { arms, .. } => !arms.is_empty() && arms.iter().all(|a| ends(&a.body, jumps)),
+        St::Block { body, .. } => ends(body, jumps),
         St::Let(..)
         | St::Do { .. }
         | St::Store { .. }
         | St::Drop(..)
         | St::Row { .. }
         | St::Loop { .. }
-        | St::Break { .. }
-        | St::Continue { .. }
         | St::Check(_) => false,
     })
 }
@@ -3111,6 +3116,7 @@ impl<'a> Builder<'a> {
                         borrow_root(&sv, owns),
                         &mut body,
                     )?;
+                    self.alias(&arm.alias);
                     let ArmBody::Expr(ae) = &arm.body else {
                         return gap("a block arm under a returned match", *mline);
                     };
@@ -5664,11 +5670,22 @@ impl<'a> Builder<'a> {
                 *seen = true;
             }
         }
-        if arms.iter().any(|a| a.test == Test::Else) {
+        let Expr::Match { nest, .. } = m else {
+            return Ok(());
+        };
+        let nest = nest.as_deref();
+        if let Some(last) = arms.last().filter(|a| a.test == Test::Else) {
+            if nest.is_some_and(|n| n.leaves) && !ends(&last.body, true) {
+                (self.body.refused).push(Said::of(line, m, rule!(LetElseFalls).render()));
+            }
             return Ok(());
         }
         if let Some((v, _)) = variants.iter().zip(&taken).find(|(_, t)| !**t) {
             let v = self.body.speech().name(&v.name);
+            let v = match nest.and_then(|n| n.within.as_deref()) {
+                Some(around) => around.replacen("{}", &v, 1),
+                None => v.to_string(),
+            };
             let refusal = rule!(MissingVariant, v).render();
             self.body.refused.push(Said::of(line, m, refusal));
         }
@@ -5782,6 +5799,14 @@ impl<'a> Builder<'a> {
             binds.push(n);
         }
         Ok(binds)
+    }
+
+    /// Puts each other name of a payload in scope, for the binder it stands for.
+    fn alias(&mut self, alias: &[(Binder, String)]) {
+        for (b, of) in alias {
+            let n = self.lookup(of).expect("an alias names a payload");
+            self.frame.scope.push((b.name.clone(), n));
+        }
     }
 
     /// An expression in a read position: an operand, a condition, an index, a
@@ -7784,6 +7809,7 @@ impl<'a> Builder<'a> {
                         borrow_root(&sv, owns),
                         &mut body,
                     )?;
+                    self.alias(&arm.alias);
                     match &arm.body {
                         ArmBody::Expr(ae) => {
                             let v = self.val(ae, &mut body)?;

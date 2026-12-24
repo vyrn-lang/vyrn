@@ -591,6 +591,12 @@ rules! {
     VariantNotImported { vname, ty, module }
         "`{vname}` is a variant of `{ty}`, which this module does not import: \
         add `import {{ {ty} }} from \"{module}\"`";
+    PatternUnbound { name }
+        "each side of `|` binds the same names: this one does not bind `{name}`, or the \
+        first does not";
+    PatternUnreached {}
+        "this pattern never runs: the patterns above it take every value it matches, and \
+        `_` or a name does not stand for the variants a `match` leaves out";
     PatternArity { vname, want, got }
         "variant `{vname}` has {want} payload(s), but the pattern binds {got}";
     IfNeedsElse {}
@@ -1205,10 +1211,12 @@ rules! {
     LetMutPattern { variant }
         "`let mut {variant}(..)`: a pattern binder is a borrow of the \
         scrutinee's payload; bind it, then `copy()` what you mutate";
-    LetPatternScrutinee { variant }
-        "the scrutinee of `let {variant}(..)` must be a name: a \
-        multi-payload pattern reads it once per binder, so bind the \
-        value with an ordinary `let` first";
+    LetAlternatives {}
+        "a `let` pattern takes no `|`: the rest of the block is its one body, so ask with \
+        `if let` or `match`";
+    LetElseFalls {}
+        "the `else` of a `let` must leave the block: end it with `return`, `break`, \
+        `continue` or a call that never returns";
     LetEmptyVariant { variant }
         "`let {variant}()` binds nothing: a payload-free variant is a \
         question, and `if let`/`match` are how it is asked";

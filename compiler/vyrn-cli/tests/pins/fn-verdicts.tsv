@@ -968,6 +968,16 @@ examples/part_of_a_temporary.vyrn	main	no, it keeps an index check	no, its effec
 examples/patchdemo.vyrn	row	yes	no, its effect set is alloc
 examples/patchdemo.vyrn	show	no, it calls `derive$json$jsonEncoders$t4b54191ea05c176d`, which is not trap-free	no, its effect set is alloc, write-output, trap
 examples/patchdemo.vyrn	main	no, it calls `show`, which is not trap-free	no, its effect set is alloc, write-output, trap
+examples/patterns.vyrn	area	yes	no, `o` is Option<Shape>, not an integer, Bool or a read array of one
+examples/patterns.vyrn	label	yes	no, its effect set is alloc
+examples/patterns.vyrn	parts	yes	no, its effect set is alloc
+examples/patterns.vyrn	redWidth	yes	no, `s` is Shape, not an integer, Bool or a read array of one
+examples/patterns.vyrn	firstWide	yes	no, `xs` is Array<Shape>, not an integer, Bool or a read array of one
+examples/patterns.vyrn	tint	yes	no, its effect set is alloc
+examples/patterns.vyrn	owned	yes	no, `o` is Option<Shape>, not an integer, Bool or a read array of one
+examples/patterns.vyrn	sumTail	yes	no, its effect set is alloc
+examples/patterns.vyrn	make	yes	no, its effect set is alloc
+examples/patterns.vyrn	main	no, it calls `panic`	no, its effect set is alloc, write-output, trap
 examples/payloadkey.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/payloadkey.vyrn	Shape.hash	yes	no, `self` is Shape, not an integer, Bool or a read array of one
 examples/payloadkey.vyrn	Shape.eq	yes	no, `self` is Shape, not an integer, Bool or a read array of one

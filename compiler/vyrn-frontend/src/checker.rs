@@ -5412,9 +5412,19 @@ impl<'a> Checker<'a> {
                 scrutinee,
                 arms,
                 stmt_pos,
+                nest,
                 line,
                 id: _,
-            } => self.check_match(scrutinee, arms, *stmt_pos, *line, scope, expected, fn_ret),
+            } => {
+                if let Some(f) = nest.as_ref().and_then(|n| n.fault.as_ref()) {
+                    let ((line, col), end) = (f.at, f.at.1 + f.width);
+                    return Err(match &f.unbound {
+                        Some(name) => cerr_at!(line, (col, end), PatternUnbound, name),
+                        None => cerr_at!(line, (col, end), PatternUnreached),
+                    });
+                }
+                self.check_match(scrutinee, arms, *stmt_pos, *line, scope, expected, fn_ret)
+            }
             Expr::IfExpr {
                 cond,
                 then_branch,
@@ -6004,6 +6014,16 @@ impl<'a> Checker<'a> {
                         false,
                         (bname.line, bname.col),
                     );
+                }
+            }
+            if !arm.alias.is_empty() {
+                inner.push(HashMap::new());
+                for (b, of) in &arm.alias {
+                    let ty = self
+                        .lookup(&inner, of)
+                        .expect("an alias names a payload")
+                        .ty;
+                    self.bind(&mut inner, &b.name, ty, false, (b.line, b.col));
                 }
             }
             match &arm.body {

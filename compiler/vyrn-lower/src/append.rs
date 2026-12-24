@@ -324,8 +324,13 @@ impl BodyVisit<'_> for BoundNames<'_> {
         true
     }
 
-    fn arm_pattern(&mut self, p: &Pattern, _: usize, _: &std::collections::HashSet<String>) {
-        self.0.extend(pattern_names(p));
+    fn arm(&mut self, a: &MatchArm, _: usize, _: &std::collections::HashSet<String>) {
+        let named = a
+            .pattern
+            .binders()
+            .iter()
+            .chain(a.alias.iter().map(|(b, _)| b));
+        self.0.extend(named.map(|b| b.name.clone()));
     }
 }
 
@@ -334,10 +339,6 @@ impl BodyVisit<'_> for BoundNames<'_> {
 fn bound_names(b: &Block, out: &mut std::collections::HashSet<String>) {
     let mut locals = std::collections::HashSet::new();
     body_block(b, &mut locals, &mut BoundNames(out));
-}
-
-fn pattern_names(p: &Pattern) -> Vec<String> {
-    p.bindings().into_iter().map(String::from).collect()
 }
 
 vyrn_frontend::body_scope_descent!(BodyVisit, body_block, body_stmt, body_expr);
