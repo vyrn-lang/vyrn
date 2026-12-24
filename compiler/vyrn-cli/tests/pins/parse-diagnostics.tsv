@@ -119,6 +119,7 @@ compiler/vyrn-cli/tests/check/a_function_named_like_a_protocol_method_is_its_pla
 compiler/vyrn-cli/tests/check/a_function_that_does_not_wait_is_a_value_of_a_waiting_type.vyrn	0	cbf29ce484222325	20	15	71859d0e6c3aa561
 compiler/vyrn-cli/tests/check/a_function_that_keeps_every_key_of_its_map.vyrn	0	cbf29ce484222325	20	19	491de4eb052d0c51
 compiler/vyrn-cli/tests/check/a_function_that_reaches_a_wait_waits.vyrn	0	cbf29ce484222325	20	18	8c70f7371aca885a
+compiler/vyrn-cli/tests/check/a_function_type_may_name_a_recursive_type.vyrn	0	cbf29ce484222325	20	17	82defdf11657bc92
 compiler/vyrn-cli/tests/check/a_gen_fn_calls_a_function_named_like_a_host_extern.vyrn	0	cbf29ce484222325	20	18	45610c589a3bed2a
 compiler/vyrn-cli/tests/check/a_gen_fn_cannot_wait.vyrn	0	cbf29ce484222325	20	19	3619d82209934159
 compiler/vyrn-cli/tests/check/a_gen_fn_is_not_a_function_value.vyrn	0	cbf29ce484222325	20	19	677cdb2ee6810e42
