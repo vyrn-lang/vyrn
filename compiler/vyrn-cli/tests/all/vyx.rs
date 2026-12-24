@@ -1821,6 +1821,11 @@ fn the_theme_in_a_kit_checks_the_classes_of_both_folders() {
 
 /// The view `Page` with `template`, over the components std ships.
 fn std_kit_page(tag: &str, script: &str, template: &str) -> (bool, String) {
+    kit_page(tag, "std/components", script, template)
+}
+
+/// The view `Page` with `template`, over the components of `kit`.
+fn kit_page(tag: &str, kit: &str, script: &str, template: &str) -> (bool, String) {
     let dir = kit_project(tag, "");
     write(
         &dir.join("c/Page.vyx"),
@@ -1829,9 +1834,120 @@ fn std_kit_page(tag: &str, script: &str, template: &str) -> (bool, String) {
     let app = std::fs::read_to_string(dir.join("app.vyrn")).unwrap();
     write(
         &dir.join("app.vyrn"),
-        &app.replace("\"./kit\"", "\"std/components\""),
+        &app.replace("\"./kit\"", &format!("\"{kit}\"")),
     );
     run_app(&dir)
+}
+
+#[test]
+fn a_styled_component_states_its_variants_and_serves_the_theme_once() {
+    let (ok, out) = kit_page(
+        "uikit",
+        "std/uikit",
+        "",
+        r#"<Button color="error" size="sm">x</Button><Button href="/a">y</Button><Badge>z</Badge>"#,
+    );
+    assert!(ok, "{out}");
+    for part in [
+        r#"type="button" data-color="error" data-variant="solid" data-size="sm""#,
+        r#"data-color="primary" data-variant="solid" data-size="md" href="/a""#,
+        r#"data-color="primary" data-variant="soft""#,
+    ] {
+        assert!(out.contains(part), "no {part} in {out}");
+    }
+    assert_eq!(out.matches("[data-color=\"error\"] {").count(), 1, "{out}");
+    let (ok, out) = kit_page(
+        "uikitbad",
+        "std/uikit",
+        "",
+        r#"<Button color="eror">x</Button>"#,
+    );
+    assert!(!ok, "an unknown colour compiled:\n{out}");
+    assert!(
+        out.contains("c/Page.vyx:5:") && out.contains("does not satisfy `Color`"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_field_has_a_name_and_points_at_its_notes() {
+    let (ok, out) = kit_page(
+        "uikitfield",
+        "std/uikit",
+        "",
+        r#"<Input label="Email" name="mail" kind="email" hint="h" error="e"/><Checkbox label="News" name="news" switch checked/>"#,
+    );
+    assert!(ok, "{out}");
+    for part in [
+        r#"<label class="label" for="mail""#,
+        r#"id="mail" name="mail""#,
+        r#"aria-invalid="true" aria-describedby="mail-error mail-hint""#,
+        r#"class="note" id="mail-hint""#,
+        r#"class="fault" id="mail-error""#,
+        r#"role="switch" id="news" name="news" value="on" checked="""#,
+    ] {
+        assert!(out.contains(part), "no {part} in {out}");
+    }
+    for (tag, call, says) in [
+        (
+            "uikitunnamed",
+            r#"<Input name="mail"/>"#,
+            "`<Input>` is given no `label`",
+        ),
+        (
+            "uikitkind",
+            r#"<Input label="a" name="b" kind="emial"/>"#,
+            "does not satisfy `FieldKind`",
+        ),
+    ] {
+        let (ok, out) = kit_page(tag, "std/uikit", "", call);
+        assert!(!ok, "{call} compiled:\n{out}");
+        assert!(
+            out.contains(says) && out.contains("c/Page.vyx:5:"),
+            "{call}: {out}"
+        );
+    }
+}
+
+#[test]
+fn a_table_names_itself_its_columns_and_its_rows() {
+    let (ok, out) = kit_page(
+        "uikittable",
+        "std/uikit",
+        "import { TableRow } from \"std/uikit\"",
+        r#"<Table caption="Plans" :columns='["Plan", "Seats"]' :rows='[TableRow { id: "f", cells: ["Free", "1"] }]'/><Progress label="Up" :value="Some(140)"/><Avatar name="Ada Lovelace"/>"#,
+    );
+    assert!(ok, "{out}");
+    for part in [
+        r#"role="region" tabindex="0" aria-label="Plans""#,
+        r#"<th scope="col""#,
+        r#"<th scope="row""#,
+        r#"<progress value="100" max="100""#,
+        r#"role="img" aria-label="Ada Lovelace""#,
+    ] {
+        assert!(out.contains(part), "no {part} in {out}");
+    }
+}
+
+#[test]
+fn a_theme_whose_text_cannot_be_read_on_its_colour_is_refused() {
+    let dir = kit_project("themecontrast", "");
+    write(
+        &dir.join("ui.json"),
+        r##"{ "tokens": { "--p": "light-dark(#ffffff, #000000)" }, "axes": { "tone": { "default": "calm", "values": { "calm": { "--c": "#555555" }, "loud": { "--c": "#ffffff" } } } }, "contrast": [{ "text": "--c", "on": "--p", "over": "--p", "least": 4.5 }] }"##,
+    );
+    write(
+        &dir.join("app.vyrn"),
+        "import { Tone } from theme(\"./ui.json\")\nimport { theme } from \"std/theme\"\n\nfn main() -> Int64 {\n    return 0\n}\n",
+    );
+    let (ok, out) = run_app(&dir);
+    assert!(!ok, "{out}");
+    for part in [
+        "tone calm, dark: #555555 on #000000 is 2.81 to 1, below 4.50",
+        "tone loud, light: #ffffff on #ffffff is 1.00 to 1, below 4.50",
+    ] {
+        assert!(out.contains(part), "no {part} in {out}");
+    }
 }
 
 #[test]

@@ -8833,17 +8833,20 @@ impl<'a> Builder<'a> {
     ) -> Option<(String, Vec<(String, Bound)>)> {
         let recv = args.first()?;
         let rty = self.ty_of(recv).ok()?;
-        let key = vyrn_frontend::types::type_key(&rty)?;
         let bound = (self.protocol_member(name, recv, via))
             .map(|(id, _)| self.program.protocol_of(id).name.as_str())
             .or(via);
+        let impls = &self.program.impls;
+        let on = impls.answering(&rty, self.proto.types(), name, bound)?;
+        let key = vyrn_frontend::types::type_key(&on)?;
         let fs: std::collections::BTreeMap<String, Vec<(String, Bound)>> = (self.program.impls)
             .of_key(&key)
             .filter(|i| i.methods.iter().any(|m| m.name == name))
             .filter(|i| bound.is_none_or(|p| i.protocol == p))
             .filter_map(|i| {
                 let f = vyrn_frontend::types::impl_method_name(&i.protocol, &key, name);
-                let tys = args.iter().map(|a| self.ty_of(a).ok());
+                let rest = args[1..].iter().map(|a| self.ty_of(a).ok());
+                let tys = std::iter::once(Some(Cow::Borrowed(&*on))).chain(rest);
                 Some((f.clone(), self.impl_args(&f, tys, ret, checked)?))
             })
             .collect();
