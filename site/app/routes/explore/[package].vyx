@@ -1,4 +1,5 @@
 <script>
+import { text, toMarkup } from "std/html"
 import { Package, Artifact, packageBlurb, packageKnown, packages, packageOf, packageDeps, packageSource, offerOf, addCommand, artifactsOf, packageReadme } from "../../packages"
 import { Head, PageError, ParamQuery, notFound, paramQuery } from "std/ui"
 import { pageHeadWith } from "../../nav"
@@ -62,10 +63,7 @@ fn buildLabel(d: Package) -> String {
         <aside class="pkgside">
             <div class="regcard">
                 <p class="eyebrow">add package</p>
-                <div class="cmd" data-copy>
-                    <code :data-spec="offerOf(data.slug).spec">{{ addCommand(data.slug) }}</code>
-                    <button type="button" data-copy-btn aria-label="Copy it">Copy</button>
-                </div>
+                <CopyBox :code="toMarkup(text(addCommand(data.slug)))" what="it" :spec="Some(offerOf(data.slug).spec)"/>
             </div>
             <div class="regcard">
                 <p class="eyebrow">symbols</p>

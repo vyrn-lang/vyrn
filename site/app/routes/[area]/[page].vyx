@@ -6,9 +6,10 @@ import { pageHeadWith } from "../../nav"
 import { areaChapters, chapterAt, chapterBlurb, chapterNumber, chapters, sectionBody, sectionSpecs } from "../../guide"
 import { Area, PageHeader, Shelf } from "../../shape"
 import { areaOf } from "../../site"
+import { Snippet } from "../../snippets"
 import { inlineCode } from "../../code"
 import { areaTree } from "../../docshell"
-import { NavLink, NavNode } from "std/components"
+import { NavLink, NavNode, Tab } from "std/components"
 params { area: String, page: String }
 
 type AreaPage = { area: Area, shelf: Shelf, page: ContentPage<PageHeader> }
@@ -65,6 +66,19 @@ fn sections(d: AreaPage) -> Array<NavLink> {
     }
     return out
 }
+
+/// A page can compare in more than one section, so a pane's id holds the section's.
+fn paneId(s: Section, n: Snippet) -> String {
+    return s.anchor + "-" + n.id
+}
+
+fn specTabs(s: Section) -> Array<Tab> {
+    let mut out: Array<Tab> = []
+    for n in sectionSpecs(s) {
+        out.push(Tab { id: paneId(s, n), label: n.label.copy() })
+    }
+    return out
+}
 </script>
 
 <template>
@@ -82,16 +96,13 @@ fn sections(d: AreaPage) -> Array<NavLink> {
         <h2>{{ s.heading }}</h2>
         <div v-html="sectionBody(s)"></div>
         <!-- Tabs, not a grid: a two-column grid clips the longest line at 1440px. -->
-        <div class="plate specplate" data-tabs v-if="sectionSpecs(s).length > 0">
-            <div class="tabs">
-                <button type="button" v-for="n in sectionSpecs(s)" :key="n.id" :data-tab="n.id">{{ n.label }}</button>
-            </div>
+        <Tabs class="tabset plate specplate" label="Examples" :tabs="specTabs(s)" v-if="sectionSpecs(s).length > 0">
             <div class="panes">
-                <div v-for="n in sectionSpecs(s)" :key="n.id" :data-pane="n.id">
+                <TabPane v-for="n in sectionSpecs(s)" :key="n.id" :id="paneId(s, n)">
                     <pre class="code" v-html="n.html"></pre>
-                </div>
+                </TabPane>
             </div>
-        </div>
+        </Tabs>
     </section>
 
     <PageTurn :nodes="tree(data)" :label="pagerName(data)"/>

@@ -114,15 +114,15 @@
 .ctarow .cta:hover::after { translate: 3px 0; }
 
 /* Forcing the <details> open takes two declarations: engines close it two ways. */
-.menu { display: contents; }
-.menu > summary { display: none; }
-.menu::details-content { display: contents; content-visibility: visible; }
+.sitemenu { display: contents; }
+.sitemenu > summary { display: none; }
+.sitemenu::details-content { display: contents; content-visibility: visible; }
 
 .nav { display: flex; gap: var(--s2); flex-wrap: nowrap; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .nav::-webkit-scrollbar { display: none; }
 .nav a { text-decoration: none; color: var(--muted); font-weight: 500; white-space: nowrap; transition: color 140ms var(--expo); }
 .nav a:hover { color: var(--ink); }
-.menu > .nav { display: flex; }
+.sitemenu > .nav { display: flex; }
 .nav a[aria-current="page"] {
   color: var(--accent);
   text-decoration: underline;

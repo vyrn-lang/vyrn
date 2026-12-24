@@ -3,7 +3,7 @@ import { Head } from "std/ui"
 import { pageHeadOf } from "../nav"
 import { vyrnHtml } from "../snippets"
 import { Markup } from "std/html"
-import { NavLink } from "std/components"
+import { NavLink, Tab } from "std/components"
 
 type NonGoal = { what: String, why: Markup }
 
@@ -55,6 +55,14 @@ fn capabilities() -> Array<Capability> {
     ]
 }
 
+fn words() -> Array<Tab> {
+    let mut out: Array<Tab> = []
+    for c in capabilities() {
+        out.push(Tab { id: c.id.copy(), label: c.word.copy() })
+    }
+    return out
+}
+
 fn sections() -> Array<NavLink> {
     return [
         NavLink { label: "intent", href: "#intent" },
@@ -82,21 +90,20 @@ fn sections() -> Array<NavLink> {
         <section class="band" id="ownership">
             <h2>Ownership</h2>
             <p>A parameter states what the function does with its argument. Nothing is inferred, and there is no lifetime syntax.</p>
-            <div class="plate" data-tabs>
+            <div class="plate">
                 <div class="plate-head">
                     <span class="pill">The three words</span>
                     <span class="eyebrow">read, modify, consume</span>
                 </div>
-                <div class="tabs">
-                    <button type="button" v-for="c in capabilities()" :key="c.id" :data-tab="c.id">{{ c.word }}</button>
-                </div>
-                <div class="stage panes">
-                    <div v-for="c in capabilities()" :key="c.id" :data-pane="c.id">
-                        <p class="lede pane-lede">{{ c.means }}</p>
-                        <pre class="code" v-html="c.html"></pre>
-                        <p class="refuses">{{ c.refuses }}</p>
+                <Tabs class="tabset" label="The three words" :tabs="words()">
+                    <div class="stage panes">
+                        <TabPane v-for="c in capabilities()" :key="c.id" :id="c.id">
+                            <p class="lede pane-lede">{{ c.means }}</p>
+                            <pre class="code" v-html="c.html"></pre>
+                            <p class="refuses">{{ c.refuses }}</p>
+                        </TabPane>
                     </div>
-                </div>
+                </Tabs>
             </div>
             <p><code>{{ whyCommand() }}</code> names the lines that allocate, copy and keep a check. <a href="/guide/ownership.html">The chapter on ownership walks one.</a></p>
         </section>

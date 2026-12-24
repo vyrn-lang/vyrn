@@ -36,19 +36,19 @@
   .find .word { display: none; }
   .masthead .cta { padding: 0 12px; }
   /* The base rule hides the Menu summary at every width. */
-  .menu > summary { display: inline-flex; list-style: none; color: var(--muted); text-transform: uppercase; letter-spacing: 0.1em; cursor: pointer; }
-  .menu > summary::-webkit-details-marker { display: none; }
-  .menu > summary:hover { color: var(--ink); }
-  .menu[open] > summary { color: var(--accent); }
-  .menu:not([open])::details-content { content-visibility: hidden; }
-  .menu:not([open]) > .nav { display: none; }
-  .menu > .nav {
+  .sitemenu > summary { display: inline-flex; list-style: none; color: var(--muted); text-transform: uppercase; letter-spacing: 0.1em; cursor: pointer; }
+  .sitemenu > summary::-webkit-details-marker { display: none; }
+  .sitemenu > summary:hover { color: var(--ink); }
+  .sitemenu[open] > summary { color: var(--accent); }
+  .sitemenu:not([open])::details-content { content-visibility: hidden; }
+  .sitemenu:not([open]) > .nav { display: none; }
+  .sitemenu > .nav {
     position: absolute; top: 100%; left: 0; right: 0; z-index: 60; gap: 0;
     flex-direction: column; align-items: stretch; padding: var(--s1) var(--s2);
     background: var(--paper); border: 1px solid var(--rule); border-top: 0;
   }
-  .menu > .nav a { border-bottom: 1px solid var(--hair); }
-  .menu > .nav a:last-child { border-bottom: 0; }
+  .sitemenu > .nav a { border-bottom: 1px solid var(--hair); }
+  .sitemenu > .nav a:last-child { border-bottom: 0; }
   .rail { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; gap: var(--s3); }
   .rail::-webkit-scrollbar { display: none; }
   .rail a { white-space: nowrap; display: inline-flex; align-items: center; min-height: 44px; }
@@ -62,7 +62,7 @@
     background: color-mix(in oklab, var(--plate) 55%, var(--paper));
   }
 
-  button, .btn { padding: 12px 16px; min-height: 44px; }
+  button, .btn, .tabset [role="tab"] { padding: 12px 16px; min-height: 44px; }
 
   h1, h2, h3, h4 { overflow-wrap: break-word; }
 

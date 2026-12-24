@@ -71,10 +71,7 @@ fn sections() -> Array<NavLink> {
         <ul class="plain">
             <li v-for="s in steps()" :key="s.title">
                 <strong>{{ s.title }}</strong>
-                <div class="cmd" data-copy>
-                    <code v-html="shellHtml(s.command)"></code>
-                    <button type="button" data-copy-btn aria-label="Copy this command">Copy</button>
-                </div>
+                <CopyBox :code="shellHtml(s.command)" what="this command"/>
                 <span class="note" v-html="s.what"></span>
             </li>
         </ul>
