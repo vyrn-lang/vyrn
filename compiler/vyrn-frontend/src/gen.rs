@@ -577,10 +577,12 @@ pub fn gen_vyrn_nodes_lit(source: &str, start: crate::recognizer::Start) -> Expr
 }
 
 /// Runs the lexer over `source` as `(kind, text, line, col, byte start)` rows: the one
-/// place the `lex` builtin's token list is decided.
+/// place the `lex` builtin's token list is decided. A source that does not lex is one
+/// `error` row, whose text is the lexer's message.
 pub(crate) fn lexed(source: &str) -> Vec<(String, String, i64, i64, i64)> {
-    let Ok(scan) = crate::lexer::scan(source) else {
-        return Vec::new();
+    let scan = match crate::lexer::scan(source) {
+        Ok(scan) => scan,
+        Err(d) => return vec![("error".into(), d.message, d.line as i64, d.col as i64, 0)],
     };
     let starts: Vec<usize> = (scan.items.iter())
         .filter(|i| !matches!(i.kind, crate::lexer::TrivKind::Comment))
