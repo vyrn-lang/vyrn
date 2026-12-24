@@ -274,26 +274,80 @@ fn main() -> Int64 {
 }
 ";
 
-/// The core body of `countUp` adding `step` on each turn.
-fn count_up(step: i64) -> vyrn_frontend::core::Body {
-    let src = COUNT_UP.replace("STEP", &step.to_string());
-    let path = slash(&repo_root().join("countup.vyrn"));
+/// The program `src` states and its world, checked as `file` at the root.
+fn checked(
+    src: &str,
+    file: &str,
+) -> (
+    vyrn_frontend::ast::Program,
+    std::sync::Arc<vyrn_lower::World>,
+) {
+    let path = slash(&repo_root().join(file));
     let opts = vyrn_frontend::loader::LoadOptions {
         std_root: Some(slash(&repo_root().join("std"))),
         ..Default::default()
     };
     let loaded = vyrn_lower::load_warned(
-        &src,
+        src,
         &path,
         &opts,
         &vyrn_frontend::loader::DiskResolver,
         None,
     );
-    let (_, world) = loaded.0.map_err(drop).expect("countUp checks");
+    loaded.0.map_err(drop).expect("the program checks")
+}
+
+/// The core body of `countUp` adding `step` on each turn.
+fn count_up(step: i64) -> vyrn_frontend::core::Body {
+    let (_, world) = checked(&COUNT_UP.replace("STEP", &step.to_string()), "countup.vyrn");
     world
         .body_of("countUp")
         .expect("countUp has a body")
         .clone()
+}
+
+/// A panic ends the run, so a whole-body proof asks nothing past it: what the
+/// test before it found false bounds the read after it, inside a loop too.
+#[test]
+fn a_whole_body_proof_ends_the_run_at_a_panic() {
+    const SRC: &str = "import { panic } from \"std/assert\"
+
+fn at(xs: Array<Int64>, i: Int64) -> Int64 {
+    if i < 0 || i >= xs.length {
+        panic(\"no such element\")
+    }
+    return xs[i]
+}
+
+fn summed(xs: Array<Int64>, n: Int64) -> Float64 {
+    if n > xs.length {
+        panic(\"too few elements\")
+    }
+    let mut s = 0.0
+    let mut i = 0
+    while i < n {
+        s = s + Float64(xs[i])
+        i = i + 1
+    }
+    return s
+}
+
+fn main() -> Int64 {
+    let xs: Array<Int64> = [3, 5]
+    if summed(xs, 2) > 8.5 {
+        return 1
+    }
+    return at(xs, 0)
+}
+";
+    let (program, world) = checked(SRC, "panics.vyrn");
+    for name in ["at", "summed"] {
+        let v = (vyrn_lower::verdict::table(&program, &world).into_iter())
+            .find(|v| program.functions[v.id.index()].name == name)
+            .expect("the function has a verdict");
+        assert!(v.trap.is_some(), "{name} reaches a panic");
+        assert_eq!(world.whole(v.id), Some(1), "{name}");
+    }
 }
 
 fn slot(body: &vyrn_frontend::core::Body, name: &str) -> vyrn_frontend::core::Name {

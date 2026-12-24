@@ -1971,9 +1971,10 @@ pub fn prog(body: &Body, slots: &Slots) -> Result<Vec<Stmt>, Unfit> {
 }
 
 /// [`prog`] with each check a build runs assumed, not shown: past it, a
-/// run of the program holds what it checks. The goals left are the rows a
-/// pass removed, and the proof rows. Where `wraps`, an `Int64` operation
-/// wraps as the wasm does ([`Arrays::wrapping`]), so no goal asks it fits.
+/// run of the program holds what it checks. A panic ends the run the same
+/// way. The goals left are the rows a pass removed, and the proof rows.
+/// Where `wraps`, an `Int64` operation wraps as the wasm does
+/// ([`Arrays::wrapping`]), so no goal asks it fits.
 pub fn removed(
     body: &Body,
     slots: &Slots,
@@ -3129,7 +3130,8 @@ struct Arrays<'a> {
     reassigned: Vec<bool>,
     /// Whether each row so far is read, none left any value.
     whole: bool,
-    /// Whether a check a build runs is assumed ([`removed`]).
+    /// Whether a check a build runs is assumed, and a panic passed by no
+    /// run ([`removed`]).
     kept: bool,
     /// Whether an `Int64` operation wraps ([`Arrays::wrapping`]).
     wraps: bool,
@@ -5177,6 +5179,9 @@ impl Arrays<'_> {
                 arms,
                 ..
             } => self.switch(*on, arms)?,
+            // A panic ends the run as a check a build runs does: where those
+            // are assumed, no run passes it.
+            St::Trap if self.kept => Stmt::Assume(vec![Poly::constant(-1)], Vec::new()),
             St::Trap => Stmt::Trap,
             // A release changes no value the model reads.
             St::Drop(..) | St::Row { .. } => return Ok(None),
