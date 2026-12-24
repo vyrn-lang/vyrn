@@ -59,6 +59,19 @@ off. A native build also trusts the PEM root that `VYRN_TEST_TLS_ROOT` names and
 says so on stderr; `tests/all/fetch.rs` uses it for its own server. The shim sends each request with the page's `fetch` and
 aborts it with an `AbortController`, so a page reads only what CORS lets it.
 
+A module that uses `std/par` imports `vyrn_par.hostWorkers() -> n`,
+`hostStart(at, end) -> id`, `hostJoin(id) -> size` and `hostTake(id, at) -> from`,
+and exports `parRoom(size) -> at` and `parRun(at, by) -> span`. A worker is a
+thread with an instance of the module. The host copies the bytes from `at` to
+`end` to where the worker's `parRoom` says, and calls `parRun` with the
+distance they moved. The low half of `span` is where the result starts and the
+high half where it ends. `hostJoin` answers -1 for a job that trapped or that
+no worker took, and the program runs that job itself. `vyrn run`, `serve`,
+`test` and a native binary start up to `VYRN_WORKERS` threads, by default as
+many as the machine runs at once. A run that counts (`--profile`, `VYRN_FUEL`)
+starts none, and neither do the shim and a generator, which answer 1 worker.
+`wasmtime run` lacks these imports and refuses such a module.
+
 The clock is logical. `sleep(ms)` is due `ms` after the deadline of the wake
 the program runs in: 0 at the start, and in `serve`, `dev` and a page's call
 of an export the time the host began the call. A host waits out real time

@@ -146,6 +146,9 @@ pull request.
 - The app root has one rule, `manifest::app_root`: the directory of the nearest `vyrn.json`, found by the same unbounded walk as `manifest::find`, else the start directory. The editor and `vyrn why --contract` both use it.
 - Mutation on a procedure is declared with `mut fn` and is transport-free. An unmarked procedure is a query; nothing is guessed from a name.
 
+- Parallel code is `std/par` over worker instances, before any GPU emitter (decided 2026-12-24 by the user). The compiler knows no parallel construct: `fn` parameters carry an `effects` bound that any function may state, and the host copies a job's memory. Threads share no memory, so the allocator has no atomics and a module needs no shared-memory feature of its engine.
+- `std/par` has no parallel sum. On 4 cores a split exact sum of 4 million `Float64` ran at 0.46 to 0.66 times the speed of `sum`, because copying an element costs more than adding it.
+
 ### Test, bench, logging
 
 - `assert` and `assertEq` are legal only in a `test` body; tests and benches are checked and then stripped from `run` and `build`.

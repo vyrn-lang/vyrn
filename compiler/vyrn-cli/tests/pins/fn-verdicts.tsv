@@ -2822,6 +2822,16 @@ std/openapi.vyrn	oaRequestSchema	yes	no, its effect set is alloc
 std/openapi.vyrn	oaPathValue	yes	no, its effect set is alloc
 std/openapi.vyrn	oaTypeNames	yes	no, its effect set is alloc
 std/openapi.vyrn	openapi	yes	no, its effect set is alloc, gen-only
+std/par.vyrn	setAside	no, it calls `copy`	no, its effect set is alloc, trap
+std/par.vyrn	putBack	no, it calls `load32`	no, its effect set is trap
+std/par.vyrn	heapEnd	no, it calls `load32`	no, its effect set is trap
+std/par.vyrn	span	no, it calls `store32`	no, its effect set is alloc, trap
+std/par.vyrn	parRoom	no, it calls `fill`	no, its effect set is alloc, trap
+std/par.vyrn	parRun	no, it calls a function value	no, its effect set is alloc
+std/par.vyrn	send	no, it calls `heapEnd`, which is not trap-free	no, its effect set is trap
+std/par.vyrn	workers	yes	yes, emulated Int64
+std/par.vyrn	share	no, it keeps a division check	no, it is not trap-free
+std/par.vyrn	min	yes	yes, emulated Int64
 std/random.vyrn	randomSeed	yes	no, its effect set is random
 std/random.vyrn	seededRng	yes	no, the value of line 29 is Rng, not an integer, Bool or a read array of one
 std/random.vyrn	nextInt	yes	no, `rng` is Rng, not an integer, Bool or a read array of one
@@ -3029,6 +3039,7 @@ std/runtime.vyrn	auditInit	no, it calls `store32`	no, its effect set is alloc, t
 std/runtime.vyrn	auditBirthNew	yes	no, the result is Unit, not an integer, Bool or a read array of one
 std/runtime.vyrn	auditBirth	no, it calls `load32`	no, its effect set is trap
 std/runtime.vyrn	auditDeath	no, it calls `load32`	no, its effect set is trap
+std/runtime.vyrn	auditArrive	yes	no, the result is Unit, not an integer, Bool or a read array of one
 std/runtime.vyrn	auditForget	no, it calls `load32`	no, its effect set is trap
 std/runtime.vyrn	auditFail	no, it calls `load32`	no, its effect set is trap
 std/runtime.vyrn	auditExit	no, it calls `load32`	no, its effect set is trap

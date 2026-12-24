@@ -465,6 +465,30 @@ fn twice(f: fn(Int64) -> Int64 effects alloc + trap, x: Int64) -> Int64 {
 
 `twice(x -> say(x), 1)`, where `say` prints, is refused: `` `twice` takes a `f` whose effects are at most `alloc`, `trap`, and the function given here also has `write-output` ``.
 
+### Running on several threads
+
+`std/par` runs functions on CPU threads. Each is ordinary Vyrn code whose `fn` parameters are bounded by `effects alloc + trap`, so the program prints what it would print on one thread.
+
+| Call | Result |
+|---|---|
+| `parMap(xs, f)` | `f` of each element, in order |
+| `parFilter(xs, keep)` | the elements `keep` holds of, in order |
+| `parRuns(xs, size, work)` | `work` of each run of `size` elements, in order |
+| `parReduce(xs, size, zero, f)` | each run folded from `zero`, then those answers folded; the grouping depends on `size` and the length alone, so a rounding `f` gives one answer on every host |
+| `par(a, b)` | `Pair { first, second }` of two calls |
+
+```vyrn
+import { parMap } from "std/par"
+
+fn squares(xs: Array<Int64>) -> Array<Int64> {
+    return parMap(xs, x -> x * x)
+}
+```
+
+- No memory is shared. A job's captures and elements are copied to the thread, and its result is copied back, so a job must cost more than its copies. A plain loop adds an `Array<Float64>` faster than any split of it.
+- A trap is the one a sequential run reports: the first in the order of the elements.
+- `workers()` is the number of threads the host offers. `VYRN_WORKERS` sets it; the default is what the machine has. A browser page, a generator and a job itself have one, and then every call runs where it stands.
+
 ### Lazy fields
 
 A record field typed `lazy T` holds a computation. The construction site passes a thunk; every read of the field runs it and yields a `T`. Nothing is cached, so two reads run it twice. `toJson` reads every lazy field.
