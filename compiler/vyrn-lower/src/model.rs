@@ -2429,6 +2429,16 @@ fn record_decls(ty: &Type, types: &Types, prefix: &str, out: &mut Vec<(String, S
     }
 }
 
+/// The flat prefix ([`flat`]) of what field place `p` of a name holds;
+/// `None` for any other place.
+fn field_path(p: &Place) -> Option<String> {
+    match p {
+        Place::Name(_) => Some(String::new()),
+        Place::Field(b, f) => Some(format!("{}{f}.", field_path(b)?)),
+        _ => None,
+    }
+}
+
 /// Whether a row of `body` may leave each name's record other than as it
 /// arrived, where [`Arrays::assumed`] gave it its invariants: a row writes
 /// into it, takes a part of it, or passes a part of it to a call that
@@ -2447,7 +2457,13 @@ fn dirty(body: &Body) -> Vec<bool> {
         match s {
             St::Store { place, .. } => mark(place),
             St::Let(n, rhs) => match rhs {
-                Rhs::Take(p) => mark(p),
+                Rhs::Take(p) => {
+                    mark(p);
+                    // What it takes out of a name may be broken.
+                    if !Arrays::held_elsewhere(p) {
+                        bound.push(*n);
+                    }
+                }
                 Rhs::Call { .. } => {}
                 Rhs::Read(p) if Arrays::held_elsewhere(p) => {}
                 _ => bound.push(*n),
@@ -3733,24 +3749,47 @@ impl Arrays<'_> {
     }
 
     /// The record invariants of name `x` over its slots: of its type's
-    /// declaration and of each record field's. Empty for any other name, and
-    /// for an invariant naming a field the model does not hold.
+    /// declaration and of each record field's, less any naming a field the
+    /// model does not hold.
     fn invariant(&self, x: usize) -> Vec<Poly> {
-        let Some(c) = self.contract else {
+        let of = self.contract.map(|c| c.contracts);
+        self.invariants(of, x, "").into_iter().flatten().collect()
+    }
+
+    /// The check that the part of name `x` whose fields' flat names start
+    /// with `part` holds its record invariants, the whole name for an empty
+    /// `part`. One the model cannot state fails, so no body shows an
+    /// invariant it left unread.
+    fn showing(&self, x: usize, part: &str) -> Option<Stmt> {
+        let of = self.contract.map(|c| c.contracts);
+        let ps: Vec<Poly> = (self.invariants(of, x, part).into_iter())
+            .map(|p| p.unwrap_or(Poly::constant(-1)))
+            .collect();
+        (!ps.is_empty()).then_some(Stmt::Check(ps, Raises::Where))
+    }
+
+    /// Each record invariant `of` gives the records of name `x` under the
+    /// flat prefix `part`, `None` for one naming a field the model does not
+    /// hold.
+    fn invariants(&self, of: Option<&Contracts>, x: usize, part: &str) -> Vec<Option<Poly>> {
+        let (Some(c), Some(of)) = (self.contract, of.filter(|c| !c.is_empty())) else {
             return Vec::new();
         };
-        if c.contracts.is_empty() || !matches!(self.slots.kind(x), Kind::Record { .. }) {
-            return Vec::new();
-        }
         let Some(info) = self.body.names.get(x) else {
             return Vec::new();
         };
+        let record = matches!(self.slots.kind(x), Kind::Record { .. });
         let mut decls = Vec::new();
         record_decls(&info.ty, c.types, "", &mut decls);
         let mut out = Vec::new();
+        decls.retain(|(prefix, _)| prefix.starts_with(part));
         for (prefix, d) in decls {
-            for inv in c.contracts.of.get(&d).into_iter().flatten() {
-                let poly = inv.iter().try_fold(Poly::constant(0), |p, (part, k)| {
+            for inv in of.of.get(&d).into_iter().flatten() {
+                if !record {
+                    out.push(None);
+                    continue;
+                }
+                out.push(inv.iter().try_fold(Poly::constant(0), |p, (part, k)| {
                     let at = match part {
                         Part::One => return Some(p.shift(i128::from(*k))),
                         Part::Val(f) => {
@@ -3768,8 +3807,7 @@ impl Arrays<'_> {
                         }
                     };
                     Some(p.plus(&Poly::var(at, i128::from(*k)), 1))
-                });
-                out.extend(poly);
+                }));
             }
         }
         out
@@ -3828,6 +3866,7 @@ impl Arrays<'_> {
             return Vec::new();
         };
         let mut names = Vec::new();
+        let mut parts = Vec::new();
         let mut broken = false;
         let mut place = |p: &Place, writes: bool| {
             if writes && Self::held_elsewhere(p) && matches!(p, Place::Field(..)) {
@@ -3851,7 +3890,11 @@ impl Arrays<'_> {
                 for (a, cap) in args {
                     match a {
                         Arg::Val(Val::Name(n)) => names.push(*n),
-                        Arg::Place(p) if !Self::held_elsewhere(p) => names.extend(p.root()),
+                        Arg::Place(Place::Name(n)) => names.push(*n),
+                        // The callee sees the field alone.
+                        Arg::Place(p) if !Self::held_elsewhere(p) => {
+                            parts.extend(p.root().zip(field_path(p)))
+                        }
                         Arg::Place(p) => place(p, *cap == vyrn_frontend::ast::Capability::Modify),
                         Arg::Val(_) => {}
                     }
@@ -3867,13 +3910,13 @@ impl Arrays<'_> {
         names.sort();
         names.dedup();
         names.retain(|n| self.dirty[n.index()] && !self.shown[n.index()]);
+        parts.retain(|(n, _)| self.dirty[n.index()] && !self.shown[n.index()]);
         for n in &names {
             self.shown[n.index()] = true;
         }
-        let mut out: Vec<Stmt> = (names.into_iter())
-            .map(|n| self.invariant(n.index()))
-            .filter(|ps| !ps.is_empty())
-            .map(|ps| Stmt::Check(ps, Raises::Where))
+        let whole = names.iter().map(|n| (*n, String::new()));
+        let mut out: Vec<Stmt> = (whole.chain(parts))
+            .filter_map(|(n, part)| self.showing(n.index(), &part))
             .collect();
         if broken {
             out.push(Stmt::Check(vec![Poly::constant(-1)], Raises::Where));
@@ -4129,9 +4172,7 @@ impl Arrays<'_> {
             .copied()
             .collect();
         (params.into_iter())
-            .map(|p| self.invariant(p.index()))
-            .filter(|ps| !ps.is_empty())
-            .map(|ps| Stmt::Check(ps, Raises::Where))
+            .filter_map(|p| self.showing(p.index(), ""))
             .collect()
     }
 
@@ -4357,10 +4398,16 @@ impl Arrays<'_> {
                 }
             }
             St::Store { place, .. } => self.store_any(place),
-            // A take leaves its place any value too.
+            // A take leaves a hole, which the kernel lets no row read before
+            // a store fills it, so what its slots say stands for nothing. The
+            // list it takes from a field is as long as the field's slot says.
             St::Let(n, Rhs::Take(p)) => {
-                let place = self.store_any(p)?;
-                Some(Stmt::Block(vec![place, self.havoc(*n, true)?]))
+                let mut out = vec![self.havoc(*n, true)?];
+                if let (Place::Field(q, f), Some(_)) = (p, self.view(*n)) {
+                    let len = self.field_list(q, f).map(|(x, _)| Ex::Var(x));
+                    out.extend(len.map(|len| Stmt::Set(n.index(), len)));
+                }
+                Some(Stmt::Block(out))
             }
             // A call writes any value into each place it modifies.
             St::Let(n, Rhs::Call { callee, args, .. }) => {

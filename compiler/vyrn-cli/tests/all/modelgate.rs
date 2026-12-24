@@ -390,6 +390,37 @@ fn main() -> Int64 {
     );
 }
 
+/// Pushes to two fields in turn keep the fields equal in length: each push
+/// takes and stores its own field, and shows nothing of the record.
+#[test]
+fn pushes_to_each_field_keep_a_records_lengths_equal() {
+    proves_whole(
+        "type Rows = { keys: Array<Int64>, seats: Array<Int64> }
+
+fn join(r: modify Rows, key: Int64) {
+    let seat = r.keys.length
+    r.keys.push(key)
+    r.seats.push(seat)
+}
+
+fn seat(r: Rows, i: Int64) -> Int64 {
+    if i < 0 || i >= r.keys.length {
+        return 0
+    }
+    return r.seats[i]
+}
+
+fn main() -> Int64 {
+    let mut r = Rows { keys: [], seats: [] }
+    join(r, 7)
+    return seat(r, 0)
+}
+",
+        "rows.vyrn",
+        &[("seat", 1)],
+    );
+}
+
 fn slot(body: &vyrn_frontend::core::Body, name: &str) -> vyrn_frontend::core::Name {
     let at = (body.names.iter()).position(|n| n.source == name);
     vyrn_frontend::core::Name(at.expect("the name is in the body") as u32)
