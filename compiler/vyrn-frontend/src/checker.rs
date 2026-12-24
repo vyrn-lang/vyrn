@@ -915,6 +915,7 @@ fn check_accum_inner(
             // else the type its first position naming one holds. Every later
             // position is held to it.
             let mut fixed: HashMap<String, Bound> = (imp.assoc.iter())
+                .filter(|(a, _)| p.assoc.contains(a))
                 .map(|(a, t)| (a.clone(), Bound::Type(t.clone())))
                 .collect();
             let refused_ctor = p.is_ctor() && ctor.is_none();
@@ -925,7 +926,7 @@ fn check_accum_inner(
                     &imp.methods
                 };
                 let provided = own.iter().find(|m| m.name == sig.name);
-                if let Some(f) = provided.filter(|_| !p.assoc.is_empty()) {
+                if let Some(f) = provided.filter(|_| fixed.len() < p.assoc.len()) {
                     let got = self_split(f).1.iter().map(|p| &p.ty);
                     let positions = std::iter::zip(&sig.params, got);
                     for (w, g) in positions.chain([(&sig.ret, &f.ret)]) {
@@ -946,15 +947,15 @@ fn check_accum_inner(
                     let own: Vec<&TypeParam> = (f.type_params.iter().skip(imp.type_params.len()))
                         .filter(|tp| !tp.name.contains('.'))
                         .collect();
-                    let mut subst: HashMap<String, Bound> = (sig.type_params.iter().zip(&own))
-                        .map(|(w, g)| (w.name.clone(), g.bound()))
-                        .collect();
-                    subst.extend(fixed.iter().map(|(n, b)| (n.clone(), b.clone())));
+                    let mut subst = std::borrow::Cow::Borrowed(&fixed);
+                    for (w, g) in sig.type_params.iter().zip(&own) {
+                        subst.to_mut().insert(w.name.clone(), g.bound());
+                    }
                     if let Some(c) = &ctor {
-                        subst.insert(SELF.to_string(), Bound::Ctor(c.clone()));
+                        (subst.to_mut()).insert(SELF.to_string(), Bound::Ctor(c.clone()));
                     }
                     let sub = |t: &Type| {
-                        crate::types::with_self(crate::types::substitute(t, &subst), &imp.ty)
+                        crate::types::with_self(crate::types::substitute(t, &*subst), &imp.ty)
                     };
                     let recv = (sig.recv.as_ref()).map(|r| (r.cap, r.ty.as_ref().map(sub)));
                     let params: Vec<Type> = sig.params.iter().map(sub).collect();
