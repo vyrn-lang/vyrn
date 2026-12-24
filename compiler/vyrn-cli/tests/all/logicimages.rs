@@ -60,13 +60,12 @@ enum Keep {
 
 /// Each export the compiler embeds, the image of it checked that it embeds
 /// instead, and what the image keeps.
-const IMAGES: [(&str, &str, Keep); 3] = [
+const IMAGES: [(&str, &str, Keep); 2] = [
     (
         "cert.ndjson",
         "cert.image",
         Keep::Names(&["Vyrn.check_sound"]),
     ),
-    ("prove.ndjson", "prove.image", Keep::All),
     (
         "toy.ndjson",
         "toy.image",
@@ -74,17 +73,17 @@ const IMAGES: [(&str, &str, Keep); 3] = [
     ),
 ];
 
-/// std/seqmodel's theorems, proved from its Vyrn source: the image the
-/// fact judgment's certificates read.
-fn seq_model() -> Env {
-    let path = repo_root().join("std/seqmodel.vyrn");
+/// The theorems of the std module at the kernel path `name`, `std.arith`,
+/// proved from its Vyrn source.
+fn proved(name: &str) -> Env {
+    let path = repo_root().join(format!("{}.vyrn", name.replace('.', "/")));
     let opts = vyrn_frontend::loader::LoadOptions {
         std_root: Some(slash(&repo_root().join("std"))),
         expansions: vyrn_frontend::project::Expansions::shared(),
         ..Default::default()
     };
     let engine = vyrn_genwasm::engine();
-    let src = std::fs::read_to_string(&path).expect("std/seqmodel.vyrn");
+    let src = std::fs::read_to_string(&path).expect("the module's source");
     let loaded = vyrn_lower::load_warned(
         &src,
         &slash(&path),
@@ -92,15 +91,28 @@ fn seq_model() -> Env {
         &vyrn_frontend::loader::DiskResolver,
         Some(&*engine),
     );
-    let Ok((program, _)) = loaded.0 else {
-        panic!("std/seqmodel loads");
+    let (program, _) = match loaded.0 {
+        Ok(loaded) => loaded,
+        Err(why) => panic!("{name} loads: {why:?}"),
     };
-    vyrn_lower::theorem::library(&program, "std.seqmodel").expect("std/seqmodel's theorems prove")
+    match vyrn_lower::theorem::library(&program, name) {
+        Ok(env) => env,
+        Err(why) => panic!("{name}: {why}"),
+    }
+}
+
+/// Lean's connectives, equality and decisions, checked on their own: the
+/// ground std/arith is proved on.
+fn base() -> Env {
+    checked_on(Env::default(), "base.ndjson")
 }
 
 /// `file` checked over the foundation; panics on a refusal.
 fn checked(file: &str) -> Env {
-    let mut env = foundation();
+    checked_on(foundation(), file)
+}
+
+fn checked_on(mut env: Env, file: &str) -> Env {
     let input = std::fs::File::open(logic_dir().join(file)).expect("the export file");
     let report = export::check(&mut env, BufReader::new(input)).expect("a well-formed export");
     let refused: Vec<String> = (report.refused.iter())
@@ -132,6 +144,14 @@ fn each_link_is_its_vyrn_declaration() {
             assert_eq!(held(&env), held(&ground), "{file}: `{lean}` is `{to}`");
         }
     }
+    let base = base();
+    for (_, to) in vyrn_logic::LEAN_LINKS {
+        let held = |c: &vyrn_logic::Const| base.store.show_name(c.name) == to;
+        assert!(
+            !base.consts().iter().any(held),
+            "base.ndjson declares `{to}`"
+        );
+    }
 }
 
 /// The shape of a constant's kind, without store indices.
@@ -144,20 +164,29 @@ fn kind(k: &Kind) -> &'static str {
     }
 }
 
-/// Each image is its export checked over the foundation, and `seq.image`
-/// std/seqmodel's theorems proved from its source. With `VYRN_PIN=write` it
-/// rewrites the image; otherwise a stale image fails.
+/// Each image is its export checked over the foundation, or a std module's
+/// theorems proved from its source: `prove.image` is std/arith and what it
+/// reads, over `base.image`. With `VYRN_PIN=write` it rewrites the image;
+/// otherwise a stale image fails. The compiler embeds the images, so where
+/// `base.image` or `prove.image` moved, the images after it are written by
+/// the next run.
 #[test]
 fn each_image_is_the_checked_export() {
-    let images = IMAGES
-        .into_iter()
-        .map(|(file, image, keep)| (Some(file), image, keep));
-    let seq = (None, "seq.image", Keep::Prefix("std.seqmodel."));
-    for (file, image_file, keep) in images.chain([seq]) {
-        let mut env = match file {
-            Some(file) => checked(file),
-            None => seq_model(),
-        };
+    let mut images: Vec<(Box<dyn Fn() -> Env>, &str, Keep)> = vec![
+        (Box::new(base), "base.image", Keep::All),
+        (Box::new(|| proved("std.arith")), "prove.image", Keep::All),
+        (
+            Box::new(|| proved("std.seqmodel")),
+            "seq.image",
+            Keep::Prefix("std.seqmodel."),
+        ),
+    ];
+    images.extend(IMAGES.map(|(file, image, keep)| {
+        let made: Box<dyn Fn() -> Env> = Box::new(move || checked(file));
+        (made, image, keep)
+    }));
+    for (env, image_file, keep) in images {
+        let mut env = env();
         let made = match keep {
             Keep::All => image::write(&env),
             Keep::Names(rs) => {

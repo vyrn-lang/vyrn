@@ -154,15 +154,14 @@ pub enum Tactic {
     /// each equation until neither applies, then closes an equation whose
     /// sides are definitionally equal.
     Simp(Vec<Term>),
-    /// Closes an equation of a commutative semiring `T` by the reflection
-    /// theorem `T.ring_eq`.
+    /// Closes an equation of sums and products whose sides have one normal
+    /// form, by std/arith's `ringOf`.
     Ring,
     /// Closes an equation whose sides are definitionally equal.
     Rfl,
-    /// Closes an equation or an order (`T.le`, `T.lt`) of linear arithmetic
-    /// over `T` that follows from the equations and orders among the
-    /// hypotheses, by the theorem `T.omega_eq` or `T.omega_le` and a
-    /// certificate the kernel checks.
+    /// Closes an equation or an order of linear arithmetic that follows from
+    /// the equations and orders among the hypotheses, by std/arith's
+    /// `orderOf` and a certificate the kernel checks.
     Omega,
     /// Closes a proposition the kernel evaluates to true by the decision
     /// each connective and each `T.decEq` gives.
@@ -400,8 +399,8 @@ fn known(s: &mut Session, name: &str) -> Option<ExprId> {
 }
 
 /// The `Decidable p` instance of the proposition `p`: each connective's from
-/// its operands', an equation over `T` by `T.decEq`, and any other `r xs` by
-/// the export's `r.dec xs`. `decide` evaluates it, `cases` splits on it, and
+/// its operands', and an equation over `T` by `T.decEq`, an order included,
+/// which is an equation of `Bool`s. `decide` evaluates it, `cases` splits on it, and
 /// the elaborator's `if` reads it.
 pub fn decision(s: &mut Session, p: ExprId) -> Option<ExprId> {
     if let Some((_, ty, a, b)) = eq_sides(s, p) {
@@ -411,17 +410,16 @@ pub fn decision(s: &mut Session, p: ExprId) -> Option<ExprId> {
     let st = s.store();
     let (head, args) = st.spine(p);
     let name = match st.node(p) {
-        Expr::Pi(d, b) if st.bvars(b) == 0 => return connective(s, "std.logic.decImp", &[d, b]),
+        Expr::Pi(d, b) if st.bvars(b) == 0 => {
+            return connective(s, "instDecidableForall", &[d, b]);
+        }
         _ => st.show_name(st.head_const(head)?.0),
     };
     let dec = match name.as_str() {
-        "Not" => "std.logic.decNot",
-        "And" => "std.logic.decAnd",
-        "Or" => "std.logic.decOr",
-        _ => {
-            let dec = known(s, &format!("{name}.dec"))?;
-            return Some(s.store().apps(dec, &args));
-        }
+        "Not" => "instDecidableNot",
+        "And" => "instDecidableAnd",
+        "Or" => "instDecidableOr",
+        _ => return None,
     };
     connective(s, dec, &args)
 }
@@ -471,13 +469,29 @@ fn connective(s: &mut Session, dec: &str, ops: &[ExprId]) -> Option<ExprId> {
     Some(s.store().apps(dec, &decs))
 }
 
-/// The relation of a fact `omega` reads.
+/// What a proposition `omega` reads states of two values: they are equal,
+/// or `a.less(b)` answers `holds`, spelled as an equation or as the negation
+/// of the opposite one.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Rel {
     Eq,
-    Le,
-    Lt,
+    Less { holds: bool, negated: bool },
 }
+
+/// The constants of a type's arithmetic: its `+`, `*`, `<` and literals, each
+/// by the type's own impl. No goal holds a literal where `literal` is not
+/// declared.
+#[derive(Clone, Copy)]
+struct Ops {
+    add: ExprId,
+    mul: ExprId,
+    less: ExprId,
+    literal: Option<ExprId>,
+}
+
+/// A side of an equation or an order: its `std.arith.Term` and the same sum
+/// as a row.
+type Side = (ExprId, Sum);
 
 struct Prover<'a> {
     s: Session<'a>,
@@ -2038,57 +2052,75 @@ impl Prover<'_> {
         let Some((_, ty, a, b)) = self.eq_sides(g.target) else {
             return Err(self.fail(g, "`ring` needs an equation"));
         };
-        let st = self.s.store();
-        let Some((tn, _)) = st.head_const(ty) else {
-            return Err(self.fail(g, "`ring` needs an equation over a named type"));
-        };
-        let tn = st.show_name(tn);
-        let ops = [".ring_eq", ".add", ".mul", ".ofNat"].map(|o| self.known(&format!("{tn}{o}")));
-        let [Some(eq), Some(add), Some(mul), Some(of_nat)] = ops else {
-            let why = format!("`ring` needs `{tn}.ring_eq`, `.add`, `.mul` and `.ofNat`");
-            return Err(self.fail(g, &why));
-        };
+        let ops = self.ops(g, ty, "ring")?;
         let mut atoms = Vec::new();
-        let ra = self.reflect(g, a, [add, mul, of_nat], &mut atoms)?;
-        let rb = self.reflect(g, b, [add, mul, of_nat], &mut atoms)?;
-        let ctx = self.context(ty, &atoms, of_nat);
+        let ra = self.reflect(g, a, ops, &mut atoms)?;
+        let rb = self.reflect(g, b, ops, &mut atoms)?;
+        let ctx = self.list(ty, &atoms);
         let refl = self.is_true();
-        let proof = self.s.store().apps(eq, &[ctx, ra, rb, refl]);
-        let found = self.s.infer(proof);
-        let Ok(found) = found else {
+        let proof = self.arith("ringOf", &[ctx, ra, rb, refl]);
+        if self.s.infer(proof).is_err() {
             return Err(self.fail(g, "the two sides have different normal forms"));
-        };
+        }
+        self.closes(h, g, proof, "ring")
+    }
+
+    /// Closes `g` by `proof`, which the tactic `by` built from its own
+    /// reading of the goal.
+    fn closes(&mut self, h: usize, g: &Goal, proof: ExprId, by: &str) -> Res<Vec<(usize, Goal)>> {
+        let found = self.s.infer(proof);
+        let found = self.kernel(g, found)?;
         let same = self.s.is_def_eq(found, g.target);
         match self.kernel(g, same)? {
             true => self.close(h, proof),
-            false => Err(self.fail(g, "`ring` reads the goal other than the kernel does")),
+            false => {
+                let why = format!("`{by}` reads the goal other than the kernel does");
+                Err(self.fail(g, &why))
+            }
         }
     }
 
-    /// `atoms` as a `Lean.RArray` over `ty`, the variable `i` reading
-    /// `atoms[i]`; one `ofNat 0` where there is none.
-    fn context(&mut self, ty: ExprId, atoms: &[ExprId], of_nat: ExprId) -> ExprId {
-        let zero = self.lit(0);
-        let st = self.s.store();
-        let last = match atoms.last() {
-            Some(&x) => x,
-            None => st.app(of_nat, zero),
+    /// The arithmetic of `ty` the tactic `by` reads, where std/arith's
+    /// theorems are about `ty`.
+    fn ops(&mut self, g: &Goal, ty: ExprId, by: &str) -> Res<Ops> {
+        let ring = self.arith("ringOf", &[]);
+        let about = self.s.infer(ring).ok().and_then(|t| {
+            let st = self.s.store();
+            match st.node(t) {
+                Expr::Pi(ctx, _) => st.spine(ctx).1.first().copied(),
+                _ => None,
+            }
+        });
+        let tn = self.s.store().head_const(ty).map(|h| h.0);
+        let (Some(tn), true) = (tn, about == Some(ty)) else {
+            let ty = self.s.store().show(ty);
+            return Err(self.fail(g, &format!("`{by}` proves no equation over `{ty}`")));
         };
-        let z = st.zero();
-        let leaf = st.name("Lean.RArray.leaf");
-        let leaf = st.cnst(leaf, &[z]);
-        let branch = st.name("Lean.RArray.branch");
-        let branch = st.cnst(branch, &[z]);
-        let mut ctx = st.apps(leaf, &[ty, last]);
-        for (i, x) in atoms.iter().enumerate().rev().skip(1) {
-            let p = st.nat_lit((i as u64 + 1).into());
-            let l = st.apps(leaf, &[ty, *x]);
-            ctx = st.apps(branch, &[ty, p, l, ctx]);
+        let tn = self.s.store().show_name(tn);
+        let mut op = |m: &str| self.known(&format!("{tn}.{m}"));
+        let literal = op("fromNat");
+        match (op("add"), op("mul"), op("less")) {
+            (Some(add), Some(mul), Some(less)) => Ok(Ops {
+                add,
+                mul,
+                less,
+                literal,
+            }),
+            _ => {
+                let why = format!("`{by}` needs `{tn}`'s `add`, `mul` and `less`");
+                Err(self.fail(g, &why))
+            }
         }
-        ctx
     }
 
-    /// `Eq.refl true`, the proof a reflection theorem's check takes.
+    /// std/arith's `name` applied to `args`.
+    fn arith(&mut self, name: &str, args: &[ExprId]) -> ExprId {
+        let c = self.cnst(&format!("{}.{name}", vyrn_logic::ARITH), &[]);
+        self.s.store().apps(c, args)
+    }
+
+    /// `Eq.refl b`, the proof a reflection theorem's check takes where `b`
+    /// is `true`.
     fn is_true(&mut self) -> ExprId {
         let st = self.s.store();
         let one = st.succ(st.zero());
@@ -2108,52 +2140,23 @@ impl Prover<'_> {
         known(&mut self.s, name)
     }
 
-    fn lit(&mut self, n: u64) -> ExprId {
+    fn lit(&mut self, n: u128) -> ExprId {
         self.s.store().nat_lit(n.into())
     }
 
-    fn som(&mut self, ctor: &str, args: &[ExprId]) -> ExprId {
-        let st = self.s.store();
-        let c = st.name(&format!("Nat.Internal.SOM.Expr.{ctor}"));
-        let c = st.cnst(c, &[]);
-        st.apps(c, args)
+    /// The constructor `ctor` of std/arith's `Term`.
+    fn part(&mut self, ctor: &str, args: &[ExprId]) -> ExprId {
+        self.arith(&format!("Term.{ctor}"), args)
     }
 
-    /// `e` as a `Nat.Internal.SOM.Expr` over `atoms`. A constructor
-    /// application that is definitionally `x + 1` or `0` reads as that.
-    fn reflect(
-        &mut self,
-        g: &Goal,
-        e: ExprId,
-        [add, mul, of_nat]: [ExprId; 3],
-        atoms: &mut Vec<ExprId>,
-    ) -> Res<ExprId> {
-        let (head, args) = self.s.store().spine(e);
-        let ops = [add, mul, of_nat];
-        match (&args[..], ops.iter().position(|o| *o == head)) {
-            (&[x, y], Some(i @ (0 | 1))) => {
-                let x = self.reflect(g, x, ops, atoms)?;
-                let y = self.reflect(g, y, ops, atoms)?;
-                return Ok(self.som(["add", "mul"][i], &[x, y]));
-            }
-            (&[n], Some(2)) if matches!(self.s.store().node(n), Expr::Nat(_)) => {
-                return Ok(self.som("num", &[n]));
-            }
-            _ => {}
-        }
-        match self.peano(e, add, of_nat) {
-            Some(None) => {
-                let zero = self.lit(0);
-                return Ok(self.som("num", &[zero]));
-            }
-            Some(Some(x)) => {
-                let x = self.reflect(g, x, ops, atoms)?;
-                let one = self.lit(1);
-                let o = self.som("num", &[one]);
-                return Ok(self.som("add", &[x, o]));
-            }
-            None => {}
-        }
+    fn number(&mut self, n: u128) -> ExprId {
+        let n = self.lit(n);
+        self.part("Num", &[n])
+    }
+
+    /// The `Term` of `e`'s place among `atoms`, where it joins them, and the
+    /// place.
+    fn atom(&mut self, e: ExprId, atoms: &mut Vec<ExprId>) -> (ExprId, usize) {
         let i = match atoms.iter().position(|a| *a == e) {
             Some(i) => i,
             None => {
@@ -2161,14 +2164,53 @@ impl Prover<'_> {
                 atoms.len() - 1
             }
         };
-        let i = self.lit(i as u64);
-        Ok(self.som("var", &[i]))
+        let n = self.lit(i as u128);
+        (self.part("Atom", &[n]), i)
+    }
+
+    /// The number a literal of `ops`' type is, written or evaluated.
+    fn numeral(&mut self, e: ExprId, ops: Ops) -> Option<ExprId> {
+        if matches!(self.s.store().node(e), Expr::Nat(_)) {
+            return Some(e);
+        }
+        let (head, args) = self.s.store().spine(e);
+        match &args[..] {
+            &[n] if Some(head) == ops.literal && matches!(self.s.store().node(n), Expr::Nat(_)) => {
+                Some(n)
+            }
+            _ => None,
+        }
+    }
+
+    /// `e` as a `std.arith.Term` over `atoms`. A constructor application
+    /// that is definitionally `x + 1` or `0` reads as that.
+    fn reflect(&mut self, g: &Goal, e: ExprId, ops: Ops, atoms: &mut Vec<ExprId>) -> Res<ExprId> {
+        let (head, args) = self.s.store().spine(e);
+        let op = [(ops.add, "Plus"), (ops.mul, "Times")];
+        if let (&[x, y], Some((_, ctor))) = (&args[..], op.iter().find(|o| o.0 == head)) {
+            let x = self.reflect(g, x, ops, atoms)?;
+            let y = self.reflect(g, y, ops, atoms)?;
+            return Ok(self.part(ctor, &[x, y]));
+        }
+        if let Some(n) = self.numeral(e, ops) {
+            return Ok(self.part("Num", &[n]));
+        }
+        match self.peano(e, ops) {
+            Some(None) => Ok(self.number(0)),
+            Some(Some(x)) => {
+                let x = self.reflect(g, x, ops, atoms)?;
+                let one = self.number(1);
+                Ok(self.part("Plus", &[x, one]))
+            }
+            None => Ok(self.atom(e, atoms).0),
+        }
     }
 
     /// `e` read as a numeral: `Some(None)` for a constructor application
-    /// that is definitionally `ofNat 0`, `Some(Some(x))` for one that is
+    /// that is definitionally `0`, `Some(Some(x))` for one that is
     /// definitionally `x + 1`.
-    fn peano(&mut self, e: ExprId, add: ExprId, of_nat: ExprId) -> Option<Option<ExprId>> {
+    fn peano(&mut self, e: ExprId, ops: Ops) -> Option<Option<ExprId>> {
+        let (zero, one) = (self.lit(0), self.lit(1));
         let (head, args) = self.s.store().spine(e);
         let (n, _) = self.s.store().head_const(head)?;
         if !matches!(
@@ -2177,359 +2219,306 @@ impl Prover<'_> {
         ) {
             return None;
         }
-        let (zero, one) = (self.lit(0), self.lit(1));
-        let z = self.s.store().app(of_nat, zero);
-        if args.is_empty() && self.s.is_def_eq(e, z).unwrap_or(false) {
+        if args.is_empty() && self.s.is_def_eq(e, zero).unwrap_or(false) {
             return Some(None);
         }
         let &[x] = &args[..] else {
             return None;
         };
-        let o = self.s.store().app(of_nat, one);
-        let succ = self.s.store().apps(add, &[x, o]);
+        let succ = self.s.store().apps(ops.add, &[x, one]);
         self.s
             .is_def_eq(e, succ)
             .unwrap_or(false)
             .then_some(Some(x))
     }
 
-    /// `p` as `a rel b` over the type `ty`: an equation, or an application
-    /// of the export's `ty.le` or `ty.lt`.
+    /// `p` as a relation of two values of one type: an equation, or one of a
+    /// type's `less`, each order's spelling, or the negation of one.
     fn relation(&mut self, p: ExprId) -> Option<(Rel, ExprId, ExprId, ExprId)> {
-        if let Some((_, ty, a, b)) = self.eq_sides(p) {
-            return Some((Rel::Eq, ty, a, b));
+        let not = self.s.store().name("Not");
+        let (negated, eq) = match applied::<1>(self.s.store(), p, not) {
+            Some([q]) => (true, q),
+            None => (false, p),
+        };
+        let (_, ty, l, r) = self.eq_sides(eq)?;
+        let truth = ["Bool.true", "Bool.false"].map(|b| self.cnst(b, &[]));
+        let st = self.s.store();
+        let (head, args) = st.spine(l);
+        let less = st
+            .head_const(head)
+            .and_then(|(n, _)| match st.name_part(n) {
+                NamePart::Str(of, m) if &**m == "less" => Some(*of),
+                _ => None,
+            });
+        if let (Some(of), &[a, b], Some(i)) = (less, &args[..], truth.iter().position(|t| *t == r))
+        {
+            let ty = self.s.infer(a).ok()?;
+            let holds = (i == 0) != negated;
+            return (self.s.store().head_const(ty)?.0 == of).then_some((
+                Rel::Less { holds, negated },
+                ty,
+                a,
+                b,
+            ));
         }
-        let st = self.s.store();
-        let (head, args) = st.spine(p);
-        let (n, _) = st.head_const(head)?;
-        let &[a, b] = &args[..] else {
-            return None;
-        };
-        let (prefix, rel) = match st.name_part(n) {
-            NamePart::Str(prefix, s) if &**s == "le" => (*prefix, Rel::Le),
-            NamePart::Str(prefix, s) if &**s == "lt" => (*prefix, Rel::Lt),
-            _ => return None,
-        };
-        let ty = self.s.infer(a).ok()?;
-        let ty = self.s.whnf(ty).ok()?;
-        (self.s.store().head_const(ty)?.0 == prefix).then_some((rel, ty, a, b))
-    }
-
-    /// A refuted order `!(a <= b)` or `!(a < b)` with its proof `x`, as the
-    /// other order and its proof by the export's `T.lt_of_not_le` or
-    /// `T.le_of_not_lt`.
-    fn refuted_order(&mut self, t: ExprId, x: ExprId) -> Option<(ExprId, ExprId)> {
-        let st = self.s.store();
-        let (head, args) = st.spine(t);
-        let (n, _) = st.head_const(head)?;
-        let (&[q], "Not") = (&args[..], st.show_name(n).as_str()) else {
-            return None;
-        };
-        let (rel, ty, a, b) = self.relation(q)?;
-        let tn = self.s.store().head_const(ty)?.0;
-        let tn = self.s.store().show_name(tn);
-        let lemma = match rel {
-            Rel::Le => "lt_of_not_le",
-            Rel::Lt => "le_of_not_lt",
-            Rel::Eq => return None,
-        };
-        let lemma = self.known(&format!("{tn}.{lemma}"))?;
-        let proof = self.s.store().apps(lemma, &[a, b, x]);
-        let t = self.s.infer(proof).ok()?;
-        Some((t, proof))
+        (!negated).then_some((Rel::Eq, ty, l, r))
     }
 
     fn omega(&mut self, h: usize, g: &Goal) -> Res<Vec<(usize, Goal)>> {
         let Some((rel, ty, a, b)) = self.relation(g.target) else {
             return Err(self.fail(g, "`omega` needs an equation or an order"));
         };
-        let Some((tn, _)) = self.s.store().head_const(ty) else {
-            return Err(self.fail(g, "`omega` needs an equation over a named type"));
-        };
-        let tn = self.s.store().show_name(tn);
-        let ops = [".omega_eq", ".omega_le", ".add", ".mul", ".ofNat"]
-            .map(|o| self.known(&format!("{tn}{o}")));
-        let [Some(omega_eq), Some(omega_le), Some(add), Some(mul), Some(of_nat)] = ops else {
-            let why =
-                format!("`omega` needs `{tn}.omega_eq`, `.omega_le`, `.add`, `.mul` and `.ofNat`");
-            return Err(self.fail(g, &why));
-        };
-        let ops = [add, mul, of_nat];
-        let overflow = |s: &mut Self| s.fail(g, "`omega` meets a coefficient past 2^127");
-        // Each hypothesis that relates two values of `ty`, by its proof, its
-        // sides read linearly, and whether it is an equation. `a < b` reads
-        // as `a + 1 <= b`.
+        let ops = self.ops(g, ty, "omega")?;
         let mut atoms = Vec::new();
-        let mut facts = Vec::new();
+        // Each hypothesis that relates two values of `ty`, as orders `low <=
+        // high`: the two sides and the proof of `less(high, low) == false`.
+        let mut facts: Vec<(Side, Side, ExprId)> = Vec::new();
         for &(_, x) in &g.hyps {
             let t = self.s.local_type(x);
-            let (t, x) = self.refuted_order(t, x).unwrap_or((t, x));
             let Some((r, _, l, rr)) = self.relation(t).filter(|f| f.1 == ty) else {
                 continue;
             };
-            let (l, rr) = self.sides(g, r, l, rr, ops, &mut atoms)?;
-            facts.push(((x, t), r == Rel::Eq, l, rr));
-        }
-        let (ga, gb) = self.sides(g, rel, a, b, ops, &mut atoms)?;
-        // The rows a certificate may use, with their terms: each atom is
-        // never negative, each equation holds both ways, each order `x <= y`
-        // gives `y - x`, and each of those differences tightened.
-        let mut rows = Vec::new();
-        let mut terms = Vec::new();
-        for i in 0..atoms.len() {
-            let mut ts = vec![0; i + 1];
-            ts[i] = 1;
-            rows.push(omega::Row { ts, c: 0 });
-            let n = self.lit(i as u64);
-            let var = self.cnst("Vyrn.Lin.var", &[]);
-            terms.push(self.s.store().app(var, n));
-        }
-        let mut diffs = Vec::new();
-        for (_, eq, l, r) in &facts {
-            if *eq {
-                diffs.push((l, r));
+            let sl = self.linear(g, l, ops, &mut atoms)?;
+            let sr = self.linear(g, rr, ops, &mut atoms)?;
+            match r {
+                Rel::Eq => {
+                    let up = self.arith("atMostOf", &[l, rr, x]);
+                    let down = self.arith("atLeastOf", &[l, rr, x]);
+                    facts.push((sl.clone(), sr.clone(), up));
+                    facts.push((sr, sl, down));
+                }
+                Rel::Less { holds, negated } => {
+                    let v = self.s.store().apps(ops.less, &[l, rr]);
+                    let x = match (negated, holds) {
+                        (false, _) => x,
+                        (true, true) => self.arith("trueOf", &[v, x]),
+                        (true, false) => self.arith("falseOf", &[v, x]),
+                    };
+                    // `a < b` reads as `a + 1 <= b`.
+                    facts.push(match holds {
+                        true => {
+                            let x = self.arith("notBefore", &[l, rr, x]);
+                            (self.succ(g, sl)?, sr, x)
+                        }
+                        false => (sr, sl, x),
+                    });
+                }
             }
-            diffs.push((r, l));
         }
-        let tight = self.cnst("Vyrn.Lin.tight", &[]);
-        for (x, y) in diffs {
-            let row = x.1.minus(&y.1).ok_or_else(|| overflow(self))?;
-            let diff = self.cnst("Vyrn.diff", &[]);
-            let term = self.s.store().apps(diff, &[x.0, y.0]);
-            if let Some(t) = omega::tighten(&row) {
-                rows.push(t);
-                terms.push(self.s.store().app(tight, term));
+        let sa = self.linear(g, a, ops, &mut atoms)?;
+        let sb = self.linear(g, b, ops, &mut atoms)?;
+        let order =
+            |s: &mut Self, low: &Side, high: &Side| s.order(g, ty, &atoms, &facts, low, high);
+        let proof = match rel {
+            Rel::Eq => {
+                let up = order(self, &sa, &sb)?;
+                let down = order(self, &sb, &sa)?;
+                self.arith("antisym", &[a, b, up, down])
             }
-            rows.push(row);
-            terms.push(term);
-        }
-        // An equation needs both `b - a >= 0` and `a - b >= 0`; an order the first.
-        let goals = match rel {
-            Rel::Eq => vec![(&gb, &ga), (&ga, &gb)],
-            Rel::Le | Rel::Lt => vec![(&gb, &ga)],
+            Rel::Less { holds, negated } => {
+                let p = match holds {
+                    true => {
+                        let next = self.succ(g, sa)?;
+                        let p = order(self, &next, &sb)?;
+                        self.arith("beforeOf", &[a, b, p])
+                    }
+                    false => order(self, &sb, &sa)?,
+                };
+                let v = self.s.store().apps(ops.less, &[a, b]);
+                match (negated, holds) {
+                    (false, _) => p,
+                    (true, true) => self.arith("notFalseOf", &[v, p]),
+                    (true, false) => self.arith("notTrueOf", &[v, p]),
+                }
+            }
         };
-        let mut certs = Vec::new();
-        for (x, y) in goals {
-            // The goal `x - y >= 0` fails only where `y - x - 1 >= 0` holds.
-            let negated = y.1.minus(&x.1).and_then(|r| {
-                let c = r.c.checked_sub(1)?;
-                Some(omega::Row { c, ..r })
-            });
-            let negated = negated.ok_or_else(|| overflow(self))?;
-            let mut all = rows.clone();
-            all.push(negated);
-            // A multiplier of 0 on the negated goal: the premises contradict.
-            let Some(why) = omega::refute(&all) else {
-                return Err(self.fail(g, "`omega` finds no linear proof"));
-            };
-            let mu = self
-                .s
-                .store()
-                .nat_lit(why[rows.len()].unsigned_abs().into());
-            let uses: Vec<(i128, ExprId)> = (why.iter().zip(&terms))
-                .filter(|(k, _)| **k > 0)
-                .map(|(k, t)| (*k, *t))
-                .collect();
-            certs.push((mu, self.cert(&uses)));
-        }
-        let lin_expr = self.cnst("Nat.Internal.Linear.Expr", &[]);
-        let pair = self.pair_ty(lin_expr, lin_expr);
-        let mut lists = Vec::new();
-        let mut holds = Vec::new();
-        for eq in [true, false] {
-            let of_kind: Vec<_> = facts.iter().filter(|f| f.1 == eq).collect();
-            let items: Vec<ExprId> = (of_kind.iter())
-                .map(|(_, _, l, r)| self.pair(lin_expr, lin_expr, l.0, r.0))
-                .collect();
-            lists.push(self.list(pair, &items));
-            let proofs: Vec<(ExprId, ExprId)> = of_kind.iter().map(|f| f.0).collect();
-            holds.push(self.holds(&proofs));
-        }
-        let ctx = self.context(ty, &atoms, of_nat);
-        let refl = self.is_true();
-        let mut args = vec![ctx, lists[0], lists[1], ga.0, gb.0];
-        args.extend(certs.iter().map(|c| c.0));
-        args.extend(certs.iter().map(|c| c.1));
-        args.extend([refl, holds[0], holds[1]]);
-        let head = match rel {
-            Rel::Eq => omega_eq,
-            Rel::Le | Rel::Lt => omega_le,
-        };
-        let proof = self.s.store().apps(head, &args);
-        let found = self.s.infer(proof);
-        let Ok(found) = found else {
-            return Err(self.fail(g, "the kernel refuses the certificate `omega` found"));
-        };
-        let same = self.s.is_def_eq(found, g.target);
-        match self.kernel(g, same)? {
-            true => self.close(h, proof),
-            false => Err(self.fail(g, "`omega` reads the goal other than the kernel does")),
-        }
+        self.closes(h, g, proof, "omega")
     }
 
-    /// The sides of `a rel b` read linearly; `a < b` as `a + 1 <= b`.
-    fn sides(
+    /// The proof that `low` is at most `high` over `atoms`, from `facts`, by
+    /// std/arith's `orderOf` and the certificate the search finds.
+    fn order(
         &mut self,
         g: &Goal,
-        rel: Rel,
-        a: ExprId,
-        b: ExprId,
-        ops: [ExprId; 3],
-        atoms: &mut Vec<ExprId>,
-    ) -> Res<((ExprId, Sum), (ExprId, Sum))> {
-        let mut a = self.linear(g, a, ops, atoms)?;
-        if rel == Rel::Lt {
-            a = self.succ(g, a)?;
+        ty: ExprId,
+        atoms: &[ExprId],
+        facts: &[(Side, Side, ExprId)],
+        low: &Side,
+        high: &Side,
+    ) -> Res<ExprId> {
+        let past = "`omega` meets a coefficient past 2^127";
+        // The rows a certificate adds up: each atom, which is never
+        // negative, each fact's difference, and each difference tightened.
+        let mut rows: Vec<omega::Row> = (0..atoms.len()).map(|i| Sum::atom(i).0).collect();
+        for (l, h, _) in facts {
+            rows.push(h.1.minus(&l.1).ok_or_else(|| self.fail(g, past))?);
         }
-        Ok((a, self.linear(g, b, ops, atoms)?))
+        let first = atoms.len();
+        let mut cuts = Vec::new();
+        for i in 0..facts.len() {
+            if let Some((t, d)) = omega::tighten(&rows[first + i]) {
+                cuts.push((i, t.clone(), d));
+                rows.push(t);
+            }
+        }
+        // `low <= high` fails only where `low - high - 1 >= 0` holds. A
+        // multiplier of 0 on it: the facts contradict each other.
+        let negated = (low.1.minus(&high.1)).and_then(|r| {
+            let c = r.c.checked_sub(1)?;
+            Some(omega::Row { c, ..r })
+        });
+        rows.push(negated.ok_or_else(|| self.fail(g, past))?);
+        let Some(why) = omega::refute(&rows) else {
+            return Err(self.fail(g, "`omega` finds no linear proof"));
+        };
+        // The sum is a negative constant: the two sides of the weighted
+        // facts differ by the weighted atoms and one more than `spare`.
+        let sum = (rows.iter().zip(&why))
+            .try_fold(0i128, |c, (r, k)| c.checked_add(r.c.checked_mul(*k)?))
+            .ok_or_else(|| self.fail(g, past))?;
+        let mut spare = Sum::constant(-1 - sum);
+        for (i, k) in why[..first].iter().enumerate() {
+            let more = Sum::atom(i).times(*k).and_then(|a| spare.plus(&a));
+            spare = more.ok_or_else(|| self.fail(g, past))?;
+        }
+        // Each cut a certificate uses joins the facts at their front.
+        let used: Vec<_> = (cuts.iter())
+            .zip(&why[first + facts.len()..])
+            .filter(|(_, k)| **k > 0)
+            .collect();
+        let mut weights: Vec<i128> = used.iter().rev().map(|(_, k)| **k).collect();
+        weights.extend(&why[first..first + facts.len()]);
+        let weights = self.weights(&weights);
+        let times = self.lit(why[rows.len() - 1].unsigned_abs());
+        let slack = self.sum(&spare.0, 1);
+        let mut cert = self.arith("Cert.Sum", &[weights, times, slack]);
+        for (n, ((i, t, d), _)) in used.iter().enumerate().rev() {
+            // The fact `i`, past the `n` cuts before this one.
+            let mut only = vec![0; n + i + 1];
+            only[n + i] = 1;
+            let only = self.weights(&only);
+            let rest = rows[first + i].c - d * t.c;
+            let (d, rest) = (self.lit(d.unsigned_abs()), self.lit(rest.unsigned_abs()));
+            let (l, h) = (self.sum(t, -1), self.sum(t, 1));
+            let none = self.number(0);
+            cert = self.arith("Cert.Cut", &[only, d, rest, l, h, none, cert]);
+        }
+        let mut list = self.arith("Facts.NoFacts", &[]);
+        let zero = self.s.store().zero();
+        let one = self.s.store().succ(zero);
+        let eq = self.cnst("Eq", &[one]);
+        let and = self.cnst("And", &[]);
+        let and_intro = self.cnst("And.intro", &[]);
+        let [boolean, tt] = ["Bool", "Bool.true"].map(|n| self.cnst(n, &[]));
+        // The conjunction of the facts, ending in `true == true`.
+        let mut proof = self.is_true();
+        let mut prop = self.s.store().apps(eq, &[boolean, tt, tt]);
+        for (l, h, x) in facts.iter().rev() {
+            list = self.arith("Facts.Fact", &[l.0, h.0, list]);
+            let p = self.s.infer(*x);
+            let p = self.kernel(g, p)?;
+            proof = self.s.store().apps(and_intro, &[p, prop, *x, proof]);
+            prop = self.s.store().apps(and, &[p, prop]);
+        }
+        let ctx = self.list(ty, atoms);
+        let refl = self.is_true();
+        let args = [ctx, low.0, high.0, cert, list, refl, proof];
+        let proof = self.arith("orderOf", &args);
+        match self.s.infer(proof) {
+            Ok(_) => Ok(proof),
+            Err(_) => Err(self.fail(g, "the kernel refuses the certificate `omega` found")),
+        }
     }
 
-    /// `x + 1` as a linear expression and its sum.
-    fn succ(&mut self, g: &Goal, (t, sum): (ExprId, Sum)) -> Res<(ExprId, Sum)> {
-        let one = self.lit(1);
-        let one = self.lin("num", &[one]);
+    /// The part of `r` whose numbers have the sign `sign`, as a `Term`.
+    fn sum(&mut self, r: &omega::Row, sign: i128) -> ExprId {
+        let of = |k: i128| (k.signum() == sign).then(|| k.unsigned_abs());
+        let mut out = self.number(of(r.c).unwrap_or(0));
+        for (i, k) in r.ts.iter().enumerate() {
+            if let Some(k) = of(*k) {
+                let (k, i) = (self.number(k), self.lit(i as u128));
+                let x = self.part("Atom", &[i]);
+                let x = self.part("Times", &[k, x]);
+                out = self.part("Plus", &[out, x]);
+            }
+        }
+        out
+    }
+
+    /// `ks` as a `List` of `Nat`.
+    fn weights(&mut self, ks: &[i128]) -> ExprId {
+        let ks: Vec<ExprId> = ks.iter().map(|k| self.lit(k.unsigned_abs())).collect();
+        let nat = self.cnst(vyrn_logic::NAT[0], &[]);
+        self.list(nat, &ks)
+    }
+
+    /// `x + 1`.
+    fn succ(&mut self, g: &Goal, (t, sum): Side) -> Res<Side> {
+        let one = self.number(1);
         let sum = sum.plus(&Sum::constant(1));
         let sum = sum.ok_or_else(|| self.fail(g, "`omega` meets a coefficient past 2^127"))?;
-        Ok((self.lin("add", &[t, one]), sum))
+        Ok((self.part("Plus", &[t, one]), sum))
     }
 
-    /// `e` as a `Nat.Internal.Linear.Expr` over `atoms`, and the same sum as
-    /// a row: a product needs a literal factor, and anything else is an atom.
-    fn linear(
-        &mut self,
-        g: &Goal,
-        e: ExprId,
-        ops @ [add, mul, of_nat]: [ExprId; 3],
-        atoms: &mut Vec<ExprId>,
-    ) -> Res<(ExprId, Sum)> {
+    /// `e` read linearly over `atoms`: a product needs a literal factor, and
+    /// anything else is an atom.
+    fn linear(&mut self, g: &Goal, e: ExprId, ops: Ops, atoms: &mut Vec<ExprId>) -> Res<Side> {
+        let past = "`omega` meets a coefficient past 2^127";
         let (head, args) = self.s.store().spine(e);
-        let lit = |s: &mut Self, x: ExprId| -> Option<u64> {
-            let (h, a) = s.s.store().spine(x);
-            match (h == of_nat, &a[..]) {
-                (true, &[n]) => match s.s.store().node(n) {
-                    Expr::Nat(i) => match s.s.store().nat_value(i).to_u64_digits()[..] {
-                        [] => Some(0),
-                        [d] => Some(d),
-                        _ => None,
-                    },
-                    _ => None,
-                },
+        let small = |s: &mut Self, x: ExprId| -> Option<(ExprId, i128)> {
+            let n = s.numeral(x, ops)?;
+            let Expr::Nat(i) = s.s.store().node(n) else {
+                return None;
+            };
+            match s.s.store().nat_value(i).to_u64_digits()[..] {
+                [] => Some((n, 0)),
+                [d] => Some((n, d.into())),
                 _ => None,
             }
         };
-        if let (true, &[x, y]) = (head == add, &args[..]) {
+        if let (true, &[x, y]) = (head == ops.add, &args[..]) {
             let (x, y) = (
                 self.linear(g, x, ops, atoms)?,
                 self.linear(g, y, ops, atoms)?,
             );
-            let t = self.lin("add", &[x.0, y.0]);
-            let sum =
-                x.1.plus(&y.1)
-                    .ok_or_else(|| self.fail(g, "`omega` meets a coefficient past 2^127"))?;
-            return Ok((t, sum));
+            let sum = x.1.plus(&y.1).ok_or_else(|| self.fail(g, past))?;
+            return Ok((self.part("Plus", &[x.0, y.0]), sum));
         }
-        if let (true, &[x, y]) = (head == mul, &args[..]) {
-            if let Some(k) = lit(self, x) {
-                let y = self.linear(g, y, ops, atoms)?;
-                let n = self.lit(k);
-                let sum =
-                    y.1.times(k as i128)
-                        .ok_or_else(|| self.fail(g, "`omega` meets a coefficient past 2^127"))?;
-                return Ok((self.lin("mulL", &[n, y.0]), sum));
-            }
-            if let Some(k) = lit(self, y) {
+        if let (true, &[x, y]) = (head == ops.mul, &args[..]) {
+            for (k, x, left) in [(x, y, true), (y, x, false)] {
+                let Some((n, k)) = small(self, k) else {
+                    continue;
+                };
                 let x = self.linear(g, x, ops, atoms)?;
-                let n = self.lit(k);
-                let sum =
-                    x.1.times(k as i128)
-                        .ok_or_else(|| self.fail(g, "`omega` meets a coefficient past 2^127"))?;
-                return Ok((self.lin("mulR", &[x.0, n]), sum));
+                let n = self.part("Num", &[n]);
+                let sum = x.1.times(k).ok_or_else(|| self.fail(g, past))?;
+                let sides = if left { [n, x.0] } else { [x.0, n] };
+                return Ok((self.part("Times", &sides), sum));
             }
         }
-        if let Some(k) = lit(self, e) {
-            let n = self.lit(k);
-            return Ok((self.lin("num", &[n]), Sum::constant(k as i128)));
+        if let Some((n, k)) = small(self, e) {
+            return Ok((self.part("Num", &[n]), Sum::constant(k)));
         }
-        match self.peano(e, add, of_nat) {
-            Some(None) => {
-                let n = self.lit(0);
-                return Ok((self.lin("num", &[n]), Sum::constant(0)));
-            }
+        match self.peano(e, ops) {
+            Some(None) => Ok((self.number(0), Sum::constant(0))),
             Some(Some(x)) => {
                 let x = self.linear(g, x, ops, atoms)?;
-                return self.succ(g, x);
+                self.succ(g, x)
             }
-            None => {}
-        }
-        let i = match atoms.iter().position(|x| *x == e) {
-            Some(i) => i,
             None => {
-                atoms.push(e);
-                atoms.len() - 1
+                let (t, i) = self.atom(e, atoms);
+                Ok((t, Sum::atom(i)))
             }
-        };
-        let n = self.lit(i as u64);
-        Ok((self.lin("var", &[n]), Sum::atom(i)))
+        }
     }
 
-    fn lin(&mut self, ctor: &str, args: &[ExprId]) -> ExprId {
-        let c = self.cnst(&format!("Nat.Internal.Linear.Expr.{ctor}"), &[]);
-        self.s.store().apps(c, args)
-    }
-
-    /// `Vyrn.Cert.sum uses`, each use a multiplier and a premise of type
-    /// `Vyrn.Lin`. Every multiplier is positive, as [`omega::refute`] answers.
-    fn cert(&mut self, uses: &[(i128, ExprId)]) -> ExprId {
-        let int = self.cnst(vyrn_logic::INT[0], &[]);
-        let lin = self.cnst("Vyrn.Lin", &[]);
-        let pair = self.pair_ty(int, lin);
-        let of = self.cnst(vyrn_logic::INT[1], &[]);
-        let items: Vec<ExprId> = (uses.iter())
-            .map(|&(k, t)| {
-                let n = self.s.store().nat_lit(k.unsigned_abs().into());
-                let k = self.s.store().app(of, n);
-                self.pair(int, lin, k, t)
-            })
-            .collect();
-        let list = self.list(pair, &items);
-        let sum = self.cnst("Vyrn.Cert.sum", &[]);
-        self.s.store().app(sum, list)
-    }
-
-    fn pair_ty(&mut self, a: ExprId, b: ExprId) -> ExprId {
-        let z = self.s.store().zero();
-        let p = self.cnst("Prod", &[z, z]);
-        self.s.store().apps(p, &[a, b])
-    }
-
-    fn pair(&mut self, a: ExprId, b: ExprId, x: ExprId, y: ExprId) -> ExprId {
-        let z = self.s.store().zero();
-        let mk = self.cnst("Prod.mk", &[z, z]);
-        self.s.store().apps(mk, &[a, b, x, y])
-    }
-
+    /// `items` as a std/logic `List` of `ty`.
     fn list(&mut self, ty: ExprId, items: &[ExprId]) -> ExprId {
         let z = self.s.store().zero();
-        let nil = self.cnst("List.nil", &[z]);
-        let cons = self.cnst("List.cons", &[z]);
+        let [nil, cons] =
+            ["Nil", "Cons"].map(|c| self.cnst(&format!("{}.{c}", vyrn_logic::LIST), &[z]));
         let nil = self.s.store().app(nil, ty);
         (items.iter().rev()).fold(nil, |l, x| self.s.store().apps(cons, &[ty, *x, l]))
-    }
-
-    /// The conjunction of `proofs`, ending in `True`: the proof of `Holds`
-    /// or `HoldsLe` from each fact's.
-    fn holds(&mut self, proofs: &[(ExprId, ExprId)]) -> ExprId {
-        let tru = self.cnst("True", &[]);
-        let intro = self.cnst("True.intro", &[]);
-        let and = self.cnst("And", &[]);
-        let and_intro = self.cnst("And.intro", &[]);
-        let mut prop = tru;
-        let mut proof = intro;
-        for &(x, p) in proofs.iter().rev() {
-            proof = self.s.store().apps(and_intro, &[p, prop, x, proof]);
-            prop = self.s.store().apps(and, &[p, prop]);
-        }
-        proof
     }
 
     fn decide(&mut self, h: usize, g: &Goal) -> Res<Vec<(usize, Goal)>> {

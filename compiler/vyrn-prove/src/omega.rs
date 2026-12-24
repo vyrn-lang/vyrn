@@ -2,7 +2,7 @@
 //! rationals, from rows the caller tightens over the integers first
 //! ([`tighten`]). Each derived row keeps the multipliers of the given rows that
 //! sum to it, so a refutation is a certificate the logic kernel checks
-//! (`Vyrn.Cert`), and nothing here is trusted.
+//! (std/arith's `Cert`), and nothing here is trusted.
 
 /// `c + sum ts[i] * x_i >= 0`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -86,15 +86,16 @@ fn eliminate(rows: &[Row], fewest: bool) -> Option<Vec<i128>> {
 }
 
 /// `r` with its coefficients divided by their greatest common divisor `d`
-/// and its constant floored, where `d > 1`: the logic's `Vyrn.Lin.tight`,
-/// which holds over the integers wherever `r` does.
-pub fn tighten(r: &Row) -> Option<Row> {
+/// and its constant floored, and `d`, where `d > 1`: std/arith's `Cut`. It
+/// holds over the integers wherever `r` does.
+pub fn tighten(r: &Row) -> Option<(Row, i128)> {
     let d = r.ts.iter().fold(0, |g, k| gcd(g, k.unsigned_abs()));
     let d = i128::try_from(d).ok().filter(|d| *d > 1)?;
-    Some(Row {
+    let cut = Row {
         ts: r.ts.iter().map(|k| k / d).collect(),
         c: r.c.div_euclid(d),
-    })
+    };
+    Some((cut, d))
 }
 
 /// `a * p + b * q`, divided by the greatest common divisor of its numbers.
@@ -170,8 +171,8 @@ mod tests {
 
     #[test]
     fn tightening_floors_the_constant() {
-        assert_eq!(tighten(&row(&[2, -4], -1)), Some(row(&[1, -2], -1)));
-        assert_eq!(tighten(&row(&[-2, 2], 1)), Some(row(&[-1, 1], 0)));
+        assert_eq!(tighten(&row(&[2, -4], -1)), Some((row(&[1, -2], -1), 2)));
+        assert_eq!(tighten(&row(&[-2, 2], 1)), Some((row(&[-1, 1], 0), 2)));
         assert_eq!(tighten(&row(&[3, 1], -1)), None);
         assert_eq!(tighten(&row(&[0, 0], -1)), None);
     }

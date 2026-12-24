@@ -1,8 +1,6 @@
 /// The logic's own types and the definitions theorems read: a value of a
-/// type declared here exists only in proofs. Each type is the inductive of
-/// the same name in the logic kernel's export of std/logic, and each impl
-/// member is the export's definition of the same name, which the kernel
-/// checks against the body here.
+/// type declared here exists only in proofs. The logic kernel takes each
+/// type and impl member from the declaration here.
 
 /// A proposition: the type of a claim. A function returning one states a
 /// relation, and its body is a claim, as a theorem's `where` is; a proof of
@@ -60,13 +58,22 @@ impl Eq for Nat {
     }
 }
 
-/// An order on `Nat`. A body or a claim reads `a < b` as the logic's
-/// relation `Nat.lt`, never through this member, which a theorem cannot
-/// name.
+/// An order on `Nat`, by recursion on both operands. A claim reads `a < b`
+/// as `a.less(b) == true` and `a <= b` as `b.less(a) == false`, on this and
+/// every other type of the logic with an `Ord` impl.
 impl Ord for Nat {
     type Other = Nat
     fn less(self, other: Nat) -> Bool {
-        return self < other
+        return match self {
+            Zero => match other {
+                Zero => false,
+                Succ(b) => true,
+            },
+            Succ(a) => match other {
+                Zero => false,
+                Succ(b) => a < b,
+            },
+        }
     }
 }
 

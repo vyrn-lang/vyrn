@@ -1,0 +1,21 @@
+// An enum that holds a `Nat`, itself or through a list of itself, exists only
+// in proofs, so a function over it is a logic function.
+import { Nat } from "std/logic"
+
+type Term = enum { Num(Nat), Plus(Term, Term) }
+
+fn size(t: Term) -> Nat {
+    return match t {
+        Num(n) => n,
+        Plus(a, b) => size(a) + size(b),
+    }
+}
+
+theorem sizeSwaps(a: Term, b: Term) where size(Plus(a, b)) == size(Plus(b, a)) {
+    simp(size)
+    ring
+}
+
+fn main() -> Int64 {
+    return 0
+}

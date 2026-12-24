@@ -13,7 +13,7 @@ theorem sameSelf(a: Nat) where same(a, a) == true {
 theorem eqSelf(a: Nat) where a.eq(a) == true {
     induction a {
         Zero => simp(Nat.eq),
-        Succ(n), ih => simp(Nat.eq),
+        Succ(n), ih => simp(Nat.eq, ih),
     }
 }
 

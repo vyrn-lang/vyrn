@@ -1,0 +1,1 @@
+a_programs_nat_module_names_no_kernel_operation.vyrn:11:9: theorem `three` is not proved: the two sides differ, at the goal `|- add(1, 2) == 3`

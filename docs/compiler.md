@@ -522,22 +522,23 @@ and statements, their run in a state-and-failure monad with fuel (`Run`,
 `Cert.check` with `check_sound` over the linear form `Lin`, polynomials
 `Poly` (a constant and one term per sorted monomial) with the certificate
 check `PCert.check`, the toy verifier `Toy.check` over polynomials with
-`toy_sound`, and `add`, `mul` and `ofNat` over std/logic's `Nat`
-(`enum Nat { Zero, Succ(Nat) }`, which Lean spells `Nat` and the kernel links
-to the Vyrn declaration) written with its recursor, and `ring_eq`. Lean
-elaborates it; `leanexport` writes `logic.ndjson` (every theorem),
-`cert.ndjson` (what a certificate check evaluates) and `prove.ndjson` (what
-the tactics name). The test `std_logic_rechecks` re-checks each through the
+`toy_sound`. Lean elaborates it; `leanexport` writes `logic.ndjson` (every
+theorem), `cert.ndjson` (what a certificate check evaluates), `toy.ndjson`
+(what a body's proof applies) and `base.ndjson` (the connectives, equality
+and decisions of Lean's own library that the elaborator and the tactics
+name). The test `std_logic_rechecks` re-checks each through the
 logic kernel, so their proofs are trusted only as far as the kernel is. The
 test `logicimages::each_image_is_the_checked_export` (vyrn-cli) first
 declares std/logic's linked types from their Vyrn source
-(`vyrn_lower::theorem::foundation`), then checks each export over them and
-writes what its constants reach as `cert.image`, `prove.image` and
-`toy.image` (`vyrn_logic::image`), and std/seqmodel's theorems, proved from
-its Vyrn source (`vyrn_lower::theorem::library`), as `seq.image`, so an image
-holds std/logic's `Nat` as
+(`vyrn_lower::theorem::foundation`), then checks `cert.ndjson` and
+`toy.ndjson` over them and writes what their constants reach as `cert.image`
+and `toy.image` (`vyrn_logic::image`). `base.image` is `base.ndjson` alone,
+`prove.image` is std/arith's theorems proved from its Vyrn source over
+`base.image`, and `seq.image` is std/seqmodel's
+(`vyrn_lower::theorem::library`), so an image holds std/logic's `Nat` as
 Vyrn declares it, never Lean's; `each_link_is_its_vyrn_declaration` is the
-identity test that Lean's linked `Nat` is that declaration. The images are pins that `VYRN_PIN=write` rewrites and
+identity test that Lean's linked `Nat` is that declaration. A module
+`prove.image` holds is proved over `base.image`, never over itself. The images are pins that `VYRN_PIN=write` rewrites and
 a stale copy fails. The compiler loads an image without checking it, so
 trust moves to the test, as Lean trusts an `.olean` it checked: `prove.image`
 on the first theorem of a run. `Env::check` still checks every term the
@@ -554,26 +555,34 @@ decision, `vyrn_prove::decision`, each arm's goal taking the branch of each
 `ite` on it by `if_pos` or `if_neg`), `rw` (`Eq.mpr` over `congrArg`), `simp` (the
 unfolding of a structural definition where its recursion reduces, folded
 back to the definition, and rewriting with equations), `ring` and `rfl`.
-`ring` reads each side of an equation over `T` as a `Nat.Internal.SOM.Expr`
-from `T.add`, `T.mul` and `T.ofNat` and closes it with `T.ring_eq`, so the
-kernel evaluates the `==` of the two normal forms; a constructor that is
-definitionally `x + 1` or `0` reads as that. `omega` reads each side of a
-goal over `T` that is an equation or an order (`T.le`, `T.lt`, with
-`a < b` as `a + 1 <= b`), and of each hypothesis that is one, as a
-`Nat.Internal.Linear.Expr`. Each fact gives premises `y - x >= 0`, and
-each premise also tightened over the integers (`Vyrn.Lin.tight`: the
+`ring` and `omega` apply std/arith's theorems, which are proved in Vyrn with
+neither tactic. Both read a side as a `std.arith.Term` over a list of atoms,
+through the type's `Add` and `Mul` impls and its literals; a constructor
+that is definitionally `x + 1` or `0` reads as that. `ring` closes an
+equation with `ringOf`, so the kernel evaluates whether the two terms have
+one normal form (`norm`, a sorted sum of monomials). `omega` reads the goal
+and each hypothesis that is an equation or an order as `low <= high`
+(`a < b` as `a + 1 <= b`). Fourier-Motzkin elimination over the rationals
+(`omega::refute`), each premise also tightened over the integers (its
 coefficients divided by their greatest common divisor, the constant
-floored). Fourier-Motzkin elimination over the rationals
-(`omega::refute`) searches the premises for multipliers that refute each
-negated half of the goal, `y - x - 1 >= 0`, or the premises alone. Each
-refutation becomes a `Vyrn.Cert`, and `T.omega_eq` or `T.omega_le` holds
-the goal once the kernel evaluates the certificates' check. The search is
-complete over the rationals with tightened premises, not over the
-integers: Pugh's dark and grey shadows are not built. `decide` builds the
-goal's `Decidable` instance from `T.decEq`, one decision per connective
-(`std.logic.decNot` and its siblings), and the export's `r.dec` for any
-other relation `r`, and the kernel evaluates `decide` to `true` in
+floored), finds the multipliers that refute the goal's negation, and they
+become a `std.arith.Cert`: a `Sum` of facts by multipliers, or a `Cut`, a
+sum divided and rounded that is one more fact for the rest. `orderOf` holds
+the goal once the kernel evaluates `check`, which compares normal forms. The
+search is complete over the rationals with tightened premises, not over the
+integers: Pugh's dark and grey shadows are not built. Both tactics serve the
+type std/arith's theorems are about, which they read from `ringOf`'s
+statement. `decide` builds the goal's `Decidable` instance from `T.decEq`
+and one decision per connective (Lean's `instDecidableNot` and its
+siblings), and the kernel evaluates `decide` to `true` in
 `of_decide_eq_true`.
+
+An order `a < b` over `T` is the equation `T.less(a, b) == true`, and
+`a <= b` is `T.less(b, a) == false`, by `T`'s `Ord` impl; the logic has no
+other order. The kernel computes std/logic's `+`, `*`, `==` and `<` on
+literals (`vyrn_logic::NAT_OPS`), as it does Lean's. `Env::add` accepts a
+definition of such a name only where its defining equations hold, so the
+shortcut trusts nothing the definition does not say.
 The test `b1.rs` proves the
 design's benchmark B1, `oddSum(n) == n * n`, and a false variant leaves its
 `Zero` case open. An open goal leaves `prove` as terms (`Unsolved`), and

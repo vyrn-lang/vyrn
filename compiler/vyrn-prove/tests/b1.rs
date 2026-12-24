@@ -2,18 +2,13 @@
 //! `n` odd numbers is `n * n`, over std/logic's `Nat`, by induction, `simp`
 //! and `ring`. The kernel adds the theorem only if the term checks.
 
-use std::io::BufReader;
 use std::path::PathBuf;
-use vyrn_logic::{export, Decl, Env, ExprId, Hint};
+use vyrn_logic::{image, Decl, Env, ExprId, Hint};
 use vyrn_prove::{prove, Case, Seen, Tactic, Term, Unsolved};
 
 fn env() -> Env {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../vyrn-logic/logic/prove.ndjson");
-    let mut env = Env::default();
-    let input = std::fs::File::open(path).expect("the export");
-    let report = export::check(&mut env, BufReader::new(input)).expect("a well-formed export");
-    assert!(report.refused.is_empty(), "{:?}", report.refused);
-    env
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../vyrn-logic/logic/prove.image");
+    image::load(&std::fs::read(path).expect("the image")).expect("the committed image loads")
 }
 
 /// `std.logic.Nat.<op>` applied to `args`.
@@ -25,8 +20,7 @@ fn op(env: &mut Env, op: &str, args: &[ExprId]) -> ExprId {
 }
 
 fn lit(env: &mut Env, n: u64) -> ExprId {
-    let l = env.store.nat_lit(n.into());
-    op(env, "ofNat", &[l])
+    env.store.nat_lit(n.into())
 }
 
 /// Adds `oddSum` as the elaborator writes a structural function: the
