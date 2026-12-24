@@ -1,4 +1,4 @@
-import { Nat } from "std/logic"
+import { Nat, List } from "std/logic"
 import { Ordered } from "std/arith"
 
 /// No `UInt8` is above 255, and a value of its model is.
@@ -44,6 +44,79 @@ theorem deep() where Deep(Zero) ==> Deep(Zero) {
 
 theorem throughAName() where named() {
     simp(named)
+}
+
+// The proposition waits for an argument, so nothing shows its side.
+
+fn inABranch(b: Bool) -> Prop {
+    return if b { Small() } else { Zero == Zero }
+}
+
+theorem branch(b: Bool) where inABranch(b) ==> inABranch(b) {
+    intro(h)
+    exact h
+}
+
+fn inAnArm(n: Nat) -> Prop {
+    return match n {
+        Zero => Zero == Zero,
+        Succ(m) => Small(),
+    }
+}
+
+theorem arm(n: Nat) where inAnArm(n) ==> inAnArm(n) {
+    intro(h)
+    exact h
+}
+
+fn inARecursion(xs: List<Nat>) -> Prop {
+    return match xs {
+        Nil => Small(),
+        Cons(x, rest) => inARecursion(rest),
+    }
+}
+
+theorem recursion(xs: List<Nat>) where inARecursion(xs) ==> inARecursion(xs) {
+    intro(h)
+    exact h
+}
+
+theorem argument(p: fn(Prop) -> Prop) where p(Small()) ==> p(Small()) {
+    intro(h)
+    exact h
+}
+
+theorem value(p: fn(Prop) -> Nat) where p(Small()) == p(Small()) {
+    rfl
+}
+
+fn concluded(n: Nat) -> Prop {
+    return match n {
+        Zero => Big(),
+        Succ(m) => Zero == Zero,
+    }
+}
+
+theorem conclusion(n: Nat) where concluded(n) {
+    cases n {
+        Zero => apply Of,
+        Succ(m) => rfl,
+    }
+}
+
+/// A rule with no such quantifier may wait.
+type Upto(n: Nat) -> Prop = enum { Here(n: Nat) where Upto(n) }
+
+fn waits(n: Nat, x: UInt8) -> Prop {
+    return match n {
+        Zero => Low(x),
+        Succ(m) => Upto(m),
+    }
+}
+
+theorem waiting(n: Nat, x: UInt8) where waits(n, x) ==> waits(n, x) {
+    intro(h)
+    exact h
 }
 
 /// The value a rule concludes about is the claim's own.

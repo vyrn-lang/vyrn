@@ -377,6 +377,8 @@ struct Elab<'a> {
     reading: Vec<(ExprId, String)>,
     /// The propositions by rules a premise check is within.
     ruling: Vec<ExprId>,
+    /// The terms [`Elab::over_waiting`] has looked in.
+    waited: std::collections::HashSet<ExprId>,
     /// What each function and theorem takes by its bounds, and what each
     /// type has to give.
     dicts: vyrn_prove::Dicts,
@@ -504,6 +506,7 @@ impl<'a> Elab<'a> {
             stated: Default::default(),
             reading: Vec::new(),
             ruling: Vec::new(),
+            waited: Default::default(),
             dicts: vyrn_prove::Dicts::default(),
             bounded: Vec::new(),
             provided: Vec::new(),
@@ -968,6 +971,7 @@ impl<'a> Elab<'a> {
         match names.into_iter().any(|n| narrowed(self, n)) {
             true => {
                 self.ruling.clear();
+                self.waited.clear();
                 self.over_many_in(ty, false)
             }
             false => Ok(None),
@@ -1015,12 +1019,88 @@ impl<'a> Elab<'a> {
         if let Some(found) = self.over_rules(p, &args)? {
             return Ok(Some(found));
         }
-        // A function's claim that waits for an argument: either side of a
-        // premise may quantify in it.
-        match self.quantifies(p, &mut Vec::new())? {
-            true => Ok(self.held_part(p)),
-            false => Ok(None),
+        self.over_waiting(p)
+    }
+
+    /// [`Elab::over_many`] of the claims within `p`, which waits for an
+    /// argument: a branch, an arm, a step of a recursion, an argument.
+    /// Nothing tells the side of one, so each is a premise and a conclusion.
+    fn over_waiting(&mut self, p: ExprId) -> Res<Option<String>> {
+        if !self.waited.insert(p) {
+            return Ok(None);
         }
+        if self.quantifies(p, &mut Vec::new())? {
+            let found = self.held_part(p);
+            if found.is_some() {
+                return Ok(found);
+            }
+        }
+        let args = self.env.store.spine(p).1;
+        self.over_claims(args)
+    }
+
+    /// [`Elab::over_many`] of each claim within the terms `todo`, as a
+    /// premise and as a conclusion.
+    fn over_claims(&mut self, mut todo: Vec<ExprId>) -> Res<Option<String>> {
+        while let Some(e) = todo.pop() {
+            if !self.waited.insert(e) {
+                continue;
+            }
+            match self.env.store.node(e) {
+                vyrn_logic::Expr::Lam(d, b) => {
+                    let x = self.local(d);
+                    todo.push(self.env.store.instantiate(b, &[x]));
+                    continue;
+                }
+                vyrn_logic::Expr::Let(_, v, b) => {
+                    todo.push(self.env.store.instantiate(b, &[v]));
+                    continue;
+                }
+                vyrn_logic::Expr::Proj(_, _, v) => todo.push(v),
+                vyrn_logic::Expr::Sort(_) | vyrn_logic::Expr::Nat(_) | vyrn_logic::Expr::Str(_) => {
+                    continue
+                }
+                _ => {}
+            }
+            // A claim, or a function that gives one.
+            let (mut claim, mut ty) = (e, self.s().infer(e).map_err(|e| format!("{e:?}"))?);
+            loop {
+                ty = self.s().whnf(ty).map_err(|e| format!("{e:?}"))?;
+                let vyrn_logic::Expr::Pi(d, b) = self.env.store.node(ty) else {
+                    break;
+                };
+                let x = self.local(d);
+                claim = self.env.store.app(claim, x);
+                ty = self.env.store.instantiate(b, &[x]);
+            }
+            if self.is_prop(ty) {
+                for premise in [true, false] {
+                    let found = self.over_many_in(claim, premise)?;
+                    if found.is_some() {
+                        return Ok(found);
+                    }
+                }
+                continue;
+            }
+            let (head, args) = self.env.store.spine(e);
+            if let Some((n, ls)) = self.env.store.head_const(head) {
+                if let Some(c) = self.env.get(n) {
+                    if let Kind::Def { value, .. } = c.kind {
+                        let own = c.params.to_vec();
+                        let ls = self.env.store.levels(ls).to_vec();
+                        let mut value = self.env.store.inst_params(value, &own, &ls);
+                        let mut given = args.iter();
+                        while let vyrn_logic::Expr::Lam(_, b) = self.env.store.node(value) {
+                            let Some(&a) = given.next() else { break };
+                            value = self.env.store.instantiate(b, &[a]);
+                        }
+                        todo.push(value);
+                    }
+                }
+            }
+            todo.extend(args);
+        }
+        Ok(None)
     }
 
     /// [`Elab::over_many`] of `p`, a proposition by its rules at `args`,
@@ -1102,7 +1182,8 @@ impl<'a> Elab<'a> {
             return Ok(over);
         }
         if !claims {
-            return Ok(None);
+            // A value a function gives may still turn on a claim it takes.
+            return self.over_claims(args[1..].to_vec());
         }
         let of = self.s().whnf(args[0]).map_err(|e| format!("{e:?}"))?;
         if self.is_prop(of) {
@@ -1114,11 +1195,7 @@ impl<'a> Elab<'a> {
             }
             return Ok(None);
         }
-        // A claim within a function or a value: nothing here tells its side.
-        match self.quantifies(p, &mut Vec::new())? {
-            true => Ok(self.held_part(p)),
-            false => Ok(None),
-        }
+        self.over_waiting(p)
     }
 
     /// What an equality at the type `t` compares, in `t` or in a field of a
