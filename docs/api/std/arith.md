@@ -1,6 +1,6 @@
 # std/arith
 
-Arithmetic on the logic's naturals.
+Arithmetic on the logic's naturals, proved in Vyrn: the theorems the `ring` and `omega` tactics rest on.
 
 ## Term
 

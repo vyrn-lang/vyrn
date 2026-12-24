@@ -1,0 +1,7 @@
+// The module a_programs_nat_module_names_no_kernel_operation.vyrn imports: its
+// file and its function spell `Nat.add`, which Lean's kernel adds by name.
+import { Nat } from "std/logic"
+
+export fn add(a: Nat, b: Nat) -> Nat {
+    return a
+}

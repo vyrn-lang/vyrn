@@ -50,6 +50,12 @@ fn ground(root: &str) -> Env {
 /// The kernel path of a root module outside std.
 const ROOT: &str = "root";
 
+/// What a program's own module paths start with in the logic. Without it a
+/// file `Nat.vyrn` that declares `add` would name it `Nat.add`, which the
+/// kernel computes as Lean's addition, and a file `std/logic.vyrn` of a
+/// program would name std's declarations.
+const LOCAL: &str = "local";
+
 /// Every theorem of `program` its tactics do not prove, as a refusal at the
 /// theorem's name, and where `traced`, the goals at each tactic and arm.
 ///
@@ -310,7 +316,6 @@ struct Elab<'a> {
     declared: HashMap<*const ast::TypeDecl, Name>,
     /// Each module's path in kernel names, by its key.
     paths: std::cell::RefCell<HashMap<Option<ast::Name>, std::rc::Rc<str>>>,
-    /// The root's module path: `root`, or the module [`library`] reads it as.
     /// The types whose decision of `==` [`Elab::lawful_decision`] is
     /// declaring: a law it proves states `==` on the type, which then
     /// takes no decision.
@@ -334,7 +339,10 @@ struct Elab<'a> {
     /// Each program function the logic made opaque, by its linked name, and
     /// why its body has no meaning there.
     opaque: HashMap<String, String>,
+    /// The root's module path: `root`, or the module [`library`] reads it as.
     root: std::rc::Rc<str>,
+    /// The std root: a module under it is named by its std path.
+    std: Option<String>,
     /// `root` interned, once a theorem is named.
     root_name: Option<Name>,
     /// The type of each local the elaboration made: `FVar(i)` has type
@@ -409,7 +417,12 @@ impl<'a> Elab<'a> {
     fn new(program: &'a Program) -> Elab<'a> {
         // A std module checked on its own is named by its std path, as when
         // a program imports it: std/logic's `Nat` is `std.logic.Nat`.
-        let std = vyrn_frontend::manifest::std_root();
+        // The loader's std root holds the std/logic it linked, which the
+        // playground keeps in memory.
+        let std = match &program.logic {
+            Some(Some(m)) => m.as_str().rsplit_once('/').map(|(dir, _)| dir.to_string()),
+            _ => vyrn_frontend::manifest::std_root(),
+        };
         let key = std::path::Path::new(&program.spellings.root).canonicalize();
         let key = key.map_or_else(
             |_| program.spellings.root.clone(),
@@ -438,6 +451,7 @@ impl<'a> Elab<'a> {
             me: None,
             opaque: HashMap::new(),
             root,
+            std,
             root_name: None,
             lctx: Vec::new(),
             fresh: 0,
@@ -1937,10 +1951,14 @@ impl<'a> Elab<'a> {
         let path: std::rc::Rc<str> = match module {
             None => self.root.clone(),
             Some(key) => {
-                let std = vyrn_frontend::manifest::std_root();
                 let spec =
-                    vyrn_frontend::loader::import_specifier("", key.as_str(), std.as_deref());
-                spec.trim_start_matches("./").replace('/', ".").into()
+                    vyrn_frontend::loader::import_specifier("", key.as_str(), self.std.as_deref());
+                let path = spec.trim_start_matches("./").replace('/', ".");
+                // A local module's specifier is relative.
+                match spec.starts_with('.') {
+                    true => format!("{LOCAL}.{path}").into(),
+                    false => path.into(),
+                }
             }
         };
         self.paths.borrow_mut().insert(module.clone(), path.clone());
