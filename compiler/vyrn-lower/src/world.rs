@@ -575,10 +575,10 @@ impl World {
     /// record invariant where a record the body wrote leaves it, and each
     /// callee's entry facts at its calls, under what the body assumes (the
     /// invariants where a record arrives, its own entry facts where it
-    /// starts) ([`crate::vcgen::obliged`]). The greatest such set: a body
-    /// that fails drops each contract it fails alone, or every one it
-    /// shows where none fails alone, and one the model cannot read drops
-    /// every one it shows. Sound by induction on a run's steps: a record a
+    /// starts) ([`crate::vcgen::obliged`]). A body that fails
+    /// drops each contract it fails to show under all the others, and one
+    /// the model cannot read, or whose proof is past a cap, drops every one
+    /// it shows. Sound by induction on a run's steps: a record a
     /// step reads was handed on by an earlier step that showed it, and a
     /// body's entry facts were shown by the call that entered it. Empty
     /// where a body that runs may be missing.
@@ -664,31 +664,50 @@ impl World {
                     let Some(Some(s)) = self.bodies.get(&id) else {
                         continue;
                     };
-                    let fails = |shows: &Contracts| {
-                        !crate::vcgen::obliged(&s.body, types, &kept, shows).unwrap_or(false)
+                    let shown = |under: &Contracts, shows: &Contracts| {
+                        crate::vcgen::obliged(&s.body, types, under, shows)
                     };
-                    if !fails(&kept) {
+                    let whole = shown(&kept, &kept);
+                    if whole == Some(true) {
                         continue;
                     }
-                    let mut alone: Vec<Item> = match shows.len() {
-                        1 => Vec::new(),
-                        _ => (shows.iter())
-                            .filter(|item| fails(&item.only(&kept)))
-                            .cloned()
-                            .collect(),
-                    };
-                    if alone.is_empty() {
-                        alone = shows;
+                    let mut lost = Vec::new();
+                    let mut groups = vec![&shows[..]];
+                    // Past a cap, a proof of each part would cost the search
+                    // the cap exists to end.
+                    if whole.is_none() {
+                        lost = groups.pop().unwrap_or_default().to_vec();
+                    }
+                    while let Some(group) = groups.pop() {
+                        // Most hold under nothing but themselves, which is
+                        // the quicker proof.
+                        let these = Item::only(group, &kept);
+                        if group.len() < shows.len() && shown(&these, &these) == Some(true) {
+                            continue;
+                        }
+                        match group {
+                            [item] if shows.len() == 1 || shown(&kept, &these) != Some(true) => {
+                                lost.push(item.clone());
+                            }
+                            [_] => {}
+                            _ => {
+                                let (a, b) = group.split_at(group.len() / 2);
+                                groups.extend([a, b]);
+                            }
+                        }
+                    }
+                    if lost.is_empty() {
+                        continue;
                     }
                     // A drop takes effect at once: every later proof
                     // assumes less, and each proof that assumed it is read
                     // again.
-                    for item in &alone {
+                    for item in &lost {
                         item.drop(&mut kept, id);
                     }
                     for &other in &ids {
-                        let (assumes, _) = parts(other, &kept_with(&kept, &alone));
-                        if assumes.iter().any(|a| alone.contains(a)) {
+                        let (assumes, _) = parts(other, &kept_with(&kept, &lost));
+                        if assumes.iter().any(|a| lost.contains(a)) {
                             stands.insert(other, false);
                         }
                     }
@@ -1496,31 +1515,15 @@ impl Item {
         })
     }
 
-    /// `kept` with this contract alone.
-    fn only(&self, kept: &Contracts) -> Contracts {
-        let mut only = Contracts {
+    /// `kept` with the contracts `items` alone.
+    fn only(items: &[Item], kept: &Contracts) -> Contracts {
+        let none = Contracts {
             group: kept.group.clone(),
             instances: Arc::clone(&kept.instances),
             params: Arc::clone(&kept.params),
             ..Contracts::default()
         };
-        match self {
-            Item::Invariant(d, i) => {
-                only.of.insert(d.clone(), vec![i.clone()]);
-            }
-            Item::Entry(f, l) => {
-                only.pre.insert(*f, vec![l.clone()]);
-            }
-            Item::Post(f, when, l) => {
-                let one = vec![l.clone()];
-                let both = match when {
-                    false => (one, Vec::new()),
-                    true => (Vec::new(), one),
-                };
-                only.post.insert(*f, both);
-            }
-        }
-        only
+        kept_with(&none, items)
     }
 
     /// Drops this contract from `kept`, which body `by` failed to show.
@@ -1560,8 +1563,8 @@ impl Item {
     }
 }
 
-/// `kept` with the dropped contracts `gone` back: what a body assumed
-/// before they dropped.
+/// `kept` with the contracts `gone` added: with those it dropped, what a
+/// body assumed before they did.
 fn kept_with(kept: &Contracts, gone: &[Item]) -> Contracts {
     let mut out = kept.clone();
     for item in gone {
