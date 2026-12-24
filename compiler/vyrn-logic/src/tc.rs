@@ -642,6 +642,10 @@ impl<'a> Tc<'a> {
 
     /// `e`, of constant `n`, with `n`'s universe parameters replaced by `ls`.
     fn inst_const(&mut self, n: Name, e: ExprId, ls: LevelsId) -> ExprId {
+        // Most constants have none, and stay as they are.
+        if self.env.store.levels(ls).is_empty() {
+            return e;
+        }
         if let Some(&r) = self.inst_cache.get(&(n, e, ls)) {
             return r;
         }
