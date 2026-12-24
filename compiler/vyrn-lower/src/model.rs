@@ -1987,17 +1987,20 @@ pub fn removed(
     Ok(sliced(ss, slots.test, true))
 }
 
-/// The model of `body` whose goals are the record invariants it must show
-/// ([`Contract`]), each operation wrapping and every other check assumed;
+/// The model of `body` whose goals are those of `shows` it must show, under
+/// what `contracts` gives it ([`Contract`]), each operation wrapping and
+/// every other check assumed;
 /// `None` where it shows none.
 pub fn obligations(
     body: &Body,
     slots: &Slots,
     contracts: &Contracts,
+    shows: &Contracts,
     types: &Types,
 ) -> Result<Option<Vec<Stmt>>, Unfit> {
     let contract = Contract {
         contracts,
+        shows,
         types,
         oblige: true,
     };
@@ -2403,6 +2406,8 @@ impl Contracts {
 #[derive(Clone, Copy)]
 pub struct Contract<'a> {
     pub contracts: &'a Contracts,
+    /// Those of `contracts` a body with `oblige` set shows.
+    pub shows: &'a Contracts,
     pub types: &'a Types,
     pub oblige: bool,
 }
@@ -3761,7 +3766,7 @@ impl Arrays<'_> {
     /// `part`. One the model cannot state fails, so no body shows an
     /// invariant it left unread.
     fn showing(&self, x: usize, part: &str) -> Option<Stmt> {
-        let of = self.contract.map(|c| c.contracts);
+        let of = self.contract.map(|c| c.shows);
         let ps: Vec<Poly> = (self.invariants(of, x, part).into_iter())
             .map(|p| p.unwrap_or(Poly::constant(-1)))
             .collect();
@@ -3871,9 +3876,9 @@ impl Arrays<'_> {
         let mut place = |p: &Place, writes: bool| {
             if writes && Self::held_elsewhere(p) && matches!(p, Place::Field(..)) {
                 broken |= match self.written_decl(p) {
-                    Some(Some(d)) => c.contracts.of.get(&d).is_some_and(|v| !v.is_empty()),
+                    Some(Some(d)) => c.shows.of.get(&d).is_some_and(|v| !v.is_empty()),
                     Some(None) => false,
-                    None => !c.contracts.is_empty(),
+                    None => !c.shows.is_empty(),
                 };
             }
         };
@@ -3944,7 +3949,7 @@ impl Arrays<'_> {
         else {
             return None;
         };
-        let facts = self.contract?.contracts.pre.get(g)?;
+        let facts = self.contract?.shows.pre.get(g)?;
         let arg = |t: &Term| -> Option<Poly> {
             let k = t.name()?.index().checked_sub(1)?;
             let a = match &args.get(k)?.0 {
@@ -4037,7 +4042,7 @@ impl Arrays<'_> {
         let Some((post, when)) = (self.contract)
             .filter(|c| c.oblige)
             .zip(self.body.id)
-            .and_then(|(c, f)| c.contracts.post.get(&f))
+            .and_then(|(c, f)| c.shows.post.get(&f))
         else {
             return Vec::new();
         };

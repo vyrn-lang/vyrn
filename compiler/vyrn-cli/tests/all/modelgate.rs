@@ -421,6 +421,49 @@ fn main() -> Int64 {
     );
 }
 
+/// A record invariant that holds only by another is kept where the body
+/// breaks a third: each is judged under all of them. The model reads
+/// `ys.length - free` as any value, so `mark` shows nothing of `free`.
+#[test]
+fn an_invariant_is_shown_under_the_others() {
+    proves_whole(
+        "type Marks = { xs: Array<Int64>, ys: Array<Int64>, last: Int64, free: Int64 }
+
+fn mark(m: modify Marks, k: Int64) {
+    if k < 0 || k >= m.ys.length - m.free {
+        return
+    }
+    let end = m.ys.length - m.free - 1
+    m.ys[end] = k
+    m.free = m.free + 1
+    m.last = m.ys.length
+}
+
+fn freed(m: Marks) -> Int64 {
+    if m.free > 0 {
+        return m.ys[m.ys.length - m.free]
+    }
+    return 0
+}
+
+fn top(m: Marks) -> Int64 {
+    if m.last > 0 {
+        return m.xs[m.last - 1]
+    }
+    return 0
+}
+
+fn main() -> Int64 {
+    let mut m = Marks { xs: [4, 6], ys: [1, 2], last: 0, free: 0 }
+    mark(m, 0)
+    return top(m) + freed(m)
+}
+",
+        "marks.vyrn",
+        &[("top", 1)],
+    );
+}
+
 fn slot(body: &vyrn_frontend::core::Body, name: &str) -> vyrn_frontend::core::Name {
     let at = (body.names.iter()).position(|n| n.source == name);
     vyrn_frontend::core::Name(at.expect("the name is in the body") as u32)

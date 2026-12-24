@@ -676,8 +676,8 @@ impl World {
                     let Some(Some(s)) = self.bodies.get(&id) else {
                         continue;
                     };
-                    let fails = |only: &Contracts| {
-                        !crate::vcgen::obliged(&s.body, types, only).unwrap_or(false)
+                    let fails = |shows: &Contracts| {
+                        !crate::vcgen::obliged(&s.body, types, &kept, shows).unwrap_or(false)
                     };
                     if !fails(&kept) {
                         continue;
