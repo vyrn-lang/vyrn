@@ -1,0 +1,42 @@
+// A `for` steps its index before it runs its body, so a loop inside the
+// body starts after the index is written: `shared` still knows the index is
+// a position of `names` past its inner loop, and so does `sorted` past the
+// search for each name's place.
+import { print } from "std/io"
+
+/// How many pairs of a name of `names` and a name of `others` are equal.
+fn shared(names: Array<String>, others: Array<String>) -> Int64 {
+    let mut found = 0
+    for n in names {
+        for m in others {
+            if m == n {
+                found = found + 1
+            }
+        }
+    }
+    return found
+}
+
+/// How many names of `names` come after every name before them.
+fn sorted(names: Array<String>) -> Int64 {
+    let mut out: Array<String> = []
+    let mut last = 0
+    for n in names {
+        let mut at = out.length
+        while at > 0 && out[at - 1] > n {
+            at = at - 1
+        }
+        if at == out.length {
+            last = last + 1
+        }
+        out.push(n.copy())
+    }
+    return last
+}
+
+fn main() -> Int64 {
+    let names: Array<String> = ["b", "a", "c"]
+    print(shared(names, names))
+    print(sorted(names))
+    return 0
+}

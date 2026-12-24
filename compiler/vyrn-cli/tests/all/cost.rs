@@ -167,6 +167,13 @@ fn a_whole_body_proof_keeps_an_outer_loops_facts_past_an_inner_loop() {
     holds("nested", "compiler/vyrn-cli/tests/cost/nested.vyrn");
 }
 
+/// A `for` writes its index before its body, so an inner loop starts after the write: `shared`
+/// and `sorted` still know past theirs that the index is a position of `names`.
+#[test]
+fn a_whole_body_proof_keeps_a_for_loops_index_past_an_inner_loop() {
+    holds("forloops", "compiler/vyrn-cli/tests/cost/forloops.vyrn");
+}
+
 /// An array literal of records sets the length of the array it makes: `pairs` ensures
 /// `result.length >= 2`, so `second` reads `pairs()[1]`.
 #[test]

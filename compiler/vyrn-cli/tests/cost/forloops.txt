@@ -1,0 +1,10 @@
+compiler/vyrn-cli/tests/cost/forloops.vyrn
+fn sorted(names: Array<String>) -> Int64
+   32  loop 1   copies `String`
+       loop 1   `push(..)` may allocate when it outgrows its capacity
+fn main() -> Int64
+   38           allocates `Array<String>`
+summary: allocating rows 1 (0 in loops), growing rows 1 (1 in loops), copies 1 (1 in loops), checks kept 0 (0 in loops), checks proved 4 (4 in loops)
+  shared: trap-free: yes, the logic kernel proves its 2 removed checks; kernel: no, `names` is Array<String>, not an integer, Bool or a read array of one
+  sorted: trap-free: yes, the logic kernel proves its 2 removed checks; kernel: no, its effect set is alloc
+  main: trap-free: yes; kernel: no, its effect set is alloc, write-output
