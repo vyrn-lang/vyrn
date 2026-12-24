@@ -6,11 +6,11 @@ import { Card, cardSheet, cardTags, headHtml, imageUrl, plateOf } from "./app/ca
 import { isIndex, articleSection, absoluteUrl, cardOf, withoutSiteName } from "./app/crawler"
 import { siteSheet } from "./app/theme"
 import { historyIsFixture, historyPath, historyCommand, releaseRows, historyError } from "./app/history"
-import { releaseTag, siteOrigin } from "./app/repo"
+import { releaseTag } from "./app/repo"
 import { demoIsFixture, demoPath, demoCommand, demoError } from "./app/demo"
 import { apiModules, apiEntries, apiHref } from "./app/docs"
 import { chapters } from "./app/guide"
-import { moved } from "./app/site"
+import { installTargets, moved, siteOrigin } from "./app/site"
 import { searchRows } from "./app/stdgraph"
 import { packages, packageHref, offerOf, addCommand } from "./app/packages"
 import { features } from "./app/editors"
@@ -57,17 +57,17 @@ fn siteFiles() -> Array<StaticFile> {
         copied("vyrn-dom.js", "web/vyrn-dom.js"),
         copied("vyrn-ui.js", "web/vyrn-ui.js"),
         copied("favicon.svg", "editor/vscode/icons/vyrn.svg"),
-        copied("install.sh", "install.sh"),
-        copied("install.ps1", "install.ps1"),
-        // GitHub Pages serves `.txt` as `text/plain`, so the link shows the script.
-        copied("install.sh.txt", "install.sh"),
-        copied("install.ps1.txt", "install.ps1"),
         written("style.css", siteSheet() ?? ""),
         written(indexName(), indexJsonOf(rows())),
         written(feedName(), feedXml()),
         // `scripts/site-cards.mjs` photographs this page and deletes it.
         written("cards.html", cardSheet(publishedCards(), readFile("site/card.css") ?? "", readFile("site/card.js") ?? "")),
     ]
+    for t in installTargets() {
+        out.push(copied(t.script, t.script))
+        // GitHub Pages serves `.txt` as `text/plain`, so the link shows the script.
+        out.push(copied(t.script + ".txt", t.script))
+    }
     let public = listDir("site/public") ?? []
     for name in consume public {
         if name.endsWith(".js") {

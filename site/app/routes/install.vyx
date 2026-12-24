@@ -1,8 +1,10 @@
 <script>
 import { Head } from "std/ui"
+import { InstallTarget } from "../shape"
 import { pageHeadOf } from "../nav"
 import { shellHtml } from "../code"
-import { hasRelease, releaseTag, InstallTarget, installTargets, installScript } from "../repo"
+import { hasRelease, releaseTag } from "../repo"
+import { installTargets, installScript } from "../site"
 
 export fn head() -> Head {
     return pageHeadOf("/install")
@@ -43,19 +45,12 @@ fn osId(p: InstallTarget) -> String {
 
 /// The `.txt` twin: GitHub Pages serves `.sh` and `.ps1` as downloads.
 fn scriptHref(p: InstallTarget) -> String {
-    if p.id == "windows" {
-        return "/install.ps1.txt"
-    }
-    return "/install.sh.txt"
+    return "/" + p.script + ".txt"
 }
 
 fn scriptDownload(p: InstallTarget) -> String {
-    if p.id == "windows" {
-        return "/install.ps1"
-    }
-    return "/install.sh"
+    return "/" + p.script
 }
-
 </script>
 
 <template>

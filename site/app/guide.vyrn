@@ -5,6 +5,7 @@ import { pages } from content("../content", "./shape", "PageHeader")
 import { areas } from "./site"
 import { PageHeader } from "./shape"
 import { markdownHtml } from "./markdown"
+import { say, siteLink } from "./say"
 import { compared } from "./compared"
 import { comparison } from compared("../compare")
 import { Snippet } from "./snippets"
@@ -154,11 +155,6 @@ export fn sectionLead(s: Section) -> String {
     return ""
 }
 
-/// A page's own links are addresses of the site already.
-fn siteLink(target: String, image: Bool) -> String {
-    return target.copy()
-}
-
 let book: Array<ContentPage<PageHeader>> = pages()
 
 /// Every chapter, in reading order: by area, by group, and by its place in the group.
@@ -228,7 +224,7 @@ export fn chapterNumber(area: String, path: String) -> Int64 {
 /// number of its pages and `{programs}` the number of programs in the book.
 export fn areaIntro(area: String, text: String) -> Markup {
     let counted = text.replace("{pages}", areaChapters(area).length.toString()).replace("{programs}", guideBlocks().length.toString())
-    return TrustedMarkup(markdownHtml(counted, siteLink))
+    return say(counted)
 }
 
 /// A program of the book that shows an export: the chapter and the section that hold

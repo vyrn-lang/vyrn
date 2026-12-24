@@ -1,10 +1,15 @@
 /// What the site is made of: its menu, the areas of its documentation with
 /// their groups in order, the pages no Markdown file holds, and the addresses
 /// that moved. A Markdown page under `content/` names its group in its header.
-import type { Site, MenuRow, Area, Shelf, Group, PageRow, Place, Note } from "./app/shape"
+import type { Site, MenuRow, Area, Shelf, Group, PageRow, Place, Note, InstallTarget } from "./app/shape"
 import type { Moved } from "std/static"
 
 Site {
+    origin: "https://vyrn-lang.github.io/",
+    install: [
+        InstallTarget { id: "unix", name: "macOS & Linux", script: "install.sh", cmd: "curl -fsSL {origin}install.sh | sh" },
+        InstallTarget { id: "windows", name: "Windows", script: "install.ps1", cmd: "powershell -c \"irm {origin}install.ps1|iex\"" },
+    ],
     description: "Vyrn is a systems language with the expressiveness of TypeScript. Write the rule, and the compiler proves it, checks it, or tells you why not. No garbage collector.",
     menu: [
         MenuRow { path: "/guide", label: "Docs" },

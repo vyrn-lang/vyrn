@@ -538,6 +538,7 @@ text	lineAt
 text	colAt
 text	showCps
 text	stringFromBytes
+theme	theme
 tile	mmaInt8
 tile	mmaUInt8
 time	hostNowMillis
@@ -594,6 +595,16 @@ ui	pages
 ui	pagesWith
 ui	pagesClient
 ui	pagesClientWith
+uikit	hintId
+uikit	errorId
+uikit	noted
+uikit	invalid
+uikit	switchRole
+uikit	headOf
+uikit	cellsOf
+uikit	countTo
+uikit	reached
+uikit	initials
 uint32	UInt32.clz
 uint32	UInt32.ctz
 uint32	UInt32.popcount

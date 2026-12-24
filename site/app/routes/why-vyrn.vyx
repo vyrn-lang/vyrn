@@ -2,12 +2,10 @@
 import { Head } from "std/ui"
 import { pageHeadOf } from "../nav"
 import { vyrnHtml } from "../snippets"
-import { Markup } from "std/html"
+import { von } from "std/content"
+import { document } from von("../../why.von")
+import { say } from "../say"
 import { NavLink, Tab } from "std/components"
-
-type NonGoal = { what: String, why: Markup }
-
-type Capability = { id: String, word: String, means: String, refuses: String, html: Markup }
 
 export fn head() -> Head {
     return pageHeadOf("/why-vyrn")
@@ -18,59 +16,20 @@ fn whyCommand() -> String {
     return "vyrn why --cost <file>"
 }
 
-fn nonGoals() -> Array<NonGoal> {
-    return [
-        NonGoal { what: "No garbage collector", why: TrustedMarkup("Collection time is a cost you cannot see in the source. Ownership is declared instead, and memory is reclaimed at a site the compiler can name.") },
-        NonGoal { what: "No async", why: TrustedMarkup("Two colours of function split a library in half. Nothing declares a function async: the compiler infers which functions wait, and <code>await</code> marks each call that does. The host owns the loop; Vyrn owns the state and the logic.") },
-        NonGoal { what: "No macros", why: TrustedMarkup("A generator is ordinary Vyrn that runs at compile time and returns Vyrn source, and <code>vyrn emit-gen</code> prints what it produced. RPC, UI, i18n, OpenAPI and GraphQL are libraries built this way.") },
-        NonGoal { what: "No higher-kinded types", why: TrustedMarkup("The cost lands on every error message, paid by every reader, to serve a few abstractions.") },
-        NonGoal { what: "No inheritance, no metaclasses", why: TrustedMarkup("A protocol states what a type does. A record states what it holds. Nothing needs a third relationship.") },
-        NonGoal { what: "No null", why: TrustedMarkup("Option&lt;T&gt;, Result&lt;T, E&gt;, exhaustive match, and ? propagation. A failure is a value you have to look at.") },
-    ]
-}
-
-fn capabilities() -> Array<Capability> {
-    return [
-        Capability {
-            id: "read",
-            word: "read",
-            means: "The function looks at the value and does not change it.",
-            refuses: "Assigning through the parameter is a compile error, and the caller still owns the value afterwards.",
-            html: vyrnHtml("capRead"),
-        },
-        Capability {
-            id: "modify",
-            word: "modify",
-            means: "The function changes the value in place.",
-            refuses: "The caller keeps the value, changed. No second alias to it may exist while the call runs.",
-            html: vyrnHtml("capModify"),
-        },
-        Capability {
-            id: "consume",
-            word: "consume",
-            means: "The function takes ownership.",
-            refuses: "Naming the value again after the call is a compile error.",
-            html: vyrnHtml("capConsume"),
-        },
-    ]
-}
-
 fn words() -> Array<Tab> {
     let mut out: Array<Tab> = []
-    for c in capabilities() {
+    for c in document().capabilities {
         out.push(Tab { id: c.id.copy(), label: c.word.copy() })
     }
     return out
 }
 
 fn sections() -> Array<NavLink> {
-    return [
-        NavLink { label: "intent", href: "#intent" },
-        NavLink { label: "rules", href: "#rules" },
-        NavLink { label: "ownership", href: "#ownership" },
-        NavLink { label: "non-goals", href: "#refuses" },
-        NavLink { label: "predictability", href: "#predictable" },
-    ]
+    let mut out: Array<NavLink> = []
+    for p in document().parts {
+        out.push(NavLink { label: p.label.copy(), href: "#" + p.id })
+    }
+    return out
 }
 </script>
 
@@ -97,9 +56,9 @@ fn sections() -> Array<NavLink> {
                 </div>
                 <Tabs class="tabset" label="The three words" :tabs="words()">
                     <div class="stage panes">
-                        <TabPane v-for="c in capabilities()" :key="c.id" :id="c.id">
+                        <TabPane v-for="c in document().capabilities" :key="c.id" :id="c.id">
                             <p class="lede pane-lede">{{ c.means }}</p>
-                            <pre class="code" v-html="c.html"></pre>
+                            <pre class="code" v-html="vyrnHtml(c.snippet)"></pre>
                             <p class="refuses">{{ c.refuses }}</p>
                         </TabPane>
                     </div>
@@ -111,9 +70,9 @@ fn sections() -> Array<NavLink> {
         <section class="band" id="refuses">
             <h2>Non-goals</h2>
             <dl class="nongoals">
-                <div v-for="g in nonGoals()" :key="g.what">
+                <div v-for="g in document().nonGoals" :key="g.what">
                     <dt>{{ g.what }}</dt>
-                    <dd v-html="g.why"></dd>
+                    <dd v-html="say(g.why)"></dd>
                 </div>
             </dl>
         </section>

@@ -56,7 +56,7 @@ fn pagesOf(d: Landing, group: String) -> Array<GroupPage> {
 
     <section class="hero">
         <h1 class="display">{{ data.area.label }}</h1>
-        <div class="lede" v-html="areaIntro(data.area.path, data.shelf.intro)"></div>
+        <p class="lede" v-html="areaIntro(data.area.path, data.shelf.intro)"></p>
     </section>
 
     <section class="band" id="pages">
@@ -73,7 +73,7 @@ fn pagesOf(d: Landing, group: String) -> Array<GroupPage> {
 
     <section class="band" v-for="n in data.shelf.notes" :key="n.heading">
         <h2>{{ n.heading }}</h2>
-        <div class="blurb" v-html="areaIntro(data.area.path, n.text)"></div>
+        <p v-html="areaIntro(data.area.path, n.text)"></p>
     </section>
 </main>
 </template>

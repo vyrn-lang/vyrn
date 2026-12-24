@@ -8,7 +8,7 @@ export type Path = String where value.byteLength > 0 && value[0] == '/'
 
 export type Line = String where value.byteLength > 0
 
-export type Site = { export description: Line, export menu: Array<MenuRow>, export areas: Array<Area>, export pages: Array<PageRow>, export moved: Array<Moved> }
+export type Site = { export origin: SiteAddress, export description: Line, export install: Array<InstallTarget>, export menu: Array<MenuRow>, export areas: Array<Area>, export pages: Array<PageRow>, export moved: Array<Moved> }
 
 /// A row of the masthead's menu.
 export type MenuRow = { export path: Path, export label: Line }
@@ -40,3 +40,56 @@ export type Place = { export group: Line, export label: Line }
 export type PageHeader = { export title: Line, export description: Line, export group: Line, export order: Order }
 
 export type Order = Int64 where value >= 1
+
+/// The address the site is served at.
+export type SiteAddress = String where value.byteLength > 0 && value[value.byteLength - 1] == '/'
+
+/// The installer of one kind of system: the file of the repository and the command that
+/// runs it, where `{origin}` is the site's address.
+export type InstallTarget = { export id: Line, export name: Line, export script: Line, export cmd: Line }
+
+/// `site/editors.von`. Every text is Markdown.
+export type EditorsPage = {
+    export title: Line,
+    export lede: Line,
+    export notice: Line,
+    export featuresHeading: Line,
+    export featuresIntro: Line,
+    export featuresCap: Line,
+    export featuresNotice: Line,
+    export features: Array<Feature>,
+    export installHeading: Line,
+    export installIntro: Line,
+    export installNotice: Line,
+    export installCap: Line,
+    export steps: Array<Step>,
+    export otherHeading: Line,
+    export otherIntro: Line,
+    export otherClose: Line,
+}
+
+/// What an editor does, and the file and the declaration that implement it.
+export type Feature = { export name: Line, export what: Line, export path: Line, export symbol: Line }
+
+/// A step of the installation: its command, and what it leaves you with.
+export type Step = { export title: Line, export command: Line, export what: Line }
+
+/// `site/why.von`: the page's sections in order, the words on a parameter, and what
+/// the language leaves out.
+export type WhyPage = { export parts: Array<Part>, export capabilities: Array<Capability>, export nonGoals: Array<NonGoal> }
+
+export type Part = { export id: Line, export label: Line }
+
+export type Capability = { export id: Line, export word: Line, export means: Line, export refuses: Line, export snippet: Line }
+
+export type NonGoal = { export what: Line, export why: Line }
+
+/// `site/bench.von`: the record the page reads, the file of every record, the engines
+/// and the programs.
+export type BenchPage = { export record: Line, export history: Line, export engines: Array<Engine>, export programs: Array<BenchProgram> }
+
+export type Engine = { export key: Line, export name: Line, export tone: Line }
+
+/// A program of the Benchmarks Game, which calls it `game`. `cause` says what makes the
+/// verdict, under `label`; both are empty when there is nothing to explain.
+export type BenchProgram = { export key: Line, export name: Line, export game: Line, export verdict: Line, export label: String, export cause: String }

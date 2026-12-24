@@ -2,7 +2,8 @@
 import { Head } from "std/ui"
 import { pageHeadOf } from "../../nav"
 import { shellHtml } from "../../code"
-import { features, steps, implHref, pageTitle, lede, notice, featuresHeading, featuresIntro, featuresCap, featuresNotice, installHeading, installIntro, installNotice, installCap, otherHeading, otherIntro, otherClose } from "../../editors"
+import { editors, features, implHref } from "../../editors"
+import { filled, say } from "../../say"
 import { areaTree } from "../../docshell"
 import { NavLink, NavNode } from "std/components"
 
@@ -36,17 +37,17 @@ fn sections() -> Array<NavLink> {
 <main class="page docs">
     <DocsTree heading="Tooling" :nodes="tree()"/>
 
-    <PageBar :trail="trail()" current="Editors" :href="pageHref()" :title="pageTitle()"/>
+    <PageBar :trail="trail()" current="Editors" :href="pageHref()" :title="editors().title"/>
 
     <section class="hero" id="what">
-        <h1 class="display">{{ pageTitle() }}</h1>
-        <p class="lede" v-html="lede()"></p>
-        <p class="notice" v-html="notice()"></p>
+        <h1 class="display">{{ editors().title }}</h1>
+        <p class="lede" v-html="say(editors().lede)"></p>
+        <p class="notice" v-html="say(editors().notice)"></p>
     </section>
 
     <section class="band" id="features">
-        <h2>{{ features().length }} {{ featuresHeading() }}</h2>
-        <p>{{ featuresIntro() }}</p>
+        <h2>{{ features().length }} {{ editors().featuresHeading }}</h2>
+        <p>{{ editors().featuresIntro }}</p>
         <div class="scroller">
         <table>
             <thead>
@@ -55,34 +56,34 @@ fn sections() -> Array<NavLink> {
             <tbody>
                 <tr v-for="f in features()" :key="f.name" :data-impl="f.path">
                     <td>{{ f.name }}</td>
-                    <td v-html="f.what"></td>
+                    <td v-html="say(f.what)"></td>
                     <td><a :href="implHref(f)"><code>{{ f.symbol }}</code></a></td>
                 </tr>
             </tbody>
         </table>
         </div>
-        <p class="cap">{{ featuresCap() }}</p>
-        <p class="notice" v-html="featuresNotice()"></p>
+        <p class="cap">{{ editors().featuresCap }}</p>
+        <p class="notice" v-html="say(editors().featuresNotice)"></p>
     </section>
 
     <section class="band" id="get">
-        <h2>{{ installHeading() }}</h2>
-        <p v-html="installIntro()"></p>
+        <h2>{{ editors().installHeading }}</h2>
+        <p v-html="say(editors().installIntro)"></p>
         <ul class="plain">
-            <li v-for="s in steps()" :key="s.title">
+            <li v-for="s in editors().steps" :key="s.title">
                 <strong>{{ s.title }}</strong>
-                <CopyBox :code="shellHtml(s.command)" what="this command"/>
-                <span class="note" v-html="s.what"></span>
+                <CopyBox :code="shellHtml(filled(s.command))" what="this command"/>
+                <span class="note" v-html="say(s.what)"></span>
             </li>
         </ul>
-        <p class="notice" v-html="installNotice()"></p>
-        <p class="cap" v-html="installCap()"></p>
+        <p class="notice" v-html="say(editors().installNotice)"></p>
+        <p class="cap" v-html="say(editors().installCap)"></p>
     </section>
 
     <section class="band" id="other">
-        <h2>{{ otherHeading() }}</h2>
-        <p v-html="otherIntro()"></p>
-        <p>{{ otherClose() }}</p>
+        <h2>{{ editors().otherHeading }}</h2>
+        <p v-html="say(editors().otherIntro)"></p>
+        <p>{{ editors().otherClose }}</p>
     </section>
 
     <PageTurn :nodes="tree()" label="Pages"/>

@@ -1,0 +1,100 @@
+/// The benchmarks page: the record it reads, the engines and the programs, each in the
+/// order the page shows. `game` is the program's name on the Benchmarks Game's site. A
+/// program with nothing to explain has an empty `cause`.
+import type { BenchPage, Engine, BenchProgram } from "./app/shape"
+
+BenchPage {
+    record: "bench/results/2026-10-17.json",
+    history: "bench/results/history.json",
+    engines: [
+        Engine { key: "c", name: "C", tone: "sr-c" },
+        Engine { key: "rust", name: "Rust", tone: "sr-rust" },
+        Engine { key: "js", name: "node", tone: "sr-node" },
+        Engine { key: "bun", name: "bun", tone: "sr-bun" },
+        Engine { key: "vyrn-native", name: "Vyrn native", tone: "sr-vyrn" },
+        Engine { key: "vyrn-wasm", name: "Vyrn wasm", tone: "sr-vyrn sr-wasm" },
+        Engine { key: "vyrn-wasm-opt", name: "Vyrn wasm-opt", tone: "sr-vyrn sr-wasmopt" },
+    ],
+    programs: [
+        BenchProgram {
+            key: "nbody",
+            name: "nbody",
+            game: "nbody",
+            verdict: "a deviation",
+            label: "no vector instructions",
+            cause: "Rust's compiler pairs the inner loop's multiplies into vector instructions, and Vyrn's does not: 103 paired multiplies against 5.",
+        },
+        BenchProgram {
+            key: "spectralnorm",
+            name: "spectral-norm",
+            game: "spectralnorm",
+            verdict: "inside the noise band",
+            label: "",
+            cause: "",
+        },
+        BenchProgram {
+            key: "fannkuch",
+            name: "fannkuch-redux",
+            game: "fannkuchredux",
+            verdict: "at the edge of the band",
+            label: "nothing allocated in the loop",
+            cause: "The loop allocates nothing and checks no index. Where the remaining 152 ms against Rust goes is not yet measured.",
+        },
+        BenchProgram {
+            key: "binarytrees",
+            name: "binary-trees",
+            game: "binarytrees",
+            verdict: "ahead of the band",
+            label: "who allocates the memory",
+            cause: "Both Vyrn builds reuse freed nodes from a free list of their size; the C and Rust entries call the system allocator for every node.",
+        },
+        BenchProgram {
+            key: "fasta",
+            name: "fasta",
+            game: "fasta",
+            verdict: "a deviation",
+            label: "a seed kept in memory",
+            cause: "The random seed lives in a module global, so every byte drawn reads and writes memory where Rust keeps the seed in a register.",
+        },
+        BenchProgram {
+            key: "revcomp",
+            name: "reverse-complement",
+            game: "revcomp",
+            verdict: "a deviation",
+            label: "a capacity check per byte",
+            cause: "Every byte goes in through an append that checks capacity, where Rust writes it into place. C is 2.6 times Rust here.",
+        },
+        BenchProgram {
+            key: "knucleotide",
+            name: "k-nucleotide",
+            game: "knucleotide",
+            verdict: "ahead of the band",
+            label: "faster than C, and why",
+            cause: "Maps carry a hash index, and the key is one number rolled along the sequence, not a fresh piece of text per position.",
+        },
+        BenchProgram {
+            key: "pidigits",
+            name: "pidigits",
+            game: "pidigits",
+            verdict: "inside the noise band",
+            label: "",
+            cause: "",
+        },
+        BenchProgram {
+            key: "mandelbrot",
+            name: "mandelbrot",
+            game: "mandelbrot",
+            verdict: "inside the noise band",
+            label: "the closest six readings here",
+            cause: "Plain floating-point arithmetic with no allocation, so six of the seven readings sit within 17% of C.",
+        },
+        BenchProgram {
+            key: "regexredux",
+            name: "regex-redux",
+            game: "regexredux",
+            verdict: "a deviation",
+            label: "not the same engine on both sides",
+            cause: "Vyrn runs a general regular-expression engine written in Vyrn; the C and Rust entries carry a sixty-line matcher fitted to this corpus.",
+        },
+    ],
+}

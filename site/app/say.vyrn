@@ -1,0 +1,35 @@
+/// The Markdown text of the site's data files, as HTML and as Markdown.
+import { markdownInline } from "./markdown"
+import { installTargets, siteOrigin } from "./site"
+import { Markup, markupString } from "std/html"
+import { assertEq } from "std/assert"
+
+/// One paragraph's Markdown as HTML. A link's target is an address of the site.
+/// `{<id>}` is the install command of the target `id`.
+export fn say(text: String) -> Markup {
+    return TrustedMarkup(markdownInline(filled(text), siteLink))
+}
+
+/// `text` for a Markdown twin, where a link names the whole address.
+export fn sayMarkdown(text: String) -> String {
+    return filled(text).replace("](/", "](" + siteOrigin())
+}
+
+export fn filled(text: String) -> String {
+    let mut out = text.copy()
+    for t in installTargets() {
+        out = out.replace("{" + t.id + "}", t.cmd)
+    }
+    return out
+}
+
+/// A page's own links are addresses of the site already.
+export fn siteLink(target: String, image: Bool) -> String {
+    return target.copy()
+}
+
+test "a data file's text is Markdown, and names an install command by its target" {
+    assertEq(markupString(say("Run `vyrn`, or [install](/install.html) it.")), "Run <code>vyrn</code>, or <a href=\"/install.html\">install</a> it.")
+    assertEq(filled("`{unix}`"), "`" + installTargets()[0].cmd + "`")
+    assertEq(sayMarkdown("[a](/a.html)"), "[a](" + siteOrigin() + "a.html)")
+}

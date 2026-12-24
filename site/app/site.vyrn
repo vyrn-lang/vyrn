@@ -1,12 +1,31 @@
 /// The site's data, `site/site.von`, and what a page's address says about it.
 import { von } from "std/content"
 import { document } from von("../site.von")
-import { Area, MenuRow, PageRow } from "./shape"
+import { Area, InstallTarget, Line, MenuRow, PageRow } from "./shape"
 import { Moved } from "std/static"
 import { assert, assertEq } from "std/assert"
 
 export fn siteDescription() -> String {
     return document().description
+}
+
+/// The address the site is served at.
+export fn siteOrigin() -> String {
+    return document().origin
+}
+
+/// The address of the repository's file `name`, which the site serves too.
+export fn installScript(name: String) -> String {
+    return siteOrigin() + name
+}
+
+export fn installTargets() -> Array<InstallTarget> {
+    let mut out: Array<InstallTarget> = []
+    for t in document().install {
+        let cmd: String = t.cmd.copy()
+        out.push(InstallTarget { id: t.id.copy(), name: t.name.copy(), script: t.script.copy(), cmd: Line(cmd.replace("{origin}", siteOrigin())) })
+    }
+    return out
 }
 
 export fn menu() -> Array<MenuRow> {
@@ -52,4 +71,11 @@ test "a page sits in the area its path is under" {
     if let Some(a) = areaOf("/documents") {
         assertEq(a.path, "")
     }
+}
+
+test "two install commands, and both of them name this site" {
+    let rows = installTargets()
+    assertEq(rows.length, 2)
+    assertEq(rows[0].cmd, "curl -fsSL https://vyrn-lang.github.io/install.sh | sh")
+    assertEq(rows[1].cmd, "powershell -c \"irm https://vyrn-lang.github.io/install.ps1|iex\"")
 }

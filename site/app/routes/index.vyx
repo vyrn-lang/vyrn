@@ -1,8 +1,10 @@
 <script>
 import { Head } from "std/ui"
+import { InstallTarget } from "../shape"
 import { pageHeadOf } from "../nav"
 import { shellHtml } from "../code"
-import { hasRelease, releaseTag, InstallTarget, installTargets } from "../repo"
+import { hasRelease, releaseTag } from "../repo"
+import { installTargets } from "../site"
 import { Markup } from "std/html"
 import { vyrnLine } from "../snippets"
 
