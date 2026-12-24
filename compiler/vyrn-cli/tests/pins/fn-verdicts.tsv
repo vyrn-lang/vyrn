@@ -1896,7 +1896,16 @@ site/app/markdown.vyrn	linksHtml	no, it keeps an index check	no, its effect set 
 site/app/markdown.vyrn	quoted	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, trap
 site/app/markdown.vyrn	readmeHtml	no, it calls `markdownHtml`, which is not trap-free	no, its effect set is alloc, trap
 site/app/markdown.vyrn	readmeUrl	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
-site/app/meta.vyrn		does not check	does not check
+site/app/meta.vyrn	metaOf	yes	no, its effect set is alloc
+site/app/meta.vyrn	blurbLimit	yes	yes, emulated Int64
+site/app/meta.vyrn	blurbFloor	yes	yes, emulated Int64
+site/app/meta.vyrn	blurbFrom	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
+site/app/meta.vyrn	withoutDanglingJoiner	no, it calls `String.trimEnd`, which is not trap-free	no, its effect set is alloc, trap
+site/app/meta.vyrn	stripTags	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
+site/app/meta.vyrn	decodeEntities	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, trap
+site/app/meta.vyrn	collapse	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, trap
+site/app/meta.vyrn	lastSentenceEnd	yes	no, `text` is String, not an integer, Bool or a read array of one
+site/app/meta.vyrn	wordEnd	yes	no, `text` is String, not an integer, Bool or a read array of one
 site/app/nav.vyrn	pageHead	yes	no, its effect set is alloc
 site/app/nav.vyrn	pageHeadWith	yes	no, its effect set is alloc
 site/app/nav.vyrn	pageHeadOf	no, it calls `panic`	no, its effect set is alloc, trap

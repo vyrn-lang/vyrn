@@ -1,7 +1,7 @@
 import { staticName } from "std/static"
 import { escapeHtml, shellHtml, inlineCode } from "./code"
 import { vyrnHtml } from "./snippets"
-import { Entry } from "std/content"
+import { ContentPage } from "std/content"
 import { PageHeader } from "./shape"
 import { areaChapters, chapterAt, blockCode, blockOf, programsOf } from "./guide"
 import { apiEntries, apiKnown, apiModules, exportPhrase } from "./docs"
@@ -190,7 +190,7 @@ fn packagePlate(slug: String) -> Plate {
 }
 
 /// The chapter's first program with what it printed, or its section headings.
-fn chapterPlate(ch: Entry<PageHeader>) -> Plate {
+fn chapterPlate(ch: ContentPage<PageHeader>) -> Plate {
     let mut headings: Array<String> = []
     for s in ch.sections {
         headings.push(s.heading.copy())

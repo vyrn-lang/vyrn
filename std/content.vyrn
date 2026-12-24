@@ -34,15 +34,15 @@ import { assertEq } from "std/assert"
 
 /// A block of a section: Markdown text, or an embedded file by the link's label
 /// and its target as the page writes it.
-export type Block = enum { Prose(String), Embed(String, String) }
+export type ContentBlock = enum { Prose(String), Embed(String, String) }
 
 /// A `##` heading, the fragment that names it, and what stands under it. The
 /// blocks before the first heading are a section with neither.
-export type Section = { export anchor: String, export heading: String, export blocks: Array<Block> }
+export type Section = { export anchor: String, export heading: String, export blocks: Array<ContentBlock> }
 
 /// A page whose header is an `H`: its path, its header, and its sections in order.
 /// `path` is the file's from the directory read, without `.md`: `/guide/values`.
-export type Entry<H> = { export path: String, export header: H, export sections: Array<Section> }
+export type ContentPage<H> = { export path: String, export header: H, export sections: Array<Section> }
 
 /// The document at `path` as `export fn document() -> T`, where `T` is the record
 /// type its value names. The compiler checks the text of the document itself,
@@ -115,7 +115,7 @@ type PageFile = { path: String, file: String, src: String, read: PageText }
 
 /// The pages under the directory `dir`, sorted by path. `header` is the record
 /// type of a page's header, which the module `from` exports. The generated
-/// module exports `pages() -> Array<Entry<header>>`.
+/// module exports `pages() -> Array<ContentPage<header>>`.
 export gen fn content(dir: String, from: String, header: String) -> Code {
     let mut found: Array<Code> = []
     let mut faults = vyrn""
@@ -132,10 +132,10 @@ export gen fn content(dir: String, from: String, header: String) -> Code {
     return vyrn"""
         \{faults}
         import { \{name(header)} } from \{from}
-        import { Entry, Section, Block } from "std/content"
+        import { ContentPage, Section, ContentBlock } from "std/content"
 
         /// Every page, sorted by path.
-        export fn pages() -> Array<Entry<\{name(header)}>> {
+        export fn pages() -> Array<ContentPage<\{name(header)}>> {
             return [\{join(found, vyrn", ")}]
         }
         """
@@ -203,7 +203,7 @@ gen fn pageCode(p: PageFile, header: String) -> Code {
         }
         sections.push(vyrn"Section { anchor: \{s.anchor}, heading: \{s.heading}, blocks: [\{join(blocks, vyrn", ")}] }")
     }
-    return vyrn"Entry { path: \{p.path}, header: \{name(header)} { \{join(fields, vyrn", ")} }, sections: [\{join(sections, vyrn", ")}] }"
+    return vyrn"ContentPage { path: \{p.path}, header: \{name(header)} { \{join(fields, vyrn", ")} }, sections: [\{join(sections, vyrn", ")}] }"
 }
 
 /// Reads the text of a page. A line keeps its 1-based number.
@@ -309,7 +309,7 @@ fn slugOf(text: String) -> String {
 }
 
 /// A block that is one link to a file embeds it; any other is text.
-fn blockOf(text: String) -> Block {
+fn blockOf(text: String) -> ContentBlock {
     let mid = text.indexOf("](") ?? 0
     if mid == 0 || !text.startsWith("[") || !text.endsWith(")") || (text.indexOf(")") ?? 0) != text.byteLength - 1 {
         return Prose(text.copy())

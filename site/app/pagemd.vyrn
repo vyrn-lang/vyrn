@@ -1,4 +1,4 @@
-import { Block, Entry } from "std/content"
+import { ContentBlock, ContentPage } from "std/content"
 import { PageHeader } from "./shape"
 import { chapters, chapterAt, programOf, blockOf, blockSource } from "./guide"
 import { apiModules, apiEntries, apiIntro, apiHref, apiPath } from "./docs"
@@ -83,7 +83,7 @@ fn graphMd() -> String {
     return collapse(out + "\n") + trailer(absolute("/docs/graph.html"))
 }
 
-fn chapterMd(p: Entry<PageHeader>) -> String {
+fn chapterMd(p: ContentPage<PageHeader>) -> String {
     let mut out = "# \{p.header.title}\n\n\{p.header.description}\n"
     for s in p.sections {
         out = out + "\n## \{s.heading}\n\n"

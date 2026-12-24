@@ -414,10 +414,10 @@ fn a_markdown_page_loads_with_a_typed_header() {
     .unwrap();
     std::fs::write(
         dir.join("app.vyrn"),
-        "import { content, Block } from \"std/content\"\n\
+        "import { content, ContentBlock } from \"std/content\"\n\
          import { pages } from content(\"./pages\", \"./shape\", \"Header\")\n\
          import { print } from \"std/io\"\n\
-         fn show(b: Block) -> String {\n    return match b {\n\
+         fn show(b: ContentBlock) -> String {\n    return match b {\n\
          Prose(text) => \"text \" + text,\n\
          Embed(label, target) => \"file \" + label + \" \" + target,\n}\n}\n\
          fn main() -> Int64 {\n    for p in pages() {\n\

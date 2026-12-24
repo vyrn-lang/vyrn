@@ -27,10 +27,10 @@ value a `where` clause refuses are errors in the `.md` file. A `##` line
 starts a section. A blank line ends a block, and a block that is one link to
 a file, by a path from the page, embeds that file: the program decides how.
 
-## Block
+## ContentBlock
 
 ```vyrn
-type Block = enum { Prose(String), Embed(String, String) }
+type ContentBlock = enum { Prose(String), Embed(String, String) }
 ```
 
 A block of a section: Markdown text, or an embedded file by the link's label
@@ -39,16 +39,16 @@ and its target as the page writes it.
 ## Section
 
 ```vyrn
-type Section = { anchor: String, heading: String, blocks: Array<Block> }
+type Section = { anchor: String, heading: String, blocks: Array<ContentBlock> }
 ```
 
 A `##` heading, the fragment that names it, and what stands under it. The
 blocks before the first heading are a section with neither.
 
-## Entry
+## ContentPage
 
 ```vyrn
-type Entry = { path: String, header: H, sections: Array<Section> }
+type ContentPage = { path: String, header: H, sections: Array<Section> }
 ```
 
 A page whose header is an `H`: its path, its header, and its sections in order.
@@ -81,4 +81,4 @@ fn content(dir: String, from: String, header: String) -> Code
 
 The pages under the directory `dir`, sorted by path. `header` is the record
 type of a page's header, which the module `from` exports. The generated
-module exports `pages() -> Array<Entry<header>>`.
+module exports `pages() -> Array<ContentPage<header>>`.

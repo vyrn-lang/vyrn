@@ -1,6 +1,6 @@
 import { guideCode } from "./guidecode"
 import { guideBlocks, guideSrc, guideLines, guideUses, guidePlayable, guideOutput } from guideCode("../guide")
-import { content, Entry, Section, Block } from "std/content"
+import { content, ContentPage, Section, ContentBlock } from "std/content"
 import { pages } from content("../content", "./shape", "PageHeader")
 import { areas } from "./site"
 import { PageHeader } from "./shape"
@@ -82,7 +82,7 @@ export fn blockCode(id: String) -> Markup {
 }
 
 /// The id of the program a block shows.
-export fn programOf(b: Block) -> Option<String> {
+export fn programOf(b: ContentBlock) -> Option<String> {
     return match b {
         Prose(text) => None,
         Embed(label, target) => stemOf(target, ".vyrn"),
@@ -90,7 +90,7 @@ export fn programOf(b: Block) -> Option<String> {
 }
 
 /// The name of the comparison a block shows.
-fn comparedIn(b: Block) -> Option<String> {
+fn comparedIn(b: ContentBlock) -> Option<String> {
     return match b {
         Prose(text) => None,
         Embed(label, target) => stemOf(target, ".md"),
@@ -159,11 +159,11 @@ fn siteLink(target: String, image: Bool) -> String {
     return target.copy()
 }
 
-let book: Array<Entry<PageHeader>> = pages()
+let book: Array<ContentPage<PageHeader>> = pages()
 
 /// Every chapter, in reading order: by area, by group, and by its place in the group.
-export fn chapters() -> Array<Entry<PageHeader>> {
-    let mut out: Array<Entry<PageHeader>> = []
+export fn chapters() -> Array<ContentPage<PageHeader>> {
+    let mut out: Array<ContentPage<PageHeader>> = []
     for a in areas() {
         for p in areaChapters(a.path) {
             out.push(p.copy())
@@ -173,8 +173,8 @@ export fn chapters() -> Array<Entry<PageHeader>> {
 }
 
 /// The chapters of the area at `area`, in reading order.
-export fn areaChapters(area: String) -> Array<Entry<PageHeader>> {
-    let mut out: Array<Entry<PageHeader>> = []
+export fn areaChapters(area: String) -> Array<ContentPage<PageHeader>> {
+    let mut out: Array<ContentPage<PageHeader>> = []
     for a in areas() {
         if a.path == area {
             for g in a.groups {
@@ -188,8 +188,8 @@ export fn areaChapters(area: String) -> Array<Entry<PageHeader>> {
 }
 
 /// The chapters of one group of an area, in reading order.
-export fn groupChapters(area: String, group: String) -> Array<Entry<PageHeader>> {
-    let mut out: Array<Entry<PageHeader>> = []
+export fn groupChapters(area: String, group: String) -> Array<ContentPage<PageHeader>> {
+    let mut out: Array<ContentPage<PageHeader>> = []
     for p in book {
         if p.header.group == group && p.path.startsWith(area + "/") {
             out.push(p.copy())
@@ -199,7 +199,7 @@ export fn groupChapters(area: String, group: String) -> Array<Entry<PageHeader>>
 }
 
 /// The chapter at `path`.
-export fn chapterAt(path: String) -> Option<Entry<PageHeader>> {
+export fn chapterAt(path: String) -> Option<ContentPage<PageHeader>> {
     for p in book {
         if p.path == path {
             return Some(p.copy())
@@ -208,7 +208,7 @@ export fn chapterAt(path: String) -> Option<Entry<PageHeader>> {
     return None
 }
 
-export fn chapterBlurb(p: Entry<PageHeader>) -> String {
+export fn chapterBlurb(p: ContentPage<PageHeader>) -> String {
     return blurbFrom(markupString(inlineCode(p.header.description)), "")
 }
 

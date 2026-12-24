@@ -1,6 +1,6 @@
 <script>
 import { Head, PageError, ParamQuery, notFound, paramQuery } from "std/ui"
-import { Entry, Section } from "std/content"
+import { ContentPage, Section } from "std/content"
 import { staticHref } from "std/static"
 import { pageHeadWith } from "../../nav"
 import { areaChapters, chapterAt, chapterBlurb, chapterNumber, chapters, sectionBody, sectionSpecs } from "../../guide"
@@ -12,7 +12,7 @@ import { TreeGroup, Pager, areaTree, pagerFor } from "../../docshell"
 import { Icon } from "../../icons"
 params { area: String, page: String }
 
-type AreaPage = { area: Area, shelf: Shelf, page: Entry<PageHeader> }
+type AreaPage = { area: Area, shelf: Shelf, page: ContentPage<PageHeader> }
 
 export fn head(d: AreaPage) -> Head {
     return pageHeadWith(d.page.header.title + " — " + d.shelf.suffix, chapterBlurb(d.page))
