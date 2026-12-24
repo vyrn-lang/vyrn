@@ -29,6 +29,8 @@ let last = 0;
 let pending = "";
 chrome.on("error", gone);
 chrome.on("exit", (code) => gone(new Error(`the browser exited with ${code}`)));
+// A write to a browser that did not start fails too; the browser's own error says why.
+chrome.stdio[3].on("error", () => {});
 chrome.stdio[4].setEncoding("utf8").on("data", (chunk) => {
   const messages = (pending + chunk).split("\0");
   pending = messages.pop();
