@@ -1110,10 +1110,9 @@ pub fn island_verdicts(
         // generator module by its key.
         let root = crate::loader::normalize(root);
         let std_root = opts.std_root.as_deref();
-        let std_dir = std_root.map(crate::loader::normalize);
-        let beside = (std_dir.as_deref())
-            .filter(|std| (root.strip_prefix(*std)).is_some_and(|rest| rest.starts_with('/')))
-            .unwrap_or(&root);
+        let std_dir =
+            (std_root.filter(|_| crate::loader::in_std(&root, opts))).map(crate::loader::normalize);
+        let beside = std_dir.as_deref().unwrap_or(&root);
         let dir = beside.rsplit_once('/').map_or("", |(d, _)| d);
         let spec = crate::loader::import_specifier(dir, &site.island.grammar, std_root);
         let at = format!("{dir}/{ISLAND_ROOT}.{}.vyrn", spec.replace(['/', '.'], "_"));
