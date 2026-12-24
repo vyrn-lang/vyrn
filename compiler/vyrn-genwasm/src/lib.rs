@@ -492,7 +492,10 @@ fn wrapper_program(program: &Program) -> Option<Program> {
                 true => Some(Expr::var(format!("@reflected{i}"), 0)),
                 false => at_type(argv(i + 1 - reflected(f)), &par.ty, parse.as_deref()),
             })
-            .collect::<Option<Vec<_>>>()?;
+            .collect::<Option<Vec<_>>>();
+        // The load links `Int64.parse` where the root's own generators need it, and a
+        // call names one of those: an imported generator without it is not the target.
+        let Some(args) = args else { continue };
         let call = Expr::call(&f.name, args, 0);
         let code = match returns_code(f) {
             true => call,
