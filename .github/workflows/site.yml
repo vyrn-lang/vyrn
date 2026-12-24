@@ -60,6 +60,15 @@ jobs:
         working-directory: compiler
         run: cargo build --release -p vyrn-cli
 
+      - name: Pinned downloads
+        # Each file is named by its hash in vyrn.lock and checked on every read.
+        # actions/cache@v6.1.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.vyrn/cache/sha256
+          key: vyrn-pins-${{ hashFiles('**/vyrn.lock') }}
+          restore-keys: vyrn-pins-
+
       - name: The repository's own history
         # Before the export, which refuses to publish without this file.
         run: |
