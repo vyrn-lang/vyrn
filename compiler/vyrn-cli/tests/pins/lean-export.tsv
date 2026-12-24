@@ -18,6 +18,7 @@ compiler/vyrn-cli/tests/check/a_split_reads_a_field_its_arm_binds.vyrn	exported	
 compiler/vyrn-cli/tests/check/a_strings_eq_and_hash_are_lawful.vyrn	exported	2	80	105
 compiler/vyrn-cli/tests/check/a_tactic_names_its_own_modules_function_first.vyrn	exported	1	5	13
 compiler/vyrn-cli/tests/check/a_theorem_cites_a_theorem_an_imported_impl_proves.vyrn	exported	2	13	23
+compiler/vyrn-cli/tests/check/a_theorem_over_a_decided_type_applies_at_a_type_of_its_own_equality.vyrn	exported	2	44	61
 compiler/vyrn-cli/tests/check/a_theorem_quantifies_over_a_fixed_width_integer.vyrn	exported	7	18	29
 compiler/vyrn-cli/tests/check/a_theorem_reads_a_function_parameter_a_lambda_and_a_forall.vyrn	exported	2	215	251
 compiler/vyrn-cli/tests/check/a_theorem_reads_a_record_and_an_option_of_the_program.vyrn	exported	2	7	14

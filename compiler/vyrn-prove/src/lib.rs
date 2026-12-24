@@ -1166,6 +1166,15 @@ impl Prover<'_> {
                 if self.s.store().level_is_zero(sort) {
                     continue;
                 }
+                // A type gives the decision of its own `==`.
+                if let Expr::Pi(ty, _) = self.s.store().node(at) {
+                    if dec_eq_type(&mut self.s, ty) == Some(at) {
+                        if let Some(dec) = dec_eq(&mut self.s, ty) {
+                            m.matches(self.s.store(), x, dec);
+                            continue;
+                        }
+                    }
+                }
                 for &(_, hx) in &g.hyps {
                     let t = self.s.infer(hx);
                     if self.kernel(g, t)? == at {
