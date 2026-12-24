@@ -7440,17 +7440,19 @@ fn link(
                 errors.push(load_error(&m.key, root_key, f.line, rule));
             }
         }
+        let methods = (m.program.impls.iter()).flat_map(|i| i.methods.iter().chain(&i.places));
+        for f in m.program.functions.iter().chain(methods) {
+            let clauses = f.params.iter().filter_map(|p| p.effects.as_ref());
+            for words in clauses.chain([&f.effects]) {
+                if let Some(word) = crate::effects::unknown_word(words) {
+                    let rule = rule!(UnknownEffect, name = f.name, word);
+                    errors.push(load_error(&m.key, root_key, f.line, rule));
+                }
+            }
+        }
         for f in (m.program.functions.iter()).filter(|f| f.is_intrinsic) {
             if outside_std() {
                 let rule = rule!(IntrinsicOutsideStd, name = f.name);
-                errors.push(load_error(&m.key, root_key, f.line, rule));
-            }
-            for w in f
-                .effects
-                .iter()
-                .filter(|w| crate::effects::Effect::of_word(w).is_none())
-            {
-                let rule = rule!(UnknownEffect, name = f.name, word = w);
                 errors.push(load_error(&m.key, root_key, f.line, rule));
             }
             intrinsic_names.insert(&f.name);

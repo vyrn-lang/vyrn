@@ -1338,6 +1338,7 @@ fn seeded<'a>(
                 }
                 b.body.names[n.index()].borrow_kind = param_borrow(p.capability, &p.name, false);
                 b.body.names[n.index()].mutable = p.capability == Capability::Modify;
+                b.body.names[n.index()].most = p.most();
                 b.body.names[n.index()].binder = Spelled::binder(p.line, p.col, &p.name);
                 b.frame.scope.push((p.name.to_string(), n));
                 b.keyed(n, p.id());
@@ -1907,6 +1908,7 @@ impl<'a> Builder<'a> {
                 promises: Vec::new(),
                 stmts: Vec::new(),
                 lambdas: Vec::new(),
+                bounds: Vec::new(),
                 cands: Vec::new(),
                 loop_buffers: Vec::new(),
                 unbound_drops: Vec::new(),
@@ -1949,6 +1951,7 @@ impl<'a> Builder<'a> {
             heap,
             borrow: heap && !releases,
             borrow_kind: None,
+            most: None,
             line,
             binder: None,
             value_col: 0,
@@ -6732,6 +6735,7 @@ impl<'a> Builder<'a> {
                 promises: Vec::new(),
                 stmts: Vec::new(),
                 lambdas: Vec::new(),
+                bounds: Vec::new(),
                 cands: Vec::new(),
                 loop_buffers: Vec::new(),
                 unbound_drops: Vec::new(),
@@ -6763,8 +6767,9 @@ impl<'a> Builder<'a> {
                 continue;
             };
             let info = &outer.names[n.index()];
-            let (source, ty) = (info.source.clone(), info.ty.clone());
+            let (source, ty, most) = (info.source.clone(), info.ty.clone(), info.most);
             let m = self.name(&source, ty, false, *line);
+            self.body.names[m.index()].most = most;
             // A capture is the enclosing frame's; the kernel refuses a take.
             self.body.names[m.index()].borrow_kind = Some(BorrowKind::Capture);
             self.frame.scope.push((source, m));
@@ -8667,6 +8672,18 @@ impl<'a> Builder<'a> {
         };
         let program = self.program;
         let params = callee_fn.map(|id| &program.functions[id.index()].params);
+        for (p, a) in params.into_iter().flatten().zip(args) {
+            if let Some(most) = p.most() {
+                let given = self.given_fn(a)?;
+                self.body.bounds.push(vyrn_frontend::effects::Bound {
+                    callee: name.into(),
+                    param: p.name.clone(),
+                    line,
+                    most,
+                    given,
+                });
+            }
+        }
         let param_ty = |k: usize| match params {
             Some(ps) => ps.get(k).map(|p| &p.ty),
             None => payload.get(k),
@@ -8972,6 +8989,25 @@ impl<'a> Builder<'a> {
             return Vec::new();
         }
         out
+    }
+
+    /// The function the argument `a` gives a parameter with an `effects` clause.
+    fn given_fn(&self, a: &Expr) -> Result<vyrn_frontend::effects::Given, Gap> {
+        use vyrn_frontend::effects::Given;
+        Ok(match a {
+            Expr::Lambda { line, col, .. } => {
+                Given::Lambda(lambda_spelling(&self.body.name, *line, *col).into())
+            }
+            Expr::Var { name, .. } => match self.lookup(name) {
+                Some(n) => {
+                    let info = &self.body.names[n.index()];
+                    (info.most).map_or_else(|| Given::Value(info.ty.clone()), Given::Within)
+                }
+                None if self.declared(name).is_some() => Given::Fn(name.as_str().into()),
+                None => Given::Value(self.ty_of(a)?.into_owned()),
+            },
+            _ => Given::Value(self.ty_of(a)?.into_owned()),
+        })
     }
 
     /// Whether a bare name no binding holds is a nullary constructor: `None`
@@ -10522,6 +10558,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     }
     let alone: Vec<&Body> = (inits.iter()).filter_map(|e| e.3.as_ref().ok()).collect();
     let mut waiting: Vec<Refusal> = Vec::new();
+    let mut bounds: Vec<Refusal> = Vec::new();
     let mut waiting_values = Vec::new();
     let named = crate::fact_flow::predicates(program, own.proto.types(), tops.iter().map(|t| t.1));
     use crate::effects::judge_built;
@@ -10613,11 +10650,12 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
             for ((job, at), (_, frames)) in served_jobs.clone().zip(served_at).zip(&late) {
                 foreign[*at..*at + frames.len()].fill(lazy(job.module()));
             }
-            // The waiting rules over every frame, built, served or alone. The
-            // memo keeps none of their refusals, because they read the judgment.
+            // The waiting rules and the bounds of `effects` clauses over every frame, built,
+            // served or alone. The memo keeps none of their refusals, because they read the
+            // judgment.
             let mut rules =
                 |i: usize, at: Waiting, file: &Option<vyrn_frontend::ast::Name>, body: &str| {
-                    for (line, rule) in judged.wait_rules(i, at, &foreign) {
+                    let say = |out: &mut Vec<Refusal>, line: usize, rule: Rule| {
                         let mut d =
                             Diagnostic::refusal(line, 0, "check", rule).in_file(file.clone());
                         // A callee of `std/task` is linked as `task$sleep`.
@@ -10627,13 +10665,19 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                             let o = &r.diagnostic;
                             (&o.file, o.line, &o.message) == (&d.file, d.line, &d.message)
                         };
-                        if !waiting.iter().any(same) {
+                        if !out.iter().any(same) {
                             let body = body.to_string();
-                            waiting.push(Refusal {
+                            out.push(Refusal {
                                 diagnostic: d,
                                 body,
                             });
                         }
+                    };
+                    for (line, rule) in judged.wait_rules(i, at, &foreign) {
+                        say(&mut waiting, line, rule);
+                    }
+                    for (line, rule) in judged.bound_rules(i) {
+                        say(&mut bounds, line, rule);
                     }
                 };
             for (i, b) in refs.iter().enumerate() {
@@ -10659,7 +10703,14 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
             )
         },
     );
+    // A frame of std refuses what the program's own call into it already names.
+    let std = std_keys(program);
+    let own_call = |r: &Refusal| (r.diagnostic.file.as_deref()).is_none_or(|f| !std.contains(f));
+    if bounds.iter().any(own_call) {
+        bounds.retain(own_call);
+    }
     r.kernel.extend(waiting);
+    r.kernel.extend(bounds);
     drop((tops, late));
     w.reached = reached;
     w.allocating = allocating;

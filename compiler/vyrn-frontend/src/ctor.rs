@@ -567,6 +567,7 @@ fn derived_member(
         col: 0,
         id: Id::NEW,
         clause: None,
+        effects: None,
     }];
     for (j, t) in sig.params.iter().enumerate() {
         let name = (sig.names.get(j).cloned()).unwrap_or_else(|| match sig.params.len() {
@@ -585,6 +586,7 @@ fn derived_member(
             col: 0,
             id: Id::NEW,
             clause: None,
+            effects: None,
         });
     }
     // A member of two values pairs the other operand's fields with the

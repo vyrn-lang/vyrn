@@ -1848,6 +1848,9 @@ pub struct Param {
     /// before it, which every call checks and the body assumes
     /// ([`crate::core::check::clauses`]).
     pub clause: Option<Expr>,
+    /// The words of an `effects` clause after a `fn` type, as written: the most a
+    /// function given here may do ([`crate::effects::Bound`]).
+    pub effects: Option<Vec<String>>,
 }
 
 /// A type. A validated type is a [`Type::Named`] whose [`TypeDecl`] carries the
@@ -3600,7 +3603,13 @@ impl Param {
             line: 0,
             col: 0,
             clause: None,
+            effects: None,
         }
+    }
+
+    /// The most a function given to this parameter may do, by its `effects` clause.
+    pub fn most(&self) -> Option<crate::effects::Effects> {
+        self.effects.as_deref().map(crate::effects::clause)
     }
 
     pub fn id(&self) -> NodeId {
