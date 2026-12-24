@@ -1,0 +1,75 @@
+// The cases of `web/test/dom.test.mjs`. Node imports their names; the page runs
+// them.
+//
+// Each case runs in the page on a mount of its own and answers `[got, want]`
+// pairs by name. In scope: `h(tag, attrs, ...kids)` builds a node (`key` is its
+// key, `@event` its handler and payload), `show(tree)` renders, `$` queries the
+// mount, `noted()` reads the handler log, `effects` is the effect registry.
+export const cases = {
+  "an input beside a keyed list keeps focus and text"({ h, show, $ }) {
+    const view = (...keys) =>
+      h("div", {}, h("input", {}), ...keys.map((k) => h("p", { key: k }, k)));
+    show(view("a", "b"));
+    const input = $("input");
+    input.focus();
+    input.value = "typed";
+    show(view("c", "b", "a"));
+    return {
+      "the same element": [$("input") === input, true],
+      focus: [document.activeElement === input, true],
+      text: [$("input").value, "typed"],
+      list: [$("div").textContent, "cba"],
+    };
+  },
+
+  "a keyed row keeps its element across a move"({ h, show, $ }) {
+    const view = (...keys) => h("ul", {}, ...keys.map((k) => h("li", { key: k }, k)));
+    show(view("a", "b", "c", "d"));
+    const [a, b, c, d] = $("ul").children;
+    show(view("d", "b", "x", "a"));
+    const after = [...$("ul").children];
+    return {
+      order: [$("ul").textContent, "dbxa"],
+      elements: [after[0] === d && after[1] === b && after[3] === a, true],
+      gone: [c.isConnected, false],
+    };
+  },
+};
+
+// Runs in the page: every case in turn, then the results back to the server.
+async function drive() {
+  const { mount } = await import("/vyrn-dom.js");
+  const wasm = await (await fetch("/app.wasm")).arrayBuffer();
+  const h = (tag, attrs, ...kids) => ({
+    El: [
+      tag,
+      Object.entries(attrs).map(([n, v]) =>
+        n === "key" ? { Key: v } : n[0] === "@" ? { On: [n.slice(1), ...v] } : { A: [n, v] }),
+      kids.map((k) => (typeof k === "string" ? { Text: k } : k)),
+    ],
+  });
+  const results = {};
+  for (const [name, run] of Object.entries(cases)) {
+    const root = document.body.appendChild(document.createElement("div"));
+    try {
+      const effects = {};
+      const app = await mount(wasm.slice(0), root, { effects });
+      const show = (tree) => {
+        app.exports.show(JSON.stringify(tree));
+        app.rerender();
+      };
+      results[name] = await run({
+        h, show, app, effects, root,
+        $: (s) => root.querySelector(s),
+        noted: () => app.exports.noted(),
+      });
+      app.destroy();
+    } catch (e) {
+      results[name] = { "runs to its end": [String(e), "no error"] };
+    }
+    root.remove();
+  }
+  await fetch("/results", { method: "POST", body: JSON.stringify(results) });
+}
+
+if (globalThis.document) await drive();

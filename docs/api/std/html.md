@@ -148,14 +148,13 @@ mount root (`[]` the root, `[2, 0]` the first child of its third child).
 Each vnode maps to one DOM node, so a vnode index is a `childNodes` index.
 
 Each op's path is valid against the DOM as patched by every earlier op:
-  - A kind or tag change is one `OpReplace`; otherwise a node's own ops come
-    before its children's.
-  - Positional children: diff the common prefix, `OpRemove` the surplus
-    high to low, then `OpInsert` the new tail low to high.
-  - Keyed children (as `patchKeyed` in `web/vyrn-dom.js`): `OpRemove` dropped
-    keys high to low; then, left to right, `OpInsert` new keys and `OpMove`
-    reused ones (always leftward); then diff matched children at their final
-    indices.
+  - A kind or tag change is one `OpReplace`.
+  - Children pair up by key, or by having none: from the front while the
+    two lists agree, then from the back, then the nth child of a key left
+    in the middle with the nth of that key. `OpRemove` drops the unpaired
+    old children high to low; then, left to right, `OpInsert` adds the
+    unpaired new ones and `OpMove` moves the fewest paired ones that give
+    the new order. Each pair is diffed last, at its final index.
 
 ## diff
 

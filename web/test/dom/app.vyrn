@@ -1,0 +1,39 @@
+/// The client `web/test/dom.test.mjs` mounts. Its view is whatever tree `show`
+/// was last given, so each case writes its own trees and drives the real diff.
+import { diff, empty, Html } from "std/html"
+
+let mut tree: Html = Empty
+let mut lastTree: Html = Empty
+let mut log: String = ""
+
+/// Makes the JSON tree `arg` the view.
+export extern fn show(arg: String) {
+    tree = match fromJson<Html>(arg) {
+        Valid(h) => h,
+        Invalid(_) => empty(),
+    }
+}
+
+/// Appends `arg` to the log.
+export extern fn note(arg: String) {
+    log = "\{log}\{arg};"
+}
+
+export extern fn noted() -> String {
+    return log.copy()
+}
+
+export extern fn vyrnView() -> String {
+    return toJson(tree)
+}
+
+export extern fn vyrnPatch() -> String {
+    let next = tree.copy()
+    let ops = diff(lastTree, next)
+    lastTree = next
+    return toJson(ops)
+}
+
+fn main() -> Int64 {
+    return 0
+}
