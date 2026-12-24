@@ -2,13 +2,16 @@
 //! contradict each other. Such a clause is accepted, and every fact under it
 //! holds of no value, so a proof that assumes it shows nothing.
 //!
-//! The search is [`crate::vcgen`]'s, over each declaration's own comparisons,
-//! its parameters' types included. It warns only where it finds a
+//! [`Sample`] looks for values that pass first. Where it finds none, the search
+//! is [`crate::vcgen`]'s, over each declaration's own comparisons, its
+//! parameters' types included. It warns only where it finds a
 //! certificate, so a contradiction it misses is silent and no clause that
 //! some value passes is warned of. A theorem's premises are not read: a lemma
 //! from premises that cannot hold together is a proof by contradiction.
 
-use vyrn_frontend::ast::{Capability, Function, Name as ModuleKey, Program, Type, TypeDecl};
+use vyrn_frontend::ast::{
+    BinOp, Capability, Expr, Function, Name as ModuleKey, Param, Program, Type, TypeDecl, UnOp,
+};
 use vyrn_frontend::core::check::{self, Atom, Ensures, Operand, Side};
 use vyrn_frontend::core::{Lit, Name, Val};
 use vyrn_frontend::diagnostics::Diagnostic;
@@ -27,10 +30,10 @@ pub(crate) fn warnings(program: &Program, types: &Types) -> Vec<Diagnostic> {
     let claused =
         |f: &Function| f.ret_clause.is_some() || f.params.iter().any(|p| p.clause.is_some());
     let mut stated: Vec<(&Option<ModuleKey>, Diagnostic)> = Vec::new();
-    let std = std::cell::OnceCell::new();
+    // Clauses are few and mostly the root's, so each asks for its module.
     let own = |m: &Option<ModuleKey>| {
-        let std = std.get_or_init(|| crate::core::std_keys(program));
-        !m.as_deref().is_some_and(|k| std.contains(k))
+        m.as_deref()
+            .is_none_or(|k| !crate::core::std_modules(program).any(|s| s == k))
     };
     for d in &program.type_decls {
         if d.predicate.is_some() && own(&d.module) {
@@ -57,6 +60,10 @@ pub(crate) fn warnings(program: &Program, types: &Types) -> Vec<Diagnostic> {
 
 /// The warning of the type `d` where no value passes its rule.
 fn of_type(program: &Program, types: &Types, d: &TypeDecl) -> Option<Diagnostic> {
+    let mut sample = Sample::new(types, &[], &d.base);
+    if sample.passes(|s| s.ruled(d, Sample::RESULT)) {
+        return None;
+    }
     let mut facts = Facts::default();
     facts.rule(program, types, d, 0, "value");
     let why = facts.clash()?.why;
@@ -70,6 +77,10 @@ fn of_function(program: &Program, types: &Types, f: &Function) -> Option<Diagnos
     // Parameter `k` is name `k` where the call starts, and where a return
     // stands too unless the body may change it; then its value there is name
     // `n + k`. The result is name `2 * n`.
+    let mut sample = Sample::new(types, &f.params, &f.ret);
+    if sample.passes(|s| s.entered(f) && s.returned(f)) {
+        return None;
+    }
     let n = f.params.len();
     let spoken = |x: Name| match x.index() {
         k if k < n => f.params[k].name.to_string(),
@@ -133,6 +144,248 @@ fn of_function(program: &Program, types: &Types, f: &Function) -> Option<Diagnos
     }
     let rule = rule!(ResultClash, name, why = whys.join("; "));
     Some(Diagnostic::advice(ensures.line, 0, "check", rule))
+}
+
+/// An integer a clause reads: the name's position ([`Sample::RESULT`] for the
+/// result), whether it is its value where the call starts, and the fields
+/// read of it, innermost first.
+#[derive(Clone, Copy, PartialEq)]
+struct Read<'e> {
+    of: usize,
+    old: bool,
+    path: [&'e str; 2],
+}
+
+/// A value for each integer some clauses read, moved until each comparison
+/// holds. Most clauses are met by such values, found without an allocation,
+/// so [`Facts`] is built only for the ones that are not.
+struct Sample<'e> {
+    types: &'e Types,
+    params: &'e [Param],
+    ret: &'e Type,
+    values: [Option<(Read<'e>, i128)>; 8],
+    /// Whether a comparison was moved in this round.
+    moved: bool,
+}
+
+/// What a clause's `value` stands for, and whether a `modify` parameter reads
+/// as its value where the call starts.
+#[derive(Clone, Copy)]
+struct At {
+    value: usize,
+    entry: bool,
+    /// Whether a bare name is a field of `value`, as in a record's rule.
+    fields: bool,
+}
+
+impl<'e> Sample<'e> {
+    const RESULT: usize = usize::MAX;
+
+    fn new(types: &'e Types, params: &'e [Param], ret: &'e Type) -> Self {
+        Sample {
+            types,
+            params,
+            ret,
+            values: [None; 8],
+            moved: false,
+        }
+    }
+
+    /// Whether values are found that pass what `clauses` reads. It answers
+    /// `false` for a clause it does not read, so `false` shows nothing.
+    fn passes(&mut self, clauses: impl Fn(&mut Self) -> bool) -> bool {
+        for _ in 0..16 {
+            self.moved = false;
+            if !clauses(self) {
+                return false;
+            }
+            if !self.moved {
+                return self.values.iter().flatten().all(|(r, v)| self.holds(r, *v));
+            }
+        }
+        false
+    }
+
+    /// Whether `v` is a value of the type of `r`; of a field, whose type is
+    /// not looked up, whether every integer type holds it, or every array has
+    /// it for a length.
+    fn holds(&self, r: &Read, v: i128) -> bool {
+        let ty = match r.of {
+            Self::RESULT => self.ret,
+            k => &self.params[k].ty,
+        };
+        let (lo, hi) = match r.path {
+            ["", _] => bounds(&resolved(ty, self.types)).unwrap_or((0, 1)),
+            [f, ""] | [_, f] if is_length(f) => (0, 1 << 31),
+            _ => (0, 128),
+        };
+        (lo..hi).contains(&v)
+    }
+
+    /// The parameters' clauses and the rules of their types.
+    fn entered(&mut self, f: &'e Function) -> bool {
+        f.params.iter().enumerate().all(|(k, p)| {
+            let at = At {
+                value: k,
+                entry: true,
+                fields: false,
+            };
+            p.clause.as_ref().is_none_or(|e| self.clause(e, at))
+                && declared(self.types, &p.ty).is_none_or(|d| self.ruled(d, k))
+        })
+    }
+
+    /// The result clause and the rule of the result's type.
+    fn returned(&mut self, f: &'e Function) -> bool {
+        let at = At {
+            value: Self::RESULT,
+            entry: false,
+            fields: false,
+        };
+        f.ret_clause.as_ref().is_none_or(|e| self.clause(e, at))
+            && declared(self.types, &f.ret).is_none_or(|d| self.ruled(d, Self::RESULT))
+    }
+
+    /// The rule of `d`, the type of name `k`.
+    fn ruled(&mut self, d: &'e TypeDecl, k: usize) -> bool {
+        let at = At {
+            value: k,
+            entry: true,
+            fields: matches!(d.base, Type::Record(_)),
+        };
+        d.predicate.as_ref().is_none_or(|e| self.clause(e, at))
+    }
+
+    /// Moves the values until `e` holds, the first side of an `||`; `false`
+    /// where it cannot. What states no comparison of integers is passed over,
+    /// as [`Facts`] passes it over.
+    fn clause(&mut self, e: &'e Expr, at: At) -> bool {
+        let Expr::Binary { op, lhs, rhs, .. } = e else {
+            return !matches!(e, Expr::Unary { .. });
+        };
+        let other = |e: &Expr| matches!(e, Expr::Str(..) | Expr::Float(..) | Expr::Bool(..));
+        let by = match op {
+            _ if other(lhs) || other(rhs) => return true,
+            BinOp::And => return self.clause(lhs, at) && self.clause(rhs, at),
+            BinOp::Or => return self.clause(lhs, at),
+            BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq | BinOp::Eq => {
+                let (Some(l), Some(r)) = (self.sum(lhs, at), self.sum(rhs, at)) else {
+                    return false;
+                };
+                // How much `lhs` has to rise, or to fall where negative.
+                match op {
+                    BinOp::Lt => (r - 1 - l).min(0),
+                    BinOp::LtEq => (r - l).min(0),
+                    BinOp::Gt => (r + 1 - l).max(0),
+                    BinOp::GtEq => (r - l).max(0),
+                    _ => r - l,
+                }
+            }
+            _ => return true,
+        };
+        if by == 0 {
+            return true;
+        }
+        self.moved = true;
+        // A value rises rather than falls, since a length does not fall
+        // below zero.
+        match by > 0 {
+            true => self.shift(lhs, by, at) || self.shift(rhs, -by, at),
+            false => self.shift(rhs, -by, at) || self.shift(lhs, by, at),
+        }
+    }
+
+    /// The value of the sum `e`.
+    fn sum(&mut self, e: &'e Expr, at: At) -> Option<i128> {
+        match e {
+            // A `UInt64` literal past `Int64` is held as the `Int64` of its bits.
+            Expr::Int(n, _) => Some(i128::from(*n as u64)),
+            Expr::Byte(b, _) => Some(i128::from(*b)),
+            Expr::Unary {
+                op: UnOp::Neg,
+                expr,
+                ..
+            } => self.sum(expr, at)?.checked_neg(),
+            Expr::Binary { op, lhs, rhs, .. } => {
+                let (l, r) = (self.sum(lhs, at)?, self.sum(rhs, at)?);
+                match op {
+                    BinOp::Add => l.checked_add(r),
+                    BinOp::Sub => l.checked_sub(r),
+                    BinOp::Mul => l.checked_mul(r),
+                    _ => None,
+                }
+            }
+            _ => {
+                let r = self.read(e, at)?;
+                Some(*self.value(r)?)
+            }
+        }
+    }
+
+    /// Moves one integer that the sum `e` reads so that `e` moves by at least
+    /// `by`, away from zero; `false` where none can.
+    fn shift(&mut self, e: &'e Expr, by: i128, at: At) -> bool {
+        match e {
+            Expr::Binary { op, lhs, rhs, .. } => match op {
+                BinOp::Add => self.shift(lhs, by, at) || self.shift(rhs, by, at),
+                BinOp::Sub => self.shift(lhs, by, at) || self.shift(rhs, -by, at),
+                _ => false,
+            },
+            Expr::Int(..) | Expr::Byte(..) | Expr::Unary { .. } => false,
+            _ => match self.read(e, at).and_then(|r| self.value(r)) {
+                Some(v) => {
+                    *v += by;
+                    true
+                }
+                None => false,
+            },
+        }
+    }
+
+    /// The value held for `r`, 0 where it is new; `None` past the last place.
+    fn value(&mut self, r: Read<'e>) -> Option<&mut i128> {
+        let same = |v: &&mut Option<(Read, i128)>| v.is_none_or(|(x, _)| x == r);
+        let place = self.values.iter_mut().find(same)?;
+        Some(&mut place.get_or_insert((r, 0)).1)
+    }
+
+    /// The integer `e` reads; `None` for any other expression.
+    fn read(&self, e: &'e Expr, at: At) -> Option<Read<'e>> {
+        match e {
+            Expr::Call { name, args, .. } if name == check::OLD && args.len() == 1 => {
+                let r = self.read(&args[0], at)?;
+                Some(Read { old: true, ..r })
+            }
+            Expr::Var { name, .. } => {
+                let of = match name == "value" || at.fields {
+                    true => at.value,
+                    false => self.params.iter().position(|p| p.name == name.as_str())?,
+                };
+                let field = if at.fields && name != "value" {
+                    name
+                } else {
+                    ""
+                };
+                let modify =
+                    (self.params.get(of)).is_some_and(|p| p.capability != Capability::Read);
+                Some(Read {
+                    of,
+                    old: at.entry && modify,
+                    path: [field, ""],
+                })
+            }
+            Expr::Field { expr, field, .. } => {
+                let r = self.read(expr, at)?;
+                let path = match r.path {
+                    ["", _] => [field.as_str(), ""],
+                    [a, ""] => [a, field],
+                    _ => return None,
+                };
+                Some(Read { path, ..r })
+            }
+            _ => None,
+        }
+    }
 }
 
 fn name_of(k: usize) -> Name {

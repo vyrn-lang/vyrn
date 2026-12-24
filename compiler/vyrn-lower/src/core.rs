@@ -10087,12 +10087,16 @@ fn spoken_fn(top: &Body) -> String {
 
 /// The keys of the modules outside the root's: each a module imports by a
 /// `std/` path, and each type's home, which no import names.
-pub(crate) fn std_keys(program: &Program) -> HashSet<&str> {
+pub(crate) fn std_modules(program: &Program) -> impl Iterator<Item = &str> {
     (program.spellings.paths.iter())
         .filter(|(_, p)| p.starts_with("std/"))
         .map(|((_, to), _)| to.as_str())
         .chain(program.homes.values().map(String::as_str))
-        .collect()
+}
+
+/// [`std_modules`], for a reader that asks for many.
+pub(crate) fn std_keys(program: &Program) -> HashSet<&str> {
+    std_modules(program).collect()
 }
 
 fn typed(
