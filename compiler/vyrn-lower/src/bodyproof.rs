@@ -18,7 +18,7 @@ use vyrn_frontend::core::check::Raises;
 use vyrn_frontend::prelude::Role;
 use vyrn_frontend::trap::Rule;
 use vyrn_frontend::types::impl_method_name;
-use vyrn_logic::{Expr, ExprId, Name};
+use vyrn_logic::{Expr, ExprId, Name, Store};
 
 use crate::model::{self, Atomic, Calc, Ex, Logic, Poly, Quant, Stmt, Typing};
 use crate::vcgen::{self, Ob, Reach};
@@ -329,10 +329,14 @@ impl<'a> Walk<'a> {
         }
     }
 
+    /// Whether nothing reads the proof: this round dropped a candidate.
+    fn unread(&self) -> bool {
+        !self.lost.is_empty()
+    }
+
     /// `body` as a function of `xs`, or where `pi` as a claim of each.
     fn bind(&mut self, pi: bool, xs: &[ExprId], body: ExprId) -> ExprId {
-        // The proof of a round that dropped a candidate is never read.
-        if !pi && !self.lost.is_empty() {
+        if !pi && self.unread() {
             return self.n.refl;
         }
         let st = self.lg.store();
@@ -881,6 +885,9 @@ impl<'a> Walk<'a> {
     }
 
     fn state(&mut self, s: &State) -> ExprId {
+        if self.unread() {
+            return self.n.refl;
+        }
         let words: Vec<ExprId> = s.words.iter().map(|v| v.e).collect();
         let zero = self.num(0);
         let words = self.tree(self.n.int, &words, zero.e);
@@ -893,13 +900,19 @@ impl<'a> Walk<'a> {
     /// The tree whose leaves are `xs`, half on each side of a fork, or the
     /// one leaf `none`.
     fn tree(&mut self, ty: ExprId, xs: &[ExprId], none: ExprId) -> ExprId {
-        if xs.len() < 2 {
-            let x = xs.first().copied().unwrap_or(none);
-            return self.lg.app(&format!("{MODEL}.Tree.Leaf"), 1, &[ty, x]);
+        fn grow(st: &mut Store, leaf: ExprId, fork: ExprId, xs: &[ExprId]) -> ExprId {
+            if let [x] = xs {
+                return st.app(leaf, *x);
+            }
+            let (l, r) = xs.split_at(xs.len() / 2);
+            let (l, r) = (grow(st, leaf, fork, l), grow(st, leaf, fork, r));
+            let low = st.app(fork, l);
+            st.app(low, r)
         }
-        let (l, r) = xs.split_at(xs.len() / 2);
-        let (l, r) = (self.tree(ty, l, none), self.tree(ty, r, none));
-        self.lg.app(&format!("{MODEL}.Tree.Fork"), 1, &[ty, l, r])
+        let [leaf, fork] =
+            ["Leaf", "Fork"].map(|c| self.lg.app(&format!("{MODEL}.Tree.{c}"), 1, &[ty]));
+        let xs = if xs.is_empty() { &[none] } else { xs };
+        grow(self.lg.store(), leaf, fork, xs)
     }
 
     /// The place of leaf `i` in the tree of `n` leaves.
@@ -1087,6 +1100,9 @@ impl<'a> Walk<'a> {
     /// how the kernel spells `wp` of a statement's parts, so the two are one
     /// term and never compared by reading the rest of the program.
     fn wp(&mut self, step: ExprId, q: ExprId, at: ExprId) -> ExprId {
+        if self.unread() {
+            return self.n.refl;
+        }
         let mut e = self.lg.value(&format!("{MODEL}.wp"));
         for x in [self.w, step, q, at] {
             let Expr::Lam(_, body) = self.lg.store().node(e) else {
