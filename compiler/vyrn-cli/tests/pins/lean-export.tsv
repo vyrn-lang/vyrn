@@ -35,6 +35,7 @@ compiler/vyrn-cli/tests/check/ring_and_omega_read_a_difference.vyrn	exported	6	3
 compiler/vyrn-cli/tests/check/rw_discharges_a_premise_a_hypothesis_states.vyrn	exported	1	58	83
 compiler/vyrn-cli/tests/check/simp_decides_a_comparison_a_bool_holds.vyrn	exported	4	67	87
 compiler/vyrn-cli/tests/check/simp_unfolds_an_operator_by_its_member.vyrn	exported	2	9	14
+compiler/vyrn-cli/tests/check/values_that_differ_in_a_field_are_unequal.vyrn	exported	5	18	32
 compiler/vyrn-cli/tests/refusals/r174_a_theorem_its_tactics_do_not_prove.vyrn	refused	-	-	-
 compiler/vyrn-cli/tests/refusals/r226_an_open_goal_names_its_hypotheses_as_written.vyrn	refused	-	-	-
 compiler/vyrn-cli/tests/refusals/r227_omega_refuses_a_claim_with_no_linear_proof.vyrn	refused	-	-	-

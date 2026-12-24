@@ -392,6 +392,34 @@ fn may_match(a: Written, b: Written) -> bool {
     }
 }
 
+/// Whether two written values of one constructor differ in a field, at any
+/// depth. Read without allocating or reducing: two closed values not
+/// written as constructors' may differ. A literal is read one successor at
+/// a time, so two past `NEAR` are not told apart here.
+fn apart(env: &vyrn_logic::Env, a: ExprId, b: ExprId) -> bool {
+    const NEAR: u64 = 64;
+    let st = &env.store;
+    if a == b {
+        return false;
+    }
+    if let (Expr::Nat(i), Expr::Nat(j)) = (st.node(a), st.node(b)) {
+        return st.nat_value(i).min(st.nat_value(j)) <= &NEAR.into();
+    }
+    match (written_ctor(env, a), written_ctor(env, b)) {
+        (Some(c), Some(d)) if c != d => return true,
+        (Some(_), Some(_)) => {}
+        _ => return !st.has_fvar(a) && !st.has_fvar(b),
+    }
+    let (mut a, mut b) = (a, b);
+    while let (Expr::App(f, x), Expr::App(g, y)) = (st.node(a), st.node(b)) {
+        if apart(env, x, y) {
+            return true;
+        }
+        (a, b) = (f, g);
+    }
+    false
+}
+
 /// Whether two written values may be of different constructors.
 fn may_differ(a: Written, b: Written) -> bool {
     match (a, b) {
@@ -1437,7 +1465,7 @@ impl Prover<'_> {
             // to one, which `refuted` reads.
             let differ = eq_parts(&env.store, env.eq(), t).is_some_and(|(a, b)| {
                 match (written_ctor(env, a), written_ctor(env, b)) {
-                    (Some(c), Some(d)) => may_differ(c, d),
+                    (Some(c), Some(d)) => may_differ(c, d) || apart(env, a, b),
                     (c, d) => c.is_some() || d.is_some(),
                 }
             });
@@ -1486,6 +1514,23 @@ impl Prover<'_> {
             return Ok(None);
         };
         if ca == cb {
+            // Values of one constructor differ where a field does.
+            let a = self.s.whnf(a);
+            let a = self.kernel(g, a)?;
+            let b = self.s.whnf(b);
+            let b = self.kernel(g, b)?;
+            if !apart(self.s.env(), a, b) {
+                return Ok(None);
+            }
+            let eq = self.s.env().eq();
+            let st = self.s.store();
+            let eq = st.cnst(eq, &[u]);
+            let dom = st.apps(eq, &[ty, a, b]);
+            for (t, e) in self.field_eqs(g, dom, h)?.into_iter().flatten() {
+                if let Some(proof) = self.refuted(g, t, e, p)? {
+                    return Ok(Some(proof));
+                }
+            }
             return Ok(None);
         }
         let ty = self.s.whnf(ty);
