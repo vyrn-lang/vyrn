@@ -12,7 +12,8 @@
 //                       data-value of its children, and keeps the choice in data-store
 //   data-copy           a button copies the nearest data-copy-source, says data-done or
 //                       data-failed for a moment and announces it
-//   data-spy            the link to the section being read gets aria-current="location"
+//   data-spy            the link to the section being read gets aria-current="location",
+//                       and the box it scrolls in keeps it in view
 //
 // Every listener sits on the document, so markup that arrives later needs no setup.
 // A page that must not flash the default first sets the stored value itself, in <head>.
@@ -224,6 +225,19 @@ function spy() {
     if (old === current) continue;
     old?.removeAttribute("aria-current");
     current?.setAttribute("aria-current", "location");
+    if (current) keepInView(current);
+  }
+}
+
+// Scrolls the box around `link` as far as it takes to show it, and never the page.
+function keepInView(link) {
+  for (let box = link.parentElement; box && box !== document.body; box = box.parentElement) {
+    if (box.scrollHeight <= box.clientHeight + 1 || getComputedStyle(box).overflowY === "visible") continue;
+    const at = link.getBoundingClientRect();
+    const seen = box.getBoundingClientRect();
+    if (at.top < seen.top) box.scrollTop -= seen.top - at.top;
+    else if (at.bottom > seen.bottom) box.scrollTop += at.bottom - seen.bottom;
+    return;
   }
 }
 
