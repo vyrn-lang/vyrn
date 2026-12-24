@@ -596,7 +596,7 @@ fn main() -> Int64 {
     /// test that it fits.
     fn exact(ss: &[model::Stmt], d: usize) -> bool {
         ss.iter().any(|s| match s {
-            model::Stmt::Set(x, model::Ex::Op("Vyrn.Ex.sub", _)) => *x == d,
+            model::Stmt::Set(x, model::Ex::Op(model::Calc::Sub, _)) => *x == d,
             model::Stmt::Block(b) => exact(b, d),
             _ => false,
         })
@@ -606,9 +606,7 @@ fn main() -> Int64 {
     for (name, never_wraps) in [("kept", true), ("lent", false), ("copied", false)] {
         let body = world.body_of(name).expect("the function has a body");
         let slots = model::Slots::of(body, &types).expect("the model reads the body");
-        let every = (0..slots.r).collect();
-        let ss = model::removed(body, &slots, model::Wraps(&every), None)
-            .expect("the model reads the body");
+        let ss = model::removed(body, &slots, true, None).expect("the model reads the body");
         let d = (body.names.iter().position(|n| n.source == "d")).expect("the body names `d`");
         assert_eq!(exact(&ss, d), never_wraps, "{name}");
     }
