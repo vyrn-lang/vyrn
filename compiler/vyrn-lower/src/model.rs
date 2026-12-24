@@ -3437,6 +3437,7 @@ impl Arrays<'_> {
         };
         let variants = variants.to_vec();
         let start = self.known.clone();
+        let (from, mut every) = (self.sized.len(), None);
         let mut branches = Vec::with_capacity(variants.len());
         for (v, (_, first, ps)) in variants.iter().enumerate() {
             let arm = (arms.iter())
@@ -3462,8 +3463,10 @@ impl Arrays<'_> {
             body.iter().for_each(|s| self.track(s));
             let skip = arm.reads(&Val::Name(on)).len();
             body.extend(self.rows(&arm.body[skip..])?);
+            self.arm_sized(from, &mut every);
             branches.push(body);
         }
+        self.sized.extend(every.unwrap_or_default());
         let test = self.slots.test;
         let mut out = branches.pop().ok_or("a switch on a sum of no variant")?;
         for (v, body) in branches.into_iter().enumerate().rev() {
@@ -3485,6 +3488,7 @@ impl Arrays<'_> {
     /// makes picks the arm, so every arm's runs are the model's.
     fn any_arm(&mut self, on: Name, arms: &[vyrn_frontend::core::Arm]) -> Result<Stmt, Unfit> {
         let start = self.known.clone();
+        let (from, mut every) = (self.sized.len(), None);
         let mut branches = Vec::with_capacity(arms.len());
         for arm in arms {
             self.known = start.clone();
@@ -3497,8 +3501,10 @@ impl Arrays<'_> {
             body.iter().for_each(|s| self.track(s));
             let skip = arm.reads(&Val::Name(on)).len();
             body.extend(self.rows(&arm.body[skip..])?);
+            self.arm_sized(from, &mut every);
             branches.push(body);
         }
+        self.sized.extend(every.unwrap_or_default());
         let mut out = branches.pop().ok_or("a switch of no arm")?;
         for body in branches.into_iter().rev() {
             out =
@@ -4537,6 +4543,18 @@ impl Arrays<'_> {
         self.rows(ss)
     }
 
+    /// Takes the arrays an arm made, those of [`Arrays::sized`] past `from`,
+    /// and keeps in `every` those each arm so far made. A run that takes
+    /// another arm never makes an array only this one does, so its length
+    /// is bounded past the arms only where every arm bounds it.
+    fn arm_sized(&mut self, from: usize, every: &mut Option<Vec<usize>>) {
+        let own = self.sized.split_off(from);
+        match every {
+            Some(all) => all.retain(|a| own.contains(a)),
+            None => *every = Some(own),
+        }
+    }
+
     /// The set of local `n` to `v`: a `Bool` literal as the comparison of
     /// literals that `wp` splits on, which holds the same value.
     fn set(&self, n: usize, v: &Val) -> Result<Stmt, Unfit> {
@@ -5070,8 +5088,13 @@ impl Arrays<'_> {
                         false => self.nested(els, at)?,
                     })));
                 }
+                let (from, mut every) = (self.sized.len(), None);
                 let then = self.nested(then, at.clone())?;
-                Stmt::Ite(cond, then, self.nested(els, at)?)
+                self.arm_sized(from, &mut every);
+                let els = self.nested(els, at)?;
+                self.arm_sized(from, &mut every);
+                self.sized.extend(every.unwrap_or_default());
+                Stmt::Ite(cond, then, els)
             }
             St::Loop {
                 body,

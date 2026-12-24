@@ -1,0 +1,33 @@
+// A list made in one arm of an `if` or a `match` is bounded in that arm
+// alone, so a loop past the arms keeps the bounds of the lists every run
+// made: `skipped` reads `xs` past a list only one arm fills.
+import { print } from "std/io"
+
+/// Every word below `n`, in order.
+fn upTo(n: Int64) -> Array<Int64> {
+    let mut out: Array<Int64> = []
+    let mut i = 0
+    while i < n {
+        out.push(i)
+        i = i + 1
+    }
+    return out
+}
+
+/// How many of `xs` are below 3, or none unless `some`.
+fn skipped(xs: Array<Int64>, some: Bool) -> Int64 {
+    let skip: Array<Int64> = if some { upTo(3) } else { [] }
+    let mut found = 0
+    for x in xs {
+        if x < skip.length {
+            found = found + 1
+        }
+    }
+    return found
+}
+
+fn main() -> Int64 {
+    let xs: Array<Int64> = [1, 5, 2]
+    print(skipped(xs, xs.length > 2))
+    return 0
+}
