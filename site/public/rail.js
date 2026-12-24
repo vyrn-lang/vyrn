@@ -3,7 +3,7 @@ import { $, $$ } from "./dom.js";
 let railLinks = [];
 
 function keepInRail(link) {
-  const rail = link.parentElement;
+  const rail = link.closest(".rail, .onpage");
   if (!rail || rail.scrollHeight <= rail.clientHeight + 1) return;
   const top = link.offsetTop;
   const bottom = top + link.offsetHeight;
@@ -19,7 +19,7 @@ function markRail() {
   if (railLinks.length && innerHeight + scrollY >= document.documentElement.scrollHeight - 2) {
     current = railLinks[railLinks.length - 1];
   }
-  for (const pair of railLinks) pair.link.classList.toggle("on", pair === current);
+  for (const pair of railLinks) pair === current ? pair.link.setAttribute("aria-current", "location") : pair.link.removeAttribute("aria-current");
   if (current) keepInRail(current.link);
 }
 

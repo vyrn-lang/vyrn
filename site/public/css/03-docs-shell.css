@@ -85,6 +85,7 @@
 .docstree { border-right: 1px solid var(--hair); padding-right: var(--s3); }
 .onpage { padding-left: var(--s3); }
 
+.docstree ul, .onpage ul, .crumbs ol { margin: 0; padding: 0; list-style: none; }
 .docstree a, .onpage a {
   display: block; text-decoration: none; color: var(--muted);
   padding: 3px var(--s1); margin-left: calc(-1 * var(--s1));
@@ -92,21 +93,19 @@
 }
 .docstree a:hover, .onpage a:hover, .onpage a:focus-visible { color: var(--accent); }
 
-.docstree .treegroup > a { margin-left: 0; padding-left: 13px; border-left: 1px solid var(--hair); }
-.docstree .treegroup > a[aria-current="page"] { border-left: 2px solid var(--accent); padding-left: 12px; box-shadow: none; }
-
+.docstree a { margin-left: 0; padding-left: 13px; border-left: 1px solid var(--hair); }
 .docstree a[aria-current="page"] {
   color: var(--ink);
   background: color-mix(in oklab, var(--ink) 5%, transparent);
-  box-shadow: inset 2px 0 0 var(--accent);
+  border-left: 2px solid var(--accent); padding-left: 12px;
 }
 .onpage a { padding: 3px var(--s1) 3px 12px; margin-left: 0; border-left: 1px solid var(--hair); }
-.onpage a.on { color: var(--ink); border-left: 1px solid var(--accent); box-shadow: inset 1px 0 0 var(--accent); }
+.onpage a[aria-current="location"] { color: var(--ink); border-left: 1px solid var(--accent); box-shadow: inset 1px 0 0 var(--accent); }
 .onpage a code, .onpage code { background: none; border: 0; padding: 0; font-size: var(--t-mono); color: inherit; }
 
-.treegroup + .treegroup { margin-top: var(--s2); }
-.treegroup > .eyebrow { margin: 0 0 4px; font: 600 var(--t-mono)/1.6 var(--sans); letter-spacing: 0; text-transform: none; color: var(--ink); display: flex; align-items: center; gap: 7px; }
-.treegroup > .eyebrow svg { width: 14px; height: 14px; color: var(--muted); }
+.docstree li + li > [role="group"] { margin-top: var(--s2); }
+.docstree [role="group"] > span { margin: 0 0 4px; font: 600 var(--t-mono)/1.6 var(--sans); letter-spacing: 0; text-transform: none; color: var(--ink); display: flex; align-items: center; gap: 7px; }
+.docstree [role="group"] > span svg { width: 14px; height: 14px; color: var(--muted); }
 .subnav a { display: inline-flex; align-items: center; gap: 7px; }
 .subnav svg { width: 14px; height: 14px; }
 
@@ -133,21 +132,21 @@ button, .btn, summary, .ostabs label { user-select: none; }
 .treebox > summary { display: none; }
 .treebox::details-content { display: block; content-visibility: visible; }
 
-.onpage .sub {
+.onpage a[href^="#e-"] {
   padding-left: var(--s3); font-family: var(--mono);
   font-size: var(--t-key); color: var(--muted);
 }
-.onpage .sub:hover { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
-.onpage .sub.on { color: var(--accent); }
+.onpage a[href^="#e-"]:hover { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+.onpage a[href^="#e-"][aria-current="location"] { color: var(--accent); }
 
+.crumbs ol { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--s1); }
 .crumbs {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--s1);
   padding-top: var(--s5);
   font: var(--t-eyebrow)/1.6 var(--sans);
   letter-spacing: 0.01em;
   color: var(--muted);
 }
-.crumbs > * + *::before { content: "/"; margin-right: var(--s1); color: var(--n2); }
+.crumbs li + li::before { content: "/"; margin-right: var(--s1); color: var(--n2); }
 .crumbs a { color: var(--muted); text-decoration: none; }
 .crumbs a:hover { color: var(--accent); }
 .crumbs span { color: var(--ink); }

@@ -20,8 +20,8 @@
   .treebox[open] > summary { color: var(--accent); }
   .treebox[open] > summary::after { content: " \25B4"; }
   .treebox:not([open])::details-content { content-visibility: hidden; }
-  .treebox:not([open]) > .treegroup { display: none; }
-  .treebox > .treegroup { padding-top: var(--s2); }
+  .treebox:not([open]) > ul { display: none; }
+  .treebox > ul { padding-top: var(--s2); }
   .docstree a { min-height: 32px; display: flex; align-items: center; }
 }
 

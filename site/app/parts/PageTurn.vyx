@@ -1,0 +1,16 @@
+<script>
+import { NavNode } from "std/components"
+import { neighbours } from "../docshell"
+
+props {
+    nodes: Array<NavNode>,
+    label: String,
+}
+</script>
+
+<template>
+<Pager class="pager" :label="label" :prev="neighbours(nodes).prev" :next="neighbours(nodes).next">
+    <span slot="prev" class="eyebrow">Previous</span>
+    <span slot="next" class="eyebrow">Next</span>
+</Pager>
+</template>

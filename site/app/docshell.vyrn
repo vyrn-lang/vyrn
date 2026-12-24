@@ -3,23 +3,17 @@ import { areaChapters, groupChapters } from "./guide"
 import { areaOf, areas, covers, pageRows } from "./site"
 import { drawings } from "./drawings"
 import { drawing } from drawings("../site.von", "bytesize")
+import { NavLink, NavNode } from "std/components"
 import { staticHref } from "std/static"
 import { sectionPath } from "./crawler"
 import { redirectTarget } from "./redirects"
 import { Markup, markupString } from "std/html"
 import { assert, assertEq } from "std/assert"
 
-export type TreeRow = { href: String, label: String, here: String }
-
 export type AreaRow = { href: String, label: String, icon: Markup, here: String }
 
-export type TreeGroup = { name: String, rows: Array<TreeRow>, icon: Markup }
-
-export type Pager = { prevHref: String, prevLabel: String, nextHref: String, nextLabel: String }
-
-fn mark(a: String, b: String) -> String {
-    return if a == b { "page" } else { "" }
-}
+/// The pages before and after the one being read.
+export type Neighbours = { export prev: Option<NavLink>, export next: Option<NavLink> }
 
 /// Whether the route `path` sits in a documentation area.
 export fn inDocs(path: String) -> Bool {
@@ -53,21 +47,25 @@ export fn navHere(href: String, path: String) -> String {
 
 /// The sidebar of the area at `area`, the page at `here` marked. A group holds its
 /// Markdown pages, then its pages written as components, then its modules.
-export fn areaTree(area: String, here: String) -> Array<TreeGroup> {
-    let mut out: Array<TreeGroup> = []
+export fn areaTree(area: String, here: String) -> Array<NavNode> {
+    let mut out: Array<NavNode> = []
     if let Some(a) = areaOf(area) {
         for g in a.groups {
-            let mut rows: Array<TreeRow> = []
+            let mut rows: Array<NavNode> = []
             for p in groupPages(area, g.name) {
-                rows.push(TreeRow { href: staticHref(p.path), label: p.label.copy(), here: mark(here, p.path) })
+                rows.push(leaf(staticHref(p.path), p.label, here == p.path))
             }
             for m in g.modules {
-                rows.push(TreeRow { href: apiHref(m), label: "std/" + m, here: mark(here, apiPath(m)) })
+                rows.push(leaf(apiHref(m), "std/" + m, here == apiPath(m)))
             }
-            out.push(TreeGroup { name: g.name.copy(), rows: rows, icon: drawing(g.icon) })
+            out.push(NavNode { label: g.name.copy(), icon: Some(drawing(g.icon)), href: "#" + g.name, current: false, open: true, children: rows })
         }
     }
     return out
+}
+
+fn leaf(href: String, label: String, current: Bool) -> NavNode {
+    return NavNode { label: label.copy(), icon: None, href: href.copy(), current: current, open: false, children: [] }
 }
 
 /// A page as a list of its group names it.
@@ -89,40 +87,42 @@ export fn groupPages(area: String, group: String) -> Array<GroupPage> {
     return out
 }
 
-export fn pagerFor(groups: Array<TreeGroup>) -> Pager {
-    let mut flat: Array<TreeRow> = []
+/// The pages beside the marked one, across the groups of `groups`; none when no page is marked.
+export fn neighbours(groups: Array<NavNode>) -> Neighbours {
+    let mut prev: Option<NavLink> = None
+    let mut found = false
     for g in groups {
-        for r in g.rows {
-            flat.push(TreeRow { href: r.href.copy(), label: r.label.copy(), here: r.here.copy() })
+        for r in g.children {
+            let link = NavLink { label: r.label.copy(), href: r.href.copy() }
+            if found {
+                return Neighbours { prev: prev, next: Some(link) }
+            }
+            if r.current {
+                found = true
+            } else {
+                prev = Some(link)
+            }
         }
     }
-    let mut at = 0 - 1
-    let mut i = 0
-    while i < flat.length {
-        if flat[i].here == "page" {
-            at = i
-        }
-        i = i + 1
+    if !found {
+        prev = None
     }
-    if at < 0 {
-        return Pager { prevHref: "", prevLabel: "", nextHref: "", nextLabel: "" }
-    }
-    let back = at - 1
-    let ahead = at + 1
-    return Pager {
-        prevHref: if back >= 0 { flat[back].href.copy() } else { "" },
-        prevLabel: if back >= 0 { flat[back].label.copy() } else { "" },
-        nextHref: if ahead < flat.length { flat[ahead].href.copy() } else { "" },
-        nextLabel: if ahead < flat.length { flat[ahead].label.copy() } else { "" },
-    }
+    return Neighbours { prev: prev, next: None }
 }
 
-fn treeSize(groups: Array<TreeGroup>) -> Int64 {
+fn treeSize(groups: Array<NavNode>) -> Int64 {
     let mut n = 0
     for g in groups {
-        n = n + g.rows.length
+        n = n + g.children.length
     }
     return n
+}
+
+fn hrefOf(link: Option<NavLink>) -> String {
+    return match link {
+        Some(l) => l.href.copy(),
+        None => "",
+    }
 }
 
 test "every icon the data names is drawn" {
@@ -149,8 +149,8 @@ test "an area's sidebar has every chapter, and marks the page that asked" {
         for p in areaChapters(a.path) {
             let mut marked: Array<String> = []
             for g in areaTree(a.path, p.path) {
-                for r in g.rows {
-                    if r.here == "page" {
+                for r in g.children {
+                    if r.current {
                         marked.push(r.href.copy())
                     }
                 }
@@ -165,15 +165,15 @@ test "the pager walks the sidebar end to end" {
         let tree = areaTree(a.path, a.path)
         let mut before = ""
         for g in tree {
-            for r in g.rows {
-                let at = pagerFor(areaTree(a.path, r.href.substring(0, r.href.byteLength - ".html".byteLength)))
-                assertEq(at.prevHref, before)
+            for r in g.children {
+                let at = neighbours(areaTree(a.path, r.href.substring(0, r.href.byteLength - ".html".byteLength)))
+                assertEq(hrefOf(at.prev), before)
                 before = r.href.copy()
             }
         }
-        let none = pagerFor(tree)
-        assertEq(none.prevHref, "")
-        assertEq(none.nextHref, "")
+        let none = neighbours(tree)
+        assertEq(hrefOf(none.prev), "")
+        assertEq(hrefOf(none.next), "")
     }
 }
 

@@ -155,6 +155,10 @@
   position: sticky;
   top: var(--s3);
 }
-.rail a { display: block; text-decoration: none; }
-.rail a:hover, .rail a.on { color: var(--accent); }
-.rail .n { color: var(--n2); margin-right: var(--s1); }
+.rail a { display: block; padding: 0; text-decoration: none; }
+.rail :is(nav, ul, li) { display: contents; }
+.rail ul { list-style: none; }
+.rail nav { counter-reset: section; }
+.rail a { counter-increment: section; }
+.rail a::before { content: counter(section, decimal-leading-zero); color: var(--n2); margin-right: var(--s1); }
+.rail a:hover, .rail a[aria-current="location"] { color: var(--accent); }

@@ -3,9 +3,8 @@ import { Head } from "std/ui"
 import { pageHeadOf } from "../../nav"
 import { shellHtml } from "../../code"
 import { features, steps, implHref, pageTitle, lede, notice, featuresHeading, featuresIntro, featuresCap, featuresNotice, installHeading, installIntro, installNotice, installCap, otherHeading, otherIntro, otherClose } from "../../editors"
-import { mdUrl, askClaudeUrl } from "../../pagemd"
-import { Icon } from "../../icons"
-import { TreeGroup, Pager, areaTree, pagerFor } from "../../docshell"
+import { areaTree } from "../../docshell"
+import { NavLink, NavNode } from "std/components"
 
 export fn head() -> Head {
     return pageHeadOf("/tooling/editors")
@@ -15,48 +14,29 @@ fn pageHref() -> String {
     return "/tooling/editors.html"
 }
 
-fn claudeHref() -> String {
-    return askClaudeUrl(pageHref(), pageTitle())
-}
-
-fn tree() -> Array<TreeGroup> {
+fn tree() -> Array<NavNode> {
     return areaTree("/tooling", "/tooling/editors")
 }
 
-fn pager() -> Pager {
-    return pagerFor(tree())
+fn trail() -> Array<NavLink> {
+    return [NavLink { label: "Tooling", href: "/tooling.html" }]
+}
+
+fn sections() -> Array<NavLink> {
+    return [
+        NavLink { label: "Overview", href: "#what" },
+        NavLink { label: "Features", href: "#features" },
+        NavLink { label: "Install", href: "#get" },
+        NavLink { label: "Other editors", href: "#other" },
+    ]
 }
 </script>
 
 <template>
 <main class="page docs">
-    <aside class="docstree">
-        <details class="treebox">
-            <summary>Tooling</summary>
-            <div class="treegroup" v-for="g in tree()" :key="g.name">
-                <p class="eyebrow"><span class="slot" v-html="g.icon"></span>{{ g.name }}</p>
-                <a v-for="r in g.rows" :key="r.href" :href="r.href" :aria-current="r.here">{{ r.label }}</a>
-            </div>
-        </details>
-    </aside>
+    <DocsTree heading="Tooling" :nodes="tree()"/>
 
-    <div class="crumbrow">
-        <nav class="crumbs" aria-label="Breadcrumb">
-            <a href="/tooling.html">Tooling</a>
-            <span>Editors</span>
-        </nav>
-        <div class="docutils">
-            <a class="btn" :href="mdUrl(pageHref())" data-copy-md>Copy page</a>
-            <details class="pagemenu">
-                <summary aria-label="More page actions"><span class="gl">▾</span></summary>
-                <div class="acts">
-                    <a :href="mdUrl(pageHref())" data-copy-md><span class="ic"><Icon name="bytesize:clipboard"/></span><span class="t"><span>Copy page</span><span class="d">Markdown, ready to paste into an LLM</span></span></a>
-                    <a :href="mdUrl(pageHref())"><span class="ic"><Icon name="bytesize:file"/></span><span class="t"><span>View as Markdown</span><span class="d">This page as plain text</span></span></a>
-                    <a :href="claudeHref()" rel="noopener"><span class="ic"><Icon name="bytesize:external"/></span><span class="t"><span>Open in Claude</span><span class="d">Ask Claude about this page</span></span></a>
-                </div>
-            </details>
-        </div>
-    </div>
+    <PageBar :trail="trail()" current="Editors" :href="pageHref()" :title="pageTitle()"/>
 
     <section class="hero" id="what">
         <h1 class="display">{{ pageTitle() }}</h1>
@@ -108,17 +88,8 @@ fn pager() -> Pager {
         <p>{{ otherClose() }}</p>
     </section>
 
-    <nav class="pager" aria-label="Pages">
-        <a class="prev" v-if="pager().prevHref.byteLength > 0" :href="pager().prevHref"><span class="eyebrow">Previous</span>{{ pager().prevLabel }}</a>
-        <a class="next" v-if="pager().nextHref.byteLength > 0" :href="pager().nextHref"><span class="eyebrow">Next</span>{{ pager().nextLabel }}</a>
-    </nav>
+    <PageTurn :nodes="tree()" label="Pages"/>
 
-    <aside class="onpage">
-        <p class="eyebrow">On this page</p>
-        <a href="#what">Overview</a>
-        <a href="#features">Features</a>
-        <a href="#get">Install</a>
-        <a href="#other">Other editors</a>
-    </aside>
+    <OnPage :links="sections()"/>
 </main>
 </template>

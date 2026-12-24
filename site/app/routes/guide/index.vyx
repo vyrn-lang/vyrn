@@ -4,13 +4,14 @@ import { pageHeadOf } from "../../nav"
 import { staticHref } from "std/static"
 import { areaChapters, blockCount } from "../../guide"
 import { inlineCode } from "../../code"
-import { GroupPage, TreeGroup, areaTree, groupPages } from "../../docshell"
+import { GroupPage, areaTree, groupPages } from "../../docshell"
+import { NavNode } from "std/components"
 
 export fn head() -> Head {
     return pageHeadOf("/guide")
 }
 
-fn tree() -> Array<TreeGroup> {
+fn tree() -> Array<NavNode> {
     return areaTree("/guide", "/guide")
 }
 
@@ -21,15 +22,7 @@ fn pagesOf(group: String) -> Array<GroupPage> {
 
 <template>
 <main class="page docs docpage">
-    <aside class="docstree">
-        <details class="treebox">
-            <summary>The guide</summary>
-            <div class="treegroup" v-for="g in tree()" :key="g.name">
-                <p class="eyebrow"><span class="slot" v-html="g.icon"></span>{{ g.name }}</p>
-                <a v-for="r in g.rows" :key="r.href" :href="r.href" :aria-current="r.here">{{ r.label }}</a>
-            </div>
-        </details>
-    </aside>
+    <DocsTree heading="The guide" :nodes="tree()"/>
 
     <section class="hero">
         <h1 class="display">Guide</h1>
@@ -37,10 +30,10 @@ fn pagesOf(group: String) -> Array<GroupPage> {
     </section>
 
     <section class="band" id="chapters">
-        <div class="chapgroup" v-for="g in tree()" :key="g.name">
-            <p class="eyebrow">{{ g.name }}</p>
+        <div class="chapgroup" v-for="g in tree()" :key="g.label">
+            <p class="eyebrow">{{ g.label }}</p>
             <ul class="modgrid chapters">
-                <li v-for="p in pagesOf(g.name)" :key="p.path">
+                <li v-for="p in pagesOf(g.label)" :key="p.path">
                     <a :href="staticHref(p.path)">{{ p.label }}</a>
                     <span class="d" v-html="inlineCode(p.description)"></span>
                 </li>

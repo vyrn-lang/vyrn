@@ -3,6 +3,7 @@ import { Head } from "std/ui"
 import { pageHeadOf } from "../nav"
 import { vyrnHtml } from "../snippets"
 import { Markup } from "std/html"
+import { NavLink } from "std/components"
 
 type NonGoal = { what: String, why: Markup }
 
@@ -53,17 +54,21 @@ fn capabilities() -> Array<Capability> {
         },
     ]
 }
+
+fn sections() -> Array<NavLink> {
+    return [
+        NavLink { label: "intent", href: "#intent" },
+        NavLink { label: "rules", href: "#rules" },
+        NavLink { label: "ownership", href: "#ownership" },
+        NavLink { label: "non-goals", href: "#refuses" },
+        NavLink { label: "predictability", href: "#predictable" },
+    ]
+}
 </script>
 
 <template>
 <main class="page">
-    <aside class="rail">
-        <a href="#intent"><span class="n">01</span>intent</a>
-        <a href="#rules"><span class="n">02</span>rules</a>
-        <a href="#ownership"><span class="n">03</span>ownership</a>
-        <a href="#refuses"><span class="n">04</span>non-goals</a>
-        <a href="#predictable"><span class="n">05</span>predictability</a>
-    </aside>
+    <aside class="rail"><Toc :links="sections()"/></aside>
         <section class="hero" id="intent">
             <h1 class="display">Why Vyrn</h1>
             <p class="lede">State what must be true of a value, and let the compiler decide how to keep it true. State what a function does with its argument, and let the compiler decide when the memory goes back.</p>
