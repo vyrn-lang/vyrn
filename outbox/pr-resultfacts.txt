@@ -1,0 +1,38 @@
+kind: pr
+head: whole-body-result-facts
+base: main
+title: Whole-body proofs keep loop starts and the value a result's variant holds
+
+`vyrn why --cost` proves 898 of 985 function bodies whole, up from 883, and 1,920 of the checks the compiler removes, up from 1,878.
+
+## What changed
+
+- A loop's proof proposes three more invariants: a counter stays at or past its start, a test inside the body bounds it at the turn's end, and two locals kept in step stay in step in later loops. The kernel proves every one it keeps.
+- A contract states a fact about the value inside a result's variant, such as the position in `Some(at)`, guarded by the variant's tag. The rule reads any enum and names none.
+- `return a && b` shows the facts of its parts.
+- Fix: a number a callee may write through `modify` no longer counts as at least zero. The whole-body proof rested on a false model there. No check was removed wrongly, because the fact walk decides those.
+
+## Numbers
+
+Both sides scanned fresh with one script, main at c2814173.
+
+| | before | after |
+|---|---|---|
+| bodies proved whole, of 985 | 883 | 898 (17 gained, 2 lost) |
+| removed checks proved | 1,878 | 1,920 |
+| `vyrn why --cost` std/rpc, best of 3 | 39.2 s | 33.8 s |
+| std/tw, best of 3 | 50.9 s | 48.2 s |
+| std/html, best of 3 | 7.1 s | 8.1 s |
+| std/openapi, best of 3 | 4.6 s | 3.6 s |
+| std/strings, best of 2 | 56.5 s | 64.2 s |
+| std/num, best of 2 | 38.5 s | 38.6 s |
+| std/vyx, best of 2 | 26.9 s | 30.7 s |
+
+Runs were interleaved and spread by 5 to 35%, so this claims no change in speed. The times in the commit messages predate the merge of main. The two lost bodies are `build` in examples/csrcount.vyrn (11 checks) and `main` in examples/jchain.vyrn (3); the latter hits the verifier's work cap. The compiled programs keep the same removed checks.
+
+## Gates
+
+- [x] `cargo fmt --all --check`
+- [x] `cargo build --release -p vyrn-cli`, 0 warnings
+- [x] `cargo nextest run --release --workspace`, 2,087 of 2,087
+- [x] CI gate green on 6db38d47 (dispatch run 51661490678), allocations and corpus diff included
