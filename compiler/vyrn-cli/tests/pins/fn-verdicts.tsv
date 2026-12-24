@@ -971,6 +971,8 @@ examples/patchdemo.vyrn	main	no, it calls `show`, which is not trap-free	no, its
 examples/patterns.vyrn	area	yes	no, `o` is Option<Shape>, not an integer, Bool or a read array of one
 examples/patterns.vyrn	label	yes	no, its effect set is alloc
 examples/patterns.vyrn	parts	yes	no, its effect set is alloc
+examples/patterns.vyrn	text	yes	no, `o` is Option<Shape>, not an integer, Bool or a read array of one
+examples/patterns.vyrn	textOf	yes	no, `o` is Option<Shape>, not an integer, Bool or a read array of one
 examples/patterns.vyrn	redWidth	yes	no, `s` is Shape, not an integer, Bool or a read array of one
 examples/patterns.vyrn	firstWide	yes	no, `xs` is Array<Shape>, not an integer, Bool or a read array of one
 examples/patterns.vyrn	tint	yes	no, its effect set is alloc

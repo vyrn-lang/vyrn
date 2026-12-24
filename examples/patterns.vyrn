@@ -37,6 +37,18 @@ fn parts(s: consume Shape) -> Array<String> {
     }
 }
 
+/// A `return` hands a payload out at any depth, and `|` binds one name for both.
+fn text(o: consume Option<Shape>) -> String {
+    if let Some(Named(_, Some(t)) | Tinted(_, t)) = consume o { return t } else { return "none" }
+}
+
+fn textOf(o: consume Option<Shape>) -> String {
+    return match consume o {
+        Some(Named(_, Some(t)) | Tinted(_, t)) => t,
+        Some(Named(_, None) | Circle(_) | Rect(_, _) | Empty) | None => "none",
+    }
+}
+
 /// The `else` reads the outer `w`, never the pattern's.
 fn redWidth(s: Shape) -> Int64 {
     let w = 100
@@ -85,6 +97,8 @@ fn main() -> Int64 {
     print(label(Named(["fir" + "st"], None)))
     print(parts(Named(["a" + "b"], Some("c" + "d"))).length)
     print(parts(Named(["a" + "b"], None)).length)
+    print("\{text(Some(Named([], Some("na" + "med"))))} \{text(Some(Tinted(Red, "ti" + "nted")))} \{text(None)}")
+    print("\{textOf(Some(Named([], Some("na" + "med"))))} \{textOf(Some(Tinted(Red, "ti" + "nted")))} \{textOf(None)}")
     print("\{redWidth(Tinted(Red, "abc"))} \{redWidth(Tinted(Blue, "abc"))} \{redWidth(Empty)}")
     print(firstWide([Circle(1), Rect(1, 2), Rect(9, 2)]))
     print(tint(Some(Tinted(Red, "x"))))

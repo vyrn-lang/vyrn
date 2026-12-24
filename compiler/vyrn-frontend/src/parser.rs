@@ -4257,13 +4257,18 @@ impl<'a> Build<'a> {
     /// Every identifier is a variant name, `Some`, `None`, `Ok` and `Err` included.
     /// `ns.Color.Red`: the loader checks `ns` and reduces the path to the variant name.
     fn pattern(&mut self) -> Pat {
-        let first = self.pat_atom();
+        self.alternatives(Self::pat_atom)
+    }
+
+    /// The patterns between `|`, each read by `one`.
+    fn alternatives(&mut self, one: fn(&mut Self) -> Pat) -> Pat {
+        let first = one(self);
         if self.peek() != &Tok::Pipe {
             return first;
         }
         let mut all = vec![first];
         while self.eat(&Tok::Pipe) {
-            all.push(self.pat_atom());
+            all.push(one(self));
         }
         Pat::Any(all)
     }
@@ -4276,33 +4281,29 @@ impl<'a> Build<'a> {
         }
         let mut kids = Vec::new();
         if self.eat(&Tok::LParen) {
-            self.list_to(&Tok::RParen, |b| kids.push(b.payload()));
+            self.list_to(&Tok::RParen, |b| kids.push(b.alternatives(Self::payload)));
         }
         Pat::Variant(name, kids, at)
     }
 
     /// A pattern on a payload, where a name alone binds it unless it starts with
-    /// a capital, as a variant does.
+    /// a capital, as a variant does. `red()` is a variant too.
     fn payload(&mut self) -> Pat {
-        let bind = |p: Pat| match p {
-            Pat::Variant(name, kids, at)
-                if kids.is_empty()
-                    && !name.contains('.')
-                    && !name.starts_with(char::is_uppercase) =>
+        let p = self.pat_atom();
+        let called = self.last_token().is_some_and(|t| t.tok == Tok::RParen);
+        match p {
+            Pat::Variant(name, _, id)
+                if !called && !name.contains('.') && !name.starts_with(char::is_uppercase) =>
             {
-                let (line, col) = at.start();
+                let (line, col) = id.start();
                 Pat::Bind(Binder {
                     name,
                     line,
                     col,
-                    id: at,
+                    id,
                 })
             }
             p => p,
-        };
-        match self.pattern() {
-            Pat::Any(ps) => Pat::Any(ps.into_iter().map(bind).collect()),
-            p => bind(p),
         }
     }
 }

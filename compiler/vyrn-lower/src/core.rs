@@ -19,8 +19,8 @@ use crate::effects::Waiting;
 use vyrn_frontend::ast::Bound;
 use vyrn_frontend::ast::{
     ArmBody, At, BinOp, Binder, Block, CallForm, Capability, Expr, FnId, Function, Head, Id,
-    Intrinsic, Kind, LambdaBody, Mark, MatchArm, MethodId, MethodSig, NodeId, Pattern, Program,
-    SourceBody, Speech, Step, Stmt, Type, TypeDecl, UnOp,
+    Intrinsic, Kind, LambdaBody, Mark, MethodId, MethodSig, NodeId, Pattern, Program, SourceBody,
+    Speech, Step, Stmt, Type, TypeDecl, UnOp,
 };
 use vyrn_frontend::declared::{CapsOf, NameMemo, Owned};
 use vyrn_frontend::diagnostics::{Diagnostic, Fix};
@@ -347,15 +347,26 @@ impl Reads<'_> {
     }
 }
 
-/// A `match`'s head line and the last line an arm's value starts on, for
-/// [`Builder::takes_scrutinee`]. A block arm yields no value and
-/// adds no line.
-fn arms_span(line: usize, arms: &[MatchArm]) -> (usize, usize) {
-    let last = arms.iter().fold(line, |m, a| match &a.body {
-        ArmBody::Expr(e) => m.max(e.line()),
-        ArmBody::Block(_) => m,
-    });
-    (line, last)
+/// How a construct takes a scrutinee that is a name.
+#[derive(Clone, Copy, PartialEq)]
+enum Takes {
+    /// A `?` or a part's read borrows it.
+    Never,
+    /// A `match` takes it where it is the name's last owner.
+    Last,
+    /// A `match` a nested pattern made takes the payload it reads where, too,
+    /// the `match` around it took the whole.
+    Part,
+}
+
+impl Takes {
+    /// How the `match` `e` does.
+    fn of(e: &Expr) -> Takes {
+        match e {
+            Expr::Match { nest: Some(n), .. } if n.within.is_some() => Takes::Part,
+            _ => Takes::Last,
+        }
+    }
 }
 
 /// The kind of an expression, for a gap's detail: [`crate::kind`], except that
@@ -2609,7 +2620,22 @@ impl<'a> Builder<'a> {
         if yields.iter().any(|v| self.borrows(v)) && !yields.iter().any(owned) {
             self.body.names[res.index()].releases = false;
             self.body.names[res.index()].borrow = true;
+            // A refusal of the join names the first value it may hold.
+            let first = yields.iter().find_map(|v| match v {
+                Val::Name(n) if self.borrows(v) => Some(*n),
+                _ => None,
+            });
+            self.named_as(res, first);
         }
+    }
+
+    /// Makes a refusal about the temporary `t` quote what the reader wrote for `n`.
+    fn named_as(&mut self, t: Name, n: Option<Name>) {
+        let Some(info) = n.map(|n| &self.body.names[n.index()]) else {
+            return;
+        };
+        let written = Some(&info.source).filter(|s| !s.starts_with('@'));
+        self.body.names[t.index()].path = info.path.as_ref().or(written).cloned();
     }
 
     /// Whether a value is a borrow.
@@ -3098,8 +3124,7 @@ impl<'a> Builder<'a> {
                 let sty = self.ty_of(scrutinee)?;
                 let rt = vyrn_frontend::types::resolve(&sty, self.proto.types());
                 let mid = e.id();
-                let (sv, consuming) =
-                    self.scrutinee(scrutinee, mid, Some(arms_span(*mline, arms)), out)?;
+                let (sv, consuming) = self.scrutinee(scrutinee, mid, Takes::of(e), out)?;
                 let owns = self.owns_boxes(scrutinee, consuming);
                 let held = self.frame.held.len();
                 let mut core_arms = Vec::new();
@@ -5464,17 +5489,15 @@ impl<'a> Builder<'a> {
     }
 
     /// The scrutinee of a `match`, `if let` or `?`: the value it switches on,
-    /// and whether the construct consumed it. `lines` is the construct's first
-    /// and last line ([`Builder::takes_scrutinee`]); `None` for an `if let`
-    /// or a `?`, which read a named local.
+    /// and whether the construct consumed it.
     fn scrutinee(
         &mut self,
         e: &'a Expr,
         construct: NodeId,
-        lines: Option<(usize, usize)>,
+        takes: Takes,
         out: &mut Vec<St>,
     ) -> Result<(Val, bool), Gap> {
-        let (v, consuming) = self.scrutinee_val(e, construct, lines, out)?;
+        let (v, consuming) = self.scrutinee_val(e, construct, takes, out)?;
         let foreign = match consuming {
             true => (self.proto).released_elsewhere(&*self.ty_of(e)?, self.body.file.as_deref()),
             false => None,
@@ -5512,7 +5535,7 @@ impl<'a> Builder<'a> {
         &mut self,
         e: &'a Expr,
         construct: NodeId,
-        lines: Option<(usize, usize)>,
+        takes: Takes,
         out: &mut Vec<St>,
     ) -> Result<(Val, bool), Gap> {
         if !matches!(e, Expr::Var { .. }) && is_place_read(e) {
@@ -5524,17 +5547,18 @@ impl<'a> Builder<'a> {
         match e {
             Expr::Var { name, .. } if self.lookup(name).is_some() => {
                 let n = self.lookup(name).unwrap();
-                if !self.takes_scrutinee(n, lines) {
+                if !self.takes_scrutinee(n, takes) {
                     return Ok((Val::Name(n), false));
                 }
                 // Recorded as a candidate; only a site [`last_owner`] seeded
                 // takes it.
                 self.body.cands.push((construct, n, Cand::Switch));
-                if !self.seed.contains(&construct) {
+                if !self.seed.contains(&construct) || self.body.names[n.index()].borrow {
                     return Ok((Val::Name(n), false));
                 }
                 let t = self.temp(self.body.names[n.index()].ty.clone(), e.line());
                 out.push(St::Let(t, Rhs::Val(Val::Name(n))));
+                self.named_as(t, Some(n));
                 self.keyed(t, construct);
                 Ok((Val::Name(t), true))
             }
@@ -5556,6 +5580,7 @@ impl<'a> Builder<'a> {
                     self.uncopy_name(place, n, (*line, id.col()));
                     let t = self.temp(self.body.names[n.index()].ty.clone(), *line);
                     out.push(St::Let(t, Rhs::Val(Val::Name(n))));
+                    self.named_as(t, Some(n));
                     self.keyed(t, construct);
                     Ok((Val::Name(t), self.taken_by(t, construct)))
                 }
@@ -5584,18 +5609,20 @@ impl<'a> Builder<'a> {
 
     /// Whether this construct is a candidate to take its named scrutinee:
     /// every owned, heap-owning named scrutinee of a `match` is, and
-    /// [`last_owner`] decides which construct is its last owner. `lines` is
-    /// `None` for an `if let` or a `?`, which cannot hand a payload out.
+    /// [`last_owner`] decides which construct is its last owner. A part is a
+    /// candidate while it is still a borrow: the first build takes nothing, so
+    /// only the second knows whether the `match` around it took the whole.
     ///
     /// Too wide an answer is a refusal, never a double free: the take is
     /// stated in the core, so the kernel refuses a later read.
-    fn takes_scrutinee(&self, n: Name, lines: Option<(usize, usize)>) -> bool {
+    fn takes_scrutinee(&self, n: Name, takes: Takes) -> bool {
         let info = &self.body.names[n.index()];
-        lines.is_some()
-            && info.releases
-            && info.heap
-            && !info.borrow
-            && !self.frame.reading.contains(&n)
+        let owned = match takes {
+            Takes::Never => false,
+            Takes::Last => info.releases && !info.borrow,
+            Takes::Part => self.owns(&info.ty),
+        };
+        owned && info.heap && !self.frame.reading.contains(&n)
     }
 
     /// Whether the construct took the temporary `t` it owns: the payloads
@@ -5805,6 +5832,7 @@ impl<'a> Builder<'a> {
     fn alias(&mut self, alias: &[(Binder, String)]) {
         for (b, of) in alias {
             let n = self.lookup(of).expect("an alias names a payload");
+            self.body.names[n.index()].path = Some(b.name.clone());
             self.frame.scope.push((b.name.clone(), n));
         }
     }
@@ -5889,7 +5917,7 @@ impl<'a> Builder<'a> {
         let r = vyrn_frontend::types::resolve(&ity, &decls);
         let tid = d.id();
         let res = self.temp(ret.clone(), line);
-        let (sv, consuming) = self.scrutinee(recv, tid, None, out)?;
+        let (sv, consuming) = self.scrutinee(recv, tid, Takes::Never, out)?;
         let owns = self.owns_boxes(recv, consuming);
         let mut arms = Vec::new();
         for tag in [0u32, 1] {
@@ -6600,7 +6628,11 @@ impl<'a> Builder<'a> {
                 // yields a borrow (`movecheck::names_a_place`).
                 let borrows = matches!(&rhs, Rhs::Val(v) if self.borrows(v));
                 let t = if self.lends(e) || borrows {
-                    self.borrow_name(e, ty, e.line())
+                    let t = self.borrow_name(e, ty, e.line());
+                    if let (None, Rhs::Val(Val::Name(n))) = (self.reader_path(e), &rhs) {
+                        self.named_as(t, Some(*n));
+                    }
+                    t
                 } else {
                     // `size(if c { names } else { [..] })`: the temporary owns
                     // the result as a `let` would ([`Builder::loop_alias`]).
@@ -7789,8 +7821,7 @@ impl<'a> Builder<'a> {
                 let rt = vyrn_frontend::types::resolve(&sty, self.proto.types());
                 let mid = e.id();
                 let res = self.temp(ty.clone(), *line);
-                let (sv, consuming) =
-                    self.scrutinee(scrutinee, mid, Some(arms_span(*line, arms)), out)?;
+                let (sv, consuming) = self.scrutinee(scrutinee, mid, Takes::of(e), out)?;
                 let owns = self.owns_boxes(scrutinee, consuming);
                 let outer = self.body.names.len();
                 let held = self.frame.held.len();
@@ -7862,7 +7893,7 @@ impl<'a> Builder<'a> {
                 let ity = self.ty_of(expr)?.into_owned();
                 let tid = e.id();
                 let res = self.temp(ty, *line);
-                let (sv, consuming) = self.scrutinee(expr, tid, None, out)?;
+                let (sv, consuming) = self.scrutinee(expr, tid, Takes::Never, out)?;
                 let owns = self.owns_boxes(expr, consuming);
                 let decls = self.proto.types();
                 // An intrinsic impl tests the tag; any other asks its own.

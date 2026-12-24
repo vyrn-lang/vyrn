@@ -15,7 +15,7 @@
 //!
 //! A body whose alternatives end in several leaves is written at each.
 
-use crate::ast::{ArmBody, Binder, Block, Expr, Fault, Id, MatchArm, Nest, Pattern, Stmt};
+use crate::ast::*;
 use std::collections::BTreeSet;
 
 /// A pattern as the source writes it.
@@ -115,6 +115,8 @@ struct Row {
 struct Tree<'a> {
     bodies: &'a [ArmBody],
     els: Option<&'a Block>,
+    /// Per arm, where it has more than one alternative.
+    shared: Vec<Option<Box<Shared>>>,
     reached: Vec<bool>,
     parts: usize,
     line: usize,
@@ -140,6 +142,7 @@ pub fn flat(
     let (pats, bodies): (Vec<Pat>, Vec<ArmBody>) = arms.into_iter().unzip();
     let mut rows = Vec::new();
     let mut ends_of: Vec<Pat> = Vec::new();
+    let mut shared = Vec::new();
     let mut fault = None;
     for (i, p) in pats.iter().enumerate() {
         let ends = p.alternatives();
@@ -159,11 +162,17 @@ pub fn flat(
             });
             ends_of.push(e.clone());
         }
+        shared.push((ends.len() > 1).then(|| {
+            let names = names.iter().map(|n| n.to_string()).collect();
+            let at = p.fault(None).at;
+            Box::new(Shared { at, names })
+        }));
     }
     let mut tree = Tree {
         reached: vec![false; rows.len()],
         bodies: &bodies,
         els: els.as_ref(),
+        shared,
         parts: 0,
         line,
     };
@@ -228,21 +237,11 @@ impl Tree<'_> {
             for r in &mut next {
                 r.tests.retain(|(p, _)| p != part);
             }
-            let (alias, body) = self.body(&next, &seen);
-            out.push(MatchArm {
-                pattern: Pattern::Variant(name, binds, at),
-                alias,
-                body,
-            });
+            out.push(self.arm(Pattern::Variant(name, binds, at), &next, &seen));
         }
         if self.els.is_some() {
             let rest: Vec<Row> = rows.iter().filter(|r| key(r).is_none()).cloned().collect();
-            let (alias, body) = self.body(&rest, seen);
-            out.push(MatchArm {
-                pattern: Pattern::Other,
-                alias,
-                body,
-            });
+            out.push(self.arm(Pattern::Other, &rest, seen));
         }
         out
     }
@@ -270,17 +269,22 @@ impl Tree<'_> {
         Binder::synthetic(name)
     }
 
-    /// What runs where `rows` are left: the first one's body, or a `match` on the
-    /// first part it still tests.
-    fn body(&mut self, rows: &[Row], seen: &str) -> (Vec<(Binder, String)>, ArmBody) {
+    /// The arm that runs where `rows` are left: the first one's body, or a `match`
+    /// on the first part it still tests.
+    fn arm(&mut self, pattern: Pattern, rows: &[Row], seen: &str) -> MatchArm {
         let first = &rows[0];
         let Some((part, _)) = first.tests.first() else {
             let Some(arm) = first.arm else {
                 let els = self.els.expect("only an `else` has no arm");
-                return (Vec::new(), ArmBody::Block(els.clone()));
+                return MatchArm::new(pattern, ArmBody::Block(els.clone()));
             };
             self.reached[first.index] = true;
-            return (first.alias.clone(), self.bodies[arm].clone());
+            return MatchArm {
+                pattern,
+                alias: first.alias.clone(),
+                shared: self.shared[arm].clone(),
+                body: self.bodies[arm].clone(),
+            };
         };
         let arms = self.arms(rows, part, seen);
         let nested = Expr::Match {
@@ -301,7 +305,7 @@ impl Tree<'_> {
                 stmts: vec![Stmt::expr(nested)],
             }),
         };
-        (Vec::new(), body)
+        MatchArm::new(pattern, body)
     }
 }
 

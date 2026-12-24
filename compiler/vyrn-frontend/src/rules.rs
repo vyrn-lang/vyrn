@@ -594,6 +594,12 @@ rules! {
     PatternUnbound { name }
         "each side of `|` binds the same names: this one does not bind `{name}`, or the \
         first does not";
+    BinderIsVariant { name, ty }
+        "`{name}` is a variant of {ty}, and a lone name here binds the payload: write \
+        `{name}()` for the variant, or rename the binder";
+    AlternativeTypes { name, a, b }
+        "`{name}` is {a} in one alternative and {b} in another, and the arm has one body: \
+        write an arm for each";
     PatternUnreached {}
         "this pattern never runs: the patterns above it take every value it matches, and \
         `_` or a name does not stand for the variants a `match` leaves out";

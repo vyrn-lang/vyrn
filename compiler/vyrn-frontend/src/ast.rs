@@ -3326,7 +3326,17 @@ pub struct MatchArm {
     /// Other names of the payloads, each with the binder it stands for. Only
     /// [`crate::patterns`] gives one.
     pub alias: Vec<(Binder, String)>,
+    /// Where the body stands under more than one alternative.
+    pub shared: Option<Box<Shared>>,
     pub body: ArmBody,
+}
+
+/// A body written once under several alternatives: where its pattern starts, and
+/// the names each alternative binds, to one type.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Shared {
+    pub at: (usize, usize),
+    pub names: Vec<String>,
 }
 
 /// What a `match` made of a written pattern carries to the passes that judge it.
@@ -3354,6 +3364,7 @@ impl MatchArm {
         MatchArm {
             pattern,
             alias: Vec::new(),
+            shared: None,
             body,
         }
     }

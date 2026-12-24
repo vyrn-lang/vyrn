@@ -2186,6 +2186,9 @@ struct Frame {
     /// Whether the function has a `proof` block, so its loop invariants may
     /// multiply values ([`crate::core::check::Product`]).
     proof: bool,
+    /// What the alternatives read so far of each arm of the `match` being
+    /// checked bind, by where the arm's pattern starts.
+    alternatives: HashMap<(usize, usize), Vec<Type>>,
 }
 
 impl Frame {
@@ -2203,6 +2206,7 @@ impl Frame {
             consts: consts_of(&f.type_params),
             ctors: ctors_of(&f.type_params).collect(),
             proof: !f.proof.is_empty(),
+            alternatives: HashMap::new(),
         }
     }
 }
@@ -5423,7 +5427,15 @@ impl<'a> Checker<'a> {
                         None => cerr_at!(line, (col, end), PatternUnreached),
                     });
                 }
-                self.check_match(scrutinee, arms, *stmt_pos, *line, scope, expected, fn_ret)
+                let whole = nest.as_ref().is_some_and(|n| n.within.is_none());
+                let outer =
+                    whole.then(|| std::mem::take(&mut self.frame.borrow_mut().alternatives));
+                let t =
+                    self.check_match(scrutinee, arms, *stmt_pos, *line, scope, expected, fn_ret);
+                if let Some(outer) = outer {
+                    self.frame.borrow_mut().alternatives = outer;
+                }
+                t
             }
             Expr::IfExpr {
                 cond,
@@ -5933,6 +5945,44 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Binds the payload name `b`, unless it spells a variant of the payload's own
+    /// enum: a lone name binds, so the reader who meant the variant would take
+    /// every value.
+    fn bind_payload(&self, scope: &mut Scope, b: &Binder, ty: Type) -> Result<(), Diagnostic> {
+        if let Type::Enum(evs) = self.base(&ty) {
+            if evs
+                .iter()
+                .any(|v| self.spellings.written(&v.name) == b.name)
+            {
+                let span = (b.col, b.col + b.name.chars().count());
+                return Err(cerr_at!(b.line, span, BinderIsVariant, name = &b.name, ty));
+            }
+        }
+        self.bind(scope, &b.name, ty, false, (b.line, b.col));
+        Ok(())
+    }
+
+    /// Refuses the alternatives of one arm that bind a name to two types: the
+    /// arm is one body, read by one set of types.
+    fn one_type(&self, shared: &Shared, scope: &Scope) -> Result<(), Diagnostic> {
+        let bound = |n: &String| self.lookup(scope, n).map_or(Type::Err, |b| b.ty);
+        let tys: Vec<Type> = shared.names.iter().map(bound).collect();
+        let mut frame = self.frame.borrow_mut();
+        let Some(first) = frame.alternatives.get(&shared.at) else {
+            frame.alternatives.insert(shared.at, tys);
+            return Ok(());
+        };
+        let differ = |(a, b): &(&Type, &Type)| a != b && **a != Type::Err && **b != Type::Err;
+        match first.iter().zip(&tys).position(|p| differ(&p)) {
+            Some(i) => {
+                let (name, a, b) = (&shared.names[i], &first[i], &tys[i]);
+                let (line, col) = shared.at;
+                Err(cerr_at!(line, (col, col + 1), AlternativeTypes, name, a, b))
+            }
+            None => Ok(()),
+        }
+    }
+
     /// Checks a `match` over a sum: every arm a valid variant pattern, its
     /// bindings matching the payloads. Exhaustiveness is the core's rule,
     /// stated where it builds the switch.
@@ -6006,14 +6056,8 @@ impl<'a> Checker<'a> {
             let mut inner = scope.clone();
             if !bind.is_empty() {
                 inner.push(HashMap::new());
-                for (bname, pty) in bind.iter().zip(&ev.payload) {
-                    self.bind(
-                        &mut inner,
-                        &bname.name,
-                        pty.clone(),
-                        false,
-                        (bname.line, bname.col),
-                    );
+                for (b, pty) in bind.iter().zip(&ev.payload) {
+                    self.bind_payload(&mut inner, b, pty.clone())?;
                 }
             }
             if !arm.alias.is_empty() {
@@ -6023,8 +6067,11 @@ impl<'a> Checker<'a> {
                         .lookup(&inner, of)
                         .expect("an alias names a payload")
                         .ty;
-                    self.bind(&mut inner, &b.name, ty, false, (b.line, b.col));
+                    self.bind_payload(&mut inner, b, ty)?;
                 }
+            }
+            if let Some(shared) = &arm.shared {
+                self.one_type(shared, &inner)?;
             }
             match &arm.body {
                 ArmBody::Expr(e) => {
