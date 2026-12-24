@@ -1251,7 +1251,12 @@ impl<'a> Walk<'a> {
                     let wp = w.wp(step, q.e, at);
                     let p = w.given(holds, |w, h| {
                         w.reads_cond(h, &v, yes);
-                        w.walk(ds, s, &q)
+                        // No run comes to an arm whose condition the facts
+                        // rule out, so nothing past it is walked.
+                        match w.never(wp) {
+                            Some(p) => Some(p),
+                            None => w.walk(ds, s, &q),
+                        }
                     })?;
                     Some((w.lg.store().pi(holds, wp), p))
                 };
@@ -2760,6 +2765,18 @@ impl<'a> Walk<'a> {
         let (_, uses) = vcgen::scaled(&hs, &Poly::constant(-1), reach)?;
         self.quiet = new;
         self.sum(a, b, 0, &uses, &from, &hs)
+    }
+
+    /// The proof of any `p` from facts that contradict each other.
+    fn never(&mut self, p: ExprId) -> Res<ExprId> {
+        // A walk that only names its obligations meets each of them.
+        if self.naming {
+            return None;
+        }
+        let (zero, one) = (self.num(0), self.num(1));
+        let below = self.void(&one, &zero)?;
+        let floor = self.plain(&zero, &zero)?;
+        Some(self.model("floorNever", &[zero.e, p, floor, below]))
     }
 
     /// The orders that share a product of atoms with `seen`, through others
