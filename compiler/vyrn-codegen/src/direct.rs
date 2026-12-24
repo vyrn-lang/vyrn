@@ -436,7 +436,7 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
     };
     if profile {
         m.profile();
-        m.count_ops();
+        m.count_paths();
     }
 
     // The first `body_of` of a function decides its checks, about a fifth of this compile. The
@@ -563,12 +563,12 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
     // function, called once from `_start`. Filled even with no module state, because a
     // reservation nobody fills is not a valid module.
     let init = emit_here(&mut m, &cx, |log| lower_globals_init(log, program, &cx))?;
-    m.fill(init_index, init)?;
+    fill_named(&mut m, init_index, init, "module state")?;
     // Before the drain: a global of a declared generic release reaches only the teardown, and its
     // instance must be on a worklist the drain still reads (`vyrn-lower`'s `<teardown>` root).
     if let Some(ti) = teardown_index {
         let t = emit_here(&mut m, &cx, |log| lower_globals_teardown(log, program, &cx))?;
-        m.fill(ti, t)?;
+        fill_named(&mut m, ti, t, "module state teardown")?;
     }
 
     // Drain the instances the bodies discovered, then the shapes, then the dispatchers, until
@@ -608,7 +608,7 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
         if let Some((k, r)) = fr {
             cx.subst = HashMap::new();
             let body = emit_here(&mut m, &cx, |log| lower_fork_root(log, &cx, &r, k))?;
-            m.fill(r.index, body)?;
+            fill_named(&mut m, r.index, body, "fork")?;
             cx.reg.borrow_mut().forks.done += 1;
             continue;
         }
@@ -625,7 +625,7 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
             let body = emit_here(&mut m, &cx, |log| {
                 lower_shape(log, &cx, walk, &ty, &holes, line)
             })?;
-            m.fill(index, body)?;
+            fill_named(&mut m, index, body, &format!("{} {ty}", walk.word()))?;
             cx.reg.borrow_mut().shapes.done += 1;
             continue;
         }
@@ -639,7 +639,7 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
             let body = emit_here(&mut m, &cx, |log| {
                 lower_dispatcher(log, &cx, &sig_ty, &dsig)
             })?;
-            m.fill(dsig.index, body)?;
+            fill_named(&mut m, dsig.index, body, &format!("call {sig_ty}"))?;
             cx.reg.borrow_mut().dispatch.done += 1;
             continue;
         }
@@ -651,9 +651,9 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
         }
         derived = true;
         let fncopy = emit_here(&mut m, &cx, |log| lower_fnval_copy(log, &cx))?;
-        m.fill(cx.fnval_copy, fncopy)?;
+        fill_named(&mut m, cx.fnval_copy, fncopy, "copy fn value")?;
         let fnfree = emit_here(&mut m, &cx, |log| lower_fnval_free(log, &cx))?;
-        m.fill(cx.fnval_free, fnfree)?;
+        fill_named(&mut m, cx.fnval_free, fnfree, "release fn value")?;
     }
     drop(dr);
     let _fin = vyrn_frontend::prof::phase("codegen: finish");
@@ -854,7 +854,7 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
         }
     });
     m.export("_start", start);
-    if m.counts_ops() {
+    if vyrn_frontend::loader::named_build() {
         m.name(start, "_start");
     }
     // A stack overflow is the engine's trap and unwinds past `trapAt`, so the host calls this
@@ -869,7 +869,7 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
         .ins(&Instruction::Unreachable);
     });
     m.export(crate::wasm::OVERFLOW_EXPORT, overflow);
-    if m.counts_ops() {
+    if vyrn_frontend::loader::named_build() {
         m.name(overflow, crate::wasm::OVERFLOW_EXPORT);
     }
     // An `export extern fn`, under its own name. An export is also a sweep root. One that waits
@@ -1435,6 +1435,17 @@ enum ShapeWalk {
     Copy,
     /// Records the running task as the holder of each task handle in it ([`Fn_::hold_body`]).
     Hold,
+}
+
+impl ShapeWalk {
+    /// The verb a profile names the body by, before its type.
+    fn word(self) -> &'static str {
+        match self {
+            ShapeWalk::Rel => "releases",
+            ShapeWalk::Copy => "copies",
+            ShapeWalk::Hold => "holds",
+        }
+    }
 }
 
 /// What a `fn`-typed argument resolved to: the function a call through that parameter
@@ -2712,8 +2723,8 @@ fn mem_ins(
         "memorySize" => I::MemorySize(0),
         "grow" => I::MemoryGrow(0),
         "heapBase" => I::I32Const(STATICS_LIMIT as i32),
-        "site" if cx.profile => I::GlobalGet(SITE),
-        "site" => I::I32Const(0),
+        "site" if cx.profile => return Some(crate::paths::made(SITE)),
+        "site" => return Some((vec![], vec![I::Drop, I::I32Const(0)])),
         "ioTable" => I::I32Const(rt.io as i32),
         "utf8Table" => I::I32Const(rt.utf8d as i32),
         // The runtime reads WASI's clock and random calls and honours `VYRN_FIXED_TIME` and
@@ -3088,11 +3099,11 @@ fn lower_fn(m: &mut Log, f: &Function, cx: &Cx<'_>) -> Result<Frame, String> {
     lower_body(m, f, &f.name, sig, cx, HashMap::new())
 }
 
-/// Fills function `index` with `body` and, under `VYRN_WASM_NAMES` or an operation count, names
-/// it for the `name` section.
+/// Fills function `index` with `body` and, in a named build
+/// ([`vyrn_frontend::loader::named_build`]), names it for the `name` section.
 fn fill_named(m: &mut Module, index: u32, body: Frame, name: &str) -> Result<(), String> {
     m.fill(index, body)?;
-    if m.counts_ops() || std::env::var_os("VYRN_WASM_NAMES").is_some() {
+    if vyrn_frontend::loader::named_build() {
         m.name(index, name);
     }
     Ok(())
@@ -12061,6 +12072,24 @@ impl<'a, 'p> Fn_<'a, 'p> {
         self.lookup(&info.source, info.line).ok()
     }
 
+    /// Marks where row `s` begins ([`Frame::line`]). A row this pass made up has no line and
+    /// stays with the row before it.
+    fn core_line(&self, b: &mut Frame, s: &St) {
+        let line = match s {
+            St::Let(n, _) => self.body().names[n.index()].line,
+            St::Store { line, .. }
+            | St::Do { line, .. }
+            | St::Drop(_, _, line, _)
+            | St::Break { line, .. }
+            | St::Continue { line, .. }
+            | St::Return { line, .. } => *line,
+            _ => 0,
+        };
+        if line > 0 {
+            b.line(line);
+        }
+    }
+
     /// Under the profile instrument, makes row `s`'s site the current one before the row runs,
     /// so a block the row makes, or a callee outside the root file makes for it, counts at the
     /// row's line. A row that costs nothing leaves the last site as it was.
@@ -12143,6 +12172,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             let first = firsts.get(i).copied().unwrap_or(0);
             self.awaiting = s.awaits().map(|c| (first + 1, c));
             (last, mark) = (Some(i), b.mark());
+            self.core_line(b, s);
             self.core_site(m, b, s);
             if let St::Store {
                 place: vyrn_frontend::core::Place::Name(n),

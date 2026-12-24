@@ -2002,7 +2002,7 @@ std/logic.vyrn	0	cbf29ce484222325	20	20	d5aee53d0b88e99b
 std/map.vyrn	0	cbf29ce484222325	20	20	1b48140c6cb728c1
 std/mapmodel.vyrn	0	cbf29ce484222325	20	19	b4e8fea610a16e41
 std/math.vyrn	0	cbf29ce484222325	20	16	84ba920b3d5239d7
-std/mem.vyrn	0	cbf29ce484222325	20	16	6c3fd0ec065eb744
+std/mem.vyrn	0	cbf29ce484222325	20	15	1e1b4d4603c0ac04
 std/narrow.vyrn	0	cbf29ce484222325	20	18	5a15a2a942f209da
 std/num.vyrn	0	cbf29ce484222325	20	17	4ab6f3c99df9575b
 std/openapi.vyrn	0	cbf29ce484222325	20	19	34ec0f22d11bba60
@@ -2013,7 +2013,7 @@ std/regex.vyrn	0	cbf29ce484222325	20	18	06090bece820500d
 std/result.vyrn	0	cbf29ce484222325	20	17	5fdad349a8fb4277
 std/rpc.editor.vyrn	0	cbf29ce484222325	20	15	575d7f57c01048cb
 std/rpc.vyrn	0	cbf29ce484222325	20	17	a1dfec0fffc74b06
-std/runtime.vyrn	0	cbf29ce484222325	20	16	80e8e4d720563eb8
+std/runtime.vyrn	0	cbf29ce484222325	20	18	dda5610e143f9cf8
 std/scan.vyrn	0	cbf29ce484222325	20	17	224927c93be62a10
 std/seqmodel.vyrn	0	cbf29ce484222325	20	16	5272078dc6a8c203
 std/simd.vyrn	0	cbf29ce484222325	20	18	12e37874d6a91873

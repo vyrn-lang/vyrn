@@ -3,7 +3,7 @@
 //!
 //! The rows are `vyrn why --cost`'s, read from [`Analysis::cost`], so the words are its
 //! words: the label is the row's few plain words, the tooltip its full text in Markdown. When the
-//! document's last `vyrn run --profile` matches its source ([`vyrn_lower::lastrun`]), each
+//! document's last `vyrn run --profile` matches its source ([`vyrn_lower::profile`]), each
 //! allocating row also shows the blocks that run made there, and each function the blocks it made.
 //! In the compact style ([`crate::compact_hints`]) a row is one glyph of [`GLYPHS`] with its
 //! count, and its text moves to the glyph's hover.
@@ -11,9 +11,10 @@
 use lsp_types::{
     InlayHint, InlayHintLabel, InlayHintTooltip, MarkupContent, MarkupKind, Position, Range,
 };
+use std::collections::BTreeMap;
 use vyrn_frontend::core::Span;
 use vyrn_frontend::{Analysis, CostItem, CostLine, FnCost, SymbolKind};
-use vyrn_lower::lastrun::{self, Found, Sites};
+use vyrn_lower::profile::{self, Found, Profile, Sites};
 
 use crate::{char_col_to_utf16, line_of_text};
 
@@ -42,8 +43,21 @@ fn blocks(verb: &str) -> bool {
 /// `analysis` linked.
 fn last_run(path: Option<&str>, src: &str, analysis: &Analysis) -> Found {
     match path {
-        Some(p) => lastrun::load(p, &lastrun::stamp(src, &analysis.module_hashes)),
+        Some(p) => profile::load(p, &profile::stamp(src, &analysis.module_hashes)),
         None => Found::Never,
+    }
+}
+
+/// The blocks a run counted; `None` for a run that only sampled.
+fn counted(run: &Profile) -> Option<Sites> {
+    run.metric("blocks").map(|_| run.sites())
+}
+
+/// The last run's blocks per site, when the run is fresh and counted them.
+fn last_sites(path: Option<&str>, src: &str, analysis: &Analysis) -> Option<Sites> {
+    match last_run(path, src, analysis) {
+        Found::Fresh(run) => counted(&run),
+        Found::Stale | Found::Never => None,
     }
 }
 
@@ -366,10 +380,7 @@ pub fn rows(
         if rows.is_empty() {
             continue;
         }
-        let fresh = match run.get_or_insert_with(|| last_run(path, src, analysis)) {
-            Found::Fresh(sites) => Some(&*sites),
-            _ => None,
-        };
+        let fresh = (run.get_or_insert_with(|| last_sites(path, src, analysis))).as_ref();
         for line_rows in rows.chunk_by(|a, b| a.line == b.line) {
             out.extend(compact_rows(f, line_rows, fresh, src));
         }
@@ -430,10 +441,7 @@ pub fn hints(
         if rows.is_empty() {
             continue;
         }
-        let fresh = match run.get_or_insert_with(|| last_run(path, src, analysis)) {
-            Found::Fresh(sites) => Some(&*sites),
-            _ => None,
-        };
+        let fresh = (run.get_or_insert_with(|| last_sites(path, src, analysis))).as_ref();
         for line_rows in rows.chunk_by(|a, b| a.line == b.line) {
             let labels: Vec<String> = line_rows.iter().map(|r| label(f, r, fresh)).collect();
             let tips: Vec<String> = line_rows.iter().map(|r| tooltip(f, r, fresh)).collect();
@@ -499,21 +507,43 @@ fn contract_lenses(analysis: &Analysis) -> Vec<serde_json::Value> {
         .collect()
 }
 
+/// One lens above each function of the document that `run` ran or counted: its share of the
+/// run's leading metric, with its callees and alone, and the blocks its lines made.
+fn ran_lenses(analysis: &Analysis, run: &Profile) -> Vec<serde_json::Value> {
+    let mut said: BTreeMap<usize, Vec<String>> = BTreeMap::new();
+    if let Some(by) = run.leading(&run.whole()) {
+        let (whole, name) = (run.whole()[by], &run.metrics[by].name);
+        for (f, (own, total)) in run.funcs.iter().zip(run.by_func()) {
+            if f.file.as_ref() == Some(&run.root) && total[by] > 0 {
+                let [total, own] = [total[by], own[by]].map(|v| profile::share(v, whole));
+                let text = format!("{total} of {name}, {own} its own");
+                said.entry(f.line as usize).or_default().push(text);
+            }
+        }
+    }
+    if let Some(sites) = counted(run) {
+        for f in &analysis.cost {
+            let makes = |r: &&CostLine| r.verb != KEPT && !PROOFS.contains(&r.verb);
+            let rows: Vec<&CostLine> = f.lines.iter().filter(makes).collect();
+            if !rows.is_empty() {
+                let blocks: u64 = rows.iter().map(|r| ran(&sites, f, r)[0]).sum();
+                let text = format!("{blocks} blocks");
+                said.entry(f.line).or_default().push(text);
+            }
+        }
+    }
+    let lens = |(line, said): (usize, Vec<String>)| {
+        let title = format!("last run: {}", said.join(" \u{b7} "));
+        serde_json::json!({ "line": line.saturating_sub(1), "title": title })
+    };
+    said.into_iter().map(lens).collect()
+}
+
 /// The lenses of the last profile ([`lenses`]).
 fn run_lenses(analysis: &Analysis, path: Option<&str>, src: &str) -> Vec<serde_json::Value> {
     let lens = |f: &FnCost, title: String| serde_json::json!({ "line": f.line.saturating_sub(1), "title": title });
     match last_run(path, src, analysis) {
-        Found::Fresh(sites) => (analysis.cost.iter())
-            .filter_map(|f| {
-                let blocks: u64 = (f.lines.iter())
-                    .filter(|r| r.verb != KEPT && !PROOFS.contains(&r.verb))
-                    .map(|r| ran(&sites, f, r)[0])
-                    .sum();
-                let allocates =
-                    (f.lines.iter()).any(|r| r.verb != KEPT && !PROOFS.contains(&r.verb));
-                allocates.then(|| lens(f, format!("last run: {blocks} blocks")))
-            })
-            .collect(),
+        Found::Fresh(run) => ran_lenses(analysis, &run),
         Found::Stale => (analysis.cost.first())
             .map(|f| {
                 lens(

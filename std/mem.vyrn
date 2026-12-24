@@ -42,8 +42,10 @@ export intrinsic fn grow(delta: Int32) -> Int32 effects alloc
 export intrinsic fn heapBase() -> Int32
 
 /// The `SITE` global: the source row a profile build last entered, counted
-/// from 1. 0 in a build without the profile instrument, and before any row.
-export intrinsic fn site() -> Int32
+/// from 1, after counting a block of `size` bytes at the call path that
+/// allocates it. 0 in a build without the profile instrument, and before any
+/// row.
+export intrinsic fn site(size: Int32) -> Int32
 
 /// No instruction: the address `x` is held at. A `String` is the address of
 /// its bytes; an aggregate is the address of its layout.

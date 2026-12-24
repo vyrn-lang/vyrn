@@ -1063,9 +1063,13 @@ Rust style).
 | `VYRN_BLESS=1` | re-blesses the `emit-lowered` snapshots |
 
 `vyrn check --profile` and `VYRN_BUILD_PROFILE=1` print where a load or a run
-spent its time, per phase (`prof.rs`). `vyrn run --profile` prints the guest's
-operation count and the blocks it made per source line (`direct.rs` `Profile`,
-`std/runtime` `auditBirth`, `wasmrun.rs` `Counts`).
+spent its time, per phase (`prof.rs`). `--profile` before `run`'s or `test`'s
+file measures the guest: `vyrn_lower::profile` is the one model of a measured
+run, and its `METRICS` the one list of what a run can measure. The counting
+module fills it from the call paths (`paths.rs`) and the site table
+(`std/runtime` `auditBirth`); `--profile=time` fills it from samples of the
+plain module's stack (`sampler.rs`), which epoch interruption takes. The
+reports, `vyrn profile`, the exports and the editor read the model alone.
 
 `vyrn why --cost` prints `insight::facts` (`insight.rs`): per line, the rows of
 the decided core that allocate, copy, grow a container or keep a check. A

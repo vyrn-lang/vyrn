@@ -204,12 +204,12 @@ fn the_profile_counts_blocks_per_line() {
     let table = String::from_utf8_lossy(&out.stderr).replace("\r\n", "\n");
     assert!(
         table.contains(
-            "1,141 blocks, 1,403,632 bytes; 1,141 freed; peak live 337,960 bytes; live at exit 0"
+            "1,141 blocks; 1,403,632 bytes; 1,141 freed; peak live bytes 337,960; live blocks at exit 0"
         ),
         "{table}"
     );
     for row in [
-        "  60  countKmers  ",
+        "examples/knucleotide.vyrn:60  countKmers  ",
         "`tally(..)` may allocate",
         "allocates in `String.toUpper(..)` from std/strings",
     ] {
