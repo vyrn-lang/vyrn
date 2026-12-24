@@ -14,6 +14,7 @@ compiler/vyrn-cli/tests/check/a_prop_reaches_run_time_through_a_decision.vyrn	ex
 compiler/vyrn-cli/tests/check/a_proposition_by_its_rules_is_proved_and_split.vyrn	exported	6	17	33
 compiler/vyrn-cli/tests/check/a_protocol_states_a_theorem_each_impl_proves.vyrn	exported	1	139	169
 compiler/vyrn-cli/tests/check/a_record_key_proves_its_eq_lawful.vyrn	exported	2	70	94
+compiler/vyrn-cli/tests/check/a_rule_holds_the_parameters_it_names.vyrn	exported	5	11	26
 compiler/vyrn-cli/tests/check/a_rule_over_every_fixed_width_integer_is_refused.vyrn	refused	-	-	-
 compiler/vyrn-cli/tests/check/a_run_time_integers_eq_is_lawful.vyrn	exported	1	60	80
 compiler/vyrn-cli/tests/check/a_simp_decides_an_if_by_reflexivity_or_a_fact.vyrn	exported	2	54	74

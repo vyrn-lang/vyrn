@@ -1,4 +1,4 @@
 a_proposition_whose_rules_have_no_least_proof_is_refused.vyrn:3:6: `Liar` is no proposition by its rules: its rule `Of` has a premise that takes a proof of `Liar`, and a rule may only be given one
 a_proposition_whose_rules_have_no_least_proof_is_refused.vyrn:5:6: `Even` is no proposition by its rules: the rules of `Odd` and of `Even` name each other
 a_proposition_whose_rules_have_no_least_proof_is_refused.vyrn:7:6: `Odd` is no proposition by its rules: the rules of `Even` and of `Odd` name each other
-a_proposition_whose_rules_have_no_least_proof_is_refused.vyrn:9:6: `Outer` is no proposition by its rules: `n` names no logic function or constructor
+a_proposition_whose_rules_have_no_least_proof_is_refused.vyrn:9:6: `Outer` is no proposition by its rules: a rule names its parameter `n`, so each rule passes `n` on as it is

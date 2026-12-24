@@ -4352,14 +4352,7 @@ impl<'a> Checker<'a> {
         // A local shadows a global of the same name.
         let mut scope = Scope::open();
         scope.push(HashMap::new());
-        // A rule names what it is about itself: no parameter of the
-        // proposition is in its scope.
-        let params = if f.rules.is_some() {
-            &[]
-        } else {
-            &f.params[..]
-        };
-        for p in params {
+        for p in &f.params {
             let mutable = p.capability == Capability::Modify;
             self.bind(&mut scope, &p.name, p.ty.clone(), mutable, (p.line, p.col));
         }

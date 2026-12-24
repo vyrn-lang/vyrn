@@ -370,7 +370,9 @@ compiler/vyrn-cli/tests/check/a_result_fact_the_body_does_not_establish_is_refus
 compiler/vyrn-cli/tests/check/a_return_proves_the_prefix_a_push_states.vyrn	0	cbf29ce484222325	20	17	6a6e7ba85ee3a2f0
 compiler/vyrn-cli/tests/check/a_rigid_parameter_still_answers_for_the_fields.vyrn	0	cbf29ce484222325	20	19	fbb8bad93c02a299
 compiler/vyrn-cli/tests/check/a_row_the_model_holds_nothing_of_leaves_any_value.vyrn	0	cbf29ce484222325	20	17	197ead44c07fc4e9
+compiler/vyrn-cli/tests/check/a_rule_holds_the_parameters_it_names.vyrn	0	cbf29ce484222325	20	18	cb9be0163a5ea9e0
 compiler/vyrn-cli/tests/check/a_rule_over_every_fixed_width_integer_is_refused.vyrn	0	cbf29ce484222325	20	19	573cb896416065b4
+compiler/vyrn-cli/tests/check/a_rule_that_changes_a_parameter_it_names_is_refused.vyrn	0	cbf29ce484222325	20	18	49f715b6d43e20eb
 compiler/vyrn-cli/tests/check/a_run_time_body_holds_no_prop.vyrn	0	cbf29ce484222325	20	19	46cbb653823e2bed
 compiler/vyrn-cli/tests/check/a_run_time_integers_eq_is_lawful.vyrn	0	cbf29ce484222325	20	20	ec7d89411e76d8c2
 compiler/vyrn-cli/tests/check/a_runtime_module_type_reads_as_its_module_wrote_it_in_an_impl.vyrn	0	cbf29ce484222325	20	19	2858ad8b070d8f84

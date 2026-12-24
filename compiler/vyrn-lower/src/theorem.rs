@@ -2568,7 +2568,7 @@ impl<'a> Elab<'a> {
         let ret = self.ty(&f.ret, &scope)?;
         if let Some(rules) = &f.rules {
             let heads = xs.len() - f.params.len();
-            return self.ruled(f, rules, stmts, (levels, xs, heads), given);
+            return self.ruled(f, rules, stmts, (levels, xs, heads), given, &scope);
         }
         self.open.push(shown.to_string());
         let value = match stmts {
@@ -2655,6 +2655,7 @@ impl<'a> Elab<'a> {
         claims: &[Stmt],
         (levels, xs, heads): (Vec<Name>, Vec<ExprId>, usize),
         given: Vec<vyrn_prove::Given>,
+        scope: &Scope,
     ) -> Res<Sig> {
         let shown = f.name.as_str().to_string();
         let name = self.linked_name(f);
@@ -2667,15 +2668,11 @@ impl<'a> Elab<'a> {
         let open = self.local(ty);
         self.fns.insert(shown.clone(), Sig { c: open, types });
         self.reading.push((open, shown.clone()));
-        let mut scope = Scope::default();
-        for (tp, x) in f.type_params.iter().zip(&xs) {
-            scope.types.push((tp.name.clone(), *x));
-        }
         let read: Res<Vec<ExprId>> = (claims.iter())
             .map(|s| match s {
                 Stmt::Return {
                     value: Some(claim), ..
-                } => self.prop(claim, &scope),
+                } => self.prop(claim, scope),
                 _ => Err("a rule with no claim".into()),
             })
             .collect();
@@ -2696,6 +2693,7 @@ impl<'a> Elab<'a> {
                 ));
             }
         }
+        let held = heads + self.held_by_rules(open, (&xs, heads), &f.params, &read)?;
         let st = &mut self.env.store;
         let ls: Vec<LevelId> = levels.iter().map(|u| st.param(*u)).collect();
         let c = st.cnst(n, &ls);
@@ -2703,7 +2701,7 @@ impl<'a> Elab<'a> {
         for (rule, claim) in rules.iter().zip(read) {
             let st = &mut self.env.store;
             let claim = st.replace(claim, &mut |_, y, _| (y == open).then_some(c));
-            let claim = self.s().bind(true, &xs[..heads], claim);
+            let claim = self.s().bind(true, &xs[..held], claim);
             ctors.push((self.env.store.name_str(n, &rule.name), claim));
         }
         if let Some(held) = self.env.get(n) {
@@ -2727,7 +2725,7 @@ impl<'a> Elab<'a> {
         } else {
             let decl = Decl::Inductive(vyrn_logic::Inductive {
                 params: levels,
-                num_params: heads as u32,
+                num_params: held as u32,
                 types: vec![vyrn_logic::IndType { name: n, ty, ctors }],
             });
             (self.env.add(decl)).map_err(|e| match e {
@@ -2745,6 +2743,47 @@ impl<'a> Elab<'a> {
         let sig = Sig { c, types };
         self.fns.insert(shown, sig);
         Ok(sig)
+    }
+
+    /// How many of the parameters past `heads` the rules of the proposition
+    /// `open` hold fixed: those up to the last one a claim names. Every claim passes
+    /// each on as it is, or the rules give no family over them. The rest are
+    /// indices, which each rule sets.
+    fn held_by_rules(
+        &mut self,
+        open: ExprId,
+        (xs, heads): (&[ExprId], usize),
+        written: &[ast::Param],
+        claims: &[ExprId],
+    ) -> Res<usize> {
+        let (mut held, params) = (0, &xs[heads..]);
+        for &claim in claims {
+            self.env.store.replace(claim, &mut |_, y, _| {
+                if let Some(i) = params.iter().position(|&x| x == y) {
+                    held = held.max(i + 1);
+                }
+                None
+            });
+        }
+        let mut moved = None;
+        for &claim in claims {
+            self.env.store.replace(claim, &mut |st, y, _| {
+                let (f, args) = st.spine(y);
+                if f == open && args.len() == xs.len() {
+                    let mut own = args[heads..].iter().zip(params).take(held);
+                    moved = moved.or(own.position(|(a, x)| a != x));
+                }
+                None
+            });
+        }
+        match moved {
+            None => Ok(held),
+            Some(i) => Err(format!(
+                "a rule names its parameter `{}`, so each rule passes `{}` on as it is",
+                written[held - 1].name,
+                written[i].name
+            )),
+        }
     }
 
     /// `f`'s kernel name: a std/logic impl member's is its type's, then the
