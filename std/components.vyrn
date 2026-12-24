@@ -1,0 +1,63 @@
+/// The records that the components in `std/components` take, and the folder itself.
+///
+/// A component of the folder is headless: it writes the elements, the names and the
+/// states assistive technology reads, and only the styles its behaviour needs. A class
+/// on its tag styles its root. Each one works from the server's HTML alone;
+/// `web/vyrn-ui.js` adds arrow keys, copying and the current section where a page loads
+/// it.
+///
+/// ```text
+/// import { componentsWith } from "std/vyx"
+/// import { home } from componentsWith("./components", "std/components")
+/// ```
+
+/// One tab: its label, and the `id` of the `<TabPane>` it shows.
+export type Tab = { id: String, label: String }
+
+/// A named link.
+export type NavLink = { label: String, href: String }
+
+/// A row of a navigation tree. A row with `children` is a section that folds, `open`
+/// from the start or not; `current` marks the page being read.
+export type NavNode = {
+    label: String,
+    href: String,
+    current: Bool,
+    open: Bool,
+    children: Array<NavNode>,
+}
+
+/// `link` as a list of at most one row, which a template loops over.
+export fn linkRows(link: Option<NavLink>) -> Array<NavLink> {
+    return match link {
+        Some(l) => [l.copy()],
+        None => [],
+    }
+}
+
+/// `text`, or nothing when it is empty, for an attribute that an unset prop leaves out.
+export fn given(text: String) -> Option<String> {
+    return if text == "" { None } else { Some(text.copy()) }
+}
+
+/// The value of `aria-current` on a link that names the page being read when `here`.
+export fn currentPage(here: Bool) -> Option<String> {
+    return if here { Some("page") } else { None }
+}
+
+/// The value of `aria-selected` on the tab `id` of `tabs`, whose first is shown first.
+export fn tabSelected(tabs: Array<Tab>, id: String) -> String {
+    return if tabs.length > 0 && tabs[0].id == id { "true" } else { "false" }
+}
+
+test "only the first tab is selected from the start" {
+    let tabs: Array<Tab> = [Tab { id: "a", label: "A" }, Tab { id: "b", label: "B" }]
+    assert(tabSelected(tabs, "a") == "true")
+    assert(tabSelected(tabs, "b") == "false")
+    assert(tabSelected([], "a") == "false")
+}
+
+test "an unset text is no attribute" {
+    assert((given("") ?? "unset") == "unset")
+    assert((given("faq") ?? "unset") == "faq")
+}

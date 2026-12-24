@@ -11,6 +11,7 @@
 - [std/code](std/code.md) — The `Code` helpers a generator writes in Vyrn: list forms over code quotes.
 - [std/codecs](std/codecs.md) — Hex, base64 and percent encoding over UTF-8 bytes. These are the
 - [std/columns](std/columns.md) — A record type laid out as one array per field.
+- [std/components](std/components.md) — The records that the components in `std/components` take, and the folder itself.
 - [std/connect](std/connect.md) — Connect wire compatibility as a library, built on
 - [std/contract](std/contract.md) — Check a module against a module contract.
 - [std/diag](std/diag.md) — A generator reports a diagnostic, anchored in a file it read.

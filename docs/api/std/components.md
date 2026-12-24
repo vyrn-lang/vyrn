@@ -1,0 +1,71 @@
+# std/components
+
+The records that the components in `std/components` take, and the folder itself.
+
+A component of the folder is headless: it writes the elements, the names and the
+states assistive technology reads, and only the styles its behaviour needs. A class
+on its tag styles its root. Each one works from the server's HTML alone;
+`web/vyrn-ui.js` adds arrow keys, copying and the current section where a page loads
+it.
+
+```text
+import { componentsWith } from "std/vyx"
+import { home } from componentsWith("./components", "std/components")
+```
+
+## Tab
+
+```vyrn
+type Tab = { id: String, label: String }
+```
+
+One tab: its label, and the `id` of the `<TabPane>` it shows.
+
+## NavLink
+
+```vyrn
+type NavLink = { label: String, href: String }
+```
+
+A named link.
+
+## NavNode
+
+```vyrn
+type NavNode = { label: String, href: String, current: Bool, open: Bool, children: Array<NavNode> }
+```
+
+A row of a navigation tree. A row with `children` is a section that folds, `open`
+from the start or not; `current` marks the page being read.
+
+## linkRows
+
+```vyrn
+fn linkRows(link: Option<NavLink>) -> Array<NavLink>
+```
+
+`link` as a list of at most one row, which a template loops over.
+
+## given
+
+```vyrn
+fn given(text: String) -> Option<String>
+```
+
+`text`, or nothing when it is empty, for an attribute that an unset prop leaves out.
+
+## currentPage
+
+```vyrn
+fn currentPage(here: Bool) -> Option<String>
+```
+
+The value of `aria-current` on a link that names the page being read when `here`.
+
+## tabSelected
+
+```vyrn
+fn tabSelected(tabs: Array<Tab>, id: String) -> String
+```
+
+The value of `aria-selected` on the tab `id` of `tabs`, whose first is shown first.

@@ -1819,6 +1819,59 @@ fn the_theme_in_a_kit_checks_the_classes_of_both_folders() {
     assert!(ok, "{out}");
 }
 
+/// The view `Page` with `template`, over the components std ships.
+fn std_kit_page(tag: &str, script: &str, template: &str) -> (bool, String) {
+    let dir = kit_project(tag, "");
+    write(
+        &dir.join("c/Page.vyx"),
+        &format!("<script>\n{script}\n</script>\n<template>\n<main>{template}</main>\n</template>"),
+    );
+    let app = std::fs::read_to_string(dir.join("app.vyrn")).unwrap();
+    write(
+        &dir.join("app.vyrn"),
+        &app.replace("\"./kit\"", "\"std/components\""),
+    );
+    run_app(&dir)
+}
+
+#[test]
+fn tabs_name_their_panes_in_the_servers_html() {
+    let (ok, out) = std_kit_page(
+        "stdtabs",
+        "import { Tab } from \"std/components\"",
+        r#"<Tabs label="System" :tabs='[Tab { id: "a", label: "A" }, Tab { id: "b", label: "B" }]' class="os"><TabPane id="a">1</TabPane><TabPane id="b">2</TabPane></Tabs>"#,
+    );
+    assert!(ok, "{out}");
+    for part in [
+        r##"<div class="os"><div role="tablist" aria-label="System"><a role="tab" id="a-tab" href="#a" aria-controls="a" aria-selected="true""##,
+        r##"id="b-tab" href="#b" aria-controls="b" aria-selected="false""##,
+        r#"role="tabpanel" tabindex="0" id="b" aria-labelledby="b-tab""#,
+    ] {
+        assert!(out.contains(part), "no {part} in {out}");
+    }
+    assert!(out.contains("/* std/components/TabPane.vyx */"), "{out}");
+}
+
+#[test]
+fn a_navigation_tree_folds_its_sections_and_marks_the_page() {
+    let (ok, out) = std_kit_page(
+        "stdtree",
+        r#"import { NavNode } from "std/components"
+fn leaf(l: String, here: Bool) -> NavNode {
+    return NavNode { label: l.copy(), href: "/" + l, current: here, open: false, children: [] }
+}
+fn nodes() -> Array<NavNode> {
+    return [leaf("a", false), NavNode { label: "More", href: "/m", current: false, open: true, children: [leaf("b", true)] }]
+}"#,
+        r#"<nav aria-label="Guide"><NavTree :nodes="nodes()"/></nav>"#,
+    );
+    assert!(ok, "{out}");
+    assert!(
+        out.contains(r#"<li data-key="/a"><a href="/a">a</a></li><li data-key="/m"><details open=""><summary>More</summary><ul><li data-key="/b"><a href="/b" aria-current="page">b</a></li></ul></details></li>"#),
+        "{out}"
+    );
+}
+
 #[test]
 fn a_slot_in_a_loop_or_used_twice_renders_each_time() {
     let dir = button_project("slotagain", "<Rows><i>x</i><b slot=\"end\">y</b></Rows>");

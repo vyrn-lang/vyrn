@@ -53,6 +53,10 @@ codecs	base64Decode
 codecs	urlEncode
 codecs	urlDecode
 columns	columns
+components	linkRows
+components	given
+components	currentPage
+components	tabSelected
 connect	connectServer
 connect	connectClient
 contract	checkContract

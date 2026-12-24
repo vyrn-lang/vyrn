@@ -1,0 +1,13 @@
+<script>
+import { NavNode, currentPage } from "std/components"
+
+props { nodes: Array<NavNode> }
+</script>
+<template>
+<ul>
+    <li v-for="n in nodes" :key="n.href">
+        <a v-if="n.children.length == 0" :href="n.href" :aria-current="currentPage(n.current)">{{ n.label }}</a>
+        <Collapsible v-else :label="n.label" :open="n.open"><NavTree :nodes="n.children"/></Collapsible>
+    </li>
+</ul>
+</template>
