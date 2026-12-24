@@ -1510,12 +1510,7 @@ impl<'a> Elab<'a> {
     fn key_of(&mut self, r: ExprId) -> Res<String> {
         // The receiver's own type names its impl: `Int8`'s, not the `Int`
         // it unfolds to.
-        let t = self.s().infer(r).map_err(|e| format!("{e:?}"))?;
-        let named = (self.env.store.head_const(t)).filter(|(n, _)| self.types.contains_key(n));
-        let t = match named {
-            Some(_) => t,
-            None => self.type_of(r)?,
-        };
+        let t = self.type_of(r)?;
         let (tn, _) = (self.env.store.head_const(t)).ok_or("a receiver of no named type")?;
         let key = self.types.get(&tn).ok_or("a receiver of no logic type")?;
         Ok(key.clone())
@@ -1544,8 +1539,8 @@ impl<'a> Elab<'a> {
 
     /// The built-in type `key`'s intrinsic member `m`, of the protocol's
     /// signature `sig`: its model's member `m` where the model's type has
-    /// one, so `Int64`'s `eq` is `Int`'s, else a constant of its type the
-    /// logic knows nothing of.
+    /// one and the answer is no built-in type's value, so `Int64`'s `eq` is
+    /// `Int`'s, else a constant of its type the logic knows nothing of.
     fn intrinsic(
         &mut self,
         assoc: &[String],
@@ -1587,7 +1582,14 @@ impl<'a> Elab<'a> {
         let n = st.name(&linked);
         let c = st.cnst(n, &[]);
         if self.env.get(n).is_none() {
-            let value = self.modeled(key, m, &xs)?;
+            // A built-in type holds only some of its model's values: a sum
+            // of `Int`s can leave `UInt8`, whose own sum wraps. So the
+            // model's member speaks for one that answers `Bool`, never for
+            // one that answers a built-in type.
+            let value = match self.narrowed(ret) {
+                Some(_) => None,
+                None => self.modeled(key, m, &xs)?,
+            };
             let decl = match value {
                 Some(value) => Decl::Def {
                     name: n,
@@ -2910,7 +2912,9 @@ impl<'a> Elab<'a> {
                 };
                 match op {
                     BinOp::Eq | BinOp::NotEq => {
+                        // `==` compares values, which are the model's.
                         let t = self.type_of(l)?;
+                        let t = self.s().whnf(t).map_err(|e| format!("{e:?}"))?;
                         self.lawful_decision(t)?;
                         let level = self.sort_level(t)?;
                         let eq = self.env.eq();
@@ -2932,6 +2936,16 @@ impl<'a> Elab<'a> {
                         let t = self.type_of(l)?;
                         if let Some(f) = self.granted(t, member) {
                             return Ok(self.env.store.apps(f, &[l, r]));
+                        }
+                        // A literal is a term of the model, so the built-in
+                        // type is the one either operand or the context has.
+                        let of = [Some(t), Some(self.type_of(r)?), want];
+                        let of = of.into_iter().flatten().find_map(|t| self.narrowed(t));
+                        if let Some(key) = of {
+                            let sig = (self.member_fn(&key, member)?).ok_or_else(|| {
+                                format!("no `{role}` impl of `{key}` is in scope")
+                            })?;
+                            return Ok(self.env.store.apps(sig.c, &[l, r]));
                         }
                         let (tn, _) = self
                             .env
@@ -3325,10 +3339,22 @@ impl<'a> Elab<'a> {
         Ok((st.cnst(n, &levels), num_params as usize))
     }
 
+    /// The type of `e`, unfolded to one the program names: `UInt8` stays
+    /// `UInt8`, whose sum is not the sum of the `Int` it unfolds to.
     fn type_of(&mut self, e: ExprId) -> Res<ExprId> {
-        let mut s = self.s();
-        let t = s.infer(e).map_err(|e| format!("{e:?}"))?;
-        s.whnf(t).map_err(|e| format!("{e:?}"))
+        let t = self.s().infer(e).map_err(|e| format!("{e:?}"))?;
+        match self.env.store.head_const(t) {
+            Some((n, _)) if self.types.contains_key(&n) => Ok(t),
+            _ => self.s().whnf(t).map_err(|e| format!("{e:?}")),
+        }
+    }
+
+    /// The built-in type `t` is, whose values are only some of its model's.
+    fn narrowed(&mut self, t: ExprId) -> Option<String> {
+        let (n, _) = self.env.store.head_const(t)?;
+        let key = self.types.get(&n)?;
+        let own = format!("{}.{key}", vyrn_logic::BUILTINS);
+        (self.env.store.name(&own) == n).then(|| key.clone())
     }
 }
 

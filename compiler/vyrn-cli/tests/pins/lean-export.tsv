@@ -2,6 +2,7 @@ root	verdict	theorems	declarations	constants
 compiler/vyrn-cli/tests/check/a_body_returns_a_decision_and_a_claim_calls_a_method.vyrn	exported	4	60	77
 compiler/vyrn-cli/tests/check/a_false_theorem_over_a_record_is_refused.vyrn	refused	-	-	-
 compiler/vyrn-cli/tests/check/a_generic_key_is_compared_by_its_eq_bound.vyrn	exported	2	57	82
+compiler/vyrn-cli/tests/check/a_key_whose_eq_wraps_is_not_lawful.vyrn	refused	-	-	-
 compiler/vyrn-cli/tests/check/a_law_names_a_member_without_a_receiver.vyrn	exported	4	144	176
 compiler/vyrn-cli/tests/check/a_programs_nat_module_names_no_kernel_operation.vyrn	refused	-	-	-
 compiler/vyrn-cli/tests/check/a_programs_own_nat_is_its_own_type_in_the_logic.vyrn	exported	1	4	9
@@ -17,6 +18,8 @@ compiler/vyrn-cli/tests/check/a_tactic_names_its_own_modules_function_first.vyrn
 compiler/vyrn-cli/tests/check/a_theorem_cites_a_theorem_an_imported_impl_proves.vyrn	exported	2	13	23
 compiler/vyrn-cli/tests/check/a_theorem_reads_a_function_parameter_a_lambda_and_a_forall.vyrn	exported	2	215	251
 compiler/vyrn-cli/tests/check/a_theorem_reads_a_record_and_an_option_of_the_program.vyrn	exported	2	7	14
+compiler/vyrn-cli/tests/check/a_theorem_reads_a_wrapping_sum_as_a_function.vyrn	exported	2	14	25
+compiler/vyrn-cli/tests/check/a_theorem_reads_no_wrapping_sum_as_a_sum.vyrn	refused	-	-	-
 compiler/vyrn-cli/tests/check/a_theorem_reads_the_laws_its_bound_states.vyrn	exported	12	26	37
 compiler/vyrn-cli/tests/check/a_type_over_a_nat_exists_only_in_proofs.vyrn	exported	1	140	173
 compiler/vyrn-cli/tests/check/a_type_without_the_laws_gets_no_theorem_under_the_bound.vyrn	refused	-	-	-

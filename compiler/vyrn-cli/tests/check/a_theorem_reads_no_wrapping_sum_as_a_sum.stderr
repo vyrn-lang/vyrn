@@ -1,0 +1,4 @@
+a_theorem_reads_no_wrapping_sum_as_a_sum.vyrn:6:9: theorem `sum` is not proved: `omega` finds no linear proof, at the goal `a: UInt8, b: UInt8, h: std.builtins.UInt8.add(a, a) == std.builtins.UInt8.add(b, b) |- a == b`
+a_theorem_reads_no_wrapping_sum_as_a_sum.vyrn:12:9: theorem `product` is not proved: `omega` finds no linear proof, at the goal `a: Int64, b: Int64, h: std.builtins.Int64.mul(a, OfNat(2)) == std.builtins.Int64.mul(b, OfNat(2)) |- a == b`
+a_theorem_reads_no_wrapping_sum_as_a_sum.vyrn:18:9: theorem `difference` is not proved: `omega` finds no linear proof, at the goal `a: UInt8, b: UInt8, h: std.builtins.UInt8.add(std.builtins.UInt8.sub(a, b), std.builtins.UInt8.sub(a, b)) == OfNat(0) |- a == b`
+a_theorem_reads_no_wrapping_sum_as_a_sum.vyrn:24:9: theorem `literals` is not proved: `omega` finds no linear proof, at the goal `a: UInt8, h: a == std.builtins.UInt8.add(OfNat(200), OfNat(100)) |- OfNat(255) < a`

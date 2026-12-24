@@ -1,0 +1,18 @@
+// A run-time integer's `+` is a function of its operands a theorem knows
+// nothing more of, and `==` and `<` compare values.
+import { LawfulEq } from "std/lawful"
+
+theorem equalSums(a: UInt8, b: UInt8, c: UInt8) where a == b ==> a + c == b + c {
+    intro(h)
+    rw(h)
+}
+
+theorem sameOrder(a: Int64, b: Int64, c: Int64) where a == b ==> b < c ==> a < c {
+    intro(h, l)
+    rw(h)
+    exact l
+}
+
+fn main() -> Int64 {
+    return 0
+}
