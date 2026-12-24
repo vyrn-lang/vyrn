@@ -214,7 +214,8 @@ pub enum KernelError {
         reason: &'static str,
     },
     Quot(&'static str),
-    /// A name of [`NAT_OPS`] whose definition is another operation.
+    /// A name of [`NAT_OPS`] whose definition is another operation, or a name
+    /// the kernel computes on literals given to a type or a constructor.
     Operation(String),
 }
 
@@ -332,6 +333,13 @@ pub(crate) struct Known {
     pub auto_param: Name,
     pub quot: [Name; 4],
     pub axioms: [Name; 3],
+}
+
+impl Known {
+    /// Whether the kernel reduces `n` applied to literals to its value.
+    pub fn computed(&self, n: Name) -> bool {
+        self.nat_ops.contains(&n) || self.own_ops.contains(&n) || n == self.nat_log2
+    }
 }
 
 /// The accepted constants and the store their terms live in.

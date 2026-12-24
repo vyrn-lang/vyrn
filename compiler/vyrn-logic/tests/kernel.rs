@@ -490,6 +490,30 @@ fn an_operation_of_std_logic_satisfies_its_equations() {
     assert_eq!(t.add(mul), Err(KernelError::Operation(mul.into())));
 }
 
+/// A constructor `C : Nat -> Nat -> E` under an operation's name is refused:
+/// computed as the operation, `C 1 2` and `C 2 1` would be one term.
+#[test]
+fn a_constructor_takes_no_name_the_kernel_computes() {
+    for name in ["std.logic.Nat.add", "Nat.add", "Nat.log2"] {
+        let mut t = T::new();
+        t.nat_eq();
+        let (nat, e, ty) = (t.c("std.logic.Nat", &[]), t.c("E", &[]), t.sort(1));
+        let ctor = t.pi(nat, e);
+        let ctor = t.pi(nat, ctor);
+        let d = Inductive {
+            params: vec![],
+            num_params: 0,
+            types: vec![IndType {
+                name: t.n("E"),
+                ty,
+                ctors: vec![(t.n(name), ctor)],
+            }],
+        };
+        let refused = Err(KernelError::Operation(name.into()));
+        assert_eq!(t.env.add(Decl::Inductive(d)), refused);
+    }
+}
+
 /// `slow n x` recurses on `n` one step at a time, so unfolding it on a large
 /// literal never ends. Compared with `inst.1 n x`, where `inst := S.mk slow`,
 /// the kernel reduces the projection first, as Lean does, and never unfolds

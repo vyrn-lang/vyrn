@@ -31,6 +31,10 @@ pub(crate) fn add(env: &mut Env, d: Inductive) -> Res<()> {
     for t in &d.types {
         for &(c, ty) in std::iter::once(&(t.name, t.ty)).chain(&t.ctors) {
             env.closed(c, ty)?;
+            // Its applications to distinct literals are distinct terms.
+            if env.k.computed(c) {
+                return Err(KernelError::Operation(env.store.show_name(c)));
+            }
         }
     }
     let originals: Vec<Name> = d.types.iter().map(|t| t.name).collect();
