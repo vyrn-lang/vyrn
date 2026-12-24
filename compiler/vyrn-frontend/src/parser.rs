@@ -1443,7 +1443,11 @@ impl<'a> Build<'a> {
                 break;
             }
             if self.at_word("theorem") {
+                // `Self.unit()` in a claim is the implementing type's member.
+                let mark = self.consts.mark();
+                self.consts.push(crate::ast::SELF, true);
                 theorems.push(self.theorem(doc));
+                self.consts.close(mark);
                 self.eat_semi();
                 continue;
             }

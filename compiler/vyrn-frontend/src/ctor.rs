@@ -846,6 +846,8 @@ pub fn proofs(program: &mut Program) {
         }
     }
     program.theorems.extend(out);
+    // A theorem may cite those above it, an impl's proofs included.
+    program.theorems.sort_by_key(|t| t.line);
     program.lemmas.extend(lemmas);
 }
 

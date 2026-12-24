@@ -1,0 +1,142 @@
+// A program's own type gets `ring` and `omega` by proving the laws std/arith
+// states of it: each reads as arithmetic on the `Nat` it holds.
+import { Natural, Ordered, Semiring } from "std/arith"
+import { LawfulEq } from "std/lawful"
+import { Nat } from "std/logic"
+
+type Length = { units: Nat }
+
+impl Eq for Length {}
+
+impl LawfulEq for Length {}
+
+impl Add for Length {
+    fn add(self, other: Length) -> Length {
+        return Length { units: self.units + other.units }
+    }
+}
+
+impl Mul for Length {
+    fn mul(self, other: Length) -> Length {
+        return Length { units: self.units * other.units }
+    }
+}
+
+impl FromNat for Length {
+    fn fromNat(n: Nat) -> Length {
+        return Length { units: n }
+    }
+}
+
+impl Semiring for Length {
+    theorem sumSwap {
+        simp(Length.add)
+        ring
+    }
+
+    theorem sumGroup {
+        simp(Length.add)
+        ring
+    }
+
+    theorem sumZero {
+        cases a {
+            mk(n) => simp(Length.add, Length.fromNat) ring,
+        }
+    }
+
+    theorem timesSwap {
+        simp(Length.mul)
+        ring
+    }
+
+    theorem timesGroup {
+        simp(Length.mul)
+        ring
+    }
+
+    theorem timesSum {
+        simp(Length.mul, Length.add)
+        ring
+    }
+
+    theorem timesZero {
+        simp(Length.mul, Length.fromNat)
+        ring
+    }
+
+    theorem timesOne {
+        cases a {
+            mk(n) => simp(Length.mul, Length.fromNat) ring,
+        }
+    }
+
+    theorem numberNext {
+        simp(Length.add, Length.fromNat)
+    }
+}
+
+impl Ord for Length {
+    fn less(self, other: Length) -> Bool {
+        return self.units < other.units
+    }
+}
+
+impl Ordered for Length {
+    theorem loose {
+        simp(Length.less)
+        intro(h)
+        omega
+    }
+
+    theorem reach {
+        simp(Length.less)
+        intro(h, k)
+        omega
+    }
+
+    theorem shift {
+        simp(Length.less, Length.add)
+        intro(h)
+        omega
+    }
+
+    theorem next {
+        simp(Length.less, Length.add, Length.fromNat)
+        intro(h)
+        omega
+    }
+
+    theorem rise {
+        simp(Length.less, Length.add, Length.fromNat)
+        omega
+    }
+
+    theorem meet {
+        cases a {
+            mk(m) => cases b {
+                mk(n) => simp(Length.less) intro(h, k) simp() omega,
+            },
+        }
+    }
+}
+
+impl Natural for Length {
+    theorem floor {
+        simp(Length.less, Length.fromNat)
+        omega
+    }
+}
+
+theorem spread(a: Length, b: Length) where (a + b) * (a + b) == a * a + 2 * (a * b) + b * b {
+    ring
+}
+
+theorem step(a: Length, b: Length, c: Length) where a <= b ==> b < c ==> a + 1 <= c + a {
+    intro(h, k)
+    omega
+}
+
+fn main() -> Int64 {
+    return 0
+}

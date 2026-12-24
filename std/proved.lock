@@ -1,3 +1,8 @@
+arith	Semiring	Nat	sumSwap sumGroup sumZero timesSwap timesGroup timesSum timesZero timesOne numberNext
+arith	Ordered	Nat	loose reach shift next rise meet
+arith	Natural	Nat	floor
+arith	Semiring	Int	sumSwap sumGroup sumZero timesSwap timesGroup timesSum timesZero timesOne numberNext
+arith	Ordered	Int	loose reach shift next rise meet
 lawful	LawfulEq	Nat	reflexive sound
 lawful	LawfulEq	Int	reflexive sound
 lawful	LawfulEq	List	reflexive sound

@@ -1,6 +1,33 @@
 # std/arith
 
-Arithmetic on the logic's naturals, proved in Vyrn: the theorems the `ring` and `omega` tactics rest on.
+Arithmetic in the logic, proved in Vyrn: the laws a number type states, and the theorems the `ring` and `omega` tactics rest on.
+
+## Semiring
+
+```vyrn
+protocol Semiring
+```
+
+A type with a sum, a product and the natural numbers in it, which `ring`
+proves equations over.
+
+## Ordered
+
+```vyrn
+protocol Ordered
+```
+
+A [`Semiring`](#semiring) with an order that its sum keeps and that has nothing
+between a value and the next, which `omega` proves orders over.
+
+## Natural
+
+```vyrn
+protocol Natural
+```
+
+An [`Ordered`](#ordered) type with nothing below zero, which `omega` then uses of
+every value.
 
 ## Term
 
@@ -14,7 +41,7 @@ a sum or a product.
 ## atomAt
 
 ```vyrn
-fn atomAt(ctx: List<Nat>, i: Nat) -> Nat
+fn atomAt<T>(ctx: List<T>, i: Nat) -> T
 ```
 
 The atom at `i` of the context `ctx`, zero past its end.
@@ -22,7 +49,7 @@ The atom at `i` of the context `ctx`, zero past its end.
 ## denote
 
 ```vyrn
-fn denote(ctx: List<Nat>, t: Term) -> Nat
+fn denote<T>(ctx: List<T>, t: Term) -> T
 ```
 
 The number `t` denotes, its atoms read from `ctx`.
@@ -38,7 +65,7 @@ Orders a certificate may use, each a side at most the other.
 ## holds
 
 ```vyrn
-fn holds(ctx: List<Nat>, fs: Facts) -> Prop
+fn holds<T>(ctx: List<T>, fs: Facts) -> Prop
 ```
 
 That each order of `fs` holds of the atoms of `ctx`.
@@ -46,7 +73,8 @@ That each order of `fs` holds of the atoms of `ctx`.
 ## Cert
 
 ```vyrn
-type Cert = enum { Sum(List<Nat>, Nat, Term), Cut(List<Nat>, Nat, Nat, Term, Term, Term, Cert) }
+type Cert = enum { Sum(List<Nat>, Nat, Nat), Cut(List<Nat>, Nat, Nat, Term, Term, Nat, Cert) }
 ```
 
-`omega`'s certificate of an order from others.
+`omega`'s certificate of an order from others: a weighted sum of them, or
+a weighted sum of them divided and rounded, which the rest may use.

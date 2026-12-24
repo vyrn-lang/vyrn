@@ -139,8 +139,8 @@ examples/bytecount.vyrn	maxBraceDepth	yes	no, `s` is String, not an integer, Boo
 examples/bytecount.vyrn	show	yes	no, its effect set is alloc, write-output
 examples/bytecount.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/bytesfit.vyrn	byteAt	yes	yes, emulated Int64
-examples/bytesfit.vyrn	sumBytes	no, it keeps a where clause check	no, it is not trap-free
-examples/bytesfit.vyrn	main	no, it calls `sumBytes`, which is not trap-free	no, its effect set is alloc, write-output
+examples/bytesfit.vyrn	sumBytes	yes	yes, emulated Int64
+examples/bytesfit.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/bytesrange.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output, trap
 examples/call_parameter_apart_from_the_callers.vyrn	main	no, it calls `g`, which is not trap-free	no, its effect set is write-output
 examples/call_parameter_apart_from_the_callers.vyrn	g	no, it calls `mapOne`, which is not trap-free	no, it is not trap-free
