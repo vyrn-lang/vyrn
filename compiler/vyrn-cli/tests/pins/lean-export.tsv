@@ -65,7 +65,7 @@ examples/oddsum.vyrn	exported	1	139	169
 examples/reverse.vyrn	exported	4	12	17
 examples/structural.vyrn	exported	2	217	253
 std/arith.vyrn	exported	198	315	365
-std/bodymodel.vyrn	exported	167	554	661
+std/bodymodel.vyrn	exported	189	579	687
 std/lawful.vyrn	exported	27	116	141
 std/mapmodel.vyrn	exported	8	42	58
 std/seqmodel.vyrn	exported	91	341	386

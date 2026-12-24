@@ -63,6 +63,7 @@ type Ex = enum {
     Added(Ex, Ex),
     Taken(Ex, Ex),
     Scaled(Ex, Ex),
+    Divided(Ex, Nat),
     Less(Ex, Ex),
     Same(Ex, Ex),
     Not(Ex),
@@ -123,6 +124,28 @@ fn wrapped(over: fn(Int, Int, Int) -> Int, down: Int, hi: Int, v: Int) -> Int {
     return if 0 <= v + down && v <= hi { v } else { over(down, hi, v) }
 }
 
+/// The share of `n` by `d`, from `q`, the share by twice `d`.
+fn doubled(q: Int, n: Int, d: Int) -> Int {
+    return if n < d * q + d * q + d { q + q } else { q + q + 1 }
+}
+
+/// How many times `d` fits in `n`, which is at least 0: found from the share by
+/// twice `d`, so a value takes a turn per doubling, and `n` turns are enough.
+fn share(turns: Nat, n: Int, d: Int) -> Int {
+    return match turns {
+        Zero => 0,
+        Succ(k) => if n < d { 0 } else { doubled(share(k, n, d + d), n, d) },
+    }
+}
+
+/// The quotient of `v` by the one after `less`, toward 0.
+fn quotient(v: Int, less: Nat) -> Int {
+    return match v {
+        OfNat(n) => share(n, OfNat(n), OfNat(Succ(less))),
+        NegSucc(n) => 0 - share(Succ(n), OfNat(Succ(n)), OfNat(Succ(less))),
+    }
+}
+
 /// The value a run gives `e`: each `Fit` goes through `over` where its operand is outside its window.
 fn valueOf(w: World, e: Ex, s: State) -> Int {
     return match e {
@@ -131,6 +154,7 @@ fn valueOf(w: World, e: Ex, s: State) -> Int {
         Added(a, b) => valueOf(w, a, s) + valueOf(w, b, s),
         Taken(a, b) => valueOf(w, a, s) - valueOf(w, b, s),
         Scaled(a, b) => valueOf(w, a, s) * valueOf(w, b, s),
+        Divided(a, less) => quotient(valueOf(w, a, s), less),
         Less(a, b) => flag(valueOf(w, a, s) < valueOf(w, b, s)),
         Same(a, b) => flag(valueOf(w, a, s) == valueOf(w, b, s)),
         Not(a) => flag(!truth(valueOf(w, a, s))),
@@ -150,6 +174,7 @@ fn exact(w: World, e: Ex, s: State) -> Int {
         Added(a, b) => exact(w, a, s) + exact(w, b, s),
         Taken(a, b) => exact(w, a, s) - exact(w, b, s),
         Scaled(a, b) => exact(w, a, s) * exact(w, b, s),
+        Divided(a, less) => quotient(exact(w, a, s), less),
         Less(a, b) => flag(exact(w, a, s) < exact(w, b, s)),
         Same(a, b) => flag(exact(w, a, s) == exact(w, b, s)),
         Not(a) => flag(!truth(exact(w, a, s))),
@@ -169,6 +194,7 @@ fn fits(w: World, e: Ex, s: State) -> Prop {
         Added(a, b) => fits(w, a, s) && fits(w, b, s),
         Taken(a, b) => fits(w, a, s) && fits(w, b, s),
         Scaled(a, b) => fits(w, a, s) && fits(w, b, s),
+        Divided(a, less) => fits(w, a, s),
         Less(a, b) => fits(w, a, s) && fits(w, b, s),
         Same(a, b) => fits(w, a, s) && fits(w, b, s),
         Not(a) => fits(w, a, s),
@@ -205,6 +231,7 @@ theorem exactly(w: World, e: Ex, s: State) where fits(w, e, s) ==> valueOf(w, e,
         Added(a, b), iha, ihb => simp(valueOf, exact, fits) intro(h) cases h { intro(p, q) => simp(iha, ihb, p, q) },
         Taken(a, b), iha, ihb => simp(valueOf, exact, fits) intro(h) cases h { intro(p, q) => simp(iha, ihb, p, q) },
         Scaled(a, b), iha, ihb => simp(valueOf, exact, fits) intro(h) cases h { intro(p, q) => simp(iha, ihb, p, q) },
+        Divided(a, less), ih => simp(valueOf, exact, fits) intro(h) simp(ih, h),
         Less(a, b), iha, ihb => simp(valueOf, exact, fits) intro(h) cases h { intro(p, q) => simp(iha, ihb, p, q) },
         Same(a, b), iha, ihb => simp(valueOf, exact, fits) intro(h) cases h { intro(p, q) => simp(iha, ihb, p, q) },
         Not(a), ih => simp(valueOf, exact, fits) intro(h) simp(ih, h),
@@ -1578,6 +1605,144 @@ theorem aboveNone(n: Nat, p: Prop) where OfNat(n) + 1 <= 0 ==> p {
     apply floorNever
     apply intoFloor
     exact h
+}
+
+theorem twiceLeft(d: Int, q: Int) where (d + d) * q == d * q + d * q {
+    ring
+}
+
+theorem twiceRight(d: Int, q: Int) where d * (q + q) == d * q + d * q {
+    ring
+}
+
+theorem twiceNext(d: Int, q: Int) where d * (q + q + 1) == d * q + d * q + d {
+    ring
+}
+
+theorem timesNone(d: Int) where d * 0 == 0 {
+    ring
+}
+
+theorem doubledShares(q: Int, n: Int, d: Int) where (d + d) * q <= n && n < (d + d) * q + (d + d) ==> d * doubled(q, n, d) <= n && n < d * doubled(q, n, d) + d {
+    simp(twiceLeft)
+    intro(h)
+    cases h {
+        intro(a, b) => simp(doubled) cases n < d * q + d * q + d {
+            true (e) => simp(twiceRight) apply intro omega omega,
+            false (e) => simp(twiceNext) apply intro omega omega,
+        },
+    }
+}
+
+theorem noneShares(n: Int, d: Int) where 0 <= n ==> n < d ==> d * 0 <= n && n < d * 0 + d {
+    simp(timesNone)
+    intro(a, b)
+    apply intro
+    omega
+    omega
+}
+
+theorem noTurns(n: Int, d: Int, z: Int) where z == 0 ==> n < d + z ==> n < d {
+    intro(a, b)
+    omega
+}
+
+theorem turnLess(n: Int, d: Int, s: Int, k: Int) where s == k + 1 ==> 1 <= d ==> n < d + s ==> n < d + d + k {
+    intro(a, b, c)
+    omega
+}
+
+theorem oneTwice(d: Int) where 1 <= d ==> 1 <= d + d {
+    intro(a)
+    omega
+}
+
+theorem shareStep(n: Int, d: Int, x: Int) where (n < d ==> d * 0 <= n && n < d * 0 + d) ==> (d * x <= n && n < d * x + d) ==> d * (if n < d { 0 } else { x }) <= n && n < d * (if n < d { 0 } else { x }) + d {
+    cases n < d {
+        true (e) => intro(a, b) apply a exact e,
+        false (e) => intro(a, b) exact b,
+    }
+}
+
+theorem shares(turns: Nat) where forall n: Int, forall d: Int, 0 <= n ==> 1 <= d ==> n < d + OfNat(turns) ==> d * share(turns, n, d) <= n && n < d * share(turns, n, d) + d {
+    induction turns {
+        Zero => intro(n, d, a, b, c) simp(share) apply noneShares exact a apply noTurns rfl exact c,
+        Succ(k), ih => intro(n, d, a, b, c) simp(share) apply shareStep intro(e) apply noneShares exact a exact e apply doubledShares apply ih exact a apply oneTwice exact b apply turnLess apply intoNext exact b exact c,
+    }
+}
+
+theorem someTurns(n: Int, d: Int) where 1 <= d ==> n < d + n {
+    intro(a)
+    omega
+}
+
+theorem oneMore(k: Int) where 0 <= k ==> 1 <= k + 1 {
+    intro(a)
+    omega
+}
+
+theorem someDivisor(k: Nat) where 1 <= OfNat(Succ(k)) {
+    rw(intoNext)
+    apply oneMore
+    apply intoFloor
+}
+
+theorem sharesAll(n: Nat, less: Nat) where OfNat(Succ(less)) * share(n, OfNat(n), OfNat(Succ(less))) <= OfNat(n) && OfNat(n) < OfNat(Succ(less)) * share(n, OfNat(n), OfNat(Succ(less))) + OfNat(Succ(less)) {
+    apply shares
+    apply intoFloor
+    apply someDivisor
+    apply someTurns
+    apply someDivisor
+}
+
+theorem roundedUp(v: Int, x: Int, d: Int) where d * x <= v && v < d * x + d ==> d * x <= v && v + 1 <= d * x + d {
+    intro(h)
+    cases h {
+        intro(a, b) => apply intro exact a omega,
+    }
+}
+
+/// The quotient of a value from 0 up is the last whose product is not above it.
+theorem quotientUp(v: Int, less: Nat) where 0 <= v ==> OfNat(Succ(less)) * quotient(v, less) <= v && v + 1 <= OfNat(Succ(less)) * quotient(v, less) + OfNat(Succ(less)) {
+    cases v {
+        OfNat(n) => intro(h) simp(quotient) apply roundedUp apply sharesAll,
+        NegSucc(n) => intro(h) apply negBelow exact h,
+    }
+}
+
+theorem timesLess(d: Int, x: Int) where d * (0 - x) == 0 - d * x {
+    ring
+}
+
+theorem roundedDown(n: Int, x: Int, d: Int) where d * x <= n && n < d * x + d ==> 0 - n <= d * (0 - x) && d * (0 - x) + 1 <= 0 - n + d {
+    simp(timesLess)
+    intro(h)
+    cases h {
+        intro(a, b) => apply intro omega omega,
+    }
+}
+
+theorem noneApart(a: Nat, b: Nat, n: Nat) where a == 0 ==> b == Succ(n) ==> NegSucc(n) == apart(a, b) {
+    intro(h, k)
+    rw(h)
+    rw(k)
+    simp(apart)
+}
+
+theorem negInto(n: Nat) where NegSucc(n) == 0 - OfNat(Succ(n)) {
+    simp(Int.sub)
+    apply noneApart
+    simp(over, under)
+    simp(over, under)
+    omega
+}
+
+/// The quotient of a value below 0 is the first whose product is not below it.
+theorem quotientDown(v: Int, less: Nat) where v + 1 <= 0 ==> v <= OfNat(Succ(less)) * quotient(v, less) && OfNat(Succ(less)) * quotient(v, less) + 1 <= v + OfNat(Succ(less)) {
+    cases v {
+        OfNat(n) => intro(h) apply aboveNone exact h,
+        NegSucc(n) => intro(h) simp(quotient) rw(negInto) apply roundedDown apply sharesAll,
+    }
 }
 
 /// How an array reads after a write, each equation as two orders.

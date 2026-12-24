@@ -78,6 +78,8 @@ enum What {
     Flag(ExprId, Cond),
     Count(usize),
     At(usize, Val),
+    /// The quotient of the word by a literal from 1 up.
+    Quotient(Val, u64),
 }
 
 /// An array: its term and the write that made it.
@@ -524,7 +526,11 @@ impl<'a> Walk<'a> {
                 let (k, a, b) = (self.lg.nat(*k as u64), self.ex(a)?, self.ex(b)?);
                 self.model("Ex.Rel", &[k, a, b])
             }
-            Ex::Div(..) | Ex::Call(..) => return None,
+            Ex::Div(a, d) => {
+                let (a, less) = (self.ex(a)?, self.lg.nat(d.checked_sub(1)?));
+                self.model("Ex.Divided", &[a, less])
+            }
+            Ex::Call(..) => return None,
             Ex::Op(op, args) => {
                 let args: Vec<ExprId> = args.iter().map(|a| self.ex(a)).collect::<Res<_>>()?;
                 let not = |w: &mut Self, a: ExprId| w.model("Ex.Not", &[a]);
@@ -593,7 +599,13 @@ impl<'a> Walk<'a> {
                 let (a, b) = (self.value(a, s)?, self.value(b, s)?);
                 self.related(*k, &a, &b)
             }
-            Ex::Div(..) | Ex::Call(..) => return None,
+            Ex::Div(a, d) => {
+                let v = self.value(a, s)?;
+                let less = self.lg.nat(d.checked_sub(1)?);
+                let e = self.model("quotient", &[v.e, less]);
+                self.atom(e, What::Quotient(v, *d))
+            }
+            Ex::Call(..) => return None,
             Ex::Op(op, args) => {
                 let args: Vec<Val> = args.iter().map(|a| self.value(a, s)).collect::<Res<_>>()?;
                 match (*op, &args[..]) {
@@ -1394,7 +1406,8 @@ impl<'a> Walk<'a> {
                 let (a, b) = (self.fits(a, s)?, self.fits(b, s)?);
                 Some(two(self, a, b))
             }
-            Ex::Div(..) | Ex::Call(..) => None,
+            Ex::Div(a, _) => self.fits(a, s),
+            Ex::Call(..) => None,
             Ex::Op(op, args) => {
                 let ps: Vec<_> = args.iter().map(|a| self.fits(a, s)).collect::<Res<_>>()?;
                 let one = none;
@@ -1673,6 +1686,10 @@ impl<'a> Walk<'a> {
                 w.knows(b, &after, &hi);
                 locals.extend([k, a, b]);
                 binds.push((q.k, k_val));
+            What::Quotient(v, d) => match of(v) {
+                v if v.contains(' ') => format!("(({v}) / {d})"),
+                v => format!("({v} / {d})"),
+            },
             }
             for (j, lo) in &q.inner {
                 let v = w.bound(lo, s, &binds)?;
@@ -2363,7 +2380,7 @@ impl<'a> Walk<'a> {
             // The values an atom compares and the index it reads at.
             for i in seen.clone() {
                 match &self.atoms[i].1 {
-                    What::At(_, at) => add(&mut seen, at),
+                    What::At(_, v) | What::Quotient(v, _) => add(&mut seen, v),
                     What::Flag(_, Cond::Rel(_, x, y)) => {
                         add(&mut seen, x);
                         add(&mut seen, y);
@@ -2469,6 +2486,32 @@ impl<'a> Walk<'a> {
     fn lawful(&mut self, k: usize, a: &Val, b: &Val, v: &Val) {
         for (law, h) in self.laws.clone() {
             let rel = self.relations();
+            What::Quotient(n, d) if !told => {
+                let (zero, by) = (self.num(0), self.num(u128::from(d)));
+                let less = self.lg.nat(d - 1);
+                let past = self.next(&n);
+                let Some(most) = self.times(&by, &v) else {
+                    return;
+                };
+                if let Some(h) = self.plain(&zero, &n) {
+                    let p = self.model("quotientUp", &[n.e, less, h]);
+                    let (low, high) = (self.side(0, p), self.side(1, p));
+                    let next = self.plus(&most, &by);
+                    self.knows(low, &most, &n);
+                    self.knows(high, &past, &next);
+                } else if let Some(h) = self.plain(&past, &zero) {
+                    let p = self.model("quotientDown", &[n.e, less, h]);
+                    let (low, high) = (self.side(0, p), self.side(1, p));
+                    let (next, up) = (self.next(&most), self.plus(&n, &by));
+                    self.knows(low, &n, &most);
+                    self.knows(high, &next, &up);
+                } else {
+                    open.push((zero, n));
+                    return;
+                }
+                self.said.push(once);
+            }
+            What::Quotient(..) => {}
             match law {
                 Law::OneWay(o) if o == k => {
                     let back = self.related(k, b, a);
@@ -2780,7 +2823,6 @@ struct Lower<'a> {
     t: &'a Typing,
     slots: std::collections::BTreeSet<usize>,
     arrays: std::collections::BTreeSet<usize>,
-    spare: usize,
     /// How many loops are lowered.
     loops: usize,
 }
@@ -2947,28 +2989,6 @@ impl Lower<'_> {
             out.push(Do::Typed(vec![(x, w)], Vec::new()));
         };
         match e {
-            // The quotient toward zero, by its bounds on each side of 0.
-            Ex::Div(a, d) => {
-                let mut l = vcgen::ex_poly(a)?;
-                if l.reads(x) {
-                    let old = self.spare;
-                    self.slots.insert(old);
-                    out.push(Do::Set(old, Ex::Var(x)));
-                    l = l.subst(x, &Poly::var(old, 1))?;
-                }
-                any(out);
-                let d = i128::from(*d);
-                let less = l.plus(&Poly::var(x, d), -1);
-                let up = vec![less.clone(), less.scale(-1).shift(d - 1)];
-                let down = vec![less.scale(-1), less.shift(d - 1)];
-                out.push(Do::Suppose(
-                    Vec::new(),
-                    vec![
-                        Quant::plain(up, vec![l.clone()]),
-                        Quant::plain(down, vec![l.scale(-1).shift(-1)]),
-                    ],
-                ));
-            }
             Ex::Call(..) => any(out),
             e if plain(e) => out.push(Do::Set(x, e.clone())),
             _ => any(out),
@@ -2989,9 +3009,9 @@ fn plain(e: &Ex) -> bool {
     match e {
         Ex::Var(_) | Ex::Lit(_) | Ex::Len(_) => true,
         Ex::Get(_, i) => plain(i),
-        Ex::Fit(_, _, a) => plain(a),
+        Ex::Div(a, _) | Ex::Fit(_, _, a) => plain(a),
         Ex::Rel(_, a, b) => plain(a) && plain(b),
-        Ex::Div(..) | Ex::Call(..) => false,
+        Ex::Call(..) => false,
         Ex::Op(_, args) => args.iter().all(plain),
     }
 }
@@ -3077,7 +3097,6 @@ fn walk<T>(c: &Claim, f: impl FnOnce(&mut Walk, &[Do]) -> T) -> Option<T> {
         t: c.typing,
         slots: Default::default(),
         arrays: Default::default(),
-        spare: model::ATOMS - 1,
         loops: 0,
     };
     low.claim(c.pre, &[], &[]);
