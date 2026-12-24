@@ -2433,7 +2433,7 @@ fn prove_by<E>(
             whole,
             &mut Vec::new(),
             &mut Vec::new(),
-            false,
+            None,
             &mut cands,
         );
         let ((goals, cs), ss) = loop {
@@ -2974,7 +2974,8 @@ fn precondition(body: &Body, slots: &Slots) -> Option<Vec<Poly>> {
 /// value each store before the loop in its list gives a local, a literal
 /// or an array's length, while neither is written. Where `whole`, also the
 /// facts the walk holds at the head and a copy of another local that the
-/// loop writes neither side of. A proof's invariants state what it needs,
+/// loop writes neither side of. `outer` is the enclosing loop's candidates,
+/// where `whole`. A proof's invariants state what it needs,
 /// and its verdict must not rest on the walk's inferred facts.
 fn candidates(
     ss: &[Stmt],
@@ -2982,7 +2983,7 @@ fn candidates(
     whole: bool,
     before: &mut Vec<(usize, Poly)>,
     known: &mut Vec<Poly>,
-    nested: bool,
+    outer: Option<&[Poly]>,
     cands: &mut Vec<Vec<Poly>>,
 ) {
     let forget = |before: &mut Vec<(usize, Poly)>, written: &[usize]| {
@@ -3038,11 +3039,18 @@ fn candidates(
                     // A fact an earlier loop left over what this loop never
                     // writes holds at every turn of it.
                     c.extend(known.iter().filter(|l| stays(l)).cloned());
-                    // One over what the loop writes may still hold at each
-                    // turn, kept by what the turn assumes: Houdini tries it,
-                    // outside other loops, whose candidates are known here.
-                    if !nested {
-                        c.extend(known.iter().filter(|l| !stays(l)).cloned());
+                    match outer {
+                        // One over what the loop writes may still hold at
+                        // each turn, kept by what the turn assumes: Houdini
+                        // tries it, outside other loops.
+                        None => c.extend(known.iter().filter(|l| !stays(l)).cloned()),
+                        // This loop's exit forgets every fact its invariant
+                        // does not state, and the enclosing loop shows its
+                        // own again past it: each that this loop does not
+                        // write is tried here, also where the enclosing
+                        // body wrote its names first, as a `for` steps its
+                        // index before its body.
+                        Some(outer) => c.extend(outer.iter().filter(|l| stays(l)).cloned()),
                     }
                 }
                 // A copy of a local is a candidate only where the loop
@@ -3077,16 +3085,12 @@ fn candidates(
                         }
                     }
                 }
-                // An inner loop's turns keep what this loop's do where they
-                // write none of it: a whole proof tries this loop's
-                // candidates there too, as the inner loop's exit forgets
-                // every fact its invariant does not state.
-                let mut inner = match whole {
-                    true => c.clone(),
-                    false => Vec::new(),
-                };
-                cands.push(c);
-                candidates(body, pre, whole, &mut Vec::new(), &mut inner, true, cands);
+                let at = cands.len();
+                cands.push(Vec::new());
+                let (mut b, mut k) = (Vec::new(), Vec::new());
+                let outer = whole.then_some(&c[..]);
+                candidates(body, pre, whole, &mut b, &mut k, outer, cands);
+                cands[at] = c;
                 forget(before, &written);
             }
             Stmt::Ite(_, a, b) => {
@@ -3096,7 +3100,7 @@ fn candidates(
                     whole,
                     &mut before.clone(),
                     &mut known.clone(),
-                    nested,
+                    outer,
                     cands,
                 );
                 candidates(
@@ -3105,7 +3109,7 @@ fn candidates(
                     whole,
                     &mut before.clone(),
                     &mut known.clone(),
-                    nested,
+                    outer,
                     cands,
                 );
                 let mut written = changes(a);
@@ -3139,7 +3143,7 @@ fn candidates(
                 forget(before, &written);
                 known.retain(|l| !written.iter().any(|w| l.reads(*w)));
             }
-            Stmt::Block(b) => candidates(b, pre, whole, before, known, nested, cands),
+            Stmt::Block(b) => candidates(b, pre, whole, before, known, outer, cands),
             // What a body assumes on its way, a callee's result clause or an
             // entry fact its callers show, is known where it is assumed.
             Stmt::Assume(ps, _) if whole => {
@@ -3172,10 +3176,12 @@ fn comparison(e: &Ex) -> Option<[Vec<Poly>; 2]> {
     }
 }
 
-/// Whether `ss` never falls through: it ends in a return, a jump or a trap.
+/// Whether `ss` never falls through: it ends in a return, a jump, a trap or
+/// an assumption no run passes.
 fn diverges(ss: &[Stmt]) -> bool {
     match ss.last() {
         Some(Stmt::Ret(_) | Stmt::Brk | Stmt::Cont | Stmt::Trap) => true,
+        Some(Stmt::Assume(ps, _)) => ps.iter().any(|p| p.ts.is_empty() && p.c < 0),
         Some(Stmt::Block(b)) => diverges(b),
         Some(Stmt::Ite(_, a, b)) => diverges(a) && diverges(b),
         _ => false,
