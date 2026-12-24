@@ -19,6 +19,9 @@
 /// `std/dom` runs the handlers in a browser. This module holds no state, so a server
 /// that renders the same view stays free of it.
 
+import { urlDecode } from "std/codecs"
+import { assertEq } from "std/assert"
+
 /// A click, or anything else a pointer does. `button` is 0 for the main one, and the
 /// position is in whole CSS pixels of the viewport.
 export type MouseEvent = {
@@ -65,70 +68,94 @@ export type SubmitEvent = { export fields: Array<FormField> }
 /// Whether a `<details>`, a `<dialog>` or a popover is open now.
 export type ToggleEvent = { export open: Bool }
 
-/// A handler, by the kind of the event it takes.
-export type EventHandler = enum {
-    OnEvent(fn()),
-    OnMouse(fn(MouseEvent)),
-    OnWheel(fn(WheelEvent)),
-    OnKey(fn(KeyEvent)),
-    OnInput(fn(InputEvent)),
-    OnSubmit(fn(SubmitEvent)),
-    OnToggle(fn(ToggleEvent)) }
+/// A handler: `run` takes the parts of the host's report of an event ([`valuesOf`]), and
+/// reads from them the fields its kind has. So a program holds the reader of a kind only
+/// when a view of it handles that kind.
+export type EventHandler = { run: fn(Array<String>) }
 
 /// A handler of an event that carries nothing.
 export fn onPlain(run: consume fn()) -> EventHandler {
-    return OnEvent(run)
+    return EventHandler { run: _ -> run() }
 }
 
 /// A handler of a pointer's event.
 export fn onMouse(run: consume fn(MouseEvent)) -> EventHandler {
-    return OnMouse(run)
+    return EventHandler { run: d -> run(MouseEvent { button: wholeOf(d, "button"), clientX: wholeOf(d, "clientX"), clientY: wholeOf(d, "clientY"), altKey: isSet(d, "altKey"), ctrlKey: isSet(d, "ctrlKey"), metaKey: isSet(d, "metaKey"), shiftKey: isSet(d, "shiftKey") }) }
 }
 
 /// A handler of `wheel`.
 export fn onWheel(run: consume fn(WheelEvent)) -> EventHandler {
-    return OnWheel(run)
+    return EventHandler { run: d -> run(WheelEvent { deltaX: wholeOf(d, "deltaX"), deltaY: wholeOf(d, "deltaY"), altKey: isSet(d, "altKey"), ctrlKey: isSet(d, "ctrlKey"), metaKey: isSet(d, "metaKey"), shiftKey: isSet(d, "shiftKey") }) }
 }
 
 /// A handler of a key's event.
 export fn onKey(run: consume fn(KeyEvent)) -> EventHandler {
-    return OnKey(run)
+    return EventHandler { run: d -> run(KeyEvent { key: reportText(d, "key"), code: reportText(d, "code"), repeat: isSet(d, "repeat"), altKey: isSet(d, "altKey"), ctrlKey: isSet(d, "ctrlKey"), metaKey: isSet(d, "metaKey"), shiftKey: isSet(d, "shiftKey") }) }
 }
 
 /// A handler of `input` and `change`.
 export fn onInput(run: consume fn(InputEvent)) -> EventHandler {
-    return OnInput(run)
+    return EventHandler { run: d -> run(InputEvent { value: reportText(d, "value"), checked: isSet(d, "checked") }) }
 }
 
 /// A handler of `submit`.
 export fn onSubmit(run: consume fn(SubmitEvent)) -> EventHandler {
-    return OnSubmit(run)
+    return EventHandler { run: d -> run(SubmitEvent { fields: sentBy(d) }) }
 }
 
 /// A handler of `toggle` and `beforetoggle`.
 export fn onToggle(run: consume fn(ToggleEvent)) -> EventHandler {
-    return OnToggle(run)
+    return EventHandler { run: d -> run(ToggleEvent { open: isSet(d, "open") }) }
 }
 
-/// What the host reports of any event. A field the event has not holds zero, `false`
-/// or `""`.
-export type EventData = {
-    export button: Int64,
-    export clientX: Int64,
-    export clientY: Int64,
-    export deltaX: Int64,
-    export deltaY: Int64,
-    export key: String,
-    export code: String,
-    export repeat: Bool,
-    export altKey: Bool,
-    export ctrlKey: Bool,
-    export metaKey: Bool,
-    export shiftKey: Bool,
-    export value: String,
-    export checked: Bool,
-    export open: Bool,
-    export fields: Array<FormField>,
+/// The values of `name` in `parts`, in order. A report is `name=value` parts joined by
+/// `&`, each value percent-encoded, as a form's is: it names only what the event has, and
+/// a client needs no JSON reader for it.
+export fn valuesOf(parts: Array<String>, name: String) -> Array<String> {
+    let mut out: Array<String> = []
+    for p in parts {
+        if p.startsWith(name + "=") {
+            if let Some(v) = urlDecode(p.substring(name.byteLength + 1, p.byteLength)) {
+                out.push(v)
+            }
+        }
+    }
+    return out
+}
+
+/// The first value of `name`, or `""`.
+export fn reportText(parts: Array<String>, name: String) -> String {
+    for v in valuesOf(parts, name) {
+        return v
+    }
+    return ""
+}
+
+/// Whether `parts` say that `name` is true.
+export fn isSet(parts: Array<String>, name: String) -> Bool {
+    return reportText(parts, name) == "true"
+}
+
+/// The whole number `name`, or 0.
+fn wholeOf(parts: Array<String>, name: String) -> Int64 {
+    return Int64.parse(reportText(parts, name)) ?? 0
+}
+
+/// The controls a form sent. The value of a `field` is a report of its own, with the
+/// `name` and the `value` of one control.
+fn sentBy(parts: Array<String>) -> Array<FormField> {
+    let mut out: Array<FormField> = []
+    for f in valuesOf(parts, "field") {
+        let one = f.split("&")
+        out.push(FormField { name: reportText(one, "name"), value: reportText(one, "value") })
+    }
+    return out
+}
+
+/// Runs `h` with the parts of the report of its event.
+export fn runHandler(h: EventHandler, parts: Array<String>) {
+    let run = h.run.copy()
+    run(parts)
 }
 
 /// The value the form control `name` sends, or `None` when the form sends none.
@@ -141,34 +168,15 @@ export fn fieldOf(e: SubmitEvent, name: String) -> Option<String> {
     return None
 }
 
-/// Runs `h` with what its kind takes of `data`.
-export fn runHandler(h: EventHandler, data: EventData) {
-    match h {
-        OnEvent(run) => {
-            run()
-        }
-        OnMouse(run) => {
-            run(MouseEvent { button: data.button, clientX: data.clientX, clientY: data.clientY, altKey: data.altKey, ctrlKey: data.ctrlKey, metaKey: data.metaKey, shiftKey: data.shiftKey })
-        }
-        OnWheel(run) => {
-            run(WheelEvent { deltaX: data.deltaX, deltaY: data.deltaY, altKey: data.altKey, ctrlKey: data.ctrlKey, metaKey: data.metaKey, shiftKey: data.shiftKey })
-        }
-        OnKey(run) => {
-            run(keyOf(data))
-        }
-        OnInput(run) => {
-            run(InputEvent { value: data.value.copy(), checked: data.checked })
-        }
-        OnSubmit(run) => {
-            run(SubmitEvent { fields: data.fields.copy() })
-        }
-        OnToggle(run) => {
-            run(ToggleEvent { open: data.open })
-        }
-    }
-}
-
-/// The key `data` reports.
-export fn keyOf(data: EventData) -> KeyEvent {
-    return KeyEvent { key: data.key.copy(), code: data.code.copy(), repeat: data.repeat, altKey: data.altKey, ctrlKey: data.ctrlKey, metaKey: data.metaKey, shiftKey: data.shiftKey }
+test "a handler reads the fields of its kind" {
+    let form = "event=submit&field=name%3Da%26value%3D1%252B1&field=name%3Db%26value%3D".split("&")
+    runHandler(onSubmit(e -> {
+        assertEq(e.fields.length, 2)
+        assertEq(fieldOf(e, "a") ?? "", "1+1")
+        assertEq(fieldOf(e, "b") ?? "none", "")
+        assertEq(fieldOf(e, "c") ?? "none", "none")
+    }), form)
+    let key = "key=%26&clientX=-3&shiftKey=true".split("&")
+    runHandler(onKey(e -> assertEq("\{e.key} \{e.code} \{e.shiftKey} \{e.altKey}", "&  true false")), key)
+    runHandler(onMouse(e -> assertEq("\{e.clientX} \{e.clientY}", "-3 0")), key)
 }

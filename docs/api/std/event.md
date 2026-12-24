@@ -82,10 +82,12 @@ Whether a `<details>`, a `<dialog>` or a popover is open now.
 ## EventHandler
 
 ```vyrn
-type EventHandler = enum { OnEvent(fn()), OnMouse(fn(MouseEvent)), OnWheel(fn(WheelEvent)), OnKey(fn(KeyEvent)), OnInput(fn(InputEvent)), OnSubmit(fn(SubmitEvent)), OnToggle(fn(ToggleEvent)) }
+type EventHandler = { run: fn(Array<String>) }
 ```
 
-A handler, by the kind of the event it takes.
+A handler: `run` takes the parts of the host's report of an event ([`valuesOf`](#valuesof)), and
+reads from them the fields its kind has. So a program holds the reader of a kind only
+when a view of it handles that kind.
 
 ## onPlain
 
@@ -143,14 +145,39 @@ fn onToggle(run: consume fn(ToggleEvent)) -> EventHandler
 
 A handler of `toggle` and `beforetoggle`.
 
-## EventData
+## valuesOf
 
 ```vyrn
-type EventData = { button: Int64, clientX: Int64, clientY: Int64, deltaX: Int64, deltaY: Int64, key: String, code: String, repeat: Bool, altKey: Bool, ctrlKey: Bool, metaKey: Bool, shiftKey: Bool, value: String, checked: Bool, open: Bool, fields: Array<FormField> }
+fn valuesOf(parts: Array<String>, name: String) -> Array<String>
 ```
 
-What the host reports of any event. A field the event has not holds zero, `false`
-or `""`.
+The values of `name` in `parts`, in order. A report is `name=value` parts joined by
+`&`, each value percent-encoded, as a form's is: it names only what the event has, and
+a client needs no JSON reader for it.
+
+## reportText
+
+```vyrn
+fn reportText(parts: Array<String>, name: String) -> String
+```
+
+The first value of `name`, or `""`.
+
+## isSet
+
+```vyrn
+fn isSet(parts: Array<String>, name: String) -> Bool
+```
+
+Whether `parts` say that `name` is true.
+
+## runHandler
+
+```vyrn
+fn runHandler(h: EventHandler, parts: Array<String>) -> Unit
+```
+
+Runs `h` with the parts of the report of its event.
 
 ## fieldOf
 
@@ -159,19 +186,3 @@ fn fieldOf(e: SubmitEvent, name: String) -> Option<String>
 ```
 
 The value the form control `name` sends, or `None` when the form sends none.
-
-## runHandler
-
-```vyrn
-fn runHandler(h: EventHandler, data: EventData) -> Unit
-```
-
-Runs `h` with what its kind takes of `data`.
-
-## keyOf
-
-```vyrn
-fn keyOf(data: EventData) -> KeyEvent
-```
-
-The key `data` reports.

@@ -3,7 +3,7 @@
 import { panic } from "std/assert"
 import { components } from "std/vyx"
 import { counters, form, list } from components("./components")
-import { Sub, fireEvent, mountedView, patchView, preventDefault, stopEvent, subscribeTo } from "std/dom"
+import { Sub, every, fireEvent, keydown, mountedView, patchView, preventDefault, stopEvent, subscribeTo } from "std/dom"
 import { EventHandler, fieldOf, onInput, onKey, onMouse, onPlain, onSubmit, onToggle } from "std/event"
 import { Attr, el, empty, on, text, Html } from "std/html"
 import { heard, note } from "./log"
@@ -135,7 +135,7 @@ export extern fn vyrnEvent(event: String) -> Bool {
 
 export extern fn vyrnSubs() -> String {
     let none: Array<Sub> = []
-    return subscribeTo(if listening { [Every(5, () -> note("tick")), Keydown("Escape", e -> note(e.key))] } else { none })
+    return subscribeTo(if listening { [every(5, () -> note("tick")), keydown("Escape", e -> note(e.key))] } else { none })
 }
 
 fn main() -> Int64 {

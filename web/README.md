@@ -266,7 +266,7 @@ Architecture, host-side:
   [`std/viewstate`](../std/viewstate.vyrn), and `patchView` drops the state of a copy
   the new view leaves out.
 - **subscriptions:** the app may export `vyrnSubs()` (= `subscribeTo(subs())`) of
-  `Sub = Every(ms, run) | Keydown(key, run)`; the host reconciles the names it gets
+  `every(ms, run)` and `keydown(key, run)`; the host reconciles the names it gets
   after each render: appeared wire, disappeared unwire.
 - **effects:** a `data-effect="name"` node invokes a host-registered effect
   (`app.effect(name, fn)` / `opts.effects`) on appear, with an optional cleanup

@@ -64,6 +64,8 @@ contract	suppliesMember
 contract	matchedMember
 diag	report
 diag	reportHere
+dom	every
+dom	keydown
 dom	patchView
 dom	mountedView
 dom	subscribeTo
@@ -78,9 +80,11 @@ event	onKey
 event	onInput
 event	onSubmit
 event	onToggle
-event	fieldOf
+event	valuesOf
+event	textOf
+event	isSet
 event	runHandler
-event	keyOf
+event	fieldOf
 fetch	hostFetch
 fetch	fetch
 fetch	fetchText

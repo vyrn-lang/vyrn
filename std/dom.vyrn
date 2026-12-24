@@ -16,16 +16,22 @@
 /// place of its element in that view.
 
 import { Attr, Html, diff, el, htmlJson, on, patchJson, text } from "std/html"
-import { EventData, EventHandler, KeyEvent, keyOf, onInput, onPlain, runHandler } from "std/event"
+import { EventHandler, KeyEvent, onInput, onKey, onPlain, isSet, reportText, runHandler } from "std/event"
 import { dropUnshown } from "std/viewstate"
 import { assert, assertEq } from "std/assert"
 
-/// What a view listens to beside its own elements: `Every(ms, run)` runs every `ms`
-/// milliseconds, and `Keydown(key, run)` when `key`, a `KeyboardEvent.key`, goes down
-/// anywhere on the page.
-export type Sub = enum {
-    Every(Int64, fn()),
-    Keydown(String, fn(KeyEvent)) }
+/// What a view listens to beside its own elements, by the name the host knows it under.
+export type Sub = { name: String, handler: EventHandler }
+
+/// Runs `run` every `ms` milliseconds.
+export fn every(ms: Int64, run: consume fn()) -> Sub {
+    return Sub { name: "every:\{ms}", handler: onPlain(run) }
+}
+
+/// Runs `run` when `key`, a `KeyboardEvent.key`, goes down anywhere on the page.
+export fn keydown(key: String, run: consume fn(KeyEvent)) -> Sub {
+    return Sub { name: "keydown:\{key}", handler: onKey(run) }
+}
 
 /// The view the page shows.
 let mut shown: Html = Empty
@@ -37,9 +43,23 @@ let mut stopped: Bool = false
 let mut prevented: Bool = false
 
 /// An event as the host reports it: its name, the child indexes that lead from the root
-/// to its element, and whether it climbs from there. A subscription's is the JSON
-/// [`subscribeTo`] gave for it, and the path is empty.
-type Fired = { event: String, path: Array<Int64>, bubbles: Bool, data: EventData }
+/// to its element, whether it climbs from there, and the parts of the report, which its
+/// handlers read. A subscription's name is the one [`subscribeTo`] gave for it, and its
+/// path is empty.
+type Fired = { event: String, path: Array<Int64>, bubbles: Bool, parts: Array<String> }
+
+/// The event the report `report` tells of ([`valuesOf`] in `std/event`). Its path is
+/// joined by `.`.
+fn firedBy(report: String) -> Fired {
+    let parts = report.split("&")
+    let mut path: Array<Int64> = []
+    for step in reportText(parts, "path").split(".") {
+        if let Some(i) = Int64.parse(step) {
+            path.push(i)
+        }
+    }
+    return Fired { event: reportText(parts, "event"), path: path, bubbles: isSet(parts, "bubbles"), parts: parts }
+}
 
 /// Makes `next` the view and returns the ops that take the page to it, as JSON. A
 /// component that `next` leaves out loses its state.
@@ -59,18 +79,10 @@ export fn mountedView() -> String {
 export fn subscribeTo(next: consume Array<Sub>) -> String {
     let mut names: Array<String> = []
     for s in next {
-        names.push(subName(s))
+        names.push(s.name.copy())
     }
     held = next
     return toJson(names)
-}
-
-/// What the host knows `s` by. Two subscriptions to one thing share a name, and both run.
-fn subName(s: Sub) -> String {
-    return match s {
-        Every(ms, _) => "every:\{ms}",
-        Keydown(key, _) => "keydown:\{key}",
-    }
 }
 
 /// Ends the climb of the event being handled: no handler of an element further out runs.
@@ -85,77 +97,39 @@ export fn preventDefault() {
     prevented = true
 }
 
-/// Runs the handlers of the event `event` describes, a JSON the host writes, from its
-/// element outwards. Whether the browser is to leave it at that.
-export fn fireEvent(event: String) -> Bool {
+/// Runs the handlers of the event `report` tells of, from its element outwards. Whether
+/// the browser is to leave it at that.
+export fn fireEvent(report: String) -> Bool {
     stopped = false
     prevented = false
-    match fromJson<Fired>(event) {
-        Valid(e) => {
-            for s in heldBy(e.event) {
-                match s {
-                    Every(_, run) => {
-                        run()
-                    }
-                    Keydown(_, run) => {
-                        run(keyOf(e.data))
-                    }
-                }
-            }
-            let mut rings: Array<Array<EventHandler>> = []
-            collect(shown, e, 0, rings)
-            // Innermost last, as the walk went.
-            while rings.length > 0 && stopped == false {
-                if let Some(ring) = rings.pop() {
-                    for h in ring {
-                        runHandler(h, e.data)
-                    }
-                }
-            }
+    let e = firedBy(report)
+    for s in held {
+        if s.name == e.event {
+            runHandler(s.handler, e.parts)
         }
-        Invalid(_) => {}
     }
+    climb(shown, e, 0)
     return prevented
 }
 
-/// The subscriptions of the name `name`, copied out because one may change them.
-fn heldBy(name: String) -> Array<Sub> {
-    let mut out: Array<Sub> = []
-    for s in held {
-        if subName(s) == name {
-            out.push(s.copy())
-        }
-    }
-    return out
-}
-
-/// Adds the handlers of `e` that `h` and what the path leads to hold, a list for each
-/// element. What a script put below an element is no part of the view, and the path ends
-/// at that element.
-fn collect(h: Html, e: Fired, depth: Int64, rings: modify Array<Array<EventHandler>>) {
+/// Runs the handlers of `e` in what the path leads to below `h`, then those of `h` itself.
+/// What a script put below an element is no part of the view, and the path ends at that
+/// element.
+fn climb(h: Html, e: Fired, depth: Int64) {
     if let El(_, attrs, kids) = h {
-        if e.bubbles || depth == e.path.length {
-            let mut ring: Array<EventHandler> = []
+        if depth < e.path.length && e.path[depth] >= 0 && e.path[depth] < kids.length {
+            climb(kids[e.path[depth]], e, depth + 1)
+        }
+        if stopped == false && (e.bubbles || depth == e.path.length) {
             for a in attrs {
                 if let On(name, run) = a {
                     if name == e.event {
-                        ring.push(run.copy())
+                        runHandler(run, e.parts)
                     }
                 }
             }
-            if ring.length > 0 {
-                rings.push(ring)
-            }
-        }
-        if depth < e.path.length && e.path[depth] >= 0 && e.path[depth] < kids.length {
-            collect(kids[e.path[depth]], e, depth + 1, rings)
         }
     }
-}
-
-/// The JSON a host writes for the event `event` at `path`, with the value `value`.
-fn reported(event: String, path: Array<Int64>, bubbles: Bool, value: String) -> String {
-    return toJson(Fired { event: event.copy(), path: path.copy(), bubbles: bubbles, data: EventData { button: 0, clientX: 0, clientY: 0, deltaX: 0, deltaY: 0, key: value.copy(), code: "", repeat: false, altKey: false, ctrlKey: false, metaKey: false, shiftKey: false, value: value.copy(), checked: false, open: false, fields: [] } })
 }
 
 let mut heard: String = ""
@@ -175,23 +149,23 @@ test "an event climbs from its element, and `stopEvent` and `preventDefault` say
         }))], [text("b")]),
     ]))
     assert(ops.startsWith("[{\"OpReplace\":[[],{\"El\":[\"div\",[{\"On\":\"input\"},"))
-    assertEq(fireEvent(reported("input", [0], true, "x")), false)
+    assertEq(fireEvent("event=input&path=0&bubbles=true&value=x"), false)
     assertEq(heard, "a x;div x;")
     heard = ""
-    assert(fireEvent(reported("input", [1], true, "x")))
+    assert(fireEvent("event=input&path=1&bubbles=true&value=x"))
     assertEq(heard, "b;")
     heard = ""
     // Below what the view holds, an event climbs from the last element it knows.
-    assertEq(fireEvent(reported("input", [0, 7, 1], true, "x")), false)
-    assertEq(fireEvent(reported("focus", [0], false, "")), false)
+    assertEq(fireEvent("event=input&path=0.7.1&bubbles=true&value=x"), false)
+    assertEq(fireEvent("event=focus&path=0"), false)
     assertEq(heard, "a x;div x;")
     assertEq(fireEvent("no event"), false)
 }
 
 test "a subscription runs under the name the host got" {
     heard = ""
-    assertEq(subscribeTo([Every(10, () -> hear("tick")), Keydown("Escape", e -> hear(e.key)), Every(10, () -> hear("tock"))]), "[\"every:10\",\"keydown:Escape\",\"every:10\"]")
-    assertEq(fireEvent(reported("every:10", [], false, "")), false)
-    assertEq(fireEvent(reported("keydown:Escape", [], false, "Escape")), false)
+    assertEq(subscribeTo([every(10, () -> hear("tick")), keydown("Escape", e -> hear(e.key)), every(10, () -> hear("tock"))]), "[\"every:10\",\"keydown:Escape\",\"every:10\"]")
+    assertEq(fireEvent("event=every%3A10&path="), false)
+    assertEq(fireEvent("event=keydown%3AEscape&path=&key=Escape"), false)
     assertEq(heard, "tick;tock;Escape;")
 }

@@ -1,6 +1,6 @@
 // The client side of the UI layer, driven by `web/vyrn-dom.js`.
 import { el, text, cls, attr, on, keyed, htmlJson, toHtmlString, Html, Attr } from "std/html"
-import { Sub, fireEvent, mountedView, patchView, subscribeTo } from "std/dom"
+import { Sub, every, fireEvent, mountedView, patchView, subscribeTo } from "std/dom"
 import { onInput, onMouse } from "std/event"
 import { print } from "std/io"
 
@@ -97,7 +97,7 @@ fn view() -> Html {
 
 fn subs() -> Array<Sub> {
     if timerOn {
-        return [Every(1000, onTick)]
+        return [every(1000, onTick)]
     }
     let none: Array<Sub> = []
     return none

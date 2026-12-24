@@ -10,7 +10,8 @@
 //     apply the ops to the DOM.
 //   - `vyrnView() -> String`: the whole view, for `remount` to build under a new
 //     element.
-//   - `vyrnEvent(event: String) -> Bool`: runs the handlers of one event. Events are
+//   - `vyrnEvent(report: String) -> Bool`: runs the handlers of one event
+//     from the report `std/event` describes. Events are
 //     delegated, one listener per event type on the mount root, and the view tree in
 //     the program holds the handlers: we say which element the event met, as child
 //     indexes from the root, and the program climbs from there. `true` asks for
@@ -268,35 +269,33 @@ export function patchPageView(view, json) {
 }
 
 // ---------------------------------------------------------------------------
-// What an event carries: the wire form of std/event's `EventData`. A field the
-// event has not is zero, false or empty.
+// The report of an event, which `std/event` reads: `name=value` parts, encoded as a
+// form's are. A field that is absent, false or empty is left out.
 // ---------------------------------------------------------------------------
-function eventData(ev) {
+function encode(entries) {
+  // `std/codecs` reads `%20`, and a `+` is a plus.
+  return new URLSearchParams(entries).toString().replaceAll("+", "%20");
+}
+
+const EVENT_FIELDS = [
+  "button", "clientX", "clientY", "deltaX", "deltaY", "key", "code", "repeat",
+  "altKey", "ctrlKey", "metaKey", "shiftKey",
+];
+
+function eventFields(ev) {
   const at = ev.target ?? {};
-  return {
-    button: ev.button ?? 0,
-    // Whole numbers: reading a fraction would add 3 KB to every client.
-    clientX: Math.round(ev.clientX ?? 0),
-    clientY: Math.round(ev.clientY ?? 0),
-    deltaX: Math.round(ev.deltaX ?? 0),
-    deltaY: Math.round(ev.deltaY ?? 0),
-    key: ev.key ?? "",
-    code: ev.code ?? "",
-    repeat: ev.repeat ?? false,
-    altKey: ev.altKey ?? false,
-    ctrlKey: ev.ctrlKey ?? false,
-    metaKey: ev.metaKey ?? false,
-    shiftKey: ev.shiftKey ?? false,
-    // `<li>` has a numeric `value`, and an editable element has none.
-    value: String(at.value ?? (at.isContentEditable ? at.textContent : "")),
-    checked: at.checked ?? false,
-    open: ev.newState === "open",
-    fields: ev.type === "submit"
-      ? [...new FormData(at, ev.submitter)]
-        .filter(([, value]) => typeof value === "string")
-        .map(([name, value]) => ({ name, value }))
-      : [],
-  };
+  const fields = EVENT_FIELDS.map((name) => [name, ev[name]]);
+  // `<li>` has a numeric `value`, and an editable element has none.
+  fields.push(["value", at.value ?? (at.isContentEditable ? at.textContent : "")]);
+  fields.push(["checked", at.checked], ["open", ev.newState === "open"]);
+  if (ev.type === "submit") {
+    for (const [name, value] of new FormData(at, ev.submitter)) {
+      if (typeof value === "string") fields.push(["field", encode([["name", name], ["value", value]])]);
+    }
+  }
+  return fields
+    .filter(([, value]) => value)
+    .map(([name, value]) => [name, typeof value === "number" ? Math.round(value) : value]);
 }
 
 // ---------------------------------------------------------------------------
@@ -357,7 +356,7 @@ export async function mount(wasmBytes, mountEl, opts = {}) {
     run(() => {
       const path = target ? pathOf(target) : [];
       if (!path) return;
-      prevented = Boolean(exports.vyrnEvent(JSON.stringify({ event: type, path, bubbles, data })));
+      prevented = Boolean(exports.vyrnEvent(encode([["event", type], ["path", path.join(".")], ["bubbles", bubbles], ...data])));
       render();
     });
     return prevented;
@@ -385,7 +384,7 @@ export async function mount(wasmBytes, mountEl, opts = {}) {
       // The mount element itself is no part of the view.
       if (ev.target === mountEl) return;
       if (type === "submit") ev.preventDefault();
-      if (report(type, ev.bubbles, eventData(ev), ev.target)) ev.preventDefault();
+      if (report(type, ev.bubbles, eventFields(ev), ev.target)) ev.preventDefault();
     };
     const down = (ev) => ev.bubbles || hear(ev);
     const up = (ev) => ev.bubbles && hear(ev);
@@ -477,11 +476,11 @@ export async function mount(wasmBytes, mountEl, opts = {}) {
     const colon = name.indexOf(":");
     const detail = name.slice(colon + 1);
     if (name.slice(0, colon) === "every") {
-      const id = setInterval(() => report(name, false, eventData({})), Number(detail));
+      const id = setInterval(() => report(name, false, eventFields({})), Number(detail));
       return () => clearInterval(id);
     }
     const listener = (ev) => {
-      if (ev.key === detail && report(name, false, eventData(ev))) ev.preventDefault();
+      if (ev.key === detail && report(name, false, eventFields(ev))) ev.preventDefault();
     };
     document.addEventListener("keydown", listener);
     return () => document.removeEventListener("keydown", listener);

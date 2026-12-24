@@ -20,12 +20,26 @@ place of its element in that view.
 ## Sub
 
 ```vyrn
-type Sub = enum { Every(Int64, fn()), Keydown(String, fn(KeyEvent)) }
+type Sub = { name: String, handler: EventHandler }
 ```
 
-What a view listens to beside its own elements: `Every(ms, run)` runs every `ms`
-milliseconds, and `Keydown(key, run)` when `key`, a `KeyboardEvent.key`, goes down
-anywhere on the page.
+What a view listens to beside its own elements, by the name the host knows it under.
+
+## every
+
+```vyrn
+fn every(ms: Int64, run: consume fn()) -> Sub
+```
+
+Runs `run` every `ms` milliseconds.
+
+## keydown
+
+```vyrn
+fn keydown(key: String, run: consume fn(KeyEvent)) -> Sub
+```
+
+Runs `run` when `key`, a `KeyboardEvent.key`, goes down anywhere on the page.
 
 ## patchView
 
@@ -73,8 +87,8 @@ following a link. A form is never sent by the browser, asked or not.
 ## fireEvent
 
 ```vyrn
-fn fireEvent(event: String) -> Bool
+fn fireEvent(report: String) -> Bool
 ```
 
-Runs the handlers of the event `event` describes, a JSON the host writes, from its
-element outwards. Whether the browser is to leave it at that.
+Runs the handlers of the event `report` tells of, from its element outwards. Whether
+the browser is to leave it at that.
