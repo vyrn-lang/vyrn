@@ -695,17 +695,17 @@ An impl of `MustUse`, `Owned` or `Copy` is declared in the module that declares 
 | Protocol | Members | Effect |
 |---|---|---|
 | `Show` | `fn toString(self) -> String` | Renders the type in `print`, `toString()` and interpolation. A scalar renders as the language renders it. |
-| `Copy` | `fn copy(self) -> Copied where value == self` | Replaces the structural `x.copy()`. The built-in copy holds the clause, so it holds every fact its receiver holds; an impl is checked against the signature only. |
+| `Copy` | `fn copy(self) -> Self where value == self` | Replaces the structural `x.copy()`. The built-in copy holds the clause, so it holds every fact its receiver holds; an impl is checked against the signature only. |
 | `Owned` | `fn release(consume self)` | Says how the type is released. A self-referring type must declare it. |
 | `MustUse` | none | A value must be disposed of by name, as a `Stream` must. |
 | `Index` | `fn at(read self, k: Key) -> read Item` | `x[k]` on a user type. Any other projection may sit beside `at`. |
 | `IndexStore` | `fn atSet(modify self, k: Key) -> modify Item` | `x[k] = v` on a user type. |
 | `Iterate` | `fn size(self) -> Int64`, `fn nth(read self, i: Int64) -> read Item` | `for x in c` on a user type. |
-| `Eq` | `fn eq(self, other: Other) -> Bool` | `a == b` and `a != b` on a user type, which has no other equality. |
-| `Ord` | `fn less(self, other: Other) -> Bool` | `a < b` on a user type; `a > b` is `b < a`, `a <= b` is `!(b < a)` and `a >= b` is `!(a < b)`. |
-| `Add` | `fn add(self, other: Other) -> Other` | `a + b` on a user type, and on a parameter bounded by it. `std/builtins` implements it for `String`, as concatenation, and for the numbers, whose `+` is the machine's. |
-| `Sub` | `fn sub(self, other: Other) -> Other` | `a - b` on a user type, and on a parameter bounded by it. `std/builtins` implements it for the numbers. |
-| `Mul` | `fn mul(self, other: Other) -> Other` | `a * b` on a user type, and on a parameter bounded by it. `std/builtins` implements it for the numbers. |
+| `Eq` | `fn eq(self, other: Self) -> Bool` | `a == b` and `a != b` on a user type, which has no other equality. |
+| `Ord` | `fn less(self, other: Self) -> Bool` | `a < b` on a user type; `a > b` is `b < a`, `a <= b` is `!(b < a)` and `a >= b` is `!(a < b)`. |
+| `Add` | `fn add(self, other: Self) -> Self` | `a + b` on a user type, and on a parameter bounded by it. `std/builtins` implements it for `String`, as concatenation, and for the numbers, whose `+` is the machine's. |
+| `Sub` | `fn sub(self, other: Self) -> Self` | `a - b` on a user type, and on a parameter bounded by it. `std/builtins` implements it for the numbers. |
+| `Mul` | `fn mul(self, other: Self) -> Self` | `a * b` on a user type, and on a parameter bounded by it. `std/builtins` implements it for the numbers. |
 | `FromString` | `fn fromString(s: consume String) -> Self` | A string literal where a type that implements it is expected: an annotated `let`, an argument, a return value, a record field, an element. `let n: Name = "x"` is `Name.fromString("x")`, which owns the literal. A literal expected as a type parameter `T: FromString` is a `T`, and each instance calls its own impl member, as `T.fromString("x")` does. An operand of `+`, an interpolated literal and a literal typed by nothing stay `String`. A member whose body is `return s` builds nothing, so its literal costs no call: `std/strings` implements it so for `String`. |
 | `FromNat` | `fn fromNat(n: Nat) -> Self` | An integer literal where a type that implements it is expected, and an operand of an operator whose other operand has that type: `oddSum(k) + 1`. `Nat` is std/logic's. `std/builtins` implements it for the numbers, whose literals are typed as before; a program implements it only for a type that itself exists only in proofs, because a run-time natural number does not exist. |
 | `Bytes` | `fn bytes(self) -> Array<UInt8> where value.length == self.byteLength`, `fn byteLength(self) -> Int64` | The byte view of a `String`: `bytes(s)` and `s.byteLength`, and a clause's `byteLength` is a length as `length` is. `std/builtins` implements it for `String`; on a user type `s.bytes()` calls its member, and `x.byteLength` is not read through it. |
