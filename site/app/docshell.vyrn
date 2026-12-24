@@ -1,12 +1,12 @@
-import { apiGroups, apiHref } from "./docs"
-import { areaChapters, areaGroups, groupChapters, chapterHref } from "./guide"
-import { book, bookmark, file, archive, link, settings, activity, code } from icons("bytesize", "book bookmark file archive link settings activity code")
-import { covers } from "./nav"
+import { apiGroups, apiHref, apiModules, apiPath } from "./docs"
+import { areaChapters, groupChapters } from "./guide"
+import { areaOf, areas, covers, pageRows } from "./site"
+import { drawings } from "./drawings"
+import { drawing } from drawings("../site.von", "bytesize")
 import { staticHref } from "std/static"
 import { sectionPath } from "./crawler"
 import { redirectTarget } from "./redirects"
-import { Html, Markup, toMarkup } from "std/html"
-import { icons, iconAttrs } from "std/icons"
+import { Markup, markupString } from "std/html"
 import { assert, assertEq } from "std/assert"
 
 export type TreeRow = { href: String, label: String, here: String }
@@ -17,51 +17,8 @@ export type TreeGroup = { name: String, rows: Array<TreeRow>, icon: Markup }
 
 export type Pager = { prevHref: String, prevLabel: String, nextHref: String, nextLabel: String }
 
-fn draw(g: consume Html) -> Markup {
-    return toMarkup(iconAttrs(g, "", "", ""))
-}
-
-fn drawNamed(glyph: String) -> Markup {
-    if glyph == "book" { return draw(book()) }
-    if glyph == "bookmark" { return draw(bookmark()) }
-    if glyph == "file" { return draw(file()) }
-    if glyph == "archive" { return draw(archive()) }
-    if glyph == "link" { return draw(link()) }
-    if glyph == "settings" { return draw(settings()) }
-    if glyph == "code" { return draw(code()) }
-    if glyph == "activity" { return draw(activity()) }
-    return draw(Empty)
-}
-
 fn mark(a: String, b: String) -> String {
     return if a == b { "page" } else { "" }
-}
-
-export fn docsTree(current: String) -> Array<TreeGroup> {
-    let mut top: Array<TreeRow> = []
-    top.push(TreeRow { href: "/docs/graph.html", label: "The import graph", here: mark(current, "graph") })
-    let mut out: Array<TreeGroup> = [TreeGroup { name: "Reference", rows: top.copy(), icon: drawNamed("activity") }]
-    for g in apiGroups() {
-        let mut got: Array<TreeRow> = []
-        for m in g.modules {
-            got.push(TreeRow { href: apiHref(m.name), label: "std/" + m.name, here: mark(current, m.name) })
-        }
-        out.push(TreeGroup { name: g.name.copy(), rows: got.copy(), icon: drawNamed(g.icon) })
-    }
-    return out
-}
-
-/// A section of the documentation: the route it lives under, which names it.
-type Area = { path: String, label: String, icon: Markup }
-
-fn areas() -> Array<Area> {
-    return [
-        Area { path: "/guide", label: "Guide", icon: drawNamed("book") },
-        Area { path: "/web", label: "Web", icon: drawNamed("link") },
-        Area { path: "/tooling", label: "Tooling", icon: drawNamed("settings") },
-        Area { path: "/docs", label: "Reference", icon: drawNamed("code") },
-        Area { path: "/benchmarks", label: "Benchmarks", icon: drawNamed("activity") },
-    ]
 }
 
 /// Whether the route `path` sits in a documentation area.
@@ -81,7 +38,7 @@ export fn inDocs(path: String) -> Bool {
 export fn areaRows(path: String) -> Array<AreaRow> {
     let mut out: Array<AreaRow> = []
     for a in areas() {
-        out.push(AreaRow { href: staticHref(a.path), label: a.label.copy(), icon: a.icon.copy(), here: if covers(a.path, path) { "true" } else { "" } })
+        out.push(AreaRow { href: staticHref(a.path), label: a.label.copy(), icon: drawing(a.icon), here: if covers(a.path, path) { "true" } else { "" } })
     }
     return out
 }
@@ -94,36 +51,40 @@ export fn navHere(href: String, path: String) -> String {
     return if own { "page" } else { "" }
 }
 
-fn shelfGroupIcon(group: String) -> String {
-    let table = [
-        ["First steps", "book"],
-        ["The memory model", "archive"],
-        ["Abstractions", "code"],
-        ["Programs", "activity"],
-        ["The page", "file"],
-        ["The server", "link"],
-        ["Commands", "settings"],
-        ["Workspace", "bookmark"],
-    ]
-    for row in table {
-        if row[0] == group {
-            return row[1].copy()
+/// The sidebar of the area at `area`, the page at `here` marked. A group holds its
+/// Markdown pages, then its pages written as components, then its modules.
+export fn areaTree(area: String, here: String) -> Array<TreeGroup> {
+    let mut out: Array<TreeGroup> = []
+    if let Some(a) = areaOf(area) {
+        for g in a.groups {
+            let mut rows: Array<TreeRow> = []
+            for p in groupPages(area, g.name) {
+                rows.push(TreeRow { href: staticHref(p.path), label: p.label.copy(), here: mark(here, p.path) })
+            }
+            for m in g.modules {
+                rows.push(TreeRow { href: apiHref(m), label: "std/" + m, here: mark(here, apiPath(m)) })
+            }
+            out.push(TreeGroup { name: g.name.copy(), rows: rows, icon: drawing(g.icon) })
         }
     }
-    return "file"
+    return out
 }
 
-export fn areaTree(area: String, current: String) -> Array<TreeGroup> {
-    let mut out: Array<TreeGroup> = []
-    for g in areaGroups(area) {
-        let mut rows: Array<TreeRow> = []
-        for c in groupChapters(area, g) {
-            rows.push(TreeRow { href: chapterHref(c.slug), label: c.title.copy(), here: mark(current, c.slug) })
+/// A page as a list of its group names it.
+export type GroupPage = { export path: String, export label: String, export description: String }
+
+/// The pages of one group of an area, in reading order.
+export fn groupPages(area: String, group: String) -> Array<GroupPage> {
+    let mut out: Array<GroupPage> = []
+    for p in groupChapters(area, group) {
+        out.push(GroupPage { path: p.path.copy(), label: p.header.title.copy(), description: p.header.description.copy() })
+    }
+    for row in pageRows() {
+        if let Some(place) = row.place {
+            if place.group == group && covers(area, row.path) {
+                out.push(GroupPage { path: row.path.copy(), label: place.label.copy(), description: row.description.copy() })
+            }
         }
-        if area == "tooling" && g == "Workspace" {
-            rows.push(TreeRow { href: "/tooling/editors.html", label: "Editors", here: mark(current, "editors") })
-        }
-        out.push(TreeGroup { name: g.copy(), rows: rows.copy(), icon: drawNamed(shelfGroupIcon(g)) })
     }
     return out
 }
@@ -164,80 +125,56 @@ fn treeSize(groups: Array<TreeGroup>) -> Int64 {
     return n
 }
 
-test "the reference tree carries every module the library documents, once" {
-    let tree = docsTree("json")
-    let mut modules = 0
-    for g in tree {
-        if g.name != "Reference" {
-            modules = modules + g.rows.length
+test "every icon the data names is drawn" {
+    for a in areas() {
+        assert(markupString(drawing(a.icon)).contains("<svg"))
+        for g in a.groups {
+            assert(markupString(drawing(g.icon)).contains("<svg"))
         }
     }
-    let mut all = 0
-    for g in apiGroups() {
-        all = all + g.modules.length
-    }
-    assertEq(modules, all)
-    assertEq(treeSize(tree), all + 1)
 }
 
-test "exactly one row is marked, and it is the page that asked" {
-    for tree in [docsTree("json"), areaTree("guide", "ownership")] {
-        let mut marked = 0
-        for g in tree {
-            for r in g.rows {
-                if r.here == "page" {
-                    marked = marked + 1
+test "the reference's sidebar carries every module the library documents, once" {
+    let mut modules = 0
+    for g in apiGroups() {
+        modules = modules + g.modules.length
+    }
+    assertEq(modules, apiModules().length)
+    assertEq(treeSize(areaTree("/docs", "/docs")), modules + 1)
+}
+
+test "an area's sidebar has every chapter, and marks the page that asked" {
+    for a in areas() {
+        assert(treeSize(areaTree(a.path, a.path)) >= areaChapters(a.path).length)
+        for p in areaChapters(a.path) {
+            let mut marked: Array<String> = []
+            for g in areaTree(a.path, p.path) {
+                for r in g.rows {
+                    if r.here == "page" {
+                        marked.push(r.href.copy())
+                    }
                 }
             }
+            assertEq(String.join(marked, " "), staticHref(p.path))
         }
-        assertEq(marked, 1)
     }
-    for tree in [docsTree("index"), areaTree("guide", "index")] {
+}
+
+test "the pager walks the sidebar end to end" {
+    for a in areas() {
+        let tree = areaTree(a.path, a.path)
+        let mut before = ""
         for g in tree {
             for r in g.rows {
-                assertEq(r.here, "")
+                let at = pagerFor(areaTree(a.path, r.href.substring(0, r.href.byteLength - ".html".byteLength)))
+                assertEq(at.prevHref, before)
+                before = r.href.copy()
             }
         }
+        let none = pagerFor(tree)
+        assertEq(none.prevHref, "")
+        assertEq(none.nextHref, "")
     }
-    let none = pagerFor(docsTree("nope"))
-    assertEq(none.prevHref, "")
-    assertEq(none.nextHref, "")
-}
-
-test "the pager walks the tree the sidebar prints" {
-    let landing = pagerFor(docsTree("index"))
-    assertEq(landing.prevHref, "")
-    assertEq(landing.nextHref, "")
-    // Keep the tree in a binding: a label read out of an unnamed temporary leaves a hole the release walk cannot skip.
-    let tree = docsTree("x")
-    let first = tree[0].rows[0].label
-    assertEq(first, "The import graph")
-    let mid = pagerFor(docsTree("json"))
-    assert(mid.prevHref.byteLength > 0)
-    assert(mid.nextHref.byteLength > 0)
-    let shelf = areaChapters("guide")
-    let start = pagerFor(areaTree("guide", shelf[0].slug))
-    assertEq(start.prevHref, "")
-    let end2 = pagerFor(areaTree("guide", shelf[shelf.length - 1].slug))
-    assertEq(end2.nextHref, "")
-    let end = pagerFor(areaTree("tooling", "editors"))
-    assertEq(end.nextHref, "")
-    assert(end.prevHref.byteLength > 0)
-}
-
-test "each area's tree covers its shelf, in its named groups" {
-    assertEq(treeSize(areaTree("guide", "index")), areaChapters("guide").length)
-    assertEq(treeSize(areaTree("web", "index")), areaChapters("web").length)
-    assertEq(treeSize(areaTree("tooling", "index")), areaChapters("tooling").length + 1)
-    assertEq(areaTree("guide", "index").length, areaGroups("guide").length)
-    for g in areaTree("guide", "index") {
-        assert(g.rows.length > 0)
-        assert(g.name.byteLength > 0)
-    }
-    let tooling = areaTree("tooling", "editors")
-    let last = tooling[tooling.length - 1]
-    assertEq(last.name, "Workspace")
-    assertEq(last.rows[last.rows.length - 1].label, "Editors")
 }
 
 test "a documentation page sits in one area, and any other page in none" {

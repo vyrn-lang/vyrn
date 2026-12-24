@@ -1,23 +1,10 @@
 import { Html, el } from "std/html"
-import { movedChapters, Redirect } from "./guide"
+import { moved } from "./site"
 import { staticName, staticRoot } from "std/static"
 import { assertEq } from "std/assert"
 
-export fn redirects() -> Array<Redirect> {
-    let mut out: Array<Redirect> = [
-        Redirect { from: "/philosophy", to: "/why-vyrn" },
-        Redirect { from: "/editors", to: "/tooling/editors" },
-        Redirect { from: "/docs/editors", to: "/tooling/editors" },
-        Redirect { from: "/compare", to: "/benchmarks" },
-    ]
-    for r in movedChapters() {
-        out.push(Redirect { from: r.from.copy(), to: r.to.copy() })
-    }
-    return out
-}
-
 export fn redirectTarget(path: String) -> String {
-    for r in redirects() {
+    for r in moved() {
         if r.from == path {
             return r.to.copy()
         }
@@ -40,7 +27,7 @@ export fn redirectNodes(path: String) -> Array<Html> {
 }
 
 test "a moved route names its target" {
-    assertEq(redirects().length, 6)
+    assertEq(moved().length, 6)
     assertEq(redirectTarget("/philosophy"), "/why-vyrn")
     assertEq(redirectTarget("/editors"), "/tooling/editors")
     assertEq(redirectTarget("/docs/editors"), "/tooling/editors")

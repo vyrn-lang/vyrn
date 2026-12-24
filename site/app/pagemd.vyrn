@@ -1,6 +1,8 @@
-import { chapterOf, chapterSlugs, chapterHref, chapterArea, blockOf, blockSource } from "./guide"
-import { apiModules, apiEntries, apiIntro, apiHref } from "./docs"
-import { staticName } from "std/static"
+import { Block, Entry } from "std/content"
+import { PageHeader } from "./shape"
+import { chapters, chapterAt, programOf, blockOf, blockSource } from "./guide"
+import { apiModules, apiEntries, apiIntro, apiHref, apiPath } from "./docs"
+import { staticHref, staticName } from "std/static"
 import { siteOrigin } from "./repo"
 import { decodeEntities } from "./meta"
 import { urlEncode } from "std/codecs"
@@ -26,11 +28,11 @@ fn swapExtension(name: String, ext: String) -> String {
 
 export fn mdPaths() -> Array<String> {
     let mut out: Array<String> = []
-    for slug in chapterSlugs() {
-        out.push("/\{chapterArea(slug)}/\{slug}")
+    for p in chapters() {
+        out.push(p.path.copy())
     }
     for m in apiModules() {
-        out.push("/docs/std/\{m.name}")
+        out.push(apiPath(m.name))
     }
     out.push("/tooling/editors")
     out.push("/docs/graph")
@@ -44,14 +46,8 @@ export fn markdownOf(path: String) -> String {
     if path == "/docs/graph" {
         return graphMd()
     }
-    if path.startsWith("/guide/") {
-        return chapterMd(path.substring(7, path.byteLength))
-    }
-    if path.startsWith("/web/") {
-        return chapterMd(path.substring(5, path.byteLength))
-    }
-    if path.startsWith("/tooling/") {
-        return chapterMd(path.substring(9, path.byteLength))
+    if let Some(p) = chapterAt(path) {
+        return chapterMd(p)
     }
     if path.startsWith("/docs/std/") {
         return moduleMd(path.substring(10, path.byteLength))
@@ -87,23 +83,24 @@ fn graphMd() -> String {
     return collapse(out + "\n") + trailer(absolute("/docs/graph.html"))
 }
 
-fn chapterMd(slug: String) -> String {
-    let ch = chapterOf(slug)
-    let mut out = "# \{ch.title}\n\n\{ch.lede}\n"
-    for s in ch.sections {
+fn chapterMd(p: Entry<PageHeader>) -> String {
+    let mut out = "# \{p.header.title}\n\n\{p.header.description}\n"
+    for s in p.sections {
         out = out + "\n## \{s.heading}\n\n"
-        for p in s.prose {
-            out = out + asMarkdown(p) + "\n\n"
-        }
-        for id in s.blocks {
-            out = out + fenced("vyrn", blockSource(id))
-            let printed = blockOf(id).output
-            if printed.byteLength > 0 {
-                out = out + "Built output:\n\n" + fenced("", printed)
+        for b in s.blocks {
+            if let Prose(text) = b {
+                out = out + text.replace("](/", "](" + siteOrigin()) + "\n\n"
+            }
+            if let Some(id) = programOf(b) {
+                out = out + fenced("vyrn", blockSource(id))
+                let printed = blockOf(id).output
+                if printed.byteLength > 0 {
+                    out = out + "Built output:\n\n" + fenced("", printed)
+                }
             }
         }
     }
-    return collapse(out) + trailer(absolute(chapterHref(slug)))
+    return collapse(out) + trailer(absolute(staticHref(p.path)))
 }
 
 fn moduleMd(name: String) -> String {
@@ -252,7 +249,7 @@ test "the two names beside a page are the page's own" {
 
 test "every chapter and every module publishes a markdown twin" {
     let paths = mdPaths()
-    assertEq(paths.length, chapterSlugs().length + apiModules().length + 2)
+    assertEq(paths.length, chapters().length + apiModules().length + 2)
     assertEq(markdownOf("/install"), "")
     assertEq(markdownOf("/nowhere/at/all"), "")
     assert(markdownOf("/tooling/editors").byteLength > 0)

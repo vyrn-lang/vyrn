@@ -1,16 +1,15 @@
-/// Renders a package README for its registry page. It reads ATX headings,
+/// Renders Markdown: a page of the documentation, or a package's README. It reads ATX headings,
 /// paragraphs, `-` and `1.` lists, fenced code, code spans, links, images and
 /// `**` bold; any other line is paragraph text. All text is escaped first, so
 /// no markup in the source survives. Headings drop one level below the page's
 /// own `h1`.
 import { ghBlob, ghRaw } from "./github"
-import { escapeHtml } from "./code"
+import { escapeHtml, escapeText } from "./code"
 import { assertEq } from "std/assert"
 
-/// Returns `md` as HTML. `dir` is the README's directory from the repository
-/// root: a relative link resolves to the file's GitHub page, a relative image
-/// to its raw bytes, and a target with a scheme or `#` stays as written.
-export fn markdownHtml(md: String, dir: String) -> String {
+/// Returns `md` as HTML. `address(target, image)` is the address of a link's target, or
+/// of an image's.
+export fn markdownHtml(md: String, address: fn(String, Bool) -> String) -> String {
     let mut out = ""
     let mut kind = ""
     let mut rows: Array<String> = []
@@ -24,13 +23,13 @@ export fn markdownHtml(md: String, dir: String) -> String {
         let list = listKind(flat)
         let level = headingLevel(flat)
         if fence || flat.byteLength == 0 || level > 0 || (list.byteLength > 0 && list != kind) {
-            out = out + blockHtml(kind, rows, dir)
+            out = out + blockHtml(kind, rows, address)
             rows = []
             kind = if fence && kind != "code" { "code" } else { "" }
         }
         if level > 0 {
             let tag = "h" + (if level < 6 { level + 1 } else { 6 }).toString()
-            out = out + "<" + tag + ">" + inlineHtml(flat.substring(level + 1, flat.byteLength), dir) + "</" + tag + ">"
+            out = out + "<" + tag + ">" + inlineHtml(flat.substring(level + 1, flat.byteLength), address) + "</" + tag + ">"
         } else if list.byteLength > 0 {
             kind = list
             rows.push(flat.substring(markerEnd(flat), flat.byteLength))
@@ -41,7 +40,7 @@ export fn markdownHtml(md: String, dir: String) -> String {
             rows.push(flat.copy())
         }
     }
-    return out + blockHtml(kind, rows, dir)
+    return out + blockHtml(kind, rows, address)
 }
 
 fn headingLevel(flat: String) -> Int64 {
@@ -72,7 +71,7 @@ fn markerEnd(flat: String) -> Int64 {
     }
 }
 
-fn blockHtml(kind: String, rows: Array<String>, dir: String) -> String {
+fn blockHtml(kind: String, rows: Array<String>, address: fn(String, Bool) -> String) -> String {
     if rows.length == 0 {
         return ""
     }
@@ -80,44 +79,96 @@ fn blockHtml(kind: String, rows: Array<String>, dir: String) -> String {
         return "<pre class=\"code\">" + escapeHtml(String.join(rows, "\n")) + "</pre>"
     }
     if kind == "p" {
-        return "<p>" + inlineHtml(String.join(rows, " "), dir) + "</p>"
+        return "<p>" + inlineHtml(String.join(rows, " "), address) + "</p>"
     }
     let mut out = "<" + kind + ">"
     for row in rows {
-        out = out + "<li>" + inlineHtml(row, dir) + "</li>"
+        out = out + "<li>" + inlineHtml(row, address) + "</li>"
     }
     return out + "</" + kind + ">"
 }
 
-fn inlineHtml(s: String, dir: String) -> String {
-    let parts = escapeHtml(s).split("`")
+/// A run of a line of text: a code span's content, or the text between two.
+type Run = { code: Bool, text: String }
+
+fn inlineHtml(s: String, address: fn(String, Bool) -> String) -> String {
+    let runs = runsOf(s)
+    let mut stars = 0
+    for r in runs {
+        stars = stars + if r.code { 0 } else { r.text.split("**").length - 1 }
+    }
     let mut out = ""
-    let mut i = 0
-    while i < parts.length {
-        if i % 2 == 1 && i + 1 < parts.length {
-            out = out + "<code>" + parts[i] + "</code>"
-        } else {
-            let text = if i % 2 == 1 { "`" + parts[i] } else { parts[i].copy() }
-            out = out + boldHtml(linksHtml(text, dir))
+    let mut seen = 0
+    for r in runs {
+        if r.code {
+            out = out + "<code>" + escapeText(r.text) + "</code>"
+            continue
         }
-        i = i + 1
+        let html = linksHtml(escapeText(r.text), address)
+        let mut first = true
+        for part in html.split("**") {
+            if !first {
+                // The last `**` of an odd number opens nothing.
+                out = out + if seen % 2 == 1 { "</strong>" } else if seen + 1 < stars { "<strong>" } else { "**" }
+                seen = seen + 1
+            }
+            out = out + part
+            first = false
+        }
     }
     return out
 }
 
-fn boldHtml(s: String) -> String {
-    let parts = s.split("**")
-    let mut out = parts[0].copy()
-    let mut i = 1
-    while i < parts.length {
-        let tag = if i % 2 == 0 { "</strong>" } else if i + 1 < parts.length { "<strong>" } else { "**" }
-        out = out + tag + parts[i]
-        i = i + 1
+/// Splits `s` at its code spans. A span opens with a run of backticks and closes with one
+/// as long, so ``` `` `x` `` ``` holds a backtick; one space inside each end goes.
+fn runsOf(s: String) -> Array<Run> {
+    let mut out: Array<Run> = []
+    let mut text = 0
+    let mut at = 0
+    while at < s.byteLength {
+        let ticks = ticksAt(s, at)
+        let from = at + ticks
+        let to = if ticks == 0 { 0 - 1 } else { closeOf(s, from, ticks) }
+        if to >= 0 {
+            out.push(Run { code: false, text: s.substring(text, at) })
+            out.push(Run { code: true, text: spanText(s.substring(from, to)) })
+            at = to + ticks
+            text = at
+        } else {
+            at = if ticks == 0 { at + 1 } else { from }
+        }
     }
+    out.push(Run { code: false, text: s.substring(text, s.byteLength) })
     return out
 }
 
-fn linksHtml(s: String, dir: String) -> String {
+fn ticksAt(s: String, at: Int64) -> Int64 {
+    let mut n = 0
+    while at + n < s.byteLength && s[at + n] == '`' {
+        n = n + 1
+    }
+    return n
+}
+
+/// Where the next run of exactly `ticks` backticks starts, `-1` without one.
+fn closeOf(s: String, from: Int64, ticks: Int64) -> Int64 {
+    let mut at = from
+    while at < s.byteLength {
+        let n = ticksAt(s, at)
+        if n == ticks {
+            return at
+        }
+        at = at + if n == 0 { 1 } else { n }
+    }
+    return 0 - 1
+}
+
+fn spanText(s: String) -> String {
+    let padded = s.byteLength > 2 && s.startsWith(" ") && s.endsWith(" ")
+    return if padded { s.substring(1, s.byteLength - 1) } else { s.copy() }
+}
+
+fn linksHtml(s: String, address: fn(String, Bool) -> String) -> String {
     let mut out = ""
     let mut rest = s.copy()
     while let Some(mid) = rest.indexOf("](") {
@@ -131,9 +182,9 @@ fn linksHtml(s: String, dir: String) -> String {
                 let image = at > 0 && bytes(rest)[at - 1] == '!'
                 out = out + rest.substring(0, if image { at - 1 } else { at })
                 out = out + if image {
-                    "<img src=\"" + urlOf(target, dir, true) + "\" alt=\"" + label + "\">"
+                    "<img src=\"" + quoted(address(target, true)) + "\" alt=\"" + quoted(label) + "\">"
                 } else {
-                    "<a href=\"" + urlOf(target, dir, false) + "\">" + label + "</a>"
+                    "<a href=\"" + quoted(address(target, false)) + "\">" + label + "</a>"
                 }
                 rest = tail.substring(close + 1, tail.byteLength)
                 continue
@@ -145,7 +196,20 @@ fn linksHtml(s: String, dir: String) -> String {
     return out + rest
 }
 
-fn urlOf(target: String, dir: String, raw: Bool) -> String {
+/// A `"` in an attribute's value; the text around it is escaped already.
+fn quoted(s: String) -> String {
+    return s.replace("\"", "&quot;")
+}
+
+/// The README `md` of the directory `dir` as HTML.
+export fn readmeHtml(md: String, dir: String) -> String {
+    return markdownHtml(md, (target, image) -> readmeUrl(dir, target, image))
+}
+
+/// The address of `target` in the README of the directory `dir`, from the repository's
+/// root: a relative link opens the file on GitHub, a relative image is its raw bytes,
+/// and a target with a scheme or `#` stays as written.
+fn readmeUrl(dir: String, target: String, raw: Bool) -> String {
     if target.contains(":") || target.startsWith("#") {
         return target.copy()
     }
@@ -155,19 +219,24 @@ fn urlOf(target: String, dir: String, raw: Bool) -> String {
 
 test "a README's blocks render in source order" {
     let md = "# shelf\n\nA **book** list.\nSecond line.\n\n- one\n  wrapped\n- `two`\n\n1. first\n\n```vyrn\nfn main() {}\n```\n"
-    assertEq(markdownHtml(md, "x"), "<h2>shelf</h2><p>A <strong>book</strong> list. Second line.</p><ul><li>one wrapped</li><li><code>two</code></li></ul><ol><li>first</li></ol><pre class=\"code\">fn main() {}</pre>")
+    assertEq(readmeHtml(md, "x"), "<h2>shelf</h2><p>A <strong>book</strong> list. Second line.</p><ul><li>one wrapped</li><li><code>two</code></li></ul><ol><li>first</li></ol><pre class=\"code\">fn main() {}</pre>")
+}
+
+test "a span and bold text hold what stands between their marks" {
+    assertEq(readmeHtml("**no `a` b** c", "d"), "<p><strong>no <code>a</code> b</strong> c</p>")
+    assertEq(readmeHtml("say `` `t` is `` and `a ** b`", "d"), "<p>say <code>`t` is</code> and <code>a ** b</code></p>")
 }
 
 test "a relative link opens on GitHub and a relative image loads raw" {
-    assertEq(markdownHtml("[run](server.vyrn) ![shot](img/a.png)", "examples/bin"), "<p><a href=\"https://github.com/vyrn-lang/vyrn/blob/main/examples/bin/server.vyrn\">run</a> <img src=\"https://raw.githubusercontent.com/vyrn-lang/vyrn/main/examples/bin/img/a.png\" alt=\"shot\"></p>")
-    assertEq(markdownHtml("[guide](https://vyrn.dev/guide) [up](#top) [root](/docs/std.md)", "d"), "<p><a href=\"https://vyrn.dev/guide\">guide</a> <a href=\"#top\">up</a> <a href=\"https://github.com/vyrn-lang/vyrn/blob/main/docs/std.md\">root</a></p>")
+    assertEq(readmeHtml("[run](server.vyrn) ![shot](img/a.png)", "examples/bin"), "<p><a href=\"https://github.com/vyrn-lang/vyrn/blob/main/examples/bin/server.vyrn\">run</a> <img src=\"https://raw.githubusercontent.com/vyrn-lang/vyrn/main/examples/bin/img/a.png\" alt=\"shot\"></p>")
+    assertEq(readmeHtml("[guide](https://vyrn.dev/guide) [up](#top) [root](/docs/std.md)", "d"), "<p><a href=\"https://vyrn.dev/guide\">guide</a> <a href=\"#top\">up</a> <a href=\"https://github.com/vyrn-lang/vyrn/blob/main/docs/std.md\">root</a></p>")
 }
 
 test "source markup is escaped and stray markers stay text" {
-    assertEq(markdownHtml("<b>x</b> a ** b [c] `d", "d"), "<p>&lt;b&gt;x&lt;/b&gt; a ** b [c] `d</p>")
-    assertEq(markdownHtml("", "d"), "")
+    assertEq(readmeHtml("<b>x</b> a ** b [c] `d", "d"), "<p>&lt;b&gt;x&lt;/b&gt; a ** b [c] `d</p>")
+    assertEq(readmeHtml("", "d"), "")
 }
 
 test "a fence that never closes still renders its code" {
-    assertEq(markdownHtml("```\na < b", "d"), "<pre class=\"code\">a &lt; b</pre>")
+    assertEq(readmeHtml("```\na < b", "d"), "<pre class=\"code\">a &lt; b</pre>")
 }

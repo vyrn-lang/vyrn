@@ -1,16 +1,21 @@
 import { Markup, markupString } from "std/html"
 import { assertEq } from "std/assert"
 
-export fn rustWords() -> Array<String> {
-    return ["fn", "let", "mut", "if", "else", "while", "for", "in", "impl", "self", "return", "true", "false", "struct", "enum", "match", "pub", "use", "mod", "trait", "where", "const", "static", "unsafe", "move", "ref", "dyn", "async", "await", "crate"]
+/// The keywords of each language a snippet is shown in, by the name of its fence.
+fn languages() -> Map<String, Array<String>> {
+    return [
+        "rust": ["fn", "let", "mut", "if", "else", "while", "for", "in", "impl", "self", "return", "true", "false", "struct", "enum", "match", "pub", "use", "mod", "trait", "where", "const", "static", "unsafe", "move", "ref", "dyn", "async", "await", "crate"],
+        "ts": ["function", "let", "const", "var", "if", "else", "while", "for", "of", "in", "return", "true", "false", "class", "interface", "type", "enum", "import", "export", "from", "as", "new", "async", "await", "throw", "try", "catch", "extends", "implements", "readonly"],
+        "go": ["func", "var", "const", "if", "else", "for", "range", "return", "true", "false", "type", "struct", "interface", "package", "import", "go", "defer", "chan", "select", "switch", "case", "map", "nil", "make", "new"],
+    ]
 }
 
-export fn tsWords() -> Array<String> {
-    return ["function", "let", "const", "var", "if", "else", "while", "for", "of", "in", "return", "true", "false", "class", "interface", "type", "enum", "import", "export", "from", "as", "new", "async", "await", "throw", "try", "catch", "extends", "implements", "readonly"]
-}
-
-export fn goWords() -> Array<String> {
-    return ["func", "var", "const", "if", "else", "for", "range", "return", "true", "false", "type", "struct", "interface", "package", "import", "go", "defer", "chan", "select", "switch", "case", "map", "nil", "make", "new"]
+/// The keywords of the language named `lang`; none for one this site does not show.
+export fn wordsOf(lang: String) -> Array<String> {
+    if let Some(words) = languages()[lang] {
+        return words.copy()
+    }
+    return []
 }
 
 fn escapeByte(b: UInt8) -> String {
@@ -30,6 +35,11 @@ fn escapeByte(b: UInt8) -> String {
         return "&#39;"
     }
     return String.fromBytesOr([b], "")
+}
+
+/// `s` as the text of an element, where a quote needs no escape.
+export fn escapeText(s: String) -> String {
+    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 }
 
 export fn escapeHtml(s: String) -> String {
@@ -197,21 +207,21 @@ test "a backtick span becomes code and everything else is escaped" {
 }
 
 test "another language uses its own word list" {
-    assertEq(markupString(highlightWith("func x", goWords())), "<span class=\"k\">func</span> x")
-    assertEq(markupString(highlightWith("pub struct Age", rustWords())), "<span class=\"k\">pub</span> <span class=\"k\">struct</span> <span class=\"t\">Age</span>")
+    assertEq(markupString(highlightWith("func x", wordsOf("go"))), "<span class=\"k\">func</span> x")
+    assertEq(markupString(highlightWith("pub struct Age", wordsOf("rust"))), "<span class=\"k\">pub</span> <span class=\"k\">struct</span> <span class=\"t\">Age</span>")
 }
 
 test "a comment runs to the end of its line and no further" {
-    assertEq(markupString(highlightWith("// note\nfn", rustWords())), "<span class=\"c\">// note</span>\n<span class=\"k\">fn</span>")
+    assertEq(markupString(highlightWith("// note\nfn", wordsOf("rust"))), "<span class=\"c\">// note</span>\n<span class=\"k\">fn</span>")
 }
 
 test "markup in a snippet cannot escape the pre" {
     assertEq(escapeHtml("<script>&"), "&lt;script&gt;&amp;")
-    assertEq(markupString(highlightWith("a < b", goWords())), "a &lt; b")
+    assertEq(markupString(highlightWith("a < b", wordsOf("go"))), "a &lt; b")
 }
 
 test "an escaped quote does not end the string" {
-    assertEq(markupString(highlightWith("\"a\\\"b\" c", goWords())), "<span class=\"s\">&quot;a\\&quot;b&quot;</span> c")
+    assertEq(markupString(highlightWith("\"a\\\"b\" c", wordsOf("go"))), "<span class=\"s\">&quot;a\\&quot;b&quot;</span> c")
 }
 
 test "a signature cannot break out of an attribute" {

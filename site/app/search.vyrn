@@ -1,8 +1,9 @@
 import { emit, Json, JsonField } from "std/json"
 import { apiModules, apiEntries, apiHref } from "./docs"
-import { chapterSlugs, chapterOf, chapterHref } from "./guide"
+import { chapters, sectionLead } from "./guide"
 import { packages, packageHref } from "./packages"
-import { pageMetas, stripTags, decodeEntities } from "./meta"
+import { pageRows } from "./site"
+import { stripTags, decodeEntities } from "./meta"
 import { hasRelease, releaseTag, releaseDate, releasePre } from "./repo"
 import { staticHref } from "std/static"
 import { assert, assertEq } from "std/assert"
@@ -12,14 +13,14 @@ export type FindRow = { s: String, t: String, u: String, d: String }
 
 export fn rows() -> Array<FindRow> {
     let mut out: Array<FindRow> = []
-    for m in pageMetas() {
-        out.push(FindRow { s: "Docs", t: m.title.copy(), u: staticHref(m.path), d: m.blurb.copy() })
+    for m in pageRows() {
+        out.push(FindRow { s: "Docs", t: m.title.copy(), u: staticHref(m.path), d: m.description.copy() })
     }
-    for slug in chapterSlugs() {
-        let ch = chapterOf(slug)
-        out.push(FindRow { s: "Docs", t: ch.title.copy(), u: chapterHref(slug), d: oneLine(ch.lede) })
-        for sec in ch.sections {
-            out.push(FindRow { s: "Docs", t: "\{ch.title} — \{sec.heading}", u: "\{chapterHref(slug)}#\{sec.anchor}", d: oneLine(firstOf(sec.prose)) })
+    for p in chapters() {
+        let href = staticHref(p.path)
+        out.push(FindRow { s: "Docs", t: p.header.title.copy(), u: href.copy(), d: oneLine(p.header.description) })
+        for sec in p.sections {
+            out.push(FindRow { s: "Docs", t: "\{p.header.title} — \{sec.heading}", u: "\{href}#\{sec.anchor}", d: oneLine(sectionLead(sec)) })
         }
     }
     for mod in apiModules() {
@@ -38,13 +39,6 @@ export fn rows() -> Array<FindRow> {
         out.push(FindRow { s: "Releases", t: releaseTag(), u: staticHref("/releases"), d: "Published \{releaseDate()} as a \{kind}." })
     }
     return out
-}
-
-fn firstOf(xs: Array<String>) -> String {
-    if xs.length == 0 {
-        return ""
-    }
-    return xs[0].copy()
 }
 
 fn oneLine(text: String) -> String {
@@ -95,7 +89,7 @@ test "the index covers every section, and the counts are the census's" {
             rel = rel + 1
         }
     }
-    assertEq(docs, pageMetas().length + chapterSlugs().length + sectionCount())
+    assertEq(docs, pageRows().length + chapters().length + sectionCount())
     assertEq(ref, apiModules().length + exportCount())
     assertEq(pkg, packages().length)
     assertEq(rel, if hasRelease() { 2 } else { 1 })
@@ -105,8 +99,8 @@ test "the index covers every section, and the counts are the census's" {
 
 fn sectionCount() -> Int64 {
     let mut n = 0
-    for slug in chapterSlugs() {
-        n = n + chapterOf(slug).sections.length
+    for p in chapters() {
+        n = n + p.sections.length
     }
     return n
 }

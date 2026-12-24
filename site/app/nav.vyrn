@@ -1,21 +1,23 @@
 import { staticHref } from "std/static"
 import { Head, meta } from "std/ui"
 import { metaOf } from "./meta"
+import { menu, siteDescription } from "./site"
 import { Markup } from "std/html"
-import { assert, assertEq } from "std/assert"
+import { panic, assert, assertEq } from "std/assert"
 
 export fn pageHead(title: String) -> Head {
-    return pageHeadWith(title, "Vyrn is a systems language with the expressiveness of TypeScript. Write the rule, and the compiler proves it, checks it, or tells you why not. No garbage collector.")
+    return pageHeadWith(title, siteDescription())
 }
 
 export fn pageHeadWith(title: String, description: String) -> Head {
     return Head { title: Some(title.copy()), root: [], nodes: [meta("viewport", "width=device-width, initial-scale=1"), meta("description", description)] }
 }
 
+/// The head of the page at `path`, a component whose row is in the site's data.
 export fn pageHeadOf(path: String) -> Head {
-    let m = metaOf(path)
-    let mut head = pageHeadWith(m.title, m.blurb)
-    if m.landing {
+    let row = metaOf(path) ?? panic("site/site.von has no page `" + path + "`")
+    let mut head = pageHeadWith(row.title, row.description)
+    if row.landing {
         head.root = [A("data-landing", "")]
     }
     return head
@@ -27,17 +29,12 @@ export fn themeControl() -> Markup {
     return TrustedMarkup("<button type=\"button\" class=\"theme\" data-theme-cycle aria-label=\"Theme: System. Press to use Light.\">System</button>")
 }
 
-/// Whether `path` is the route `root` or one under it.
-export fn covers(root: String, path: String) -> Bool {
-    return path == root || path.startsWith(root + "/")
-}
-
 export fn navRows() -> Array<NavRow> {
-    return [
-        NavRow { href: staticHref("/guide"), label: "Docs" },
-        NavRow { href: staticHref("/explore"), label: "Explore" },
-        NavRow { href: staticHref("/play"), label: "Play" },
-    ]
+    let mut out: Array<NavRow> = []
+    for m in menu() {
+        out.push(NavRow { href: staticHref(m.path), label: m.label.copy() })
+    }
+    return out
 }
 
 test "the navigation is three rows, and the book keeps its label" {

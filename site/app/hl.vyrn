@@ -26,33 +26,6 @@ fn main() -> Int64 {
 ",
         },
         Piece {
-            id: "cmpTypes",
-            src: "type Age = Int64 where value >= 18
-
-let ok = Age(30)        // no runtime check is emitted
-let maybe = Age?(input) // Option<Age>, total over any input
-",
-        },
-        Piece {
-            id: "cmpMemory",
-            src: "fn seatCount(t: read Ticket) -> Int64 { return t.seats }
-fn addSeat(t: modify Ticket) { t.seats = t.seats + 1 }
-fn redeem(t: consume Ticket) -> Int64 { return t.id }
-
-// No lifetime, no borrow annotation, no collector. The word is the contract.
-",
-        },
-        Piece {
-            id: "cmpFailure",
-            src: "fn seat(t: read Ticket) -> Option<Int64>
-
-match seat(t) {
-    Some(n) => n,
-    None => 0,  // there is no null to forget, and no arm to leave out
-}
-",
-        },
-        Piece {
             id: "capRead",
             src: "fn seatCount(t: read Ticket) -> Int64 {
     return t.seats  // the caller still owns t afterwards

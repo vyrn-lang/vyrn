@@ -3,9 +3,9 @@ import { Html, Attr, el } from "std/html"
 import { emit as jsonText, Json, JsonField } from "std/json"
 import { staticName } from "std/static"
 import { siteOrigin } from "./repo"
-import { metaOf, hasMeta } from "./meta"
+import { metaOf } from "./meta"
 import { Card, cardImage, cardTags, imageUrl, plateOf } from "./card"
-import { chapterBlurb, chapterOf } from "./guide"
+import { chapterAt, chapterBlurb } from "./guide"
 import { redirectNodes, redirectTarget } from "./redirects"
 
 /// What the page `at` says of itself to a crawler: its canonical address, the tags of
@@ -49,12 +49,13 @@ export fn cardOf(path: String, title: String, blurb: String) -> Card {
 
 /// The card of the page at `path` from the data the page states its title from.
 fn statedCard(path: String) -> Card {
-    if hasMeta(path) {
-        let m = metaOf(path)
-        return cardOf(path, m.title, m.blurb)
+    if let Some(row) = metaOf(path) {
+        return cardOf(path, row.title, row.description)
     }
-    let slug = path.substring(sectionPath(path).byteLength + 1, path.byteLength)
-    return cardOf(path, chapterOf(slug).title, chapterBlurb(slug))
+    if let Some(p) = chapterAt(path) {
+        return cardOf(path, p.header.title, chapterBlurb(p))
+    }
+    return cardOf(path, "", "")
 }
 
 /// The content of the `<meta name=..>` named `name` in `head`, `""` without one.
@@ -128,11 +129,10 @@ export fn articleSection(path: String, kind: String) -> String {
     if kind != "article" {
         return ""
     }
-    let up = sectionPath(path)
-    if !hasMeta(up) {
-        return ""
+    return match metaOf(sectionPath(path)) {
+        Some(row) => withoutSiteName(row.title),
+        None => "",
     }
-    return withoutSiteName(metaOf(up).title)
 }
 
 export fn absoluteUrl(path: String) -> String {

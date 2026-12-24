@@ -1,16 +1,17 @@
 import { pagesStatic } from "std/ui"
-import { route, pagePaths, rootPath, docsGraphPath, docsPath, explorePath, webPath, toolingPath, toolingEditorsPath, playPath, hrefDocsStd, hrefGuide, hrefWeb, hrefTooling, hrefExplore } from pagesStatic("./app/routes")
+import { route, pagePaths, rootPath, docsGraphPath, docsPath, explorePath, webPath, toolingPath, toolingEditorsPath, playPath, hrefDocsStd, hrefExplore } from pagesStatic("./app/routes")
 import { navRows } from "./app/nav"
 import { StaticFile, StaticSite, staticHref, staticName, staticProblems, staticRoot, writeStatic } from "std/static"
 import { Card, cardSheet, cardTags, headHtml, imageUrl, plateOf } from "./app/card"
 import { isIndex, articleSection, absoluteUrl, cardOf, withoutSiteName } from "./app/crawler"
-import { redirects, redirectTarget } from "./app/redirects"
+import { redirectTarget } from "./app/redirects"
 import { siteSheet } from "./app/theme"
 import { historyIsFixture, historyPath, historyCommand, releaseRows, historyError } from "./app/history"
 import { releaseTag, siteOrigin } from "./app/repo"
 import { demoIsFixture, demoPath, demoCommand, demoError } from "./app/demo"
 import { apiModules, apiEntries, apiHref } from "./app/docs"
-import { chapterSlugs, chapterHref, chapterArea } from "./app/guide"
+import { chapters } from "./app/guide"
+import { moved } from "./app/site"
 import { searchRows } from "./app/stdgraph"
 import { packages, packageHref, offerOf, addCommand } from "./app/packages"
 import { features } from "./app/editors"
@@ -246,8 +247,8 @@ test "every published document marks exactly one thing in its masthead" {
 }
 
 test "each renamed route publishes a stub that carries the reader to the new one" {
-    assertEq(redirects().length, 6)
-    for r in redirects() {
+    assertEq(moved().length, 6)
+    for r in moved() {
         let old = r.from
         let to = r.to
         assertEq(documentStatus(old), 200)
@@ -345,11 +346,18 @@ test "every published document declares its language" {
     }
 }
 
+fn landing(path: String) -> Bool {
+    return match metaOf(path) {
+        Some(row) => row.landing,
+        None => false,
+    }
+}
+
 test "the display type step reaches nine pages" {
     let mut stamped = 0
     for path in pagePaths() {
         let on = countOf(renderedBody(path), "<html lang=\"en\" data-landing=\"\">")
-        assertEq(on, if metaOf(path).landing { 1 } else { 0 })
+        assertEq(on, if landing(path) { 1 } else { 0 })
         stamped = stamped + on
     }
     assertEq(stamped, 9)
@@ -417,7 +425,7 @@ test "every page says what it is to a crawler, and no two pages say the same" {
         blurbs.push(blurb.copy())
         titles.push(title.copy())
     }
-    assertEq(blurbs.length, pagePaths().length - redirects().length)
+    assertEq(blurbs.length, pagePaths().length - moved().length)
     assertEq(websites, 11)
     assert(renderedBody(rootPath()).contains("\"@type\":\"SoftwareApplication\""))
     let leaf = renderedBody(hrefDocsStd("json"))
@@ -448,11 +456,11 @@ test "a route's own address is absolute, and its section is the shelf it sits on
     assert(isIndex(rootPath()))
     assert(isIndex(webPath()))
     assert(isIndex(toolingPath()))
-    assert(!isIndex(hrefGuide("values")))
+    assert(!isIndex("/guide/values"))
     assert(!isIndex(docsGraphPath()))
-    assertEq(articleSection(hrefGuide("values"), "article"), "Docs")
+    assertEq(articleSection("/guide/values", "article"), "Docs")
     assertEq(articleSection(hrefDocsStd("json"), "article"), "Reference")
-    assertEq(articleSection(hrefWeb("views"), "article"), "Web")
+    assertEq(articleSection("/web/views", "article"), "Web")
     assertEq(articleSection(hrefExplore("shelf"), "article"), "Explore")
     assertEq(articleSection(docsPath(), "website"), "")
 }
@@ -580,18 +588,10 @@ test "every feature the editors page claims names a file that is in this reposit
     }
 }
 
-test "each shelf publishes one page per chapter, and an unknown slug is a 404" {
-    for slug in chapterSlugs() {
-        let area = chapterArea(slug)
-        let path = if area == "web" {
-            hrefWeb(slug)
-        } else if area == "tooling" {
-            hrefTooling(slug)
-        } else {
-            hrefGuide(slug)
-        }
-        assertEq(documentStatus(path), 200)
-        assertEq("/" + staticName(path), chapterHref(slug))
+test "every Markdown page is published, and an unknown one is a 404" {
+    for p in chapters() {
+        assertEq(documentStatus(p.path), 200)
+        assert(pagePaths().includes(p.path))
     }
     assertEq(documentStatus("/guide/nope"), 404)
     assertEq(documentStatus("/web/values"), 404)
