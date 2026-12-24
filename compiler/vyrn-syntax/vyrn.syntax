@@ -386,7 +386,8 @@ Continue = 'continue' ';'?
 If = 'if' ('let' Pattern '=' +nostruct(Expr) Block Else? / +nostruct(Expr) Block Else?)
 Else = 'else' ('if' ('let' Pattern '=' +nostruct(Expr) Block Else? / +nostruct(Expr) Block Else?) / Block)
 While = 'while' ('let' Pattern '=' +nostruct(Expr) Block / +nostruct(Expr) ('where' +nostruct(Expr))? Block)
-For = 'for' Ident 'in' (&('consume' ident) 'consume')? +nostruct(Expr) Block
+// `for i in a..b` counts from `a` to the value before `b`.
+For = 'for' Ident 'in' (&('consume' ident) 'consume' +nostruct(Expr) / +nostruct(Expr ('..' Expr)?)) Block
 Region = 'region' Block
 Drop = 'drop' Ident ';'?
 Assign = &((ident / 'self') '=') (Ident / 'self') '=' Expr ';'?

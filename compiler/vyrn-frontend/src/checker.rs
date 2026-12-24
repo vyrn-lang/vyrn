@@ -4776,6 +4776,7 @@ impl<'a> Checker<'a> {
                 let ity = self.expr(iter, scope, None, Some(ret))?;
                 let base = self.base(&ity);
                 let elem = match (base.elem(), &base) {
+                    _ if iter.as_range().is_some() => ity.clone(),
                     // The loop consumes a stream; movecheck checks that.
                     (None, t) if t.stream_of().is_some() => {
                         t.stream_of().expect("a stream").clone()
@@ -6187,6 +6188,7 @@ impl<'a> Checker<'a> {
                 Eq | NotEq => Err(cerr!(line, ParamNeedsEq, t)),
                 And | Or => Err(cerr!(line, ParamLogic)),
                 Implies => Err(cerr!(line, ImpliesOutside)),
+                Range => Err(cerr!(line, RangeEnds, l, r)),
                 Match => Err(cerr!(line, ParamMatch, t)),
                 // No bound grants the bitwise operators.
                 BitAnd | BitOr | BitXor | Shl | Shr => Err(cerr!(line, ParamBitwise, t)),
@@ -6197,6 +6199,8 @@ impl<'a> Checker<'a> {
         let has = |role: Role, t: &Type| crate::prelude::built_in(role.name(), t);
         match op {
             Implies => Err(cerr!(line, ImpliesOutside)),
+            Range if l == r && l.is_integral() => Ok(l),
+            Range => Err(cerr!(line, RangeEnds, l, r)),
             // `Code + Code` concatenates fragments.
             Add if l == code && r == code => Ok(code.clone()),
             Add if l == r && has(Role::Add, &l) => Ok(l),

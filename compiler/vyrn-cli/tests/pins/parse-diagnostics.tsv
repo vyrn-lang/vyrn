@@ -1010,6 +1010,7 @@ compiler/vyrn-cli/tests/check/row_number_tail.vyrn	1	9aab8f72cb6ed03d	0	0	cbf29c
 compiler/vyrn-cli/tests/check/row_pattern_unbound.vyrn	0	cbf29ce484222325	20	17	4625c3a16e02c889
 compiler/vyrn-cli/tests/check/row_pattern_unreached.vyrn	0	cbf29ce484222325	20	19	ea284f068fb8386c
 compiler/vyrn-cli/tests/check/row_protocol_call_no_value.vyrn	1	2e5e91a1a89af81f	20	20	64d44a0f4eca32a9
+compiler/vyrn-cli/tests/check/row_range_ends.vyrn	0	cbf29ce484222325	20	17	38d07bb97be06b57
 compiler/vyrn-cli/tests/check/row_recovery_after_a_statement_and_a_declaration.vyrn	3	48cfbd8284dc7750	20	20	f75af3fb6caef3e3
 compiler/vyrn-cli/tests/check/row_single_quoted_string.vyrn	1	6335585a2b22f9dd	0	0	cbf29ce484222325
 compiler/vyrn-cli/tests/check/row_skeleton_detail.vyrn	1	d037f458f094f88d	20	20	2d93d066c29c94b2
@@ -1793,6 +1794,7 @@ examples/protocolcall.vyrn	0	cbf29ce484222325	20	17	c0ada2553d07c2fc
 examples/protoplace.vyrn	0	cbf29ce484222325	20	16	4502c46524c62369
 examples/protorec.vyrn	0	cbf29ce484222325	20	18	1a0f77b817c331ed
 examples/quotient.vyrn	0	cbf29ce484222325	20	15	2ee08ee762f1e180
+examples/ranges.vyrn	0	cbf29ce484222325	20	17	8b7d63c6aff84fce
 examples/recdepth.vyrn	0	cbf29ce484222325	20	14	427b7204a829ed7d
 examples/record.vyrn	0	cbf29ce484222325	20	16	5764682cf0f4cf8d
 examples/record_literal_parameter_apart_from_the_callers.vyrn	0	cbf29ce484222325	20	16	49de1c2386ef4123

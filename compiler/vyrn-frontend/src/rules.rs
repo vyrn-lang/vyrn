@@ -624,6 +624,7 @@ rules! {
     ArithOperands { l, r }
         "arithmetic needs matching numeric operands, \
         found {l} and {r}";
+    RangeEnds { l, r } "`a..b` counts between two integers of one type, found {l} and {r}";
     FloatRemainder { f } "no `%` on {f}; integer remainder only";
     RemainderOperands { l, r } "`%` needs matching integer operands, found {l} and {r}";
     CompareOperands { l, r }

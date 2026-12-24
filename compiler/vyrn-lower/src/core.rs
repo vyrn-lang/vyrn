@@ -4187,6 +4187,9 @@ impl<'a> Builder<'a> {
                 id: _,
             } => {
                 let mut ity = self.ty_of(iter)?.into_owned();
+                if let Some(ends) = iter.as_range() {
+                    return self.for_range(var, ends, ity, body, *line, sid, out);
+                }
                 // A user container's element is what its `nth` projection
                 // yields. A `for` over a map walks a snapshot of its keys, the
                 // array `m.keys()` hands back, so the body may store into it.
@@ -5383,16 +5386,79 @@ impl<'a> Builder<'a> {
         })
     }
 
-    /// `i = i + 1`, for the counter of a `for` over an index.
+    /// `for var in a..b { body }`, the ends read once, in that order. The counter
+    /// steps right after `var` takes it, so a `continue` needs no step, and it
+    /// stops at `b`, so it never passes the type's last value.
+    fn for_range(
+        &mut self,
+        var: &str,
+        (a, b): (&'a Expr, &'a Expr),
+        ty: Type,
+        body: &'a Block,
+        line: usize,
+        sid: NodeId,
+        out: &mut Vec<St>,
+    ) -> Result<(), Gap> {
+        let mark = self.frame.after.len();
+        let mut end = |me: &mut Self, e| -> Result<Name, Gap> {
+            let v = me.read_val(e, out)?;
+            let v = me.fit(v, Some(&ty), line, out)?;
+            let n = me.temp(ty.clone(), line);
+            out.push(St::Let(n, Rhs::Val(v)));
+            Ok(n)
+        };
+        let i = end(self, a)?;
+        let n = end(self, b)?;
+        self.drop_since(mark, out);
+        let mut l = Vec::new();
+        let c = self.temp(Type::Bool, line);
+        let test = Rhs::Prim(
+            Op::Bin(BinOp::Lt),
+            vec![Val::Name(i), Val::Name(n)],
+            Some(Type::Bool),
+        );
+        l.push(St::Let(c, test));
+        let mut stop = Vec::new();
+        self.edge_drops(sid, 0, &mut stop)?;
+        stop.push(St::Break { site: sid, line: 0 });
+        l.push(St::If {
+            cond: Val::Name(c),
+            then: Vec::new(),
+            els: stop,
+            site: NodeId::NONE,
+        });
+        self.frame.loop_marks.push(self.body.names.len());
+        let x = self.name(var, ty.clone(), false, line);
+        let mut head = vec![St::Let(x, Rhs::Val(Val::Name(i)))];
+        self.step(i, &mut head);
+        let mark = self.frame.scope.len();
+        self.frame.scope.push((var.to_string(), x));
+        self.frame.walks.push(None);
+        let r = self.block_with(body, head, &mut l);
+        self.frame.walks.pop();
+        self.frame.loop_marks.pop();
+        self.frame.scope.truncate(mark);
+        r?;
+        self.hoist_headers(&mut l, line, out);
+        out.push(St::Loop {
+            body: l,
+            site: sid,
+            invariant: None,
+        });
+        self.drops_at(Exit::Scrutinee, sid, out)
+    }
+
+    /// `i = i + 1`, for the counter of a `for`.
     fn step(&mut self, i: Name, out: &mut Vec<St>) {
-        let line = self.body.names[i.index()].line;
-        let t = self.temp(Type::Int, line);
+        let NameInfo { line, ty, .. } = &self.body.names[i.index()];
+        let (line, ty) = (*line, ty.clone());
+        let t = self.temp(ty.clone(), line);
         out.push(St::Let(
             t,
             Rhs::Prim(
                 Op::Bin(BinOp::Add),
                 vec![Val::Name(i), Val::Lit(Lit::Int(1))],
-                Some(Type::Int),
+                Some(ty),
             ),
         ));
         out.push(St::Store {

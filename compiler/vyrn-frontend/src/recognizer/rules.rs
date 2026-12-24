@@ -2966,13 +2966,26 @@ impl Recognizer<'_> {
             (me.eat(&Tok::For)
                 && (me._ident()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
                 && (me.eat(&Tok::In) || (me.committed(p0) && me.expected("In")?))
-                && ({ let _ = ({
-                let p0 = me.save();
-                ((matches!(me.peek(), Tok::Ident(w) if w == "consume") && matches!(me.ahead(1), Tok::Ident(_)))
-                    && (me.word("consume") || (me.committed(p0) && me.expected("\"consume\"")?)))
-                || { me.back(p0); false }
-            }); true })
-                && (({ let old = std::mem::replace(&mut me.flags.nostruct, true); let hit = me._expr()?; me.flags.nostruct = old; hit }) || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?))
+                && ((
+                ({
+                    let p0 = me.save();
+                    ((matches!(me.peek(), Tok::Ident(w) if w == "consume") && matches!(me.ahead(1), Tok::Ident(_)))
+                        && (me.word("consume") || (me.committed(p0) && me.expected("\"consume\"")?))
+                        && (({ let old = std::mem::replace(&mut me.flags.nostruct, true); let hit = me._expr()?; me.flags.nostruct = old; hit }) || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?)))
+                    || { me.back(p0); false }
+                })
+                || ({ let old = std::mem::replace(&mut me.flags.nostruct, true); let hit = ({
+                    let p0 = me.save();
+                    (me._expr()?
+                        && ({ let _ = ({
+                        let p0 = me.save();
+                        (me.eat(&Tok::DotDot)
+                            && (me._expr()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?)))
+                        || { me.back(p0); false }
+                    }); true }))
+                    || { me.back(p0); false }
+                }); me.flags.nostruct = old; hit })
+            ) || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?))
                 && (me._block()? || (me.committed(p0) && me.expected("LBrace")?)))
             || { me.back(p0); false }
         });

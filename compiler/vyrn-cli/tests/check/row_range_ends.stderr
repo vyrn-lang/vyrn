@@ -1,0 +1,5 @@
+row_range_ends.vyrn:2:14: `a..b` counts between two integers of one type, found Int64 and String
+row_range_ends.vyrn:3:14: `a..b` counts between two integers of one type, found Float64 and Float64
+row_range_ends.vyrn:6:14: `a..b` counts between two integers of one type, found Int32 and Int64
+row_range_ends.vyrn:8:21: cannot assign to `i` (declared without `mut`)
+row_range_ends.vyrn:12:14: `a..b` counts between two integers of one type, found T and T

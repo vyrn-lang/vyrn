@@ -3050,8 +3050,8 @@ pub enum Stmt {
         line: usize,
         id: Id,
     },
-    /// `for var in iter { .. }` over an array; `var` is immutable and scoped to
-    /// the body.
+    /// `for var in iter { .. }` over a container or a [`BinOp::Range`]; `var` is
+    /// immutable and scoped to the body.
     ForIn {
         var: String,
         /// See [`Binder::col`].
@@ -3093,6 +3093,9 @@ pub enum BinOp {
     /// `p ==> q`: an implication, which only a result clause reads
     /// (`core::check::Implied`); the checker refuses it in a body.
     Implies,
+    /// `a..b`: the integers from `a` to the one before `b`, which only a `for`
+    /// reads. Its type is theirs.
+    Range,
     /// `s =~ "pattern"`: a full regular-expression match. The pattern is a
     /// string literal, compiled to a DFA at compile time.
     Match,
@@ -3542,6 +3545,19 @@ impl Expr {
     /// The 1-based column of the name this node spells, 0 for a node that spells none.
     pub fn col(&self) -> usize {
         slot!(self, &).col()
+    }
+
+    /// The two ends of `a..b`.
+    pub fn as_range(&self) -> Option<(&Expr, &Expr)> {
+        match self {
+            Expr::Binary {
+                op: BinOp::Range,
+                lhs,
+                rhs,
+                ..
+            } => Some((lhs, rhs)),
+            _ => None,
+        }
     }
 
     /// Returns `match scrutinee { arms }` at `line`, as a value, with no id yet.

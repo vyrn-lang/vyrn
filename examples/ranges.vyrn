@@ -1,0 +1,50 @@
+/// `for i in a..b` counts from `a` to the value before `b`. No loop here runs an
+/// index check: `vyrn why --proofs` names the facts that remove each one.
+import { print } from "std/io"
+
+fn sum(xs: Array<Int64>) -> Int64 {
+    let mut n = 0
+    for i in 0..xs.length { n = n + xs[i] }
+    return n
+}
+
+/// A range may start at another loop's variable, and `continue` steps it.
+fn unequalPairs(xs: Array<Int64>) -> Int64 {
+    let mut n = 0
+    for i in 0..xs.length {
+        for j in i + 1..xs.length {
+            if xs[i] == xs[j] { continue }
+            n = n + 1
+        }
+    }
+    return n
+}
+
+/// The ends share one type, here `UInt8`, and the last value is no overflow.
+fn topBytes(from: UInt8) -> Int64 {
+    let mut n = 0
+    for b in from..255 { n = n + Int64(b) }
+    return n
+}
+
+fn end(name: String, value: Int64) -> Int64 {
+    print("\{name} is read")
+    return value
+}
+
+fn main() -> Int64 {
+    print(sum([1, 2, 3]))
+    print(unequalPairs([1, 2, 1]))
+    print(topBytes(250))
+    for i in end("the start", 0)..end("the end", 2) { print(i) }
+    for i in 3..0 { print("never \{i}") }
+    for i in -2..9 {
+        if i == 1 { break }
+        print(i)
+    }
+    // The end is read once, so a body that pushes still stops.
+    let mut names: Array<String> = ["a", "b"]
+    for i in 0..names.length { names.push("\{names[i]}\{i}") }
+    for n in names { print(n) }
+    return 0
+}

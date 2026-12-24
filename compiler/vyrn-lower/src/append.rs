@@ -166,6 +166,7 @@ fn binop_retains_str(op: BinOp) -> bool {
         | BinOp::And
         | BinOp::Or
         | BinOp::Implies
+        | BinOp::Range
         | BinOp::BitAnd
         | BinOp::BitOr
         | BinOp::BitXor

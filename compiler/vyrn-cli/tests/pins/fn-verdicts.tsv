@@ -1056,6 +1056,11 @@ examples/quotient.vyrn	seventh	yes	yes, emulated Int64
 examples/quotient.vyrn	rest	yes	yes, emulated Int64
 examples/quotient.vyrn	half	no, it keeps a where clause check	no, it is not trap-free
 examples/quotient.vyrn	main	no, it calls `half`, which is not trap-free	no, its effect set is alloc, write-output
+examples/ranges.vyrn	sum	yes	yes, emulated Int64
+examples/ranges.vyrn	unequalPairs	yes	yes, emulated Int64
+examples/ranges.vyrn	topBytes	yes	yes, emulated Int64
+examples/ranges.vyrn	end	yes	no, its effect set is alloc, write-output
+examples/ranges.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/recdepth.vyrn	down	yes	no, it is recursive
 examples/recdepth.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/record.vyrn	greet	yes	no, `who` is Named, not an integer, Bool or a read array of one

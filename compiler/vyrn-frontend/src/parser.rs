@@ -396,6 +396,7 @@ pub(crate) fn binop(tok: &Tok) -> Option<BinOp> {
     Some(match tok {
         Tok::OrOr => BinOp::Or,
         Tok::Implies => BinOp::Implies,
+        Tok::DotDot => BinOp::Range,
         Tok::AndAnd => BinOp::And,
         Tok::EqEq => BinOp::Eq,
         Tok::NotEq => BinOp::NotEq,
@@ -3320,7 +3321,19 @@ impl<'a> Build<'a> {
                 // `for x in consume xs`: `consume` counts only when an identifier
                 // follows, so `for x in consume(y)` stays a call.
                 let consuming = self.eat_word("consume");
-                let iter = self.expr();
+                let mut iter = self.expr();
+                if self.eat(&Tok::DotDot) {
+                    let at = iter.start();
+                    iter = Expr::Binary {
+                        op: BinOp::Range,
+                        lhs: Box::new(iter),
+                        rhs: Box::new(self.expr()),
+                        line,
+                        id: Id::NEW,
+                    };
+                    iter.starts(at);
+                    iter.ends(self.last_end());
+                }
                 let body = self.block();
                 Stmt::ForIn {
                     id: Id::NEW,
