@@ -1,0 +1,42 @@
+kind: pr
+head: native-object-cache
+base: main
+title: perf(cli): cache a native build's objects and compile large modules in parts
+
+`vyrn build` reuses every C object it compiled before, and compiles the C of a large module in parallel parts.
+
+## What changed
+
+- `manifest::marked_dir` holds the rule that stamps a cache directory and removes siblings unused for seven days, so the native cache shares it with the generator cache.
+- A program's object is keyed by its whole C text, and a list keyed by the compiler build and the wasm module names a module's objects. A module built before runs neither `wasm2c` nor a C compile. The link always runs, because it reads system libraries no key names. Programs' entries keep to 256 MB, least recently used first.
+- A module of 128 KiB of wasm or more compiles as texts of about 256 KiB, each with `gnu_inline` copies of the small functions it calls. Without the copies, `spectralnorm` ran 3.5 times slower.
+- BREAKING CHANGE: `vyrn build` leaves `out.wasm` beside the output, but not `out.w2c.c`, `out.w2c.h` or `out.host.c`.
+
+## Numbers
+
+Measured on a 4-core Linux container.
+
+| | before | after |
+|---|---|---|
+| build of `site/export.vyrn`, empty cache | 26 s | 7.0 s |
+| the same build repeated | 26 s | 0.8 s to 1.0 s |
+| after an edited constant | 26 s | 1.7 s |
+| after a longer string | 26 s | 6.3 s |
+| run of the built `site/export` | 4.74 s | 4.98 s |
+| build of `regexredux`, empty cache | 4.2 s | 1.5 s |
+| run of `regexredux`, best of 7 | 126.0 ms | 127.2 ms |
+| refusals lost / gained | | 0 / 0 |
+
+A longer string or an added function moves addresses and function indices, so most parts compile again. `nbody`, `spectralnorm` and `jsondecode` stay one text and disassemble to the same instructions as before.
+
+## Gates
+
+- [x] `cargo fmt --all --check`
+- [x] `cargo build --release -p vyrn-cli`, 0 warnings
+- [x] `cargo nextest run --release --workspace`: 2075 of 2086 passed; the other 11 lacked tool paths in the shell and passed once those were set
+- [ ] ignored suites with `VYRN_WASM_MANIFEST=check`: `route`, `residue`, `benching` and `universal_pages` pass on Linux; the rest are left to CI
+- [ ] corpus diff against main, empty or explained: left to CI
+
+The LSP and genwasm suites pass too. `every_document_accept_is_byte_identical` failed once and then passed 6 times in 6. Its tests share one server, and the page it compares lists the pastes that other tests create at the same time, so the likely cause is that race; this branch does not touch the test or the server.
+
+Not run anywhere yet: Windows, arm and macOS. The Windows-only stack test in `boundaries.rs` changed here and has not been compiled. The merge queue is the first run on Windows and arm unless `ci.yml` is dispatched with `every-host`.
