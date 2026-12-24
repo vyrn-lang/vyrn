@@ -11,7 +11,7 @@
 //! What is trusted is the `Step` itself: that it does what the body does, and
 //! that each `Suppose` in it holds of every run.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
 use vyrn_frontend::core::check::Raises;
@@ -260,6 +260,12 @@ struct Walk<'a> {
     say: &'a dyn Fn(Part) -> Option<String>,
     /// The local each atom is a value of.
     word_of: HashMap<usize, usize>,
+    /// How many atoms and arrays there are where the body starts.
+    entry: (usize, usize),
+    /// The atoms a refusal spells.
+    spells: std::cell::RefCell<std::collections::BTreeSet<usize>>,
+    /// The spelling of each atom a refusal must tell from another.
+    apart: HashMap<usize, String>,
     /// The array each term is a value of.
     array_of: HashMap<usize, usize>,
     /// The proofs a type's bounds are read from, which a refusal leaves out.
@@ -295,6 +301,9 @@ const OPENED: usize = usize::MAX;
 
 /// Marks what an atom itself says, in place of a fact.
 const ATOM: usize = usize::MAX;
+
+/// How a refusal spells a value with no name in Vyrn.
+const ANY: &str = "any value";
 
 const MODEL: &str = "std.bodymodel";
 
@@ -1492,7 +1501,7 @@ impl<'a> Walk<'a> {
     /// Notes that no search shows `goal`, and stands in for its proof where
     /// it is a candidate's. Any other ends the walk: with fewer candidates
     /// there is only less to show it from.
-    fn misses(&mut self, given: usize, goal: impl FnOnce(&mut Self) -> String) -> Res<ExprId> {
+    fn misses(&mut self, given: usize, goal: impl Fn(&mut Self) -> String) -> Res<ExprId> {
         if let Ob::Inv {
             n, cand: Some(j), ..
         } = self.ob
@@ -1501,11 +1510,54 @@ impl<'a> Walk<'a> {
             self.failed.push((self.ob, String::new()));
             return Some(self.n.refl);
         }
+        // Spelled once to learn which atoms it reads, then with each value of
+        // one name told from the others.
+        self.apart.clear();
+        self.spells.take();
+        self.telling(given);
+        goal(self);
+        self.tell_apart();
         let hyps = self.telling(given);
         let goal = goal(self);
         let goal = format!("{} |- {goal}", hyps.join(", "));
         self.failed.push((self.ob, goal));
         None
+    }
+
+    /// Gives each value a name held and has been written over a spelling of
+    /// its own, among the atoms last spelled: `old(x)` for the one it had where
+    /// the body starts and `earlier(x)` for any other, once per later value.
+    fn tell_apart(&mut self) {
+        // A word or an array is older the sooner the walk met it.
+        let age = |w: &Self, i: usize| match w.atoms[i].1 {
+            What::Word => Some((i, i < w.entry.0)),
+            What::Count(a) | What::At(a, _) => Some((a, a < w.entry.1)),
+            _ => None,
+        };
+        let spelled = self.spells.take();
+        // An element's name reads its index's, so it is told apart after.
+        let (reads, plain): (Vec<_>, Vec<_>) =
+            (spelled.into_iter()).partition(|i| matches!(self.atoms[*i].1, What::At(..)));
+        for atoms in [plain, reads] {
+            let mut of: BTreeMap<String, Vec<(usize, bool, usize)>> = BTreeMap::new();
+            for i in atoms {
+                if let Some((at, entry)) = age(self, i) {
+                    let name = self.spelled(i);
+                    of.entry(name).or_default().push((at, entry, i));
+                }
+            }
+            of.remove(ANY);
+            for (name, mut values) in of {
+                values.sort_unstable();
+                for (later, (_, entry, i)) in values.into_iter().rev().enumerate().skip(1) {
+                    let name = match entry {
+                        true => format!("old({name})"),
+                        false => (0..later).fold(name.clone(), |n, _| format!("earlier({n})")),
+                    };
+                    self.apart.insert(i, name);
+                }
+            }
+        }
     }
 
     /// Notes the obligation the walk shows, and answers whether naming it is
@@ -1533,7 +1585,7 @@ impl<'a> Walk<'a> {
             }
         }
         let k = (self.say)(Part::Word(q.k)).unwrap_or_default();
-        let [lo, hi] = [lo, hi].map(|v| v.unwrap_or_else(|| "any value".into()));
+        let [lo, hi] = [lo, hi].map(|v| v.unwrap_or_else(|| ANY.into()));
         format!("any({k} in {lo}..{hi}, {})", body.join(" && "))
     }
 
@@ -1543,8 +1595,6 @@ impl<'a> Walk<'a> {
     fn telling(&self, given: usize) -> Vec<String> {
         const RANGE: u128 = i64::MAX as u128;
         let mut names: Vec<String> = Vec::new();
-        // Two states of an array read the same, so what is told apart is the
-        // text.
         let mut told: Vec<(Poly, String)> = Vec::new();
         for (p, f) in &self.facts[..given] {
             let Fact::Le(.., d) = f else {
@@ -1626,12 +1676,20 @@ impl<'a> Walk<'a> {
         let array = |a: &usize| self.array_of.get(a).copied();
         let of = |v: &Val| self.sum_of(&v.poly);
         let said = |part: Option<Part>| {
-            (part.and_then(|part| (self.say)(part))).unwrap_or_else(|| "any value".into())
+            (part.and_then(|part| (self.say)(part))).unwrap_or_else(|| ANY.into())
         };
+        if let Some(name) = self.apart.get(&i) {
+            return name.clone();
+        }
+        self.spells.borrow_mut().insert(i);
         match &self.atoms[i].1 {
             What::Word => said(self.word_of.get(&i).map(|x| Part::Word(*x))),
             What::Count(a) => said(array(a).map(Part::Count)),
             What::At(a, at) => said(array(a).map(|a| Part::At(a, self.sum_of(&at.poly)))),
+            What::Quotient(v, d) => match of(v) {
+                v if v.contains(' ') => format!("(({v}) / {d})"),
+                v => format!("({v} / {d})"),
+            },
             What::Flag(_, Cond::Less(a, b)) => format!("({} < {})", of(a), of(b)),
             What::Flag(_, Cond::Same(a, b)) => format!("({} == {})", of(a), of(b)),
             What::Flag(_, Cond::Not(a)) => format!("!({})", of(a)),
@@ -1686,10 +1744,6 @@ impl<'a> Walk<'a> {
                 w.knows(b, &after, &hi);
                 locals.extend([k, a, b]);
                 binds.push((q.k, k_val));
-            What::Quotient(v, d) => match of(v) {
-                v if v.contains(' ') => format!("(({v}) / {d})"),
-                v => format!("({v} / {d})"),
-            },
             }
             for (j, lo) in &q.inner {
                 let v = w.bound(lo, s, &binds)?;
@@ -2432,6 +2486,32 @@ impl<'a> Walk<'a> {
                 }
             }
             What::Flag(..) => {}
+            What::Quotient(n, d) if !told => {
+                let (zero, by) = (self.num(0), self.num(u128::from(d)));
+                let less = self.lg.nat(d - 1);
+                let past = self.next(&n);
+                let Some(most) = self.times(&by, &v) else {
+                    return;
+                };
+                if let Some(h) = self.plain(&zero, &n) {
+                    let p = self.model("quotientUp", &[n.e, less, h]);
+                    let (low, high) = (self.side(0, p), self.side(1, p));
+                    let next = self.plus(&most, &by);
+                    self.knows(low, &most, &n);
+                    self.knows(high, &past, &next);
+                } else if let Some(h) = self.plain(&past, &zero) {
+                    let p = self.model("quotientDown", &[n.e, less, h]);
+                    let (low, high) = (self.side(0, p), self.side(1, p));
+                    let (next, up) = (self.next(&most), self.plus(&n, &by));
+                    self.knows(low, &n, &most);
+                    self.knows(high, &next, &up);
+                } else {
+                    open.push((zero, n));
+                    return;
+                }
+                self.said.push(once);
+            }
+            What::Quotient(..) => {}
             What::Count(a) if !told => {
                 let xs = self.seqs[a].0;
                 let zero = self.num(0);
@@ -2486,32 +2566,6 @@ impl<'a> Walk<'a> {
     fn lawful(&mut self, k: usize, a: &Val, b: &Val, v: &Val) {
         for (law, h) in self.laws.clone() {
             let rel = self.relations();
-            What::Quotient(n, d) if !told => {
-                let (zero, by) = (self.num(0), self.num(u128::from(d)));
-                let less = self.lg.nat(d - 1);
-                let past = self.next(&n);
-                let Some(most) = self.times(&by, &v) else {
-                    return;
-                };
-                if let Some(h) = self.plain(&zero, &n) {
-                    let p = self.model("quotientUp", &[n.e, less, h]);
-                    let (low, high) = (self.side(0, p), self.side(1, p));
-                    let next = self.plus(&most, &by);
-                    self.knows(low, &most, &n);
-                    self.knows(high, &past, &next);
-                } else if let Some(h) = self.plain(&past, &zero) {
-                    let p = self.model("quotientDown", &[n.e, less, h]);
-                    let (low, high) = (self.side(0, p), self.side(1, p));
-                    let (next, up) = (self.next(&most), self.plus(&n, &by));
-                    self.knows(low, &n, &most);
-                    self.knows(high, &next, &up);
-                } else {
-                    open.push((zero, n));
-                    return;
-                }
-                self.said.push(once);
-            }
-            What::Quotient(..) => {}
             match law {
                 Law::OneWay(o) if o == k => {
                     let back = self.related(k, b, a);
@@ -3187,6 +3241,9 @@ impl<'a> Walk<'a> {
             naming: false,
             say: c.say,
             word_of: HashMap::new(),
+            entry: (0, 0),
+            spells: Default::default(),
+            apart: HashMap::new(),
             array_of: HashMap::new(),
             typing: HashSet::new(),
             tries: 0,
@@ -3242,6 +3299,7 @@ impl<'a> Walk<'a> {
             clock: nat,
         };
         let (s, locals) = self.forget(&all.0, &all.1, &none)?;
+        self.entry = (self.atoms.len(), self.seqs.len());
         let fuel = self.local(nat);
         let wp = self.walk(ds, &s, &q)?;
         let at = self.state(&s);
