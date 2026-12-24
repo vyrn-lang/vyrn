@@ -1073,6 +1073,9 @@ rules! {
     DuplicateLogging {} "duplicate `logging` config block";
     TheoremUnproved { name, why } "theorem `{name}` is not proved: {why}";
     ProofUnproved { name, why } "the proof of `{name}` does not hold: {why}";
+    ProofEmpty {}
+        "this `proof` block holds no case, so it proves nothing: write \
+        `case result => omega` for the result clause, or delete the block";
     ResultFalse { name, clause, call, value }
         "the result clause of `{name}`, `{clause}`, is false: `{call}` returns {value}";
     TacticExpected { found }

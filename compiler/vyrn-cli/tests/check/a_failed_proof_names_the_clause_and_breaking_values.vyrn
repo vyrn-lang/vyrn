@@ -1,0 +1,59 @@
+// A proof that fails is reported at the row that fails, with the part of the
+// clause it does not show and values that keep all the proof knows and break
+// it. A result clause a call breaks is refused with that call, in any module.
+fn second(n: Int64 where value >= 0 && value < 100) -> Int64 where value >= 0 && value <= n {
+    let r = opaque(n)
+    return r
+} proof {
+    case result => omega
+}
+
+fn opaque(n: Int64) -> Int64 where value >= 0 {
+    return 5
+}
+
+fn needs(n: Int64 where value >= 3) -> Int64 {
+    return n
+}
+
+fn called(n: Int64 where value >= 0) -> Int64 where value >= 0 {
+    let r = opaque(n)
+    let s = needs(r)
+    return r
+} proof {
+    case result => omega
+}
+
+fn starts(n: Int64 where value >= 0 && value < 1000) -> Int64 where 2 * value == n * n {
+    let mut s = 1
+    let mut i = 0
+    while i < n where 2 * s == i * i && i <= n {
+        i = i + 1
+        s = s + i
+    }
+    return s
+} proof {
+    case loop.entry => ring
+}
+
+fn turns(n: Int64 where value >= 0 && value < 1000) -> Int64 where 2 * value == n * n {
+    let mut s = 0
+    let mut i = 0
+    while i < n where 2 * s == i * i && i <= n {
+        i = i + 1
+        s = s + i
+    }
+    return s
+} proof {
+    case loop.keeps => ring
+}
+
+fn wrong(n: Int64 where value >= 0 && value < 100) -> Int64 where value > n {
+    return 2 * n
+} proof {
+    case result => omega
+}
+
+fn main() -> Int64 {
+    return 0
+}

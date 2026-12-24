@@ -270,7 +270,47 @@ pub struct Product {
     pub op: BinOp,
 }
 
+/// `terms`, each a factor of operands, as a sum in source form, each name as
+/// `name` spells it.
+fn sum_said<'a>(
+    terms: impl Iterator<Item = (i64, &'a [Operand])>,
+    name: &dyn Fn(Name) -> String,
+) -> String {
+    let mut out = String::new();
+    for (k, m) in terms {
+        out += match (out.is_empty(), k < 0) {
+            (true, true) => "-",
+            (true, false) => "",
+            (false, true) => " - ",
+            (false, false) => " + ",
+        };
+        let mut factors: Vec<String> = m.iter().map(|o| o.said(name)).collect();
+        if k.unsigned_abs() != 1 || factors.is_empty() {
+            factors.insert(0, k.unsigned_abs().to_string());
+        }
+        out += &factors.join(" * ");
+    }
+    match out.is_empty() {
+        true => "0".to_string(),
+        false => out,
+    }
+}
+
 impl Product {
+    /// The comparison in source form, no side with a negative term, each
+    /// name as `name` spells it.
+    pub fn said(&self, name: &dyn Fn(Name) -> String) -> String {
+        let side = |more: bool| {
+            let terms = self.sum.iter().filter(move |(k, _)| (*k > 0) == more);
+            sum_said(
+                terms.map(move |(k, m)| (if more { *k } else { k.saturating_neg() }, &m[..])),
+                name,
+            )
+        };
+        let op = crate::parser::binop_text(self.op);
+        format!("{} {op} {}", side(true), side(false))
+    }
+
     /// The comparison with each operand replaced by `by`'s answer.
     fn map(&self, by: &dyn Fn(&Operand) -> Option<Operand>) -> Option<Product> {
         let each =
@@ -312,6 +352,11 @@ impl Side {
             ((1, o), true) => Some(o),
             _ => None,
         }
+    }
+
+    fn said(&self, name: &dyn Fn(Name) -> String) -> String {
+        let terms = self.terms();
+        sum_said(terms.map(|(k, o)| (*k, std::slice::from_ref(o))), name)
     }
 
     /// Each operand with its factor, the first first.
@@ -639,6 +684,23 @@ pub struct Operand {
 }
 
 impl Operand {
+    /// The operand in source form, a name as `name` spells it.
+    fn said(&self, name: &dyn Fn(Name) -> String) -> String {
+        let of = match &self.of {
+            Val::Name(n) => name(*n),
+            Val::Lit(Lit::Int(v)) => v.to_string(),
+            Val::Lit(Lit::Bool(b)) => b.to_string(),
+            Val::Lit(l) => format!("{l:?}"),
+        };
+        match self.part.as_deref() {
+            None => of,
+            Some(p) => match payload_of(p) {
+                Some((c, i)) => format!("the {c}({i}) of {of}"),
+                None => format!("{of}.{p}"),
+            },
+        }
+    }
+
     /// The value `v` itself, no part of it.
     pub fn of(v: Val) -> Operand {
         Operand { of: v, part: None }
@@ -1012,6 +1074,12 @@ impl Atom {
         [&self.l, &self.r]
             .iter()
             .any(|s| s.terms().any(|(_, o)| o.of == Val::Name(n)))
+    }
+
+    /// The comparison in source form, each name as `name` spells it.
+    pub fn said(&self, name: &dyn Fn(Name) -> String) -> String {
+        let op = crate::parser::binop_text(self.op);
+        format!("{} {op} {}", self.l.said(name), self.r.said(name))
     }
 
     /// The comparison with each operand replaced by `by`'s answer.
@@ -2211,6 +2279,23 @@ impl Ensures {
     ) -> impl Iterator<Item = Option<Atom>> + 'a {
         let by = self.operands(result, param, old);
         self.payload.iter().map(move |a| a.map(&by))
+    }
+
+    /// Comparison `i` of a clause of one case in source form, its products
+    /// after its other comparisons and parameter `k` as `param(k)` spells it.
+    pub fn conjunct(&self, i: usize, param: &dyn Fn(usize) -> String) -> Option<String> {
+        let name = |n: Name| match n.index().checked_sub(1) {
+            None => "value".to_string(),
+            Some(k) if k < self.params => param(k),
+            Some(k) => format!("old({})", param(k - self.params)),
+        };
+        if !self.or.is_empty() {
+            return None;
+        }
+        match self.atoms.get(i) {
+            Some(a) => Some(a.said(&name)),
+            None => (self.products.get(i - self.atoms.len())).map(|p| p.said(&name)),
+        }
     }
 
     /// Each operand of the clause over the names of [`Ensures::over`].

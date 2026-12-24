@@ -10248,26 +10248,28 @@ fn typed(
         let body = stated(program, own, top);
         match crate::vcgen::cases(&body, types, &f.proof) {
             Ok(()) => unshown.clear(),
-            // A proved module's proof that a sampled call breaks is refused
-            // with the call; a result clause that multiplies values keeps no
-            // check, so only this walk reaches it.
+            // A proof that a sampled call breaks is refused with the call; a
+            // result clause that multiplies values keeps no check, so only
+            // this walk reaches it.
             Err(why) => {
                 // The refusal is the proof's: a walk refusal the default
                 // tactics prove does not join it.
                 if !unshown.is_empty() && crate::vcgen::closes(&body, types) {
                     unshown.clear();
                 }
-                let d = match proved.then(|| crate::vcgen::refute(&body, types)).flatten() {
+                let d = match crate::vcgen::refute(&body, types) {
                     Some(r) => falsified(r),
                     None => {
-                        let rule = rule!(ProofUnproved, name = spoken_fn(top), why);
-                        Diagnostic::refusal(f.line, f.col, "check", rule).in_file(file.clone())
+                        let (line, col) = why.line.map_or((f.line, f.col), |l| (l, 0));
+                        let rule = rule!(ProofUnproved, name = spoken_fn(top), why = why.why);
+                        Diagnostic::refusal(line, col, "check", rule).in_file(file.clone())
                     }
                 };
                 let same =
                     |u: &(Diagnostic, Raises)| (u.0.line, &u.0.message) == (d.line, &d.message);
+                // First, so that it leads the walk's refusals of its line.
                 if !unshown.iter().any(same) {
-                    unshown.push((d, Raises::Result));
+                    unshown.insert(0, (d, Raises::Result));
                 }
             }
         }
