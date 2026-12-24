@@ -616,6 +616,9 @@ rules! {
         found {l} and {r}";
     EqualityOperands { l, r }
         "`==`/`!=` needs matching scalar operands, or a type with `impl Eq`, found {l} and {r}";
+    NeverEqual { cv, name, pred, verdict }
+        "a `{name}` is never {cv} (predicate `where {pred}` is false), so this comparison is \
+        always `{verdict}`";
     LogicOperands { l, r } "`&&`/`||` needs Bool operands, found {l} and {r}";
     BitwiseMismatch { l, r }
         "bitwise operators need matching integer operands, \
