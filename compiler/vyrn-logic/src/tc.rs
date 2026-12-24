@@ -656,6 +656,11 @@ impl<'a> Tc<'a> {
         Some(self.env.store.apps(v, &args))
     }
 
+    /// Whether `e` is a local, or an operand found to wait for one.
+    fn waits(&self, e: ExprId) -> bool {
+        matches!(self.node(e), Expr::FVar(_)) || self.stuck.contains(&e)
+    }
+
     /// The literal `e` evaluates to, an operand of one of Vyrn's operations.
     /// Unlike [`Tc::nat_value`] it unfolds no operation of one that is none:
     /// `x * 1000000` of a local `x` would unroll to a million additions. A
@@ -664,7 +669,7 @@ impl<'a> Tc<'a> {
         if !self.env.store.has_fvar(e) {
             return self.nat_value(e);
         }
-        if self.stuck.contains(&e) {
+        if self.waits(e) {
             return Ok(None);
         }
         let mut t = e;
@@ -758,14 +763,16 @@ impl<'a> Tc<'a> {
         if op.is_none() && !unary {
             return Ok(None);
         }
-        let (_, args) = self.env.store.spine(e);
+        let Expr::App(f, last) = self.node(e) else {
+            return Ok(None);
+        };
         if unary {
-            if args.len() != 1 {
+            if matches!(self.node(f), Expr::App(..)) {
                 return Ok(None);
             }
             // A successor of a successor is a count under way, as an unfolded
             // `x + 1000000` is: following it would take a step for each.
-            let Some(a) = self.literal(args[0], false)? else {
+            let Some(a) = self.literal(last, false)? else {
                 return Ok(None);
             };
             let r = if n == self.env.k.nat_succ {
@@ -775,13 +782,17 @@ impl<'a> Tc<'a> {
             };
             return Ok(Some(self.env.store.nat_lit(r)));
         }
-        if args.len() != 2 {
-            return Ok(None);
-        }
-        let Some(a) = self.literal(args[0], true)? else {
+        let Expr::App(g, first) = self.node(f) else {
             return Ok(None);
         };
-        let Some(b) = self.literal(args[1], true)? else {
+        // The second is asked first where it is known to wait.
+        if matches!(self.node(g), Expr::App(..)) || self.waits(last) {
+            return Ok(None);
+        }
+        let Some(a) = self.literal(first, true)? else {
+            return Ok(None);
+        };
+        let Some(b) = self.literal(last, true)? else {
             return Ok(None);
         };
         let small = |b: &BigUint| u32::try_from(b).ok().filter(|&b| b <= 1 << 24);
