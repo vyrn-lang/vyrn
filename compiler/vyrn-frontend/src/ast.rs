@@ -966,9 +966,14 @@ pub fn owned_name(ty: &str, f: &str) -> String {
 }
 
 /// The type key and the function a name [`owned_name`] wrote holds, or
-/// `None` for a plain function.
+/// `None` for a plain function. The dot in `where$pUser.age`, the predicate of a
+/// field's rule, belongs to the type's name ([`is_synthetic`]).
 pub fn owner_of(name: &str) -> Option<(&str, &str)> {
-    name.rsplit_once('.')
+    let rule = [crate::ctor::PRED_PREFIX, crate::ctor::CTOR_PREFIX];
+    match rule.iter().any(|p| name.starts_with(p)) {
+        true => None,
+        false => name.rsplit_once('.'),
+    }
 }
 
 /// Reports whether `name` is a synthetic inline-refinement type, `Decl.field`.

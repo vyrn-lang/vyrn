@@ -40,9 +40,12 @@ pub fn pred_name(name: &str) -> String {
     format!("{PRED_PREFIX}{name}")
 }
 
+/// What [`ctor_name`] puts before a type's name.
+pub const CTOR_PREFIX: &str = "where$c";
+
 /// Returns the name of `decl`'s constructor: `fn(value: Base)`, which traps.
 pub fn ctor_name(name: &str) -> String {
-    format!("{PREFIX}c{name}")
+    format!("{CTOR_PREFIX}{name}")
 }
 
 /// Returns the arguments of a call to [`pred_name`], given the expression for
