@@ -646,8 +646,9 @@ type VyxGroup = { nodes: Array<VyxFlow>, errs: Array<VyxErr> }
 type VyxOne = { node: VyxFlow, errs: Array<VyxErr> }
 
 /// Text and the bytes its positions read, with the scope attribute its elements
-/// carry: `data-v-<id>` when the component has a style block, `""` without one.
-type VyxSource = { path: String, bytes: Array<UInt8>, scope: String }
+/// carry: `data-v-<id>` when the component has a style block, `""` without one. What
+/// fills a slot in `again` renders more than once, so each use copies it.
+type VyxSource = { path: String, bytes: Array<UInt8>, scope: String, again: Array<String> }
 
 /// The text a run `raw` renders: each whitespace run collapsed to one space, one space
 /// for a same-line whitespace run, and `""`, no node, for one that holds a line break.
@@ -1201,25 +1202,29 @@ type VyxComp = {
     errs: Array<VyxErr>,
 }
 
-/// Adds the names of the slots `nodes` hold at any depth to `out`, each once.
-fn vyxSlotsIn(nodes: Array<VyxFlow>, out: modify Array<String>) {
+/// Adds the names of the slots `nodes` hold at any depth to `out`, each once,
+/// and to `again` those with a second place or a place in a loop, as `looped` says.
+fn vyxSlotsIn(nodes: Array<VyxFlow>, looped: Bool, out: modify Array<String>, again: modify Array<String>) {
     for n in nodes {
         match n {
             VNSlot(name, fallback) => {
+                if looped || out.includes(name) {
+                    again.push(name.copy())
+                }
                 if out.includes(name) == false {
                     out.push(name.copy())
                 }
-                vyxSlotsIn(fallback, out)
+                vyxSlotsIn(fallback, looped, out, again)
             }
-            VNFill(slot, node) => { vyxSlotsIn(node, out) }
-            VNElem(t, c, a, kids, l) => { vyxSlotsIn(kids, out) }
+            VNFill(slot, node) => { vyxSlotsIn(node, looped, out, again) }
+            VNElem(t, c, a, kids, l) => { vyxSlotsIn(kids, looped, out, again) }
             VNIf(conds, bodies, els, has) => {
                 for b in bodies {
-                    vyxSlotsIn(b.nodes, out)
+                    vyxSlotsIn(b.nodes, looped, out, again)
                 }
-                vyxSlotsIn(els.nodes, out)
+                vyxSlotsIn(els.nodes, looped, out, again)
             }
-            VNFor(v, it, k, body, l, c) => { vyxSlotsIn(body, out) }
+            VNFor(v, it, k, body, l, c) => { vyxSlotsIn(body, true, out, again) }
             VNText(s) => {}
             VNInterp(x) => {}
             VNRaw(x) => {}
@@ -1311,7 +1316,7 @@ export gen fn vyxParseTemplate(source: String) -> VyxTemplate {
 /// The nodes of the template of `file`, read from `source`, or the first fault a
 /// compile would raise in them.
 gen fn vyxTemplateOf(file: consume vx.VyxFile, source: String) -> VyxTemplate {
-    let grouped = vyxGroupFile(file, VyxSource { path: "", bytes: bytes(source), scope: "" })
+    let grouped = vyxGroupFile(file, VyxSource { path: "", bytes: bytes(source), scope: "", again: [] })
     if grouped.errs.length > 0 {
         return VyxTemplate { nodes: [], err: grouped.errs[0].message.copy() }
     }
@@ -1427,7 +1432,7 @@ gen fn vyxCompileAt(source: String, compName: String, srcPath: String, kw: Strin
 
     let read = match vx.parseVyxFile(source) {
         Ok(file) => vyxReadFile(file, ba, srcPath),
-        Err(errors) => VyxRead { grouped: VyxGroup { nodes: [], errs: [vyxErrAt(srcPath, errors[0].line, vyxFaultCol(outline, ba, errors[0].line, errors[0].col), vyxSay(errors[0].row))] }, src: VyxSource { path: srcPath.copy(), bytes: [], scope: "" }, css: "", classes: [] },
+        Err(errors) => VyxRead { grouped: VyxGroup { nodes: [], errs: [vyxErrAt(srcPath, errors[0].line, vyxFaultCol(outline, ba, errors[0].line, errors[0].col), vyxSay(errors[0].row))] }, src: VyxSource { path: srcPath.copy(), bytes: [], scope: "", again: [] }, css: "", classes: [] },
     }
     if read.grouped.errs.length > 0 {
         return vyxCompErr(compName, fnName, srcPath, read.grouped.errs)
@@ -1457,12 +1462,13 @@ gen fn vyxCompileAt(source: String, compName: String, srcPath: String, kw: Strin
     // The root moves into the component (`VyxFlow` has no `copy`), so the slots
     // are read first.
     let mut slots: Array<String> = []
-    vyxSlotsIn(roots, slots)
+    let mut again: Array<String> = []
+    vyxSlotsIn(roots, false, slots, again)
     let mut root = VNText("")
     for r in consume roots {
         root = r
     }
-    return VyxComp { name: compName.copy(), fnName: fnName, src: read.src.copy(), script: script, root: root, slots: slots, css: read.css.copy(), classes: read.classes.copy(), errs: [] }
+    return VyxComp { name: compName.copy(), fnName: fnName, src: VyxSource { path: read.src.path.copy(), bytes: read.src.bytes.copy(), scope: read.src.scope.copy(), again: again }, script: script, root: root, slots: slots, css: read.css.copy(), classes: read.classes.copy(), errs: [] }
 }
 
 /// The control flow of `file`, once each element closed under its own name. A close
@@ -1507,7 +1513,7 @@ gen fn vyxReadFile(file: vx.VyxFile, ba: Array<UInt8>, srcPath: String) -> VyxRe
             vyxClassUses(t.body.nodes, ba, srcPath, classes)
         }
     }
-    let src = VyxSource { path: srcPath.copy(), bytes: ba.copy(), scope: scope }
+    let src = VyxSource { path: srcPath.copy(), bytes: ba.copy(), scope: scope, again: [] }
     return VyxRead { grouped: vyxGroupFile(file, src), src: src, css: css, classes: classes }
 }
 
@@ -1820,7 +1826,7 @@ fn vyxRootLine(roots: Array<VyxFlow>) -> Int64 {
 }
 
 fn vyxCompErr(name: String, fnName: String, srcPath: String, errs: Array<VyxErr>) -> VyxComp {
-    return VyxComp { name: name.copy(), fnName: fnName.copy(), src: VyxSource { path: srcPath.copy(), bytes: [], scope: "" }, script: vyxNoScript([], []), root: VNText(""), slots: [], css: "", classes: [], errs: errs.copy() }
+    return VyxComp { name: name.copy(), fnName: fnName.copy(), src: VyxSource { path: srcPath.copy(), bytes: [], scope: "", again: [] }, script: vyxNoScript([], []), root: VNText(""), slots: [], css: "", classes: [], errs: errs.copy() }
 }
 
 /// `s`, copied from `src` where it stands, one line at a time: a copy maps its first
@@ -1965,14 +1971,23 @@ gen fn vyxEmitPush(n: VyxFlow, acc: String, path: String, reg: VyxRegistry, src:
     }
 }
 
-/// `<slot>`: what fills it moves into `acc`, or its fallback when nothing does.
+/// `<slot>`: what fills it moves into `acc`, a copy when it renders again, or its fallback when nothing does.
 gen fn vyxSlotPush(slot: String, fallback: Array<VyxFlow>, acc: String, path: String, reg: VyxRegistry, src: VyxSource, errs: modify Array<VyxErr>, imports: modify Array<Code>) -> Code {
     let filled = name(vyxSlotParam(slot))
-    let splice = vyrn"""
-        for vyxCh in consume \{filled} {
-            \{name(acc)}.push(vyxCh)
-        }
-        """
+    let into = name(acc)
+    let splice = if src.again.includes(slot) {
+        vyrn"""
+            for vyxCh in \{filled} {
+                \{into}.push(vyxCh.copy())
+            }
+            """
+    } else {
+        vyrn"""
+            for vyxCh in consume \{filled} {
+                \{into}.push(vyxCh)
+            }
+            """
+    }
     if fallback.length == 0 {
         return splice
     }

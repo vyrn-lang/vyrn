@@ -1818,3 +1818,18 @@ fn the_theme_in_a_kit_checks_the_classes_of_both_folders() {
     let (ok, out) = run_app(&dir);
     assert!(ok, "{out}");
 }
+
+#[test]
+fn a_slot_in_a_loop_or_used_twice_renders_each_time() {
+    let dir = button_project("slotagain", "<Rows><i>x</i><b slot=\"end\">y</b></Rows>");
+    write(
+        &dir.join("c/Rows.vyx"),
+        r#"<template><ul><li v-for="n in [1, 2]" :key="n">{{ n }}<slot/></li><li><slot name="end"/><slot name="end"/></li></ul></template>"#,
+    );
+    let (ok, out) = run_app(&dir);
+    assert!(ok, "{out}");
+    assert_eq!(
+        out.trim(),
+        r#"<ul><li data-key="1">1<i>x</i></li><li data-key="2">2<i>x</i></li><li><b>y</b><b>y</b></li></ul>"#
+    );
+}
