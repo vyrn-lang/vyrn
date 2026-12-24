@@ -390,6 +390,45 @@ fn main() -> Int64 {
     );
 }
 
+/// A counter stays at least where it started, also where the bound that keeps
+/// its step from wrapping comes from an inner loop left by either half of its
+/// test.
+#[test]
+fn a_loop_keeps_where_its_counter_started() {
+    proves_whole(
+        "fn place(xs: Array<Int64>, ys: Array<Int64>, from: Int64 where value >= 0) -> Int64 {
+    let n = ys.length
+    let mut i = from
+    while i < xs.length {
+        let mut j = 0
+        while j < n && ys[j] != xs[i] {
+            j = j + 1
+        }
+        if j == n {
+            return i
+        }
+        i = i + 1
+    }
+    return i
+}
+
+fn beyond(xs: Array<Int64>, ys: Array<Int64>, from: Int64 where value >= 0) -> Int64 {
+    let at = place(xs, ys, from)
+    if at < xs.length {
+        return xs[at - from]
+    }
+    return 0
+}
+
+fn main() -> Int64 {
+    return beyond([3, 5], [3], 1)
+}
+",
+        "place.vyrn",
+        &[("beyond", 2)],
+    );
+}
+
 /// Pushes to two fields in turn keep the fields equal in length: each push
 /// takes and stores its own field, and shows nothing of the record.
 #[test]
