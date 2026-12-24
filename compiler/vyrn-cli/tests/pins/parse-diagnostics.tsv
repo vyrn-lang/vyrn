@@ -402,6 +402,7 @@ compiler/vyrn-cli/tests/check/a_test_word_before_no_string_is_no_declaration.vyr
 compiler/vyrn-cli/tests/check/a_theorem_cites_a_theorem_an_imported_impl_proves.vyrn	0	cbf29ce484222325	20	19	af06a1622fe99af3
 compiler/vyrn-cli/tests/check/a_theorem_reads_a_function_parameter_a_lambda_and_a_forall.vyrn	0	cbf29ce484222325	20	18	52f386a2b73a1ddb
 compiler/vyrn-cli/tests/check/a_theorem_reads_a_record_and_an_option_of_the_program.vyrn	0	cbf29ce484222325	20	18	8a79d560431f6759
+compiler/vyrn-cli/tests/check/a_theorem_reads_the_laws_its_bound_states.vyrn	0	cbf29ce484222325	20	18	a292fcb1a28c31e0
 compiler/vyrn-cli/tests/check/a_type_cannot_take_the_name_of_option.vyrn	0	cbf29ce484222325	20	19	d2cfd41390794dc9
 compiler/vyrn-cli/tests/check/a_type_may_follow_a_projection_in_an_impl.vyrn	0	cbf29ce484222325	20	20	14f43931a02a19d0
 compiler/vyrn-cli/tests/check/a_type_over_a_nat_exists_only_in_proofs.vyrn	0	cbf29ce484222325	20	15	6fd94798bccb19e8
@@ -409,6 +410,7 @@ compiler/vyrn-cli/tests/check/a_type_parameter_calls_its_bounds_members.vyrn	0	c
 compiler/vyrn-cli/tests/check/a_type_parameter_takes_no_type_arguments.vyrn	1	9388477c56da98fc	20	20	2f1c8731f9375f13
 compiler/vyrn-cli/tests/check/a_type_whose_impl_lacks_the_function_is_refused.vyrn	0	cbf29ce484222325	20	17	0d53c4de879fc6ca
 compiler/vyrn-cli/tests/check/a_type_without_parameters_takes_no_constant.vyrn	0	cbf29ce484222325	20	17	119f0bc0eb4b94af
+compiler/vyrn-cli/tests/check/a_type_without_the_laws_gets_no_theorem_under_the_bound.vyrn	0	cbf29ce484222325	20	19	66717f7b21c00b11
 compiler/vyrn-cli/tests/check/a_union_flattens_and_keeps_each_member_once_in_source_order.vyrn	0	cbf29ce484222325	20	18	9798e976f1c5c8db
 compiler/vyrn-cli/tests/check/a_union_has_no_constructor.vyrn	0	cbf29ce484222325	20	20	34362b2cb021a9e9
 compiler/vyrn-cli/tests/check/a_union_written_in_every_type_position_checks.vyrn	0	cbf29ce484222325	20	18	f86beefb7f8ae529

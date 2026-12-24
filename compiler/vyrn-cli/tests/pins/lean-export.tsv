@@ -13,7 +13,9 @@ compiler/vyrn-cli/tests/check/a_strings_eq_and_hash_are_lawful.vyrn	exported	2	8
 compiler/vyrn-cli/tests/check/a_theorem_cites_a_theorem_an_imported_impl_proves.vyrn	exported	2	13	23
 compiler/vyrn-cli/tests/check/a_theorem_reads_a_function_parameter_a_lambda_and_a_forall.vyrn	exported	2	159	195
 compiler/vyrn-cli/tests/check/a_theorem_reads_a_record_and_an_option_of_the_program.vyrn	exported	2	7	14
+compiler/vyrn-cli/tests/check/a_theorem_reads_the_laws_its_bound_states.vyrn	exported	12	26	37
 compiler/vyrn-cli/tests/check/a_type_over_a_nat_exists_only_in_proofs.vyrn	exported	1	115	148
+compiler/vyrn-cli/tests/check/a_type_without_the_laws_gets_no_theorem_under_the_bound.vyrn	refused	-	-	-
 compiler/vyrn-cli/tests/check/a_user_protocol_gives_its_theorems_proof.vyrn	exported	1	7	17
 compiler/vyrn-cli/tests/check/a_word_that_is_no_tactic_is_refused.vyrn	refused	-	-	-
 compiler/vyrn-cli/tests/check/an_insertion_sort_that_drops_a_value_is_no_permutation.vyrn	refused	-	-	-

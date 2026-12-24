@@ -495,6 +495,7 @@ type Side = (ExprId, Sum);
 
 struct Prover<'a> {
     s: Session<'a>,
+    dicts: &'a Dicts,
     /// The builder of each hole and the holes it reads; `None` while open.
     fills: Vec<Option<(Vec<usize>, Builder)>>,
     /// The universe parameters made for the lemmas named so far.
@@ -505,6 +506,26 @@ struct Prover<'a> {
     ite_not: Option<(Name, Name)>,
     /// The stack `decided` walks a target with, kept between calls.
     walk: Vec<ExprId>,
+}
+
+/// A parameter a constant takes by the bound of its type parameter `of`: the
+/// `at`th of its parameters is that type's `member`, a member of `protocol`
+/// or the proof of its theorem. `shown` is the member's name in a refusal.
+#[derive(Clone)]
+pub struct Given {
+    pub at: usize,
+    pub of: usize,
+    pub protocol: String,
+    pub member: String,
+    pub shown: String,
+}
+
+/// What each constant takes by its bounds, and the constant each type has
+/// for each protocol's member and theorem.
+#[derive(Default)]
+pub struct Dicts {
+    pub takes: std::collections::HashMap<Name, Vec<Given>>,
+    pub have: std::collections::HashMap<(Name, String, String), Name>,
 }
 
 /// The closed proof of the closed statement `ty` by `script`. Where `trace`
@@ -519,11 +540,13 @@ pub fn prove(
     env: &mut Env,
     ty: ExprId,
     script: &[Tactic],
+    dicts: &Dicts,
     trace: Option<&mut Vec<Seen>>,
 ) -> Res<ExprId> {
     let mut p = Prover {
         s: env.session(),
         fills: Vec::new(),
+        dicts,
         fresh: 0,
         trace,
         ite_not: None,
@@ -879,6 +902,7 @@ impl Prover<'_> {
             if !self.kernel(g, ok)? {
                 continue;
             }
+            self.give(g, e, &mv, &mut m);
             // An argument the conclusion fixes fixes the arguments and
             // universes its type names: `r: fn(V, V) -> Bool` fixes `V` by
             // the type of `r`'s value, and `V` its universe. Only where the
@@ -899,6 +923,9 @@ impl Prover<'_> {
                         }
                     }
                 }
+            }
+            if let Some(why) = self.give(g, e, &mv, &mut m) {
+                return Err(self.fail(g, &why));
             }
             // A premise that names an argument the conclusion leaves unknown
             // fixes it by the hypothesis it matches: `apply extendedSnoc`
@@ -1003,6 +1030,69 @@ impl Prover<'_> {
             None
         });
         found
+    }
+
+    /// Fills the parameters `f` takes by its bounds, of `mv`, its opened
+    /// parameters, where `m` knows their types: a type's own constant, or the
+    /// hypothesis a type parameter's bound gave. Answers why the first one no
+    /// impl gives stays open.
+    fn give(&mut self, g: &Goal, f: ExprId, mv: &[ExprId], m: &mut Metas) -> Option<String> {
+        let mut missing = None;
+        let dicts = self.dicts;
+        let takes = (self.s.store().head_const(f)).and_then(|(n, _)| dicts.takes.get(&n));
+        for t in takes.into_iter().flatten() {
+            let (Some(&x), Some(ty)) = (mv.get(t.at), mv.get(t.of).and_then(|x| m.get(*x))) else {
+                continue;
+            };
+            if m.get(x).is_some() {
+                continue;
+            }
+            let v = match self.s.store().head_const(ty) {
+                Some((tn, _)) => {
+                    let key = (tn, t.protocol.clone(), t.member.clone());
+                    let v = dicts.have.get(&key).map(|n| self.s.store().cnst(*n, &[]));
+                    if v.is_none() && missing.is_none() {
+                        let ty = self.s.store().show_name(tn);
+                        let ty = ty.rsplit('.').next().unwrap_or(&ty);
+                        missing = Some(format!(
+                            "no impl gives `{ty}` the `{}` a bound of the theorem needs",
+                            t.shown
+                        ));
+                    }
+                    v
+                }
+                None => (g.hyps.iter().find(|(_, h)| *h == ty)).and_then(|(n, _)| {
+                    let own = format!("{n}.{}", t.member);
+                    g.hyps.iter().find(|(h, _)| *h == own).map(|(_, h)| *h)
+                }),
+            };
+            if let Some(v) = v {
+                m.matches(self.s.store(), x, v);
+            }
+        }
+        missing
+    }
+
+    /// The parameter of `mv` whose bound `f` takes members of, and the types
+    /// that have them; `None` where `f` takes none.
+    fn candidates(&mut self, g: &Goal, f: ExprId, mv: &[ExprId]) -> Option<(ExprId, Vec<ExprId>)> {
+        let dicts = self.dicts;
+        let (n, _) = self.s.store().head_const(f)?;
+        let first = dicts.takes.get(&n)?.first()?;
+        let mut types: Vec<ExprId> = Vec::new();
+        for (n, x) in &g.hyps {
+            let own = format!("{n}.{}", first.member);
+            if g.hyps.iter().any(|(h, _)| *h == own) {
+                types.push(*x);
+            }
+        }
+        let mut names: Vec<Name> = (dicts.have.keys())
+            .filter(|(_, p, m)| *p == first.protocol && *m == first.member)
+            .map(|(t, _, _)| *t)
+            .collect();
+        names.sort_by_key(|n| self.s.store().show_name(*n));
+        types.extend(names.iter().map(|n| self.s.store().cnst(*n, &[])));
+        Some((*mv.get(first.of)?, types))
     }
 
     fn metas(&mut self, vars: &[ExprId], levels: &[Name]) -> Metas {
@@ -1541,7 +1631,28 @@ impl Prover<'_> {
                 }
             }
         }
-        let Some(found) = self.find(target, l, &mut m) else {
+        // An equation under a bound names its operators by the bound, so the
+        // type comes first: each that satisfies the bound, in turn.
+        let found = match self.candidates(g, e, &mv) {
+            Some((of, types)) => {
+                let mut hit = None;
+                for ty in types {
+                    let mut tried = m.clone();
+                    if !tried.matches(self.s.store(), of, ty) {
+                        continue;
+                    }
+                    self.give(g, e, &mv, &mut tried);
+                    if let Some(found) = self.find(target, l, &mut tried) {
+                        m = tried;
+                        hit = Some(found);
+                        break;
+                    }
+                }
+                hit
+            }
+            None => self.find(target, l, &mut m),
+        };
+        let Some(found) = found else {
             return Ok(None);
         };
         // A premise the match leaves unknown is a hypothesis that states

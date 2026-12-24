@@ -1,0 +1,134 @@
+// A theorem over `T: Sum` reads the members and the laws `Sum` states, by
+// `T.name`, as it reads its hypotheses. A type that proves the laws gets the
+// theorem: std's `Nat` and the program's own `Flag` alike.
+import { List, Nat } from "std/logic"
+
+protocol Sum: Add {
+    fn none(self) -> Self
+
+    theorem swap(a: Self) where forall b: Self, a + b == b + a
+
+    theorem group(a: Self) where forall b: Self, forall c: Self, a + b + c == a + (b + c)
+
+    theorem noneLeft(a: Self) where forall b: Self, a.none() + b == b
+}
+
+fn sum<T: Sum>(first: T, xs: List<T>) -> T {
+    return match xs {
+        Nil => first.none(),
+        Cons(x, rest) => x + sum(first, rest),
+    }
+}
+
+fn joined<T>(xs: List<T>, ys: List<T>) -> List<T> {
+    return match xs {
+        Nil => ys,
+        Cons(x, rest) => Cons(x, joined(rest, ys)),
+    }
+}
+
+theorem turned<T: Sum>(a: T, b: T, c: T) where a + b + c == c + (a + b) {
+    apply T.swap
+}
+
+theorem sumJoined<T: Sum>(first: T, xs: List<T>, ys: List<T>) where sum(first, joined(xs, ys)) == sum(first, xs) + sum(first, ys) {
+    induction xs {
+        Nil => simp(joined, sum, T.noneLeft),
+        Cons(x, rest), ih => simp(joined, sum, ih, T.group),
+    }
+}
+
+theorem natZeroLeft(a: Nat) where Zero + a == a {
+    induction a {
+        Zero => rfl,
+        Succ(n), ih => simp(Nat.add, ih),
+    }
+}
+
+theorem natSuccLeft(a: Nat, b: Nat) where Succ(a) + b == Succ(a + b) {
+    induction b {
+        Zero => rfl,
+        Succ(n), ih => simp(Nat.add, ih),
+    }
+}
+
+impl Sum for Nat {
+    fn none(self) -> Nat {
+        return Zero
+    }
+
+    theorem swap {
+        induction a {
+            Zero => intro(b) simp(natZeroLeft, Nat.add),
+            Succ(n), ih => intro(b) simp(natSuccLeft, Nat.add, ih),
+        }
+    }
+
+    theorem group {
+        intro(b, c)
+        induction c {
+            Zero => rfl,
+            Succ(n), ih => simp(Nat.add, ih),
+        }
+    }
+
+    theorem noneLeft {
+        intro(b)
+        simp(Nat.none, natZeroLeft)
+    }
+}
+
+type Flag = enum { Up, Down }
+
+impl Add for Flag {
+    type Other = Flag
+    fn add(self, other: Flag) -> Flag {
+        return match self {
+            Up => Up,
+            Down => other,
+        }
+    }
+}
+
+impl Sum for Flag {
+    fn none(self) -> Flag {
+        return Down
+    }
+
+    theorem swap {
+        cases a {
+            Up => intro(b) cases b {
+                Up => rfl,
+                Down => rfl,
+            },
+            Down => intro(b) cases b {
+                Up => rfl,
+                Down => rfl,
+            },
+        }
+    }
+
+    theorem group {
+        cases a {
+            Up => intro(b, c) rfl,
+            Down => intro(b, c) rfl,
+        }
+    }
+
+    theorem noneLeft {
+        intro(b)
+        rfl
+    }
+}
+
+theorem flags(xs: List<Flag>, ys: List<Flag>) where sum(Up, joined(xs, ys)) == sum(Up, xs) + sum(Up, ys) {
+    apply sumJoined
+}
+
+theorem nats(xs: List<Nat>, ys: List<Nat>) where sum(Zero, joined(xs, ys)) == sum(Zero, xs) + sum(Zero, ys) {
+    rw(sumJoined)
+}
+
+fn main() -> Int64 {
+    return 0
+}
