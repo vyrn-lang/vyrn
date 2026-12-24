@@ -28,6 +28,8 @@ pub(crate) struct Tc<'a> {
     infer_cache: FxMap<(ExprId, bool), ExprId>,
     whnf_cache: FxMap<ExprId, ExprId>,
     core_cache: FxMap<ExprId, ExprId>,
+    /// [`Tc::inst_const`] by the constant, the term and the levels.
+    inst_cache: FxMap<(Name, ExprId, LevelsId), ExprId>,
     /// The operands [`Tc::literal`] found to be no literal.
     stuck: FxSet<ExprId>,
     /// A union-find forest of expressions proved equal.
@@ -49,6 +51,7 @@ impl<'a> Tc<'a> {
             infer_cache: FxMap::default(),
             whnf_cache: FxMap::default(),
             core_cache: FxMap::default(),
+            inst_cache: FxMap::default(),
             stuck: FxSet::default(),
             eqv: FxMap::default(),
             failed: FxSet::default(),
@@ -214,7 +217,7 @@ impl<'a> Tc<'a> {
                 self.check_level(l)?;
             }
         }
-        Ok(self.env.inst_const(n, ty, &levels))
+        Ok(self.inst_const(n, ty, ls))
     }
 
     fn infer_lambda(&mut self, mut e: ExprId, only: bool) -> Res<ExprId> {
@@ -472,7 +475,7 @@ impl<'a> Tc<'a> {
         if levels.len() != nlevels {
             return Ok(None);
         }
-        let rhs = self.env.inst_const(n, rhs, &levels);
+        let rhs = self.inst_const(n, rhs, ls);
         let s = &mut self.env.store;
         let rhs = s.apps(rhs, &args[..(np + nm + nmin) as usize]);
         let rhs = s.apps(rhs, &margs[margs.len() - fields..]);
@@ -637,6 +640,17 @@ impl<'a> Tc<'a> {
         }
     }
 
+    /// `e`, of constant `n`, with `n`'s universe parameters replaced by `ls`.
+    fn inst_const(&mut self, n: Name, e: ExprId, ls: LevelsId) -> ExprId {
+        if let Some(&r) = self.inst_cache.get(&(n, e, ls)) {
+            return r;
+        }
+        let levels = self.env.store.levels(ls).to_vec();
+        let r = self.env.inst_const(n, e, &levels);
+        self.inst_cache.insert((n, e, ls), r);
+        r
+    }
+
     /// One delta step at the head of `e`.
     fn unfold(&mut self, e: ExprId) -> Option<ExprId> {
         let (h, args) = self.env.store.spine(e);
@@ -652,7 +666,7 @@ impl<'a> Tc<'a> {
         if levels.len() != c.params.len() {
             return None;
         }
-        let v = self.env.inst_const(n, value, &levels);
+        let v = self.inst_const(n, value, ls);
         Some(self.env.store.apps(v, &args))
     }
 
