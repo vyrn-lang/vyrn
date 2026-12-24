@@ -543,7 +543,8 @@ identity test that Lean's linked `Nat` is that declaration. A module
 reads `prove.image`, because it needs no proof's value; `vyrn emit-lean` and
 the list of a theorem's axioms read `proofs.image`. `prove.laws` lists what
 the theorems `ring` and `omega` apply take by their bounds, and what each
-type proved in std/arith gives them. The images and `prove.laws` are pins
+type proved in std/arith gives them, which a run reads for the types its
+theorems name. The images and `prove.laws` are pins
 that `VYRN_PIN=write` rewrites and a stale copy fails. The compiler loads an image without checking it, so
 trust moves to the test, as Lean trusts an `.olean` it checked: `prove.image`
 on the first theorem of a run. `Env::check` still checks every term the

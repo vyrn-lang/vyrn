@@ -525,6 +525,8 @@ pub struct Given {
 pub struct Dicts {
     pub takes: std::collections::HashMap<Name, Vec<Given>>,
     pub have: std::collections::HashMap<(Name, Name, Name), Name>,
+    /// The types whose entries [`Dicts::read`] added, once it added the lists.
+    read: Option<Vec<Name>>,
 }
 
 /// std/arith's theorems that `ring` and `omega` apply by name.
@@ -543,16 +545,17 @@ pub const APPLIED: [&str; 11] = [
 ];
 
 impl Dicts {
-    /// What `ring` and `omega` read of these entries, one line for each, which
-    /// [`Dicts::read`] reads back: `has` for what a type gives, then `takes`
-    /// for each entry of a list, closed by `by` and the theorems that share it.
+    /// What `ring` and `omega` read of these entries, which [`Dicts::read`]
+    /// reads back: `takes` for each entry of a list, closed by `by` and the
+    /// theorems that share it, then `type` and a `has` for each member and law
+    /// that type gives.
     pub fn text(&self, st: &Store) -> String {
-        let mut has: Vec<String> = Vec::new();
+        let mut types = std::collections::BTreeMap::<_, Vec<String>>::new();
         for ((ty, p, m), n) in &self.have {
             let [ty, p, m, n] = [ty, p, m, n].map(|n| st.show_name(*n));
-            has.push(format!("has {ty} {p} {m} {n}\n"));
+            let has = types.entry(ty).or_default();
+            has.push(format!("has {p} {m} {n}\n"));
         }
-        has.sort();
         let mut lists: std::collections::BTreeMap<_, Vec<String>> = Default::default();
         for (n, gs) in &self.takes {
             let n = st.show_name(*n);
@@ -567,27 +570,31 @@ impl Dicts {
             }
             lists.entry(list).or_default().push(n);
         }
-        let mut out = has.concat();
+        let mut out = String::new();
         for (list, mut names) in lists {
             names.sort();
             out.push_str(&format!("{list}by {}\n", names.join(" ")));
         }
+        for (ty, mut has) in types {
+            has.sort();
+            out.push_str(&format!("type {ty}\n{}", has.concat()));
+        }
         out
     }
 
-    /// Adds the entries `text` holds. `None` where a line is none.
-    pub fn read(&mut self, text: &str, st: &mut Store) -> Option<()> {
+    /// Adds the entries `text` holds that no earlier call added, those of a
+    /// type only where `named` says a theorem names it: a program pays for no
+    /// type it does not use. `None` where a line is none.
+    pub fn read(&mut self, text: &str, st: &mut Store, named: impl Fn(Name) -> bool) -> Option<()> {
+        let listed = self.read.is_some();
+        let mut read = self.read.take().unwrap_or_default();
         let mut list: Vec<Given> = Vec::new();
+        let mut of = None;
         for line in text.lines() {
             let mut ws = line.split(' ');
             let mut word = || ws.next();
             match word()? {
-                "has" => {
-                    let ty = st.name(word()?);
-                    let key = (ty, st.name(word()?), st.name(word()?));
-                    let n = st.name(word()?);
-                    self.have.insert(key, n);
-                }
+                "takes" | "by" if listed => {}
                 "takes" => list.push(Given {
                     at: word()?.parse().ok()?,
                     of: word()?.parse().ok()?,
@@ -600,9 +607,21 @@ impl Dicts {
                     }
                     list.clear();
                 }
+                "type" => {
+                    let ty = st.name(word()?);
+                    of = Some(ty).filter(|ty| named(*ty) && !read.contains(ty));
+                    read.extend(of);
+                }
+                "has" => {
+                    let Some(ty) = of else { continue };
+                    let key = (ty, st.name(word()?), st.name(word()?));
+                    let n = st.name(word()?);
+                    self.have.insert(key, n);
+                }
                 _ => return None,
             }
         }
+        self.read = Some(read);
         Some(())
     }
 }

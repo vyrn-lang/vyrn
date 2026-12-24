@@ -1,0 +1,22 @@
+// `Int` proves std/arith's laws, so `ring` and `omega` read it as they read
+// `Nat`. A value may be below zero, so `omega` does not assume otherwise.
+import { Ordered } from "std/arith"
+import { Int } from "std/logic"
+
+theorem square(a: Int, b: Int) where (a + b) * (a + b) == a * a + 2 * (a * b) + b * b {
+    ring
+}
+
+theorem gap(a: Int, b: Int, c: Int) where a <= b ==> 2 * b < c ==> 2 * a + 1 <= c {
+    intro(h, k)
+    omega
+}
+
+theorem between(a: Int, b: Int) where a <= b ==> b < a + 1 ==> a == b {
+    intro(h, k)
+    omega
+}
+
+fn main() -> Int64 {
+    return 0
+}

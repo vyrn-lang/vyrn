@@ -354,8 +354,8 @@ struct Elab<'a> {
     bounded: Vec<String>,
     /// Each impl [`Elab::provide`] read, by its address.
     provided: Vec<*const ast::ImplBlock>,
-    /// Whether `dicts` holds [`LAWS`].
-    counts: bool,
+    /// How many of `types` there were when `dicts` last read [`LAWS`].
+    counted: usize,
     /// The type key of the impl whose theorem is being proved: a tactic's
     /// `Self.m` names its member.
     me: Option<String>,
@@ -471,7 +471,7 @@ impl<'a> Elab<'a> {
             dicts: vyrn_prove::Dicts::default(),
             bounded: Vec::new(),
             provided: Vec::new(),
-            counts: false,
+            counted: 0,
             me: None,
             opaque: HashMap::new(),
             root,
@@ -695,10 +695,16 @@ impl<'a> Elab<'a> {
     fn arithmetic(&mut self) {
         let arith = vyrn_logic::ARITH;
         let own = &*self.root == arith;
-        if !self.counts && !own {
-            self.counts = true;
-            (self.dicts.read(LAWS, &mut self.env.store))
+        if self.counted < self.types.len() && !own {
+            self.counted = self.types.len();
+            let named = |ty| self.types.contains_key(&ty);
+            (self.dicts.read(LAWS, &mut self.env.store, named))
                 .expect("prove.laws holds what vyrn_prove::Dicts wrote");
+        }
+        // std/arith's own proofs use the tactics once it has proved what they
+        // apply.
+        for name in vyrn_prove::APPLIED.iter().filter(|_| own) {
+            self.cited(name);
         }
         let program = self.program;
         for p in &program.protocols {
@@ -2644,8 +2650,10 @@ impl<'a> Elab<'a> {
         if let Some(r) = scope.rec.filter(|r| r.name == linked) {
             return self.ih(r, &[x, y], scope);
         }
-        let sig = (self.member_fn(&key, less)?)
-            .ok_or_else(|| format!("no `{}` impl orders `{key}`", Role::Ord.name()))?;
+        let sig = (self.member_fn(&key, less)?).ok_or_else(|| {
+            let ty = self.program.spellings.written(&key);
+            format!("no `{}` impl of `{ty}` is in scope", Role::Ord.name())
+        })?;
         Ok(self.env.store.apps(sig.c, &[x, y]))
     }
 
@@ -2917,6 +2925,11 @@ impl<'a> Elab<'a> {
                             .ok_or("an operand of a type whose bounds give no such operator")?;
                         let key = self.types.get(&tn).ok_or("an operand of no logic type")?;
                         let linked = vyrn_frontend::types::impl_method_name(role, key, member);
+                        let recurses = scope.rec.is_some_and(|r| r.name == linked);
+                        if !recurses && self.function(&linked).is_none() {
+                            let ty = self.program.spellings.written(key);
+                            return Err(format!("no `{role}` impl of `{ty}` is in scope"));
+                        }
                         self.apply(&linked, &[l, r], scope)
                     }
                     _ => Err(format!(

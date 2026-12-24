@@ -11,7 +11,8 @@ use vyrn_prove::{prove, Case, Dicts, Seen, Tactic, Term, Unsolved};
 fn laws(env: &mut Env) -> Dicts {
     let mut laws = Dicts::default();
     let text = include_str!("../../vyrn-logic/logic/prove.laws");
-    laws.read(text, &mut env.store).expect("the committed laws");
+    laws.read(text, &mut env.store, |_| true)
+        .expect("the committed laws");
     laws
 }
 

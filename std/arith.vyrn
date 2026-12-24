@@ -1,7 +1,7 @@
 /// Arithmetic in the logic, proved in Vyrn: the laws a number type states, and the theorems the `ring` and `omega` tactics rest on.
 
 import { LawfulEq } from "std/lawful"
-import { List, Nat } from "std/logic"
+import { Int, List, Nat } from "std/logic"
 
 /// A type with a sum, a product and the natural numbers in it, which `ring`
 /// proves equations over.
@@ -1137,5 +1137,339 @@ impl Natural for Nat {
     theorem floor {
         simp(Nat.fromNat)
         apply noneBelow
+    }
+}
+
+/// `a` less `b`: the integer whose part above zero and part below it are what
+/// is left of `a` and `b` once their common part is taken from both.
+fn apart(a: Nat, b: Nat) -> Int {
+    return match b {
+        Zero => OfNat(a),
+        Succ(k) => match a {
+            Zero => NegSucc(k),
+            Succ(m) => apart(m, k),
+        },
+    }
+}
+
+/// What `z` is above zero, and `Zero` for a negative one.
+fn over(z: Int) -> Nat {
+    return match z {
+        OfNat(n) => n,
+        NegSucc(n) => Zero,
+    }
+}
+
+/// How far `z` is below zero, and `Zero` for one that is not negative.
+fn under(z: Int) -> Nat {
+    return match z {
+        OfNat(n) => Zero,
+        NegSucc(n) => Succ(n),
+    }
+}
+
+/// What [`apart`] keeps of its operands, which every law of `Int` rests on:
+/// both sides are natural numbers, so `ring` and `omega` close it.
+theorem balance(b: Nat) where forall a: Nat, over(apart(a, b)) + b == a + under(apart(a, b)) {
+    induction b {
+        Zero => intro(a) simp(apart, over, under),
+        Succ(k), ih => intro(a) cases a {
+            Zero => simp(apart, over, under),
+            Succ(m) => simp(apart, Nat.add, ih) ring,
+        },
+    }
+}
+
+theorem sameInt(x: Int, y: Int) where over(x) + under(y) == over(y) + under(x) ==> x == y {
+    cases x {
+        OfNat(m) => cases y {
+            OfNat(n) => simp(over, under) intro(h) simp() omega,
+            NegSucc(n) => simp(over, under),
+        },
+        NegSucc(m) => cases y {
+            OfNat(n) => simp(over, under),
+            NegSucc(n) => simp(over, under) intro(h) simp() omega,
+        },
+    }
+}
+
+theorem crossEqualBy(p: Nat, q: Nat, r: Nat, s: Nat, a: Nat, b: Nat, c: Nat, d: Nat) where a + d == c + b ==> p + b == a + q ==> r + d == c + s ==> p + s == r + q {
+    intro(h, k, l)
+    omega
+}
+
+theorem crossEqual(a: Nat, b: Nat, c: Nat, d: Nat) where a + d == c + b ==> apart(a, b) == apart(c, d) {
+    intro(h)
+    apply sameInt
+    apply crossEqualBy
+    exact h
+    apply balance
+    apply balance
+}
+
+/// An integer's operations read each operand as a part above zero less a part
+/// below it.
+impl Add for Int {
+    fn add(self, other: Int) -> Int {
+        return apart(over(self) + over(other), under(self) + under(other))
+    }
+}
+
+impl Mul for Int {
+    fn mul(self, other: Int) -> Int {
+        return apart(over(self) * over(other) + under(self) * under(other), over(self) * under(other) + under(self) * over(other))
+    }
+}
+
+impl FromNat for Int {
+    fn fromNat(n: Nat) -> Int {
+        return OfNat(n)
+    }
+}
+
+impl Ord for Int {
+    fn less(self, other: Int) -> Bool {
+        return over(self) + under(other) < over(other) + under(self)
+    }
+}
+
+theorem groupBy(a: Nat, b: Nat, c: Nat, d: Nat, e: Nat, f: Nat) where over(apart(a + c, b + d)) + (b + d) == a + c + under(apart(a + c, b + d)) ==> over(apart(c + e, d + f)) + (d + f) == c + e + under(apart(c + e, d + f)) ==> over(apart(a + c, b + d)) + e + (b + under(apart(c + e, d + f))) == a + over(apart(c + e, d + f)) + (under(apart(a + c, b + d)) + f) {
+    intro(h, k)
+    omega
+}
+
+theorem intGroup(a: Int, b: Int, c: Int) where a + b + c == a + (b + c) {
+    simp(Int.add)
+    apply crossEqual
+    apply groupBy
+    apply balance
+    apply balance
+}
+
+theorem intSwap(a: Int, b: Int) where a + b == b + a {
+    simp(Int.add)
+    apply crossEqual
+    ring
+}
+
+theorem intTimesSwap(a: Int, b: Int) where a * b == b * a {
+    simp(Int.mul)
+    apply crossEqual
+    ring
+}
+
+theorem rebuiltBy(p: Nat, q: Nat, a: Nat, b: Nat, c: Nat, d: Nat) where a + d == c + b ==> p + b == a + q ==> p + d == c + q {
+    intro(h, k)
+    omega
+}
+
+theorem rebuilt(a: Nat, b: Nat, z: Int) where a + under(z) == over(z) + b ==> apart(a, b) == z {
+    intro(h)
+    apply sameInt
+    apply rebuiltBy
+    exact h
+    apply balance
+}
+
+theorem intZero(a: Int) where Int.fromNat(Zero) + a == a {
+    simp(Int.add, Int.fromNat, over, under)
+    apply rebuilt
+    ring
+}
+
+theorem intTimesZero(a: Int) where Int.fromNat(Zero) * a == Int.fromNat(Zero) {
+    simp(Int.mul, Int.fromNat, over, under)
+    apply rebuilt
+    simp(over, under)
+    ring
+}
+
+theorem intTimesOne(a: Int) where Int.fromNat(Succ(Zero)) * a == a {
+    simp(Int.mul, Int.fromNat, over, under)
+    apply rebuilt
+    ring
+}
+
+theorem intNumberNext(n: Nat) where Int.fromNat(Succ(n)) == Int.fromNat(n) + Int.fromNat(Succ(Zero)) {
+    simp(Int.add, Int.fromNat, over, under)
+}
+
+theorem natSumTimes(a: Nat, b: Nat, k: Nat) where (a + b) * k == a * k + b * k {
+    ring
+}
+
+theorem scaledBy(p: Nat, q: Nat, x: Nat, y: Nat, k: Nat) where (p + y) * k == (x + q) * k ==> p * k + y * k == x * k + q * k {
+    simp(natSumTimes)
+    intro(h)
+    exact h
+}
+
+theorem scaled(p: Nat, q: Nat, x: Nat, y: Nat, k: Nat) where p + y == x + q ==> p * k + y * k == x * k + q * k {
+    intro(h)
+    apply scaledBy
+    rw(h)
+}
+
+theorem pairedBy(p: Nat, q: Nat, x: Nat, y: Nat, k: Nat, l: Nat) where p * k + y * k == x * k + q * k ==> p * l + y * l == x * l + q * l ==> p * k + q * l + (y * k + x * l) == x * k + y * l + (p * l + q * k) {
+    intro(h, i)
+    omega
+}
+
+theorem paired(p: Nat, q: Nat, x: Nat, y: Nat, k: Nat, l: Nat) where p + y == x + q ==> p * k + q * l + (y * k + x * l) == x * k + y * l + (p * l + q * k) {
+    intro(h)
+    apply pairedBy
+    apply scaled exact h
+    apply scaled exact h
+}
+
+theorem swapPairedLeft(p: Nat, q: Nat, x: Nat, y: Nat, k: Nat, l: Nat) where k * p + l * q + (k * y + l * x) == p * k + q * l + (y * k + x * l) {
+    ring
+}
+
+theorem swapPairedRight(p: Nat, q: Nat, x: Nat, y: Nat, k: Nat, l: Nat) where k * x + l * y + (k * q + l * p) == x * k + y * l + (p * l + q * k) {
+    ring
+}
+
+theorem swapPaired(p: Nat, q: Nat, x: Nat, y: Nat, k: Nat, l: Nat) where p * k + q * l + (y * k + x * l) == x * k + y * l + (p * l + q * k) ==> k * p + l * q + (k * y + l * x) == k * x + l * y + (k * q + l * p) {
+    rw(swapPairedLeft, swapPairedRight)
+    intro(h)
+    exact h
+}
+
+theorem pairedLeft(p: Nat, q: Nat, x: Nat, y: Nat, k: Nat, l: Nat) where p + y == x + q ==> k * p + l * q + (k * y + l * x) == k * x + l * y + (k * q + l * p) {
+    intro(h)
+    apply swapPaired
+    apply paired
+    exact h
+}
+
+theorem timesGroupBy(a: Nat, u: Nat, b: Nat, v: Nat, c: Nat, w: Nat) where over(apart(a * b + u * v, a * v + u * b)) * c + under(apart(a * b + u * v, a * v + u * b)) * w + ((a * v + u * b) * c + (a * b + u * v) * w) == (a * b + u * v) * c + (a * v + u * b) * w + (over(apart(a * b + u * v, a * v + u * b)) * w + under(apart(a * b + u * v, a * v + u * b)) * c) ==> a * over(apart(b * c + v * w, b * w + v * c)) + u * under(apart(b * c + v * w, b * w + v * c)) + (a * (b * w + v * c) + u * (b * c + v * w)) == a * (b * c + v * w) + u * (b * w + v * c) + (a * under(apart(b * c + v * w, b * w + v * c)) + u * over(apart(b * c + v * w, b * w + v * c))) ==> (a * b + u * v) * c + (a * v + u * b) * w == a * (b * c + v * w) + u * (b * w + v * c) ==> (a * v + u * b) * c + (a * b + u * v) * w == a * (b * w + v * c) + u * (b * c + v * w) ==> over(apart(a * b + u * v, a * v + u * b)) * c + under(apart(a * b + u * v, a * v + u * b)) * w + (a * under(apart(b * c + v * w, b * w + v * c)) + u * over(apart(b * c + v * w, b * w + v * c))) == a * over(apart(b * c + v * w, b * w + v * c)) + u * under(apart(b * c + v * w, b * w + v * c)) + (over(apart(a * b + u * v, a * v + u * b)) * w + under(apart(a * b + u * v, a * v + u * b)) * c) {
+    intro(h, i, j, k)
+    omega
+}
+
+theorem intTimesGroup(a: Int, b: Int, c: Int) where a * b * c == a * (b * c) {
+    simp(Int.mul)
+    apply crossEqual
+    apply timesGroupBy
+    apply paired
+    apply balance
+    apply pairedLeft
+    apply balance
+    ring
+    ring
+}
+
+theorem timesSumBy(a: Nat, u: Nat, b: Nat, v: Nat, c: Nat, w: Nat) where a * over(apart(b + c, v + w)) + u * under(apart(b + c, v + w)) + (a * (v + w) + u * (b + c)) == a * (b + c) + u * (v + w) + (a * under(apart(b + c, v + w)) + u * over(apart(b + c, v + w))) ==> over(apart(a * b + u * v, a * v + u * b)) + (a * v + u * b) == a * b + u * v + under(apart(a * b + u * v, a * v + u * b)) ==> over(apart(a * c + u * w, a * w + u * c)) + (a * w + u * c) == a * c + u * w + under(apart(a * c + u * w, a * w + u * c)) ==> a * (b + c) + u * (v + w) == a * b + u * v + (a * c + u * w) ==> a * (v + w) + u * (b + c) == a * v + u * b + (a * w + u * c) ==> a * over(apart(b + c, v + w)) + u * under(apart(b + c, v + w)) + (under(apart(a * b + u * v, a * v + u * b)) + under(apart(a * c + u * w, a * w + u * c))) == over(apart(a * b + u * v, a * v + u * b)) + over(apart(a * c + u * w, a * w + u * c)) + (a * under(apart(b + c, v + w)) + u * over(apart(b + c, v + w))) {
+    intro(h, i, j, k, l)
+    omega
+}
+
+theorem intTimesSum(a: Int, b: Int, c: Int) where a * (b + c) == a * b + a * c {
+    simp(Int.mul, Int.add)
+    apply crossEqual
+    apply timesSumBy
+    apply pairedLeft
+    apply balance
+    apply balance
+    apply balance
+    ring
+    ring
+}
+
+theorem shiftBy(a: Nat, u: Nat, b: Nat, v: Nat, c: Nat, w: Nat) where a + v <= b + u ==> over(apart(a + c, u + w)) + (u + w) == a + c + under(apart(a + c, u + w)) ==> over(apart(b + c, v + w)) + (v + w) == b + c + under(apart(b + c, v + w)) ==> over(apart(a + c, u + w)) + under(apart(b + c, v + w)) <= over(apart(b + c, v + w)) + under(apart(a + c, u + w)) {
+    intro(h, i, j)
+    omega
+}
+
+theorem nextBy(a: Nat, u: Nat, b: Nat, v: Nat) where a + v < b + u ==> over(apart(a + Succ(Zero), u + Zero)) + (u + Zero) == a + Succ(Zero) + under(apart(a + Succ(Zero), u + Zero)) ==> over(apart(a + Succ(Zero), u + Zero)) + v <= b + under(apart(a + Succ(Zero), u + Zero)) {
+    intro(h, i)
+    omega
+}
+
+theorem riseBy(a: Nat, u: Nat) where over(apart(a + Succ(Zero), u + Zero)) + (u + Zero) == a + Succ(Zero) + under(apart(a + Succ(Zero), u + Zero)) ==> a + under(apart(a + Succ(Zero), u + Zero)) < over(apart(a + Succ(Zero), u + Zero)) + u {
+    intro(i)
+    omega
+}
+
+impl Semiring for Int {
+    theorem sumSwap {
+        apply intSwap
+    }
+
+    theorem sumGroup {
+        apply intGroup
+    }
+
+    theorem sumZero {
+        apply intZero
+    }
+
+    theorem timesSwap {
+        apply intTimesSwap
+    }
+
+    theorem timesGroup {
+        apply intTimesGroup
+    }
+
+    theorem timesSum {
+        apply intTimesSum
+    }
+
+    theorem timesZero {
+        apply intTimesZero
+    }
+
+    theorem timesOne {
+        apply intTimesOne
+    }
+
+    theorem numberNext {
+        apply intNumberNext
+    }
+}
+
+impl Ordered for Int {
+    theorem loose {
+        simp(Int.less)
+        intro(h)
+        omega
+    }
+
+    theorem reach {
+        simp(Int.less)
+        intro(h, k)
+        omega
+    }
+
+    theorem shift {
+        simp(Int.less, Int.add)
+        intro(h)
+        apply shiftBy
+        exact h
+        apply balance
+        apply balance
+    }
+
+    theorem next {
+        simp(Int.less, Int.add, Int.fromNat, over, under)
+        intro(h)
+        apply nextBy
+        exact h
+        apply balance
+    }
+
+    theorem rise {
+        simp(Int.less, Int.add, Int.fromNat, over, under)
+        apply riseBy
+        apply balance
+    }
+
+    theorem meet {
+        simp(Int.less)
+        intro(h, k)
+        apply sameInt
+        omega
     }
 }
