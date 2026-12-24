@@ -350,6 +350,46 @@ fn main() -> Int64 {
     }
 }
 
+/// Asserts that the logic kernel proves function `name` of `src` whole, for
+/// each `(name, rows)`, removing `rows` checks.
+fn proves_whole(src: &str, file: &str, names: &[(&str, usize)]) {
+    let (program, world) = checked(src, file);
+    for (name, rows) in names {
+        let v = (vyrn_lower::verdict::table(&program, &world).into_iter())
+            .find(|v| program.functions[v.id.index()].name == *name)
+            .expect("the function has a verdict");
+        assert_eq!(world.whole(v.id), Some(*rows), "{name}");
+    }
+}
+
+/// A branch on the negation of a call reads what a true answer states.
+#[test]
+fn a_whole_body_proof_reads_the_negation_of_a_test() {
+    proves_whole(
+        "fn within(xs: Array<Int64>, i: Int64) -> Bool {
+    if i < 0 || i >= xs.length {
+        return false
+    }
+    return true
+}
+
+fn at(xs: Array<Int64>, i: Int64) -> Int64 {
+    if !within(xs, i) {
+        return 0
+    }
+    return xs[i]
+}
+
+fn main() -> Int64 {
+    let xs: Array<Int64> = [3, 5]
+    return at(xs, 1)
+}
+",
+        "within.vyrn",
+        &[("at", 1)],
+    );
+}
+
 fn slot(body: &vyrn_frontend::core::Body, name: &str) -> vyrn_frontend::core::Name {
     let at = (body.names.iter()).position(|n| n.source == name);
     vyrn_frontend::core::Name(at.expect("the name is in the body") as u32)

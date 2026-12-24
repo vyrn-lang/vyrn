@@ -5389,7 +5389,12 @@ fn ex(rhs: &Rhs, slots: &Slots, w: Option<(i128, u128)>) -> Result<Ex, Unfit> {
         // An integer's conversion is its value, wrapped by the let's width.
         (Op::Conv(Type::Int | Type::IntN { .. }), 1) => return Ok(args.remove(0)),
         (Op::Un(UnOp::Neg), 1) => "Vyrn.Ex.neg",
-        (Op::Un(UnOp::Not), 1) => "Vyrn.Ex.not",
+        // A Bool is not when it is at most 0, a comparison a branch on the
+        // negation reads back.
+        (Op::Un(UnOp::Not), 1) => {
+            args.push(Ex::Lit(0));
+            "Vyrn.Ex.le"
+        }
         (Op::Bin(b), 2) => match b {
             BinOp::Add => "Vyrn.Ex.add",
             BinOp::Sub => "Vyrn.Ex.sub",
