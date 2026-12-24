@@ -1,0 +1,52 @@
+kind: pr
+head: proofs-differences
+base: main
+title: Proofs read a difference, and no theorem reads wrapping arithmetic as Int's
+
+`ring` and `omega` now read `a - b`, `-` on a user type is the protocol `Sub`, and a theorem no longer reads a fixed-width integer's wrapping `+`, `-` or `*` as `Int`'s, which had let false theorems prove on main.
+
+## The soundness fix (5b860ff)
+
+A theorem read a run-time integer as an unbounded `Int`, arithmetic included, while the machine wraps. Main proves both of these with `intro(h) omega`:
+
+- `a + a == b + b ==> a == b` for `UInt8`, false at 0 and 128
+- `a * 2 == b * 2 ==> a == b` for `Int64`, false at -2^62 and 2^62
+
+Such a theorem also proved `LawfulEq` of a key whose `==` compares `self.a * 128`, which opens the gate of `Map`'s clauses. No program was found where that gives a wrong map fact or removes a needed check; that is a search, not a proof.
+
+A member that answers a built-in type is now an opaque function in a theorem, because such a type holds only some of its model's values. `==` and `<` still read by value. The rule names no type. No theorem in std, examples or the tests relied on the old reading.
+
+**Still open, on main and here:** a fixed-width type in a theorem ranges over every `Int`, so `(forall x: UInt8, x < 256) ==> a == 7` proves. This PR does not add that gap. Modelling each such type as its range is the next slice.
+
+## What changed
+
+- 144aa07: `protocol Ring: Semiring + Sub` in std/arith has two laws, and `Int` proves both. `ring` and `omega` read a difference of any type that proves them.
+- 869bfaf: `a - b` on a user type calls `Sub`, as `+` calls `Add`. std/builtins implements it for every number type.
+- b12eb64: a certificate states each order in one direction, so the kernel compares equal terms at once.
+- ac39140: `ring` and `omega` read a sum of two literals as one number; a large literal overflowed the kernel's stack.
+- 271d520: a tactic's name reads its own module's theorem or function before an imported one.
+- f776fbf: `simp` decides what a `Bool` holds, and `apply` matches a function read from a record's field.
+- 8117f16: two values of one constructor that differ in a field are unequal.
+
+No kernel rule changes.
+
+## Numbers
+
+| | before | after |
+|---|---|---|
+| lines | | +1,195 / -195 |
+| allocations, check knucleotide | 73,598 | 52,812 (-28.2%) |
+| allocations, check reverse | 15,121 | 14,853 (-1.8%) |
+| allocations, check oddsum | 15,768 | 15,785 (+0.11%, the only root over +0.1%) |
+| corpus roots moved | | one: an_insertion_sort_with_its_comparison_swapped_is_not_sorted, two errors one line up because `rw(q)` left the file |
+
+Every other corpus difference is a new witness. One recorded wasm moves, `examples/compare.vyrn`, which gained `Sub`.
+
+## Gates
+
+- [x] `cargo fmt --all --check`
+- [x] `cargo build --release -p vyrn-cli`, 0 warnings
+- [x] `cargo nextest run --release --workspace` (CI)
+- [x] nanoda accepts every exported proof
+- [x] CI gate green on 5b860ff (dispatch run 51587656495)
+- [x] corpus diff against main, explained above
