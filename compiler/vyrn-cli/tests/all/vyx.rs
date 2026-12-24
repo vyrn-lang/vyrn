@@ -1891,19 +1891,20 @@ fn a_plain_module_builds_every_record_the_components_take() {
     write(
         &dir.join("app.vyrn"),
         r#"import { print } from "std/io"
-import { Tab, NavLink, NavNode } from "std/components"
+import { Tab, NavLink, NavNode, Choice } from "std/components"
 
 fn main() -> Int64 {
     let t = Tab { id: "a", label: "A" }
     let l = NavLink { label: "B", href: "/b" }
     let n = NavNode { label: "C", icon: None, href: "/c", current: false, open: false, children: [] }
-    print(t.label + l.label + n.label)
+    let c = Choice { value: "d", label: "D" }
+    print(t.label + l.label + n.label + c.label)
     return 0
 }
 "#,
     );
     let (ok, out) = run_app(&dir);
-    assert!(ok && out.trim() == "ABC", "{out}");
+    assert!(ok && out.trim() == "ABCD", "{out}");
 }
 
 #[test]
@@ -1919,4 +1920,47 @@ fn a_slot_in_a_loop_or_used_twice_renders_each_time() {
         out.trim(),
         r#"<ul><li data-key="1">1<i>x</i></li><li data-key="2">2<i>x</i></li><li><b>y</b><b>y</b></li></ul>"#
     );
+}
+
+#[test]
+fn a_root_with_an_else_is_the_branch_itself_and_takes_the_tags_attributes() {
+    let dir = button_project(
+        "rootif",
+        r#"<main><Link href="/a" class="x" data-id="1">a</Link><Link>b</Link></main>"#,
+    );
+    write(
+        &dir.join("c/Link.vyx"),
+        r#"<script>
+props { href: String = "" }
+</script>
+<template>
+<a v-if='href != ""' :href="href"><slot/></a>
+<b v-else><slot/></b>
+</template>"#,
+    );
+    let (ok, out) = run_app(&dir);
+    assert!(ok, "{out}");
+    assert_eq!(
+        out.trim(),
+        r#"<main><a href="/a" class="x" data-id="1">a</a><b>b</b></main>"#
+    );
+}
+
+#[test]
+fn a_menu_and_a_dialog_name_what_they_open() {
+    let (ok, out) = std_kit_page(
+        "stdmenu",
+        "",
+        r#"<Menu id="m" label="Actions"><MenuItem href="/x">Open</MenuItem></Menu><DialogButton dialog="d">Find</DialogButton><Dialog id="d" label="Search">x</Dialog>"#,
+    );
+    assert!(ok, "{out}");
+    for part in [
+        r#"aria-haspopup="menu" popovertarget="m""#,
+        r#"role="menu" popover="auto" id="m" aria-label="Actions""#,
+        r#"<a role="menuitem" href="/x">Open</a>"#,
+        r#"command="show-modal" aria-haspopup="dialog" commandfor="d">Find</button>"#,
+        r#"<dialog id="d" closedby="any" aria-labelledby="d-label"><h2 id="d-label">Search</h2>"#,
+    ] {
+        assert!(out.contains(part), "no {part} in {out}");
+    }
 }

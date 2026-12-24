@@ -31,6 +31,9 @@ export type NavNode = {
     export children: Array<NavNode>,
 }
 
+/// One of a set of values a reader picks from.
+export type Choice = { export value: String, export label: String }
+
 /// `value` as a list of at most one row, which a template loops over.
 export fn optionRows<T>(value: consume Option<T>) -> Array<T> {
     return match value {

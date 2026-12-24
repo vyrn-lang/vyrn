@@ -39,6 +39,14 @@ A row of a navigation tree. A row with `children` is a section, `open` from the
 start or not; `current` marks the page being read. `icon` stands before the label,
 hidden from assistive technology.
 
+## Choice
+
+```vyrn
+type Choice = { value: String, label: String }
+```
+
+One of a set of values a reader picks from.
+
 ## optionRows
 
 ```vyrn

@@ -6,17 +6,23 @@
 //
 //   role="tablist"      a tab shows the pane its aria-controls names; arrow keys, Home
 //                       and End move along aria-orientation and the text direction
+//   role="menu"         a popover menu takes focus when it opens; arrow keys, Home, End
+//                       and letters move, Tab and a chosen item close it
+//   data-cycle          a button steps the attribute it names on <html> through the
+//                       data-value of its children, and keeps the choice in data-store
 //   data-copy           a button copies the nearest data-copy-source, says data-done or
 //                       data-failed for a moment and announces it
 //   data-spy            the link to the section being read gets aria-current="location"
 //
 // Every listener sits on the document, so markup that arrives later needs no setup.
-// Without this file the tabs are links to their panes and the copy button is what a
-// page chooses to leave out.
+// A page that must not flash the default first sets the stored value itself, in <head>.
+// Without this file a menu and a dialog still open and close, the tabs are links to
+// their panes, and the copy and theme buttons are hidden.
 
 const SPOKEN_MS = 1600;
 const SPY_LINE = 0.25;
 
+const modified = (e) => e.metaKey || e.ctrlKey || e.shiftKey || e.altKey;
 const own = (root, sel, within) => [...root.querySelectorAll(sel)].filter((el) => el.closest(within) === root);
 
 // --- tabs --------------------------------------------------------------------
@@ -58,13 +64,13 @@ export function moveBy(key, at, count, { vertical = false, rtl = false } = {}) {
 }
 
 function tabClick(e, tab) {
-  if (e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  if (e.button || modified(e)) return;
   e.preventDefault();
   select(tab.closest('[role="tablist"]'), tab);
 }
 
 function tabKey(e, tab) {
-  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  if (modified(e)) return;
   const list = tab.closest('[role="tablist"]');
   const tabs = tabsOf(list);
   if (e.key === " ") {
@@ -80,6 +86,79 @@ function tabKey(e, tab) {
   e.preventDefault();
   select(list, tabs[to]);
   tabs[to].focus();
+}
+
+// --- menu --------------------------------------------------------------------
+
+const itemsOf = (menu) => own(menu, '[role="menuitem"]', '[role="menu"]');
+
+// The first of `texts` after `at` that starts with `letter`, or -1.
+export function nextWith(letter, at, texts) {
+  for (let k = 1; k <= texts.length; k += 1) {
+    const i = (at + k) % texts.length;
+    if (texts[i].trim().toLowerCase().startsWith(letter.toLowerCase())) return i;
+  }
+  return -1;
+}
+
+function menuKey(e, item) {
+  if (modified(e) && e.key !== "Tab") return;
+  const menu = item.closest('[role="menu"]');
+  if (e.key === "Tab") {
+    if (menu.matches(":popover-open")) menu.hidePopover();
+    return;
+  }
+  const items = itemsOf(menu);
+  const at = items.indexOf(item);
+  let to = moveBy(e.key, at, items.length, { vertical: true });
+  if (to < 0 && e.key.length === 1 && e.key !== " ") to = nextWith(e.key, at, items.map((i) => i.textContent));
+  if (to < 0) return;
+  e.preventDefault();
+  items[to].focus();
+}
+
+function openMenu(e, btn) {
+  const menu = btn.popoverTargetElement;
+  if (modified(e) || !["ArrowDown", "ArrowUp"].includes(e.key) || !menu || menu.matches(":popover-open")) return;
+  e.preventDefault();
+  btn.click();
+}
+
+// --- a choice kept on the document -------------------------------------------
+
+const storage = (use) => {
+  try {
+    return use(localStorage);
+  } catch {
+    return null;
+  }
+};
+
+const valuesOf = (btn) => [...btn.querySelectorAll("[data-value]")].map((c) => c.getAttribute("data-value"));
+
+function showChoice(value, btn) {
+  const root = document.documentElement;
+  if (value) root.setAttribute(btn.dataset.cycle, value);
+  else root.removeAttribute(btn.dataset.cycle);
+  for (const c of btn.querySelectorAll("[data-value]")) {
+    c.setAttribute("data-state", c.dataset.value === value ? "active" : "inactive");
+  }
+}
+
+function syncChoices() {
+  for (const btn of document.querySelectorAll("[data-cycle]")) {
+    const kept = storage((s) => s.getItem(btn.dataset.store)) ?? "";
+    showChoice(valuesOf(btn).includes(kept) ? kept : "", btn);
+  }
+}
+
+function cycle(btn) {
+  const values = valuesOf(btn);
+  const now = document.documentElement.getAttribute(btn.dataset.cycle) ?? "";
+  const value = values[(values.indexOf(now) + 1) % values.length];
+  storage((s) => (value ? s.setItem(btn.dataset.store, value) : s.removeItem(btn.dataset.store)));
+  syncChoices();
+  announce(btn.innerText);
 }
 
 // --- copy --------------------------------------------------------------------
@@ -152,6 +231,7 @@ function spy() {
 
 function refresh() {
   syncTabs();
+  syncChoices();
   spy();
 }
 
@@ -160,11 +240,27 @@ if (typeof document !== "undefined") {
     const tab = e.target.closest('[role="tab"][aria-controls]');
     if (tab) return tabClick(e, tab);
     const btn = e.target.closest("[data-copy]");
-    if (btn) copy(btn);
+    if (btn) return copy(btn);
+    const step = e.target.closest("[data-cycle]");
+    if (step) return cycle(step);
+    const menu = e.target.closest('[role="menuitem"]')?.closest('[role="menu"]');
+    if (menu?.matches(":popover-open")) menu.hidePopover();
   });
+  // A toggle event does not bubble, so the document hears it on the way down.
+  document.addEventListener(
+    "toggle",
+    (e) => {
+      if (e.newState === "open" && e.target.matches('[role="menu"]')) itemsOf(e.target)[0]?.focus();
+    },
+    true
+  );
   document.addEventListener("keydown", (e) => {
     const tab = e.target.closest?.('[role="tab"][aria-controls]');
-    if (tab) tabKey(e, tab);
+    if (tab) return tabKey(e, tab);
+    const item = e.target.closest?.('[role="menuitem"]');
+    if (item?.closest('[role="menu"]')) return menuKey(e, item);
+    const opener = e.target.closest?.('[aria-haspopup="menu"][popovertarget]');
+    if (opener) openMenu(e, opener);
   });
   let asked = false;
   const soon = () => {
