@@ -3834,19 +3834,9 @@ export to "./ui" gen fn vyxPageClient(vyxPath: String) -> Code {
     return vyxPageOf(vyxPath, vyxThemeKit(""), true)
 }
 
-/// [`vyxPage`] with the page's classes checked against `theme`.
-export to "./ui" gen fn vyxPageThemed(vyxPath: String, theme: String) -> Code {
-    return vyxPageOf(vyxPath, vyxThemeKit(theme), false)
-}
-
 /// [`vyxPage`] with a kit, as [`componentsWith`] takes one.
 export to "./ui" gen fn vyxPageWith(vyxPath: String, kit: String) -> Code {
     return vyxPageOf(vyxPath, vyxKitAt(kit), false)
-}
-
-/// [`vyxPageClient`] with classes checked against `theme`.
-export to "./ui" gen fn vyxPageClientThemed(vyxPath: String, theme: String) -> Code {
-    return vyxPageOf(vyxPath, vyxThemeKit(theme), true)
 }
 
 /// [`vyxPageClient`] with a kit.
@@ -3934,11 +3924,6 @@ export to "./ui" gen fn vyxLayout(vyxPath: String) -> Code {
     return vyxLayoutOf(vyxPath, vyxThemeKit(""))
 }
 
-/// [`vyxLayout`] with the layout's classes checked against `theme`.
-export to "./ui" gen fn vyxLayoutThemed(vyxPath: String, theme: String) -> Code {
-    return vyxLayoutOf(vyxPath, vyxThemeKit(theme))
-}
-
 /// [`vyxLayout`] with a kit.
 export to "./ui" gen fn vyxLayoutWith(vyxPath: String, kit: String) -> Code {
     return vyxLayoutOf(vyxPath, vyxKitAt(kit))
@@ -3997,11 +3982,6 @@ gen fn vyxErrorOf(vyxPath: String, kit: VyxKit) -> Code {
 /// Synthesizes a `.vyx` error-page module from `vyxPath`.
 export to "./ui" gen fn vyxError(vyxPath: String) -> Code {
     return vyxErrorOf(vyxPath, vyxThemeKit(""))
-}
-
-/// [`vyxError`] with classes checked against `theme`.
-export to "./ui" gen fn vyxErrorThemed(vyxPath: String, theme: String) -> Code {
-    return vyxErrorOf(vyxPath, vyxThemeKit(theme))
 }
 
 /// [`vyxError`] with a kit.

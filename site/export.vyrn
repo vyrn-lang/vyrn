@@ -1,5 +1,5 @@
-import { pagesStatic } from "std/ui"
-import { route, pagePaths, rootPath, docsGraphPath, docsPath, explorePath, webPath, toolingPath, toolingEditorsPath, playPath, hrefDocsStd, hrefExplore } from pagesStatic("./app/routes")
+import { pagesStaticWith } from "std/ui"
+import { route, pagePaths, rootPath, docsGraphPath, docsPath, explorePath, webPath, toolingPath, toolingEditorsPath, playPath, hrefDocsStd, hrefExplore } from pagesStaticWith("./app/routes", "std/components")
 import { navRows } from "./app/nav"
 import { StaticFile, StaticSite, staticHref, staticName, staticProblems, staticRoot, writeStatic } from "std/static"
 import { Card, cardSheet, cardTags, headHtml, imageUrl, plateOf } from "./app/card"

@@ -1716,10 +1716,10 @@ gen fn uiParamFieldInits(segs: Array<String>) -> Code {
     return join(parts, vyrn", ")
 }
 
-/// `import * as <alias> from <gen>(<path>[, <theme>])`: a `.vyx` file through a
+/// `import * as <alias> from <gen>(<path>[, <kit>])`: a `.vyx` file through a
 /// nested `std/vyx` generator import.
-gen fn uiGenImport(alias: Name, gen: Name, path: String, theme: Option<String>) -> Code {
-    return match theme {
+gen fn uiGenImport(alias: Name, gen: Name, path: String, kit: Option<String>) -> Code {
+    return match kit {
         Some(t) => vyrn"""
             import * as \{alias} from \{gen}(\{path}, \{t})
 
@@ -1731,18 +1731,18 @@ gen fn uiGenImport(alias: Name, gen: Name, path: String, theme: Option<String>) 
     }
 }
 
-/// `"Themed"` for a themed generator's name, `""` otherwise.
-gen fn uiThemed(theme: Option<String>) -> String {
-    return match theme {
-        Some(_) => "Themed",
+/// `"With"` for the name of a generator that takes a kit, `""` otherwise.
+gen fn uiWith(kit: Option<String>) -> String {
+    return match kit {
+        Some(_) => "With",
         None => "",
     }
 }
 
 /// The page's namespace import `p<n>`; a foreign `Params` comes in beside it.
-gen fn uiEmitImport(p: UiPageInfo, n: Int64, theme: Option<String>) -> Code {
+gen fn uiEmitImport(p: UiPageInfo, n: Int64, kit: Option<String>) -> Code {
     if p.isVyx {
-        return uiGenImport(uiNs("p", n), name("vyxPage" + uiThemed(theme)), p.modPath + ".vyx", theme)
+        return uiGenImport(uiNs("p", n), name("vyxPage" + uiWith(kit)), p.modPath + ".vyx", kit)
     }
     let out = vyrn"""
         import * as \{uiNs("p", n)} from \{p.modPath}
@@ -1806,17 +1806,17 @@ gen fn uiAnyVyx(pages: Array<UiPageInfo>) -> Bool {
 }
 
 /// The `std/vyx` generators the router's imports call; empty when it calls none.
-gen fn uiVyxGenImports(pages: Array<UiPageInfo>, layouts: Array<UiChrome>, errors: Array<UiChrome>, theme: Option<String>) -> Code {
-    let themed = uiThemed(theme)
+gen fn uiVyxGenImports(pages: Array<UiPageInfo>, layouts: Array<UiChrome>, errors: Array<UiChrome>, kit: Option<String>) -> Code {
+    let with = uiWith(kit)
     let mut gens: Array<Code> = []
     if uiAnyVyx(pages) {
-        gens.push(vyrn"\{name("vyxPage" + themed)}")
+        gens.push(vyrn"\{name("vyxPage" + with)}")
     }
     if layouts.length > 0 {
-        gens.push(vyrn"\{name("vyxLayout" + themed)}")
+        gens.push(vyrn"\{name("vyxLayout" + with)}")
     }
     if errors.length > 0 {
-        gens.push(vyrn"\{name("vyxError" + themed)}")
+        gens.push(vyrn"\{name("vyxError" + with)}")
     }
     if gens.length == 0 {
         return vyrn""
@@ -1827,10 +1827,10 @@ gen fn uiVyxGenImports(pages: Array<UiPageInfo>, layouts: Array<UiChrome>, error
         """
 }
 
-/// The router module. With a `theme`, `.vyx` pages, layouts and error pages
-/// check their classes against it.
+/// The router module. With a `kit`, `.vyx` pages, layouts and error pages call its
+/// components and check their classes against its theme.
 /// `call` names the generator call, which slugs the module's symbol map.
-gen fn uiBuildModule(call: String, pages: Array<UiPageInfo>, layouts: Array<UiChrome>, errors: Array<UiChrome>, theme: Option<String>) -> Code {
+gen fn uiBuildModule(call: String, pages: Array<UiPageInfo>, layouts: Array<UiChrome>, errors: Array<UiChrome>, kit: Option<String>) -> Code {
     let mut out = vyrn"""
         import { el, text, empty, toHtmlString, Html, Attr } from "std/html"
         import { noHead, uiDocument } from "std/ui"
@@ -1838,22 +1838,22 @@ gen fn uiBuildModule(call: String, pages: Array<UiPageInfo>, layouts: Array<UiCh
         import { stringFromBytes } from "std/text"
 
         """
-    out = out + uiVyxGenImports(pages, layouts, errors, theme)
+    out = out + uiVyxGenImports(pages, layouts, errors, kit)
 
     let mut i = 0
     while i < pages.length {
-        out = out + uiEmitImport(pages[i], i, theme)
+        out = out + uiEmitImport(pages[i], i, kit)
         i = i + 1
     }
-    let themed = uiThemed(theme)
+    let with = uiWith(kit)
     let mut li = 0
     while li < layouts.length {
-        out = out + uiGenImport(uiNs("uiLay", li), name("vyxLayout" + themed), layouts[li].modPath + ".vyx", theme)
+        out = out + uiGenImport(uiNs("uiLay", li), name("vyxLayout" + with), layouts[li].modPath + ".vyx", kit)
         li = li + 1
     }
     let mut ei = 0
     while ei < errors.length {
-        out = out + uiGenImport(uiNs("uiErrPg", ei), name("vyxError" + themed), errors[ei].modPath + ".vyx", theme)
+        out = out + uiGenImport(uiNs("uiErrPg", ei), name("vyxError" + with), errors[ei].modPath + ".vyx", kit)
         ei = ei + 1
     }
 
@@ -2173,25 +2173,34 @@ gen fn uiLayoutErrs(layouts: Array<UiChrome>) -> Array<UiErr> {
 
 /// The page tree under `dir` as the server router, or with `client` as the
 /// client page bundle; its findings instead when it has any.
-gen fn uiRouter(call: String, dir: String, theme: Option<String>, client: Bool) -> Code {
-    return uiRouterOf(call, dir, uiScanAll(dir, []), theme, client)
+gen fn uiRouter(call: String, dir: String, kit: Option<String>, client: Bool) -> Code {
+    return uiRouterOf(call, dir, uiScanAll(dir, []), kit, client)
 }
 
-gen fn uiRouterOf(call: String, dir: String, scan: UiScan, theme: Option<String>, client: Bool) -> Code {
+gen fn uiRouterOf(call: String, dir: String, scan: UiScan, kit: Option<String>, client: Bool) -> Code {
     let errs = uiFindings(dir, scan)
     if errs.length > 0 {
         return uiReports(errs)
     }
     if client {
-        return uiBuildClientModule(scan.pages, scan.errors, theme)
+        return uiBuildClientModule(scan.pages, scan.errors, kit)
     }
-    return uiBuildModule(call, scan.pages, scan.layouts, scan.errors, theme)
+    return uiBuildModule(call, scan.pages, scan.layouts, scan.errors, kit)
 }
 
 /// The router of [`pages`] for a site written to files, with `pagePaths()`: the
 /// path of every page, a dynamic page's from its `paths()`. A dynamic page
 /// without one is refused.
 export gen fn pagesStatic(dir: String) -> Code {
+    return uiStaticRouter("pagesStatic(" + dir + ")", dir, None)
+}
+
+/// [`pagesStatic`] with a kit, as [`pagesWith`] takes one.
+export gen fn pagesStaticWith(dir: String, kit: String) -> Code {
+    return uiStaticRouter("pagesStaticWith(" + dir + ")", dir, Some(kit.copy()))
+}
+
+gen fn uiStaticRouter(call: String, dir: String, kit: Option<String>) -> Code {
     let mut scan = uiScanAll(dir, [])
     let mut pushes: Array<Code> = []
     let mut i = 0
@@ -2208,7 +2217,7 @@ export gen fn pagesStatic(dir: String) -> Code {
         }
         i = i + 1
     }
-    let router = uiRouterOf("pagesStatic(" + dir + ")", dir, scan, None, false)
+    let router = uiRouterOf(call, dir, scan, kit, false)
     return router + vyrn"""
         /// The path of every page, a dynamic page's from its `paths()`.
         export fn pagePaths() -> Array<String> {
@@ -2242,10 +2251,10 @@ export gen fn pages(dir: String) -> Code {
     return uiRouter("pages(" + dir + ")", dir, None, false)
 }
 
-/// [`pages`], with every `.vyx` page's classes checked against `theme`.
-/// `theme` resolves relative to the importing module.
-export gen fn pagesThemed(dir: String, theme: String) -> Code {
-    return uiRouter("pagesThemed(" + dir + ")", dir, Some(theme.copy()), false)
+/// [`pages`], where a `.vyx` page, layout or error page may also call the components
+/// of the folder `kit`, whose `theme.json` checks the classes of them all.
+export gen fn pagesWith(dir: String, kit: String) -> Code {
+    return uiRouter("pagesWith(" + dir + ")", dir, Some(kit.copy()), false)
 }
 
 // The client page bundle: one client module per `.vyx`
@@ -2433,14 +2442,14 @@ gen fn uiEmitResolvePage(pages: Array<UiPageInfo>) -> Code {
         """
 }
 
-gen fn uiBuildClientModule(pages: Array<UiPageInfo>, errors: Array<UiChrome>, theme: Option<String>) -> Code {
-    let themed = uiThemed(theme)
-    let errGen = name("vyxError" + themed)
+gen fn uiBuildClientModule(pages: Array<UiPageInfo>, errors: Array<UiChrome>, kit: Option<String>) -> Code {
+    let with = uiWith(kit)
+    let errGen = name("vyxError" + with)
     let mut out = vyrn"""
         import { emit, Json, JsonField, copyJson } from "std/json"
         import { parseJson } from "std/jsonread"
         import { stringFromBytes } from "std/text"
-        import { \{name("vyxPageClient" + themed)} } from "std/vyx"
+        import { \{name("vyxPageClient" + with)} } from "std/vyx"
 
         """
     let hasErr = errors.length > 0
@@ -2455,14 +2464,14 @@ gen fn uiBuildClientModule(pages: Array<UiPageInfo>, errors: Array<UiChrome>, th
     let mut i = 0
     while i < pages.length {
         if uiClientRenderable(pages[i]) {
-            out = out + uiGenImport(uiNs("p", i), name("vyxPageClient" + themed), pages[i].modPath + ".vyx", theme)
+            out = out + uiGenImport(uiNs("p", i), name("vyxPageClient" + with), pages[i].modPath + ".vyx", kit)
         }
         i = i + 1
     }
     // Only the root `error.vyx` is bundled; the payload does not name one.
     let mut arms = vyrn""
     if hasErr {
-        out = out + uiGenImport(uiNs("uiErrPg", 0), errGen, errors[0].modPath + ".vyx", theme)
+        out = out + uiGenImport(uiNs("uiErrPg", 0), errGen, errors[0].modPath + ".vyx", kit)
         arms = vyrn"""
             if uiPage == "@error" {
                 return match fromJson<PageError>(uiProps) {
@@ -2518,9 +2527,9 @@ export gen fn pagesClient(dir: String) -> Code {
     return uiRouter("pagesClient(" + dir + ")", dir, None, true)
 }
 
-/// [`pagesClient`] with a theme; the server side is [`pagesThemed`].
-export gen fn pagesClientThemed(dir: String, theme: String) -> Code {
-    return uiRouter("pagesClientThemed(" + dir + ")", dir, Some(theme.copy()), true)
+/// [`pagesClient`] with a kit; the server side is [`pagesWith`].
+export gen fn pagesClientWith(dir: String, kit: String) -> Code {
+    return uiRouter("pagesClientWith(" + dir + ")", dir, Some(kit.copy()), true)
 }
 
 /// The text of [`uiDynHelperBody`], for a test.
