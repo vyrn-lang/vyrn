@@ -1544,14 +1544,14 @@ examples/assoctype_unbound.vyrn	0	cbf29ce484222325	20	20	bd3f6c2575306a74
 examples/autorelease.vyrn	0	cbf29ce484222325	20	16	da646347ff730d00
 examples/autovalidate.vyrn	0	cbf29ce484222325	20	17	425ac9d84e1f1958
 examples/benching.vyrn	0	cbf29ce484222325	20	17	50567404e0db31f3
-examples/bin/client/boot.vyrn	0	cbf29ce484222325	20	16	63e703405a967288
+examples/bin/client/boot.vyrn	0	cbf29ce484222325	20	20	9559b6ea50ed12d5
 examples/bin/server/api/pastes.http.vyrn	0	cbf29ce484222325	20	16	ea5710bdf7f57ca1
 examples/bin/server/api/pastes.vyrn	0	cbf29ce484222325	20	13	267cbcbae80e858b
 examples/bin/server/persist.vyrn	0	cbf29ce484222325	20	17	728387fd746ef5bb
 examples/bin/server/routes/raw/[id].vyrn	0	cbf29ce484222325	20	20	c66c0945d00270f2
 examples/bin/server/store.vyrn	0	cbf29ce484222325	20	17	3f3177972f5b07ff
 examples/bin/server/util.vyrn	0	cbf29ce484222325	20	18	04ad720de7b15b0f
-examples/bin/server.vyrn	0	cbf29ce484222325	20	17	b21133e98997f1d8
+examples/bin/server.vyrn	0	cbf29ce484222325	20	16	c323ad140dc3e1ea
 examples/bin/shared/wire/paste.vyrn	0	cbf29ce484222325	20	16	e76e54d4476a076e
 examples/binarytrees.vyrn	0	cbf29ce484222325	20	17	f32a4445b0510f40
 examples/binder_shadows_state.vyrn	0	cbf29ce484222325	20	15	91fb5596471c18af
@@ -1560,6 +1560,7 @@ examples/bits.vyrn	0	cbf29ce484222325	20	14	2c1dfd4b0adefec4
 examples/blockarms.vyrn	0	cbf29ce484222325	20	15	e58500b15f091963
 examples/blockvalarm.vyrn	0	cbf29ce484222325	20	19	2fe18ae6aa29d06a
 examples/bounded_call_dispatches_through_the_bounds_protocol.vyrn	0	cbf29ce484222325	20	17	1202f8591e4bcb6d
+examples/boundgenericimpl.vyrn	0	cbf29ce484222325	20	16	ee6aee2570165c65
 examples/branch.vyrn	0	cbf29ce484222325	20	17	8df0b015df5f4f41
 examples/branchtypes.vyrn	0	cbf29ce484222325	20	19	31a14f08b9e2258a
 examples/bsearch.vyrn	0	cbf29ce484222325	20	17	690e8be941d779aa
@@ -1911,8 +1912,8 @@ site/app/crawler.vyrn	0	cbf29ce484222325	20	16	7b88f1163be7cc53
 site/app/demo.vyrn	0	cbf29ce484222325	20	18	672c9e47bcf13bd3
 site/app/demohl.vyrn	0	cbf29ce484222325	20	18	aedbd38fd9e4bb3c
 site/app/deps.vyrn	0	cbf29ce484222325	20	18	e877728d7ac30f29
-site/app/docs.vyrn	0	cbf29ce484222325	20	19	70be2b90cfa62480
-site/app/docshell.vyrn	0	cbf29ce484222325	20	18	924f57b9a3af7993
+site/app/docs.vyrn	0	cbf29ce484222325	20	18	5ea525de3e66699b
+site/app/docshell.vyrn	0	cbf29ce484222325	20	17	73f025e180c6b5a8
 site/app/drawings.vyrn	0	cbf29ce484222325	20	19	d6f41e37b34d858d
 site/app/editors.vyrn	0	cbf29ce484222325	20	19	831143f0d55bcd57
 site/app/facts.vyrn	0	cbf29ce484222325	20	17	8cdac04af0a0d830
@@ -1926,7 +1927,7 @@ site/app/hl.vyrn	0	cbf29ce484222325	20	18	a39ff99f23df8792
 site/app/icons.vyrn	0	cbf29ce484222325	20	18	8349c43a642d7b6a
 site/app/markdown.vyrn	0	cbf29ce484222325	20	15	1755c94a7eb1f907
 site/app/meta.vyrn	0	cbf29ce484222325	20	18	a5ca5fafa06bca03
-site/app/nav.vyrn	0	cbf29ce484222325	20	16	5f1a6da6d18e9f4a
+site/app/nav.vyrn	0	cbf29ce484222325	20	16	91a43edea5742cdd
 site/app/packages.vyrn	0	cbf29ce484222325	20	19	53744900e0f87a62
 site/app/pagemd.vyrn	0	cbf29ce484222325	20	19	b404fe3cf00f2166
 site/app/play.vyrn	0	cbf29ce484222325	20	18	1d679e341a871743
@@ -1938,7 +1939,7 @@ site/app/site.vyrn	0	cbf29ce484222325	20	18	756beaedcba8744d
 site/app/snippets.vyrn	0	cbf29ce484222325	20	16	a34c3c989c2533f9
 site/app/stdgraph.vyrn	0	cbf29ce484222325	20	19	d8c70fd9e6d674b3
 site/app/theme.vyrn	0	cbf29ce484222325	20	18	0ed7c843878bbd10
-site/export.vyrn	0	cbf29ce484222325	20	19	da93a8cfe1187c73
+site/export.vyrn	0	cbf29ce484222325	20	20	bb19155b0ab9d4b9
 site/guide/arrays.vyrn	0	cbf29ce484222325	20	18	c6d1f6ed61ae4f95
 site/guide/benches.vyrn	0	cbf29ce484222325	20	18	f1923995d9433a1a
 site/guide/capabilities.vyrn	0	cbf29ce484222325	20	17	db68787c198874d2
@@ -1970,6 +1971,7 @@ std/arith.vyrn	0	cbf29ce484222325	20	20	1414f2a675d5df2a
 std/arrayprotocols.vyrn	0	cbf29ce484222325	20	20	573126337de6c3b7
 std/arrays.vyrn	0	cbf29ce484222325	20	20	ab9625f5f81c5ed8
 std/assert.vyrn	0	cbf29ce484222325	20	17	dc8b6459388553eb
+std/attr.vyrn	0	cbf29ce484222325	20	17	a47f96ed300b3533
 std/bench.vyrn	0	cbf29ce484222325	20	16	c84af741bbe55406
 std/bodymodel.vyrn	0	cbf29ce484222325	20	18	2e4729784348df9a
 std/builtins.vyrn	0	cbf29ce484222325	20	19	c630867fe617d09c
@@ -1977,10 +1979,12 @@ std/cli.vyrn	0	cbf29ce484222325	20	17	bf7bcf76372cc51a
 std/code.vyrn	0	cbf29ce484222325	20	17	6863376301ef9d30
 std/codecs.vyrn	0	cbf29ce484222325	20	18	999db4734750925b
 std/columns.vyrn	0	cbf29ce484222325	20	18	747fb140e9173e78
+std/components.vyrn	0	cbf29ce484222325	20	19	71394e303baabb42
 std/connect.vyrn	0	cbf29ce484222325	20	16	26eda6df64651198
 std/content.vyrn	0	cbf29ce484222325	20	17	55dffd66a972d245
 std/contract.vyrn	0	cbf29ce484222325	20	17	ed674c415ae82744
 std/diag.vyrn	0	cbf29ce484222325	20	16	734fda59d0c4b4a4
+std/embed.vyrn	0	cbf29ce484222325	20	16	0ab00880bf3161d4
 std/fetch.vyrn	0	cbf29ce484222325	20	18	2926cd706ee3ba8d
 std/float32.vyrn	0	cbf29ce484222325	20	15	1d3d7e42a0403a46
 std/float64.vyrn	0	cbf29ce484222325	20	15	17f50e163214eed5
@@ -1991,6 +1995,7 @@ std/graphql.vyrn	0	cbf29ce484222325	20	16	34e92913ac428b58
 std/hash.vyrn	0	cbf29ce484222325	20	17	75e91dbe5d110b17
 std/hints.vyrn	0	cbf29ce484222325	20	17	7d183f1a6a535360
 std/html.vyrn	0	cbf29ce484222325	20	17	632de4e79b615f16
+std/htmlspec.vyrn	0	cbf29ce484222325	20	20	73fa288bd86404c6
 std/http.editor.vyrn	0	cbf29ce484222325	20	14	a17c8a55c97c81ae
 std/http.vyrn	0	cbf29ce484222325	20	18	4d82c3e72d3b821e
 std/i18n.vyrn	0	cbf29ce484222325	20	18	eefa2e6bcda57bb1
@@ -2027,7 +2032,7 @@ std/scan.vyrn	0	cbf29ce484222325	20	17	224927c93be62a10
 std/seqmodel.vyrn	0	cbf29ce484222325	20	16	5272078dc6a8c203
 std/simd.vyrn	0	cbf29ce484222325	20	18	12e37874d6a91873
 std/slots.vyrn	0	cbf29ce484222325	20	18	a1bf56e3931c05b1
-std/static.vyrn	0	cbf29ce484222325	20	17	3adc145e41537f7e
+std/static.vyrn	0	cbf29ce484222325	20	18	cd552058e647b530
 std/storage.vyrn	0	cbf29ce484222325	20	16	b862f516f26904ab
 std/stream.vyrn	0	cbf29ce484222325	20	20	0fe106f2387f8c09
 std/strings.vyrn	0	cbf29ce484222325	20	20	d17cbdcb4293ae70
@@ -2042,10 +2047,10 @@ std/time.vyrn	0	cbf29ce484222325	20	16	8c4d8303ceb065f1
 std/tw.editor.vyrn	0	cbf29ce484222325	20	15	cd03084d14a3c131
 std/tw.vyrn	0	cbf29ce484222325	20	17	43e25aa5d4d1fbbe
 std/ui.editor.vyrn	0	cbf29ce484222325	20	15	41ac1b4369862d5f
-std/ui.vyrn	0	cbf29ce484222325	20	17	f748752a7182328a
+std/ui.vyrn	0	cbf29ce484222325	20	16	69ac7d679f74ac7e
 std/uint32.vyrn	0	cbf29ce484222325	20	16	e65e3495154c3621
 std/uint64.vyrn	0	cbf29ce484222325	20	16	e97141993a27e8f5
 std/von.vyrn	0	cbf29ce484222325	20	18	930486656e69e079
-std/vyx-hints.vyrn	0	cbf29ce484222325	20	20	016822d88aeb0dc2
+std/vyx-hints.vyrn	0	cbf29ce484222325	20	17	56a849b86d69e86a
 std/vyx.editor.vyrn	0	cbf29ce484222325	20	16	e5de88bf1ee9cb21
-std/vyx.vyrn	0	cbf29ce484222325	20	19	93d753c948ea8b24
+std/vyx.vyrn	0	cbf29ce484222325	20	18	3ecf8496eb796145

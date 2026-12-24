@@ -77,6 +77,49 @@ export fn stylesheet(href: String) -> Html {
     return el("link", [A("rel", "stylesheet"), A("href", href.copy())], [])
 }
 
+/// `h` with a link to the sheet `href` before its first stylesheet, so the rules
+/// of `h` win a tie; last when it has none.
+export to "./ui" fn sheetBefore(h: consume Head, href: String) -> Head {
+    let mut nodes: Array<Html> = []
+    let mut linked = false
+    for n in h.nodes {
+        if !linked && isSheet(n) {
+            nodes.push(stylesheet(href))
+            linked = true
+        }
+        nodes.push(n.copy())
+    }
+    if !linked {
+        nodes.push(stylesheet(href))
+    }
+    return Head { title: h.title.copy(), root: h.root.copy(), nodes: nodes }
+}
+
+fn isSheet(n: Html) -> Bool {
+    return attrOf(n, "rel") == "stylesheet"
+}
+
+/// The value of the attribute `key` of the element `n`, `""` for none.
+fn attrOf(n: Html, key: String) -> String {
+    if let El(tag, attrs, kids) = n {
+        for a in attrs {
+            if let A(name, value) = a {
+                if name == key {
+                    return value.copy()
+                }
+            }
+        }
+    }
+    return ""
+}
+
+test "a sheet is linked before the first of a head, or last" {
+    let of = sheetBefore(Head { title: None, root: [], nodes: [meta("a", "b"), stylesheet("/x.css"), stylesheet("/y.css")] }, "/v.css")
+    assert(of.nodes.length == 4 && attrOf(of.nodes[1], "href") == "/v.css" && attrOf(of.nodes[2], "href") == "/x.css")
+    let alone = sheetBefore(Head { title: None, root: [], nodes: [meta("a", "b")] }, "/v.css")
+    assert(alone.nodes.length == 2 && attrOf(alone.nodes[1], "href") == "/v.css")
+}
+
 /// `<script type="module" src=..>`.
 export fn moduleScript(src: String) -> Html {
     return el("script", [A("type", "module"), A("src", src.copy())], [])
@@ -1537,7 +1580,7 @@ gen fn uiUnderLayouts(path: Code, rest: Code, layoutIdxs: Array<Int64>) -> Code 
     return join([path, rest], vyrn", ")
 }
 
-/// The `text/html` reply. With `sheet`, the head links `/vyx.css` first
+/// The `text/html` reply. With `sheet`, the head links `/vyx.css` before its own sheets
 /// ([`uiVyxRuntime`]).
 gen fn uiDocResponse(status: Code, title: String, head: Code, body: Code, sheet: Bool) -> Code {
     let linked = if sheet { vyrn"uiVyxHead(\{head})" } else { head }
@@ -1953,8 +1996,8 @@ gen fn uiBuildModule(call: String, pages: Array<UiPageInfo>, layouts: Array<UiCh
 
 /// The style sheet of a router that reaches a `.vyx` module: `uiVyxSheet()`, every
 /// chunk the `vyxCss` of its `.vyx` pages, then its layouts, then its error pages
-/// answer, each once in that order; and `uiVyxHead(h)`, `h` after a link to
-/// `/vyx.css` when the sheet holds a rule. A chunk names its component's scope, so
+/// answer, each once in that order; and `uiVyxHead(h)`, `h` with a link to
+/// `/vyx.css` before its own sheets when the sheet holds a rule. A chunk names its component's scope, so
 /// two equal chunks are one component's.
 gen fn uiVyxRuntime(pages: Array<UiPageInfo>, layouts: Int64, errors: Int64) -> Code {
     let mut mods: Array<Code> = []
@@ -1984,7 +2027,7 @@ gen fn uiVyxRuntime(pages: Array<UiPageInfo>, layouts: Int64, errors: Int64) -> 
             """
     }
     return vyrn"""
-        import { Head, joinHeads, stylesheet } from "std/ui"
+        import { Head, sheetBefore } from "std/ui"
         fn uiVyxKeep(seen: modify Array<String>, chunk: String) {
             for s in seen {
                 if s == chunk {
@@ -2006,7 +2049,7 @@ gen fn uiVyxRuntime(pages: Array<UiPageInfo>, layouts: Int64, errors: Int64) -> 
             if uiVyxSheet() == "" {
                 return h
             }
-            return joinHeads(Head { title: None, root: [], nodes: [stylesheet("/vyx.css")] }, h)
+            return sheetBefore(h, "/vyx.css")
         }
 
         """

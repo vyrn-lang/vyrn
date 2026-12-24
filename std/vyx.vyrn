@@ -2728,8 +2728,11 @@ gen fn vyxBuildModule(comps: consume Array<VyxComp>, kit: VyxKit, extra: Array<C
         gens.push(if themed { "componentsThemed" } else { "components" })
         top.push(if themed { vyrn"import * as vyxKit from componentsThemed(\{kit.dir}, \{kit.theme})" } else { vyrn"import * as vyxKit from components(\{kit.dir})" })
     }
+    // A script that calls a generator itself has imported it.
     for g in gens {
-        top.push(vyrn"import { \{name(g)} } from \"std/vyx\"")
+        if !reg.imported.includes(g) {
+            top.push(vyrn"import { \{name(g)} } from \"std/vyx\"")
+        }
     }
     top.push(vyxCopyImports(reg.comps, skip))
     let pulls = vyxCssPulls(reg.comps)

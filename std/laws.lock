@@ -566,6 +566,7 @@ ui	badRequest
 ui	noHead
 ui	withTitle
 ui	stylesheet
+ui	sheetBefore
 ui	moduleScript
 ui	meta
 ui	joinHeads
@@ -588,10 +589,11 @@ ui	uiDataResponse
 ui	uiDataMiss
 ui	uiErrorResponseOf
 ui	pagesStatic
+ui	pagesStaticWith
 ui	pages
-ui	pagesThemed
+ui	pagesWith
 ui	pagesClient
-ui	pagesClientThemed
+ui	pagesClientWith
 uint32	UInt32.clz
 uint32	UInt32.ctz
 uint32	UInt32.popcount
@@ -638,15 +640,11 @@ vyx	vyxQueryDataType
 vyx	vyxPageInterface
 vyx	vyxPageShape
 vyx	vyxPage
-vyx	vyxPageThemed
 vyx	vyxPageClient
-vyx	vyxPageClientThemed
 vyx	vyxPageWith
 vyx	vyxPageClientWith
 vyx	vyxDirOf
 vyx	vyxLayout
-vyx	vyxLayoutThemed
 vyx	vyxLayoutWith
 vyx	vyxError
-vyx	vyxErrorThemed
 vyx	vyxErrorWith
