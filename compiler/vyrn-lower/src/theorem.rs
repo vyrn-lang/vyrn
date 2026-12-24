@@ -28,7 +28,7 @@ use vyrn_prove::{Metas, Open, Seen};
 /// own proofs cite. Loaded only for a program with a theorem.
 static PROVE: &[u8] = include_bytes!("../../vyrn-logic/logic/prove.image");
 
-/// [`BASE`], and std/arith with what it reads, proved from their Vyrn source:
+/// std/arith with what it reads, proved from their Vyrn source:
 /// loaded in place of [`PROVE`] where proof terms are read, to export them or
 /// to list their axioms.
 static PROOFS: &[u8] = include_bytes!("../../vyrn-logic/logic/proofs.image");
@@ -37,18 +37,17 @@ static PROOFS: &[u8] = include_bytes!("../../vyrn-logic/logic/proofs.image");
 /// proved there gives them ([`vyrn_prove::Dicts::text`]).
 static LAWS: &str = include_str!("../../vyrn-logic/logic/prove.laws");
 
-/// The connectives, equality and decisions every proof reads, as the image
-/// of `base.ndjson`: the ground a module of [`PROVE`] is itself proved on.
-static BASE: &[u8] = include_bytes!("../../vyrn-logic/logic/base.image");
-
-/// [`BASE`], and std/logic proved from its Vyrn source.
+/// std/logic proved from its Vyrn source.
 static LOGIC: &[u8] = include_bytes!("../../vyrn-logic/logic/logic.image");
 
 /// The logic the theorems of the module `root` are proved in: `held`, which
 /// is [`PROVE`] or [`PROOFS`], or where `root` is one of the modules they
 /// hold, whose own source may differ from it, what that module is proved on:
-/// [`LOGIC`], and [`BASE`] for std/logic itself.
+/// [`LOGIC`], and nothing for std/logic itself.
 fn ground(root: &str, held: &[u8]) -> Env {
+    if root == vyrn_logic::LOGIC {
+        return Env::default();
+    }
     let env = image::load(held).expect("the image is one vyrn_logic::image wrote");
     let own = |c: &vyrn_logic::Const| {
         let n = env.store.show_name(c.name);
@@ -57,12 +56,7 @@ fn ground(root: &str, held: &[u8]) -> Env {
     if root == ROOT || !env.consts().iter().any(own) {
         return env;
     }
-    let on = if root == vyrn_logic::LOGIC {
-        BASE
-    } else {
-        LOGIC
-    };
-    image::load(on).expect("the image is one vyrn_logic::image wrote")
+    image::load(LOGIC).expect("the image is one vyrn_logic::image wrote")
 }
 
 /// The kernel path of a root module outside std.
@@ -371,6 +365,8 @@ struct Elab<'a> {
     std: Option<String>,
     /// `root` interned, once a theorem is named.
     root_name: Option<Name>,
+    /// Whether [`Elab::found`] has run.
+    founded: bool,
     /// The type of each local the elaboration made: `FVar(i)` has type
     /// `lctx[i]`, in every session, across the declarations added between.
     lctx: Vec<ExprId>,
@@ -483,6 +479,7 @@ impl<'a> Elab<'a> {
             root,
             std,
             root_name: None,
+            founded: false,
             lctx: Vec::new(),
             fresh: 0,
             open: Vec::new(),
@@ -684,7 +681,7 @@ impl<'a> Elab<'a> {
         let same = self.env.store.apps(f, &[a, a]);
         let same = self.is_bool(same, true);
         let reflexive = self.s().bind(true, &[a], same);
-        let level = self.sort_level(x)?;
+        let level = self.universe(x)?;
         let eq = self.env.eq();
         let st = &mut self.env.store;
         let eq = st.cnst(eq, &[level]);
@@ -854,6 +851,7 @@ impl<'a> Elab<'a> {
     }
 
     fn theorem(&mut self, t: &ast::Theorem, trace: Option<&mut Vec<Seen>>) -> Result<(), Fail> {
+        self.found()?;
         let mut scope = Scope::default();
         let Opened {
             levels,
@@ -877,6 +875,15 @@ impl<'a> Elab<'a> {
         }
         let claim = self.prop(&t.claim, &scope)?;
         let ty = self.s().bind(true, &xs, claim);
+        if t.is_intrinsic {
+            let decl = Decl::Axiom {
+                name: self.theorem_name(t),
+                params: levels,
+                ty,
+            };
+            return (self.env.add(decl))
+                .map_err(|e| Fail::Elab(format!("the logic kernel takes no such axiom: {e:?}")));
+        }
         if let Some(of) = self.over_many(ty)? {
             return Err(Fail::Elab(format!(
                 "a premise or a rule that quantifies over `{of}`, or equates functions of it, ranges over every value of its model, more than a run holds: quantify over a type of the logic, or over a type parameter"
@@ -2542,31 +2549,49 @@ impl<'a> Elab<'a> {
     /// The level `u` of the type `ty : Type u`.
     fn universe(&mut self, ty: ExprId) -> Res<LevelId> {
         let l = self.sort_level(ty)?;
-        self.below(l)
+        (self.env.store.level_below(l))
             .ok_or_else(|| "a type argument that is a proposition".into())
     }
 
-    /// The `u` of a level that is `u + 1`, where every choice of its
-    /// parameters makes it no `Prop`: `Type u` of a function type `V -> W`
-    /// is `imax (u + 1) (v + 1)`, which is `max u v + 1`.
-    fn below(&mut self, l: LevelId) -> Option<LevelId> {
-        let st = &mut self.env.store;
-        match st.level_node(l) {
-            Level::Succ(u) => Some(u),
-            Level::Max(a, b) => {
-                let (a, b) = (self.below(a)?, self.below(b)?);
-                Some(self.env.store.level(Level::Max(a, b)))
-            }
-            Level::IMax(a, b) if st.level_never_zero(b) => {
-                let (a, b) = (self.below(a)?, self.below(b)?);
-                Some(self.env.store.level(Level::Max(a, b)))
-            }
-            _ => None,
+    /// Declares what every claim and tactic reads where std/logic is the
+    /// root: `Bool`, equality and the connectives. Every other program has
+    /// them of the image std/logic was proved into.
+    fn found(&mut self) -> Res<()> {
+        let equal = self.env.eq();
+        if self.founded || self.env.get(equal).is_some() {
+            return Ok(());
         }
+        self.founded = true;
+        let st = &mut self.env.store;
+        let one = st.succ(st.zero());
+        let ty = st.sort(one);
+        let [name, off, on] =
+            [vyrn_logic::BOOL, vyrn_logic::OFF, vyrn_logic::ON].map(|n| st.name(n));
+        let boolean = st.cnst(name, &[]);
+        let ctors = vec![(off, boolean), (on, boolean)];
+        let decl = Decl::Inductive(vyrn_logic::Inductive {
+            params: Vec::new(),
+            num_params: 0,
+            types: vec![vyrn_logic::IndType { name, ty, ctors }],
+        });
+        (self.env.add(decl)).map_err(|e| format!("the logic kernel refuses `Bool`: {e:?}"))?;
+        for name in [
+            vyrn_logic::EQ,
+            vyrn_logic::AND,
+            vyrn_logic::OR,
+            vyrn_logic::TRUE,
+            vyrn_logic::FALSE,
+            vyrn_logic::NOT,
+        ] {
+            let f = self.logic_fn(name)?;
+            self.func(f)?;
+        }
+        Ok(())
     }
 
     /// The constant of the logic function `f`, elaborated once.
     fn func(&mut self, f: &Function) -> Res<Sig> {
+        self.found()?;
         if let Some(sig) = self.fns.get(f.name.as_str()) {
             return Ok(*sig);
         }
@@ -3106,7 +3131,11 @@ impl<'a> Elab<'a> {
             }
             self.func(f)?;
         }
-        let u = self.below(level).ok_or("an `if` between proofs")?;
+        let u = self
+            .env
+            .store
+            .level_below(level)
+            .ok_or("an `if` between proofs")?;
         let choose = self.env.store.cnst(choose, &[u]);
         Ok(self.env.store.apps(choose, &[ty, c, x, y]))
     }
@@ -3115,7 +3144,7 @@ impl<'a> Elab<'a> {
     fn logic_fn(&self, name: &str) -> Res<&'a Function> {
         let own = |f: &&Function| self.linked_name(f) == name;
         let f = self.program.functions.iter().find(own);
-        f.ok_or_else(|| format!("a `Bool` in the logic needs `{name}`"))
+        f.ok_or_else(|| format!("the logic needs `{name}`"))
     }
 
     /// std/logic's `name`, a function of `Bool`s, applied to `args`.
@@ -3161,8 +3190,8 @@ impl<'a> Elab<'a> {
     fn is_bool(&mut self, v: ExprId, holds: bool) -> ExprId {
         let eq = self.env.eq();
         let st = &mut self.env.store;
-        let one = st.succ(st.zero());
-        let eq = st.cnst(eq, &[one]);
+        let zero = st.zero();
+        let eq = st.cnst(eq, &[zero]);
         let [ty, b] = [
             vyrn_logic::BOOL,
             if holds {
@@ -3497,7 +3526,7 @@ impl<'a> Elab<'a> {
                                 self.lawful(n);
                             }
                         }
-                        let level = self.sort_level(t)?;
+                        let level = self.universe(t)?;
                         let eq = self.env.eq();
                         let eq = self.env.store.cnst(eq, &[level]);
                         let eq = self.env.store.apps(eq, &[t, l, r]);

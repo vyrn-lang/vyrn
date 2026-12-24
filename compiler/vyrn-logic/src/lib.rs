@@ -5,7 +5,8 @@
 //! universe parameters, inductive families (mutual and nested) with the
 //! recursors the kernel derives, structure projections and structure eta,
 //! quotients, definitional proof irrelevance, and natural-number and string
-//! literals. The axioms are `propext`, `Quot.sound` and `Classical.choice`;
+//! literals. The axiom is std/logic's [`EXTENSIONAL`], and for Lean's exports
+//! `propext`, `Quot.sound` and `Classical.choice`;
 //! `Env::add` refuses any other.
 //!
 //! # Data model
@@ -239,7 +240,7 @@ impl fmt::Display for KernelError {
             TheoremNotProp(n) => write!(f, "the type of theorem `{n}` is not a proposition"),
             Axiom(n) => write!(
                 f,
-                "`{n}` is not one of the axioms propext, Quot.sound, Classical.choice"
+                "`{n}` is not an axiom of the logic, or not with this statement"
             ),
             BadProj(e) => write!(f, "invalid projection `{e}`"),
             NotPositive { ctor, arg } => {
@@ -285,26 +286,26 @@ pub const NAT_OPS: [&str; 5] = [
 pub const BUILTINS: &str = "std.builtins";
 
 /// The logic's equality, its one rule, and the lemmas a rewrite applies.
-pub const EQ: &str = "Eq";
-pub const REFL: &str = "Eq.refl";
-pub const EQ_SYMM: &str = "Eq.symm";
-pub const EQ_MPR: &str = "Eq.mpr";
-pub const NE_SYMM: &str = "Ne.symm";
-pub const CONGR: &str = "congrArg";
+pub const EQ: &str = "std.logic.Equal";
+pub const REFL: &str = "std.logic.Equal.refl";
+pub const EQ_SYMM: &str = "std.logic.flipped";
+pub const EQ_MPR: &str = "std.logic.carried";
+pub const NE_SYMM: &str = "std.logic.turned";
+pub const CONGR: &str = "std.logic.moved";
 
 /// The connectives.
-pub const AND: &str = "And";
-pub const AND_INTRO: &str = "And.intro";
-pub const OR: &str = "Or";
-pub const NOT: &str = "Not";
-pub const TRUE: &str = "True";
-pub const TRUE_INTRO: &str = "True.intro";
-pub const FALSE: &str = "False";
-pub const FALSE_REC: &str = "False.rec";
-pub const IFF_INTRO: &str = "Iff.intro";
+pub const AND: &str = "std.logic.And";
+pub const AND_INTRO: &str = "std.logic.And.intro";
+pub const OR: &str = "std.logic.Or";
+pub const NOT: &str = "std.logic.not";
+pub const TRUE: &str = "std.logic.True";
+pub const TRUE_INTRO: &str = "std.logic.True.intro";
+pub const FALSE: &str = "std.logic.False";
+pub const FALSE_REC: &str = "std.logic.False.rec";
 
-/// The axiom that two claims which give each other are equal.
-pub const PROPEXT: &str = "propext";
+/// std/logic's axiom that two claims which give each other are equal, which
+/// `Env::add` takes with that statement and no other.
+pub const EXTENSIONAL: &str = "std.logic.extensional";
 
 /// `Bool`, `false` and `true`, and its recursor.
 pub const BOOL: &str = "Bool";
@@ -373,7 +374,11 @@ pub(crate) struct Known {
     pub char_of_nat: Name,
     pub list_nil: Name,
     pub list_cons: Name,
+    /// Lean's `Eq`, which `Quot` takes.
     pub eq: Name,
+    /// [`EQ`], the logic's own.
+    pub equal: Name,
+    pub extensional: Name,
     pub out_param: Name,
     pub semi_out_param: Name,
     pub opt_param: Name,
@@ -439,13 +444,15 @@ impl Default for Env {
             char_of_nat: s.name("Char.ofNat"),
             list_nil: s.name("List.nil"),
             list_cons: s.name("List.cons"),
-            eq: s.name(EQ),
+            eq: s.name("Eq"),
+            equal: s.name(EQ),
+            extensional: s.name(EXTENSIONAL),
             out_param: s.name("outParam"),
             semi_out_param: s.name("semiOutParam"),
             opt_param: s.name("optParam"),
             auto_param: s.name("autoParam"),
             quot: ["Quot", "Quot.mk", "Quot.lift", "Quot.ind"].map(|q| s.name(q)),
-            axioms: [PROPEXT, "Quot.sound", "Classical.choice"].map(|a| s.name(a)),
+            axioms: ["propext", "Quot.sound", "Classical.choice"].map(|a| s.name(a)),
         };
         Env {
             store: s,
@@ -458,9 +465,25 @@ impl Default for Env {
 }
 
 impl Env {
-    /// The name of `Eq`, the logic's equality.
+    /// The name of the logic's equality, std/logic's [`EQ`].
     pub fn eq(&self) -> Name {
-        self.k.eq
+        self.k.equal
+    }
+
+    /// `(p ==> q) ==> (q ==> p) ==> p == q` over two claims, the statement
+    /// of [`EXTENSIONAL`].
+    fn extensional(&mut self) -> ExprId {
+        let equal = self.k.equal;
+        let s = &mut self.store;
+        let zero = s.zero();
+        let prop = s.sort(zero);
+        let b: Vec<ExprId> = (0..4).map(|i| s.bvar(i)).collect();
+        let equal = s.cnst(equal, &[zero]);
+        let same = s.apps(equal, &[prop, b[3], b[2]]);
+        let (there, back) = (s.pi(b[1], b[1]), s.pi(b[1], b[3]));
+        [back, there, prop, prop]
+            .into_iter()
+            .fold(same, |to, d| s.pi(d, to))
     }
 
     pub fn get(&self, n: Name) -> Option<&Const> {
@@ -589,7 +612,8 @@ impl Env {
             Decl::Quot => return inductive::add_quot(self),
             Decl::Inductive(ind) => return inductive::add(self, ind),
             Decl::Axiom { name, params, ty } => {
-                if !self.k.axioms.contains(&name) {
+                let stated = name == self.k.extensional && ty == self.extensional();
+                if !stated && !self.k.axioms.contains(&name) {
                     return Err(KernelError::Axiom(self.store.show_name(name)));
                 }
                 (name, params, ty, Kind::Axiom, None)

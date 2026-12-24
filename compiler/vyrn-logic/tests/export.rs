@@ -69,40 +69,13 @@ fn init_rechecks() {
     );
 }
 
-/// The constants of Lean's own that `base.ndjson` holds with all they reach:
-/// those the elaborator and the tactics of `vyrn-prove` name.
-const BASE: [&str; 12] = [
-    "Bool",
-    "True.intro",
-    "False.rec",
-    "Not",
-    "And.intro",
-    "Or",
-    "Iff.intro",
-    "propext",
-    "Eq.mpr",
-    "Eq.symm",
-    "Ne.symm",
-    "congrArg",
-];
-
 fn logic_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("logic")
 }
 
-#[test]
-fn the_base_rechecks() {
-    let mut env = Env::default();
-    let input = std::fs::File::open(logic_dir().join("base.ndjson")).expect("the export file");
-    let report = export::check(&mut env, BufReader::new(input)).expect("a well-formed export");
-    let refused: Vec<&str> = report.refused.iter().map(|r| r.0.as_str()).collect();
-    assert_eq!(refused, Vec::<&str>::new());
-}
-
 /// The images the compiler embeds, which `vyrn-cli`'s `logicimages` test
 /// writes.
-const IMAGES: [&str; 7] = [
-    "base.image",
+const IMAGES: [&str; 6] = [
     "logic.image",
     "cert.image",
     "prove.image",
@@ -119,28 +92,6 @@ fn an_image_loads_to_itself() {
         let env = image::load(&kept).expect("the committed image loads");
         assert!(image::write(&env) == kept, "{image_file}");
     }
-}
-
-/// The committed `base.ndjson` is what `leanexport` writes of Lean's `Init`
-/// today.
-#[test]
-#[ignore]
-fn the_base_is_the_export_of_init() {
-    let made = Command::new(lean_prefix().join("bin/leanexport"))
-        .args(["Init", "--"])
-        .args(BASE)
-        .output()
-        .expect("leanexport");
-    assert!(made.status.success(), "leanexport Init");
-    let at = logic_dir().join("base.ndjson");
-    if std::env::var("VYRN_PIN").as_deref() == Ok("write") {
-        std::fs::write(&at, &made.stdout).expect("a writable export");
-    }
-    let kept = std::fs::read(&at).expect("the committed export");
-    assert!(
-        made.stdout == kept,
-        "base.ndjson differs from the export of Init: run with VYRN_PIN=write"
-    );
 }
 
 /// The image a theorem's export reads, written back as an export, checks to

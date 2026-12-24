@@ -30,7 +30,7 @@ use vyrn_frontend::ast::Type;
 use vyrn_frontend::core::{Name, Rhs, St};
 use vyrn_frontend::order::{Key, Order};
 use vyrn_frontend::types::Decls;
-use vyrn_logic::{image, Env, Expr, ExprId, LevelId, Session};
+use vyrn_logic::{image, Env, Expr, ExprId, Session};
 
 use crate::fact_flow::{Atom, Held, State, Term};
 use crate::laws::Laws;
@@ -520,24 +520,14 @@ impl<'e, 's> Ob<'e, 's> {
 
     /// The constant `name` at level 0 for each of its `levels` parameters.
     fn k(&mut self, name: &'static str, levels: usize) -> ExprId {
-        self.konst(name, levels, false)
-    }
-
-    /// `Eq` and `Ne` at a type in `Type`: level 1.
-    fn k1(&mut self, name: &'static str) -> ExprId {
-        self.konst(name, 1, true)
-    }
-
-    fn konst(&mut self, name: &'static str, levels: usize, one: bool) -> ExprId {
-        let key = (name, if one { usize::MAX } else { levels });
+        let key = (name, levels);
         if let Some(&e) = self.cache.consts.get(&key) {
             return e;
         }
         let s = self.env.store();
         let n = *self.cache.names.entry(name).or_insert_with(|| s.name(name));
         let z = s.zero();
-        let l: LevelId = if one { s.succ(z) } else { z };
-        let e = s.cnst(n, &[l; 2][..levels]);
+        let e = s.cnst(n, &[z; 2][..levels]);
         self.cache.consts.insert(key, e);
         e
     }
@@ -621,7 +611,7 @@ impl<'e, 's> Ob<'e, 's> {
     }
 
     fn eq(&mut self, ty: ExprId, a: ExprId, b: ExprId) -> ExprId {
-        let e = self.k1(vyrn_logic::EQ);
+        let e = self.k(vyrn_logic::EQ, 1);
         self.app(e, &[ty, a, b])
     }
 
@@ -780,7 +770,7 @@ impl<'e, 's> Ob<'e, 's> {
         let nil = self.k(NIL, 1);
         let nil = self.app(nil, &[rel_ty]);
         let rels = self.list_of(rel_ty);
-        let refl = self.k1(vyrn_logic::REFL);
+        let refl = self.k(vyrn_logic::REFL, 1);
         let refl = self.app(refl, &[rels, nil]);
         let mut w = self.seq("std.seqmodel.weakNoKeys", &[self.v, nil, refl]);
         let mut ks = nil;

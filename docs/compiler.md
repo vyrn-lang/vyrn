@@ -504,8 +504,11 @@ literals.
 
 Its trusted base is the crate: the term store (`expr.rs`), the level order
 (`level.rs`), inference and definitional equality (`tc.rs`), and inductive
-types and quotients (`inductive.rs`). The axioms are `propext`, `Quot.sound`
-and `Classical.choice`; `Env::add` refuses any other, `sorryAx` included.
+types and quotients (`inductive.rs`). Vyrn's one axiom is std/logic's
+`extensional`, an `intrinsic theorem`: two claims that give each other are
+equal. `Env::add` takes it with that statement alone. For Lean's own exports it
+also takes `propext`, `Quot.sound` and `Classical.choice`, and it refuses any
+other, `sorryAx` included.
 The literal arithmetic trusts that the constants named `Nat.add` and its
 siblings compute what their names say, as Lean's kernel does.
 
@@ -517,22 +520,19 @@ The ignored test `init_rechecks` re-checks Lean's whole `Init` this way.
 `Env::check` checks a term against a type and adds nothing; `Env::whnf`
 evaluates a closed term.
 
-Every theorem the compiler reads is written in Vyrn, under `std/`. What comes
-from Lean is `base.ndjson`, the connectives and equality of Lean's own library
-that the elaborator and the tactics name, which `leanexport` writes from
-`Init`. The test `the_base_rechecks` re-checks it through the
-logic kernel, and `the_base_is_the_export_of_init`, ignored because it needs
-Lean, fails while it differs from what Lean writes. The test
-`logicimages::each_image_is_the_checked_export` (vyrn-cli) writes the images
-the compiler embeds (`vyrn_logic::image`). `base.image` is `base.ndjson` alone,
-`logic.image` is std/logic proved over it, `proofs.image` is std/arith's
-theorems proved from its Vyrn source over `logic.image`, `prove.image` is the same with each theorem by its statement
-alone and without the lemmas only std/arith's own proofs cite, `cert.image` holds
-only what its `followsOf` reaches, `seq.image` is std/seqmodel's and
-`body.image` std/bodymodel's (`vyrn_lower::theorem::library`), so an image
-holds std/logic's `Nat` as Vyrn declares it, never Lean's; the test
-`no_linked_type_comes_from_lean` fails if an export brings its own. A module
-`proofs.image` holds is proved over `base.image`, never over itself. A check
+Every theorem the compiler reads is written in Vyrn, under `std/`, and nothing
+comes from Lean's library: std/logic declares equality, `And`, `Or`, `True`,
+`False` and `not` as propositions by rules, and proves the lemmas a rewrite
+applies. The elaborator declares `Bool`, the language's own type
+(`Elab::found`). The test `logicimages::each_image_is_the_checked_export`
+(vyrn-cli) writes the images the compiler embeds (`vyrn_logic::image`).
+`logic.image` is std/logic proved over nothing, `proofs.image` is std/arith's
+theorems proved from its Vyrn source over `logic.image`, `prove.image` is the
+same with each theorem by its statement alone and without the lemmas only
+std/arith's own proofs cite, `cert.image` holds only what its `followsOf`
+reaches, `seq.image` is std/seqmodel's and `body.image` std/bodymodel's
+(`vyrn_lower::theorem::library`). A module `proofs.image` holds is proved over
+`logic.image`, never over itself. A check
 reads `prove.image`, because it needs no proof's value; `vyrn emit-lean` and
 the list of a theorem's axioms read `proofs.image`. `prove.laws` lists what
 the theorems `ring` and `omega` apply take by their bounds, and what each

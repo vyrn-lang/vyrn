@@ -661,3 +661,58 @@ fn a_projection_reduces_before_the_other_side_unfolds() {
     let r = wait.recv_timeout(std::time::Duration::from_secs(20));
     assert_eq!(r, Ok(Ok(())));
 }
+
+/// std/logic's axiom is taken with its own statement: a kernel that read its
+/// name alone would take `forall p q: Prop, p == q` for it.
+#[test]
+fn the_axiom_is_taken_by_its_statement() {
+    let mut t = T::new();
+    t.nat_eq();
+    let (u, lu) = t.u();
+    let (sort, prop) = {
+        let up = t.env.store.succ(lu);
+        (t.env.store.sort(up), t.sort(0))
+    };
+    let equal = t.c(vyrn_logic::EQ, &[lu]);
+    let ty = {
+        let inner = t.pi(t.b(1), prop);
+        let mid = t.pi(t.b(0), inner);
+        t.pi(sort, mid)
+    };
+    let refl = {
+        let same = t.app(equal, &[t.b(1), t.b(0), t.b(0)]);
+        let mid = t.pi(t.b(0), same);
+        t.pi(sort, mid)
+    };
+    let d = Inductive {
+        params: vec![u],
+        num_params: 2,
+        types: vec![IndType {
+            name: t.n(vyrn_logic::EQ),
+            ty,
+            ctors: vec![(t.n(vyrn_logic::REFL), refl)],
+        }],
+    };
+    t.env.add(Decl::Inductive(d)).unwrap();
+    let zero = t.env.store.zero();
+    let same = t.c(vyrn_logic::EQ, &[zero]);
+    let mut stated = |premises: bool| {
+        let (p, q) = if premises { (3, 2) } else { (1, 0) };
+        let mut ty = t.app(same, &[prop, t.b(p), t.b(q)]);
+        if premises {
+            let (there, back) = (t.pi(t.b(1), t.b(1)), t.pi(t.b(1), t.b(3)));
+            ty = t.pi(back, ty);
+            ty = t.pi(there, ty);
+        }
+        ty = t.pi(prop, ty);
+        ty = t.pi(prop, ty);
+        let name = t.n(vyrn_logic::EXTENSIONAL);
+        t.env.add(Decl::Axiom {
+            name,
+            params: vec![],
+            ty,
+        })
+    };
+    assert!(matches!(stated(false), Err(KernelError::Axiom(_))));
+    assert!(stated(true).is_ok());
+}

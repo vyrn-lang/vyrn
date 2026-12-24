@@ -5621,13 +5621,12 @@ impl Logic {
         self.env.check(ty, value).map_err(|e| e.to_string())
     }
 
-    /// `@Eq.refl.{1} ty v`, for `ty` a type in `Type`.
+    /// `Equal.refl ty v`, for `ty` a type in `Type`.
     pub fn refl(&mut self, ty: ExprId, v: ExprId) -> ExprId {
         let st = &mut self.env.store;
         let z = st.zero();
-        let one = st.succ(z);
         let refl = st.name(vyrn_logic::REFL);
-        let refl = st.cnst(refl, &[one]);
+        let refl = st.cnst(refl, &[z]);
         st.apps(refl, &[ty, v])
     }
 }

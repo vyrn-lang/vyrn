@@ -578,6 +578,7 @@ compiler/vyrn-cli/tests/check/an_int64s_hash_respects_its_eq.vyrn	0	cbf29ce48422
 compiler/vyrn-cli/tests/check/an_interpolated_island_is_checked_at_run_time.vyrn	0	cbf29ce484222325	20	15	29cf8cff8a03b3bb
 compiler/vyrn-cli/tests/check/an_interpolation_into_a_lookaround_type_has_a_witness.vyrn	0	cbf29ce484222325	20	19	f8d74e3d9dcc11b3
 compiler/vyrn-cli/tests/check/an_intrinsic_outside_std_is_refused.vyrn	0	cbf29ce484222325	20	16	29f191a0ff603275
+compiler/vyrn-cli/tests/check/an_intrinsic_theorem_outside_std_is_refused.vyrn	0	cbf29ce484222325	20	18	413e197efc278d1a
 compiler/vyrn-cli/tests/check/an_intrinsic_type_outside_std_is_refused.vyrn	0	cbf29ce484222325	20	16	4886c3e6e0146c31
 compiler/vyrn-cli/tests/check/an_invariant_a_turn_may_break_is_refused.vyrn	0	cbf29ce484222325	20	16	c95c6df23cdd1e28
 compiler/vyrn-cli/tests/check/an_invariant_compares_names_joined_by_and.vyrn	0	cbf29ce484222325	20	18	d194f592006d3ba5
@@ -2006,7 +2007,7 @@ std/jsonread.vyrn	0	cbf29ce484222325	20	19	088431349d566aa3
 std/keys.vyrn	0	cbf29ce484222325	20	17	f677402895146b1f
 std/lawful.vyrn	0	cbf29ce484222325	20	18	69fda0511cd37297
 std/log.vyrn	0	cbf29ce484222325	20	18	0bca4979b5b39ecf
-std/logic.vyrn	0	cbf29ce484222325	20	20	d6b6b4ee069125d9
+std/logic.vyrn	0	cbf29ce484222325	20	20	9cc503294eb75f83
 std/map.vyrn	0	cbf29ce484222325	20	20	1b48140c6cb728c1
 std/mapmodel.vyrn	0	cbf29ce484222325	20	19	b4e8fea610a16e41
 std/math.vyrn	0	cbf29ce484222325	20	16	84ba920b3d5239d7

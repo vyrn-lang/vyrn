@@ -3171,17 +3171,13 @@ fn on_int(lg: &mut Logic, module: &str, role: Role) -> ExprId {
 
 impl<'a> Walk<'a> {
     fn new(lg: &'a mut Logic, c: &Claim<'a>, slots: &'a [usize], arrays: &'a [usize]) -> Walk<'a> {
-        let one = {
-            let st = lg.store();
-            let zero = st.zero();
-            st.succ(zero)
-        };
         let int = lg.k(vyrn_logic::INT[0], 0);
         let (yes, no) = (lg.bool(true), lg.bool(false));
         let bool_ty = lg.k(vyrn_logic::BOOL, 0);
         let st = lg.store();
         let eq = st.name(vyrn_logic::EQ);
-        let eq = st.cnst(eq, &[one]);
+        let zero = st.zero();
+        let eq = st.cnst(eq, &[zero]);
         let truth = st.apps(eq, &[bool_ty, yes, yes]);
         let n = Names {
             int,

@@ -131,6 +131,63 @@ fn agree(a: Bool, b: Bool) -> Bool {
     return if a { b } else { !b }
 }
 
+/// Equality in the logic: what a claim's `a == b` states.
+type Equal<T>(a: T, b: T) -> Prop = enum { refl where Equal(a, a) }
+
+/// What a claim's `p && q` states.
+type And(p: Prop, q: Prop) -> Prop = enum { intro where p ==> q ==> And(p, q) }
+
+/// What a claim's `p || q` states.
+type Or(p: Prop, q: Prop) -> Prop = enum { inl where p ==> Or(p, q), inr where q ==> Or(p, q) }
+
+/// The claim that holds.
+type True() -> Prop = enum { intro where True() }
+
+/// The claim that no rule proves.
+type False() -> Prop = enum {}
+
+/// What a claim's `!p` states.
+fn not(p: Prop) -> Prop {
+    return p ==> False()
+}
+
+/// What `rw` and `simp` build of an equation: its other direction, that of
+/// a claim that two values differ, a claim carried to its equal, and the
+/// equation under a function.
+theorem flipped<T>(a: T, b: T) where Equal(a, b) ==> Equal(b, a) {
+    intro(h)
+    cases h {
+        refl => apply refl,
+    }
+}
+
+theorem turned<T>(a: T, b: T) where not(Equal(a, b)) ==> not(Equal(b, a)) {
+    simp(not)
+    intro(h)
+    intro(k)
+    apply h
+    apply flipped
+    exact k
+}
+
+theorem carried(p: Prop, q: Prop) where Equal(p, q) ==> q ==> p {
+    intro(h)
+    cases h {
+        refl => intro(x) exact x,
+    }
+}
+
+theorem moved<T, U>(a: T, b: T, f: fn(T) -> U) where Equal(a, b) ==> Equal(f(a), f(b)) {
+    intro(h)
+    cases h {
+        refl => apply refl,
+    }
+}
+
+/// Two claims that give each other are equal. The logic takes it with no
+/// proof, and it is the one axiom of std.
+intrinsic theorem extensional(p: Prop, q: Prop) where (p ==> q) ==> (q ==> p) ==> p == q
+
 /// An `if` whose condition holds is its first branch.
 theorem ifTrue<T>(c: Bool, a: T, b: T) where c == true ==> (if c { a } else { b }) == a {
     cases c {

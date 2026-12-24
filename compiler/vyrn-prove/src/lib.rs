@@ -24,8 +24,8 @@ pub mod omega;
 
 use vyrn_logic::{Env, Expr, ExprId, Kind, Level, LevelId, Name, NamePart, Session, Store};
 use vyrn_logic::{
-    AND, AND_INTRO, BOOL, CONGR, EQ, EQ_MPR, EQ_SYMM, FALSE, FALSE_REC, IFF_INTRO, NE_SYMM, NOT,
-    OFF, ON, OR, PROPEXT, REFL, TRUE, TRUE_INTRO,
+    AND, AND_INTRO, BOOL, CONGR, EQ, EQ_MPR, EQ_SYMM, EXTENSIONAL, FALSE, FALSE_REC, NE_SYMM, NOT,
+    OFF, ON, OR, REFL, TRUE, TRUE_INTRO,
 };
 
 /// Metavariables of first-order matching: locals that stand for terms and
@@ -1584,12 +1584,12 @@ impl Prover<'_> {
         let symm = st.cnst(symm, &[u]);
         let back = st.apps(symm, &[ty, a, b, h]);
         let congr = st.name(CONGR);
-        let congr = st.cnst(congr, &[u, one]);
+        let congr = st.cnst(congr, &[u, zero]);
         let congr = st.apps(congr, &[ty, prop, b, a, d, back]);
         let intro = st.name(TRUE_INTRO);
         let intro = st.cnst(intro, &[]);
         let mpr = st.name(EQ_MPR);
-        let mpr = st.cnst(mpr, &[zero]);
+        let mpr = st.cnst(mpr, &[]);
         let proof = st.apps(mpr, &[db, da, congr, intro]);
         Ok(Some(proof))
     }
@@ -1669,10 +1669,11 @@ impl Prover<'_> {
         for (i, (&ai, &bi)) in fa.iter().zip(&fb).enumerate() {
             let fty = self.s.infer(ai);
             let fty = self.kernel(g, fty)?;
-            let v = self.sort_of(g, fty)?;
+            let sort = self.sort_of(g, fty)?;
+            let v = self.type_level(g, fty)?;
             let st = self.s.store();
             let mut levels = ils.clone();
-            levels.insert(0, v);
+            levels.insert(0, sort);
             let rec = st.cnst(rec_name, &levels);
             let x = self.s.local(ty);
             let motive = self.s.bind(false, &[x], fty);
@@ -1714,16 +1715,16 @@ impl Prover<'_> {
             let stated = st.apps(eq, &[fty, ai, bi]);
             // The proof's own type reads the field through `read`; `Eq.mpr`
             // by reflexivity states it as `ai == bi`, which it reduces to.
-            let (zero, one) = (st.zero(), st.succ(st.zero()));
+            let zero = st.zero();
             let prop = st.sort(zero);
             let read_ty = self.s.infer(proof);
             let read_ty = self.kernel(g, read_ty)?;
             let st = self.s.store();
             let refl = st.name(REFL);
-            let refl = st.cnst(refl, &[one]);
+            let refl = st.cnst(refl, &[zero]);
             let refl = st.apps(refl, &[prop, stated]);
             let mpr = st.name(EQ_MPR);
-            let mpr = st.cnst(mpr, &[zero]);
+            let mpr = st.cnst(mpr, &[]);
             let proof = st.apps(mpr, &[stated, read_ty, refl, proof]);
             eqs.push((stated, proof));
         }
@@ -1767,7 +1768,7 @@ impl Prover<'_> {
         };
         let fty = self.s.infer(xa[i]);
         let fty = self.kernel(g, fty)?;
-        let v = self.sort_of(g, fty)?;
+        let v = self.type_level(g, fty)?;
         let y = self.s.local(fty);
         let mut args = xa.clone();
         args[i] = y;
@@ -1845,6 +1846,13 @@ impl Prover<'_> {
             Expr::Sort(l) => Ok(l),
             _ => Err(self.fail(g, "a type that lives in no universe")),
         }
+    }
+
+    /// The level `u` of the type `ty : Type u`, which `Equal` takes.
+    fn type_level(&mut self, g: &Goal, ty: ExprId) -> Res<LevelId> {
+        let l = self.sort_of(g, ty)?;
+        let u = self.s.store().level_below(l);
+        u.ok_or_else(|| self.fail(g, "an equation between two proofs"))
     }
 
     /// Rewrites the first instance of the equation `e`'s left side in
@@ -1974,7 +1982,7 @@ impl Prover<'_> {
         ty: ExprId,
         proof: ExprId,
     ) -> Res<(ExprId, ExprId)> {
-        let u = self.sort_of(g, ty)?;
+        let u = self.type_level(g, ty)?;
         let x = self.s.local(ty);
         let body = self
             .s
@@ -1986,13 +1994,13 @@ impl Prover<'_> {
             unreachable!("bind makes a lambda")
         };
         let next = st.instantiate(b, &[r]);
-        let (zero, one) = (st.zero(), st.succ(st.zero()));
+        let zero = st.zero();
         let prop = st.sort(zero);
         let congr = st.name(CONGR);
-        let congr = st.cnst(congr, &[u, one]);
+        let congr = st.cnst(congr, &[u, zero]);
         let congr = st.apps(congr, &[ty, prop, found, r, motive, proof]);
         let mpr = st.name(EQ_MPR);
-        let mpr = st.cnst(mpr, &[zero]);
+        let mpr = st.cnst(mpr, &[]);
         let head = st.apps(mpr, &[target, next, congr]);
         Ok((next, head))
     }
@@ -2184,8 +2192,8 @@ impl Prover<'_> {
         let eq = self.s.env().eq();
         let (bit, boolean) = (self.bit(n), self.cnst(BOOL, &[]));
         let st = self.s.store();
-        let one = st.succ(st.zero());
-        let eq = st.cnst(eq, &[one]);
+        let zero = st.zero();
+        let eq = st.cnst(eq, &[zero]);
         st.apps(eq, &[boolean, b, bit])
     }
 
@@ -2228,14 +2236,11 @@ impl Prover<'_> {
         let sound = self.member(g, ty, of, laws[1])?;
         // A claim's equation is of the type the model has.
         let model = self.s.whnf(ty).ok()?;
-        let level = self.sort_of(g, model).ok()?;
-        let Level::Succ(below) = self.s.store().level_node(level) else {
-            return None;
-        };
+        let below = self.type_level(g, model).ok()?;
         let eq = self.s.env().eq();
         let to = self.cnst(&format!("{}.equalTo", vyrn_logic::LOGIC), &[below]);
         let st = self.s.store();
-        let eq = st.cnst(eq, &[level]);
+        let eq = st.cnst(eq, &[below]);
         let refl = st.app(reflexive, b);
         Some(Decision {
             b: st.apps(f, &[a, b]),
@@ -2493,10 +2498,9 @@ impl Prover<'_> {
         let Some((e, d)) = found else {
             return Ok(None);
         };
-        let (iff, ext) = (self.cnst(IFF_INTRO, &[]), self.cnst(PROPEXT, &[]));
+        let same = self.cnst(EXTENSIONAL, &[]);
         let st = self.s.store();
-        let both = st.apps(iff, &[e, d.p, d.from, d.to]);
-        let same = st.apps(ext, &[e, d.p, both]);
+        let same = st.apps(same, &[e, d.p, d.from, d.to]);
         let zero = st.zero();
         let prop = st.sort(zero);
         self.replace_by(g, t, e, d.p, prop, same).map(Some)
@@ -2561,10 +2565,7 @@ impl Prover<'_> {
         holds: bool,
         why: ExprId,
     ) -> Res<(ExprId, ExprId)> {
-        let u = self.sort_of(g, alpha)?;
-        let Level::Succ(u) = self.s.store().level_node(u) else {
-            return Err(self.fail(g, "an `if` between proofs"));
-        };
+        let u = self.type_level(g, alpha)?;
         let (rule, branch) = if holds {
             ("ifTrue", yes)
         } else {
@@ -2943,10 +2944,10 @@ impl Prover<'_> {
     /// is `true`.
     fn is_true(&mut self) -> ExprId {
         let st = self.s.store();
-        let one = st.succ(st.zero());
+        let zero = st.zero();
         let tt = self.cnst(ON, &[]);
         let bool_ty = self.cnst(BOOL, &[]);
-        let refl = self.cnst(REFL, &[one]);
+        let refl = self.cnst(REFL, &[zero]);
         self.s.store().apps(refl, &[bool_ty, tt])
     }
 
@@ -3331,8 +3332,7 @@ impl Prover<'_> {
         }
         let mut list = self.arith("Facts.NoFacts", &[]);
         let zero = self.s.store().zero();
-        let one = self.s.store().succ(zero);
-        let eq = self.cnst(EQ, &[one]);
+        let eq = self.cnst(EQ, &[zero]);
         let and = self.cnst(AND, &[]);
         let and_intro = self.cnst(AND_INTRO, &[]);
         let [boolean, tt] = [BOOL, ON].map(|n| self.cnst(n, &[]));
@@ -3808,7 +3808,7 @@ impl Prover<'_> {
             if own {
                 taken.push(i);
             } else {
-                let u = self.sort_of(g, d)?;
+                let u = self.type_level(g, d)?;
                 let eq = self.s.env().eq();
                 let refl = self.cnst(REFL, &[u]);
                 let st = self.s.store();
