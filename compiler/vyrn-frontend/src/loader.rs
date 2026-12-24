@@ -6556,6 +6556,13 @@ fn resolve_aliases(
         ns
     };
 
+    // The linked spelling of each renamed variant, the only names a pattern
+    // follows (see [`Renamer::arms`]).
+    let arms: HashSet<&str> = (injected_variants.values())
+        .flat_map(|by_enum| by_enum.values().flat_map(HashMap::values))
+        .map(String::as_str)
+        .collect();
+
     // Pass 3: apply the foreign-decl renames to the definition and its module's
     // references. The module's own namespace bindings keep its `ns.member(..)`
     // sugar out of the plain-name rewrite; pass 5 owns those.
@@ -6567,7 +6574,7 @@ fn resolve_aliases(
             continue;
         };
         let ns_names = guarded(i, &tm.key);
-        rename_decls_in_module(&mut tm.program, map, &ns_names);
+        rename_decls_in_module(&mut tm.program, map, &ns_names, &arms);
     }
 
     // Pass 3b: the injected module's enum variant names in the declarations.
@@ -6606,7 +6613,7 @@ fn resolve_aliases(
             // [`Renamer::variants`]): an alias local or injected spelling that
             // collides with one must not fold the constructor sites.
             let variants = own_variant_names(&m.program);
-            rewrite_module_refs(&mut m.program, map, &ns_names, &variants);
+            rewrite_module_refs(&mut m.program, map, &ns_names, &variants, Some(&arms));
         }
         for (imp, target) in m.program.imports.iter_mut().zip(&m.import_targets) {
             for n in &mut imp.names {
@@ -6765,7 +6772,7 @@ fn type_heads_of(
 }
 
 /// The [`Spellings`] of a load: each declaration of a name two modules
-/// declare, by the name `renames` links it under, and the path of each
+/// declare or `renames` moves, by the name it links under, and the path of each
 /// import. Read before `renames` is applied. Every declaration and variant of
 /// an injected module is in, under its reserved spelling (`json$Json`), so a
 /// sentence reads it as the module wrote it.
@@ -6781,7 +6788,9 @@ fn spellings(
     };
     for m in modules {
         for d in decls(&m.program).filter(|d| !d.injected) {
-            if m.injected.is_some() || name_module_count.get(d.name).is_some_and(|&n| n >= 2) {
+            let moved = renames.get(&m.key).is_some_and(|r| r.contains_key(d.name));
+            let shared = name_module_count.get(d.name).is_some_and(|&n| n >= 2);
+            if m.injected.is_some() || shared || moved {
                 let linked = resolved_name(renames, &m.key, d.name);
                 out.decls
                     .insert(linked, (d.name.to_string(), m.key.clone()));
@@ -9527,7 +9536,7 @@ fn rewrite_type(ty: &mut Type, map: &HashMap<String, String>) {
 /// Generated source spells the injected module's reserved names as `VyrnRt_`
 /// placeholders, because a `$` does not lex, and this pass folds them back.
 pub(crate) fn rewrite_names(p: &mut Program, map: &HashMap<String, String>) {
-    rewrite_module_refs(p, map, &HashSet::new(), &HashSet::new());
+    rewrite_module_refs(p, map, &HashSet::new(), &HashSet::new(), None);
 }
 
 /// The reference renamer at each site of [`body_scope_descent`].
@@ -9542,6 +9551,10 @@ struct Renamer<'a> {
     /// `V(..)` with one of these constructs the module's own enum and is not a
     /// reference to a same-spelled global or protocol.
     variants: &'a HashSet<String>,
+    /// The linked spellings that name a variant. A pattern names a variant and
+    /// never the type of its name, so it follows only a rename to one of these;
+    /// `None` where the map holds no type a pattern could spell.
+    arms: Option<&'a HashSet<&'a str>>,
 }
 
 /// Renames the calls of a clause and their type arguments through the map,
@@ -9648,8 +9661,10 @@ impl BodyVisitMut for Renamer<'_> {
 impl Renamer<'_> {
     fn rename_variant(&self, p: &mut Pattern) {
         if let Pattern::Variant(v, ..) = p {
-            if !self.variants.contains(v.as_str()) {
-                ren(self.map, v);
+            let renamed = self.map.get(v.as_str());
+            let renamed = renamed.filter(|r| self.arms.is_none_or(|a| a.contains(r.as_str())));
+            if let Some(r) = renamed.filter(|_| !self.variants.contains(v.as_str())) {
+                v.clone_from(r);
             }
         }
     }
@@ -9690,11 +9705,17 @@ fn rewrite_module_refs(
     map: &HashMap<String, String>,
     ns: &HashSet<String>,
     variants: &HashSet<String>,
+    arms: Option<&HashSet<&str>>,
 ) {
     if map.is_empty() {
         return;
     }
-    let rn = &mut Renamer { map, ns, variants };
+    let rn = &mut Renamer {
+        map,
+        ns,
+        variants,
+        arms,
+    };
     for f in &mut p.functions {
         rewrite_function(f, rn);
     }
@@ -9893,7 +9914,12 @@ fn program_ref_kinds(p: &Program, split_ambiguous: bool) -> (HashSet<String>, Ha
 /// walk per declaration is quadratic in it. One walk gives the same answer
 /// because renames cannot chain: a reserved spelling holds a `$` and a minted
 /// one a `__fromN`, and no declared name holds either.
-fn rename_decls_in_module(p: &mut Program, map: &HashMap<String, String>, ns: &HashSet<String>) {
+fn rename_decls_in_module(
+    p: &mut Program,
+    map: &HashMap<String, String>,
+    ns: &HashSet<String>,
+    arms: &HashSet<&str>,
+) {
     for t in &mut p.type_decls {
         ren(map, &mut t.name);
     }
@@ -9913,7 +9939,7 @@ fn rename_decls_in_module(p: &mut Program, map: &HashMap<String, String>, ns: &H
     }
     // Construction sites follow the map: a variant guard here never changed a
     // site.
-    rewrite_module_refs(p, map, ns, &HashSet::new());
+    rewrite_module_refs(p, map, ns, &HashSet::new(), Some(arms));
 }
 
 #[cfg(test)]
