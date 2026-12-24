@@ -390,6 +390,90 @@ fn main() -> Int64 {
     );
 }
 
+/// What a search returns is known where it is the variant that holds it.
+#[test]
+fn a_result_fact_names_what_a_variant_holds() {
+    proves_whole(
+        "fn find(xs: Array<Int64>, v: Int64, from: Int64 where value >= 0) -> Option<Int64> {
+    let mut i = from
+    while i < xs.length {
+        if xs[i] == v {
+            return Some(i)
+        }
+        i = i + 1
+    }
+    return None
+}
+
+fn next(xs: Array<Int64>, v: Int64) -> Int64 {
+    if let Some(at) = find(xs, v, 1) {
+        return xs[at - 1]
+    }
+    return 0
+}
+
+fn main() -> Int64 {
+    let xs: Array<Int64> = [3, 5]
+    return next(xs, 5)
+}
+",
+        "find.vyrn",
+        &[("next", 2)],
+    );
+}
+
+/// A counter and the list its loop fills stay in step past the loop, also
+/// past a second loop that writes neither, and a list one branch fills is
+/// as long wherever that branch's test holds.
+#[test]
+fn a_list_a_loop_fills_is_as_long_as_its_counter() {
+    proves_whole(
+        "fn table(s: String, n: Int64) -> Array<UInt32> {
+    let mut out: Array<UInt32> = []
+    let mut k = 0
+    while k < 256 {
+        out.push(UInt32(1))
+        k = k + 1
+    }
+    let mut j = 0
+    while j < n && j < 256 {
+        out[j] = UInt32(2)
+        j = j + 1
+    }
+    return out
+}
+
+fn third(t: Array<UInt32> where value.length >= 256) -> Int64 {
+    return Int64(t[3])
+}
+
+fn wide(s: String, n: Int64) -> Bool {
+    return s.byteLength >= 2 && n >= 512
+}
+
+fn total(a: String, n: Int64) -> Int64 {
+    let big = wide(a, n)
+    let t: Array<UInt32> = if big { table(a, n) } else { [] }
+    let mut s = 0
+    let mut i = 0
+    while i < n {
+        if big {
+            s = s + third(t)
+        }
+        i = i + 1
+    }
+    return s
+}
+
+fn main() -> Int64 {
+    return total(\"ab\", 200)
+}
+",
+        "table.vyrn",
+        &[("table", 1), ("total", 1)],
+    );
+}
+
 /// A counter stays at least where it started, also where the bound that keeps
 /// its step from wrapping comes from an inner loop left by either half of its
 /// test.

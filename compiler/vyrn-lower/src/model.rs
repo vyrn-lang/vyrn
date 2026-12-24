@@ -2236,7 +2236,20 @@ fn sliced(ss: Vec<Stmt>, test: usize, all: bool) -> Vec<Stmt> {
                     a.iter().chain(b).for_each(|s| writes(s, &mut w));
                     let matters =
                         w.iter().any(|u| need.contains(u)) || shows(a, all) || shows(b, all);
-                    if leaves(a) || leaves(b) || (matters && read.iter().any(|u| need.contains(u)))
+                    // What a branch assumes of a needed unit is known only
+                    // where its test holds.
+                    let known = a.iter().chain(b).any(|s| match s {
+                        Stmt::Assume(ps, _) => ps.iter().any(|p| {
+                            let mut u = BTreeSet::new();
+                            poly_units(p, &mut u);
+                            u.iter().any(|x| need.contains(x))
+                        }),
+                        _ => false,
+                    });
+                    if leaves(a)
+                        || leaves(b)
+                        || known
+                        || (matters && read.iter().any(|u| need.contains(u)))
                     {
                         ex_units(c, need);
                     }
@@ -3522,7 +3535,9 @@ impl Arrays<'_> {
             branches.push(body);
         }
         self.sized.extend(every.unwrap_or_default());
-        let test = self.slots.test;
+        // An arm may pass an oracle's value through the test slot, which
+        // would hide the tag's test from it.
+        let test = self.spare();
         let mut out = branches.pop().ok_or("a switch on a sum of no variant")?;
         for (v, body) in branches.into_iter().enumerate().rev() {
             let below = Ex::Op("Vyrn.Ex.lt", vec![Ex::Var(tag), Ex::Lit(v as i128 + 1)]);
@@ -4012,6 +4027,13 @@ impl Arrays<'_> {
             }
             (Term::Len(_), Val::Lit(Lit::Str(text))) => Some(Poly::constant(text.len() as i128)),
             (Term::Len(_), Val::Name(m)) => crate::vcgen::ex_poly(&self.length_of(*m).ok()?),
+            (Term::Field(r, i), Val::Name(m)) if r.index() == 0 => {
+                let (t, p) = crate::elide::payload(*i)?;
+                let (_, variants) = self.slots.sum(m.index())?;
+                let (_, first, ps) = variants.get(usize::try_from(t).ok()?)?;
+                bounds(ps.get(p)?)?;
+                Some(Poly::var(first + p, 1))
+            }
             (t, Val::Name(m)) => {
                 let types = self.contract?.types;
                 let y = field_slot(self.body, self.slots, types, m.index(), t)?;
@@ -4082,6 +4104,43 @@ impl Arrays<'_> {
         ])
     }
 
+    /// Facts `fs` of the result name `n`, each as `state` puts it: one over
+    /// what a variant holds only where `n` is that variant, and `None` where
+    /// `state` or the model has no reading of one.
+    fn by_variant(
+        &self,
+        n: Name,
+        fs: &[crate::facts::Lin],
+        state: impl Fn(&[crate::facts::Lin]) -> Option<Stmt>,
+    ) -> Option<Vec<Stmt>> {
+        use crate::facts::Term;
+        let variant = |f: &crate::facts::Lin| {
+            f.terms.iter().find_map(|(t, _)| match t {
+                Term::Field(r, i) if r.index() == 0 => crate::elide::payload(*i).map(|(t, _)| t),
+                _ => None,
+            })
+        };
+        let mut of: BTreeMap<Option<u64>, Vec<crate::facts::Lin>> = BTreeMap::new();
+        for f in fs {
+            of.entry(variant(f)).or_default().push(f.clone());
+        }
+        (of.iter())
+            .map(|(t, fs)| {
+                let then = state(fs)?;
+                let Some(t) = t else {
+                    return Some(then);
+                };
+                let (tag, _) = self.slots.sum(n.index())?;
+                let spare = self.spare();
+                let is = Ex::Op("Vyrn.Ex.eq", vec![Ex::Var(tag), Ex::Lit(i128::from(*t))]);
+                Some(Stmt::Block(vec![
+                    Stmt::Set(spare, is),
+                    Stmt::Ite(Ex::Var(spare), vec![then], Vec::new()),
+                ]))
+            })
+            .collect()
+    }
+
     /// What a return of `ret` shows of this body's `post`: its facts,
     /// where a Bool result returns `true`, and its `when` facts, where an
     /// integer result is at least zero.
@@ -4113,6 +4172,12 @@ impl Arrays<'_> {
         let mut out = Vec::new();
         if !post.is_empty() {
             out.extend(match (boolean, ret) {
+                (false, Some(Val::Name(n))) => {
+                    match self.by_variant(*n, post, |fs| Some(show(fs))) {
+                        Some(ss) => Some(Stmt::Block(ss)),
+                        None => Some(never()),
+                    }
+                }
                 (false, _) => Some(show(post)),
                 (true, Some(Val::Lit(Lit::Bool(b)))) => b.then(|| show(post)),
                 (true, Some(Val::Name(n))) => {
@@ -4195,7 +4260,12 @@ impl Arrays<'_> {
                 .flatten()
                 .collect()
         };
-        let (ps, ws) = (each(post), each(when));
+        // What a variant of the result holds is known only where it is that
+        // variant.
+        let (held, post): (Vec<_>, Vec<_>) = (post.iter().cloned()).partition(|f| {
+            (f.terms.iter()).any(|(t, _)| matches!(t, Term::Field(r, _) if r.index() == 0))
+        });
+        let (ps, ws) = (each(&post), each(when));
         let boolean = n.is_some_and(|n| self.body.names[n.index()].ty == Type::Bool);
         let mut out = Vec::new();
         if !ps.is_empty() {
@@ -4205,6 +4275,9 @@ impl Arrays<'_> {
                 _ => a,
             });
         }
+        let assume = |fs: &[crate::facts::Lin]| Some(Stmt::Assume(each(fs), Vec::new()));
+        let held = n.and_then(|n| self.by_variant(n, &held, assume));
+        out.extend(held.into_iter().flatten());
         if let (false, Some(n)) = (ws.is_empty(), n) {
             if !boolean && !self.slots.list(n.index()) && !self.slots.whole(n.index()) {
                 out.push(self.where_natural(n, vec![Stmt::Assume(ws, Vec::new())]));
