@@ -56,6 +56,9 @@ enum Keep {
     Names(&'static [&'static str]),
     /// As `Names`, from every constant whose name starts with the prefix.
     Prefix(&'static str),
+    /// As `Names`, from every constant but the prefix's theorems that
+    /// neither the text nor the tactics ([`vyrn_prove::APPLIED`]) name.
+    Named(&'static str, String),
 }
 
 /// Each export the compiler embeds, the image of it checked that it embeds
@@ -75,7 +78,7 @@ const IMAGES: [(&str, &str, Keep); 2] = [
 
 /// The theorems of the std module at the kernel path `name`, `std.arith`,
 /// proved from its Vyrn source.
-fn proved(name: &str) -> Env {
+fn proved(name: &str) -> (Env, String) {
     let path = repo_root().join(format!("{}.vyrn", name.replace('.', "/")));
     let opts = vyrn_frontend::loader::LoadOptions {
         std_root: Some(slash(&repo_root().join("std"))),
@@ -95,7 +98,7 @@ fn proved(name: &str) -> Env {
         Ok(loaded) => loaded,
         Err(why) => panic!("{name} loads: {why:?}"),
     };
-    match vyrn_lower::theorem::library(&program, name) {
+    match vyrn_lower::theorem::library_laws(&program, name) {
         Ok(env) => env,
         Err(why) => panic!("{name}: {why}"),
     }
@@ -165,18 +168,32 @@ fn kind(k: &Kind) -> &'static str {
 }
 
 /// Each image is its export checked over the foundation, or a std module's
-/// theorems proved from its source: `prove.image` is std/arith and what it
-/// reads, over `base.image`. With `VYRN_PIN=write` it rewrites the image;
+/// theorems proved from its source: `proofs.image` is std/arith and what it
+/// reads, over `base.image`, `prove.image` the statements of it a check reads,
+/// and `prove.laws` what its theorems take by their bounds. With `VYRN_PIN=write` it rewrites the image;
 /// otherwise a stale image fails. The compiler embeds the images, so where
-/// `base.image` or `prove.image` moved, the images after it are written by
+/// `base.image` or `proofs.image` moved, the images after it are written by
 /// the next run.
 #[test]
 fn each_image_is_the_checked_export() {
+    let pin = std::env::var("VYRN_PIN").is_ok_and(|v| v == "write");
+    let (laws, path) = (proved("std.arith").1, logic_dir().join("prove.laws"));
+    if pin {
+        std::fs::write(&path, &laws).expect("a writable logic directory");
+    }
+    let kept = std::fs::read_to_string(&path).expect("the committed laws");
+    assert!(laws == kept, "prove.laws is stale: run with VYRN_PIN=write");
+    let arith = || proved("std.arith").0;
     let mut images: Vec<(Box<dyn Fn() -> Env>, &str, Keep)> = vec![
         (Box::new(base), "base.image", Keep::All),
-        (Box::new(|| proved("std.arith")), "prove.image", Keep::All),
+        (Box::new(arith), "proofs.image", Keep::All),
         (
-            Box::new(|| proved("std.seqmodel")),
+            Box::new(arith),
+            "prove.image",
+            Keep::Named("std.arith.", laws),
+        ),
+        (
+            Box::new(|| proved("std.seqmodel").0),
             "seq.image",
             Keep::Prefix("std.seqmodel."),
         ),
@@ -193,6 +210,21 @@ fn each_image_is_the_checked_export() {
                 let rs: Vec<_> = rs.iter().map(|r| env.store.name(r)).collect();
                 image::statements(&env, &rs)
             }
+            Keep::Named(ns, text) => {
+                let applied = vyrn_prove::APPLIED.map(|n| format!("{ns}{n}"));
+                let named: std::collections::HashSet<&str> = (text.split_whitespace())
+                    .chain(applied.iter().map(String::as_str))
+                    .collect();
+                let rs: Vec<_> = (env.consts().iter())
+                    .filter(|c| {
+                        let n = env.store.show_name(c.name);
+                        let theorem = matches!(c.kind, Kind::Theorem { .. });
+                        !(theorem && n.starts_with(ns)) || named.contains(&*n)
+                    })
+                    .map(|c| c.name)
+                    .collect();
+                image::statements(&env, &rs)
+            }
             Keep::Prefix(ns) => {
                 let rs: Vec<_> = (env.consts().iter())
                     .filter(|c| env.store.show_name(c.name).starts_with(ns))
@@ -202,7 +234,7 @@ fn each_image_is_the_checked_export() {
             }
         };
         let path = logic_dir().join(image_file);
-        if std::env::var("VYRN_PIN").is_ok_and(|v| v == "write") {
+        if pin {
             std::fs::write(&path, &made).expect("a writable logic directory");
         }
         let kept = std::fs::read(&path).expect("the committed image");

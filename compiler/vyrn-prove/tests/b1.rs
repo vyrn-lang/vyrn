@@ -6,6 +6,15 @@ use std::path::PathBuf;
 use vyrn_logic::{image, Decl, Env, ExprId, Hint};
 use vyrn_prove::{prove, Case, Dicts, Seen, Tactic, Term, Unsolved};
 
+/// What `ring` and `omega` read of std/arith's theorems, as the compiler
+/// embeds it.
+fn laws(env: &mut Env) -> Dicts {
+    let mut laws = Dicts::default();
+    let text = include_str!("../../vyrn-logic/logic/prove.laws");
+    laws.read(text, &mut env.store).expect("the committed laws");
+    laws
+}
+
 fn env() -> Env {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../vyrn-logic/logic/prove.image");
     image::load(&std::fs::read(path).expect("the image")).expect("the committed image loads")
@@ -100,10 +109,10 @@ fn script() -> Vec<Tactic> {
 #[test]
 fn the_kernel_accepts_the_proof_of_odd_sum_square() {
     let mut env = env();
+    let laws = laws(&mut env);
     let odd = add_odd_sum(&mut env);
     let ty = statement(&mut env, odd, |env, n| op(env, "mul", &[n, n]));
-    let proof = prove(&mut env, ty, &script(), &Dicts::default(), None)
-        .expect("the script closes every goal");
+    let proof = prove(&mut env, ty, &script(), &laws, None).expect("the script closes every goal");
     let name = env.store.name("oddSumSquare");
     let theorem = Decl::Theorem {
         name,
@@ -117,6 +126,7 @@ fn the_kernel_accepts_the_proof_of_odd_sum_square() {
 #[test]
 fn a_false_statement_leaves_the_zero_case_open() {
     let mut env = env();
+    let laws = laws(&mut env);
     let odd = add_odd_sum(&mut env);
     let ty = statement(&mut env, odd, |env, n| {
         let sq = op(env, "mul", &[n, n]);
@@ -126,7 +136,7 @@ fn a_false_statement_leaves_the_zero_case_open() {
     let Err(Unsolved {
         goal: Some(goal),
         reason,
-    }) = prove(&mut env, ty, &script(), &Dicts::default(), None)
+    }) = prove(&mut env, ty, &script(), &laws, None)
     else {
         panic!("a false statement has no proof");
     };
@@ -138,11 +148,11 @@ fn a_false_statement_leaves_the_zero_case_open() {
 #[test]
 fn a_trace_names_each_tactic_by_its_preorder_index() {
     let mut env = env();
+    let laws = laws(&mut env);
     let odd = add_odd_sum(&mut env);
     let ty = statement(&mut env, odd, |env, n| op(env, "mul", &[n, n]));
     let mut trace = Vec::new();
-    prove(&mut env, ty, &script(), &Dicts::default(), Some(&mut trace))
-        .expect("the script closes every goal");
+    prove(&mut env, ty, &script(), &laws, Some(&mut trace)).expect("the script closes every goal");
     let seen: Vec<(usize, Option<usize>, usize, Option<usize>)> = (trace.iter())
         .map(|s| match s {
             Seen::Step { at, before, after } => {

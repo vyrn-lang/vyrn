@@ -533,13 +533,18 @@ declares std/logic's linked types from their Vyrn source
 (`vyrn_lower::theorem::foundation`), then checks `cert.ndjson` and
 `toy.ndjson` over them and writes what their constants reach as `cert.image`
 and `toy.image` (`vyrn_logic::image`). `base.image` is `base.ndjson` alone,
-`prove.image` is std/arith's theorems proved from its Vyrn source over
-`base.image`, and `seq.image` is std/seqmodel's
+`proofs.image` is std/arith's theorems proved from its Vyrn source over
+`base.image`, `prove.image` is the same with each theorem by its statement
+alone and without the lemmas only std/arith's own proofs cite, and `seq.image` is std/seqmodel's
 (`vyrn_lower::theorem::library`), so an image holds std/logic's `Nat` as
 Vyrn declares it, never Lean's; `each_link_is_its_vyrn_declaration` is the
 identity test that Lean's linked `Nat` is that declaration. A module
-`prove.image` holds is proved over `base.image`, never over itself. The images are pins that `VYRN_PIN=write` rewrites and
-a stale copy fails. The compiler loads an image without checking it, so
+`proofs.image` holds is proved over `base.image`, never over itself. A check
+reads `prove.image`, because it needs no proof's value; `vyrn emit-lean` and
+the list of a theorem's axioms read `proofs.image`. `prove.laws` lists what
+the theorems `ring` and `omega` apply take by their bounds, and what each
+type proved in std/arith gives them. The images and `prove.laws` are pins
+that `VYRN_PIN=write` rewrites and a stale copy fails. The compiler loads an image without checking it, so
 trust moves to the test, as Lean trusts an `.olean` it checked: `prove.image`
 on the first theorem of a run. `Env::check` still checks every term the
 prover builds.
@@ -570,9 +575,11 @@ become a `std.arith.Cert`: a `Sum` of facts by multipliers, or a `Cut`, a
 sum divided and rounded that is one more fact for the rest. `orderOf` holds
 the goal once the kernel evaluates `check`, which compares normal forms. The
 search is complete over the rationals with tightened premises, not over the
-integers: Pugh's dark and grey shadows are not built. Both tactics serve the
-type std/arith's theorems are about, which they read from `ringOf`'s
-statement. `decide` builds the goal's `Decidable` instance from `T.decEq`
+integers: Pugh's dark and grey shadows are not built. `ringOf` is a theorem
+about any `T: Semiring` and `orderOf` about any `T: Ordered`, so the tactics
+name no type: `vyrn_prove::Dicts` holds the members and laws each impl gives,
+and a type parameter's come from its bound. `omega` adds the fact `0 <= x`
+for each atom of a type that is also `Natural`. `decide` builds the goal's `Decidable` instance from `T.decEq`
 and one decision per connective (Lean's `instDecidableNot` and its
 siblings), and the kernel evaluates `decide` to `true` in
 `of_decide_eq_true`.

@@ -1,131 +1,195 @@
-/// Arithmetic on the logic's naturals, proved in Vyrn: the theorems the `ring` and `omega` tactics rest on.
+/// Arithmetic in the logic, proved in Vyrn: the laws a number type states, and the theorems the `ring` and `omega` tactics rest on.
 
 import { LawfulEq } from "std/lawful"
 import { List, Nat } from "std/logic"
 
-theorem addZero(a: Nat) where Zero + a == a {
-    induction a {
-        Zero => rfl,
-        Succ(n), ih => simp(Nat.add, ih),
-    }
+/// A type with a sum, a product and the natural numbers in it, which `ring`
+/// proves equations over.
+export protocol Semiring: Add + Mul + FromNat {
+    theorem sumSwap(a: Self, b: Self) where a + b == b + a
+
+    theorem sumGroup(a: Self, b: Self, c: Self) where (a + b) + c == a + (b + c)
+
+    theorem sumZero(a: Self) where Self.fromNat(Zero) + a == a
+
+    theorem timesSwap(a: Self, b: Self) where a * b == b * a
+
+    theorem timesGroup(a: Self, b: Self, c: Self) where (a * b) * c == a * (b * c)
+
+    theorem timesSum(a: Self, b: Self, c: Self) where a * (b + c) == a * b + a * c
+
+    theorem timesZero(a: Self) where Self.fromNat(Zero) * a == Self.fromNat(Zero)
+
+    theorem timesOne(a: Self) where Self.fromNat(Succ(Zero)) * a == a
+
+    theorem numberNext(n: Nat) where Self.fromNat(Succ(n)) == Self.fromNat(n) + Self.fromNat(Succ(Zero))
 }
 
-theorem addSucc(a: Nat, b: Nat) where Succ(a) + b == Succ(a + b) {
-    induction b {
-        Zero => rfl,
-        Succ(n), ih => simp(Nat.add, ih),
-    }
+/// A [`Semiring`] with an order that its sum keeps and that has nothing
+/// between a value and the next, which `omega` proves orders over.
+export protocol Ordered: Semiring + Ord {
+    theorem loose(a: Self, b: Self) where a < b ==> a <= b
+
+    theorem reach(a: Self, b: Self, c: Self) where a <= b ==> b <= c ==> a <= c
+
+    theorem shift(a: Self, b: Self, c: Self) where a <= b ==> a + c <= b + c
+
+    theorem next(a: Self, b: Self) where a < b ==> a + Self.fromNat(Succ(Zero)) <= b
+
+    theorem rise(a: Self) where a < a + Self.fromNat(Succ(Zero))
+
+    theorem meet(a: Self, b: Self) where a <= b ==> b <= a ==> a == b
 }
 
-theorem addComm(a: Nat, b: Nat) where a + b == b + a {
-    induction b {
-        Zero => simp(Nat.add, addZero),
-        Succ(n), ih => simp(Nat.add, addSucc, ih),
-    }
+/// An [`Ordered`] type with nothing below zero, which `omega` then uses of
+/// every value.
+export protocol Natural: Ordered {
+    theorem floor(a: Self) where Self.fromNat(Zero) <= a
 }
 
-theorem addAssoc(a: Nat, b: Nat, c: Nat) where (a + b) + c == a + (b + c) {
-    induction c {
-        Zero => rfl,
-        Succ(n), ih => simp(Nat.add, ih),
-    }
-}
-
-theorem addSwap(a: Nat, b: Nat, c: Nat) where a + (b + c) == b + (a + c) {
-    induction c {
-        Zero => simp(Nat.add) apply addComm,
-        Succ(n), ih => simp(Nat.add, ih),
-    }
-}
-
-theorem addSame(c: Nat, a: Nat, b: Nat) where a == b ==> c + a == c + b {
+theorem addLeft<T: Semiring>(a: T, b: T, c: T) where a == b ==> a + c == b + c {
     intro(h)
     rw(h)
 }
 
-theorem addLeft(a: Nat, b: Nat, c: Nat) where a == b ==> a + c == b + c {
+theorem flip<T>(a: T, b: T) where a == b ==> b == a {
     intro(h)
     rw(h)
 }
 
-theorem mulSame(c: Nat, a: Nat, b: Nat) where a == b ==> c * a == c * b {
+theorem chain<T>(a: T, b: T, c: T) where a == b ==> b == c ==> a == c {
+    intro(h, k)
+    rw(h, k)
+}
+
+theorem ungroup<T: Semiring>(a: T, b: T, c: T) where a + (b + c) == (a + b) + c {
+    apply flip
+    apply T.sumGroup
+}
+
+theorem swapBy<T: Semiring>(a: T, b: T, c: T) where a + b == b + a ==> (a + b) + c == b + (a + c) {
+    intro(h)
+    rw(h)
+    apply T.sumGroup
+}
+
+theorem swapIn<T: Semiring>(a: T, b: T, c: T) where a + (b + c) == b + (a + c) {
+    rw(ungroup)
+    apply swapBy
+    apply T.sumSwap
+}
+
+theorem addSame<T: Semiring>(c: T, a: T, b: T) where a == b ==> c + a == c + b {
     intro(h)
     rw(h)
 }
 
-theorem mulZero(a: Nat) where Zero * a == Zero {
-    induction a {
-        Zero => rfl,
-        Succ(n), ih => simp(Nat.mul, ih, Nat.add),
-    }
-}
-
-theorem mulSucc(a: Nat, b: Nat) where Succ(a) * b == a * b + b {
-    induction b {
-        Zero => rfl,
-        Succ(n), ih => simp(Nat.mul, ih, Nat.add, addAssoc) apply addSame apply addComm,
-    }
-}
-
-theorem mulComm(a: Nat, b: Nat) where a * b == b * a {
-    induction b {
-        Zero => simp(Nat.mul, mulZero),
-        Succ(n), ih => simp(Nat.mul, mulSucc, ih),
-    }
-}
-
-theorem addMix(a: Nat, b: Nat, c: Nat, d: Nat) where (a + b) + (c + d) == (a + c) + (b + d) {
-    simp(addAssoc)
+theorem sumMix<T: Semiring>(a: T, b: T, c: T, d: T) where (a + b) + (c + d) == (a + c) + (b + d) {
+    simp(T.sumGroup)
     apply addSame
-    apply addSwap
+    apply swapIn
 }
 
-theorem mulAdd(a: Nat, b: Nat, c: Nat) where a * (b + c) == a * b + a * c {
-    induction c {
-        Zero => rfl,
-        Succ(n), ih => simp(Nat.add, Nat.mul, ih, addAssoc),
-    }
+theorem sumTimesBy<T: Semiring>(a: T, b: T, c: T, x: T, y: T) where c * a == x ==> c * b == y ==> (a + b) * c == x + y {
+    intro(h, k)
+    rw(T.timesSwap, T.timesSum, h, k)
 }
 
-theorem addMul(a: Nat, b: Nat, c: Nat) where (a + b) * c == a * c + b * c {
-    induction c {
-        Zero => rfl,
-        Succ(n), ih => simp(Nat.mul, ih) apply addMix,
-    }
+theorem sumTimes<T: Semiring>(a: T, b: T, c: T) where (a + b) * c == a * c + b * c {
+    apply sumTimesBy
+    apply T.timesSwap
+    apply T.timesSwap
 }
 
-theorem mulAssoc(a: Nat, b: Nat, c: Nat) where (a * b) * c == a * (b * c) {
-    induction c {
-        Zero => rfl,
-        Succ(n), ih => simp(Nat.mul, ih, mulAdd),
-    }
+theorem mulSame<T: Semiring>(c: T, a: T, b: T) where a == b ==> c * a == c * b {
+    intro(h)
+    rw(h)
 }
 
-theorem mulSwap(a: Nat, b: Nat, c: Nat) where a * (b * c) == b * (a * c) {
-    induction c {
-        Zero => rfl,
-        Succ(n), ih => simp(Nat.mul, mulAdd, ih) apply addSame apply mulComm,
-    }
+theorem ungroupTimes<T: Semiring>(a: T, b: T, c: T) where a * (b * c) == (a * b) * c {
+    apply flip
+    apply T.timesGroup
 }
 
-theorem mulMix(a: Nat, b: Nat, c: Nat, d: Nat) where (a * b) * (c * d) == (a * c) * (b * d) {
-    simp(mulAssoc)
+theorem swapTimesBy<T: Semiring>(a: T, b: T, c: T) where a * b == b * a ==> (a * b) * c == b * (a * c) {
+    intro(h)
+    rw(h)
+    apply T.timesGroup
+}
+
+theorem swapTimes<T: Semiring>(a: T, b: T, c: T) where a * (b * c) == b * (a * c) {
+    rw(ungroupTimes)
+    apply swapTimesBy
+    apply T.timesSwap
+}
+
+theorem timesMix<T: Semiring>(a: T, b: T, c: T, d: T) where (a * b) * (c * d) == (a * c) * (b * d) {
+    simp(T.timesGroup)
     apply mulSame
-    apply mulSwap
+    apply swapTimes
 }
 
-theorem mulOne(a: Nat) where Succ(Zero) * a == a {
-    simp(mulSucc, mulZero, addZero)
+theorem timesNone<T: Semiring>(a: T) where a * T.fromNat(Zero) == T.fromNat(Zero) {
+    rw(T.timesSwap)
+    apply T.timesZero
 }
 
+theorem sumNone<T: Semiring>(a: T) where a + T.fromNat(Zero) == a {
+    rw(T.sumSwap)
+    apply T.sumZero
+}
+
+theorem onceRight<T: Semiring>(a: T) where a * T.fromNat(Succ(Zero)) == a {
+    rw(T.timesSwap)
+    apply T.timesOne
+}
+
+theorem nextSumBy<T: Semiring>(m: T, n: Nat, k: Nat) where T.fromNat(Succ(k)) == T.fromNat(k) + T.fromNat(Succ(Zero)) ==> T.fromNat(Succ(n)) == T.fromNat(n) + T.fromNat(Succ(Zero)) ==> T.fromNat(k) == m + T.fromNat(n) ==> T.fromNat(Succ(k)) == m + T.fromNat(Succ(n)) {
+    intro(h, i, j)
+    rw(h, i, j)
+    apply T.sumGroup
+}
+
+/// The value after `m + n`'s, from its own.
+theorem nextSum<T: Semiring>(m: T, n: Nat, k: Nat) where T.fromNat(k) == m + T.fromNat(n) ==> T.fromNat(Succ(k)) == m + T.fromNat(Succ(n)) {
+    intro(h)
+    apply nextSumBy
+    apply T.numberNext
+    apply T.numberNext
+    exact h
+}
+
+theorem numberSum<T: Semiring>(m: Nat, n: Nat) where T.fromNat(m + n) == T.fromNat(m) + T.fromNat(n) {
+    induction n {
+        Zero => simp(Nat.add, sumNone),
+        Succ(k), ih => simp(Nat.add) apply nextSum exact ih,
+    }
+}
+
+theorem nextTimesBy<T: Semiring>(m: T, n: T, x: T) where x == n + T.fromNat(Succ(Zero)) ==> m * n + m == m * x {
+    intro(h)
+    rw(h, T.timesSum, onceRight)
+}
+
+theorem nextTimes<T: Semiring>(m: T, n: Nat) where m * T.fromNat(n) + m == m * T.fromNat(Succ(n)) {
+    apply nextTimesBy
+    apply T.numberNext
+}
+
+theorem numberTimes<T: Semiring>(m: Nat, n: Nat) where T.fromNat(m * n) == T.fromNat(m) * T.fromNat(n) {
+    induction n {
+        Zero => simp(Nat.mul, timesNone),
+        Succ(k), ih => simp(Nat.mul, numberSum, ih) apply nextTimes,
+    }
+}
 /// An arithmetic expression: a number, an atom by its place in a context,
 /// a sum or a product.
 export type Term = enum { Num(Nat), Atom(Nat), Plus(Term, Term), Times(Term, Term) }
 
 /// The atom at `i` of the context `ctx`, zero past its end.
-export fn atomAt(ctx: List<Nat>, i: Nat) -> Nat {
+export fn atomAt<T: Semiring>(ctx: List<T>, i: Nat) -> T {
     return match ctx {
-        Nil => Zero,
+        Nil => T.fromNat(Zero),
         Cons(h, t) => match i {
             Zero => h,
             Succ(j) => atomAt(t, j),
@@ -134,9 +198,9 @@ export fn atomAt(ctx: List<Nat>, i: Nat) -> Nat {
 }
 
 /// The number `t` denotes, its atoms read from `ctx`.
-export fn denote(ctx: List<Nat>, t: Term) -> Nat {
+export fn denote<T: Semiring>(ctx: List<T>, t: Term) -> T {
     return match t {
-        Num(n) => n,
+        Num(n) => T.fromNat(n),
         Atom(i) => atomAt(ctx, i),
         Plus(a, b) => denote(ctx, a) + denote(ctx, b),
         Times(a, b) => denote(ctx, a) * denote(ctx, b),
@@ -146,17 +210,17 @@ export fn denote(ctx: List<Nat>, t: Term) -> Nat {
 /// A polynomial: each term a coefficient and its atoms, in order.
 type Poly = enum { None0, More(Nat, List<Nat>, Poly) }
 
-fn product(ctx: List<Nat>, m: List<Nat>) -> Nat {
+fn product<T: Semiring>(ctx: List<T>, m: List<Nat>) -> T {
     return match m {
-        Nil => Succ(Zero),
+        Nil => T.fromNat(Succ(Zero)),
         Cons(i, r) => atomAt(ctx, i) * product(ctx, r),
     }
 }
 
-fn total(ctx: List<Nat>, p: Poly) -> Nat {
+fn total<T: Semiring>(ctx: List<T>, p: Poly) -> T {
     return match p {
-        None0 => Zero,
-        More(c, m, r) => c * product(ctx, m) + total(ctx, r),
+        None0 => T.fromNat(Zero),
+        More(c, m, r) => T.fromNat(c) * product(ctx, m) + total(ctx, r),
     }
 }
 
@@ -301,73 +365,73 @@ theorem sameAtomsSound(a: List<Nat>) where forall b: List<Nat>, sameAtoms(a, b) 
     }
 }
 
-theorem placeValue(ctx: List<Nat>, i: Nat, m: List<Nat>) where product(ctx, place(i, m)) == atomAt(ctx, i) * product(ctx, m) {
+theorem placeValue<T: Semiring>(ctx: List<T>, i: Nat, m: List<Nat>) where product(ctx, place(i, m)) == atomAt(ctx, i) * product(ctx, m) {
     induction m {
         Nil => rfl,
         Cons(j, r), ih => cases i < j {
             true (e) => simp(place, e, product),
-            false (e) => simp(place, e, product, ih) apply mulSwap,
+            false (e) => simp(place, e, product, ih) apply swapTimes,
         },
     }
 }
 
-theorem joinValue(ctx: List<Nat>, m: List<Nat>, n: List<Nat>) where product(ctx, join(m, n)) == product(ctx, m) * product(ctx, n) {
+theorem joinValue<T: Semiring>(ctx: List<T>, m: List<Nat>, n: List<Nat>) where product(ctx, join(m, n)) == product(ctx, m) * product(ctx, n) {
     induction m {
-        Nil => simp(join, product, mulOne),
-        Cons(i, r), ih => simp(join, product, placeValue, ih, mulAssoc),
+        Nil => simp(join, product, T.timesOne),
+        Cons(i, r), ih => simp(join, product, placeValue, ih, T.timesGroup),
     }
 }
 
-theorem productSame(ctx: List<Nat>, m: List<Nat>, n: List<Nat>) where m == n ==> product(ctx, m) == product(ctx, n) {
+theorem productSame<T: Semiring>(ctx: List<T>, m: List<Nat>, n: List<Nat>) where m == n ==> product(ctx, m) == product(ctx, n) {
     intro(h)
     rw(h)
 }
 
-theorem intoValue(ctx: List<Nat>, c: Nat, m: List<Nat>, p: Poly) where total(ctx, into(c, m, p)) == c * product(ctx, m) + total(ctx, p) {
+theorem intoValue<T: Semiring>(ctx: List<T>, c: Nat, m: List<Nat>, p: Poly) where total(ctx, into(c, m, p)) == T.fromNat(c) * product(ctx, m) + total(ctx, p) {
     induction p {
         None0 => rfl,
         More(d, n, r), ih => cases sameAtoms(m, n) {
-            true (e) => simp(into, e, total, addMul, addAssoc) apply addSame apply addLeft apply mulSame apply productSame apply sameAtomsSound exact e,
+            true (e) => simp(into, e, total, numberSum, sumTimes, T.sumGroup) apply addSame apply addLeft apply mulSame apply productSame apply sameAtomsSound exact e,
             false (e) => cases before(m, n) {
                 true (f) => simp(into, e, f, total),
-                false (f) => simp(into, e, f, total, ih) apply addSwap,
+                false (f) => simp(into, e, f, total, ih) apply swapIn,
             },
         },
     }
 }
 
-theorem insertValue(ctx: List<Nat>, c: Nat, m: List<Nat>, p: Poly) where total(ctx, insert(c, m, p)) == c * product(ctx, m) + total(ctx, p) {
+theorem insertValue<T: Semiring>(ctx: List<T>, c: Nat, m: List<Nat>, p: Poly) where total(ctx, insert(c, m, p)) == T.fromNat(c) * product(ctx, m) + total(ctx, p) {
     cases c {
-        Zero => simp(insert, mulZero, addZero),
+        Zero => simp(insert, T.timesZero, T.sumZero),
         Succ(k) => simp(insert, intoValue),
     }
 }
 
-theorem mergeValue(ctx: List<Nat>, p: Poly, q: Poly) where total(ctx, merge(p, q)) == total(ctx, p) + total(ctx, q) {
+theorem mergeValue<T: Semiring>(ctx: List<T>, p: Poly, q: Poly) where total(ctx, merge(p, q)) == total(ctx, p) + total(ctx, q) {
     induction p {
-        None0 => simp(merge, total, addZero),
-        More(c, m, r), ih => simp(merge, insertValue, ih, total, addAssoc),
+        None0 => simp(merge, total, T.sumZero),
+        More(c, m, r), ih => simp(merge, insertValue, ih, total, T.sumGroup),
     }
 }
 
-theorem scaleValue(ctx: List<Nat>, c: Nat, m: List<Nat>, q: Poly) where total(ctx, scale(c, m, q)) == c * product(ctx, m) * total(ctx, q) {
+theorem scaleValue<T: Semiring>(ctx: List<T>, c: Nat, m: List<Nat>, q: Poly) where total(ctx, scale(c, m, q)) == T.fromNat(c) * product(ctx, m) * total(ctx, q) {
     induction q {
-        None0 => rfl,
-        More(d, n, r), ih => simp(scale, insertValue, joinValue, ih, total, mulAdd, mulMix),
+        None0 => simp(scale, total, timesNone),
+        More(d, n, r), ih => simp(scale, insertValue, joinValue, ih, total, T.timesSum, numberTimes, timesMix),
     }
 }
 
-theorem expandValue(ctx: List<Nat>, p: Poly, q: Poly) where total(ctx, expand(p, q)) == total(ctx, p) * total(ctx, q) {
+theorem expandValue<T: Semiring>(ctx: List<T>, p: Poly, q: Poly) where total(ctx, expand(p, q)) == total(ctx, p) * total(ctx, q) {
     induction p {
-        None0 => simp(expand, total, mulZero),
-        More(c, m, r), ih => simp(expand, mergeValue, scaleValue, ih, total, addMul),
+        None0 => simp(expand, total, T.timesZero),
+        More(c, m, r), ih => simp(expand, mergeValue, scaleValue, ih, total, sumTimes),
     }
 }
 
-theorem normValue(ctx: List<Nat>, t: Term) where total(ctx, norm(t)) == denote(ctx, t) {
+theorem normValue<T: Semiring>(ctx: List<T>, t: Term) where total(ctx, norm(t)) == denote(ctx, t) {
     induction t {
-        Num(n) => simp(norm, insertValue, total, product, denote, Nat.mul, Nat.add, addZero),
-        Atom(i) => simp(norm, total, product, denote, Nat.mul, Nat.add, addZero, mulOne),
+        Num(n) => simp(norm, insertValue, total, product, denote, onceRight, sumNone),
+        Atom(i) => simp(norm, total, product, denote, T.timesOne, onceRight, sumNone),
         Plus(a, b), iha, ihb => simp(norm, mergeValue, iha, ihb, denote),
         Times(a, b), iha, ihb => simp(norm, expandValue, iha, ihb, denote),
     }
@@ -390,19 +454,19 @@ theorem samePolySound(p: Poly) where forall q: Poly, samePoly(p, q) == true ==> 
     }
 }
 
-theorem totalSame(ctx: List<Nat>, p: Poly, q: Poly) where p == q ==> total(ctx, p) == total(ctx, q) {
+theorem totalSame<T: Semiring>(ctx: List<T>, p: Poly, q: Poly) where p == q ==> total(ctx, p) == total(ctx, q) {
     intro(h)
     rw(h)
 }
 
-theorem fromNorm(ctx: List<Nat>, a: Term, b: Term) where total(ctx, norm(a)) == total(ctx, norm(b)) ==> denote(ctx, a) == denote(ctx, b) {
+theorem fromNorm<T: Semiring>(ctx: List<T>, a: Term, b: Term) where total(ctx, norm(a)) == total(ctx, norm(b)) ==> denote(ctx, a) == denote(ctx, b) {
     simp(normValue)
     intro(h)
     exact h
 }
 
 /// `ring`'s certificate: two terms of one normal form denote one number.
-theorem ringOf(ctx: List<Nat>, a: Term, b: Term) where samePoly(norm(a), norm(b)) == true ==> denote(ctx, a) == denote(ctx, b) {
+theorem ringOf<T: Semiring>(ctx: List<T>, a: Term, b: Term) where samePoly(norm(a), norm(b)) == true ==> denote(ctx, a) == denote(ctx, b) {
     intro(h)
     apply fromNorm
     apply totalSame
@@ -410,104 +474,133 @@ theorem ringOf(ctx: List<Nat>, a: Term, b: Term) where samePoly(norm(a), norm(b)
     exact h
 }
 
-theorem lessAdd(a: Nat, b: Nat) where a < Succ(a + b) {
-    induction a {
-        Zero => rfl,
-        Succ(n), ih => simp(addSucc, Nat.less, ih),
+theorem falseOf(p: Bool) where p != true ==> p == false {
+    cases p {
+        true => simp,
+        false => intro(h) rfl,
     }
 }
 
-theorem noneBelow(a: Nat) where Zero <= a {
-    cases a {
-        Zero => rfl,
-        Succ(n) => rfl,
-    }
+/// Nothing is at least the value after it.
+theorem tooMany<T: Ordered>(x: T, p: Bool) where x + T.fromNat(Succ(Zero)) <= x ==> p == false {
+    rw(T.rise)
 }
 
-theorem atMostAdd(a: Nat, b: Nat) where a <= a + b {
-    induction a {
-        Zero => apply noneBelow,
-        Succ(n), ih => simp(addSucc, Nat.less, ih),
-    }
-}
-
-/// `a <= b`'s difference, `b - a`.
-fn gap(a: Nat, b: Nat) -> Nat {
-    return match b {
-        Zero => Zero,
-        Succ(k) => match a {
-            Zero => Succ(k),
-            Succ(j) => gap(j, k),
-        },
-    }
-}
-
-theorem gapSum(b: Nat) where forall a: Nat, a <= b ==> a + gap(a, b) == b {
-    induction b {
-        Zero => intro(a) cases a {
-            Zero => intro(h) rfl,
-            Succ(j) => simp(Nat.less),
-        },
-        Succ(k), ih => intro(a) cases a {
-            Zero => intro(h) simp(gap, addZero),
-            Succ(j) => simp(Nat.less, gap, addSucc) intro(h) rw(ih),
-        },
-    }
-}
-
-theorem flip(a: Nat, b: Nat) where a == b ==> b == a {
-    intro(h)
-    rw(h)
-}
-
-theorem gapSplit(a: Nat, b: Nat) where a <= b ==> b == a + gap(a, b) {
-    intro(h)
-    apply flip
-    apply gapSum
+theorem tooFarBy<T: Ordered>(x: T, y: T, p: Bool) where (x + T.fromNat(Succ(Zero)) <= x ==> p == false) ==> x + T.fromNat(Succ(Zero)) <= y ==> y <= x ==> p == false {
+    intro(f, h, k)
+    apply f
+    apply T.reach
     exact h
-}
-
-theorem sumGaps(a: Nat, b: Nat, c: Nat, d: Nat, g: Nat, h: Nat) where b == a + g ==> d == c + h ==> a + c <= b + d {
-    intro(p, q)
-    rw(p, q, addMix)
-    apply atMostAdd
-}
-
-theorem sumBy(a: Nat, b: Nat, c: Nat, d: Nat) where b == a + gap(a, b) ==> d == c + gap(c, d) ==> a + c <= b + d {
-    apply sumGaps
-}
-
-theorem atMostSum(a: Nat, b: Nat, c: Nat, d: Nat) where a <= b ==> c <= d ==> a + c <= b + d {
-    intro(h, k)
-    apply sumBy
-    apply gapSplit
-    exact h
-    apply gapSplit
     exact k
 }
 
-theorem timesGap(k: Nat, a: Nat, b: Nat, g: Nat) where b == a + g ==> k * a <= k * b {
-    intro(h)
-    rw(h, mulAdd)
-    apply atMostAdd
+theorem tooFar<T: Ordered>(x: T, y: T, p: Bool) where x + T.fromNat(Succ(Zero)) <= y ==> y <= x ==> p == false {
+    apply tooFarBy
+    apply tooMany
 }
 
-theorem timesBy(k: Nat, a: Nat, b: Nat) where b == a + gap(a, b) ==> k * a <= k * b {
-    apply timesGap
-}
-
-theorem atMostTimes(k: Nat, a: Nat, b: Nat) where a <= b ==> k * a <= k * b {
-    intro(h)
-    apply timesBy
-    apply gapSplit
+theorem beforeSelf<T: Ordered>(a: T, p: Bool) where (a + T.fromNat(Succ(Zero)) <= a ==> p == false) ==> a < a ==> p == false {
+    intro(f, h)
+    apply f
+    apply T.next
     exact h
+}
+
+theorem atMostSelf<T: Ordered>(a: T) where a <= a {
+    cases a < a {
+        true (h) => apply beforeSelf apply tooMany exact h,
+        false (h) => apply falseOf exact h,
+    }
+}
+
+/// An equation as two orders: the first of the pair `omega` splits it into.
+theorem atMostOf<T: Ordered>(a: T, b: T) where a == b ==> a <= b {
+    intro(h)
+    rw(h, atMostSelf)
+}
+
+theorem atLeastOf<T: Ordered>(a: T, b: T) where a == b ==> b <= a {
+    intro(h)
+    rw(h, atMostSelf)
+}
+
+theorem shiftLeftBy<T: Ordered>(c: T, a: T, b: T) where c + a == a + c ==> c + b == b + c ==> a + c <= b + c ==> c + a <= c + b {
+    intro(h, k)
+    rw(h, k)
+    intro(p)
+    exact p
+}
+
+theorem atMostSumBy<T: Ordered>(a: T, b: T, c: T, d: T) where a + c <= b + c ==> b + c <= b + d ==> a + c <= b + d {
+    apply T.reach
+}
+
+theorem fromAbsurd(p: Bool) where true == false ==> p == true {
+    simp
+}
+
+theorem beforeOf<T: Ordered>(a: T, b: T) where a + T.fromNat(Succ(Zero)) <= b ==> a < b {
+    cases a < b {
+        true (h) => intro(k) exact h,
+        false (h) => intro(k) apply fromAbsurd apply tooFar exact k apply falseOf exact h,
+    }
+}
+
+theorem shiftLeft<T: Ordered>(c: T, a: T, b: T) where a <= b ==> c + a <= c + b {
+    intro(h)
+    apply shiftLeftBy
+    apply T.sumSwap
+    apply T.sumSwap
+    apply T.shift
+    exact h
+}
+
+theorem atMostSum<T: Ordered>(a: T, b: T, c: T, d: T) where a <= b ==> c <= d ==> a + c <= b + d {
+    intro(h, k)
+    apply atMostSumBy
+    apply T.shift
+    exact h
+    apply shiftLeft
+    exact k
+}
+
+theorem nextTimesLeft<T: Semiring>(k: Nat, a: T) where T.fromNat(Succ(k)) * a == T.fromNat(k) * a + a {
+    rw(T.numberNext, sumTimes, T.timesOne)
+}
+
+theorem atMostTimes<T: Ordered>(k: Nat, a: T, b: T) where a <= b ==> T.fromNat(k) * a <= T.fromNat(k) * b {
+    intro(h)
+    induction k {
+        Zero => simp(T.timesZero, atMostSelf),
+        Succ(j), ih => simp(nextTimesLeft) apply atMostSum exact ih exact h,
+    }
+}
+
+theorem climbs<T: Ordered>(a: T) where a <= a + T.fromNat(Succ(Zero)) {
+    apply T.loose
+    apply T.rise
+}
+
+theorem climbsTo<T: Ordered>(a: T, b: T) where a <= b ==> a <= b + T.fromNat(Succ(Zero)) {
+    intro(h)
+    apply T.reach
+    exact h
+    apply climbs
+}
+
+/// A number's value is not below zero's.
+theorem numberFloor<T: Ordered>(n: Nat) where T.fromNat(Zero) <= T.fromNat(n) {
+    induction n {
+        Zero => apply atMostSelf,
+        Succ(k), ih => rw(T.numberNext) apply climbsTo exact ih,
+    }
 }
 
 /// Orders a certificate may use, each a side at most the other.
 export type Facts = enum { NoFacts, Fact(Term, Term, Facts) }
 
 /// That each order of `fs` holds of the atoms of `ctx`.
-export fn holds(ctx: List<Nat>, fs: Facts) -> Prop {
+export fn holds<T: Ordered>(ctx: List<T>, fs: Facts) -> Prop {
     return match fs {
         NoFacts => true,
         Fact(a, b, r) => denote(ctx, a) <= denote(ctx, b) && holds(ctx, r),
@@ -536,31 +629,368 @@ fn highs(ks: List<Nat>, fs: Facts) -> Term {
     }
 }
 
-/// `omega`'s certificate of an order from others.
+/// `omega`'s certificate of an order from others: a weighted sum of them, or
+/// a weighted sum of them divided and rounded, which the rest may use.
 export type Cert = enum {
-    Sum(List<Nat>, Nat, Term),
-    Cut(List<Nat>, Nat, Nat, Term, Term, Term, Cert),
+    Sum(List<Nat>, Nat, Nat),
+    Cut(List<Nat>, Nat, Nat, Term, Term, Nat, Cert),
 }
 
 fn check(fs: Facts, low: Term, high: Term, c: Cert) -> Bool {
     return match c {
-        Sum(ks, k, s) => samePoly(norm(Plus(lows(ks, fs), Times(Num(k), Plus(high, Num(Succ(Zero)))))), norm(Plus(Plus(highs(ks, fs), Times(Num(k), low)), Plus(s, Num(Succ(Zero)))))),
-        Cut(ks, d, e, a, b, s, r) => e < d && samePoly(norm(Plus(highs(ks, fs), Plus(Times(Num(d), a), s))), norm(Plus(lows(ks, fs), Plus(Times(Num(d), b), Num(e))))) && check(Fact(a, b, fs), low, high, r),
+        Sum(ks, k, s) => samePoly(norm(Plus(lows(ks, fs), Times(Num(k), Plus(high, Num(Succ(Zero)))))), norm(Plus(Plus(highs(ks, fs), Times(Num(k), low)), Num(Succ(s))))),
+        Cut(ks, d, e, a, b, s, r) => e < d && samePoly(norm(Plus(highs(ks, fs), Plus(Times(Num(d), a), Num(s)))), norm(Plus(lows(ks, fs), Plus(Times(Num(d), b), Num(e))))) && check(Fact(a, b, fs), low, high, r),
     }
 }
 
-theorem weighed(ctx: List<Nat>, fs: Facts) where forall ks: List<Nat>, holds(ctx, fs) ==> denote(ctx, lows(ks, fs)) <= denote(ctx, highs(ks, fs)) {
+theorem weighed<T: Ordered>(ctx: List<T>, fs: Facts) where forall ks: List<Nat>, holds(ctx, fs) ==> denote(ctx, lows(ks, fs)) <= denote(ctx, highs(ks, fs)) {
     induction fs {
         NoFacts => intro(ks) cases ks {
-            Nil => intro(h) rfl,
-            Cons(k, r) => intro(h) rfl,
+            Nil => intro(h) simp(lows, highs, atMostSelf),
+            Cons(k, r) => intro(h) simp(lows, highs, atMostSelf),
         },
         Fact(a, b, t), ih => intro(ks) cases ks {
-            Nil => intro(h) rfl,
+            Nil => intro(h) simp(lows, highs, atMostSelf),
             Cons(k, r) => simp(holds, highs, lows, denote) intro(h) cases h {
                 intro(p, q) => apply atMostSum apply atMostTimes exact p apply ih exact q
             },
         },
+    }
+}
+
+/// A value is at most itself and a number.
+theorem raiseBy<T: Ordered>(x: T, y: T) where T.fromNat(Zero) + x == x ==> y + x == x + y ==> T.fromNat(Zero) + x <= y + x ==> x <= x + y {
+    intro(h, k)
+    rw(h, k)
+    intro(p)
+    exact p
+}
+
+theorem raise<T: Ordered>(x: T, n: Nat) where x <= x + T.fromNat(n) {
+    apply raiseBy
+    apply T.sumZero
+    apply T.sumSwap
+    apply T.shift
+    apply numberFloor
+}
+
+theorem nextRaiseBy<T: Ordered>(r: T, s: Nat) where T.fromNat(Succ(s)) == T.fromNat(s) + T.fromNat(Succ(Zero)) ==> (r + T.fromNat(Succ(Zero))) + T.fromNat(s) == r + (T.fromNat(s) + T.fromNat(Succ(Zero))) ==> r + T.fromNat(Succ(Zero)) <= (r + T.fromNat(Succ(Zero))) + T.fromNat(s) ==> r + T.fromNat(Succ(Zero)) <= r + T.fromNat(Succ(s)) {
+    intro(h, k)
+    rw(h, k)
+    intro(p)
+    exact p
+}
+
+theorem swapLast<T: Semiring>(r: T, n: T, o: T) where (r + o) + n == r + (n + o) {
+    simp(T.sumGroup)
+    apply addSame
+    apply T.sumSwap
+}
+
+theorem nextRaise<T: Ordered>(r: T, s: Nat) where r + T.fromNat(Succ(Zero)) <= r + T.fromNat(Succ(s)) {
+    apply nextRaiseBy
+    apply T.numberNext
+    apply swapLast
+    apply raise
+}
+
+theorem tooFewBy<T: Ordered>(r: T, x: T, p: Bool) where r + T.fromNat(Succ(Zero)) <= r + x ==> r + x <= r ==> p == false {
+    apply tooFar
+}
+
+/// Nothing is at least itself and the number after `s`.
+theorem tooFew<T: Ordered>(r: T, s: Nat, p: Bool) where r + T.fromNat(Succ(s)) <= r ==> p == false {
+    apply tooFewBy
+    apply nextRaise
+}
+
+theorem overshoot<T: Ordered>(l: T, r: T, s: Nat, p: Bool) where l == r + T.fromNat(Succ(s)) ==> l <= r ==> p == false {
+    intro(h)
+    rw(h)
+    apply tooFew
+}
+
+/// `low <= high` where `k` negated copies of it and the facts, `l <= h`,
+/// add up to a sum less than itself.
+theorem sumOf<T: Ordered>(l: T, h: T, k: Nat, low: T, high: T, s: Nat) where l + T.fromNat(k) * (high + T.fromNat(Succ(Zero))) == h + T.fromNat(k) * low + T.fromNat(Succ(s)) ==> l <= h ==> low <= high {
+    cases high < low {
+        true (e) => intro(p, q) apply overshoot exact p apply atMostSum exact q apply atMostTimes apply T.next exact e,
+        false (e) => intro(p, q) apply falseOf exact e,
+    }
+}
+
+theorem numberStepBy<T: Ordered>(m: Nat, n: Nat) where T.fromNat(Succ(m)) == T.fromNat(m) + T.fromNat(Succ(Zero)) ==> T.fromNat(Succ(n)) == T.fromNat(n) + T.fromNat(Succ(Zero)) ==> T.fromNat(m) + T.fromNat(Succ(Zero)) <= T.fromNat(n) + T.fromNat(Succ(Zero)) ==> T.fromNat(Succ(m)) <= T.fromNat(Succ(n)) {
+    intro(h, k)
+    rw(h, k)
+    intro(p)
+    exact p
+}
+
+theorem numberStep<T: Ordered>(m: Nat, n: Nat) where T.fromNat(m) <= T.fromNat(n) ==> T.fromNat(Succ(m)) <= T.fromNat(Succ(n)) {
+    intro(h)
+    apply numberStepBy
+    apply T.numberNext
+    apply T.numberNext
+    apply T.shift
+    exact h
+}
+
+/// Each number's value is at least the next one's after any before it.
+theorem numberOrder<T: Ordered>(d: Nat) where forall e: Nat, e < d ==> T.fromNat(Succ(e)) <= T.fromNat(d) {
+    induction d {
+        Zero => intro(e) cases e {
+            Zero => simp(Nat.less),
+            Succ(j) => simp(Nat.less),
+        },
+        Succ(k), ih => intro(e) cases e {
+            Zero => intro(h) apply numberStep apply numberFloor,
+            Succ(j) => simp(Nat.less) intro(h) apply numberStep apply ih exact h,
+        },
+    }
+}
+
+theorem upToBy<T: Ordered>(d: Nat, b: T, e: Nat) where T.fromNat(Succ(e)) == T.fromNat(e) + T.fromNat(Succ(Zero)) ==> T.fromNat(d) * b + T.fromNat(Succ(e)) <= T.fromNat(d) * b + T.fromNat(d) ==> T.fromNat(d) * b + T.fromNat(e) + T.fromNat(Succ(Zero)) <= T.fromNat(d) * (b + T.fromNat(Succ(Zero))) {
+    intro(h)
+    rw(h)
+    simp(T.timesSum, onceRight, T.sumGroup)
+    intro(p)
+    exact p
+}
+
+theorem upTo<T: Ordered>(d: Nat, b: T, e: Nat) where e < d ==> T.fromNat(d) * b + T.fromNat(e) + T.fromNat(Succ(Zero)) <= T.fromNat(d) * (b + T.fromNat(Succ(Zero))) {
+    intro(h)
+    apply upToBy
+    apply T.numberNext
+    apply shiftLeft
+    apply numberOrder
+    exact h
+}
+
+theorem climbBy<T: Ordered>(n: T, a: T, s: Nat) where n <= a ==> a <= a + T.fromNat(s) ==> n <= a + T.fromNat(s) {
+    apply T.reach
+}
+
+theorem climb<T: Ordered>(n: T, m: T, a: T, s: Nat) where n <= m ==> m <= a ==> n <= a + T.fromNat(s) {
+    intro(h, k)
+    apply climbBy
+    apply T.reach
+    exact h
+    exact k
+    apply raise
+}
+
+theorem nextScaledBy<T: Ordered>(d: Nat, b: T, e: Nat, a: T, s: Nat) where T.fromNat(d) * b + T.fromNat(e) + T.fromNat(Succ(Zero)) <= T.fromNat(d) * (b + T.fromNat(Succ(Zero))) ==> T.fromNat(d) * (b + T.fromNat(Succ(Zero))) <= T.fromNat(d) * a ==> T.fromNat(d) * b + T.fromNat(e) + T.fromNat(Succ(Zero)) <= T.fromNat(d) * a + T.fromNat(s) {
+    intro(h, k)
+    apply climb
+    exact h
+    exact k
+}
+
+theorem nextScaled<T: Ordered>(d: Nat, b: T, e: Nat, a: T, s: Nat) where e < d ==> b < a ==> T.fromNat(d) * b + T.fromNat(e) + T.fromNat(Succ(Zero)) <= T.fromNat(d) * a + T.fromNat(s) {
+    intro(h, k)
+    apply nextScaledBy
+    apply upTo
+    exact h
+    apply atMostTimes
+    apply T.next
+    exact k
+}
+
+theorem sumNextBy<T: Ordered>(l: T, s: T, y: T) where l + (y + T.fromNat(Succ(Zero))) <= s ==> l + y + T.fromNat(Succ(Zero)) <= s {
+    simp(T.sumGroup)
+    intro(h)
+    exact h
+}
+
+/// Where `h` is at least `l`, `h + x` equals `l + y` only for an `x` at most `y`.
+theorem cancelledBy<T: Ordered>(m: T, n: T, p: Bool) where n == m ==> m + T.fromNat(Succ(Zero)) <= n ==> p == false {
+    intro(e, a)
+    apply tooFar
+    exact a
+    apply atMostOf
+    exact e
+}
+
+theorem cancelled<T: Ordered>(l: T, h: T, x: T, y: T, p: Bool) where l <= h ==> y + T.fromNat(Succ(Zero)) <= x ==> h + x == l + y ==> p == false {
+    intro(a, b, e)
+    apply cancelledBy
+    exact e
+    apply sumNextBy
+    apply atMostSum
+    exact a
+    exact b
+}
+
+theorem cutOf<T: Ordered>(l: T, h: T, d: Nat, e: Nat, a: T, b: T, s: Nat) where e < d ==> h + (T.fromNat(d) * a + T.fromNat(s)) == l + (T.fromNat(d) * b + T.fromNat(e)) ==> l <= h ==> a <= b {
+    cases b < a {
+        true (k) => intro(p, q, r) apply cancelled exact r apply nextScaled exact p exact k exact q,
+        false (k) => intro(p, q, r) apply falseOf exact k,
+    }
+}
+
+/// Two terms of one normal form give what the equation of their values does.
+theorem viaRing<T: Semiring>(ctx: List<T>, a: Term, b: Term, x: Bool, y: Bool) where (denote(ctx, a) == denote(ctx, b) ==> x == false ==> y == false) ==> samePoly(norm(a), norm(b)) == true ==> x == false ==> y == false {
+    intro(f, h)
+    apply f
+    apply ringOf
+    exact h
+}
+
+theorem sumTerms<T: Ordered>(ctx: List<T>, l: Term, h: Term, k: Nat, low: Term, high: Term, s: Nat) where denote(ctx, Plus(l, Times(Num(k), Plus(high, Num(Succ(Zero)))))) == denote(ctx, Plus(Plus(h, Times(Num(k), low)), Num(Succ(s)))) ==> denote(ctx, l) <= denote(ctx, h) ==> denote(ctx, low) <= denote(ctx, high) {
+    simp(denote)
+    apply sumOf
+}
+
+theorem cutTerms<T: Ordered>(ctx: List<T>, l: Term, h: Term, d: Nat, e: Nat, a: Term, b: Term, s: Nat) where e < d ==> denote(ctx, Plus(h, Plus(Times(Num(d), a), Num(s)))) == denote(ctx, Plus(l, Plus(Times(Num(d), b), Num(e)))) ==> denote(ctx, l) <= denote(ctx, h) ==> denote(ctx, a) <= denote(ctx, b) {
+    simp(denote)
+    apply cutOf
+}
+
+theorem sumFrom<T: Ordered>(ctx: List<T>, l: Term, h: Term, k: Nat, low: Term, high: Term, s: Nat) where samePoly(norm(Plus(l, Times(Num(k), Plus(high, Num(Succ(Zero)))))), norm(Plus(Plus(h, Times(Num(k), low)), Num(Succ(s))))) == true ==> denote(ctx, l) <= denote(ctx, h) ==> denote(ctx, low) <= denote(ctx, high) {
+    apply viaRing
+    apply sumTerms
+}
+
+theorem cutFrom<T: Ordered>(ctx: List<T>, l: Term, h: Term, d: Nat, e: Nat, a: Term, b: Term, s: Nat) where e < d ==> samePoly(norm(Plus(h, Plus(Times(Num(d), a), Num(s)))), norm(Plus(l, Plus(Times(Num(d), b), Num(e))))) == true ==> denote(ctx, l) <= denote(ctx, h) ==> denote(ctx, a) <= denote(ctx, b) {
+    intro(p)
+    apply viaRing
+    apply cutTerms
+    exact p
+}
+
+/// `omega`'s certificate: where each of `fs` holds and `check` accepts `c`,
+/// `low` is at most `high`.
+theorem orderOf<T: Ordered>(ctx: List<T>, low: Term, high: Term, c: Cert) where forall fs: Facts, check(fs, low, high, c) == true ==> holds(ctx, fs) ==> denote(ctx, low) <= denote(ctx, high) {
+    induction c {
+        Sum(ks, k, s) => intro(fs) simp(check) intro(h, g) apply sumFrom exact h apply weighed exact g,
+        Cut(ks, d, e, a, b, s, r), ih => intro(fs) simp(check) intro(h, g) cases h {
+            intro(u, v) => cases u {
+                intro(x, y) => apply ih exact v simp(holds) apply intro apply cutFrom exact x exact y apply weighed exact g exact g
+            }
+        },
+    }
+}
+
+/// A `Bool` that is not `false` is `true`, and the other way round.
+theorem trueOf(p: Bool) where p != false ==> p == true {
+    cases p {
+        true => intro(h) rfl,
+        false => simp,
+    }
+}
+
+theorem notFalseOf(p: Bool) where p == true ==> p != false {
+    cases p {
+        true => intro(h) simp,
+        false => simp,
+    }
+}
+
+theorem notTrueOf(p: Bool) where p == false ==> p != true {
+    cases p {
+        true => simp,
+        false => intro(h) simp,
+    }
+}
+
+/// The laws `omega` applies by name.
+theorem nextOf<T: Ordered>(a: T, b: T) where a < b ==> a + T.fromNat(Succ(Zero)) <= b {
+    apply T.next
+}
+
+theorem meetOf<T: Ordered>(a: T, b: T) where a <= b ==> b <= a ==> a == b {
+    apply T.meet
+}
+
+theorem plusSame(c: Nat, a: Nat, b: Nat) where a == b ==> c + a == c + b {
+    intro(h)
+    rw(h)
+}
+
+theorem addZero(a: Nat) where Zero + a == a {
+    induction a {
+        Zero => rfl,
+        Succ(n), ih => simp(Nat.add, ih),
+    }
+}
+
+theorem addSucc(a: Nat, b: Nat) where Succ(a) + b == Succ(a + b) {
+    induction b {
+        Zero => rfl,
+        Succ(n), ih => simp(Nat.add, ih),
+    }
+}
+
+theorem addComm(a: Nat, b: Nat) where a + b == b + a {
+    induction b {
+        Zero => simp(Nat.add, addZero),
+        Succ(n), ih => simp(Nat.add, addSucc, ih),
+    }
+}
+
+theorem addAssoc(a: Nat, b: Nat, c: Nat) where (a + b) + c == a + (b + c) {
+    induction c {
+        Zero => rfl,
+        Succ(n), ih => simp(Nat.add, ih),
+    }
+}
+
+theorem mulZero(a: Nat) where Zero * a == Zero {
+    induction a {
+        Zero => rfl,
+        Succ(n), ih => simp(Nat.mul, ih, Nat.add),
+    }
+}
+
+theorem mulSucc(a: Nat, b: Nat) where Succ(a) * b == a * b + b {
+    induction b {
+        Zero => rfl,
+        Succ(n), ih => simp(Nat.mul, ih, Nat.add, addAssoc) apply plusSame apply addComm,
+    }
+}
+
+theorem mulComm(a: Nat, b: Nat) where a * b == b * a {
+    induction b {
+        Zero => simp(Nat.mul, mulZero),
+        Succ(n), ih => simp(Nat.mul, mulSucc, ih),
+    }
+}
+
+theorem addSwap(a: Nat, b: Nat, c: Nat) where a + (b + c) == b + (a + c) {
+    induction c {
+        Zero => simp(Nat.add) apply addComm,
+        Succ(n), ih => simp(Nat.add, ih),
+    }
+}
+
+theorem addMix(a: Nat, b: Nat, c: Nat, d: Nat) where (a + b) + (c + d) == (a + c) + (b + d) {
+    simp(addAssoc)
+    apply plusSame
+    apply addSwap
+}
+
+theorem mulAdd(a: Nat, b: Nat, c: Nat) where a * (b + c) == a * b + a * c {
+    induction c {
+        Zero => rfl,
+        Succ(n), ih => simp(Nat.add, Nat.mul, ih, addAssoc),
+    }
+}
+
+theorem mulAssoc(a: Nat, b: Nat, c: Nat) where (a * b) * c == a * (b * c) {
+    induction c {
+        Zero => rfl,
+        Succ(n), ih => simp(Nat.mul, ih, mulAdd),
+    }
+}
+
+theorem mulOne(a: Nat) where Succ(Zero) * a == a {
+    simp(mulSucc, mulZero, addZero)
+}
+
+theorem noneBelow(a: Nat) where Zero <= a {
+    cases a {
+        Zero => rfl,
+        Succ(n) => rfl,
     }
 }
 
@@ -604,182 +1034,6 @@ theorem lessNext(a: Nat) where a < Succ(a) {
     }
 }
 
-theorem atMostSelf(a: Nat) where a <= a {
-    induction a {
-        Zero => rfl,
-        Succ(n), ih => simp(Nat.less, ih),
-    }
-}
-
-/// A number is not at least the one after it.
-theorem tooMany(x: Nat, y: Nat, p: Bool) where x == y ==> Succ(y) <= x ==> p == false {
-    intro(h)
-    rw(h, lessNext)
-}
-
-theorem upToBy(x: Nat, d: Nat, e: Nat) where Succ(e) <= d ==> Succ(x + e) <= x + d {
-    intro(h)
-    induction x {
-        Zero => simp(addZero, h),
-        Succ(n), ih => simp(addSucc, Nat.less, ih),
-    }
-}
-
-theorem upTo(d: Nat, b: Nat, e: Nat) where e < d ==> Succ(d * b + e) <= d * Succ(b) {
-    intro(h)
-    simp(Nat.mul)
-    apply upToBy
-    apply notBefore
-    exact h
-}
-
-theorem climb(n: Nat, m: Nat, a: Nat, s: Nat) where n <= m ==> m <= a ==> n <= a + s {
-    intro(h, k)
-    apply atMostTrans
-    exact h
-    apply atMostTrans
-    exact k
-    apply atMostAdd
-}
-
-theorem nextBy(d: Nat, b: Nat, e: Nat, a: Nat, s: Nat) where Succ(d * b + e) <= d * Succ(b) ==> d * Succ(b) <= d * a ==> Succ(d * b + e) <= d * a + s {
-    intro(h, k)
-    apply climb
-    exact h
-    exact k
-}
-
-theorem nextTimes(d: Nat, b: Nat, e: Nat, a: Nat, s: Nat) where e < d ==> b < a ==> Succ(d * b + e) <= d * a + s {
-    intro(h, k)
-    apply nextBy
-    apply upTo
-    exact h
-    apply atMostTimes
-    apply notBefore
-    exact k
-}
-
-theorem sumNextBy(l: Nat, s: Nat, y: Nat) where l + Succ(y) <= s ==> Succ(l + y) <= s {
-    simp(Nat.add)
-    intro(h)
-    exact h
-}
-
-theorem sumNext(l: Nat, h: Nat, x: Nat, y: Nat) where l <= h ==> Succ(y) <= x ==> Succ(l + y) <= h + x {
-    intro(a, b)
-    apply sumNextBy
-    apply atMostSum
-    exact a
-    exact b
-}
-
-/// Where `h` is at least `l`, `h + x` equals `l + y` only for an `x` at most `y`.
-theorem cancelled(l: Nat, h: Nat, x: Nat, y: Nat, p: Bool) where l <= h ==> Succ(y) <= x ==> h + x == l + y ==> p == false {
-    intro(a, b, e)
-    apply tooMany
-    exact e
-    apply sumNext
-    exact a
-    exact b
-}
-
-theorem falseOf(p: Bool) where p != true ==> p == false {
-    cases p {
-        true => simp,
-        false => intro(h) rfl,
-    }
-}
-
-theorem cutBy(l: Nat, h: Nat, d: Nat, e: Nat, a: Nat, b: Nat, s: Nat) where e < d ==> h + (d * a + s) == l + (d * b + e) ==> l <= h ==> a <= b {
-    cases b < a {
-        true (k) => intro(p, q, r) apply cancelled exact r apply nextTimes exact p exact k exact q,
-        false (k) => intro(p, q, r) apply falseOf exact k,
-    }
-}
-
-/// A number is not at most one below it.
-theorem tooFew(r: Nat, s: Nat, l: Nat, p: Bool) where l == Succ(r + s) ==> l <= r ==> p == false {
-    intro(h)
-    rw(h, lessAdd)
-}
-
-/// `low <= high` where `k` negated copies of it and the facts, `l <= h`,
-/// add up to a sum less than itself.
-theorem sumOf(l: Nat, h: Nat, k: Nat, low: Nat, high: Nat, s: Nat) where l + k * (high + Succ(Zero)) == h + k * low + (s + Succ(Zero)) ==> l <= h ==> low <= high {
-    cases high < low {
-        true (e) => simp(Nat.add) intro(p, q) apply tooFew exact p apply atMostSum exact q apply atMostTimes apply notBefore exact e,
-        false (e) => intro(p, q) apply falseOf exact e,
-    }
-}
-
-/// Two terms of one normal form give what the equation of their numbers does.
-theorem viaRing(ctx: List<Nat>, a: Term, b: Term, x: Bool, y: Bool) where (denote(ctx, a) == denote(ctx, b) ==> x == false ==> y == false) ==> samePoly(norm(a), norm(b)) == true ==> x == false ==> y == false {
-    intro(f, h)
-    apply f
-    apply ringOf
-    exact h
-}
-
-theorem sumTerms(ctx: List<Nat>, l: Term, h: Term, k: Nat, low: Term, high: Term, s: Term) where denote(ctx, Plus(l, Times(Num(k), Plus(high, Num(Succ(Zero)))))) == denote(ctx, Plus(Plus(h, Times(Num(k), low)), Plus(s, Num(Succ(Zero))))) ==> denote(ctx, l) <= denote(ctx, h) ==> denote(ctx, low) <= denote(ctx, high) {
-    simp(denote)
-    apply sumOf
-}
-
-theorem cutTerms(ctx: List<Nat>, l: Term, h: Term, d: Nat, e: Nat, a: Term, b: Term, s: Term) where e < d ==> denote(ctx, Plus(h, Plus(Times(Num(d), a), s))) == denote(ctx, Plus(l, Plus(Times(Num(d), b), Num(e)))) ==> denote(ctx, l) <= denote(ctx, h) ==> denote(ctx, a) <= denote(ctx, b) {
-    simp(denote)
-    apply cutBy
-}
-
-theorem sumFrom(ctx: List<Nat>, l: Term, h: Term, k: Nat, low: Term, high: Term, s: Term) where samePoly(norm(Plus(l, Times(Num(k), Plus(high, Num(Succ(Zero)))))), norm(Plus(Plus(h, Times(Num(k), low)), Plus(s, Num(Succ(Zero)))))) == true ==> denote(ctx, l) <= denote(ctx, h) ==> denote(ctx, low) <= denote(ctx, high) {
-    apply viaRing
-    apply sumTerms
-}
-
-theorem cutFrom(ctx: List<Nat>, l: Term, h: Term, d: Nat, e: Nat, a: Term, b: Term, s: Term) where e < d ==> samePoly(norm(Plus(h, Plus(Times(Num(d), a), s))), norm(Plus(l, Plus(Times(Num(d), b), Num(e))))) == true ==> denote(ctx, l) <= denote(ctx, h) ==> denote(ctx, a) <= denote(ctx, b) {
-    intro(p)
-    apply viaRing
-    apply cutTerms
-    exact p
-}
-
-/// `omega`'s certificate: where each of `fs` holds and `check` accepts `c`,
-/// `low` is at most `high`.
-theorem orderOf(ctx: List<Nat>, low: Term, high: Term, c: Cert) where forall fs: Facts, check(fs, low, high, c) == true ==> holds(ctx, fs) ==> denote(ctx, low) <= denote(ctx, high) {
-    induction c {
-        Sum(ks, k, s) => intro(fs) simp(check) intro(h, g) apply sumFrom exact h apply weighed exact g,
-        Cut(ks, d, e, a, b, s, r), ih => intro(fs) simp(check) intro(h, g) cases h {
-            intro(u, v) => cases u {
-                intro(x, y) => apply ih exact v simp(holds) apply intro apply cutFrom exact x exact y apply weighed exact g exact g
-            }
-        },
-    }
-}
-
-/// An equation as two orders: the first of the pair `omega` splits it into.
-theorem atMostOf(a: Nat, b: Nat) where a == b ==> a <= b {
-    intro(h)
-    rw(h, atMostSelf)
-}
-
-theorem atLeastOf(a: Nat, b: Nat) where a == b ==> b <= a {
-    intro(h)
-    rw(h, atMostSelf)
-}
-
-theorem beforeOf(a: Nat) where forall b: Nat, Succ(a) <= b ==> a < b {
-    induction a {
-        Zero => intro(b) cases b {
-            Zero => simp(Nat.less),
-            Succ(k) => intro(h) rfl,
-        },
-        Succ(n), ih => intro(b) cases b {
-            Zero => simp(Nat.less),
-            Succ(k) => simp(Nat.less) apply ih,
-        },
-    }
-}
-
-/// Two numbers each at most the other are equal.
 theorem antisym(a: Nat) where forall b: Nat, a <= b ==> b <= a ==> a == b {
     induction a {
         Zero => intro(b) cases b {
@@ -793,24 +1047,95 @@ theorem antisym(a: Nat) where forall b: Nat, a <= b ==> b <= a ==> a == b {
     }
 }
 
-/// A `Bool` that is not `false` is `true`, and the other way round.
-theorem trueOf(p: Bool) where p != false ==> p == true {
-    cases p {
-        true => intro(h) rfl,
-        false => simp,
+theorem natLoose(a: Nat) where forall b: Nat, a < b ==> a <= b {
+    induction a {
+        Zero => intro(b, h) apply noneBelow,
+        Succ(n), ih => intro(b) cases b {
+            Zero => simp(Nat.less),
+            Succ(k) => simp(Nat.less) apply ih,
+        },
     }
 }
 
-theorem notFalseOf(p: Bool) where p == true ==> p != false {
-    cases p {
-        true => intro(h) simp,
-        false => simp,
+theorem natShift(a: Nat, b: Nat, c: Nat) where a <= b ==> a + c <= b + c {
+    intro(h)
+    induction c {
+        Zero => simp(Nat.add) exact h,
+        Succ(k), ih => simp(Nat.add, Nat.less) exact ih,
     }
 }
 
-theorem notTrueOf(p: Bool) where p == false ==> p != true {
-    cases p {
-        true => simp,
-        false => intro(h) simp,
+impl Semiring for Nat {
+    theorem sumSwap {
+        apply addComm
+    }
+
+    theorem sumGroup {
+        apply addAssoc
+    }
+
+    theorem sumZero {
+        simp(Nat.fromNat, addZero)
+    }
+
+    theorem timesSwap {
+        apply mulComm
+    }
+
+    theorem timesGroup {
+        apply mulAssoc
+    }
+
+    theorem timesSum {
+        apply mulAdd
+    }
+
+    theorem timesZero {
+        simp(Nat.fromNat, mulZero)
+    }
+
+    theorem timesOne {
+        simp(Nat.fromNat, mulOne)
+    }
+
+    theorem numberNext {
+        rfl
+    }
+}
+
+impl Ordered for Nat {
+    theorem loose {
+        apply natLoose
+    }
+
+    theorem reach {
+        intro(h)
+        apply atMostTrans
+        exact h
+    }
+
+    theorem shift {
+        apply natShift
+    }
+
+    theorem next {
+        simp(Nat.fromNat, Nat.add)
+        apply notBefore
+    }
+
+    theorem rise {
+        simp(Nat.fromNat, Nat.add)
+        apply lessNext
+    }
+
+    theorem meet {
+        apply antisym
+    }
+}
+
+impl Natural for Nat {
+    theorem floor {
+        simp(Nat.fromNat)
+        apply noneBelow
     }
 }

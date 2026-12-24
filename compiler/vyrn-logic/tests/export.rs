@@ -139,10 +139,11 @@ fn std_logic_rechecks() {
 
 /// The images the compiler embeds, which `vyrn-cli`'s `logicimages` test
 /// writes from the exports over std/logic's types declared from Vyrn source.
-const IMAGES: [&str; 5] = [
+const IMAGES: [&str; 6] = [
     "base.image",
     "cert.image",
     "prove.image",
+    "proofs.image",
     "toy.image",
     "seq.image",
 ];
@@ -201,11 +202,11 @@ fn std_logic_is_the_export_of_its_source() {
     }
 }
 
-/// The image the elaborator embeds, written back as an export, checks to
+/// The image a theorem's export reads, written back as an export, checks to
 /// the same constants: the writer is the reader's inverse up to binder names.
 #[test]
 fn an_image_writes_back_as_its_export() {
-    for image_file in ["prove.image"] {
+    for image_file in ["proofs.image"] {
         let kept = std::fs::read(logic_dir().join(image_file)).expect("the committed image");
         let env = image::load(&kept).expect("the committed image loads");
         let roots: Vec<_> = env.consts().iter().map(|c| c.name).collect();

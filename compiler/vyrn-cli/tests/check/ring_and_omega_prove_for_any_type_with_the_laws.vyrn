@@ -1,0 +1,20 @@
+// `ring` and `omega` rest on the laws std/arith's protocols state, not on
+// `Nat`: under a bound they prove for every type that has them.
+import { Natural, Ordered, Semiring } from "std/arith"
+
+theorem spread<T: Semiring>(a: T, b: T) where (a + b) * (a + b) == a * a + 2 * (a * b) + b * b {
+    ring
+}
+
+theorem step<T: Ordered>(a: T, b: T, c: T) where a <= b ==> b < c ==> a + 1 <= c {
+    intro(h, k)
+    omega
+}
+
+theorem grows<T: Natural>(a: T, b: T) where a <= a + b {
+    omega
+}
+
+fn main() -> Int64 {
+    return 0
+}

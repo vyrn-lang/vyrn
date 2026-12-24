@@ -1,0 +1,4 @@
+ring_and_omega_need_the_types_laws.vyrn:15:9: theorem `grows` is not proved: `omega` finds no linear proof, at the goal `T: Ordered, a: T, b: T |- a <= a + b`
+ring_and_omega_need_the_types_laws.vyrn:19:9: theorem `order` is not proved: `omega` needs the bound `T: Ordered`, std/arith's, at the goal `T: Semiring, a: T |- a + 0 == a`
+ring_and_omega_need_the_types_laws.vyrn:23:9: theorem `swap` is not proved: `ring` needs the bound `T: Semiring`, std/arith's, at the goal `T: Add, a: T, b: T |- a + b == b + a`
+ring_and_omega_need_the_types_laws.vyrn:27:9: theorem `kept` is not proved: `ring` needs an impl of std/arith's `Semiring` for `Plain`, at the goal `a: Plain, b: Plain |- a + b == b + a`
