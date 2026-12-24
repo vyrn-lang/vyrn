@@ -17,9 +17,9 @@
 //     declared as data and reconciled by value after each render.
 //
 // Handler ABI (locked): every handler is `export extern fn name(arg: String)`.
-//   click / keydown  -> the element's `data-arg-<type>` payload
 //   input / change   -> the control's current value
 //   submit           -> the payload, and `preventDefault()` is called
+//   any other event  -> the element's `data-arg-<type>` payload
 // Handlers parse/validate their own arg — the same boundary discipline as the
 // rest of Vyrn.
 //
@@ -276,8 +276,8 @@ export function patchPageView(view, json) {
 // The runtime instance.
 // ---------------------------------------------------------------------------
 export async function mount(wasmBytes, mountEl, opts = {}) {
-  const { effects = {}, ...runHooks } = opts;
-  const result = await runVyrn(wasmBytes, runHooks);
+  const { effects = {}, onStderr = (text) => console.error(text), ...runHooks } = opts;
+  const result = await runVyrn(wasmBytes, { onStderr, ...runHooks });
   const exports = result.exports;
   for (const name of ["vyrnPatch", "vyrnView"]) {
     if (typeof exports[name] !== "function") {
@@ -288,28 +288,60 @@ export async function mount(wasmBytes, mountEl, opts = {}) {
   const effectRegistry = { ...effects };
   const activeEffects = new Map(); // domNode -> { name, cleanup }
   const activeSubs = new Map(); // subKey -> teardown fn
-  const wiredEvents = new Map(); // event type -> the delegated root listener
+  const wiredEvents = new Map(); // event type -> teardown of its listeners
   let rootDom = null; // the single mounted DOM node, which path [] resolves to
   let destroyed = false;
 
-  // --- invoke an exported handler, then re-render -------------------------
-  function invoke(handler, arg) {
-    const fn = exports[handler];
-    if (typeof fn !== "function") {
-      console.warn(`vyrn-dom: no exported handler \`${handler}\``);
-      return;
+  // --- the render loop ----------------------------------------------------
+  // One job at a time. A patch and an effect can make the browser fire an event
+  // (`blur` when the focused element goes, `focus` from an effect), and its
+  // handler waits until the DOM holds the whole view it belongs to.
+  const jobs = [];
+  let busy = false;
+  function run(job) {
+    if (destroyed) return;
+    jobs.push(job);
+    if (busy) return;
+    busy = true;
+    try {
+      while (jobs.length > 0) jobs.shift()();
+    } finally {
+      busy = false;
+      jobs.length = 0;
     }
-    fn(String(arg));
-    rerender();
+  }
+
+  function render() {
+    if (destroyed) return;
+    patchTick();
+    runEffects();
+    syncSubs();
+  }
+
+  function rerender() {
+    run(render);
+  }
+
+  function invoke(handler, arg) {
+    run(() => {
+      if (typeof exports[handler] !== "function") {
+        console.warn(`vyrn-dom: no exported handler \`${handler}\``);
+        return;
+      }
+      exports[handler](String(arg));
+      render();
+    });
   }
 
   // --- delegated events ---------------------------------------------------
+  // One listener per event type on the mount root. It listens on the way down
+  // for an event that does not bubble (`focus`, `mouseenter`, `load`), which
+  // belongs to its target alone, and on the way up for the rest.
   function ensureDelegated(type) {
     if (wiredEvents.has(type)) return;
-    const listener = (ev) => {
-      for (let n = ev.target; n && n !== mountEl.parentNode; n = n.parentNode) {
+    const hear = (ev, last) => {
+      for (let n = ev.target; n && n !== last; n = n.parentNode) {
         if (n.nodeType === 1 && n.hasAttribute(`data-on-${type}`)) {
-          const handler = n.getAttribute(`data-on-${type}`);
           let arg;
           if (type === "input" || type === "change") {
             arg = n.value != null ? String(n.value) : "";
@@ -317,13 +349,19 @@ export async function mount(wasmBytes, mountEl, opts = {}) {
             arg = n.getAttribute(`data-arg-${type}`) || "";
           }
           if (type === "submit") ev.preventDefault();
-          invoke(handler, arg);
+          invoke(n.getAttribute(`data-on-${type}`), arg);
           return;
         }
       }
     };
-    wiredEvents.set(type, listener);
-    mountEl.addEventListener(type, listener);
+    const down = (ev) => ev.bubbles || hear(ev, ev.target.parentNode);
+    const up = (ev) => ev.bubbles && hear(ev, mountEl.parentNode);
+    mountEl.addEventListener(type, down, true);
+    mountEl.addEventListener(type, up);
+    wiredEvents.set(type, () => {
+      mountEl.removeEventListener(type, down, true);
+      mountEl.removeEventListener(type, up);
+    });
   }
 
   // --- the patch protocol -------------------------------------------------
@@ -379,28 +417,22 @@ export async function mount(wasmBytes, mountEl, opts = {}) {
   // --- effects (imperative escape hatch) ----------------------------------
   // The view tree never reaches JS (only ops do), so effects are keyed off the
   // LIVE DOM — inserts, removes, and replaces that add/drop a `data-effect`
-  // element fire the registry both ways by construction.
+  // element fire the registry both ways by construction. A changed name ends the
+  // old effect and starts the new one.
   function runEffects() {
     const seen = new Map();
-    if (rootDom && rootDom.nodeType === 1 && rootDom.hasAttribute("data-effect")) {
-      seen.set(rootDom, rootDom.getAttribute("data-effect"));
-    }
-    const scope = rootDom && rootDom.querySelectorAll ? rootDom : mountEl;
-    for (const el of scope.querySelectorAll("[data-effect]")) {
+    for (const el of mountEl.querySelectorAll("[data-effect]")) {
       seen.set(el, el.getAttribute("data-effect"));
     }
-    for (const [dom, name] of seen) {
-      if (!activeEffects.has(dom)) {
-        const reg = effectRegistry[name];
-        const cleanup = typeof reg === "function" ? reg(dom) : null;
-        activeEffects.set(dom, { name, cleanup });
-      }
+    for (const [dom, { name, cleanup }] of [...activeEffects]) {
+      if (seen.get(dom) === name) continue;
+      activeEffects.delete(dom);
+      if (typeof cleanup === "function") cleanup(dom);
     }
-    for (const [dom, info] of [...activeEffects]) {
-      if (!seen.has(dom)) {
-        if (typeof info.cleanup === "function") info.cleanup(dom);
-        activeEffects.delete(dom);
-      }
+    for (const [dom, name] of seen) {
+      if (activeEffects.has(dom)) continue;
+      const effect = effectRegistry[name];
+      activeEffects.set(dom, { name, cleanup: typeof effect === "function" ? effect(dom) : null });
     }
   }
 
@@ -429,13 +461,7 @@ export async function mount(wasmBytes, mountEl, opts = {}) {
   }
   function syncSubs() {
     if (typeof exports.vyrnSubs !== "function") return;
-    let list;
-    try {
-      list = JSON.parse(exports.vyrnSubs());
-    } catch {
-      return;
-    }
-    const next = (list || []).map(parseSub).filter(Boolean);
+    const next = JSON.parse(exports.vyrnSubs()).map(parseSub).filter(Boolean);
     const nextKeys = new Set(next.map(subKey));
     for (const s of next) {
       const k = subKey(s);
@@ -449,36 +475,26 @@ export async function mount(wasmBytes, mountEl, opts = {}) {
     }
   }
 
-  // --- the render loop ----------------------------------------------------
-  function rerender() {
-    if (destroyed) return;
-    patchTick();
-    runEffects();
-    syncSubs();
-  }
-
   // Re-attach this instance's view to a NEW mount element after a soft nav. The
   // wasm instance and all of its module state are untouched; the per-mount DOM,
-  // effects, subscriptions and delegated listeners are rebuilt. The new element
-  // is empty, so it takes the whole view. `vyrnPatch` runs first and its ops are
-  // dropped, so that the tree it diffs from next is the one built here.
+  // effects and delegated listeners are rebuilt. The new element is empty, so it
+  // takes the whole view. `vyrnPatch` runs first and its ops are dropped, so that
+  // the tree it diffs from next is the one built here.
   function remount(newEl) {
     if (destroyed) return;
     // Tear down the OLD mount's DOM-bound state (its element is being discarded).
-    for (const [, teardown] of activeSubs) teardown();
-    activeSubs.clear();
     for (const [dom, info] of activeEffects) {
       if (typeof info.cleanup === "function") info.cleanup(dom);
     }
     activeEffects.clear();
-    wiredEvents.clear(); // delegated listeners re-attach to the new element
+    for (const [, teardown] of wiredEvents) teardown();
+    wiredEvents.clear();
     mountEl = newEl;
     mountEl.textContent = "";
     exports.vyrnPatch();
     rootDom = build(parseHtml(JSON.parse(exports.vyrnView())), ensureDelegated);
     mountEl.appendChild(rootDom);
-    runEffects();
-    syncSubs();
+    rerender();
   }
 
   // The first patch, from `Empty`, replaces this comment with the view.
@@ -508,7 +524,7 @@ export async function mount(wasmBytes, mountEl, opts = {}) {
       // The delegated listeners pin this instance's exports (and its live
       // wasm memory) and would dispatch into the dead instance — or double
       // into a fresh mount on the same element. Take them back off.
-      for (const [type, listener] of wiredEvents) mountEl.removeEventListener(type, listener);
+      for (const [, teardown] of wiredEvents) teardown();
       wiredEvents.clear();
       mountEl.textContent = "";
     },

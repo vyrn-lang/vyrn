@@ -141,8 +141,9 @@ function declared(map, name, what) {
 }
 
 /** Thrown by proc_exit to unwind out of _start; carries the exit code. */
-class VyrnExit {
+class VyrnExit extends Error {
   constructor(code) {
+    super(`the module exited with code ${code}`);
     this.code = code;
   }
 }

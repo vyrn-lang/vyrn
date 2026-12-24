@@ -4,7 +4,7 @@
 // Each case runs in the page on a mount of its own and answers `[got, want]`
 // pairs by name. In scope: `h(tag, attrs, ...kids)` builds a node (`key` is its
 // key, `@event` its handler and payload), `show(tree)` renders, `$` queries the
-// mount, `noted()` reads the handler log, `effects` is the effect registry.
+// mount, `noted()` reads the handler log, `effect(name, fn)` registers an effect.
 export const cases = {
   "an input beside a keyed list keeps focus and text"({ h, show, $ }) {
     const view = (...keys) =>
@@ -138,6 +138,55 @@ export const cases = {
       replaced: [$("rect") instanceof SVGRectElement, true],
     };
   },
+
+  "an event that does not bubble reaches its own element alone"({ h, show, noted, $ }) {
+    show(h("div", { "@focus": ["note", "outer"], "@click": ["note", "div"] },
+      h("button", { "@focus": ["note", "focus"], "@mouseenter": ["note", "enter"] }),
+      h("a", {})));
+    $("button").focus();
+    $("button").dispatchEvent(new MouseEvent("mouseenter"));
+    $("button").click();
+    $("a").dispatchEvent(new FocusEvent("focus"));
+    return { log: [noted(), "focus;enter;div;"] };
+  },
+
+  "an effect follows its name"({ h, show, effect }) {
+    const log = [];
+    for (const name of ["one", "two"]) {
+      effect(name, () => (log.push(`+${name}`), () => log.push(`-${name}`)));
+    }
+    for (const name of ["one", "one", "two"]) show(h("p", { "data-effect": name }));
+    show(h("p", {}));
+    return { log: [log, ["+one", "-one", "+two", "-two"]] };
+  },
+
+  "a handler waits for the patch its event comes from"({ h, show, app, noted, effect, $ }) {
+    // The browser fires `blur` while the focused input is being removed.
+    const rows = (...keys) => h("ul", {}, ...keys.map((k) =>
+      h("li", { key: k }, h("input", { id: k, "@blur": ["note", k], "@focus": ["note", k] }))));
+    show(rows("a", "b", "c"));
+    $("#a").focus();
+    effect("grab", (el) => el.focus());
+    app.exports.show(JSON.stringify(h("ul", {},
+      h("li", { key: "c" }, h("input", { id: "c", "@focus": ["note", "c"], "data-effect": "grab" })))));
+    app.rerender();
+    return {
+      rows: [$("ul").innerHTML.match(/id="./g), ['id="c']],
+      last: [noted().endsWith("c;"), true],
+      settled: [app.exports.vyrnPatch(), "[]"],
+    };
+  },
+
+  "a view that traps throws where it was rendered"({ app }) {
+    app.exports.breakView("");
+    let thrown = null;
+    try {
+      app.rerender();
+    } catch (e) {
+      thrown = e;
+    }
+    return { thrown: [String(thrown), "Error: the module exited with code 1"] };
+  },
 };
 
 // Runs in the page: every case in turn, then the results back to the server.
@@ -156,14 +205,14 @@ async function drive() {
   for (const [name, run] of Object.entries(cases)) {
     const root = document.body.appendChild(document.createElement("div"));
     try {
-      const effects = {};
-      const app = await mount(wasm.slice(0), root, { effects });
+      const app = await mount(wasm.slice(0), root);
       const show = (tree) => {
         app.exports.show(JSON.stringify(tree));
         app.rerender();
       };
       results[name] = await run({
-        h, show, app, effects, root,
+        h, show, app, root,
+        effect: app.effect,
         $: (s) => root.querySelector(s),
         noted: () => app.exports.noted(),
       });

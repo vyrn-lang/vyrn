@@ -256,15 +256,16 @@ Architecture, host-side:
   (= `toJson(view())`) under another element and keeps the instance.
 - **events:** one delegated listener per event type on the mount root; on an
   event it walks to the nearest `data-on-<type>` and invokes the exported handler
-  by name. Locked ABI: every handler is `export extern fn name(arg: String)` —
-  `click`/`keydown` send the `data-arg` payload, `input`/`change` the control
-  value, `submit` the payload (+ `preventDefault`).
+  by name. An event that does not bubble (`focus`, `mouseenter`) reaches its own
+  element alone. An event a render causes is handled after that render. Locked ABI: every handler is `export extern fn name(arg: String)` —
+  `input`/`change` send the control value, `submit` the `data-arg` payload
+  (+ `preventDefault`), every other event the payload.
 - **subscriptions:** the app may export `vyrnSubs()` (= `toJson(subs())`) of
   `Sub = Every(ms, handler) | Keydown(key, handler)`; the host reconciles the
   list by value after each render — appeared wire, disappeared unwire.
 - **effects:** a `data-effect="name"` node invokes a host-registered effect
   (`app.effect(name, fn)` / `opts.effects`) on appear, with an optional cleanup
-  returned for disappear.
+  returned for disappear; a changed name does both.
 
 ```vyrn
 let mut lastTree: Html = Empty

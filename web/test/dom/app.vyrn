@@ -1,10 +1,12 @@
 /// The client `web/test/dom.test.mjs` mounts. Its view is whatever tree `show`
 /// was last given, so each case writes its own trees and drives the real diff.
+import { panic } from "std/assert"
 import { diff, empty, Html } from "std/html"
 
 let mut tree: Html = Empty
 let mut lastTree: Html = Empty
 let mut log: String = ""
+let mut broken: Bool = false
 
 /// Makes the JSON tree `arg` the view.
 export extern fn show(arg: String) {
@@ -12,6 +14,11 @@ export extern fn show(arg: String) {
         Valid(h) => h,
         Invalid(_) => empty(),
     }
+}
+
+/// Makes the next view trap.
+export extern fn breakView(arg: String) {
+    broken = true
 }
 
 /// Appends `arg` to the log.
@@ -28,6 +35,9 @@ export extern fn vyrnView() -> String {
 }
 
 export extern fn vyrnPatch() -> String {
+    if broken {
+        panic("the view is broken")
+    }
     let next = tree.copy()
     let ops = diff(lastTree, next)
     lastTree = next
