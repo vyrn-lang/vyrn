@@ -1,34 +1,31 @@
-import { Head, PageAt, meta } from "std/ui"
+import { Head, PageAt } from "std/ui"
 import { Html, Attr, el } from "std/html"
 import { emit as jsonText, Json, JsonField } from "std/json"
 import { staticName } from "std/static"
 import { siteOrigin } from "./repo"
 import { metaOf, hasMeta } from "./meta"
-import { assert, assertEq } from "std/assert"
+import { Card, cardImage, cardTags, imageUrl, plateOf } from "./card"
+import { chapterBlurb, chapterOf } from "./guide"
+import { redirectNodes, redirectTarget } from "./redirects"
 
-/// What the page `at` says of itself to a crawler: its canonical address, the social
-/// cards and the linked data, all read from the title and description its head states.
+/// What the page `at` says of itself to a crawler: its canonical address, the tags of
+/// its card and its linked data. A moved page carries the tags of its target, because a
+/// crawler reads the address it was given.
 export fn cardNodes(at: PageAt) -> Array<Html> {
-    let title = withoutSiteName(at.head.title ?? "")
-    let desc = metaContent(at.head, "description")
-    let url = absoluteUrl(at.path)
-    let kind = if isIndex(at.path) { "website" } else { "article" }
-    let section = articleSection(at.path, kind)
-    let mut out: Array<Html> = [
-        el("link", [A("rel", "canonical"), A("href", url.copy())], []),
-        property("og:site_name", "Vyrn"),
-        property("og:type", kind),
-        property("og:title", title),
-        property("og:description", desc),
-        property("og:url", url),
-    ]
-    if section != "" {
-        out.push(property("article:section", section))
+    let to = redirectTarget(at.path)
+    if to != "" {
+        let mut moved = redirectNodes(at.path)
+        for tag in cardTags(statedCard(to)) {
+            moved.push(tag.copy())
+        }
+        return moved
     }
-    out.push(meta("twitter:card", "summary"))
-    out.push(meta("twitter:title", title))
-    out.push(meta("twitter:description", desc))
-    if let Some(record) = linkedData(at.path, kind, title, desc, url) {
+    let card = cardOf(at.path, at.head.title ?? "", metaContent(at.head, "description"))
+    let mut out: Array<Html> = [el("link", [A("rel", "canonical"), A("href", card.url.copy())], [])]
+    for tag in cardTags(card) {
+        out.push(tag.copy())
+    }
+    if let Some(record) = linkedData(at.path, card) {
         // A `<` could close the script element early.
         let body = jsonText(record).replace("<", "\\u003C")
         out.push(el("script", [A("type", "application/ld+json")], [Raw(TrustedMarkup(body))]))
@@ -36,8 +33,28 @@ export fn cardNodes(at: PageAt) -> Array<Html> {
     return out
 }
 
-fn property(name: String, content: String) -> Html {
-    return el("meta", [A("property", name.copy()), A("content", content.copy())], [])
+/// The one record a page's tags, its linked data and its picture are written from.
+export fn cardOf(path: String, title: String, blurb: String) -> Card {
+    let kind = if isIndex(path) { "website" } else { "article" }
+    return Card {
+        image: cardImage(path),
+        kind: kind,
+        section: articleSection(path, kind),
+        title: withoutSiteName(title),
+        blurb: blurb.copy(),
+        url: absoluteUrl(path),
+        plate: plateOf(path),
+    }
+}
+
+/// The card of the page at `path` from the data the page states its title from.
+fn statedCard(path: String) -> Card {
+    if hasMeta(path) {
+        let m = metaOf(path)
+        return cardOf(path, m.title, m.blurb)
+    }
+    let slug = path.substring(sectionPath(path).byteLength + 1, path.byteLength)
+    return cardOf(path, chapterOf(slug).title, chapterBlurb(slug))
 }
 
 /// The content of the `<meta name=..>` named `name` in `head`, `""` without one.
@@ -69,26 +86,28 @@ fn field(key: String, value: String) -> JsonField {
 
 /// The schema.org record of a page: the language itself on the home page, an article
 /// on a leaf page, none on the other index pages.
-fn linkedData(path: String, kind: String, title: String, description: String, url: String) -> Option<Json> {
+fn linkedData(path: String, card: Card) -> Option<Json> {
     if path == "/" {
         return Some(JObj([
             field("@context", "https://schema.org"),
             field("@type", "SoftwareApplication"),
-            field("name", title),
-            field("description", description),
-            field("url", url),
+            field("name", card.title),
+            field("description", card.blurb),
+            field("url", card.url),
+            field("image", imageUrl(card)),
             field("applicationCategory", "DeveloperApplication"),
         ]))
     }
-    if kind != "article" {
+    if card.kind != "article" {
         return None
     }
     return Some(JObj([
         field("@context", "https://schema.org"),
         field("@type", "TechArticle"),
-        field("headline", title),
-        field("description", description),
-        field("url", url),
+        field("headline", card.title),
+        field("description", card.blurb),
+        field("url", card.url),
+        field("image", imageUrl(card)),
         field("inLanguage", "en"),
     ]))
 }

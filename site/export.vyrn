@@ -2,7 +2,8 @@ import { pagesStatic } from "std/ui"
 import { route, pagePaths, rootPath, docsGraphPath, docsPath, explorePath, webPath, toolingPath, toolingEditorsPath, playPath, hrefDocsStd, hrefGuide, hrefWeb, hrefTooling, hrefExplore } from pagesStatic("./app/routes")
 import { navRows } from "./app/nav"
 import { StaticFile, StaticSite, staticHref, staticName, staticProblems, staticRoot, writeStatic } from "std/static"
-import { isIndex, articleSection, absoluteUrl, withoutSiteName } from "./app/cards"
+import { Card, cardSheet, cardTags, headHtml, imageUrl, plateOf } from "./app/card"
+import { isIndex, articleSection, absoluteUrl, cardOf, withoutSiteName } from "./app/crawler"
 import { redirects, redirectTarget } from "./app/redirects"
 import { siteSheet } from "./app/theme"
 import { historyIsFixture, historyPath, historyCommand, releaseRows, historyError } from "./app/history"
@@ -14,7 +15,7 @@ import { searchRows } from "./app/stdgraph"
 import { packages, packageHref, offerOf, addCommand } from "./app/packages"
 import { features } from "./app/editors"
 import { indexJsonOf, indexName, rows } from "./app/search"
-import { metaOf, blurbLimit, blurbFloor } from "./app/meta"
+import { decodeEntities, metaOf, blurbLimit, blurbFloor } from "./app/meta"
 import { mdPaths, mdName, markdownOf } from "./app/pagemd"
 import { feedName, feedXml } from "./app/feed"
 import { print } from "std/io"
@@ -63,6 +64,8 @@ fn siteFiles() -> Array<StaticFile> {
         written("style.css", siteSheet() ?? ""),
         written(indexName(), indexJsonOf(rows())),
         written(feedName(), feedXml()),
+        // `scripts/site-cards.mjs` photographs this page and deletes it.
+        written("cards.html", cardSheet(publishedCards(), readFile("site/card.css") ?? "", readFile("site/card.js") ?? "")),
     ]
     let public = listDir("site/public") ?? []
     for name in consume public {
@@ -72,6 +75,22 @@ fn siteFiles() -> Array<StaticFile> {
     }
     for path in mdPaths() {
         out.push(written(mdName(path), markdownOf(path)))
+    }
+    return out
+}
+
+/// The card of the page at `path`, from the title and description it published.
+fn publishedCard(path: String) -> Card {
+    let doc = renderedBody(path)
+    return cardOf(path, decodeEntities(titleOf(doc)), decodeEntities(descriptionOf(doc)))
+}
+
+fn publishedCards() -> Array<Card> {
+    let mut out: Array<Card> = []
+    for path in pagePaths() {
+        if redirectTarget(path).byteLength == 0 {
+            out.push(publishedCard(path))
+        }
     }
     return out
 }
@@ -358,8 +377,9 @@ test "every page says what it is to a crawler, and no two pages say the same" {
     let mut websites = 0
     for path in pagePaths() {
         let doc = renderedBody(path)
-        if redirectTarget(path).byteLength > 0 {
-            assert(!doc.contains("og:title"))
+        let to = redirectTarget(path)
+        if to.byteLength > 0 {
+            assert(doc.contains(headHtml(cardTags(publishedCard(to)))))
             continue
         }
         let kind = if isIndex(path) { "website" } else { "article" }
@@ -375,7 +395,9 @@ test "every page says what it is to a crawler, and no two pages say the same" {
         assert(doc.contains("<meta property=\"og:type\" content=\"\{kind}\">"))
         assert(doc.contains("<meta property=\"og:title\" content=\"\{title}\">"))
         assert(doc.contains("<meta property=\"og:description\" content=\"\{blurb}\">"))
-        assert(doc.contains("<meta name=\"twitter:card\" content=\"summary\">"))
+        assert(doc.contains("<meta name=\"twitter:card\" content=\"summary_large_image\">"))
+        assert(doc.contains("<meta property=\"og:image\" content=\"\{imageUrl(publishedCard(path))}\">"))
+        assert(plateOf(path).body.byteLength > 0)
         assert(doc.contains("<meta name=\"twitter:title\" content=\"\{title}\">"))
         assert(doc.contains("<meta name=\"twitter:description\" content=\"\{blurb}\">"))
         assert(doc.contains("<meta name=\"theme-color\" media=\"(prefers-color-scheme: dark)\""))

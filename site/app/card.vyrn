@@ -1,0 +1,278 @@
+import { staticName } from "std/static"
+import { escapeHtml, shellHtml, inlineCode } from "./code"
+import { vyrnHtml } from "./snippets"
+import { Chapter, areaChapters, chapterKnown, chapterOf, blockCode, blockOf } from "./guide"
+import { apiEntries, apiKnown, apiModules, exportPhrase } from "./docs"
+import { packages, packageKnown, offerOf, addCommand } from "./packages"
+import { frontLanes } from "./bench"
+import { features } from "./editors"
+import { graphEdges, graphNodes, graphViewBox, edgeCount } from "./stdgraph"
+import { exampleCount, installTargets, siteOrigin } from "./repo"
+import { releaseRows, testBlockCount } from "./history"
+import { playExamples } from "./play"
+import { Html, attr, el, markupString, toHtmlString } from "std/html"
+import { assert, assertEq } from "std/assert"
+
+/// A sample of a page's own data: `name` is plain text, `body` is HTML.
+export type Plate = { export name: String, export body: String }
+
+/// What a shared link shows for one page: every text is plain, `kind` is an Open Graph type, `section` is empty off a shelf, and `image` is the picture's path in the output.
+export type Card = { export image: String, export kind: String, export section: String, export title: String, export blurb: String, export url: String, export plate: Plate }
+
+/// The size every platform crops a large card from.
+fn cardWidth() -> Int64 {
+    return 1200
+}
+
+fn cardHeight() -> Int64 {
+    return 630
+}
+
+export fn cardImage(path: String) -> String {
+    let page = staticName(path)
+    return "cards/" + page.substring(0, page.byteLength - 5) + ".jpg"
+}
+
+export fn imageUrl(card: Card) -> String {
+    return siteOrigin() + card.image
+}
+
+/// The tags a shared link is rendered from. X reads the `twitter:` names and takes its picture from `og:image`.
+export fn cardTags(card: Card) -> Array<Html> {
+    let mut out: Array<Html> = [
+        property("og:site_name", "Vyrn"),
+        property("og:type", card.kind),
+        property("og:title", card.title),
+        property("og:description", card.blurb),
+        property("og:url", card.url),
+        property("og:image", imageUrl(card)),
+        property("og:image:width", cardWidth().toString()),
+        property("og:image:height", cardHeight().toString()),
+        property("og:image:alt", card.title + ": " + card.plate.name),
+        named("twitter:card", "summary_large_image"),
+        named("twitter:title", card.title),
+        named("twitter:description", card.blurb),
+    ]
+    if card.section.byteLength > 0 {
+        out.push(property("article:section", card.section))
+    }
+    return out
+}
+
+fn property(name: String, content: String) -> Html {
+    return el("meta", [attr("property", name.copy()), attr("content", content.copy())], [])
+}
+
+fn named(name: String, content: String) -> Html {
+    return el("meta", [attr("name", name.copy()), attr("content", content.copy())], [])
+}
+
+export fn headHtml(tags: Array<Html>) -> String {
+    let mut out = ""
+    for t in tags {
+        out = out + toHtmlString(t)
+    }
+    return out
+}
+
+/// Returns the plate of a published page. An empty `body` means no data source names the path.
+export fn plateOf(path: String) -> Plate {
+    let leaf = lastSegment(path)
+    if path == "/docs/std/" + leaf && apiKnown(leaf) {
+        return modulePlate(leaf)
+    }
+    if path == "/explore/" + leaf && packageKnown(leaf) {
+        return packagePlate(leaf)
+    }
+    if chapterKnown(leaf) {
+        let ch = chapterOf(leaf)
+        if path == "/" + ch.area + "/" + leaf {
+            return chapterPlate(ch)
+        }
+    }
+    let shelf = areaChapters(path.substring(1, path.byteLength))
+    if shelf.length > 0 {
+        let mut titles: Array<String> = []
+        for ch in shelf {
+            titles.push(ch.title.copy())
+        }
+        return listPlate(counted(titles, "chapters"), titles)
+    }
+    return pagePlate(path)
+}
+
+fn pagePlate(path: String) -> Plate {
+    let mut names: Array<String> = []
+    if path == "/" {
+        return Plate { name: "ages.vyrn", body: markupString(vyrnHtml("cardProps")) }
+    }
+    if path == "/why-vyrn" {
+        return Plate { name: "ownership", body: markupString(vyrnHtml("cardOwn")) }
+    }
+    if path == "/install" {
+        for t in installTargets() {
+            names.push(commandHtml(t.name, t.cmd))
+        }
+        return Plate { name: "one command", body: String.join(names, "") }
+    }
+    if path == "/play" {
+        for e in playExamples() {
+            names.push(e.title.copy())
+        }
+        return listPlate(counted(names, "examples"), names)
+    }
+    if path == "/docs" {
+        for m in apiModules() {
+            names.push("std/" + m.name)
+        }
+        return listPlate(counted(names, "modules"), names)
+    }
+    if path == "/docs/graph" {
+        return graphPlate()
+    }
+    if path == "/explore" {
+        for p in packages() {
+            names.push(p.name.copy())
+        }
+        return listPlate(counted(names, "packages"), names)
+    }
+    if path == "/tooling/editors" {
+        for f in features() {
+            names.push(f.name.copy())
+        }
+        return listPlate(counted(names, "features"), names)
+    }
+    if path == "/releases" {
+        return releasePlate()
+    }
+    if path == "/benchmarks" {
+        return benchPlate()
+    }
+    return Plate { name: "", body: "" }
+}
+
+fn counted(names: Array<String>, noun: String) -> String {
+    return names.length.toString() + " " + noun
+}
+
+fn lastSegment(path: String) -> String {
+    return match path.lastIndexOf("/") {
+        Some(at) => path.substring(at + 1, path.byteLength),
+        None => path.copy(),
+    }
+}
+
+fn listPlate(name: String, items: Array<String>) -> Plate {
+    let mut rows = ""
+    for item in items {
+        rows = rows + "<li>" + markupString(inlineCode(item)) + "</li>"
+    }
+    return Plate { name: name.copy(), body: "<ul>" + rows + "</ul>" }
+}
+
+fn commandHtml(what: String, cmd: String) -> String {
+    return "<div class=\"command\">" + markupString(shellHtml("# " + what + "\n" + cmd)) + "</div>"
+}
+
+fn modulePlate(name: String) -> Plate {
+    let mut sigs: Array<String> = []
+    for e in apiEntries(name) {
+        sigs.push(markupString(e.sig))
+    }
+    if sigs.length == 0 {
+        sigs.push(escapeHtml("std/" + name))
+    }
+    return Plate { name: exportPhrase(apiEntries(name).length), body: String.join(sigs, "\n") }
+}
+
+fn packagePlate(slug: String) -> Plate {
+    let offer = offerOf(slug)
+    return Plate { name: exportPhrase(offer.exports.length), body: commandHtml("add it", addCommand(slug)) + "<div class=\"names\">" + escapeHtml(String.join(offer.exports, "\n")) + "</div>" }
+}
+
+/// The chapter's first program with what it printed, or its section headings.
+fn chapterPlate(ch: Chapter) -> Plate {
+    let mut headings: Array<String> = []
+    for s in ch.sections {
+        headings.push(s.heading.copy())
+        for id in s.blocks {
+            let printed = blockOf(id).output.trimEnd()
+            let out = if printed.byteLength == 0 { "" } else { "<samp>" + escapeHtml(printed) + "</samp>" }
+            return Plate { name: id + ".vyrn", body: markupString(blockCode(id)).trimEnd() + out }
+        }
+    }
+    return listPlate("in this chapter", headings)
+}
+
+fn releasePlate() -> Plate {
+    let rows = releaseRows()
+    if rows.length == 0 {
+        return listPlate("no release yet", ["\{apiModules().length} std modules", "\{exampleCount()} example programs", "\{testBlockCount()} test blocks"])
+    }
+    let mut body = ""
+    for r in rows {
+        body = escapeHtml(r.tag + "  " + r.date) + "\n" + body
+    }
+    return Plate { name: "newest first", body: body }
+}
+
+fn benchPlate() -> Plate {
+    let mut rows = ""
+    for l in frontLanes() {
+        rows = rows + "<li class=\"\{l.tone}\" style=\"\{l.style}\"><span class=\"lname\">\{escapeHtml(l.name)}</span><span class=\"ltrack\"><span class=\"lbar\"><span class=\"build\"></span><span class=\"start\"></span><span class=\"run\"></span></span><span class=\"ltotal\">\{l.total}</span></span></li>"
+    }
+    return Plate { name: "build and run, every program", body: "<ol class=\"lanes\">" + rows + "</ol>" }
+}
+
+fn graphPlate() -> Plate {
+    let mut art = ""
+    for e in graphEdges() {
+        art = art + "<path class=\"\{e.cls}\" d=\"\{e.d}\"/>"
+    }
+    for n in graphNodes() {
+        art = art + "<text x=\"\{n.tx}\" y=\"\{n.ty}\">\{escapeHtml(n.name)}</text>"
+    }
+    return Plate { name: edgeCount().toString() + " imports", body: "<svg class=\"graph\" viewBox=\"\{graphViewBox()}\">\{art}</svg>" }
+}
+
+/// The one page `scripts/site-cards.mjs` photographs, an element per card.
+export fn cardSheet(cards: Array<Card>, css: String, js: String) -> String {
+    let mut out = "<!doctype html>\n<html lang=\"en\" data-landing><head><meta charset=\"utf-8\"><title>Cards</title><link rel=\"stylesheet\" href=\"style.css\"><style>\{css}</style></head><body>"
+    for c in cards {
+        out = out + cardHtml(c)
+    }
+    return out + "<script>\{js}</script></body></html>\n"
+}
+
+fn cardHtml(c: Card) -> String {
+    let shelf = if c.section.byteLength == 0 { "" } else { "<span>\{escapeHtml(c.section)}</span>" }
+    return "<section class=\"ogcard\" data-card=\"\{c.image}\" style=\"width: \{cardWidth()}px; height: \{cardHeight()}px\"><canvas width=\"\{cardWidth()}\" height=\"\{cardHeight()}\"></canvas><header><b>vyrn</b>\{shelf}</header><div class=\"say\"><h1>\{escapeHtml(c.title)}</h1><p>\{escapeHtml(c.blurb)}</p></div><footer>\{c.url.replace("https://", "")}</footer><figure><figcaption>\{escapeHtml(c.plate.name)}</figcaption><pre>\{c.plate.body}</pre></figure></section>\n"
+}
+
+test "a picture sits where its page does" {
+    assertEq(cardImage("/"), "cards/index.jpg")
+    assertEq(cardImage("/docs/std/json"), "cards/docs/std/json.jpg")
+}
+
+test "a tag's text is escaped once, where it is written" {
+    assertEq(headHtml([named("a", "x < \"y\"")]), "<meta name=\"a\" content=\"x < &quot;y&quot;\">")
+}
+
+test "a plate is the page's own data" {
+    let json = plateOf("/docs/std/json")
+    assertEq(json.name, exportPhrase(apiEntries("json").length))
+    for e in apiEntries("json") {
+        assert(json.body.contains(markupString(e.sig)))
+    }
+    let first = plateOf("/guide/getting-started")
+    assertEq(first.name, "hello.vyrn")
+    assert(first.body.contains("hello, world"))
+    assert(plateOf("/explore/shelf").body.contains("github:"))
+    assertEq(plateOf("/guide").name, areaChapters("guide").length.toString() + " chapters")
+}
+
+test "a path no data source names has no plate" {
+    assertEq(plateOf("/nope").body, "")
+    assertEq(plateOf("/web/values").body, "")
+    assertEq(plateOf("/docs/std/nope").body, "")
+}
