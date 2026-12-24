@@ -56,7 +56,7 @@ pub fn load_admitting(
     loader::Warnings,
 ) {
     let load_span = prof::phase("load (total)");
-    let (loaded, origins, warnings, _graph, pending) =
+    let (loaded, origins, mut warnings, _graph, pending) =
         loader::load_with_origins(root_source, root_path, opts, resolver, engine);
     drop(load_span);
     // The loader has already remapped its own diagnostics.
@@ -69,6 +69,10 @@ pub fn load_admitting(
     let (judged, world) = check(&mut program, engine, pending, Some(linker), false);
     let mut diags = judged.diagnostics;
     if let (true, Some(world)) = (diags.iter().all(admitted), world) {
+        for mut d in crate::clash::warnings(&program, world.ownership.proto.types()) {
+            origins.remap(&mut d);
+            warnings.push(d);
+        }
         (Ok((program, world)), warnings)
     } else {
         // A diagnostic at an origin-governed line of a generated module moves to
@@ -297,6 +301,9 @@ fn for_editor(
 ) -> symbols::Judged {
     let (mut judged, world) = check(program, engine, pending, linker, true);
     if let Some(world) = world {
+        if judged.diagnostics.is_empty() {
+            judged.diagnostics = crate::clash::warnings(program, world.ownership.proto.types());
+        }
         judged.waits = world
             .waiting(program)
             .map(|(f, _)| f.name.to_string())

@@ -10,6 +10,7 @@ pub mod append;
 pub mod bodyproof;
 pub mod canon;
 pub mod check;
+mod clash;
 pub mod core;
 pub mod effects;
 pub mod elide;

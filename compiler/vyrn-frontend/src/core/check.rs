@@ -2233,8 +2233,9 @@ impl Ensures {
         self.or.len().max(1)
     }
 
-    /// The comparisons of case `case`.
-    fn case(&self, case: usize) -> &[Atom] {
+    /// The comparisons of case `case`, over the clause's own names: 0 for the
+    /// result, `k + 1` for parameter `k`, and past them `old(..)` of each.
+    pub fn case(&self, case: usize) -> &[Atom] {
         match self.or.is_empty() {
             true => &self.atoms,
             false => &self.or[case],

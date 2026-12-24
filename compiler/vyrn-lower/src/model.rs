@@ -354,7 +354,7 @@ pub const INT64: (i128, u128) = (i64::MIN as i128, 1 << 64);
 /// there are; `None` for `Int64`, whose operations fit [`INT64`]
 /// themselves, and for every type that is no integer. A slot holds
 /// `[-2^63, 2^64)`, every width's window.
-fn window(ty: &Type) -> Option<(i128, u128)> {
+pub(crate) fn window(ty: &Type) -> Option<(i128, u128)> {
     let Type::IntN { bits, signed } = *ty else {
         return None;
     };
@@ -409,7 +409,7 @@ fn win_of(l: &[(usize, (i128, i128))], x: usize) -> (i128, i128) {
 
 /// The value literal `v` of a type with window `w` holds: the one in the
 /// window its bits give, so a `UInt64` literal past `Int64` reads as itself.
-fn lit_in(v: i64, w: Option<(i128, u128)>) -> i128 {
+pub(crate) fn lit_in(v: i64, w: Option<(i128, u128)>) -> i128 {
     match w {
         Some((lo, m)) => (i128::from(v) - lo).rem_euclid(m as i128) + lo,
         None => i128::from(v),
@@ -1559,6 +1559,18 @@ impl Poly {
 const MIN: i128 = i64::MIN as i128;
 const MAX: i128 = i64::MAX as i128;
 
+/// The facts `l op r` states; `None` for an operator that states none.
+pub(crate) fn compared(op: BinOp, l: &Poly, r: &Poly) -> Option<Vec<Poly>> {
+    Some(match op {
+        BinOp::LtEq => vec![r.plus(l, -1)],
+        BinOp::Lt => vec![r.plus(l, -1).shift(-1)],
+        BinOp::GtEq => vec![l.plus(r, -1)],
+        BinOp::Gt => vec![l.plus(r, -1).shift(-1)],
+        BinOp::Eq => vec![r.plus(l, -1), l.plus(r, -1)],
+        _ => return None,
+    })
+}
+
 /// The facts that make atom `a` hold, as the emitted check decides it.
 /// `None` for an atom the model does not read.
 pub fn atom_polys(a: &Atom, slots: &Slots) -> Option<Vec<Poly>> {
@@ -1575,14 +1587,7 @@ pub fn atom_polys(a: &Atom, slots: &Slots) -> Option<Vec<Poly>> {
     }
     let w = window(&a.ty);
     let (l, r) = (side_poly(&a.l, slots, w)?, side_poly(&a.r, slots, w)?);
-    let mut out = match a.op {
-        BinOp::LtEq => vec![r.plus(&l, -1)],
-        BinOp::Lt => vec![r.plus(&l, -1).shift(-1)],
-        BinOp::GtEq => vec![l.plus(&r, -1)],
-        BinOp::Gt => vec![l.plus(&r, -1).shift(-1)],
-        BinOp::Eq => vec![r.plus(&l, -1), l.plus(&r, -1)],
-        _ => return None,
-    };
+    let mut out = compared(a.op, &l, &r)?;
     if a.l.alone().is_none() || a.r.alone().is_none() {
         for side in [&a.l, &a.r] {
             if side.alone().is_none() {
