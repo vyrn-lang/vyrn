@@ -554,7 +554,8 @@ tactic script over a statement and answers a term, which `Env::add` then
 checks as a theorem. A goal is a hole with hypotheses and a target; a
 tactic fills one hole with a builder over the holes it opens, and the script
 works on the first open hole, as a Lean tactic block does. The tactics are
-`intro`, `exact`, `apply` (first-order matching), `induction` and `cases`
+`intro`, `exact`, `apply` (first-order matching, and Miller's patterns for a function; a claim a
+definition names applies as what it stands for), `induction` and `cases`
 (the recursor with a motive; `cases` on a proposition is `dite` on its
 decision, `vyrn_prove::decision`, each arm's goal taking the branch of each
 `ite` on it by `if_pos` or `if_neg`), `rw` (`Eq.mpr` over `congrArg`), `simp` (the

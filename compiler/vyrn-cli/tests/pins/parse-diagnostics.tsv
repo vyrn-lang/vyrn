@@ -376,6 +376,7 @@ compiler/vyrn-cli/tests/check/a_show_against_the_prelude_returns_a_string.vyrn	0
 compiler/vyrn-cli/tests/check/a_show_that_is_not_a_string_is_refused.vyrn	0	cbf29ce484222325	20	15	0f681ed72ac7df2e
 compiler/vyrn-cli/tests/check/a_simp_decides_an_if_by_reflexivity_or_a_fact.vyrn	0	cbf29ce484222325	20	19	c8a922053901441d
 compiler/vyrn-cli/tests/check/a_small_array_capacity_is_a_constant.vyrn	0	cbf29ce484222325	20	16	42540b67da27e15d
+compiler/vyrn-cli/tests/check/a_small_language_has_a_proof_rule_proved_sound.vyrn	0	cbf29ce484222325	20	19	e741e3b0709872f8
 compiler/vyrn-cli/tests/check/a_snoc_theorem_with_its_comparison_swapped_is_not_proved.vyrn	0	cbf29ce484222325	20	19	8241cc2ae953b81d
 compiler/vyrn-cli/tests/check/a_snoc_theorem_without_its_last_element_premise_is_not_proved.vyrn	0	cbf29ce484222325	20	15	fe3528db80b218a2
 compiler/vyrn-cli/tests/check/a_some_arm_of_a_result_index_option_reads_with_no_check.vyrn	0	cbf29ce484222325	20	16	b730703dc161d70c

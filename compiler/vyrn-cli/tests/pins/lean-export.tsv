@@ -10,6 +10,7 @@ compiler/vyrn-cli/tests/check/a_protocol_states_a_theorem_each_impl_proves.vyrn	
 compiler/vyrn-cli/tests/check/a_record_key_proves_its_eq_lawful.vyrn	exported	2	70	94
 compiler/vyrn-cli/tests/check/a_run_time_integers_eq_is_lawful.vyrn	exported	1	60	80
 compiler/vyrn-cli/tests/check/a_simp_decides_an_if_by_reflexivity_or_a_fact.vyrn	exported	2	54	74
+compiler/vyrn-cli/tests/check/a_small_language_has_a_proof_rule_proved_sound.vyrn	exported	23	320	381
 compiler/vyrn-cli/tests/check/a_split_reads_a_field_its_arm_binds.vyrn	exported	1	56	81
 compiler/vyrn-cli/tests/check/a_strings_eq_and_hash_are_lawful.vyrn	exported	2	80	105
 compiler/vyrn-cli/tests/check/a_theorem_cites_a_theorem_an_imported_impl_proves.vyrn	exported	2	13	23

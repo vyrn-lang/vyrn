@@ -2395,25 +2395,29 @@ impl<'a> Elab<'a> {
         let on = (names.iter().position(|p| p == x)).filter(|_| recursive);
         let mut changed = vec![false; names.len()];
         for e in arms.iter().filter_map(|a| a.body.as_expr()) {
-            walk(e, &mut |e| match e {
-                Expr::Call {
-                    name, args, form, ..
-                } if name == f.name.as_str()
-                    || (*form == ast::CallForm::Method
-                        && f.name.ends_with(&format!("${name}"))) =>
-                {
-                    for (i, (a, p)) in args.iter().zip(&names).enumerate() {
-                        changed[i] |= !matches!(a, Expr::Var { name, .. } if name == p);
+            ast::each_expr_in(e, &mut |e| {
+                match e {
+                    Expr::Call {
+                        name, args, form, ..
+                    } if name == f.name.as_str()
+                        || (*form == ast::CallForm::Method
+                            && f.name.ends_with(&format!("${name}"))) =>
+                    {
+                        for (i, (a, p)) in args.iter().zip(&names).enumerate() {
+                            changed[i] |= !matches!(a, Expr::Var { name, .. } if name == p);
+                        }
                     }
+                    // An operator is its member, whose operands it may swap.
+                    Expr::Binary { op, .. }
+                        if vyrn_frontend::prelude::operator_role(*op).is_some_and(|(r, ..)| {
+                            f.name.ends_with(&format!("${}", r.member(0)))
+                        }) =>
+                    {
+                        changed.fill(true);
+                    }
+                    _ => {}
                 }
-                // An operator is its member, whose operands it may swap.
-                Expr::Binary { op, .. }
-                    if vyrn_frontend::prelude::operator_role(*op)
-                        .is_some_and(|(r, ..)| f.name.ends_with(&format!("${}", r.member(0)))) =>
-                {
-                    changed.fill(true);
-                }
-                _ => {}
+                true
             });
         }
         let general: Vec<usize> = match on {
@@ -3020,8 +3024,17 @@ impl<'a> Elab<'a> {
         scope: &Scope,
     ) -> Res<ExprId> {
         if let Some(r) = scope.rec.filter(|r| r.name == name) {
-            let xs = (args.iter())
-                .map(|a| self.expr(a, None, scope))
+            // A lambda takes its type from the parameter it is passed for.
+            let own = |p: &String| scope.locals.iter().rev().find(|(n, _)| n == p);
+            let xs = (args.iter().enumerate())
+                .map(|(i, a)| {
+                    let own = r.params.get(i).and_then(own).map(|p| p.1);
+                    let want = match (a, own) {
+                        (Expr::Lambda { .. }, Some(x)) => Some(self.type_of(x)?),
+                        _ => None,
+                    };
+                    self.expr(a, want, scope)
+                })
                 .collect::<Res<Vec<_>>>()?;
             return self.ih(r, &xs, scope);
         }

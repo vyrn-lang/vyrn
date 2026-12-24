@@ -114,22 +114,48 @@ impl Metas {
         }
     }
 
-    /// `e` with each assigned metavariable replaced by its value.
-    pub fn subst(&self, st: &mut Store, e: ExprId) -> ExprId {
-        let e = st.replace(e, &mut |s, y, _| {
+    fn fill(&self, st: &mut Store, e: ExprId) -> ExprId {
+        let value = |y| self.vars.iter().find(|(m, _)| *m == y).and_then(|v| v.1);
+        st.replace(e, &mut |s, y, _| {
             if !s.has_fvar(y) {
                 return Some(y);
             }
-            self.vars
-                .iter()
-                .find(|(m, _)| *m == y)
-                .and_then(|(_, v)| *v)
-        });
+            if let Expr::App(..) = s.node(y) {
+                let mut f = y;
+                while let Expr::App(g, _) = s.node(f) {
+                    f = g;
+                }
+                let v = value(f).filter(|v| matches!(s.node(*v), Expr::Lam(..)))?;
+                let (_, args) = s.spine(y);
+                let args: Vec<ExprId> = args.iter().map(|a| self.fill(s, *a)).collect();
+                let y = s.apps(v, &args);
+                return Some(beta(s, y));
+            }
+            value(y)
+        })
+    }
+
+    /// `e` with each assigned metavariable replaced by its value, and each
+    /// one a lambda took applied to the arguments it has there.
+    pub fn subst(&self, st: &mut Store, e: ExprId) -> ExprId {
+        let e = self.fill(st, e);
         let (names, levels): (Vec<Name>, Vec<LevelId>) = (self.levels.iter())
             .filter_map(|(n, v)| Some((*n, (*v)?)))
             .unzip();
         st.inst_params(e, &names, &levels)
     }
+}
+
+/// `e` with a lambda at its head applied to its arguments.
+fn beta(st: &mut Store, e: ExprId) -> ExprId {
+    let (mut f, args) = st.spine(e);
+    let mut used = 0;
+    while let (Expr::Lam(_, b), true) = (st.node(f), used < args.len()) {
+        f = b;
+        used += 1;
+    }
+    let f = st.instantiate(f, &args[..used]);
+    st.apps(f, &args[used..])
 }
 
 /// One step of a script.
@@ -981,18 +1007,23 @@ impl Prover<'_> {
     fn apply(&mut self, h: usize, g: &Goal, t: &Term) -> Res<Vec<(usize, Goal)>> {
         let (e, levels) = self.term(g, t)?;
         let ty = self.s.infer(e);
-        let mut ty = self.kernel(g, ty)?;
-        // `h: a != b` applies as the implication `a == b ==> False` it is.
-        let not = self.s.store().name("Not");
-        if self.s.store().head_const(ty).is_some_and(|(n, _)| n == not) {
-            let t = self.s.whnf(ty);
-            ty = self.kernel(g, t)?;
-        }
+        let ty = self.kernel(g, ty)?;
         let (all, _) = self.open_pis(ty, usize::MAX);
-        for k in (0..=all.len()).rev() {
+        let mut tries: Vec<_> = (0..=all.len()).rev().map(|k| (ty, k)).collect();
+        // A claim a definition names applies as what it stands for:
+        // `h: a != b` as `a == b ==> False`.
+        let (xs, concl) = self.open_pis(ty, usize::MAX);
+        let t = self.s.whnf(concl);
+        let t = self.kernel(g, t)?;
+        let ty = self.s.bind(true, &xs, t);
+        let (more, _) = self.open_pis(ty, usize::MAX);
+        tries.extend((xs.len() + 1..=more.len()).rev().map(|k| (ty, k)));
+        for (ty, k) in tries {
             let (mv, concl) = self.open_pis(ty, k);
             let mut m = self.metas(&mv, &levels);
-            if !m.matches(self.s.store(), concl, g.target) {
+            if !m.matches(self.s.store(), concl, g.target)
+                && !self.pattern(&mut m, &mv, concl, g.target)
+            {
                 continue;
             }
             let concl = m.subst(self.s.store(), concl);
@@ -1113,6 +1144,22 @@ impl Prover<'_> {
             return Ok(opened);
         }
         Err(self.fail(g, "`apply` finds no conclusion that matches the goal"))
+    }
+
+    /// Whether `concl` is a function of `mv` with no value yet, applied to
+    /// distinct locals: it is then `t` read as a function of them, the one
+    /// answer there is (Miller's patterns), and `m` takes it. So an induction
+    /// hypothesis over every claim `p`, `p(r)`, closes a goal that names `r`.
+    fn pattern(&mut self, m: &mut Metas, mv: &[ExprId], concl: ExprId, t: ExprId) -> bool {
+        let (f, args) = self.s.store().spine(concl);
+        let local = |s: &Store, x| matches!(s.node(x), Expr::FVar(_)) && !mv.contains(&x);
+        let distinct = (args.iter().enumerate())
+            .all(|(i, x)| local(self.s.store(), *x) && !args[..i].contains(x));
+        if args.is_empty() || !distinct || !mv.contains(&f) || m.get(f).is_some() {
+            return false;
+        }
+        let v = self.s.bind(false, &args, t);
+        m.matches(self.s.store(), f, v)
     }
 
     fn mentions(&mut self, e: ExprId, x: ExprId) -> bool {
@@ -3135,16 +3182,7 @@ impl Prover<'_> {
         }
     }
 
-    /// `e` with a lambda at its head applied to its arguments.
     fn beta(&mut self, e: ExprId) -> ExprId {
-        let st = self.s.store();
-        let (mut f, args) = st.spine(e);
-        let mut used = 0;
-        while let (Expr::Lam(_, b), true) = (st.node(f), used < args.len()) {
-            f = b;
-            used += 1;
-        }
-        let f = st.instantiate(f, &args[..used]);
-        st.apps(f, &args[used..])
+        beta(self.s.store(), e)
     }
 }
