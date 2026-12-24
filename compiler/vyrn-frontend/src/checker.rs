@@ -822,7 +822,7 @@ fn check_accum_inner(
                 let names = |t: &Type| mentions_param(t, |n| n == name.as_str());
                 let by_member =
                     (p.methods.iter()).any(|m| names(&m.ret) || m.params.iter().any(names));
-                if !imp.assoc.contains(name) && !by_member {
+                if !imp.assoc.iter().any(|(a, _)| a == name) && !by_member {
                     out.push(cerr_at!(
                         imp.line,
                         imp.head_span(),
@@ -874,7 +874,7 @@ fn check_accum_inner(
                     ));
                 }
             }
-            for name in &imp.assoc {
+            for (name, _) in &imp.assoc {
                 if !declared.contains(name) {
                     out.push(cerr_at!(
                         imp.line,
@@ -911,9 +911,12 @@ fn check_accum_inner(
                     }
                 },
             };
-            // What the impl fixes each associated type to: the type its first
-            // position naming one holds. Every later position is held to it.
-            let mut fixed: HashMap<String, Bound> = HashMap::new();
+            // What the impl fixes each associated type to: the type it binds,
+            // else the type its first position naming one holds. Every later
+            // position is held to it.
+            let mut fixed: HashMap<String, Bound> = (imp.assoc.iter())
+                .map(|(a, t)| (a.clone(), Bound::Type(t.clone())))
+                .collect();
             let refused_ctor = p.is_ctor() && ctor.is_none();
             for sig in p.methods.iter().filter(|_| !refused_ctor) {
                 let own = if sig.result_cap.is_some() {

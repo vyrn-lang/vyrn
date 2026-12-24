@@ -212,6 +212,7 @@ compiler/vyrn-cli/tests/check/a_map_get_takes_a_key_the_map_holds.vyrn	0	cbf29ce
 compiler/vyrn-cli/tests/check/a_map_key_passes_through_a_call.vyrn	0	cbf29ce484222325	20	20	c59b776bb8a85868
 compiler/vyrn-cli/tests/check/a_match_binder_named_like_a_global_is_still_pure.vyrn	0	cbf29ce484222325	20	17	725237a28cdbf0ce
 compiler/vyrn-cli/tests/check/a_member_equal_to_the_base_absorbs_the_union.vyrn	0	cbf29ce484222325	20	17	d49f7c72527889ef
+compiler/vyrn-cli/tests/check/a_member_holds_the_associated_type_its_impl_binds.vyrn	0	cbf29ce484222325	20	20	0b3b6cc87810f635
 compiler/vyrn-cli/tests/check/a_member_takes_a_key_of_its_receiver.vyrn	0	cbf29ce484222325	20	17	1e1b1a6da70adfc7
 compiler/vyrn-cli/tests/check/a_member_that_names_an_associated_type_binds_it.vyrn	0	cbf29ce484222325	20	20	c603c9bcd6b045d1
 compiler/vyrn-cli/tests/check/a_method_and_a_function_of_one_name_do_not_clash.vyrn	0	cbf29ce484222325	20	18	39128fbde0821754
