@@ -1811,6 +1811,7 @@ site/app/guide.vyrn	sectionBody	no, it calls `blockOf`, which is not trap-free	n
 site/app/guide.vyrn	section	yes	no, its effect set is alloc
 site/app/guide.vyrn	compared	yes	no, its effect set is alloc
 site/app/guide.vyrn	chapters	yes	no, its effect set is alloc
+site/app/guide.vyrn	areaSlugs	yes	no, its effect set is alloc
 site/app/guide.vyrn	chapterSlugs	yes	no, its effect set is alloc
 site/app/guide.vyrn	chapterOf	yes	no, its effect set is alloc
 site/app/guide.vyrn	chapterBlurb	no, it calls `inlineCode`, which is not trap-free	no, its effect set is alloc, trap
@@ -3372,7 +3373,8 @@ std/ui.vyrn	headTitleOf	yes	no, its effect set is alloc
 std/ui.vyrn	uiDocument	no, it calls `document`, which is not trap-free	no, its effect set is alloc, trap
 std/ui.vyrn	noQuery	yes	no, its effect set is alloc
 std/ui.vyrn	uiNoData	yes	no, the result is Unit, not an integer, Bool or a read array of one
-std/ui.vyrn	uiNoView	yes	no, the value of line 242 is Html, not an integer, Bool or a read array of one
+std/ui.vyrn	noPaths	yes	no, the value of line 198 is Array<Unit>, not an integer, Bool or a read array of one
+std/ui.vyrn	uiNoView	yes	no, the value of line 251 is Html, not an integer, Bool or a read array of one
 std/ui.vyrn	uiNoRespond	yes	no, its effect set is alloc
 std/ui.vyrn	uiAcceptNames	yes	no, its effect set is alloc
 std/ui.vyrn	uiWantsData	yes	no, its effect set is alloc
@@ -3467,6 +3469,9 @@ std/ui.vyrn	uiDispatchOrder	yes	no, its effect set is alloc
 std/ui.vyrn	uiFindings	no, it calls `uiLayoutErrs`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
 std/ui.vyrn	uiLayoutErrs	no, it calls `checkContract`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
 std/ui.vyrn	uiRouter	no, it calls `uiScanAll`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
+std/ui.vyrn	uiRouterOf	no, it calls `uiBuildModule`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
+std/ui.vyrn	pagesStatic	no, it calls `uiScanAll`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
+std/ui.vyrn	uiPathPushes	yes	no, its effect set is alloc, gen-only
 std/ui.vyrn	pages	no, it calls `uiRouter`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
 std/ui.vyrn	pagesThemed	no, it calls `uiRouter`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
 std/ui.vyrn	uiPageId	yes	no, its effect set is alloc

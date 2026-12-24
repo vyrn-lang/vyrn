@@ -3385,7 +3385,7 @@ gen fn vyxBuildPageModule(source: String, srcPath: String, themed: Bool, theme: 
         extra.push(vyrn"data: \{data}")
     }
     let mut errs: Array<VyxErr> = []
-    let module = vyxBuildModule([comp], themed, theme, extra, ["head", "data"], dead, errs)
+    let module = vyxBuildModule([comp], themed, theme, extra, ["head", "data", "paths"], dead, errs)
     if errs.length > 0 {
         return vyxReports(errs)
     }
@@ -3451,6 +3451,13 @@ gen fn vyxBuildPageModule(source: String, srcPath: String, themed: Bool, theme: 
         }
     } else {
         top.push(vyxHeadFn(hasHeadFn, sig, headArgs))
+        if hasParams && vyxFnIndex(sc.fns, "paths") >= 0 {
+            top.push(vyrn"""
+                export fn paths() -> Array<Params> {
+                    return \{name(vyxAccessorName("paths"))}()
+                }
+                """)
+        }
         // A loader page exports a typed props encoder: `toJson` cannot infer a
         // match-bound value's type, but a parameter carries it.
         if hasLoad {

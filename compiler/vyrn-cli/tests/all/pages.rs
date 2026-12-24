@@ -1122,6 +1122,62 @@ fn a_data_returning_a_non_query_is_reported() {
     );
 }
 
+/// `pagesStatic` lists the path of every page, asks a dynamic page for its own
+/// through `paths`, and refuses one that has none.
+#[test]
+fn a_static_tree_lists_every_path() {
+    let dir = scratch("staticpaths");
+    write(
+        &dir.join("pages/index.vyx"),
+        "<template>\n<h1>home</h1>\n</template>\n",
+    );
+    let page = |paths: &str| {
+        format!(
+            "<script>\nparams {{ id: Int64, tag: String }}\n{paths}</script>\n\
+             <template>\n<h1>{{{{ tag }}}}</h1>\n</template>\n"
+        )
+    };
+    let listed = "export fn paths() -> Array<Params> {\n    \
+                  return [Params { id: 1, tag: \"a b\" }, Params { id: 2, tag: \"c\" }]\n}\n";
+    write(&dir.join("pages/p/[id]/[tag].vyx"), &page(listed));
+    write(
+        &dir.join("app.vyrn"),
+        "import { pagesStatic } from \"std/ui\"\n\
+         import { print } from \"std/io\"\n\
+         import { pagePaths, route } from pagesStatic(\"./pages\")\n\
+         fn main() -> Int64 {\n\
+         for path in pagePaths() {\n\
+         print(path + \" \" + route(Request { method: \"GET\", path: path, headers: [:], body: \"\" }).status.toString())\n}\n\
+         return 0\n}\n",
+    );
+    let run = || {
+        let out = vyrn()
+            .arg("run")
+            .arg(dir.join("app.vyrn"))
+            .output()
+            .expect("run");
+        let text = String::from_utf8_lossy(&out.stdout).to_string();
+        text + &String::from_utf8_lossy(&out.stderr)
+    };
+    assert_eq!(run(), "/ 200\n/p/1/a%20b 200\n/p/2/c 200\n");
+
+    write(&dir.join("pages/p/[id]/[tag].vyx"), &page(""));
+    let err = run();
+    assert!(
+        err.contains("[tag].vyx") && err.contains("does not say which paths it has"),
+        "{err}"
+    );
+
+    write(&dir.join("pages/p/[id]/[tag].vyx"), &page(listed));
+    write(
+        &dir.join("pages/index.vyx"),
+        "<script>\nexport fn paths() -> Array<Int64> {\n    return []\n}\n</script>\n\
+         <template>\n<h1>home</h1>\n</template>\n",
+    );
+    let err = run();
+    assert!(err.contains("so drop `paths`"), "{err}");
+}
+
 /// `head { .. }` is no form: it reaches the compiled body as source and fails
 /// there.
 #[test]

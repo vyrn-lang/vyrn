@@ -1,7 +1,7 @@
 <script>
 import { Head, PageError, ParamQuery, notFound, paramQuery } from "std/ui"
 import { pageHeadWith } from "../../nav"
-import { Chapter, Section, chapterArea, chapterBlurb, chapterCount, chapterOf, chapterKnown, chapterNumber, chapterHref, sectionBody } from "../../guide"
+import { Chapter, Section, areaSlugs, chapterArea, chapterBlurb, chapterCount, chapterOf, chapterKnown, chapterNumber, chapterHref, sectionBody } from "../../guide"
 import { mdUrl, askClaudeUrl } from "../../pagemd"
 import { inlineCode } from "../../code"
 import { TreeGroup, Pager, areaTree, pagerFor } from "../../docshell"
@@ -12,6 +12,14 @@ type ChapterPage = { n: Int64, chapter: Chapter }
 
 export fn head(d: ChapterPage) -> Head {
     return pageHeadWith(d.chapter.title + " — Vyrn docs", chapterBlurb(d.chapter.slug))
+}
+
+export fn paths() -> Array<Params> {
+    let mut out: Array<Params> = []
+    for slug in areaSlugs("web") {
+        out.push(Params { chapter: slug.copy() })
+    }
+    return out
 }
 
 export fn data() -> ParamQuery<Params, Result<ChapterPage, PageError>> {

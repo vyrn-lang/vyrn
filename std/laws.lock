@@ -559,12 +559,14 @@ ui	runLazy
 ui	runParamQuery
 ui	runParamLazy
 ui	noQuery
+ui	noPaths
 ui	uiWantsData
 ui	uiPayload
 ui	uiErrorPayload
 ui	uiDataResponse
 ui	uiDataMiss
 ui	uiErrorResponseOf
+ui	pagesStatic
 ui	pages
 ui	pagesThemed
 ui	pagesClient

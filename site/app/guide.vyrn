@@ -522,6 +522,15 @@ export fn chapters() -> Array<Chapter> {
     ]
 }
 
+/// The slugs of the chapters in `area`, in reading order.
+export fn areaSlugs(area: String) -> Array<String> {
+    let mut out: Array<String> = []
+    for c in areaChapters(area) {
+        out.push(c.slug.copy())
+    }
+    return out
+}
+
 export fn chapterSlugs() -> Array<String> {
     let mut out: Array<String> = []
     for c in chapters() {

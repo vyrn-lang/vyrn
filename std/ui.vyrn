@@ -193,6 +193,11 @@ export fn noQuery() -> Query<Unit> {
 fn uiNoData() -> Unit {
 }
 
+/// The default `paths` for a page that declares none.
+export fn noPaths() -> Array<Unit> {
+    return []
+}
+
 /// What a page module may export. Closed: any other export is
 /// reported, with a did-you-mean for a near miss. Each member has several
 /// shapes, because a page takes what its view takes: nothing, the loaded data,
@@ -225,6 +230,10 @@ export contract Page {
     fn respond(d: T) -> Response
     fn respond(p: P) -> Response
     fn respond(p: P, d: T) -> Response
+
+    /// The params of every path a page with a dynamic segment has. A server
+    /// asks no page for them; [`pagesStatic`] asks every such page.
+    fn paths() -> Array<P> = noPaths()
 }
 
 /// What a `layout.vyx` may export. Closed, as [`Page`] is. A layout's template
@@ -681,6 +690,8 @@ type UiPageInfo = {
     loadKind: String,
     // `layout="none"`; only a `.vyx` page can set it.
     layoutNone: Bool,
+    // The page exports `paths`.
+    hasPaths: Bool,
     errs: Array<UiErr>,
 }
 
@@ -810,6 +821,13 @@ gen fn uiInspectPage(modPath: String, segs: Array<String>, dirPrefix: Array<Stri
         }
     }
 
+    if uiHasFn(iface, "paths") && dyns.length == 0 {
+        errs.push(uiPageErrAt(
+            srcPath,
+            "route `\{uiUrlPatternOf(segs)}` is static, and this page exports `paths` \u{2014} it has the one path, so drop `paths`",
+        ))
+    }
+
     if hasRespond {
         if hasLoad {
             errs.push(uiPageErrAt(
@@ -906,6 +924,7 @@ gen fn uiInspectPage(modPath: String, segs: Array<String>, dirPrefix: Array<Stri
         dirPrefix: dirPrefix.copy(),
         loadKind: loadKind,
         layoutNone: false,
+        hasPaths: uiHasFn(iface, "paths"),
         errs: errs,
     }
 }
@@ -949,7 +968,8 @@ gen fn uiInspectVyxPage(modPath: String, segs: Array<String>, dirPrefix: Array<S
     if shape.err != "" {
         shapeErrs.push(uiErrHere(shape.err))
     }
-    let mut errs = uiContractErrs(shapeErrs, vyxPageInterface(src), srcPath)
+    let iface = vyxPageInterface(src)
+    let mut errs = uiContractErrs(shapeErrs, iface, srcPath)
     let hasLoad = shape.hasLoad
     let loadLazy = hasLoad && shape.loadLazy
     let loadHasParams = hasLoad && shape.loadHasParams
@@ -1016,6 +1036,13 @@ gen fn uiInspectVyxPage(modPath: String, segs: Array<String>, dirPrefix: Array<S
         ))
     }
 
+    if uiHasFn(iface, "paths") && dyns.length == 0 {
+        errs.push(uiPageErrAt(
+            srcPath,
+            "route `\{uiUrlPatternOf(segs)}` is static, and this page exports `paths` \u{2014} it has the one path, so drop `paths`",
+        ))
+    }
+
     let arity = if hasLoad {
         if loadHasParams { 2 } else { 1 }
     } else {
@@ -1039,6 +1066,7 @@ gen fn uiInspectVyxPage(modPath: String, segs: Array<String>, dirPrefix: Array<S
         dirPrefix: dirPrefix.copy(),
         loadKind: loadKind,
         layoutNone: shape.layoutNone,
+        hasPaths: uiHasFn(iface, "paths"),
         errs: errs,
     }
 }
@@ -1067,6 +1095,7 @@ gen fn uiPageErr(modPath: String, segs: Array<String>, dirPrefix: Array<String>,
         dirPrefix: dirPrefix.copy(),
         loadKind: "",
         layoutNone: false,
+        hasPaths: false,
         errs: errs.copy(),
     }
 }
@@ -2145,7 +2174,10 @@ gen fn uiLayoutErrs(layouts: Array<UiChrome>) -> Array<UiErr> {
 /// The page tree under `dir` as the server router, or with `client` as the
 /// client page bundle; its findings instead when it has any.
 gen fn uiRouter(call: String, dir: String, theme: Option<String>, client: Bool) -> Code {
-    let scan = uiScanAll(dir, [])
+    return uiRouterOf(call, dir, uiScanAll(dir, []), theme, client)
+}
+
+gen fn uiRouterOf(call: String, dir: String, scan: UiScan, theme: Option<String>, client: Bool) -> Code {
     let errs = uiFindings(dir, scan)
     if errs.length > 0 {
         return uiReports(errs)
@@ -2154,6 +2186,55 @@ gen fn uiRouter(call: String, dir: String, theme: Option<String>, client: Bool) 
         return uiBuildClientModule(scan.pages, scan.errors, theme)
     }
     return uiBuildModule(call, scan.pages, scan.layouts, scan.errors, theme)
+}
+
+/// The router of [`pages`] for a site written to files, with `pagePaths()`: the
+/// path of every page, a dynamic page's from its `paths()`. A dynamic page
+/// without one is refused.
+export gen fn pagesStatic(dir: String) -> Code {
+    let mut scan = uiScanAll(dir, [])
+    let mut pushes: Array<Code> = []
+    let mut i = 0
+    while i < scan.pages.length {
+        let p = scan.pages[i]
+        if p.dynNames.length > 0 && p.hasPaths == false && p.errs.length == 0 {
+            let file = p.modPath + (if p.isVyx { ".vyx" } else { ".vyrn" })
+            scan.pages[i].errs = [uiPageErrAt(
+                file,
+                "route `\{p.urlPattern}` is dynamic, and this page does not say which paths it has \u{2014} export `fn paths() -> Array<Params>`",
+            )]
+        } else {
+            pushes.push(uiPathPushes(p, i))
+        }
+        i = i + 1
+    }
+    let router = uiRouterOf("pagesStatic(" + dir + ")", dir, scan, None, false)
+    return router + vyrn"""
+        /// The path of every page, a dynamic page's from its `paths()`.
+        export fn pagePaths() -> Array<String> {
+            let mut out: Array<String> = []
+            \{join(pushes, vyrn"\n")}
+            return out
+        }
+
+        """
+}
+
+/// The statements that push every path of the page `p`, the router's `n`th.
+gen fn uiPathPushes(p: UiPageInfo, n: Int64) -> Code {
+    let helper = name(uiHelperNameOf(p))
+    if p.dynNames.length == 0 {
+        return vyrn"out.push(\{helper}())"
+    }
+    let mut args: Array<Code> = []
+    for d in p.dynNames {
+        args.push(vyrn"uiP.\{name(d)}.copy()")
+    }
+    return vyrn"""
+        for uiP in \{uiNs("p", n)}.paths() {
+            out.push(\{helper}(\{join(args, vyrn", ")}))
+        }
+        """
 }
 
 /// Scans `dir` for `.vyrn` and `.vyx` pages and returns the router module.
@@ -2523,8 +2604,8 @@ test "uiStem and route mapping" {
 test "dispatch order answers a static route before a catch-all at the same depth" {
     // `[slug].vyx` often lists before `about.vyx`; listing order would let it
     // shadow /about.
-    let about = UiPageInfo { modPath: "routes/about", segs: ["about"], urlPattern: "/about", dynNames: [], dynTypes: [], hasLoad: false, hasData: false, dataRunner: "", loadHasParams: false, loadLazy: false, hasRespond: false, isVyx: true, pageArity: 0, paramsModule: "", dirPrefix: [], loadKind: "", layoutNone: false, errs: [] }
-    let catchAll = UiPageInfo { modPath: "routes/[slug]", segs: ["[slug]"], urlPattern: "/:slug", dynNames: ["slug"], dynTypes: ["String"], hasLoad: false, hasData: false, dataRunner: "", loadHasParams: false, loadLazy: false, hasRespond: false, isVyx: true, pageArity: 0, paramsModule: "", dirPrefix: [], loadKind: "", layoutNone: false, errs: [] }
+    let about = UiPageInfo { modPath: "routes/about", segs: ["about"], urlPattern: "/about", dynNames: [], dynTypes: [], hasLoad: false, hasData: false, dataRunner: "", loadHasParams: false, loadLazy: false, hasRespond: false, isVyx: true, pageArity: 0, paramsModule: "", dirPrefix: [], loadKind: "", layoutNone: false, hasPaths: false, errs: [] }
+    let catchAll = UiPageInfo { modPath: "routes/[slug]", segs: ["[slug]"], urlPattern: "/:slug", dynNames: ["slug"], dynTypes: ["String"], hasLoad: false, hasData: false, dataRunner: "", loadHasParams: false, loadLazy: false, hasRespond: false, isVyx: true, pageArity: 0, paramsModule: "", dirPrefix: [], loadKind: "", layoutNone: false, hasPaths: false, errs: [] }
     let order = uiDispatchOrder([catchAll, about])
     assertEq(order.length, 2)
     assertEq(order[0], 1)
@@ -2537,7 +2618,7 @@ test "a static segment with reserved bytes is matched decoded, a plain one raw" 
     assert(uiSegNeedsDecode("my-page") == false)
     assert(uiSegNeedsDecode("my page"))
     assert(uiSegNeedsDecode("caf\u{e9}"))
-    let p = UiPageInfo { modPath: "routes/my page", segs: ["about", "my page"], urlPattern: "/about/my page", dynNames: [], dynTypes: [], hasLoad: false, hasData: false, dataRunner: "", loadHasParams: false, loadLazy: false, hasRespond: false, isVyx: false, pageArity: 0, paramsModule: "", dirPrefix: [], loadKind: "", layoutNone: false, errs: [] }
+    let p = UiPageInfo { modPath: "routes/my page", segs: ["about", "my page"], urlPattern: "/about/my page", dynNames: [], dynTypes: [], hasLoad: false, hasData: false, dataRunner: "", loadHasParams: false, loadLazy: false, hasRespond: false, isVyx: false, pageArity: 0, paramsModule: "", dirPrefix: [], loadKind: "", layoutNone: false, hasPaths: false, errs: [] }
     let out = uiTryFnText(p)
     assert(match out.indexOf("if segs[0] != ") { Some(_) => true, None => false })
     assert(match out.indexOf("urlDecode(segs[1])") { Some(_) => true, None => false })

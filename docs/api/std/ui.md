@@ -191,6 +191,24 @@ fn noQuery() -> Query<Unit>
 
 The default `data` for a page that declares none.
 
+## noPaths
+
+```vyrn
+fn noPaths() -> Array<Unit>
+```
+
+The default `paths` for a page that declares none.
+
+## pagesStatic
+
+```vyrn
+fn pagesStatic(dir: String) -> Code
+```
+
+The router of [`pages`](#pages) for a site written to files, with `pagePaths()`: the
+path of every page, a dynamic page's from its `paths()`. A dynamic page
+without one is refused.
+
 ## pages
 
 ```vyrn

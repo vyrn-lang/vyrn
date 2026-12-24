@@ -1,5 +1,5 @@
 <script>
-import { ApiEntry, apiBlurb, apiEntries, apiIntro, apiKnown, apiSource, apiSourceLine, apiTests, apiHref, exportPhrase } from "../../../docs"
+import { ApiEntry, apiBlurb, apiEntries, apiIntro, apiKnown, apiModules, apiSource, apiSourceLine, apiTests, apiHref, exportPhrase } from "../../../docs"
 import { Demo, demoFor, guideUseCount, chapterHref } from "../../../guide"
 import { examplesUsing, usesOfModule, usedByModule } from "../../../stdgraph"
 import { blob } from "../../../repo"
@@ -15,6 +15,14 @@ type ModuleDoc = { name: String, intro: Markup, entries: Array<ApiEntry> }
 
 export fn head(d: ModuleDoc) -> Head {
     return pageHeadWith("std/" + d.name + " — Vyrn", apiBlurb(d.name))
+}
+
+export fn paths() -> Array<Params> {
+    let mut out: Array<Params> = []
+    for m in apiModules() {
+        out.push(Params { module: m.name.copy() })
+    }
+    return out
 }
 
 export fn data() -> ParamQuery<Params, Result<ModuleDoc, PageError>> {

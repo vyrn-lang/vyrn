@@ -1,5 +1,5 @@
-import { pages } from "std/ui"
-import { route, rootPath, whyVyrnPath, installPath, docsGraphPath, releasesPath, docsPath, explorePath, guidePath, webPath, toolingPath, toolingEditorsPath, benchmarksPath, playPath, hrefDocsStd, hrefGuide, hrefWeb, hrefTooling, hrefExplore } from pages("./app/routes")
+import { pagesStatic } from "std/ui"
+import { route, pagePaths, rootPath, whyVyrnPath, installPath, docsGraphPath, releasesPath, docsPath, explorePath, guidePath, webPath, toolingPath, toolingEditorsPath, benchmarksPath, playPath, hrefDocsStd, hrefGuide, hrefWeb, hrefTooling, hrefExplore } from pagesStatic("./app/routes")
 import { published, navRows, upTo } from "./app/nav"
 import { isIndex, articleSection, absoluteUrl, withoutSiteName } from "./app/cards"
 import { redirects, redirectTarget } from "./app/redirects"
@@ -21,28 +21,7 @@ import { assert, assertEq } from "std/assert"
 import { readFile, writeFile, listDir } from "std/fs"
 
 fn sitePaths() -> Array<String> {
-    let mut out: Array<String> = [rootPath(), whyVyrnPath(), installPath(), toolingEditorsPath(), docsGraphPath(), releasesPath(), docsPath(), guidePath(), webPath(), toolingPath(), benchmarksPath(), explorePath(), playPath()]
-    for r in redirects() {
-        out.push(r.from.copy())
-    }
-    for m in apiModules() {
-        out.push(hrefDocsStd(m.name))
-    }
-    for p in packages() {
-        out.push(hrefExplore(p.slug))
-    }
-    for slug in chapterSlugs() {
-        let area = chapterArea(slug)
-        if area == "web" {
-            out.push(hrefWeb(slug))
-        } else if area == "tooling" {
-            out.push(hrefTooling(slug))
-        } else {
-            out.push(hrefGuide(slug))
-        }
-    }
-
-    return out
+    return pagePaths()
 }
 
 fn documentRequest(path: String) -> Request {
