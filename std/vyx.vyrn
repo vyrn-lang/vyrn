@@ -1283,8 +1283,7 @@ gen fn vyxCompileComponent(compName: String, source: String, dir: String) -> Vyx
 }
 
 /// Compiles the `.vyx` text `source`, read from `srcPath`, into a `VyxComp` named
-/// `compName`. `kw` names the parameter block (`props`, or a page's `params`)
-/// and `skip` a block the script leaves out (a layout's `head`), "" for none.
+/// `compName`. `kw` names the parameter block: `props`, or a page's `params`.
 gen fn vyxCompileAt(source: String, compName: String, srcPath: String, kw: String) -> VyxComp {
     let ba = bytes(source)
     let fnName = compName.toAsciiLowerFirst()
@@ -2359,8 +2358,9 @@ gen fn vyxEmitRootWrap(root: VyxFlow, reg: VyxRegistry, src: VyxSource, errs: mo
 /// Assembles the synthesized module. When `themed`, it imports the theme
 /// `theme` (resolved like `dir`) and routes every `class` through
 /// `vyxTheme.cls(...)`. `extra` are synthesized view parameters, for the one
-/// view of a page, layout or error module; `page` renames a page's accessors
-/// and exports its `type Data`; `skip` names imports the module leaves out.
+/// view of a page, layout or error module. The script's functions that
+/// `accessors` names go under a private name, because the module exports its
+/// own of that name. `skip` names imports the module leaves out.
 /// A finding goes to `errs`, and the result is then incomplete.
 gen fn vyxBuildModule(comps: consume Array<VyxComp>, themed: Bool, theme: String, extra: Array<Code>, accessors: Array<String>, skip: Array<String>, errs: modify Array<VyxErr>) -> Code {
     // The registry takes the components: `VyxFlow` has no `copy`.
