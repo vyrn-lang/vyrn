@@ -1,0 +1,51 @@
+kind: pr
+head: whole-body-slots-reads
+base: main
+title: Whole-body proofs read a container through its handle
+
+Whole-body proofs go from 809 to 823 of 965 bodies and from 1,575 to 1,654 removed checks, with none lost. One of the 1,654 is PR 505's, in examples/bytesfit.vyrn.
+
+## What changed
+
+- 9e2da2a: a branch on `!b` reads what `b` states.
+- 8446e4b: pushes to a record's fields in turn keep their lengths related. A call that receives a field shows the invariants of what that field holds, and an invariant the model cannot state now fails where it must be shown.
+- ff129c7: each contract is judged under all the others, where it was judged alone.
+- d444089: generic functions and records have contracts. A call reads the facts of the instance it runs.
+- fbe10c0: contracts name the fields of a record parameter, as `t.row < p.seats.length`.
+- 9c5c9eb: contracts are proved in groups, and a proof past a cap drops them at once instead of trying each.
+
+No rule names a type or member; the last witness is a container the test program declares. New whole proofs include the Slots reads in the freelist, linkedlist and tree examples, and nbodycols `advance`, `energy` and `offsetMomentum`. Witnesses: five tests in tests/all/modelgate.rs, none of which proves whole on main.
+
+These proofs report on removed checks; they do not decide which checks a build removes.
+
+## Numbers
+
+| | before | after |
+|---|---|---|
+| lines | | +530 / -166 |
+| bodies proved whole | 809 of 965 | 823 of 965 |
+| removed checks proved whole | 1,575 | 1,654 (none lost) |
+| refusals lost / gained | | none |
+| corpus roots moved | | none |
+| allocations | | equal over 282 roots (9c5c9eb against 35fcc80, before PR 505 was merged in) |
+
+`vyrn why --cost` against 8b88073:
+
+| | before | after | runs |
+|---|---|---|---|
+| std/rpc | 5.42 s | 3.37 s | best of 5, interleaved |
+| std/openapi | 2.32 s | 2.03 s | best of 5, interleaved |
+| std/slots | 1.35 s | 0.78 s | best of 5, interleaved |
+| std/vyx | 46.5 s | 47.5 s | best of 2 |
+| std/regex | 356 s | 122 s | one each |
+
+std/html and std/tw are within noise.
+
+## Gates
+
+- [x] `cargo fmt --all --check`
+- [x] `cargo build --release -p vyrn-cli`, 0 warnings
+- [x] `cargo nextest run --release --workspace` (2,080/2,080 on the merged head)
+- [x] CI gate green on 8729b25 (dispatch run 51564395690)
+- [x] corpus diff against main, empty
+- [ ] this PR's CI and Site
