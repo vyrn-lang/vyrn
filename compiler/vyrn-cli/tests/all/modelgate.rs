@@ -422,6 +422,31 @@ fn main() -> Int64 {
     );
 }
 
+/// A Bool a body returns as `a && b` states both where it is true.
+#[test]
+fn a_returned_conjunction_states_its_parts() {
+    proves_whole(
+        "fn within(xs: Array<Int64>, i: Int64) -> Bool {
+    return i >= 0 && i < xs.length
+}
+
+fn at(xs: Array<Int64>, i: Int64) -> Int64 {
+    if within(xs, i) {
+        return xs[i]
+    }
+    return 0
+}
+
+fn main() -> Int64 {
+    let xs: Array<Int64> = [3, 5]
+    return at(xs, 1)
+}
+",
+        "conjunction.vyrn",
+        &[("at", 1)],
+    );
+}
+
 /// A counter and the list its loop fills stay in step past the loop, also
 /// past a second loop that writes neither, and a list one branch fills is
 /// as long wherever that branch's test holds.

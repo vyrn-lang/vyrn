@@ -4259,9 +4259,11 @@ impl Arrays<'_> {
                 }
                 (false, _) => Some(show(post)),
                 (true, Some(Val::Lit(Lit::Bool(b)))) => b.then(|| show(post)),
-                (true, Some(Val::Name(n))) => {
-                    Some(Stmt::Ite(Ex::Var(n.index()), vec![show(post)], Vec::new()))
-                }
+                (true, Some(Val::Name(n))) => Some(Stmt::Ite(
+                    self.index(Ex::Var(n.index())),
+                    vec![show(post)],
+                    Vec::new(),
+                )),
                 (true, _) => Some(never()),
             });
         }
