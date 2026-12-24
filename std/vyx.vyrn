@@ -1717,19 +1717,23 @@ fn vyxUnwrapGlobals(s: String) -> String {
     return out + vyxSlice(ba, from, ba.length)
 }
 
-/// A components module whose `vyxCss` a module imports: the import `imp` of the
+/// Whether `imp` brings a stylesheet: it imports `vyxCss`, or calls a components
+/// generator of this module, which always writes one.
+fn vyxWritesCss(imp: VyxImport) -> Bool {
+    return imp.ns == false && (imp.names.includes("vyxCss") || imp.spec.startsWith("components"))
+}
+
+/// A module whose `vyxCss` a module imports ([`vyxWritesCss`]): the import `imp` of the
 /// script at `path`.
 type VyxCssPull = { path: String, imp: VyxImport }
 
-/// The components modules the scripts of `comps` import by name, each once, in
-/// source order.
+/// The stylesheets the scripts of `comps` import, each once, in source order.
 fn vyxCssPulls(comps: Array<VyxComp>) -> Array<VyxCssPull> {
     let mut out: Array<VyxCssPull> = []
     let mut specs: Array<String> = []
     for c in comps {
         for imp in c.script.imports {
-            let call = imp.spec.startsWith("components(") || imp.spec.startsWith("componentsThemed(")
-            if call && imp.ns == false && specs.includes(imp.spec) == false {
+            if vyxWritesCss(imp) && specs.includes(imp.spec) == false {
                 specs.push(imp.spec.copy())
                 out.push(VyxCssPull { path: c.src.path.copy(), imp: imp.copy() })
             }
@@ -2490,7 +2494,7 @@ fn vyxHtmlNames() -> Array<String> {
 /// The import block of a component set, each line copied from its `.vyx`:
 /// selective imports in first-seen specifier order, each line without the
 /// names an earlier line already imported from its specifier, the module's own
-/// `std/html` line ([`vyxHtmlNames`]) included, or `skip` holds;
+/// `std/html` line ([`vyxHtmlNames`]) included, or `skip` holds, and without `vyxCss`;
 /// then each namespace alias's first line. A line whose names all go is dropped.
 gen fn vyxCopyImports(comps: Array<VyxComp>, skip: Array<String>) -> Code {
     let mut specs: Array<String> = []
@@ -2504,6 +2508,8 @@ gen fn vyxCopyImports(comps: Array<VyxComp>, skip: Array<String>) -> Code {
     let mut out: Array<Code> = []
     for spec in specs {
         let mut taken = skip.copy()
+        // [`vyxCssImports`] writes it.
+        taken.push("vyxCss")
         if spec == "\"std/html\"" {
             taken.append(vyxHtmlNames())
         }

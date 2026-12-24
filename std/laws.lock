@@ -530,6 +530,7 @@ text	lineAt
 text	colAt
 text	showCps
 text	stringFromBytes
+theme	theme
 tile	mmaInt8
 tile	mmaUInt8
 time	hostNowMillis

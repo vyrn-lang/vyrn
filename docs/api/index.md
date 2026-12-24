@@ -69,6 +69,7 @@
 - [std/syntaxreport](std/syntaxreport.md) — A refusal's sentence, for the modules `syntaxReport` (`std/syntax`) writes.
 - [std/task](std/task.md) — Waiting for the host: `sleep`, the host's timer, and the run queue.
 - [std/text](std/text.md) — UTF-8 decoding and byte-offset line and column, in Vyrn.
+- [std/theme](std/theme.md) — A design system as data: tokens, and the values each variant may take.
 - [std/tile](std/tile.md) — Integer matrix tiles: `mmaInt8` and `mmaUInt8`, the CPU oracle a GPU tile
 - [std/time](std/time.md) — Wall-clock time at the host boundary, and a pure calendar breakdown.
 - [std/tw](std/tw.md) — Theme-derived utility classes as a checked type. `tw(theme)` reads

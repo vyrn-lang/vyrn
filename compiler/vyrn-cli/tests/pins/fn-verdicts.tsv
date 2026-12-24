@@ -1002,6 +1002,17 @@ examples/protocol.vyrn	Bool.pretty	yes	no, the result is String, not an integer,
 examples/protocol.vyrn	String.pretty	yes	no, its effect set is alloc
 examples/protocol.vyrn	Option.pretty	yes	no, its effect set is alloc
 examples/protocol.vyrn	describe	yes	no, its effect set is alloc
+examples/protocol_base.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/protocol_base.vyrn	String.label	yes	no, its effect set is alloc
+examples/protocol_base.vyrn	Loud.label	yes	no, its effect set is alloc
+examples/protocol_base.vyrn	where$pFew	yes	yes, emulated Int64
+examples/protocol_base.vyrn	where$cFew	no, it calls `panic`	no, its effect set is trap
+examples/protocol_base.vyrn	where$pLoud	yes	no, `value` is String, not an integer, Bool or a read array of one
+examples/protocol_base.vyrn	where$cLoud	no, it calls `panic`	no, its effect set is trap
+examples/protocol_base.vyrn	where$pTone	yes	no, `value` is String, not an integer, Bool or a read array of one
+examples/protocol_base.vyrn	where$cTone	no, it calls `panic`	no, its effect set is trap
+examples/protocol_base.vyrn	Array.label	yes	no, its effect set is alloc
+examples/protocol_base.vyrn	show	yes	no, its effect set is alloc, write-output
 examples/protocol_conformance.vyrn		does not check	does not check
 examples/protocol_extra.vyrn		does not check	does not check
 examples/protocol_incomplete.vyrn		does not check	does not check
@@ -3278,6 +3289,30 @@ std/text.vyrn	stringFault	yes	no, the loop is no counter loop
 std/text.vyrn	lineAt	yes	yes, emulated Int64
 std/text.vyrn	colAt	yes	no, the loop is no counter loop
 std/text.vyrn	showCps	yes	no, its effect set is alloc
+std/theme.vyrn	theme	no, it keeps an index check	no, its effect set is alloc, fs-read, trap, gen-only
+std/theme.vyrn	themeModule	no, it calls `themeFaults`, which is not trap-free	no, its effect set is alloc, trap, gen-only
+std/theme.vyrn	themeType	yes	no, its effect set is alloc
+std/theme.vyrn	themeWord	yes	no, its effect set is alloc
+std/theme.vyrn	themeProp	yes	no, its effect set is alloc
+std/theme.vyrn	themeFaults	no, it calls `themeRuleFaults`, which is not trap-free	no, its effect set is alloc, trap
+std/theme.vyrn	themeSaid	yes	no, its effect set is alloc
+std/theme.vyrn	themeReach	no, it calls `themeUses`, which is not trap-free	no, its effect set is alloc, trap
+std/theme.vyrn	themePicks	yes	no, its effect set is alloc
+std/theme.vyrn	themeUnder	yes	no, its effect set is alloc
+std/theme.vyrn	themeCall	no, it calls `String.trim`, which is not trap-free	no, its effect set is alloc, trap
+std/theme.vyrn	themeColour	no, it keeps an index check	no, its effect set is alloc, trap
+std/theme.vyrn	themeHex	yes	no, its effect set is alloc
+std/theme.vyrn	themeLight	no, it keeps an index check	no, its effect set is alloc
+std/theme.vyrn	themeContrast	no, it calls `themeLight`, which is not trap-free	no, its effect set is alloc
+std/theme.vyrn	themeRatio	yes	no, its effect set is alloc
+std/theme.vyrn	themePairFaults	no, it calls `themeColour`, which is not trap-free	no, its effect set is alloc, trap
+std/theme.vyrn	themeProps	yes	no, its effect set is alloc
+std/theme.vyrn	themeRuleFaults	no, it calls `String.trim`, which is not trap-free	no, its effect set is alloc, trap
+std/theme.vyrn	themeOpen	yes	no, its effect set is alloc
+std/theme.vyrn	themeUses	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
+std/theme.vyrn	themeRule	yes	no, its effect set is alloc
+std/theme.vyrn	themeSheet	yes	no, its effect set is alloc
+std/theme.vyrn	themeOf	no, it calls `derive$jsondec$jsonDecoders$t4c85106df8f2e5b4`, which is not trap-free	no, its effect set is alloc
 std/tile.vyrn	mmaInt8	no, it calls `mmaWith`, which is not trap-free	no, it is not trap-free
 std/tile.vyrn	mmaUInt8	no, it calls `mmaWith`, which is not trap-free	no, it is not trap-free
 std/tile.vyrn	probeInt8A	yes	no, the value of line 50 is Array<Int8, 512>, not an integer, Bool or a read array of one
@@ -3723,6 +3758,7 @@ std/vyx.vyrn	vyxScopeOne	no, it calls `vyxSlice`, which is not trap-free	no, its
 std/vyx.vyrn	vyxCssDepth	no, it keeps an index check	no, it is not trap-free
 std/vyx.vyrn	vyxGlobalAt	no, it calls `vyxFind`, which is not trap-free	no, its effect set is alloc
 std/vyx.vyrn	vyxUnwrapGlobals	no, it keeps an index check	no, its effect set is alloc
+std/vyx.vyrn	vyxWritesCss	yes	no, `imp` is VyxImport, not an integer, Bool or a read array of one
 std/vyx.vyrn	vyxCssPulls	yes	no, its effect set is alloc
 std/vyx.vyrn	vyxCssImports	no, it calls `vyxCopyTail`, which is not trap-free	no, its effect set is alloc, gen-only
 std/vyx.vyrn	vyxEmitCss	yes	no, its effect set is alloc, gen-only
