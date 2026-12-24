@@ -45,8 +45,9 @@ pub enum Ob {
         entry: bool,
         cand: Option<usize>,
     },
-    /// An operation's value within `Int64`.
-    Fits,
+    /// An operation's value within `Int64`; the local a set gives it, where
+    /// one does.
+    Fits(Option<usize>),
     /// A run that traps or falls off the body's end.
     Never,
     /// A write `setF` reads by binding the local it writes: the goal under
@@ -77,7 +78,7 @@ impl Ob {
             Ob::Inv { n, entry, .. } => {
                 format!("{}.{}", loop_name(n), if entry { "entry" } else { "keeps" })
             }
-            Ob::Fits => "fits".into(),
+            Ob::Fits(_) => "fits".into(),
             Ob::Never | Ob::Set | Ob::Typed => "result".into(),
         }
     }
@@ -1522,48 +1523,48 @@ const MAX: i128 = i64::MAX as i128;
 const WORD: i128 = 1 << 64;
 
 /// `range`: `l` within `Int64`.
-fn range(l: &Poly) -> F {
+fn range(l: &Poly, x: Option<usize>) -> F {
     and(
-        F::Atom(l.clone().shift(-MIN), Ob::Fits),
-        F::Atom(l.scale(-1).shift(MAX), Ob::Fits),
+        F::Atom(l.clone().shift(-MIN), Ob::Fits(x)),
+        F::Atom(l.scale(-1).shift(MAX), Ob::Fits(x)),
     )
 }
 
 /// `window`: `l` within the `m` values from `lo`.
-fn window(lo: i128, m: u128, l: &Poly) -> F {
+fn window(lo: i128, m: u128, l: &Poly, x: Option<usize>) -> F {
     and(
-        F::Atom(l.clone().shift(-lo), Ob::Fits),
-        F::Atom(l.scale(-1).shift(lo + m as i128 - 1), Ob::Fits),
+        F::Atom(l.clone().shift(-lo), Ob::Fits(x)),
+        F::Atom(l.scale(-1).shift(lo + m as i128 - 1), Ob::Fits(x)),
     )
 }
 
-/// `Ex.fits`.
-fn fits(e: &Ex) -> F {
+/// `Ex.fits`, of `e` set to local `x`.
+fn fits(e: &Ex, x: Option<usize>) -> F {
     match e {
         Ex::Fit(lo, m, a) => and(
-            fits(a),
+            fits(a, x),
             match ex_poly(a) {
-                Some(l) => and(range(&l), window(*lo, *m, &l)),
-                None => ff(Ob::Fits),
+                Some(l) => and(range(&l, x), window(*lo, *m, &l, x)),
+                None => ff(Ob::Fits(x)),
             },
         ),
         Ex::Var(_) | Ex::Len(_) => F::Tt,
-        Ex::Lit(v) => range(&Poly::constant(*v)),
-        Ex::Get(_, i) => fits(i),
-        Ex::Rel(_, a, b) => and(fits(a), fits(b)),
+        Ex::Lit(v) => range(&Poly::constant(*v), x),
+        Ex::Get(_, i) => fits(i, x),
+        Ex::Rel(_, a, b) => and(fits(a, x), fits(b, x)),
         Ex::Op(op @ ("Vyrn.Ex.add" | "Vyrn.Ex.sub" | "Vyrn.Ex.mul" | "Vyrn.Ex.neg"), a) => {
             let inner = match &a[..] {
-                [x] => fits(x),
-                [x, y] => and(fits(x), fits(y)),
-                _ => return ff(Ob::Fits),
+                [a] => fits(a, x),
+                [a, b] => and(fits(a, x), fits(b, x)),
+                _ => return ff(Ob::Fits(x)),
             };
             let own = match ex_poly(&Ex::Op(op, a.clone())) {
-                Some(l) => range(&l),
-                None => ff(Ob::Fits),
+                Some(l) => range(&l, x),
+                None => ff(Ob::Fits(x)),
             };
             and(inner, own)
         }
-        _ => ff(Ob::Fits),
+        _ => ff(Ob::Fits(x)),
     }
 }
 
@@ -1756,21 +1757,22 @@ fn laws(o: &[usize], t: &[(usize, (usize, usize))], c: usize) -> Option<Vec<Poly
 fn set_f(x: usize, e: &Ex, q: &F) -> Option<F> {
     if let Some(l) = ex_poly(e) {
         if let Some(q) = q.subst(x, &l) {
-            return Some(and(fits(e), q));
+            return Some(and(fits(e, Some(x)), q));
         }
         // `cmpF`'s relation: a branch on its value splits on it.
         if let Ex::Rel(_, a, b) = e {
             let (t, f) = ([vec![l.clone().shift(-1)]], [vec![l.scale(-1)]]);
             if let Some(q) = q.resolve(x, &t, &f) {
-                return Some(and(and(fits(a), fits(b)), q));
+                return Some(and(and(fits(a, Some(x)), fits(b, Some(x))), q));
             }
         }
-        return (x < model::ATOMS && free(&l, x)).then(|| and(fits(e), eq_q(x, &l, win(e), q)));
+        return (x < model::ATOMS && free(&l, x))
+            .then(|| and(fits(e, Some(x)), eq_q(x, &l, win(e), q)));
     }
     if let Ex::Div(a, d) = e {
         let la = ex_poly(a)?;
         let ok = x < model::ATOMS && free(&la, x) && *d >= 1 && 2 * q.size(NODES) < NODES;
-        return ok.then(|| and(fits(a), div_q(x, &la, i128::from(*d), win(a), q)));
+        return ok.then(|| and(fits(a, Some(x)), div_q(x, &la, i128::from(*d), win(a), q)));
     }
     if let Some(q) = cmp_f(x, e, q) {
         return Some(q);
@@ -1819,7 +1821,10 @@ fn cmp_f(x: usize, e: &Ex, q: &F) -> Option<F> {
         "Vyrn.Ex.eq" => (same(), apart()),
         _ => (apart(), same()),
     };
-    Some(and(and(fits(&a[0]), fits(&a[1])), q.resolve(x, &t, &f)?))
+    Some(and(
+        and(fits(&a[0], Some(x)), fits(&a[1], Some(x))),
+        q.resolve(x, &t, &f)?,
+    ))
 }
 
 #[derive(Clone)]
@@ -1898,7 +1903,10 @@ impl Vc {
             Stmt::Block(body) => self.wp_list(body, base, q)?,
             Stmt::Brk => (q.brk.clone(), Vec::new()),
             Stmt::Cont => (q.cont.clone(), Vec::new()),
-            Stmt::Ret(e) => (and(fits(e), q.ret.subst(self.r, &ex_poly(e)?)?), Vec::new()),
+            Stmt::Ret(e) => (
+                and(fits(e, None), q.ret.subst(self.r, &ex_poly(e)?)?),
+                Vec::new(),
+            ),
             Stmt::Check(c, rule) => (
                 and(conj(c, &[], |_| Ob::Check(*rule)), q.next.clone()),
                 Vec::new(),
@@ -1913,7 +1921,10 @@ impl Vc {
                     Ob::Check(Raises::Row(Rule::ArrayIndex))
                 });
                 let after = q.next.upd(*a, &j, &v, &len)?;
-                (and(and(and(fits(i), fits(e)), index), after), Vec::new())
+                (
+                    and(and(and(fits(i, None), fits(e, None)), index), after),
+                    Vec::new(),
+                )
             }
             Stmt::Push(a, e) => {
                 let v = ex_poly(e)?;
@@ -1926,7 +1937,7 @@ impl Vc {
                 // model, so the rest reads a length below it.
                 let room = len.scale(-1).shift(9_223_372_036_854_775_806);
                 (
-                    and(fits(e), imp(F::Atom(room, Ob::Never), after)),
+                    and(fits(e, None), imp(F::Atom(room, Ob::Never), after)),
                     Vec::new(),
                 )
             }
@@ -2339,24 +2350,64 @@ pub fn removed(body: &Body, types: &Types, contracts: &model::Contracts) -> bool
     let Ok(slots) = Slots::of(body, types) else {
         return false;
     };
+    let contract = model::Contract {
+        contracts,
+        shows: contracts,
+        types,
+        oblige: false,
+    };
+    let model = |wraps: model::Wraps| {
+        model::removed(body, &slots, wraps, Some(contract))
+            .ok()
+            .map(Some)
+    };
+    // What fails for another reason may still prove with each operation
+    // wrapping: the side where one has room states a bound.
+    [false, true]
+        .into_iter()
+        .any(|every| fitting(body, &slots, every, model) == Some(true))
+}
+
+/// Whether the logic kernel proves the model `model` makes of `body` for the
+/// operations it reads as they wrap, `every` one or as few as it can:
+/// `Some(true)` also where it makes none to prove, and `None` where the model
+/// cannot read the body or the proof is past a cap.
+///
+/// Most bodies show each operation fits. One that does not tries again with
+/// those it does not show fit wrapping, as the wasm does, until each left
+/// does: a wrapping operation splits the paths past it in two. A failure of
+/// another kind ends the search, as few of those prove with more wrapping.
+fn fitting(
+    body: &Body,
+    slots: &Slots,
+    every: bool,
+    model: impl Fn(model::Wraps) -> Option<Option<Vec<Stmt>>>,
+) -> Option<bool> {
     let _p = vyrn_frontend::prof::phase("vcgen");
     let linear = |hs: &[Poly], l: &Poly, _: Ob| scaled(hs, l, Reach::Linear);
     let close = |g: &Goal| g.proof(&linear, slots.r, true).ok_or(());
-    // Most bodies show each operation fits; one that does not tries again
-    // with each wrapping, as the wasm does.
-    [false, true].into_iter().any(|wraps| {
-        let contract = model::Contract {
-            contracts,
-            shows: contracts,
-            types,
-            oblige: false,
+    let mut wide = match every {
+        true => (0..slots.r).collect(),
+        false => std::collections::BTreeSet::new(),
+    };
+    loop {
+        let Some(ss) = model(model::Wraps(&wide))? else {
+            return Some(true);
         };
-        let Ok(ss) = model::removed(body, &slots, wraps, Some(contract)) else {
-            return false;
+        let Err(failed) = with_logic(|lg| prove_by(lg, body, slots, ss, &close, true))? else {
+            return Some(true);
         };
-        let out = with_logic(|lg| prove_by(lg, body, &slots, ss, &close, true));
-        matches!(out, Some(Ok(())))
-    })
+        let known = wide.len();
+        for (g, _) in &failed {
+            match g.ob {
+                Ob::Fits(Some(x)) => wide.insert(x),
+                _ => return Some(false),
+            };
+        }
+        if wide.len() == known {
+            return Some(false);
+        }
+    }
 }
 
 /// Whether the logic kernel proves `body` shows those of `shows` it must
@@ -2370,15 +2421,9 @@ pub fn obliged(
     shows: &model::Contracts,
 ) -> Option<bool> {
     let slots = Slots::of(body, types).ok()?;
-    let ss = model::obligations(body, &slots, contracts, shows, types).ok()?;
-    let Some(ss) = ss else {
-        return Some(true);
-    };
-    let _p = vyrn_frontend::prof::phase("vcgen");
-    let linear = |hs: &[Poly], l: &Poly, _: Ob| scaled(hs, l, Reach::Linear);
-    let close = |g: &Goal| g.proof(&linear, slots.r, true).ok_or(());
-    let out = with_logic(|lg| prove_by(lg, body, &slots, ss, &close, true))?;
-    Some(out.is_ok())
+    fitting(body, &slots, false, |wraps| {
+        model::obligations(body, &slots, wraps, contracts, shows, types).ok()
+    })
 }
 
 /// std/logic's export of `Vyrn.toy_sound` and `Vyrn.Toy.refute`, as the
@@ -2412,11 +2457,13 @@ pub fn prove(lg: &mut Logic, body: &Body, slots: &Slots) -> Option<Proved> {
     let close = |g: &Goal| g.proof(&linear, slots.r, false).ok_or(());
     match prove_by(lg, body, slots, ss, &close, false)? {
         Ok(()) => Some(Ok(())),
-        Err((g, ())) => Some(Err(g)),
+        Err(mut e) => Some(Err(e.swap_remove(0).0)),
     }
 }
 
-/// [`prove`] with each goal closed by `close`; `whole` as [`candidates`] reads it.
+/// [`prove`] with each goal closed by `close`; `whole` as [`candidates`] reads
+/// it. A proof that fails names the first goal that does, or where `whole`
+/// each operation that does not fit up to the first other goal.
 fn prove_by<E>(
     lg: &mut Logic,
     body: &Body,
@@ -2424,14 +2471,15 @@ fn prove_by<E>(
     ss: Vec<Stmt>,
     close: &dyn Fn(&Goal) -> Result<Pf, E>,
     whole: bool,
-) -> Option<Result<(), (Goal, E)>> {
+) -> Option<Result<(), Vec<(Goal, E)>>> {
     let pre = precondition(body, slots)?;
     let post = model::post(body, slots).ok()?;
     let r = slots.r;
     // Most bodies close without the typing's facts, whose premises cost each
     // certificate's search; a body that does not tries again with them.
-    // `keep_going` closes every goal and returns each that fails.
-    let attempt = |t: &Typing, only: Only, keep_going: bool| {
+    // It goes on past a goal that fails where `past` says so, and returns each
+    // that does.
+    let attempt = |t: &Typing, only: Only, past: &dyn Fn(Ob) -> bool| {
         let mut cands: Vec<Vec<Poly>> = Vec::new();
         candidates(
             &ss,
@@ -2442,6 +2490,7 @@ fn prove_by<E>(
             None,
             &mut cands,
         );
+        let mut spare = true;
         let ((goals, cs), ss) = loop {
             let mut annotated = ss.clone();
             annotate(&mut annotated, &cands, &mut 0);
@@ -2450,9 +2499,10 @@ fn prove_by<E>(
                 tags: tags_of(&ss, &cands),
             };
             let (goals, cs) = goals(&vc, &annotated, &pre, &post, t, only)?;
-            // A round far past the cap a whole proof is refused at would
-            // spend its search for nothing.
-            if whole && goals.len() > SEARCHED {
+            // Dropping candidates leaves every other goal, so a round with
+            // more of those than a whole proof may have ends the search.
+            let kept = |g: &&Goal| !matches!(g.ob, Ob::Inv { cand: Some(_), .. });
+            if whole && (goals.len() > SEARCHED || goals.iter().filter(kept).count() > GOALS) {
                 return None;
             }
             let mut dropped = false;
@@ -2471,6 +2521,12 @@ fn prove_by<E>(
                     }
                 }
             }
+            // Each invariant is a goal wherever a turn ends. Past the cap one
+            // that the others imply goes: they keep what it says.
+            if whole && !dropped && spare && goals.len() > GOALS {
+                spare = false;
+                cands.iter_mut().for_each(|c| dropped |= independent(c));
+            }
             if !dropped {
                 break ((goals, cs), annotated);
             }
@@ -2487,7 +2543,7 @@ fn prove_by<E>(
                 Ok(p) => pfs.push(p),
                 Err(e) => {
                     failed.push((g.clone(), e));
-                    if !keep_going {
+                    if !past(g.ob) {
                         break;
                     }
                 }
@@ -2505,7 +2561,7 @@ fn prove_by<E>(
     // A body that does not tries again with the facts of the atoms its
     // failed goals state, then of those they read, so the goals that closed
     // keep few premises, and then with every fact.
-    let (ss, cs, pfs, t) = match attempt(&none, Only::Atoms(&[]), true)? {
+    let (ss, cs, pfs, t) = match attempt(&none, Only::Atoms(&[]), &|_| true)? {
         Ok((ss, cs, pfs)) => (ss, cs, pfs, none),
         Err(failed) => {
             let t = typing(&ss, body, slots);
@@ -2518,12 +2574,15 @@ fn prove_by<E>(
             let mut last = None;
             let mut found = None;
             for only in tries {
-                match attempt(&t, only, false)? {
+                // A caller reads which operations do not fit, unless
+                // anything else fails.
+                let fits = |ob| whole && matches!((only, ob), (Only::All, Ob::Fits(_)));
+                match attempt(&t, only, &fits)? {
                     Ok(r) => {
                         found = Some(r);
                         break;
                     }
-                    Err(mut e) => last = Some(e.swap_remove(0)),
+                    Err(e) => last = Some(e),
                 }
             }
             match (found, last) {
@@ -2751,7 +2810,7 @@ pub fn cases(body: &Body, types: &Types, cases: &[ProofCase]) -> Result<(), Stri
     let out = with_logic(|lg| prove_by(lg, body, &slots, ss, &close, false));
     match out {
         Some(Ok(())) => Ok(()),
-        Some(Err((_, why))) => Err(why),
+        Some(Err(mut e)) => Err(e.swap_remove(0).1),
         None => Err("the logic kernel refuses the proof `vcgen` built".into()),
     }
 }
@@ -3230,6 +3289,24 @@ fn tested(
         out.extend([Poly::var(t, 1), Poly::var(t, -1).shift(1)]);
     }
     out
+}
+
+/// Makes each of a loop's candidates `c` that the others imply the constant
+/// zero, a dropped one, the later first, and answers whether it dropped any.
+fn independent(c: &mut [Poly]) -> bool {
+    let mut dropped = false;
+    for j in (0..c.len())
+        .rev()
+        .filter(|j| !c[*j].ts.is_empty())
+        .collect::<Vec<_>>()
+    {
+        let l = std::mem::replace(&mut c[j], Poly::constant(0));
+        match certificate(c, &l, Reach::Linear) {
+            Some(_) => dropped = true,
+            None => c[j] = l,
+        }
+    }
+    dropped
 }
 
 /// The comparisons a turn of loop body `body` passes before its first way

@@ -513,6 +513,33 @@ fn main() -> Int64 {
     );
 }
 
+/// A step by a 32-bit word up to a length never wraps, though a sum in the
+/// same body may.
+#[test]
+fn a_step_by_a_word_up_to_a_length_does_not_wrap() {
+    proves_whole(
+        "fn sparse(xs: Array<Int64>, steps: Array<UInt32> where value.length >= 1) -> Int64 {
+    let n = xs.length
+    let mut i = 0
+    let mut s = 0
+    while i < n {
+        s = s + xs[i]
+        i = i + Int64(steps[0])
+    }
+    return s
+}
+
+fn main() -> Int64 {
+    let xs: Array<Int64> = [3, 5]
+    let steps: Array<UInt32> = [1]
+    return sparse(xs, steps)
+}
+",
+        "sparse.vyrn",
+        &[("sparse", 2)],
+    );
+}
+
 /// Pushes to two fields in turn keep the fields equal in length: each push
 /// takes and stores its own field, and shows nothing of the record.
 #[test]

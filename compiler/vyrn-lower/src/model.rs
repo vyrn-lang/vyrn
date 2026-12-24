@@ -1968,27 +1968,32 @@ pub fn prog(body: &Body, slots: &Slots) -> Result<Vec<Stmt>, Unfit> {
 /// [`prog`] with each check a build runs assumed, not shown: past it, a
 /// run of the program holds what it checks. A panic ends the run the same
 /// way. The goals left are the rows a pass removed, and the proof rows.
-/// Where `wraps`, an `Int64` operation wraps as the wasm does
+/// An `Int64` operation `wraps` names wraps as the wasm does
 /// ([`Arrays::wrapping`]), so no goal asks it fits.
 pub fn removed(
     body: &Body,
     slots: &Slots,
-    wraps: bool,
+    wraps: Wraps,
     contract: Option<Contract>,
 ) -> Result<Vec<Stmt>, Unfit> {
-    let mode = if wraps { Mode::Wraps } else { Mode::Assumes };
     let contract = contract.map(|c| Contract { oblige: false, ..c });
-    let ss = model_of(body, slots, &std::cell::Cell::new(true), mode, contract)?;
+    let ss = model_of(
+        body,
+        slots,
+        &std::cell::Cell::new(true),
+        Mode::Assumes(wraps),
+        contract,
+    )?;
     Ok(sliced(ss, slots.test, true))
 }
 
 /// The model of `body` whose goals are those of `shows` it must show, under
-/// what `contracts` gives it ([`Contract`]), each operation wrapping and
-/// every other check assumed;
-/// `None` where it shows none.
+/// what `contracts` gives it ([`Contract`]), the operations `wraps` names
+/// wrapping and every other check assumed; `None` where it shows none.
 pub fn obligations(
     body: &Body,
     slots: &Slots,
+    wraps: Wraps,
     contracts: &Contracts,
     shows: &Contracts,
     types: &Types,
@@ -2003,7 +2008,7 @@ pub fn obligations(
         body,
         slots,
         &std::cell::Cell::new(true),
-        Mode::Wraps,
+        Mode::Assumes(wraps),
         Some(contract),
     )?;
     let ss = only_obligations(ss);
@@ -2029,7 +2034,8 @@ fn constant(e: &Ex) -> Option<i128> {
 }
 
 /// `ss` with each check but an invariant's assumed, each trap a run's end,
-/// and no loop's own invariant: what is left shows the invariants alone.
+/// and no loop's own invariant: what is left shows the invariants alone, and that
+/// each operation read exactly fits.
 fn only_obligations(ss: Vec<Stmt>) -> Vec<Stmt> {
     (ss.into_iter())
         .map(|s| match s {
@@ -2519,6 +2525,52 @@ fn dirty(body: &Body) -> Vec<bool> {
     out
 }
 
+/// The name `rhs` converts to the type of `n`, where that type holds every
+/// value of the name's own.
+fn widened(body: &Body, n: Name, rhs: &Rhs) -> Option<Name> {
+    let of = |n: Name| bounds(&body.names[n.index()].ty);
+    let Rhs::Prim(Op::Conv(_), args, _) = rhs else {
+        return None;
+    };
+    let [Val::Name(m)] = args[..] else {
+        return None;
+    };
+    let (from, to) = (of(m)?, of(n)?);
+    (to.0 <= from.0 && from.1 <= to.1).then_some(m)
+}
+
+/// Whether each name of `body` is at least zero by its one `let`, and no store
+/// writes it: a length, a literal, a conversion of a narrower word that has
+/// no sign, or another such name.
+fn naturals(body: &Body, once: &[bool]) -> Vec<bool> {
+    let mut out = vec![false; body.names.len()];
+    let mut stored = vec![false; body.names.len()];
+    crate::elide::each_row(&body.stmts, &mut |s| {
+        if let St::Store {
+            place: Place::Name(n),
+            ..
+        } = s
+        {
+            stored[n.index()] = true;
+        }
+    });
+    crate::elide::each_row(&body.stmts, &mut |s| {
+        let St::Let(n, rhs) = s else { return };
+        out[n.index()] = once[n.index()]
+            && !stored[n.index()]
+            && match rhs {
+                Rhs::Read(Place::Field(_, f)) => is_length(f),
+                Rhs::Val(Val::Lit(Lit::Int(c))) => *c >= 0,
+                Rhs::Val(Val::Name(m)) => out[m.index()],
+                Rhs::Prim(..) => (widened(body, *n, rhs))
+                    .and_then(|m| bounds(&body.names[m.index()].ty))
+                    .is_some_and(|(lo, _)| lo >= 0),
+                _ => false,
+            };
+    });
+    out
+}
+
 /// The slot of a fact's term `t` that names a field of record name `x` by
 /// its place in the declaration: a word field's for its value, and a list
 /// field's, which holds its length, for its length.
@@ -2567,17 +2619,22 @@ fn entry(body: &Body, slots: &Slots, types: &Types, given: &[crate::facts::Lin])
     given.iter().filter_map(poly).collect()
 }
 
+static NO_LOCALS: std::collections::BTreeSet<usize> = std::collections::BTreeSet::new();
+
 /// What the model makes of a check a build runs and of an `Int64`
 /// operation's overflow.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Mode {
+enum Mode<'a> {
     /// Every check is a goal, and so is each operation's fit.
     Shows,
-    /// A check a build runs is assumed.
-    Assumes,
-    /// As `Assumes`, and an operation wraps.
-    Wraps,
+    /// A check a build runs is assumed, and the operations it names wrap.
+    Assumes(Wraps<'a>),
 }
+
+/// The `Int64` operations a model reads as they wrap, each by the local its
+/// value is set to; every other is a goal that it fits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Wraps<'a>(pub &'a std::collections::BTreeSet<usize>);
 
 /// Whether the model of `body` reads each row, reads no oracle (a call's
 /// value, [`any`]) and assumes nothing: `Vyrn.exec` evaluates it, and each
@@ -2632,6 +2689,7 @@ fn model_of(
         }
     }
     let once: Vec<bool> = lets.iter().map(|k| *k == 1).collect();
+    let natural = naturals(body, &once);
     let dirty = match contract {
         Some(_) => dirty(body),
         None => Vec::new(),
@@ -2663,10 +2721,14 @@ fn model_of(
                 .collect(),
             views: vec![None; body.names.len()],
             once: once.clone(),
+            natural: natural.clone(),
             reassigned: reassigned.clone(),
             whole: true,
             kept: mode != Mode::Shows,
-            wraps: mode == Mode::Wraps,
+            wraps: match mode {
+                Mode::Shows => Wraps(&NO_LOCALS),
+                Mode::Assumes(wraps) => wraps,
+            },
             contract,
             dirty: dirty.clone(),
             shown: vec![false; dirty.len()],
@@ -3193,6 +3255,8 @@ struct Arrays<'a> {
     views: Vec<Option<Type>>,
     /// Whether one `let` alone binds each name.
     once: Vec<bool>,
+    /// Whether each name is at least zero wherever it is read ([`naturals`]).
+    natural: Vec<bool>,
     /// Whether a row stores another array into each name, a local array:
     /// the model holds its length alone ([`reassigned`]).
     reassigned: Vec<bool>,
@@ -3201,8 +3265,8 @@ struct Arrays<'a> {
     /// Whether a check a build runs is assumed, and a panic passed by no
     /// run ([`removed`]).
     kept: bool,
-    /// Whether an `Int64` operation wraps ([`Arrays::wrapping`]).
-    wraps: bool,
+    /// The `Int64` operations that wrap ([`Arrays::wrapping`]).
+    wraps: Wraps<'a>,
     /// The record invariants the rows assume and, where it obliges, show.
     contract: Option<Contract<'a>>,
     /// Whether a row may leave each name's record other than as it arrived
@@ -3585,9 +3649,10 @@ impl Arrays<'_> {
     }
 
     /// The set of `Int64` local `x` to operation `e`, as it wraps: a step
-    /// by a literal, a counter's, exact where a test of its operand against
-    /// the room the literal leaves shows it fits, and any value elsewhere;
-    /// any other operation any value. `None` for no such operation.
+    /// by a literal, a counter's, or by a name at least zero, a length, is
+    /// exact where a test of its operand against the room the step leaves
+    /// shows it fits, and any value elsewhere; any other operation any
+    /// value. `None` for no such operation.
     fn wrapping(&self, x: usize, e: &Ex) -> Option<Stmt> {
         let (lo, hi) = (INT64.0, INT64.0 + INT64.1 as i128 - 1);
         let wrapped = Stmt::Set(x, any(Some((lo, hi + 1))));
@@ -3597,20 +3662,34 @@ impl Arrays<'_> {
             let c = (c - lo).rem_euclid(INT64.1 as i128) + lo;
             return Some(Stmt::Set(x, Ex::Lit(c)));
         }
-        let step = match (*op, &args[..]) {
-            ("Vyrn.Ex.add", [a, Ex::Lit(c)] | [Ex::Lit(c), a]) => Some((a, *c)),
-            ("Vyrn.Ex.sub", [a, Ex::Lit(c)]) => Some((a, -*c)),
-            ("Vyrn.Ex.add" | "Vyrn.Ex.sub" | "Vyrn.Ex.mul" | "Vyrn.Ex.neg", _) => None,
-            _ => return None,
-        };
-        let Some((a, c)) = step else {
-            return Some(wrapped);
-        };
+        let natural = |e: &Ex| matches!(e, Ex::Var(y) if self.natural.get(*y) == Some(&true));
+        let le = |a, b| Ex::Op("Vyrn.Ex.le", vec![a, b]);
         // `a + c` lies in `Int64` where `a <= hi - c` for `c >= 0`, and
         // `lo - c <= a` for `c < 0`.
-        let room = match c >= 0 {
-            true => Ex::Op("Vyrn.Ex.le", vec![a.clone(), Ex::Lit(hi - c)]),
-            false => Ex::Op("Vyrn.Ex.le", vec![Ex::Lit(lo - c), a.clone()]),
+        let by = |a: &Ex, c: i128| match c >= 0 {
+            true => le(a.clone(), Ex::Lit(hi - c)),
+            false => le(Ex::Lit(lo - c), a.clone()),
+        };
+        let room = match (*op, &args[..]) {
+            ("Vyrn.Ex.add", [a, Ex::Lit(c)] | [Ex::Lit(c), a]) => by(a, *c),
+            ("Vyrn.Ex.sub", [a, Ex::Lit(c)]) => by(a, -*c),
+            // Two values at least zero differ by a value of `Int64`.
+            ("Vyrn.Ex.sub", [a, b]) if natural(a) && natural(b) => {
+                return Some(Stmt::Set(x, e.clone()))
+            }
+            ("Vyrn.Ex.sub", [a, b]) if natural(b) => {
+                let least = Ex::Op("Vyrn.Ex.add", vec![Ex::Lit(lo), b.clone()]);
+                le(least, a.clone())
+            }
+            ("Vyrn.Ex.add", [a, b]) if natural(a) || natural(b) => {
+                let (a, b) = if natural(b) { (a, b) } else { (b, a) };
+                let most = Ex::Op("Vyrn.Ex.sub", vec![Ex::Lit(hi), b.clone()]);
+                le(a.clone(), most)
+            }
+            ("Vyrn.Ex.add" | "Vyrn.Ex.sub" | "Vyrn.Ex.mul" | "Vyrn.Ex.neg", _) => {
+                return Some(wrapped)
+            }
+            _ => return None,
         };
         // A slot no oracle's value passes through holds whether the step has
         // room, so `cmpF` resolves each branch on it.
@@ -5124,7 +5203,15 @@ impl Arrays<'_> {
                 Stmt::Set(n.index(), Ex::Get(self.of(p)?, Box::new(i)))
             }
             St::Let(n, Rhs::Read(Place::Field(p, f))) if is_length(f) => {
-                Stmt::Set(n.index(), Ex::Len(self.of(p)?))
+                let set = Stmt::Set(n.index(), Ex::Len(self.of(p)?));
+                if !self.kept {
+                    return Ok(Some(set));
+                }
+                // An allocation past [`LEN_MAX`] traps, so no array is
+                // longer, and a step by a word of 32 bits up to a length
+                // never wraps.
+                let room = Poly::var(n.index(), -1).shift(i128::from(crate::facts::LEN_MAX));
+                Stmt::Block(vec![set, Stmt::Assume(vec![room], Vec::new())])
             }
             St::Let(n, Rhs::Val(v)) => self.set(n.index(), v)?,
             St::Let(
@@ -5140,7 +5227,8 @@ impl Arrays<'_> {
                 let e = ex(rhs, self.slots, self.slots.window(n.index()))?;
                 // Where the model shows the removed rows alone, an `Int64`
                 // operation wraps as the wasm does: no goal asks that it fits.
-                if self.wraps && self.slots.window(n.index()).is_none() {
+                let wraps = self.wraps.0.contains(&n.index());
+                if wraps && self.slots.window(n.index()).is_none() {
                     if let Some(s) = self.wrapping(n.index(), &e) {
                         return Ok(Some(s));
                     }
@@ -5149,6 +5237,17 @@ impl Arrays<'_> {
                 // `Int64`'s operations wrap in the slot already; a
                 // conversion to it wraps a `UInt64` past it.
                 let conv = matches!(rhs, Rhs::Prim(Op::Conv(_), ..));
+                // A proof of what the body shows its callers reads a write
+                // that may wrap as any value ([`only_obligations`]). This one
+                // never does: it is the value it converts, in that one's
+                // window, which an element's slot states nowhere else.
+                if let (true, Some(m)) = (self.kept, widened(self.body, *n, rhs)) {
+                    let (x, y) = (Poly::var(n.index(), 1), Poly::var(m.index(), 1));
+                    return Ok(Some(Stmt::Block(vec![
+                        Stmt::Set(n.index(), any(bounds(&self.body.names[m.index()].ty))),
+                        Stmt::Assume(vec![x.plus(&y, -1), y.plus(&x, -1)], Vec::new()),
+                    ])));
+                }
                 let wraps = conv
                     || matches!(
                         e,
