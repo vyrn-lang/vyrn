@@ -12,7 +12,6 @@ impl FromString for Name {
 }
 
 impl Add for Name {
-    type Other = Name
     fn add(self, other: Name) -> Name {
         return Name { text: self.text + other.text }
     }
