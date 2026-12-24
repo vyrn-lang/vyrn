@@ -124,6 +124,8 @@ Diagnostics print as `file:line:col: message`; `col` is 0 when a stage knows
 only the line. Once a file parses, every type and ownership error across all
 functions is reported. The parser recovers per declaration and per statement,
 and while any parse error exists the later passes are skipped.
+[refusals.md](refusals.md) lists every rule a diagnostic can state.
+In the editor a diagnostic's code is the name of its rule there.
 
 `vyrn check --profile` reports the generation phases alone. It needs a cold
 generator cache to mean anything.

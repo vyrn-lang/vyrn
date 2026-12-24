@@ -74,6 +74,7 @@ mod proved;
 mod provenance;
 mod reads;
 mod recheck;
+mod refusaldoc;
 mod refusals;
 mod reload;
 mod reproducible;

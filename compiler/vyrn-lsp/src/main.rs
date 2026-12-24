@@ -3937,7 +3937,8 @@ fn publish(
                     vyrn_frontend::diagnostics::Severity::Error => DiagnosticSeverity::ERROR,
                     vyrn_frontend::diagnostics::Severity::Warning => DiagnosticSeverity::WARNING,
                 }),
-                code: None,
+                // The rule's name, which `docs/refusals.md` lists.
+                code: (d.rule.as_ref()).map(|r| lsp_types::NumberOrString::String(r.name().into())),
                 code_description: None,
                 source: Some("vyrn".into()),
                 // The note (a remapped diagnostic's generated location) has no

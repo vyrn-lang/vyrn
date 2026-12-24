@@ -12,6 +12,14 @@ const HINT: &str = "generators run at compile time: they may not use `extern`, \
                     module state, `print`, `writeFile`, `readLine`, `args`, \
                     the clock, entropy, or logging sinks";
 
+/// A row as it is written: its sentence and its fixes name each hole as
+/// `{hole}`.
+pub struct Row {
+    pub name: &'static str,
+    pub says: &'static str,
+    pub fixes: &'static [&'static str],
+}
+
 macro_rules! rules {
     ($($rule:ident { $($hole:ident),* } $text:literal $(fix $fix:literal)*;)*) => {
         /// A rule the compiler states, with each hole's value.
@@ -21,8 +29,12 @@ macro_rules! rules {
         }
 
         impl Rule {
-            /// Every row's name, in file order.
-            pub const ROWS: &'static [&'static str] = &[$(stringify!($rule)),*];
+            /// Every row, in file order.
+            pub const ROWS: &'static [Row] = &[$(Row {
+                name: stringify!($rule),
+                says: $text,
+                fixes: &[$($fix),*],
+            }),*];
 
             /// Returns the row's name.
             pub fn name(&self) -> &'static str {

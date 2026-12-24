@@ -6869,6 +6869,16 @@ fn diagnostics_carry_the_version_of_the_text_they_describe() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A diagnostic's code is the name of the rule that states it.
+#[test]
+fn a_diagnostics_code_is_its_rule() {
+    let mut client = spawn_client();
+    let src = "fn main() -> Int64 { return x }\n";
+    did_open(&mut client, "file:///coded.vyrn", "vyrn", src);
+    let d = read_diags_for(&mut client, "coded.vyrn");
+    assert_eq!(d["params"]["diagnostics"][0]["code"], "UnknownVariable");
+}
+
 // Class intelligence from every source: the component's own block, a sheet a
 // layout links, a manifest glob, and the theme's alphabet.
 const CLS_APP: &str = "import { components } from \"std/vyx\"\n\

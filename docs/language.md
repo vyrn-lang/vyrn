@@ -1,6 +1,6 @@
 # The Vyrn language
 
-This is the reference for writing Vyrn. It states each rule once, with a short example where one helps, and says in one line what the compiler refuses and why. The standard library is in [std.md](std.md), ownership and release in [memory.md](memory.md), and the `vyrn` commands in [tooling.md](tooling.md).
+This is the reference for writing Vyrn. It states each rule once, with a short example where one helps, and says in one line what the compiler refuses and why. The standard library is in [std.md](std.md), ownership and release in [memory.md](memory.md), the `vyrn` commands in [tooling.md](tooling.md), and every rule it refuses by in [refusals.md](refusals.md).
 
 ## A program is a file
 
