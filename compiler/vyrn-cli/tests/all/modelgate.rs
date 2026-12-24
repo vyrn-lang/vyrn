@@ -509,6 +509,49 @@ fn main() -> Int64 {
     );
 }
 
+/// A container a program declares, read by its own ticket: the test's answer
+/// states facts of the ticket's and the container's fields.
+#[test]
+fn a_test_of_a_records_fields_bounds_a_read_through_them() {
+    proves_whole(
+        "import { panic } from \"std/assert\"
+
+type Ticket<T> = { row: Int64, stamp: Int64 }
+type Pool<T> = { items: Array<T>, stamps: Array<Int64>, seats: Array<Int64> }
+
+fn join<T>(p: modify Pool<T>, v: consume T) -> Ticket<T> {
+    let row = p.stamps.length
+    p.items.push(v)
+    p.stamps.push(1)
+    p.seats.push(row)
+    return Ticket { row: row, stamp: 1 }
+}
+
+fn holds<T>(p: Pool<T>, t: Ticket<T>) -> Bool {
+    if t.row < 0 || t.row >= p.stamps.length {
+        return false
+    }
+    return p.stamps[t.row] == t.stamp
+}
+
+fn seat(p: Pool<Int64>, t: Ticket<Int64>) -> Int64 {
+    if !holds(p, t) {
+        panic(\"no such ticket\")
+    }
+    return p.seats[t.row]
+}
+
+fn main() -> Int64 {
+    let mut p: Pool<Int64> = Pool { items: [], stamps: [], seats: [] }
+    let t = join(p, 7)
+    return seat(p, t)
+}
+",
+        "pool.vyrn",
+        &[("seat", 1)],
+    );
+}
+
 fn slot(body: &vyrn_frontend::core::Body, name: &str) -> vyrn_frontend::core::Name {
     let at = (body.names.iter()).position(|n| n.source == name);
     vyrn_frontend::core::Name(at.expect("the name is in the body") as u32)

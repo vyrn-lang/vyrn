@@ -2372,12 +2372,13 @@ pub struct Contracts {
     /// type arguments, by its name: every value of it a run meets holds
     /// each, but a record a body writes field by field, between its writes.
     pub of: BTreeMap<String, Vec<Invariant>>,
-    /// The facts each body assumes where it starts, over its parameters'
-    /// values and lengths, a parameter `k` named `Name(k + 1)`: every call
-    /// of it shows them of its arguments.
+    /// The facts each body assumes where it starts, over the values
+    /// and lengths of its parameters and of their fields, a parameter `k`
+    /// named `Name(k + 1)`: every call of it shows them of its arguments.
     pub pre: HashMap<FnId, Vec<crate::facts::Lin>>,
-    /// What each body shows where it returns, over its result's and its
-    /// parameters' values and lengths, the result named `Name(0)`: the
+    /// What each body shows where it returns, over the values and
+    /// lengths of its result, of its parameters and of the parameters'
+    /// fields, the result named `Name(0)`: the
     /// facts of every return, and those of every return of a value at
     /// least zero. A call outside the body's recursion assumes them.
     pub post: HashMap<FnId, (Vec<crate::facts::Lin>, Vec<crate::facts::Lin>)>,
@@ -2387,6 +2388,10 @@ pub struct Contracts {
     /// The instances of each generic function: a call of one reads the
     /// contracts of the instance it runs.
     pub instances: std::sync::Arc<crate::elide::Instances>,
+    /// The type of each parameter of a body whose facts name a parameter's
+    /// field: a field's place means the same field only in an argument of
+    /// the same type.
+    pub params: std::sync::Arc<HashMap<FnId, Vec<Type>>>,
     /// Each declaration whose invariants a body failed to show, by the
     /// first such body: what `vyrn why` names.
     pub broken: BTreeMap<String, FnId>,
@@ -2509,10 +2514,36 @@ fn dirty(body: &Body) -> Vec<bool> {
     out
 }
 
+/// The slot of a fact's term `t` that names a field of record name `x` by
+/// its place in the declaration: a word field's for its value, and a list
+/// field's, which holds its length, for its length.
+fn field_slot(
+    body: &Body,
+    slots: &Slots,
+    types: &Types,
+    x: usize,
+    t: &crate::facts::Term,
+) -> Option<usize> {
+    use crate::facts::Term;
+    let (Term::Field(_, i) | Term::Col(_, i)) = t else {
+        return None;
+    };
+    let declared = vyrn_frontend::types::record_fields(&body.names[x].ty, types)?;
+    let name = &declared.get(*i as usize)?.name;
+    let (y, f) = slots.fields(x).find(|(_, f)| f.name == *name)?;
+    let word = bounds(&f.ty).is_some();
+    match t {
+        Term::Field(..) => word,
+        _ => !word && slots.list_elem(&f.ty).is_some(),
+    }
+    .then_some(y)
+}
+
 /// The facts of `given` over `body`'s parameters the model states: each
-/// whose every term is a word parameter's value or a list parameter's
-/// length, a term of parameter `k` naming it as `Name(k + 1)`.
-fn entry(body: &Body, slots: &Slots, given: &[crate::facts::Lin]) -> Vec<Poly> {
+/// whose every term is a word parameter's value, a list parameter's
+/// length, or either of a record parameter's field ([`field_slot`]), a term
+/// of parameter `k` naming it as `Name(k + 1)`.
+fn entry(body: &Body, slots: &Slots, types: &Types, given: &[crate::facts::Lin]) -> Vec<Poly> {
     use crate::facts::Term;
     let poly = |f: &crate::facts::Lin| {
         let mut out = Poly::constant(i128::from(f.c));
@@ -2522,7 +2553,7 @@ fn entry(body: &Body, slots: &Slots, given: &[crate::facts::Lin]) -> Vec<Poly> {
             let at = match t {
                 Term::Val(_) if !slots.whole(x) && !slots.list(x) => x,
                 Term::Len(_) if slots.list(x) => len_at(x)?,
-                _ => return None,
+                t => field_slot(body, slots, types, x, t)?,
             };
             out = out.plus(&Poly::var(at, i128::from(*k)), 1);
         }
@@ -2660,8 +2691,8 @@ fn model_of(
         }
         // The body's entry facts, which every call shows.
         let given = (contract.zip(body.id))
-            .and_then(|(c, f)| c.contracts.pre.get(&f))
-            .map(|fs| entry(body, slots, fs))
+            .and_then(|(c, f)| Some((c, c.contracts.pre.get(&f)?)))
+            .map(|(c, fs)| entry(body, slots, c.types, fs))
             .unwrap_or_default();
         if !given.is_empty() {
             ss.insert(0, Stmt::Assume(given, Vec::new()));
@@ -3961,7 +3992,7 @@ impl Arrays<'_> {
                 Arg::Place(Place::Name(m)) => Val::Name(*m),
                 Arg::Place(_) => return None,
             };
-            self.term_poly(t, &a)
+            self.arg_poly(g, k, t, &a)
         };
         let polys = facts.iter().map(|f| {
             (f.terms.iter()).try_fold(Poly::constant(i128::from(f.c)), |p, (t, k)| {
@@ -3989,8 +4020,29 @@ impl Arrays<'_> {
             }
             (Term::Len(_), Val::Lit(Lit::Str(text))) => Some(Poly::constant(text.len() as i128)),
             (Term::Len(_), Val::Name(m)) => crate::vcgen::ex_poly(&self.length_of(*m).ok()?),
+            (t, Val::Name(m)) => {
+                let types = self.contract?.types;
+                let y = field_slot(self.body, self.slots, types, m.index(), t)?;
+                Some(Poly::var(y, 1))
+            }
             _ => None,
         }
+    }
+
+    /// [`Arrays::term_poly`] of a fact of `g`'s about its parameter `k`, of
+    /// the call's argument `v`: a field's only of an argument of the
+    /// parameter's type.
+    fn arg_poly(&self, g: FnId, k: usize, t: &crate::facts::Term, v: &Val) -> Option<Poly> {
+        use crate::facts::Term;
+        if let (Term::Field(..) | Term::Col(..), Val::Name(m)) = (t, v) {
+            let c = self.contract?;
+            let resolved = |ty| vyrn_frontend::types::resolved(ty, c.types);
+            let ty = c.contracts.params.get(&g)?.get(k)?;
+            if resolved(&self.body.names[m.index()].ty) != resolved(ty) {
+                return None;
+            }
+        }
+        self.term_poly(t, v)
     }
 
     /// Facts `fs` over the values `at` gives each named term, or `None`
@@ -4127,7 +4179,8 @@ impl Arrays<'_> {
             .map(|m| self.root[m.index()])
             .collect();
         let at = |t: &Term| -> Option<Poly> {
-            let v = match t.name()?.index().checked_sub(1) {
+            let k = t.name()?.index().checked_sub(1);
+            let v = match k {
                 None => Val::Name(n?),
                 Some(k) => match args.get(k)? {
                     (_, cap) if *cap != Capability::Read => return None,
@@ -4138,7 +4191,10 @@ impl Arrays<'_> {
             };
             match v {
                 Val::Name(m) if Some(m) != n && written.contains(&self.root[m.index()]) => None,
-                v => self.term_poly(t, &v),
+                v => match k {
+                    Some(k) => self.arg_poly(g, k, t, &v),
+                    None => self.term_poly(t, &v),
+                },
             }
         };
         let each = |fs: &[crate::facts::Lin]| -> Vec<Poly> {

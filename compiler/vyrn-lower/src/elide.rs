@@ -494,12 +494,12 @@ fn record_node(ty: &Type) -> std::borrow::Cow<'_, str> {
 
 impl Summaries {
     /// The facts each body's callers prove before every call of it
-    /// ([`Summary::pre`]) that name only its parameters' values and
-    /// lengths, by the body, where it has any.
+    /// ([`Summary::pre`]) that name only values and lengths of its
+    /// parameters and of their fields ([`part`]), by the body, where it has
+    /// any.
     pub fn entries(&self) -> HashMap<FnId, Vec<Lin>> {
         let own = |f: &&Lin| {
-            (f.terms.iter())
-                .all(|(t, _)| matches!(t, Term::Val(n) | Term::Len(n) if n.index() >= 1))
+            (f.terms.iter()).all(|(t, _)| part(t) && t.name().is_some_and(|n| n.index() >= 1))
         };
         (self.at.iter())
             .map(|(f, i)| {
@@ -519,11 +519,11 @@ impl Summaries {
 
     /// The facts every return of each body proves ([`Summary::post`]) and
     /// those every return of a value at least zero proves
-    /// ([`Summary::when`]), each naming only the result's and its
-    /// parameters' values and lengths, by the body, where it has any.
+    /// ([`Summary::when`]), each naming only values and lengths of
+    /// the result, of its parameters and of their fields ([`part`]), by the
+    /// body, where it has any.
     pub fn posts(&self) -> HashMap<FnId, (Vec<Lin>, Vec<Lin>)> {
-        let own =
-            |f: &&Lin| (f.terms.iter()).all(|(t, _)| matches!(t, Term::Val(_) | Term::Len(_)));
+        let own = |f: &&Lin| (f.terms.iter()).all(|(t, _)| part(t));
         (self.at.iter())
             .map(|(f, i)| {
                 let v = &self.values[*i];
@@ -558,6 +558,12 @@ impl Summaries {
             pre: self.entries(),
             post: self.posts(),
             instances: Arc::clone(&self.instances),
+            params: Arc::new(
+                (self.at.iter())
+                    .map(|(f, i)| (*f, self.values[*i].types.clone()))
+                    .filter(|(_, ts)| !ts.is_empty())
+                    .collect(),
+            ),
             ..Default::default()
         }
     }
@@ -599,6 +605,18 @@ impl Summaries {
             .into_iter()
             .flatten()
             .map(|(_, f)| *f)
+    }
+}
+
+/// Whether the model's contracts read term `t` of a fact a body states: the
+/// value or the length of its result or of a parameter, or of a parameter's
+/// field. A field of the result may be the payload of an `Option`, which no
+/// slot of the model names.
+fn part(t: &Term) -> bool {
+    match t {
+        Term::Val(_) | Term::Len(_) => true,
+        Term::Field(n, _) | Term::Col(n, _) => n.index() >= 1,
+        _ => false,
     }
 }
 

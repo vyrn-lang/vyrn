@@ -750,8 +750,17 @@ impl World {
             let Some((name, ty)) = named(t) else {
                 return "a bound".into();
             };
+            let field = |i: u32| {
+                let fs = vyrn_frontend::types::record_fields(ty?, self.ownership.proto.types())?;
+                let f = fs.get(i as usize)?;
+                Some((format!("{name}.{}", f.name), length_word(Some(&f.ty))))
+            };
             match t {
                 Term::Len(_) => format!("{name}.{}", length_word(ty)),
+                Term::Field(_, i) => field(i).map_or("a field".into(), |(f, _)| f),
+                Term::Col(_, i) => {
+                    field(i).map_or("a field's length".into(), |(f, l)| format!("{f}.{l}"))
+                }
                 _ if element(t).is_some() => format!("{name}[k]"),
                 _ => name,
             }
@@ -1492,6 +1501,7 @@ impl Item {
         let mut only = Contracts {
             group: kept.group.clone(),
             instances: Arc::clone(&kept.instances),
+            params: Arc::clone(&kept.params),
             ..Contracts::default()
         };
         match self {
