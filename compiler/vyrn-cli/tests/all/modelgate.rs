@@ -350,6 +350,208 @@ fn main() -> Int64 {
     }
 }
 
+/// Asserts that the logic kernel proves function `name` of `src` whole, for
+/// each `(name, rows)`, removing `rows` checks.
+fn proves_whole(src: &str, file: &str, names: &[(&str, usize)]) {
+    let (program, world) = checked(src, file);
+    for (name, rows) in names {
+        let v = (vyrn_lower::verdict::table(&program, &world).into_iter())
+            .find(|v| program.functions[v.id.index()].name == *name)
+            .expect("the function has a verdict");
+        assert_eq!(world.whole(v.id), Some(*rows), "{name}");
+    }
+}
+
+/// A branch on the negation of a call reads what a true answer states.
+#[test]
+fn a_whole_body_proof_reads_the_negation_of_a_test() {
+    proves_whole(
+        "fn within(xs: Array<Int64>, i: Int64) -> Bool {
+    if i < 0 || i >= xs.length {
+        return false
+    }
+    return true
+}
+
+fn at(xs: Array<Int64>, i: Int64) -> Int64 {
+    if !within(xs, i) {
+        return 0
+    }
+    return xs[i]
+}
+
+fn main() -> Int64 {
+    let xs: Array<Int64> = [3, 5]
+    return at(xs, 1)
+}
+",
+        "within.vyrn",
+        &[("at", 1)],
+    );
+}
+
+/// Pushes to two fields in turn keep the fields equal in length: each push
+/// takes and stores its own field, and shows nothing of the record.
+#[test]
+fn pushes_to_each_field_keep_a_records_lengths_equal() {
+    proves_whole(
+        "type Rows = { keys: Array<Int64>, seats: Array<Int64> }
+
+fn join(r: modify Rows, key: Int64) {
+    let seat = r.keys.length
+    r.keys.push(key)
+    r.seats.push(seat)
+}
+
+fn seat(r: Rows, i: Int64) -> Int64 {
+    if i < 0 || i >= r.keys.length {
+        return 0
+    }
+    return r.seats[i]
+}
+
+fn main() -> Int64 {
+    let mut r = Rows { keys: [], seats: [] }
+    join(r, 7)
+    return seat(r, 0)
+}
+",
+        "rows.vyrn",
+        &[("seat", 1)],
+    );
+}
+
+/// A record invariant that holds only by another is kept where the body
+/// breaks a third: each is judged under all of them. The model reads
+/// `ys.length - free` as any value, so `mark` shows nothing of `free`.
+#[test]
+fn an_invariant_is_shown_under_the_others() {
+    proves_whole(
+        "type Marks = { xs: Array<Int64>, ys: Array<Int64>, last: Int64, free: Int64 }
+
+fn mark(m: modify Marks, k: Int64) {
+    if k < 0 || k >= m.ys.length - m.free {
+        return
+    }
+    let end = m.ys.length - m.free - 1
+    m.ys[end] = k
+    m.free = m.free + 1
+    m.last = m.ys.length
+}
+
+fn freed(m: Marks) -> Int64 {
+    if m.free > 0 {
+        return m.ys[m.ys.length - m.free]
+    }
+    return 0
+}
+
+fn top(m: Marks) -> Int64 {
+    if m.last > 0 {
+        return m.xs[m.last - 1]
+    }
+    return 0
+}
+
+fn main() -> Int64 {
+    let mut m = Marks { xs: [4, 6], ys: [1, 2], last: 0, free: 0 }
+    mark(m, 0)
+    return top(m) + freed(m)
+}
+",
+        "marks.vyrn",
+        &[("top", 1)],
+    );
+}
+
+/// A call of a generic function reads what its instance states, and a
+/// generic record keeps invariants as any record does.
+#[test]
+fn generic_functions_and_records_have_contracts() {
+    proves_whole(
+        "type Rows<T> = { items: Array<T>, seats: Array<Int64> }
+
+fn within<T>(xs: Array<T>, i: Int64) -> Bool {
+    if i < 0 || i >= xs.length {
+        return false
+    }
+    return true
+}
+
+fn at(xs: Array<Int64>, i: Int64) -> Int64 {
+    if within(xs, i) {
+        return xs[i]
+    }
+    return 0
+}
+
+fn join<T>(r: modify Rows<T>, v: consume T) {
+    let seat = r.seats.length
+    r.items.push(v)
+    r.seats.push(seat)
+}
+
+fn seat(r: Rows<Int64>, i: Int64) -> Int64 {
+    if i < 0 || i >= r.items.length {
+        return 0
+    }
+    return r.seats[i]
+}
+
+fn main() -> Int64 {
+    let mut r: Rows<Int64> = Rows { items: [], seats: [] }
+    join(r, 7)
+    return at(r.items, 0) + seat(r, 0)
+}
+",
+        "generic.vyrn",
+        &[("at", 1), ("seat", 1)],
+    );
+}
+
+/// A container a program declares, read by its own ticket: the test's answer
+/// states facts of the ticket's and the container's fields.
+#[test]
+fn a_test_of_a_records_fields_bounds_a_read_through_them() {
+    proves_whole(
+        "import { panic } from \"std/assert\"
+
+type Ticket<T> = { row: Int64, stamp: Int64 }
+type Pool<T> = { items: Array<T>, stamps: Array<Int64>, seats: Array<Int64> }
+
+fn join<T>(p: modify Pool<T>, v: consume T) -> Ticket<T> {
+    let row = p.stamps.length
+    p.items.push(v)
+    p.stamps.push(1)
+    p.seats.push(row)
+    return Ticket { row: row, stamp: 1 }
+}
+
+fn holds<T>(p: Pool<T>, t: Ticket<T>) -> Bool {
+    if t.row < 0 || t.row >= p.stamps.length {
+        return false
+    }
+    return p.stamps[t.row] == t.stamp
+}
+
+fn seat(p: Pool<Int64>, t: Ticket<Int64>) -> Int64 {
+    if !holds(p, t) {
+        panic(\"no such ticket\")
+    }
+    return p.seats[t.row]
+}
+
+fn main() -> Int64 {
+    let mut p: Pool<Int64> = Pool { items: [], stamps: [], seats: [] }
+    let t = join(p, 7)
+    return seat(p, t)
+}
+",
+        "pool.vyrn",
+        &[("seat", 1)],
+    );
+}
+
 fn slot(body: &vyrn_frontend::core::Body, name: &str) -> vyrn_frontend::core::Name {
     let at = (body.names.iter()).position(|n| n.source == name);
     vyrn_frontend::core::Name(at.expect("the name is in the body") as u32)

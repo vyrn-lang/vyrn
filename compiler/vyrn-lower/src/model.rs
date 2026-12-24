@@ -151,8 +151,8 @@ fn record_of(ty: &Type, types: &Types) -> Option<Vec<Field>> {
     (!fields.is_empty() && fields.iter().all(|f| bounds(&f.ty).is_some())).then_some(fields)
 }
 
-/// The fields of the record `ty` names, where it names one of no type
-/// parameter.
+/// The fields of the record `ty` names, a generic one's at its type
+/// arguments.
 fn record_fields(ty: &Type, types: &Types) -> Option<Vec<Field>> {
     match ty {
         Type::Record(fs) => Some(fs.clone()),
@@ -160,6 +160,9 @@ fn record_fields(ty: &Type, types: &Types) -> Option<Vec<Field>> {
             Type::Record(fs) if types[n.as_str()].type_params.is_empty() => Some(fs.clone()),
             _ => None,
         },
+        Type::App(vyrn_frontend::ast::Head::Decl(_), _) => {
+            vyrn_frontend::types::record_fields(ty, types).map(|fs| fs.into_owned())
+        }
         _ => None,
     }
 }
@@ -1979,17 +1982,20 @@ pub fn removed(
     Ok(sliced(ss, slots.test, true))
 }
 
-/// The model of `body` whose goals are the record invariants it must show
-/// ([`Contract`]), each operation wrapping and every other check assumed;
+/// The model of `body` whose goals are those of `shows` it must show, under
+/// what `contracts` gives it ([`Contract`]), each operation wrapping and
+/// every other check assumed;
 /// `None` where it shows none.
 pub fn obligations(
     body: &Body,
     slots: &Slots,
     contracts: &Contracts,
+    shows: &Contracts,
     types: &Types,
 ) -> Result<Option<Vec<Stmt>>, Unfit> {
     let contract = Contract {
         contracts,
+        shows,
         types,
         oblige: true,
     };
@@ -2354,22 +2360,30 @@ pub type Invariant = Vec<(Part, i64)>;
 /// What whole-body proofs assume of a program and every body shows.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Contracts {
-    /// The invariants each record declaration of no type parameter keeps,
-    /// by its name: every value of it a run meets holds each, but a record
-    /// a body writes field by field, between its writes.
+    /// The invariants each record declaration keeps, a generic one's at any
+    /// type arguments, by its name: every value of it a run meets holds
+    /// each, but a record a body writes field by field, between its writes.
     pub of: BTreeMap<String, Vec<Invariant>>,
-    /// The facts each body assumes where it starts, over its parameters'
-    /// values and lengths, a parameter `k` named `Name(k + 1)`: every call
-    /// of it shows them of its arguments.
+    /// The facts each body assumes where it starts, over the values
+    /// and lengths of its parameters and of their fields, a parameter `k`
+    /// named `Name(k + 1)`: every call of it shows them of its arguments.
     pub pre: HashMap<FnId, Vec<crate::facts::Lin>>,
-    /// What each body shows where it returns, over its result's and its
-    /// parameters' values and lengths, the result named `Name(0)`: the
+    /// What each body shows where it returns, over the values and
+    /// lengths of its result, of its parameters and of the parameters'
+    /// fields, the result named `Name(0)`: the
     /// facts of every return, and those of every return of a value at
     /// least zero. A call outside the body's recursion assumes them.
     pub post: HashMap<FnId, (Vec<crate::facts::Lin>, Vec<crate::facts::Lin>)>,
     /// Each body's recursion: bodies of one group reach each other by calls.
     /// A call within a group assumes no `post`, so none is read circularly.
     pub group: HashMap<FnId, usize>,
+    /// The instances of each generic function: a call of one reads the
+    /// contracts of the instance it runs.
+    pub instances: std::sync::Arc<crate::elide::Instances>,
+    /// The type of each parameter of a body whose facts name a parameter's
+    /// field: a field's place means the same field only in an argument of
+    /// the same type.
+    pub params: std::sync::Arc<HashMap<FnId, Vec<Type>>>,
     /// Each declaration whose invariants a body failed to show, by the
     /// first such body: what `vyrn why` names.
     pub broken: BTreeMap<String, FnId>,
@@ -2380,6 +2394,11 @@ pub struct Contracts {
 }
 
 impl Contracts {
+    /// The row whose body call row `rhs` runs ([`crate::elide::runs`]).
+    pub(crate) fn runs(&self, rhs: &Rhs) -> Option<FnId> {
+        crate::elide::runs(&self.instances, rhs)
+    }
+
     /// Whether no record declaration keeps an invariant.
     pub fn is_empty(&self) -> bool {
         self.of.values().all(Vec::is_empty)
@@ -2395,6 +2414,8 @@ impl Contracts {
 #[derive(Clone, Copy)]
 pub struct Contract<'a> {
     pub contracts: &'a Contracts,
+    /// Those of `contracts` a body with `oblige` set shows.
+    pub shows: &'a Contracts,
     pub types: &'a Types,
     pub oblige: bool,
 }
@@ -2403,21 +2424,25 @@ pub struct Contract<'a> {
 /// fields' flat names take ([`flat`]): the record's own, and each record
 /// field's, by the field's name and a dot.
 fn record_decls(ty: &Type, types: &Types, prefix: &str, out: &mut Vec<(String, String)>) {
-    let Type::Named(d) = ty else {
+    let (Type::Named(d) | Type::App(vyrn_frontend::ast::Head::Decl(d), _)) = ty else {
         return;
     };
-    let Some(decl) = types.get(d.as_str()) else {
+    let Some(fs) = record_fields(ty, types).filter(|_| out.len() <= WIDE) else {
         return;
     };
-    let Type::Record(fs) = &decl.base else {
-        return;
-    };
-    if !decl.type_params.is_empty() || out.len() > WIDE {
-        return;
-    }
     out.push((prefix.to_string(), d.to_string()));
-    for f in fs {
+    for f in &fs {
         record_decls(&f.ty, types, &format!("{prefix}{}.", f.name), out);
+    }
+}
+
+/// The flat prefix ([`flat`]) of what field place `p` of a name holds;
+/// `None` for any other place.
+fn field_path(p: &Place) -> Option<String> {
+    match p {
+        Place::Name(_) => Some(String::new()),
+        Place::Field(b, f) => Some(format!("{}{f}.", field_path(b)?)),
+        _ => None,
     }
 }
 
@@ -2439,7 +2464,13 @@ fn dirty(body: &Body) -> Vec<bool> {
         match s {
             St::Store { place, .. } => mark(place),
             St::Let(n, rhs) => match rhs {
-                Rhs::Take(p) => mark(p),
+                Rhs::Take(p) => {
+                    mark(p);
+                    // What it takes out of a name may be broken.
+                    if !Arrays::held_elsewhere(p) {
+                        bound.push(*n);
+                    }
+                }
                 Rhs::Call { .. } => {}
                 Rhs::Read(p) if Arrays::held_elsewhere(p) => {}
                 _ => bound.push(*n),
@@ -2475,10 +2506,36 @@ fn dirty(body: &Body) -> Vec<bool> {
     out
 }
 
+/// The slot of a fact's term `t` that names a field of record name `x` by
+/// its place in the declaration: a word field's for its value, and a list
+/// field's, which holds its length, for its length.
+fn field_slot(
+    body: &Body,
+    slots: &Slots,
+    types: &Types,
+    x: usize,
+    t: &crate::facts::Term,
+) -> Option<usize> {
+    use crate::facts::Term;
+    let (Term::Field(_, i) | Term::Col(_, i)) = t else {
+        return None;
+    };
+    let declared = vyrn_frontend::types::record_fields(&body.names[x].ty, types)?;
+    let name = &declared.get(*i as usize)?.name;
+    let (y, f) = slots.fields(x).find(|(_, f)| f.name == *name)?;
+    let word = bounds(&f.ty).is_some();
+    match t {
+        Term::Field(..) => word,
+        _ => !word && slots.list_elem(&f.ty).is_some(),
+    }
+    .then_some(y)
+}
+
 /// The facts of `given` over `body`'s parameters the model states: each
-/// whose every term is a word parameter's value or a list parameter's
-/// length, a term of parameter `k` naming it as `Name(k + 1)`.
-fn entry(body: &Body, slots: &Slots, given: &[crate::facts::Lin]) -> Vec<Poly> {
+/// whose every term is a word parameter's value, a list parameter's
+/// length, or either of a record parameter's field ([`field_slot`]), a term
+/// of parameter `k` naming it as `Name(k + 1)`.
+fn entry(body: &Body, slots: &Slots, types: &Types, given: &[crate::facts::Lin]) -> Vec<Poly> {
     use crate::facts::Term;
     let poly = |f: &crate::facts::Lin| {
         let mut out = Poly::constant(i128::from(f.c));
@@ -2488,7 +2545,7 @@ fn entry(body: &Body, slots: &Slots, given: &[crate::facts::Lin]) -> Vec<Poly> {
             let at = match t {
                 Term::Val(_) if !slots.whole(x) && !slots.list(x) => x,
                 Term::Len(_) if slots.list(x) => len_at(x)?,
-                _ => return None,
+                t => field_slot(body, slots, types, x, t)?,
             };
             out = out.plus(&Poly::var(at, i128::from(*k)), 1);
         }
@@ -2626,8 +2683,8 @@ fn model_of(
         }
         // The body's entry facts, which every call shows.
         let given = (contract.zip(body.id))
-            .and_then(|(c, f)| c.contracts.pre.get(&f))
-            .map(|fs| entry(body, slots, fs))
+            .and_then(|(c, f)| Some((c, c.contracts.pre.get(&f)?)))
+            .map(|(c, fs)| entry(body, slots, c.types, fs))
             .unwrap_or_default();
         if !given.is_empty() {
             ss.insert(0, Stmt::Assume(given, Vec::new()));
@@ -3725,24 +3782,47 @@ impl Arrays<'_> {
     }
 
     /// The record invariants of name `x` over its slots: of its type's
-    /// declaration and of each record field's. Empty for any other name, and
-    /// for an invariant naming a field the model does not hold.
+    /// declaration and of each record field's, less any naming a field the
+    /// model does not hold.
     fn invariant(&self, x: usize) -> Vec<Poly> {
-        let Some(c) = self.contract else {
+        let of = self.contract.map(|c| c.contracts);
+        self.invariants(of, x, "").into_iter().flatten().collect()
+    }
+
+    /// The check that the part of name `x` whose fields' flat names start
+    /// with `part` holds its record invariants, the whole name for an empty
+    /// `part`. One the model cannot state fails, so no body shows an
+    /// invariant it left unread.
+    fn showing(&self, x: usize, part: &str) -> Option<Stmt> {
+        let of = self.contract.map(|c| c.shows);
+        let ps: Vec<Poly> = (self.invariants(of, x, part).into_iter())
+            .map(|p| p.unwrap_or(Poly::constant(-1)))
+            .collect();
+        (!ps.is_empty()).then_some(Stmt::Check(ps, Raises::Where))
+    }
+
+    /// Each record invariant `of` gives the records of name `x` under the
+    /// flat prefix `part`, `None` for one naming a field the model does not
+    /// hold.
+    fn invariants(&self, of: Option<&Contracts>, x: usize, part: &str) -> Vec<Option<Poly>> {
+        let (Some(c), Some(of)) = (self.contract, of.filter(|c| !c.is_empty())) else {
             return Vec::new();
         };
-        if c.contracts.is_empty() || !matches!(self.slots.kind(x), Kind::Record { .. }) {
-            return Vec::new();
-        }
         let Some(info) = self.body.names.get(x) else {
             return Vec::new();
         };
+        let record = matches!(self.slots.kind(x), Kind::Record { .. });
         let mut decls = Vec::new();
         record_decls(&info.ty, c.types, "", &mut decls);
         let mut out = Vec::new();
+        decls.retain(|(prefix, _)| prefix.starts_with(part));
         for (prefix, d) in decls {
-            for inv in c.contracts.of.get(&d).into_iter().flatten() {
-                let poly = inv.iter().try_fold(Poly::constant(0), |p, (part, k)| {
+            for inv in of.of.get(&d).into_iter().flatten() {
+                if !record {
+                    out.push(None);
+                    continue;
+                }
+                out.push(inv.iter().try_fold(Poly::constant(0), |p, (part, k)| {
                     let at = match part {
                         Part::One => return Some(p.shift(i128::from(*k))),
                         Part::Val(f) => {
@@ -3760,8 +3840,7 @@ impl Arrays<'_> {
                         }
                     };
                     Some(p.plus(&Poly::var(at, i128::from(*k)), 1))
-                });
-                out.extend(poly);
+                }));
             }
         }
         out
@@ -3805,7 +3884,9 @@ impl Arrays<'_> {
             return Some(None);
         };
         match ty_of(self, b) {
-            Some(Type::Named(d)) => Some(Some(d.to_string())),
+            Some(Type::Named(d) | Type::App(vyrn_frontend::ast::Head::Decl(d), _)) => {
+                Some(Some(d.to_string()))
+            }
             Some(_) => Some(None),
             None => None,
         }
@@ -3820,13 +3901,14 @@ impl Arrays<'_> {
             return Vec::new();
         };
         let mut names = Vec::new();
+        let mut parts = Vec::new();
         let mut broken = false;
         let mut place = |p: &Place, writes: bool| {
             if writes && Self::held_elsewhere(p) && matches!(p, Place::Field(..)) {
                 broken |= match self.written_decl(p) {
-                    Some(Some(d)) => c.contracts.of.get(&d).is_some_and(|v| !v.is_empty()),
+                    Some(Some(d)) => c.shows.of.get(&d).is_some_and(|v| !v.is_empty()),
                     Some(None) => false,
-                    None => !c.contracts.is_empty(),
+                    None => !c.shows.is_empty(),
                 };
             }
         };
@@ -3843,7 +3925,11 @@ impl Arrays<'_> {
                 for (a, cap) in args {
                     match a {
                         Arg::Val(Val::Name(n)) => names.push(*n),
-                        Arg::Place(p) if !Self::held_elsewhere(p) => names.extend(p.root()),
+                        Arg::Place(Place::Name(n)) => names.push(*n),
+                        // The callee sees the field alone.
+                        Arg::Place(p) if !Self::held_elsewhere(p) => {
+                            parts.extend(p.root().zip(field_path(p)))
+                        }
                         Arg::Place(p) => place(p, *cap == vyrn_frontend::ast::Capability::Modify),
                         Arg::Val(_) => {}
                     }
@@ -3859,13 +3945,13 @@ impl Arrays<'_> {
         names.sort();
         names.dedup();
         names.retain(|n| self.dirty[n.index()] && !self.shown[n.index()]);
+        parts.retain(|(n, _)| self.dirty[n.index()] && !self.shown[n.index()]);
         for n in &names {
             self.shown[n.index()] = true;
         }
-        let mut out: Vec<Stmt> = (names.into_iter())
-            .map(|n| self.invariant(n.index()))
-            .filter(|ps| !ps.is_empty())
-            .map(|ps| Stmt::Check(ps, Raises::Where))
+        let whole = names.iter().map(|n| (*n, String::new()));
+        let mut out: Vec<Stmt> = (whole.chain(parts))
+            .filter_map(|(n, part)| self.showing(n.index(), &part))
             .collect();
         if broken {
             out.push(Stmt::Check(vec![Poly::constant(-1)], Raises::Where));
@@ -3885,15 +3971,12 @@ impl Arrays<'_> {
         let (St::Let(_, rhs) | St::Do { rhs, .. }) = s else {
             return None;
         };
-        let Rhs::Call {
-            kind: Callee::Fn(g),
-            args,
-            ..
-        } = rhs
-        else {
+        let Rhs::Call { args, .. } = rhs else {
             return None;
         };
-        let facts = self.contract?.contracts.pre.get(g)?;
+        let contracts = self.contract?.shows;
+        let g = contracts.runs(rhs)?;
+        let facts = contracts.pre.get(&g)?;
         let arg = |t: &Term| -> Option<Poly> {
             let k = t.name()?.index().checked_sub(1)?;
             let a = match &args.get(k)?.0 {
@@ -3901,7 +3984,7 @@ impl Arrays<'_> {
                 Arg::Place(Place::Name(m)) => Val::Name(*m),
                 Arg::Place(_) => return None,
             };
-            self.term_poly(t, &a)
+            self.arg_poly(g, k, t, &a)
         };
         let polys = facts.iter().map(|f| {
             (f.terms.iter()).try_fold(Poly::constant(i128::from(f.c)), |p, (t, k)| {
@@ -3929,8 +4012,29 @@ impl Arrays<'_> {
             }
             (Term::Len(_), Val::Lit(Lit::Str(text))) => Some(Poly::constant(text.len() as i128)),
             (Term::Len(_), Val::Name(m)) => crate::vcgen::ex_poly(&self.length_of(*m).ok()?),
+            (t, Val::Name(m)) => {
+                let types = self.contract?.types;
+                let y = field_slot(self.body, self.slots, types, m.index(), t)?;
+                Some(Poly::var(y, 1))
+            }
             _ => None,
         }
+    }
+
+    /// [`Arrays::term_poly`] of a fact of `g`'s about its parameter `k`, of
+    /// the call's argument `v`: a field's only of an argument of the
+    /// parameter's type.
+    fn arg_poly(&self, g: FnId, k: usize, t: &crate::facts::Term, v: &Val) -> Option<Poly> {
+        use crate::facts::Term;
+        if let (Term::Field(..) | Term::Col(..), Val::Name(m)) = (t, v) {
+            let c = self.contract?;
+            let resolved = |ty| vyrn_frontend::types::resolved(ty, c.types);
+            let ty = c.contracts.params.get(&g)?.get(k)?;
+            if resolved(&self.body.names[m.index()].ty) != resolved(ty) {
+                return None;
+            }
+        }
+        self.term_poly(t, v)
     }
 
     /// Facts `fs` over the values `at` gives each named term, or `None`
@@ -3986,7 +4090,7 @@ impl Arrays<'_> {
         let Some((post, when)) = (self.contract)
             .filter(|c| c.oblige)
             .zip(self.body.id)
-            .and_then(|(c, f)| c.contracts.post.get(&f))
+            .and_then(|(c, f)| c.shows.post.get(&f))
         else {
             return Vec::new();
         };
@@ -4035,27 +4139,18 @@ impl Arrays<'_> {
     fn post_assumed(&self, s: &St) -> Vec<Stmt> {
         use crate::facts::Term;
         use vyrn_frontend::ast::Capability;
-        let (n, g, args) = match s {
-            St::Let(
-                n,
-                Rhs::Call {
-                    kind: Callee::Fn(g),
-                    args,
-                    ..
-                },
-            ) => (Some(*n), *g, args),
-            St::Do {
-                rhs:
-                    Rhs::Call {
-                        kind: Callee::Fn(g),
-                        args,
-                        ..
-                    },
-                ..
-            } => (None, *g, args),
+        let (n, rhs) = match s {
+            St::Let(n, rhs) => (Some(*n), rhs),
+            St::Do { rhs, .. } => (None, rhs),
             _ => return Vec::new(),
         };
+        let Rhs::Call { args, .. } = rhs else {
+            return Vec::new();
+        };
         let Some(c) = self.contract else {
+            return Vec::new();
+        };
+        let Some(g) = c.contracts.runs(rhs) else {
             return Vec::new();
         };
         let Some((post, when)) = c.contracts.post.get(&g) else {
@@ -4076,7 +4171,8 @@ impl Arrays<'_> {
             .map(|m| self.root[m.index()])
             .collect();
         let at = |t: &Term| -> Option<Poly> {
-            let v = match t.name()?.index().checked_sub(1) {
+            let k = t.name()?.index().checked_sub(1);
+            let v = match k {
                 None => Val::Name(n?),
                 Some(k) => match args.get(k)? {
                     (_, cap) if *cap != Capability::Read => return None,
@@ -4087,7 +4183,10 @@ impl Arrays<'_> {
             };
             match v {
                 Val::Name(m) if Some(m) != n && written.contains(&self.root[m.index()]) => None,
-                v => self.term_poly(t, &v),
+                v => match k {
+                    Some(k) => self.arg_poly(g, k, t, &v),
+                    None => self.term_poly(t, &v),
+                },
             }
         };
         let each = |fs: &[crate::facts::Lin]| -> Vec<Poly> {
@@ -4121,9 +4220,7 @@ impl Arrays<'_> {
             .copied()
             .collect();
         (params.into_iter())
-            .map(|p| self.invariant(p.index()))
-            .filter(|ps| !ps.is_empty())
-            .map(|ps| Stmt::Check(ps, Raises::Where))
+            .filter_map(|p| self.showing(p.index(), ""))
             .collect()
     }
 
@@ -4349,10 +4446,16 @@ impl Arrays<'_> {
                 }
             }
             St::Store { place, .. } => self.store_any(place),
-            // A take leaves its place any value too.
+            // A take leaves a hole, which the kernel lets no row read before
+            // a store fills it, so what its slots say stands for nothing. The
+            // list it takes from a field is as long as the field's slot says.
             St::Let(n, Rhs::Take(p)) => {
-                let place = self.store_any(p)?;
-                Some(Stmt::Block(vec![place, self.havoc(*n, true)?]))
+                let mut out = vec![self.havoc(*n, true)?];
+                if let (Place::Field(q, f), Some(_)) = (p, self.view(*n)) {
+                    let len = self.field_list(q, f).map(|(x, _)| Ex::Var(x));
+                    out.extend(len.map(|len| Stmt::Set(n.index(), len)));
+                }
+                Some(Stmt::Block(out))
             }
             // A call writes any value into each place it modifies.
             St::Let(n, Rhs::Call { callee, args, .. }) => {
@@ -5381,7 +5484,12 @@ fn ex(rhs: &Rhs, slots: &Slots, w: Option<(i128, u128)>) -> Result<Ex, Unfit> {
         // An integer's conversion is its value, wrapped by the let's width.
         (Op::Conv(Type::Int | Type::IntN { .. }), 1) => return Ok(args.remove(0)),
         (Op::Un(UnOp::Neg), 1) => "Vyrn.Ex.neg",
-        (Op::Un(UnOp::Not), 1) => "Vyrn.Ex.not",
+        // A Bool is not when it is at most 0, a comparison a branch on the
+        // negation reads back.
+        (Op::Un(UnOp::Not), 1) => {
+            args.push(Ex::Lit(0));
+            "Vyrn.Ex.le"
+        }
         (Op::Bin(b), 2) => match b {
             BinOp::Add => "Vyrn.Ex.add",
             BinOp::Sub => "Vyrn.Ex.sub",

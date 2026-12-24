@@ -575,10 +575,10 @@ impl World {
     /// record invariant where a record the body wrote leaves it, and each
     /// callee's entry facts at its calls, under what the body assumes (the
     /// invariants where a record arrives, its own entry facts where it
-    /// starts) ([`crate::vcgen::obliged`]). The greatest such set: a body
-    /// that fails drops each contract it fails alone, or every one it
-    /// shows where none fails alone, and one the model cannot read drops
-    /// every one it shows. Sound by induction on a run's steps: a record a
+    /// starts) ([`crate::vcgen::obliged`]). A body that fails
+    /// drops each contract it fails to show under all the others, and one
+    /// the model cannot read, or whose proof is past a cap, drops every one
+    /// it shows. Sound by induction on a run's steps: a record a
     /// step reads was handed on by an earlier step that showed it, and a
     /// body's entry facts were shown by the call that entered it. Empty
     /// where a body that runs may be missing.
@@ -586,13 +586,13 @@ impl World {
         self.contracts.get_or_init(|| {
             let _p = vyrn_frontend::prof::phase("vcgen: contracts");
             let mut kept = self.summaries().contracts();
-            // A generic function's row and its instances' rows run one
-            // body under several types: none states a `post` here.
-            let generic: HashSet<FnId> = (self.fns.rows.iter())
-                .filter_map(|r| Some(r.generic.as_ref()?.0))
-                .collect();
-            kept.post
-                .retain(|f, _| !generic.contains(f) && self.fns.rows[f.index()].generic.is_none());
+            // A body's returns show the facts of the row it names, which for
+            // a generic function is an instance's: a row whose body names
+            // another shows nothing, so it states nothing.
+            kept.post.retain(|f, _| {
+                let body = self.bodies.get(f).and_then(Option::as_ref);
+                body.is_some_and(|s| s.body.id == Some(*f))
+            });
             if (kept.is_empty() && kept.pre.is_empty() && kept.post.is_empty())
                 || self.bodies.values().any(Option::is_none)
             {
@@ -625,22 +625,10 @@ impl World {
                 assumes.extend(Item::entries(kept, id));
                 shows.extend(Item::posts(kept, id));
                 for (st, _) in frames.iter().flat_map(|b| rows(&b.stmts)) {
-                    if let St::Let(
-                        _,
-                        Rhs::Call {
-                            kind: Callee::Fn(g),
-                            ..
-                        },
-                    )
-                    | St::Do {
-                        rhs:
-                            Rhs::Call {
-                                kind: Callee::Fn(g),
-                                ..
-                            },
-                        ..
-                    } = st
-                    {
+                    let (St::Let(_, rhs) | St::Do { rhs, .. }) = st else {
+                        continue;
+                    };
+                    if let Some(g) = &kept.runs(rhs) {
                         for item in Item::entries(kept, *g) {
                             if !shows.contains(&item) {
                                 shows.push(item);
@@ -676,31 +664,50 @@ impl World {
                     let Some(Some(s)) = self.bodies.get(&id) else {
                         continue;
                     };
-                    let fails = |only: &Contracts| {
-                        !crate::vcgen::obliged(&s.body, types, only).unwrap_or(false)
+                    let shown = |under: &Contracts, shows: &Contracts| {
+                        crate::vcgen::obliged(&s.body, types, under, shows)
                     };
-                    if !fails(&kept) {
+                    let whole = shown(&kept, &kept);
+                    if whole == Some(true) {
                         continue;
                     }
-                    let mut alone: Vec<Item> = match shows.len() {
-                        1 => Vec::new(),
-                        _ => (shows.iter())
-                            .filter(|item| fails(&item.only(&kept)))
-                            .cloned()
-                            .collect(),
-                    };
-                    if alone.is_empty() {
-                        alone = shows;
+                    let mut lost = Vec::new();
+                    let mut groups = vec![&shows[..]];
+                    // Past a cap, a proof of each part would cost the search
+                    // the cap exists to end.
+                    if whole.is_none() {
+                        lost = groups.pop().unwrap_or_default().to_vec();
+                    }
+                    while let Some(group) = groups.pop() {
+                        // Most hold under nothing but themselves, which is
+                        // the quicker proof.
+                        let these = Item::only(group, &kept);
+                        if group.len() < shows.len() && shown(&these, &these) == Some(true) {
+                            continue;
+                        }
+                        match group {
+                            [item] if shows.len() == 1 || shown(&kept, &these) != Some(true) => {
+                                lost.push(item.clone());
+                            }
+                            [_] => {}
+                            _ => {
+                                let (a, b) = group.split_at(group.len() / 2);
+                                groups.extend([a, b]);
+                            }
+                        }
+                    }
+                    if lost.is_empty() {
+                        continue;
                     }
                     // A drop takes effect at once: every later proof
                     // assumes less, and each proof that assumed it is read
                     // again.
-                    for item in &alone {
+                    for item in &lost {
                         item.drop(&mut kept, id);
                     }
                     for &other in &ids {
-                        let (assumes, _) = parts(other, &kept_with(&kept, &alone));
-                        if assumes.iter().any(|a| alone.contains(a)) {
+                        let (assumes, _) = parts(other, &kept_with(&kept, &lost));
+                        if assumes.iter().any(|a| lost.contains(a)) {
                             stands.insert(other, false);
                         }
                     }
@@ -762,8 +769,17 @@ impl World {
             let Some((name, ty)) = named(t) else {
                 return "a bound".into();
             };
+            let field = |i: u32| {
+                let fs = vyrn_frontend::types::record_fields(ty?, self.ownership.proto.types())?;
+                let f = fs.get(i as usize)?;
+                Some((format!("{name}.{}", f.name), length_word(Some(&f.ty))))
+            };
             match t {
                 Term::Len(_) => format!("{name}.{}", length_word(ty)),
+                Term::Field(_, i) => field(i).map_or("a field".into(), |(f, _)| f),
+                Term::Col(_, i) => {
+                    field(i).map_or("a field's length".into(), |(f, l)| format!("{f}.{l}"))
+                }
                 _ if element(t).is_some() => format!("{name}[k]"),
                 _ => name,
             }
@@ -926,12 +942,39 @@ impl World {
         }
     }
 
+    /// The rows `body`'s calls may run: for a call to a generic function the
+    /// instance its solved type arguments spell, and the function's own row
+    /// and every instance where they spell none.
+    fn ran(&self, body: &Body) -> Vec<FnId> {
+        let sums = self.summaries();
+        let mut out = Vec::new();
+        for (st, _) in frames(body).into_iter().flat_map(|b| rows(&b.stmts)) {
+            let (St::Let(_, rhs) | St::Do { rhs, .. }) = st else {
+                continue;
+            };
+            match (sums.runs(rhs), rhs) {
+                (Some(f), _) => out.push(f),
+                (
+                    None,
+                    Rhs::Call {
+                        kind: Callee::Fn(g),
+                        ..
+                    },
+                ) => out.extend(sums.instances_of(*g).chain([*g])),
+                _ => {}
+            }
+        }
+        out.sort_by_key(|f| f.index());
+        out.dedup();
+        out
+    }
+
     /// The recursion group of each of `ids`: two bodies share one where
     /// each reaches the other by calls, and a body that calls itself
     /// shares its own with itself.
     fn groups(&self, ids: &[FnId]) -> HashMap<FnId, usize> {
         let calls: HashMap<FnId, Vec<FnId>> = (ids.iter())
-            .filter_map(|f| Some((*f, callees(&self.bodies.get(f)?.as_ref()?.body))))
+            .filter_map(|f| Some((*f, self.ran(&self.bodies.get(f)?.as_ref()?.body))))
             .collect();
         let reach = |f: FnId| -> HashSet<FnId> {
             let mut seen = HashSet::new();
@@ -1067,7 +1110,7 @@ impl World {
             }
             let types = self.ownership.proto.types();
             let state = Arc::clone(&self.state_uses);
-            crate::elide::summaries(bodies, types, &closed, records, instances, state)
+            crate::elide::summaries(bodies, types, &closed, records, Arc::new(instances), state)
         })
     }
 
@@ -1472,29 +1515,15 @@ impl Item {
         })
     }
 
-    /// `kept` with this contract alone.
-    fn only(&self, kept: &Contracts) -> Contracts {
-        let mut only = Contracts {
+    /// `kept` with the contracts `items` alone.
+    fn only(items: &[Item], kept: &Contracts) -> Contracts {
+        let none = Contracts {
             group: kept.group.clone(),
+            instances: Arc::clone(&kept.instances),
+            params: Arc::clone(&kept.params),
             ..Contracts::default()
         };
-        match self {
-            Item::Invariant(d, i) => {
-                only.of.insert(d.clone(), vec![i.clone()]);
-            }
-            Item::Entry(f, l) => {
-                only.pre.insert(*f, vec![l.clone()]);
-            }
-            Item::Post(f, when, l) => {
-                let one = vec![l.clone()];
-                let both = match when {
-                    false => (one, Vec::new()),
-                    true => (Vec::new(), one),
-                };
-                only.post.insert(*f, both);
-            }
-        }
-        only
+        kept_with(&none, items)
     }
 
     /// Drops this contract from `kept`, which body `by` failed to show.
@@ -1534,8 +1563,8 @@ impl Item {
     }
 }
 
-/// `kept` with the dropped contracts `gone` back: what a body assumed
-/// before they dropped.
+/// `kept` with the contracts `gone` added: with those it dropped, what a
+/// body assumed before they did.
 fn kept_with(kept: &Contracts, gone: &[Item]) -> Contracts {
     let mut out = kept.clone();
     for item in gone {
