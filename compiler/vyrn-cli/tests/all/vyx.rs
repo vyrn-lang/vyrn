@@ -1720,3 +1720,101 @@ fn a_child_that_fills_no_slot_is_refused_in_its_file() {
         );
     }
 }
+
+/// An app whose component calls `call`, with the shared folder `kit` beside it: `Tone`
+/// calls its sibling `Mark`, and both folders declare `Local`.
+fn kit_project(tag: &str, call: &str) -> PathBuf {
+    let dir = scratch(tag);
+    write(
+        &dir.join("kit/Tone.vyx"),
+        "<script>\nprops { tone: String = \"calm\" }\n</script>\n<template><p :data-tone=\"tone\"><Mark/><slot/></p></template>\n<style>\np { color: red }\n</style>\n",
+    );
+    write(&dir.join("kit/Mark.vyx"), "<template><i>*</i></template>");
+    write(
+        &dir.join("kit/Local.vyx"),
+        "<template><b>kit</b></template>",
+    );
+    write(&dir.join("c/Local.vyx"), "<template><b>own</b></template>");
+    write(
+        &dir.join("c/Page.vyx"),
+        &format!("<template>\n<main>{call}</main>\n</template>"),
+    );
+    write(
+        &dir.join("app.vyrn"),
+        r#"import { print } from "std/io"
+import { toHtmlString } from "std/html"
+import { componentsWith } from "std/vyx"
+import { page, vyxCss } from componentsWith("./c", "./kit")
+
+fn main() -> Int64 {
+    print(toHtmlString(page()))
+    for css in vyxCss() {
+        print(css)
+    }
+    return 0
+}
+"#,
+    );
+    dir
+}
+
+#[test]
+fn a_tag_no_own_file_answers_calls_the_kit_and_brings_its_styles() {
+    let dir = kit_project(
+        "kitcall",
+        r#"<Tone>a</Tone><Tone tone="loud" class="big">b</Tone><Local/>"#,
+    );
+    let (ok, out) = run_app(&dir);
+    assert!(ok, "{out}");
+    let scope = out
+        .split_once("<p data-tone=\"calm\" ")
+        .and_then(|(_, rest)| rest.split_once("=\"\">"))
+        .map(|(scope, _)| scope)
+        .unwrap_or_else(|| panic!("no scoped default call: {out}"));
+    let html = format!(
+        r#"<main><p data-tone="calm" {scope}=""><i {scope}="">*</i>a</p><p data-tone="loud" {scope}="" class="big"><i {scope}="">*</i>b</p><b>own</b></main>"#
+    );
+    assert!(out.contains(&html), "{out}");
+    assert_eq!(out.matches("/* kit/Tone.vyx */").count(), 1, "{out}");
+}
+
+#[test]
+fn a_kit_call_is_checked_in_the_file_that_writes_it() {
+    for (tag, call, says) in [
+        (
+            "kitprop",
+            r#"<Tone ton="x"/>"#,
+            "`<Tone>` has no prop `ton`",
+        ),
+        ("kittype", r#"<Tone :tone="3"/>"#, "String"),
+        ("kitnone", "<Nope/>", "`<Nope>` names no component"),
+    ] {
+        let (ok, out) = run_app(&kit_project(tag, call));
+        assert!(!ok, "{call} compiled:\n{out}");
+        assert!(
+            out.contains(says) && out.contains("c/Page.vyx:2:"),
+            "{call}: {out}"
+        );
+    }
+}
+
+#[test]
+fn the_theme_in_a_kit_checks_the_classes_of_both_folders() {
+    let dir = kit_project("kittheme", r#"<b class="p-3">x</b><Tone/>"#);
+    write(
+        &dir.join("kit/theme.json"),
+        r#"{ "colors": {}, "spacing": { "2": "8px" }, "radius": {}, "breakpoints": {}, "variants": [], "safelist": [] }"#,
+    );
+    let (ok, out) = run_app(&dir);
+    assert!(!ok, "an unknown class compiled:\n{out}");
+    assert!(
+        out.contains("c/Page.vyx:2:") && out.contains("does not satisfy `Tw`"),
+        "{out}"
+    );
+    write(
+        &dir.join("c/Page.vyx"),
+        "<template>\n<main class=\"p-2\"><Tone/></main>\n</template>",
+    );
+    let (ok, out) = run_app(&dir);
+    assert!(ok, "{out}");
+}

@@ -615,6 +615,7 @@ vyx	vyxParseTemplate
 vyx	vyxIsIdentifier
 vyx	components
 vyx	componentsThemed
+vyx	componentsWith
 vyx	vyxDataFormIsLazy
 vyx	vyxDataFormHasParams
 vyx	vyxDataRunner
@@ -625,8 +626,12 @@ vyx	vyxPage
 vyx	vyxPageThemed
 vyx	vyxPageClient
 vyx	vyxPageClientThemed
+vyx	vyxPageWith
+vyx	vyxPageClientWith
 vyx	vyxDirOf
 vyx	vyxLayout
 vyx	vyxLayoutThemed
+vyx	vyxLayoutWith
 vyx	vyxError
 vyx	vyxErrorThemed
+vyx	vyxErrorWith

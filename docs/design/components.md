@@ -31,7 +31,7 @@ The goal is what Reka UI v3 and Nuxt UI offer Vue, written in `.vyx`, with the f
 
 - `.vyx` state in a `let mut` is shared by every copy of a component.
 - The DOM differ removes an attribute that a script or the browser set when another attribute of the same element changes. A primitive keeps the attributes of `<details>` and `<dialog>` constant and puts a changing class on a child.
-- A template cannot yet omit an attribute, give a prop a default, name a slot, or call a component of another folder.
+- A kit's `vyxCss()` holds the rules of all its components, so a page that calls one ships the rules of the others.
 
 ## Slices
 

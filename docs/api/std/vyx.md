@@ -11,6 +11,9 @@ layouts and error pages through `vyxPage`, `vyxLayout` and `vyxError`.
   import { components } from "std/vyx"
   import { itemRow, cart } from components("./components")
 
+`componentsWith(dir, kit)` also resolves tags in the folder `kit`, after the
+siblings and the imported providers.
+
 A `.vyx` file has three sections:
   <script>   -- optional: a `props { name: Type, ... }` block (the view fn's
                parameters; `name: Type = expr` may be left out of a call),
@@ -221,3 +224,14 @@ fn componentsThemed(dir: String, theme: String) -> Code
 `vyxTheme`, a static class literal is checked against `Tw` at compile time
 at its `.vyx` position, and a dynamic `:class` is coerced at run time.
 `theme` resolves relative to the importing module, like `dir`.
+
+## componentsWith
+
+```vyrn
+fn componentsWith(dir: String, kit: String) -> Code
+```
+
+[`components`](#components) with a kit: a directory of `.vyx` components the ones in `dir` call
+too. A tag resolves to a sibling file, then to an imported provider, then to a file
+of the kit. A `theme.json` in the kit is the theme of both. `kit` resolves relative
+to the importing module, like `dir`, and a kit of `std` is spelled `std/<name>`.
