@@ -1,0 +1,15 @@
+// The logic declares `Nat`'s literals only where a file writes one; `ring`
+// and `omega` prove a goal in a file that writes none.
+import { Nat } from "std/logic"
+
+theorem swapped(a: Nat, b: Nat) where a + b == b + a {
+    ring
+}
+
+theorem atMostSum(a: Nat, b: Nat) where a <= a + b {
+    omega
+}
+
+fn main() -> Int64 {
+    return 0
+}

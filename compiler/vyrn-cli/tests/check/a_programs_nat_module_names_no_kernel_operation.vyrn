@@ -1,0 +1,17 @@
+// `add` of the module `Nat` answers its first operand. Its name in the logic
+// is under the program's own path, so the kernel reads its body and never
+// computes it as Lean's `Nat.add`: `three` is false.
+import { Nat } from "std/logic"
+import { add } from "./Nat"
+
+theorem one(a: Nat, b: Nat) where add(a, b) == a {
+    simp(add)
+}
+
+theorem three() where add(1, 2) == 3 {
+    rfl
+}
+
+fn main() -> Int64 {
+    return 0
+}

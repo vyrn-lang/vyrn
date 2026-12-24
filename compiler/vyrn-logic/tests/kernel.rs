@@ -98,7 +98,7 @@ impl T {
     }
 
     /// `add m n` by recursion on `n`, through `Nat.rec`.
-    fn add(&mut self) {
+    fn add(&mut self, name: &str) -> Result<(), KernelError> {
         let nat = self.c("std.logic.Nat", &[]);
         let one = self.env.store.succ(self.env.store.zero());
         let rec = self.c("std.logic.Nat.rec", &[one]);
@@ -122,16 +122,14 @@ impl T {
             let inner = self.pi(nat, nat);
             self.pi(nat, inner)
         };
-        let name = self.n("add");
-        self.env
-            .add(Decl::Def {
-                name,
-                params: vec![],
-                ty,
-                value,
-                hint: Hint::Regular(1),
-            })
-            .unwrap();
+        let name = self.n(name);
+        self.env.add(Decl::Def {
+            name,
+            params: vec![],
+            ty,
+            value,
+            hint: Hint::Regular(1),
+        })
     }
 
     fn num(&mut self, k: u32) -> ExprId {
@@ -197,7 +195,7 @@ fn nat_rec_has_lean_type() {
 fn rfl_proves_a_computation() {
     let mut t = T::new();
     t.nat_eq();
-    t.add();
+    t.add("add").unwrap();
     let add = t.c("add", &[]);
     let (two, four) = (t.num(2), t.num(4));
     let lhs = t.app(add, &[two, two]);
@@ -208,7 +206,7 @@ fn rfl_proves_a_computation() {
 fn rfl_refuses_a_false_equation() {
     let mut t = T::new();
     t.nat_eq();
-    t.add();
+    t.add("add").unwrap();
     let add = t.c("add", &[]);
     let (two, three) = (t.num(2), t.num(3));
     let lhs = t.app(add, &[two, two]);
@@ -464,6 +462,103 @@ fn nat_literals_compute() {
     let lhs = t.app(add, &[a, a]);
     assert_eq!(t.by_rfl("big", lhs, sum), Ok(()));
     assert!(t.by_rfl("bigWrong", lhs, wrong).is_err());
+}
+
+/// The kernel computes std/logic's `+` on literals because the definition
+/// satisfies the equations of addition, by which it is addition.
+#[test]
+fn an_operation_of_std_logic_computes_on_literals() {
+    let mut t = T::new();
+    t.nat_eq();
+    t.add("std.logic.Nat.add").unwrap();
+    let add = t.c("std.logic.Nat.add", &[]);
+    let [a, sum, wrong] = ["36893488147419103232", "73786976294838206464", "1"]
+        .map(|n| t.env.store.nat_lit(n.parse().unwrap()));
+    let lhs = t.app(add, &[a, a]);
+    assert_eq!(t.by_rfl("sum", lhs, sum), Ok(()));
+    assert!(t.by_rfl("wrongSum", lhs, wrong).is_err());
+}
+
+/// A definition under the name of std/logic's `*` that adds is refused, so
+/// the name computes nothing its definition does not say.
+#[test]
+fn an_operation_of_std_logic_satisfies_its_equations() {
+    let mut t = T::new();
+    t.nat_eq();
+    t.add("std.logic.Nat.add").unwrap();
+    let mul = "std.logic.Nat.mul";
+    assert_eq!(t.add(mul), Err(KernelError::Operation(mul.into())));
+}
+
+/// A constructor `C : Nat -> Nat -> E` under an operation's name is refused:
+/// computed as the operation, `C 1 2` and `C 2 1` would be one term.
+#[test]
+fn a_constructor_takes_no_name_the_kernel_computes() {
+    for name in ["std.logic.Nat.add", "Nat.add", "Nat.log2"] {
+        let mut t = T::new();
+        t.nat_eq();
+        let (nat, e, ty) = (t.c("std.logic.Nat", &[]), t.c("E", &[]), t.sort(1));
+        let ctor = t.pi(nat, e);
+        let ctor = t.pi(nat, ctor);
+        let d = Inductive {
+            params: vec![],
+            num_params: 0,
+            types: vec![IndType {
+                name: t.n("E"),
+                ty,
+                ctors: vec![(t.n(name), ctor)],
+            }],
+        };
+        let refused = Err(KernelError::Operation(name.into()));
+        assert_eq!(t.env.add(Decl::Inductive(d)), refused);
+    }
+}
+
+/// The type of the literals has the constructors the kernel reads literals
+/// as. A type of its name with one more value, a constructor of its
+/// constructor's name elsewhere, and a definition of either are refused.
+#[test]
+fn the_literals_type_has_zero_and_succ_alone() {
+    let mut t = T::new();
+    let (nat, ty) = (t.c("std.logic.Nat", &[]), t.sort(1));
+    let step = t.pi(nat, nat);
+    let mut three = |ctors: Vec<(&str, ExprId)>, name: &str| {
+        let ctors = ctors.into_iter().map(|(n, ty)| (t.n(n), ty)).collect();
+        let name = t.n(name);
+        t.env.add(Decl::Inductive(Inductive {
+            params: vec![],
+            num_params: 0,
+            types: vec![IndType { name, ty, ctors }],
+        }))
+    };
+    let (zero, succ) = ("std.logic.Nat.Zero", "std.logic.Nat.Succ");
+    let refused = |n: &str| Err(KernelError::Literals(n.into()));
+    let more = vec![(zero, nat), (succ, step), ("std.logic.Nat.More", nat)];
+    assert_eq!(three(more, "std.logic.Nat"), refused("std.logic.Nat"));
+    let swapped = vec![(succ, step), (zero, nat)];
+    assert_eq!(three(swapped, "std.logic.Nat"), refused("std.logic.Nat"));
+    let e = t.c("E", &[]);
+    let d = Inductive {
+        params: vec![],
+        num_params: 0,
+        types: vec![IndType {
+            name: t.n("E"),
+            ty,
+            ctors: vec![(t.n(zero), e)],
+        }],
+    };
+    assert_eq!(t.env.add(Decl::Inductive(d)), refused(zero));
+    let prop = t.sort(0);
+    let name = t.n("std.logic.Nat");
+    let def = Decl::Def {
+        name,
+        params: vec![],
+        ty,
+        value: prop,
+        hint: Hint::Abbrev,
+    };
+    assert_eq!(t.env.add(def), refused("std.logic.Nat"));
+    t.nat_eq();
 }
 
 /// `slow n x` recurses on `n` one step at a time, so unfolding it on a large

@@ -73,7 +73,8 @@ fn init_rechecks() {
 /// holds every theorem the compiler applies; `cert.ndjson` holds only a
 /// certificate's soundness theorem and what its check evaluates, which the
 /// compiler loads at run time;
-/// `prove.ndjson` holds what the tactics of `vyrn-prove` name; `toy.ndjson`
+/// `base.ndjson` holds the constants of Lean's own that the elaborator and the
+/// tactics of `vyrn-prove` name; `toy.ndjson`
 /// holds what `vyrn_lower::vcgen` applies to a body's model.
 const LOGIC: [(&str, &[&str]); 4] = [
     (
@@ -89,27 +90,29 @@ const LOGIC: [(&str, &[&str]); 4] = [
     ),
     ("cert.ndjson", &["Vyrn.check_sound"]),
     (
-        "prove.ndjson",
+        "base.ndjson",
         &[
-            "std.logic.Nat.ring_eq",
-            "std.logic.Nat.ofNat",
-            "std.logic.Nat.omega_eq",
-            "std.logic.Nat.omega_le",
-            "std.logic.Nat.lt.dec",
-            "std.logic.Nat.lt_of_not_le",
-            "std.logic.Nat.le_of_not_lt",
             "ite",
             "dite",
             "if_pos",
             "if_neg",
+            "And.intro",
+            "Iff.intro",
+            "Or",
+            "True.intro",
+            "False.rec",
             "Bool.decEq",
-            "std.logic.Nat.decEq",
-            "std.logic.decNot",
-            "std.logic.decAnd",
-            "std.logic.decOr",
-            "std.logic.decImp",
+            "instDecidableEqBool",
+            "instDecidableNot",
+            "instDecidableAnd",
+            "instDecidableOr",
+            "instDecidableForall",
+            "decidable_of_decidable_of_iff",
             "of_decide_eq_true",
+            "decide_eq_true_eq",
             "Eq.mpr",
+            "Eq.symm",
+            "Ne.symm",
             "congrArg",
         ],
     ),
@@ -136,7 +139,13 @@ fn std_logic_rechecks() {
 
 /// The images the compiler embeds, which `vyrn-cli`'s `logicimages` test
 /// writes from the exports over std/logic's types declared from Vyrn source.
-const IMAGES: [&str; 4] = ["cert.image", "prove.image", "toy.image", "seq.image"];
+const IMAGES: [&str; 5] = [
+    "base.image",
+    "cert.image",
+    "prove.image",
+    "toy.image",
+    "seq.image",
+];
 
 /// Loading an image and writing it again gives the same bytes.
 #[test]

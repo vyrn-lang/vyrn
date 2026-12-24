@@ -20,6 +20,27 @@ fn refuse(env: &Env, n: Name, reason: &'static str) -> KernelError {
     }
 }
 
+/// The name of the literals' type or of one of its constructors that `d`
+/// declares, unless `d` is that type: `Zero : Nat` and `Succ : Nat -> Nat`,
+/// which make each literal a distinct value and every value a literal.
+fn misnames_nat(env: &mut Env, d: &Inductive) -> Option<Name> {
+    let own = env.k.literals();
+    let named = (d.types.iter())
+        .flat_map(|t| std::iter::once(t.name).chain(t.ctors.iter().map(|c| c.0)))
+        .find(|n| own.contains(n))?;
+    let [nat, zero, succ] = own;
+    let st = &mut env.store;
+    let of = st.cnst(nat, &[]);
+    let (step, one) = (st.pi(of, of), st.succ(st.zero()));
+    let sort = st.sort(one);
+    let same = matches!(&d.types[..], [t] if d.params.is_empty()
+        && d.num_params == 0
+        && t.name == nat
+        && t.ty == sort
+        && t.ctors[..] == [(zero, of), (succ, step)]);
+    (!same).then_some(named)
+}
+
 pub(crate) fn add(env: &mut Env, d: Inductive) -> Res<()> {
     env.distinct(&d.params)?;
     let Some(first) = d.types.first().map(|t| t.name) else {
@@ -31,7 +52,14 @@ pub(crate) fn add(env: &mut Env, d: Inductive) -> Res<()> {
     for t in &d.types {
         for &(c, ty) in std::iter::once(&(t.name, t.ty)).chain(&t.ctors) {
             env.closed(c, ty)?;
+            // Its applications to distinct literals are distinct terms.
+            if env.k.computed(c) {
+                return Err(KernelError::Operation(env.store.show_name(c)));
+            }
         }
+    }
+    if let Some(n) = misnames_nat(env, &d) {
+        return Err(KernelError::Literals(env.store.show_name(n)));
     }
     let originals: Vec<Name> = d.types.iter().map(|t| t.name).collect();
     let base = env.consts.len();

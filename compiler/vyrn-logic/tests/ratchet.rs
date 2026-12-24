@@ -9,13 +9,13 @@ use std::path::PathBuf;
 use vyrn_logic::{export, Env};
 
 /// The lines of `logic/Logic.lean`.
-const LOGIC_LEAN_LINES: usize = 4616;
+const LOGIC_LEAN_LINES: usize = 4361;
 
 /// The constants of Lean's own library that the exports reach together:
 /// each one not declared by `Logic.lean`.
-const INIT_CONSTANTS: usize = 2603;
+const INIT_CONSTANTS: usize = 2471;
 
-const EXPORTS: [&str; 4] = ["logic.ndjson", "cert.ndjson", "prove.ndjson", "toy.ndjson"];
+const EXPORTS: [&str; 4] = ["logic.ndjson", "cert.ndjson", "base.ndjson", "toy.ndjson"];
 
 fn logic_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("logic")

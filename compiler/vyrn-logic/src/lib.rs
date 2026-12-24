@@ -40,7 +40,10 @@
 //! `Nat.mul`, `Nat.div`, `Nat.mod`, `Nat.gcd`, `Nat.beq`, `Nat.ble`,
 //! `Nat.land`, `Nat.lor`, `Nat.xor`, `Nat.shiftLeft`, `Nat.shiftRight`,
 //! `Nat.pow` and `Nat.log2` compute what their names say, as Lean's kernel
-//! does; Lean's `Init` defines them so.
+//! does; Lean's `Init` defines them so. std/logic's own operations
+//! ([`NAT_OPS`]) are not trusted: `Env::add` accepts a definition of such a
+//! name only where its defining equations hold, which fix its value at every
+//! pair of literals.
 
 pub mod export;
 mod expr;
@@ -211,6 +214,11 @@ pub enum KernelError {
         reason: &'static str,
     },
     Quot(&'static str),
+    /// A name of [`NAT_OPS`] whose definition is another operation, or a name
+    /// the kernel computes on literals given to a type or a constructor.
+    Operation(String),
+    /// A name of [`NAT`] given to anything but that type.
+    Literals(String),
 }
 
 impl fmt::Display for KernelError {
@@ -245,6 +253,11 @@ impl fmt::Display for KernelError {
             }
             Inductive { name, reason } => write!(f, "inductive `{name}`: {reason}"),
             Quot(reason) => write!(f, "quotient: {reason}"),
+            Literals(n) => write!(
+                f,
+                "`{n}` is a name of the literals' type, `Zero` and `Succ`"
+            ),
+            Operation(n) => write!(f, "`{n}` does not satisfy the equations of its operation"),
         }
     }
 }
@@ -256,6 +269,15 @@ pub type Res<T> = Result<T, KernelError>;
 /// [`LEAN_LINKS`].
 pub const NAT: [&str; 3] = ["std.logic.Nat", "std.logic.Nat.Zero", "std.logic.Nat.Succ"];
 
+/// std/logic's `+`, `*`, `==` and `<` on `Nat`, which the kernel computes on
+/// literals once their definitions satisfy their equations.
+pub const NAT_OPS: [&str; 4] = [
+    "std.logic.Nat.add",
+    "std.logic.Nat.mul",
+    "std.logic.Nat.eq",
+    "std.logic.Nat.less",
+];
+
 /// The path the logic names each run-time scalar type under: `Int64` is
 /// `std.builtins.Int64`, a definition whose value is its model.
 pub const BUILTINS: &str = "std.builtins";
@@ -263,6 +285,9 @@ pub const BUILTINS: &str = "std.builtins";
 /// std/lawful's `LawfulEq`: an impl of it proves its type's `==` is
 /// equality, so the logic decides equality on that type by `==`.
 pub const LAWFUL_EQ: &str = "std.lawful.LawfulEq";
+
+/// std/arith, whose theorems `ring` and `omega` apply.
+pub const ARITH: &str = "std.arith";
 
 /// std/logic's `List`, a run-time `String`'s model: its bytes in order.
 pub const LIST: &str = "std.logic.List";
@@ -296,6 +321,8 @@ pub(crate) struct Known {
     pub nat_succ: Name,
     /// `Nat.add` through `Nat.pow`, in the order `tc::nat_binop` reads them.
     pub nat_ops: [Name; 14],
+    /// The constants [`NAT_OPS`] names.
+    pub own_ops: [Name; 4],
     pub nat_log2: Name,
     pub bool_true: Name,
     pub bool_false: Name,
@@ -312,6 +339,18 @@ pub(crate) struct Known {
     pub auto_param: Name,
     pub quot: [Name; 4],
     pub axioms: [Name; 3],
+}
+
+impl Known {
+    /// [`NAT`]'s names.
+    pub fn literals(&self) -> [Name; 3] {
+        [self.nat, self.nat_zero, self.nat_succ]
+    }
+
+    /// Whether the kernel reduces `n` applied to literals to its value.
+    pub fn computed(&self, n: Name) -> bool {
+        self.nat_ops.contains(&n) || self.own_ops.contains(&n) || n == self.nat_log2
+    }
 }
 
 /// The accepted constants and the store their terms live in.
@@ -348,6 +387,7 @@ impl Default for Env {
             nat_zero: s.name(NAT[1]),
             nat_succ: s.name(NAT[2]),
             nat_ops: ops.map(|o| s.name(&format!("Nat.{o}"))),
+            own_ops: NAT_OPS.map(|o| s.name(o)),
             nat_log2: s.name("Nat.log2"),
             bool_true: s.name("Bool.true"),
             bool_false: s.name("Bool.false"),
@@ -515,6 +555,9 @@ impl Env {
             } => (name, params, ty, Kind::Opaque { value }, Some(value)),
         };
         self.fresh(name)?;
+        if self.k.literals().contains(&name) {
+            return Err(KernelError::Literals(self.store.show_name(name)));
+        }
         self.distinct(&params)?;
         self.closed(name, ty)?;
         if let Some(v) = value {
@@ -535,6 +578,13 @@ impl Env {
                 if !tc.is_def_eq(found, ty)? {
                     return Err(tc.mismatch(ty, found));
                 }
+                if let Some(op) = tc.env.k.own_ops.iter().position(|o| *o == name) {
+                    if !tc.computes(op, v)? {
+                        return Err(KernelError::Operation(tc.env.store.show_name(name)));
+                    }
+                }
+            } else if self.k.own_ops.contains(&name) {
+                return Err(KernelError::Operation(self.store.show_name(name)));
             }
             Ok(())
         })();

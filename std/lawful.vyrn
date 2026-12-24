@@ -88,19 +88,19 @@ impl LawfulEq for Nat {
     theorem reflexive {
         induction a {
             Zero => simp(Nat.eq),
-            Succ(n), ih => simp(Nat.eq),
+            Succ(n), ih => simp(Nat.eq, ih),
         }
     }
 
     theorem sound {
-        cases a {
+        induction a {
             Zero => intro(b) cases b {
                 Zero => intro(h) rfl,
                 Succ(m) => simp(Nat.eq),
             },
-            Succ(n) => intro(b) cases b {
+            Succ(n), ih => intro(b) cases b {
                 Zero => simp(Nat.eq),
-                Succ(m) => simp(Nat.eq) intro(h) rw(h),
+                Succ(m) => simp(Nat.eq) intro(h) rw(ih),
             },
         }
     }
