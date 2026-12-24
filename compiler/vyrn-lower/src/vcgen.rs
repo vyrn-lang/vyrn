@@ -2347,6 +2347,7 @@ pub fn removed(body: &Body, types: &Types, contracts: &model::Contracts) -> bool
     [false, true].into_iter().any(|wraps| {
         let contract = model::Contract {
             contracts,
+            shows: contracts,
             types,
             oblige: false,
         };
@@ -2358,21 +2359,26 @@ pub fn removed(body: &Body, types: &Types, contracts: &model::Contracts) -> bool
     })
 }
 
-/// Whether the logic kernel proves `body` shows the record `invariants` it
-/// must ([`model::obligations`]), each assumed where a record arrives:
+/// Whether the logic kernel proves `body` shows those of `shows` it must
+/// ([`model::obligations`]), under what `contracts` gives it:
 /// `Some(true)` where it proves them or there are none, `None` where the
-/// model cannot read the body.
-pub fn obliged(body: &Body, types: &Types, contracts: &model::Contracts) -> Option<bool> {
+/// model cannot read the body or the proof is past a cap.
+pub fn obliged(
+    body: &Body,
+    types: &Types,
+    contracts: &model::Contracts,
+    shows: &model::Contracts,
+) -> Option<bool> {
     let slots = Slots::of(body, types).ok()?;
-    let ss = model::obligations(body, &slots, contracts, types).ok()?;
+    let ss = model::obligations(body, &slots, contracts, shows, types).ok()?;
     let Some(ss) = ss else {
         return Some(true);
     };
     let _p = vyrn_frontend::prof::phase("vcgen");
     let linear = |hs: &[Poly], l: &Poly, _: Ob| scaled(hs, l, Reach::Linear);
     let close = |g: &Goal| g.proof(&linear, slots.r, true).ok_or(());
-    let out = with_logic(|lg| prove_by(lg, body, &slots, ss, &close, true));
-    Some(matches!(out, Some(Ok(()))))
+    let out = with_logic(|lg| prove_by(lg, body, &slots, ss, &close, true))?;
+    Some(out.is_ok())
 }
 
 /// std/logic's export of `Vyrn.toy_sound` and `Vyrn.Toy.refute`, as the
