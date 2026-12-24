@@ -47,6 +47,85 @@ export const cases = {
       patched: [next.innerHTML, "<ul><li>a</li><li>b</li></ul>"],
     };
   },
+
+  "an attribute change leaves what the user did"({ h, show, $ }) {
+    const view = (c) =>
+      h("div", {},
+        h("input", { id: "text", value: "initial", class: c }),
+        h("input", { id: "box", type: "checkbox", class: c }),
+        h("details", { class: c }, h("summary", {}, "more")),
+        h("dialog", { class: c }, "hello"));
+    show(view("a"));
+    $("#text").value = "typed";
+    $("#box").checked = true;
+    $("details").open = true;
+    $("dialog").showModal();
+    $("dialog").setAttribute("aria-label", "set by an effect");
+    show(view("b"));
+    return {
+      class: [$("#text").className, "b"],
+      text: [$("#text").value, "typed"],
+      box: [$("#box").checked, true],
+      details: [$("details").open, true],
+      dialog: [$("dialog").open, true],
+      label: [$("dialog").getAttribute("aria-label"), "set by an effect"],
+    };
+  },
+
+  "a control follows the view that names its state"({ h, show, $ }) {
+    const view = (text, on) =>
+      h("div", {},
+        h("input", { id: "text", value: text }),
+        h("input", { id: "box", type: "checkbox", ...(on ? { checked: "" } : {}) }),
+        h("input", { id: "range", value: "150", max: "200", type: "range" }));
+    show(view("one", true));
+    const first = [$("#text").value, $("#box").checked];
+    $("#text").value = "typed";
+    show(view("two", false));
+    return {
+      first: [first, ["one", true]],
+      then: [[$("#text").value, $("#box").checked], ["two", false]],
+      "a value past the default max": [$("#range").value, "150"],
+    };
+  },
+
+  "a select shows the declared option"({ h, show, $ }) {
+    const view = (value, ...options) =>
+      h("select", { value }, ...options.map((o) => h("option", { key: o, value: o }, o)));
+    show(view("b", "a", "b"));
+    const first = $("select").value;
+    show(view("c", "a", "b", "c"));
+    const added = $("select").value;
+    show(view("c"));
+    show(view("c", "a", "b", "c"));
+    const filled = $("select").value;
+    $("select").value = "a";
+    show(view("c", "a", "b"));
+    return {
+      first: [first, "b"],
+      "with its option": [added, "c"],
+      "when its options arrive": [filled, "c"],
+      "the user's choice": [$("select").value, "a"],
+    };
+  },
+
+  async "a page patch follows the same rules"({ h, root }) {
+    const { makePageView, patchPageView } = await import("/vyrn-dom.js");
+    const page = (c, ...options) =>
+      h("main", {},
+        h("input", { class: c, value: "initial" }),
+        h("select", { value: "b" }, ...options.map((o) => h("option", {}, o))));
+    const view = makePageView(page("a"));
+    root.append(view.dom);
+    const [input, select] = view.dom.children;
+    input.value = "typed";
+    patchPageView(view, page("b", "a", "b"));
+    return {
+      class: [input.className, "b"],
+      text: [input.value, "typed"],
+      select: [select.value, "b"],
+    };
+  },
 };
 
 // Runs in the page: every case in turn, then the results back to the server.

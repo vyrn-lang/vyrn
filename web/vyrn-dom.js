@@ -113,42 +113,83 @@ function parseAttrs(list) {
 }
 
 // ---------------------------------------------------------------------------
-// Static tree → DOM. Build a DOM subtree from a JSON `Html` tree
-// with NO event delegation or effect wiring — used by vyrn-nav to paint a
-// soft-navigated PAGE body into `<main>`. Pages are pure over their props (any
-// interactivity lives in an island, which re-mounts itself, or in `<a href>`
-// links the navigator's document-level listener already intercepts), so a static
-// build is exactly right; the returned node replaces the live `<main>`.
+// Tree → DOM, for a mounted view and for a page `vyrn-nav.js` paints.
 // ---------------------------------------------------------------------------
-function buildStatic(v) {
+
+/// Build `v`, whose `dom` is then its node. `onEvent` hears the type of every
+/// `data-on-<type>` attribute written.
+function build(v, onEvent) {
   let dom;
   if (v.kind === "empty") {
     dom = document.createComment("");
   } else if (v.kind === "text") {
     dom = document.createTextNode(v.text);
   } else if (v.kind === "raw") {
+    // A single wrapper (display:contents, invisible to layout) keeps the
+    // vnode↔DOM mapping 1:1, so a path indexes `childNodes`.
     dom = document.createElement("span");
     dom.style.display = "contents";
     dom.setAttribute("data-vyrn-raw", "");
     dom.innerHTML = v.html;
   } else {
     dom = createEl(v.tag, v.ns);
-    for (const name of Object.keys(v.attrs)) dom.setAttribute(name, v.attrs[name]);
     if (!VOID.has(v.tag)) {
-      for (const kid of v.kids) dom.appendChild(buildStatic(kid));
+      for (const kid of v.kids) dom.appendChild(build(kid, onEvent));
     }
+    // After the children: a `<select>` takes its value from its options.
+    patchAttrs(dom, {}, v.attrs, onEvent);
   }
-  // Record the vnode↔DOM mapping so a later static patch can reuse the
-  // node in place — the difference from mount()'s createNode is only that this
-  // builder wires no events/effects (a page body is pure; any interactivity lives
-  // in an island, a static leaf here that is left untouched when unchanged).
   v.dom = dom;
   return dom;
 }
 
+/// Whether the user can move the property `name` away from its attribute, which
+/// HTML then calls its default: `value` has `defaultValue`, `checked` has
+/// `defaultChecked`. A `<select>` has no `value` attribute in HTML, so a view's
+/// is read the same way.
+function isLive(dom, name) {
+  return `default${name[0].toUpperCase()}${name.slice(1)}` in dom ||
+    (name === "value" && dom.tagName === "SELECT");
+}
+
+/// Write what differs between two attribute lists of the view and nothing else,
+/// so what the user or a script put on the element stays: typed text, `open` on
+/// a dialog, an effect's own attributes.
+function patchAttrs(dom, old, next, onEvent) {
+  const live = [];
+  for (const name of Object.keys(old)) {
+    if (name in next) continue;
+    dom.removeAttribute(name);
+    if (isLive(dom, name)) live.push(name);
+  }
+  for (const name of Object.keys(next)) {
+    if (old[name] === next[name]) continue;
+    dom.setAttribute(name, next[name]);
+    if (isLive(dom, name)) live.push(name);
+    if (name.startsWith("data-on-")) onEvent(name.slice("data-on-".length));
+  }
+  // Last, because `type`, `min` and `max` decide which value an input accepts.
+  // An unchanged property is not written, which would move the caret.
+  for (const name of live) {
+    const want = typeof dom[name] === "boolean" ? name in next : next[name] ?? "";
+    if (dom[name] !== want) dom[name] = want;
+  }
+}
+
+/// Give a `<select>` the value its view declares when new options moved it off
+/// `before`. A choice the user made stays while its option does.
+function keepChoice(select, before) {
+  const declared = select.getAttribute("value");
+  if (declared !== null && select.value !== before) select.value = declared;
+}
+
+/// A page is pure over its props: its interactivity lives in islands, which mount
+/// themselves, and in links the navigator listens for at the document.
+const noEvents = () => {};
+
 /// Parse a JSON `Html` tree (a `renderPage` result) into a detached DOM node.
 export function renderTree(json) {
-  return buildStatic(parseHtml(json));
+  return build(parseHtml(json), noEvents);
 }
 
 // ---------------------------------------------------------------------------
@@ -157,7 +198,7 @@ export function renderTree(json) {
 // the payload arrives; diffing the two trees patches ONLY the region that changed
 // (the data region), leaving the shell — and the island mount inside it — exactly
 // where it was, so the form never repaints and the wasm instance is never touched.
-// No events/effects here: pages are pure (see buildStatic). The tree comes
+// No events/effects here: pages are pure (see noEvents). The tree comes
 // from the server as JSON, so this one differ runs here and not in wasm.
 // ---------------------------------------------------------------------------
 function sameStatic(a, b) {
@@ -166,14 +207,9 @@ function sameStatic(a, b) {
   return true;
 }
 
-function setStaticAttrs(dom, oldAttrs, newAttrs) {
-  for (const name of Object.keys(oldAttrs)) if (!(name in newAttrs)) dom.removeAttribute(name);
-  for (const name of Object.keys(newAttrs)) if (oldAttrs[name] !== newAttrs[name]) dom.setAttribute(name, newAttrs[name]);
-}
-
 function patchStatic(oldV, newV) {
   if (!sameStatic(oldV, newV)) {
-    const dom = buildStatic(newV);
+    const dom = build(newV, noEvents);
     if (oldV.dom && oldV.dom.parentNode) oldV.dom.parentNode.replaceChild(dom, oldV.dom);
     return;
   }
@@ -183,8 +219,10 @@ function patchStatic(oldV, newV) {
   } else if (newV.kind === "raw") {
     if (oldV.html !== newV.html) newV.dom.innerHTML = newV.html;
   } else if (newV.kind === "el") {
-    setStaticAttrs(newV.dom, oldV.attrs, newV.attrs);
+    const before = newV.dom.value;
     if (!VOID.has(newV.tag)) patchStaticChildren(newV.dom, oldV.kids, newV.kids);
+    patchAttrs(newV.dom, oldV.attrs, newV.attrs, noEvents);
+    if (newV.tag === "select") keepChoice(newV.dom, before);
   }
   // empty: nothing to do
 }
@@ -198,7 +236,7 @@ function patchStaticChildren(parent, oldK, newK) {
     const v = oldK[i];
     if (v.dom && v.dom.parentNode === parent) parent.removeChild(v.dom);
   }
-  for (let i = common; i < newK.length; i++) parent.appendChild(buildStatic(newK[i]));
+  for (let i = common; i < newK.length; i++) parent.appendChild(build(newK[i], noEvents));
 }
 
 function patchStaticKeyed(parent, oldK, newK) {
@@ -211,7 +249,7 @@ function patchStaticKeyed(parent, oldK, newK) {
       patchStatic(ov, nv);
       oldByKey.delete(nv.key);
     } else {
-      nv.dom = buildStatic(nv);
+      build(nv, noEvents);
     }
     newDoms.push(nv.dom);
   }
@@ -235,7 +273,7 @@ export function makePageView(json) {
   // empty comment node, and replaceWith then deleted the live `<main>`.
   const tree = typeof json === "string" ? JSON.parse(json) : json;
   const v = parseHtml(tree);
-  return { vnode: v, dom: buildStatic(v) };
+  return { vnode: v, dom: build(v, noEvents) };
 }
 
 /// Patch a retained page view to a new JSON `Html` tree, in place — only the
@@ -303,63 +341,6 @@ export async function mount(wasmBytes, mountEl, opts = {}) {
     mountEl.addEventListener(type, listener);
   }
 
-  // --- DOM construction ---------------------------------------------------
-  function createNode(v) {
-    let dom;
-    if (v.kind === "empty") {
-      dom = document.createComment("");
-    } else if (v.kind === "text") {
-      dom = document.createTextNode(v.text);
-    } else if (v.kind === "raw") {
-      // A single wrapper (display:contents, invisible to layout) keeps the
-      // vnode↔DOM mapping 1:1, so a path indexes `childNodes`.
-      dom = document.createElement("span");
-      dom.style.display = "contents";
-      dom.setAttribute("data-vyrn-raw", "");
-      dom.innerHTML = v.html;
-    } else {
-      dom = createEl(v.tag, v.ns);
-      applyAttrs(dom, {}, v.attrs);
-      if (!VOID.has(v.tag)) {
-        for (const kid of v.kids) dom.appendChild(createNode(kid));
-      }
-    }
-    return dom;
-  }
-
-  // Value/checked are live PROPERTIES on form controls, not just default
-  // attributes — set them as properties so a re-render updates a control the
-  // user has typed into, and skip the write when unchanged (preserve caret).
-  function isFormControl(dom) {
-    const t = dom.tagName;
-    return t === "INPUT" || t === "TEXTAREA" || t === "SELECT";
-  }
-
-  function applyAttrs(dom, oldAttrs, newAttrs) {
-    // remove attrs gone in new
-    for (const name of Object.keys(oldAttrs)) {
-      if (!(name in newAttrs)) {
-        if (name === "value" && isFormControl(dom)) dom.value = "";
-        else if (name === "checked" && isFormControl(dom)) dom.checked = false;
-        else dom.removeAttribute(name);
-      }
-    }
-    // set changed / new attrs
-    for (const name of Object.keys(newAttrs)) {
-      const v = newAttrs[name];
-      if (oldAttrs[name] === v) continue;
-      if (name === "value" && isFormControl(dom)) {
-        if (dom.value !== v) dom.value = v;
-      } else if (name === "checked" && isFormControl(dom)) {
-        const on = v === "true" || v === "checked" || v === "1";
-        if (dom.checked !== on) dom.checked = on;
-      } else {
-        dom.setAttribute(name, v);
-        if (name.startsWith("data-on-")) ensureDelegated(name.slice("data-on-".length));
-      }
-    }
-  }
-
   // --- the patch protocol -------------------------------------------------
   // `vyrnPatch()` returns a `PatchOp` stream (std/html's `diff`). Paths are
   // child-index vectors from the mount root; each vnode is exactly one DOM node
@@ -367,84 +348,47 @@ export async function mount(wasmBytes, mountEl, opts = {}) {
   // differ emits them so each op's path/index is valid at its turn (see
   // std/html's emission-order docs), so this applier is deliberately naive.
 
+  // Each `<select>` a patch reached into, with its value before.
+  const choices = new Map();
+
   // Resolve a child-index path against the live subtree. `[]` is the root node.
   function nodeAt(path) {
     let n = rootDom;
     for (const idx of path) {
-      if (!n) return null;
       n = n.childNodes[idx];
     }
     return n;
   }
 
-  // Re-run the existing per-attribute reconciliation for an OpSetAttrs. Old
-  // attrs come from the LIVE element's attributes (form `value`/`checked` are
-  // never attributes — they stay live properties, so a reorder or an unrelated
-  // attr change never clobbers a typed value; only a changed `value`/`checked`
-  // in the view rewrites the property).
-  function reconcileAttrs(el, attrsJson) {
-    const parsed = parseAttrs(attrsJson || []);
-    const oldAttrs = {};
-    for (const name of el.getAttributeNames()) oldAttrs[name] = el.getAttribute(name);
-    applyAttrs(el, oldAttrs, parsed.attrs);
-  }
-
   function applyOp(op) {
-    if ("OpSetText" in op) {
-      const [path, txt] = op.OpSetText;
-      const n = nodeAt(path);
-      if (n) n.textContent = String(txt);
-    } else if ("OpSetAttrs" in op) {
-      const [path, attrsJson] = op.OpSetAttrs;
-      const n = nodeAt(path);
-      if (n && n.nodeType === 1) reconcileAttrs(n, attrsJson);
-    } else if ("OpReplace" in op) {
-      const [path, htmlJson] = op.OpReplace;
-      const dom = createNode(parseHtml(htmlJson));
-      if (path.length === 0) {
-        if (rootDom && rootDom.parentNode) rootDom.parentNode.replaceChild(dom, rootDom);
-        rootDom = dom;
-      } else {
-        const old = nodeAt(path);
-        if (old && old.parentNode) old.parentNode.replaceChild(dom, old);
-      }
-    } else if ("OpInsert" in op) {
-      const [ppath, index, htmlJson] = op.OpInsert;
-      const parent = nodeAt(ppath);
-      if (!parent) return;
-      const dom = createNode(parseHtml(htmlJson));
-      parent.insertBefore(dom, parent.childNodes[index] || null);
-    } else if ("OpRemove" in op) {
-      const [ppath, index] = op.OpRemove;
-      const parent = nodeAt(ppath);
-      if (!parent) return;
-      const child = parent.childNodes[index];
-      if (child) parent.removeChild(child);
-    } else if ("OpMove" in op) {
-      const [ppath, from, to] = op.OpMove;
-      const parent = nodeAt(ppath);
-      if (!parent) return;
-      const node = parent.childNodes[from];
-      if (!node) return;
-      // insertBefore also relocates: reference the node currently at `to`
-      // (accounting for the removal when moving rightward).
-      const ref = from < to ? parent.childNodes[to + 1] || null : parent.childNodes[to] || null;
-      parent.insertBefore(node, ref);
+    const [[kind, [path, ...args]]] = Object.entries(op);
+    const n = nodeAt(path);
+    const select = (n.nodeType === 1 ? n : n.parentElement).closest("select");
+    if (select && !choices.has(select)) choices.set(select, select.value);
+    if (kind === "OpSetText") {
+      n.textContent = args[0];
+    } else if (kind === "OpSetAttrs") {
+      patchAttrs(n, parseAttrs(args[0]).attrs, parseAttrs(args[1]).attrs, ensureDelegated);
+    } else if (kind === "OpReplace") {
+      const dom = build(parseHtml(args[0]), ensureDelegated);
+      n.replaceWith(dom);
+      if (n === rootDom) rootDom = dom;
+    } else if (kind === "OpInsert") {
+      const [at, tree] = args;
+      n.insertBefore(build(parseHtml(tree), ensureDelegated), n.childNodes[at] || null);
+    } else if (kind === "OpRemove") {
+      n.childNodes[args[0]].remove();
+    } else if (kind === "OpMove") {
+      // `to` is the final index, so a move rightward goes past what it leaves.
+      const [from, to] = args;
+      n.insertBefore(n.childNodes[from], n.childNodes[from < to ? to + 1 : to] || null);
     }
-  }
-
-  function applyOps(ops) {
-    for (const op of ops) applyOp(op);
   }
 
   function patchTick() {
-    let ops;
-    try {
-      ops = JSON.parse(exports.vyrnPatch());
-    } catch {
-      return;
-    }
-    applyOps(ops || []);
+    choices.clear();
+    for (const op of JSON.parse(exports.vyrnPatch())) applyOp(op);
+    for (const [select, before] of choices) keepChoice(select, before);
   }
 
   // --- effects (imperative escape hatch) ----------------------------------
@@ -546,7 +490,7 @@ export async function mount(wasmBytes, mountEl, opts = {}) {
     mountEl = newEl;
     mountEl.textContent = "";
     exports.vyrnPatch();
-    rootDom = createNode(parseHtml(JSON.parse(exports.vyrnView())));
+    rootDom = build(parseHtml(JSON.parse(exports.vyrnView())), ensureDelegated);
     mountEl.appendChild(rootDom);
     runEffects();
     syncSubs();

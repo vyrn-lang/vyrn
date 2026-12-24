@@ -61,10 +61,10 @@ test "text change is a single OpSetText at the root" {
     assertEq(toJson(diff(text("a"), text("b"))), "[{\"OpSetText\":[[],\"b\"]}]")
 }
 
-test "attr change is a single wholesale OpSetAttrs" {
+test "an attribute change carries both lists" {
     let a = el("button", [cls("off")], [])
     let b = el("button", [cls("on")], [])
-    assertEq(toJson(diff(a, b)), "[{\"OpSetAttrs\":[[],[{\"Cls\":\"on\"}]]}]")
+    assertEq(toJson(diff(a, b)), "[{\"OpSetAttrs\":[[],[{\"Cls\":\"off\"}],[{\"Cls\":\"on\"}]]}]")
 }
 
 test "tag change is an OpReplace" {
@@ -139,7 +139,7 @@ fn patched(old: Array<Html>, new: Array<Html>) -> Array<Html> {
                     Raw(_) => empty(),
                 }
             }
-            OpSetAttrs(_, _) => {}
+            OpSetAttrs(_, _, _) => {}
         }
     }
     return dom

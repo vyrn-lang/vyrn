@@ -275,8 +275,14 @@ export fn markupString(m: Markup) -> String {
 /// mount root (`[]` the root, `[2, 0]` the first child of its third child).
 /// Each vnode maps to one DOM node, so a vnode index is a `childNodes` index.
 ///
+/// `OpSetAttrs(path, old, new)` carries both attribute lists. The host writes
+/// where they differ and nowhere else, so what the browser or the user put on
+/// the element (typed text, a dialog's `open`) stays.
+///
 /// Each op's path is valid against the DOM as patched by every earlier op:
 ///   - A kind or tag change is one `OpReplace`.
+///   - An element's children come before its own `OpSetAttrs`, because a
+///     `<select>` takes its value from the options it holds.
 ///   - Children pair up by key, or by having none: from the front while the
 ///     two lists agree, then from the back, then the nth child of a key left
 ///     in the middle with the nth of that key. `OpRemove` drops the unpaired
@@ -285,7 +291,7 @@ export fn markupString(m: Markup) -> String {
 ///     the new order. Each pair is diffed last, at its final index.
 export type PatchOp = enum {
     OpSetText(Array<Int64>, String),
-    OpSetAttrs(Array<Int64>, Array<Attr>),
+    OpSetAttrs(Array<Int64>, Array<Attr>, Array<Attr>),
     OpReplace(Array<Int64>, Html),
     OpInsert(Array<Int64>, Int64, Html),
     OpRemove(Array<Int64>, Int64),
@@ -325,10 +331,10 @@ fn diffNode(path: modify Array<Int64>, old: Html, new: Html, ops: modify Array<P
             if let El(newTag, newAttrs, newKids) = new {
                 if tag == newTag {
                     inPlace = true
-                    if !attrsEqual(attrs, newAttrs) {
-                        ops.push(OpSetAttrs(path.copy(), newAttrs.copy()))
-                    }
                     diffChildren(path, kids, newKids, ops)
+                    if !attrsEqual(attrs, newAttrs) {
+                        ops.push(OpSetAttrs(path.copy(), attrs.copy(), newAttrs.copy()))
+                    }
                 }
             }
         }
