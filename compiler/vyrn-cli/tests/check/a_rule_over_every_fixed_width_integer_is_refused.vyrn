@@ -1,0 +1,66 @@
+import { Nat } from "std/logic"
+import { Ordered } from "std/arith"
+
+/// No `UInt8` is above 255, and a value of its model is.
+type Big() -> Prop = enum { Of(x: UInt8) where x > 255 ==> Big() }
+
+/// Every `UInt8` is at most 255, and not every value of its model.
+type Small() -> Prop = enum { All where (forall x: UInt8, x <= 255) ==> Small() }
+
+/// `y` is no part of the conclusion.
+type Between(x: UInt8, z: UInt8) -> Prop = enum { Of(x: UInt8, y: UInt8, z: UInt8) where x < y ==> y < z ==> Between(x, z) }
+
+type Has<T>(p: fn(T) -> Bool) -> Prop = enum { Here(p: fn(T) -> Bool, x: T) where p(x) ==> Has(p) }
+
+/// Within its own premise, as an argument of its own.
+type Deep(n: Nat) -> Prop = enum { Of(n: Nat, x: UInt8) where Deep(Succ(n)) ==> Deep(n) }
+
+fn named() -> Prop {
+    return Big()
+}
+
+theorem big() where Big() {
+    apply Of
+}
+
+theorem small() where Small() ==> Zero == Succ(Zero) {
+    intro(h)
+}
+
+theorem between(x: UInt8) where Between(x, x) ==> Between(x, x) {
+    intro(h)
+    exact h
+}
+
+theorem has(p: fn(UInt8) -> Bool) where Has(p) ==> Has(p) {
+    intro(h)
+    exact h
+}
+
+theorem deep() where Deep(Zero) ==> Deep(Zero) {
+    intro(h)
+    exact h
+}
+
+theorem throughAName() where named() {
+    simp(named)
+}
+
+/// The value a rule concludes about is the claim's own.
+type Low(x: UInt8) -> Prop = enum { Of(x: UInt8) where x < 200 ==> Low(x) }
+
+theorem low(x: UInt8) where Low(x) ==> x < 200 {
+    intro(h)
+    cases h {
+        Of(y, l) => exact l,
+    }
+}
+
+theorem hasNat(p: fn(Nat) -> Bool) where Has(p) ==> Has(p) {
+    intro(h)
+    exact h
+}
+
+fn main() -> Int64 {
+    return 0
+}

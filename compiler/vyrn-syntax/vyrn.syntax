@@ -171,7 +171,7 @@ ExportTarget = &('fn' / 'type' / 'protocol' / 'extern' 'fn' / 'intrinsic' ('fn' 
              / &'let' ^ModuleStateExport
              / ^ExportNeedsDecl
 
-Decl = Import / TypeDecl / FnDecl / GenFn / MutFn / Protocol / Contract / Impl / Global
+Decl = Import / PropDecl / TypeDecl / FnDecl / GenFn / MutFn / Protocol / Contract / Impl / Global
      / Extern / Intrinsic / IntrinsicType / Test / Bench / Theorem / Logging / ~^TopLevelExpected(found=found)
 
 Import = i:'import' ( '*' ('as' / ^ImportStarAs(found=found)@(i,here)!) ns:Ident ('from' / ^ImportStarFrom(ns=ns, found=found)@(i,here)!) Source
@@ -183,6 +183,9 @@ DeclName = Ident
 Source = plainStr / &(ident '(') ident Args / ?quote splice / ^ImportPathExpected(found=found)@(i,here)
 
 TypeDecl = 'type' DeclName DeclBinder? '=' +collect(EnumType / Type) ('where' Expr)? ';'?
+// A proposition by its rules: each states a claim it proves, as a theorem does.
+PropDecl = &('type' Ident TypeBinder? '(') 'type' DeclName TypeBinder? Params '->' Type '=' 'enum' '{' list PRule sep ',' until '}' '}' ';'?
+PRule = doc* Ident Params? 'where' +nostruct(Expr)
 EnumType = 'enum' '{' list Variant sep ',' until '}' '}'
 Variant = Annotation* Ident ('(' list Type sep ',' until ')' ')')?
 

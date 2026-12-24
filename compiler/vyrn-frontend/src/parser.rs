@@ -1262,6 +1262,13 @@ impl<'a> Build<'a> {
                 program.functions.push(f);
             }
             Tok::Import => program.imports.push(self.import_decl()),
+            Tok::Type if self.at_prop() => {
+                let mut f = self.prop_decl();
+                f.doc = doc;
+                f.exported = exported;
+                f.export_to = export_to;
+                program.functions.push(f);
+            }
             Tok::Type => {
                 let mut ds = self.type_decl();
                 annotations.append(&mut ds[0].annotations);
@@ -1992,6 +1999,7 @@ impl<'a> Build<'a> {
                 is_intrinsic: intrinsic,
                 effects: Vec::new(),
                 proof: Vec::new(),
+                rules: None,
             },
             result_cap,
         )
@@ -2684,6 +2692,89 @@ impl<'a> Build<'a> {
             is_intrinsic: false,
             effects: Vec::new(),
             proof,
+            rules: None,
+        }
+    }
+
+    /// Whether the `type` here declares a proposition by its rules, whose
+    /// parameters come before any `=`.
+    fn at_prop(&self) -> bool {
+        (2..)
+            .map(|n| self.peek_nth(n))
+            .find(|t| matches!(t, Tok::LParen | Tok::Eq | Tok::Eof))
+            .is_some_and(|t| *t == Tok::LParen)
+    }
+
+    /// `type P<T>(params) -> Prop = enum { Rule(params) where claim, .. }`: a
+    /// proposition by its rules, as the function that answers it.
+    fn prop_decl(&mut self) -> Function {
+        let line = self.line();
+        self.at += 1;
+        let col = self.col();
+        let name = self.name();
+        let (type_params, type_bounds) = self.type_param_binder(false);
+        let mark = self.scope(&type_params);
+        let params = self.params(None);
+        self.eat(&Tok::Arrow);
+        let ret = self.type_();
+        self.eat(&Tok::Eq);
+        self.eat(&Tok::Enum);
+        self.eat(&Tok::LBrace);
+        let (mut rules, mut stmts) = (Vec::new(), Vec::new());
+        self.list_to(&Tok::RBrace, |b| {
+            let doc = b.take_docs();
+            let (line, col) = (b.line(), b.col());
+            let name = b.ident();
+            let over = match b.peek() {
+                Tok::LParen => b.params(None),
+                _ => Vec::new(),
+            };
+            b.eat(&Tok::Where);
+            let claim = (over.into_iter().rev()).fold(b.expr(), |body, p| Expr::Forall {
+                id: Id::NEW,
+                var: p.name.as_str().to_string(),
+                ty: p.ty,
+                body: Box::new(body),
+                line: p.line,
+            });
+            rules.push(PropRule {
+                name,
+                doc,
+                line,
+                col,
+            });
+            stmts.push(Stmt::Return {
+                value: Some(claim),
+                line,
+                id: Id::NEW,
+            });
+        });
+        self.eat_semi();
+        self.consts.close(mark);
+        Function {
+            name,
+            exported: false,
+            export_to: Vec::new(),
+            module: None,
+            doc: None,
+            type_params,
+            type_bounds,
+            params,
+            ret,
+            ret_clause: None,
+            clause_bounds: Bounds::default(),
+            body: Body::Written(Block { id: Id::NEW, stmts }),
+            line,
+            col,
+            is_extern: false,
+            is_export_extern: false,
+            is_gen: false,
+            is_mut: false,
+            caller_line: false,
+            is_intrinsic: false,
+            effects: Vec::new(),
+            proof: Vec::new(),
+            rules: Some(rules),
         }
     }
 
@@ -2815,6 +2906,7 @@ impl<'a> Build<'a> {
             is_intrinsic: false,
             effects: Vec::new(),
             proof: Vec::new(),
+            rules: None,
         }
     }
 
