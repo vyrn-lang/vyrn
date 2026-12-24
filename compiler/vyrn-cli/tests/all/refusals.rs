@@ -4291,7 +4291,7 @@ fn a_program_impl_of_from_nat_is_refused() {
                fn main() -> Int64 {\n    return 0\n}\n";
     assert_eq!(
         refused_src("impl-from-nat", src),
-        "main.vyrn:3:1: `impl FromNat for N` is refused: a literal builds a value through a natural number, which exists only in proofs until Vyrn has run-time big naturals, so only std implements it\n"
+        "main.vyrn:3:1: `impl FromNat for N` is refused: a literal builds a value through a natural number, which exists only in proofs until Vyrn has run-time big naturals, and a `N` exists at run time\n"
     );
 }
 

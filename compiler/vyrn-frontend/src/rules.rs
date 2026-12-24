@@ -1256,7 +1256,7 @@ rules! {
     LogicValue { ty }
         "a `{ty}` exists only in proofs, and a run-time body cannot hold one";
     ImplOfFromNat { ty }
-        "`impl FromNat for {ty}` is refused: a literal builds a value through a natural number, which exists only in proofs until Vyrn has run-time big naturals, so only std implements it";
+        "`impl FromNat for {ty}` is refused: a literal builds a value through a natural number, which exists only in proofs until Vyrn has run-time big naturals, and a `{ty}` exists at run time";
     LengthFieldAndImpl { ty }
         "`impl Length for {ty}` is refused: `{ty}` has a field `length`, and `x.length` reads one or the other";
     GenImportsDeep { max }
