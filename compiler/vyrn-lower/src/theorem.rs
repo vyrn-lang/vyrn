@@ -297,8 +297,8 @@ fn op_member(op: BinOp) -> Option<(&'static str, &'static str)> {
 /// table.
 fn connective(op: BinOp) -> Option<&'static str> {
     match op {
-        BinOp::And => Some("And"),
-        BinOp::Or => Some("Or"),
+        BinOp::And => Some(vyrn_logic::AND),
+        BinOp::Or => Some(vyrn_logic::OR),
         BinOp::Implies => Some(""),
         _ => None,
     }
@@ -953,8 +953,8 @@ impl<'a> Elab<'a> {
         let of = self.env.store.head_const(head).map(|h| h.0);
         let of = of.map(|n| self.env.store.show_name(n));
         match of.as_deref() {
-            Some("Not") => return self.over_many_in(args[0], !premise),
-            Some("And" | "Or") => {
+            Some(vyrn_logic::NOT) => return self.over_many_in(args[0], !premise),
+            Some(vyrn_logic::AND | vyrn_logic::OR) => {
                 let l = self.over_many_in(args[0], premise)?;
                 return match l {
                     Some(l) => Ok(Some(l)),
@@ -1277,9 +1277,9 @@ impl<'a> Elab<'a> {
             vyrn_logic::Expr::Nat(i) => return Expr::var(st.nat_value(i).to_string(), 0),
             vyrn_logic::Expr::Sort(_) => return Expr::var("Type", 0),
             vyrn_logic::Expr::Const(n, _) => match st.show_name(n).as_str() {
-                "Bool" => return Expr::var("Bool", 0),
-                "Bool.true" => return Expr::var("true", 0),
-                "Bool.false" => return Expr::var("false", 0),
+                vyrn_logic::BOOL => return Expr::var("Bool", 0),
+                vyrn_logic::ON => return Expr::var("true", 0),
+                vyrn_logic::OFF => return Expr::var("false", 0),
                 _ => {}
             },
             vyrn_logic::Expr::Proj(ind, i, x) => {
@@ -1347,7 +1347,7 @@ impl<'a> Elab<'a> {
         };
         let shown_name = st.show_name(n);
         if let [p] = &args[..] {
-            if shown_name == "Not" {
+            if shown_name == vyrn_logic::NOT {
                 return match self.unelab(*p, names) {
                     Expr::Binary {
                         op: BinOp::Eq,
@@ -1388,7 +1388,7 @@ impl<'a> Elab<'a> {
                         rhs,
                         ..
                     },
-                    Some("Bool.true"),
+                    Some(vyrn_logic::ON),
                 ) => binary(BinOp::Lt, *lhs, *rhs),
                 (
                     Expr::Binary {
@@ -1397,7 +1397,7 @@ impl<'a> Elab<'a> {
                         rhs,
                         ..
                     },
-                    Some("Bool.false"),
+                    Some(vyrn_logic::OFF),
                 ) => binary(BinOp::LtEq, *rhs, *lhs),
                 (l, _) => binary(BinOp::Eq, l, self.unelab(*b, names)),
             };
@@ -2145,7 +2145,7 @@ impl<'a> Elab<'a> {
             // A claim's type: the logic's sort of propositions.
             _ if *t == Type::PROP => return Ok(self.env.store.sort(self.env.store.zero())),
             Type::Bool => {
-                let b = self.env.store.name("Bool");
+                let b = self.env.store.name(vyrn_logic::BOOL);
                 return Ok(self.env.store.cnst(b, &[]));
             }
             // A run-time scalar is its own type, whose definition is its
@@ -3099,7 +3099,7 @@ impl<'a> Elab<'a> {
             let f = self.logic_fn(vyrn_prove::CHOOSE)?;
             if self.open.last().is_some_and(|n| n == f.name.as_str()) {
                 let st = &mut self.env.store;
-                let (rec, boolean) = (st.name("Bool.rec"), st.name("Bool"));
+                let (rec, boolean) = (st.name(vyrn_logic::BOOL_REC), st.name(vyrn_logic::BOOL));
                 let (rec, boolean) = (st.cnst(rec, &[level]), st.cnst(boolean, &[]));
                 let motive = st.lam(boolean, ty);
                 return Ok(st.apps(rec, &[motive, y, x, c]));
@@ -3130,12 +3130,12 @@ impl<'a> Elab<'a> {
     }
 
     fn boolean(&mut self) -> ExprId {
-        let b = self.env.store.name("Bool");
+        let b = self.env.store.name(vyrn_logic::BOOL);
         self.env.store.cnst(b, &[])
     }
 
     fn bit(&mut self, b: bool) -> ExprId {
-        let n = if b { "Bool.true" } else { "Bool.false" };
+        let n = if b { vyrn_logic::ON } else { vyrn_logic::OFF };
         let n = self.env.store.name(n);
         self.env.store.cnst(n, &[])
     }
@@ -3150,7 +3150,7 @@ impl<'a> Elab<'a> {
         };
         let p = self.expr(e, want, scope)?;
         let t = self.type_of(p)?;
-        let boolean = self.env.store.name("Bool");
+        let boolean = self.env.store.name(vyrn_logic::BOOL);
         if self.env.store.head_const(t).map(|h| h.0) != Some(boolean) {
             return Ok(p);
         }
@@ -3163,7 +3163,15 @@ impl<'a> Elab<'a> {
         let st = &mut self.env.store;
         let one = st.succ(st.zero());
         let eq = st.cnst(eq, &[one]);
-        let [ty, b] = ["Bool", if holds { "Bool.true" } else { "Bool.false" }].map(|n| {
+        let [ty, b] = [
+            vyrn_logic::BOOL,
+            if holds {
+                vyrn_logic::ON
+            } else {
+                vyrn_logic::OFF
+            },
+        ]
+        .map(|n| {
             let n = st.name(n);
             st.cnst(n, &[])
         });
@@ -3212,7 +3220,7 @@ impl<'a> Elab<'a> {
                     ..
                 }
         );
-        let boolean = self.env.store.name("Bool");
+        let boolean = self.env.store.name(vyrn_logic::BOOL);
         match want {
             Some(w) if relation && self.env.store.head_const(w).map(|h| h.0) == Some(boolean) => {
                 self.truth(e, scope)
@@ -3387,7 +3395,7 @@ impl<'a> Elab<'a> {
                 let b = self
                     .env
                     .store
-                    .name(if *b { "Bool.true" } else { "Bool.false" });
+                    .name(if *b { vyrn_logic::ON } else { vyrn_logic::OFF });
                 Ok(self.env.store.cnst(b, &[]))
             }
             Expr::IfExpr {
@@ -3851,7 +3859,7 @@ impl<'a> Elab<'a> {
     }
 
     fn not(&mut self, p: ExprId) -> ExprId {
-        let not = self.env.store.name("Not");
+        let not = self.env.store.name(vyrn_logic::NOT);
         let not = self.env.store.cnst(not, &[]);
         self.env.store.app(not, p)
     }

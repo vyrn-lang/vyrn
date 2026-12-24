@@ -23,6 +23,10 @@ pub mod farkas;
 pub mod omega;
 
 use vyrn_logic::{Env, Expr, ExprId, Kind, Level, LevelId, Name, NamePart, Session, Store};
+use vyrn_logic::{
+    AND, AND_INTRO, BOOL, CONGR, EQ, EQ_MPR, EQ_SYMM, FALSE, FALSE_REC, IFF_INTRO, NE_SYMM, NOT,
+    OFF, ON, OR, PROPEXT, REFL, TRUE, TRUE_INTRO,
+};
 
 /// Metavariables of first-order matching: locals that stand for terms and
 /// universe parameters that stand for levels, each assigned at most once.
@@ -1291,7 +1295,7 @@ impl Prover<'_> {
     /// `Bool`'s `==` and its laws, std/logic's, where `ty` is `Bool`.
     fn of_bool(&mut self, ty: Name, member: Name) -> Option<Name> {
         let st = self.s.store();
-        if ty != st.name("Bool") {
+        if ty != st.name(BOOL) {
             return None;
         }
         let [reflexive, sound] = vyrn_logic::LAWS;
@@ -1355,7 +1359,7 @@ impl Prover<'_> {
             return Ok(None);
         }
         let st = self.s.store();
-        let r = st.name("Eq.refl");
+        let r = st.name(REFL);
         let r = st.cnst(r, &[u]);
         Ok(Some(st.apps(r, &[ty, a])))
     }
@@ -1363,7 +1367,7 @@ impl Prover<'_> {
     /// A proof of `p && q` where reflexivity closes each side, or each
     /// side's own conjunction: a value equals itself, field by field.
     fn both(&mut self, g: &Goal, target: ExprId) -> Res<Option<ExprId>> {
-        let and = self.s.store().name("And");
+        let and = self.s.store().name(AND);
         let Some([p, q]) = applied::<2>(self.s.store(), target, and) else {
             return Ok(None);
         };
@@ -1374,7 +1378,7 @@ impl Prover<'_> {
         let (Some(hp), Some(hq)) = (side(self, p)?, side(self, q)?) else {
             return Ok(None);
         };
-        let intro = self.cnst("And.intro", &[]);
+        let intro = self.cnst(AND_INTRO, &[]);
         Ok(Some(self.s.store().apps(intro, &[p, q, hp, hq])))
     }
 
@@ -1384,7 +1388,7 @@ impl Prover<'_> {
     /// `True` at `a`'s constructor and `p` at every other.
     fn absurd(&mut self, g: &Goal, target: ExprId) -> Res<Option<ExprId>> {
         // `a != b` is `Not (a == b)`, the implication to `False`.
-        let not = self.s.store().name("Not");
+        let not = self.s.store().name(NOT);
         let target = match self.s.store().head_const(target) {
             Some((h, _)) if h == not => {
                 let t = self.s.whnf(target);
@@ -1405,7 +1409,7 @@ impl Prover<'_> {
             }
         }
         // A hypothesis `n: Not q` beside one of `q` proves any goal.
-        let not = self.s.store().name("Not");
+        let not = self.s.store().name(NOT);
         for &(_, n) in &g.hyps {
             let t = self.s.infer(n);
             let t = self.kernel(g, t)?;
@@ -1418,8 +1422,8 @@ impl Prover<'_> {
                 let st = self.s.store();
                 let falsity = st.app(n, r);
                 let zero = st.zero();
-                let rec = self.cnst("False.rec", &[zero]);
-                let f = self.cnst("False", &[]);
+                let rec = self.cnst(FALSE_REC, &[zero]);
+                let f = self.cnst(FALSE, &[]);
                 let x = self.s.local(f);
                 let motive = self.s.bind(false, &[x], target);
                 return Ok(Some(self.s.store().apps(rec, &[motive, falsity])));
@@ -1432,8 +1436,8 @@ impl Prover<'_> {
                 let st = self.s.store();
                 let falsity = st.app(n, a);
                 let zero = st.zero();
-                let rec = self.cnst("False.rec", &[zero]);
-                let f = self.cnst("False", &[]);
+                let rec = self.cnst(FALSE_REC, &[zero]);
+                let f = self.cnst(FALSE, &[]);
                 let x = self.s.local(f);
                 let motive = self.s.bind(false, &[x], target);
                 return Ok(Some(self.s.store().apps(rec, &[motive, falsity])));
@@ -1469,7 +1473,7 @@ impl Prover<'_> {
     /// premise denies what holds, so `False.rec` gives any goal.
     fn denied(&mut self, g: &Goal, dom: ExprId, h: ExprId, p: ExprId) -> Res<Option<ExprId>> {
         let st = self.s.store();
-        let not = st.name("Not");
+        let not = st.name(NOT);
         let q = match st.head_const(dom) {
             Some((n, _)) if n == not => match st.spine(dom).1.as_slice() {
                 [q] => *q,
@@ -1483,8 +1487,8 @@ impl Prover<'_> {
         let st = self.s.store();
         let falsity = st.app(h, r);
         let zero = st.zero();
-        let rec = self.cnst("False.rec", &[zero]);
-        let f = self.cnst("False", &[]);
+        let rec = self.cnst(FALSE_REC, &[zero]);
+        let f = self.cnst(FALSE, &[]);
         let x = self.s.local(f);
         let motive = self.s.bind(false, &[x], p);
         Ok(Some(self.s.store().apps(rec, &[motive, falsity])))
@@ -1548,7 +1552,7 @@ impl Prover<'_> {
         let prop = st.sort(zero);
         levels.insert(0, one);
         let rec = st.cnst(rec_name, &levels);
-        let truth = self.cnst("True", &[]);
+        let truth = self.cnst(TRUE, &[]);
         let x = self.s.local(ty);
         let motive = self.s.bind(false, &[x], prop);
         let rty = self.s.infer(rec);
@@ -1576,15 +1580,15 @@ impl Prover<'_> {
         let d = self.s.bind(false, &[x], at);
         let st = self.s.store();
         let (da, db) = (st.app(d, a), st.app(d, b));
-        let symm = st.name("Eq.symm");
+        let symm = st.name(EQ_SYMM);
         let symm = st.cnst(symm, &[u]);
         let back = st.apps(symm, &[ty, a, b, h]);
-        let congr = st.name("congrArg");
+        let congr = st.name(CONGR);
         let congr = st.cnst(congr, &[u, one]);
         let congr = st.apps(congr, &[ty, prop, b, a, d, back]);
-        let intro = st.name("True.intro");
+        let intro = st.name(TRUE_INTRO);
         let intro = st.cnst(intro, &[]);
-        let mpr = st.name("Eq.mpr");
+        let mpr = st.name(EQ_MPR);
         let mpr = st.cnst(mpr, &[zero]);
         let proof = st.apps(mpr, &[db, da, congr, intro]);
         Ok(Some(proof))
@@ -1701,7 +1705,7 @@ impl Prover<'_> {
             let at = self.s.store().apps(rec, &args);
             let read = self.s.bind(false, &[x], at);
             let st = self.s.store();
-            let congr = st.name("congrArg");
+            let congr = st.name(CONGR);
             let congr = st.cnst(congr, &[u, v]);
             let proof = st.apps(congr, &[ty, fty, a, b, read, h]);
             let eq = self.s.env().eq();
@@ -1715,10 +1719,10 @@ impl Prover<'_> {
             let read_ty = self.s.infer(proof);
             let read_ty = self.kernel(g, read_ty)?;
             let st = self.s.store();
-            let refl = st.name("Eq.refl");
+            let refl = st.name(REFL);
             let refl = st.cnst(refl, &[one]);
             let refl = st.apps(refl, &[prop, stated]);
-            let mpr = st.name("Eq.mpr");
+            let mpr = st.name(EQ_MPR);
             let mpr = st.cnst(mpr, &[zero]);
             let proof = st.apps(mpr, &[stated, read_ty, refl, proof]);
             eqs.push((stated, proof));
@@ -1775,7 +1779,7 @@ impl Prover<'_> {
         let next = st.apps(eq, &[fty, xa[i], xb[i]]);
         let q = self.s.local(next);
         let st = self.s.store();
-        let congr = st.name("congrArg");
+        let congr = st.name(CONGR);
         let congr = st.cnst(congr, &[v, u]);
         let proof = st.apps(congr, &[fty, ty, xa[i], xb[i], open, q]);
         let head = self.s.bind(false, &[q], proof);
@@ -1984,10 +1988,10 @@ impl Prover<'_> {
         let next = st.instantiate(b, &[r]);
         let (zero, one) = (st.zero(), st.succ(st.zero()));
         let prop = st.sort(zero);
-        let congr = st.name("congrArg");
+        let congr = st.name(CONGR);
         let congr = st.cnst(congr, &[u, one]);
         let congr = st.apps(congr, &[ty, prop, found, r, motive, proof]);
-        let mpr = st.name("Eq.mpr");
+        let mpr = st.name(EQ_MPR);
         let mpr = st.cnst(mpr, &[zero]);
         let head = st.apps(mpr, &[target, next, congr]);
         Ok((next, head))
@@ -2036,7 +2040,7 @@ impl Prover<'_> {
                     // A conjunction gives each of its sides, `h: a == b &&
                     // c == d` the two equations.
                     let mut parts = vec![(te, ty)];
-                    let and = self.s.store().name("And");
+                    let and = self.s.store().name(AND);
                     while let Some((te, ty)) = parts.pop() {
                         let sides = applied::<2>(self.s.store(), ty, and);
                         if let (Some([p, q]), true) = (sides, te.1.is_empty()) {
@@ -2147,7 +2151,7 @@ impl Prover<'_> {
             let st = self.s.store();
             let names = [CHOOSE, BOTH, ANY, IMPLIES, FLIP];
             let [choose, both, any, implies, flip] = names.map(|n| st.name(n));
-            let names = ["Not", "And", "Or", "Bool.true", "Bool.false"];
+            let names = [NOT, AND, OR, ON, OFF];
             let [not, and, or, on, off] = names.map(|n| st.name(n));
             Deciding {
                 choose,
@@ -2178,7 +2182,7 @@ impl Prover<'_> {
     /// `b == true` or `b == false`, by the constant `n`.
     fn answers(&mut self, b: ExprId, n: Name) -> ExprId {
         let eq = self.s.env().eq();
-        let (bit, boolean) = (self.bit(n), self.cnst("Bool", &[]));
+        let (bit, boolean) = (self.bit(n), self.cnst(BOOL, &[]));
         let st = self.s.store();
         let one = st.succ(st.zero());
         let eq = st.cnst(eq, &[one]);
@@ -2417,7 +2421,7 @@ impl Prover<'_> {
         let sides = self.eq_sides(d.p);
         if let Some((u, ty, a, b)) = sides {
             if a == b {
-                let r = self.cnst("Eq.refl", &[u]);
+                let r = self.cnst(REFL, &[u]);
                 let r = self.s.store().apps(r, &[ty, a]);
                 return Ok(holds(self, r));
             }
@@ -2432,7 +2436,7 @@ impl Prover<'_> {
                 return Ok(Some((false, x)));
             }
         }
-        let not = self.cnst("Not", &[]);
+        let not = self.cnst(NOT, &[]);
         let fails = self.s.store().app(not, d.p);
         if let Some(x) = stated(fails) {
             return Ok(Some((false, self.lemma("offOf", &[c, d.p, d.from, x]))));
@@ -2447,12 +2451,12 @@ impl Prover<'_> {
         let turned = st.apps(eq, &[ty, b, a]);
         let unturned = st.app(not, turned);
         if let Some(x) = stated(turned) {
-            let symm = self.cnst("Eq.symm", &[u]);
+            let symm = self.cnst(EQ_SYMM, &[u]);
             let x = self.s.store().apps(symm, &[ty, b, a, x]);
             return Ok(holds(self, x));
         }
         Ok(stated(unturned).map(|x| {
-            let symm = self.cnst("Ne.symm", &[u]);
+            let symm = self.cnst(NE_SYMM, &[u]);
             let x = self.s.store().apps(symm, &[ty, b, a, x]);
             (false, self.lemma("offOf", &[c, d.p, d.from, x]))
         }))
@@ -2489,7 +2493,7 @@ impl Prover<'_> {
         let Some((e, d)) = found else {
             return Ok(None);
         };
-        let (iff, ext) = (self.cnst("Iff.intro", &[]), self.cnst("propext", &[]));
+        let (iff, ext) = (self.cnst(IFF_INTRO, &[]), self.cnst(PROPEXT, &[]));
         let st = self.s.store();
         let both = st.apps(iff, &[e, d.p, d.from, d.to]);
         let same = st.apps(ext, &[e, d.p, both]);
@@ -2510,7 +2514,7 @@ impl Prover<'_> {
         let mut hyps: Vec<(ExprId, ExprId)> = Vec::new();
         let mut read = false;
         let k = self.deciding();
-        let boolean = self.cnst("Bool", &[]);
+        let boolean = self.cnst(BOOL, &[]);
         while let Some(e) = todo.pop() {
             let st = self.s.store();
             if st.bvars(e) > 0 {
@@ -2940,9 +2944,9 @@ impl Prover<'_> {
     fn is_true(&mut self) -> ExprId {
         let st = self.s.store();
         let one = st.succ(st.zero());
-        let tt = self.cnst("Bool.true", &[]);
-        let bool_ty = self.cnst("Bool", &[]);
-        let refl = self.cnst("Eq.refl", &[one]);
+        let tt = self.cnst(ON, &[]);
+        let bool_ty = self.cnst(BOOL, &[]);
+        let refl = self.cnst(REFL, &[one]);
         self.s.store().apps(refl, &[bool_ty, tt])
     }
 
@@ -3146,13 +3150,13 @@ impl Prover<'_> {
     /// `p` as a relation of two values of one type: an equation, or one of a
     /// type's `less`, each order's spelling, or the negation of one.
     fn relation(&mut self, g: &Goal, p: ExprId) -> Option<(Rel, ExprId, ExprId, ExprId)> {
-        let not = self.s.store().name("Not");
+        let not = self.s.store().name(NOT);
         let (negated, eq) = match applied::<1>(self.s.store(), p, not) {
             Some([q]) => (true, q),
             None => (false, p),
         };
         let (_, ty, l, r) = self.eq_sides(eq)?;
-        let truth = ["Bool.true", "Bool.false"].map(|b| self.cnst(b, &[]));
+        let truth = [ON, OFF].map(|b| self.cnst(b, &[]));
         let st = self.s.store();
         let (head, args) = st.spine(l);
         if let (&[a, b], Some(i)) = (&args[..], truth.iter().position(|t| *t == r)) {
@@ -3250,7 +3254,7 @@ impl Prover<'_> {
 
     /// The `less` an order, or its negation, is an equation of.
     fn less(&mut self, p: ExprId) -> ExprId {
-        let not = self.s.store().name("Not");
+        let not = self.s.store().name(NOT);
         let eq = match applied::<1>(self.s.store(), p, not) {
             Some([q]) => q,
             None => p,
@@ -3328,10 +3332,10 @@ impl Prover<'_> {
         let mut list = self.arith("Facts.NoFacts", &[]);
         let zero = self.s.store().zero();
         let one = self.s.store().succ(zero);
-        let eq = self.cnst("Eq", &[one]);
-        let and = self.cnst("And", &[]);
-        let and_intro = self.cnst("And.intro", &[]);
-        let [boolean, tt] = ["Bool", "Bool.true"].map(|n| self.cnst(n, &[]));
+        let eq = self.cnst(EQ, &[one]);
+        let and = self.cnst(AND, &[]);
+        let and_intro = self.cnst(AND_INTRO, &[]);
+        let [boolean, tt] = [BOOL, ON].map(|n| self.cnst(n, &[]));
         // The conjunction of the facts, ending in `true == true`.
         let mut proof = self.is_true();
         let mut prop = self.s.store().apps(eq, &[boolean, tt, tt]);
@@ -3470,7 +3474,7 @@ impl Prover<'_> {
         };
         let value = self.s.whnf(d.b);
         let value = self.kernel(g, value)?;
-        let truth = ["Bool.true", "Bool.false"].map(|b| self.cnst(b, &[]));
+        let truth = [ON, OFF].map(|b| self.cnst(b, &[]));
         if value != truth[0] {
             let why = match value == truth[1] {
                 true => "the kernel evaluates the proposition to false",
@@ -3513,7 +3517,7 @@ impl Prover<'_> {
             return Err(self.fail(g, &why));
         }
         let ites = self.ites(g, g.target, d);
-        let not = self.cnst("Not", &[]);
+        let not = self.cnst(NOT, &[]);
         let not_p = self.s.store().app(not, p);
         let mut opened = Vec::new();
         let mut arms = Vec::new();
@@ -3806,7 +3810,7 @@ impl Prover<'_> {
             } else {
                 let u = self.sort_of(g, d)?;
                 let eq = self.s.env().eq();
-                let refl = self.cnst("Eq.refl", &[u]);
+                let refl = self.cnst(REFL, &[u]);
                 let st = self.s.store();
                 let eq = st.cnst(eq, &[u]);
                 let same = st.apps(eq, &[d, j, i]);

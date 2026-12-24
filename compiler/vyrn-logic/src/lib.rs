@@ -284,8 +284,33 @@ pub const NAT_OPS: [&str; 5] = [
 /// `std.builtins.Int64`, a definition whose value is its model.
 pub const BUILTINS: &str = "std.builtins";
 
-/// The logic's equality.
+/// The logic's equality, its one rule, and the lemmas a rewrite applies.
 pub const EQ: &str = "Eq";
+pub const REFL: &str = "Eq.refl";
+pub const EQ_SYMM: &str = "Eq.symm";
+pub const EQ_MPR: &str = "Eq.mpr";
+pub const NE_SYMM: &str = "Ne.symm";
+pub const CONGR: &str = "congrArg";
+
+/// The connectives.
+pub const AND: &str = "And";
+pub const AND_INTRO: &str = "And.intro";
+pub const OR: &str = "Or";
+pub const NOT: &str = "Not";
+pub const TRUE: &str = "True";
+pub const TRUE_INTRO: &str = "True.intro";
+pub const FALSE: &str = "False";
+pub const FALSE_REC: &str = "False.rec";
+pub const IFF_INTRO: &str = "Iff.intro";
+
+/// The axiom that two claims which give each other are equal.
+pub const PROPEXT: &str = "propext";
+
+/// `Bool`, `false` and `true`, and its recursor.
+pub const BOOL: &str = "Bool";
+pub const OFF: &str = "Bool.false";
+pub const ON: &str = "Bool.true";
+pub const BOOL_REC: &str = "Bool.rec";
 
 /// std/lawful's `LawfulEq`: an impl of it proves its type's `==` is
 /// equality, so the logic decides equality on that type by `==`.
@@ -406,8 +431,8 @@ impl Default for Env {
             own_ops: NAT_OPS.map(|o| s.name(o)),
             int: [INT[1], INT[2]].map(|o| s.name(o)),
             nat_log2: s.name("Nat.log2"),
-            bool_true: s.name("Bool.true"),
-            bool_false: s.name("Bool.false"),
+            bool_true: s.name(ON),
+            bool_false: s.name(OFF),
             string: s.name("String"),
             string_of_list: s.name("String.ofList"),
             char: s.name("Char"),
@@ -420,7 +445,7 @@ impl Default for Env {
             opt_param: s.name("optParam"),
             auto_param: s.name("autoParam"),
             quot: ["Quot", "Quot.mk", "Quot.lift", "Quot.ind"].map(|q| s.name(q)),
-            axioms: ["propext", "Quot.sound", "Classical.choice"].map(|a| s.name(a)),
+            axioms: [PROPEXT, "Quot.sound", "Classical.choice"].map(|a| s.name(a)),
         };
         Env {
             store: s,

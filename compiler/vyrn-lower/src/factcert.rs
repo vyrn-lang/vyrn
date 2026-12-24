@@ -628,7 +628,7 @@ impl<'e, 's> Ob<'e, 's> {
     /// `a != b`, as std/seqmodel's claims state it: `Not (a = b)`.
     fn ne(&mut self, ty: ExprId, a: ExprId, b: ExprId) -> ExprId {
         let e = self.eq(ty, a, b);
-        let not = self.k("Not", 0);
+        let not = self.k(vyrn_logic::NOT, 0);
         self.app(not, &[e])
     }
 
@@ -699,11 +699,11 @@ impl<'e, 's> Ob<'e, 's> {
     }
 
     fn boolean(&mut self, b: bool) -> ExprId {
-        self.k(if b { "Bool.true" } else { "Bool.false" }, 0)
+        self.k(if b { vyrn_logic::ON } else { vyrn_logic::OFF }, 0)
     }
 
     fn bool_ty(&mut self) -> ExprId {
-        self.k("Bool", 0)
+        self.k(vyrn_logic::BOOL, 0)
     }
 
     fn var(&mut self) -> u32 {
@@ -780,7 +780,7 @@ impl<'e, 's> Ob<'e, 's> {
         let nil = self.k(NIL, 1);
         let nil = self.app(nil, &[rel_ty]);
         let rels = self.list_of(rel_ty);
-        let refl = self.k1("Eq.refl");
+        let refl = self.k1(vyrn_logic::REFL);
         let refl = self.app(refl, &[rels, nil]);
         let mut w = self.seq("std.seqmodel.weakNoKeys", &[self.v, nil, refl]);
         let mut ks = nil;
@@ -916,7 +916,7 @@ impl<'e, 's> Ob<'e, 's> {
                 let a = self.arr_of(x);
                 self.app(p, &[a])
             }
-            P::False => self.k("False", 0),
+            P::False => self.k(vyrn_logic::FALSE, 0),
         })
     }
 
@@ -1455,7 +1455,11 @@ impl<'e, 's> Ob<'e, 's> {
             .collect();
         for (t, y, hs) in somes {
             if let Some(hn) = self.prove(&P::IsNone(t)) {
-                let (f, o, yv) = (self.k("False", 0), self.opt_of(t), self.vars[y as usize]);
+                let (f, o, yv) = (
+                    self.k(vyrn_logic::FALSE, 0),
+                    self.opt_of(t),
+                    self.vars[y as usize],
+                );
                 return Some(self.seq("std.seqmodel.someNone", &[self.v, f, o, yv, hn, hs]));
             }
         }

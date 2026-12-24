@@ -3178,7 +3178,7 @@ impl<'a> Walk<'a> {
         };
         let int = lg.k(vyrn_logic::INT[0], 0);
         let (yes, no) = (lg.bool(true), lg.bool(false));
-        let bool_ty = lg.k("Bool", 0);
+        let bool_ty = lg.k(vyrn_logic::BOOL, 0);
         let st = lg.store();
         let eq = st.name(vyrn_logic::EQ);
         let eq = st.cnst(eq, &[one]);
@@ -3190,9 +3190,9 @@ impl<'a> Walk<'a> {
             yes,
             no,
             eq,
-            and: lg.k("And", 0),
-            and_name: lg.store().name("And"),
-            and_intro: lg.k("And.intro", 0),
+            and: lg.k(vyrn_logic::AND, 0),
+            and_name: lg.store().name(vyrn_logic::AND),
+            and_intro: lg.k(vyrn_logic::AND_INTRO, 0),
             truth,
             refl: lg.refl_true(),
             less: on_int(lg, vyrn_logic::ARITH, Role::Ord),

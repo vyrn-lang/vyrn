@@ -5549,7 +5549,7 @@ impl Logic {
 
     /// `Bool.true` or `Bool.false`.
     pub fn bool(&mut self, b: bool) -> ExprId {
-        self.k(if b { "Bool.true" } else { "Bool.false" }, 0)
+        self.k(if b { vyrn_logic::ON } else { vyrn_logic::OFF }, 0)
     }
 
     pub fn nat(&mut self, n: u64) -> ExprId {
@@ -5612,7 +5612,7 @@ impl Logic {
     /// `@Eq.refl Bool true`, the proof that a closed `Bool` evaluating to
     /// `true` is `true`.
     pub fn refl_true(&mut self) -> ExprId {
-        let (bool, yes) = (self.k("Bool", 0), self.k("Bool.true", 0));
+        let (bool, yes) = (self.k(vyrn_logic::BOOL, 0), self.k(vyrn_logic::ON, 0));
         self.refl(bool, yes)
     }
 
@@ -5626,7 +5626,7 @@ impl Logic {
         let st = &mut self.env.store;
         let z = st.zero();
         let one = st.succ(z);
-        let refl = st.name("Eq.refl");
+        let refl = st.name(vyrn_logic::REFL);
         let refl = st.cnst(refl, &[one]);
         st.apps(refl, &[ty, v])
     }
