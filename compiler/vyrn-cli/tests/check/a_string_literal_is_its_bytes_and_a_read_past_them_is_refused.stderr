@@ -1,1 +1,1 @@
-a_string_literal_is_its_bytes_and_a_read_past_them_is_refused.vyrn:11:4: the proof of `fourth` does not hold: `omega` finds no linear proof of `index`, at the goal `-t.byteLength + 9223372036854775804 >= 0, -t.byteLength + 9223372036854775805 >= 0, -t.byteLength + 9223372036854775806 >= 0, t.byteLength >= 0, -t.byteLength >= 0 |- t.byteLength >= 1`
+a_string_literal_is_its_bytes_and_a_read_past_them_is_refused.vyrn:11:4: the proof of `fourth` does not hold: `omega` finds no linear proof of `index`, at the goal `-t.byteLength >= 0, t.byteLength >= 0 |- t.byteLength >= 4`

@@ -1957,11 +1957,12 @@ site/guide/text.vyrn	0	cbf29ce484222325	20	16	0fdc1f5c9b204738
 site/guide/validated.vyrn	0	cbf29ce484222325	20	17	d1e850aad57527a3
 site/markup.vyrn	0	cbf29ce484222325	20	19	8e2dd4dc99721422
 std/args.vyrn	0	cbf29ce484222325	20	13	6801cc8382c9747d
-std/arith.vyrn	0	cbf29ce484222325	20	19	23ed28b521c1609b
+std/arith.vyrn	0	cbf29ce484222325	20	20	1414f2a675d5df2a
 std/arrayprotocols.vyrn	0	cbf29ce484222325	20	20	573126337de6c3b7
 std/arrays.vyrn	0	cbf29ce484222325	20	20	ab9625f5f81c5ed8
 std/assert.vyrn	0	cbf29ce484222325	20	17	dc8b6459388553eb
 std/bench.vyrn	0	cbf29ce484222325	20	16	c84af741bbe55406
+std/bodymodel.vyrn	0	cbf29ce484222325	20	20	ecad2db21cf72dc7
 std/builtins.vyrn	0	cbf29ce484222325	20	19	c630867fe617d09c
 std/cli.vyrn	0	cbf29ce484222325	20	17	bf7bcf76372cc51a
 std/code.vyrn	0	cbf29ce484222325	20	17	6863376301ef9d30

@@ -1,15 +1,15 @@
 //! The model gate: each function of the toy fragment (`vyrn_lower::model`)
 //! that a corpus root under `examples/`, `std/` or `site/` declares, run on
-//! sampled arguments twice: its model evaluated by the logic kernel
-//! (`Vyrn.exec`), and its wasm. The two agree on every sample: the same
+//! sampled arguments twice: its model, `std/bodymodel`'s `run`, evaluated by
+//! the logic kernel, and its wasm. The two agree on every sample: the same
 //! value, or both trap. A sample whose model runs out of fuel is skipped and
 //! counted. The run prints the functions, the samples and the time.
 
-use std::io::BufReader;
 use std::path::{Path, PathBuf};
 
 use vyrn_frontend::ast::Type;
-use vyrn_lower::model::{self, ExprId, Logic};
+use vyrn_lower::bodyproof::run::{self, Ended};
+use vyrn_lower::{model, vcgen};
 
 use crate::common;
 use common::roots_in;
@@ -54,7 +54,7 @@ struct Tally {
 }
 
 /// Checks the toy functions `rel` declares and adds them to `t`.
-fn gate_root(rel: &str, logic: &mut Logic, t: &mut Tally) {
+fn gate_root(rel: &str, t: &mut Tally) {
     let path = repo_root().join(rel);
     let src = std::fs::read_to_string(&path).expect("the root reads");
     let manifest = vyrn_frontend::manifest::find(path.parent().expect("a file has a directory"));
@@ -97,7 +97,6 @@ fn gate_root(rel: &str, logic: &mut Logic, t: &mut Tally) {
             // may take, which one run of the wasm cannot match.
             let built = model::Slots::of(body, &types).and_then(|slots| {
                 model::prog(body, &slots)?;
-                logic.scoped(|lg| model::stmt(lg, body, &slots).map(drop))?;
                 Ok(model::exact(body, &slots))
             });
             match built {
@@ -139,6 +138,8 @@ fn gate_root(rel: &str, logic: &mut Logic, t: &mut Tally) {
         let body = world.body_of(&name).expect("a toy function has a body");
         let bools: Vec<bool> = f.params.iter().map(|p| p.ty == Type::Bool).collect();
         t.functions.push(format!("{rel}\t{name}"));
+        let ss = (model::Slots::of(body, &types).and_then(|at| model::prog(body, &at)))
+            .expect("the model was built once");
         for n in 0..SAMPLES {
             let args: Vec<i64> = (bools.iter().enumerate())
                 .map(|(k, b)| sample(n, k, *b))
@@ -146,18 +147,14 @@ fn gate_root(rel: &str, logic: &mut Logic, t: &mut Tally) {
             let slots: Vec<(usize, i64)> = (body.params.iter().map(|p| p.index()))
                 .zip(args.iter().copied())
                 .collect();
-            let model = logic.scoped(|lg| {
-                let at = model::Slots::of(body, &types).expect("the model was built once");
-                let p = model::stmt(lg, body, &at).expect("the model was built once");
-                lg.exec(p, &slots, FUEL)
-            });
-            let model = match model {
-                Ok(v) => v,
-                Err(why) if why == "out of fuel" => {
+            let model = match run::ends(&ss, &slots, FUEL) {
+                Ended::Gave(v) => Some(v),
+                Ended::Trapped => None,
+                Ended::Short => {
                     t.out += 1;
                     continue;
                 }
-                Err(why) => panic!("{rel} {name}{args:?}: the model does not evaluate: {why}"),
+                Ended::Unknown => panic!("{rel} {name}{args:?}: the model does not evaluate"),
             };
             let vals: Vec<wasmtime::Val> = (bools.iter().zip(&args))
                 .map(|(b, a)| match b {
@@ -178,12 +175,6 @@ fn gate_root(rel: &str, logic: &mut Logic, t: &mut Tally) {
             }
         }
     }
-}
-
-fn std_logic() -> Logic {
-    let export = repo_root().join("compiler/vyrn-logic/logic/logic.ndjson");
-    let input = std::fs::File::open(export).expect("std/logic's export");
-    Logic::load(BufReader::new(input)).expect("the kernel accepts std/logic")
 }
 
 impl Tally {
@@ -219,12 +210,11 @@ fn the_model_agrees_with_the_wasm() {
             .map(|_| {
                 let deep = std::thread::Builder::new().stack_size(1 << 30);
                 deep.spawn_scoped(s, || {
-                    let mut logic = std_logic();
                     let mut t = Tally::default();
                     loop {
                         let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         let Some(rel) = rels.get(i) else { break };
-                        gate_root(rel, &mut logic, &mut t);
+                        gate_root(rel, &mut t);
                     }
                     t
                 })
@@ -609,162 +599,35 @@ fn with_invariant(mut body: vyrn_frontend::core::Body) -> vyrn_frontend::core::B
     body
 }
 
-/// A certificate for `0 <= g` from `0 <= h` for `h` in `hs`: coefficients in
-/// 0 to 2, the residual a constant at least 0.
-fn certificate(hs: &[model::Poly], g: &model::Poly) -> Option<Vec<(i128, usize)>> {
-    (0..3usize.pow(hs.len() as u32)).find_map(|code| {
-        let ks: Vec<i128> = (0..hs.len())
-            .map(|j| (code / 3usize.pow(j as u32) % 3) as i128)
-            .collect();
-        let r = (ks.iter().zip(hs)).fold(g.clone(), |r, (k, h)| r.plus(h, -k));
-        (r.ts.is_empty() && r.c >= 0).then(|| {
-            (ks.iter().enumerate())
-                .filter(|(_, k)| **k > 0)
-                .map(|(j, k)| (*k, j))
-                .collect()
-        })
-    })
-}
-
-/// The slots of a body that names no record.
-fn scalar_slots(body: &vyrn_frontend::core::Body) -> model::Slots {
-    model::Slots::of(body, &model::Types::new()).expect("a body of scalars")
-}
-
-/// The pre- and postcondition of `countUp` over `body`'s slots, the result
-/// in slot `r`: `0 <= n <= 999` and `r == 2 * n`.
-fn count_up_spec(lg: &mut Logic, body: &vyrn_frontend::core::Body) -> (usize, ExprId, ExprId) {
-    let slots = scalar_slots(body);
-    let r = slots.r;
-    let promised = (body.promises.iter())
-        .filter(|(n, _)| body.params.contains(n))
-        .flat_map(|(_, p)| &p.atoms);
-    let pre: Vec<model::Poly> = (body.assumes.iter().chain(promised))
-        .flat_map(|a| model::atom_polys(a, &slots).expect("a toy clause"))
-        .collect();
-    let n = slot(body, "n").index();
-    let lin = |c: i128, ks: &[(usize, i128)]| {
-        (ks.iter()).fold(model::Poly::constant(c), |p, (x, k)| {
-            p.plus(&model::Poly::var(*x, *k), 1)
-        })
-    };
-    let post = [lin(0, &[(r, 1), (n, -2)]), lin(0, &[(r, -1), (n, 2)])];
-    let pre = lg.polys(&pre);
-    let post = lg.polys(&post);
-    let post = lg.app("Vyrn.F.conj", 0, &[post]);
-    (r, pre, post)
-}
-
+/// The invariant proves `countUp`; a body adding 3 a turn, and an invariant
+/// or a result clause that says too much, prove nothing.
 #[test]
 fn count_up_is_proved_and_its_wrong_body_is_refuted() {
-    let run = || {
-        let mut lg = std_logic();
-        let body = with_invariant(count_up(2));
-        lg.scoped(|lg| {
-            let p = model::stmt(lg, &body, &scalar_slots(&body))
-                .expect("countUp is in the toy fragment");
-            let (r, pre, post) = count_up_spec(lg, &body);
-            let ff = lg.k("Vyrn.F.ff", 0);
-            let q = lg.app("Vyrn.Post.mk", 0, &[ff, ff, ff, post]);
-            let rn = lg.nat(r as u64);
-            let wp = lg.app("Vyrn.wp", 0, &[rn, p, q]);
-            let (_, args) = lg.ctor(wp).expect("wp evaluates");
-            let (_, qo) = lg.ctor(args[1]).expect("wp gives a pair");
-            let pre = lg.app("Vyrn.F.conj", 0, &[pre]);
-            let (fty, imps) = (lg.k("Vyrn.F", 0), lg.app("Vyrn.F.imp", 0, &[pre, qo[2]]));
-            let fs = lg.app("List.cons", 1, &[fty, imps, qo[3]]);
-            let goals = lg.app("Vyrn.goalsAll", 0, &[fs]);
-            let (some, args) = lg.ctor(goals).expect("the goals evaluate");
-            assert_eq!(
-                some, "Option.some",
-                "countUp's conditions are in the fragment"
-            );
-            let goals = lg.list_value(args[1]).expect("a list of goals");
-            let mut certs = Vec::new();
-            for goal in &goals {
-                let (_, hg) = lg.ctor(*goal).expect("a goal is a pair");
-                let hs = lg.list_value(hg[2]).expect("a list of premises");
-                let mut atom = |f| {
-                    let (head, l) = lg.ctor(f).expect("a formula");
-                    assert_eq!(head, "Vyrn.F.atom", "countUp's goals are comparisons");
-                    lg.poly_value(l[0]).expect("a comparison")
-                };
-                let hs: Vec<model::Poly> = hs.into_iter().map(&mut atom).collect();
-                let g = atom(hg[3]);
-                let found = certificate(&hs, &g)
-                    .unwrap_or_else(|| panic!("no certificate for {g:?} from {hs:?}"));
-                let uses: Vec<(i128, Vec<usize>)> =
-                    found.iter().map(|(k, j)| (*k, vec![*j])).collect();
-                let c = lg.pcert(&uses);
-                certs.push(lg.app("Vyrn.Pf.arith", 0, &[c]));
-            }
-            let cert = lg.k("Vyrn.Pf", 0);
-            let certs = lg.list(cert, &certs);
-            let yes = lg.refl_true();
-            // No typing: every slot holds any `Word`, and no goal gains a fact.
-            let (t, cs) = (lg.typing(&model::Typing::default()), lg.nats(&[]));
-            let proof = lg.app("Vyrn.toy_sound", 0, &[t, cs, rn, p, pre, post, certs, yes]);
-            let ty = lg.triple(r, t, p, pre, post);
-            lg.check(ty, proof)
-                .expect("the kernel accepts the proof of countUp");
-            println!(
-                "countUp: {} conditions, each closed by a certificate",
-                goals.len()
-            );
-        });
+    let types = model::Types::new();
+    let right = with_invariant(count_up(2));
+    assert!(vcgen::closes(&right, &types), "countUp is proved");
+    assert!(vcgen::refute(&right, &types).is_none(), "no call breaks it");
 
-        let body = count_up(3);
-        lg.scoped(|lg| {
-            let p = model::stmt(lg, &body, &scalar_slots(&body))
-                .expect("the wrong body is in the toy fragment");
-            let (r, pre, post) = count_up_spec(lg, &body);
-            let n = slot(&body, "n").index();
-            assert_eq!(
-                lg.exec(p, &[(n, 1)], 10),
-                Ok(None),
-                "countUp(1) traps at its result check"
-            );
-            let args = lg.args(&[(n, 1)]);
-            let s = lg.app("Vyrn.Env.ofArgs", 0, &[args]);
-            let f = lg.nat(10);
-            let t = lg.k("Vyrn.Trap.check", 0);
-            let (run, ctl, env) = (
-                lg.app("Vyrn.Stmt.run", 0, &[p, s, f]),
-                lg.k("Vyrn.Ctl", 0),
-                lg.k("Vyrn.Env", 0),
-            );
-            let pair = lg.app("Prod", 2, &[ctl, env]);
-            let trap = lg.app("Vyrn.Outcome.trap", 0, &[pair, t]);
-            let outcome = lg.app("Vyrn.Outcome", 0, &[pair]);
-            let one = {
-                let z = lg.store().zero();
-                lg.store().succ(z)
-            };
-            let (refl, eq) = (lg.store().name("Eq.refl"), lg.store().name("Eq"));
-            let refl = lg.store().cnst(refl, &[one]);
-            let hrun = lg.store().apps(refl, &[outcome, trap]);
-            let eq = lg.store().cnst(eq, &[one]);
-            let claim = lg.store().apps(eq, &[outcome, run, trap]);
-            lg.check(claim, hrun).expect("the run of countUp(1) traps");
-            let yes = lg.refl_true();
-            let rn = lg.nat(r as u64);
-            let typing = lg.typing(&model::Typing::default());
-            let refute = lg.app(
-                "Vyrn.Toy.refute",
-                0,
-                &[typing, rn, p, pre, post, args, f, t, hrun, yes, yes],
-            );
-            let pre = lg.app("Vyrn.F.conj", 0, &[pre]);
-            let triple = lg.triple(r, typing, p, pre, post);
-            let not = lg.app("Not", 0, &[triple]);
-            lg.check(not, refute)
-                .expect("the kernel accepts the refutation");
-        });
-    };
-    std::thread::Builder::new()
-        .stack_size(1 << 30)
-        .spawn(run)
-        .expect("a thread")
-        .join()
-        .unwrap();
+    for body in [count_up(3), with_invariant(count_up(3))] {
+        assert!(!vcgen::closes(&body, &types), "the wrong body is unproved");
+    }
+    let wrong = count_up(3);
+    let found = vcgen::refute(&wrong, &types).expect("a call breaks the wrong body");
+    assert_ne!(found.args, ["0"], "0 turns add nothing");
+
+    let slots = model::Slots::of(&wrong, &types).expect("a body of scalars");
+    let ss = model::prog(&wrong, &slots).expect("countUp is in the fragment");
+    let n = slot(&wrong, "n").index();
+    assert_eq!(run::ends(&ss, &[(n, 0)], 10), Ended::Gave(0));
+    assert_eq!(run::ends(&ss, &[(n, 1)], 10), Ended::Trapped);
+    assert_eq!(run::ends(&ss, &[(n, 9)], 3), Ended::Short);
+    assert!(
+        run::traps(&ss, &[(n, 1)], 10),
+        "the kernel accepts the trap"
+    );
+    assert!(
+        !run::traps(&ss, &[(n, 0)], 10),
+        "a run that returns is no trap"
+    );
+    assert!(!run::traps(&ss, &[(n, 9)], 3), "nor is one out of turns");
 }

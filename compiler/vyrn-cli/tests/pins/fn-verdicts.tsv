@@ -2072,6 +2072,8 @@ std/bench.vyrn	formatDuration	yes	no, its effect set is alloc
 std/bench.vyrn	benchMeasure	no, it calls a function value	no, its effect set is alloc, clock
 std/bench.vyrn	benchOne	no, it calls `benchMeasure`, which is not trap-free	no, its effect set is alloc, write-output, clock
 std/bench.vyrn	benchJson	no, it calls `emit`, which is not trap-free	no, its effect set is alloc, trap
+std/bodymodel.vyrn	opposite	yes	yes, native
+std/bodymodel.vyrn	marked	yes	no, it is recursive
 std/cli.vyrn	cliIssueOf	yes	no, its effect set is alloc
 std/cli.vyrn	cliOptAt	yes	no, `opts` is Array<CliOpt>, not an integer, Bool or a read array of one
 std/cli.vyrn	readArgv	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap

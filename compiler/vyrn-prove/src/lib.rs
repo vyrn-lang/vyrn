@@ -515,7 +515,7 @@ pub fn dec_eq_type(s: &mut Session, ty: ExprId) -> Option<ExprId> {
         return None;
     };
     let st = s.store();
-    let eq = st.name("Eq");
+    let eq = st.name(vyrn_logic::EQ);
     let eq = st.cnst(eq, &[l]);
     let (a, b) = (st.bvar(1), st.bvar(0));
     let eq = st.apps(eq, &[ty, a, b]);

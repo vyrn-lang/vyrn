@@ -621,7 +621,7 @@ impl<'e, 's> Ob<'e, 's> {
     }
 
     fn eq(&mut self, ty: ExprId, a: ExprId, b: ExprId) -> ExprId {
-        let e = self.k1("Eq");
+        let e = self.k1(vyrn_logic::EQ);
         self.app(e, &[ty, a, b])
     }
 

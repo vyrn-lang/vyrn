@@ -284,6 +284,9 @@ pub const NAT_OPS: [&str; 5] = [
 /// `std.builtins.Int64`, a definition whose value is its model.
 pub const BUILTINS: &str = "std.builtins";
 
+/// The logic's equality.
+pub const EQ: &str = "Eq";
+
 /// std/lawful's `LawfulEq`: an impl of it proves its type's `==` is
 /// equality, so the logic decides equality on that type by `==`.
 pub const LAWFUL_EQ: &str = "std.lawful.LawfulEq";
@@ -302,9 +305,8 @@ pub const INT: [&str; 3] = [
     "std.logic.Int.NegSucc",
 ];
 
-/// Each Lean name an export of `Logic.lean` spells and the std/logic
-/// declaration it stands for, which must be structurally the same: the
-/// identity test checks each pair against the declaration from Vyrn source.
+/// Each name an export of Lean's spells and the std/logic declaration it
+/// stands for.
 pub const LEAN_LINKS: [(&str, &str); 8] = [
     ("Nat", NAT[0]),
     ("Nat.zero", NAT[1]),
@@ -402,7 +404,7 @@ impl Default for Env {
             char_of_nat: s.name("Char.ofNat"),
             list_nil: s.name("List.nil"),
             list_cons: s.name("List.cons"),
-            eq: s.name("Eq"),
+            eq: s.name(EQ),
             out_param: s.name("outParam"),
             semi_out_param: s.name("semiOutParam"),
             opt_param: s.name("optParam"),

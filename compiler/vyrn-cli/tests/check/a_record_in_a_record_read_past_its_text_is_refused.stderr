@@ -1,1 +1,1 @@
-a_record_in_a_record_read_past_its_text_is_refused.vyrn:16:4: the proof of `build` does not hold: `omega` finds no linear proof of `index`, at the goal `txt.byteLength >= 1, -txt.byteLength + 9223372036854775807 >= 0, txt.byteLength >= 0 |- txt.byteLength >= 7`
+a_record_in_a_record_read_past_its_text_is_refused.vyrn:16:4: the proof of `build` does not hold: `omega` finds no linear proof of `index`, at the goal `txt.byteLength >= 1 |- txt.byteLength >= 7`

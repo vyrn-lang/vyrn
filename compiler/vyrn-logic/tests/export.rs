@@ -69,52 +69,31 @@ fn init_rechecks() {
     );
 }
 
-/// The std/logic exports and the declarations each closes over. `logic.ndjson`
-/// holds every theorem the compiler applies from Lean; `base.ndjson` holds
-/// the constants of Lean's own that the elaborator and the tactics of
-/// `vyrn-prove` name; `toy.ndjson` holds what `vyrn_lower::vcgen` applies to a body's model.
-const LOGIC: [(&str, &[&str]); 3] = [
-    (
-        "logic.ndjson",
-        &[
-            "Vyrn.toy_sound",
-            "Vyrn.Triple.refute",
-            "Vyrn.Toy.refute",
-            "Vyrn.exec",
-            "Vyrn.Env.zero",
-        ],
-    ),
-    (
-        "base.ndjson",
-        &[
-            "ite",
-            "dite",
-            "if_pos",
-            "if_neg",
-            "And.intro",
-            "Iff.intro",
-            "Or",
-            "True.intro",
-            "False.rec",
-            "Bool.decEq",
-            "instDecidableEqBool",
-            "instDecidableNot",
-            "instDecidableAnd",
-            "instDecidableOr",
-            "instDecidableForall",
-            "decidable_of_decidable_of_iff",
-            "of_decide_eq_true",
-            "decide_eq_true_eq",
-            "Eq.mpr",
-            "Eq.symm",
-            "Ne.symm",
-            "congrArg",
-        ],
-    ),
-    (
-        "toy.ndjson",
-        &["Vyrn.toy_sound", "Vyrn.Toy.refute", "Vyrn.Env.zero"],
-    ),
+/// The constants of Lean's own that `base.ndjson` holds with all they reach:
+/// those the elaborator and the tactics of `vyrn-prove` name.
+const BASE: [&str; 22] = [
+    "ite",
+    "dite",
+    "if_pos",
+    "if_neg",
+    "And.intro",
+    "Iff.intro",
+    "Or",
+    "True.intro",
+    "False.rec",
+    "Bool.decEq",
+    "instDecidableEqBool",
+    "instDecidableNot",
+    "instDecidableAnd",
+    "instDecidableOr",
+    "instDecidableForall",
+    "decidable_of_decidable_of_iff",
+    "of_decide_eq_true",
+    "decide_eq_true_eq",
+    "Eq.mpr",
+    "Eq.symm",
+    "Ne.symm",
+    "congrArg",
 ];
 
 fn logic_dir() -> PathBuf {
@@ -122,25 +101,23 @@ fn logic_dir() -> PathBuf {
 }
 
 #[test]
-fn std_logic_rechecks() {
-    for (file, _) in LOGIC {
-        let mut env = Env::default();
-        let input = std::fs::File::open(logic_dir().join(file)).expect("the export file");
-        let report = export::check(&mut env, BufReader::new(input)).expect("a well-formed export");
-        let refused: Vec<&str> = report.refused.iter().map(|r| r.0.as_str()).collect();
-        assert_eq!(refused, Vec::<&str>::new(), "{file}");
-    }
+fn the_base_rechecks() {
+    let mut env = Env::default();
+    let input = std::fs::File::open(logic_dir().join("base.ndjson")).expect("the export file");
+    let report = export::check(&mut env, BufReader::new(input)).expect("a well-formed export");
+    let refused: Vec<&str> = report.refused.iter().map(|r| r.0.as_str()).collect();
+    assert_eq!(refused, Vec::<&str>::new());
 }
 
 /// The images the compiler embeds, which `vyrn-cli`'s `logicimages` test
-/// writes from the exports over std/logic's types declared from Vyrn source.
+/// writes.
 const IMAGES: [&str; 6] = [
     "base.image",
     "cert.image",
     "prove.image",
     "proofs.image",
-    "toy.image",
     "seq.image",
+    "body.image",
 ];
 
 /// Loading an image and writing it again gives the same bytes.
@@ -153,48 +130,26 @@ fn an_image_loads_to_itself() {
     }
 }
 
-/// Elaborates `Logic.lean` with `lean` and exports it again: the committed
-/// exports are what `leanexport` writes today.
+/// The committed `base.ndjson` is what `leanexport` writes of Lean's `Init`
+/// today.
 #[test]
 #[ignore]
-fn std_logic_is_the_export_of_its_source() {
-    let bin = lean_prefix().join("bin");
-    let out = std::env::temp_dir().join("vyrn-logic-olean");
-    std::fs::create_dir_all(&out).expect("a writable temporary directory");
-    let status = Command::new(bin.join("lean"))
-        .current_dir(logic_dir())
-        .arg("-o")
-        .arg(out.join("Logic.olean"))
-        .arg("Logic.lean")
-        .status()
-        .expect("lean");
-    assert!(status.success(), "Logic.lean elaborates");
-    let lib = Command::new(bin.join("lean"))
-        .arg("--print-libdir")
+fn the_base_is_the_export_of_init() {
+    let made = Command::new(lean_prefix().join("bin/leanexport"))
+        .args(["Init", "--"])
+        .args(BASE)
         .output()
-        .expect("lean");
-    let lib = String::from_utf8(lib.stdout).expect("a UTF-8 path");
-    let sep = if cfg!(windows) { ";" } else { ":" };
-    let path = format!("{}{sep}{}", out.display(), lib.trim());
-    for (file, roots) in LOGIC {
-        let made = Command::new(bin.join("leanexport"))
-            .env("LEAN_PATH", &path)
-            .arg("Logic")
-            .arg("--")
-            .args(roots)
-            .output()
-            .expect("leanexport");
-        assert!(made.status.success(), "leanexport {file}");
-        let at = logic_dir().join(file);
-        if std::env::var("VYRN_PIN").as_deref() == Ok("write") {
-            std::fs::write(&at, &made.stdout).expect("a writable export");
-        }
-        let kept = std::fs::read(&at).expect("the committed export");
-        assert!(
-            made.stdout == kept,
-            "{file} differs from the export of Logic.lean: run with VYRN_PIN=write"
-        );
+        .expect("leanexport");
+    assert!(made.status.success(), "leanexport Init");
+    let at = logic_dir().join("base.ndjson");
+    if std::env::var("VYRN_PIN").as_deref() == Ok("write") {
+        std::fs::write(&at, &made.stdout).expect("a writable export");
     }
+    let kept = std::fs::read(&at).expect("the committed export");
+    assert!(
+        made.stdout == kept,
+        "base.ndjson differs from the export of Init: run with VYRN_PIN=write"
+    );
 }
 
 /// The image a theorem's export reads, written back as an export, checks to

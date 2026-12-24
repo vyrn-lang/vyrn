@@ -1,0 +1,1901 @@
+/// The model of a function body: what a run of its statements does, what must
+/// hold for one to end as its caller asks, and the proof that it then does.
+
+import { Nat, Int, List } from "std/logic"
+import { Ordered } from "std/arith"
+import { elementAt, replaceAt, lengthOf, snoc } from "std/seqmodel"
+
+/// The locals of a run by their places: a balanced tree, so that a write and a read cost its depth.
+type Tree<V> = enum { Leaf(V), Fork(Tree<V>, Tree<V>) }
+
+/// The place of one leaf.
+type Path = enum { Here, Low(Path), High(Path) }
+
+/// A set of leaves.
+type Marks = enum { Unmarked, Marked, Halves(Marks, Marks) }
+
+fn pick<V>(t: consume Tree<V>, p: Path, d: consume V) -> V {
+    return match t {
+        Leaf(v) => match p {
+            Here => v,
+            Low(q) => d,
+            High(q) => d,
+        },
+        Fork(l, r) => match p {
+            Here => d,
+            Low(q) => pick(l, q, d),
+            High(q) => pick(r, q, d),
+        },
+    }
+}
+
+fn plant<V>(t: consume Tree<V>, p: Path, v: consume V) -> Tree<V> {
+    return match t {
+        Leaf(x) => match p {
+            Here => Leaf(v),
+            Low(q) => Leaf(x),
+            High(q) => Leaf(x),
+        },
+        Fork(l, r) => match p {
+            Here => Fork(l, r),
+            Low(q) => Fork(plant(l, q, v), r),
+            High(q) => Fork(l, plant(r, q, v)),
+        },
+    }
+}
+
+/// What a run reads and no run writes.
+type World = {
+    rel: fn(Nat, Int, Int) -> Bool,
+    call: fn(Nat, List<List<Int>>, List<Int>) -> Int,
+    over: fn(Int, Int, Int) -> Int,
+    anyWords: fn(Nat) -> Tree<Int>,
+    anyArrays: fn(Nat) -> Tree<List<Int>>,
+    decides: fn(Prop) -> Bool,
+}
+
+/// The locals of a run: its words, its arrays, and how many unknown values it read.
+type State = { words: Tree<Int>, arrays: Tree<List<Int>>, clock: Nat }
+
+type Ex = enum {
+    Var(Path),
+    Lit(Int),
+    Added(Ex, Ex),
+    Taken(Ex, Ex),
+    Scaled(Ex, Ex),
+    Less(Ex, Ex),
+    Same(Ex, Ex),
+    Not(Ex),
+    Len(Path),
+    Get(Path, Ex),
+    Fit(Int, Int, Ex),
+    Rel(Nat, Ex, Ex),
+    Call(Nat, List<Path>, List<Path>),
+}
+
+fn flag(p: Bool) -> Int {
+    return if p == true { 1 } else { 0 }
+}
+
+/// Whether `v`, read as a condition, is true.
+fn truth(v: Int) -> Bool {
+    return !(v == 0)
+}
+
+fn arrayAt(xs: Tree<List<Int>>, k: Path) -> List<Int> {
+    return pick(xs, k, Nil)
+}
+
+fn count(xs: List<Int>) -> Int {
+    return OfNat(lengthOf(xs))
+}
+
+fn at(xs: List<Int>, i: Int) -> Int {
+    return match i {
+        OfNat(n) => elementAt(xs, n, 0),
+        NegSucc(n) => 0,
+    }
+}
+
+fn wordsAt(ks: List<Path>, xs: Tree<Int>) -> List<Int> {
+    return match ks {
+        Nil => Nil,
+        Cons(k, r) => Cons(pick(xs, k, 0), wordsAt(r, xs)),
+    }
+}
+
+fn arraysAt(ks: List<Path>, xs: Tree<List<Int>>) -> List<List<Int>> {
+    return match ks {
+        Nil => Nil,
+        Cons(k, r) => Cons(arrayAt(xs, k), arraysAt(r, xs)),
+    }
+}
+
+fn related(r: fn(Nat, Int, Int) -> Bool, k: Nat, a: Int, b: Int) -> Bool {
+    return r(k, a, b)
+}
+
+fn called(f: fn(Nat, List<List<Int>>, List<Int>) -> Int, k: Nat, xs: List<List<Int>>, ys: List<Int>) -> Int {
+    return f(k, xs, ys)
+}
+
+fn wrapped(over: fn(Int, Int, Int) -> Int, down: Int, hi: Int, v: Int) -> Int {
+    return if 0 <= v + down && v <= hi { v } else { over(down, hi, v) }
+}
+
+/// The value a run gives `e`: each `Fit` goes through `over` where its operand is outside its window.
+fn valueOf(w: World, e: Ex, s: State) -> Int {
+    return match e {
+        Var(k) => pick(s.words, k, 0),
+        Lit(v) => v,
+        Added(a, b) => valueOf(w, a, s) + valueOf(w, b, s),
+        Taken(a, b) => valueOf(w, a, s) - valueOf(w, b, s),
+        Scaled(a, b) => valueOf(w, a, s) * valueOf(w, b, s),
+        Less(a, b) => flag(valueOf(w, a, s) < valueOf(w, b, s)),
+        Same(a, b) => flag(valueOf(w, a, s) == valueOf(w, b, s)),
+        Not(a) => flag(!truth(valueOf(w, a, s))),
+        Len(k) => count(arrayAt(s.arrays, k)),
+        Get(k, i) => at(arrayAt(s.arrays, k), valueOf(w, i, s)),
+        Fit(down, hi, a) => wrapped(w.over, down, hi, valueOf(w, a, s)),
+        Rel(k, a, b) => flag(related(w.rel, k, valueOf(w, a, s), valueOf(w, b, s))),
+        Call(k, xs, ys) => called(w.call, k, arraysAt(xs, s.arrays), wordsAt(ys, s.words)),
+    }
+}
+
+/// `valueOf` where every `Fit` keeps its operand.
+fn exact(w: World, e: Ex, s: State) -> Int {
+    return match e {
+        Var(k) => pick(s.words, k, 0),
+        Lit(v) => v,
+        Added(a, b) => exact(w, a, s) + exact(w, b, s),
+        Taken(a, b) => exact(w, a, s) - exact(w, b, s),
+        Scaled(a, b) => exact(w, a, s) * exact(w, b, s),
+        Less(a, b) => flag(exact(w, a, s) < exact(w, b, s)),
+        Same(a, b) => flag(exact(w, a, s) == exact(w, b, s)),
+        Not(a) => flag(!truth(exact(w, a, s))),
+        Len(k) => count(arrayAt(s.arrays, k)),
+        Get(k, i) => at(arrayAt(s.arrays, k), exact(w, i, s)),
+        Fit(down, hi, a) => exact(w, a, s),
+        Rel(k, a, b) => flag(related(w.rel, k, exact(w, a, s), exact(w, b, s))),
+        Call(k, xs, ys) => called(w.call, k, arraysAt(xs, s.arrays), wordsAt(ys, s.words)),
+    }
+}
+
+/// Each `Fit` of `e` has its operand in its window.
+fn fits(w: World, e: Ex, s: State) -> Prop {
+    return match e {
+        Var(k) => true,
+        Lit(v) => true,
+        Added(a, b) => fits(w, a, s) && fits(w, b, s),
+        Taken(a, b) => fits(w, a, s) && fits(w, b, s),
+        Scaled(a, b) => fits(w, a, s) && fits(w, b, s),
+        Less(a, b) => fits(w, a, s) && fits(w, b, s),
+        Same(a, b) => fits(w, a, s) && fits(w, b, s),
+        Not(a) => fits(w, a, s),
+        Len(k) => true,
+        Get(k, i) => fits(w, i, s),
+        Fit(down, hi, a) => fits(w, a, s) && 0 <= exact(w, a, s) + down && exact(w, a, s) <= hi,
+        Rel(k, a, b) => fits(w, a, s) && fits(w, b, s),
+        Call(k, xs, ys) => true,
+    }
+}
+
+theorem wrappedSame(over: fn(Int, Int, Int) -> Int, down: Int, hi: Int, v: Int) where 0 <= v + down ==> v <= hi ==> wrapped(over, down, hi, v) == v {
+    intro(a, b)
+    simp(wrapped, a, b)
+}
+
+theorem fitSame(over: fn(Int, Int, Int) -> Int, down: Int, hi: Int, v: Int, x: Int) where v == x ==> 0 <= x + down ==> x <= hi ==> wrapped(over, down, hi, v) == x {
+    intro(e)
+    rw(e)
+    apply wrappedSame
+}
+
+theorem bothSame<T>(f: fn(Int, Int) -> T, a: Int, b: Int, x: Int, y: Int) where a == x ==> b == y ==> f(a, b) == f(x, y) {
+    intro(h, k)
+    rw(h)
+    rw(k)
+}
+
+/// Where each `Fit` keeps its operand, a run computes the exact value.
+theorem exactly(w: World, e: Ex, s: State) where fits(w, e, s) ==> valueOf(w, e, s) == exact(w, e, s) {
+    induction e {
+        Var(k) => simp(valueOf, exact),
+        Lit(v) => simp(valueOf, exact),
+        Added(a, b), iha, ihb => simp(valueOf, exact, fits) intro(h) cases h { intro(p, q) => simp(iha, ihb, p, q) },
+        Taken(a, b), iha, ihb => simp(valueOf, exact, fits) intro(h) cases h { intro(p, q) => simp(iha, ihb, p, q) },
+        Scaled(a, b), iha, ihb => simp(valueOf, exact, fits) intro(h) cases h { intro(p, q) => simp(iha, ihb, p, q) },
+        Less(a, b), iha, ihb => simp(valueOf, exact, fits) intro(h) cases h { intro(p, q) => simp(iha, ihb, p, q) },
+        Same(a, b), iha, ihb => simp(valueOf, exact, fits) intro(h) cases h { intro(p, q) => simp(iha, ihb, p, q) },
+        Not(a), ih => simp(valueOf, exact, fits) intro(h) simp(ih, h),
+        Len(k) => simp(valueOf, exact),
+        Get(k, i), ih => simp(valueOf, exact, fits) intro(h) simp(ih, h),
+        Fit(down, hi, a), ih => simp(valueOf, exact, fits) intro(h) cases h { intro(pq, r) => cases pq { intro(p, q) => apply fitSame apply ih exact p exact q exact r } },
+        Rel(k, a, b), iha, ihb => simp(valueOf, exact, fits) intro(h) cases h { intro(p, q) => simp(iha, ihb, p, q) },
+        Call(k, xs, ys) => simp(valueOf, exact),
+    }
+}
+
+/// `v`, read as a condition, is `yes`.
+fn holding(v: Int, yes: Bool) -> Prop {
+    return if yes == true { v != 0 } else { v == 0 }
+}
+
+fn opposite(yes: Bool) -> Bool {
+    return !yes
+}
+
+fn one() -> Int {
+    return 1
+}
+
+fn zero() -> Int {
+    return 0
+}
+
+theorem oneZero(p: Prop) where one() == zero() ==> p {
+    simp(one, zero)
+}
+
+theorem off(p: Prop, q: Prop) where !p ==> p ==> q {
+    intro(h, k)
+    simp()
+}
+
+theorem oneNotZero() where one() != zero() {
+    intro(h)
+    apply oneZero
+    exact h
+}
+
+theorem zeroSame() where zero() == zero() {
+    rfl
+}
+
+theorem noZero(p: Prop) where zero() != zero() ==> p {
+    simp()
+}
+
+theorem flagSays(p: Bool, yes: Bool) where holding(flag(p), yes) ==> p == yes {
+    cases p {
+        true => cases yes { true => intro(h) rfl, false => intro(h) apply oneZero exact h },
+        false => cases yes { true => intro(h) apply noZero exact h, false => intro(h) rfl },
+    }
+}
+
+theorem flagShows(p: Bool, yes: Bool) where p == yes ==> holding(flag(p), yes) {
+    cases p {
+        true => cases yes { true => intro(h) exact oneNotZero, false => simp() },
+        false => cases yes { true => simp(), false => intro(h) exact zeroSame },
+    }
+}
+
+theorem clash(q: Prop) where true == false ==> q {
+    simp()
+}
+
+theorem clashed(q: Prop) where false == true ==> q {
+    simp()
+}
+
+theorem notSays(x: Bool, yes: Bool) where holding(flag(!x), yes) ==> x == opposite(yes) {
+    cases x {
+        true => cases yes { true => intro(h) apply noZero exact h, false => intro(h) rfl },
+        false => cases yes { true => intro(h) rfl, false => intro(h) apply oneZero exact h },
+    }
+}
+
+theorem notShows(x: Bool, yes: Bool) where x == opposite(yes) ==> holding(flag(!x), yes) {
+    cases x {
+        true => cases yes { true => intro(h) apply clash exact h, false => intro(h) exact zeroSame },
+        false => cases yes { true => intro(h) intro(k) apply oneZero exact k, false => intro(h) apply clashed exact h },
+    }
+}
+
+type How = enum { Put(Ex, Ex), Push(Ex), DropLast }
+
+/// The statements a body is made of, as the proof about it reads them.
+export type Step = enum {
+    Skip,
+    Set(Path, Ex),
+    Edit(Path, How),
+    Forget(Marks, Marks),
+    Suppose(fn(State) -> Prop),
+    Check(fn(State) -> Prop),
+    Seq(Step, Step),
+    Ite(Ex, Step, Step),
+    Loop(Marks, Marks, fn(State) -> Prop, Step),
+    Break,
+    Continue,
+    Ret(Ex),
+}
+
+fn putAt(xs: List<Int>, i: Int, v: Int) -> List<Int> {
+    return match i {
+        OfNat(n) => replaceAt(xs, n, v),
+        NegSucc(n) => xs,
+    }
+}
+
+fn dropFrom(x: Int, rest: List<Int>) -> List<Int> {
+    return match rest {
+        Nil => Nil,
+        Cons(y, t) => Cons(x, dropFrom(y, t)),
+    }
+}
+
+fn dropLast(xs: List<Int>) -> List<Int> {
+    return match xs {
+        Nil => Nil,
+        Cons(x, r) => dropFrom(x, r),
+    }
+}
+
+fn changed(h: How, value: fn(Ex) -> Int, xs: List<Int>) -> List<Int> {
+    return match h {
+        Put(i, e) => putAt(xs, value(i), value(e)),
+        Push(e) => snoc(xs, value(e)),
+        DropLast => dropLast(xs),
+    }
+}
+
+/// `xs` with each marked leaf taken from `ys`.
+fn mixed<T>(marks: Marks, xs: consume Tree<T>, ys: consume Tree<T>) -> Tree<T> {
+    return match marks {
+        Unmarked => xs,
+        Marked => match xs {
+            Leaf(x) => match ys {
+                Leaf(y) => Leaf(y),
+                Fork(l, r) => Leaf(x),
+            },
+            Fork(l, r) => Fork(l, r),
+        },
+        Halves(a, b) => match xs {
+            Leaf(x) => Leaf(x),
+            Fork(l, r) => match ys {
+                Leaf(y) => Fork(l, r),
+                Fork(u, v) => Fork(mixed(a, l, u), mixed(b, r, v)),
+            },
+        },
+    }
+}
+
+/// No fork over `t`.
+fn top<T>(t: Tree<T>) -> List<Tree<T>> {
+    return Nil
+}
+
+/// `t` as the high half of the last fork, that fork as the one before's.
+fn grown<T>(lows: List<Tree<T>>, t: Tree<T>) -> Tree<T> {
+    return match lows {
+        Nil => t,
+        Cons(u, r) => grown(r, Fork(u, t)),
+    }
+}
+
+/// `p` of every tree that is `xs`, grown by `lows`, but at the marked leaves.
+fn every<T>(marks: Marks, xs: Tree<T>, lows: List<Tree<T>>, p: fn(Tree<T>) -> Prop) -> Prop {
+    return match marks {
+        Unmarked => p(grown(lows, xs)),
+        Marked => match xs {
+            Leaf(x) => forall y: T, p(grown(lows, Leaf(y))),
+            Fork(l, r) => p(grown(lows, Fork(l, r))),
+        },
+        Halves(a, b) => match xs {
+            Leaf(x) => p(grown(lows, Leaf(x))),
+            Fork(l, r) => every(a, l, top(l), u -> every(b, r, Cons(u, lows), p)),
+        },
+    }
+}
+
+/// `ys` is `xs` but at the marked leaves.
+fn near<T>(marks: Marks, xs: Tree<T>, ys: Tree<T>) -> Prop {
+    return match marks {
+        Unmarked => xs == ys,
+        Marked => match xs {
+            Leaf(x) => match ys {
+                Leaf(y) => true,
+                Fork(l, r) => false,
+            },
+            Fork(l, r) => ys == Fork(l, r),
+        },
+        Halves(a, b) => match xs {
+            Leaf(x) => ys == Leaf(x),
+            Fork(l, r) => match ys {
+                Leaf(y) => false,
+                Fork(u, v) => near(a, l, u) && near(b, r, v),
+            },
+        },
+    }
+}
+
+fn marked(marks: Marks, p: Path) -> Bool {
+    return match marks {
+        Unmarked => false,
+        Marked => match p {
+            Here => true,
+            Low(q) => false,
+            High(q) => false,
+        },
+        Halves(a, b) => match p {
+            Here => false,
+            Low(q) => marked(a, q),
+            High(q) => marked(b, q),
+        },
+    }
+}
+
+theorem notBoth(m: Bool, q: Prop) where m == true ==> m == false ==> q {
+    cases m {
+        true => intro(h, k) apply clash exact k,
+        false => intro(h, k) apply clashed exact h,
+    }
+}
+
+theorem nearSelf<T>(marks: Marks) where forall xs: Tree<T>, near(marks, xs, xs) {
+    induction marks {
+        Unmarked => intro(xs) simp(near),
+        Marked => intro(xs) cases xs {
+            Leaf(x) => simp(near),
+            Fork(l, r) => simp(near),
+        },
+        Halves(a, b), iha, ihb => intro(xs) cases xs {
+            Leaf(x) => simp(near),
+            Fork(l, r) => simp(near) apply intro apply iha apply ihb,
+        },
+    }
+}
+
+theorem leafLow<T>(ys: Tree<T>, x: T, q: Path, v: T) where ys == Leaf(x) ==> plant(ys, Low(q), v) == Leaf(x) {
+    intro(e)
+    rw(e)
+    simp(plant)
+}
+
+theorem leafHigh<T>(ys: Tree<T>, x: T, q: Path, v: T) where ys == Leaf(x) ==> plant(ys, High(q), v) == Leaf(x) {
+    intro(e)
+    rw(e)
+    simp(plant)
+}
+
+theorem nearPut<T>(marks: Marks, v: T) where forall xs: Tree<T>, forall ys: Tree<T>, forall i: Path, marked(marks, i) == true ==> near(marks, xs, ys) ==> near(marks, xs, plant(ys, i, v)) {
+    induction marks {
+        Unmarked => intro(xs, ys, i) simp(marked),
+        Marked => intro(xs) cases xs {
+            Leaf(x) => intro(ys) cases ys {
+                Leaf(y) => intro(i) cases i {
+                    Here => simp(plant, near) intro(h, k) exact k,
+                    Low(q) => simp(marked),
+                    High(q) => simp(marked),
+                },
+                Fork(l, r) => intro(i) simp(near),
+            },
+            Fork(l, r) => intro(ys, i) cases i {
+                Here => simp(near) intro(h, e) rw(e) simp(plant),
+                Low(q) => simp(marked),
+                High(q) => simp(marked),
+            },
+        },
+        Halves(a, b), iha, ihb => intro(xs) cases xs {
+            Leaf(x) => intro(ys, i) cases i {
+                Here => simp(marked),
+                Low(q) => simp(near) intro(h, e) apply leafLow exact e,
+                High(q) => simp(near) intro(h, e) apply leafHigh exact e,
+            },
+            Fork(l, r) => intro(ys) cases ys {
+                Leaf(y) => intro(i) simp(near),
+                Fork(l2, r2) => intro(i) cases i {
+                    Here => simp(marked),
+                    Low(q) => simp(plant) simp(near, marked) intro(h, e) cases e { intro(c, d) => apply intro apply iha exact h exact c exact d },
+                    High(q) => simp(plant) simp(near, marked) intro(h, e) cases e { intro(c, d) => apply intro exact c apply ihb exact h exact d },
+                },
+            },
+        },
+    }
+}
+
+theorem nearMixed<T>(marks: Marks) where forall xs: Tree<T>, forall ys: Tree<T>, near(marks, xs, mixed(marks, xs, ys)) {
+    induction marks {
+        Unmarked => intro(xs, ys) simp(near, mixed),
+        Marked => intro(xs) cases xs {
+            Leaf(x) => intro(ys) cases ys {
+                Leaf(y) => simp(near, mixed),
+                Fork(l, r) => simp(near, mixed),
+            },
+            Fork(l, r) => intro(ys) simp(near, mixed),
+        },
+        Halves(a, b), iha, ihb => intro(xs) cases xs {
+            Leaf(x) => intro(ys) simp(near, mixed),
+            Fork(l, r) => intro(ys) cases ys {
+                Leaf(y) => simp(mixed) apply nearSelf,
+                Fork(l2, r2) => simp(mixed) simp(near) apply intro apply iha apply ihb,
+            },
+        },
+    }
+}
+
+theorem topOff<T>(l: Tree<T>, u: Tree<T>, q: fn(Tree<T>) -> Prop) where q(grown(top(l), u)) ==> q(u) {
+    simp(top, grown)
+    intro(h)
+    exact h
+}
+
+theorem growUp<T>(lows: List<Tree<T>>, u: Tree<T>, v: Tree<T>, p: fn(Tree<T>) -> Prop) where p(grown(Cons(u, lows), v)) ==> p(grown(lows, Fork(u, v))) {
+    simp(grown)
+    intro(h)
+    exact h
+}
+
+theorem everyLow<T>(a: Marks, l: Tree<T>, u: Tree<T>, q: fn(Tree<T>) -> Prop, r: Prop) where near(a, l, u) ==> (forall xs: Tree<T>, forall ys: Tree<T>, forall lows: List<Tree<T>>, forall p: fn(Tree<T>) -> Prop, near(a, xs, ys) ==> every(a, xs, lows, p) ==> p(grown(lows, ys))) ==> every(a, l, top(l), q) ==> (q(u) ==> r) ==> r {
+    intro(n, h, e, k)
+    apply k
+    apply topOff
+    apply h
+    exact n
+    exact e
+}
+
+theorem everyFork<T>(a: Marks, b: Marks, l: Tree<T>, r: Tree<T>, u: Tree<T>, v: Tree<T>, lows: List<Tree<T>>, p: fn(Tree<T>) -> Prop) where near(a, l, u) && near(b, r, v) ==> (forall xs: Tree<T>, forall ys: Tree<T>, forall lows: List<Tree<T>>, forall p: fn(Tree<T>) -> Prop, near(a, xs, ys) ==> every(a, xs, lows, p) ==> p(grown(lows, ys))) ==> (forall xs: Tree<T>, forall ys: Tree<T>, forall lows: List<Tree<T>>, forall p: fn(Tree<T>) -> Prop, near(b, xs, ys) ==> every(b, xs, lows, p) ==> p(grown(lows, ys))) ==> every(a, l, top(l), u -> every(b, r, Cons(u, lows), p)) ==> p(grown(lows, Fork(u, v))) {
+    intro(n, h, k, e)
+    cases n {
+        intro(c, d) => apply everyLow exact c exact h exact e intro(m) apply growUp apply k exact d exact m,
+    }
+}
+
+/// What holds of every tree near `xs` holds of one.
+theorem everyNear<T>(marks: Marks) where forall xs: Tree<T>, forall ys: Tree<T>, forall lows: List<Tree<T>>, forall p: fn(Tree<T>) -> Prop, near(marks, xs, ys) ==> every(marks, xs, lows, p) ==> p(grown(lows, ys)) {
+    induction marks {
+        Unmarked => intro(xs, ys, lows, p) simp(near, every) intro(h) rw(h) intro(k) exact k,
+        Marked => intro(xs) cases xs {
+            Leaf(x) => intro(ys) cases ys {
+                Leaf(y) => intro(lows, p) simp(near, every) intro(h, k) apply k,
+                Fork(l, r) => intro(lows, p) simp(near),
+            },
+            Fork(l, r) => intro(ys, lows, p) simp(near, every) intro(h) rw(h) intro(k) exact k,
+        },
+        Halves(a, b), iha, ihb => intro(xs) cases xs {
+            Leaf(x) => intro(ys, lows, p) simp(near, every) intro(h) rw(h) intro(k) exact k,
+            Fork(l, r) => intro(ys) cases ys {
+                Leaf(y) => intro(lows, p) simp(near),
+                Fork(l2, r2) => intro(lows, p) simp(near, every) intro(h, k) apply everyFork exact h exact iha exact ihb exact k,
+            },
+        },
+    }
+}
+
+theorem nearHolds<T>(marks: Marks, xs: Tree<T>, ys: Tree<T>, p: fn(Tree<T>) -> Prop, q: Prop) where near(marks, xs, ys) ==> every(marks, xs, top(xs), p) ==> (p(ys) ==> q) ==> q {
+    intro(n, h, k)
+    apply k
+    apply topOff
+    apply everyNear
+    exact n
+    exact h
+}
+
+/// `t` differs from `s` at marked words and arrays only.
+fn nearState(mw: Marks, ma: Marks, s: State, t: State) -> Prop {
+    return near(mw, s.words, t.words) && near(ma, s.arrays, t.arrays)
+}
+
+fn everyClock(v: Tree<Int>, a: Tree<List<Int>>, p: fn(State) -> Prop) -> Prop {
+    return forall c: Nat, p(State { words: v, arrays: a, clock: c })
+}
+
+fn everyArrays(ma: Marks, xs: Tree<List<Int>>, v: Tree<Int>, p: fn(State) -> Prop) -> Prop {
+    return every(ma, xs, top(xs), a -> everyClock(v, a, p))
+}
+
+/// `p` of every state that is `s` but at the marked words and arrays.
+fn everyState(mw: Marks, ma: Marks, s: State, p: fn(State) -> Prop) -> Prop {
+    return every(mw, s.words, top(s.words), v -> everyArrays(ma, s.arrays, v, p))
+}
+
+theorem clockAt(v: Tree<Int>, a: Tree<List<Int>>, c: Nat, p: fn(State) -> Prop) where everyClock(v, a, p) ==> p(State { words: v, arrays: a, clock: c }) {
+    simp(everyClock)
+    intro(h)
+    apply h
+}
+
+theorem arraysNear(ma: Marks, xs: Tree<List<Int>>, v: Tree<Int>, a: Tree<List<Int>>, c: Nat, p: fn(State) -> Prop) where near(ma, xs, a) ==> everyArrays(ma, xs, v, p) ==> p(State { words: v, arrays: a, clock: c }) {
+    simp(everyArrays)
+    intro(n, h)
+    apply clockAt
+    apply nearHolds
+    exact n
+    exact h
+    intro(k)
+    exact k
+}
+
+theorem stateNear(mw: Marks, ma: Marks, s: State, t: State, p: fn(State) -> Prop) where nearState(mw, ma, s, t) ==> everyState(mw, ma, s, p) ==> p(t) {
+    cases t {
+        mk(v, a, c) => simp(nearState, everyState) intro(n, h) cases n { intro(x, y) => apply arraysNear exact y apply nearHolds exact x exact h intro(k) exact k },
+    }
+}
+
+/// What a run may end with.
+type Went = enum { Next, Broke, Continued, Gave(Int) }
+type Outcome = enum { Done(Went, State), Trap, Out }
+
+/// What each way of going on owes.
+type Posts = {
+    next: fn(State) -> Prop,
+    broke: fn(State) -> Prop,
+    again: fn(State) -> Prop,
+    gave: fn(Int, State) -> Prop,
+}
+
+fn owes(p: fn(State) -> Prop, s: State) -> Prop {
+    return p(s)
+}
+
+fn gives(p: fn(Int, State) -> Prop, v: Int, s: State) -> Prop {
+    return p(v, s)
+}
+
+/// Goes on by `k` where `o` falls through.
+fn after(o: Outcome, k: fn(State) -> Outcome) -> Outcome {
+    return match o {
+        Trap => Trap,
+        Out => Out,
+        Done(g, t) => match g {
+            Next => k(t),
+            Broke => Done(Broke, t),
+            Continued => Done(Continued, t),
+            Gave(v) => Done(Gave(v), t),
+        },
+    }
+}
+
+/// How a loop goes on after a turn: again by `k`, or past the loop.
+fn turned(o: Outcome, k: fn(State) -> Outcome) -> Outcome {
+    return match o {
+        Trap => Trap,
+        Out => Out,
+        Done(g, t) => match g {
+            Next => k(t),
+            Continued => k(t),
+            Broke => Done(Next, t),
+            Gave(v) => Done(Gave(v), t),
+        },
+    }
+}
+
+fn turns(f: Nat, body: fn(State, Nat) -> Outcome, s: State) -> Outcome {
+    return match f {
+        Zero => Out,
+        Succ(g) => turned(body(s, g), t -> turns(g, body, t)),
+    }
+}
+
+fn setWord(s: State, x: Path, v: Int) -> State {
+    return State { words: plant(s.words, x, v), arrays: s.arrays, clock: s.clock }
+}
+
+fn setArray(s: State, k: Path, xs: List<Int>) -> State {
+    return State { words: s.words, arrays: plant(s.arrays, k, xs), clock: s.clock }
+}
+
+fn wordsOf(f: fn(Nat) -> Tree<Int>, k: Nat) -> Tree<Int> {
+    return f(k)
+}
+
+fn arraysOf(f: fn(Nat) -> Tree<List<Int>>, k: Nat) -> Tree<List<Int>> {
+    return f(k)
+}
+
+/// `s` with its marked words and arrays unknown.
+fn forgotten(w: World, mw: Marks, ma: Marks, s: State) -> State {
+    return State { words: mixed(mw, s.words, wordsOf(w.anyWords, s.clock)), arrays: mixed(ma, s.arrays, arraysOf(w.anyArrays, s.clock)), clock: Succ(s.clock) }
+}
+
+fn decided(d: fn(Prop) -> Bool, p: Prop) -> Bool {
+    return d(p)
+}
+
+/// What a run of `p` from `s` ends with. `f` bounds the turns of each loop.
+fn outcomeOf(w: World, p: Step, s: State, f: Nat) -> Outcome {
+    return match p {
+        Skip => Done(Next, s),
+        Set(x, e) => Done(Next, setWord(s, x, valueOf(w, e, s))),
+        Edit(k, h) => Done(Next, setArray(s, k, changed(h, e -> valueOf(w, e, s), arrayAt(s.arrays, k)))),
+        Forget(mw, ma) => Done(Next, forgotten(w, mw, ma, s)),
+        Suppose(q) => if decided(w.decides, q(s)) == true { Done(Next, s) } else { Out },
+        Check(q) => if decided(w.decides, q(s)) == true { Done(Next, s) } else { Trap },
+        Seq(a, b) => after(outcomeOf(w, a, s, f), t -> outcomeOf(w, b, t, f)),
+        Ite(c, a, b) => if truth(valueOf(w, c, s)) == true { outcomeOf(w, a, s, f) } else { outcomeOf(w, b, s, f) },
+        Loop(mw, ma, inv, b) => turns(f, (t, g) -> outcomeOf(w, b, t, g), s),
+        Break => Done(Broke, s),
+        Continue => Done(Continued, s),
+        Ret(e) => Done(Gave(valueOf(w, e, s)), s),
+    }
+}
+
+fn howFits(w: World, h: How, s: State) -> Prop {
+    return match h {
+        Put(i, e) => fits(w, i, s) && fits(w, e, s),
+        Push(e) => fits(w, e, s),
+        DropLast => true,
+    }
+}
+
+/// `b` marks each leaf `a` marks.
+fn within(a: Marks, b: Marks) -> Prop {
+    return match a {
+        Unmarked => true,
+        Marked => match b {
+            Unmarked => false,
+            Marked => true,
+            Halves(c, d) => false,
+        },
+        Halves(c, d) => match b {
+            Unmarked => false,
+            Marked => false,
+            Halves(e, f) => within(c, e) && within(d, f),
+        },
+    }
+}
+
+/// `p` writes marked words and arrays only.
+fn covers(mw: Marks, ma: Marks, p: Step) -> Prop {
+    return match p {
+        Skip => true,
+        Set(x, e) => marked(mw, x) == true,
+        Edit(k, h) => marked(ma, k) == true,
+        Forget(a, b) => within(a, mw) && within(b, ma),
+        Suppose(q) => true,
+        Check(e) => true,
+        Seq(a, b) => covers(mw, ma, a) && covers(mw, ma, b),
+        Ite(c, a, b) => covers(mw, ma, a) && covers(mw, ma, b),
+        Loop(x, y, inv, b) => covers(mw, ma, b),
+        Break => true,
+        Continue => true,
+        Ret(e) => true,
+    }
+}
+
+fn turnPosts(inv: fn(State) -> Prop, q: Posts) -> Posts {
+    return Posts { next: inv, broke: q.next, again: inv, gave: q.gave }
+}
+
+/// What must hold at `s` for every run of `p` from it to end as `q` asks.
+fn wp(w: World, p: Step, q: Posts, s: State) -> Prop {
+    return match p {
+        Skip => owes(q.next, s),
+        Set(x, e) => fits(w, e, s) && owes(q.next, setWord(s, x, exact(w, e, s))),
+        Edit(k, h) => howFits(w, h, s) && owes(q.next, setArray(s, k, changed(h, e -> exact(w, e, s), arrayAt(s.arrays, k)))),
+        Forget(mw, ma) => everyState(mw, ma, s, t -> owes(q.next, t)),
+        Suppose(c) => c(s) ==> owes(q.next, s),
+        Check(c) => c(s) && (c(s) ==> owes(q.next, s)),
+        Seq(a, b) => wp(w, a, Posts { next: t -> wp(w, b, q, t), broke: q.broke, again: q.again, gave: q.gave }, s),
+        Ite(c, a, b) => fits(w, c, s) && (holding(exact(w, c, s), true) ==> wp(w, a, q, s)) && (holding(exact(w, c, s), false) ==> wp(w, b, q, s)),
+        Loop(mw, ma, inv, b) => inv(s) && covers(mw, ma, b) && everyState(mw, ma, s, t -> inv(t) ==> wp(w, b, turnPosts(inv, q), t)),
+        Break => owes(q.broke, s),
+        Continue => owes(q.again, s),
+        Ret(e) => fits(w, e, s) && gives(q.gave, exact(w, e, s), s),
+    }
+}
+
+fn went(g: Went, t: State, q: Posts) -> Prop {
+    return match g {
+        Next => owes(q.next, t),
+        Broke => owes(q.broke, t),
+        Continued => owes(q.again, t),
+        Gave(v) => gives(q.gave, v, t),
+    }
+}
+
+/// How a run may end: as `q` asks, or short of turns, but in no trap.
+fn ends(o: Outcome, q: Posts) -> Prop {
+    return match o {
+        Trap => false,
+        Out => true,
+        Done(g, t) => went(g, t, q),
+    }
+}
+
+/// `o` ends, where it ends, at a state of which `k` holds.
+fn kept(o: Outcome, k: fn(State) -> Prop) -> Prop {
+    return match o {
+        Trap => true,
+        Out => true,
+        Done(g, t) => k(t),
+    }
+}
+
+theorem truthPicks(v: Int, x: Outcome, y: Outcome, q: Posts) where (holding(v, true) ==> ends(x, q)) ==> (holding(v, false) ==> ends(y, q)) ==> ends(if truth(v) == true { x } else { y }, q) {
+    cases v == 0 {
+        true (e) => intro(a, b) simp(truth) apply b exact e,
+        false (e) => intro(a, b) simp(truth) apply a exact e,
+    }
+}
+
+theorem afterEnds(o: Outcome, k: fn(State) -> Outcome, mid: fn(State) -> Prop, q: Posts) where ends(o, Posts { next: mid, broke: q.broke, again: q.again, gave: q.gave }) ==> (forall t: State, mid(t) ==> ends(k(t), q)) ==> ends(after(o, k), q) {
+    cases o {
+        Trap => simp(ends),
+        Out => simp(ends, after) intro(h, g) exact h,
+        Done(g, t) => cases g {
+            Next => simp(ends, after, went, owes) intro(h, g) apply g exact h,
+            Broke => simp(ends, after, went) intro(h, g) exact h,
+            Continued => simp(ends, after, went) intro(h, g) exact h,
+            Gave(v) => simp(ends, after, went) intro(h, g) exact h,
+        },
+    }
+}
+
+theorem turnedEnds(o: Outcome, k: fn(State) -> Outcome, mw: Marks, ma: Marks, z: State, s: State, inv: fn(State) -> Prop, q: Posts) where nearState(mw, ma, z, s) ==> kept(o, t -> nearState(mw, ma, z, t)) ==> ends(o, turnPosts(inv, q)) ==> (forall t: State, nearState(mw, ma, z, t) ==> inv(t) ==> ends(k(t), q)) ==> ends(turned(o, k), q) {
+    cases o {
+        Trap => simp(ends, turned) intro(m, n, h, g) exact h,
+        Out => simp(ends, turned) intro(m, n, h, g) exact h,
+        Done(g, t) => cases g {
+            Next => simp(ends, kept, turned, went, turnPosts, owes) intro(m, n, h, g) apply g exact n exact h,
+            Broke => simp(ends, turned, went, turnPosts) intro(m, n, h, g) exact h,
+            Continued => simp(ends, kept, turned, went, turnPosts, owes) intro(m, n, h, g) apply g exact n exact h,
+            Gave(v) => simp(ends, turned, went, turnPosts) intro(m, n, h, g) exact h,
+        },
+    }
+}
+
+/// A loop ends as asked where each turn keeps its invariant, from a state that
+/// differs from the first at marked entries only.
+theorem turnsEnds(f: Nat, body: fn(State, Nat) -> Outcome, mw: Marks, ma: Marks, z: State, inv: fn(State) -> Prop, q: Posts) where (forall t: State, forall g: Nat, nearState(mw, ma, z, t) ==> inv(t) ==> kept(body(t, g), t -> nearState(mw, ma, z, t))) ==> (forall t: State, forall g: Nat, nearState(mw, ma, z, t) ==> inv(t) ==> ends(body(t, g), turnPosts(inv, q))) ==> forall s: State, nearState(mw, ma, z, s) ==> inv(s) ==> ends(turns(f, body, s), q) {
+    induction f {
+        Zero => intro(e, h, s, n, a) simp(turns, ends),
+        Succ(g), ih => intro(e, h, s, n, a) simp(turns) apply turnedEnds exact n apply e exact n exact a apply h exact n exact a intro(t, m, c) apply ih exact e exact h exact m exact c,
+    }
+}
+
+theorem afterKept(o: Outcome, k: fn(State) -> Outcome, c: fn(State) -> Prop) where kept(o, c) ==> (forall t: State, c(t) ==> kept(k(t), c)) ==> kept(after(o, k), c) {
+    cases o {
+        Trap => simp(kept, after) intro(h, g) exact h,
+        Out => simp(kept, after) intro(h, g) exact h,
+        Done(g, t) => cases g {
+            Next => simp(kept, after) intro(h, g) apply g exact h,
+            Broke => simp(kept, after) intro(h, g) exact h,
+            Continued => simp(kept, after) intro(h, g) exact h,
+            Gave(v) => simp(kept, after) intro(h, g) exact h,
+        },
+    }
+}
+
+theorem turnedKept(o: Outcome, k: fn(State) -> Outcome, c: fn(State) -> Prop) where kept(o, c) ==> (forall t: State, c(t) ==> kept(k(t), c)) ==> kept(turned(o, k), c) {
+    cases o {
+        Trap => simp(kept, turned) intro(h, g) exact h,
+        Out => simp(kept, turned) intro(h, g) exact h,
+        Done(g, t) => cases g {
+            Next => simp(kept, turned) intro(h, g) apply g exact h,
+            Broke => simp(kept, turned) intro(h, g) exact h,
+            Continued => simp(kept, turned) intro(h, g) apply g exact h,
+            Gave(v) => simp(kept, turned) intro(h, g) exact h,
+        },
+    }
+}
+
+theorem turnsKept(f: Nat, body: fn(State, Nat) -> Outcome, c: fn(State) -> Prop) where (forall t: State, forall g: Nat, c(t) ==> kept(body(t, g), c)) ==> forall s: State, c(s) ==> kept(turns(f, body, s), c) {
+    induction f {
+        Zero => intro(h, s, a) simp(turns, kept),
+        Succ(g), ih => intro(h, s, a) simp(turns) apply turnedKept apply h exact a intro(t, c) apply ih exact h exact c,
+    }
+}
+
+theorem nearMixedIn<T>(a: Marks) where forall marks: Marks, forall zs: Tree<T>, forall xs: Tree<T>, forall ys: Tree<T>, within(a, marks) ==> near(marks, zs, xs) ==> near(marks, zs, mixed(a, xs, ys)) {
+    induction a {
+        Unmarked => intro(marks, zs, xs, ys) simp(mixed) intro(h, n) exact n,
+        Marked => intro(marks) cases marks {
+            Unmarked => intro(zs, xs, ys) simp(within),
+            Marked => intro(zs) cases zs {
+                Leaf(z) => intro(xs) cases xs {
+                    Leaf(x) => intro(ys) cases ys {
+                        Leaf(y) => simp(near, mixed) intro(h, k) exact k,
+                        Fork(l, r) => simp(near, mixed) intro(h, k) exact k,
+                    },
+                    Fork(l, r) => intro(ys) simp(near),
+                },
+                Fork(l, r) => intro(xs, ys) simp(near) intro(h, n) rw(n) simp(mixed),
+            },
+            Halves(c, d) => intro(zs, xs, ys) simp(within),
+        },
+        Halves(c, d), ihc, ihd => intro(marks) cases marks {
+            Unmarked => intro(zs, xs, ys) simp(within),
+            Marked => intro(zs, xs, ys) simp(within),
+            Halves(e, f) => intro(zs) cases zs {
+                Leaf(z) => intro(xs, ys) simp(near) intro(h, n) rw(n) simp(mixed),
+                Fork(zl, zr) => intro(xs) cases xs {
+                    Leaf(x) => intro(ys) simp(near),
+                    Fork(l, r) => intro(ys) cases ys {
+                        Leaf(y) => simp(mixed) intro(h, n) exact n,
+                        Fork(u, v) => simp(mixed) simp(within, near) intro(h, n) cases h { intro(i, j) => cases n { intro(m, o) => apply intro apply ihc exact i exact m apply ihd exact j exact o } },
+                    },
+                },
+            },
+        },
+    }
+}
+
+theorem forgottenNear(w: World, a: Marks, b: Marks, mw: Marks, ma: Marks, z: State, s: State) where within(a, mw) && within(b, ma) ==> nearState(mw, ma, z, s) ==> nearState(mw, ma, z, forgotten(w, a, b, s)) {
+    simp(nearState, forgotten)
+    intro(h, n)
+    cases h {
+        intro(c, d) => cases n { intro(e, g) => apply intro apply nearMixedIn exact c exact e apply nearMixedIn exact d exact g },
+    }
+}
+
+theorem setWordNear(mw: Marks, ma: Marks, z: State, s: State, x: Path, v: Int) where marked(mw, x) == true ==> nearState(mw, ma, z, s) ==> nearState(mw, ma, z, setWord(s, x, v)) {
+    simp(nearState, setWord)
+    intro(h, n)
+    cases n {
+        intro(e, g) => apply intro apply nearPut exact h exact e exact g,
+    }
+}
+
+theorem setArrayNear(mw: Marks, ma: Marks, z: State, s: State, k: Path, xs: List<Int>) where marked(ma, k) == true ==> nearState(mw, ma, z, s) ==> nearState(mw, ma, z, setArray(s, k, xs)) {
+    simp(nearState, setArray)
+    intro(h, n)
+    cases n {
+        intro(e, g) => apply intro exact e apply nearPut exact h exact g,
+    }
+}
+
+theorem eitherKept(b: Bool, x: Outcome, y: Outcome, c: fn(State) -> Prop) where kept(x, c) ==> kept(y, c) ==> kept(if b == true { x } else { y }, c) {
+    cases b {
+        true => intro(h, k) exact h,
+        false => intro(h, k) exact k,
+    }
+}
+
+/// A run of `p` writes only what `covers` marks.
+theorem keeps(w: World, mw: Marks, ma: Marks, z: State, p: Step) where covers(mw, ma, p) ==> forall s: State, forall f: Nat, nearState(mw, ma, z, s) ==> kept(outcomeOf(w, p, s, f), t -> nearState(mw, ma, z, t)) {
+    induction p {
+        Skip => intro(h, s, f, n) simp(outcomeOf, kept) exact n,
+        Set(x, e) => simp(covers) intro(h, s, f, n) simp(outcomeOf, kept) apply setWordNear exact h exact n,
+        Edit(k, e) => simp(covers) intro(h, s, f, n) simp(outcomeOf, kept) apply setArrayNear exact h exact n,
+        Forget(a, b) => simp(covers) intro(h, s, f, n) simp(outcomeOf, kept) apply forgottenNear exact h exact n,
+        Suppose(q) => intro(h, s, f, n) simp(outcomeOf) apply eitherKept simp(kept) exact n simp(kept),
+        Check(e) => intro(h, s, f, n) simp(outcomeOf) apply eitherKept simp(kept) exact n simp(kept),
+        Seq(a, b), iha, ihb => simp(covers) intro(h, s, f, n) cases h { intro(c, d) => simp(outcomeOf) apply afterKept apply iha exact c exact n intro(t, m) apply ihb exact d exact m },
+        Ite(c, a, b), iha, ihb => simp(covers) intro(h, s, f, n) cases h { intro(d, e) => simp(outcomeOf) apply eitherKept apply iha exact d exact n apply ihb exact e exact n },
+        Loop(x, y, inv, b), ih => simp(covers) intro(h, s, f, n) simp(outcomeOf) apply turnsKept intro(t, g, m) apply ih exact h exact m exact n,
+        Break => intro(h, s, f, n) simp(outcomeOf, kept) exact n,
+        Continue => intro(h, s, f, n) simp(outcomeOf, kept) exact n,
+        Ret(e) => intro(h, s, f, n) simp(outcomeOf, kept) exact n,
+    }
+}
+
+/// Relation `k` holds one way at most, as an order's `before` does.
+fn oneWay(rel: fn(Nat, Int, Int) -> Bool, k: Nat) -> Prop {
+    return forall x: Int, forall y: Int, related(rel, k, x, y) == true ==> related(rel, k, y, x) == false
+}
+
+/// Relation `t` is `a`, then `b` among the pairs `a` ties, as the `before` of `Then<A, B>` is.
+fn inTurn(rel: fn(Nat, Int, Int) -> Bool, t: Nat, a: Nat, b: Nat) -> Prop {
+    return forall x: Int, forall y: Int, related(rel, t, x, y) == (related(rel, a, x, y) || !related(rel, a, y, x) && related(rel, b, x, y))
+}
+
+/// `w` decides true what holds, and nothing else.
+fn honest(w: World) -> Prop {
+    return (forall p: Prop, decided(w.decides, p) == true ==> p) && (forall p: Prop, p ==> decided(w.decides, p) == true)
+}
+
+theorem decidedSo(w: World, p: Prop) where honest(w) ==> decided(w.decides, p) == true ==> p {
+    simp(honest)
+    intro(h, k)
+    cases h { intro(a, b) => apply a exact k }
+}
+
+theorem decidedAs(w: World, p: Prop) where honest(w) ==> p ==> decided(w.decides, p) == true {
+    simp(honest)
+    intro(h)
+    cases h { intro(a, b) => apply b }
+}
+
+theorem decidedNot(w: World, p: Prop) where honest(w) ==> !p ==> decided(w.decides, p) == false {
+    intro(h, n)
+    apply falseOf
+    intro(e)
+    apply n
+    apply decidedSo
+    exact h
+    exact e
+}
+
+/// What is left of `x` once each of `m`, twice `m` and so on for `n` doublings is taken from it where it fits.
+fn folded(n: Nat, m: Int, x: Int) -> Int {
+    return match n {
+        Zero => x,
+        Succ(k) => unless(folded(k, m + m, x), m),
+    }
+}
+
+fn unless(x: Int, m: Int) -> Int {
+    return if x < m { x } else { x - m }
+}
+
+/// The value a machine keeps of `v`, outside the window from `-down` to `hi`: it is moved by whole windows until inside.
+fn machine(down: Int, hi: Int, v: Int) -> Int {
+    return if v <= hi { hi - lessWindows(hi + down + 1, hi - v) } else { lessWindows(hi + down + 1, v + down) - down }
+}
+
+/// `x` less whole windows of `m`: one, as a sum of two values inside takes, or as many as fit.
+fn lessWindows(m: Int, x: Int) -> Int {
+    return if x - m < m { x - m } else { folded(70, m, x) }
+}
+
+/// `w`, where every overflow is the machine's.
+fn wrapping(w: World) -> World {
+    return World { rel: w.rel, call: w.call, over: machine, anyWords: w.anyWords, anyArrays: w.anyArrays, decides: w.decides }
+}
+
+theorem wrappingHonest(w: World) where honest(w) ==> honest(wrapping(w)) {
+    intro(h)
+    exact h
+}
+
+theorem answered(a: Bool, b: Bool, p: fn(Bool) -> Prop) where a == b ==> p(a) ==> p(b) {
+    intro(e)
+    rw(e)
+    intro(h)
+    exact h
+}
+
+theorem setAs(p: fn(State) -> Prop, s: State, x: Path, a: Int, b: Int) where a == b ==> owes(p, setWord(s, x, b)) ==> owes(p, setWord(s, x, a)) {
+    intro(e)
+    rw(e)
+    intro(h)
+    exact h
+}
+
+theorem giveAs(p: fn(Int, State) -> Prop, s: State, a: Int, b: Int) where a == b ==> gives(p, b, s) ==> gives(p, a, s) {
+    intro(e)
+    rw(e)
+    intro(h)
+    exact h
+}
+
+theorem arrayAs(p: fn(State) -> Prop, s: State, k: Path, a: List<Int>, b: List<Int>) where a == b ==> owes(p, setArray(s, k, b)) ==> owes(p, setArray(s, k, a)) {
+    intro(e)
+    rw(e)
+    intro(h)
+    exact h
+}
+
+theorem putAs(xs: List<Int>, i: Int, j: Int, a: Int, b: Int) where i == j ==> a == b ==> putAt(xs, i, a) == putAt(xs, j, b) {
+    intro(e, f)
+    rw(e)
+    rw(f)
+}
+
+theorem pushAs(xs: List<Int>, a: Int, b: Int) where a == b ==> snoc(xs, a) == snoc(xs, b) {
+    intro(e)
+    rw(e)
+}
+
+theorem changedSame(w: World, h: How, s: State, xs: List<Int>) where howFits(w, h, s) ==> changed(h, e -> valueOf(w, e, s), xs) == changed(h, e -> exact(w, e, s), xs) {
+    cases h {
+        Put(i, e) => simp(howFits, changed) intro(h) cases h { intro(a, b) => apply putAs apply exactly exact a apply exactly exact b },
+        Push(e) => simp(howFits, changed) intro(h) apply pushAs apply exactly exact h,
+        DropLast => intro(h) simp(changed),
+    }
+}
+
+/// `wp` is right about `p`: from a state it admits, each run ends as asked.
+fn sound(w: World, p: Step) -> Prop {
+    return forall q: Posts, forall s: State, forall f: Nat, wp(w, p, q, s) ==> ends(outcomeOf(w, p, s, f), q)
+}
+
+theorem supposeEnds(w: World, c: Prop, s: State, q: Posts) where honest(w) ==> (c ==> owes(q.next, s)) ==> ends(if decided(w.decides, c) == true { Done(Next, s) } else { Out }, q) {
+    cases decided(w.decides, c) {
+        true (e) => intro(h, k) simp(ends, went) apply k apply decidedSo exact h exact e,
+        false (e) => intro(h, k) simp(ends),
+    }
+}
+
+theorem checkEnds(w: World, c: Prop, s: State, q: Posts) where honest(w) ==> c && (c ==> owes(q.next, s)) ==> ends(if decided(w.decides, c) == true { Done(Next, s) } else { Trap }, q) {
+    intro(h, k)
+    cases k {
+        intro(a, b) => rw(decidedAs) simp(ends, went) apply b exact a,
+    }
+}
+
+theorem selfNear(mw: Marks, ma: Marks, s: State) where nearState(mw, ma, s, s) {
+    simp(nearState)
+    apply intro
+    apply nearSelf
+    apply nearSelf
+}
+
+theorem stateHolds(mw: Marks, ma: Marks, s: State, t: State, p: fn(State) -> Prop, r: Prop) where nearState(mw, ma, s, t) ==> everyState(mw, ma, s, p) ==> (p(t) ==> r) ==> r {
+    intro(n, h, k)
+    apply k
+    apply stateNear
+    exact n
+    exact h
+}
+
+theorem forgottenSelf(w: World, a: Marks, b: Marks, s: State) where nearState(a, b, s, forgotten(w, a, b, s)) {
+    simp(nearState, forgotten)
+    apply intro
+    apply nearMixed
+    apply nearMixed
+}
+
+theorem stateOwes(mw: Marks, ma: Marks, s: State, t: State, p: fn(State) -> Prop) where nearState(mw, ma, s, t) ==> everyState(mw, ma, s, t -> owes(p, t)) ==> owes(p, t) {
+    intro(n, h)
+    apply stateHolds
+    exact n
+    exact h
+    intro(k)
+    exact k
+}
+
+theorem forgetEnds(w: World, a: Marks, b: Marks, s: State, p: fn(State) -> Prop) where everyState(a, b, s, t -> owes(p, t)) ==> owes(p, forgotten(w, a, b, s)) {
+    intro(h)
+    apply stateOwes
+    apply forgottenSelf
+    exact h
+}
+
+/// A run branches on the value the claims are about.
+theorem truthEnds(w: World, e: Ex, s: State, x: Outcome, y: Outcome, q: Posts) where fits(w, e, s) ==> (holding(exact(w, e, s), true) ==> ends(x, q)) ==> (holding(exact(w, e, s), false) ==> ends(y, q)) ==> ends(if truth(valueOf(w, e, s)) == true { x } else { y }, q) {
+    intro(f, a, b)
+    rw(exactly)
+    apply truthPicks
+    intro(k)
+    apply a
+    exact k
+    intro(k)
+    apply b
+    exact k
+}
+
+theorem iteEnds(w: World, c: Ex, a: Step, b: Step, s: State, q: Posts, f: Nat) where sound(w, a) ==> sound(w, b) ==> fits(w, c, s) && (holding(exact(w, c, s), true) ==> wp(w, a, q, s)) && (holding(exact(w, c, s), false) ==> wp(w, b, q, s)) ==> ends(if truth(valueOf(w, c, s)) == true { outcomeOf(w, a, s, f) } else { outcomeOf(w, b, s, f) }, q) {
+    intro(i, j, h)
+    cases h {
+        intro(gx, y) => cases gx { intro(g, x) => apply truthEnds exact g intro(k) apply i apply x exact k intro(k) apply j apply y exact k },
+    }
+}
+
+theorem afterWp(w: World, b: Step, f: Nat, o: Outcome, q: Posts) where sound(w, b) ==> ends(o, Posts { next: t -> wp(w, b, q, t), broke: q.broke, again: q.again, gave: q.gave }) ==> ends(after(o, t -> outcomeOf(w, b, t, f)), q) {
+    intro(j, h)
+    apply afterEnds
+    exact h
+    intro(t, k)
+    apply j
+    exact k
+}
+
+theorem seqEnds(w: World, a: Step, b: Step, s: State, q: Posts, f: Nat) where sound(w, a) ==> sound(w, b) ==> wp(w, a, Posts { next: t -> wp(w, b, q, t), broke: q.broke, again: q.again, gave: q.gave }, s) ==> ends(after(outcomeOf(w, a, s, f), t -> outcomeOf(w, b, t, f)), q) {
+    intro(i, j, h)
+    apply afterWp
+    exact j
+    apply i
+    exact h
+}
+
+theorem turnEnds(w: World, b: Step, mw: Marks, ma: Marks, inv: fn(State) -> Prop, q: Posts, s: State, t: State, g: Nat) where sound(w, b) ==> everyState(mw, ma, s, t -> inv(t) ==> wp(w, b, turnPosts(inv, q), t)) ==> nearState(mw, ma, s, t) ==> inv(t) ==> ends(outcomeOf(w, b, t, g), turnPosts(inv, q)) {
+    intro(h, e, n, j)
+    apply h
+    apply stateHolds
+    exact n
+    exact e
+    intro(k)
+    apply k
+    exact j
+}
+
+theorem loopEnds(w: World, b: Step, mw: Marks, ma: Marks, inv: fn(State) -> Prop, q: Posts, s: State, f: Nat) where sound(w, b) ==> inv(s) ==> nearState(mw, ma, s, s) ==> covers(mw, ma, b) ==> everyState(mw, ma, s, t -> inv(t) ==> wp(w, b, turnPosts(inv, q), t)) ==> ends(turns(f, (t, g) -> outcomeOf(w, b, t, g), s), q) {
+    intro(h, i, n, c, e)
+    apply turnsEnds
+    intro(t, g, m, j)
+    apply keeps
+    exact c
+    exact m
+    intro(t, g, m, j)
+    apply turnEnds
+    exact h
+    exact e
+    exact m
+    exact j
+    exact n
+    exact i
+}
+
+theorem runs(w: World, p: Step) where honest(w) ==> sound(w, p) {
+    intro(o)
+    induction p {
+        Skip => simp(sound) intro(q, s, f) simp(wp, outcomeOf, ends, went) intro(h) exact h,
+        Set(x, e) => simp(sound) intro(q, s, f) simp(wp, outcomeOf, ends, went) intro(h) cases h { intro(a, b) => apply setAs apply exactly exact a exact b },
+        Edit(k, e) => simp(sound) intro(q, s, f) simp(wp, outcomeOf, ends, went) intro(h) cases h { intro(a, b) => apply arrayAs apply changedSame exact a exact b },
+        Forget(a, b) => simp(sound) intro(q, s, f) simp(wp, outcomeOf, ends, went) intro(h) apply forgetEnds exact h,
+        Suppose(c) => simp(sound) intro(q, s, f) simp(wp, outcomeOf) intro(h) apply supposeEnds exact o exact h,
+        Check(c) => simp(sound) intro(q, s, f) simp(wp, outcomeOf) intro(h) apply checkEnds exact o exact h,
+        Seq(a, b), iha, ihb => simp(sound) intro(q, s, f) simp(wp, outcomeOf) intro(h) apply seqEnds exact iha exact ihb exact h,
+        Ite(c, a, b), iha, ihb => simp(sound) intro(q, s, f) simp(wp, outcomeOf) intro(h) apply iteEnds exact iha exact ihb exact h,
+        Loop(mw, ma, inv, b), ih => simp(sound) intro(q, s, f) simp(wp, outcomeOf) intro(h) cases h { intro(ab, e) => cases ab { intro(i, c) => apply loopEnds exact ih exact i apply selfNear exact c exact e } },
+        Break => simp(sound) intro(q, s, f) simp(wp, outcomeOf, ends, went) intro(h) exact h,
+        Continue => simp(sound) intro(q, s, f) simp(wp, outcomeOf, ends, went) intro(h) exact h,
+        Ret(e) => simp(sound) intro(q, s, f) simp(wp, outcomeOf, ends, went) intro(h) cases h { intro(a, b) => apply giveAs apply exactly exact a exact b },
+    }
+}
+
+theorem noneBelow(n: Nat, p: Prop) where n < 0 ==> p {
+    cases n {
+        Zero => simp(Nat.less),
+        Succ(k) => simp(Nat.less),
+    }
+}
+
+theorem nextApart(a: Nat, b: Nat) where Succ(a) != Succ(b) ==> a != b {
+    intro(h, k)
+    apply h
+    rw(k)
+}
+
+theorem nextBefore(a: Nat, b: Nat) where Succ(a) < Succ(b) ==> a < b {
+    intro(h)
+    omega
+}
+
+theorem intoFloor(n: Nat) where 0 <= OfNat(n) {
+    simp(Int.less, over, under)
+    omega
+}
+
+theorem lengthReplaceAt(xs: List<Int>, v: Int) where forall i: Nat, lengthOf(replaceAt(xs, i, v)) == lengthOf(xs) {
+    induction xs {
+        Nil => intro(i) simp(replaceAt, lengthOf),
+        Cons(h, t), ih => intro(i) cases i {
+            Zero => simp(replaceAt, lengthOf),
+            Succ(j) => simp(replaceAt, lengthOf, ih),
+        },
+    }
+}
+
+theorem replacedOff(xs: List<Int>, v: Int) where forall i: Nat, forall j: Nat, i != j ==> elementAt(replaceAt(xs, i, v), j, 0) == elementAt(xs, j, 0) {
+    induction xs {
+        Nil => intro(i, j, h) simp(replaceAt),
+        Cons(x, t), ih => intro(i) cases i {
+            Zero => intro(j) cases j {
+                Zero => simp(),
+                Succ(l) => intro(h) simp(replaceAt, elementAt),
+            },
+            Succ(k) => intro(j) cases j {
+                Zero => intro(h) simp(replaceAt, elementAt),
+                Succ(l) => intro(h) simp(replaceAt, elementAt) apply ih apply nextApart exact h,
+            },
+        },
+    }
+}
+
+theorem replacedAt(xs: List<Int>, v: Int) where forall i: Nat, i < lengthOf(xs) ==> elementAt(replaceAt(xs, i, v), i, 0) == v {
+    induction xs {
+        Nil => intro(i) simp(lengthOf) intro(h) apply noneBelow exact h,
+        Cons(x, t), ih => intro(i) cases i {
+            Zero => intro(h) simp(replaceAt, elementAt),
+            Succ(k) => simp(replaceAt, elementAt, lengthOf) intro(h) apply ih apply nextBefore exact h,
+        },
+    }
+}
+
+theorem snocOff(xs: List<Int>, v: Int) where forall j: Nat, j < lengthOf(xs) ==> elementAt(snoc(xs, v), j, 0) == elementAt(xs, j, 0) {
+    induction xs {
+        Nil => intro(j) simp(lengthOf) intro(h) apply noneBelow exact h,
+        Cons(x, t), ih => intro(j) cases j {
+            Zero => intro(h) simp(snoc, elementAt),
+            Succ(k) => simp(snoc, elementAt, lengthOf) intro(h) apply ih apply nextBefore exact h,
+        },
+    }
+}
+
+/// A length is no less than 0.
+theorem countFloor(xs: List<Int>) where 0 <= count(xs) {
+    simp(count)
+    apply intoFloor
+}
+
+theorem countPut(xs: List<Int>, i: Int, v: Int) where count(putAt(xs, i, v)) == count(xs) {
+    cases i {
+        OfNat(n) => simp(putAt, count, lengthReplaceAt),
+        NegSucc(n) => simp(putAt, count),
+    }
+}
+
+theorem intoNext(n: Nat) where OfNat(Succ(n)) == OfNat(n) + 1 {
+    simp(Int.add, over, under, apart)
+}
+
+theorem countPush(xs: List<Int>, v: Int) where count(snoc(xs, v)) == count(xs) + 1 {
+    simp(count, lengthSnoc, intoNext)
+}
+
+theorem lengthDropFrom(t: List<Int>) where forall x: Int, lengthOf(dropFrom(x, t)) == lengthOf(t) {
+    induction t {
+        Nil => intro(x) simp(dropFrom, lengthOf),
+        Cons(y, r), ih => intro(x) simp(dropFrom) simp(lengthOf, ih),
+    }
+}
+
+theorem belowInto(m: Nat, n: Nat) where OfNat(m) < OfNat(n) ==> m < n {
+    simp(Int.less, over, under)
+    intro(h)
+    omega
+}
+
+theorem negBelow(n: Nat, p: Prop) where 0 <= NegSucc(n) ==> p {
+    simp(Int.less, over, under, Nat.less)
+}
+
+theorem apartInto(m: Nat, n: Nat) where OfNat(m) != OfNat(n) ==> m != n {
+    intro(h, k)
+    apply h
+    rw(k)
+}
+
+/// An element just stored is the value stored.
+theorem atPutSame(xs: List<Int>, i: Int, v: Int) where 0 <= i ==> i < count(xs) ==> at(putAt(xs, i, v), i) == v {
+    cases i {
+        OfNat(n) => simp(putAt, at, count) intro(h, k) apply replacedAt apply belowInto exact k,
+        NegSucc(n) => intro(h, k) apply negBelow exact h,
+    }
+}
+
+/// A store leaves every other element.
+theorem atPutOther(xs: List<Int>, i: Int, v: Int, j: Int) where i != j ==> at(putAt(xs, i, v), j) == at(xs, j) {
+    cases i {
+        OfNat(m) => cases j {
+            OfNat(n) => simp(putAt, at) intro(h) apply replacedOff apply apartInto exact h,
+            NegSucc(n) => intro(h) simp(putAt, at),
+        },
+        NegSucc(m) => intro(h) simp(putAt),
+    }
+}
+
+/// A push adds its value last.
+theorem atPushLast(xs: List<Int>, v: Int) where at(snoc(xs, v), count(xs)) == v {
+    simp(at, count)
+    apply elementSnoc
+}
+
+/// A push leaves the elements before it.
+theorem atPushOld(xs: List<Int>, v: Int, j: Int) where j < count(xs) ==> at(snoc(xs, v), j) == at(xs, j) {
+    cases j {
+        OfNat(n) => simp(at, count) intro(h) apply snocOff apply belowInto exact h,
+        NegSucc(n) => intro(h) simp(at),
+    }
+}
+
+theorem elementNext(x: Int, xs: List<Int>, k: Nat) where elementAt(Cons(x, xs), Succ(k), 0) == elementAt(xs, k, 0) {
+    simp(elementAt)
+}
+
+theorem droppedOff(t: List<Int>) where forall x: Int, forall j: Nat, j < lengthOf(t) ==> elementAt(dropFrom(x, t), j, 0) == elementAt(Cons(x, t), j, 0) {
+    induction t {
+        Nil => intro(x, j) simp(lengthOf) intro(h) apply noneBelow exact h,
+        Cons(y, r), ih => intro(x, j) cases j {
+            Zero => intro(h) simp(dropFrom, elementAt),
+            Succ(k) => simp(dropFrom, elementNext) simp(lengthOf) intro(h) apply ih apply nextBefore exact h,
+        },
+    }
+}
+
+/// A pop takes one element off a list that has one.
+theorem countPop(xs: List<Int>) where 0 < count(xs) ==> count(dropLast(xs)) + 1 == count(xs) {
+    cases xs {
+        Nil => simp(count, lengthOf),
+        Cons(x, t) => intro(h) simp(dropLast, count, lengthDropFrom, lengthOf, intoNext),
+    }
+}
+
+theorem atPopStep(x: Int, t: List<Int>, j: Int) where j + 1 < count(Cons(x, t)) ==> at(dropFrom(x, t), j) == at(Cons(x, t), j) {
+    cases j {
+        OfNat(n) => simp(at, count, lengthOf) intro(h) apply droppedOff apply nextBefore apply belowInto rw(intoNext) exact h,
+        NegSucc(n) => intro(h) simp(at),
+    }
+}
+
+/// A pop leaves the elements before the last.
+theorem atPop(xs: List<Int>, j: Int) where j + 1 < count(xs) ==> at(dropLast(xs), j) == at(xs, j) {
+    cases xs {
+        Nil => intro(h) simp(dropLast),
+        Cons(x, t) => simp(dropLast) apply atPopStep,
+    }
+}
+
+theorem saidBefore(a: Int, b: Int) where (a < b) == true ==> a + 1 <= b {
+    intro(h)
+    omega
+}
+
+/// The facts a proof about a body cites, each an order `omega` reads.
+theorem flagBefore(a: Int, b: Int) where holding(flag(a < b), true) ==> a + 1 <= b {
+    intro(h)
+    apply saidBefore
+    apply flagSays
+    exact h
+}
+
+theorem flagNotBefore(a: Int, b: Int) where holding(flag(a < b), false) ==> b <= a {
+    apply flagSays
+}
+
+theorem sameOrders(a: Int, b: Int) where a == b ==> a <= b && b <= a {
+    intro(h)
+    apply intro
+    omega
+    omega
+}
+
+theorem saidSame(a: Int, b: Int) where holding(flag(a == b), true) ==> a == b {
+    cases a == b {
+        true (e) => intro(h) exact e,
+        false (e) => simp(flag, holding),
+    }
+}
+
+theorem saidApart(a: Int, b: Int) where holding(flag(a == b), false) ==> a != b {
+    cases a == b {
+        true (e) => simp(flag, holding),
+        false (e) => intro(h) exact e,
+    }
+}
+
+theorem flagSame(a: Int, b: Int) where holding(flag(a == b), true) ==> a <= b && b <= a {
+    intro(h)
+    apply sameOrders
+    apply saidSame
+    exact h
+}
+
+theorem flagApart(a: Int, b: Int) where holding(flag(a == b), false) ==> a != b {
+    apply saidApart
+}
+
+theorem wordNo(v: Int) where holding(v, false) ==> v <= 0 && 0 <= v {
+    simp(holding)
+    apply sameOrders
+}
+
+theorem wordYes(v: Int) where holding(v, true) ==> v != 0 {
+    simp(holding)
+    intro(h)
+    exact h
+}
+
+theorem meet(a: Int, b: Int) where a <= b ==> b <= a ==> a == b {
+    intro(h, k)
+    omega
+}
+
+theorem neverBy(a: Int, b: Int, p: Prop) where (a < b) == true ==> (a < b) == false ==> p {
+    intro(h, k)
+    apply notBoth
+    exact h
+    exact k
+}
+
+theorem saysBefore(a: Int, b: Int) where a + 1 <= b ==> (a < b) == true {
+    intro(h)
+    omega
+}
+
+/// Two orders that contradict each other give anything.
+theorem never(a: Int, b: Int, p: Prop) where b <= a ==> a + 1 <= b ==> p {
+    intro(k, h)
+    apply neverBy
+    apply saysBefore
+    exact h
+    exact k
+}
+
+theorem ordered(a: Int, b: Int, p: Prop) where (a <= b ==> p) ==> (b + 1 <= a ==> p) ==> p {
+    cases b < a {
+        true (e) => intro(h, k) apply k apply saidBefore exact e,
+        false (e) => intro(h, k) apply h omega,
+    }
+}
+
+theorem unsaid(a: Int, b: Int, p: Prop) where a != b ==> a == b ==> p {
+    intro(h, k)
+    simp()
+}
+
+theorem unequal(a: Int, b: Int, p: Prop) where a != b ==> (a + 1 <= b ==> p) ==> (b + 1 <= a ==> p) ==> p {
+    cases a < b {
+        true (e) => intro(n, h, k) apply h apply saidBefore exact e,
+        false (e) => cases b < a {
+            true (d) => intro(n, h, k) apply k apply saidBefore exact d,
+            false (d) => intro(n, h, k) apply unsaid exact n omega,
+        },
+    }
+}
+
+theorem flagLow(p: Bool) where 0 <= flag(p) {
+    cases p {
+        true => simp(flag),
+        false => simp(flag),
+    }
+}
+
+theorem flagHigh(p: Bool) where flag(p) <= 1 {
+    cases p {
+        true => simp(flag),
+        false => simp(flag),
+    }
+}
+
+theorem contrary(a: Int, b: Int, p: Prop) where a == b ==> a + 1 <= b ==> p {
+    intro(k, h)
+    apply never
+    exact h
+    omega
+}
+
+theorem unlike(a: Int, b: Int) where a + 1 <= b ==> a != b {
+    intro(h, k)
+    apply contrary
+    exact k
+    exact h
+}
+
+theorem otherApart(a: Int, b: Int) where b != a ==> a != b {
+    intro(h, k)
+    apply h
+    rw(k)
+}
+
+theorem unlikeUp(a: Int, b: Int) where b + 1 <= a ==> a != b {
+    intro(h)
+    apply otherApart
+    apply unlike
+    exact h
+}
+
+theorem beforeSaid(a: Int, b: Int) where a + 1 <= b ==> a < b {
+    intro(h)
+    omega
+}
+
+theorem atPutBy(xs: List<Int>, i: Int, v: Int, j: Int) where i == j ==> 0 <= i ==> i < count(xs) ==> at(putAt(xs, i, v), j) == v {
+    intro(e)
+    rw(e)
+    apply atPutSame
+}
+
+theorem atPushBy(xs: List<Int>, v: Int, j: Int) where j == count(xs) ==> at(snoc(xs, v), j) == v {
+    intro(e)
+    rw(e)
+    apply atPushLast
+}
+
+theorem floorNever(x: Int, p: Prop) where 0 <= x ==> x + 1 <= 0 ==> p {
+    intro(k, h)
+    apply never
+    exact k
+    exact h
+}
+
+theorem aboveNone(n: Nat, p: Prop) where OfNat(n) + 1 <= 0 ==> p {
+    intro(h)
+    apply floorNever
+    apply intoFloor
+    exact h
+}
+
+/// How an array reads after a write, each equation as two orders.
+theorem putOn(xs: List<Int>, i: Int, v: Int, j: Int) where 0 <= i ==> i + 1 <= count(xs) ==> i <= j ==> j <= i ==> at(putAt(xs, i, v), j) <= v && v <= at(putAt(xs, i, v), j) {
+    intro(h, k, l, m)
+    apply sameOrders
+    apply atPutBy
+    apply meet
+    exact l
+    exact m
+    exact h
+    apply beforeSaid
+    exact k
+}
+
+theorem putBefore(xs: List<Int>, i: Int, v: Int, j: Int) where j + 1 <= i ==> at(putAt(xs, i, v), j) <= at(xs, j) && at(xs, j) <= at(putAt(xs, i, v), j) {
+    intro(h)
+    apply sameOrders
+    apply atPutOther
+    apply unlikeUp
+    exact h
+}
+
+theorem putPast(xs: List<Int>, i: Int, v: Int, j: Int) where i + 1 <= j ==> at(putAt(xs, i, v), j) <= at(xs, j) && at(xs, j) <= at(putAt(xs, i, v), j) {
+    intro(h)
+    apply sameOrders
+    apply atPutOther
+    apply unlike
+    exact h
+}
+
+theorem putCount(xs: List<Int>, i: Int, v: Int) where count(putAt(xs, i, v)) <= count(xs) && count(xs) <= count(putAt(xs, i, v)) {
+    apply sameOrders
+    apply countPut
+}
+
+theorem pushOn(xs: List<Int>, v: Int, j: Int) where count(xs) <= j ==> j <= count(xs) ==> at(snoc(xs, v), j) <= v && v <= at(snoc(xs, v), j) {
+    intro(l, m)
+    apply sameOrders
+    apply atPushBy
+    apply meet
+    exact m
+    exact l
+}
+
+theorem pushOff(xs: List<Int>, v: Int, j: Int) where j + 1 <= count(xs) ==> at(snoc(xs, v), j) <= at(xs, j) && at(xs, j) <= at(snoc(xs, v), j) {
+    intro(h)
+    apply sameOrders
+    apply atPushOld
+    apply beforeSaid
+    exact h
+}
+
+theorem pushCount(xs: List<Int>, v: Int) where count(snoc(xs, v)) <= count(xs) + 1 && count(xs) + 1 <= count(snoc(xs, v)) {
+    apply sameOrders
+    apply countPush
+}
+
+theorem popOff(xs: List<Int>, j: Int) where j + 1 + 1 <= count(xs) ==> at(dropLast(xs), j) <= at(xs, j) && at(xs, j) <= at(dropLast(xs), j) {
+    intro(h)
+    apply sameOrders
+    apply atPop
+    apply beforeSaid
+    exact h
+}
+
+theorem popCount(xs: List<Int>) where 1 <= count(xs) ==> count(dropLast(xs)) + 1 <= count(xs) && count(xs) <= count(dropLast(xs)) + 1 {
+    intro(h)
+    apply sameOrders
+    apply countPop
+    omega
+}
+
+theorem popNone(xs: List<Int>) where count(xs) <= 0 ==> count(dropLast(xs)) <= 0 {
+    cases xs {
+        Nil => simp(dropLast),
+        Cons(x, t) => simp(dropLast, count, lengthDropFrom, lengthOf),
+    }
+}
+
+theorem truthNo(v: Int) where truth(v) == opposite(true) ==> holding(v, false) {
+    cases v == 0 {
+        true (e) => simp(holding) intro(h) exact e,
+        false (e) => simp(truth, opposite),
+    }
+}
+
+theorem truthYes(v: Int) where truth(v) == opposite(false) ==> holding(v, true) {
+    cases v == 0 {
+        true (e) => simp(truth, opposite),
+        false (e) => simp(holding) intro(h) exact e,
+    }
+}
+
+/// A negated condition is the condition read the other way.
+theorem turnedYes(v: Int) where holding(flag(!truth(v)), true) ==> holding(v, false) {
+    intro(h)
+    apply truthNo
+    apply notSays
+    exact h
+}
+
+theorem turnedNo(v: Int) where holding(flag(!truth(v)), false) ==> holding(v, true) {
+    intro(h)
+    apply truthYes
+    apply notSays
+    exact h
+}
+
+theorem flagYes(p: Bool) where holding(flag(p), true) ==> 1 <= flag(p) {
+    cases p {
+        true => simp(flag, holding),
+        false => simp(flag, holding),
+    }
+}
+
+theorem flagNo(p: Bool) where holding(flag(p), false) ==> flag(p) <= 0 {
+    cases p {
+        true => simp(flag, holding),
+        false => simp(flag, holding),
+    }
+}
+
+/// A condition holds or it does not.
+theorem either(v: Int, q: Prop) where (holding(v, true) ==> q) ==> (holding(v, false) ==> q) ==> q {
+    cases v == 0 {
+        true (e) => simp(holding) intro(h, k) apply k exact e,
+        false (e) => simp(holding) intro(h, k) apply h exact e,
+    }
+}
+
+/// A word past 0 that is not 0 is at least 1.
+theorem raised(v: Int) where 0 <= v ==> v != 0 ==> 1 <= v {
+    cases v < 1 {
+        true (e) => intro(h, n) apply unsaid exact n omega,
+        false (e) => intro(h, n) omega,
+    }
+}
+
+theorem raisedBy(v: Int, y: Int) where (v + 1) * y == v * y + y ==> 0 <= y ==> 0 <= v * y ==> 0 <= (v + 1) * y {
+    intro(e, h, k)
+    rw(e)
+    omega
+}
+
+theorem nextTimes(v: Int, y: Int) where (v + 1) * y == v * y + y {
+    ring
+}
+
+theorem noTimes(y: Int) where 0 * y == 0 {
+    ring
+}
+
+theorem noTimesFloor(u: Int) where u == 0 ==> 0 <= u {
+    intro(e)
+    omega
+}
+
+theorem zeroTimes(u: Int, y: Int) where u == 0 ==> 0 <= u * y {
+    intro(e)
+    rw(e)
+    apply noTimesFloor
+    apply noTimes
+}
+
+theorem numberTimes(n: Nat, y: Int) where 0 <= y ==> 0 <= OfNat(n) * y {
+    induction n {
+        Zero => intro(h) apply zeroTimes simp(),
+        Succ(m), ih => intro(h) rw(intoNext) apply raisedBy apply nextTimes exact h apply ih exact h,
+    }
+}
+
+theorem productFloor(x: Int, y: Int) where 0 <= x ==> 0 <= y ==> 0 <= x * y {
+    cases x {
+        OfNat(n) => intro(h, k) apply numberTimes exact k,
+        NegSucc(n) => intro(h, k) apply negBelow exact h,
+    }
+}
+
+theorem gapFloor(a: Int, b: Int) where a <= b ==> 0 <= b - a {
+    intro(h)
+    omega
+}
+
+theorem gapsOf(a: Int, b: Int, c: Int, d: Int) where a * c + b * d == (b - a) * (d - c) + (a * d + b * c) {
+    ring
+}
+
+theorem gapFrom(gap: Int, low: Int, high: Int) where high == gap + low ==> 0 <= gap ==> low <= high {
+    intro(e, h)
+    omega
+}
+
+theorem productBy(a: Int, b: Int, c: Int, d: Int) where a * c + b * d == (b - a) * (d - c) + (a * d + b * c) ==> 0 <= (b - a) * (d - c) ==> a * d + b * c <= a * c + b * d {
+    apply gapFrom
+}
+
+/// Two orders give one over their products.
+theorem productOf(a: Int, b: Int, c: Int, d: Int) where a <= b ==> c <= d ==> a * d + b * c <= a * c + b * d {
+    intro(h, k)
+    apply productBy
+    apply gapsOf
+    apply productFloor
+    apply gapFloor
+    exact h
+    apply gapFloor
+    exact k
+}
+
+theorem readBy(xs: List<Int>, i: Int, j: Int) where i == j ==> at(xs, i) <= at(xs, j) && at(xs, j) <= at(xs, i) {
+    intro(e)
+    rw(e)
+    apply sameOrders
+    rfl
+}
+
+/// Equal indexes read one element.
+theorem readSame(xs: List<Int>, i: Int, j: Int) where i <= j ==> j <= i ==> at(xs, i) <= at(xs, j) && at(xs, j) <= at(xs, i) {
+    intro(h, k)
+    apply readBy
+    apply meet
+    exact h
+    exact k
+}
+
+theorem relBy(rel: fn(Nat, Int, Int) -> Bool, r: Nat, a: Int, b: Int, c: Int, d: Int) where a == c ==> b == d ==> flag(related(rel, r, a, b)) <= flag(related(rel, r, c, d)) && flag(related(rel, r, c, d)) <= flag(related(rel, r, a, b)) {
+    intro(e, f)
+    rw(e)
+    rw(f)
+    apply sameOrders
+    rfl
+}
+
+/// A comparison answers equal values alike.
+theorem relSame(rel: fn(Nat, Int, Int) -> Bool, r: Nat, a: Int, b: Int, c: Int, d: Int) where a <= c ==> c <= a ==> b <= d ==> d <= b ==> flag(related(rel, r, a, b)) <= flag(related(rel, r, c, d)) && flag(related(rel, r, c, d)) <= flag(related(rel, r, a, b)) {
+    intro(h, k, m, n)
+    apply relBy
+    apply meet
+    exact h
+    exact k
+    apply meet
+    exact m
+    exact n
+}
+
+theorem bothLow() where flag(false) + flag(false) <= 1 {
+    simp(flag)
+}
+
+theorem oneLow() where flag(false) + flag(true) <= 1 {
+    simp(flag)
+}
+
+theorem highLow() where flag(true) + flag(false) <= 1 {
+    simp(flag)
+}
+
+theorem splitTruth(p: Prop) where true == false ==> p {
+    simp()
+}
+
+theorem oneOfTwo(p: Bool, q: Bool) where (p == true ==> q == false) ==> flag(p) + flag(q) <= 1 {
+    cases p {
+        true => cases q {
+            true => intro(h) apply splitTruth apply h rfl,
+            false => intro(h) apply highLow,
+        },
+        false => cases q {
+            true => intro(h) apply oneLow,
+            false => intro(h) apply bothLow,
+        },
+    }
+}
+
+theorem oneWayAt(rel: fn(Nat, Int, Int) -> Bool, k: Nat, x: Int, y: Int) where oneWay(rel, k) ==> related(rel, k, x, y) == true ==> related(rel, k, y, x) == false {
+    intro(h, e)
+    apply h
+    exact e
+}
+
+/// An order's comparison and its reverse do not both hold.
+theorem oneWayHolds(rel: fn(Nat, Int, Int) -> Bool, k: Nat, x: Int, y: Int) where oneWay(rel, k) ==> flag(related(rel, k, x, y)) + flag(related(rel, k, y, x)) <= 1 {
+    intro(h)
+    apply oneOfTwo
+    apply oneWayAt
+    exact h
+}
+
+theorem lowest(t: Bool) where flag(false) <= flag(t) {
+    cases t {
+        true => simp(flag),
+        false => simp(flag),
+    }
+}
+
+theorem firstOf(p: Bool, q: Bool, r: Bool, t: Bool) where t == (p || !q && r) ==> flag(p) <= flag(t) {
+    cases p {
+        true => intro(e) rw(e) simp(flag),
+        false => intro(e) apply lowest,
+    }
+}
+
+theorem inTurnAt(rel: fn(Nat, Int, Int) -> Bool, t: Nat, a: Nat, b: Nat, x: Int, y: Int) where inTurn(rel, t, a, b) ==> related(rel, t, x, y) == (related(rel, a, x, y) || !related(rel, a, y, x) && related(rel, b, x, y)) {
+    intro(h)
+    apply h
+}
+
+theorem inTurnStep(rel: fn(Nat, Int, Int) -> Bool, t: Nat, a: Nat, b: Nat, x: Int, y: Int) where inTurn(rel, t, a, b) ==> related(rel, t, x, y) == (related(rel, a, x, y) || !related(rel, a, y, x) && related(rel, b, x, y)) ==> flag(related(rel, a, x, y)) <= flag(related(rel, t, x, y)) {
+    intro(h, e)
+    apply firstOf
+    exact e
+}
+
+/// What the first of two orders in turn puts before, both do.
+theorem inTurnHolds(rel: fn(Nat, Int, Int) -> Bool, t: Nat, a: Nat, b: Nat, x: Int, y: Int) where inTurn(rel, t, a, b) ==> flag(related(rel, a, x, y)) <= flag(related(rel, t, x, y)) {
+    intro(h)
+    apply inTurnStep
+    exact h
+    apply inTurnAt
+    exact h
+}
