@@ -1,0 +1,65 @@
+// A proof assumes of a call what the callee's result clause states and no
+// more: each of these claims one step past it. A clause under a bound the
+// call's types do not meet states nothing, and a write after the call ends
+// what the clause says of the name.
+import { LawfulEq } from "std/lawful"
+
+fn pick(n: Int64 where value >= 0 && value < 100) -> Int64 where value == 0 || value == n + 1 {
+    if n > 50 {
+        return 0
+    }
+    return n + 1
+}
+
+fn cased(n: Int64 where value >= 0 && value < 100) -> Int64 where value >= 1 {
+    let r = pick(n)
+    return r
+} proof {
+    case result => omega
+}
+
+fn step(n: modify Int64) -> Unit where n >= old(n) && n <= old(n) + 1 {
+    if n < 50 {
+        n = n + 1
+    }
+}
+
+fn written(n: Int64 where value >= 0 && value < 100) -> Int64 where value <= n + 1 {
+    let mut m = n
+    step(m)
+    step(m)
+    return m
+} proof {
+    case result => omega
+}
+
+fn overwritten(n: Int64 where value >= 0 && value < 100) -> Int64 where value >= n {
+    let mut m = n
+    step(m)
+    m = 0
+    return m
+} proof {
+    case result => omega
+}
+
+type Loose = { x: Int64 }
+impl Eq for Loose {
+    fn eq(self, other: Loose) -> Bool {
+        return true
+    }
+}
+
+fn same<V: Eq>(a: V, n: Int64) -> Int64 where V: LawfulEq => value == n {
+    return n
+}
+
+fn unmet(p: Loose, n: Int64) -> Int64 where value == n {
+    let r = same(p, n)
+    return r
+} proof {
+    case result => omega
+}
+
+fn main() -> Int64 {
+    return 0
+}

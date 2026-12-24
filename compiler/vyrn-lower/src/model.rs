@@ -442,6 +442,10 @@ pub struct Slots {
     /// For each loop that states a measure, by its clause's line, the slot
     /// that holds the measure where a turn starts.
     measures: Vec<(usize, usize)>,
+    /// The first of the slots that hold what a call's result clause reads as
+    /// `old(..)`, set before the call ([`Arrays::ensured`]); every call takes
+    /// the same.
+    old: usize,
     /// The functions a clause's quantifier calls, relation `k` the `k`th,
     /// each at its type arguments and with the row the body's calls of it
     /// reach.
@@ -620,6 +624,9 @@ impl Slots {
                 }
             }
         }
+        let old = next;
+        let olds = body.ensured.iter().map(|e| e.clause.olds().len());
+        next += olds.max().unwrap_or(0);
         // The result has the type of every name a `return` hands back; a
         // body that returns only literals returns a scalar.
         let returned = rows(&body.stmts).find_map(|(s, _)| match s {
@@ -814,6 +821,7 @@ impl Slots {
             result,
             test,
             measures,
+            old,
             rels,
             calls,
             clause,
@@ -4418,6 +4426,8 @@ impl Arrays<'_> {
             if let (St::Loop { .. }, Some(_)) = (s, self.contract) {
                 self.shown.fill(false);
             }
+            let (before, after) = self.ensured(s);
+            out.extend(before);
             let row = match self.row(s) {
                 Ok(row) => row,
                 Err(why) => {
@@ -4463,8 +4473,122 @@ impl Arrays<'_> {
             }
             self.unshow(s);
             out.extend(self.assumed(s));
+            out.extend(after);
         }
         Ok(out)
+    }
+
+    /// What the declared result clause of the callee of row `s`, a direct
+    /// call, states after it, over the call's result and arguments
+    /// ([`Body::ensured`]), and the sets that keep what it reads as `old(..)`,
+    /// which run before the call. Every return of the callee checks or proves
+    /// the clause. A comparison the model does not read is left out, which
+    /// assumes less.
+    fn ensured(&self, s: &St) -> (Vec<Stmt>, Vec<Stmt>) {
+        let none = (Vec::new(), Vec::new());
+        let (n, rhs) = match s {
+            St::Let(n, rhs) => (Some(*n), rhs),
+            St::Do { rhs, .. } => (None, rhs),
+            _ => return none,
+        };
+        let Rhs::Call {
+            kind: Callee::Fn(g),
+            args,
+            solved,
+            ..
+        } = rhs
+        else {
+            return none;
+        };
+        let Some(e) = (self.body.ensured.iter()).find(|e| e.id == *g && e.solved == *solved) else {
+            return none;
+        };
+        let e = &e.clause;
+        let param = |k: usize| match &args.get(k)?.0 {
+            Arg::Val(Val::Name(m)) | Arg::Place(Place::Name(m)) => Some(self.rooted(*m)),
+            Arg::Val(v) => Some(v.clone()),
+            Arg::Place(_) => None,
+        };
+        let olds = e.olds();
+        let mut before = Vec::new();
+        for (j, (k, part, _)) in olds.iter().enumerate() {
+            let was = param(*k).and_then(|of| match (of, part.as_deref()) {
+                (Val::Name(m), Some(f)) if is_length(f) => self.length_of(m).ok(),
+                (Val::Name(m), Some(f)) => self.slots.field(m.index(), f).map(Ex::Var),
+                (Val::Name(m), None) => (!self.whole(m)).then(|| Ex::Var(m.index())),
+                (Val::Lit(_), _) => None,
+            });
+            // One the model does not read is any value.
+            let was = was.unwrap_or_else(|| any(None));
+            before.push(Stmt::Set(self.slots.old + j, was));
+        }
+        let old = |k: usize, part: Option<&str>| {
+            let j = (olds.iter()).position(|(m, p, _)| *m == k && p.as_deref() == part)?;
+            Some(Val::Name(Name((self.slots.old + j) as u32)))
+        };
+        let result = n.map(|n| self.rooted(n));
+        let result = result.as_ref();
+        let read = |ps: Option<Vec<Poly>>| self.view_lengths(ps?).ok();
+        let assume = |ps: Vec<Poly>| vec![Stmt::Assume(ps, Vec::new())];
+        let mut after = Vec::new();
+        for p in e.products_over(result, &param, &old).flatten() {
+            after.extend(
+                read(product_polys(&p, self.slots))
+                    .map(assume)
+                    .into_iter()
+                    .flatten(),
+            );
+        }
+        for a in e.payload_over(result, &param, &old).flatten() {
+            after.extend(n.and_then(|n| self.of_variant(n, &a)));
+        }
+        // One of several cases holds, and the oracle's Boolean picks it, so
+        // every run is the model's. Where one says nothing the model reads,
+        // neither do they all.
+        let mut cases = (0..e.cases()).map(|c| -> Vec<Poly> {
+            (e.over(c, result, &param, &old).flatten())
+                .filter_map(|a| read(atom_polys(&a, self.slots)))
+                .flatten()
+                .collect()
+        });
+        let mut said: Vec<Vec<Poly>> = cases.by_ref().take_while(|c| !c.is_empty()).collect();
+        if said.len() == e.cases() {
+            let last = said.pop().map(assume).unwrap_or_default();
+            after.extend(said.into_iter().fold(last, |rest, c| {
+                let pick = |x| Stmt::Ite(x, assume(c.clone()), rest.clone());
+                vec![self.through_test(Some((0, 2)), pick)]
+            }));
+        }
+        (before, after)
+    }
+
+    /// Name `n` as the model reads it: an array under the name it borrows.
+    fn rooted(&self, n: Name) -> Val {
+        Val::Name(Name(self.root[n.index()] as u32))
+    }
+
+    /// Atom `a` over what a variant of the sum name `n` holds, assumed where
+    /// `n` is that variant; `None` where the model does not read it.
+    fn of_variant(&self, n: Name, a: &Atom) -> Option<Stmt> {
+        use vyrn_frontend::core::check::payload_of;
+        let (tag, variants) = self.slots.sum(n.index())?;
+        let mut sides = a.l.terms().chain(a.r.terms());
+        let (c, _) = sides.find_map(|(_, o)| payload_of(o.part.as_deref()?))?;
+        let t = variants.iter().position(|(v, ..)| v == c)?;
+        let (_, first, ps) = &variants[t];
+        let a = a.map(&|o| match o.part.as_deref().and_then(payload_of) {
+            None => Some(o.clone()),
+            Some((d, i)) => (d == c && bounds(ps.get(i)?).is_some())
+                .then(|| Operand::of(Val::Name(Name((first + i) as u32)))),
+        })?;
+        let ps = self.view_lengths(atom_polys(&a, self.slots)?).ok()?;
+        let spare = self.spare();
+        let is = Ex::Op(Calc::Eq, vec![Ex::Var(tag), Ex::Lit(t as i128)]);
+        let then = vec![Stmt::Assume(ps, Vec::new())];
+        Some(Stmt::Block(vec![
+            Stmt::Set(spare, is),
+            Stmt::Ite(Ex::Var(spare), then, Vec::new()),
+        ]))
     }
 
     /// The elements of array literal `vs` that array name `x` takes, each a

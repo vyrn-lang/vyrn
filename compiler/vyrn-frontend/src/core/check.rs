@@ -1014,7 +1014,8 @@ impl Atom {
             .any(|s| s.terms().any(|(_, o)| o.of == Val::Name(n)))
     }
 
-    fn map(&self, by: &dyn Fn(&Operand) -> Option<Operand>) -> Option<Atom> {
+    /// The comparison with each operand replaced by `by`'s answer.
+    pub fn map(&self, by: &dyn Fn(&Operand) -> Option<Operand>) -> Option<Atom> {
         Some(Atom {
             l: self.l.map(by)?,
             op: self.op,

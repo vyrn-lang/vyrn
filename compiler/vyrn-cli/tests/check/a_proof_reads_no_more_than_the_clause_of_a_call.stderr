@@ -1,0 +1,4 @@
+a_proof_reads_no_more_than_the_clause_of_a_call.vyrn:14:4: the proof of `cased` does not hold: `omega` finds no linear proof of `result`, at the goal `n >= 0, -n + 99 >= 0, -r >= 0, r >= 0 |- r >= 1`
+a_proof_reads_no_more_than_the_clause_of_a_call.vyrn:27:4: the proof of `written` does not hold: `omega` finds no linear proof of `result`, at the goal `n >= 0, -n + 99 >= 0, -n + earlier(m) >= 0, n - earlier(m) + 1 >= 0, -earlier(m) + m >= 0, earlier(m) - m + 1 >= 0, -earlier(m) + 9223372036854775806 >= 0 |- n - m + 1 >= 0`
+a_proof_reads_no_more_than_the_clause_of_a_call.vyrn:36:4: the proof of `overwritten` does not hold: `omega` finds no linear proof of `result`, at the goal `n >= 0, -n + 99 >= 0, -n + m >= 0, n - m + 1 >= 0 |- -n >= 0`
+a_proof_reads_no_more_than_the_clause_of_a_call.vyrn:56:4: the proof of `unmet` does not hold: `omega` finds no linear proof of `result`, at the goal ` |- n - r >= 0`
