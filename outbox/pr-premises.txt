@@ -1,0 +1,34 @@
+kind: pr
+head: theorem-premises-fixed-width
+base: main
+title: A theorem's premise may not quantify over a fixed-width integer
+
+A premise that quantifies over a fixed-width integer or a `String` is refused, because the logic's model holds more values than the type and such a premise could prove a false claim.
+
+The logic models a run-time integer by `Int` and a `String` by a list of bytes. What is proved of every `Int` holds of every `UInt8`, but a premise over `UInt8` asks the model for values no run holds. Main accepts `(forall x: UInt8, x <= 255) ==> n <= 255`, whose premise is true on the machine and whose conclusion is false at 300.
+
+## What changed
+
+- 157c70c: a theorem's statement is read by the side of `==>` and `!` each quantifier stands on, through functions that answer a `Prop`. One on a premise's side over a type that holds such values is refused: the type itself, or a record, enum, list or type argument that has it. A literal outside its type, as `a == 300` for a `UInt8`, is refused with the sentence a body's literal gets.
+- 780bc8b: an equality of claims is read on both sides, and an equality of functions, or of values that hold functions, counts as quantifying over what they take.
+
+A conclusion may still quantify over any type, and a premise over `Int`, a logic type or a type parameter. The rule reads the type's definition in the logic and names no type. No theorem in std, examples or the tests is refused.
+
+Refused witnesses: a_premise_over_every_fixed_width_integer_is_refused, a_literal_past_its_type_is_refused_in_a_theorem. Accepted: a_theorem_quantifies_over_a_fixed_width_integer.
+
+## Numbers
+
+| | before | after |
+|---|---|---|
+| lines | | +420 / -5 |
+| allocations, check reverse | 14,853 | 14,867 (+0.09%, the largest rise) |
+| corpus roots moved | | none, three new witnesses |
+
+## Gates
+
+- [x] `cargo fmt --all --check`
+- [x] `cargo build --release -p vyrn-cli`, 0 warnings
+- [x] `cargo nextest run --release --workspace` (CI)
+- [x] nanoda accepts all 42 exports
+- [x] CI gate green on 780bc8b (dispatch run 51598001245)
+- [x] corpus diff against main: new witnesses only
