@@ -289,6 +289,17 @@ type Builder = Box<dyn FnOnce(&mut Session, &[ExprId]) -> ExprId>;
 #[derive(Clone)]
 struct Sum(omega::Row);
 
+/// How a split reads the indices of the type it splits on.
+struct Family {
+    /// The locals that are indices, each a rule's own in its case.
+    open: Vec<ExprId>,
+    /// The hypotheses that read one.
+    moved: Vec<(String, ExprId)>,
+    /// For each index that is no local of its own, that it equals itself.
+    fixed: Vec<ExprId>,
+    motive: ExprId,
+}
+
 impl Sum {
     fn constant(c: i128) -> Sum {
         Sum(omega::Row { ts: Vec::new(), c })
@@ -3330,6 +3341,13 @@ impl Prover<'_> {
         out
     }
 
+    /// Splits the goal on the hypothesis `x` by the recursor of its type.
+    ///
+    /// Where that type is a family, as a proposition by its rules is, each
+    /// index that is a local of its own becomes the rule's in each case, and
+    /// a hypothesis that reads one is stated of the rule's too. Any other
+    /// index is an equation the case holds: `Reach(a, Zero)` gives the rule
+    /// `Next` the hypothesis `Succ(n) == Zero`.
     fn split(
         &mut self,
         h: usize,
@@ -3364,7 +3382,7 @@ impl Prover<'_> {
         let ilevels = st.levels(ils).to_vec();
         let rec_name = st.name_str(ind, "rec");
         let (rec_params, info) = match self.s.env().get(rec_name).map(|c| (&c.params, &c.kind)) {
-            Some((p, Kind::Rec(r))) if r.num_motives == 1 && r.num_indices == 0 => {
+            Some((p, Kind::Rec(r))) if r.num_motives == 1 => {
                 (p.len(), (r.num_params as usize, r.num_minors as usize))
             }
             _ => return Err(self.fail(g, &format!("`{x}`'s type has no recursor a split reads"))),
@@ -3378,10 +3396,14 @@ impl Prover<'_> {
         if rec_params > ilevels.len() {
             levels.push(self.sort_of(g, g.target)?);
         }
-        levels.extend(ilevels);
+        levels.extend(&ilevels);
         let st = self.s.store();
         let rec = st.cnst(rec_name, &levels);
-        let motive = self.s.bind(false, &[xv], g.target);
+        let family = self.family(g, &iargs[..np], &iargs[np..], &rest, (xv, ind, &ilevels))?;
+        let rest: Vec<(String, ExprId)> = (rest.into_iter())
+            .filter(|h| !family.moved.contains(h) && !family.open.contains(&h.1))
+            .collect();
+        let motive = family.motive;
         let rty = self.s.infer(rec);
         let mut rty = self.kernel(g, rty)?;
         let mut head_args: Vec<ExprId> = iargs[..np].to_vec();
@@ -3411,7 +3433,7 @@ impl Prover<'_> {
                 Some(Kind::Ctor { num_fields, .. }) => *num_fields as usize,
                 _ => 0,
             };
-            let (xs, concl) = self.open_pis(minor, usize::MAX);
+            let (mut xs, concl) = self.open_pis(minor, usize::MAX);
             let mut hyps = rest.clone();
             let mut named = case.names.iter();
             for (k, v) in xs.iter().enumerate() {
@@ -3421,6 +3443,18 @@ impl Prover<'_> {
                 };
                 hyps.push((name, *v));
             }
+            // What the family's motive takes: the hypotheses that read an
+            // index, then the equations of the others.
+            let concl = self.beta(concl);
+            let (more, concl) = self.open_pis(concl, family.moved.len() + family.fixed.len());
+            for (k, v) in more.iter().enumerate() {
+                let name = match family.moved.get(k) {
+                    Some((n, _)) => n.clone(),
+                    None => named.next().cloned().unwrap_or_else(|| "_".into()),
+                };
+                hyps.push((name, *v));
+            }
+            xs.extend(more);
             if named.next().is_some() {
                 return Err(self.fail(g, &format!("the case `{short}` names more than it binds")));
             }
@@ -3440,6 +3474,7 @@ impl Prover<'_> {
                 &format!("`{}` is no constructor of `{x}`'s type", c.ctor),
             ));
         }
+        let indices = iargs[np..].to_vec();
         self.fills[h] = Some((
             opened,
             Box::new(move |s, ps| {
@@ -3447,11 +3482,91 @@ impl Prover<'_> {
                 for (xs, p) in binders.iter().zip(ps) {
                     args.push(s.bind(false, xs, *p));
                 }
+                args.extend(indices);
                 args.push(xv);
+                args.extend(family.moved.iter().map(|h| h.1));
+                args.extend(family.fixed);
                 s.store().apps(rec, &args)
             }),
         ));
         Ok(Vec::new())
+    }
+
+    /// How a split of the goal `g` on `x`, a proof or a value of the type
+    /// `ind` at `ps` and `is`, reads the indices `is`.
+    fn family(
+        &mut self,
+        g: &Goal,
+        ps: &[ExprId],
+        is: &[ExprId],
+        rest: &[(String, ExprId)],
+        (x, ind, levels): (ExprId, Name, &[LevelId]),
+    ) -> Res<Family> {
+        let mut open: Vec<ExprId> = Vec::new();
+        for (k, &i) in is.iter().enumerate() {
+            let own = matches!(self.s.store().node(i), Expr::FVar(_))
+                && !ps.iter().any(|&p| self.mentions(p, i))
+                && !(is.iter().enumerate()).any(|(j, &o)| j != k && o != i && self.mentions(o, i));
+            if own && !open.contains(&i) {
+                open.push(i);
+            }
+        }
+        // A hypothesis that reads an open index, or one that does.
+        let mut moved: Vec<(String, ExprId)> = Vec::new();
+        for (n, v) in rest.iter().filter(|h| !open.contains(&h.1)) {
+            let ty = self.s.local_type(*v);
+            let reads = (open.iter().copied())
+                .chain(moved.iter().map(|m| m.1))
+                .any(|o| self.mentions(ty, o));
+            if reads {
+                moved.push((n.clone(), *v));
+            }
+        }
+        let st = self.s.store();
+        let ty = st.cnst(ind, levels);
+        let ty = st.apps(ty, ps);
+        let fam = self.s.infer(ty);
+        let mut fam = self.kernel(g, fam)?;
+        let (mut js, mut eqs, mut fixed) = (Vec::new(), Vec::new(), Vec::new());
+        let mut taken: Vec<ExprId> = Vec::new();
+        for &i in is {
+            let Expr::Pi(d, b) = self.s.store().node(fam) else {
+                return Err(self.fail(g, "a family of an unexpected type"));
+            };
+            let own = open.contains(&i) && !taken.contains(&i);
+            let j = match own {
+                true => i,
+                false => self.s.local(d),
+            };
+            if own {
+                taken.push(i);
+            } else {
+                let u = self.sort_of(g, d)?;
+                let eq = self.s.env().eq();
+                let refl = self.cnst("Eq.refl", &[u]);
+                let st = self.s.store();
+                let eq = st.cnst(eq, &[u]);
+                let same = st.apps(eq, &[d, j, i]);
+                fixed.push(st.apps(refl, &[d, i]));
+                eqs.push(self.s.local(same));
+            }
+            js.push(j);
+            fam = self.s.store().instantiate(b, &[j]);
+        }
+        let at = self.s.store().apps(ty, &js);
+        let proof = self.s.local(at);
+        let target = (self.s.store()).replace(g.target, &mut |_, y, _| (y == x).then_some(proof));
+        let moves: Vec<ExprId> = moved.iter().map(|m| m.1).collect();
+        let over = self.s.bind(true, &eqs, target);
+        let over = self.s.bind(true, &moves, over);
+        js.push(proof);
+        let motive = self.s.bind(false, &js, over);
+        Ok(Family {
+            open,
+            moved,
+            fixed,
+            motive,
+        })
     }
 
     /// Fills hole `sub` by arm `arm` of the split at `at` over `goal`,
