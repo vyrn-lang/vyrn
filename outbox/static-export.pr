@@ -1,0 +1,31 @@
+kind: pr
+head: feat-static-export
+base: feat-site-generator
+title: feat(std): std/static writes a router's pages to files
+
+Any project can publish a `pages` tree as files: `std/static` writes the documents, the page data, the site's other files and a sitemap, and reports what is wrong with them. It is built on #514.
+
+## What changed
+
+- A dynamic page may export `paths() -> Array<Params>`. `pagesStatic(dir)` is `pages(dir)` with `pagePaths()`, and it refuses a dynamic page without `paths`.
+- `std/static` is new. `writeStatic(site, dir)` writes every page with addresses relative to it. It returns each link that leads nowhere, each fragment without an element, and each title or description two pages share.
+- `site/export.vyrn` keeps the site's data and its tests. The list of pages, the link rewriting and the link check are gone from it.
+- The search index's ceiling is 11,000 bytes gzipped, from 10,600. The index holds one more module and is 10,671 bytes.
+
+## Numbers
+
+| | before | after |
+|---|---|---|
+| lines in `site/export.vyrn` | 799 | 577 |
+| exported files that differ, with `std/static` in both trees | | 0 |
+| exported files that are new | | 1, `sitemap.xml` |
+
+The second commit's message says 819 and 578 lines; 799 and 577 are the counts.
+
+## Gates
+
+- [x] `cargo fmt --all --check`
+- [x] `cargo build --release -p vyrn-cli`, 0 warnings
+- [ ] `cargo nextest run --release --workspace`: the page, contract, std, census and doc tests here, the rest in CI
+- [ ] ignored suites with `VYRN_WASM_MANIFEST=check`: the pins that move are rewritten, the rest in CI
+- [ ] corpus diff against main, empty or explained: left to CI
