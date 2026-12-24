@@ -22,8 +22,8 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::ast::{
-    Arg, BinOp, Block, Bound, ContractMemberKind, Expr, Function, Head, Id, ImplBlock, Kind, Norm,
-    Numbering, Param, Program, ProtocolDecl, Stmt, Type, TypeDecl, TypeParam, UnOp,
+    Arg, BinOp, Block, Bound, ContractMemberKind, Expr, Function, Head, Id, ImplBlock, Kind,
+    Literal, Norm, Numbering, Param, Program, ProtocolDecl, Stmt, Type, TypeDecl, TypeParam, UnOp,
 };
 use crate::rules::{rule, Rule};
 use crate::types::Decls;
@@ -144,6 +144,40 @@ fn failure(decl: &TypeDecl, line: usize) -> Stmt {
     Stmt::expr(Expr::call("panic", vec![says], line))
 }
 
+/// A declaration the compiler writes: the values of `base` that `predicate`
+/// holds of.
+fn refinement(name: String, base: Type, predicate: Option<Expr>, members: Vec<Type>) -> TypeDecl {
+    TypeDecl {
+        proved: false,
+        name,
+        exported: false,
+        export_to: Vec::new(),
+        module: None,
+        doc: None,
+        type_params: Vec::new(),
+        base,
+        is_enum: false,
+        predicate,
+        members,
+        annotations: Vec::new(),
+        private_fields: Default::default(),
+        measure: None,
+        line: 0,
+    }
+}
+
+/// The declaration of the literal type `l`: its base where `value == l`.
+fn literal_decl(name: String, l: &Literal) -> TypeDecl {
+    let rule = Expr::Binary {
+        op: BinOp::Eq,
+        lhs: Box::new(Expr::var("value", 0)),
+        rhs: Box::new(l.expr()),
+        line: 0,
+        id: Id::NEW,
+    };
+    refinement(name, l.ty(), Some(rule), Vec::new())
+}
+
 /// The declaration of the union of `members`, each a validated scalar type
 /// over one base: that base, the `||` of the members' rules, and the members.
 fn union_decl(name: String, members: Vec<Type>, types: &dyn Decls) -> TypeDecl {
@@ -161,41 +195,25 @@ fn union_decl(name: String, members: Vec<Type>, types: &dyn Decls) -> TypeDecl {
             line: 0,
             id: Id::NEW,
         });
-    TypeDecl {
-        proved: false,
-        name,
-        exported: false,
-        export_to: Vec::new(),
-        module: None,
-        doc: None,
-        type_params: Vec::new(),
-        base: crate::types::resolve(&members[0], types),
-        is_enum: false,
-        predicate,
-        members,
-        annotations: Vec::new(),
-        private_fields: Default::default(),
-        measure: None,
-        line: 0,
-    }
+    let base = crate::types::resolve(&members[0], types);
+    refinement(name, base, predicate, members)
 }
 
-/// Makes each union `program` writes a validated type before the checker
-/// runs, so every pass checks it as one: `Port | Age` becomes the name of a
-/// declaration [`union_decl`] writes, and `type Open = Port | Age` becomes
-/// that declaration itself. A union of one member is that member, and one
+/// Makes each literal type and each union `program` writes a validated type
+/// before the checker runs, so every pass checks it as one: `"GET"` becomes
+/// the name of a declaration [`literal_decl`] writes and `Port | Age` of one
+/// [`union_decl`] writes, and `type Get = "GET"` or `type Open = Port | Age`
+/// becomes that declaration itself. A union of one member is that member, and one
 /// whose base absorbed the rest is the base. A union that forms none
 /// ([`crate::types::canonical_union`]) stays, for the checker to refuse.
 /// Running it again names only what the last run did not.
 pub fn name_unions(program: &mut Program) {
-    // A program that writes no union pays one walk and no allocation.
-    let mut seen = false;
-    each_written_type(program, &mut |t, _| seen |= matches!(t, Type::Union(_)));
-    if !seen {
-        return;
-    }
-    let types = crate::types::decl_map(program);
-    let canonical = |ms: &[Type]| crate::types::canonical_union(ms, &types).ok();
+    // A program that writes neither pays one walk and no allocation.
+    let (mut literals, mut unions) = (false, false);
+    each_written_type(program, &mut |t, _| {
+        literals |= matches!(t, Type::Literal(_));
+        unions |= matches!(t, Type::Union(_));
+    });
     // Numbered after the program's own units, as `Program::number_appended`
     // numbers an appended function.
     let mut units = program.units;
@@ -206,6 +224,33 @@ pub fn name_unions(program: &mut Program) {
         }
         d
     };
+    if literals {
+        for d in (program.type_decls.iter_mut()).filter(|d| d.predicate.is_none()) {
+            if let Type::Literal(l) = &d.base {
+                let of = number(literal_decl(d.name.clone(), l));
+                (d.base, d.predicate) = (of.base, of.predicate);
+            }
+        }
+        let mut known: HashSet<String> = (program.type_decls.iter())
+            .map(|d| d.name.clone())
+            .collect();
+        let mut made: Vec<TypeDecl> = Vec::new();
+        each_written_type(program, &mut |t, _| {
+            let Type::Literal(l) = t else { return };
+            let n = l.to_string();
+            if known.insert(n.clone()) {
+                made.push(number(literal_decl(n.clone(), l)));
+            }
+            *t = Type::Named(n.into());
+        });
+        program.type_decls.extend(made);
+    }
+    if !unions {
+        program.units = units;
+        return;
+    }
+    let types = crate::types::decl_map(program);
+    let canonical = |ms: &[Type]| crate::types::canonical_union(ms, &types).ok();
     for d in program
         .type_decls
         .iter_mut()

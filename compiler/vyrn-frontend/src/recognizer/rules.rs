@@ -2234,15 +2234,24 @@ impl Recognizer<'_> {
         me.depth += 1;
         let hit = me._record_type()?
             || me._fn_type()?
-            || ({
-                let p0 = me.save();
-                (matches!(me.peek(), Tok::Int(0..))
-                    && (me.refuse((me.here().0, me.here().1), |me| rule!(IntegerNotType))? || (me.committed(p0) && me.refuse((me.here().0, me.here().1), |me| rule!(IntegerNotType))?)))
-                || { me.back(p0); false }
-            })
+            || me._literal()?
             || me._dotted_type()?
             || me._named_type()?;
         me.depth -= 1;
+        Ok(hit)
+    }
+
+    fn _literal(&mut self) -> R {
+        let me = self;
+        let hit = me.eat_if(matches!(me.peek(), Tok::Str(_)))
+            || ({
+                let p0 = me.save();
+                (({ let _ = me.eat(&Tok::Minus); true })
+                    && (me.eat_if(matches!(me.peek(), Tok::Int(0..))) || (me.committed(p0) && me.expected("\"\"")?)))
+                || { me.back(p0); false }
+            })
+            || me.eat(&Tok::True)
+            || me.eat(&Tok::False);
         Ok(hit)
     }
 
@@ -2251,7 +2260,12 @@ impl Recognizer<'_> {
         let hit = ({
                 let p0 = me.save();
                 (me.look(|me| Ok((
-                    me.eat_if(matches!(me.peek(), Tok::Int(0..)))
+                    ({
+                        let p0 = me.save();
+                        (me.eat_if(matches!(me.peek(), Tok::Int(0..)))
+                            && (!matches!(me.peek(), Tok::Pipe) || (me.committed(p0) && me.expected("\"\"")?)))
+                        || { me.back(p0); false }
+                    })
                     || me.eat(&Tok::LParen)
                     || ({
                         let p0 = me.save();
@@ -2284,8 +2298,15 @@ impl Recognizer<'_> {
                     && (me._const()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
                 || { me.back(p0); false }
             })
-            || me.eat(&Tok::True)
-            || me.eat(&Tok::False)
+            || ({
+                let p0 = me.save();
+                ((
+                    me.eat(&Tok::True)
+                    || me.eat(&Tok::False)
+                )
+                    && (!matches!(me.peek(), Tok::Pipe) || (me.committed(p0) && me.expected("\"\"")?)))
+                || { me.back(p0); false }
+            })
             || me.eat(&Tok::Vself)
             || me._type()?;
         Ok(hit)

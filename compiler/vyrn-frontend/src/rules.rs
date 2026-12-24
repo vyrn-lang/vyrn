@@ -458,9 +458,6 @@ rules! {
     TransformerFieldMissing { k } "field `{k}` is not in the transformer's base record";
     MergeNeedsRecords {} "`Merge` requires two record types";
     PartialNeedsRecord {} "`Partial` requires a record type";
-    IntegerNotType {}
-        "an integer is not a type; it is the argument of a const parameter, \
-        as `N` is in `SmallArray<T, N>`";
     MapKeyNeedsHashable { key }
         "`{key}` can be a `Map` key once it declares the obligation: `impl Hashable for {key}`; equal values must return equal hashes";
     MapKeyType { key }

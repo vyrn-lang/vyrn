@@ -473,6 +473,35 @@ pub fn predicate_bounds(pred: &Expr) -> (Option<i64>, Option<i64>) {
     (None, None)
 }
 
+/// The values a `where` predicate allows, where it is `value == L`, or an `||`
+/// of such comparisons: the finite set a literal type or a union of them holds.
+pub fn predicate_literals(pred: &Expr) -> Option<Vec<Literal>> {
+    let Expr::Binary { op, lhs, rhs, .. } = pred else {
+        return None;
+    };
+    match op {
+        BinOp::Or => {
+            let mut ls = predicate_literals(lhs)?;
+            for l in predicate_literals(rhs)? {
+                if !ls.contains(&l) {
+                    ls.push(l);
+                }
+            }
+            Some(ls)
+        }
+        BinOp::Eq if is_value(lhs) => Some(vec![Literal::of(rhs)?]),
+        BinOp::Eq if is_value(rhs) => Some(vec![Literal::of(lhs)?]),
+        _ => None,
+    }
+}
+
+fn literal_json(l: &Literal) -> String {
+    match l {
+        Literal::Str(s) => format!("\"{}\"", json_escape(s)),
+        Literal::Int(_) | Literal::Bool(_) => l.to_string(),
+    }
+}
+
 /// The comparison `lhs OP rhs` read as `v OP' n`, where `is_v` picks the
 /// side `v` and `lit` reads the other.
 fn value_cmp<T>(
@@ -703,8 +732,8 @@ struct SchemaCx<'a> {
 
 /// The JSON Schema object for a type. A named type renders as a `$ref` into
 /// [`SchemaCx::defs`], except a synthetic refinement helper (`User.age`) and
-/// a union `ctor::name_unions` declared, which stay inline. [`crate::codec::wire`] decides the shape; this only
-/// spells it.
+/// a union or a literal `ctor::name_unions` declared, which stay inline.
+/// [`crate::codec::wire`] decides the shape; this only spells it.
 fn type_schema(ty: &Type, cx: &mut SchemaCx) -> String {
     match ty {
         // A `String` is the wire's string, whatever its bytes' declaration says.
@@ -713,7 +742,7 @@ fn type_schema(ty: &Type, cx: &mut SchemaCx) -> String {
                 return "{\"$ref\":\"#\"}".to_string();
             }
             let types = cx.types;
-            let unnamed = |d: &TypeDecl| d.line == 0 && !d.members.is_empty();
+            let unnamed = |d: &TypeDecl| d.line == 0 && d.predicate.is_some();
             if is_synthetic(n) || types.decl(n).is_some_and(unnamed) {
                 return match types.decl(n) {
                     Some(d) => named_schema(d, cx),
@@ -852,6 +881,13 @@ fn intn_schema(bits: u8, signed: bool, extra: &[(String, String)]) -> String {
 /// The schema for a named declaration: a validated scalar carries its `where`
 /// constraints; anything else defers to its base.
 fn named_schema(decl: &TypeDecl, cx: &mut SchemaCx) -> String {
+    if let Some(ls) = decl.predicate.as_ref().and_then(predicate_literals) {
+        let ls: Vec<String> = ls.iter().map(literal_json).collect();
+        return match &ls[..] {
+            [l] => format!("{{\"const\":{l}}}"),
+            ls => format!("{{\"enum\":[{}]}}", ls.join(",")),
+        };
+    }
     if !decl.members.is_empty() {
         let ms: Vec<String> = decl.members.iter().map(|m| type_schema(m, cx)).collect();
         return format!("{{\"anyOf\":[{}]}}", ms.join(","));
@@ -2271,6 +2307,7 @@ fn resolve_d<'a>(ty: &'a Type, types: &'a dyn Decls, depth: usize) -> Cow<'a, Ty
             Some(d) => resolve_d(&d.base, types, depth + 1),
             None => Owned(Type::Unit),
         },
+        Type::Literal(l) => Owned(l.ty()),
         // A union's members share one base.
         Type::Union(ms) => match ms.first() {
             Some(m) => resolve_d(m, types, depth + 1),
@@ -3002,6 +3039,7 @@ pub fn solve_param(pty: &Type, aty: &Type, subst: &mut HashMap<String, Bound>) {
         | Type::Bool
         | Type::Unit
         | Type::Named(_)
+        | Type::Literal(_)
         | Type::Union(_)
         | Type::Logger
         | Type::Never

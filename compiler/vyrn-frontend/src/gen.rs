@@ -476,7 +476,7 @@ pub(crate) fn escape_string_literal(s: &str) -> String {
 
 /// Returns whether `s` is one non-keyword Vyrn identifier, decided by the
 /// lexer.
-fn is_bare_identifier(s: &str) -> bool {
+pub(crate) fn is_bare_identifier(s: &str) -> bool {
     match crate::lexer::lex(s) {
         Ok(toks) => {
             matches!(toks.first().map(|t| &t.tok), Some(crate::lexer::Tok::Ident(n)) if n == s)

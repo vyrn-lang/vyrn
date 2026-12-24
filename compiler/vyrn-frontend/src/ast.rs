@@ -1861,6 +1861,76 @@ pub struct Param {
     pub clause: Option<Expr>,
 }
 
+/// A constant a type or a `match` arm spells: `"GET"`, `-1`, `true`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Literal {
+    /// Every `Int64` and `UInt64` value.
+    Int(i128),
+    Bool(bool),
+    Str(String),
+}
+
+impl Literal {
+    /// The type the literal has where nothing else gives it one.
+    pub fn ty(&self) -> Type {
+        match self {
+            Literal::Int(n) if i64::try_from(*n).is_err() => Type::IntN {
+                bits: 64,
+                signed: false,
+            },
+            Literal::Int(_) => Type::Int,
+            Literal::Bool(_) => Type::Bool,
+            Literal::Str(_) => Type::string(),
+        }
+    }
+
+    /// The literal `e` spells. An `Expr::Int` past `Int64`'s maximum reads as
+    /// `None`: its base says whether the bits are a `UInt64`.
+    pub fn of(e: &Expr) -> Option<Literal> {
+        match e {
+            Expr::Int(n, _) if *n >= 0 => Some(Literal::Int((*n).into())),
+            Expr::Byte(b, _) => Some(Literal::Int((*b).into())),
+            Expr::Bool(b, _) => Some(Literal::Bool(*b)),
+            Expr::Str(s, _) => Some(Literal::Str(s.clone())),
+            Expr::Unary {
+                op: UnOp::Neg,
+                expr,
+                ..
+            } => match Literal::of(expr)? {
+                Literal::Int(n) => Some(Literal::Int(-n)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    pub fn expr(&self) -> Expr {
+        match self {
+            Literal::Int(n) if *n < 0 => Expr::Unary {
+                op: UnOp::Neg,
+                expr: Box::new(Expr::int(n.unsigned_abs() as i64)),
+                line: 0,
+                id: Id::NEW,
+            },
+            // `Expr::Int` holds a `UInt64`'s bits.
+            Literal::Int(n) => Expr::int(*n as i64),
+            Literal::Bool(b) => Expr::Bool(*b, Id::NEW),
+            Literal::Str(s) => Expr::str(s.clone()),
+        }
+    }
+}
+
+impl std::fmt::Display for Literal {
+    /// Writes the literal as source spells it.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Literal::Int(n) => write!(f, "{n}"),
+            Literal::Bool(b) => write!(f, "{b}"),
+            Literal::Str(s) => write!(f, "{s:?}"),
+        }
+    }
+}
+
 /// A type. A validated type is a [`Type::Named`] whose [`TypeDecl`] carries the
 /// predicate.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -1882,6 +1952,9 @@ pub enum Type {
     /// Resolved against the program's [`TypeDecl`]s. The name is shared, so a
     /// clone of a type allocates nothing for it.
     Named(Name),
+    /// `"GET"`: the values equal to the literal. `ctor::name_unions` makes each
+    /// a validated type, so no pass after it meets one.
+    Literal(Box<Literal>),
     /// `A | B`: a value of any member's type, so the base with the `||` of
     /// the members' rules. The checker keeps it canonical (`Checker::union`):
     /// each member a validated scalar type over one base, listed once, in
@@ -2431,6 +2504,7 @@ macro_rules! children {
             | Type::Bool
             | Type::Unit
             | Type::Named(_)
+            | Type::Literal(_)
             | Type::Param(_)
             | Type::Logger
             | Type::Never
@@ -2650,9 +2724,9 @@ impl Type {
     /// has no case (PR #173). `vyrn-codegen` asserts every variant has a layout,
     /// and [`crate::codec`] that every variant has one wire verdict.
     pub const VARIANTS: &'static [&'static str] = &[
-        "Int", "IntN", "Float", "Float32", "Bool", "Unit", "Named", "Union", "Record", "Omit",
-        "Pick", "Merge", "Partial", "Enum", "Param", "App", "Order", "Elem", "Logger", "Fn",
-        "Lazy", "Never", "Err",
+        "Int", "IntN", "Float", "Float32", "Bool", "Unit", "Named", "Literal", "Union", "Record",
+        "Omit", "Pick", "Merge", "Partial", "Enum", "Param", "App", "Order", "Elem", "Logger",
+        "Fn", "Lazy", "Never", "Err",
     ];
 
     /// Returns the variant's name. The `match` fails to compile when a variant
@@ -2666,6 +2740,7 @@ impl Type {
             Type::Bool => "Bool",
             Type::Unit => "Unit",
             Type::Named(_) => "Named",
+            Type::Literal(_) => "Literal",
             Type::Union(_) => "Union",
             Type::Record(_) => "Record",
             Type::Omit(..) => "Omit",
@@ -2722,6 +2797,7 @@ impl<'a> std::fmt::Display for Said<'a> {
             Type::Bool => write!(f, "Bool"),
             Type::Unit => write!(f, "Unit"),
             Type::Named(n) => write!(f, "{}", name(n)),
+            Type::Literal(l) => write!(f, "{l}"),
             Type::Union(ms) => {
                 let ms: Vec<String> = ms.iter().map(|m| say(m).to_string()).collect();
                 write!(f, "{}", ms.join(" | "))
