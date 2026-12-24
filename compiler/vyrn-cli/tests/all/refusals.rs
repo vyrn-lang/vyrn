@@ -1037,7 +1037,7 @@ fn census() -> Vec<Row> {
         row(
             "r317_a_measure_a_halving_turn_may_keep_is_refused.vyrn",
             "a measure the proof cannot show falls on each turn is refused, with its goal",
-            "the proof of `search` does not hold: `omega; bounds` finds no polynomial proof of `loop.ends`, at the goal `xs.length >= 0, lo >= 0, -lo + hi >= 1, xs.length - hi >= 0, -lo + hi - 2 * the value of line 9 >= 0, lo - hi + 2 * the value of line 9 + 1 >= 0, lo + the value of line 9 >= 0, xs.length - lo - the value of line 9 >= 1, -key + xs[lo + the value of line 9] >= 1, the value of line 9 + 1 >= 0 |- -lo + hi - the value of line 9 >= 2`",
+            "the proof of `search` does not hold: `omega; bounds` finds no polynomial proof of `loop.ends`, at the goal `xs.length >= 0, lo >= 0, -lo + hi >= 1, xs.length - hi >= 0, -lo + hi - 2 * ((-lo + hi) / 2) >= 0, lo - hi + 2 * ((-lo + hi) / 2) + 1 >= 0, lo + ((-lo + hi) / 2) >= 0, xs.length - lo - ((-lo + hi) / 2) >= 1, -key + xs[lo + ((-lo + hi) / 2)] >= 1, ((-lo + hi) / 2) + 1 >= 0 |- -lo + hi - ((-lo + hi) / 2) >= 2`",
             Kernel::Elsewhere,
         ),
         row(

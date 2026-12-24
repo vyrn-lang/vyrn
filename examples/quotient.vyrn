@@ -1,0 +1,27 @@
+// A quotient by a literal goes toward zero, for the machine and in the proof:
+// the functions below divide values on each side of 0.
+import { print } from "std/io"
+
+fn seventh(a: Int64) -> Int64 {
+    let q = a / 7
+    return q
+}
+
+fn rest(a: Int64, b: Int64) -> Int64 {
+    let q = a / 5
+    let r = a - 5 * q
+    let s = b / 1
+    return r * 3 + s / 9223372036854775807
+}
+
+// Halving loses at most one, on either side of 0.
+fn half(a: Int64 where -1000 <= value && value <= 1000) -> Int64 where value * 2 <= a + 1 && a - 1 <= value * 2 {
+    return a / 2
+} proof {
+    case result => omega
+}
+
+fn main() -> Int64 {
+    print("\{seventh(50)} \{seventh(-50)} \{rest(-13, 4)} \{half(9)} \{half(-9)}")
+    return 0
+}
