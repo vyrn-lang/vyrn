@@ -247,6 +247,35 @@ export const cases = {
     return { thrown: [String(thrown), "Error: the module exited with code 1"] };
   },
 
+  "each copy of a component keeps its own state"({ app, $, noted }) {
+    const show = (words) => {
+      app.exports.showCounters(words);
+      app.rerender();
+      return $("div").textContent.replace(/\s+/g, " ");
+    };
+    const first = show("a b");
+    const [, b] = $("div").children;
+    b.querySelector("button").click();
+    b.querySelector("button").click();
+    b.querySelector("section section button").click();
+    app.rerender();
+    const pressed = $("div").textContent;
+    const input = b.querySelector("input");
+    input.value = "typed";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    b.querySelector("button").dispatchEvent(new Event("blur"));
+    app.rerender();
+    const typed = $("div").textContent;
+    const moved = show("b c a");
+    const gone = show("a");
+    return {
+      first: [first, "ainner0binner0"],
+      "each handler on the way up sees what the one before it did": [pressed, "ainner0b5inner2"],
+      typed: [[typed, noted()], ["ainner0typed5inner2", "5;"]],
+      "a row that moves keeps its state": [moved, "typed5inner2cinner0ainner0"],
+      "a row that goes loses it": [[gone, show("a b")], ["ainner0", "ainner0binner0"]],
+    };
+  },
   "what follows a v-if keeps its element when it switches"({ app, $ }) {
     app.exports.showForm("");
     app.rerender();

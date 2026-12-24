@@ -1926,7 +1926,7 @@ site/app/icons.vyrn	0	cbf29ce484222325	20	18	8349c43a642d7b6a
 site/app/markdown.vyrn	0	cbf29ce484222325	20	17	99ba5d5c0e149355
 site/app/meta.vyrn	0	cbf29ce484222325	20	17	e0ce864bb197a443
 site/app/nav.vyrn	0	cbf29ce484222325	20	18	837973ffa51e5869
-site/app/packages.vyrn	0	cbf29ce484222325	20	19	39fda1b7663b46c1
+site/app/packages.vyrn	0	cbf29ce484222325	20	15	1920c03aa4dacbeb
 site/app/pagemd.vyrn	0	cbf29ce484222325	20	16	b083339f8c0b07bb
 site/app/play.vyrn	0	cbf29ce484222325	20	20	b7ede38705eaef0b
 site/app/repo.vyrn	0	cbf29ce484222325	20	19	135dc356cd8acd2c
@@ -1976,9 +1976,9 @@ std/columns.vyrn	0	cbf29ce484222325	20	18	747fb140e9173e78
 std/connect.vyrn	0	cbf29ce484222325	20	16	26eda6df64651198
 std/contract.vyrn	0	cbf29ce484222325	20	17	ed674c415ae82744
 std/diag.vyrn	0	cbf29ce484222325	20	16	734fda59d0c4b4a4
-std/dom.vyrn	0	cbf29ce484222325	20	17	02298a4ba00670f3
+std/dom.vyrn	0	cbf29ce484222325	20	18	9856f8af1c1f193c
 std/embed.vyrn	0	cbf29ce484222325	20	16	0ab00880bf3161d4
-std/event.vyrn	0	cbf29ce484222325	20	19	c8e4d07b862a0bd6
+std/event.vyrn	0	cbf29ce484222325	20	19	606555acc37d7c93
 std/fetch.vyrn	0	cbf29ce484222325	20	18	2926cd706ee3ba8d
 std/float32.vyrn	0	cbf29ce484222325	20	15	1d3d7e42a0403a46
 std/float64.vyrn	0	cbf29ce484222325	20	15	17f50e163214eed5
@@ -2043,7 +2043,8 @@ std/ui.editor.vyrn	0	cbf29ce484222325	20	15	41ac1b4369862d5f
 std/ui.vyrn	0	cbf29ce484222325	20	18	c4f284943623506a
 std/uint32.vyrn	0	cbf29ce484222325	20	16	e65e3495154c3621
 std/uint64.vyrn	0	cbf29ce484222325	20	16	e97141993a27e8f5
+std/viewstate.vyrn	0	cbf29ce484222325	20	19	3609487e4ba5a629
 std/von.vyrn	0	cbf29ce484222325	20	19	1ab3a7026d734f9b
 std/vyx-hints.vyrn	0	cbf29ce484222325	20	18	395d91eb1ac19411
 std/vyx.editor.vyrn	0	cbf29ce484222325	20	19	3bc219f1604037ed
-std/vyx.vyrn	0	cbf29ce484222325	20	17	65ca008a03b5fd00
+std/vyx.vyrn	0	cbf29ce484222325	20	17	40d72298c7395428

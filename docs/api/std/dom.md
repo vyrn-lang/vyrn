@@ -33,7 +33,8 @@ anywhere on the page.
 fn patchView(next: consume Html) -> String
 ```
 
-Makes `next` the view and returns the ops that take the page to it, as JSON.
+Makes `next` the view and returns the ops that take the page to it, as JSON. A
+component that `next` leaves out loses its state.
 
 ## mountedView
 

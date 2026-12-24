@@ -2,7 +2,7 @@
 /// was last given, so each case writes its own trees and drives the real diff.
 import { panic } from "std/assert"
 import { components } from "std/vyx"
-import { form, list } from components("./components")
+import { counters, form, list } from components("./components")
 import { Sub, fireEvent, mountedView, patchView, preventDefault, stopEvent, subscribeTo } from "std/dom"
 import { EventHandler, fieldOf, onInput, onKey, onMouse, onPlain, onSubmit, onToggle } from "std/event"
 import { Attr, el, empty, on, text, Html } from "std/html"
@@ -14,6 +14,7 @@ type Node = enum { Words(String), Tag(String, Array<At>, Array<Node>) }
 type At = enum { Named(String, String), Keyed(String), Hears(String, String) }
 
 let mut tree: Html = Empty
+let mut counted: Option<Array<String>> = None
 let mut broken: Bool = false
 let mut listening: Bool = false
 
@@ -93,6 +94,12 @@ export extern fn showList(arg: String) {
     tree = list(arg.split(" "))
 }
 
+/// Makes the component `Counters` the view, built anew for each render, over the words
+/// of `arg`, or ends that when it is empty.
+export extern fn showCounters(arg: String) {
+    counted = if arg == "" { None } else { Some(arg.split(" ")) }
+}
+
 /// Makes the next view trap.
 export extern fn breakView(arg: String) {
     broken = true
@@ -115,6 +122,9 @@ export extern fn vyrnView() -> String {
 export extern fn vyrnPatch() -> String {
     if broken {
         panic("the view is broken")
+    }
+    if let Some(words) = counted {
+        return patchView(counters(words))
     }
     return patchView(tree.copy())
 }

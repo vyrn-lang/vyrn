@@ -78,6 +78,7 @@
 - [std/ui.editor](std/ui.editor.md) — Editor support for the `.vyx` pages `std/ui` claims.
 - [std/uint32](std/uint32.md) — The home of `UInt32`: its builtin methods, which the machine supplies.
 - [std/uint64](std/uint64.md) — The home of `UInt64`: its builtin methods, which the machine supplies.
+- [std/viewstate](std/viewstate.md) — The state of the components a view shows, which outlives each render of it.
 - [std/von](std/von.md) — VON, Vyrn Object Notation, Vyrn's literal grammar saved to a file.
 - [std/vyx](std/vyx.md) — The `.vyx` single-file component compiler, in comptime-pure Vyrn.
 - [std/vyx-hints](std/vyx-hints.md) — Accessibility, security and performance rules for `.vyx` components.

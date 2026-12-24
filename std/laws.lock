@@ -602,6 +602,11 @@ uint32	UInt32.popcount
 uint64	UInt64.clz
 uint64	UInt64.ctz
 uint64	UInt64.popcount
+viewstate	stateOf
+viewstate	shownState
+viewstate	keepState
+viewstate	rowPlace
+viewstate	dropUnshown
 von	copyVonArray
 von	copyVonFields
 von	copyVonEntries

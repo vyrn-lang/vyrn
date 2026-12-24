@@ -257,6 +257,134 @@ fn a_component_event_fills_a_function_prop() {
     }
 }
 
+/// A fault of a `state` block is one of the `.vyx`, at its line.
+#[test]
+fn a_wrong_state_is_refused_in_the_component() {
+    const BLOCK: &str = "state { n: Int64 = 0 }";
+    for (tag, script, call, line, says) in [
+        (
+            "stmut",
+            "let mut n = 0",
+            "state.n = 1",
+            3,
+            "declare it in a `state { name: Type = value }` block",
+        ),
+        (
+            "stbare",
+            "state { n: Int64 }",
+            "state.n = 1",
+            3,
+            "`n` has no starting value",
+        ),
+        (
+            "sttwice",
+            "state { n: Int64 = 0 }\nstate { m: Int64 = 0 }",
+            "state.n = 1",
+            1,
+            "declares `state` more than once",
+        ),
+        (
+            "sttype",
+            "state { n: Int64 = title }",
+            "state.n = 1",
+            3,
+            "declared Int64 but initializer is String",
+        ),
+        (
+            "stfn",
+            "state { n: fn() = () -> {} }",
+            "state.n()",
+            3,
+            "not a codable type",
+        ),
+        ("stfield", BLOCK, "state.m = 1", 6, "has no field `m`"),
+    ] {
+        let dir = scratch(tag);
+        write(
+            &dir.join("comp/Widget.vyx"),
+            &format!("<script>\nprops {{ title: String }}\n{script}\n</script>\n<template>\n<b @click=\"{call}\">x</b>\n</template>\n"),
+        );
+        write(&dir.join("app.vyrn"), APP);
+        let (ok, err) = run_app(&dir);
+        assert!(!ok, "{tag} compiled");
+        assert!(err.contains(says), "{tag}:\n{err}");
+        if line > 1 {
+            assert!(
+                err.contains(&format!("Widget.vyx:{line}:")),
+                "{tag}, at its line:\n{err}"
+            );
+        }
+    }
+}
+
+/// A component without state passes on the place of one inside it, through a shared
+/// folder too. Each calls its state type `State`.
+#[test]
+fn a_component_with_state_is_found_through_those_without() {
+    let dir = kit_project("kitstate", "<Tone/><Own/>");
+    let holder = |start: &str| {
+        format!("<script>\nstate {{ n: Int64 = {start} }}\nfn {start}(state: modify State) {{ state.n = 0 }}\n</script>\n<template><i @click=\"{start}(state)\">{{{{ state.n }}}}</i></template>")
+    };
+    write(
+        &dir.join("kit/Mark.vyx"),
+        &holder("seven").replace("= seven", "= 7"),
+    );
+    write(
+        &dir.join("c/Own.vyx"),
+        &holder("eight").replace("= eight", "= 8"),
+    );
+    let (ok, out) = run_app(&dir);
+    assert!(ok, "{out}");
+    assert!(out.contains(">7</i>") && out.contains(">8</i>"), "{out}");
+    let gen = vyrn()
+        .arg("emit-gen")
+        .arg(dir.join("app.vyrn"))
+        .output()
+        .expect("emit-gen");
+    let gen = String::from_utf8_lossy(&gen.stdout).to_string();
+    assert!(gen.contains("vyxKit.tone_at("), "{gen}");
+    assert!(!gen.contains("local_at("), "{gen}");
+}
+
+/// A page's state starts from what the page loaded.
+#[test]
+fn a_page_and_its_layout_have_state() {
+    let dir = scratch("pagestate");
+    write(
+        &dir.join("pages/index.vyx"),
+        r#"<script>
+import { Query, query } from "std/ui"
+type Data = { n: Int64 }
+state { at: Int64 = next(data.n) }
+fn next(n: Int64) -> Int64 { return n + 1 }
+fn fetch() -> Validation<Data> { return Valid(Data { n: 3 }) }
+export fn data() -> Query<Validation<Data>> { return query(fetch) }
+</script>
+<template><b @click="state.at = 0">{{ state.at }}</b></template>
+"#,
+    );
+    write(
+        &dir.join("pages/layout.vyx"),
+        "<script>\nstate { wide: Bool = true }\n</script>\n<template><div @click=\"state.wide = false\"><i v-if=\"state.wide\">wide</i><slot/></div></template>\n",
+    );
+    write(
+        &dir.join("app.vyrn"),
+        r#"import { pages, pagesClient } from "std/ui"
+import { route } from pages("./pages")
+import * as client from pagesClient("./pages")
+import { print } from "std/io"
+
+fn main() -> Int64 {
+    print(route(Request { method: "GET", path: "/", headers: [:], body: "" }).body)
+    return 0
+}
+"#,
+    );
+    let (ok, out) = run_app(&dir);
+    assert!(ok, "{out}");
+    assert!(out.contains("<div><i>wide</i><b>4</b></div>"), "{out}");
+}
+
 #[test]
 fn multiple_roots_fail() {
     let dir = scratch("roots");
@@ -1211,7 +1339,9 @@ const ALLOWED_CAPITALIZED_LITERALS: &[&str] = &[
     "SkimBody",
     "Source",
     "Type",
-    // Type spellings the generated module writes.
+    // Type spellings the generated module writes, and the name a script gives the
+    // type of its `state` block.
+    "State",
     "Data",
     "Html",
     "PageError",

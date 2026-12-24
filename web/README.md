@@ -262,6 +262,9 @@ Architecture, host-side:
   always does. An event that does not bubble (`focus`, `mouseenter`) reaches its
   own element alone. An event a render causes is handled after that render.
   [`std/event`](../std/event.vyrn) has what each kind of event carries.
+- **component state:** a `.vyx` component's `state` block is kept per copy in
+  [`std/viewstate`](../std/viewstate.vyrn), and `patchView` drops the state of a copy
+  the new view leaves out.
 - **subscriptions:** the app may export `vyrnSubs()` (= `subscribeTo(subs())`) of
   `Sub = Every(ms, run) | Keydown(key, run)`; the host reconciles the names it gets
   after each render: appeared wire, disappeared unwire.

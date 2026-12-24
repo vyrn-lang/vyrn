@@ -1,14 +1,14 @@
 census	count
-roots	518
+roots	519
 roots that do not check	30
 members BoolLambda	5
-members Condition	4318
+members Condition	4347
 members KeyBlockLambda	3
 members KeyLambda	74
 members MoreStatements	19
 members OneReturn	74
-unfit Bool functions Effect	13
-unfit Bool functions Loop	89
+unfit Bool functions Effect	14
+unfit Bool functions Loop	90
 unfit Bool functions Switch	37
 unfit Bool functions Writes	15
 unfit lambdas Effect	1
@@ -74,16 +74,16 @@ key and other lambdas, across the corpus: L2 pairs	38
 key and other lambdas, across the corpus: most atoms at L2	0
 key and other lambdas, across the corpus: most diagram nodes at L2	0
 key and other lambdas, across the corpus: decided at L2 by step Whole	77
-conditions, within one function: members	4318
-conditions, within one function: L0 identities	4153
-conditions, within one function: L0 pairs	218
+conditions, within one function: members	4347
+conditions, within one function: L0 identities	4181
+conditions, within one function: L0 pairs	219
 conditions, within one function: L0 complement pairs	3
-conditions, within one function: L1 identities	4153
-conditions, within one function: L1 pairs	218
+conditions, within one function: L1 identities	4181
+conditions, within one function: L1 pairs	219
 conditions, within one function: L1 complement pairs	25
-conditions, within one function: L2 identities	4152
-conditions, within one function: L2 pairs	219
+conditions, within one function: L2 identities	4180
+conditions, within one function: L2 pairs	220
 conditions, within one function: L2 complement pairs	41
 conditions, within one function: most atoms at L2	14
 conditions, within one function: most diagram nodes at L2	30
-conditions, within one function: decided at L2 by step Whole	4318
+conditions, within one function: decided at L2 by step Whole	4347

@@ -17,6 +17,7 @@
 
 import { Attr, Html, diff, el, htmlJson, on, patchJson, text } from "std/html"
 import { EventData, EventHandler, KeyEvent, keyOf, onInput, onPlain, runHandler } from "std/event"
+import { dropUnshown } from "std/viewstate"
 import { assert, assertEq } from "std/assert"
 
 /// What a view listens to beside its own elements: `Every(ms, run)` runs every `ms`
@@ -40,10 +41,12 @@ let mut prevented: Bool = false
 /// [`subscribeTo`] gave for it, and the path is empty.
 type Fired = { event: String, path: Array<Int64>, bubbles: Bool, data: EventData }
 
-/// Makes `next` the view and returns the ops that take the page to it, as JSON.
+/// Makes `next` the view and returns the ops that take the page to it, as JSON. A
+/// component that `next` leaves out loses its state.
 export fn patchView(next: consume Html) -> String {
     let ops = patchJson(diff(shown, next))
     shown = next
+    dropUnshown()
     return ops
 }
 
