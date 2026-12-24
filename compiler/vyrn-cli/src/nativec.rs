@@ -1,17 +1,20 @@
 //! The native route's cache under `~/.vyrn/cache/native/<key>/`.
 //!
-//! Four kinds of file do not depend on the program: wabt's two runtime
-//! objects, the WASI host object, the outbound-request client a module that
-//! sends requests links, and a precompiled header of wasm-rt, libc and simde. Compiling them again costs about 0.8 s of a 1.2 s build, so
-//! [`Native::open`] keys a directory on everything that can change one of
-//! them, and each entry is built once.
-//!
-//! The key hashes the full `clang --version`, the wasm2c version, simde's
+//! [`Native::open`] keys a directory on everything that every object depends
+//! on: the full `clang --version`, the wasm2c version, simde's
 //! `simde-common.h`, every flag, the header text, and every `wasm-rt*` file of
 //! wabt's `include/` and runtime directories. A changed input is a new
-//! directory, so a stale entry cannot be found. The host object also depends
-//! on the program's header (`w2c_prog`'s layout), so its name hashes the host
-//! text and that header.
+//! directory, so a stale entry cannot be found. A directory no build opens for
+//! seven days is removed (`manifest::marked_dir`).
+//!
+//! The directory holds a precompiled header of wasm-rt, libc and simde, wabt's
+//! two runtime objects, the outbound-request client, and each program's own
+//! objects. An object of a program is named by the hash of its whole C text,
+//! so equal text compiles once. A `prog-<hash>.objs` list names the objects of
+//! one wasm module, so a module built before runs neither wasm2c nor clang's
+//! compiler; the link always runs, because its inputs include the system's
+//! libraries. The programs' entries keep to [`PROGRAMS_CAP`], least recently
+//! used first.
 //!
 //! An entry is written to a temporary name and renamed, so a concurrent build
 //! reads a whole file or none. A `.sum` file beside each entry records its
@@ -20,7 +23,8 @@
 //! it includes, as clang's dependency file `pre.h.d` lists them, because clang
 //! refuses a precompiled header once one of them has a new mtime. It is not
 //! hashed, because that costs more than the build saves; a flipped bit in it is
-//! caught only by clang, which rejects a malformed header.
+//! caught only by clang, which rejects a malformed header. The same `.sum`
+//! keys each program's objects, because they include those headers.
 
 use super::{native_compile_flags, show_path, NativeTarget};
 use std::path::{Path, PathBuf};
@@ -32,10 +36,26 @@ const PCH_H: &str = "#include <assert.h>\n#include <math.h>\n#include <stdarg.h>
 #include <stddef.h>\n#include <string.h>\n#include <stdlib.h>\n#include \"wasm-rt.h\"\n\
 #include <simde/wasm/simd128.h>\n";
 
+/// What the programs' entries of one directory may hold together, in bytes.
+/// `site/export.vyrn`, the largest program here, takes 2.6 MB.
+const PROGRAMS_CAP: u64 = 256 << 20;
+
+/// How long an entry is safe from [`prune`]: a peer that found it may
+/// still link it.
+const IN_USE: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
+/// The objects of one program, in link order.
+pub struct Objects {
+    pub paths: Vec<PathBuf>,
+    /// Whether the module sends requests, so the link needs [`Native::net`].
+    pub sends: bool,
+}
+
 /// One cache directory and the flags its entries were built with.
 pub struct Native {
     clang: PathBuf,
     flags: Vec<String>,
+    wasm2c: PathBuf,
     runtime: PathBuf,
     dir: PathBuf,
 }
@@ -103,12 +123,14 @@ impl Native {
                 part(&read(&dir.join(&n))?);
             }
         }
-        let dir = vyrn_frontend::manifest::native_cache_dir().join(&sha256_hex(&key)[..32]);
+        let root = vyrn_frontend::manifest::native_cache_dir();
+        let dir = vyrn_frontend::manifest::marked_dir(&root, &sha256_hex(&key));
         std::fs::create_dir_all(&dir)
             .map_err(|e| eprintln!("error: cannot create {}: {e}", dir.display()))?;
         Ok(Native {
             clang: clang.to_path_buf(),
             flags,
+            wasm2c: w2c.exe.clone(),
             runtime: w2c.runtime.clone(),
             dir,
         })
@@ -130,7 +152,7 @@ impl Native {
         }
         place_header(&h)?;
         let fresh = self.dir.join(format!("pre.h.d.{}", tmp_suffix()));
-        let built = self.build("pre.h.pch", &Sum::Headers(&fresh), |c| {
+        let built = self.build("pre.h.pch", &Sum::Headers(&fresh), None, |c| {
             c.arg("-c").arg("-x").arg("c-header").arg(&h);
             c.arg("-MD").arg("-MT").arg("pch").arg("-MF").arg(&fresh);
         });
@@ -149,24 +171,103 @@ impl Native {
         )
     }
 
-    /// Returns the object of the WASI host, `host_c` with the text `text`.
-    ///
-    /// The host reads `w2c_prog` from the program's `header`, so the name
-    /// hashes the header too, less the include guard that names the program.
-    pub fn host(
-        &self,
-        host_c: &Path,
-        text: &str,
-        header: &str,
-        define: &str,
-    ) -> Result<PathBuf, ()> {
-        let mut k = text.as_bytes().to_vec();
-        for line in header.lines().filter(|l| !l.contains("_W2C_H_GENERATED_")) {
-            k.push(b'\n');
-            k.extend(line.as_bytes());
+    /// Returns the objects of `module`, the program's wasm: its own code and
+    /// the WASI host written for it.
+    pub fn program(&self, module: &[u8]) -> Result<Objects, ()> {
+        let pch = self.pch()?;
+        // Headers that cannot be listed get a key no other build has.
+        let deps = self.dir.join("pre.h.d");
+        let headers = digest(&pch, &Sum::Headers(&deps)).unwrap_or_else(tmp_suffix);
+        let headers = headers.as_bytes();
+        let list = {
+            let id = vyrn_frontend::gen::compiler_identity();
+            named("prog", &[id.as_bytes(), headers, module]) + ".objs"
+        };
+        if let Some(hit) = self.listed(&list) {
+            return Ok(hit);
         }
-        let name = format!("host-{}.o", &sha256_hex(&k)[..32]);
-        self.object(&name, &show_path(host_c), &[define])
+        let (text, host, sends) = self.translated(module)?;
+        let stem = named("part", &[headers, text.as_bytes()]);
+        let mut paths = vec![self.compiled(&stem, &text, &["-include-pch", &show_path(&pch)])?];
+        let stem = named("host", &[headers, host.as_bytes()]);
+        paths.push(self.compiled(&stem, &host, &[])?);
+        let mut text = format!("{sends}\n");
+        for p in &paths {
+            text.push_str(&p.file_name().unwrap_or_default().to_string_lossy());
+            text.push('\n');
+        }
+        // A list that does not land costs the next build its compile.
+        let _ = vyrn_frontend::manifest::write_whole(&self.dir.join(list), text.as_bytes());
+        prune(&self.dir, PROGRAMS_CAP, IN_USE);
+        Ok(Objects { paths, sends })
+    }
+
+    /// The objects the list `name` holds, while every one of them is whole.
+    fn listed(&self, name: &str) -> Option<Objects> {
+        let path = self.dir.join(name);
+        let text = std::fs::read_to_string(&path).ok()?;
+        let mut lines = text.lines();
+        let sends = lines.next()?.parse().ok()?;
+        let paths = lines
+            .map(|n| self.hit(n, &Sum::Hash))
+            .collect::<Option<Vec<_>>>()?;
+        touch(&path);
+        (!paths.is_empty()).then_some(Objects { paths, sends })
+    }
+
+    /// Runs wasm2c on `module` and returns the program's C, the
+    /// host's C, and whether the module sends requests.
+    fn translated(&self, module: &[u8]) -> Result<(String, String, bool), ()> {
+        let tmp = std::env::temp_dir().join(format!("vyrn-w2c-{}", tmp_suffix()));
+        std::fs::create_dir_all(&tmp)
+            .map_err(|e| eprintln!("error: cannot create {}: {e}", tmp.display()))?;
+        let c = self.wasm2c(module, &tmp);
+        let _ = std::fs::remove_dir_all(&tmp);
+        let c = c?;
+        let host = vyrn_codegen::toolchain::wasi_host_c(&c.header);
+        let sends = vyrn_codegen::toolchain::sends_requests(&c.header);
+        Ok((c.text(), host, sends))
+    }
+
+    fn wasm2c(&self, module: &[u8], tmp: &Path) -> Result<W2c, ()> {
+        let wasm = tmp.join("prog.wasm");
+        std::fs::write(&wasm, module)
+            .map_err(|e| eprintln!("error: cannot write {}: {e}", wasm.display()))?;
+        // The module name fixes the C names the host calls (`w2c_prog`,
+        // `wasm2c_prog_instantiate`, `w2c_prog_0x5Fstart`).
+        let st = Command::new(&self.wasm2c)
+            .args(["-n", "prog"])
+            .arg(&wasm)
+            .arg("-o")
+            .arg(tmp.join("prog.c"))
+            .status();
+        match st {
+            Ok(s) if s.success() => {}
+            Ok(s) => {
+                eprintln!("error: wasm2c exited with {s}");
+                return Err(());
+            }
+            Err(e) => {
+                eprintln!(
+                    "error: failed to run wasm2c ({}): {e}",
+                    self.wasm2c.display()
+                );
+                return Err(());
+            }
+        }
+        let text = |name: &str| {
+            let text = String::from_utf8(read(&tmp.join(name))?)
+                .map_err(|e| eprintln!("error: wasm2c wrote {name}: {e}"))?;
+            Ok(if cfg!(all(windows, target_arch = "x86_64")) {
+                vyrn_codegen::toolchain::sysv_multi_returns(&text)
+            } else {
+                text
+            })
+        };
+        Ok(W2c {
+            header: text("prog.h")?,
+            code: text("prog.c")?,
+        })
     }
 
     /// Returns what a module that sends requests links beside its host: the client
@@ -203,17 +304,23 @@ impl Native {
         Ok(vec![net, roots, lib])
     }
 
-    /// Returns the object `<stem>.o` of the C source `text`, which is written beside it
-    /// only when the object is built.
+    /// Returns the object `<stem>.o` of the C source `text`. Clang reads the
+    /// text from a pipe, so the object names no path. Under
+    /// `VYRN_DEBUG_SYMBOLS` it reads `<stem>.c`, which stays for a debugger.
     fn compiled(&self, stem: &str, text: &str, extra: &[&str]) -> Result<PathBuf, ()> {
         let name = format!("{stem}.o");
         if let Some(hit) = self.hit(&name, &Sum::Hash) {
             return Ok(hit);
         }
-        let src = self.dir.join(format!("{stem}.c"));
-        place_file(&src, text.as_bytes())?;
-        self.build(&name, &Sum::Hash, |c| {
-            c.arg("-c").arg(show_path(&src)).args(extra);
+        if std::env::var_os("VYRN_DEBUG_SYMBOLS").is_some() {
+            let src = self.dir.join(format!("{stem}.c"));
+            place_file(&src, text.as_bytes())?;
+            return self.build(&name, &Sum::Hash, None, |c| {
+                c.args(extra).arg("-c").arg(show_path(&src));
+            });
+        }
+        self.build(&name, &Sum::Hash, Some(text), |c| {
+            c.args(extra).args(["-x", "c", "-c", "-"]);
         })
     }
 
@@ -232,7 +339,7 @@ impl Native {
         if let Some(hit) = self.hit(name, &Sum::Hash) {
             return Ok(hit);
         }
-        self.build(name, &Sum::Hash, |c| {
+        self.build(name, &Sum::Hash, None, |c| {
             c.arg("-c").arg(src).args(extra);
         })
     }
@@ -240,14 +347,25 @@ impl Native {
     /// Returns the entry `name` if it matches its `.sum`.
     fn hit(&self, name: &str, how: &Sum) -> Option<PathBuf> {
         let path = self.dir.join(name);
-        let sum = std::fs::read_to_string(self.dir.join(format!("{name}.sum"))).ok()?;
-        (digest(&path, how)? == sum).then_some(path)
+        let sum = std::fs::read_to_string(sum_of(&path)).ok()?;
+        if digest(&path, how)? != sum {
+            return None;
+        }
+        touch(&path);
+        Some(path)
     }
 
     /// Compiles into a temporary beside the entry, then renames it into place.
+    /// Clang's standard input is `input`, when there is one.
     /// If the rename fails (a peer holds the file open on Windows), the
     /// temporary is the result: valid, and unshared.
-    fn build(&self, name: &str, how: &Sum, fill: impl FnOnce(&mut Command)) -> Result<PathBuf, ()> {
+    fn build(
+        &self,
+        name: &str,
+        how: &Sum,
+        input: Option<&str>,
+        fill: impl FnOnce(&mut Command),
+    ) -> Result<PathBuf, ()> {
         let (dest, tmp) = (
             self.dir.join(name),
             self.dir.join(format!("{name}.{}", tmp_suffix())),
@@ -255,7 +373,7 @@ impl Native {
         let mut c = self.cc();
         fill(&mut c);
         c.arg("-o").arg(&tmp);
-        match c.status() {
+        match fed(&mut c, input) {
             Ok(s) if s.success() => {}
             Ok(s) => {
                 eprintln!("error: clang exited with {s}");
@@ -276,12 +394,97 @@ impl Native {
         // rebuilds it.
         let sum_tmp = self.dir.join(format!("{name}.sum.{}", tmp_suffix()));
         if std::fs::write(&sum_tmp, sum).is_ok()
-            && std::fs::rename(&sum_tmp, self.dir.join(format!("{name}.sum"))).is_err()
+            && std::fs::rename(&sum_tmp, sum_of(&dest)).is_err()
         {
             let _ = std::fs::remove_file(&sum_tmp);
         }
         Ok(dest)
     }
+}
+
+/// The prefixes of the entries that belong to programs, which
+/// [`prune`] bounds.
+const PROGRAM_ENTRIES: [&str; 3] = ["prog-", "part-", "host-"];
+
+/// Removes the programs' least recently used entries in `dir` above `cap`
+/// bytes together, but none used within `in_use`. Every failure is ignored: a
+/// later build prunes again.
+fn prune(dir: &Path, cap: u64, in_use: std::time::Duration) {
+    let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    let mut entries: Vec<(std::time::SystemTime, u64, PathBuf)> = entries
+        .filter(|e| {
+            let name = e.file_name();
+            let name = name.to_string_lossy();
+            PROGRAM_ENTRIES.iter().any(|p| name.starts_with(p)) && !name.ends_with(".sum")
+        })
+        .filter_map(|e| {
+            let m = e.metadata().ok()?;
+            Some((m.modified().ok()?, m.len(), e.path()))
+        })
+        .collect();
+    entries.sort();
+    let mut held: u64 = entries.iter().map(|(_, len, _)| len).sum();
+    for (used, len, path) in entries {
+        if held <= cap || used.elapsed().unwrap_or_default() < in_use {
+            break;
+        }
+        held -= len;
+        let _ = std::fs::remove_file(sum_of(&path));
+        let _ = std::fs::remove_file(&path);
+    }
+}
+
+/// The C wasm2c wrote for one module.
+struct W2c {
+    header: String,
+    code: String,
+}
+
+impl W2c {
+    /// The program's C, self-contained: its hash is its object's key, so it
+    /// includes nothing of wasm2c's by name.
+    fn text(&self) -> String {
+        self.code.replacen("#include \"prog.h\"", &self.header, 1)
+    }
+}
+
+/// `<kind>-<hash>`, where the hash covers each of `parts` with its length.
+fn named(kind: &str, parts: &[&[u8]]) -> String {
+    let mut key = Vec::new();
+    for p in parts {
+        key.extend((p.len() as u64).to_le_bytes());
+        key.extend(*p);
+    }
+    format!("{kind}-{}", &sha256_hex(&key)[..32])
+}
+
+/// The path of the `.sum` file of the entry at `path`.
+fn sum_of(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(".sum");
+    PathBuf::from(name)
+}
+
+/// Marks the entry at `path` as used now, for [`prune`]. A failure
+/// only makes the entry look older.
+fn touch(path: &Path) {
+    if let Ok(f) = std::fs::File::options().append(true).open(path) {
+        let _ = f.set_modified(std::time::SystemTime::now());
+    }
+}
+
+/// Runs `c` with `input` as its standard input, or with its own.
+fn fed(c: &mut Command, input: Option<&str>) -> std::io::Result<std::process::ExitStatus> {
+    use std::io::Write;
+    let Some(input) = input else {
+        return c.status();
+    };
+    let mut child = c.stdin(std::process::Stdio::piped()).spawn()?;
+    // A clang that fails early closes the pipe; its exit status reports that.
+    if let Some(mut pipe) = child.stdin.take() {
+        let _ = pipe.write_all(input.as_bytes());
+    }
+    child.wait()
 }
 
 /// rustls-ffi's static library, its header and the roots of `webpki-root-certs` as PEM, as
@@ -414,6 +617,40 @@ mod tests {
         let deps = "pch: C:/a\\ b/pre.h \\\r\n  C:\\x\\wasm-rt.h \\\n /s/simd128.h\n";
         let want = ["C:/a b/pre.h", "C:\\x\\wasm-rt.h", "/s/simd128.h"];
         assert_eq!(headers(deps), want);
+    }
+
+    #[test]
+    fn pruning_removes_the_least_recently_used_program_entries() {
+        let pre = scratch("prune");
+        let dir = pre.parent().unwrap();
+        let hour = std::time::Duration::from_secs(60 * 60);
+        let entries = [
+            ("wasm-rt-impl.o", 9),
+            ("part-old.o", 8),
+            ("host-mid.o", 7),
+            ("part-new.o", 6),
+            ("part-now.o", 0),
+        ];
+        for (name, hours) in entries {
+            let path = dir.join(name);
+            std::fs::write(sum_of(&path), "").unwrap();
+            let f = std::fs::File::create(&path).unwrap();
+            f.set_len(10).unwrap();
+            f.set_modified(std::time::SystemTime::now() - hour * hours)
+                .unwrap();
+        }
+        let left = |cap| {
+            prune(dir, cap, hour);
+            entries.map(|(name, _)| {
+                let path = dir.join(name);
+                assert_eq!(path.exists(), sum_of(&path).exists(), "{name}");
+                path.exists()
+            })
+        };
+        assert_eq!(left(40), [true; 5]);
+        assert_eq!(left(20), [true, false, false, true, true]);
+        assert_eq!(left(0), [true, false, false, false, true]);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -3994,7 +3994,7 @@ import {{ benchOne }} from \"std/bench\"
         let _ = std::fs::remove_dir_all(&dir);
         return Err(ExitCode::FAILURE);
     }
-    // `VYRN_BENCH_KEEP` leaves the temp dir (the wasm, the C, the binary) for a
+    // `VYRN_BENCH_KEEP` leaves the temp dir (the wasm, the binary) for a
     // debugger: a binary that faults dies before its report line.
     let keep = std::env::var_os("VYRN_BENCH_KEEP").is_some();
     let cleanup = |dir: &std::path::Path| {
@@ -6608,8 +6608,7 @@ fn wasm_opt(start: &Path, wasm: &Path) -> Result<(), ()> {
 /// with the WASI host and wabt's wasm-rt into an executable. Under `optimize`
 /// the module passes through [`wasm_opt`] first.
 ///
-/// The intermediate files stay beside the output for inspection: `<out>.wasm`,
-/// `<out>.w2c.c`, `<out>.w2c.h`, `<out>.host.c`.
+/// The module stays beside the output as `<out>.wasm`.
 fn build_wasm2c(
     path: &str,
     program: &vyrn_frontend::ast::Program,
@@ -6652,7 +6651,7 @@ fn build_wasm2c(
         }
     };
 
-    let bytes = match vyrn_codegen::direct::compile(program, world) {
+    let mut bytes = match vyrn_codegen::direct::compile(program, world) {
         Ok(b) => b,
         Err(e) => {
             eprintln!("error: {e}");
@@ -6661,105 +6660,27 @@ fn build_wasm2c(
     };
     let out = PathBuf::from(out_path);
     let wasm_path = out.with_extension("wasm");
-    let c_path = out.with_extension("w2c.c");
-    let host_path = out.with_extension("host.c");
-    let write = |p: &Path, data: &[u8]| -> bool {
-        if let Err(e) = std::fs::write(p, data) {
-            eprintln!("error: cannot write {}: {e}", p.display());
-            return false;
-        }
-        true
-    };
-    if !write(&wasm_path, &bytes) {
-        return Err(());
-    }
+    std::fs::write(&wasm_path, &bytes)
+        .map_err(|e| eprintln!("error: cannot write {}: {e}", wasm_path.display()))?;
     if optimize {
         wasm_opt(&start, &wasm_path)?;
+        bytes = std::fs::read(&wasm_path)
+            .map_err(|e| eprintln!("error: cannot read {}: {e}", wasm_path.display()))?;
     }
-    // The module name fixes the C names the host calls (`w2c_prog`,
-    // `wasm2c_prog_instantiate`, `w2c_prog_0x5Fstart`); wasm2c would otherwise
-    // take it from the output file's name.
-    let st = Command::new(&w2c.exe)
-        .arg("-n")
-        .arg("prog")
-        .arg(&wasm_path)
-        .arg("-o")
-        .arg(&c_path)
-        .status();
-    match st {
-        Ok(s) if s.success() => {}
-        Ok(s) => {
-            eprintln!("error: wasm2c exited with {s}");
-            return Err(());
-        }
-        Err(e) => {
-            eprintln!("error: failed to run wasm2c ({}): {e}", w2c.exe.display());
-            return Err(());
-        }
-    }
-    if cfg!(all(windows, target_arch = "x86_64")) {
-        let c = match std::fs::read_to_string(&c_path) {
-            Ok(s) => s,
-            Err(e) => {
-                eprintln!("error: cannot read {}: {e}", c_path.display());
-                return Err(());
-            }
-        };
-        if !write(
-            &c_path,
-            vyrn_codegen::toolchain::sysv_multi_returns(&c).as_bytes(),
-        ) {
-            return Err(());
-        }
-    }
-    // The host is written from wasm2c's header: the `vyrn` import namespace is
-    // per program. See `toolchain::wasi_host_c`.
-    let h_path = out.with_extension("w2c.h");
-    let header = match std::fs::read_to_string(&h_path) {
-        Ok(s) => s,
-        Err(e) => {
-            eprintln!("error: cannot read {}: {e}", h_path.display());
-            return Err(());
-        }
-    };
-    let host_text = vyrn_codegen::toolchain::wasi_host_c(&header);
-    if !write(&host_path, host_text.as_bytes()) {
-        return Err(());
-    }
-
-    // The header is included by its bare name: the host sits beside it, and a
-    // full path would put backslashes into a C string literal.
-    let h_name = h_path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let hdr_def = format!("-DVYRN_W2C_HEADER=\"{h_name}\"");
-    // Only the program's own C file compiles here; the rest is cached. See
-    // `nativec`.
     let native = nativec::Native::open(&clang, &w2c, &simde, native_target)?;
-    let pch = native.pch()?;
-    // The link order of the single clang call this replaced; it fixes where
-    // the program's functions land.
-    let mut objs = vec![
-        native.host(&host_path, &host_text, &header, &hdr_def)?,
-        native.runtime("wasm-rt-impl")?,
-        native.runtime("wasm-rt-mem-impl")?,
-    ];
+    let nativec::Objects { paths, sends } = native.program(&bytes)?;
+    let stage = vyrn_frontend::manifest::stage_beside(&out);
+    // The link order fixes where the program's functions land.
+    let mut cmd = native.cc();
+    cmd.args(&paths)
+        .arg(native.runtime("wasm-rt-impl")?)
+        .arg(native.runtime("wasm-rt-mem-impl")?);
     // Only a module that sends requests links the client, so every other program links what
     // it linked before `std/fetch` existed.
-    let sends = vyrn_codegen::toolchain::sends_requests(&header);
     if sends {
-        objs.extend(native.net(trusted_test_root()?.as_deref())?);
+        cmd.args(native.net(trusted_test_root()?.as_deref())?);
     }
-    let stage = vyrn_frontend::manifest::stage_beside(&out);
-    let mut cmd = native.cc();
-    cmd.arg("-include-pch")
-        .arg(&pch)
-        .arg(&c_path)
-        .args(&objs)
-        .arg("-o")
-        .arg(&stage)
-        .arg(&hdr_def);
+    cmd.arg("-o").arg(&stage);
     native_link_flags(&mut cmd, sends);
     let linked = match cmd.status() {
         Ok(s) if s.success() => Ok(()),

@@ -7,8 +7,8 @@
    Each import does what `vyrn-cli/src/wasmrun.rs` does, byte for byte, because
    `tests/route.rs` compares this binary's stdout, stderr and exit code with the
    wasm engine's on every corpus program. Where a choice has a reason it is
-   written beside the code. `VYRN_W2C_HEADER` is the header wasm2c wrote; the
-   driver defines it. The module name is `prog`, fixed by the driver too. */
+   written beside the code. `toolchain::wasi_host_c` puts the header wasm2c
+   wrote at its marker line. The module name is `prog`, fixed by the driver. */
 #ifdef _WIN32
 #define _CRT_SECURE_NO_WARNINGS
 #define _CRT_NONSTDC_NO_DEPRECATE
@@ -41,7 +41,7 @@
 #endif
 #include "wasm-rt.h"
 #include "wasm-rt-impl.h"
-#include VYRN_W2C_HEADER
+/* @VYRN_W2C_HEADER@ */
 
 /* WASI preview1 errno values and flag bits, by name, from the witx. */
 #define E_SUCCESS 0
