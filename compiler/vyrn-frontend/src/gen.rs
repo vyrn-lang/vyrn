@@ -751,10 +751,17 @@ pub fn gen_scoped_path(
             crate::loader::normalize(&joined)
         }
     };
-    let ok = allowed
-        .iter()
-        .any(|root| resolved == *root || resolved.starts_with(&format!("{root}/")));
-    if !ok {
+    // The working directory's own key is empty: a path lies under it unless it is
+    // absolute or starts with `..`.
+    let inside = |root: &String| match root.is_empty() {
+        true => {
+            !crate::audience::is_absolute(&resolved)
+                && resolved != ".."
+                && !resolved.starts_with("../")
+        }
+        false => resolved == *root || resolved.starts_with(&format!("{root}/")),
+    };
+    if !allowed.iter().any(inside) {
         return Err(format!(
             "generator read `{arg}` escapes its declared inputs ({}) \u{2014} a generator may only \
              read under its constant path arguments",
@@ -1391,6 +1398,24 @@ mod tests {
         assert!(app_path("/home/me/app", &[], "std/kit/Btn.vyx", &key).is_err());
         assert!(scoped("std/kit/../secret.vyrn").is_err());
         assert!(scoped("std/kitten").is_err());
+    }
+
+    /// `"."` written in a file of the working directory, or `".."` one below it, names a
+    /// root with an empty key.
+    #[test]
+    fn the_working_directory_is_an_input_root() {
+        let root = [String::new()];
+        assert_eq!(
+            gen_scoped_path("", &root, &[], "./theme.json").unwrap(),
+            "theme.json"
+        );
+        assert_eq!(
+            gen_scoped_path("client", &root, &[], "../theme.json").unwrap(),
+            "theme.json"
+        );
+        assert!(gen_scoped_path("", &root, &[], "../theme.json").is_err());
+        assert!(gen_scoped_path("client", &root, &[], "../..").is_err());
+        assert!(gen_scoped_path("", &root, &[], "/etc/passwd").is_err());
     }
 
     /// Two builds of one size written inside the slack differ by their bytes.

@@ -4833,6 +4833,10 @@ fn gen_call<'a>(
     let mut aliased: Vec<(String, String)> = Vec::new();
     for c in consts {
         if let crate::consteval::ConstVal::Str(s) = c {
+            // Empty text names no path, and its key would be the importer's directory.
+            if s.is_empty() {
+                continue;
+            }
             allowed.push(join_dir(s));
             if !s.ends_with(".vyrn") && !s.ends_with(".json") {
                 allowed.push(join_dir(&format!("{s}.vyrn")));
