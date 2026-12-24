@@ -515,7 +515,7 @@ pub fn dec_eq_type(s: &mut Session, ty: ExprId) -> Option<ExprId> {
         return None;
     };
     let st = s.store();
-    let eq = st.name("Eq");
+    let eq = st.name(vyrn_logic::EQ);
     let eq = st.cnst(eq, &[l]);
     let (a, b) = (st.bvar(1), st.bvar(0));
     let eq = st.apps(eq, &[ty, a, b]);
@@ -1165,6 +1165,15 @@ impl Prover<'_> {
                 let sort = self.sort_of(g, at)?;
                 if self.s.store().level_is_zero(sort) {
                     continue;
+                }
+                // A type gives the decision of its own `==`.
+                if let Expr::Pi(ty, _) = self.s.store().node(at) {
+                    if dec_eq_type(&mut self.s, ty) == Some(at) {
+                        if let Some(dec) = dec_eq(&mut self.s, ty) {
+                            m.matches(self.s.store(), x, dec);
+                            continue;
+                        }
+                    }
                 }
                 for &(_, hx) in &g.hyps {
                     let t = self.s.infer(hx);

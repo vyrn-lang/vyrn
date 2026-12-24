@@ -408,6 +408,7 @@ compiler/vyrn-cli/tests/check/a_tactic_names_its_own_modules_function_first.vyrn
 compiler/vyrn-cli/tests/check/a_task_in_module_state_is_refused.vyrn	0	cbf29ce484222325	20	19	876557483765d33b
 compiler/vyrn-cli/tests/check/a_test_word_before_no_string_is_no_declaration.vyrn	4	9b61c25026178c52	20	20	00f2e0260c5e82ef
 compiler/vyrn-cli/tests/check/a_theorem_cites_a_theorem_an_imported_impl_proves.vyrn	0	cbf29ce484222325	20	19	af06a1622fe99af3
+compiler/vyrn-cli/tests/check/a_theorem_over_a_decided_type_applies_at_a_type_of_its_own_equality.vyrn	0	cbf29ce484222325	20	19	07566ebdc882739e
 compiler/vyrn-cli/tests/check/a_theorem_quantifies_over_a_fixed_width_integer.vyrn	0	cbf29ce484222325	20	20	ef1eabc27a2a4fee
 compiler/vyrn-cli/tests/check/a_theorem_reads_a_function_parameter_a_lambda_and_a_forall.vyrn	0	cbf29ce484222325	20	18	52f386a2b73a1ddb
 compiler/vyrn-cli/tests/check/a_theorem_reads_a_record_and_an_option_of_the_program.vyrn	0	cbf29ce484222325	20	18	8a79d560431f6759
@@ -1779,6 +1780,7 @@ examples/protocol_scalar.vyrn	0	cbf29ce484222325	20	18	3d7b019f05a9a083
 examples/protocolcall.vyrn	0	cbf29ce484222325	20	17	c0ada2553d07c2fc
 examples/protoplace.vyrn	0	cbf29ce484222325	20	16	4502c46524c62369
 examples/protorec.vyrn	0	cbf29ce484222325	20	18	1a0f77b817c331ed
+examples/quotient.vyrn	0	cbf29ce484222325	20	15	2ee08ee762f1e180
 examples/recdepth.vyrn	0	cbf29ce484222325	20	14	427b7204a829ed7d
 examples/record.vyrn	0	cbf29ce484222325	20	16	5764682cf0f4cf8d
 examples/record_literal_parameter_apart_from_the_callers.vyrn	0	cbf29ce484222325	20	16	49de1c2386ef4123
@@ -1956,11 +1958,12 @@ site/guide/text.vyrn	0	cbf29ce484222325	20	16	0fdc1f5c9b204738
 site/guide/validated.vyrn	0	cbf29ce484222325	20	17	d1e850aad57527a3
 site/markup.vyrn	0	cbf29ce484222325	20	19	8e2dd4dc99721422
 std/args.vyrn	0	cbf29ce484222325	20	13	6801cc8382c9747d
-std/arith.vyrn	0	cbf29ce484222325	20	19	23ed28b521c1609b
+std/arith.vyrn	0	cbf29ce484222325	20	20	1414f2a675d5df2a
 std/arrayprotocols.vyrn	0	cbf29ce484222325	20	20	573126337de6c3b7
 std/arrays.vyrn	0	cbf29ce484222325	20	20	ab9625f5f81c5ed8
 std/assert.vyrn	0	cbf29ce484222325	20	17	dc8b6459388553eb
 std/bench.vyrn	0	cbf29ce484222325	20	16	c84af741bbe55406
+std/bodymodel.vyrn	0	cbf29ce484222325	20	18	2e4729784348df9a
 std/builtins.vyrn	0	cbf29ce484222325	20	19	c630867fe617d09c
 std/cli.vyrn	0	cbf29ce484222325	20	17	bf7bcf76372cc51a
 std/code.vyrn	0	cbf29ce484222325	20	17	6863376301ef9d30

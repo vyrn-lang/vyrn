@@ -8471,7 +8471,7 @@ fn a_proved_module_refuses_a_clause_a_byte_element_breaks() {
         .unwrap();
     let err = norm(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "{err}");
-    let says = "3:11: the proof of `byteAt` does not hold: `omega; bounds` finds no polynomial proof of `result`, at the goal `-xs.length + 9223372036854775807 >= 0, xs.length >= 0, -i + xs.length >= 1, i >= 0 |- -xs[i] + 254 >= 0`\n";
+    let says = "3:11: the proof of `byteAt` does not hold: `omega; bounds` finds no polynomial proof of `result`, at the goal `i >= 0, -i + xs.length >= 1, xs.length >= 0, xs[i] >= 0, -xs[i] + 255 >= 0 |- -xs[i] + 254 >= 0`\n";
     assert!(err.contains(says), "{err}");
 }
 
@@ -8489,7 +8489,7 @@ fn a_proved_module_refuses_a_read_past_the_end() {
     let says = "the proof of `countBelow` does not hold: `omega` finds no linear proof of \
                 `index`, at the goal ";
     assert!(err.contains(says), "{err}");
-    assert!(err.contains("|- -i + xs.length >= 1`\n"), "{err}");
+    assert!(err.contains("|- xs.length - i >= 1`\n"), "{err}");
 }
 
 /// A loop invariant's quantifier is a goal of the proof, so a loop that
@@ -8507,7 +8507,7 @@ fn a_proved_module_refuses_a_quantified_invariant_the_loop_breaks() {
                 of `loop.keeps`, at the goal ";
     assert!(err.contains(says), "{err}");
     assert!(
-        err.contains("|- all(k in 0..i + 1, xs[i] - xs[k] >= 0)`"),
+        err.contains("k >= 0, i - k >= 0 |- xs[i] - xs[k] >= 0`"),
         "{err}"
     );
 }
@@ -8526,7 +8526,10 @@ fn a_proved_module_refuses_a_store_that_breaks_a_quantified_invariant() {
     let says = "the proof of `fill` does not hold: `omega; bounds` finds no polynomial proof \
                 of `loop.keeps`, at the goal ";
     assert!(err.contains(says), "{err}");
-    assert!(err.contains("(i - k >= 0 ==> n >= 0)"), "{err}");
+    assert!(
+        err.contains("k >= 0, i - k >= 0 |- n - xs[k] >= 0`"),
+        "{err}"
+    );
 }
 
 /// The model keeps a record's fields one slot each, so a sampled call

@@ -670,7 +670,7 @@ fn once_each(sources: &mut Vec<StoredSource>) {
     sources.retain(|_| keep.next().unwrap_or(false));
 }
 
-const N_LEAVES: usize = 12;
+const N_LEAVES: usize = 13;
 
 /// The types an entry codes as their tag alone, the tag being the index.
 const LEAVES: [Type; N_LEAVES] = [
@@ -686,6 +686,7 @@ const LEAVES: [Type; N_LEAVES] = [
     Type::Unit,
     Type::Logger,
     Type::Never,
+    Type::PROP,
 ];
 
 /// The tags of the other types an entry holds, after [`LEAVES`].

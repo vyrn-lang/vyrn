@@ -1,0 +1,16 @@
+// A theorem over `K: Eq` takes K's decision as an argument. Where its claim
+// does not name the decision, `apply` at a type gives that type's own `==`.
+
+import { Nat } from "std/logic"
+
+theorem itself<K: Eq>(a: K) where a == a {
+    rfl
+}
+
+theorem numberItself(n: Nat) where n == n {
+    apply itself
+}
+
+fn main() -> Int64 {
+    return 0
+}

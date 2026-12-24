@@ -1022,6 +1022,10 @@ examples/protorec.vyrn	Crate.bump	yes	no, `self` is Crate, not an integer, Bool 
 examples/protorec.vyrn	Crate.label	yes	no, its effect set is alloc
 examples/protorec.vyrn	Box.grow	yes	no, `self` is Box, not an integer, Bool or a read array of one
 examples/protorec.vyrn	describe	yes	no, its effect set is alloc
+examples/quotient.vyrn	seventh	yes	yes, emulated Int64
+examples/quotient.vyrn	rest	yes	yes, emulated Int64
+examples/quotient.vyrn	half	no, it keeps a where clause check	no, it is not trap-free
+examples/quotient.vyrn	main	no, it calls `half`, which is not trap-free	no, its effect set is alloc, write-output
 examples/recdepth.vyrn	down	yes	no, it is recursive
 examples/recdepth.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/record.vyrn	greet	yes	no, `who` is Named, not an integer, Bool or a read array of one
@@ -2072,6 +2076,8 @@ std/bench.vyrn	formatDuration	yes	no, its effect set is alloc
 std/bench.vyrn	benchMeasure	no, it calls a function value	no, its effect set is alloc, clock
 std/bench.vyrn	benchOne	no, it calls `benchMeasure`, which is not trap-free	no, its effect set is alloc, write-output, clock
 std/bench.vyrn	benchJson	no, it calls `emit`, which is not trap-free	no, its effect set is alloc, trap
+std/bodymodel.vyrn	opposite	yes	yes, native
+std/bodymodel.vyrn	marked	yes	no, it is recursive
 std/cli.vyrn	cliIssueOf	yes	no, its effect set is alloc
 std/cli.vyrn	cliOptAt	yes	no, `opts` is Array<CliOpt>, not an integer, Bool or a read array of one
 std/cli.vyrn	readArgv	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap

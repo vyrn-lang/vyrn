@@ -515,29 +515,21 @@ The ignored test `init_rechecks` re-checks Lean's whole `Init` this way.
 `Env::check` checks a term against a type and adds nothing; `Env::whnf`
 evaluates a closed term.
 
-`vyrn-logic/logic/Logic.lean` is std/logic until Vyrn has theorem syntax:
-`Int64` over `Int` with wrapping operations, the toy fragment's expressions
-and statements, their run in a state-and-failure monad with fuel (`Run`,
-`Outcome`, `Run.loop`), `Triple`, polynomials
-`Poly` (a constant and one term per sorted monomial) with the certificate
-check `PCert.check`, the toy verifier `Toy.check` over polynomials with
-`toy_sound`. Lean elaborates it; `leanexport` writes `logic.ndjson` (every
-theorem), `toy.ndjson` (what a body's proof applies) and `base.ndjson` (the connectives, equality
-and decisions of Lean's own library that the elaborator and the tactics
-name). The test `std_logic_rechecks` re-checks each through the
-logic kernel, so their proofs are trusted only as far as the kernel is. The
-test `logicimages::each_image_is_the_checked_export` (vyrn-cli) first
-declares std/logic's linked types from their Vyrn source
-(`vyrn_lower::theorem::foundation`), then checks
-`toy.ndjson` over them and writes what its constants reach as `toy.image`
-(`vyrn_logic::image`). `base.image` is `base.ndjson` alone,
+Every theorem the compiler reads is written in Vyrn, under `std/`. What comes
+from Lean is `base.ndjson`, the connectives, equality and decisions of Lean's
+own library that the elaborator and the tactics name, which `leanexport`
+writes from `Init`. The test `the_base_rechecks` re-checks it through the
+logic kernel, and `the_base_is_the_export_of_init`, ignored because it needs
+Lean, fails while it differs from what Lean writes. The test
+`logicimages::each_image_is_the_checked_export` (vyrn-cli) writes the images
+the compiler embeds (`vyrn_logic::image`). `base.image` is `base.ndjson` alone,
 `proofs.image` is std/arith's theorems proved from its Vyrn source over
 `base.image`, `prove.image` is the same with each theorem by its statement
 alone and without the lemmas only std/arith's own proofs cite, `cert.image` holds
-only what its `followsOf` reaches, and `seq.image` is std/seqmodel's
-(`vyrn_lower::theorem::library`), so an image holds std/logic's `Nat` as
-Vyrn declares it, never Lean's; `each_link_is_its_vyrn_declaration` is the
-identity test that Lean's linked `Nat` is that declaration. A module
+only what its `followsOf` reaches, `seq.image` is std/seqmodel's and
+`body.image` std/bodymodel's (`vyrn_lower::theorem::library`), so an image
+holds std/logic's `Nat` as Vyrn declares it, never Lean's; the test
+`no_linked_type_comes_from_lean` fails if an export brings its own. A module
 `proofs.image` holds is proved over `base.image`, never over itself. A check
 reads `prove.image`, because it needs no proof's value; `vyrn emit-lean` and
 the list of a theorem's axioms read `proofs.image`. `prove.laws` lists what
@@ -588,7 +580,8 @@ siblings), and the kernel evaluates `decide` to `true` in
 An order `a < b` over `T` is the equation `T.less(a, b) == true`, and
 `a <= b` is `T.less(b, a) == false`, by `T`'s `Ord` impl; the logic has no
 other order. The kernel computes std/logic's `+`, `*`, `==` and `<` on
-literals (`vyrn_logic::NAT_OPS`), as it does Lean's. `Env::add` accepts a
+literals, and std/arith's difference of two (`vyrn_logic::NAT_OPS`), as it
+does Lean's. `Env::add` accepts a
 definition of such a name only where its defining equations hold, so the
 shortcut trusts nothing the definition does not say.
 The test `b1.rs` proves the
@@ -619,31 +612,38 @@ arguments. `simp` folds such a call back to the function, matching the
 recursor up to its minor premises. Any other `match` splits without
 recursing, and a call of a function from its own elaboration is refused.
 
-`vyrn_lower::model` is the model: `model::stmt` writes a core body of the
-toy fragment as a `Vyrn.Stmt` term, a deep embedding whose meaning is
-`Stmt.run` in std/logic. A slot is a `Vyrn.Word`, an integer in
-`[-2^63, 2^64)`, which holds a value of every integer width. The fragment
-is every body whose names are integers or `Bool` (a `Bool` is a slot
-holding 0 or 1), with lets, stores,
-integer and Boolean operators, `if`, loops, `break`, `continue`, `return`,
-traps and clause checks. `+`, `-` and `*` wrap into `Int64`; an operation
-whose result has another width, and every conversion, is
-`Vyrn.Ex.fit lo m e`: `e` wrapped into the `m` values from `lo`, its
-type's window, and its `fits` goal holds `e` in the window, so one
-constructor serves every width and signedness. A literal reads in the
-window of its type, taken from the slot it is set into, the name it is
-compared with or the clause atom's type, so a `UInt64` literal past
-`Int64` is itself; a negative literal whose type nothing names is outside
-the fragment. The model's states are typed: `model::Typing`
-(`Vyrn.Typing`) gives each slot's bounds and each array's elements' from
-the body's types, `Stmt.typed` checks that every set, store and push writes a
-value whose `Ex.winT` lies within its target's, and `Stmt.run_typed` proves
-that a run keeps a typed state typed, so `toy_sound` holds from every typed
-state and each goal takes the bounds of the atoms it reads as premises
-(`Typing.facts`), which a refusal leaves unsaid. `vcgen` drops a target's
-bounds where a write may leave them, until the body is typed. A value and a clause atom read as `Poly`; `*` of
-two locals is a monomial, so a body that multiplies has a model. A `PCert` scales premises
-and products of premises, and the residual must be a constant at least 0.
+`vyrn_lower::model` reads a core body as `model::Stmt`, and
+`vyrn_lower::bodyproof` writes that as a `Step` of std/bodymodel, a deep
+embedding in Vyrn. `run(w, p, s, f)` is what a run of the step `p` does from
+the state `s` where each loop has `f` turns: it is done, it traps, or it is
+out of turns. A `State` holds the words, the arrays and a clock that numbers
+the unknown values read. A `World` holds what no run writes: the relations,
+the calls' values, the value an overflowing operation gives, the unknown
+values, and which claims hold. `wp` is the condition under which every run
+ends as asked, and the theorem `runs` proves it enough in every honest world,
+one whose decisions agree with the claims.
+
+The fragment is every body whose names are integers, `Bool`s, arrays,
+records and sums the slots hold (`model::Slots`; a `Bool` is a slot holding 0
+or 1). `Fit(down, hi, e)` is the one operation that wraps: `e` where it lies
+in the window, else whatever the world says, and its condition holds `e` in
+the window, so one constructor serves every width. A division, a call and a
+havoc are a `Forget` of what they write, then a `Suppose` of what is known of
+it. The types' windows, a callee's clause and the laws of the relations a body
+reads are supposed too: `oneWay` for an order's `before`, and `inTurn` for
+`Then<A, B>`'s, which is `A`'s and then `B`'s among ties. The trusted part is
+the `Step`: that it does what the body does, and that each thing it supposes
+holds of every run.
+
+`bodyproof::prove` walks the step forward from a state of unknown words and
+arrays and builds the proof of `wp`. A value is held as a term, a shape over
+atoms and a `Poly`, by which the search finds a certificate; the proof it
+writes is an application of std/arith's `followsOf`, of std/seqmodel's laws of
+arrays and of std/bodymodel's lemmas, which the kernel checks whole. A search
+stops at a count of goals and of facts read, so it takes the same time on every
+machine, and a body past it stays with the fact walk. A certificate scales
+premises and products of premises, and the residual must be a constant at
+least 0.
 A clause atom becomes the facts `0 <= p` that make
 it hold, with each product and partial sum of a side within `Int64`, as the
 emitted check requires. A clause `Product` becomes its facts alone: no
@@ -666,13 +666,17 @@ magnitude less one. The premises of a certificate, `State::norm`'s
 rewrite of the goal, `Cert::Dead`, and a divisor's disequality stay in
 Rust: std/logic does not model the state.
 
+A clause a sampled call breaks is refused with the call, and the kernel
+replays it: `bodyproof::run::traps` evaluates `outcomeOf` from the sampled
+arguments in a world whose overflows wrap as the machine's do (`wrapping`),
+proves each claim it meets or its negation, and so proves that the run traps.
+
 The ignored test `the_model_agrees_with_the_wasm` (`vyrn-cli/tests/all/modelgate.rs`)
-runs each toy-fragment function of the corpus on sampled arguments twice: its
-model, evaluated by the kernel, and its wasm. A difference in value, or a trap
-on one side only, fails it. The test `count_up_is_proved_and_its_wrong_body_is_refuted`
-proves `countUp` with the toy verifier `Toy.check` and the theorem
-`toy_sound`, and refutes the body that adds 3 with `Toy.refute` on a run that
-traps.
+runs each function of the corpus the model reads on sampled arguments twice: its
+model, evaluated by the kernel (`bodyproof::run::ends`), and its wasm. A
+difference in value, or a trap on one side only, fails it. The test
+`count_up_is_proved_and_its_wrong_body_is_refuted` proves `countUp` and
+refutes the body that adds 3.
 
 ## The emitter
 

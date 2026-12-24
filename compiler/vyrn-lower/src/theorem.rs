@@ -198,31 +198,6 @@ pub fn export(
     vyrn_logic::export::write(&e.env, &roots, out).map_err(|e| e.to_string())
 }
 
-/// A logic holding only the types [`vyrn_logic::LEAN_LINKS`] links Lean's
-/// names to, each declared from its Vyrn source in `program`: the ground an
-/// export of `Logic.lean` is checked on, so the kernel never takes those
-/// types from Lean.
-///
-/// # Errors
-///
-/// A linked type `program` does not declare, or its kernel refusal.
-pub fn foundation(program: &Program) -> Result<vyrn_logic::Env, String> {
-    let mut e = Elab::new(program, PROOFS);
-    e.env = vyrn_logic::Env::default();
-    let decls: Vec<_> = e.decls().collect();
-    for (_, to) in vyrn_logic::LEAN_LINKS {
-        let owner = (decls.iter()).find(|d| {
-            let n = e.type_name(d);
-            to == n || to.strip_prefix(&n).is_some_and(|r| r.starts_with('.'))
-        });
-        match owner {
-            Some(d) => e.declare(d).map(drop)?,
-            None => return Err(format!("the program declares no `{to}`")),
-        }
-    }
-    Ok(e.env)
-}
-
 /// The logic of `program`'s theorems, with the root read as
 /// the module `path` (`std.mapmodel`): each declaration's kernel name is
 /// `path` and its written name, as where a program imports the root. The
