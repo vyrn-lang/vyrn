@@ -1432,7 +1432,7 @@ impl<'b> Kernel<'b> {
         // hands back, so the copy is the one way out.
         // [`Kernel::param_take`] says the same for a parameter.
         if ret && self.body.export {
-            let more = vec![rule!(CopyForJs, s).render()];
+            let more = vec![rule!(CopyForJs, s)];
             let r = self.refuse_on(n, rule!(ReturnedToJs, s, what), more);
             return self.copying(n, r);
         }
@@ -1456,7 +1456,7 @@ impl<'b> Kernel<'b> {
     /// words: first the take, which allocates nothing, where this
     /// frame owns the root; then the copy. Empty for a temporary with neither
     /// a path nor a readable place, whose refusal quotes the place.
-    fn place_fixes(&self, st: &State, n: Name) -> Vec<String> {
+    fn place_fixes(&self, st: &State, n: Name) -> Vec<Rule> {
         let own_name = self.src(n).to_string();
         let read = self.src_text(st, n);
         let path = match &self.body.names[n.index()].path {
@@ -1488,17 +1488,14 @@ impl<'b> Kernel<'b> {
         };
         if self.takes.get() == Taker::Declared && path.contains('[') {
             let container = vyrn_frontend::project::element_container(path);
-            return vec![
-                rule!(CopyForCallee, path).render(),
-                rule!(SwapRemove, container).render(),
-            ];
+            return vec![rule!(CopyForCallee, path), rule!(SwapRemove, container)];
         }
         let takeable = root != path && !element && self.root_owns(st, n);
         let mut fixes = Vec::new();
         if takeable {
-            fixes.push(rule!(ConsumePrefix, path, root).render());
+            fixes.push(rule!(ConsumePrefix, path, root));
         }
-        fixes.push(format!("`{path}.copy()` if both sides need a value"));
+        fixes.push(rule!(CopyBoth, path));
         fixes
     }
 
@@ -1556,7 +1553,7 @@ impl<'b> Kernel<'b> {
 
     /// The refusal of `rule` at `line`, with the ways out `more` under the
     /// row's own ([`crate::rules::refusal`]).
-    fn refuse_with(&self, line: usize, rule: Rule, more: Vec<String>) -> Refusal {
+    fn refuse_with(&self, line: usize, rule: Rule, more: Vec<Rule>) -> Refusal {
         Refusal {
             diagnostic: crate::rules::refusal(line, rule, more).in_file(self.body.file.clone()),
             body: self.body.name.clone(),
@@ -1581,7 +1578,7 @@ impl<'b> Kernel<'b> {
 
     /// The refusal of `rule` at the current statement's use of `n`, with
     /// the ways out `more`.
-    fn refuse_on(&self, n: Name, rule: Rule, more: Vec<String>) -> Refusal {
+    fn refuse_on(&self, n: Name, rule: Rule, more: Vec<Rule>) -> Refusal {
         self.on(self.stmt, n, self.refuse_with(self.here, rule, more))
     }
 
@@ -1976,12 +1973,12 @@ impl<'b> Kernel<'b> {
         // copy is left.
         let more = match () {
             _ if self.takes.get() == Taker::Constructs && !capture => {
-                vec![rule!(CopyToOwn, s).render()]
+                vec![rule!(CopyToOwn, s)]
             }
-            _ if ret && capture => vec![rule!(CopyForCaller, s).render()],
+            _ if ret && capture => vec![rule!(CopyForCaller, s)],
             _ if capture => vec![],
-            _ if export && ret => vec![rule!(CopyForJs, s).render()],
-            _ if export => vec![rule!(CopyFromJs, s).render()],
+            _ if export && ret => vec![rule!(CopyForJs, s)],
+            _ if export => vec![rule!(CopyFromJs, s)],
             _ => b.fixes(s, info.copies()),
         };
         let refusal = self.refuse_on(n, r, more);
