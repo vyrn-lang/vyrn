@@ -54,14 +54,6 @@ pub struct Logic {
     env: Env,
 }
 
-/// A linear form `c + sum ts[i] * x_i` over the slots, as `Vyrn.Lin` reads
-/// it: the certificates of `crate::facts` check over it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Lin {
-    pub c: i128,
-    pub ts: Vec<i128>,
-}
-
 /// A monomial: the product of the atoms it lists, sorted, as `Vyrn.Mono`.
 pub type Mono = Vec<usize>;
 
@@ -5774,14 +5766,6 @@ impl Logic {
         out
     }
 
-    pub fn lin(&mut self, l: &Lin) -> ExprId {
-        let int = self.k(vyrn_logic::INT[0], 0);
-        let c = self.int(l.c);
-        let ts: Vec<ExprId> = l.ts.iter().map(|t| self.int(*t)).collect();
-        let ts = self.list(int, &ts);
-        self.app("Vyrn.Lin.mk", 0, &[c, ts])
-    }
-
     /// The `Vyrn.Mono` of a monomial, a list of slots.
     fn mono(&mut self, m: &[usize]) -> ExprId {
         let nat = self.nat_ty();
@@ -5789,7 +5773,7 @@ impl Logic {
         self.list(nat, &xs)
     }
 
-    fn nat_ty(&mut self) -> ExprId {
+    pub fn nat_ty(&mut self) -> ExprId {
         self.k(vyrn_logic::NAT[0], 0)
     }
 

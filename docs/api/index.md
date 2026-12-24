@@ -1,7 +1,7 @@
 # API Reference
 
 - [std/args](std/args.md) — Command-line argument parsing over `args()`, in Vyrn.
-- [std/arith](std/arith.md) — Arithmetic on the logic's naturals, proved in Vyrn: the theorems the `ring` and `omega` tactics rest on.
+- [std/arith](std/arith.md) — Arithmetic in the logic, proved in Vyrn: the laws a number type states, and the theorems the `ring` and `omega` tactics rest on.
 - [std/arrays](std/arrays.md) — Higher-order array helpers such as `any` and `sortBy`, and std's impls of
 - [std/assert](std/assert.md) — `panic`, which ends the program, and the checks a `test` block runs.
 - [std/bench](std/bench.md) — The runtime the `vyrn bench` transform links against.

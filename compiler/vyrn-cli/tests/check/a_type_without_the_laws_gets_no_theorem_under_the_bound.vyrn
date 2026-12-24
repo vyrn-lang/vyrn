@@ -1,0 +1,49 @@
+// `swapped` holds of a type that proves `Sum`'s law. `Flag` has the `+` and no
+// `impl Sum`, `Left` has an impl whose law is false, and a bound gives no law
+// its protocol does not state: each proof is refused where it stops.
+import { Nat } from "std/logic"
+
+protocol Sum: Add {
+    theorem swap(a: Self) where forall b: Self, a + b == b + a
+}
+
+theorem swapped<T: Sum>(a: T, b: T) where a + b == b + a {
+    apply T.swap
+}
+
+theorem dropped<T: Sum>(a: T, b: T) where a + b == a {
+    simp(T.swap)
+}
+
+type Flag = enum { Up, Down }
+
+impl Add for Flag {
+    type Other = Flag
+    fn add(self, other: Flag) -> Flag {
+        return self
+    }
+}
+
+theorem flags(a: Flag, b: Flag) where a + b == b + a {
+    apply swapped
+}
+
+type Left = { x: Nat }
+
+impl Add for Left {
+    type Other = Left
+    fn add(self, other: Left) -> Left {
+        return self
+    }
+}
+
+impl Sum for Left {
+    theorem swap {
+        intro(b)
+        rfl
+    }
+}
+
+fn main() -> Int64 {
+    return 0
+}

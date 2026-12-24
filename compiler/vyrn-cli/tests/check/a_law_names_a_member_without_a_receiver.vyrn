@@ -1,0 +1,46 @@
+// A protocol's law calls a member that takes no receiver as `Self.none()`, and
+// a theorem under the bound as `T.none()`: both read the impl's member.
+import { Nat } from "std/logic"
+
+protocol Monoid {
+    fn none() -> Self
+    fn join(self, other: Self) -> Self
+    theorem before(a: Self) where Self.none().join(a) == a
+    theorem after(a: Self) where a.join(Self.none()) == a
+}
+
+type Length = { units: Nat }
+
+impl Monoid for Length {
+    fn none() -> Length {
+        return Length { units: 0 }
+    }
+
+    fn join(self, other: Length) -> Length {
+        return Length { units: self.units + other.units }
+    }
+
+    theorem before {
+        cases a {
+            mk(n) => simp(Length.join, Length.none) ring,
+        }
+    }
+
+    theorem after {
+        cases a {
+            mk(n) => simp(Length.join, Length.none),
+        }
+    }
+}
+
+theorem both<T: Monoid>(a: T) where T.none().join(a) == a.join(T.none()) {
+    rw(T.before, T.after)
+}
+
+theorem lengths(a: Length) where Length.none().join(a) == a.join(Length.none()) {
+    apply both
+}
+
+fn main() -> Int64 {
+    return 0
+}

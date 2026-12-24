@@ -21,9 +21,9 @@ An item is checked only with the pull request that did it and the file or comman
 ## Stage 2: model of the toy fragment
 
 - [x] `model.rs` for the toy fragment, and the model gate: each toy function evaluated in the kernel equals its wasm run. #438 (`compiler/vyrn-cli/tests/all/modelgate.rs`).
-- [x] `Cert.check` and `check_sound`, reflected, so a proved row's proof is `check_sound c g rfl`. #438 (`theorem check_sound` in `compiler/vyrn-logic/logic/Logic.lean`).
+- [x] `Cert.check` and `check_sound`, reflected, so a proved row's proof is `check_sound c g rfl`. #438 (since 2026-12-24 `theorem followsOf` in `std/arith.vyrn`).
 - [x] `facts::Cert::verify` is a kernel check. #474 (stage 7 step 1, every row).
-- [ ] std/logic's `Int64`, `Run` and `Triple`, `Lin`, `Cert` and `Cert.check` written in Vyrn. Open: they are Lean in `compiler/vyrn-logic/logic/Logic.lean` (5,119 lines); `std/logic.vyrn` holds `Nat`, `List`, `append` and `reverse` only (66 lines).
+- [ ] std/logic's `Int64`, `Run` and `Triple` written in Vyrn. Open: they are Lean in `compiler/vyrn-logic/logic/Logic.lean` (4,222 lines). The linear certificate and its check are std/arith's `Cert` and `check` (2026-12-24).
 
 ## Stage 3: theorems
 

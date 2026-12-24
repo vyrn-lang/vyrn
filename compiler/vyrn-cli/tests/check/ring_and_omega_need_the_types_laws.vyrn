@@ -1,0 +1,33 @@
+// `ring` and `omega` prove nothing of a type that has not proved the laws they
+// rest on: an `Ordered` type may go below zero, and `Add` promises no order of
+// its operands.
+import { Ordered, Semiring } from "std/arith"
+import { Nat } from "std/logic"
+
+type Plain = { n: Nat }
+
+impl Add for Plain {
+    fn add(self, other: Plain) -> Plain {
+        return other
+    }
+}
+
+theorem grows<T: Ordered>(a: T, b: T) where a <= a + b {
+    omega
+}
+
+theorem order<T: Semiring>(a: T) where a + 0 == a {
+    omega
+}
+
+theorem swap<T: Add>(a: T, b: T) where a + b == b + a {
+    ring
+}
+
+theorem kept(a: Plain, b: Plain) where a + b == b + a {
+    ring
+}
+
+fn main() -> Int64 {
+    return 0
+}

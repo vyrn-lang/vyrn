@@ -705,13 +705,23 @@ pub struct Written {
 /// recursors the kernel derived. Binder names are not stored, so every
 /// binder is anonymous and explicit, which no judgment reads.
 ///
+/// std/logic's `+`, `*` and `==` on `Nat` are written under Lean's names
+/// for them, with their own definitions, so a checker computes them on
+/// literals at once, as this kernel does: unary, a literal such as 2^40
+/// is past any checker. An export that reaches Lean's own keeps both apart.
+///
 /// # Errors
 ///
 /// A root that names no constant, or the writer's error.
 pub fn write(env: &Env, roots: &[Name], out: &mut impl std::io::Write) -> std::io::Result<Written> {
     let reached = Closure::of(env, roots)?;
+    let k = &env.k;
+    let lean_ops = [(0, 0), (1, 2), (2, 6)].map(|(own, lean)| (k.own_ops[own], k.nat_ops[lean]));
     let mut w = Writer {
         env,
+        ops: (lean_ops.into_iter())
+            .filter(|(_, lean)| !reached.has(*lean))
+            .collect(),
         names: vec![Some(0)],
         levels: vec![None; env.store.levels.items.len()],
         exprs: vec![None; env.store.exprs.items.len()],
@@ -813,6 +823,8 @@ impl Closure {
 /// The export's index of each name, level and expression written so far.
 struct Writer<'e> {
     env: &'e Env,
+    /// Each operation of std/logic written under Lean's name for it.
+    ops: Vec<(Name, Name)>,
     names: Vec<Option<u64>>,
     levels: Vec<Option<u64>>,
     exprs: Vec<Option<u64>>,
@@ -847,6 +859,9 @@ impl Writer<'_> {
 
     /// `n`'s index, a linked std/logic name spelled as Lean spells it.
     fn name(&mut self, n: Name) -> u64 {
+        if let Some(&(_, lean)) = self.ops.iter().find(|o| o.0 == n) {
+            return self.spelled(&self.env.store.show_name(lean));
+        }
         let last = match self.env.store.name_part(n) {
             NamePart::Str(_, s) => &**s,
             _ => "",

@@ -7384,6 +7384,9 @@ fn link(
         (known, std && *here == Package::Std || by.any(|p| p == here))
     };
     let mut intrinsic_names: HashSet<&str> = HashSet::new();
+    // Each `impl FromNat` outside std: refused below unless its type exists
+    // only in proofs, which the merged program says.
+    let mut from_nats: Vec<(Option<Name>, Diagnostic)> = Vec::new();
     for (mi, m) in modules.iter().enumerate() {
         let mut in_std_tree = None;
         let mut outside_std = || {
@@ -7415,7 +7418,14 @@ fn link(
             };
             let mut d = load_error(&m.key, root_key, imp.line, rule);
             d.speak(&spellings);
-            errors.push(Diagnostic { col: imp.col, ..d });
+            let d = Diagnostic { col: imp.col, ..d };
+            match !away && from_nat {
+                true => {
+                    let module = (m.key != root_key).then(|| Name::from(m.key.as_str()));
+                    from_nats.push((module, d));
+                }
+                false => errors.push(d),
+            }
         }
         for t in &m.program.intrinsic_types {
             if homes.get(t.name.as_str()) != Some(&m.key) && outside_std() {
@@ -7947,6 +7957,15 @@ fn link(
     let mut program = merged.expect("root module was loaded");
     program.type_decls.extend(extra_types);
     program.logic = (logic_key.as_deref()).map(|k| (k != root_key).then(|| Name::from(k)));
+    let proofs_only = |module: &Option<Name>, d: &Diagnostic| {
+        let mut impls = program.impls.iter().chain(&extra_impls);
+        let own = |i: &&ImplBlock| (i.line, i.col, &i.module) == (d.line, d.col, module);
+        (impls.find(own)).is_some_and(|i| program.logic_type(&i.ty).is_some())
+    };
+    from_nats.retain(|(module, d)| !proofs_only(module, d));
+    if !from_nats.is_empty() {
+        return Err(from_nats.into_iter().map(|(_, d)| d).collect());
+    }
     program.run_queue = run_queue;
     islands.extend(opts.std_root.as_deref().map(crate::gen::regex_island));
     program.islands = islands.into();

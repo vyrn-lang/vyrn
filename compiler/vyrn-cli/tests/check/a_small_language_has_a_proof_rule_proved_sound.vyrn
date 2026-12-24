@@ -1,0 +1,359 @@
+// A program as data: `run` is what it does, `wp` what a caller must show first,
+// and `runs` proves `wp` right for every program. A recursive call reads a
+// lambda by the parameter it is passed for, an induction hypothesis over every
+// claim fits the claim a goal states, and a claim a definition names applies as
+// what it stands for.
+
+import { Nat, Int, List } from "std/logic"
+import { Ordered } from "std/arith"
+import { elementAt, replaceAt, lengthOf } from "std/seqmodel"
+
+type Ex = enum { Var(Nat), Lit(Int), Add(Ex, Ex), Lt(Ex, Ex) }
+
+fn flag(p: Bool) -> Int {
+    return if p == true { 1 } else { 0 }
+}
+
+fn zero() -> Int {
+    return 0
+}
+
+fn valueOf(e: Ex, s: List<Int>) -> Int {
+    return match e {
+        Var(k) => elementAt(s, k, 0),
+        Lit(v) => v,
+        Add(a, b) => valueOf(a, s) + valueOf(b, s),
+        Lt(a, b) => flag(valueOf(a, s) < valueOf(b, s)),
+    }
+}
+
+type Step = enum {
+    Skip,
+    Set(Nat, Ex),
+    Seq(Step, Step),
+    Ite(Ex, Step, Step),
+    Loop(fn(List<Int>) -> Prop, Step),
+    Break,
+    Ret(Ex),
+    Check(Ex, Ex),
+}
+
+type Went = enum { Next, Broke, Gave(Int) }
+type Outcome = enum { Done(Went, List<Int>), Trap, Out }
+
+/// Goes on by `k` where `o` falls through.
+fn after(o: Outcome, k: fn(List<Int>) -> Outcome) -> Outcome {
+    return match o {
+        Trap => Trap,
+        Out => Out,
+        Done(w, t) => match w {
+            Next => k(t),
+            Broke => Done(Broke, t),
+            Gave(v) => Done(Gave(v), t),
+        },
+    }
+}
+
+/// How a loop goes on after a turn: again by `k`, or past the loop.
+fn turned(o: Outcome, k: fn(List<Int>) -> Outcome) -> Outcome {
+    return match o {
+        Trap => Trap,
+        Out => Out,
+        Done(w, t) => match w {
+            Next => k(t),
+            Broke => Done(Next, t),
+            Gave(v) => Done(Gave(v), t),
+        },
+    }
+}
+
+fn turns(f: Nat, body: fn(List<Int>, Nat) -> Outcome, s: List<Int>) -> Outcome {
+    return match f {
+        Zero => Out,
+        Succ(g) => turned(body(s, g), t -> turns(g, body, t)),
+    }
+}
+
+fn run(p: Step, s: List<Int>, f: Nat) -> Outcome {
+    return match p {
+        Skip => Done(Next, s),
+        Set(x, e) => Done(Next, replaceAt(s, x, valueOf(e, s))),
+        Seq(a, b) => after(run(a, s, f), t -> run(b, t, f)),
+        Ite(c, a, b) => if valueOf(c, s) == 0 { run(b, s, f) } else { run(a, s, f) },
+        Loop(inv, b) => turns(f, (t, g) -> run(b, t, g), s),
+        Break => Done(Broke, s),
+        Ret(e) => Done(Gave(valueOf(e, s)), s),
+        Check(a, b) => if valueOf(b, s) < valueOf(a, s) { Trap } else { Done(Next, s) },
+    }
+}
+
+/// `p` of every list of `n` integers: a claim over `n` values.
+fn every(n: Nat, p: fn(List<Int>) -> Prop) -> Prop {
+    return match n {
+        Zero => p(Nil),
+        Succ(k) => forall x: Int, every(k, xs -> p(Cons(x, xs))),
+    }
+}
+
+theorem everyAt(s: List<Int>) where forall p: fn(List<Int>) -> Prop, every(lengthOf(s), p) ==> p(s) {
+    induction s {
+        Nil => intro(p) simp(lengthOf, every) intro(h) exact h,
+        Cons(x, r), ih => intro(p) simp(lengthOf, every) intro(h) apply ih apply h,
+    }
+}
+
+fn wp(p: Step, next: fn(List<Int>) -> Prop, broke: fn(List<Int>) -> Prop, gave: fn(Int, List<Int>) -> Prop, s: List<Int>) -> Prop {
+    return match p {
+        Skip => next(s),
+        Set(x, e) => next(replaceAt(s, x, valueOf(e, s))),
+        Seq(a, b) => wp(a, t -> wp(b, next, broke, gave, t), broke, gave, s),
+        Ite(c, a, b) => (valueOf(c, s) == 0 ==> wp(b, next, broke, gave, s)) && (valueOf(c, s) != 0 ==> wp(a, next, broke, gave, s)),
+        Loop(inv, b) => inv(s) && every(lengthOf(s), t -> inv(t) ==> wp(b, inv, next, gave, t)),
+        Break => broke(s),
+        Ret(e) => gave(valueOf(e, s), s),
+        Check(a, b) => valueOf(a, s) <= valueOf(b, s) && next(s),
+    }
+}
+
+/// What each way of going on owes.
+fn went(w: Went, t: List<Int>, next: fn(List<Int>) -> Prop, broke: fn(List<Int>) -> Prop, gave: fn(Int, List<Int>) -> Prop) -> Prop {
+    return match w {
+        Next => next(t),
+        Broke => broke(t),
+        Gave(v) => gave(v, t),
+    }
+}
+
+/// How a run from a state of `n` slots may end.
+fn ends(o: Outcome, n: Nat, next: fn(List<Int>) -> Prop, broke: fn(List<Int>) -> Prop, gave: fn(Int, List<Int>) -> Prop) -> Prop {
+    return match o {
+        Trap => false,
+        Out => true,
+        Done(w, t) => lengthOf(t) == n && went(w, t, next, broke, gave),
+    }
+}
+
+theorem lengthReplaceAt(xs: List<Int>, w: Int) where forall i: Nat, lengthOf(replaceAt(xs, i, w)) == lengthOf(xs) {
+    induction xs {
+        Nil => intro(i) simp(replaceAt, lengthOf),
+        Cons(h, t), ih => intro(i) cases i {
+            Zero => simp(replaceAt, lengthOf),
+            Succ(j) => simp(replaceAt, lengthOf, ih),
+        },
+    }
+}
+
+/// What `after` owes: the first part's end, then the rest's.
+theorem afterEnds(o: Outcome, n: Nat, k: fn(List<Int>) -> Outcome, mid: fn(List<Int>) -> Prop, next: fn(List<Int>) -> Prop, broke: fn(List<Int>) -> Prop, gave: fn(Int, List<Int>) -> Prop) where ends(o, n, mid, broke, gave) ==> (forall t: List<Int>, lengthOf(t) == n ==> mid(t) ==> ends(k(t), n, next, broke, gave)) ==> ends(after(o, k), n, next, broke, gave) {
+    cases o {
+        Trap => simp(ends, after),
+        Out => simp(ends, after) intro(h, g) exact h,
+        Done(w, t) => cases w {
+            Next => simp(ends, after, went) intro(h, g) cases h { intro(a, b) => apply g exact a exact b },
+            Broke => simp(ends, after, went) intro(h, g) exact h,
+            Gave(v) => simp(ends, after, went) intro(h, g) exact h,
+        },
+    }
+}
+
+theorem turnedEnds(o: Outcome, n: Nat, k: fn(List<Int>) -> Outcome, mid: fn(List<Int>) -> Prop, next: fn(List<Int>) -> Prop, broke: fn(List<Int>) -> Prop, gave: fn(Int, List<Int>) -> Prop) where ends(o, n, mid, next, gave) ==> (forall t: List<Int>, lengthOf(t) == n ==> mid(t) ==> ends(k(t), n, next, broke, gave)) ==> ends(turned(o, k), n, next, broke, gave) {
+    cases o {
+        Trap => simp(ends, turned),
+        Out => simp(ends, turned) intro(h, g) exact h,
+        Done(w, t) => cases w {
+            Next => simp(ends, turned, went) intro(h, g) cases h { intro(a, b) => apply g exact a exact b },
+            Broke => simp(ends, turned, went) intro(h, g) exact h,
+            Gave(v) => simp(ends, turned, went) intro(h, g) exact h,
+        },
+    }
+}
+
+theorem oneTurn(n: Nat, body: fn(List<Int>, Nat) -> Outcome, inv: fn(List<Int>) -> Prop, next: fn(List<Int>) -> Prop, gave: fn(Int, List<Int>) -> Prop, broke: fn(List<Int>) -> Prop, k: fn(List<Int>) -> Outcome, s: List<Int>, f: Nat) where (forall t: List<Int>, forall g: Nat, lengthOf(t) == n ==> inv(t) ==> ends(body(t, g), n, inv, next, gave)) ==> lengthOf(s) == n ==> inv(s) ==> (ends(body(s, f), n, inv, next, gave) ==> ends(turned(body(s, f), k), n, next, broke, gave)) ==> ends(turned(body(s, f), k), n, next, broke, gave) {
+    intro(h, a, b, v)
+    apply v
+    apply h
+    exact a
+    exact b
+}
+
+theorem turnsEnds(f: Nat, n: Nat, body: fn(List<Int>, Nat) -> Outcome, inv: fn(List<Int>) -> Prop, next: fn(List<Int>) -> Prop, broke: fn(List<Int>) -> Prop, gave: fn(Int, List<Int>) -> Prop) where (forall t: List<Int>, forall g: Nat, lengthOf(t) == n ==> inv(t) ==> ends(body(t, g), n, inv, next, gave)) ==> forall s: List<Int>, lengthOf(s) == n ==> inv(s) ==> ends(turns(f, body, s), n, next, broke, gave) {
+    induction f {
+        Zero => intro(h, s, a, b) simp(turns, ends),
+        Succ(g), ih => intro(h, s, a, b) simp(turns) apply oneTurn exact h exact a exact b intro(p) apply turnedEnds exact p intro(t, c, d) apply ih exact h exact c exact d,
+    }
+}
+
+/// `wp` is right about `p`: from a state it admits, each run ends as asked.
+fn sound(p: Step) -> Prop {
+    return forall next: fn(List<Int>) -> Prop, forall broke: fn(List<Int>) -> Prop, forall gave: fn(Int, List<Int>) -> Prop, forall s: List<Int>, forall f: Nat, forall n: Nat, lengthOf(s) == n ==> wp(p, next, broke, gave, s) ==> ends(run(p, s, f), n, next, broke, gave)
+}
+
+theorem seqEnds(a: Step, b: Step, next: fn(List<Int>) -> Prop, broke: fn(List<Int>) -> Prop, gave: fn(Int, List<Int>) -> Prop, s: List<Int>, f: Nat, n: Nat) where sound(a) ==> sound(b) ==> lengthOf(s) == n ==> wp(a, t -> wp(b, next, broke, gave, t), broke, gave, s) ==> (ends(run(a, s, f), n, t -> wp(b, next, broke, gave, t), broke, gave) ==> ends(after(run(a, s, f), t -> run(b, t, f)), n, next, broke, gave)) ==> ends(after(run(a, s, f), t -> run(b, t, f)), n, next, broke, gave) {
+    simp(sound)
+    intro(h, g, l, w, v)
+    apply v
+    apply h
+    exact l
+    exact w
+}
+
+theorem flip(a: Nat, b: Nat) where a == b ==> b == a {
+    intro(h)
+    rw(h)
+}
+
+theorem atEveryBy(t: List<Int>, n: Nat, p: fn(List<Int>) -> Prop) where n == lengthOf(t) ==> every(n, p) ==> p(t) {
+    intro(h)
+    rw(h)
+    apply everyAt
+}
+
+/// A claim over the entries of every state of `n` slots holds of one.
+theorem atEvery(t: List<Int>, n: Nat, p: fn(List<Int>) -> Prop) where lengthOf(t) == n ==> every(n, p) ==> p(t) {
+    intro(h)
+    apply atEveryBy
+    apply flip
+    exact h
+}
+
+theorem fromEvery(t: List<Int>, n: Nat, p: fn(List<Int>) -> Prop, q: Prop) where lengthOf(t) == n ==> every(n, p) ==> (p(t) ==> q) ==> q {
+    intro(h, e, k)
+    apply k
+    apply atEvery
+    exact h
+    exact e
+}
+
+theorem turnAt(b: Step, inv: fn(List<Int>) -> Prop, next: fn(List<Int>) -> Prop, gave: fn(Int, List<Int>) -> Prop, t: List<Int>, n: Nat) where every(n, t -> inv(t) ==> wp(b, inv, next, gave, t)) ==> lengthOf(t) == n ==> inv(t) ==> wp(b, inv, next, gave, t) {
+    intro(e, l)
+    apply fromEvery
+    exact l
+    exact e
+    intro(a)
+    exact a
+}
+
+theorem loopEnds(b: Step, inv: fn(List<Int>) -> Prop, next: fn(List<Int>) -> Prop, broke: fn(List<Int>) -> Prop, gave: fn(Int, List<Int>) -> Prop, s: List<Int>, f: Nat, n: Nat) where sound(b) ==> lengthOf(s) == n ==> inv(s) ==> every(n, t -> inv(t) ==> wp(b, inv, next, gave, t)) ==> ends(turns(f, (t, g) -> run(b, t, g), s), n, next, broke, gave) {
+    simp(sound)
+    intro(h, l, i, e)
+    apply turnsEnds
+    intro(t, g, k, j)
+    apply h
+    exact k
+    apply turnAt
+    exact e
+    exact k
+    exact j
+    exact l
+    exact i
+}
+
+theorem iteEnds(v: Int, x: Outcome, y: Outcome, n: Nat, p: Prop, q: Prop, next: fn(List<Int>) -> Prop, broke: fn(List<Int>) -> Prop, gave: fn(Int, List<Int>) -> Prop) where (v == 0 ==> p) && (v != 0 ==> q) ==> (p ==> ends(y, n, next, broke, gave)) ==> (q ==> ends(x, n, next, broke, gave)) ==> ends(if v == 0 { y } else { x }, n, next, broke, gave) {
+    cases v == 0 {
+        true (e) => intro(h, a, b) cases h { intro(c, d) => apply a apply c exact e },
+        false (e) => intro(h, a, b) cases h { intro(c, d) => apply b apply d exact e },
+    }
+}
+
+theorem checkEnds(b: Bool, s: List<Int>, n: Nat, next: fn(List<Int>) -> Prop, broke: fn(List<Int>) -> Prop, gave: fn(Int, List<Int>) -> Prop) where b == false && next(s) ==> lengthOf(s) == n ==> ends(if b == true { Trap } else { Done(Next, s) }, n, next, broke, gave) {
+    cases b {
+        true => intro(h, l) cases h { intro(a, b) => simp(a) },
+        false => simp(ends, went) intro(h, l) apply intro exact l cases h { intro(a, b) => exact b },
+    }
+}
+
+theorem everyTo(s: List<Int>, n: Nat, p: fn(List<Int>) -> Prop) where lengthOf(s) == n ==> every(lengthOf(s), p) ==> every(n, p) {
+    intro(h)
+    rw(h)
+    intro(e)
+    exact e
+}
+
+theorem runs(p: Step) where sound(p) {
+    induction p {
+        Skip => simp(sound) intro(next, broke, gave, s, f, n) simp(wp, run, ends, went) intro(l, h) apply intro exact l exact h,
+        Set(x, e) => simp(sound) intro(next, broke, gave, s, f, n) simp(wp, run, ends, went, lengthReplaceAt) intro(l, h) apply intro exact l exact h,
+        Seq(a, b), iha, ihb => simp(sound) intro(next, broke, gave, s, f, n) simp(wp, run) intro(l, h) apply seqEnds exact iha exact ihb exact l exact h intro(e) apply afterEnds exact e intro(t, k, m) apply ihb exact k exact m,
+        Ite(c, a, b), iha, ihb => simp(sound) intro(next, broke, gave, s, f, n) simp(wp, run) intro(l, h) apply iteEnds exact h apply ihb exact l apply iha exact l,
+        Loop(inv, b), ih => simp(sound) intro(next, broke, gave, s, f, n) simp(wp, run) intro(l, h) cases h { intro(i, e) => apply loopEnds exact ih exact l exact i apply everyTo exact l exact e },
+        Break => simp(sound) intro(next, broke, gave, s, f, n) simp(wp, run, ends, went) intro(l, h) apply intro exact l exact h,
+        Ret(e) => simp(sound) intro(next, broke, gave, s, f, n) simp(wp, run, ends, went) intro(l, h) apply intro exact l exact h,
+        Check(a, b) => simp(sound) intro(next, broke, gave, s, f, n) simp(wp, run) intro(l, h) apply checkEnds exact h exact l,
+    }
+}
+
+fn inRange(s: List<Int>) -> Prop {
+    return 0 <= elementAt(s, 1, 0) && elementAt(s, 1, 0) <= elementAt(s, 0, 0)
+}
+
+fn countUp() -> Step {
+    return Seq(Set(1, Lit(0)), Seq(Loop(inRange, Ite(Lt(Var(1), Var(0)), Set(1, Add(Var(1), Lit(1))), Break)), Ret(Var(1))))
+}
+
+fn start(n: Int, i: Int) -> List<Int> {
+    return Cons(n, Cons(i, Nil))
+}
+
+fn never(s: List<Int>) -> Prop {
+    return false
+}
+
+fn upTo(v: Int, s: List<Int>) -> Prop {
+    return 0 <= v && v <= elementAt(s, 0, 0)
+}
+
+theorem flagOn(p: Bool) where flag(p) != 0 ==> p == true {
+    cases p {
+        true => intro(h) rfl,
+        false => intro(h) simp(flag, h),
+    }
+}
+
+theorem stepIn(a: Int, b: Int) where 0 <= b ==> b < a ==> 0 <= b + 1 && b + 1 <= a {
+    intro(h, k)
+    apply intro
+    omega
+    omega
+}
+
+theorem zeroUp() where zero() <= zero() {
+    omega
+}
+
+theorem joined(a: Int, b: Int) where 0 <= b && b <= a ==> flag(b < a) != 0 ==> 0 <= b + 1 && b + 1 <= a {
+    intro(h, x)
+    cases h {
+        intro(k, l) => apply stepIn exact k apply flagOn exact x,
+    }
+}
+
+theorem counts(n: Int) where 0 <= n ==> wp(countUp(), never, never, upTo, start(n, 0)) {
+    simp(countUp, wp, every, replaceAt, valueOf, elementAt, inRange, lengthOf, start, upTo, never)
+    intro(h)
+    apply intro
+    apply intro
+    exact zeroUp
+    exact h
+    intro(a, b, i)
+    simp(wp, valueOf, replaceAt, elementAt, inRange, upTo)
+    apply intro
+    intro(x)
+    exact i
+    intro(x)
+    apply joined
+    exact i
+    exact x
+}
+
+/// Every run of the loop from `n` and 0 ends, if it ends, in 0 to `n`.
+theorem countUpEnds(n: Int, f: Nat) where 0 <= n ==> ends(run(countUp(), start(n, 0), f), 2, never, never, upTo) {
+    intro(h)
+    apply runs
+    rfl
+    apply counts
+    exact h
+}
+
+fn main() -> Int64 {
+    return 0
+}

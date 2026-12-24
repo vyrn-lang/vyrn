@@ -12,7 +12,7 @@
 //! the state or a length axiom taken a whole number of times, whose sum the
 //! goal exceeds by a constant.
 //! [`Cert::verify`] has the logic kernel check a proof term over that sum,
-//! `Vyrn.check_sound`, sharing no code with the search.
+//! std/arith's `followsOf`, sharing no code with the search.
 //!
 //! A traced state ([`Tags`]) also names where each fact comes from, for
 //! `vyrn why --proofs` (`elide::proofs`). Every insert takes a [`Src`], so no
@@ -419,46 +419,26 @@ fn step(kind: Premise) -> Src {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Cert {
     Dead,
-    Sum {
-        uses: Vec<(i64, Lin)>,
-        slack: i64,
-    },
-    /// `inner` proves the goal with every coefficient divided by `by` and the
-    /// constant floored, which holds exactly when the goal does, because every
-    /// term is an integer.
-    Scaled {
-        by: i64,
-        inner: Box<Cert>,
-    },
+    Sum { uses: Vec<(i64, Lin)>, slack: i64 },
 }
 
 impl Cert {
     /// Whether the certificate proves `goal` in `st`: a dead state, or each
-    /// use is a premise of `st` and the logic kernel accepts the term
-    /// `Vyrn.check_sound c goal rfl`, a proof that the premises give `goal`
-    /// ([`kernel_accepts`]).
+    /// use is a premise of `st` and the logic kernel accepts a proof that the
+    /// uses give `goal` ([`kernel_accepts`]).
     pub fn verify(&self, st: &State, goal: &Lin) -> bool {
-        let mut divisors = Vec::new();
-        let mut c = self;
-        let uses = loop {
-            match c {
-                Cert::Dead => return st.dead,
-                Cert::Sum { uses, .. } => break uses,
-                Cert::Scaled { by, inner } => {
-                    divisors.push(*by);
-                    c = inner;
-                }
-            }
+        let Cert::Sum { uses, .. } = self else {
+            return st.dead;
         };
         let Some(goal) = st.norm(goal) else {
             return false;
         };
-        uses.iter().all(|(_, u)| st.premise(u)) && kernel_accepts(&divisors, uses, &goal)
+        uses.iter().all(|(_, u)| st.premise(u)) && kernel_accepts(uses, &goal)
     }
 }
 
-/// std/logic's certificate soundness theorem, loaded from the image a test
-/// wrote from the checked export, and what the kernel answered for each
+/// std/arith's theorem `followsOf`, loaded from the image a test wrote from
+/// its Vyrn proof, and what the kernel answered for each
 /// question. One lock holds both, so each distinct question is checked once
 /// whatever the threads' order.
 static CERT: std::sync::OnceLock<
@@ -470,14 +450,15 @@ thread_local! {
     static ASK: RefCell<(Vec<Term>, Vec<i128>)> = const { RefCell::new((Vec::new(), Vec::new())) };
 }
 
-/// Whether the logic kernel accepts `Vyrn.check_sound c goal rfl` as a
-/// proof of `Vyrn.Valid c.hyps goal`, for `c` the sum of `uses` inside a
-/// `Vyrn.Cert.scaled` for each of `divisors`, outermost first; each term is
-/// numbered by its order. The kernel answers each question once, because a
-/// check takes about 1 ms and the prover repeats questions. The key is the
-/// divisor count and the divisors, the use count, then each use's factor,
-/// constant and coefficients, then the goal's constant and coefficients.
-fn kernel_accepts(divisors: &[i64], uses: &[(i64, Lin)], goal: &Lin) -> bool {
+/// Whether the logic kernel accepts std/arith's `followsOf` as a proof of
+/// `follows(facts, low, high)`: over the integers, `goal >= 0` wherever each
+/// of `uses` is. A form is an order `low <= high`, its negative part at most
+/// its positive one, and an atom is a term's place in the order of the terms.
+/// The kernel answers each question once, because a check takes about 1 ms
+/// and the prover repeats questions. The key is the use count, then each
+/// use's factor, constant and coefficients, then the goal's constant and
+/// coefficients.
+fn kernel_accepts(uses: &[(i64, Lin)], goal: &Lin) -> bool {
     ASK.with_borrow_mut(|(slots, key)| {
         slots.clear();
         slots.extend(
@@ -489,8 +470,6 @@ fn kernel_accepts(divisors: &[i64], uses: &[(i64, Lin)], goal: &Lin) -> bool {
         slots.dedup();
         let width = slots.len();
         key.clear();
-        key.push(divisors.len() as i128);
-        key.extend(divisors.iter().map(|d| i128::from(*d)));
         key.push(uses.len() as i128);
         let dense = |key: &mut Vec<i128>, l: &Lin| {
             key.push(i128::from(l.c));
@@ -505,6 +484,17 @@ fn kernel_accepts(divisors: &[i64], uses: &[(i64, Lin)], goal: &Lin) -> bool {
             dense(key, u);
         }
         dense(key, goal);
+        // What the goal holds past the weighted uses; a negative weight or
+        // spare has no certificate.
+        let spare = (uses.iter()).try_fold(i128::from(goal.c), |s, (k, u)| {
+            s.checked_sub(i128::from(*k).checked_mul(i128::from(u.c))?)
+        });
+        let Some(spare) = spare.and_then(|s| u128::try_from(s).ok()) else {
+            return false;
+        };
+        if uses.iter().any(|(k, _)| *k < 0) {
+            return false;
+        }
         let cert = CERT.get_or_init(|| {
             let _p = vyrn_frontend::prof::phase("logic: load");
             let image = include_bytes!("../../vyrn-logic/logic/cert.image");
@@ -520,41 +510,57 @@ fn kernel_accepts(divisors: &[i64], uses: &[(i64, Lin)], goal: &Lin) -> bool {
             return *hit;
         }
         let _p = vyrn_frontend::prof::phase("logic: ask");
-        let lin = |row: &[i128]| crate::model::Lin {
-            c: row[0],
-            ts: row[1..].to_vec(),
-        };
-        let at = 2 + divisors.len();
-        let mut rows = key[at..].chunks(width + 2);
-        let used: Vec<(i128, crate::model::Lin)> = (rows.by_ref().take(uses.len()))
-            .map(|r| (r[0], lin(&r[1..])))
-            .collect();
-        let goal = lin(&key[key.len() - width - 1..]);
+        let (uses, goal) = key[1..].split_at(key.len() - width - 2);
         let accepted = lg.scoped(|lg| {
-            let int = lg.k(vyrn_logic::INT[0], 0);
-            let lin = lg.k("Vyrn.Lin", 0);
-            let pair = lg.app("Prod", 2, &[int, lin]);
-            let uses: Vec<_> = (used.iter())
-                .map(|(k, u)| {
-                    let (k, u) = (lg.int(*k), lg.lin(u));
-                    lg.app("Prod.mk", 2, &[int, lin, k, u])
-                })
-                .collect();
-            let uses = lg.list(pair, &uses);
-            let mut cert = lg.app("Vyrn.Cert.sum", 0, &[uses]);
-            for d in divisors.iter().rev() {
-                let d = lg.int(i128::from(*d));
-                cert = lg.app("Vyrn.Cert.scaled", 0, &[d, cert]);
+            let mut facts = lg.app("std.arith.Facts.NoFacts", 0, &[]);
+            for u in uses.chunks(width + 2).rev() {
+                let (low, high) = (side(lg, &u[1..], -1), side(lg, &u[1..], 1));
+                facts = lg.app("std.arith.Facts.Fact", 0, &[low, high, facts]);
             }
-            let goal = lg.lin(&goal);
-            let hyps = lg.app("Vyrn.Cert.hyps", 0, &[cert]);
-            let claim = lg.app("Vyrn.Valid", 0, &[hyps, goal]);
+            let (low, high) = (side(lg, goal, -1), side(lg, goal, 1));
+            let nat = lg.nat_ty();
+            let mut weights = lg.app("std.logic.List.Nil", 1, &[nat]);
+            for u in uses.chunks(width + 2).rev() {
+                let k = lg.nat_wide(u[0].unsigned_abs());
+                weights = lg.app("std.logic.List.Cons", 1, &[nat, k, weights]);
+            }
+            let (once, spare) = (lg.nat(1), lg.nat_wide(spare));
+            let cert = lg.app("std.arith.Cert.Sum", 0, &[weights, once, spare]);
+            let claim = lg.app("std.arith.follows", 0, &[facts, low, high]);
             let yes = lg.refl_true();
-            let proof = lg.app("Vyrn.check_sound", 0, &[cert, goal, yes]);
+            let proof = lg.app("std.arith.followsOf", 0, &[facts, low, high, cert, yes]);
             lg.check(claim, proof).is_ok()
         });
         decided.insert(key[..].into(), accepted);
         accepted
+    })
+}
+
+/// The part of the form `row`, a constant and its coefficients, whose numbers
+/// have the sign `sign`, as a `Term` of std/arith.
+fn side(lg: &mut crate::model::Logic, row: &[i128], sign: i128) -> vyrn_logic::ExprId {
+    let mut out = None;
+    for (i, k) in row.iter().enumerate().filter(|(_, k)| k.signum() == sign) {
+        let n = lg.nat_wide(k.unsigned_abs());
+        let mut t = match i {
+            0 => lg.app("std.arith.Term.Num", 0, &[n]),
+            _ => {
+                let i = lg.nat(i as u64 - 1);
+                lg.app("std.arith.Term.Atom", 0, &[i])
+            }
+        };
+        if i > 0 && k.unsigned_abs() != 1 {
+            let n = lg.app("std.arith.Term.Num", 0, &[n]);
+            t = lg.app("std.arith.Term.Times", 0, &[n, t]);
+        }
+        out = Some(match out {
+            Some(sum) => lg.app("std.arith.Term.Plus", 0, &[sum, t]),
+            None => t,
+        });
+    }
+    out.unwrap_or_else(|| {
+        let n = lg.nat(0);
+        lg.app("std.arith.Term.Num", 0, &[n])
     })
 }
 
@@ -905,23 +911,16 @@ impl State {
             return Vec::new();
         };
         let mut out = self.def_tags(goal);
-        let mut c = cert;
-        loop {
-            match c {
-                Cert::Dead => {
-                    out.extend(t.dead.or_else(|| {
-                        self.tags
-                            .node(step(Premise::Untraced), || Said::Dead, Vec::new)
-                    }));
-                    return out;
-                }
-                Cert::Sum { uses, .. } => {
-                    out.extend(uses.iter().filter_map(|(_, u)| self.premise_tag(u)));
-                    return out;
-                }
-                Cert::Scaled { inner, .. } => c = inner,
+        match cert {
+            Cert::Dead => out.extend(t.dead.or_else(|| {
+                self.tags
+                    .node(step(Premise::Untraced), || Said::Dead, Vec::new)
+            })),
+            Cert::Sum { uses, .. } => {
+                out.extend(uses.iter().filter_map(|(_, u)| self.premise_tag(u)));
             }
         }
+        out
     }
 
     /// The tags a proof of `goal` reads in this state; empty with tags off or
@@ -1680,17 +1679,20 @@ impl<'a> Prover<'a> {
         if self.st.dead {
             return Some(Cert::Dead);
         }
-        let sum = |uses: &[(i64, Prem)], slack| Cert::Sum {
-            uses: uses.iter().map(|(k, p)| (*k, p.lin())).collect(),
-            slack,
+        let sum = |uses: &[(i64, Prem)], slack| {
+            let uses: Vec<_> = uses.iter().map(|(k, p)| (*k, p.lin())).collect();
+            (uses, slack)
         };
-        Some(match self.prove(goal, sum)? {
-            (1, sum) => sum,
-            (by, inner) => Cert::Scaled {
-                by,
-                inner: Box::new(inner),
-            },
-        })
+        let (by, (mut uses, mut slack)) = self.prove(goal, sum)?;
+        // The divided goal's sum, `by` times, with what the floor dropped.
+        if by > 1 {
+            for (k, _) in &mut uses {
+                *k = k.checked_mul(by)?;
+            }
+            let dropped = self.st.norm(goal)?.c.rem_euclid(by);
+            slack = slack.checked_mul(by)?.checked_add(dropped)?;
+        }
+        Some(Cert::Sum { uses, slack })
     }
 
     /// Whether [`Prover::ge0`] proves `goal`, without its certificate.
@@ -1914,24 +1916,26 @@ mod tests {
     }
 
     #[test]
-    fn the_logic_kernel_checks_a_divided_goal_and_refuses_a_wrong_floor() {
+    fn a_divided_goal_is_the_sum_with_what_the_floor_dropped() {
         let mut st = State::default();
-        let k1 = v(0).plus(-1).unwrap();
-        st.assume(&k1, T);
-        let halved = |by| Cert::Scaled {
-            by,
-            inner: Box::new(Cert::Sum {
-                uses: vec![(1, k1.clone())],
-                slack: 0,
-            }),
+        let [a, b] = [0, 1].map(|n| v(n).plus(-1).unwrap());
+        st.assume(&a, T);
+        st.assume(&b, T);
+        // 3x + 3y - 5 >= 0 divided by 3 is x + y - 2 >= 0, the constant
+        // floored.
+        let sum = v(0).scale(3).and_then(|g| g.sub(&v(1).scale(-3)?));
+        let goal = sum.and_then(|g| g.plus(-5)).unwrap();
+        let cert = st.ge0(&goal).unwrap();
+        let sum = Cert::Sum {
+            uses: vec![(3, a), (3, b)],
+            slack: 1,
         };
-        // 2k - 1 >= 0 divided by 2 is k - 1 >= 0, the constant floored.
-        let goal = v(0).scale(2).and_then(|g| g.plus(-1)).unwrap();
-        assert!(halved(2).verify(&st, &goal));
-        // 2k - 3 >= 0 floors to k - 2 >= 0, which k >= 1 does not give.
-        assert!(!halved(2).verify(&st, &goal.plus(-2).unwrap()));
-        // 3 divides no coefficient of 2k - 1.
-        assert!(!halved(3).verify(&st, &goal));
+        assert_eq!(cert, sum);
+        assert!(cert.verify(&st, &goal));
+        // 3x + 3y - 7 >= 0 floors to x + y - 3 >= 0, which the two do not give.
+        let less = goal.plus(-2).unwrap();
+        assert!(st.ge0(&less).is_none());
+        assert!(!cert.verify(&st, &less));
     }
 
     #[test]
