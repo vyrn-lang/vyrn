@@ -156,7 +156,10 @@ with the C WASI host (`compiler/vyrn-codegen/src/wasi_host.c`) and wabt's
 
 A repeat build compiles only what changed. The precompiled header, the
 runtime objects and each program's objects come from `~/.vyrn/cache/native`.
-A module built before only links.
+A module built before only links. A module of 128 KiB or more compiles in
+parts, in parallel, and an edit compiles only the parts whose C it changes. A
+longer string or an added function moves addresses and function numbers, so
+it changes most parts.
 
 Every native build passes `-O2 -ffp-contract=off`: contraction into FMA would
 change float bits. On macOS it also passes `-mmacosx-version-min` with

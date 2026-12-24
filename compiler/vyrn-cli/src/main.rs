@@ -21,6 +21,7 @@ use vyrn_codegen::toolchain::find_clang;
 
 mod nativec;
 mod remote;
+mod w2csplit;
 // In the library target because `vyrn-frontend`'s tests run their programs
 // through it too.
 use vyrn_cli::wasmrun;

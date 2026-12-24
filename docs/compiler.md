@@ -875,6 +875,11 @@ holds the object's SHA-256 (the header's length), so a damaged entry is
 rebuilt. `nativec::prune` keeps the programs' entries to `PROGRAMS_CAP`, and
 `manifest::marked_dir` removes a directory unused for seven days.
 
+`w2csplit` divides the C of a module of `SPLIT_FROM` bytes or more into texts
+of about `PART` bytes that compile in parallel. A call into another text cannot
+inline, so each text holds `gnu_inline` copies of the small functions it
+calls, and only the declarations it names.
+
 A module that imports `vyrn_wait.fetch` also links the client `wasi_net.c`,
 rustls-ffi's static library and an object of the roots. `vyrn-cli/build.rs`
 builds the library with fat LTO through a cargo of its own, takes `rustls.h`

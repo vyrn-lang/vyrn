@@ -26,7 +26,7 @@
 //! caught only by clang, which rejects a malformed header. The same `.sum`
 //! keys each program's objects, because they include those headers.
 
-use super::{native_compile_flags, show_path, NativeTarget};
+use super::{native_compile_flags, show_path, w2csplit, NativeTarget};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use vyrn_frontend::hash::sha256_hex;
@@ -186,9 +186,18 @@ impl Native {
         if let Some(hit) = self.listed(&list) {
             return Ok(hit);
         }
-        let (text, host, sends) = self.translated(module)?;
-        let stem = named("part", &[headers, text.as_bytes()]);
-        let mut paths = vec![self.compiled(&stem, &text, &["-include-pch", &show_path(&pch)])?];
+        let (texts, host, sends) = self.translated(module)?;
+        let pch = show_path(&pch);
+        let built = vyrn_frontend::par::in_parallel(
+            &texts,
+            String::len,
+            || (),
+            |(), text| {
+                let stem = named("part", &[headers, text.as_bytes()]);
+                self.compiled(&stem, text, &["-include-pch", &pch])
+            },
+        );
+        let mut paths = built.into_iter().collect::<Result<Vec<_>, ()>>()?;
         let stem = named("host", &[headers, host.as_bytes()]);
         paths.push(self.compiled(&stem, &host, &[])?);
         let mut text = format!("{sends}\n");
@@ -215,9 +224,9 @@ impl Native {
         (!paths.is_empty()).then_some(Objects { paths, sends })
     }
 
-    /// Runs wasm2c on `module` and returns the program's C, the
-    /// host's C, and whether the module sends requests.
-    fn translated(&self, module: &[u8]) -> Result<(String, String, bool), ()> {
+    /// Runs wasm2c on `module` and returns the program's C, one text per
+    /// object, the host's C, and whether the module sends requests.
+    fn translated(&self, module: &[u8]) -> Result<(Vec<String>, String, bool), ()> {
         let tmp = std::env::temp_dir().join(format!("vyrn-w2c-{}", tmp_suffix()));
         std::fs::create_dir_all(&tmp)
             .map_err(|e| eprintln!("error: cannot create {}: {e}", tmp.display()))?;
@@ -226,17 +235,20 @@ impl Native {
         let c = c?;
         let host = vyrn_codegen::toolchain::wasi_host_c(&c.header);
         let sends = vyrn_codegen::toolchain::sends_requests(&c.header);
-        Ok((c.text(), host, sends))
+        Ok((c.texts(), host, sends))
     }
 
     fn wasm2c(&self, module: &[u8], tmp: &Path) -> Result<W2c, ()> {
         let wasm = tmp.join("prog.wasm");
         std::fs::write(&wasm, module)
             .map_err(|e| eprintln!("error: cannot write {}: {e}", wasm.display()))?;
+        let split = module.len() >= w2csplit::SPLIT_FROM;
         // The module name fixes the C names the host calls (`w2c_prog`,
-        // `wasm2c_prog_instantiate`, `w2c_prog_0x5Fstart`).
+        // `wasm2c_prog_instantiate`, `w2c_prog_0x5Fstart`). With two outputs
+        // wasm2c gives every function external linkage.
         let st = Command::new(&self.wasm2c)
             .args(["-n", "prog"])
+            .args(split.then_some("--num-outputs=2"))
             .arg(&wasm)
             .arg("-o")
             .arg(tmp.join("prog.c"))
@@ -266,7 +278,11 @@ impl Native {
         };
         Ok(W2c {
             header: text("prog.h")?,
-            code: text("prog.c")?,
+            shared: split.then(|| text("prog-impl.h")).transpose()?,
+            code: match split {
+                false => text("prog.c")?,
+                true => text("prog_0.c")? + &text("prog_1.c")?,
+            },
         })
     }
 
@@ -437,14 +453,20 @@ fn prune(dir: &Path, cap: u64, in_use: std::time::Duration) {
 /// The C wasm2c wrote for one module.
 struct W2c {
     header: String,
+    /// The declarations two outputs share; `None` for one output.
+    shared: Option<String>,
     code: String,
 }
 
 impl W2c {
-    /// The program's C, self-contained: its hash is its object's key, so it
-    /// includes nothing of wasm2c's by name.
-    fn text(&self) -> String {
-        self.code.replacen("#include \"prog.h\"", &self.header, 1)
+    /// The program's C, one self-contained text per object: a text's hash is
+    /// its object's key, so it includes nothing of wasm2c's by name.
+    fn texts(&self) -> Vec<String> {
+        const OWN: &str = "#include \"prog.h\"";
+        match &self.shared {
+            Some(shared) => w2csplit::parts(&shared.replacen(OWN, &self.header, 1), &self.code),
+            None => vec![self.code.replacen(OWN, &self.header, 1)],
+        }
     }
 }
 

@@ -310,3 +310,45 @@ fn a_damaged_native_cache_entry_is_rebuilt() {
         assert!(entry.exists(), "{name}");
     }
 }
+
+/// A module of 128 KiB compiles in several objects, prints what `vyrn run`
+/// prints, and compiles one object again when one constant changes.
+#[test]
+#[ignore = "needs clang, wasm2c, simde and wasmtime; run explicitly: cargo test -p vyrn-cli --release --test route -- --ignored"]
+fn a_large_module_compiles_in_parts() {
+    if route_tools().is_none() {
+        eprintln!("SKIP: the wasm2c route's tools are not all present");
+        return;
+    }
+    let fresh = Fresh::new("route-split");
+    let path = fresh.dir.join("large.vyrn");
+    let write = |constant: u32| {
+        let step = |i: u32| format!("    n = (n * {} + {i}) % 1000003\n", 2 * i + 3);
+        let steps: String = (0..40).map(step).collect();
+        let mut text = String::from("import { print } from \"std/io\"\n\n");
+        let mut calls = String::new();
+        for f in 0..250 {
+            let first = if f == 100 { constant } else { 11 };
+            text += &format!(
+                "fn f{f}(x: Int64) -> Int64 {{\n    let mut n = x + {first}\n{steps}    return n\n}}\n\n"
+            );
+            calls += &format!("    n = f{f}(n)\n");
+        }
+        text += &format!(
+            "fn main() -> Int64 {{\n    let mut n = 1\n{calls}    print(n)\n    return 0\n}}\n"
+        );
+        std::fs::write(&path, text).unwrap();
+        let run = vyrn().arg("run").arg(&path).output().expect("vyrn run");
+        assert!(run.status.success(), "{}", norm(&run.stderr));
+        norm(&run.stdout)
+    };
+    let want = write(11);
+    assert_eq!(fresh.prints(&path), want);
+    let before = fresh.parts();
+    assert!(before.len() > 2, "{before:?}");
+    assert_eq!(fresh.prints(&path), want);
+    assert_eq!(fresh.parts(), before, "an unchanged program compiled again");
+    let want = write(12);
+    assert_eq!(fresh.prints(&path), want);
+    assert_eq!(fresh.parts().difference(&before).count(), 1);
+}
