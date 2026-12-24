@@ -314,6 +314,47 @@ impl Add for Float64 {
     intrinsic fn add(self, other: Float64) -> Float64
 }
 
+/// `a - b` on a number is the machine's subtraction.
+impl Sub for Int8 {
+    intrinsic fn sub(self, other: Int8) -> Int8
+}
+
+impl Sub for Int16 {
+    intrinsic fn sub(self, other: Int16) -> Int16
+}
+
+impl Sub for Int32 {
+    intrinsic fn sub(self, other: Int32) -> Int32
+}
+
+impl Sub for Int64 {
+    intrinsic fn sub(self, other: Int64) -> Int64
+}
+
+impl Sub for UInt8 {
+    intrinsic fn sub(self, other: UInt8) -> UInt8
+}
+
+impl Sub for UInt16 {
+    intrinsic fn sub(self, other: UInt16) -> UInt16
+}
+
+impl Sub for UInt32 {
+    intrinsic fn sub(self, other: UInt32) -> UInt32
+}
+
+impl Sub for UInt64 {
+    intrinsic fn sub(self, other: UInt64) -> UInt64
+}
+
+impl Sub for Float32 {
+    intrinsic fn sub(self, other: Float32) -> Float32
+}
+
+impl Sub for Float64 {
+    intrinsic fn sub(self, other: Float64) -> Float64
+}
+
 /// `a * b` on a number is the machine's multiplication.
 impl Mul for Int8 {
     intrinsic fn mul(self, other: Int8) -> Int8

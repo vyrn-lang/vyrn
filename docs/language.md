@@ -704,6 +704,7 @@ An impl of `MustUse`, `Owned` or `Copy` is declared in the module that declares 
 | `Eq` | `fn eq(self, other: Other) -> Bool` | `a == b` and `a != b` on a user type, which has no other equality. |
 | `Ord` | `fn less(self, other: Other) -> Bool` | `a < b` on a user type; `a > b` is `b < a`, `a <= b` is `!(b < a)` and `a >= b` is `!(a < b)`. |
 | `Add` | `fn add(self, other: Other) -> Other` | `a + b` on a user type, and on a parameter bounded by it. `std/builtins` implements it for `String`, as concatenation, and for the numbers, whose `+` is the machine's. |
+| `Sub` | `fn sub(self, other: Other) -> Other` | `a - b` on a user type, and on a parameter bounded by it. `std/builtins` implements it for the numbers. |
 | `Mul` | `fn mul(self, other: Other) -> Other` | `a * b` on a user type, and on a parameter bounded by it. `std/builtins` implements it for the numbers. |
 | `FromString` | `fn fromString(s: consume String) -> Self` | A string literal where a type that implements it is expected: an annotated `let`, an argument, a return value, a record field, an element. `let n: Name = "x"` is `Name.fromString("x")`, which owns the literal. A literal expected as a type parameter `T: FromString` is a `T`, and each instance calls its own impl member, as `T.fromString("x")` does. An operand of `+`, an interpolated literal and a literal typed by nothing stay `String`. A member whose body is `return s` builds nothing, so its literal costs no call: `std/strings` implements it so for `String`. |
 | `FromNat` | `fn fromNat(n: Nat) -> Self` | An integer literal where a type that implements it is expected, and an operand of an operator whose other operand has that type: `oddSum(k) + 1`. `Nat` is std/logic's. `std/builtins` implements it for the numbers, whose literals are typed as before; a program implements it only for a type that itself exists only in proofs, because a run-time natural number does not exist. |
@@ -712,7 +713,7 @@ An impl of `MustUse`, `Owned` or `Copy` is declared in the module that declares 
 | `Hashable` | `fn hash(self) -> UInt64` | Admits a type as a `Map` key, with `Eq` where it owns heap or a payload. |
 | `Contains` | `fn has(self, k: Key) -> Bool` | `x.has(k)` on a user type, and the call a key type's rule makes. `std/builtins` implements it for `Map`. |
 | `Fallible` | `type Output`, `type Failure`, `isSuccess`, `success`, `failure`, `fn fail(f: consume Failure) -> Self` | `?` on a value of the type, and its failure returned in a function result of the type. `std/option` and `std/result` implement it. |
-| `Num` | none | Every arithmetic operator on a parameter bounded by it. Only std implements it, for the numeric types; a program implements `Add` and `Mul` instead. |
+| `Num` | none | Every arithmetic operator on a parameter bounded by it. Only std implements it, for the numeric types; a program implements `Add`, `Sub` and `Mul` instead. |
 
 ## Projections
 

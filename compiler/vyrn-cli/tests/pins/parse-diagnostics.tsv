@@ -1565,7 +1565,7 @@ examples/clockorder.vyrn	0	cbf29ce484222325	20	15	36ea6f2f4c8c9f73
 examples/closures2.vyrn	0	cbf29ce484222325	20	18	dd8fe71d5933e331
 examples/codecbytes.vyrn	0	cbf29ce484222325	20	17	b69a6b8dcb113e7a
 examples/columns.vyrn	0	cbf29ce484222325	20	15	00108fd4b652c469
-examples/compare.vyrn	0	cbf29ce484222325	20	19	5a638ceb937e97e3
+examples/compare.vyrn	0	cbf29ce484222325	20	16	24034c80a6db557f
 examples/concurrent.vyrn	0	cbf29ce484222325	20	16	b99c1d8b23a4b64b
 examples/consume.vyrn	0	cbf29ce484222325	20	18	168cfbe7d3a32f43
 examples/consume_borrowed.vyrn	0	cbf29ce484222325	20	18	deb8c4e9c0ed7c13
@@ -1950,7 +1950,7 @@ std/arrayprotocols.vyrn	0	cbf29ce484222325	20	20	573126337de6c3b7
 std/arrays.vyrn	0	cbf29ce484222325	20	20	ab9625f5f81c5ed8
 std/assert.vyrn	0	cbf29ce484222325	20	17	dc8b6459388553eb
 std/bench.vyrn	0	cbf29ce484222325	20	16	c84af741bbe55406
-std/builtins.vyrn	0	cbf29ce484222325	20	17	e5b720f5ab49fb6c
+std/builtins.vyrn	0	cbf29ce484222325	20	19	c630867fe617d09c
 std/cli.vyrn	0	cbf29ce484222325	20	17	bf7bcf76372cc51a
 std/code.vyrn	0	cbf29ce484222325	20	17	6863376301ef9d30
 std/codecs.vyrn	0	cbf29ce484222325	20	18	999db4734750925b

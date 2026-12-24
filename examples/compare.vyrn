@@ -1,5 +1,5 @@
-// `==`, `<`, `+` and `*` on a user type call its `impl Eq`, `impl Ord`,
-// `impl Add` and `impl Mul` members. `!=` negates `eq`; `>`, `<=` and `>=`
+// `==`, `<`, `+`, `-` and `*` on a user type call its `impl Eq`, `impl Ord`,
+// `impl Add`, `impl Sub` and `impl Mul` members. `!=` negates `eq`; `>`, `<=` and `>=`
 // follow from `less`. A bound `T: Eq`, `T: Ord` or `T: Add` admits such a
 // type, and a String, which orders by its bytes and concatenates them.
 
@@ -22,6 +22,12 @@ impl Ord for Money {
 impl Add for Money {
     fn add(self, other: Money) -> Money {
         return Money { cents: self.cents + other.cents, note: self.note + "+" + other.note }
+    }
+}
+
+impl Sub for Money {
+    fn sub(self, other: Money) -> Money {
+        return Money { cents: self.cents - other.cents, note: self.note + "-" + other.note }
     }
 }
 
@@ -53,6 +59,10 @@ fn joined<T: Add>(a: T, b: T) -> T {
     return a + b
 }
 
+fn between<T: Sub>(a: T, b: T) -> T {
+    return a - b
+}
+
 fn main() -> Int64 {
     let a = Money { cents: 100, note: "rent" }
     let b = Money { cents: 100, note: "food" }
@@ -74,6 +84,10 @@ fn main() -> Int64 {
     print(d.note)
     print(joined(b, c).note)
     print(joined("con", "cat"))
+    let e = between(c, a)
+    print(e.cents)
+    print(e.note)
+    print(between(2.5, 1.0))
     let r = Ratio { num: 2, den: 3 } * Ratio { num: 3, den: 5 }
     print(r.num)
     print(r.den)

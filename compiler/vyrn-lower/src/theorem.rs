@@ -293,7 +293,7 @@ impl From<String> for Fail {
 /// ([`order`]). The elaborator and the printer read this one table.
 fn op_member(op: BinOp) -> Option<(&'static str, &'static str)> {
     match vyrn_frontend::prelude::operator_role(op)? {
-        (r @ (Role::Add | Role::Mul | Role::Ord), false, false) => Some((r.name(), r.member(0))),
+        (r, false, false) if r.arithmetic() || r == Role::Ord => Some((r.name(), r.member(0))),
         _ => None,
     }
 }

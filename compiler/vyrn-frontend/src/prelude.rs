@@ -389,6 +389,7 @@ pub enum Role {
     Ord,
     Num,
     Add,
+    Sub,
     Mul,
     FromString,
     Bytes,
@@ -400,7 +401,7 @@ pub enum Role {
 /// release, a rendering, a hash, `?`, a copy, an index, a `for`, a length
 /// fact, an operator, a literal, a key probe. `MustUse`, `Scoped` and `Num`
 /// have no members, and a program reaches `Bytes`'s members by name.
-const UNSPELLED: [Role; 16] = [
+const UNSPELLED: [Role; 17] = [
     Role::Owned,
     Role::Show,
     Role::Hashable,
@@ -413,6 +414,7 @@ const UNSPELLED: [Role; 16] = [
     Role::Eq,
     Role::Ord,
     Role::Add,
+    Role::Sub,
     Role::Mul,
     Role::FromString,
     Role::FromNat,
@@ -453,7 +455,7 @@ pub fn grants(declared: &[ProtocolDecl], held: &str, wanted: &str) -> bool {
 /// [`operator_role`] on the operators that neither swap nor negate.
 pub fn member_operator(protocol: &str, member: &str) -> Option<crate::ast::BinOp> {
     use crate::ast::BinOp::*;
-    [Add, Mul, Eq, Lt].into_iter().find(|&op| {
+    [Add, Sub, Mul, Eq, Lt].into_iter().find(|&op| {
         matches!(operator_role(op), Some((role, false, false))
             if role.name() == protocol && role.member(0) == member)
     })
@@ -462,7 +464,7 @@ pub fn member_operator(protocol: &str, member: &str) -> Option<crate::ast::BinOp
 /// Whether `member` is the member of some operator's role ([`operator_role`]).
 pub fn operates(member: &str) -> bool {
     use crate::ast::BinOp::*;
-    [Add, Mul, Eq, Lt].into_iter().any(
+    [Add, Sub, Mul, Eq, Lt].into_iter().any(
         |op| matches!(operator_role(op), Some((role, false, false)) if role.member(0) == member),
     )
 }
@@ -471,6 +473,7 @@ pub fn operator_role(op: crate::ast::BinOp) -> Option<(Role, bool, bool)> {
     use crate::ast::BinOp::*;
     Some(match op {
         Add => (Role::Add, false, false),
+        Sub => (Role::Sub, false, false),
         Mul => (Role::Mul, false, false),
         Eq => (Role::Eq, false, false),
         NotEq => (Role::Eq, false, true),
@@ -509,6 +512,11 @@ impl Role {
     /// The protocol's name: `Show`.
     pub fn name(self) -> &'static str {
         PROTOCOLS[self as usize].name
+    }
+
+    /// Whether it is an operator's whose answer is of its operands' type.
+    pub fn arithmetic(self) -> bool {
+        matches!(self, Role::Add | Role::Sub | Role::Mul)
     }
 
     /// The name of its `i`th member, in declaration order: `Show`'s 0 is `toString`.
@@ -2809,6 +2817,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                 "Ord",
                 "Num",
                 "Add",
+                "Sub",
                 "Mul",
                 "FromString",
                 "Bytes",
@@ -2936,7 +2945,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
         use Role::*;
         let roles = [
             Owned, MustUse, Scoped, Show, Hashable, Fallible, Copy, Index, IndexStore, Iterate,
-            Length, Eq, Ord, Num, Add, Mul, FromString, Bytes, FromNat, Contains,
+            Length, Eq, Ord, Num, Add, Sub, Mul, FromString, Bytes, FromNat, Contains,
         ];
         let names: Vec<&str> = PROTOCOLS.iter().map(|p| p.name).take(roles.len()).collect();
         assert_eq!(roles.map(|r| r.name()).to_vec(), names);
