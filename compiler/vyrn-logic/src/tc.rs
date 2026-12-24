@@ -782,9 +782,17 @@ impl<'a> Tc<'a> {
 
     // Definitional equality.
 
-    fn find(&self, mut e: ExprId) -> ExprId {
+    /// The one term that stands for every term found equal to `e`. Each
+    /// step taken is halved for the next search: a term as common as
+    /// `true == true` is found equal to a new one at every goal, and its
+    /// chain would grow by a step each time.
+    fn find(&mut self, mut e: ExprId) -> ExprId {
         while let Some(&p) = self.eqv.get(&e) {
-            e = p;
+            let Some(&up) = self.eqv.get(&p) else {
+                return p;
+            };
+            self.eqv.insert(e, up);
+            e = up;
         }
         e
     }
