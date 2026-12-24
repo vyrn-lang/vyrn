@@ -41,19 +41,28 @@ static LAWS: &str = include_str!("../../vyrn-logic/logic/prove.laws");
 /// of `base.ndjson`: the ground a module of [`PROVE`] is itself proved on.
 static BASE: &[u8] = include_bytes!("../../vyrn-logic/logic/base.image");
 
+/// [`BASE`], and std/logic proved from its Vyrn source.
+static LOGIC: &[u8] = include_bytes!("../../vyrn-logic/logic/logic.image");
+
 /// The logic the theorems of the module `root` are proved in: `held`, which
-/// is [`PROVE`] or [`PROOFS`], or [`BASE`] where `root` is one of the modules
-/// they hold, whose own source may differ from it.
+/// is [`PROVE`] or [`PROOFS`], or where `root` is one of the modules they
+/// hold, whose own source may differ from it, what that module is proved on:
+/// [`LOGIC`], and [`BASE`] for std/logic itself.
 fn ground(root: &str, held: &[u8]) -> Env {
     let env = image::load(held).expect("the image is one vyrn_logic::image wrote");
     let own = |c: &vyrn_logic::Const| {
         let n = env.store.show_name(c.name);
         n.strip_prefix(root).is_some_and(|r| r.starts_with('.'))
     };
-    match root != ROOT && env.consts().iter().any(own) {
-        true => image::load(BASE).expect("base.image is an image vyrn_logic::image wrote"),
-        false => env,
+    if root == ROOT || !env.consts().iter().any(own) {
+        return env;
     }
+    let on = if root == vyrn_logic::LOGIC {
+        BASE
+    } else {
+        LOGIC
+    };
+    image::load(on).expect("the image is one vyrn_logic::image wrote")
 }
 
 /// The kernel path of a root module outside std.
@@ -325,9 +334,8 @@ struct Elab<'a> {
     declared: HashMap<*const ast::TypeDecl, Name>,
     /// Each module's path in kernel names, by its key.
     paths: std::cell::RefCell<HashMap<Option<ast::Name>, std::rc::Rc<str>>>,
-    /// The types whose decision of `==` [`Elab::lawful_decision`] is
-    /// declaring: a law it proves states `==` on the type, which then
-    /// takes no decision.
+    /// The types whose laws of `==` [`Elab::lawful`] is proving: a law
+    /// states `==` on the type, which has none until then.
     deciding: Vec<Name>,
     /// What a bound gives a type parameter's local: each member and theorem
     /// by its name.
@@ -520,18 +528,8 @@ impl<'a> Elab<'a> {
         x
     }
 
-    /// Whether the type parameter `tp`'s bounds grant `Eq`, so the logic
-    /// decides its equality.
-    fn decides(&self, bounds: &ast::Bounds, tp: &str) -> bool {
-        let eq = Role::Eq.name();
-        let protocols = &self.program.protocols;
-        (bounds.get(tp))
-            .is_some_and(|bs| (bs.iter()).any(|b| vyrn_frontend::prelude::grants(protocols, b, eq)))
-    }
-
     /// The protocols the type parameter `tp`'s bounds grant, each after the
-    /// ones it requires. `Eq` is not among them: the logic decides `==` on a
-    /// bounded type itself ([`Elab::decides`]).
+    /// ones it requires.
     fn granting(&self, bounds: &ast::Bounds, tp: &str) -> Vec<&'a ast::ProtocolDecl> {
         fn go<'a>(e: &Elab<'a>, name: &str, out: &mut Vec<&'a ast::ProtocolDecl>, fuel: usize) {
             let program = e.program;
@@ -541,7 +539,7 @@ impl<'a> Elab<'a> {
             let (Some(p), Some(fuel)) = (found, fuel.checked_sub(1)) else {
                 return;
             };
-            if name == Role::Eq.name() || out.iter().any(|q| q.name == p.name) {
+            if out.iter().any(|q| q.name == p.name) {
                 return;
             }
             p.requires.iter().for_each(|r| go(e, r, out, fuel));
@@ -593,11 +591,11 @@ impl<'a> Elab<'a> {
     }
 
     /// A universe parameter and a local of type `Type u` for each of `tps`,
-    /// into `scope`. After the types, a local deciding the equality of each
-    /// type whose bound grants `Eq`, as Lean's `DecidableEq`: a body's
-    /// `a == b` on it reads that decision ([`vyrn_prove::decision`]). Then a
-    /// local for each member the bounds grant, `T.add`, and, if `laws`, one
-    /// for each theorem they state, `T.comm`. A caller passes its own type's.
+    /// into `scope`. After the types, a local for each member the bounds
+    /// grant, `T.add`, and, if `laws`, one for each theorem they state,
+    /// `T.comm`. A bound that grants `Eq` states `LawfulEq`'s two as well: a
+    /// claim `a == b` is equality itself, so a theorem over `T: Eq` is one
+    /// over the types whose `==` decides it. A caller passes its own type's.
     /// A member or a theorem with no meaning in the logic is left out.
     fn open_types(
         &mut self,
@@ -625,21 +623,14 @@ impl<'a> Elab<'a> {
         if bounds.is_empty() {
             return Ok(o);
         }
-        for (i, tp) in tps.iter().enumerate() {
-            let x = o.xs[i];
-            if self.decides(bounds, &tp.name) {
-                let ty = vyrn_prove::dec_eq_type(&mut self.s(), x)
-                    .ok_or("a type parameter whose equality the logic cannot state")?;
-                let d = self.local(ty);
-                self.granted.entry(x).or_default().push(("decEq".into(), d));
-                o.xs.push(d);
-                o.names.push(format!("{}.decEq", tp.name));
-            }
-        }
         for laws in [false, true].into_iter().filter(|l| laws || !l) {
             for (of, tp) in tps.iter().enumerate() {
                 let x = o.xs[of];
-                for p in self.granting(bounds, &tp.name) {
+                let ps = self.granting(bounds, &tp.name);
+                if laws {
+                    self.lawful_bound(&ps, &tp.name, of, x, &mut o)?;
+                }
+                for p in ps {
                     let what: Vec<(&str, Res<ExprId>)> = match laws {
                         false => (p.methods.iter())
                             .map(|m| (m.name.as_str(), self.member_type(p, m, x)))
@@ -669,6 +660,52 @@ impl<'a> Elab<'a> {
             }
         }
         Ok(o)
+    }
+
+    /// Adds to `o` what [`Elab::open_types`] states of `T: Eq`'s `==` on the
+    /// type parameter `x`, its `of`th, where the bounds grant `Eq` and none
+    /// of them states it itself.
+    fn lawful_bound(
+        &mut self,
+        ps: &[&ast::ProtocolDecl],
+        tp: &str,
+        of: usize,
+        x: ExprId,
+        o: &mut Opened,
+    ) -> Res<()> {
+        let stated = |p: &&&ast::ProtocolDecl| self.protocol_path(p) == vyrn_logic::LAWFUL_EQ;
+        let Some(f) = self.granted(x, Role::Eq.member(0)) else {
+            return Ok(());
+        };
+        if !ps.iter().any(|p| p.name == Role::Eq.name()) || ps.iter().any(|p| stated(&p)) {
+            return Ok(());
+        }
+        let (a, b) = (self.local(x), self.local(x));
+        let same = self.env.store.apps(f, &[a, a]);
+        let same = self.is_bool(same, true);
+        let reflexive = self.s().bind(true, &[a], same);
+        let level = self.sort_level(x)?;
+        let eq = self.env.eq();
+        let st = &mut self.env.store;
+        let eq = st.cnst(eq, &[level]);
+        let equal = st.apps(eq, &[x, a, b]);
+        let found = st.apps(f, &[a, b]);
+        let found = self.is_bool(found, true);
+        let sound = self.env.store.pi(found, equal);
+        let sound = self.s().bind(true, &[a, b], sound);
+        for (m, ty) in vyrn_logic::LAWS.into_iter().zip([reflexive, sound]) {
+            let y = self.local(ty);
+            self.granted.entry(x).or_default().push((m.into(), y));
+            o.given.push(vyrn_prove::Given {
+                at: o.xs.len(),
+                of,
+                protocol: self.env.store.name(vyrn_logic::LAWFUL_EQ),
+                member: self.env.store.name(m),
+            });
+            o.names.push(format!("{tp}.{m}"));
+            o.xs.push(y);
+        }
+        Ok(())
     }
 
     /// The member `m` a type parameter's bound gives `ty`, where `ty` is one.
@@ -1327,18 +1364,8 @@ impl<'a> Elab<'a> {
                 };
             }
         }
-        // `if c { a } else { b }`, and a proposition where a `Bool` is wanted.
-        match (shown_name.as_str(), &args[..]) {
-            ("ite", [_, c, _, a, b]) => {
-                let [c, a, b] =
-                    [c, a, b].map(|x| vyrn_frontend::core::check::spelled(&self.unelab(*x, names)));
-                return Expr::var(format!("(if {c} {{ {a} }} else {{ {b} }})"), 0);
-            }
-            ("Decidable.decide", [p, _]) => {
-                let p = vyrn_frontend::core::check::spelled(&self.unelab(*p, names));
-                return Expr::var(format!("({p})"), 0);
-            }
-            _ => {}
+        if let Some(e) = self.boolean_shown(&shown_name, &args, names) {
+            return e;
         }
         if let [a, b] = &args[..] {
             if let Some(op) = CONNECTIVES
@@ -1449,13 +1476,7 @@ impl<'a> Elab<'a> {
                         }
                     }
                     // What its bounds take comes after its types.
-                    let f = self.program.functions.iter().find(|f| f.name == l);
-                    let decided = f.map_or(0, |f| {
-                        let tps = f.type_params.iter();
-                        tps.filter(|tp| self.decides(&f.type_bounds, &tp.name))
-                            .count()
-                    });
-                    let given = decided + self.dicts.takes.get(&n).map_or(0, Vec::len);
+                    let given = self.dicts.takes.get(&n).map_or(0, Vec::len);
                     Some((written(&l), types + given))
                 }
                 None => None,
@@ -1467,6 +1488,65 @@ impl<'a> Elab<'a> {
         match args.len() == types {
             true => Expr::var(name, 0),
             false => Expr::call(name, shown(&args[types..]), 0),
+        }
+    }
+
+    /// A call of one of std/logic's functions of a `Bool` in Vyrn: an `if`,
+    /// or the connective it is.
+    fn boolean_shown(&self, f: &str, args: &[ExprId], names: &[(ExprId, String)]) -> Option<Expr> {
+        let st = &self.env.store;
+        let binary = |op, lhs, rhs| Expr::Binary {
+            op,
+            lhs: Box::new(lhs),
+            rhs: Box::new(rhs),
+            line: 0,
+            id: ast::Id::NEW,
+        };
+        let shown = |x: ExprId| self.unelab(x, names);
+        // A `Bool` that a type's `==` answers is written with it.
+        let cond = |x: ExprId| {
+            let (h, args) = st.spine(x);
+            let member = format!(".{}", Role::Eq.member(0));
+            let own = match st.head_const(h) {
+                Some((n, _)) => st.show_name(n).ends_with(&member),
+                None => (names.iter()).any(|(y, n)| *y == h && n.ends_with(&member)),
+            };
+            match (own, &args[..]) {
+                (true, [a, b]) => binary(BinOp::Eq, shown(*a), shown(*b)),
+                _ => shown(x),
+            }
+        };
+        let op = match (f, args) {
+            (vyrn_prove::CHOOSE, [_, c, a, b]) => {
+                let [c, a, b] = [cond(*c), shown(*a), shown(*b)]
+                    .map(|e| vyrn_frontend::core::check::spelled(&e));
+                return Some(Expr::var(format!("(if {c} {{ {a} }} else {{ {b} }})"), 0));
+            }
+            (vyrn_prove::FLIP, [c]) => {
+                return Some(match cond(*c) {
+                    // `a <= b` is no `b < a`.
+                    Expr::Binary {
+                        op: BinOp::Lt,
+                        lhs,
+                        rhs,
+                        ..
+                    } => binary(BinOp::LtEq, *rhs, *lhs),
+                    c => Expr::Unary {
+                        op: ast::UnOp::Not,
+                        expr: Box::new(c),
+                        line: 0,
+                        id: ast::Id::NEW,
+                    },
+                });
+            }
+            (vyrn_prove::BOTH, _) => BinOp::And,
+            (vyrn_prove::ANY, _) => BinOp::Or,
+            (vyrn_prove::IMPLIES, _) => BinOp::Implies,
+            _ => return None,
+        };
+        match args {
+            [a, b] => Some(binary(op, cond(*a), cond(*b))),
+            _ => None,
         }
     }
 
@@ -1729,7 +1809,16 @@ impl<'a> Elab<'a> {
             }
         }
         for tp in &t.type_params {
-            let ps = self.granting(&t.type_bounds, &tp.name);
+            let mut ps = self.granting(&t.type_bounds, &tp.name);
+            let all = ps.len();
+            ps.retain(|p| {
+                p.name != Role::Eq.name() && self.protocol_path(p) != vyrn_logic::LAWFUL_EQ
+            });
+            // `==` is given for the types the theorem at hand names.
+            if ps.len() < all {
+                let named: Vec<Name> = self.types.keys().copied().collect();
+                named.into_iter().for_each(|n| self.lawful(n));
+            }
             self.provide(&ps);
         }
     }
@@ -1822,6 +1911,17 @@ impl<'a> Elab<'a> {
     /// reads as its model's member of the same protocol and name where the
     /// model has one, and as a function it knows nothing of otherwise.
     fn member_fn(&mut self, key: &str, m: &str) -> Res<Option<Sig>> {
+        let sig = self.member_sig(key, m)?;
+        // A type's `==` comes with the proofs that it is equality, so a
+        // tactic reads one as a claim wherever it meets it.
+        if m == Role::Eq.member(0) {
+            let of = self.types.iter().find(|(_, k)| *k == key).map(|(n, _)| *n);
+            of.into_iter().for_each(|n| self.lawful(n));
+        }
+        Ok(sig)
+    }
+
+    fn member_sig(&mut self, key: &str, m: &str) -> Res<Option<Sig>> {
         if let Some(linked) = self.linked_member(key, m) {
             let f = (self.function(&linked))
                 .ok_or_else(|| format!("`{key}.{m}` has no meaning in the logic"))?;
@@ -1913,8 +2013,11 @@ impl<'a> Elab<'a> {
                     }
                 }
             };
-            (self.env.add(decl))
-                .map_err(|e| format!("the logic kernel refuses `{key}.{m}`: {e:?}"))?;
+            // Its model's own laws may have read it since.
+            if self.env.get(n).is_none() {
+                (self.env.add(decl))
+                    .map_err(|e| format!("the logic kernel refuses `{key}.{m}`: {e:?}"))?;
+            }
         }
         let sig = Sig { c, types: 0 };
         self.fns.insert(linked, sig);
@@ -2165,140 +2268,62 @@ impl<'a> Elab<'a> {
         Ok(self.env.store.cnst(n, &[]))
     }
 
-    /// Declares `T.decEq`, the logic's decision of equality on the type
-    /// `ty`, where an impl proves std/logic's `LawfulEq` of it: `a == b`
-    /// is decided by `a.eq(b)`, the impl's laws (reflexivity, then
-    /// soundness, as the protocol states them) carrying each answer to
-    /// equality. Another type keeps the decision it has, or none.
-    fn lawful_decision(&mut self, ty: ExprId) -> Res<()> {
+    /// Gives the prover the type `tn`'s `==` and its proofs that it is
+    /// equality ([`vyrn_logic::LAWFUL_EQ`]), where the program proves them. A
+    /// law not proved yet, as while the impl proves it, is given once it is.
+    fn lawful(&mut self, tn: Name) {
         let st = &mut self.env.store;
-        let Some((tn, ls)) = st.head_const(ty) else {
-            return Ok(());
-        };
-        if !st.levels(ls).is_empty() || st.bvars(ty) != 0 {
-            return Ok(());
-        }
-        let dec = st.name_str(tn, "decEq");
-        if self.env.get(dec).is_some() {
-            return Ok(());
+        let of = st.name(vyrn_logic::LAWFUL_EQ);
+        let laws = vyrn_logic::LAWS.map(|l| st.name(l));
+        if self.dicts.have.contains_key(&(tn, of, laws[1])) || self.deciding.contains(&tn) {
+            return;
         }
         let Some(key) = self.types.get(&tn).cloned() else {
-            return Ok(());
+            return;
         };
-        if self.deciding.contains(&tn) {
-            return Ok(());
-        }
-        self.deciding.push(tn);
-        let declared = self.declare_decision(ty, tn, dec, &key);
-        self.deciding.retain(|d| *d != tn);
-        declared
-    }
-
-    /// [`Elab::lawful_decision`] for the type `ty` named `tn`, whose
-    /// program declaration is `key`.
-    fn declare_decision(&mut self, ty: ExprId, tn: Name, dec: Name, key: &str) -> Res<()> {
-        let _ = tn;
-        let key = key.to_string();
         let program = self.program;
-        let lawful = (program.protocols.iter()).find(|p| {
-            let path = self.module_path(&p.module);
-            format!("{path}.{}", program.spellings.written(&p.name)) == vyrn_logic::LAWFUL_EQ
-        });
-        let Some(lawful) = lawful else {
-            return Ok(());
-        };
+        let lawful = (program.protocols.iter())
+            .find(|p| self.protocol_path(p) == vyrn_logic::LAWFUL_EQ)
+            .map(|p| &p.name);
         let proves = |b: &ast::ImplBlock| {
-            b.protocol == lawful.name
+            Some(&b.protocol) == lawful
                 && vyrn_frontend::types::owner_key(&b.ty).as_deref() == Some(key.as_str())
         };
-        let ([refl, sound], true) = (
-            [0, 1].map(|i| {
-                lawful
-                    .theorems
-                    .get(i)
-                    .map(|t| program.spellings.written(t.name.as_str()))
-            }),
-            program.impls.iter().any(proves),
-        ) else {
-            return Ok(());
+        if !program.impls.iter().any(proves) {
+            // The prover's image holds the proofs of the types it names.
+            let ring = self
+                .env
+                .store
+                .name(&format!("{}.ringOf", vyrn_logic::ARITH));
+            if self.env.get(ring).is_some() {
+                (self.dicts.read(LAWS, &mut self.env.store, |ty| ty == tn))
+                    .expect("prove.laws holds what vyrn_prove::Dicts wrote");
+            }
+            return;
+        }
+        self.deciding.push(tn);
+        let me = self.me.take();
+        let found = vyrn_logic::LAWS.map(|l| {
+            let ty = self.program.spellings.written(&key).to_string();
+            match self.cited(&format!("{ty}.{l}")) {
+                Some(Ok(vyrn_prove::Term::Const(n))) => Some(n),
+                _ => None,
+            }
+        });
+        self.me = me;
+        self.deciding.retain(|d| *d != tn);
+        let member = Role::Eq.member(0);
+        let (Ok(Some(eq)), [Some(refl), Some(sound)]) = (self.member_sig(&key, member), found)
+        else {
+            return;
         };
-        let (Some(refl), Some(sound)) = (refl, sound) else {
-            return Ok(());
-        };
-        // A law not proved yet, as while the impl proves it, gives no
-        // decision.
-        let law = |e: &mut Self, n: &str| match e.cited(&format!("{key}.{n}")) {
-            Some(Ok(vyrn_prove::Term::Const(n))) => Ok(Some(e.env.store.cnst(n, &[]))),
-            Some(Err(why)) => Err(why),
-            _ => Ok(None),
-        };
-        let (Some(refl), Some(sound)) = (law(self, refl)?, law(self, sound)?) else {
-            return Ok(());
-        };
-        let eq_fn = (self.member_fn(&key, Role::Eq.member(0))?)
-            .ok_or_else(|| format!("`{key}`'s `==` has no meaning in the logic"))?
-            .c;
-        let u = self.sort_level(ty)?;
-        let a = self.local(ty);
-        let b = self.local(ty);
-        let eq = self.env.eq();
+        let (eq, _) = self.env.store.head_const(eq.c).expect("a constant");
         let st = &mut self.env.store;
-        let (zero, one) = (st.zero(), st.succ(st.zero()));
-        let prop = st.sort(zero);
-        let eq1 = st.cnst(eq, &[one]);
-        let equ = st.cnst(eq, &[u]);
-        let mut c = |n: &str, ls: &[vyrn_logic::LevelId]| {
-            let n = st.name(n);
-            st.cnst(n, ls)
-        };
-        let boolean = c("Bool", &[]);
-        let tt = c("Bool.true", &[]);
-        let (inst, iff, symm, congr, mpr, of_iff) = (
-            c("instDecidableEqBool", &[]),
-            c("Iff.intro", &[]),
-            c("Eq.symm", &[u]),
-            c("congrArg", &[u, one]),
-            c("Eq.mpr", &[zero]),
-            c("decidable_of_decidable_of_iff", &[]),
-        );
-        let is_true = |st: &mut vyrn_logic::Store, x: ExprId, y: ExprId| {
-            let v = st.apps(eq_fn, &[x, y]);
-            (v, st.apps(eq1, &[boolean, v, tt]))
-        };
-        let (ab, p) = is_true(st, a, b);
-        let q = st.apps(equ, &[ty, a, b]);
-        let forward = st.apps(sound, &[a, b]);
-        // Back: `a == b` carries `a.eq(a) == true` to `a.eq(b) == true`.
-        let e = self.local(q);
-        let x = self.local(ty);
-        let st = &mut self.env.store;
-        let (_, at_x) = is_true(st, a, x);
-        let motive = self.s().bind(false, &[x], at_x);
-        let st = &mut self.env.store;
-        let (_, at_a) = is_true(st, a, a);
-        let back_eq = st.apps(symm, &[ty, a, b, e]);
-        let carried = st.apps(congr, &[ty, prop, b, a, motive, back_eq]);
-        let refl_a = st.app(refl, a);
-        let back = st.apps(mpr, &[p, at_a, carried, refl_a]);
-        let back = self.s().bind(false, &[e], back);
-        let st = &mut self.env.store;
-        let both = st.apps(iff, &[p, q, forward, back]);
-        let decided = st.apps(inst, &[ab, tt]);
-        let value = st.apps(of_iff, &[p, q, decided, both]);
-        let value = self.s().bind(false, &[a, b], value);
-        let decidable = self.env.store.name("Decidable");
-        let decidable = self.env.store.cnst(decidable, &[]);
-        let dq = self.env.store.app(decidable, q);
-        let dty = self.s().bind(true, &[a, b], dq);
-        let decl = Decl::Def {
-            name: dec,
-            params: Vec::new(),
-            ty: dty,
-            value,
-            hint: self.env.regular(value),
-        };
-        (self.env.add(decl))
-            .map_err(|e| format!("the logic kernel refuses `{key}`'s decision of `==`: {e:?}"))
+        let (eq_of, member) = (st.name(Role::Eq.name()), st.name(member));
+        let have = &mut self.dicts.have;
+        have.insert((tn, eq_of, member), eq);
+        have.insert((tn, of, laws[0]), refl);
+        have.insert((tn, of, laws[1]), sound);
     }
 
     /// The declaration named `key`: the program's, else an ambient sum's.
@@ -3000,8 +3025,7 @@ impl<'a> Elab<'a> {
 
     /// The value of `f`'s statements `stmts`, of type `ret`: `return e`
     /// ends it, `let` puts its value in place of its name in the statements
-    /// after it, and `if` is the logic's `ite` on its condition's decision,
-    /// each branch followed by the statements after the `if`.
+    /// after it, and `if` is std/logic's `choose`, each branch followed by the statements after the `if`.
     fn block(&mut self, f: &Function, stmts: &[Stmt], ret: ExprId, scope: &Scope) -> Res<ExprId> {
         match stmts {
             [Stmt::Return { value: Some(e), .. }, ..] => self.body(f, e, ret, scope),
@@ -3061,18 +3085,59 @@ impl<'a> Elab<'a> {
         }
     }
 
-    /// `if cond { x } else { y }` of type `ty`: `ite` on the condition and
-    /// its decision ([`vyrn_prove::decision`]).
+    /// `if cond { x } else { y }` of type `ty`: std/logic's `choose`, whose
+    /// own `if` is `Bool`'s recursor.
     fn ite(&mut self, cond: &Expr, x: ExprId, y: ExprId, ty: ExprId, scope: &Scope) -> Res<ExprId> {
-        let c = self.prop(cond, scope)?;
-        let inst = vyrn_prove::decision(&mut self.s(), c).ok_or_else(|| {
-            let shown = vyrn_frontend::core::check::spelled(cond);
-            format!("the condition `{shown}` has no decision in the logic")
-        })?;
-        let u = self.sort_level(ty)?;
-        let ite = self.env.store.name("ite");
-        let ite = self.env.store.cnst(ite, &[u]);
-        Ok(self.env.store.apps(ite, &[ty, c, inst, x, y]))
+        let c = self.truth(cond, scope)?;
+        self.choose(c, x, y, ty)
+    }
+
+    fn choose(&mut self, c: ExprId, x: ExprId, y: ExprId, ty: ExprId) -> Res<ExprId> {
+        let level = self.sort_level(ty)?;
+        let choose = self.env.store.name(vyrn_prove::CHOOSE);
+        if self.env.get(choose).is_none() {
+            let f = self.logic_fn(vyrn_prove::CHOOSE)?;
+            if self.open.last().is_some_and(|n| n == f.name.as_str()) {
+                let st = &mut self.env.store;
+                let (rec, boolean) = (st.name("Bool.rec"), st.name("Bool"));
+                let (rec, boolean) = (st.cnst(rec, &[level]), st.cnst(boolean, &[]));
+                let motive = st.lam(boolean, ty);
+                return Ok(st.apps(rec, &[motive, y, x, c]));
+            }
+            self.func(f)?;
+        }
+        let u = self.below(level).ok_or("an `if` between proofs")?;
+        let choose = self.env.store.cnst(choose, &[u]);
+        Ok(self.env.store.apps(choose, &[ty, c, x, y]))
+    }
+
+    /// std/logic's function of the kernel name `name`, private to it.
+    fn logic_fn(&self, name: &str) -> Res<&'a Function> {
+        let own = |f: &&Function| self.linked_name(f) == name;
+        let f = self.program.functions.iter().find(own);
+        f.ok_or_else(|| format!("a `Bool` in the logic needs `{name}`"))
+    }
+
+    /// std/logic's `name`, a function of `Bool`s, applied to `args`.
+    fn on_bools(&mut self, name: &str, args: &[ExprId]) -> Res<ExprId> {
+        let n = self.env.store.name(name);
+        if self.env.get(n).is_none() {
+            let f = self.logic_fn(name)?;
+            self.func(f)?;
+        }
+        let f = self.env.store.cnst(n, &[]);
+        Ok(self.env.store.apps(f, args))
+    }
+
+    fn boolean(&mut self) -> ExprId {
+        let b = self.env.store.name("Bool");
+        self.env.store.cnst(b, &[])
+    }
+
+    fn bit(&mut self, b: bool) -> ExprId {
+        let n = if b { "Bool.true" } else { "Bool.false" };
+        let n = self.env.store.name(n);
+        self.env.store.cnst(n, &[])
     }
 
     /// `e` as a proposition: a `Bool` value `b` is `b == true`.
@@ -3150,76 +3215,133 @@ impl<'a> Elab<'a> {
         let boolean = self.env.store.name("Bool");
         match want {
             Some(w) if relation && self.env.store.head_const(w).map(|h| h.0) == Some(boolean) => {
-                self.decided(e, w, scope)
+                self.truth(e, scope)
             }
             _ => self.written(e, want, scope),
         }
     }
 
-    /// A proposition where a `Bool` is wanted, such as `a == b` a body
-    /// returns: its decision, `decide p`. A `Bool` operation stays one.
-    fn decided(&mut self, e: &Expr, boolean: ExprId, scope: &Scope) -> Res<ExprId> {
-        // `a == b` in the body of its own type's `eq` is the recursion.
-        if let (
-            Some(r),
+    /// `e` as a `Bool`, as a body and a condition read it: `==` is its type's
+    /// `eq`, `<` its `less`, and a connective std/logic's function of it.
+    fn truth(&mut self, e: &Expr, scope: &Scope) -> Res<ExprId> {
+        match e {
+            Expr::Unary {
+                op: ast::UnOp::Not,
+                expr,
+                ..
+            } => {
+                let b = self.truth(expr, scope)?;
+                self.negate(b)
+            }
+            Expr::Binary { op, lhs, rhs, .. } if connective(*op).is_some() => {
+                let (l, r) = (self.truth(lhs, scope)?, self.truth(rhs, scope)?);
+                let f = match op {
+                    BinOp::And => vyrn_prove::BOTH,
+                    BinOp::Or => vyrn_prove::ANY,
+                    _ => vyrn_prove::IMPLIES,
+                };
+                self.on_bools(f, &[l, r])
+            }
             Expr::Binary {
-                op: BinOp::Eq,
+                op: op @ (BinOp::Eq | BinOp::NotEq),
                 lhs,
                 rhs,
                 ..
-            },
-        ) = (scope.rec, e)
-        {
-            let (role, eq) = (Role::Eq.name(), Role::Eq.member(0));
-            let own = |k: &String| vyrn_frontend::types::impl_method_name(role, k, eq) == r.name;
-            if self.types.values().any(own) {
-                let x = self.expr(lhs, None, scope)?;
-                let key = self.key_of(x)?;
-                if own(&key) {
-                    let y = self.expr(rhs, None, scope)?;
-                    return self.ih(r, &[x, y], scope);
+            } => {
+                let (l, r) = self.operands(*op, lhs, rhs, None, scope)?;
+                let same = self.same(l, r, scope).map_err(|why| {
+                    let shown = vyrn_frontend::core::check::spelled(e);
+                    format!("`{shown}` has no decision in the logic: {why}")
+                })?;
+                match op {
+                    BinOp::Eq => Ok(same),
+                    _ => self.negate(same),
                 }
             }
-        }
-        let v = self.written(e, Some(boolean), scope)?;
-        let t = self.type_of(v)?;
-        if self.env.store.head_const(t).is_some() {
-            return Ok(v);
-        }
-        // `b == true` is decided by `b`: `a < b` is `a.less(b)`.
-        if let Some((_, _, b, truth)) = vyrn_prove::eq_sides(&mut self.s(), v) {
-            let tt = self.env.store.name("Bool.true");
-            if self.env.store.cnst(tt, &[]) == truth {
-                return Ok(b);
+            Expr::Binary { op, lhs, rhs, .. } if order(*op).is_some() => {
+                let (l, r) = self.operands(*op, lhs, rhs, None, scope)?;
+                let (swap, holds) = order(*op).expect("an operator of the table");
+                let (x, y) = if swap { (r, l) } else { (l, r) };
+                let less = self.less(x, y, scope)?;
+                match holds {
+                    true => Ok(less),
+                    false => self.negate(less),
+                }
+            }
+            _ => {
+                let boolean = self.boolean();
+                let v = self.written(e, Some(boolean), scope)?;
+                if self.type_of(v)? == boolean {
+                    return Ok(v);
+                }
+                let shown = vyrn_frontend::core::check::spelled(e);
+                Err(format!("`{shown}` has no decision in the logic"))
             }
         }
-        let inst = match vyrn_prove::decision(&mut self.s(), v) {
-            Some(inst) => Some(inst),
-            None => self.own_decision(v)?,
-        };
-        let inst = inst.ok_or_else(|| {
-            let shown = vyrn_frontend::core::check::spelled(e);
-            format!("`{shown}` has no decision in the logic")
-        })?;
-        let decide = self.env.store.name("Decidable.decide");
-        let decide = self.env.store.cnst(decide, &[]);
-        Ok(self.env.store.apps(decide, &[v, inst]))
     }
 
-    /// The decision of an equation `a == b` by `a`'s own type, where the
-    /// type `==` compares at, what it unfolds to, has none: `String` unfolds
-    /// to a list, and its own `LawfulEq` impl decides it.
-    fn own_decision(&mut self, p: ExprId) -> Res<Option<ExprId>> {
-        let Some((_, _, a, b)) = vyrn_prove::eq_sides(&mut self.s(), p) else {
-            return Ok(None);
-        };
-        let own = self.s().infer(a).map_err(|e| format!("{e:?}"))?;
-        self.lawful_decision(own)?;
-        let dec = vyrn_prove::dec_eq(&mut self.s(), own);
-        Ok(dec.map(|d| self.env.store.apps(d, &[a, b])))
+    /// `!b`.
+    fn negate(&mut self, b: ExprId) -> Res<ExprId> {
+        self.on_bools(vyrn_prove::FLIP, &[b])
     }
 
-    /// `e` as written, of the type `want` when it names one.
+    /// `l == r` as a `Bool`: the `eq` of the operands' type, by its model's
+    /// where the type is one of numbers.
+    fn same(&mut self, l: ExprId, r: ExprId, scope: &Scope) -> Res<ExprId> {
+        let (on, off) = (self.bit(true), self.bit(false));
+        for (x, y) in [(l, r), (r, l)] {
+            if y == on {
+                return Ok(x);
+            }
+            if y == off {
+                return self.negate(x);
+            }
+        }
+        let member = Role::Eq.member(0);
+        let own = self.type_of(l)?;
+        // `a == b` in the body of its own type's `eq` is the recursion.
+        if let (Some(rec), Ok(key)) = (scope.rec, self.key_of(l)) {
+            let linked = vyrn_frontend::types::impl_method_name(Role::Eq.name(), &key, member);
+            if linked == rec.name {
+                return self.ih(rec, &[l, r], scope);
+            }
+        }
+        let model = self.s().whnf(own).map_err(|e| format!("{e:?}"))?;
+        let f = match self.member_of(model, member) {
+            Ok(f) => f,
+            Err(_) => self.member_of(own, member)?,
+        };
+        Ok(self.env.store.apps(f, &[l, r]))
+    }
+
+    /// The operands of `lhs op rhs`: a literal takes the other's type.
+    fn operands(
+        &mut self,
+        op: BinOp,
+        lhs: &Expr,
+        rhs: &Expr,
+        want: Option<ExprId>,
+        scope: &Scope,
+    ) -> Res<(ExprId, ExprId)> {
+        let truth = matches!(op, BinOp::Eq | BinOp::NotEq);
+        if matches!(lhs, Expr::Int(..)) {
+            let r = self.expr(rhs, want, scope)?;
+            let t = self.type_of(r)?;
+            return Ok((self.expr(lhs, Some(t), scope)?, r));
+        }
+        if truth && matches!(rhs, Expr::Bool(..)) {
+            // Against a `Bool` literal, the other side is a `Bool`:
+            // `(x || y) == true` is what `x || y` answers.
+            let b = self.boolean();
+            let l = self.expr(lhs, Some(b), scope)?;
+            return Ok((l, self.expr(rhs, Some(b), scope)?));
+        }
+        let relation = truth || order(op).is_some();
+        let l = self.expr(lhs, want.filter(|_| !relation), scope)?;
+        let t = self.type_of(l)?;
+        Ok((l, self.expr(rhs, Some(t), scope)?))
+    }
+
     fn written(&mut self, e: &Expr, want: Option<ExprId>, scope: &Scope) -> Res<ExprId> {
         match e {
             Expr::Int(n, _) => {
@@ -3356,31 +3478,17 @@ impl<'a> Elab<'a> {
                 Ok(self.not(p))
             }
             Expr::Binary { op, lhs, rhs, .. } => {
-                // A literal operand takes the other operand's type.
-                let truth = matches!(op, BinOp::Eq | BinOp::NotEq);
-                let (l, r) = if matches!(**lhs, Expr::Int(..)) {
-                    let r = self.expr(rhs, want, scope)?;
-                    let t = self.type_of(r)?;
-                    (self.expr(lhs, Some(t), scope)?, r)
-                } else if truth && matches!(**rhs, Expr::Bool(..)) {
-                    // Against a `Bool` literal, the other side is a `Bool`:
-                    // `(x || y) == true` is the decision of `x || y`.
-                    let b = self.env.store.name("Bool");
-                    let b = self.env.store.cnst(b, &[]);
-                    let l = self.expr(lhs, Some(b), scope)?;
-                    (l, self.expr(rhs, Some(b), scope)?)
-                } else {
-                    let relation = matches!(op, BinOp::Eq | BinOp::NotEq) || order(*op).is_some();
-                    let l = self.expr(lhs, want.filter(|_| !relation), scope)?;
-                    let t = self.type_of(l)?;
-                    (l, self.expr(rhs, Some(t), scope)?)
-                };
+                let (l, r) = self.operands(*op, lhs, rhs, want, scope)?;
                 match op {
                     BinOp::Eq | BinOp::NotEq => {
                         // `==` compares values, which are the model's.
-                        let t = self.type_of(l)?;
-                        let t = self.s().whnf(t).map_err(|e| format!("{e:?}"))?;
-                        self.lawful_decision(t)?;
+                        let own = self.type_of(l)?;
+                        let t = self.s().whnf(own).map_err(|e| format!("{e:?}"))?;
+                        for t in [own, t] {
+                            if let Some((n, _)) = self.env.store.head_const(t) {
+                                self.lawful(n);
+                            }
+                        }
                         let level = self.sort_level(t)?;
                         let eq = self.env.eq();
                         let eq = self.env.store.cnst(eq, &[level]);
@@ -3625,25 +3733,6 @@ impl<'a> Elab<'a> {
             vars.push(x);
             ty = self.env.store.instantiate(b, &[x]);
         }
-        // The decision of each `Eq`-bounded type's equality, filled once the
-        // type is known ([`Elab::open_types`]).
-        let mut decs = Vec::new();
-        while !vars.is_empty() {
-            let vyrn_logic::Expr::Pi(d, b) = self.env.store.node(ty) else {
-                break;
-            };
-            if !matches!(self.env.store.node(d), vyrn_logic::Expr::Pi(..)) {
-                break;
-            }
-            let of = vars
-                .iter()
-                .copied()
-                .find(|&v| vyrn_prove::dec_eq_type(&mut self.s(), v) == Some(d));
-            let Some(v) = of else { break };
-            let x = self.local(d);
-            decs.push((x, v));
-            ty = self.env.store.instantiate(b, &[x]);
-        }
         // The members its bounds take, filled once the types are known.
         let given = n.and_then(|n| self.dicts.takes.get(&n)).cloned();
         let given = given.unwrap_or_default();
@@ -3708,14 +3797,6 @@ impl<'a> Elab<'a> {
         let head = m.subst(&mut self.env.store, head);
         let targs: Vec<ExprId> = vars.iter().filter_map(|v| m.get(*v)).collect();
         let mut out = self.env.store.apps(head, &targs);
-        for (_, v) in decs {
-            let t = m.get(v).ok_or("a bounded type argument not known here")?;
-            self.lawful_decision(t)?;
-            let dec = vyrn_prove::dec_eq(&mut self.s(), t).ok_or_else(|| {
-                format!("`{name}` needs a decision of equality on its type argument")
-            })?;
-            out = self.env.store.app(out, dec);
-        }
         for g in given {
             let m = self.env.store.show_name(g.member);
             let x = self.member_of(targs[g.of], &m)?;
@@ -3757,6 +3838,9 @@ impl<'a> Elab<'a> {
     fn member_of(&mut self, ty: ExprId, m: &str) -> Res<ExprId> {
         if let Some(x) = self.granted(ty, m) {
             return Ok(x);
+        }
+        if ty == self.boolean() && m == Role::Eq.member(0) {
+            return self.on_bools(vyrn_prove::AGREE, &[]);
         }
         let key = (self.env.store.head_const(ty)).and_then(|(n, _)| self.types.get(&n).cloned());
         let key = key.ok_or_else(|| format!("a type with no member `{m}`"))?;

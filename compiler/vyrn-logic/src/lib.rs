@@ -291,6 +291,16 @@ pub const EQ: &str = "Eq";
 /// equality, so the logic decides equality on that type by `==`.
 pub const LAWFUL_EQ: &str = "std.lawful.LawfulEq";
 
+/// The two theorems of [`LAWFUL_EQ`]: a value equals itself, and two values
+/// `==` calls equal are one.
+pub const LAWS: [&str; 2] = ["reflexive", "sound"];
+
+/// std/logic, the module every other of the logic reads.
+pub const LOGIC: &str = "std.logic";
+
+/// std/lawful, which gives the logic's types their `==`.
+pub const LAWFUL: &str = "std.lawful";
+
 /// std/arith, whose theorems `ring` and `omega` apply.
 pub const ARITH: &str = "std.arith";
 

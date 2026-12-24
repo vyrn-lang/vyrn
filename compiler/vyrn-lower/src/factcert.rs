@@ -632,6 +632,27 @@ impl<'e, 's> Ob<'e, 's> {
         self.app(not, &[e])
     }
 
+    /// What a theorem over `K: Eq` takes of the type `ty`: its `==`, and
+    /// that it is equality.
+    #[cfg(test)]
+    fn equality(&mut self, ty: ExprId) -> [ExprId; 3] {
+        let answer = self.bool_ty();
+        let to = self.arrow(ty, answer);
+        let f = self.arrow(ty, to);
+        let f = self.local(f);
+        let on = self.boolean(true);
+        let (a, b) = (self.local(ty), self.local(ty));
+        let same = self.app(f, &[a, a]);
+        let same = self.eq(answer, same, on);
+        let reflexive = self.bind(true, &[a], same);
+        let (found, equal) = (self.app(f, &[a, b]), self.eq(ty, a, b));
+        let found = self.eq(answer, found, on);
+        let sound = self.arrow(found, equal);
+        let sound = self.bind(true, &[a, b], sound);
+        self.unbind(&[a, b]);
+        [f, self.local(reflexive), self.local(sound)]
+    }
+
     fn nil(&mut self) -> ExprId {
         let n = self.k(NIL, 1);
         self.app(n, &[self.v])
@@ -1939,16 +1960,17 @@ impl Certifier {
         let one = ob.env.store().succ(z);
         let ty = ob.env.store().sort(one);
         let (key, val) = (ob.local(ty), ob.local(ty));
-        let dec = ob.k1("DecidableEq");
-        let dec = ob.app(dec, &[key]);
-        let inst = ob.local(dec);
+        let same = ob.equality(key);
+        let inst = same[0];
         let entry = ob.at("std.mapmodel.Entry");
         let entry = ob.app(entry, &[key, val]);
         let list = ob.at("std.logic.List");
         let map = ob.app(list, &[entry]);
         let before = ob.local(map);
         let k = ob.local(key);
-        let mut binders = vec![key, val, inst, before, k];
+        let mut binders = vec![key, val];
+        binders.extend(same);
+        binders.extend([before, k]);
         let mut write = vec![key, val, inst, before, k];
         if m.valued {
             let v = ob.local(val);
@@ -2460,14 +2482,7 @@ impl Certifier {
         let (st, key) = (ob.local(ty), ob.local(ty));
         let mut binders = vec![st, key];
         if r == KeyRule::FrameSame {
-            // `K: Eq`'s decision: `(a b: K) -> Decidable (a = b)`.
-            let (x, y) = (ob.local(key), ob.local(key));
-            let e = ob.eq(key, x, y);
-            let d = ob.k("Decidable", 0);
-            let d = ob.app(d, &[e]);
-            let dec = ob.bind(true, &[x, y], d);
-            ob.unbind(&[x, y]);
-            binders.push(ob.local(dec));
+            binders.extend(ob.equality(key));
         }
         let b = ob.bool_ty();
         let kb = ob.arrow(key, b);

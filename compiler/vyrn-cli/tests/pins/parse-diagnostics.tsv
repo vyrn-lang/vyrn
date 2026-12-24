@@ -1966,7 +1966,7 @@ site/guide/text.vyrn	0	cbf29ce484222325	20	16	0fdc1f5c9b204738
 site/guide/validated.vyrn	0	cbf29ce484222325	20	17	d1e850aad57527a3
 site/markup.vyrn	0	cbf29ce484222325	20	19	8e2dd4dc99721422
 std/args.vyrn	0	cbf29ce484222325	20	13	6801cc8382c9747d
-std/arith.vyrn	0	cbf29ce484222325	20	20	1414f2a675d5df2a
+std/arith.vyrn	0	cbf29ce484222325	20	18	59f50c749ba26d7e
 std/arrayprotocols.vyrn	0	cbf29ce484222325	20	20	573126337de6c3b7
 std/arrays.vyrn	0	cbf29ce484222325	20	20	ab9625f5f81c5ed8
 std/assert.vyrn	0	cbf29ce484222325	20	17	dc8b6459388553eb
@@ -2004,9 +2004,9 @@ std/json5.vyrn	0	cbf29ce484222325	20	18	ac4decb75dfa71c6
 std/jsondec.vyrn	0	cbf29ce484222325	20	18	183102fed6b15aa7
 std/jsonread.vyrn	0	cbf29ce484222325	20	19	088431349d566aa3
 std/keys.vyrn	0	cbf29ce484222325	20	17	f677402895146b1f
-std/lawful.vyrn	0	cbf29ce484222325	20	19	f54c48f99fee0eb9
+std/lawful.vyrn	0	cbf29ce484222325	20	18	69fda0511cd37297
 std/log.vyrn	0	cbf29ce484222325	20	18	0bca4979b5b39ecf
-std/logic.vyrn	0	cbf29ce484222325	20	20	d5aee53d0b88e99b
+std/logic.vyrn	0	cbf29ce484222325	20	20	d6b6b4ee069125d9
 std/map.vyrn	0	cbf29ce484222325	20	20	1b48140c6cb728c1
 std/mapmodel.vyrn	0	cbf29ce484222325	20	19	b4e8fea610a16e41
 std/math.vyrn	0	cbf29ce484222325	20	16	84ba920b3d5239d7
@@ -2023,7 +2023,7 @@ std/rpc.editor.vyrn	0	cbf29ce484222325	20	15	575d7f57c01048cb
 std/rpc.vyrn	0	cbf29ce484222325	20	17	a1dfec0fffc74b06
 std/runtime.vyrn	0	cbf29ce484222325	20	16	80e8e4d720563eb8
 std/scan.vyrn	0	cbf29ce484222325	20	17	224927c93be62a10
-std/seqmodel.vyrn	0	cbf29ce484222325	20	16	5272078dc6a8c203
+std/seqmodel.vyrn	0	cbf29ce484222325	20	18	0ede68d622940847
 std/simd.vyrn	0	cbf29ce484222325	20	18	12e37874d6a91873
 std/slots.vyrn	0	cbf29ce484222325	20	18	a1bf56e3931c05b1
 std/storage.vyrn	0	cbf29ce484222325	20	16	b862f516f26904ab

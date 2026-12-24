@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use vyrn_logic::{export, Env};
 
 /// The constants of Lean's own library that `base.ndjson` holds.
-const INIT_CONSTANTS: usize = 95;
+const INIT_CONSTANTS: usize = 30;
 
 fn logic_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("logic")

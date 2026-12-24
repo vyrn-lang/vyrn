@@ -198,6 +198,7 @@ struct Names {
     truth: ExprId,
     refl: ExprId,
     less: ExprId,
+    same: ExprId,
     add: ExprId,
     sub: ExprId,
     mul: ExprId,
@@ -656,21 +657,13 @@ impl<'a> Walk<'a> {
     }
 
     fn same(&mut self, a: &Val, b: &Val) -> Val {
-        let same = self.apps(self.n.eq, &[self.n.int, a.e, b.e]);
-        let dec = self
-            .lg
-            .app(&format!("{}.decEq", vyrn_logic::INT[0]), 0, &[a.e, b.e]);
-        let p = self.lg.app("Decidable.decide", 0, &[same, dec]);
+        let p = self.apps(self.n.same, &[a.e, b.e]);
         self.flag(p, Cond::Same(a.clone(), b.clone()))
     }
 
     fn not(&mut self, a: &Val) -> Val {
         let truth = self.model("truth", &[a.e]);
-        let is = self.apps(self.n.eq, &[self.n.bool_ty, truth, self.n.yes]);
-        let dec = self.lg.app("Bool.decEq", 0, &[truth, self.n.yes]);
-        let not = self.lg.app("Not", 0, &[is]);
-        let dec = self.lg.app("instDecidableNot", 0, &[is, dec]);
-        let p = self.lg.app("Decidable.decide", 0, &[not, dec]);
+        let p = self.lg.app(vyrn_prove::FLIP, 0, &[truth]);
         self.flag(p, Cond::Not(a.clone()))
     }
 
@@ -3169,11 +3162,11 @@ fn walk<T>(c: &Claim, f: impl FnOnce(&mut Walk, &[Do]) -> T) -> Option<T> {
     }))
 }
 
-/// `Int`'s operation of the protocol of `role`, std/arith's.
-fn on_int(lg: &mut Logic, role: Role) -> ExprId {
+/// `Int`'s operation of the protocol of `role`, which `module` gives it.
+fn on_int(lg: &mut Logic, module: &str, role: Role) -> ExprId {
     let (_, int) = (vyrn_logic::INT[0].rsplit_once('.')).expect("a path in a module");
     let member = impl_method_name(role.name(), int, role.member(0));
-    lg.k(&format!("std.arith.{member}"), 0)
+    lg.k(&format!("{module}.{member}"), 0)
 }
 
 impl<'a> Walk<'a> {
@@ -3202,10 +3195,11 @@ impl<'a> Walk<'a> {
             and_intro: lg.k("And.intro", 0),
             truth,
             refl: lg.refl_true(),
-            less: on_int(lg, Role::Ord),
-            add: on_int(lg, Role::Add),
-            sub: on_int(lg, Role::Sub),
-            mul: on_int(lg, Role::Mul),
+            less: on_int(lg, vyrn_logic::ARITH, Role::Ord),
+            same: on_int(lg, vyrn_logic::LAWFUL, Role::Eq),
+            add: on_int(lg, vyrn_logic::ARITH, Role::Add),
+            sub: on_int(lg, vyrn_logic::ARITH, Role::Sub),
+            mul: on_int(lg, vyrn_logic::ARITH, Role::Mul),
             at: lg.k(&format!("{MODEL}.at"), 0),
             count: lg.k(&format!("{MODEL}.count"), 0),
             flag: lg.k(&format!("{MODEL}.flag"), 0),

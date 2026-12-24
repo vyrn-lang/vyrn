@@ -518,15 +518,15 @@ The ignored test `init_rechecks` re-checks Lean's whole `Init` this way.
 evaluates a closed term.
 
 Every theorem the compiler reads is written in Vyrn, under `std/`. What comes
-from Lean is `base.ndjson`, the connectives, equality and decisions of Lean's
-own library that the elaborator and the tactics name, which `leanexport`
-writes from `Init`. The test `the_base_rechecks` re-checks it through the
+from Lean is `base.ndjson`, the connectives and equality of Lean's own library
+that the elaborator and the tactics name, which `leanexport` writes from
+`Init`. The test `the_base_rechecks` re-checks it through the
 logic kernel, and `the_base_is_the_export_of_init`, ignored because it needs
 Lean, fails while it differs from what Lean writes. The test
 `logicimages::each_image_is_the_checked_export` (vyrn-cli) writes the images
 the compiler embeds (`vyrn_logic::image`). `base.image` is `base.ndjson` alone,
-`proofs.image` is std/arith's theorems proved from its Vyrn source over
-`base.image`, `prove.image` is the same with each theorem by its statement
+`logic.image` is std/logic proved over it, `proofs.image` is std/arith's
+theorems proved from its Vyrn source over `logic.image`, `prove.image` is the same with each theorem by its statement
 alone and without the lemmas only std/arith's own proofs cite, `cert.image` holds
 only what its `followsOf` reaches, `seq.image` is std/seqmodel's and
 `body.image` std/bodymodel's (`vyrn_lower::theorem::library`), so an image
@@ -574,10 +574,19 @@ integers: Pugh's dark and grey shadows are not built. `ringOf` is a theorem
 about any `T: Semiring` and `orderOf` about any `T: Ordered`, so the tactics
 name no type: `vyrn_prove::Dicts` holds the members and laws each impl gives,
 and a type parameter's come from its bound. `omega` adds the fact `0 <= x`
-for each atom of a type that is also `Natural`. `decide` builds the goal's `Decidable` instance from `T.decEq`
-and one decision per connective (Lean's `instDecidableNot` and its
-siblings), and the kernel evaluates `decide` to `true` in
-`of_decide_eq_true`.
+for each atom of a type that is also `Natural`.
+
+A claim's decision is a `Bool` with a proof each way that the claim holds
+where the `Bool` is `true` (`vyrn_prove::Decision`). The logic has no other
+kind. `Prover::decision` builds one from the claim: `a == b` over `T` from
+`T.eq` and `T`'s two laws in std/lawful's `LawfulEq`, an order from its own
+`Bool`, and a connective from its operands by a lemma of std/logic
+(`andTo`, `andFrom` and their siblings). `Prover::reads` goes back from a
+body's `Bool` to the claim it decides. `decide` has the kernel evaluate the
+`Bool` to `true`, `cases` on a proposition splits on it, and `simp` reads
+`b == true` as the claim. A body's `if`, `&&`, `||`, `==>`, `!` and `==` on
+`Bool` are std/logic's `choose`, `both`, `any`, `implies`, `flip` and
+`agree`, ordinary functions of Vyrn source.
 
 An order `a < b` over `T` is the equation `T.less(a, b) == true`, and
 `a <= b` is `T.less(b, a) == false`, by `T`'s `Ord` impl; the logic has no

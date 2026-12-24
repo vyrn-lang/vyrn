@@ -71,25 +71,15 @@ fn init_rechecks() {
 
 /// The constants of Lean's own that `base.ndjson` holds with all they reach:
 /// those the elaborator and the tactics of `vyrn-prove` name.
-const BASE: [&str; 22] = [
-    "ite",
-    "dite",
-    "if_pos",
-    "if_neg",
-    "And.intro",
-    "Iff.intro",
-    "Or",
+const BASE: [&str; 12] = [
+    "Bool",
     "True.intro",
     "False.rec",
-    "Bool.decEq",
-    "instDecidableEqBool",
-    "instDecidableNot",
-    "instDecidableAnd",
-    "instDecidableOr",
-    "instDecidableForall",
-    "decidable_of_decidable_of_iff",
-    "of_decide_eq_true",
-    "decide_eq_true_eq",
+    "Not",
+    "And.intro",
+    "Or",
+    "Iff.intro",
+    "propext",
     "Eq.mpr",
     "Eq.symm",
     "Ne.symm",
@@ -111,8 +101,9 @@ fn the_base_rechecks() {
 
 /// The images the compiler embeds, which `vyrn-cli`'s `logicimages` test
 /// writes.
-const IMAGES: [&str; 6] = [
+const IMAGES: [&str; 7] = [
     "base.image",
+    "logic.image",
     "cert.image",
     "prove.image",
     "proofs.image",
