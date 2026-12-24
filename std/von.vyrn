@@ -240,9 +240,9 @@ fn colOffset(src: Array<UInt8>, start: Int64, col: Int64) -> Int64 {
     return i
 }
 
-/// The source text of the number token at `line`/`col`, digits and at most one
-/// `.`. The one place the reader looks past `lex()`: `0777`, `777` and `00777`
-/// lex to the same integer.
+/// The source text of the number at `line`/`col`, to the first byte that is no
+/// digit, letter, `_` or `.`. The one place the reader looks past `lex()`:
+/// `0777`, `777` and `0x309` lex to the same integer.
 fn rawNumber(p: modify VonP, line: Int64, col: Int64) -> String {
     let from = lineStartOffset(p, line)
     let start = colOffset(p.src, from, col)
@@ -250,7 +250,7 @@ fn rawNumber(p: modify VonP, line: Int64, col: Int64) -> String {
     let mut i = start
     while i < p.src.length {
         let b = p.src[i]
-        if (b >= '0' && b <= '9') || b == '.' {
+        if isDecimalByte(b) || b == '_' || (b | 0x20 >= 'a' && b | 0x20 <= 'z') {
             out.push(b)
             i = i + 1
         } else {
@@ -261,6 +261,21 @@ fn rawNumber(p: modify VonP, line: Int64, col: Int64) -> String {
         Ok(v) => v,
         Err(e) => "",
     }
+}
+
+fn isDecimalByte(b: UInt8) -> Bool {
+    return (b >= '0' && b <= '9') || b == '.'
+}
+
+/// The refusal of a number no VON document holds, which Vyrn may read (`0xff`,
+/// `1_000`) or not (`1e9`), or `""` where `raw` is decimal digits.
+fn notDecimal(raw: String, line: Int64, col: Int64) -> String {
+    for b in bytes(raw) {
+        if !isDecimalByte(b) {
+            return "line " + line.toString() + ", col " + col.toString() + ": `" + raw + "` is not a VON number \u{2014} VON writes decimal digits and nothing else: no hex, no exponent, no digit separator"
+        }
+    }
+    return ""
 }
 
 /// A number with a leading zero (`0777`, `00.5`), which YAML 1.1 reads as
@@ -279,15 +294,14 @@ fn readNumber(p: modify VonP, sign: String) -> Result<Von, String> {
     let nline = tokLine(p)
     let ncol = tokCol(p)
     let raw = rawNumber(p, nline, ncol)
+    let bad = notDecimal(raw, nline, ncol)
+    if bad != "" {
+        return Err(bad)
+    }
     if hasLeadingZero(raw) {
         return Err(errAt(p, "`" + raw + "` has a leading zero; write it as a decimal number, or quote it if it is text"))
     }
     bump(p)
-    // `0xff`, `1e9` and `1_000` lex as a number with a word attached. VON, like
-    // Vyrn, has no such literal, so name the word.
-    if kindAt(p) == "ident" && tokLine(p) == nline && tokCol(p) == ncol + raw.byteLength {
-        return Err("line " + nline.toString() + ", col " + ncol.toString() + ": `" + raw + textAt(p) + "` is not a VON number \u{2014} VON writes decimal digits and nothing else: no hex, no exponent, no digit separator")
-    }
     if isFloat {
         return Ok(VFloat(sign + raw))
     }
@@ -670,13 +684,21 @@ fn walkVon(toks: consume Array<VonTok>, src: String) -> Result<VonDoc, String> {
 }
 
 /// The lexer's error, if the source does not lex; `lex` reports it as an
-/// `error` token instead of trapping.
-fn firstErrorToken(p: VonP) -> String {
+/// `error` token instead of trapping. A malformed number reads as VON's rule.
+fn firstErrorToken(p: modify VonP) -> String {
     let mut i = 0
     while i < p.n {
-        let t = p.toks[i]
-        if t.kind == "error" {
-            return "line " + t.line.toString() + ", col " + t.col.toString() + ": " + t.text
+        if p.toks[i].kind == "error" {
+            let line = p.toks[i].line
+            let col = p.toks[i].col
+            let raw = rawNumber(p, line, col)
+            if raw != "" && raw[0] >= '0' && raw[0] <= '9' {
+                let bad = notDecimal(raw, line, col)
+                if bad != "" {
+                    return bad
+                }
+            }
+            return "line " + line.toString() + ", col " + col.toString() + ": " + p.toks[i].text
         }
         i = i + 1
     }

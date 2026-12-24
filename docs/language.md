@@ -28,8 +28,8 @@ Literals:
 
 | Form | Type | Notes |
 |---|---|---|
-| `42` | `Int64` | Adapts to a sized integer sibling: `x + 5` with `x: Int32`. |
-| `2.5` | `Float64` | Adapts to a `Float32` sibling. No exponent form. |
+| `42`, `0x2a`, `0b10_1010` | `Int64` | Adapts to a sized integer sibling: `x + 5` with `x: Int32`. |
+| `2.5` | `Float64` | Adapts to a `Float32` sibling. Decimal only, with no exponent form. |
 | `'a'`, `'\n'`, `'\x7f'` | `UInt8` | A byte. Escapes: `\n \t \r \' \\ \0 \xNN`. |
 | `true`, `false` | `Bool` | |
 | `"text \{expr}"` | `String` | Escapes: `\n \t \r \\ \" \u{HEX}`. A raw newline is text. |
@@ -37,7 +37,7 @@ Literals:
 | `[1, 2, 3]` | `Array<Int64, 3>` | Becomes `Array<T>` where the context wants one. |
 | `[:]`, `["a": 1]` | `Map<K, V>` | The context gives the value type. |
 
-Integer literals are decimal only: there is no hex, binary or `_` separator form. `\u{0}` writes a NUL, which a string holds like any other character.
+One `_` may stand between two digits of any number, as in `1_000_000`. The prefixes `0x` and `0b` are lower case, and hex digits are either case. A literal wider than 64 bits is refused. `\u{0}` writes a NUL, which a string holds like any other character.
 
 ## Declarations
 

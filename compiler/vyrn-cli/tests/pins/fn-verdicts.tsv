@@ -912,6 +912,9 @@ examples/nestedsum.vyrn	show	yes	no, its effect set is alloc, write-output
 examples/nestedsum.vyrn	peel	yes	no, `o` is Option<Option<Int64>>, not an integer, Bool or a read array of one
 examples/nestedsum.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/nohashkey.vyrn		does not check	does not check
+examples/numberliterals.vyrn	flagsOf	yes	no, the value of line 8 is Flags, not an integer, Bool or a read array of one
+examples/numberliterals.vyrn	red	yes	yes, packed UInt8
+examples/numberliterals.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/numbytes.vyrn	opaque	yes	no, `x` is Float64, and WGSL has no 64-bit float
 examples/numbytes.vyrn	pow10	yes	no, `x` is Float64, and WGSL has no 64-bit float
 examples/numbytes.vyrn	halved	yes	no, `x` is Float64, and WGSL has no 64-bit float
@@ -3478,6 +3481,8 @@ std/von.vyrn	showTok	no, it calls `kindAt`, which is not trap-free	no, its effec
 std/von.vyrn	lineStartOffset	yes	no, `p` is VonP, not an integer, Bool or a read array of one
 std/von.vyrn	colOffset	yes	no, the loop is no counter loop
 std/von.vyrn	rawNumber	no, it keeps an index check	no, its effect set is alloc
+std/von.vyrn	isDecimalByte	yes	yes, packed UInt8
+std/von.vyrn	notDecimal	yes	no, its effect set is alloc
 std/von.vyrn	hasLeadingZero	yes	no, its effect set is alloc
 std/von.vyrn	readNumber	no, it calls `kindAt`, which is not trap-free	no, its effect set is alloc
 std/von.vyrn	fieldLine	yes	no, `seen` is Map<String, Int64>, not an integer, Bool or a read array of one
@@ -3499,8 +3504,8 @@ std/von.vyrn	hasBom	yes	yes, emulated Int64
 std/von.vyrn	layoutError	yes	no, its effect set is alloc
 std/von.vyrn	parseVon	no, it calls `walkVon`, which is not trap-free	no, its effect set is alloc, gen-only
 std/von.vyrn	vonLex	yes	no, its effect set is alloc, gen-only
-std/von.vyrn	walkVon	no, it calls `skipDocs`, which is not trap-free	no, its effect set is alloc
-std/von.vyrn	firstErrorToken	yes	no, its effect set is alloc
+std/von.vyrn	walkVon	no, it calls `firstErrorToken`, which is not trap-free	no, its effect set is alloc
+std/von.vyrn	firstErrorToken	no, it keeps an index check	no, its effect set is alloc
 std/von.vyrn	indent	yes	no, its effect set is alloc
 std/von.vyrn	hex2	yes	no, its effect set is alloc
 std/von.vyrn	emitString	no, it calls `pushUnicodeEscape`, which is not trap-free	no, its effect set is alloc
@@ -3536,7 +3541,7 @@ std/von.vyrn	jsonToVon	no, it calls `jsonTopDoc`, which is not trap-free	no, its
 std/von.vyrn	notAnObject	yes	no, the result is String, not an integer, Bool or a read array of one
 std/von.vyrn	jsonTopDoc	no, it calls `toVon`, which is not trap-free	no, its effect set is alloc, trap
 std/von.vyrn	parseErr	no, it calls `parseVon`, which is not trap-free	no, its effect set is alloc, gen-only
-std/von.vyrn	roundTrip	no, it calls `toVon`, which is not trap-free	no, its effect set is alloc, trap, gen-only
+std/von.vyrn	roundTrip	no, it calls `parseVon`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 std/von.vyrn	converted	no, it calls `jsonToVon`, which is not trap-free	no, its effect set is alloc, trap
 std/von.vyrn	nested	yes	no, its effect set is alloc
 std/von.vyrn	Von.copy	yes	no, its effect set is alloc
