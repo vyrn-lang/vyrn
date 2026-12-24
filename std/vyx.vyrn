@@ -2009,7 +2009,7 @@ gen fn vyxEmitElem(tag: String, isComp: Bool, attrs: Array<vx.VyxAttr>, kids: Ar
     if isComp {
         let mut pre: Array<Code> = []
         let call = vyxCompExpr(tag, attrs, kids, line, path, reg, src, pre, errs, imports)
-        pre.push(at(vyrn"\{name(acc)}.push(\{call})", src.path, line, 1))
+        pre.push(vyrn"\{name(acc)}.push(\{call})")
         return join(pre, vyrn"\n")
     }
     let kacc = name("k" + path)
@@ -2105,7 +2105,9 @@ gen fn vyxCallOf(comp: VyxComp, shared: Bool, tag: String, attrs: Array<vx.VyxAt
         pre.push(join(stmts, vyrn"\n"))
         args.push(vyrn"\{name(filled)}")
     }
-    return at(vyxCompCall(vyxViewName(shared, comp.fnName), args, wraps, outer), src.path, line, 1)
+    // The tag's line goes on the view's name alone: over the whole call it would hide
+    // each argument's own place.
+    return vyxCompCall(at(vyxViewName(shared, comp.fnName), src.path, line, 1), args, wraps, outer)
 }
 
 /// The function `view` of this module, or of the kit when `shared`.
@@ -2642,7 +2644,7 @@ gen fn vyxEmitRootElem(tag: String, isComp: Bool, attrs: Array<vx.VyxAttr>, kids
     if isComp {
         let mut pre: Array<Code> = []
         let call = vyxCompExpr(tag, attrs, kids, line, "r", reg, src, pre, errs, imports)
-        pre.push(at(vyrn"return \{call}", src.path, line, 1))
+        pre.push(vyrn"return \{call}")
         return join(pre, vyrn"\n")
     }
     let body = vyxEmitChildren(kids, "kr", "r", reg, src, errs, imports)
