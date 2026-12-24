@@ -21,7 +21,8 @@
 ///                `state { name: Type = value, ... }` block, and plain
 ///                `fn`/`let`/`type` helpers (module-private). `let mut` is
 ///                refused: it would be one variable for every copy.
-///   <template> -- exactly one root element, compiled to the view fn body.
+///   <template> -- exactly one root element, compiled to the view fn body. A `v-if`
+///                with a `v-else` is a root too: each branch is one.
 ///   <style>    -- optional, last: CSS scoped to the component. A component with a
 ///                block stamps `data-v-<id>` on every element its template writes,
 ///                where `id` is 8 hex digits of the FNV-1a hash of the file's
@@ -675,14 +676,14 @@ type VyxOne = { node: VyxFlow, errs: Array<VyxErr> }
 /// carry: `data-v-<id>` when the component has a style block, `""` without one. `names`
 /// are the props and the loop variables an expression here can read, and `state` the
 /// module's name for the type a component's code calls `State`, `""` without a `state`
-/// block.
-type VyxSource = { path: String, bytes: Array<UInt8>, scope: String, names: Array<String>, state: String }
+/// block. What fills a slot in `again` renders more than once, so each use copies it.
+type VyxSource = { path: String, bytes: Array<UInt8>, scope: String, names: Array<String>, state: String, again: Array<String> }
 
 /// `src` where `more` can be read too.
 fn vyxReading(src: VyxSource, more: Array<String>) -> VyxSource {
     let mut names = src.names.copy()
     names.append(more.copy())
-    return VyxSource { path: src.path.copy(), bytes: src.bytes.copy(), scope: src.scope.copy(), names: names, state: src.state.copy() }
+    return VyxSource { path: src.path.copy(), bytes: src.bytes.copy(), scope: src.scope.copy(), names: names, state: src.state.copy(), again: src.again.copy() }
 }
 
 /// The text a run `raw` renders: each whitespace run collapsed to one space, one space
@@ -1260,25 +1261,29 @@ type VyxComp = {
     errs: Array<VyxErr>,
 }
 
-/// Adds the names of the slots `nodes` hold at any depth to `out`, each once.
-fn vyxSlotsIn(nodes: Array<VyxFlow>, out: modify Array<String>) {
+/// Adds the names of the slots `nodes` hold at any depth to `out`, each once,
+/// and to `again` those with a second place or a place in a loop, as `looped` says.
+fn vyxSlotsIn(nodes: Array<VyxFlow>, looped: Bool, out: modify Array<String>, again: modify Array<String>) {
     for n in nodes {
         match n {
             VNSlot(name, fallback) => {
+                if looped || out.includes(name) {
+                    again.push(name.copy())
+                }
                 if out.includes(name) == false {
                     out.push(name.copy())
                 }
-                vyxSlotsIn(fallback, out)
+                vyxSlotsIn(fallback, looped, out, again)
             }
-            VNFill(slot, node) => { vyxSlotsIn(node, out) }
-            VNElem(t, c, a, kids, l) => { vyxSlotsIn(kids, out) }
+            VNFill(slot, node) => { vyxSlotsIn(node, looped, out, again) }
+            VNElem(t, c, a, kids, l) => { vyxSlotsIn(kids, looped, out, again) }
             VNIf(conds, bodies, els, has) => {
                 for b in bodies {
-                    vyxSlotsIn(b.nodes, out)
+                    vyxSlotsIn(b.nodes, looped, out, again)
                 }
-                vyxSlotsIn(els.nodes, out)
+                vyxSlotsIn(els.nodes, looped, out, again)
             }
-            VNFor(v, it, k, body, l, c) => { vyxSlotsIn(body, out) }
+            VNFor(v, it, k, body, l, c) => { vyxSlotsIn(body, true, out, again) }
             VNText(s) => {}
             VNInterp(x) => {}
             VNRaw(x) => {}
@@ -1370,7 +1375,7 @@ export gen fn vyxParseTemplate(source: String) -> VyxTemplate {
 /// The nodes of the template of `file`, read from `source`, or the first fault a
 /// compile would raise in them.
 gen fn vyxTemplateOf(file: consume vx.VyxFile, source: String) -> VyxTemplate {
-    let grouped = vyxGroupFile(file, VyxSource { path: "", bytes: bytes(source), scope: "", names: [], state: "" })
+    let grouped = vyxGroupFile(file, VyxSource { path: "", bytes: bytes(source), scope: "", names: [], state: "", again: [] })
     if grouped.errs.length > 0 {
         return VyxTemplate { nodes: [], err: grouped.errs[0].message.copy() }
     }
@@ -1486,7 +1491,7 @@ gen fn vyxCompileAt(source: String, compName: String, srcPath: String, kw: Strin
 
     let read = match vx.parseVyxFile(source) {
         Ok(file) => vyxReadFile(file, ba, srcPath),
-        Err(errors) => VyxRead { grouped: VyxGroup { nodes: [], errs: [vyxErrAt(srcPath, errors[0].line, vyxFaultCol(outline, ba, errors[0].line, errors[0].col), vyxSay(errors[0].row))] }, src: VyxSource { path: srcPath.copy(), bytes: [], scope: "", names: [], state: "" }, css: "", classes: [] },
+        Err(errors) => VyxRead { grouped: VyxGroup { nodes: [], errs: [vyxErrAt(srcPath, errors[0].line, vyxFaultCol(outline, ba, errors[0].line, errors[0].col), vyxSay(errors[0].row))] }, src: VyxSource { path: srcPath.copy(), bytes: [], scope: "", names: [], state: "", again: [] }, css: "", classes: [] },
     }
     if read.grouped.errs.length > 0 {
         return vyxCompErr(compName, fnName, srcPath, read.grouped.errs)
@@ -1516,12 +1521,14 @@ gen fn vyxCompileAt(source: String, compName: String, srcPath: String, kw: Strin
     // The root moves into the component (`VyxFlow` has no `copy`), so the slots
     // are read first.
     let mut slots: Array<String> = []
-    vyxSlotsIn(roots, slots)
+    let mut again: Array<String> = []
+    vyxSlotsIn(roots, false, slots, again)
     let mut root = VNText("")
     for r in consume roots {
         root = r
     }
     let mut src = read.src.copy()
+    src.again = again
     if script.state.length > 0 {
         src.state = compName + "State"
     }
@@ -1570,7 +1577,7 @@ gen fn vyxReadFile(file: vx.VyxFile, ba: Array<UInt8>, srcPath: String) -> VyxRe
             vyxClassUses(t.body.nodes, ba, srcPath, classes)
         }
     }
-    let src = VyxSource { path: srcPath.copy(), bytes: ba.copy(), scope: scope, names: [], state: "" }
+    let src = VyxSource { path: srcPath.copy(), bytes: ba.copy(), scope: scope, names: [], state: "", again: [] }
     return VyxRead { grouped: vyxGroupFile(file, src), src: src, css: css, classes: classes }
 }
 
@@ -1773,19 +1780,23 @@ fn vyxUnwrapGlobals(s: String) -> String {
     return out + vyxSlice(ba, from, ba.length)
 }
 
-/// A components module whose `vyxCss` a module imports: the import `imp` of the
+/// Whether `imp` brings a stylesheet: it imports `vyxCss`, or calls a components
+/// generator of this module, which always writes one.
+fn vyxWritesCss(imp: VyxImport) -> Bool {
+    return imp.ns == false && (imp.names.includes("vyxCss") || imp.spec.startsWith("components"))
+}
+
+/// A module whose `vyxCss` a module imports ([`vyxWritesCss`]): the import `imp` of the
 /// script at `path`.
 type VyxCssPull = { path: String, imp: VyxImport }
 
-/// The components modules the scripts of `comps` import by name, each once, in
-/// source order.
+/// The stylesheets the scripts of `comps` import, each once, in source order.
 fn vyxCssPulls(comps: Array<VyxComp>) -> Array<VyxCssPull> {
     let mut out: Array<VyxCssPull> = []
     let mut specs: Array<String> = []
     for c in comps {
         for imp in c.script.imports {
-            let call = imp.spec.startsWith("components(") || imp.spec.startsWith("componentsThemed(")
-            if call && imp.ns == false && specs.includes(imp.spec) == false {
+            if vyxWritesCss(imp) && specs.includes(imp.spec) == false {
                 specs.push(imp.spec.copy())
                 out.push(VyxCssPull { path: c.src.path.copy(), imp: imp.copy() })
             }
@@ -1883,7 +1894,7 @@ fn vyxRootLine(roots: Array<VyxFlow>) -> Int64 {
 }
 
 fn vyxCompErr(name: String, fnName: String, srcPath: String, errs: Array<VyxErr>) -> VyxComp {
-    return VyxComp { name: name.copy(), fnName: fnName.copy(), src: VyxSource { path: srcPath.copy(), bytes: [], scope: "", names: [], state: "" }, script: vyxNoScript([], []), root: VNText(""), slots: [], css: "", classes: [], errs: errs.copy() }
+    return VyxComp { name: name.copy(), fnName: fnName.copy(), src: VyxSource { path: srcPath.copy(), bytes: [], scope: "", names: [], state: "", again: [] }, script: vyxNoScript([], []), root: VNText(""), slots: [], css: "", classes: [], errs: errs.copy() }
 }
 
 /// `s`, copied from `src` where it stands, one line at a time: a copy maps its first
@@ -2096,14 +2107,23 @@ gen fn vyxEmitPush(n: VyxFlow, acc: String, path: String, reg: VyxRegistry, src:
     }
 }
 
-/// `<slot>`: what fills it moves into `acc`, or its fallback when nothing does.
+/// `<slot>`: what fills it moves into `acc`, a copy when it renders again, or its fallback when nothing does.
 gen fn vyxSlotPush(slot: String, fallback: Array<VyxFlow>, acc: String, path: String, reg: VyxRegistry, src: VyxSource, errs: modify Array<VyxErr>, imports: modify Array<Code>) -> Code {
     let filled = name(vyxSlotParam(slot))
-    let splice = vyrn"""
-        for vyxCh in consume \{filled} {
-            \{name(acc)}.push(vyxCh)
-        }
-        """
+    let into = name(acc)
+    let splice = if src.again.includes(slot) {
+        vyrn"""
+            for vyxCh in \{filled} {
+                \{into}.push(vyxCh.copy())
+            }
+            """
+    } else {
+        vyrn"""
+            for vyxCh in consume \{filled} {
+                \{into}.push(vyxCh)
+            }
+            """
+    }
     if fallback.length == 0 {
         return splice
     }
@@ -2701,9 +2721,15 @@ fn vyxIndexOf(xs: Array<String>, s: String) -> Int64 {
     return 0 - 1
 }
 
+/// What every written module imports from `std/html`.
+fn vyxHtmlNames() -> Array<String> {
+    return ["el", "text", "keyed", "empty", "Html", "Attr"]
+}
+
 /// The import block of a component set, each line copied from its `.vyx`:
 /// selective imports in first-seen specifier order, each line without the
-/// names an earlier line already imported from its specifier or `skip` holds;
+/// names an earlier line already imported from its specifier, the module's own
+/// `std/html` line ([`vyxHtmlNames`]) included, or `skip` holds, and without `vyxCss`;
 /// then each namespace alias's first line. A line whose names all go is dropped.
 gen fn vyxCopyImports(comps: Array<VyxComp>, skip: Array<String>) -> Code {
     let mut specs: Array<String> = []
@@ -2717,6 +2743,11 @@ gen fn vyxCopyImports(comps: Array<VyxComp>, skip: Array<String>) -> Code {
     let mut out: Array<Code> = []
     for spec in specs {
         let mut taken = skip.copy()
+        // [`vyxCssImports`] writes it.
+        taken.push("vyxCss")
+        if spec == "\"std/html\"" {
+            taken.append(vyxHtmlNames())
+        }
         for c in comps {
             for imp in c.script.imports {
                 if imp.ns == false && imp.spec == spec {
@@ -2868,7 +2899,11 @@ gen fn vyxEmitRoot(root: VyxFlow, reg: VyxRegistry, src: VyxSource, errs: modify
         VNRaw(x) => at(vyrn"return Raw(\{vyxCopy(src.path, x)})", src.path, x.line, x.col),
         VNSlot(slot, fallback) => vyxEmitRootWrap(root, reg, src, errs, imports),
         VNFill(slot, node) => vyrn"",
-        VNIf(cc, bb, ee, hh) => vyxEmitRootWrap(root, reg, src, errs, imports),
+        VNIf(conds, bodies, els, has) => if has && vyxOneEach(bodies, els) {
+            vyxEmitRootIf(conds, bodies, els, reg, src, errs, imports)
+        } else {
+            vyxEmitRootWrap(root, reg, src, errs, imports)
+        },
         VNFor(v, it, k, bd, l, c) => vyxEmitRootWrap(root, reg, src, errs, imports),
     }
 }
@@ -2892,7 +2927,30 @@ gen fn vyxEmitRootElem(tag: String, isComp: Bool, attrs: Array<vx.VyxAttr>, kids
         """
 }
 
-/// A root that is a bare `v-if`, `v-for` or `<slot/>`, pushed into a `<div>` wrapper.
+/// Whether each branch holds one node, so one of them is always the root.
+fn vyxOneEach(bodies: Array<VyxBody>, els: VyxBody) -> Bool {
+    for b in bodies {
+        if b.nodes.length != 1 {
+            return false
+        }
+    }
+    return els.nodes.length == 1
+}
+
+/// A root that is a `v-if` with a `v-else`: each branch returns its own element.
+gen fn vyxEmitRootIf(conds: Array<VyxSpan>, bodies: Array<VyxBody>, els: VyxBody, reg: VyxRegistry, src: VyxSource, errs: modify Array<VyxErr>, imports: modify Array<Code>) -> Code {
+    let mut arms: Array<Code> = []
+    let mut i = 0
+    while i < conds.length {
+        let cond = at(vyxCopy(src.path, conds[i]), src.path, conds[i].line, conds[i].col)
+        arms.push(arm(cond, vyxEmitRoot(bodies[i].nodes[0], reg, src, errs, imports)))
+        i = i + 1
+    }
+    return ifChainOr(arms, vyxEmitRoot(els.nodes[0], reg, src, errs, imports))
+}
+
+/// A root that may be no element or several (a `v-if` with no `v-else`, a `v-for` or a
+/// `<slot/>`), pushed into a `<div>` wrapper.
 gen fn vyxEmitRootWrap(root: VyxFlow, reg: VyxRegistry, src: VyxSource, errs: modify Array<VyxErr>, imports: modify Array<Code>) -> Code {
     let pushed = vyxEmitPush(root, "kr", "r", reg, src, errs, imports)
     return vyrn"""
@@ -2921,7 +2979,11 @@ gen fn vyxBuildModule(comps: consume Array<VyxComp>, kit: VyxKit, extra: Array<S
     if errs.length > 0 {
         return vyrn""
     }
-    let mut top: Array<Code> = [vyrn"import { el, text, keyed, empty, Html, Attr } from \"std/html\"", vyrn"import * as vyxAttr from \"std/attr\"", vyrn"import * as vyxEvent from \"std/event\"", vyrn"import * as vyxHtml from \"std/html\""]
+    let mut own: Array<Code> = []
+    for n in vyxHtmlNames() {
+        own.push(vyrn"\{name(n)}")
+    }
+    let mut top: Array<Code> = [vyrn"import { \{join(own, vyrn", ")} } from \"std/html\"", vyrn"import * as vyxAttr from \"std/attr\"", vyrn"import * as vyxEvent from \"std/event\"", vyrn"import * as vyxHtml from \"std/html\""]
     if reg.placed.length > 0 {
         top.push(vyrn"import * as vyxState from \"std/viewstate\"")
     }

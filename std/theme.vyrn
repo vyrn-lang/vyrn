@@ -1,0 +1,513 @@
+/// A design system as data: tokens, and the values each variant may take.
+///
+/// `theme("./theme.json")` writes, for each axis of the file such as `color`, a type
+/// `Color` that only its values satisfy and `defaultColor()`, and one stylesheet in
+/// `vyxCss()`. A `.vyx` component whose script imports `vyxCss` with the types serves the sheet.
+///
+/// ```json
+/// {
+///   "tokens": { "--ui-text": "light-dark(#111, #eee)" },
+///   "axes": {
+///     "color": {
+///       "default": "primary",
+///       "values": {
+///         "primary": { "--ui-c": "#1d4ed8", "--ui-on": "#fff" },
+///         "neutral": { "--ui-c": "var(--ui-text)", "--ui-on": "light-dark(#fff, #111)" }
+///       }
+///     }
+///   }
+/// }
+/// ```
+///
+/// An element with `data-color="primary"` carries the properties of that value, so a
+/// component states its rules once in terms of `--ui-c`, and a new colour is one line of
+/// the file. These are refused, each naming its place: a value that leaves out a property
+/// another value of its axis sets, a default that is no value, a `var()` of a property
+/// the file does not set, and text that would end its declaration.
+///
+/// `"contrast": [{ "text": "--ui-on", "on": "--ui-c", "over": "--ui-page", "least": 4.5 }]`
+/// states that one colour stays readable on another. It is computed for every
+/// combination of values the two depend on, in the light scheme and the dark one, and
+/// a pair below `least` is refused with the combination that breaks it. Such a colour
+/// is `#rrggbb`, `transparent`, `light-dark()` or a `var()` of one.
+///
+/// `light-dark()` follows the reader's system, or `data-theme="light"` or `"dark"` on
+/// `<html>`.
+
+import { join } from "std/code"
+import { readFile } from "std/fs"
+import { reportHere, Severity } from "std/diag"
+import { assert, assertEq } from "std/assert"
+import { floor, pow, round } from "std/math"
+
+type ThemeAxis = { default: String, values: Map<String, Map<String, String>> }
+
+/// The text colour `text` stays readable on `on`, or on `over` where `on` is
+/// `transparent`: a WCAG contrast of at least `least` to 1.
+type ThemePair = { text: String, on: String, over: String, least: Float64 }
+
+type ThemeFile = { tokens: Map<String, String>, axes: Map<String, ThemeAxis>, contrast: Option<Array<ThemePair>> }
+
+/// Writes the types and the stylesheet of the theme at `path`.
+export gen fn theme(path: String) -> Code {
+    return match readFile(path) {
+        Ok(text) => match fromJson<ThemeFile>(text) {
+            Valid(file) => themeModule(path, file),
+            Invalid(issues) => reportHere(Error, "theme: \{path}: \{issues[0].path}: \{issues[0].message}"),
+        },
+        Err(e) => reportHere(Error, "theme: cannot read `\{path}`: \{e}"),
+    }
+}
+
+gen fn themeModule(path: String, file: ThemeFile) -> Code {
+    let faults = themeFaults(file)
+    if faults.length > 0 {
+        let mut said: Array<Code> = []
+        for f in faults {
+            said.push(reportHere(Error, "theme: \{path}: \{f}"))
+        }
+        return join(said, vyrn"\n")
+    }
+    let mut out: Array<Code> = []
+    for axis in file.axes {
+        if let Some(a) = file.axes[axis] {
+            let ty = themeType(axis)
+            out.push(vyrn"""
+                export type \{name(ty)} = String where value =~ \{String.join(a.values.keys(), "|")}
+
+                export fn \{name("default" + ty)}() -> \{name(ty)} {
+                    return \{a.default}
+                }
+
+                """)
+        }
+    }
+    out.push(vyrn"""
+        export fn vyxCss() -> Array<String> {
+            return [\{themeSheet(file)}]
+        }
+        """)
+    return join(out, vyrn"\n")
+}
+
+/// The type name of the axis `axis`: `Color` for `color`.
+fn themeType(axis: String) -> String {
+    let first = axis.slice(0, 1) ?? ""
+    let rest = axis.slice(1, axis.byteLength) ?? ""
+    return first.toUpper() + rest
+}
+
+/// Whether `s` is `[a-z][a-z0-9-]*`, the spelling of an axis or, past its `--`, of a
+/// property. A `-` in an axis is refused apart, since it names a type.
+fn themeWord(s: String) -> Bool {
+    let mut at = 0
+    for b in bytes(s) {
+        let letter = b >= 'a' && b <= 'z'
+        let later = (b >= '0' && b <= '9') || b == '-'
+        if letter == false && (at == 0 || later == false) {
+            return false
+        }
+        at = at + 1
+    }
+    return at > 0
+}
+
+fn themeProp(s: String) -> Bool {
+    return s.startsWith("--") && themeWord(s.slice(2, s.byteLength) ?? "")
+}
+
+/// Everything wrong with `file`, each fault with the place it stands at.
+fn themeFaults(file: ThemeFile) -> Array<String> {
+    let mut out: Array<String> = []
+    // What a `var()` may name: a token, or a property some axis sets.
+    let mut known = file.tokens.keys()
+    for axis in file.axes {
+        if let Some(a) = file.axes[axis] {
+            for prop in themeProps(a) {
+                known.push(prop)
+            }
+        }
+    }
+    themeRuleFaults("tokens", file.tokens, known, out)
+    for axis in file.axes {
+        if themeWord(axis) == false || axis.contains("-") {
+            out.push("axes.\{axis}: an axis is lower-case letters and digits, since it names a type")
+        }
+        if let Some(a) = file.axes[axis] {
+            if a.values.has(a.default) == false {
+                out.push("axes.\{axis}.default: `\{a.default}` is none of \{String.join(a.values.keys(), ", ")}")
+            }
+            let props = themeProps(a)
+            for value in a.values {
+                let place = "axes.\{axis}.values.\{value}"
+                if themeWord(value) == false {
+                    out.push("\{place}: a value is lower-case letters, digits and `-`")
+                }
+                if let Some(rule) = a.values[value] {
+                    themeRuleFaults(place, rule, known, out)
+                    for prop in props {
+                        if rule.has(prop) == false {
+                            out.push("\{place}: `\{prop}` is missing, which another \{axis} sets")
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // A colour behind a fault above has no one reading.
+    if out.length == 0 {
+        if let Some(pairs) = file.contrast {
+            for pair in pairs {
+                themePairFaults(pair, file, out)
+            }
+        }
+    }
+    return out
+}
+
+/// Every declaration of `prop` in `file`: the token's, and each axis value's.
+fn themeSaid(prop: String, file: ThemeFile) -> Array<String> {
+    let mut out: Array<String> = []
+    if let Some(v) = file.tokens[prop] {
+        out.push(v.copy())
+    }
+    for axis in file.axes {
+        if let Some(a) = file.axes[axis] {
+            for value in a.values {
+                if let Some(rule) = a.values[value] {
+                    if let Some(v) = rule[prop] {
+                        out.push(v.copy())
+                    }
+                }
+            }
+        }
+    }
+    return out
+}
+
+/// `props` and every property their declarations read through `var()`.
+fn themeReach(props: Array<String>, file: ThemeFile) -> Array<String> {
+    let mut out: Array<String> = []
+    for p in props {
+        out.push(p.copy())
+    }
+    let mut at = 0
+    while at < out.length {
+        for said in themeSaid(out[at], file) {
+            for used in themeUses(said) {
+                if out.includes(used) == false {
+                    out.push(used.copy())
+                }
+            }
+        }
+        at = at + 1
+    }
+    return out
+}
+
+/// Every choice of one value for each axis that sets one of `props`.
+fn themePicks(props: Array<String>, file: ThemeFile) -> Array<Map<String, String>> {
+    let mut out: Array<Map<String, String>> = [[:]]
+    for axis in file.axes {
+        if let Some(a) = file.axes[axis] {
+            let mut sets = false
+            for p in themeProps(a) {
+                sets = sets || props.includes(p)
+            }
+            if sets {
+                let mut wider: Array<Map<String, String>> = []
+                for pick in out {
+                    for value in a.values {
+                        let mut next = pick.copy()
+                        next[axis.copy()] = value.copy()
+                        wider.push(next)
+                    }
+                }
+                out = wider
+            }
+        }
+    }
+    return out
+}
+
+/// The declaration of `prop` under the axis values `pick`.
+fn themeUnder(prop: String, file: ThemeFile, pick: Map<String, String>) -> Option<String> {
+    for axis in pick {
+        if let Some(a) = file.axes[axis] {
+            if let Some(rule) = a.values[pick[axis] ?? ""] {
+                if let Some(v) = rule[prop] {
+                    return Some(v.copy())
+                }
+            }
+        }
+    }
+    if let Some(v) = file.tokens[prop] {
+        return Some(v.copy())
+    }
+    return None
+}
+
+/// The arguments of `value` where it is a call of `name`.
+fn themeCall(name: String, value: String) -> Option<Array<String>> {
+    if value.startsWith(name + "(") == false || value.endsWith(")") == false {
+        return None
+    }
+    let mut out: Array<String> = []
+    let mut depth = 0
+    let mut from = name.byteLength + 1
+    let mut at = 0
+    for b in bytes(value) {
+        if b == '(' {
+            depth = depth + 1
+        } else if b == ')' {
+            depth = depth - 1
+        }
+        if (b == ',' && depth == 1) || (b == ')' && depth == 0) {
+            out.push((value.slice(from, at) ?? "").trim())
+            from = at + 1
+        }
+        at = at + 1
+    }
+    return Some(out)
+}
+
+/// The colour `value` is under `pick` in the light or the dark scheme: `#rrggbb` or
+/// `transparent`. `None` for a colour this does not read, and for a `var()` that
+/// reaches itself within `left` steps.
+fn themeColour(value: String, file: ThemeFile, pick: Map<String, String>, dark: Bool, left: Int64) -> Option<String> {
+    let v = value.trim()
+    if left == 0 {
+        return None
+    }
+    if let Some(args) = themeCall("var", v) {
+        if let Some(said) = themeUnder(args[0], file, pick) {
+            return themeColour(said, file, pick, dark, left - 1)
+        }
+        return None
+    }
+    if let Some(args) = themeCall("light-dark", v) {
+        if args.length != 2 {
+            return None
+        }
+        let side = if dark { args[1].copy() } else { args[0].copy() }
+        return themeColour(side, file, pick, dark, left - 1)
+    }
+    if v == "transparent" || themeHex(v) {
+        return Some(v)
+    }
+    return None
+}
+
+/// Whether `s` is `#rrggbb`.
+fn themeHex(s: String) -> Bool {
+    let mut at = 0
+    for b in bytes(s) {
+        let digit = (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
+        if (at == 0 && b != '#') || (at > 0 && digit == false) {
+            return false
+        }
+        at = at + 1
+    }
+    return at == 7
+}
+
+/// The WCAG 2.2 relative luminance of `#rrggbb`.
+fn themeLight(colour: String) -> Float64 {
+    let share = [0.2126, 0.7152, 0.0722]
+    let mut out = 0.0
+    let mut high = 0
+    let mut at = 0
+    for b in bytes(colour.slice(1, 7) ?? "") {
+        let d = Int64(b)
+        let digit = if d >= 97 { d - 87 } else if d >= 65 { d - 55 } else { d - 48 }
+        if at % 2 == 0 {
+            high = digit
+        } else {
+            let c = Float64(high * 16 + digit) / 255.0
+            let line = if c <= 0.04045 { c / 12.92 } else { pow((c + 0.055) / 1.055, 2.4) }
+            out = out + share[at / 2] * line
+        }
+        at = at + 1
+    }
+    return out
+}
+
+/// The WCAG 2.2 contrast of two colours, 1 to 21.
+fn themeContrast(a: String, b: String) -> Float64 {
+    let x = themeLight(a) + 0.05
+    let y = themeLight(b) + 0.05
+    return if x > y { x / y } else { y / x }
+}
+
+/// `x` cut to two decimals, `4.48`, so a pair just below its least reads below it.
+fn themeRatio(x: Float64) -> String {
+    let cents = Int64(floor(x * 100.0))
+    return "\{cents / 100}.\{cents / 10 % 10}\{cents % 10}"
+}
+
+/// Adds each combination of values under which `pair` is not readable to `out`.
+fn themePairFaults(pair: ThemePair, file: ThemeFile, out: modify Array<String>) {
+    let props = themeReach([pair.text.copy(), pair.on.copy(), pair.over.copy()], file)
+    for pick in themePicks(props, file) {
+        for dark in [false, true] {
+            let mut place = "contrast: `\{pair.text}` on `\{pair.on}`"
+            for axis in pick {
+                place = place + ", \{axis} \{pick[axis] ?? ""}"
+            }
+            place = place + (if dark { ", dark" } else { ", light" })
+            let text = themeColour("var(\{pair.text})", file, pick, dark, 32) ?? "transparent"
+            let on = themeColour("var(\{pair.on})", file, pick, dark, 32) ?? ""
+            let under = if on == "transparent" { themeColour("var(\{pair.over})", file, pick, dark, 32) ?? "" } else { on }
+            if text == "transparent" || under == "" || under == "transparent" {
+                out.push("\{place}: not a pair of `#rrggbb` colours")
+            } else {
+                let ratio = themeContrast(text, under)
+                if ratio < pair.least {
+                    out.push("\{place}: \{text} on \{under} is \{themeRatio(ratio)} to 1, below \{themeRatio(pair.least)}")
+                }
+            }
+        }
+    }
+}
+
+/// Every property a value of `axis` sets, each once.
+fn themeProps(axis: ThemeAxis) -> Array<String> {
+    let mut out: Array<String> = []
+    for value in axis.values {
+        if let Some(rule) = axis.values[value] {
+            for prop in rule {
+                if out.includes(prop) == false {
+                    out.push(prop.copy())
+                }
+            }
+        }
+    }
+    return out
+}
+
+/// Adds what is wrong with the declarations `rule` at `place` to `out`.
+fn themeRuleFaults(place: String, rule: Map<String, String>, known: Array<String>, out: modify Array<String>) {
+    for prop in rule {
+        if themeProp(prop) == false {
+            out.push("\{place}: `\{prop}` is no custom property, such as `--ui-text`")
+        }
+        let value = rule[prop] ?? ""
+        if value.trim() == "" || themeOpen(value) {
+            out.push("\{place}.\{prop}: `\{value}` is not one CSS value")
+        }
+        for used in themeUses(value) {
+            if known.includes(used) == false {
+                out.push("\{place}.\{prop}: `var(\{used})` names a property this file does not set")
+            }
+        }
+    }
+}
+
+/// Whether `value` could end its declaration: a `;`, a brace, a quote, a comment, a
+/// `<`, or parentheses that do not pair.
+fn themeOpen(value: String) -> Bool {
+    for bad in [";", "{", "}", "<", "\"", "'", "\\", "/*"] {
+        if value.contains(bad) {
+            return true
+        }
+    }
+    let mut depth = 0
+    for b in bytes(value) {
+        if b == '(' {
+            depth = depth + 1
+        } else if b == ')' {
+            depth = depth - 1
+        }
+        if depth < 0 {
+            return true
+        }
+    }
+    return depth != 0
+}
+
+/// The properties the `var()` calls of `value` name.
+fn themeUses(value: String) -> Array<String> {
+    let mut out: Array<String> = []
+    let mut first = true
+    for part in value.split("var(") {
+        if first == false {
+            let mut end = 0
+            for b in bytes(part) {
+                if b == ')' || b == ',' {
+                    break
+                }
+                end = end + 1
+            }
+            out.push((part.slice(0, end) ?? "").trim())
+        }
+        first = false
+    }
+    return out
+}
+
+fn themeRule(selector: String, rule: Map<String, String>) -> String {
+    let mut out = selector + " {"
+    for prop in rule {
+        out = out + " " + prop + ": " + (rule[prop] ?? "") + ";"
+    }
+    return out + " }\n"
+}
+
+/// The stylesheet of `file`: the tokens on `:root`, then a rule per value.
+fn themeSheet(file: ThemeFile) -> String {
+    let mut out = ":root { color-scheme: light dark; }\n:root[data-theme=\"light\"] { color-scheme: light; }\n:root[data-theme=\"dark\"] { color-scheme: dark; }\n"
+    out = out + themeRule(":root", file.tokens)
+    for axis in file.axes {
+        if let Some(a) = file.axes[axis] {
+            for value in a.values {
+                if let Some(rule) = a.values[value] {
+                    out = out + themeRule("[data-\{axis}=\"\{value}\"]", rule)
+                }
+            }
+        }
+    }
+    return out
+}
+
+fn themeOf(text: String) -> ThemeFile {
+    return match fromJson<ThemeFile>(text) {
+        Valid(f) => f,
+        Invalid(issues) => ThemeFile { tokens: [:], axes: [:], contrast: None },
+    }
+}
+
+test "a rule per value, after the tokens" {
+    let sheet = themeSheet(themeOf("{\"tokens\":{\"--ui-t\":\"#111\"},\"axes\":{\"size\":{\"default\":\"sm\",\"values\":{\"sm\":{\"--ui-h\":\"2rem\"}}}}}"))
+    assert(sheet.endsWith(":root { --ui-t: #111; }\n[data-size=\"sm\"] { --ui-h: 2rem; }\n"))
+}
+
+test "a hole, a stray default and an unknown property are each named" {
+    let faults = themeFaults(themeOf("{\"tokens\":{},\"axes\":{\"size\":{\"default\":\"xl\",\"values\":{\"sm\":{\"--ui-h\":\"var(--ui-x)\"},\"md\":{\"--ui-p\":\"1px\"}}}}}"))
+    assertEq(String.join(faults, "\n"), "axes.size.default: `xl` is none of sm, md\naxes.size.values.sm.--ui-h: `var(--ui-x)` names a property this file does not set\naxes.size.values.sm: `--ui-p` is missing, which another size sets\naxes.size.values.md: `--ui-h` is missing, which another size sets")
+}
+
+test "a value stays inside its declaration" {
+    for bad in ["red; color: blue", "red }", "calc(1px", "1px)", "url(\"x\")", "a /* b"] {
+        assert(themeOpen(bad))
+    }
+    assert(themeOpen("light-dark(#fff, rgb(0 0 0 / 50%))") == false)
+}
+
+test "every var() of a value is found" {
+    assertEq(String.join(themeUses("calc(var(--a) + var( --b , 2px))"), " "), "--a --b")
+}
+
+test "contrast is WCAG's" {
+    assertEq(themeContrast("#000000", "#ffffff"), 21.0)
+    assertEq(round(themeContrast("#777777", "#ffffff") * 100.0), 448.0)
+}
+
+test "a pair is read under each combination and scheme" {
+    let text = "{\"tokens\":{\"--ui-page\":\"light-dark(#ffffff, #000000)\"},\"axes\":{\"color\":{\"default\":\"a\",\"values\":{\"a\":{\"--ui-c\":\"#777777\"},\"b\":{\"--ui-c\":\"light-dark(#000000, #ffffff)\"}}},\"look\":{\"default\":\"x\",\"values\":{\"x\":{\"--ui-f\":\"transparent\"},\"y\":{\"--ui-f\":\"var(--ui-page)\"}}}},\"contrast\":[{\"text\":\"--ui-c\",\"on\":\"--ui-f\",\"over\":\"--ui-page\",\"least\":4.5}]}"
+    assertEq(String.join(themeFaults(themeOf(text)), "\n"), "contrast: `--ui-c` on `--ui-f`, color a, look x, light: #777777 on #ffffff is 4.47 to 1, below 4.50\ncontrast: `--ui-c` on `--ui-f`, color a, look y, light: #777777 on #ffffff is 4.47 to 1, below 4.50")
+}
+
+test "a colour that reaches itself is no colour" {
+    let faults = themeFaults(themeOf("{\"tokens\":{\"--ui-a\":\"var(--ui-b)\",\"--ui-b\":\"var(--ui-a)\"},\"axes\":{},\"contrast\":[{\"text\":\"--ui-a\",\"on\":\"--ui-b\",\"over\":\"--ui-b\",\"least\":3}]}"))
+    assertEq(faults.length, 2)
+}

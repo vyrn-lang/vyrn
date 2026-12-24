@@ -146,6 +146,7 @@ Each of these is a library of `gen fn`s. The compiler knows none of their domain
 | `std/viewstate` | The state of each copy of a component between renders, which the module `std/vyx` writes for a `state` block keeps here. |
 | `std/dom` | The client half of a mounted view: `patchView`, `mountedView`, `fireEvent` and `subscribeTo`, which a client exports, and `stopEvent` and `preventDefault` for an event's code. |
 | `std/attr` | `AttrText`, what a bound `.vyx` attribute may hold (`None` leaves the attribute out), and `adorn`, which puts a caller's attributes on a component's root. |
+| `std/components` | Headless components for `componentsWith(dir, "std/components")`: `Tabs`, `TabPane`, `Collapsible`, `CodeBlock`, `CopyButton`, `Breadcrumb`, `NavTree`, `NavLabel`, `Pager`, `Toc`, `Menu`, `MenuItem`, `Dialog`, `DialogButton`, `RadioGroup` and `ThemeButton`, with the records they take. They work without a script; `web/vyrn-ui.js` adds arrow keys, copying, the current section and the theme choice. |
 | `std/ui` | `pages(dir)` turns a routes directory into `route(req) -> Response` with a typed URL helper per route, and serves its `.vyx` modules' scoped rules at `/vyx.css`. A page module exports what the `Page` contract allows: `head`, `data` (`Query` or `Lazy`), `Params`. |
 | `std/tw` | `tw("theme.json")` generates the utility stylesheet and the `Tw` class type, so a misspelled class is a compile error. |
 | `std/icons` | `icons(collection, names)` generates one function per glyph from an Iconify collection pinned in the lock. A misspelled glyph fails the build with the nearest name. |
@@ -169,6 +170,8 @@ Each of these is a library of `gen fn`s. The compiler knows none of their domain
 | `std/embed` | `embedFile(path)`: a file's text as a constant, `embedded()`, read while the program compiles. |
 | `std/htmlspec` | `htmlSpec()`: HTML's elements, attributes and content models, typed from the data file `std/htmlspec.json`. |
 | `std/hints` | Per-project rule levels and per-line waivers for checking libraries. |
-| `std/vyx-hints` | Accessibility, security and performance rules for `.vyx` files, reported through `std/hints`. |
+| `std/vyx-hints` | Accessibility, security and performance rules for `.vyx` files, reported through `std/hints`. `vyxHintsWith(dir, kit)` follows calls into a shared folder. |
+| `std/theme` | `theme("./ui.json")`: a type per axis of a design system, such as `Color`, and its stylesheet, from one data file. A colour pair the file calls readable is held to its contrast in both schemes. |
+| `std/uikit` | Styled components for `componentsWith(dir, "std/uikit")`: `Button`, `Badge`, `Alert`, `Card`, `Input`, `Textarea`, `Select`, `Checkbox`, `Avatar`, `Kbd`, `Progress`, `Skeleton`, `Table`, `Empty`, over the theme `std/uikit/ui.json`. A project with its own colours copies the folder and edits that file. |
 | `std/imports` | `importBlock`: the `import` lines of a generated module, one per module that declares a type it uses. |
 | `std/symbolmap` | The symbol map a generated module exports: each symbol's source declaration, as JSON for tools. |

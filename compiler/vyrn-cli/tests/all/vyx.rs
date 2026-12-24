@@ -1983,3 +1983,265 @@ fn the_theme_in_a_kit_checks_the_classes_of_both_folders() {
     let (ok, out) = run_app(&dir);
     assert!(ok, "{out}");
 }
+
+/// The view `Page` with `template`, over the components std ships.
+fn std_kit_page(tag: &str, script: &str, template: &str) -> (bool, String) {
+    kit_page(tag, "std/components", script, template)
+}
+
+/// The view `Page` with `template`, over the components of `kit`.
+fn kit_page(tag: &str, kit: &str, script: &str, template: &str) -> (bool, String) {
+    let dir = kit_project(tag, "");
+    write(
+        &dir.join("c/Page.vyx"),
+        &format!("<script>\n{script}\n</script>\n<template>\n<main>{template}</main>\n</template>"),
+    );
+    let app = std::fs::read_to_string(dir.join("app.vyrn")).unwrap();
+    write(
+        &dir.join("app.vyrn"),
+        &app.replace("\"./kit\"", &format!("\"{kit}\"")),
+    );
+    run_app(&dir)
+}
+
+#[test]
+fn a_styled_component_states_its_variants_and_serves_the_theme_once() {
+    let (ok, out) = kit_page(
+        "uikit",
+        "std/uikit",
+        "",
+        r#"<Button color="error" size="sm">x</Button><Button href="/a">y</Button><Badge>z</Badge>"#,
+    );
+    assert!(ok, "{out}");
+    for part in [
+        r#"type="button" data-color="error" data-variant="solid" data-size="sm""#,
+        r#"data-color="primary" data-variant="solid" data-size="md" href="/a""#,
+        r#"data-color="primary" data-variant="soft""#,
+    ] {
+        assert!(out.contains(part), "no {part} in {out}");
+    }
+    assert_eq!(out.matches("[data-color=\"error\"] {").count(), 1, "{out}");
+    let (ok, out) = kit_page(
+        "uikitbad",
+        "std/uikit",
+        "",
+        r#"<Button color="eror">x</Button>"#,
+    );
+    assert!(!ok, "an unknown colour compiled:\n{out}");
+    assert!(
+        out.contains("c/Page.vyx:5:") && out.contains("does not satisfy `Color`"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_field_has_a_name_and_points_at_its_notes() {
+    let (ok, out) = kit_page(
+        "uikitfield",
+        "std/uikit",
+        "",
+        r#"<Input label="Email" name="mail" kind="email" hint="h" error="e"/><Checkbox label="News" name="news" switch checked/>"#,
+    );
+    assert!(ok, "{out}");
+    for part in [
+        r#"<label class="label" for="mail""#,
+        r#"id="mail" name="mail""#,
+        r#"aria-invalid="true" aria-describedby="mail-error mail-hint""#,
+        r#"class="note" id="mail-hint""#,
+        r#"class="fault" id="mail-error""#,
+        r#"role="switch" id="news" name="news" value="on" checked="""#,
+    ] {
+        assert!(out.contains(part), "no {part} in {out}");
+    }
+    for (tag, call, says) in [
+        (
+            "uikitunnamed",
+            r#"<Input name="mail"/>"#,
+            "`<Input>` is given no `label`",
+        ),
+        (
+            "uikitkind",
+            r#"<Input label="a" name="b" kind="emial"/>"#,
+            "does not satisfy `FieldKind`",
+        ),
+    ] {
+        let (ok, out) = kit_page(tag, "std/uikit", "", call);
+        assert!(!ok, "{call} compiled:\n{out}");
+        assert!(
+            out.contains(says) && out.contains("c/Page.vyx:5:"),
+            "{call}: {out}"
+        );
+    }
+}
+
+#[test]
+fn a_table_names_itself_its_columns_and_its_rows() {
+    let (ok, out) = kit_page(
+        "uikittable",
+        "std/uikit",
+        "import { TableRow } from \"std/uikit\"",
+        r#"<Table caption="Plans" :columns='["Plan", "Seats"]' :rows='[TableRow { id: "f", cells: ["Free", "1"] }]'/><Progress label="Up" :value="Some(140)"/><Avatar name="Ada Lovelace"/>"#,
+    );
+    assert!(ok, "{out}");
+    for part in [
+        r#"role="region" tabindex="0" aria-label="Plans""#,
+        r#"<th scope="col""#,
+        r#"<th scope="row""#,
+        r#"<progress value="100" max="100""#,
+        r#"role="img" aria-label="Ada Lovelace""#,
+    ] {
+        assert!(out.contains(part), "no {part} in {out}");
+    }
+}
+
+#[test]
+fn a_theme_whose_text_cannot_be_read_on_its_colour_is_refused() {
+    let dir = kit_project("themecontrast", "");
+    write(
+        &dir.join("ui.json"),
+        r##"{ "tokens": { "--p": "light-dark(#ffffff, #000000)" }, "axes": { "tone": { "default": "calm", "values": { "calm": { "--c": "#555555" }, "loud": { "--c": "#ffffff" } } } }, "contrast": [{ "text": "--c", "on": "--p", "over": "--p", "least": 4.5 }] }"##,
+    );
+    write(
+        &dir.join("app.vyrn"),
+        "import { Tone } from theme(\"./ui.json\")\nimport { theme } from \"std/theme\"\n\nfn main() -> Int64 {\n    return 0\n}\n",
+    );
+    let (ok, out) = run_app(&dir);
+    assert!(!ok, "{out}");
+    for part in [
+        "tone calm, dark: #555555 on #000000 is 2.81 to 1, below 4.50",
+        "tone loud, light: #ffffff on #ffffff is 1.00 to 1, below 4.50",
+    ] {
+        assert!(out.contains(part), "no {part} in {out}");
+    }
+}
+
+#[test]
+fn tabs_name_their_panes_in_the_servers_html() {
+    let (ok, out) = std_kit_page(
+        "stdtabs",
+        "import { Tab } from \"std/components\"",
+        r#"<Tabs label="System" :tabs='[Tab { id: "a", label: "A" }, Tab { id: "b", label: "B" }]' class="os"><TabPane id="a">1</TabPane><TabPane id="b">2</TabPane></Tabs>"#,
+    );
+    assert!(ok, "{out}");
+    for part in [
+        r##"<div class="os"><div role="tablist" aria-label="System"><a role="tab" id="a-tab" href="#a" aria-controls="a" aria-selected="true""##,
+        r##"id="b-tab" href="#b" aria-controls="b" aria-selected="false""##,
+        r#"role="tabpanel" tabindex="0" id="b" aria-labelledby="b-tab""#,
+    ] {
+        assert!(out.contains(part), "no {part} in {out}");
+    }
+    assert!(out.contains("/* std/components/TabPane.vyx */"), "{out}");
+}
+
+/// A page that marks up a tree with a leaf, and a section of a leaf with an icon.
+fn tree_page(tag: &str, call: &str) -> String {
+    let (ok, out) = std_kit_page(
+        tag,
+        r#"import { NavNode } from "std/components"
+import { text, toMarkup } from "std/html"
+
+fn leaf(l: String, here: Bool) -> NavNode {
+    return NavNode { label: l.copy(), icon: None, href: "/" + l, current: here, open: false, children: [] }
+}
+fn nodes() -> Array<NavNode> {
+    let icon = Some(toMarkup(text("*")))
+    return [leaf("a", false), NavNode { label: "More", icon: icon, href: "/m", current: false, open: true, children: [leaf("b", true)] }]
+}"#,
+        call,
+    );
+    assert!(ok, "{out}");
+    out
+}
+
+#[test]
+fn a_navigation_tree_marks_the_page_and_folds_its_sections_or_not() {
+    let icon = r#"<span><span aria-hidden="true" data-key="icon">*</span>More</span>"#;
+    let list =
+        r#"<ul><li data-key="/b"><a href="/b" aria-current="page"><span>b</span></a></li></ul>"#;
+    let out = tree_page("treefold", r#"<NavTree :nodes="nodes()"/>"#);
+    let folded = format!(r#"<details open=""><summary>{icon}</summary>{list}</details>"#);
+    assert!(out.contains(&folded), "{out}");
+    let out = tree_page("treeopen", r#"<NavTree :nodes="nodes()" :folds="false"/>"#);
+    let open = format!(r#"<div role="group" aria-label="More">{icon}{list}</div>"#);
+    assert!(out.contains(&open), "{out}");
+}
+
+#[test]
+fn a_plain_module_builds_every_record_the_components_take() {
+    let dir = scratch("kitrecords");
+    write(
+        &dir.join("app.vyrn"),
+        r#"import { print } from "std/io"
+import { Tab, NavLink, NavNode, Choice } from "std/components"
+
+fn main() -> Int64 {
+    let t = Tab { id: "a", label: "A" }
+    let l = NavLink { label: "B", href: "/b" }
+    let n = NavNode { label: "C", icon: None, href: "/c", current: false, open: false, children: [] }
+    let c = Choice { value: "d", label: "D" }
+    print(t.label + l.label + n.label + c.label)
+    return 0
+}
+"#,
+    );
+    let (ok, out) = run_app(&dir);
+    assert!(ok && out.trim() == "ABCD", "{out}");
+}
+
+#[test]
+fn a_slot_in_a_loop_or_used_twice_renders_each_time() {
+    let dir = button_project("slotagain", "<Rows><i>x</i><b slot=\"end\">y</b></Rows>");
+    write(
+        &dir.join("c/Rows.vyx"),
+        r#"<template><ul><li v-for="n in [1, 2]" :key="n">{{ n }}<slot/></li><li><slot name="end"/><slot name="end"/></li></ul></template>"#,
+    );
+    let (ok, out) = run_app(&dir);
+    assert!(ok, "{out}");
+    assert_eq!(
+        out.trim(),
+        r#"<ul><li data-key="1">1<i>x</i></li><li data-key="2">2<i>x</i></li><li><b>y</b><b>y</b></li></ul>"#
+    );
+}
+
+#[test]
+fn a_root_with_an_else_is_the_branch_itself_and_takes_the_tags_attributes() {
+    let dir = button_project(
+        "rootif",
+        r#"<main><Link href="/a" class="x" data-id="1">a</Link><Link>b</Link></main>"#,
+    );
+    write(
+        &dir.join("c/Link.vyx"),
+        r#"<script>
+props { href: String = "" }
+</script>
+<template>
+<a v-if='href != ""' :href="href"><slot/></a>
+<b v-else><slot/></b>
+</template>"#,
+    );
+    let (ok, out) = run_app(&dir);
+    assert!(ok, "{out}");
+    assert_eq!(
+        out.trim(),
+        r#"<main><a href="/a" class="x" data-id="1">a</a><b>b</b></main>"#
+    );
+}
+
+#[test]
+fn a_menu_and_a_dialog_name_what_they_open() {
+    let (ok, out) = std_kit_page(
+        "stdmenu",
+        "",
+        r#"<Menu id="m" label="Actions"><MenuItem href="/x">Open</MenuItem></Menu><DialogButton dialog="d">Find</DialogButton><Dialog id="d" label="Search">x</Dialog>"#,
+    );
+    assert!(ok, "{out}");
+    for part in [
+        r#"aria-haspopup="menu" popovertarget="m""#,
+        r#"role="menu" popover="auto" id="m" aria-label="Actions""#,
+        r#"<a role="menuitem" href="/x">Open</a>"#,
+        r#"command="show-modal" aria-haspopup="dialog" commandfor="d">Find</button>"#,
+        r#"<dialog id="d" closedby="any" aria-labelledby="d-label"><h2 id="d-label">Search</h2>"#,
+    ] {
+        assert!(out.contains(part), "no {part} in {out}");
+    }
+}

@@ -21,16 +21,19 @@ The goal is what Reka UI v3 and Nuxt UI offer Vue, written in `.vyx`, with the f
 
 1. **Native first.** A primitive uses the element the browser already gives behaviour: `<details>`, `<dialog>`, `popover`, invoker commands, anchor positioning, native inputs. A script is written only for what no native element does. As of 2026-12-24 `focusgroup` and `interestfor` ship in Chrome only, so arrow keys in a composite widget need a script.
 2. **The server's HTML works alone.** Disclosure, tabs, menus and dialogs open with no script loaded.
-3. **One runtime, keyed on attributes.** The script reads what the markup states, such as `focusgroup`, and names no component.
+3. **One runtime, keyed on attributes.** `web/vyrn-ui.js` reads what the markup states, such as `role="tablist"`, and names no component.
 4. **HTML's facts are data.** `std/htmlspec.json` holds elements, attributes and content models, and `std/vyx-hints` judges by it.
 5. **Composition is what gets checked.** A nesting fault exists between two files that are both valid alone, so the check replaces each component call by its template and reports in the file that joins the two.
-6. **A variant is data.** A theme file names each component's variants and their classes, and a generator writes an enum per variant, so a misspelled variant does not compile.
+6. **A variant is data.** A theme file names the axes, such as `color`, and the properties each value sets. `std/theme` writes a type per axis, so a misspelled variant does not compile, and computes the contrast of the pairs the file states, over every combination and both colour schemes.
 7. **State has one spelling.** A primitive shows its state as an attribute the browser sets, such as `open` or `aria-expanded`, and as `data-state` only where no native attribute exists.
+
+8. **A tab is a link.** `<Tabs>` writes each tab as a link to its pane, and CSS shows the pane the address names, or the first. The script turns the links into the tab pattern, with arrow keys and no history entry.
 
 ## Limits of the platform layer
 
 - `.vyx` state in a `let mut` is shared by every copy of a component.
 - The DOM differ removes an attribute that a script or the browser set when another attribute of the same element changes. A primitive keeps the attributes of `<details>` and `<dialog>` constant and puts a changing class on a child.
+- `std/uikit` reads its own `ui.json`. A project with other colours copies the folder.
 - A kit's `vyxCss()` holds the rules of all its components, so a page that calls one ships the rules of the others.
 
 ## Slices

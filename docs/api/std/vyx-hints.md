@@ -20,6 +20,8 @@ import { vyxHintsConfigured } from "std/vyx-hints"
 import * as _hints from vyxHintsConfigured("./app/widgets", "./vyrn.json")
 ```
 
+`vyxHintsWith(dir, kit)` checks components that call those of a shared folder.
+
 ```json
 { "hints": { "perf/img-size": "off", "a11y/img-alt": "error" } }
 ```
@@ -38,6 +40,16 @@ fn vyxHints(dir: String) -> Code
 
 Checks every `<Name>.vyx` under `dir` at default severities. Emits the
 reports and one declaration for the import to bind.
+
+## vyxHintsWith
+
+```vyrn
+fn vyxHintsWith(dir: String, kit: String) -> Code
+```
+
+[`vyxHints`](#vyxhints) for components that call those of the directory `kit`, as `std/vyx`'s
+`componentsWith` takes one. A fault that only the two together make is reported
+under `dir`; the kit's own files are not checked.
 
 ## vyxHintsConfigured
 

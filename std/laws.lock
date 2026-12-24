@@ -53,6 +53,10 @@ codecs	base64Decode
 codecs	urlEncode
 codecs	urlDecode
 columns	columns
+components	optionRows
+components	given
+components	currentPage
+components	tabSelected
 connect	connectServer
 connect	connectClient
 contract	checkContract
@@ -544,6 +548,7 @@ text	lineAt
 text	colAt
 text	showCps
 text	stringFromBytes
+theme	theme
 tile	mmaInt8
 tile	mmaUInt8
 time	hostNowMillis
@@ -596,6 +601,16 @@ ui	pages
 ui	pagesThemed
 ui	pagesClient
 ui	pagesClientThemed
+uikit	hintId
+uikit	errorId
+uikit	noted
+uikit	invalid
+uikit	switchRole
+uikit	headOf
+uikit	cellsOf
+uikit	countTo
+uikit	reached
+uikit	initials
 uint32	UInt32.clz
 uint32	UInt32.ctz
 uint32	UInt32.popcount
@@ -615,6 +630,7 @@ von	emitVon
 von	toVon
 von	jsonToVon
 vyx-hints	vyxHints
+vyx-hints	vyxHintsWith
 vyx-hints	vyxHintsConfigured
 vyx.editor	vyrnCompleteVyx
 vyx.editor	vyxScriptView

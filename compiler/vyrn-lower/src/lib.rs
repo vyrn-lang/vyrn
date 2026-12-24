@@ -498,6 +498,7 @@ fn apply_arg(a: &Bound, chain: &Chain) -> Bound {
 /// under `a[i] = v`, a `for` over a user container and `schemaOf`'s literal.
 struct Walk<'a, 'r> {
     recorded: &'r checker::Recorded,
+    program: &'a Program,
     impls: &'a vyrn_frontend::types::Impls,
     expansions: &'a vyrn_frontend::project::Expansions,
     functions: &'a [Function],
@@ -534,6 +535,7 @@ impl<'a, 'r> Walk<'a, 'r> {
     ) -> Self {
         Walk {
             recorded,
+            program,
             impls: &program.impls,
             expansions: &program.expansions,
             functions: &program.functions,
@@ -669,7 +671,10 @@ impl<'a, 'r> Walk<'a, 'r> {
         let Some(recv) = args.first().and_then(|r| self.recorded(r)) else {
             return;
         };
-        let Some(key) = vyrn_frontend::types::type_key(&recv) else {
+        let Some(on) = self.impls.answering(&recv, self.program, name, via) else {
+            return;
+        };
+        let Some(key) = vyrn_frontend::types::type_key(&on) else {
             return;
         };
         let mut hits = (self.impls.of_key(&key)).filter(|i| {
@@ -685,7 +690,8 @@ impl<'a, 'r> Walk<'a, 'r> {
         if target.type_params.is_empty() {
             return;
         }
-        let tys = args.iter().map(|a| self.recorded(a).map(Cow::Owned));
+        let rest = args[1..].iter().map(|a| self.recorded(a).map(Cow::Owned));
+        let tys = std::iter::once(Some(on)).chain(rest);
         let checked: Vec<(String, Bound)> = (self.recorded.node_substs.get(&e.id()))
             .map(|(_, s)| {
                 s.iter()

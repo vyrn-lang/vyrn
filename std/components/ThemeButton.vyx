@@ -1,0 +1,28 @@
+<script>
+import { Choice } from "std/components"
+
+fn themes() -> Array<Choice> {
+    return [
+        Choice { value: "", label: "System" },
+        Choice { value: "light", label: "Light" },
+        Choice { value: "dark", label: "Dark" },
+    ]
+}
+
+props {
+    label: String = "Theme",
+    choices: Array<Choice> = themes(),
+    store: String = "theme",
+}
+</script>
+<template>
+<button class="cycle" type="button" data-cycle="data-theme" :data-store="store"><span class="name">{{ label }}: </span><span v-for="c in choices" :key="c.value" class="choice" :data-value="c.value">{{ c.label }}</span></button>
+</template>
+<style>
+.name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.cycle:not(:has(.choice[data-state])) .choice ~ .choice,
+.choice[data-state="inactive"] { display: none }
+@media (scripting: none) {
+    .cycle { display: none }
+}
+</style>

@@ -1104,12 +1104,16 @@ pub fn island_verdicts(
         if !seen.insert((&site.module, site.line, site.col)) {
             continue;
         }
-        // Beside the program's root, not the grammar: a root in the std tree
-        // skims the bodies of the report it writes. The key names the grammar,
-        // because a process keeps a generator module by its key.
+        // Beside the program's root, not the grammar, and beside std where that
+        // root is a std module: a root in the std tree skims the bodies of the
+        // report it writes. The key names the grammar, because a process keeps a
+        // generator module by its key.
         let root = crate::loader::normalize(root);
-        let dir = root.rsplit_once('/').map_or("", |(d, _)| d);
         let std_root = opts.std_root.as_deref();
+        let std_dir =
+            (std_root.filter(|_| crate::loader::in_std(&root, opts))).map(crate::loader::normalize);
+        let beside = std_dir.as_deref().unwrap_or(&root);
+        let dir = beside.rsplit_once('/').map_or("", |(d, _)| d);
         let spec = crate::loader::import_specifier(dir, &site.island.grammar, std_root);
         let at = format!("{dir}/{ISLAND_ROOT}.{}.vyrn", spec.replace(['/', '.'], "_"));
         let source = format!(

@@ -3973,12 +3973,33 @@ impl<'a> Checker<'a> {
 
     /// Whether `ty` or its base declares an `impl <bound>`. The type's own key
     /// comes first: a record type resolves to a `Type::Record`, which has no
-    /// key. The base serves a plain alias (`type Meters = Int64`).
+    /// key. The base serves a plain alias (`type Meters = Int64`), and a
+    /// refinement where no member can make a value its rule does not hold for.
     fn declares_an_impl(&self, ty: &Type, base: &Type, bound: &str) -> bool {
-        [crate::types::type_key(ty), crate::types::type_key(base)]
-            .into_iter()
-            .flatten()
-            .any(|k| self.implements(bound, &k))
+        let declares = |t| crate::types::type_key(t).is_some_and(|k| self.implements(bound, &k));
+        let ruled =
+            || matches!(ty, Type::Named(n) if self.decl(n).is_some_and(|d| d.predicate.is_some()));
+        declares(ty) || (declares(base) && (!ruled() || self.only_reads_self(bound)))
+    }
+
+    /// Whether each member of `protocol` takes `Self` to read or consume and
+    /// answers it, if at all, as its whole result, which the call's boundary
+    /// checks. A `modify` or a `Self` inside another type has no such check.
+    fn only_reads_self(&self, protocol: &str) -> bool {
+        let Some(p) = self.protocols.iter().find(|p| p.name == protocol) else {
+            return true;
+        };
+        let own = |t: &Type| matches!(t, Type::Named(n) if n == SELF);
+        let within = |t: &Type| mentions_named(t, SELF);
+        p.methods.iter().all(|m| {
+            let writes = |(t, c): (&Type, &Capability)| *c == Capability::Modify && within(t);
+            m.recv_cap() != Capability::Modify
+                && !m.params.iter().zip(&m.param_caps).any(writes)
+                && m.params
+                    .iter()
+                    .chain([&m.ret])
+                    .all(|t| own(t) || !within(t))
+        })
     }
 
     /// Refuses an `extern` signature type outside the host ABI:
@@ -6803,6 +6824,13 @@ impl<'a> Checker<'a> {
         // receiver is the growable array, as against an `Array<T>` parameter.
         let hint = matches!(args[0], Expr::ArrayLit { .. }).then(growable);
         let recv = self.expr(&args[0], scope, hint, fn_ret)?;
+        // A refinement or an alias with no impl of its own is read as its base, as a
+        // bound reads it.
+        let given = recv;
+        let recv = match self.impls.answering(&given, self, name, None) {
+            Some(on) => on.into_owned(),
+            None => given.clone(),
+        };
         // The impl table picks between protocols that declare the same
         // name. With no impl, the first candidate reports below.
         let (proto, sig) = {
@@ -6950,6 +6978,9 @@ impl<'a> Checker<'a> {
                     .sig(&mangled)
                     .ok_or_else(|| cerr!(line, NotImplemented, recv, proto, name))?;
                 let mcaps = self.caps(&mangled);
+                if given != recv && mcaps.as_ref().is_some_and(|c| c[0] == Capability::Modify) {
+                    self.check_refined_handoff((&mangled, name), 0, &given, &recv, line)?;
+                }
                 return self.check_declared_call(
                     &DeclaredCall {
                         key: mangled.as_str(),
