@@ -6,20 +6,10 @@ import { siteOrigin } from "./repo"
 import { metaOf } from "./meta"
 import { Card, cardImage, cardTags, imageUrl, plateOf } from "./card"
 import { chapterAt, chapterBlurb } from "./guide"
-import { redirectNodes, redirectTarget } from "./redirects"
 
 /// What the page `at` says of itself to a crawler: its canonical address, the tags of
-/// its card and its linked data. A moved page carries the tags of its target, because a
-/// crawler reads the address it was given.
+/// its card and its linked data.
 export fn cardNodes(at: PageAt) -> Array<Html> {
-    let to = redirectTarget(at.path)
-    if to != "" {
-        let mut moved = redirectNodes(at.path)
-        for tag in cardTags(statedCard(to)) {
-            moved.push(tag.copy())
-        }
-        return moved
-    }
     let card = cardOf(at.path, at.head.title ?? "", metaContent(at.head, "description"))
     let mut out: Array<Html> = [el("link", [A("rel", "canonical"), A("href", card.url.copy())], [])]
     for tag in cardTags(card) {

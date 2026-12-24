@@ -1,7 +1,8 @@
 /// The site's data, `site/site.von`, and what a page's address says about it.
 import { von } from "std/content"
 import { document } from von("../site.von")
-import { Area, MenuRow, Move, PageRow } from "./shape"
+import { Area, MenuRow, PageRow } from "./shape"
+import { Moved } from "std/static"
 import { assert, assertEq } from "std/assert"
 
 export fn siteDescription() -> String {
@@ -21,7 +22,7 @@ export fn pageRows() -> Array<PageRow> {
     return document().pages
 }
 
-export fn moved() -> Array<Move> {
+export fn moved() -> Array<Moved> {
     return document().moved
 }
 

@@ -16,10 +16,18 @@ type StaticFile = { name: String, body: FileBody }
 
 A file of the site that is no page.
 
+## Moved
+
+```vyrn
+type Moved = { from: String, to: String }
+```
+
+An address that moved: a reader of `from` is sent to the page `to`.
+
 ## StaticSite
 
 ```vyrn
-type StaticSite = { route: fn(Request) -> Response, paths: Array<String>, origin: Option<String>, files: Array<StaticFile>, stateful: Array<String> }
+type StaticSite = { route: fn(Request) -> Response, paths: Array<String>, origin: Option<String>, files: Array<StaticFile>, moved: Array<Moved>, stateful: Array<String> }
 ```
 
 What [`writeStatic`](#writestatic) writes.
@@ -63,7 +71,8 @@ What [`writeStatic`](#writestatic) finds wrong with `site`, with nothing written
 fn writeStatic(site: StaticSite, dir: String) -> Array<String>
 ```
 
-Writes every page of `site`, its data, its files and what else its route serves
-to them under `dir`, and returns what is wrong: a page that does not answer 200, a link that leads nowhere, a
-page without a title or a description or with another page's, a file that is
-empty or not written. The directories must be there.
+Writes every page of `site`, its data, its files, what else its route serves to
+them and a document at each address that moved under `dir`, and returns what is
+wrong: a page that does not answer 200, a link that leads nowhere, a page without
+a title or a description or with another page's, a move from a page or to none, a
+file that is empty or not written. The directories must be there.

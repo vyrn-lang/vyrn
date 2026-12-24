@@ -1,10 +1,9 @@
 import { pagesStaticWith } from "std/ui"
-import { route, pagePaths, rootPath, docsGraphPath, docsPath, explorePath, webPath, toolingPath, toolingEditorsPath, playPath, hrefDocsStdModule, hrefExplorePackage } from pagesStaticWith("./app/routes", "./app/parts", "std/components")
+import { route, pagePaths, rootPath, docsGraphPath, docsPath, explorePath, hrefArea, toolingEditorsPath, playPath, hrefDocsStdModule, hrefExplorePackage } from pagesStaticWith("./app/routes", "./app/parts", "std/components")
 import { navRows } from "./app/nav"
 import { StaticFile, StaticSite, staticHref, staticName, staticProblems, staticRoot, writeStatic } from "std/static"
 import { Card, cardSheet, cardTags, headHtml, imageUrl, plateOf } from "./app/card"
 import { isIndex, articleSection, absoluteUrl, cardOf, withoutSiteName } from "./app/crawler"
-import { redirectTarget } from "./app/redirects"
 import { siteSheet } from "./app/theme"
 import { historyIsFixture, historyPath, historyCommand, releaseRows, historyError } from "./app/history"
 import { releaseTag, siteOrigin } from "./app/repo"
@@ -90,9 +89,7 @@ fn publishedCard(path: String) -> Card {
 fn publishedCards() -> Array<Card> {
     let mut out: Array<Card> = []
     for path in pagePaths() {
-        if redirectTarget(path).byteLength == 0 {
-            out.push(publishedCard(path))
-        }
+        out.push(publishedCard(path))
     }
     return out
 }
@@ -106,7 +103,7 @@ fn written(name: String, body: String) -> StaticFile {
 }
 
 fn site() -> StaticSite {
-    return StaticSite { route: route, paths: pagePaths(), origin: Some(siteOrigin()), files: siteFiles(), stateful: [playPath()] }
+    return StaticSite { route: route, paths: pagePaths(), origin: Some(siteOrigin()), files: siteFiles(), moved: moved(), stateful: [playPath()] }
 }
 
 test "the export finds nothing wrong with the site" {
@@ -242,35 +239,9 @@ test "every published document marks exactly one thing in its masthead" {
         for href in targets {
             marked = marked + countOf(html, "aria-current=\"page\" data-key=\"\{href}\"")
         }
-        let orphan = path == "/" || path == "/install" || path == "/compare" || path == "/why-vyrn" || path == "/releases" || redirectTarget(path).byteLength > 0
+        let orphan = path == "/" || path == "/install" || path == "/why-vyrn" || path == "/releases"
         assertEq(marked, if orphan { 0 } else { 1 })
     }
-}
-
-test "each renamed route publishes a stub that carries the reader to the new one" {
-    assertEq(moved().length, 6)
-    for r in moved() {
-        let old = r.from
-        let to = r.to
-        assertEq(documentStatus(old), 200)
-        assertEq(route(dataRequest(old)).status, 200)
-        assertEq(documentStatus(to), 200)
-        let doc = renderedBody(old)
-        let hop = staticRoot(old) + staticName(to)
-        assert(doc.contains("<meta http-equiv=\"refresh\" content=\"0; url=\{hop}\">"))
-        assert(doc.contains("<link rel=\"canonical\" href=\"\{hop}\">"))
-        assert(doc.contains("<a href=\"\{staticHref(to)}\">"))
-        assert(!doc.contains("aria-current=\"page\""))
-        assertEq(redirectTarget(to).byteLength, 0)
-        assert(!renderedBody(to).contains("http-equiv=\"refresh\""))
-    }
-    assertEq(redirectTarget("/philosophy"), "/why-vyrn")
-    assertEq(redirectTarget("/editors"), "/tooling/editors")
-    assertEq(redirectTarget("/docs/editors"), "/tooling/editors")
-    assertEq(redirectTarget("/guide/testing"), "/tooling/testing")
-    assertEq(redirectTarget("/guide/web"), "/web/views")
-    assertEq(redirectTarget("/compare"), "/benchmarks")
-    assertEq(redirectTarget("/docs"), "")
 }
 
 test "every page carries the theme control, and carries it without a flash" {
@@ -385,11 +356,6 @@ test "every page says what it is to a crawler, and no two pages say the same" {
     let mut websites = 0
     for path in pagePaths() {
         let doc = renderedBody(path)
-        let to = redirectTarget(path)
-        if to.byteLength > 0 {
-            assert(doc.contains(headHtml(cardTags(publishedCard(to)))))
-            continue
-        }
         let kind = if isIndex(path) { "website" } else { "article" }
         if isIndex(path) {
             websites = websites + 1
@@ -425,7 +391,7 @@ test "every page says what it is to a crawler, and no two pages say the same" {
         blurbs.push(blurb.copy())
         titles.push(title.copy())
     }
-    assertEq(blurbs.length, pagePaths().length - moved().length)
+    assertEq(blurbs.length, pagePaths().length)
     assertEq(websites, 11)
     assert(renderedBody(rootPath()).contains("\"@type\":\"SoftwareApplication\""))
     let leaf = renderedBody(hrefDocsStdModule("json"))
@@ -454,8 +420,8 @@ test "a route's own address is absolute, and its section is the shelf it sits on
     assertEq(absoluteUrl(rootPath()), siteOrigin())
     assertEq(absoluteUrl(hrefDocsStdModule("json")), siteOrigin() + "docs/std/json.html")
     assert(isIndex(rootPath()))
-    assert(isIndex(webPath()))
-    assert(isIndex(toolingPath()))
+    assert(isIndex(hrefArea("web")))
+    assert(isIndex(hrefArea("tooling")))
     assert(!isIndex("/guide/values"))
     assert(!isIndex(docsGraphPath()))
     assertEq(articleSection("/guide/values", "article"), "Docs")

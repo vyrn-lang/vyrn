@@ -1853,7 +1853,7 @@ site/app/guide.vyrn	groupChapters	no, it calls `Array.sortBy`, which is not trap
 site/app/guide.vyrn	chapterAt	yes	no, its effect set is alloc, module-state
 site/app/guide.vyrn	chapterBlurb	no, it calls `inlineCode`, which is not trap-free	no, its effect set is alloc, trap
 site/app/guide.vyrn	chapterNumber	no, it calls `areaChapters`, which is not trap-free	no, its effect set is alloc, module-state
-site/app/guide.vyrn	blockCount	yes	no, its effect set is alloc
+site/app/guide.vyrn	areaIntro	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, module-state, trap
 site/app/guide.vyrn	demosFor	no, it calls `shows`, which is not trap-free	no, its effect set is alloc, module-state, trap
 site/app/guide.vyrn	shows	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
 site/app/guidecode.vyrn	mainTail	yes	no, the result is String, not an integer, Bool or a read array of one
@@ -1962,8 +1962,6 @@ site/app/pagemd.vyrn	staticRoot	no, it calls `String.substring`, which is not tr
 site/app/pagemd.vyrn	collapse	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, trap
 site/app/pagemd.vyrn	askClaudeUrl	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
 site/app/play.vyrn	playExamples	yes	no, its effect set is alloc
-site/app/redirects.vyrn	redirectTarget	yes	no, its effect set is alloc
-site/app/redirects.vyrn	redirectNodes	no, it calls `staticRoot`, which is not trap-free	no, its effect set is alloc, trap
 site/app/repo.vyrn	exampleCount	yes	yes, emulated Int64
 site/app/repo.vyrn	stdCount	yes	yes, emulated Int64
 site/app/repo.vyrn	stdModules	yes	no, its effect set is alloc
@@ -3240,6 +3238,9 @@ std/static.vyrn	nameProblems	yes	no, its effect set is alloc
 std/static.vyrn	sharedBy	yes	no, its effect set is alloc
 std/static.vyrn	sitemapOf	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, trap
 std/static.vyrn	outputOf	no, it calls a function value	no, its effect set is alloc, trap
+std/static.vyrn	movedDocument	no, it calls `titleOf`, which is not trap-free	no, its effect set is alloc, trap
+std/static.vyrn	after	no, it keeps an index check	no, its effect set is alloc, trap
+std/static.vyrn	metaTags	no, it keeps an index check	no, its effect set is alloc, trap
 std/static.vyrn	servedFiles	no, it calls a function value	no, its effect set is alloc, trap
 std/static.vyrn	staticProblems	no, it calls `outputOf`, which is not trap-free	no, its effect set is alloc, trap
 std/static.vyrn	writeStatic	no, it calls `outputOf`, which is not trap-free	no, its effect set is alloc, fs-read, fs-write, trap
@@ -3491,8 +3492,8 @@ std/ui.vyrn	uiRoutePathBranch	no, it keeps an index check	no, its effect set is 
 std/ui.vyrn	uiSegIdent	yes	no, its effect set is alloc
 std/ui.vyrn	uiIdentLead	yes	no, its effect set is alloc
 std/ui.vyrn	uiStaticHelperName	yes	no, its effect set is alloc
-std/ui.vyrn	uiDynHelperName	yes	no, its effect set is alloc
-std/ui.vyrn	uiHelperNameOf	yes	no, its effect set is alloc
+std/ui.vyrn	uiDynHelperName	no, it calls `uiDynName`, which is not trap-free	no, its effect set is alloc
+std/ui.vyrn	uiHelperNameOf	no, it calls `uiDynHelperName`, which is not trap-free	no, its effect set is alloc
 std/ui.vyrn	uiDynHelperBody	no, it keeps an index check	no, its effect set is alloc, gen-only
 std/ui.vyrn	uiParamType	yes	no, its effect set is gen-only
 std/ui.vyrn	uiFieldsOf	no, it keeps an index check	no, its effect set is alloc
@@ -3565,7 +3566,7 @@ std/ui.vyrn	uiRouterOf	no, it calls `uiBuildModule`, which is not trap-free	no, 
 std/ui.vyrn	pagesStatic	no, it calls `uiStaticRouter`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
 std/ui.vyrn	pagesStaticWith	no, it calls `uiStaticRouter`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
 std/ui.vyrn	uiStaticRouter	no, it calls `uiScanAll`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
-std/ui.vyrn	uiPathPushes	yes	no, its effect set is alloc, gen-only
+std/ui.vyrn	uiPathPushes	no, it calls `uiHelperNameOf`, which is not trap-free	no, its effect set is alloc, gen-only
 std/ui.vyrn	pages	no, it calls `uiRouter`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
 std/ui.vyrn	pagesWith	no, it calls `uiRouter`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
 std/ui.vyrn	uiPageId	yes	no, its effect set is alloc

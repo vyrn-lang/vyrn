@@ -1,12 +1,14 @@
 /// The types of the site's data: `site/site.von` is a `Site`, and each page
 /// under `site/content/` has a `PageHeader`.
 
+import { Moved } from "std/static"
+
 /// The address of a page from the site's root, without `.html`.
 export type Path = String where value.byteLength > 0 && value[0] == '/'
 
 export type Line = String where value.byteLength > 0
 
-export type Site = { export description: Line, export menu: Array<MenuRow>, export areas: Array<Area>, export pages: Array<PageRow>, export moved: Array<Move> }
+export type Site = { export description: Line, export menu: Array<MenuRow>, export areas: Array<Area>, export pages: Array<PageRow>, export moved: Array<Moved> }
 
 /// A row of the masthead's menu.
 export type MenuRow = { export path: Path, export label: Line }
@@ -14,9 +16,15 @@ export type MenuRow = { export path: Path, export label: Line }
 /// A section of the documentation: the pages under its path.
 export type Area = { export path: Path, export label: Line, export icon: Line, export shelf: Option<Shelf>, export groups: Array<Group> }
 
-/// How an area names its Markdown pages: the heading of its sidebar, what one page
-/// is called, and what ends a page's title.
-export type Shelf = { export heading: Line, export unit: Line, export suffix: Line }
+/// An area with Markdown pages: the heading of its sidebar, what one page is called,
+/// what ends a page's title, and what its landing page says before the list of pages
+/// and after it.
+export type Shelf = { export heading: Line, export unit: Line, export suffix: Line, export intro: Line, export notes: Array<Note> }
+
+/// A section of a landing page. Its `text` is Markdown, as a shelf's `intro` is; both
+/// may hold `{pages}`, the number of pages of the area, and `{programs}`, the number
+/// of programs in the book.
+export type Note = { export heading: Line, export text: Line }
 
 /// A named part of an area's sidebar. `modules` are the standard library's modules it
 /// holds.
@@ -27,9 +35,6 @@ export type PageRow = { export path: Path, export title: Line, export descriptio
 
 /// Where a page written as a component stands in its area's sidebar.
 export type Place = { export group: Line, export label: Line }
-
-/// An address that moved: a reader of `from` is sent to `to`.
-export type Move = { export from: Path, export to: Path }
 
 /// The header of a Markdown page. `order` places it in its group.
 export type PageHeader = { export title: Line, export description: Line, export group: Line, export order: Order }

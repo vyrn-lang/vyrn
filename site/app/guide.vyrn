@@ -224,8 +224,11 @@ export fn chapterNumber(area: String, path: String) -> Int64 {
     return 0
 }
 
-export fn blockCount() -> Int64 {
-    return guideBlocks().length
+/// The Markdown `text` of the data on the area at `area`, as HTML. `{pages}` is the
+/// number of its pages and `{programs}` the number of programs in the book.
+export fn areaIntro(area: String, text: String) -> Markup {
+    let counted = text.replace("{pages}", areaChapters(area).length.toString()).replace("{programs}", guideBlocks().length.toString())
+    return TrustedMarkup(markdownHtml(counted, siteLink))
 }
 
 /// A program of the book that shows an export: the chapter and the section that hold

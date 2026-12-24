@@ -6,7 +6,6 @@ import { drawing } from drawings("../site.von", "bytesize")
 import { NavLink, NavNode } from "std/components"
 import { staticHref } from "std/static"
 import { sectionPath } from "./crawler"
-import { redirectTarget } from "./redirects"
 import { Markup, markupString } from "std/html"
 import { assert, assertEq } from "std/assert"
 
@@ -17,9 +16,6 @@ export type Neighbours = { export prev: Option<NavLink>, export next: Option<Nav
 
 /// Whether the route `path` sits in a documentation area.
 export fn inDocs(path: String) -> Bool {
-    if redirectTarget(path) != "" {
-        return false
-    }
     for a in areas() {
         if covers(a.path, path) {
             return true
@@ -41,7 +37,7 @@ export fn areaRows(path: String) -> Array<AreaRow> {
 /// section, or the book for any documentation page.
 export fn navHere(href: String, path: String) -> String {
     let book = areas()[0].path
-    let own = redirectTarget(path) == "" && (href == staticHref(sectionPath(path)) || href == staticHref(book) && inDocs(path))
+    let own = href == staticHref(sectionPath(path)) || href == staticHref(book) && inDocs(path)
     return if own { "page" } else { "" }
 }
 
@@ -188,7 +184,7 @@ test "a documentation page sits in one area, and any other page in none" {
         }
         assertEq(marked, 1)
     }
-    for path in ["/", "/install", "/docs/editors", "/guide/web", "/compare", "/documents"] {
+    for path in ["/", "/install", "/documents"] {
         assert(!inDocs(path))
     }
 }
@@ -197,7 +193,7 @@ test "every documentation page marks Docs, and the home page nothing" {
     for path in ["/docs", "/docs/std/json", "/guide", "/guide/values", "/web/views", "/tooling", "/tooling/editors"] {
         assertEq(navHere("/guide.html", path), "page")
     }
-    for path in ["/docs/editors", "/editors", "/install", "/", "/compare", "/why-vyrn", "/philosophy", "/explore/shelf"] {
+    for path in ["/install", "/", "/why-vyrn", "/explore/shelf"] {
         assertEq(navHere("/guide.html", path), "")
     }
     assertEq(navHere("/explore.html", "/explore/shelf"), "page")
