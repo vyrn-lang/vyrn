@@ -588,6 +588,11 @@ uikit	errorId
 uikit	noted
 uikit	invalid
 uikit	switchRole
+uikit	headOf
+uikit	cellsOf
+uikit	rows
+uikit	reached
+uikit	initials
 uint32	UInt32.clz
 uint32	UInt32.ctz
 uint32	UInt32.popcount

@@ -1,0 +1,27 @@
+<script>
+import { vyxCss } from theme("./ui.json")
+import { theme } from "std/theme"
+import { Row, cellsOf, headOf } from "std/uikit"
+
+props {
+    caption: String,
+    columns: Array<String>,
+    rows: Array<Row>,
+}
+</script>
+<template>
+<div class="frame" role="region" tabindex="0" :aria-label="caption"><table class="table">
+<caption>{{ caption }}</caption>
+<thead><tr><th v-for="c in columns" :key="c" scope="col">{{ c }}</th></tr></thead>
+<tbody><tr v-for="r in rows" :key="r.id"><th scope="row">{{ headOf(r) }}</th><td v-for="c in cellsOf(r)" :key="c.at">{{ c.text }}</td></tr></tbody>
+</table></div>
+</template>
+<style>
+.frame { overflow-x: auto; }
+.frame:focus-visible { outline: 2px solid var(--ui-text); outline-offset: 2px; }
+.table { width: 100%; border-collapse: collapse; color: var(--ui-text); font-size: 0.875rem; }
+.table caption { padding-bottom: 0.5rem; text-align: start; font-weight: 600; }
+.table th, .table td { padding: 0.5rem 0.75rem; border-bottom: 1px solid var(--ui-line); text-align: start; }
+.table thead th { color: var(--ui-muted); font-weight: 500; }
+.table tbody th { font-weight: 500; }
+</style>

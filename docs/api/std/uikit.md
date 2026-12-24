@@ -59,3 +59,61 @@ fn switchRole(on: Bool) -> Option<String>
 ```
 
 The role of a checkbox shown as a switch when `on`.
+
+## Row
+
+```vyrn
+type Row = { id: String, cells: Array<String> }
+```
+
+One row of a `<Table>`: its `id` in the table, and a text per column, the first of
+which names the row.
+
+## Cell
+
+```vyrn
+type Cell = { at: Int64, text: String }
+```
+
+A cell after a row's first, `at` its column.
+
+## headOf
+
+```vyrn
+fn headOf(row: Row) -> String
+```
+
+The text that names `row`.
+
+## cellsOf
+
+```vyrn
+fn cellsOf(row: Row) -> Array<Cell>
+```
+
+The cells of `row` after its first.
+
+## rows
+
+```vyrn
+fn rows(n: Int64) -> Array<Int64>
+```
+
+`0` to `n - 1`.
+
+## reached
+
+```vyrn
+fn reached(value: Option<Int64>, max: Int64) -> Option<Int64>
+```
+
+The `value` of a `<progress>` held to `0` through `max`, or none while how much is
+left is unknown.
+
+## initials
+
+```vyrn
+fn initials(name: String) -> String
+```
+
+The first letters of the first and the last word of `name`, in capitals.

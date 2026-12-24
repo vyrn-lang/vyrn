@@ -1910,6 +1910,26 @@ fn a_field_has_a_name_and_points_at_its_notes() {
 }
 
 #[test]
+fn a_table_names_itself_its_columns_and_its_rows() {
+    let (ok, out) = kit_page(
+        "uikittable",
+        "std/uikit",
+        "import { Row } from \"std/uikit\"",
+        r#"<Table caption="Plans" :columns='["Plan", "Seats"]' :rows='[Row { id: "f", cells: ["Free", "1"] }]'/><Progress label="Up" :value="Some(140)"/><Avatar name="Ada Lovelace"/>"#,
+    );
+    assert!(ok, "{out}");
+    for part in [
+        r#"role="region" tabindex="0" aria-label="Plans""#,
+        r#"<th scope="col""#,
+        r#"<th scope="row""#,
+        r#"<progress value="100" max="100""#,
+        r#"role="img" aria-label="Ada Lovelace""#,
+    ] {
+        assert!(out.contains(part), "no {part} in {out}");
+    }
+}
+
+#[test]
 fn a_theme_whose_text_cannot_be_read_on_its_colour_is_refused() {
     let dir = kit_project("themecontrast", "");
     write(

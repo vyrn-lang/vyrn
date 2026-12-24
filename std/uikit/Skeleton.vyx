@@ -1,0 +1,23 @@
+<script>
+import { vyxCss } from theme("./ui.json")
+import { theme } from "std/theme"
+import { rows } from "std/uikit"
+
+props {
+    label: String,
+    lines: Int64 = 3,
+}
+</script>
+<template>
+<div class="skeleton" role="status"><span class="said">{{ label }}</span><span v-for="n in rows(lines)" :key="n" class="line" aria-hidden="true"></span></div>
+</template>
+<style>
+.skeleton { display: grid; gap: 0.5rem; }
+.said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.line { height: 0.875rem; border-radius: 0.25rem; background: var(--ui-tint); }
+.line:last-child { width: 60%; }
+@media (prefers-reduced-motion: no-preference) {
+    .line { animation: ui-pulse 1.5s ease-in-out infinite alternate; }
+}
+@keyframes ui-pulse { to { opacity: 0.5; } }
+</style>

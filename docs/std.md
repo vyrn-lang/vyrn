@@ -169,6 +169,6 @@ Each of these is a library of `gen fn`s. The compiler knows none of their domain
 | `std/hints` | Per-project rule levels and per-line waivers for checking libraries. |
 | `std/vyx-hints` | Accessibility, security and performance rules for `.vyx` files, reported through `std/hints`. `vyxHintsWith(dir, kit)` follows calls into a shared folder. |
 | `std/theme` | `theme("./ui.json")`: a type per axis of a design system, such as `Color`, and its stylesheet, from one data file. A colour pair the file calls readable is held to its contrast in both schemes. |
-| `std/uikit` | Styled components for `componentsWith(dir, "std/uikit")`: `Button`, `Badge`, `Alert`, `Card`, `Input`, `Textarea`, `Select`, `Checkbox`, over the theme `std/uikit/ui.json`. A project with its own colours copies the folder and edits that file. |
+| `std/uikit` | Styled components for `componentsWith(dir, "std/uikit")`: `Button`, `Badge`, `Alert`, `Card`, `Input`, `Textarea`, `Select`, `Checkbox`, `Avatar`, `Kbd`, `Progress`, `Skeleton`, `Table`, `Empty`, over the theme `std/uikit/ui.json`. A project with its own colours copies the folder and edits that file. |
 | `std/imports` | `importBlock`: the `import` lines of a generated module, one per module that declares a type it uses. |
 | `std/symbolmap` | The symbol map a generated module exports: each symbol's source declaration, as JSON for tools. |

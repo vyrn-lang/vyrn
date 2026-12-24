@@ -3527,6 +3527,12 @@ std/uikit.vyrn	errorId	yes	no, its effect set is alloc
 std/uikit.vyrn	noted	yes	no, its effect set is alloc
 std/uikit.vyrn	invalid	yes	no, its effect set is alloc
 std/uikit.vyrn	switchRole	yes	no, its effect set is alloc
+std/uikit.vyrn	headOf	yes	no, its effect set is alloc
+std/uikit.vyrn	cellsOf	yes	no, its effect set is alloc
+std/uikit.vyrn	rows	yes	no, its effect set is alloc
+std/uikit.vyrn	reached	yes	no, `value` is Option<Int64>, not an integer, Bool or a read array of one
+std/uikit.vyrn	firstOf	yes	no, its effect set is alloc
+std/uikit.vyrn	initials	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
 std/uikit.vyrn	where$pFieldKind	yes	no, `value` is String, not an integer, Bool or a read array of one
 std/uikit.vyrn	where$cFieldKind	no, it calls `panic`	no, its effect set is trap
 std/von.vyrn	copyVonArray	yes	no, its effect set is alloc

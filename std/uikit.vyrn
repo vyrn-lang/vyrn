@@ -47,6 +47,98 @@ export fn switchRole(on: Bool) -> Option<String> {
     return if on { Some("switch") } else { None }
 }
 
+/// One row of a `<Table>`: its `id` in the table, and a text per column, the first of
+/// which names the row.
+export type Row = { export id: String, export cells: Array<String> }
+
+/// A cell after a row's first, `at` its column.
+export type Cell = { export at: Int64, export text: String }
+
+/// The text that names `row`.
+export fn headOf(row: Row) -> String {
+    return if row.cells.length > 0 { row.cells[0].copy() } else { "" }
+}
+
+/// The cells of `row` after its first.
+export fn cellsOf(row: Row) -> Array<Cell> {
+    let mut out: Array<Cell> = []
+    let mut at = 0
+    for c in row.cells {
+        if at > 0 {
+            out.push(Cell { at: at, text: c.copy() })
+        }
+        at = at + 1
+    }
+    return out
+}
+
+/// `0` to `n - 1`.
+export fn rows(n: Int64) -> Array<Int64> {
+    let mut out: Array<Int64> = []
+    let mut at = 0
+    while at < n {
+        out.push(at)
+        at = at + 1
+    }
+    return out
+}
+
+/// The `value` of a `<progress>` held to `0` through `max`, or none while how much is
+/// left is unknown.
+export fn reached(value: Option<Int64>, max: Int64) -> Option<Int64> {
+    if let Some(v) = value {
+        return Some(if v < 0 { 0 } else if v > max { max } else { v })
+    }
+    return None
+}
+
+/// The first character of `word`, or nothing for an empty one.
+fn firstOf(word: String) -> String {
+    for n in [1, 2, 3, 4] {
+        // `slice` refuses to cut inside a character.
+        let c = word.slice(0, n) ?? ""
+        if c != "" {
+            return c
+        }
+    }
+    return ""
+}
+
+/// The first letters of the first and the last word of `name`, in capitals.
+export fn initials(name: String) -> String {
+    let mut first = ""
+    let mut last = ""
+    for word in name.split(" ") {
+        let c = firstOf(word)
+        if c != "" {
+            if first == "" {
+                first = c
+            } else {
+                last = c
+            }
+        }
+    }
+    return (first + last).toUpper()
+}
+
+test "initials are the first and the last word's" {
+    assertEq(initials("Ada King  Lovelace"), "AL")
+    assertEq(initials("ada"), "A")
+    assertEq(initials("\u{5c71}\u{7530} \u{592a}\u{90ce}"), "\u{5c71}\u{592a}")
+    assertEq(initials(""), "")
+}
+
+test "progress stays within its bounds" {
+    assertEq(reached(Some(120), 100) ?? -1, 100)
+    assertEq(reached(None, 100) ?? -1, -1)
+}
+
+test "a row's first cell names it" {
+    let row = Row { id: "a", cells: ["Plan", "Free", "Free"] }
+    assertEq(headOf(row), "Plan")
+    assertEq(cellsOf(row).length, 2)
+}
+
 test "a field names only the notes it has" {
     assertEq(noted("mail", "", "") ?? "none", "none")
     assertEq(noted("mail", "a", "b") ?? "none", "mail-error mail-hint")
