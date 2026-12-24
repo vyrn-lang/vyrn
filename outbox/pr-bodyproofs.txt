@@ -1,0 +1,39 @@
+kind: pr
+head: body-proofs-in-vyrn
+base: main
+title: A body's proof rests on std/bodymodel, and Logic.lean is deleted
+
+The verifier of function bodies, 4,222 lines of Lean, is replaced by std/bodymodel, written and proved in Vyrn.
+
+`outcomeOf` is what a run of a `Step` ends with, `wp` what must hold for it to end as asked, and theorem `runs` says that is enough. `bodyproof.rs` writes a body as a `Step` and its proof as a term of the logic, and the kernel checks the proof about that `Step`. That the `Step` is the body still rests on Rust, and docs/decisions.md names the three things it supposes: values keep their type's bounds, a call's result meets its result clause, and a push finds room below the greatest length.
+
+## What changed
+
+- Deleted: Logic.lean, logic.ndjson, toy.ndjson, toy.image, the test that held Vyrn's foundation equal to Lean's, and AGENTS.md's exemption for `.lean` files.
+- A quotient by a literal is an expression of the model, and `quotientUp` and `quotientDown` prove its bounds. examples/quotient.vyrn compares it with the wasm on each side of 0.
+- BREAKING CHANGE: std/arith exports only `Semiring`, `Ordered`, `Ring` and `Natural`.
+- A refusal shows shorter goals and spells an earlier value of a name `old(x)` or `earlier(x)`.
+- `apply` gives a type's own decision of `==`, and the kernel computes more operations on literals.
+
+## Numbers
+
+| | before | after |
+|---|---|---|
+| lines, without tests and proof data | | +6,582 / -3,318 |
+| constants kept of Lean's library | 2,466 | 95 |
+| bodies proved whole, of 1,191 (at 45824c8) | 818 | 881, none lost |
+| checks a whole proof removes (at 45824c8) | 1,622 | 1,882 |
+| check of all 2,039 corpus roots (at 45824c8) | 39 s | 26 s |
+| allocations, `check` of examples/search.vyrn | 1,928,376 | 185,746 |
+| refusals lost / gained | | 0 / 0 |
+
+Six examples with theorems allocate up to 1.0% more, and `Allocs-Budget: 1.1%` states it.
+
+## Gates
+
+- [x] `cargo fmt --all --check`
+- [x] `cargo build --release -p vyrn-cli`, 0 warnings
+- [x] `cargo nextest run --release --workspace` (CI)
+- [x] nanoda accepts every export
+- [x] CI gate green on b9512db (dispatch run 51644254349)
+- [x] corpus diff against main: 30 refusals state their goal in new words, each named in a `Corpus-Moves` trailer, and no exit code moves; three new roots
