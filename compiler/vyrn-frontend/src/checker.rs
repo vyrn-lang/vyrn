@@ -5317,15 +5317,11 @@ impl<'a> Checker<'a> {
                         (lt, rt)
                     }
                 };
-                // An operator on a user type calls its `Eq`, `Ord`, `Add` or
-                // `Mul` member; `add` and `mul` answer the operands' type.
+                // An operator on a user type calls its `Eq`, `Ord`, `Add`,
+                // `Sub` or `Mul` member; the last three answer the operands' type.
                 if let Some((role, ..)) = crate::prelude::operator_role(*op) {
                     if lt == rt && self.impls.has_member(role.name(), &lt, role.member(0)) {
-                        return Ok(if matches!(role, Role::Add | Role::Mul) {
-                            lt
-                        } else {
-                            Type::Bool
-                        });
+                        return Ok(if role.arithmetic() { lt } else { Type::Bool });
                     }
                 }
                 let mut l = self.base(&lt);
@@ -6113,6 +6109,7 @@ impl<'a> Checker<'a> {
                     Ok(Type::Param(t.clone()))
                 }
                 Add if self.param_has_bound(t, Role::Add.name()) => Ok(Type::Param(t.clone())),
+                Sub if self.param_has_bound(t, Role::Sub.name()) => Ok(Type::Param(t.clone())),
                 Mul if self.param_has_bound(t, Role::Mul.name()) => Ok(Type::Param(t.clone())),
                 Lt | LtEq | Gt | GtEq if self.param_has_bound(t, Role::Ord.name()) => {
                     Ok(Type::Bool)

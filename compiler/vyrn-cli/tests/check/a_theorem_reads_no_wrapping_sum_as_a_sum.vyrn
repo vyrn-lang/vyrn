@@ -1,0 +1,31 @@
+// Arithmetic on a run-time integer wraps, so a theorem knows nothing of its
+// answer: each claim here holds of integers and is false of a wrapping one.
+import { Ordered, Ring, Semiring } from "std/arith"
+
+// False at 0 and 128.
+theorem sum(a: UInt8, b: UInt8) where a + a == b + b ==> a == b {
+    intro(h)
+    omega
+}
+
+// False at -2^62 and 2^62.
+theorem product(a: Int64, b: Int64) where a * 2 == b * 2 ==> a == b {
+    intro(h)
+    omega
+}
+
+// False at 128 and 0.
+theorem difference(a: UInt8, b: UInt8) where (a - b) + (a - b) == 0 ==> a == b {
+    intro(h)
+    omega
+}
+
+// 200 + 100 is 44.
+theorem literals(a: UInt8) where a == 200 + 100 ==> 255 < a {
+    intro(h)
+    omega
+}
+
+fn main() -> Int64 {
+    return 0
+}

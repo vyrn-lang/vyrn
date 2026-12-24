@@ -375,6 +375,11 @@ protocol Add {
     fn add(self, other: Other) -> Other
 }
 
+protocol Sub {
+    type Other
+    fn sub(self, other: Other) -> Other
+}
+
 protocol Mul {
     type Other
     fn mul(self, other: Other) -> Other

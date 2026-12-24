@@ -563,7 +563,7 @@ unfolding of a structural definition where its recursion reduces, folded
 back to the definition, and rewriting with equations), `ring` and `rfl`.
 `ring` and `omega` apply std/arith's theorems, which are proved in Vyrn with
 neither tactic. Both read a side as a `std.arith.Term` over a list of atoms,
-through the type's `Add` and `Mul` impls and its literals; a constructor
+through the type's `Add`, `Sub` and `Mul` impls and its literals; a constructor
 that is definitionally `x + 1` or `0` reads as that. `ring` closes an
 equation with `ringOf`, so the kernel evaluates whether the two terms have
 one normal form (`norm`, a sorted sum of monomials). `omega` reads the goal

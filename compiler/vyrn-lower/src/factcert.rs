@@ -741,9 +741,9 @@ impl<'e, 's> Ob<'e, 's> {
         self.arrow(self.v, vb)
     }
 
-    /// The relation of the order `o` and the proof that it is a strict
-    /// weak order: a canonical order is `lex` of its keys, any other the
-    /// canonical one flipped.
+    /// The relation of the canonical order `o`, `lexicographic` of its keys,
+    /// and the proof that it is a strict weak order. A relation of any other
+    /// order is stated in its canonical one ([`Self::canon`]).
     fn order(&mut self, o: usize) -> Res<(ExprId, ExprId)> {
         if let Some(b) = self.built[o] {
             return Ok(b);
@@ -769,11 +769,7 @@ impl<'e, 's> Ob<'e, 's> {
             let cons = self.k(CONS, 1);
             ks = self.app(cons, &[rel_ty, r, tail]);
         }
-        let mut r = self.seq("std.seqmodel.lexicographic", &[self.v, ks]);
-        if sh.flipped {
-            w = self.seq("std.seqmodel.weakFlipped", &[self.v, r, w]);
-            r = self.seq("std.seqmodel.flipped", &[self.v, r]);
-        }
+        let r = self.seq("std.seqmodel.lexicographic", &[self.v, ks]);
         self.built[o] = Some((r, w));
         Ok((r, w))
     }
@@ -788,8 +784,26 @@ impl<'e, 's> Ob<'e, 's> {
         }
     }
 
-    /// The relation of `r` between its terms, with no guard.
+    /// Whether the value `a` is before the value `b` in the order `ord`, a
+    /// Bool the canonical order decides.
+    fn compared(&mut self, ord: usize, a: u32, b: u32) -> Res<ExprId> {
+        let r = self.canon(Rel {
+            lo: Tm::Val(a),
+            hi: Tm::Val(b),
+            strict: true,
+            ord,
+        });
+        let (rel, _) = self.order(r.ord)?;
+        let none = HashMap::new();
+        let (lo, hi) = (self.elem(r.lo, &none), self.elem(r.hi, &none));
+        Ok(self.app(rel, &[lo, hi]))
+    }
+
+    /// The relation of `r` between its terms, with no guard, in its canonical
+    /// order: a fact and the goal it closes are one term, whichever direction
+    /// each was stated in.
     fn rel_body(&mut self, r: Rel, at: &HashMap<Tm, ExprId>) -> Res<ExprId> {
+        let r = self.canon(r);
         let (rel, _) = self.order(r.ord)?;
         let (lo, hi) = (self.elem(r.lo, at), self.elem(r.hi, at));
         let name = if r.strict {
@@ -862,9 +876,7 @@ impl<'e, 's> Ob<'e, 's> {
                 self.seq("std.seqmodel.truncated", &[self.v, self.d, x, y, o])
             }
             P::BoolEq { c, ord, a, b } => {
-                let (r, _) = self.order(ord)?;
-                let (x, y) = (self.vars[a as usize], self.vars[b as usize]);
-                let rab = self.app(r, &[x, y]);
+                let rab = self.compared(ord, a, b)?;
                 let (bc, ty) = (self.bool_of(c), self.bool_ty());
                 self.eq(ty, bc, rab)
             }
@@ -1440,11 +1452,9 @@ impl<'e, 's> Ob<'e, 's> {
         let lit = self.boolean(yes);
         let hty = self.eq(ty, bc, lit);
         let h = self.local(hty);
-        let order = self.order(ord);
+        let rab = self.compared(ord, a, b);
         self.unbind(&[h]);
-        let (r, _) = order.ok()?;
-        let (x, y) = (self.vars[a as usize], self.vars[b as usize]);
-        let rab = self.app(r, &[x, y]);
+        let rab = rab.ok()?;
         // `R a b = yes`, which is `lt R a b` or `le R b a`.
         let fact = self.seq("std.seqmodel.condOf", &[bc, rab, lit, hg, h]);
         let stated = Rel {

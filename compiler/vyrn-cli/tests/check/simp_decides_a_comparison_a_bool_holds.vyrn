@@ -1,0 +1,37 @@
+// `simp` computes an `if` on two constants, decides a comparison a `Bool`
+// holds as it decides an `if`, reads both in a premise the goal still has, and
+// takes a negation of what a hypothesis states as false.
+
+import { Int } from "std/logic"
+import { Ordered } from "std/arith"
+
+fn pick(on: Bool, a: Int, b: Int) -> Int {
+    return if on == true { a } else { b }
+}
+
+theorem constants(x: Int, y: Int) where pick(false, x, y) == y {
+    simp(pick)
+}
+
+fn isZero(v: Int) -> Bool {
+    return v == 0
+}
+
+theorem held(v: Int) where v == 0 ==> isZero(v) == true {
+    intro(h)
+    simp(isZero)
+}
+
+theorem unheld(v: Int) where v != 0 ==> isZero(v) == false {
+    intro(h)
+    simp(isZero)
+}
+
+theorem inPremise(v: Int, p: Prop) where v != 0 ==> (isZero(v) == true ==> p) ==> pick(isZero(v), 1, 2) == pick(false, 1, 2) {
+    intro(h, k)
+    simp(isZero, pick)
+}
+
+fn main() -> Int64 {
+    return 0
+}

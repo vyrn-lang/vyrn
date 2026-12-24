@@ -1,0 +1,35 @@
+// `==` here takes 0 and 2 for the same key, since `2 * 128` wraps to 0, so
+// it proves no `LawfulEq`.
+import { Ordered, Ring, Semiring } from "std/arith"
+import { LawfulEq } from "std/lawful"
+
+type Key = { a: UInt8 }
+
+impl Eq for Key {
+    fn eq(self, other: Key) -> Bool {
+        return self.a * 128 == other.a * 128
+    }
+}
+
+theorem same(x: UInt8, u: UInt8) where x * 128 == u * 128 ==> x == u {
+    intro(h)
+    omega
+}
+
+impl LawfulEq for Key {
+    theorem reflexive {
+        simp(Key.eq)
+    }
+
+    theorem sound {
+        cases a {
+            mk(x) => intro(b) cases b {
+                mk(u) => simp(Key.eq) intro(h) simp(same),
+            },
+        }
+    }
+}
+
+fn main() -> Int64 {
+    return 0
+}

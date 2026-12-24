@@ -427,6 +427,31 @@ impl Env {
             _ => None,
         }
     }
+    /// The hint of a definition whose value is `value`: above every regular
+    /// definition it names, as Lean gives one. A comparison then unfolds the
+    /// definition built on the other first, and meets the other's operands
+    /// before it unfolds that.
+    pub fn regular(&self, value: ExprId) -> Hint {
+        let mut seen = std::collections::HashSet::new();
+        let mut todo = vec![value];
+        let mut above = 0;
+        while let Some(e) = todo.pop() {
+            match self.store.node(e) {
+                Expr::Const(n, _) => {
+                    if let Some(Kind::Def { height, .. }) = self.get(n).map(|c| &c.kind) {
+                        above = above.max(if *height == u32::MAX { 0 } else { *height });
+                    }
+                }
+                Expr::App(a, b) | Expr::Lam(a, b) | Expr::Pi(a, b) if seen.insert(e) => {
+                    todo.extend([a, b]);
+                }
+                Expr::Let(a, b, v) if seen.insert(e) => todo.extend([a, b, v]),
+                Expr::Proj(_, _, a) => todo.push(a),
+                _ => {}
+            }
+        }
+        Hint::Regular(above)
+    }
     /// Every accepted constant, in the order added.
     pub fn consts(&self) -> &[Const] {
         &self.consts
