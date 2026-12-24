@@ -11,26 +11,30 @@
 /// import { home } from componentsWith("./components", "std/components")
 /// ```
 
+import { Markup } from "std/html"
+
 /// One tab: its label, and the `id` of the `<TabPane>` it shows.
-export type Tab = { id: String, label: String }
+export type Tab = { export id: String, export label: String }
 
 /// A named link.
-export type NavLink = { label: String, href: String }
+export type NavLink = { export label: String, export href: String }
 
-/// A row of a navigation tree. A row with `children` is a section that folds, `open`
-/// from the start or not; `current` marks the page being read.
+/// A row of a navigation tree. A row with `children` is a section, `open` from the
+/// start or not; `current` marks the page being read. `icon` stands before the label,
+/// hidden from assistive technology.
 export type NavNode = {
-    label: String,
-    href: String,
-    current: Bool,
-    open: Bool,
-    children: Array<NavNode>,
+    export label: String,
+    export icon: Option<Markup>,
+    export href: String,
+    export current: Bool,
+    export open: Bool,
+    export children: Array<NavNode>,
 }
 
-/// `link` as a list of at most one row, which a template loops over.
-export fn linkRows(link: Option<NavLink>) -> Array<NavLink> {
-    return match link {
-        Some(l) => [l.copy()],
+/// `value` as a list of at most one row, which a template loops over.
+export fn optionRows<T>(value: consume Option<T>) -> Array<T> {
+    return match value {
+        Some(v) => [v],
         None => [],
     }
 }

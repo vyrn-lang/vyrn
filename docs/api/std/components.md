@@ -32,19 +32,20 @@ A named link.
 ## NavNode
 
 ```vyrn
-type NavNode = { label: String, href: String, current: Bool, open: Bool, children: Array<NavNode> }
+type NavNode = { label: String, icon: Option<Markup>, href: String, current: Bool, open: Bool, children: Array<NavNode> }
 ```
 
-A row of a navigation tree. A row with `children` is a section that folds, `open`
-from the start or not; `current` marks the page being read.
+A row of a navigation tree. A row with `children` is a section, `open` from the
+start or not; `current` marks the page being read. `icon` stands before the label,
+hidden from assistive technology.
 
-## linkRows
+## optionRows
 
 ```vyrn
-fn linkRows(link: Option<NavLink>) -> Array<NavLink>
+fn optionRows<T>(value: consume Option<T>) -> Array<T>
 ```
 
-`link` as a list of at most one row, which a template loops over.
+`value` as a list of at most one row, which a template loops over.
 
 ## given
 

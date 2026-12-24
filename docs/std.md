@@ -143,7 +143,7 @@ Each of these is a library of `gen fn`s. The compiler knows none of their domain
 | `std/html` | The view tree (`el`, `text`, `cls`, `attr`, `on`, `keyed`, `withAttr`, `empty`), `toHtmlString`, `document`, and `diff`, which yields the `PatchOp` list `web/vyrn-dom.js` applies. Text is escaped; a bad tag or attribute name is refused. |
 | `std/vyx` | `components(dir)` compiles `.vyx` single-file components (a `<script>` of Vyrn, a `<template>` and a scoped `<style>`) into view functions, and `vyxCss()` into their scoped rules. `componentsWith(dir, kit)` lets them call the components of a second folder, whose `theme.json` checks the classes of both. `std/vyx.syntax` states the format and `std/vyx.errors` its sentences. `vyxParseTemplate` gives a generator the parsed `<template>`. |
 | `std/attr` | `AttrText`, what a bound `.vyx` attribute may hold (`None` leaves the attribute out), and `adorn`, which puts a caller's attributes on a component's root. |
-| `std/components` | Headless components for `componentsWith(dir, "std/components")`: `Tabs`, `TabPane`, `Collapsible`, `CodeBlock`, `CopyButton`, `Breadcrumb`, `NavTree`, `Pager` and `Toc`, with the records they take. They work without a script; `web/vyrn-ui.js` adds arrow keys, copying and the current section. |
+| `std/components` | Headless components for `componentsWith(dir, "std/components")`: `Tabs`, `TabPane`, `Collapsible`, `CodeBlock`, `CopyButton`, `Breadcrumb`, `NavTree`, `NavLabel`, `Pager` and `Toc`, with the records they take. They work without a script; `web/vyrn-ui.js` adds arrow keys, copying and the current section. |
 | `std/ui` | `pages(dir)` turns a routes directory into `route(req) -> Response` with a typed URL helper per route, and serves its `.vyx` modules' scoped rules at `/vyx.css`. A page module exports what the `Page` contract allows: `head`, `data` (`Query` or `Lazy`), `Params`. |
 | `std/tw` | `tw("theme.json")` generates the utility stylesheet and the `Tw` class type, so a misspelled class is a compile error. |
 | `std/icons` | `icons(collection, names)` generates one function per glyph from an Iconify collection pinned in the lock. A misspelled glyph fails the build with the nearest name. |
@@ -167,6 +167,6 @@ Each of these is a library of `gen fn`s. The compiler knows none of their domain
 | `std/embed` | `embedFile(path)`: a file's text as a constant, `embedded()`, read while the program compiles. |
 | `std/htmlspec` | `htmlSpec()`: HTML's elements, attributes and content models, typed from the data file `std/htmlspec.json`. |
 | `std/hints` | Per-project rule levels and per-line waivers for checking libraries. |
-| `std/vyx-hints` | Accessibility, security and performance rules for `.vyx` files, reported through `std/hints`. |
+| `std/vyx-hints` | Accessibility, security and performance rules for `.vyx` files, reported through `std/hints`. `vyxHintsWith(dir, kit)` follows calls into a shared folder. |
 | `std/imports` | `importBlock`: the `import` lines of a generated module, one per module that declares a type it uses. |
 | `std/symbolmap` | The symbol map a generated module exports: each symbol's source declaration, as JSON for tools. |

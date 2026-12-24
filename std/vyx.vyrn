@@ -2481,9 +2481,15 @@ fn vyxIndexOf(xs: Array<String>, s: String) -> Int64 {
     return 0 - 1
 }
 
+/// What every written module imports from `std/html`.
+fn vyxHtmlNames() -> Array<String> {
+    return ["el", "text", "keyed", "empty", "Html", "Attr"]
+}
+
 /// The import block of a component set, each line copied from its `.vyx`:
 /// selective imports in first-seen specifier order, each line without the
-/// names an earlier line already imported from its specifier or `skip` holds;
+/// names an earlier line already imported from its specifier, the module's own
+/// `std/html` line ([`vyxHtmlNames`]) included, or `skip` holds;
 /// then each namespace alias's first line. A line whose names all go is dropped.
 gen fn vyxCopyImports(comps: Array<VyxComp>, skip: Array<String>) -> Code {
     let mut specs: Array<String> = []
@@ -2497,6 +2503,9 @@ gen fn vyxCopyImports(comps: Array<VyxComp>, skip: Array<String>) -> Code {
     let mut out: Array<Code> = []
     for spec in specs {
         let mut taken = skip.copy()
+        if spec == "\"std/html\"" {
+            taken.append(vyxHtmlNames())
+        }
         for c in comps {
             for imp in c.script.imports {
                 if imp.ns == false && imp.spec == spec {
@@ -2664,7 +2673,11 @@ gen fn vyxBuildModule(comps: consume Array<VyxComp>, kit: VyxKit, extra: Array<C
     if errs.length > 0 {
         return vyrn""
     }
-    let mut top: Array<Code> = [vyrn"import { el, text, keyed, empty, Html, Attr } from \"std/html\"", vyrn"import * as vyxAttr from \"std/attr\""]
+    let mut own: Array<Code> = []
+    for n in vyxHtmlNames() {
+        own.push(vyrn"\{name(n)}")
+    }
+    let mut top: Array<Code> = [vyrn"import { \{join(own, vyrn", ")} } from \"std/html\"", vyrn"import * as vyxAttr from \"std/attr\""]
     if themed {
         // `theme` is a String hole, so it is a string literal; no injection is
         // possible.

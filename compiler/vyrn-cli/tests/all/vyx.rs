@@ -1852,24 +1852,58 @@ fn tabs_name_their_panes_in_the_servers_html() {
     assert!(out.contains("/* std/components/TabPane.vyx */"), "{out}");
 }
 
-#[test]
-fn a_navigation_tree_folds_its_sections_and_marks_the_page() {
+/// A page that marks up a tree with a leaf, and a section of a leaf with an icon.
+fn tree_page(tag: &str, call: &str) -> String {
     let (ok, out) = std_kit_page(
-        "stdtree",
+        tag,
         r#"import { NavNode } from "std/components"
+import { text, toMarkup } from "std/html"
+
 fn leaf(l: String, here: Bool) -> NavNode {
-    return NavNode { label: l.copy(), href: "/" + l, current: here, open: false, children: [] }
+    return NavNode { label: l.copy(), icon: None, href: "/" + l, current: here, open: false, children: [] }
 }
 fn nodes() -> Array<NavNode> {
-    return [leaf("a", false), NavNode { label: "More", href: "/m", current: false, open: true, children: [leaf("b", true)] }]
+    let icon = Some(toMarkup(text("*")))
+    return [leaf("a", false), NavNode { label: "More", icon: icon, href: "/m", current: false, open: true, children: [leaf("b", true)] }]
 }"#,
-        r#"<nav aria-label="Guide"><NavTree :nodes="nodes()"/></nav>"#,
+        call,
     );
     assert!(ok, "{out}");
-    assert!(
-        out.contains(r#"<li data-key="/a"><a href="/a">a</a></li><li data-key="/m"><details open=""><summary>More</summary><ul><li data-key="/b"><a href="/b" aria-current="page">b</a></li></ul></details></li>"#),
-        "{out}"
+    out
+}
+
+#[test]
+fn a_navigation_tree_marks_the_page_and_folds_its_sections_or_not() {
+    let icon = r#"<span><span aria-hidden="true" data-key="icon">*</span>More</span>"#;
+    let list =
+        r#"<ul><li data-key="/b"><a href="/b" aria-current="page"><span>b</span></a></li></ul>"#;
+    let out = tree_page("treefold", r#"<NavTree :nodes="nodes()"/>"#);
+    let folded = format!(r#"<details open=""><summary>{icon}</summary>{list}</details>"#);
+    assert!(out.contains(&folded), "{out}");
+    let out = tree_page("treeopen", r#"<NavTree :nodes="nodes()" :folds="false"/>"#);
+    let open = format!(r#"<div role="group" aria-label="More">{icon}{list}</div>"#);
+    assert!(out.contains(&open), "{out}");
+}
+
+#[test]
+fn a_plain_module_builds_every_record_the_components_take() {
+    let dir = scratch("kitrecords");
+    write(
+        &dir.join("app.vyrn"),
+        r#"import { print } from "std/io"
+import { Tab, NavLink, NavNode } from "std/components"
+
+fn main() -> Int64 {
+    let t = Tab { id: "a", label: "A" }
+    let l = NavLink { label: "B", href: "/b" }
+    let n = NavNode { label: "C", icon: None, href: "/c", current: false, open: false, children: [] }
+    print(t.label + l.label + n.label)
+    return 0
+}
+"#,
     );
+    let (ok, out) = run_app(&dir);
+    assert!(ok && out.trim() == "ABC", "{out}");
 }
 
 #[test]

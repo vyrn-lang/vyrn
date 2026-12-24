@@ -53,7 +53,7 @@ codecs	base64Decode
 codecs	urlEncode
 codecs	urlDecode
 columns	columns
-components	linkRows
+components	optionRows
 components	given
 components	currentPage
 components	tabSelected
@@ -596,6 +596,7 @@ von	emitVon
 von	toVon
 von	jsonToVon
 vyx-hints	vyxHints
+vyx-hints	vyxHintsWith
 vyx-hints	vyxHintsConfigured
 vyx.editor	vyrnCompleteVyx
 vyx.editor	vyxScriptView
