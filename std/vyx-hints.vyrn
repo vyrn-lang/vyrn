@@ -18,6 +18,8 @@
 /// import * as _hints from vyxHintsConfigured("./app/widgets", "./vyrn.json")
 /// ```
 ///
+/// `vyxHintsWith(dir, kit)` checks components that call those of a shared folder.
+///
 /// ```json
 /// { "hints": { "perf/img-size": "off", "a11y/img-alt": "error" } }
 /// ```
@@ -49,7 +51,20 @@ fn hintsKey() -> String {
 /// reports and one declaration for the import to bind.
 export gen fn vyxHints(dir: String) -> Code {
     let mut found: Array<Code> = []
-    let checked = vhScan(noPolicy(), htmlSpec(), dir, found)
+    let mut set: Array<VhTree> = []
+    let checked = vhScan(noPolicy(), htmlSpec(), dir, set, found)
+    return join(found, vyrn"") + vhModule(checked)
+}
+
+/// [`vyxHints`] for components that call those of the directory `kit`, as `std/vyx`'s
+/// `componentsWith` takes one. A fault that only the two together make is reported
+/// under `dir`; the kit's own files are not checked.
+export gen fn vyxHintsWith(dir: String, kit: String) -> Code {
+    let spec = htmlSpec()
+    let mut found: Array<Code> = []
+    let mut set: Array<VhTree> = []
+    let below = vhRead(spec, kit, true, set, found)
+    let checked = vhScan(noPolicy(), spec, dir, set, found)
     return join(found, vyrn"") + vhModule(checked)
 }
 
@@ -69,7 +84,8 @@ export gen fn vyxHintsConfigured(dir: String, config: String) -> Code {
         return reportHere(Error, "vyx-hints: `\{config}` is not a usable hints config \u{2014} \{pol.err}") + vhModule(0)
     }
     let mut found: Array<Code> = []
-    let checked = vhScan(pol.policy, htmlSpec(), dir, found)
+    let mut set: Array<VhTree> = []
+    let checked = vhScan(pol.policy, htmlSpec(), dir, set, found)
     return join(found, vyrn"") + vhModule(checked)
 }
 
@@ -82,9 +98,31 @@ type VhDirRead = { names: Array<String>, err: String }
 type VhFileRead = { src: String, err: String }
 
 /// Checks every `.vyx` under `dir`, recursively, since route trees nest, and
-/// returns how many it checked; each file's reports join `out`. An unreadable
-/// directory or component is an error, not a silent zero.
-gen fn vhScan(p: HintPolicy, spec: HtmlSpec, dir: String, out: modify Array<Code>) -> Int64 {
+/// returns how many it checked; each file's reports join `out`. `set` holds the kit's
+/// trees, and holds them again when this returns. An unreadable directory or component
+/// is an error, not a silent zero.
+gen fn vhScan(p: HintPolicy, spec: HtmlSpec, dir: String, set: modify Array<VhTree>, out: modify Array<Code>) -> Int64 {
+    let kit = set.length
+    let below = vhRead(spec, dir, false, set, out)
+    let mut i = kit
+    while i < set.length {
+        out.push(reports(p, set[i].src, set[i].path, vhFindings(p, spec, set, i)))
+        i = i + 1
+    }
+    let mut checked = set.length - kit
+    while set.length > kit {
+        let gone = set.pop()
+    }
+    for sub in below {
+        checked = checked + vhScan(p, spec, sub, set, out)
+    }
+    return checked
+}
+
+/// Adds the tree of every `.vyx` file in `dir` to `set`, as the kit's when `kit`, and
+/// returns the directories in it.
+gen fn vhRead(spec: HtmlSpec, dir: String, kit: Bool, set: modify Array<VhTree>, out: modify Array<Code>) -> Array<String> {
+    let mut below: Array<String> = []
     // A subdirectory's name carries a trailing `/`, so one listing answers both
     // "what is here" and "what to descend into" without reading OS error text.
     let listed = match listDirKinds(dir) {
@@ -93,14 +131,12 @@ gen fn vhScan(p: HintPolicy, spec: HtmlSpec, dir: String, out: modify Array<Code
     }
     if listed.err != "" {
         out.push(reportHere(Error, "vyx-hints: cannot read the directory `\{dir}`: \{listed.err}"))
-        return 0
+        return below
     }
-    let mut checked = 0
-    let mut set: Array<VhTree> = []
     for name in listed.names {
         if name.endsWith("/") {
-            let bare = name.slice(0, name.byteLength - 1) ?? panic("vhScan: the cut is at the listing's own ASCII `/`")
-            checked = checked + vhScan(p, spec, dir + "/" + bare, out)
+            let bare = name.slice(0, name.byteLength - 1) ?? panic("vhRead: the cut is at the listing's own ASCII `/`")
+            below.push(dir + "/" + bare)
         } else if name.endsWith(".vyx") {
             let path = dir + "/" + name
             let got = match readFile(path) {
@@ -110,17 +146,12 @@ gen fn vhScan(p: HintPolicy, spec: HtmlSpec, dir: String, out: modify Array<Code
             if got.err != "" {
                 out.push(reportHere(Error, "vyx-hints: cannot read the component `\{path}`: \{got.err}"))
             } else {
-                let tag = name.slice(0, name.byteLength - 4) ?? panic("vhScan: the cut is before the name's own ASCII `.vyx`")
-                set.push(vhTree(spec, tag, path, got.src))
+                let tag = name.slice(0, name.byteLength - 4) ?? panic("vhRead: the cut is before the name's own ASCII `.vyx`")
+                set.push(vhTree(spec, tag, path, got.src, kit))
             }
         }
     }
-    let mut i = 0
-    while i < set.length {
-        out.push(reports(p, set[i].src, set[i].path, vhFindings(p, spec, set, i)))
-        i = i + 1
-    }
-    return checked + set.length
+    return below
 }
 
 /// A parsed policy, or the refusal that explains why there is none.
@@ -143,7 +174,7 @@ gen fn vhModule(checked: Int64) -> Code {
 }
 
 /// What the rules find in the template at `at` of `set`, the `.vyx` files of one
-/// directory, under `p`, the waiver audit included.
+/// directory and of its kit, under `p`, the waiver audit included.
 gen fn vhFindings(p: HintPolicy, spec: HtmlSpec, set: Array<VhTree>, at: Int64) -> Array<Finding> {
     let mut found: Array<Finding> = []
     let src = set[at].src
@@ -164,9 +195,9 @@ gen fn vhFindings(p: HintPolicy, spec: HtmlSpec, set: Array<VhTree>, at: Int64) 
 
 /// One `.vyx` file: the tag that calls it, its path and text, and its template as
 /// nodes that name their first child and next sibling by index, -1 for none. `top`
-/// is the first root. A template that does not parse is empty: the compile already
+/// is the first root, and `kit` says the file is the kit's. A template that does not parse is empty: the compile already
 /// fails with a better message, and advice about half a tree would bury it.
-type VhTree = { tag: String, path: String, src: String, ast: VyxTemplate, nodes: Array<VhNode>, top: Int64 }
+type VhTree = { tag: String, kit: Bool, path: String, src: String, ast: VyxTemplate, nodes: Array<VhNode>, top: Int64 }
 
 /// One tag of a template and what HTML says of it. `id` is its static id, `cond` says
 /// a `v-if`, `v-else-if` or `v-else` guards it and `loop` that a `v-for` repeats it.
@@ -209,11 +240,11 @@ type VhOpen = { tag: String, by: String, site: Int64, known: Bool, passes: Bool,
 /// A static id the walk passed and the node of the checked file it comes from.
 type VhId = { id: String, site: Int64 }
 
-gen fn vhTree(spec: HtmlSpec, tag: String, path: String, src: String) -> VhTree {
+gen fn vhTree(spec: HtmlSpec, tag: String, path: String, src: String, kit: Bool) -> VhTree {
     let t = vyxParseTemplate(src)
     let mut nodes: Array<VhNode> = []
     let top = vhPlant(spec, t.nodes, bytes(src), false, nodes)
-    return VhTree { tag: tag.copy(), path: path.copy(), src: src.copy(), ast: consume t, nodes: nodes, top: top }
+    return VhTree { tag: tag.copy(), kit: kit, path: path.copy(), src: src.copy(), ast: consume t, nodes: nodes, top: top }
 }
 
 /// Adds the elements of `from` to `out` and returns the first one's index. HTML says
@@ -302,16 +333,23 @@ fn vhNames(list: Array<String>, n: VhNode) -> Bool {
     return false
 }
 
-/// The index of the component `tag` in `set`, or -1: a component is a sibling file.
-fn vhCallee(set: Array<VhTree>, tag: String) -> Int64 {
+/// The index in `set` of the component that `tag` calls in a file of the kit, or of the
+/// checked directory unless `kit`, or -1: a sibling file, then a file of the kit.
+fn vhCallee(set: Array<VhTree>, tag: String, kit: Bool) -> Int64 {
+    let mut shared = -1
     let mut i = 0
     while i < set.length {
         if set[i].tag == tag {
-            return i
+            if set[i].kit == kit {
+                return i
+            }
+            if set[i].kit {
+                shared = i
+            }
         }
         i = i + 1
     }
-    return -1
+    return shared
 }
 
 /// Whether the walk at `at` is already inside a call of `callee`. The chain of calls
@@ -346,7 +384,7 @@ fn vhWalk(set: Array<VhTree>, first: Int64, only: Option<String>, at: VhAt, open
             loop: at.loop || n.loop,
             cond: at.cond || n.cond,
         }
-        let callee = vhCallee(set, n.tag)
+        let callee = vhCallee(set, n.tag, set[at.tree].kit)
         if (only ?? n.slot) != n.slot {
             i = n.next
             continue
@@ -1119,7 +1157,7 @@ fn vhAnchorCol(ba: Array<UInt8>, attrs: Array<vx.VyxAttr>) -> Int64 {
 gen fn checkText(p: HintPolicy, src: String, file: String) -> String {
     let spec = htmlSpec()
     let mut set: Array<VhTree> = []
-    set.push(vhTree(spec, "Page", file, src))
+    set.push(vhTree(spec, "Page", file, src, false))
     return findingsText(earned(p, src, vhFindings(p, spec, set, 0)), file)
 }
 
@@ -1229,10 +1267,14 @@ test "the content of svg follows no HTML rule" {
 
 /// The reports for `Page.vyx` holding `page`, beside a `Part.vyx` holding `part`.
 gen fn beside(part: String, page: String) -> String {
+    return paired(part, page, false)
+}
+
+gen fn paired(part: String, page: String, kit: Bool) -> String {
     let spec = htmlSpec()
     let mut set: Array<VhTree> = []
-    set.push(vhTree(spec, "Part", "Part.vyx", "<template>\n" + part + "\n</template>\n"))
-    set.push(vhTree(spec, "Page", "Page.vyx", "<template>\n" + page + "\n</template>\n"))
+    set.push(vhTree(spec, "Part", "Part.vyx", "<template>\n" + part + "\n</template>\n", kit))
+    set.push(vhTree(spec, "Page", "Page.vyx", "<template>\n" + page + "\n</template>\n", false))
     return findingsText(earned(noPolicy(), set[1].src, vhFindings(noPolicy(), spec, set, 1)), "Page.vyx")
 }
 
@@ -1241,6 +1283,12 @@ test "a component is judged where it is placed, and its slot where it is written
     assert(beside(button, "<a href=\"/x\"><Part>go</Part></a>").contains("`<button>` (from `<Part>`) is inside `<a>`"))
     assert(beside(button, "<Part><a href=\"/x\">go</a></Part>").contains("`<a>` is inside `<button>` (from `<Part>`)"))
     assert(beside(button, "<div><Part>go</Part></div>") == "")
+}
+
+test "a component of the kit is judged like a sibling" {
+    let button = "<button type=\"button\"><slot/></button>"
+    assert(paired(button, "<a href=\"/x\"><Part>go</Part></a>", true).contains("`<button>` (from `<Part>`) is inside `<a>`"))
+    assert(paired(button, "<div><Part>go</Part></div>", true) == "")
 }
 
 test "a fault inside a component is reported in its own file only" {
