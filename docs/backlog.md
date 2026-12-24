@@ -70,7 +70,7 @@ Each item was checked against main at cbe254f on 2026-12-17, with `vyrn` built f
 
 ## Repository size
 
-- The committed Lean exports in `compiler/vyrn-logic/logic/` are 52.5 MB of NDJSON: `logic.ndjson` 20.9 MB, `toy.ndjson` 20.6 MB, `prove.ndjson` 6.1 MB, `cert.ndjson` 4.8 MB (`ls -la`). The compiler embeds the `.image` files. Blocked by CI replaying the images through the kernel instead (estimated 60 to 80 lines in `vyrn_logic::image`, a guess), or by the proof plan's deletion of `Logic.lean` (`docs/proofs.md`).
+- The committed Lean exports in `compiler/vyrn-logic/logic/` are 46.5 MB of NDJSON: `logic.ndjson` 20.9 MB, `toy.ndjson` 20.6 MB, `cert.ndjson` 4.8 MB, `base.ndjson` 0.1 MB (`ls -la`). The compiler embeds the `.image` files. Blocked by CI replaying the images through the kernel instead (estimated 60 to 80 lines in `vyrn_logic::image`, a guess), or by the proof plan's deletion of `Logic.lean` (`docs/proofs.md`).
 
 ## Generalize audit
 

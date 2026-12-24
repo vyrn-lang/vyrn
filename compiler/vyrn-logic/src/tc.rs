@@ -13,6 +13,9 @@ use crate::expr::{Expr, ExprId, FxMap, FxSet, LevelId, LevelsId, Name};
 use crate::{Env, KernelError, Kind, QuotKind, Res};
 use num_bigint::BigUint;
 
+/// `<` on literals, past the operations Lean's names index.
+const LESS: usize = 14;
+
 pub(crate) struct Tc<'a> {
     pub env: &'a mut Env,
     /// The universe parameters in scope; `None` in a client's session, which
@@ -657,6 +660,38 @@ impl<'a> Tc<'a> {
         })
     }
 
+    /// Whether `f`, the value a declaration gives the `op`th name of
+    /// [`crate::NAT_OPS`], satisfies the operation's defining equations: by
+    /// induction on the operands they fix its value at every two literals.
+    pub fn computes(&mut self, op: usize, f: ExprId) -> Res<bool> {
+        let k = &self.env.k;
+        let (nat, zero, succ) = (k.nat, k.nat_zero, k.nat_succ);
+        let (add, truth) = (k.own_ops[0], [k.bool_false, k.bool_true]);
+        let st = &mut self.env.store;
+        let nat = st.cnst(nat, &[]);
+        let (zero, succ) = (st.cnst(zero, &[]), st.cnst(succ, &[]));
+        let add = st.cnst(add, &[]);
+        let [ff, tt] = truth.map(|b| st.cnst(b, &[]));
+        let (x, y) = (self.local(nat), self.local(nat));
+        let st = &mut self.env.store;
+        let (sx, sy) = (st.app(succ, x), st.app(succ, y));
+        let mut at = |a: ExprId, b: ExprId| st.apps(f, &[a, b]);
+        let (xy, x0, xs) = (at(x, y), at(x, zero), at(x, sy));
+        let (zz, zs, sz, ss) = (at(zero, zero), at(zero, sy), at(sx, zero), at(sx, sy));
+        let equations = match op {
+            0 => vec![(x0, x), (xs, st.app(succ, xy))],
+            1 => vec![(x0, zero), (xs, st.apps(add, &[xy, x]))],
+            2 => vec![(zz, tt), (zs, ff), (sz, ff), (ss, xy)],
+            _ => vec![(zz, ff), (zs, tt), (sz, ff), (ss, xy)],
+        };
+        for (l, r) in equations {
+            if !self.is_def_eq(l, r)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     /// The `Nat` literal operations, on closed literal arguments.
     fn reduce_nat(&mut self, e: ExprId) -> Res<Option<ExprId>> {
         if self.env.store.has_fvar(e) {
@@ -666,7 +701,11 @@ impl<'a> Tc<'a> {
             return Ok(None);
         };
         let k = &self.env.k;
-        let op = k.nat_ops.iter().position(|&o| o == n);
+        // std/logic's `+`, `*`, `==` and `<` are Lean's operations 0, 2 and 6,
+        // and one Lean has no name for.
+        let own = |o: usize| [0, 2, 6, LESS][o];
+        let op = (k.nat_ops.iter().position(|&o| o == n))
+            .or_else(|| k.own_ops.iter().position(|&o| o == n).map(own));
         let unary = n == k.nat_succ || n == k.nat_log2;
         if op.is_none() && !unary {
             return Ok(None);
@@ -732,6 +771,7 @@ impl<'a> Tc<'a> {
                 Ok(b) => a >> b,
                 Err(_) => BigUint::ZERO,
             },
+            LESS => return bool_of(self, a < b),
             _ => match small(&b) {
                 Some(b) => a.pow(b),
                 None => return Ok(None),

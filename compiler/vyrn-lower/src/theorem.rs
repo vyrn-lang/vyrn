@@ -7,13 +7,11 @@
 //! through `Add` and `Mul` impls, and `match` on a parameter whose arms call
 //! the function again only on a field of the arm's constructor, with every
 //! other argument its own parameter: the type's recursor, with the
-//! recursive call as the induction hypothesis. A type declared in a
-//! logic-only module is the inductive of the same name in std/logic's
-//! export (`prove.ndjson`), and an impl member over it is the export's
-//! definition of the same name: the kernel decides that the Vyrn body is
-//! definitionally that definition, so the export's theorems about it hold.
-//! A literal `n` at type `T` is `T.ofNat n`, and an order operator on `T`
-//! is the export's relation `T.lt` or `T.le` ([`order`]).
+//! recursive call as the induction hypothesis. A literal `n` at type `T` is
+//! `T.fromNat(n)`, and an order operator on `T` is an equation of `T`'s
+//! `less` ([`order`]), each by the type's impl. A declaration the prover's
+//! image ([`PROVE`]) already holds is read from it: the kernel decides that
+//! the program's source is definitionally the image's.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -25,10 +23,32 @@ use vyrn_frontend::symbols::{After, ShownGoal, TacticGoals};
 use vyrn_logic::{image, Decl, Env, ExprId, Hint, Kind, Level, LevelId, Name, Session};
 use vyrn_prove::{Metas, Open, Seen};
 
-/// std/logic's export, as the image of it the kernel checked: the
-/// inductives, definitions and theorems the tactics read. Loaded only for a
-/// program with a theorem.
+/// What the tactics read, as the image of it the kernel checked: [`BASE`],
+/// and std/arith with what it reads, proved from their Vyrn source. Loaded
+/// only for a program with a theorem.
 static PROVE: &[u8] = include_bytes!("../../vyrn-logic/logic/prove.image");
+
+/// The connectives, equality and decisions every proof reads, as the image
+/// of `base.ndjson`: the ground a module of [`PROVE`] is itself proved on.
+static BASE: &[u8] = include_bytes!("../../vyrn-logic/logic/base.image");
+
+/// The logic the theorems of the module `root` are proved in: [`PROVE`], or
+/// [`BASE`] where `root` is one of the modules `PROVE` holds, whose own
+/// source may differ from it.
+fn ground(root: &str) -> Env {
+    let env = image::load(PROVE).expect("prove.image is an image vyrn_logic::image wrote");
+    let own = |c: &vyrn_logic::Const| {
+        let n = env.store.show_name(c.name);
+        n.strip_prefix(root).is_some_and(|r| r.starts_with('.'))
+    };
+    match root != ROOT && env.consts().iter().any(own) {
+        true => image::load(BASE).expect("base.image is an image vyrn_logic::image wrote"),
+        false => env,
+    }
+}
+
+/// The kernel path of a root module outside std.
+const ROOT: &str = "root";
 
 /// Every theorem of `program` its tactics do not prove, as a refusal at the
 /// theorem's name, and where `traced`, the goals at each tactic and arm.
@@ -199,6 +219,7 @@ pub fn foundation(program: &Program) -> Result<vyrn_logic::Env, String> {
 pub fn library(program: &Program, path: &str) -> Result<vyrn_logic::Env, String> {
     let mut e = Elab::new(program);
     e.root = path.into();
+    e.env = ground(path);
     for t in &program.theorems {
         if let Some(refusal) = e.judge(t, false, &mut Vec::new()) {
             return Err(refusal.message);
@@ -241,12 +262,11 @@ impl From<String> for Fail {
 }
 
 /// The protocol and member an operator calls on a logic type: `+` is
-/// `Add`'s `add`. The elaborator and the printer read this one table.
-fn op_member(op: BinOp) -> Option<(&'static str, String)> {
+/// `Add`'s `add`, and `<` is `Ord`'s `less`, whose equation a claim reads
+/// ([`order`]). The elaborator and the printer read this one table.
+fn op_member(op: BinOp) -> Option<(&'static str, &'static str)> {
     match vyrn_frontend::prelude::operator_role(op)? {
-        (r @ (Role::Add | Role::Mul), false, false) => {
-            Some((r.name(), r.name().to_ascii_lowercase()))
-        }
+        (r @ (Role::Add | Role::Mul | Role::Ord), false, false) => Some((r.name(), r.member(0))),
         _ => None,
     }
 }
@@ -263,26 +283,21 @@ fn connective(op: BinOp) -> Option<&'static str> {
     }
 }
 
-/// The export's relation an order operator on a logic type `T` names,
-/// `T.lt` or `T.le`, and whether it takes the operands swapped. It reads
-/// the operator's call of `Ord` (`operator_role`): a negated `less(x, y)`
-/// is `y <= x`. The elaborator and the printer read this one table.
-fn order(op: BinOp) -> Option<(&'static str, bool)> {
+/// The equation of `Ord`'s `less` an order operator is: whether `less` takes
+/// the operands swapped, and what it answers. `x <= y` is `y.less(x) ==
+/// false`. The elaborator and the printer read this one table.
+fn order(op: BinOp) -> Option<(bool, bool)> {
     match vyrn_frontend::prelude::operator_role(op)? {
-        (Role::Ord, swap, false) => Some(("lt", swap)),
-        (Role::Ord, swap, true) => Some(("le", !swap)),
+        (Role::Ord, swap, negated) => Some((swap, !negated)),
         _ => None,
     }
 }
-
-/// The operators [`order`] answers.
-const ORDERS: [BinOp; 4] = [BinOp::Lt, BinOp::LtEq, BinOp::Gt, BinOp::GtEq];
 
 /// The connectives [`connective`] answers.
 const CONNECTIVES: [BinOp; 3] = [BinOp::And, BinOp::Or, BinOp::Implies];
 
 /// The operators [`op_member`] answers.
-const OPS: [BinOp; 2] = [BinOp::Add, BinOp::Mul];
+const OPS: [BinOp; 3] = [BinOp::Add, BinOp::Mul, BinOp::Lt];
 
 struct Elab<'a> {
     program: &'a Program,
@@ -365,13 +380,14 @@ impl<'a> Elab<'a> {
         );
         // Under the std root, the specifier is the module's std one.
         let spec = vyrn_frontend::loader::import_specifier("", &key, std.as_deref());
-        let root = match spec != vyrn_frontend::loader::import_specifier("", &key, None) {
-            true => spec.replace('/', ".").into(),
-            false => "root".into(),
-        };
+        let root: std::rc::Rc<str> =
+            match spec != vyrn_frontend::loader::import_specifier("", &key, None) {
+                true => spec.replace('/', ".").into(),
+                false => ROOT.into(),
+            };
         Elab {
             program,
-            env: image::load(PROVE).expect("prove.image is an image vyrn_logic::image wrote"),
+            env: ground(&root),
             fns: HashMap::new(),
             types: HashMap::new(),
             declared: HashMap::new(),
@@ -591,6 +607,12 @@ impl<'a> Elab<'a> {
         match st.node(e) {
             vyrn_logic::Expr::Nat(i) => return Expr::var(st.nat_value(i).to_string(), 0),
             vyrn_logic::Expr::Sort(_) => return Expr::var("Type", 0),
+            vyrn_logic::Expr::Const(n, _) => match st.show_name(n).as_str() {
+                "Bool" => return Expr::var("Bool", 0),
+                "Bool.true" => return Expr::var("true", 0),
+                "Bool.false" => return Expr::var("false", 0),
+                _ => {}
+            },
             vyrn_logic::Expr::Proj(ind, i, x) => {
                 if let Some(Type::Record(fs)) = self.declared_of(ind).map(|d| &d.base) {
                     return Expr::Field {
@@ -639,6 +661,19 @@ impl<'a> Elab<'a> {
                 };
             }
         }
+        // `if c { a } else { b }`, and a proposition where a `Bool` is wanted.
+        match (shown_name.as_str(), &args[..]) {
+            ("ite", [_, c, _, a, b]) => {
+                let [c, a, b] =
+                    [c, a, b].map(|x| vyrn_frontend::core::check::spelled(&self.unelab(*x, names)));
+                return Expr::var(format!("(if {c} {{ {a} }} else {{ {b} }})"), 0);
+            }
+            ("Decidable.decide", [p, _]) => {
+                let p = vyrn_frontend::core::check::spelled(&self.unelab(*p, names));
+                return Expr::var(format!("({p})"), 0);
+            }
+            _ => {}
+        }
         if let [a, b] = &args[..] {
             if let Some(op) = CONNECTIVES
                 .into_iter()
@@ -649,20 +684,36 @@ impl<'a> Elab<'a> {
             }
         }
         if let (true, [_, a, b]) = (n == self.env.eq(), &args[..]) {
-            let (a, b) = (self.unelab(*a, names), self.unelab(*b, names));
-            return binary(BinOp::Eq, a, b);
+            let l = self.unelab(*a, names);
+            // An equation of `less` is the order operator it elaborates.
+            let truth = st.head_const(*b).map(|h| st.show_name(h.0));
+            return match (l, truth.as_deref()) {
+                (
+                    Expr::Binary {
+                        op: BinOp::Lt,
+                        lhs,
+                        rhs,
+                        ..
+                    },
+                    Some("Bool.true"),
+                ) => binary(BinOp::Lt, *lhs, *rhs),
+                (
+                    Expr::Binary {
+                        op: BinOp::Lt,
+                        lhs,
+                        rhs,
+                        ..
+                    },
+                    Some("Bool.false"),
+                ) => binary(BinOp::LtEq, *rhs, *lhs),
+                (l, _) => binary(BinOp::Eq, l, self.unelab(*b, names)),
+            };
         }
         let written = |linked: &str| self.program.spellings.written(linked).to_string();
         let (prefix, last) = match st.name_part(n) {
             vyrn_logic::NamePart::Str(p, s) => (*p, s.to_string()),
             _ => return Expr::var(format!("({})", kernel(e)), 0),
         };
-        let unswapped = (ORDERS.into_iter())
-            .find(|op| order(*op).is_some_and(|(rel, swap)| rel == last && !swap));
-        if let (true, Some(op), [a, b]) = (self.types.contains_key(&prefix), unswapped, &args[..]) {
-            let (a, b) = (self.unelab(*a, names), self.unelab(*b, names));
-            return binary(op, a, b);
-        }
         let shown = |args: &[ExprId]| -> Vec<Expr> {
             args.iter().map(|a| self.unelab(*a, names)).collect()
         };
@@ -676,9 +727,11 @@ impl<'a> Elab<'a> {
                 false => Expr::var(format!("{}<{}>", written(ty), args.join(", ")), 0),
             };
         }
-        let spelled = if let (Some(_), true, [x]) =
-            (self.types.get(&prefix), last == "ofNat", &args[..])
-        {
+        let spelled = if let (Some(_), true, [x]) = (
+            self.types.get(&prefix),
+            last == Role::FromNat.member(0),
+            &args[..],
+        ) {
             if let vyrn_logic::Expr::Nat(i) = st.node(*x) {
                 return Expr::var(st.nat_value(i).to_string(), 0);
             }
@@ -712,12 +765,25 @@ impl<'a> Elab<'a> {
                     let op = OPS.into_iter().find(|op| {
                         let (role, member) = op_member(*op).expect("an operator of the table");
                         (self.types.values()).any(|key| {
-                            l == vyrn_frontend::types::impl_method_name(role, key, &member)
+                            l == vyrn_frontend::types::impl_method_name(role, key, member)
                         })
                     });
                     if let (Some(op), [a, b]) = (op, &args[..]) {
                         let (a, b) = (self.unelab(*a, names), self.unelab(*b, names));
                         return binary(op, a, b);
+                    }
+                    // An impl's member is a method of its first argument.
+                    if let (Some((_, rest)), [x, xs @ ..]) = (l.split_once('$'), &args[types..]) {
+                        if let Some((_, member)) = rest.rsplit_once('$') {
+                            let spelled = vyrn_frontend::core::check::spelled;
+                            let mut on = spelled(&self.unelab(*x, names));
+                            if on.contains(' ') {
+                                on = format!("({on})");
+                            }
+                            let rest: Vec<String> = shown(xs).iter().map(spelled).collect();
+                            let call = format!("{on}.{member}({})", rest.join(", "));
+                            return Expr::var(call, 0);
+                        }
                     }
                     Some((written(&l), types))
                 }
@@ -1011,6 +1077,11 @@ impl<'a> Elab<'a> {
     /// The key of the type of the receiver `recv`, by its own type.
     fn receiver_key(&mut self, recv: &Expr, scope: &Scope) -> Res<String> {
         let r = self.expr(recv, None, scope)?;
+        self.key_of(r)
+    }
+
+    /// The key of the type of the term `r`, by its own type.
+    fn key_of(&mut self, r: ExprId) -> Res<String> {
         // The receiver's own type names its impl: `Int8`'s, not the `Int`
         // it unfolds to.
         let t = self.s().infer(r).map_err(|e| format!("{e:?}"))?;
@@ -1906,6 +1977,13 @@ impl<'a> Elab<'a> {
                         changed[i] |= !matches!(a, Expr::Var { name, .. } if name == p);
                     }
                 }
+                // An operator is its member, whose operands it may swap.
+                Expr::Binary { op, .. }
+                    if vyrn_frontend::prelude::operator_role(*op)
+                        .is_some_and(|(r, ..)| f.name.ends_with(&format!("${}", r.member(0)))) =>
+                {
+                    changed.fill(true);
+                }
                 _ => {}
             });
         }
@@ -2113,12 +2191,33 @@ impl<'a> Elab<'a> {
         if self.env.store.head_const(t).map(|h| h.0) != Some(boolean) {
             return Ok(p);
         }
-        let tt = self.env.store.name("Bool.true");
-        let tt = self.env.store.cnst(tt, &[]);
-        let one = self.env.store.succ(self.env.store.zero());
+        Ok(self.is_bool(p, true))
+    }
+
+    /// The `Bool` `v` as the proposition that it is `holds`.
+    fn is_bool(&mut self, v: ExprId, holds: bool) -> ExprId {
         let eq = self.env.eq();
-        let eq = self.env.store.cnst(eq, &[one]);
-        Ok(self.env.store.apps(eq, &[t, p, tt]))
+        let st = &mut self.env.store;
+        let one = st.succ(st.zero());
+        let eq = st.cnst(eq, &[one]);
+        let [ty, b] = ["Bool", if holds { "Bool.true" } else { "Bool.false" }].map(|n| {
+            let n = st.name(n);
+            st.cnst(n, &[])
+        });
+        st.apps(eq, &[ty, v, b])
+    }
+
+    /// `x.less(y)`, by the `Ord` impl of `x`'s type.
+    fn less(&mut self, x: ExprId, y: ExprId, scope: &Scope) -> Res<ExprId> {
+        let key = self.key_of(x)?;
+        let less = Role::Ord.member(0);
+        let linked = vyrn_frontend::types::impl_method_name(Role::Ord.name(), &key, less);
+        if let Some(r) = scope.rec.filter(|r| r.name == linked) {
+            return self.ih(r, &[x, y], scope);
+        }
+        let sig = (self.member_fn(&key, less)?)
+            .ok_or_else(|| format!("no `{}` impl orders `{key}`", Role::Ord.name()))?;
+        Ok(self.env.store.apps(sig.c, &[x, y]))
     }
 
     /// The level `u` of `Sort u`, the type of `ty`.
@@ -2154,10 +2253,39 @@ impl<'a> Elab<'a> {
     /// A proposition where a `Bool` is wanted, such as `a == b` a body
     /// returns: its decision, `decide p`. A `Bool` operation stays one.
     fn decided(&mut self, e: &Expr, boolean: ExprId, scope: &Scope) -> Res<ExprId> {
+        // `a == b` in the body of its own type's `eq` is the recursion.
+        if let (
+            Some(r),
+            Expr::Binary {
+                op: BinOp::Eq,
+                lhs,
+                rhs,
+                ..
+            },
+        ) = (scope.rec, e)
+        {
+            let (role, eq) = (Role::Eq.name(), Role::Eq.member(0));
+            let own = |k: &String| vyrn_frontend::types::impl_method_name(role, k, eq) == r.name;
+            if self.types.values().any(own) {
+                let x = self.expr(lhs, None, scope)?;
+                let key = self.key_of(x)?;
+                if own(&key) {
+                    let y = self.expr(rhs, None, scope)?;
+                    return self.ih(r, &[x, y], scope);
+                }
+            }
+        }
         let v = self.written(e, Some(boolean), scope)?;
         let t = self.type_of(v)?;
         if self.env.store.head_const(t).is_some() {
             return Ok(v);
+        }
+        // `b == true` is decided by `b`: `a < b` is `a.less(b)`.
+        if let Some((_, _, b, truth)) = vyrn_prove::eq_sides(&mut self.s(), v) {
+            let tt = self.env.store.name("Bool.true");
+            if self.env.store.cnst(tt, &[]) == truth {
+                return Ok(b);
+            }
         }
         let inst = match vyrn_prove::decision(&mut self.s(), v) {
             Some(inst) => Some(inst),
@@ -2190,32 +2318,26 @@ impl<'a> Elab<'a> {
         match e {
             Expr::Int(n, _) => {
                 let t = want.ok_or("a literal needs a type the context gives")?;
-                let (tn, _) = self
-                    .env
-                    .store
-                    .head_const(t)
-                    .ok_or("a literal at no named type")?;
-                let of = self.env.store.name_str(tn, "ofNat");
                 let lit = self.env.store.nat_lit((*n as u64).into());
-                if self.env.get(of).is_some() {
-                    let of = self.env.store.cnst(of, &[]);
-                    return Ok(self.env.store.app(of, lit));
-                }
                 // A type defined as `Int`, as each run-time integer is,
                 // takes the literal as `Int`'s natural number.
                 let model = self.s().whnf(t).map_err(|e| format!("{e:?}"))?;
                 let int = self.env.store.name(vyrn_logic::INT[0]);
-                match self.env.store.head_const(model) {
+                let of = match self.env.store.head_const(model) {
                     Some((h, _)) if h == int => {
                         let of = self.env.store.name(vyrn_logic::INT[1]);
-                        let of = self.env.store.cnst(of, &[]);
-                        Ok(self.env.store.app(of, lit))
+                        self.env.store.cnst(of, &[])
                     }
-                    _ => Err(format!(
-                        "the logic's export has no `{}`",
-                        self.env.store.show_name(of)
-                    )),
-                }
+                    Some((h, _)) => {
+                        let key = (self.types.get(&h).cloned())
+                            .ok_or("a literal at a type of no literals")?;
+                        (self.member_fn(&key, Role::FromNat.member(0))?)
+                            .ok_or_else(|| format!("no impl gives `{key}` a literal"))?
+                            .c
+                    }
+                    None => return Err("a literal at no named type".into()),
+                };
+                Ok(self.env.store.app(of, lit))
             }
             Expr::Bool(b, _) => {
                 let b = self
@@ -2317,18 +2439,10 @@ impl<'a> Elab<'a> {
                         })
                     }
                     op if order(*op).is_some() => {
-                        let (rel, swap) = order(*op).expect("an operator of the table");
-                        let t = self.type_of(l)?;
-                        let (tn, _) =
-                            (self.env.store.head_const(t)).ok_or("an operand of no named type")?;
-                        let rel = self.env.store.name_str(tn, rel);
-                        if self.env.get(rel).is_none() {
-                            let shown = self.env.store.show_name(rel);
-                            return Err(format!("the logic's export has no `{shown}`"));
-                        }
-                        let rel = self.env.store.cnst(rel, &[]);
+                        let (swap, holds) = order(*op).expect("an operator of the table");
                         let (x, y) = if swap { (r, l) } else { (l, r) };
-                        Ok(self.env.store.apps(rel, &[x, y]))
+                        let less = self.less(x, y, scope)?;
+                        Ok(self.is_bool(less, holds))
                     }
                     op if op_member(*op).is_some() => {
                         let (role, member) = op_member(*op).expect("an operator of the table");
@@ -2339,7 +2453,7 @@ impl<'a> Elab<'a> {
                             .head_const(t)
                             .ok_or("an operand of no named type")?;
                         let key = self.types.get(&tn).ok_or("an operand of no logic type")?;
-                        let linked = vyrn_frontend::types::impl_method_name(role, key, &member);
+                        let linked = vyrn_frontend::types::impl_method_name(role, key, member);
                         self.apply(&linked, &[l, r], scope)
                     }
                     _ => Err(format!(

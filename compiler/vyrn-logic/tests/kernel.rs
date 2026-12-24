@@ -98,7 +98,7 @@ impl T {
     }
 
     /// `add m n` by recursion on `n`, through `Nat.rec`.
-    fn add(&mut self) {
+    fn add(&mut self, name: &str) -> Result<(), KernelError> {
         let nat = self.c("std.logic.Nat", &[]);
         let one = self.env.store.succ(self.env.store.zero());
         let rec = self.c("std.logic.Nat.rec", &[one]);
@@ -122,16 +122,14 @@ impl T {
             let inner = self.pi(nat, nat);
             self.pi(nat, inner)
         };
-        let name = self.n("add");
-        self.env
-            .add(Decl::Def {
-                name,
-                params: vec![],
-                ty,
-                value,
-                hint: Hint::Regular(1),
-            })
-            .unwrap();
+        let name = self.n(name);
+        self.env.add(Decl::Def {
+            name,
+            params: vec![],
+            ty,
+            value,
+            hint: Hint::Regular(1),
+        })
     }
 
     fn num(&mut self, k: u32) -> ExprId {
@@ -197,7 +195,7 @@ fn nat_rec_has_lean_type() {
 fn rfl_proves_a_computation() {
     let mut t = T::new();
     t.nat_eq();
-    t.add();
+    t.add("add").unwrap();
     let add = t.c("add", &[]);
     let (two, four) = (t.num(2), t.num(4));
     let lhs = t.app(add, &[two, two]);
@@ -208,7 +206,7 @@ fn rfl_proves_a_computation() {
 fn rfl_refuses_a_false_equation() {
     let mut t = T::new();
     t.nat_eq();
-    t.add();
+    t.add("add").unwrap();
     let add = t.c("add", &[]);
     let (two, three) = (t.num(2), t.num(3));
     let lhs = t.app(add, &[two, two]);
@@ -464,6 +462,32 @@ fn nat_literals_compute() {
     let lhs = t.app(add, &[a, a]);
     assert_eq!(t.by_rfl("big", lhs, sum), Ok(()));
     assert!(t.by_rfl("bigWrong", lhs, wrong).is_err());
+}
+
+/// The kernel computes std/logic's `+` on literals because the definition
+/// satisfies the equations of addition, by which it is addition.
+#[test]
+fn an_operation_of_std_logic_computes_on_literals() {
+    let mut t = T::new();
+    t.nat_eq();
+    t.add("std.logic.Nat.add").unwrap();
+    let add = t.c("std.logic.Nat.add", &[]);
+    let [a, sum, wrong] = ["36893488147419103232", "73786976294838206464", "1"]
+        .map(|n| t.env.store.nat_lit(n.parse().unwrap()));
+    let lhs = t.app(add, &[a, a]);
+    assert_eq!(t.by_rfl("sum", lhs, sum), Ok(()));
+    assert!(t.by_rfl("wrongSum", lhs, wrong).is_err());
+}
+
+/// A definition under the name of std/logic's `*` that adds is refused, so
+/// the name computes nothing its definition does not say.
+#[test]
+fn an_operation_of_std_logic_satisfies_its_equations() {
+    let mut t = T::new();
+    t.nat_eq();
+    t.add("std.logic.Nat.add").unwrap();
+    let mul = "std.logic.Nat.mul";
+    assert_eq!(t.add(mul), Err(KernelError::Operation(mul.into())));
 }
 
 /// `slow n x` recurses on `n` one step at a time, so unfolding it on a large
