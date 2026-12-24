@@ -1,7 +1,8 @@
 import { pages } from "std/ui"
 import { route, rootPath, whyVyrnPath, installPath, docsGraphPath, releasesPath, docsPath, explorePath, guidePath, webPath, toolingPath, toolingEditorsPath, benchmarksPath, playPath, hrefDocsStd, hrefGuide, hrefWeb, hrefTooling, hrefExplore } from pages("./app/routes")
 import { published, navRows, upTo } from "./app/nav"
-import { isIndex, articleSection, absoluteUrl, withoutSiteName } from "./app/cards"
+import { Card, cardSheet, cardTags, headHtml, imageUrl, plateOf } from "./app/card"
+import { isIndex, articleSection, absoluteUrl, cardOf, withoutSiteName } from "./app/crawler"
 import { redirects, redirectTarget } from "./app/redirects"
 import { siteSheet } from "./app/theme"
 import { historyIsFixture, historyPath, historyCommand, releaseRows, historyError } from "./app/history"
@@ -13,7 +14,7 @@ import { searchRows } from "./app/stdgraph"
 import { packages, packageHref, offerOf, addCommand } from "./app/packages"
 import { features } from "./app/editors"
 import { indexJsonOf, indexName, rows } from "./app/search"
-import { metaOf, blurbLimit, blurbFloor } from "./app/meta"
+import { decodeEntities, metaOf, blurbLimit, blurbFloor } from "./app/meta"
 import { mdPaths, mdName, mdUrl, markdownOf } from "./app/pagemd"
 import { feedName, feedUrl, feedXml, feedItemCount } from "./app/feed"
 import { print } from "std/io"
@@ -82,6 +83,30 @@ fn relativize(text: String, path: String) -> String {
     let homed = text.replace(" href=\"/\"", " href=\"" + home + "\"").replace(" href=\\\"/\\\"", " href=\\\"" + home + "\\\"")
     let plain = homed.replace(" href=\"/", " href=\"" + up).replace(" src=\"/", " src=\"" + up)
     return plain.replace(" href=\\\"/", " href=\\\"" + up).replace(" src=\\\"/", " src=\\\"" + up)
+}
+
+/// The card of the page at `path`, from the title and description it published.
+fn publishedCard(path: String) -> Card {
+    let doc = renderedBody(path)
+    return cardOf(path, decodeEntities(titleOf(doc)), decodeEntities(descriptionOf(doc)))
+}
+
+/// The export draws no pixels: it writes one page of every card and
+/// `scripts/site-cards.mjs` photographs it.
+fn writeCards(outDir: String) -> Int64 {
+    let mut cards: Array<Card> = []
+    for path in sitePaths() {
+        if redirectTarget(path).byteLength == 0 {
+            cards.push(publishedCard(path))
+        }
+    }
+    return match readFile("site/card.css") {
+        Ok(style) => match readFile("site/card.js") {
+            Ok(script) => emit("\{outDir}/cards.html", cardSheet(cards, style, script)),
+            Err(why) => failed("site/card.js", why),
+        },
+        Err(why) => failed("site/card.css", why),
+    }
 }
 
 fn emit(file: String, body: String) -> Int64 {
@@ -227,6 +252,7 @@ fn main() -> Int64 {
     }
     failures = failures + writeIndex(outDir)
     failures = failures + writeFeed(outDir)
+    failures = failures + writeCards(outDir)
     if failures > 0 {
         print("export failed: \{failures} file(s)")
         return 1
@@ -546,8 +572,9 @@ test "every page says what it is to a crawler, and no two pages say the same" {
     let mut websites = 0
     for path in sitePaths() {
         let doc = publishedDocument(path)
-        if redirectTarget(path).byteLength > 0 {
-            assert(!doc.contains("og:title"))
+        let to = redirectTarget(path)
+        if to.byteLength > 0 {
+            assert(doc.contains(headHtml(cardTags(publishedCard(to)))))
             continue
         }
         let kind = if isIndex(path) { "website" } else { "article" }
@@ -563,7 +590,9 @@ test "every page says what it is to a crawler, and no two pages say the same" {
         assert(doc.contains("<meta property=\"og:type\" content=\"\{kind}\">"))
         assert(doc.contains("<meta property=\"og:title\" content=\"\{title}\">"))
         assert(doc.contains("<meta property=\"og:description\" content=\"\{blurb}\">"))
-        assert(doc.contains("<meta name=\"twitter:card\" content=\"summary\">"))
+        assert(doc.contains("<meta name=\"twitter:card\" content=\"summary_large_image\">"))
+        assert(doc.contains("<meta property=\"og:image\" content=\"\{imageUrl(publishedCard(path))}\">"))
+        assert(plateOf(path).body.byteLength > 0)
         assert(doc.contains("<meta name=\"twitter:title\" content=\"\{title}\">"))
         assert(doc.contains("<meta name=\"twitter:description\" content=\"\{blurb}\">"))
         assert(doc.contains("<meta name=\"theme-color\" media=\"(prefers-color-scheme: dark)\""))

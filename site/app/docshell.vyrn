@@ -2,7 +2,7 @@ import { apiGroups, apiHref } from "./docs"
 import { areaChapters, areaGroups, groupChapters, chapterHref } from "./guide"
 import { book, bookmark, file, archive, link, settings, activity, code } from icons("bytesize", "book bookmark file archive link settings activity code")
 import { covers, hrefOf } from "./nav"
-import { sectionPath } from "./cards"
+import { sectionPath } from "./crawler"
 import { redirectTarget } from "./redirects"
 import { Html, Markup, toMarkup } from "std/html"
 import { icons, iconAttrs } from "std/icons"

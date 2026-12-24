@@ -27,7 +27,7 @@ export type Series = { key: String, name: String, tone: String }
 export type NumGroup = { name: String, rows: Array<Array<String>> }
 
 /// One engine's time to an answer. `style` sets the bar's share of the track and each segment's share of the bar; `runText` is written inside the run segment. The readout, the expanded list and `say` print `groups`.
-export type Lane = { key: String, name: String, tone: String, href: String, style: String, runText: String, total: String, mem: String, say: String, groups: Array<NumGroup> }
+export type Lane = { key: String, export name: String, export tone: String, href: String, export style: String, runText: String, export total: String, mem: String, say: String, groups: Array<NumGroup> }
 
 /// A record on a sparkline: `groups` read like a lane's.
 export type SparkStep = { key: String, name: String, say: String, groups: Array<NumGroup> }

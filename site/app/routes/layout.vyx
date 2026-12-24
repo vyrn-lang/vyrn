@@ -2,9 +2,8 @@
 import { Head, PageAt, stylesheet, moduleScript } from "std/ui"
 import { navRows, themeControl } from "../nav"
 import { areaRows, inDocs, navHere } from "../docshell"
-import { cardNodes } from "../cards"
+import { cardNodes } from "../crawler"
 import { feedName } from "../feed"
-import { redirectNodes, redirectTarget } from "../redirects"
 import { themeNodes } from "../theme"
 import { Icon } from "../icons"
 import { hasRelease, releaseTag, releasePre } from "../repo"
@@ -16,7 +15,7 @@ export fn head(at: PageAt) -> Head {
     nodes.push(moduleScript("/widgets.js"))
     nodes.push(iconLink())
     nodes.push(feedLink())
-    let own = if redirectTarget(at.path) != "" { redirectNodes(at.path) } else { cardNodes(at) }
+    let own = cardNodes(at)
     for n in consume own {
         nodes.push(n)
     }

@@ -883,6 +883,7 @@ mkdir -p out/docs/std out/guide out/web out/tooling out/explore
 python3 scripts/site-history.py > site/data/history.json
 python3 scripts/site-demo.py --vyrn compiler/target/release/vyrn > site/data/demo.json
 compiler/target/release/vyrn run site/export.vyrn out
+node scripts/site-cards.mjs out
 node --test "site/test/*.test.mjs"
 ```
 
@@ -891,6 +892,12 @@ the directories and the scripts record `history.json` and `demo.json`; the
 export refuses to publish without them. `site/release.txt` holds the newest
 published tag. The export checks that every internal link resolves, and the
 node tests serve `out/` under a path prefix and fetch every page and link.
+
+A shared link shows a picture of its page. `site/app/card.vyrn` holds one record
+per page, `Card`, and writes the page's social tags and the picture's markup
+from it. The export writes every card to `out/cards.html`, and
+`scripts/site-cards.mjs` turns that page into `out/cards/<page>.jpg` with Chrome
+and deletes it. `CHROME` names the browser when `google-chrome` is not on `PATH`.
 
 `site.yml` runs this on every pull request, plus `vyrn test` over each site
 module, `vyrn run site/markup.vyrn` (the template hints) and `vyrn fmt --check`.

@@ -160,6 +160,8 @@ jobs:
           compiler/target/release/vyrn run site/export.vyrn out
           mkdir -p out/fonts
           cp site/fonts/* out/fonts/
+          # The export writes the preview cards as one page; the runner's Chrome turns it into pictures.
+          node scripts/site-cards.mjs out
 
       - name: The site's node tests
         # After the export: they check the tree it wrote.
