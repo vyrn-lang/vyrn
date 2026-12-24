@@ -165,7 +165,6 @@ theorem fromOk(x: Nat, xs: List<Nat>)
 where sorted(xs) == true ==> sortedOk(x, xs) == true ==> sorted(insert(x, xs)) == true {
     intro(q)
     simp(sortedOk)
-    rw(q)
     intro(p)
     exact p
 }

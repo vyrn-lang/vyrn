@@ -25,6 +25,7 @@ compiler/vyrn-cli/tests/check/a_word_that_is_no_tactic_is_refused.vyrn	refused	-
 compiler/vyrn-cli/tests/check/an_insertion_sort_that_drops_a_value_is_no_permutation.vyrn	refused	-	-	-
 compiler/vyrn-cli/tests/check/an_insertion_sort_with_its_comparison_swapped_is_not_sorted.vyrn	refused	-	-	-
 compiler/vyrn-cli/tests/check/an_int64s_hash_respects_its_eq.vyrn	exported	1	63	83
+compiler/vyrn-cli/tests/check/apply_fits_a_records_function_and_an_element_type.vyrn	exported	7	23	42
 compiler/vyrn-cli/tests/check/ring_and_omega_need_no_literal_in_the_file.vyrn	exported	2	214	250
 compiler/vyrn-cli/tests/check/ring_and_omega_need_the_types_laws.vyrn	refused	-	-	-
 compiler/vyrn-cli/tests/check/ring_and_omega_prove_for_a_programs_own_type.vyrn	exported	20	243	281
@@ -32,6 +33,7 @@ compiler/vyrn-cli/tests/check/ring_and_omega_prove_for_any_type_with_the_laws.vy
 compiler/vyrn-cli/tests/check/ring_and_omega_prove_over_the_integers.vyrn	exported	5	279	318
 compiler/vyrn-cli/tests/check/ring_and_omega_read_a_difference.vyrn	exported	6	305	352
 compiler/vyrn-cli/tests/check/rw_discharges_a_premise_a_hypothesis_states.vyrn	exported	1	58	83
+compiler/vyrn-cli/tests/check/simp_decides_a_comparison_a_bool_holds.vyrn	exported	4	67	87
 compiler/vyrn-cli/tests/check/simp_unfolds_an_operator_by_its_member.vyrn	exported	2	9	14
 compiler/vyrn-cli/tests/refusals/r174_a_theorem_its_tactics_do_not_prove.vyrn	refused	-	-	-
 compiler/vyrn-cli/tests/refusals/r226_an_open_goal_names_its_hypotheses_as_written.vyrn	refused	-	-	-

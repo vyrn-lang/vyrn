@@ -82,6 +82,7 @@ impl Metas {
             (Expr::App(f, a), Expr::App(g, b))
             | (Expr::Pi(f, a), Expr::Pi(g, b))
             | (Expr::Lam(f, a), Expr::Lam(g, b)) => self.go(st, f, g) && self.go(st, a, b),
+            (Expr::Proj(n, i, a), Expr::Proj(m, j, b)) => n == m && i == j && self.go(st, a, b),
             (Expr::Sort(l), Expr::Sort(m)) => self.level_go(st, l, m),
             (Expr::Const(n, ls), Expr::Const(m, ms)) if n == m => {
                 let (ls, ms) = (st.levels(ls), st.levels(ms));
@@ -144,6 +145,18 @@ impl Metas {
             .unzip();
         st.inst_params(e, &names, &levels)
     }
+}
+
+/// `e` with every lambda applied to an argument it stands before.
+fn betas(st: &mut Store, e: ExprId) -> ExprId {
+    st.replace(e, &mut |s, y, _| {
+        let (f, args) = s.spine(y);
+        if args.is_empty() || !matches!(s.node(f), Expr::Lam(..)) {
+            return None;
+        }
+        let y = beta(s, y);
+        Some(betas(s, y))
+    })
 }
 
 /// `e` with a lambda at its head applied to its arguments.
@@ -546,8 +559,8 @@ struct Prover<'a> {
     fresh: u64,
     /// What the proof saw, where the caller traces it.
     trace: Option<&'a mut Vec<Seen>>,
-    /// The names `ite` and `Not`, interned once.
-    ite_not: Option<(Name, Name)>,
+    /// The names [`Prover::deciding`] answers, interned once.
+    deciding: Option<[Name; 5]>,
     /// The stack `decided` walks a target with, kept between calls.
     walk: Vec<ExprId>,
 }
@@ -694,7 +707,7 @@ pub fn prove(
         dicts,
         fresh: 0,
         trace,
-        ite_not: None,
+        deciding: None,
         walk: Vec::new(),
     };
     let root = p.hole();
@@ -1026,6 +1039,10 @@ impl Prover<'_> {
     }
 
     fn apply(&mut self, h: usize, g: &Goal, t: &Term) -> Res<Vec<(usize, Goal)>> {
+        let g = &Goal {
+            hyps: g.hyps.clone(),
+            target: betas(self.s.store(), g.target),
+        };
         let (e, levels) = self.term(g, t)?;
         let ty = self.s.infer(e);
         let ty = self.kernel(g, ty)?;
@@ -1065,33 +1082,45 @@ impl Prover<'_> {
             // premise: another law of its shape would fix the wrong member.
             let dicts = self.dicts;
             let takes = (self.s.store().head_const(e)).and_then(|(n, _)| dicts.takes.get(&n));
-            for (i, &x) in mv.iter().enumerate() {
+            // The claims come first: `xs: List<T>` alone would take `T` from
+            // the first list among the hypotheses.
+            let order = [true, false]
+                .into_iter()
+                .flat_map(|c| (0..mv.len()).map(move |i| (c, i)));
+            for (claims, i) in order {
+                let x = mv[i];
                 let taken = takes.is_some_and(|ts| ts.iter().any(|t| t.at == i));
                 if taken || m.get(x).is_some() {
                     continue;
                 }
-                let want = self.s.local_type(x);
-                let want = m.subst(self.s.store(), want);
+                let stated = self.s.local_type(x);
+                let want = m.subst(self.s.store(), stated);
                 if !mv
                     .iter()
                     .any(|y| m.get(*y).is_none() && *y != x && self.mentions(want, *y))
                 {
                     continue;
                 }
+                let sort = self.sort_of(g, stated)?;
+                if self.s.store().level_is_zero(sort) != claims {
+                    continue;
+                }
                 for &(_, hx) in &g.hyps {
                     let t = self.s.infer(hx);
                     let t = self.kernel(g, t)?;
                     let mut tried = m.clone();
-                    if tried.matches(self.s.store(), want, t) {
-                        m = tried;
-                        if takes.is_some() {
-                            self.by_types(g, &mv, &mut m)?;
-                            if let Some(why) = self.give(g, e, &mv, &mut m) {
-                                return Err(self.fail(g, &why));
-                            }
-                        }
-                        break;
+                    if !tried.matches(self.s.store(), want, t) {
+                        continue;
                     }
+                    if takes.is_some() {
+                        self.by_types(g, &mv, &mut tried)?;
+                        // A type without the impl a bound asks is no match.
+                        if self.give(g, e, &mv, &mut tried).is_some() {
+                            continue;
+                        }
+                    }
+                    m = tried;
+                    break;
                 }
             }
             // An instance the conclusion leaves unknown, such as `K`'s
@@ -2035,6 +2064,7 @@ impl Prover<'_> {
                 target = self.unfold(g, target, f)?;
             }
             target = self.project(target);
+            target = self.settle(target);
             while let Some((next, head)) = self.decided(g, target, &facts)? {
                 heads.push(head);
                 target = next;
@@ -2068,9 +2098,10 @@ impl Prover<'_> {
     }
 
     /// The first `if` in `t` whose condition `simp` decides, replaced by
-    /// its branch: a condition `a == a`, or one a fact of `simp`'s or a
-    /// hypothesis states, is true (`if_pos`), and one whose negation one
-    /// states is false (`if_neg`). The next target and the head that proves `t` from it.
+    /// its branch, or the first such condition a `Bool` holds, replaced by
+    /// its value: a condition `a == a`, or one a fact of `simp`'s or a
+    /// hypothesis states, is true (`if_pos`, `decide_eq_true`), and one
+    /// whose negation one states is false. The next target and the head that proves `t` from it.
     fn decided(
         &mut self,
         g: &Goal,
@@ -2085,6 +2116,15 @@ impl Prover<'_> {
         found
     }
 
+    /// The names of `if`, `Not`, a proposition's value as a `Bool`, and that
+    /// value's two constants.
+    fn deciding(&mut self) -> [Name; 5] {
+        *self.deciding.get_or_insert_with(|| {
+            let st = self.s.store();
+            ["ite", "Not", "Decidable.decide", "Bool.true", "Bool.false"].map(|n| st.name(n))
+        })
+    }
+
     /// [`Prover::decided`] over the stack `todo`, which holds `t`.
     fn decide_first(
         &mut self,
@@ -2096,16 +2136,19 @@ impl Prover<'_> {
         // The hypotheses' types, read once the first `if` is found.
         let mut hyps: Vec<(ExprId, ExprId)> = Vec::new();
         let mut read = false;
-        let (ite, not) = *self.ite_not.get_or_insert_with(|| {
-            let st = self.s.store();
-            (st.name("ite"), st.name("Not"))
-        });
+        let [ite, not, decide, ..] = self.deciding();
         while let Some(e) = todo.pop() {
             let st = self.s.store();
             if st.bvars(e) > 0 {
                 continue;
             }
-            if let Some([alpha, c, d, yes, no]) = applied::<5>(st, e, ite) {
+            // An `if`, or the decision of a proposition as a `Bool`.
+            let branches = applied::<5>(st, e, ite);
+            let cond = match branches {
+                Some([_, c, d, ..]) => Some((c, d)),
+                None => applied::<2>(st, e, decide).map(|[c, d]| (c, d)),
+            };
+            if let Some((c, d)) = cond {
                 if !read {
                     read = true;
                     hyps.extend_from_slice(facts);
@@ -2152,20 +2195,20 @@ impl Prover<'_> {
                     Some(st.apps(r, &[ty, b, a, h]))
                 };
                 let by = refl
-                    .map(|r| ("if_pos", r, yes))
+                    .map(|r| (true, r))
                     .or_else(|| {
                         hyps.iter()
                             .find(|(_, ty)| *ty == c)
-                            .map(|(x, _)| ("if_pos", *x, yes))
+                            .map(|(x, _)| (true, *x))
                     })
                     .or_else(|| {
                         (hyps.iter())
                             .find(|(_, ty)| negated(st, *ty, c))
-                            .map(|(x, _)| ("if_neg", *x, no))
+                            .map(|(x, _)| (false, *x))
                     })
                     .or_else(|| {
                         if let Some((x, _)) = hyps.iter().find(|(_, ty)| flipped(st, *ty)) {
-                            return Some(("if_pos", turned(st, "Eq.symm", *x)?, yes));
+                            return Some((true, turned(st, "Eq.symm", *x)?));
                         }
                         let (x, _) = (hyps.iter()).find(|(_, ty)| {
                             let (h, xs) = st.spine(*ty);
@@ -2173,20 +2216,41 @@ impl Prover<'_> {
                                 && xs.len() == 1
                                 && flipped(st, xs[0])
                         })?;
-                        Some(("if_neg", turned(st, "Ne.symm", *x)?, no))
+                        Some((false, turned(st, "Ne.symm", *x)?))
                     });
-                if let Some((rule, why, branch)) = by {
-                    let u = self.sort_of(g, alpha)?;
-                    let st = self.s.store();
-                    let r = st.name(rule);
-                    let r = st.cnst(r, &[u]);
-                    let proof = st.apps(r, &[c, d, why, alpha, yes, no]);
+                // `!p` for a `p` a hypothesis states is false.
+                let by = by.or_else(|| {
+                    let [p] = applied::<1>(self.s.store(), c, not)?;
+                    let (x, _) = *hyps.iter().find(|(_, ty)| *ty == p)?;
+                    let h = self.s.local(c);
+                    let absurd = self.s.store().app(h, x);
+                    Some((false, self.s.bind(false, &[h], absurd)))
+                });
+                if let Some((holds, why)) = by {
+                    let (branch, alpha, proof) = match branches {
+                        Some([alpha, _, _, yes, no]) => {
+                            let u = self.sort_of(g, alpha)?;
+                            let r = self.cnst(if holds { "if_pos" } else { "if_neg" }, &[u]);
+                            let proof = [c, d, why, alpha, yes, no];
+                            let proof = self.s.store().apps(r, &proof);
+                            (if holds { yes } else { no }, alpha, proof)
+                        }
+                        None => {
+                            let (rule, value) = match holds {
+                                true => ("decide_eq_true", "Bool.true"),
+                                false => ("decide_eq_false", "Bool.false"),
+                            };
+                            let (r, value) = (self.cnst(rule, &[]), self.cnst(value, &[]));
+                            let bool = self.cnst("Bool", &[]);
+                            (value, bool, self.s.store().apps(r, &[c, d, why]))
+                        }
+                    };
                     return self.replace_by(g, t, e, branch, alpha, proof).map(Some);
                 }
             }
             let st = self.s.store();
             match st.node(e) {
-                Expr::App(a, b) => todo.extend([b, a]),
+                Expr::App(a, b) | Expr::Pi(a, b) => todo.extend([b, a]),
                 Expr::Proj(_, _, a) => todo.push(a),
                 _ => {}
             }
@@ -2230,6 +2294,57 @@ impl Prover<'_> {
         }
         (self.s.store()).replace(t, &mut |_, y, _| {
             fields.iter().find(|(p, _)| *p == y).map(|(_, f)| *f)
+        })
+    }
+
+    /// `t` with each `if` on two constructors that take nothing, as
+    /// `false == true`, replaced by its branch: the kernel computes it.
+    fn settle(&mut self, t: ExprId) -> ExprId {
+        let [ite, _, decide, on, off] = self.deciding();
+        let mut found: Vec<(ExprId, [ExprId; 2], ExprId, ExprId)> = Vec::new();
+        let mut todo = std::mem::take(&mut self.walk);
+        todo.clear();
+        todo.push(t);
+        let env = self.s.env();
+        while let Some(e) = todo.pop() {
+            if let Some([_, c, d, yes, no]) = applied::<5>(&env.store, e, ite) {
+                let bare = |x: &ExprId| match env.store.node(*x) {
+                    Expr::Const(n, _) => {
+                        matches!(env.get(n).map(|c| &c.kind), Some(Kind::Ctor { .. }))
+                    }
+                    _ => false,
+                };
+                let (_, args) = env.store.spine(c);
+                if args.len() == 3 && args[1..].iter().all(bare) {
+                    found.push((e, [c, d], yes, no));
+                    continue;
+                }
+            }
+            match env.store.node(e) {
+                Expr::App(a, b) | Expr::Lam(a, b) | Expr::Pi(a, b) => todo.extend([a, b]),
+                Expr::Proj(_, _, a) => todo.push(a),
+                _ => {}
+            }
+        }
+        self.walk = todo;
+        if found.is_empty() {
+            return t;
+        }
+        let mut map = Vec::new();
+        for (e, d, yes, no) in found {
+            let v = self.s.store().cnst(decide, &[]);
+            let v = self.s.store().apps(v, &d);
+            let Ok(v) = self.s.whnf(v) else { continue };
+            let st = self.s.store();
+            let (h, _) = st.spine(v);
+            match st.head_const(h) {
+                Some((n, _)) if n == on => map.push((e, yes)),
+                Some((n, _)) if n == off => map.push((e, no)),
+                _ => {}
+            }
+        }
+        (self.s.store()).replace(t, &mut |_, y, _| {
+            map.iter().find(|(e, _)| *e == y).map(|(_, r)| *r)
         })
     }
 

@@ -607,6 +607,7 @@ compiler/vyrn-cli/tests/check/annotation_private_lib.vyrn	0	cbf29ce484222325	20	
 compiler/vyrn-cli/tests/check/annotations_carry_constants_of_an_imported_record.vyrn	0	cbf29ce484222325	20	19	e8502f036c300cf2
 compiler/vyrn-cli/tests/check/annotations_lib.vyrn	0	cbf29ce484222325	20	16	32ac9d0ccbeb1138
 compiler/vyrn-cli/tests/check/another_module_exporting_pick.vyrn	0	cbf29ce484222325	20	17	e5b0f37634ff0ff2
+compiler/vyrn-cli/tests/check/apply_fits_a_records_function_and_an_element_type.vyrn	0	cbf29ce484222325	20	20	336c81917c84dc5f
 compiler/vyrn-cli/tests/check/arrayn_allows_store.vyrn	0	cbf29ce484222325	20	13	7bc6a30a0f753f3c
 compiler/vyrn-cli/tests/check/assert_and_asserteq_check_inside_a_test.vyrn	0	cbf29ce484222325	20	17	ba50ca7f364ee5fe
 compiler/vyrn-cli/tests/check/assert_outside_a_test_is_rejected_1.vyrn	0	cbf29ce484222325	20	16	2edeca397e7ae1f4
@@ -1032,6 +1033,7 @@ compiler/vyrn-cli/tests/check/shrink_a_string.vyrn	0	cbf29ce484222325	20	18	b9da
 compiler/vyrn-cli/tests/check/shrink_pop.vyrn	0	cbf29ce484222325	20	18	b2886fbbe04cd78b
 compiler/vyrn-cli/tests/check/shrink_pop_match.vyrn	0	cbf29ce484222325	20	17	d68a793060f03e0c
 compiler/vyrn-cli/tests/check/shrink_swapremove.vyrn	0	cbf29ce484222325	20	13	a87b07daf6af55bb
+compiler/vyrn-cli/tests/check/simp_decides_a_comparison_a_bool_holds.vyrn	0	cbf29ce484222325	20	19	8cc29a9475737073
 compiler/vyrn-cli/tests/check/simp_unfolds_an_operator_by_its_member.vyrn	0	cbf29ce484222325	20	18	082db17557f4ec45
 compiler/vyrn-cli/tests/check/sized_int_minimums_are_writable_negated.vyrn	0	cbf29ce484222325	20	18	12912203b71ad1ac
 compiler/vyrn-cli/tests/check/smallarray_at_a_contract_boundary_is_a_named_error.vyrn	0	cbf29ce484222325	20	17	7dcf7532901d2d4c
