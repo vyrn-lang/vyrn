@@ -5,9 +5,8 @@
 /// of baked constants. A malformed document therefore fails the BUILD, with the
 /// reader's `line N, col M:` position in the `.von` file itself.
 ///
-/// It bakes the document's canonical text and its shape. Loading it as a
-/// CHECKED value of the type the header names, so a `where` clause runs on a
-/// config file, belongs in `std/von` rather than here.
+/// It bakes the document's canonical text and its shape. `von` of `std/content` loads
+/// a document as a value of the type its header names.
 
 import { parseVon, toVon, Von, VonDoc, VonField } from "std/von"
 import { panic } from "std/assert"

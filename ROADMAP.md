@@ -38,7 +38,7 @@ Open work, one line each, with what blocks it. [docs/decisions.md](docs/decision
 
 ## Standard library and web
 
-- VON as the manifest format, VON imports with `where` checks, and a run-time `fromVon`. The last is blocked by `lex()`, which exists only during generation.
+- VON as the manifest format, and a run-time `fromVon`. The last is blocked by `lex()`, which exists only during generation.
 - `std/cli` subcommands and shell completions. Blocked by variant docs in reflection.
 - `std/term` colour and environment options. Blocked by an environment-variable builtin and a decision on ambient authority.
 - `std/cli` raw mode and a TUI. Blocked by a trap hook, because Vyrn does not unwind.

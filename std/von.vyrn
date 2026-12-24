@@ -37,7 +37,8 @@ export type Von = enum {
 /// One `import type { A, B } from "spec"` line of a document header.
 export type VonImport = { export names: Array<String>, module: String }
 
-export type VonDoc = { export imports: Array<VonImport>, export value: Von }
+/// A document: its header, its value, and the 1-based place where the value starts.
+export type VonDoc = { export imports: Array<VonImport>, export value: Von, export line: Int64, export col: Int64 }
 
 /// A hand-written copy: `Von` reaches itself, so the structural copy has no
 /// bottom and is refused. As `std/json`'s `impl Copy for Json`.
@@ -661,12 +662,14 @@ fn walkVon(toks: consume Array<VonTok>, src: String) -> Result<VonDoc, String> {
     if imports.length == 0 {
         return Err(errAt(p, "a VON document starts with its schema: `import type { T } from \"\u{2026}\"`"))
     }
+    let line = tokLine(p)
+    let col = tokCol(p)
     let v = readValue(p, 0)?
     skipDocs(p)
     if p.i < p.n {
         return Err(errAt(p, "a VON document holds ONE value, and " + showTok(p) + " follows it"))
     }
-    return Ok(VonDoc { imports: imports, value: v })
+    return Ok(VonDoc { imports: imports, value: v, line: line, col: col })
 }
 
 /// The lexer's error, if the source does not lex; `lex` reports it as an
@@ -1132,7 +1135,7 @@ fn notAnObject() -> String {
 fn jsonTopDoc(fields: Array<JsonField>, typeName: String, module: String) -> Result<String, String> {
     let top = jsonTopToVon(fields, typeName)?
     let im = VonImport { names: [typeName.copy()], module: module.copy() }
-    return Ok(toVon(VonDoc { imports: [im], value: top }))
+    return Ok(toVon(VonDoc { imports: [im], value: top, line: 0, col: 0 }))
 }
 
 /// The error a parse gives, or `"ok"`. A `gen fn`, like every caller of

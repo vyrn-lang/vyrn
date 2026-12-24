@@ -1,0 +1,349 @@
+/// Data files and Markdown pages as typed values, read while a program compiles.
+///
+///   import { document } from von("./site.von")
+///   import { pages } from content("./content", "./site", "PageHeader")
+///
+/// `von` loads one VON document as a value of the record type its header names.
+///
+/// `content` reads every `.md` file under the directory. A file starts with
+/// its header, one field of the record type `PageHeader` a line, each value a
+/// literal as `std/von` reads it:
+///
+///   ---
+///   title: "Values and types"
+///   order: 3
+///   ---
+///
+///   ## Numbers {#numbers}
+///
+///   Every number type states its width.
+///
+///   [numbers](../../guide/numbers.vyrn)
+///
+/// The compiler checks the header against its type, so a missing field and a
+/// value a `where` clause refuses are errors in the `.md` file. A `##` line
+/// starts a section. A blank line ends a block, and a block that is one link to
+/// a file, by a path from the page, embeds that file: the program decides how.
+
+import { parseVon, Von, VonDoc } from "std/von"
+import { parseInt64 } from "std/num"
+import { report, reportHere } from "std/diag"
+import { join } from "std/code"
+import { readFile, listDirKinds } from "std/fs"
+import { assertEq } from "std/assert"
+
+/// A block of a section: Markdown text, or an embedded file by the link's label
+/// and its target as the page writes it.
+export type Block = enum { Prose(String), Embed(String, String) }
+
+/// A `##` heading, the fragment that names it, and what stands under it. The
+/// blocks before the first heading are a section with neither.
+export type Section = { export anchor: String, export heading: String, export blocks: Array<Block> }
+
+/// A page whose header is an `H`: its path, its header, and its sections in order.
+/// `path` is the file's from the directory read, without `.md`: `/guide/values`.
+export type Entry<H> = { export path: String, export header: H, export sections: Array<Section> }
+
+/// The document at `path` as `export fn document() -> T`, where `T` is the record
+/// type its value names. The compiler checks the text of the document itself,
+/// so a wrong field and a value a `where` clause refuses are errors in the
+/// `.von` file. The document's header imports every type its text names.
+export gen fn von(path: String) -> Code {
+    return match readFile(path) {
+        Ok(src) => vonLoad(path, src),
+        Err(why) => reportHere(Error, "cannot read `" + path + "`: " + why),
+    }
+}
+
+gen fn vonLoad(path: String, src: String) -> Code {
+    return match parseVon(src) {
+        Ok(doc) => vonValue(path, src, doc),
+        Err(why) => vonFault(path, why),
+    }
+}
+
+gen fn vonValue(path: String, src: String, doc: VonDoc) -> Code {
+    let mut typed = ""
+    if let VRecord(name, fields) = doc.value {
+        typed = name.copy()
+    }
+    if typed == "" {
+        return report(Error, path, doc.line, doc.col, "the value of a loaded VON document is a record, whose name is its type")
+    }
+    let at = lineOffset(src, doc.line) + doc.col - 1
+    let head = codeAt(path, 1, 1, src.substring(0, at))
+    let value = codeAt(path, doc.line, doc.col, src.substring(at, src.byteLength))
+    return vyrn"""
+        \{head}
+        /// The document.
+        export fn document() -> \{name(typed)} {
+            return \{value}
+        }
+        """
+}
+
+/// The byte offset of the 1-based line `line` of `src`.
+fn lineOffset(src: String, line: Int64) -> Int64 {
+    let mut at = 0
+    let mut n = 1
+    while n < line && at < src.byteLength {
+        if src[at] == '\n' {
+            n = n + 1
+        }
+        at = at + 1
+    }
+    return at
+}
+
+/// `why`, which starts `line N, col M: `, as an error at that place of `path`.
+export gen fn vonFault(path: String, why: String) -> Code {
+    let at = lex(why.split(":")[0])
+    let text = match why.indexOf(": ") {
+        Some(cut) => why.substring(cut + 2, why.byteLength),
+        None => why.copy(),
+    }
+    return report(Error, path, parseInt64(at[1].text) ?? 1, parseInt64(at[4].text) ?? 1, text)
+}
+
+type Line = { line: Int64, text: String }
+
+type Fault = { line: Int64, message: String }
+
+type PageText = { header: Array<Line>, sections: Array<Section>, faults: Array<Fault> }
+
+type PageFile = { path: String, file: String, src: String, read: PageText }
+
+/// The pages under the directory `dir`, sorted by path. `header` is the record
+/// type of a page's header, which the module `from` exports. The generated
+/// module exports `pages() -> Array<Entry<header>>`.
+export gen fn content(dir: String, from: String, header: String) -> Code {
+    let mut found: Array<Code> = []
+    let mut faults = vyrn""
+    for p in pageFiles(dir, "") {
+        let checked = pageFaults(p, from, header)
+        if render(checked) == "" {
+            found.push(pageCode(p, header))
+        }
+        faults = faults + checked
+    }
+    if found.length == 0 && render(faults) == "" {
+        return reportHere(Error, "`" + dir + "` has no `.md` file")
+    }
+    return vyrn"""
+        \{faults}
+        import { \{name(header)} } from \{from}
+        import { Entry, Section, Block } from "std/content"
+
+        /// Every page, sorted by path.
+        export fn pages() -> Array<Entry<\{name(header)}>> {
+            return [\{join(found, vyrn", ")}]
+        }
+        """
+}
+
+gen fn pageFiles(dir: String, under: String) -> Array<PageFile> {
+    let mut out: Array<PageFile> = []
+    for entry in listDirKinds(dir + under) ?? [] {
+        let path = under + "/" + entry
+        if entry.endsWith("/") {
+            let kids = pageFiles(dir, path.substring(0, path.byteLength - 1))
+            for kid in consume kids {
+                out.push(kid)
+            }
+        } else if entry.endsWith(".md") {
+            let src = readFile(dir + path) ?? ""
+            out.push(PageFile { path: path.substring(0, path.byteLength - 3), file: dir + path, src: src.copy(), read: readPage(src) })
+        }
+    }
+    return out
+}
+
+/// What is wrong with the page `p`, each at its line; empty when nothing is.
+gen fn pageFaults(p: PageFile, from: String, header: String) -> Code {
+    let mut out = vyrn""
+    for f in p.read.faults {
+        out = out + report(Error, p.file, f.line, 1, f.message)
+    }
+    if p.read.faults.length == 0 {
+        out = match parseVon(headerVon(p.read.header, from, header)) {
+            Ok(doc) => out,
+            Err(why) => vonFault(p.file, why),
+        }
+    }
+    return out
+}
+
+/// The header as a VON document in which each field keeps its line.
+fn headerVon(fields: Array<Line>, from: String, header: String) -> String {
+    let mut out = "import type { " + header + " } from \"" + from + "\" " + header + " {"
+    let mut at = 1
+    for f in fields {
+        while at < f.line {
+            out = out + "\n"
+            at = at + 1
+        }
+        out = out + f.text + ","
+    }
+    return out + "}"
+}
+
+gen fn pageCode(p: PageFile, header: String) -> Code {
+    let mut fields: Array<Code> = []
+    for f in p.read.header {
+        fields.push(codeAt(p.file, f.line, 1, f.text))
+    }
+    let mut sections: Array<Code> = []
+    for s in p.read.sections {
+        let mut blocks: Array<Code> = []
+        for b in s.blocks {
+            blocks.push(match b {
+                Prose(text) => vyrn"Prose(\{text})",
+                Embed(label, target) => vyrn"Embed(\{label}, \{target})",
+            })
+        }
+        sections.push(vyrn"Section { anchor: \{s.anchor}, heading: \{s.heading}, blocks: [\{join(blocks, vyrn", ")}] }")
+    }
+    return vyrn"Entry { path: \{p.path}, header: \{name(header)} { \{join(fields, vyrn", ")} }, sections: [\{join(sections, vyrn", ")}] }"
+}
+
+/// Reads the text of a page. A line keeps its 1-based number.
+fn readPage(src: String) -> PageText {
+    let lines = src.lines()
+    let mut out = PageText { header: [], sections: [], faults: [] }
+    if lines.length == 0 || lines[0].trimEnd() != "---" {
+        out.faults.push(Fault { line: 1, message: "a page starts with its header: a `---` line, one `name: value` a line, and a `---` line" })
+        return out
+    }
+    let mut at = 1
+    while at < lines.length && lines[at].trimEnd() != "---" {
+        if lines[at].trim().byteLength > 0 {
+            out.header.push(Line { line: at + 1, text: lines[at].copy() })
+        }
+        at = at + 1
+    }
+    if at == lines.length {
+        out.faults.push(Fault { line: 1, message: "no `---` line ends this page's header" })
+        return out
+    }
+    let mut here = Section { anchor: "", heading: "", blocks: [] }
+    let mut anchors: Array<String> = []
+    for b in blocksFrom(lines, at + 1) {
+        if !b.text.startsWith("## ") {
+            here.blocks.push(blockOf(b.text))
+            continue
+        }
+        if here.heading != "" || here.blocks.length > 0 {
+            out.sections.push(here.copy())
+        }
+        here = headed(b.text.substring(3, b.text.byteLength).trim())
+        if anchors.includes(here.anchor) {
+            out.faults.push(Fault { line: b.line, message: "this page has two sections named `#" + here.anchor + "`; name one with `{#...}` after its heading" })
+        }
+        anchors.push(here.anchor.copy())
+    }
+    if here.heading != "" || here.blocks.length > 0 {
+        out.sections.push(here.copy())
+    }
+    return out
+}
+
+/// The blocks of `lines` from the index `from`: a `##` line alone, or a run of
+/// lines up to a blank one. A blank line inside a fence ends nothing.
+fn blocksFrom(lines: Array<String>, from: Int64) -> Array<Line> {
+    let mut out: Array<Line> = []
+    let mut held: Array<String> = []
+    let mut start = 0
+    let mut fenced = false
+    let mut at = from
+    while at < lines.length {
+        let line = lines[at].trimEnd()
+        let heading = !fenced && line.startsWith("## ")
+        if (heading || line.byteLength == 0 && !fenced) && held.length > 0 {
+            out.push(Line { line: start, text: String.join(held, "\n") })
+            held = []
+        }
+        if heading {
+            out.push(Line { line: at + 1, text: line.copy() })
+        } else if line.byteLength > 0 || fenced {
+            if held.length == 0 {
+                start = at + 1
+            }
+            held.push(line.copy())
+        }
+        if line.trimStart().startsWith("```") {
+            fenced = !fenced
+        }
+        at = at + 1
+    }
+    if held.length > 0 {
+        out.push(Line { line: start, text: String.join(held, "\n") })
+    }
+    return out
+}
+
+/// The section a heading's text opens: `Text {#anchor}`, or `Text` with an
+/// anchor made of it.
+fn headed(text: String) -> Section {
+    if text.endsWith("}") {
+        if let Some(at) = text.lastIndexOf(" {#") {
+            return Section { anchor: text.substring(at + 3, text.byteLength - 1), heading: text.substring(0, at), blocks: [] }
+        }
+    }
+    return Section { anchor: slugOf(text), heading: text.copy(), blocks: [] }
+}
+
+/// `Text and bytes` -> `text-and-bytes`.
+fn slugOf(text: String) -> String {
+    let mut out: Array<UInt8> = []
+    for b in bytes(text.toLower()) {
+        if b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b >= 128 {
+            out.push(b)
+        } else if out.length > 0 && out[out.length - 1] != '-' {
+            out.push('-')
+        }
+    }
+    if out.length > 0 && out[out.length - 1] == '-' {
+        out.pop()
+    }
+    return String.fromBytesOr(out, "")
+}
+
+/// A block that is one link to a file embeds it; any other is text.
+fn blockOf(text: String) -> Block {
+    let mid = text.indexOf("](") ?? 0
+    if mid == 0 || !text.startsWith("[") || !text.endsWith(")") || (text.indexOf(")") ?? 0) != text.byteLength - 1 {
+        return Prose(text.copy())
+    }
+    let target = text.substring(mid + 2, text.byteLength - 1)
+    if target.contains(":") || target.startsWith("/") || target.startsWith("#") {
+        return Prose(text.copy())
+    }
+    return Embed(text.substring(1, mid), target)
+}
+
+test "a heading without an anchor makes one of its words" {
+    assertEq(headed("Text & bytes!").anchor, "text-bytes")
+    assertEq(headed("Text {#t}").heading, "Text")
+    assertEq(headed("Text {#t}").anchor, "t")
+}
+
+test "a block is a run of lines, a heading, or a whole fence" {
+    let found = blocksFrom("a\nb\n\n```\n## c\n\nd\n```\n## e\nf".lines(), 0)
+    assertEq(found.length, 4)
+    assertEq(found[0].text, "a\nb")
+    assertEq(found[1].line, 4)
+    assertEq(found[1].text, "```\n## c\n\nd\n```")
+    assertEq(found[2].text, "## e")
+    assertEq(found[3].line, 10)
+}
+
+test "only a lone link to a file embeds it" {
+    for text in ["[a](/b.html)", "[a](https://b.c)", "[a](#b)", "[a](b.vyrn) and", "[a](b.md) [c](d.md)", "a"] {
+        if let Embed(label, target) = blockOf(text) {
+            assertEq(target, "")
+        }
+    }
+    if let Prose(text) = blockOf("[a](../b.vyrn)") {
+        assertEq(text, "")
+    }
+}
