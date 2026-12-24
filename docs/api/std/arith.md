@@ -20,6 +20,15 @@ protocol Ordered
 A [`Semiring`](#semiring) with an order that its sum keeps and that has nothing
 between a value and the next, which `omega` proves orders over.
 
+## Ring
+
+```vyrn
+protocol Ring
+```
+
+A [`Semiring`](#semiring) whose sums can be undone, so `ring` and `omega` also read
+`-` over it.
+
 ## Natural
 
 ```vyrn

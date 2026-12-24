@@ -939,6 +939,7 @@ compiler/vyrn-cli/tests/check/ring_and_omega_need_the_types_laws.vyrn	0	cbf29ce4
 compiler/vyrn-cli/tests/check/ring_and_omega_prove_for_a_programs_own_type.vyrn	0	cbf29ce484222325	20	18	33accb4e07abcd6b
 compiler/vyrn-cli/tests/check/ring_and_omega_prove_for_any_type_with_the_laws.vyrn	0	cbf29ce484222325	20	19	86fbc02d3e772055
 compiler/vyrn-cli/tests/check/ring_and_omega_prove_over_the_integers.vyrn	0	cbf29ce484222325	20	19	326fb6d407dee67c
+compiler/vyrn-cli/tests/check/ring_and_omega_read_a_difference.vyrn	0	cbf29ce484222325	20	19	fa8707745e40d30c
 compiler/vyrn-cli/tests/check/row_annotation_anonymous.vyrn	1	3c5e75594739b265	20	20	63f432b5d105af0c
 compiler/vyrn-cli/tests/check/row_annotation_target.vyrn	1	234e061517d4207d	20	20	5187b4deb0b6b4cf
 compiler/vyrn-cli/tests/check/row_assoc_const_missing.vyrn	0	cbf29ce484222325	20	19	9783a74fb3e2c180
@@ -1945,7 +1946,7 @@ site/guide/text.vyrn	0	cbf29ce484222325	20	16	0fdc1f5c9b204738
 site/guide/validated.vyrn	0	cbf29ce484222325	20	17	d1e850aad57527a3
 site/markup.vyrn	0	cbf29ce484222325	20	19	8e2dd4dc99721422
 std/args.vyrn	0	cbf29ce484222325	20	13	6801cc8382c9747d
-std/arith.vyrn	0	cbf29ce484222325	20	20	cfb54f3f6b2fa5bc
+std/arith.vyrn	0	cbf29ce484222325	20	19	23ed28b521c1609b
 std/arrayprotocols.vyrn	0	cbf29ce484222325	20	20	573126337de6c3b7
 std/arrays.vyrn	0	cbf29ce484222325	20	20	ab9625f5f81c5ed8
 std/assert.vyrn	0	cbf29ce484222325	20	17	dc8b6459388553eb

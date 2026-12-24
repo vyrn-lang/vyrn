@@ -1583,7 +1583,7 @@ impl<'a> Elab<'a> {
                     params: Vec::new(),
                     ty,
                     value,
-                    hint: Hint::Regular(0),
+                    hint: self.env.regular(value),
                 },
                 // No axiom: an opaque function of a value of its result
                 // type, which no proof sees through.
@@ -1981,7 +1981,7 @@ impl<'a> Elab<'a> {
             params: Vec::new(),
             ty: dty,
             value,
-            hint: Hint::Regular(0),
+            hint: self.env.regular(value),
         };
         (self.env.add(decl))
             .map_err(|e| format!("the logic kernel refuses `{key}`'s decision of `==`: {e:?}"))
@@ -2308,7 +2308,7 @@ impl<'a> Elab<'a> {
                         params: levels,
                         ty,
                         value,
-                        hint: Hint::Regular(0),
+                        hint: self.env.regular(value),
                     },
                 };
                 (self.env.add(decl))

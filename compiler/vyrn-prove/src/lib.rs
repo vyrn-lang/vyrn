@@ -512,12 +512,30 @@ struct Ops {
     level: LevelId,
     add: ExprId,
     mul: ExprId,
+    /// Its `-`, where it proves std/arith's `Ring`.
+    sub: Option<ExprId>,
     literal: ExprId,
 }
 
-/// A side of an equation or an order: its `std.arith.Term` and the same sum
-/// as a row.
-type Side = (ExprId, Sum);
+/// An operation of a type `ring` and `omega` read.
+#[derive(Clone, Copy, PartialEq)]
+enum Op {
+    Plus,
+    Minus,
+    Times,
+}
+
+/// A value over the atoms: the `std.arith.Term` it is, or where it has a
+/// difference the `Term` it adds, its `std.arith.Signed` and the `Term` it
+/// takes away.
+#[derive(Clone, Copy)]
+struct Shape {
+    up: ExprId,
+    minus: Option<(ExprId, ExprId)>,
+}
+
+/// A side of an equation or an order, and the same sum as a row.
+type Side = (Shape, Sum);
 
 struct Prover<'a> {
     s: Session<'a>,
@@ -556,9 +574,12 @@ pub struct Dicts {
 }
 
 /// std/arith's theorems that `ring` and `omega` apply by name.
-pub const APPLIED: [&str; 11] = [
+pub const APPLIED: [&str; 14] = [
     "ringOf",
+    "differenceOf",
     "orderOf",
+    "raisedOf",
+    "loweredOf",
     "atMostOf",
     "atLeastOf",
     "nextOf",
@@ -2362,7 +2383,11 @@ impl Prover<'_> {
         let rb = self.reflect(g, b, ops, &mut atoms)?;
         let ctx = self.list(ops.level, ty, &atoms);
         let refl = self.is_true();
-        let proof = self.about(g, "ringOf", ops, &[ctx, ra, rb, refl])?;
+        let (theorem, [ra, rb]) = match self.crossed(&ra, &rb) {
+            None => ("ringOf", [ra.up, rb.up]),
+            Some((sides, _)) => ("differenceOf", sides),
+        };
+        let proof = self.about(g, theorem, ops, &[ctx, ra, rb, refl])?;
         if self.s.infer(proof).is_err() {
             return Err(self.fail(g, "the two sides have different normal forms"));
         }
@@ -2397,6 +2422,7 @@ impl Prover<'_> {
             _ => ("std.arith.Ordered", "reach"),
         };
         let proved = op(protocol, law);
+        let sub = op("Sub", "sub").filter(|_| op("std.arith.Ring", "undo").is_some());
         let sort = self.s.infer(ty).ok();
         let level = sort.and_then(|t| match self.s.store().node(t) {
             Expr::Sort(l) => match self.s.store().level_node(l) {
@@ -2421,6 +2447,7 @@ impl Prover<'_> {
             level,
             add,
             mul,
+            sub,
             literal,
         })
     }
@@ -2546,6 +2573,64 @@ impl Prover<'_> {
         (made && self.s.is_def_eq(e, number).unwrap_or(false)).then_some(n)
     }
 
+    /// `s` as a `std.arith.Signed`, and the `Term` it takes away.
+    fn signed(&mut self, s: &Shape) -> (ExprId, ExprId) {
+        s.minus.unwrap_or_else(|| {
+            let whole = self.arith("Signed.Whole", &[s.up]);
+            (whole, self.number(0))
+        })
+    }
+
+    /// Where `a` or `b` has a difference, both as `Signed`, and the two sums
+    /// `std.arith.cross` moves a relation of them to.
+    fn crossed(&mut self, a: &Shape, b: &Shape) -> Option<([ExprId; 2], [ExprId; 2])> {
+        a.minus.or(b.minus)?;
+        let ((sa, da), (sb, db)) = (self.signed(a), self.signed(b));
+        let low = self.part("Plus", &[a.up, db]);
+        let high = self.part("Plus", &[b.up, da]);
+        Some(([sa, sb], [low, high]))
+    }
+
+    /// `e`, the operation `op` of `x` and `y`, as `std.arith.part` splits it.
+    fn joins(&mut self, op: Op, e: ExprId, [x, y]: [Shape; 2], ops: Ops) -> Shape {
+        let plain = x.minus.or(y.minus).is_none();
+        let (ctor, signed) = match op {
+            Op::Plus => ("Plus", "Signed.Total"),
+            Op::Times => ("Times", "Signed.Product"),
+            Op::Minus => ("Plus", "Signed.Minus"),
+        };
+        if plain && op != Op::Minus {
+            let up = self.joined(ctor, e, [x.up, y.up], ops);
+            return Shape { up, minus: None };
+        }
+        let ((sx, dx), (sy, dy)) = (self.signed(&x), self.signed(&y));
+        let (up, down) = match op {
+            Op::Plus => ([x.up, y.up], [dx, dy]),
+            Op::Minus => ([x.up, dy], [dx, y.up]),
+            Op::Times => {
+                let mut times = |a, b| self.part("Times", &[a, b]);
+                let up = [times(x.up, y.up), times(dx, dy)];
+                (up, [times(x.up, dy), times(dx, y.up)])
+            }
+        };
+        let (up, down) = (self.part("Plus", &up), self.part("Plus", &down));
+        let signed = self.arith(signed, &[sx, sy]);
+        Shape {
+            up,
+            minus: Some((signed, down)),
+        }
+    }
+
+    /// The operation an application of `head` is.
+    fn operation(ops: Ops, head: ExprId) -> Option<Op> {
+        match head {
+            h if h == ops.add => Some(Op::Plus),
+            h if h == ops.mul => Some(Op::Times),
+            h if Some(h) == ops.sub => Some(Op::Minus),
+            _ => None,
+        }
+    }
+
     /// The `Term` of `e`, `ctor` of `sides`: one number where both are, and
     /// `e` computes to it. The kernel then compares two literals at once; with
     /// a local in the term's atoms it would add them one unit at a time.
@@ -2572,25 +2657,25 @@ impl Prover<'_> {
 
     /// `e` as a `std.arith.Term` over `atoms`. A constructor application
     /// that is definitionally `x + 1` or `0` reads as that.
-    fn reflect(&mut self, g: &Goal, e: ExprId, ops: Ops, atoms: &mut Vec<ExprId>) -> Res<ExprId> {
+    fn reflect(&mut self, g: &Goal, e: ExprId, ops: Ops, atoms: &mut Vec<ExprId>) -> Res<Shape> {
+        let whole = |up| Shape { up, minus: None };
         let (head, args) = self.s.store().spine(e);
-        let op = [(ops.add, "Plus"), (ops.mul, "Times")];
-        if let (&[x, y], Some((_, ctor))) = (&args[..], op.iter().find(|o| o.0 == head)) {
+        if let (&[x, y], Some(op)) = (&args[..], Self::operation(ops, head)) {
             let x = self.reflect(g, x, ops, atoms)?;
             let y = self.reflect(g, y, ops, atoms)?;
-            return Ok(self.joined(ctor, e, [x, y], ops));
+            return Ok(self.joins(op, e, [x, y], ops));
         }
         if let Some(n) = self.numeral(e, ops) {
-            return Ok(self.part("Num", &[n]));
+            return Ok(whole(self.part("Num", &[n])));
         }
         match self.peano(e, ops) {
-            Some(None) => Ok(self.number(0)),
+            Some(None) => Ok(whole(self.number(0))),
             Some(Some(x)) => {
                 let x = self.reflect(g, x, ops, atoms)?;
-                let one = self.number(1);
-                Ok(self.part("Plus", &[x, one]))
+                let one = whole(self.number(1));
+                Ok(self.joins(Op::Plus, e, [x, one], ops))
             }
-            None => Ok(self.atom(e, atoms).0),
+            None => Ok(whole(self.atom(e, atoms).0)),
         }
     }
 
@@ -2697,8 +2782,9 @@ impl Prover<'_> {
         if let Some(floor) = self.member(g, ty, natural[0], natural[1]) {
             for (i, a) in atoms.iter().enumerate() {
                 let i_lit = self.lit(i as u128);
-                let atom = (self.part("Atom", &[i_lit]), Sum::atom(i));
-                let zero = (self.number(0), Sum::constant(0));
+                let whole = |up| Shape { up, minus: None };
+                let atom = (whole(self.part("Atom", &[i_lit])), Sum::atom(i));
+                let zero = (whole(self.number(0)), Sum::constant(0));
                 facts.push((zero, atom, self.s.store().app(floor, *a)));
             }
         }
@@ -2817,17 +2903,26 @@ impl Prover<'_> {
         // The conjunction of the facts, ending in `true == true`.
         let mut proof = self.is_true();
         let mut prop = self.s.store().apps(eq, &[boolean, tt, tt]);
+        let ctx = self.list(ops.level, ops.ty, atoms);
         for (l, h, x) in kept.iter().rev().map(|i| &facts[*i]) {
-            list = self.arith("Facts.Fact", &[l.0, h.0, list]);
-            let p = self.s.infer(*x);
+            let (x, [l, h]) = match self.crossed(&l.0, &h.0) {
+                None => (*x, [l.0.up, h.0.up]),
+                Some(([a, b], sums)) => (self.about(g, "raisedOf", ops, &[ctx, a, b, *x])?, sums),
+            };
+            list = self.arith("Facts.Fact", &[l, h, list]);
+            let p = self.s.infer(x);
             let p = self.kernel(g, p)?;
-            proof = self.s.store().apps(and_intro, &[p, prop, *x, proof]);
+            proof = self.s.store().apps(and_intro, &[p, prop, x, proof]);
             prop = self.s.store().apps(and, &[p, prop]);
         }
-        let ctx = self.list(ops.level, ops.ty, atoms);
         let refl = self.is_true();
-        let args = [ctx, low.0, high.0, cert, list, refl, proof];
-        let proof = self.about(g, "orderOf", ops, &args)?;
+        let crossed = self.crossed(&low.0, &high.0);
+        let [l, h] = crossed.map_or([low.0.up, high.0.up], |c| c.1);
+        let args = [ctx, l, h, cert, list, refl, proof];
+        let mut proof = self.about(g, "orderOf", ops, &args)?;
+        if let Some(([a, b], _)) = crossed {
+            proof = self.about(g, "loweredOf", ops, &[ctx, a, b, proof])?;
+        }
         match self.s.infer(proof) {
             Ok(_) => Ok(proof),
             Err(_) => Err(self.fail(g, "the kernel refuses the certificate `omega` found")),
@@ -2858,17 +2953,24 @@ impl Prover<'_> {
     }
 
     /// `x + 1`.
-    fn succ(&mut self, g: &Goal, (t, sum): Side) -> Res<Side> {
-        let one = self.number(1);
+    fn succ(&mut self, g: &Goal, (x, sum): Side) -> Res<Side> {
         let sum = sum.plus(&Sum::constant(1));
         let sum = sum.ok_or_else(|| self.fail(g, "`omega` meets a coefficient past 2^127"))?;
-        Ok((self.part("Plus", &[t, one]), sum))
+        let one = self.number(1);
+        let up = self.part("Plus", &[x.up, one]);
+        let minus = x.minus.map(|(s, d)| {
+            let (one, none) = (self.arith("Signed.Whole", &[one]), self.number(0));
+            let signed = self.arith("Signed.Total", &[s, one]);
+            (signed, self.part("Plus", &[d, none]))
+        });
+        Ok((Shape { up, minus }, sum))
     }
 
     /// `e` read linearly over `atoms`: a product needs a literal factor, and
     /// anything else is an atom.
     fn linear(&mut self, g: &Goal, e: ExprId, ops: Ops, atoms: &mut Vec<ExprId>) -> Res<Side> {
         let past = "`omega` meets a coefficient past 2^127";
+        let whole = |up| Shape { up, minus: None };
         let (head, args) = self.s.store().spine(e);
         let small = |s: &mut Self, x: ExprId| -> Option<(ExprId, i128)> {
             let n = s.numeral(x, ops)?;
@@ -2881,38 +2983,43 @@ impl Prover<'_> {
                 _ => None,
             }
         };
-        if let (true, &[x, y]) = (head == ops.add, &args[..]) {
-            let (x, y) = (
-                self.linear(g, x, ops, atoms)?,
-                self.linear(g, y, ops, atoms)?,
-            );
-            let sum = x.1.plus(&y.1).ok_or_else(|| self.fail(g, past))?;
-            return Ok((self.joined("Plus", e, [x.0, y.0], ops), sum));
-        }
-        if let (true, &[x, y]) = (head == ops.mul, &args[..]) {
-            for (k, x, left) in [(x, y, true), (y, x, false)] {
-                let Some((n, k)) = small(self, k) else {
-                    continue;
-                };
+        match (&args[..], Self::operation(ops, head)) {
+            (&[x, y], Some(op @ (Op::Plus | Op::Minus))) => {
                 let x = self.linear(g, x, ops, atoms)?;
-                let n = self.part("Num", &[n]);
-                let sum = x.1.times(k).ok_or_else(|| self.fail(g, past))?;
-                let sides = if left { [n, x.0] } else { [x.0, n] };
-                return Ok((self.joined("Times", e, sides, ops), sum));
+                let y = self.linear(g, y, ops, atoms)?;
+                let sum = match op {
+                    Op::Minus => x.1.minus(&y.1).map(Sum),
+                    _ => x.1.plus(&y.1),
+                };
+                let sum = sum.ok_or_else(|| self.fail(g, past))?;
+                return Ok((self.joins(op, e, [x.0, y.0], ops), sum));
             }
+            (&[x, y], Some(Op::Times)) => {
+                for (k, x, left) in [(x, y, true), (y, x, false)] {
+                    let Some((n, k)) = small(self, k) else {
+                        continue;
+                    };
+                    let x = self.linear(g, x, ops, atoms)?;
+                    let n = whole(self.part("Num", &[n]));
+                    let sum = x.1.times(k).ok_or_else(|| self.fail(g, past))?;
+                    let sides = if left { [n, x.0] } else { [x.0, n] };
+                    return Ok((self.joins(Op::Times, e, sides, ops), sum));
+                }
+            }
+            _ => {}
         }
         if let Some((n, k)) = small(self, e) {
-            return Ok((self.part("Num", &[n]), Sum::constant(k)));
+            return Ok((whole(self.part("Num", &[n])), Sum::constant(k)));
         }
         match self.peano(e, ops) {
-            Some(None) => Ok((self.number(0), Sum::constant(0))),
+            Some(None) => Ok((whole(self.number(0)), Sum::constant(0))),
             Some(Some(x)) => {
                 let x = self.linear(g, x, ops, atoms)?;
                 self.succ(g, x)
             }
             None => {
                 let (t, i) = self.atom(e, atoms);
-                Ok((t, Sum::atom(i)))
+                Ok((whole(t), Sum::atom(i)))
             }
         }
     }
