@@ -1,0 +1,35 @@
+kind: pr
+head: std-arith-ring-omega
+base: main
+title: ring, omega and decide rest on std/arith, proved in Vyrn
+
+`ring`, `omega` and `decide` now rest on std/arith, whose theorems are proved in Vyrn, and the two sections of Logic.lean they used are deleted.
+
+## What changed
+
+- 5116439: a type that holds a `Nat` inside it exists only in proofs. `Program::logic_type` reads each declaration, recursive types included, where it looked only at a type's name and arguments. Witness: tests/check/a_type_over_a_nat_exists_only_in_proofs.vyrn.
+- de0481e: std/arith proves `ringOf` (one normal form of polynomials) and `orderOf` (an order certificate), using neither tactic. `a < b` in the logic is `less(a, b) == true` by the type's own `Ord` impl. `prove.image` is std/arith proved from source over `base.image`; `base.ndjson` replaces `prove.ndjson`.
+- de0481e, in the trusted kernel: std/logic's `+`, `*`, `==` and `<` compute on literals, once `Env::add` finds that their definitions satisfy the operations' equations. nanoda has no such rule and accepts the same exports.
+- The last commit closes a hole found in review: a constructor could take the name of an operation the kernel computes, and the kernel then proved `C 1 2 = C 2 1`. Lean's names had the same hole on main. Witness: `a_constructor_takes_no_name_the_kernel_computes`.
+
+## Numbers
+
+| | before | after |
+|---|---|---|
+| Logic.lean, lines | 4,616 | 4,361 |
+| Init constants in the exports | 2,603 | 2,471 |
+| tactics' export | 6.1 MB | 126 KB |
+| prove.image | 681 KB | 44 KB |
+| declarations examples/linear.vyrn closes over | 1,674 | 181 |
+| refusals lost / gained | | none |
+| corpus roots moved | | 1 of 2,009, in the wording of its goals (named in the Corpus-Moves trailer) |
+
+Allocations of `vyrn check`: linear -73.8%, oddsum -68.7%, branch -67.3%, isort -61.0%, structural -52.8%, reverse -25.6%. No root of 282 grows by more than 0.06%.
+
+## Gates
+
+- [x] `cargo fmt --all --check`
+- [x] CI gate green on 2e9c7af (dispatch run 51502522010), before the last commit
+- [x] `cargo nextest run --release -p vyrn-logic` with the last commit (25/25)
+- [ ] this PR's CI and Site
+- [x] corpus diff against main: the one moved root above and three new ones
