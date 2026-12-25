@@ -23,6 +23,9 @@ compiler/vyrn-cli/tests/check/a_split_reads_a_field_its_arm_binds.vyrn	exported	
 compiler/vyrn-cli/tests/check/a_strings_eq_and_hash_are_lawful.vyrn	exported	2	37	55
 compiler/vyrn-cli/tests/check/a_tactic_names_its_own_modules_function_first.vyrn	exported	1	5	13
 compiler/vyrn-cli/tests/check/a_theorem_cites_a_theorem_an_imported_impl_proves.vyrn	exported	2	13	23
+compiler/vyrn-cli/tests/check/a_theorem_is_cited_by_the_name_its_import_binds.vyrn	exported	4	114	138
+compiler/vyrn-cli/tests/check/a_theorem_is_cited_by_the_name_its_import_binds_lib.vyrn	exported	3	107	131
+compiler/vyrn-cli/tests/check/a_theorem_no_import_names_is_refused.vyrn	refused	-	-	-
 compiler/vyrn-cli/tests/check/a_theorem_over_a_decided_type_applies_at_a_type_of_its_own_equality.vyrn	exported	2	12	22
 compiler/vyrn-cli/tests/check/a_theorem_quantifies_over_a_fixed_width_integer.vyrn	exported	7	16	27
 compiler/vyrn-cli/tests/check/a_theorem_reads_a_function_parameter_a_lambda_and_a_forall.vyrn	exported	2	173	203
@@ -34,6 +37,7 @@ compiler/vyrn-cli/tests/check/a_type_over_a_nat_exists_only_in_proofs.vyrn	expor
 compiler/vyrn-cli/tests/check/a_type_without_the_laws_gets_no_theorem_under_the_bound.vyrn	refused	-	-	-
 compiler/vyrn-cli/tests/check/a_user_protocol_gives_its_theorems_proof.vyrn	exported	1	7	17
 compiler/vyrn-cli/tests/check/a_word_that_is_no_tactic_is_refused.vyrn	refused	-	-	-
+compiler/vyrn-cli/tests/check/an_import_of_a_theorem_is_held_to_its_export.vyrn	refused	-	-	-
 compiler/vyrn-cli/tests/check/an_insertion_sort_that_drops_a_value_is_no_permutation.vyrn	refused	-	-	-
 compiler/vyrn-cli/tests/check/an_insertion_sort_with_its_comparison_swapped_is_not_sorted.vyrn	refused	-	-	-
 compiler/vyrn-cli/tests/check/an_int64s_hash_respects_its_eq.vyrn	exported	1	23	36

@@ -502,9 +502,17 @@ fn main() -> Int64 {
 ";
     std::fs::write(dir.join("made.vyrn"), made).unwrap();
     std::fs::write(dir.join("main.vyrn"), main).unwrap();
-    let ran = common::vyrn().arg("run").arg(dir.join("main.vyrn")).output();
+    let ran = common::vyrn()
+        .arg("run")
+        .arg(dir.join("main.vyrn"))
+        .output();
     let ran = ran.expect("vyrn runs");
-    assert_eq!(common::norm(&ran.stdout), "1\n", "{}", common::norm(&ran.stderr));
+    assert_eq!(
+        common::norm(&ran.stdout),
+        "1\n",
+        "{}",
+        common::norm(&ran.stderr)
+    );
 }
 
 /// Fuel metering: without it a runaway generator hangs the editor. A
