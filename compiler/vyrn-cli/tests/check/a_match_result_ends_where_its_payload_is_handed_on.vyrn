@@ -1,0 +1,9 @@
+type S = enum { M(String), Z }
+fn eat(s: consume S) -> Int64 { return 1 }
+fn len(s: consume String) -> Int64 { return s.byteLength }
+fn f(s: consume S) -> String {
+    let r = match s { M(t) => t, Z => "z" }
+    let n = match s { M(t) => len(t), Z => 0 }
+    return r + "\{n}"
+}
+fn main() -> Int64 { return f(M("m" + "1")).byteLength }

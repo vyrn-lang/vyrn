@@ -2104,12 +2104,29 @@ pub fn coercible(from: &Type, to: &Type, types: &dyn Decls) -> bool {
 /// spellings (an alias, a validated scalar, transformer sugar) register and
 /// dispatch as one synthesized enum. It decides which constructions a dispatcher
 /// covers; a second grouping would leave a dispatcher missing a variant.
+///
+/// A type that refers to itself is written out once, and its name stands where it
+/// comes again.
 pub fn normalize_fn_sig(t: &Type, types: &HashMap<String, TypeDecl>) -> Type {
-    let norm = |x: &Type| normalize_fn_sig(x, types);
-    match resolve(t, types) {
-        Type::Fn(ps, r) => Type::Fn(ps.iter().map(norm).collect(), Box::new(norm(&r))),
-        ref arr_ty if let Some(i) = arr_ty.array_of() => Type::array(norm(&i)),
-        ref map_ty if let Some((k, v)) = map_ty.map_of() => Type::map(norm(&k), norm(&v)),
+    normalize_in(t, types, None)
+}
+
+/// The declared types [`normalize_in`] is inside, as they resolve, innermost first.
+struct Inside<'a>(&'a Type, Option<&'a Inside<'a>>);
+
+fn normalize_in(t: &Type, types: &HashMap<String, TypeDecl>, inside: Option<&Inside<'_>>) -> Type {
+    let resolved = resolve(t, types);
+    let here = Inside(&resolved, inside);
+    let named = matches!(t, Type::Named(_) | Type::App(Head::Decl(_), _));
+    if named && std::iter::successors(inside, |i| i.1).any(|i| *i.0 == resolved) {
+        return t.clone();
+    }
+    let inside = if named { Some(&here) } else { inside };
+    let norm = |x: &Type| normalize_in(x, types, inside);
+    match &resolved {
+        Type::Fn(ps, r) => Type::Fn(ps.iter().map(norm).collect(), Box::new(norm(r))),
+        arr_ty if let Some(i) = arr_ty.array_of() => Type::array(norm(i)),
+        map_ty if let Some((k, v)) = map_ty.map_of() => Type::map(norm(k), norm(v)),
         // Every sum, `Option` and `Result` included. Payloads normalize too, or
         // a sum registers under a spelling the dispatcher does not look up.
         Type::Enum(vs) => Type::Enum(
@@ -2130,7 +2147,7 @@ pub fn normalize_fn_sig(t: &Type, types: &HashMap<String, TypeDecl>) -> Type {
         ),
         t => match t.as_inline() {
             Some((Intrinsic::ArrayN, i, n)) => Type::inline(Intrinsic::ArrayN, norm(i), n),
-            _ => t,
+            _ => t.clone(),
         },
     }
 }

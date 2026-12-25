@@ -15,12 +15,16 @@ use vyrn_frontend::core::Name;
 use vyrn_frontend::core::Spelled;
 use vyrn_frontend::diagnostics::Fix;
 
-use super::{Alias, By, Own, Taker};
+use super::{Alias, By, Own, Sources, Taker};
 
 /// What consumed a name, for a refusal's wording only: the line, the taker,
 /// where the reader spelled the name there, and the edit that copies it
 /// there, none after a prefix `consume`.
 pub(super) type Taken = (usize, By, Taker, Option<Spelled>, Option<Fix>);
+
+/// The write that ended an alias, for the refusal of a later read: the line, the
+/// place written and the place the alias read.
+pub(super) type Dead = (usize, String, String);
 
 /// Where a hole was taken: `(name, path, line, the edits that copy the path
 /// in the take's place)`.
@@ -77,12 +81,11 @@ pub(super) struct State {
     holes: Table<Vec<String>>,
     /// Where each hole was taken, appended in this layer. Wording only.
     taken_at: Vec<HoleTaken>,
-    /// For an alias whose place was written: the line and the place. A later
-    /// read is refused.
-    dead: Table<(usize, String)>,
+    /// For an alias whose place was written. A later read is refused.
+    dead: Table<Dead>,
     /// What each alias reads, set by the `let` that reads the place or the
     /// store that rebinds a borrow's binding.
-    alias: Table<Alias>,
+    alias: Table<Sources>,
     /// The path returned, broke, continued or trapped: it reaches no join.
     pub(super) ended: bool,
 }
@@ -268,33 +271,63 @@ impl State {
             .find_map(|s| (s.taken_at.iter().rev()).find(|(h, p, ..)| *h == n && p == path))
     }
 
-    pub(super) fn dead(&self, n: Name) -> Option<&(usize, String)> {
+    pub(super) fn dead(&self, n: Name) -> Option<&Dead> {
         self.get(|s| &s.dead, n)
     }
 
-    pub(super) fn set_dead(&mut self, n: Name, d: Option<(usize, String)>) {
+    pub(super) fn set_dead(&mut self, n: Name, d: Option<Dead>) {
         if d.is_some() || self.dead(n).is_some() {
             self.dead.put(self.parent.is_none(), n, d);
         }
     }
 
+    /// The place `n` reads; of several, the first edge's, which a refusal names.
     pub(super) fn alias(&self, n: Name) -> Option<&Alias> {
+        self.reads(n).map(|r| &r.first)
+    }
+
+    /// Every place `n` may read.
+    pub(super) fn reads(&self, n: Name) -> Option<&Sources> {
         self.get(|s| &s.alias, n)
     }
 
-    pub(super) fn set_alias(&mut self, n: Name, a: Option<Alias>) {
-        if a.is_some() || self.alias(n).is_some() {
-            self.alias.put(self.parent.is_none(), n, a);
+    pub(super) fn set_alias(&mut self, n: Name, reads: Option<Sources>) {
+        if reads.is_some() || self.alias(n).is_some() {
+            self.alias.put(self.parent.is_none(), n, reads);
         }
     }
 
-    /// Every alias, in no fixed order: each layer's entries that no closer
-    /// layer shadows.
+    /// Adds to `n` each place it reads in `other` that no place it reads here
+    /// covers. A loop only extends a path, so its walk ends. Returns whether one
+    /// was added.
+    fn add_reads(&mut self, n: Name, other: &State) -> bool {
+        let Some(theirs) = other.reads(n) else {
+            return false;
+        };
+        let Some(ours) = self.reads(n) else {
+            self.set_alias(n, Some(theirs.clone()));
+            return true;
+        };
+        let held =
+            |a: &&Alias| (ours.iter()).any(|b| b.root == a.root && super::covers(b.at(), a.at()));
+        let new: Vec<Alias> = theirs.iter().filter(|a| !held(a)).cloned().collect();
+        if new.is_empty() {
+            return false;
+        }
+        let mut reads = ours.clone();
+        reads.more.extend(new);
+        self.set_alias(n, Some(reads));
+        true
+    }
+
+    /// Every alias and a place it reads, in no fixed order: each layer's
+    /// entries that no closer layer shadows.
     pub(super) fn aliases(&self) -> impl Iterator<Item = (Name, &Alias)> {
         (self.layers().enumerate()).flat_map(move |(i, s)| {
-            (s.alias.0.iter()).filter_map(move |(n, a)| {
+            (s.alias.0.iter()).flat_map(move |(n, reads)| {
                 let shadowed = self.layers().take(i).any(|c| c.alias.get(*n).is_some());
-                Some((*n, a.as_ref().filter(|_| !shadowed)?))
+                let reads = reads.as_ref().filter(|_| !shadowed);
+                (reads.into_iter().flat_map(Sources::iter)).map(|a| (*n, a))
             })
         })
     }
@@ -317,7 +350,7 @@ impl State {
         out
     }
 
-    /// Adds every alias and dead alias `other` has and `self` lacks: an alias
+    /// Adds every place an alias reads in `other` and every dead alias: one
     /// ended or bound on any edge of a join is so after it.
     pub(super) fn merge_aliases(&mut self, other: &State) {
         for n in self.touched(other, |s, out| out.extend(s.dead.keys())) {
@@ -327,15 +360,13 @@ impl State {
             }
         }
         for n in self.touched(other, |s, out| out.extend(s.alias.keys())) {
-            if let (None, Some(a)) = (self.alias(n), other.alias(n)) {
-                let a = a.clone();
-                self.set_alias(n, Some(a));
-            }
+            self.add_reads(n, other);
         }
     }
 
-    /// Widens a loop's entry by the back edge `at`: `Static` to `Held`, and
-    /// an alias ended there stays ended. Returns whether anything changed.
+    /// Widens a loop's entry by the back edge `at`: `Static` to `Held`, an alias
+    /// ended there stays ended, and an alias of the entry reads what it reads
+    /// there. Returns whether anything changed.
     pub(super) fn widen(&mut self, at: &State) -> bool {
         let mut changed = false;
         for n in self.touched(at, |s, out| out.extend(s.held.keys())) {
@@ -350,6 +381,10 @@ impl State {
                 self.set_dead(n, Some(d));
                 changed = true;
             }
+        }
+        let entry = |n: &Name| self.alias(*n).is_some();
+        for n in self.touched(at, |s, out| out.extend(s.alias.keys().filter(entry))) {
+            changed |= self.add_reads(n, at);
         }
         changed
     }
