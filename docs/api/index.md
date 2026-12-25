@@ -28,6 +28,8 @@
 - [std/hash](std/hash.md) — Non-cryptographic byte hashing, and SHA-1 for the
 - [std/hints](std/hints.md) — Policy for checking libraries: per-project rule levels and per-line waivers.
 - [std/html](std/html.md) — The view tree and its string renderer. A view is a pure function
+- [std/htmldiff](std/htmldiff.md) — The edits that turn one view tree into another: what `std/dom` sends the browser after
+- [std/htmljson](std/htmljson.md) — A view tree as the JSON that `web/vyrn-dom.js` builds: the answer of a page to a browser
 - [std/htmlspec](std/htmlspec.md) — What HTML allows: its elements, their attributes and what each may hold.
 - [std/http](std/http.md) — The REST projection: hand-written routes over the same
 - [std/http.editor](std/http.editor.md) — Editor support for the generators `std/http` exports.
