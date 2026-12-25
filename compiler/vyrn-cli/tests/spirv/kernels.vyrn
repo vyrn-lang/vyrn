@@ -175,6 +175,16 @@ fn ordered(xs: read Array<Float32>, a: Float32, i: Int64) -> UInt8 {
     return bits
 }
 
+/// A literal that is a local's first value, and one under a sign.
+fn largest(xs: read Array<Float32>, i: Int32) -> Float32 {
+    let mut m: Float32 = 0.0
+    for x in xs {
+        if x > m { m = x }
+    }
+    if m == 0.0 { return -0.5 }
+    return m
+}
+
 /// No kernel: Vulkan allows a quotient an error.
 fn ratio(a: Float32, i: Int64) -> Float32 {
     return a / Float32(i)

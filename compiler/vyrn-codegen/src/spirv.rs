@@ -940,12 +940,13 @@ impl<'m, 'p> Frame<'m, 'p> {
         Ok((id, s))
     }
 
-    /// The type of `v`; a literal number has none of its own.
+    /// The type of `v`. A literal integer has none of its own, and a kernel holds one float.
     fn type_of(&self, v: &Val) -> Result<Option<Scalar>, String> {
         match v {
             Val::Name(n) => (self.m.scalar(&self.body()?.0.names[n.index()].ty)).map(Some),
             Val::Lit(Lit::Bool(_)) => Ok(Some(Scalar::Bool)),
-            Val::Lit(Lit::Int(_) | Lit::Byte(_) | Lit::Float(_)) => Ok(None),
+            Val::Lit(Lit::Float(_)) => Ok(Some(Scalar::Float32)),
+            Val::Lit(Lit::Int(_) | Lit::Byte(_)) => Ok(None),
             Val::Lit(_) => Err("a literal no kernel holds".into()),
         }
     }
