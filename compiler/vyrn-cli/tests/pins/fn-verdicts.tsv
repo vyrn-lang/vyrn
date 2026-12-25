@@ -554,7 +554,7 @@ examples/fullstack/client/boot.vyrn	vyrnView	no, it calls `derive$json$jsonEncod
 examples/fullstack/client/boot.vyrn	main	yes	yes, emulated Int64
 examples/fullstack/server.vyrn	handle	no, it calls `route`, which is not trap-free	no, its effect set is alloc, module-state, trap
 examples/fullstack/server.vyrn	main	no, it calls `handle`, which is not trap-free	no, its effect set is alloc, write-output, module-state, trap
-examples/fullstack/server/api/users.http.vyrn	routes	no, it calls `byId`, which is not trap-free	no, its effect set is alloc, module-state, trap
+examples/fullstack/server/api/users.http.vyrn	routes	no, it calls `byId`, which is not trap-free	no, its effect set is alloc, trap
 examples/fullstack/server/api/users.vyrn	byId	yes	no, its effect set is alloc
 examples/fullstack/server/api/users.vyrn	create	yes	no, its effect set is alloc
 examples/fullstack/server/api/users.vyrn	del	yes	no, its effect set is alloc
@@ -1080,8 +1080,8 @@ examples/pages/items/index.vyrn	page	yes	no, its effect set is alloc
 examples/pages/users/[id].vyrn	data	yes	no, its effect set is alloc
 examples/pages/users/[id].vyrn	fetchUser	yes	no, its effect set is alloc
 examples/pages/users/[id].vyrn	page	yes	no, its effect set is alloc
-examples/pagesdemo.vyrn	show	no, it calls `route`, which is not trap-free	no, its effect set is alloc, write-output, module-state, trap
-examples/pagesdemo.vyrn	main	no, it calls `show`, which is not trap-free	no, its effect set is alloc, write-output, module-state, trap
+examples/pagesdemo.vyrn	show	no, it calls `route`, which is not trap-free	no, its effect set is alloc, write-output, trap
+examples/pagesdemo.vyrn	main	no, it calls `show`, which is not trap-free	no, its effect set is alloc, write-output, trap
 examples/part_of_a_temporary.vyrn	pair	yes	no, its effect set is alloc
 examples/part_of_a_temporary.vyrn	other	yes	no, its effect set is alloc
 examples/part_of_a_temporary.vyrn	line	yes	no, its effect set is alloc
@@ -2676,29 +2676,29 @@ std/http.editor.vyrn	vyrnSymbolMapsHttp	yes	no, the result is String, not an int
 std/http.vyrn	httpNoRun	yes	no, `req` is Request, not an integer, Bool or a read array of one
 std/http.vyrn	httpNoWhole	yes	no, `req` is Request, not an integer, Bool or a read array of one
 std/http.vyrn	httpNeverMissing	yes	no, `why` is String, not an integer, Bool or a read array of one
-std/http.vyrn	httpRoute	no, it calls `httpTidy`, which is not trap-free	no, its effect set is alloc, module-state, trap
-std/http.vyrn	httpCopy	yes	no, its effect set is alloc, module-state
+std/http.vyrn	httpRoute	no, it calls `httpTidy`, which is not trap-free	no, its effect set is alloc, trap
+std/http.vyrn	httpCopy	yes	no, its effect set is alloc
 std/http.vyrn	httpTidy	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
-std/http.vyrn	GET	yes	no, its effect set is alloc, module-state
-std/http.vyrn	POST	yes	no, its effect set is alloc, module-state
-std/http.vyrn	PUT	yes	no, its effect set is alloc, module-state
-std/http.vyrn	PATCH	yes	no, its effect set is alloc, module-state
-std/http.vyrn	DELETE	yes	no, its effect set is alloc, module-state
-std/http.vyrn	httpWithMethod	yes	no, its effect set is alloc, module-state
-std/http.vyrn	surface	no, it calls `httpTidy`, which is not trap-free	no, its effect set is alloc, module-state, trap
-std/http.vyrn	sse	no, it calls `httpTidy`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/http.vyrn	GET	yes	no, its effect set is alloc
+std/http.vyrn	POST	yes	no, its effect set is alloc
+std/http.vyrn	PUT	yes	no, its effect set is alloc
+std/http.vyrn	PATCH	yes	no, its effect set is alloc
+std/http.vyrn	DELETE	yes	no, its effect set is alloc
+std/http.vyrn	httpWithMethod	yes	no, its effect set is alloc
+std/http.vyrn	surface	no, it calls `httpTidy`, which is not trap-free	no, its effect set is alloc, trap
+std/http.vyrn	httpEvents	no, it calls `httpTidy`, which is not trap-free	no, its effect set is alloc, trap
 std/http.vyrn	event	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, trap
 std/http.vyrn	sseOneLine	yes	no, its effect set is alloc
-std/http.vyrn	ws	no, it calls `httpTidy`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/http.vyrn	httpSocket	no, it calls `httpTidy`, which is not trap-free	no, its effect set is alloc, trap
 std/http.vyrn	httpWsGuid	yes	no, the result is String, not an integer, Bool or a read array of one
-std/http.vyrn	httpOpenSocket	no, it calls `httpFeed`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/http.vyrn	httpOpenSocket	no, it calls `httpStart`, which is not trap-free	no, its effect set is alloc, trap
 std/http.vyrn	httpTokenAsOffered	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
 std/http.vyrn	httpHasToken	no, it calls `httpTokenAsOffered`, which is not trap-free	no, its effect set is alloc, trap
-std/http.vyrn	httpSocketRoute	no, it calls `httpRoute`, which is not trap-free	no, its effect set is alloc, module-state, trap
-std/http.vyrn	httpSocketMatch	no, it calls `httpMatch`, which is not trap-free	no, its effect set is alloc, module-state, trap
-std/http.vyrn	httpLiveRoute	no, it calls `httpRoute`, which is not trap-free	no, its effect set is alloc, module-state, trap
-std/http.vyrn	httpOpen	no, it calls `httpFeed`, which is not trap-free	no, its effect set is alloc, module-state, trap
-std/http.vyrn	httpFeed	no, it calls a function value	no, its effect set is alloc, module-state
+std/http.vyrn	httpSocketRoute	no, it calls `httpRoute`, which is not trap-free	no, its effect set is alloc, trap
+std/http.vyrn	httpSocketMatch	no, it calls `httpMatch`, which is not trap-free	no, its effect set is alloc, trap
+std/http.vyrn	httpLiveRoute	no, it calls `httpRoute`, which is not trap-free	no, its effect set is alloc, trap
+std/http.vyrn	httpOpen	no, it calls `httpStart`, which is not trap-free	no, its effect set is alloc
+std/http.vyrn	httpStart	no, it calls a function value	no, it is not trap-free
 std/http.vyrn	httpLastEventId	yes	no, its effect set is alloc
 std/http.vyrn	mount	no, it calls `httpCheckMount`, which is not trap-free	no, its effect set is alloc, module-state, trap
 std/http.vyrn	httpInvoke	no, it calls a function value	no, it is not trap-free
@@ -2730,7 +2730,7 @@ std/http.vyrn	httpIsUrl	no, it calls `httpPathOnly`, which is not trap-free	no, 
 std/http.vyrn	httpPathOnly	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
 std/http.vyrn	httpIsPlaceholder	yes	no, `seg` is String, not an integer, Bool or a read array of one
 std/http.vyrn	httpPlaceholderName	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
-std/http.vyrn	httpLiveMatch	no, it calls `httpMatch`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/http.vyrn	httpLiveMatch	no, it calls `httpMatch`, which is not trap-free	no, its effect set is alloc, trap
 std/http.vyrn	httpCheckMount	no, it calls `panic`	no, its effect set is alloc, module-state, trap
 std/http.vyrn	httpSelfShadow	no, it calls `httpSubsumes`, which is not trap-free	no, its effect set is alloc, trap
 std/http.vyrn	httpSubsumes	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
@@ -2750,18 +2750,18 @@ std/http.vyrn	httpProcedure	no, it keeps an index check	no, its effect set is al
 std/http.vyrn	http	no, it calls `validateContract`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 std/http.vyrn	httpModule	no, it calls `httpBasePath`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 std/http.vyrn	mountedRows	yes	no, its effect set is alloc
-std/http.vyrn	Route*Int64.cacheFor	yes	no, its effect set is alloc, module-state
-std/http.vyrn	Route.etag	yes	no, its effect set is alloc, module-state
-std/http.vyrn	Route*String.lastModified	yes	no, its effect set is alloc, module-state
-std/http.vyrn	Route*String.vary	yes	no, its effect set is alloc, module-state
-std/http.vyrn	Route*Int64.status	yes	no, its effect set is alloc, module-state
-std/http.vyrn	Route*String.createdAt	yes	no, its effect set is alloc, module-state
-std/http.vyrn	Route*IsMissing.notFoundWhen	yes	no, its effect set is alloc, module-state
-std/http.vyrn	Live*Int64.retryAfter	yes	no, its effect set is alloc, module-state
-std/http.vyrn	Live.resumable	yes	no, its effect set is alloc, module-state
-std/http.vyrn	Socket*Int64.closeCode	yes	no, its effect set is alloc, module-state
-std/http.vyrn	Socket*String.subprotocol	yes	no, its effect set is alloc, module-state
-std/http.vyrn	Socket*Int64.maxFrame	yes	no, its effect set is alloc, module-state
+std/http.vyrn	Route*Int64.cacheFor	yes	no, its effect set is alloc
+std/http.vyrn	Route.etag	yes	no, its effect set is alloc
+std/http.vyrn	Route*String.lastModified	yes	no, its effect set is alloc
+std/http.vyrn	Route*String.vary	yes	no, its effect set is alloc
+std/http.vyrn	Route*Int64.status	yes	no, its effect set is alloc
+std/http.vyrn	Route*String.createdAt	yes	no, its effect set is alloc
+std/http.vyrn	Route*IsMissing.notFoundWhen	yes	no, its effect set is alloc
+std/http.vyrn	Live*Int64.retryAfter	yes	no, its effect set is alloc
+std/http.vyrn	Live.resumable	yes	no, its effect set is alloc
+std/http.vyrn	Socket*Int64.closeCode	yes	no, its effect set is alloc
+std/http.vyrn	Socket*String.subprotocol	yes	no, its effect set is alloc
+std/http.vyrn	Socket*Int64.maxFrame	yes	no, its effect set is alloc
 std/http1.vyrn	headLimit	yes	yes, emulated Int64
 std/http1.vyrn	bodyLimit	yes	yes, emulated Int64
 std/http1.vyrn	malformed	yes	no, its effect set is alloc
@@ -3057,6 +3057,8 @@ std/jsonread.vyrn	parseJson	no, it calls `parseValue`, which is not trap-free	no
 std/jsonread.vyrn	parseOr	no, it calls `parseJson`, which is not trap-free	no, its effect set is alloc
 std/jsonread.vyrn	parseErr	no, it calls `parseJson`, which is not trap-free	no, its effect set is alloc
 std/jsonread.vyrn	nest	yes	no, its effect set is alloc
+std/live.vyrn	sse	no, it calls `httpEvents`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/live.vyrn	ws	no, it calls `httpSocket`, which is not trap-free	no, its effect set is alloc, module-state, trap
 std/math.vyrn	min	yes	yes, emulated Int64
 std/math.vyrn	max	yes	yes, emulated Int64
 std/math.vyrn	abs	yes	yes, emulated Int64

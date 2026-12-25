@@ -1619,7 +1619,7 @@ examples/autorelease.vyrn	0	cbf29ce484222325	20	16	da646347ff730d00
 examples/autovalidate.vyrn	0	cbf29ce484222325	20	17	425ac9d84e1f1958
 examples/benching.vyrn	0	cbf29ce484222325	20	17	50567404e0db31f3
 examples/bin/client/boot.vyrn	0	cbf29ce484222325	20	16	63e703405a967288
-examples/bin/server/api/pastes.http.vyrn	0	cbf29ce484222325	20	18	a784f35b8ac766cd
+examples/bin/server/api/pastes.http.vyrn	0	cbf29ce484222325	20	17	f02b0940eb00930f
 examples/bin/server/api/pastes.vyrn	0	cbf29ce484222325	20	13	43f07f82b58b2c33
 examples/bin/server/persist.vyrn	0	cbf29ce484222325	20	17	f99cd27834ba893d
 examples/bin/server/routes/raw/[id].vyrn	0	cbf29ce484222325	20	20	cea28cda1d3cda9d
@@ -2108,7 +2108,7 @@ std/hints.vyrn	0	cbf29ce484222325	20	17	7d183f1a6a535360
 std/html.vyrn	0	cbf29ce484222325	20	19	b9fac022c7087df9
 std/htmlspec.vyrn	0	cbf29ce484222325	20	20	be2d9c67de8d8a0e
 std/http.editor.vyrn	0	cbf29ce484222325	20	14	d94eb8ddc1ec1648
-std/http.vyrn	0	cbf29ce484222325	20	17	06092d97e2e9bdce
+std/http.vyrn	0	cbf29ce484222325	20	17	8d63beea137b5b31
 std/http1.vyrn	0	cbf29ce484222325	20	17	eb20f07308d22de5
 std/i18n.vyrn	0	cbf29ce484222325	20	18	eefa2e6bcda57bb1
 std/icons.vyrn	0	cbf29ce484222325	20	18	5ae37b6d2c018431
@@ -2123,6 +2123,7 @@ std/jsondec.vyrn	0	cbf29ce484222325	20	16	5d67b31b82c8bed4
 std/jsonread.vyrn	0	cbf29ce484222325	20	19	088431349d566aa3
 std/keys.vyrn	0	cbf29ce484222325	20	17	fbff8d467bcd9bd3
 std/lawful.vyrn	0	cbf29ce484222325	20	18	e8c21ad78baf72d9
+std/live.vyrn	0	cbf29ce484222325	20	18	45ec6363f44b4b55
 std/log.vyrn	0	cbf29ce484222325	20	18	0bca4979b5b39ecf
 std/logic.vyrn	0	cbf29ce484222325	20	20	6d6ae05312e3a430
 std/map.vyrn	0	cbf29ce484222325	20	20	1b48140c6cb728c1

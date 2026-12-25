@@ -153,9 +153,9 @@ http	PUT
 http	PATCH
 http	DELETE
 http	surface
-http	sse
+http	httpEvents
 http	event
-http	ws
+http	httpSocket
 http	mount
 http	httpInput
 http	http
@@ -266,6 +266,8 @@ jsonread	admitJsonKey
 jsonread	refuseJsonDuplicate
 jsonread	skipJsonValue
 jsonread	parseJson
+live	sse
+live	ws
 log	Logger.trace
 log	Logger.debug
 log	Logger.info
