@@ -5969,7 +5969,7 @@ impl<'a> Checker<'a> {
     /// enum: a lone name binds, so the reader who meant the variant would take
     /// every value.
     fn bind_payload(&self, scope: &mut Scope, b: &Binder, ty: Type) -> Result<(), Diagnostic> {
-        if let Type::Enum(evs) = self.base(&ty) {
+        if let Type::Enum(evs) = &*crate::types::resolved(&ty, self) {
             if evs
                 .iter()
                 .any(|v| self.spellings.written(&v.name) == b.name)
