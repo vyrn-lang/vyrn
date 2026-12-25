@@ -1713,6 +1713,13 @@ examples/statemod/trace.vyrn	mark	yes	no, its effect set is write-output
 examples/storage.vyrn	config	no, it calls `derive$jsondec$jsonDecoders$tcfed6fa2bea6a177`, which is not trap-free	no, its effect set is alloc
 examples/storage.vyrn	describe	yes	no, its effect set is alloc
 examples/storage.vyrn	main	no, it calls `loadFile`, which is not trap-free	no, its effect set is alloc, write-output, fs-read, fs-write, random, trap
+examples/storefromarms.vyrn	pair	yes	no, its effect set is alloc
+examples/storefromarms.vyrn	join	yes	no, its effect set is alloc
+examples/storefromarms.vyrn	shorter	yes	no, its effect set is alloc
+examples/storefromarms.vyrn	bounded	yes	no, its effect set is alloc
+examples/storefromarms.vyrn	fill	yes	no, its effect set is alloc
+examples/storefromarms.vyrn	kept	yes	no, its effect set is alloc
+examples/storefromarms.vyrn	main	yes	no, its effect set is alloc, write-output, module-state
 examples/stream.vyrn	feed	yes	no, its effect set is alloc
 examples/stream.vyrn	relay	yes	no, its effect set is alloc
 examples/stream.vyrn	total	yes	no, `s` is Stream<Int64>, not an integer, Bool or a read array of one

@@ -2021,6 +2021,7 @@ examples/statemod/store.vyrn	0	cbf29ce484222325	20	13	b149b01c42b80738
 examples/statemod/trace.vyrn	0	cbf29ce484222325	20	16	5d98737cf3e7363f
 examples/statemod.vyrn	0	cbf29ce484222325	20	19	37e1a358ad20dabd
 examples/storage.vyrn	0	cbf29ce484222325	20	19	2152b1466c5a32e4
+examples/storefromarms.vyrn	0	cbf29ce484222325	20	16	f6cffed998bb579b
 examples/stream.vyrn	0	cbf29ce484222325	20	18	8e4b7f58d828d422
 examples/stream_abandoned.vyrn	0	cbf29ce484222325	20	19	8b2bc1ec57cadcb1
 examples/stream_combinator_abandoned.vyrn	0	cbf29ce484222325	20	16	e87d2733a1320965

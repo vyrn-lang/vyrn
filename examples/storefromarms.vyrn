@@ -1,0 +1,81 @@
+// A store whose value reads the old one through an `if`, a `match`, `??` or `?`
+// builds a value of its own, so the old one is freed.
+import { print } from "std/io"
+
+type Held = { items: Array<Int64> }
+
+type Bare = {}
+
+type State = Held | Bare
+
+let mut log: String = ""
+
+fn pair(n: Int64) -> Array<Int64> {
+    return [n, n + 1]
+}
+
+fn join(a: Array<Int64>, b: Array<Int64>) -> Array<Int64> {
+    let mut out = a.copy()
+    for x in b {
+        out.push(x)
+    }
+    return out
+}
+
+fn shorter(a: Array<Int64>) -> Option<Array<Int64>> {
+    return if a.length > 6 { None } else { Some(join(a, a)) }
+}
+
+fn bounded(a: Array<Int64>, n: Int64) -> Result<Array<Int64>, String> {
+    return if a.length > 5 { Err("\{a.length} is full at \{n}") } else { Ok(join(a, [n])) }
+}
+
+fn fill() -> Result<Int64, String> {
+    let mut t = pair(0)
+    for i in 0..9 {
+        t = bounded(t, i)?
+    }
+    return Ok(t.length)
+}
+
+/// The old value goes where an arm hands it out, and is freed on the other.
+fn kept(keep: Bool) -> Int64 {
+    let mut t = pair(0)
+    t = if keep { t } else { join(t, t) }
+    return t.length
+}
+
+fn main() -> Int64 {
+    let b = pair(7)
+    let mut byIf = pair(0)
+    let mut byMatch = pair(0)
+    let mut byDefault = pair(0)
+    let mut state: State = Bare
+    let mut counts: Map<String, Array<Int64>> = [:]
+    for i in 0..20 {
+        byIf = if i % 5 == 4 { pair(0) } else if i % 5 == 3 { join(b, byIf) } else { join(byIf, b) }
+        byMatch = match i % 4 {
+            0 => pair(byMatch.length),
+            _ => join(byMatch, [i]),
+        }
+        byDefault = shorter(byDefault) ?? pair(i)
+        state = match state {
+            Held(items) => if items.length > 4 { Bare } else { Held(join(items, b)) },
+            Bare => Held(pair(i)),
+        }
+        counts = ["if": pair(counts.length), "match": join(byIf, byMatch)]
+        log = if i % 7 == 6 { "" } else { "\{log}\{i} " }
+    }
+    print("\{byIf.length} \{byMatch.length} \{byDefault.length} \{counts.length}")
+    print(match state {
+        Held(items) => "held \{items.length}",
+        Bare => "bare",
+    })
+    print(log)
+    print(match fill() {
+        Ok(n) => "\{n}",
+        Err(why) => why,
+    })
+    print("\{kept(true)} \{kept(false)}")
+    return 0
+}
