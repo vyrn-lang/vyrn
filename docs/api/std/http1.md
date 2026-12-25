@@ -24,10 +24,10 @@ fn bodyLimit() -> Int64
 The most bytes a request's body may take. A larger one is refused on its
 announced length, before a byte of it is read.
 
-## Head
+## RequestHead
 
 ```vyrn
-type Head = { method: String, path: String, headers: Map<String, String>, length: Int64 }
+type RequestHead = { method: String, path: String, headers: Map<String, String>, length: Int64 }
 ```
 
 The line and the headers of a request, and how many bytes of body follow.
@@ -61,7 +61,7 @@ from byte `from` on.
 ## parseHead
 
 ```vyrn
-fn parseHead(text: String) -> Result<Head, Refused>
+fn parseHead(text: String) -> Result<RequestHead, Refused>
 ```
 
 The request line and headers `text` spells, without the blank line. Names

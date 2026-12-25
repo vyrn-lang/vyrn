@@ -244,10 +244,15 @@ fn respond(c: String, id: Int64, req: consume Request) {
     await send(c, responseBytes(Response.text(500, "text/plain", "internal error"), method))
 }
 
+/// Whether the content type `kind` is HTML's, with or without a charset.
+fn isHtml(kind: String) -> Bool {
+    return kind.startsWith("text/html")
+}
+
 /// `r` with `tail` after its body where it is an HTML page. It loses its
 /// validators then: they name the page without the tail.
 fn tailed(r: consume Response, tail: String) -> Response {
-    if tail == "" || !r.contentType.startsWith("text/html") {
+    if tail == "" || !isHtml(r.contentType) {
         return r
     }
     let mut out = r

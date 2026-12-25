@@ -25,7 +25,7 @@ import { parseJson } from "std/jsonread"
 import { fieldsOf, hasField } from "std/jsondec"
 import { fnv1a, sha1 } from "std/hash"
 import { importBlock, procImports } from "std/imports"
-import { Request, Response } from "std/message"
+import { HeaderValue, Request, Response } from "std/message"
 import { serveStream } from "std/answer"
 import { join } from "std/code"
 // A path segment is wire text and a placeholder binds a value: `httpMatch`
@@ -625,7 +625,7 @@ fn httpApply(r: Route, req: Request, resp: consume Response) -> Response {
     // and drops the content and its media type.
     if httpFresh(req, tag, stamp) {
         answered.status = 304
-        answered.contentType = ""
+        answered.contentType = HeaderValue("")
         answered.body = []
         return answered
     }
