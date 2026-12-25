@@ -926,7 +926,7 @@ intrinsic answers an empty array. `Gpu.open()` and `FloatGpu.open()` run a kerne
 of one lane and answer `None` on it, so a program knows before its first fill.
 
 A kernel holds the checks no pass proved: an index, a divisor, a shift, a
-`where` clause and a `panic`. A lane that fails one leaves every function it is
+`where` clause, a type's rule and a `panic`. A lane that fails one leaves every function it is
 in, writes no result and sets the last slot. The intrinsic then answers an empty
 array too, and `fill` runs the lanes in order on the CPU, so the first that fails
 prints its message there. Where none fails, the device was lost, and `fill`

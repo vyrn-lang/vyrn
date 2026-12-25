@@ -2727,8 +2727,8 @@ fn builtin_rows_carry_the_length_across_a_resize() {
     assert_eq!(verdicts(src, "w"), ["proved array-index"; 3]);
 }
 
-/// A length reaches `LENGTH_LIMIT + 1`, which `Int32` wraps: the conversion is
-/// not exact, and the index below the length stays checked.
+/// A pass assumes no more than `LENGTH_LIMIT + 1` of a length, which `Int32` wraps: the
+/// conversion is not exact, and the index below the length stays checked.
 const LENGTH_PAST_INT32: &str = "fn w(xs: Array<UInt8>) -> UInt8 {
     if xs.length > 0 {
             let k = Int32(xs.length)
@@ -2743,28 +2743,28 @@ fn a_length_is_not_exact_in_int32() {
     assert_eq!(verdicts(LENGTH_PAST_INT32, "w"), ["check array-index"]);
 }
 
-/// The run behind [`a_length_is_not_exact_in_int32`]; it takes 3 GiB. It
-/// appends copies of one MiB, which reuse one freed block. Self-appends
-/// would leave a freed block in each class up to 1 GiB, and the bump region
-/// would pass 4 GiB.
+/// The longest array: a block of 2 GiB less the 16 bytes of its header, which one more byte
+/// passes, and its last element, read through an `Int32`. It takes 2 GiB. `reserve` asks for exactly that, where growth by doubling asks for
+/// more than a block has.
 #[test]
 #[ignore]
-fn a_length_of_two_to_the_31_traps_below_itself() {
+fn the_longest_array_is_sixteen_below_two_to_the_31() {
     let calls = "    let mut mib: Array<UInt8> = [1]
-    let mut i: Int64 = 0
-    while i < 20 {
+    for i in 0..20 {
         mib.append(mib.copy())
-        i = i + 1
     }
     let mut ys: Array<UInt8> = []
-    ys.reserve(1073741824)
-    while ys.length < 2147483648 {
+    ys.reserve(2147483632)
+    while ys.length < 2146435072 {
         ys.append(mib.copy())
     }
-    print(w(ys).toString())";
+    while ys.length < 2147483632 {
+        ys.push(7)
+    }
+    print(ys[ys.length + Int64(w(ys)) - 7].toString())";
     let (err, _) = oracle(LENGTH_PAST_INT32, calls, "w");
     assert!(
-        err.contains("array index -2147483649 out of bounds"),
+        err.contains("array index 2147483632 out of bounds"),
         "{err}"
     );
 }

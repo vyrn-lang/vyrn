@@ -1,0 +1,31 @@
+import { print } from "std/io"
+import { Gpu } from "std/gpu"
+import { Cpu, Kernels } from "std/kernels"
+
+/// A lane makes a value of each, so it checks their rules.
+type Small = Int64 where value >= 0 && value < 90
+type Even = Int32 where value % 2 == 0
+
+fn small(i: Int64) -> Small {
+    return i * 3
+}
+
+fn even(i: Int64) -> Even {
+    return Int32(i) * 2
+}
+
+fn both(i: Int64) -> Int64 {
+    return small(i) + Int64(even(i))
+}
+
+fn main() -> Int64 {
+    let dev = Gpu.open() ?? Cpu.threads()
+    for x in dev.fill(30, both) {
+        print("\{x}")
+    }
+    // The last lane makes the 90 that `Small` refuses.
+    for x in dev.fill(31, both) {
+        print("\{x}")
+    }
+    return 0
+}
