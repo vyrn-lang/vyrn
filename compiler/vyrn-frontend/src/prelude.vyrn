@@ -38,14 +38,6 @@ type Issue = { key: String, path: String, message: String }
 
 type Validation<T> = enum { Valid(T), Invalid(Array<Issue>) }
 
-// Persistence outcome: the three honest results of `load`ing a
-// typed value from a file - the file is absent (`Missing`), present but not
-// decodable (`Corrupt` with the accumulated `Issue`s), or decoded (`Loaded`).
-// A missing file is deliberately NOT the same as a corrupt one. Injected like
-// `Validation` so `load(TypeName, path)` (a call-site desugar) can name its
-// variants without an import.
-type LoadResult<T> = enum { Missing, Corrupt(Array<Issue>), Loaded(T) }
-
 // `Schema` (type reflection): the extractable shape of a validated type,
 // produced by `schemaOf(TypeName)` - its name, base spelling, `///` doc,
 // and everything its `where` predicate implies (numeric bounds, multipleOf,
@@ -250,8 +242,10 @@ type TypeMember = { name: String, args: Array<Int64> }
 type TypeArg = { roots: Array<Int64>, nodes: Array<TypeArgNode> }
 
 // One node of a `TypeArg`: its shape, and its type as `Code`, which the
-// generator splices. Only generation makes or reads one.
-type TypeArgNode = { shape: TypeNode, code: Code }
+// generator splices. An `enum` node's `ctors[i]` builds and matches the variant
+// `shape.members[i]`, whose `name` is the wire's. Only generation makes or reads
+// one.
+type TypeArgNode = { shape: TypeNode, code: Code, ctors: Array<Code> }
 
 // One coloured run of `codeRuns`: a byte range of its source and the stylesheet
 // class that colours it.
@@ -325,8 +319,7 @@ protocol Fallible {
 }
 
 protocol Copy {
-    type Copied
-    fn copy(self) -> Copied where value == self
+    fn copy(self) -> Self where value == self
 }
 
 protocol Index {
@@ -352,8 +345,7 @@ protocol Length {
 }
 
 protocol Eq {
-    type Other
-    fn eq(self, other: Other) -> Bool
+    fn eq(self, other: Self) -> Bool
     // Field by field, stopping at the first that differs.
     derive eq {
         start => true
@@ -364,25 +356,27 @@ protocol Eq {
 }
 
 protocol Ord: Eq {
-    type Other
-    fn less(self, other: Other) -> Bool
+    fn less(self, other: Self) -> Bool
 }
 
 protocol Num: Ord {}
 
 protocol Add {
-    type Other
-    fn add(self, other: Other) -> Other
+    type Other = Self
+    type Output = Self
+    fn add(self, other: Other) -> Output
 }
 
 protocol Sub {
-    type Other
-    fn sub(self, other: Other) -> Other
+    type Other = Self
+    type Output = Self
+    fn sub(self, other: Other) -> Output
 }
 
 protocol Mul {
-    type Other
-    fn mul(self, other: Other) -> Other
+    type Other = Self
+    type Output = Self
+    fn mul(self, other: Other) -> Output
 }
 
 protocol FromString {

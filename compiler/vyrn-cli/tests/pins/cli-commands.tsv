@@ -1,21 +1,21 @@
 command	lines	sentences
-why	1060	15
+why	1057	15
 serve, dev	707	6
-bench	500	11
+bench	496	11
 dev	408	15
-build	355	20
-(dispatch)	348	4
+(dispatch)	397	4
 doc	299	9
+build	276	17
 routes	226	1
-run	208	2
 deps	198	3
 update	194	5
-fmt	187	5
-fix	143	1
+fmt	185	5
+run	179	4
+fix	149	1
 build, bench	138	0
-test, bench	128	2
-(global)	94	2
-test	76	0
+(global)	112	2
+test, bench	112	2
+test	75	0
 vendor	64	6
 add	62	3
 new	54	5

@@ -1,0 +1,23 @@
+// A goal and an argument's type read as the source writes them: a `forall`
+// with a name of its own, a function's type, its call and a lambda, and an
+// implication's sides in parentheses where they need them.
+import { Nat } from "std/logic"
+
+theorem comm(a: Nat, b: Nat) where a + b == b + a { ring }
+theorem trans<T>(a: T, b: T, c: T) where a == b ==> b == c ==> a == c { intro(h, k) rw(h, k) }
+
+fn at(f: fn(Nat) -> Nat, n: Nat) -> Nat { return f(n) }
+
+theorem anArgument(a: Nat) where Succ(a) == Succ(a) { exact trans(Succ(a), Succ(a), Succ(a), comm, comm) }
+theorem aFunction(p: fn(Nat) -> Bool, x: Nat)
+where (forall n: Nat, p(n) == true ==> p(Succ(n)) == true) ==> x == Zero
+{
+    intro(h)
+    exact h
+}
+theorem premises(a: Nat, b: Nat) where (a == b ==> b == a) ==> a == b { intro(h) exact h }
+theorem aLambda(f: fn(Nat) -> Nat, a: Nat) where at(x -> f(x) + 1, a) == a { rfl }
+theorem polymorphic<T>(f: fn(T) -> T, a: T) where f(a) == a { rfl }
+theorem tooMany(a: Nat) where a + 1 == 1 + a { exact comm(a, 1, 2) }
+
+fn main() -> Int64 { return 0 }

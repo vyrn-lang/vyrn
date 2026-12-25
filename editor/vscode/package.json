@@ -171,13 +171,28 @@
         "category": "Vyrn"
       },
       {
+        "command": "vyrn.profileMemory",
+        "title": "Vyrn: Profile Memory",
+        "category": "Vyrn"
+      },
+      {
         "command": "vyrn.profileTests",
         "title": "Vyrn: Profile Tests",
         "category": "Vyrn"
       },
       {
+        "command": "vyrn.profileTestsMemory",
+        "title": "Vyrn: Profile Test Memory",
+        "category": "Vyrn"
+      },
+      {
         "command": "vyrn.whyCost",
         "title": "Vyrn: Explain Costs",
+        "category": "Vyrn"
+      },
+      {
+        "command": "vyrn.axioms",
+        "title": "Vyrn: Show a Theorem's Axioms",
         "category": "Vyrn"
       },
       {

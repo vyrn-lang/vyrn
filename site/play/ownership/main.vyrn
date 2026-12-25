@@ -1,0 +1,18 @@
+import { print } from "std/io"
+
+type Ticket = { id: Int64, seats: Int64 }
+
+fn seatCount(t: read Ticket) -> Int64 { return t.seats }
+fn addSeat(t: modify Ticket) { t.seats = t.seats + 1 }
+fn redeem(t: consume Ticket) -> Int64 { return t.id }
+
+fn main() -> Int64 {
+    let mut t = Ticket { id: 7, seats: 2 }
+    print(seatCount(t))
+    addSeat(t)
+    print(seatCount(t))
+    print(redeem(t))
+    // `t` was consumed above. Name it again and the compiler refuses:
+    // print(seatCount(t))
+    return 0
+}

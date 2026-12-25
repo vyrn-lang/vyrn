@@ -23,8 +23,12 @@ pub enum Effect {
     FsWrite,
     /// A directory is listed.
     FsList,
+    /// A path's kind, size or modification time is read.
+    FsInfo,
     /// The command line is read.
     Args,
+    /// An environment variable is read.
+    Env,
     /// The clock is read.
     Clock,
     /// Entropy is read.
@@ -49,14 +53,16 @@ pub enum Effect {
 }
 
 impl Effect {
-    pub const ALL: [Effect; 16] = [
+    pub const ALL: [Effect; 18] = [
         Effect::Alloc,
         Effect::ReadInput,
         Effect::WriteOutput,
         Effect::FsRead,
         Effect::FsWrite,
         Effect::FsList,
+        Effect::FsInfo,
         Effect::Args,
+        Effect::Env,
         Effect::Clock,
         Effect::Random,
         Effect::Extern,
@@ -77,7 +83,9 @@ impl Effect {
             Effect::FsRead => "fs-read",
             Effect::FsWrite => "fs-write",
             Effect::FsList => "fs-list",
+            Effect::FsInfo => "fs-info",
             Effect::Args => "args",
+            Effect::Env => "env",
             Effect::Clock => "clock",
             Effect::Random => "random",
             Effect::Extern => "extern",
@@ -120,13 +128,16 @@ impl Effect {
 
 /// A set of effects. `PURE` is the bottom of the lattice; join is union.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub struct Effects(u16);
+pub struct Effects(u32);
+
+/// Each effect is a bit of [`Effects`].
+const _: () = assert!(Effect::ALL.len() <= u32::BITS as usize);
 
 impl Effects {
     pub const PURE: Effects = Effects(0);
 
     pub fn of(e: Effect) -> Effects {
-        Effects(1 << e as u16)
+        Effects(1 << e as u32)
     }
 
     pub fn with(self, e: Effect) -> Effects {
@@ -165,6 +176,22 @@ impl std::fmt::Display for Effects {
     }
 }
 
+/// The word an `effects` clause spells for no effect at all.
+const PURE_WORD: &str = "pure";
+
+/// The set an `effects` clause's `words` name. A word that names no effect is the
+/// link's refusal ([`unknown_word`]) and adds nothing here.
+pub fn clause(words: &[String]) -> Effects {
+    (words.iter())
+        .filter_map(|w| Effect::of_word(w))
+        .fold(Effects::PURE, |s, e| s.join(e.set()))
+}
+
+/// The first of an `effects` clause's `words` that names no effect.
+pub fn unknown_word(words: &[String]) -> Option<&String> {
+    (words.iter()).find(|w| *w != PURE_WORD && Effect::of_word(w).is_none())
+}
+
 /// The atoms that are no builtin: `(callee name, effect)`. Every builtin's
 /// atom is its row's [`crate::prelude::Builtin::effect`]; [`atoms`] is the
 /// table's second column. A callee that is neither an atom nor a user function
@@ -187,17 +214,12 @@ pub fn atoms() -> impl Iterator<Item = (&'static str, Effect)> {
 
 /// Returns the effects a call to the bodyless declaration `f` has: an
 /// intrinsic's `effects` clause, or `extern` for a host import. `None` for a
-/// function with a body. A word that names no effect is the link's refusal
-/// and adds nothing here.
+/// function with a body.
 pub fn declared(f: &crate::ast::Function) -> Option<Effects> {
     if f.is_extern {
         return Some(Effect::Extern.set());
     }
-    f.is_intrinsic.then(|| {
-        (f.effects.iter())
-            .filter_map(|w| Effect::of_word(w))
-            .fold(Effects::PURE, |s, e| s.join(e.set()))
-    })
+    f.is_intrinsic.then(|| clause(&f.effects))
 }
 
 /// Returns the effect of the atom `name`.
@@ -222,7 +244,8 @@ impl Effect {
     /// whatever generation order left there. `alloc` and `trap` are yes because
     /// the sandbox allocates and can fail, and `gen-only` exists nowhere else.
     /// `fs-read` and `fs-list` go through the loader's resolver and are recorded
-    /// as cache inputs.
+    /// as cache inputs; `fs-info` is no, because a modification time changes
+    /// where the bytes the key holds do not.
     pub fn gen(self) -> bool {
         match self {
             Effect::Alloc | Effect::FsRead | Effect::FsList | Effect::Trap | Effect::GenOnly => {
@@ -231,7 +254,9 @@ impl Effect {
             Effect::ReadInput
             | Effect::WriteOutput
             | Effect::FsWrite
+            | Effect::FsInfo
             | Effect::Args
+            | Effect::Env
             | Effect::Clock
             | Effect::Random
             | Effect::Extern
@@ -293,6 +318,32 @@ pub struct Walked {
     /// The frames of the lambdas it builds, as offsets forward in
     /// `Body::frames` order.
     pub lambdas: Vec<usize>,
+    /// The functions it gives parameters with an `effects` clause.
+    pub bounds: Vec<Bound>,
+}
+
+/// One function given to a parameter whose `effects` clause bounds it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Bound {
+    pub callee: crate::ast::Name,
+    pub param: crate::ast::Name,
+    pub line: usize,
+    /// The most the parameter lets the function do.
+    pub most: Effects,
+    pub given: Given,
+}
+
+/// The function a [`Bound`] holds.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Given {
+    /// A declared function, by name.
+    Fn(crate::ast::Name),
+    /// A lambda of the frame, by its own frame's name.
+    Lambda(crate::ast::Name),
+    /// A value of this function type.
+    Value(crate::ast::Type),
+    /// The frame's own parameter with an `effects` clause, which bounds it.
+    Within(Effects),
 }
 
 /// One call a frame makes.
@@ -302,6 +353,8 @@ pub struct Call {
     /// The type of the function value the call runs through; `None` for a
     /// call by name.
     pub through: Option<crate::ast::Type>,
+    /// The bound on a value that an `effects` clause states.
+    pub most: Option<Effects>,
     pub line: usize,
     /// Whether the call binds an owned result, which is the frame's own
     /// allocation when the callee is no user body.

@@ -1,0 +1,30 @@
+// Put the cursor on a step of a proof and open "Proof and cost" to see its goal.
+import { List, append, reverse } from "std/logic"
+
+theorem appendNil<T>(xs: List<T>) where append(xs, Nil) == xs {
+    induction xs {
+        Nil => simp(append),
+        Cons(h, t), ih => simp(append, ih),
+    }
+}
+
+// The compiler proves this index in range at every call, so no check runs.
+fn total(xs: Array<Int64>) -> Int64 {
+    let mut sum = 0
+    let mut i = 0
+    while i < xs.length {
+        sum = sum + xs[i]
+        i = i + 1
+    }
+    return sum
+}
+
+// Nothing says `i` is in range here, so the check stays.
+export fn pick(xs: Array<Int64>, i: Int64) -> Int64 {
+    return xs[i]
+}
+
+fn main() -> Int64 {
+    let xs: Array<Int64> = [1, 2, 3]
+    return total(xs)
+}

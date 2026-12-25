@@ -9,8 +9,8 @@ import { assertEq } from "std/assert"
 
 /// The FNV-1a-64 hash of a byte array.
 export fn fnv1a(data: Array<UInt8>) -> UInt64 {
-    let offset: UInt64 = 14695981039346656037 // 0xCBF29CE484222325
-    let prime: UInt64 = 1099511628211 // 0x100000001B3
+    let offset: UInt64 = 0xcbf2_9ce4_8422_2325
+    let prime: UInt64 = 0x0100_0000_01b3
     let mut h: UInt64 = offset
     for b in data {
         h = (h ^ UInt64(b)) * prime
@@ -32,11 +32,11 @@ export fn fnv1aStr(s: String) -> UInt64 {
 /// in `examples/sha1.vyrn`. A word is a `UInt32`, so every addition wraps
 /// modulo 2^32 as the RFC requires.
 export fn sha1(data: Array<UInt8>) -> Array<UInt8> {
-    let mut h0: UInt32 = 1732584193 // 0x67452301
-    let mut h1: UInt32 = 4023233417 // 0xEFCDAB89
-    let mut h2: UInt32 = 2562383102 // 0x98BADCFE
-    let mut h3: UInt32 = 271733878 // 0x10325476
-    let mut h4: UInt32 = 3285377520 // 0xC3D2E1F0
+    let mut h0: UInt32 = 0x6745_2301
+    let mut h1: UInt32 = 0xefcd_ab89
+    let mut h2: UInt32 = 0x98ba_dcfe
+    let mut h3: UInt32 = 0x1032_5476
+    let mut h4: UInt32 = 0xc3d2_e1f0
 
     // The padding of section 4: one `1` bit, zeros up to 56 mod 64, then the
     // message length in bits as a 64-bit big-endian integer.
@@ -89,15 +89,15 @@ export fn sha1(data: Array<UInt8>) -> Array<UInt8> {
         t = 0
         while t < 80 {
             let mut f: UInt32 = b ^ c ^ d
-            let mut k: UInt32 = 1859775393 // 0x6ED9EBA1
+            let mut k: UInt32 = 0x6ed9_eba1
             if t < 20 {
                 f = (b & c) | (~b & d)
-                k = 1518500249 // 0x5A827999
+                k = 0x5a82_7999
             } else if t >= 40 && t < 60 {
                 f = (b & c) | (b & d) | (c & d)
-                k = 2400959708 // 0x8F1BBCDC
+                k = 0x8f1b_bcdc
             } else if t >= 60 {
-                k = 3395469782 // 0xCA62C1D6
+                k = 0xca62_c1d6
             }
             let tmp = sha1Rotl5(a) + f + e + k + w[t]
             e = d

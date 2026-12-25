@@ -95,7 +95,7 @@ row ProjectionReceiver
 row InlineWhereBase
 row AwaitNotCall
 row ForkNotCall
-row LetPatternScrutinee
+row LetAlternatives
 row LetEmptyVariant
 row IndexAssignTarget
 row FieldAssignTarget
@@ -117,8 +117,13 @@ word = (alpha / '_') (alnum / '_')*
 // rule reads a hole with nothing glued, which stands for items of its list, any number.
 splice = '\0' (alnum / '_' / '\0')*
 ident = !reserved word
-int = digit+ !('.' digit)
-number = digit+ ('.' digit+)?
+// A `_` separates two digits.
+digits = digit+ ('_' digit+)*
+radix = '0x' hex+ ('_' hex+)* / '0b' [01]+ ('_' [01]+)*
+int = radix / digits !('.' digit)
+// An `int` past `Int64`'s maximum too, which a `UInt64` holds.
+whole = int
+number = q:(radix / digits ('.' digits)?) (!(alnum / '_') / ^NumberTail@q)
 
 string = q:'"""' (!'"""' strItem)* ('"""' / ^UnterminatedString@q)
        / q:'"' (!'"' strItem)* ('"' / ^UnterminatedString@q)
@@ -154,7 +159,7 @@ Close = split '>'
 
 Module = many Item until eof recover decl ItemStart
 ItemStart = 'fn' / 'type' / 'protocol' / 'impl' / 'import' / 'export' / 'let' / 'logging'
-          / 'mut' 'fn' / 'extern' 'fn' / 'intrinsic' ('fn' / 'type') / 'gen' 'fn' / 'test' plainStr / 'bench' plainStr
+          / 'mut' 'fn' / 'extern' 'fn' / 'intrinsic' ('fn' / 'type' / 'theorem') / 'gen' 'fn' / 'test' plainStr / 'bench' plainStr
           / 'theorem' ident
           / ContractHead / '@'
 ContractHead = 'contract' ident '{'
@@ -167,12 +172,12 @@ Annotation = '@' Ident ('.' Ident)? (Args / StructBody)?
 
 Export = 'export' ( &(ExportTo 'extern' 'fn') ExportTo ^ExportToExtern / ExportTo? +exported(ExportTarget) )
 ExportTo = &('to' plainStr) 'to' plainStr (&(',' plainStr) ',' plainStr)*
-ExportTarget = &('fn' / 'type' / 'protocol' / 'extern' 'fn' / 'intrinsic' ('fn' / 'type') / 'gen' 'fn' / ContractHead / 'mut' 'fn') Decl
+ExportTarget = &('fn' / 'type' / 'protocol' / 'extern' 'fn' / 'intrinsic' ('fn' / 'type' / 'theorem') / 'gen' 'fn' / ContractHead / 'mut' 'fn' / 'theorem') Decl
              / &'let' ^ModuleStateExport
              / ^ExportNeedsDecl
 
-Decl = Import / TypeDecl / FnDecl / GenFn / MutFn / Protocol / Contract / Impl / Global
-     / Extern / Intrinsic / IntrinsicType / Test / Bench / Theorem / Logging / ~^TopLevelExpected(found=found)
+Decl = Import / PropDecl / TypeDecl / FnDecl / GenFn / MutFn / Protocol / Contract / Impl / Global
+     / Extern / Intrinsic / IntrinsicType / Axiom / Test / Bench / Theorem / Logging / ~^TopLevelExpected(found=found)
 
 Import = i:'import' ( '*' ('as' / ^ImportStarAs(found=found)@(i,here)!) ns:Ident ('from' / ^ImportStarFrom(ns=ns, found=found)@(i,here)!) Source
                     / 'type'? '{' ('}' ^ImportEmpty@(i,here) / list ImportName sep ',' until '}' '}')
@@ -183,6 +188,9 @@ DeclName = Ident
 Source = plainStr / &(ident '(') ident Args / ?quote splice / ^ImportPathExpected(found=found)@(i,here)
 
 TypeDecl = 'type' DeclName DeclBinder? '=' +collect(EnumType / Type) ('where' Expr)? ';'?
+// A proposition by its rules: each states a claim it proves, as a theorem does.
+PropDecl = &('type' Ident TypeBinder? '(') 'type' DeclName TypeBinder? Params '->' Type '=' 'enum' '{' list PRule sep ',' until '}' '}' ';'?
+PRule = doc* Ident Params? 'where' +nostruct(Expr)
 EnumType = 'enum' '{' list Variant sep ',' until '}' '}'
 Variant = Annotation* Ident ('(' list Type sep ',' until ')' ')')?
 
@@ -191,7 +199,7 @@ Global = 'let' 'mut'? n:DeclName (':' Type)? ('=' / ^GlobalNeedsInit(name=n)) Ex
 FnDecl = 'fn' name:DeclName TypeBinder? Params Ret? ('where' Guard? +nostruct(Expr))? SkimBody Proof?
 // The tactics that close the body's obligations, each named as `vcgen` names it:
 // `loop.keeps`, `loop2.entry`, `result`, `fits`, `pre(f)`, `promise(x)`.
-Proof = &('proof' '{') 'proof' '{' many PCase until '}' '}'
+Proof = &('proof' '{') 'proof' '{' (&'}' ^ProofEmpty / many PCase until '}') '}'
 PCase = 'case' Ident ('.' Ident / '(' Ident ')')? '=>' many TacItem until ('case' / '}')
 // The host skips these unread in a module it skims or imports.
 SkimBody = Block
@@ -217,7 +225,8 @@ Params = '(' (Alone / list Param sep ',' until ')') ')'
 // `where K: LawfulHash => self.has(k)`.
 Guard = &(Ident ':' Ident) Bound (',' Bound)* '=>'
 Bound = Ident ':' Ident ('+' Ident)*
-Param = Ident ':' Cap? Type ('where' Expr)?
+// A parameter of a `fn` type may bound the effects of the function it takes.
+Param = Ident ':' Cap? Type Effects? ('where' Expr)?
 CapWord = 'read' / 'modify' / 'consume'
 Cap = &(CapWord (ident / 'fn')) CapWord
 Ret = '->' ( &('consume' (ident / '(' / 'fn')) ^ConsumeResult
@@ -234,7 +243,9 @@ Intrinsic = &('intrinsic' 'fn') 'intrinsic' 'fn' name:Ident TypeBinder? Params R
 // module that declares it is its home (`T.f` reaches that module's exports). Its fields,
 // where it states them, are its run-time layout in declared order.
 IntrinsicType = &('intrinsic' 'type') 'intrinsic' 'type' DeclName DeclBinder? RecordBody? ';'?
-Effects = &('effects' ident) 'effects' Ident (&(',' ident) ',' Ident)*
+// A theorem the logic takes with no proof: its statement alone.
+Axiom = &('intrinsic' 'theorem') 'intrinsic' 'theorem' DeclName Params 'where' +nostruct(Expr) ';'?
+Effects = &('effects' ident) 'effects' Ident ('+' Ident)*
 Test = &('test' plainStr) 'test' plainStr TestBody
 Bench = &('bench' plainStr) 'bench' plainStr TestBody
 // A statement over the parameters, proved by tactics in the logic; it emits no code.
@@ -262,9 +273,9 @@ LogLevel = 'trace' / 'debug' / 'info' / 'warn' / 'error' / n:Ident ^UnknownLogLe
 Sink = 'stderr' / 'stdout' / s:'file' '(' (plainStr / ^FileSinkPath(found=found)@s!) ')' / n:Ident ^UnknownSink(other=n)@n
 
 Protocol = 'protocol' pname:DeclName (':' Ident ('+' Ident)*)? '{' (Alone / many PAssoc until (doc* !'type') many PItem until '}') '}'
-PAssoc = doc* t:'type' n:TName (&'=' ^AssocTypeRhs(aname=n)@t / ';'?)
+PAssoc = doc* 'type' TName ('=' Type)? ';'?
 PItem = doc* ( &'}'
-             / t:'type' n:Ident (&'=' ^AssocTypeRhs(aname=n)@t / ^AssocTypeAfterMethods(aname=n, name=pname)@t)
+             / t:'type' n:Ident ^AssocTypeAfterMethods(aname=n, name=pname)@t
              / PLet
              / PTheorem
              / PDerive
@@ -329,10 +340,12 @@ OFn = 'fn' name:DeclName TypeBinder? '(' (Alone / &(SelfCap? 'self') Recv 'self'
 
 Type = Inter ('|' Inter)*
 Inter = TypeAtom ('&' TypeAtom)*
-nest TypeAtom = RecordType / FnType / &int ^IntegerNotType / DottedType / NamedType
+nest TypeAtom = RecordType / FnType / Literal / DottedType / NamedType
+// The one value a literal type holds, and what a literal arm compares with.
+Literal = plainStr / '-'? whole / 'true' / 'false'
 // A declaration's type argument: a type, a constant, `true` or `false`, which the checker
 // holds to the parameter's kind. Arithmetic over constants is a constant.
-TypeArg = &(int / '(' / ('min' / 'max') '(' / ident ('.' ident)? ('+' / '-' / '*' / '/' / '%')) Const / 'true' / 'false' / 'self' / Type
+TypeArg = &(int !'|' / '(' / ('min' / 'max') '(' / ident ('.' ident)? ('+' / '-' / '*' / '/' / '%')) Const / ('true' / 'false') !'|' / 'self' / Type
 Const = CTerm (('+' / '-') CTerm)*
 CTerm = CAtom (('*' / '/' / '%') CAtom)*
 CAtom = int / '(' Const ')' / ('min' / 'max') '(' Const (',' Const)* ')' / Ident ('.' Ident)?
@@ -376,14 +389,15 @@ Stmt = Let / Return / Break / Continue / If / While / For / Region / Drop / Assi
 Let = l:'let' ( &('mut' ident '(') 'mut' v:ident ^LetMutPattern(variant=v)@(l,v)
               / &(ident '(') RefLet
               / 'mut'? Ident (':' Type ('where' Expr)?)? '=' Expr ';'? )
-RefLet = ident '(' list Ident sep ',' until ')' ')' '=' Expr ';'?
+RefLet = Pattern '=' Expr ('else' Block)? ';'?
 Return = 'return' (&(';' / '}' / eof) / Expr) ';'?
 Break = 'break' ';'?
 Continue = 'continue' ';'?
 If = 'if' ('let' Pattern '=' +nostruct(Expr) Block Else? / +nostruct(Expr) Block Else?)
 Else = 'else' ('if' ('let' Pattern '=' +nostruct(Expr) Block Else? / +nostruct(Expr) Block Else?) / Block)
 While = 'while' ('let' Pattern '=' +nostruct(Expr) Block / +nostruct(Expr) ('where' +nostruct(Expr))? Block)
-For = 'for' Ident 'in' (&('consume' ident) 'consume')? +nostruct(Expr) Block
+// `for i in a..b` counts from `a` to the value before `b`.
+For = 'for' Ident 'in' (&('consume' ident) 'consume' +nostruct(Expr) / +nostruct(Expr ('..' Expr)?)) Block
 Region = 'region' Block
 Drop = 'drop' Ident ';'?
 Assign = &((ident / 'self') '=') (Ident / 'self') '=' Expr ';'?
@@ -463,7 +477,8 @@ ArrayLit = '[' -nostruct( ':' ']' / ']'
                         / Expr ( ':' Expr (',' (&']' / Expr ':' Expr))* ']' / (',' (&']' / Expr))* ']' ) )
 Match = 'match' +nostruct(Expr) '{' (Alone / many Arm until ('}' / eof)) '}'
 Arm = Pattern '=>' (Block ','? / Expr (',' / ?quote &eof / &'}'))
-Pattern = Ident ('.' Ident)* ('(' list Ident sep ',' until ')' ')')?
+Pattern = PatAtom ('|' PatAtom)*
+nest PatAtom = Literal / Ident ('.' Ident)* ('(' list Pattern sep ',' until ')' ')')?
 IfExpr = i:'if' IfTail
 IfTail = &'let' ^IfLetExpr@(i,here) / +nostruct(Expr) IfBranch ('else' (i:'if' IfTail / IfBranch))?
 IfBranch = b:'{' ( &('let' / 'return' / 'while' / 'for' / 'region' / 'drop' / 'break' / 'continue') ^IfExprStatements

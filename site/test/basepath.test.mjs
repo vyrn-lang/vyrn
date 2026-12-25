@@ -28,7 +28,7 @@ const pages = files.filter((f) => f.endsWith(".html"));
 test("the export is there to check", () => {
   assert.ok(pages.length >= 70, `expected the exported tree in out/, found ${pages.length} page(s) — run: vyrn run site/export.vyrn out`);
   assert.ok(!pages.includes("backstage.html"), "the backstage was removed and should not be exported");
-  for (const f of ["style.css", "widgets.js", "vyrn-nav.js", "favicon.svg", "play.wasm", "play-worker.js"])
+  for (const f of ["style.css", "widgets.js", "vyrn-nav.js", "favicon.svg", "play.wasm", "play-worker.js", "play-runner.js"])
     assert.ok(files.includes(f), `out/${f} is missing`);
 });
 
@@ -67,8 +67,10 @@ for (const prefix of PREFIXES) {
         const html = await res.text();
 
         const payload = await fetch(`${base}/${page.slice(0, -5)}.data.json`);
-        assert.equal(payload.status, 200, `${page}: no payload beside it`);
-        assert.doesNotMatch(await payload.text(), / (?:href|src)=\\"\//, `${page}: its payload names a root`);
+        // An address that moved sends its reader on by itself, so only a page has a payload.
+        const moved = html.includes('http-equiv="refresh"');
+        assert.equal(payload.status, moved ? 404 : 200, `${page}: ${moved ? "a payload" : "no payload"} beside it`);
+        if (!moved) assert.doesNotMatch(await payload.text(), / (?:href|src)=\\"\//, `${page}: its payload names a root`);
 
         for (const name of ["href", "src"]) {
           for (const value of attr(html, name)) {
@@ -91,7 +93,7 @@ for (const prefix of PREFIXES) {
         }
       }
 
-      for (const asset of ["play.wasm", "play-worker.js"]) wanted.set(`${base}/${asset}`, "the site's scripts");
+      for (const asset of ["play.wasm", "play-worker.js", "play-runner.js"]) wanted.set(`${base}/${asset}`, "the site's scripts");
 
       for (const [url, named] of wanted) {
         const res = await fetch(url);

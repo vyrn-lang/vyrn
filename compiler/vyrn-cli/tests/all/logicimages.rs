@@ -1,11 +1,8 @@
-//! The images the compiler embeds: `base.image` from the export of Lean's
-//! connectives and decisions, the others from std modules proved from their
-//! Vyrn source. The kernel never takes a type [`vyrn_logic::LEAN_LINKS`] links
-//! from Lean.
+//! The images the compiler embeds, each of a std module proved from its Vyrn
+//! source.
 
-use std::io::BufReader;
 use std::path::{Path, PathBuf};
-use vyrn_logic::{export, image, Env, Kind};
+use vyrn_logic::{image, Env, Kind};
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -65,43 +62,18 @@ fn proved(name: &str) -> (Env, String) {
     }
 }
 
-/// Lean's connectives, equality and decisions, checked on their own: the
-/// ground std/arith is proved on.
-fn base() -> Env {
-    let file = "base.ndjson";
-    let mut env = Env::default();
-    let input = std::fs::File::open(logic_dir().join(file)).expect("the export file");
-    let report = export::check(&mut env, BufReader::new(input)).expect("a well-formed export");
-    let refused: Vec<String> = (report.refused.iter())
-        .map(|(n, e)| format!("{n}: {e}"))
-        .collect();
-    assert!(refused.is_empty(), "{file} refuses {refused:?}");
-    env
-}
-
-/// `Nat` and `Int` are std/logic's, declared from its Vyrn source: what the
-/// compiler takes of Lean's declares neither.
-#[test]
-fn no_linked_type_comes_from_lean() {
-    let base = base();
-    for c in base.consts() {
-        let name = base.store.show_name(c.name);
-        let linked = (vyrn_logic::LEAN_LINKS.iter()).any(|l| l.0 == name || l.1 == name);
-        assert!(!linked, "base.ndjson declares `{name}`");
-    }
-}
-
-/// Each image is `base.ndjson` checked, or a std module's
-/// theorems proved from its source: `proofs.image` is std/arith and what it
-/// reads, over `base.image`, `prove.image` the statements of it a check reads,
-/// `cert.image` the one theorem a removed check applies, and `prove.laws` what
-/// its theorems take by their bounds. With `VYRN_PIN=write` it rewrites the image;
-/// otherwise a stale image fails. The compiler embeds the images, so where
-/// `base.image` or `proofs.image` moved, the images after it are written by
-/// the next run.
+/// Each image is a std module's theorems proved from its source:
+/// `logic.image` is std/logic, over nothing, `proofs.image` is std/arith and
+/// what it reads, over `logic.image`, `prove.image` the statements of it a
+/// check reads, `cert.image` the one theorem a removed check applies, and
+/// `prove.laws` what its theorems take by their bounds. With `VYRN_PIN=write`
+/// it rewrites the image; otherwise a stale image fails. The compiler embeds
+/// the images, so where `logic.image` or `proofs.image` moved, the images
+/// after it are written by the next run.
 #[test]
 fn each_image_is_the_checked_export() {
     let pin = std::env::var("VYRN_PIN").is_ok_and(|v| v == "write");
+    hold("logic.image", &image::write(&proved("std.logic").0), pin);
     let (laws, path) = (proved("std.arith").1, logic_dir().join("prove.laws"));
     if pin {
         std::fs::write(&path, &laws).expect("a writable logic directory");
@@ -110,7 +82,6 @@ fn each_image_is_the_checked_export() {
     assert!(laws == kept, "prove.laws is stale: run with VYRN_PIN=write");
     let arith = || proved("std.arith").0;
     let images: Vec<(Box<dyn Fn() -> Env>, &str, Keep)> = vec![
-        (Box::new(base), "base.image", Keep::All),
         (Box::new(arith), "proofs.image", Keep::All),
         (
             Box::new(arith),
@@ -167,14 +138,17 @@ fn each_image_is_the_checked_export() {
                 image::statements(&env, &rs)
             }
         };
-        let path = logic_dir().join(image_file);
-        if pin {
-            std::fs::write(&path, &made).expect("a writable logic directory");
-        }
-        let kept = std::fs::read(&path).expect("the committed image");
-        assert!(
-            made == kept,
-            "{image_file} is stale: run with VYRN_PIN=write"
-        );
+        hold(image_file, &made, pin);
     }
+}
+
+/// Fails where the committed image `file` is not `made`, or with `pin`
+/// writes it.
+fn hold(file: &str, made: &[u8], pin: bool) {
+    let path = logic_dir().join(file);
+    if pin {
+        std::fs::write(&path, made).expect("a writable logic directory");
+    }
+    let kept = std::fs::read(&path).expect("the committed image");
+    assert!(made == kept, "{file} is stale: run with VYRN_PIN=write");
 }

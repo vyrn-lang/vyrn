@@ -8471,7 +8471,7 @@ fn a_proved_module_refuses_a_clause_a_byte_element_breaks() {
         .unwrap();
     let err = norm(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "{err}");
-    let says = "3:11: the proof of `byteAt` does not hold: `omega; bounds` finds no polynomial proof of `result`, at the goal `i >= 0, -i + xs.length >= 1, xs.length >= 0, xs[i] >= 0, -xs[i] + 255 >= 0 |- -xs[i] + 254 >= 0`\n";
+    let says = "4:0: the proof of `byteAt` does not hold: the return does not show `value <= 254`: `omega; bounds` finds no polynomial proof of `result`, at the goal `i >= 0, xs.length > i, xs.length >= 0, xs[i] >= 0, xs[i] <= 255 |- xs[i] <= 254`\n";
     assert!(err.contains(says), "{err}");
 }
 
@@ -8489,7 +8489,12 @@ fn a_proved_module_refuses_a_read_past_the_end() {
     let says = "the proof of `countBelow` does not hold: `omega` finds no linear proof of \
                 `index`, at the goal ";
     assert!(err.contains(says), "{err}");
-    assert!(err.contains("|- xs.length - i >= 1`\n"), "{err}");
+    assert!(
+        err.contains(
+            "|- xs.length > i`, which is false where `xs.length` is 0, `i` is 0 and `c` is 0\n"
+        ),
+        "{err}"
+    );
 }
 
 /// A loop invariant's quantifier is a goal of the proof, so a loop that
@@ -8506,10 +8511,7 @@ fn a_proved_module_refuses_a_quantified_invariant_the_loop_breaks() {
     let says = "the proof of `maxOf` does not hold: `omega; bounds` finds no polynomial proof \
                 of `loop.keeps`, at the goal ";
     assert!(err.contains(says), "{err}");
-    assert!(
-        err.contains("k >= 0, i - k >= 0 |- xs[i] - xs[k] >= 0`"),
-        "{err}"
-    );
+    assert!(err.contains("k >= 0, i >= k |- xs[i] >= xs[k]`"), "{err}");
 }
 
 /// A store writes the array a quantified invariant reads, so a loop that
@@ -8526,10 +8528,7 @@ fn a_proved_module_refuses_a_store_that_breaks_a_quantified_invariant() {
     let says = "the proof of `fill` does not hold: `omega; bounds` finds no polynomial proof \
                 of `loop.keeps`, at the goal ";
     assert!(err.contains(says), "{err}");
-    assert!(
-        err.contains("k >= 0, i - k >= 0 |- n - xs[k] >= 0`"),
-        "{err}"
-    );
+    assert!(err.contains("k >= 0, i >= k |- n >= xs[k]`"), "{err}");
 }
 
 /// The model keeps a record's fields one slot each, so a sampled call
@@ -8675,6 +8674,24 @@ fn why_proofs_names_the_source_of_each_premise() {
     for line in lines {
         assert!(out.contains(line), "{out}");
     }
+}
+
+/// A position that was a length is not negative by the length's own axiom, and the
+/// proof still names that axiom after the paths of an `if` meet.
+#[test]
+fn a_position_that_was_a_length_keeps_the_axiom_as_its_source() {
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/check/a_length_bounds_a_position_across_paths.vyrn");
+    let why = vyrn()
+        .args(["why", "--proofs"])
+        .arg(&file)
+        .output()
+        .unwrap();
+    let out = norm(&why.stdout);
+    assert!(
+        out.contains("i >= 0                   length axiom\n") && !out.contains("untraced"),
+        "{out}"
+    );
 }
 
 /// A parameter's promise is a premise on its own: `pick` reads `xs[i]` with no

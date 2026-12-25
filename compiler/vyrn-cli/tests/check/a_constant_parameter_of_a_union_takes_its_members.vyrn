@@ -1,0 +1,21 @@
+type Little = {}
+
+type Big = {}
+
+type Other = {}
+
+type Endian = Little | Big
+
+type Codec<E: Endian> = { bytes: Array<UInt8> }
+
+fn length(c: Codec<Big>) -> Int64 {
+    return c.bytes.length
+}
+
+fn wrong(c: Codec<Other>) -> Int64 {
+    return c.bytes.length
+}
+
+fn main() -> Int64 {
+    return 0
+}

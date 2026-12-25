@@ -1,0 +1,1 @@
+a_proof_block_holds_a_case.vyrn:4:11: this `proof` block holds no case, so it proves nothing: write `case result => omega` for the result clause, or delete the block

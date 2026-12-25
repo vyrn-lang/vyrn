@@ -13,16 +13,10 @@
 use crate::ast::*;
 use crate::diagnostics::Diagnostic;
 use crate::lexer::{Hole, Spelling, Tok, Token};
+use crate::patterns::{self, Pat, Written};
 use crate::recognizer::{self, Cx, Event, HoleRun, Kind, Run, View};
 use crate::rules::{rule, Rule};
 use std::collections::HashSet;
-
-/// The function the `save(path, value)` sugar calls, which its module imports
-/// from `std/storage` (`Build::storage_desugar`).
-pub const SAVE_TARGET: &str = "writeAtomic";
-
-/// How a refusal names the sugar that writes [`SAVE_TARGET`].
-pub const SAVE_SUGAR: &str = "save(path, value)";
 
 /// Whether `name` in a contract member's type is an implicit type parameter:
 /// one uppercase ASCII letter, optionally followed by digits (`T`,
@@ -362,15 +356,14 @@ fn finish(
     let mut flat = Vec::new();
     let mut seen: HashSet<String> = Default::default();
     for imp in program.impls.iter().filter(|i| !i.is_built_in()) {
-        if let Some(key) = crate::types::type_key(&imp.ty) {
-            for m in &imp.methods {
-                let mut f = m.clone();
-                f.name = crate::types::impl_method_name(&imp.protocol, &key, &m.name).into();
-                if !seen.insert(f.name.to_string()) {
-                    continue;
-                }
-                flat.push(f);
-            }
+        for m in &imp.methods {
+            let Some(name) = imp.member(&m.name).filter(|n| !seen.contains(n)) else {
+                continue;
+            };
+            seen.insert(name.clone());
+            let mut f = m.clone();
+            f.name = name.into();
+            flat.push(f);
         }
     }
     program.functions.extend(flat);
@@ -395,6 +388,7 @@ pub(crate) fn binop(tok: &Tok) -> Option<BinOp> {
     Some(match tok {
         Tok::OrOr => BinOp::Or,
         Tok::Implies => BinOp::Implies,
+        Tok::DotDot => BinOp::Range,
         Tok::AndAnd => BinOp::And,
         Tok::EqEq => BinOp::Eq,
         Tok::NotEq => BinOp::NotEq,
@@ -419,20 +413,25 @@ pub(crate) fn binop(tok: &Tok) -> Option<BinOp> {
 
 /// `if let P = e { A } else { B }` as the statement `match e { P => { A },
 /// _ => { B } }`, which [`Expr::as_if_let`] reads back.
-fn if_let(pattern: Pattern, scrutinee: Expr, then: Block, els: Option<Block>, line: usize) -> Stmt {
-    let arm = |pattern, b| MatchArm {
-        pattern,
-        body: ArmBody::Block(b),
-    };
-    let els = els.unwrap_or(Block {
-        id: Id::NEW,
-        stmts: Vec::new(),
-    });
+/// `then` and `els` come with the cases each holds, and `cases` is
+/// the count [`patterns::Arms::finish`] adds to.
+fn if_let(
+    pat: Written,
+    scrutinee: Expr,
+    (then, in_then): (Block, usize),
+    els: (Block, usize),
+    line: usize,
+    cases: &mut usize,
+) -> Stmt {
+    let mut arms = patterns::Arms::with_capacity(2);
+    arms.push(pat, ArmBody::Block(then), in_then);
+    let (arms, nest) = arms.finish(Some(els), line, cases);
     let m = Expr::Match {
         id: Id::NEW,
         stmt_pos: true,
+        nest,
         scrutinee: Box::new(scrutinee),
-        arms: vec![arm(pattern, then), arm(Pattern::Other, els)],
+        arms,
         line,
     };
     Stmt::expr(m)
@@ -660,7 +659,14 @@ fn discarded(mut e: Expr, line: usize) -> Stmt {
                 continue;
             };
             let line = x.line();
-            if let Some(s) = stored(x, line) {
+            let made = match x {
+                Expr::Match { nest: Some(n), .. } if n.within.is_some() => Some(discarded(
+                    std::mem::replace(x, Expr::Bool(false, Id::NEW)),
+                    line,
+                )),
+                _ => stored(x, line),
+            };
+            if let Some(s) = made {
                 let stmts = vec![s];
                 arm.body = ArmBody::Block(Block { id: Id::NEW, stmts });
             }
@@ -706,13 +712,13 @@ pub(crate) fn fork_marks(view: View<'_>, open: usize, answers: &HashSet<String>)
     matches!(b.postfix(), Expr::Call { .. })
 }
 
-/// The variant, the binders and the scrutinee of the refutable `let` at event
-/// `open`.
+/// The pattern and the scrutinee of the refutable `let` at event `open`, and
+/// whether it has an `else`.
 pub(crate) fn ref_let_parts(
     view: View<'_>,
     open: usize,
     answers: &HashSet<String>,
-) -> (String, Vec<Binder>, Expr) {
+) -> (Written, Expr, bool) {
     Build::read(view, open, answers).ref_let_parts()
 }
 
@@ -767,6 +773,7 @@ fn build(
         benches: Vec::new(),
         theorems: Vec::new(),
         lemmas: Vec::new(),
+        theorem_imports: Default::default(),
         logic: None,
         run_queue: None,
         log_level: DEFAULT_LOG_LEVEL,
@@ -842,6 +849,8 @@ struct Build<'a> {
     /// Extra statements from a one-statement desugar. `stmt` returns the first and
     /// stashes the rest here; `block` drains them right after.
     extra_stmts: Vec<Stmt>,
+    /// The cases of the patterns read so far ([`patterns::Arms::finish`]).
+    cases: usize,
     /// The const, type and constructor parameters in scope, each with whether
     /// it names a type. A type argument reads a const one as a constant
     /// ([`Build::type_arg`]); `T.unit()` and `F.wrap(x)` call the static
@@ -935,6 +944,7 @@ impl<'a> Build<'a> {
             member_anns: Vec::new(),
             member_private: Default::default(),
             extra_stmts: Vec::new(),
+            cases: 0,
             consts: Params::lease(),
         }
     }
@@ -951,6 +961,7 @@ impl<'a> Build<'a> {
             member_anns: Vec::new(),
             member_private: Default::default(),
             extra_stmts: Vec::new(),
+            cases: 0,
             consts: Params::default(),
         }
     }
@@ -1262,6 +1273,13 @@ impl<'a> Build<'a> {
                 program.functions.push(f);
             }
             Tok::Import => program.imports.push(self.import_decl()),
+            Tok::Type if self.at_prop() => {
+                let mut f = self.prop_decl();
+                f.doc = doc;
+                f.exported = exported;
+                f.export_to = export_to;
+                program.functions.push(f);
+            }
             Tok::Type => {
                 let mut ds = self.type_decl();
                 annotations.append(&mut ds[0].annotations);
@@ -1317,6 +1335,18 @@ impl<'a> Build<'a> {
                     line,
                 });
             }
+            _ if self.at_word("intrinsic") && !matches!(self.peek_next(), Tok::Fn) => {
+                self.at += 1;
+                let mut t = self.theorem(doc);
+                t.is_intrinsic = true;
+                t.exported = exported;
+                t.export_to = export_to;
+                self.eat_semi();
+                match imported {
+                    true => program.lemmas.push(t),
+                    false => program.theorems.push(t),
+                }
+            }
             _ if self.at_word("intrinsic") => {
                 let mut f = self.intrinsic_function(None);
                 f.doc = doc;
@@ -1326,7 +1356,9 @@ impl<'a> Build<'a> {
             }
             _ if self.at_word("logging") => self.logging_config(program),
             _ if self.at_word("theorem") => {
-                let t = self.theorem(doc);
+                let mut t = self.theorem(doc);
+                t.exported = exported;
+                t.export_to = export_to;
                 match imported {
                     true => program.lemmas.push(t),
                     false => program.theorems.push(t),
@@ -1433,7 +1465,7 @@ impl<'a> Build<'a> {
         }
         self.eat(&Tok::LBrace);
         let mut methods = Vec::new();
-        let mut assoc: Vec<String> = Vec::new();
+        let mut assoc = Vec::new();
         let mut consts = Vec::new();
         let mut theorems = Vec::new();
         let mut derives = Vec::new();
@@ -1457,7 +1489,9 @@ impl<'a> Build<'a> {
                 continue;
             }
             if self.eat(&Tok::Type) {
-                assoc.push(self.ident());
+                let name = self.ident();
+                let default = self.eat(&Tok::Eq).then(|| self.type_());
+                assoc.push((name, default));
                 self.eat_semi();
                 continue;
             }
@@ -1781,7 +1815,7 @@ impl<'a> Build<'a> {
         self.eat(&Tok::LBrace);
         let mut methods = Vec::new();
         let mut places = Vec::new();
-        let mut assoc: Vec<String> = Vec::new();
+        let mut assoc = Vec::new();
         let mut consts = Vec::new();
         let mut proofs = Vec::new();
         loop {
@@ -1799,6 +1833,7 @@ impl<'a> Build<'a> {
                 let tactics = self.proof();
                 proofs.push(crate::ast::ImplProof {
                     name,
+                    given: false,
                     tactics,
                     line,
                     col,
@@ -1818,8 +1853,8 @@ impl<'a> Build<'a> {
                 let aname = self.ident();
                 self.eat(&Tok::Eq);
                 let bound = self.type_();
-                assoc.push(aname.clone());
-                self.aliases.insert(aname, bound);
+                self.aliases.insert(aname.clone(), bound.clone());
+                assoc.push((aname, bound));
                 self.eat_semi();
                 continue;
             }
@@ -1929,6 +1964,7 @@ impl<'a> Build<'a> {
                 line: self_line,
                 col: self_col,
                 clause: None,
+                effects: None,
             });
             more = self.eat(&Tok::Comma);
         }
@@ -1946,6 +1982,7 @@ impl<'a> Build<'a> {
                 line,
                 col,
                 clause: None,
+                effects: None,
             });
             more = self.eat(&Tok::Comma);
         }
@@ -1992,6 +2029,7 @@ impl<'a> Build<'a> {
                 is_intrinsic: intrinsic,
                 effects: Vec::new(),
                 proof: Vec::new(),
+                rules: None,
             },
             result_cap,
         )
@@ -2027,6 +2065,7 @@ impl<'a> Build<'a> {
         let params = self.params(None);
         self.eat(&Tok::Where);
         let claim = self.expr();
+        let stated = self.last_end();
         // A protocol's theorem may state the proof of an impl that writes
         // none.
         let tactics = match self.eat(&Tok::LBrace) {
@@ -2041,11 +2080,17 @@ impl<'a> Build<'a> {
             params,
             claim,
             tactics,
+            is_intrinsic: false,
+            exported: false,
+            export_to: Vec::new(),
             of: None,
+            given_by: None,
             module: None,
             doc,
             line,
             col,
+            stated,
+            end: self.last_end(),
         }
     }
 
@@ -2246,6 +2291,7 @@ impl<'a> Build<'a> {
                     .expect("collected predicate names an existing field");
                 decls.push(TypeDecl {
                     proved: false,
+                    written: None,
                     exported: false,
                     export_to: Vec::new(),
                     module: None,
@@ -2267,6 +2313,7 @@ impl<'a> Build<'a> {
             0,
             TypeDecl {
                 proved: false,
+                written: None,
                 name,
                 exported: false,
                 export_to: Vec::new(),
@@ -2474,6 +2521,11 @@ impl<'a> Build<'a> {
             )
         };
         match self.peek() {
+            // `404 | 500` is a union of literal types; one literal alone is a
+            // constant.
+            Tok::Int(_) | Tok::True | Tok::False if *self.peek_next() == Tok::Pipe => {
+                Arg::Type(self.type_())
+            }
             Tok::Int(_) | Tok::LParen => Arg::Const(self.const_sum()),
             Tok::True | Tok::False => {
                 let b = matches!(self.peek(), Tok::True);
@@ -2585,6 +2637,7 @@ impl<'a> Build<'a> {
                     line,
                     col,
                     clause: None,
+                    effects: None,
                 });
                 self.eat(&Tok::Comma);
             }
@@ -2595,6 +2648,7 @@ impl<'a> Build<'a> {
             b.eat(&Tok::Colon);
             let capability = b.capability();
             let ty = b.type_();
+            let effects = b.effects();
             let clause = b.eat(&Tok::Where).then(|| b.expr());
             params.push(Param {
                 id: Id::started((line, col)),
@@ -2604,9 +2658,22 @@ impl<'a> Build<'a> {
                 line,
                 col,
                 clause,
+                effects,
             });
         });
         params
+    }
+
+    /// `effects a + b`: the words, or `None` where no clause stands.
+    fn effects(&mut self) -> Option<Vec<String>> {
+        if !self.eat_word("effects") {
+            return None;
+        }
+        let mut words = vec![self.ident()];
+        while self.eat(&Tok::Plus) {
+            words.push(self.ident());
+        }
+        Some(words)
     }
 
     /// The body of the function named at `at`, whose declaration starts at
@@ -2684,6 +2751,89 @@ impl<'a> Build<'a> {
             is_intrinsic: false,
             effects: Vec::new(),
             proof,
+            rules: None,
+        }
+    }
+
+    /// Whether the `type` here declares a proposition by its rules, whose
+    /// parameters come before any `=`.
+    fn at_prop(&self) -> bool {
+        (2..)
+            .map(|n| self.peek_nth(n))
+            .find(|t| matches!(t, Tok::LParen | Tok::Eq | Tok::Eof))
+            .is_some_and(|t| *t == Tok::LParen)
+    }
+
+    /// `type P<T>(params) -> Prop = enum { Rule(params) where claim, .. }`: a
+    /// proposition by its rules, as the function that answers it.
+    fn prop_decl(&mut self) -> Function {
+        let line = self.line();
+        self.at += 1;
+        let col = self.col();
+        let name = self.name();
+        let (type_params, type_bounds) = self.type_param_binder(false);
+        let mark = self.scope(&type_params);
+        let params = self.params(None);
+        self.eat(&Tok::Arrow);
+        let ret = self.type_();
+        self.eat(&Tok::Eq);
+        self.eat(&Tok::Enum);
+        self.eat(&Tok::LBrace);
+        let (mut rules, mut stmts) = (Vec::new(), Vec::new());
+        self.list_to(&Tok::RBrace, |b| {
+            let doc = b.take_docs();
+            let (line, col) = (b.line(), b.col());
+            let name = b.ident();
+            let over = match b.peek() {
+                Tok::LParen => b.params(None),
+                _ => Vec::new(),
+            };
+            b.eat(&Tok::Where);
+            let claim = (over.into_iter().rev()).fold(b.expr(), |body, p| Expr::Forall {
+                id: Id::NEW,
+                var: p.name.as_str().to_string(),
+                ty: p.ty,
+                body: Box::new(body),
+                line: p.line,
+            });
+            rules.push(PropRule {
+                name,
+                doc,
+                line,
+                col,
+            });
+            stmts.push(Stmt::Return {
+                value: Some(claim),
+                line,
+                id: Id::NEW,
+            });
+        });
+        self.eat_semi();
+        self.consts.close(mark);
+        Function {
+            name,
+            exported: false,
+            export_to: Vec::new(),
+            module: None,
+            doc: None,
+            type_params,
+            type_bounds,
+            params,
+            ret,
+            ret_clause: None,
+            clause_bounds: Bounds::default(),
+            body: Body::Written(Block { id: Id::NEW, stmts }),
+            line,
+            col,
+            is_extern: false,
+            is_export_extern: false,
+            is_gen: false,
+            is_mut: false,
+            caller_line: false,
+            is_intrinsic: false,
+            effects: Vec::new(),
+            proof: Vec::new(),
+            rules: Some(rules),
         }
     }
 
@@ -2721,7 +2871,7 @@ impl<'a> Build<'a> {
         out
     }
 
-    /// `intrinsic fn name<T>(params) -> Ret effects a, b`: a signature with no
+    /// `intrinsic fn name<T>(params) -> Ret effects a + b`: a signature with no
     /// body, of `impl owner { .. }` where `owner` is given as for [`function`].
     /// A result spelled `Never` is the call that does not return.
     fn intrinsic_function(&mut self, owner: Option<(&Type, &str)>) -> Function {
@@ -2744,13 +2894,7 @@ impl<'a> Build<'a> {
             false => Type::Unit,
         };
         let (clause_bounds, ret_clause) = self.where_clause();
-        let mut effects = Vec::new();
-        if self.eat_word("effects") {
-            effects.push(self.ident());
-            while self.eat(&Tok::Comma) {
-                effects.push(self.ident());
-            }
-        }
+        let effects = self.effects().unwrap_or_default();
         self.eat_semi();
         self.consts.close(mark);
         Function {
@@ -2815,6 +2959,7 @@ impl<'a> Build<'a> {
             is_intrinsic: false,
             effects: Vec::new(),
             proof: Vec::new(),
+            rules: None,
         }
     }
 
@@ -2867,6 +3012,9 @@ impl<'a> Build<'a> {
         if self.eat(&Tok::LBrace) {
             return self.record_type();
         }
+        if let Some(l) = self.literal() {
+            return Type::Literal(Box::new(l));
+        }
         // `fn(T, U) -> R`, or `fn(T)` for a Unit return. The checker
         // restricts it to a parameter position.
         if self.eat(&Tok::Fn) {
@@ -2899,6 +3047,21 @@ impl<'a> Build<'a> {
             return Type::App(Head::Decl(full.into()), args);
         }
         Type::Named(full.into())
+    }
+
+    /// The grammar's `Literal`, where one is next.
+    fn literal(&mut self) -> Option<Literal> {
+        let negative = self.eat(&Tok::Minus);
+        let l = match self.peek() {
+            Tok::Int(n) if negative => Literal::Int(-i128::from(*n as u64)),
+            Tok::Int(n) => Literal::Int(i128::from(*n as u64)),
+            Tok::True => Literal::Bool(true),
+            Tok::False => Literal::Bool(false),
+            Tok::Str(s) => Literal::Str(s.clone()),
+            _ => return None,
+        };
+        self.at += 1;
+        Some(l)
     }
 
     /// The type a constructor or primitive word spells, the word consumed.
@@ -3018,13 +3181,21 @@ impl<'a> Build<'a> {
     fn block(&mut self) -> Block {
         let id = Id::started(self.binder_pos());
         self.eat(&Tok::LBrace);
+        let stmts = self.stmts();
+        self.eat(&Tok::RBrace);
+        Block { id, stmts }
+    }
+
+    /// The statements up to the brace that closes their block, or to the end of
+    /// a quote.
+    fn stmts(&mut self) -> Vec<Stmt> {
         let mut stmts = Vec::new();
         loop {
+            if matches!(self.event(), Event::Close(_)) {
+                return stmts;
+            }
             match self.peek() {
-                Tok::RBrace => {
-                    self.at += 1;
-                    break;
-                }
+                Tok::RBrace => return stmts,
                 // A stray `///` inside a body is discarded, and a semicolon is an optional
                 // separator.
                 Tok::Doc(_) | Tok::Semi => self.at += 1,
@@ -3035,7 +3206,6 @@ impl<'a> Build<'a> {
                 }
             }
         }
-        Block { id, stmts }
     }
 
     /// Top-level module state: `let [mut] name [: Type] = init`. The
@@ -3103,9 +3273,21 @@ impl<'a> Build<'a> {
         let pattern = self.pattern();
         self.eat(&Tok::Eq);
         let scrutinee = self.expr();
-        let then_block = self.block();
-        let else_block = self.else_tail();
-        if_let(pattern, scrutinee, then_block, else_block, line)
+        let then = self.counted(Self::block);
+        let els = self.counted(|b| {
+            b.else_tail().unwrap_or(Block {
+                id: Id::NEW,
+                stmts: Vec::new(),
+            })
+        });
+        if_let(pattern, scrutinee, then, els, line, &mut self.cases)
+    }
+
+    /// What `read` reads, and the cases of the patterns in it.
+    fn counted<T>(&mut self, read: impl FnOnce(&mut Self) -> T) -> (T, usize) {
+        let before = self.cases;
+        let read = read(self);
+        (read, self.cases - before)
     }
 
     /// Returns a desugar's first statement and queues the rest in
@@ -3116,25 +3298,51 @@ impl<'a> Build<'a> {
         head
     }
 
-    fn ref_let_parts(&mut self) -> (String, Vec<Binder>, Expr) {
+    fn ref_let_parts(&mut self) -> (Written, Expr, bool) {
         self.at += 1;
-        let variant = self.ident();
-        self.eat(&Tok::LParen);
-        let binds = self.binders_to_paren();
+        let pat = self.pattern();
         self.eat(&Tok::Eq);
-        let scrut = self.expr();
-        self.eat_semi();
-        (variant, binds, scrut)
+        (pat, self.expr(), self.peek() == &Tok::Else)
     }
 
-    /// `let Variant(a, b) = v`: binds the payloads in the enclosing
-    /// scope, or traps. Each binder is a `let` of a `match` whose default arm
-    /// ([`Pattern::Other`]) panics with the canonical wording; unused positions get
-    /// unspellable `@` binders.
+    /// `let P = e else { .. }`: `if let P = e` over the rest of the block, whose
+    /// `else` must leave it. With no `else`, one that panics with the canonical
+    /// wording.
+    ///
+    /// `let Variant(a, b) = v` of a name `v` binds in the enclosing scope, which a
+    /// projection's prologue needs: each binder is a `let` of a `match` whose
+    /// default arm ([`Pattern::Other`]) panics; unused positions get unspellable
+    /// `@` binders.
     fn refutable_let(&mut self, line: usize) -> Stmt {
-        let (variant, binds, scrut) = self.ref_let_parts();
+        let (pat, scrut, has_else) = self.ref_let_parts();
+        let els = has_else.then(|| {
+            self.at += 1;
+            self.counted(Self::block)
+        });
+        self.eat_semi();
         self.at += 1;
+        let (variant, _) = pat.variant().expect("a `let` pattern is a variant");
         let msg = format!("let `{variant}(..)` did not match");
+        let (variant, binds) = match (pat, &scrut) {
+            (Written::Flat(v, binds, _), Expr::Var { .. }) if els.is_none() => (v, binds),
+            (pat, _) => {
+                let fail = Expr::call(crate::ast::PANIC_AT, vec![Expr::str(msg)], line);
+                let fail = Block {
+                    id: Id::NEW,
+                    stmts: vec![Stmt::expr(fail)],
+                };
+                let rest = self.counted(|b| Block {
+                    id: Id::NEW,
+                    stmts: b.stmts(),
+                });
+                let els = els.unwrap_or((fail, 0));
+                let mut s = if_let(pat, scrut, rest, els, line, &mut self.cases);
+                if let Stmt::Expr(Expr::Match { nest, .. }, _) = &mut s {
+                    nest.get_or_insert_default().leaves = true;
+                }
+                return s;
+            }
+        };
         let mut stmts = Vec::new();
         for (j, b) in binds.iter().enumerate() {
             let arm_binds: Vec<Binder> = binds
@@ -3148,26 +3356,24 @@ impl<'a> Build<'a> {
                     }
                 })
                 .collect();
-            let m = Expr::Match {
-                id: Id::NEW,
-                stmt_pos: false,
-                scrutinee: Box::new(scrut.clone()),
-                arms: vec![
-                    MatchArm {
-                        pattern: Pattern::Variant(variant.clone(), arm_binds, Id::NEW),
-                        body: ArmBody::Expr(Expr::var(b.name.clone(), line)),
-                    },
-                    MatchArm {
-                        pattern: Pattern::Other,
-                        body: ArmBody::Expr(Expr::call(
+            let m = Expr::matching(
+                scrut.clone(),
+                vec![
+                    MatchArm::new(
+                        Pattern::variant(variant.clone(), arm_binds),
+                        ArmBody::Expr(Expr::var(b.name.clone(), line)),
+                    ),
+                    MatchArm::new(
+                        Pattern::Other,
+                        ArmBody::Expr(Expr::call(
                             crate::ast::PANIC_AT,
                             vec![Expr::str(msg.clone())],
                             line,
                         )),
-                    },
+                    ),
                 ],
                 line,
-            };
+            );
             stmts.push(Stmt::Let {
                 id: Id::NEW,
                 name: b.name.clone(),
@@ -3247,18 +3453,19 @@ impl<'a> Build<'a> {
                     let pattern = self.pattern();
                     self.eat(&Tok::Eq);
                     let scrutinee = self.expr();
-                    let body = self.block();
+                    let body = self.counted(Self::block);
                     let brk = Block {
                         id: Id::NEW,
                         stmts: vec![Stmt::Break { id: Id::NEW, line }],
                     };
+                    let turn = if_let(pattern, scrutinee, body, (brk, 0), line, &mut self.cases);
                     return Stmt::While {
                         id: Id::NEW,
                         cond: Expr::Bool(true, Id::NEW),
                         invariant: None,
                         body: Block {
                             id: Id::NEW,
-                            stmts: vec![if_let(pattern, scrutinee, body, Some(brk), line)],
+                            stmts: vec![turn],
                         },
                         line,
                     };
@@ -3282,7 +3489,19 @@ impl<'a> Build<'a> {
                 // `for x in consume xs`: `consume` counts only when an identifier
                 // follows, so `for x in consume(y)` stays a call.
                 let consuming = self.eat_word("consume");
-                let iter = self.expr();
+                let mut iter = self.expr();
+                if self.eat(&Tok::DotDot) {
+                    let at = iter.start();
+                    iter = Expr::Binary {
+                        op: BinOp::Range,
+                        lhs: Box::new(iter),
+                        rhs: Box::new(self.expr()),
+                        line,
+                        id: Id::NEW,
+                    };
+                    iter.starts(at);
+                    iter.ends(self.last_end());
+                }
                 let body = self.block();
                 Stmt::ForIn {
                     id: Id::NEW,
@@ -3392,22 +3611,20 @@ impl<'a> Build<'a> {
     /// so `a` may be an `Option` or a `Result`. The `@` binders cannot collide, and
     /// nesting shadows harmlessly because only the `Success` arm reads one.
     fn nullish(lhs: Expr, rhs: Expr, line: usize) -> Expr {
-        Expr::Match {
-            id: Id::NEW,
-            stmt_pos: false,
-            scrutinee: Box::new(lhs),
-            arms: vec![
-                MatchArm {
-                    pattern: Pattern::Success(Binder::synthetic("@v")),
-                    body: ArmBody::Expr(Expr::var("@v", line)),
-                },
-                MatchArm {
-                    pattern: Pattern::Failure(Binder::synthetic("@e")),
-                    body: ArmBody::Expr(rhs),
-                },
+        Expr::matching(
+            lhs,
+            vec![
+                MatchArm::new(
+                    Pattern::Success(Binder::synthetic("@v")),
+                    ArmBody::Expr(Expr::var("@v", line)),
+                ),
+                MatchArm::new(
+                    Pattern::Failure(Binder::synthetic("@e")),
+                    ArmBody::Expr(rhs),
+                ),
             ],
             line,
-        }
+        )
     }
 
     /// An operand, starting at its first token.
@@ -3821,11 +4038,6 @@ impl<'a> Build<'a> {
         if self.eat(&Tok::LParen) {
             let mut args = Vec::new();
             self.exprs_to_paren(&mut args);
-            if !fallible {
-                if let Some(e) = Self::storage_desugar(&name, &args, line) {
-                    return e;
-                }
-            }
             return if fallible {
                 Expr::TryConstruct {
                     id: Id::NEW,
@@ -3889,6 +4101,7 @@ impl<'a> Build<'a> {
             member_anns: Vec::new(),
             member_private: Default::default(),
             extra_stmts: Vec::new(),
+            cases: 0,
             consts: std::mem::take(&mut self.consts),
         };
         let e = sub.expr();
@@ -4028,168 +4241,27 @@ impl<'a> Build<'a> {
     fn match_expr(&mut self, line: usize) -> Expr {
         let scrutinee = self.expr();
         self.eat(&Tok::LBrace);
-        let mut arms = Vec::new();
+        let mut arms = patterns::Arms::with_capacity(0);
         self.list_to(&Tok::RBrace, |b| {
-            let pattern = b.pattern();
+            let pat = b.pattern();
             b.eat(&Tok::FatArrow);
             // `pat => { stmts }` is a block arm: a bare `{` starts no
             // expression, so the brace decides. The checker allows one only in statement
             // position. A block arm needs no comma.
-            let body = match b.peek() {
+            let (body, cases) = b.counted(|b| match b.peek() {
                 Tok::LBrace => ArmBody::Block(b.block()),
                 _ => ArmBody::Expr(b.expr()),
-            };
-            arms.push(MatchArm { pattern, body });
+            });
+            arms.push(pat, body, cases);
         });
+        let (arms, nest) = arms.finish(None, line, &mut self.cases);
         Expr::Match {
             id: Id::NEW,
             scrutinee: Box::new(scrutinee),
             arms,
             stmt_pos: false,
+            nest,
             line,
-        }
-    }
-
-    /// Desugars the `std/storage` helpers at the call site, where the
-    /// codec has a concrete type, into `match`/`readFile`/`fromJson`/`toJson`/
-    /// `writeAtomic`. The read is `std/fs`'s in its reserved spelling. Returns `None`, a normal call, unless the name and arity
-    /// match.
-    ///
-    ///   save(path, value)         -> writeAtomic(path, toJson(value))
-    ///   load(TypeName, path)      -> match readFile(path) {
-    ///                                  Ok(t)  => match fromJson(TypeName, t) {
-    ///                                    Valid(v)   => Loaded(v),
-    ///                                    Invalid(i) => Corrupt(i) },
-    ///                                  Err(e) => Missing }
-    ///   loadOr(TypeName, path, d) -> ... Valid(v) => v, Invalid(i) => d, Err => d
-    ///
-    /// A module using `save` must import `writeAtomic` from `std/storage`; the read
-    /// helpers need no import. The loader's `mentions_runtime` lists these names,
-    /// because a skimmed body mentions `toJson` and `fromJson` only through them.
-    fn storage_desugar(name: &str, args: &[Expr], line: usize) -> Option<Expr> {
-        let call = |n: &str, a: Vec<Expr>| Expr::call(n, a, line);
-        // `load(TypeName, path)` takes a type name as an argument; the desugar turns it
-        // into the type argument `fromJson<T>(s)` takes.
-        let decode = |t: &Expr, text: Expr| Expr::Call {
-            id: Id::NEW,
-            form: CallForm::Plain,
-            mark: Mark::Plain,
-            name: "fromJson".to_string(),
-            args: vec![text],
-            type_args: match t {
-                Expr::Var { name, .. } => vec![Arg::Type(Type::Named(name.clone().into()))],
-                _ => Vec::new(),
-            },
-            line,
-        };
-        let var = |n: &str| Expr::var(n, line);
-        match (name, args.len()) {
-            ("save", 2) => Some(call(
-                SAVE_TARGET,
-                vec![args[0].clone(), call("toJson", vec![args[1].clone()])],
-            )),
-            ("load", 2) => {
-                let decoded = Expr::Match {
-                    id: Id::NEW,
-                    stmt_pos: false,
-                    scrutinee: Box::new(decode(&args[0], var("@t"))),
-                    arms: vec![
-                        MatchArm {
-                            pattern: Pattern::Variant(
-                                "Valid".to_string(),
-                                vec![Binder::synthetic("@v")],
-                                Id::NEW,
-                            ),
-                            body: ArmBody::Expr(call("Loaded", vec![var("@v")])),
-                        },
-                        MatchArm {
-                            pattern: Pattern::Variant(
-                                "Invalid".to_string(),
-                                vec![Binder::synthetic("@i")],
-                                Id::NEW,
-                            ),
-                            body: ArmBody::Expr(call("Corrupt", vec![var("@i")])),
-                        },
-                    ],
-                    line,
-                };
-                Some(Expr::Match {
-                    id: Id::NEW,
-                    stmt_pos: false,
-                    scrutinee: Box::new(call(crate::loader::FS_READ_FILE, vec![args[1].clone()])),
-                    arms: vec![
-                        MatchArm {
-                            pattern: Pattern::Variant(
-                                crate::sums::result().success().into(),
-                                vec![Binder::synthetic("@t")],
-                                Id::NEW,
-                            ),
-                            body: ArmBody::Expr(decoded),
-                        },
-                        MatchArm {
-                            pattern: Pattern::Variant(
-                                crate::sums::result().failure().into(),
-                                vec![Binder::synthetic("@e")],
-                                Id::NEW,
-                            ),
-                            body: ArmBody::Expr(var("Missing")),
-                        },
-                    ],
-                    line,
-                })
-            }
-            ("loadOr", 3) => {
-                let default = args[2].clone();
-                let decoded = Expr::Match {
-                    id: Id::NEW,
-                    stmt_pos: false,
-                    scrutinee: Box::new(decode(&args[0], var("@t"))),
-                    arms: vec![
-                        MatchArm {
-                            pattern: Pattern::Variant(
-                                "Valid".to_string(),
-                                vec![Binder::synthetic("@v")],
-                                Id::NEW,
-                            ),
-                            body: ArmBody::Expr(var("@v")),
-                        },
-                        MatchArm {
-                            pattern: Pattern::Variant(
-                                "Invalid".to_string(),
-                                vec![Binder::synthetic("@i")],
-                                Id::NEW,
-                            ),
-                            body: ArmBody::Expr(default.clone()),
-                        },
-                    ],
-                    line,
-                };
-                Some(Expr::Match {
-                    id: Id::NEW,
-                    stmt_pos: false,
-                    scrutinee: Box::new(call(crate::loader::FS_READ_FILE, vec![args[1].clone()])),
-                    arms: vec![
-                        MatchArm {
-                            pattern: Pattern::Variant(
-                                crate::sums::result().success().into(),
-                                vec![Binder::synthetic("@t")],
-                                Id::NEW,
-                            ),
-                            body: ArmBody::Expr(decoded),
-                        },
-                        MatchArm {
-                            pattern: Pattern::Variant(
-                                crate::sums::result().failure().into(),
-                                vec![Binder::synthetic("@e")],
-                                Id::NEW,
-                            ),
-                            body: ArmBody::Expr(default),
-                        },
-                    ],
-                    line,
-                })
-            }
-            _ => None,
         }
     }
 
@@ -4246,17 +4318,85 @@ impl<'a> Build<'a> {
 
     /// Every identifier is a variant name, `Some`, `None`, `Ok` and `Err` included.
     /// `ns.Color.Red`: the loader checks `ns` and reduces the path to the variant name.
-    fn pattern(&mut self) -> Pattern {
-        let at = Id::started(self.binder_pos());
+    fn pattern(&mut self) -> Written {
+        let first = self.pat_atom();
+        match self.peek() {
+            Tok::Pipe => {
+                Written::Nested(self.others(first.into_pat(), |b| b.pat_atom().into_pat()))
+            }
+            _ => first,
+        }
+    }
+
+    /// `first` with the patterns after it between `|`, each read by `one`.
+    fn others(&mut self, first: Pat, one: fn(&mut Self) -> Pat) -> Pat {
+        if self.peek() != &Tok::Pipe {
+            return first;
+        }
+        let mut all = vec![first];
+        while self.eat(&Tok::Pipe) {
+            all.push(one(self));
+        }
+        Pat::Any(all)
+    }
+
+    fn pat_atom(&mut self) -> Written {
+        let (line, col) = self.binder_pos();
+        let at = Id::started((line, col));
+        if let Some(l) = self.literal() {
+            return Written::Nested(Pat::Literal(l, at));
+        }
         let mut name = self.ident();
+        if name == "_" {
+            return Written::Nested(Pat::Bind(Binder {
+                name,
+                line,
+                col,
+                id: at,
+            }));
+        }
         while self.eat(&Tok::Dot) {
             name = format!("{name}.{}", self.ident());
         }
-        let binds = match self.eat(&Tok::LParen) {
-            true => self.binders_to_paren(),
-            false => Vec::new(),
-        };
-        Pattern::Variant(name, binds, at)
+        // The payloads up to the first that is no binder, then every one.
+        let (mut binds, mut kids) = (Vec::new(), Vec::new());
+        if self.eat(&Tok::LParen) {
+            self.list_to(&Tok::RParen, |b| {
+                let first = b.payload();
+                match b.others(first, Self::payload) {
+                    Pat::Bind(b) if kids.is_empty() => binds.push(b),
+                    p => {
+                        kids.extend(binds.drain(..).map(Pat::Bind));
+                        kids.push(p);
+                    }
+                }
+            });
+        }
+        match kids.is_empty() {
+            true => Written::Flat(name, binds, at),
+            false => Written::Nested(Pat::Variant(name, kids, at)),
+        }
+    }
+
+    /// A pattern on a payload, where a name alone binds it unless it starts with
+    /// a capital, as a variant does. `red()` is a variant too.
+    fn payload(&mut self) -> Pat {
+        let p = self.pat_atom();
+        let called = self.last_token().is_some_and(|t| t.tok == Tok::RParen);
+        match p {
+            Written::Flat(name, _, id)
+                if !called && !name.contains('.') && !name.starts_with(char::is_uppercase) =>
+            {
+                let (line, col) = id.start();
+                Pat::Bind(Binder {
+                    name,
+                    line,
+                    col,
+                    id,
+                })
+            }
+            p => p.into_pat(),
+        }
     }
 }
 
@@ -5855,11 +5995,11 @@ impl Unwrap for Int64 { type Output = Int64  fn get(self) -> Output { return sel
             .unwrap(),
         );
         assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!(p.protocols[0].assoc, vec!["Output".to_string()]);
+        assert_eq!(p.protocols[0].assoc, vec![("Output".to_string(), None)]);
         // The protocol keeps `Output` as a type variable; the impl has resolved it.
         assert_eq!(p.protocols[0].methods[0].ret, Type::Param("Output".into()));
         assert_eq!(p.impls[0].methods[0].ret, Type::Int);
-        assert_eq!(p.impls[0].assoc, vec!["Output".to_string()]);
+        assert_eq!(p.impls[0].assoc, vec![("Output".to_string(), Type::Int)]);
 
         let (_, late) = parse_accum(
             lex("protocol Unwrap { type Output  fn get(self) -> Output }

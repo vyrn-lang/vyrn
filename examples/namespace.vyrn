@@ -3,6 +3,7 @@
 import { palette } from "./lib/gen_palette"
 
 import * as shapes from "./lib/shapes"
+import { describe as named } from "./lib/shapes"
 import * as metrics from "./lib/metrics"
 import * as pal from palette("./data")
 import { print } from "std/io"
@@ -13,6 +14,13 @@ fn colorName(c: shapes.Color) -> String {
         shapes.Color.Green => "green",
         shapes.Color.Blue => "blue",
     }
+}
+
+// A member is reached under a local of its name: `shapes.` or an alias
+// says which one is meant.
+fn past(describe: String, colorRank: Int64) -> String {
+    let origin = shapes.origin().x + colorRank
+    return describe + shapes.describe() + named() + (shapes.origin().x + origin).toString()
 }
 
 fn main() -> Int64 {
@@ -39,6 +47,8 @@ fn main() -> Int64 {
 
     print(pal.colorCount()) // 3
     print(pal.firstTheme()) // dark.txt
+
+    print(past("the ", 5)) // the shapesshapes5
 
     return 0
 }

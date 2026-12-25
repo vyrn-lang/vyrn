@@ -1,0 +1,38 @@
+<script>
+import { currentPage } from "std/components"
+import { pagesAround } from "std/uikit"
+import { vyxCss } from theme("./ui.json")
+import { theme } from "std/theme"
+
+props {
+    page: Int64,
+    count: Int64,
+    href: String,
+    label: String = "Pages",
+}
+</script>
+<template>
+<nav class="pages" :aria-label="label"><ol>
+<li v-for="p in pagesAround(page, count)" :key="p.at"><span v-if="p.gap" class="gap" aria-hidden="true"></span><a v-else class="page" :href="href + p.at.toString()" :aria-current="currentPage(p.at == page)">{{ p.at }}</a></li>
+</ol></nav>
+</template>
+<style>
+.pages ol { display: flex; flex-wrap: wrap; gap: 0.25rem; margin: 0; padding: 0; list-style: none; }
+.page, .gap {
+    display: grid;
+    place-items: center;
+    box-sizing: border-box;
+    min-width: 2.25rem;
+    height: 2.25rem;
+    padding: 0 0.5rem;
+    color: var(--ui-text);
+    font-size: 0.875rem;
+}
+.gap::before { content: "\2026"; }
+.page { border: 1px solid var(--ui-line); border-radius: var(--ui-radius); text-decoration: none; }
+.page[aria-current] { border-color: var(--ui-text); background: var(--ui-tint); font-weight: 600; }
+.page:focus-visible { outline: 2px solid var(--ui-text); outline-offset: 2px; }
+@media (hover: hover) {
+    .page:hover { text-decoration: underline; }
+}
+</style>

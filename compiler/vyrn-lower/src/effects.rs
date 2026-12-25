@@ -15,14 +15,20 @@ use vyrn_frontend::ast::{Capability, FnId, Type, TypeDecl};
 use vyrn_frontend::floor;
 use vyrn_frontend::own::StateCallees;
 
-use vyrn_frontend::core::{rows, Arg, Body, Made, Name, Place, Rhs, St, Target, Val};
+use vyrn_frontend::core::{
+    rows, Arg, Body, BorrowKind, Made, Name, NameInfo, Place, Rhs, St, Target, Val,
+};
 use vyrn_frontend::rules::{rule, DeclName, Rule};
 
 /// The lattice's table lives in `vyrn_frontend::effects` because the
 /// generation fence reads it mid-check and cannot see this crate.
 pub use vyrn_frontend::effects::{
-    atom, atoms, declared, gen_allows, gen_refusal, Call, Effect, Effects, Mark, Walked,
+    atom, atoms, declared, gen_allows, gen_refusal, Call, Effect, Effects, Given, Mark, Walked,
 };
+
+/// An instance that carries a capability of the floor's: its function, the
+/// module that declares it, and its set.
+pub(crate) type Reach = (FnId, Option<vyrn_frontend::ast::Name>, Effects);
 
 /// The callee names with no effect of their own and no body to judge: a
 /// builtin row without an atom, a sum or record constructor, and a `std/mem`
@@ -93,6 +99,8 @@ pub struct Judged<'a> {
     pub frames: &'a [&'a Walked],
     /// Per body, each call's index into `callees`.
     resolved: Vec<Vec<usize>>,
+    /// Per body, each bounded function's index into `callees`, or its own bound.
+    bounds: Vec<Vec<Result<usize, Effects>>>,
     /// Per body, the bodies a call into it may run, sorted.
     edges: Vec<Vec<usize>>,
     /// Every callee the calls resolved to, once.
@@ -246,6 +254,46 @@ impl Judged<'_> {
                 }
             };
             Some((c.line, r))
+        })
+    }
+
+    /// The effects a call to the callee `k` has.
+    fn effects_of(&self, k: usize) -> Effects {
+        match &self.callees[k] {
+            Callee::Atom(a) => *a,
+            Callee::Bodies(idx) | Callee::Dispatched(idx) => {
+                (idx.iter()).fold(Effects::PURE, |s, j| s.join(self.effects[*j]))
+            }
+            Callee::Pure | Callee::Empty | Callee::Unknown => Effects::PURE,
+        }
+    }
+
+    /// Each function frame `i` gives a parameter that does more than the parameter's
+    /// `effects` clause allows, with the line of the call.
+    pub fn bound_rules(&self, i: usize) -> impl Iterator<Item = (usize, Rule)> + '_ {
+        (self.frames[i].bounds.iter().zip(&self.bounds[i])).filter_map(|(b, given)| {
+            let has = match given {
+                Ok(k) => self.effects_of(*k),
+                Err(most) => *most,
+            };
+            let over = has.minus(b.most);
+            let quoted = |s: Effects| match s.is_pure() {
+                true => format!("`{s}`"),
+                false => {
+                    let names: Vec<String> = s.iter().map(|e| format!("`{}`", e.name())).collect();
+                    names.join(", ")
+                }
+            };
+            (!over.is_pure()).then(|| {
+                let rule = rule!(
+                    EffectsBeyond,
+                    callee = DeclName(&b.callee),
+                    param = b.param,
+                    most = quoted(b.most),
+                    over = quoted(over),
+                );
+                (b.line, rule)
+            })
         })
     }
 
@@ -419,7 +467,21 @@ pub fn judge<'a>(
     // Each fork's frame and callee: the forker takes the task's effects but `waits`.
     let mut forks: Vec<(usize, usize)> = Vec::new();
     let waits = Effects::of(Effect::Waits);
+    let mut bounds = Vec::with_capacity(frames.len());
     for (i, f) in frames.iter().enumerate() {
+        let given = (f.bounds.iter()).map(|b| {
+            callees.push(match &b.given {
+                Given::Within(most) => return Err(*most),
+                Given::Fn(name) => resolve(name),
+                Given::Value(ty) => through(ty),
+                Given::Lambda(name) => {
+                    let at = (f.lambdas.iter().map(|d| i + d)).filter(|j| frames[*j].name == *name);
+                    Callee::Bodies(at.collect())
+                }
+            });
+            Ok(callees.len() - 1)
+        });
+        bounds.push(given.collect());
         let mut e = f.own;
         let mut to: Vec<usize> = Vec::new();
         let mut ids = Vec::with_capacity(f.calls.len());
@@ -428,6 +490,11 @@ pub fn judge<'a>(
             // A call through a value reaches what the value's type may hold;
             // any other callee is resolved by name.
             let k = match &c.through {
+                // The clause on the value's parameter answers for it.
+                Some(_) if c.most.is_some() => {
+                    callees.push(Callee::Atom(c.most.unwrap_or_default()));
+                    callees.len() - 1
+                }
                 None => *named.entry(c.callee.as_str()).or_insert_with(|| {
                     callees.push(resolve(&c.callee));
                     callees.len() - 1
@@ -474,7 +541,7 @@ pub fn judge<'a>(
         to.sort_unstable();
         to.dedup();
         let mut writes = f.writes.clone();
-        if e.has(Effect::Waits) {
+        if e.has(Effect::Waits) || f.calls.iter().any(|c| writes_any(c.most)) {
             writes.extend(globals.iter().map(|g| g.to_string()));
         }
         own.push(Fact(e, writes, opens));
@@ -509,7 +576,7 @@ pub fn judge<'a>(
             Callee::Bodies(idx) | Callee::Dispatched(idx) => {
                 idx.iter().any(|j| !solved[*j].1.is_empty())
             }
-            Callee::Atom(a) => a.has(Effect::Waits) && !globals.is_empty(),
+            Callee::Atom(a) => writes_any(Some(*a)) && !globals.is_empty(),
             Callee::Pure | Callee::Empty | Callee::Unknown => false,
         })
         .collect();
@@ -520,12 +587,18 @@ pub fn judge<'a>(
         through: via,
         frames,
         resolved,
+        bounds,
         edges,
         callees,
         stores,
         solved,
         globals,
     }
+}
+
+/// Whether a call no body answers for, of the effects `set`, may store into any global.
+fn writes_any(set: Option<Effects>) -> bool {
+    set.is_some_and(|s| s.has(Effect::Waits) || s.has(Effect::ModuleState))
 }
 
 fn global_root(p: &Place) -> Option<&String> {
@@ -554,10 +627,14 @@ fn walk<'a>(b: &'a Body, decls: &'a HashMap<String, TypeDecl>) -> Walk<'a> {
             writes: Default::default(),
             calls: Vec::new(),
             lambdas: Vec::new(),
+            bounds: b.bounds.clone(),
         },
     };
     rows(&b.stmts).for_each(|(s, _)| w.stmt(s));
-    for info in b.names.iter().filter(|i| !i.borrow) {
+    // A closure owns its captures where it outlives the frame that built it, and then
+    // releases them.
+    let owned = |i: &&NameInfo| !i.borrow || i.borrow_kind == Some(BorrowKind::Capture);
+    for info in b.names.iter().filter(owned) {
         for r in &info.runs {
             w.call(r, None, info.line, (false, false), Mark::None);
         }
@@ -685,6 +762,7 @@ impl<'a> Walk<'a> {
         self.out.calls.push(Call {
             callee: callee.into(),
             through: value.map(|n| self.body.names[n.index()].ty.clone()),
+            most: value.and_then(|n| self.body.names[n.index()].most),
             line,
             born,
             passes,
@@ -697,7 +775,9 @@ impl<'a> Walk<'a> {
 /// reaches; the pipeline passes it to [`vyrn_frontend::floor::decide`].
 ///
 /// A module reaches a capability when an instance declared in it does, as
-/// the placer judged it ([`crate::World::reached`]). The floor keeps its own
+/// the placer judged it ([`crate::World::reached`]), unless the instance is a
+/// library function no entry of the program reaches ([`crate::world::unreached`]):
+/// the artifact holds no code of it. The floor keeps its own
 /// carrier and line and drops the rows this does not confirm. A module-scope `let` and a `where` predicate have no instance, so
 /// they are read from the AST with [`vyrn_frontend::floor::call_carrier`].
 pub fn reaches(
@@ -750,7 +830,11 @@ pub fn reaches(
     } else {
         &world.reached
     };
-    for (module, e) in reached {
+    if reached.is_empty() {
+        return out;
+    }
+    let unreached = crate::world::unreached(program, world);
+    for (_, module, e) in reached.iter().filter(|r| !unreached.contains(&r.0)) {
         for (effect, cap) in &rows {
             if e.has(*effect) {
                 add(module.as_deref(), *cap);
@@ -760,28 +844,23 @@ pub fn reaches(
     out
 }
 
-/// Joins `e` into the set of `module` in `reached`, which holds one set per
-/// module ([`crate::World::reached`]).
-pub(crate) fn join_reach(
-    reached: &mut Vec<(Option<vyrn_frontend::ast::Name>, Effects)>,
+/// An instance's function, its module and its set, where the set holds an
+/// effect that is a capability of the floor's; `None` where it holds none.
+pub(crate) fn carrying(
+    f: FnId,
     module: &Option<vyrn_frontend::ast::Name>,
     e: Effects,
-) {
-    match reached.iter_mut().find(|(m, _)| m == module) {
-        Some((_, set)) => *set = set.join(e),
-        None => reached.push((module.clone(), e)),
-    }
+) -> Option<Reach> {
+    let carries = |x: &Effect| floor::Capability::of(*x).is_some() && e.has(*x);
+    (Effect::ALL.iter().any(carries)).then(|| (f, module.clone(), e))
 }
 
-/// Judges `program` as the placer left it and returns each instance's set, as
-/// [`crate::World::reached`] does. The placer judged before it placed, so a
+/// Judges `program` as the placer left it and returns the instances that carry
+/// a capability, as [`crate::World::reached`] does. The placer judged before it placed, so a
 /// release that only a placed row names (`World::late`) is in no judged set;
 /// this analyzes the program again, lowers it with every row, and judges every
 /// instance that builds.
-fn placed_reach(
-    program: &vyrn_frontend::ast::Program,
-    world: &crate::World,
-) -> Vec<(Option<vyrn_frontend::ast::Name>, Effects)> {
+fn placed_reach(program: &vyrn_frontend::ast::Program, world: &crate::World) -> Vec<Reach> {
     let world = crate::world::analyzed(program, world.ownership.record.clone(), false);
     let own = &world.ownership;
     let lowered = crate::lower_with(program, own);
@@ -808,11 +887,9 @@ fn placed_reach(
         &[],
         &[],
         |_, reach, _, top, _| {
-            let mut reached = Vec::new();
-            for (i, at) in insts.iter().zip(top) {
-                join_reach(&mut reached, &i.func.module, reach.effects[*at]);
-            }
-            reached
+            (insts.iter().zip(&bodies).zip(top))
+                .filter_map(|((i, b), at)| carrying(b.id?, &i.func.module, reach.effects[*at]))
+                .collect()
         },
     )
     .0
@@ -1019,8 +1096,7 @@ pub(crate) fn judge_built<R>(
     let mut impl_methods: HashMap<&str, Vec<usize>> = HashMap::new();
     for im in &program.impls {
         for m in im.methods.iter().chain(im.places.iter()) {
-            if let Some(key) = vyrn_frontend::types::type_key(&im.ty) {
-                let mangled = vyrn_frontend::types::impl_method_name(&im.protocol, &key, &m.name);
+            if let Some(mangled) = im.member(&m.name) {
                 if let Some(idx) = by_name.get(mangled.as_str()) {
                     impl_methods
                         .entry(m.name.as_str())

@@ -1,0 +1,10 @@
+clauses_that_contradict_each_other_are_warned_of.vyrn:3:0: warning: no value passes the `where` clause of `Void`: `value > 5` and `value < 3` never hold together
+clauses_that_contradict_each_other_are_warned_of.vyrn:4:0: warning: no value passes the `where` clause of `Span`: `value.lo < value.hi` and `value.hi < value.lo` never hold together
+clauses_that_contradict_each_other_are_warned_of.vyrn:7:9: warning: no call of `pick` passes its `where` clauses: `n > 5` and `n < 3` never hold together
+clauses_that_contradict_each_other_are_warned_of.vyrn:12:38: warning: no call of `between` passes its `where` clauses: `a > 5`, `b > a` and `b < 7` never hold together
+clauses_that_contradict_each_other_are_warned_of.vyrn:17:10: warning: no call of `count` passes its `where` clauses: `xs.length < 0` never holds
+clauses_that_contradict_each_other_are_warned_of.vyrn:21:9: warning: no call of `wide` passes its `where` clauses: `b > 255` never holds
+clauses_that_contradict_each_other_are_warned_of.vyrn:25:10: warning: no call of `large` passes its `where` clauses: `x < 5` and `x > 10` never hold together
+clauses_that_contradict_each_other_are_warned_of.vyrn:30:0: warning: no return of `same` passes its result clause: `n > 5`, `value == n` and `value < 3` never hold together
+clauses_that_contradict_each_other_are_warned_of.vyrn:35:0: warning: no return of `either` passes its result clause: `value > n` and `value < n` never hold together; `value > 4` and `value < 4` never hold together
+clauses_that_contradict_each_other_are_warned_of.vyrn:39:0: warning: no return of `grow` passes its result clause: `xs.length > old(xs).length` and `xs.length < old(xs).length` never hold together

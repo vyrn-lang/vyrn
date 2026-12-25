@@ -1,0 +1,30 @@
+import { Nat } from "std/logic"
+
+/// A rule that names a parameter holds it fixed, so `a` stays itself where a
+/// proof is split and only `b` is replaced.
+type Equal<T>(a: T, b: T) -> Prop = enum { Refl where Equal(a, a) }
+type Both(p: Prop, q: Prop) -> Prop = enum { Intro where p ==> q ==> Both(p, q) }
+type Either(p: Prop, q: Prop) -> Prop = enum { Left where p ==> Either(p, q), Right where q ==> Either(p, q) }
+type Reach(a: Nat, b: Nat) -> Prop = enum { Here where Reach(a, a), Next(n: Nat) where Reach(a, n) ==> Reach(a, Succ(n)) }
+
+theorem symm<T>(x: T, y: T) where Equal(x, y) ==> Equal(y, x) {
+    intro(h)
+    cases h { Refl => apply Refl }
+}
+theorem is<T>(x: T, y: T) where Equal(x, y) ==> x == y {
+    intro(h)
+    cases h { Refl => rfl }
+}
+theorem swap(p: Prop, q: Prop) where Both(p, q) ==> Both(q, p) {
+    intro(h)
+    cases h { Intro(a, b) => apply Intro exact b exact a }
+}
+theorem either(p: Prop, q: Prop) where Either(p, q) ==> Either(q, p) {
+    intro(h)
+    cases h { Left(a) => apply Right exact a, Right(b) => apply Left exact b }
+}
+theorem further(a: Nat, b: Nat, c: Nat) where Reach(a, b) ==> Reach(b, c) ==> Reach(a, c) {
+    intro(h, k)
+    induction k { Here => exact h, Next(n, r), ih => apply Next exact ih }
+}
+fn main() -> Int64 { return 0 }

@@ -1,0 +1,11 @@
+<script>
+import { note } from "../log"
+props { words: Array<String> }
+</script>
+<template>
+<div>
+  <Counter v-for="word in words" :key="word" :label="word" :open="false" @count="note(event.toString())">
+    <Counter label="inner" :open="true"/>
+  </Counter>
+</div>
+</template>

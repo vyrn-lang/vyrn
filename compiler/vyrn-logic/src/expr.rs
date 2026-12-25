@@ -428,8 +428,13 @@ impl Store {
     {
         let mut cache = self.caches.pop().unwrap_or_default();
         let r = self.replace_at(e, 0, f, &mut cache);
-        cache.clear();
-        self.caches.push(cache);
+        // Clearing a map costs its capacity, not what it holds, so one large
+        // replacement would slow every small one after it.
+        const KEPT: usize = 1 << 10;
+        if cache.capacity() <= KEPT {
+            cache.clear();
+            self.caches.push(cache);
+        }
         r
     }
 
@@ -555,6 +560,25 @@ impl Store {
                 _ => None,
             }
         })
+    }
+
+    /// Whether `e` mentions its loose bound variable `i`.
+    pub fn mentions_bvar(&self, e: ExprId, i: u32) -> bool {
+        if self.bvars(e) <= i {
+            return false;
+        }
+        match self.node(e) {
+            Expr::BVar(j) => j == i,
+            Expr::App(a, b) => self.mentions_bvar(a, i) || self.mentions_bvar(b, i),
+            Expr::Lam(a, b) | Expr::Pi(a, b) => {
+                self.mentions_bvar(a, i) || self.mentions_bvar(b, i + 1)
+            }
+            Expr::Let(t, v, b) => {
+                self.mentions_bvar(t, i) || self.mentions_bvar(v, i) || self.mentions_bvar(b, i + 1)
+            }
+            Expr::Proj(_, _, a) => self.mentions_bvar(a, i),
+            _ => false,
+        }
     }
 
     /// Whether `e` mentions a constant `pred` accepts.

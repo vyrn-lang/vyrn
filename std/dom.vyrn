@@ -1,0 +1,173 @@
+/// The program's side of a mounted view: what `web/vyrn-dom.js` calls after each
+/// event, and what an event's code may ask of the browser.
+///
+/// A client exports three functions, and a fourth when it has subscriptions:
+///
+/// ```vyrn
+/// import { fireEvent, mountedView, patchView, subscribeTo } from "std/dom"
+///
+/// export extern fn vyrnPatch() -> String { return patchView(view()) }
+/// export extern fn vyrnView() -> String { return mountedView() }
+/// export extern fn vyrnEvent(event: String) -> Bool { return fireEvent(event) }
+/// export extern fn vyrnSubs() -> String { return subscribeTo(subs()) }
+/// ```
+///
+/// The view last rendered stays here with its handlers, and an event finds them by the
+/// place of its element in that view.
+
+import { Attr, EventHandler, Html, el, on, text } from "std/html"
+import { diff, patchJson } from "std/htmldiff"
+import { htmlJson } from "std/htmljson"
+import { KeyEvent, onInput, onKey, onPlain, isSet, reportText, runHandler } from "std/event"
+import { dropUnshown } from "std/viewstate"
+import { assert, assertEq } from "std/assert"
+
+/// What a view listens to beside its own elements, by the name the host knows it under.
+export type Sub = { name: String, handler: EventHandler }
+
+/// Runs `run` every `ms` milliseconds.
+export fn every(ms: Int64, run: consume fn()) -> Sub {
+    return Sub { name: "every:\{ms}", handler: onPlain(run) }
+}
+
+/// Runs `run` when `key`, a `KeyboardEvent.key`, goes down anywhere on the page.
+export fn keydown(key: String, run: consume fn(KeyEvent)) -> Sub {
+    return Sub { name: "keydown:\{key}", handler: onKey(run) }
+}
+
+/// The view the page shows.
+let mut shown: Html = Empty
+
+/// The subscriptions the page holds.
+let mut held: Array<Sub> = []
+
+let mut stopped: Bool = false
+let mut prevented: Bool = false
+
+/// An event as the host reports it: its name, the child indexes that lead from the root
+/// to its element, whether it climbs from there, and the parts of the report, which its
+/// handlers read. A subscription's name is the one [`subscribeTo`] gave for it, and its
+/// path is empty.
+type Fired = { event: String, path: Array<Int64>, bubbles: Bool, parts: Array<String> }
+
+/// The event the report `report` tells of ([`valuesOf`] in `std/event`). Its path is
+/// joined by `.`.
+fn firedBy(report: String) -> Fired {
+    let parts = report.split("&")
+    let mut path: Array<Int64> = []
+    for step in reportText(parts, "path").split(".") {
+        if let Some(i) = Int64.parse(step) {
+            path.push(i)
+        }
+    }
+    return Fired { event: reportText(parts, "event"), path: path, bubbles: isSet(parts, "bubbles"), parts: parts }
+}
+
+/// Makes `next` the view and returns the ops that take the page to it, as JSON. A
+/// component that `next` leaves out loses its state.
+export fn patchView(next: consume Html) -> String {
+    let ops = patchJson(diff(shown, next))
+    shown = next
+    dropUnshown()
+    return ops
+}
+
+/// The whole view as JSON, for a page that builds it anew under another element.
+export fn mountedView() -> String {
+    return htmlJson(shown)
+}
+
+/// Makes `next` the subscriptions and returns what the host is to listen to, as JSON.
+export fn subscribeTo(next: consume Array<Sub>) -> String {
+    let mut names: Array<String> = []
+    for s in next {
+        names.push(s.name.copy())
+    }
+    held = next
+    return toJson(names)
+}
+
+/// Ends the climb of the event being handled: no handler of an element further out runs.
+/// The other handlers of this element do.
+export fn stopEvent() {
+    stopped = true
+}
+
+/// Keeps the browser from doing what it does on the event being handled, such as
+/// following a link. A form is never sent by the browser, asked or not.
+export fn preventDefault() {
+    prevented = true
+}
+
+/// Runs the handlers of the event `report` tells of, from its element outwards. Whether
+/// the browser is to leave it at that.
+export fn fireEvent(report: String) -> Bool {
+    stopped = false
+    prevented = false
+    let e = firedBy(report)
+    for s in held {
+        if s.name == e.event {
+            runHandler(s.handler, e.parts)
+        }
+    }
+    climb(shown, e, 0)
+    return prevented
+}
+
+/// Runs the handlers of `e` in what the path leads to below `h`, then those of `h` itself.
+/// What a script put below an element is no part of the view, and the path ends at that
+/// element.
+fn climb(h: Html, e: Fired, depth: Int64) {
+    if let El(_, attrs, kids) = h {
+        if depth < e.path.length && e.path[depth] >= 0 && e.path[depth] < kids.length {
+            climb(kids[e.path[depth]], e, depth + 1)
+        }
+        if stopped == false && (e.bubbles || depth == e.path.length) {
+            for a in attrs {
+                if let On(name, run) = a {
+                    if name == e.event {
+                        runHandler(run, e.parts)
+                    }
+                }
+            }
+        }
+    }
+}
+
+let mut heard: String = ""
+
+fn hear(what: String) {
+    heard = heard + what + ";"
+}
+
+test "an event climbs from its element, and `stopEvent` and `preventDefault` say how it ends" {
+    heard = ""
+    let ops = patchView(el("div", [on("input", onInput(e -> hear("div \{e.value}"))), on("focus", onPlain(() -> hear("focus")))], [
+        el("p", [on("input", onInput(e -> hear("a \{e.value}")))], [text("a")]),
+        el("p", [on("input", onInput(e -> {
+            stopEvent()
+            preventDefault()
+            hear("b")
+        }))], [text("b")]),
+    ]))
+    assert(ops.startsWith("[{\"OpReplace\":[[],{\"El\":[\"div\",[{\"On\":\"input\"},"))
+    assertEq(fireEvent("event=input&path=0&bubbles=true&value=x"), false)
+    assertEq(heard, "a x;div x;")
+    heard = ""
+    assert(fireEvent("event=input&path=1&bubbles=true&value=x"))
+    assertEq(heard, "b;")
+    heard = ""
+    // Below what the view holds, an event climbs from the last element it knows.
+    assertEq(fireEvent("event=input&path=0.7.1&bubbles=true&value=x"), false)
+    assertEq(fireEvent("event=focus&path=0"), false)
+    assertEq(heard, "a x;div x;")
+    assertEq(fireEvent("no event"), false)
+}
+
+test "a subscription runs under the name the host got" {
+    heard = ""
+    assertEq(subscribeTo([every(10, () -> hear("tick")), keydown("Escape", e -> hear(e.key)), every(10, () -> hear("tock"))]), "[\"every:10\",\"keydown:Escape\",\"every:10\"]")
+    assertEq(fireEvent("event=every%3A10&path="), false)
+    assertEq(fireEvent("event=keydown%3AEscape&path=&key=Escape"), false)
+    assertEq(heard, "tick;tock;Escape;")
+}

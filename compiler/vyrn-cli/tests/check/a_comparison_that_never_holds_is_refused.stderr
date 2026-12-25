@@ -1,0 +1,2 @@
+a_comparison_that_never_holds_is_refused.vyrn:3:36: a `Method` is never "get" (predicate `where value == "GET" || value == "POST"` is false), so this comparison is always `false`
+a_comparison_that_never_holds_is_refused.vyrn:4:34: a `Port` is never 0 (predicate `where value >= 1 && value <= 65535` is false), so this comparison is always `true`

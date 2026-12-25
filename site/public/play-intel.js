@@ -67,8 +67,8 @@ export function splitParams(sig, arg) {
   return null;
 }
 
-const escapeHtml = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-const proseHtml = (s) => escapeHtml(s).replace(/`([^`\n]+)`/g, "<code>$1</code>");
+export const escapeHtml = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+export const proseHtml = (s) => escapeHtml(s).replace(/`([^`\n]+)`/g, "<code>$1</code>");
 
 function metrics(t) {
   const cs = getComputedStyle(t);
@@ -85,13 +85,13 @@ function metrics(t) {
 }
 
 // The viewport point of the top-left corner of 1-based (line, col).
-function pointOf(t, line, col) {
+export function pointOf(t, line, col) {
   const m = metrics(t);
   const r = t.getBoundingClientRect();
   return { x: r.left + m.left + (col - 1) * m.cw - t.scrollLeft, y: r.top + m.top + (line - 1) * m.lh - t.scrollTop, lh: m.lh };
 }
 
-function cellAt(t, x, y) {
+export function cellAt(t, x, y) {
   const m = metrics(t);
   const r = t.getBoundingClientRect();
   return {
@@ -116,24 +116,24 @@ function place(el, x, y, lh, above) {
   el.style.top = (above || below + r.height > innerHeight ? Math.max(4, y - r.height - 2) : below) + "px";
 }
 
-function codeHtml(api, src) {
+async function codeHtml(api, src) {
   try {
-    return highlight(src, api.tokens(src, "vyrn").spans || []).replace(/\n$/, "");
+    return highlight(src, (await api.tokens(src, "vyrn")).spans || []);
   } catch (err) {
     report(err);
     return escapeHtml(src);
   }
 }
 
-function signatureHtml(api, sig, arg) {
+async function signatureHtml(api, sig, arg) {
   const parts = arg === undefined ? null : splitParams(sig, arg);
   if (!parts) return codeHtml(api, sig);
-  return codeHtml(api, parts[0]) + "<b>" + codeHtml(api, parts[1]) + "</b>" + codeHtml(api, parts[2]);
+  return (await codeHtml(api, parts[0])) + "<b>" + (await codeHtml(api, parts[1])) + "</b>" + (await codeHtml(api, parts[2]));
 }
 
-function infoHtml(api, info) {
+async function infoHtml(api, info) {
   let out = "";
-  if (info.signature) out += '<pre class="sig">' + signatureHtml(api, info.signature, info.arg) + "</pre>";
+  if (info.signature) out += '<pre class="sig">' + (await signatureHtml(api, info.signature, info.arg)) + "</pre>";
   if (info.doc) out += '<div class="doc">' + proseHtml(info.doc) + "</div>";
   return out;
 }
@@ -150,7 +150,7 @@ export function markOf(d, text) {
 
 // The hover box's markup at 1-based (line, col) of `text`: each diagnostic marking that cell, then the hover of the
 // name there, which a null `play` has none of. Empty when there is neither.
-export function hoverHtml(play, text, line, col, diags) {
+export async function hoverHtml(play, text, project, line, col, diags) {
   const row = text.split("\n")[line - 1];
   if (row === undefined || col < 1) return "";
   let html = "";
@@ -162,7 +162,7 @@ export function hoverHtml(play, text, line, col, diags) {
   }
   if (play && IDENT.test([...row][col - 1] || "")) {
     try {
-      html += infoHtml(play, play.hover(text, line, col));
+      html += await infoHtml(play, await play.hover(text, project, line, col));
     } catch (err) {
       report(err);
     }
@@ -178,8 +178,8 @@ export function squiggle(t, diags) {
   s.draw();
 }
 
-// `kind()` is the kind of the tab `t` shows; completion, signature and hover read only a "vyrn" tab.
-export function bindIntel(t, editorEl, api, kind) {
+// `kind()` is the kind of the tab `t` shows; completion, signature and hover read only a "vyrn" tab, in `project()`.
+export function bindIntel(t, editorEl, api, kind, project) {
   const vyrn = () => (kind() === "vyrn" ? api() : null);
   const box = document.createElement("div");
   box.className = "squig";
@@ -218,8 +218,15 @@ export function bindIntel(t, editorEl, api, kind) {
   let start = 0;
   let accepting = false;
   let hoverTimer = 0;
+  // The question each box waits on. A later question, or closing the box, makes an earlier answer stale.
+  let menuAsk = 0;
+  let sigAsk = 0;
+  let hoverAsk = 0;
+  let menuPending = false;
 
   function closeMenu() {
+    menuAsk++;
+    menuPending = false;
     menu.hidden = true;
     shown = [];
   }
@@ -262,17 +269,22 @@ export function bindIntel(t, editorEl, api, kind) {
     place(menu, p.x - 22, p.y, p.lh, false);
   }
 
-  function openMenu() {
+  async function openMenu() {
     const play = vyrn();
-    if (!play) return;
+    if (!play || t.readOnly) return;
+    const mine = ++menuAsk;
+    menuPending = true;
+    start = prefixAt(t.value, t.selectionStart).start;
     const { line, col } = lineCol(t.value, t.selectionStart);
+    let items = [];
     try {
-      all = play.complete(t.value, line, col).items || [];
+      items = (await play.complete(t.value, project(), line, col)).items || [];
     } catch (err) {
       report(err);
-      all = [];
     }
-    start = prefixAt(t.value, t.selectionStart).start;
+    if (mine !== menuAsk) return;
+    menuPending = false;
+    all = items;
     refilter();
   }
 
@@ -289,27 +301,35 @@ export function bindIntel(t, editorEl, api, kind) {
     accepting = false;
   }
 
-  function showSignature() {
+  function closeSignature() {
+    sigAsk++;
+    sigTip.hidden = true;
+  }
+
+  async function showSignature() {
     const play = vyrn();
     if (!play) return;
+    const mine = ++sigAsk;
     const { line, col } = lineCol(t.value, t.selectionStart);
     let info = {};
     try {
-      info = play.signature(t.value, line, col);
+      info = await play.signature(t.value, project(), line, col);
     } catch (err) {
       report(err);
     }
-    if (!info.signature && !info.doc) {
-      sigTip.hidden = true;
+    const html = await infoHtml(play, info);
+    if (mine !== sigAsk) return;
+    if (!html) {
+      closeSignature();
       return;
     }
-    sigTip.innerHTML = infoHtml(play, info);
+    sigTip.innerHTML = html;
     const p = pointOf(t, line, col);
     place(sigTip, p.x, p.y, p.lh, true);
   }
 
   t.addEventListener("input", (e) => {
-    tip.hidden = true;
+    closeHover();
     if (accepting) return;
     const at = t.selectionStart;
     const ch = t.value[at - 1] || "";
@@ -319,7 +339,7 @@ export function bindIntel(t, editorEl, api, kind) {
     else if (!sigTip.hidden) showSignature();
     const { prefix, start: from } = prefixAt(t.value, at);
     const deleted = (e.inputType || "").startsWith("delete");
-    if (!menu.hidden && ((typed && IDENT.test(ch)) || (deleted && from === start))) return refilter();
+    if ((!menu.hidden || menuPending) && ((typed && IDENT.test(ch)) || (deleted && from === start))) return menuPending ? undefined : refilter();
     if (!typed || lineHead.includes("//")) return closeMenu();
     const wordStart = prefix.length === 1 && !/\d/.test(prefix);
     const member = ch === ".";
@@ -334,9 +354,7 @@ export function bindIntel(t, editorEl, api, kind) {
       if (e.key === "Escape") {
         if (menu.hidden && sigTip.hidden) return;
         closeMenu();
-        sigTip.hidden = true;
-      } else if (e.key === " " && e.ctrlKey) {
-        openMenu();
+        closeSignature();
       } else if (menu.hidden) {
         return;
       } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -363,18 +381,24 @@ export function bindIntel(t, editorEl, api, kind) {
   });
   t.addEventListener("blur", () => {
     closeMenu();
-    sigTip.hidden = true;
+    closeSignature();
   });
   t.addEventListener("scroll", () => {
     closeMenu();
-    tip.hidden = true;
+    closeHover();
     draw();
   });
 
-  function hoverAt(x, y) {
+  function closeHover() {
+    hoverAsk++;
+    tip.hidden = true;
+  }
+
+  async function hoverAt(x, y) {
+    const mine = ++hoverAsk;
     const { line, col } = cellAt(t, x, y);
-    const html = hoverHtml(vyrn(), t.value, line, col, state.diags);
-    if (!html) return;
+    const html = await hoverHtml(vyrn(), t.value, project(), line, col, state.diags);
+    if (!html || mine !== hoverAsk) return;
     tip.innerHTML = html;
     const p = pointOf(t, line, col);
     place(tip, x, p.y, p.lh, false);
@@ -382,14 +406,15 @@ export function bindIntel(t, editorEl, api, kind) {
 
   t.addEventListener("mousemove", (e) => {
     clearTimeout(hoverTimer);
-    tip.hidden = true;
+    closeHover();
     if (e.buttons) return;
     hoverTimer = setTimeout(() => hoverAt(e.clientX, e.clientY), HOVER_DELAY_MS);
   });
   t.addEventListener("mouseleave", () => {
     clearTimeout(hoverTimer);
-    tip.hidden = true;
+    closeHover();
   });
 
   new ResizeObserver(draw).observe(t);
+  return { complete: openMenu };
 }

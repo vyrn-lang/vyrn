@@ -7,8 +7,8 @@
    Each import does what `vyrn-cli/src/wasmrun.rs` does, byte for byte, because
    `tests/route.rs` compares this binary's stdout, stderr and exit code with the
    wasm engine's on every corpus program. Where a choice has a reason it is
-   written beside the code. `VYRN_W2C_HEADER` is the header wasm2c wrote; the
-   driver defines it. The module name is `prog`, fixed by the driver too. */
+   written beside the code. `toolchain::wasi_host_c` puts the header wasm2c
+   wrote at its marker line. The module name is `prog`, fixed by the driver. */
 #ifdef _WIN32
 #define _CRT_SECURE_NO_WARNINGS
 #define _CRT_NONSTDC_NO_DEPRECATE
@@ -24,11 +24,17 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <bcrypt.h>
+#include <direct.h>
 #include <io.h>
 #define vh_open _open
 #define vh_read _read
 #define vh_write _write
 #define vh_close _close
+#define vh_mkdir(p) _mkdir(p)
+#define vh_rmdir _rmdir
+#define vh_unlink _unlink
+#define vh_stat _stat64
+#define vh_lstat _stat64
 #define VH_BINARY _O_BINARY
 #else
 #include <dirent.h>
@@ -37,11 +43,16 @@
 #define vh_read read
 #define vh_write write
 #define vh_close close
+#define vh_mkdir(p) mkdir(p, 0777)
+#define vh_rmdir rmdir
+#define vh_unlink unlink
+#define vh_stat stat
+#define vh_lstat lstat
 #define VH_BINARY 0
 #endif
 #include "wasm-rt.h"
 #include "wasm-rt-impl.h"
-#include VYRN_W2C_HEADER
+/* @VYRN_W2C_HEADER@ */
 
 /* WASI preview1 errno values and flag bits, by name, from the witx. */
 #define E_SUCCESS 0
@@ -60,6 +71,7 @@
 #define RIGHT_FD_READ (1ull << 1)
 #define RIGHT_FD_WRITE (1ull << 6)
 #define FDFLAGS_APPEND 1
+#define LOOKUP_SYMLINK_FOLLOW 1
 /* The preopened directory: the working directory, as fd 3, named `.`. */
 #define PREOPEN_FD 3
 #define FILETYPE_UNKNOWN 0
@@ -79,6 +91,12 @@ struct w2c_vyrn__wait {
 };
 static struct w2c_vyrn__wait g_vyrn__wait;
 
+/* The worker instances of `std/par`, `vyrn_par`. */
+struct w2c_vyrn__par {
+    int unused;
+};
+static struct w2c_vyrn__par g_vyrn__par;
+
 /* The extern `vyrn` namespace. Only a browser page implements it, so a binary
    answers every name in it with the one refusal the interpreter and the
    embedded engine give - `extern \`name\` is not available on this target` on
@@ -86,7 +104,8 @@ static struct w2c_vyrn__wait g_vyrn__wait;
    driver writes this block from the header wasm2c just produced, so the
    signatures cannot disagree with the module's imports. It defines
    `VYRN_INSTANTIATE`, whose arguments are the namespaces the module imports,
-   `VYRN_WAKE` when the module waits, and `VYRN_FETCH` when it sends requests. */
+   `VYRN_WAKE` when the module waits, `VYRN_FETCH` when it sends requests, and
+   `VYRN_PAR` when it starts jobs on workers. */
 /*@VYRN_EXTERN_STUBS@*/
 
 /* One open descriptor above the preopen: a file, or a directory listing read
@@ -108,6 +127,9 @@ static w2c_prog g_inst;
 static int g_argc;
 static char** g_argv;
 static uint64_t g_started;
+/* Whether this thread is a worker. Its instance prints nothing and ends no
+   process: a job that traps is run again by the program, which says so. */
+static WASM_RT_THREAD_LOCAL int t_worker;
 
 static uint64_t mono_ns(void) {
 #ifdef _WIN32
@@ -371,6 +393,7 @@ uint32_t w2c_wasi__snapshot__preview1_fd_write(struct w2c_wasi__snapshot__previe
                                                uint32_t fd, uint32_t iovs, uint32_t n,
                                                uint32_t nwritten) {
     (void)w;
+    if (t_worker) return E_BADF;
     /* The chunks are gathered before anything is written, so an out-of-bounds
        chunk refuses the whole call and writes nothing, as the engine's host. */
     size_t total = 0;
@@ -489,6 +512,7 @@ uint32_t w2c_wasi__snapshot__preview1_fd_sync(struct w2c_wasi__snapshot__preview
 void w2c_wasi__snapshot__preview1_proc_exit(struct w2c_wasi__snapshot__preview1* w,
                                             uint32_t code) {
     (void)w;
+    if (t_worker) wasm_rt_trap(WASM_RT_TRAP_UNREACHABLE);
     exit((int)code);
 }
 
@@ -572,6 +596,92 @@ uint32_t w2c_wasi__snapshot__preview1_path_rename(struct w2c_wasi__snapshot__pre
     free(from);
     free(to);
     return rc;
+}
+
+/* The path at `at` under the preopen `fd`, in a buffer the caller frees, or
+   NULL with the errno that refuses it in `rc`. */
+static char* named(uint32_t fd, uint32_t at, uint32_t len, uint32_t* rc) {
+    *rc = E_BADF;
+    if (fd != PREOPEN_FD) return NULL;
+    char* name = path_at(at, len);
+    if (!name || under_root(name, len)) return name;
+    free(name);
+    *rc = E_NOTCAPABLE;
+    return NULL;
+}
+
+uint32_t w2c_wasi__snapshot__preview1_path_create_directory(
+    struct w2c_wasi__snapshot__preview1* w, uint32_t fd, uint32_t path, uint32_t len) {
+    (void)w;
+    uint32_t rc;
+    char* name = named(fd, path, len, &rc);
+    if (!name) return rc;
+    rc = vh_mkdir(name) == 0 ? E_SUCCESS : wasi_errno(errno);
+    free(name);
+    return rc;
+}
+
+uint32_t w2c_wasi__snapshot__preview1_path_remove_directory(
+    struct w2c_wasi__snapshot__preview1* w, uint32_t fd, uint32_t path, uint32_t len) {
+    (void)w;
+    uint32_t rc;
+    char* name = named(fd, path, len, &rc);
+    if (!name) return rc;
+    rc = vh_rmdir(name) == 0 ? E_SUCCESS : wasi_errno(errno);
+    free(name);
+    return rc;
+}
+
+uint32_t w2c_wasi__snapshot__preview1_path_unlink_file(struct w2c_wasi__snapshot__preview1* w,
+                                                       uint32_t fd, uint32_t path,
+                                                       uint32_t len) {
+    (void)w;
+    uint32_t rc;
+    char* name = named(fd, path, len, &rc);
+    if (!name) return rc;
+    rc = vh_unlink(name) == 0 ? E_SUCCESS : wasi_errno(errno);
+    free(name);
+    return rc;
+}
+
+uint32_t w2c_wasi__snapshot__preview1_path_filestat_get(struct w2c_wasi__snapshot__preview1* w,
+                                                        uint32_t fd, uint32_t flags,
+                                                        uint32_t path, uint32_t len,
+                                                        uint32_t out) {
+    (void)w;
+    uint32_t rc;
+    char* name = named(fd, path, len, &rc);
+    if (!name) return rc;
+    struct vh_stat st;
+    int bad = flags & LOOKUP_SYMLINK_FOLLOW ? vh_stat(name, &st) : vh_lstat(name, &st);
+    rc = bad ? wasi_errno(errno) : E_SUCCESS;
+    free(name);
+    if (bad) return rc;
+#ifdef _WIN32
+    uint64_t atim = (uint64_t)st.st_atime * 1000000000ull;
+    uint64_t mtim = (uint64_t)st.st_mtime * 1000000000ull;
+#elif defined(__APPLE__)
+    uint64_t atim = (uint64_t)st.st_atimespec.tv_sec * 1000000000ull + (uint64_t)st.st_atimespec.tv_nsec;
+    uint64_t mtim = (uint64_t)st.st_mtimespec.tv_sec * 1000000000ull + (uint64_t)st.st_mtimespec.tv_nsec;
+#else
+    uint64_t atim = (uint64_t)st.st_atim.tv_sec * 1000000000ull + (uint64_t)st.st_atim.tv_nsec;
+    uint64_t mtim = (uint64_t)st.st_mtim.tv_sec * 1000000000ull + (uint64_t)st.st_mtim.tv_nsec;
+#endif
+    unsigned mode = st.st_mode & S_IFMT;
+    uint64_t kind = mode == S_IFDIR   ? FILETYPE_DIRECTORY
+                    : mode == S_IFREG ? FILETYPE_REGULAR_FILE
+#ifdef S_IFLNK
+                    : mode == S_IFLNK ? FILETYPE_SYMBOLIC_LINK
+#endif
+                                      : FILETYPE_UNKNOWN;
+    /* filestat { dev, ino, filetype, nlink, size, atim, mtim, ctim }, eight
+       bytes each. The device, the inode and the change time are 0, as the wasm
+       engine's host answers. */
+    uint64_t words[8] = {0, 0, kind, 1, (uint64_t)st.st_size, atim, mtim, 0};
+    void* p = mem_at(out, sizeof words);
+    if (!p) return E_BADF;
+    memcpy(p, words, sizeof words);
+    return E_SUCCESS;
 }
 
 uint32_t w2c_wasi__snapshot__preview1_fd_prestat_get(struct w2c_wasi__snapshot__preview1* w,
@@ -700,6 +810,213 @@ static int deliver_reply(void) {
     free(reply);
     w2c_prog_0x5F_vyrn_wake(&g_inst, (u64)id, 0, (u64)base);
     return 1;
+}
+#endif
+
+#ifdef VYRN_PAR
+/* The worker instances of `std/par`, as `vyrn-cli/src/workers.rs` runs them:
+   threads that each hold an instance of the module. A job and its result cross
+   as images, the bytes `std/par` lays out, so no two threads share a memory. */
+#ifdef _WIN32
+static SRWLOCK g_board = SRWLOCK_INIT;
+static CONDITION_VARIABLE g_queued = CONDITION_VARIABLE_INIT;
+static CONDITION_VARIABLE g_ended = CONDITION_VARIABLE_INIT;
+#define LOCK() AcquireSRWLockExclusive(&g_board)
+#define UNLOCK() ReleaseSRWLockExclusive(&g_board)
+#define WAIT(c) SleepConditionVariableSRW(&(c), &g_board, INFINITE, 0)
+#define WAKE_ONE(c) WakeConditionVariable(&(c))
+#define WAKE_ALL(c) WakeAllConditionVariable(&(c))
+#else
+#include <pthread.h>
+static pthread_mutex_t g_board = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_queued = PTHREAD_COND_INITIALIZER;
+static pthread_cond_t g_ended = PTHREAD_COND_INITIALIZER;
+#define LOCK() pthread_mutex_lock(&g_board)
+#define UNLOCK() pthread_mutex_unlock(&g_board)
+#define WAIT(c) pthread_cond_wait(&(c), &g_board)
+#define WAKE_ONE(c) pthread_cond_signal(&(c))
+#define WAKE_ALL(c) pthread_cond_broadcast(&(c))
+#endif
+
+/* A job, then its result: a span of one instance's memory, by the address it
+   had there. Only a worker touches a running job. */
+struct job {
+    struct job* next;
+    uint32_t id;
+    enum { QUEUED, RUNNING, DONE, FAILED } state;
+    uint32_t at;
+    uint32_t len;
+    uint8_t* bytes;
+};
+/* Every job the program has not taken back, oldest first. */
+static struct job* g_jobs;
+static uint32_t g_next_job = 1;
+static uint32_t g_hired;
+
+static struct job** job_at(uint32_t id) {
+    struct job** at = &g_jobs;
+    while (*at && (*at)->id != id) at = &(*at)->next;
+    return at;
+}
+
+static void forget(struct job** at) {
+    struct job* j = *at;
+    *at = j->next;
+    free(j->bytes);
+    free(j);
+}
+
+/* The worker's instance, and whether it is made: one that trapped is made
+   again for the next job. */
+static WASM_RT_THREAD_LOCAL w2c_prog t_inst;
+static WASM_RT_THREAD_LOCAL int t_made;
+
+/* Runs `j` on this thread's instance and puts its result in the job's place.
+   Returns 0 for a trap. */
+static int run_job(struct job* j) {
+    if ((wasm_rt_trap_t)WASM_RT_SETJMP(g_wasm_rt_jmp_buf) != WASM_RT_TRAP_NONE) return 0;
+    if (!t_made) {
+        VYRN_INSTANTIATE(&t_inst);
+        t_made = 1;
+    }
+    uint32_t at = w2c_prog_parRoom(&t_inst, j->len);
+    memcpy(t_inst.w2c_memory.data + at, j->bytes, j->len);
+    uint64_t span = w2c_prog_parRun(&t_inst, at, at - j->at);
+    uint32_t len = (uint32_t)(span >> 32) - (uint32_t)span;
+    uint8_t* bytes = malloc(len);
+    if (!bytes) return 0;
+    memcpy(bytes, t_inst.w2c_memory.data + (uint32_t)span, len);
+    free(j->bytes);
+    j->bytes = bytes;
+    j->at = (uint32_t)span;
+    j->len = len;
+    return 1;
+}
+
+#ifdef _WIN32
+static DWORD WINAPI work(void* unused) {
+    ULONG guarantee = 64 * 1024;
+    SetThreadStackGuarantee(&guarantee);
+#else
+static void* work(void* unused) {
+#endif
+    (void)unused;
+    t_worker = 1;
+    wasm_rt_init_thread();
+    LOCK();
+    for (;;) {
+        struct job* j = g_jobs;
+        while (j && j->state != QUEUED) j = j->next;
+        if (!j) {
+            WAIT(g_queued);
+            continue;
+        }
+        j->state = RUNNING;
+        UNLOCK();
+        WASM_RT_SAVE_STACK_DEPTH();
+        int done = run_job(j);
+        if (!done && t_made) {
+            wasm2c_prog_free(&t_inst);
+            t_made = 0;
+        }
+        LOCK();
+        j->state = done ? DONE : FAILED;
+        WAKE_ALL(g_ended);
+    }
+    return 0;
+}
+
+/* Starts one more worker. A machine that gives no thread leaves its jobs
+   queued, where `join` hands them back. */
+static void hire(void) {
+#ifdef _WIN32
+    HANDLE t = CreateThread(NULL, VYRN_STACK, work, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
+    if (!t) return;
+    CloseHandle(t);
+#else
+    pthread_t t;
+    pthread_attr_t a;
+    pthread_attr_init(&a);
+    pthread_attr_setstacksize(&a, VYRN_STACK);
+    pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
+    int refused = pthread_create(&t, &a, work, NULL);
+    pthread_attr_destroy(&a);
+    if (refused) return;
+#endif
+    g_hired++;
+}
+
+uint32_t w2c_vyrn__par_hostWorkers(struct w2c_vyrn__par* w) {
+    (void)w;
+    if (t_worker) return 1;
+    const char* said = getenv("VYRN_WORKERS");
+    long n = said ? strtol(said, NULL, 10) : 0;
+    if (n > 0) return (uint32_t)n;
+#ifdef _WIN32
+    SYSTEM_INFO info;
+    GetSystemInfo(&info);
+    n = (long)info.dwNumberOfProcessors;
+#else
+    n = sysconf(_SC_NPROCESSORS_ONLN);
+#endif
+    return n > 0 ? (uint32_t)n : 1;
+}
+
+uint32_t w2c_vyrn__par_hostStart(struct w2c_vyrn__par* w, uint32_t at, uint32_t end) {
+    if (t_worker) return 0;
+    struct job* j = calloc(1, sizeof *j);
+    uint8_t* bytes = malloc(end - at);
+    const uint8_t* from = mem_at(at, end - at);
+    if (!j || !bytes || !from) {
+        free(j);
+        free(bytes);
+        return 0;
+    }
+    memcpy(bytes, from, end - at);
+    j->id = g_next_job++;
+    j->at = at;
+    j->len = end - at;
+    j->bytes = bytes;
+    LOCK();
+    struct job** last = &g_jobs;
+    while (*last) last = &(*last)->next;
+    *last = j;
+    WAKE_ONE(g_queued);
+    UNLOCK();
+    if (g_hired < w2c_vyrn__par_hostWorkers(w)) hire();
+    return j->id;
+}
+
+uint32_t w2c_vyrn__par_hostJoin(struct w2c_vyrn__par* w, uint32_t id) {
+    (void)w;
+    if (t_worker) return (uint32_t)-1;
+    LOCK();
+    struct job** at = job_at(id);
+    struct job* j = *at;
+    while (j && j->state == RUNNING) WAIT(g_ended);
+    uint32_t len = (uint32_t)-1;
+    if (j && j->state == DONE) {
+        len = j->len;
+    } else if (j) {
+        forget(job_at(id));
+    }
+    UNLOCK();
+    return len;
+}
+
+uint32_t w2c_vyrn__par_hostTake(struct w2c_vyrn__par* w, uint32_t id, uint32_t to) {
+    (void)w;
+    LOCK();
+    struct job** at = job_at(id);
+    uint32_t from = 0;
+    if (*at) {
+        from = (*at)->at;
+        void* room = mem_at(to, (*at)->len);
+        if (room) memcpy(room, (*at)->bytes, (*at)->len);
+        forget(at);
+    }
+    UNLOCK();
+    return from;
 }
 #endif
 

@@ -1,1 +1,1 @@
-a_local_set_again_before_a_loop_keeps_nothing.vyrn:4:4: the proof of `lastPositive` does not hold: `omega` finds no linear proof of `index`, at the goal `xs.length >= 0, k >= 1, i >= 0, -i >= 0, k - i >= 1 |- xs.length - i >= 1`
+a_local_set_again_before_a_loop_keeps_nothing.vyrn:12:0: the proof of `lastPositive` does not hold: `omega` finds no linear proof of `index`, at the goal `xs.length >= 0, k >= 1, i == 0, k > i |- xs.length > i`, which is false where `xs.length` is 0, `i` is 0 and `k` is 1

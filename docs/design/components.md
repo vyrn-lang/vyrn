@@ -42,4 +42,5 @@ The goal is what Reka UI v3 and Nuxt UI offer Vue, written in `.vyx`, with the f
 2. Component calls: a prop with a default, a bound attribute that can be absent (`Bool`, `Option<String>`), named slots, a class passed to the root element, components shared between folders.
 3. Primitives, in the order the website needs them: disclosure, tabs, code block with a copy button, breadcrumb, tree, pager, page contents, menu, dialog, theme switch, radio group.
 4. The styled layer: variants from a theme file, then the Nuxt UI families in batches.
-5. A documentation page per component, and accessibility tests in a browser.
+5. Tests in a browser: `web/test/components.test.mjs` holds what assistive technology reads of each component, the keyboard, the contrast in both colour schemes, and what works without a script.
+6. A documentation page per component.

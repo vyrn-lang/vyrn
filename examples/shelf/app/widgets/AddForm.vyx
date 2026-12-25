@@ -1,4 +1,5 @@
 <script>
+import { setDraftTags, setDraftTitle, setDraftUrl, submitAdd } from "../../client/store"
 props {
     addLabel: String,
     titleLabel: String,
@@ -14,9 +15,9 @@ props {
 <template>
 <section class="add">
     <h2>{{ addLabel }}</h2>
-    <label>{{ titleLabel }}<input type="text" :value="draftTitle" @input="setDraftTitle"/></label>
-    <label>{{ urlLabel }}<input type="text" :value="draftUrl" @input="setDraftUrl"/></label>
-    <label>{{ tagsLabel }}<input type="text" :value="draftTags" @input="setDraftTags"/></label>
-    <button class="save" @click="submitAdd">{{ saveLabel }}</button>
+    <label>{{ titleLabel }}<input type="text" :value="draftTitle" @input="setDraftTitle(event.value)"/></label>
+    <label>{{ urlLabel }}<input type="text" :value="draftUrl" @input="setDraftUrl(event.value)"/></label>
+    <label>{{ tagsLabel }}<input type="text" :value="draftTags" @input="setDraftTags(event.value)"/></label>
+    <button class="save" @click="submitAdd()">{{ saveLabel }}</button>
 </section>
 </template>

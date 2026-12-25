@@ -1,0 +1,83 @@
+# std/par
+
+Runs pure functions on several CPU threads, with the results a sequential run gives.
+
+## parRoom
+
+```vyrn
+export extern fn parRoom(n: Int32) -> Int32
+```
+
+A worker's first call for a job: an empty heap, and the address where the
+host puts the job's image of `n` bytes.
+
+## parRun
+
+```vyrn
+export extern fn parRun(at: Int32, by: Int32) -> Int64
+```
+
+A worker's second call: runs the job whose image lies at `at`, `by` bytes
+past where it was made. Its result's image starts at the low half of the
+answer and ends at the high half.
+
+## workers
+
+```vyrn
+fn workers() -> Int64
+```
+
+How many jobs run at once: 1 where the host has no workers.
+
+## parRuns
+
+```vyrn
+fn parRuns<T, B>(xs: Array<T>, size: Int64, work: fn(Array<T>) -> B effects alloc + trap) -> Array<B>
+```
+
+`work` of each run of `size` elements of `xs`, in order; the last run may be
+shorter. Each run and each result is copied once to a worker and once back.
+
+## parMap
+
+```vyrn
+fn parMap<T, R>(xs: Array<T>, f: fn(T) -> R effects alloc + trap) -> Array<R>
+```
+
+`f` of each element of `xs`, in order.
+
+## parFilter
+
+```vyrn
+fn parFilter<T>(xs: Array<T>, keep: fn(T) -> Bool effects alloc + trap) -> Array<T>
+```
+
+The elements of `xs` that `keep` holds of, in order. Only its answers come
+back from a worker; the elements are copied from `xs`.
+
+## parReduce
+
+```vyrn
+fn parReduce<T>(xs: Array<T>, size: Int64, zero: T, f: fn(T, T) -> T effects alloc + trap) -> T
+```
+
+Each run of `size` elements folded from `zero` by `f`, and those answers
+folded from `zero` by `f` in turn. So the order of the calls depends on
+`size` and the length alone, and a rounding `f` gives one answer on every
+host. For an associative `f` with `f(zero, x) == x` it is the fold of `xs`.
+
+## Pair
+
+```vyrn
+type Pair = { first: A, second: B }
+```
+
+The two answers of `par`.
+
+## par
+
+```vyrn
+fn par<A, B>(a: fn() -> A effects alloc + trap, b: fn() -> B effects alloc + trap) -> Pair<A, B>
+```
+
+`a()` and `b()`, at the same time where the host has workers.

@@ -92,6 +92,62 @@ export fn reached(value: Option<Int64>, max: Int64) -> Option<Int64> {
     return None
 }
 
+/// One place in a `<Pagination>`: the page `at`, or a `gap` that stands for the pages
+/// from `at` to the next place.
+export type PagePlace = { export at: Int64, export gap: Bool }
+
+/// The places a reader on `page` of `count` is shown: the first page, the last, `page`
+/// with one on each side, and a gap over two pages or more. A page left out alone is
+/// shown in place of its gap.
+export fn pagesAround(page: Int64, count: Int64) -> Array<PagePlace> {
+    let mut out: Array<PagePlace> = []
+    let mut at = 1
+    while at <= count {
+        let near = at >= page - 1 && at <= page + 1
+        if at == 1 || at == count || near {
+            out.push(PagePlace { at: at, gap: false })
+            at = at + 1
+        } else {
+            let next = if at < page - 1 && page - 1 < count { page - 1 } else { count }
+            out.push(PagePlace { at: at, gap: next - at > 1 })
+            at = next
+        }
+    }
+    return out
+}
+
+/// Where a step stands against the one being done.
+export type StepState = String where value =~ "done|current|ahead"
+
+/// One step of a `<Steps>`, `at` its place in the list.
+export type StepRow = { export at: Int64, export label: String, export state: StepState }
+
+/// `labels` as steps, of which `current` is being done, counted from 0.
+export fn stepsOf(labels: Array<String>, current: Int64) -> Array<StepRow> {
+    let mut out: Array<StepRow> = []
+    let mut at = 0
+    for label in labels {
+        let state: StepState = if at < current { "done" } else if at == current { "current" } else { "ahead" }
+        out.push(StepRow { at: at, label: label.copy(), state: state })
+        at = at + 1
+    }
+    return out
+}
+
+/// The value of `aria-current` on `step`.
+export fn currentStep(step: StepRow) -> Option<String> {
+    return if step.state == "current" { Some("step") } else { None }
+}
+
+/// One entry of a `<Timeline>`: `date` as `datetime` reads it, and as it is `shown`.
+export type Moment = {
+    export id: String,
+    export date: String,
+    export shown: String,
+    export title: String,
+    export body: String,
+}
+
 /// The first character of `word`, or nothing for an empty one.
 fn firstOf(word: String) -> String {
     for n in [1, 2, 3, 4] {
@@ -126,6 +182,36 @@ test "initials are the first and the last word's" {
     assertEq(initials("ada"), "A")
     assertEq(initials("\u{5c71}\u{7530} \u{592a}\u{90ce}"), "\u{5c71}\u{592a}")
     assertEq(initials(""), "")
+}
+
+/// The places of `page` in `count` as a line, a gap as `-`.
+fn placesLine(page: Int64, count: Int64) -> String {
+    let mut out: Array<String> = []
+    for p in pagesAround(page, count) {
+        out.push(if p.gap { "-" } else { p.at.toString() })
+    }
+    return String.join(out, " ")
+}
+
+test "pagination shows the ends, the page and its neighbours" {
+    assertEq(placesLine(5, 10), "1 - 4 5 6 - 10")
+    assertEq(placesLine(1, 10), "1 2 - 10")
+    assertEq(placesLine(10, 10), "1 - 9 10")
+    assertEq(placesLine(1, 1), "1")
+    assertEq(placesLine(1, 0), "")
+}
+
+test "a page left out alone is shown" {
+    assertEq(placesLine(4, 7), "1 2 3 4 5 6 7")
+    assertEq(placesLine(40, 5), "1 - 5")
+    assertEq(placesLine(-3, 5), "1 - 5")
+}
+
+test "steps before the current one are done" {
+    let steps = stepsOf(["a", "b", "c"], 1)
+    assert(steps[0].state == "done")
+    assertEq(currentStep(steps[1]) ?? "none", "step")
+    assertEq(currentStep(steps[2]) ?? "none", "none")
 }
 
 test "progress stays within its bounds" {

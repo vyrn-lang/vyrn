@@ -106,6 +106,7 @@
 .docstree [role="group"] > span { margin: 0 0 4px; font: 600 var(--t-mono)/1.6 var(--sans); letter-spacing: 0; text-transform: none; color: var(--ink); display: flex; align-items: center; gap: 7px; }
 .docstree [role="group"] > span svg { width: 14px; height: 14px; color: var(--muted); }
 .subnav a { display: inline-flex; align-items: center; gap: 7px; }
+.subnav .slot { display: contents; }
 .subnav svg { width: 14px; height: 14px; }
 
 button, .btn, .tabset [role="tab"], summary, .ostabs label { user-select: none; }

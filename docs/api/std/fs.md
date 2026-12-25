@@ -1,12 +1,12 @@
 # std/fs
 
-Files and directories: read and write a file whole, rename it, flush it,
-and list a directory.
+Files and directories: read, write, append to, copy, rename and remove a
+file, and create, list and remove a directory.
 
-Every function is an `intrinsic fn` that `std/runtime` serves over WASI;
-a generator reads through the loader's resolver instead, limited to the
-paths its caller passed, and records each read as a cache input. Every
-result, the error half included, is the caller's.
+`std/runtime` serves every call over WASI. A generator may only read and
+list, through the loader's resolver and limited to the paths its caller
+passed, and each read is recorded as a cache input. Every result, the error
+half included, is the caller's.
 
 ## readFile
 
@@ -42,6 +42,31 @@ fn writeFileBytes(p: String, b: Array<UInt8>) -> Result<Bool, String>
 
 Creates or truncates the file at `p` and writes `b`.
 
+## appendFile
+
+```vyrn
+fn appendFile(p: String, s: String) -> Result<Bool, String>
+```
+
+Writes `s` at the end of the file at `p`, which is created if it is missing.
+
+## appendFileBytes
+
+```vyrn
+fn appendFileBytes(p: String, b: Array<UInt8>) -> Result<Bool, String>
+```
+
+Writes `b` at the end of the file at `p`, which is created if it is missing.
+
+## copyFile
+
+```vyrn
+fn copyFile(from: String, to: String) -> Result<Bool, String>
+```
+
+Creates or truncates the file `to` and writes the bytes of `from` to it.
+The whole file is held in memory between the two.
+
 ## renameFile
 
 ```vyrn
@@ -57,6 +82,60 @@ fn fsyncFile(p: String) -> Result<Bool, String>
 ```
 
 Flushes the file at `p` to the disk.
+
+## removeFile
+
+```vyrn
+fn removeFile(p: String) -> Result<Bool, String>
+```
+
+Removes the file at `p`, or the symbolic link and not what it names.
+`Ok(false)` where nothing was there; a directory is an `Err`.
+
+## removeDir
+
+```vyrn
+fn removeDir(p: String) -> Result<Bool, String>
+```
+
+Removes the empty directory at `p`; `Ok(false)` where nothing was there.
+
+## createDir
+
+```vyrn
+fn createDir(p: String) -> Result<Bool, String>
+```
+
+Creates the directory `p` and every missing one above it; `Ok(false)` where
+it was there already.
+
+## FileInfo
+
+```vyrn
+type FileInfo = { isDir: Bool, size: Int64, modifiedMs: Int64 }
+```
+
+What a path names: a directory or a file, its size in bytes, and when it was
+last written, in milliseconds since 1970 (`std/time`'s `fromMillis` takes
+them). A symbolic link is read as what it names.
+
+## fileInfo
+
+```vyrn
+fn fileInfo(p: String) -> Result<FileInfo, String>
+```
+
+What is at `p`, or why it cannot be read: nothing is there, or the path may
+not be reached.
+
+## exists
+
+```vyrn
+fn exists(p: String) -> Bool
+```
+
+Whether `p` names a file or a directory. The answer may be stale by the time
+it is used: to read a file that may be missing, match on `readFile`.
 
 ## listDir
 

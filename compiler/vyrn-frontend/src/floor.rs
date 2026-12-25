@@ -29,15 +29,15 @@ use crate::rules::refuse;
 /// A way out of the program that some target lacks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Capability {
-    /// The filesystem: the file builtins, including `listDir`, `listDirKinds`
-    /// and `fsyncFile`, and the `logging { sink: file(..) }` declaration.
-    /// `fsyncFile` has no direct-backend lowering, but that is the emitter's
-    /// refusal, not a second capability.
+    /// The filesystem: the calls of `std/fs`, and the
+    /// `logging { sink: file(..) }` declaration.
     Fs,
     /// Standard input: `readLine`.
     Stdin,
     /// The command line: `args`.
     Args,
+    /// The environment: `std/env`'s `env`.
+    Env,
     /// A host function imported by name: a call to an `extern fn` import.
     Extern,
     /// An outbound request: `std/fetch`'s host wait.
@@ -46,7 +46,7 @@ pub enum Capability {
 
 /// The vocabulary, for a diagnostic that names it back; it must match
 /// [`Capability::parse`].
-pub const CAPABILITIES: &str = "fs, stdin, args, extern, net";
+pub const CAPABILITIES: &str = "fs, stdin, args, env, extern, net";
 
 impl Capability {
     /// The manifest-facing spelling.
@@ -55,6 +55,7 @@ impl Capability {
             Capability::Fs => "fs",
             Capability::Stdin => "stdin",
             Capability::Args => "args",
+            Capability::Env => "env",
             Capability::Extern => "extern",
             Capability::Net => "net",
         }
@@ -67,6 +68,7 @@ impl Capability {
             "fs" => Capability::Fs,
             "stdin" => Capability::Stdin,
             "args" => Capability::Args,
+            "env" => Capability::Env,
             "extern" => Capability::Extern,
             "net" => Capability::Net,
             _ => return None,
@@ -80,6 +82,7 @@ impl Capability {
             Capability::Fs => "it reaches the filesystem",
             Capability::Stdin => "it reads stdin",
             Capability::Args => "it reads the command line",
+            Capability::Env => "it reads the environment",
             Capability::Extern => "it imports a host function",
             Capability::Net => "it makes outbound requests",
         }
@@ -92,6 +95,7 @@ impl Capability {
             Capability::Fs => "no filesystem",
             Capability::Stdin => "no stdin",
             Capability::Args => "no command line",
+            Capability::Env => "no environment",
             Capability::Extern => "no host to import from",
             Capability::Net => "no network",
         }
@@ -106,9 +110,10 @@ impl Capability {
     pub fn of(e: crate::effects::Effect) -> Option<Capability> {
         use crate::effects::Effect;
         Some(match e {
-            Effect::FsRead | Effect::FsWrite | Effect::FsList => Capability::Fs,
+            Effect::FsRead | Effect::FsWrite | Effect::FsList | Effect::FsInfo => Capability::Fs,
             Effect::ReadInput => Capability::Stdin,
             Effect::Args => Capability::Args,
+            Effect::Env => Capability::Env,
             Effect::Extern => Capability::Extern,
             Effect::Net => Capability::Net,
             Effect::Alloc
@@ -135,10 +140,10 @@ impl Capability {
 pub fn capabilities(target: Target) -> &'static [Capability] {
     use Capability::*;
     match target {
-        Target::Native | Target::Wasi => &[Fs, Stdin, Args, Net],
+        Target::Native | Target::Wasi => &[Fs, Stdin, Args, Env, Net],
         Target::Browser => &[Extern, Net],
         #[cfg(test)]
-        Target::Offline => &[Fs, Stdin, Args],
+        Target::Offline => &[Fs, Stdin, Args, Env],
     }
 }
 
@@ -656,13 +661,19 @@ mod tests {
             (Target::Wasi, vec![Capability::Extern]),
             (
                 Target::Browser,
-                vec![Capability::Fs, Capability::Stdin, Capability::Args],
+                vec![
+                    Capability::Fs,
+                    Capability::Stdin,
+                    Capability::Args,
+                    Capability::Env,
+                ],
             ),
         ] {
             for cap in [
                 Capability::Fs,
                 Capability::Stdin,
                 Capability::Args,
+                Capability::Env,
                 Capability::Extern,
                 Capability::Net,
             ] {

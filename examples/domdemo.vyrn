@@ -1,5 +1,8 @@
 // The client side of the UI layer, driven by `web/vyrn-dom.js`.
-import { el, text, cls, attr, on, keyed, empty, toHtmlString, Html, Attr, Sub } from "std/html"
+import { el, text, cls, attr, on, keyed, toHtmlString, Html, Attr } from "std/html"
+import { htmlJson } from "std/htmljson"
+import { Sub, every, fireEvent, mountedView, patchView, subscribeTo } from "std/dom"
+import { onInput, onMouse } from "std/event"
 import { print } from "std/io"
 
 let mut count: Int64 = 0
@@ -28,16 +31,16 @@ fn counterView() -> Html {
     return el("section", [Id("counter")], [
         el("h2", [], [text("Counter")]),
         el("p", [Id("count")], [text("count = \{count}")]),
-        el("button", [Id("inc"), on("click", "increment", "")], [text("+1")]),
-        el("button", [Id("dec"), on("click", "decrement", "")], [text("-1")]),
-        el("button", [Id("reset"), on("click", "resetCount", "")], [text("reset")]),
+        el("button", [Id("inc"), on("click", onMouse(_ -> increment()))], [text("+1")]),
+        el("button", [Id("dec"), on("click", onMouse(_ -> decrement()))], [text("-1")]),
+        el("button", [Id("reset"), on("click", onMouse(_ -> resetCount()))], [text("reset")]),
     ])
 }
 
 fn inputView() -> Html {
     return el("section", [Id("inputbox")], [
         el("h2", [], [text("Text input")]),
-        el("input", [Id("field"), attr("placeholder", "type here…"), on("input", "onType", "")], []),
+        el("input", [Id("field"), attr("placeholder", "type here…"), on("input", onInput(e -> onType(e.value)))], []),
         el("p", [Id("echo")], [text("you typed: \{typed}")]),
     ])
 }
@@ -60,7 +63,7 @@ fn rowsView() -> Array<Html> {
 fn listView() -> Html {
     return el("section", [Id("list")], [
         el("h2", [], [text("Keyed list")]),
-        el("button", [Id("rotate"), on("click", "rotate", "")], [text("rotate (first → last)")]),
+        el("button", [Id("rotate"), on("click", onMouse(_ -> rotate()))], [text("rotate (first → last)")]),
         el("ul", [Id("rows")], rowsView()),
     ])
 }
@@ -76,7 +79,7 @@ fn subsView() -> Html {
     return el("section", [Id("subs")], [
         el("h2", [], [text("Subscription — Every 1s")]),
         el("p", [Id("ticks")], [text("ticks = \{ticks}")]),
-        el("button", [Id("toggle"), on("click", "toggleTimer", "")], [text(toggleLabel())]),
+        el("button", [Id("toggle"), on("click", onMouse(_ -> toggleTimer()))], [text(toggleLabel())]),
     ])
 }
 
@@ -95,37 +98,37 @@ fn view() -> Html {
 
 fn subs() -> Array<Sub> {
     if timerOn {
-        return [Every(1000, "onTick")]
+        return [every(1000, onTick)]
     }
     let none: Array<Sub> = []
     return none
 }
 
-export extern fn increment(arg: String) {
+fn increment() {
     count = count + 1
 }
 
-export extern fn decrement(arg: String) {
+fn decrement() {
     count = count - 1
 }
 
-export extern fn resetCount(arg: String) {
+fn resetCount() {
     count = 0
 }
 
-export extern fn onType(arg: String) {
-    typed = arg.copy()
+fn onType(value: String) {
+    typed = value.copy()
 }
 
-export extern fn onTick(arg: String) {
+fn onTick() {
     ticks = ticks + 1
 }
 
-export extern fn toggleTimer(arg: String) {
+fn toggleTimer() {
     timerOn = !timerOn
 }
 
-export extern fn rotate(arg: String) {
+fn rotate() {
     let mut next: Array<Int64> = []
     let mut i = 1
     while i < order.length {
@@ -138,25 +141,32 @@ export extern fn rotate(arg: String) {
     order = next
 }
 
-// Exports `vyrnView` and no `vyrnPatch` on purpose: the witness for the host's full-view fallback.
+export extern fn vyrnPatch() -> String {
+    return patchView(view())
+}
+
 export extern fn vyrnView() -> String {
-    return toJson(view())
+    return mountedView()
+}
+
+export extern fn vyrnEvent(event: String) -> Bool {
+    return fireEvent(event)
 }
 
 export extern fn vyrnSubs() -> String {
-    return toJson(subs())
+    return subscribeTo(subs())
 }
 
 fn main() -> Int64 {
-    print(vyrnView())
-    increment("")
-    increment("")
+    print(htmlJson(view()))
+    increment()
+    increment()
     onType("hello")
-    rotate("")
+    rotate()
     print("--- after +2, type, rotate ---")
     print(toHtmlString(view()))
     print("subs on: \{vyrnSubs()}")
-    toggleTimer("")
+    toggleTimer()
     print("subs off: \{vyrnSubs()}")
     count = 0
     typed = ""

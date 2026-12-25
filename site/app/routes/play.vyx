@@ -31,7 +31,7 @@ fn examples() -> Array<Example> {
                 </span>
             </p>
             <div class="filetree" data-play-files></div>
-            <input type="file" multiple hidden="hidden" data-play-uploadinput aria-label="Upload files" accept=".vyrn,.txt,.md,.json"/>
+            <input type="file" multiple hidden="hidden" data-play-uploadinput aria-label="Upload files"/>
         </aside>
         <div class="sash v" data-play-sash="side" aria-hidden="true"></div>
 
@@ -39,6 +39,8 @@ fn examples() -> Array<Example> {
             <div class="idebar">
                 <span class="idetabs" data-play-tabs></span>
                 <span class="spacer"></span>
+                <button type="button" class="btn ib" data-play-cmd="format" aria-label="Format" data-ico="format"></button>
+                <button type="button" class="btn ib" data-play-cmd="test" aria-label="Run the file's tests" data-ico="tests" hidden="hidden"></button>
                 <button type="button" class="btn ib primary" data-play-run disabled="disabled" aria-label="Run (Shift+F10)" title="Run (Shift+F10)" data-ico="play"></button>
             </div>
             <div class="idecrumbs" data-play-crumbs aria-hidden="true">files</div>
@@ -71,6 +73,8 @@ fn examples() -> Array<Example> {
                 <button type="button" class="ptab" data-play-ptab="problems">Problems<span class="badge" data-play-badge hidden="hidden"></span></button>
                 <button type="button" class="ptab on" data-play-ptab="output">Output</button>
                 <button type="button" class="ptab" data-play-ptab="input">Input</button>
+                <button type="button" class="ptab" data-play-ptab="tests">Tests</button>
+                <button type="button" class="ptab" data-play-ptab="why">Proof and cost</button>
             </div>
 
             <div class="pane" data-play-pane="problems" hidden="hidden">
@@ -80,6 +84,11 @@ fn examples() -> Array<Example> {
             <div class="pane" data-play-pane="output">
                 <div class="out" data-play-out aria-live="polite"><span class="dim">Nothing has run yet.</span></div>
             </div>
+            <div class="pane" data-play-pane="tests" hidden="hidden"></div>
+            <div class="pane" data-play-pane="why" hidden="hidden">
+                <div data-play-goals></div>
+                <div data-play-why></div>
+            </div>
             <div class="pane" data-play-pane="input" hidden="hidden">
                 <textarea data-play-stdin spellcheck="false" aria-label="Standard input"></textarea>
                 <p class="cap">These lines reach <code>readLine()</code>, one per call. After the last one it answers <code>None</code>.</p>
@@ -88,12 +97,12 @@ fn examples() -> Array<Example> {
 
         <div class="idestatus">
             <!-- Markup, not `title`: a native `title` clips and cannot wrap. -->
-            <span class="idehelp" tabindex="0" aria-describedby="playtip">?<span class="tipbox" id="playtip" role="tooltip">The compiler runs in this tab as WebAssembly, and so does the program it compiles. Nothing is uploaded. A program is stopped after five seconds, and a recursion that outgrows the tab's stack stops with the error <code>vyrn run</code> gives. The tab has no filesystem and no arguments. One file runs, plus <code>std/</code>, which is built in.</span></span>
+            <span class="idehelp" tabindex="0" aria-describedby="playtip">?<span class="tipbox" id="playtip" role="tooltip">The compiler runs in this tab as WebAssembly, and so does the program it compiles. Nothing is uploaded. A program is stopped after five seconds, and a recursion that outgrows the tab's stack stops with the error <code>vyrn run</code> gives. The tab has no filesystem and no arguments. <code>std/</code> is built in.<span class="keys" data-play-keys></span></span></span>
             <span class="stat" data-play-status>Loading the compiler…</span>
             <span class="errs"><span aria-hidden="true">⊗</span> <span data-play-errs>0</span></span>
             <span class="spacer"></span>
             <span data-play-lncol>Ln 1, Col 1</span>
-            <span>Spaces: 2</span>
+            <span>Spaces: 4</span>
             <span>UTF-8</span>
             <span data-play-kind>Vyrn</span>
             <span>Shift+F10 Run</span>
@@ -101,8 +110,10 @@ fn examples() -> Array<Example> {
     </div>
 
     <div hidden="hidden" data-play-examples>
-        <pre v-for="e in examples()" :key="e.id" :data-play-example="e.id">{{ e.src }}</pre>
-        <pre v-for="e in examples()" :key="e.id" :data-play-example-stdin="e.id">{{ e.stdin }}</pre>
+        <div v-for="e in examples()" :key="e.id" :data-play-example="e.id">
+            <pre v-for="f in e.files" :key="f.name" :data-play-file="f.name">{{ f.text }}</pre>
+            <pre data-play-example-stdin>{{ e.stdin }}</pre>
+        </div>
     </div>
 </main>
 </template>
