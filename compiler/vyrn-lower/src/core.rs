@@ -6157,7 +6157,7 @@ impl<'a> Builder<'a> {
             (Some(Some(l)), None) => rule!(MissingLiteral, v = within(m, &l.to_string())),
             (None, None) => {
                 let ([sty], []) = self.body.speech().say([sty], []);
-                rule!(MatchOpen, sty)
+                rule!(MatchOpen, sty, v = within(m, "_"))
             }
             (Some(None), None) | (None, Some(_)) => return,
         };

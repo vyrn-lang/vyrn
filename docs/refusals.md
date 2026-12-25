@@ -3791,6 +3791,6 @@ duplicate `{v}` arm
 
 ## MatchOpen
 
-the values of {sty} cannot be listed, so this `match` needs a last arm `_`
+the values of {sty} cannot be listed, so this `match` needs an arm `{v}`
 
 [Example](../compiler/vyrn-cli/tests/check/a_literal_match_covers_every_value.vyrn)

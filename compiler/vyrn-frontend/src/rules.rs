@@ -1781,6 +1781,6 @@ rules! {
     MissingVariant { v } "`match` is missing variant `{v}`";
     MissingLiteral { v } "`match` is missing `{v}`";
     WildListed { v } "`_` cannot stand for a value that can be listed: write an arm for `{v}`";
-    MatchOpen { sty }
-        "the values of {sty} cannot be listed, so this `match` needs a last arm `_`";
+    MatchOpen { sty, v }
+        "the values of {sty} cannot be listed, so this `match` needs an arm `{v}`";
 }
