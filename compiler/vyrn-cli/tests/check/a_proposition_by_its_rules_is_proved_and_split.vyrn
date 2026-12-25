@@ -1,0 +1,63 @@
+import { Nat, List } from "std/logic"
+
+/// `b` is `a` or a successor of a number reached from it.
+type Reach(a: Nat, b: Nat) -> Prop = enum {
+    Here(n: Nat) where Reach(n, n),
+    Next(m: Nat, n: Nat) where Reach(m, n) ==> Reach(m, Succ(n)),
+}
+
+type Even(n: Nat) -> Prop = enum { None where Even(Zero), Two(n: Nat) where Even(n) ==> Even(Succ(Succ(n))) }
+
+/// A proposition no rule gives.
+type Never() -> Prop = enum {}
+
+/// A value holds `p`: over any type of the logic.
+type Has<T>(p: fn(T) -> Prop) -> Prop = enum { Here(p: fn(T) -> Prop, x: T) where p(x) ==> Has(p) }
+
+theorem two(n: Nat) where Reach(n, Succ(Succ(n))) {
+    apply Next
+    apply Next
+    apply Here
+}
+
+/// Induction on a proof: each rule's indices replace `b` and `c`, and `h`,
+/// which reads `b`, is stated of the rule's.
+theorem further(a: Nat, b: Nat, c: Nat) where Reach(a, b) ==> Reach(b, c) ==> Reach(a, c) {
+    intro(h, k)
+    induction k {
+        Here(n) => exact h,
+        Next(m, n, r), ih => apply Next apply ih exact h,
+    }
+}
+
+/// An index that is no name of its own is an equation in each case.
+theorem least(a: Nat) where Reach(a, Zero) ==> a == Zero {
+    intro(h)
+    cases h {
+        Here(n, e) => exact e,
+        Next(m, n, r, e) => simp,
+    }
+}
+
+theorem odd(n: Nat) where Even(Succ(Zero)) ==> n == Succ(n) {
+    intro(h)
+    cases h {
+        None(e) => simp,
+        Two(k, r, e) => simp,
+    }
+}
+
+theorem anything(n: Nat) where Never() ==> n == Succ(n) {
+    intro(h)
+    cases h {}
+}
+
+theorem some<T>(p: fn(T) -> Prop, x: T) where p(x) ==> Has(p) {
+    intro(h)
+    apply Here
+    exact h
+}
+
+fn main() -> Int64 {
+    return 0
+}

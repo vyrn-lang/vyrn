@@ -1,0 +1,12 @@
+import { Nat } from "std/logic"
+
+/// `b` is `a` or a successor of a number reached from it.
+export type Reach(a: Nat, b: Nat) -> Prop = enum {
+    Here(n: Nat) where Reach(n, n),
+    Next(m: Nat, n: Nat) where Reach(m, n) ==> Reach(m, Succ(n)),
+}
+
+theorem reachNext(n: Nat) where Reach(n, Succ(n)) {
+    apply Next
+    apply Here
+}

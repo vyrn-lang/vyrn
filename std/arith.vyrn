@@ -332,19 +332,6 @@ fn norm(t: Term) -> Poly {
     }
 }
 
-theorem sameSound(a: Nat) where forall b: Nat, a.eq(b) == true ==> a == b {
-    induction a {
-        Zero => intro(b) cases b {
-            Zero => intro(h) rfl,
-            Succ(k) => simp(Nat.eq),
-        },
-        Succ(j), ih => intro(b) cases b {
-            Zero => simp(Nat.eq),
-            Succ(k) => simp(Nat.eq) intro(h) rw(ih),
-        },
-    }
-}
-
 theorem sameAtomsSound(a: List<Nat>) where forall b: List<Nat>, sameAtoms(a, b) == true ==> a == b {
     induction a {
         Nil => intro(b) cases b {
@@ -354,7 +341,7 @@ theorem sameAtomsSound(a: List<Nat>) where forall b: List<Nat>, sameAtoms(a, b) 
         Cons(x, s), ih => intro(b) cases b {
             Nil => simp(sameAtoms),
             Cons(y, t) => simp(sameAtoms) intro(h) cases h {
-                intro(l, r) => rw(sameSound, ih)
+                intro(l, r) => rw(l, ih)
             },
         },
     }
@@ -442,7 +429,7 @@ theorem samePolySound(p: Poly) where forall q: Poly, samePoly(p, q) == true ==> 
             None0 => simp(samePoly),
             More(d, n, s) => simp(samePoly) intro(h) cases h {
                 intro(u, r) => cases u {
-                    intro(k, l) => rw(sameSound, sameAtomsSound, ih)
+                    intro(k, l) => rw(k, sameAtomsSound, ih)
                 }
             },
         },

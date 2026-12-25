@@ -1,0 +1,19 @@
+import { Nat } from "std/logic"
+import { Reach } from "./a_module_proves_of_an_imported_proposition_lib"
+
+theorem two(n: Nat) where Reach(n, Succ(Succ(n))) {
+    apply Next
+    apply reachNext
+}
+
+theorem further(a: Nat, b: Nat, c: Nat) where Reach(a, b) ==> Reach(b, c) ==> Reach(a, c) {
+    intro(h, k)
+    induction k {
+        Here(n) => exact h,
+        Next(m, n, r), ih => apply Next apply ih exact h,
+    }
+}
+
+fn main() -> Int64 {
+    return 0
+}

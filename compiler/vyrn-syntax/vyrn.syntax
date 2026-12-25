@@ -159,7 +159,7 @@ Close = split '>'
 
 Module = many Item until eof recover decl ItemStart
 ItemStart = 'fn' / 'type' / 'protocol' / 'impl' / 'import' / 'export' / 'let' / 'logging'
-          / 'mut' 'fn' / 'extern' 'fn' / 'intrinsic' ('fn' / 'type') / 'gen' 'fn' / 'test' plainStr / 'bench' plainStr
+          / 'mut' 'fn' / 'extern' 'fn' / 'intrinsic' ('fn' / 'type' / 'theorem') / 'gen' 'fn' / 'test' plainStr / 'bench' plainStr
           / 'theorem' ident
           / ContractHead / '@'
 ContractHead = 'contract' ident '{'
@@ -176,8 +176,8 @@ ExportTarget = &('fn' / 'type' / 'protocol' / 'extern' 'fn' / 'intrinsic' ('fn' 
              / &'let' ^ModuleStateExport
              / ^ExportNeedsDecl
 
-Decl = Import / TypeDecl / FnDecl / GenFn / MutFn / Protocol / Contract / Impl / Global
-     / Extern / Intrinsic / IntrinsicType / Test / Bench / Theorem / Logging / ~^TopLevelExpected(found=found)
+Decl = Import / PropDecl / TypeDecl / FnDecl / GenFn / MutFn / Protocol / Contract / Impl / Global
+     / Extern / Intrinsic / IntrinsicType / Axiom / Test / Bench / Theorem / Logging / ~^TopLevelExpected(found=found)
 
 Import = i:'import' ( '*' ('as' / ^ImportStarAs(found=found)@(i,here)!) ns:Ident ('from' / ^ImportStarFrom(ns=ns, found=found)@(i,here)!) Source
                     / 'type'? '{' ('}' ^ImportEmpty@(i,here) / list ImportName sep ',' until '}' '}')
@@ -188,6 +188,9 @@ DeclName = Ident
 Source = plainStr / &(ident '(') ident Args / ?quote splice / ^ImportPathExpected(found=found)@(i,here)
 
 TypeDecl = 'type' DeclName DeclBinder? '=' +collect(EnumType / Type) ('where' Expr)? ';'?
+// A proposition by its rules: each states a claim it proves, as a theorem does.
+PropDecl = &('type' Ident TypeBinder? '(') 'type' DeclName TypeBinder? Params '->' Type '=' 'enum' '{' list PRule sep ',' until '}' '}' ';'?
+PRule = doc* Ident Params? 'where' +nostruct(Expr)
 EnumType = 'enum' '{' list Variant sep ',' until '}' '}'
 Variant = Annotation* Ident ('(' list Type sep ',' until ')' ')')?
 
@@ -240,6 +243,8 @@ Intrinsic = &('intrinsic' 'fn') 'intrinsic' 'fn' name:Ident TypeBinder? Params R
 // module that declares it is its home (`T.f` reaches that module's exports). Its fields,
 // where it states them, are its run-time layout in declared order.
 IntrinsicType = &('intrinsic' 'type') 'intrinsic' 'type' DeclName DeclBinder? RecordBody? ';'?
+// A theorem the logic takes with no proof: its statement alone.
+Axiom = &('intrinsic' 'theorem') 'intrinsic' 'theorem' DeclName Params 'where' +nostruct(Expr) ';'?
 Effects = &('effects' ident) 'effects' Ident ('+' Ident)*
 Test = &('test' plainStr) 'test' plainStr TestBody
 Bench = &('bench' plainStr) 'bench' plainStr TestBody

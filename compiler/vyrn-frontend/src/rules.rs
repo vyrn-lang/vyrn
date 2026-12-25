@@ -1106,6 +1106,7 @@ rules! {
     ExpectedIdent { found } "expected identifier, found {found}";
     DuplicateLogging {} "duplicate `logging` config block";
     TheoremUnproved { name, why } "theorem `{name}` is not proved: {why}";
+    PropByRules { name, why } "`{name}` is no proposition by its rules: {why}";
     ProofUnproved { name, why } "the proof of `{name}` does not hold: {why}";
     ResultFalse { name, clause, call, value }
         "the result clause of `{name}`, `{clause}`, is false: `{call}` returns {value}";
@@ -1213,6 +1214,10 @@ rules! {
     IntrinsicTypeOutsideStd { name }
         "`intrinsic type {name}` is declared outside std: only a std module may \
         declare a type the compiler supplies";
+    IntrinsicTheoremOutsideStd { name }
+        "`intrinsic theorem {name}` is declared outside std: only a std module \
+        may state a theorem the logic takes with no proof"
+        fix "prove `{name}`: `theorem {name}(..) where .. {{ tactics }}`";
     UnknownEffect { name, word } "`{word}` in the `effects` of `{name}` names no effect";
     SmallArrayNeedsCapacity {}
         "`SmallArray<T, N>` needs an inline capacity, e.g. \

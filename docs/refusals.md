@@ -2104,6 +2104,12 @@ theorem `{name}` is not proved: {why}
 
 [Example](../compiler/vyrn-cli/tests/refusals/r227_omega_refuses_a_claim_with_no_linear_proof.vyrn)
 
+## PropByRules
+
+`{name}` is no proposition by its rules: {why}
+
+[Example](../compiler/vyrn-cli/tests/refusals/r381_a_rule_concludes_its_proposition.vyrn)
+
 ## ProofUnproved
 
 the proof of `{name}` does not hold: {why}
@@ -2327,6 +2333,14 @@ an `extern fn` has no body
 `intrinsic type {name}` is declared outside std: only a std module may declare a type the compiler supplies
 
 [Example](../compiler/vyrn-cli/tests/check/an_intrinsic_type_outside_std_is_refused.vyrn)
+
+## IntrinsicTheoremOutsideStd
+
+`intrinsic theorem {name}` is declared outside std: only a std module may state a theorem the logic takes with no proof
+
+- Fix: prove `{name}`: `theorem {name}(..) where .. {{ tactics }}`
+
+[Example](../compiler/vyrn-cli/tests/check/an_intrinsic_theorem_outside_std_is_refused.vyrn)
 
 ## UnknownEffect
 

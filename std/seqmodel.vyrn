@@ -853,9 +853,7 @@ theorem boolIrreflexive(x: Bool) where boolBefore(x, x) == false {
 /// `false` before `true` is transitive.
 theorem boolTransitive(x: Bool, y: Bool, z: Bool) where boolBefore(x, y) == true ==> boolBefore(y, z) == true ==> boolBefore(x, z) == true {
     cases y {
-        true => simp(boolBefore) intro(h1) intro(h2) cases h2 {
-            intro(p, q) => simp(),
-        },
+        true => simp(boolBefore) intro(h1) intro(h2) simp(),
         false => simp(boolBefore) intro(h1) cases h1 {
             intro(p, q) => simp(),
         },
@@ -865,11 +863,9 @@ theorem boolTransitive(x: Bool, y: Bool, z: Bool) where boolBefore(x, y) == true
 /// Any Bool is after `x` or before `z` where `x` is before `z`.
 theorem boolSplit(x: Bool, y: Bool, z: Bool) where boolBefore(x, z) == true ==> boolBefore(x, y) == true || boolBefore(y, z) == true {
     cases x {
-        true => simp(boolBefore) intro(h) cases h {
-            intro(p, q) => simp(),
-        },
+        true => simp(boolBefore),
         false => cases y {
-            true => simp(boolBefore) intro(h) apply inl apply intro simp() rfl,
+            true => simp(boolBefore) intro(h) apply inl rfl,
             false => simp(boolBefore) intro(h) apply inr exact h,
         },
     }

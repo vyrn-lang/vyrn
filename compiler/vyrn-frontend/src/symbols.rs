@@ -169,6 +169,9 @@ pub struct Analysis {
     /// The goals at each tactic and `case` arm of the root's theorems, read
     /// from [`Judged::goals`].
     pub goals: Vec<TacticGoals>,
+    /// How the check left each theorem of the root, read from
+    /// [`Judged::theorems`].
+    pub theorems: Vec<TheoremNote>,
     /// The functions that wait, read from [`Judged::waits`]; a function's hover says so.
     pub waits: Vec<String>,
     /// The root's island literals, read from [`Judged::islands`]: the editor
@@ -198,6 +201,27 @@ impl std::fmt::Display for ShownGoal {
             false => write!(f, "{} |- {}", self.hyps.join(", "), self.target),
         }
     }
+}
+
+/// How the check left one theorem of the root, for a lens above it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TheoremNote {
+    /// 1-based line: the theorem's own, or the impl's for one its protocol
+    /// proves for it.
+    pub line: usize,
+    /// Its written name, `Point.sound` for one an impl proves.
+    pub name: String,
+    pub state: TheoremState,
+    /// How many later theorems of the file cite it by name.
+    pub cited: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TheoremState {
+    Proved,
+    Refused,
+    /// An `intrinsic theorem`, which the logic takes with no proof.
+    Axiom,
 }
 
 /// What a theorem's proof saw at one tactic or `case` arm, written from
@@ -446,6 +470,9 @@ pub struct Judged {
     /// The goals at each tactic and arm of the root's theorems; empty unless
     /// the judge traces goals.
     pub goals: Vec<TacticGoals>,
+    /// How each of the root's theorems was left; empty where [`Self::goals`]
+    /// is not traced, and for a program an earlier check refused.
+    pub theorems: Vec<TheoremNote>,
     /// The linked name of each function whose effect set holds `waits`; empty for a program
     /// the kernel did not judge.
     pub waits: Vec<String>,
@@ -617,6 +644,7 @@ fn analyze_inner(
     let mut islands = Vec::new();
     let mut proofs = Vec::new();
     let mut goals = Vec::new();
+    let mut theorems = Vec::new();
     let locals = match &mut checked {
         Some(prog) => {
             let cs = crate::prof::phase("check: the analysis's own");
@@ -632,6 +660,7 @@ fn analyze_inner(
                     contracts = judged.contracts;
                     proofs = judged.proofs;
                     goals = judged.goals;
+                    theorems = judged.theorems;
                     waits = judged.waits;
                     islands = judged.islands;
                     (judged.diagnostics, judged.binders)
@@ -886,6 +915,7 @@ fn analyze_inner(
         contracts,
         proofs,
         goals,
+        theorems,
         waits,
         islands,
         module_hashes,
@@ -995,6 +1025,7 @@ fn empty_analysis(diagnostics: Vec<Diagnostic>) -> Analysis {
         contracts: Vec::new(),
         proofs: Vec::new(),
         goals: Vec::new(),
+        theorems: Vec::new(),
         waits: Vec::new(),
         islands: Vec::new(),
         module_hashes: Default::default(),
@@ -3154,6 +3185,30 @@ fn local_detail(b: &LocalBinding, sp: &Spellings) -> String {
     }
 }
 
+/// ` = enum { Rule(x: T) where claim, .. }` of a proposition declared by its
+/// rules, each claim in the body's `return` at its rule's place.
+fn rules_detail(f: &Function, rules: &[crate::ast::PropRule], sp: &Spellings) -> String {
+    let claims = f.body.written().map_or(&[][..], |b| &b.stmts);
+    let shown = rules.iter().zip(claims).map(|(rule, stmt)| {
+        let mut over = Vec::new();
+        let mut claim = match stmt {
+            Stmt::Return { value, .. } => value.as_ref(),
+            _ => None,
+        };
+        while let Some(Expr::Forall { var, ty, body, .. }) = claim {
+            over.push(format!("{var}: {}", type_to_string(ty, sp)));
+            claim = Some(body);
+        }
+        let over = match over.is_empty() {
+            true => String::new(),
+            false => format!("({})", over.join(", ")),
+        };
+        let claim = (claim.map(|e| crate::unparse::claim(e, sp))).unwrap_or_default();
+        format!(" {}{over} where {claim}", rule.name)
+    });
+    format!(" = enum {{{} }}", shown.collect::<Vec<_>>().join(","))
+}
+
 pub(crate) fn function_detail(f: &Function, sp: &Spellings) -> String {
     let mut types: Vec<&Type> = f.params.iter().map(|p| &p.ty).collect();
     types.push(&f.ret);
@@ -3197,7 +3252,9 @@ pub(crate) fn function_detail(f: &Function, sp: &Spellings) -> String {
     // `extern fn`, `export extern fn` and `mut fn` show
     // their markers: the boundary crossing and its direction, and what makes a
     // procedure a Mutation.
-    let kw = if f.is_export_extern {
+    let kw = if f.rules.is_some() {
+        "type"
+    } else if f.is_export_extern {
         "export extern fn"
     } else if f.is_extern {
         "extern fn"
@@ -3208,6 +3265,7 @@ pub(crate) fn function_detail(f: &Function, sp: &Spellings) -> String {
     };
     let ensures = (f.ret_clause.as_ref())
         .map(|e| format!(" where {}", crate::checker::pred_summary(e)))
+        .or_else(|| Some(rules_detail(f, f.rules.as_deref()?, sp)))
         .unwrap_or_default();
     format!(
         "{} {}{}({}) -> {}{ensures}",
@@ -4691,6 +4749,26 @@ mod tests {
                 "fn show(self) -> String".to_string(),
                 "what show does".to_string()
             )]
+        );
+    }
+
+    /// A proposition reads as its declaration, each rule with its whole claim.
+    #[test]
+    fn a_proposition_shows_its_rules() {
+        let src = "import { Nat } from \"std/logic\"\n\
+                   /// what it says\n\
+                   export type R(a: Nat, b: Nat) -> Prop = enum {\n\
+                   Here(n: Nat) where R(n, n),\n\
+                   Next(m: Nat, n: Nat) where R(m, n) ==> !(m == n) ==> R(m, Succ(n)),\n\
+                   All where (forall x: Nat, R(x, x)) ==> R(Zero, Zero),\n\
+                   }\n";
+        let d = module_doc(src);
+        assert_eq!(d.exports[0].doc.as_deref(), Some("what it says"));
+        assert_eq!(
+            d.exports[0].signature,
+            "type R(a: Nat, b: Nat) -> Prop = enum { Here(n: Nat) where R(n, n), \
+             Next(m: Nat, n: Nat) where R(m, n) ==> (!(m == n)) ==> R(m, Succ(n)), \
+             All where (forall x: Nat, R(x, x)) ==> R(Zero, Zero) }"
         );
     }
 

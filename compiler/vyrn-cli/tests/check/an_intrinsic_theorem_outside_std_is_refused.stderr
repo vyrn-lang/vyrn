@@ -1,0 +1,2 @@
+an_intrinsic_theorem_outside_std_is_refused.vyrn:3:0: `intrinsic theorem all` is declared outside std: only a std module may state a theorem the logic takes with no proof
+  fix: prove `all`: `theorem all(..) where .. { tactics }`

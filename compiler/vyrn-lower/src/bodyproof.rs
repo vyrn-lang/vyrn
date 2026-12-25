@@ -198,6 +198,7 @@ struct Names {
     truth: ExprId,
     refl: ExprId,
     less: ExprId,
+    same: ExprId,
     add: ExprId,
     sub: ExprId,
     mul: ExprId,
@@ -658,21 +659,13 @@ impl<'a> Walk<'a> {
     }
 
     fn same(&mut self, a: &Val, b: &Val) -> Val {
-        let same = self.apps(self.n.eq, &[self.n.int, a.e, b.e]);
-        let dec = self
-            .lg
-            .app(&format!("{}.decEq", vyrn_logic::INT[0]), 0, &[a.e, b.e]);
-        let p = self.lg.app("Decidable.decide", 0, &[same, dec]);
+        let p = self.apps(self.n.same, &[a.e, b.e]);
         self.flag(p, Cond::Same(a.clone(), b.clone()))
     }
 
     fn not(&mut self, a: &Val) -> Val {
         let truth = self.model("truth", &[a.e]);
-        let is = self.apps(self.n.eq, &[self.n.bool_ty, truth, self.n.yes]);
-        let dec = self.lg.app("Bool.decEq", 0, &[truth, self.n.yes]);
-        let not = self.lg.app("Not", 0, &[is]);
-        let dec = self.lg.app("instDecidableNot", 0, &[is, dec]);
-        let p = self.lg.app("Decidable.decide", 0, &[not, dec]);
+        let p = self.lg.app(vyrn_prove::FLIP, 0, &[truth]);
         self.flag(p, Cond::Not(a.clone()))
     }
 
@@ -3254,26 +3247,22 @@ fn walk<T>(c: &Claim, f: impl FnOnce(&mut Walk, &[Do]) -> T) -> Option<T> {
     }))
 }
 
-/// `Int`'s operation of the protocol of `role`, std/arith's.
-fn on_int(lg: &mut Logic, role: Role) -> ExprId {
+/// `Int`'s operation of the protocol of `role`, which `module` gives it.
+fn on_int(lg: &mut Logic, module: &str, role: Role) -> ExprId {
     let (_, int) = (vyrn_logic::INT[0].rsplit_once('.')).expect("a path in a module");
     let member = impl_method_name(role.name(), int, role.member(0));
-    lg.k(&format!("std.arith.{member}"), 0)
+    lg.k(&format!("{module}.{member}"), 0)
 }
 
 impl<'a> Walk<'a> {
     fn new(lg: &'a mut Logic, c: &Claim<'a>, slots: &'a [usize], arrays: &'a [usize]) -> Walk<'a> {
-        let one = {
-            let st = lg.store();
-            let zero = st.zero();
-            st.succ(zero)
-        };
         let int = lg.k(vyrn_logic::INT[0], 0);
         let (yes, no) = (lg.bool(true), lg.bool(false));
-        let bool_ty = lg.k("Bool", 0);
+        let bool_ty = lg.k(vyrn_logic::BOOL, 0);
         let st = lg.store();
         let eq = st.name(vyrn_logic::EQ);
-        let eq = st.cnst(eq, &[one]);
+        let zero = st.zero();
+        let eq = st.cnst(eq, &[zero]);
         let truth = st.apps(eq, &[bool_ty, yes, yes]);
         let n = Names {
             int,
@@ -3282,15 +3271,16 @@ impl<'a> Walk<'a> {
             yes,
             no,
             eq,
-            and: lg.k("And", 0),
-            and_name: lg.store().name("And"),
-            and_intro: lg.k("And.intro", 0),
+            and: lg.k(vyrn_logic::AND, 0),
+            and_name: lg.store().name(vyrn_logic::AND),
+            and_intro: lg.k(vyrn_logic::AND_INTRO, 0),
             truth,
             refl: lg.refl_true(),
-            less: on_int(lg, Role::Ord),
-            add: on_int(lg, Role::Add),
-            sub: on_int(lg, Role::Sub),
-            mul: on_int(lg, Role::Mul),
+            less: on_int(lg, vyrn_logic::ARITH, Role::Ord),
+            same: on_int(lg, vyrn_logic::LAWFUL, Role::Eq),
+            add: on_int(lg, vyrn_logic::ARITH, Role::Add),
+            sub: on_int(lg, vyrn_logic::ARITH, Role::Sub),
+            mul: on_int(lg, vyrn_logic::ARITH, Role::Mul),
             at: lg.k(&format!("{MODEL}.at"), 0),
             count: lg.k(&format!("{MODEL}.count"), 0),
             flag: lg.k(&format!("{MODEL}.flag"), 0),
@@ -3396,5 +3386,46 @@ impl<'a> Walk<'a> {
             self.bind(true, &binds, ends),
             self.bind(false, &binds, proof),
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `let x = 7`, `return x`, which ends with no more than 8: the kernel
+    /// takes the proof for that statement alone. With 9 for the 7 in the
+    /// statement, in the proof or in both, it refuses.
+    #[test]
+    fn a_tampered_proof_of_a_body_is_refused() {
+        let ss = [Stmt::Set(0, Ex::Lit(7)), Stmt::Ret(Ex::Var(0))];
+        let post = [Quant::plain(vec![Poly::var(1, -1).shift(8)], Vec::new())];
+        let claim = Claim {
+            ss: &ss,
+            pre: &[],
+            post: &post,
+            r: 1,
+            typing: &Typing::default(),
+            tags: &[],
+            reach: &|_| Reach::Linear,
+            say: &|_| None,
+        };
+        let checks = walk(&claim, |w, ds| {
+            let (ty, proof) = w.whole(ds).expect("a proof");
+            let mut nine = |e: ExprId| {
+                let st = w.lg.store();
+                st.replace(e, &mut |st, x, _| match st.node(x) {
+                    Expr::Nat(i) if *st.nat_value(i) == 7u32.into() => {
+                        Some(st.nat_lit(9u32.into()))
+                    }
+                    _ => None,
+                })
+            };
+            let (ty9, proof9) = (nine(ty), nine(proof));
+            assert!(ty9 != ty && proof9 != proof);
+            [(ty, proof), (ty9, proof), (ty, proof9), (ty9, proof9)]
+                .map(|(ty, proof)| w.lg.check(ty, proof).is_ok())
+        });
+        assert_eq!(checks, Some([true, false, false, false]));
     }
 }

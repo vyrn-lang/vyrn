@@ -464,7 +464,7 @@ declaration its symbol map names, or `null` for a page or a hand-written route.
 
 - `vyrn emit-wat [file]`: the module `build --target wasm` writes, as WAT.
 - `vyrn emit-lean [file]`: each theorem of the root module and every declaration
-  it reaches, std/logic's and Lean's `Init`'s included, in Lean's NDJSON export
+  it reaches, std/logic's included, in Lean's NDJSON export
   format (`lean4export` 3.1.0), so a checker that shares no code with the logic
   kernel re-checks them. Binder names are anonymous. Stderr counts what it wrote;
   a refused theorem exits 1.
@@ -735,6 +735,14 @@ for a tactic that fails. Off every tactic the answer is `null`. The goals
 come from the proof run that decides the theorem's diagnostic, so the two
 cannot disagree. The hover on a tactic or an arm shows its first goal.
 
+The request `vyrn/theoremLenses` takes `{ textDocument }` and answers how that
+run left each theorem of the document: `{ line, title, name }`, `line` 0-based,
+`title` one of `✓ proved`, `✗ not proved` and `axiom, taken with no proof`,
+then how many later theorems of the file cite it. A law that an impl's protocol
+proves for it (`impl LawfulEq for Point {}`) stands at the impl and names the
+law. `name` is what `vyrn why --axioms` takes. The answer is empty while another
+error refuses the document, because no theorem is then read.
+
 A namespace that names a generated module, such as
 `import * as reported from syntaxReport("./calc.syntax")`, has no file to
 jump to. The definition of the namespace's name, or of a member such as
@@ -803,7 +811,8 @@ CodeLenses: Run and Profile over `fn main`; Run test over each `test` block
 and Run all tests over the first; the same pair for `bench` blocks; Run dev
 server over a root module that imports `rpcServer`. Each runs `vyrn` in a shared
 terminal named `vyrn`. The server adds a lens above each function that the
-last profile counted (see above).
+last profile counted, and one above each theorem that says whether it is proved;
+a click on it runs `vyrn why --axioms`, which prints the axioms it rests on.
 
 Settings:
 
