@@ -602,6 +602,36 @@ import { print } from \"std/io\"\nimport { assertEq } from \"std/assert\"\n";
     }
 
     #[test]
+    fn a_modules_own_type_hides_the_preludes_of_its_name() {
+        // Each prelude type in turn, as the root's own and as an import's.
+        for t in vyrn_frontend::prelude::type_decls() {
+            let n = &t.name;
+            let own = format!(
+                "type {n} = {{ q: Int64 }} \n\
+                 fn main() -> Int64 {{ let v = {n} {{ q: 7 }} \n return v.q }}"
+            );
+            assert_eq!(run_multi(&own, &[]), Ok(7), "{n}");
+            let lib = format!("export type {n} = {{ export q: Int64 }}");
+            let root = format!(
+                "import {{ {n} }} from \"./lib\" \n import * as lib from \"./lib\" \n\
+                 fn main() -> Int64 {{ let v: {n} = lib.{n} {{ q: 7 }} \n return v.q }}"
+            );
+            assert_eq!(run_multi(&root, &[("lib.vyrn", &lib)]), Ok(7), "{n}");
+        }
+        // The prelude's `Validation` keeps its own cases, which an arm still
+        // reads while no union holds the module's `Valid`. JSON has the written name.
+        let root = "type Valid = { n: Int64 } \n type Issue = { t: Int64 } \n\
+                    type Value = Issue | Port \n type Port = { p: Int64 } \n\
+                    fn read(s: String) -> Int64 { return match fromJson<Port>(s) { \n\
+                        Valid(v) => v.p, Invalid(is) => is[0].message.byteLength } } \n\
+                    fn main() -> Int64 { let w: Value = Issue { t: 1 } \n\
+                        if toJson(w) != \"{\\\"Issue\\\":{\\\"t\\\":1}}\" { return 1 } \n\
+                        if read(\"{}\") == 0 { return 2 } \n\
+                        return Valid(30).n + read(\"{\\\"p\\\":4}\") }";
+        assert_eq!(run_multi(root, &[]), Ok(34));
+    }
+
+    #[test]
     fn a_protocol_and_an_impl_name_a_type_by_its_alias_or_namespace() {
         // The root declares its own `Meter` and `Take`, so a name the rename missed
         // means the wrong declaration or none.

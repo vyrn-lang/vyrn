@@ -6868,6 +6868,20 @@ fn resolve_aliases(
         }
     }
 
+    // Every module names a prelude type without an import, and only the root's
+    // parse holds the declarations. A module that declares the name means its
+    // own by it, as for two modules' types.
+    for m in modules.iter().filter(|m| m.injected.is_none()) {
+        for d in decls(&m.program).filter(|d| !d.injected) {
+            if crate::prelude::type_decls()
+                .iter()
+                .any(|t| t.name == d.name)
+            {
+                rename_apart(&mut foreign_renames, &m.key, d.name);
+            }
+        }
+    }
+
     // Pass 2: per-module reference-rewrite maps (alias or local -> resolved decl).
     let mut rewrites: HashMap<String, HashMap<String, String>> = HashMap::new();
     for m in modules.iter() {
@@ -9931,6 +9945,18 @@ fn is_sum_arm(name: &str) -> bool {
     crate::sums::of_variant(name).is_some()
 }
 
+/// Whether every module may match `name` without an import: a case of a
+/// built-in sum, or of a union the prelude declares (`Valid`).
+fn is_ambient_arm(name: &str) -> bool {
+    is_sum_arm(name)
+        || (crate::prelude::type_decls().iter()).any(|t| match &t.base {
+            Type::Union(ms) => ms
+                .iter()
+                .any(|m| crate::types::decl_name(m).is_some_and(|n| n == name)),
+            _ => false,
+        })
+}
+
 /// The reference collector at each site of [`body_scope_descent`].
 struct RefNames<'a, 'b> {
     out: Vec<(Cow<'a, str>, usize, &'static str)>,
@@ -10173,11 +10199,12 @@ pub(crate) fn rewrite_names(p: &mut Program, map: &HashMap<String, String>) {
 }
 
 /// The types a pattern may name, which decide whether it follows a rename. A
-/// pattern names a union's record or a case of a built-in sum, and its module
-/// may see a type of a case's name that no union holds.
+/// pattern names a union's record or a case of a union every module sees
+/// ([`is_ambient_arm`]), and its module may see a type of a case's name that no
+/// union holds.
 struct Arms {
     /// The linked names of the types the declared unions name, where a map
-    /// renames a type named like a case of a built-in sum.
+    /// renames a type named like a case every module sees.
     members: HashSet<String>,
 }
 
@@ -10188,7 +10215,7 @@ impl Arms {
         foreign_renames: &Renames,
     ) -> Arms {
         let mut names = (rewrites.values().chain(foreign_renames.values())).flat_map(HashMap::keys);
-        let asked = names.any(|n| is_sum_arm(n));
+        let asked = names.any(|n| is_ambient_arm(n));
         let mut members = HashSet::new();
         for m in modules.iter().filter(|_| asked) {
             let renames = [rewrites.get(&m.key), foreign_renames.get(&m.key)];
@@ -10201,7 +10228,7 @@ impl Arms {
                 }
                 None => linked(renames, n).to_string(),
             };
-            for t in &m.program.type_decls {
+            for t in m.program.type_decls.iter().filter(|t| !is_injected(t)) {
                 crate::types::walk_type(&t.base, &mut |t| {
                     if let Type::Union(ms) = t {
                         let names = ms.iter().filter_map(crate::types::decl_name);
@@ -10215,7 +10242,7 @@ impl Arms {
 
     /// Whether a pattern written `name` follows its rename to `linked`.
     fn follows(&self, name: &str, linked: &str) -> bool {
-        self.members.contains(linked) || !is_sum_arm(name)
+        self.members.contains(linked) || !is_ambient_arm(name)
     }
 }
 
@@ -10538,7 +10565,8 @@ fn rewrite_module_refs(p: &mut Program, rn: &mut Renamer) {
             rewrite_function(pl, rn);
         }
     }
-    for t in &mut p.type_decls {
+    // The prelude's types name each other, whatever the module calls its own.
+    for t in p.type_decls.iter_mut().filter(|t| !is_injected(t)) {
         rewrite_type(&mut t.base, map);
         // A refinement predicate and an annotation have no locals of their own.
         let anns = t.annotations.iter_mut().map(|a| &mut a.expr);
@@ -10732,7 +10760,7 @@ fn rename_decls_in_module(
     arms: &Arms,
     theorems: &HashSet<String>,
 ) {
-    for t in &mut p.type_decls {
+    for t in p.type_decls.iter_mut().filter(|t| !is_injected(t)) {
         if let Some(r) = map.get(&t.name) {
             t.written = Some(std::mem::replace(&mut t.name, r.clone()));
         }

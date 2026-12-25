@@ -905,6 +905,40 @@ fn main() -> Int64 {
     assert!(hover.contains("if !acc1 {"), "{hover}");
 }
 
+/// A program's own type of a prelude type's name is the one the editor shows,
+/// and it raises no diagnostic.
+#[test]
+fn hover_on_a_type_named_like_the_preludes_shows_the_programs() {
+    let mut client = LspClient::spawn().expect("spawn vyrn-lsp");
+    let init_id = serde_json::json!(1);
+    client.send(&serde_json::json!({
+        "jsonrpc": "2.0", "id": init_id, "method": "initialize",
+        "params": { "capabilities": {}, "processId": null }
+    }));
+    let _ = client.read_response(&init_id);
+    client.send(&serde_json::json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }));
+    let uri = "file:///hover/ownvalid.vyrn";
+    let src = "\
+type Valid = { why: String }
+fn main() -> Int64 {
+    let v = Valid { why: \"x\" }
+    return v.why.byteLength
+}\n";
+    client.send(&serde_json::json!({
+        "jsonrpc": "2.0", "method": "textDocument/didOpen",
+        "params": { "textDocument": { "uri": uri, "languageId": "vyrn", "version": 1, "text": src } }
+    }));
+    let told = client.read_notification("textDocument/publishDiagnostics");
+    let told = told["params"]["diagnostics"].clone();
+    assert_eq!(told, serde_json::json!([]));
+    let hover = hover_value(&mut client, uri, 2, 13).expect("a hover on the record built");
+    assert!(hover.contains("why: String"), "{hover}");
+    assert!(!hover.contains("__from"), "{hover}");
+    let hover = hover_value(&mut client, uri, 2, 8).expect("a hover on the binding");
+    assert!(hover.contains("v: Valid"), "{hover}");
+    assert!(!hover.contains("__from"), "{hover}");
+}
+
 /// A hover on a store whose clause holds only under a bound the key does not
 /// meet names the missing impl.
 #[test]
