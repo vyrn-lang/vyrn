@@ -277,17 +277,29 @@ fn the_stack_row_survives_a_wider_exception_frame() {
         .output()
         .expect("build");
     assert!(build.status.success(), "{}", norm(&build.stderr));
+    // The program's C and its host again, with the wider frame linked in.
+    let c = scratch.join("stack.w2c.c");
+    let translated = std::process::Command::new(&w2c.exe)
+        .args(["-n", "prog"])
+        .arg(exe.with_extension("wasm"))
+        .arg("-o")
+        .arg(&c)
+        .output()
+        .expect("wasm2c");
+    assert!(translated.status.success(), "{}", norm(&translated.stderr));
+    let header = std::fs::read_to_string(c.with_extension("h")).expect("wasm2c's header");
+    let host = scratch.join("stack.host.c");
+    std::fs::write(&host, vyrn_codegen::toolchain::wasi_host_c(&header)).unwrap();
     let wide = scratch.join("wide.exe");
     let link = std::process::Command::new(clang)
-        .arg(exe.with_extension("w2c.c"))
-        .arg(exe.with_extension("host.c"))
+        .arg(&c)
+        .arg(&host)
         .arg(dir.join("stack-exhausted-frame.c"))
         .arg(w2c.runtime.join("wasm-rt-impl.c"))
         .arg(w2c.runtime.join("wasm-rt-mem-impl.c"))
         .arg(format!("-I{}", w2c.include.display()))
         .arg(format!("-I{}", w2c.runtime.display()))
         .arg(format!("-I{}", simde.display()))
-        .arg("-DVYRN_W2C_HEADER=\"stack.w2c.h\"")
         .arg("-DWASM_RT_NONCONFORMING_UNCHECKED_STACK_EXHAUSTION=1")
         .arg("-Dmain=vyrn_host_main")
         .arg("-O2")

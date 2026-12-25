@@ -48,7 +48,7 @@ use std::sync::Arc;
 use vyrn_frontend::ast::{Capability, FnId, NodeId};
 use vyrn_frontend::core::{
     Arg, Arm, Body, BorrowKind, Name, NameInfo, Old, Op, Payload, Place, Rhs, Site, Spelled, St,
-    Use, Val, Walk,
+    Test, Use, Val, Walk,
 };
 use vyrn_frontend::diagnostics::Diagnostic;
 use vyrn_frontend::diagnostics::Fix;
@@ -2493,9 +2493,9 @@ impl<'b> Kernel<'b> {
                     },
                 };
             }
-            St::Return { line, stmt, .. } => {
+            St::Return { line, site, .. } => {
                 self.here = *line;
-                self.stmt = *stmt;
+                self.stmt = *site;
                 self.by = By::Return;
                 self.takes.set(Taker::Stores);
             }
@@ -2831,12 +2831,22 @@ impl<'b> Kernel<'b> {
                             body,
                             site,
                             index,
+                            test,
                             ..
                         } = arm;
                         let mut a = entry.arm();
                         for b in binds {
                             if k.owned(*b) {
                                 a.set_own(*b, Own::Held);
+                            }
+                        }
+                        // The default arm binds no payload, so the switch took the
+                        // value from it whole. A release at its head frees it.
+                        if let (true, Test::Else, Some(St::Drop(n, ..))) =
+                            (*consuming, test, body.first())
+                        {
+                            if *on == Val::Name(*n) {
+                                a.set_own(*n, Own::Held);
                             }
                         }
                         // The binders' scope is the arm: its `scope_end` checks them.

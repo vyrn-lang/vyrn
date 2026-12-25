@@ -751,14 +751,15 @@ impl<'t> Recognizer<'t> {
                 }
             }
             Hook::RefLet => {
-                let (variant, binds, scrut) =
-                    parser::ref_let_parts(self.view(), open, self.cx.answers);
+                let (pat, _, has_else) = parser::ref_let_parts(self.view(), open, self.cx.answers);
                 let at = (toks[start.at as usize - 1].line, first.col);
-                if !matches!(scrut, crate::ast::Expr::Var { .. }) {
-                    self.refuse(at, |_| rule!(LetPatternScrutinee, variant))?;
+                if pat.has_alternatives() {
+                    self.refuse(at, |_| rule!(LetAlternatives))?;
                 }
-                if binds.is_empty() {
-                    self.refuse(at, |_| rule!(LetEmptyVariant, variant))?;
+                if let Some((variant, payloads)) = pat.variant() {
+                    if payloads == 0 && !has_else {
+                        self.refuse(at, |_| rule!(LetEmptyVariant, variant))?;
+                    }
                 }
             }
             Hook::CName => {

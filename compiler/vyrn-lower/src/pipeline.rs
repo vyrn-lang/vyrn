@@ -396,13 +396,13 @@ fn lower_typed(
     // parameter may dispatch to any key.
     let impls = &program.impls;
     let refused_method = |out: &HashSet<String>, name: &str, key: Option<&str>| {
-        let refused = |i: &ast::ImplBlock, k: &str| {
+        let refused = |i: &ast::ImplBlock| {
             i.methods.iter().any(|m| m.name == name)
-                && out.contains(&types::impl_method_name(&i.protocol, k, name))
+                && i.member(name).is_some_and(|f| out.contains(&f))
         };
         match key {
-            Some(k) => impls.of_key(k).any(|i| refused(i, k)),
-            None => (impls.iter()).any(|i| types::type_key(&i.ty).is_some_and(|k| refused(i, &k))),
+            Some(k) => impls.of_key(k).any(refused),
+            None => impls.iter().any(refused),
         }
     };
     let dispatches = |b: &ast::Block, out: &HashSet<String>| {
@@ -461,11 +461,9 @@ fn lower_typed(
         .into_iter()
         .any(|b| ast::names_any(b, &[], &out) || dispatches(b, &out))
         || impls.iter().any(|i| {
-            types::type_key(&i.ty).is_none_or(|k| {
-                let refused = i
-                    .methods
-                    .iter()
-                    .any(|m| out.contains(&types::impl_method_name(&i.protocol, &k, &m.name)));
+            types::type_key(&i.ty).is_none_or(|_| {
+                let refused =
+                    (i.methods.iter().filter_map(|m| i.member(&m.name))).any(|f| out.contains(&f));
                 !refused
                     && i.methods.iter().any(|m| {
                         let b = m.body.written().expect("an impl method is written");

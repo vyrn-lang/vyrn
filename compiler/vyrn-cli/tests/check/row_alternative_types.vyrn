@@ -1,0 +1,10 @@
+type P = enum { A(Int64), B(String), D(Int64) }
+fn f(p: Option<P>) -> Int64 {
+    return match p { Some(A(x) | D(x)) => x, Some(B(_)) | None => 0 }
+}
+fn g(p: P) -> String {
+    return match p { A(x) | B(x) => "\{x}", D(_) => "" }
+}
+fn h(p: Option<P>) -> String {
+    return match p { Some(D(x) | B(x)) => "\{x}", Some(A(_)) | None => "" }
+}
