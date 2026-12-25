@@ -331,6 +331,12 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
             &[ValType::I32, ValType::I64],
             &[ValType::I64],
         ),
+        serve: m.import(
+            WAIT_IMPORTS,
+            "serve",
+            &[ValType::I32, ValType::I64],
+            &[ValType::I64],
+        ),
         cancel: m.import(WAIT_IMPORTS, "cancel", &[ValType::I64], &[]),
         done: m.import(
             WAIT_IMPORTS,
@@ -341,10 +347,16 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
         resume: m.reserve_func(&[ValType::I32, ValType::I32], &[ValType::I32]),
     });
 
-    // A program that sends a request gets its replies as Strings the host writes into it.
-    let net = (program.functions.iter())
-        .filter_map(|f| world.state_use(world.fn_id(&f.name)?))
-        .any(|u| u.effects.has(vyrn_frontend::effects::Effect::Net));
+    // A program that sends a request or serves gets each reply as bytes the host writes into
+    // it. One that serves runs on after a trap in a task, so its host restores what the trapped
+    // call left behind.
+    let reaches = |e: vyrn_frontend::effects::Effect| {
+        (program.functions.iter())
+            .filter_map(|f| world.state_use(world.fn_id(&f.name)?))
+            .any(|u| u.effects.has(e))
+    };
+    let serves = reaches(vyrn_frontend::effects::Effect::Serve);
+    let replied = serves || reaches(vyrn_frontend::effects::Effect::Net);
 
     // The oracle's counter function is reserved with the other functions, after the last import;
     // its body waits for the table's address.
@@ -1018,7 +1030,7 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
         m.export("__vyrn_wake", export);
         m.export(TRAPPED_EXPORT, run_queue("taskTrapped")?);
     }
-    if user.iter().any(|f| f.is_export_extern) {
+    if serves || user.iter().any(|f| f.is_export_extern) {
         m.export_entry_state(cx.rt.region_sp);
     }
     // A `String` argument to an export is a pointer into this module's memory, so the JS caller
@@ -1029,7 +1041,7 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
     // The caller owns a `String` argument and a `String` result, and
     // across this boundary the caller is JS, so `__vyrn_free` goes out too. The two go out
     // together because the free list belongs to the allocator.
-    if net
+    if replied
         || user.iter().any(|f| {
             f.is_export_extern && (f.params.iter().any(|p| p.ty.is_bytes()) || f.ret.is_bytes())
         })
@@ -1941,6 +1953,9 @@ struct Waits {
     /// `vyrn_wait.fetch(request, length) -> id`: the host copies the packed request, sends it,
     /// and wakes its id with the address of the packed reply, a String it wrote into the module.
     fetch: u32,
+    /// `vyrn_wait.serve(request, length) -> id`: as `fetch`, for one operation on the server's
+    /// sockets.
+    serve: u32,
     /// `vyrn_wait.cancel(id)`: the host drops the operation, which no wait waits for.
     cancel: u32,
     /// `vyrn_wait.done(task, status, result)`: the task the host started as `task` ended.
@@ -2222,6 +2237,15 @@ impl<'a> Cx<'a> {
             core_key,
         });
         Ok(sig)
+    }
+
+    /// A call the run queue makes of one of [`Waits`]. A program that does not wait has no
+    /// task, so nothing there reaches the queue code it links.
+    fn wait_call(&self, of: impl Fn(&Waits) -> u32) -> Instruction<'static> {
+        match &self.waits {
+            Some(w) => Instruction::Call(of(w)),
+            None => Instruction::Unreachable,
+        }
     }
 
     /// The index of `std/task`'s function `name`, which the emitter calls by its spelling.
@@ -10503,7 +10527,7 @@ impl<'p> Fn_<'_, 'p> {
         Ok(oty)
     }
 
-    /// `close(s)`, `boxStream(s)` and `serveStream(s)`, the builtins
+    /// `close(s)` and `boxStream(s)`, the builtins
     /// [`Spec::Effect`] names.
     fn effect(
         &mut self,
@@ -10516,28 +10540,14 @@ impl<'p> Fn_<'_, 'p> {
         match name {
             "boxStream" => return self.stream_box(m, b, args, line),
             "task$hostCancel" => {
-                let Some(w) = self.cx.waits else {
-                    return unsupported("`hostCancel` in a program that does not wait", line);
-                };
                 self.core_arg(m, b, name, args, 0, Some(&Type::Int), line)?;
-                b.ins(&Instruction::Call(w.cancel));
+                b.ins(&self.cx.wait_call(|w| w.cancel));
             }
             "task$hostDone" => {
-                let Some(w) = self.cx.waits else {
-                    return unsupported("`hostDone` in a program that does not wait", line);
-                };
                 self.core_arg(m, b, name, args, 0, Some(&Type::Int), line)?;
                 self.core_arg(m, b, name, args, 1, Some(&INT32), line)?;
                 self.core_arg(m, b, name, args, 2, Some(&Type::Int), line)?;
-                b.ins(&Instruction::Call(w.done));
-            }
-            "serveStream" => {
-                let msg = m.intern(vyrn_frontend::trap::SERVE_STREAM);
-                self.panic_line(m, b, None, |_, _, b| {
-                    b.hole(msg.0);
-                    Ok(())
-                })?;
-                b.ins(&Instruction::Unreachable);
+                b.ins(&self.cx.wait_call(|w| w.done));
             }
             // A stepped stream owns a cell from a fixed slab of 65536, which a leak would
             // exhaust; the tag tells a stepped stream from a buffer one.
@@ -13014,8 +13024,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
 
     /// A host wait, awaited: the start asks the host for the operation and its id, and the
     /// running task waits on the id, so the frame always suspends; a resume asks the run queue
-    /// for the id's delivery. `hostSleep` passes its milliseconds; `hostFetch` passes its
-    /// bytes as an address and a length and answers the bytes the host wrote into the
+    /// for the id's delivery. `hostSleep` passes its milliseconds; `hostFetch` and
+    /// `hostServe` pass their bytes as an address and a length and answer the bytes the host wrote into the
     /// module, the wake's payload.
     fn host_wait(
         &mut self,
@@ -13042,7 +13052,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 self.core_val(m, b, op, &Type::Int, line)?;
                 (None, Type::Unit)
             }
-            ("hostFetch", [(req, _)]) => {
+            ("hostFetch" | "hostServe", [(req, _)]) => {
                 let packed = Type::array(Type::IntN {
                     bits: 8,
                     signed: false,
@@ -13053,7 +13063,11 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 str_bytes(b);
                 b.ins(&Instruction::LocalGet(at));
                 str_len(b);
-                (Some(w.fetch), packed)
+                let import = match callee {
+                    "hostFetch" => w.fetch,
+                    _ => w.serve,
+                };
+                (Some(import), packed)
             }
             _ => return unsupported(&format!("the host wait `{callee}`"), line),
         };
@@ -13770,10 +13784,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 for (v, _) in args {
                     self.core_val(m, b, v, &INT32, line)?;
                 }
-                b.ins(&match self.cx.waits {
-                    Some(w) => Instruction::Call(w.resume),
-                    None => Instruction::Unreachable,
-                });
+                b.ins(&self.cx.wait_call(|w| w.resume));
                 return Ok(INT32);
             }
             // A routed builtin is a declared call, through the signature

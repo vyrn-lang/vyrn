@@ -1,5 +1,6 @@
 # API Reference
 
+- [std/answer](std/answer.md) — The stream a handler answers a request with: `serveStream` hands it over, and
 - [std/args](std/args.md) — Command-line argument parsing over `args()`, in Vyrn.
 - [std/arith](std/arith.md) — Arithmetic in the logic, proved in Vyrn: the laws a number type states, and the theorems the `ring` and `omega` tactics rest on.
 - [std/arrays](std/arrays.md) — Higher-order array helpers such as `any` and `sortBy`, and std's impls of
@@ -27,13 +28,14 @@
 - [std/html](std/html.md) — The view tree and its string renderer. A view is a pure function
 - [std/http](std/http.md) — The REST projection: hand-written routes over the same
 - [std/http.editor](std/http.editor.md) — Editor support for the generators `std/http` exports.
+- [std/http1](std/http1.md) — HTTP/1.1 and WebSocket messages as bytes: what `std/serve` reads off a
 - [std/i18n](std/i18n.md) — Typed translations as a generator library.
 - [std/icons](std/icons.md) — Inline SVG icons generated from a pinned Iconify collection, one function
 - [std/imports](std/imports.md) — The import block of a generated module.
 - [std/inline](std/inline.md) — Fixed-length inline arrays built from shorter ones, apart from `std/arrays` so
 - [std/int32](std/int32.md) — The home of `Int32`: its builtin methods, which the machine supplies.
 - [std/int64](std/int64.md) — The `impl Int64` block: `Int64.parse(s)` calls its functions with no
-- [std/io](std/io.md) — Standard output: `print` writes a value and a newline to it.
+- [std/io](std/io.md) — Standard output and standard error.
 - [std/json](std/json.md) — The JSON value tree and its canonical writer.
 - [std/json5](std/json5.md) — A JSON5 reader that builds the `Json` tree of `std/json`.
 - [std/jsondec](std/jsondec.md) — The untyped half of `fromJson`, and the generator of the
@@ -50,6 +52,7 @@
 - [std/openapi](std/openapi.md) — The contract as an OpenAPI 3.1 document, built from
 - [std/option](std/option.md) — Absence as a value: `Option<T>` is `Some(T)` or `None`, and no type has
 - [std/order](std/order.md) — Orders, the comparison under one, and the functions that sort by one.
+- [std/packed](std/packed.md) — Packed fields: how a request to the host and its reply cross the boundary
 - [std/random](std/random.md) — Deterministic pseudo-randomness with a host-seeded escape.
 - [std/regex](std/regex.md) — A regular expression that searches, counts and replaces.
 - [std/result](std/result.md) — Failure as a value: `Result<T, E>` is `Ok(T)` or `Err(E)`, and nothing
@@ -57,6 +60,7 @@
 - [std/rpc.editor](std/rpc.editor.md) — Editor support for the generators `std/rpc` exports.
 - [std/scan](std/scan.md) — One comment- and string-aware cursor over foreign text (CSS, ICU
 - [std/seqmodel](std/seqmodel.md) — The logic's model of an array: a list of its elements, and the
+- [std/serve](std/serve.md) — An HTTP/1.1 server: `serve` listens and answers every request with a
 - [std/simd](std/simd.md) — The home of the SIMD vector types and the comparison masks: their builtin
 - [std/slots](std/slots.md) — A generational slab over `Array`, in Vyrn.
 - [std/storage](std/storage.md)

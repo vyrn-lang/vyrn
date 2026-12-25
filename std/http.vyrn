@@ -26,6 +26,7 @@ import { fieldsOf, hasField } from "std/jsondec"
 import { fnv1a, sha1 } from "std/hash"
 import { importBlock, procImports } from "std/imports"
 import { Request, Response } from "std/message"
+import { serveStream } from "std/answer"
 import { join } from "std/code"
 // A path segment is wire text and a placeholder binds a value: `httpMatch`
 // decodes on the way in, `httpFill` encodes on the way out, with the RFC 3986

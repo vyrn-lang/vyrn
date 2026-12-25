@@ -679,7 +679,7 @@ import { Request, Response } from "std/message"
 // seed, and `event` writes the frame SSE specifies.
 
 /// A root that mounts one buffered group and one stream, and prints what a request
-/// resolves to. `vyrn run` cannot pull a stream (`serveStream` is a serving-host call),
+/// resolves to. No server runs, so no stream is pulled (`serveStream` needs a request),
 /// but it shows which shape answered and with what prologue.
 const LIVE_ROOT: &str = "\
 import { mount, surface, event, sse, ws, Frames, Live, Route, Socket, Wire } from \"std/http\"

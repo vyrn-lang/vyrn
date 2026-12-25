@@ -17,9 +17,7 @@
 //! which [`carried`] decides alone.
 //!
 //! The vocabulary is the lattice's rows read through [`Capability::of`].
-//! Reaches every target has (stdout, the clock, entropy) are not tracked, and
-//! neither is `serveStream`, which no compiled target has and which keeps its
-//! runtime trap.
+//! Reaches every target has (stdout, the clock, entropy) are not tracked.
 
 use crate::artifacts::{Artifact, ArtifactMap, Target};
 use crate::ast::{LogSink, Program};
@@ -42,11 +40,13 @@ pub enum Capability {
     Extern,
     /// An outbound request: `std/fetch`'s host wait.
     Net,
+    /// Connections from outside: `std/serve`'s host waits.
+    Serve,
 }
 
 /// The vocabulary, for a diagnostic that names it back; it must match
 /// [`Capability::parse`].
-pub const CAPABILITIES: &str = "fs, stdin, args, env, extern, net";
+pub const CAPABILITIES: &str = "fs, stdin, args, env, extern, net, serve";
 
 impl Capability {
     /// The manifest-facing spelling.
@@ -58,6 +58,7 @@ impl Capability {
             Capability::Env => "env",
             Capability::Extern => "extern",
             Capability::Net => "net",
+            Capability::Serve => "serve",
         }
     }
 
@@ -71,6 +72,7 @@ impl Capability {
             "env" => Capability::Env,
             "extern" => Capability::Extern,
             "net" => Capability::Net,
+            "serve" => Capability::Serve,
             _ => return None,
         })
     }
@@ -85,6 +87,7 @@ impl Capability {
             Capability::Env => "it reads the environment",
             Capability::Extern => "it imports a host function",
             Capability::Net => "it makes outbound requests",
+            Capability::Serve => "it listens for connections",
         }
     }
 
@@ -98,6 +101,7 @@ impl Capability {
             Capability::Env => "no environment",
             Capability::Extern => "no host to import from",
             Capability::Net => "no network",
+            Capability::Serve => "no port to listen on",
         }
     }
 
@@ -105,8 +109,7 @@ impl Capability {
     ///
     /// This is the floor's whole vocabulary, read from the lattice rows. `None`
     /// covers an effect every target has (`alloc`, output, the clock, entropy,
-    /// module state, `trap`, `waits`), one no compiled target has (`serve`),
-    /// and one that exists only in the generator (`gen-only`).
+    /// module state, `trap`, `waits`) and one that exists only in the generator (`gen-only`).
     pub fn of(e: crate::effects::Effect) -> Option<Capability> {
         use crate::effects::Effect;
         Some(match e {
@@ -116,11 +119,11 @@ impl Capability {
             Effect::Env => Capability::Env,
             Effect::Extern => Capability::Extern,
             Effect::Net => Capability::Net,
+            Effect::Serve => Capability::Serve,
             Effect::Alloc
             | Effect::WriteOutput
             | Effect::Clock
             | Effect::Random
-            | Effect::Serve
             | Effect::ModuleState
             | Effect::Trap
             | Effect::GenOnly
@@ -140,7 +143,7 @@ impl Capability {
 pub fn capabilities(target: Target) -> &'static [Capability] {
     use Capability::*;
     match target {
-        Target::Native | Target::Wasi => &[Fs, Stdin, Args, Env, Net],
+        Target::Native | Target::Wasi => &[Fs, Stdin, Args, Env, Net, Serve],
         Target::Browser => &[Extern, Net],
         #[cfg(test)]
         Target::Offline => &[Fs, Stdin, Args, Env],
@@ -666,6 +669,7 @@ mod tests {
                     Capability::Stdin,
                     Capability::Args,
                     Capability::Env,
+                    Capability::Serve,
                 ],
             ),
         ] {
@@ -676,6 +680,7 @@ mod tests {
                 Capability::Env,
                 Capability::Extern,
                 Capability::Net,
+                Capability::Serve,
             ] {
                 let g = graph(&[("/p/client/boot.vyrn", &[], &[(cap, "x")])]);
                 let got = objection(&g, "/p/client/boot.vyrn", &map(target)).is_some();

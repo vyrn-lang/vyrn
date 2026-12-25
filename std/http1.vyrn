@@ -1,0 +1,426 @@
+/// HTTP/1.1 and WebSocket messages as bytes: what `std/serve` reads off a
+/// connection and writes to one.
+///
+/// A request is its line, its headers and `Content-Length` bytes of body; any
+/// other body is refused with 501. Every response but a stream's announces its
+/// length, and every one closes its connection.
+
+import { Request, Response, Header } from "std/message"
+import { assert, assertEq } from "std/assert"
+
+/// The most bytes a request's line and headers may take.
+export fn headLimit() -> Int64 {
+    return 65536
+}
+
+/// The most bytes a request's body may take. A larger one is refused on its
+/// announced length, before a byte of it is read.
+export fn bodyLimit() -> Int64 {
+    return 8388608
+}
+
+/// The line and the headers of a request, and how many bytes of body follow.
+export type Head = {
+    export method: String,
+    export path: String,
+    export headers: Map<String, String>,
+    export length: Int64,
+}
+
+/// Why a request reaches no handler: the status and the text that answer it,
+/// and its method and path for the access line, `-` where it has none.
+export type Refused = {
+    export status: Int64,
+    export why: String,
+    export method: String,
+    export path: String,
+}
+
+/// The refusal of bytes that are no request.
+export fn malformed() -> Refused {
+    return Refused { status: 400, why: "bad request", method: "-", path: "-" }
+}
+
+/// Where the blank line that ends a request's headers starts in `b`, looked for
+/// from byte `from` on.
+export fn headEnd(b: Array<UInt8>, from: Int64 where value >= 0) -> Option<Int64> {
+    let mut i = from
+    while i + 3 < b.length {
+        if b[i] == 13 && b[i + 1] == 10 && b[i + 2] == 13 && b[i + 3] == 10 {
+            return Some(i)
+        }
+        i = i + 1
+    }
+    return None
+}
+
+/// The request line and headers `text` spells, without the blank line. Names
+/// are lower-cased, and the values of a repeated name joined with `, ` (RFC
+/// 9110, section 5.3).
+export fn parseHead(text: String) -> Result<Head, Refused> {
+    let lines = text.split("\r\n")
+    let words = lines[0].split(" ")
+    if words.length != 3 || words[0] == "" || words[1] == "" || !words[2].startsWith("HTTP/") {
+        return Err(malformed())
+    }
+    let mut headers: Map<String, String> = [:]
+    let mut i = 1
+    while i < lines.length {
+        if let Some(cut) = lines[i].indexOf(":") {
+            // A line end alone, which some readers take for one, a space before the colon, or none of a name, is a header two
+            // readers may read as two (RFC 9112, section 5.1).
+            let name = lines[i].substring(0, cut).toAsciiLower()
+            if name == "" || name.trimAscii() != name || lines[i].contains("\n") || lines[i].contains("\r") {
+                return Err(malformed())
+            }
+            addHeader(headers, name, lines[i].substring(cut + 1, lines[i].byteLength).trimAscii())
+        } else {
+            return Err(malformed())
+        }
+        i = i + 1
+    }
+    if headers.has("transfer-encoding") {
+        return Err(Refused { status: 501, why: "transfer-encoding is not supported", method: words[0].copy(), path: words[1].copy() })
+    }
+    if let Some(length) = lengthOf(headers["content-length"] ?? "0") {
+        if length > bodyLimit() {
+            return Err(Refused { status: 413, why: "request body too large", method: words[0].copy(), path: words[1].copy() })
+        }
+        return Ok(Head { method: words[0].copy(), path: words[1].copy(), headers: headers, length: length })
+    }
+    return Err(malformed())
+}
+
+/// Adds a header line, joined to the ones of its name before it.
+fn addHeader(headers: modify Map<String, String>, name: consume String, value: consume String) {
+    let whole = match headers[name] {
+        Some(old) => "\{old}, \{value}",
+        None => value.copy(),
+    }
+    headers[name] = whole
+}
+
+/// The number a `Content-Length` spells: digits alone, so `+5`, ` 5` and two
+/// lengths joined with a comma are none.
+fn lengthOf(s: String) -> Option<Int64> {
+    if s == "" || s.byteLength > 18 || !bytes(s).all(c -> c >= 48 && c <= 57) {
+        return None
+    }
+    return Int64.parse(s)
+}
+
+/// The reason phrase of `status`, "" for one this module does not know.
+export fn reason(status: Int64) -> String {
+    let known: Map<Int64, String> = [
+        101: "Switching Protocols",
+        200: "OK",
+        201: "Created",
+        202: "Accepted",
+        204: "No Content",
+        206: "Partial Content",
+        301: "Moved Permanently",
+        302: "Found",
+        303: "See Other",
+        304: "Not Modified",
+        307: "Temporary Redirect",
+        308: "Permanent Redirect",
+        400: "Bad Request",
+        401: "Unauthorized",
+        403: "Forbidden",
+        404: "Not Found",
+        405: "Method Not Allowed",
+        409: "Conflict",
+        410: "Gone",
+        413: "Content Too Large",
+        415: "Unsupported Media Type",
+        418: "I'm a teapot",
+        422: "Unprocessable Content",
+        426: "Upgrade Required",
+        429: "Too Many Requests",
+        500: "Internal Server Error",
+        501: "Not Implemented",
+        502: "Bad Gateway",
+        503: "Service Unavailable",
+        504: "Gateway Timeout",
+    ]
+    return match known[status] {
+        Some(words) => words.copy(),
+        None => "",
+    }
+}
+
+/// The status line of `r`, its content type and its headers, each line ended.
+fn opening(r: Response) -> String {
+    let mut out = "HTTP/1.1 \{r.status} \{reason(r.status)}\r\n"
+    if r.contentType != "" {
+        out = out + "Content-Type: \{r.contentType}\r\n"
+    }
+    for h in r.headers {
+        out = out + "\{h.name}: \{h.value}\r\n"
+    }
+    return out
+}
+
+/// The bytes of the whole response `r` to a request of method `method`. A `HEAD`
+/// is answered with the length of the body and no body (RFC 9110, section
+/// 9.3.2), and a 204 with neither.
+export fn responseBytes(r: Response, method: String) -> Array<UInt8> {
+    let length = if r.status == 204 { "" } else { "Content-Length: \{r.body.length}\r\n" }
+    let mut out = bytes(opening(r) + length + "Connection: close\r\n\r\n")
+    if method != "HEAD" && r.status != 204 {
+        out.append(r.body.copy())
+    }
+    return out
+}
+
+/// The bytes that open a stream: `r`'s headers, then its body, which a stream
+/// of events starts with. No length: the stream ends with its connection. A
+/// 101's headers stand alone, because WebSocket frames follow them.
+export fn streamBytes(r: Response) -> Array<UInt8> {
+    if r.status == 101 {
+        return bytes(opening(r) + "\r\n")
+    }
+    let mut out = bytes(opening(r) + "Cache-Control: no-store\r\nConnection: close\r\n\r\n")
+    out.append(r.body.copy())
+    return out
+}
+
+/// One WebSocket frame. A server never masks one (RFC 6455, section 5.1).
+fn frame(opcode: UInt8, last: Bool, payload: Array<UInt8>) -> Array<UInt8> {
+    let n = payload.length
+    let mut out: Array<UInt8> = [if last { opcode + 128 } else { opcode }]
+    if n < 126 {
+        out.push(UInt8(n))
+    } else {
+        let wide = n > 65535
+        out.push(if wide { 127 } else { 126 })
+        let mut shift: Int64 = if wide { 56 } else { 8 }
+        while shift >= 0 {
+            out.push(UInt8(n >> shift))
+            shift = shift - 8
+        }
+    }
+    out.append(payload.copy())
+    return out
+}
+
+/// The frame that closes a WebSocket with `code`.
+export fn closeFrame(code: Int64) -> Array<UInt8> {
+    return frame(8, true, [UInt8(code >> 8), UInt8(code)])
+}
+
+/// The frame that answers a ping of `payload`.
+export fn pongFrame(payload: Array<UInt8>) -> Array<UInt8> {
+    return frame(10, true, payload)
+}
+
+/// The text message `s` as one frame, or as frames of at most `limit` bytes
+/// where `limit` is above 0. A frame may split a character: the whole message
+/// is what must be UTF-8.
+export fn messageFrames(s: String, limit: Int64) -> Array<UInt8> {
+    let whole = bytes(s)
+    if limit <= 0 || whole.length <= limit {
+        return frame(1, true, whole)
+    }
+    let mut out: Array<UInt8> = []
+    let mut at: Int64 = 0
+    while at < whole.length {
+        let end = if whole.length - at < limit { whole.length } else { at + limit }
+        out.append(frame(if at == 0 { 1 } else { 0 }, end == whole.length, part(whole, at, end)))
+        at = end
+    }
+    return out
+}
+
+/// The bytes of `b` from `start` to the one before `end`.
+export fn part(b: Array<UInt8>, start: Int64, end: Int64) -> Array<UInt8> {
+    let mut out: Array<UInt8> = []
+    out.reserve(end - start)
+    let mut i = start
+    while i < end {
+        out.push(b[i])
+        i = i + 1
+    }
+    return out
+}
+
+/// A frame a client sent on a WebSocket: its opcode, its payload unmasked, and
+/// the byte it ends before.
+export type Frame = { export opcode: UInt8, export payload: Array<UInt8>, export end: Int64 }
+
+/// The most bytes one frame from a client may announce.
+fn frameLimit() -> Int64 {
+    return 16777216
+}
+
+/// The frame at the start of `b`, `None` while not all of it came, or the code
+/// that closes the socket after a frame RFC 6455 forbids.
+export fn inbound(b: Array<UInt8>) -> Result<Option<Frame>, Int64> {
+    if b.length < 2 {
+        return Ok(None)
+    }
+    if b[1] < 128 {
+        return Err(1002)
+    }
+    let short = Int64(b[1]) - 128
+    let wide = if short == 126 { 2 } else if short == 127 { 8 } else { 0 }
+    let head = 2 + wide
+    if b.length < head {
+        return Ok(None)
+    }
+    let mut n = if wide == 0 { short } else { 0 }
+    let mut i = 2
+    while i < head {
+        if n > frameLimit() {
+            return Err(1002)
+        }
+        n = n * 256 + Int64(b[i])
+        i = i + 1
+    }
+    if n > frameLimit() {
+        return Err(1002)
+    }
+    let start = head + 4
+    if b.length < start + n {
+        return Ok(None)
+    }
+    let mut payload: Array<UInt8> = []
+    payload.reserve(n)
+    let mut k = 0
+    while k < n {
+        payload.push(b[start + k] ^ b[head + k % 4])
+        k = k + 1
+    }
+    return Ok(Some(Frame { opcode: b[0] & 15, payload: payload, end: start + n }))
+}
+
+/// Why a server that only this machine reaches refuses `head`, or `None`.
+///
+/// A page of any site can make its reader's browser send requests to
+/// `localhost`: a form, a `fetch`, a WebSocket. So `Host` must name the
+/// loopback address, and an `Origin` must name the same authority. A client
+/// that sends no `Origin` is no page.
+export fn foreign(headers: Map<String, String>) -> Option<String> {
+    if let Some(host) = headers["host"] {
+        if !isLoopback(host) {
+            return Some("host `\{host}` is not this server's loopback address")
+        }
+        if let Some(origin) = headers["origin"] {
+            if authority(origin).toAsciiLower() != host.toAsciiLower() {
+                return Some("cross-origin request from `\{origin}` refused")
+            }
+        }
+        return None
+    }
+    return Some("request without a Host header")
+}
+
+/// Whether the `Host` value `host`, with or without a port, names this machine.
+fn isLoopback(host: String) -> Bool {
+    // An address of IPv6 keeps its brackets.
+    let name = if host.startsWith("[::1]") { "[::1]" } else { host.split(":")[0].toAsciiLower() }
+    return name == "localhost" || name == "127.0.0.1" || name == "[::1]"
+}
+
+/// `localhost:8080` of `http://localhost:8080`.
+fn authority(origin: String) -> String {
+    let from = match origin.indexOf("://") {
+        Some(i) => i + 3,
+        None => 0,
+    }
+    return origin.substring(from, origin.byteLength).split("/")[0].copy()
+}
+
+test "a request head is its line and its headers" {
+    let raw = bytes("POST /a?b=1 HTTP/1.1\r\nHost: x\r\nAccept: a\r\naccept:  b \r\nContent-Length: 3\r\n\r\nabc")
+    let end = headEnd(raw, 0) ?? -1
+    let text = String.fromBytesOr(part(raw, 0, end), "")
+    match parseHead(text) {
+        Ok(h) => {
+            assertEq(h.method, "POST")
+            assertEq(h.path, "/a?b=1")
+            assertEq(h.headers["accept"] ?? "", "a, b")
+            assertEq(h.length, 3)
+        },
+        Err(r) => assertEq(r.why, ""),
+    }
+}
+
+/// The status that refuses the head `text`, 0 where none does.
+fn refusal(text: String) -> Int64 {
+    return match parseHead(text) {
+        Ok(_) => 0,
+        Err(r) => r.status,
+    }
+}
+
+test "a request two readers may read apart is refused" {
+    assertEq(refusal("GET / HTTP/1.1\r\nhost: x"), 0)
+    assertEq(refusal("GET /"), 400)
+    assertEq(refusal("GET / HTTP/1.1\r\nno colon"), 400)
+    assertEq(refusal("GET / HTTP/1.1\r\nContent-Length : 3"), 400)
+    assertEq(refusal("GET / HTTP/1.1\r\n folded: 3"), 400)
+    assertEq(refusal("GET / HTTP/1.1\r\na: b\nc: d"), 400)
+    assertEq(refusal("GET / HTTP/1.1\r\nContent-Length: +3"), 400)
+    assertEq(refusal("GET / HTTP/1.1\r\nContent-Length: 3\r\nContent-Length: 4"), 400)
+    assertEq(refusal("POST / HTTP/1.1\r\nTransfer-Encoding: chunked"), 501)
+    assertEq(refusal("POST / HTTP/1.1\r\nContent-Length: 99999999"), 413)
+}
+
+test "a response says its length, and a HEAD has no body" {
+    let r = Response.text(200, "text/plain", "hey").with("Set-Cookie", "a=1").with("Set-Cookie", "b=2")
+    assertEq(
+        String.fromBytesOr(responseBytes(r, "GET"), ""),
+        "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nSet-Cookie: a=1\r\nSet-Cookie: b=2\r\nContent-Length: 3\r\nConnection: close\r\n\r\nhey",
+    )
+    assert(String.fromBytesOr(responseBytes(r, "HEAD"), "").endsWith("Content-Length: 3\r\nConnection: close\r\n\r\n"))
+    let none = Response.bytes(204, "", [])
+    assertEq(String.fromBytesOr(responseBytes(none, "GET"), ""), "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+}
+
+/// The bytes of `b` in decimal, for a test to compare.
+fn spelled(b: Array<UInt8>) -> String {
+    return String.join(b.map(x -> x.toString()), " ")
+}
+
+test "a message is one frame, or frames of the limit" {
+    assertEq(spelled(messageFrames("hi", 0)), "129 2 104 105")
+    assertEq(spelled(messageFrames("abc", 2)), "1 2 97 98 128 1 99")
+    let long = messageFrames("x".repeat(300), 0)
+    assertEq(long.length, 304)
+    assertEq(spelled(part(long, 0, 4)), "129 126 1 44")
+    assertEq(spelled(closeFrame(1000)), "136 2 3 232")
+}
+
+fn framed(b: Array<UInt8>) -> Option<Frame> {
+    return match inbound(b) { Ok(f) => f, Err(_) => None }
+}
+
+fn refused(b: Array<UInt8>) -> Int64 {
+    return match inbound(b) { Ok(_) => 0, Err(code) => code }
+}
+
+test "a client's frame is unmasked, waited for, or refused" {
+    let sent: Array<UInt8> = [129, 130, 1, 2, 3, 4, 105, 107, 9]
+    if let Some(f) = framed(sent) {
+        assertEq(f.opcode, 1)
+        assertEq(spelled(f.payload), "104 105")
+        assertEq(f.end, 8)
+    } else {
+        assert(false)
+    }
+    assert(match inbound([129, 130, 1, 2, 3, 4, 105]) { Ok(f) => match f { Some(_) => false, None => true }, Err(_) => false })
+    assertEq(refused([129, 2, 104, 105]), 1002)
+    assertEq(refused([129, 255, 127, 0, 0, 0, 0, 0, 0, 0]), 1002)
+}
+
+test "a page of another site is refused on the loopback address" {
+    assertEq(foreign(["host": "localhost:8080"]) ?? "ok", "ok")
+    assertEq(foreign(["host": "[::1]:8080", "origin": "http://[::1]:8080"]) ?? "ok", "ok")
+    assert(foreign([:]) ?? "" != "")
+    assertEq(foreign(["host": "LocalHost:8080", "origin": "http://localhost:8080"]) ?? "ok", "ok")
+    for host in ["", ":8080", "evil.example", "evil.example:8080", "[::1"] {
+        assert(foreign(["host": host.copy()]) ?? "" != "")
+    }
+    assert(foreign(["host": "localhost:8080", "origin": "https://evil.example"]) ?? "" != "")
+}

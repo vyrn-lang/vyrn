@@ -99,7 +99,7 @@ fn rpc_invalid_payload_is_422_with_exact_issue_bytes() {
     let s = start_server();
     // age 200 fails `Age = Int64 where value <= 130` during decode.
     let (status, body) = post(s.port, "/_/users/create", "{\"name\":\"Bob\",\"age\":200}");
-    assert_eq!(status, "HTTP/1.1 422 Unprocessable Entity");
+    assert_eq!(status, "HTTP/1.1 422 Unprocessable Content");
     assert_eq!(
         body,
         "{\"issues\":[{\"key\":\"validate\",\"path\":\"age\",\"message\":\"validation failed for `Age`\"}]}"
@@ -132,7 +132,7 @@ fn rpc_result_invalid_request_is_still_422() {
     // server's issues, reserved for request validation.
     let s = start_server();
     let (status, body) = post(s.port, "/_/users/del", "{\"id\":\"nope\"}");
-    assert_eq!(status, "HTTP/1.1 422 Unprocessable Entity");
+    assert_eq!(status, "HTTP/1.1 422 Unprocessable Content");
     assert_eq!(
         body,
         "{\"issues\":[{\"key\":\"json.type\",\"path\":\"id\",\"message\":\"expected integer, found string\"}]}"

@@ -462,6 +462,16 @@ export async function runVyrn(wasmBytes, hooks = {}) {
       });
       return id;
     },
+    // An operation on a server's sockets, which a page has none of: `listen`
+    // answers so, and `std/serve` says it and ends.
+    serve: () => {
+      const id = nextWait++;
+      flying.set(id, { abort: () => {} });
+      queueMicrotask(() => {
+        if (flying.delete(id)) deliverReply(id, pack(["error", "a page listens on no port"]));
+      });
+      return id;
+    },
     // No wait waits for operation `id`, so its timer never fires and its
     // request is aborted.
     cancel: (id) => {

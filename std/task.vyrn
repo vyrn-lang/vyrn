@@ -93,6 +93,29 @@ export fn joinOr<T>(t: consume Task<T>) -> Joined<T> {
     return Done(taskTake(t))
 }
 
+/// Waits for `t` to end: its result, or `None` when it was cancelled or a trap
+/// ended it. A trap ends one task alone only where the program serves
+/// (`std/serve`) or a page calls it; elsewhere it ends the program.
+export fn settled<T>(t: consume Task<T>) -> Option<T> {
+    let id = taskId(t)
+    if stateOf(id) == 2 {
+        let op = newOp()
+        watch(id, op)
+        await taskWait(op)
+    }
+    if stateOf(id) == 1 {
+        return None
+    }
+    forget(id)
+    return Some(taskTake(t))
+}
+
+/// The number of the running task, from 1 in start order, 0 outside every
+/// task.
+export fn runningTask() -> Int64 {
+    return running
+}
+
 /// Ends `t` where it waits, releasing what it holds, or releases its result
 /// when it returned. Does not wait.
 export fn cancel<T>(t: consume Task<T>) {
@@ -690,41 +713,66 @@ fn drain() {
     readyAt = 0
 }
 
-/// `__vyrn_trapped`: the running task trapped, so the host gave up its step and
-/// it never ends. Forgets it and every wait it held, whose operations the host
-/// drops, releases every handle it held as scope end would, ends any
-/// cancellation the trap cut short, and returns the host's id for the task: 0
-/// for `main`'s, and when no task ran.
+/// `__vyrn_trapped`: a step trapped, so the host gave up the whole call. The
+/// running task never ends, nor does a task that was starting it with `fork`:
+/// both were in the call. Forgets each, ends any cancellation the trap cut
+/// short, and returns the host's id for the outermost, 0 for a task no host
+/// names. It returns -1 where the program is over: the task was `main`'s, or
+/// none is left. The tasks that are ready run in the host's next wake, which
+/// may name no operation.
 fn taskTrapped() -> Int64 {
     cancelling = 0
-    let id = running
     running = 0
-    let i = taskAt(id)
-    if i == runs.length {
-        return 0
+    let mut host: Int64 = 0
+    let mut i: Int64 = 0
+    while i < runs.length {
+        if runs[i].state == 2 && !resumable(runs[i].id) {
+            if runs[i].root == 0 {
+                host = -1
+            } else if runs[i].host != 0 {
+                host = runs[i].host
+            }
+            abandon(i)
+            i = 0
+        } else {
+            i = i + 1
+        }
     }
-    let host = runs[i].host
+    if host == 0 && pending() == 0 {
+        return -1
+    }
+    return host
+}
+
+/// Whether task `id` waits on an operation or is ready to run: between two
+/// steps every task that runs does.
+fn resumable(id: Int64) -> Bool {
+    for w in waits {
+        if w.task == id {
+            return true
+        }
+    }
+    let mut j = readyAt
+    while j < ready.length {
+        if ready[j] == id {
+            return true
+        }
+        j = j + 1
+    }
+    return false
+}
+
+/// Forgets the task at `i` of `runs`, which trapped, releases every handle it
+/// held as scope end would, and wakes its owner to find it ended.
+fn abandon(i: Int64) {
+    let id = runs[i].id
     let owned = runs[i].owned
     let watching = runs[i].watch
     runs.swapRemove(i)
     releaseHeld(id)
-    let mut j: Int64 = 0
-    while j < waits.length {
-        if waits[j].task == id {
-            if waits[j].id > 0 {
-                hostCancel(waits[j].id)
-            }
-            waits.swapRemove(j)
-        } else {
-            j = j + 1
-        }
-    }
-    // A trap ends an owned task alone, and its owner wakes to find it ended.
     if owned {
         deliver(watching, 0, 0)
-        drain()
     }
-    return host
 }
 
 /// Releases each handle task `id` held, as `release` does: a task that runs

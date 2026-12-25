@@ -1179,6 +1179,18 @@ export fn printStr(s: Int32) {
     writeAll(1, base + 8692, 1)
 }
 
+/// `printError`: the bytes of `line` and a newline in one write to fd 2, so
+/// lines of two programs that share it never mix.
+export fn printErrorV(line: String) {
+    let s = addr(line)
+    let n = Int32(load64At(s, "Array.len"))
+    let out = strNew(n + 1, n + 1)
+    copy(out + 16, s + 16, n)
+    store8(out + 16 + n, '\n')
+    writeAll(2, out + 16, n + 1)
+    free(out)
+}
+
 /// `env_get`: the value of the entry `key` names (`key` ends in its own `=`),
 /// or 0.
 ///

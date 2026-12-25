@@ -1581,11 +1581,12 @@ pub const RT_MODULES: &[RtModule] = &[
     },
     // The run queue, in every program that waits: such a program imports
     // `std/task`, whose `sleep` waits for a timer, or mentions `hostFetch`
-    // through `std/fetch`. The emitter calls its queue by these spellings.
+    // through `std/fetch` or `hostServe` through `std/serve`. The emitter
+    // calls its queue by these spellings.
     RtModule {
         spec: TASK_SPEC,
         prefix: TASK_PREFIX,
-        desugared: &["hostFetch"],
+        desugared: &["hostFetch", "hostServe"],
         always: false,
         global: true,
         entries: Entries::Named(&[

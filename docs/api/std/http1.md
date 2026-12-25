@@ -1,0 +1,162 @@
+# std/http1
+
+HTTP/1.1 and WebSocket messages as bytes: what `std/serve` reads off a
+connection and writes to one.
+
+A request is its line, its headers and `Content-Length` bytes of body; any
+other body is refused with 501. Every response but a stream's announces its
+length, and every one closes its connection.
+
+## headLimit
+
+```vyrn
+fn headLimit() -> Int64
+```
+
+The most bytes a request's line and headers may take.
+
+## bodyLimit
+
+```vyrn
+fn bodyLimit() -> Int64
+```
+
+The most bytes a request's body may take. A larger one is refused on its
+announced length, before a byte of it is read.
+
+## Head
+
+```vyrn
+type Head = { method: String, path: String, headers: Map<String, String>, length: Int64 }
+```
+
+The line and the headers of a request, and how many bytes of body follow.
+
+## Refused
+
+```vyrn
+type Refused = { status: Int64, why: String, method: String, path: String }
+```
+
+Why a request reaches no handler: the status and the text that answer it,
+and its method and path for the access line, `-` where it has none.
+
+## malformed
+
+```vyrn
+fn malformed() -> Refused
+```
+
+The refusal of bytes that are no request.
+
+## headEnd
+
+```vyrn
+fn headEnd(b: Array<UInt8>, from: Int64 where value >= 0) -> Option<Int64>
+```
+
+Where the blank line that ends a request's headers starts in `b`, looked for
+from byte `from` on.
+
+## parseHead
+
+```vyrn
+fn parseHead(text: String) -> Result<Head, Refused>
+```
+
+The request line and headers `text` spells, without the blank line. Names
+are lower-cased, and the values of a repeated name joined with `, ` (RFC
+9110, section 5.3).
+
+## reason
+
+```vyrn
+fn reason(status: Int64) -> String
+```
+
+The reason phrase of `status`, "" for one this module does not know.
+
+## responseBytes
+
+```vyrn
+fn responseBytes(r: Response, method: String) -> Array<UInt8>
+```
+
+The bytes of the whole response `r` to a request of method `method`. A `HEAD`
+is answered with the length of the body and no body (RFC 9110, section
+9.3.2), and a 204 with neither.
+
+## streamBytes
+
+```vyrn
+fn streamBytes(r: Response) -> Array<UInt8>
+```
+
+The bytes that open a stream: `r`'s headers, then its body, which a stream
+of events starts with. No length: the stream ends with its connection. A
+101's headers stand alone, because WebSocket frames follow them.
+
+## closeFrame
+
+```vyrn
+fn closeFrame(code: Int64) -> Array<UInt8>
+```
+
+The frame that closes a WebSocket with `code`.
+
+## pongFrame
+
+```vyrn
+fn pongFrame(payload: Array<UInt8>) -> Array<UInt8>
+```
+
+The frame that answers a ping of `payload`.
+
+## messageFrames
+
+```vyrn
+fn messageFrames(s: String, limit: Int64) -> Array<UInt8>
+```
+
+The text message `s` as one frame, or as frames of at most `limit` bytes
+where `limit` is above 0. A frame may split a character: the whole message
+is what must be UTF-8.
+
+## part
+
+```vyrn
+fn part(b: Array<UInt8>, start: Int64, end: Int64) -> Array<UInt8>
+```
+
+The bytes of `b` from `start` to the one before `end`.
+
+## Frame
+
+```vyrn
+type Frame = { opcode: UInt8, payload: Array<UInt8>, end: Int64 }
+```
+
+A frame a client sent on a WebSocket: its opcode, its payload unmasked, and
+the byte it ends before.
+
+## inbound
+
+```vyrn
+fn inbound(b: Array<UInt8>) -> Result<Option<Frame>, Int64>
+```
+
+The frame at the start of `b`, `None` while not all of it came, or the code
+that closes the socket after a frame RFC 6455 forbids.
+
+## foreign
+
+```vyrn
+fn foreign(headers: Map<String, String>) -> Option<String>
+```
+
+Why a server that only this machine reaches refuses `head`, or `None`.
+
+A page of any site can make its reader's browser send requests to
+`localhost`: a form, a `fetch`, a WebSocket. So `Host` must name the
+loopback address, and an `Origin` must name the same authority. A client
+that sends no `Origin` is no page.

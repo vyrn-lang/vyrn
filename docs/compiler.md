@@ -391,7 +391,7 @@ The kernel knows no surface syntax. It judges core bodies.
   atoms and its callees' sets, taken to a fixpoint by `fixpoint::solve`,
   callees first. The lattice is `vyrn_frontend::effects::Effect`, eighteen
   effects: `alloc`, the I/O effects, `extern`, `serve`, module state, `trap`,
-  generation-only, `waits` and `net`. An atom of `net` also waits
+  generation-only, `waits` and `net`. An atom of `net` or `serve` also waits
   (`Effect::set`). The floor asks it what an artifact reaches
   (`effects::reaches`), and the kernel asks it which globals a call may
   write (`effects::writes_state`), because such a call ends every borrow of
@@ -794,7 +794,8 @@ The module's shape:
   then exits with `main`'s code once `main` ended and no task runs
   (`mainEnd`, `exitDue`); `wake`'s `hostResume` call is the emitter's `$resumeRoot` dispatcher
   over the roots. `hostSleep` is the import `vyrn_wait.sleep`, `hostFetch` the
-  import `vyrn_wait.fetch`, whose wake's payload `payloadOf` reads, and `hostCancel`
+  import `vyrn_wait.fetch` and `hostServe` the import `vyrn_wait.serve`, whose
+  wake's payload `payloadOf` reads, and `hostCancel`
   the import `vyrn_wait.cancel`, which drops a cancelled wait's operation.
   After a trap the host calls `__vyrn_trapped`, `std/task`'s `taskTrapped`,
   which forgets the running task and every wait it held and returns the host's
@@ -873,7 +874,9 @@ it holds the object's SHA-256 (the header's length), so a damaged entry is
 rebuilt. The first build of a toolchain fills the directory at the cost of a
 build without the cache; a directory of a retired toolchain is deleted by hand.
 
-A module that imports `vyrn_wait.fetch` also links the client `wasi_net.c`,
+A module that imports a host wait but `sleep` also links `wasi_ops.c`, the
+threads its operations run on, and one that imports `vyrn_wait.serve` the
+sockets `wasi_serve.c`. One that imports `vyrn_wait.fetch` links the client `wasi_net.c`,
 rustls-ffi's static library and an object of the roots. `vyrn-cli/build.rs`
 builds the library with fat LTO through a cargo of its own, takes `rustls.h`
 from rustls-ffi's include directory and writes the roots of
@@ -887,14 +890,15 @@ entry of its own. `wasi_net.c` loads the PEM through rustls-ffi's
 ### Host waits
 
 A host wait is an `intrinsic fn` whose `prelude::intrinsic_ops` row is
-`Spec::HostWait`: `hostSleep` (`std/task`) and `hostFetch` (`std/fetch`), each
-an import of `vyrn_wait`. Its call starts the operation, takes the host's id
+`Spec::HostWait`: `hostSleep` (`std/task`), `hostFetch` (`std/fetch`) and
+`hostServe` (`std/serve`), each an import of `vyrn_wait`. Its call starts the operation, takes the host's id
 and waits on it; the wake's payload is its result. `hostFetch` declares `net`,
-so it is the floor's `net` carrier (`floor::declared_carriers`).
+so it is the floor's `net` carrier (`floor::declared_carriers`), as `hostServe`
+is the `serve` one.
 
 A request or a reply crosses the boundary as an `Array<UInt8>`, a list of fields: each its
-byte length in decimal ASCII, `:`, then its bytes (`vyrn_cli::wire`). `vyrn
-serve`'s packed response is one. `std/fetch` packs a request as the method,
+byte length in decimal ASCII, `:`, then its bytes (`vyrn_cli::wire`,
+`std/packed`). `std/fetch` packs a request as the method,
 the URL, the header count, each header's name and value, and the body. A reply
 is `ok`, the status, the header count, each header's name and value and the
 body, or one of `badUrl`, `unreachable`, `untrusted` and `badResponse` alone.
@@ -904,6 +908,19 @@ joined by `, `, and `set-cookie` left out. A header that is not UTF-8
 makes the reply `badResponse`; a body is any bytes. The embedded host (`vyrn-cli/src/fetch.rs`),
 the native host (`wasi_net.c`) and `web/wasi-min.js` each produce these bytes,
 and `tests/all/fetch.rs` holds the three to one output.
+
+`hostServe`'s request is an operation on the server's sockets: `listen`, a host
+and a port; `accept`; or `read`, `poll`, `write` or `close`, and a connection's
+number. `read` waits for bytes and `poll` answers those there now. A reply is
+`ok` and what the operation gives, `gone` for a write to a client that left, or
+`error` and why. HTTP is `std/http1`'s and the server `std/serve`'s, so a host
+holds no HTTP: the embedded one is `vyrn-cli/src/sockets.rs`, the native one
+`wasi_serve.c`. `vyrn serve` and `vyrn dev` open the port before the program
+starts, for their workers and rebuilds to share, and answer `listen` with it.
+`dev` also puts its front, the page's files and `/__reload`, before `handle`
+(the operation `front`). `tests/all/serve.rs` runs its stream, WebSocket, wait
+and trap tests on both hosts. Once a module listens, both hosts give a trapped
+wake to `std/task`'s `taskTrapped` and run on.
 
 `vyrn test` and `vyrn bench --check` compile the selected bodies into one
 module, each an exported `__vyrn_body_<k>`, and run them in one instance, so
