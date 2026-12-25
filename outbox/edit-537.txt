@@ -1,0 +1,43 @@
+kind: pr
+number: 537
+title: Union members answer for their union, names stay apart by module, and proofs say why they fail
+
+A record answers with the methods of the union that holds it, two modules may give one name to different functions, types and variants, and a refused proof names the return, call or loop it fails at with values that break it. They are one branch because all of them rewrite the same pins.
+
+## What changed
+
+- A record that one union holds has that union's methods, a union of empty records bounds a constant parameter (`Codec<Big>`), and a result clause states facts of a member. `type L = A` over a record is a union of one.
+- Enums of two modules may declare one variant name, and a function named like a surface builtin leaves the builtin to every other module. JSON keeps the names as written.
+- `save`, `load` and `loadOr` are no words of the language. `std/storage` exports `loadFile` and `loadFileOr`.
+- A tactic takes a theorem applied to its arguments, `exact comm(a, b)`, and a theorem names a function as its module's imports bind it. A refusal spells a `forall`, a function's type and a lambda in Vyrn.
+- A `proof` block reads the whole result clause of each function it calls. One that fails is reported at its row, in the form `r > n`, with values that break it where a short search finds them.
+- `where` clauses that contradict each other are warned of.
+- Whole-body proofs read arithmetic that wraps at any width, records out of a payload, and stores into a map in a record.
+- Soundness: a call that writes a record may change the length of any array in it. Whole-body proofs took those lengths as unchanged, so `vyrn why` could call a check proved that was not.
+- BREAKING CHANGE: `save(path, value)` is `writeAtomic(path, toJson(value))`, `load(T, path)` is `loadFile<T>(path, s -> fromJson<T>(s))`, `loadOr(T, path, other)` is `loadFileOr<T>(path, s -> fromJson<T>(s), other)`, and `LoadResult` is imported from `std/storage`.
+- BREAKING CHANGE: `proof { }` is a syntax error.
+- BREAKING CHANGE: a `laws.lock` that holds a `forall` as `..` is refused as a lost clause until `vyrn laws accept` records it.
+
+## Numbers
+
+| | before | after |
+|---|---|---|
+| lines | | +5089, -939 |
+| bodies proved whole | 953 of 985 | 982 of 999 |
+| allocations of `vyrn check` and `vyrn build`, 309 roots | | none grows by 0.1% |
+| `vyrn why --cost` on `std/strings` | 4.9 s | 6.5 s |
+| `vyrn why --cost` on `std/regex` | 68 s | 73 s |
+| existing corpus roots that print another sentence | | 31, each named in a `Corpus-Moves` trailer |
+| search index of the site, gzipped, ceiling 11,300 to 11,600 | | 11,303 bytes |
+| existing examples whose wasm moves | | 1, `storage`, whose source changed |
+
+The added bodies come from the new code in `std`. `vyrn why --cost` is the only command that pays for the wider proofs: a build does not run them.
+
+## Gates
+
+- [x] `cargo fmt --all --check`
+- [x] `cargo build --release -p vyrn-cli`, 0 warnings
+- [x] `cargo nextest run --release --workspace`: 2,187 of 2,187
+- [x] ignored suites that hold pins, guard mutation (38 of 38 guards decide a verdict) and compiler scaling
+- [x] Lean re-checks every exported proof
+- [x] corpus diff against main: the roots above, new ones, and one check program removed with the prelude's `LoadResult`
