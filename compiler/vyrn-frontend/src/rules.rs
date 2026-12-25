@@ -631,12 +631,9 @@ rules! {
         must yield a value)";
     ArmMismatch { form, rt, bty } "{form} have differing types: {rt} vs {bty}";
     ParamOperand { t, r } "cannot combine type parameter `{t}` with {r}";
-    ParamNeedsNum { t } "`{t}` needs a `Num` bound for arithmetic";
-    ParamNeedsOrd { t } "`{t}` needs an `Ord` bound to compare";
-    ParamNeedsEq { t } "`{t}` needs an `Eq` bound";
+    ParamNeedsBound { t, sign, bound } "`{sign}` on a `{t}` needs the bound `{t}: {bound}`";
     ParamLogic {} "`&&`/`||` need Bool operands";
     ParamMatch { t } "`=~` needs a String operand, not `{t}`";
-    ParamBitwise { t } "bitwise operators need a concrete integer type, not `{t}`";
     SimdIntDivide {}
         "`I32x4` has no `/`: no hardware has SIMD integer \
         divide, so there is no instruction to emit. Read the lanes out \
@@ -1311,8 +1308,8 @@ rules! {
         "`impl {protocol} for {ty}` must be declared in `{home}`, the module that declares `{key}`";
     ImplAwayFromPackages { protocol, ty }
         "`impl {protocol} for {ty}` is refused: an impl lives in the package that declares `{protocol}` or the one that declares `{ty}`; wrap `{ty}` in a record of this package";
-    ImplOfNum { ty }
-        "`impl Num for {ty}` is refused: `Num` grants every arithmetic operator a number has, and only std implements it; implement `Add` or `Mul` to give `{ty}` `+` or `*`";
+    OperatorStated { protocol }
+        "`{protocol}` cannot state an `operator`: the language's protocols state each of them, and a type implements theirs";
     LogicValue { ty }
         "a `{ty}` exists only in proofs, and a run-time body cannot hold one";
     ImplOfFromNat { ty }

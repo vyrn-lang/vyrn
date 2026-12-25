@@ -80,6 +80,9 @@ pub struct NameInfo {
     /// argument's node, the key of the plan's `arg_drops` row. The release is
     /// the `St::Drop` the binding after the call queues.
     pub arg_drop: Option<NodeId>,
+    /// What the value was read out of, where the binding is a read of a place
+    /// or of a name.
+    pub read_from: ReadFrom,
     /// The holes the plan's release walk skips for this binding, spelled
     /// `.f.g`. A `Drop` of the name walks around exactly these; a placed row
     /// may carry its own.
@@ -214,6 +217,18 @@ pub enum NotOwned {
     /// Somebody else owns the storage; the words are
     /// `movecheck::Borrow::what`'s.
     Borrow(String),
+}
+
+/// What a name's value was read out of ([`NameInfo::read_from`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ReadFrom {
+    /// No binding says: a parameter, a binder, or a value a call or a join
+    /// handed over.
+    #[default]
+    Unstated,
+    /// Module state.
+    Module,
+    Name(Name),
 }
 
 /// A borrow the surface named, rather than one the kernel reads out of a

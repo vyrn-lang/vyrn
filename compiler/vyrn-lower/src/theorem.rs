@@ -370,10 +370,8 @@ impl From<String> for Fail {
 /// `Add`'s `add`, and `<` is `Ord`'s `less`, whose equation a claim reads
 /// ([`order`]). The elaborator and the printer read this one table.
 fn op_member(op: BinOp) -> Option<(&'static str, &'static str)> {
-    match vyrn_frontend::prelude::operator_role(op)? {
-        (r, false, false) if r.arithmetic() || r == Role::Ord => Some((r.name(), r.member(0))),
-        _ => None,
-    }
+    let o = vyrn_frontend::prelude::operator(ast::Sign::Bin(op))?;
+    (!o.swap && !o.negate && o.protocol != Role::Eq.name()).then_some((o.protocol, o.member))
 }
 
 /// The logic's constant for a connective of propositions; `""` for `==>`,
@@ -392,10 +390,8 @@ fn connective(op: BinOp) -> Option<&'static str> {
 /// the operands swapped, and what it answers. `x <= y` is `y.less(x) ==
 /// false`. The elaborator and the printer read this one table.
 fn order(op: BinOp) -> Option<(bool, bool)> {
-    match vyrn_frontend::prelude::operator_role(op)? {
-        (Role::Ord, swap, negated) => Some((swap, !negated)),
-        _ => None,
-    }
+    let o = vyrn_frontend::prelude::operator(ast::Sign::Bin(op))?;
+    (o.protocol == Role::Ord.name()).then_some((o.swap, !o.negate))
 }
 
 /// The connectives [`connective`] answers.
@@ -3311,9 +3307,8 @@ impl<'a> Elab<'a> {
                     }
                     // An operator is its member, whose operands it may swap.
                     Expr::Binary { op, .. }
-                        if vyrn_frontend::prelude::operator_role(*op).is_some_and(|(r, ..)| {
-                            f.name.ends_with(&format!("${}", r.member(0)))
-                        }) =>
+                        if vyrn_frontend::prelude::operator(ast::Sign::Bin(*op))
+                            .is_some_and(|o| f.name.ends_with(&format!("${}", o.member))) =>
                     {
                         changed.fill(true);
                     }

@@ -1,0 +1,8 @@
+protocol Joined {
+    fn join(self, other: Self) -> Self
+    operator a + b => a.join(b)
+}
+
+fn main() -> Int64 {
+    return 0
+}

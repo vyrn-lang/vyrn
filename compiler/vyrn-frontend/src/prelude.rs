@@ -207,15 +207,23 @@ impl Ty {
 pub use protocols::PROTOCOLS;
 
 /// The derivations the prelude protocol `name` states ([`crate::ast::Derive`]),
-/// from a parse of the prelude on the first ask: only a program with an impl
-/// that writes no members asks.
+/// from a parse of its declaration alone on the first ask: only a program with
+/// an impl that writes no members asks.
 pub fn derives(name: &str) -> &'static [crate::ast::Derive] {
-    static PARSED: OnceLock<Vec<ProtocolDecl>> = OnceLock::new();
-    let parsed = PARSED.get_or_init(|| {
-        let tokens = crate::lexer::lex(PRELUDE_SRC).expect("the prelude lexes");
+    static PARSED: [OnceLock<Vec<ProtocolDecl>>; protocols::COUNT] =
+        [const { OnceLock::new() }; protocols::COUNT];
+    let Some(i) = PROTOCOLS.iter().position(|p| p.name == name) else {
+        return &[];
+    };
+    let parsed = PARSED[i].get_or_init(|| {
+        let line = PROTOCOLS[i].line - 1;
+        let start = (PRELUDE_SRC.split_inclusive('\n').take(line)).map(str::len);
+        let text = &PRELUDE_SRC[start.sum()..];
+        let text = text.split("\n}\n").next().unwrap_or_default();
+        let tokens = crate::lexer::lex(&format!("{text}\n}}\n")).expect("the prelude lexes");
         crate::parser::parse_bare(tokens).0.protocols
     });
-    (parsed.iter().find(|p| p.name == name)).map_or(&[], |p| &p.derives[..])
+    parsed.first().map_or(&[], |p| &p.derives[..])
 }
 
 /// Returns `PROTOCOLS[i]`'s declaration, built from the table on its first
@@ -270,6 +278,7 @@ pub fn protocol(i: usize) -> &'static ProtocolDecl {
             methods,
             theorems: Vec::new(),
             derives: Vec::new(),
+            operators: Vec::new(),
             line: p.line,
         }
     })
@@ -403,7 +412,6 @@ pub enum Role {
     Length,
     Eq,
     Ord,
-    Num,
     Add,
     Sub,
     Mul,
@@ -415,9 +423,8 @@ pub enum Role {
 
 /// The roles whose members the language calls where no body spells them: a
 /// release, a rendering, a hash, `?`, a copy, an index, a `for`, a length
-/// fact, an operator, a literal, a key probe. `MustUse`, `Scoped` and `Num`
-/// have no members, and a program reaches `Bytes`'s members by name.
-const UNSPELLED: [Role; 17] = [
+/// fact, a literal, a key probe. `MustUse` and `Scoped` have no members, and a program reaches `Bytes`'s members by name.
+const UNSPELLED: [Role; 12] = [
     Role::Owned,
     Role::Show,
     Role::Hashable,
@@ -427,19 +434,15 @@ const UNSPELLED: [Role; 17] = [
     Role::IndexStore,
     Role::Iterate,
     Role::Length,
-    Role::Eq,
-    Role::Ord,
-    Role::Add,
-    Role::Sub,
-    Role::Mul,
     Role::FromString,
     Role::FromNat,
     Role::Contains,
 ];
 
-/// Whether `name` is the protocol of a role in [`UNSPELLED`].
+/// Whether `name` is the protocol of a role in [`UNSPELLED`] or of an
+/// operator, whose member a body calls without its name.
 pub fn plays_role(name: &str) -> bool {
-    UNSPELLED.iter().any(|r| r.name() == name)
+    UNSPELLED.iter().any(|r| r.name() == name) || OPERATORS.iter().any(|o| o.protocol == name)
 }
 
 /// Whether a bound `held` grants `wanted`: it is `wanted`, or a protocol it
@@ -463,42 +466,53 @@ pub fn grants(declared: &[ProtocolDecl], held: &str, wanted: &str) -> bool {
     go(declared, held, wanted, declared.len() + PROTOCOLS.len())
 }
 
-/// The protocol and the operands' order an operator on a user type calls,
-/// and whether the call's answer is negated: `a > b` is `less(b, a)` and
-/// `a <= b` is `!less(b, a)`. `None` for any other operator.
-/// The operator whose form is `protocol`'s member `member`, as written:
-/// `Add`'s `add` is `+`, `Ord`'s `less` is `<`. The inverse of
-/// [`operator_role`] on the operators that neither swap nor negate.
-pub fn member_operator(protocol: &str, member: &str) -> Option<crate::ast::BinOp> {
-    use crate::ast::BinOp::*;
-    [Add, Sub, Mul, Eq, Lt].into_iter().find(|&op| {
-        matches!(operator_role(op), Some((role, false, false))
-            if role.name() == protocol && role.member(0) == member)
-    })
+/// An operator and the protocol member it calls on a type that implements the
+/// protocol, as the prelude's `operator a > b => b.less(a)` states it: whether
+/// the call takes the operands swapped, whether its answer is negated, and
+/// whether the member writes its answer into its receiver (`modify self`).
+#[derive(Debug, PartialEq, Eq)]
+pub struct Operator {
+    pub sign: crate::ast::Sign,
+    pub protocol: &'static str,
+    pub member: &'static str,
+    pub swap: bool,
+    pub negate: bool,
+    pub in_place: bool,
 }
 
-/// Whether `member` is the member of some operator's role ([`operator_role`]).
+impl Operator {
+    /// Whether it asks a question of its operands, as `==` and `<` do, and
+    /// computes no value from them.
+    pub fn compares(&self) -> bool {
+        matches!(self.sign, crate::ast::Sign::Bin(op) if op.compare().is_some())
+    }
+}
+
+/// The prelude's operators, which [`PROTOCOLS`]'s test writes beside them.
+pub use protocols::OPERATORS;
+
+/// The row of [`OPERATORS`] that answers `sign` with a new value; `None` for an operator no protocol
+/// states, as `&&` is.
+pub fn operator(sign: crate::ast::Sign) -> Option<&'static Operator> {
+    OPERATORS.iter().find(|o| o.sign == sign && !o.in_place)
+}
+
+/// The row of [`OPERATORS`] that answers `sign` in its first operand's place.
+pub fn in_place(sign: crate::ast::Sign) -> Option<&'static Operator> {
+    OPERATORS.iter().find(|o| o.sign == sign && o.in_place)
+}
+
+/// The operator that is `protocol`'s member `member` as written: `Add`'s `add`
+/// is `+`, `Ord`'s `less` is `<`.
+pub fn member_operator(protocol: &str, member: &str) -> Option<crate::ast::Sign> {
+    (OPERATORS.iter())
+        .find(|o| !o.swap && !o.negate && o.protocol == protocol && o.member == member)
+        .map(|o| o.sign)
+}
+
+/// Whether `member` is the member of some operator.
 pub fn operates(member: &str) -> bool {
-    use crate::ast::BinOp::*;
-    [Add, Sub, Mul, Eq, Lt].into_iter().any(
-        |op| matches!(operator_role(op), Some((role, false, false)) if role.member(0) == member),
-    )
-}
-
-pub fn operator_role(op: crate::ast::BinOp) -> Option<(Role, bool, bool)> {
-    use crate::ast::BinOp::*;
-    Some(match op {
-        Add => (Role::Add, false, false),
-        Sub => (Role::Sub, false, false),
-        Mul => (Role::Mul, false, false),
-        Eq => (Role::Eq, false, false),
-        NotEq => (Role::Eq, false, true),
-        Lt => (Role::Ord, false, false),
-        Gt => (Role::Ord, true, false),
-        LtEq => (Role::Ord, true, true),
-        GtEq => (Role::Ord, false, true),
-        _ => return None,
-    })
+    OPERATORS.iter().any(|o| o.member == member)
 }
 
 /// `Length`'s member, as a constant a pattern can name: the field a fact
@@ -528,11 +542,6 @@ impl Role {
     /// The protocol's name: `Show`.
     pub fn name(self) -> &'static str {
         PROTOCOLS[self as usize].name
-    }
-
-    /// Whether it is an operator's whose answer is of its operands' type.
-    pub fn arithmetic(self) -> bool {
-        matches!(self, Role::Add | Role::Sub | Role::Mul)
     }
 
     /// The name of its `i`th member, in declaration order: `Show`'s 0 is `toString`.
@@ -2792,7 +2801,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
     }
 
     #[test]
-    fn the_prelude_declares_twenty_three_types_twenty_six_protocols_and_nothing_else() {
+    fn the_prelude_declares_types_and_protocols_and_nothing_else() {
         let names: Vec<&str> = type_decls().iter().map(|t| t.name.as_str()).collect();
         assert_eq!(
             names,
@@ -2843,7 +2852,6 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                 "Length",
                 "Eq",
                 "Ord",
-                "Num",
                 "Add",
                 "Sub",
                 "Mul",
@@ -2851,6 +2859,28 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                 "Bytes",
                 "FromNat",
                 "Contains",
+                "Div",
+                "Rem",
+                "BitAnd",
+                "BitOr",
+                "BitXor",
+                "Shl",
+                "Shr",
+                "Neg",
+                "BitNot",
+                "AddAssign",
+                "SubAssign",
+                "MulAssign",
+                "DivAssign",
+                "RemAssign",
+                "BitAndAssign",
+                "BitOrAssign",
+                "BitXorAssign",
+                "ShlAssign",
+                "ShrAssign",
+                "NegAssign",
+                "BitNotAssign",
+                "Num",
                 "Mappable",
                 "Filterable",
                 "Foldable",
@@ -2960,8 +2990,48 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
             }
             rows += "    ] },\n";
         }
+        // `operator a > b => b.less(a)`: the names of the written operands are
+        // the call's, in one order or the other.
+        let mut signs = String::new();
+        for (p, (written, call)) in
+            (parsed.iter()).flat_map(|p| p.operators.iter().map(move |o| (p, o)))
+        {
+            let named = |e: &Expr| match e {
+                Expr::Var { name, .. } => name.to_string(),
+                e => panic!("an operand of an operator is a name, not {e:?}"),
+            };
+            let (sign, own) = match written {
+                Expr::Unary { op, expr, .. } => (format!("Un(UnOp::{op:?})"), vec![named(expr)]),
+                Expr::Binary { op, lhs, rhs, .. } => {
+                    (format!("Bin(BinOp::{op:?})"), vec![named(lhs), named(rhs)])
+                }
+                e => panic!("no operator: {e:?}"),
+            };
+            let (negate, call) = match call {
+                Expr::Unary {
+                    op: crate::ast::UnOp::Not,
+                    expr,
+                    ..
+                } => (true, &**expr),
+                e => (false, e),
+            };
+            let Expr::Call { name, args, .. } = call else {
+                panic!("an operator calls a member, not {call:?}");
+            };
+            let member = p.methods.iter().find(|m| m.name == *name);
+            let recv = member.and_then(|m| m.recv.as_ref()).expect("a receiver");
+            let in_place = recv.cap == Capability::Modify;
+            let args: Vec<String> = args.iter().map(named).collect();
+            let swap = args != own;
+            assert!(!swap || args.iter().rev().eq(&own), "{name} takes {own:?}");
+            signs += &format!(
+                "    Operator {{ sign: Sign::{sign}, protocol: {:?}, member: {:?}, swap: {swap}, negate: {negate}, in_place: {in_place} }},\n",
+                p.name,
+                name.to_string()
+            );
+        }
         let fresh = format!(
-            "{PROTOCOLS_HEADER}pub const SECTION: usize = {section};\n\npub const COUNT: usize = {};\n\n#[rustfmt::skip]\npub static PROTOCOLS: [Protocol; COUNT] = [\n{rows}];\n",
+            "{PROTOCOLS_HEADER}pub const SECTION: usize = {section};\n\npub const COUNT: usize = {};\n\n#[rustfmt::skip]\npub static PROTOCOLS: [Protocol; COUNT] = [\n{rows}];\n\n#[rustfmt::skip]\npub static OPERATORS: &[Operator] = &[\n{signs}];\n",
             parsed.len()
         );
         pin_table("src/prelude/protocols.rs", &fresh);
@@ -2973,18 +3043,19 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                 .for_each(|m| (m.clause, m.names) = (None, Vec::new()));
             // Nor a derivation: [`derives`] parses those when a type asks.
             p.derives.clear();
+            p.operators.clear();
             assert_eq!(protocol(i), &p);
         }
         use Role::*;
         let roles = [
             Owned, MustUse, Scoped, Show, Hashable, Fallible, Copy, Index, IndexStore, Iterate,
-            Length, Eq, Ord, Num, Add, Sub, Mul, FromString, Bytes, FromNat, Contains,
+            Length, Eq, Ord, Add, Sub, Mul, FromString, Bytes, FromNat, Contains,
         ];
         let names: Vec<&str> = PROTOCOLS.iter().map(|p| p.name).take(roles.len()).collect();
         assert_eq!(roles.map(|r| r.name()).to_vec(), names);
     }
 
-    const PROTOCOLS_HEADER: &str = "// Written by prelude::tests::the_protocol_table_is_fresh from prelude.vyrn.\n// Do not edit: the test fails when this file differs from a fresh run, and\n// VYRN_PIN=write rewrites it.\n\nuse super::{Member, Protocol, Ty};\nuse crate::ast::{Capability, Type};\n\n/// The byte offset of the prelude's first protocol: a compile parses the text\n/// before it.\n#[rustfmt::skip]\n";
+    const PROTOCOLS_HEADER: &str = "// Written by prelude::tests::the_protocol_table_is_fresh from prelude.vyrn.\n// Do not edit: the test fails when this file differs from a fresh run, and\n// VYRN_PIN=write rewrites it.\n\nuse super::{Member, Operator, Protocol, Ty};\nuse crate::ast::{BinOp, Capability, Sign, Type, UnOp};\n\n/// The byte offset of the prelude's first protocol: a compile parses the text\n/// before it.\n#[rustfmt::skip]\n";
 
     /// A row is matched by call name, so a user function with that name would
     /// inherit its contract.

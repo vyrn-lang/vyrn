@@ -1226,6 +1226,10 @@ pub struct ProtocolDecl {
     /// How members derive over a type's fields, for an impl that writes
     /// none: `impl Eq for P {}`.
     pub derives: Vec<Derive>,
+    /// The operators its members are, `operator a < b => a.less(b)`: each as
+    /// written and the call it stands for. Only the prelude's protocols state
+    /// any ([`crate::prelude::OPERATORS`]).
+    pub operators: Vec<(Expr, Expr)>,
     pub line: usize,
 }
 
@@ -3356,6 +3360,13 @@ pub enum BinOp {
     BitXor, // ^
     Shl,    // <<
     Shr,    // >>
+}
+
+/// An operator of one operand or two.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sign {
+    Un(UnOp),
+    Bin(BinOp),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
