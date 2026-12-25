@@ -23,6 +23,8 @@
 // promise of its result, which `vyrn_wait.done` delivers when its task ends.
 // A module that sends requests imports `vyrn_wait.fetch` too, which the page's
 // `fetch` answers; `runVyrn` settles every request as it settles every timer.
+// A module that starts jobs (`std/par`) imports `vyrn_par`: a page may not
+// block for a worker, so each job runs here, with the same result.
 //
 // Usage:
 //   const { exitCode, stdout, stdoutRaw, stderr, exports } = await runVyrn(bytes, {
@@ -481,6 +483,13 @@ export async function runVyrn(wasmBytes, hooks = {}) {
       else t.reject(new Error(`the task an export started was cancelled`));
     },
   };
+  // One worker is none: the module then runs every job itself.
+  const vyrnPar = {
+    hostWorkers: () => 1,
+    hostStart: () => 0,
+    hostJoin: () => -1,
+    hostTake: () => 0,
+  };
   // Each request in flight, by its operation's id, with what aborts it.
   const flying = new Map();
   // Each task a waiting export started and has not ended, by the id this side
@@ -491,6 +500,7 @@ export async function runVyrn(wasmBytes, hooks = {}) {
     wasi_snapshot_preview1: wasi,
     vyrn,
     vyrn_wait: vyrnWait,
+    vyrn_par: vyrnPar,
   });
   memory = instance.exports.memory;
 

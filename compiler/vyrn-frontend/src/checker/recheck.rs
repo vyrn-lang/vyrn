@@ -548,7 +548,7 @@ pub(crate) fn head(h: &mut impl std::fmt::Write, f: &Function) {
     let mut bounds: Vec<_> = f.type_bounds.iter().collect();
     bounds.sort();
     let params: Vec<_> = (f.params.iter())
-        .map(|p| (&p.name, p.capability, &p.ty))
+        .map(|p| (&p.name, p.capability, &p.ty, &p.effects))
         .collect();
     let flags = [
         f.exported,

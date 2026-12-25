@@ -35,14 +35,14 @@ use vyrn_frontend::ast::{Arg, Body, Bound, Function, Head, Intrinsic, Name, Norm
 use vyrn_frontend::checker::{Fenced, Recorded, StoredLambda, StoredSource};
 use vyrn_frontend::core::check::{Fact, Word};
 use vyrn_frontend::diagnostics::Diagnostic;
-use vyrn_frontend::effects::{Call, Effect, Effects, Mark, Walked};
+use vyrn_frontend::effects::{self, Call, Effect, Effects, Mark, Walked};
 use vyrn_frontend::gen::GenEngine;
 use vyrn_frontend::loader::{self, Inputs, LoadOptions, ModuleResolver};
 use vyrn_frontend::movecheck::{Judgment, JudgmentKey};
 use vyrn_frontend::session::Session;
 
 /// The format word that opens an entry.
-const TAG: &str = "stdrows6";
+const TAG: &str = "stdrows7";
 
 /// The stored rows of a program's given functions, each decoded once from
 /// its module's entry and named as the program names it.
@@ -341,6 +341,15 @@ fn each_name(s: &mut Stored, f: &mut impl FnMut(&mut dyn Spelt)) {
             f(&mut c.callee);
             if let Some(t) = &mut c.through {
                 type_names(t, f);
+            }
+        }
+        for b in &mut w.bounds {
+            f(&mut b.callee);
+            match &mut b.given {
+                effects::Given::Fn(n) => f(n),
+                effects::Given::Lambda(n) => frame_name(n, f),
+                effects::Given::Value(t) => type_names(t, f),
+                effects::Given::Within(_) => {}
             }
         }
     }
@@ -711,6 +720,18 @@ const CONST_PARAM: usize = INT_N + 17;
 const CONST_BOOL: usize = INT_N + 18;
 const CONST_VARIANT: usize = INT_N + 19;
 
+/// One bit per effect of `set`, at its place in [`Effect::ALL`].
+fn mask_of(set: Effects) -> usize {
+    set.iter().fold(0, |m, a| m | 1 << a as usize)
+}
+
+/// The set [`mask_of`] coded as `mask`.
+fn set_of(mask: usize) -> Effects {
+    (Effect::ALL.into_iter())
+        .filter(|e| mask >> *e as usize & 1 == 1)
+        .fold(Effects::PURE, Effects::with)
+}
+
 /// The code of a call's mark, whether it passes a function value and whether
 /// it binds an owned result.
 fn mark_code(c: &Call) -> usize {
@@ -970,7 +991,7 @@ impl<'a> Enc<'a> {
         let j = &s.judgment;
         self.list(j.frames.iter().zip(&j.state), |e, (f, state)| {
             e.s(&f.name);
-            e.u(f.own.iter().fold(0, |m, a| m | 1 << a as usize));
+            e.u(mask_of(f.own));
             e.list(f.writes.iter(), |e, w| e.s(w));
             e.list(f.lambdas.iter(), |e, l| e.u(*l));
             e.list(f.calls.iter(), |e, c| {
@@ -978,6 +999,31 @@ impl<'a> Enc<'a> {
                 e.u(c.line);
                 e.u(mark_code(c));
                 e.list(c.through.iter(), Enc::ty);
+                e.list(c.most.iter(), |e, m| e.u(mask_of(*m)));
+            });
+            e.list(f.bounds.iter(), |e, b| {
+                e.s(&b.callee);
+                e.s(&b.param);
+                e.u(b.line);
+                e.u(mask_of(b.most));
+                match &b.given {
+                    effects::Given::Fn(n) => {
+                        e.u(0);
+                        e.s(n);
+                    }
+                    effects::Given::Lambda(n) => {
+                        e.u(1);
+                        e.s(n);
+                    }
+                    effects::Given::Value(t) => {
+                        e.u(2);
+                        e.ty(t);
+                    }
+                    effects::Given::Within(m) => {
+                        e.u(3);
+                        e.u(mask_of(*m));
+                    }
+                }
             });
             e.list(state.iter(), |e, (c, gs)| {
                 e.s(c);
@@ -1167,6 +1213,7 @@ impl<'t> Dec<'t> {
         Some(Call {
             callee,
             through: self.opt(Dec::ty)?,
+            most: self.opt(Dec::u)?.map(set_of),
             line,
             born,
             passes,
@@ -1174,18 +1221,32 @@ impl<'t> Dec<'t> {
         })
     }
 
+    fn bound_fn(&mut self) -> Option<effects::Bound> {
+        Some(effects::Bound {
+            callee: self.name()?,
+            param: self.name()?,
+            line: self.u()?,
+            most: set_of(self.u()?),
+            given: match self.u()? {
+                0 => effects::Given::Fn(self.name()?),
+                1 => effects::Given::Lambda(self.name()?),
+                2 => effects::Given::Value(self.ty()?),
+                3 => effects::Given::Within(set_of(self.u()?)),
+                _ => return None,
+            },
+        })
+    }
+
     fn frame(&mut self) -> Option<(Walked, vyrn_frontend::own::StateRow)> {
         let name = self.name()?;
-        let mask = self.u()?;
-        let own = (Effect::ALL.into_iter())
-            .filter(|e| mask >> *e as usize & 1 == 1)
-            .fold(Effects::PURE, Effects::with);
+        let own = set_of(self.u()?);
         let walked = Walked {
             name,
             own,
             writes: self.list(Dec::s)?,
             lambdas: self.list(Dec::u)?,
             calls: self.list(Dec::call)?,
+            bounds: self.list(Dec::bound_fn)?,
         };
         let answer = self.list(|d| Some((d.name()?, d.list(Dec::s)?)))?;
         Some((walked, answer))

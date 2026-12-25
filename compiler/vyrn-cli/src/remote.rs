@@ -132,7 +132,8 @@ pub fn upstream_changed(spec: &str, url: &str, got: &str, pinned: &str, remedy: 
     )
 }
 
-/// Fetches a URL's bytes with `curl -sL --fail`.
+/// Fetches a URL's bytes with `curl -sL --fail`, trying again where the answer
+/// is transient: a timeout, 408, 429 or a 5xx.
 ///
 /// A lock file is data, so a crafted entry like `-K/etc/passwd` must never
 /// become a curl option. Only `https://` and local `file://` URLs are fetched;
@@ -143,7 +144,7 @@ pub fn fetch(url: &str) -> Result<Vec<u8>, String> {
         return Err(format!("refusing to fetch a non-https URL: {url}"));
     }
     let out = Command::new("curl")
-        .args(["-sL", "--fail", "--", url])
+        .args(["-sL", "--fail", "--retry", "4", "--", url])
         .output()
         .map_err(|e| format!("cannot run curl: {e}"))?;
     if !out.status.success() {

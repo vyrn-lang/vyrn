@@ -887,6 +887,9 @@ gen fn vyxEntryLacksColon(body: String) -> Bool {
     let mut entry = false
     let mut colon = false
     for t in lex(body) {
+        if t.kind == "error" {
+            return false
+        }
         if t.kind == "punct" && t.text == "," && depth == 0 {
             if entry && colon == false {
                 return true

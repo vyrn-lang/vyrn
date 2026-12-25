@@ -14,6 +14,7 @@ import { features } from "./app/editors"
 import { indexJsonOf, indexName, rows } from "./app/search"
 import { pageMetas, metaOf, hasMeta, decodeEntities, blurbLimit, blurbFloor } from "./app/meta"
 import { mdPaths, mdName, mdUrl, markdownOf } from "./app/pagemd"
+import { Card, cardImage, cardSheet, cardTags, headHtml, imageUrl, plateOf } from "./app/card"
 import { feedName, feedUrl, feedXml, feedItemCount } from "./app/feed"
 import { emit as jsonText, Json, JsonField } from "std/json"
 import { print } from "std/io"
@@ -267,18 +268,56 @@ fn withFeed(html: String) -> String {
     return insertInHead(html, "<link rel=\"alternate\" type=\"application/rss+xml\" title=\"Vyrn releases\" href=\"/\{feedName()}\">")
 }
 
+/// A redirecting page carries the tags of its target, because a crawler reads the address it was given.
 fn withCards(html: String, path: String) -> String {
-    if redirectTarget(path).byteLength > 0 {
-        return html.copy()
+    let to = redirectTarget(path)
+    if to.byteLength > 0 {
+        return appendInHead(html, headHtml(cardTags(cardOf(renderedBody(to), to))))
     }
-    let kind = if isIndex(path) { "website" } else { "article" }
-    let title = withoutSiteName(titleOf(html))
-    let desc = descriptionOf(html)
-    let url = absoluteUrl(path)
-    let section = articleSection(path, kind)
-    let band = if section.byteLength > 0 { "<meta property=\"article:section\" content=\"\{section}\">" } else { "" }
-    let card = "<link rel=\"canonical\" href=\"\{url}\"><meta property=\"og:site_name\" content=\"Vyrn\"><meta property=\"og:type\" content=\"\{kind}\"><meta property=\"og:title\" content=\"\{title}\"><meta property=\"og:description\" content=\"\{desc}\"><meta property=\"og:url\" content=\"\{url}\">\{band}<meta name=\"twitter:card\" content=\"summary\"><meta name=\"twitter:title\" content=\"\{title}\"><meta name=\"twitter:description\" content=\"\{desc}\">"
-    return appendInHead(html, card + linkedData(path, kind, title, desc, url))
+    let card = cardOf(html, path)
+    return appendInHead(html, "<link rel=\"canonical\" href=\"\{card.url}\">" + headHtml(cardTags(card)) + linkedData(path, card))
+}
+
+fn kindOf(path: String) -> String {
+    return if isIndex(path) { "website" } else { "article" }
+}
+
+/// The one record a page's tags, its structured data and its picture are written from.
+fn cardOf(html: String, path: String) -> Card {
+    let kind = kindOf(path)
+    return Card {
+        image: cardImage(path),
+        kind: kind.copy(),
+        section: articleSection(path, kind),
+        title: decodeEntities(withoutSiteName(titleOf(html))),
+        blurb: decodeEntities(descriptionOf(html)),
+        url: absoluteUrl(path),
+        plate: plateOf(path),
+    }
+}
+
+fn cards() -> Array<Card> {
+    let mut out: Array<Card> = []
+    for path in sitePaths() {
+        if redirectTarget(path).byteLength == 0 {
+            out.push(cardOf(renderedBody(path), path))
+        }
+    }
+    return out
+}
+
+/// The export draws no pixels: it writes one page of every card and
+/// `scripts/site-cards.mjs` photographs it.
+fn writeCards(outDir: String) -> Int64 {
+    let css = readFile("site/card.css")
+    let js = readFile("site/card.js")
+    return match css {
+        Ok(style) => match js {
+            Ok(script) => emit("\{outDir}/cards.html", cardSheet(cards(), style, script)),
+            Err(why) => failed("site/card.js", why),
+        },
+        Err(why) => failed("site/card.css", why),
+    }
 }
 
 /// The cards go last, so `<meta charset>` stays inside the first 1024 bytes.
@@ -334,14 +373,12 @@ fn withoutSiteName(title: String) -> String {
     return title.substring(0, at)
 }
 
-fn linkedData(path: String, kind: String, title: String, description: String, url: String) -> String {
-    let name = decodeEntities(title)
-    let about = decodeEntities(description)
+fn linkedData(path: String, card: Card) -> String {
     let mut fields: Array<JsonField> = []
     if path == rootPath() {
-        fields = [JsonField { key: "@context", value: JStr("https://schema.org") }, JsonField { key: "@type", value: JStr("SoftwareApplication") }, JsonField { key: "name", value: JStr(name) }, JsonField { key: "description", value: JStr(about) }, JsonField { key: "url", value: JStr(url.copy()) }, JsonField { key: "applicationCategory", value: JStr("DeveloperApplication") }]
-    } else if kind == "article" {
-        fields = [JsonField { key: "@context", value: JStr("https://schema.org") }, JsonField { key: "@type", value: JStr("TechArticle") }, JsonField { key: "headline", value: JStr(name) }, JsonField { key: "description", value: JStr(about) }, JsonField { key: "url", value: JStr(url.copy()) }, JsonField { key: "inLanguage", value: JStr("en") }]
+        fields = [JsonField { key: "@context", value: JStr("https://schema.org") }, JsonField { key: "@type", value: JStr("SoftwareApplication") }, JsonField { key: "name", value: JStr(card.title.copy()) }, JsonField { key: "description", value: JStr(card.blurb.copy()) }, JsonField { key: "url", value: JStr(card.url.copy()) }, JsonField { key: "image", value: JStr(imageUrl(card)) }, JsonField { key: "applicationCategory", value: JStr("DeveloperApplication") }]
+    } else if card.kind == "article" {
+        fields = [JsonField { key: "@context", value: JStr("https://schema.org") }, JsonField { key: "@type", value: JStr("TechArticle") }, JsonField { key: "headline", value: JStr(card.title.copy()) }, JsonField { key: "description", value: JStr(card.blurb.copy()) }, JsonField { key: "url", value: JStr(card.url.copy()) }, JsonField { key: "image", value: JStr(imageUrl(card)) }, JsonField { key: "inLanguage", value: JStr("en") }]
     }
     if fields.length == 0 {
         return ""
@@ -598,6 +635,7 @@ fn main() -> Int64 {
     }
     failures = failures + writeIndex(outDir)
     failures = failures + writeFeed(outDir)
+    failures = failures + writeCards(outDir)
     if failures > 0 {
         print("export failed: \{failures} file(s)")
         return 1
@@ -975,11 +1013,12 @@ test "every page says what it is to a crawler, and no two pages say the same" {
     let mut websites = 0
     for path in sitePaths() {
         let doc = publishedDocument(path)
-        if redirectTarget(path).byteLength > 0 {
-            assert(!doc.contains("og:title"))
+        let to = redirectTarget(path)
+        if to.byteLength > 0 {
+            assert(doc.contains(headHtml(cardTags(cardOf(renderedBody(to), to)))))
             continue
         }
-        let kind = if isIndex(path) { "website" } else { "article" }
+        let kind = kindOf(path)
         if isIndex(path) {
             websites = websites + 1
         }
@@ -992,7 +1031,9 @@ test "every page says what it is to a crawler, and no two pages say the same" {
         assert(doc.contains("<meta property=\"og:type\" content=\"\{kind}\">"))
         assert(doc.contains("<meta property=\"og:title\" content=\"\{title}\">"))
         assert(doc.contains("<meta property=\"og:description\" content=\"\{blurb}\">"))
-        assert(doc.contains("<meta name=\"twitter:card\" content=\"summary\">"))
+        assert(doc.contains("<meta name=\"twitter:card\" content=\"summary_large_image\">"))
+        assert(doc.contains("<meta property=\"og:image\" content=\"\{imageUrl(cardOf(doc, path))}\">"))
+        assert(plateOf(path).body.byteLength > 0)
         assert(doc.contains("<meta name=\"twitter:title\" content=\"\{title}\">"))
         assert(doc.contains("<meta name=\"twitter:description\" content=\"\{blurb}\">"))
         assert(doc.contains("<meta name=\"theme-color\" media=\"(prefers-color-scheme: dark)\""))

@@ -36,7 +36,7 @@ export type Block = { id: String, lines: Array<String>, export output: String, p
 
 export type Section = { export anchor: String, export heading: String, export prose: Array<String>, export blocks: Array<String>, specs: String }
 
-export type Chapter = { area: String, group: String, export slug: String, export title: String, export lede: String, export sections: Array<Section> }
+export type Chapter = { export area: String, group: String, export slug: String, export title: String, export lede: String, export sections: Array<Section> }
 
 fn blockOutput(id: String) -> String {
     if id == "arrays" { return gArrays.demo() }

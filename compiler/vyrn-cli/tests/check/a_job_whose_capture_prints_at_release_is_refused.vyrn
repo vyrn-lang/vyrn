@@ -1,0 +1,18 @@
+import { print } from "std/io"
+import { parMap } from "std/par"
+
+type Pool = { slots: Array<Int64> }
+
+impl Owned for Pool {
+    fn release(consume self) {
+        print("pool released")
+        let slots = consume self.slots
+        drop slots
+    }
+}
+
+fn main() -> Int64 {
+    let p = Pool { slots: [1, 2] }
+    let xs: Array<Int64> = [1, 2]
+    return parMap(xs, x -> x + p.slots[1]).length
+}
