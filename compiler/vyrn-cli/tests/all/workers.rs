@@ -62,7 +62,13 @@ fn the_same_at_any_count(name: &str) -> (Outcome, usize) {
 /// `std/par`, and every reducing form equals its sequential loop.
 #[test]
 fn a_program_prints_the_same_at_any_number_of_workers() {
-    for name in ["values.vyrn", "recursive.vyrn", "nested.vyrn", "forms.vyrn"] {
+    for name in [
+        "values.vyrn",
+        "recursive.vyrn",
+        "nested.vyrn",
+        "forms.vyrn",
+        "again.vyrn",
+    ] {
         let (one, jobs) = the_same_at_any_count(name);
         assert_eq!((one.code, norm(&one.stderr)), (0, String::new()), "{name}");
         assert!(jobs > 0, "{name}: no worker ran a job");
