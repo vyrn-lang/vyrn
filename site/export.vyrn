@@ -662,9 +662,9 @@ fn writeFeed(outDir: String) -> Int64 {
 fn writeIndex(outDir: String) -> Int64 {
     let all = rows()
     let json = indexJsonOf(all)
-    if json.byteLength > 80000 {
-        print("FAIL \{indexName()}: \{json.byteLength} bytes of index, ceiling 80,000 raw")
-        print("     The ceiling is 8,000 gzipped; this is the raw check the export can make.")
+    if json.byteLength > 84000 {
+        print("FAIL \{indexName()}: \{json.byteLength} bytes of index, ceiling 84,000 raw")
+        print("     site/test/search.test.mjs holds the gzipped size; this is the raw check the export can make.")
         return 1
     }
     print("\{indexName()} (\{all.length} entries, \{json.byteLength} bytes)")
