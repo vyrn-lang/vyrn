@@ -893,11 +893,14 @@ gen fn jsonVariantsBody(t: TypeArg, i: Int64) -> Code {
     let mut tags = vyrn""
     let mut nullary = false
     let mut arms: Array<Code> = []
+    let mut k = 0
     for m in n.members {
+        let tag = t.nodes[i].ctors[k]
+        k = k + 1
         expected = expected + (if expected == "" { "one of `" } else { ", `" }) + m.name + "`"
-        if jsonBare(t, m) {
+        if jsonBare(t, m, n.kind == "cases") {
             nullary = true
-            let bare = if m.args.length == 0 { vyrn"\{name(m.name)}" } else { vyrn"\{name(m.name)} {}" }
+            let bare = if m.args.length == 0 { tag } else { vyrn"\{tag} {}" }
             tags = tags + vyrn"""
                 if tag == \{m.name} {
                     out.push(\{bare})
@@ -908,7 +911,7 @@ gen fn jsonVariantsBody(t: TypeArg, i: Int64) -> Code {
         } else {
             let payload = vyrn"""
                 hit = true
-                \{jsonPayloadArm(t, m, n.kind == "cases")}
+                \{jsonPayloadArm(t, m, tag, n.kind == "cases")}
                 """
             arms.push(arm(vyrn"key == \{m.name}", payload))
         }
@@ -966,22 +969,21 @@ gen fn jsonVariantsBody(t: TypeArg, i: Int64) -> Code {
 }
 
 /// Whether a sum's member is written as its name alone: it carries nothing, or
-/// a record with no field.
-gen fn jsonBare(t: TypeArg, m: TypeMember) -> Bool {
+/// is a `union`'s record with no field.
+gen fn jsonBare(t: TypeArg, m: TypeMember, union: Bool) -> Bool {
     if m.args.length != 1 {
         return m.args.length == 0
     }
     let n = t.nodes[m.args[0]].shape
-    return n.kind == "record" && n.members.length == 0 && m.name == n.spelling
+    return union && n.kind == "record" && n.members.length == 0
 }
 
 /// One payload variant's arm, decoding at `path.Tag` and a tuple's members at
 /// `path.Tag[i]`, with Issues into `late`. The record a `union` names is the
 /// member itself. A tuple's arity is checked once the
 /// array is read; its members' Issues count only when the arity holds, so they
-/// wait in `el`.
-gen fn jsonPayloadArm(t: TypeArg, m: TypeMember, union: Bool) -> Code {
-    let tag = name(m.name)
+/// wait in `el`. `tag` is the variant's constructor.
+gen fn jsonPayloadArm(t: TypeArg, m: TypeMember, tag: Code, union: Bool) -> Code {
     if m.args.length == 1 {
         let made = if union { vyrn"a0" } else { vyrn"\{tag}(a0)" }
         return vyrn"""

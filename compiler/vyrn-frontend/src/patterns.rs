@@ -8,7 +8,8 @@
 //! the source's order, and a value is read once.
 //!
 //! No type is known here and none is needed: a variant's name is unique in its
-//! enum, so two patterns test one variant where their last names are equal. The
+//! enum, so two patterns test one variant where their last names are equal, and
+//! `a.Dup` and `b.Dup` are the records of two modules that one union holds. The
 //! core asks of each `match` this makes whether its arms take every variant, as
 //! of one the source wrote. A binder or `_` never stands for the variants a
 //! `match` leaves out, so a missing one is refused by name.
@@ -263,11 +264,26 @@ struct Row {
 }
 
 /// What a row tests a part for: two rows go on together where theirs are equal.
-#[derive(Clone, PartialEq)]
+#[derive(Clone)]
 enum Head {
-    /// A variant's own name, and how many payloads it is written over.
+    /// A variant's name, and how many payloads it is written over.
     Variant(String, usize),
     Literal(Literal),
+}
+
+/// `a.Dup` and `b.Dup` are records of two modules; a bare `Dup` beside one of
+/// them is the same as it.
+impl PartialEq for Head {
+    fn eq(&self, other: &Head) -> bool {
+        match (self, other) {
+            (Head::Variant(a, n), Head::Variant(b, m)) => {
+                let bare = |s: &str| !s.contains('.');
+                n == m && (a == b || last(a) == last(b) && (bare(a) || bare(b)))
+            }
+            (Head::Literal(a), Head::Literal(b)) => a == b,
+            _ => false,
+        }
+    }
 }
 
 struct Tree<'a> {
@@ -383,7 +399,7 @@ impl Tree<'_> {
             _ => None,
         };
         let key = |r: &Row| match r.tests.iter().find(|(p, _)| p == part) {
-            Some((_, Pat::Variant(n, k, _))) => Some(Head::Variant(last(n).to_string(), k.len())),
+            Some((_, Pat::Variant(n, k, _))) => Some(Head::Variant(n.to_string(), k.len())),
             Some((_, Pat::Literal(l, _))) => Some(Head::Literal(l.clone())),
             _ => None,
         };
@@ -420,8 +436,8 @@ impl Tree<'_> {
             });
             let slots = slots.collect::<Vec<_>>().join(", ");
             let (made, literal) = match head {
-                Head::Variant(name, 0) => (name, None),
-                Head::Variant(name, _) => (format!("{name}({slots})"), None),
+                Head::Variant(name, 0) => (into_last(name), None),
+                Head::Variant(name, _) => (format!("{}({slots})", last(&name)), None),
                 Head::Literal(l) => (l.to_string(), Some(l)),
             };
             let seen = seen.replacen(&format!("{part}@"), &made, 1);
@@ -534,4 +550,12 @@ fn within(seen: &str, part: &str) -> String {
 /// The variant a dotted name ends in.
 fn last(name: &str) -> &str {
     name.rsplit('.').next().unwrap_or(name)
+}
+
+/// [`last`] of a name held, which copies only a dotted one.
+fn into_last(name: String) -> String {
+    match name.rfind('.') {
+        Some(dot) => name[dot + 1..].to_string(),
+        None => name,
+    }
 }

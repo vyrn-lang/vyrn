@@ -1011,6 +1011,10 @@ fn judged(facts: &NodeTypes<'_>, own: &Ownership, sp: &Speech, islanded: bool) -
                     rule!(NoField, ty, field)
                 }
                 ref t if t.is_string() && field == prelude::LENGTH => rule!(StringLength),
+                Type::Enum(_) => {
+                    let ty = sp.ty(recorded(expr)?).to_string();
+                    rule!(FieldOnSum, field, ty)
+                }
                 other => {
                     let ([other], []) = sp.say([&other], []);
                     rule!(FieldOnNonRecord, field, other)
@@ -1673,6 +1677,9 @@ fn seeded<'a>(
                 .collect();
             b.body.implied_fns = implied_fns(program, &implied, &needs);
             b.body.called = called_posts(program, b.proto.types(), &b.body);
+            if !f.proof.is_empty() || b.body.bounded || program.proved.contains(&b.body.file) {
+                b.body.ensured = ensured(program, b.proto.types(), &b.body);
+            }
             let before = program.orders.name(vyrn_frontend::order::Known::Before);
             b.body.before = before.map(str::to_string);
             let name = b.body.spelled(&f.name).to_string();
@@ -2054,6 +2061,7 @@ impl<'a> Builder<'a> {
                 post: Vec::new(),
                 bounded: false,
                 called: Vec::new(),
+                ensured: Vec::new(),
                 implied: Vec::new(),
                 needs: Vec::new(),
                 requires: Vec::new(),
@@ -3968,6 +3976,10 @@ impl<'a> Builder<'a> {
             Type::Record(_) => {
                 let ty = sp.ty(ty).to_string();
                 rule!(NoField, ty, field)
+            }
+            Type::Enum(_) => {
+                let ty = sp.ty(ty).to_string();
+                rule!(FieldOnSum, field, ty)
             }
             other => {
                 let ([other], []) = sp.say([&other], []);
@@ -6157,7 +6169,7 @@ impl<'a> Builder<'a> {
             (Some(Some(l)), None) => rule!(MissingLiteral, v = within(m, &l.to_string())),
             (None, None) => {
                 let ([sty], []) = self.body.speech().say([sty], []);
-                rule!(MatchOpen, sty)
+                rule!(MatchOpen, sty, v = within(m, "_"))
             }
             (Some(None), None) | (None, Some(_)) => return,
         };
@@ -7316,7 +7328,10 @@ impl<'a> Builder<'a> {
         line: usize,
         out: &mut Vec<St>,
     ) -> Result<Val, Gap> {
-        let rhs = self.call(name, &[], line, Some(ty.clone()), None, out)?;
+        let rhs = match vyrn_frontend::types::is_union(&ty, self.proto.types()) {
+            true => case_value(name, Vec::new(), &ty),
+            false => self.call(name, &[], line, Some(ty.clone()), None, out)?,
+        };
         let t = self.name("@nullary", ty, false, line);
         self.body.names[t.index()].borrow = false;
         self.body.names[t.index()].not_owned = Some(NotOwned::Static);
@@ -7425,6 +7440,7 @@ impl<'a> Builder<'a> {
                 post: Vec::new(),
                 bounded: false,
                 called: Vec::new(),
+                ensured: Vec::new(),
                 implied: Vec::new(),
                 needs: Vec::new(),
                 requires: Vec::new(),
@@ -10791,6 +10807,47 @@ fn called_posts(
     out
 }
 
+/// The result clause of each declared function `body` calls, at each call's
+/// type arguments ([`Body::ensured`]).
+fn ensured(
+    program: &Program,
+    decls: &HashMap<String, TypeDecl>,
+    body: &Body,
+) -> Vec<vyrn_frontend::core::Ensured> {
+    let mut out: Vec<vyrn_frontend::core::Ensured> = Vec::new();
+    for (s, _) in rows(&body.stmts) {
+        let (St::Let(_, rhs) | St::Do { rhs, .. }) = s else {
+            continue;
+        };
+        let Rhs::Call {
+            kind: Callee::Fn(g),
+            solved,
+            ..
+        } = rhs
+        else {
+            continue;
+        };
+        if out.iter().any(|e| e.id == *g && e.solved == *solved) {
+            continue;
+        }
+        let Some(f) = (program.functions.get(g.index())).filter(|f| f.ret_clause.is_some()) else {
+            continue;
+        };
+        let arg = |tp: &str| solved.iter().find_map(|(n, b)| (n == tp).then_some(b));
+        if vyrn_frontend::proved::unmet(program, f, &arg).is_some() {
+            continue;
+        }
+        if let Ok(Some(clause)) = Ensures::of(f, decls, &program.orders, &f.name) {
+            out.push(vyrn_frontend::core::Ensured {
+                id: *g,
+                solved: solved.clone(),
+                clause,
+            });
+        }
+    }
+    out
+}
+
 /// The result clauses of the declared functions the frames of `body` call,
 /// which a demanded walk reads ([`crate::elide::Summaries::declared`]).
 fn declared(program: &Program, own: &Ownership, body: &Body) -> crate::elide::Summaries {
@@ -10951,12 +11008,16 @@ fn spoken_fn(top: &Body) -> String {
 
 /// The keys of the modules outside the root's: each a module imports by a
 /// `std/` path, and each type's home, which no import names.
-pub(crate) fn std_keys(program: &Program) -> HashSet<&str> {
+pub(crate) fn std_modules(program: &Program) -> impl Iterator<Item = &str> {
     (program.spellings.paths.iter())
         .filter(|(_, p)| p.starts_with("std/"))
         .map(|((_, to), _)| to.as_str())
         .chain(program.homes.values().map(String::as_str))
-        .collect()
+}
+
+/// [`std_modules`], for a reader that asks for many.
+pub(crate) fn std_keys(program: &Program) -> HashSet<&str> {
+    std_modules(program).collect()
 }
 
 fn typed(
@@ -11112,26 +11173,28 @@ fn typed(
         let body = stated(program, own, top);
         match crate::vcgen::cases(&body, types, &f.proof) {
             Ok(()) => unshown.clear(),
-            // A proved module's proof that a sampled call breaks is refused
-            // with the call; a result clause that multiplies values keeps no
-            // check, so only this walk reaches it.
+            // A proof that a sampled call breaks is refused with the call; a
+            // result clause that multiplies values keeps no check, so only
+            // this walk reaches it.
             Err(why) => {
                 // The refusal is the proof's: a walk refusal the default
                 // tactics prove does not join it.
                 if !unshown.is_empty() && crate::vcgen::closes(&body, types) {
                     unshown.clear();
                 }
-                let d = match proved.then(|| crate::vcgen::refute(&body, types)).flatten() {
+                let d = match crate::vcgen::refute(&body, types) {
                     Some(r) => falsified(r),
                     None => {
-                        let rule = rule!(ProofUnproved, name = spoken_fn(top), why);
-                        Diagnostic::refusal(f.line, f.col, "check", rule).in_file(file.clone())
+                        let (line, col) = why.line.map_or((f.line, f.col), |l| (l, 0));
+                        let rule = rule!(ProofUnproved, name = spoken_fn(top), why = why.why);
+                        Diagnostic::refusal(line, col, "check", rule).in_file(file.clone())
                     }
                 };
                 let same =
                     |u: &(Diagnostic, Raises)| (u.0.line, &u.0.message) == (d.line, &d.message);
+                // First, so that it leads the walk's refusals of its line.
                 if !unshown.iter().any(same) {
-                    unshown.push((d, Raises::Result));
+                    unshown.insert(0, (d, Raises::Result));
                 }
             }
         }

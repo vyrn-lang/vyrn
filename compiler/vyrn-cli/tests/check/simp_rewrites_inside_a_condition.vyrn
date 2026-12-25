@@ -1,0 +1,33 @@
+// `simp` rewrites the condition of an `if` with the rest of it: the Bool that
+// decides it is a value like another.
+import { Nat, List } from "std/logic"
+
+fn pick(a: Nat, b: Nat) -> Nat { return if a == b { a } else { b } }
+
+fn count<T: Eq>(xs: List<T>, x: T) -> Nat {
+    return match xs {
+        Nil => Zero,
+        Cons(y, r) => if y == x { Succ(count(r, x)) } else { count(r, x) },
+    }
+}
+
+theorem picks(a: Nat, b: Nat, f: fn(Nat) -> Nat) where f(a) == b ==> pick(f(a), b) == b {
+    intro(h)
+    simp(pick, h)
+}
+
+theorem orders(a: Nat, b: Nat, c: Nat)
+where a == c ==> (if a < b { a } else { b }) == (if c < b { c } else { b })
+{
+    intro(h)
+    simp(h)
+}
+
+theorem counts<T: Eq>(xs: List<T>, x: T, y: T)
+where x == y ==> count(Cons(x, xs), y) == Succ(count(xs, y))
+{
+    intro(h)
+    simp(count, h)
+}
+
+fn main() -> Int64 { return 0 }

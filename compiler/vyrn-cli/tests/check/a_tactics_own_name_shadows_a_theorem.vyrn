@@ -1,0 +1,17 @@
+// A name a tactic introduces is the hypothesis, whatever theorem or function
+// the module declares by it.
+import { Nat } from "std/logic"
+
+theorem h(a: Nat) where a == a { rfl }
+
+fn e(a: Nat) -> Nat { return a }
+
+theorem overATheorem(t: Nat) where t == Zero ==> Zero == t { intro(h) rw(h) }
+theorem overAFunction(t: Nat) where t == Zero ==> Zero == t { intro(e) rw(e) }
+theorem inAnArm(t: Nat) where (t == Zero && t == t) ==> t == Zero {
+    intro(h)
+    cases h { intro(e, k) => exact e }
+}
+theorem noneIntroduced(t: Nat) where e(t) == t { simp(e) }
+
+fn main() -> Int64 { return 0 }

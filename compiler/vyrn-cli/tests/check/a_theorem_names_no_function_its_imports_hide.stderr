@@ -1,0 +1,1 @@
+a_theorem_names_no_function_its_imports_hide.vyrn:3:0: `grow` is not in scope: it was imported as `up`; use that name (or import `grow` too)

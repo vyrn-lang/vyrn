@@ -1,0 +1,7 @@
+// A namespace gives a claim and a tactic what its module exports.
+import { Nat } from "std/logic"
+import * as lib from "./a_theorem_names_a_function_as_its_module_imports_it_lib"
+
+theorem member(n: Nat) where lib.step(n) == Succ(n) { simp(lib.missing) }
+
+fn main() -> Int64 { return 0 }

@@ -1,0 +1,12 @@
+import { print } from "std/io"
+import { JsonField, JsonReader, Json } from "std/json"
+type U = JsonField | JsonReader
+fn show(u: U) -> String { return match u { JsonField(key, value) => key.copy(), JsonReader(src, n, pos, depth, err) => src.copy() } }
+fn main() -> Int64 {
+    let u: U = JsonField { key: "k", value: JNum("1") }
+    print(show(u))
+    print(toJson(u))
+    match fromJson<U>("{\"JsonField\":{\"key\":\"z\",\"value\":\"JNull\"}}") { Valid(v) => print(toJson(v)), Invalid(i) => print(i[0].message) }
+    print(jsonSchema<U>())
+    return 0
+}

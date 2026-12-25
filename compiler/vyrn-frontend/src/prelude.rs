@@ -2792,7 +2792,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
     }
 
     #[test]
-    fn the_prelude_declares_twenty_four_types_twenty_six_protocols_and_nothing_else() {
+    fn the_prelude_declares_twenty_three_types_twenty_six_protocols_and_nothing_else() {
         let names: Vec<&str> = type_decls().iter().map(|t| t.name.as_str()).collect();
         assert_eq!(
             names,
@@ -2801,7 +2801,6 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                 "Template",
                 "Issue",
                 "Validation",
-                "LoadResult",
                 "Schema",
                 "Origin",
                 "ParamInfo",
