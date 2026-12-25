@@ -48,6 +48,13 @@ examples/arm_continue.vyrn	skips	yes	no, its effect set is alloc
 examples/arm_continue.vyrn	stops	yes	no, its effect set is alloc
 examples/arm_continue.vyrn	direct	yes	no, its effect set is alloc
 examples/arm_continue.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/armhidesname.vyrn	build	yes	no, its effect set is alloc
+examples/armhidesname.vyrn	size	yes	no, it is recursive
+examples/armhidesname.vyrn	after	yes	no, `l` is List, not an integer, Float32, Bool or a read array of one
+examples/armhidesname.vyrn	read	yes	no, its effect set is alloc
+examples/armhidesname.vyrn	stored	yes	no, its effect set is alloc
+examples/armhidesname.vyrn	twice	yes	no, its effect set is alloc
+examples/armhidesname.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/arrays.vyrn	weekdayLetters	yes	no, its effect set is alloc
 examples/arrays.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/assoctype.vyrn	main	yes	no, its effect set is alloc, write-output

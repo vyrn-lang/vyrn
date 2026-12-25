@@ -5171,9 +5171,10 @@ impl<'a> Builder<'a> {
                 out.push(St::Let(t, Rhs::Take(place)));
                 out.push(St::Drop(t, at, 0, None));
             } else {
-                let holes =
-                    (!holes.is_empty()).then(|| holes.iter().map(|h| format!(".{h}")).collect());
-                out.push(St::Drop(n, at, 0, holes));
+                // The row's own set, even when empty: the name's is what some
+                // other edge took.
+                let holes = holes.iter().map(|h| format!(".{h}")).collect();
+                out.push(St::Drop(n, at, 0, Some(holes)));
             }
         }
         Ok(())
@@ -9316,7 +9317,15 @@ impl<'a> Builder<'a> {
             _ => {
                 let v = self.val(e, out)?;
                 match v {
-                    Val::Name(t) => {
+                    Val::Name(mut t) => {
+                        // `(consume s).n`: the receiver is a value of its own.
+                        // `s` may be stored to again, and then owes a release
+                        // the receiver's would stand for.
+                        if self.body.names[t.index()].binding.is_some() {
+                            let taken = self.temp(self.ty_of(e)?.into_owned(), e.line());
+                            out.push(St::Let(taken, Rhs::Val(v)));
+                            t = taken;
+                        }
                         if self.body.names[t.index()].releases {
                             self.frame.pending_receiver = Some((t, e.id(), mallocs(e)));
                         }

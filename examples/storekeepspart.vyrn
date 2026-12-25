@@ -66,5 +66,18 @@ fn main() -> Int64 {
         l = match l { End => End, Cons(h, t) => t }
         print("\{sum(l)}")
     }
+    // The whole old value is taken for the one field that moves on.
+    let mut c = Box { items: mk(3), name: "c\{1}" }
+    for i in 0..3 {
+        c = Box { items: mk(i), name: (consume c).name }
+        print("\{c.items.length} \{c.name}")
+    }
+    // One arm takes the whole value for a field, the other leaves it be.
+    for i in 0..2 {
+        let d = Box { items: mk(3), name: "d\{i}" }
+        let xs = match h { Full(items) => mk(i), Two(a, b) => (consume d).items }
+        h = Two(mk(1), mk(1))
+        print("\{xs.length}")
+    }
     return 0
 }
