@@ -1006,7 +1006,6 @@ them, and refuses a link that leads nowhere and two pages with one title or
 description.
 
 ```
-mkdir -p out/docs/std out/guide out/web out/tooling out/explore
 python3 scripts/site-history.py > site/data/history.json
 python3 scripts/site-demo.py --vyrn compiler/target/release/vyrn > site/data/demo.json
 compiler/target/release/vyrn run site/export.vyrn out
@@ -1014,9 +1013,8 @@ node scripts/site-cards.mjs out
 node --test "site/test/*.test.mjs"
 ```
 
-The export cannot create directories or spawn processes, so the caller makes
-the directories and the scripts record `history.json` and `demo.json`; the
-export refuses to publish without them. `site/release.txt` holds the newest
+The export cannot spawn processes, so the scripts record `history.json` and
+`demo.json`; the export refuses to publish without them. `site/release.txt` holds the newest
 published tag. The node tests serve `out/` under a path prefix and fetch every
 page and link.
 

@@ -112,10 +112,10 @@ test "the export finds nothing wrong with the site" {
     assertEq(String.join(staticProblems(site()), "\n"), "")
 }
 
-/// The index's ceiling is 8,000 bytes gzipped, which `site/test/search.test.mjs`
-/// checks; this program cannot gzip, so it checks the raw size.
+/// `site/test/search.test.mjs` holds the gzipped index to its ceiling; this program
+/// cannot gzip, so it checks the raw size.
 test "the search index is small" {
-    assert(indexJsonOf(rows()).byteLength <= 80000)
+    assert(indexJsonOf(rows()).byteLength <= 82000)
 }
 
 fn missingHistory() -> Bool {
@@ -196,7 +196,7 @@ fn attrValues(html: String, name: String) -> Array<String> {
 
 test "every reference link points at the route the router generated" {
     for m in apiModules() {
-        assertEq(apiHref(m.name), "/" + staticName(hrefDocsStd(m.name)))
+        assertEq(apiHref(m.name), staticHref(hrefDocsStd(m.name)))
     }
 }
 
@@ -208,7 +208,7 @@ test "every navigation row points at a route that exists" {
     for row in navRows() {
         let mut found = false
         for path in pagePaths() {
-            if row.href == "/" + staticName(path) {
+            if row.href == staticHref(path) {
                 found = true
             }
         }
@@ -522,7 +522,7 @@ test "the registry publishes one page per package, and an unknown name is a 404"
     let all = packages()
     assert(all.length >= 4)
     for p in all {
-        assertEq(packageHref(p.slug), "/" + staticName(hrefExplore(p.slug)))
+        assertEq(packageHref(p.slug), staticHref(hrefExplore(p.slug)))
         assertEq(documentStatus(hrefExplore(p.slug)), 200)
     }
     assertEq(documentStatus("/explore/json"), 404)

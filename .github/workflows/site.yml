@@ -97,9 +97,6 @@ jobs:
               grep -v '^#' site/release.txt ;;
           esac
 
-      - name: The output directories
-        run: mkdir -p out/docs/std out/guide out/web out/tooling out/explore
-
       - name: The native route's two tools, for programs outside this checkout
         run: |
           set -eu
