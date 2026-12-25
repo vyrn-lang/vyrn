@@ -197,7 +197,7 @@ The verification is stable. Every example that is meant to run runs as wasm and 
 - [`docs/api/`](docs/api/) is the generated reference for the standard library, and CI fails if it drifts from [`std/`](std/).
 - [`ROADMAP.md`](ROADMAP.md) lists the open work and what blocks each item.
 - [`editor/vscode/`](editor/vscode/) is the VS Code extension. Every release publishes it as a `.vsix`.
-- Not in v1: higher-kinded types, dependent types, macros and class inheritance.
+- Not in v1: macros, class inheritance, and dependent types in run-time code. Theorems have them, in the logic ([language.md](docs/language.md#proofs)).
 
 ## License
 
