@@ -5,3 +5,4 @@ extern fn	0
 empty std body	1
 noBody stub	0
 postulated clause	10
+intrinsic theorem	1
