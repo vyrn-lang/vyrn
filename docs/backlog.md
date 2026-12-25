@@ -7,7 +7,6 @@ Each item was checked against main at cbe254f on 2026-12-17, with `vyrn` built f
 ## Language
 
 - `for i in a..b`. Open: `for i in 0..10 { }` is refused with "expected LBrace, found `..`".
-- Literal arms and or-patterns in `match`. Open: an arm `1 | 2 => 10` is refused with "expected identifier, found `1`", and the arms after it with two more refusals.
 - Typed lambda parameters. Open: `ap((x: Int64) -> x + 1)` is refused with "expected RParen, found `:`".
 - A block lambda passed to a generic parameter. Open: `ap(x -> { let y = x * 2 return y })`, with `fn ap<R>(f: fn(Int64) -> R) -> R`, is refused with "cannot infer the return type of a block-bodied lambda passed to a generic `fn` parameter".
 - `==` on records and enums. Open: `p == q` over `type P = { a: Int64, b: String }`, and `x == B` over `type E = enum { A(Int64), B }`, are refused without an `impl Eq`. Blocked by a decision: derive `Eq` by structure, or keep it written.

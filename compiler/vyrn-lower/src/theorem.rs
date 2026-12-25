@@ -2694,6 +2694,19 @@ impl<'a> Elab<'a> {
         Ok(ctors.iter().copied().zip(names).collect())
     }
 
+    /// The constructors of an inductive no Vyrn source declares, such as `Bool`,
+    /// each by the last part of its own name.
+    fn own_ctors(&self, ind: Name) -> Vec<(Name, String)> {
+        let Some(Kind::Inductive { ctors, .. }) = self.env.get(ind).map(|c| &c.kind) else {
+            return Vec::new();
+        };
+        let short = |c: &Name| {
+            let name = self.env.store.show_name(*c);
+            (*c, name.rsplit('.').next().unwrap_or(&name).to_string())
+        };
+        ctors.iter().map(short).collect()
+    }
+
     /// The level `u` of the type `ty : Type u`.
     fn universe(&mut self, ty: ExprId) -> Res<LevelId> {
         let l = self.sort_level(ty)?;
@@ -3097,7 +3110,17 @@ impl<'a> Elab<'a> {
         let Some(Kind::Inductive { .. }) = self.env.get(ind).map(|c| &c.kind) else {
             return Err(format!("`{x}`'s type is no inductive"));
         };
-        let ctors = self.variants(ind)?;
+        let ctors = match self.types.contains_key(&ind) {
+            true => self.variants(ind)?,
+            false => self.own_ctors(ind),
+        };
+        // A `Bool`'s literals are its constructors; no other type's are.
+        if let Some(l) = (arms.iter()).find_map(|a| match &a.pattern {
+            ast::Pattern::Literals(ls, _) => ls.iter().find(|l| !l.is_of(&Type::Bool)),
+            _ => None,
+        }) {
+            return Err(format!("the logic matches constructors, and `{l}` is none"));
+        }
         let ils = self.env.store.levels(ils).to_vec();
         let target = self.s().bind(true, &gen, ret);
         let level = self.sort_level(target)?;
@@ -3108,8 +3131,15 @@ impl<'a> Elab<'a> {
         for (k, short) in ctors {
             // The arm of the constructor, else the arm of every other.
             let arm = (arms.iter())
-                .find(|a| matches!(&a.pattern, ast::Pattern::Variant(v, ..) if *v == short))
-                .or_else(|| (arms.iter()).find(|a| a.pattern == ast::Pattern::Other))
+                .find(|a| match &a.pattern {
+                    ast::Pattern::Variant(v, ..) => *v == short,
+                    ast::Pattern::Literals(ls, _) => ls.iter().any(|l| l.to_string() == short),
+                    _ => false,
+                })
+                .or_else(|| {
+                    (arms.iter())
+                        .find(|a| matches!(a.pattern, ast::Pattern::Wild(_) | ast::Pattern::Other))
+                })
                 .ok_or_else(|| format!("no arm matches `{short}`"))?;
             let binders = match &arm.pattern {
                 ast::Pattern::Variant(_, binders, _) => &binders[..],
