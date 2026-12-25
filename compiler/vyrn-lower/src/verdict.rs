@@ -562,7 +562,7 @@ impl Graph<'_> {
                         Err(_) => Err(called(c)),
                     })
                 };
-                out[i] = match world.state_use(id).map(|u| u.effects) {
+                out[i] = match world.state_use(id).map(|u| done(u.effects)) {
                     Some(e) if !e.is_pure() => Err(Unfit::Effects(Some(e))),
                     None => Err(Unfit::Effects(None)),
                     Some(_) if causes[i].is_some() => Err(Unfit::Traps),
@@ -572,13 +572,19 @@ impl Graph<'_> {
                             Rules::Kernel(_) => inexact(world, b).map_or(Ok(f), Err),
                             Rules::Erased => Ok(f),
                         })
-                        .and_then(|f| unfit_loop(b).map_or(Ok(f), Err))
+                        .and_then(|f| unbounded_loop(b).map_or(Ok(f), |l| Err(Unfit::Loop(l))))
                         .and_then(callees),
                 };
             }
         }
         out
     }
+}
+
+/// `e` without `unbounded`, which a frame's own loops and cycles answer for after
+/// elision, with their line.
+fn done(e: Effects) -> Effects {
+    e.minus(Effects::of(vyrn_frontend::effects::Effect::Unbounded))
 }
 
 /// The calls the emitter removes: each call row for its effect into a
@@ -644,7 +650,7 @@ pub fn erased(program: &Program, world: &World) -> Erased {
     let mut at = HashMap::new();
     let mut tops = Vec::new();
     for f in called {
-        let local = match world.state_use(f).map(|u| u.effects) {
+        let local = match world.state_use(f).map(|u| done(u.effects)) {
             Some(e) if !e.is_pure() => Some(Unfit::Effects(Some(e))),
             None => Some(Unfit::Effects(None)),
             Some(_) => unfit_param(program, world, f),
@@ -792,14 +798,14 @@ pub fn result(program: &Program, world: &World, id: FnId) -> Option<Type> {
 /// The first loop of `b` that may not end, at its first line: no counter
 /// loop, and no measure. A measure ends its loop: the typed judgment refuses
 /// a program whose measure the demanded walk does not prove.
-fn unfit_loop(b: &Body) -> Option<Unfit> {
+pub(crate) fn unbounded_loop(b: &Body) -> Option<usize> {
     let measured = |i: &Option<Box<Invariant>>| i.as_ref().is_some_and(|i| i.measure.is_some());
     rows(&b.stmts).find_map(|(s, _)| match s {
         St::Loop {
             body, invariant, ..
         } if !measured(invariant) && !crate::elide::counter_loop(body, &b.names) => {
             let line = rows(body).find_map(|(s, _)| line_of(s, b));
-            Some(Unfit::Loop(line.unwrap_or(0)))
+            Some(line.unwrap_or(0))
         }
         _ => None,
     })

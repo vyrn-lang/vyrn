@@ -39,6 +39,7 @@ compiler/vyrn-cli/tests/check/a_bound_asks_for_the_defaults_of_what_it_requires.
 compiler/vyrn-cli/tests/check/a_bound_fixes_what_its_protocol_declares.vyrn	0	cbf29ce484222325	20	16	81b731e0625101a7
 compiler/vyrn-cli/tests/check/a_bound_reads_an_associated_types_default_and_an_impl_must_have_it.vyrn	0	cbf29ce484222325	20	18	7ab52b0ac6b400a7
 compiler/vyrn-cli/tests/check/a_bound_that_fixes_a_type_keeps_its_rule.vyrn	0	cbf29ce484222325	20	17	f3fe8c2d0ef25e51
+compiler/vyrn-cli/tests/check/a_bound_without_unbounded_takes_no_endless_loop.vyrn	0	cbf29ce484222325	20	17	0f7e963a12c736f8
 compiler/vyrn-cli/tests/check/a_bounded_receiver_cannot_dispatch_a_projection.vyrn	0	cbf29ce484222325	20	17	6c588546e0dfa718
 compiler/vyrn-cli/tests/check/a_bounds_fixed_types_type_the_operator.vyrn	0	cbf29ce484222325	20	16	8485e8007f8c0a7e
 compiler/vyrn-cli/tests/check/a_braced_enum_takes_a_trailing_comma.vyrn	0	cbf29ce484222325	20	15	df0f6fef82169420
@@ -1235,7 +1236,7 @@ compiler/vyrn-cli/tests/fetch/roundtrip.vyrn	0	cbf29ce484222325	20	17	a79e7e71ee
 compiler/vyrn-cli/tests/fetch/tls.vyrn	0	cbf29ce484222325	20	17	44734161f2ad56e3
 compiler/vyrn-cli/tests/gpu/fills.vyrn	0	cbf29ce484222325	20	17	ae4d3399e8139340
 compiler/vyrn-cli/tests/gpu/floats.vyrn	0	cbf29ce484222325	20	16	19f6824846ba72df
-compiler/vyrn-cli/tests/gpu/speed.vyrn	0	cbf29ce484222325	20	17	4396de860c0b7aaa
+compiler/vyrn-cli/tests/gpu/speed.vyrn	0	cbf29ce484222325	20	16	347422bda0f3e63b
 compiler/vyrn-cli/tests/proved/core/bad.vyrn	0	cbf29ce484222325	20	16	e608e9693e3a17ce
 compiler/vyrn-cli/tests/proved/core/belowbad.vyrn	0	cbf29ce484222325	20	20	e1a54e560984f734
 compiler/vyrn-cli/tests/proved/core/bytebad.vyrn	0	cbf29ce484222325	20	19	26f3e26388b643ee
@@ -2224,7 +2225,7 @@ std/openapi.vyrn	0	cbf29ce484222325	20	19	34ec0f22d11bba60
 std/option.vyrn	0	cbf29ce484222325	20	16	b894b6e08365464b
 std/order.vyrn	0	cbf29ce484222325	20	13	ecff3fe1c1596d5d
 std/packed.vyrn	0	cbf29ce484222325	20	17	b63a35e79c73093c
-std/par.vyrn	0	cbf29ce484222325	20	20	d955bf939a2cf125
+std/par.vyrn	0	cbf29ce484222325	20	18	f691fdc26e8cb8f0
 std/random.vyrn	0	cbf29ce484222325	20	18	5ed3c66504d26eb3
 std/regex.vyrn	0	cbf29ce484222325	20	18	06090bece820500d
 std/result.vyrn	0	cbf29ce484222325	20	17	02ec8d45d1b5dd15

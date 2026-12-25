@@ -50,10 +50,14 @@ pub enum Effect {
     /// An outbound request is made, and the task waits for its reply
     /// ([`Effect::set`]).
     Net,
+    /// Nothing bounds how long the function runs: a loop that is no counter loop
+    /// and states no measure, or a function that calls itself. No atom: the
+    /// judgment finds it.
+    Unbounded,
 }
 
 impl Effect {
-    pub const ALL: [Effect; 18] = [
+    pub const ALL: [Effect; 19] = [
         Effect::Alloc,
         Effect::ReadInput,
         Effect::WriteOutput,
@@ -72,6 +76,7 @@ impl Effect {
         Effect::GenOnly,
         Effect::Waits,
         Effect::Net,
+        Effect::Unbounded,
     ];
 
     /// The name the table and every printout use.
@@ -95,6 +100,7 @@ impl Effect {
             Effect::GenOnly => "gen-only",
             Effect::Waits => "waits",
             Effect::Net => "net",
+            Effect::Unbounded => "unbounded",
         }
     }
 
@@ -119,6 +125,7 @@ impl Effect {
             Effect::GenOnly => "reads the compiler's state",
             Effect::Waits => "waits",
             Effect::Net => "makes an outbound request",
+            Effect::Unbounded => "loops with no bound",
         }
     }
 
@@ -272,9 +279,12 @@ impl Effect {
     /// where the bytes the key holds do not.
     pub fn gen(self) -> bool {
         match self {
-            Effect::Alloc | Effect::FsRead | Effect::FsList | Effect::Trap | Effect::GenOnly => {
-                true
-            }
+            Effect::Alloc
+            | Effect::FsRead
+            | Effect::FsList
+            | Effect::Trap
+            | Effect::GenOnly
+            | Effect::Unbounded => true,
             Effect::ReadInput
             | Effect::WriteOutput
             | Effect::FsWrite

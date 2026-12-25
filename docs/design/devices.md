@@ -56,10 +56,11 @@ a lambda:
   types.
 - `Device` as a `Kernels`: `impl Kernels for Device {}` gives it each member's own
   `fill` (`examples/unionimpls.vyrn`). Written that day for this.
-- A bound on a `fn` parameter exists, `effects alloc + trap`. It has no word for
-  an unbounded loop, and by its rule a failed check, such as an index out of
-  bounds, is no effect. A protocol's member cannot state such a bound: its
-  signature keeps the parameter's type alone.
+- A bound on a `fn` parameter: `effects trap` admits no allocation, no I/O, no
+  module state and no unbounded loop, and its refusal names the chain of calls.
+  By its rule a failed check, such as an index out of bounds, is no effect. A
+  protocol's member cannot state such a bound: its signature keeps the
+  parameter's type alone.
 
 ## Open
 

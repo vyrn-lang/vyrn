@@ -103,6 +103,8 @@ pub struct Judged<'a> {
     bounds: Vec<Vec<Result<usize, Effects>>>,
     /// Per body, the bodies a call into it may run, sorted.
     edges: Vec<Vec<usize>>,
+    /// Per body, whether it can call itself.
+    cyclic: Vec<bool>,
     /// Every callee the calls resolved to, once.
     callees: Vec<Callee<'a>>,
     /// Per callee, whether a call to it may store into any global.
@@ -127,6 +129,9 @@ impl Sources<'_> {
     /// The line of the first of frame `j`'s own statements with the effect `e`.
     fn own_line(&self, j: usize, e: Effect) -> Option<usize> {
         let b = self.bodies.get(j)?;
+        if e == Effect::Unbounded {
+            return crate::verdict::unbounded_loop(b).filter(|l| *l > 0);
+        }
         let mut w = Walk::new(b, self.decls);
         let mut last = None;
         for (s, _) in rows(&b.stmts) {
@@ -354,11 +359,14 @@ impl Judged<'_> {
         type Step<'c> = (usize, usize, Option<&'c Call>);
         let mut met: Vec<(usize, Option<Step>)> = own(k).into_iter().map(|j| (j, None)).collect();
         let mut at = 0;
-        let (line, via) = loop {
+        let (does, line, via) = loop {
             let &(j, _) = met.get(at)?;
             let f = self.frames[j];
             if f.own.has(e) {
-                break (src.own_line(j, e), None);
+                break (e.does(), src.own_line(j, e), None);
+            }
+            if e == Effect::Unbounded && self.cyclic[j] {
+                break ("is recursive", None, None);
             }
             let calls = || f.calls.iter().zip(&self.resolved[j]);
             let ends = calls().find(|(c, k)| {
@@ -367,7 +375,7 @@ impl Judged<'_> {
                 here && own(**k).is_empty()
             });
             if let Some((c, _)) = ends {
-                break (Some(c.line), Some(&c.callee));
+                break (e.does(), Some(c.line), Some(&c.callee));
             }
             let called =
                 calls().flat_map(|(c, k)| own(*k).into_iter().map(move |j| (j, c.line, Some(c))));
@@ -426,7 +434,7 @@ impl Judged<'_> {
             }
             out.extend([place(met[prev].0, line), text(", which")]);
         }
-        out.push(text(&format!(" {}", e.does())));
+        out.push(text(&format!(" {does}")));
         out.extend(line.map(|l| place(met[at].0, l)));
         if let Some(callee) = via {
             out.push(text(" via "));
@@ -686,6 +694,15 @@ pub fn judge<'a>(
         edges.push(to);
         resolved.push(ids);
     }
+    let mut cyclic = vec![false; frames.len()];
+    for comp in crate::fixpoint::components(&edges) {
+        if comp.len() > 1 || edges[comp[0]].contains(&comp[0]) {
+            for i in comp {
+                cyclic[i] = true;
+                own[i].0 = own[i].0.with(Effect::Unbounded);
+            }
+        }
+    }
     // Effect sets and the program's globals are finite, so the joins end. A task can
     // reach its forker, so the solve repeats until no forker grows.
     let solved = match forks.is_empty() {
@@ -727,6 +744,7 @@ pub fn judge<'a>(
         resolved,
         bounds,
         edges,
+        cyclic,
         callees,
         stores,
         solved,
@@ -758,6 +776,9 @@ fn walk<'a>(b: &'a Body, decls: &'a HashMap<String, TypeDecl>) -> Walk<'a> {
     let mut w = Walk::new(b, decls);
     w.out.bounds = b.bounds.clone();
     rows(&b.stmts).for_each(|(s, _)| w.stmt(s));
+    if crate::verdict::unbounded_loop(b).is_some() {
+        w.out.own = w.out.own.with(Effect::Unbounded);
+    }
     // A closure owns its captures where it outlives the frame that built it, and then
     // releases them.
     let owned = |i: &&NameInfo| !i.borrow || i.borrow_kind == Some(BorrowKind::Capture);

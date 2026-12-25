@@ -518,7 +518,7 @@ fn makeAdder(n: Int64) -> Transform {
 }
 ```
 
-A `fn` parameter may bound what the function given for it does: `f: fn(T) -> R effects alloc + trap`. The words are an `intrinsic fn`'s ([Host interop](#host-interop)), and `effects pure` admits none. Every call is checked against the effect judgment, whatever it gives: a named function, a lambda, a stored value or a parameter of its own. A capture whose release has effects counts, because the function's copies release it. A failed check, such as an index out of bounds or a broken rule, is no effect, so every bound admits it.
+A `fn` parameter may bound what the function given for it does: `f: fn(T) -> R effects alloc + trap`. The words are an `intrinsic fn`'s ([Host interop](#host-interop)), and `effects pure` admits none. Every call is checked against the effect judgment, whatever it gives: a named function, a lambda, a stored value or a parameter of its own. A capture whose release has effects counts, because the function's copies release it. A failed check, such as an index out of bounds or a broken rule, is no effect, so every bound admits it. `unbounded` is the effect of a loop that neither counts to a bound nor states `decreases(m)`, and of a function that can call itself, so a bound without the word takes only functions that end.
 
 ```vyrn
 fn twice(f: fn(Int64) -> Int64 effects alloc + trap, x: Int64) -> Int64 {
@@ -530,7 +530,7 @@ fn twice(f: fn(Int64) -> Int64 effects alloc + trap, x: Int64) -> Int64 {
 
 ### Running on several threads
 
-`std/par` runs functions on CPU threads. Each is ordinary Vyrn code whose `fn` parameters are bounded by `effects alloc + trap`, so the program prints what it would print on one thread.
+`std/par` runs functions on CPU threads. Each is ordinary Vyrn code whose `fn` parameters are bounded by `effects alloc + trap + unbounded`, so the program prints what it would print on one thread.
 
 | Call | Result |
 |---|---|

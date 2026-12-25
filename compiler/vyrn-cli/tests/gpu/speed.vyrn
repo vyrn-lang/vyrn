@@ -39,7 +39,7 @@ fn mandel(i: Int64) -> UInt8 {
     return n
 }
 
-fn oneFill<R>(from: Int64, to: Int64, f: fn(Int64) -> R effects alloc + trap) -> Array<R> {
+fn oneFill<R>(from: Int64, to: Int64, f: fn(Int64) -> R effects alloc + trap + unbounded) -> Array<R> {
     let mut out: Array<R> = []
     out.reserve(to - from)
     for i in from..to {
@@ -48,7 +48,7 @@ fn oneFill<R>(from: Int64, to: Int64, f: fn(Int64) -> R effects alloc + trap) ->
     return out
 }
 
-fn threadFill<R>(n: Int64, f: fn(Int64) -> R effects alloc + trap) -> Array<R> {
+fn threadFill<R>(n: Int64, f: fn(Int64) -> R effects alloc + trap + unbounded) -> Array<R> {
     let size = n / (workers() * 4) + 1
     let starts = oneFill(0, (n - 1) / size + 1, k -> k * size)
     let runs = parRuns(starts, 1, at -> oneFill(at[0], if at[0] + size < n { at[0] + size } else { n }, f))
@@ -76,7 +76,7 @@ fn row(times: Array<Int64>) -> String {
     return "\{fastest / 1000} (\{middle / 1000})"
 }
 
-fn compare<R: Eq>(name: String, n: Int64, f: fn(Int64) -> R effects alloc + trap) {
+fn compare<R: Eq>(name: String, n: Int64, f: fn(Int64) -> R effects alloc + trap + unbounded) {
     let mut gpu: Array<Int64> = []
     let mut threads: Array<Int64> = []
     let mut one: Array<Int64> = []
