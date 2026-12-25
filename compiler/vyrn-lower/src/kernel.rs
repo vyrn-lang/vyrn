@@ -2838,6 +2838,10 @@ impl<'b> Kernel<'b> {
                         for b in binds {
                             if k.owned(*b) {
                                 a.set_own(*b, Own::Held);
+                                // A `break` or `continue` in the arm leaves its scope.
+                                if let Some(l) = k.loops.last_mut() {
+                                    l.bound_inside.push(*b);
+                                }
                             }
                         }
                         // The default arm binds no payload, so the switch took the
