@@ -998,12 +998,13 @@ pub fn owned_name(ty: &str, f: &str) -> String {
 
 /// The type key and the function a name [`owned_name`] wrote holds, or
 /// `None` for a plain function. The dot in `where$pUser.age`, the predicate of a
-/// field's rule, belongs to the type's name ([`is_synthetic`]).
+/// field's rule, belongs to the type's name ([`is_synthetic`]), and the one in
+/// `Show$lib.Meter$show`, an impl's member, to a type a namespace names.
 pub fn owner_of(name: &str) -> Option<(&str, &str)> {
     let rule = [crate::ctor::PRED_PREFIX, crate::ctor::CTOR_PREFIX];
     match rule.iter().any(|p| name.starts_with(p)) {
         true => None,
-        false => name.rsplit_once('.'),
+        false => name.rsplit_once('.').filter(|(_, f)| !f.contains('$')),
     }
 }
 
@@ -1380,6 +1381,31 @@ impl ProtocolDecl {
     pub fn is_ctor(&self) -> bool {
         self.methods.iter().any(MethodSig::of_ctor)
     }
+
+    /// Every type the declaration writes: its members' signatures, the types
+    /// their bounds fix, and its associated types' defaults.
+    pub fn types_mut(&mut self) -> impl Iterator<Item = &mut Type> {
+        let defaults = self.assoc.iter_mut().filter_map(|(_, d)| d.as_mut());
+        let members = self.methods.iter_mut().flat_map(|m| {
+            let recv = m.recv.as_mut().and_then(|r| r.ty.as_mut());
+            recv.into_iter()
+                .chain(&mut m.params)
+                .chain([&mut m.ret])
+                .chain(m.type_bounds.types_mut())
+        });
+        defaults.chain(members)
+    }
+
+    /// Every protocol the declaration names: the ones it requires, and its
+    /// members' bounds.
+    pub fn bounds_mut(&mut self) -> impl Iterator<Item = &mut String> {
+        let members = self
+            .methods
+            .iter_mut()
+            .flat_map(|m| m.type_bounds.values_mut());
+        let members = members.flatten().map(|b| &mut b.protocol);
+        self.requires.iter_mut().chain(members)
+    }
 }
 
 /// A module contract: the exports a module may have, with their types and
@@ -1615,13 +1641,23 @@ impl ImplBlock {
     /// impls of one protocol for one type, `impl Mul for Vec3` by a `Float64`
     /// and by a `Mat3`. `None` for a member with no such operand.
     pub fn selector(&self, method: &str) -> Option<std::borrow::Cow<'_, str>> {
+        self.selector_as(method, |key| key)
+    }
+
+    /// [`ImplBlock::selector`] with each type key read as `link` names it: a
+    /// module may write one type as `M` and as `lib.Meter`.
+    pub fn selector_as<'a>(
+        &'a self,
+        method: &str,
+        link: impl Fn(std::borrow::Cow<'a, str>) -> std::borrow::Cow<'a, str>,
+    ) -> Option<std::borrow::Cow<'a, str>> {
         let f = self.methods.iter().find(|m| m.name == method)?;
-        let own = crate::types::type_key(&self.ty);
+        let own = crate::types::type_key(&self.ty).map(&link);
         f.operands().iter().find_map(|p| match &p.ty {
             Type::Param(t) => (self.type_params.iter())
                 .any(|tp| tp.name == *t)
                 .then_some(ANY.into()),
-            t => crate::types::type_key(t).filter(|k| Some(k) != own.as_ref()),
+            t => (crate::types::type_key(t).map(&link)).filter(|k| Some(k) != own.as_ref()),
         })
     }
 

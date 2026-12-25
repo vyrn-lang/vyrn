@@ -6789,18 +6789,23 @@ fn resolve_aliases(
     let mut flattened = Vec::new();
     for m in modules.iter() {
         let renames = [rewrites.get(&m.key), foreign_renames.get(&m.key)];
+        let links = Links {
+            binds: ns_bindings.get(&m.key).map_or(&[][..], Vec::as_slice),
+            all: &foreign_renames,
+            renames,
+        };
         for im in &m.program.impls {
             let Some(k) = crate::types::type_key(&im.ty) else {
                 continue;
             };
-            let (p, k_linked) = (linked(renames, &im.protocol), linked(renames, &k));
+            let (p, k_linked) = (links.name(&im.protocol), links.name(&k));
             for me in &im.methods {
                 // Both keys the name holds follow their types' renames.
                 let by = im.selector(&me.name);
-                let by_linked = by.as_deref().map(|by| linked(renames, by));
+                let by_linked = im.selector_as(&me.name, |key| links.key(key));
                 let name = crate::types::member_name;
                 let old = name(&im.protocol, &k, by.as_deref(), &me.name);
-                let new = name(p, k_linked, by_linked, &me.name);
+                let new = name(p, k_linked, by_linked.as_deref(), &me.name);
                 flattened.push((m.key.clone(), old, new));
             }
         }
@@ -7470,6 +7475,11 @@ impl NsResolver<'_> {
             for a in &mut t.annotations {
                 body_expr_mut(&mut a.expr, &HashSet::new(), self);
             }
+        }
+        for pr in &mut p.protocols {
+            let line = pr.line;
+            (pr.bounds_mut()).for_each(|b| self.resolve_bound(b, line));
+            pr.types_mut().for_each(|t| self.rewrite_type(t));
         }
         for g in &mut p.globals {
             if let Some(ty) = &mut g.ty {
@@ -10069,6 +10079,41 @@ fn linked<'a>(renames: [Option<&'a HashMap<String, String>>; 2], n: &'a str) -> 
     held.next().map_or(n, String::as_str)
 }
 
+/// What the names a module writes become once linked.
+struct Links<'a> {
+    /// The module's namespaces, by the module each names.
+    binds: &'a [(String, String)],
+    all: &'a Renames,
+    /// The module's own [`linked`] renames.
+    renames: [Option<&'a HashMap<String, String>>; 2],
+}
+
+impl<'a> Links<'a> {
+    /// The linked name of `n`. One a namespace leads, `lib.Meter`, is what its
+    /// module's declaration is renamed to.
+    fn name<'n>(&self, n: &'n str) -> &'n str
+    where
+        'a: 'n,
+    {
+        let through = n.split_once('.').and_then(|(ns, member)| {
+            let (_, target) = self.binds.iter().find(|(b, _)| b == ns)?;
+            Some(linked([self.all.get(target), None], member))
+        });
+        through.unwrap_or_else(|| linked(self.renames, n))
+    }
+
+    /// [`Links::name`] of a type key.
+    fn key<'n>(&self, key: Cow<'n, str>) -> Cow<'n, str>
+    where
+        'a: 'n,
+    {
+        match key {
+            Cow::Borrowed(k) => self.name(k).into(),
+            Cow::Owned(k) => self.name(&k).to_string().into(),
+        }
+    }
+}
+
 /// The renames of the link, by declaring module: original name -> linked name.
 /// Keyed by module first, so a lookup allocates no key.
 type Renames = HashMap<String, HashMap<String, String>>;
@@ -10549,9 +10594,10 @@ fn rewrite_module_refs(p: &mut Program, rn: &mut Renamer) {
         body_expr_mut(&mut g.init, &HashSet::new(), rn);
     }
     for pr in &mut p.protocols {
-        for t in pr.methods.iter_mut().flat_map(MethodSig::types_mut) {
-            rewrite_type(t, map);
-        }
+        pr.bounds_mut().for_each(|b| {
+            ren(map, b);
+        });
+        pr.types_mut().for_each(|t| rewrite_type(t, map));
     }
     // A contract member's types name declarations too.
     for c in &mut p.contracts {
