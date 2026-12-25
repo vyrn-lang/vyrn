@@ -33,7 +33,7 @@ enum variant `{name}` is defined twice
 
 enum variant `{name}` clashes with the type `{name}`{from}; rename the variant
 
-[Example](../compiler/vyrn-cli/tests/check/variant_named_like_a_std_type.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_variant_named_like_an_imported_type_is_refused.vyrn)
 
 ## FunctionIsVariant
 
