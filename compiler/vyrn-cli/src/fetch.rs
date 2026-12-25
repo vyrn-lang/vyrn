@@ -24,9 +24,10 @@ pub struct Net {
     flying: Vec<(i64, Arc<Abort>)>,
     /// The replies taken off the channel and not yet delivered, in arrival order.
     held: Vec<(i64, Vec<u8>)>,
-    /// Called on a request's thread after it posts its reply: an event loop that waits
-    /// for more than replies ([`crate::wasmrun::Resident::on_reply`]) wakes on it.
-    pub on_reply: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// Whether a [`Bell`] rang since [`Net::rang`] was last asked.
+    rung: bool,
+    /// The sockets the module serves on.
+    pub sockets: crate::sockets::Sockets,
     tls: Arc<Tls>,
 }
 
@@ -63,12 +64,42 @@ impl Tls {
     }
 }
 
-/// What a cancellation reaches of a request's thread: the flag it reads
+/// What a cancellation reaches of an operation's thread: the flag it reads
 /// before it posts, and the connection, which a shutdown unblocks.
 #[derive(Default)]
-struct Abort {
+pub struct Abort {
     cancelled: AtomicBool,
     stream: Mutex<Option<std::net::TcpStream>>,
+}
+
+impl Abort {
+    /// Whether the operation was cancelled.
+    pub fn cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
+    }
+
+    /// The operation blocks on `stream`: a cancellation, one that came already
+    /// included, shuts it down.
+    pub fn on(&self, stream: &std::net::TcpStream) {
+        let mut held = vyrn_frontend::session::locked(&self.stream);
+        if self.cancelled() {
+            let _ = stream.shutdown(std::net::Shutdown::Both);
+        }
+        *held = stream.try_clone().ok();
+    }
+}
+
+/// Wakes an event loop that waits in [`Net::next`], from any thread.
+#[derive(Clone)]
+pub struct Bell(mpsc::Sender<(i64, Vec<u8>)>);
+
+impl Bell {
+    /// The operation id of a ring, which no operation takes.
+    const RING: i64 = 0;
+
+    pub fn ring(&self) {
+        let _ = self.0.send((Bell::RING, Vec::new()));
+    }
 }
 
 impl Net {
@@ -80,7 +111,8 @@ impl Net {
             rx,
             flying: Vec::new(),
             held: Vec::new(),
-            on_reply: None,
+            rung: false,
+            sockets: crate::sockets::Sockets::default(),
             tls: Arc::new(Tls {
                 extra: test_roots,
                 config: std::sync::OnceLock::new(),
@@ -90,21 +122,42 @@ impl Net {
 
     /// Sends the packed `request` as operation `id` on a thread of its own.
     pub fn start(&mut self, id: i64, request: Vec<u8>) {
+        let tls = Arc::clone(&self.tls);
+        self.run(id, Box::new(move |abort| send(&request, abort, &tls)));
+    }
+
+    /// Starts the packed `request` on the server's sockets as operation `id`.
+    pub fn serve(&mut self, id: i64, request: &[u8]) {
+        match self.sockets.start(request) {
+            crate::sockets::Op::Waits(job) => self.run(id, job),
+            crate::sockets::Op::Done(reply) => {
+                self.flying.push((id, Arc::default()));
+                let _ = self.tx.send((id, reply));
+            }
+        }
+    }
+
+    /// Runs `job` as operation `id` on a thread of its own.
+    fn run(&mut self, id: i64, job: crate::sockets::Job) {
         let abort = Arc::new(Abort::default());
         self.flying.push((id, Arc::clone(&abort)));
-        let (tx, tls, bell) = (
-            self.tx.clone(),
-            Arc::clone(&self.tls),
-            self.on_reply.clone(),
-        );
+        let tx = self.tx.clone();
         std::thread::spawn(move || {
-            let reply = send(&request, &abort, &tls);
-            if !abort.cancelled.load(Ordering::SeqCst) && tx.send((id, reply)).is_ok() {
-                if let Some(bell) = bell {
-                    bell();
-                }
+            let reply = job(&abort);
+            if !abort.cancelled() {
+                let _ = tx.send((id, reply));
             }
         });
+    }
+
+    /// A bell that wakes [`Net::next`].
+    pub fn bell(&self) -> Bell {
+        Bell(self.tx.clone())
+    }
+
+    /// Whether a bell rang since the last call.
+    pub fn rang(&mut self) -> bool {
+        std::mem::take(&mut self.rung)
     }
 
     /// Aborts request `id`: its reply is never posted.
@@ -118,18 +171,23 @@ impl Net {
         if let Some(s) = stream.as_ref() {
             let _ = s.shutdown(std::net::Shutdown::Both);
         }
+        drop(stream);
+        self.sockets.cancelled();
     }
 
     /// Whether a reply of a request in flight came, without waiting for one.
     pub fn arrived(&mut self) -> bool {
         self.held.extend(self.rx.try_iter());
+        self.rung |= self.held.iter().any(|h| h.0 == Bell::RING);
         let flying = &self.flying;
         self.held.retain(|h| flying.iter().any(|f| f.0 == h.0));
         !self.held.is_empty()
     }
 
     /// The next reply, waited for at most `left`, or until one comes when
-    /// `left` is `None`; `None` when the time ran out or nothing is in flight.
+    /// `left` is `None`; `None` when the time ran out, nothing is in flight or a
+    /// bell rang. A bell comes before every reply: what rang it may end the
+    /// module that would take one.
     /// `first` waits for the earliest request in start order alone, the
     /// virtual clock's rule.
     pub fn next(
@@ -140,6 +198,9 @@ impl Net {
         let until = left.map(|d| std::time::Instant::now() + d);
         loop {
             self.arrived();
+            if self.rung {
+                return None;
+            }
             let want = if first {
                 let id = self.flying.first()?.0;
                 self.held.iter().position(|h| h.0 == id)
@@ -392,9 +453,6 @@ fn read_response(r: &mut impl BufRead, head: bool) -> Result<Vec<u8>, Fail> {
         r.read_to_end(&mut body)?;
         body
     };
-    if std::str::from_utf8(&body).is_err() {
-        return Err(Fail::BadResponse);
-    }
     Ok(pack_reply(status, headers, &body))
 }
 
@@ -482,6 +540,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_bell_comes_before_a_reply_that_waits() {
+        let mut net = Net::new(Vec::new());
+        net.run(1, Box::new(|_| b"one".to_vec()));
+        while !net.arrived() {
+            std::thread::yield_now();
+        }
+        net.bell().ring();
+        assert_eq!(net.next(None, false), None);
+        assert!(net.rang());
+        assert_eq!(net.next(None, false), Some((1, b"one".to_vec())));
+    }
+
+    #[test]
     fn a_url_names_its_host_port_and_target() {
         let u = parse_url("http://127.0.0.1:8080/a?b=1#c").expect("a URL");
         assert_eq!(
@@ -548,6 +619,9 @@ mod tests {
             Err(Fail::Unreachable)
         );
         assert_eq!(read(b"SMTP 220\r\n\r\n"), Err(Fail::BadResponse));
-        assert_eq!(read(b"HTTP/1.1 200 OK\r\n\r\n\xff"), Err(Fail::BadResponse));
+        // A body is bytes, text or not.
+        let bytes = read(b"HTTP/1.1 200 OK\r\n\r\n\xff").expect("a response");
+        let f = crate::wire::fields(&bytes).expect("fields");
+        assert_eq!(f, [&b"ok"[..], b"200", b"0", b"\xff"]);
     }
 }

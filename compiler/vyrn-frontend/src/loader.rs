@@ -1594,11 +1594,12 @@ pub const RT_MODULES: &[RtModule] = &[
     },
     // The run queue, in every program that waits: such a program imports
     // `std/task`, whose `sleep` waits for a timer, or mentions `hostFetch`
-    // through `std/fetch`. The emitter calls its queue by these spellings.
+    // through `std/fetch` or `hostServe` through `std/serve`. The emitter
+    // calls its queue by these spellings.
     RtModule {
         spec: TASK_SPEC,
         prefix: TASK_PREFIX,
-        desugared: &["hostFetch"],
+        desugared: &["hostFetch", "hostServe"],
         always: false,
         global: true,
         entries: Entries::Named(&[
@@ -5298,10 +5299,9 @@ pub(crate) fn generator_opts(opts: &LoadOptions, caller: &str) -> Result<LoadOpt
     // writes, whose `args()` reads no source can prove. The cache key omits it.
     inner.proved = Default::default();
     // A generator program's node ids repeat the importer's, so its sites
-    // expand in a table of their own.
-    if opts.expansions.is_shared() {
-        inner.expansions = crate::project::Expansions::shared();
-    }
+    // expand in a table of their own. It is shared under every importer, the
+    // editor and `vyrn routes` included, because the program is compiled.
+    inner.expansions = crate::project::Expansions::shared();
     Ok(inner)
 }
 
@@ -8609,7 +8609,8 @@ fn link(
     Ok(program)
 }
 
-/// The [`crate::prelude::TYPE_HOMES`] type names `modules` write as the head of a
+/// The [`crate::prelude::TYPE_HOMES`] types whose home links on a mention
+/// ([`crate::prelude::home_links_on_mention`]) that `modules` write as the head of a
 /// `T.f(..)` call or whose `impl T { .. }` answers a name a dot call spells
 /// or a cut body holds ([`crate::prelude::TYPE_HOME_FNS`]). A dot call whose
 /// receiver's syntax fixes another home's type ([`Keys::receiver`]) links
@@ -8741,6 +8742,7 @@ fn home_mentions(modules: &[Module]) -> Vec<&'static str> {
             heads.push(t);
         }
     }
+    heads.retain(|t| crate::prelude::home_links_on_mention(t));
     heads
 }
 

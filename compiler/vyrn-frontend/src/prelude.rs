@@ -604,8 +604,21 @@ pub const DECODABLE: &str = "@Decodable";
 /// protocol's impl for it, which `build.rs` reads from the std tree the
 /// compiler is built from. Its `impl T { .. }` declares the functions `T.f(..)` and
 /// `x.f(..)` call ([`TYPE_HOME_FNS`]). A declared type's home is the module that
-/// declares it. A home links on a mention.
+/// declares it. A home links on a mention ([`home_links_on_mention`]).
 pub static TYPE_HOMES: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/type_homes.rs"));
+
+/// Each [`TYPE_HOMES`] type its home declares `export type`, sorted.
+static TYPE_HOME_NAMED: &[&str] = include!(concat!(env!("OUT_DIR"), "/type_home_named.rs"));
+
+/// Whether a mention links the home of the [`TYPE_HOMES`] type `t`: a program
+/// may hold a value of it with no import. An import names any other declared
+/// type (`Response`), so its home is loaded wherever a value of it is, and a
+/// dot call on another type (`text.bytes()`) loads nothing.
+pub fn home_links_on_mention(t: &str) -> bool {
+    TYPE_HOME_NAMED.binary_search(&t).is_err()
+        || crate::sums::named(t).is_some()
+        || ambient_type(t).is_some()
+}
 
 /// Each function of an `impl T { .. }` of a [`TYPE_HOMES`] module, as `(type
 /// key, name)`, sorted: a dot call that spells the name links the home.
@@ -956,7 +969,7 @@ impl Builtin {
 
 /// The rows. Completion offers a shape's methods in this order.
 fn table() -> Vec<Builtin> {
-    use crate::effects::Effect::{Args, GenOnly, ReadInput, Serve, Trap, WriteOutput};
+    use crate::effects::Effect::{Args, GenOnly, ReadInput, Trap, WriteOutput};
     use Capability::{Consume, Modify, Read};
     use Shape::*;
     use Type::{Bool, Float, Int, Unit};
@@ -1358,14 +1371,6 @@ fn table() -> Vec<Builtin> {
             ))
             .home(crate::order::SPEC)
             .hover("orderBefore(a, b) -> Bool \u{2014} whether `a` is strictly before `b` under the order `O`; `std/order`'s `before` is the one to call"),
-        // Hands the stream to the host, which pulls and writes one encoded
-        // frame at a time and `close`s it when a write fails. It is a builtin
-        // because the stream escapes the call that made it.
-        b("serveStream")
-            .sig(row("serveStream", &[], &[("s", Consume, stm(str_()))], Unit, &[]))
-            .spec(Spec::Effect(Unit))
-            .effect(Serve)
-            .hover("serveStream(stream) -> Unit \u{2014} hand a `Stream<String>` of encoded frames to the serving host, which writes each one and closes the stream the first time a write fails; `std/http`'s `sse` is the one to call"),
         // The argument is an address, so nothing is consumed; the result's
         // stream type carries the disposal obligation.
         b("unboxStream").takes(&[1], takes_one)
@@ -1880,7 +1885,6 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
     static OPS: OnceLock<Vec<IntrinsicOp>> = OnceLock::new();
     OPS.get_or_init(|| {
         use Type::{Float, Float32, Unit};
-        let str_ = Type::string;
         let uint = |bits| Type::IntN {
             bits,
             signed: false,
@@ -1907,7 +1911,20 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             op("concat", Spec::Builds),
             op("panic", Spec::Traps),
             op("task$hostSleep", Spec::HostWait(Unit)),
-            op("hostFetch", Spec::HostWait(str_())),
+            op(
+                "hostFetch",
+                Spec::HostWait(Type::array(Type::IntN {
+                    bits: 8,
+                    signed: false,
+                })),
+            ),
+            op(
+                "hostServe",
+                Spec::HostWait(Type::array(Type::IntN {
+                    bits: 8,
+                    signed: false,
+                })),
+            ),
             op("task$hostCancel", Spec::Effect(Unit)),
             op("task$hostDone", Spec::Effect(Unit)),
             op("task$taskId", Spec::Tasks),
@@ -1934,6 +1951,7 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             routed("Hashable$Int64$hash", "runtime$hashInt64V", None),
             routed("Hashable$String$hash", "runtime$hashStringV", None),
             routed("env$env", "runtime$envV", None),
+            routed("printError", "runtime$printErrorV", None),
             routed("fs$writeFile", "runtime$writeFileV", None),
             routed("fs$writeFileBytes", "runtime$writeFileBytesV", None),
             routed("fs$appendFile", "runtime$appendFileV", None),
@@ -2149,11 +2167,8 @@ pub enum Spec {
     /// own storage, at the type its declaration states.
     Builds,
     /// One operand at its name's type, and a result at the stated type. The
-    /// call releases it (`close`), boxes it and answers the box's address
-    /// (`boxStream`), or hands it to the serving host (`serveStream`). A
-    /// compiled build has no serving host, so its `serveStream` traps with
-    /// the frontend's sentence and never pulls the stream; the path goes on
-    /// in the core, as it does under `vyrn serve`.
+    /// call releases it (`close`), or boxes it and answers the box's address
+    /// (`boxStream`).
     Effect(Type),
     /// The logging facade. `logger(name)` hands its String back as the
     /// `Logger`. A level takes a `Logger` and a message and writes the line,
@@ -2822,8 +2837,6 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                 "ModuleCode",
                 "MemberInfo",
                 "ContractInfo",
-                "Request",
-                "Response",
                 "TypeNode",
                 "TypeMember",
                 "TypeArg",
@@ -3187,7 +3200,6 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
             ("fromStep", 2),
             ("close", 0),
             ("boxStream", 0),
-            ("serveStream", 0),
         ] {
             assert_eq!(
                 capability(name, i),

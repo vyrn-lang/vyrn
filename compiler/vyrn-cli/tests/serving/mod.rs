@@ -1,8 +1,9 @@
-//! The wait for a spawned `vyrn serve`, shared by the suites that start one
+//! The wait for a spawned server, `vyrn serve` or a native one, shared by the suites that start one
 //! (`rpc`, `serve`, `universal_pages`), and the handle that stops it.
 //!
 //! The server runs with `--port 0` and names the port the OS gave it in its
-//! `serving <file> on http://localhost:<port>` line on stderr. [`drain`] reads
+//! `serving <file> on http://localhost:<port>` line on stderr, or in
+//! `listening on http://127.0.0.1:<port>`. [`drain`] reads
 //! each of the child's streams on a thread of its own, so the child never
 //! blocks on a full pipe, and [`wait_for_port`] reads the port off what they
 //! captured.
@@ -70,7 +71,8 @@ pub fn wait_for_port(
 ) -> Result<u16, String> {
     let start = Instant::now();
     let port = |s: &str| {
-        let (_, rest) = s.split_once("http://localhost:")?;
+        let (_, at) = s.split_once("http://")?;
+        let (_, rest) = at.split_once(':')?;
         let (digits, _) = rest.split_once(|c: char| !c.is_ascii_digit())?;
         digits.parse().ok()
     };

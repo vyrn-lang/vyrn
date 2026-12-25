@@ -3639,9 +3639,11 @@ fn a_std_impl_members_refusal_stops_only_its_callers() {
     assert!(ok, "refused:\n{err}");
     let (ok, err) = std.run(&["check", "calls.vyrn"]);
     assert!(!ok, "accepted");
+    let http = std::fs::read_to_string(std.1.join("http.vyrn")).expect("read http.vyrn");
+    let line = 1 + (http.lines().position(|l| l.contains("out.validator = 5"))).expect("etag");
     assert_eq!(
         err,
-        "std/http.vyrn:250:25: field `validator` is Bool but assigned Int64\n"
+        format!("std/http.vyrn:{line}:25: field `validator` is Bool but assigned Int64\n")
     );
 }
 

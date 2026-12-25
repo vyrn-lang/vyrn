@@ -1,3 +1,4 @@
+import { Response } from "std/message"
 import { guideCode } from "./guidecode"
 import { guideBlocks, guideSrc, guideLines, guideUses, guidePlayable } from guideCode("../guide")
 import * as gArrays from "../guide/arrays"

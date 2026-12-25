@@ -2795,6 +2795,17 @@ impl Type {
         matches!(self, Type::Named(n) if n == STRING)
     }
 
+    /// `String` or `Array<UInt8>`: one word, the address of a block of bytes,
+    /// which a host boundary crosses as its bytes.
+    pub fn is_bytes(&self) -> bool {
+        self.is_string()
+            || self.array_of()
+                == Some(&Type::IntN {
+                    bits: 8,
+                    signed: false,
+                })
+    }
+
     /// Returns `Array<t>`.
     pub fn array(t: Type) -> Type {
         Type::App(Head::Intrinsic(Intrinsic::Array), vec![Arg::Type(t)])

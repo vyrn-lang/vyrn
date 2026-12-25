@@ -139,7 +139,7 @@ answered with 304. A missing field writes no header rather than trapping.
 
 ### `fn vary(self, String) -> Route`
 
-The `Vary` header, written to `Response.vary`.
+The `Vary` header, in place of the handler's.
 
 ### `fn status(self, Int64) -> Route`
 
@@ -158,36 +158,35 @@ closure over the output type would make `Route` generic. An unknown
 Which `Err` payloads are an absence: `.notFoundWhen(|why| why == "no such
 paste")` makes that error a 404, and every other `Err` stays a 200.
 
-## Feed
+## Opens
 
 ```vyrn
-type Feed = fn(Request, Map<String, String>, Int64) -> Stream<String>
+type Opens = fn(Request, Map<String, String>, Int64)
 ```
 
-What a mounted stream runs: the request, the bindings, and the cursor, which
-is the client's `Last-Event-ID` when the route is `resumable` and `0`
-otherwise. It yields encoded frames (see `event`): a `Stream`'s `map` is
-eager, so mapping records to frames would buffer the whole feed.
+Opens the stream a mounted feed answers with, and hands it to the server.
+`std/live` makes one of a feed, so a program that streams nothing loads no
+module that does.
 
 ## Live
 
 ```vyrn
-type Live = { pattern: String, feed: Feed, retry: Int64, resume: Bool, derived: String }
+type Live = { pattern: String, opens: Opens, retry: Int64, resume: Bool, derived: String }
 ```
 
 A mounted event stream. Not a `Route`: every `Policy` option describes a
 response that exists all at once, and an option meaningless to a transport is
 absent from it.
 
-## sse
+## httpEvents
 
 ```vyrn
-fn sse(pattern: String, feed: consume Feed) -> Live
+fn httpEvents(pattern: String, opens: consume Opens) -> Live
 ```
 
-Mounts `feed` as an event stream at `pattern`. The pattern is an argument: a
-feed takes the request, not a record, so there are no fields to check the
-placeholders against.
+An event stream at `pattern`, which `opens` starts; `std/live`'s `sse` is the
+one to call. The pattern is an argument: a feed takes the request, not a
+record, so there are no fields to check the placeholders against.
 
 ## Wire
 
@@ -225,7 +224,7 @@ cannot inject an event, and a browser keeps the id: it drops one that holds a NU
 ## Socket
 
 ```vyrn
-type Socket = { pattern: String, feed: Feed, closing: Int64, subproto: String, fragment: Int64, derived: String }
+type Socket = { pattern: String, opens: Opens, closing: Int64, subproto: String, fragment: Int64, derived: String }
 ```
 
 A mounted WebSocket; not a `Route`. Server-push only: the host parses inbound
@@ -233,15 +232,16 @@ frames to honour a close and the masking rule, and delivers no message.
 No heartbeat: between frames the host is blocked in the producer, and a
 failed write already detects a vanished peer.
 
-## ws
+## httpSocket
 
 ```vyrn
-fn ws(pattern: String, feed: consume Feed) -> Socket
+fn httpSocket(pattern: String, opens: consume Opens) -> Socket
 ```
 
-Mounts `feed` as a WebSocket at `pattern`. The element is the message payload,
-not a frame: Vyrn owns what the user chooses (SSE's fields), and the host owns
-what the protocol fixes (opcode, length, mask).
+A WebSocket at `pattern`, which `opens` starts; `std/live`'s `ws` is the one
+to call. The element is the message payload, not a frame: Vyrn owns what the
+user chooses (SSE's fields), and the host owns what the protocol fixes
+(opcode, length, mask).
 
 ## Frames
 

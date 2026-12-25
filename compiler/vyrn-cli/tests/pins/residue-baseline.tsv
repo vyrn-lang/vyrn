@@ -80,6 +80,7 @@ generics	clean
 genref	clean
 gentable	clean
 graphql	clean
+header_line_fail	other
 herofield	clean
 htmlrefuse	other
 htmltree	other
@@ -101,8 +102,6 @@ langbench	clean
 lazyfield	clean
 linkedlist	other
 listdir	clean
-literal_generic_fail	other
-literaltypes_fail	other
 logging	clean
 looptemp	clean
 mallocround	other
@@ -129,19 +128,16 @@ ownership	other
 pagesdemo	clean
 parallel	clean
 patchdemo	clean
-patterns	other
 pidigits	clean
 placeorder	clean
 projection	clean
 protocol	clean
 protoplace	clean
 protorec	clean
-range_refined_fail	other
 recdepth	other
 record	clean
 refined_generic_fail	other
 refined_generic_index_fail	other
-refined_member_fail	other
 reflection	clean
 refutablelet	clean
 regex	clean

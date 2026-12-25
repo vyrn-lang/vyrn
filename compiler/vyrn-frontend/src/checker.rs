@@ -429,8 +429,8 @@ pub const RESERVED: &[&str] = &[
     "boxStream",
     "unboxStream",
     "pullAt",
-    "serveStream",
     "hostFetch",
+    "hostServe",
     "orderBefore",
     "Int64",
     "Int32",
@@ -747,6 +747,11 @@ fn check_accum_inner(
     // method takes no field's name.
     let mut away: HashSet<(&Option<Name>, &str)> = HashSet::new();
     for f in &program.functions {
+        // The constructor of a field's own rule, `where$pListen.port`, in a
+        // program checked before: no type owns it.
+        if f.name.starts_with(crate::ctor::PREFIX) {
+            continue;
+        }
         let Some((ty, name)) = crate::ast::owner_of(program.spellings.written(&f.name)) else {
             continue;
         };
@@ -4069,7 +4074,7 @@ impl<'a> Checker<'a> {
     }
 
     /// Refuses an `extern` signature type outside the host ABI:
-    /// integers, floats, `Bool`, `String`, and `Unit` as a return. The first
+    /// integers, floats, `Bool`, `String`, `Array<UInt8>`, and `Unit` as a return. The first
     /// refusal is the `Err`; the rest stay in `errors`.
     fn check_extern_sig(&self, f: &Function) -> Result<(), Diagnostic> {
         self.errors.borrow_mut().clear();
@@ -4084,9 +4089,9 @@ impl<'a> Checker<'a> {
                     ty = p.ty
                 ));
             }
-            // The JS caller frees a String argument when the call returns
+            // The JS caller frees a byte block argument when the call returns
             // (`wasi-min.js`), so `consume` would deliver a dangling pointer.
-            if matches!(p.capability, Capability::Consume) && p.ty.is_string() {
+            if matches!(p.capability, Capability::Consume) && p.ty.is_bytes() {
                 self.errors.borrow_mut().push(cerr_at!(
                     f.line,
                     f.name_span(self.spellings),
@@ -4143,6 +4148,8 @@ impl<'a> Checker<'a> {
         let mut ready: HashSet<String> = HashSet::new();
         for (i, g) in program.globals.iter().enumerate() {
             self.reading(SourceBody::Global(i as u32));
+            // The initializer reads its own module's private fields.
+            self.frame.borrow_mut().here = g.module.clone();
             // A literal initializer's range error names the global's line.
             *self.stmt_line.borrow_mut() = g.line;
             let bty = self.unit(|| -> Result<Type, Diagnostic> {
@@ -9854,9 +9861,9 @@ fn intn_range(bits: u8, signed: bool) -> String {
 }
 
 /// Whether a type may cross an `extern` boundary: a scalar by value, a
-/// `String` as `(ptr, len)`. `allow_unit` is for the return position.
+/// `String` or an `Array<UInt8>` as `(ptr, len)`. `allow_unit` is for the return position.
 fn extern_abi_type_ok(ty: &Type, allow_unit: bool) -> bool {
-    ty.is_scalar() || (allow_unit && *ty == Type::Unit)
+    ty.is_scalar() || ty.is_bytes() || (allow_unit && *ty == Type::Unit)
 }
 
 /// Refuses a `gen fn`, or a function a `where` predicate calls, that reaches,

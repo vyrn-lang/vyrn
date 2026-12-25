@@ -26,6 +26,7 @@
 #include <bcrypt.h>
 #include <direct.h>
 #include <io.h>
+#include <malloc.h>
 #define vh_open _open
 #define vh_read _read
 #define vh_write _write
@@ -104,8 +105,9 @@ static struct w2c_vyrn__par g_vyrn__par;
    driver writes this block from the header wasm2c just produced, so the
    signatures cannot disagree with the module's imports. It defines
    `VYRN_INSTANTIATE`, whose arguments are the namespaces the module imports,
-   `VYRN_WAKE` when the module waits, `VYRN_FETCH` when it sends requests, and
-   `VYRN_PAR` when it starts jobs on workers. */
+   `VYRN_WAKE` when the module waits, `VYRN_FETCH` when it sends requests,
+   `VYRN_SERVE` when it serves, `VYRN_OPS` with either, and `VYRN_PAR` when it
+   starts jobs on workers. */
 /*@VYRN_EXTERN_STUBS@*/
 
 /* One open descriptor above the preopen: a file, or a directory listing read
@@ -175,36 +177,62 @@ u64 w2c_vyrn__wait_sleep(struct w2c_vyrn__wait* w, u64 ms) {
     return (u64)g_due[g_ndue++].id;
 }
 
-#ifdef VYRN_FETCH
-/* `wasi_net.c`, linked beside this host when the module sends requests. */
-void vyrn_net_start(int64_t id, const uint8_t* bytes, size_t len);
-int vyrn_net_cancel(int64_t id);
-int vyrn_net_wait(int64_t ms, int64_t* id, uint8_t** reply, size_t* len);
-static uint32_t g_fetching;
+#ifdef VYRN_OPS
+/* `wasi_ops.c`, linked beside this host when the module sends requests or
+   serves, and what runs each operation. */
+struct op;
+void vyrn_op_start(int64_t id, const uint8_t* bytes, size_t len, int (*now)(struct op*), void (*run)(struct op*));
+int vyrn_op_cancel(int64_t id);
+int vyrn_op_wait(int64_t ms, int64_t* id, uint8_t** reply, size_t* len);
+static uint32_t g_ops;
 static void* mem_at(uint32_t off, uint32_t len);
 
-/* A request: the packed fields at `at` are copied and sent as operation `id`. */
-u64 w2c_vyrn__wait_fetch(struct w2c_vyrn__wait* w, u32 at, u64 len) {
-    (void)w;
+/* An operation: the packed fields at `at` are copied and started. */
+static u64 start_op(u32 at, u64 len, int (*now)(struct op*), void (*run)(struct op*)) {
     const uint8_t* p = len >> 32 ? NULL : mem_at(at, (uint32_t)len);
     if (!p) {
         fputs("host: a request outside memory\n", stderr);
         exit(1);
     }
     int64_t id = g_next_wait++;
-    g_fetching++;
-    vyrn_net_start(id, p, (size_t)len);
+    g_ops++;
+    vyrn_op_start(id, p, (size_t)len, now, run);
     return (u64)id;
 }
+#endif
+
+#ifdef VYRN_FETCH
+void vyrn_net_run(struct op*); /* wasi_net.c */
+u64 w2c_vyrn__wait_fetch(struct w2c_vyrn__wait* w, u32 at, u64 len) {
+    (void)w;
+    return start_op(at, len, NULL, vyrn_net_run);
+}
+#endif
+
+#ifdef VYRN_SERVE
+int vyrn_serve_now(struct op*); /* wasi_serve.c */
+void vyrn_serve_run(struct op*);
+int vyrn_serving(void);
+u64 w2c_vyrn__wait_serve(struct w2c_vyrn__wait* w, u32 at, u64 len) {
+    (void)w;
+    return start_op(at, len, vyrn_serve_now, vyrn_serve_run);
+}
+
+/* Whether a wake runs that a trap or an exit gives up instead of the process
+   (`guarded_wake`), and the exit's code. */
+static int g_guarded;
+static int g_exit;
+/* What `proc_exit` jumps out with: no `wasm_rt_trap_t`. */
+#define EXITED 1000
 #endif
 
 /* No wait waits for operation `id`, so its timer never fires and its request
    is aborted. */
 void w2c_vyrn__wait_cancel(struct w2c_vyrn__wait* w, u64 id) {
     (void)w;
-#ifdef VYRN_FETCH
-    if (vyrn_net_cancel((int64_t)id)) {
-        g_fetching--;
+#ifdef VYRN_OPS
+    if (vyrn_op_cancel((int64_t)id)) {
+        g_ops--;
         return;
     }
 #endif
@@ -513,6 +541,12 @@ void w2c_wasi__snapshot__preview1_proc_exit(struct w2c_wasi__snapshot__preview1*
                                             uint32_t code) {
     (void)w;
     if (t_worker) wasm_rt_trap(WASM_RT_TRAP_UNREACHABLE);
+#ifdef VYRN_SERVE
+    if (g_guarded) {
+        g_exit = (int)code;
+        WASM_RT_LONGJMP(g_wasm_rt_jmp_buf, EXITED);
+    }
+#endif
     exit((int)code);
 }
 
@@ -778,7 +812,70 @@ uint32_t w2c_wasi__snapshot__preview1_random_get(struct w2c_wasi__snapshot__prev
 #endif
 }
 
-#ifdef VYRN_FETCH
+/* Whether `trap` is a stack overflow: the C stack's, or the shadow stack's, an
+   out-of-bounds access with the stack pointer past the end of memory, where a
+   frame push that wrapped below 0 leaves it. On macOS wasm-rt reports both kinds
+   of trap as one code, so there an out-of-bounds access, which only a compiler
+   defect makes, reads as an overflow too. */
+static int overflowed(int trap) {
+    return trap == WASM_RT_TRAP_EXHAUSTION ||
+           (trap == WASM_RT_TRAP_OOB &&
+            *w2c_prog_0x5F_stack_pointer(&g_inst) >= g_inst.w2c_memory.size);
+}
+
+#ifdef VYRN_WAKE
+#ifdef VYRN_SERVE
+/* A wake once the module listens: a trap ends the task it came in, and the rest
+   run on, as `settle_waits` and `guarded` in `wasmrun.rs` do. One in `main`'s
+   task, or in the last, ends the process. */
+static void guarded_wake(int64_t id, u64 payload) {
+    u32* sp = w2c_prog_0x5F_stack_pointer(&g_inst);
+    u32* nesting = mem_at(*w2c_prog_0x5F_vyrn_nesting(&g_inst), 4);
+    const u32 top = *sp, depth = *nesting;
+    /* A wake of no operation runs the tasks a trap left ready. */
+    for (volatile int first = 1;; first = 0) {
+        g_guarded = 1;
+        WASM_RT_SAVE_STACK_DEPTH();
+        int trap = WASM_RT_SETJMP(g_wasm_rt_jmp_buf);
+        if (!trap) {
+            w2c_prog_0x5F_vyrn_wake(&g_inst, first ? (u64)id : 0, 0, first ? payload : 0);
+            g_guarded = 0;
+            return;
+        }
+        if (trap != EXITED && overflowed(trap)) {
+#ifdef _WIN32
+            _resetstkoflw();
+#endif
+            *sp = top;
+            trap = WASM_RT_SETJMP(g_wasm_rt_jmp_buf);
+            if (!trap) w2c_prog_0x5F_vyrn_overflow(&g_inst);
+        }
+        g_guarded = 0;
+        if (trap != EXITED) {
+            fprintf(stderr, "error: %s\n", wasm_rt_strerror((wasm_rt_trap_t)trap));
+            g_exit = 1;
+        }
+        *sp = top;
+        /* Memory may have moved while it grew. */
+        nesting = mem_at(*w2c_prog_0x5F_vyrn_nesting(&g_inst), 4);
+        *nesting = depth;
+        if ((int64_t)w2c_prog_0x5F_vyrn_trapped(&g_inst) < 0) exit(g_exit);
+    }
+}
+#endif
+
+static void wake(int64_t id, u64 payload) {
+#ifdef VYRN_SERVE
+    if (vyrn_serving()) {
+        guarded_wake(id, payload);
+        return;
+    }
+#endif
+    w2c_prog_0x5F_vyrn_wake(&g_inst, (u64)id, 0, payload);
+}
+#endif
+
+#ifdef VYRN_OPS
 /* Waits for the first reply until the earliest timer is due; with one, `now`
    becomes its arrival and the module gets it as a String it owns. Returns 0
    when the timer came first. */
@@ -793,8 +890,8 @@ static int deliver_reply(void) {
     int64_t id;
     uint8_t* reply;
     size_t len;
-    if (!vyrn_net_wait(ms, &id, &reply, &len)) return 0;
-    g_fetching--;
+    if (!vyrn_op_wait(ms, &id, &reply, &len)) return 0;
+    g_ops--;
     g_now = real_ms();
     /* A String is an `Array<UInt8>` block: `len` and `cap`, then the bytes. */
     u32 base = w2c_prog_0x5F_vyrn_malloc(&g_inst, (u64)len + 16);
@@ -808,7 +905,7 @@ static int deliver_reply(void) {
     memcpy(p + 8, &n, 8);
     memcpy(p + 16, reply, len);
     free(reply);
-    w2c_prog_0x5F_vyrn_wake(&g_inst, (u64)id, 0, (u64)base);
+    wake(id, (u64)base);
     return 1;
 }
 #endif
@@ -1055,26 +1152,20 @@ int main(int argc, char** argv) {
            each timer to `__vyrn_wake` as it comes due, and each reply as it
            arrives, as `settle_waits` in `wasmrun.rs` does. */
         for (;;) {
-#ifdef VYRN_FETCH
-            if (g_fetching && deliver_reply()) continue;
+#ifdef VYRN_OPS
+            if (g_ops && deliver_reply()) continue;
 #endif
             int64_t id = fire();
             if (!id) break;
-            w2c_prog_0x5F_vyrn_wake(&g_inst, (u64)id, 0, 0);
+            wake(id, 0);
         }
 #endif
         /* `_start` ends in `proc_exit`; a plain return is exit 0 too. */
         return 0;
     }
     /* A stack overflow goes back to the module, whose overflow export flushes
-       stdout and traps with Vyrn's sentence, then exits. It is the C stack's,
-       or the shadow stack's: an out-of-bounds access with the stack pointer
-       past the end of memory, where a frame push that wrapped below 0 leaves
-       it. On macOS wasm-rt reports both kinds of trap as one code, so there an
-       out-of-bounds access, which only a compiler defect makes, reads as an
-       overflow too. */
-    if (trap == WASM_RT_TRAP_EXHAUSTION ||
-        (trap == WASM_RT_TRAP_OOB && *sp >= g_inst.w2c_memory.size)) {
+       stdout and traps with Vyrn's sentence, then exits. */
+    if (overflowed(trap)) {
         *sp = top;
         trap = (wasm_rt_trap_t)WASM_RT_SETJMP(g_wasm_rt_jmp_buf);
         if (trap == WASM_RT_TRAP_NONE) w2c_prog_0x5F_vyrn_overflow(&g_inst);

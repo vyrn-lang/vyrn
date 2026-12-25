@@ -1,6 +1,6 @@
 # std/io
 
-Standard output: `print` writes a value and a newline to it.
+Standard output and standard error.
 
 ## print
 
@@ -11,3 +11,12 @@ fn print<T>(x: T) -> Unit
 Writes `x` and a newline to standard output: a number, a `Bool`, a
 `String`, or a value whose type has `impl Show`. The machine renders it by
 the argument's type.
+
+## printError
+
+```vyrn
+fn printError(line: String) -> Unit
+```
+
+Writes `line` and a newline to standard error, where a program that prints a
+result says everything else.

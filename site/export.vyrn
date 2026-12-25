@@ -1,3 +1,4 @@
+import { Request, Response } from "std/message"
 import { pages } from "std/ui"
 import { route, rootPath, philosophyPath, whyVyrnPath, comparePath, installPath, editorsPath, docsEditorsPath, docsGraphPath, releasesPath, docsPath, explorePath, guidePath, webPath, toolingPath, toolingEditorsPath, benchmarksPath, playPath, hrefDocsStd, hrefGuide, hrefWeb, hrefTooling, hrefExplore } from pages("./app/routes")
 import { published, navRows, hrefOf, upTo } from "./app/nav"
@@ -68,11 +69,11 @@ fn redirectTarget(path: String) -> String {
 }
 
 fn documentRequest(path: String) -> Request {
-    return Request { method: "GET", path: path.copy(), headers: ["accept": "text/html"], body: "" }
+    return Request { method: "GET", path: path.copy(), headers: ["accept": "text/html"], body: [] }
 }
 
 fn dataRequest(path: String) -> Request {
-    return Request { method: "GET", path: path.copy(), headers: ["accept": "application/json"], body: "" }
+    return Request { method: "GET", path: path.copy(), headers: ["accept": "application/json"], body: [] }
 }
 
 fn payloadName(name: String) -> String {
@@ -848,8 +849,16 @@ fn documentAnswer(path: String) -> Response {
     return answer
 }
 
+/// The text of a page's body, or "" where its bytes are no text.
+fn bodyTextOf(answer: Response) -> String {
+    return match answer.bodyText() {
+        Ok(text) => text,
+        Err(why) => "",
+    }
+}
+
 fn renderedBody(path: String) -> String {
-    return documentAnswer(path).body
+    return bodyTextOf(documentAnswer(path))
 }
 
 fn documentStatus(path: String) -> Int64 {
@@ -862,7 +871,7 @@ fn renderedData(path: String) -> String {
     if let Some(hit) = dataPages[path] {
         return hit.copy()
     }
-    let body = route(dataRequest(path)).body
+    let body = bodyTextOf(route(dataRequest(path)))
     dataPages[path.copy()] = body.copy()
     return body
 }

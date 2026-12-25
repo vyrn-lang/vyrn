@@ -529,10 +529,10 @@ rules! {
     PredicateNotBool { kind, name, pty } "{kind} predicate for `{name}` must be Bool, found {pty}";
     ExternParamType { func, param, ty }
         "extern fn `{func}` parameter `{param}` has type {ty}, which cannot cross \
-        the JS boundary (allowed: Int64, sized ints, Float64, Float32, Bool, String)";
+        the JS boundary (allowed: Int64, sized ints, Float64, Float32, Bool, String, Array<UInt8>)";
     ExternReturnType { name, ret }
         "extern fn `{name}` returns {ret}, which cannot cross the JS boundary \
-        (allowed: Int64, sized ints, Float64, Float32, Bool, String, Unit)";
+        (allowed: Int64, sized ints, Float64, Float32, Bool, String, Array<UInt8>, Unit)";
     GlobalUnit { name } "cannot bind module state `{name}` to a Unit value";
     ScopedState { ty }
         "`{ty}` may not be module state: it holds a `Scoped` value, which stays in the \

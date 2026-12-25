@@ -697,13 +697,13 @@ the predicate for `{name}` is not comptime-pure: it calls {chain}, which {reason
 
 ## ExternParamType
 
-extern fn `{func}` parameter `{param}` has type {ty}, which cannot cross the JS boundary (allowed: Int64, sized ints, Float64, Float32, Bool, String)
+extern fn `{func}` parameter `{param}` has type {ty}, which cannot cross the JS boundary (allowed: Int64, sized ints, Float64, Float32, Bool, String, Array<UInt8>)
 
 [Example](../compiler/vyrn-cli/tests/check/extern_rejects_non_abi_types_1.vyrn)
 
 ## ExternReturnType
 
-extern fn `{name}` returns {ret}, which cannot cross the JS boundary (allowed: Int64, sized ints, Float64, Float32, Bool, String, Unit)
+extern fn `{name}` returns {ret}, which cannot cross the JS boundary (allowed: Int64, sized ints, Float64, Float32, Bool, String, Array<UInt8>, Unit)
 
 [Example](../compiler/vyrn-cli/tests/check/an_extern_result_must_cross_the_js_boundary.vyrn)
 
@@ -3416,7 +3416,7 @@ internal error: the core cannot state {what} `{detail}`, so `{body}` is not judg
 
 function `{name}` must return {owes} on all paths
 
-[Example](../compiler/vyrn-cli/tests/check/a_served_stream_returns_to_its_caller.vyrn)
+[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
 
 ## LambdaFallsThrough
 
