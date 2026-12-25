@@ -381,6 +381,9 @@ fn strongest(mut invs: Vec<crate::model::Invariant>) -> Vec<crate::model::Invari
         let others = || {
             (0..invs.len())
                 .filter(|&j| j != at && kept[j])
+                // An array with no element holds every element bound, so
+                // those bounds say nothing of the fields alone.
+                .filter(|&j| elem(&invs[at]) || !elem(&invs[j]))
                 .map(|j| &invs[j])
         };
         let implied = others().any(|o| {
@@ -574,14 +577,23 @@ impl Summaries {
     }
 
     /// What each body keeps of the integer arrays it takes by `modify`
-    /// ([`Frame::own`]), by the body, where it keeps any.
+    /// ([`Frame::own`]) or answers the elements of ([`Frame::result`]), by
+    /// the body, where it keeps any.
     fn keeps(&self) -> HashMap<FnId, Vec<crate::model::Keep>> {
         use crate::model::Keep;
         let mut out: HashMap<FnId, Vec<Keep>> = HashMap::new();
-        let mut own: Vec<_> = self.frames.iter().filter(|(_, fr)| fr.own).collect();
+        let mut own: Vec<_> = (self.frames.iter())
+            .filter(|(_, fr)| fr.own || fr.result)
+            .collect();
         own.sort_by_key(|((f, k), _)| (f.index(), *k));
         for ((f, k), frame) in own {
             let of = out.entry(*f).or_default();
+            if frame.result {
+                of.push(Keep::Result(*k));
+            }
+            if !frame.own {
+                continue;
+            }
             of.push(Keep::Elems(*k));
             if let [m] = frame.moves[..] {
                 if matches!(m, Moves::Keeps | Moves::Grows) {

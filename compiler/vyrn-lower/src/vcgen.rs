@@ -920,6 +920,13 @@ fn candidates(
                     // by one, so the test's bound holds past it by one less.
                     let moved = |l: &Poly| !l.ts.is_empty() && !stays(l);
                     c.extend(guards(body).into_iter().map(|l| l.shift(1)).filter(moved));
+                    // What a call in the turn asks of a value the turn before
+                    // left, or one short of it, where the test makes up the
+                    // difference.
+                    let mut asks = Vec::new();
+                    asked(body, &mut asks);
+                    let asks = asks.into_iter().filter(moved);
+                    c.extend(asks.flat_map(|l| [l.clone(), l.shift(1)]));
                     // A fact an earlier loop left over what this loop never
                     // writes holds at every turn of it.
                     c.extend(known.iter().filter(|l| stays(l)).cloned());
@@ -1092,6 +1099,24 @@ fn tested(
         out.extend([Poly::var(t, 1), Poly::var(t, -1).shift(1)]);
     }
     out
+}
+
+/// The linear goals the calls of a loop's turn `ss` state, outside its inner
+/// loops.
+fn asked(ss: &[Stmt], out: &mut Vec<Poly>) {
+    for s in ss {
+        match s {
+            Stmt::Check(ps, Raises::Where) => {
+                out.extend(ps.iter().filter(|p| p.linear()).cloned());
+            }
+            Stmt::Block(b) => asked(b, out),
+            Stmt::Ite(_, a, b) => {
+                asked(a, out);
+                asked(b, out);
+            }
+            _ => {}
+        }
+    }
 }
 
 /// The comparisons a turn of loop body `body` passes before its first way

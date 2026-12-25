@@ -605,6 +605,13 @@ impl World {
             {
                 return Contracts::default();
             }
+            kept.steady = (kept.post.iter())
+                .filter_map(|(f, (post, _))| Some((*f, post, self.bodies.get(f)?.as_ref()?)))
+                .flat_map(|(f, post, s)| {
+                    let of = crate::model::steady(&s.body, post);
+                    of.into_iter().map(move |k| (f, k))
+                })
+                .collect();
             let types = self.ownership.proto.types();
             let mut ids: Vec<FnId> = (self.bodies.keys())
                 .filter(|f| !self.unreached.contains(f))
@@ -874,27 +881,23 @@ impl World {
             use crate::model::Keep;
             let held = kept.keeps.get(&id).map(Vec::as_slice).unwrap_or_default();
             let mut keeps = keeps.clone();
-            keeps.sort_by_key(|k| match k {
-                Keep::Elems(k) | Keep::Grows(k) | Keep::Shrinks(k) => *k,
-            });
+            keeps.sort_by_key(|k| k.param());
             for k in keeps {
-                let (j, what) = match k {
-                    Keep::Elems(j) => (j, "keeps each element between two it held"),
-                    Keep::Grows(j) => (j, "never gets shorter"),
-                    Keep::Shrinks(j) => (j, "never gets longer"),
-                };
-                let Some(p) = body.params.get(j) else {
+                let Some(p) = body.params.get(k.param()) else {
                     continue;
                 };
+                let p = body.spoken(*p);
+                let what = match k {
+                    Keep::Elems(_) => format!("{p} keeps each element between two it held"),
+                    Keep::Grows(_) => format!("{p} never gets shorter"),
+                    Keep::Shrinks(_) => format!("{p} never gets longer"),
+                    Keep::Result(_) => format!("each element of result lies between two of {p}"),
+                };
                 out.push(match held.contains(&k) {
-                    true => format!(
-                        "ensures {} {what} (inferred); each return shows it",
-                        body.spoken(*p)
-                    ),
-                    false => format!(
-                        "ensures {} {what} (inferred), unproved: a return does not show it",
-                        body.spoken(*p)
-                    ),
+                    true => format!("ensures {what} (inferred); each return shows it"),
+                    false => {
+                        format!("ensures {what} (inferred), unproved: a return does not show it")
+                    }
                 });
             }
         }
