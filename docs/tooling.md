@@ -157,12 +157,20 @@ because `consume p.f.copy()` is refused. Every other fix on the menu
 `fix` refuses it. A diagnostic with no `Fix` is reported, so is one in an
 imported file. A round is kept only if the diagnostic count falls.
 
-### `vyrn build [file] [-o out] [--target wasm]`
+### `vyrn build [file] [-o out] [--target wasm|spirv]`
 
 With `--target wasm` (or `wasm32-wasi`), writes the module (default
 `<stem>.wasm`). It needs no LLVM, clang or sysroot.
 
-Without it, writes a native executable (default `<stem>`, `<stem>.exe` on
+With `--target spirv`, writes the root file's kernels (`vyrn why --cost` names
+them) as one SPIR-V 1.3 module for Vulkan (default `<stem>.spv`), one compute
+entry point per kernel whose last parameter is an integer. A dispatch runs the
+kernel once per value of that parameter and fills an array with the results.
+A note names each kernel with no entry point, and a file with none is refused.
+`docs/compiler.md` ("Kernels as SPIR-V") states the buffers a host binds.
+`vyrn` dispatches no module itself.
+
+With no `--target`, writes a native executable (default `<stem>`, `<stem>.exe` on
 Windows). The route is the same module through `wasm2c`, compiled by clang
 with the C WASI host (`compiler/vyrn-codegen/src/wasi_host.c`) and wabt's
 `wasm-rt`. The intermediate files stay beside the output for inspection:
@@ -400,7 +408,9 @@ compile, except `--contract`.
   `kernel: yes, emulated Int64`. A callee's form counts, so the type may be a
   callee's. A counter loop opens with `while k < c`, where `c` is a literal
   or a value the loop does not write, and each turn steps `k` by a positive
-  literal, its only write. The report emits nothing for a GPU.
+  literal, its only write. `vyrn build --target spirv` writes the kernels, with
+  the device's own 8-, 16- and 64-bit integers in place of the packed and
+  emulated forms.
 - `vyrn why --postulates <file>`: each clause on a declaration with no body,
   which no proof checks and every call assumes: a clause of an `intrinsic
   fn` the program links, and the clause each builtin's declaration in

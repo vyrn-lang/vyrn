@@ -395,7 +395,7 @@ const COMMANDS: &[Cmd] = &[
     cmd("fix", Host::Report, Pos::File, fix_cmd, "braces each leading-bar enum and applies the `.copy()` a move diagnostic names, in the file given; every other fix on the menu is a decision and is refused", &[]),
     cmd("build", Host::Emit, Pos::File, build, "a native executable: the module through wasm2c and clang (needs wabt and simde under tools/, or $VYRN_WASM2C and $VYRN_SIMDE)", &[
         Flag("-o", Some("out"), ""),
-        Flag("--target", Some("wasm"), "writes the module itself, with no LLVM, clang or sysroot"),
+        Flag("--target", Some("wasm|spirv"), "wasm writes the module itself, with no LLVM, clang or sysroot; spirv writes the root file's kernels for a GPU"),
     ]),
     cmd("test", Host::Emit, Pos::File, test_cmd, "runs the root file's `test` blocks", &[Flag("--name", Some("substring"), "")]),
     cmd("bench", Host::Emit, Pos::File, bench_cmd, "times the root file's `bench` blocks natively", &[
@@ -6480,12 +6480,45 @@ fn build(call: &Call) -> Outcome {
     let wasm = match call.value("--target") {
         None => false,
         Some("wasm" | "wasm32-wasi") => true,
+        Some("spirv") => {
+            let (p, path) = call.root()?;
+            return build_spirv(&p, &path, call.value("-o"));
+        }
         Some(other) => {
-            return Err(call.refuse(&format!("unknown target `{other}` (expected `wasm`)")))
+            return Err(call.refuse(&format!(
+                "unknown target `{other}` (expected `wasm` or `spirv`)"
+            )))
         }
     };
     let (p, path) = call.root()?;
     build_to(&p, &path, call.value("-o"), wasm)
+}
+
+/// The file name of `path` without its extension, which names a build.
+fn stem(path: &str) -> &str {
+    let stem = Path::new(path).file_stem().and_then(|s| s.to_str());
+    stem.unwrap_or("a")
+}
+
+/// Writes the kernels of `path` as one SPIR-V module, and says which have no
+/// entry point.
+fn build_spirv(p: &Project, path: &str, out: Option<&str>) -> Outcome {
+    let (program, world) = p.checked(path, &read_source(path)?)?;
+    let module = failed(vyrn_codegen::spirv::compile(&program, &world))?;
+    for (name, why) in &module.refused {
+        eprintln!("note: kernel `{name}` has no entry point: {why}");
+    }
+    if module.entries.is_empty() {
+        eprintln!("error: {path} has no kernel to write (`vyrn why --cost` says why)");
+        return Err(ExitCode::FAILURE);
+    }
+    let out = out.map_or_else(|| format!("{}.spv", stem(path)), str::to_string);
+    let stage = vyrn_frontend::manifest::stage_beside(Path::new(&out));
+    let written = std::fs::write(&stage, module.bytes)
+        .map_err(|e| eprintln!("error: cannot write {out}: {e}"));
+    place_built(&stage, Path::new(&out), written).map_err(|()| ExitCode::FAILURE)?;
+    println!("wrote {out}: {}", module.entries.join(", "));
+    Ok(ExitCode::SUCCESS)
 }
 
 /// Builds `path` to `out`, by default its stem in the working directory: the
@@ -6495,10 +6528,7 @@ fn build_to(p: &Project, path: &str, out: Option<&str>, wasm: bool) -> Outcome {
     // build ignores it.
     let native_target = if wasm { None } else { Some(p.native_target()?) };
     let (program, world) = p.checked(path, &read_source(path)?)?;
-    let stem = Path::new(path)
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("a");
+    let stem = stem(path);
     let out_path = out.map(str::to_string).unwrap_or_else(|| {
         if wasm {
             format!("{stem}.wasm")

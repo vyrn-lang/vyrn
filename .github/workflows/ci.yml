@@ -634,6 +634,9 @@ jobs:
           workspaces: compiler
       - name: Native route and what needs its tools
         run: sh scripts/ci/route.sh ${{ matrix.part }}
+      - name: Kernels on a software Vulkan device
+        if: matrix.part == 'sweep'
+        run: sh scripts/ci/spirv.sh
       - name: Upload fnvalarg's route build (#444)
         if: failure()
         # actions/upload-artifact@v7.0.1

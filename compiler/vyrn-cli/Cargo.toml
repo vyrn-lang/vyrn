@@ -59,6 +59,8 @@ webpki-root-certs = "1"
 vyrn-logic = { path = "../vyrn-logic" }
 vyrn-prove = { path = "../vyrn-prove" }
 vyrn-syntax = { path = "../vyrn-syntax" }
+# The Vulkan loader for `tests/spirv.rs`, opened at run time, so no build needs a Vulkan SDK.
+ash = { version = "0.38", default-features = false, features = ["std", "loaded"] }
 
 # `allocs` wraps the allocator in a per-phase counter (`VYRN_BUILD_PROFILE=allocs`).
 # Off by default: the counter's load in every allocation cost 2.5% to 3.7% of a

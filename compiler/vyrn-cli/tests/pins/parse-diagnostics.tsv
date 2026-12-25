@@ -1509,6 +1509,7 @@ compiler/vyrn-cli/tests/shapes/str-of-a-string-temporary.vyrn	0	cbf29ce484222325
 compiler/vyrn-cli/tests/shapes/two-lambdas-in-two-holes-on-one-line.vyrn	0	cbf29ce484222325	20	17	a862c32cd066e54e
 compiler/vyrn-cli/tests/shapes/two-lambdas-on-one-line-as-targets.vyrn	0	cbf29ce484222325	20	17	4f5384bed9524b68
 compiler/vyrn-cli/tests/shapes/two-lambdas-on-one-line.vyrn	0	cbf29ce484222325	20	20	ba23da6b799a11eb
+compiler/vyrn-cli/tests/spirv/kernels.vyrn	0	cbf29ce484222325	20	16	3b7f1eec09dbe827
 compiler/vyrn-cli/tests/unlicensed/u04_whole_after_a_hole_heapless.vyrn	0	cbf29ce484222325	20	16	c491099d41ac8589
 compiler/vyrn-cli/tests/unlicensed/u06_use_after_consume_heapless.vyrn	0	cbf29ce484222325	20	12	d47cb3ebb1bae2a8
 compiler/vyrn-cli/tests/unlicensed/u09_for_in_consume_with_nothing_to_take.vyrn	0	cbf29ce484222325	20	17	7ce47895afd368f2

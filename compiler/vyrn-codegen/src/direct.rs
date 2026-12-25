@@ -11191,27 +11191,27 @@ fn arr_length(b: &mut Frame, h: u32) {
 /// not. So [`renorm`] is the only place a width is enforced, and signedness picks an opcode
 /// rather than a fixup.
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct Num {
-    bits: u8,
-    signed: bool,
+pub(crate) struct Num {
+    pub bits: u8,
+    pub signed: bool,
 }
 
 impl Num {
     /// `Int` and `Int64` are one type, and it is the default.
-    const PLAIN: Num = Num {
+    pub const PLAIN: Num = Num {
         bits: 64,
         signed: true,
     };
 
     /// The integer type `ty` is, or `None`. Takes a resolved type, so a validated name has
     /// already become its base. `vyrn_frontend::validate::width` owns the answer.
-    fn of(ty: &Type) -> Option<Num> {
+    pub fn of(ty: &Type) -> Option<Num> {
         vyrn_frontend::validate::width(ty).map(|(bits, signed)| Num { bits, signed })
     }
 
     /// Whether the carrier is an `i64`. Everything 32 bits and under rides an `i32`, per
     /// `wasm::abi`.
-    fn wide(self) -> bool {
+    pub fn wide(self) -> bool {
         self.bits == 64
     }
 }

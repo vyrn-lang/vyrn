@@ -698,15 +698,8 @@ fn kernel_form(program: &Program, world: &World, id: FnId, b: &Body) -> Result<F
             }
         }
     }
-    let row = world.fn_rows().get(id.index());
-    let (f, args) = match row.and_then(|r| r.generic.as_ref()) {
-        Some((g, args)) => (*g, args.iter().cloned().collect()),
-        None => (id, HashMap::new()),
-    };
-    let ret =
-        (program.functions.get(f.index())).map(|f| vyrn_frontend::types::substitute(&f.ret, &args));
     let said = |t: &Type| b.speech().ty(t).to_string();
-    match ret {
+    match result(program, world, id) {
         Some(t) => match scalar(&t) {
             Ok(f) => Ok(form.join(&f)),
             Err(kind) => Err(Unfit::Type("the result".into(), said(&t), kind)),
@@ -717,6 +710,16 @@ fn kernel_form(program: &Program, world: &World, id: FnId, b: &Body) -> Result<F
             Scalar::Other,
         )),
     }
+}
+
+/// The result type of row `id`, with an instance's type arguments in place.
+pub fn result(program: &Program, world: &World, id: FnId) -> Option<Type> {
+    let row = world.fn_rows().get(id.index());
+    let (f, args) = match row.and_then(|r| r.generic.as_ref()) {
+        Some((g, args)) => (*g, args.iter().cloned().collect()),
+        None => (id, HashMap::new()),
+    };
+    (program.functions.get(f.index())).map(|f| vyrn_frontend::types::substitute(&f.ret, &args))
 }
 
 /// The first loop of `b` that may not end, at its first line: no counter
