@@ -100,6 +100,10 @@ examples/bin/shared/wire/paste.vyrn	where$pPasteId	yes	no, `value` is String, no
 examples/bin/shared/wire/paste.vyrn	where$cPasteId	no, it calls `panic`	no, its effect set is trap
 examples/bin/shared/wire/paste.vyrn	where$pTitle	yes	no, `value` is String, not an integer, Bool or a read array of one
 examples/bin/shared/wire/paste.vyrn	where$cTitle	no, it calls `panic`	no, its effect set is trap
+examples/binary_body.vyrn	dot	yes	no, its effect set is alloc
+examples/binary_body.vyrn	handle	no, it calls `cookies`, which is not trap-free	no, its effect set is alloc, trap
+examples/binary_body.vyrn	show	no, it calls `handle`, which is not trap-free	no, its effect set is alloc, write-output, trap
+examples/binary_body.vyrn	main	no, it calls `show`, which is not trap-free	no, its effect set is alloc, write-output, trap
 examples/binarytrees.vyrn	make	yes	no, its effect set is alloc
 examples/binarytrees.vyrn	check	yes	no, it is recursive
 examples/binarytrees.vyrn	checkAll	yes	no, its effect set is alloc
@@ -565,6 +569,8 @@ examples/handlers.vyrn	main	no, it calls a function value	no, its effect set is 
 examples/hashkey.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/hashkey.vyrn	Point.hash	yes	no, `self` is Point, not an integer, Bool or a read array of one
 examples/hashkey.vyrn	tally	yes	no, its effect set is alloc
+examples/header_line_fail.vyrn	handle	yes	no, its effect set is alloc
+examples/header_line_fail.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/heapfieldkey.vyrn		does not check	does not check
 examples/heapkey.vyrn		does not check	does not check
 examples/herofield.vyrn	ramp	yes	no, the result is String, not an integer, Bool or a read array of one
@@ -680,6 +686,10 @@ examples/jsonschema.vyrn	where$pRatio	yes	no, `value` is Float64, and WGSL has n
 examples/jsonschema.vyrn	where$cRatio	no, it calls `panic`	no, its effect set is trap
 examples/jsonschema.vyrn	where$pUsername	yes	no, `value` is String, not an integer, Bool or a read array of one
 examples/jsonschema.vyrn	where$cUsername	no, it calls `panic`	no, its effect set is trap
+examples/key_in_scrutinee.vyrn	copied	yes	no, its effect set is alloc
+examples/key_in_scrutinee.vyrn	left	yes	no, its effect set is alloc
+examples/key_in_scrutinee.vyrn	length	yes	no, its effect set is alloc
+examples/key_in_scrutinee.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/knucleotide.vyrn	namedFragments	yes	no, its effect set is alloc
 examples/knucleotide.vyrn	code	yes	yes, emulated Int64
 examples/knucleotide.vyrn	modulusOf	yes	yes, emulated Int64
@@ -866,6 +876,9 @@ examples/membench.vyrn	streamPull	yes	no, its effect set is alloc, module-state,
 examples/membench.vyrn	streamMapped	yes	no, its effect set is alloc, module-state, trap
 examples/membench.vyrn	streamCycles	yes	no, its effect set is alloc, module-state, trap
 examples/membench.vyrn	main	no, it calls `concatFresh`, which is not trap-free	no, its effect set is alloc, write-output, module-state, trap
+examples/method_named_like_a_std_types.vyrn	Note.bodyText	yes	no, its effect set is alloc
+examples/method_named_like_a_std_types.vyrn	Note.line	yes	no, its effect set is alloc
+examples/method_named_like_a_std_types.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/methodnames.vyrn	push	yes	no, its effect set is write-output
 examples/methodnames.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/modify.vyrn	bump	yes	no, `c` is Counter, not an integer, Bool or a read array of one
@@ -2220,6 +2233,16 @@ std/contract.vyrn	checkContract	no, it calls `matchIndex`, which is not trap-fre
 std/contract.vyrn	suppliesMember	no, it calls `matchedMember`, which is not trap-free	no, its effect set is alloc, trap
 std/contract.vyrn	matchedMember	no, it keeps an index check	no, its effect set is alloc, trap
 std/contract.vyrn	fnSatisfies	no, it calls `typeMatches`, which is not trap-free	no, its effect set is alloc, trap
+std/cookies.vyrn	isCookieValue	yes	no, its effect set is alloc
+std/cookies.vyrn	isCookieScope	yes	no, its effect set is alloc
+std/cookies.vyrn	cookie	yes	no, its effect set is alloc
+std/cookies.vyrn	Cookie.lasting	yes	no, `self` is Cookie, not an integer, Bool or a read array of one
+std/cookies.vyrn	Cookie.line	yes	no, its effect set is alloc
+std/cookies.vyrn	cookies	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
+std/cookies.vyrn	where$pCookieScope	yes	no, its effect set is alloc
+std/cookies.vyrn	where$cCookieScope	no, it calls `panic`	no, its effect set is alloc, trap
+std/cookies.vyrn	where$pCookieValue	yes	no, its effect set is alloc
+std/cookies.vyrn	where$cCookieValue	no, it calls `panic`	no, its effect set is alloc, trap
 std/diag.vyrn	report	no, it calls `oneLine`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 std/diag.vyrn	reportHere	no, it calls `oneLine`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 std/diag.vyrn	word	yes	no, `severity` is Severity, not an integer, Bool or a read array of one
@@ -2228,8 +2251,10 @@ std/diag.vyrn	atLeastOne	yes	yes, emulated Int64
 std/fetch.vyrn	fetch	no, it calls `fetchUnpack`, which is not trap-free	no, its effect set is alloc, waits, net
 std/fetch.vyrn	fetchText	no, it calls `fetch`, which is not trap-free	no, its effect set is alloc, waits, net
 std/fetch.vyrn	fetchField	yes	no, its effect set is alloc
-std/fetch.vyrn	fetchFieldAt	no, it keeps an index check	no, its effect set is alloc
-std/fetch.vyrn	fetchUnpack	no, it calls `fetchFieldAt`, which is not trap-free	no, its effect set is alloc
+std/fetch.vyrn	fetchSpanAt	no, it keeps an index check	no, it is not trap-free
+std/fetch.vyrn	fetchBytes	no, it keeps an index check	no, its effect set is alloc
+std/fetch.vyrn	fetchText1	no, it keeps an index check	no, its effect set is alloc
+std/fetch.vyrn	fetchUnpack	no, it calls `fetchSpanAt`, which is not trap-free	no, its effect set is alloc
 std/fetch.vyrn	fetchResponse	no, it keeps an index check	no, its effect set is alloc
 std/fs.vyrn	copyFile	yes	no, its effect set is alloc, fs-read, fs-write
 std/fs.vyrn	createDir	yes	no, its effect set is alloc, fs-write
@@ -2794,6 +2819,22 @@ std/math.vyrn	infinity	yes	no, the value of line 754 is Float64, and WGSL has no
 std/math.vyrn	notANumber	yes	no, the value of line 758 is Float64, and WGSL has no 64-bit float
 std/math.vyrn	scalbn	yes	no, `x` is Float64, and WGSL has no 64-bit float
 std/math.vyrn	ulpsApart	yes	no, `a` is Float64, and WGSL has no 64-bit float
+std/message.vyrn	isToken	no, it calls `Array.any`, which is not trap-free	no, its effect set is alloc
+std/message.vyrn	isLine	yes	no, its effect set is alloc
+std/message.vyrn	sameName	yes	no, its effect set is alloc
+std/message.vyrn	headerOf	no, it calls `isToken`, which is not trap-free	no, its effect set is alloc
+std/message.vyrn	Request.header	yes	no, its effect set is alloc
+std/message.vyrn	Request.bodyText	yes	no, its effect set is alloc
+std/message.vyrn	Response.text	yes	no, its effect set is alloc
+std/message.vyrn	Response.bytes	yes	no, its effect set is alloc
+std/message.vyrn	Response.with	yes	no, its effect set is alloc
+std/message.vyrn	Response.set	yes	no, its effect set is alloc
+std/message.vyrn	Response.header	yes	no, its effect set is alloc
+std/message.vyrn	Response.bodyText	yes	no, its effect set is alloc
+std/message.vyrn	where$pHeaderName	no, it calls `isToken`, which is not trap-free	no, its effect set is alloc
+std/message.vyrn	where$cHeaderName	no, it calls `panic`	no, its effect set is alloc, trap
+std/message.vyrn	where$pHeaderValue	yes	no, its effect set is alloc
+std/message.vyrn	where$cHeaderValue	no, it calls `panic`	no, its effect set is alloc, trap
 std/narrow.vyrn	f16	yes	no, the value of line 24 is Format, not an integer, Bool or a read array of one
 std/narrow.vyrn	bf16	yes	no, the value of line 25 is Format, not an integer, Bool or a read array of one
 std/narrow.vyrn	e4m3	yes	no, the value of line 26 is Format, not an integer, Bool or a read array of one
@@ -3427,7 +3468,7 @@ std/ui.vyrn	headHtml	yes	no, its effect set is alloc
 std/ui.vyrn	headTitleOf	yes	no, its effect set is alloc
 std/ui.vyrn	noQuery	yes	no, its effect set is alloc
 std/ui.vyrn	uiNoData	yes	no, the result is Unit, not an integer, Bool or a read array of one
-std/ui.vyrn	uiNoView	yes	no, the value of line 237 is Html, not an integer, Bool or a read array of one
+std/ui.vyrn	uiNoView	yes	no, the value of line 238 is Html, not an integer, Bool or a read array of one
 std/ui.vyrn	uiNoRespond	yes	no, its effect set is alloc
 std/ui.vyrn	uiAcceptNames	yes	no, its effect set is alloc
 std/ui.vyrn	uiWantsData	yes	no, its effect set is alloc

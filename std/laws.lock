@@ -55,6 +55,8 @@ connect	connectClient
 contract	checkContract
 contract	suppliesMember
 contract	matchedMember
+cookies	cookie
+cookies	cookies
 diag	report
 diag	reportHere
 env	env
@@ -303,6 +305,7 @@ mem	randomGet
 mem	fdReaddir
 mem	genRead
 mem	genFetch
+message	headerOf
 narrow	toFloat16
 narrow	toFloat16Sat
 narrow	toBFloat16
