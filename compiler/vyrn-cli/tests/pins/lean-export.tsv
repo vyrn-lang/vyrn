@@ -5,6 +5,7 @@ compiler/vyrn-cli/tests/check/a_generic_key_is_compared_by_its_eq_bound.vyrn	exp
 compiler/vyrn-cli/tests/check/a_key_whose_eq_wraps_is_not_lawful.vyrn	refused	-	-	-
 compiler/vyrn-cli/tests/check/a_law_names_a_member_without_a_receiver.vyrn	exported	4	111	137
 compiler/vyrn-cli/tests/check/a_literal_past_its_type_is_refused_in_a_theorem.vyrn	refused	-	-	-
+compiler/vyrn-cli/tests/check/a_logic_function_matches_true_and_false.vyrn	refused	-	-	-
 compiler/vyrn-cli/tests/check/a_module_proves_of_an_imported_proposition.vyrn	exported	2	5	11
 compiler/vyrn-cli/tests/check/a_module_proves_of_an_imported_proposition_lib.vyrn	exported	1	3	9
 compiler/vyrn-cli/tests/check/a_premise_over_every_fixed_width_integer_is_refused.vyrn	refused	-	-	-
