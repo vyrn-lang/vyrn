@@ -766,6 +766,49 @@ fn vyxEndsChain(n: vx.VyxNode, ba: Array<UInt8>) -> Bool {
     }
 }
 
+/// The bracket that closes `open`, or `""` when it opens nothing.
+fn vyxCloser(open: String) -> String {
+    return match open {
+        "(" => ")",
+        "[" => "]",
+        "{" => "}",
+        _ => "",
+    }
+}
+
+/// Reports the first bracket of `code` that has no partner in it. The module holds the
+/// code inside brackets of its own, and such a one would pair with those. The compiler
+/// says what is wrong with text that does not lex.
+gen fn vyxPairs(file: String, code: VyxSpan, errs: modify Array<VyxErr>) {
+    let toks = lex(code.text)
+    let mut open: Array<Int64> = []
+    let mut lone = 0 - 1
+    for i in 0..toks.length {
+        let t = toks[i]
+        if t.kind == "error" {
+            return
+        }
+        if t.kind == "punct" && vyxCloser(t.text) != "" {
+            open.push(i)
+        } else if t.kind == "punct" && (t.text == ")" || t.text == "]" || t.text == "}") {
+            if open.length == 0 || vyxCloser(toks[open[open.length - 1]].text) != t.text {
+                lone = i
+                break
+            }
+            open.pop()
+        }
+    }
+    if lone < 0 && open.length > 0 {
+        lone = open[open.length - 1]
+    }
+    if lone >= 0 {
+        let t = toks[lone]
+        let at = vyxSpanIn(code.text, code.line, code.col, t.start, t.text)
+        let why = if vyxCloser(t.text) == "" { "closes no bracket of this code" } else { "is never closed in this code" }
+        errs.push(vyxErrAt(file, at.line, at.col, "`\{t.text}` \{why}"))
+    }
+}
+
 /// Groups a sibling list into the control flow: a `v-if` chain becomes one `VNIf`, a
 /// `v-for` element a `VNFor`, a `v-html` element's content one `VNRaw`. The chain is a
 /// running accumulator: a head opens it, `v-else-if` appends, `v-else` closes it, and
@@ -794,9 +837,16 @@ gen fn vyxGroupNodes(nodes: Array<vx.VyxNode>, src: VyxSource, inComp: Bool) -> 
             }
             VyxNodeVyxInterp(x) => {
                 let at = x.expr.start
-                out.push(VNInterp(VyxSpan { text: x.expr.text.copy(), line: vyxLineAt(src.bytes, at), col: vyxColAt(src.bytes, at) }))
+                let code = VyxSpan { text: x.expr.text.copy(), line: vyxLineAt(src.bytes, at), col: vyxColAt(src.bytes, at) }
+                vyxPairs(src.path, code, errs)
+                out.push(VNInterp(code))
             }
             VyxNodeVyxElem(e) => {
+                for a in e.attrs {
+                    if vyxEvt(a) || vyxDyn(a) || a.name.text.startsWith("v-") {
+                        vyxPairs(src.path, vyxAttrValue(src.bytes, a), errs)
+                    }
+                }
                 let line = vyxLineAt(src.bytes, e.start)
                 let head = vyxDir(src.bytes, e.attrs, "v-if")
                 let chained = vyxDir(src.bytes, e.attrs, "v-else-if")
