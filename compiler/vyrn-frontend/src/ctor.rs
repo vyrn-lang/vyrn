@@ -278,7 +278,9 @@ fn refine_kinds(program: &mut Program) {
     for i in &mut program.impls {
         let named = bounded(&mut i.type_params, &mut i.type_bounds, decls);
         if !named.is_empty() {
-            crate::types::walk_type_mut(&mut i.ty, &mut |t| applied(t, &named));
+            for t in i.types_mut() {
+                crate::types::walk_type_mut(t, &mut |t| applied(t, &named));
+            }
         }
     }
     let fns = (program.impls.iter_mut()).flat_map(|i| i.methods.iter_mut().chain(&mut i.places));
@@ -529,7 +531,8 @@ fn derive_members(program: &mut Program) {
                 .map(|i| crate::prelude::protocol(i).assoc.clone())
         })
         .unwrap_or_default();
-        imp.assoc = decl_assoc;
+        let bound = decl_assoc.into_iter().map(|a| (a, imp.ty.clone()));
+        imp.assoc = bound.collect();
         imp.derived = true;
         for n in names {
             let mut f = program.functions[next].clone();
@@ -567,6 +570,7 @@ fn derived_member(
         col: 0,
         id: Id::NEW,
         clause: None,
+        effects: None,
     }];
     for (j, t) in sig.params.iter().enumerate() {
         let name = (sig.names.get(j).cloned()).unwrap_or_else(|| match sig.params.len() {
@@ -585,6 +589,7 @@ fn derived_member(
             col: 0,
             id: Id::NEW,
             clause: None,
+            effects: None,
         });
     }
     // A member of two values pairs the other operand's fields with the
@@ -1775,6 +1780,9 @@ fn named_consts(program: &mut Program) {
     }
     for i in &mut program.impls {
         in_type(&mut i.ty, &i.type_params);
+        for (_, t) in &mut i.assoc {
+            in_type(t, &i.type_params);
+        }
     }
     let fns = (program.impls.iter_mut()).flat_map(|i| i.methods.iter_mut().chain(&mut i.places));
     for f in program.functions.iter_mut().chain(fns) {
@@ -1967,7 +1975,7 @@ fn written_types<'f>(
         sites.function(f);
     }
     for i in &mut program.impls {
-        walk(&mut i.ty, 0, &mut sites);
+        i.types_mut().for_each(|t| walk(t, 0, &mut sites));
     }
     for g in &mut program.globals {
         let line = g.init.line();

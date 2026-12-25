@@ -235,17 +235,17 @@ function api(instance) {
       const [k, n, p] = put([kind, src, JSON.stringify(project || {})]);
       return take(wasm.play_check(k, n, p));
     },
-    complete(src, line, col) {
-      const [n] = put([src]);
-      return take(wasm.play_complete(n, line, col));
+    complete(src, project, line, col) {
+      const [n, p] = put([src, JSON.stringify(project || {})]);
+      return take(wasm.play_complete(n, p, line, col));
     },
-    hover(src, line, col) {
-      const [n] = put([src]);
-      return take(wasm.play_hover(n, line, col));
+    hover(src, project, line, col) {
+      const [n, p] = put([src, JSON.stringify(project || {})]);
+      return take(wasm.play_hover(n, p, line, col));
     },
-    signature(src, line, col) {
-      const [n] = put([src]);
-      return take(wasm.play_signature(n, line, col));
+    signature(src, project, line, col) {
+      const [n, p] = put([src, JSON.stringify(project || {})]);
+      return take(wasm.play_signature(n, p, line, col));
     },
     compile(src, project) {
       const [n, p] = put([src, JSON.stringify(project || {})]);

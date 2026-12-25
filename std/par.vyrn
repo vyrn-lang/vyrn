@@ -1,0 +1,291 @@
+/// Runs pure functions on several CPU threads, with the results a sequential run gives.
+
+import { free, malloc } from "std/runtime"
+import { copy as copyBytes, fill, heapBase, load32, store32 } from "std/mem"
+import { panic } from "std/assert"
+
+// A worker is another instance of the program's own module on another thread,
+// with a memory of its own. A job is a closure: `start` builds it in one span of
+// this memory, its image, and the host copies the span to a worker. The worker
+// moves the addresses in it by the distance the span travelled, calls it, and
+// builds the image of its result, which travels back the same way. So no two
+// threads share memory, and the allocator needs no atomics.
+//
+// An image starts with its root, the block that holds the value itself.
+//
+// The host may refuse a job: a browser page, which may not block, has no
+// workers, and a worker has none of its own. A job that traps on a worker
+// fails there without a word. In each case the program runs the job here, so the
+// first trap in the order of the pieces is the one the program prints.
+//
+// Every function given here has an `effects` clause, so what a job does cannot
+// show where it ran. The clause covers the releases of what a job captures and
+// answers: a value whose release prints is refused, because its copies release.
+
+/// How many workers the host runs jobs on; below 2, every job runs here.
+intrinsic fn hostWorkers() -> Int32
+
+/// Hands the image from `at` to `end` to a worker, and returns the job's id.
+/// The host has copied the image when this returns.
+intrinsic fn hostStart(at: Int32, end: Int32) -> Int32
+
+/// Waits for job `id`: the size of its result's image, or -1 when no worker
+/// gave one.
+intrinsic fn hostJoin(id: Int32) -> Int32
+
+/// Copies the result of job `id` to `at` and forgets the job; returns the
+/// address the image had in the worker.
+intrinsic fn hostTake(id: Int32, at: Int32) -> Int32
+
+/// A new block with room for the value `like` may hold.
+intrinsic fn blockFor<T>(like: Option<T>) -> Int32 effects alloc
+
+/// Moves `x` into the block at `at`.
+intrinsic fn blockPut<T>(at: Int32, x: consume T)
+
+/// The value of the block at `at`, which was filled in a memory where each
+/// block lay `by` bytes lower. Frees that block; the value owns the others.
+intrinsic fn blockMoved<T>(at: Int32, by: Int32) -> T effects alloc
+
+// The allocator's words an image sets aside: a free list per class and the
+// arena's words (`std/runtime`). With them at zero each new block comes from
+// the end of the heap, so an image is one span.
+
+/// Sets the allocator's words aside and returns the block that keeps them.
+fn setAside() -> Int32 {
+    let saved = malloc(480)
+    copyBytes(saved, heapBase(), 480)
+    fill(heapBase(), 0, 464)
+    fill(heapBase() + 468, 0, 12)
+    return saved
+}
+
+/// Puts back what `setAside` kept. What was allocated since stays with `keep`
+/// and is gone without it.
+fn putBack(saved: Int32, keep: Bool) {
+    let top = load32(heapBase() + 464)
+    copyBytes(heapBase(), saved, 480)
+    if keep {
+        store32(heapBase() + 464, top)
+    }
+    free(saved)
+}
+
+/// The end of the heap.
+fn heapEnd() -> Int32 {
+    return heapBase() + 8768 + Int32(load32(heapBase() + 464))
+}
+
+/// A span of `n` bytes at the end of the heap for an image, whose first block
+/// header replaces the span's own.
+fn span(n: Int32) -> Int32 {
+    let p = malloc(Int64(n) - 8)
+    store32(heapBase() + 464, UInt32(p - 8 + n - heapBase() - 8768))
+    return p - 8
+}
+
+/// A worker's first call for a job: an empty heap, and the address where the
+/// host puts the job's image of `n` bytes.
+export extern fn parRoom(n: Int32) -> Int32 {
+    fill(heapBase(), 0, 480)
+    return span(n)
+}
+
+/// A worker's second call: runs the job whose image lies at `at`, `by` bytes
+/// past where it was made. Its result's image starts at the low half of the
+/// answer and ends at the high half.
+export extern fn parRun(at: Int32, by: Int32) -> Int64 {
+    let job = blockMoved<fn() -> Int64>(at + 8, by)
+    return job()
+}
+
+/// Builds the image of a copy of `x`.
+fn answer<B>(x: B) -> Int64 {
+    setAside()
+    let like: Option<B> = None
+    let root = blockFor(like)
+    blockPut(root, x.copy())
+    return Int64(UInt32(root - 8)) | (Int64(heapEnd()) << 32)
+}
+
+/// Hands `job` to a worker, and returns its id. `root` is the block made for
+/// it first of its image, and every block the job owns was made since.
+fn send(root: Int32, job: consume fn() -> Int64 effects alloc + trap) -> Int32 {
+    blockPut(root, job)
+    return hostStart(root - 8, heapEnd())
+}
+
+/// Starts `work` of the elements of `xs` from `lo` up to `hi` on a worker. The
+/// caller holds `setAside` around the call, so what this frame releases as it
+/// ends goes with the image.
+fn start<T, B>(xs: Array<T>, lo: Int64, hi: Int64, work: fn(Array<T>) -> B effects alloc + trap) -> Int32 {
+    let like: Option<fn() -> Int64> = None
+    let root = blockFor(like)
+    let piece = part(xs, lo, hi)
+    return send(root, () -> answer(work(piece)))
+}
+
+/// Starts `job` on a worker, under the caller's `setAside` as in `start`.
+fn startJob<B>(job: fn() -> B effects alloc + trap) -> Int32 {
+    let like: Option<fn() -> Int64> = None
+    let root = blockFor(like)
+    return send(root, () -> answer(job()))
+}
+
+/// The result of job `id`, or `None` when no worker gave one.
+fn finish<B>(id: Int32) -> Option<B> {
+    let n = hostJoin(id)
+    if n < 0 {
+        return None
+    }
+    let saved = setAside()
+    let at = span(n)
+    putBack(saved, true)
+    let by = at - hostTake(id, at)
+    return Some(blockMoved<B>(at + 8, by))
+}
+
+/// How many jobs run at once: 1 where the host has no workers.
+export fn workers() -> Int64 {
+    let n = Int64(hostWorkers())
+    if n < 1 {
+        return 1
+    }
+    return n
+}
+
+/// The elements of `xs` from `lo` up to `hi`.
+fn part<T>(xs: Array<T>, lo: Int64, hi: Int64) -> Array<T> {
+    let mut out: Array<T> = []
+    out.reserve(hi - lo)
+    let mut i = lo
+    while i < hi {
+        out.push(xs[i].copy())
+        i = i + 1
+    }
+    return out
+}
+
+/// `work` of each run of `size` elements of `xs`, in order; the last run may be
+/// shorter. Each run and each result is copied once to a worker and once back.
+export fn parRuns<T, B>(xs: Array<T>, size: Int64, work: fn(Array<T>) -> B effects alloc + trap) -> Array<B> {
+    if size < 1 {
+        panic("a run of no elements")
+    }
+    let runs = if xs.length == 0 { 0 } else { (xs.length - 1) / size + 1 }
+    let mut out: Array<B> = []
+    out.reserve(runs)
+    let mut ids: Array<Int32> = []
+    let mut lo: Int64 = 0
+    while lo < xs.length && workers() > 1 && runs > 1 {
+        let saved = setAside()
+        let id = start(xs, lo, min(lo + size, xs.length), work)
+        putBack(saved, false)
+        ids.push(id)
+        lo = lo + size
+    }
+    let mut k: Int64 = 0
+    while k < runs {
+        let mut got: Option<B> = None
+        if k < ids.length {
+            got = finish<B>(ids[k])
+        }
+        match got {
+            Some(b) => out.push(b),
+            None => out.push(work(part(xs, k * size, min(k * size + size, xs.length)))),
+        }
+        k = k + 1
+    }
+    return out
+}
+
+/// The run length that gives each worker about four runs of `n` elements, so a
+/// slow run leaves the others work.
+fn share(n: Int64) -> Int64 {
+    return n / (workers() * 4) + 1
+}
+
+fn min(a: Int64, b: Int64) -> Int64 {
+    if a < b {
+        return a
+    }
+    return b
+}
+
+/// `f` of each element of `xs`, in order, on one thread.
+fn each<T, R>(xs: Array<T>, f: fn(T) -> R effects alloc + trap) -> Array<R> {
+    let mut out: Array<R> = []
+    out.reserve(xs.length)
+    for x in xs {
+        out.push(f(x))
+    }
+    return out
+}
+
+/// `f` of each element of `xs`, in order.
+export fn parMap<T, R>(xs: Array<T>, f: fn(T) -> R effects alloc + trap) -> Array<R> {
+    if workers() == 1 {
+        return each(xs, f)
+    }
+    let runs = parRuns(xs, share(xs.length), some -> each(some, f))
+    let mut out: Array<R> = []
+    out.reserve(xs.length)
+    for run in consume runs {
+        for r in consume run {
+            out.push(r)
+        }
+    }
+    return out
+}
+
+/// The elements of `xs` that `keep` holds of, in order. Only its answers come
+/// back from a worker; the elements are copied from `xs`.
+export fn parFilter<T>(xs: Array<T>, keep: fn(T) -> Bool effects alloc + trap) -> Array<T> {
+    let kept = parMap(xs, keep)
+    let mut out: Array<T> = []
+    let mut i: Int64 = 0
+    while i < xs.length {
+        if kept[i] {
+            out.push(xs[i].copy())
+        }
+        i = i + 1
+    }
+    return out
+}
+
+/// `xs` folded from `zero` by `f`.
+fn fold<T>(xs: Array<T>, zero: T, f: fn(T, T) -> T effects alloc + trap) -> T {
+    let mut out = zero.copy()
+    for x in xs {
+        out = f(out, x)
+    }
+    return out
+}
+
+/// Each run of `size` elements folded from `zero` by `f`, and those answers
+/// folded from `zero` by `f` in turn. So the order of the calls depends on
+/// `size` and the length alone, and a rounding `f` gives one answer on every
+/// host. For an associative `f` with `f(zero, x) == x` it is the fold of `xs`.
+export fn parReduce<T>(xs: Array<T>, size: Int64, zero: T, f: fn(T, T) -> T effects alloc + trap) -> T {
+    return fold(parRuns(xs, size, run -> fold(run, zero, f)), zero, f)
+}
+
+/// The two answers of `par`.
+export type Pair<A, B> = { export first: A, export second: B }
+
+/// `a()` and `b()`, at the same time where the host has workers.
+export fn par<A, B>(a: fn() -> A effects alloc + trap, b: fn() -> B effects alloc + trap) -> Pair<A, B> {
+    let mut id: Int32 = 0
+    if workers() > 1 {
+        let saved = setAside()
+        id = startJob(b)
+        putBack(saved, false)
+    }
+    let first = a()
+    if id != 0 {
+        if let Some(second) = finish<B>(id) {
+            return Pair { first: first, second: second }
+        }
+    }
+    return Pair { first: first, second: b() }
+}

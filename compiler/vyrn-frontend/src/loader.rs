@@ -927,9 +927,21 @@ pub(crate) fn spoken(importer: &str, key: &str, opts: &LoadOptions) -> String {
     import_specifier(dir, key, opts.std_root.as_deref())
 }
 
-/// Refuses an import of `std/mem` from anywhere but `std/runtime`, and of
-/// `std/runtime` from anywhere but `std/task`, which swaps region arenas over
-/// what `std/runtime` exports to it.
+/// The modules the compiler keeps from a program, each with the modules that may
+/// import it: the raw-memory primitives, and the runtime, whose exports
+/// `std/task` and `std/par` build on.
+pub const FENCES: [(&str, &[&str]); 2] = [
+    (MEM_SPEC, &[RUNTIME_SPEC, PAR_SPEC]),
+    (RUNTIME_SPEC, &[TASK_SPEC, PAR_SPEC]),
+];
+
+/// The modules of a [`FENCES`] row, as a message names them.
+pub fn fence_audience(readers: &[&str]) -> String {
+    let named: Vec<String> = readers.iter().map(|r| format!("`{r}`")).collect();
+    named.join(" and ")
+}
+
+/// Refuses an import of a module [`FENCES`] names from anywhere but its readers.
 ///
 /// The compiler states this audience, not `vyrn.json`, so no manifest widens it
 /// and it runs whether or not the project opts into audiences. The diagnostic
@@ -945,19 +957,10 @@ fn runtime_fence(
     let mut is = |key: &str, spec: &str| {
         resolve_spec(spec, importer, opts).is_ok_and(|k| same_file(key, &k, opts, real_paths))
     };
-    let fenced = if is(imported, MEM_SPEC) {
-        if is(importer, RUNTIME_SPEC) {
-            return None;
-        }
-        MEM_SPEC
-    } else if is(imported, RUNTIME_SPEC) {
-        if is(importer, TASK_SPEC) {
-            return None;
-        }
-        RUNTIME_SPEC
-    } else {
+    let (fenced, readers) = *FENCES.iter().find(|(spec, _)| is(imported, spec))?;
+    if readers.iter().any(|r| is(importer, r)) {
         return None;
-    };
+    }
     let shown = match &opts.audience {
         Some(map) => crate::audience::display_path(importer, map),
         None => importer.to_string(),
@@ -1210,13 +1213,11 @@ pub enum Entries {
     Named(&'static [&'static str]),
 }
 
-/// The module the compiler carries as its runtime. It is the one
-/// member of `std/mem`'s audience, and nothing may import it.
+/// The module the compiler carries as its runtime. [`FENCES`] names its readers.
 pub const RUNTIME_SPEC: &str = "std/runtime";
 
-/// The raw-memory primitives. Their audience is
-/// `{ std/runtime }`, declared here and not in any `vyrn.json`, so no manifest
-/// widens it. [`runtime_fence`] is the check.
+/// The raw-memory primitives. [`FENCES`] names their readers, and
+/// [`runtime_fence`] is the check.
 pub const MEM_SPEC: &str = "std/mem";
 
 /// The logic's own types and definitions: a type it declares exists only in
@@ -1469,6 +1470,8 @@ runtime_calls! {
     // The leak instrument's two ends, which only an audited build calls.
     audit_init = "auditInit" (I32; 5) -> ();
     audit_exit = "auditExit" () -> ();
+    // The instrument's count of a block another instance made.
+    audit_arrive = "auditArrive" (I32) -> ();
 }
 
 /// The module of `panic`, `assert` and `assertEq`.
@@ -1476,6 +1479,9 @@ pub const ASSERT_SPEC: &str = "std/assert";
 
 /// The module of the host's waits and the run queue.
 pub const TASK_SPEC: &str = "std/task";
+
+/// The worker instances, whose copies between memories need the primitives.
+pub const PAR_SPEC: &str = "std/par";
 
 /// The module whose backtracking search `=~` calls over a pattern no DFA matches
 /// ([`crate::regex::BACKTRACK_MATCH`]). A module that holds such a `=~` mentions
@@ -6978,7 +6984,7 @@ impl NsResolver<'_> {
             }
         }
         for im in &mut p.impls {
-            self.rewrite_type(&mut im.ty);
+            im.types_mut().for_each(|t| self.rewrite_type(t));
             for m in &mut im.methods {
                 let mut locals: HashSet<String> =
                     m.params.iter().map(|pm| pm.name.to_string()).collect();
@@ -7486,17 +7492,19 @@ fn link(
                 errors.push(load_error(&m.key, root_key, f.line, rule));
             }
         }
+        let methods = (m.program.impls.iter()).flat_map(|i| i.methods.iter().chain(&i.places));
+        for f in m.program.functions.iter().chain(methods) {
+            let clauses = f.params.iter().filter_map(|p| p.effects.as_ref());
+            for words in clauses.chain([&f.effects]) {
+                if let Some(word) = crate::effects::unknown_word(words) {
+                    let rule = rule!(UnknownEffect, name = f.name, word);
+                    errors.push(load_error(&m.key, root_key, f.line, rule));
+                }
+            }
+        }
         for f in (m.program.functions.iter()).filter(|f| f.is_intrinsic) {
             if outside_std() {
                 let rule = rule!(IntrinsicOutsideStd, name = f.name);
-                errors.push(load_error(&m.key, root_key, f.line, rule));
-            }
-            for w in f
-                .effects
-                .iter()
-                .filter(|w| crate::effects::Effect::of_word(w).is_none())
-            {
-                let rule = rule!(UnknownEffect, name = f.name, word = w);
                 errors.push(load_error(&m.key, root_key, f.line, rule));
             }
             intrinsic_names.insert(&f.name);
@@ -9721,7 +9729,7 @@ fn rewrite_module_refs(
     }
     for im in &mut p.impls {
         ren(map, &mut im.protocol);
-        rewrite_type(&mut im.ty, map);
+        im.types_mut().for_each(|t| rewrite_type(t, map));
         for m in &mut im.methods {
             rewrite_function(m, rn);
         }
