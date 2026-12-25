@@ -6437,14 +6437,14 @@ fn resolve_aliases(
     // both flat: the type declared or imported by its name, and the enum
     // declared or imported. A module that sees both is the checker's
     // VariantClashesWithType.
-    let linked = || modules.iter().filter(|m| m.injected.is_none());
-    for of in linked() {
+    let plain = || modules.iter().filter(|m| m.injected.is_none());
+    for of in plain() {
         for e in &of.program.type_decls {
             for v in crate::types::declared_variants(e).unwrap_or_default() {
                 if !name_module_count.contains_key(v.name.as_str()) {
                     continue;
                 }
-                for at in linked().filter(|m| home(m) != home(of)) {
+                for at in plain().filter(|m| home(m) != home(of)) {
                     let named = |t: &TypeDecl| t.name == v.name && !is_injected(t);
                     let sees = |m: &Module, target: &Module, name: &str, flat: bool| {
                         home(m) == home(target)

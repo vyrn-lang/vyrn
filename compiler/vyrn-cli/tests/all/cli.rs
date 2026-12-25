@@ -297,7 +297,11 @@ fn main() -> Int64 {
 }
 "#;
     std::fs::write(&src, text).unwrap();
-    let out = common::vyrn().arg("run").arg(&src).output().expect("run vyrn");
+    let out = common::vyrn()
+        .arg("run")
+        .arg(&src)
+        .output()
+        .expect("run vyrn");
     assert!(out.status.success(), "the program failed: {out:?}");
     assert_eq!(common::norm(&out.stdout), "3 3 100\n12 12 7\n");
 }
