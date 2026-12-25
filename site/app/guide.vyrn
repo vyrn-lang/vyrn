@@ -1,6 +1,6 @@
 import { guideCode } from "./guidecode"
 import { guideBlocks, guideSrc, guideLines, guideUses, guidePlayable, guideOutput } from guideCode("../guide")
-import { content, ContentPage, Section, ContentBlock } from "std/content"
+import { content, ContentPage, Section, ContentBlock, Prose, Embed } from "std/content"
 import { pages } from content("../content", "./shape", "PageHeader")
 import { areas } from "./site"
 import { PageHeader } from "./shape"
@@ -15,7 +15,7 @@ import { blob } from "./repo"
 import { componentKeys, demoNames, demoOf, vyxHtml, vyxKey } from "./kit"
 import { blurbFrom, stripTags } from "./meta"
 import { staticHref } from "std/static"
-import { Markup, markupString } from "std/html"
+import { Markup, markupString, TrustedMarkup } from "std/html"
 import { assert, assertEq } from "std/assert"
 
 export type Program = { id: String, lines: Array<String>, export output: String, play: String, source: String }

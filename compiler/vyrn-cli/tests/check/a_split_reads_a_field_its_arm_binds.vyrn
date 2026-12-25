@@ -1,7 +1,7 @@
 // Inside an arm of a split on a local, `cases` reads the names the
 // constructor binds, each at its field's type: a model of a map's update
 // splits on whether the head entry's key is the one set.
-import { Nat, List } from "std/logic"
+import { Nat, List, Nil, Cons } from "std/logic"
 
 type Entry<V> = { key: Nat, value: V }
 

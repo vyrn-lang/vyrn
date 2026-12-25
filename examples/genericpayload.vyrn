@@ -4,16 +4,25 @@ import { print } from "std/io"
 
 type Cargo = { weight: Int64, label: String }
 
-type Crate<T> = enum { Empty, Held(T) }
+type Empty = {}
+
+type Held<T> = { value: T }
+
+type Crate<T> = Empty | Held<T>
 
 fn unwrapInline() -> Cargo {
-    return match Held(Cargo { weight: 7, label: "seven" }) {
+    let held: Crate<Cargo> = Held(Cargo { weight: 7, label: "seven" })
+    return match consume held {
         Empty => Cargo { weight: 0, label: "empty" },
         Held(s) => s,
     }
 }
 
-type Choice = enum { First, Second }
+type First = {}
+
+type Second = {}
+
+type Choice = First | Second
 
 fn nested(p: Choice) -> Cargo {
     let boxed = match p {

@@ -11,7 +11,7 @@
 /// the importer again.
 
 import { readFile } from "std/fs"
-import { reportHere, Severity } from "std/diag"
+import { reportHere, Severity, Error } from "std/diag"
 
 /// Writes `embedded() -> String`, the text of the file at `path`. A file that
 /// cannot be read is an error at the import.

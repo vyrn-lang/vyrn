@@ -15,5 +15,5 @@ json.parse |  | line 1, col 17: duplicate object key: a
 dup-key a=-1
 json.type | oops | expected integer, found string
 {"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":{"type":"integer"}}
-{"Batch":{"x":1,"y":2}}
+{"Batch":{"value":{"x":1,"y":2}}}
 {"hits":7}

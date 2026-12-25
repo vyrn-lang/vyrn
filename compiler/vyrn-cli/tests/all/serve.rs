@@ -1881,7 +1881,7 @@ fn upstream() -> Upstream {
 fn fetching_src(port: u16) -> String {
     r#"
 import { fetchText, FetchError } from "std/fetch"
-import { race, Race, timeout } from "std/task"
+import { race, Race, timeout, First, Second } from "std/task"
 
 fn upstream() -> String {
     return "http://127.0.0.1:PORT"

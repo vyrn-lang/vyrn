@@ -1,6 +1,12 @@
+type Nothing = {}
+
+type One = { value: Int64 }
+
+type Span = { start: Int64, end: Int64 }
+
 /// A proved module whose arm subtracts the larger of the two integers a
 /// variant holds from the smaller, so its result clause is refused.
-type Seen = enum { Nothing, One(Int64), Span(Int64, Int64) }
+type Seen = Nothing | One | Span
 
 fn span(a: Int64 where value >= 0 && value <= 100, b: Int64 where value >= 0 && value <= 100) -> Seen
     where value == Span(x, y) ==> 0 <= x && x <= y && y <= 100 {

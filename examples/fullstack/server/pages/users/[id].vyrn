@@ -15,7 +15,7 @@
 /// `data` is a declared member of the `std/ui:Page` contract. The
 /// `ParamQuery` return TYPE — not anything scanned out of the body — is what
 /// tells the router to hand the deferred call this route's own `Params`.
-import { el, text, Html, Attr } from "std/html"
+import { el, text, Html, Attr, Cls, Id, A } from "std/html"
 import { ParamQuery, paramQuery } from "std/ui"
 import { byId } from "../../api/users"
 import { GetUserReq } from "../../../shared/wire"

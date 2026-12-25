@@ -1,3 +1,3 @@
 a_type_without_the_laws_gets_no_theorem_under_the_bound.vyrn:14:9: theorem `dropped` is not proved: `simp` makes no progress, at the goal `T: Sum, a: T, b: T |- a + b == a`
-a_type_without_the_laws_gets_no_theorem_under_the_bound.vyrn:26:9: theorem `flags` is not proved: no impl gives `Flag` the `Sum.swap` a bound of the theorem needs, at the goal `a: Flag, b: Flag |- a + b == b + a`
-a_type_without_the_laws_gets_no_theorem_under_the_bound.vyrn:39:13: theorem `Left.swap` is not proved: the two sides differ, at the goal `a: Left, b: Left |- a + b == b + a`
+a_type_without_the_laws_gets_no_theorem_under_the_bound.vyrn:30:9: theorem `flags` is not proved: no impl gives `Flag` the `Sum.swap` a bound of the theorem needs, at the goal `a: Flag, b: Flag |- a + b == b + a`
+a_type_without_the_laws_gets_no_theorem_under_the_bound.vyrn:43:13: theorem `Left.swap` is not proved: the two sides differ, at the goal `a: Left, b: Left |- a + b == b + a`

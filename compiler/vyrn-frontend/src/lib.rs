@@ -165,6 +165,7 @@ pub fn check_and_synthesize(
                 let at = program.functions.len();
                 program.functions.extend(fns);
                 program.type_decls.extend(decls);
+                ctor::record_forms(program, at);
                 ctor::name_unions(program);
                 program
                     .functions

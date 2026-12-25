@@ -12,7 +12,7 @@
 /// indentation and a byte-order mark are errors. Errors read
 /// `line N, col M: <reason>`.
 
-import { Json, JsonField } from "std/json"
+import { Json, JsonField, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
 import { panic, assertEq } from "std/assert"
 
 /// One `name: value` field of a record literal. `line` is the field name's
@@ -22,17 +22,25 @@ export type VonField = { export name: String, export value: Von, export line: In
 /// One `"key": value` entry of a map literal.
 export type VonEntry = { key: String, value: Von, line: Int64 }
 
+export type VRecord = { export name: String, export fields: Array<VonField> }
+
+export type VVariant = { export name: String, export values: Array<Von> }
+
+export type VArray = { export value: Array<Von> }
+
+export type VMap = { export value: Array<VonEntry> }
+
+export type VStr = { export value: String }
+
+export type VInt = { export value: String }
+
+export type VFloat = { export value: String }
+
+export type VBool = { export value: Bool }
+
 /// A VON value. Numbers hold their raw, validated source text, so
 /// `18446744073709551615` survives and emit -> parse -> emit is byte-stable.
-export type Von = enum {
-    VRecord(String, Array<VonField>),
-    VVariant(String, Array<Von>),
-    VArray(Array<Von>),
-    VMap(Array<VonEntry>),
-    VStr(String),
-    VInt(String),
-    VFloat(String),
-    VBool(Bool) }
+export type Von = VRecord | VVariant | VArray | VMap | VStr | VInt | VFloat | VBool
 
 /// One `import type { A, B } from "spec"` line of a document header.
 export type VonImport = { export names: Array<String>, module: String }
@@ -1340,7 +1348,7 @@ gen fn converted(j: Json) -> String {
 }
 
 test "a JSON document converts to a VON starting point" {
-    let j = JObj([
+    let j: Json = JObj([
         JsonField { key: "name", value: JStr("shelf") },
         JsonField { key: "port", value: JNum("8443") },
         JsonField { key: "ratio", value: JNum("1.5") },

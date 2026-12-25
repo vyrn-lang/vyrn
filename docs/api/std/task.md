@@ -23,18 +23,42 @@ type Both = { first: A, second: B }
 
 The results of the two tasks of a `both`, in argument order.
 
+## First
+
+```vyrn
+type First = { value: A }
+```
+
+## Second
+
+```vyrn
+type Second = { value: B }
+```
+
 ## Race
 
 ```vyrn
-type Race = enum { First(A), Second(B) }
+type Race = First<A> | Second<B>
 ```
 
 The task of a `race` that returned first, and its result.
 
+## Done
+
+```vyrn
+type Done = { value: T }
+```
+
+## Cancelled
+
+```vyrn
+type Cancelled = { value: Task<T> }
+```
+
 ## Joined
 
 ```vyrn
-type Joined = enum { Done(T), Cancelled(Task<T>) }
+type Joined = Done<T> | Cancelled<T>
 ```
 
 What `joinOr` answers: the task's result, or its handle when the caller was

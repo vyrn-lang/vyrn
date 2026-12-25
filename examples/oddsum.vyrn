@@ -3,7 +3,7 @@
 // ring normalization. `vyrn check` refuses the file unless the logic kernel
 // accepts the proof; the theorem emits no code.
 
-import { Nat } from "std/logic"
+import { Nat, Zero, Succ } from "std/logic"
 
 fn oddSum(n: Nat) -> Nat {
     return match n {

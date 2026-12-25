@@ -3,10 +3,13 @@
 
 import { print } from "std/io"
 
-type Shape = enum {
-    Dot,
-    Line(Int64),
-    Named(String) }
+type Dot = {}
+
+type Line = { value: Int64 }
+
+type Named = { value: String }
+
+type Shape = Dot | Line | Named
 
 impl Hashable for Shape {
     fn hash(self) -> UInt64 {

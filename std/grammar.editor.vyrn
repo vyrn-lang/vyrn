@@ -4,7 +4,7 @@
 /// beside `std/grammar` by its name.
 
 import { syntax } from "std/syntax"
-import { Json, JsonField, emit } from "std/json"
+import { Json, JsonField, emit, JNum, JStr, JArr, JObj } from "std/json"
 import { grammarWordStart, grammarHead, grammarTarget } from "std/grammar"
 import { readFile } from "std/fs"
 

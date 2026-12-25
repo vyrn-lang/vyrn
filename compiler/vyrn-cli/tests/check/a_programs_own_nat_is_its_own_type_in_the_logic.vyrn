@@ -2,7 +2,11 @@
 // module's path, then its written name, so it never meets std/logic's `Nat`
 // or the logic's built-in one, whatever its variants.
 
-type Nat = enum { Few, Many }
+type Few = {}
+
+type Many = {}
+
+type Nat = Few | Many
 
 fn grow(n: Nat) -> Nat {
     return match n {

@@ -1,6 +1,10 @@
 // Accepted, the free audit reported a double free. A generic release is judged as any other.
 type W<T> = { a: T, b: Int64, c: Int64 }
-type G<T> = enum { Gv(W<T>), Gd }
+type Gv<T> = { value: W<T> }
+
+type Gd = {}
+
+type G<T> = Gv<T> | Gd
 
 impl<T> Owned for G<T> {
     fn release(consume self) {

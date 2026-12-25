@@ -1022,6 +1022,15 @@ pub fn is_synthetic(name: &str) -> bool {
     name.contains('.')
 }
 
+/// The cases of a declared union of records, its parameters free.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Cases {
+    /// The members ([`crate::types::cases`]).
+    pub members: Vec<Type>,
+    /// Their sum, which [`crate::types::resolve`] reads the name as.
+    pub sum: Type,
+}
+
 /// A named type: a refinement over a scalar (`base` with a `predicate`) or a
 /// structural type such as a record or an enum.
 #[derive(Debug, Clone, PartialEq)]
@@ -1068,6 +1077,10 @@ pub struct TypeDecl {
     /// The name its module wrote, where the link gave it another
     /// ([`TypeDecl::written`]).
     pub written: Option<String>,
+    /// The cases of the union of records this declares. Only
+    /// [`crate::types::decl_map`] sets it, so a program's own declarations hold
+    /// `None` and none goes stale when a pass rewrites a member.
+    pub sum: Option<Cases>,
     pub line: usize,
 }
 

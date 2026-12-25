@@ -1,6 +1,10 @@
+type Tag = { value: Array<Int64> }
+
+type Blank = {}
+
 // Two links: a field borrow, then a payload borrow through it. The root trace
 // is transitive.
-type E = enum { Tag(Array<Int64>), Blank }
+type E = Tag | Blank
 type Box = { v: E }
 impl Index for Box {
     fn at(read self, i: Int64) -> read Int64 {

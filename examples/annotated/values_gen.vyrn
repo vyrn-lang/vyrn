@@ -16,7 +16,13 @@ export type Port = Int64 where value > 0 && value < 65536
 
 export type Host = { export name: String, export port: Port }
 
-export type Step = enum { Stop, Wait(Int64), Call(Int64, Host) }
+export type Stop = {}
+
+export type Wait = { export value: Int64 }
+
+export type Call = { export count: Int64, export host: Host }
+
+export type Step = Stop | Wait | Call
 
 /// A field of each kind an annotation holds.
 export type Every = {

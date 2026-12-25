@@ -2,7 +2,7 @@
 import { Request } from "std/message"
 import { graphqlServer, gqlAnswer } from "std/graphql"
 import { graphqlHandle } from graphqlServer("./shelf/server/api/books")
-import { Json, JsonField } from "std/json"
+import { Json, JsonField, JStr, JObj } from "std/json"
 import { print } from "std/io"
 import { assert, assertEq } from "std/assert"
 

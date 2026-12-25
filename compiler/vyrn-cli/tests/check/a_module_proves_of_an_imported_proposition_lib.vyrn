@@ -1,4 +1,4 @@
-import { Nat } from "std/logic"
+import { Nat, Succ } from "std/logic"
 
 /// `b` is `a` or a successor of a number reached from it.
 export type Reach(a: Nat, b: Nat) -> Prop = enum {

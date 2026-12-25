@@ -3,7 +3,13 @@ import { print } from "std/io"
 // A `continue` or `break` inside a match arm leaves the arm, so a payload the arm
 // has not given away yet is released there, and the next turn binds its own.
 
-type Piece = enum { One(String), Two(String, Int64), Pair(String, String) }
+type One = { value: String }
+
+type Two = { name: String, size: Int64 }
+
+type Pair = { left: String, right: String }
+
+type Piece = One | Two | Pair
 
 fn take(s: consume String) -> Int64 {
     return s.byteLength

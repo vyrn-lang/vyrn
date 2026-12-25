@@ -171,8 +171,8 @@ import { checkContract } from "std/contract"
 import { Html } from "std/html"
 // A provider tag's static attributes travel as one JSON string argument;
 // `std/json`'s writer makes that lossless.
-import { Json, JsonField, emit } from "std/json"
-import { report, reportHere, Severity } from "std/diag"
+import { Json, JsonField, emit, JStr, JObj } from "std/json"
+import { report, reportHere, Severity, Error } from "std/diag"
 import { join, arm, ifChainOr } from "std/code"
 import { Symbol, symbol, strField, symbolMapFn } from "std/symbolmap"
 import { catalogue } from "std/i18n"
@@ -385,6 +385,22 @@ export to "./vyx-hints" fn vyxAttrValue(ba: Array<UInt8>, a: vx.VyxAttr) -> VyxS
 /// Text of a `.vyx` file and the 1-based line and column it starts at there.
 export type VyxSpan = { export text: String, export line: Int64, export col: Int64 }
 
+type VNText = { value: String }
+
+type VNInterp = { value: VyxSpan }
+
+type VNRaw = { value: VyxSpan }
+
+type VNSlot = { name: String, fallback: Array<VyxFlow> }
+
+type VNFill = { slot: String, node: Array<VyxFlow> }
+
+type VNElem = { tag: String, isComp: Bool, attrs: Array<vx.VyxAttr>, kids: Array<VyxFlow>, line: Int64 }
+
+type VNIf = { conds: Array<VyxSpan>, bodies: Array<VyxBody>, elseBody: VyxBody, hasElse: Bool }
+
+type VNFor = { binder: String, iter: VyxSpan, key: VyxSpan, body: Array<VyxFlow>, line: Int64, col: Int64 }
+
 /// The control flow of a template, which the grouping pass makes of the written tree
 /// and the emitter walks: the tree holds a `v-if` chain as siblings, and a directive as
 /// an attribute. Lines and columns are 1-based in the `.vyx` file.
@@ -405,15 +421,7 @@ export type VyxSpan = { export text: String, export line: Int64, export col: Int
 /// A release recurses once per nesting level. With the default 1 MiB stack on
 /// Windows it overflows between 10,000 and 11,000 levels, far above real
 /// template depth.
-type VyxFlow = enum {
-    VNText(String),
-    VNInterp(VyxSpan),
-    VNRaw(VyxSpan),
-    VNSlot(String, Array<VyxFlow>),
-    VNFill(String, Array<VyxFlow>),
-    VNElem(String, Bool, Array<vx.VyxAttr>, Array<VyxFlow>, Int64),
-    VNIf(Array<VyxSpan>, Array<VyxBody>, VyxBody, Bool),
-    VNFor(String, VyxSpan, VyxSpan, Array<VyxFlow>, Int64, Int64) }
+type VyxFlow = VNText | VNInterp | VNRaw | VNSlot | VNFill | VNElem | VNIf | VNFor
 
 /// One branch of a `VNIf`: a node list, so bodies nest in a payload without
 /// `Array<Array<VyxFlow>>`.
@@ -750,7 +758,7 @@ gen fn vyxProcessElem(e: vx.VyxElem, src: VyxSource, inComp: Bool) -> VyxOne {
         }
         let h = vyxParseForHead(vfor.value, src.path, vfor.line)
         errs = vyxCat(errs, h.errs)
-        let elem = VNElem(tag.copy(), isComp, vyxStripDirectives(e.attrs, true, inComp), childNodes, line)
+        let elem: VyxFlow = VNElem(tag.copy(), isComp, vyxStripDirectives(e.attrs, true, inComp), childNodes, line)
         let iter = vyxSpanIn(vfor.value, vfor.line, vfor.col, h.iterAt, h.iter)
         let keySpan = VyxSpan { text: consume key.value, line: key.line, col: key.col }
         return VyxOne { node: VNFor(h.var.copy(), iter, keySpan, [elem], vfor.line, vfor.col), errs: errs }
@@ -1620,7 +1628,7 @@ gen fn vyxCompileAt(source: String, compName: String, srcPath: String, kw: Strin
     let mut slots: Array<String> = []
     let mut again: Array<String> = []
     vyxSlotsIn(roots, false, slots, again)
-    let mut root = VNText("")
+    let mut root: VyxFlow = VNText("")
     for r in consume roots {
         root = r
     }
@@ -4503,7 +4511,7 @@ gen fn vyxBuildPageModule(source: String, srcPath: String, kit: VyxKit, client: 
     }
     // `PageData` is defined once in std/ui, so its constructors register once.
     if lazy {
-        top.push(vyrn"import { PageData } from \"std/ui\"")
+        top.push(vyrn"import { PageData, Loading, Ready } from \"std/ui\"")
     }
     top.push(module)
     if hasParams {

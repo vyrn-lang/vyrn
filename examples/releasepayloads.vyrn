@@ -7,13 +7,19 @@ type Small = { x: Int64 }
 type Wide = { x: Int64, y: Int64, z: Int64 }
 type Named = { s: String, n: Int64, m: Int64 }
 
-type Node = enum {
-    Word(Small),
-    Point(Wide),
-    Text(Named),
-    Next(Node),
-    Many(Array<Node>),
-    Nothing }
+type Word = { value: Small }
+
+type Point = { value: Wide }
+
+type Text = { value: Named }
+
+type Next = { value: Node }
+
+type Many = { value: Array<Node> }
+
+type Nothing = {}
+
+type Node = Word | Point | Text | Next | Many | Nothing
 
 impl Owned for Node {
     fn release(consume self) {
@@ -34,8 +40,12 @@ impl Owned for Node {
     }
 }
 
+type Kept = { value: Wide }
+
+type Gone = {}
+
 // An `if let` takes the receiver as a `match` does.
-type Leaf = enum { Kept(Wide), Gone }
+type Leaf = Kept | Gone
 
 impl Owned for Leaf {
     fn release(consume self) {
@@ -46,15 +56,15 @@ impl Owned for Leaf {
 }
 
 fn main() -> Int64 {
-    let n = Many([
+    let n: Node = Many([
         Word(Small { x: 1 }),
         Point(Wide { x: 1, y: 2, z: 3 }),
         Text(Named { s: "a" + "b", n: 1, m: 2 }),
         Next(Next(Word(Small { x: 2 }))),
         Many([Nothing]),
         Nothing])
-    let l = Kept(Wide { x: 1, y: 2, z: 3 })
-    let m = Gone
+    let l: Leaf = Kept(Wide { x: 1, y: 2, z: 3 })
+    let m: Leaf = Gone
     print("built")
     return 0
 }

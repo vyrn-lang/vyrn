@@ -1,2 +1,2 @@
-row_pattern_cases.vyrn:7:9: these patterns stand for 2049 cases, and the limit is 1024: write an arm for each variant and tell its payloads apart in a function of their own
-row_pattern_cases.vyrn:15:9: these patterns stand for more than 1024 cases, and the limit is 1024: write an arm for each variant and tell its payloads apart in a function of their own
+row_pattern_cases.vyrn:15:9: these patterns stand for 2049 cases, and the limit is 1024: write an arm for each variant and tell its payloads apart in a function of their own
+row_pattern_cases.vyrn:23:9: these patterns stand for more than 1024 cases, and the limit is 1024: write an arm for each variant and tell its payloads apart in a function of their own

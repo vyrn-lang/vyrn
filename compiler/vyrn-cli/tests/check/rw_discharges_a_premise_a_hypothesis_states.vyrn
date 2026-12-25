@@ -2,7 +2,7 @@
 // states it, and an `if` on `a == b` is decided by a hypothesis stating
 // `b == a` or `b != a`: a read of another key after an update, by an
 // induction hypothesis `j != k ==> ...`.
-import { Nat, List } from "std/logic"
+import { Nat, List, Nil, Cons } from "std/logic"
 
 type Entry<V> = { key: Nat, value: V }
 

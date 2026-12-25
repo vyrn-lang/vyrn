@@ -18,8 +18,12 @@
 /// 1-based line and column, resolved against the module that imported the
 /// generator.
 
+export type Warning = {}
+
+export type Error = {}
+
 /// `Warning`: this compiled, but. `Error`: this does not compile.
-export type Severity = enum { Warning, Error }
+export type Severity = Warning | Error
 
 /// A report anchored in an input file, at a 1-based `line` and `col`.
 export gen fn report(

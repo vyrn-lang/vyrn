@@ -1,5 +1,9 @@
+type Little = {}
+
+type Big = {}
+
 // A body reads a variant parameter as its instance's variant.
-type Endian = enum { Little, Big }
+type Endian = Little | Big
 
 fn code(e: Endian) -> Int64 {
     return match e {

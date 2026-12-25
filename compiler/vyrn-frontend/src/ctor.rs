@@ -150,6 +150,7 @@ fn refinement(name: String, base: Type, predicate: Option<Expr>, members: Vec<Ty
     TypeDecl {
         proved: false,
         written: None,
+        sum: None,
         name,
         exported: false,
         export_to: Vec::new(),
@@ -315,8 +316,9 @@ impl RecordVisit for RecordForms<'_> {
 /// T }`, and each record built by its name alone, `None` for `type None = {}`,
 /// as the literal it stands for, and fills in each field whose type is a
 /// literal. A call whose count of values is another stays for the checker to
-/// refuse.
-fn record_forms(program: &mut Program) {
+/// refuse. It rewrites the functions from `at` on, and with them, where `at` is
+/// 0, everything else the program evaluates.
+pub fn record_forms(program: &mut Program, at: usize) {
     // The rules are taken out, so the pass rewrites them and reads the types.
     let mut decls = std::mem::take(&mut program.type_decls);
     let mut rules: Vec<_> = decls.iter_mut().map(|d| d.predicate.take()).collect();
@@ -333,17 +335,21 @@ fn record_forms(program: &mut Program) {
         decls: named,
         fresh: Numbering::unit(program.units),
     };
-    program.functions.iter_mut().for_each(|f| forms.function(f));
-    for imp in &mut program.impls {
+    program.functions[at..]
+        .iter_mut()
+        .for_each(|f| forms.function(f));
+    let whole = at == 0;
+    for imp in program.impls.iter_mut().filter(|_| whole) {
         let bodies = imp.methods.iter_mut().chain(imp.places.iter_mut());
         bodies.for_each(|f| forms.function(f));
     }
     let blocks = program.tests.iter_mut().map(|t| &mut t.body);
-    for b in blocks.chain(program.benches.iter_mut().map(|b| &mut b.body)) {
+    let blocks = blocks.chain(program.benches.iter_mut().map(|b| &mut b.body));
+    for b in blocks.filter(|_| whole) {
         record_block(b, &mut HashSet::new(), &mut forms);
     }
     let bare = program.globals.iter_mut().map(|g| &mut g.init);
-    for e in bare.chain(rules.iter_mut().flatten()) {
+    for e in bare.chain(rules.iter_mut().flatten()).filter(|_| whole) {
         record_expr(e, &HashSet::new(), &mut forms);
     }
     for (d, rule) in decls.iter_mut().zip(rules) {
@@ -380,22 +386,23 @@ pub fn name_unions(program: &mut Program) {
         false
     };
     let ones: Vec<usize> = (0..decls.len()).filter(|&i| named(&decls[i])).collect();
-    // The table is a clone, built only for a declaration that may be one.
     if !ones.is_empty() {
-        let types = crate::types::decl_map(program);
-        for i in ones {
-            let d = &mut program.type_decls[i];
-            let one = Type::Union(vec![d.base.clone()]);
-            if crate::types::cases(&one, &types).is_some() {
-                d.base = one;
-            }
+        let types = crate::types::decl_index(decls);
+        let ones: Vec<(usize, Type)> = (ones.into_iter())
+            .map(|i| (i, Type::Union(vec![decls[i].base.clone()])))
+            .filter(|(_, one)| crate::types::cases(one, &types).is_some())
+            .collect();
+        for (i, one) in ones {
+            program.type_decls[i].base = one;
         }
     }
     // A program that writes neither pays one walk and no allocation.
-    let (mut literals, mut unions) = (false, false);
+    let (mut literals, mut unions) = (false, Vec::new());
     each_written_type(program, &mut |t, _| {
         literals |= matches!(t, Type::Literal(_));
-        unions |= matches!(t, Type::Union(_));
+        if matches!(t, Type::Union(_)) && !unions.contains(t) {
+            unions.push(t.clone());
+        }
     });
     // Numbered after the program's own units, as `Program::number_appended`
     // numbers an appended function.
@@ -434,7 +441,10 @@ pub fn name_unions(program: &mut Program) {
         });
         program.type_decls.extend(made);
     }
-    if !unions {
+    // A union of records stays one: its members are its cases. The table is a
+    // clone, built only where another union is written.
+    let of = crate::types::decl_index(&program.type_decls);
+    if unions.iter().all(|u| crate::types::cases(u, &of).is_some()) {
         program.units = units;
         return;
     }
@@ -446,7 +456,6 @@ pub fn name_unions(program: &mut Program) {
         .filter(|d| d.predicate.is_none())
     {
         let Type::Union(ms) = &d.base else { continue };
-        // A union of records stays one: its members are its cases.
         if crate::types::cases(&d.base, &types).is_some() {
             continue;
         }
@@ -699,7 +708,7 @@ pub fn before_check(program: &mut Program) -> Vec<crate::diagnostics::Diagnostic
     fill_defaults(program);
     value_ctors(program);
     let refused = erase_values(program);
-    record_forms(program);
+    record_forms(program, 0);
     name_unions(program);
     measures(program);
     derive_members(program);
@@ -748,7 +757,8 @@ fn derive_members(program: &mut Program) {
         let Some(td) = program.type_decls.iter().find(|d| d.name == *key) else {
             continue;
         };
-        let types = matches!(td.base, Type::Union(_)).then(|| crate::types::decl_map(program));
+        let types = matches!(td.base, Type::Union(_))
+            .then(|| crate::types::decl_index(&program.type_decls));
         let sum = types.as_ref().and_then(|types| {
             let ms = crate::types::written_cases(&td.base, types)?;
             Some(crate::types::sum_of_cases(&ms, types))

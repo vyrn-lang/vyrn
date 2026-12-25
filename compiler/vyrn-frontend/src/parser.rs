@@ -2323,6 +2323,7 @@ impl<'a> Build<'a> {
                 decls.push(TypeDecl {
                     proved: false,
                     written: None,
+                    sum: None,
                     exported: false,
                     export_to: Vec::new(),
                     module: None,
@@ -2346,6 +2347,7 @@ impl<'a> Build<'a> {
             TypeDecl {
                 proved: false,
                 written: None,
+                sum: None,
                 name,
                 exported: false,
                 export_to: Vec::new(),

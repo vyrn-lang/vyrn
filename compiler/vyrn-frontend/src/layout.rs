@@ -259,8 +259,9 @@ fn part(p: LayoutPart) -> Shape {
 const WIDE: u64 = 64;
 
 /// Returns an upper bound on the size of [`shape_of`]`(ty)`'s layout, or
-/// `None` where the walk cannot bound it: a transformer, a union, a constant
-/// left as a parameter, a name it does not hold, or a nesting past 64.
+/// `None` where the walk cannot bound it: a transformer, a union no
+/// declaration names, a constant left as a parameter, a name it does not
+/// hold, or a nesting past 64.
 ///
 /// It allocates nothing, so a pass that measures every local asks it first
 /// and builds the layout only past its limit. A record adds 16 bytes of
@@ -278,6 +279,12 @@ enum Env<'a> {
         args: &'a [crate::ast::Arg],
         up: &'a Env<'a>,
     },
+}
+
+/// What a value of the declaration `d` is laid out as: a union of records as
+/// the sum of its cases.
+fn laid_out(d: &TypeDecl) -> &Type {
+    d.sum.as_ref().map_or(&d.base, |c| &c.sum)
 }
 
 fn bound(ty: &Type, types: &HashMap<String, TypeDecl>, env: &Env<'_>, depth: u32) -> Option<u64> {
@@ -301,7 +308,7 @@ fn bound(ty: &Type, types: &HashMap<String, TypeDecl>, env: &Env<'_>, depth: u32
         }
         Type::Named(n) => {
             let decl = types.get(n.as_str()).filter(|t| t.type_params.is_empty())?;
-            return bound(&decl.base, types, &Env::Root, d);
+            return bound(laid_out(decl), types, &Env::Root, d);
         }
         Type::App(Head::Decl(n), args) => {
             let decl = types.get(n.as_str())?;
@@ -310,7 +317,7 @@ fn bound(ty: &Type, types: &HashMap<String, TypeDecl>, env: &Env<'_>, depth: u32
                 args,
                 up: env,
             };
-            return bound(&decl.base, types, &env, d);
+            return bound(laid_out(decl), types, &env, d);
         }
         Type::App(Head::Intrinsic(Intrinsic::ArrayN | Intrinsic::SmallArray), _) => {
             let (_, inner, n) = ty.as_inline()?;

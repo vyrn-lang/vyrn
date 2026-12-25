@@ -1,0 +1,20 @@
+type Idle = {}
+
+type Loading = { n: Int64 }
+
+type State = Idle | Loading
+
+fn keep(i: Idle) -> Int64 {
+    return 1
+}
+
+fn main() -> Int64 {
+    let l = Loading(3)
+    let i: Idle = Loading(3)
+    let mut s = Idle
+    s = l
+    let mut both = ["a": Idle, "b": l]
+    both["c"] = Idle
+    let idles: Array<Idle> = [l]
+    return keep(l)
+}

@@ -1,5 +1,13 @@
-type Bit = enum { Off, On }
-type Word = enum { Bits(Bit, Bit, Bit, Bit, Bit, Bit, Bit, Bit, Bit, Bit, Bit), Gap }
+type Off = {}
+
+type On = {}
+
+type Bit = Off | On
+type Bits = { b0: Bit, b1: Bit, b2: Bit, b3: Bit, b4: Bit, b5: Bit, b6: Bit, b7: Bit, b8: Bit, b9: Bit, b10: Bit }
+
+type Gap = {}
+
+type Word = Bits | Gap
 
 // Eleven payloads of two variants, and the arm below them.
 fn counted(w: Word) -> Int64 {

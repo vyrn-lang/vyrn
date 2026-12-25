@@ -28,7 +28,7 @@ fn indexes_enum_example_symbols() {
         a.diagnostics
     );
     let n = names(&a);
-    for expected in ["Shape", "Circle", "Rect", "Unit", "area", "main"] {
+    for expected in ["Shape", "Circle", "Rect", "Point", "area", "main"] {
         assert!(n.contains(expected), "missing symbol {expected}: {:?}", n);
     }
     for injected in ["Value", "IntVal", "StrVal", "BoolVal"] {
@@ -47,42 +47,42 @@ fn symbols_have_precise_name_columns() {
     let a = analyze(&enum_vyrn());
     let by_name: std::collections::HashMap<&str, &vyrn_frontend::Symbol> =
         a.symbols.iter().map(|s| (s.name.as_str(), s)).collect();
-    // `type Shape = enum {` on line 3: "type" cols 1-4, space 5, "Shape" cols 6-10.
+    // `type Shape = Circle | Rect | Point` on line 9: "type" cols 1-4, space 5, "Shape" cols 6-10.
     let shape = by_name["Shape"];
     assert_eq!(shape.kind, SymbolKind::Type);
-    assert_eq!(shape.line, 3);
+    assert_eq!(shape.line, 9);
     assert_eq!(shape.col, 6);
-    // `    Circle(Int64),` on line 4: "Circle" cols 5-10.
+    // `type Circle = { value: Int64 }` on line 3: "Circle" cols 6-11.
     let circle = by_name["Circle"];
-    assert_eq!(circle.kind, SymbolKind::Variant);
-    assert_eq!(circle.line, 4);
-    assert_eq!(circle.col, 5);
-    // `fn area(...)` on line 8: "fn " then "area" cols 4-7.
+    assert_eq!(circle.kind, SymbolKind::Type);
+    assert_eq!(circle.line, 3);
+    assert_eq!(circle.col, 6);
+    // `fn area(...)` on line 11: "fn " then "area" cols 4-7.
     let area = by_name["area"];
     assert_eq!(area.kind, SymbolKind::Function);
-    assert_eq!(area.line, 8);
+    assert_eq!(area.line, 11);
     assert_eq!(area.col, 4);
 }
 
 #[test]
-fn resolve_variant_at_call_site() {
+fn resolve_case_at_call_site() {
     let a = analyze(&enum_vyrn());
-    // Line 17: `    let a = area(Circle(2));`, `Circle` cols 18-23.
-    let r = resolve(&a, 17, 18).expect("Circle at (17,18) should resolve");
-    assert_eq!(r.kind, SymbolKind::Variant);
+    // Line 20: `    let a = area(Circle(2))`, `Circle` cols 18-23.
+    let r = resolve(&a, 20, 18).expect("Circle at (20,18) should resolve");
+    assert_eq!(r.kind, SymbolKind::Type);
     assert_eq!(r.name, "Circle");
-    assert_eq!(r.target_line, 4);
-    assert_eq!(r.target_col, 5);
-    assert_eq!(r.hover, "variant of Shape: Circle(Int64)");
+    assert_eq!(r.target_line, 3);
+    assert_eq!(r.target_col, 6);
+    assert_eq!(r.hover, "type Circle = { value: Int64 }");
 }
 
 #[test]
 fn resolve_function_at_call_site() {
     let a = analyze(&enum_vyrn());
-    // Line 17: `area` cols 13-16.
-    let r = resolve(&a, 17, 13).expect("area at (17,13) should resolve");
+    // Line 20: `area` cols 13-16.
+    let r = resolve(&a, 20, 13).expect("area at (20,13) should resolve");
     assert_eq!(r.kind, SymbolKind::Function);
-    assert_eq!(r.target_line, 8);
+    assert_eq!(r.target_line, 11);
     assert_eq!(r.target_col, 4);
     assert_eq!(r.hover, "fn area(s: Shape) -> Int64");
 }
@@ -90,22 +90,19 @@ fn resolve_function_at_call_site() {
 #[test]
 fn resolve_type_at_annotation() {
     let a = analyze(&enum_vyrn());
-    // Line 8: `fn area(s: Shape) -> Int {`, `Shape` cols 12-16.
-    let r = resolve(&a, 8, 12).expect("Shape at (8,12) should resolve");
+    // Line 11: `fn area(s: Shape) -> Int64 {`, `Shape` cols 12-16.
+    let r = resolve(&a, 11, 12).expect("Shape at (11,12) should resolve");
     assert_eq!(r.kind, SymbolKind::Type);
-    assert_eq!(r.target_line, 3);
+    assert_eq!(r.target_line, 9);
     assert_eq!(r.target_col, 6);
-    assert_eq!(
-        r.hover,
-        "type Shape = enum { Circle(Int64), Rect(Int64, Int64), Unit }"
-    );
+    assert_eq!(r.hover, "type Shape = Circle | Rect | Point");
 }
 
 #[test]
 fn resolve_returns_none_off_identifier() {
     let a = analyze(&enum_vyrn());
-    // Line 8, col 1 is the `f` of the keyword `fn`; no `TokenInfo` covers it.
-    assert!(resolve(&a, 8, 1).is_none());
+    // Line 11, col 1 is the `f` of the keyword `fn`; no `TokenInfo` covers it.
+    assert!(resolve(&a, 11, 1).is_none());
 }
 
 /// The client filters by prefix.
@@ -113,7 +110,7 @@ fn resolve_returns_none_off_identifier() {
 fn completions_list_top_level() {
     let a = analyze(&enum_vyrn());
     let labels: HashSet<String> = completions(&a).into_iter().map(|c| c.label).collect();
-    for expected in ["Shape", "Circle", "Rect", "Unit", "area", "main"] {
+    for expected in ["Shape", "Circle", "Rect", "Point", "area", "main"] {
         assert!(
             labels.contains(expected),
             "completion missing {expected}: {:?}",
@@ -235,12 +232,12 @@ fn foreach_vyrn() -> String {
 #[test]
 fn resolve_param_at_use_site() {
     let a = analyze(&enum_vyrn());
-    // Line 9: `    return match s {`, `s` at col 18.
-    let r = resolve(&a, 9, 18).expect("param s at (9,18) should resolve");
+    // Line 12: `    return match s {`, `s` at col 18.
+    let r = resolve(&a, 12, 18).expect("param s at (12,18) should resolve");
     assert_eq!(r.kind, SymbolKind::Param);
     assert_eq!(r.name, "s");
-    // `fn area(s: Shape)` is on line 8; `s` at col 9.
-    assert_eq!(r.target_line, 8);
+    // `fn area(s: Shape)` is on line 11; `s` at col 9.
+    assert_eq!(r.target_line, 11);
     assert_eq!(r.target_col, 9);
     // A value of a user type also shows that type's shape.
     assert_eq!(
@@ -248,7 +245,7 @@ fn resolve_param_at_use_site() {
         "s: Shape
 
 ```vyrn
-type Shape = enum { Circle(Int64), Rect(Int64, Int64), Unit }
+type Shape = Circle | Rect | Point
 ```"
     );
 }

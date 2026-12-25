@@ -340,7 +340,7 @@ fn emit_von_refuses_a_name_or_a_number_it_cannot_spell() {
         std::fs::write(
             &file,
             format!(
-                "import {{ Von, VonField, emitVon }} from \"std/von\"\n\
+                "import {{ Von, VonField, emitVon, VRecord, VVariant, VBool, VFloat, VInt }} from \"std/von\"\n\
                  fn main() -> Int64 {{\n    print(emitVon({value}))\n    return 0\n}}\nimport {{ print }} from \"std/io\"\n"
             ),
         )
@@ -414,7 +414,7 @@ fn a_markdown_page_loads_with_a_typed_header() {
     .unwrap();
     std::fs::write(
         dir.join("app.vyrn"),
-        "import { content, ContentBlock } from \"std/content\"\n\
+        "import { content, ContentBlock, Prose, Embed } from \"std/content\"\n\
          import { pages } from content(\"./pages\", \"./shape\", \"Header\")\n\
          import { print } from \"std/io\"\n\
          fn show(b: ContentBlock) -> String {\n    return match b {\n\

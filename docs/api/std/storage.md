@@ -1,9 +1,27 @@
 # std/storage
 
+## Missing
+
+```vyrn
+type Missing = {  }
+```
+
+## Corrupt
+
+```vyrn
+type Corrupt = { value: Array<Issue> }
+```
+
+## Loaded
+
+```vyrn
+type Loaded = { value: T }
+```
+
 ## LoadResult
 
 ```vyrn
-type LoadResult = enum { Missing, Corrupt(Array<Issue>), Loaded(T) }
+type LoadResult = Missing | Corrupt | Loaded<T>
 ```
 
 What `loadFile` found. A missing file is not a corrupt one.

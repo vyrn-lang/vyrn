@@ -1,7 +1,7 @@
 /// Arithmetic in the logic, proved in Vyrn: the laws a number type states, and the theorems the `ring` and `omega` tactics rest on.
 
 import { LawfulEq } from "std/lawful"
-import { Int, List, Nat } from "std/logic"
+import { Int, List, Nat, Zero, Succ, OfNat, NegSucc, Nil, Cons } from "std/logic"
 
 /// A type with a sum, a product and the natural numbers in it, which `ring`
 /// proves equations over.
@@ -190,9 +190,17 @@ theorem numberTimes<T: Semiring>(m: Nat, n: Nat) where T.fromNat(m * n) == T.fro
         Succ(k), ih => simp(Nat.mul, numberSum, ih) apply nextTimes,
     }
 }
+type Num = { value: Nat }
+
+type Atom = { value: Nat }
+
+type Plus = { left: Term, right: Term }
+
+type Times = { left: Term, right: Term }
+
 /// An arithmetic expression: a number, an atom by its place in a context,
 /// a sum or a product.
-type Term = enum { Num(Nat), Atom(Nat), Plus(Term, Term), Times(Term, Term) }
+type Term = Num | Atom | Plus | Times
 
 /// The atom at `i` of the context `ctx`, zero past its end.
 fn atomAt<T: Semiring>(ctx: List<T>, i: Nat) -> T {
@@ -215,8 +223,12 @@ fn denote<T: Semiring>(ctx: List<T>, t: Term) -> T {
     }
 }
 
+type None0 = {}
+
+type More = { times: Nat, atoms: List<Nat>, rest: Poly }
+
 /// A polynomial: each term a coefficient and its atoms, in order.
-type Poly = enum { None0, More(Nat, List<Nat>, Poly) }
+type Poly = None0 | More
 
 fn product<T: Semiring>(ctx: List<T>, m: List<Nat>) -> T {
     return match m {
@@ -578,8 +590,12 @@ theorem numberFloor<T: Ordered>(n: Nat) where T.fromNat(Zero) <= T.fromNat(n) {
     }
 }
 
+type NoFacts = {}
+
+type Fact = { low: Term, high: Term, rest: Facts }
+
 /// Orders a certificate may use, each a side at most the other.
-type Facts = enum { NoFacts, Fact(Term, Term, Facts) }
+type Facts = NoFacts | Fact
 
 /// That each order of `fs` holds of the atoms of `ctx`.
 fn holds<T: Ordered>(ctx: List<T>, fs: Facts) -> Prop {
@@ -611,12 +627,13 @@ fn highs(ks: List<Nat>, fs: Facts) -> Term {
     }
 }
 
+type Sum = { weights: List<Nat>, scale: Nat, slack: Nat }
+
+type Cut = { weights: List<Nat>, divisor: Nat, rest: Nat, low: Term, high: Term, slack: Nat, next: Cert }
+
 /// `omega`'s certificate of an order from others: a weighted sum of them, or
 /// a weighted sum of them divided and rounded, which the rest may use.
-type Cert = enum {
-    Sum(List<Nat>, Nat, Nat),
-    Cut(List<Nat>, Nat, Nat, Term, Term, Nat, Cert),
-}
+type Cert = Sum | Cut
 
 fn check(fs: Facts, low: Term, high: Term, c: Cert) -> Bool {
     return match c {
@@ -1489,9 +1506,17 @@ impl Ring for Int {
     }
 }
 
+type Whole = { value: Term }
+
+type Total = { left: Signed, right: Signed }
+
+type Minus = { left: Signed, right: Signed }
+
+type Product = { left: Signed, right: Signed }
+
 /// An expression with differences: its value is the value of [`up`] less that
 /// of [`down`], neither of which has one.
-type Signed = enum { Whole(Term), Total(Signed, Signed), Minus(Signed, Signed), Product(Signed, Signed) }
+type Signed = Whole | Total | Minus | Product
 
 /// The value `s` denotes, its atoms read from `ctx`.
 fn valueOf<T: Ring>(ctx: List<T>, s: Signed) -> T {
@@ -1503,8 +1528,12 @@ fn valueOf<T: Ring>(ctx: List<T>, s: Signed) -> T {
     }
 }
 
+type Up = {}
+
+type Down = {}
+
 /// Which part of a [`Signed`]: what it adds, or what it takes away.
-type Part = enum { Up, Down }
+type Part = Up | Down
 
 fn part(s: Signed, p: Part) -> Term {
     return match s {
@@ -1661,8 +1690,12 @@ theorem followsOf(fs: Facts, low: Term, high: Term, c: Cert) where check(fs, low
     exact h
 }
 
+type NoClaims = {}
+
+type Claim = { low: Signed, high: Signed, rest: Claims }
+
 /// The orders a proof about a body cites, each side with its differences.
-type Claims = enum { NoClaims, Claim(Signed, Signed, Claims) }
+type Claims = NoClaims | Claim
 
 /// That each order of `cs` holds of the atoms of `ctx`.
 fn claimed(ctx: List<Int>, cs: Claims) -> Prop {

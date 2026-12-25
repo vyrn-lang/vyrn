@@ -1,7 +1,7 @@
 // An insertion sort that drops the value it inserts before a larger one is
 // no permutation: the proof that it keeps every count is refused.
 
-import { Nat, List } from "std/logic"
+import { Nat, List, Nil, Cons } from "std/logic"
 
 fn insert(x: Nat, xs: List<Nat>) -> List<Nat> {
     return match xs {

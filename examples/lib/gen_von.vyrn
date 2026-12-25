@@ -8,7 +8,7 @@
 /// It bakes the document's canonical text and its shape. `von` of `std/content` loads
 /// a document as a value of the type its header names.
 
-import { parseVon, toVon, Von, VonDoc, VonField } from "std/von"
+import { parseVon, toVon, Von, VonDoc, VonField, VRecord, VVariant, VArray, VMap, VStr, VInt, VFloat, VBool } from "std/von"
 import { panic } from "std/assert"
 import { readFile } from "std/fs"
 

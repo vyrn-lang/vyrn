@@ -1,0 +1,13 @@
+// `Any` is declared in the library and named nowhere here, so `Pt3` still
+// fits where `Pt` is asked for, and an `if` still joins no two records.
+import { Pt, Pt3 } from "./a_union_another_module_declares_joins_nothing_here_records"
+import { either } from "./a_union_another_module_declares_joins_nothing_here_lib"
+
+fn px(p: Pt) -> Int64 {
+    return p.x
+}
+
+fn main() -> Int64 {
+    let p = if either(true) == 1 { Pt { x: 1 } } else { Pt3 { x: 2, y: 3 } }
+    return px(Pt3 { x: 1, y: 2 })
+}

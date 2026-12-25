@@ -1,6 +1,6 @@
 // A name a tactic introduces is the hypothesis, whatever theorem or function
 // the module declares by it.
-import { Nat } from "std/logic"
+import { Nat, Zero } from "std/logic"
 
 theorem h(a: Nat) where a == a { rfl }
 

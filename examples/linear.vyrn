@@ -2,7 +2,7 @@
 // equation or order from the hypotheses with a certificate the logic kernel
 // checks; `decide` has the kernel evaluate a closed proposition.
 
-import { Nat } from "std/logic"
+import { Nat, Zero, Succ } from "std/logic"
 
 fn double(n: Nat) -> Nat {
     return n + n

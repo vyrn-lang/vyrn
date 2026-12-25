@@ -3,7 +3,13 @@
 import { print } from "std/io"
 import { panic } from "std/assert"
 
-type Part = enum { Named(String), Maybe(Option<String>), Empty }
+type Named = { value: String }
+
+type Maybe = { value: Option<String> }
+
+type Empty = {}
+
+type Part = Named | Maybe | Empty
 
 fn made(i: Int64) -> Part {
     if i == 0 { return Named("part " + "\{i}") }

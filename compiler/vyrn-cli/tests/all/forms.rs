@@ -745,3 +745,42 @@ const ZERO_IN_THE_CORPUS: &[&str] = &[];
 /// Only a compiler test writes these. Empty: every form a test writes, a
 /// root outside the tests writes too.
 const ONLY_A_TEST_WRITES_THESE: &[&str] = &[];
+
+/// A sum is a union of declared records. The files that still declare an
+/// `enum` are those of `scripts/enum-kept.tsv`, and a row whose file declares
+/// none is out of date, so the list only shrinks.
+#[test]
+fn no_new_enum_is_declared() {
+    let root = repo_root();
+    let read = |p: &Path| std::fs::read_to_string(p).unwrap();
+    let kept = read(&root.join("scripts/enum-kept.tsv"));
+    let rows = kept.lines().filter(|l| !l.starts_with('#'));
+    let mut kept: Vec<&str> = rows.map(|l| l.split('\t').next().unwrap()).collect();
+    let declares = |l: &str| {
+        let l = l.trim_start();
+        let l = l.strip_prefix("export ").unwrap_or(l);
+        l.starts_with("type ") && l.contains("= enum {") && !l.contains("-> Prop")
+    };
+    let mut found: Vec<String> = vyrn_files(&[
+        "compiler/vyrn-cli/tests",
+        "compiler/vyrn-frontend/src",
+        "examples",
+        "site",
+        "std",
+        "web",
+    ])
+    .iter()
+    .filter(|p| read(p).lines().any(declares))
+    .map(|p| {
+        let p = p.strip_prefix(&root).unwrap();
+        p.to_string_lossy().replace('\\', "/")
+    })
+    .collect();
+    found.sort();
+    kept.sort();
+    assert_eq!(
+        found, kept,
+        "`type T = enum {{ .. }}` is the old form of a union: declare a record per case and \
+         join them, `type T = A | B` (scripts/enums-to-unions.py does it)"
+    );
+}

@@ -2,7 +2,7 @@ import { staticHref } from "std/static"
 import { Head, meta } from "std/ui"
 import { metaOf } from "./meta"
 import { menu, siteDescription } from "./site"
-import { Markup } from "std/html"
+import { Markup, A } from "std/html"
 import { panic, assert, assertEq } from "std/assert"
 
 export fn pageHead(title: String) -> Head {

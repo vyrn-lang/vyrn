@@ -2,9 +2,11 @@
 
 import { print } from "std/io"
 
-type Shape = enum {
-    Dot,
-    Wide(String, String) }
+type Dot = {}
+
+type Wide = { first: String, second: String }
+
+type Shape = Dot | Wide
 
 fn toss(s: consume Shape) {
     match consume s {
@@ -24,7 +26,7 @@ fn maybe(i: Int64) -> Option<Int64> {
 }
 
 fn main() -> Int64 {
-    let t = Wide("left", "right")
+    let t: Shape = Wide("left", "right")
     match t {
         Dot => print("dot"),
         Wide(a, b) => {

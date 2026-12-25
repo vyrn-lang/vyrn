@@ -1,4 +1,4 @@
-import { Html, el } from "std/html"
+import { Html, el, A, TrustedMarkup, Raw } from "std/html"
 import { meta } from "std/ui"
 import { readFile, listDir } from "std/fs"
 import { assert, assertEq } from "std/assert"

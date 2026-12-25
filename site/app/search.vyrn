@@ -1,4 +1,4 @@
-import { emit, Json, JsonField } from "std/json"
+import { emit, Json, JsonField, JStr, JArr, JObj } from "std/json"
 import { apiModules, apiEntries, apiHref } from "./docs"
 import { chapters, sectionLead, vyxOf } from "./guide"
 import { packages, packageHref } from "./packages"

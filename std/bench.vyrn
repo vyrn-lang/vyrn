@@ -3,7 +3,7 @@
 /// a `run` or `build`.
 
 import { monotonic } from "std/time"
-import { Json, JsonField, emit } from "std/json"
+import { Json, JsonField, emit, JNum, JStr, JArr, JObj } from "std/json"
 import { parseJson } from "std/jsonread"
 import { print } from "std/io"
 import { assert, assertEq } from "std/assert"

@@ -1,14 +1,20 @@
 // `x.copy()`: a value that shares no heap with the receiver.
 
 import { Slots, newSlots, insert } from "std/slots"
-import { Json, JsonField, emit } from "std/json"
+import { Json, JsonField, emit, JStr, JObj } from "std/json"
 import { print } from "std/io"
 
 type Inner = { tag: String }
 
 type Outer = { label: String, inner: Inner, n: Int64 }
 
-type Note = enum { Blank, Text(String), Counted(String, Int64) }
+type Blank = {}
+
+type Text = { value: String }
+
+type Counted = { name: String, count: Int64 }
+
+type Note = Blank | Text | Counted
 
 fn built(s: String) -> String {
     return s + "!"
@@ -101,9 +107,9 @@ fn records() {
 }
 
 fn sums() {
-    let one = Text(built("held"))
+    let one: Note = Text(built("held"))
     print(render(one.copy()))
-    let two = Counted(built("pair"), 7)
+    let two: Note = Counted(built("pair"), 7)
     print(render(two.copy()))
     print(render(Blank.copy()))
     let some: Option<String> = Some(built("inside"))

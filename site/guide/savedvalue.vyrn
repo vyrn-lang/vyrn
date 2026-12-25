@@ -1,5 +1,5 @@
 // A value saved as JSON, and read back through a decoder that checks it.
-import { writeAtomic, loadFile, LoadResult } from "std/storage"
+import { writeAtomic, loadFile, LoadResult, Missing, Corrupt, Loaded } from "std/storage"
 import { writeFile, removeFile } from "std/fs"
 import { print } from "std/io"
 

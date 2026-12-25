@@ -20,9 +20,9 @@
 // A `.vyx` page's routing shape comes from `std/vyx`, and the router imports
 // it through a nested `vyxPage(...)` generator import.
 import { vyxPageShape, vyxPageInterface, vyxQueryDataType, vyxDataRunner, vyxDataFormHasParams, vyxDataFormIsLazy } from "std/vyx"
-import { el, empty, document, Html, Attr } from "std/html"
+import { el, empty, document, Html, Attr, A, El } from "std/html"
 import { checkContract, matchedMember } from "std/contract"
-import { report, reportHere, Severity } from "std/diag"
+import { report, reportHere, Severity, Error } from "std/diag"
 import { join } from "std/code"
 import { Request, Response } from "std/message"
 import { Symbol, symbol, strField, symbolMapFn } from "std/symbolmap"
@@ -45,10 +45,14 @@ export fn badRequest(message: String) -> PageError {
     return PageError { status: 400, message: message.copy() }
 }
 
+export type Loading = {}
+
+export type Ready<T> = { export value: T }
+
 /// A lazy page's view data. `Loading` exists only on a client soft
 /// nav; the server always renders `Ready`. Defined once here, because each
 /// constructor may register only once.
-export type PageData<T> = enum { Loading, Ready(T) }
+export type PageData<T> = Loading | Ready<T>
 
 // Contract members are functions because every top-level `let` is
 // module-private, and page data is per request, not per module init.
@@ -2497,7 +2501,7 @@ gen fn uiBuildClientModule(pages: Array<UiPageInfo>, errors: Array<UiChrome>, ki
     let with = uiWith(kit)
     let errGen = name("vyxError" + with)
     let mut out = vyrn"""
-        import { emit, Json, JsonField, copyJson } from "std/json"
+        import { emit, Json, JsonField, copyJson, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
         import { parseJson } from "std/jsonread"
         import { stringFromBytes } from "std/text"
         import { \{name("vyxPageClient" + with)} } from "std/vyx"

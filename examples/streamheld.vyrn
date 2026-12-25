@@ -3,7 +3,11 @@ import { print } from "std/io"
 
 type Box = { s: Stream<Int64>, tag: Int64 }
 
-type Slot = enum { Full(Stream<Int64>), Empty }
+type Full = { value: Stream<Int64> }
+
+type Empty = {}
+
+type Slot = Full | Empty
 
 fn feed(n: Int64) -> Stream<Int64> {
     let mut xs: Array<Int64> = []
@@ -32,7 +36,7 @@ fn main() -> Int64 {
     ss.push(feed(2))
     ss.push(feed(5))
     drop ss
-    let f = Full(feed(6))
+    let f: Slot = Full(feed(6))
     drop f
     let o: Option<Stream<Int64>> = Some(feed(7))
     match o {

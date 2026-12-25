@@ -2,7 +2,11 @@
 // both move its text out. No run takes it twice.
 import { print } from "std/io"
 
-type Name = enum { Known(String), Unknown }
+type Known = { value: String }
+
+type Unknown = {}
+
+type Name = Known | Unknown
 
 fn shown(n: consume Name, loud: Bool) -> String {
     let said = if loud {

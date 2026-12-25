@@ -1,9 +1,27 @@
 # std/static
 
+## FileText
+
+```vyrn
+type FileText = { value: String }
+```
+
+## FileBytes
+
+```vyrn
+type FileBytes = { value: Array<UInt8> }
+```
+
+## FileCopy
+
+```vyrn
+type FileCopy = { value: String }
+```
+
 ## FileBody
 
 ```vyrn
-type FileBody = enum { FileText(String), FileBytes(Array<UInt8>), FileCopy(String) }
+type FileBody = FileText | FileBytes | FileCopy
 ```
 
 What a file holds: the text, the bytes, or the bytes of the file at a path.

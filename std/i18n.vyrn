@@ -26,9 +26,9 @@
 /// attributes and other functions fail generation, as do numbers, booleans and
 /// null in a locale file. An argument name may not start with `__`.
 
-import { Json, JsonField } from "std/json"
+import { Json, JsonField, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
 import { parseJson } from "std/jsonread"
-import { report, reportHere, Severity } from "std/diag"
+import { report, reportHere, Severity, Error } from "std/diag"
 import { arm, ifChainOr, join } from "std/code"
 import { parseInt64 } from "std/num"
 import { syntax } from "std/syntax"
@@ -1058,19 +1058,20 @@ gen fn buildCatalogue(tags: Array<String>, datas: Array<LocaleData>, msgs: Array
 gen fn buildModule(tags: Array<String>, datas: Array<LocaleData>, msgs: Array<Array<Message>>) -> Code {
     let base = datas[0]
     let mut locales: Array<Code> = []
+    let mut decls: Array<Code> = []
     for tag in tags {
-        locales.push(vyrn"\{name(tag.toAsciiUpperFirst())}")
+        let locale = name(tag.toAsciiUpperFirst())
+        locales.push(vyrn"\{locale}")
+        decls.push(vyrn"export type \{locale} = {}")
     }
-    let variants = join(locales, vyrn", ")
     let first = name(tags[0].toAsciiUpperFirst())
     let mut keys: Array<String> = []
     for e in base.entries {
         keys.push(regexEscapeKey(e.key))
     }
     let keySet = "(" + String.join(keys, "|") + ")"
-    let mut decls: Array<Code> = []
     decls.push(vyrn"""
-        export type Locale = enum { \{variants} }
+        export type Locale = \{join(locales, vyrn" | ")}
         let mut currentLocale: Locale = \{first}
         export fn setLocale(l: Locale) { currentLocale = l }
         export fn locale() -> Locale { return currentLocale }

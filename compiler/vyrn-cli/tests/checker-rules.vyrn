@@ -7,8 +7,16 @@
 type P = { a: Int64, age: Age }
 type Age = Int64 where value >= 18
 type Span = { lo: Int64, hi: Int64 } where lo < hi
-type E = enum { A(Int64), B }
-type M<T> = enum { Nothing, Just(T) }
+type A = { value: Int64 }
+
+type B = {}
+
+type E = A | B
+type Nothing = {}
+
+type Just<T> = { value: T }
+
+type M<T> = Nothing | Just<T>
 type Keyed = { data: Array<Int64> }
 impl Index for Keyed {
     fn at(read self, k: String) -> read Int64 {
@@ -184,7 +192,7 @@ fn inferNone() -> Int64 {
     return 0
 }
 fn variantArgs() -> Int64 {
-    let e = A
+    let e: E = A
     return 0
 }
 fn inferVariant() -> Int64 {
@@ -500,7 +508,7 @@ fn callsFieldGeneric() -> Int64 {
 }
 fn variantInLambda() -> Int64 {
     let f: fn(Int64) -> Unit = x -> {
-        let e = A
+        let e: E = A
     }
     return 0
 }

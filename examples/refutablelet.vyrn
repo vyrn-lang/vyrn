@@ -2,9 +2,11 @@
 
 import { print } from "std/io"
 
-type Entry = enum {
-    Tagged(String, Int64),
-    Blank }
+type Tagged = { tag: String, size: Int64 }
+
+type Blank = {}
+
+type Entry = Tagged | Blank
 
 let mut ledger: Entry = Blank
 
@@ -15,7 +17,7 @@ fn ensure() {
 }
 
 fn main() -> Int64 {
-    let local = Tagged("first", 1)
+    let local: Entry = Tagged("first", 1)
     let Tagged(tag, n) = local
     print("local: \{tag} \{n}")
 

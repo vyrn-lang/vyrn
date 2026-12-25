@@ -1,16 +1,16 @@
-a_literal_match_covers_every_value.vyrn:3:35: `match` is missing `"POST"`
-a_literal_match_covers_every_value.vyrn:4:35: `_` cannot stand for a value that can be listed: write an arm for `"POST"`
-a_literal_match_covers_every_value.vyrn:5:57: the literal "PUT" never matches a value of type Method
-a_literal_match_covers_every_value.vyrn:6:34: the values of Int64 cannot be listed, so this `match` needs an arm `_`
-a_literal_match_covers_every_value.vyrn:7:34: duplicate `1` arm
-a_literal_match_covers_every_value.vyrn:8:34: this pattern never runs: the patterns above it take every value it matches, and `_` or a name does not stand for the variants a `match` leaves out
-a_literal_match_covers_every_value.vyrn:9:44: the literal "a" never matches a value of type Int64
-a_literal_match_covers_every_value.vyrn:10:30: `_` cannot stand for a value that can be listed: write an arm for `B`
-a_literal_match_covers_every_value.vyrn:11:41: `match` is missing `Some(false)`
-a_literal_match_covers_every_value.vyrn:12:41: `_` cannot stand for a value that can be listed: write an arm for `Some(false)`
-a_literal_match_covers_every_value.vyrn:13:42: the values of Int64 cannot be listed, so this `match` needs an arm `Some(_)`
-a_literal_match_covers_every_value.vyrn:14:42: the literal 1 never matches a value of type Option<Int64>
-a_literal_match_covers_every_value.vyrn:15:33: this pattern never runs: the patterns above it take every value it matches, and `_` or a name does not stand for the variants a `match` leaves out
-a_literal_match_covers_every_value.vyrn:16:52: `y` is not a variant of Int64
-a_literal_match_covers_every_value.vyrn:17:44: the literal 256 never matches a value of type UInt8
-a_literal_match_covers_every_value.vyrn:18:36: `match` reads an Option, a Result, an enum, an integer, a Bool or a String, found Float64
+a_literal_match_covers_every_value.vyrn:9:35: `match` is missing `"POST"`
+a_literal_match_covers_every_value.vyrn:10:35: `_` cannot stand for a value that can be listed: write an arm for `"POST"`
+a_literal_match_covers_every_value.vyrn:11:57: the literal "PUT" never matches a value of type Method
+a_literal_match_covers_every_value.vyrn:12:34: the values of Int64 cannot be listed, so this `match` needs an arm `_`
+a_literal_match_covers_every_value.vyrn:13:34: duplicate `1` arm
+a_literal_match_covers_every_value.vyrn:14:34: this pattern never runs: the patterns above it take every value it matches, and `_` or a name does not stand for the variants a `match` leaves out
+a_literal_match_covers_every_value.vyrn:15:44: the literal "a" never matches a value of type Int64
+a_literal_match_covers_every_value.vyrn:16:30: `_` cannot stand for a value that can be listed: write an arm for `B`
+a_literal_match_covers_every_value.vyrn:17:41: `match` is missing `Some(false)`
+a_literal_match_covers_every_value.vyrn:18:41: `_` cannot stand for a value that can be listed: write an arm for `Some(false)`
+a_literal_match_covers_every_value.vyrn:19:42: the values of Int64 cannot be listed, so this `match` needs an arm `Some(_)`
+a_literal_match_covers_every_value.vyrn:20:42: the literal 1 never matches a value of type Option<Int64>
+a_literal_match_covers_every_value.vyrn:21:33: this pattern never runs: the patterns above it take every value it matches, and `_` or a name does not stand for the variants a `match` leaves out
+a_literal_match_covers_every_value.vyrn:22:52: `y` is not a variant of Int64
+a_literal_match_covers_every_value.vyrn:23:44: the literal 256 never matches a value of type UInt8
+a_literal_match_covers_every_value.vyrn:24:36: `match` reads an Option, a Result, an enum, an integer, a Bool or a String, found Float64

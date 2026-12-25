@@ -266,7 +266,7 @@ fn a_waiver_in_the_component_drops_one_report_and_only_that_one() {
 
 /// A third-party hint library for a format `std` does not know. It imports
 /// `std/diag` and `std/hints` and nothing else `std/vyx-hints` imports.
-const SQL_HINTS: &str = r#"import { reportHere, Severity } from "std/diag"
+const SQL_HINTS: &str = r#"import { reportHere, Severity, Warning, Error } from "std/diag"
 import { Finding, noPolicy, policyOf, reports, HintPolicy } from "std/hints"
 
 /// A parsed policy, or the refusal that explains why there is none.

@@ -15,7 +15,17 @@ type LogLine = { ts: Millis, level: String, msg: String }
 
 type Rec = { raw: String, line: LogLine }
 
-type Level = enum { Trace, Debug, Info, Warn, Error }
+type Trace = {}
+
+type Debug = {}
+
+type Info = {}
+
+type Warn = {}
+
+type Error = {}
+
+type Level = Trace | Debug | Info | Warn | Error
 
 type Decoded = { ok: Bool, line: LogLine, err: String }
 

@@ -1,10 +1,13 @@
-// A value is exactly one variant. A variant may carry a payload, and `match`
-// must cover every one — leave an arm out and the file does not compile.
+// A value is exactly one of the records its union names, and `match` must
+// cover every one: leave an arm out and the file does not compile.
 
-type Shape = enum {
-    Circle(Int64),
-    Rect(Int64, Int64),
-    Point }
+type Circle = { value: Int64 }
+
+type Rect = { width: Int64, height: Int64 }
+
+type Point = {}
+
+type Shape = Circle | Rect | Point
 
 fn describeShape(s: Shape) -> String {
     return match s {

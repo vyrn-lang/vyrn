@@ -4,7 +4,7 @@
 /// The logic decides `a == b` on a type with a `LawfulEq` impl by its `eq`,
 /// and a fact about a map's key reads the laws of both protocols.
 
-import { Int, List, Nat } from "std/logic"
+import { Int, List, Nat, Zero, Succ, OfNat, NegSucc, Nil, Cons } from "std/logic"
 
 /// Equality, by constructor and then by the natural number each holds.
 impl Eq for Int {

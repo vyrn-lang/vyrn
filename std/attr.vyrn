@@ -8,7 +8,9 @@
 /// ```vyrn
 /// import { AttrText } from "std/attr"
 ///
-/// type Side = enum { Start, End }
+/// type Start = {}
+/// type End = {}
+/// type Side = Start | End
 ///
 /// impl AttrText for Side {
 ///     fn attrText(self) -> Option<String> {
@@ -23,7 +25,7 @@
 /// An attribute that HTML reads by its presence, such as `disabled`, takes a `Bool`
 /// only, because `disabled="false"` disables.
 
-import { EventHandler, Html, Attr, toHtmlString } from "std/html"
+import { EventHandler, Html, Attr, toHtmlString, Cls, Id, A, On, Key, Empty, Text, Raw, El } from "std/html"
 import { onPlain } from "std/event"
 import { assertEq } from "std/assert"
 
@@ -131,7 +133,11 @@ fn merged(own: Attr, a: Attr) -> Attr {
     return a.copy()
 }
 
-type AttrTone = enum { Calm, Loud }
+type Calm = {}
+
+type Loud = {}
+
+type AttrTone = Calm | Loud
 
 impl AttrText for AttrTone {
     fn attrText(self) -> Option<String> {
@@ -149,14 +155,16 @@ fn printed(attrs: consume Array<Attr>) -> String {
 
 test "a value prints as its text, and None leaves the attribute out" {
     let mut out: Array<Attr> = []
+    let calm: AttrTone = Calm
+    let loud: AttrTone = Loud
     bindAttr(out, "title", "a")
     bindAttr(out, "title", "")
     bindAttr(out, "width", 3)
     bindAttr(out, "aria-expanded", false)
     bindAttr(out, "aria-current", if out.length > 9 { Some("page") } else { None })
     bindAttr(out, "aria-current", Some("page"))
-    bindAttr(out, "data-tone", Calm)
-    bindAttr(out, "data-tone", Loud)
+    bindAttr(out, "data-tone", calm)
+    bindAttr(out, "data-tone", loud)
     assertEq(printed(out), "<i title=\"a\" title=\"\" width=\"3\" aria-expanded=\"false\" aria-current=\"page\" data-tone=\"loud\"></i>")
 }
 
@@ -168,7 +176,7 @@ test "a flag is there or it is not" {
 }
 
 test "a caller's class joins, its attribute replaces, and its event adds" {
-    let own = El("a", [Cls("btn"), A("title", "x"), On("click", onPlain(() -> {}))], [])
+    let own: Html = El("a", [Cls("btn"), A("title", "x"), On("click", onPlain(() -> {}))], [])
     let out = adorn(own, [Cls("wide"), A("title", "y"), A("data-k", "1"), On("click", onPlain(() -> {}))])
     assertEq(toHtmlString(out), toHtmlString(El("a", [Cls("btn wide"), A("title", "y"), On("click", onPlain(() -> {})), A("data-k", "1"), On("click", onPlain(() -> {}))], [])))
     assertEq(toHtmlString(adorn(Text("t"), [Cls("x")])), "t")

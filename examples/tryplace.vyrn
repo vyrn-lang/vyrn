@@ -1,7 +1,7 @@
 // `if let Some(v) = s.tryAt(h)`.
 
 import { Slots, Handle, newSlots, insert, remove, get } from "std/slots"
-import { Json, JsonField } from "std/json"
+import { Json, JsonField, JStr, JObj } from "std/json"
 import { print } from "std/io"
 
 type Row = { label: String, n: Int64 }
@@ -54,7 +54,7 @@ fn main() -> Int64 {
         print("dead handle: miss (removed: \{gone})")
     }
 
-    let doc = JObj([
+    let doc: Json = JObj([
         JsonField { key: "name", value: JStr("a heap string a copy would duplicate") },
     ])
     if let Some(v) = doc.tryField("name") {
@@ -69,7 +69,7 @@ fn main() -> Int64 {
     } else {
         print("absent field: miss")
     }
-    let plain = JStr("not an object")
+    let plain: Json = JStr("not an object")
     if let Some(v) = plain.tryField("any") {
         if let JStr(s) = v {
             print("unreached: \{s}")

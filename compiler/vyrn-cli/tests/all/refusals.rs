@@ -680,7 +680,7 @@ fn census() -> Vec<Row> {
             "r100_a_variant_of_an_enum_the_module_does_not_import.vyrn",
             "a pattern names a variant of an enum the module imports",
             "`First` is a variant of `Race`, which this module does not import: add \
-             `import { Race } from \"std/task\"`",
+             `import { First } from \"std/task\"`",
             Kernel::Elsewhere,
         ),
         row(

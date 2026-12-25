@@ -16,10 +16,46 @@ byte-stable through a parse and generators can depend on the order.
 type JsonField = { key: String, value: Json }
 ```
 
+## JNull
+
+```vyrn
+type JNull = {  }
+```
+
+## JBool
+
+```vyrn
+type JBool = { value: Bool }
+```
+
+## JNum
+
+```vyrn
+type JNum = { value: String }
+```
+
+## JStr
+
+```vyrn
+type JStr = { value: String }
+```
+
+## JArr
+
+```vyrn
+type JArr = { value: Array<Json> }
+```
+
+## JObj
+
+```vyrn
+type JObj = { value: Array<JsonField> }
+```
+
 ## Json
 
 ```vyrn
-type Json = enum { JNull, JBool(Bool), JNum(String), JStr(String), JArr(Array<Json>), JObj(Array<JsonField>) }
+type Json = JNull | JBool | JNum | JStr | JArr | JObj
 ```
 
 A JSON value. `JNum` holds the raw, validated number text, never a float,

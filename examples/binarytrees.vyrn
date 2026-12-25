@@ -6,7 +6,11 @@ let order = 10
 
 let benchOrder = 14
 
-type Tree = enum { Leaf, Node(Tree, Tree) }
+type Leaf = {}
+
+type Node = { left: Tree, right: Tree }
+
+type Tree = Leaf | Node
 
 fn make(depth: Int64) -> Tree {
     if depth == 0 {

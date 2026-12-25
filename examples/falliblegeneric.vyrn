@@ -3,7 +3,11 @@
 import { print } from "std/io"
 import { panic } from "std/assert"
 
-type Slot<T> = enum { Full(T), Gone(String) }
+type Full<T> = { value: T }
+
+type Gone = { value: String }
+
+type Slot<T> = Full<T> | Gone
 
 impl<T> Fallible for Slot<T> {
     type Output = T
