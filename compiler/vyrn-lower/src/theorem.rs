@@ -13,6 +13,7 @@
 //! image ([`PROVE`]) already holds is read from it: the kernel decides that
 //! the program's source is definitionally the image's.
 
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use vyrn_frontend::ast::{self, BinOp, Expr, Function, Program, Stmt, Type};
@@ -69,6 +70,25 @@ const ROOT: &str = "root";
 /// program would name std's declarations.
 const LOCAL: &str = "local";
 
+/// `program` as the logic reads it: a union of records is its sum, and a
+/// member's record the case, in the order the declaration writes them, so
+/// `Zero | Succ` is the inductive with `Zero` first. A program that declares no
+/// union is read as it is.
+fn summed(program: &Program) -> Cow<'_, Program> {
+    let union = |d: &ast::TypeDecl| matches!(d.base, ast::Type::Union(_));
+    if !program.type_decls.iter().any(union) {
+        return Cow::Borrowed(program);
+    }
+    let map = vyrn_frontend::types::decl_map(program);
+    let mut summed = program.clone();
+    for d in &mut summed.type_decls {
+        if let Some(ms) = vyrn_frontend::types::written_cases(&d.base, &map) {
+            (d.base, d.is_enum) = (vyrn_frontend::types::sum_of_cases(&ms, &map), true);
+        }
+    }
+    Cow::Owned(summed)
+}
+
 /// Every theorem of `program` its tactics do not prove, as a refusal at the
 /// theorem's name, and where `traced`, the goals at each tactic and arm.
 ///
@@ -81,23 +101,7 @@ pub fn check(program: &Program, traced: bool) -> (Vec<Diagnostic>, Vec<TacticGoa
     if program.theorems.is_empty() && ruled.is_empty() {
         return Default::default();
     }
-    // The logic reads a union of records as its sum, and a member's record as
-    // the case, in the order the declaration writes them: `Zero | Succ` is the
-    // inductive with `Zero` first. A program that declares none is read as it is.
-    let written = |d: &ast::TypeDecl| matches!(d.base, ast::Type::Union(_));
-    let summed = (program.type_decls.iter().any(written)).then(|| {
-        let map = vyrn_frontend::types::decl_map(program);
-        let mut summed = program.clone();
-        for d in &mut summed.type_decls {
-            if vyrn_frontend::types::cases(&d.base, &map).is_some() {
-                let ms = vyrn_frontend::types::written_cases(&d.base, &map);
-                let sum = vyrn_frontend::types::sum_of_cases(&ms.expect("the cases"), &map);
-                (d.base, d.is_enum) = (sum, true);
-            }
-        }
-        summed
-    });
-    let program = summed.as_ref().unwrap_or(program);
+    let program = &*summed(program);
     let _p = vyrn_frontend::prof::phase("theorems");
     let memo = traced
         .then(|| movecheck::Judgments::open(program))
@@ -191,11 +195,14 @@ pub fn notes(program: &Program, refused: &[Diagnostic]) -> Vec<TheoremNote> {
 ///
 /// The refusal of `t` where its tactics do not prove it.
 pub fn axioms(program: &Program, t: &ast::Theorem) -> Result<Vec<String>, Diagnostic> {
+    let own = |of: &ast::Theorem| std::ptr::eq(of, t);
+    let last = program.theorems.iter().position(own);
+    let program = &*summed(program);
     let mut e = Elab::new(program, PROOFS);
     // The theorems before `t` are those it may cite.
-    for before in &program.theorems {
+    for (i, before) in program.theorems.iter().enumerate() {
         let refused = e.judge(before, false, &mut Vec::new());
-        if std::ptr::eq(before, t) {
+        if Some(i) == last {
             refused.map_or(Ok(()), Err)?;
             break;
         }
@@ -251,6 +258,7 @@ pub fn export(
     program: &Program,
     out: &mut impl std::io::Write,
 ) -> Result<vyrn_logic::export::Written, String> {
+    let program = &*summed(program);
     let mut e = Elab::new(program, PROOFS);
     for t in &program.theorems {
         if let Some(refusal) = e.judge(t, false, &mut Vec::new()) {
@@ -282,6 +290,7 @@ pub fn library(program: &Program, path: &str) -> Result<vyrn_logic::Env, String>
 ///
 /// The refusal of the first theorem its tactics do not prove.
 pub fn library_laws(program: &Program, path: &str) -> Result<(vyrn_logic::Env, String), String> {
+    let program = &*summed(program);
     let mut e = Elab::new(program, PROOFS);
     e.root = path.into();
     e.env = ground(path, PROOFS);
@@ -4366,19 +4375,19 @@ impl<'a> Elab<'a> {
 /// The enum `base` with its variants in the order of `t`'s, where both have the
 /// same names: a resolved union lists its members by name, its declaration as
 /// they are written.
-fn ordered<'t>(base: &'t Type, t: &Type) -> std::borrow::Cow<'t, Type> {
+fn ordered<'t>(base: &'t Type, t: &Type) -> Cow<'t, Type> {
     let (Type::Enum(vs), Type::Enum(of)) = (base, t) else {
-        return std::borrow::Cow::Borrowed(base);
+        return Cow::Borrowed(base);
     };
     if vs.len() != of.len() || vs.iter().zip(of).all(|(v, o)| v.name == o.name) {
-        return std::borrow::Cow::Borrowed(base);
+        return Cow::Borrowed(base);
     }
     let found = of
         .iter()
         .map(|o| vs.iter().find(|v| v.name == o.name).cloned());
     match found.collect() {
-        Some(vs) => std::borrow::Cow::Owned(Type::Enum(vs)),
-        None => std::borrow::Cow::Borrowed(base),
+        Some(vs) => Cow::Owned(Type::Enum(vs)),
+        None => Cow::Borrowed(base),
     }
 }
 
