@@ -1352,8 +1352,8 @@ fn check_accum_inner(
             out.extend(s);
         }
         for a in t.annotations.iter().filter(|a| a.generator.is_none()) {
-            if let Err(s) = checker
-                .unit(|| checker.check_annotation(Annotated::Type(t), a, &program.reflectors))
+            if let Err(s) =
+                checker.unit(|| checker.check_annotation(Annotated::Type(t), a, program))
             {
                 out.extend(s.map(|d| d.in_file(t.module.clone())));
             }
@@ -1362,8 +1362,7 @@ fn check_accum_inner(
     checker.reader.set(None);
     for f in &program.functions {
         for a in &f.annotations {
-            if let Err(s) =
-                checker.unit(|| checker.check_annotation(Annotated::Fn(f), a, &program.reflectors))
+            if let Err(s) = checker.unit(|| checker.check_annotation(Annotated::Fn(f), a, program))
             {
                 out.extend(s.map(|d| d.in_file(f.module.clone())));
             }
@@ -3937,13 +3936,13 @@ impl<'a> Checker<'a> {
 
     /// Checks annotation `a` on `on`: it sits on a member `on` declares, and it
     /// is a literal of constants of an imported record type whose fields have a
-    /// JSON form, which one of `reflectors` or a generator
+    /// JSON form, which one of `program`'s reflectors or a generator
     /// annotation beside it reads.
     fn check_annotation(
         &self,
         on: Annotated,
         a: &Annotation,
-        reflectors: &std::collections::BTreeSet<Name>,
+        program: &Program,
     ) -> Result<(), Diagnostic> {
         let refuse = |rule: Rule| Err(cerr!(a.line; rule).at(a.col, a.col));
         let name = DeclName(a.name());
@@ -3994,17 +3993,23 @@ impl<'a> Checker<'a> {
             _ => return refuse(rule!(AnnotationArgs, name)),
         }
         // The module declaring the record reads it: by a generator annotation
-        // on the same type, or by a reflection of this module, which lists its
-        // exports.
+        // on the same type or on one that names it, whose generator is handed
+        // both, or by a reflection of this module, which lists its exports.
         let Some(home) = &d.module else {
             return refuse(rule!(AnnotationUnread, name));
         };
         let beside = match on {
-            Annotated::Type(t) => (t.annotations.iter().filter_map(|g| g.generator.as_ref()))
-                .any(|g| *g.module == **home),
+            Annotated::Type(t) => {
+                let reads = |t: &TypeDecl| {
+                    let mut gens = t.annotations.iter().filter_map(|a| a.generator.as_ref());
+                    gens.any(|g| *g.module == **home)
+                };
+                let of = |u: &&TypeDecl| reads(u) && crate::types::names_type(u, &t.name, self);
+                reads(t) || program.type_decls.iter().any(|u| of(&u))
+            }
             Annotated::Fn(_) => false,
         };
-        let reflected = reflectors.contains(home);
+        let reflected = program.reflectors.contains(home);
         match (beside || reflected && on.exported(), reflected) {
             (true, _) => Ok(()),
             (false, true) => refuse(rule!(AnnotationUnlisted, name, decl = DeclName(on.name()))),

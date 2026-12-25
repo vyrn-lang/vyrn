@@ -539,7 +539,7 @@ rules! {
         "`@{name}` wrote an annotation: generated code holds none, so a module generates in one round";
     AnnotationUnread { name }
         "no generator reads `@{name}`: the module that declares it exports none that reflects a \
-        module, and none of its generators annotates this declaration";
+        module, and none of its generators annotates this declaration or one that names it";
     AnnotationUnlisted { name, decl }
         "no generator reads `@{name}`: a reflection lists a module's exports, and `{decl}` is private";
     AnnotationWroteTwice { name, other, line }

@@ -1507,6 +1507,22 @@ pub fn walk_type_mut(ty: &mut Type, f: &mut impl FnMut(&mut Type)) {
     }
 }
 
+/// Whether the declaration `of` names the type `name`, itself or through a
+/// type it names.
+pub fn names_type(of: &TypeDecl, name: &str, types: &dyn Decls) -> bool {
+    let mut seen: Vec<String> = Vec::new();
+    let mut work = vec![of.base.clone()];
+    while let Some(ty) = work.pop() {
+        walk_type(&ty, &mut |t| {
+            if let Some(n) = decl_name(t).filter(|n| !seen.iter().any(|s| s == n)) {
+                seen.push(n.to_string());
+                work.extend(types.decl(n).map(|d| d.base.clone()));
+            }
+        });
+    }
+    seen.iter().any(|s| s == name)
+}
+
 /// `ty` with each bare `Self` replaced by `by`: in a protocol member, `Self`
 /// is the implementing type.
 pub fn with_self(mut ty: Type, by: &Type) -> Type {
