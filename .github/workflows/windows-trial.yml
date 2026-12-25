@@ -42,7 +42,8 @@ jobs:
           echo "== again, for the exit code cmd sees"
           cmd //c "compiler\\target\\debug\\vyrn.exe run --profile=time one.vyrn & call echo %^errorlevel%"
           true
-      - run: cd compiler && cargo test --quiet -p vyrn-cli --test all -- profile:: --nocapture
+      - run: |
+          cd compiler && cargo test --quiet -p vyrn-cli --test all -- profile:: --nocapture
         env:
           CARGO_PROFILE_DEV_OPT_LEVEL: 1
           CARGO_PROFILE_DEV_DEBUG: line-tables-only
