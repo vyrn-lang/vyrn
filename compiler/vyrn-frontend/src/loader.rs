@@ -1632,6 +1632,14 @@ pub const RT_MODULES: &[RtModule] = &[
         global: true,
         entries: Entries::Named(&[]),
     },
+    RtModule {
+        spec: "std/env",
+        prefix: "env$",
+        desugared: &[],
+        always: false,
+        global: true,
+        entries: Entries::Named(&[]),
+    },
     // The runtime, in every program. `std/mem` enters as `std/runtime`'s import;
     // its row only names its prefix. The emitter's calls are [`RUNTIME_CALLS`],
     // whose rows carry their signatures.

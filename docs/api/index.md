@@ -13,6 +13,7 @@
 - [std/connect](std/connect.md) — Connect wire compatibility as a library, built on
 - [std/contract](std/contract.md) — Check a module against a module contract.
 - [std/diag](std/diag.md) — A generator reports a diagnostic, anchored in a file it read.
+- [std/env](std/env.md) — Environment variables: the settings a deployment hands a program without
 - [std/fetch](std/fetch.md) — Outbound HTTP: `fetch` sends a request and waits for its response while the
 - [std/float32](std/float32.md) — The home of `Float32`: its builtin methods, which the machine supplies.
 - [std/float64](std/float64.md) — The home of `Float64`: its builtin methods, which the machine supplies.

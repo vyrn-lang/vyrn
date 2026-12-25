@@ -1218,6 +1218,33 @@ export fn envGet(key: Int32) -> Int32 {
     return 0
 }
 
+/// `env`: a copy of the value of the variable `name`. A name that holds a `=`
+/// names no variable, though `envGet` would match one by its value's start.
+export fn envV(name: String) -> Option<String> {
+    let nm = addr(name)
+    let len = Int32(load64At(nm, "Array.len"))
+    let mut i: Int32 = 0
+    while i < len {
+        if load8(nm + 16 + i) == '=' {
+            return None
+        }
+        i = i + 1
+    }
+    let key = strNew(len + 1, len + 1)
+    copy(key + 16, nm + 16, len)
+    store8(key + 16 + len, '=')
+    let e = envGet(key)
+    free(key)
+    if e == 0 {
+        return None
+    }
+    let n = strLen(e)
+    if !utf8Valid(e, n, utf8Table()) {
+        return None
+    }
+    return Some(adopt(strCopy(e, n)))
+}
+
 /// The injected value `key` names when set and non-empty, else 0; an empty
 /// value falls through to the real host.
 fn injected(key: Int32) -> Int32 {

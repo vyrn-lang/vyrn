@@ -27,6 +27,8 @@ pub enum Effect {
     FsInfo,
     /// The command line is read.
     Args,
+    /// An environment variable is read.
+    Env,
     /// The clock is read.
     Clock,
     /// Entropy is read.
@@ -51,7 +53,7 @@ pub enum Effect {
 }
 
 impl Effect {
-    pub const ALL: [Effect; 17] = [
+    pub const ALL: [Effect; 18] = [
         Effect::Alloc,
         Effect::ReadInput,
         Effect::WriteOutput,
@@ -60,6 +62,7 @@ impl Effect {
         Effect::FsList,
         Effect::FsInfo,
         Effect::Args,
+        Effect::Env,
         Effect::Clock,
         Effect::Random,
         Effect::Extern,
@@ -82,6 +85,7 @@ impl Effect {
             Effect::FsList => "fs-list",
             Effect::FsInfo => "fs-info",
             Effect::Args => "args",
+            Effect::Env => "env",
             Effect::Clock => "clock",
             Effect::Random => "random",
             Effect::Extern => "extern",
@@ -241,6 +245,7 @@ impl Effect {
             | Effect::FsWrite
             | Effect::FsInfo
             | Effect::Args
+            | Effect::Env
             | Effect::Clock
             | Effect::Random
             | Effect::Extern

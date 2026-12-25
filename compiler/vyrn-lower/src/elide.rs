@@ -7452,6 +7452,7 @@ impl<'a> Walk<'a> {
                                 | Effect::FsList
                                 | Effect::FsInfo
                                 | Effect::Args
+                                | Effect::Env
                                 | Effect::Clock
                                 | Effect::Random
                         )

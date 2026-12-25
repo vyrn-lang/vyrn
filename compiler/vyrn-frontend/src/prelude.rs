@@ -1905,6 +1905,7 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             // `hash` by name runs the body a map's lane mixes the key with.
             routed("Hashable$Int64$hash", "runtime$hashInt64V", None),
             routed("Hashable$String$hash", "runtime$hashStringV", None),
+            routed("env$env", "runtime$envV", None),
             routed("fs$writeFile", "runtime$writeFileV", None),
             routed("fs$writeFileBytes", "runtime$writeFileBytesV", None),
             routed("fs$appendFile", "runtime$appendFileV", None),
