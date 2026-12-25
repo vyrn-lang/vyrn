@@ -115,6 +115,11 @@ examples/blockarms.vyrn	toss	yes	no, `s` is Shape, not an integer, Bool or a rea
 examples/blockarms.vyrn	maybe	yes	no, the value of line 21 is Option<Int64>, not an integer, Bool or a read array of one
 examples/blockarms.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/blockvalarm.vyrn		does not check	does not check
+examples/borrow_from_a_join.vyrn	twice	yes	no, its effect set is alloc
+examples/borrow_from_a_join.vyrn	branch	yes	no, its effect set is alloc, write-output
+examples/borrow_from_a_join.vyrn	either	yes	no, its effect set is alloc
+examples/borrow_from_a_join.vyrn	parts	no, it calls `panic`	no, its effect set is alloc, trap
+examples/borrow_from_a_join.vyrn	main	no, it calls `parts`, which is not trap-free	no, its effect set is alloc, write-output, trap
 examples/bounded_call_dispatches_through_the_bounds_protocol.vyrn	mk	yes	no, its effect set is alloc
 examples/bounded_call_dispatches_through_the_bounds_protocol.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/bounded_call_dispatches_through_the_bounds_protocol.vyrn	P*String.eat	yes	no, `self` is P, not an integer, Bool or a read array of one
@@ -772,6 +777,41 @@ examples/linkedlist.vyrn	main	no, it calls `length`, which is not trap-free	no, 
 examples/listdir.vyrn	show	yes	no, its effect set is alloc, write-output
 examples/listdir.vyrn	main	yes	no, its effect set is alloc, write-output, fs-list
 examples/listing/client/boot.vyrn		does not check	does not check
+examples/literal_generic_fail.vyrn	main	no, it calls `dbl`, which is not trap-free	no, it is not trap-free
+examples/literal_generic_fail.vyrn	where$p1	yes	yes, emulated Int64
+examples/literal_generic_fail.vyrn	where$c1	no, it calls `panic`	no, its effect set is trap
+examples/literal_generic_fail.vyrn	dbl	no, it keeps a where rule check	no, it is not trap-free
+examples/literaltypes.vyrn	asks	yes	no, `m` is Method, not an integer, Bool or a read array of one
+examples/literaltypes.vyrn	count	yes	no, `ms` is Array<Method>, not an integer, Bool or a read array of one
+examples/literaltypes.vyrn	main	no, it calls `derive$jsondec$jsonDecoders$t2f77d86f44f9786a`, which is not trap-free	no, its effect set is alloc, write-output
+examples/literaltypes.vyrn	where$p"GET"	yes	no, `value` is String, not an integer, Bool or a read array of one
+examples/literaltypes.vyrn	where$c"GET"	no, it calls `panic`	no, its effect set is trap
+examples/literaltypes.vyrn	where$p"GET" | "POST"	yes	no, `value` is String, not an integer, Bool or a read array of one
+examples/literaltypes.vyrn	where$c"GET" | "POST"	no, it calls `panic`	no, its effect set is trap
+examples/literaltypes.vyrn	where$p"POST"	yes	no, `value` is String, not an integer, Bool or a read array of one
+examples/literaltypes.vyrn	where$c"POST"	no, it calls `panic`	no, its effect set is trap
+examples/literaltypes.vyrn	where$p"circle"	yes	no, `value` is String, not an integer, Bool or a read array of one
+examples/literaltypes.vyrn	where$c"circle"	no, it calls `panic`	no, its effect set is trap
+examples/literaltypes.vyrn	where$p-1	yes	yes, emulated Int64
+examples/literaltypes.vyrn	where$c-1	no, it calls `panic`	no, its effect set is trap
+examples/literaltypes.vyrn	where$p200	yes	yes, emulated Int64
+examples/literaltypes.vyrn	where$c200	no, it calls `panic`	no, its effect set is trap
+examples/literaltypes.vyrn	where$p200 | 404 | -1	yes	yes, emulated Int64
+examples/literaltypes.vyrn	where$c200 | 404 | -1	no, it calls `panic`	no, its effect set is trap
+examples/literaltypes.vyrn	where$p404	yes	yes, emulated Int64
+examples/literaltypes.vyrn	where$c404	no, it calls `panic`	no, its effect set is trap
+examples/literaltypes.vyrn	where$pMethod	yes	no, `value` is String, not an integer, Bool or a read array of one
+examples/literaltypes.vyrn	where$cMethod	no, it calls `panic`	no, its effect set is trap
+examples/literaltypes.vyrn	where$ptrue	yes	yes, native
+examples/literaltypes.vyrn	where$ctrue	no, it calls `panic`	no, its effect set is trap
+examples/literaltypes_fail.vyrn	method	yes	no, `line` is String, not an integer, Bool or a read array of one
+examples/literaltypes_fail.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/literaltypes_fail.vyrn	where$p"GET"	yes	no, `value` is String, not an integer, Bool or a read array of one
+examples/literaltypes_fail.vyrn	where$c"GET"	no, it calls `panic`	no, its effect set is trap
+examples/literaltypes_fail.vyrn	where$p"POST"	yes	no, `value` is String, not an integer, Bool or a read array of one
+examples/literaltypes_fail.vyrn	where$c"POST"	no, it calls `panic`	no, its effect set is trap
+examples/literaltypes_fail.vyrn	where$pMethod	yes	no, `value` is String, not an integer, Bool or a read array of one
+examples/literaltypes_fail.vyrn	where$cMethod	no, it calls `panic`	no, its effect set is trap
 examples/local_fn_named_like_a_generator.vyrn	helper	yes	no, its effect set is gen-only
 examples/local_fn_named_like_a_generator.vyrn	twice	no, it calls a function value	no, its effect set is alloc
 examples/local_fn_named_like_a_generator.vyrn	main	no, it calls `twice`, which is not trap-free	no, its effect set is alloc, write-output
