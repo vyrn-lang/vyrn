@@ -29,8 +29,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use vyrn_frontend::ast::{BinOp, Field, FnId, NodeId, Type, TypeDecl, UnOp};
 use vyrn_frontend::core::check::{
-    Arm, Arms, Atom, Bounded, Flow, Guard, Head, Implied, Opaque, Operand, Product, Raises, Side,
-    Site, Stated, Term,
+    Arm, Arms, Atom, Bounded, Ensures, Flow, Guard, Head, Implied, Opaque, Operand, Product,
+    Raises, Side, Site, Stated, Term,
 };
 use vyrn_frontend::core::{
     rows, Arg, Body, Callee, Ctor, HeadTerm, Lit, Name, Op, Place, Rhs, St, Test, Use, Val,
@@ -1364,6 +1364,9 @@ fn evaluates(ss: &[Stmt]) -> bool {
         _ => true,
     })
 }
+
+/// An argument of a call, and how the callee takes it.
+type Passed = (Arg, vyrn_frontend::ast::Capability);
 
 /// The oracle an inner element of an array of arrays reads: a
 /// proof reads no call's value, so each read is any value of its window.
@@ -3793,7 +3796,7 @@ impl Arrays<'_> {
     fn law(
         &mut self,
         l: &vyrn_frontend::core::Law,
-        args: &[(Arg, vyrn_frontend::ast::Capability)],
+        args: &[Passed],
         solved: &[(String, Bound)],
     ) -> Result<Stmt, Unfit> {
         let name = |k: usize| match args.get(k) {
@@ -3924,7 +3927,7 @@ impl Arrays<'_> {
         n: usize,
         g: FnId,
         solved: &[(String, Bound)],
-        args: &[(Arg, vyrn_frontend::ast::Capability)],
+        args: &[Passed],
     ) -> Result<Stmt, Unfit> {
         let k = self.slots.call(g, solved).ok_or("a call")?;
         let (mut arrays, mut words, mut slot) = (Vec::new(), Vec::new(), Vec::new());
@@ -5550,8 +5553,7 @@ impl Arrays<'_> {
             if let (St::Loop { .. }, Some(_)) = (s, self.contract) {
                 self.shown.fill(false);
             }
-            let (before, stated) = self.ensured(s);
-            out.extend(before);
+            out.extend(self.olds_kept(s));
             let row = match self.element(s).map_or_else(|| self.row(s), |s| Ok(Some(s))) {
                 Ok(row) => row,
                 Err(why) => {
@@ -5611,7 +5613,8 @@ impl Arrays<'_> {
             out.extend(self.keeps_answered(s));
             self.unshow(s);
             out.extend(self.assumed(s));
-            out.extend(stated);
+            // Past the row, which decides what holds its result's length.
+            out.extend(self.ensured(s));
         }
         Ok(out)
     }
@@ -5623,18 +5626,13 @@ impl Arrays<'_> {
         self.contract.is_none().then_some(row)
     }
 
-    /// What the declared result clause of the callee of row `s`, a direct
-    /// call, states after it, over the call's result and arguments
-    /// ([`Body::ensured`]), and the sets that keep what it reads as `old(..)`,
-    /// which run before the call. Every return of the callee checks or proves
-    /// the clause. A comparison the model does not read is left out, which
-    /// assumes less.
-    fn ensured(&self, s: &St) -> (Vec<Stmt>, Vec<Stmt>) {
-        let none = (Vec::new(), Vec::new());
+    /// The declared result clause of the callee of row `s`, a direct call
+    /// ([`Body::ensured`]), with the name the call binds and its arguments.
+    fn stated<'s>(&'s self, s: &'s St) -> Option<(Option<Name>, &'s [Passed], &'s Ensures)> {
         let (n, rhs) = match s {
             St::Let(n, rhs) => (Some(*n), rhs),
             St::Do { rhs, .. } => (None, rhs),
-            _ => return none,
+            _ => return None,
         };
         let Rhs::Call {
             kind: Callee::Fn(g),
@@ -5643,30 +5641,53 @@ impl Arrays<'_> {
             ..
         } = rhs
         else {
-            return none;
+            return None;
         };
-        let Some(e) = (self.body.ensured.iter()).find(|e| e.id == *g && e.solved == *solved) else {
-            return none;
-        };
-        let e = &e.clause;
-        let param = |k: usize| match &args.get(k)?.0 {
+        let e = (self.body.ensured.iter()).find(|e| e.id == *g && e.solved == *solved)?;
+        Some((n, args, &e.clause))
+    }
+
+    /// The value of argument `k` of `args` as the model reads it.
+    fn passed(&self, args: &[Passed], k: usize) -> Option<Val> {
+        match &args.get(k)?.0 {
             Arg::Val(Val::Name(m)) | Arg::Place(Place::Name(m)) => Some(self.rooted(*m)),
             Arg::Val(v) => Some(v.clone()),
             Arg::Place(_) => None,
-        };
-        let olds = e.olds();
-        let mut before = Vec::new();
-        for (j, (k, part, _)) in olds.iter().enumerate() {
-            let was = param(*k).and_then(|of| match (of, part.as_deref()) {
-                (Val::Name(m), Some(f)) if is_length(f) => self.length_of(m).ok(),
-                (Val::Name(m), Some(f)) => self.slots.field(m.index(), f).map(Ex::Var),
-                (Val::Name(m), None) => (!self.whole(m)).then(|| Ex::Var(m.index())),
-                (Val::Lit(_), _) => None,
-            });
-            // One the model does not read is any value.
-            let was = was.unwrap_or_else(|| any(None));
-            before.push(Stmt::Set(self.slots.old + j, was));
         }
+    }
+
+    /// The sets that keep, before the call of row `s`, what its callee's
+    /// result clause reads as `old(..)`.
+    fn olds_kept(&self, s: &St) -> Vec<Stmt> {
+        let Some((_, args, e)) = self.stated(s) else {
+            return Vec::new();
+        };
+        let kept = e.olds().into_iter().enumerate().map(|(j, (k, part, _))| {
+            let was = self
+                .passed(args, k)
+                .and_then(|of| match (of, part.as_deref()) {
+                    (Val::Name(m), Some(f)) if is_length(f) => self.length_of(m).ok(),
+                    (Val::Name(m), Some(f)) => self.slots.field(m.index(), f).map(Ex::Var),
+                    (Val::Name(m), None) => (!self.whole(m)).then(|| Ex::Var(m.index())),
+                    (Val::Lit(_), _) => None,
+                });
+            // One the model does not read is any value.
+            Stmt::Set(self.slots.old + j, was.unwrap_or_else(|| any(None)))
+        });
+        kept.collect()
+    }
+
+    /// What the declared result clause of the callee of row `s` states after
+    /// it, over the call's result and arguments and what
+    /// [`Arrays::olds_kept`] set. Every return of the callee checks or proves
+    /// the clause. A comparison the model does not read is left out, which
+    /// assumes less.
+    fn ensured(&self, s: &St) -> Vec<Stmt> {
+        let Some((n, args, e)) = self.stated(s) else {
+            return Vec::new();
+        };
+        let param = |k: usize| self.passed(args, k);
+        let olds = e.olds();
         let old = |k: usize, part: Option<&str>| {
             let j = (olds.iter()).position(|(m, p, _)| *m == k && p.as_deref() == part)?;
             Some(Val::Name(Name((self.slots.old + j) as u32)))
@@ -5704,7 +5725,7 @@ impl Arrays<'_> {
                 vec![self.through_test(Some((0, 2)), pick)]
             }));
         }
-        (before, after)
+        after
     }
 
     /// Name `n` as the model reads it: an array under the name it borrows.
@@ -5762,12 +5783,7 @@ impl Arrays<'_> {
     /// or its receiver's, shifted within the clause's bounds
     /// ([`prelude::resizes`]). `None` where the clause has a case for only
     /// some receivers, or the model reads no operand's length.
-    fn resized(
-        &self,
-        n: Name,
-        callee: &str,
-        args: &[(Arg, vyrn_frontend::ast::Capability)],
-    ) -> Option<Stmt> {
+    fn resized(&self, n: Name, callee: &str, args: &[Passed]) -> Option<Stmt> {
         self.view(n)?;
         let len = |k: usize| match &args.get(k)?.0 {
             Arg::Val(Val::Lit(Lit::Str(text))) => Some(Poly::constant(text.len() as i128)),
@@ -5877,10 +5893,7 @@ impl Arrays<'_> {
     }
 
     /// Each place of `args` a call modifies set to any value.
-    fn modified_any(
-        &mut self,
-        args: &[(Arg, vyrn_frontend::ast::Capability)],
-    ) -> Option<Vec<Stmt>> {
+    fn modified_any(&mut self, args: &[Passed]) -> Option<Vec<Stmt>> {
         let modified = args
             .iter()
             .filter(|(_, c)| *c == vyrn_frontend::ast::Capability::Modify);

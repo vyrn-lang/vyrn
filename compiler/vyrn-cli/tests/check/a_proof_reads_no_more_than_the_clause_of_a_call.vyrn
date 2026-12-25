@@ -60,6 +60,31 @@ fn unmet(p: Loose, n: Int64) -> Int64 where value == n {
     case result => omega
 }
 
+fn filled(n: Int64 where value >= 0 && value < 9) -> Array<Int64> where value.length == n {
+    let mut xs: Array<Int64> = []
+    let mut i = 0
+    while i < n where i <= n && i >= 0 && xs.length == i {
+        xs.push(i)
+        i = i + 1
+    }
+    return xs
+}
+
+fn pushed() -> Int64 where value == 3 {
+    let mut xs = filled(3)
+    xs.push(7)
+    return xs.length
+} proof {
+    case result => omega
+}
+
+fn outside() -> Int64 {
+    let xs = filled(3)
+    return xs[3]
+} proof {
+    case index => omega
+}
+
 fn main() -> Int64 {
     return 0
 }

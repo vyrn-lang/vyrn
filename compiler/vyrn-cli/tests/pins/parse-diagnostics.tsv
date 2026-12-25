@@ -329,9 +329,9 @@ compiler/vyrn-cli/tests/check/a_proof_block_holds_a_case.vyrn	1	a66c548de099fbd8
 compiler/vyrn-cli/tests/check/a_proof_of_an_array_built_out_of_order_fails.vyrn	0	cbf29ce484222325	19	18	3a0e2fa15154ed9b
 compiler/vyrn-cli/tests/check/a_proof_past_a_row_of_any_value_is_refused.vyrn	0	cbf29ce484222325	20	18	79c099ba034a9038
 compiler/vyrn-cli/tests/check/a_proof_past_a_store_no_slot_holds_is_refused.vyrn	0	cbf29ce484222325	20	19	e27b858e829ceab2
-compiler/vyrn-cli/tests/check/a_proof_reads_no_more_than_the_clause_of_a_call.vyrn	0	cbf29ce484222325	20	18	8c7343e7f3172e17
+compiler/vyrn-cli/tests/check/a_proof_reads_no_more_than_the_clause_of_a_call.vyrn	0	cbf29ce484222325	20	17	0a5bc876d2b61126
 compiler/vyrn-cli/tests/check/a_proof_reads_the_array_a_function_builds.vyrn	0	cbf29ce484222325	19	18	d7761116ea67ff1f
-compiler/vyrn-cli/tests/check/a_proof_reads_the_clause_of_each_call.vyrn	0	cbf29ce484222325	20	20	214cf3bb92f748ad
+compiler/vyrn-cli/tests/check/a_proof_reads_the_clause_of_each_call.vyrn	0	cbf29ce484222325	20	16	a8e7d0c443530c05
 compiler/vyrn-cli/tests/check/a_proof_that_needs_an_unheld_value_is_refused.vyrn	0	cbf29ce484222325	20	19	664804c1109ab839
 compiler/vyrn-cli/tests/check/a_prop_reaches_run_time_through_a_decision.vyrn	0	cbf29ce484222325	20	17	5ee28a2f93f88958
 compiler/vyrn-cli/tests/check/a_proposition_by_its_rules_is_proved_and_split.vyrn	0	cbf29ce484222325	20	17	724c04eb7d0f6782

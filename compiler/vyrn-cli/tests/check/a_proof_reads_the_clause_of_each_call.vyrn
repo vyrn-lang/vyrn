@@ -1,7 +1,7 @@
 // A proof assumes what the result clause of a called function states: a
 // comparison, a product no run checks, one of several cases, a value a call
-// writes against its `old(..)`, and what a variant of the result holds. A
-// lemma is such a call.
+// writes against its `old(..)`, what a variant of the result holds, and the
+// length of an array it returns. A lemma is such a call.
 fn bump(n: Int64 where value >= 0 && value < 100) -> Int64 where value > n && value < 200 {
     return n + 1
 }
@@ -74,6 +74,44 @@ fn held(n: Int64 where value >= 0 && value < 100) -> Int64 where value >= n {
     case result => omega
 }
 
+fn filled(n: Int64 where value >= 0 && value < 9) -> Array<Int64> where value.length == n {
+    let mut xs: Array<Int64> = []
+    let mut i = 0
+    while i < n where i <= n && i >= 0 && xs.length == i {
+        xs.push(i)
+        i = i + 1
+    }
+    return xs
+}
+
+fn counted() -> Int64 where value == 3 {
+    let xs = filled(3)
+    return xs.length
+} proof {
+    case result => omega
+}
+
+fn unnamed() -> Int64 where value == 3 {
+    return filled(3).length
+} proof {
+    case result => omega
+}
+
+fn pushed() -> Int64 where value == 4 {
+    let mut xs = filled(3)
+    xs.push(7)
+    return xs.length
+} proof {
+    case result => omega
+}
+
+fn indexed() -> Int64 {
+    let xs = filled(3)
+    return xs[2]
+} proof {
+    case index => omega
+}
+
 fn main() -> Int64 {
-    return compared(1) + multiplied(1, 2) + cased(3) + written(4) + held(5) - 20
+    return compared(1) + multiplied(1, 2) + cased(3) + written(4) + held(5) + counted() + unnamed() + pushed() + indexed() - 33
 }
