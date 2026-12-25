@@ -1,0 +1,6 @@
+type Small<T> = Array<T> where value.length <= 3
+type Below<T> = Int64 where value < 8
+
+fn main() -> Int64 {
+    return 0
+}

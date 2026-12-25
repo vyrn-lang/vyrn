@@ -1004,6 +1004,9 @@ gen fn vyxEntryLacksColon(body: String) -> Bool {
     let mut entry = false
     let mut colon = false
     for t in lex(body) {
+        if t.kind == "error" {
+            return false
+        }
         if t.kind == "punct" && t.text == "," && depth == 0 {
             if entry && colon == false {
                 return true
@@ -1724,10 +1727,23 @@ fn vyxUnwrapGlobals(s: String) -> String {
     return out + vyxSlice(ba, from, ba.length)
 }
 
-/// Whether `imp` brings a stylesheet: it imports `vyxCss`, or calls a components
-/// generator of this module, which always writes one.
-fn vyxWritesCss(imp: VyxImport) -> Bool {
-    return imp.ns == false && (imp.names.includes("vyxCss") || imp.spec.startsWith("components"))
+/// Whether the import `imp` of a script that imports `all` brings a stylesheet: it
+/// imports `vyxCss`, or runs a generator the script imports from this module, which
+/// always writes one.
+fn vyxWritesCss(imp: VyxImport, all: Array<VyxImport>) -> Bool {
+    if imp.ns || imp.names.includes("vyxCss") {
+        return imp.ns == false
+    }
+    for from in all {
+        if from.spec == "\"std/vyx\"" {
+            for gen in from.names {
+                if imp.spec.startsWith(gen + "(") {
+                    return true
+                }
+            }
+        }
+    }
+    return false
 }
 
 /// A module whose `vyxCss` a module imports ([`vyxWritesCss`]): the import `imp` of the
@@ -1740,7 +1756,7 @@ fn vyxCssPulls(comps: Array<VyxComp>) -> Array<VyxCssPull> {
     let mut specs: Array<String> = []
     for c in comps {
         for imp in c.script.imports {
-            if vyxWritesCss(imp) && specs.includes(imp.spec) == false {
+            if vyxWritesCss(imp, c.script.imports) && specs.includes(imp.spec) == false {
                 specs.push(imp.spec.copy())
                 out.push(VyxCssPull { path: c.src.path.copy(), imp: imp.copy() })
             }

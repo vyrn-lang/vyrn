@@ -671,9 +671,16 @@ fn push_node(
 /// source spelling (an anonymous enum, a bare `lazy`) gets no node, and nothing
 /// its walk added stays: the call site refuses it, and a program that never
 /// reaches it must not fail.
-pub fn type_arg_lit(roots: &[Type], types: &HashMap<String, TypeDecl>) -> (Expr, Vec<Option<i64>>) {
+///
+/// The map gives each `where` type, by the name of its node, its name in the
+/// program, which need not be an identifier (`User.age`, `"GET"`).
+pub fn type_arg_lit(
+    roots: &[Type],
+    types: &HashMap<String, TypeDecl>,
+) -> (Expr, Vec<Option<i64>>, HashMap<String, String>) {
     let mut w = ArgWalk {
         types,
+        ruled: HashMap::new(),
         nodes: Vec::new(),
         at: HashMap::new(),
     };
@@ -700,7 +707,7 @@ pub fn type_arg_lit(roots: &[Type], types: &HashMap<String, TypeDecl>) -> (Expr,
         "TypeArg",
         vec![("roots", array_lit(rooted)), ("nodes", array_lit(w.nodes))],
     );
-    (lit, placed)
+    (lit, placed, w.ruled)
 }
 
 /// The placeholder prefix a spelling writes for a name of `std/json`'s, which
@@ -709,13 +716,15 @@ const PH: &str = "VyrnRt_";
 
 /// Each placeholder prefix generated source writes for a reserved name it
 /// cannot spell, and the prefix [`crate::gen::derive`] folds it onto:
-/// `std/json`'s names, `std/jsondec`'s, and a `where` type's predicate
-/// ([`crate::ctor::pred_name`]).
+/// `std/json`'s names and `std/jsondec`'s. [`RULE`] is a `where` type's.
 pub(crate) const PLACEHOLDERS: &[(&str, &str)] = &[
     (PH, crate::loader::RT_PREFIX),
     ("VyrnRd_", crate::loader::JSONDEC_PREFIX),
-    ("VyrnWp_", crate::ctor::PRED_PREFIX),
 ];
+
+/// The placeholder prefix of a `where` type's predicate
+/// ([`crate::ctor::pred_name`]), followed by the name of the type's node.
+pub(crate) const RULE: &str = "VyrnWp_";
 
 /// A reflected type or type declaration as `Code`: its text, which the
 /// generator host turns into a span the call site wrote (`checker::GEN_CODE`),
@@ -755,6 +764,8 @@ struct ArgWalk<'a> {
     /// types on one key reflect as neither. A type is entered before its
     /// children, so a recursive type finds its own node.
     at: HashMap<String, (usize, Type)>,
+    /// Each `where` type's name, by the name of its node.
+    ruled: HashMap<String, String>,
 }
 
 impl ArgWalk<'_> {
@@ -774,11 +785,17 @@ impl ArgWalk<'_> {
             let base = self.node(&decl.base)?;
             // A union's value holds where one member's predicate does.
             if !decl.members.is_empty() {
-                let ms = decl.members.iter().map(|m| member(spell(m), Vec::new()));
+                let mut ms = Vec::new();
+                for m in &decl.members {
+                    let n = node_name(&crate::types::struct_key(m));
+                    self.ruled.insert(n.clone(), m.to_string());
+                    ms.push(member(n, Vec::new()));
+                }
                 let why = crate::trap::validation_of(&decl);
-                self.nodes[i] = type_node("union", &key, ty, vec![base], ms.collect(), why);
+                self.nodes[i] = type_node("union", &key, ty, vec![base], ms, why);
                 return Some(i);
             }
+            self.ruled.insert(node_name(&key), decl.name.clone());
             let binds = crate::types::predicate_binds(&decl)
                 .into_iter()
                 .filter(|(_, _, field)| field.is_some())
@@ -867,6 +884,12 @@ fn member(name: String, args: Vec<usize>) -> Expr {
     )
 }
 
+/// The name of the node of a type whose [`crate::types::struct_key`] is `key`:
+/// an identifier, whatever the type's spelling.
+fn node_name(key: &str) -> String {
+    format!("t{key}")
+}
+
 /// A `TypeArgNode`: the node's shape, paired with its type as `Code`.
 fn type_node(
     kind: &str,
@@ -880,7 +903,7 @@ fn type_node(
         "TypeNode",
         vec![
             ("kind", Expr::str(kind)),
-            ("name", Expr::str(format!("t{key}"))),
+            ("name", Expr::str(node_name(key))),
             ("spelling", Expr::str(spell(ty))),
             ("args", ints(args)),
             ("members", array_lit(members)),
@@ -1221,7 +1244,7 @@ mod tests {
         let t = types_of("type Node = { v: Int64, kids: Array<Node> }\n");
         let node = Type::Named("Node".into());
         let unencodable = Type::Fn(Vec::new(), Box::new(Type::Int));
-        let (lit, placed) = type_arg_lit(
+        let (lit, placed, _) = type_arg_lit(
             &[
                 node.clone(),
                 Type::option(Type::string()),

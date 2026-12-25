@@ -847,7 +847,7 @@ when the wasm route inlines runtime leaf calls.
 |---|---|---|
 | In process | `vyrn run`, `test`, `bench --check`, `serve` | the embedded `wasmtime` under `vyrn_cli::wasmrun`, a hand-written host for the WASI calls `direct.rs` declares |
 | A file | `vyrn build --target wasm` | the bytes as emitted; `wasmtime run --dir .` runs them |
-| Native | `vyrn build`, `vyrn bench` | `build_wasm2c`: wasm2c turns the module into C, and clang compiles it against a precompiled header and links it with `wasi_host.c` and wabt's `wasm-rt`, whose objects `nativec` caches |
+| Native | `vyrn build`, `vyrn bench` | `build_wasm2c`: wasm2c turns the module into C, and clang compiles it against a precompiled header and links it with `wasi_host.c` and wabt's `wasm-rt`; `nativec` caches every object |
 | Browser | `web/`, the site's playground | `web/wasi-min.js` answers the same imports with a browser's limits: no argv, EOF on stdin, no files |
 
 `vyrn_codegen::toolchain` finds wasm2c, clang, simde, wasmtime and
@@ -860,18 +860,25 @@ On Windows x64 the driver declares each multi-value function `sysv_abi`
 before clang runs (`toolchain::sysv_multi_returns`), so a two-word result
 returns in registers, as it does on Linux.
 
-The native route compiles only the program's C. The precompiled header
-(wasm-rt, libc, simde) and the objects of the host and of wabt's two runtime
-files live in `~/.vyrn/cache/native/<key>/` (`nativec.rs`). The key hashes
-`clang --version`, the wasm2c version, simde's `simde-common.h`, every compile
-flag (so `--native-target` and `VYRN_DEBUG_SYMBOLS` select a directory) and
-wabt's `wasm-rt*` files; a changed input names a new directory, so no entry
-is stale. The host object's name hashes the host text and the program's
-`.w2c.h` less its include guard, because the host reads `w2c_prog`'s layout
-from that header. Every entry is renamed into place, and a `.sum` file beside
-it holds the object's SHA-256 (the header's length), so a damaged entry is
-rebuilt. The first build of a toolchain fills the directory at the cost of a
-build without the cache; a directory of a retired toolchain is deleted by hand.
+The native route's cache is `~/.vyrn/cache/native/<key>/` (`nativec.rs`). The
+key hashes `clang --version`, the wasm2c version, simde's `simde-common.h`,
+every compile flag (so `--native-target` and `VYRN_DEBUG_SYMBOLS` select a
+directory) and wabt's `wasm-rt*` files; a changed input names a new directory,
+so no entry is stale. It holds the precompiled header (wasm-rt, libc, simde),
+wabt's two runtime objects and the programs' objects. A program's object is
+named by the hash of its whole C text and of the precompiled header's `.sum`.
+A `prog-<hash>.objs` list, keyed by the compiler build and the wasm module,
+names the objects of a module, so a module built before runs no wasm2c and
+compiles nothing; it still links, because the link reads the system's
+libraries. Every entry is renamed into place, and a `.sum` file beside it
+holds the object's SHA-256 (the header's length), so a damaged entry is
+rebuilt. `nativec::prune` keeps the programs' entries to `PROGRAMS_CAP`, and
+`manifest::marked_dir` removes a directory unused for seven days.
+
+`w2csplit` divides the C of a module of `SPLIT_FROM` bytes or more into texts
+of about `PART` bytes that compile in parallel. A call into another text cannot
+inline, so each text holds `gnu_inline` copies of the small functions it
+calls, and only the declarations it names.
 
 A module that imports `vyrn_wait.fetch` also links the client `wasi_net.c`,
 rustls-ffi's static library and an object of the roots. `vyrn-cli/build.rs`
@@ -1043,6 +1050,19 @@ resource limit refuses with a named cause), `std_suite.rs` (every `test` block
 in `std/` runs), `vyrn doc --std --verify` (the API docs match `std/`), and
 `fmt.rs` with `cargo fmt --check` (the formatter's re-lex invariant and the
 Rust style).
+
+### Jobs on worker instances
+
+`std/par` builds a job in one span of memory, its image. It sets the
+allocator's free lists and arena words aside, so every new block comes from
+the end of the heap, and puts them back once the host has the bytes. The first
+block is the root, which holds the closure or the result. `blockFor`,
+`blockPut` and `blockMoved` (`prelude::Spec::Blocks`) make, fill and take a
+block of any type. `blockMoved` runs the copy walk of the type in
+`Dup::Moved`: it adds the distance the image moved to each owned address and
+allocates nothing, so a type that copies also crosses. The import names are
+`direct::PAR_HOST` and the exports `direct::PAR_EXPORTS`; the hosts are
+`vyrn_cli::workers` and the `VYRN_PAR` part of `wasi_host.c`.
 
 ## Switches for diagnosis
 

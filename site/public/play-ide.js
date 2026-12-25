@@ -1,11 +1,10 @@
 import { $, $$ } from "./dom.js";
-import { highlight, scrollLayer } from "./play-paint.js";
+import { lineHtml, paintLines, scrollLayer } from "./play-paint.js";
 import { encodeSource, projectFromHash } from "./play-share.js";
 import { zipOf } from "./play-zip.js";
 import { editorKeys } from "./play-keys.js";
 import { openMenu } from "./play-menu.js";
 import { bindIntel } from "./play-intel.js";
-import { languageIcon } from "./play-langs.js";
 
 const KEY_FILES = "vyrn.play.files.v1";
 const KEY_FOLDERS = "vyrn.play.folders.v1";
@@ -14,9 +13,10 @@ const KEY_SESSION = "vyrn.play.session.v1";
 const WELCOME = "__welcome";
 
 const makeGroup = (els) => Object.assign({ tabs: [], active: null }, els);
-// What play.wasm reads a file as, by its extension. It neither colours nor checks a file of any other.
-const kindOf = (name) => (/\.syntax$/.test(name) ? "syntax" : /\.(vyrn|vyx|von)$/.test(name) ? "vyrn" : "");
-const KIND_NAMES = { vyrn: "Vyrn", syntax: "Syntax", "": "Plain text" };
+// A name typed without an extension gets this one.
+const NEW_EXT = ".vyrn";
+const withExt = (name) => (/\.[^.]+$/.test(name) ? name : name + NEW_EXT);
+const isManifest = (name) => /(^|\/)vyrn\.json$/.test(name);
 const labelOf = (name) => (name === WELCOME ? "Welcome" : name.slice(name.lastIndexOf("/") + 1));
 
 function read(k, fallback) {
@@ -63,7 +63,7 @@ function bindProblems(root, diagPane) {
 }
 
 export function mountIde(root, core) {
-  const { input, layer, editor, runBtn, stdin, examples, diagPane, paint, scheduleCheck, spansOf, ready, startCompiler, api } = core;
+  const { input, layer, editor, runBtn, stdin, examples, diagPane, paint, painterOf, scheduleCheck, ready, startCompiler, api } = core;
   bindProblems(root, diagPane);
   const tabsBox = $("[data-play-tabs]", root);
   const filesBox = $("[data-play-files]", root);
@@ -130,9 +130,46 @@ export function mountIde(root, core) {
     }
   }
 
-  const gA = makeGroup({ strip: tabsBox, input, layer, gutter, curline, editorEl: editor, main: $(".idemain", root), runBtn, minimap, mmtext, mmview });
+  function freshFolder(base) {
+    const taken = (dir) => folders.has(dir) || [...userFiles.keys()].some((name) => name.startsWith(dir + "/"));
+    let dir = base;
+    for (let i = 2; taken(dir); i++) dir = base + "-" + i;
+    return dir;
+  }
+
+  const gA = makeGroup({ paint, strip: tabsBox, input, layer, gutter, curline, editorEl: editor, main: $(".idemain", root), runBtn, minimap, mmtext, mmview });
   let gB = null;
   let focusedG = gA;
+
+  // What the compiler says of each file, by path: the kind it reads it as, its language's name and its icon. The names
+  // and the manifests decide it, so only a change to those asks again.
+  let rows = {};
+  let asked = { key: null, answer: null };
+  function askRows() {
+    if (!api()) return Promise.resolve(rows);
+    const files = Object.fromEntries([...userFiles].map(([name, text]) => [name, isManifest(name) ? text : ""]));
+    const key = JSON.stringify(files);
+    if (asked.key === key) return asked.answer;
+    const mine = { key, answer: null };
+    mine.answer = api()
+      .files({ files })
+      .then(
+        (a) => {
+          if (asked === mine) showRows(a.files);
+          return a.files;
+        },
+        () => ({}),
+      );
+    asked = mine;
+    return mine.answer;
+  }
+  function showRows(found) {
+    rows = found;
+    for (const g of groups()) renderTabsG(g);
+    updateRunState();
+    syncChrome();
+  }
+  const kindOf = (name) => rows[name]?.kind ?? "";
 
   function updateRunState() {
     const busy = runBtn.dataset.state === "busy";
@@ -149,33 +186,26 @@ export function mountIde(root, core) {
   const contentOf = (name) => userFiles.get(name) || "";
   const groups = () => (gB ? [gA, gB] : [gA]);
 
-  function paintG(g) {
-    if (g === gA) {
-      paint();
-      return;
-    }
-    g.layer.innerHTML = highlight(g.input.value, spansOf(g.input.value, kindOf(g.active)));
-    scrollLayer(g.input, g.layer);
-  }
-
   function syncG(g) {
     if (g.gutter) {
       const n = g.input.value.split("\n").length;
-      if (g.gutter.childElementCount !== n) {
-        g.gutter.textContent = "";
-        for (let i = 1; i <= n; i++) {
-          const d = document.createElement("span");
-          d.textContent = i;
-          g.gutter.append(d);
-        }
+      while (g.gutter.childElementCount > n) g.gutter.lastElementChild.remove();
+      while (g.gutter.childElementCount < n) {
+        const d = document.createElement("span");
+        d.textContent = g.gutter.childElementCount + 1;
+        g.gutter.append(d);
       }
       g.gutter.scrollTop = g.input.scrollTop;
     }
     const before = g.input.value.slice(0, g.input.selectionStart).split("\n");
     const line = before.length;
     if (g.gutter) {
-      const kids = g.gutter.children;
-      for (let i = 0; i < kids.length; i++) kids[i].classList.toggle("on", i + 1 === line);
+      const on = g.gutter.children[line - 1];
+      if (g.onLine !== on) {
+        if (g.onLine) g.onLine.classList.remove("on");
+        on.classList.add("on");
+        g.onLine = on;
+      }
     }
     if (g.curline) {
       const cs = getComputedStyle(g.input);
@@ -185,7 +215,7 @@ export function mountIde(root, core) {
     }
     if (g === focusedG && lncol) lncol.textContent = "Ln " + line + ", Col " + (before[before.length - 1].length + 1);
     if (g.mmtext) {
-      if (g.mmtext.textContent !== g.input.value) g.mmtext.textContent = g.input.value;
+      if (g.mapped !== g.input.value) paintLines(g.mmtext, lineHtml((g.mapped = g.input.value), []));
       if (g.mmview) {
         const mapH = g.mmtext.scrollHeight;
         g.mmview.style.top = (g.input.scrollTop / g.input.scrollHeight) * mapH + "px";
@@ -197,7 +227,7 @@ export function mountIde(root, core) {
   function syncChrome() {
     if (scopeEl) scopeEl.textContent = isShared() ? "Shared project" : "Explorer";
     if (crumbs) crumbs.textContent = focusedG.active && focusedG.active !== WELCOME ? focusedG.active.split("/").join(" \u203a ") : "Welcome";
-    if (kindEl) kindEl.textContent = focusedG.active && focusedG.active !== WELCOME ? KIND_NAMES[kindOf(focusedG.active)] : "";
+    if (kindEl) kindEl.textContent = rows[focusedG.active]?.name ?? "";
     renderFiles();
     persistSession();
   }
@@ -224,7 +254,7 @@ export function mountIde(root, core) {
     focusedG = g;
     if (name !== WELCOME) {
       g.input.value = contentOf(name);
-      paintG(g);
+      g.paint(true);
       scheduleCheck();
     }
     if (g === gA) applyWelcome();
@@ -267,10 +297,12 @@ export function mountIde(root, core) {
       '<div class="minimap" aria-hidden="true"><pre class="mmtext"></pre><div class="mmview"></div></div></div>';
     gA.main.after(sash, wrap);
     wrapEl.classList.add("splitview");
+    const second = { t: $("textarea", wrap), code: $("code", wrap) };
     gB = makeGroup({
+      paint: painterOf(second.t, second.code),
       strip: $(".idetabs", wrap),
-      input: $("textarea", wrap),
-      layer: $("code", wrap),
+      input: second.t,
+      layer: second.code,
       gutter: $(".gutter", wrap),
       curline: $(".curline", wrap),
       editorEl: $(".editor", wrap),
@@ -314,9 +346,10 @@ export function mountIde(root, core) {
       if (g.active && g.active !== WELCOME) {
         userFiles.set(g.active, g.input.value);
         persistFiles();
+        if (isManifest(g.active)) askRows();
       }
       if (g !== gA) {
-        paintG(g);
+        g.paint();
         scheduleCheck();
       }
       syncG(g);
@@ -460,11 +493,11 @@ export function mountIde(root, core) {
       else if (from.active) {
         if (from === gA) {
           gA.input.value = contentOf(gA.active);
-          if (gA.active !== WELCOME) paintG(gA);
+          if (gA.active !== WELCOME) gA.paint(true);
           applyWelcome();
         } else {
           gB.input.value = contentOf(gB.active);
-          paintG(gB);
+          gB.paint(true);
         }
       }
     }
@@ -477,7 +510,7 @@ export function mountIde(root, core) {
   const sendRight = (name) => sendTo(name, ensureSplit(), groups().find((g) => g.tabs.includes(name)) || null);
 
   function paintIcon(el, name) {
-    const svg = languageIcon(userFiles, name);
+    const svg = userFiles.get(rows[name]?.icon);
     if (svg) el.style.setProperty("--ico", `url("data:image/svg+xml,${encodeURIComponent(svg)}")`);
   }
   function renderTabsG(g) {
@@ -542,6 +575,7 @@ export function mountIde(root, core) {
     return childrenOf;
   }
   function renderFiles() {
+    askRows();
     filesBox.textContent = "";
     const childrenOf = treeOf();
     const emit = (dir, depth) => {
@@ -651,7 +685,7 @@ export function mountIde(root, core) {
     persistFiles();
     for (const g of groups()) {
       renderTabsG(g);
-      paintG(g);
+      g.paint(true);
     }
     scheduleCheck();
     updateRunState();
@@ -686,8 +720,7 @@ export function mountIde(root, core) {
     const field = inlineField(base, isDir ? base.length : base.replace(/\.[^.]*$/, "").length, (v) => {
       if (v && v !== base && !v.includes("/")) {
         let to = dir + v;
-        if (!isDir && !/\.[^.]+$/.test(to)) to += ".vyrn";
-        if (!isDir) to = freshName(to);
+        if (!isDir) to = freshName(withExt(to));
         renamePath(name, to, isDir);
       } else {
         renderFiles();
@@ -697,7 +730,7 @@ export function mountIde(root, core) {
     else filesBox.append(field);
   }
   function newEntryInline(kind, prefix) {
-    const field = inlineField(kind === "file" ? "untitled.vyrn" : "folder", kind === "file" ? "untitled".length : "folder".length, (v) => {
+    const field = inlineField(kind === "file" ? withExt("untitled") : "folder", kind === "file" ? "untitled".length : "folder".length, (v) => {
       if (!v || v.includes("/")) {
         renderFiles();
         return;
@@ -708,9 +741,7 @@ export function mountIde(root, core) {
         renderFiles();
         return;
       }
-      let name = prefix + v;
-      if (!/\.[^.]+$/.test(name)) name += ".vyrn";
-      name = freshName(name);
+      const name = freshName(withExt(prefix + v));
       userFiles.set(name, "");
       persistFiles();
       activateIn(focusedG === gB ? gB : gA, name);
@@ -755,8 +786,12 @@ export function mountIde(root, core) {
       const id = b.dataset.playTpl;
       const e = examples.get(id);
       if (!e) return;
-      const name = freshName(id + ".vyrn");
-      userFiles.set(name, e.src);
+      // One file is named after its template; more are a folder of that name.
+      const one = e.files.length === 1;
+      const dir = one ? "" : freshFolder(id) + "/";
+      const names = e.files.map(([file]) => (one ? freshName(withExt(id)) : dir + file));
+      e.files.forEach(([, text], i) => userFiles.set(names[i], text));
+      const name = names.find((n) => /(^|\/)main\.[^/]+$/.test(n)) || names[0];
       persistFiles();
       if (stdin && e.stdin) stdin.value = e.stdin;
       activateIn(gA, name);
@@ -883,8 +918,9 @@ export function mountIde(root, core) {
   }
 
   const onPlayReady = () => {
+    askRows();
     for (const g of groups()) {
-      paintG(g);
+      g.paint(true);
       syncG(g);
     }
     updateRunState();
@@ -917,7 +953,7 @@ export function mountIde(root, core) {
       return;
     }
     if (location.hash.startsWith("#c=") && input.value) {
-      openShared([["shared.vyrn", input.value]], "shared.vyrn");
+      openShared([[withExt("shared"), input.value]]);
       return;
     }
     if (session && session.a) {
@@ -950,5 +986,5 @@ export function mountIde(root, core) {
     startCompiler();
   });
 
-  return { srcHost: () => focusedG.input, project: () => projectOf(focusedG.active), kindOf: (textarea) => kindOf(groups().find((g) => g.input === textarea)?.active ?? ""), onPlayReady, shareHash };
+  return { srcHost: () => focusedG.input, project: () => projectOf(focusedG.active), kindOf: async (textarea) => (await askRows())[groups().find((g) => g.input === textarea)?.active]?.kind ?? "", onPlayReady, shareHash };
 }

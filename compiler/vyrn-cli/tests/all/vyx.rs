@@ -1779,6 +1779,21 @@ fn a_tag_no_own_file_answers_calls_the_kit_and_brings_its_styles() {
 }
 
 #[test]
+fn a_generator_of_the_project_brings_a_stylesheet_only_when_asked() {
+    let dir = kit_project("owngen", "");
+    write(
+        &dir.join("table.vyrn"),
+        "export gen fn componentsTable(n: Int64) -> Code {\n    return vyrn\"export fn size() -> Int64 { return \\{n} }\"\n}\n",
+    );
+    write(
+        &dir.join("c/Page.vyx"),
+        "<script>\nimport { componentsTable } from \"../table\"\nimport { size } from componentsTable(3)\n</script>\n<template>\n<b>{{ size() }}</b>\n</template>",
+    );
+    let (ok, out) = run_app(&dir);
+    assert!(ok && out.contains("<b>3</b>"), "{out}");
+}
+
+#[test]
 fn a_kit_call_is_checked_in_the_file_that_writes_it() {
     for (tag, call, says) in [
         (

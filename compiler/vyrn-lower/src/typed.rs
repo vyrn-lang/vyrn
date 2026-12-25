@@ -104,7 +104,7 @@ pub fn stores(
                 (_, Some(Place::Field(..)), _) if !elem => rule!(FieldNotMut, name),
                 (_, Some(_), _) => rule!(StoreNotMut, name),
             };
-            out.push(Said::at(line, col, rule.render()));
+            out.push(Said::at(line, col, rule));
         };
         rows(&f.stmts).for_each(|(s, _)| row_stores(s, &f.names, &mut judge));
     }
@@ -416,7 +416,7 @@ impl Groups<'_, '_> {
     }
 
     fn refuse(&mut self, line: usize, col: usize, rule: Rule) {
-        let u = Said::at(line, col, rule.render());
+        let u = Said::at(line, col, rule);
         if !self.out.contains(&u) {
             self.out.push(u);
         }
@@ -483,7 +483,7 @@ pub fn loops(body: &Body, seen: &mut std::collections::HashSet<NodeId>) -> Vec<S
                 _ => continue,
             };
             if guard!(OutsideLoop, depth == 0) && seen.insert(*site) {
-                out.push(Said::line(*line, rule!(OutsideLoop, what).render()));
+                out.push(Said::line(*line, rule!(OutsideLoop, what)));
             }
         }
     }
@@ -503,7 +503,7 @@ pub fn logic_values(body: &Body, logic: &dyn Fn(&Type) -> Option<String>) -> Vec
             let (line, col) =
                 (n.binder.as_ref()).map_or((n.line, n.value_col), |b| (b.line, b.col));
             if !out.iter().any(|s| s.line == line) {
-                out.push(Said::at(line, col, rule!(LogicValue, ty).render()));
+                out.push(Said::at(line, col, rule!(LogicValue, ty)));
             }
         }
         for l in &f.lambdas {
@@ -555,7 +555,7 @@ pub fn drops(
                 true => rule!(DropModuleState, name),
                 false => rule!(DropUnbound, name),
             };
-            out.push(Said::line(*line, rule.render()));
+            out.push(Said::line(*line, rule));
         }
         let written = rows(&f.stmts).filter_map(|(s, _)| match s {
             St::Drop(n, _, line, _) if *line > 0 => Some((*n, *line)),
@@ -580,7 +580,7 @@ pub fn drops(
                 true => rule!(DropTypeParam, name, t),
                 false => rule!(DropNotHeap, name, t),
             };
-            out.push(Said::line(line, rule.render()));
+            out.push(Said::line(line, rule));
         }
     }
     out

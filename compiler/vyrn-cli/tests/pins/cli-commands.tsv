@@ -1,11 +1,11 @@
 command	lines	sentences
-why	1060	15
+why	1056	15
 serve, dev	707	6
 bench	500	11
 dev	408	15
-build	355	20
-(dispatch)	348	4
+(dispatch)	387	4
 doc	299	9
+build	276	17
 routes	226	1
 run	208	2
 deps	198	3

@@ -59,6 +59,19 @@ off. A native build also trusts the PEM root that `VYRN_TEST_TLS_ROOT` names and
 says so on stderr; `tests/all/fetch.rs` uses it for its own server. The shim sends each request with the page's `fetch` and
 aborts it with an `AbortController`, so a page reads only what CORS lets it.
 
+A module that uses `std/par` imports `vyrn_par.hostWorkers() -> n`,
+`hostStart(at, end) -> id`, `hostJoin(id) -> size` and `hostTake(id, at) -> from`,
+and exports `parRoom(size) -> at` and `parRun(at, by) -> span`. A worker is a
+thread with an instance of the module. The host copies the bytes from `at` to
+`end` to where the worker's `parRoom` says, and calls `parRun` with the
+distance they moved. The low half of `span` is where the result starts and the
+high half where it ends. `hostJoin` answers -1 for a job that trapped or that
+no worker took, and the program runs that job itself. `vyrn run`, `serve`,
+`test` and a native binary start up to `VYRN_WORKERS` threads, by default as
+many as the machine runs at once. A run that counts (`--profile`, `VYRN_FUEL`)
+starts none, and neither do the shim and a generator, which answer 1 worker.
+`wasmtime run` lacks these imports and refuses such a module.
+
 The clock is logical. `sleep(ms)` is due `ms` after the deadline of the wake
 the program runs in: 0 at the start, and in `serve`, `dev` and a page's call
 of an export the time the host began the call. A host waits out real time
@@ -124,6 +137,8 @@ Diagnostics print as `file:line:col: message`; `col` is 0 when a stage knows
 only the line. Once a file parses, every type and ownership error across all
 functions is reported. The parser recovers per declaration and per statement,
 and while any parse error exists the later passes are skipped.
+[refusals.md](refusals.md) lists every rule a diagnostic can state.
+In the editor a diagnostic's code is the name of its rule there.
 
 `vyrn check --profile` reports the generation phases alone. It needs a cold
 generator cache to mean anything.
@@ -152,11 +167,14 @@ With `--target wasm` (or `wasm32-wasi`), writes the module (default
 Without it, writes a native executable (default `<stem>`, `<stem>.exe` on
 Windows). The route is the same module through `wasm2c`, compiled by clang
 with the C WASI host (`compiler/vyrn-codegen/src/wasi_host.c`) and wabt's
-`wasm-rt`. The intermediate files stay beside the output for inspection:
-`<out>.wasm`, `<out>.w2c.c`, `<out>.w2c.h`, `<out>.host.c`. Only
-`<out>.w2c.c` compiles on a repeat build: the precompiled header and the
-runtime and host objects come from `~/.vyrn/cache/native`, which the first
-build of a toolchain fills (about as slow as a build was before the cache).
+`wasm-rt`. The module stays beside the output as `<out>.wasm`.
+
+A repeat build compiles only what changed. The precompiled header, the
+runtime objects and each program's objects come from `~/.vyrn/cache/native`.
+A module built before only links. A module of 128 KiB or more compiles in
+parts, in parallel, and an edit compiles only the parts whose C it changes. A
+longer string or an added function moves addresses and function numbers, so
+it changes most parts.
 
 Every native build passes `-O2 -ffp-contract=off`: contraction into FMA would
 change float bits. On macOS it also passes `-mmacosx-version-min` with
@@ -465,6 +483,12 @@ declaration its symbol map names, or `null` for a page or a hand-written route.
 
 Scaffolds `vyrn.json`, `src/main.vyrn` and `.gitignore` under `<name>/`.
 
+### `vyrn help [command]`
+
+Prints the usage screen to stdout and exits 0, as `vyrn --help` and `vyrn -h` do.
+With a command's name it prints that command's part alone, as
+`vyrn <command> --help` does. `vyrn run` hands `--help` to the program.
+
 ## Packages
 
 ### `vyrn.json`
@@ -526,7 +550,9 @@ pin.
 - `~/.vyrn/cache/native/<key>/`: the precompiled header and the objects of the
   native route that no program changes, for one clang, wasm2c, simde and flag
   set. A program that sends requests adds rustls-ffi's static library, its
-  header, and the objects of the client and of its roots. Safe to delete; the next `vyrn build` refills it.
+  header, and the objects of the client and of its roots. The programs' objects
+  keep to 256 MB, least recently used first, and a directory no build uses for
+  seven days is removed. Safe to delete; the next `vyrn build` refills it.
 - `~/.vyrn/tools/<sha>/`: downloaded toolchain archives.
 
 Commands:
@@ -838,11 +864,20 @@ local is typed and no import is linked, so completion after a `.` analyses the
 line with a placeholder member name, and signature help on an open call
 analyses the line with the call closed. The editor underlines each diagnostic
 `play_check` returns, its own span or, without a column, its line's text, and
-shows its sentence on hover. `play_tokens` and `play_check` take the tab's kind
-with its text: a `.vyrn`, `.vyx` or `.von` tab is Vyrn, a `.syntax` tab is checked by
-`vyrn_syntax::load` and coloured by `vyrn_syntax::colour` reading it with
-`syntax.syntax`, and a tab of any other kind is neither. Run runs a Vyrn tab only.
-`site/public/play-worker.js` runs the compiled program with `web/wasi-min.js`.
+shows its sentence on hover. `play_files` says what each tab of the project is:
+its kind, the name of its language and its icon. The last `languages` entry of
+the nearest `vyrn.json` that names the tab decides, as for the compiler, else
+the extensions `editor/vscode/package.json` registers. A `vyrn` tab is checked
+and run as Vyrn, a `syntax` tab is checked by `vyrn_syntax::load` and coloured by
+`vyrn_syntax::colour` reading it with `syntax.syntax`, and a tab of any other
+language, or of none, is neither. `play_tokens` and `play_check` take the kind
+with the text, so the page holds no list of kinds.
+The module runs off the page's thread. `site/public/play-compiler.js` compiles
+it once per page and shares two workers (`play-worker.js`) between the page's
+editors: one answers the colours and the cursor, one checks and compiles, so a
+slow check delays neither. A call has 15 seconds; past them its worker is ended
+and the next call starts another. `play-runner.js`, a worker per run, runs the
+compiled program with `web/wasi-min.js` and is ended after 5 seconds.
 Every entry point but `play_tokens` also takes the project: the path of the
 tab being read and every tab's text by path, so a relative import or a
 generator's read resolves to a tab, and a missing one reports
@@ -859,10 +894,14 @@ generator whose module calls `moduleInterface`, `moduleCode`, `contractOf` or
 `codeAt` fails with a sentence naming the call, unless the lowering refuses its
 program, which is then what the page shows.
 A diagnostic in another tab names its file.
-A `languages` entry of a tab's nearest `vyrn.json` may name `"icon"`, a path to an
-svg relative to that manifest; the tab and its explorer row show it in the text
-colour, for the last entry whose glob matches, as the compiler reads the entries.
-The compiler ignores the key.
+A `languages` entry may name `"icon"`, a path to an svg relative to its manifest;
+the tab and its explorer row show it in the text colour.
+
+The templates are data: `site/play/templates.json` lists them in order, and each
+one's folder holds its files, `main.vyrn` among them, and the lines of its
+standard input in `stdin.txt`. A template of one file opens as a file, a larger
+one as a folder. Every one is a corpus root, and
+`site/test/playtemplates.test.mjs` compiles each with `play.wasm`.
 
 It is outside the workspace, and the build must run from its own directory,
 because `.cargo/config.toml` there sets the linker's stack size:
@@ -886,6 +925,7 @@ mkdir -p out/docs/std out/guide out/web out/tooling out/explore
 python3 scripts/site-history.py > site/data/history.json
 python3 scripts/site-demo.py --vyrn compiler/target/release/vyrn > site/data/demo.json
 compiler/target/release/vyrn run site/export.vyrn out
+node scripts/site-cards.mjs out
 node --test "site/test/*.test.mjs"
 ```
 
@@ -894,6 +934,12 @@ the directories and the scripts record `history.json` and `demo.json`; the
 export refuses to publish without them. `site/release.txt` holds the newest
 published tag. The export checks that every internal link resolves, and the
 node tests serve `out/` under a path prefix and fetch every page and link.
+
+A shared link shows a picture of its page. `site/app/card.vyrn` holds one record
+per page, `Card`, and writes the page's social tags and the picture's markup
+from it. The export writes every card to `out/cards.html`, and
+`scripts/site-cards.mjs` turns that page into `out/cards/<page>.jpg` with Chrome
+and deletes it. `CHROME` names the browser when `google-chrome` is not on `PATH`.
 
 `site.yml` runs this on every pull request, plus `vyrn test` over each site
 module, `vyrn run site/markup.vyrn` (the template hints) and `vyrn fmt --check`.
