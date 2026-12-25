@@ -1,0 +1,46 @@
+import { print } from "std/io"
+
+// A closure keeps the fields it reads, not the record: `book` is only lent to `reads`,
+// and its `id` and `tag.n` own no heap, so the closures may outlive the call.
+type Tag = { n: Int64, on: Bool }
+type Book = { id: Int64, name: String, tag: Tag }
+type Pair<T> = { first: T, n: Int64 }
+
+fn reads(books: Array<Book>, extra: Book) -> Array<fn() -> Int64> {
+    let mut out: Array<fn() -> Int64> = []
+    for book in books {
+        out.push(() -> book.id + book.tag.n + book.name.byteLength)
+    }
+    out.push(() -> {
+        let id = extra.id
+        if extra.tag.on {
+            // A binding of the body is no capture.
+            let extra = 7
+            return id * extra
+        }
+        return extra.tag.n
+    })
+    // The field is read where the lambda is evaluated.
+    let mut own = Book { id: 5, name: "own", tag: Tag { n: 1, on: true } }
+    let before: fn() -> Int64 = () -> own.id
+    own.id = 9
+    out.push(before)
+    return out
+}
+
+fn adder<T>(first: T, n: Int64) -> fn(Int64) -> Int64 {
+    let p = Pair { first: first.copy(), n: n }
+    return i -> i + p.n
+}
+
+fn main() -> Int64 {
+    let a = Book { id: 1, name: "one", tag: Tag { n: 10, on: false } }
+    let b = Book { id: 2, name: "two", tag: Tag { n: 3, on: true } }
+    for f in reads([a], b) {
+        print("\{f()}")
+    }
+    let text = adder("s", 4)
+    let number = adder(1, 5)
+    print("\{text(1)} \{number(1)}")
+    return 0
+}

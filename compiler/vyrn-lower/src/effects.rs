@@ -15,13 +15,15 @@ use vyrn_frontend::ast::{Capability, FnId, Type, TypeDecl};
 use vyrn_frontend::floor;
 use vyrn_frontend::own::StateCallees;
 
-use vyrn_frontend::core::{rows, Arg, Body, Made, Name, Place, Rhs, St, Target, Val};
+use vyrn_frontend::core::{
+    rows, Arg, Body, BorrowKind, Made, Name, NameInfo, Place, Rhs, St, Target, Val,
+};
 use vyrn_frontend::rules::{rule, DeclName, Rule};
 
 /// The lattice's table lives in `vyrn_frontend::effects` because the
 /// generation fence reads it mid-check and cannot see this crate.
 pub use vyrn_frontend::effects::{
-    atom, atoms, declared, gen_allows, gen_refusal, Call, Effect, Effects, Mark, Walked,
+    atom, atoms, declared, gen_allows, gen_refusal, Call, Effect, Effects, Given, Mark, Walked,
 };
 
 /// An instance that carries a capability of the floor's: its function, the
@@ -97,6 +99,8 @@ pub struct Judged<'a> {
     pub frames: &'a [&'a Walked],
     /// Per body, each call's index into `callees`.
     resolved: Vec<Vec<usize>>,
+    /// Per body, each bounded function's index into `callees`, or its own bound.
+    bounds: Vec<Vec<Result<usize, Effects>>>,
     /// Per body, the bodies a call into it may run, sorted.
     edges: Vec<Vec<usize>>,
     /// Every callee the calls resolved to, once.
@@ -250,6 +254,46 @@ impl Judged<'_> {
                 }
             };
             Some((c.line, r))
+        })
+    }
+
+    /// The effects a call to the callee `k` has.
+    fn effects_of(&self, k: usize) -> Effects {
+        match &self.callees[k] {
+            Callee::Atom(a) => *a,
+            Callee::Bodies(idx) | Callee::Dispatched(idx) => {
+                (idx.iter()).fold(Effects::PURE, |s, j| s.join(self.effects[*j]))
+            }
+            Callee::Pure | Callee::Empty | Callee::Unknown => Effects::PURE,
+        }
+    }
+
+    /// Each function frame `i` gives a parameter that does more than the parameter's
+    /// `effects` clause allows, with the line of the call.
+    pub fn bound_rules(&self, i: usize) -> impl Iterator<Item = (usize, Rule)> + '_ {
+        (self.frames[i].bounds.iter().zip(&self.bounds[i])).filter_map(|(b, given)| {
+            let has = match given {
+                Ok(k) => self.effects_of(*k),
+                Err(most) => *most,
+            };
+            let over = has.minus(b.most);
+            let quoted = |s: Effects| match s.is_pure() {
+                true => format!("`{s}`"),
+                false => {
+                    let names: Vec<String> = s.iter().map(|e| format!("`{}`", e.name())).collect();
+                    names.join(", ")
+                }
+            };
+            (!over.is_pure()).then(|| {
+                let rule = rule!(
+                    EffectsBeyond,
+                    callee = DeclName(&b.callee),
+                    param = b.param,
+                    most = quoted(b.most),
+                    over = quoted(over),
+                );
+                (b.line, rule)
+            })
         })
     }
 
@@ -423,7 +467,21 @@ pub fn judge<'a>(
     // Each fork's frame and callee: the forker takes the task's effects but `waits`.
     let mut forks: Vec<(usize, usize)> = Vec::new();
     let waits = Effects::of(Effect::Waits);
+    let mut bounds = Vec::with_capacity(frames.len());
     for (i, f) in frames.iter().enumerate() {
+        let given = (f.bounds.iter()).map(|b| {
+            callees.push(match &b.given {
+                Given::Within(most) => return Err(*most),
+                Given::Fn(name) => resolve(name),
+                Given::Value(ty) => through(ty),
+                Given::Lambda(name) => {
+                    let at = (f.lambdas.iter().map(|d| i + d)).filter(|j| frames[*j].name == *name);
+                    Callee::Bodies(at.collect())
+                }
+            });
+            Ok(callees.len() - 1)
+        });
+        bounds.push(given.collect());
         let mut e = f.own;
         let mut to: Vec<usize> = Vec::new();
         let mut ids = Vec::with_capacity(f.calls.len());
@@ -432,6 +490,11 @@ pub fn judge<'a>(
             // A call through a value reaches what the value's type may hold;
             // any other callee is resolved by name.
             let k = match &c.through {
+                // The clause on the value's parameter answers for it.
+                Some(_) if c.most.is_some() => {
+                    callees.push(Callee::Atom(c.most.unwrap_or_default()));
+                    callees.len() - 1
+                }
                 None => *named.entry(c.callee.as_str()).or_insert_with(|| {
                     callees.push(resolve(&c.callee));
                     callees.len() - 1
@@ -478,7 +541,7 @@ pub fn judge<'a>(
         to.sort_unstable();
         to.dedup();
         let mut writes = f.writes.clone();
-        if e.has(Effect::Waits) {
+        if e.has(Effect::Waits) || f.calls.iter().any(|c| writes_any(c.most)) {
             writes.extend(globals.iter().map(|g| g.to_string()));
         }
         own.push(Fact(e, writes, opens));
@@ -513,7 +576,7 @@ pub fn judge<'a>(
             Callee::Bodies(idx) | Callee::Dispatched(idx) => {
                 idx.iter().any(|j| !solved[*j].1.is_empty())
             }
-            Callee::Atom(a) => a.has(Effect::Waits) && !globals.is_empty(),
+            Callee::Atom(a) => writes_any(Some(*a)) && !globals.is_empty(),
             Callee::Pure | Callee::Empty | Callee::Unknown => false,
         })
         .collect();
@@ -524,12 +587,18 @@ pub fn judge<'a>(
         through: via,
         frames,
         resolved,
+        bounds,
         edges,
         callees,
         stores,
         solved,
         globals,
     }
+}
+
+/// Whether a call no body answers for, of the effects `set`, may store into any global.
+fn writes_any(set: Option<Effects>) -> bool {
+    set.is_some_and(|s| s.has(Effect::Waits) || s.has(Effect::ModuleState))
 }
 
 fn global_root(p: &Place) -> Option<&String> {
@@ -558,10 +627,14 @@ fn walk<'a>(b: &'a Body, decls: &'a HashMap<String, TypeDecl>) -> Walk<'a> {
             writes: Default::default(),
             calls: Vec::new(),
             lambdas: Vec::new(),
+            bounds: b.bounds.clone(),
         },
     };
     rows(&b.stmts).for_each(|(s, _)| w.stmt(s));
-    for info in b.names.iter().filter(|i| !i.borrow) {
+    // A closure owns its captures where it outlives the frame that built it, and then
+    // releases them.
+    let owned = |i: &&NameInfo| !i.borrow || i.borrow_kind == Some(BorrowKind::Capture);
+    for info in b.names.iter().filter(owned) {
         for r in &info.runs {
             w.call(r, None, info.line, (false, false), Mark::None);
         }
@@ -689,6 +762,7 @@ impl<'a> Walk<'a> {
         self.out.calls.push(Call {
             callee: callee.into(),
             through: value.map(|n| self.body.names[n.index()].ty.clone()),
+            most: value.and_then(|n| self.body.names[n.index()].most),
             line,
             born,
             passes,

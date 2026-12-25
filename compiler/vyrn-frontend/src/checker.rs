@@ -4165,6 +4165,17 @@ impl<'a> Checker<'a> {
                 if self.contains_fn(&p.ty) && f.is_gen {
                     return Err(cerr_at!(f.line, f.name_span(self.spellings), GenTakesFn));
                 }
+                if p.effects.is_some()
+                    && !matches!(*crate::types::resolved(&p.ty, self), Type::Fn(..))
+                {
+                    return Err(cerr_at!(
+                        f.line,
+                        f.name_span(self.spellings),
+                        EffectsOfNoFn,
+                        name = f.name,
+                        param = p.name
+                    ));
+                }
                 // A value type's constructor takes each value argument at the
                 // kind its declaration states, which a site's argument meets.
                 if crate::ctor::valued_param(f, p) {
@@ -9238,13 +9249,10 @@ pub fn literal_value(n: i64) -> i128 {
 /// Returns the refusal of a `kind` literal whose value `v` falls outside a
 /// sized integer type, or `None` when it fits. The one statement of the fit
 /// rule.
-pub fn misfit(kind: &str, v: i128, bits: u8, signed: bool) -> Option<String> {
+pub fn misfit(kind: &str, v: i128, bits: u8, signed: bool) -> Option<Rule> {
     (!int_value_fits(v, bits, signed)).then(|| {
-        format!(
-            "{kind} literal {v} does not fit {} (its range is {})",
-            intn_name(bits, signed),
-            intn_range(bits, signed),
-        )
+        let (ty, range) = (intn_name(bits, signed), intn_range(bits, signed));
+        rule!(LiteralMisfit, kind, v, ty, range)
     })
 }
 

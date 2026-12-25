@@ -25,6 +25,7 @@
   background: color-mix(in oklab, var(--plate) 45%, transparent);
 }
 
+.play .editor pre.hl code { display: block; width: max-content; min-width: 100%; }
 .play .editor textarea {
   position: relative;
   display: block;

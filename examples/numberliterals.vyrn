@@ -1,0 +1,26 @@
+/// Hex and binary literals, and `_` between digits. The form is only spelling: a
+/// literal's value and type follow the same rules in each.
+import { print } from "std/io"
+
+type Flags = { read: Bool, write: Bool, exec: Bool }
+
+fn flagsOf(mode: UInt32) -> Flags {
+    return Flags { read: mode & 0b100 != 0, write: mode & 0b010 != 0, exec: mode & 0b001 != 0 }
+}
+
+fn red(rgb: UInt32) -> UInt8 {
+    return UInt8(rgb >> 16 & 0xff)
+}
+
+fn main() -> Int64 {
+    let top: UInt64 = 0xffff_ffff_ffff_ffff
+    let low: Int8 = -0x80
+    print("\{top} \{low} \{0xDEAD_beef}")
+    print("\{1_000_000} \{1_000.2_5} \{0x0} \{0b0}")
+    let row: Array<Int64, 0x3> = [0x1F, 0b1010_0101, 10]
+    print("\{row[0b1]}")
+    let f = flagsOf(0b101)
+    print("\{f.read} \{f.write} \{f.exec}")
+    print("\{red(0xff_80_00)}")
+    return 0
+}

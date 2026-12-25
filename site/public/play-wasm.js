@@ -1,17 +1,12 @@
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
-export async function loadPlay(url) {
-  const source = await fetch(url);
-  if (!source.ok) throw new Error(`play.wasm: ${source.status} ${source.statusText}`);
-  // Not instantiateStreaming: it needs a content type a static host may not send.
-  return instantiatePlay(await source.arrayBuffer());
-}
-
-export async function instantiatePlay(bytes) {
+// `source` is play.wasm's bytes or its compiled module.
+export async function instantiatePlay(source) {
   let wasm = null;
   const imports = { vyrn_play: { run_generator: (ptr, len) => answerGenerator(wasm, ptr, len) } };
-  const { instance } = await WebAssembly.instantiate(bytes, imports);
+  const module = source instanceof WebAssembly.Module ? source : await WebAssembly.compile(source);
+  const instance = await WebAssembly.instantiate(module, imports);
   wasm = instance.exports;
   return api(instance);
 }

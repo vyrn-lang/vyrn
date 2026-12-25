@@ -1,0 +1,21 @@
+import { Json } from "std/json"
+import { print } from "std/io"
+import { parMap } from "std/par"
+type T = { l: Array<T>, v: Int64 }
+fn tree(n: Int64) -> T { let mut l: Array<T> = []
+    let mut i: Int64 = 0
+    while i < n { l.push(tree(n - 1))
+        i = i + 1 }
+    return T { l: l, v: n } }
+fn sum(t: T) -> Int64 { let mut s = t.v
+    for c in t.l { s = s + sum(c) }
+    return s }
+fn main() -> Int64 {
+    let xs: Array<Int64> = [1, 2, 3, 4, 5]
+    let ts = parMap(xs, x -> tree(x))
+    for s in ts { print("\{sum(s)}") }
+    for j in parMap(xs, x -> JArr([JNum("\{x}"), JStr("s")])) {
+        if let JArr(a) = j { for e in a { if let JNum(n) = e { print(n) } } }
+    }
+    return 0
+}

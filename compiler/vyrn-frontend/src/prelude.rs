@@ -1891,6 +1891,9 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             op("task$taskLeave", Spec::Tasks),
             op("task$taskWait", Spec::HostWait(Unit)),
             op("task$hostResume", Spec::Resumes),
+            op("blockFor", Spec::Blocks),
+            op("blockPut", Spec::Blocks),
+            op("blockMoved", Spec::Blocks),
             routed(
                 "fs$readFile",
                 "runtime$readFileV",
@@ -2147,6 +2150,9 @@ pub enum Spec {
     /// `taskId`, `taskTake`, `taskFree` and `taskLeave`: the block of a task
     /// `fork` started.
     Tasks,
+    /// `std/par`'s blocks: `blockFor` and `blockPut` move a value of any type into
+    /// one, and `blockMoved` reads one another instance made.
+    Blocks,
     /// An interpolation's join: two or more operands at `String`, read and
     /// copied in order into one fresh `String`, allocated once.
     Joins,
