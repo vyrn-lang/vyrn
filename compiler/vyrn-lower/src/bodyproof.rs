@@ -18,7 +18,7 @@ use vyrn_frontend::core::check::Raises;
 use vyrn_frontend::prelude::Role;
 use vyrn_frontend::trap::Rule;
 use vyrn_frontend::types::impl_method_name;
-use vyrn_logic::{Expr, ExprId, Name};
+use vyrn_logic::{Expr, ExprId, Name, Store};
 
 use crate::model::{self, Atomic, Calc, Ex, Logic, Poly, Quant, Stmt, Typing};
 use crate::vcgen::{self, Ob, Reach};
@@ -272,8 +272,6 @@ struct Walk<'a> {
     typing: HashSet<ExprId>,
     /// The candidates among them, each by its loop.
     lost: std::collections::BTreeSet<(usize, usize)>,
-    /// How many goals the walk has met.
-    goals: usize,
     /// How many facts its searches have read.
     work: usize,
     /// The splits left to the leaf's search.
@@ -291,7 +289,7 @@ const TRIES: usize = 200;
 /// The most facts the searches of one walk read, counted once for each
 /// search, and [`STEP`] for each step it takes: a body past it is left to the
 /// fact walk.
-const WORK: usize = 1 << 19;
+const WORK: usize = 1 << 20;
 
 /// What one step of a path costs of [`WORK`].
 const STEP: usize = 16;
@@ -329,10 +327,14 @@ impl<'a> Walk<'a> {
         }
     }
 
+    /// Whether nothing reads the proof: this round dropped a candidate.
+    fn unread(&self) -> bool {
+        !self.lost.is_empty()
+    }
+
     /// `body` as a function of `xs`, or where `pi` as a claim of each.
     fn bind(&mut self, pi: bool, xs: &[ExprId], body: ExprId) -> ExprId {
-        // The proof of a round that dropped a candidate is never read.
-        if !pi && !self.lost.is_empty() {
+        if !pi && self.unread() {
             return self.n.refl;
         }
         let st = self.lg.store();
@@ -881,6 +883,9 @@ impl<'a> Walk<'a> {
     }
 
     fn state(&mut self, s: &State) -> ExprId {
+        if self.unread() {
+            return self.n.refl;
+        }
         let words: Vec<ExprId> = s.words.iter().map(|v| v.e).collect();
         let zero = self.num(0);
         let words = self.tree(self.n.int, &words, zero.e);
@@ -893,13 +898,19 @@ impl<'a> Walk<'a> {
     /// The tree whose leaves are `xs`, half on each side of a fork, or the
     /// one leaf `none`.
     fn tree(&mut self, ty: ExprId, xs: &[ExprId], none: ExprId) -> ExprId {
-        if xs.len() < 2 {
-            let x = xs.first().copied().unwrap_or(none);
-            return self.lg.app(&format!("{MODEL}.Tree.Leaf"), 1, &[ty, x]);
+        fn grow(st: &mut Store, leaf: ExprId, fork: ExprId, xs: &[ExprId]) -> ExprId {
+            if let [x] = xs {
+                return st.app(leaf, *x);
+            }
+            let (l, r) = xs.split_at(xs.len() / 2);
+            let (l, r) = (grow(st, leaf, fork, l), grow(st, leaf, fork, r));
+            let low = st.app(fork, l);
+            st.app(low, r)
         }
-        let (l, r) = xs.split_at(xs.len() / 2);
-        let (l, r) = (self.tree(ty, l, none), self.tree(ty, r, none));
-        self.lg.app(&format!("{MODEL}.Tree.Fork"), 1, &[ty, l, r])
+        let [leaf, fork] =
+            ["Leaf", "Fork"].map(|c| self.lg.app(&format!("{MODEL}.Tree.{c}"), 1, &[ty]));
+        let xs = if xs.is_empty() { &[none] } else { xs };
+        grow(self.lg.store(), leaf, fork, xs)
     }
 
     /// The place of leaf `i` in the tree of `n` leaves.
@@ -1087,6 +1098,9 @@ impl<'a> Walk<'a> {
     /// how the kernel spells `wp` of a statement's parts, so the two are one
     /// term and never compared by reading the rest of the program.
     fn wp(&mut self, step: ExprId, q: ExprId, at: ExprId) -> ExprId {
+        if self.unread() {
+            return self.n.refl;
+        }
         let mut e = self.lg.value(&format!("{MODEL}.wp"));
         for x in [self.w, step, q, at] {
             let Expr::Lam(_, body) = self.lg.store().node(e) else {
@@ -1251,7 +1265,12 @@ impl<'a> Walk<'a> {
                     let wp = w.wp(step, q.e, at);
                     let p = w.given(holds, |w, h| {
                         w.reads_cond(h, &v, yes);
-                        w.walk(ds, s, &q)
+                        // No run comes to an arm whose condition the facts
+                        // rule out, so nothing past it is walked.
+                        match w.never(wp) {
+                            Some(p) => Some(p),
+                            None => w.walk(ds, s, &q),
+                        }
                     })?;
                     Some((w.lg.store().pi(holds, wp), p))
                 };
@@ -1487,12 +1506,17 @@ impl<'a> Walk<'a> {
             }
             ps.push(self.shows_poly(p, s, &[])?);
         }
-        self.ob = Ob::Inv {
-            n,
-            entry,
-            cand: None,
-        };
-        let rest = self.shows(&[], qs, s, None)?;
+        for (i, q) in qs.iter().enumerate() {
+            let cand = tags[n].get(ls.len() + i).copied().flatten();
+            self.ob = Ob::Inv { n, entry, cand };
+            let p = self.quant(q, s, None)?;
+            let shown = match cand.is_some_and(|j| self.lost.contains(&(n, j))) {
+                true => self.n.refl,
+                false => self.shows_quant(q, s, &[])?,
+            };
+            ps.push((p, shown));
+        }
+        let rest = (self.n.truth, self.n.refl);
         Some((ps.into_iter().rev()).fold(rest, |r, p| {
             (self.both(p.0, r.0), self.pair(p.0, r.0, p.1, r.1))
         }))
@@ -2107,8 +2131,7 @@ impl<'a> Walk<'a> {
         if let Some(p) = self.said_by(a, b) {
             return Some(p);
         }
-        self.goals += 1;
-        if self.goals > vcgen::SEARCHED || self.work > WORK {
+        if self.work > WORK {
             return None;
         }
         let given = self.facts.len();
@@ -2174,10 +2197,46 @@ impl<'a> Walk<'a> {
         if splits == 0 {
             return None;
         }
+        // Which write an element the goal reads comes from is a case of its
+        // own, and settling one ends: it counts for no split.
+        if let Some((x, y)) = self.unsettled(a, b) {
+            return self.split(&x, &y, goal, |w| w.search(a, b, splits));
+        }
         for (x, y) in open {
             let p = self.split(&x, &y, goal, |w| w.search(a, b, splits - 1));
             if p.is_some() {
                 return p;
+            }
+        }
+        None
+    }
+
+    /// The order that settles which of the stores into its array wrote an
+    /// element `a` or `b` reads, the last one first; `None` where the facts
+    /// settle each, or no array has two.
+    fn unsettled(&mut self, a: &Val, b: &Val) -> Option<(Val, Val)> {
+        let atoms: Vec<usize> = (a.poly.ts.keys().chain(b.poly.ts.keys()).flatten())
+            .copied()
+            .collect();
+        for i in atoms {
+            let What::At(mut of, at) = self.atoms[i].1.clone() else {
+                continue;
+            };
+            // One store is a split like any other.
+            match &self.seqs[of].1 {
+                Write::Put(old, ..) if matches!(self.seqs[*old].1, Write::Put(..)) => {}
+                _ => continue,
+            }
+            while let Write::Put(old, j, _) = self.seqs[of].1.clone() {
+                let (after, past) = (self.next(&at), self.next(&j));
+                if self.plain(&after, &j).is_none() && self.plain(&past, &at).is_none() {
+                    match (self.plain(&j, &at), self.plain(&at, &j)) {
+                        (None, _) => return Some((j, at)),
+                        (_, None) => return Some((at, j)),
+                        _ => break,
+                    }
+                }
+                of = old;
             }
         }
         None
@@ -2762,6 +2821,18 @@ impl<'a> Walk<'a> {
         self.sum(a, b, 0, &uses, &from, &hs)
     }
 
+    /// The proof of any `p` from facts that contradict each other.
+    fn never(&mut self, p: ExprId) -> Res<ExprId> {
+        // A walk that only names its obligations meets each of them.
+        if self.naming {
+            return None;
+        }
+        let (zero, one) = (self.num(0), self.num(1));
+        let below = self.void(&one, &zero)?;
+        let floor = self.plain(&zero, &zero)?;
+        Some(self.model("floorNever", &[zero.e, p, floor, below]))
+    }
+
     /// The orders that share a product of atoms with `seen`, through others
     /// or not, and those from fact `new` on: the fact of each and its
     /// difference.
@@ -3023,6 +3094,11 @@ impl Lower<'_> {
                 self.arrays.insert(*a);
                 out.push(Do::DropLast(*a));
             }
+            Stmt::Forget(a) => {
+                self.arrays.insert(*a);
+                out.push(Do::Forget(Vec::new(), vec![*a]));
+                out.push(self.typed(&[], &[*a]));
+            }
             Stmt::Trap => out.push(Do::Check(vec![Poly::constant(-1)], Ob::Never)),
             Stmt::Assume(ls, qs) => {
                 self.claim(ls, qs, &[]);
@@ -3036,10 +3112,19 @@ impl Lower<'_> {
         self.slots.insert(x);
         self.ex(e);
         let any = |out: &mut Vec<Do>| {
-            out.push(Do::Forget(vec![x], Vec::new()));
             let w = vcgen::win_t(e, self.t);
             let own = self.t.slot(x);
             let w = (w.0.max(own.0), w.1.min(own.1));
+            // Words that turn unknown one after the other do so in one step:
+            // the kernel goes through the whole state for each step.
+            if let [.., Do::Forget(xs, _), Do::Typed(ws, _)] = &mut out[..] {
+                if ws.iter().map(|w| w.0).eq(xs.iter().copied()) && !xs.contains(&x) {
+                    xs.push(x);
+                    ws.push((x, w));
+                    return;
+                }
+            }
+            out.push(Do::Forget(vec![x], Vec::new()));
             out.push(Do::Typed(vec![(x, w)], Vec::new()));
         };
         match e {
@@ -3224,7 +3309,6 @@ impl<'a> Walk<'a> {
             tags: c.tags,
             reach: c.reach,
             lost: Default::default(),
-            goals: 0,
             work: 0,
             slots,
             arrays,

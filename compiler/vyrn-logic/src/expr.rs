@@ -428,8 +428,13 @@ impl Store {
     {
         let mut cache = self.caches.pop().unwrap_or_default();
         let r = self.replace_at(e, 0, f, &mut cache);
-        cache.clear();
-        self.caches.push(cache);
+        // Clearing a map costs its capacity, not what it holds, so one large
+        // replacement would slow every small one after it.
+        const KEPT: usize = 1 << 10;
+        if cache.capacity() <= KEPT {
+            cache.clear();
+            self.caches.push(cache);
+        }
         r
     }
 
