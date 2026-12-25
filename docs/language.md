@@ -596,6 +596,7 @@ let total = nums.fold(0, (acc, x) -> acc + x)
 
 - `if cond { .. } else if cond { .. } else { .. }` is a statement. In an expression position each branch is one expression in braces and `else` is required: `let t = if n > 9 { "big" } else { "small" }`. Only the taken branch runs.
 - `while cond { .. }` loops. `for x in xs { .. }` iterates an array, a stream, a map's `keys()`, a String or a type with `impl Iterate`. A String yields its UTF-8 bytes, each an `Int64`, not its characters: `for b in "hi"` visits 104 and 105.
+- `for i in a..b { .. }` counts from `a` to the value before `b`: `for i in 0..xs.length` visits each index of `xs`. The two ends are integers of one type, which is `i`'s, and a literal end takes the other's. Ends of a refined type give `i` its base, because a value between two of them may break the rule. Each end is read once, `a` first, so the loop keeps its end where the body changes `xs`. Where `b` is not above `a` the body never runs. The compiler knows `a <= i` and `i < b` in the body, so `xs[i]` runs no check while `xs` keeps its length. `a..b` stands only in a `for` and in a [bounded quantifier](#refinement-types).
 - `break` and `continue` act on the innermost loop. They are unlabeled, and outside a loop they are refused.
 - There is no `loop` keyword; write `while true`.
 
@@ -611,12 +612,15 @@ let text = match s {
 }
 ```
 
-- A pattern is a variant name with one binder per payload. There are no wildcard arms, no nested patterns and no literal patterns; write an arm per variant, and bind an unused payload to `_`.
+- A pattern is a variant name with one pattern per payload. A payload's pattern is a binder, `_`, or another variant, as in `Some(Circle(r))`. A lone name on a payload binds it, unless it starts with a capital letter: then it is a variant without a payload, as in `Some(Red)`. A variant spelled in lower case takes parentheses there, `Some(red())`, and a binder that spells a variant of the payload's own enum is refused. There are no literal patterns.
+- `|` separates alternatives, at any depth: `Some(Red | Green) => .., Some(Blue) | None => ..`. Each side binds the same names, to the same types. The body is compiled once per alternative, so a long body belongs in a function. Alternatives in several payloads multiply, and the patterns of one `match` may stand for at most 1024 cases, counted before any is compiled.
+- Arms are tried in order. An arm that no value reaches is refused, and so is a `match` that misses a value: `` `match` is missing variant `Two(Green, Red)` ``.
+- `_` and a binder take the payload of an arm, never a variant the `match` leaves out. There is no wildcard arm: after `Some(Red) => ..`, an arm `Some(_) => ..` is refused, and `Some(Green | Blue) => ..` is written instead.
 - `match` is an expression, and its arms unify to one type, or to a union of refinement types ([Refinement types](#refinement-types)). An arm that calls `panic` has type `Never` and fits any arm type.
 - In statement position an arm may be a block: `Wide(a, b) => { .. }`. A block arm yields no value.
-- `match consume s { .. }` moves the payloads out of `s`.
+- `match consume s { .. }` moves the payloads out of `s`, those of nested patterns too.
 
-`if let` reads one variant and ignores the others. `while let` loops while the pattern matches, and evaluates its scrutinee once per turn.
+`if let` tests one pattern, which may nest and hold alternatives, and its `else` runs for every other value. `while let` loops while the pattern matches, and evaluates its scrutinee once per turn.
 
 ```vyrn
 import { print } from "std/io"
@@ -631,7 +635,16 @@ while let Some(v) = next() {
 }
 ```
 
-A refutable `let` binds a variant's payloads in the enclosing scope, and traps when the value is another variant: `let Tagged(tag, n) = entry`. The trap reads ``let `Tagged(..)` did not match (file:line)``. The binders borrow the payload the value still owns.
+A `let` with a pattern binds the payloads for the rest of the block. Its `else` runs when the value does not match, and must leave the block: with `return`, `break`, `continue` or a call that never returns.
+
+```vyrn
+fn widthOf(o: Option<Shape>) -> Int64 {
+    let Some(Rect(w, _)) = o else { return 0 }
+    return w
+}
+```
+
+With no `else` the `let` traps: `let Tagged(tag, n) = entry` stops with ``let `Tagged(..)` did not match (file:line)`` on another variant. The binders borrow the payload the value still owns. A `let` pattern binds something, or has an `else`, and holds no `|`.
 
 ## Failure
 
