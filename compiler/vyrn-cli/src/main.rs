@@ -2039,20 +2039,16 @@ fn why_audience(flags: GlobalFlags, file: &str) -> Outcome {
     let map = p.manifest.as_ref().and_then(|m| m.audience.as_ref());
 
     println!("{path}");
-    // The compiler declares the audience of these two modules, by path identity
+    // The compiler declares the audience of these modules, by path identity
     // as the loader's fence does; no manifest has a say.
     let fenced = std_root().and_then(|root| {
-        use vyrn_frontend::loader::{MEM_SPEC, RUNTIME_SPEC};
+        use vyrn_frontend::loader::{fence_audience, FENCES};
         let is = |spec: &str| {
             real_path(&format!("{root}/{}.vyrn", &spec["std/".len()..])).as_deref() == Some(&*path)
         };
-        if is(MEM_SPEC) {
-            Some(format!("`{RUNTIME_SPEC}`, declared by the compiler"))
-        } else if is(RUNTIME_SPEC) {
-            Some("the compiler, which links it into every program".to_string())
-        } else {
-            None
-        }
+        let (_, readers) = FENCES.iter().find(|(spec, _)| is(spec))?;
+        let who = fence_audience(readers);
+        Some(format!("{who}, declared by the compiler"))
     });
     match (&fenced, &map) {
         (Some(who), _) => println!("  audience: {who}"),

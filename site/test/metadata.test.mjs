@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFile, readdir, stat } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 
 const ROOT = path.resolve(import.meta.dirname, "../..");
@@ -41,7 +41,7 @@ test("the export is there to check", () => {
 });
 
 test("every route emits every tag a shared link is rendered from", () => {
-  const required = ["description", "og:site_name", "og:type", "og:title", "og:description", "og:url", "twitter:card", "twitter:title", "twitter:description"];
+  const required = ["description", "og:site_name", "og:type", "og:title", "og:description", "og:url", "og:image", "og:image:width", "og:image:height", "og:image:alt", "twitter:card", "twitter:title", "twitter:description"];
   for (const [file, doc] of routes) {
     for (const key of required) {
       const value = meta(doc, key);
@@ -54,7 +54,7 @@ test("every route emits every tag a shared link is rendered from", () => {
     assert.equal(meta(doc, "twitter:title"), meta(doc, "og:title"), `${file}: two cards disagree`);
     assert.equal(meta(doc, "og:url"), canonical(doc), `${file}: og:url is not the canonical URL`);
     assert.equal(meta(doc, "og:site_name"), "Vyrn");
-    assert.equal(meta(doc, "twitter:card"), "summary");
+    assert.equal(meta(doc, "twitter:card"), "summary_large_image");
   }
 });
 
@@ -95,14 +95,41 @@ test("a title fits a search result, and a description fits a card", () => {
   }
 });
 
-test("a card image, if one is ever declared, is absolute and is published", async () => {
+// The width and height a JPEG's frame header states.
+function jpegSize(bytes) {
+  assert.equal(bytes.readUInt16BE(0), 0xffd8, "not a JPEG");
+  let at = 2;
+  while (at + 9 < bytes.length) {
+    const marker = bytes[at + 1];
+    if (marker >= 0xc0 && marker <= 0xc3) return { height: bytes.readUInt16BE(at + 5), width: bytes.readUInt16BE(at + 7) };
+    at += 2 + bytes.readUInt16BE(at + 2);
+  }
+  assert.fail("a JPEG with no frame header");
+}
+
+test("every route has a picture of its own, published at the size its tags state", async () => {
+  const seen = new Map();
   for (const [file, doc] of routes) {
     const image = meta(doc, "og:image");
-    if (!image) continue;
     assert.ok(image.startsWith(ORIGIN), `${file}: og:image ${image} is not an absolute URL on this site`);
-    const local = path.join(OUT, image.slice(ORIGIN.length));
-    assert.ok((await stat(local).catch(() => null))?.isFile(), `${file}: og:image names ${image} and no file is there`);
-    assert.ok(meta(doc, "og:image:width") && meta(doc, "og:image:height") && meta(doc, "og:image:alt"), `${file}: og:image with no size and no alternative text`);
+    assert.ok(!seen.has(image), `${file} and ${seen.get(image)} share ${image}`);
+    seen.set(image, file);
+    const bytes = await readFile(path.join(OUT, image.slice(ORIGIN.length)));
+    const { width, height } = jpegSize(bytes);
+    assert.equal(`${width}x${height}`, `${meta(doc, "og:image:width")}x${meta(doc, "og:image:height")}`, `${file}: the picture is another size`);
+    assert.ok(bytes.length < 300_000, `${file}: ${bytes.length} bytes, more than a chat app downloads for a preview`);
+  }
+});
+
+test("a redirecting page shares its target's card", () => {
+  const byUrl = new Map(routes.map(([, doc]) => [meta(doc, "og:url"), doc]));
+  const stubs = [...source].filter(([, doc]) => doc.includes('http-equiv="refresh"'));
+  assert.ok(stubs.length > 0);
+  for (const [file, doc] of stubs) {
+    const target = byUrl.get(meta(doc, "og:url"));
+    assert.ok(target, `${file} names no route of this site`);
+    assert.equal(meta(doc, "og:title"), meta(target, "og:title"));
+    assert.equal(meta(doc, "og:image"), meta(target, "og:image"));
   }
 });
 

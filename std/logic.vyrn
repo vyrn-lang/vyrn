@@ -20,7 +20,6 @@ impl FromNat for Nat {
 
 /// Addition, by recursion on the right operand.
 impl Add for Nat {
-    type Other = Nat
     fn add(self, other: Nat) -> Nat {
         return match other {
             Zero => self,
@@ -31,7 +30,6 @@ impl Add for Nat {
 
 /// Multiplication, by recursion on the right operand.
 impl Mul for Nat {
-    type Other = Nat
     fn mul(self, other: Nat) -> Nat {
         return match other {
             Zero => Zero,
@@ -43,7 +41,6 @@ impl Mul for Nat {
 /// Equality, by recursion on both operands. A claim reads `a == b` as the
 /// logic's equality, and a body as its decision.
 impl Eq for Nat {
-    type Other = Nat
     fn eq(self, other: Nat) -> Bool {
         return match self {
             Zero => match other {
@@ -62,7 +59,6 @@ impl Eq for Nat {
 /// as `a.less(b) == true` and `a <= b` as `b.less(a) == false`, on this and
 /// every other type of the logic with an `Ord` impl.
 impl Ord for Nat {
-    type Other = Nat
     fn less(self, other: Nat) -> Bool {
         return match self {
             Zero => match other {

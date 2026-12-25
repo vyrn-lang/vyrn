@@ -1798,7 +1798,7 @@ impl<'a> Build<'a> {
         self.eat(&Tok::LBrace);
         let mut methods = Vec::new();
         let mut places = Vec::new();
-        let mut assoc: Vec<String> = Vec::new();
+        let mut assoc = Vec::new();
         let mut consts = Vec::new();
         let mut proofs = Vec::new();
         loop {
@@ -1835,8 +1835,8 @@ impl<'a> Build<'a> {
                 let aname = self.ident();
                 self.eat(&Tok::Eq);
                 let bound = self.type_();
-                assoc.push(aname.clone());
-                self.aliases.insert(aname, bound);
+                self.aliases.insert(aname.clone(), bound.clone());
+                assoc.push((aname, bound));
                 self.eat_semi();
                 continue;
             }
@@ -1946,6 +1946,7 @@ impl<'a> Build<'a> {
                 line: self_line,
                 col: self_col,
                 clause: None,
+                effects: None,
             });
             more = self.eat(&Tok::Comma);
         }
@@ -1963,6 +1964,7 @@ impl<'a> Build<'a> {
                 line,
                 col,
                 clause: None,
+                effects: None,
             });
             more = self.eat(&Tok::Comma);
         }
@@ -2605,6 +2607,7 @@ impl<'a> Build<'a> {
                     line,
                     col,
                     clause: None,
+                    effects: None,
                 });
                 self.eat(&Tok::Comma);
             }
@@ -2615,6 +2618,7 @@ impl<'a> Build<'a> {
             b.eat(&Tok::Colon);
             let capability = b.capability();
             let ty = b.type_();
+            let effects = b.effects();
             let clause = b.eat(&Tok::Where).then(|| b.expr());
             params.push(Param {
                 id: Id::started((line, col)),
@@ -2624,9 +2628,22 @@ impl<'a> Build<'a> {
                 line,
                 col,
                 clause,
+                effects,
             });
         });
         params
+    }
+
+    /// `effects a + b`: the words, or `None` where no clause stands.
+    fn effects(&mut self) -> Option<Vec<String>> {
+        if !self.eat_word("effects") {
+            return None;
+        }
+        let mut words = vec![self.ident()];
+        while self.eat(&Tok::Plus) {
+            words.push(self.ident());
+        }
+        Some(words)
     }
 
     /// The body of the function named at `at`, whose declaration starts at
@@ -2824,7 +2841,7 @@ impl<'a> Build<'a> {
         out
     }
 
-    /// `intrinsic fn name<T>(params) -> Ret effects a, b`: a signature with no
+    /// `intrinsic fn name<T>(params) -> Ret effects a + b`: a signature with no
     /// body, of `impl owner { .. }` where `owner` is given as for [`function`].
     /// A result spelled `Never` is the call that does not return.
     fn intrinsic_function(&mut self, owner: Option<(&Type, &str)>) -> Function {
@@ -2847,13 +2864,7 @@ impl<'a> Build<'a> {
             false => Type::Unit,
         };
         let (clause_bounds, ret_clause) = self.where_clause();
-        let mut effects = Vec::new();
-        if self.eat_word("effects") {
-            effects.push(self.ident());
-            while self.eat(&Tok::Comma) {
-                effects.push(self.ident());
-            }
-        }
+        let effects = self.effects().unwrap_or_default();
         self.eat_semi();
         self.consts.close(mark);
         Function {
@@ -5963,7 +5974,7 @@ impl Unwrap for Int64 { type Output = Int64  fn get(self) -> Output { return sel
         // The protocol keeps `Output` as a type variable; the impl has resolved it.
         assert_eq!(p.protocols[0].methods[0].ret, Type::Param("Output".into()));
         assert_eq!(p.impls[0].methods[0].ret, Type::Int);
-        assert_eq!(p.impls[0].assoc, vec!["Output".to_string()]);
+        assert_eq!(p.impls[0].assoc, vec![("Output".to_string(), Type::Int)]);
 
         let (_, late) = parse_accum(
             lex("protocol Unwrap { type Output  fn get(self) -> Output }

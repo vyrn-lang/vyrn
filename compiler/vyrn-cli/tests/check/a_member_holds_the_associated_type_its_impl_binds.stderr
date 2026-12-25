@@ -1,0 +1,1 @@
+a_member_holds_the_associated_type_its_impl_binds.vyrn:10:8: `impl Source for Counter` does not match protocol `Source`: it declares `fn next(self) -> String`, this provides `fn next(self) -> Int64`
