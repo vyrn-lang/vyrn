@@ -1,0 +1,60 @@
+import { parMap } from "std/par"
+import { print } from "std/io"
+
+let mut seen: Int64 = 0
+
+type Bag = { items: Array<Int64> }
+
+impl Bag {
+    fn keep(modify self, x: Int64) {
+        self.items.push(x)
+    }
+}
+
+fn once(f: fn(Int64) -> Int64 effects trap) -> Int64 {
+    return f(1)
+}
+
+fn grow(x: Int64) -> Int64 {
+    let mut b = Bag { items: [] }
+    b.keep(x)
+    return b.items.length
+}
+
+fn weigh(x: Int64) -> Int64 {
+    return grow(x) + 1
+}
+
+fn mark(x: Int64) -> Int64 {
+    seen = x
+    return x
+}
+
+fn apply(f: fn(Int64) -> Int64, x: Int64) -> Int64 {
+    return f(x)
+}
+
+fn deep(x: Int64) -> Int64 {
+    return apply(y -> mark(y), x)
+}
+
+fn even(n: Int64) -> Bool {
+    if n == 0 {
+        print("even")
+        return true
+    }
+    return odd(n - 1)
+}
+
+fn odd(n: Int64) -> Bool {
+    if n == 0 {
+        return false
+    }
+    return even(n - 1)
+}
+
+fn main() -> Int64 {
+    let a = once(weigh) + once(x -> weigh(x) + mark(x)) + once(deep)
+    let xs: Array<Int64> = [1, 2]
+    return a + parMap(xs, x -> if odd(x) { 1 } else { 0 }).length
+}

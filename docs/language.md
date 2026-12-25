@@ -283,6 +283,7 @@ fn area(s: Shape) -> Int64 {
 - A record without its own method answers with the one union that lists it: `Circle(2).area()` calls the `area` of `impl Shape`. Two unions that both have the member leave the call refused, and so does a method that takes `modify self`, because it could write another member into the record's place.
 - A member is never read as another by its fields: with `let mut l = Debug`, a later `l = Info` is refused, and `let mut l: Level = Debug` takes both. Outside a union two records fit by shape. The union that counts is one declared in the module of either record; where arms join with no type written, one declared in the module itself counts too.
 - `type Locale = En`, with `En` a record, is the union of that one member, so a list of cases may start with one.
+- `impl Run for Device {}` with no members gives the union `Device = Gpu | Cpu` each member type's own: a call matches on the value and calls the `run` of the record it holds (`examples/unionimpls.vyrn`). It is refused where a member type has no impl of the protocol, and where the protocol fixes an associated type or constant, states a `where` clause, declares a projection or a member without `self`, or names `Self` other than as the receiver or the whole result. The records' private fields stay private: no module that calls a given member needs them. A member that only reads or modifies `self` is given for records whose fields own no memory, because the call would copy them. A protocol that derives its members, such as `Eq`, derives them for the union as before.
 - A union takes impls, derived ones too, and may be recursive and generic. `Array<Circle>` is no `Array<Shape>`, because the elements are stored differently.
 - Crossing into a union moves the record's fields beside a tag, so a value that is only read is refused where it would be kept, as in any other move: write `.copy()`. A `read` parameter takes it as it is.
 
@@ -506,7 +507,9 @@ fn makeAdder(n: Int64) -> Transform {
 }
 ```
 
-A `fn` parameter may bound what the function given for it does: `f: fn(T) -> R effects alloc + trap`. The words are an `intrinsic fn`'s ([Host interop](#host-interop)), and `effects pure` admits none. Every call is checked against the effect judgment, whatever it gives: a named function, a lambda, a stored value or a parameter of its own. A capture whose release has effects counts, because the function's copies release it. A failed check, such as an index out of bounds or a broken rule, is no effect, so every bound admits it.
+A `fn` parameter may bound what the function given for it does: `f: fn(T) -> R effects alloc + trap`. The words are an `intrinsic fn`'s ([Host interop](#host-interop)), and `effects pure` admits none. Every call is checked against the effect judgment, whatever it gives: a named function, a lambda, a stored value or a parameter of its own. A capture whose release has effects counts, because the function's copies release it. A failed check, such as an index out of bounds or a broken rule, is no effect, so every bound admits it. `unbounded` is the effect of a loop that neither counts to a bound nor states `decreases(m)`, and of a function that can call itself, so a bound without the word takes only functions that end.
+
+A protocol's member may state the bound on a parameter. An impl that writes no clause there has the protocol's, and one that writes its own may admit more, never less: `` `impl Kernels for Narrow` takes a `f` in `fill` that may do less than `Kernels.fill` promises its caller: its `effects` clause lacks `trap` ``. A call on a value of the impl's type is held to the impl's clause, and a call on a union to the protocol's.
 
 ```vyrn
 fn twice(f: fn(Int64) -> Int64 effects alloc + trap, x: Int64) -> Int64 {
@@ -514,11 +517,11 @@ fn twice(f: fn(Int64) -> Int64 effects alloc + trap, x: Int64) -> Int64 {
 }
 ```
 
-`twice(x -> say(x), 1)`, where `say` prints, is refused: `` `twice` takes a `f` whose effects are at most `alloc`, `trap`, and the function given here also has `write-output` ``.
+`twice(x -> say(x), 1)`, where `say` prints, is refused: `` `twice` takes a `f` whose effects are at most `alloc`, `trap`, and the function given here also has `write-output`; the lambda calls `say` at line 9, which writes output at line 6 via `print` ``. The chain is the shortest one, and it ends in the program's own code.
 
 ### Running on several threads
 
-`std/par` runs functions on CPU threads. Each is ordinary Vyrn code whose `fn` parameters are bounded by `effects alloc + trap`, so the program prints what it would print on one thread.
+`std/par` runs functions on CPU threads. Each is ordinary Vyrn code whose `fn` parameters are bounded by `effects alloc + trap + unbounded`, so the program prints what it would print on one thread.
 
 | Call | Result |
 |---|---|

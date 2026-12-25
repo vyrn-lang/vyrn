@@ -663,6 +663,9 @@ pub struct Host {
     /// functions are lifted `test` and `bench` bodies. It enables test-only
     /// names such as `assert`.
     pub test: bool,
+    /// `--native-float`: a kernel runs on a GPU whose driver does not promise
+    /// the CPU's `Float32` results.
+    pub native_float: bool,
 }
 
 /// A `test "name" { body }` or `bench "name" { body }` declaration.
@@ -1319,6 +1322,9 @@ pub struct MethodSig {
     /// Parallel to `params`. `movecheck` reads the discipline here, because the
     /// call site names the protocol member and cannot select the impl.
     pub param_caps: Vec<Capability>,
+    /// Parallel to `params`: [`Param::effects`]. An impl member that states none
+    /// has these, and one that states its own admits at least these.
+    pub param_effects: Vec<Option<Vec<String>>>,
     pub ret: Type,
     /// `Some` for a projection requirement, satisfied by an impl's `places`
     /// member. The parser makes it equal to `recv`.

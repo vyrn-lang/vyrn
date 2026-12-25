@@ -542,6 +542,11 @@ pub fn removed(body: &Body, types: &Types, contracts: &model::Contracts) -> bool
         return false;
     };
     let _p = vyrn_frontend::prof::phase("vcgen");
+    // A lambda runs its own rows, a frame of its own.
+    let within = |l: &Body| l.checks_removed() == 0 || removed(l, types, contracts);
+    if !body.lambdas.iter().all(within) {
+        return false;
+    }
     // Most bodies show each operation fits; one that does not tries again
     // with each `Int64` one wrapping, as the wasm does, then with every one
     // wrapping and more tests of where it does not.
@@ -972,7 +977,8 @@ fn said(part: Part, body: &Body, slots: &Slots) -> Option<String> {
     })
 }
 
-/// What every entry of `body` holds: its parameters' clauses.
+/// What every entry of `body` holds: its parameters' clauses, and where
+/// `whole` the rules of their types.
 fn precondition(body: &Body, slots: &Slots, whole: bool) -> Option<Vec<Poly>> {
     let promised = (body.promises.iter())
         .filter(|(n, _)| body.params.contains(n))
@@ -998,7 +1004,17 @@ fn precondition(body: &Body, slots: &Slots, whole: bool) -> Option<Vec<Poly>> {
         lengths.extend(fields.map(|x| [Poly::var(x, 1), Poly::var(x, -1).shift(most)]));
     }
     let tags = body.params.iter().flat_map(|p| slots.facts(p.index()));
-    Some([lins.concat(), lengths.concat(), tags.collect()].concat())
+    let mut out = [lins.concat(), lengths.concat(), tags.collect()].concat();
+    if whole {
+        // A value of a validated type has met the type's rule.
+        out.extend(
+            body.params
+                .iter()
+                .flat_map(|p| slots.rule(p.index()))
+                .cloned(),
+        );
+    }
+    Some(out)
 }
 
 /// Each loop's candidates, in source order: the precondition, and the

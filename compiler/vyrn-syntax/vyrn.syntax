@@ -304,7 +304,7 @@ PName = DeclName
 MName = Ident
 // A member's parameters: `self`, typed or not, first, or none for a static.
 MParams = &(SelfCap? 'self') Recv 'self' (':' Type)? (',' MParam)* / list MParam sep ',' until ')'
-MParam = (&'@' ^AnnotationTarget)? Ident ':' Cap? Type
+MParam = (&'@' ^AnnotationTarget)? Ident ':' Cap? Type Effects?
 Recv = SelfCap?
 SelfCap = &(CapWord 'self') CapWord
 RCap = &('consume' (ident / '(' / 'fn')) ^ConsumeResult / &(('read' / 'modify') (ident / '(' / 'fn')) ('read' / 'modify')

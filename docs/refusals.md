@@ -89,6 +89,12 @@ projection `{name}` does not match protocol `{protocol}`: it declares `{want}`, 
 
 [Example](../compiler/vyrn-cli/tests/check/a_prelude_protocol_impl_provides_every_method.vyrn)
 
+## UnionNotForwarded
+
+`impl {protocol} for {ty}` writes no member, so each call would go to the type `{ty}` holds, and {why}; write the members
+
+[Example](../compiler/vyrn-cli/tests/check/a_union_takes_no_impl_a_member_lacks.vyrn)
+
 ## MethodMismatchesProtocol
 
 `{head}` does not match protocol `{protocol}`: it declares `{want}`, this provides `{got}`
@@ -100,6 +106,14 @@ projection `{name}` does not match protocol `{protocol}`: it declares `{want}`, 
 `{head}` demands more of an argument than `{protocol}.{member}` does: an impl may read where the protocol consumes, never the reverse
 
 [Example](../compiler/vyrn-cli/tests/check/a_known_protocols_impl_takes_the_declared_capabilities_2.vyrn)
+
+## ImplAdmitsLess
+
+`{head}` takes a `{param}` in `{member}` that may do less than `{protocol}.{member}` promises its caller: its `effects` clause lacks {less}
+
+- Fix: add the missing effects, or leave the clause out to have the protocol's
+
+[Example](../compiler/vyrn-cli/tests/check/an_impl_admits_no_less_than_its_protocol.vyrn)
 
 ## ImplMethodUndeclared
 
@@ -1909,7 +1923,7 @@ the `where` clause on the result of `{name}` reads `{param}`, a `{cap}` paramete
 
 ## EffectsBeyond
 
-`{callee}` takes a `{param}` whose effects are at most {most}, and the function given here also has {over}
+`{callee}` takes a `{param}` whose effects are at most {most}, and the function given here also has {over}{why}
 
 - Fix: do that work before or after the call, or give a parameter passed on here an `effects` clause of its own
 

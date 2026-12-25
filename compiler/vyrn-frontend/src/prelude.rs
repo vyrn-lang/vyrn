@@ -271,6 +271,7 @@ pub fn protocol(i: usize) -> &'static ProtocolDecl {
                 params: m.params.iter().map(|(t, _)| t.ty()).collect(),
                 names: Vec::new(),
                 param_caps: m.params.iter().map(|&(_, c)| c).collect(),
+                param_effects: vec![None; m.params.len()],
                 ret: m.ret.ty(),
                 result_cap: m.result_cap,
                 clause: None,
@@ -1992,6 +1993,8 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             op("blockFor", Spec::Blocks),
             op("blockPut", Spec::Blocks),
             op("blockMoved", Spec::Blocks),
+            op("runLanes", Spec::Kernels(false)),
+            op("runFloatLanes", Spec::Kernels(true)),
             routed(
                 "fs$readFile",
                 "runtime$readFileV",
@@ -2249,6 +2252,10 @@ pub enum Spec {
     /// `std/par`'s blocks: `blockFor` and `blockPut` move a value of any type into
     /// one, and `blockMoved` reads one another instance made.
     Blocks,
+    /// `std/gpu`'s `runLanes(n, f)`: the results of a GPU's lanes of `f`, or
+    /// an empty array with room for them where none ran it. Holds whether `f` may
+    /// compute `Float32`.
+    Kernels(bool),
     /// An interpolation's join: two or more operands at `String`, read and
     /// copied in order into one fresh `String`, allocated once.
     Joins,

@@ -30,6 +30,10 @@ impl std::fmt::Debug for Name {
 pub struct NameInfo {
     /// The source spelling, or `@tN` for a temporary the naming pass minted.
     pub source: String,
+    /// How many names in scope where this one is bound have its spelling. With
+    /// it, the spelling says which binding a row is of, in every build of the
+    /// body.
+    pub hides: u32,
     pub ty: Type,
     /// Whether a held value of this name owes a release at an exit: its type
     /// owns heap or carries a must-use obligation, and the name is not a
@@ -1517,6 +1521,13 @@ pub enum Cand {
 }
 
 impl Body {
+    /// The check rows of this body and of its lambdas that a pass removed.
+    pub fn checks_removed(&self) -> usize {
+        let own = rows(&self.stmts)
+            .filter(|(s, _)| matches!(s, St::Check(c) if c.verdict == check::Verdict::Proved));
+        own.count() + self.lambdas.iter().map(Body::checks_removed).sum::<usize>()
+    }
+
     /// `n` as a sentence says it: the source spelling, or `the value of line
     /// N` for a temporary the naming pass minted.
     pub fn spoken(&self, n: Name) -> std::borrow::Cow<'_, str> {

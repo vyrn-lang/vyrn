@@ -1005,6 +1005,13 @@ fn check_accum_inner(
                     continue;
                 }
                 let Some(f) = provided else {
+                    let decls = crate::types::decl_map(program);
+                    if let Some(Err(why)) = crate::ctor::forwarded(program, imp, p, &decls) {
+                        let (protocol, ty) = (&imp.protocol, &imp.ty);
+                        let at = imp.head_span();
+                        out.push(cerr_at!(imp.line, at, UnionNotForwarded, protocol, ty, why));
+                        break;
+                    }
                     out.push(cerr_at!(
                         imp.line,
                         imp.head_span(),
@@ -1034,6 +1041,26 @@ fn check_accum_inner(
                         head = render_impl_head(imp),
                         protocol = imp.protocol,
                         member = f.name
+                    ));
+                }
+                let (_, own) = self_split(f);
+                for (p, most) in own.iter().zip(&sig.param_effects) {
+                    let promised = most.as_deref().map(crate::effects::clause);
+                    let Some(admits) = p.most() else { continue };
+                    let less = promised.map(|m| m.minus(admits));
+                    if less.is_some_and(crate::effects::Effects::is_pure) {
+                        continue;
+                    }
+                    let less = less.map_or_else(|| "every effect".into(), |l| l.quoted());
+                    out.push(cerr_at!(
+                        f.line,
+                        f.name_span(&program.spellings),
+                        ImplAdmitsLess,
+                        head = render_impl_head(imp),
+                        protocol = imp.protocol,
+                        member = sig.name,
+                        param = p.name,
+                        less
                     ));
                 }
             }
@@ -3378,6 +3405,13 @@ impl<'a> Checker<'a> {
                     errs.push(e);
                 }
             }
+            for (k, t) in m.params.iter().enumerate() {
+                let bounded = m.param_effects[k].is_some();
+                if bounded && !matches!(*crate::types::resolved(t, self), Type::Fn(..)) {
+                    let (name, param) = (&m.name, &m.names[k]);
+                    errs.push(cerr!(m.line, EffectsOfNoFn, name, param));
+                }
+            }
             self.frame.borrow_mut().ctors = outer;
         }
         errs
@@ -4437,7 +4471,7 @@ impl<'a> Checker<'a> {
                         f.line,
                         f.name_span(self.spellings),
                         EffectsOfNoFn,
-                        name = f.name,
+                        name = DeclName(&f.name),
                         param = p.name
                     ));
                 }
@@ -5997,6 +6031,12 @@ impl<'a> Checker<'a> {
         Err(cerr!(line, FieldPrivate, field, ty, verb))
     }
 
+    /// Whether the function being checked is a member of `imp`.
+    fn owns_frame(&self, imp: &ImplBlock) -> bool {
+        let frame = self.frame.borrow();
+        (imp.methods.iter()).any(|m| imp.member(&m.name).as_deref() == Some(frame.name.as_str()))
+    }
+
     /// Checks `Name { field: expr, ... }`, solving a generic record's
     /// parameters. An unknown or non-record type, or a field unknown, repeated
     /// or missing, is [`Checker::judged`].
@@ -6011,7 +6051,16 @@ impl<'a> Checker<'a> {
         fn_ret: Option<&Type>,
     ) -> Result<Type, Diagnostic> {
         let decl = self.decl(name);
-        if let Some(f) = decl.and_then(|d| d.first_private_field()) {
+        // A union's given member rebuilds the case its receiver already is.
+        let given = || {
+            self.lookup(scope, "self").is_some_and(|b| {
+                let of = crate::types::type_key(&b.ty);
+                let mut own = of.iter().flat_map(|k| self.impls.of_key(k));
+                own.any(|i| i.derived && self.owns_frame(i))
+            })
+        };
+        let private = decl.and_then(|d| d.first_private_field());
+        if let Some(f) = private.filter(|_| !given()) {
             self.field_visible(&Type::Named(name.into()), f, "build", line)?;
         }
         // A generation record has no declaration; `types::record_fields` states its

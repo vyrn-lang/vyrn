@@ -5,29 +5,35 @@
 //! lane and stores each result at the lane's index, so the kernel fills an array. The host binds
 //! descriptor set 0:
 //!
-//! - binding 0, the slots: 8 bytes per parameter, then 8 for the number of lanes. A slot holds a
+//! - binding 0, the slots: 8 bytes per parameter, then 8 for the number of lanes, then, in a
+//!   module [`called`] writes, 8 that a lane which fails a check makes 1. A slot holds a
 //!   scalar parameter's value, a `read` array's length, or, for the last parameter, the first
 //!   lane, each in its low bytes at the parameter's width, at least 32 bits.
 //! - binding 1, the results, laid out as `Array` of the result type.
 //! - binding 2 and up, each `read` array's elements, in parameter order.
 //!
-//! A group is [`GROUP`] lanes, and a lane past the number of lanes stores nothing.
+//! A group is [`GROUP`] lanes, a row of a dispatch is [`ROW`] groups, and a lane past the number of lanes stores nothing.
 //!
 //! The values are the ones `direct` computes, bit for bit: an integer narrower than 32 bits rides
 //! a 32-bit one and is renormalized after each operator that can leave its range. Each type is
 //! declared with its sign, which SPIR-V leaves to the operator: naga takes the sign of a shift
-//! and of a widening from the type. No row here traps, because a kernel is trap-free.
+//! and of a widening from the type.
 //!
-//! `Float32` is the device's own. A module that computes with it asks for each [`FloatControls`]
-//! and no contraction, under which the operations a kernel may run round as the CPU's do; only
+//! A kernel of [`compile`] is trap-free. One of [`called`] holds its checks: a lane that fails one
+//! leaves each function it is in, stores no result and says so in its slot. The program then runs
+//! the lanes on the CPU, in order, and the first that fails prints what it prints there.
+//!
+//! `Float32` is the device's own. A module that computes with it asks for each of the
+//! [`FLOAT_CONTROLS`] and no contraction, under which the operations a kernel may run round as the CPU's do; only
 //! the payload of a NaN is open. A driver need not offer the controls, so a host passes the
-//! module through [`for_device`], which drops the ones the device lacks, or refuses the device
-//! where the module was built strict.
+//! module through `gpu.c`'s `vyrn_gpu_adapt`, which refuses a device that lacks one, or drops it
+//! where the module was built with `--native-float`.
 
 use std::collections::{BTreeSet, HashMap};
 
 use vyrn_frontend::ast::{BinOp, FnId, Function, Program, Type, UnOp};
-use vyrn_frontend::core::{Arg, Body, Callee, Lit, Name, Op, Place, Rhs, St, Val};
+use vyrn_frontend::core::check::{Atom, Guard, Side};
+use vyrn_frontend::core::{Arg, Body, Callee, Lit, Name, Op, Place, Rhs, St, Target, Val};
 use vyrn_frontend::validate;
 use vyrn_lower::verdict::{self, Erased};
 use vyrn_lower::World;
@@ -46,85 +52,33 @@ pub struct Module {
     pub refused: Vec<(String, String)>,
 }
 
-/// What a device promises of `Float32`: `VkPhysicalDeviceVulkan12Properties`'
-/// `shaderDenormPreserveFloat32`, `shaderRoundingModeRTEFloat32` and
-/// `shaderSignedZeroInfNanPreserveFloat32`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct FloatControls {
-    pub subnormals: bool,
-    pub round_to_even: bool,
-    pub signed_zero_inf_nan: bool,
-}
+/// Each float control a module that computes with `Float32` asks for: its capability and its
+/// execution mode.
+const FLOAT_CONTROLS: [(u32, u32); 3] = [
+    (spv::DENORM_PRESERVE, spv::MODE_DENORM_PRESERVE),
+    (spv::ROUND_TO_EVEN, spv::MODE_ROUND_TO_EVEN),
+    (spv::SIGNED_ZERO_INF_NAN, spv::MODE_SIGNED_ZERO_INF_NAN),
+];
 
-impl FloatControls {
-    /// Each control's capability and execution mode, and whether the device offers it.
-    fn rows(self) -> [(u32, u32, bool); 3] {
-        [
-            (
-                spv::DENORM_PRESERVE,
-                spv::MODE_DENORM_PRESERVE,
-                self.subnormals,
-            ),
-            (
-                spv::ROUND_TO_EVEN,
-                spv::MODE_ROUND_TO_EVEN,
-                self.round_to_even,
-            ),
-            (
-                spv::SIGNED_ZERO_INF_NAN,
-                spv::MODE_SIGNED_ZERO_INF_NAN,
-                self.signed_zero_inf_nan,
-            ),
-        ]
-    }
-}
+/// What a module built with `--native-float` names in its `OpModuleProcessed`.
+const NATIVE: &str = "native-float";
 
-/// What a strict module names in its `OpModuleProcessed`.
-const STRICT: &str = "strict-float";
+/// The entry point of a module [`called`] writes.
+const ENTRY: &str = "main";
 
-/// The words of a module of [`compile`] as a device that offers `offers` takes them: without the
-/// float controls it lacks. `None` where the module is strict and the device lacks one it asks
-/// for, or where `module` is not SPIR-V.
-pub fn for_device(module: &[u32], offers: FloatControls) -> Option<Vec<u32>> {
-    let lacks = |at: usize, v: u32| offers.rows().iter().any(|r| !r.2 && [r.0, r.1][at] == v);
-    let head = module.get(..5).filter(|h| h[0] == spv::MAGIC)?;
-    let (mut out, mut rest) = (head.to_vec(), &module[5..]);
-    let (mut strict, mut dropped) = (false, false);
-    while let Some(&first) = rest.first() {
-        let ins = rest.get(..(first >> 16).max(1) as usize)?;
-        rest = &rest[ins.len()..];
-        let drop = match (first as u16, ins) {
-            (spv::CAPABILITY, [_, c]) => lacks(0, *c),
-            (spv::EXECUTION_MODE, [_, _, mode, ..]) => lacks(1, *mode),
-            // Without a control, the extension adds nothing.
-            (spv::EXTENSION, [_, name @ ..]) => {
-                offers == FloatControls::default() && name == text(spv::FLOAT_CONTROLS_EXTENSION)
-            }
-            _ => false,
-        };
-        strict |= first as u16 == spv::MODULE_PROCESSED && ins[1..] == text(STRICT);
-        dropped |= drop;
-        if !drop {
-            out.extend_from_slice(ins);
-        }
-    }
-    (!(strict && dropped)).then_some(out)
-}
+/// The groups in one row of a dispatch: the most every device allows.
+pub const ROW: u32 = 65535;
 
-/// Returns the module of `program`'s root kernels. A `strict` one runs only on a device that
-/// promises the CPU's `Float32` results ([`for_device`]).
-pub fn compile(program: &Program, world: &World, strict: bool) -> Result<Module, String> {
+/// Returns the module of `program`'s root kernels. It runs only on a device that promises
+/// the CPU's `Float32` results, a `native` one on any.
+pub fn compile(program: &Program, world: &World, native: bool) -> Result<Module, String> {
     crate::check_instantiations(world)?;
     let kernels: Vec<FnId> = (verdict::table(program, world).into_iter())
         .filter(|v| v.kernel.is_ok())
         .map(|v| v.id)
         .collect();
-    let mut m = Emitter {
-        program,
-        world,
-        erased: verdict::erased(program, world),
-        out: Sections::default(),
-    };
+    let erased = verdict::erased(program, world);
+    let mut m = Emitter::new(program, world, &erased);
     let (mut entries, mut refused) = (Vec::new(), Vec::new());
     for (source, body) in vyrn_lower::insight::root_frames(program, world) {
         if body.name.contains("@lambda") || !kernels.contains(&source) {
@@ -138,8 +92,11 @@ pub fn compile(program: &Program, world: &World, strict: bool) -> Result<Module,
         let name = f.name.to_string();
         // A refused kernel leaves nothing behind.
         let before = m.out.clone();
-        let entered = match m.precondition(f, body) {
+        let entered = match m.precondition(Some(f), body) {
             Some(why) => Err(why),
+            None if m.relies(body) => Err(
+                "it relies on what each of its callers proves, and a host proves nothing".into(),
+            ),
             None => m.entry(&name, body),
         };
         match entered {
@@ -151,10 +108,59 @@ pub fn compile(program: &Program, world: &World, strict: bool) -> Result<Module,
         }
     }
     Ok(Module {
-        bytes: m.out.bytes(strict),
+        bytes: m.out.bytes(native),
         entries,
         refused,
     })
+}
+
+/// Returns the module of one kernel, `body`, a function the program hands to `std/gpu` or a
+/// lambda whose captures come before the lane. It answers `returns`, and its entry point is
+/// [`ENTRY`]. Each capture is a value the program holds, so its type's `where` clause holds.
+///
+/// # Errors
+///
+/// The refusal of a function no kernel is: what it has, and the calls that reach it.
+pub fn called(
+    program: &Program,
+    world: &World,
+    erased: &Erased,
+    targets: &[Target],
+    returns: &Type,
+    floats: bool,
+) -> Result<Vec<u8>, String> {
+    let body = match targets {
+        [Target::Lambda(name, ..) | Target::Fn(name)] => world.body_of(name),
+        _ => None,
+    };
+    let Some(body) = body else {
+        return Err("a GPU cannot run a function the compiler does not know at the call".into());
+    };
+    let mut m = Emitter::new(program, world, erased);
+    m.fails = true;
+    m.floats = floats;
+    m.returns = body.id.map(|id| (id, returns));
+    let declared =
+        (body.id.and_then(|id| program.functions.get(id.index()))).filter(|f| f.name == *body.name);
+    let made = match m.precondition(declared, body) {
+        Some(why) => Err(why),
+        None => m.entry(ENTRY, body),
+    };
+    made.map_err(|why| m.refusal(body, &why))?;
+    Ok(m.out.bytes(program.host.native_float))
+}
+
+/// Whether `program` runs and may hand a function to `std/gpu`. Only the emitter knows which, so a check
+/// of such a program emits it.
+pub fn calls(program: &Program) -> bool {
+    let runs = program.functions.iter().any(|f| f.name == *"main");
+    let lanes = |f: &Function| {
+        matches!(
+            vyrn_frontend::prelude::intrinsic_op(&f.name).map(|o| &o.spec),
+            Some(vyrn_frontend::prelude::Spec::Kernels(_))
+        )
+    };
+    runs && program.intrinsics().iter().any(lanes)
 }
 
 /// The SPIR-V numbers this module writes, from the specification's tables.
@@ -180,6 +186,7 @@ mod spv {
     pub const CONSTANT_TRUE: u16 = 41;
     pub const CONSTANT_FALSE: u16 = 42;
     pub const CONSTANT: u16 = 43;
+    pub const CONSTANT_NULL: u16 = 46;
     pub const FUNCTION: u16 = 54;
     pub const FUNCTION_PARAMETER: u16 = 55;
     pub const FUNCTION_END: u16 = 56;
@@ -222,12 +229,6 @@ mod spv {
     pub const S_LESS: u16 = 177;
     pub const U_LESS_EQUAL: u16 = 178;
     pub const S_LESS_EQUAL: u16 = 179;
-    pub const F_EQUAL: u16 = 180;
-    pub const F_UNORDERED_NOT_EQUAL: u16 = 183;
-    pub const F_LESS: u16 = 184;
-    pub const F_GREATER: u16 = 186;
-    pub const F_LESS_EQUAL: u16 = 188;
-    pub const F_GREATER_EQUAL: u16 = 190;
     pub const SHIFT_RIGHT_LOGICAL: u16 = 194;
     pub const SHIFT_RIGHT_ARITHMETIC: u16 = 195;
     pub const SHIFT_LEFT: u16 = 196;
@@ -235,6 +236,7 @@ mod spv {
     pub const BIT_XOR: u16 = 198;
     pub const BIT_AND: u16 = 199;
     pub const BIT_NOT: u16 = 200;
+    pub const ATOMIC_STORE: u16 = 228;
     pub const LOOP_MERGE: u16 = 246;
     pub const SELECTION_MERGE: u16 = 247;
     pub const LABEL: u16 = 248;
@@ -264,7 +266,10 @@ mod spv {
     pub const MODE_ROUND_TO_EVEN: u32 = 4462;
     pub const FLOAT_CONTROLS_EXTENSION: &str = "SPV_KHR_float_controls";
 
+    pub const DEVICE_SCOPE: u32 = 1;
+
     pub const INPUT: u32 = 1;
+    pub const PRIVATE: u32 = 6;
     pub const LOCAL: u32 = 7;
     pub const STORAGE_BUFFER: u32 = 12;
 
@@ -361,6 +366,10 @@ struct Sections {
     emitted: HashMap<(FnId, Vec<usize>), u32>,
     buffers: Vec<Buffer>,
     lane: Option<u32>,
+    /// The invocation's `Bool` that a failed check makes true.
+    failed: Option<u32>,
+    /// Each function that may make it true.
+    failing: BTreeSet<u32>,
     floats: bool,
 }
 
@@ -370,16 +379,16 @@ impl Sections {
         self.ids
     }
 
-    fn bytes(mut self, strict: bool) -> Vec<u8> {
+    fn bytes(mut self, native: bool) -> Vec<u8> {
         if self.floats {
-            for (capability, mode, _) in FloatControls::default().rows() {
+            for (capability, mode) in FLOAT_CONTROLS {
                 self.capabilities.insert(capability);
                 for main in &self.mains {
                     put(&mut self.modes, spv::EXECUTION_MODE, &[*main, mode, 32]);
                 }
             }
-            if strict {
-                put(&mut self.names, spv::MODULE_PROCESSED, &text(STRICT));
+            if native {
+                put(&mut self.names, spv::MODULE_PROCESSED, &text(NATIVE));
             }
         }
         let mut words = vec![spv::MAGIC, spv::VERSION_1_3, 0, self.ids + 1, 0];
@@ -561,6 +570,26 @@ impl Sections {
     }
 }
 
+impl Sections {
+    /// [`Sections::failed`], made on first use.
+    fn failed(&mut self) -> u32 {
+        if let Some(v) = self.failed {
+            return v;
+        }
+        let bool = self.held(Scalar::Bool);
+        let no = self.constant(spv::CONSTANT_FALSE, bool, &[]);
+        let ty = self.pointer(spv::PRIVATE, bool);
+        let var = self.id();
+        put(
+            &mut self.globals,
+            spv::VARIABLE,
+            &[ty, var, spv::PRIVATE, no],
+        );
+        self.failed = Some(var);
+        var
+    }
+}
+
 /// What a kernel's name is.
 #[derive(Clone, Copy)]
 enum Held {
@@ -573,19 +602,63 @@ enum Held {
 struct Emitter<'p> {
     program: &'p Program,
     world: &'p World,
-    erased: Erased,
+    erased: &'p Erased,
+    /// The lambda and its result, which no declaration states.
+    returns: Option<(FnId, &'p Type)>,
+    /// Whether the entry point has a slot for a failed check.
+    fails: bool,
+    /// Whether a kernel may compute `Float32`.
+    floats: bool,
+    /// The functions being read, the outermost first: each one's row, name and current line.
+    path: Vec<(FnId, String, usize)>,
     out: Sections,
 }
 
 impl<'p> Emitter<'p> {
-    fn scalar(&self, ty: &Type) -> Result<Scalar, String> {
-        let ty = vyrn_frontend::types::resolve(ty, self.world.ownership.proto.types());
+    fn scalar(&self, written: &Type) -> Result<Scalar, String> {
+        let ty = vyrn_frontend::types::resolve(written, self.world.ownership.proto.types());
         match Num::of(&ty) {
             Some(n) => Ok(Scalar::Int(n)),
             None if ty == Type::Bool => Ok(Scalar::Bool),
+            None if ty == Type::Float32 && !self.floats => {
+                Err("a `Float32`, which only a GPU that promises the CPU's results computes".into())
+            }
             None if ty == Type::Float32 => Ok(Scalar::Float32),
-            None => Err(format!("no kernel holds a `{ty}`")),
+            None => Err(format!("a `{written}`, which no kernel holds")),
         }
+    }
+
+    /// The sentence that refuses `body` for `why`, met where [`Emitter::path`] stands.
+    fn refusal(&self, body: &Body, why: &str) -> String {
+        let speech = body.speech();
+        let said = |name: &str| match name.rsplit_once("@lambda:") {
+            Some((_, at)) => format!("the lambda of line {}", at.split(':').next().unwrap_or(at)),
+            None => format!("`{}`", speech.name(name)),
+        };
+        let mut out = format!("a GPU cannot run {}: ", said(&body.name));
+        if let Some(file) = body.file.as_deref() {
+            out = format!("{}: {out}", vyrn_frontend::loader::shown_key(file, None));
+        }
+        for (i, calls) in self.path.windows(2).enumerate() {
+            let who = if i == 0 { "it" } else { "which" };
+            let (at, to) = (calls[0].2, said(&calls[1].1));
+            out += &format!("{who} calls {to} at line {at}, ");
+        }
+        let has = match self.path.len() {
+            0 | 1 => "it has",
+            _ => "which has",
+        };
+        let line = self.path.last().map_or(0, |p| p.2);
+        out += &format!("{has} {why}");
+        if line > 0 {
+            out += &format!(", at line {line}");
+        }
+        out
+    }
+
+    /// Whether `ty` is a `String`.
+    fn text(&self, ty: &Type) -> bool {
+        vyrn_frontend::types::resolve(ty, self.world.ownership.proto.types()).is_string()
     }
 
     /// The element of an array type.
@@ -596,33 +669,58 @@ impl<'p> Emitter<'p> {
             .transpose()
     }
 
-    fn result(&self, body: &Body) -> Result<Scalar, String> {
+    /// The result of `body`; `None` for a function that answers nothing.
+    fn result(&self, body: &Body) -> Result<Option<Scalar>, String> {
         let id = body.id.ok_or("a frame with no row")?;
-        let ty = verdict::result(self.program, self.world, id).ok_or("a result with no type")?;
-        self.scalar(&ty)
+        let ty = match self.returns.filter(|r| r.0 == id) {
+            Some((_, ty)) => ty.clone(),
+            None => verdict::result(self.program, self.world, id).ok_or("a result with no type")?,
+        };
+        match ty {
+            Type::Unit => Ok(None),
+            ty => (self.scalar(&ty).map(Some)).map_err(|why| why.replacen("a ", "a result of ", 1)),
+        }
+    }
+
+    fn new(program: &'p Program, world: &'p World, erased: &'p Erased) -> Self {
+        Emitter {
+            program,
+            world,
+            erased,
+            returns: None,
+            fails: false,
+            floats: true,
+            path: Vec::new(),
+            out: Sections::default(),
+        }
     }
 
     /// What `body` assumes of its arguments, which a caller proves or a check row at the call
     /// holds. A host does neither, so an index the assumption proves would leave its buffer.
-    fn precondition(&self, f: &Function, body: &Body) -> Option<String> {
-        for (p, n) in f.params.iter().zip(&body.params) {
+    fn precondition(&self, f: Option<&Function>, body: &Body) -> Option<String> {
+        for (p, n) in f.iter().flat_map(|f| &f.params).zip(&body.params) {
             if p.clause.is_some() {
                 let name = &p.name;
                 return Some(format!(
-                    "a host does not check the `where` clause of `{name}`"
+                    "a `where` clause on `{name}`, which nothing checks for a lane"
                 ));
             }
             if let Some(ty) = self.refined(&body.names[n.index()].ty) {
                 let name = &p.name;
                 return Some(format!(
-                    "a host does not check the `where` clause of `{ty}`, which `{name}` holds"
+                    "a `where` clause on `{ty}`, the type of `{name}`, which nothing checks for a \
+                     lane"
                 ));
             }
         }
+        None
+    }
+
+    /// Whether `body` relies on what its callers prove. The program that hands a function to
+    /// `std/gpu` calls it for each lane too, where a check fails, so its lanes hold that.
+    fn relies(&self, body: &Body) -> bool {
         let inferred = |id| self.world.summaries().requires(id);
-        (!body.assumes.is_empty() || body.id.is_some_and(inferred)).then(|| {
-            "it relies on what each of its callers proves, and a host proves nothing".into()
-        })
+        !body.assumes.is_empty() || body.id.is_some_and(inferred)
     }
 
     /// The type with a `where` clause that `ty` or its element is.
@@ -647,7 +745,7 @@ impl<'p> Emitter<'p> {
             Some(Ok(s @ Scalar::Int(_))) => s,
             _ => return Err("its last parameter, the lane, is not an integer".into()),
         };
-        let result = self.result(body)?;
+        let result = self.result(body)?.ok_or("no result")?;
         let count = types.len() as u32;
         let elements = (types.iter())
             .map(|t| self.element(t))
@@ -660,8 +758,11 @@ impl<'p> Emitter<'p> {
             });
         }
         held.push(Scalar::Int(INDEX));
+        if self.fails {
+            held.push(Scalar::Int(INDEX));
+        }
         let block = self.out.slots(&held);
-        let slots = self.out.buffer(block, 0, false);
+        let slots = self.out.buffer(block, 0, self.fails);
         let block = self.out.array(result);
         let results = self.out.buffer(block, 1, true);
         let mut bound = Vec::new();
@@ -683,8 +784,12 @@ impl<'p> Emitter<'p> {
         let int = f.m.out.held(Scalar::Int(INDEX));
         let input = f.m.out.lane();
         let vector = f.m.out.ty(spv::TYPE_VECTOR, &[int, 3]);
-        let at = f.value(spv::LOAD, vector, &[input]);
-        let at = f.value(spv::COMPOSITE_EXTRACT, int, &[at, 0]);
+        let id = f.value(spv::LOAD, vector, &[input]);
+        let x = f.value(spv::COMPOSITE_EXTRACT, int, &[id, 0]);
+        let row = f.value(spv::COMPOSITE_EXTRACT, int, &[id, 1]);
+        let per = f.m.out.constant(spv::CONSTANT, int, &[ROW * GROUP]);
+        let before = f.value(spv::I_MUL, int, &[row, per]);
+        let at = f.value(spv::I_ADD, int, &[before, x]);
         let lanes = f.slot(slots, count, Scalar::Int(INDEX));
         let bool = f.m.out.held(Scalar::Bool);
         let runs = f.value(spv::U_LESS, bool, &[at, lanes]);
@@ -712,6 +817,22 @@ impl<'p> Emitter<'p> {
         }
         let ty = f.m.out.held(result);
         let v = f.value(spv::FUNCTION_CALL, ty, &[&[callee], &args[..]].concat());
+        if f.m.out.failing.contains(&callee) {
+            let (fail, pass) = (f.m.out.id(), f.m.out.id());
+            let failed = f.has_failed();
+            f.ins(spv::SELECTION_MERGE, &[pass, 0]);
+            f.ins(spv::BRANCH_CONDITIONAL, &[failed, fail, pass]);
+            f.ins(spv::LABEL, &[fail]);
+            let int = f.m.out.pointer(spv::STORAGE_BUFFER, int);
+            let slot = f.m.out.number(INDEX, i64::from(count) + 1);
+            let to = f.value(spv::ACCESS_CHAIN, int, &[slots, slot]);
+            let one = f.m.out.number(INDEX, 1);
+            let scope = f.m.out.number(INDEX, spv::DEVICE_SCOPE.into());
+            let relaxed = f.m.out.number(INDEX, 0);
+            f.ins(spv::ATOMIC_STORE, &[to, scope, relaxed, one]);
+            f.ins(spv::RETURN, &[]);
+            f.ins(spv::LABEL, &[pass]);
+        }
         let stored = f.stored(v, result);
         let to = f.element(results, result, at);
         f.ins(spv::STORE, &[to, stored]);
@@ -735,6 +856,10 @@ impl<'p> Emitter<'p> {
         if let Some(id) = self.out.emitted.get(&key) {
             return Ok(*id);
         }
+        if self.path.iter().any(|p| p.0 == key.0) {
+            return Err("a call of itself".into());
+        }
+        self.path.push((key.0, body.name.to_string(), 0));
         let result = self.result(body)?;
         let mut f = Frame::new(self, Some((body, result)), vec![None; body.names.len()]);
         let mut arrays = buffers.iter();
@@ -745,6 +870,10 @@ impl<'p> Emitter<'p> {
                 f.held[p.index()] = Some(Held::Array(*b));
                 continue;
             }
+            // Only a `panic` reads a text, and the CPU prints it.
+            if f.m.text(&body.names[p.index()].ty) {
+                continue;
+            }
             let (var, s) = f.var(*p)?;
             let id = f.m.out.id();
             types.push(f.m.out.held(s));
@@ -752,10 +881,18 @@ impl<'p> Emitter<'p> {
             f.ins(spv::STORE, &[var, id]);
         }
         if f.stmts(&body.stmts)? {
-            return Err("a path returns nothing".into());
+            match result {
+                Some(_) => return Err("a path returns nothing".into()),
+                None => f.ins(spv::RETURN, &[]),
+            }
         }
-        let ty = f.m.out.held(result);
+        let ty = f.returns(result);
+        let fails = f.fails;
         let id = f.close(ty, &types, &params);
+        if fails {
+            self.out.failing.insert(id);
+        }
+        self.path.pop();
         put(
             &mut self.out.names,
             spv::NAME,
@@ -770,7 +907,9 @@ impl<'p> Emitter<'p> {
 struct Frame<'m, 'p> {
     m: &'m mut Emitter<'p>,
     /// The body and its result; `None` in an entry point.
-    of: Option<(&'p Body, Scalar)>,
+    of: Option<(&'p Body, Option<Scalar>)>,
+    /// Whether a check of it, or of a function it calls, may fail.
+    fails: bool,
     /// What each name of the body is, once a row binds it.
     held: Vec<Option<Held>>,
     vars: Vec<u32>,
@@ -782,12 +921,13 @@ struct Frame<'m, 'p> {
 impl<'m, 'p> Frame<'m, 'p> {
     fn new(
         m: &'m mut Emitter<'p>,
-        of: Option<(&'p Body, Scalar)>,
+        of: Option<(&'p Body, Option<Scalar>)>,
         held: Vec<Option<Held>>,
     ) -> Self {
         Frame {
             m,
             of,
+            fails: false,
             held,
             vars: Vec::new(),
             code: Vec::new(),
@@ -811,8 +951,146 @@ impl<'m, 'p> Frame<'m, 'p> {
         id
     }
 
-    fn body(&self) -> Result<(&'p Body, Scalar), String> {
+    fn body(&self) -> Result<(&'p Body, Option<Scalar>), String> {
         self.of.ok_or_else(|| "an entry point has no body".into())
+    }
+
+    /// The type a function that answers `result` has.
+    fn returns(&mut self, result: Option<Scalar>) -> u32 {
+        match result {
+            Some(s) => self.m.out.held(s),
+            None => self.m.out.ty(spv::TYPE_VOID, &[]),
+        }
+    }
+
+    /// Whether a check of this invocation has failed.
+    fn has_failed(&mut self) -> u32 {
+        let (var, bool) = (self.m.out.failed(), self.m.out.held(Scalar::Bool));
+        self.value(spv::LOAD, bool, &[var])
+    }
+
+    /// Leaves the function where a check failed.
+    fn leave(&mut self) -> Result<(), String> {
+        self.fails = true;
+        match self.body()?.1 {
+            Some(s) => {
+                let ty = self.m.out.held(s);
+                let none = self.m.out.constant(spv::CONSTANT_NULL, ty, &[]);
+                self.ins(spv::RETURN_VALUE, &[none]);
+            }
+            None => self.ins(spv::RETURN, &[]),
+        }
+        Ok(())
+    }
+
+    /// Fails the check, and leaves the function.
+    fn fail(&mut self) -> Result<(), String> {
+        if !self.m.fails {
+            return Err("a check that may fail".into());
+        }
+        let bool = self.m.out.held(Scalar::Bool);
+        let yes = self.m.out.constant(spv::CONSTANT_TRUE, bool, &[]);
+        let var = self.m.out.failed();
+        self.ins(spv::STORE, &[var, yes]);
+        self.leave()
+    }
+
+    /// Goes on only where `holds` does.
+    fn require(&mut self, holds: u32) -> Result<(), String> {
+        let (fail, pass) = (self.m.out.id(), self.m.out.id());
+        self.ins(spv::SELECTION_MERGE, &[pass, 0]);
+        self.ins(spv::BRANCH_CONDITIONAL, &[holds, pass, fail]);
+        self.ins(spv::LABEL, &[fail]);
+        self.fail()?;
+        self.ins(spv::LABEL, &[pass]);
+        Ok(())
+    }
+
+    /// The check a row runs, as `direct` runs it.
+    fn check(&mut self, guard: &Guard) -> Result<(), String> {
+        let zero = Val::Lit(Lit::Int(0));
+        let holds = match guard {
+            Guard::Index(base, at) => {
+                let (length, plain) = self.length(base)?;
+                let v = self.val(at, plain)?;
+                let zero = self.val(&zero, plain)?;
+                let bool = self.m.out.held(Scalar::Bool);
+                let from = self.value(spv::S_GREATER_EQUAL, bool, &[v, zero]);
+                let to = self.value(spv::S_LESS, bool, &[v, length]);
+                self.value(spv::LOGICAL_AND, bool, &[from, to])
+            }
+            Guard::NonZero(v) => self.binary(BinOp::NotEq, v, &zero)?.0,
+            Guard::NoOverflow(a, b, bits) => {
+                let least = Val::Lit(Lit::Int(i64::MIN >> (64 - u32::from(*bits))));
+                let a = self.binary(BinOp::NotEq, a, &least)?.0;
+                let b = self.binary(BinOp::NotEq, b, &Val::Lit(Lit::Int(-1)))?.0;
+                let bool = self.m.out.held(Scalar::Bool);
+                self.value(spv::LOGICAL_OR, bool, &[a, b])
+            }
+            Guard::Shift(v, bits) => {
+                let bits = Val::Lit(Lit::Int((*bits).into()));
+                let from = self.binary(BinOp::GtEq, v, &zero)?.0;
+                let to = self.binary(BinOp::Lt, v, &bits)?.0;
+                let bool = self.m.out.held(Scalar::Bool);
+                self.value(spv::LOGICAL_AND, bool, &[from, to])
+            }
+            Guard::Clause { atoms, or, .. } => {
+                let mut holds = self.all(atoms)?;
+                let bool = self.m.out.held(Scalar::Bool);
+                let mut one = None;
+                for case in or {
+                    let case = self.all(case)?;
+                    one = Some(match one {
+                        Some(v) => self.value(spv::LOGICAL_OR, bool, &[v, case]),
+                        None => case,
+                    });
+                }
+                if let Some(one) = one {
+                    holds = self.value(spv::LOGICAL_AND, bool, &[holds, one]);
+                }
+                holds
+            }
+            Guard::Span(..) | Guard::Range(..) => return Err("a run of elements".into()),
+            Guard::Rule(_) | Guard::Scalar(..) => {
+                return Err("a value its type's `where` rule checks".into())
+            }
+        };
+        self.require(holds)
+    }
+
+    /// Whether each of `atoms` holds.
+    fn all(&mut self, atoms: &[Atom]) -> Result<u32, String> {
+        let bool = self.m.out.held(Scalar::Bool);
+        let mut all = self.m.out.constant(spv::CONSTANT_TRUE, bool, &[]);
+        for a in atoms {
+            let s = self.m.scalar(&a.ty)?;
+            let (l, r) = (self.side(&a.l, s)?, self.side(&a.r, s)?);
+            let holds = self.compared(a.op, s, l, r)?;
+            all = self.value(spv::LOGICAL_AND, bool, &[all, holds]);
+        }
+        Ok(all)
+    }
+
+    /// One side of a clause's comparison, as a `want`.
+    fn side(&mut self, side: &Side, want: Scalar) -> Result<u32, String> {
+        let one = side.alone().ok_or("a `where` clause that adds")?;
+        match (&one.of, one.part.as_deref()) {
+            (v, None) => self.val(v, want),
+            (Val::Name(n), Some(part)) if vyrn_frontend::prelude::is_length(part) => {
+                let (v, s) = self.length(&Place::Name(*n))?;
+                self.converted(v, s, want)
+            }
+            _ => Err("a `where` clause over a part of a value".into()),
+        }
+    }
+
+    /// The length of the array `base`.
+    fn length(&mut self, base: &Place) -> Result<(u32, Scalar), String> {
+        let b = self.array(base).ok_or("a length of no `read` array")?;
+        let b = self.m.out.buffers[b];
+        let (index, plain) = (Scalar::Int(INDEX), Scalar::Int(Num::PLAIN));
+        let v = self.slot(b.slots, b.slot, index);
+        Ok((self.converted(v, index, plain)?, plain))
     }
 
     fn ins(&mut self, op: u16, operands: &[u32]) {
@@ -940,11 +1218,12 @@ impl<'m, 'p> Frame<'m, 'p> {
         Ok((id, s))
     }
 
-    /// The type of `v`. A literal integer has none of its own, and a kernel holds one float.
+    /// The type of `v`; a literal integer has none of its own.
     fn type_of(&self, v: &Val) -> Result<Option<Scalar>, String> {
         match v {
             Val::Name(n) => (self.m.scalar(&self.body()?.0.names[n.index()].ty)).map(Some),
             Val::Lit(Lit::Bool(_)) => Ok(Some(Scalar::Bool)),
+            // No kernel holds a `Float64`.
             Val::Lit(Lit::Float(_)) => Ok(Some(Scalar::Float32)),
             Val::Lit(Lit::Int(_) | Lit::Byte(_)) => Ok(None),
             Val::Lit(_) => Err("a literal no kernel holds".into()),
@@ -1014,13 +1293,7 @@ impl<'m, 'p> Frame<'m, 'p> {
                 Ok((self.loaded(v, b.element), b.element))
             }
             // An array's one field is its length.
-            Place::Field(base, _) => {
-                let b = self.array(base).ok_or("a field of no `read` array")?;
-                let b = self.m.out.buffers[b];
-                let (index, plain) = (Scalar::Int(INDEX), Scalar::Int(Num::PLAIN));
-                let v = self.slot(b.slots, b.slot, index);
-                Ok((self.converted(v, index, plain)?, plain))
-            }
+            Place::Field(base, _) => self.length(base),
             Place::Global(_) => Err("a read of module state".into()),
             Place::Key(..) => Err("a read of a map".into()),
         }
@@ -1039,44 +1312,66 @@ impl<'m, 'p> Frame<'m, 'p> {
                 let to = self.m.scalar(to)?;
                 Ok((self.val(&vs[0], to)?, to))
             }
+            Rhs::Call { .. } => self
+                .call(rhs)?
+                .ok_or_else(|| "a call that answers nothing".into()),
+            Rhs::Prim(..) | Rhs::Take(_) | Rhs::Make(..) => Err("a value no kernel makes".into()),
+        }
+    }
+
+    /// The value a call answers, `None` where it answers nothing.
+    fn call(&mut self, rhs: &Rhs) -> Result<Option<(u32, Scalar)>, String> {
+        let (id, args) = match rhs {
             Rhs::Call {
                 kind: Callee::Fn(id),
                 args,
                 ..
-            } => {
-                let world = self.m.world;
-                let body = world
-                    .body_at(*id)
-                    .ok_or("a call to a function with no body")?;
-                let (mut buffers, mut values) = (Vec::new(), Vec::new());
-                for ((arg, _), p) in args.iter().zip(&body.params) {
-                    let array = match arg {
-                        Arg::Val(Val::Name(n)) => self.array(&Place::Name(*n)),
-                        Arg::Val(_) => None,
-                        Arg::Place(p) => self.array(p),
-                    };
-                    if let Some(b) = array {
-                        buffers.push(b);
-                        continue;
-                    }
-                    let want = self.m.scalar(&body.names[p.index()].ty)?;
-                    values.push(match arg {
-                        Arg::Val(v) => self.val(v, want)?,
-                        Arg::Place(p) => {
-                            let (v, s) = self.read(p)?;
-                            self.converted(v, s, want)?
-                        }
-                    });
-                }
-                let callee = self.m.function(body, &buffers)?;
-                let s = self.m.result(body)?;
-                let ty = self.m.out.held(s);
-                let v = self.value(spv::FUNCTION_CALL, ty, &[&[callee], &values[..]].concat());
-                Ok((v, s))
+            } => (id, args),
+            Rhs::Call { callee, .. } => return Err(format!("a call to `{callee}`")),
+            _ => return Err("no call".into()),
+        };
+        let world = self.m.world;
+        let body = world
+            .body_at(*id)
+            .ok_or("a call to a function with no body")?;
+        let (mut buffers, mut values) = (Vec::new(), Vec::new());
+        for ((arg, _), p) in args.iter().zip(&body.params) {
+            let ty = &body.names[p.index()].ty;
+            if self.m.text(ty) {
+                continue;
             }
-            Rhs::Call { callee, .. } => Err(format!("a call to `{callee}`")),
-            Rhs::Prim(..) | Rhs::Take(_) | Rhs::Make(..) => Err("a value no kernel makes".into()),
+            let array = match arg {
+                Arg::Val(Val::Name(n)) => self.array(&Place::Name(*n)),
+                Arg::Val(_) => None,
+                Arg::Place(p) => self.array(p),
+            };
+            if let Some(b) = array {
+                buffers.push(b);
+                continue;
+            }
+            let want = self.m.scalar(ty)?;
+            values.push(match arg {
+                Arg::Val(v) => self.val(v, want)?,
+                Arg::Place(p) => {
+                    let (v, s) = self.read(p)?;
+                    self.converted(v, s, want)?
+                }
+            });
         }
+        let callee = self.m.function(body, &buffers)?;
+        let result = self.m.result(body)?;
+        let ty = self.returns(result);
+        let v = self.value(spv::FUNCTION_CALL, ty, &[&[callee], &values[..]].concat());
+        if self.m.out.failing.contains(&callee) {
+            let (fail, pass) = (self.m.out.id(), self.m.out.id());
+            let failed = self.has_failed();
+            self.ins(spv::SELECTION_MERGE, &[pass, 0]);
+            self.ins(spv::BRANCH_CONDITIONAL, &[failed, fail, pass]);
+            self.ins(spv::LABEL, &[fail]);
+            self.leave()?;
+            self.ins(spv::LABEL, &[pass]);
+        }
+        Ok(result.map(|s| (v, s)))
     }
 
     fn unary(&mut self, op: UnOp, v: &Val) -> Result<(u32, Scalar), String> {
@@ -1113,6 +1408,9 @@ impl<'m, 'p> Frame<'m, 'p> {
     fn binary(&mut self, op: BinOp, l: &Val, r: &Val) -> Result<(u32, Scalar), String> {
         let s = self.width(l, r)?;
         let (a, b) = (self.val(l, s)?, self.val(r, s)?);
+        if op.compare().is_some() {
+            return Ok((self.compared(op, s, a, b)?, Scalar::Bool));
+        }
         let ty = self.m.out.held(s);
         let bool = self.m.out.held(Scalar::Bool);
         let n = match s {
@@ -1120,8 +1418,6 @@ impl<'m, 'p> Frame<'m, 'p> {
             Scalar::Float32 => return self.float_binary(op, a, b),
             Scalar::Bool => {
                 let v = match op {
-                    BinOp::Eq => self.value(spv::LOGICAL_EQUAL, bool, &[a, b]),
-                    BinOp::NotEq => self.value(spv::LOGICAL_NOT_EQUAL, bool, &[a, b]),
                     BinOp::And => self.value(spv::LOGICAL_AND, bool, &[a, b]),
                     BinOp::Or => self.value(spv::LOGICAL_OR, bool, &[a, b]),
                     BinOp::Implies => {
@@ -1134,18 +1430,6 @@ impl<'m, 'p> Frame<'m, 'p> {
             }
         };
         let pick = |signed, unsigned| if n.signed { signed } else { unsigned };
-        let compared = match op {
-            BinOp::Eq => Some(spv::I_EQUAL),
-            BinOp::NotEq => Some(spv::I_NOT_EQUAL),
-            BinOp::Lt => Some(pick(spv::S_LESS, spv::U_LESS)),
-            BinOp::LtEq => Some(pick(spv::S_LESS_EQUAL, spv::U_LESS_EQUAL)),
-            BinOp::Gt => Some(pick(spv::S_GREATER, spv::U_GREATER)),
-            BinOp::GtEq => Some(pick(spv::S_GREATER_EQUAL, spv::U_GREATER_EQUAL)),
-            _ => None,
-        };
-        if let Some(ins) = compared {
-            return Ok((self.value(ins, bool, &[a, b]), Scalar::Bool));
-        }
         let ins = match op {
             BinOp::Add => spv::I_ADD,
             BinOp::Sub => spv::I_SUB,
@@ -1164,26 +1448,83 @@ impl<'m, 'p> Frame<'m, 'p> {
         Ok((self.renorm(v, n), s))
     }
 
+    /// The comparison `a op b` of two values of `s`.
+    fn compared(&mut self, op: BinOp, s: Scalar, a: u32, b: u32) -> Result<u32, String> {
+        let pick = |signed, unsigned| if s.signed() { signed } else { unsigned };
+        let ins = match (s, op) {
+            (Scalar::Float32, _) => return self.float_order(op, a, b),
+            (Scalar::Bool, BinOp::Eq) => spv::LOGICAL_EQUAL,
+            (Scalar::Bool, BinOp::NotEq) => spv::LOGICAL_NOT_EQUAL,
+            (Scalar::Int(_), BinOp::Eq) => spv::I_EQUAL,
+            (Scalar::Int(_), BinOp::NotEq) => spv::I_NOT_EQUAL,
+            (Scalar::Int(_), BinOp::Lt) => pick(spv::S_LESS, spv::U_LESS),
+            (Scalar::Int(_), BinOp::LtEq) => pick(spv::S_LESS_EQUAL, spv::U_LESS_EQUAL),
+            (Scalar::Int(_), BinOp::Gt) => pick(spv::S_GREATER, spv::U_GREATER),
+            (Scalar::Int(_), BinOp::GtEq) => pick(spv::S_GREATER_EQUAL, spv::U_GREATER_EQUAL),
+            _ => return Err(format!("`{op:?}` on its operands")),
+        };
+        let bool = self.m.out.held(Scalar::Bool);
+        Ok(self.value(ins, bool, &[a, b]))
+    }
+
     /// `a op b` on `Float32`: the operations `vyrn_lower::verdict` admits, each rounded alone.
     fn float_binary(&mut self, op: BinOp, a: u32, b: u32) -> Result<(u32, Scalar), String> {
-        let (ins, s) = match op {
-            BinOp::Add => (spv::F_ADD, Scalar::Float32),
-            BinOp::Sub => (spv::F_SUB, Scalar::Float32),
-            BinOp::Mul => (spv::F_MUL, Scalar::Float32),
-            BinOp::Eq => (spv::F_EQUAL, Scalar::Bool),
-            BinOp::NotEq => (spv::F_UNORDERED_NOT_EQUAL, Scalar::Bool),
-            BinOp::Lt => (spv::F_LESS, Scalar::Bool),
-            BinOp::LtEq => (spv::F_LESS_EQUAL, Scalar::Bool),
-            BinOp::Gt => (spv::F_GREATER, Scalar::Bool),
-            BinOp::GtEq => (spv::F_GREATER_EQUAL, Scalar::Bool),
+        let ins = match op {
+            BinOp::Add => spv::F_ADD,
+            BinOp::Sub => spv::F_SUB,
+            BinOp::Mul => spv::F_MUL,
+            BinOp::Div => {
+                return Err("a division of `Float32`, which a GPU rounds in its own way".into())
+            }
             _ => return Err(format!("`{op:?}` on a `Float32`")),
         };
-        let ty = self.m.out.held(s);
+        let ty = self.m.out.held(Scalar::Float32);
         let v = self.value(ins, ty, &[a, b]);
-        if s == Scalar::Float32 {
-            self.m.out.decorate(v, &[spv::NO_CONTRACTION]);
-        }
-        Ok((v, s))
+        self.m.out.decorate(v, &[spv::NO_CONTRACTION]);
+        Ok((v, Scalar::Float32))
+    }
+
+    /// `a op b` over the bits: a device may take a subnormal operand of a float comparison as
+    /// zero. A magnitude with its sign orders as the float does, and one past infinity's is NaN.
+    fn float_order(&mut self, op: BinOp, a: u32, b: u32) -> Result<u32, String> {
+        let ins = match op {
+            BinOp::Eq | BinOp::NotEq => spv::I_EQUAL,
+            BinOp::Lt => spv::S_LESS,
+            BinOp::LtEq => spv::S_LESS_EQUAL,
+            BinOp::Gt => spv::S_GREATER,
+            BinOp::GtEq => spv::S_GREATER_EQUAL,
+            _ => return Err(format!("`{op:?}` on a `Float32`")),
+        };
+        let bits = Num {
+            signed: true,
+            ..INDEX
+        };
+        let (int, bool) = (
+            self.m.out.held(Scalar::Int(bits)),
+            self.m.out.held(Scalar::Bool),
+        );
+        let top = self.m.out.number(bits, 31);
+        let rest = self.m.out.number(bits, i32::MAX.into());
+        let infinity = self.m.out.number(bits, f32::INFINITY.to_bits().into());
+        let mut ordered = |v| {
+            let word = self.value(spv::BITCAST, int, &[v]);
+            let magnitude = self.value(spv::BIT_AND, int, &[word, rest]);
+            let sign = self.value(spv::SHIFT_RIGHT_ARITHMETIC, int, &[word, top]);
+            let flipped = self.value(spv::BIT_XOR, int, &[magnitude, sign]);
+            let order = self.value(spv::I_SUB, int, &[flipped, sign]);
+            (
+                order,
+                self.value(spv::S_LESS_EQUAL, bool, &[magnitude, infinity]),
+            )
+        };
+        let ((a, number_a), (b, number_b)) = (ordered(a), ordered(b));
+        let holds = self.value(ins, bool, &[a, b]);
+        let numbers = self.value(spv::LOGICAL_AND, bool, &[number_a, number_b]);
+        let v = self.value(spv::LOGICAL_AND, bool, &[holds, numbers]);
+        Ok(match op {
+            BinOp::NotEq => self.value(spv::LOGICAL_NOT, bool, &[v]),
+            _ => v,
+        })
     }
 
     /// `a % b` with the sign of `a`, over the magnitudes: Vulkan leaves `OpSRem` undefined where
@@ -1219,6 +1560,9 @@ impl<'m, 'p> Frame<'m, 'p> {
     }
 
     fn stmt(&mut self, s: &'p St) -> Result<bool, String> {
+        if let (Some(at), Some(line)) = (self.m.path.last_mut(), line_of(s, self.of)) {
+            at.2 = line;
+        }
         match s {
             St::Let(n, rhs) => {
                 let borrowed = match rhs {
@@ -1245,11 +1589,20 @@ impl<'m, 'p> Frame<'m, 'p> {
                 self.ins(spv::STORE, &[var, v]);
             }
             St::Store { .. } => return Err("a store into a part of a value".into()),
-            // A kernel's names own no heap, and its checks are proved.
+            St::Check(c) if c.runs() => self.check(&c.guard)?,
+            // A kernel's names own no heap.
             St::Drop(..) | St::Row { .. } | St::Check(_) => {}
+            // The trap after it fails the lane, and the CPU prints the message.
+            St::Do {
+                rhs: Rhs::Call { callee, .. },
+                ..
+            } if vyrn_frontend::ast::is_panic(callee) => {}
             St::Do { rhs, .. } => {
                 if !self.m.erased.erases(self.m.world, s) {
-                    self.rhs(rhs)?;
+                    match rhs {
+                        Rhs::Call { .. } => _ = self.call(rhs)?,
+                        rhs => _ = self.rhs(rhs)?,
+                    }
                 }
             }
             St::Block { body, .. } => return self.stmts(body),
@@ -1300,14 +1653,20 @@ impl<'m, 'p> Frame<'m, 'p> {
                 return Ok(false);
             }
             St::Return { value: Some(v), .. } => {
-                let result = self.body()?.1;
+                let result = self.body()?.1.ok_or("a value nothing returns")?;
                 let v = self.val(v, result)?;
                 self.ins(spv::RETURN_VALUE, &[v]);
                 return Ok(false);
             }
-            St::Return { value: None, .. } => return Err("a `return` with no value".into()),
+            St::Return { value: None, .. } => {
+                self.ins(spv::RETURN, &[]);
+                return Ok(false);
+            }
             St::Switch { .. } => return Err("a `match`".into()),
-            St::Trap => return Err("a trap".into()),
+            St::Trap => {
+                self.fail()?;
+                return Ok(false);
+            }
         }
         Ok(true)
     }
@@ -1319,5 +1678,37 @@ impl<'m, 'p> Frame<'m, 'p> {
             self.ins(spv::UNREACHABLE, &[]);
         }
         goes
+    }
+}
+
+/// The source line of the row `s` of the body `of` has; `None` for a row without one.
+fn line_of(s: &St, of: Option<(&Body, Option<Scalar>)>) -> Option<usize> {
+    verdict::line_of(s, of?.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The host's C states each number a module is written by a second time.
+    #[test]
+    fn the_host_reads_the_numbers_a_module_is_written_by() {
+        let stated = |name: &str| {
+            (include_str!("gpu.h").lines())
+                .find_map(|l| {
+                    l.strip_prefix("#define ")?
+                        .strip_prefix(name)?
+                        .strip_prefix(' ')
+                })
+                .unwrap_or_else(|| panic!("gpu.h defines no `{name}`"))
+        };
+        assert_eq!(stated("VYRN_ENTRY"), format!("{ENTRY:?}"));
+        assert_eq!(stated("VYRN_NATIVE"), format!("{NATIVE:?}"));
+        assert_eq!(stated("VYRN_ROW"), format!("{ROW}u"));
+        let controls = ["VYRN_DENORM_PRESERVE", "VYRN_ROUND_RTE", "VYRN_SIGNED_ZERO"];
+        for (name, (capability, mode)) in controls.iter().zip(FLOAT_CONTROLS) {
+            assert_eq!(stated(name), capability.to_string(), "{name}");
+            assert_eq!(stated(&format!("{name}_MODE")), mode.to_string(), "{name}");
+        }
     }
 }

@@ -1328,6 +1328,33 @@ theorem runs(w: World, p: Step) where honest(w) ==> sound(w, p) {
     }
 }
 
+/// Whether a run ended in no trap: at an end, or short of turns.
+fn untrapped(o: Outcome) -> Prop {
+    return match o {
+        Trap => false,
+        Out => true,
+        Done(g, t) => true,
+    }
+}
+
+theorem endsUntrapped(o: Outcome, q: Posts) where ends(o, q) ==> untrapped(o) {
+    cases o {
+        Done(g, t) => intro(h) simp(untrapped),
+        Trap => simp(ends, untrapped),
+        Out => intro(h) simp(untrapped),
+    }
+}
+
+/// A body whose checks `wp` admits never traps, however long it runs: what
+/// the kernel is asked of a body whose removed checks a build leaves out.
+theorem trapFree(w: World, p: Step, q: Posts, s: State, f: Nat) where honest(w) ==> wp(w, p, q, s) ==> untrapped(outcomeOf(w, p, s, f)) {
+    intro(h, k)
+    apply endsUntrapped
+    apply runs
+    exact h
+    exact k
+}
+
 theorem noneBelow(n: Nat, p: Prop) where n < 0 ==> p {
     cases n {
         Zero => simp(Nat.less),

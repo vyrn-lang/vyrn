@@ -177,9 +177,19 @@ pub type StateCallees = HashMap<FnId, StateRow>;
 /// globals it may store into.
 pub type StateRow = Vec<(crate::ast::Name, Vec<String>)>;
 
-/// One edge release: the name, the edge, and the holes the release walks
-/// around, spelled relative to the name (`Elem.1`).
-pub type EdgeRow = (String, u32, Vec<String>);
+/// One edge release.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EdgeRow {
+    /// The name as the source spells it, with a sub-place after it: `d.line`.
+    pub name: String,
+    /// Which binding of that name ([`crate::core::NameInfo::hides`]): an arm's
+    /// binder may hide the one the edge owes.
+    pub hides: u32,
+    pub edge: u32,
+    /// The holes the release walks around, spelled relative to the name
+    /// (`Elem.1`).
+    pub holes: Vec<String>,
+}
 
 /// The kernel's placement over a first build. The first build states no
 /// release the kernel has not judged owed, so the judgment reports every one.

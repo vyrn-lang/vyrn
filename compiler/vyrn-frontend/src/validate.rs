@@ -32,12 +32,10 @@ pub fn required<'t>(
     types: &'t HashMap<String, TypeDecl>,
 ) -> Option<&'t TypeDecl> {
     let Type::Named(n) = to else { return None };
+    let decl = of(types.get(n.as_str()))?;
     let member =
         || crate::types::union_of(to, types).is_some() && crate::types::assignable(from, to, types);
-    if from == to || member() {
-        return None;
-    }
-    of(types.get(n.as_str()))
+    (from != to && !member()).then_some(decl)
 }
 
 /// The checker's verdict on a constant crossing into `decl`:

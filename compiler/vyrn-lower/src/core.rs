@@ -27,7 +27,7 @@ use vyrn_frontend::diagnostics::{Diagnostic, Fix};
 use vyrn_frontend::effects::Walked;
 use vyrn_frontend::layout;
 use vyrn_frontend::movecheck::{Judgment, JudgmentKey, Refusal};
-use vyrn_frontend::own::{Bucket, DropKind, Exit, Linear, MemoryRow, Ownership, Release};
+use vyrn_frontend::own::{Bucket, DropKind, EdgeRow, Exit, Linear, MemoryRow, Ownership, Release};
 use vyrn_frontend::prelude;
 pub use vyrn_frontend::prelude::Spec;
 use vyrn_frontend::prelude::{Operator, Role};
@@ -1232,14 +1232,18 @@ fn fields_of(t: &Type, decls: &HashMap<String, TypeDecl>) -> Option<Vec<(String,
 /// [`Builder::fit`]'s rebuild: `from` has more fields. The checker admits
 /// `to`'s fields as a subset of `from`'s, and two records of one field set
 /// share a layout, so a field count tells the two apart. Width applies at
-/// the top of a value only, so no field of either needs a rebuild.
+/// the top of a value only, so no field of either needs a rebuild. A record
+/// with a rule is one its literal checked, so any other record is rebuilt as
+/// that literal.
 fn wider(from: &Type, to: &Type, decls: &HashMap<String, TypeDecl>) -> bool {
     use vyrn_frontend::types::record_fields;
     if from == to {
         return false;
     }
     match (record_fields(from, decls), record_fields(to, decls)) {
-        (Some(ff), Some(tf)) => ff.len() != tf.len(),
+        (Some(ff), Some(tf)) => {
+            ff.len() != tf.len() || vyrn_frontend::validate::required(from, to, decls).is_some()
+        }
         _ => false,
     }
 }
@@ -1490,7 +1494,7 @@ fn seeded<'a>(
                 b.body.names[n.index()].mutable = p.capability == Capability::Modify;
                 b.body.names[n.index()].most = p.most();
                 b.body.names[n.index()].binder = Spelled::binder(p.line, p.col, &p.name);
-                b.frame.scope.push((p.name.to_string(), n));
+                b.enter(p.name.to_string(), n);
                 b.keyed(n, p.id());
                 b.body.params.push(n);
             }
@@ -1509,7 +1513,7 @@ fn seeded<'a>(
                         _ => Type::Int,
                     };
                     let n = b.name(&tp.name, ty, false, f.line);
-                    b.frame.scope.push((tp.name.clone(), n));
+                    b.enter(tp.name.clone(), n);
                     b.body.params.push(n);
                     let types = b.proto.types();
                     let pred = (tp.refined.as_ref()).and_then(|r| types.get(r)?.predicate.as_ref());
@@ -1726,7 +1730,7 @@ fn seeded<'a>(
             b.closed = binds.is_some();
             for (name, ty) in binds.unwrap_or_default() {
                 let n = b.name(name, ty.clone(), false, e.line());
-                b.frame.scope.push((name.clone(), n));
+                b.enter(name.clone(), n);
                 b.body.params.push(n);
             }
             // A gap under a refusal the builder states is that refusal, as in
@@ -2120,6 +2124,7 @@ impl<'a> Builder<'a> {
         let (heap, linear, runs) = self.proto.name_facts(&ty, self.names);
         self.body.names.push(NameInfo {
             source: source.into(),
+            hides: 0,
             ty,
             releases,
             heap,
@@ -2758,7 +2763,7 @@ impl<'a> Builder<'a> {
                 let place = self.place(&p.place, &mut hit)?;
                 let n = self.name(bind.name.as_str(), ty, false, line);
                 hit.push(St::Let(n, Rhs::Read(place)));
-                self.frame.scope.push((bind.name.clone(), n));
+                self.enter(bind.name.clone(), n);
             }
         }
         self.block(then_block, &mut hit)?;
@@ -2811,11 +2816,28 @@ impl<'a> Builder<'a> {
     /// The validated type the value `e` of `from` crosses into at a
     /// destination of `to`, where the core states the crossing as `to`'s
     /// constructor (`validate::required`). A borrowed heap value is left out:
-    /// the constructor would take what a plain binding borrows.
+    /// the constructor would take what a plain binding borrows. So is a
+    /// record, which crosses as a literal of `to` ([`Builder::fit`]).
     fn checked(&self, from: &Type, to: &Type, e: &Expr) -> Option<String> {
         vyrn_frontend::validate::required(from, to, self.proto.types())
+            .filter(|d| !matches!(d.base, Type::Record(_)))
             .filter(|_| !(self.owns(from) && (is_place_read(e) || self.lends(e))))
             .map(|d| d.name.clone())
+    }
+
+    /// The constructor of the validated type `to` over name `n`, which checks
+    /// the type's rule.
+    fn constructed(to: &TypeDecl, n: Name) -> Rhs {
+        Rhs::Call {
+            callee: to.name.clone(),
+            args: vec![(Arg::Val(Val::Name(n)), Capability::Consume)],
+            write_back: false,
+            kind: Callee::Named,
+            ret: Some(Type::Named(to.name.as_str().into())),
+            solved: Vec::new(),
+            targets: Vec::new(),
+            awaits: None,
+        }
     }
 
     /// Whether the checker proved `e` a value of `to`
@@ -2831,24 +2853,24 @@ impl<'a> Builder<'a> {
         vyrn_frontend::validate::proven(e, to, self.proto.types(), &resolve)
     }
 
-    /// [`Builder::checked`] where the checker proved the crossing.
-    fn proven_crossing(&self, e: &Expr, to: &Type) -> Option<String> {
+    /// [`Builder::checked`] of `e` at its own type.
+    fn crossing(&self, e: &Expr, to: &Type) -> Option<String> {
         let from = self.ty_of(e).ok()?;
-        self.checked(&from, to, e).filter(|_| self.proven(e, to))
+        self.checked(&from, to, e)
     }
 
-    /// The value `e` takes at a destination of `to`: where the checker proved
-    /// the crossing ([`Builder::proven_crossing`]), the validated type's
-    /// constructor bound to a temporary; otherwise `e`'s own value, whose
-    /// check the emitter runs. `to` is `None` where the builder knows no type.
-    fn proven_val(
+    /// The value `e` takes at a destination of `to`: where it crosses into a
+    /// validated type ([`Builder::crossing`]), the type's constructor bound to
+    /// a temporary; otherwise `e`'s own value, as the destination holds it
+    /// ([`Builder::fit`]). `to` is `None` where the builder knows no type.
+    fn val_at(
         &mut self,
         e: &'a Expr,
         to: Option<&Type>,
         line: usize,
         out: &mut Vec<St>,
     ) -> Result<Val, Gap> {
-        match to.and_then(|to| self.proven_crossing(e, to)) {
+        match to.and_then(|to| self.crossing(e, to)) {
             Some(t) => Ok(Val::Name(self.checked_temp(&t, e, line, out)?)),
             None => {
                 let v = self.val(e, out)?;
@@ -2862,8 +2884,9 @@ impl<'a> Builder<'a> {
     /// is released around the holes, so its extra fields are freed.
     ///
     /// A borrowed crossing is the emitter's view (`vyrn_codegen::Rung::Rebuild`),
-    /// which copies the fields and owns nothing. A validated `to` is its
-    /// constructor's ([`Builder::checked`]).
+    /// which copies the fields and owns nothing. A value crossing into a
+    /// validated `to` is its constructor's, but a borrowed heap value, which
+    /// the constructor would take, keeps the check the emitter runs.
     fn fit(
         &mut self,
         v: Val,
@@ -2880,7 +2903,19 @@ impl<'a> Builder<'a> {
             return Ok(Val::Name(r));
         }
         let from = &self.body.names[n.index()].ty;
-        if !wider(from, to, decls) || vyrn_frontend::validate::required(from, to, decls).is_some() {
+        let ruled = vyrn_frontend::validate::required(from, to, decls);
+        if let Some(d) = ruled.filter(|d| !matches!(d.base, Type::Record(_))) {
+            if self.owns(from) && self.body.names[n.index()].borrow {
+                return Ok(v);
+            }
+            let r = self.temp(to.clone(), line);
+            self.bind(r, Self::constructed(d, n), out);
+            if let Some(h) = self.frame.held.iter_mut().find(|h| **h == n) {
+                *h = r;
+            }
+            return Ok(Val::Name(r));
+        }
+        if !wider(from, to, decls) {
             return Ok(v);
         }
         let from = from.clone();
@@ -2902,6 +2937,7 @@ impl<'a> Builder<'a> {
                 line,
             );
         }
+        let rule = ruled.map(|d| d.name.clone());
         let mut parts = Vec::new();
         for (f, _) in &tf {
             let Some((_, gty)) = ff.iter().find(|(g, _)| g == f) else {
@@ -2928,6 +2964,7 @@ impl<'a> Builder<'a> {
             r,
             Rhs::Make(Ctor::Record(spelled.to_string(), fields), parts),
         ));
+        out.extend(rule.map(|to| rule_check(to, r, line)));
         if owns {
             let holes = taken.iter().map(|f| format!(".{f}")).collect();
             out.push(St::Drop(n, Site::None, 0, Some(holes)));
@@ -3246,11 +3283,24 @@ impl<'a> Builder<'a> {
     }
 
     fn lookup(&self, name: &str) -> Option<Name> {
-        self.frame
-            .scope
-            .iter()
-            .rev()
-            .find(|(n, _)| n == name)
+        self.bound_as(name).next_back()
+    }
+
+    /// Puts `n` in scope as `name`, hiding each name of that spelling.
+    fn enter(&mut self, name: String, n: Name) {
+        let hides = self.bound_as(&name).count() as u32;
+        let info = &mut self.body.names[n.index()];
+        // An `as` name is a second spelling of a binding, which keeps its own.
+        if info.source == name {
+            info.hides = hides;
+        }
+        self.frame.scope.push((name, n));
+    }
+
+    /// The names in scope that the source spells `name`, outermost first.
+    fn bound_as<'s>(&'s self, name: &'s str) -> impl DoubleEndedIterator<Item = Name> + 's {
+        (self.frame.scope.iter())
+            .filter(move |(n, _)| n == name)
             .map(|(_, i)| *i)
     }
 
@@ -3287,19 +3337,10 @@ impl<'a> Builder<'a> {
         let Some(d) = ruled else {
             return Rhs::Prim(op, vals, ret);
         };
-        let (callee, base) = (d.name.clone(), d.base.clone());
+        let base = d.base.clone();
         let t = self.temp(base.clone(), line);
         self.bind(t, Rhs::Prim(op, vals, Some(base)), out);
-        Rhs::Call {
-            callee,
-            args: vec![(Arg::Val(Val::Name(t)), Capability::Consume)],
-            write_back: false,
-            kind: Callee::Named,
-            ret,
-            solved: Vec::new(),
-            targets: Vec::new(),
-            awaits: None,
-        }
+        Self::constructed(d, t)
     }
 
     fn ty_of(&self, e: &Expr) -> Result<Cow<'a, Type>, Gap> {
@@ -3740,7 +3781,7 @@ impl<'a> Builder<'a> {
         {
             let n = self.name(name, Type::Err, false, *line);
             self.body.names[n.index()].mutable = *mutable;
-            self.frame.scope.push((name.clone(), n));
+            self.enter(name.clone(), n);
         }
     }
 
@@ -4107,7 +4148,7 @@ impl<'a> Builder<'a> {
             self.release_receiver(read, out, true);
             self.drop_since(mark, out);
             self.grows(n, name);
-            self.frame.scope.push((name.to_string(), n));
+            self.enter(name.to_string(), n);
             self.keyed_binding(n, s, value);
             return Ok(());
         }
@@ -4186,7 +4227,7 @@ impl<'a> Builder<'a> {
             self.release_receiver(value, out, false);
         }
         self.grows(n, name);
-        self.frame.scope.push((name.to_string(), n));
+        self.enter(name.to_string(), n);
         self.keyed_binding(n, s, value);
         Ok(())
     }
@@ -4436,7 +4477,7 @@ impl<'a> Builder<'a> {
                     }
                 }
                 let v = match (value, self.frame.ret.clone()) {
-                    (Some(e), Some(r)) => Some(self.proven_val(e, Some(&r), *line, out)?),
+                    (Some(e), Some(r)) => Some(self.val_at(e, Some(&r), *line, out)?),
                     (Some(e), None) => Some(self.val(e, out)?),
                     (None, _) => None,
                 };
@@ -4791,7 +4832,7 @@ impl<'a> Builder<'a> {
                     self.step(i, &mut head);
                 }
                 let mark = self.frame.scope.len();
-                self.frame.scope.push((var.clone(), x));
+                self.enter(var.clone(), x);
                 self.frame.walks.push(unreached);
                 let r = self.block_with(body, head, &mut l);
                 self.frame.walks.pop();
@@ -5119,16 +5160,16 @@ impl<'a> Builder<'a> {
         let Some(ers) = self.own.placed.edges.get(&join).cloned() else {
             return Ok(());
         };
-        for (name, e, holes) in &ers {
-            if *e != edge {
-                continue;
-            }
+        for row in ers.iter().filter(|r| r.edge == edge) {
+            let EdgeRow { name, holes, .. } = row;
             // `d.line`: a sub-place the other edge took, released on this one
             // as a take into a temporary dropped at once, so the kernel sees
             // the hole.
             let mut parts = name.split('.');
             let root = parts.next().unwrap_or_default();
-            let Some(n) = self.lookup(root) else {
+            // The innermost of the spelling may be the arm's own binder.
+            let owed = |n: &Name| self.body.names[n.index()].hides == row.hides;
+            let Some(n) = self.bound_as(root).find(owed) else {
                 return gap_d("an edge release of a name out of scope", name, 0);
             };
             let mut place = Place::Name(n);
@@ -5147,9 +5188,10 @@ impl<'a> Builder<'a> {
                 out.push(St::Let(t, Rhs::Take(place)));
                 out.push(St::Drop(t, at, 0, None));
             } else {
-                let holes =
-                    (!holes.is_empty()).then(|| holes.iter().map(|h| format!(".{h}")).collect());
-                out.push(St::Drop(n, at, 0, holes));
+                // The row's own set, even when empty: the name's is what some
+                // other edge took.
+                let holes = holes.iter().map(|h| format!(".{h}")).collect();
+                out.push(St::Drop(n, at, 0, Some(holes)));
             }
         }
         Ok(())
@@ -5172,7 +5214,7 @@ impl<'a> Builder<'a> {
         self.field_store(&base.1, quoted, field, value, line)?;
         let (base, bty) = base;
         let fty = self.field_ty(&bty, field, line)?;
-        let v = self.proven_val(value, Some(&fty), line, out)?;
+        let v = self.val_at(value, Some(&fty), line, out)?;
         let releases = self.own.placed.stores.contains_key(&sid);
         out.push(St::Store {
             place: Place::Field(Box::new(base), field.to_string()),
@@ -5772,7 +5814,7 @@ impl<'a> Builder<'a> {
         let mut head = vec![St::Let(x, Rhs::Val(Val::Name(i)))];
         self.step(i, &mut head);
         let mark = self.frame.scope.len();
-        self.frame.scope.push((var.to_string(), x));
+        self.enter(var.to_string(), x);
         self.frame.walks.push(None);
         let r = self.block_with(body, head, &mut l);
         self.frame.walks.pop();
@@ -6463,7 +6505,7 @@ impl<'a> Builder<'a> {
             // `_` never enters the scope, but its payload is real and a
             // consumed scrutinee's arm still owes its release.
             if name != "_" {
-                self.frame.scope.push((name, n));
+                self.enter(name, n);
             }
             binds.push(n);
         }
@@ -6475,7 +6517,7 @@ impl<'a> Builder<'a> {
         for (b, of) in alias {
             let n = self.lookup(of).expect("an alias names a payload");
             self.body.names[n.index()].path = Some(b.name.clone());
-            self.frame.scope.push((b.name.clone(), n));
+            self.enter(b.name.clone(), n);
         }
     }
 
@@ -6754,17 +6796,23 @@ impl<'a> Builder<'a> {
         if !self.ty_of(value).is_ok_and(|t| self.proto.owns_heap(&t)) {
             return false;
         }
-        self.read_only_mentions(value, name)
+        self.read_only_mentions(value, name, false)
     }
 
     /// Whether every mention of `root` in `e` is a read that cannot hand
-    /// `root`'s own storage back.
-    fn read_only_mentions(&self, e: &Expr, root: &str) -> bool {
+    /// `root`'s own storage back, or moves a part of the place out, which the
+    /// kernel notes as a hole of the old value. With `part`, `root` is a payload
+    /// name of a `match` on the place, itself such a part.
+    fn read_only_mentions(&self, e: &Expr, root: &str, part: bool) -> bool {
         use vyrn_frontend::movecheck as mc;
         if !vyrn_frontend::ast::mentions_place(e, root) {
             return true;
         }
         let read = match e {
+            Expr::Var { .. } => part,
+            Expr::Consume { place, .. } => {
+                reads_of(place, root) && (part || !matches!(**place, Expr::Var { .. }))
+            }
             // A call that forwards none of its arguments builds its result
             // afresh (`xs[j].copy()`), whatever it reads.
             Expr::Call { name, .. }
@@ -6778,7 +6826,7 @@ impl<'a> Builder<'a> {
             }
             Expr::Call { name, args, .. } => args.iter().all(|a| {
                 if !reads_of(a, root) {
-                    return self.read_only_mentions(a, root);
+                    return self.read_only_mentions(a, root, part);
                 }
                 self.calls_value(name)
                     || self.declares(name)
@@ -6791,22 +6839,25 @@ impl<'a> Builder<'a> {
                 let reads = prelude::operator(Sign::Bin(*op)).is_some();
                 [lhs, rhs]
                     .into_iter()
-                    .all(|x| reads && reads_of(x, root) || self.read_only_mentions(x, root))
+                    .all(|x| reads && reads_of(x, root) || self.read_only_mentions(x, root, part))
             }
             Expr::Unary { op, expr, .. } => {
                 prelude::operator(Sign::Un(*op)).is_some() && reads_of(expr, root)
-                    || self.read_only_mentions(expr, root)
+                    || self.read_only_mentions(expr, root, part)
             }
-            Expr::StructLit { fields, .. } => {
-                fields.iter().all(|(_, v)| self.read_only_mentions(v, root))
-            }
+            Expr::StructLit { fields, .. } => fields
+                .iter()
+                .all(|(_, v)| self.read_only_mentions(v, root, part)),
             Expr::ArrayLit { elems, .. } | Expr::TryConstruct { args: elems, .. } => {
-                elems.iter().all(|v| self.read_only_mentions(v, root))
+                elems.iter().all(|v| self.read_only_mentions(v, root, part))
             }
-            Expr::MapLit { entries, .. } => (entries.iter())
-                .all(|(k, v)| [k, v].into_iter().all(|v| self.read_only_mentions(v, root))),
+            Expr::MapLit { entries, .. } => (entries.iter()).all(|(k, v)| {
+                [k, v]
+                    .into_iter()
+                    .all(|v| self.read_only_mentions(v, root, part))
+            }),
             // What a call answers inside its `Ok` or `Some`.
-            Expr::Try { expr, .. } => self.read_only_mentions(expr, root),
+            Expr::Try { expr, .. } => self.read_only_mentions(expr, root, part),
             Expr::IfExpr {
                 cond,
                 then_branch,
@@ -6815,21 +6866,22 @@ impl<'a> Builder<'a> {
             } => [Some(cond), Some(then_branch), else_branch.as_ref()]
                 .into_iter()
                 .flatten()
-                .all(|v| self.read_only_mentions(v, root)),
+                .all(|v| self.read_only_mentions(v, root, part)),
             // A payload name of a `match` on the place is a part of it.
             Expr::Match {
                 scrutinee, arms, ..
             } => {
                 let of_root = reads_of(scrutinee, root);
-                (of_root || self.read_only_mentions(scrutinee, root))
+                (of_root || self.read_only_mentions(scrutinee, root, part))
                     && arms.iter().all(|arm| {
                         let Some(v) = arm.body.as_expr() else {
                             return false;
                         };
                         let alias = arm.alias.iter().map(|(b, _)| b);
                         let mut parts = arm.pattern.binders().iter().chain(alias);
-                        self.read_only_mentions(v, root)
-                            && (!of_root || parts.all(|b| self.read_only_mentions(v, &b.name)))
+                        self.read_only_mentions(v, root, part)
+                            && (!of_root
+                                || parts.all(|b| self.read_only_mentions(v, &b.name, true)))
                     })
             }
             _ => false,
@@ -6876,7 +6928,7 @@ impl<'a> Builder<'a> {
         for (f, a) in fields {
             let at = vyrn_frontend::types::stored_at(&of, f, self.proto.types());
             if let Some(k) = at {
-                args[k] = held(self.proven_val(a, Some(&case[k]), line, out)?);
+                args[k] = held(self.val_at(a, Some(&case[k]), line, out)?);
             }
         }
         Ok(case_value(name, args, to))
@@ -7738,13 +7790,13 @@ impl<'a> Builder<'a> {
             self.body.names[m.index()].most = most;
             // A capture is the enclosing frame's; the kernel refuses a take.
             self.body.names[m.index()].borrow_kind = Some(BorrowKind::Capture);
-            self.frame.scope.push((source, m));
+            self.enter(source, m);
             self.body.params.push(m);
         }
         for (p, pt) in params.iter().zip(ptys) {
             let m = self.name(&p.name, pt, false, *line);
             self.body.names[m.index()].borrow_kind = param_borrow(Capability::Read, &p.name, true);
-            self.frame.scope.push((p.name.clone(), m));
+            self.enter(p.name.clone(), m);
             self.body.params.push(m);
         }
         let mut stmts = Vec::new();
@@ -8696,7 +8748,7 @@ impl<'a> Builder<'a> {
                     .and_then(|t| self.elem_ty(&t, *line).ok());
                 let mut vs = Vec::new();
                 for a in elems {
-                    vs.push(self.proven_val(a, ety.as_ref(), *line, out)?);
+                    vs.push(self.val_at(a, ety.as_ref(), *line, out)?);
                 }
                 Ok(Rhs::Make(Ctor::Array, vs))
             }
@@ -8716,7 +8768,7 @@ impl<'a> Builder<'a> {
                 let mut vs = Vec::new();
                 for (f, a) in fields {
                     let fty = ty.as_ref().and_then(|t| self.field_ty(t, f, *line).ok());
-                    vs.push(self.proven_val(a, fty.as_ref(), *line, out)?);
+                    vs.push(self.val_at(a, fty.as_ref(), *line, out)?);
                 }
                 let to = Type::Named(name.clone().into());
                 if self
@@ -8752,8 +8804,8 @@ impl<'a> Builder<'a> {
                 };
                 let mut vs = Vec::new();
                 for (k, v) in entries {
-                    vs.push(self.proven_val(k, kty.as_ref(), *line, out)?);
-                    vs.push(self.proven_val(v, vty.as_ref(), *line, out)?);
+                    vs.push(self.val_at(k, kty.as_ref(), *line, out)?);
+                    vs.push(self.val_at(v, vty.as_ref(), *line, out)?);
                 }
                 Ok(Rhs::Make(Ctor::Map, vs))
             }
@@ -9278,7 +9330,15 @@ impl<'a> Builder<'a> {
             _ => {
                 let v = self.val(e, out)?;
                 match v {
-                    Val::Name(t) => {
+                    Val::Name(mut t) => {
+                        // `(consume s).n`: the receiver is a value of its own.
+                        // `s` may be stored to again, and then owes a release
+                        // the receiver's would stand for.
+                        if self.body.names[t.index()].binding.is_some() {
+                            let taken = self.temp(self.ty_of(e)?.into_owned(), e.line());
+                            out.push(St::Let(taken, Rhs::Val(v)));
+                            t = taken;
+                        }
                         if self.body.names[t.index()].releases {
                             self.frame.pending_receiver = Some((t, e.id(), mallocs(e)));
                         }
@@ -9741,7 +9801,7 @@ impl<'a> Builder<'a> {
             _ => None,
         };
         let bound = match (kind, &method) {
-            (Callee::Fn(_), _) => self.targets_of(name, args),
+            (Callee::Fn(_) | Callee::Builtin, _) => self.targets_of(name, args),
             (Callee::Method, Some((_, f, _))) => self.targets_of(f, args),
             _ => Vec::new(),
         };
@@ -9836,10 +9896,8 @@ impl<'a> Builder<'a> {
                 vs.push((Arg::Place(at.0), *cap));
                 continue;
             }
-            let proven = param_ty(k).and_then(|to| self.proven_crossing(a, to));
-            let v = if let Some(to) = proven {
-                // A proven crossing is the constructor row, so no reader
-                // checks it again.
+            let crossing = param_ty(k).and_then(|to| self.crossing(a, to));
+            let v = if let Some(to) = crossing {
                 let t = self.checked_temp(&to, a, line, out)?;
                 if self.arg_released(a, t, name, of, k) {
                     self.body.names[t.index()].arg_drop = Some(a.id());
@@ -9867,7 +9925,19 @@ impl<'a> Builder<'a> {
                     }
                 }
             } else {
-                self.read_at(a, out, Some((name, of, k)))?
+                let v = self.read_at(a, out, Some((name, of, k)))?;
+                // A borrow keeps the check the emitter runs, and a member of
+                // a union its view.
+                let ruled = |n: &Name, to: &&Type| {
+                    let from = &self.body.names[n.index()].ty;
+                    let decls = self.proto.types();
+                    vyrn_frontend::validate::required(from, to, decls).is_some() && !self.owns(from)
+                };
+                let to = match &v {
+                    Val::Name(n) => param_ty(k).filter(|to| ruled(n, to)),
+                    Val::Lit(_) => None,
+                };
+                self.fit(v, to, line, out)?
             };
             self.frame.call_keeps = None;
             if let Val::Name(t) = v {
@@ -9935,17 +10005,26 @@ impl<'a> Builder<'a> {
         })
     }
 
-    /// The type of the slot argument `k` of the builtin `name` fills with the
-    /// record `v`, under the type arguments its receiver solves: `T` of
-    /// `xs.push(v)` is the element type of `xs`. `None` where `v` is no
-    /// record, which [`Builder::fit`] leaves as it is.
+    /// The type of the slot argument `k` of the builtin `name` fills, under
+    /// the type arguments its receiver solves: `T` of `xs.push(v)` is the
+    /// element type of `xs`. `None` where [`Builder::fit`] leaves `v` as it
+    /// is: a literal, or no record at a receiver whose type names no rule.
     fn builtin_slot(&self, name: &str, args: &[Expr], k: usize, v: &Val) -> Option<Type> {
+        use vyrn_frontend::types::{record_fields, walk_type};
         let Val::Name(n) = v else {
             return None;
         };
-        vyrn_frontend::types::record_fields(&self.body.names[n.index()].ty, self.proto.types())?;
-        let sig = prelude::signature(name)?;
+        let decls = self.proto.types();
         let recv = self.ty_of(args.first()?).ok()?;
+        let mut ruled = false;
+        walk_type(&recv, &mut |t| {
+            ruled |= matches!(t, Type::Named(n)
+                if decls.get(n.as_str()).is_some_and(|d| d.predicate.is_some()));
+        });
+        if !ruled {
+            record_fields(&self.body.names[n.index()].ty, decls)?;
+        }
+        let sig = prelude::signature(name)?;
         let mut subst = HashMap::new();
         vyrn_frontend::types::solve_param(&sig.params.first()?.ty, &recv, &mut subst);
         Some(vyrn_frontend::types::substitute(
@@ -10041,7 +10120,8 @@ impl<'a> Builder<'a> {
     /// callee takes no function. A parameter is `fn`-typed as written; one of
     /// an alias type takes a stored value.
     fn targets_of(&self, name: &str, args: &[Expr]) -> Vec<Option<Target>> {
-        let Some((_, f)) = self.declared(name) else {
+        let row = || (self.program.intrinsics().iter()).find(|f| f.name == name);
+        let Some(f) = self.declared(name).map(|(_, f)| f).or_else(row) else {
             return Vec::new();
         };
         if !f.params.iter().any(|p| matches!(p.ty, Type::Fn(..))) {
@@ -10799,6 +10879,17 @@ fn plan_holes(holes: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// Adds `row` to the releases of a join where it has none of the same binding,
+/// sub-place and edge, and says whether it did.
+fn owe_edge(rows: &mut Vec<EdgeRow>, row: EdgeRow) -> bool {
+    let same = |r: &EdgeRow| (&r.name, r.hides, r.edge) == (&row.name, row.hides, row.edge);
+    if rows.iter().any(same) {
+        return false;
+    }
+    rows.push(row);
+    true
+}
+
 /// Folds one frame's statements into the side table. Called after the placer
 /// has added every row, so this is the core the emitters run.
 fn fold_facts(body: &Body, proto: &Owned, out: &mut Facts) {
@@ -10825,14 +10916,17 @@ fn fold_facts(body: &Body, proto: &Owned, out: &mut Facts) {
                     }
                 }
                 Site::Edge(join, edge) => {
-                    let name = body.names[n.index()].source.clone();
-                    let holes = plan_holes(body.drop_holes(*n, holes));
+                    let info = &body.names[n.index()];
+                    let row = EdgeRow {
+                        name: info.source.clone(),
+                        hides: info.hides,
+                        edge: *edge,
+                        holes: plan_holes(body.drop_holes(*n, holes)),
+                    };
                     let rows = out.edges.entry(*join).or_default();
                     // One row per name and edge: a generic instantiated twice
                     // folds the same join twice when the two share a node.
-                    if !rows.iter().any(|(r, e, _)| *r == name && e == edge) {
-                        rows.push((name, *edge, holes));
-                    }
+                    owe_edge(rows, row);
                 }
                 Site::None => {}
             },
@@ -11865,6 +11959,11 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
             for ((job, at), (_, frames)) in served_jobs.clone().zip(served_at).zip(&late) {
                 foreign[*at..*at + frames.len()].fill(lazy(job.module()));
             }
+            let sources = crate::effects::Sources {
+                bodies: refs,
+                foreign: &foreign,
+                decls: own.proto.types(),
+            };
             // The waiting rules and the bounds of `effects` clauses over every frame, built,
             // served or alone. The memo keeps none of their refusals, because they read the
             // judgment.
@@ -11891,7 +11990,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                     for (line, rule) in judged.wait_rules(i, at, &foreign) {
                         say(&mut waiting, line, rule);
                     }
-                    for (line, rule) in judged.bound_rules(i) {
+                    for (line, rule) in judged.bound_rules(i, &sources) {
                         say(&mut bounds, line, rule);
                     }
                 };
@@ -12910,8 +13009,13 @@ fn place_frames(
                 // Keyed by name, so a loop variable qualifies.
                 MissingKind::Edge { edge } => {
                     let rows = own.placed.edges.entry(m.site).or_default();
-                    if !rows.iter().any(|(n, e, _)| *n == info.source && *e == edge) {
-                        rows.push((info.source.clone(), edge, holes));
+                    let row = EdgeRow {
+                        name: info.source.clone(),
+                        hides: info.hides,
+                        edge,
+                        holes,
+                    };
+                    if owe_edge(rows, row) {
                         touched.insert(owner);
                     }
                     continue;
@@ -12919,10 +13023,14 @@ fn place_frames(
                 // The sub-place one edge took, released on the other, spelled
                 // `d.line`.
                 MissingKind::EdgePlace { edge, path } => {
-                    let name = format!("{}{}", info.source, path);
                     let rows = own.placed.edges.entry(m.site).or_default();
-                    if !rows.iter().any(|(n, e, _)| *n == name && *e == edge) {
-                        rows.push((name, edge, Vec::new()));
+                    let row = EdgeRow {
+                        name: format!("{}{}", info.source, path),
+                        hides: info.hides,
+                        edge,
+                        holes: Vec::new(),
+                    };
+                    if owe_edge(rows, row) {
                         touched.insert(owner);
                     }
                     continue;

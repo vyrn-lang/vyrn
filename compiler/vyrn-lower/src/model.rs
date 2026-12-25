@@ -479,6 +479,9 @@ pub struct Slots {
     /// `b` ([`Typing::t`]).
     orders: Vec<usize>,
     thens: Vec<(usize, (usize, usize))>,
+    /// Each name of a validated integer type, with what the type's rule
+    /// states of it.
+    rules: Vec<(usize, Vec<Poly>)>,
     /// The result's slot, past every part's.
     pub r: usize,
 }
@@ -822,7 +825,7 @@ impl Slots {
             }
         }
         let (orders, thens) = laws(body.before.as_deref(), &mut rels);
-        Ok(Slots {
+        let mut slots = Slots {
             kinds,
             windows,
             bounds: named,
@@ -840,8 +843,28 @@ impl Slots {
             ghost,
             orders,
             thens,
+            rules: Vec::new(),
             r: next,
-        })
+        };
+        let rule = |(x, n): (usize, &vyrn_frontend::core::NameInfo)| {
+            let Type::Named(d) = &n.ty else { return None };
+            let (atoms, _) = vyrn_frontend::core::check::scalar_rule(types.get(d.as_str())?)?;
+            let at = |_: usize| Some(Val::Name(vyrn_frontend::core::Name(x as u32)));
+            let polys = (atoms.iter())
+                .filter_map(|a| atom_polys(&a.with(&at)?, &slots))
+                .flatten()
+                .collect();
+            Some((x, polys))
+        };
+        slots.rules = body.names.iter().enumerate().filter_map(rule).collect();
+        Ok(slots)
+    }
+
+    /// What the rule of the validated integer type of name `x` states of
+    /// it: each boundary that makes a value of the type checks the rule.
+    pub fn rule(&self, x: usize) -> &[Poly] {
+        let of = self.rules.iter().find(|(y, _)| *y == x);
+        of.map_or(&[], |(_, ps)| ps)
     }
 
     /// How a refusal spells slot `x`, where an implication of the result
@@ -3318,7 +3341,10 @@ fn model_of(
     mode: Mode,
     contract: Option<Contract>,
 ) -> Result<Vec<Stmt>, Unfit> {
-    if !body.lambdas.is_empty() {
+    // A lambda reads copies of what it captures, so it writes no name of the
+    // body's. Its own rows are another frame's, which a body that shows the
+    // removed ones proves beside its own ([`crate::vcgen::removed`]).
+    if !body.lambdas.is_empty() && contract.is_none_or(|c| c.oblige) {
         return Err("a lambda");
     }
     if slots.bound() + INNER + FRESH >= WIDE {
@@ -3932,12 +3958,14 @@ fn reghost(
 }
 
 /// Whether the model reads a check of `guard` as a check, so a proof of the
-/// body shows it holds: an index, and a divisor that is a literal.
+/// body shows it holds.
 pub fn reads(guard: &Guard) -> bool {
     match guard {
-        Guard::Index(..) => true,
+        Guard::Index(..) | Guard::Span(..) | Guard::Shift(..) => true,
+        Guard::Range(s, ..) => matches!(s, Val::Name(_)),
         Guard::NonZero(Val::Lit(Lit::Int(k))) => *k != 0,
         Guard::NoOverflow(_, Val::Lit(Lit::Int(k)), _) => *k != -1,
+        Guard::NonZero(d) | Guard::NoOverflow(_, d, _) => matches!(d, Val::Name(_)),
         _ => false,
     }
 }
@@ -4465,10 +4493,37 @@ impl Arrays<'_> {
         ]))
     }
 
+    /// The rule of the validated integer type `t` over name `n`, where its
+    /// comparisons are the whole of it.
+    fn scalar(&self, n: Name, t: &str) -> Option<Vec<Poly>> {
+        let decl = self.contract?.types.get(t)?;
+        let (atoms, true) = vyrn_frontend::core::check::scalar_rule(decl)? else {
+            return None;
+        };
+        let polys = atoms.iter().map(|a| {
+            let a = a.with(&|_| Some(Val::Name(n)))?;
+            atom_polys(&a, self.slots)
+        });
+        Some(polys.collect::<Option<Vec<_>>>()?.concat())
+    }
+
+    /// What the validated integer type of the name `s` binds states of it,
+    /// where `s` receives the value from a call or a place. A value the body
+    /// computes has a check of its own, which the model reads as one.
+    fn ruled(&self, s: &St) -> Option<Stmt> {
+        let St::Let(n, Rhs::Call { .. } | Rhs::Read(_)) = s else {
+            return None;
+        };
+        let ps = self.slots.rule(n.index());
+        (self.mode != Mode::Shows && !ps.is_empty()).then(|| Stmt::Assume(ps.to_vec(), Vec::new()))
+    }
+
     /// The set of integer `n` to a remainder by a positive literal, what a
-    /// whole number of them leaves of the dividend, or to a mask by a literal
-    /// at least zero, a value from zero to the mask. `None` for any other
-    /// `rhs`.
+    /// whole number of them leaves of the dividend, to a mask by a literal
+    /// at least zero, a value from zero to the mask, or to a shift right by a
+    /// literal, the whole number of its powers of two in a value at least
+    /// zero. A mask one below a power of two leaves such a value's remainder.
+    /// `None` for any other `rhs`.
     fn masked(&self, n: Name, rhs: &Rhs) -> Option<Stmt> {
         let Rhs::Prim(Op::Bin(op), args, _) = rhs else {
             return None;
@@ -4496,6 +4551,44 @@ impl Arrays<'_> {
                     &left,
                     within,
                     every,
+                )))
+            }
+            (BinOp::Shr, [Val::Name(a), Val::Lit(Lit::Int(k))])
+                if self.mode == Mode::WrapsAll && (0..63).contains(k) && inside(1 << k) =>
+            {
+                let a = Ex::Var(a.index());
+                let whole = Ex::Div(Box::new(a.clone()), 1 << k);
+                let within = [(Ex::Lit(0), a.clone()), (a, Ex::Lit(MAX))];
+                let within = &within[..1 + usize::from(hi - 1 > MAX)];
+                Some(Stmt::Block(self.exact_where(
+                    n.index(),
+                    &whole,
+                    within,
+                    (lo, hi - 1),
+                )))
+            }
+            (
+                BinOp::BitAnd,
+                [Val::Name(a), Val::Lit(Lit::Int(c))] | [Val::Lit(Lit::Int(c)), Val::Name(a)],
+            ) if self.mode == Mode::WrapsAll
+                && *c >= 1
+                && inside(*c)
+                && (*c as u64 + 1).is_power_of_two()
+                && *c < i64::MAX =>
+            {
+                let (a, d) = (Ex::Var(a.index()), *c as i128 + 1);
+                let whole = Ex::Op(
+                    Calc::Mul,
+                    vec![Ex::Lit(d), Ex::Div(Box::new(a.clone()), d as u64)],
+                );
+                let left = Ex::Op(Calc::Sub, vec![a.clone(), whole]);
+                let within = [(Ex::Lit(0), a.clone()), (a, Ex::Lit(MAX))];
+                let within = &within[..1 + usize::from(hi - 1 > MAX)];
+                Some(Stmt::Block(self.exact_where(
+                    n.index(),
+                    &left,
+                    within,
+                    (0, d - 1),
                 )))
             }
             (
@@ -4828,7 +4921,10 @@ impl Arrays<'_> {
         let types = self.contract?.types;
         let ty = match p {
             Place::Name(n) => self.body.names[n.index()].ty.clone(),
-            Place::Elem(b, _) => self.place_type(b)?.array_of()?.clone(),
+            Place::Elem(b, _) => match self.place_type(b)? {
+                t if t.as_intrinsic().is_some() => t.as_intrinsic()?.1.clone(),
+                t => t.array_of()?.clone(),
+            },
             Place::Field(b, f) => {
                 let fs = record_fields(&self.place_type(b)?, types)?;
                 fs.into_iter().find(|x| &x.name == f)?.ty
@@ -4837,7 +4933,8 @@ impl Arrays<'_> {
         };
         let Type::Named(d) = &ty else { return Some(ty) };
         let decl = types.get(d.as_str());
-        let named = decl.filter(|d| d.base.array_of().is_some() && d.type_params.is_empty());
+        let array = |t: &Type| t.array_of().is_some() || t.as_intrinsic().is_some();
+        let named = decl.filter(|d| array(&d.base) && d.type_params.is_empty());
         Some(named.map_or(ty.clone(), |d| d.base.clone()))
     }
 
@@ -5644,6 +5741,46 @@ impl Arrays<'_> {
         }
     }
 
+    /// `yes` where `test` holds and `no` where it does not.
+    fn by_test(&self, test: Ex, yes: Vec<Stmt>, no: Vec<Stmt>) -> Stmt {
+        let spare = self.spare();
+        let branch = Stmt::Ite(Ex::Var(spare), yes, no);
+        Stmt::Block(vec![Stmt::Set(spare, test), branch])
+    }
+
+    /// The word a check reads.
+    fn word(&self, v: &Val) -> Result<Poly, Unfit> {
+        match self.val(v)? {
+            Ex::Var(x) => Ok(Poly::var(x, 1)),
+            Ex::Lit(v) => Ok(Poly::constant(v)),
+            _ => Err("an index other than a name or a literal"),
+        }
+    }
+
+    /// The length the type of the array at `p` states.
+    fn stated_length(&self, p: &Place) -> Option<usize> {
+        let ty = match p {
+            Place::Name(n) => self.body.names[n.index()].ty.clone(),
+            p => self.place_type(p)?,
+        };
+        let (k, _, n) = ty.as_inline()?;
+        (k == vyrn_frontend::ast::Intrinsic::ArrayN).then_some(n)
+    }
+
+    /// The length of the array at `p`, which a check reads.
+    fn place_length(&self, p: &Place) -> Result<Poly, Unfit> {
+        if let Some(n) = self.stated_length(p) {
+            return Ok(Poly::constant(n as i128));
+        }
+        match self.inner_len(p) {
+            Some(e) => crate::vcgen::ex_poly(&e).ok_or("an index past the atoms"),
+            None => {
+                let len = len_at(self.of(p)?).ok_or("an array past a clause's atoms")?;
+                Ok(Poly::var(len, 1))
+            }
+        }
+    }
+
     /// `then` where result name `n` is at least zero.
     fn where_natural(&self, n: Name, then: Vec<Stmt>) -> Stmt {
         let spare = self.spare();
@@ -6024,6 +6161,7 @@ impl Arrays<'_> {
                 self.track(&s);
                 out.push(s);
             }
+            out.extend(self.ruled(s));
             out.extend(self.elems_after(s));
             out.extend(after);
             out.extend(self.keeps_answered(s));
@@ -6471,9 +6609,11 @@ impl Arrays<'_> {
     /// The type of the elements of array name `n`, a string's bytes.
     fn havoc_elem(&self, n: usize) -> Option<Type> {
         let ty = &self.body.names[n].ty;
-        match ty.is_string() {
-            true => Some(BYTE.clone()),
-            false => ty.array_of().cloned(),
+        match self.slots.kind(n) {
+            _ if ty.is_string() => Some(BYTE.clone()),
+            // A named type's elements are its base's.
+            Kind::Array { elem } if ty.array_of().is_none() => Some(elem.clone()),
+            _ => ty.array_of().cloned(),
         }
     }
 
@@ -6631,6 +6771,13 @@ impl Arrays<'_> {
                 };
                 self.views[n.index()] = self.view(*m).cloned();
                 Stmt::Set(n.index(), Ex::Var(m.index()))
+            }
+            // The length of an array whose type states it.
+            St::Let(n, Rhs::Read(Place::Field(p, f)))
+                if is_length(f) && self.stated_length(p).is_some() =>
+            {
+                let len = self.stated_length(p).ok_or("matched above")?;
+                Stmt::Set(n.index(), Ex::Lit(len as i128))
             }
             // An inner array's length; any value of its elements' type.
             St::Let(n, Rhs::Read(Place::Field(p, f)))
@@ -7236,29 +7383,62 @@ impl Arrays<'_> {
                     Stmt::Check(self.view_lengths(polys)?, c.rule, self.sited(c.site))
                 }
                 Guard::Index(p, i) => {
-                    let len = match self.inner_len(p) {
-                        Some(e) => crate::vcgen::ex_poly(&e).ok_or("an index past the atoms")?,
-                        None => Poly::var(
-                            len_at(self.of(p)?).ok_or("an array past a clause's atoms")?,
-                            1,
-                        ),
-                    };
-                    let i = match self.val(i)? {
-                        Ex::Var(x) => Poly::var(x, 1),
-                        Ex::Lit(v) => Poly::constant(v),
-                        _ => return Err("an index other than a name or a literal"),
-                    };
+                    let (i, len) = (self.word(i)?, self.place_length(p)?);
                     Stmt::Check(
                         vec![i.clone(), len.plus(&i, -1).shift(-1)],
                         c.rule,
                         self.sited(c.site),
                     )
                 }
+                Guard::Span(p, i, n) => {
+                    let (i, len) = (self.word(i)?, self.place_length(p)?);
+                    Stmt::Check(
+                        vec![i.clone(), len.plus(&i, -1).shift(-i128::from(*n))],
+                        c.rule,
+                        self.sited(c.site),
+                    )
+                }
+                Guard::Range(Val::Name(s), a, b) => {
+                    let (a, b) = (self.word(a)?, self.word(b)?);
+                    let len = self.place_length(&Place::Name(*s))?;
+                    Stmt::Check(
+                        vec![a.clone(), b.plus(&a, -1), len.plus(&b, -1)],
+                        c.rule,
+                        self.sited(c.site),
+                    )
+                }
+                Guard::Shift(k, bits) => {
+                    let k = self.word(k)?;
+                    Stmt::Check(
+                        vec![k.clone(), k.scale(-1).shift(i128::from(*bits) - 1)],
+                        c.rule,
+                        self.sited(c.site),
+                    )
+                }
+                Guard::Scalar(n, t) => {
+                    let ps = self.scalar(*n, t).ok_or("a rule outside the fragment")?;
+                    Stmt::Check(ps, c.rule, self.sited(c.site))
+                }
                 Guard::NonZero(Val::Lit(Lit::Int(k))) if *k != 0 => {
                     Stmt::Check(vec![], c.rule, self.sited(c.site))
                 }
                 Guard::NoOverflow(_, Val::Lit(Lit::Int(k)), _) if *k != -1 => {
                     Stmt::Check(vec![], c.rule, self.sited(c.site))
+                }
+                // A value other than zero is below it or above it.
+                Guard::NonZero(d @ Val::Name(_)) => {
+                    let (at, d) = (self.val(d)?, self.word(d)?);
+                    let below = Ex::Op(Calc::Lt, vec![at, Ex::Lit(0)]);
+                    let shown = |p| vec![Stmt::Check(vec![p], c.rule, self.sited(c.site))];
+                    self.by_test(below, shown(d.scale(-1).shift(-1)), shown(d.shift(-1)))
+                }
+                Guard::NoOverflow(a, d @ Val::Name(_), bits) => {
+                    let least = -(1i128 << (bits - 1));
+                    let (at, a) = (self.val(d)?, self.word(a)?);
+                    let turns = Ex::Op(Calc::Eq, vec![at, Ex::Lit(-1)]);
+                    let past = vec![a.shift(-least - 1)];
+                    let shown = Stmt::Check(past, c.rule, self.sited(c.site));
+                    self.by_test(turns, vec![shown], Vec::new())
                 }
                 _ => return Err("a check other than a clause or an index"),
             },
