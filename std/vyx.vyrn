@@ -2166,7 +2166,10 @@ gen fn vyxSharedComps(comps: Array<VyxComp>, kit: VyxKit, errs: modify Array<Vyx
         let t = vyxTagOf(tag)
         let dir = vyxFolderOf(folders, t.ns)
         if dir != "" && names.includes(tag) == false && imported.includes(tag) == false {
-            let read = vyxReadFileOf(dir + "/" + t.name + ".vyx")
+            let file = t.name + ".vyx"
+            // Windows and macOS open a file under a name in another case, so the
+            // listing says whether this one is there.
+            let read = if vyxReadDir(dir).entries.includes(file) { vyxReadFileOf(dir + "/" + file) } else { VyxFileRead { src: "", err: "no `\{file}`" } }
             if read.err == "" {
                 let comp = vyxCompileComponent(t.name, read.src, dir)
                 for e in comp.errs {
