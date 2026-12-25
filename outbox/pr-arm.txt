@@ -1,0 +1,30 @@
+kind: pr
+head: fix-shadowed-arm-double-free
+base: main
+title: fix(lower): an arm releases the outer value its binder hides, not the binder
+
+A `match` or `if let` arm whose binder has the name of an outer owned value no longer frees the wrong one. It is built on #547.
+
+## What changed
+
+- `let r = match l { Cons(h, t) => t, Nil => t }`, with an owned `t` outside, freed the inner `t` twice or read it after its free. One arm moves the outer `t`, so the other owes its release, and that release was looked up by spelling, which found the arm's own binder.
+- A planned edge release now says which binding of the spelling it is of: how many names of that spelling the binding hides. That count is the same in every build of the body.
+- Witness: `examples/armhidesname.vyrn`, which stopped at "double or foreign free" before.
+
+## Numbers
+
+| | before | after |
+|---|---|---|
+| hostile programs with a double free or a trap, of 12 | 8 | 0 |
+| existing programs whose wasm module changes | | 0 |
+| allocations, 329 roots | | within 0.1% |
+
+Three of the 12 still leak a list's head when its tail is stored back; `fix-leak-of-dropped-fields` fixes that next.
+
+## Gates
+
+- [x] `cargo fmt --all --check`
+- [x] `cargo build --release -p vyrn-cli`, 0 warnings
+- [x] `cargo nextest run --release --workspace`: 2,245 of 2,245
+- [x] ignored pin suites with `VYRN_WASM_MANIFEST=write`: 111 and 12 pass
+- [ ] corpus diff: left to this PR's CI
