@@ -180,6 +180,7 @@ Slices 1 to 6, 8 and 11 landed, and so did question 7's clause on a part of a pa
 - Slice 7: `counter_loop` deleted, and a counter loop judged by an inferred measure (recommendation 10a). Open: `elide::counter_loop` exists, and the kernel line of `docs/decisions.md` reads it.
 - Slice 9: measured recursion, `decreases(m)` on a function. `docs/design/proofs.md` needs it too, for a logic definition that recurses on no enum. Open: `vyrn check` refuses `fn down(n: Int64 where value >= 0) -> Int64 where decreases(n)` with the result clause sentence, and `docs/language.md` says "A recursive lemma runs: no measure shows that its recursion ends".
 - Slice 10: `/`, `%`, masks and shifts by a literal in a clause. Open: `vyrn check` refuses `fn lo(n: Int64 where value % 2 == 0)`, and the sentence allows only "sums and literal multiples".
+- An array of 1 GiB cannot grow by `push` or `append`: doubling asks `malloc` for 2 GiB and the 16-byte header, though the greatest block has room for 2 GiB less 16. `reserve` reaches it (`the_longest_array_is_sixteen_below_two_to_the_31`). Open: `arrPush`, `arrAppend` and `strAppend` in `std/runtime` double without that limit, and code there reaches every program, so measure its bytes. `LEN_MAX` could then be 2^31 less 16, and `Int32(xs.length)` exact.
 - Slice 12: a quantifier in a type's rule, with its own design first. Open: rule `BoundedForm` in `compiler/vyrn-frontend/src/rules.rs` admits a quantifier only in a loop invariant or a result clause.
 
 ## Parked

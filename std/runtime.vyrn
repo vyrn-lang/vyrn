@@ -932,7 +932,7 @@ export fn mapKeysCopy(kind: Int32, klen: Int32, hdr: Int32) -> Int32 {
 // Growth is `arrBlock`, `copy`, `free`. `push` doubles from four; `append`
 // grows to the larger of double and the need; `reserve` and `copyFrom` grow to
 // exactly the need. Products are 64-bit and `malloc` judges them, so doubling
-// a 2 GiB buffer traps `out of memory`. `a[i]`'s bounds check stays at its
+// a 1 GiB buffer traps `out of memory`. `a[i]`'s bounds check stays at its
 // site.
 
 /// A fresh block with room for `cap` elements of `stride` bytes and `len` 0.

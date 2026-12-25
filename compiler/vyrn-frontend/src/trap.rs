@@ -54,8 +54,8 @@ pub const ARRAY_LIT_LIMIT: usize = FRAME_LIMIT as usize / 16;
 /// The most bytes one value may occupy, and one less than the most one
 /// allocation may: every address and size on the wasm route is an `i32`, and
 /// every element takes at least one byte. A pass may assume
-/// `length <= LENGTH_LIMIT + 1` (the check-elision length postulate): `append`
-/// fills a block of `LENGTH_LIMIT + 1` bytes with that many `UInt8`s.
+/// `length <= LENGTH_LIMIT + 1` (the check-elision length postulate). An `Array`
+/// reaches 16 less, because its header is in the block.
 ///
 /// Two homes enforce it. The emitter refuses a larger size it lays out
 /// (`vyrn_codegen::direct::Fn_::extent`). At run time `std/runtime`'s `malloc`
