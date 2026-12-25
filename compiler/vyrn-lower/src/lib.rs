@@ -695,24 +695,10 @@ impl<'a, 'r> Walk<'a, 'r> {
         let Some(recv) = args.first().and_then(|r| self.recorded(r)) else {
             return;
         };
-        let Some(key) = vyrn_frontend::types::type_key(&recv) else {
+        let operand = || self.recorded(args.get(1)?);
+        let Some(imp) = self.impls.answering(&recv, name, via, operand) else {
             return;
         };
-        let mut hits: Vec<_> = (self.impls.of_key(&key))
-            .filter(|i| {
-                via.is_none_or(|p| i.protocol == p) && i.methods.iter().any(|m| m.name == name)
-            })
-            .collect();
-        if let ([_, _, ..], Some(operand)) = (&hits[..], args.get(1)) {
-            let Some(operand) = self.recorded(operand) else {
-                return;
-            };
-            hits.retain(|i| {
-                let mut own = i.methods.iter().filter(|m| m.name == name);
-                own.any(|f| i.takes(f, &recv, &operand).is_some())
-            });
-        }
-        let [imp] = hits[..] else { return };
         let Some(f) = imp.member(name) else { return };
         let Some(target) = self.functions.iter().find(|g| g.name == f) else {
             return;

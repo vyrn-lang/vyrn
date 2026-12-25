@@ -6481,27 +6481,19 @@ fn resolve_aliases(
     // its own. Overwrites what the passes above wrote, so it runs after them.
     let mut flattened = Vec::new();
     for m in modules.iter() {
-        let linked = |n: &str| match rewrites.get(&m.key).and_then(|r| r.get(n)) {
-            Some(r) => r.clone(),
-            None => resolved_name(&foreign_renames, &m.key, n),
-        };
+        let renames = [rewrites.get(&m.key), foreign_renames.get(&m.key)];
         for im in &m.program.impls {
             let Some(k) = crate::types::type_key(&im.ty) else {
                 continue;
             };
-            let (p, k_linked) = (linked(&im.protocol), linked(&k));
+            let (p, k_linked) = (linked(renames, &im.protocol), linked(renames, &k));
             for me in &im.methods {
                 // Both keys the name holds follow their types' renames.
                 let by = im.selector(&me.name);
-                let both = by.map(|by| {
-                    (
-                        format!("{k}{BY}{by}"),
-                        format!("{k_linked}{BY}{}", linked(&by)),
-                    )
-                });
-                let (k, k_linked) = both.as_ref().map_or((&*k, &*k_linked), |(k, l)| (k, l));
-                let old = crate::types::impl_method_name(&im.protocol, k, &me.name);
-                let new = crate::types::impl_method_name(&p, k_linked, &me.name);
+                let by_linked = by.as_deref().map(|by| linked(renames, by));
+                let name = crate::types::member_name;
+                let old = name(&im.protocol, &k, by.as_deref(), &me.name);
+                let new = name(p, k_linked, by_linked, &me.name);
                 flattened.push((m.key.clone(), old, new));
             }
         }
@@ -9449,6 +9441,12 @@ fn type_names(ty: &Type) -> Vec<String> {
 fn resolved_name(renames: &Renames, target: &str, original: &str) -> String {
     let linked = renames.get(target).and_then(|r| r.get(original));
     linked.map_or_else(|| original.to_string(), String::clone)
+}
+
+/// The name `n` has after the first of `renames` that holds it.
+fn linked<'a>(renames: [Option<&'a HashMap<String, String>>; 2], n: &'a str) -> &'a str {
+    let mut held = renames.into_iter().flatten().filter_map(|r| r.get(n));
+    held.next().map_or(n, String::as_str)
 }
 
 /// The renames of the link, by declaring module: original name -> linked name.

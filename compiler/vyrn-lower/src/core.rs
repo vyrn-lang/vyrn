@@ -9037,35 +9037,15 @@ impl<'a> Builder<'a> {
     ) -> Option<(String, Vec<(String, Bound)>)> {
         let recv = args.first()?;
         let rty = self.ty_of(recv).ok()?;
-        let key = vyrn_frontend::types::type_key(&rty)?;
         let bound = (self.protocol_member(name, recv, via))
             .map(|(id, _)| self.program.protocol_of(id).name.as_str())
             .or(via);
-        let mut impls: Vec<&vyrn_frontend::ast::ImplBlock> = (self.program.impls)
-            .of_key(&key)
-            .filter(|i| i.methods.iter().any(|m| m.name == name))
-            .filter(|i| bound.is_none_or(|p| i.protocol == p))
-            .collect();
-        // Several impls of one protocol differ by the operand they take.
-        if let ([_, _, ..], Some(operand)) = (&impls[..], args.get(1)) {
-            let operand = self.ty_of(operand).ok()?;
-            impls.retain(|i| {
-                let mut own = i.methods.iter().filter(|m| m.name == name);
-                own.any(|f| i.takes(f, &rty, &operand).is_some())
-            });
-        }
-        let fs: std::collections::BTreeMap<String, Vec<(String, Bound)>> = (impls.into_iter())
-            .filter_map(|i| {
-                let f = i.member(name)?;
-                let tys = args.iter().map(|a| self.ty_of(a).ok());
-                Some((f.clone(), self.impl_args(&f, tys, ret, checked)?))
-            })
-            .collect();
-        let mut fs = fs.into_iter();
-        match (fs.next(), fs.next()) {
-            (Some(f), None) => Some(f),
-            _ => None,
-        }
+        let operand = || Some(self.ty_of(args.get(1)?).ok()?.into_owned());
+        let imp = (self.program.impls).answering(&rty, name, bound, operand)?;
+        let f = imp.member(name)?;
+        let tys = args.iter().map(|a| self.ty_of(a).ok());
+        let solved = self.impl_args(&f, tys, ret, checked)?;
+        Some((f, solved))
     }
 
     /// Whether `args` is one receiver `toString` renders with no impl

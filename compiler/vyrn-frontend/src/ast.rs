@@ -1546,11 +1546,13 @@ impl ImplBlock {
     /// and never builds the name from the target's type.
     pub fn member(&self, method: &str) -> Option<String> {
         let key = crate::types::type_key(&self.ty)?;
-        let key = match self.selector(method) {
-            Some(by) => std::borrow::Cow::Owned(format!("{key}{BY}{by}")),
-            None => key,
-        };
-        Some(crate::types::impl_method_name(&self.protocol, &key, method))
+        let by = self.selector(method);
+        Some(crate::types::member_name(
+            &self.protocol,
+            &key,
+            by.as_deref(),
+            method,
+        ))
     }
 
     /// The key of the first operand of the member `method` whose type is not

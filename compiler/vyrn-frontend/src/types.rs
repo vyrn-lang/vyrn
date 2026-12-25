@@ -176,6 +176,15 @@ pub fn impl_method_name(protocol: &str, type_key: &str, method: &str) -> String 
     format!("{protocol}${type_key}${method}")
 }
 
+/// [`impl_method_name`] of a member that also takes an operand keyed `by`
+/// ([`ImplBlock::selector`]), in one allocation.
+pub fn member_name(protocol: &str, type_key: &str, by: Option<&str>, method: &str) -> String {
+    match by {
+        Some(by) => format!("{protocol}${type_key}{}{by}${method}", crate::ast::BY),
+        None => impl_method_name(protocol, type_key, method),
+    }
+}
+
 /// The type key of the `protocol` method `method` that `name` flattens, with
 /// its operand's where the name holds one ([`ImplBlock::selector`]), or `None`
 /// for any other name.
@@ -249,6 +258,35 @@ impl Impls {
             let solved = i.takes(f, recv, operand)?;
             Some((i, f, substitute(&f.ret, &solved)))
         })
+    }
+
+    /// The one impl whose member `name` a call on `recv` runs, of `protocol`
+    /// where the call names one or a bound picks it. Several impls of one
+    /// protocol differ by the operand they take, so `operand` is asked only
+    /// then. `None` where none or more than one answers.
+    pub fn answering(
+        &self,
+        recv: &Type,
+        name: &str,
+        protocol: Option<&str>,
+        operand: impl FnOnce() -> Option<Type>,
+    ) -> Option<&ImplBlock> {
+        let key = type_key(recv)?;
+        let member = |i: &'_ ImplBlock| i.methods.iter().position(|m| m.name == name);
+        let mut held = (self.of_key(&key))
+            .filter(|i| protocol.is_none_or(|p| i.protocol == p) && member(i).is_some());
+        let (first, second) = (held.next()?, held.next());
+        let Some(second) = second else {
+            return Some(first);
+        };
+        let operand = operand()?;
+        let mut takes = [first, second].into_iter().chain(held).filter(|i| {
+            member(i).is_some_and(|m| i.takes(&i.methods[m], recv, &operand).is_some())
+        });
+        match (takes.next(), takes.next()) {
+            (one, None) => one,
+            _ => None,
+        }
     }
 
     /// The type each impl of the operator protocol `role` for `recv` takes as
