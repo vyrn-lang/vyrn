@@ -1,4 +1,6 @@
 <script>
+import { given } from "std/components"
+import { ButtonCommand } from "std/uikit"
 import { Color, Variant, Size, defaultColor, defaultVariant, defaultSize, vyxCss } from theme("./ui.json")
 import { theme } from "std/theme"
 
@@ -8,11 +10,14 @@ props {
     size: Size = defaultSize(),
     href: String = "",
     disabled: Bool = false,
+    popover: String = "",
+    command: ButtonCommand = "",
+    target: String = "",
 }
 </script>
 <template>
 <a v-if='href != ""' class="button" :data-color="color" :data-variant="variant" :data-size="size" :href="href"><slot/></a>
-<button v-else class="button" type="button" :data-color="color" :data-variant="variant" :data-size="size" :disabled="disabled"><slot/></button>
+<button v-else class="button" type="button" :data-color="color" :data-variant="variant" :data-size="size" :disabled="disabled" :popovertarget="given(popover)" :command="given(command)" :commandfor="given(target)"><slot/></button>
 </template>
 <style>
 .button {

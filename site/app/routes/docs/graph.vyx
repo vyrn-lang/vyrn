@@ -4,7 +4,7 @@ import { pageHeadOf } from "../../nav"
 import { searchRows, graphNodes, graphEdges, graphViewBox, graphWidth, edgeCount, graphLede, graphIntro, graphCaption } from "../../stdgraph"
 import { mdUrl, askClaudeUrl } from "../../pagemd"
 import { Icon } from "../../icons"
-import { TreeGroup, Pager, docsTree, pagerFor } from "../../docshell"
+import { TreeGroup, Pager, areaTree, pagerFor } from "../../docshell"
 
 export fn head() -> Head {
     return pageHeadOf("/docs/graph")
@@ -19,7 +19,7 @@ fn claudeHref() -> String {
 }
 
 fn tree() -> Array<TreeGroup> {
-    return docsTree("graph")
+    return areaTree("/docs", "/docs/graph")
 }
 
 fn pager() -> Pager {

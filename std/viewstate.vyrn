@@ -1,0 +1,77 @@
+/// The state of the components a view shows, which outlives each render of it.
+///
+/// A `.vyx` component declares what each copy of it keeps in a `state` block, and the
+/// module `std/vyx` writes calls this one. A copy is known by its place: the components
+/// it stands in, its position in each template, and the `:key` of each `v-for` around
+/// it. Only the code of an event stores state, so a render on a server leaves nothing
+/// behind for the next. A copy that no event changed is not here, and shows the values
+/// its block starts with.
+
+import { assertEq } from "std/assert"
+
+/// The state of one copy as JSON, and whether the last view showed it.
+type Kept = { json: String, shown: Bool }
+
+let mut kept: Map<String, Kept> = [:]
+
+/// The state stored for the copy at `place`, as JSON, or `""` when no event changed it.
+export fn stateOf(place: String) -> String {
+    if let Some(k) = kept[place] {
+        return k.json.copy()
+    }
+    return ""
+}
+
+/// [`stateOf`] for a view that shows the copy, which keeps its state for the next one.
+export fn shownState(place: String) -> String {
+    let json = stateOf(place)
+    if json != "" {
+        kept[place.copy()] = Kept { json: json.copy(), shown: true }
+    }
+    return json
+}
+
+/// Stores `now` for the copy at `place`, unless the event left `was` as it was.
+export fn keepState(place: String, was: String, now: String) {
+    if was != now {
+        kept[place.copy()] = Kept { json: now.copy(), shown: false }
+    }
+}
+
+/// The place of the row `key` of a loop at `place`. The length keeps a key that holds
+/// a `/` from reading as a place inside another row.
+export fn rowPlace(place: String, key: String) -> String {
+    return "\{place}/\{key.byteLength}:\{key}"
+}
+
+/// Drops the state of every copy no view showed since the last call.
+export fn dropUnshown() {
+    for place in kept.keys() {
+        if let Some(k) = kept[place] {
+            let json = k.json.copy()
+            if k.shown {
+                kept[place.copy()] = Kept { json: json, shown: false }
+            } else {
+                kept.remove(place)
+            }
+        }
+    }
+}
+
+test "a copy keeps its state while each view shows it" {
+    keepState("a", "0", "0")
+    assertEq(stateOf("a"), "")
+    keepState("a", "0", "1")
+    keepState("b", "0", "2")
+    assertEq(shownState("a"), "1")
+    dropUnshown()
+    assertEq(stateOf("a"), "1")
+    assertEq(stateOf("b"), "")
+    dropUnshown()
+    assertEq(shownState("a"), "")
+}
+
+test "a key does not reach into another row" {
+    assertEq(rowPlace("l", "a/1:b"), "l/5:a/1:b")
+    assertEq(rowPlace(rowPlace("l", "a"), "b"), "l/1:a/1:b")
+}

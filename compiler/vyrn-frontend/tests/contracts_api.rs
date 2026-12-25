@@ -59,7 +59,7 @@ fn resolves_the_real_page_contract() {
     let names: Vec<&str> = v.members.iter().map(|m| m.name.as_str()).collect();
     assert_eq!(
         names,
-        vec!["head", "data", "page", "respond"],
+        vec!["head", "data", "page", "respond", "paths"],
         "members in declaration order"
     );
 
@@ -238,7 +238,7 @@ fn a_role_may_declare_its_own_exceptions() {
 fn completion_offers_every_shape_with_a_full_declaration() {
     let v = page();
     let items = contract_completions(&v, &[]);
-    assert_eq!(items.len(), 16, "four members, four shapes each");
+    assert_eq!(items.len(), 17, "four members of four shapes, and `paths`");
     let head0 = items
         .iter()
         .find(|i| i.snippet.starts_with("export fn head()"))
@@ -284,10 +284,10 @@ fn completion_drops_what_the_page_already_wrote() {
     assert!(
         items
             .iter()
-            .all(|i| i.label == "head" || i.label == "respond"),
+            .all(|i| ["head", "paths", "respond"].contains(&i.label.as_str())),
         "data and page are written"
     );
-    assert_eq!(items.len(), 8);
+    assert_eq!(items.len(), 9);
 }
 
 /// Uses its own contract because `Page` has no required member.

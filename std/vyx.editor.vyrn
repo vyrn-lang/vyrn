@@ -5,6 +5,8 @@
 
 import { vyxOutlineOf, vyxIsIdent, vyxIsIdentifier, vyxCharStart, vyxSlice, vyxFindLast, vyxDirOf, vyxParseScriptAt, vyxLineAt, vyxColAt } from "std/vyx"
 import { join } from "std/code"
+import { htmlNames } from "std/htmlspec"
+import { htmlEventNames } from htmlNames()
 import { syntax } from "std/syntax"
 import * as vx from syntax("std/vyx.syntax")
 import { Json, JsonField, emit } from "std/json"
@@ -178,11 +180,6 @@ gen fn vyxElementAttrs(tag: String) -> Array<String> {
     return []
 }
 
-/// The DOM events the runtime dispatches, offered after `@`.
-gen fn vyxEvents() -> Array<String> {
-    return ["click", "dblclick", "input", "change", "submit", "reset", "focus", "blur", "keydown", "keyup", "keypress", "mousedown", "mouseup", "mousemove", "mouseover", "mouseout", "mouseenter", "mouseleave", "contextmenu", "wheel", "scroll", "drag", "dragstart", "dragend", "dragover", "drop", "touchstart", "touchmove", "touchend", "pointerdown", "pointerup"]
-}
-
 /// One completion item as `vyrnCompleteVyx` writes it.
 gen fn vyxItem(label: String, kind: String, detail: String, from: Int64) -> Json {
     return JObj([
@@ -233,7 +230,7 @@ export gen fn vyrnCompleteVyx(root: String, path: String, line: Int64, col: Int6
             }
         }
     } else if cur.kind == "event" {
-        for e in vyxEvents() {
+        for e in htmlEventNames() {
             items.push(vyxItem("@" + e, "event", "dom event", cur.from))
         }
     } else if cur.kind == "attr" && vyxCapitalized(cur.tag) {
@@ -243,7 +240,7 @@ export gen fn vyrnCompleteVyx(root: String, path: String, line: Int64, col: Int6
         }
         let cb = bytes(comp)
         if let Some(part) = vyxClosedScript(comp) {
-            let sc = vyxParseScriptAt(cb, part.body.start, part.body.end, "props", "", cur.tag)
+            let sc = vyxParseScriptAt(cb, part.body.start, part.body.end, "props", cur.tag)
             for p in sc.props {
                 let detail = "prop: " + p.ty.text
                 items.push(vyxItem(p.name.text, "field", detail, cur.from))
@@ -331,7 +328,7 @@ gen fn vyxComponentView(path: String, src: String, stem: String) -> Code {
     let ba = bytes(src)
     let mut params: Array<Code> = []
     if let Some(part) = vyxClosedScript(src) {
-        let sc = vyxParseScriptAt(ba, part.body.start, part.body.end, "props", "", stem)
+        let sc = vyxParseScriptAt(ba, part.body.start, part.body.end, "props", stem)
         for p in sc.props {
             let pn = codeAt(path, p.name.line, p.name.col, p.name.text)
             let pt = codeAt(path, p.ty.line, p.ty.col, p.ty.text)

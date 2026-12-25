@@ -1,14 +1,14 @@
-import { JsonField } from "std/json"
+import { Json, JsonField } from "std/json"
 import { parseJson } from "std/jsonread"
 import { fieldsOf, fieldAt, tagOf } from "std/jsondec"
 import { apiHref, apiKnown, apiModules, exportPhrase } from "./docs"
 import { examplesUsing } from "./stdgraph"
 import { blob } from "./repo"
 import { ghSpec } from "./github"
-import { hrefOf } from "./nav"
+import { staticHref } from "std/static"
 import { blurbFrom } from "./meta"
 import { entriesOf } from "./gensrc"
-import { markdownHtml } from "./markdown"
+import { readmeHtml } from "./markdown"
 import { Markup, markupString } from "std/html"
 import { assert, assertEq } from "std/assert"
 import { readFile } from "std/fs"
@@ -101,7 +101,7 @@ export fn packageBlurb(p: Package) -> String {
 }
 
 export fn packageHref(slug: String) -> String {
-    return hrefOf("/explore/" + slug)
+    return staticHref("/explore/" + slug)
 }
 
 export fn packageSource(slug: String) -> String {
@@ -145,7 +145,7 @@ fn firstSentence(prose: String) -> String {
 /// Returns the package's README.md as HTML, with links into the repository.
 export fn packageReadme(slug: String) -> Markup {
     let dir = examplesDir() + "/" + slug
-    return TrustedMarkup(markdownHtml(fileText(dir + "/README.md"), dir))
+    return TrustedMarkup(readmeHtml(fileText(dir + "/README.md"), dir))
 }
 
 export fn packageDeps(slug: String) -> Array<PkgLink> {
@@ -238,11 +238,32 @@ fn isEntry(slug: String, path: String) -> Bool {
     return false
 }
 
+/// Whether the manifest's `audience` keeps `path` to one side of the program, so that
+/// no other project can use it.
+fn oneSided(slug: String, path: String) -> Bool {
+    for f in manifestFields(slug) {
+        if f.key == "audience" {
+            for side in fieldsOf(f.value) {
+                if side.key != "universal" {
+                    if let JArr(dirs) = side.value {
+                        for d in dirs {
+                            if path.startsWith(tagOf(d) + "/") {
+                                return true
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return false
+}
+
 export fn offerOf(slug: String) -> Offer {
     let mut best = ""
     let mut bestNames: Array<String> = []
     for path in moduleFiles(slug, "", 3) {
-        if !isEntry(slug, path) {
+        if !isEntry(slug, path) && !oneSided(slug, path) {
             let names = exportNames(examplesDir() + "/" + slug + "/" + path)
             if names.length > bestNames.length {
                 best = path.copy()

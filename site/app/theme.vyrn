@@ -1,0 +1,160 @@
+import { Html, el } from "std/html"
+import { meta } from "std/ui"
+import { readFile, listDir } from "std/fs"
+import { assert, assertEq } from "std/assert"
+
+/// Before the stylesheet link in every head: the colour scheme, the colours of the
+/// browser's own furniture, and `site/boot.js`. The script is inlined, not linked: it
+/// must run before the first paint, or the theme flashes.
+export fn themeNodes() -> Array<Html> {
+    let paper = paperColours()
+    return [
+        meta("color-scheme", "light dark"),
+        paperMeta("light", paper[0]),
+        paperMeta("dark", paper[1]),
+        el("script", [], [Raw(TrustedMarkup(bootScript()))]),
+    ]
+}
+
+fn paperMeta(scheme: String, colour: String) -> Html {
+    return el("meta", [A("name", "theme-color"), A("media", "(prefers-color-scheme: \{scheme})"), A("content", colour.copy())], [])
+}
+
+let mut boot = ""
+
+/// `site/boot.js` on one line, each line trimmed.
+fn bootScript() -> String {
+    if boot == "" {
+        for line in (readFile("site/boot.js") ?? "").lines() {
+            boot = boot + line.trim()
+        }
+    }
+    return boot.copy()
+}
+
+let mut papers: Array<String> = []
+
+/// The first two `--n4` values in the sheet: the light palette's, then the
+/// system-dark one's.
+fn paperColours() -> Array<String> {
+    if papers.length > 0 {
+        return papers.copy()
+    }
+    let sheet = match siteSheet() {
+        Ok(body) => body,
+        Err(why) => "",
+    }
+    let mark = "--n4:"
+    let mut out: Array<String> = []
+    let mut from = 0
+    while out.length < 2 && from < sheet.byteLength {
+        let rest = sheet.substring(from, sheet.byteLength)
+        let at = match rest.indexOf(mark) {
+            Some(i) => i,
+            None => 0 - 1,
+        }
+        if at < 0 {
+            from = sheet.byteLength
+            continue
+        }
+        let value = rest.substring(at + mark.byteLength, rest.byteLength)
+        let end = match value.indexOf(";") {
+            Some(e) => e,
+            None => 0 - 1,
+        }
+        if end > 0 {
+            out.push(value.substring(0, end).trim())
+        }
+        from = from + at + mark.byteLength
+    }
+    papers = out.copy()
+    return out.copy()
+}
+
+/// The files in `site/public/css` in name order, which is the cascade order.
+export fn siteSheet() -> Result<String, String> {
+    let mut sheet = ""
+    for name in listDir("site/public/css")? {
+        sheet = sheet + readFile("site/public/css/\{name}")?
+    }
+    return Ok(stripCssComments(sheet))
+}
+
+/// It skips quoted strings, because `content: "/*"` is legal CSS.
+fn stripCssComments(css: String) -> String {
+    let mut out = ""
+    let mut keep = 0
+    let mut i = 0
+    let mut quote: UInt8 = 0
+    while i < css.byteLength {
+        let c = css[i]
+        if quote != 0 {
+            if c == 92 && i + 1 < css.byteLength {
+                i = i + 2
+                continue
+            }
+            if c == quote {
+                quote = 0
+            }
+            i = i + 1
+            continue
+        }
+        if c == '"' || c == 39 {
+            quote = c
+            i = i + 1
+            continue
+        }
+        if c == '/' && i + 1 < css.byteLength && css[i + 1] == '*' {
+            out = out + css.substring(keep, i)
+            i = i + 2
+            while i + 1 < css.byteLength && !(css[i] == '*' && css[i + 1] == '/') {
+                i = i + 1
+            }
+            if i + 1 >= css.byteLength {
+                return withoutBlankLines(out)
+            }
+            i = i + 2
+            keep = i
+            continue
+        }
+        i = i + 1
+    }
+    out = out + css.substring(keep, css.byteLength)
+    return withoutBlankLines(out)
+}
+
+fn withoutBlankLines(text: String) -> String {
+    let mut out = ""
+    for line in text.lines() {
+        if line.trim().byteLength > 0 {
+            out = out + line + "\n"
+        }
+    }
+    return out
+}
+
+test "the published stylesheet keeps every rule and none of the prose" {
+    assertEq(stripCssComments(".a { color: red }\n"), ".a { color: red }\n")
+    assertEq(stripCssComments("/* why */\n.a { color: red }\n"), ".a { color: red }\n")
+    assertEq(stripCssComments(".a { /* why */ color: red }\n"), ".a {  color: red }\n")
+    // A `/*` inside a string is not a comment.
+    assertEq(stripCssComments(".a::before { content: \"/*\" }\n"), ".a::before { content: \"/*\" }\n")
+    assertEq(stripCssComments(".a::before { content: '*/' }\n/* g */\n.b { top: 0 }\n"), ".a::before { content: '*/' }\n.b { top: 0 }\n")
+    // An unterminated comment drops the rest of the sheet and does not trap.
+    assertEq(stripCssComments(".a { color: red }\n/* merge artifact"), ".a { color: red }\n")
+
+    let shipped = match siteSheet() {
+        Ok(text) => text,
+        Err(why) => why,
+    }
+    assert(shipped.contains(".band { padding: var(--sect) 0;"))
+    assert(!shipped.contains("/*"))
+}
+
+test "the browser furniture is the colour the stylesheet paints" {
+    let paper = paperColours()
+    assertEq(paper.length, 2)
+    assert(paper[0].startsWith("oklch("))
+    assert(paper[1].startsWith("oklch("))
+    assert(paper[0] != paper[1])
+}

@@ -1,9 +1,10 @@
 import { highlightRows } from "./hl"
 import { quotedList, branch, lookup, vyrnStems } from "./gensrc"
 import { assertEq } from "std/assert"
+import { join } from "std/code"
 import { readFile } from "std/fs"
 
-type Block = { id: String, src: String, names: Array<String>, playable: Bool }
+type Block = { id: String, src: String, names: Array<String>, demo: Bool, playable: Bool }
 
 export type Imports = { export uses: Array<String>, names: Array<String>, standalone: Bool }
 
@@ -139,12 +140,14 @@ export gen fn guideCode(dir: String) -> Code {
         for c in callsIn(file, toks) {
             uses.push(c)
         }
-        let shown = if hasDemo(toks) { file + mainTail() } else { file.copy() }
+        let demo = hasDemo(toks)
+        let shown = if demo { file + mainTail() } else { file.copy() }
         blocks.push(Block {
             id: id.copy(),
             src: shown,
             names: uses,
-            playable: found.standalone && hasDemo(toks),
+            demo: demo,
+            playable: found.standalone && demo,
         })
     }
 
@@ -153,12 +156,19 @@ export gen fn guideCode(dir: String) -> Code {
     let mut lines: Array<Code> = []
     let mut names: Array<Code> = []
     let mut playable: Array<Code> = []
+    let mut runs: Array<Code> = []
+    let mut outputs: Array<Code> = []
     for b in blocks {
         ids.push(b.id.copy())
         srcs.push(branch("id", b.id, vyrn"\{b.src}"))
         lines.push(branch("id", b.id, quotedList(highlightRows(b.src))))
         names.push(branch("id", b.id, quotedList(b.names)))
         playable.push(branch("id", b.id, vyrn"\{b.playable}"))
+        if b.demo {
+            let run = name("run_" + b.id)
+            runs.push(vyrn"import { demo as \{run} } from \{dir + "/" + b.id}")
+            outputs.push(branch("id", b.id, vyrn"\{run}()"))
+        }
     }
 
     let blockIds = quotedList(ids)
@@ -167,7 +177,9 @@ export gen fn guideCode(dir: String) -> Code {
     let linesFn = lookup("guideLines", "id", strings, lines, vyrn"[]")
     let usesFn = lookup("guideUses", "id", strings, names, vyrn"[]")
     let playableFn = lookup("guidePlayable", "id", vyrn"Bool", playable, vyrn"false")
+    let outputFn = lookup("guideOutput", "id", vyrn"String", outputs, vyrn"\"\"")
     return vyrn"""
+        \{join(runs, vyrn"\n")}
         /// Every block id, sorted.
         export fn guideBlocks() -> Array<String> { return \{blockIds} }
         /// A block's program, as it is shown and as the playground link carries it.
@@ -178,6 +190,8 @@ export gen fn guideCode(dir: String) -> Code {
         \{usesFn}
         /// Whether a block is a whole program, so the playground can run it.
         \{playableFn}
+        /// What a block's program answers with when it runs.
+        \{outputFn}
 
         """
 }

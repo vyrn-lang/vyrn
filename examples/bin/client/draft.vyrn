@@ -1,0 +1,99 @@
+/// The paste being written: its text, what was wrong with it, and where to go once it
+/// is stored. The form imports what it does from here. A valid draft fires the typed
+/// pastesCreate stub with a completion callback.
+import { client } from "std/rpc"
+import * as api from client("../server/api")
+
+/// An unvalidated mirror of CreateReq — constructing it never traps, so a bad
+/// draft can be encoded and run through fromJson to surface Issues instead.
+export type RawCreate = { export title: String, export body: String, export lang: String }
+
+// ---- client view state (module state) --------------------------------------
+
+let mut draftTitle: String = ""
+let mut draftBody: String = ""
+let mut draftLang: String = "text"
+
+/// The current rejection, structured so the form attaches each issue to its field.
+/// A client-side prevalidation and a server 422 both land here as the
+/// SAME `Array<RpcIssue>`, so the form renders one shape whichever side rejected.
+let mut issues: Array<api.RpcIssue> = []
+
+/// The soft-nav target after a successful create, or "" for none. takeNav hands
+/// it to the host, which clears it.
+let mut navTarget: String = ""
+
+// ---- helpers ---------------------------------------------------------------
+
+/// Wrap a single non-field message (a transport `Failed`, or an app-level `Err`
+/// carried on a 200) as a form-level issue (empty path), so it renders through the
+/// SAME field-attached path — an empty path matches no field, so the form shows it
+/// on its form-level line.
+fn oneIssue(msg: String) -> Array<api.RpcIssue> {
+    return [api.RpcIssue { key: "app", path: "", message: msg.copy() }]
+}
+
+// ---- RPC completion callback ------------------------------------------------
+
+/// Passed to api.pastesCreate at the call site. The home list and paste view are
+/// server-rendered, so pastes/recent and pastes/byId need no client callback.
+fn onPastesCreate(res: api.RpcReply<api.PasteResult>) {
+    match res {
+        Done(r) => afterCreate(r),
+        Rejected(iss) => setIssues(iss),
+        Failed(msg) => setIssues(oneIssue(msg)),
+    }
+}
+fn afterCreate(r: api.PasteResult) {
+    match r {
+        Ok(p) => goToPaste(p),
+        Err(why) => setIssues(oneIssue(why)),
+    }
+}
+fn goToPaste(p: api.Paste) {
+    navTarget = "/p/\{p.id}"
+}
+fn setIssues(s: Array<api.RpcIssue>) {
+    issues = s.copy()
+}
+
+// ---- what the form asks for --------------------------------------------------
+
+export fn setDraftTitle(value: String) {
+    draftTitle = value.copy()
+}
+export fn setDraftBody(value: String) {
+    draftBody = value.copy()
+}
+export fn setDraftLang(value: String) {
+    draftLang = value.copy()
+}
+
+/// Validate the draft with fromJson; valid => fire the typed stub, invalid =>
+/// surface the Issues in the form.
+export fn submitCreate() {
+    match fromJson<api.CreateReq>(toJson(draft())) {
+        Valid(req) => api.pastesCreate(req, onPastesCreate),
+        Invalid(iss) => setIssues(api.rpcIssuesFrom(iss)),
+    }
+}
+
+/// The pending soft-nav target, which this clears.
+export fn takeTarget() -> String {
+    // A value of its own: the store below ends every alias that reads out of
+    // `navTarget`.
+    let target = navTarget.copy()
+    navTarget = ""
+    return target
+}
+
+// ---- what the view reads ----------------------------------------------------
+
+/// The draft as typed so far.
+export fn draft() -> RawCreate {
+    return RawCreate { title: draftTitle.copy(), body: draftBody.copy(), lang: draftLang.copy() }
+}
+
+export fn draftIssues() -> Array<api.RpcIssue> {
+    return issues.copy()
+}

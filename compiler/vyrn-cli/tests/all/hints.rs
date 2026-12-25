@@ -61,8 +61,8 @@ fn run_in(dir: &Path, cmd: &str, root: &str) -> Run {
 /// intrinsic size, and a `@click` on a `<div>`.
 const WIDGET: &str = r#"<script>
 props { url: String, caption: String }
+fn open() {}
 </script>
-
 <template>
 <div class="card">
     <img :src="url"/>
@@ -74,8 +74,8 @@ props { url: String, caption: String }
 /// The same widget with every fault fixed: the near miss for a whole build.
 const CLEAN_WIDGET: &str = r#"<script>
 props { url: String, caption: String }
+fn open() {}
 </script>
-
 <template>
 <div class="card">
     <img :src="url" alt="" width="320" height="180"/>

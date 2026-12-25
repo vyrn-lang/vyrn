@@ -6,11 +6,11 @@ import { apiModules } from "../../docs"
 import { searchRows, searchGroups, edgeCount, leafCount } from "../../stdgraph"
 import { chapters } from "../../guide"
 import { Icon } from "../../icons"
-import { TreeGroup, docsTree } from "../../docshell"
+import { TreeGroup, areaTree } from "../../docshell"
 import { Markup } from "std/html"
 
 fn tree() -> Array<TreeGroup> {
-    return docsTree("index")
+    return areaTree("/docs", "/docs")
 }
 
 type Link = { href: String, name: String, what: String }

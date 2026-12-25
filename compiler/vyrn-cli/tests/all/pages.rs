@@ -124,10 +124,7 @@ fn emit_gen_shows_the_synthesized_router() {
         "dynamic segment parse:\n{src}"
     );
     // The loader's Invalid arm renders a 422 error page.
-    assert!(
-        src.contains("Invalid(issues) => Response.text(422, "),
-        "error-page status:\n{src}"
-    );
+    assert!(src.contains("uiDocument(422"), "error-page status:\n{src}");
     assert!(
         src.contains("export fn route(req: Request) -> Response"),
         "route entry:\n{src}"
@@ -608,7 +605,7 @@ fn imported_params_type_works_via_the_closure() {
 }
 
 /// Layouts, head and error pages: a `layout.vyx` wraps every page at
-/// its `<slot/>`, a layout's `head { .. }` and a page's `head(d)` fill the
+/// its `<slot/>`, a layout's `head()` and a page's `head(d)` fill the
 /// document head, a `PageError` renders the nearest `error.vyx` at its status, a
 /// `Validation` failure becomes a 422, and `layout="none"` opts out of the shell.
 #[test]
@@ -620,7 +617,11 @@ fn layout_head_and_error_pages_route_end_to_end() {
     );
     write(
         &dir.join("pages/layout.vyx"),
-        "<script>\nhead {\n    stylesheet \"/style.css\"\n    module \"/nav.js\"\n}\n</script>\n\
+        "<script>\n\
+         import { Head, stylesheet, moduleScript } from \"std/ui\"\n\
+         export fn head() -> Head {\n\
+         return Head { title: None, root: [], nodes: [stylesheet(\"/style.css\"), moduleScript(\"/nav.js\")] }\n}\n\
+         </script>\n\
          <template>\n<div class=\"shell\"><nav>bin</nav><main><slot/></main></div>\n</template>\n",
     );
     write(
@@ -752,9 +753,9 @@ fn the_page_contract_members_route_end_to_end() {
     write(
         &dir.join("pages/index.vyx"),
         "<script>\n\
-         import { Head, Query, noHead, withTitle, withStylesheet, query } from \"std/ui\"\n\
+         import { Head, Query, stylesheet, query } from \"std/ui\"\n\
          export fn head() -> Head {\n\
-         return withStylesheet(withTitle(noHead(), \"Home\"), \"/style.css\")\n}\n\
+         return Head { title: Some(\"Home\"), root: [], nodes: [stylesheet(\"/style.css\")] }\n}\n\
          export fn data() -> Query<Array<String>> {\n\
          return query(names)\n}\n\
          fn names() -> Array<String> {\n    return [\"a\", \"b\"]\n}\n\
@@ -926,12 +927,8 @@ fn head_can_take_the_pages_loaded_data() {
     assert!(out.status.success(), "must generate:\n{err}");
     // The wrapper's signature is fixed by the router; what it forwards varies.
     assert!(
-        src.contains("return headHtml(uiPgHead(d))"),
+        src.contains("return uiPgHead(d)"),
         "head is handed the data:\n{src}"
-    );
-    assert!(
-        src.contains("return headTitleOf(uiPgHead(d))"),
-        "and so is headTitle:\n{src}"
     );
 }
 
@@ -962,7 +959,7 @@ fn head_can_take_params_and_data_together() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(
-        src.contains("return headHtml(uiPgHead(p, d))"),
+        src.contains("return uiPgHead(p, d)"),
         "both are forwarded:\n{src}"
     );
 }
@@ -1134,8 +1131,65 @@ fn a_data_returning_a_non_query_is_reported() {
     );
 }
 
-/// A page's `head { .. }` block reaches the compiled body as source and fails
-/// there. Layouts and error pages keep the block: they belong to no contract.
+/// `pagesStatic` lists the path of every page, asks a dynamic page for its own
+/// through `paths`, and refuses one that has none.
+#[test]
+fn a_static_tree_lists_every_path() {
+    let dir = scratch("staticpaths");
+    write(
+        &dir.join("pages/index.vyx"),
+        "<template>\n<h1>home</h1>\n</template>\n",
+    );
+    let page = |paths: &str| {
+        format!(
+            "<script>\nparams {{ id: Int64, tag: String }}\n{paths}</script>\n\
+             <template>\n<h1>{{{{ tag }}}}</h1>\n</template>\n"
+        )
+    };
+    let listed = "export fn paths() -> Array<Params> {\n    \
+                  return [Params { id: 1, tag: \"a b\" }, Params { id: 2, tag: \"c\" }]\n}\n";
+    write(&dir.join("pages/p/[id]/[tag].vyx"), &page(listed));
+    write(
+        &dir.join("app.vyrn"),
+        "import { pagesStatic } from \"std/ui\"\n\
+         import { print } from \"std/io\"\n\
+         import { Request } from \"std/message\"\n\
+         import { pagePaths, route } from pagesStatic(\"./pages\")\n\
+         fn main() -> Int64 {\n\
+         for path in pagePaths() {\n\
+         print(path + \" \" + route(Request { method: \"GET\", path: path, headers: [:], body: [] }).status.toString())\n}\n\
+         return 0\n}\n",
+    );
+    let run = || {
+        let out = vyrn()
+            .arg("run")
+            .arg(dir.join("app.vyrn"))
+            .output()
+            .expect("run");
+        let text = String::from_utf8_lossy(&out.stdout).to_string();
+        text + &String::from_utf8_lossy(&out.stderr)
+    };
+    assert_eq!(run(), "/ 200\n/p/1/a%20b 200\n/p/2/c 200\n");
+
+    write(&dir.join("pages/p/[id]/[tag].vyx"), &page(""));
+    let err = run();
+    assert!(
+        err.contains("[tag].vyx") && err.contains("does not say which paths it has"),
+        "{err}"
+    );
+
+    write(&dir.join("pages/p/[id]/[tag].vyx"), &page(listed));
+    write(
+        &dir.join("pages/index.vyx"),
+        "<script>\nexport fn paths() -> Array<Int64> {\n    return []\n}\n</script>\n\
+         <template>\n<h1>home</h1>\n</template>\n",
+    );
+    let err = run();
+    assert!(err.contains("so drop `paths`"), "{err}");
+}
+
+/// `head { .. }` is no form: it reaches the compiled body as source and fails
+/// there.
 #[test]
 fn a_head_block_in_a_page_is_no_longer_a_form() {
     let dir = scratch("nohreadblock");
@@ -1160,14 +1214,97 @@ fn a_head_block_in_a_page_is_no_longer_a_form() {
     );
 }
 
-/// The control for the test above.
+/// A layout's `head` reads the path and the head of the page it wraps, an inner
+/// title wins, the outer nodes come first, and the template reads `path`.
 #[test]
-fn a_layout_head_block_still_works() {
+fn a_layout_reads_the_page_it_wraps() {
     let dir = scratch("layouthead");
     write(
         &dir.join("pages/layout.vyx"),
         "<script>\n\
-         head {\n    title: \"Shell\"\n    stylesheet \"/theme.css\"\n}\n\
+         import { Head, PageAt, meta } from \"std/ui\"\n\
+         export fn head(at: PageAt) -> Head {\n\
+         let title = at.head.title ?? \"untitled\"\n\
+         return Head { title: Some(\"Shell\"), root: [A(\"lang\", \"en\")], nodes: [meta(\"card\", title + \" at \" + at.path)] }\n}\n\
+         </script>\n\
+         <template>\n<div><i>{{ path }}</i><slot /></div>\n</template>\n",
+    );
+    write(
+        &dir.join("pages/p/layout.vyx"),
+        "<script>\n\
+         import { Head, PageAt, meta } from \"std/ui\"\n\
+         export fn head(at: PageAt) -> Head {\n\
+         return Head { title: Some(\"Inner\"), root: [], nodes: [meta(\"depth\", at.head.nodes.length.toString())] }\n}\n\
+         </script>\n\
+         <template>\n<section><slot /></section>\n</template>\n",
+    );
+    write(
+        &dir.join("pages/index.vyx"),
+        "<template>\n<h1>home</h1>\n</template>\n",
+    );
+    write(
+        &dir.join("pages/p/[id].vyx"),
+        "<script>\n\
+         import { Head, PageError, ParamQuery, noHead, withTitle, paramQuery, notFound } from \"std/ui\"\n\
+         params { id: String }\n\
+         export fn head(d: String) -> Head {\n    return if d == \"plain\" { noHead() } else { withTitle(noHead(), d) }\n}\n\
+         export fn data() -> ParamQuery<Params, Result<String, PageError>> {\n    return paramQuery(fetch)\n}\n\
+         fn fetch(p: Params) -> Result<String, PageError> {\n\
+         if p.id == \"bad\" {\n    return Err(notFound(\"gone\"))\n}\n    return Ok(p.id.copy())\n}\n\
+         </script>\n\
+         <template>\n<h1>{{ data }}</h1>\n</template>\n",
+    );
+    write(
+        &dir.join("app.vyrn"),
+        "import { pages } from \"std/ui\"\n\
+         import { print } from \"std/io\"\n\
+         import { Request } from \"std/message\"\n\
+         import { route } from pages(\"./pages\")\n\
+         fn main() -> Int64 {\n\
+         for path in [\"/\", \"/p/a%20b\", \"/p/plain\", \"/p/bad\"] {\n\
+         print((route(Request { method: \"GET\", path: path, headers: [:], body: [] }).bodyText() ?? \"\").replace(\"\\n\", \"\"))\n}\n\
+         print(route(Request { method: \"GET\", path: \"/p/plain\", headers: [\"accept\": \"application/json\"], body: [] }).bodyText() ?? \"\")\n\
+         return 0\n}\n",
+    );
+    let out = vyrn()
+        .arg("run")
+        .arg(dir.join("app.vyrn"))
+        .output()
+        .expect("run");
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(
+        out.status.success(),
+        "{text}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let lines: Vec<&str> = text.lines().collect();
+    let open = "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">";
+    assert_eq!(
+        lines[0],
+        format!("{open}<title>Shell</title><meta name=\"card\" content=\"untitled at /\"></head><body><div><i>/</i><h1>home</h1></div></body></html>")
+    );
+    assert_eq!(
+        lines[1],
+        format!("{open}<title>a b</title><meta name=\"card\" content=\"a b at /p/a%20b\"><meta name=\"depth\" content=\"0\"></head><body><div><i>/p/a%20b</i><section><h1>a b</h1></section></div></body></html>")
+    );
+    assert!(lines[2].contains("<title>Inner</title>"), "{}", lines[2]);
+    assert!(
+        lines[3].contains("content=\"Inner at /p/bad\"") && lines[3].contains("gone"),
+        "{}",
+        lines[3]
+    );
+    assert!(lines[4].contains("\"title\":\"Inner\""), "{}", lines[4]);
+}
+
+/// A layout's exports are held to the `Layout` contract.
+#[test]
+fn a_misspelled_layout_head_is_reported() {
+    let dir = scratch("layoutcontract");
+    write(
+        &dir.join("pages/layout.vyx"),
+        "<script>\n\
+         import { Head, noHead } from \"std/ui\"\n\
+         export fn haed() -> Head {\n    return noHead()\n}\n\
          </script>\n\
          <template>\n<div><slot /></div>\n</template>\n",
     );
@@ -1175,31 +1312,17 @@ fn a_layout_head_block_still_works() {
         &dir.join("pages/index.vyx"),
         "<template>\n<h1>home</h1>\n</template>\n",
     );
-    write(
-        &dir.join("app.vyrn"),
-        "import { pages } from \"std/ui\"\n\
-         import { route } from pages(\"./pages\")\n\
-         fn main() -> Int64 {\n\
-         let r = route(Request { method: \"GET\", path: \"/\", headers: [:], body: [] })\n\
-         print(\"lay:\\{r.status}:\\{(r.bodyText() ?? \"\").contains(\"<title>Shell</title>\")}:\\{(r.bodyText() ?? \"\").contains(\"/theme.css\")}\")\n\
-         return 0\n\
-         }\nimport { print } from \"std/io\"\n\
-        import { Request } from \"std/message\"\n",
-    );
+    write(&dir.join("app.vyrn"), APP);
     let out = vyrn()
         .arg("run")
         .arg(dir.join("app.vyrn"))
         .output()
         .expect("run");
-    let combined =
-        String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+    let err = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(!out.status.success(), "a misspelled member is refused");
     assert!(
-        out.status.success(),
-        "layout head must still build:\n{combined}"
-    );
-    assert!(
-        combined.contains("lay:200:true:true"),
-        "layout head threads through:\n{combined}"
+        err.contains("layout.vyx") && err.contains("`haed`") && err.contains("`head`"),
+        "{err}"
     );
 }
 

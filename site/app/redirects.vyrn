@@ -1,0 +1,39 @@
+import { Html, el } from "std/html"
+import { moved } from "./site"
+import { staticName, staticRoot } from "std/static"
+import { assertEq } from "std/assert"
+
+export fn redirectTarget(path: String) -> String {
+    for r in moved() {
+        if r.from == path {
+            return r.to.copy()
+        }
+    }
+    return ""
+}
+
+/// The nodes that carry a reader of the route `path` to where it moved; none for a
+/// route that did not move.
+export fn redirectNodes(path: String) -> Array<Html> {
+    let to = redirectTarget(path)
+    if to == "" {
+        return []
+    }
+    let hop = staticRoot(path) + staticName(to)
+    return [
+        el("meta", [A("http-equiv", "refresh"), A("content", "0; url=\{hop}")], []),
+        el("link", [A("rel", "canonical"), A("href", hop)], []),
+    ]
+}
+
+test "a moved route names its target" {
+    assertEq(moved().length, 6)
+    assertEq(redirectTarget("/philosophy"), "/why-vyrn")
+    assertEq(redirectTarget("/editors"), "/tooling/editors")
+    assertEq(redirectTarget("/docs/editors"), "/tooling/editors")
+    assertEq(redirectTarget("/guide/testing"), "/tooling/testing")
+    assertEq(redirectTarget("/guide/web"), "/web/views")
+    assertEq(redirectTarget("/compare"), "/benchmarks")
+    assertEq(redirectTarget("/docs"), "")
+    assertEq(redirectNodes("/docs").length, 0)
+}

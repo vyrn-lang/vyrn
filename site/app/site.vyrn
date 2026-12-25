@@ -1,0 +1,54 @@
+/// The site's data, `site/site.von`, and what a page's address says about it.
+import { von } from "std/content"
+import { document } from von("../site.von")
+import { Area, MenuRow, Move, PageRow } from "./shape"
+import { assert, assertEq } from "std/assert"
+
+export fn siteDescription() -> String {
+    return document().description
+}
+
+export fn menu() -> Array<MenuRow> {
+    return document().menu
+}
+
+export fn areas() -> Array<Area> {
+    return document().areas
+}
+
+/// The pages written as components.
+export fn pageRows() -> Array<PageRow> {
+    return document().pages
+}
+
+export fn moved() -> Array<Move> {
+    return document().moved
+}
+
+/// Whether `path` is the page `root` or one under it.
+export fn covers(root: String, path: String) -> Bool {
+    return path == root || path.startsWith(root + "/")
+}
+
+/// The documentation area `path` sits in.
+export fn areaOf(path: String) -> Option<Area> {
+    for a in areas() {
+        if covers(a.path, path) {
+            return Some(a.copy())
+        }
+    }
+    return None
+}
+
+test "a page sits in the area its path is under" {
+    for path in ["/guide", "/guide/values"] {
+        if let Some(a) = areaOf(path) {
+            assertEq(a.path, "/guide")
+        } else {
+            assert(false)
+        }
+    }
+    if let Some(a) = areaOf("/documents") {
+        assertEq(a.path, "")
+    }
+}
