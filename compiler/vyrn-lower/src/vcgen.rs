@@ -23,12 +23,11 @@
 //! a loop's invariant, so a candidate changes no meaning.
 
 use vyrn_frontend::ast::{self, ProofCase};
-use vyrn_frontend::core::check::Raises;
-use vyrn_frontend::core::check::{Guard, Site, Verdict, Why};
+use vyrn_frontend::core::check::{Atom, Guard, Product, Raises, Site, Verdict, Why};
 use vyrn_frontend::core::{rows, Body, St};
 use vyrn_prove::omega::{self, Row};
 
-use crate::bodyproof::{self, Part};
+use crate::bodyproof::{self, Miss, Part};
 use crate::model::{self, Atomic, Calc, Ex, Mode, Poly, Quant, Slots, Stmt, Types, Typing};
 
 /// The obligation a goal comes from.
@@ -567,8 +566,8 @@ pub fn obliged(
 
 /// Why [`prove`] has no proof.
 struct Short {
-    /// The first goal nothing closes, in Vyrn.
-    goal: Option<(Ob, String)>,
+    /// The first goal nothing closes.
+    goal: Option<Miss>,
     /// Whether it stopped early: the model cannot read the body, the proof is
     /// past a cap, or the kernel refuses it.
     capped: bool,
@@ -620,8 +619,8 @@ fn prove(
             first = open.into_iter().next();
             continue;
         }
-        for (ob, goal) in open {
-            match ob {
+        for miss in open {
+            match miss.ob {
                 Ob::Inv {
                     n, cand: Some(j), ..
                 } => match j.checked_sub(cands[n].len()) {
@@ -630,7 +629,7 @@ fn prove(
                 },
                 _ => {
                     return Err(Short {
-                        goal: Some((ob, goal)),
+                        goal: Some(miss),
                         capped: false,
                     })
                 }
@@ -661,6 +660,7 @@ fn claimed<T>(
         tags: &tags_of(ss, cands),
         reach,
         say: &|part| said(part, body, slots),
+        length: &|x| slots.length(x),
     }))
 }
 
@@ -691,10 +691,30 @@ fn lines(ss: &[Stmt]) -> Vec<Option<usize>> {
 /// `omega` reads, so `omega` runs first only because it is faster.
 const DEFAULT: &[ast::Tactic] = &[ast::Tactic::Omega, ast::Tactic::Bounds];
 
+/// Why a `proof` block does not hold: the reason, and the line of the body
+/// it is about, where one is.
+#[derive(Debug)]
+pub struct Unproved {
+    pub why: String,
+    pub line: Option<usize>,
+}
+
+impl From<String> for Unproved {
+    fn from(why: String) -> Unproved {
+        Unproved { why, line: None }
+    }
+}
+
+impl From<&str> for Unproved {
+    fn from(why: &str) -> Unproved {
+        why.to_string().into()
+    }
+}
+
 /// Proves `body` as [`closes`] does, each goal closed by the tactics of the
 /// `case` its name names, the rest by [`DEFAULT`], and the logic kernel
 /// checking the whole. `Err` holds why it is not proved, for the refusal.
-pub fn cases(body: &Body, types: &Types, cases: &[ProofCase]) -> Result<(), String> {
+pub fn cases(body: &Body, types: &Types, cases: &[ProofCase]) -> Result<(), Unproved> {
     let unfit = |why| format!("`vcgen` reads no body with {why}");
     let slots = Slots::of(body, types).map_err(unfit)?;
     let ss = model::prog(body, &slots).map_err(unfit)?;
@@ -734,13 +754,15 @@ pub fn cases(body: &Body, types: &Types, cases: &[ProofCase]) -> Result<(), Stri
             "no obligation is named `{}`; the body's are {}",
             c.name,
             names.join(", ")
-        ));
+        )
+        .into());
     }
     for name in &names {
         if tactics(name).iter().any(|t| Reach::of(t).is_none()) {
             return Err(format!(
                 "`{name}` is a goal of arithmetic, which `omega`, `ring` and `bounds` close"
-            ));
+            )
+            .into());
         }
     }
     // Each tactic reads every certificate a lesser one does.
@@ -750,18 +772,112 @@ pub fn cases(body: &Body, types: &Types, cases: &[ProofCase]) -> Result<(), Stri
     match prove(body, &slots, &ss, &reach, false) {
         Ok(()) => Ok(()),
         Err(Short {
-            goal: Some((ob, goal)),
-            ..
+            goal: Some(miss), ..
         }) => {
-            let name = ob.name(&loops);
+            let name = miss.ob.name(&loops);
             let words: Vec<&str> = tactics(&name).iter().map(ast::Tactic::word).collect();
-            Err(format!(
-                "`{}` finds no {} proof of `{name}`, at the goal `{goal}`",
-                words.join("; "),
-                most(&name).kind()
-            ))
+            let (line, says) = failed_at(body, &slots, &miss, &loops);
+            let at: Vec<String> = (miss.breaks.iter())
+                .map(|(x, v)| format!("`{x}` is {v}"))
+                .collect();
+            let breaks = match &at[..] {
+                [] => String::new(),
+                [one] => format!(", which is false where {one}"),
+                [most @ .., last] => {
+                    format!(", which is false where {} and {last}", most.join(", "))
+                }
+            };
+            Err(Unproved {
+                why: format!(
+                    "{says}`{}` finds no {} proof of `{name}`, at the goal `{}`{breaks}",
+                    words.join("; "),
+                    most(&name).kind(),
+                    miss.goal,
+                ),
+                line,
+            })
         }
         Err(_) => Err("the proof is past what the logic kernel is given".into()),
+    }
+}
+
+/// The line of the row that `miss` is of, and the sentence, ended by a
+/// colon, that says which part of its clause does not hold there; empty
+/// where the row states no clause.
+fn failed_at(
+    body: &Body,
+    slots: &Slots,
+    miss: &Miss,
+    loops: &[Option<usize>],
+) -> (Option<usize>, String) {
+    let name = |n: vyrn_frontend::core::Name| body.spoken(n).into_owned();
+    // A comparison is a fact or more of the row, and so is a product.
+    let nth = |atoms: &[Atom], products: &[Product]| {
+        let atoms = atoms.iter().map(|a| model::atom_polys(a, slots));
+        let products = products.iter().map(|p| model::product_polys(p, slots));
+        let mut left = miss.nth;
+        atoms.chain(products).position(|ps| {
+            let n = ps.map_or(0, |ps| ps.len());
+            let here = left < n;
+            left = left.saturating_sub(n);
+            here
+        })
+    };
+    let said = |i: usize, atoms: &[Atom], products: &[Product]| match atoms.get(i) {
+        Some(a) => a.said(&name),
+        None => products[i - atoms.len()].said(&name),
+    };
+    let kept = |part: &str, entry: bool| match entry {
+        true => format!("`{part}` does not hold where the loop starts: "),
+        false => format!("a turn of the loop does not keep `{part}`: "),
+    };
+    match miss.ob {
+        Ob::Check(rule) => {
+            let Some(site) = miss.row else {
+                return (None, String::new());
+            };
+            let line = Some(site.line);
+            let row = rows(&body.stmts).find_map(|(s, _)| match s {
+                St::Check(c) if c.site == site => Some(&c.guard),
+                _ => None,
+            });
+            let Some(Guard::Clause {
+                atoms, products, ..
+            }) = row
+            else {
+                return (line, String::new());
+            };
+            let Some(i) = nth(atoms, products) else {
+                return (line, String::new());
+            };
+            let says = match rule {
+                Raises::Result => {
+                    let of = |k: usize| body.params.get(k).map_or(String::new(), |p| name(*p));
+                    let part = body.ensures.as_ref().and_then(|e| e.conjunct(i, &of));
+                    let part = part.unwrap_or_else(|| said(i, atoms, products));
+                    format!("the return does not show `{part}`: ")
+                }
+                Raises::Clause => {
+                    format!("the call does not show `{}`: ", said(i, atoms, products))
+                }
+                Raises::Invariant { entry, .. } => kept(&said(i, atoms, products), entry),
+                _ => format!("`{}` does not hold: ", said(i, atoms, products)),
+            };
+            (line, says)
+        }
+        Ob::Inv { n, entry, .. } => {
+            let line = loops.get(n).copied().flatten();
+            let inv = rows(&body.stmts).find_map(|(s, _)| match s {
+                St::Loop {
+                    invariant: Some(i), ..
+                } if Some(i.line) == line => Some(i),
+                _ => None,
+            });
+            let part =
+                inv.and_then(|v| Some(said(nth(&v.atoms, &v.products)?, &v.atoms, &v.products)));
+            (line, part.map(|p| kept(&p, entry)).unwrap_or_default())
+        }
+        Ob::Fits | Ob::Never | Ob::Set | Ob::Typed => (None, String::new()),
     }
 }
 
@@ -1113,7 +1229,7 @@ fn tested(
 fn asked(ss: &[Stmt], out: &mut Vec<Poly>) {
     for s in ss {
         match s {
-            Stmt::Check(ps, Raises::Where) => {
+            Stmt::Check(ps, Raises::Where, _) => {
                 out.extend(ps.iter().filter(|p| p.linear()).cloned());
             }
             Stmt::Block(b) => asked(b, out),
@@ -1364,7 +1480,7 @@ fn run(ss: &[Stmt], env: &mut Vec<i128>, fuel: u64, skip: Option<Raises>) -> End
             Stmt::Brk => End::Brk,
             Stmt::Cont => End::Cont,
             Stmt::Ret(e) => End::Ret(eval(e, env)),
-            Stmt::Check(c, rule) => match holds(c, env) || skip == Some(*rule) {
+            Stmt::Check(c, rule, _) => match holds(c, env) || skip == Some(*rule) {
                 true => End::Next,
                 false => End::Trap(Some(*rule)),
             },
