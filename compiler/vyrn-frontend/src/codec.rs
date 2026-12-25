@@ -281,7 +281,8 @@ fn enum_codable(
 ) -> Result<(), String> {
     for v in vs {
         for p in &v.payload {
-            codable(p, types, decode, seen).map_err(|_| enum_payload_offender(p, &v.name))?;
+            codable(p, types, decode, seen)
+                .map_err(|_| enum_payload_offender(p, crate::ast::written_variant(&v.name)))?;
         }
     }
     Ok(())

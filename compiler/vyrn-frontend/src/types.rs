@@ -941,7 +941,9 @@ fn type_schema(ty: &Type, cx: &mut SchemaCx) -> String {
                 if variants.iter().all(|v| v.payload.is_empty()) {
                     let names: Vec<String> = variants
                         .iter()
-                        .map(|v| format!("\"{}\"", json_escape(&v.name)))
+                        .map(|v| {
+                            format!("\"{}\"", json_escape(crate::ast::written_variant(&v.name)))
+                        })
                         .collect();
                     format!("{{\"enum\":[{}]}}", names.join(","))
                 } else {
@@ -961,7 +963,7 @@ fn enum_oneof_schema(variants: &[EnumVariant], cx: &mut SchemaCx) -> String {
     let branches: Vec<String> = variants
         .iter()
         .map(|v| {
-            let name = json_escape(&v.name);
+            let name = json_escape(crate::ast::written_variant(&v.name));
             match v.payload.len() {
                 0 => format!("{{\"const\":\"{name}\"}}"),
                 1 => {

@@ -806,13 +806,16 @@ gen fn jsonVariantsBody(t: TypeArg, i: Int64) -> Code {
     let mut tags = vyrn""
     let mut nullary = false
     let mut arms: Array<Code> = []
+    let mut k = 0
     for m in n.members {
+        let tag = t.nodes[i].ctors[k]
+        k = k + 1
         expected = expected + (if expected == "" { "one of `" } else { ", `" }) + m.name + "`"
         if m.args.length == 0 {
             nullary = true
             tags = tags + vyrn"""
                 if tag == \{m.name} {
-                    out.push(\{name(m.name)})
+                    out.push(\{tag})
                     return out
                 }
 
@@ -820,7 +823,7 @@ gen fn jsonVariantsBody(t: TypeArg, i: Int64) -> Code {
         } else {
             let payload = vyrn"""
                 hit = true
-                \{jsonPayloadArm(t, m)}
+                \{jsonPayloadArm(t, m, tag)}
                 """
             arms.push(arm(vyrn"key == \{m.name}", payload))
         }
@@ -880,9 +883,8 @@ gen fn jsonVariantsBody(t: TypeArg, i: Int64) -> Code {
 /// One payload variant's arm, decoding at `path.Tag` and a tuple's members at
 /// `path.Tag[i]`, with Issues into `late`. A tuple's arity is checked once the
 /// array is read; its members' Issues count only when the arity holds, so they
-/// wait in `el`.
-gen fn jsonPayloadArm(t: TypeArg, m: TypeMember) -> Code {
-    let tag = name(m.name)
+/// wait in `el`. `tag` is the variant's constructor.
+gen fn jsonPayloadArm(t: TypeArg, m: TypeMember, tag: Code) -> Code {
     if m.args.length == 1 {
         return vyrn"""
             for a0 in \{jsonDecoder(t, m.args[0])}(p, here, \{m.name}, 0 - 1, late) {

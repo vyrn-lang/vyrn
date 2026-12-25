@@ -6033,6 +6033,7 @@ impl<'a> Checker<'a> {
             _ => (line, 0),
         };
         let sp = self.spellings;
+        let vname = sp.written(vname);
         let hidden = (evs.iter()).find_map(|v| sp.decls.get(&v.name).filter(|(w, _)| w == vname));
         let enum_name = match sty {
             Type::App(Head::Decl(n), _) | Type::Named(n) => Some(n),

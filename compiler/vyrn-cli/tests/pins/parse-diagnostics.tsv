@@ -397,6 +397,7 @@ compiler/vyrn-cli/tests/check/a_run_time_integers_eq_is_lawful.vyrn	0	cbf29ce484
 compiler/vyrn-cli/tests/check/a_runtime_module_type_reads_as_its_module_wrote_it_in_an_impl.vyrn	0	cbf29ce484222325	20	19	4b19b929b1865290
 compiler/vyrn-cli/tests/check/a_runtime_module_type_reads_as_its_module_wrote_it_in_the_checker.vyrn	0	cbf29ce484222325	20	19	70367b5b544db843
 compiler/vyrn-cli/tests/check/a_runtime_module_type_reads_as_its_module_wrote_it_in_the_kernel.vyrn	0	cbf29ce484222325	20	20	21124e3ac28454fe
+compiler/vyrn-cli/tests/check/a_runtime_modules_variants_keep_their_wire_names.vyrn	0	cbf29ce484222325	20	18	696beaafe03040ac
 compiler/vyrn-cli/tests/check/a_scalar_field_store_in_a_region_is_accepted.vyrn	0	cbf29ce484222325	20	18	7a0d7ab4f581a04e
 compiler/vyrn-cli/tests/check/a_schema_cannot_name_its_root_and_a_def_alike.vyrn	0	cbf29ce484222325	20	19	714e4b1ba44fdf6a
 compiler/vyrn-cli/tests/check/a_second_open_rule_is_rejected.vyrn	1	6905807b876c1bdc	20	20	689ade6e78e6f5ec
@@ -1092,6 +1093,7 @@ compiler/vyrn-cli/tests/check/some_accepts_a_payload_alias_that_names_an_option.
 compiler/vyrn-cli/tests/check/state_block_lambda_is_checked.vyrn	0	cbf29ce484222325	20	17	b14823a2ea577b1a
 compiler/vyrn-cli/tests/check/statement_if_still_allows_a_missing_else.vyrn	0	cbf29ce484222325	20	16	c799f6a129bd735e
 compiler/vyrn-cli/tests/check/statements_in_an_expression_if_branch_are_rejected.vyrn	8	0cf12b17460089dc	20	20	b77b8f00a21a0729
+compiler/vyrn-cli/tests/check/std_regex_and_std_vyx_import_together.vyrn	0	cbf29ce484222325	20	20	5f53f8e9d6469879
 compiler/vyrn-cli/tests/check/string_index_is_uint8.vyrn	0	cbf29ce484222325	20	18	d82f0631a153f326
 compiler/vyrn-cli/tests/check/string_length_is_int.vyrn	0	cbf29ce484222325	20	12	b3f91b4c5b512cd0
 compiler/vyrn-cli/tests/check/string_length_refinement_1.vyrn	0	cbf29ce484222325	20	17	bbc1d3b5130d068c
@@ -2067,9 +2069,9 @@ std/inline.vyrn	0	cbf29ce484222325	20	19	ce4da29b5aed3d89
 std/int32.vyrn	0	cbf29ce484222325	20	16	9b80d44f702a4c33
 std/int64.vyrn	0	cbf29ce484222325	20	19	51e6c04e6babfc47
 std/io.vyrn	0	cbf29ce484222325	20	15	a3ef66ea1d7fb58b
-std/json.vyrn	0	cbf29ce484222325	20	19	a949ba7ac2398b66
+std/json.vyrn	0	cbf29ce484222325	20	15	d96305b26ee171f2
 std/json5.vyrn	0	cbf29ce484222325	20	18	ac4decb75dfa71c6
-std/jsondec.vyrn	0	cbf29ce484222325	20	18	183102fed6b15aa7
+std/jsondec.vyrn	0	cbf29ce484222325	20	16	3008d341740b2a07
 std/jsonread.vyrn	0	cbf29ce484222325	20	19	088431349d566aa3
 std/keys.vyrn	0	cbf29ce484222325	20	17	f677402895146b1f
 std/lawful.vyrn	0	cbf29ce484222325	20	18	6b0155f078bea18d

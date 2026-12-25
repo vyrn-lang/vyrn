@@ -468,6 +468,70 @@ import { print } from \"std/io\"\nimport { assertEq } from \"std/assert\"\n";
         assert!(!e.contains("__from"), "{e}");
     }
 
+    /// `a` and `b` each declare a variant `Dup`, over an integer and a string.
+    const DUPS: [(&str, &str); 2] = [
+        (
+            "a.vyrn",
+            "export type A = enum { Dup(Int64), Ay } \
+             export fn mka() -> A { return Dup(3) } \
+             export fn size(a: A) -> Int64 { return match a { Dup(n) => n, Ay => 0 } }",
+        ),
+        (
+            "b.vyrn",
+            "export type B = enum { Dup(String), Bee } \
+             export fn mkb() -> B { return Dup(\"four\") }",
+        ),
+    ];
+
+    #[test]
+    fn two_modules_may_declare_one_variant_name() {
+        // Each module means its own `Dup`, and the root the one it imports.
+        let root = "import { mka, size } from \"./a\" \n\
+                    import { B, mkb } from \"./b\" \n\
+                    fn len(b: B) -> Int64 { \
+                        return match b { Dup(s) => s.byteLength, Bee => 0 } } \n\
+                    fn main() -> Int64 { \
+                        return size(mka()) * 25 + len(mkb()) * 5 + len(Dup(\"ab\")) }";
+        assert_eq!(run_multi(root, &DUPS), Ok(97));
+        // The root's own enum is its `Dup` too.
+        let root = "import { mka, size } from \"./a\" \n\
+                    type Mine = enum { Dup(Bool), No } \n\
+                    fn main() -> Int64 { let n = match Dup(true) { Dup(b) => 5, No => 0 } \n\
+                        return size(mka()) * 10 + n }";
+        assert_eq!(run_multi(root, &DUPS), Ok(35));
+    }
+
+    #[test]
+    fn a_namespace_says_whose_variant_a_shared_name_is() {
+        let root = "import * as a from \"./a\" \n\
+                    import * as b from \"./b\" \n\
+                    fn main() -> Int64 { let y = b.B.Dup(\"w\") \n\
+                        return a.size(a.A.Dup(4)) * 20 + toJson(y).byteLength }";
+        // `{"Dup":"w"}`: the wire holds the written name.
+        assert_eq!(run_multi(root, &DUPS), Ok(91));
+    }
+
+    #[test]
+    fn a_module_that_sees_two_variants_of_one_name_is_refused() {
+        let named = "import { A } from \"./a\" \n\
+                     import { B } from \"./b\" \n\
+                     fn main() -> Int64 { return 0 }";
+        let reached = "import { size } from \"./a\" \n\
+                       import { mkb } from \"./b\" \n\
+                       fn main() -> Int64 { return size(Dup(1)) }";
+        for root in [named, reached] {
+            let e = run_multi(root, &DUPS).unwrap_err();
+            assert!(e.contains("enum variant `Dup` is defined twice"), "{e}");
+        }
+        // A pattern over the other enum names that enum's import, as written.
+        let other = "import { mka } from \"./a\" \n\
+                     import { B } from \"./b\" \n\
+                     fn main() -> Int64 { return match mka() { Dup(n) => n, Ay => 0 } }";
+        let e = run_multi(other, &DUPS).unwrap_err();
+        assert!(e.contains("`Dup` is a variant of `A`"), "{e}");
+        assert!(!e.contains('$'), "{e}");
+    }
+
     #[test]
     fn a_namespace_call_is_not_a_bare_use_of_an_aliased_original() {
         // An aliased import hides the original name. `bt.routes()` is not a use of it: it
