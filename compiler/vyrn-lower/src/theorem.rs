@@ -2787,7 +2787,7 @@ impl<'a> Elab<'a> {
     /// The kernel name of the program's type `d`: its module's path, then
     /// its written name, so a program's own `Nat` is never std/logic's.
     fn type_name(&self, d: &ast::TypeDecl) -> String {
-        let home = vyrn_frontend::sums::all().iter().find(|s| s.declares(d));
+        let home = vyrn_frontend::sums::all().iter().find(|s| s.name == d.name);
         let path = match home {
             Some(s) => s.home.replace('/', "."),
             None => self.module_path(&d.module).to_string(),

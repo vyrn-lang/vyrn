@@ -655,15 +655,11 @@ fn check_accum_inner(
     for (i, t) in program.type_decls.iter().enumerate() {
         let name = DeclName(&t.name);
         // A declared type keys its impls by its name (`types::type_key`), and
-        // these are the keys of built-in types. An ambient sum's own
-        // declaration, as its home states it, is the one that may take its
-        // name; the link drops an ambient type's own (`prelude::ambient_type`).
-        let sum = crate::sums::named(&t.name);
+        // these are the keys of built-in types. The link drops what the home of
+        // an ambient type (`prelude::ambient_type`) or sum declares of it.
+        let sum = crate::sums::homing(&t.name).is_some();
         let ambient = crate::prelude::ambient_type(&t.name).is_some();
-        if matches!(t.name.as_str(), "Int64" | "Bool" | "Unit")
-            || sum.is_some_and(|s| !s.declares(t))
-            || ambient
-        {
+        if matches!(t.name.as_str(), "Int64" | "Bool" | "Unit") || sum || ambient {
             out.push(cerr!(t.line, RedefinesBuiltinType, name).in_file(t.module.clone()));
             continue;
         }
@@ -3257,7 +3253,7 @@ impl<'a> Checker<'a> {
             }
             Type::Named(n) => match self.decl(n) {
                 None if crate::prelude::ambient_type(n).is_some() => {}
-                None => return Err(cerr!(line, UnknownType, n)),
+                None => return Err(cerr!(line; crate::sums::unknown_type(n))),
                 Some(d) if !d.type_params.is_empty() => {
                     return Err(cerr!(line, GenericNeedsArgs, n))
                 }
@@ -3271,7 +3267,8 @@ impl<'a> Checker<'a> {
                 ));
             }
             Type::App(Head::Decl(name), args) => {
-                let d = (self.decl(name)).ok_or_else(|| cerr!(line, UnknownType, n = name))?;
+                let d = (self.decl(name))
+                    .ok_or_else(|| cerr!(line; crate::sums::unknown_type(name)))?;
                 if d.type_params.len() != args.len() {
                     return Err(cerr!(
                         line,

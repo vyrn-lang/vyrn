@@ -3667,10 +3667,10 @@ fn a_std_impl_blocks_refusal_stops_only_its_protocols_callers() {
     assert!(!ok, "accepted");
     assert_eq!(
         err,
-        "std/option.vyrn:29:8: `impl Mappable for Option<_>` does not match protocol `Mappable`: \
+        "std/option.vyrn:35:8: `impl Mappable for Option<_>` does not match protocol `Mappable`: \
          it declares `fn map(consume self: Option<A>, fn(A) -> B) -> Option<B>`, \
          this provides `fn map(consume self: Option<A>, fn(A) -> B) -> Option<Int64>`\n\
-         std/option.vyrn:31:24: `Some` payload is B but Option<Int64> was expected\n"
+         std/option.vyrn:37:24: `Some` payload is B but Option<Int64> was expected\n"
     );
 }
 

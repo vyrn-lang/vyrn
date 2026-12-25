@@ -1056,7 +1056,7 @@ fn judged(facts: &NodeTypes<'_>, own: &Ownership, sp: &Speech, islanded: bool) -
             // reader sees; a missing field only once every value typed.
             Expr::StructLit { name, fields, .. } => {
                 if !decls.contains_key(name) {
-                    return Some(rule!(UnknownType, n = name));
+                    return Some(vyrn_frontend::sums::unknown_type(name));
                 }
                 let named = Type::Named(name.clone().into());
                 let declared = vyrn_frontend::types::record_fields(&named, decls);
@@ -5505,7 +5505,7 @@ impl<'a> Builder<'a> {
                 Some(Said::of(*line, e, refusal))
             }
             Expr::TryConstruct { name, line, .. } if !self.proto.types().contains_key(name) => {
-                Some(Said::of(*line, e, rule!(UnknownType, n = name)))
+                Some(Said::of(*line, e, vyrn_frontend::sums::unknown_type(name)))
             }
             _ => None,
         }

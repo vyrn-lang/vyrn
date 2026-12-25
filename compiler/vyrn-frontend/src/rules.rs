@@ -464,6 +464,8 @@ rules! {
     StaticAmbiguous { ty, name, first, second }
         "`{ty}.{name}(..)` is ambiguous: protocols `{first}` and `{second}` both give `{ty}` a static `{name}`";
     UnknownType { n } "unknown type `{n}`";
+    CaseOfSum { n, sum }
+        "`{n}` is a case of `{sum}`, and a type names the whole: write `{sum}`";
     UnfixedNamed { name } "`{name}` is fixed by no parameter, so only a clause may name it";
     GenericNeedsArgs { n } "`{n}` is generic; write `{n}<...>` with type arguments";
     KindMismatch { name, i, got, want } "argument {i} of `{name}` is {got}, and the parameter is {want}";

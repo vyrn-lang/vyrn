@@ -187,7 +187,7 @@ print("\{w} by \{h} is \{w * h}")
 
 A value renders if it is a number, a `Bool`, a `String`, or its type has `impl Show`. Anything else is refused, with a hint to add the impl.
 
-A name before a string literal is a tagged template. `tag"a \{x} b"` calls `tag(["a ", " b"], [value(x)])`: the literal parts arrive as `Array<String>` and the holes as `Array<Value>`, where `Value = enum { IntVal(Int64), StrVal(String), BoolVal(Bool) }`. A hole is always data and never structure, which is how a `sql` tag builds a parameterized query that no input can inject into.
+A name before a string literal is a tagged template. `tag"a \{x} b"` calls `tag(["a ", " b"], [value(x)])`: the literal parts arrive as `Array<String>` and the holes as `Array<Value>`, where `Value = IntVal | StrVal | BoolVal`, each a record of one `value`. A hole is always data and never structure, which is how a `sql` tag builds a parameterized query that no input can inject into.
 
 `template"..."` builds the `Template` record `{ parts: Array<String>, values: Array<Value> }` without calling anything. `vyrn"..."` is a code quote; see [Generators](#generators).
 
@@ -289,7 +289,7 @@ fn area(s: Shape) -> Int64 {
 
 ### Option and Result
 
-There is no null and no exception. `Option<T>` is `Some(T)` or `None`. `Result<T, E>` is `Ok(T)` or `Err(E)`. Both are ordinary enums, declared in `std/option` and `std/result`, that every program can name without an import. See [Failure](#failure) for `?`, `??` and `panic`.
+There is no null and no exception. `Option<T>` is `Some(T)` or `None`. `Result<T, E>` is `Ok(T)` or `Err(E)`. Both are ordinary unions of records, `None | Some<T>` and `Err<E> | Ok<T>`, declared in `std/option` and `std/result`, that every program can name without an import. See [Failure](#failure) for `?`, `??` and `panic`.
 
 ### Refinement types
 
@@ -703,7 +703,7 @@ With no `else` the `let` traps: `let Tagged(tag, n) = entry` stops with ``let `T
 - `panic(msg)`, imported from `std/assert`, ends the program with `error: msg (file:line)` on standard error and exit code 1. It is for a case that cannot happen. Nothing unwinds and nothing catches a panic.
 - A trap (an index out of range, a division by zero, a failed validation) ends the program with `error: <reason>` on standard error and exit code 1. Every engine prints the same bytes.
 - Recursion has no fixed limit. A recursion that outgrows the stack traps `call stack exhausted`; the depth at which that happens depends on the engine and on the frames.
-- `Validation<T> = enum { Valid(T), Invalid(Array<Issue>) }` reports every problem at once. An `Issue` is `{ key, path, message }`, where `key` is a translation key. `fromJson` and `std/cli` answer in this form.
+- `Validation<T> = Valid<T> | Invalid` reports every problem at once: `Valid` holds the `value` and `Invalid` its `issues`. An `Issue` is `{ key, path, message }`, where `key` is a translation key. `fromJson` and `std/cli` answer in this form.
 
 ```vyrn
 fn quadrupled(text: String) -> Result<Int64, String> {

@@ -7,7 +7,7 @@ order: 2
 
 ## Option, Result, and ? {#option}
 
-`Option<T>` is `Some` or `None`. `Result<T, E>` is `Ok` or `Err`. Both are ordinary enums, so `match` covers them and the compiler counts the arms.
+`Option<T>` is `Some` or `None`. `Result<T, E>` is `Ok` or `Err`. Both are ordinary unions, so `match` covers them and the compiler counts the arms.
 
 `?` after an expression unwraps the success and returns the failure to the caller. The function's result must fail with the same type: a `Result<T, E>` may go into any `Result<U, E>`, and no error is converted on the way out.
 

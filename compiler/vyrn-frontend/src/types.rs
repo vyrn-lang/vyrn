@@ -3119,16 +3119,10 @@ pub fn is_sum_alias(base: &Type) -> bool {
     matches!(base, Type::Enum(vs) if crate::sums::of_variants(vs).is_some())
 }
 
-/// The variants a declaration declares: those of its enum body. A sum's own
-/// declaration, as its home states it, declares none, because every program
-/// names its variants already (`crate::sums`).
+/// The variants a declaration declares: those of its enum body.
 pub fn declared_variants(t: &TypeDecl) -> Option<&[EnumVariant]> {
     match &t.base {
-        Type::Enum(vs)
-            if t.is_enum && !crate::sums::named(&t.name).is_some_and(|s| s.declares(t)) =>
-        {
-            Some(vs)
-        }
+        Type::Enum(vs) if t.is_enum => Some(vs),
         _ => None,
     }
 }
@@ -3874,7 +3868,5 @@ mod sum_alias_tests {
             vs.iter().map(|v| v.name.as_str()).collect::<Vec<_>>(),
             ["None", "Some"]
         );
-        let home = decl_of("type Option<T> = enum { None, Some(T) }", "Option");
-        assert!(declared_variants(&home).is_none());
     }
 }

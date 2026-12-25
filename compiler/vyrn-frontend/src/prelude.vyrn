@@ -20,10 +20,16 @@
 // A comment here is `//` and never `///`: a `///` is a declaration's doc, and
 // these declarations carry none - a doc would change what hover says.
 
-// The built-in `Value` enum: the closed set of types a tagged
+// The built-in `Value` union: the closed set of types a tagged
 // template can interpolate. Injected so every program can name `Array<Value>`
 // and match `IntVal`/`StrVal`/`BoolVal` - the tag surface - without a `use`.
-type Value = enum { IntVal(Int64), StrVal(String), BoolVal(Bool) }
+type IntVal = { value: Int64 }
+
+type StrVal = { value: String }
+
+type BoolVal = { value: Bool }
+
+type Value = IntVal | StrVal | BoolVal
 
 // The built-in `Template` record: the structured form of an
 // interpolated string - literal `parts` interleaved with boxed `values`.
@@ -36,7 +42,11 @@ type Template = { parts: Array<String>, values: Array<Value> }
 // so every problem is reported at once and each carries a translation key.
 type Issue = { key: String, path: String, message: String }
 
-type Validation<T> = enum { Valid(T), Invalid(Array<Issue>) }
+type Valid<T> = { value: T }
+
+type Invalid = { issues: Array<Issue> }
+
+type Validation<T> = Valid<T> | Invalid
 
 // `Schema` (type reflection): the extractable shape of a validated type,
 // produced by `schemaOf(TypeName)` - its name, base spelling, `///` doc,

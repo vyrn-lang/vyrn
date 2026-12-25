@@ -377,6 +377,12 @@ unknown type `{n}`
 
 [Example](../compiler/vyrn-cli/tests/check/a_use_of_unsized_int_is_an_unknown_type.vyrn)
 
+## CaseOfSum
+
+`{n}` is a case of `{sum}`, and a type names the whole: write `{sum}`
+
+[Example](../compiler/vyrn-cli/tests/check/a_case_of_option_is_no_type_of_its_own.vyrn)
+
 ## UnfixedNamed
 
 `{name}` is fixed by no parameter, so only a clause may name it
@@ -936,6 +942,12 @@ variant `{vname}` has {want} payload(s), but the pattern binds {got}
 `if` used as an expression needs an `else` (every branch must yield a value)
 
 [Example](../compiler/vyrn-cli/tests/check/if_expression_needs_an_else.vyrn)
+
+## OtherCase
+
+write `{union}` as the type, which holds both {a} and {b}
+
+[Example](../compiler/vyrn-cli/tests/check/a_case_is_not_read_as_another_of_its_union.vyrn)
 
 ## ArmMismatch
 

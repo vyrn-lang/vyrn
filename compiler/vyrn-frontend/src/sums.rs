@@ -8,7 +8,8 @@
 //! declaration. The compiler reads [`table::SUMS`], which a test writes from
 //! the two files, because parsing them would cost every compile.
 
-use crate::ast::{EnumVariant, Expr, Kind, Type, TypeDecl, TypeParam};
+use crate::ast::{EnumVariant, Expr, Type, TypeDecl};
+use crate::rules::{rule, Rule};
 use std::sync::OnceLock;
 
 mod table;
@@ -89,32 +90,9 @@ impl Sum {
         })
     }
 
-    /// Whether `t` states this sum's own declaration: its name, parameters and
-    /// enum body. It allocates nothing, because a caller asks it of the
-    /// declarations of a hash map in the map's order until one answers, and
-    /// that order differs between runs.
-    pub fn declares(&self, t: &TypeDecl) -> bool {
-        let param = |tp: &TypeParam, p: &str| {
-            let TypeParam {
-                name,
-                kind,
-                default,
-                refined,
-            } = tp;
-            name == p && *kind == Kind::Type && default.is_none() && refined.is_none()
-        };
-        let payload = |ty: &Type, &p: &usize| matches!(ty, Type::Param(n) if n == self.params[p]);
-        t.is_enum
-            && t.name == self.name
-            && t.type_params.len() == self.params.len()
-            && (t.type_params.iter().zip(self.params)).all(|(tp, p)| param(tp, p))
-            && matches!(&t.base, Type::Enum(vs) if self.is(vs)
-                && (vs.iter().zip(&self.variants))
-                    .all(|(v, (_, slots))| v.payload.iter().zip(*slots).all(|(t, p)| payload(t, p))))
-    }
-
-    /// The declaration as the home's file states it, with its doc, parsed on
-    /// the first call: a host that shows it, not a compile, reads it.
+    /// The declaration as the home's file states it, with its doc and the sum
+    /// of its cases as its base, parsed on the first call: a host that shows
+    /// it, not a compile, reads it.
     pub fn decl(&self) -> &'static TypeDecl {
         static DECLS: OnceLock<[TypeDecl; 2]> = OnceLock::new();
         let decls = DECLS.get_or_init(|| SOURCES.map(parse));
@@ -130,15 +108,21 @@ const SOURCES: [&str; 2] = [
     include_str!("../../../std/result.vyrn"),
 ];
 
-/// The one type declaration of a home's text.
+/// The union a home's text declares, as the sum of its cases.
 fn parse(src: &str) -> TypeDecl {
     let tokens = crate::lexer::lex(src).expect("a sum's home lexes");
     let (program, errors) = crate::parser::parse_bare(tokens);
     assert!(errors.is_empty(), "a sum's home parses");
-    let mut decls = program.type_decls.into_iter();
-    match (decls.next(), decls.next()) {
-        (Some(d), None) => d,
-        _ => panic!("a sum's home declares one type"),
+    let index = crate::types::decl_index(&program.type_decls);
+    let mut unions = (program.type_decls.iter())
+        .filter_map(|d| Some((d, crate::types::joined_cases(d, &index)?.sum)));
+    match (unions.next(), unions.next()) {
+        (Some((d, base)), None) => TypeDecl {
+            base,
+            is_enum: true,
+            ..d.clone()
+        },
+        _ => panic!("a sum's home declares one union"),
     }
 }
 
@@ -175,6 +159,20 @@ pub fn of_variants(vs: &[EnumVariant]) -> Option<&'static Sum> {
 /// The sum declared as `name`.
 pub fn named(name: &str) -> Option<&'static Sum> {
     all().iter().find(|s| s.name == name)
+}
+
+/// The sum whose home declares the type `name`: the sum itself or a case.
+pub fn homing(name: &str) -> Option<&'static Sum> {
+    named(name).or_else(|| of_variant(name))
+}
+
+/// The refusal of the type name `n`, which no declaration answers. A case of an
+/// ambient sum is one: its home's declaration enters no program.
+pub fn unknown_type(n: &str) -> Rule {
+    match of_variant(n) {
+        Some(sum) => rule!(CaseOfSum, n, sum = sum.name),
+        None => rule!(UnknownType, n),
+    }
 }
 
 /// The sum that declares the variant `name`.
@@ -219,7 +217,7 @@ mod tests {
         for (home, src) in ["std/option", "std/result"].into_iter().zip(SOURCES) {
             let d = parse(src);
             let Type::Enum(vs) = &d.base else {
-                panic!("{home} declares an enum");
+                panic!("{home} declares a union");
             };
             assert_eq!(vs.len(), 2, "{home} declares two variants");
             let slot = |t: &Type| match t {

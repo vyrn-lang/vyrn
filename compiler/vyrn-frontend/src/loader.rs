@@ -8660,8 +8660,10 @@ fn link(
             if crate::ast::is_surface_builtin(name) {
                 return;
             }
-            // Every module names an ambient type without an import.
-            if what == "type" && crate::prelude::ambient_type(name).is_some() {
+            // Every module names an ambient type or sum without an import.
+            if crate::sums::homing(name).is_some()
+                || what == "type" && crate::prelude::ambient_type(name).is_some()
+            {
                 return;
             }
             // A desugar that writes its call in a reserved spelling needs no
@@ -8929,13 +8931,17 @@ fn link(
     program.homes = (homes.into_iter())
         .map(|(t, k)| (t.to_string(), k))
         .collect();
-    // An ambient type's home states it for every program, linked or not, so
-    // no pass reads the home's own declaration (`prelude::ambient_type`).
-    let home_of = |t: &TypeDecl| {
-        program.homes.get(&t.name).map(String::as_str)
-            == Some(t.module.as_deref().unwrap_or(root_key))
+    // An ambient type's or sum's home states it for every program, linked or
+    // not, so no pass reads the home's own declarations
+    // (`prelude::ambient_type`, `crate::sums`).
+    let ambient = |t: &TypeDecl| match crate::sums::homing(&t.name) {
+        Some(s) => Some(s.name),
+        None => crate::prelude::ambient_type(&t.name).map(|d| d.name.as_str()),
     };
-    (program.type_decls).retain(|t| crate::prelude::ambient_type(&t.name).is_none() || !home_of(t));
+    let home_of = |t: &TypeDecl, of: &str| {
+        program.homes.get(of).map(String::as_str) == Some(t.module.as_deref().unwrap_or(root_key))
+    };
+    (program.type_decls).retain(|t| !ambient(t).is_some_and(|of| home_of(t, of)));
     let ours = |m: &Option<Name>| {
         let key = Some(m.as_deref().unwrap_or(root_key));
         known_keys.iter().any(|k| k.as_deref() == key)

@@ -2877,9 +2877,14 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
         assert_eq!(
             names,
             [
+                "IntVal",
+                "StrVal",
+                "BoolVal",
                 "Value",
                 "Template",
                 "Issue",
+                "Valid",
+                "Invalid",
                 "Validation",
                 "Schema",
                 "Origin",
