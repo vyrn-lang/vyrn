@@ -20,7 +20,7 @@ use vyrn_frontend::trap::Rule;
 use vyrn_frontend::types::impl_method_name;
 use vyrn_logic::{Expr, ExprId, Name, Store};
 
-use crate::model::{self, Atomic, Calc, Ex, Logic, Poly, Quant, Stmt, Typing};
+use crate::model::{self, Atomic, Calc, Ex, Logic, Poly, Quant, Stmt, Typing, LENGTHS};
 use crate::vcgen::{self, Ob, Reach};
 
 pub mod run;
@@ -262,6 +262,8 @@ struct Walk<'a> {
     naming: bool,
     /// How the body spells a name's part.
     say: &'a dyn Fn(Part) -> Option<String>,
+    /// Whether a local holds a length.
+    length: &'a dyn Fn(usize) -> bool,
     /// The local each atom is a value of.
     word_of: HashMap<usize, usize>,
     /// How many atoms and arrays there are where the body starts.
@@ -1629,6 +1631,14 @@ impl<'a> Walk<'a> {
                             out.extend([edge - 1, edge, edge + 1]);
                         }
                     }
+                }
+                let length = match self.atoms[*x].1 {
+                    What::Count(_) => true,
+                    _ => self.word_of.get(x).is_some_and(|x| (self.length)(*x)),
+                };
+                if length {
+                    // No array is longer, whatever the facts leave open.
+                    out.iter_mut().for_each(|v| *v = (*v).clamp(0, LENGTHS));
                 }
                 let mut seen = HashSet::new();
                 out.retain(|v| seen.insert(*v));
@@ -3385,6 +3395,8 @@ pub struct Claim<'a> {
     pub reach: &'a dyn Fn(Ob) -> Reach,
     /// How a refusal spells the body's names.
     pub say: &'a dyn Fn(Part) -> Option<String>,
+    /// Whether a local holds a length.
+    pub length: &'a dyn Fn(usize) -> bool,
 }
 
 /// Whether the kernel accepts the proof the walk writes of `c`.
@@ -3507,6 +3519,7 @@ impl<'a> Walk<'a> {
             met: Vec::new(),
             naming: false,
             say: c.say,
+            length: c.length,
             word_of: HashMap::new(),
             entry: (0, 0),
             spells: Default::default(),
@@ -3602,6 +3615,7 @@ mod tests {
             tags: &[],
             reach: &|_| Reach::Linear,
             say: &|_| None,
+            length: &|_| false,
         };
         let checks = walk(&claim, |w, ds| {
             let (ty, proof) = w.whole(ds).expect("a proof");

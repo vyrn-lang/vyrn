@@ -653,6 +653,7 @@ fn claimed<T>(
         tags: &tags_of(ss, cands),
         reach,
         say: &|part| said(part, body, slots),
+        length: &|x| slots.length(x),
     }))
 }
 

@@ -1,6 +1,7 @@
 // A proof that fails is reported at the row that fails, with the part of the
 // clause it does not show and values that keep all the proof knows and break
 // it. A result clause a call breaks is refused with that call, in any module.
+// A value for a length is one an array can have.
 fn second(n: Int64 where value >= 0 && value < 100) -> Int64 where value >= 0 && value <= n {
     let r = opaque(n)
     return r
@@ -50,6 +51,12 @@ fn turns(n: Int64 where value >= 0 && value < 1000) -> Int64 where 2 * value == 
 
 fn wrong(n: Int64 where value >= 0 && value < 100) -> Int64 where value > n {
     return 2 * n
+} proof {
+    case result => omega
+}
+
+fn long(xs: Array<Int64>) -> Int64 where value <= 100 {
+    return xs.length
 } proof {
     case result => omega
 }

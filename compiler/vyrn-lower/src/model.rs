@@ -1229,6 +1229,21 @@ impl Slots {
         })
     }
 
+    /// Whether slot `x` holds a length: an array's or a string's, a record's
+    /// field of one, or what a variant of a sum holds of one.
+    pub fn length(&self, x: usize) -> bool {
+        let held = |k: &Kind| match k {
+            Kind::Sum { variants, .. } => variants.iter().any(|(_, first, ps)| {
+                (x.checked_sub(*first).and_then(|j| ps.get(j)))
+                    .is_some_and(|p| inner_elem(p).is_some())
+            }),
+            _ => false,
+        };
+        (x < self.kinds.len() && self.list(x))
+            || self.length_part(x).is_some()
+            || self.kinds.iter().chain([&self.result]).any(held)
+    }
+
     /// The name, the result's slot for the result, and the part of it that
     /// slot `y` holds, as [`Slots::parts`] spells it.
     pub fn owner(&self, y: usize) -> Option<(usize, String)> {
