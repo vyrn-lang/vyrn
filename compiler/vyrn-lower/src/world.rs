@@ -920,10 +920,10 @@ impl World {
                         let left = (fs.iter().flat_map(|fs| fs.iter()).zip(0..u64::BITS))
                             .filter(|(_, i)| of >> i & 1 == 1)
                             .map(|(f, _)| format!("{p}.{}", f.name));
-                        format!(
-                            "the lengths of {} stay",
-                            left.collect::<Vec<_>>().join(", ")
-                        )
+                        match &left.collect::<Vec<_>>()[..] {
+                            [one] => format!("the length of {one} stays"),
+                            all => format!("the lengths of {} stay", all.join(", ")),
+                        }
                     }
                     Keep::Elems(_) => format!("{p} keeps each element between two it held"),
                     Keep::Grows(_) => format!("{p} never gets shorter"),
