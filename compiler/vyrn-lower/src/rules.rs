@@ -16,7 +16,7 @@ use vyrn_frontend::rules::{Hole, Rule};
 /// under the row's own. A sentence quotes what the reader wrote, so a
 /// compiler temporary (`@t1`, `@p3`) in backticks is a defect in the site
 /// that named it; debug builds panic on one.
-pub fn refusal(line: usize, rule: Rule, more: Vec<String>) -> Diagnostic {
+pub fn refusal(line: usize, rule: Rule, more: Vec<Rule>) -> Diagnostic {
     let d = Diagnostic::refusal_with(line, 0, "movecheck", rule, more);
     debug_assert!(
         !d.message.contains("`@"),

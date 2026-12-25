@@ -306,16 +306,39 @@ fn dispatch(args: &mut Vec<String>) -> Outcome {
         eprintln!("{}", usage());
         return Err(ExitCode::from(2));
     };
-    let Some(cmd) = COMMANDS.iter().find(|c| c.name == name) else {
+    if is_help(name) {
+        println!("{}", usage());
+        return Ok(ExitCode::SUCCESS);
+    }
+    let cmd = command(name)?;
+    // `run` hands its arguments to the program, `--help` among them.
+    if !matches!(cmd.pos, Pos::Program) && args[2..].iter().any(|a| is_help(a)) {
+        print!("{}", cmd.help());
+        return Ok(ExitCode::SUCCESS);
+    }
+    vyrn_frontend::movecheck::declare(cmd.host);
+    (cmd.run)(&Call::parse(cmd, flags, &args[2..])?)
+}
+
+/// Whether `arg` is the flag that asks for help.
+fn is_help(arg: &str) -> bool {
+    matches!(arg, "--help" | "-h")
+}
+
+/// The command `name` names.
+///
+/// # Errors
+///
+/// No command has the name: prints every name, exit 2.
+fn command(name: &str) -> Result<&'static Cmd, ExitCode> {
+    COMMANDS.iter().find(|c| c.name == name).ok_or_else(|| {
         let names: Vec<&str> = COMMANDS.iter().map(|c| c.name).collect();
         eprintln!(
             "unknown command `{name}` (expected one of: {})",
             names.join(", ")
         );
-        return Err(ExitCode::from(2));
-    };
-    vyrn_frontend::movecheck::declare(cmd.host);
-    (cmd.run)(&Call::parse(cmd, flags, &args[2..])?)
+        ExitCode::from(2)
+    })
 }
 
 /// One `vyrn` command. The usage screen, the unknown-command sentence, the
@@ -451,6 +474,7 @@ const COMMANDS: &[Cmd] = &[
     ]),
     cmd("deps", Host::Report, Pos::Maybe("artifact"), deps, "every declared artifact's module graph, then the toolchain", &[]),
     cmd("laws", Host::Report, Pos::Maybe("accept"), laws_cmd, "records the clauses of the project's proved modules in vyrn.lock, else std's in laws.lock; a weaker one only under `accept`", &[]),
+    cmd("help", Host::Report, Pos::Maybe("command"), help_cmd, "prints this screen, or one command's part of it (also `vyrn --help` and `vyrn <command> --help`)", &[]),
 ];
 
 impl Cmd {
@@ -470,6 +494,16 @@ impl Cmd {
         }
         line
     }
+
+    /// The synopsis, the gloss, and each flag's gloss: this command's part of
+    /// the usage screen, and what `vyrn help <name>` prints.
+    fn help(&self) -> String {
+        let mut out = format!("  {}\n      {}\n", self.synopsis(), self.about);
+        for f in self.flags.iter().filter(|f| !f.2.is_empty()) {
+            out.push_str(&format!("      {}: {}\n", f.0, f.2));
+        }
+        out
+    }
 }
 
 impl Flag {
@@ -487,10 +521,7 @@ impl Flag {
 fn usage() -> String {
     let mut out = String::from("usage: vyrn <command> [arguments] [global flags]\n");
     for c in COMMANDS {
-        out.push_str(&format!("  {}\n      {}\n", c.synopsis(), c.about));
-        for f in c.flags.iter().filter(|f| !f.2.is_empty()) {
-            out.push_str(&format!("      {}: {}\n", f.0, f.2));
-        }
+        out.push_str(&c.help());
     }
     out.push_str("global flags:\n");
     for f in GLOBAL_FLAGS {
@@ -498,6 +529,14 @@ fn usage() -> String {
     }
     out.push_str("  vyrn --version (also -V)");
     out
+}
+
+fn help_cmd(call: &Call) -> Outcome {
+    match call.arg() {
+        Some(topic) => print!("{}", command(topic)?.help()),
+        None => println!("{}", usage()),
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 /// One command line, parsed against its [`Cmd`] row.
