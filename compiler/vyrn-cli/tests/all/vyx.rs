@@ -1910,6 +1910,43 @@ fn a_field_has_a_name_and_points_at_its_notes() {
 }
 
 #[test]
+fn a_checkbox_stands_in_its_label_once() {
+    let (ok, out) = kit_page(
+        "uikitonce",
+        "std/uikit",
+        "",
+        r#"<Checkbox label="News" name="news"/><Slider label="Volume" name="vol" :value="30"/>"#,
+    );
+    assert!(ok, "{out}");
+    assert_eq!(out.matches(r#"id="news""#).count(), 1, "{out}");
+    assert!(out.contains(r#"<label class="label" for="vol""#), "{out}");
+    assert!(!out.contains(r#"for="news""#), "{out}");
+}
+
+#[test]
+fn a_list_of_pages_or_steps_marks_the_current_one() {
+    let (ok, out) = kit_page(
+        "uikitlists",
+        "std/uikit",
+        "",
+        r#"<Pagination :page="5" :count="9" href="/p/"/><Steps label="Buy" :steps='["Cart", "Pay"]' :current="1"/>"#,
+    );
+    assert!(ok, "{out}");
+    for part in [
+        r#"href="/p/5" aria-current="page""#,
+        r#"data-state="done""#,
+        r#"data-state="current" aria-current="step""#,
+    ] {
+        assert!(out.contains(part), "no {part} in {out}");
+    }
+    assert_eq!(
+        out.matches("aria-current").count() - out.matches("[aria-current]").count(),
+        2,
+        "{out}"
+    );
+}
+
+#[test]
 fn a_table_names_itself_its_columns_and_its_rows() {
     let (ok, out) = kit_page(
         "uikittable",

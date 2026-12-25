@@ -110,6 +110,65 @@ fn reached(value: Option<Int64>, max: Int64) -> Option<Int64>
 The `value` of a `<progress>` held to `0` through `max`, or none while how much is
 left is unknown.
 
+## PagePlace
+
+```vyrn
+type PagePlace = { at: Int64, gap: Bool }
+```
+
+One place in a `<Pagination>`: the page `at`, or a `gap` that stands for the pages
+from `at` to the next place.
+
+## pagesAround
+
+```vyrn
+fn pagesAround(page: Int64, count: Int64) -> Array<PagePlace>
+```
+
+The places a reader on `page` of `count` is shown: the first page, the last, `page`
+with one on each side, and a gap over two pages or more. A page left out alone is
+shown in place of its gap.
+
+## StepState
+
+```vyrn
+type StepState = String where value =~ "done|current|ahead"
+```
+
+Where a step stands against the one being done.
+
+## StepRow
+
+```vyrn
+type StepRow = { at: Int64, label: String, state: StepState }
+```
+
+One step of a `<Steps>`, `at` its place in the list.
+
+## stepsOf
+
+```vyrn
+fn stepsOf(labels: Array<String>, current: Int64) -> Array<StepRow>
+```
+
+`labels` as steps, of which `current` is being done, counted from 0.
+
+## currentStep
+
+```vyrn
+fn currentStep(step: StepRow) -> Option<String>
+```
+
+The value of `aria-current` on `step`.
+
+## Moment
+
+```vyrn
+type Moment = { id: String, date: String, shown: String, title: String, body: String }
+```
+
+One entry of a `<Timeline>`: `date` as `datetime` reads it, and as it is `shown`.
+
 ## initials
 
 ```vyrn
