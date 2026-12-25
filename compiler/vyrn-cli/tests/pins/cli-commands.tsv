@@ -3,7 +3,7 @@ why	1060	15
 bench	496	11
 dev	456	16
 (dispatch)	411	4
-build	316	20
+build	323	20
 doc	299	9
 serve, dev	273	6
 run	234	5
@@ -12,7 +12,7 @@ deps	198	3
 update	194	5
 fmt	185	5
 fix	149	1
-build, bench	140	0
+build, bench	141	0
 (global)	114	2
 test, bench	112	2
 test	75	0
@@ -23,5 +23,5 @@ emit-wat, emit-lean, emit-lowered	48	3
 run, build	37	0
 emit-gen	33	3
 laws	33	2
+check	18	0
 serve	16	2
-check	11	0

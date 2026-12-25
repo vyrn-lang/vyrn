@@ -1861,6 +1861,31 @@ examples/unionfindtested.vyrn	forest	yes	no, its effect set is alloc
 examples/unionfindtested.vyrn	find	yes	no, `f` is Forest, not an integer, Float32, Bool or a read array of one
 examples/unionfindtested.vyrn	union	yes	no, `f` is Forest, not an integer, Float32, Bool or a read array of one
 examples/unionfindtested.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/unionimpls.vyrn	open	yes	no, its effect set is alloc
+examples/unionimpls.vyrn	main	no, it calls `use`, which is not trap-free	no, its effect set is alloc, write-output
+examples/unionimpls.vyrn	Fast*Int64.step	yes	no, `self` is Fast, not an integer, Float32, Bool or a read array of one
+examples/unionimpls.vyrn	Fast.reset	yes	no, `self` is Fast, not an integer, Float32, Bool or a read array of one
+examples/unionimpls.vyrn	Fast.done	yes	no, `self` is Fast, not an integer, Float32, Bool or a read array of one
+examples/unionimpls.vyrn	Slow*Int64.step	yes	no, `self` is Slow, not an integer, Float32, Bool or a read array of one
+examples/unionimpls.vyrn	Slow.reset	yes	no, `self` is Slow, not an integer, Float32, Bool or a read array of one
+examples/unionimpls.vyrn	Slow.done	yes	no, `self` is Slow, not an integer, Float32, Bool or a read array of one
+examples/unionimpls.vyrn	Idle*Int64.step	yes	no, `self` is Idle, not an integer, Float32, Bool or a read array of one
+examples/unionimpls.vyrn	Idle.reset	yes	no, `self` is Idle, not an integer, Float32, Bool or a read array of one
+examples/unionimpls.vyrn	Idle.done	yes	no, `self` is Idle, not an integer, Float32, Bool or a read array of one
+examples/unionimpls.vyrn	Any*Int64.step	yes	no, its effect set is alloc
+examples/unionimpls.vyrn	Any.reset	yes	no, its effect set is alloc
+examples/unionimpls.vyrn	Any.done	yes	no, its effect set is alloc
+examples/unionimpls.vyrn	Two*Int64.step	yes	no, its effect set is alloc
+examples/unionimpls.vyrn	Two.reset	yes	no, its effect set is alloc
+examples/unionimpls.vyrn	Two.done	yes	no, its effect set is alloc
+examples/unionimpls.vyrn	where$p"slow"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+examples/unionimpls.vyrn	where$c"slow"	no, it calls `panic`	no, its effect set is trap
+examples/unionimpls.vyrn	Any*Int64.run	no, it calls `Fast*Int64.run`, which is not trap-free	no, its effect set is alloc
+examples/unionimpls.vyrn	Fast*Int64.run	no, it calls a function value	no, its effect set is alloc
+examples/unionimpls.vyrn	Idle*Int64.run	yes	no, `self` is Idle, not an integer, Float32, Bool or a read array of one
+examples/unionimpls.vyrn	Slow*Int64.run	no, it calls a function value	no, its effect set is alloc
+examples/unionimpls.vyrn	Two*Int64.run	no, it calls `Fast*Int64.run`, which is not trap-free	no, its effect set is alloc
+examples/unionimpls.vyrn	use	no, it calls `Any*Int64.run`, which is not trap-free	no, its effect set is alloc, write-output
 examples/unionmembers.vyrn	greet	yes	no, its effect set is alloc
 examples/unionmembers.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/unionmembers.vyrn	Mark.shown	yes	no, its effect set is alloc
@@ -2737,6 +2762,9 @@ std/fs.vyrn	createDir	yes	no, its effect set is alloc, fs-write
 std/fs.vyrn	createUnder	yes	no, its effect set is alloc, fs-write
 std/fs.vyrn	fileInfo	no, it keeps an index check	no, its effect set is alloc, fs-info
 std/fs.vyrn	exists	no, it calls `fileInfo`, which is not trap-free	no, its effect set is alloc, fs-info
+std/gpu.vyrn	Gpu.open	yes	no, its effect set is alloc
+std/gpu.vyrn	FloatGpu.open	yes	no, its effect set is alloc
+std/gpu.vyrn	sized	no, it calls `panic`	no, its effect set is module-state, trap
 std/grammar.editor.vyrn	grammarLines	no, it calls `String.lines`, which is not trap-free	no, its effect set is alloc, fs-read, trap
 std/grammar.editor.vyrn	grammarItem	yes	no, its effect set is alloc
 std/grammar.editor.vyrn	vyrnCheckGrammar	yes	no, its effect set is gen-only
@@ -3302,6 +3330,7 @@ std/jsonread.vyrn	parseJson	no, it calls `parseValue`, which is not trap-free	no
 std/jsonread.vyrn	parseOr	no, it calls `parseJson`, which is not trap-free	no, its effect set is alloc
 std/jsonread.vyrn	parseErr	no, it calls `parseJson`, which is not trap-free	no, its effect set is alloc
 std/jsonread.vyrn	nest	yes	no, its effect set is alloc
+std/kernels.vyrn	Cpu.threads	yes	no, the value of line 19 is Cpu, not an integer, Float32, Bool or a read array of one
 std/live.vyrn	sse	no, it calls `httpEvents`, which is not trap-free	no, its effect set is alloc, module-state, trap
 std/live.vyrn	ws	no, it calls `httpSocket`, which is not trap-free	no, its effect set is alloc, module-state, trap
 std/math.vyrn	min	yes	yes, emulated Int64
