@@ -1,0 +1,1 @@
+a_bound_reads_an_associated_types_default_and_an_impl_must_have_it.vyrn:13:12: `twice` requires `T: Mul`, but Day does not satisfy `Mul`

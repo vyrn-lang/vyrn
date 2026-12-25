@@ -93,7 +93,7 @@ pub fn unmet<'b>(
             .cloned()
             .unwrap_or_else(|| Type::Param(tp.as_str().into()));
         let key = crate::types::type_key(&ty);
-        for b in bs {
+        for b in bs.iter().map(|b| &b.protocol) {
             let met = key.as_deref().is_some_and(|key| {
                 (program.impls.iter()).any(|i| {
                     crate::types::owner_key(&i.ty).as_deref() == Some(key)

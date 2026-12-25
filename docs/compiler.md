@@ -391,9 +391,9 @@ The kernel knows no surface syntax. It judges core bodies.
   rules.
 - Effect (`vyrn_lower::effects`). A body's effect set is the join of its own
   atoms and its callees' sets, taken to a fixpoint by `fixpoint::solve`,
-  callees first. The lattice is `vyrn_frontend::effects::Effect`, sixteen
+  callees first. The lattice is `vyrn_frontend::effects::Effect`, eighteen
   effects: `alloc`, the I/O effects, `extern`, `serve`, module state, `trap`,
-  generation-only, `waits` and `net`. An atom of `net` also waits
+  generation-only, `waits` and `net`. An atom of `net` or `serve` also waits
   (`Effect::set`). The floor asks it what an artifact reaches
   (`effects::reaches`), and the kernel asks it which globals a call may
   write (`effects::writes_state`), because such a call ends every borrow of
@@ -806,7 +806,8 @@ The module's shape:
   then exits with `main`'s code once `main` ended and no task runs
   (`mainEnd`, `exitDue`); `wake`'s `hostResume` call is the emitter's `$resumeRoot` dispatcher
   over the roots. `hostSleep` is the import `vyrn_wait.sleep`, `hostFetch` the
-  import `vyrn_wait.fetch`, whose wake's payload `payloadOf` reads, and `hostCancel`
+  import `vyrn_wait.fetch` and `hostServe` the import `vyrn_wait.serve`, whose
+  wake's payload `payloadOf` reads, and `hostCancel`
   the import `vyrn_wait.cancel`, which drops a cancelled wait's operation.
   After a trap the host calls `__vyrn_trapped`, `std/task`'s `taskTrapped`,
   which forgets the running task and every wait it held and returns the host's
@@ -859,7 +860,7 @@ when the wasm route inlines runtime leaf calls.
 |---|---|---|
 | In process | `vyrn run`, `test`, `bench --check`, `serve` | the embedded `wasmtime` under `vyrn_cli::wasmrun`, a hand-written host for the WASI calls `direct.rs` declares |
 | A file | `vyrn build --target wasm` | the bytes as emitted; `wasmtime run --dir .` runs them |
-| Native | `vyrn build`, `vyrn bench` | `build_wasm2c`: wasm2c turns the module into C, and clang compiles it against a precompiled header and links it with `wasi_host.c` and wabt's `wasm-rt`, whose objects `nativec` caches |
+| Native | `vyrn build`, `vyrn bench` | `build_wasm2c`: wasm2c turns the module into C, and clang compiles it against a precompiled header and links it with `wasi_host.c` and wabt's `wasm-rt`; `nativec` caches every object |
 | Browser | `web/`, the site's playground | `web/wasi-min.js` answers the same imports with a browser's limits: no argv, EOF on stdin, no files |
 
 `vyrn_codegen::toolchain` finds wasm2c, clang, simde, wasmtime and
@@ -872,20 +873,29 @@ On Windows x64 the driver declares each multi-value function `sysv_abi`
 before clang runs (`toolchain::sysv_multi_returns`), so a two-word result
 returns in registers, as it does on Linux.
 
-The native route compiles only the program's C. The precompiled header
-(wasm-rt, libc, simde) and the objects of the host and of wabt's two runtime
-files live in `~/.vyrn/cache/native/<key>/` (`nativec.rs`). The key hashes
-`clang --version`, the wasm2c version, simde's `simde-common.h`, every compile
-flag (so `--native-target` and `VYRN_DEBUG_SYMBOLS` select a directory) and
-wabt's `wasm-rt*` files; a changed input names a new directory, so no entry
-is stale. The host object's name hashes the host text and the program's
-`.w2c.h` less its include guard, because the host reads `w2c_prog`'s layout
-from that header. Every entry is renamed into place, and a `.sum` file beside
-it holds the object's SHA-256 (the header's length), so a damaged entry is
-rebuilt. The first build of a toolchain fills the directory at the cost of a
-build without the cache; a directory of a retired toolchain is deleted by hand.
+The native route's cache is `~/.vyrn/cache/native/<key>/` (`nativec.rs`). The
+key hashes `clang --version`, the wasm2c version, simde's `simde-common.h`,
+every compile flag (so `--native-target` and `VYRN_DEBUG_SYMBOLS` select a
+directory) and wabt's `wasm-rt*` files; a changed input names a new directory,
+so no entry is stale. It holds the precompiled header (wasm-rt, libc, simde),
+wabt's two runtime objects and the programs' objects. A program's object is
+named by the hash of its whole C text and of the precompiled header's `.sum`.
+A `prog-<hash>.objs` list, keyed by the compiler build and the wasm module,
+names the objects of a module, so a module built before runs no wasm2c and
+compiles nothing; it still links, because the link reads the system's
+libraries. Every entry is renamed into place, and a `.sum` file beside it
+holds the object's SHA-256 (the header's length), so a damaged entry is
+rebuilt. `nativec::prune` keeps the programs' entries to `PROGRAMS_CAP`, and
+`manifest::marked_dir` removes a directory unused for seven days.
 
-A module that imports `vyrn_wait.fetch` also links the client `wasi_net.c`,
+`w2csplit` divides the C of a module of `SPLIT_FROM` bytes or more into texts
+of about `PART` bytes that compile in parallel. A call into another text cannot
+inline, so each text holds `gnu_inline` copies of the small functions it
+calls, and only the declarations it names.
+
+A module that imports a host wait but `sleep` also links `wasi_ops.c`, the
+threads its operations run on, and one that imports `vyrn_wait.serve` the
+sockets `wasi_serve.c`. One that imports `vyrn_wait.fetch` links the client `wasi_net.c`,
 rustls-ffi's static library and an object of the roots. `vyrn-cli/build.rs`
 builds the library with fat LTO through a cargo of its own, takes `rustls.h`
 from rustls-ffi's include directory and writes the roots of
@@ -899,23 +909,37 @@ entry of its own. `wasi_net.c` loads the PEM through rustls-ffi's
 ### Host waits
 
 A host wait is an `intrinsic fn` whose `prelude::intrinsic_ops` row is
-`Spec::HostWait`: `hostSleep` (`std/task`) and `hostFetch` (`std/fetch`), each
-an import of `vyrn_wait`. Its call starts the operation, takes the host's id
+`Spec::HostWait`: `hostSleep` (`std/task`), `hostFetch` (`std/fetch`) and
+`hostServe` (`std/serve`), each an import of `vyrn_wait`. Its call starts the operation, takes the host's id
 and waits on it; the wake's payload is its result. `hostFetch` declares `net`,
-so it is the floor's `net` carrier (`floor::declared_carriers`).
+so it is the floor's `net` carrier (`floor::declared_carriers`), as `hostServe`
+is the `serve` one.
 
-A value that crosses the boundary as a String is a list of fields: each its
-byte length in decimal ASCII, `:`, then its bytes (`vyrn_cli::wire`). `vyrn
-serve`'s packed response is one. `std/fetch` packs a request as the method,
+A request or a reply crosses the boundary as an `Array<UInt8>`, a list of fields: each its
+byte length in decimal ASCII, `:`, then its bytes (`vyrn_cli::wire`,
+`std/packed`). `std/fetch` packs a request as the method,
 the URL, the header count, each header's name and value, and the body. A reply
 is `ok`, the status, the header count, each header's name and value and the
 body, or one of `badUrl`, `unreachable`, `untrusted` and `badResponse` alone.
 Its headers are the Fetch standard's sort and combine, which a page's `fetch`
 applies itself: names lower-case and sorted by bytes, the values of one name
-joined by `, `, and `set-cookie` left out. A body or a value that is not UTF-8
-makes the reply `badResponse`. The embedded host (`vyrn-cli/src/fetch.rs`),
+joined by `, `, and `set-cookie` left out. A header that is not UTF-8
+makes the reply `badResponse`; a body is any bytes. The embedded host (`vyrn-cli/src/fetch.rs`),
 the native host (`wasi_net.c`) and `web/wasi-min.js` each produce these bytes,
 and `tests/all/fetch.rs` holds the three to one output.
+
+`hostServe`'s request is an operation on the server's sockets: `listen`, a host
+and a port; `accept`; or `read`, `poll`, `write` or `close`, and a connection's
+number. `read` waits for bytes and `poll` answers those there now. A reply is
+`ok` and what the operation gives, `gone` for a write to a client that left, or
+`error` and why. HTTP is `std/http1`'s and the server `std/serve`'s, so a host
+holds no HTTP: the embedded one is `vyrn-cli/src/sockets.rs`, the native one
+`wasi_serve.c`. `vyrn serve` and `vyrn dev` open the port before the program
+starts, for their workers and rebuilds to share, and answer `listen` with it.
+`dev` also puts its front, the page's files and `/__reload`, before `handle`
+(the operation `front`). `tests/all/serve.rs` runs its stream, WebSocket, wait
+and trap tests on both hosts. Once a module listens, both hosts give a trapped
+wake to `std/task`'s `taskTrapped` and run on.
 
 `vyrn test` and `vyrn bench --check` compile the selected bodies into one
 module, each an exported `__vyrn_body_<k>`, and run them in one instance, so
@@ -1088,9 +1112,13 @@ allocates nothing, so a type that copies also crosses. The import names are
 | `VYRN_BLESS=1` | re-blesses the `emit-lowered` snapshots |
 
 `vyrn check --profile` and `VYRN_BUILD_PROFILE=1` print where a load or a run
-spent its time, per phase (`prof.rs`). `vyrn run --profile` prints the guest's
-operation count and the blocks it made per source line (`direct.rs` `Profile`,
-`std/runtime` `auditBirth`, `wasmrun.rs` `Counts`).
+spent its time, per phase (`prof.rs`). `--profile` before `run`'s or `test`'s
+file measures the guest: `vyrn_lower::profile` is the one model of a measured
+run, and its `METRICS` the one list of what a run can measure. The counting
+module fills it from the call paths (`paths.rs`) and the site table
+(`std/runtime` `auditBirth`); `--profile=time` fills it from samples of the
+plain module's stack (`sampler.rs`), which epoch interruption takes. The
+reports, `vyrn profile`, the exports and the editor read the model alone.
 
 `vyrn why --cost` prints `insight::facts` (`insight.rs`): per line, the rows of
 the decided core that allocate, copy, grow a container or keep a check. A

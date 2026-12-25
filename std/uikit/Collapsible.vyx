@@ -1,0 +1,21 @@
+<script>
+import * as base from components("std/components")
+import { components } from "std/vyx"
+import { vyxCss } from theme("./ui.json")
+import { theme } from "std/theme"
+
+props {
+    label: String,
+    open: Bool = false,
+    group: String = "",
+}
+</script>
+<template>
+<base.Collapsible class="fold" :label="label" :open="open" :group="group"><div class="body"><slot/></div></base.Collapsible>
+</template>
+<style>
+.fold { color: var(--ui-text); }
+.fold > :global(summary) { box-sizing: border-box; min-height: 2.5rem; padding: 0.625rem 0.875rem; font-size: 0.875rem; font-weight: 500; cursor: pointer; }
+.fold > :global(summary:focus-visible) { outline: 2px solid var(--ui-text); outline-offset: -2px; }
+.body { padding: 0 0.875rem 0.875rem; font-size: 0.875rem; }
+</style>

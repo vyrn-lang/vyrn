@@ -1,0 +1,25 @@
+<script>
+import { FieldKind, invalid, noted } from "std/uikit"
+import { given } from "std/components"
+import { Size, defaultSize, vyxCss } from theme("./ui.json")
+import { theme } from "std/theme"
+
+props {
+    label: String,
+    name: String,
+    hint: String = "",
+    error: String = "",
+    size: Size = defaultSize(),
+    required: Bool = false,
+    disabled: Bool = false,
+    kind: FieldKind = "text",
+    value: String = "",
+    placeholder: String = "",
+    autocomplete: String = "",
+}
+</script>
+<template>
+<Field :label="label" :name="name" :hint="hint" :error="error">
+<input class="control" :type="kind" :value="value" :placeholder="given(placeholder)" :autocomplete="given(autocomplete)" :id="name" :name="name" :required="required" :disabled="disabled" :data-size="size" :aria-invalid="invalid(error)" :aria-describedby="noted(name, hint, error)"/>
+</Field>
+</template>

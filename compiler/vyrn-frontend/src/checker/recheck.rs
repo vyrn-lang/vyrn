@@ -23,7 +23,8 @@
 //! What no read row records, [`world`] fingerprints, and an entry answers
 //! only under the same fingerprint: the other modules' texts, which also
 //! decide how the linker rewrites their bodies, the names of their protocols
-//! and contracts, the root's protocols and contracts, every `impl` head, the
+//! and contracts, the root's protocols and contracts, every union of records
+//! and `impl` head, the
 //! root's projection bodies, the host and the surface shadows. The root's
 //! parts are written without their positions and docs ([`unplaced`]): each
 //! is checked on its own, so no body's result holds one of its lines, and no
@@ -490,9 +491,13 @@ fn in_unit(r: &Recorded, unit: u32) -> Recorded {
 
 /// Moves every line `t` holds by `by`: what a check of the same body `by`
 /// lines lower gives. `t` holds no diagnostic, whose sentence may name a
-/// line. Its record rows are keyed by node and its types hold no position.
+/// line. Its record rows are keyed by node and its types hold no position. A
+/// node the parser made up stays on line 0.
 fn moved(t: &mut Typed, by: isize) {
-    let at = |(line, col): (usize, usize)| (line.wrapping_add_signed(by), col);
+    let at = |(line, col): (usize, usize)| match line {
+        0 => (0, col),
+        _ => (line.wrapping_add_signed(by), col),
+    };
     t.binders = t.binders.drain().map(|(k, ty)| (at(k), ty)).collect();
     t.uses = t.uses.drain().map(|(k, to)| (at(k), to.map(at))).collect();
     let stored = (t.record.iter_mut().map(|r| &mut r.stored)).chain([&mut t.stored]);
@@ -526,9 +531,14 @@ fn world(p: &Program) -> u64 {
             None => write!(h, "{}|", unplaced(x)),
         };
     }
+    // A join reads which unions declare its members, and names none it missed.
+    let union = |d: &&crate::ast::TypeDecl| matches!(d.base, crate::ast::Type::Union(_));
+    for d in p.type_decls.iter().filter(union) {
+        let _ = write!(h, "{}|{:?}|{:?}|", d.name, d.type_params, d.base);
+    }
     for i in &p.impls {
         let mut bounds: Vec<_> = i.type_bounds.iter().collect();
-        bounds.sort();
+        bounds.sort_by_key(|(tp, _)| *tp);
         let (protocol, params, ty, assoc) = (&i.protocol, &i.type_params, &i.ty, &i.assoc);
         let _ = write!(h, "{protocol}|{params:?}|{bounds:?}|{ty:?}|{assoc:?}|");
         for f in &i.methods {
@@ -546,7 +556,7 @@ fn world(p: &Program) -> u64 {
 /// its positions.
 pub(crate) fn head(h: &mut impl std::fmt::Write, f: &Function) {
     let mut bounds: Vec<_> = f.type_bounds.iter().collect();
-    bounds.sort();
+    bounds.sort_by_key(|(tp, _)| *tp);
     let params: Vec<_> = (f.params.iter())
         .map(|p| (&p.name, p.capability, &p.ty, &p.effects))
         .collect();

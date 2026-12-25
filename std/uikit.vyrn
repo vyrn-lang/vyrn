@@ -1,0 +1,235 @@
+/// What the components in `std/uikit` share, and the folder itself.
+///
+/// A component of the folder reads the theme `std/uikit/ui.json` through `std/theme`. A
+/// field takes its label as a prop with no default, so a field without a name does not
+/// compile, and its `name` is its id, which the ids of its hint and its error follow.
+///
+/// ```text
+/// import { componentsWith } from "std/vyx"
+/// import { signup } from componentsWith("./components", "std/uikit")
+/// ```
+
+import { assertEq } from "std/assert"
+
+/// The kinds of `<input>` that take typed text.
+export type FieldKind = String where value =~ "text|email|password|search|tel|url|number|date|time"
+
+/// What a `<Button>` tells the element its `target` names, "" for nothing: a command the
+/// browser runs, or `--name` for a script's own.
+export type ButtonCommand = String where value =~ "|show-modal|close|request-close|show-popover|hide-popover|toggle-popover|--[a-z0-9-]+"
+
+/// The id of the hint of the field `name`.
+export fn hintId(name: String) -> String {
+    return name + "-hint"
+}
+
+/// The id of the error of the field `name`.
+export fn errorId(name: String) -> String {
+    return name + "-error"
+}
+
+/// The value of `aria-describedby` on the field `name`: its error, then its hint, each
+/// where it has text.
+export fn noted(name: String, hint: String, error: String) -> Option<String> {
+    let mut ids: Array<String> = []
+    if error != "" {
+        ids.push(errorId(name))
+    }
+    if hint != "" {
+        ids.push(hintId(name))
+    }
+    return if ids.length == 0 { None } else { Some(String.join(ids, " ")) }
+}
+
+/// The value of `aria-invalid` on a field whose error is `error`.
+export fn invalid(error: String) -> Option<String> {
+    return if error == "" { None } else { Some("true") }
+}
+
+/// The role of a checkbox shown as a switch when `on`.
+export fn switchRole(on: Bool) -> Option<String> {
+    return if on { Some("switch") } else { None }
+}
+
+/// One row of a `<Table>`: its `id` in the table, and a text per column, the first of
+/// which names the row.
+export type TableRow = { export id: String, export cells: Array<String> }
+
+/// A cell after a row's first, `at` its column.
+export type Cell = { export at: Int64, export text: String }
+
+/// The text that names `row`.
+export fn headOf(row: TableRow) -> String {
+    return if row.cells.length > 0 { row.cells[0].copy() } else { "" }
+}
+
+/// The cells of `row` after its first.
+export fn cellsOf(row: TableRow) -> Array<Cell> {
+    let mut out: Array<Cell> = []
+    let mut at = 0
+    for c in row.cells {
+        if at > 0 {
+            out.push(Cell { at: at, text: c.copy() })
+        }
+        at = at + 1
+    }
+    return out
+}
+
+/// `0` to `n - 1`, one per line of a `<Skeleton>`.
+export fn countTo(n: Int64) -> Array<Int64> {
+    let mut out: Array<Int64> = []
+    let mut at = 0
+    while at < n {
+        out.push(at)
+        at = at + 1
+    }
+    return out
+}
+
+/// The `value` of a `<progress>` held to `0` through `max`, or none while how much is
+/// left is unknown.
+export fn reached(value: Option<Int64>, max: Int64) -> Option<Int64> {
+    if let Some(v) = value {
+        return Some(if v < 0 { 0 } else if v > max { max } else { v })
+    }
+    return None
+}
+
+/// One place in a `<Pagination>`: the page `at`, or a `gap` that stands for the pages
+/// from `at` to the next place.
+export type PagePlace = { export at: Int64, export gap: Bool }
+
+/// The places a reader on `page` of `count` is shown: the first page, the last, `page`
+/// with one on each side, and a gap over two pages or more. A page left out alone is
+/// shown in place of its gap.
+export fn pagesAround(page: Int64, count: Int64) -> Array<PagePlace> {
+    let mut out: Array<PagePlace> = []
+    let mut at = 1
+    while at <= count {
+        let near = at >= page - 1 && at <= page + 1
+        if at == 1 || at == count || near {
+            out.push(PagePlace { at: at, gap: false })
+            at = at + 1
+        } else {
+            let next = if at < page - 1 && page - 1 < count { page - 1 } else { count }
+            out.push(PagePlace { at: at, gap: next - at > 1 })
+            at = next
+        }
+    }
+    return out
+}
+
+/// Where a step stands against the one being done.
+export type StepState = String where value =~ "done|current|ahead"
+
+/// One step of a `<Steps>`, `at` its place in the list.
+export type StepRow = { export at: Int64, export label: String, export state: StepState }
+
+/// `labels` as steps, of which `current` is being done, counted from 0.
+export fn stepsOf(labels: Array<String>, current: Int64) -> Array<StepRow> {
+    let mut out: Array<StepRow> = []
+    let mut at = 0
+    for label in labels {
+        let state: StepState = if at < current { "done" } else if at == current { "current" } else { "ahead" }
+        out.push(StepRow { at: at, label: label.copy(), state: state })
+        at = at + 1
+    }
+    return out
+}
+
+/// The value of `aria-current` on `step`.
+export fn currentStep(step: StepRow) -> Option<String> {
+    return if step.state == "current" { Some("step") } else { None }
+}
+
+/// One entry of a `<Timeline>`: `date` as `datetime` reads it, and as it is `shown`.
+export type Moment = {
+    export id: String,
+    export date: String,
+    export shown: String,
+    export title: String,
+    export body: String,
+}
+
+/// The first character of `word`, or nothing for an empty one.
+fn firstOf(word: String) -> String {
+    for n in [1, 2, 3, 4] {
+        // `slice` refuses to cut inside a character.
+        let c = word.slice(0, n) ?? ""
+        if c != "" {
+            return c
+        }
+    }
+    return ""
+}
+
+/// The first letters of the first and the last word of `name`, in capitals.
+export fn initials(name: String) -> String {
+    let mut first = ""
+    let mut last = ""
+    for word in name.split(" ") {
+        let c = firstOf(word)
+        if c != "" {
+            if first == "" {
+                first = c
+            } else {
+                last = c
+            }
+        }
+    }
+    return (first + last).toUpper()
+}
+
+test "initials are the first and the last word's" {
+    assertEq(initials("Ada King  Lovelace"), "AL")
+    assertEq(initials("ada"), "A")
+    assertEq(initials("\u{5c71}\u{7530} \u{592a}\u{90ce}"), "\u{5c71}\u{592a}")
+    assertEq(initials(""), "")
+}
+
+/// The places of `page` in `count` as a line, a gap as `-`.
+fn placesLine(page: Int64, count: Int64) -> String {
+    let mut out: Array<String> = []
+    for p in pagesAround(page, count) {
+        out.push(if p.gap { "-" } else { p.at.toString() })
+    }
+    return String.join(out, " ")
+}
+
+test "pagination shows the ends, the page and its neighbours" {
+    assertEq(placesLine(5, 10), "1 - 4 5 6 - 10")
+    assertEq(placesLine(1, 10), "1 2 - 10")
+    assertEq(placesLine(10, 10), "1 - 9 10")
+    assertEq(placesLine(1, 1), "1")
+    assertEq(placesLine(1, 0), "")
+}
+
+test "a page left out alone is shown" {
+    assertEq(placesLine(4, 7), "1 2 3 4 5 6 7")
+    assertEq(placesLine(40, 5), "1 - 5")
+    assertEq(placesLine(-3, 5), "1 - 5")
+}
+
+test "steps before the current one are done" {
+    let steps = stepsOf(["a", "b", "c"], 1)
+    assert(steps[0].state == "done")
+    assertEq(currentStep(steps[1]) ?? "none", "step")
+    assertEq(currentStep(steps[2]) ?? "none", "none")
+}
+
+test "progress stays within its bounds" {
+    assertEq(reached(Some(120), 100) ?? -1, 100)
+    assertEq(reached(None, 100) ?? -1, -1)
+}
+
+test "a row's first cell names it" {
+    let row = TableRow { id: "a", cells: ["Plan", "Free", "Free"] }
+    assertEq(headOf(row), "Plan")
+    assertEq(cellsOf(row).length, 2)
+}
+
+test "a field names only the notes it has" {
+    assertEq(noted("mail", "", "") ?? "none", "none")
+    assertEq(noted("mail", "a", "b") ?? "none", "mail-error mail-hint")
+}

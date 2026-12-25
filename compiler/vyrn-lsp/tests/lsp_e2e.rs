@@ -1600,7 +1600,8 @@ fn vyx_lex_error_publishes_into_the_vyx_buffer() {
 
 const ROUTES_APP: &str = "import { pages } from \"std/ui\"\n\
     import { route } from pages(\"./routes\")\n\
-    fn handle(req: Request) -> Response { return route(req) }\n";
+    fn handle(req: Request) -> Response { return route(req) }\n\
+        import { Request, Response } from \"std/message\"\n";
 
 /// Writes `app` as `app.vyrn` and each `(path, text)` of `files` into a fresh
 /// directory, and returns the directory.
@@ -2731,7 +2732,8 @@ fn semantic_tokens_classify_constructor_in_vyx_script() {
 /// A `pagesThemed` app with one themed route, `routes/index.vyx`.
 const PAGES_PAGE_APP: &str = "import { pagesThemed } from \"std/ui\"\n\
     import { route } from pagesThemed(\"./routes\", \"./theme.json\")\n\
-    fn handle(req: Request) -> Response { return route(req) }\n";
+    fn handle(req: Request) -> Response { return route(req) }\n\
+        import { Request, Response } from \"std/message\"\n";
 const PAGES_INDEX: &str = "<script>\n\
     import { format, fromMillis } from \"std/time\"\n\
     import * as clk from \"std/time\"\n\
@@ -3012,7 +3014,8 @@ fn open_only_component_vyx_is_fully_analyzed() {
 
 const FAR_ROOT_APP: &str = "import { pages } from \"std/ui\"\n\
     import { route } from pages(\"./app/routes\")\n\
-    fn handle(req: Request) -> Response { return route(req) }\n";
+    fn handle(req: Request) -> Response { return route(req) }\n\
+        import { Request, Response } from \"std/message\"\n";
 const FAR_ROOT_PAGE: &str = "<script>\n\
     import { format, fromMillis } from \"std/time\"\n\
     fn shown() -> String {\n\
@@ -3922,7 +3925,8 @@ fn is_dev_entry_positive_and_negative() {
 
     let server_src = "import { rpcServer } from \"std/rpc\"\n\
         import { rpcHandle } from rpcServer(\"./contract\")\n\
-        fn handle(req: Request) -> Response { return rpcHandle(req) }\n";
+        fn handle(req: Request) -> Response { return rpcHandle(req) }\n\
+        import { Request, Response } from \"std/message\"\n";
     let server_uri = "file:///n%3A/lang/scratch/server.vyrn";
     did_open(&mut client, server_uri, "vyrn", server_src);
     assert!(
@@ -5137,14 +5141,14 @@ fn renaming_a_procedure_in_the_corpus_reaches_every_generated_call_site() {
 
     let decl = format!("{l}:{}=add", c - "create".len() as u32);
     assert_eq!(edits_for(&changes, "server/api/pastes.vyrn"), [decl]);
-    let boot: Vec<&str> = edits_for(&changes, "client/boot.vyrn")
+    let draft: Vec<&str> = edits_for(&changes, "client/draft.vyrn")
         .iter()
         .map(|s| s.as_str())
         .collect();
-    assert_eq!(boot.len(), 1, "{boot:?}");
+    assert_eq!(draft.len(), 1, "{draft:?}");
     assert!(
-        boot[0].ends_with("=pastesAdd"),
-        "the derived stub name moves too: {boot:?}"
+        draft[0].ends_with("=pastesAdd"),
+        "the derived stub name moves too: {draft:?}"
     );
     // `http()`'s re-export: the import list and `POST(create("/"))`.
     let http: Vec<&str> = edits_for(&changes, "pastes.http.vyrn")
@@ -6482,18 +6486,28 @@ fn save_word_profile(path: &std::path::Path, text: &str) {
     ));
     let hashes =
         vyrn_frontend::analyze_judged(text, linker, None, &vyrn_lower::JUDGE).module_hashes;
-    let site = |verb: &str, blocks, bytes| vyrn_lower::lastrun::SiteCount {
-        function: "word".to_string(),
+    let mut run = vyrn_lower::profile::Profile::new(&["operations", "blocks", "bytes"]);
+    let root = path.to_string_lossy().into_owned();
+    let func = run.func(vyrn_lower::profile::Func {
+        name: "word".to_string(),
+        file: Some(root.clone()),
+        line: 1,
+    });
+    run.nodes.push(vyrn_lower::profile::Node {
+        func,
+        caller: None,
+        own: vec![200, 3, 40],
+    });
+    run.lines.push(vyrn_lower::profile::Line {
+        func,
         line: 2,
-        verb: verb.to_string(),
-        blocks,
-        bytes,
-        freed: blocks,
-        live: 0,
-    };
-    let stamp = vyrn_lower::lastrun::stamp(text, &hashes);
-    let sites = [site("allocates", 3, 40)];
-    vyrn_lower::lastrun::save(profile_dir(), &path.to_string_lossy(), &stamp, &sites);
+        what: "allocates".to_string(),
+        text: String::new(),
+        own: vec![0, 3, 40],
+    });
+    run.stamp = vyrn_lower::profile::stamp(text, &hashes);
+    run.root = root;
+    vyrn_lower::profile::save(profile_dir(), run);
 }
 
 fn word_file(tag: &str) -> std::path::PathBuf {
@@ -6565,7 +6579,10 @@ fn a_fresh_profile_adds_the_runs_blocks() {
         cost_hints(&mut client, &uri),
         ["2 allocates String x2 \u{b7} 3 blocks"]
     );
-    assert_eq!(cost_lenses(&mut client, &uri), ["1 last run: 3 blocks"]);
+    assert_eq!(
+        cost_lenses(&mut client, &uri),
+        ["1 last run: 100.0% of operations, 100.0% its own \u{b7} 3 blocks"]
+    );
 }
 
 /// When the buffer differs from the saved profile's source, no count shows and one lens says so.

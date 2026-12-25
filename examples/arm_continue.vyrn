@@ -1,0 +1,83 @@
+import { print } from "std/io"
+
+// A `continue` or `break` inside a match arm leaves the arm, so a payload the arm
+// has not given away yet is released there, and the next turn binds its own.
+
+type Piece = enum { One(String), Two(String, Int64), Pair(String, String) }
+
+fn take(s: consume String) -> Int64 {
+    return s.byteLength
+}
+
+fn piece(i: Int64) -> Piece {
+    if i % 3 == 0 { return Pair("left \{i}", "right \{i}") }
+    if i % 2 == 0 { return Two("two \{i}", i) }
+    return One("one \{i}")
+}
+
+fn skips(n: Int64) -> Int64 {
+    let mut t = 0
+    let mut i = 0
+    while i < n {
+        i = i + 1
+        let e = piece(i)
+        match e {
+            Two(s, p) => {
+                if i == 4 { continue }
+                t = t + take(s) + p
+            },
+            Pair(a, b) => {
+                t = t + take(a)
+                if i == 6 { continue }
+                t = t + take(b)
+            },
+            One(s) => { t = t + s.byteLength },
+        }
+    }
+    return t
+}
+
+fn stops(n: Int64) -> Int64 {
+    let mut t = 0
+    for i in 1..n {
+        let e = piece(i)
+        match e {
+            Pair(a, b) => {
+                let kept = take(a)
+                if i == 6 { break }
+                t = t + kept + take(b)
+            },
+            Two(s, _) => { t = t + take(s) },
+            One(s) => {
+                if s.byteLength > 5 { continue }
+                t = t + take(s)
+            },
+        }
+    }
+    return t
+}
+
+fn direct(n: Int64) -> Int64 {
+    let mut t = 0
+    for i in 1..n {
+        match piece(i) {
+            Two(s, _) => {
+                if i == 4 { continue }
+                if i == 8 { return t }
+                t = t + take(s)
+            },
+            One(_) | Pair(_, _) => {
+                for j in 0..3 {
+                    if j == 1 { continue }
+                    t = t + j
+                }
+            },
+        }
+    }
+    return t
+}
+
+fn main() -> Int64 {
+    print("skips \{skips(12)}, stops \{stops(12)}, direct \{direct(12)}")
+    return 0
+}

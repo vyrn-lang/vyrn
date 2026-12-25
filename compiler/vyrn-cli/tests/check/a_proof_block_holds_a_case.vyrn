@@ -1,0 +1,8 @@
+// A `proof` block with no case would prove nothing and read as a proof.
+fn next(n: Int64 where value >= 0 && value < 100) -> Int64 where value > n {
+    return n + 1
+} proof { }
+
+fn main() -> Int64 {
+    return next(1)
+}

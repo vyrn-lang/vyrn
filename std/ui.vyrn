@@ -24,6 +24,7 @@ import { el, empty, document, Html, Attr } from "std/html"
 import { checkContract, matchedMember } from "std/contract"
 import { report, reportHere, Severity } from "std/diag"
 import { join } from "std/code"
+import { Request, Response } from "std/message"
 import { Symbol, symbol, strField, symbolMapFn } from "std/symbolmap"
 import { panic, assert, assertEq } from "std/assert"
 import { readFile, listDirKinds } from "std/fs"
@@ -120,7 +121,7 @@ export to "./ui", "./vyx" fn headTitleOf(h: Head, dflt: String) -> String {
 }
 
 export to "./ui" fn uiDocument(status: Int64, h: Head, dflt: String, body: Html) -> Response {
-    return Response { status: status, contentType: "text/html", body: document(headTitleOf(h, dflt), h.root, h.nodes, body), vary: "", headers: [:] }
+    return Response.text(status, "text/html", document(headTitleOf(h, dflt), h.root, h.nodes, body))
 }
 
 /// A page's data, produced by a deferred call. The page blocks until the data
@@ -253,7 +254,7 @@ fn uiNoView() -> Html {
 
 /// The default that makes `respond` optional. See [`uiNoView`].
 fn uiNoRespond() -> Response {
-    return Response { status: 404, contentType: "text/plain", body: "", vary: "", headers: [:] }
+    return Response.text(404, "text/plain", "")
 }
 
 // Runtime helpers the router uses to answer a soft-nav data request with
@@ -292,7 +293,7 @@ export to "./ui" fn uiErrorPayload(status: Int64, props: String) -> String {
 /// A data fetch always answers 200; the payload says what to render. `vary:
 /// "Accept"` keeps a shared cache from serving a page's JSON to a browser.
 export to "./ui" fn uiDataResponse(body: String) -> Response {
-    return Response { status: 200, contentType: "application/json", body: body.copy(), vary: "Accept", headers: [:] }
+    return Response.text(200, "application/json", body.copy()).with("Vary", "Accept")
 }
 
 /// The data response when no route matched.
@@ -1537,17 +1538,19 @@ gen fn uiUnderLayouts(path: Code, rest: Code, layoutIdxs: Array<Int64>) -> Code 
     return join([path, rest], vyrn", ")
 }
 
-/// The `text/html` reply. With `sheet`, the head links `/vyx.css` first
+/// The `text/html` reply of `p`. A page that also answers JSON at its URL varies on
+/// `Accept`, as [`uiDataResponse`] does. With `sheet`, the head links `/vyx.css` first
 /// ([`uiVyxRuntime`]).
-gen fn uiDocResponse(status: Code, title: String, head: Code, body: Code, sheet: Bool) -> Code {
+gen fn uiDocResponse(p: UiPageInfo, status: Code, title: String, head: Code, body: Code, sheet: Bool) -> Code {
     let linked = if sheet { vyrn"uiVyxHead(\{head})" } else { head }
-    return vyrn"uiDocument(\{status}, \{linked}, \{title}, \{body})"
+    let page = vyrn"uiDocument(\{status}, \{linked}, \{title}, \{body})"
+    return if uiClientRenderable(p) { vyrn"\{page}.with(\"Vary\", \"Accept\")" } else { page }
 }
 
 /// `d` must be in scope when the page has a loader.
 gen fn uiSuccessResponse(p: UiPageInfo, ns: Name, layoutIdxs: Array<Int64>, sheet: Bool) -> Code {
     let body = uiThroughLayouts(uiBodyCall(p, ns), "layout", layoutIdxs)
-    return uiDocResponse(vyrn"200", p.urlPattern, uiPageHead(p, ns, layoutIdxs), body, sheet)
+    return uiDocResponse(p, vyrn"200", p.urlPattern, uiPageHead(p, ns, layoutIdxs), body, sheet)
 }
 
 /// A `Result` loader, or a `Validation` loader with an `error.vyx`.
@@ -1560,10 +1563,10 @@ gen fn uiUsesErrDoc(p: UiPageInfo, errorIdx: Int64) -> Bool {
 
 /// Renders a `PageError` at its status through the nearest `error.vyx`, or a
 /// built-in body, inside the page's layouts.
-gen fn uiEmitErrDoc(n: Int64, layoutIdxs: Array<Int64>, errorIdx: Int64, sheet: Bool) -> Code {
+gen fn uiEmitErrDoc(p: UiPageInfo, n: Int64, layoutIdxs: Array<Int64>, errorIdx: Int64, sheet: Bool) -> Code {
     let inner = if errorIdx >= 0 { vyrn"\{uiNs("uiErrPg", errorIdx)}.errorPage(uiPe)" } else { vyrn"uiRoutePageError(uiPe)" }
     let head = uiThroughLayouts(vyrn"noHead()", "head", layoutIdxs)
-    let doc = uiDocResponse(vyrn"uiPe.status", "Error", head, uiThroughLayouts(inner, "layout", layoutIdxs), sheet)
+    let doc = uiDocResponse(p, vyrn"uiPe.status", "Error", head, uiThroughLayouts(inner, "layout", layoutIdxs), sheet)
     let params = uiUnderLayouts(vyrn"uiPath: String", vyrn"uiPe: PageError", layoutIdxs)
     return vyrn"""
         fn \{uiNs("uiErrDoc", n)}(\{params}) -> Response {
@@ -1668,11 +1671,11 @@ gen fn uiEmitRender(p: UiPageInfo, n: Int64, layoutIdxs: Array<Int64>, errorIdx:
     } else if errorIdx >= 0 {
         vyrn"\{uiNs("uiErrDoc", n)}(\{uiUnderLayouts(vyrn"uiPath", vyrn"uiIssuesToError(issues)", layoutIdxs)})"
     } else {
-        uiDocResponse(vyrn"422", "Error", vyrn"noHead()", vyrn"uiRouteError(issues)", sheet)
+        uiDocResponse(p, vyrn"422", "Error", vyrn"noHead()", vyrn"uiRouteError(issues)", sheet)
     }
     let out = uiRenderFn(p, n, "uiRender", layoutIdxs, uiMatchLoad(p, uiLoadCall(p, ns, bound), success, failure))
     if uiUsesErrDoc(p, errorIdx) {
-        return out + uiEmitErrDoc(n, layoutIdxs, errorIdx, sheet)
+        return out + uiEmitErrDoc(p, n, layoutIdxs, errorIdx, sheet)
     }
     return out
 }
@@ -1835,6 +1838,7 @@ gen fn uiBuildModule(call: String, pages: Array<UiPageInfo>, layouts: Array<UiCh
         import { el, text, empty, toHtmlString, Html, Attr } from "std/html"
         import { noHead, uiDocument } from "std/ui"
         import { Route, httpRoute, GET } from "std/http"
+        import { Request, Response } from "std/message"
         import { stringFromBytes } from "std/text"
 
         """
@@ -2017,7 +2021,7 @@ gen fn uiEmitRouteFn(pages: Array<UiPageInfo>, anyClientPage: Bool, sheet: Bool)
             if req.method == "GET" && req.path == "/vyx.css" {
                 let sheet = uiVyxSheet()
                 if sheet != "" {
-                    return Response { status: 200, contentType: "text/css", body: sheet, vary: "", headers: [:] }
+                    return Response.text(200, "text/css", sheet)
                 }
             }
 
@@ -2448,6 +2452,7 @@ gen fn uiBuildClientModule(pages: Array<UiPageInfo>, errors: Array<UiChrome>, th
         out = out + vyrn"""
             import { \{errGen} } from "std/vyx"
             import { PageError } from "std/ui"
+            import { htmlJson } from "std/htmljson"
 
             """
     }
@@ -2466,7 +2471,7 @@ gen fn uiBuildClientModule(pages: Array<UiPageInfo>, errors: Array<UiChrome>, th
         arms = vyrn"""
             if uiPage == "@error" {
                 return match fromJson<PageError>(uiProps) {
-                    Valid(uiPe) => toJson(uiErrPg0.errorPage(uiPe)),
+                    Valid(uiPe) => htmlJson(uiErrPg0.errorPage(uiPe)),
                     Invalid(uiI) => "__vyrn_fallback__",
                 }
             }

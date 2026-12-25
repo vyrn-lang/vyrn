@@ -215,6 +215,7 @@ pub fn shape_of(ty: &Type, types: &HashMap<String, TypeDecl>) -> Shape {
         // a type argument only, and `Elem` of a parameter is substituted away.
         Type::Order(_) | Type::Elem(_) => Shape::Void,
         Type::Named(_)
+        | Type::Literal(_)
         | Type::Union(_)
         | Type::App(Head::Decl(_) | Head::Param(_), _)
         | Type::Omit(..)
@@ -324,9 +325,12 @@ fn bound(ty: &Type, types: &HashMap<String, TypeDecl>, env: &Env<'_>, depth: u32
             )
         })?,
         Type::Enum(vs) => 8 + 16 * vs.iter().map(|v| v.payload.len() as u64).max().unwrap_or(0),
-        Type::Union(_) | Type::Omit(..) | Type::Pick(..) | Type::Merge(..) | Type::Partial(..) => {
-            return None
-        }
+        Type::Literal(_)
+        | Type::Union(_)
+        | Type::Omit(..)
+        | Type::Pick(..)
+        | Type::Merge(..)
+        | Type::Partial(..) => return None,
         _ => WIDE,
     })
 }
@@ -448,6 +452,12 @@ pub enum Rung {
     /// A borrowed record read as a differently shaped record: its fields copied,
     /// owning nothing. An owned wider record is rebuilt by the core (`vyrn_lower::core::Builder::fit`).
     Rebuild,
+    /// A borrowed record read as a case of a union of records: the tag, then
+    /// its fields, owning nothing. An owned record is moved by the core
+    /// (`vyrn_lower::core::Builder::into_union`), as is an owned [`Rung::Retag`].
+    Case,
+    /// A borrowed sum read as one with more cases: its tag renumbered.
+    Retag,
     /// One sum at another shape of itself: the same variant names, a different
     /// slot count (`Validation<Unit>` and `Validation<Point>`, or a bare `None`
     /// built at the narrowest `Option`). The tag and the shared slots move; the
@@ -514,6 +524,24 @@ pub fn coerce_plan(from: &Type, to: &Type, types: &HashMap<String, TypeDecl>) ->
             return Rung::Inline
         }
         _ => {}
+    }
+    // Before the shapes, which say nothing of which case a tag names.
+    if crate::types::is_union(to, types) {
+        match (sum_variants(&rf), sum_variants(&rt)) {
+            (Some(a), Some(b)) if a != b => {
+                return match a.iter().all(|c| b.contains(c)) {
+                    true => Rung::Retag,
+                    false => Rung::Refuse,
+                }
+            }
+            (None, Some(b)) if matches!(*rf, Type::Record(_)) => {
+                return match crate::types::decl_name(from) {
+                    Some(n) if b.iter().any(|c| c == n) => Rung::Case,
+                    _ => Rung::Refuse,
+                }
+            }
+            _ => {}
+        }
     }
     if shape_of(from, types) == shape_of(to, types) {
         return Rung::Identity;
@@ -740,6 +768,7 @@ mod tests {
             Type::string(),
             Type::Unit,
             Type::Named("Nowhere".into()),
+            Type::Literal(Box::new(crate::ast::Literal::Int(404))),
             Type::Union(vec![Type::Named("Nowhere".into())]),
             Type::Record(Vec::new()),
             Type::Omit(b(Type::Record(Vec::new())), vec!["f".into()]),

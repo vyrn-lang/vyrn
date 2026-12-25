@@ -45,6 +45,7 @@ import * as say from catalogue("./graphql.errors")
 
 // The executor encodes with `toJson`, so it applies `std/rpc`'s serializability rule.
 import { validateContract } from "std/rpc"
+import { Response } from "std/message"
 import { reportHere, Severity } from "std/diag"
 import { assert, assertEq } from "std/assert"
 
@@ -1007,7 +1008,7 @@ fn gqlErrJson(errs: Array<GqlErr>) -> Json {
 }
 
 fn gqlReply(body: String) -> Response {
-    return Response { status: 200, contentType: "application/json", body: body.copy(), vary: "", headers: [:] }
+    return Response.text(200, "application/json", body.copy())
 }
 
 /// One argument as the JSON text `fromJson` reads, or `err != ""`.
@@ -1379,6 +1380,7 @@ gen fn gqlServerModule(m: ModuleCode, contract: String) -> Code {
 
         import { Json, JsonField } from "std/json"
         import { parseJson } from "std/jsonread"
+        import { Request, Response } from "std/message"
         import { gqlAnswer, gqlRootType, gqlArgOf, gqlNoArgs, gqlArgError } from "std/graphql"
 
         """ + gqlResolverTable(m) + gqlSchemaTable(m.iface) + vyrn"""
@@ -1389,9 +1391,9 @@ gen fn gqlServerModule(m: ModuleCode, contract: String) -> Code {
                 return None
             }
             if req.method != "POST" {
-                return Some(Response { status: 405, contentType: "text/plain", body: "method not allowed", vary: "", headers: [:] })
+                return Some(Response.text(405, "text/plain", "method not allowed"))
             }
-            return Some(gqlAnswer(req.body, gqlResolve, gqlSchema))
+            return Some(gqlAnswer(req.bodyText() ?? "", gqlResolve, gqlSchema))
         }
 
         """
@@ -1686,23 +1688,23 @@ fn gqlExecTestSchema(t: String, field: String) -> String {
 test "a typo'd subfield of a mut fn is refused BEFORE the procedure runs" {
     // A document that fails validation executes nothing and has no `data`.
     let r = gqlAnswer("mutation { dropAll { typo } }", gqlSpyResolve, gqlExecTestSchema)
-    assert(r.body.contains("must not have a selection"))
-    assert(r.body.contains("RAN") == false)
-    assert(r.body.contains("\"data\"") == false)
+    assert((r.bodyText() ?? "").contains("must not have a selection"))
+    assert((r.bodyText() ?? "").contains("RAN") == false)
+    assert((r.bodyText() ?? "").contains("\"data\"") == false)
 }
 
 test "validation descends: a typo two levels down refuses before any resolver runs" {
     let r = gqlAnswer("{ browse { books { nope } } }", gqlSpyResolve, gqlExecTestSchema)
-    assert(r.body.contains("Cannot query field `nope` on type `Book`."))
-    assert(r.body.contains("RAN") == false)
+    assert((r.bodyText() ?? "").contains("Cannot query field `nope` on type `Book`."))
+    assert((r.bodyText() ?? "").contains("RAN") == false)
     let deep = gqlAnswer("{ browse { books(first: 2) { title } } }", gqlSpyResolve, gqlExecTestSchema)
-    assert(deep.body.contains("Unknown argument `first` on field `books`."))
-    assert(deep.body.contains("RAN") == false)
+    assert((deep.bodyText() ?? "").contains("Unknown argument `first` on field `books`."))
+    assert((deep.bodyText() ?? "").contains("RAN") == false)
 }
 test "a valid operation still reaches its resolvers" {
     // The fault is the spy's, at the field's own path: execution still runs.
     let r = gqlAnswer("mutation { dropAll }", gqlSpyResolve, gqlExecTestSchema)
-    assert(r.body.contains("the resolver for `dropAll` RAN"))
+    assert((r.bodyText() ?? "").contains("the resolver for `dropAll` RAN"))
 }
 
 test "a response key may be selected once" {
@@ -1743,5 +1745,5 @@ fn gqlNullResolve(root: String, field: String, args: Array<JsonField>) -> Result
 
 test "{ _placeholder } on an empty query root is answered, not refused" {
     let r = gqlAnswer("{ _placeholder }", gqlNullResolve, gqlEmptyRootSchema)
-    assertEq(r.body, "{\"data\":{\"_placeholder\":null}}")
+    assertEq(r.bodyText() ?? "", "{\"data\":{\"_placeholder\":null}}")
 }

@@ -1,0 +1,3 @@
+a_union_keeps_no_record_it_only_reads.vyrn:6:12: `n` may not be stored into a value: it is a `read` parameter
+  fix: declare the parameter `n: consume ..` if this function should own it
+  fix: `n.copy()` if both sides need a value

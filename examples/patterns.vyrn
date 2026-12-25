@@ -1,0 +1,119 @@
+/// Nested patterns, alternatives and `let .. else`. Each `match` covers every value:
+/// drop an arm and the refusal spells the value it leaves out.
+import { print } from "std/io"
+
+type Color = enum { Red, Green, Blue }
+type Shape = enum { Circle(Int64), Rect(Int64, Int64), Tinted(Color, String), Named(Array<String>, Option<String>), Empty }
+
+fn area(o: Option<Shape>) -> Int64 {
+    return match o {
+        Some(Circle(r)) => 3 * r * r,
+        Some(Rect(w, h)) => w * h,
+        Some(Tinted(Red | Green, s)) => s.byteLength,
+        Some(Tinted(Blue, _)) => -1,
+        Some(Named(_, _) | Empty) | None => 0,
+    }
+}
+
+/// One payload under two names, and arms that yield a borrow.
+fn label(s: Shape) -> String {
+    return match s {
+        Named(_, Some(title)) => title.copy(),
+        Named(parts, None) => if parts.length > 0 { parts[0].copy() } else { "unnamed" },
+        Circle(_) | Rect(_, _) | Tinted(_, _) | Empty => "plain",
+    }
+}
+
+/// The arms own the payloads they take.
+fn parts(s: consume Shape) -> Array<String> {
+    match consume s {
+        Named(xs, Some(title)) => {
+            let mut out = xs
+            out.push(title)
+            return out
+        }
+        Named(ys, None) => { return ys }
+        Circle(_) | Rect(_, _) | Tinted(_, _) | Empty => { return [] }
+    }
+}
+
+/// A `return` hands a payload out at any depth, and `|` binds one name for both.
+fn text(o: consume Option<Shape>) -> String {
+    if let Some(Named(_, Some(t)) | Tinted(_, t)) = consume o { return t } else { return "none" }
+}
+
+fn textOf(o: consume Option<Shape>) -> String {
+    return match consume o {
+        Some(Named(_, Some(t)) | Tinted(_, t)) => t,
+        Some(Named(_, None) | Circle(_) | Rect(_, _) | Empty) | None => "none",
+    }
+}
+
+/// The `else` reads the outer `w`, never the pattern's.
+fn redWidth(s: Shape) -> Int64 {
+    let w = 100
+    if let Tinted(Red, w) = s { return w.byteLength } else { return w }
+}
+
+/// `continue` leaves the block of the `let`.
+fn firstWide(xs: Array<Shape>) -> Int64 {
+    for x in xs {
+        let Rect(w, h) = x else { continue }
+        if w > h { return w }
+    }
+    return 0
+}
+
+fn tint(o: Option<Shape>) -> String {
+    let Some(Tinted(c, s)) = o else { return "none" }
+    let n = match c {
+        Red => 1,
+        Green | Blue => 2,
+    }
+    return "\{s} \{n}"
+}
+
+fn owned(o: consume Option<Shape>) -> Shape {
+    let Some(s) = consume o else { return Empty }
+    return s
+}
+
+fn sumTail(xs: modify Array<Option<Int64>>) -> Int64 {
+    let mut n = 0
+    while let Some(Some(v)) = xs.pop() { n = n + v }
+    return n
+}
+
+fn make(n: Int64) -> Result<Shape, String> {
+    if n < 0 { return Err("negative") }
+    if n == 0 { return Ok(Empty) }
+    return Ok(Circle(n))
+}
+
+fn main() -> Int64 {
+    print("\{area(Some(Circle(2)))} \{area(Some(Rect(3, 4)))} \{area(None)}")
+    print("\{area(Some(Tinted(Green, "abc")))} \{area(Some(Tinted(Blue, "abc")))}")
+    print(label(Named(["a"], Some("ti" + "tle"))))
+    print(label(Named(["fir" + "st"], None)))
+    print(parts(Named(["a" + "b"], Some("c" + "d"))).length)
+    print(parts(Named(["a" + "b"], None)).length)
+    print("\{text(Some(Named([], Some("na" + "med"))))} \{text(Some(Tinted(Red, "ti" + "nted")))} \{text(None)}")
+    print("\{textOf(Some(Named([], Some("na" + "med"))))} \{textOf(Some(Tinted(Red, "ti" + "nted")))} \{textOf(None)}")
+    print("\{redWidth(Tinted(Red, "abc"))} \{redWidth(Tinted(Blue, "abc"))} \{redWidth(Empty)}")
+    print(firstWide([Circle(1), Rect(1, 2), Rect(9, 2)]))
+    print(tint(Some(Tinted(Red, "x"))))
+    print(tint(Some(Empty)))
+    print(label(owned(Some(Named(["ow" + "ned"], None)))))
+    let mut tail: Array<Option<Int64>> = [Some(1), None, Some(4), Some(5)]
+    print("\{sumTail(tail)} \{tail.length}")
+    match make(5) {
+        Ok(Circle(r)) => { print("circle \{r}") }
+        Ok(Rect(_, _) | Tinted(_, _) | Named(_, _) | Empty) => print("other"),
+        Err(e) => print(e),
+    }
+    let Ok(Circle(k)) = make(6)
+    print(k)
+    let Ok(Rect(w, _)) = make(0)
+    print(w)
+    return 0
+}

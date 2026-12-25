@@ -1,0 +1,175 @@
+/// What a bound `.vyx` attribute may hold, and how it lands on an element.
+///
+/// `std/vyx` writes a call of this module for each `:name="expr"`. The type of the
+/// expression decides: a `String` is the text, an `Int64` or `Bool` is its own text,
+/// and an `Option` leaves the attribute out when it is `None`. A type of your own
+/// joins in with one member:
+///
+/// ```vyrn
+/// import { AttrText } from "std/attr"
+///
+/// type Side = enum { Start, End }
+///
+/// impl AttrText for Side {
+///     fn attrText(self) -> Option<String> {
+///         return Some(match self {
+///             Start => "start",
+///             End => "end",
+///         })
+///     }
+/// }
+/// ```
+///
+/// An attribute that HTML reads by its presence, such as `disabled`, takes a `Bool`
+/// only, because `disabled="false"` disables.
+
+import { EventHandler, Html, Attr, toHtmlString } from "std/html"
+import { onPlain } from "std/event"
+import { assertEq } from "std/assert"
+
+/// A value an attribute can hold. `None` leaves the attribute out.
+export protocol AttrText {
+    fn attrText(self) -> Option<String>
+}
+
+impl AttrText for String {
+    fn attrText(self) -> Option<String> {
+        return Some(self.copy())
+    }
+}
+
+impl AttrText for Bool {
+    fn attrText(self) -> Option<String> {
+        return Some(self.toString())
+    }
+}
+
+impl AttrText for Int64 {
+    fn attrText(self) -> Option<String> {
+        return Some(self.toString())
+    }
+}
+
+impl<T: AttrText> AttrText for Option<T> {
+    fn attrText(self) -> Option<String> {
+        return match self {
+            Some(v) => v.attrText(),
+            None => None,
+        }
+    }
+}
+
+/// Adds `name` with the text of `value` to `out`, or nothing when it has none.
+export fn bindAttr<T: AttrText>(out: modify Array<Attr>, name: consume String, value: T) {
+    if let Some(s) = value.attrText() {
+        out.push(A(name, s))
+    }
+}
+
+/// Adds the bare attribute `name` to `out` when `on`.
+export fn bindFlag(out: modify Array<Attr>, name: consume String, on: Bool) {
+    if on {
+        out.push(A(name, ""))
+    }
+}
+
+/// `node` with the attributes a component's caller wrote on its tag. Classes join the
+/// node's own, an event is added, and any other attribute replaces the node's of that
+/// name. A node that is no element returns unchanged.
+export fn adorn(node: consume Html, extra: consume Array<Attr>) -> Html {
+    return match consume node {
+        El(tag, attrs, kids) => El(tag, adorned(attrs, extra), kids),
+        Empty => Empty,
+        Text(s) => Text(s),
+        Raw(s) => Raw(s),
+    }
+}
+
+fn adorned(attrs: consume Array<Attr>, extra: consume Array<Attr>) -> Array<Attr> {
+    let mut out = attrs
+    for a in consume extra {
+        let at = sameAttr(out, a)
+        if at < 0 {
+            out.push(a)
+        } else {
+            out[at] = merged(out[at], a)
+        }
+    }
+    return out
+}
+
+/// The index of the attribute of `attrs` that `a` meets, or -1. Events never meet.
+fn sameAttr(attrs: Array<Attr>, a: Attr) -> Int64 {
+    let name = attrName(a)
+    let mut i = 0
+    while i < attrs.length {
+        if name != "" && attrName(attrs[i]) == name {
+            return i
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+/// The name `a` prints under, or `""` for an event.
+fn attrName(a: Attr) -> String {
+    return match a {
+        Cls(_) => "class",
+        Id(_) => "id",
+        A(n, _) => n.copy(),
+        Key(_) => "data-key",
+        On(_, _) => "",
+    }
+}
+
+fn merged(own: Attr, a: Attr) -> Attr {
+    if let Cls(c) = a {
+        if let Cls(mine) = own {
+            return Cls(if mine == "" { c.copy() } else { mine + " " + c })
+        }
+    }
+    return a.copy()
+}
+
+type AttrTone = enum { Calm, Loud }
+
+impl AttrText for AttrTone {
+    fn attrText(self) -> Option<String> {
+        return match self {
+            Calm => None,
+            Loud => Some("loud"),
+        }
+    }
+}
+
+/// The attributes of an element as a page prints them.
+fn printed(attrs: consume Array<Attr>) -> String {
+    return toHtmlString(El("i", attrs, []))
+}
+
+test "a value prints as its text, and None leaves the attribute out" {
+    let mut out: Array<Attr> = []
+    bindAttr(out, "title", "a")
+    bindAttr(out, "title", "")
+    bindAttr(out, "width", 3)
+    bindAttr(out, "aria-expanded", false)
+    bindAttr(out, "aria-current", if out.length > 9 { Some("page") } else { None })
+    bindAttr(out, "aria-current", Some("page"))
+    bindAttr(out, "data-tone", Calm)
+    bindAttr(out, "data-tone", Loud)
+    assertEq(printed(out), "<i title=\"a\" title=\"\" width=\"3\" aria-expanded=\"false\" aria-current=\"page\" data-tone=\"loud\"></i>")
+}
+
+test "a flag is there or it is not" {
+    let mut out: Array<Attr> = []
+    bindFlag(out, "disabled", false)
+    bindFlag(out, "checked", true)
+    assertEq(printed(out), "<i checked=\"\"></i>")
+}
+
+test "a caller's class joins, its attribute replaces, and its event adds" {
+    let own = El("a", [Cls("btn"), A("title", "x"), On("click", onPlain(() -> {}))], [])
+    let out = adorn(own, [Cls("wide"), A("title", "y"), A("data-k", "1"), On("click", onPlain(() -> {}))])
+    assertEq(toHtmlString(out), toHtmlString(El("a", [Cls("btn wide"), A("title", "y"), On("click", onPlain(() -> {})), A("data-k", "1"), On("click", onPlain(() -> {}))], [])))
+    assertEq(toHtmlString(adorn(Text("t"), [Cls("x")])), "t")
+}

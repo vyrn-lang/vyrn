@@ -3482,7 +3482,7 @@ fn derived_hover_note(server: &Server, uri: &Url, line: usize, col: usize) -> Op
 fn rename_target(
     server: &Server,
     pos: &TextDocumentPositionParams,
-) -> Result<(rename::Target, Url), String> {
+) -> Result<(vyrn_frontend::rename::Target, Url), String> {
     let uri = &pos.text_document.uri;
     if !is_vyrn_uri(uri) {
         return Err("rename works on a `.vyrn` declaration; this file is a generator input".into());
@@ -3493,7 +3493,7 @@ fn rename_target(
     let (analysis, _) = lookup(server, uri).ok_or_else(|| {
         "this document has not been analyzed yet \u{2014} save it once and try again".to_string()
     })?;
-    let target = rename::target_at(&analysis, &path, line, col)?;
+    let target = vyrn_frontend::rename::target_at(&analysis, &path, line, col)?;
     Ok((target, uri.clone()))
 }
 
@@ -3513,27 +3513,20 @@ fn handle_prepare_rename(
 fn handle_rename(server: &Server, params: serde_json::Value) -> Result<WorkspaceEdit, String> {
     let p: RenameParams = serde_json::from_value(params).map_err(|e| e.to_string())?;
     let (target, uri) = rename_target(server, &p.text_document_position)?;
-    let overlays = overlays_of(server);
-    // The manifest's aliases, so an import through one resolves as in the linker.
-    let opts = load_context(&server.session, &uri, &overlays)
-        .map(|(o, _, _, _)| o)
-        .unwrap_or_else(|| vyrn_frontend::loader::LoadOptions {
-            std_root: std_root(),
-            ..Default::default()
-        });
     let path = uri_path(&uri).ok_or_else(|| "this document has no file path".to_string())?;
+    // The manifest's aliases, so an import through one resolves as in the linker.
+    let (opts, files, _, _) = load_context(&server.session, &uri, &overlays_of(server))
+        .ok_or_else(|| "this document has no file path".to_string())?;
     let maps = all_mapped_symbols(server, &path);
     let (analysis, _) = lookup(server, &uri).ok_or_else(|| "no analysis".to_string())?;
-    let decl_text = doc_text(server, &uri).unwrap_or_default();
     rename::workspace_edit(
         &target,
-        &decl_text,
         &p.new_name,
         &maps,
         &analysis,
         &uri,
-        &overlays,
         &opts,
+        &files,
         &|u: &Url| input_view(server, u).map(|v| v.code),
     )
 }

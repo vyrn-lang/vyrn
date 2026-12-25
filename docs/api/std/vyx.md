@@ -11,13 +11,23 @@ layouts and error pages through `vyxPage`, `vyxLayout` and `vyxError`.
   import { components } from "std/vyx"
   import { itemRow, cart } from components("./components")
 
+`componentsWith(dir, kit)` also resolves tags in the folder `kit`, after the
+siblings and the imported providers. A folder the script imports as a namespace
+answers the tags that name it, so a component may wrap one of the same name:
+`import * as base from components("std/components")`, then `<base.Tabs>`.
+
 A `.vyx` file has three sections:
   <script>   -- optional: a `props { name: Type, ... }` block (the view fn's
-               parameters), `import` lines (copied as written, so a
+               parameters; `name: Type = expr` may be left out of a call),
+               `import` lines (copied as written, so a
                relative path resolves beside the `.vyx`; a name a sibling
-               already imports from the same path is dropped), and plain
-               `fn`/`let`/`type` helpers (module-private).
-  <template> -- exactly one root element, compiled to the view fn body.
+               already imports from the same path is dropped), a
+               `state { name: Type = value, ... }` block, and plain
+               `fn`/`let`/`type` helpers (module-private). `let mut` is
+               refused: it would be one variable for every copy. Two
+               components may declare the same name, each its own.
+  <template> -- exactly one root element, compiled to the view fn body. A `v-if`
+               with a `v-else` is a root too: each branch is one.
   <style>    -- optional, last: CSS scoped to the component. A component with a
                block stamps `data-v-<id>` on every element its template writes,
                where `id` is 8 hex digits of the FNV-1a hash of the file's
@@ -38,7 +48,7 @@ A `.vyx` file has three sections:
 
 Every written module exports `vyxCss() -> Array<String>`: one chunk of scoped
 rules per component with a block, in directory order, then the chunks of each
-components module its scripts import by name. `std/ui`'s router serves the
+components module its scripts import. `std/ui`'s router serves the
 chunks of every page, layout and error page it routes, each once, at
 `/vyx.css` from `route` (the `routes()` mount tree holds pages only), and links that sheet first in every document's head when it holds a
 rule. A component only a client program reaches is outside the server's
@@ -48,18 +58,62 @@ Template grammar (Vue-flavored):
   {{ expr }}                  -> text((expr).toString())     (escaped)
   v-html="expr"               -> Raw(expr) as the element's content; `expr` is a
                                 `Markup`, which `Raw` never escapes
-  <slot/>                     -> splices the trailing children param
+  <slot/> / <slot name="x">fallback</slot>  -> what the caller put in the slot, or
+                                the fallback when that is nothing. A child fills a
+                                named slot with `slot="x"`; the view holds it as
+                                `slot_x: Array<Html>`, the unnamed one as `children`
+                                (a slot takes a `name` and a `v-if` chain only)
   v-if="c" / v-else-if="c" / v-else   -> nested Empty-elided conditionals; a
                                 v-else-if/v-else must be the next element
                                 sibling (whitespace and comments between are
                                 fine)
   v-for="x in expr"  (+ required :key="expr")   -> keyed loop
-  :name="expr"  (incl. :class, :value)          -> dynamic attribute
+  :name="expr"  (incl. :class, :value)          -> dynamic attribute: the text of
+                                any `std/attr:AttrText`, and nothing for `None`;
+                                a `Bool` for one HTML reads by presence (`disabled`)
   name="..."                  -> static attribute (`class` is checked when
                                 themed)
-  <Capitalized :p="e" q="s"/> / <Capitalized>...</Capitalized>  -> component call
-  @click="handler" / @click="handler(scalar)" (also @input/@change/@submit/...)
-                              -> On(event, "handler", (scalar).toString())
+  <Capitalized :p="e" q="s" r/> / <Capitalized>...</Capitalized>  -> component
+                                call: a prop by its name, `true` for a bare one;
+                                `class`, `@event` and a hyphenated attribute that
+                                is no prop land on the component's root element
+  <List @select="open(event)"/>  -> the prop `onSelect: fn(T)` of the component,
+                                which calls it with what the code reads as
+                                `event`; a prop of type `fn()` hands it nothing
+  @click="remove(item.id)"    -> On(event, handler): the code runs on the event,
+                                which it reads as `event` (`event.key`, see
+                                `std/event`). It may use the props, the loop
+                                variables and the names of the script, and it
+                                changes state through a function
+
+State. The `state` block says what each copy of the component keeps between
+renders. The template and the code of an event read it as `state`, only the code of
+an event may write it, and a function of the script takes it as `state: modify State`:
+
+  <script>
+  props { title: String, open: Bool }
+  state { open: Bool = open, count: Int64 = 0 }
+
+  fn toggle(state: modify State) {
+      state.open = !state.open
+      state.count = state.count + 1
+  }
+  </script>
+  <template>
+  <section>
+    <button @click="toggle(state)">{{ title }}</button>
+    <p v-if="state.open">Opened {{ state.count }} times</p>
+  </section>
+  </template>
+
+A copy is known by its place in the template and the `:key` of each `v-for` around
+it, so a row that moves keeps its state and one that goes loses it. A starting value
+follows the props until an event changes the copy. State is stored as JSON
+(`std/viewstate`), so its type must be one `toJson` takes, and a changed copy is read
+back on each render: large data belongs in a module. A view called from Vyrn code
+twice is one copy; `popup_at(place, ...)` takes the place that tells two apart.
+The view of a component with state reads module state, which
+`vyrn serve --workers` refuses.
 
 Whitespace: an all-whitespace run that spans a newline is dropped; a
 same-line whitespace run is one space; other runs collapse to single spaces.
@@ -212,3 +266,14 @@ fn componentsThemed(dir: String, theme: String) -> Code
 `vyxTheme`, a static class literal is checked against `Tw` at compile time
 at its `.vyx` position, and a dynamic `:class` is coerced at run time.
 `theme` resolves relative to the importing module, like `dir`.
+
+## componentsWith
+
+```vyrn
+fn componentsWith(dir: String, kit: String) -> Code
+```
+
+[`components`](#components) with a kit: a directory of `.vyx` components the ones in `dir` call
+too. A tag resolves to a sibling file, then to an imported provider, then to a file
+of the kit. A `theme.json` in the kit is the theme of both. `kit` resolves relative
+to the importing module, like `dir`, and a kit of `std` is spelled `std/<name>`.

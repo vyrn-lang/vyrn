@@ -82,6 +82,7 @@ fn started<T>(
         tags: &[],
         reach: &|_| Reach::Linear,
         say: &|_| None,
+        length: &|_| false,
     };
     walk(&claim, |w, ds| {
         w.w = w.local(w.n.world);

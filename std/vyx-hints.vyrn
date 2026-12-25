@@ -18,26 +18,28 @@
 /// import * as _hints from vyxHintsConfigured("./app/widgets", "./vyrn.json")
 /// ```
 ///
+/// `vyxHintsWith(dir, kit)` checks components that call those of a shared folder.
+///
 /// ```json
 /// { "hints": { "perf/img-size": "off", "a11y/img-alt": "error" } }
 /// ```
 ///
-/// Only rules the template's own text decides are here
-/// (`docs/research/vyx-hints.md` ranks the rest). A rule that needs a rendered
-/// page, the author's intent, or a view across component boundaries would
-/// fire when unsure. Nine rules are errors: `sec/inline-handler`,
-/// `sec/unsafe-url`, and seven `html-validate` ports that keep its `"error"`
-/// preset severity. The rest are warnings.
+/// Only rules the templates' own text decides are here, and what HTML allows is
+/// data, `std/htmlspec`. Nesting and ids are judged with every component call
+/// replaced by its template, so a button component inside a link is an error in
+/// the file that puts it there. A rule that needs a rendered page or the author's
+/// intent would fire when unsure.
 
 import { reportHere, Severity } from "std/diag"
 import { Finding, earned, findingsText, noPolicy, policyOf, reports, unusedWaivers, HintPolicy } from "std/hints"
-import { vyxAttrText, vyxAttrValue, vyxDyn, vyxEvt, vyxParseTemplate } from "std/vyx"
+import { vyxAttrText, vyxAttrValue, vyxDyn, vyxEvt, vyxFolders, vyxIsComponent, vyxParseTemplate, vyxTagOf, VyxFolder, VyxTag, VyxTemplate } from "std/vyx"
 import { syntax } from "std/syntax"
 import * as vx from syntax("std/vyx.syntax")
 import { join } from "std/code"
 import { lineAt } from "std/text"
 import { panic, assert, assertEq } from "std/assert"
 import { readFile, listDirKinds } from "std/fs"
+import { htmlSpec, htmlElement, specFlag, specHas, HtmlSpec } from "std/htmlspec"
 
 /// The config key this library reads. A function, not a `let`: module state
 /// is not comptime-pure.
@@ -49,7 +51,20 @@ fn hintsKey() -> String {
 /// reports and one declaration for the import to bind.
 export gen fn vyxHints(dir: String) -> Code {
     let mut found: Array<Code> = []
-    let checked = vhScan(noPolicy(), dir, found)
+    let mut set: Array<VhTree> = []
+    let checked = vhScan(noPolicy(), htmlSpec(), dir, "", set, found)
+    return join(found, vyrn"") + vhModule(checked)
+}
+
+/// [`vyxHints`] for components that call those of the directory `kit`, as `std/vyx`'s
+/// `componentsWith` takes one. A fault that only the two together make is reported
+/// under `dir`; the kit's own files are not checked.
+export gen fn vyxHintsWith(dir: String, kit: String) -> Code {
+    let spec = htmlSpec()
+    let mut found: Array<Code> = []
+    let mut set: Array<VhTree> = []
+    vhReadAll(spec, kit, "", set, found)
+    let checked = vhScan(noPolicy(), spec, dir, kit, set, found)
     return join(found, vyrn"") + vhModule(checked)
 }
 
@@ -69,7 +84,8 @@ export gen fn vyxHintsConfigured(dir: String, config: String) -> Code {
         return reportHere(Error, "vyx-hints: `\{config}` is not a usable hints config \u{2014} \{pol.err}") + vhModule(0)
     }
     let mut found: Array<Code> = []
-    let checked = vhScan(pol.policy, dir, found)
+    let mut set: Array<VhTree> = []
+    let checked = vhScan(pol.policy, htmlSpec(), dir, "", set, found)
     return join(found, vyrn"") + vhModule(checked)
 }
 
@@ -82,9 +98,49 @@ type VhDirRead = { names: Array<String>, err: String }
 type VhFileRead = { src: String, err: String }
 
 /// Checks every `.vyx` under `dir`, recursively, since route trees nest, and
-/// returns how many it checked; each file's reports join `out`. An unreadable
-/// directory or component is an error, not a silent zero.
-gen fn vhScan(p: HintPolicy, dir: String, out: modify Array<Code>) -> Int64 {
+/// returns how many it checked; each file's reports join `out`. `set` holds the trees
+/// of the folder `kit`, whose components the ones here call too, and holds them again
+/// when this returns. An unreadable directory or component is an error, not a silent zero.
+gen fn vhScan(p: HintPolicy, spec: HtmlSpec, dir: String, kit: String, set: modify Array<VhTree>, out: modify Array<Code>) -> Int64 {
+    let first = set.length
+    let below = vhReadAll(spec, dir, kit, set, out)
+    let mut checked = 0
+    let mut i = first
+    while i < set.length {
+        if set[i].dir == dir {
+            out.push(reports(p, set[i].src, set[i].path, vhFindings(p, spec, set, i)))
+            checked = checked + 1
+        }
+        i = i + 1
+    }
+    while set.length > first {
+        let gone = set.pop()
+    }
+    for sub in below {
+        checked = checked + vhScan(p, spec, sub, kit, set, out)
+    }
+    return checked
+}
+
+/// [`vhRead`], and the same for each folder a script it reads imports, at any depth.
+gen fn vhReadAll(spec: HtmlSpec, dir: String, kit: String, set: modify Array<VhTree>, out: modify Array<Code>) -> Array<String> {
+    let mut i = set.length
+    let below = vhRead(spec, dir, kit, set, out)
+    while i < set.length {
+        for f in set[i].folders.copy() {
+            if set.any(t -> t.dir == f.dir) == false {
+                vhRead(spec, f.dir, "", set, out)
+            }
+        }
+        i = i + 1
+    }
+    return below
+}
+
+/// Adds the tree of every `.vyx` file in `dir` to `set`, and returns the directories in
+/// it. A plain tag there calls a file of `kit` where no sibling answers, unless `kit` is `""`.
+gen fn vhRead(spec: HtmlSpec, dir: String, kit: String, set: modify Array<VhTree>, out: modify Array<Code>) -> Array<String> {
+    let mut below: Array<String> = []
     // A subdirectory's name carries a trailing `/`, so one listing answers both
     // "what is here" and "what to descend into" without reading OS error text.
     let listed = match listDirKinds(dir) {
@@ -93,13 +149,12 @@ gen fn vhScan(p: HintPolicy, dir: String, out: modify Array<Code>) -> Int64 {
     }
     if listed.err != "" {
         out.push(reportHere(Error, "vyx-hints: cannot read the directory `\{dir}`: \{listed.err}"))
-        return 0
+        return below
     }
-    let mut checked = 0
     for name in listed.names {
         if name.endsWith("/") {
-            let bare = name.slice(0, name.byteLength - 1) ?? panic("vhScan: the cut is at the listing's own ASCII `/`")
-            checked = checked + vhScan(p, dir + "/" + bare, out)
+            let bare = name.slice(0, name.byteLength - 1) ?? panic("vhRead: the cut is at the listing's own ASCII `/`")
+            below.push(dir + "/" + bare)
         } else if name.endsWith(".vyx") {
             let path = dir + "/" + name
             let got = match readFile(path) {
@@ -109,12 +164,12 @@ gen fn vhScan(p: HintPolicy, dir: String, out: modify Array<Code>) -> Int64 {
             if got.err != "" {
                 out.push(reportHere(Error, "vyx-hints: cannot read the component `\{path}`: \{got.err}"))
             } else {
-                out.push(vhCheck(p, got.src, path))
-                checked = checked + 1
+                let tag = name.slice(0, name.byteLength - 4) ?? panic("vhRead: the cut is before the name's own ASCII `.vyx`")
+                set.push(vhTree(spec, tag, dir, got.src, kit))
             }
         }
     }
-    return checked
+    return below
 }
 
 /// A parsed policy, or the refusal that explains why there is none.
@@ -136,21 +191,17 @@ gen fn vhModule(checked: Int64) -> Code {
         """
 }
 
-/// Every report `src` (the text of the `.vyx` file at `file`) earns.
-gen fn vhCheck(p: HintPolicy, src: String, file: String) -> Code {
-    return reports(p, src, file, vhFindings(p, src))
-}
-
-/// What the rules find in `src` under `p`, the waiver audit included.
-gen fn vhFindings(p: HintPolicy, src: String) -> Array<Finding> {
+/// What the rules find in the template at `at` of `set`, the `.vyx` files of one
+/// directory and of its kit, under `p`, the waiver audit included.
+gen fn vhFindings(p: HintPolicy, spec: HtmlSpec, set: Array<VhTree>, at: Int64) -> Array<Finding> {
     let mut found: Array<Finding> = []
-    let t = vyxParseTemplate(src)
-    if t.err != "" {
-        // The compile already fails with a better message; lint advice about
-        // half a tree would bury it.
-        return found
-    }
-    vhNodes(t.nodes, bytes(src), false, false, false, false, found)
+    let src = set[at].src
+    vhNodes(set[at].ast.nodes, spec, bytes(src), false, false, false, found)
+    let top = VhAt { tree: at, frame: -1, site: -1, loop: false, cond: false }
+    let mut open: Array<VhOpen> = []
+    let mut frames: Array<VhFrame> = []
+    let mut ids: Array<VhId> = []
+    vhWalk(set, set[at].top, None, top, open, frames, ids, found)
     // Only a template carrying a marker pays for the waiver audit.
     if src.contains("vyrn-ignore") {
         for w in unusedWaivers(p, src, found) {
@@ -160,10 +211,375 @@ gen fn vhFindings(p: HintPolicy, src: String) -> Array<Finding> {
     return found
 }
 
+/// One `.vyx` file: the tag that calls it, its path and text, and its template as
+/// nodes that name their first child and next sibling by index, -1 for none. `top`
+/// is the first root, and `folders` are those its tags name, the kit's as `""`. A template that does not parse is empty: the compile already
+/// fails with a better message, and advice about half a tree would bury it.
+type VhTree = { tag: String, dir: String, folders: Array<VyxFolder>, path: String, src: String, ast: VyxTemplate, nodes: Array<VhNode>, top: Int64 }
+
+/// One tag of a template and what HTML says of it. `id` is its static id, `cond` says
+/// a `v-if`, `v-else-if` or `v-else` guards it and `loop` that a `v-for` repeats it.
+/// `at` is its place in the file and `idAt` its id's. `known` says HTML has rules for
+/// what it holds.
+/// `name` is the slot a `<slot/>` is and `slot` the one a component's child fills, `""`
+/// for the unnamed one; `text` says it holds text of its own. `is` holds its categories as `@name`, those its attributes settle included.
+type VhNode = {
+    tag: String,
+    name: String,
+    slot: String,
+    text: Bool,
+    id: String,
+    cond: Bool,
+    loop: Bool,
+    at: VhMark,
+    idAt: VhMark,
+    is: Array<String>,
+    known: Bool,
+    holds: Array<String>,
+    never: Array<String>,
+    within: Array<String>,
+    kid: Int64,
+    next: Int64,
+}
+
+/// Where a walk stands: in the template at `tree`, which the call `frame` opened, or
+/// -1 in the checked file itself. `site` is the call in the checked file that brought
+/// the walk here, -1 for its own markup. `loop` says a `v-for` repeats this place and
+/// `cond` that a condition guards it.
+type VhAt = { tree: Int64, frame: Int64, site: Int64, loop: Bool, cond: Bool }
+
+/// A component call the walk is inside: its first child and whether it holds text, for the callee's `<slot/>`,
+/// and the caller's own place.
+type VhFrame = { kid: Int64, text: Bool, from: VhAt }
+
+/// An element the walk is inside. `site` is the node of the checked file it comes from.
+type VhOpen = { tag: String, by: String, site: Int64, known: Bool, passes: Bool, holds: Array<String>, never: Array<String> }
+
+/// A static id the walk passed and the node of the checked file it comes from.
+type VhId = { id: String, site: Int64 }
+
+gen fn vhTree(spec: HtmlSpec, tag: String, dir: String, src: String, kit: String) -> VhTree {
+    let path = dir + "/" + tag + ".vyx"
+    let mut folders = vyxFolders(src, dir, tag)
+    if kit != "" {
+        folders.push(VyxFolder { alias: "", dir: kit.copy() })
+    }
+    let t = vyxParseTemplate(src)
+    let mut nodes: Array<VhNode> = []
+    let top = vhPlant(spec, t.nodes, bytes(src), false, nodes)
+    return VhTree { tag: tag.copy(), dir: dir.copy(), folders: folders, path: path, src: src.copy(), ast: consume t, nodes: nodes, top: top }
+}
+
+/// Adds the elements of `from` to `out` and returns the first one's index. HTML says
+/// nothing of an element inside an opaque one, which `opaque` marks.
+fn vhPlant(spec: HtmlSpec, from: Array<vx.VyxNode>, ba: Array<UInt8>, opaque: Bool, out: modify Array<VhNode>) -> Int64 {
+    let mut first = -1
+    let mut last = -1
+    for n in from {
+        if let VyxNodeVyxElem(e) = n {
+            let i = out.length
+            let at = VhMark { line: vhAnchorLine(ba, e.attrs, lineAt(ba, e.start)), col: vhAnchorCol(ba, e.attrs) }
+            let el = htmlElement(spec, if opaque { "" } else { e.tag.text })
+            out.push(VhNode {
+                tag: e.tag.text.copy(),
+                name: vhValue(e.attrs, "name"),
+                slot: vhValue(e.attrs, "slot"),
+                text: vhHasText(e.body),
+                id: vhValue(e.attrs, "id"),
+                cond: vhHasAny(e.attrs, "v-if", "v-else-if", "v-else"),
+                loop: vhHas(e.attrs, "v-for"),
+                idAt: vhMarkOf(ba, e.attrs, "id", at),
+                at: at,
+                is: vhCategories(vhListOf(el.is), e.attrs),
+                known: opaque == false && specFlag(el.opaque) == false && spec.elements.has(e.tag.text),
+                holds: vhListOf(el.holds),
+                never: vhListOf(el.never),
+                within: vhListOf(el.within),
+                kid: -1,
+                next: -1,
+            })
+            if last < 0 {
+                first = i
+            } else {
+                out[last].next = i
+            }
+            last = i
+            if let Some(kids) = e.body {
+                let kid = vhPlant(spec, kids.nodes, ba, opaque || specFlag(el.opaque), out)
+                out[i].kid = kid
+            }
+        }
+    }
+    return first
+}
+
+/// A list the data may leave out.
+fn vhListOf(list: Option<Array<String>>) -> Array<String> {
+    return match list {
+        Some(xs) => xs.copy(),
+        None => [],
+    }
+}
+
+/// The categories of `is` that hold for an element with `attrs`, as `@name`. A bound
+/// value is unknown here, so a category its value would refuse does not hold.
+fn vhCategories(is: Array<String>, attrs: Array<vx.VyxAttr>) -> Array<String> {
+    let mut out: Array<String> = []
+    for c in is {
+        let words = c.split(" ")
+        let holds = words.length < 3 || (if words[1] == "if" { vhHas(attrs, words[2]) } else { vhRulesOut(attrs, words[2]) })
+        if holds {
+            out.push("@" + words[0])
+        }
+    }
+    return out
+}
+
+/// Whether `attrs` rules out `test`, a `name=value`: the attribute is absent, or it
+/// has a static value that differs.
+fn vhRulesOut(attrs: Array<vx.VyxAttr>, test: String) -> Bool {
+    let pair = test.split("=")
+    let has = vhValue(attrs, pair[0])
+    return vhHas(attrs, pair[0]) == false || (has != "" && has != pair[1])
+}
+
+/// Whether `list` names the element `n` or one of its categories.
+fn vhNames(list: Array<String>, n: VhNode) -> Bool {
+    if list.includes(n.tag) {
+        return true
+    }
+    for c in n.is {
+        if list.includes(c) {
+            return true
+        }
+    }
+    return false
+}
+
+/// The index in `set` of the component that `tag` calls in the file `from`, or -1: a
+/// sibling file, then a file of the folder its namespace names, or of the kit.
+fn vhCallee(set: Array<VhTree>, tag: String, from: VhTree) -> Int64 {
+    let t = vyxTagOf(tag)
+    let mut dirs: Array<String> = if t.ns == "" { [from.dir.copy()] } else { [] }
+    for f in from.folders {
+        if f.alias == t.ns {
+            dirs.push(f.dir.copy())
+        }
+    }
+    for dir in dirs {
+        let mut i = 0
+        while i < set.length {
+            if set[i].tag == t.name && set[i].dir == dir {
+                return i
+            }
+            i = i + 1
+        }
+    }
+    return -1
+}
+
+/// Whether the walk at `at` is already inside a call of `callee`. The chain of calls
+/// that opened this template holds each file once, so the walk ends.
+fn vhCalling(callee: Int64, at: VhAt, frames: Array<VhFrame>) -> Bool {
+    let mut tree = at.tree
+    let mut f = at.frame
+    while f >= 0 {
+        if tree == callee {
+            return true
+        }
+        tree = frames[f].from.tree
+        f = frames[f].from.frame
+    }
+    return tree == callee
+}
+
+/// Walks the page a template renders: the siblings from `first`, each component call
+/// replaced by its template and each `<slot/>` by the caller's children that fill it, or
+/// by its own when none does. `only` limits the siblings to those that fill one slot. A finding is
+/// raised in the file that puts its two elements together, and only there: a fault
+/// inside one component is that component's.
+fn vhWalk(set: Array<VhTree>, first: Int64, only: Option<String>, at: VhAt, open: modify Array<VhOpen>, frames: modify Array<VhFrame>, ids: modify Array<VhId>, out: modify Array<Finding>) {
+    let mut i = first
+    while i >= 0 {
+        let n = set[at.tree].nodes[i].copy()
+        let site = if at.site < 0 { i } else { at.site }
+        let here = VhAt {
+            tree: at.tree,
+            frame: at.frame,
+            site: at.site,
+            loop: at.loop || n.loop,
+            cond: at.cond || n.cond,
+        }
+        let callee = vhCallee(set, n.tag, set[at.tree])
+        if (only ?? n.slot) != n.slot {
+            i = n.next
+            continue
+        }
+        if n.tag == "slot" {
+            if at.frame < 0 || vhFilled(set, frames[at.frame], n.name) == false {
+                vhWalk(set, n.kid, None, here, open, frames, ids, out)
+            } else {
+                let f = frames[at.frame].copy()
+                let back = VhAt {
+                    tree: f.from.tree,
+                    frame: f.from.frame,
+                    site: f.from.site,
+                    loop: here.loop,
+                    cond: here.cond || f.from.cond,
+                }
+                vhWalk(set, f.kid, Some(n.name.copy()), back, open, frames, ids, out)
+            }
+        } else if callee >= 0 {
+            if vhCalling(callee, at, frames) == false {
+                frames.push(VhFrame { kid: n.kid, text: n.text, from: here.copy() })
+                let inner = VhAt { tree: callee, frame: frames.length - 1, site: site, loop: here.loop, cond: here.cond }
+                vhWalk(set, set[callee].top, None, inner, open, frames, ids, out)
+                frames.pop()
+            }
+        } else {
+            let by = if at.site < 0 { "" } else { set[at.tree].tag.copy() }
+            let mine = VhOpen {
+                tag: n.tag.copy(),
+                by: by,
+                site: site,
+                known: n.known,
+                passes: n.is.includes("@transparent"),
+                holds: n.holds.copy(),
+                never: n.never.copy(),
+            }
+            let said = vhMisplaced(n, mine, open)
+            let root = if frames.length == 0 { at.tree } else { frames[0].from.tree }
+            if said != "" {
+                let mark = set[root].nodes[site].at
+                out.push(Finding { code: "html/content-model", dflt: Error, line: mark.line, col: mark.col, message: said })
+            }
+            if n.id != "" {
+                let mark = if at.site < 0 { n.idAt } else { set[root].nodes[site].at }
+                vhIdOnce(n.id, mine, here, mark, ids, out)
+            }
+            open.push(mine)
+            vhWalk(set, n.kid, None, here, open, frames, ids, out)
+            open.pop()
+        }
+        i = n.next
+    }
+}
+
+/// Whether a tag's children `body` hold text or an interpolation.
+fn vhHasText(body: Option<vx.VyxKids>) -> Bool {
+    if let Some(kids) = body {
+        for k in kids.nodes {
+            let elem = match k {
+                VyxNodeVyxElem(_) => true,
+                VyxNodeVyxText(_) => false,
+                VyxNodeVyxInterp(_) => false,
+            }
+            if elem == false && vhNodeHasContent(k) {
+                return true
+            }
+        }
+    }
+    return false
+}
+
+/// Whether the caller of `f` wrote something that fills the slot `name`.
+fn vhFilled(set: Array<VhTree>, f: VhFrame, name: String) -> Bool {
+    if name == "" && f.text {
+        return true
+    }
+    let mut i = f.kid
+    while i >= 0 {
+        if set[f.from.tree].nodes[i].slot == name {
+            return true
+        }
+        i = set[f.from.tree].nodes[i].next
+    }
+    return false
+}
+
+/// A place in the checked file a finding anchors at.
+type VhMark = { line: Int64, col: Int64 }
+
+/// `<tag>`, and the component that wrote it when the checked file did not.
+fn vhShown(o: VhOpen) -> String {
+    return if o.by == "" { "`<\{o.tag}>`" } else { "`<\{o.tag}>` (from `<\{o.by}>`)" }
+}
+
+/// Why the element `n`, seen as `mine`, may not stand inside `open`, or `""`. A pair
+/// one component wrote both halves of is that component's to report.
+fn vhMisplaced(n: VhNode, mine: VhOpen, open: Array<VhOpen>) -> String {
+    if open.length == 0 {
+        return ""
+    }
+    let parent = open.length - 1
+    if n.within.length > 0 {
+        if open[parent].known && open[parent].passes == false && open[parent].site != mine.site && n.within.includes(open[parent].tag) == false {
+            return "\{vhShown(mine)} stands in \{vhShown(open[parent])}, and HTML allows it only in \{vhList(n.within)}; a browser moves it or drops its tag"
+        }
+        return ""
+    }
+    // An element that names no category is a removed or a custom one.
+    if n.is.length == 0 {
+        return ""
+    }
+    // A transparent element holds what its own parent may hold.
+    let mut p = parent
+    while p >= 0 && open[p].passes {
+        p = p - 1
+    }
+    if p >= 0 && open[p].holds.length > 0 && open[p].site != mine.site && vhNames(open[p].holds, n) == false {
+        return "\{vhShown(open[p])} may not hold \{vhShown(mine)}; it holds \{vhList(open[p].holds)}, and a browser that reads the page builds another tree"
+    }
+    for o in open {
+        if o.site != mine.site && vhNames(o.never, n) {
+            return "\{vhShown(mine)} is inside \{vhShown(o)}, which may hold none at any depth; a click or a reader cannot tell the two apart"
+        }
+    }
+    return ""
+}
+
+/// `li`, `script` as "`<li>` or `<script>`", and a category as "phrasing content".
+fn vhList(names: Array<String>) -> String {
+    let mut out = ""
+    let mut i = 0
+    while i < names.length {
+        if i > 0 {
+            out = out + (if i == names.length - 1 { " or " } else { ", " })
+        }
+        out = out + (if names[i].startsWith("@") { vhSlice(names[i], 1, names[i].byteLength) + " content" } else { "`<\{names[i]}>`" })
+        i = i + 1
+    }
+    return out
+}
+
+/// Reports the static id `id` of `mine` where the page may render it more than once:
+/// a `v-for` repeats it, or another node of the checked file has it and no condition
+/// guards either.
+fn vhIdOnce(id: String, mine: VhOpen, at: VhAt, mark: VhMark, ids: modify Array<VhId>, out: modify Array<Finding>) {
+    let mut why = if at.loop { "a `v-for` renders it once per row" } else { "" }
+    if at.cond == false {
+        for x in ids {
+            if x.id == id && x.site != mine.site {
+                why = "another element of this page has it"
+            }
+        }
+        ids.push(VhId { id: id.copy(), site: mine.site })
+    }
+    if why != "" {
+        out.push(Finding {
+            code: "a11y/dup-id",
+            dflt: Warning,
+            line: mark.line,
+            col: mark.col,
+            message: "`id=\"\{id}\"` on \{vhShown(mine)} is not unique: \{why}; write `:id` with the row key or a prop in it",
+        })
+    }
+}
+
 fn vhNodes(
     nodes: Array<vx.VyxNode>,
+    spec: HtmlSpec,
     ba: Array<UInt8>,
-    inFor: Bool,
     inLabel: Bool,
     inForm: Bool,
     inForeign: Bool,
@@ -174,9 +590,9 @@ fn vhNodes(
             // `<slot/>` is where a caller's markup goes, which its own file checks.
             if e.tag.text != "slot" {
                 if let Some(kids) = e.body {
-                    vhElem(e, kids.nodes, ba, inFor, inLabel, inForm, inForeign, out)
+                    vhElem(e, kids.nodes, spec, ba, inLabel, inForm, inForeign, out)
                 } else {
-                    vhElem(e, [], ba, inFor, inLabel, inForm, inForeign, out)
+                    vhElem(e, [], spec, ba, inLabel, inForm, inForeign, out)
                 }
             }
         }
@@ -187,8 +603,8 @@ fn vhNodes(
 fn vhElem(
     e: vx.VyxElem,
     kids: Array<vx.VyxNode>,
+    spec: HtmlSpec,
     ba: Array<UInt8>,
-    inFor: Bool,
     inLabel: Bool,
     inForm: Bool,
     inForeign: Bool,
@@ -196,16 +612,16 @@ fn vhElem(
 ) {
     let tag = e.tag.text
     let attrs = e.attrs
-    let isComp = bytes(tag)[0] >= 'A' && bytes(tag)[0] <= 'Z'
+    let isComp = vyxIsComponent(tag)
     // A component call renders markup its tag name does not reveal; its own
     // file is checked on its own terms, so only its children are walked.
     if isComp == false {
-        vhElemRules(tag, attrs, kids, lineAt(ba, e.start), ba, inFor, inLabel, inForm, inForeign, out)
+        vhElemRules(tag, attrs, kids, spec, lineAt(ba, e.start), ba, inLabel, inForm, inForeign, out)
     }
     vhNodes(
         kids,
+        spec,
         ba,
-        inFor || vhHas(attrs, "v-for"),
         inLabel || tag == "label",
         inForm || tag == "form",
         inForeign || tag == "svg" || tag == "math",
@@ -219,21 +635,23 @@ fn vhElemRules(
     tag: String,
     attrs: Array<vx.VyxAttr>,
     kids: Array<vx.VyxNode>,
+    spec: HtmlSpec,
     line: Int64,
     ba: Array<UInt8>,
-    inFor: Bool,
     inLabel: Bool,
     inForm: Bool,
     inForeign: Bool,
     out: modify Array<Finding>,
 ) {
+    let el = htmlElement(spec, tag)
+    let known = spec.elements.has(tag)
     let aLine = vhAnchorLine(ba, attrs, line)
     let aCol = vhAnchorCol(ba, attrs)
 
     // html/deprecated and html/element-name. Not inside `<svg>`/`<math>`, whose
     // vocabulary the table does not describe. A tag with `-` is a custom element.
     if inForeign == false && tag.contains("-") == false {
-        if vhDeprecatedTag(tag) {
+        if specFlag(el.removed) {
             // `"error"` in `html-validate`'s recommended preset.
             out.push(Finding {
                 code: "html/deprecated",
@@ -242,7 +660,7 @@ fn vhElemRules(
                 col: 0,
                 message: "`<\{tag}>` was removed from HTML; the platform still renders it, but nothing specifies how \u{2014} write current markup",
             })
-        } else if vhKnownTag(tag) == false {
+        } else if known == false {
             // A warning: a vocabulary table grows, so the rule stays quiet until
             // the table is exact.
             out.push(Finding {
@@ -257,20 +675,19 @@ fn vhElemRules(
 
     for a in attrs {
         let v = vyxAttrValue(ba, a)
-        // sec/inline-handler. `@click` dispatches through the export table and
-        // needs no `script-src 'unsafe-inline'`.
-        if vyxEvt(a) == false && vhIsHandlerAttr(a.name.text) {
+        // sec/inline-handler. `@click` runs the view's own code and needs no `script-src 'unsafe-inline'`.
+        if vyxEvt(a) == false && a.name.text.startsWith("on") && spec.events.has(vhEventOf(a.name.text)) {
             out.push(Finding {
                 code: "sec/inline-handler",
                 dflt: Error,
                 line: v.line,
                 col: v.col,
-                message: "`\{a.name.text}` is an inline script handler; write `@\{vhEventOf(a.name.text)}`, which dispatches through the export table",
+                message: "`\{a.name.text}` is an inline script handler; write `@\{vhEventOf(a.name.text)}`, which runs Vyrn code the compiler checks",
             })
         }
         // sec/unsafe-url. Static only: a dynamic URL is a value this library
         // cannot see.
-        if vyxDyn(a) == false && vhIsUrlAttr(a.name.text) && vhIsJavascriptUrl(v.text) {
+        if vyxDyn(a) == false && spec.urls.includes(a.name.text) && vhIsJavascriptUrl(v.text) {
             out.push(Finding {
                 code: "sec/unsafe-url",
                 dflt: Error,
@@ -288,17 +705,6 @@ fn vhElemRules(
                 line: v.line,
                 col: v.col,
                 message: "`tabindex=\"\{v.text}\"` reorders focus for the whole page; use `0`, or `-1` for a programmatic target",
-            })
-        }
-        // a11y/dup-id. A `v-for` body renders once per row, so a static id is
-        // duplicated by construction.
-        if a.name.text == "id" && vyxDyn(a) == false && v.text != "" && (inFor || vhHas(attrs, "v-for")) {
-            out.push(Finding {
-                code: "a11y/dup-id",
-                dflt: Warning,
-                line: v.line,
-                col: v.col,
-                message: "`id=\"\{v.text}\"` is inside a `v-for`, so every row renders the same id; write `:id` with the row key in it",
             })
         }
         // sec/blank-target. Browsers imply `noopener`; the rule is about the
@@ -328,7 +734,7 @@ fn vhElemRules(
         }
         // a11y/aria-name. The ARIA vocabulary is closed, so an unknown `aria*`
         // name is a typo, and browsers ignore it silently. Bound names count too.
-        if vyxEvt(a) == false && a.name.text.startsWith("aria") && vhAriaAttr(a.name.text) == false {
+        if vyxEvt(a) == false && a.name.text.startsWith("aria") && spec.aria.includes(a.name.text) == false {
             out.push(Finding {
                 code: "a11y/aria-name",
                 dflt: Warning,
@@ -340,7 +746,7 @@ fn vhElemRules(
         // html/deprecated-attr (`html-validate` `no-deprecated-attr`, `"error"`).
         // The table is keyed by tag and attribute together: `align` is removed on
         // `<td>` and was never on `<span>`.
-        if vyxEvt(a) == false && vhDeprecatedAttrOn(tag, a.name.text) {
+        if vyxEvt(a) == false && specHas(el.removedAttrs, a.name.text) {
             out.push(Finding {
                 code: "html/deprecated-attr",
                 dflt: Error,
@@ -358,15 +764,15 @@ fn vhElemRules(
         && tag != "svg"
         && tag != "math"
         && tag.contains("-") == false
-        && vhKnownTag(tag)
+        && known
         && a.name.text.startsWith("v-") == false
         && a.name.text != "key"
         && a.name.text.startsWith("data-") == false
         && a.name.text.startsWith("aria") == false
         && a.name.text != "role"
-        && vhGlobalAttr(a.name.text) == false
-        && vhElementAttr(tag, a.name.text) == false
-        && vhDeprecatedAttrOn(tag, a.name.text) == false
+        && spec.attrs.includes(a.name.text) == false
+        && specHas(el.attrs, a.name.text) == false
+        && specHas(el.removedAttrs, a.name.text) == false
         {
             out.push(Finding {
                 code: "html/attr-name",
@@ -425,7 +831,7 @@ fn vhElemRules(
         })
     }
     // a11y/click-target. A `role` or a `tabindex` means the author handled it.
-    if vhHasEvent(attrs, "click") && vhInteractive(tag) == false {
+    if vhHasEvent(attrs, "click") && specFlag(el.operable) == false {
         if vhHas(attrs, "role") == false && vhHas(attrs, "tabindex") == false {
             out.push(Finding {
                 code: "a11y/click-target",
@@ -499,20 +905,9 @@ fn vhElemRules(
             message: "`<input>` has no `type`, so the browser makes it `text`; write the type you mean",
         })
     }
-    // html/prefer-tbody. The browser inserts the missing `<tbody>`, so every
-    // `table > tr` selector misses.
-    if tag == "table" && vhHasDirectRow(kids) {
-        out.push(Finding {
-            code: "html/prefer-tbody",
-            dflt: Error,
-            line: aLine,
-            col: aCol,
-            message: "`<table>` holds `<tr>` directly; the browser inserts a `<tbody>` anyway, so write one",
-        })
-    }
     // html/void-content. `.vyx` accepts `<img>x</img>`, but a browser renders
     // `<img>x`: the content leaves the element.
-    if vhIsVoid(tag) && vhHasContent(kids) {
+    if specFlag(el.void) && vhHasContent(kids) {
         out.push(Finding {
             code: "html/void-content",
             dflt: Error,
@@ -568,32 +963,6 @@ fn vhIsNameable(tag: String, attrs: Array<vx.VyxAttr>) -> Bool {
     return ty != "hidden" && ty != "submit" && ty != "reset" && ty != "button" && ty != "image"
 }
 
-/// The void elements. A named list, because this rule is an error.
-fn vhIsVoid(tag: String) -> Bool {
-    return tag == "area" || tag == "base" || tag == "br" || tag == "col"
-    || tag == "embed" || tag == "hr" || tag == "img" || tag == "input"
-    || tag == "link" || tag == "meta" || tag == "source" || tag == "track"
-    || tag == "wbr"
-}
-
-/// Whether a `<tr>` is a direct child. Rows inside `<thead>`, `<tbody>` or
-/// `<tfoot>` are that section's children.
-fn vhHasDirectRow(kids: Array<vx.VyxNode>) -> Bool {
-    for k in kids {
-        if vhIsRow(k) {
-            return true
-        }
-    }
-    return false
-}
-
-fn vhIsRow(n: vx.VyxNode) -> Bool {
-    if let VyxNodeVyxElem(e) = n {
-        return e.tag.text == "tr"
-    }
-    return false
-}
-
 /// The URL attribute that must carry an `integrity` here, or `""` for an
 /// element that needs none.
 ///
@@ -617,20 +986,6 @@ fn vhSriUrlAttr(tag: String, attrs: Array<vx.VyxAttr>) -> String {
 fn vhIsExternalUrl(value: String) -> Bool {
     let s = value.trimAscii().toAsciiLower()
     return s.startsWith("//") || s.startsWith("http://") || s.startsWith("https://")
-}
-
-/// Elements a pointer and a keyboard can both operate without help.
-fn vhInteractive(tag: String) -> Bool {
-    return tag == "button" || tag == "a" || tag == "input" || tag == "select"
-    || tag == "textarea" || tag == "summary" || tag == "details" || tag == "label"
-    || tag == "option"
-}
-
-/// Attributes whose value is a URL the browser may navigate to or fetch.
-fn vhIsUrlAttr(name: String) -> Bool {
-    return name == "href" || name == "src" || name == "action" || name == "formaction"
-    || name == "poster" || name == "srcdoc" || name == "xlink:href" || name == "data"
-    || name == "ping"
 }
 
 /// Whether a static URL value is a `javascript:` URL.
@@ -723,986 +1078,6 @@ fn vhEntityIn(s: String) -> String {
     return ""
 }
 
-/// The HTML element vocabulary, from `html-validate` `src/elements/html5.ts`.
-/// Grouped by first byte. `svg` and `math` are known; their children are
-/// foreign content, gated by `inForeign`.
-fn vhKnownTag(tag: String) -> Bool {
-    if tag.byteLength == 0 {
-        return false
-    }
-    let lead = bytes(tag)[0]
-    if lead == 'a' {
-        return tag == "a" || tag == "abbr" || tag == "acronym" || tag == "address" || tag == "applet" || tag == "area" || tag == "article" || tag == "aside" || tag == "audio"
-    }
-    if lead == 'b' {
-        return tag == "b" || tag == "base" || tag == "basefont" || tag == "bdi" || tag == "bdo" || tag == "bgsound" || tag == "big" || tag == "blink" || tag == "blockquote" || tag == "body" || tag == "br" || tag == "button"
-    }
-    if lead == 'c' {
-        return tag == "canvas" || tag == "caption" || tag == "center" || tag == "cite" || tag == "code" || tag == "col" || tag == "colgroup"
-    }
-    if lead == 'd' {
-        return tag == "data" || tag == "datalist" || tag == "dd" || tag == "del" || tag == "details" || tag == "dfn" || tag == "dialog" || tag == "dir" || tag == "div" || tag == "dl" || tag == "dt"
-    }
-    if lead == 'e' {
-        return tag == "em" || tag == "embed"
-    }
-    if lead == 'f' {
-        return tag == "fieldset" || tag == "figcaption" || tag == "figure" || tag == "font" || tag == "footer" || tag == "form" || tag == "frame" || tag == "frameset"
-    }
-    if lead == 'h' {
-        return tag == "h1" || tag == "h2" || tag == "h3" || tag == "h4" || tag == "h5" || tag == "h6" || tag == "head" || tag == "header" || tag == "hgroup" || tag == "hr" || tag == "html"
-    }
-    if lead == 'i' {
-        return tag == "i" || tag == "iframe" || tag == "img" || tag == "input" || tag == "ins" || tag == "isindex"
-    }
-    if lead == 'k' {
-        return tag == "kbd" || tag == "keygen"
-    }
-    if lead == 'l' {
-        return tag == "label" || tag == "legend" || tag == "li" || tag == "link" || tag == "listing"
-    }
-    if lead == 'm' {
-        return tag == "main" || tag == "map" || tag == "mark" || tag == "marquee" || tag == "math" || tag == "menu" || tag == "meta" || tag == "meter" || tag == "multicol"
-    }
-    if lead == 'n' {
-        return tag == "nav" || tag == "nextid" || tag == "nobr" || tag == "noembed" || tag == "noframes" || tag == "noscript"
-    }
-    if lead == 'o' {
-        return tag == "object" || tag == "ol" || tag == "optgroup" || tag == "option" || tag == "output"
-    }
-    if lead == 'p' {
-        return tag == "p" || tag == "param" || tag == "picture" || tag == "plaintext" || tag == "pre" || tag == "progress"
-    }
-    if lead == 'q' {
-        return tag == "q"
-    }
-    if lead == 'r' {
-        return tag == "rb" || tag == "rp" || tag == "rt" || tag == "rtc" || tag == "ruby"
-    }
-    if lead == 's' {
-        return tag == "s" || tag == "samp" || tag == "script" || tag == "search" || tag == "section" || tag == "select" || tag == "selectedcontent" || tag == "slot" || tag == "small" || tag == "source" || tag == "spacer" || tag == "span" || tag == "strike" || tag == "strong" || tag == "style" || tag == "sub" || tag == "summary" || tag == "sup" || tag == "svg"
-    }
-    if lead == 't' {
-        return tag == "table" || tag == "tbody" || tag == "td" || tag == "template" || tag == "textarea" || tag == "tfoot" || tag == "th" || tag == "thead" || tag == "time" || tag == "title" || tag == "tr" || tag == "track" || tag == "tt"
-    }
-    if lead == 'u' {
-        return tag == "u" || tag == "ul"
-    }
-    if lead == 'v' {
-        return tag == "var" || tag == "video"
-    }
-    if lead == 'w' {
-        return tag == "wbr"
-    }
-    if lead == 'x' {
-        return tag == "xmp"
-    }
-    return false
-}
-
-fn vhDeprecatedTag(tag: String) -> Bool {
-    if tag.byteLength == 0 {
-        return false
-    }
-    let lead = bytes(tag)[0]
-    if lead == 'a' {
-        return tag == "acronym" || tag == "applet"
-    }
-    if lead == 'b' {
-        return tag == "basefont" || tag == "bgsound" || tag == "big" || tag == "blink"
-    }
-    if lead == 'c' {
-        return tag == "center"
-    }
-    if lead == 'd' {
-        return tag == "dir"
-    }
-    if lead == 'f' {
-        return tag == "font" || tag == "frame" || tag == "frameset"
-    }
-    if lead == 'i' {
-        return tag == "isindex"
-    }
-    if lead == 'k' {
-        return tag == "keygen"
-    }
-    if lead == 'l' {
-        return tag == "listing"
-    }
-    if lead == 'm' {
-        return tag == "marquee" || tag == "multicol"
-    }
-    if lead == 'n' {
-        return tag == "nextid" || tag == "nobr" || tag == "noembed" || tag == "noframes"
-    }
-    if lead == 'p' {
-        return tag == "plaintext"
-    }
-    if lead == 's' {
-        return tag == "spacer" || tag == "strike"
-    }
-    if lead == 't' {
-        return tag == "tt"
-    }
-    if lead == 'x' {
-        return tag == "xmp"
-    }
-    return false
-}
-
-/// The closed WAI-ARIA attribute set, from `A11yance/aria-query`
-/// `src/ariaPropsMap.js`. Deprecated names stay known: a legal name is not a
-/// typo. The removed (tag, attribute) pairs come from `html5.ts`.
-fn vhAriaAttr(name: String) -> Bool {
-    if name.byteLength < 6 {
-        return false
-    }
-    let lead = bytes(name)[5]
-    if lead == 'a' {
-        return name == "aria-activedescendant" || name == "aria-atomic" || name == "aria-autocomplete"
-    }
-    if lead == 'b' {
-        return name == "aria-braillelabel" || name == "aria-brailleroledescription" || name == "aria-busy"
-    }
-    if lead == 'c' {
-        return name == "aria-checked" || name == "aria-colcount" || name == "aria-colindex" || name == "aria-colspan" || name == "aria-controls" || name == "aria-current"
-    }
-    if lead == 'd' {
-        return name == "aria-describedby" || name == "aria-description" || name == "aria-details" || name == "aria-disabled" || name == "aria-dropeffect"
-    }
-    if lead == 'e' {
-        return name == "aria-errormessage" || name == "aria-expanded"
-    }
-    if lead == 'f' {
-        return name == "aria-flowto"
-    }
-    if lead == 'g' {
-        return name == "aria-grabbed"
-    }
-    if lead == 'h' {
-        return name == "aria-haspopup" || name == "aria-hidden"
-    }
-    if lead == 'i' {
-        return name == "aria-invalid"
-    }
-    if lead == 'k' {
-        return name == "aria-keyshortcuts"
-    }
-    if lead == 'l' {
-        return name == "aria-label" || name == "aria-labelledby" || name == "aria-level" || name == "aria-live"
-    }
-    if lead == 'm' {
-        return name == "aria-modal" || name == "aria-multiline" || name == "aria-multiselectable"
-    }
-    if lead == 'o' {
-        return name == "aria-orientation" || name == "aria-owns"
-    }
-    if lead == 'p' {
-        return name == "aria-placeholder" || name == "aria-posinset" || name == "aria-pressed"
-    }
-    if lead == 'r' {
-        return name == "aria-readonly" || name == "aria-relevant" || name == "aria-required" || name == "aria-roledescription" || name == "aria-rowcount" || name == "aria-rowindex" || name == "aria-rowspan"
-    }
-    if lead == 's' {
-        return name == "aria-selected" || name == "aria-setsize" || name == "aria-sort"
-    }
-    if lead == 'v' {
-        return name == "aria-valuemax" || name == "aria-valuemin" || name == "aria-valuenow" || name == "aria-valuetext"
-    }
-    return false
-}
-
-fn vhDeprecatedAttrOn(tag: String, name: String) -> Bool {
-    if name == "accept" {
-        return tag == "form"
-    }
-    if name == "align" {
-        return tag == "caption" || tag == "col" || tag == "div" || tag == "h1" || tag == "h2" || tag == "h3" || tag == "h4" || tag == "h5" || tag == "h6" || tag == "hr" || tag == "iframe" || tag == "img" || tag == "input" || tag == "legend" || tag == "math" || tag == "object" || tag == "p" || tag == "table" || tag == "tbody" || tag == "td" || tag == "tfoot" || tag == "th" || tag == "thead" || tag == "tr"
-    }
-    if name == "alink" {
-        return tag == "body"
-    }
-    if name == "allowtransparency" {
-        return tag == "iframe"
-    }
-    if name == "archive" {
-        return tag == "object"
-    }
-    if name == "axis" {
-        return tag == "td" || tag == "th"
-    }
-    if name == "background" {
-        return tag == "body" || tag == "table" || tag == "tbody" || tag == "td" || tag == "tfoot" || tag == "th" || tag == "thead" || tag == "tr"
-    }
-    if name == "bgcolor" {
-        return tag == "body" || tag == "table" || tag == "td" || tag == "th" || tag == "tr"
-    }
-    if name == "border" {
-        return tag == "img" || tag == "object"
-    }
-    if name == "bordercolor" {
-        return tag == "table"
-    }
-    if name == "cellpadding" {
-        return tag == "table"
-    }
-    if name == "cellspacing" {
-        return tag == "table"
-    }
-    if name == "char" {
-        return tag == "col" || tag == "tbody" || tag == "td" || tag == "tfoot" || tag == "th" || tag == "thead" || tag == "tr"
-    }
-    if name == "charoff" {
-        return tag == "col" || tag == "tbody" || tag == "td" || tag == "tfoot" || tag == "th" || tag == "thead" || tag == "tr"
-    }
-    if name == "charset" {
-        return tag == "a" || tag == "link"
-    }
-    if name == "classid" {
-        return tag == "object"
-    }
-    if name == "clear" {
-        return tag == "br"
-    }
-    if name == "code" {
-        return tag == "object"
-    }
-    if name == "codebase" {
-        return tag == "object"
-    }
-    if name == "codetype" {
-        return tag == "object"
-    }
-    if name == "color" {
-        return tag == "hr"
-    }
-    if name == "compact" {
-        return tag == "dl" || tag == "ol" || tag == "ul"
-    }
-    if name == "coords" {
-        return tag == "a"
-    }
-    if name == "datafld" {
-        return tag == "a" || tag == "applet" || tag == "button" || tag == "div" || tag == "fieldset" || tag == "frame" || tag == "iframe" || tag == "img" || tag == "input" || tag == "label" || tag == "legend" || tag == "marquee" || tag == "object" || tag == "param" || tag == "span" || tag == "textarea"
-    }
-    if name == "dataformatas" {
-        return tag == "button" || tag == "div" || tag == "input" || tag == "label" || tag == "legend" || tag == "marquee" || tag == "object" || tag == "option" || tag == "span" || tag == "table"
-    }
-    if name == "datapagesize" {
-        return tag == "table"
-    }
-    if name == "datasrc" {
-        return tag == "a" || tag == "applet" || tag == "button" || tag == "div" || tag == "frame" || tag == "iframe" || tag == "img" || tag == "input" || tag == "label" || tag == "legend" || tag == "marquee" || tag == "object" || tag == "option" || tag == "span" || tag == "table" || tag == "textarea"
-    }
-    if name == "declare" {
-        return tag == "object"
-    }
-    if name == "event" {
-        return tag == "script"
-    }
-    if name == "for" {
-        return tag == "script"
-    }
-    if name == "frame" {
-        return tag == "table"
-    }
-    if name == "frameborder" {
-        return tag == "iframe"
-    }
-    if name == "height" {
-        return tag == "td" || tag == "th"
-    }
-    if name == "hspace" {
-        return tag == "iframe" || tag == "img" || tag == "input" || tag == "math" || tag == "object"
-    }
-    if name == "ismap" {
-        return tag == "input"
-    }
-    if name == "language" {
-        return tag == "script"
-    }
-    if name == "link" {
-        return tag == "body"
-    }
-    if name == "lowsrc" {
-        return tag == "img"
-    }
-    if name == "marginbottom" {
-        return tag == "body"
-    }
-    if name == "marginheight" {
-        return tag == "body" || tag == "iframe"
-    }
-    if name == "marginleft" {
-        return tag == "body"
-    }
-    if name == "marginright" {
-        return tag == "body"
-    }
-    if name == "margintop" {
-        return tag == "body"
-    }
-    if name == "marginwidth" {
-        return tag == "body" || tag == "iframe"
-    }
-    if name == "methods" {
-        return tag == "a" || tag == "link"
-    }
-    if name == "name" {
-        return tag == "a" || tag == "img" || tag == "math" || tag == "option"
-    }
-    if name == "nohref" {
-        return tag == "area"
-    }
-    if name == "noshade" {
-        return tag == "hr"
-    }
-    if name == "nowrap" {
-        return tag == "td" || tag == "th"
-    }
-    if name == "profile" {
-        return tag == "head"
-    }
-    if name == "rules" {
-        return tag == "table"
-    }
-    if name == "scheme" {
-        return tag == "meta"
-    }
-    if name == "scope" {
-        return tag == "td"
-    }
-    if name == "scrolling" {
-        return tag == "iframe"
-    }
-    if name == "shape" {
-        return tag == "a"
-    }
-    if name == "size" {
-        return tag == "hr"
-    }
-    if name == "standby" {
-        return tag == "object"
-    }
-    if name == "summary" {
-        return tag == "table"
-    }
-    if name == "target" {
-        return tag == "link"
-    }
-    if name == "text" {
-        return tag == "body"
-    }
-    if name == "type" {
-        return tag == "li" || tag == "param" || tag == "ul"
-    }
-    if name == "urn" {
-        return tag == "a" || tag == "link"
-    }
-    if name == "usemap" {
-        return tag == "input"
-    }
-    if name == "valign" {
-        return tag == "col" || tag == "tbody" || tag == "td" || tag == "tfoot" || tag == "th" || tag == "thead" || tag == "tr"
-    }
-    if name == "valuetype" {
-        return tag == "param"
-    }
-    if name == "version" {
-        return tag == "html"
-    }
-    if name == "vlink" {
-        return tag == "body"
-    }
-    if name == "vspace" {
-        return tag == "iframe" || tag == "img" || tag == "input" || tag == "math" || tag == "object"
-    }
-    if name == "width" {
-        return tag == "col" || tag == "hr" || tag == "pre" || tag == "table" || tag == "td" || tag == "th"
-    }
-    return false
-}
-
-/// The global attributes, from `wooorm/html-element-attributes` `index.js`.
-/// `role` and `aria-*` are the ARIA space, `data-*` is custom, `v-*` is the
-/// template's own.
-fn vhGlobalAttr(name: String) -> Bool {
-    if name.byteLength == 0 {
-        return false
-    }
-    let lead = bytes(name)[0]
-    if lead == 'a' {
-        return name == "accesskey" || name == "autocapitalize" || name == "autocorrect" || name == "autofocus"
-    }
-    if lead == 'c' {
-        return name == "class" || name == "contenteditable"
-    }
-    if lead == 'd' {
-        return name == "dir" || name == "draggable"
-    }
-    if lead == 'e' {
-        return name == "enterkeyhint" || name == "exportparts"
-    }
-    if lead == 'h' {
-        return name == "hidden"
-    }
-    if lead == 'i' {
-        return name == "id" || name == "inert" || name == "inputmode" || name == "is" || name == "itemid" || name == "itemprop" || name == "itemref" || name == "itemscope" || name == "itemtype"
-    }
-    if lead == 'l' {
-        return name == "lang"
-    }
-    if lead == 'n' {
-        return name == "nonce"
-    }
-    if lead == 'p' {
-        return name == "part" || name == "popover"
-    }
-    if lead == 's' {
-        return name == "slot" || name == "spellcheck" || name == "style"
-    }
-    if lead == 't' {
-        return name == "tabindex" || name == "title" || name == "translate"
-    }
-    if lead == 'w' {
-        return name == "writingsuggestions"
-    }
-    return false
-}
-
-fn vhElementAttr(tag: String, name: String) -> Bool {
-    if name == "abbr" {
-        return tag == "td" || tag == "th"
-    }
-    if name == "accept" {
-        return tag == "form" || tag == "input"
-    }
-    if name == "accept-charset" {
-        return tag == "form"
-    }
-    if name == "action" {
-        return tag == "form"
-    }
-    if name == "align" {
-        return tag == "applet" || tag == "caption" || tag == "col" || tag == "colgroup" || tag == "div" || tag == "h1" || tag == "h2" || tag == "h3" || tag == "h4" || tag == "h5" || tag == "h6" || tag == "hr" || tag == "iframe" || tag == "img" || tag == "input" || tag == "legend" || tag == "object" || tag == "p" || tag == "table" || tag == "tbody" || tag == "td" || tag == "tfoot" || tag == "th" || tag == "thead" || tag == "tr"
-    }
-    if name == "alink" {
-        return tag == "body"
-    }
-    if name == "allow" {
-        return tag == "iframe"
-    }
-    if name == "allowfullscreen" {
-        return tag == "iframe"
-    }
-    if name == "allowpaymentrequest" {
-        return tag == "iframe"
-    }
-    if name == "allowusermedia" {
-        return tag == "iframe"
-    }
-    if name == "alpha" {
-        return tag == "input"
-    }
-    if name == "alt" {
-        return tag == "applet" || tag == "area" || tag == "img" || tag == "input"
-    }
-    if name == "archive" {
-        return tag == "applet" || tag == "object"
-    }
-    if name == "as" {
-        return tag == "link"
-    }
-    if name == "async" {
-        return tag == "script"
-    }
-    if name == "autocomplete" {
-        return tag == "form" || tag == "input" || tag == "select" || tag == "textarea"
-    }
-    if name == "autoplay" {
-        return tag == "audio" || tag == "video"
-    }
-    if name == "axis" {
-        return tag == "td" || tag == "th"
-    }
-    if name == "background" {
-        return tag == "body"
-    }
-    if name == "bgcolor" {
-        return tag == "body" || tag == "table" || tag == "td" || tag == "th" || tag == "tr"
-    }
-    if name == "blocking" {
-        return tag == "link" || tag == "script" || tag == "style"
-    }
-    if name == "border" {
-        return tag == "img" || tag == "object" || tag == "table"
-    }
-    if name == "cellpadding" {
-        return tag == "table"
-    }
-    if name == "cellspacing" {
-        return tag == "table"
-    }
-    if name == "char" {
-        return tag == "col" || tag == "colgroup" || tag == "tbody" || tag == "td" || tag == "tfoot" || tag == "th" || tag == "thead" || tag == "tr"
-    }
-    if name == "charoff" {
-        return tag == "col" || tag == "colgroup" || tag == "tbody" || tag == "td" || tag == "tfoot" || tag == "th" || tag == "thead" || tag == "tr"
-    }
-    if name == "charset" {
-        return tag == "a" || tag == "link" || tag == "meta" || tag == "script"
-    }
-    if name == "checked" {
-        return tag == "input"
-    }
-    if name == "cite" {
-        return tag == "blockquote" || tag == "del" || tag == "ins" || tag == "q"
-    }
-    if name == "classid" {
-        return tag == "object"
-    }
-    if name == "clear" {
-        return tag == "br"
-    }
-    if name == "closedby" {
-        return tag == "dialog"
-    }
-    if name == "code" {
-        return tag == "applet"
-    }
-    if name == "codebase" {
-        return tag == "applet" || tag == "object"
-    }
-    if name == "codetype" {
-        return tag == "object"
-    }
-    if name == "color" {
-        return tag == "basefont" || tag == "font" || tag == "link"
-    }
-    if name == "colorspace" {
-        return tag == "input"
-    }
-    if name == "cols" {
-        return tag == "frameset" || tag == "textarea"
-    }
-    if name == "colspan" {
-        return tag == "td" || tag == "th"
-    }
-    if name == "command" {
-        return tag == "button"
-    }
-    if name == "commandfor" {
-        return tag == "button"
-    }
-    if name == "compact" {
-        return tag == "dir" || tag == "dl" || tag == "menu" || tag == "ol" || tag == "ul"
-    }
-    if name == "content" {
-        return tag == "meta"
-    }
-    if name == "controls" {
-        return tag == "audio" || tag == "video"
-    }
-    if name == "coords" {
-        return tag == "a" || tag == "area"
-    }
-    if name == "crossorigin" {
-        return tag == "audio" || tag == "img" || tag == "link" || tag == "script" || tag == "video"
-    }
-    if name == "data" {
-        return tag == "object"
-    }
-    if name == "datetime" {
-        return tag == "del" || tag == "ins" || tag == "time"
-    }
-    if name == "declare" {
-        return tag == "object"
-    }
-    if name == "decoding" {
-        return tag == "img"
-    }
-    if name == "default" {
-        return tag == "track"
-    }
-    if name == "defer" {
-        return tag == "script"
-    }
-    if name == "dirname" {
-        return tag == "input" || tag == "textarea"
-    }
-    if name == "disabled" {
-        return tag == "button" || tag == "fieldset" || tag == "input" || tag == "link" || tag == "optgroup" || tag == "option" || tag == "select" || tag == "textarea"
-    }
-    if name == "download" {
-        return tag == "a" || tag == "area"
-    }
-    if name == "enctype" {
-        return tag == "form"
-    }
-    if name == "face" {
-        return tag == "basefont" || tag == "font"
-    }
-    if name == "fetchpriority" {
-        return tag == "img" || tag == "link" || tag == "script"
-    }
-    if name == "for" {
-        return tag == "label" || tag == "output"
-    }
-    if name == "form" {
-        return tag == "button" || tag == "fieldset" || tag == "input" || tag == "label" || tag == "object" || tag == "output" || tag == "select" || tag == "textarea"
-    }
-    if name == "formaction" {
-        return tag == "button" || tag == "input"
-    }
-    if name == "formenctype" {
-        return tag == "button" || tag == "input"
-    }
-    if name == "formmethod" {
-        return tag == "button" || tag == "input"
-    }
-    if name == "formnovalidate" {
-        return tag == "button" || tag == "input"
-    }
-    if name == "formtarget" {
-        return tag == "button" || tag == "input"
-    }
-    if name == "frame" {
-        return tag == "table"
-    }
-    if name == "frameborder" {
-        return tag == "frame" || tag == "iframe"
-    }
-    if name == "headers" {
-        return tag == "td" || tag == "th"
-    }
-    if name == "height" {
-        return tag == "applet" || tag == "canvas" || tag == "embed" || tag == "iframe" || tag == "img" || tag == "input" || tag == "object" || tag == "source" || tag == "td" || tag == "th" || tag == "video"
-    }
-    if name == "high" {
-        return tag == "meter"
-    }
-    if name == "href" {
-        return tag == "a" || tag == "area" || tag == "base" || tag == "link"
-    }
-    if name == "hreflang" {
-        return tag == "a" || tag == "area" || tag == "link"
-    }
-    if name == "hspace" {
-        return tag == "applet" || tag == "img" || tag == "object"
-    }
-    if name == "http-equiv" {
-        return tag == "meta"
-    }
-    if name == "imagesizes" {
-        return tag == "link"
-    }
-    if name == "imagesrcset" {
-        return tag == "link"
-    }
-    if name == "integrity" {
-        return tag == "link" || tag == "script"
-    }
-    if name == "ismap" {
-        return tag == "img" || tag == "input"
-    }
-    if name == "kind" {
-        return tag == "track"
-    }
-    if name == "label" {
-        return tag == "optgroup" || tag == "option" || tag == "track"
-    }
-    if name == "language" {
-        return tag == "script"
-    }
-    if name == "link" {
-        return tag == "body"
-    }
-    if name == "list" {
-        return tag == "input"
-    }
-    if name == "loading" {
-        return tag == "iframe" || tag == "img"
-    }
-    if name == "longdesc" {
-        return tag == "frame" || tag == "iframe" || tag == "img"
-    }
-    if name == "loop" {
-        return tag == "audio" || tag == "video"
-    }
-    if name == "low" {
-        return tag == "meter"
-    }
-    if name == "manifest" {
-        return tag == "html"
-    }
-    if name == "marginheight" {
-        return tag == "frame" || tag == "iframe"
-    }
-    if name == "marginwidth" {
-        return tag == "frame" || tag == "iframe"
-    }
-    if name == "max" {
-        return tag == "input" || tag == "meter" || tag == "progress"
-    }
-    if name == "maxlength" {
-        return tag == "input" || tag == "textarea"
-    }
-    if name == "media" {
-        return tag == "link" || tag == "meta" || tag == "source" || tag == "style"
-    }
-    if name == "method" {
-        return tag == "form"
-    }
-    if name == "min" {
-        return tag == "input" || tag == "meter"
-    }
-    if name == "minlength" {
-        return tag == "input" || tag == "textarea"
-    }
-    if name == "multiple" {
-        return tag == "input" || tag == "select"
-    }
-    if name == "muted" {
-        return tag == "audio" || tag == "video"
-    }
-    if name == "name" {
-        return tag == "a" || tag == "applet" || tag == "button" || tag == "details" || tag == "fieldset" || tag == "form" || tag == "frame" || tag == "iframe" || tag == "img" || tag == "input" || tag == "map" || tag == "meta" || tag == "object" || tag == "output" || tag == "param" || tag == "select" || tag == "slot" || tag == "textarea"
-    }
-    if name == "nohref" {
-        return tag == "area"
-    }
-    if name == "nomodule" {
-        return tag == "script"
-    }
-    if name == "noresize" {
-        return tag == "frame"
-    }
-    if name == "noshade" {
-        return tag == "hr"
-    }
-    if name == "novalidate" {
-        return tag == "form"
-    }
-    if name == "nowrap" {
-        return tag == "td" || tag == "th"
-    }
-    if name == "object" {
-        return tag == "applet"
-    }
-    if name == "open" {
-        return tag == "details" || tag == "dialog"
-    }
-    if name == "optimum" {
-        return tag == "meter"
-    }
-    if name == "pattern" {
-        return tag == "input"
-    }
-    if name == "ping" {
-        return tag == "a" || tag == "area"
-    }
-    if name == "placeholder" {
-        return tag == "input" || tag == "textarea"
-    }
-    if name == "playsinline" {
-        return tag == "video"
-    }
-    if name == "popovertarget" {
-        return tag == "button" || tag == "input"
-    }
-    if name == "popovertargetaction" {
-        return tag == "button" || tag == "input"
-    }
-    if name == "poster" {
-        return tag == "video"
-    }
-    if name == "preload" {
-        return tag == "audio" || tag == "video"
-    }
-    if name == "profile" {
-        return tag == "head"
-    }
-    if name == "prompt" {
-        return tag == "isindex"
-    }
-    if name == "readonly" {
-        return tag == "input" || tag == "textarea"
-    }
-    if name == "referrerpolicy" {
-        return tag == "a" || tag == "area" || tag == "iframe" || tag == "img" || tag == "link" || tag == "script"
-    }
-    if name == "rel" {
-        return tag == "a" || tag == "area" || tag == "link"
-    }
-    if name == "required" {
-        return tag == "input" || tag == "select" || tag == "textarea"
-    }
-    if name == "rev" {
-        return tag == "a" || tag == "link"
-    }
-    if name == "reversed" {
-        return tag == "ol"
-    }
-    if name == "rows" {
-        return tag == "frameset" || tag == "textarea"
-    }
-    if name == "rowspan" {
-        return tag == "td" || tag == "th"
-    }
-    if name == "rules" {
-        return tag == "table"
-    }
-    if name == "sandbox" {
-        return tag == "iframe"
-    }
-    if name == "scheme" {
-        return tag == "meta"
-    }
-    if name == "scope" {
-        return tag == "td" || tag == "th"
-    }
-    if name == "scrolling" {
-        return tag == "frame" || tag == "iframe"
-    }
-    if name == "selected" {
-        return tag == "option"
-    }
-    if name == "shadowrootclonable" {
-        return tag == "template"
-    }
-    if name == "shadowrootcustomelementregistry" {
-        return tag == "template"
-    }
-    if name == "shadowrootdelegatesfocus" {
-        return tag == "template"
-    }
-    if name == "shadowrootmode" {
-        return tag == "template"
-    }
-    if name == "shadowrootserializable" {
-        return tag == "template"
-    }
-    if name == "shape" {
-        return tag == "a" || tag == "area"
-    }
-    if name == "size" {
-        return tag == "basefont" || tag == "font" || tag == "hr" || tag == "input" || tag == "select"
-    }
-    if name == "sizes" {
-        return tag == "img" || tag == "link" || tag == "source"
-    }
-    if name == "span" {
-        return tag == "col" || tag == "colgroup"
-    }
-    if name == "src" {
-        return tag == "audio" || tag == "embed" || tag == "frame" || tag == "iframe" || tag == "img" || tag == "input" || tag == "script" || tag == "source" || tag == "track" || tag == "video"
-    }
-    if name == "srcdoc" {
-        return tag == "iframe"
-    }
-    if name == "srclang" {
-        return tag == "track"
-    }
-    if name == "srcset" {
-        return tag == "img" || tag == "source"
-    }
-    if name == "standby" {
-        return tag == "object"
-    }
-    if name == "start" {
-        return tag == "ol"
-    }
-    if name == "step" {
-        return tag == "input"
-    }
-    if name == "summary" {
-        return tag == "table"
-    }
-    if name == "target" {
-        return tag == "a" || tag == "area" || tag == "base" || tag == "form" || tag == "link"
-    }
-    if name == "text" {
-        return tag == "body"
-    }
-    if name == "type" {
-        return tag == "a" || tag == "area" || tag == "button" || tag == "embed" || tag == "input" || tag == "li" || tag == "link" || tag == "object" || tag == "ol" || tag == "param" || tag == "script" || tag == "source" || tag == "style" || tag == "ul"
-    }
-    if name == "typemustmatch" {
-        return tag == "object"
-    }
-    if name == "usemap" {
-        return tag == "img" || tag == "input" || tag == "object"
-    }
-    if name == "valign" {
-        return tag == "col" || tag == "colgroup" || tag == "tbody" || tag == "td" || tag == "tfoot" || tag == "th" || tag == "thead" || tag == "tr"
-    }
-    if name == "value" {
-        return tag == "button" || tag == "data" || tag == "input" || tag == "li" || tag == "meter" || tag == "option" || tag == "param" || tag == "progress"
-    }
-    if name == "valuetype" {
-        return tag == "param"
-    }
-    if name == "version" {
-        return tag == "html"
-    }
-    if name == "vlink" {
-        return tag == "body"
-    }
-    if name == "vspace" {
-        return tag == "applet" || tag == "img" || tag == "object"
-    }
-    if name == "width" {
-        return tag == "applet" || tag == "canvas" || tag == "col" || tag == "colgroup" || tag == "embed" || tag == "hr" || tag == "iframe" || tag == "img" || tag == "input" || tag == "object" || tag == "pre" || tag == "source" || tag == "table" || tag == "td" || tag == "th" || tag == "video"
-    }
-    if name == "wrap" {
-        return tag == "textarea"
-    }
-    return false
-}
-
-/// Whether `name` is an HTML event handler attribute.
-///
-/// A named list, not `startsWith("on")`, because this rule is an error: `once`
-/// is an ordinary attribute. An unknown handler goes unreported.
-fn vhIsHandlerAttr(name: String) -> Bool {
-    return vhPointerHandler(name) || vhKeyboardHandler(name) || vhFormHandler(name)
-    || vhLoadHandler(name)
-}
-
-fn vhPointerHandler(name: String) -> Bool {
-    return name == "onclick" || name == "ondblclick" || name == "onmousedown"
-    || name == "onmouseup" || name == "onmouseover" || name == "onmouseout"
-    || name == "onmousemove" || name == "onmouseenter" || name == "onmouseleave"
-    || name == "oncontextmenu" || name == "onwheel" || name == "onscroll"
-    || name == "onpointerdown" || name == "onpointerup" || name == "onpointermove"
-    || name == "ontouchstart" || name == "ontouchend" || name == "ontouchmove"
-    || name == "ondrag" || name == "ondragstart" || name == "ondragend"
-    || name == "ondragover" || name == "ondragenter" || name == "ondragleave"
-    || name == "ondrop"
-}
-
-fn vhKeyboardHandler(name: String) -> Bool {
-    return name == "onkeydown" || name == "onkeyup" || name == "onkeypress"
-    || name == "onfocus" || name == "onblur" || name == "onfocusin"
-    || name == "onfocusout"
-}
-
-fn vhFormHandler(name: String) -> Bool {
-    return name == "oninput" || name == "onchange" || name == "onsubmit"
-    || name == "onreset" || name == "onselect" || name == "oninvalid"
-    || name == "onsearch" || name == "ontoggle" || name == "oncopy"
-    || name == "oncut" || name == "onpaste"
-}
-
-fn vhLoadHandler(name: String) -> Bool {
-    return name == "onload" || name == "onerror" || name == "onabort"
-    || name == "onbeforeunload" || name == "onunload" || name == "onresize"
-    || name == "onhashchange" || name == "onpopstate" || name == "onmessage"
-    || name == "onstorage" || name == "onanimationend" || name == "ontransitionend"
-    || name == "onplay" || name == "onpause" || name == "onended"
-    || name == "oncanplay"
-}
-
 /// `onclick` -> `click`, for the message that names the replacement.
 fn vhEventOf(name: String) -> String {
     return vhSlice(name, 2, name.byteLength)
@@ -1776,6 +1151,17 @@ fn vhNodeHasContent(n: vx.VyxNode) -> Bool {
     return true
 }
 
+/// The place of the attribute `name`, or `otherwise` when it is absent.
+fn vhMarkOf(ba: Array<UInt8>, attrs: Array<vx.VyxAttr>, name: String, otherwise: VhMark) -> VhMark {
+    for a in attrs {
+        if vyxEvt(a) == false && a.name.text == name {
+            let v = vyxAttrValue(ba, a)
+            return VhMark { line: v.line, col: v.col }
+        }
+    }
+    return otherwise.copy()
+}
+
 /// The first attribute's line, or `line` when there is none. An element has no column
 /// here, and the first attribute is on the tag.
 fn vhAnchorLine(ba: Array<UInt8>, attrs: Array<vx.VyxAttr>, line: Int64) -> Int64 {
@@ -1794,7 +1180,10 @@ fn vhAnchorCol(ba: Array<UInt8>, attrs: Array<vx.VyxAttr>) -> Int64 {
 
 /// The reports `vhCheck` writes, as text a test can read.
 gen fn checkText(p: HintPolicy, src: String, file: String) -> String {
-    return findingsText(earned(p, src, vhFindings(p, src)), file)
+    let spec = htmlSpec()
+    let mut set: Array<VhTree> = []
+    set.push(vhTree(spec, "Page", ".", src, ""))
+    return findingsText(earned(p, src, vhFindings(p, spec, set, 0)), file)
 }
 
 /// A one-element template around `markup`, checked with no policy.
@@ -1870,6 +1259,98 @@ test "a static id inside a v-for fires; outside one, or bound, it does not" {
     assert(fires("<ul><li><b id=\"row\">x</b></li></ul>", "a11y/dup-id") == false)
 }
 
+test "the same id twice on a page fires, unless a condition guards one" {
+    assert(fires("<div><b id=\"x\">1</b><i id=\"x\">2</i></div>", "a11y/dup-id"))
+    assert(fires("<div><b v-if=\"on\" id=\"x\">1</b><i v-else id=\"x\">2</i></div>", "a11y/dup-id") == false)
+}
+
+test "an element where HTML does not allow it fires; its allowed places do not" {
+    assert(fires("<p>a<div>b</div></p>", "html/content-model"))
+    assert(fires("<p>a<b>b</b></p>", "html/content-model") == false)
+    assert(fires("<table><tr><td>1</td></tr></table>", "html/content-model"))
+    assert(fires("<table><tbody><tr><td>1</td></tr></tbody></table>", "html/content-model") == false)
+    assert(fires("<div><li>x</li></div>", "html/content-model"))
+    assert(fires("<ul><li>x</li></ul>", "html/content-model") == false)
+    assert(fires("<button type=\"button\"><b><a href=\"/x\">x</a></b></button>", "html/content-model"))
+    assert(fires("<button type=\"button\"><b><a>x</a></b></button>", "html/content-model") == false)
+}
+
+test "a transparent element holds what its parent may hold" {
+    assert(fires("<div><a href=\"/x\"><div>x</div></a></div>", "html/content-model") == false)
+    assert(fires("<p><a href=\"/x\"><div>x</div></a></p>", "html/content-model"))
+}
+
+test "a hidden input is not interactive, and a bound type is not judged" {
+    assert(fires("<a href=\"/x\"><input type=\"text\" aria-label=\"q\"/></a>", "html/content-model"))
+    assert(fires("<a href=\"/x\"><input type=\"hidden\"/></a>", "html/content-model") == false)
+    assert(fires("<a href=\"/x\"><input :type=\"kind\" aria-label=\"q\"/></a>", "html/content-model") == false)
+}
+
+test "the content of svg follows no HTML rule" {
+    assert(fires("<p><svg><title>t</title><a href=\"/x\"><g/></a></svg></p>", "html/content-model") == false)
+}
+
+/// The reports for `Page.vyx` holding `page`, beside a `Part.vyx` holding `part`.
+gen fn beside(part: String, page: String) -> String {
+    return paired(part, page, ".", "")
+}
+
+/// The reports for `Page.vyx` holding `page` after the script `script`, beside a
+/// `Part.vyx` in the folder `dir`, which is the kit unless it is the page's own.
+gen fn paired(part: String, page: String, dir: String, script: String) -> String {
+    let spec = htmlSpec()
+    let mut set: Array<VhTree> = []
+    set.push(vhTree(spec, "Part", dir, "<template>\n" + part + "\n</template>\n", ""))
+    set.push(vhTree(spec, "Page", ".", script + "<template>\n" + page + "\n</template>\n", if dir == "." || script != "" { "" } else { dir.copy() }))
+    return findingsText(earned(noPolicy(), set[1].src, vhFindings(noPolicy(), spec, set, 1)), "Page.vyx")
+}
+
+test "a component is judged where it is placed, and its slot where it is written" {
+    let button = "<button type=\"button\"><slot/></button>"
+    assert(beside(button, "<a href=\"/x\"><Part>go</Part></a>").contains("`<button>` (from `<Part>`) is inside `<a>`"))
+    assert(beside(button, "<Part><a href=\"/x\">go</a></Part>").contains("`<a>` is inside `<button>` (from `<Part>`)"))
+    assert(beside(button, "<div><Part>go</Part></div>") == "")
+}
+
+test "a component of the kit is judged like a sibling" {
+    let button = "<button type=\"button\"><slot/></button>"
+    assert(paired(button, "<a href=\"/x\"><Part>go</Part></a>", "kit", "").contains("`<button>` (from `<Part>`) is inside `<a>`"))
+    assert(paired(button, "<div><Part>go</Part></div>", "kit", "") == "")
+}
+
+test "a component of an imported folder is judged by the tag that names it" {
+    let button = "<button type=\"button\"><slot/></button>"
+    let script = "<script>\nimport * as base from components(\"./kit\")\n</script>\n"
+    assert(paired(button, "<a href=\"/x\"><base.Part>go</base.Part></a>", "././kit", script).contains("`<button>` (from `<Part>`) is inside `<a>`"))
+    assert(paired(button, "<a href=\"/x\"><Part>go</Part></a>", "././kit", script) == "")
+}
+
+test "a fault inside a component is reported in its own file only" {
+    assert(beside("<p><div>x</div></p>", "<Part/>") == "")
+}
+
+test "a component's static id fires where the page repeats the component" {
+    let field = "<b id=\"f\">x</b>"
+    assert(beside(field, "<div><Part/><Part/></div>").contains("a11y/dup-id"))
+    assert(beside(field, "<ul><li v-for=\"r in rows\" :key=\"r\"><Part/></li></ul>").contains("a11y/dup-id"))
+    assert(beside(field, "<div><Part/></div>") == "")
+}
+
+test "a child is judged in the slot it fills, and a fallback where it stands" {
+    let part = "<section><p><slot name=\"line\"/></p><slot><li>none</li></slot></section>"
+    assert(beside(part, "<Part><b slot=\"line\">x</b><div>y</div></Part>") == "")
+    assert(beside(part, "<Part><div slot=\"line\">x</div></Part>").contains("`<p>` (from `<Part>`) may not hold `<div>`"))
+    assert(beside("<b><slot><div>none</div></slot></b>", "<p><Part>x</Part></p>") == "")
+    assert(beside("<b><slot><div>none</div></slot></b>", "<p><Part/></p>") == "")
+    assert(beside("<i><slot><button type=\"button\">b</button></slot></i>", "<a href=\"/x\"><Part>x</Part></a>") == "")
+    assert(beside("<i><slot><button type=\"button\">b</button></slot></i>", "<a href=\"/x\"><Part/></a>").contains("`<button>` (from `<Part>`) is inside `<a>`"))
+    assert(fires(part, "html/content-model"))
+}
+
+test "a component that calls itself is walked once" {
+    assert(beside("<div><Part/></div>", "<Part/>") == "")
+}
+
 test "target=_blank without noreferrer fires" {
     assert(fires("<a href=\"/x\" target=\"_blank\">x</a>", "sec/blank-target"))
     assert(fires("<a href=\"/x\" target=\"_blank\" rel=\"noopener noreferrer\">x</a>", "sec/blank-target") == false)
@@ -1930,14 +1411,6 @@ test "an input without type fires; any type, static or bound, does not" {
     assert(fires("<input name=\"q\" id=\"q\" type=\"search\"/>", "html/input-type") == false)
     assert(fires("<input name=\"q\" id=\"q\" :type=\"kind\"/>", "html/input-type") == false)
     assert(fires("<textarea id=\"q\"></textarea>", "html/input-type") == false)
-}
-
-test "a tr directly inside a table fires; one inside thead, tbody or tfoot does not" {
-    assert(fires("<table><tr><td>1</td></tr></table>", "html/prefer-tbody"))
-    assert(fires("<table><tbody><tr><td>1</td></tr></tbody></table>", "html/prefer-tbody") == false)
-    assert(fires("<table><thead><tr><th scope=\"col\">N</th></tr></thead></table>", "html/prefer-tbody") == false)
-    assert(fires("<table><tfoot><tr><td>1</td></tr></tfoot></table>", "html/prefer-tbody") == false)
-    assert(fires("<div><table><tbody><tr><td>1</td></tr></tbody></table></div>", "html/prefer-tbody") == false)
 }
 
 test "content inside a void element fires; a self-closed void does not" {

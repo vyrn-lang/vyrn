@@ -1,0 +1,19 @@
+# std/env
+
+Environment variables: the settings a deployment hands a program without
+changing it, such as a port or a database address.
+
+A program that reads one needs the `env` capability, so an artifact for a
+page, which has no environment, is refused, and `vyrn why --capability env`
+names the module that reads it.
+
+## env
+
+```vyrn
+fn env(name: String) -> Option<String>
+```
+
+The value of the environment variable `name`, matched byte for byte, or
+`None` where it is not set or is not UTF-8. A variable set to nothing is
+`Some("")`. The environment is read once: a change after the program started
+is not seen.

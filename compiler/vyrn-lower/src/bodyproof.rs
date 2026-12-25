@@ -14,13 +14,13 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
-use vyrn_frontend::core::check::Raises;
+use vyrn_frontend::core::check::{Raises, Site};
 use vyrn_frontend::prelude::Role;
 use vyrn_frontend::trap::Rule;
 use vyrn_frontend::types::impl_method_name;
-use vyrn_logic::{Expr, ExprId, Name};
+use vyrn_logic::{Expr, ExprId, Name, Store};
 
-use crate::model::{self, Atomic, Calc, Ex, Logic, Poly, Quant, Stmt, Typing};
+use crate::model::{self, Atomic, Calc, Ex, Logic, Poly, Quant, Stmt, Typing, LENGTHS};
 use crate::vcgen::{self, Ob, Reach};
 
 pub mod run;
@@ -143,7 +143,7 @@ enum Do {
     /// The words and the elements of the arrays keep the bounds of their
     /// types, `[lo, hi)`.
     Typed(Vec<Window>, Vec<Window>),
-    Check(Vec<Poly>, Ob),
+    Check(Vec<Poly>, Ob, Option<Site>),
     Ite(Ex, Vec<Do>, Vec<Do>),
     Loop {
         /// Which loop of the body it is, from 0 in source order.
@@ -243,22 +243,27 @@ struct Walk<'a> {
     locals: Vec<ExprId>,
     /// Each list of statements as a `Step`.
     steps: HashMap<(*const Do, usize), ExprId>,
-    /// The obligation the walk shows now.
+    /// The obligation the walk shows now, the check row it is of and which of
+    /// the row's facts, or of the loop's invariant's.
     ob: Ob,
+    row: Option<Site>,
+    nth: usize,
     /// The candidate each entry of each loop's invariant is, `None` for the
     /// clause's own.
     tags: &'a [Vec<Option<usize>>],
     /// What a certificate for an obligation may read.
     reach: &'a dyn Fn(Ob) -> Reach,
-    /// The goals no certificate closed, each by its obligation. Past one the
-    /// walk goes on with a proof the kernel never sees.
-    failed: Vec<(Ob, String)>,
+    /// The goals no certificate closed. Past one the walk goes on with a proof
+    /// the kernel never sees.
+    failed: Vec<Miss>,
     /// Each obligation the walk met.
     met: Vec<Ob>,
     /// Whether the walk only names its goals: it searches for no proof.
     naming: bool,
     /// How the body spells a name's part.
     say: &'a dyn Fn(Part) -> Option<String>,
+    /// Whether a local holds a length.
+    length: &'a dyn Fn(usize) -> bool,
     /// The local each atom is a value of.
     word_of: HashMap<usize, usize>,
     /// How many atoms and arrays there are where the body starts.
@@ -273,8 +278,9 @@ struct Walk<'a> {
     typing: HashSet<ExprId>,
     /// The candidates among them, each by its loop.
     lost: std::collections::BTreeSet<(usize, usize)>,
-    /// How many goals the walk has met.
-    goals: usize,
+    /// Whether the goal is a guessed bound of each element of an array. Most
+    /// are wrong, and one that holds is linear: no product of facts shows it.
+    guess: bool,
     /// How many facts its searches have read.
     work: usize,
     /// The splits left to the leaf's search.
@@ -292,7 +298,7 @@ const TRIES: usize = 200;
 /// The most facts the searches of one walk read, counted once for each
 /// search, and [`STEP`] for each step it takes: a body past it is left to the
 /// fact walk.
-const WORK: usize = 1 << 19;
+const WORK: usize = 1 << 20;
 
 /// What one step of a path costs of [`WORK`].
 const STEP: usize = 16;
@@ -305,6 +311,11 @@ const ATOM: usize = usize::MAX;
 
 /// How a refusal spells a value with no name in Vyrn.
 const ANY: &str = "any value";
+
+/// The most names [`Walk::breaks`] gives values to, and the most values it
+/// tries.
+const WITNESS: usize = 6;
+const TRIED: usize = 20_000;
 
 const MODEL: &str = "std.bodymodel";
 
@@ -330,10 +341,14 @@ impl<'a> Walk<'a> {
         }
     }
 
+    /// Whether nothing reads the proof: this round dropped a candidate.
+    fn unread(&self) -> bool {
+        !self.lost.is_empty()
+    }
+
     /// `body` as a function of `xs`, or where `pi` as a claim of each.
     fn bind(&mut self, pi: bool, xs: &[ExprId], body: ExprId) -> ExprId {
-        // The proof of a round that dropped a candidate is never read.
-        if !pi && !self.lost.is_empty() {
+        if !pi && self.unread() {
             return self.n.refl;
         }
         let st = self.lg.store();
@@ -874,6 +889,9 @@ impl<'a> Walk<'a> {
     }
 
     fn state(&mut self, s: &State) -> ExprId {
+        if self.unread() {
+            return self.n.refl;
+        }
         let words: Vec<ExprId> = s.words.iter().map(|v| v.e).collect();
         let zero = self.num(0);
         let words = self.tree(self.n.int, &words, zero.e);
@@ -886,13 +904,19 @@ impl<'a> Walk<'a> {
     /// The tree whose leaves are `xs`, half on each side of a fork, or the
     /// one leaf `none`.
     fn tree(&mut self, ty: ExprId, xs: &[ExprId], none: ExprId) -> ExprId {
-        if xs.len() < 2 {
-            let x = xs.first().copied().unwrap_or(none);
-            return self.lg.app(&format!("{MODEL}.Tree.Leaf"), 1, &[ty, x]);
+        fn grow(st: &mut Store, leaf: ExprId, fork: ExprId, xs: &[ExprId]) -> ExprId {
+            if let [x] = xs {
+                return st.app(leaf, *x);
+            }
+            let (l, r) = xs.split_at(xs.len() / 2);
+            let (l, r) = (grow(st, leaf, fork, l), grow(st, leaf, fork, r));
+            let low = st.app(fork, l);
+            st.app(low, r)
         }
-        let (l, r) = xs.split_at(xs.len() / 2);
-        let (l, r) = (self.tree(ty, l, none), self.tree(ty, r, none));
-        self.lg.app(&format!("{MODEL}.Tree.Fork"), 1, &[ty, l, r])
+        let [leaf, fork] =
+            ["Leaf", "Fork"].map(|c| self.lg.app(&format!("{MODEL}.Tree.{c}"), 1, &[ty]));
+        let xs = if xs.is_empty() { &[none] } else { xs };
+        grow(self.lg.store(), leaf, fork, xs)
     }
 
     /// The place of leaf `i` in the tree of `n` leaves.
@@ -1025,7 +1049,7 @@ impl<'a> Walk<'a> {
                 let c = self.bind(false, &[t], p);
                 self.model("Step.Suppose", &[c])
             }
-            Do::Check(ls, _) => {
+            Do::Check(ls, ..) => {
                 let c = self.claim_of(ls, &[])?;
                 self.model("Step.Check", &[c])
             }
@@ -1080,6 +1104,9 @@ impl<'a> Walk<'a> {
     /// how the kernel spells `wp` of a statement's parts, so the two are one
     /// term and never compared by reading the rest of the program.
     fn wp(&mut self, step: ExprId, q: ExprId, at: ExprId) -> ExprId {
+        if self.unread() {
+            return self.n.refl;
+        }
         let mut e = self.lg.value(&format!("{MODEL}.wp"));
         for x in [self.w, step, q, at] {
             let Expr::Lam(_, body) = self.lg.store().node(e) else {
@@ -1217,8 +1244,8 @@ impl<'a> Walk<'a> {
                     w.arrive(&next.1, s)
                 })
             }
-            Do::Check(ls, ob) => {
-                self.ob = *ob;
+            Do::Check(ls, ob, row) => {
+                (self.ob, self.row) = (*ob, *row);
                 let (c, shown) = self.shows(ls, &[], s, None)?;
                 let owes = self.owes(next.0, s);
                 let then = self.given(c, |w, h| {
@@ -1244,7 +1271,12 @@ impl<'a> Walk<'a> {
                     let wp = w.wp(step, q.e, at);
                     let p = w.given(holds, |w, h| {
                         w.reads_cond(h, &v, yes);
-                        w.walk(ds, s, &q)
+                        // No run comes to an arm whose condition the facts
+                        // rule out, so nothing past it is walked.
+                        match w.never(wp) {
+                            Some(p) => Some(p),
+                            None => w.walk(ds, s, &q),
+                        }
                     })?;
                     Some((w.lg.store().pi(holds, wp), p))
                 };
@@ -1309,7 +1341,7 @@ impl<'a> Walk<'a> {
                 let (fits, fit) = self.fits(e, s)?;
                 let at = self.state(s);
                 let gives = self.model("gives", &[q.gave, v.e, at]);
-                self.ob = Ob::Check(Raises::Result);
+                (self.ob, self.row) = (Ob::Check(Raises::Result), None);
                 let shown = self.shows(&[], self.post, s, Some(&v))?.1;
                 Some(self.pair(fits, gives, fit, shown))
             }
@@ -1445,7 +1477,8 @@ impl<'a> Walk<'a> {
     ) -> Res<(ExprId, ExprId)> {
         let binds: Vec<(usize, Val)> = given.map(|v| (self.r, v.clone())).into_iter().collect();
         let mut ps = Vec::new();
-        for p in ls {
+        for (i, p) in ls.iter().enumerate() {
+            self.nth = i;
             ps.push(self.shows_poly(p, s, &binds)?);
         }
         for q in qs {
@@ -1470,7 +1503,7 @@ impl<'a> Walk<'a> {
         let mut ps = Vec::new();
         for (i, p) in ls.iter().enumerate() {
             let cand = tags[n].get(i).copied().flatten();
-            self.ob = Ob::Inv { n, entry, cand };
+            (self.ob, self.row, self.nth) = (Ob::Inv { n, entry, cand }, None, i);
             // A candidate that failed at one arrival is dropped whatever the
             // others show.
             if cand.is_some_and(|j| self.lost.contains(&(n, j))) {
@@ -1480,12 +1513,22 @@ impl<'a> Walk<'a> {
             }
             ps.push(self.shows_poly(p, s, &[])?);
         }
-        self.ob = Ob::Inv {
-            n,
-            entry,
-            cand: None,
-        };
-        let rest = self.shows(&[], qs, s, None)?;
+        for (i, q) in qs.iter().enumerate() {
+            let cand = tags[n].get(ls.len() + i).copied().flatten();
+            self.ob = Ob::Inv { n, entry, cand };
+            let p = self.quant(q, s, None)?;
+            let shown = match cand.is_some_and(|j| self.lost.contains(&(n, j))) {
+                true => self.n.refl,
+                false => {
+                    self.guess = cand.is_some();
+                    let shown = self.shows_quant(q, s, &[]);
+                    self.guess = false;
+                    shown?
+                }
+            };
+            ps.push((p, shown));
+        }
+        let rest = (self.n.truth, self.n.refl);
         Some((ps.into_iter().rev()).fold(rest, |r, p| {
             (self.both(p.0, r.0), self.pair(p.0, r.0, p.1, r.1))
         }))
@@ -1494,13 +1537,25 @@ impl<'a> Walk<'a> {
     /// Notes that no search shows `goal`, and stands in for its proof where
     /// it is a candidate's. Any other ends the walk: with fewer candidates
     /// there is only less to show it from.
-    fn misses(&mut self, given: usize, goal: impl Fn(&mut Self) -> String) -> Res<ExprId> {
+    fn misses(
+        &mut self,
+        given: usize,
+        needs: Option<&Poly>,
+        goal: impl Fn(&mut Self) -> String,
+    ) -> Res<ExprId> {
+        let miss = |w: &Self, goal: String, breaks| Miss {
+            ob: w.ob,
+            row: w.row,
+            nth: w.nth,
+            goal,
+            breaks,
+        };
         if let Ob::Inv {
             n, cand: Some(j), ..
         } = self.ob
         {
             self.lost.insert((n, j));
-            self.failed.push((self.ob, String::new()));
+            self.failed.push(miss(self, String::new(), Vec::new()));
             return Some(self.n.refl);
         }
         // Spelled once to learn which atoms it reads, then with each value of
@@ -1512,9 +1567,123 @@ impl<'a> Walk<'a> {
         self.tell_apart();
         let hyps = self.telling(given);
         let goal = goal(self);
-        let goal = format!("{} |- {goal}", hyps.join(", "));
-        self.failed.push((self.ob, goal));
+        let goal = match hyps.is_empty() {
+            true => goal,
+            false => format!("{} |- {goal}", hyps.join(", ")),
+        };
+        let breaks = needs.map(|p| self.breaks(given, p)).unwrap_or_default();
+        self.failed.push(miss(self, goal, breaks));
         None
+    }
+
+    /// Values of the words and lengths that decide `0 <= needs` which keep
+    /// the first `given` facts and break it; empty where the search finds
+    /// none, or where a fact that decides it reads anything else or is
+    /// quantified.
+    fn breaks(&self, given: usize, needs: &Poly) -> Vec<(String, i128)> {
+        let every = |(_, f): &(ExprId, Fact)| matches!(f, Fact::Every(..));
+        if self.facts[..given].iter().any(every) {
+            return Vec::new();
+        }
+        let plain = |i: &usize| matches!(self.atoms[*i].1, What::Word | What::Count(_));
+        let mut read: Vec<usize> = Vec::new();
+        let add = |p: &Poly, read: &mut Vec<usize>| {
+            for i in p.ts.keys().flatten() {
+                if !read.contains(i) {
+                    read.push(*i);
+                }
+            }
+        };
+        add(needs, &mut read);
+        // Each fact, and whether it is an order or says two values differ.
+        let facts: Vec<(Poly, bool)> = (self.facts[..given].iter())
+            .filter_map(|(_, f)| match f {
+                Fact::Le(.., d) => Some(((**d).clone(), true)),
+                Fact::Apart(a, b) => Some((b.poly.plus(&a.poly, -1), false)),
+                Fact::Every(..) | Fact::Elems(..) => None,
+            })
+            .collect();
+        loop {
+            let before = read.len();
+            for (p, _) in &facts {
+                if p.ts.keys().flatten().any(|i| read.contains(i)) {
+                    add(p, &mut read);
+                }
+            }
+            if read.len() == before {
+                break;
+            }
+        }
+        if read.len() > WITNESS || !read.iter().all(plain) {
+            return Vec::new();
+        }
+        let facts: Vec<&(Poly, bool)> = (facts.iter())
+            .filter(|(p, _)| p.ts.keys().flatten().any(|i| read.contains(i)))
+            .collect();
+        let values: Vec<Vec<i128>> = (read.iter())
+            .map(|x| {
+                let mut out = vec![0, 1, 2, 3, -1, 10];
+                for (p, _) in &facts {
+                    let mut ts = p.ts.iter();
+                    if let (Some((m, k)), None) = (ts.next(), ts.next()) {
+                        if m[..] == [*x] {
+                            let edge = -p.c / k;
+                            out.extend([edge - 1, edge, edge + 1]);
+                        }
+                    }
+                }
+                let length = match self.atoms[*x].1 {
+                    What::Count(_) => true,
+                    _ => self.word_of.get(x).is_some_and(|x| (self.length)(*x)),
+                };
+                if length {
+                    // No array is longer, whatever the facts leave open.
+                    out.iter_mut().for_each(|v| *v = (*v).clamp(0, LENGTHS));
+                }
+                let mut seen = HashSet::new();
+                out.retain(|v| seen.insert(*v));
+                out
+            })
+            .collect();
+        // Whether the facts whose atoms the first `n` of `read` are hold.
+        let keeps = |env: &[i128]| {
+            let at = |i: usize| read.iter().position(|x| *x == i).and_then(|k| env.get(k));
+            let eval = |p: &Poly| {
+                (p.ts.iter()).try_fold(p.c, |sum, (m, k)| {
+                    let m = (m.iter()).try_fold(*k, |v, i| v.checked_mul(*at(*i)?))?;
+                    sum.checked_add(m)
+                })
+            };
+            let part = env.len() < read.len();
+            let holds = |(p, le): &&(Poly, bool)| {
+                eval(p).map_or(part, |v| if *le { v >= 0 } else { v != 0 })
+            };
+            facts.iter().copied().all(|f| holds(&f)) && (part || eval(needs).is_some_and(|v| v < 0))
+        };
+        let (mut env, mut next, mut tries) = (Vec::new(), vec![0; read.len() + 1], 0);
+        while env.len() < read.len() {
+            let k = env.len();
+            tries += 1;
+            let Some(v) = values[k].get(next[k]).filter(|_| tries <= TRIED) else {
+                if tries > TRIED || env.pop().is_none() {
+                    return Vec::new();
+                }
+                next[k] = 0;
+                continue;
+            };
+            next[k] += 1;
+            env.push(*v);
+            if !keeps(&env) {
+                env.pop();
+            }
+        }
+        let out: Vec<(String, i128)> = (read.iter().zip(env))
+            .map(|(i, v)| (self.spelled(*i), v))
+            .collect();
+        match out.iter().any(|(name, _)| name == ANY) {
+            true => Vec::new(),
+            false => out,
+        }
     }
 
     /// Gives each value a name held and has been written over a spelling of
@@ -1588,7 +1757,7 @@ impl<'a> Walk<'a> {
     fn telling(&self, given: usize) -> Vec<String> {
         const RANGE: u128 = i64::MAX as u128;
         let mut names: Vec<String> = Vec::new();
-        let mut told: Vec<(Poly, String)> = Vec::new();
+        let mut told: Vec<(Poly, &Poly)> = Vec::new();
         for (p, f) in &self.facts[..given] {
             let Fact::Le(.., d) = f else {
                 continue;
@@ -1618,22 +1787,61 @@ impl<'a> Walk<'a> {
             }
             match told.iter_mut().find(|(q, _)| q.ts == read.ts) {
                 Some((q, _)) if q.c <= read.c => {}
-                Some(weaker) => *weaker = (read, self.order(d)),
-                None => told.push((read, self.order(d))),
+                Some(weaker) => *weaker = (read, d),
+                None => told.push((read, d)),
             }
         }
-        told.into_iter().map(|(_, text)| text).collect()
+        // Two orders, each the other way round, are one equation.
+        let turned = |i: usize| {
+            let back = told[i].0.scale(-1);
+            told.iter().position(|(q, _)| *q == back)
+        };
+        (0..told.len())
+            .filter_map(|i| match turned(i) {
+                None => Some(self.order(told[i].1)),
+                Some(j) => (i < j).then(|| self.equation(told[i].1)),
+            })
+            .collect()
     }
 
-    /// `0 <= l` in Vyrn.
+    /// `0 <= l` in Vyrn, each side with no negative term.
     fn order(&self, l: &Poly) -> String {
-        let terms = self.terms(l);
-        match (terms.is_empty(), l.c) {
-            (true, c) => format!("{c} >= 0"),
-            (false, 0) => format!("{terms} >= 0"),
-            (false, c) if c < 0 => format!("{terms} >= {}", -c),
-            (false, c) => format!("{terms} + {c} >= 0"),
+        let (more, less) = self.sides_of(l);
+        match (more.is_empty(), less.is_empty()) {
+            (true, true) => format!("{} >= 0", l.c),
+            (false, true) => format!("{more} >= {}", -l.c),
+            (true, false) => format!("{less} <= {}", l.c),
+            (false, false) => match l.c {
+                0 => format!("{more} >= {less}"),
+                -1 => format!("{more} > {less}"),
+                c if c < 0 => format!("{more} >= {less} + {}", -c),
+                c => format!("{less} <= {more} + {c}"),
+            },
         }
+    }
+
+    /// `l == 0` in Vyrn, each side with no negative term.
+    fn equation(&self, l: &Poly) -> String {
+        let (more, less) = self.sides_of(l);
+        match (more.is_empty(), less.is_empty()) {
+            (_, true) => format!("{more} == {}", -l.c),
+            (true, false) => format!("{less} == {}", l.c),
+            (false, false) => match l.c {
+                0 => format!("{more} == {less}"),
+                c if c < 0 => format!("{more} == {less} + {}", -c),
+                c => format!("{less} == {more} + {c}"),
+            },
+        }
+    }
+
+    /// The terms `l` adds and those it takes away, each a sum in Vyrn.
+    fn sides_of(&self, l: &Poly) -> (String, String) {
+        let part = |more: bool| {
+            let mut p = l.clone();
+            p.ts.retain(|_, k| (*k > 0) == more);
+            self.terms(&p.scale(if more { 1 } else { -1 }))
+        };
+        (part(true), part(false))
     }
 
     /// `l` in Vyrn.
@@ -1720,7 +1928,7 @@ impl<'a> Walk<'a> {
                 let h = w.local(every);
                 locals.push(h);
                 let Some(p) = w.widen(|w, n| w.witness(h, q, s, binds, n)) else {
-                    return w.misses(given, |w| w.claimed(q, s, binds));
+                    return w.misses(given, None, |w| w.claimed(q, s, binds));
                 };
                 return Some(w.bind(false, &locals, p));
             }
@@ -2100,15 +2308,14 @@ impl<'a> Walk<'a> {
         if let Some(p) = self.said_by(a, b) {
             return Some(p);
         }
-        self.goals += 1;
-        if self.goals > vcgen::SEARCHED || self.work > WORK {
+        if self.work > WORK {
             return None;
         }
         let given = self.facts.len();
         let p = self.widen(|w, n| w.search(a, b, n));
         p.or_else(|| {
             let goal = b.poly.plus(&a.poly, -1);
-            self.misses(given, |w| w.order(&goal))
+            self.misses(given, Some(&goal), |w| w.order(&goal))
         })
     }
 
@@ -2167,6 +2374,11 @@ impl<'a> Walk<'a> {
         if splits == 0 {
             return None;
         }
+        // Which write an element the goal reads comes from is a case of its
+        // own, and settling one ends: it counts for no split.
+        if let Some((x, y)) = self.unsettled(a, b) {
+            return self.split(&x, &y, goal, |w| w.search(a, b, splits));
+        }
         for (x, y) in open {
             let p = self.split(&x, &y, goal, |w| w.search(a, b, splits - 1));
             if p.is_some() {
@@ -2176,9 +2388,40 @@ impl<'a> Walk<'a> {
         None
     }
 
+    /// The order that settles which of the stores into its array wrote an
+    /// element `a` or `b` reads, the last one first; `None` where the facts
+    /// settle each, or no array has two.
+    fn unsettled(&mut self, a: &Val, b: &Val) -> Option<(Val, Val)> {
+        let atoms: Vec<usize> = (a.poly.ts.keys().chain(b.poly.ts.keys()).flatten())
+            .copied()
+            .collect();
+        for i in atoms {
+            let What::At(mut of, at) = self.atoms[i].1.clone() else {
+                continue;
+            };
+            // One store is a split like any other.
+            match &self.seqs[of].1 {
+                Write::Put(old, ..) if matches!(self.seqs[*old].1, Write::Put(..)) => {}
+                _ => continue,
+            }
+            while let Write::Put(old, j, _) = self.seqs[of].1.clone() {
+                let (after, past) = (self.next(&at), self.next(&j));
+                if self.plain(&after, &j).is_none() && self.plain(&past, &at).is_none() {
+                    match (self.plain(&j, &at), self.plain(&at, &j)) {
+                        (None, _) => return Some((j, at)),
+                        (_, None) => return Some((at, j)),
+                        _ => break,
+                    }
+                }
+                of = old;
+            }
+        }
+        None
+    }
+
     /// `a <= b` from the facts and the products of two of them.
     fn products(&mut self, a: &Val, b: &Val) -> Res<ExprId> {
-        if (self.reach)(self.ob) < Reach::Bounds {
+        if self.guess || (self.reach)(self.ob) < Reach::Bounds {
             return None;
         }
         let goal = b.poly.plus(&a.poly, -1);
@@ -2755,6 +2998,18 @@ impl<'a> Walk<'a> {
         self.sum(a, b, 0, &uses, &from, &hs)
     }
 
+    /// The proof of any `p` from facts that contradict each other.
+    fn never(&mut self, p: ExprId) -> Res<ExprId> {
+        // A walk that only names its obligations meets each of them.
+        if self.naming {
+            return None;
+        }
+        let (zero, one) = (self.num(0), self.num(1));
+        let below = self.void(&one, &zero)?;
+        let floor = self.plain(&zero, &zero)?;
+        Some(self.model("floorNever", &[zero.e, p, floor, below]))
+    }
+
     /// The orders that share a product of atoms with `seen`, through others
     /// or not, and those from fact `new` on: the fact of each and its
     /// difference.
@@ -2989,9 +3244,9 @@ impl Lower<'_> {
                 self.ex(e);
                 out.push(Do::Ret(e.clone()));
             }
-            Stmt::Check(ls, rule) => {
+            Stmt::Check(ls, rule, row) => {
                 self.claim(ls, &[], &[]);
-                out.push(Do::Check(ls.clone(), Ob::Check(*rule)));
+                out.push(Do::Check(ls.clone(), Ob::Check(*rule), *row));
             }
             Stmt::Store(a, i, e) => {
                 let j = vcgen::ex_poly(i)?;
@@ -3000,7 +3255,8 @@ impl Lower<'_> {
                 self.claim(&bounds, &[], &[]);
                 self.ex(i);
                 self.ex(e);
-                out.push(Do::Check(bounds, Ob::Check(Raises::Row(Rule::ArrayIndex))));
+                let ob = Ob::Check(Raises::Row(Rule::ArrayIndex));
+                out.push(Do::Check(bounds, ob, None));
                 out.push(Do::Put(*a, i.clone(), e.clone()));
             }
             Stmt::Push(a, e) => {
@@ -3016,7 +3272,12 @@ impl Lower<'_> {
                 self.arrays.insert(*a);
                 out.push(Do::DropLast(*a));
             }
-            Stmt::Trap => out.push(Do::Check(vec![Poly::constant(-1)], Ob::Never)),
+            Stmt::Forget(a) => {
+                self.arrays.insert(*a);
+                out.push(Do::Forget(Vec::new(), vec![*a]));
+                out.push(self.typed(&[], &[*a]));
+            }
+            Stmt::Trap => out.push(Do::Check(vec![Poly::constant(-1)], Ob::Never, None)),
             Stmt::Assume(ls, qs) => {
                 self.claim(ls, qs, &[]);
                 out.push(Do::Suppose(ls.clone(), qs.clone()));
@@ -3029,10 +3290,19 @@ impl Lower<'_> {
         self.slots.insert(x);
         self.ex(e);
         let any = |out: &mut Vec<Do>| {
-            out.push(Do::Forget(vec![x], Vec::new()));
             let w = vcgen::win_t(e, self.t);
             let own = self.t.slot(x);
             let w = (w.0.max(own.0), w.1.min(own.1));
+            // Words that turn unknown one after the other do so in one step:
+            // the kernel goes through the whole state for each step.
+            if let [.., Do::Forget(xs, _), Do::Typed(ws, _)] = &mut out[..] {
+                if ws.iter().map(|w| w.0).eq(xs.iter().copied()) && !xs.contains(&x) {
+                    xs.push(x);
+                    ws.push((x, w));
+                    return;
+                }
+            }
+            out.push(Do::Forget(vec![x], Vec::new()));
             out.push(Do::Typed(vec![(x, w)], Vec::new()));
         };
         match e {
@@ -3082,15 +3352,30 @@ fn writes(ds: &[Do], xs: &mut Vec<usize>, ars: &mut Vec<usize>) {
     }
 }
 
+/// A goal no search closed.
+#[derive(Clone, Debug)]
+pub struct Miss {
+    pub ob: Ob,
+    /// The check row it is of, where one states it.
+    pub row: Option<Site>,
+    /// Which fact of the row, or of the loop's invariant, it is.
+    pub nth: usize,
+    /// The goal under what the walk knows there, in Vyrn.
+    pub goal: String,
+    /// Values of the names it reads that keep what the walk knows and break
+    /// it, where a small search finds them.
+    pub breaks: Vec<(String, i128)>,
+}
+
 /// How [`prove`] answers.
 #[derive(Debug)]
 pub enum Answer {
     Proved,
     /// The model has no step for a statement, or the body has more goals
     /// than a proof may: the first goal no search closed until then.
-    Unread(Option<(Ob, String)>),
-    /// The goals no search closed, each by its obligation.
-    Open(Vec<(Ob, String)>),
+    Unread(Option<Miss>),
+    /// The goals no search closed.
+    Open(Vec<Miss>),
     /// The kernel refuses the proof.
     Refused(String),
 }
@@ -3110,6 +3395,8 @@ pub struct Claim<'a> {
     pub reach: &'a dyn Fn(Ob) -> Reach,
     /// How a refusal spells the body's names.
     pub say: &'a dyn Fn(Part) -> Option<String>,
+    /// Whether a local holds a length.
+    pub length: &'a dyn Fn(usize) -> bool,
 }
 
 /// Whether the kernel accepts the proof the walk writes of `c`.
@@ -3211,10 +3498,12 @@ impl<'a> Walk<'a> {
             r: c.r,
             post: c.post,
             ob: Ob::Never,
+            row: None,
+            nth: 0,
             tags: c.tags,
             reach: c.reach,
             lost: Default::default(),
-            goals: 0,
+            guess: false,
             work: 0,
             slots,
             arrays,
@@ -3230,6 +3519,7 @@ impl<'a> Walk<'a> {
             met: Vec::new(),
             naming: false,
             say: c.say,
+            length: c.length,
             word_of: HashMap::new(),
             entry: (0, 0),
             spells: Default::default(),
@@ -3325,6 +3615,7 @@ mod tests {
             tags: &[],
             reach: &|_| Reach::Linear,
             say: &|_| None,
+            length: &|_| false,
         };
         let checks = walk(&claim, |w, ds| {
             let (ty, proof) = w.whole(ds).expect("a proof");

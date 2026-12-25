@@ -13,7 +13,7 @@ use vyrn_frontend::checker;
 use vyrn_frontend::core::check::Verdict;
 use vyrn_frontend::core::{rows, Body, Callee, Facts, Rhs, St};
 use vyrn_frontend::diagnostics::{Diagnostic, Severity};
-use vyrn_frontend::loader::TASK_PREFIX;
+use vyrn_frontend::loader::{RUNTIME_PREFIX, TASK_PREFIX};
 use vyrn_frontend::movecheck::Refusal;
 use vyrn_frontend::own::{self, Ownership};
 
@@ -51,10 +51,9 @@ pub struct World {
     pub(crate) refusals: Vec<Refusal>,
     /// What the typed judgment refused, as `vyrn check` words it.
     pub(crate) typed: Vec<Diagnostic>,
-    /// Per module, the join of the effect judgment's sets for the instances
-    /// the placer judged that it declares, a `gen fn` left out: what
-    /// [`crate::effects::reaches`] reads.
-    pub(crate) reached: Vec<(Option<Name>, vyrn_frontend::effects::Effects)>,
+    /// The instances the placer judged that carry a capability of the floor's,
+    /// a `gen fn` left out: what [`crate::effects::reaches`] reads.
+    pub(crate) reached: Vec<crate::effects::Reach>,
     /// The functions declared outside the root file whose effect set holds `alloc`, as the
     /// placer judged them, a body the judgment memo served included, with their file: what
     /// [`World::allocating_file`] answers.
@@ -365,11 +364,11 @@ pub(crate) fn add_callees(top: &Body, fns: &HashMap<&str, (FnId, &Function)>, ou
 /// `w`'s calls ([`World::callees`]). An entry is a function of a module
 /// [`Program::lazy`] does not name, an `extern` or `export extern` function,
 /// a function the emitter, a desugar or dispatch enters by its reserved
-/// spelling (a `$` in its name; the run queue's only where the program
-/// [`World::waits`]), a function a `fn` value may be
-/// ([`checker::StoredFnEffects::every_source`]), and every row that is no
-/// function: a projection, a test, a bench, a module-state initializer, a
-/// type's check, an instance, a lambda frame. A gen fn is none: it runs only
+/// spelling ([`vyrn_frontend::loader::called_by_name`], and every one of
+/// `std/runtime`; the run queue's only where the program [`World::waits`]), a
+/// function a `fn` value may be ([`checker::StoredFnEffects::every_source`]),
+/// and every row that is no function: a projection, a test, a bench, a
+/// module-state initializer, a type's check, an instance, a lambda frame. A gen fn is none: it runs only
 /// in its own load. Empty where `program.lazy` is `None`.
 pub(crate) fn unreached(program: &Program, w: &World) -> HashSet<FnId> {
     unreached_from(program, w, |_| true)
@@ -388,7 +387,10 @@ fn unreached_from(
     let lazy = |m: &Option<Name>| m.as_ref().is_some_and(|k| lazy.contains(k.as_str()));
     let fns = program.functions.len();
     let queued = w.waits(program);
-    let reserved = |n: &str| n.contains('$') && (queued || !n.starts_with(TASK_PREFIX));
+    let reserved = |n: &str| {
+        (n.starts_with(RUNTIME_PREFIX) || vyrn_frontend::loader::called_by_name(n))
+            && (queued || !n.starts_with(TASK_PREFIX))
+    };
     let entry = |f: &Function| {
         (!f.is_gen && ((!lazy(&f.module) && enters(f)) || reserved(&f.name)))
             || f.is_extern
@@ -577,8 +579,8 @@ impl World {
     /// invariants where a record arrives, its own entry facts where it
     /// starts) ([`crate::vcgen::obliged`]). A body that fails
     /// drops each contract it fails to show under all the others, and one
-    /// the model cannot read, or whose proof is past a cap, drops every one
-    /// it shows. Sound by induction on a run's steps: a record a
+    /// the model cannot read, or whose proofs keep ending past a cap, drops
+    /// every one still open. Sound by induction on a run's steps: a record a
     /// step reads was handed on by an earlier step that showed it, and a
     /// body's entry facts were shown by the call that entered it. Empty
     /// where a body that runs may be missing.
@@ -586,6 +588,21 @@ impl World {
         self.contracts.get_or_init(|| {
             let _p = vyrn_frontend::prof::phase("vcgen: contracts");
             let mut kept = self.summaries().contracts();
+            // The lengths a type's own rule states equal hold of each value
+            // the walk reads, so its proofs state them too.
+            for (name, decl) in self.ownership.proto.types() {
+                let rule = decl.predicate.as_ref();
+                let pairs = rule.map(vyrn_frontend::types::predicate_equal_lengths);
+                for (a, b) in pairs.into_iter().flatten() {
+                    kept.of
+                        .entry(name.clone())
+                        .or_default()
+                        .extend(equal_lengths(&a, &b));
+                }
+            }
+            for facts in kept.of.values_mut() {
+                *facts = crate::elide::strongest(std::mem::take(facts));
+            }
             // A body's returns show the facts of the row it names, which for
             // a generic function is an instance's: a row whose body names
             // another shows nothing, so it states nothing.
@@ -593,11 +610,25 @@ impl World {
                 let body = self.bodies.get(f).and_then(Option::as_ref);
                 body.is_some_and(|s| s.body.id == Some(*f))
             });
-            if (kept.is_empty() && kept.pre.is_empty() && kept.post.is_empty())
+            kept.keeps.retain(|f, _| {
+                let body = self.bodies.get(f).and_then(Option::as_ref);
+                body.is_some_and(|s| s.body.id == Some(*f))
+            });
+            if (kept.is_empty()
+                && kept.pre.is_empty()
+                && kept.post.is_empty()
+                && kept.keeps.is_empty())
                 || self.bodies.values().any(Option::is_none)
             {
                 return Contracts::default();
             }
+            kept.steady = (kept.post.iter())
+                .filter_map(|(f, (post, _))| Some((*f, post, self.bodies.get(f)?.as_ref()?)))
+                .flat_map(|(f, post, s)| {
+                    let of = crate::model::steady(&s.body, post);
+                    of.into_iter().map(move |k| (f, k))
+                })
+                .collect();
             let types = self.ownership.proto.types();
             let mut ids: Vec<FnId> = (self.bodies.keys())
                 .filter(|f| !self.unreached.contains(f))
@@ -650,6 +681,8 @@ impl World {
             // Whether each body's last proof stands: it does until a
             // contract it assumed drops.
             let mut stands: HashMap<FnId, bool> = HashMap::new();
+            // The bodies whose whole was once read with exact arithmetic.
+            let mut inexact = std::collections::HashSet::new();
             loop {
                 let mut changed = false;
                 for &id in &ids {
@@ -664,21 +697,38 @@ impl World {
                     let Some(Some(s)) = self.bodies.get(&id) else {
                         continue;
                     };
+                    use crate::model::Mode;
+                    let unread = std::cell::Cell::new(0);
                     let shown = |under: &Contracts, shows: &Contracts| {
-                        crate::vcgen::obliged(&s.body, types, under, shows)
+                        let mode = Mode::Wraps;
+                        let out = crate::vcgen::obliged(&s.body, types, under, shows, mode);
+                        unread.set(unread.get() + usize::from(out.is_none()));
+                        out
                     };
-                    let whole = shown(&kept, &kept);
-                    if whole == Some(true) {
+                    // Exact sums and masks of every width cost each proof
+                    // more, so only a fact nothing else shows reads them.
+                    let exactly = |shows: &Contracts| {
+                        let mode = Mode::WrapsAll;
+                        crate::vcgen::obliged(&s.body, types, &kept, shows, mode) == Some(true)
+                    };
+                    let first = shown(&kept, &kept);
+                    // Exact arithmetic often shows all of it at once, where
+                    // the parts would each fail first.
+                    if first == Some(true)
+                        || first.is_some() && inexact.insert(id) && exactly(&kept)
+                    {
                         continue;
                     }
                     let mut lost = Vec::new();
                     let mut groups = vec![&shows[..]];
-                    // Past a cap, a proof of each part would cost the search
-                    // the cap exists to end.
-                    if whole.is_none() {
-                        lost = groups.pop().unwrap_or_default().to_vec();
-                    }
                     while let Some(group) = groups.pop() {
+                        // A part reads less of the body, so it may end where
+                        // the whole is past a cap; a body whose parts are past
+                        // it too would cost the search the cap exists to end.
+                        if unread.get() > UNREAD {
+                            lost.extend_from_slice(group);
+                            continue;
+                        }
                         // Most hold under nothing but themselves, which is
                         // the quicker proof.
                         let these = Item::only(group, &kept);
@@ -686,7 +736,10 @@ impl World {
                             continue;
                         }
                         match group {
-                            [item] if shows.len() == 1 || shown(&kept, &these) != Some(true) => {
+                            [item]
+                                if (shows.len() == 1 || shown(&kept, &these) != Some(true))
+                                    && !exactly(&these) =>
+                            {
                                 lost.push(item.clone());
                             }
                             [_] => {}
@@ -863,6 +916,42 @@ impl World {
                 }
             }
         }
+        if let Some(keeps) = first.keeps.get(&id) {
+            use crate::model::Keep;
+            let held = kept.keeps.get(&id).map(Vec::as_slice).unwrap_or_default();
+            let mut keeps = keeps.clone();
+            keeps.sort_by_key(|k| k.param());
+            for k in keeps {
+                let Some(p) = body.params.get(k.param()) else {
+                    continue;
+                };
+                let ty = &body.names[p.index()].ty;
+                let p = body.spoken(*p);
+                let what = match k {
+                    Keep::Fields(_, of) => {
+                        let fs =
+                            vyrn_frontend::types::record_fields(ty, self.ownership.proto.types());
+                        let left = (fs.iter().flat_map(|fs| fs.iter()).zip(0..u64::BITS))
+                            .filter(|(_, i)| of >> i & 1 == 1)
+                            .map(|(f, _)| format!("{p}.{}", f.name));
+                        match &left.collect::<Vec<_>>()[..] {
+                            [one] => format!("the length of {one} stays"),
+                            all => format!("the lengths of {} stay", all.join(", ")),
+                        }
+                    }
+                    Keep::Elems(_) => format!("{p} keeps each element between two it held"),
+                    Keep::Grows(_) => format!("{p} never gets shorter"),
+                    Keep::Shrinks(_) => format!("{p} never gets longer"),
+                    Keep::Result(_) => format!("each element of result lies between two of {p}"),
+                };
+                out.push(match held.contains(&k) {
+                    true => format!("ensures {what} (inferred); each return shows it"),
+                    false => {
+                        format!("ensures {what} (inferred), unproved: a return does not show it")
+                    }
+                });
+            }
+        }
         out
     }
 
@@ -908,6 +997,7 @@ impl World {
                 Some(Part::Len(f)) => {
                     format!("{f}.{}", length_word(field_type(decl, f, types).as_ref()))
                 }
+                Some(Part::Elem(f)) => format!("{f}[k]"),
                 _ => "a bound".into(),
             })
         };
@@ -1463,6 +1553,19 @@ fn strongest(fs: &[crate::facts::Lin]) -> Vec<&crate::facts::Lin> {
         .collect()
 }
 
+/// How many proofs of one body's contracts may end past a cap before every
+/// one still open drops.
+const UNREAD: usize = 4;
+
+/// That fields `a` and `b` of a record are equally long, as two bounds.
+fn equal_lengths(a: &str, b: &str) -> [crate::model::Invariant; 2] {
+    use crate::model::Part;
+    let mut of = [a, b];
+    of.sort();
+    let [a, b] = of.map(|f| Part::Len(f.to_string()));
+    [(1, -1), (-1, 1)].map(|(x, y)| vec![(a.clone(), x), (b.clone(), y)])
+}
+
 /// Of the facts `fs`, those `held` keeps and those it dropped.
 fn split(
     fs: &[crate::facts::Lin],
@@ -1501,12 +1604,14 @@ fn length_word(ty: Option<&Type>) -> &'static str {
 
 /// A contract of [`World::contracts`]: one fact of a record type's
 /// invariants, of a body's entry facts, or of its result facts (those of
-/// every return, or where `when`, of every return at least zero).
+/// every return, or where `when`, of every return at least zero), or what
+/// the body keeps of a parameter.
 #[derive(Clone, PartialEq, Eq)]
 enum Item {
     Invariant(String, crate::model::Invariant),
     Entry(FnId, crate::facts::Lin),
     Post(FnId, bool, crate::facts::Lin),
+    Keep(FnId, crate::model::Keep),
 }
 
 impl Item {
@@ -1515,12 +1620,14 @@ impl Item {
         (kept.pre.get(&f).into_iter().flatten()).map(move |l| Item::Entry(f, l.clone()))
     }
 
-    /// Each of `f`'s result facts `kept` holds.
+    /// Each of `f`'s result facts `kept` holds, and what it keeps.
     fn posts(kept: &Contracts, f: FnId) -> impl Iterator<Item = Item> + '_ {
-        (kept.post.get(&f).into_iter()).flat_map(move |(post, when)| {
-            (post.iter().map(move |l| Item::Post(f, false, l.clone())))
-                .chain(when.iter().map(move |l| Item::Post(f, true, l.clone())))
-        })
+        (kept.post.get(&f).into_iter())
+            .flat_map(move |(post, when)| {
+                (post.iter().map(move |l| Item::Post(f, false, l.clone())))
+                    .chain(when.iter().map(move |l| Item::Post(f, true, l.clone())))
+            })
+            .chain((kept.keeps.get(&f).into_iter().flatten()).map(move |k| Item::Keep(f, *k)))
     }
 
     /// `kept` with the contracts `items` alone.
@@ -1567,6 +1674,15 @@ impl Item {
                 }
                 kept.broken_post.insert(*f);
             }
+            Item::Keep(f, k) => {
+                if let Some(ks) = kept.keeps.get_mut(f) {
+                    ks.retain(|x| x != k);
+                    if ks.is_empty() {
+                        kept.keeps.remove(f);
+                    }
+                }
+                kept.broken_post.insert(*f);
+            }
         }
     }
 }
@@ -1581,6 +1697,7 @@ fn kept_with(kept: &Contracts, gone: &[Item]) -> Contracts {
             Item::Entry(f, l) => out.pre.entry(*f).or_default().push(l.clone()),
             Item::Post(f, false, l) => out.post.entry(*f).or_default().0.push(l.clone()),
             Item::Post(f, true, l) => out.post.entry(*f).or_default().1.push(l.clone()),
+            Item::Keep(f, k) => out.keeps.entry(*f).or_default().push(*k),
         }
     }
     out

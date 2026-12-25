@@ -29,16 +29,6 @@ use vyrn_frontend::gen::{
 };
 use vyrn_frontend::loader::GEN_HOST;
 
-/// Calls this path cannot serve; a module containing one is declined (see
-/// [`engine`]). A `gen fn` may not call the write capabilities, so this only
-/// declines a module that contains one somewhere.
-const UNSERVED: &[&str] = &[
-    "fs$writeFile",
-    "writeAtomic",
-    "fs$renameFile",
-    "fs$fsyncFile",
-];
-
 /// Returns the wasm generation engine, which a host passes to each load.
 #[cfg(feature = "host")]
 pub fn engine() -> Box<GenEngine> {
@@ -93,16 +83,12 @@ enum EngineError {
     Refused(Vec<vyrn_frontend::diagnostics::Diagnostic>),
 }
 
-/// The first call anywhere in the program this path cannot serve: one of
-/// [`UNSERVED`] or of the path's own `extra`.
-///
-/// Whole-program rather than reachability-precise: a false decline costs
-/// speed, a false accept would run a generator outside its sandbox.
-fn reaches_unserved(program: &Program, extra: &[&str]) -> Option<String> {
+/// The first call anywhere in the program that `unserved` names.
+fn reaches_unserved(program: &Program, unserved: &[&str]) -> Option<String> {
     program.functions.iter().find_map(|f| {
         let calls = vyrn_frontend::checker::fn_calls(f.block(), &Default::default());
         (calls.iter())
-            .filter(|c| UNSERVED.contains(&c.as_str()) || extra.contains(&c.as_str()))
+            .filter(|c| unserved.contains(&c.as_str()))
             .min()
             .map(|c| c.to_string())
     })
@@ -128,12 +114,7 @@ fn run(
     let mut reads = Vec::new();
     // Only a fingerprinted key is trusted across processes; see `artifact_key`.
     let persist = inputs.sources_fingerprint.is_some();
-    // Judged only when the artifact is built: the key names the program's
-    // sources, so a cached artifact is one a program with no unserved call built.
     let written = run_module(&key, persist, &argv, program, inputs, &mut reads, || {
-        if let Some(what) = reaches_unserved(program, &[]) {
-            return Err(decline(&format!("the module reaches `{what}`")));
-        }
         let wrapper = wrapper_program(program)
             .ok_or_else(|| decline("the wrapper program cannot be synthesized"))?;
         compile_to_wasm(&key, &wrapper)
@@ -167,6 +148,7 @@ fn serve(
             &inputs.importer_dir,
             &inputs.allowed,
             &inputs.aliased,
+            inputs.opts.std_root.as_deref(),
             path,
         )?;
         let read = reads
@@ -199,10 +181,17 @@ fn serve(
         &inputs.importer_dir,
         &inputs.allowed,
         &inputs.aliased,
+        inputs.opts.std_root.as_deref(),
         path,
     )?;
     if mode == MODE_APP_PATH {
-        let rel = vyrn_frontend::gen::app_path(&inputs.project, &resolved)?;
+        let rel = vyrn_frontend::gen::app_path(
+            &inputs.project,
+            &inputs.aliased,
+            inputs.opts.std_root.as_deref(),
+            path,
+            &resolved,
+        )?;
         return Ok(Served::Bytes(0, rel.into_bytes()));
     }
     if mode == MODE_LIST || mode == MODE_LIST_KINDS {
@@ -338,8 +327,7 @@ pub struct PageHost {
     reads: Vec<GenRead>,
 }
 
-/// The calls the page's host cannot serve: module reflection and `codeAt`,
-/// beside the write capabilities every engine declines.
+/// The calls the page's host cannot serve: module reflection and `codeAt`.
 const UNSERVED_PURE: &[&str] = &["moduleInterface", "moduleCode", "contractOf", "codeAt"];
 
 /// Runs generator `fn_name` without wasmtime, for the playground, where the
@@ -578,26 +566,20 @@ fn at_type(e: Expr, ty: &Type, parse: Option<&str>) -> Option<Expr> {
         return Some(e);
     }
     let option = vyrn_frontend::sums::option();
-    Some(Expr::Match {
-        id: Id::NEW,
-        stmt_pos: false,
-        scrutinee: Box::new(Expr::call(parse?, vec![e], 0)),
-        arms: vec![
-            MatchArm {
-                pattern: Pattern::Variant(
-                    option.success().into(),
-                    vec![Binder::synthetic("v")],
-                    Id::NEW,
-                ),
-                body: ArmBody::Expr(Expr::var("v", 0)),
-            },
-            MatchArm {
-                pattern: Pattern::Variant(option.failure().into(), Vec::new(), Id::NEW),
-                body: ArmBody::Expr(Expr::int(0)),
-            },
+    Some(Expr::matching(
+        Expr::call(parse?, vec![e], 0),
+        vec![
+            MatchArm::new(
+                Pattern::variant(option.success(), vec![Binder::synthetic("v")]),
+                ArmBody::Expr(Expr::var("v", 0)),
+            ),
+            MatchArm::new(
+                Pattern::variant(option.failure(), Vec::new()),
+                ArmBody::Expr(Expr::int(0)),
+            ),
         ],
-        line: 0,
-    })
+        0,
+    ))
 }
 
 /// Appends an entry point per reachable structured builtin, plus its decoders.
@@ -2117,7 +2099,7 @@ fn run_wasm(
         .collect();
     let policy = wasi::Policy::generator(fuel);
     let (mut store, inst) =
-        wasi::start(&prepared.pre, &policy, &argv, gen, ()).map_err(EngineError::Failed)?;
+        wasi::start(&prepared.pre, &policy, &argv, gen, (), |_| ()).map_err(EngineError::Failed)?;
     let result = match inst.get_typed_func::<(), ()>(&mut store, "_start") {
         Ok(start) => start.call(&mut store, ()),
         Err(e) => return Err(EngineError::Failed(format!("_start: {e}"))),

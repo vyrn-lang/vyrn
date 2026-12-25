@@ -128,9 +128,6 @@ pub const NO_STREAM: &str = "no stream in this box";
 /// A `fn` value whose tag names no lowered body: unreachable, and it says so
 /// rather than run one.
 pub const BAD_FN_VALUE: &str = "internal: invalid function value";
-/// `serveStream` in a compiled build.
-pub const SERVE_STREAM: &str =
-    "serveStream: a compiled build has no accept loop \u{2014} a live route needs `vyrn serve`";
 
 /// `array index {i} out of bounds`, as the two halves around the index. The
 /// pair is the primitive: the direct wasm backend concatenates
@@ -268,6 +265,8 @@ pub const IO: &[(&str, &str)] = &[
     // A cross-device (`EXDEV`) rename is reported, not degraded to a copy.
     // Other rename failures use `writeerr`.
     ("xdeverr", "cannot rename `%s` across devices"),
+    ("mkdirerr", "cannot create the directory `%s`"),
+    ("rmerr", "cannot remove `%s`"),
     // Byte-bridge errors, with no path: fixed payloads for `stringFromBytes`.
     // `tallyBytes` traps where `stringFromBytes` answers: a count
     // map's key must be a `String`, and `stringFromBytes` gives the reason.

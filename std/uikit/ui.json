@@ -1,0 +1,53 @@
+{
+  "tokens": {
+    "--ui-page": "light-dark(#ffffff, #0b0f19)",
+    "--ui-text": "light-dark(#111827, #e5e7eb)",
+    "--ui-muted": "light-dark(#4b5563, #9ca3af)",
+    "--ui-line": "light-dark(#d1d5db, #374151)",
+    "--ui-tint": "light-dark(#e5e7eb, #1f2937)",
+    "--ui-control": "light-dark(#6b7280, #7d8696)",
+    "--ui-fault": "light-dark(#b91c1c, #fca5a5)",
+    "--ui-tick": "light-dark(#1d4ed8, #93b4ff)",
+    "--ui-radius": "0.5rem",
+    "--ui-gap": "0.5rem"
+  },
+  "axes": {
+    "color": {
+      "default": "primary",
+      "values": {
+        "primary": { "--ui-c": "#1d4ed8", "--ui-on": "#ffffff", "--ui-ink": "light-dark(#1d4ed8, #93b4ff)", "--ui-soft": "light-dark(#e6edff, #16233f)" },
+        "neutral": { "--ui-c": "light-dark(#1f2937, #e5e7eb)", "--ui-on": "light-dark(#ffffff, #111827)", "--ui-ink": "var(--ui-text)", "--ui-soft": "light-dark(#eef0f3, #1f2633)" },
+        "success": { "--ui-c": "#15803d", "--ui-on": "#ffffff", "--ui-ink": "light-dark(#166534, #86efac)", "--ui-soft": "light-dark(#e3f6e9, #10281a)" },
+        "info": { "--ui-c": "#0e7490", "--ui-on": "#ffffff", "--ui-ink": "light-dark(#155e75, #67e8f9)", "--ui-soft": "light-dark(#ddf4fa, #0b2a33)" },
+        "warning": { "--ui-c": "#a16207", "--ui-on": "#ffffff", "--ui-ink": "light-dark(#854d0e, #fde047)", "--ui-soft": "light-dark(#fdf3d0, #2b230a)" },
+        "error": { "--ui-c": "#b91c1c", "--ui-on": "#ffffff", "--ui-ink": "light-dark(#991b1b, #fca5a5)", "--ui-soft": "light-dark(#fde8e8, #331314)" }
+      }
+    },
+    "variant": {
+      "default": "solid",
+      "values": {
+        "solid": { "--ui-face": "var(--ui-c)", "--ui-mark": "var(--ui-on)", "--ui-edge": "transparent" },
+        "outline": { "--ui-face": "transparent", "--ui-mark": "var(--ui-ink)", "--ui-edge": "var(--ui-ink)" },
+        "soft": { "--ui-face": "var(--ui-soft)", "--ui-mark": "var(--ui-ink)", "--ui-edge": "transparent" },
+        "ghost": { "--ui-face": "transparent", "--ui-mark": "var(--ui-ink)", "--ui-edge": "transparent" }
+      }
+    },
+    "size": {
+      "default": "md",
+      "values": {
+        "sm": { "--ui-high": "1.75rem", "--ui-pad": "0.625rem", "--ui-type": "0.8125rem" },
+        "md": { "--ui-high": "2.25rem", "--ui-pad": "0.875rem", "--ui-type": "0.875rem" },
+        "lg": { "--ui-high": "2.75rem", "--ui-pad": "1.125rem", "--ui-type": "1rem" }
+      }
+    }
+  },
+  "contrast": [
+    { "text": "--ui-text", "on": "--ui-page", "over": "--ui-page", "least": 4.5 },
+    { "text": "--ui-text", "on": "--ui-tint", "over": "--ui-page", "least": 4.5 },
+    { "text": "--ui-muted", "on": "--ui-page", "over": "--ui-page", "least": 4.5 },
+    { "text": "--ui-fault", "on": "--ui-page", "over": "--ui-page", "least": 4.5 },
+    { "text": "--ui-control", "on": "--ui-page", "over": "--ui-page", "least": 3 },
+    { "text": "--ui-tick", "on": "--ui-page", "over": "--ui-page", "least": 3 },
+    { "text": "--ui-mark", "on": "--ui-face", "over": "--ui-page", "least": 4.5 }
+  ]
+}

@@ -1,0 +1,4 @@
+a_bound_fixes_what_its_protocol_declares.vyrn:1:0: the bound `V: Mul` fixes `Factor`, but `Mul` declares no such associated type
+a_bound_fixes_what_its_protocol_declares.vyrn:2:0: the bound `V: Mul` fixes `Other` twice
+a_bound_fixes_what_its_protocol_declares.vyrn:3:0: unknown type `Nope`
+a_bound_fixes_what_its_protocol_declares.vyrn:4:0: `F` is a constructor parameter, so its bound `Mappable` cannot fix `Item`

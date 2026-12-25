@@ -1,12 +1,13 @@
 /// The browser client root: the create island that hydrates #app on the home
-/// page. It holds the draft form state, validates the draft with fromJson, fires
-/// the typed pastesCreate stub with a completion callback, and on success asks the
-/// host to soft-navigate to the new paste via the takeNav extern.
+/// page. `client/draft.vyrn` holds the draft, and after a create the host
+/// soft-navigates to the new paste through the takeNav extern.
 import { client } from "std/rpc"
 import * as api from client("../server/api")
 import { componentsThemed } from "std/vyx"
 import { createForm } from componentsThemed("../app/widgets", "../theme.json")
-import { Html, toHtmlString, diff } from "std/html"
+import { RawCreate, draft, draftIssues, takeTarget } from "./draft"
+import { fireEvent, mountedView, patchView } from "std/dom"
+import { Html, toHtmlString } from "std/html"
 // The universal page bundle: the same app/routes/ tree compiled for the
 // client, exporting renderPage(payloadJson) so a soft nav renders the next page
 // itself (vyrn-nav v3) instead of fetching HTML.
@@ -14,116 +15,29 @@ import { pagesClientThemed } from "std/ui"
 import { renderPage, resolvePage } from pagesClientThemed("../app/routes", "../theme.json")
 import { assert, assertEq } from "std/assert"
 
-/// An unvalidated mirror of CreateReq — constructing it never traps, so a bad
-/// draft can be encoded and run through fromJson to surface Issues instead.
-type RawCreate = { title: String, body: String, lang: String }
-
-// ---- client view state (module state) --------------------------------------
-
-let mut draftTitle: String = ""
-let mut draftBody: String = ""
-let mut draftLang: String = "text"
-
-/// The current rejection, structured so the form attaches each issue to its field.
-/// A client-side prevalidation and a server 422 both land here as the
-/// SAME `Array<RpcIssue>`, so the form renders one shape whichever side rejected.
-let mut issues: Array<api.RpcIssue> = []
-
-/// The soft-nav target after a successful create, or "" for none. takeNav hands
-/// it to the host, which clears it.
-let mut navTarget: String = ""
-
-/// The retained previous view, for the patch protocol.
-let mut lastTree: Html = Empty
-
-// ---- helpers ---------------------------------------------------------------
-
-/// Wrap a single non-field message (a transport `Failed`, or an app-level `Err`
-/// carried on a 200) as a form-level issue (empty path), so it renders through the
-/// SAME field-attached path — an empty path matches no field, so the form shows it
-/// on its form-level line.
-fn oneIssue(msg: String) -> Array<api.RpcIssue> {
-    return [api.RpcIssue { key: "app", path: "", message: msg.copy() }]
-}
-
-// ---- the view --------------------------------------------------------------
-
 fn view() -> Html {
-    return createForm(draftTitle, draftLang, draftBody, issues)
-}
-
-// ---- RPC completion callback ------------------------------------------------
-
-/// Passed to api.pastesCreate at the call site. The home list and paste view are
-/// server-rendered, so pastes/recent and pastes/byId need no client callback.
-fn onPastesCreate(res: api.RpcReply<api.PasteResult>) {
-    match res {
-        Done(r) => afterCreate(r),
-        Rejected(iss) => setIssues(iss),
-        Failed(msg) => setIssues(oneIssue(msg)),
-    }
-}
-fn afterCreate(r: api.PasteResult) {
-    match r {
-        Ok(p) => goToPaste(p),
-        Err(why) => setIssues(oneIssue(why)),
-    }
-}
-fn goToPaste(p: api.Paste) {
-    navTarget = "/p/\{p.id}"
-}
-fn setIssues(s: Array<api.RpcIssue>) {
-    issues = s.copy()
-}
-
-// ---- event handlers (exported to JS, one String arg) ------------------------
-
-// `arg.copy()` and not `arg` in all three: a String argument is BORROWED.
-// The caller owns it, and across this boundary the caller is JS, which
-// releases it when the call returns. A draft that kept the
-// pointer would render whatever the next allocation put in the recycled block.
-export extern fn setDraftTitle(arg: String) {
-    draftTitle = arg.copy()
-}
-export extern fn setDraftBody(arg: String) {
-    draftBody = arg.copy()
-}
-export extern fn setDraftLang(arg: String) {
-    draftLang = arg.copy()
-}
-
-/// Validate the draft with fromJson; valid => fire the typed stub, invalid =>
-/// surface the Issues in the form.
-export extern fn submitCreate(arg: String) {
-    // A record literal takes what it is given, and nothing takes module state.
-    let raw = RawCreate { title: draftTitle.copy(), body: draftBody.copy(), lang: draftLang.copy() }
-    match fromJson<api.CreateReq>(toJson(raw)) {
-        Valid(req) => api.pastesCreate(req, onPastesCreate),
-        Invalid(iss) => setIssues(api.rpcIssuesFrom(iss)),
-    }
+    let typed = draft()
+    return createForm(typed.title, typed.lang, typed.body, draftIssues())
 }
 
 /// Hand the pending soft-nav target to the host and clear it. The host polls this
 /// after each render; a non-empty result triggers a navigation.
 export extern fn takeNav() -> String {
-    // A value of its own: the store below ends every alias that reads out of
-    // `navTarget`.
-    let target = navTarget.copy()
-    navTarget = ""
-    return target
+    return takeTarget()
 }
 
-/// The boot view as JSON for the host.
-export extern fn vyrnView() -> String {
-    return toJson(view())
-}
-
-/// The patch loop: only changed nodes cross the extern boundary.
+/// What `web/vyrn-dom.js` calls: the ops after each event, the whole view for a new
+/// mount, and an event for the handlers of the view.
 export extern fn vyrnPatch() -> String {
-    let next = view()
-    let ops = diff(lastTree, next)
-    lastTree = next
-    return toJson(ops)
+    return patchView(view())
+}
+
+export extern fn vyrnView() -> String {
+    return mountedView()
+}
+
+export extern fn vyrnEvent(event: String) -> Bool {
+    return fireEvent(event)
 }
 
 /// The universal-page host entry: vyrn-nav v3 hands the JSON payload

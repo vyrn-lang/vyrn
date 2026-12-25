@@ -70,8 +70,8 @@ Vyrn executing test corpora — the site's own test blocks in one case, forty
 route programs in another. No change to a YAML file reaches it.
 
 **What the site's test step is made of is one command away.**
-`vyrn test --profile site/export.vyrn` prints the time of each compile phase of
-the step, and `vyrn run --profile` counts the operations of each function.
+`VYRN_BUILD_PROFILE=1 vyrn test site/export.vyrn` prints the time of each compile
+phase of the step, and `vyrn test --profile` counts what the tests executed.
 
 **There are two bench gates and they check different things.**
 `Bench --check`, in the `checks` job, runs every bench body once, compiled. It

@@ -1,0 +1,7 @@
+import { print } from "std/io"
+import { Json } from "std/json"
+fn main() -> Int64 {
+    print(toJson(JStr("q")))
+    match fromJson<Json>("{\"JBool\":true}") { Valid(v) => print(toJson(v)), Invalid(i) => print(i[0].message) }
+    return 0
+}

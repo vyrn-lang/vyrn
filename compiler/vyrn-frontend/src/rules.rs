@@ -183,6 +183,22 @@ impl IntoHole for crate::ast::Arg {
     }
 }
 
+impl IntoHole for crate::ast::Bounded {
+    fn hole(&self) -> Hole {
+        if self.fixes.is_empty() {
+            return Hole::Text(self.protocol.clone());
+        }
+        let mut parts = vec![Hole::Text(self.protocol.clone())];
+        for (i, (a, t)) in self.fixes.iter().enumerate() {
+            let open = if i == 0 { "<" } else { ", " };
+            parts.push(Hole::Text(format!("{open}{a} = ")));
+            parts.push(Hole::Type(t.clone()));
+        }
+        parts.push(Hole::Text(">".to_string()));
+        Hole::Parts(parts)
+    }
+}
+
 impl IntoHole for crate::ast::Bound {
     fn hole(&self) -> Hole {
         match self {
@@ -343,9 +359,9 @@ rules! {
         `{ty}`, so this module cannot {verb} it: mark the field `export`, or \
         call a function `{ty}`'s module exports";
     ImplHeadCollides { head, prev, prev_line, key, protocol }
-        "`{head}` collides with `{prev}` (line {prev_line}): Vyrn \
-        dispatches on the type constructor, so `{key}` may have only one \
-        impl of `{protocol}`; write one generic impl (`impl<T> {protocol} for {key}<T>`) to \
+        "`{head}` collides with `{prev}` (line {prev_line}): a call picks an impl of `{protocol}` \
+        by the type constructor, and by the operand where the protocol lets it differ, \
+        and the two answer one call; write one generic impl (`impl<T> {protocol} for {key}<T>`) to \
         cover every instantiation";
     ImplUnsupported { protocol, ty, why } "`impl {protocol} for {ty}` is not supported: {why}";
     NoMain {} "no `main` function found";
@@ -471,9 +487,6 @@ rules! {
     TransformerFieldMissing { k } "field `{k}` is not in the transformer's base record";
     MergeNeedsRecords {} "`Merge` requires two record types";
     PartialNeedsRecord {} "`Partial` requires a record type";
-    IntegerNotType {}
-        "an integer is not a type; it is the argument of a const parameter, \
-        as `N` is in `SmallArray<T, N>`";
     MapKeyNeedsHashable { key }
         "`{key}` can be a `Map` key once it declares the obligation: `impl Hashable for {key}`; equal values must return equal hashes";
     MapKeyType { key }
@@ -483,10 +496,14 @@ rules! {
     DefaultMismatch { where_, vty, ty } "{where_} defaults to {vty}, but is declared `{ty}`";
     FnTypeWhere {} "a function type cannot carry a `where` predicate";
     DuplicateField { field, record } "duplicate field `{field}` in record `{record}`";
+    GenericRefinement { name, param }
+        "`{name}` is a refinement type, so it takes no type parameter `{param}`: declare \
+        one refinement type for each base";
     EnumWhere {} "an enum type cannot have a `where` clause";
     EnumEmpty { name } "enum `{name}` has no variants";
     UnionMember { m }
-        "`{m}` cannot be a member of a union: each member is a scalar refinement type, or a union of them";
+        "`{m}` cannot be a member of this union: the members are declared records with different names, \
+        or scalar refinement types, or unions of them";
     UnionBases { a, ab, b, bb }
         "a union's members share one base, but `{a}` is over `{ab}` and `{b}` over `{bb}`";
     RecordWhere {} "a record type cannot have a `where` clause";
@@ -528,10 +545,10 @@ rules! {
     PredicateNotBool { kind, name, pty } "{kind} predicate for `{name}` must be Bool, found {pty}";
     ExternParamType { func, param, ty }
         "extern fn `{func}` parameter `{param}` has type {ty}, which cannot cross \
-        the JS boundary (allowed: Int64, sized ints, Float64, Float32, Bool, String)";
+        the JS boundary (allowed: Int64, sized ints, Float64, Float32, Bool, String, Array<UInt8>)";
     ExternReturnType { name, ret }
         "extern fn `{name}` returns {ret}, which cannot cross the JS boundary \
-        (allowed: Int64, sized ints, Float64, Float32, Bool, String, Unit)";
+        (allowed: Int64, sized ints, Float64, Float32, Bool, String, Array<UInt8>, Unit)";
     GlobalUnit { name } "cannot bind module state `{name}` to a Unit value";
     ScopedState { ty }
         "`{ty}` may not be module state: it holds a `Scoped` value, which stays in the \
@@ -593,7 +610,8 @@ rules! {
         "`?` propagates a failure of `Unit`, which has no value to hand on, but \
         the function returns {ret}, whose failure carries one";
     MatchScrutinee { form, sty }
-        "`{form}` scrutinee must be an Option, Result, or enum, found {sty}";
+        "`{form}` reads an Option, a Result, an enum, an integer, a Bool or a String, found {sty}";
+    PatternLiteral { l, sty } "the literal {l} never matches a value of type {sty}";
     BlockArmAsValue {}
         "a `match` used as a value has single-expression arms; a block arm needs statement position";
     BlockArmOutsideFn {} "a block arm needs a function body around it";
@@ -604,6 +622,24 @@ rules! {
     VariantNotImported { vname, ty, module }
         "`{vname}` is a variant of `{ty}`, which this module does not import: \
         add `import {{ {ty} }} from \"{module}\"`";
+    MemberOfAnotherModule { vname, sty, module }
+        "the `{vname}` this module names is not the one {sty} holds, which \"{module}\" \
+        declares: name that one, `import {{ {vname} as .. }} from \"{module}\"`";
+    PatternUnbound { name }
+        "each side of `|` binds the same names: this one does not bind `{name}`, or the \
+        first does not";
+    BinderIsVariant { name, ty }
+        "`{name}` is a variant of {ty}, and a lone name here binds the payload: write \
+        `{name}()` for the variant, or rename the binder";
+    AlternativeTypes { name, a, b }
+        "`{name}` is {a} in one alternative and {b} in another, and the arm has one body: \
+        write an arm for each";
+    PatternUnreached {}
+        "this pattern never runs: the patterns above it take every value it matches, and \
+        `_` or a name does not stand for the variants a `match` leaves out";
+    PatternCases { count, limit }
+        "these patterns stand for {count} cases, and the limit is {limit}: write an arm for \
+        each variant and tell its payloads apart in a function of their own";
     PatternArity { vname, want, got }
         "variant `{vname}` has {want} payload(s), but the pattern binds {got}";
     IfNeedsElse {}
@@ -611,12 +647,11 @@ rules! {
         must yield a value)";
     ArmMismatch { form, rt, bty } "{form} have differing types: {rt} vs {bty}";
     ParamOperand { t, r } "cannot combine type parameter `{t}` with {r}";
-    ParamNeedsNum { t } "`{t}` needs a `Num` bound for arithmetic";
-    ParamNeedsOrd { t } "`{t}` needs an `Ord` bound to compare";
-    ParamNeedsEq { t } "`{t}` needs an `Eq` bound";
+    ParamTakes { t, sign, r, bound, assoc }
+        "`{sign}` on a `{t}` and {r} needs the bound `{t}: {bound}<{assoc} = {r}>`";
+    ParamNeedsBound { t, sign, bound } "`{sign}` on a `{t}` needs the bound `{t}: {bound}`";
     ParamLogic {} "`&&`/`||` need Bool operands";
     ParamMatch { t } "`=~` needs a String operand, not `{t}`";
-    ParamBitwise { t } "bitwise operators need a concrete integer type, not `{t}`";
     SimdIntDivide {}
         "`I32x4` has no `/`: no hardware has SIMD integer \
         divide, so there is no instruction to emit. Read the lanes out \
@@ -625,6 +660,7 @@ rules! {
     ArithOperands { l, r }
         "arithmetic needs matching numeric operands, \
         found {l} and {r}";
+    RangeEnds { l, r } "`a..b` counts between two integers of one type, found {l} and {r}";
     FloatRemainder { f } "no `%` on {f}; integer remainder only";
     RemainderOperands { l, r } "`%` needs matching integer operands, found {l} and {r}";
     CompareOperands { l, r }
@@ -632,6 +668,9 @@ rules! {
         found {l} and {r}";
     EqualityOperands { l, r }
         "`==`/`!=` needs matching scalar operands, or a type with `impl Eq`, found {l} and {r}";
+    NeverEqual { cv, name, pred, verdict }
+        "a `{name}` is never {cv} (predicate `where {pred}` is false), so this comparison is \
+        always `{verdict}`";
     LogicOperands { l, r } "`&&`/`||` needs Bool operands, found {l} and {r}";
     BitwiseMismatch { l, r }
         "bitwise operators need matching integer operands, \
@@ -771,12 +810,24 @@ rules! {
         "`{protocol}` is not a protocol, so `{recv}::{protocol}.{name}(..)` calls nothing";
     ProtocolLacksMethod { protocol, name } "protocol `{protocol}` declares no method `{name}`";
     BoundAssociatedType { name, proto, a, t }
-        "`{name}` mentions `{proto}`'s associated type `{a}`, and \
-        a `<{t}: {proto}>` bound cannot name it: call `.{name}(..)` on a \
-        concrete type, where the impl (and so `{a}`) is known";
+        "`{name}` mentions `{proto}`'s associated type `{a}`, which \
+        the bound `{t}: {proto}` leaves open: fix it, as in \
+        `{t}: {proto}<{a} = Int64>`";
+    BoundFixesUnknown { tp, proto, assoc }
+        "the bound `{tp}: {proto}` fixes `{assoc}`, but `{proto}` declares no such associated type";
+    BoundFixesTwice { tp, proto, assoc } "the bound `{tp}: {proto}` fixes `{assoc}` twice";
+    CtorBoundFixes { tp, proto, assoc }
+        "`{tp}` is a constructor parameter, so its bound `{proto}` cannot fix `{assoc}`";
     NotImplemented { recv, proto, name }
         "{recv} does not implement protocol `{proto}` \
         (needed for `.{name}(..)`)";
+    NoImplTakes { recv, proto, name, operand }
+        "no `impl {proto} for {recv}` takes {operand} \
+        (needed for `.{name}(..)`)";
+    LiteralAmbiguous { recv, proto, name, first, second }
+        "an `impl {proto} for {recv}` by {first} and one by {second} both take this literal \
+        (needed for `.{name}(..)`): bind it to a name of the type you mean, \
+        `let n: {first} = ..`";
     ProjectionOnBound { name }
         "`{name}` is a projection, and a projection inlines at its \
         access site: a `<T: ..>` receiver has no body to inline, \
@@ -833,6 +884,12 @@ rules! {
     ClauseChanges { param, name, cap }
         "the `where` clause of parameter `{param}` reads `{name}`, a `{cap}` \
         parameter the body may change";
+    ClausesClash { name, why }
+        "no call of `{name}` passes its `where` clauses: {why}";
+    ResultClash { name, why }
+        "no return of `{name}` passes its result clause: {why}";
+    TypeClash { name, why }
+        "no value passes the `where` clause of `{name}`: {why}";
     ClauseEntry { name, why }
         "`{name}` may not carry a `where` clause on a parameter: {why}";
     OrderField { order, field, elem }
@@ -1054,9 +1111,6 @@ rules! {
         fix "take `{param}: String` and store `{param}.copy()`";
     GoneModule { name, module }
         "`{name}` is `{module}`'s: add `import {{ {name} }} from \"{module}\"`";
-    GoneDesugared { name, module, sugar }
-        "`{name}` is `{module}`'s, and `{sugar}` writes through it: add \
-        `import {{ {name} }} from \"{module}\"`";
     NeedsShow { shown, found } "`{shown}` needs a number, Bool, or String, found {found}";
     NeedsShowImpl { shown, found, key }
         "`{shown}` needs a number, Bool, or String, found {found}: say how it \
@@ -1098,6 +1152,9 @@ rules! {
     TheoremUnproved { name, why } "theorem `{name}` is not proved: {why}";
     PropByRules { name, why } "`{name}` is no proposition by its rules: {why}";
     ProofUnproved { name, why } "the proof of `{name}` does not hold: {why}";
+    ProofEmpty {}
+        "this `proof` block holds no case, so it proves nothing: write \
+        `case result => omega` for the result clause, or delete the block";
     ResultFalse { name, clause, call, value }
         "the result clause of `{name}`, `{clause}`, is false: `{call}` returns {value}";
     TacticExpected { found }
@@ -1106,10 +1163,6 @@ rules! {
     TopLevelExpected { found }
         "expected `fn`, `type`, `protocol`, `contract`, `impl`, `let`, or \
         `logging` at top level, found {found}";
-    AssocTypeRhs { aname }
-        "`type {aname}` in a protocol declares an associated type and takes no \
-        right-hand side: the implementing type supplies it, so \
-        `type {aname} = ..` belongs in the `impl`";
     AssocTypeAfterMethods { aname, name }
         "`type {aname}` must be declared before the methods of `{name}`: an \
         associated type is resolved where it is named, so a signature above \
@@ -1227,10 +1280,12 @@ rules! {
     LetMutPattern { variant }
         "`let mut {variant}(..)`: a pattern binder is a borrow of the \
         scrutinee's payload; bind it, then `copy()` what you mutate";
-    LetPatternScrutinee { variant }
-        "the scrutinee of `let {variant}(..)` must be a name: a \
-        multi-payload pattern reads it once per binder, so bind the \
-        value with an ordinary `let` first";
+    LetAlternatives {}
+        "a `let` pattern takes no `|`: the rest of the block is its one body, so ask with \
+        `if let` or `match`";
+    LetElseFalls {}
+        "the `else` of a `let` must leave the block: end it with `return`, `break`, \
+        `continue` or a call that never returns";
     LetEmptyVariant { variant }
         "`let {variant}()` binds nothing: a payload-free variant is a \
         question, and `if let`/`match` are how it is asked";
@@ -1276,8 +1331,8 @@ rules! {
         "`impl {protocol} for {ty}` must be declared in `{home}`, the module that declares `{key}`";
     ImplAwayFromPackages { protocol, ty }
         "`impl {protocol} for {ty}` is refused: an impl lives in the package that declares `{protocol}` or the one that declares `{ty}`; wrap `{ty}` in a record of this package";
-    ImplOfNum { ty }
-        "`impl Num for {ty}` is refused: `Num` grants every arithmetic operator a number has, and only std implements it; implement `Add` or `Mul` to give `{ty}` `+` or `*`";
+    OperatorStated { protocol }
+        "`{protocol}` cannot state an `operator`: the language's protocols state each of them, and a type implements theirs";
     LogicValue { ty }
         "a `{ty}` exists only in proofs, and a run-time body cannot hold one";
     ImplOfFromNat { ty }
@@ -1678,6 +1733,8 @@ rules! {
         "String has no `length`: use `byteLength` for bytes or `charCount()` for Unicode \
         scalars";
     FieldOnNonRecord { field, other } "cannot access field `{field}` on non-record type {other}";
+    FieldOnSum { field, ty }
+        "cannot access field `{field}` on `{ty}`, whose value is one of its cases: `match` it, and read `{field}` in the arm of the case that holds it";
     TryConstructNotScalar { name } "`{name}?(..)` is only for scalar refinement types and nominal scalar types";
     UnionConstruct { name } "`{name}` is a union, which has no constructor: construct one of its members";
     TryConstructArity { name, got } "`{name}?` takes 1 argument, got {got}";
@@ -1753,4 +1810,8 @@ rules! {
     ShrinkNeedsArray { op, t } "`{op}` needs an `Array<T>`, found {t}";
     DuplicateArm { v } "duplicate `{v}` arm";
     MissingVariant { v } "`match` is missing variant `{v}`";
+    MissingLiteral { v } "`match` is missing `{v}`";
+    WildListed { v } "`_` cannot stand for a value that can be listed: write an arm for `{v}`";
+    MatchOpen { sty, v }
+        "the values of {sty} cannot be listed, so this `match` needs an arm `{v}`";
 }

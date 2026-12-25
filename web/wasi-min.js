@@ -143,8 +143,9 @@ function declared(map, name, what) {
 }
 
 /** Thrown by proc_exit to unwind out of _start; carries the exit code. */
-class VyrnExit {
+class VyrnExit extends Error {
   constructor(code) {
+    super(`the module exited with code ${code}`);
     this.code = code;
   }
 }
@@ -344,12 +345,16 @@ export async function runVyrn(wasmBytes, hooks = {}) {
     // No filesystem: every open fails, so `readFile`/`writeFile` return their
     // canonical `Err` payloads in-page (never a crash).
     path_open: () => ERRNO_NOENT,
-    // A module using `renameFile`/`writeAtomic`/`fsyncFile` pulls in
-    // path_rename / fd_sync. With no filesystem in a page, rename fails (NOENT →
+    // A module that renames, creates, removes or inspects a path, or calls
+    // `fsyncFile`, pulls in the path_* calls / fd_sync. With no filesystem in a page, each path_* call fails (NOENT →
     // canonical `Err`); fsync never reaches an open fd (the fopen already
     // failed), so its stub is a harmless success. Provided so the module still
     // instantiates and degrades gracefully rather than failing to link.
     path_rename: () => ERRNO_NOENT,
+    path_create_directory: () => ERRNO_NOENT,
+    path_remove_directory: () => ERRNO_NOENT,
+    path_unlink_file: () => ERRNO_NOENT,
+    path_filestat_get: () => ERRNO_NOENT,
     fd_sync: () => ERRNO_SUCCESS,
     // `listDir` pulls in fd_readdir. Its open already failed
     // (path_open above), so the stub is never reached; it exists so the
@@ -386,13 +391,14 @@ export async function runVyrn(wasmBytes, hooks = {}) {
       const args = [];
       let slot = 0;
       for (const t of params) {
-        if (t === "string") {
-          // A String import crosses as (i32 ptr, i64 len) — two slots, one
-          // argument. This is the pair the old shape-guess collided with an
+        if (t === "string" || t === "bytes") {
+          // A String or Array<UInt8> import crosses as (i32 ptr, i64 len) — two
+          // slots, one argument. This is the pair the old shape-guess collided with an
           // `(Int32, Int64)` on; the declaration says which it is.
           const ptr = raw[slot++] >>> 0;
           const len = Number(raw[slot++]);
-          args.push(dec.decode(new Uint8Array(memory.buffer, ptr, len)));
+          const block = new Uint8Array(memory.buffer, ptr, len);
+          args.push(t === "bytes" ? block.slice() : dec.decode(block));
         } else if (t === "bool") {
           args.push(raw[slot++] !== 0);
         } else if (t === "u32") {
@@ -456,6 +462,16 @@ export async function runVyrn(wasmBytes, hooks = {}) {
       send(request, abort.signal).then((reply) => {
         if (!flying.delete(id)) return;
         deliverReply(id, reply);
+      });
+      return id;
+    },
+    // An operation on a server's sockets, which a page has none of: `listen`
+    // answers so, and `std/serve` says it and ends.
+    serve: () => {
+      const id = nextWait++;
+      flying.set(id, { abort: () => {} });
+      queueMicrotask(() => {
+        if (flying.delete(id)) deliverReply(id, pack(["error", "a page listens on no port"]));
       });
       return id;
     },
@@ -532,17 +548,21 @@ export async function runVyrn(wasmBytes, hooks = {}) {
   // Decode a returned String: its length from its header, then its bytes. A
   // module that returns a bogus pointer is a bug to report, so the failure is
   // a catchable Error naming the export.
-  const decodeString = (ptr, field) => {
+  const decodeString = (ptr, field) => new TextDecoder().decode(bytesOf(ptr, field));
+  // The bytes of a returned block, still in the module's memory. Address 0 is
+  // the empty array.
+  const bytesOf = (ptr, field) => {
     const p = Number(ptr) >>> 0;
+    if (p === 0) return new Uint8Array(0);
     const view = new Uint8Array(memory.buffer);
     const n = p + 8 <= view.length ? new DataView(memory.buffer).getBigUint64(p, true) : -1n;
     if (n < 0n || BigInt(p + STR_HDR) + n > BigInt(view.length)) {
       throw new Error(
-        `\`${field}\` returned a String that ends past linear memory: the ` +
+        `\`${field}\` returned a block that ends past linear memory: the ` +
           `module handed back a bogus pointer.`
       );
     }
-    return new TextDecoder().decode(view.subarray(p + STR_HDR, p + STR_HDR + Number(n)));
+    return view.subarray(p + STR_HDR, p + STR_HDR + Number(n));
   };
 
   // --- requests -----------------------------------------------------------
@@ -605,11 +625,6 @@ export async function runVyrn(wasmBytes, hooks = {}) {
     } catch {
       return pack(["unreachable"]);
     }
-    try {
-      new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-    } catch {
-      return pack(["badResponse"]);
-    }
     const hs = [...r.headers].filter(([k]) => k !== "set-cookie");
     return pack(["ok", String(r.status), String(hs.length), ...hs.flat(), bytes]);
   };
@@ -626,10 +641,13 @@ export async function runVyrn(wasmBytes, hooks = {}) {
   // number 42 as a pointer, and `wantsInt("7")` allocate a string and pass its
   // address as a number, both without a word of complaint. A declared `string`
   // parameter now takes a JS string or refuses.
+  //
+  // `__vyrn_body_<k>` is a door too: the `k`th `test` block of a module built to
+  // run them, which the playground calls as `vyrn test` does.
   const RESERVED = new Set(["memory", "_start", "__vyrn_malloc", "__vyrn_free"]);
   const wrappedExports = {};
   for (const [field, { params, ret, waits }] of abi.exports) {
-    if (RESERVED.has(field) || field.startsWith("__")) continue;
+    if (RESERVED.has(field) || (field.startsWith("__") && !field.startsWith("__vyrn_body_"))) continue;
     const raw = instance.exports[field];
     // Declared but swept, or renamed: the section lists what the source says,
     // and only what the instance actually exports is callable.
@@ -655,6 +673,16 @@ export async function runVyrn(wasmBytes, hooks = {}) {
           const p = encodeString(a);
           owned.add(p);
           call.push(p);
+        } else if (t === "bytes") {
+          if (!(a instanceof Uint8Array)) {
+            throw new Error(
+              `\`${field}\` parameter ${k + 1} is declared \`Array<UInt8>\`, but a ` +
+                `${typeof a} was passed. Pass a Uint8Array.`
+            );
+          }
+          const p = encodeBytes(a);
+          owned.add(p);
+          call.push(p);
         } else if (t === "i64" || t === "u64") {
           call.push(typeof a === "bigint" ? a : BigInt(Math.trunc(Number(a))));
         } else if (t === "bool") {
@@ -678,15 +706,15 @@ export async function runVyrn(wasmBytes, hooks = {}) {
       const decode = (r) => {
         let out;
         if (ret === "unit") out = undefined;
-        else if (ret === "string") {
-          out = decodeString(r, field);
+        else if (ret === "string" || ret === "bytes") {
+          out = ret === "bytes" ? bytesOf(r, field).slice() : decodeString(r, field);
           // A returned String is the CALLER's, and across
           // this boundary the caller is here. The module refuses to compile a
           // lend out of an `export extern fn` — module state, a projection —
           // so the pointer is either a heap block this release reclaims or a
           // data-segment literal, whose block header of class 0
           // `__vyrn_free` ignores.
-          owned.add(Number(r) >>> 0);
+          if (r) owned.add(Number(r) >>> 0);
         } else if (ret === "bool") out = r !== 0;
         // An unsigned result is unsigned: a wasm `i32` reaches JS sign-extended,
         // and a `UInt32` over 2^31 used to come back negative because nothing
@@ -702,7 +730,9 @@ export async function runVyrn(wasmBytes, hooks = {}) {
           out = decode(raw(...call));
         } catch (e) {
           // A trap leaves the module unusable, but a `panic` the page catches
-          // does not, so the release runs on both paths.
+          // does not, so the release runs on both paths. The frames it unwound
+          // left the shadow stack's pointer where they had moved it.
+          if (sp) sp.value = top;
           release();
           throw e;
         }

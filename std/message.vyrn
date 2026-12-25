@@ -1,0 +1,172 @@
+/// An HTTP request and response: what `vyrn serve` hands `handle`, what
+/// `handle` answers, and what `fetch` answers. A body is bytes.
+///
+/// ```vyrn
+/// import { Request, Response } from "std/message"
+/// import { readFileBytes } from "std/fs"
+///
+/// fn handle(req: Request) -> Response {
+///     if req.path == "/logo.png" {
+///         return match readFileBytes("logo.png") {
+///             Ok(png) => Response.bytes(200, "image/png", png),
+///             Err(_) => Response.text(404, "text/plain", "no logo"),
+///         }
+///     }
+///     return Response.text(200, "text/plain", "hello").with("Cache-Control", "no-store")
+/// }
+/// ```
+
+import { stringFromBytes } from "std/text"
+import { assert, assertEq } from "std/assert"
+
+/// A header's name: an RFC 9110 token.
+export type HeaderName = String where isToken(value)
+
+/// A header's value: no control character but a tab, so no value ends its line
+/// and starts a header of its own.
+export type HeaderValue = String where isLine(value)
+
+/// Whether every byte of `s` is a letter, a digit or one of
+/// ``!#$%&'*+-.^_`|~``, and `s` is not empty (RFC 9110, section 5.6.2).
+fn isToken(s: String) -> Bool {
+    let marks = bytes("!#$%&'*+-.^_`|~")
+    for c in bytes(s) {
+        let word = c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122
+        if !word && !marks.any(m -> m == c) {
+            return false
+        }
+    }
+    return s != ""
+}
+
+/// Whether no byte of `s` is a control character other than a tab.
+fn isLine(s: String) -> Bool {
+    for c in bytes(s) {
+        if c < 32 && c != 9 || c == 127 {
+            return false
+        }
+    }
+    return true
+}
+
+/// Whether two header names are one: they differ in ASCII case at most.
+fn sameName(a: String, b: String) -> Bool {
+    return a.toAsciiLower() == b.toAsciiLower()
+}
+
+/// One header line of a response.
+export type Header = { export name: HeaderName, export value: HeaderValue }
+
+/// The header line `name: value`, or `None` where either is not one, as in
+/// text read off the wire.
+export fn headerOf(name: String, value: String) -> Option<Header> {
+    if isToken(name) && isLine(value) {
+        return Some(Header { name: name.copy(), value: value.copy() })
+    }
+    return None
+}
+
+/// A request. The host writes header names lower-case, one entry per name, and
+/// joins the values of a repeated name with `, ` (RFC 9110, section 5.3). A
+/// `Request` a program builds writes them lower-case too.
+export type Request = {
+    export method: String,
+    export path: String,
+    export headers: Map<String, String>,
+    export body: Array<UInt8>,
+}
+
+/// A response. `headers` holds every header line but `Content-Type`, in the
+/// order the host writes them; a name may repeat, as `Set-Cookie` does. An
+/// empty `contentType` writes no line. A server writes `Content-Length`,
+/// `Transfer-Encoding` and, outside an upgrade, `Connection` from the body it
+/// sends: it leaves a line of these names, or a second `Content-Type`, out.
+/// So a handler may answer with what `fetch` gave it.
+export type Response = {
+    export status: Int64,
+    export contentType: HeaderValue,
+    export headers: Array<Header>,
+    export body: Array<UInt8>,
+}
+
+impl Request {
+    /// The value of header `name`, in any case.
+    fn header(self, name: String) -> Option<String> {
+        return match self.headers[name.toAsciiLower()] {
+            Some(v) => Some(v.copy()),
+            None => None,
+        }
+    }
+
+    /// The body as text, or why it is not UTF-8.
+    fn bodyText(self) -> Result<String, String> {
+        return stringFromBytes(self.body)
+    }
+}
+
+impl Response {
+    /// A response whose body is the UTF-8 bytes of `body`.
+    fn text(code: Int64, contentType: HeaderValue, body: String) -> Response {
+        return Response { status: code, contentType: contentType.copy(), headers: [], body: bytes(body) }
+    }
+
+    /// A response whose body is `body`, such as a file's bytes.
+    fn bytes(code: Int64, contentType: HeaderValue, body: consume Array<UInt8>) -> Response {
+        return Response { status: code, contentType: contentType.copy(), headers: [], body: body }
+    }
+
+    /// This response with one more header line after the ones it has.
+    fn with(consume self, name: HeaderName, value: HeaderValue) -> Response {
+        let mut out = self
+        out.headers.push(Header { name: name.copy(), value: value.copy() })
+        return out
+    }
+
+    /// This response with `value` as the one header line `name`, in any case.
+    fn set(consume self, name: HeaderName, value: HeaderValue) -> Response {
+        let mut out = self
+        let mut kept: Array<Header> = []
+        let old = consume out.headers
+        for h in consume old {
+            if !sameName(h.name, name) {
+                kept.push(h)
+            }
+        }
+        out.headers = kept
+        return out.with(name, value)
+    }
+
+    /// The value of the first header line `name`, in any case.
+    fn header(self, name: String) -> Option<String> {
+        for h in self.headers {
+            if sameName(h.name, name) {
+                return Some(h.value.copy())
+            }
+        }
+        return None
+    }
+
+    /// The body as text, or why it is not UTF-8.
+    fn bodyText(self) -> Result<String, String> {
+        return stringFromBytes(self.body)
+    }
+}
+
+test "a header list repeats a name and is read in any case" {
+    let r = Response.text(200, "text/plain", "ok").with("Set-Cookie", "a=1").with("Set-Cookie", "b=2")
+    assertEq(r.headers.length, 2)
+    assertEq(r.header("set-cookie") ?? "", "a=1")
+    assertEq(r.header("etag") ?? "none", "none")
+    let one = r.set("set-cookie", "c=3")
+    assertEq(one.headers.length, 1)
+    assertEq(one.header("Set-Cookie") ?? "", "c=3")
+}
+
+test "a body is bytes, and text only where it is UTF-8" {
+    let r = Response.bytes(200, "image/png", [137, 80, 0])
+    assertEq(r.body.length, 3)
+    assert(match r.bodyText() { Ok(_) => false, Err(_) => true })
+    let q = Request { method: "POST", path: "/", headers: ["accept": "text/html"], body: bytes("caf\u{e9}") }
+    assertEq(q.bodyText() ?? "", "caf\u{e9}")
+    assertEq(q.header("Accept") ?? "", "text/html")
+}

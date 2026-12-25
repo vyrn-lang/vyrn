@@ -1,0 +1,5 @@
+an_operator_on_a_parameter_names_its_bound.vyrn:2:12: `+` on a `T` needs the bound `T: Add`
+an_operator_on_a_parameter_names_its_bound.vyrn:6:12: `%` on a `T` needs the bound `T: Rem`
+an_operator_on_a_parameter_names_its_bound.vyrn:10:12: `&` on a `T` needs the bound `T: BitAnd`
+an_operator_on_a_parameter_names_its_bound.vyrn:14:12: `<=` on a `T` needs the bound `T: Ord`
+an_operator_on_a_parameter_names_its_bound.vyrn:18:12: `-` on a `T` needs the bound `T: Neg`

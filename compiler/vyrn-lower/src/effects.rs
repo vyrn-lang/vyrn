@@ -26,6 +26,10 @@ pub use vyrn_frontend::effects::{
     atom, atoms, declared, gen_allows, gen_refusal, Call, Effect, Effects, Given, Mark, Walked,
 };
 
+/// An instance that carries a capability of the floor's: its function, the
+/// module that declares it, and its set.
+pub(crate) type Reach = (FnId, Option<vyrn_frontend::ast::Name>, Effects);
+
 /// The callee names with no effect of their own and no body to judge: a
 /// builtin row without an atom, a sum or record constructor, and a `std/mem`
 /// or `std/runtime` declaration. A resolver asks [`atom`] and its bodies first.
@@ -771,7 +775,9 @@ impl<'a> Walk<'a> {
 /// reaches; the pipeline passes it to [`vyrn_frontend::floor::decide`].
 ///
 /// A module reaches a capability when an instance declared in it does, as
-/// the placer judged it ([`crate::World::reached`]). The floor keeps its own
+/// the placer judged it ([`crate::World::reached`]), unless the instance is a
+/// library function no entry of the program reaches ([`crate::world::unreached`]):
+/// the artifact holds no code of it. The floor keeps its own
 /// carrier and line and drops the rows this does not confirm. A module-scope `let` and a `where` predicate have no instance, so
 /// they are read from the AST with [`vyrn_frontend::floor::call_carrier`].
 pub fn reaches(
@@ -824,7 +830,11 @@ pub fn reaches(
     } else {
         &world.reached
     };
-    for (module, e) in reached {
+    if reached.is_empty() {
+        return out;
+    }
+    let unreached = crate::world::unreached(program, world);
+    for (_, module, e) in reached.iter().filter(|r| !unreached.contains(&r.0)) {
         for (effect, cap) in &rows {
             if e.has(*effect) {
                 add(module.as_deref(), *cap);
@@ -834,28 +844,23 @@ pub fn reaches(
     out
 }
 
-/// Joins `e` into the set of `module` in `reached`, which holds one set per
-/// module ([`crate::World::reached`]).
-pub(crate) fn join_reach(
-    reached: &mut Vec<(Option<vyrn_frontend::ast::Name>, Effects)>,
+/// An instance's function, its module and its set, where the set holds an
+/// effect that is a capability of the floor's; `None` where it holds none.
+pub(crate) fn carrying(
+    f: FnId,
     module: &Option<vyrn_frontend::ast::Name>,
     e: Effects,
-) {
-    match reached.iter_mut().find(|(m, _)| m == module) {
-        Some((_, set)) => *set = set.join(e),
-        None => reached.push((module.clone(), e)),
-    }
+) -> Option<Reach> {
+    let carries = |x: &Effect| floor::Capability::of(*x).is_some() && e.has(*x);
+    (Effect::ALL.iter().any(carries)).then(|| (f, module.clone(), e))
 }
 
-/// Judges `program` as the placer left it and returns each instance's set, as
-/// [`crate::World::reached`] does. The placer judged before it placed, so a
+/// Judges `program` as the placer left it and returns the instances that carry
+/// a capability, as [`crate::World::reached`] does. The placer judged before it placed, so a
 /// release that only a placed row names (`World::late`) is in no judged set;
 /// this analyzes the program again, lowers it with every row, and judges every
 /// instance that builds.
-fn placed_reach(
-    program: &vyrn_frontend::ast::Program,
-    world: &crate::World,
-) -> Vec<(Option<vyrn_frontend::ast::Name>, Effects)> {
+fn placed_reach(program: &vyrn_frontend::ast::Program, world: &crate::World) -> Vec<Reach> {
     let world = crate::world::analyzed(program, world.ownership.record.clone(), false);
     let own = &world.ownership;
     let lowered = crate::lower_with(program, own);
@@ -882,11 +887,9 @@ fn placed_reach(
         &[],
         &[],
         |_, reach, _, top, _| {
-            let mut reached = Vec::new();
-            for (i, at) in insts.iter().zip(top) {
-                join_reach(&mut reached, &i.func.module, reach.effects[*at]);
-            }
-            reached
+            (insts.iter().zip(&bodies).zip(top))
+                .filter_map(|((i, b), at)| carrying(b.id?, &i.func.module, reach.effects[*at]))
+                .collect()
         },
     )
     .0
@@ -1093,8 +1096,7 @@ pub(crate) fn judge_built<R>(
     let mut impl_methods: HashMap<&str, Vec<usize>> = HashMap::new();
     for im in &program.impls {
         for m in im.methods.iter().chain(im.places.iter()) {
-            if let Some(key) = vyrn_frontend::types::type_key(&im.ty) {
-                let mangled = vyrn_frontend::types::impl_method_name(&im.protocol, &key, &m.name);
+            if let Some(mangled) = im.member(&m.name) {
                 if let Some(idx) = by_name.get(mangled.as_str()) {
                     impl_methods
                         .entry(m.name.as_str())

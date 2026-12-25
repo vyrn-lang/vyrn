@@ -1,0 +1,40 @@
+// Each clause below holds of some value, next to one in
+// clauses_that_contradict_each_other_are_warned_of.vyrn that holds of none.
+type Small = Int64 where value < 5
+type Counted = { length: Int64 }
+
+fn pick(n: Int64 where value > 3 && value < 5) -> Int64 {
+    return n
+}
+
+fn between(a: Int64 where value > 5, b: Int64 where value > a && value < 8) -> Int64 {
+    return a + b
+}
+
+// This `length` is a field, which may be negative.
+fn count(c: Counted where value.length < 0) -> Int64 {
+    return c.length
+}
+
+// The literal is past `Int64`, and in the range of the parameter's type.
+fn wide(b: UInt64 where value > 18446744073709551000) -> UInt64 {
+    return b
+}
+
+fn large(x: Small where value > 3) -> Int64 {
+    return x
+}
+
+// One case of `||` holds.
+fn either(n: Int64) -> Int64 where value > n && value < n || value == n {
+    return n
+}
+
+// `n` is another value where the call starts than where it returns.
+fn step(n: modify Int64) -> Unit where n > old(n) {
+    n = n + 1
+}
+
+fn main() -> Int64 {
+    return 0
+}

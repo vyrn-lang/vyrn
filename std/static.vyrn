@@ -17,7 +17,9 @@
 ///         }
 ///         return if problems.length > 0 { 1 } else { 0 }
 ///     }
-import { readFileBytes, writeFile, writeFileBytes } from "std/fs"
+import { createDir, readFileBytes, writeFile, writeFileBytes } from "std/fs"
+import { urlDecode } from "std/codecs"
+import { Request, Response } from "std/message"
 import { assert, assertEq } from "std/assert"
 
 /// What a file holds: the text, or the bytes of the file at a path.
@@ -41,7 +43,8 @@ export type StaticSite = {
     export stateful: Array<String>,
 }
 
-/// The file of the page at `path`.
+/// The address of the page at `path` from the site's root, without its first `/`.
+/// The file on disk has the decoded name.
 export fn staticName(path: String) -> String {
     if path == "/" {
         return "index.html"
@@ -49,15 +52,36 @@ export fn staticName(path: String) -> String {
     return path.substring(1, path.byteLength) + ".html"
 }
 
-/// The file of the data of the page at `path`.
-fn dataName(path: String) -> String {
-    let name = staticName(path)
-    return name.substring(0, name.byteLength - ".html".byteLength) + ".data.json"
-}
-
 /// The address of the page at `path` from the site's root.
 export fn staticHref(path: String) -> String {
     return "/" + staticName(path)
+}
+
+/// The file of the page at `path`, without its ending: a host decodes the address
+/// it is asked for and looks for that name. None for a path no file under the
+/// site's directory can have.
+fn stemOf(path: String) -> Option<String> {
+    if path == "/" {
+        return Some("index")
+    }
+    let whole = urlDecode(path) ?? ""
+    // A `/` that was encoded divides the decoded path once more.
+    if whole.split("/").length != path.split("/").length {
+        return None
+    }
+    let name = whole.substring(1, whole.byteLength)
+    return if isFileName(name) { Some(name) } else { None }
+}
+
+/// Whether `name` is a file under the directory it is written to: no part is
+/// empty, `.` or `..`, or holds a zero byte or the `\` that divides a path on Windows.
+fn isFileName(name: String) -> Bool {
+    for part in name.split("/") {
+        if part == "" || part == "." || part == ".." || part.contains("\\") || part.contains("\u{0}") {
+            return false
+        }
+    }
+    return true
 }
 
 /// The way from the page at `path` back to the site's root: `""` for a page at
@@ -259,7 +283,8 @@ fn linkProblems(pages: Array<PageFacts>, names: Array<String>, stateful: Array<S
             let target = if here { pages[i].path.copy() } else { pathOf(url) }
             let page = at[target] ?? 0 - 1
             if page < 0 {
-                if !names.includes(target.substring(1, target.byteLength)) {
+                let file = urlDecode(target) ?? target.copy()
+                if !names.includes(file.substring(1, file.byteLength)) {
                     out.push("\{pages[i].path}: `\{url}` leads to no page or file of the site")
                 }
                 continue
@@ -326,41 +351,78 @@ fn sitemapOf(origin: String, pages: Array<PageFacts>) -> String {
 /// The files of a site, and what is wrong with it.
 type StaticOutput = { files: Array<StaticFile>, problems: Array<String> }
 
+/// Adds `f`, which `by` makes, to `out`. A name that leaves the directory, or that
+/// another output of `made` has, is a problem and no file.
+fn put(out: modify StaticOutput, made: modify Map<String, String>, f: consume StaticFile, by: String) -> Bool {
+    if !isFileName(f.name) {
+        out.problems.push("\{by}: `\{f.name}` is no file under the site's directory")
+        return false
+    }
+    if let Some(first) = made[f.name] {
+        out.problems.push("\{by}: `\{f.name}` is written for \{first} already")
+        return false
+    }
+    made[f.name.copy()] = by.copy()
+    out.files.push(f)
+    return true
+}
+
+/// The text `answer` holds; bytes that are none are a problem of the page at `path`.
+fn textOf(answer: Response, out: modify StaticOutput, path: String) -> String {
+    match answer.bodyText() {
+        Ok(text) => {
+            return text
+        }
+        Err(why) => {
+            out.problems.push("\{path}: the answer is no text: \{why}")
+            return ""
+        }
+    }
+}
+
 fn outputOf(site: StaticSite) -> StaticOutput {
     let route = site.route
-    let mut files: Array<StaticFile> = []
-    let mut problems: Array<String> = []
+    let mut out = StaticOutput { files: [], problems: [] }
+    let mut made: Map<String, String> = [:]
     let mut pages: Array<PageFacts> = []
     for path in site.paths {
-        let doc = route(Request { method: "GET", path: path.copy(), headers: ["accept": "text/html"], body: "" })
-        if doc.status != 200 {
-            problems.push("\{path}: the page answers \{doc.status}")
+        let stem = stemOf(path) ?? ""
+        if stem == "" {
+            out.problems.push("\{path}: no file under the site's directory can have that path")
             continue
         }
-        files.push(StaticFile { name: staticName(path), body: FileText(relativeTo(doc.body, path, site.paths, "\"")) })
-        pages.push(factsOf(path, doc.body))
-        let data = route(Request { method: "GET", path: path.copy(), headers: ["accept": "application/json"], body: "" })
+        let doc = route(Request { method: "GET", path: path.copy(), headers: ["accept": "text/html"], body: [] })
+        if doc.status != 200 {
+            out.problems.push("\{path}: the page answers \{doc.status}")
+            continue
+        }
+        let html = textOf(doc, out, path)
+        if !put(out, made, StaticFile { name: stem + ".html", body: FileText(relativeTo(html, path, site.paths, "\"")) }, path) {
+            continue
+        }
+        pages.push(factsOf(path, html))
+        let data = route(Request { method: "GET", path: path.copy(), headers: ["accept": "application/json"], body: [] })
         if data.status == 200 && data.contentType == "application/json" {
-            files.push(StaticFile { name: dataName(path), body: FileText(relativeTo(data.body, path, site.paths, "\\\"")) })
+            put(out, made, StaticFile { name: stem + ".data.json", body: FileText(relativeTo(textOf(data, out, path), path, site.paths, "\\\"")) }, path)
         }
     }
     for f in site.files {
-        files.push(f.copy())
+        put(out, made, f.copy(), "files")
     }
     if let Some(origin) = site.origin {
-        files.push(StaticFile { name: "sitemap.xml", body: FileText(sitemapOf(origin, pages)) })
+        put(out, made, StaticFile { name: "sitemap.xml", body: FileText(sitemapOf(origin, pages)) }, "the sitemap")
     }
     let mut names: Array<String> = []
-    for f in files {
+    for f in out.files {
         names.push(f.name.copy())
     }
     for p in linkProblems(pages, names, site.stateful) {
-        problems.push(p.copy())
+        out.problems.push(p.copy())
     }
     for p in nameProblems(pages) {
-        problems.push(p.copy())
+        out.problems.push(p.copy())
     }
-    return StaticOutput { files: files, problems: problems }
+    return out
 }
 
 /// What [`writeStatic`] finds wrong with `site`, with nothing written.
@@ -368,15 +430,24 @@ export fn staticProblems(site: StaticSite) -> Array<String> {
     return outputOf(site).problems
 }
 
-/// Writes every page of `site`, its data and its files under `dir`, and returns
-/// what is wrong: a page that does not answer 200, a link that leads nowhere, a
-/// page without a title or a description or with another page's, a file that is
-/// empty or not written. The directories must be there.
+/// Writes every page of `site`, its data and its files under `dir`, with the
+/// directories they need, and returns what is wrong: a page that does not answer
+/// 200, a path no file can have, two outputs of one name, a link that leads
+/// nowhere, a page without a title or a description or with another page's, a file
+/// that is empty or not written.
 export fn writeStatic(site: StaticSite, dir: String) -> Array<String> {
     let made = outputOf(site)
     let mut problems = made.problems.copy()
+    let mut dirs: Map<String, String> = [:]
     for f in made.files {
-        let why = writeFileOf(f, "\{dir}/\{f.name}")
+        let to = "\{dir}/\{f.name}"
+        let parent = to.substring(0, to.lastIndexOf("/") ?? 0)
+        let unmade = match dirs[parent] {
+            Some(why) => why.copy(),
+            None => failure(createDir(parent)),
+        }
+        dirs[parent.copy()] = unmade.copy()
+        let why = if unmade == "" { writeFileOf(f, to) } else { unmade.copy() }
         if why != "" {
             problems.push("\{f.name}: \{why}")
         }
@@ -403,12 +474,51 @@ fn failure(done: Result<Bool, String>) -> String {
 }
 
 test "a path becomes a file, and climbs back to the root" {
-    assertEq(staticName("/"), "index.html")
-    assertEq(staticName("/docs/std/json"), "docs/std/json.html")
-    assertEq(dataName("/"), "index.data.json")
+    assertEq(stemOf("/") ?? "", "index")
+    assertEq(stemOf("/docs/std/json") ?? "", "docs/std/json")
+    assertEq(staticHref("/"), "/index.html")
     assertEq(staticHref("/docs"), "/docs.html")
     assertEq(staticRoot("/docs"), "")
     assertEq(staticRoot("/docs/std/json"), "../../")
+}
+
+test "a file has the decoded name of its page, and its address keeps the encoded one" {
+    assertEq(stemOf("/p/a%20b") ?? "", "p/a b")
+    assertEq(staticHref("/p/a%20b"), "/p/a%20b.html")
+    let made = outputOf(demoSite(["/", "/a", "/play", "/p/a%20b"]))
+    assertEq(String.join(made.problems, "\n"), "")
+    assertEq(made.files[6].name, "p/a b.html")
+    assertEq(made.files[7].name, "p/a b.data.json")
+    assert(match made.files[9].body {
+        FileText(xml) => xml.contains("<loc>https://x.test/s/p/a%20b.html</loc>"),
+        FileCopy(_) => false,
+    })
+}
+
+test "a path that would leave the directory is a problem and writes nothing" {
+    for path in ["/p/..%2Fq", "/p/..", "/p/%2E%2E", "/p/%2e/q", "/p/a%2Fb", "/p/..%5Cq", "/p/a%00", "/p//q", "/p/%4", "/p/%FF"] {
+        let made = outputOf(demoSite([path.copy()]))
+        assertEq(made.files.length, 2)
+        assertEq(String.join(made.problems, "\n"), "\{path}: no file under the site's directory can have that path")
+    }
+    let mut site = demoSite(["/a"])
+    site.files = [StaticFile { name: "../out.css", body: FileText("p {}") }]
+    let made = outputOf(site)
+    assertEq(made.files.length, 3)
+    assertEq(String.join(made.problems, "\n"), "files: `../out.css` is no file under the site's directory")
+}
+
+test "two outputs of one name are a problem, and the first is kept" {
+    let mut site = demoSite(["/a", "/%61"])
+    site.files = [StaticFile { name: "a.data.json", body: FileText("{}") }, StaticFile { name: "b.css", body: FileText("p {}") }, StaticFile { name: "b.css", body: FileText("q {}") }, StaticFile { name: "sitemap.xml", body: FileText("<x/>") }]
+    assertEq(String.join(outputOf(site).problems, "\n"), String.join([
+        "/%61: `a.html` is written for /a already",
+        "files: `a.data.json` is written for /a already",
+        "files: `b.css` is written for files already",
+        "the sitemap: `sitemap.xml` is written for files already",
+    ], "\n"))
+    let twice = outputOf(demoSite(["/", "/index"]))
+    assertEq(twice.problems[0], "/index: `index.html` is written for / already")
 }
 
 test "an address from the root is written from its page" {
@@ -425,26 +535,35 @@ test "an address from the root is written from its page" {
 }
 
 fn demoPage(title: String, body: String) -> Response {
-    return Response { status: 200, contentType: "text/html", body: "<!doctype html><title>\{title}</title><meta name=\"description\" content=\"About \{title}\">\{body}", vary: "", headers: [:] }
+    return Response.text(200, "text/html", "<!doctype html><title>\{title}</title><meta name=\"description\" content=\"About \{title}\">\{body}")
 }
 
 fn demoRoute(req: Request) -> Response {
     if (req.headers["accept"] ?? "") == "application/json" {
-        return Response { status: 200, contentType: "application/json", body: "{}", vary: "", headers: [:] }
+        return Response.text(200, "application/json", "{}")
     }
     if req.path == "/" {
         return demoPage("Home", "<a href=\"/a#one\">a</a><a href=\"/a.css\">s</a><a href=\"/play#c=1\">p</a>")
     }
-    if req.path == "/a" {
+    if req.path == "/index" {
+        return demoPage("Index", "")
+    }
+    if req.path == "/p/a%20b" {
+        return demoPage("P", "<a href=\"/p/a%20b\">self</a>")
+    }
+    if req.path == "/a" || req.path == "/%61" {
         return demoPage("A", "<h2 id=\"one\">One</h2><a href=\"#one\">1</a>")
     }
     if req.path == "/play" {
         return demoPage("Play", "<a href=\"/\">home</a>")
     }
+    if req.path == "/bytes" {
+        return Response.bytes(200, "text/html", [255])
+    }
     if req.path == "/bad" {
         return demoPage("A", "<a href=\"/nope\">n</a><a href=\"/a#two\">2</a><a href=\"#three\">3</a>")
     }
-    return Response { status: 404, contentType: "text/html", body: "", vary: "", headers: [:] }
+    return Response.text(404, "text/html", "")
 }
 
 fn demoSite(paths: Array<String>) -> StaticSite {
@@ -481,4 +600,9 @@ test "a site is told what is wrong with it" {
         "/bad: the page has the title of /a",
         "/bad: the page has the description of /a",
     ], "\n"))
+}
+
+test "a page whose bytes are no text is a problem" {
+    let found = outputOf(demoSite(["/bytes"])).problems
+    assert(found[0].startsWith("/bytes: the answer is no text: "))
 }

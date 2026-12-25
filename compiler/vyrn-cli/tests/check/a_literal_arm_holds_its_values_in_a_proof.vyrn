@@ -1,0 +1,17 @@
+// An arm reads as the branch `n == 0 || n == 3`, so its index check is gone
+// and its result clause is proved. `_` holds that no arm above took the value.
+fn at(xs: Array<Int64, 8>, n: Int64) -> Int64 {
+    return match n { 0 | 3 => xs[n], _ => -1 }
+}
+
+fn code(n: Int64) -> Int64 where value >= 0 && value <= 2 {
+    return match n { 0 => 1, 5 => 2, _ => 0 }
+}
+
+fn other(n: Int64) -> Int64 where value != 0 {
+    return match n { 0 => 1, _ => n }
+}
+
+fn main() -> Int64 {
+    return at([1, 2, 3, 4, 5, 6, 7, 8], 3) + code(5) + other(0)
+}

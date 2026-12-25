@@ -1,0 +1,23 @@
+<script>
+import { invalid, noted } from "std/uikit"
+import { Choice } from "std/components"
+import { Size, defaultSize, vyxCss } from theme("./ui.json")
+import { theme } from "std/theme"
+
+props {
+    label: String,
+    name: String,
+    hint: String = "",
+    error: String = "",
+    size: Size = defaultSize(),
+    required: Bool = false,
+    disabled: Bool = false,
+    choices: Array<Choice>,
+    value: String = "",
+}
+</script>
+<template>
+<Field :label="label" :name="name" :hint="hint" :error="error">
+<select class="control" :id="name" :name="name" :required="required" :disabled="disabled" :data-size="size" :aria-invalid="invalid(error)" :aria-describedby="noted(name, hint, error)"><option v-for="c in choices" :key="c.value" :value="c.value" :selected="c.value == value">{{ c.label }}</option></select>
+</Field>
+</template>

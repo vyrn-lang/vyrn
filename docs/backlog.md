@@ -7,7 +7,6 @@ Each item was checked against main at cbe254f on 2026-12-17, with `vyrn` built f
 ## Language
 
 - `for i in a..b`. Open: `for i in 0..10 { }` is refused with "expected LBrace, found `..`".
-- Literal arms and or-patterns in `match`. Open: an arm `1 | 2 => 10` is refused with "expected identifier, found `1`", and the arms after it with two more refusals.
 - Typed lambda parameters. Open: `ap((x: Int64) -> x + 1)` is refused with "expected RParen, found `:`".
 - A block lambda passed to a generic parameter. Open: `ap(x -> { let y = x * 2 return y })`, with `fn ap<R>(f: fn(Int64) -> R) -> R`, is refused with "cannot infer the return type of a block-bodied lambda passed to a generic `fn` parameter".
 - `==` on records and enums. Open: `p == q` over `type P = { a: Int64, b: String }`, and `x == B` over `type E = enum { A(Int64), B }`, are refused without an `impl Eq`. Blocked by a decision: derive `Eq` by structure, or keep it written.
@@ -27,7 +26,6 @@ Each item was checked against main at cbe254f on 2026-12-17, with `vyrn` built f
 - Refusals at column 0. Open: 257 lines of the corpus's expected output sit at column 0, against 557 with a column: `git ls-files '*.stderr' '*.err' | xargs grep -hE '^[^ ]+\.(vyrn|vyx):[0-9]+:0: ' | wc -l`. The largest group is `` `self` may not be moved out of its `release` `` (16 lines); `StoreUnderHole` is one more (`eat(consume p.xs)` then `p.xs[0] = "b"` reports at 6:0).
 - The expected side of a parse refusal prints the Rust token name. Open: "expected LBrace", "expected RParen", "expected Gt" (the `for`, typed lambda and `any P` witnesses above). The found side prints the source text. The written std parsers share the names.
 - An operator whose impl is refused adds an internal error. Open: `impl Add for V { fn add(self, o: V) -> Int64 { .. } }` and `v + v` print the impl's refusal, then "the core cannot state a comparison no impl member answers `add`" for the body that adds.
-- `fromJson` of a record with a `where` on a field. Open: `fromJson<User>(s)` over `type User = { name: String where value.byteLength >= 3 }` is refused at 0:0 with "`name` needs one identifier, and "User.name" is not one".
 - One bad `match` arm gives three refusals. Open: `Some(x) => x +,` reports at 3:23, then `=>` at 4:14 and a stray `}` at 6:1.
 - A comparison with `None` does not take its type from the other side. Open: `if f() != None`, with `fn f() -> Option<Int64>`, is refused with "cannot infer the type of `None`" at 5:15.
 - A refused `if` condition hides the typed refusals of its body. Open: in `if nope() { let y = g("s") }`, with `fn g(x: Int64)`, only `nope` is reported; the same body under `while bad2` reports its argument mismatch.
@@ -41,6 +39,9 @@ Each item was checked against main at cbe254f on 2026-12-17, with `vyrn` built f
 
 ## Lowering
 
+- A generic record with a `where` does not build where its rule is checked at run time. Open: with `type Two<T> = { a: T, n: Int64 } where n <= 3`, `let a: Two<Int64> = Two { a: 1, n: k }` passes `vyrn check`, and `vyrn run` prints "no lowering for the body of `main` the core did not state". `ctor::constructors` writes no constructor for a generic declaration.
+- A generic refinement type. Open: `type NonEmpty<T> = Array<T> where value.length > 0` is refused with "`NonEmpty` is a refinement type, so it takes no type parameter `T`", because no value could be given to it. The same constructor `ctor::constructors` does not write opens this and the row above.
+- An operator coerces no variable into a refinement operand. Open: with `type Pos = Int64 where value > 0` and `impl Mul for M { fn mul(self, k: Pos) -> M { .. } }` as `M`'s one impl, `m.mul(n)` for an `n: Int64` checks `n` at run time as any argument, and `m * n` is refused with "no `impl Mul for M` takes Int64". A literal works in both. `Checker::read_literal` is where the operand would be read; the core then has to check it where it lowers the operator.
 - The core binds a copy for each `&&` of a condition. Open: `vyrn emit-lowered` of `if a > 0 && b > 0 && a < b` writes `let @t5 = @t2` and `let @t7 = @t1`.
 
 ## One home

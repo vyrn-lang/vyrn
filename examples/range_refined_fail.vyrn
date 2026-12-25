@@ -1,0 +1,21 @@
+// The values between two `Even`s are not all even, so the call checks each one.
+
+import { print } from "std/io"
+
+type Even = Int64 where value % 2 == 0
+
+fn half(e: Even) -> Int64 {
+    return e / 2
+}
+
+fn halves(from: Even, to: Even) {
+    for i in from..to {
+        print("half of \{i}")
+        print(half(i))
+    }
+}
+
+fn main() -> Int64 {
+    halves(2, 6)
+    return 0
+}

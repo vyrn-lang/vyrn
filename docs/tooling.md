@@ -50,7 +50,8 @@ wrote with the module's `__vyrn_malloc`, which the module owns. A cancelled
 request is aborted. The embedded wasmtime and the native host speak HTTP/1.1
 over sockets, one request per connection, each on a thread of its own; a native
 binary links that client (`wasi_net.c`) only when its module imports
-`vyrn_wait.fetch`. Both speak `https://` through rustls with the `ring`
+`vyrn_wait.fetch`, and the server's sockets (`wasi_serve.c`) only when it
+imports `vyrn_wait.serve`. Both speak `https://` through rustls with the `ring`
 provider and trust the Mozilla roots of `webpki-root-certs` alone: the embedded
 wasmtime through the crate, a native binary through rustls-ffi's static
 library, which `vyrn` carries. On Windows that binary links the static C
@@ -93,38 +94,124 @@ Compiles the file and runs it. Arguments after the file reach the program's
 `args()`. The process exits with `main`'s return value once every task has
 ended; a trap prints one `error: ...` line on stderr and exits 1.
 
-`vyrn run --profile [file] [args...]` prints to stderr the operations the guest
-executed, the blocks it made, freed and held live at its peak, the lines of the
-root file that made the most bytes, heaviest first, and the functions that
-executed the most operations, with their calls and operations per call. A call
-into a function of another file counts at the calling line. The operations are
-counted as wasmtime's fuel meter counts them, less the instrument's own: the
-sum of the function rows equals the fuel `_start` spends in a plain run
-(`VYRN_FUEL=<file>` appends that fuel to a file). `memory.copy` and `memory.fill`
-cost one operation per byte, as in the meter. `VYRN_BUILD_PROFILE=1` adds the
-compile phases and the `lines read` row. The flag counts only before the file,
-so a program can take its own `--profile`.
+`vyrn run --profile [file] [args...]` and `vyrn run --profile=time [file]
+[args...]` also measure the run: see [`vyrn profile`](#vyrn-profile-file). The
+flag counts only before the file, so a program can take its own `--profile`.
+`VYRN_FUEL=<file>` appends the fuel `_start` spent to a file.
+`VYRN_BUILD_PROFILE=1` prints the time of each compile phase.
+
+### `vyrn profile [file]`
+
+Answers questions about the last measured run of a file, without running it
+again. Two flags of `run`, `test`, `serve` and `dev` make the measurement and
+save it; `run` and `test` also print its report to stderr:
+
+- `--profile` counts, on an audited build with counters (`docs/memory.md`):
+  the wasm operations, the calls, and the heap blocks and bytes made, per call
+  path. A program that reads the same input gives the same counts on every
+  machine, so two runs compare without noise.
+- `--profile=time` samples the wall time of the module a plain run executes,
+  once a millisecond. Time in a host call, such as a read of a file or a write
+  to a socket, is the row `(host)` under the function that made the call. Time
+  in which every task waits, as at an awaited `sleep`, is in no row. A sample
+  lands at a function's entry or a loop's head, so its line stands for the
+  code that led there.
 
 ```
-run: 18,495,784 operations; 1,334 blocks, 1,395,504 bytes; 1,334 freed; peak live 335,896 bytes; live at exit 0
+$ vyrn run --profile examples/knucleotide.vyrn < examples/knucleotide.stdin
+run: 16,268,104 operations; 197,786 calls; 1,141 blocks; 1,403,632 bytes; 1,141 freed; peak live bytes 337,960; live blocks at exit 0
 
-line  function         blocks          bytes         live  what
-  88  countKmers          153      1,331,584            0  grows tally(..)
-  67  thirdSequence       587         22,696            0  enters toUpper(..) in std/strings
+operations   self  with callees          calls  blocks  bytes  function
+ 6,080,526  37.4%     6,080,526  37.4%  68,741       0      0  runtime$mapSlotI64
+ 3,205,599  19.7%    14,562,825  89.5%       7       0      0  countKmers
+...
 
-function                  calls       operations       per call
-runtime$mapSlotI64       68,741        6,277,886             91
-countKmers                    7        3,380,670        482,952
-runtime$mapPut           33,762        1,688,100             50
+    bytes  blocks  freed  line
+1,331,584     153    153  examples/knucleotide.vyrn:60  countKmers  `tally(..)` may allocate when it outgrows its capacity
+...
+
+operations          call tree
+16,268,104  100.0%  _start
+16,267,929  100.0%    main
+12,249,660   75.3%      countOf
+12,244,284   75.3%        countKmers
+...
 ```
 
-The run is an audited build with a counter per source line and per function
-(`docs/memory.md`). It costs time: on `binarytrees` at order 16 the run took 2.6
-times as long as a plain one, on `nbody` at three million steps 1.1 times.
-It saves the counts for `vyrn why --cost` under `~/.vyrn/cache/profile`
-(`VYRN_PROFILE_DIR` overrides), one file per root.
-`VYRN_PROFILE=1` builds the same module for any command that emits wasm, such
-as `vyrn build --target wasm`.
+`self` is what a function's own body did, and `with callees` adds what it
+called. The tree leaves out the paths under one percent. A recursive call
+counts at the function's first place on the path, so recursion adds no depth.
+Under `vyrn test`, each test is a root of the tree under its name, and a test
+that fails is still measured. A program that traps is measured up to the trap. A measured
+run starts no `std/par` workers: each job runs on the calling thread, so its work
+is in the tree.
+
+A server's profile is on disk while it answers, under `vyrn serve`, `vyrn dev`
+and `vyrn run`, so `vyrn profile` in another terminal reports every request so
+far:
+
+```
+$ vyrn serve --profile=time app.vyrn
+serving app.vyrn on http://localhost:8080
+profiling: `vyrn profile app.vyrn` answers while this runs
+```
+
+Its `run` line counts the `requests`: the connections the server took, each of
+which carries one. The server is `std/serve` and runs in the program, so its
+functions and those of `std/http1` are rows beside `handle`. The time in which
+the server waits for a request is in no row. A row under `live` that grows with
+the requests is a leak. The server saves when it next waits, and rests 19 times
+as long as a save took before the next, so a report can miss the last few
+milliseconds. Each `vyrn dev` build starts a new profile, and `vyrn dev`
+measures the server only, not the client in the browser. A profile measures one
+instance, so `--workers` is refused beside it. On a request of 2.2 ms, sampling
+adds 0.1 ms and counting 2.7 ms (medians of 1,000 requests, best of 3 on 4
+cores).
+
+| Question | Command |
+|---|---|
+| The report again | `vyrn profile app.vyrn` |
+| Ranked by another metric | `--by bytes`; a wrong name lists the ones the run has |
+| One function: callers, callees, lines | `--function countKmers` |
+| More or fewer rows | `--rows 30` |
+| All of it, for a script or an agent | `--json` |
+| What changed since an earlier run | `--compare before.json`, a file `--json` wrote |
+| A flame graph | `-o app.cpuprofile` (time) or `-o app.heapprofile` (bytes), which VS Code and Chrome's DevTools open |
+
+The JSON lists its `metrics`, each with its unit and what it means; then
+`functions`, `paths` (each a function, the path that called it and its own
+values) and `lines`. A value that is absent is 0.
+
+A count and a time of the same source, imports and arguments share one saved
+run, so one `vyrn profile` answers both. When the source changed since, the
+command says so on stderr and answers from the old run. Runs are saved one
+file per root under `~/.vyrn/cache/profile` (`VYRN_PROFILE_DIR` overrides).
+`vyrn why --cost` and the editor read the same file.
+
+The operations are counted as wasmtime's fuel meter counts them, less the
+instrument's own, so they equal the fuel of a plain run. `memory.copy` and
+`memory.fill` cost one operation per byte, as in the meter. Counting costs
+time per call: `binarytrees` at order 18, with 341 million calls, takes 3.9
+times as long as a plain run, and `nbody` at eight million steps 1.4 times.
+Sampling them takes 1.0 and 1.15 times (best of 3 on 4 cores). `VYRN_PROFILE=1`
+builds the counting module for any command that emits wasm, such as
+`vyrn build --target wasm`.
+
+A native binary has no instrument of its own. Its counts are those of
+`--profile`, because it is the same module. Its time is not quite that of
+`--profile=time`: clang optimizes the module again, so of five benchmarks two
+kept their hottest function and `binarytrees` spent 37% in `malloc`, not 11%. To
+sample the binary itself, such as a native server under load, build it with
+Vyrn's names and give it to the system's profiler, such as `perf`, VTune or
+Instruments:
+
+```
+$ VYRN_WASM_NAMES=1 VYRN_DEBUG_SYMBOLS=1 vyrn build app.vyrn
+$ perf record --call-graph dwarf ./app && perf report
+```
+
+A function `f` is `w2c_prog_f` there. Without `VYRN_DEBUG_SYMBOLS`, clang's
+inlining hides most functions in `_start`.
 
 ### `vyrn check [file]`
 
@@ -167,11 +254,14 @@ With `--target wasm` (or `wasm32-wasi`), writes the module (default
 Without it, writes a native executable (default `<stem>`, `<stem>.exe` on
 Windows). The route is the same module through `wasm2c`, compiled by clang
 with the C WASI host (`compiler/vyrn-codegen/src/wasi_host.c`) and wabt's
-`wasm-rt`. The intermediate files stay beside the output for inspection:
-`<out>.wasm`, `<out>.w2c.c`, `<out>.w2c.h`, `<out>.host.c`. Only
-`<out>.w2c.c` compiles on a repeat build: the precompiled header and the
-runtime and host objects come from `~/.vyrn/cache/native`, which the first
-build of a toolchain fills (about as slow as a build was before the cache).
+`wasm-rt`. The module stays beside the output as `<out>.wasm`.
+
+A repeat build compiles only what changed. The precompiled header, the
+runtime objects and each program's objects come from `~/.vyrn/cache/native`.
+A module built before only links. A module of 128 KiB or more compiles in
+parts, in parallel, and an edit compiles only the parts whose C it changes. A
+longer string or an added function moves addresses and function numbers, so
+it changes most parts.
 
 Every native build passes `-O2 -ffp-contract=off`: contraction into FMA would
 change float bits. On macOS it also passes `-mmacosx-version-min` with
@@ -236,10 +326,27 @@ Runs the root file's `bench "name" { ... }` blocks in declaration order.
 
 ### `vyrn serve [file] [--port N] [--workers N]`
 
-An HTTP/1.1 host on `std::net` that calls the file's
-`fn handle(req: Request) -> Response`. The default port is 8080. `Request` and
-`Response` are prelude records, so `handle` is an ordinary function that tests
-and `main` can call.
+Serves the file's `fn handle(req: Request) -> Response` over HTTP/1.1 on
+`127.0.0.1`. The default port is 8080, and `--port 0` takes a free one. The
+line `listening on http://127.0.0.1:8080` on stderr names it. `Request` and
+`Response` are records of `std/message`, so `handle` is an ordinary function that
+tests and `main` can call. A body crosses as bytes both ways.
+
+The server is `std/serve`, which runs in the program: it reads the requests,
+calls `handle` and writes the answers, and the host only moves bytes on
+sockets. So these answer alike:
+
+- `vyrn serve app.vyrn`, and `vyrn dev`.
+- A file with a `handle` and no `main`: `vyrn run app.vyrn --port 8080` serves
+  it, and `vyrn build app.vyrn -o app` makes a native server, run as
+  `./app --port 8080 --host 0.0.0.0`.
+- A `main` that ends with `return await serve(handle, Listen { host, port })`
+  or `return await serveArgs(handle)`, which reads `--port` and `--host`
+  (`std/serve`).
+
+On a loopback address the server refuses a request whose `Host` or `Origin`
+names another site (403), so no page elsewhere reaches a server on this
+machine. On any other address it answers every `Host`.
 
 Without `--workers`, one instance answers every request, so module state
 needs no locking. A `handle` that does not wait runs each request to its end
@@ -248,7 +355,8 @@ that instance: the request parks at its first `await`, the next request,
 due timer or arrived reply to a `fetch` runs, and each response goes to its own
 connection when its task ends. So module state may change at an `await` between requests: a request
 that read a global before it waited may find another request's write after
-it. A stream answer is written to its end before anything else runs.
+it. A stream answer waits for each write, so other requests run between two
+frames.
 
 A trap inside `handle` is logged and answered with a 500 for its own request,
 and the requests its task sent are aborted; the requests parked beside it run
@@ -256,7 +364,7 @@ on, on the same instance. The call stack and
 region nesting return to their state before the call that trapped. Module
 state keeps what the handler wrote, and heap blocks it held leak.
 
-`--workers N` runs `handle` on N threads, each with its own instance, which
+`--workers N`, of `vyrn serve` and `vyrn dev` alone, runs `handle` on N threads, each with its own instance, which
 interleaves its own waiting requests as the one instance does; an idle worker
 takes the next connection. Startup refuses it, naming the call path, if `handle` reaches module
 state transitively, through a call or a function value. Printing and file I/O do not block workers; each output
@@ -548,7 +656,9 @@ pin.
 - `~/.vyrn/cache/native/<key>/`: the precompiled header and the objects of the
   native route that no program changes, for one clang, wasm2c, simde and flag
   set. A program that sends requests adds rustls-ffi's static library, its
-  header, and the objects of the client and of its roots. Safe to delete; the next `vyrn build` refills it.
+  header, and the objects of the client and of its roots. The programs' objects
+  keep to 256 MB, least recently used first, and a directory no build uses for
+  seven days is removed. Safe to delete; the next `vyrn build` refills it.
 - `~/.vyrn/tools/<sha>/`: downloaded toolchain archives.
 
 Commands:
@@ -692,7 +802,7 @@ client highlights it. In the `full` style a row is a few plain words, such as `c
 or `index checked`, and the tooltip holds each row of `vyrn why --cost` in
 Markdown, with the full reason and the loops around it.
 
-If the document's last `vyrn run --profile` ran the same source and imports as
+If the document's last run under `--profile` ran the same source and imports as
 the buffer, each hint also reads the blocks that run made there
 (`allocates String`, a middle dot, `171 blocks`; in the compact style a last
 glyph with the count), and the request
@@ -808,12 +918,17 @@ The command "Vyrn: Show Goals" opens a panel beside the editor, as Lean's
 infoview, that shows what `vyrn/goals` answers at the cursor and follows the
 cursor as it moves.
 
-CodeLenses: Run and Profile over `fn main`; Run test over each `test` block
-and Run all tests over the first; the same pair for `bench` blocks; Run dev
+CodeLenses: Run, Profile and Memory over `fn main`; Run test over each `test`
+block and Run all tests, Profile tests and Test memory over the first; the same
+run pair for `bench` blocks; Run dev
 server over a root module that imports `rpcServer`. Each runs `vyrn` in a shared
-terminal named `vyrn`. The server adds a lens above each function that the
-last profile counted, and one above each theorem that says whether it is proved;
-a click on it runs `vyrn why --axioms`, which prints the axioms it rests on.
+terminal named `vyrn`. Profile samples the run's time and Memory records its
+blocks; each then opens the run in VS Code's own profile viewer, as a table
+whose rows open the source, and as a flame graph with the extension
+`ms-vscode.vscode-js-profile-flame`. The server adds a lens above each function that the
+last profile counted (see above), and one above each theorem that says whether
+it is proved; a click on it runs `vyrn why --axioms`, which prints the axioms it
+rests on.
 
 Settings:
 
@@ -844,6 +959,9 @@ a dependency.
   promise of the result, settled when its task ends.
 - `vyrn-dom.js`: applies the patch stream `std/html` computes in wasm.
 - `vyrn-nav.js`: soft navigation between server-rendered pages.
+- `vyrn-ui.js`: keys for `role="tablist"` and `role="menu"`, copy buttons (`data-copy`),
+  the current section (`data-spy`) and a choice kept on `<html>` (`data-cycle`), for
+  `std/components` and any markup that states the same.
 - `vyrn-rpc.js`, `vyrn-query.js`: the client halves of `std/rpc` and page data.
 
 `web/build.ps1` builds the demo modules.
@@ -880,7 +998,7 @@ editors: one answers the colours and the cursor, one checks and compiles, so a
 slow check delays neither. A call has 15 seconds; past them its worker is ended
 and the next call starts another. `play-runner.js`, a worker per run, runs the
 compiled program with `web/wasi-min.js` and is ended after 5 seconds.
-Every entry point but `play_tokens` also takes the project: the path of the
+Every entry point but `play_tokens` and `play_tests` also takes the project: the path of the
 tab being read and every tab's text by path, so a relative import or a
 generator's read resolves to a tab, and a missing one reports
 `module not found`. `std/` is embedded at build time.
@@ -905,6 +1023,26 @@ standard input in `stdin.txt`. A template of one file opens as a file, a larger
 one as a folder. Every one is a corpus root, and
 `site/test/playtemplates.test.mjs` compiles each with `play.wasm`.
 
+The editor's commands are rows of `COMMANDS` in `site/public/play-edit.js`,
+which the keys, the toolbar buttons and the help panel read:
+
+| Command | Keys | What answers |
+| --- | --- | --- |
+| Run | Shift+F10 | `play_compile` |
+| Run the file's tests | Shift+F9 | `play_tests` lists the `test` blocks, `play_test` compiles them to one module with an export for each. The Tests pane shows each with its state |
+| Format | Shift+Alt+F | `play_format`, the text `vyrn fmt` writes. It is one step of the editor's undo |
+| Go to definition | F12, Ctrl+click | `play_definition`. A declaration of `std/` opens in a read-only tab, which the project does not hold |
+| Rename | F2 | `play_rename`, the edits `vyrn-lsp` makes, in every `.vyrn` tab |
+| Complete | Ctrl+Space | `play_complete` |
+
+The Proof and cost pane shows `play_why`: the rows of `vyrn why --cost` for each
+function, the proof of each check the compiler removed, and at the cursor the
+goal of the proof step it is on. It leaves out the inferred contracts and the
+`trap-free` summary, which are proved over every body the program links and take
+13 seconds in a browser.
+A test that calls a generator runs under `vyrn test` only, and a rename does not
+edit a `.vyx` tab.
+
 It is outside the workspace, and the build must run from its own directory,
 because `.cargo/config.toml` there sets the linker's stack size:
 
@@ -926,7 +1064,6 @@ them, and refuses a link that leads nowhere and two pages with one title or
 description.
 
 ```
-mkdir -p out/docs/std out/guide out/web out/tooling out/explore
 python3 scripts/site-history.py > site/data/history.json
 python3 scripts/site-demo.py --vyrn compiler/target/release/vyrn > site/data/demo.json
 compiler/target/release/vyrn run site/export.vyrn out
@@ -934,9 +1071,8 @@ node scripts/site-cards.mjs out
 node --test "site/test/*.test.mjs"
 ```
 
-The export cannot create directories or spawn processes, so the caller makes
-the directories and the scripts record `history.json` and `demo.json`; the
-export refuses to publish without them. `site/release.txt` holds the newest
+The export cannot spawn processes, so the scripts record `history.json` and
+`demo.json`; the export refuses to publish without them. `site/release.txt` holds the newest
 published tag. The node tests serve `out/` under a path prefix and fetch every
 page and link.
 
@@ -958,7 +1094,7 @@ A shared link shows a picture of its page. `site/app/card.vyrn` holds one record
 per page, `Card`, and writes the page's social tags and the picture's markup
 from it. The export writes every card to `out/cards.html`, and
 `scripts/site-cards.mjs` turns that page into `out/cards/<page>.jpg` with Chrome
-and deletes it. `CHROME` names the browser when `google-chrome` is not on `PATH`.
+and deletes it. `CHROME` names the browser when it is not at a usual place.
 
 `site.yml` runs this on every pull request, plus `vyrn test` over each site
 module, `vyrn run site/markup.vyrn` (the template hints) and `vyrn fmt --check`.

@@ -7,6 +7,8 @@
 
 use crate::common;
 use crate::serving;
+use vyrn_cli::wasmrun::custom_section;
+use vyrn_lower::profile::Profile;
 
 use std::io::{Read, Write};
 use std::net::TcpStream;
@@ -25,16 +27,17 @@ fn main() -> Int64 {
 fn handle(req: Request) -> Response {
     hits = hits + 1
     if req.path == "/health" {
-        return Response { status: 200, contentType: "text/plain", body: "ok", vary: "", headers: [:] }
+        return Response.text(200, "text/plain", "ok")
     }
     if req.path == "/boom" {
         let z = hits - hits
         let bad = hits / z
-        return Response { status: 200, contentType: "text/plain", body: bad.toString(), vary: "", headers: [:] }
+        return Response.text(200, "text/plain", bad.toString())
     }
-    return Response { status: 200, contentType: "text/plain", body: "hits=\{hits.toString()}", vary: "", headers: [:] }
+    return Response.text(200, "text/plain", "hits=\{hits.toString()}")
 }
 import { print } from "std/io"
+import { Request, Response } from "std/message"
 "#;
 
 /// A running `vyrn serve` child plus drained stdout/stderr buffers. Dropping
@@ -45,7 +48,7 @@ struct Serve {
     stdout: Arc<Mutex<String>>,
     stderr: Arc<Mutex<String>>,
     // Kept alive for the process's lifetime.
-    _file: TempFile,
+    _files: Vec<TempFile>,
 }
 
 /// A temp file that deletes itself on drop.
@@ -88,18 +91,42 @@ fn wait_for(acc: &Arc<Mutex<String>>, needle: &str, timeout: Duration) -> String
 
 fn start_server_on(src: &str, extra: &[&str]) -> Serve {
     let file = write_temp_source(src);
-    let path = file.path.clone();
+    let mut cmd = common::vyrn();
+    cmd.arg("serve").arg(&file.path).args(extra);
+    listening(&mut cmd, vec![file])
+}
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_vyrn"))
-        .arg("serve")
-        .arg(&path)
-        .arg("--port")
-        .arg("0")
-        .args(extra)
+/// The two hosts of a program whose root has a `handle` and no `main`: `vyrn serve`, and
+/// the native binary `vyrn build` makes of it.
+fn servers(src: &str) -> [Serve; 2] {
+    let file = write_temp_source(src);
+    let exe = TempFile {
+        path: file.path.with_extension(std::env::consts::EXE_EXTENSION),
+    };
+    let built = common::vyrn()
+        .arg("build")
+        .arg(&file.path)
+        .arg("-o")
+        .arg(&exe.path)
+        .output()
+        .expect("run vyrn build");
+    let said = String::from_utf8_lossy(&built.stderr);
+    assert!(built.status.success(), "{said}");
+    let mut native = Command::new(&exe.path);
+    [
+        start_server_on(src, &[]),
+        listening(&mut native, vec![file, exe]),
+    ]
+}
+
+/// Starts `cmd` on a free port and waits until it listens.
+fn listening(cmd: &mut Command, files: Vec<TempFile>) -> Serve {
+    let mut child = cmd
+        .args(["--port", "0"])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .expect("spawn vyrn serve");
+        .expect("spawn the server");
 
     let stdout = serving::drain(child.stdout.take().unwrap());
     let stderr = serving::drain(child.stderr.take().unwrap());
@@ -112,7 +139,7 @@ fn start_server_on(src: &str, extra: &[&str]) -> Serve {
         server: serving::Server { child, port },
         stdout: out,
         stderr: err,
-        _file: file,
+        _files: files,
     }
 }
 
@@ -138,6 +165,45 @@ fn get(port: u16, path: &str) -> (String, String) {
         port,
         &format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"),
     )
+}
+
+/// A server that answers a request's bytes reversed, and its cookies apart.
+const BYTES_SRC: &str = r#"
+fn handle(req: Request) -> Response {
+    let mut back: Array<UInt8> = []
+    let mut i = req.body.length
+    while i > 0 {
+        i = i - 1
+        back.push(req.body[i])
+    }
+    return Response.bytes(200, "application/octet-stream", back)
+        .with("Set-Cookie", "a=1")
+        .with("Set-Cookie", "b=2")
+}
+import { Request, Response } from "std/message"
+"#;
+
+/// A body crosses both ways as bytes, NUL and invalid UTF-8 included, and a
+/// repeated header name keeps its lines.
+#[test]
+fn a_body_is_bytes_and_a_header_repeats() {
+    for s in servers(BYTES_SRC) {
+        let mut stream = TcpStream::connect(("127.0.0.1", s.server.port)).expect("connect");
+        stream
+            .write_all(
+                b"POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 4\r\n\r\n\x00\x89P\xff",
+            )
+            .expect("write request");
+        let mut got = Vec::new();
+        stream.read_to_end(&mut got).expect("read response");
+        let text = String::from_utf8_lossy(&got).to_string();
+        assert!(got.ends_with(b"\r\n\r\n\xffP\x89\x00"), "{text}");
+        assert!(text.contains("\r\nContent-Length: 4\r\n"), "{text}");
+        assert!(
+            text.contains("\r\nSet-Cookie: a=1\r\nSet-Cookie: b=2\r\n"),
+            "{text}"
+        );
+    }
 }
 
 #[test]
@@ -167,8 +233,9 @@ export fn handle<T>(x: consume T) -> T { return x }
     let src = r#"
 import { twice } from "./LIB"
 fn handle(req: Request) -> Response {
-    return Response { status: 200, contentType: "text/plain", body: "\{twice(2)}", vary: "", headers: [:] }
+    return Response.text(200, "text/plain", "\{twice(2)}")
 }
+import { Request, Response } from "std/message"
 "#;
     let s = start_server_on(&src.replace("LIB", &lib), &[]);
     assert_eq!(get(s.server.port, "/").1, "4");
@@ -200,8 +267,7 @@ fn handler_trap_yields_500_and_server_survives() {
 /// Each `/deep` overflows the stack, and the instance answers after it.
 #[test]
 fn trapped_requests_give_back_their_stack_and_regions() {
-    let s = start_server_on(
-        r#"
+    let src = r#"
 fn down(n: Int64, boom: Bool) -> Int64 {
     if n == 0 {
         region {
@@ -219,28 +285,29 @@ fn deeper(n: Int64) -> Int64 {
 fn handle(req: Request) -> Response {
     let n = if req.path == "/overflow" { deeper(0) } else { 300 }
     let got = down(n, req.path == "/trap")
-    return Response { status: 200, contentType: "text/plain", body: got.toString(), vary: "", headers: [:] }
+    return Response.text(200, "text/plain", got.toString())
 }
 import { panic } from "std/assert"
-"#,
-        &[],
-    );
-    for _ in 0..65 {
-        let (status, _) = get(s.server.port, "/trap");
-        assert_eq!(status, "HTTP/1.1 500 Internal Server Error");
+import { Request, Response } from "std/message"
+"#;
+    for s in servers(src) {
+        for _ in 0..65 {
+            let (status, _) = get(s.server.port, "/trap");
+            assert_eq!(status, "HTTP/1.1 500 Internal Server Error");
+        }
+        for _ in 0..3 {
+            let (status, _) = get(s.server.port, "/overflow");
+            assert_eq!(status, "HTTP/1.1 500 Internal Server Error");
+        }
+        let (status, body) = get(s.server.port, "/deep");
+        let err = s.stderr.lock().unwrap().clone();
+        assert_eq!(status, "HTTP/1.1 200 OK", "stderr:\n{err}");
+        assert_eq!(body, "300");
+        assert!(
+            err.contains(vyrn_frontend::trap::STACK_EXHAUSTED),
+            "stderr:\n{err}"
+        );
     }
-    for _ in 0..3 {
-        let (status, _) = get(s.server.port, "/overflow");
-        assert_eq!(status, "HTTP/1.1 500 Internal Server Error");
-    }
-    let (status, body) = get(s.server.port, "/deep");
-    let err = s.stderr.lock().unwrap().clone();
-    assert_eq!(status, "HTTP/1.1 200 OK", "stderr:\n{err}");
-    assert_eq!(body, "300");
-    assert!(
-        err.contains(vyrn_frontend::trap::STACK_EXHAUSTED),
-        "stderr:\n{err}"
-    );
 }
 
 #[test]
@@ -254,6 +321,44 @@ fn garbage_request_yields_400_without_reaching_vyrn() {
         status, "HTTP/1.1 200 OK",
         "server survived the garbage request"
     );
+}
+
+/// `vyrn run` of a root with a `handle` and no `main` is the server itself, and a port in
+/// use ends it with a line that says so.
+#[test]
+fn a_root_with_a_handle_alone_runs_as_a_server() {
+    let file = write_temp_source(BYTES_SRC);
+    let run = || {
+        let mut cmd = common::vyrn();
+        cmd.arg("run").arg(&file.path);
+        cmd
+    };
+    let s = listening(&mut run(), Vec::new());
+    let (status, _) = get(s.server.port, "/");
+    assert_eq!(status, "HTTP/1.1 200 OK");
+    let second = run()
+        .args(["--port", &s.server.port.to_string()])
+        .output()
+        .expect("run vyrn");
+    assert_eq!(second.status.code(), Some(1));
+    let said = String::from_utf8_lossy(&second.stderr);
+    assert!(
+        said.contains("error: cannot listen on 127.0.0.1:"),
+        "{said}"
+    );
+}
+
+/// A body past the server's limit is refused from its header, before it is read.
+#[test]
+fn an_oversized_body_yields_413() {
+    let s = start_server();
+    let (status, _) = request(
+        s.server.port,
+        "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 99999999999\r\n\r\nabc",
+    );
+    assert_eq!(status, "HTTP/1.1 413 Content Too Large");
+    let (status, _) = get(s.server.port, "/health");
+    assert_eq!(status, "HTTP/1.1 200 OK", "server survived the request");
 }
 
 #[test]
@@ -300,11 +405,12 @@ fn main() -> Int64 {
 
 fn handle(req: Request) -> Response {
     if req.path == "/fib" {
-        return Response { status: 200, contentType: "text/plain", body: fib(20).toString(), vary: "", headers: [:] }
+        return Response.text(200, "text/plain", fib(20).toString())
     }
-    return Response { status: 200, contentType: "text/plain", body: "echo:\{req.path}", vary: "", headers: [:] }
+    return Response.text(200, "text/plain", "echo:\{req.path}")
 }
 import { print } from "std/io"
+import { Request, Response } from "std/message"
 "#;
 
 #[test]
@@ -349,12 +455,13 @@ fn workers_survive_a_trap_and_keep_serving() {
         r#"
 fn handle(req: Request) -> Response {
     if req.path == "/boom" {
-        let n = req.body.byteLength
+        let n = req.body.length
         let z = n - n
-        return Response { status: 200, contentType: "text/plain", body: (n / z).toString(), vary: "", headers: [:] }
+        return Response.text(200, "text/plain", (n / z).toString())
     }
-    return Response { status: 200, contentType: "text/plain", body: "ok", vary: "", headers: [:] }
+    return Response.text(200, "text/plain", "ok")
 }
+import { Request, Response } from "std/message"
 "#,
         &["--workers", "2"],
     );
@@ -382,8 +489,9 @@ fn bump() -> Int64 {
 }
 
 fn handle(req: Request) -> Response {
-    return Response { status: 200, contentType: "text/plain", body: bump().toString(), vary: "", headers: [:] }
+    return Response.text(200, "text/plain", bump().toString())
 }
+import { Request, Response } from "std/message"
 "#;
     let err = workers_refusal(src);
     assert!(
@@ -411,8 +519,9 @@ fn apply(f: fn(Int64) -> Int64, x: Int64) -> Int64 {
 }
 
 fn handle(req: Request) -> Response {
-    return Response { status: 200, contentType: "text/plain", body: apply(bump, 1).toString(), vary: "", headers: [:] }
+    return Response.text(200, "text/plain", apply(bump, 1).toString())
 }
+import { Request, Response } from "std/message"
 "#;
     let err = workers_refusal(src);
     assert!(
@@ -451,8 +560,9 @@ export fn base() -> Int64 { return hits }
 let mut hits: Int64 = 0
 fn handle(req: Request) -> Response {
     hits = hits + base()
-    return Response { status: 200, contentType: "text/plain", body: hits.toString(), vary: "", headers: [:] }
+    return Response.text(200, "text/plain", hits.toString())
 }
+import { Request, Response } from "std/message"
 "#;
     std::fs::write(dir.join("srv.vyrn"), src).expect("write the server");
     let out = Command::new(env!("CARGO_BIN_EXE_vyrn"))
@@ -488,10 +598,11 @@ fn handle(req: Request) -> Response {
     if req.path == "/cond" {
         // What `mount` hands back for a matched `If-None-Match`: the validators
         // stay, the body and the media type go.
-        return Response { status: 304, contentType: "", body: "", vary: "Accept", headers: ["ETag": "\"abc\"", "Cache-Control": "max-age=60"] }
+        return Response.text(304, "", "").with("Vary", "Accept").with("ETag", "\"abc\"").with("Cache-Control", "max-age=60")
     }
-    return Response { status: 200, contentType: "text/plain", body: "ok", vary: "", headers: ["ETag": "\"abc\"", "Cache-Control": "max-age=60"] }
+    return Response.text(200, "text/plain", "ok").with("ETag", "\"abc\"").with("Cache-Control", "max-age=60")
 }
+import { Request, Response } from "std/message"
 "#;
 
 #[test]
@@ -550,6 +661,7 @@ fn request_raw(port: u16, raw: &str) -> (String, String) {
 // ("slots: handle is not alive") once the release has freed it.
 const SSE_SRC: &str = r#"
 import { Cursor, cursorGet, cursorSet, unfold } from "std/stream"
+import { serveStream } from "std/answer"
 
 let mut steps: Int64 = 0
 let mut saved: Cursor = Cursor { slot: 0 - 1, gen: 0 }
@@ -589,25 +701,54 @@ fn silent(c: Cursor) -> Option<String> {
 fn handle(req: Request) -> Response {
     if req.path == "/live" {
         serveStream(unfold(0, tick))
-        return Response { status: 200, contentType: "text/event-stream", body: "retry: 500\n\n", vary: "", headers: [:] }
+        return Response.text(200, "text/event-stream", "retry: 500\n\n")
     }
     if req.path == "/mapped" {
         serveStream(unfold(0, nums).map(frame))
-        return Response { status: 200, contentType: "text/event-stream", body: "retry: 500\n\n", vary: "", headers: [:] }
+        return Response.text(200, "text/event-stream", "retry: 500\n\n")
     }
     if req.path == "/empty" {
         serveStream(unfold(0, silent))
-        return Response { status: 200, contentType: "text/event-stream", body: "retry: 500\n\n", vary: "", headers: [:] }
+        return Response.text(200, "text/event-stream", "retry: 500\n\n")
     }
     if req.path == "/steps" {
-        return Response { status: 200, contentType: "text/plain", body: "\{steps}", vary: "", headers: [:] }
+        return Response.text(200, "text/plain", "\{steps}")
     }
     if req.path == "/probe" {
-        return Response { status: 200, contentType: "text/plain", body: "\{cursorGet(saved)}", vary: "", headers: [:] }
+        return Response.text(200, "text/plain", "\{cursorGet(saved)}")
     }
-    return Response { status: 404, contentType: "text/plain", body: "no", vary: "", headers: [:] }
+    return Response.text(404, "text/plain", "no")
 }
+import { Request, Response } from "std/message"
 "#;
+
+/// Waits until the count at `/steps` stands still, which is when the server found
+/// the client gone: other requests are answered between two frames, so the
+/// first answer may still be on its way up.
+fn production_stops(port: u16) {
+    let steps = || {
+        let (status, n) = get(port, "/steps");
+        assert_eq!(
+            status, "HTTP/1.1 200 OK",
+            "the server survived the disconnect"
+        );
+        n
+    };
+    let start = Instant::now();
+    let mut last = steps();
+    loop {
+        std::thread::sleep(Duration::from_millis(300));
+        let now = steps();
+        if now == last {
+            return;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "the producer kept running after the client went away ({last} -> {now})"
+        );
+        last = now;
+    }
+}
 
 /// Opens `path`, reads until `want` bytes have arrived or the read deadline
 /// passes, and returns the connection still open. The deadline keeps an endless
@@ -636,35 +777,36 @@ fn open_stream(port: u16, path: &str, want: usize) -> (TcpStream, String) {
 
 #[test]
 fn a_stream_answers_with_frames_and_no_content_length() {
-    let s = start_server_on(SSE_SRC, &[]);
-    let (live, text) = open_stream(s.server.port, "/live", 200);
-    assert!(text.starts_with("HTTP/1.1 200 OK\r\n"), "{text}");
-    assert!(
-        text.contains("\r\nContent-Type: text/event-stream\r\n"),
-        "{text}"
-    );
-    // A stream's body ends when the connection does, so it has no length.
-    assert!(
-        !text.contains("Content-Length"),
-        "a stream declares no length:\n{text}"
-    );
-    assert!(text.contains("\r\nCache-Control: no-store\r\n"), "{text}");
-    // `Response.body` is the stream's prologue, written once before the first
-    // frame: where SSE's reconnect hint belongs.
-    let (_, after) = text.split_once("\r\n\r\n").expect("header block");
-    assert!(
-        after.starts_with("retry: 500\n\n"),
-        "prologue first:\n{after}"
-    );
-    assert!(
-        after.contains("id: 0\ndata: e0\n\n"),
-        "the first frame:\n{after}"
-    );
-    assert!(
-        after.contains("id: 1\ndata: e1\n\n"),
-        "and the second:\n{after}"
-    );
-    drop(live);
+    for s in servers(SSE_SRC) {
+        let (live, text) = open_stream(s.server.port, "/live", 200);
+        assert!(text.starts_with("HTTP/1.1 200 OK\r\n"), "{text}");
+        assert!(
+            text.contains("\r\nContent-Type: text/event-stream\r\n"),
+            "{text}"
+        );
+        // A stream's body ends when the connection does, so it has no length.
+        assert!(
+            !text.contains("Content-Length"),
+            "a stream declares no length:\n{text}"
+        );
+        assert!(text.contains("\r\nCache-Control: no-store\r\n"), "{text}");
+        // `Response.body` is the stream's prologue, written once before the first
+        // frame: where SSE's reconnect hint belongs.
+        let (_, after) = text.split_once("\r\n\r\n").expect("header block");
+        assert!(
+            after.starts_with("retry: 500\n\n"),
+            "prologue first:\n{after}"
+        );
+        assert!(
+            after.contains("id: 0\ndata: e0\n\n"),
+            "the first frame:\n{after}"
+        );
+        assert!(
+            after.contains("id: 1\ndata: e1\n\n"),
+            "and the second:\n{after}"
+        );
+        drop(live);
+    }
 }
 
 #[test]
@@ -691,46 +833,35 @@ fn a_producer_with_nothing_to_say_answers_204_rather_than_an_empty_stream() {
 
 #[test]
 fn a_client_that_vanishes_runs_the_producers_release_before_the_next_event() {
-    let s = start_server_on(SSE_SRC, &[]);
-    let (live, text) = open_stream(s.server.port, "/live", 200);
-    assert!(
-        text.contains("id: 0\ndata: e0\n\n"),
-        "events were flowing:\n{text}"
-    );
+    for s in servers(SSE_SRC) {
+        let (live, text) = open_stream(s.server.port, "/live", 200);
+        assert!(
+            text.contains("id: 0\ndata: e0\n\n"),
+            "events were flowing:\n{text}"
+        );
 
-    // The server learns of the disconnect only by writing to the dead socket.
-    drop(live);
+        // The server learns of the disconnect only by writing to the dead socket.
+        drop(live);
 
-    // The first `/steps` blocks until the pump notices, so its answer is already
-    // the final count.
-    let (status, settled) = get(s.server.port, "/steps");
-    assert_eq!(
-        status, "HTTP/1.1 200 OK",
-        "the server survived the disconnect"
-    );
-    std::thread::sleep(Duration::from_millis(300));
-    let (_, later) = get(s.server.port, "/steps");
-    assert_eq!(
-        settled, later,
-        "the producer kept running after the client went away ({settled} -> {later})"
-    );
+        production_stops(s.server.port);
 
-    // Stopped production could be a stuck pump; a released cell could only have
-    // come from `close`.
-    let (status, body) = get(s.server.port, "/probe");
-    assert_eq!(
-        status, "HTTP/1.1 500 Internal Server Error",
-        "cursor still live: {body}"
-    );
-    let err = wait_for(
-        &s.stderr,
-        "slots: handle is not alive",
-        Duration::from_secs(5),
-    );
-    assert!(err.contains("error: slots: handle is not alive"), "{err}");
+        // Stopped production could be a stuck pump; a released cell could only have
+        // come from `close`.
+        let (status, body) = get(s.server.port, "/probe");
+        assert_eq!(
+            status, "HTTP/1.1 500 Internal Server Error",
+            "cursor still live: {body}"
+        );
+        let err = wait_for(
+            &s.stderr,
+            "slots: handle is not alive",
+            Duration::from_secs(5),
+        );
+        assert!(err.contains("error: slots: handle is not alive"), "{err}");
 
-    let (status, _) = get(s.server.port, "/steps");
-    assert_eq!(status, "HTTP/1.1 200 OK");
+        let (status, _) = get(s.server.port, "/steps");
+        assert_eq!(status, "HTTP/1.1 200 OK");
+    }
 }
 
 #[test]
@@ -751,17 +882,7 @@ fn a_mapped_feed_streams_and_its_release_walks_the_chain() {
     );
 
     drop(live);
-    let (status, settled) = get(s.server.port, "/steps");
-    assert_eq!(
-        status, "HTTP/1.1 200 OK",
-        "the server survived the disconnect"
-    );
-    std::thread::sleep(Duration::from_millis(300));
-    let (_, later) = get(s.server.port, "/steps");
-    assert_eq!(
-        settled, later,
-        "the feed kept running behind the map after the client went away ({settled} -> {later})"
-    );
+    production_stops(s.server.port);
 
     let (status, body) = get(s.server.port, "/probe");
     assert_eq!(
@@ -780,6 +901,7 @@ fn a_mapped_feed_streams_and_its_release_walks_the_chain() {
 // (`/steps`, `/probe`), also below `std/http`.
 const WS_SRC: &str = r#"
 import { Cursor, cursorGet, cursorSet, unfold } from "std/stream"
+import { serveStream } from "std/answer"
 import { sha1 } from "std/hash"
 import { base64EncodeBytes } from "std/codecs"
 
@@ -830,13 +952,7 @@ fn accept(req: Request) -> String {
 /// the handshake and the first frame — so it carries the two numbers the host
 /// frames with: the close code and the fragment limit.
 fn upgrade(req: Request, params: String) -> Response {
-    return Response {
-        status: 101,
-        contentType: "",
-        body: params.copy(),
-        vary: "",
-        headers: ["Upgrade": "websocket", "Connection": "Upgrade", "Sec-WebSocket-Accept": accept(req)],
-    }
+    return Response.text(101, "", params.copy()).with("Upgrade", "websocket").with("Connection", "Upgrade").with("Sec-WebSocket-Accept", accept(req))
 }
 
 fn handle(req: Request) -> Response {
@@ -849,13 +965,14 @@ fn handle(req: Request) -> Response {
         return upgrade(req, "1001 40")
     }
     if req.path == "/steps" {
-        return Response { status: 200, contentType: "text/plain", body: "\{steps}", vary: "", headers: [:] }
+        return Response.text(200, "text/plain", "\{steps}")
     }
     if req.path == "/probe" {
-        return Response { status: 200, contentType: "text/plain", body: "\{cursorGet(saved)}", vary: "", headers: [:] }
+        return Response.text(200, "text/plain", "\{cursorGet(saved)}")
     }
-    return Response { status: 404, contentType: "text/plain", body: "no", vary: "", headers: [:] }
+    return Response.text(404, "text/plain", "no")
 }
+import { Request, Response } from "std/message"
 "#;
 
 /// RFC 6455 1.3's worked example: this key must produce this accept value, which
@@ -962,35 +1079,36 @@ fn write_client_frame(s: &mut TcpStream, opcode: u8, payload: &[u8], mask: bool)
 
 #[test]
 fn a_socket_handshake_answers_101_and_the_frames_carry_the_payload() {
-    let s = start_server_on(WS_SRC, &[]);
-    let (mut sock, head) = open_socket(s.server.port, "/socket");
-    assert!(
-        head.starts_with("HTTP/1.1 101 Switching Protocols\r\n"),
-        "{head}"
-    );
-    assert!(head.contains("\r\nUpgrade: websocket\r\n"), "{head}");
-    assert!(head.contains("\r\nConnection: Upgrade\r\n"), "{head}");
-    assert!(
-        head.contains(&format!("\r\nSec-WebSocket-Accept: {WS_ACCEPT}\r\n")),
-        "{head}"
-    );
-    // The head's `body` is the host's framing parameters and is written nowhere.
-    assert!(
-        head.ends_with("\r\n\r\n"),
-        "nothing after the header block:\n{head}"
-    );
-    assert!(
-        !head.contains("1000 0"),
-        "the framing parameters are not written:\n{head}"
-    );
+    for s in servers(WS_SRC) {
+        let (mut sock, head) = open_socket(s.server.port, "/socket");
+        assert!(
+            head.starts_with("HTTP/1.1 101 Switching Protocols\r\n"),
+            "{head}"
+        );
+        assert!(head.contains("\r\nUpgrade: websocket\r\n"), "{head}");
+        assert!(head.contains("\r\nConnection: Upgrade\r\n"), "{head}");
+        assert!(
+            head.contains(&format!("\r\nSec-WebSocket-Accept: {WS_ACCEPT}\r\n")),
+            "{head}"
+        );
+        // The head's `body` is the host's framing parameters and is written nowhere.
+        assert!(
+            head.ends_with("\r\n\r\n"),
+            "nothing after the header block:\n{head}"
+        );
+        assert!(
+            !head.contains("1000 0"),
+            "the framing parameters are not written:\n{head}"
+        );
 
-    for i in 0..3 {
-        let f = read_frame(&mut sock).expect("a frame");
-        assert_eq!(f.opcode, 1, "a text frame");
-        assert!(f.fin, "unfragmented");
-        assert_eq!(String::from_utf8_lossy(&f.payload), format!("e{i}"));
+        for i in 0..3 {
+            let f = read_frame(&mut sock).expect("a frame");
+            assert_eq!(f.opcode, 1, "a text frame");
+            assert!(f.fin, "unfragmented");
+            assert_eq!(String::from_utf8_lossy(&f.payload), format!("e{i}"));
+        }
+        drop(sock);
     }
-    drop(sock);
 }
 
 #[test]
@@ -1007,18 +1125,7 @@ fn a_socket_client_that_vanishes_runs_the_producers_release_before_the_next_even
 
     drop(sock);
 
-    // Blocks until the pump notices, so this answer is already the final count.
-    let (status, settled) = get(s.server.port, "/steps");
-    assert_eq!(
-        status, "HTTP/1.1 200 OK",
-        "the server survived the disconnect"
-    );
-    std::thread::sleep(Duration::from_millis(300));
-    let (_, later) = get(s.server.port, "/steps");
-    assert_eq!(
-        settled, later,
-        "the producer kept running after the client went away ({settled} -> {later})"
-    );
+    production_stops(s.server.port);
 
     let (status, body) = get(s.server.port, "/probe");
     assert_eq!(
@@ -1037,20 +1144,21 @@ fn a_socket_client_that_vanishes_runs_the_producers_release_before_the_next_even
 fn a_client_close_is_answered_with_a_close_frame() {
     // RFC 6455 5.5.1. The pump sees the close only at the next frame boundary,
     // because it blocks in the producer between frames.
-    let s = start_server_on(WS_SRC, &[]);
-    let (mut sock, _) = open_socket(s.server.port, "/socket");
-    read_frame(&mut sock).expect("a frame");
-    write_client_frame(&mut sock, 8, &1000u16.to_be_bytes(), true);
-    assert_eq!(
-        read_until_close(&mut sock),
-        Some(1000),
-        "the close is answered"
-    );
-    let (status, _) = get(s.server.port, "/probe");
-    assert_eq!(
-        status, "HTTP/1.1 500 Internal Server Error",
-        "the cursor was released"
-    );
+    for s in servers(WS_SRC) {
+        let (mut sock, _) = open_socket(s.server.port, "/socket");
+        read_frame(&mut sock).expect("a frame");
+        write_client_frame(&mut sock, 8, &1000u16.to_be_bytes(), true);
+        assert_eq!(
+            read_until_close(&mut sock),
+            Some(1000),
+            "the close is answered"
+        );
+        let (status, _) = get(s.server.port, "/probe");
+        assert_eq!(
+            status, "HTTP/1.1 500 Internal Server Error",
+            "the cursor was released"
+        );
+    }
 }
 
 #[test]
@@ -1091,7 +1199,8 @@ fn max_frame_splits_a_message_and_the_feeds_end_carries_the_programs_close_code(
 /// mechanism `WS_SRC` pins. It lives here because `tests/all/http.rs` has no
 /// `vyrn serve` harness.
 const WS_MOUNTED_SRC: &str = r#"
-import { Frames, Live, Route, Socket, mount, ws } from "std/http"
+import { Frames, Live, Route, Socket, mount } from "std/http"
+import { ws } from "std/live"
 import * as stream from "std/stream"
 
 fn step(c: stream.Cursor) -> Option<String> {
@@ -1116,9 +1225,10 @@ fn handle(req: Request) -> Response {
     let live: Array<Live> = []
     return match mount(req, groups, live, sockets()) {
         Some(r) => r,
-        None => Response { status: 404, contentType: "text/plain", body: "no route", vary: "", headers: [:] },
+        None => Response.text(404, "text/plain", "no route"),
     }
 }
+import { Request, Response } from "std/message"
 "#;
 
 #[test]
@@ -1184,7 +1294,7 @@ fn an_upgrade_the_projection_refuses_never_opens_a_stream() {
              Sec-WebSocket-Version: 8\r\nConnection: close\r\n\r\n"
         ),
     );
-    assert_eq!(status, "HTTP/1.1 426 ", "{raw}");
+    assert_eq!(status, "HTTP/1.1 426 Upgrade Required", "{raw}");
     assert!(raw.contains("\r\nSec-WebSocket-Version: 13\r\n"), "{raw}");
     let (status, body) = request(
         s.server.port,
@@ -1235,8 +1345,9 @@ fn main() -> Int64 {
 }
 
 fn handle(req: Request) -> Response {
-    return Response { status: 200, contentType: "text/html", body: "<p>\{msg()}</p>", vary: "", headers: [:] }
+    return Response.text(200, "text/html", "<p>\{msg()}</p>")
 }
+import { Request, Response } from "std/message"
 "#;
 
 fn start_dev() -> Dev {
@@ -1244,6 +1355,10 @@ fn start_dev() -> Dev {
 }
 
 fn start_dev_on(server: &str) -> Dev {
+    start_dev_with(server, &[])
+}
+
+fn start_dev_with(server: &str, extra: &[&str]) -> Dev {
     let dir = common::scratch("dev-reload");
     let files = [
         (
@@ -1260,8 +1375,9 @@ fn start_dev_on(server: &str) -> Dev {
     for (name, text) in files {
         std::fs::write(dir.join(name), text).unwrap();
     }
-    let mut child = Command::new(env!("CARGO_BIN_EXE_vyrn"))
+    let mut child = common::vyrn()
         .args(["dev", "--port", "0"])
+        .args(extra)
         .current_dir(&dir)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -1342,6 +1458,130 @@ fn dev_builds_nothing_for_a_file_the_build_did_not_read() {
     assert_eq!(err.matches("dev: rebuilt").count(), 1, "{err}");
 }
 
+/// The profile of `root` once `done` says it holds what the caller waits for: a server saves it
+/// shortly after an answer.
+fn profile_of(root: &std::path::Path, done: impl Fn(&Profile) -> bool) -> Profile {
+    let start = Instant::now();
+    loop {
+        let out = common::vyrn()
+            .arg("profile")
+            .arg(root)
+            .arg("--json")
+            .output();
+        let out = out.expect("vyrn starts");
+        let text = String::from_utf8_lossy(&out.stdout);
+        if let Ok(p) = Profile::parse(&text) {
+            if done(&p) {
+                let said = String::from_utf8_lossy(&out.stderr);
+                assert_eq!(said, "", "the running source is the saved one");
+                return p;
+            }
+        }
+        let waited = start.elapsed() < Duration::from_secs(60);
+        assert!(waited, "no such profile:\n{text}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// What `name`'s own bodies did of `metric`.
+fn own(p: &Profile, name: &str, metric: &str) -> u64 {
+    let f = p.funcs.iter().position(|f| f.name == name);
+    f.map_or(0, |f| p.by_func()[f].0[p.metric(metric).unwrap()])
+}
+
+/// The profile once `handle` answered `n` requests. The server takes a connection before it calls
+/// `handle`, so the two counts agree only then.
+fn answered(root: &std::path::Path, n: u64) -> Profile {
+    let p = profile_of(root, |p| own(p, "handle", "calls") == n);
+    assert_eq!(requests(&p), n);
+    p
+}
+
+fn requests(p: &Profile) -> u64 {
+    p.run.iter().find(|f| f.0 == "requests").map_or(0, |f| f.1)
+}
+
+/// The path of the program `s` serves.
+fn root_of(s: &Serve) -> &std::path::Path {
+    &s._files[0].path
+}
+
+/// What `handle` did in a server that answered three requests.
+fn counted(s: &Serve) {
+    get(s.server.port, "/health");
+    answered(root_of(s), 1);
+    // A request that traps is measured too.
+    get(s.server.port, "/boom");
+    get(s.server.port, "/health");
+    let p = answered(root_of(s), 3);
+    let named = |name: &str| p.funcs.iter().find(|f| f.name == name);
+    assert!(named("handle").unwrap().line > 0);
+    // `std/serve` runs in the program, and each function of it is placed in its module.
+    assert!(named("connection").unwrap().file.is_some());
+    assert_eq!(named("?"), None);
+    // No exit has counted blocks.
+    assert!(p.run.iter().all(|f| f.0 != "live blocks at exit"));
+}
+
+#[test]
+fn a_profile_counts_every_request_while_the_server_runs() {
+    counted(&start_server_on(SERVER_SRC, &["--profile"]));
+}
+
+/// `vyrn run` serves a root with a `handle` and no `main`, with a `main` of its own after the
+/// file's last line. That one is in no file.
+#[test]
+fn a_server_under_run_is_profiled_as_under_serve() {
+    let main = "fn main() -> Int64 {\n    print(\"server up\")\n    return 0\n}\n";
+    assert!(SERVER_SRC.contains(main));
+    let file = write_temp_source(&SERVER_SRC.replace(main, ""));
+    let mut cmd = common::vyrn();
+    cmd.args(["run", "--profile"]).arg(&file.path);
+    let s = listening(&mut cmd, vec![file]);
+    counted(&s);
+    let p = answered(root_of(&s), 3);
+    let main = p.funcs.iter().find(|f| f.name == "main").unwrap();
+    assert_eq!(main.file, None);
+}
+
+#[test]
+fn the_time_between_requests_is_not_the_programs() {
+    let s = start_server_on(SERVER_SRC, &["--profile=time"]);
+    get(s.server.port, "/health");
+    std::thread::sleep(Duration::from_millis(1500));
+    get(s.server.port, "/health");
+    let p = profile_of(root_of(&s), |p| requests(p) == 2);
+    let time = p.whole()[p.metric("time").unwrap()];
+    assert!(time < 1_000_000_000, "{time} ns for two short requests");
+}
+
+#[test]
+fn a_profile_of_many_workers_is_refused() {
+    let file = write_temp_source(SERVER_SRC);
+    let out = common::vyrn()
+        .args(["serve", "--profile", "--workers", "2", "--port", "0"])
+        .arg(&file.path)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("a profile measures one instance"), "{err}");
+}
+
+#[test]
+fn dev_profiles_each_build_of_the_server_and_leaves_the_client_plain() {
+    let d = start_dev_with(DEV_SERVER, &["--profile"]);
+    let root = d.dir.join("server.vyrn");
+    get(d.server.port, "/");
+    get(d.server.port, "/");
+    answered(&root, 2);
+    d.edit(&dev_msg("two"), "dev: rebuilt");
+    get(d.server.port, "/");
+    answered(&root, 1);
+    let client = std::fs::read(d.dir.join(".vyrn-dev/client.wasm")).unwrap();
+    assert_eq!(custom_section(&client, "vyrn:sites"), None);
+}
+
 /// A `handle` that waits: `/slow` and `/boom` wait long, every other path
 /// briefly. Each answer reports `count` before and after its wait and how many
 /// answers ended, so the bodies show which request ended first and what the
@@ -1355,7 +1595,7 @@ let mut ended: Int64 = 0
 let mut parked: Int64 = 0
 
 fn reply(status: Int64, body: consume String) -> Response {
-    return Response { status: status, contentType: "text/plain", body: body, vary: "", headers: [:] }
+    return Response.text(status, "text/plain", body)
 }
 
 fn handle(req: Request) -> Response {
@@ -1380,6 +1620,7 @@ fn handle(req: Request) -> Response {
     ended = ended + 1
     return reply(200, "\{req.path} before=\{before} after=\{count} ended=\{ended}")
 }
+import { Request, Response } from "std/message"
 "#;
 
 /// Returns once `/parked` answers `n`: that many requests reached their wait.
@@ -1414,13 +1655,14 @@ fn get_later(
 /// it came second. The bodies show the order; no wall-clock bound does.
 #[test]
 fn overlapping_waiting_requests_answer_in_timer_order() {
-    let s = start_server_on(WAITING_SRC, &[]);
-    let slow = get_later(s.server.port, "/slow", Duration::ZERO);
-    wait_parked(s.server.port, 1);
-    let (_, fast) = get(s.server.port, "/fast");
-    let ((_, slow), _) = slow.join().unwrap();
-    assert_eq!(fast, "/fast before=0 after=1 ended=1");
-    assert_eq!(slow, "/slow before=0 after=2 ended=2");
+    for s in servers(WAITING_SRC) {
+        let slow = get_later(s.server.port, "/slow", Duration::ZERO);
+        wait_parked(s.server.port, 1);
+        let (_, fast) = get(s.server.port, "/fast");
+        let ((_, slow), _) = slow.join().unwrap();
+        assert_eq!(fast, "/fast before=0 after=1 ended=1");
+        assert_eq!(slow, "/slow before=0 after=2 ended=2");
+    }
 }
 
 /// Module state may change at an `await`: the slow request read `count`
@@ -1446,19 +1688,20 @@ fn module_state_changes_across_an_await_between_requests() {
 /// request parked beside it answers 200, and the instance serves on.
 #[test]
 fn a_trap_in_one_of_two_waiting_requests_answers_500_for_it_alone() {
-    let s = start_server_on(WAITING_SRC, &[]);
-    let slow = get_later(s.server.port, "/slow", Duration::ZERO);
-    wait_parked(s.server.port, 1);
-    let (status, body) = get(s.server.port, "/boom");
-    assert_eq!(status, "HTTP/1.1 500 Internal Server Error");
-    assert_eq!(body, "internal error");
-    let ((status, body), _) = slow.join().unwrap();
-    assert_eq!(status, "HTTP/1.1 200 OK");
-    assert_eq!(body, "/slow before=0 after=2 ended=1");
-    let (_, body) = get(s.server.port, "/fast");
-    assert_eq!(body, "/fast before=2 after=3 ended=2");
-    let err = wait_for(&s.stderr, "GET /boom -> 500", Duration::from_secs(5));
-    assert!(err.contains("division by zero"), "{err}");
+    for s in servers(WAITING_SRC) {
+        let slow = get_later(s.server.port, "/slow", Duration::ZERO);
+        wait_parked(s.server.port, 1);
+        let (status, body) = get(s.server.port, "/boom");
+        assert_eq!(status, "HTTP/1.1 500 Internal Server Error");
+        assert_eq!(body, "internal error");
+        let ((status, body), _) = slow.join().unwrap();
+        assert_eq!(status, "HTTP/1.1 200 OK");
+        assert_eq!(body, "/slow before=0 after=2 ended=1");
+        let (_, body) = get(s.server.port, "/fast");
+        assert_eq!(body, "/fast before=2 after=3 ended=2");
+        let err = wait_for(&s.stderr, "GET /boom -> 500", Duration::from_secs(5));
+        assert!(err.contains("division by zero"), "{err}");
+    }
 }
 
 /// A rebuild replaces the instance before the next request, and a request
@@ -1474,14 +1717,15 @@ let mut parked: Int64 = 0
 
 fn handle(req: Request) -> Response {
     if req.path == "/parked" {
-        return Response { status: 200, contentType: "text/plain", body: "\{parked}", vary: "", headers: [:] }
+        return Response.text(200, "text/plain", "\{parked}")
     }
     if req.path == "/slow" {
         parked = parked + 1
         await sleep(60000)
     }
-    return Response { status: 200, contentType: "text/plain", body: msg(), vary: "", headers: [:] }
+    return Response.text(200, "text/plain", msg())
 }
+import { Request, Response } from "std/message"
 "#,
     );
     let slow = get_later(d.server.port, "/slow", Duration::ZERO);
@@ -1510,8 +1754,9 @@ fn handle(req: Request) -> Response {
         ms = 1500
     }
     await sleep(ms)
-    return Response { status: 200, contentType: "text/plain", body: req.path.copy(), vary: "", headers: [:] }
+    return Response.text(200, "text/plain", req.path.copy())
 }
+import { Request, Response } from "std/message"
 "#;
 
 /// Each worker's instance interleaves its own requests: with one worker, the
@@ -1643,7 +1888,7 @@ fn upstream() -> String {
 }
 
 fn reply(body: consume String) -> Response {
-    return Response { status: 200, contentType: "text/plain", body: body, vary: "", headers: [:] }
+    return Response.text(200, "text/plain", body)
 }
 
 fn hang() -> Result<String, FetchError> {
@@ -1675,6 +1920,7 @@ fn handle(req: Request) -> Response {
         Err(_) => reply("failed"),
     }
 }
+import { Request, Response } from "std/message"
 "#
     .replace("PORT", &port.to_string())
 }
@@ -1700,18 +1946,19 @@ fn overlapping_fetching_requests_answer_in_completion_order() {
         120,
     );
     let up = upstream();
-    let s = start_server_on(&fetching_src(up.port), &[]);
-    let held = get_later(s.server.port, "/held", Duration::ZERO);
-    up.arrived
-        .recv_timeout(Duration::from_secs(30))
-        .expect("the held request arrived");
-    assert_eq!(get(s.server.port, "/now").1, "/now now");
-    assert!(
-        !held.is_finished(),
-        "the held request answered before its upstream did"
-    );
-    up.release.send(()).expect("release the held request");
-    assert_eq!(held.join().unwrap().0 .1, "/held held");
+    for s in servers(&fetching_src(up.port)) {
+        let held = get_later(s.server.port, "/held", Duration::ZERO);
+        up.arrived
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the held request arrived");
+        assert_eq!(get(s.server.port, "/now").1, "/now now");
+        assert!(
+            !held.is_finished(),
+            "the held request answered before its upstream did"
+        );
+        up.release.send(()).expect("release the held request");
+        assert_eq!(held.join().unwrap().0 .1, "/held held");
+    }
 }
 
 /// A worker wakes at its own fetches' replies as it does at its timers: with one worker,
@@ -1771,22 +2018,23 @@ fn a_trap_while_a_fetch_waits_answers_500_and_aborts_the_request() {
         120,
     );
     let up = upstream();
-    let s = start_server_on(&fetching_src(up.port), &[]);
-    let trap = get_later(s.server.port, "/trap", Duration::ZERO);
-    for _ in 0..2 {
-        up.arrived
-            .recv_timeout(Duration::from_secs(30))
-            .expect("both fetches arrived");
+    for s in servers(&fetching_src(up.port)) {
+        let trap = get_later(s.server.port, "/trap", Duration::ZERO);
+        for _ in 0..2 {
+            up.arrived
+                .recv_timeout(Duration::from_secs(30))
+                .expect("both fetches arrived");
+        }
+        up.release.send(()).expect("release the trapping branch");
+        let ((status, body), _) = trap.join().unwrap();
+        assert_eq!(status, "HTTP/1.1 500 Internal Server Error");
+        assert_eq!(body, "internal error");
+        let aborted = up.aborted.recv_timeout(Duration::from_secs(10));
+        assert!(aborted.is_ok(), "the upstream request was not aborted");
+        assert_eq!(get(s.server.port, "/now").1, "/now now");
+        let err = wait_for(&s.stderr, "GET /trap -> 500", Duration::from_secs(5));
+        assert!(err.contains("division by zero"), "{err}");
     }
-    up.release.send(()).expect("release the trapping branch");
-    let ((status, body), _) = trap.join().unwrap();
-    assert_eq!(status, "HTTP/1.1 500 Internal Server Error");
-    assert_eq!(body, "internal error");
-    let aborted = up.aborted.recv_timeout(Duration::from_secs(10));
-    assert!(aborted.is_ok(), "the upstream request was not aborted");
-    assert_eq!(get(s.server.port, "/now").1, "/now now");
-    let err = wait_for(&s.stderr, "GET /trap -> 500", Duration::from_secs(5));
-    assert!(err.contains("division by zero"), "{err}");
 }
 
 /// Under `dev`, the build that replaces the instance answers its own fetches, and a fetch
@@ -1806,8 +2054,9 @@ fn handle(req: Request) -> Response {
         Ok(b) => b,
         Err(_) => "failed",
     }
-    return Response { status: 200, contentType: "text/plain", body: "\{msg()} \{body}", vary: "", headers: [:] }
+    return Response.text(200, "text/plain", "\{msg()} \{body}")
 }
+import { Request, Response } from "std/message"
 "#;
     let d = start_dev_on(&src.replace("PORT", &up.port.to_string()));
     assert_eq!(get(d.server.port, "/now").1, "one now");

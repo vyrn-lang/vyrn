@@ -95,7 +95,7 @@ row ProjectionReceiver
 row InlineWhereBase
 row AwaitNotCall
 row ForkNotCall
-row LetPatternScrutinee
+row LetAlternatives
 row LetEmptyVariant
 row IndexAssignTarget
 row FieldAssignTarget
@@ -121,6 +121,8 @@ ident = !reserved word
 digits = digit+ ('_' digit+)*
 radix = '0x' hex+ ('_' hex+)* / '0b' [01]+ ('_' [01]+)*
 int = radix / digits !('.' digit)
+// An `int` past `Int64`'s maximum too, which a `UInt64` holds.
+whole = int
 number = q:(radix / digits ('.' digits)?) (!(alnum / '_') / ^NumberTail@q)
 
 string = q:'"""' (!'"""' strItem)* ('"""' / ^UnterminatedString@q)
@@ -197,7 +199,7 @@ Global = 'let' 'mut'? n:DeclName (':' Type)? ('=' / ^GlobalNeedsInit(name=n)) Ex
 FnDecl = 'fn' name:DeclName TypeBinder? Params Ret? ('where' Guard? +nostruct(Expr))? SkimBody Proof?
 // The tactics that close the body's obligations, each named as `vcgen` names it:
 // `loop.keeps`, `loop2.entry`, `result`, `fits`, `pre(f)`, `promise(x)`.
-Proof = &('proof' '{') 'proof' '{' many PCase until '}' '}'
+Proof = &('proof' '{') 'proof' '{' (&'}' ^ProofEmpty / many PCase until '}') '}'
 PCase = 'case' Ident ('.' Ident / '(' Ident ')')? '=>' many TacItem until ('case' / '}')
 // The host skips these unread in a module it skims or imports.
 SkimBody = Block
@@ -207,7 +209,10 @@ MutFn = &('mut' 'fn') 'mut' FnDecl
 TypeBinder = '<' list TParam sep ',' until '>' Close
 // A parameter bounded by an integer type alone is a const parameter, and
 // may have a default.
-TParam = TName CtorHole? (':' (IntType ('=' Const)? / Ident ('+' Ident)*))?
+TParam = TName CtorHole? (':' (IntType ('=' Const)? / TBound ('+' TBound)*))?
+// A bound may fix the protocol's associated types: `Mul<Other = K, Output = V>`.
+TBound = Ident ('<' list AssocFix sep ',' until '>' Close)?
+AssocFix = Ident '=' Type
 // The host marks the name before it a constructor parameter.
 CtorHole = '<' '_' Close
 IntType = 'Int64' / 'Int8' / 'Int16' / 'Int32' / 'UInt8' / 'UInt16' / 'UInt32' / 'UInt64'
@@ -271,12 +276,13 @@ LogLevel = 'trace' / 'debug' / 'info' / 'warn' / 'error' / n:Ident ^UnknownLogLe
 Sink = 'stderr' / 'stdout' / s:'file' '(' (plainStr / ^FileSinkPath(found=found)@s!) ')' / n:Ident ^UnknownSink(other=n)@n
 
 Protocol = 'protocol' pname:DeclName (':' Ident ('+' Ident)*)? '{' (Alone / many PAssoc until (doc* !'type') many PItem until '}') '}'
-PAssoc = doc* t:'type' n:TName (&'=' ^AssocTypeRhs(aname=n)@t / ';'?)
+PAssoc = doc* 'type' TName ('=' Type)? ';'?
 PItem = doc* ( &'}'
-             / t:'type' n:Ident (&'=' ^AssocTypeRhs(aname=n)@t / ^AssocTypeAfterMethods(aname=n, name=pname)@t)
+             / t:'type' n:Ident ^AssocTypeAfterMethods(aname=n, name=pname)@t
              / PLet
              / PTheorem
              / PDerive
+             / POperator
              / PMethod )
 // A theorem each impl proves: its statement, and the proof an impl that
 // writes none is given.
@@ -290,6 +296,8 @@ PTheorem = &('theorem' ident) 'theorem' DeclName TypeBinder? Params 'where' +nos
 // their indexes.
 PDerive = &('derive' ident) 'derive' Ident '{' 'start' DBinders? '=>' Expr 'field' DBinders '=>' Expr ('stop' 'if' Expr)? ('finish' DBinders? '=>' Expr)? ('apart' DBinders? '=>' Expr)? '}' ';'?
 DBinders = '(' Ident (',' Ident)* ')'
+// An operator the language writes and the call of the protocol's member it is.
+POperator = &('operator' (ident / '-' / '~')) 'operator' Expr '=>' Expr ';'?
 // An associated constant: each impl binds it with a value.
 PLet = 'let' Ident ':' Type ';'?
 PMethod = 'fn' PName TypeBinder? '(' MParams ')' ('->' RCap? Type)? ('where' Expr)? ';'?
@@ -338,10 +346,12 @@ OFn = 'fn' name:DeclName TypeBinder? '(' (Alone / &(SelfCap? 'self') Recv 'self'
 
 Type = Inter ('|' Inter)*
 Inter = TypeAtom ('&' TypeAtom)*
-nest TypeAtom = RecordType / FnType / &int ^IntegerNotType / DottedType / NamedType
+nest TypeAtom = RecordType / FnType / Literal / DottedType / NamedType
+// The one value a literal type holds, and what a literal arm compares with.
+Literal = plainStr / '-'? whole / 'true' / 'false'
 // A declaration's type argument: a type, a constant, `true` or `false`, which the checker
 // holds to the parameter's kind. Arithmetic over constants is a constant.
-TypeArg = &(int / '(' / ('min' / 'max') '(' / ident ('.' ident)? ('+' / '-' / '*' / '/' / '%')) Const / 'true' / 'false' / 'self' / Type
+TypeArg = &(int !'|' / '(' / ('min' / 'max') '(' / ident ('.' ident)? ('+' / '-' / '*' / '/' / '%')) Const / ('true' / 'false') !'|' / 'self' / Type
 Const = CTerm (('+' / '-') CTerm)*
 CTerm = CAtom (('*' / '/' / '%') CAtom)*
 CAtom = int / '(' Const ')' / ('min' / 'max') '(' Const (',' Const)* ')' / Ident ('.' Ident)?
@@ -385,14 +395,15 @@ Stmt = Let / Return / Break / Continue / If / While / For / Region / Drop / Assi
 Let = l:'let' ( &('mut' ident '(') 'mut' v:ident ^LetMutPattern(variant=v)@(l,v)
               / &(ident '(') RefLet
               / 'mut'? Ident (':' Type ('where' Expr)?)? '=' Expr ';'? )
-RefLet = ident '(' list Ident sep ',' until ')' ')' '=' Expr ';'?
+RefLet = Pattern '=' Expr ('else' Block)? ';'?
 Return = 'return' (&(';' / '}' / eof) / Expr) ';'?
 Break = 'break' ';'?
 Continue = 'continue' ';'?
 If = 'if' ('let' Pattern '=' +nostruct(Expr) Block Else? / +nostruct(Expr) Block Else?)
 Else = 'else' ('if' ('let' Pattern '=' +nostruct(Expr) Block Else? / +nostruct(Expr) Block Else?) / Block)
 While = 'while' ('let' Pattern '=' +nostruct(Expr) Block / +nostruct(Expr) ('where' +nostruct(Expr))? Block)
-For = 'for' Ident 'in' (&('consume' ident) 'consume')? +nostruct(Expr) Block
+// `for i in a..b` counts from `a` to the value before `b`.
+For = 'for' Ident 'in' (&('consume' ident) 'consume' +nostruct(Expr) / +nostruct(Expr ('..' Expr)?)) Block
 Region = 'region' Block
 Drop = 'drop' Ident ';'?
 Assign = &((ident / 'self') '=') (Ident / 'self') '=' Expr ';'?
@@ -472,7 +483,8 @@ ArrayLit = '[' -nostruct( ':' ']' / ']'
                         / Expr ( ':' Expr (',' (&']' / Expr ':' Expr))* ']' / (',' (&']' / Expr))* ']' ) )
 Match = 'match' +nostruct(Expr) '{' (Alone / many Arm until ('}' / eof)) '}'
 Arm = Pattern '=>' (Block ','? / Expr (',' / ?quote &eof / &'}'))
-Pattern = Ident ('.' Ident)* ('(' list Ident sep ',' until ')' ')')?
+Pattern = PatAtom ('|' PatAtom)*
+nest PatAtom = Literal / Ident ('.' Ident)* ('(' list Pattern sep ',' until ')' ')')?
 IfExpr = i:'if' IfTail
 IfTail = &'let' ^IfLetExpr@(i,here) / +nostruct(Expr) IfBranch ('else' (i:'if' IfTail / IfBranch))?
 IfBranch = b:'{' ( &('let' / 'return' / 'while' / 'for' / 'region' / 'drop' / 'break' / 'continue') ^IfExprStatements

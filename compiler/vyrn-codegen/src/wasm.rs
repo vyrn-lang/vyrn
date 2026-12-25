@@ -13,6 +13,7 @@
 
 use std::collections::HashMap;
 
+use crate::paths;
 use vyrn_frontend::layout::Leaf;
 pub use wasm_encoder::{BlockType, Instruction, MemArg, ValType};
 use wasm_encoder::{
@@ -148,14 +149,14 @@ pub struct Module {
     /// Emitted last, in the order added.
     custom: Vec<(String, Vec<u8>)>,
     /// Function names for a `name` section, by index as handed out. Empty
-    /// unless the lowering asked for them (`VYRN_WASM_NAMES`).
+    /// unless the lowering asked for them (`loader::named_build`).
     names: Vec<(u32, String)>,
     /// The nesting word's address, when [`Module::export_entry_state`] asked.
     nesting: Option<u32>,
     /// Whether the module has the [`SITE`] global ([`Module::profile`]).
     site: bool,
-    /// Whether every body counts its calls and operations ([`Module::count_ops`]).
-    ops: bool,
+    /// Whether every body counts into the call tree ([`Module::count_paths`]).
+    paths: bool,
 }
 
 impl Default for Module {
@@ -180,7 +181,7 @@ impl Module {
             names: Vec::new(),
             nesting: None,
             site: false,
-            ops: false,
+            paths: false,
         }
     }
 
@@ -190,18 +191,12 @@ impl Module {
         self.site = true;
     }
 
-    /// Makes [`Module::finish`] count, for each function it keeps, its calls and the operations
-    /// its own body executes, as wasmtime's fuel meter counts them. The counters are 16 bytes
-    /// per function in a table whose address and function names the custom section `vyrn:fns`
-    /// holds. Instructions a [`Frame`] marked as the instrument's are left out, so the sum of
-    /// the counters is the operation count of the module without the instrument.
-    pub fn count_ops(&mut self) {
-        self.ops = true;
-    }
-
-    /// Whether [`Module::count_ops`] was asked for; its report needs function names.
-    pub fn counts_ops(&self) -> bool {
-        self.ops
+    /// Makes [`Module::finish`] count into the call tree ([`mod@crate::paths`]): each call path's
+    /// calls and the operations its function's own body executes, as wasmtime's fuel meter counts
+    /// them. Instructions a [`Frame`] marked as the instrument's are left out, so the operations
+    /// sum to the count of the module without the instrument.
+    pub fn count_paths(&mut self) {
+        self.paths = true;
     }
 
     /// Exports the address `nesting` of the region nesting word as
@@ -379,6 +374,15 @@ impl Module {
         self
     }
 
+    /// Names each exported function that has no name by its export.
+    pub fn name_exports(&mut self) {
+        for (name, func) in &self.exports {
+            if !self.names.iter().any(|n| n.0 == *func) {
+                self.names.push((*func, name.clone()));
+            }
+        }
+    }
+
     /// Which functions an export reaches over the emitted calls, by index.
     fn reachable(&self) -> Vec<bool> {
         let n_imports = self.n_imports();
@@ -547,10 +551,6 @@ impl Module {
         if self.sweep {
             self.prune();
         }
-        let counting = self.ops.then(|| {
-            let total = self.n_imports() + self.bodies.len() as u32;
-            (self.reserve(32 * total, 8), total)
-        });
         if self.data_end() > STATICS_LIMIT {
             let room = STATICS_LIMIT - DATA_BASE;
             return Err(format!(
@@ -589,6 +589,10 @@ impl Module {
         let mut funcs = FunctionSection::new();
         for d in &self.bodies {
             funcs.function(ty(&d.params, &d.results));
+        }
+        let enter = self.next_func();
+        if self.paths {
+            funcs.function(ty(&[ValType::I32], &[ValType::I32]));
         }
         drop(ty);
 
@@ -636,6 +640,9 @@ impl Module {
         };
         let mut memories = MemorySection::new();
         memories.memory(mem);
+        if self.paths {
+            memories.memory(MemoryType { minimum: 1, ..mem });
+        }
         // A WASI host reads every iovec out of this export.
         exports.export("memory", ExportKind::Memory, 0);
         exports.export(SP_EXPORT, ExportKind::Global, SP);
@@ -649,15 +656,23 @@ impl Module {
             },
             &ConstExpr::i32_const((STACK_TOP - ZERO_PAGE) as i32),
         );
-        for _ in 0..u32::from(self.site) + u32::from(self.ops) {
+        let path = SITE + u32::from(self.site);
+        let counters = [0].iter().filter(|_| self.site);
+        let counters = counters.chain(paths::GLOBALS.iter().filter(|_| self.paths));
+        let nesting = SITE + counters.clone().count() as u32;
+        for init in counters {
             globals.global(
                 GlobalType {
                     val_type: ValType::I32,
                     mutable: true,
                     shared: false,
                 },
-                &ConstExpr::i32_const(0),
+                &ConstExpr::i32_const(*init),
             );
+        }
+        if self.paths {
+            exports.export(paths::MEMORY_EXPORT, ExportKind::Memory, paths::MEMORY);
+            exports.export(paths::PATH_EXPORT, ExportKind::Global, path);
         }
         if let Some(at) = self.nesting {
             globals.global(
@@ -668,11 +683,7 @@ impl Module {
                 },
                 &ConstExpr::i32_const(at as i32),
             );
-            exports.export(
-                NESTING_EXPORT,
-                ExportKind::Global,
-                SITE + u32::from(self.site) + u32::from(self.ops),
-            );
+            exports.export(NESTING_EXPORT, ExportKind::Global, nesting);
         }
 
         // Runs of zeros are not written, because wasm memory arrives zeroed. A
@@ -707,31 +718,28 @@ impl Module {
 
         let first = self.imports.len() as u32;
         let mut code = CodeSection::new();
+        let mut lines: Vec<String> = Vec::new();
         for (i, d) in self.bodies.into_iter().enumerate() {
             let body = d
                 .body
                 .unwrap_or_else(|| panic!("function {i} was reserved and never filled"));
-            let counter = counting.map(|(table, total)| Counter {
-                global: SITE + u32::from(self.site),
-                row: table + 16 * (first + i as u32),
-                scratch: 16 * total,
+            let counter = self.paths.then_some(Counter {
+                path,
+                enter,
+                func: first + i as u32,
             });
-            code.function(&encode(body, counter));
-        }
-        if let Some((table, total)) = counting {
-            let mut rows = vec![table.to_string()];
-            rows.resize(1 + total as usize, String::new());
-            for (i, n) in &self.names {
-                rows[1 + *i as usize] = n.clone();
+            let (body, marks) = encode(body, counter);
+            code.function(&body);
+            if !marks.is_empty() {
+                let marks: Vec<String> = marks.iter().map(|(at, l)| format!("{at} {l}")).collect();
+                lines.push(format!("{}\t{}", first + i as u32, marks.join("\t")));
             }
-            self.custom.push((
-                "vyrn:fns".to_string(),
-                rows.join(
-                    "
-",
-                )
-                .into_bytes(),
-            ));
+        }
+        if self.paths {
+            code.function(&paths::enter(path));
+        }
+        if !self.names.is_empty() && !self.paths {
+            (self.custom).push(("vyrn:lines".to_string(), lines.join("\n").into_bytes()));
         }
 
         let mut m = wasm_encoder::Module::new();
@@ -767,16 +775,15 @@ impl Module {
     }
 }
 
-/// Where one function's counters are, when the module counts operations ([`Module::count_ops`]).
+/// What a body needs to count itself, when the module counts paths ([`Module::count_paths`]).
 #[derive(Clone, Copy)]
 struct Counter {
-    /// The global that holds the offset of the table in use: 0, or `scratch`.
-    global: u32,
-    /// The address of the function's row: calls made, then operations executed, as `i64`s.
-    row: u32,
-    /// The distance from the table to the scratch table, where a call the instrument made
-    /// counts its callee's operations. Nothing reads that table.
-    scratch: u32,
+    /// The global that holds the current path's record.
+    path: u32,
+    /// The index of [`paths::enter`].
+    enter: u32,
+    /// The body's own function index.
+    func: u32,
 }
 
 /// The wasmtime fuel meter's charge for `i`: one operation, except these.
@@ -786,23 +793,6 @@ fn fuel(i: &Instruction) -> u64 {
         i,
         I::Nop | I::Drop | I::Block(_) | I::Loop(_) | I::Unreachable | I::Return | I::Else | I::End
     ))
-}
-
-/// Adds an `i64` that `amount` pushes to the `i64` at `offset` in the table in use.
-fn bump(
-    c: Counter,
-    offset: u32,
-    amount: &[Instruction<'static>],
-    out: &mut Vec<Instruction<'static>>,
-) {
-    let at = mem_arg(offset, 3);
-    out.extend([
-        Instruction::GlobalGet(c.global),
-        Instruction::GlobalGet(c.global),
-        Instruction::I64Load(at),
-    ]);
-    out.extend(amount.iter().cloned());
-    out.extend([Instruction::I64Add, Instruction::I64Store(at)]);
 }
 
 /// What the control stack of [`count`] keeps of an open block.
@@ -818,7 +808,8 @@ struct Open {
     is_loop: bool,
 }
 
-/// Rewrites `f`'s body to count itself: one call on entry and, before each instruction that
+/// Rewrites `f`'s body to count itself: on entry it enters its path's record, which it makes
+/// current again after each call, and, before each instruction that
 /// leaves a straight run, the run's operations at the fuel meter's prices, prologue and
 /// epilogue included. A `memory.copy` or `memory.fill` also costs one operation per byte, which
 /// the rewrite adds from the length on the stack. A `memory.grow` that succeeds costs one per
@@ -828,16 +819,23 @@ struct Open {
 /// through or a live branch targets it.
 fn count(f: &mut Frame, c: Counter) -> Vec<Instruction<'static>> {
     use Instruction as I;
-    let (saved, len, grown) = (
+    let (record, len, grown) = (
         f.local(ValType::I32),
         f.local(ValType::I32),
         f.local(ValType::I32),
     );
+    let bump = |amount: &[Instruction<'static>], out: &mut Vec<Instruction<'static>>| {
+        paths::bump(record, paths::OPERATIONS, amount, out)
+    };
     let body = std::mem::take(&mut f.body);
     let mut out = Vec::with_capacity(body.len() * 2);
     let quiet = |i: usize| f.instrument_all || f.instrument.iter().any(|r| r.0 <= i && i < r.1);
     if !f.instrument_all {
-        bump(c, c.row, &[I::I64Const(1)], &mut out);
+        out.extend([
+            I::I32Const(paths::id(c.func)),
+            I::Call(c.enter),
+            I::LocalSet(record),
+        ]);
     }
     // A heap frame has no shadow-stack prologue or epilogue to price.
     let framed = f.bytes() != 0 && !f.heap;
@@ -846,19 +844,10 @@ fn count(f: &mut Frame, c: Counter) -> Vec<Instruction<'static>> {
     let mut open: Vec<Open> = Vec::new();
     for (k, ins) in body.into_iter().enumerate() {
         if quiet(k) {
-            // The callee counts against the scratch table, and the table in use comes back.
-            if let I::Call(_) = ins {
-                out.extend([
-                    I::GlobalGet(c.global),
-                    I::LocalSet(saved),
-                    I::I32Const(c.scratch as i32),
-                    I::GlobalSet(c.global),
-                    ins,
-                    I::LocalGet(saved),
-                    I::GlobalSet(c.global),
-                ]);
-            } else {
-                out.push(ins);
+            // The callee counts under the scratch record. A hook's body runs there already.
+            match ins {
+                I::Call(_) if !f.instrument_all => paths::aside(record, c.path, ins, &mut out),
+                _ => out.push(ins),
             }
             continue;
         }
@@ -879,7 +868,7 @@ fn count(f: &mut Frame, c: Counter) -> Vec<Instruction<'static>> {
             ) {
                 if pending > 0 {
                     let n = std::mem::take(&mut pending);
-                    bump(c, c.row + 8, &[I::I64Const(n as i64)], &mut out);
+                    bump(&[I::I64Const(n as i64)], &mut out);
                 }
             }
             if let I::MemoryGrow(_) = ins {
@@ -893,17 +882,12 @@ fn count(f: &mut Frame, c: Counter) -> Vec<Instruction<'static>> {
                     I::Select,
                     I::I64ExtendI32U,
                 ];
-                bump(c, c.row + 8, &pages, &mut out);
+                bump(&pages, &mut out);
                 continue;
             }
             if matches!(ins, I::MemoryCopy { .. } | I::MemoryFill(_)) {
                 out.push(I::LocalTee(len));
-                bump(
-                    c,
-                    c.row + 8,
-                    &[I::LocalGet(len), I::I64ExtendI32U],
-                    &mut out,
-                );
+                bump(&[I::LocalGet(len), I::I64ExtendI32U], &mut out);
             }
         }
         let branch = |n: u32, live: bool, open: &mut Vec<Open>| {
@@ -950,21 +934,30 @@ fn count(f: &mut Frame, c: Counter) -> Vec<Instruction<'static>> {
             I::Return | I::Unreachable => live = false,
             _ => {}
         }
+        let called = matches!(ins, I::Call(_));
         out.push(ins);
+        if called {
+            out.extend([I::LocalGet(record), I::GlobalSet(c.path)]);
+        }
     }
     debug_assert!(open.is_empty(), "a block was left open");
     if live && !f.instrument_all {
         pending += 4 * u64::from(framed);
         if pending > 0 {
-            bump(c, c.row + 8, &[I::I64Const(pending as i64)], &mut out);
+            bump(&[I::I64Const(pending as i64)], &mut out);
         }
     }
     out
 }
 
 /// One finished body, with the shadow-stack prologue and epilogue around it. `counter` rewrites
-/// the body to count itself.
-fn encode(mut f: Frame, counter: Option<Counter>) -> Function {
+/// the body to count itself; a body that does not returns where each of its lines begins
+/// ([`Frame::line`]).
+fn encode(mut f: Frame, counter: Option<Counter>) -> (Function, Vec<(usize, u32)>) {
+    let mut marks = std::mem::take(&mut f.lines);
+    if counter.is_some() {
+        marks.clear();
+    }
     let body = match counter {
         Some(c) => count(&mut f, c),
         None => std::mem::take(&mut f.body),
@@ -990,9 +983,15 @@ fn encode(mut f: Frame, counter: Option<Counter>) -> Function {
             out.instruction(&i);
         }
     }
-    for i in &body {
+    let mut next = 0;
+    for (k, i) in body.iter().enumerate() {
+        while next < marks.len() && marks[next].0 == k {
+            marks[next].0 = out.byte_len();
+            next += 1;
+        }
         out.instruction(i);
     }
+    marks.truncate(next);
     // Base plus frame is the value the prologue found.
     if frame != 0 && !f.heap {
         out.instruction(&Instruction::LocalGet(f.base))
@@ -1001,7 +1000,7 @@ fn encode(mut f: Frame, counter: Option<Counter>) -> Function {
             .instruction(&Instruction::GlobalSet(SP));
     }
     out.instruction(&Instruction::End);
-    out
+    (out, marks)
 }
 
 /// The stack's floor: the bytes from address 0 that stay zero, which an `Array`
@@ -1031,7 +1030,7 @@ pub const OVERFLOW_EXPORT: &str = "__vyrn_overflow";
 pub const NESTING_EXPORT: &str = "__vyrn_nesting";
 
 /// The global index of the allocating site a profile build last entered
-/// ([`Module::profile`]). [`NESTING_EXPORT`]'s global follows it when both exist.
+/// ([`Module::profile`]). [`paths::GLOBALS`] and [`NESTING_EXPORT`]'s global follow it.
 pub const SITE: u32 = 1;
 
 /// The most bytes [`Frame::copy`] moves as words instead of `memory.copy`: two `i64`s, a
@@ -1075,6 +1074,8 @@ pub struct Frame {
     /// The body adds a slot's offset to the base ([`Frame::slot`]), so its push
     /// probes the floor ([`ZERO_PAGE`]).
     addressed: bool,
+    /// The source line of the instructions from each position on ([`Frame::line`]).
+    lines: Vec<(usize, u32)>,
 }
 
 impl Frame {
@@ -1098,6 +1099,7 @@ impl Frame {
             holes: Vec::new(),
             heap: false,
             addressed: false,
+            lines: Vec::new(),
         }
     }
 
@@ -1118,6 +1120,7 @@ impl Frame {
         debug_assert!(at <= self.body.len());
         self.body.truncate(at);
         self.holes.retain(|&(pos, _)| pos < at);
+        self.lines.retain(|&(pos, _)| pos < at);
         while let Some(r) = self.instrument.last_mut() {
             if r.0 < at {
                 r.1 = r.1.min(at);
@@ -1125,6 +1128,14 @@ impl Frame {
             }
             self.instrument.pop();
         }
+    }
+
+    /// Gives the instructions appended from here on the source line `line`, which the custom
+    /// section `vyrn:lines` of a module with function names maps their offsets to. A row of the
+    /// section is a function's index, then `offset line` pairs in order, tab-separated; an offset
+    /// is from the start of the function's body.
+    pub fn line(&mut self, line: usize) {
+        self.lines.push((self.body.len(), line as u32));
     }
 
     /// Appends a constant the caller decides later, under `id`. [`Module::fill`] refuses a
@@ -1159,7 +1170,7 @@ impl Frame {
     }
 
     /// Marks the instructions appended since `at`, a [`Frame::here`], as the profile
-    /// instrument's: [`Module::count_ops`] does not count them, and the calls among them run
+    /// instrument's: [`Module::count_paths`] does not count them, and the calls among them run
     /// off the books. The range is straight-line code.
     pub fn instrument_since(&mut self, at: usize) {
         self.instrument.push((at, self.body.len()));
@@ -1351,6 +1362,9 @@ impl Frame {
         for r in &mut self.instrument {
             *r = (r.0 + n, r.1 + n);
         }
+        for l in &mut self.lines {
+            l.0 += n;
+        }
         self.heap = true;
     }
 
@@ -1420,9 +1434,9 @@ mod tests {
             f.ins(i);
         }
         let c = Counter {
-            global: SITE,
-            row: 64,
-            scratch: 32,
+            path: SITE,
+            enter: 0,
+            func: 0,
         };
         let out = count(&mut f, c);
         // Every flush ends `i64.const n; i64.add; i64.store`.
@@ -1448,8 +1462,8 @@ mod tests {
             I::Drop,
             I::End,
         ];
-        // One call, the entry's operation and the `br`; the dead constant is free.
-        assert_eq!(counted(&body).0, 1 + 1 + 1);
+        // The entry's operation and the `br`; the dead constant is free.
+        assert_eq!(counted(&body).0, 1 + 1);
         // The branch targets the block, so its end is live and the constant after it counts.
         let after = [
             I::Block(BlockType::Empty),
@@ -1458,7 +1472,7 @@ mod tests {
             I::Nop,
             I::I32Const(7),
         ];
-        assert_eq!(counted(&after).0, 1 + 1 + 1 + 1);
+        assert_eq!(counted(&after).0, 1 + 1 + 1);
     }
 
     #[test]
@@ -1472,7 +1486,7 @@ mod tests {
             I::Drop,
         ];
         // The entry only: the `unreachable` is free and its block cannot be left.
-        assert_eq!(counted(&body).0, 1 + 1);
+        assert_eq!(counted(&body).0, 1);
     }
 
     #[test]

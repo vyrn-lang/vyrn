@@ -1,4 +1,4 @@
-import { JsonField } from "std/json"
+import { Json, JsonField } from "std/json"
 import { parseJson } from "std/jsonread"
 import { fieldsOf, fieldAt, tagOf } from "std/jsondec"
 import { apiHref, apiKnown, apiModules, exportPhrase } from "./docs"
@@ -238,11 +238,32 @@ fn isEntry(slug: String, path: String) -> Bool {
     return false
 }
 
+/// Whether the manifest's `audience` keeps `path` to one side of the program, so that
+/// no other project can use it.
+fn oneSided(slug: String, path: String) -> Bool {
+    for f in manifestFields(slug) {
+        if f.key == "audience" {
+            for side in fieldsOf(f.value) {
+                if side.key != "universal" {
+                    if let JArr(dirs) = side.value {
+                        for d in dirs {
+                            if path.startsWith(tagOf(d) + "/") {
+                                return true
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return false
+}
+
 export fn offerOf(slug: String) -> Offer {
     let mut best = ""
     let mut bestNames: Array<String> = []
     for path in moduleFiles(slug, "", 3) {
-        if !isEntry(slug, path) {
+        if !isEntry(slug, path) && !oneSided(slug, path) {
             let names = exportNames(examplesDir() + "/" + slug + "/" + path)
             if names.length > bestNames.length {
                 best = path.copy()

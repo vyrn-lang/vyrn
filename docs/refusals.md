@@ -131,7 +131,7 @@ projection `{name}` does not match protocol `{protocol}`: it declares `{want}`, 
 
 `{head}` needs `impl {required} for {ty}`: protocol `{protocol}` requires `{required}`, so a `T: {protocol}` bound grants its members
 
-[Example](../compiler/vyrn-cli/tests/refusals/r373_an_impl_of_a_protocol_without_what_it_requires.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_number_type_has_every_operator_num_grants.vyrn)
 
 ## ImplLacksTheorem
 
@@ -171,7 +171,7 @@ protocol `{protocol}` states no theorem `{theorem}`: an impl proves only the the
 
 ## ImplHeadCollides
 
-`{head}` collides with `{prev}` (line {prev_line}): Vyrn dispatches on the type constructor, so `{key}` may have only one impl of `{protocol}`; write one generic impl (`impl<T> {protocol} for {key}<T>`) to cover every instantiation
+`{head}` collides with `{prev}` (line {prev_line}): a call picks an impl of `{protocol}` by the type constructor, and by the operand where the protocol lets it differ, and the two answer one call; write one generic impl (`impl<T> {protocol} for {key}<T>`) to cover every instantiation
 
 [Example](../compiler/vyrn-cli/tests/check/two_modules_cannot_implement_one_protocol_for_one_type.vyrn)
 
@@ -515,12 +515,6 @@ field `{k}` is not in the transformer's base record
 
 `Partial` requires a record type
 
-## IntegerNotType
-
-an integer is not a type; it is the argument of a const parameter, as `N` is in `SmallArray<T, N>`
-
-[Example](../compiler/vyrn-cli/tests/check/row_integer_not_type.vyrn)
-
 ## MapKeyNeedsHashable
 
 `{key}` can be a `Map` key once it declares the obligation: `impl Hashable for {key}`; equal values must return equal hashes
@@ -557,6 +551,12 @@ duplicate field `{field}` in record `{record}`
 
 [Example](../compiler/vyrn-cli/tests/check/a_record_field_is_declared_once.vyrn)
 
+## GenericRefinement
+
+`{name}` is a refinement type, so it takes no type parameter `{param}`: declare one refinement type for each base
+
+[Example](../compiler/vyrn-cli/tests/check/a_refinement_type_takes_no_type_parameter.vyrn)
+
 ## EnumWhere
 
 an enum type cannot have a `where` clause
@@ -571,15 +571,15 @@ enum `{name}` has no variants
 
 ## UnionMember
 
-`{m}` cannot be a member of a union: each member is a scalar refinement type, or a union of them
+`{m}` cannot be a member of this union: the members are declared records with different names, or scalar refinement types, or unions of them
 
-[Example](../compiler/vyrn-cli/tests/check/an_enum_is_no_member_of_a_union.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_union_of_two_instances_of_a_record_is_refused.vyrn)
 
 ## UnionBases
 
 a union's members share one base, but `{a}` is over `{ab}` and `{b}` over `{bb}`
 
-[Example](../compiler/vyrn-cli/tests/check/union_members_over_different_bases_are_refused.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/literal_types_over_two_bases_are_refused.vyrn)
 
 ## RecordWhere
 
@@ -697,13 +697,13 @@ the predicate for `{name}` is not comptime-pure: it calls {chain}, which {reason
 
 ## ExternParamType
 
-extern fn `{func}` parameter `{param}` has type {ty}, which cannot cross the JS boundary (allowed: Int64, sized ints, Float64, Float32, Bool, String)
+extern fn `{func}` parameter `{param}` has type {ty}, which cannot cross the JS boundary (allowed: Int64, sized ints, Float64, Float32, Bool, String, Array<UInt8>)
 
 [Example](../compiler/vyrn-cli/tests/check/extern_rejects_non_abi_types_1.vyrn)
 
 ## ExternReturnType
 
-extern fn `{name}` returns {ret}, which cannot cross the JS boundary (allowed: Int64, sized ints, Float64, Float32, Bool, String, Unit)
+extern fn `{name}` returns {ret}, which cannot cross the JS boundary (allowed: Int64, sized ints, Float64, Float32, Bool, String, Array<UInt8>, Unit)
 
 [Example](../compiler/vyrn-cli/tests/check/an_extern_result_must_cross_the_js_boundary.vyrn)
 
@@ -843,7 +843,15 @@ cannot infer type parameter `{tp}` of `{name}`; no field value determines it, so
 
 ## MatchScrutinee
 
-`{form}` scrutinee must be an Option, Result, or enum, found {sty}
+`{form}` reads an Option, a Result, an enum, an integer, a Bool or a String, found {sty}
+
+[Example](../compiler/vyrn-cli/tests/check/a_literal_match_covers_every_value.vyrn)
+
+## PatternLiteral
+
+the literal {l} never matches a value of type {sty}
+
+[Example](../compiler/vyrn-cli/tests/check/a_literal_match_covers_every_value.vyrn)
 
 ## BlockArmAsValue
 
@@ -869,6 +877,40 @@ a block arm needs a function body around it
 
 [Example](../compiler/vyrn-cli/tests/refusals/r100_a_variant_of_an_enum_the_module_does_not_import.vyrn)
 
+## MemberOfAnotherModule
+
+the `{vname}` this module names is not the one {sty} holds, which "{module}" declares: name that one, `import {{ {vname} as .. }} from "{module}"`
+
+## PatternUnbound
+
+each side of `|` binds the same names: this one does not bind `{name}`, or the first does not
+
+[Example](../compiler/vyrn-cli/tests/check/row_pattern_unbound.vyrn)
+
+## BinderIsVariant
+
+`{name}` is a variant of {ty}, and a lone name here binds the payload: write `{name}()` for the variant, or rename the binder
+
+[Example](../compiler/vyrn-cli/tests/check/row_binder_is_variant.vyrn)
+
+## AlternativeTypes
+
+`{name}` is {a} in one alternative and {b} in another, and the arm has one body: write an arm for each
+
+[Example](../compiler/vyrn-cli/tests/check/row_alternative_types.vyrn)
+
+## PatternUnreached
+
+this pattern never runs: the patterns above it take every value it matches, and `_` or a name does not stand for the variants a `match` leaves out
+
+[Example](../compiler/vyrn-cli/tests/check/row_pattern_unreached.vyrn)
+
+## PatternCases
+
+these patterns stand for {count} cases, and the limit is {limit}: write an arm for each variant and tell its payloads apart in a function of their own
+
+[Example](../compiler/vyrn-cli/tests/check/row_pattern_cases.vyrn)
+
 ## PatternArity
 
 variant `{vname}` has {want} payload(s), but the pattern binds {got}
@@ -891,19 +933,17 @@ variant `{vname}` has {want} payload(s), but the pattern binds {got}
 
 cannot combine type parameter `{t}` with {r}
 
-## ParamNeedsNum
+## ParamTakes
 
-`{t}` needs a `Num` bound for arithmetic
+`{sign}` on a `{t}` and {r} needs the bound `{t}: {bound}<{assoc} = {r}>`
+
+[Example](../compiler/vyrn-cli/tests/check/a_bounds_fixed_types_type_the_operator.vyrn)
+
+## ParamNeedsBound
+
+`{sign}` on a `{t}` needs the bound `{t}: {bound}`
 
 [Example](../compiler/vyrn-cli/tests/check/rejects_operation_on_unbounded_type_param.vyrn)
-
-## ParamNeedsOrd
-
-`{t}` needs an `Ord` bound to compare
-
-## ParamNeedsEq
-
-`{t}` needs an `Eq` bound
 
 ## ParamLogic
 
@@ -912,10 +952,6 @@ cannot combine type parameter `{t}` with {r}
 ## ParamMatch
 
 `=~` needs a String operand, not `{t}`
-
-## ParamBitwise
-
-bitwise operators need a concrete integer type, not `{t}`
 
 ## SimdIntDivide
 
@@ -932,6 +968,12 @@ bitwise operators need a concrete integer type, not `{t}`
 arithmetic needs matching numeric operands, found {l} and {r}
 
 [Example](../compiler/vyrn-cli/tests/check/a_vector_does_not_mix_with_a_scalar_2.vyrn)
+
+## RangeEnds
+
+`a..b` counts between two integers of one type, found {l} and {r}
+
+[Example](../compiler/vyrn-cli/tests/check/row_range_ends.vyrn)
 
 ## FloatRemainder
 
@@ -954,6 +996,12 @@ comparison needs matching numeric or String operands, or a type with `impl Ord`,
 `==`/`!=` needs matching scalar operands, or a type with `impl Eq`, found {l} and {r}
 
 [Example](../compiler/vyrn-cli/tests/check/fn_types_still_rejected_where_illegal_3.vyrn)
+
+## NeverEqual
+
+a `{name}` is never {cv} (predicate `where {pred}` is false), so this comparison is always `{verdict}`
+
+[Example](../compiler/vyrn-cli/tests/check/a_comparison_that_never_holds_is_refused.vyrn)
 
 ## LogicOperands
 
@@ -1361,15 +1409,45 @@ protocol `{protocol}` declares no method `{name}`
 
 ## BoundAssociatedType
 
-`{name}` mentions `{proto}`'s associated type `{a}`, and a `<{t}: {proto}>` bound cannot name it: call `.{name}(..)` on a concrete type, where the impl (and so `{a}`) is known
+`{name}` mentions `{proto}`'s associated type `{a}`, which the bound `{t}: {proto}` leaves open: fix it, as in `{t}: {proto}<{a} = Int64>`
 
 [Example](../compiler/vyrn-cli/tests/check/an_associated_type_resolves_at_the_impl_and_not_through_a_bound_2.vyrn)
+
+## BoundFixesUnknown
+
+the bound `{tp}: {proto}` fixes `{assoc}`, but `{proto}` declares no such associated type
+
+[Example](../compiler/vyrn-cli/tests/check/a_bound_fixes_what_its_protocol_declares.vyrn)
+
+## BoundFixesTwice
+
+the bound `{tp}: {proto}` fixes `{assoc}` twice
+
+[Example](../compiler/vyrn-cli/tests/check/a_bound_fixes_what_its_protocol_declares.vyrn)
+
+## CtorBoundFixes
+
+`{tp}` is a constructor parameter, so its bound `{proto}` cannot fix `{assoc}`
+
+[Example](../compiler/vyrn-cli/tests/check/a_bound_fixes_what_its_protocol_declares.vyrn)
 
 ## NotImplemented
 
 {recv} does not implement protocol `{proto}` (needed for `.{name}(..)`)
 
 [Example](../compiler/vyrn-cli/tests/check/a_derived_member_needs_each_fields_impl.vyrn)
+
+## NoImplTakes
+
+no `impl {proto} for {recv}` takes {operand} (needed for `.{name}(..)`)
+
+[Example](../compiler/vyrn-cli/tests/check/an_operator_names_the_operand_no_impl_takes.vyrn)
+
+## LiteralAmbiguous
+
+an `impl {proto} for {recv}` by {first} and one by {second} both take this literal (needed for `.{name}(..)`): bind it to a name of the type you mean, `let n: {first} = ..`
+
+[Example](../compiler/vyrn-cli/tests/check/a_literal_operand_two_impls_take_is_refused.vyrn)
 
 ## ProjectionOnBound
 
@@ -1474,6 +1552,24 @@ the `where` clause of parameter `{param}` names `{name}`, which is no parameter 
 the `where` clause of parameter `{param}` reads `{name}`, a `{cap}` parameter the body may change
 
 [Example](../compiler/vyrn-cli/tests/refusals/r54_a_clause_names_a_consume_parameter.vyrn)
+
+## ClausesClash
+
+no call of `{name}` passes its `where` clauses: {why}
+
+[Example](../compiler/vyrn-cli/tests/check/clauses_that_contradict_each_other_are_warned_of.vyrn)
+
+## ResultClash
+
+no return of `{name}` passes its result clause: {why}
+
+[Example](../compiler/vyrn-cli/tests/check/clauses_that_contradict_each_other_are_warned_of.vyrn)
+
+## TypeClash
+
+no value passes the `where` clause of `{name}`: {why}
+
+[Example](../compiler/vyrn-cli/tests/check/clauses_that_contradict_each_other_are_warned_of.vyrn)
 
 ## ClauseEntry
 
@@ -1893,6 +1989,8 @@ expected {pty}, found {aty}
 
 argument expects {pty}, found {aty}
 
+[Example](../compiler/vyrn-cli/tests/check/a_record_by_position_takes_each_open_field.vyrn)
+
 ## ArrayOpReceiver
 
 `{op}` needs a plain array variable as its receiver
@@ -1946,10 +2044,6 @@ extern fn `{func}` parameter `{param}` may not be `consume`: the caller across t
 `{name}` is `{module}`'s: add `import {{ {name} }} from "{module}"`
 
 [Example](../compiler/vyrn-cli/tests/check/a_moved_builtin_names_the_module_it_moved_to_4.vyrn)
-
-## GoneDesugared
-
-`{name}` is `{module}`'s, and `{sugar}` writes through it: add `import {{ {name} }} from "{module}"`
 
 ## NeedsShow
 
@@ -2098,6 +2192,12 @@ the proof of `{name}` does not hold: {why}
 
 [Example](../compiler/vyrn-cli/tests/refusals/r301_bounds_needs_a_bound_on_each_factor.vyrn)
 
+## ProofEmpty
+
+this `proof` block holds no case, so it proves nothing: write `case result => omega` for the result clause, or delete the block
+
+[Example](../compiler/vyrn-cli/tests/check/a_proof_block_holds_a_case.vyrn)
+
 ## ResultFalse
 
 the result clause of `{name}`, `{clause}`, is false: `{call}` returns {value}
@@ -2115,12 +2215,6 @@ expected a tactic (`intro`, `exact`, `apply`, `rw`, `simp`, `ring`, `rfl`, `omeg
 expected `fn`, `type`, `protocol`, `contract`, `impl`, `let`, or `logging` at top level, found {found}
 
 [Example](../compiler/vyrn-cli/tests/check/a_test_word_before_no_string_is_no_declaration.vyrn)
-
-## AssocTypeRhs
-
-`type {aname}` in a protocol declares an associated type and takes no right-hand side: the implementing type supplies it, so `type {aname} = ..` belongs in the `impl`
-
-[Example](../compiler/vyrn-cli/tests/check/row_assoc_type_rhs.vyrn)
 
 ## AssocTypeAfterMethods
 
@@ -2378,11 +2472,17 @@ module state `{name}` needs an initializer: write `let {name} = <value>` (top-le
 
 [Example](../compiler/vyrn-cli/tests/check/a_refutable_let_refuses_mut.vyrn)
 
-## LetPatternScrutinee
+## LetAlternatives
 
-the scrutinee of `let {variant}(..)` must be a name: a multi-payload pattern reads it once per binder, so bind the value with an ordinary `let` first
+a `let` pattern takes no `|`: the rest of the block is its one body, so ask with `if let` or `match`
 
-[Example](../compiler/vyrn-cli/tests/check/a_refutable_let_needs_a_named_scrutinee.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/row_let_alternatives.vyrn)
+
+## LetElseFalls
+
+the `else` of a `let` must leave the block: end it with `return`, `break`, `continue` or a call that never returns
+
+[Example](../compiler/vyrn-cli/tests/check/row_let_else_falls.vyrn)
 
 ## LetEmptyVariant
 
@@ -2486,9 +2586,13 @@ only `{home}` may call `{name}`
 
 `impl {protocol} for {ty}` is refused: an impl lives in the package that declares `{protocol}` or the one that declares `{ty}`; wrap `{ty}` in a record of this package
 
-## ImplOfNum
+[Example](../compiler/vyrn-cli/tests/check/an_operator_over_two_foreign_types_is_refused.vyrn)
 
-`impl Num for {ty}` is refused: `Num` grants every arithmetic operator a number has, and only std implements it; implement `Add` or `Mul` to give `{ty}` `+` or `*`
+## OperatorStated
+
+`{protocol}` cannot state an `operator`: the language's protocols state each of them, and a type implements theirs
+
+[Example](../compiler/vyrn-cli/tests/check/only_the_language_states_an_operator.vyrn)
 
 ## LogicValue
 
@@ -2733,6 +2837,8 @@ import alias `{local}` clashes with a top-level declaration of the same name in 
 ## ImportedUnderAlias
 
 `{orig}` is not in scope: it was imported as `{local}`; use that name (or import `{orig}` too)
+
+[Example](../compiler/vyrn-cli/tests/check/a_theorem_names_no_function_its_imports_hide.vyrn)
 
 ## NamespaceNoMember
 
@@ -3334,7 +3440,7 @@ internal error: the core cannot state {what} `{detail}`, so `{body}` is not judg
 
 function `{name}` must return {owes} on all paths
 
-[Example](../compiler/vyrn-cli/tests/check/a_served_stream_returns_to_its_caller.vyrn)
+[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
 
 ## LambdaFallsThrough
 
@@ -3421,7 +3527,13 @@ String has no `length`: use `byteLength` for bytes or `charCount()` for Unicode 
 
 cannot access field `{field}` on non-record type {other}
 
-[Example](../compiler/vyrn-cli/tests/check/a_runtime_module_type_reads_as_its_module_wrote_it_in_the_checker.vyrn)
+[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+
+## FieldOnSum
+
+cannot access field `{field}` on `{ty}`, whose value is one of its cases: `match` it, and read `{field}` in the arm of the case that holds it
+
+[Example](../compiler/vyrn-cli/tests/check/a_field_is_read_from_a_case_of_its_sum.vyrn)
 
 ## TryConstructNotScalar
 
@@ -3587,7 +3699,7 @@ cannot bind `{name}` to a Unit value
 
 return type mismatch: expected {ret}, found {vty}
 
-[Example](../compiler/vyrn-cli/tests/check/a_generator_annotations_output_is_checked.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_larger_union_is_no_smaller_one.vyrn)
 
 ## ForNeedsIterable
 
@@ -3703,10 +3815,28 @@ unknown variable `{name}`
 
 duplicate `{v}` arm
 
-[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_literal_match_covers_every_value.vyrn)
 
 ## MissingVariant
 
 `match` is missing variant `{v}`
 
 [Example](../compiler/vyrn-cli/tests/check/match_an_option.vyrn)
+
+## MissingLiteral
+
+`match` is missing `{v}`
+
+[Example](../compiler/vyrn-cli/tests/check/a_literal_match_covers_every_value.vyrn)
+
+## WildListed
+
+`_` cannot stand for a value that can be listed: write an arm for `{v}`
+
+[Example](../compiler/vyrn-cli/tests/check/a_literal_match_covers_every_value.vyrn)
+
+## MatchOpen
+
+the values of {sty} cannot be listed, so this `match` needs an arm `{v}`
+
+[Example](../compiler/vyrn-cli/tests/check/a_literal_match_covers_every_value.vyrn)

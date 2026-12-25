@@ -30,7 +30,8 @@ What [`writeStatic`](#writestatic) writes.
 fn staticName(path: String) -> String
 ```
 
-The file of the page at `path`.
+The address of the page at `path` from the site's root, without its first `/`.
+The file on disk has the decoded name.
 
 ## staticHref
 
@@ -63,7 +64,8 @@ What [`writeStatic`](#writestatic) finds wrong with `site`, with nothing written
 fn writeStatic(site: StaticSite, dir: String) -> Array<String>
 ```
 
-Writes every page of `site`, its data and its files under `dir`, and returns
-what is wrong: a page that does not answer 200, a link that leads nowhere, a
-page without a title or a description or with another page's, a file that is
-empty or not written. The directories must be there.
+Writes every page of `site`, its data and its files under `dir`, with the
+directories they need, and returns what is wrong: a page that does not answer
+200, a path no file can have, two outputs of one name, a link that leads
+nowhere, a page without a title or a description or with another page's, a file
+that is empty or not written.

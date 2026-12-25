@@ -1,0 +1,22 @@
+<script>
+import { invalid, noted } from "std/uikit"
+import { Size, defaultSize, vyxCss } from theme("./ui.json")
+import { theme } from "std/theme"
+
+props {
+    label: String,
+    name: String,
+    hint: String = "",
+    error: String = "",
+    size: Size = defaultSize(),
+    required: Bool = false,
+    disabled: Bool = false,
+    value: String = "",
+    rows: Int64 = 4,
+}
+</script>
+<template>
+<Field :label="label" :name="name" :hint="hint" :error="error">
+<textarea class="control" :rows="rows" :id="name" :name="name" :required="required" :disabled="disabled" :data-size="size" :aria-invalid="invalid(error)" :aria-describedby="noted(name, hint, error)">{{ value }}</textarea>
+</Field>
+</template>

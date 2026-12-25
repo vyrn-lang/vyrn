@@ -11,7 +11,7 @@ fields (compiler.md, Host waits).
 ## FetchRequest
 
 ```vyrn
-type FetchRequest = { method: String, url: String, headers: Map<String, String>, body: String }
+type FetchRequest = { method: String, url: String, headers: Array<Header>, body: Array<UInt8> }
 ```
 
 An outbound request. `url` is absolute, `http://` or `https://`.
@@ -28,8 +28,8 @@ Why a request has no response.
 is not a number. `Unreachable`: the host is not found, refuses the
 connection, or closes it before the response ends. `Untrusted`: the
 server's certificate does not verify. `BadResponse`: the reply is not
-HTTP/1.x, its length or a chunk is malformed, or its body or a header is
-not UTF-8.
+HTTP/1.x, its length or a chunk is malformed, or a header is not a header
+line in UTF-8.
 
 ## fetch
 
@@ -38,8 +38,8 @@ fn fetch(req: FetchRequest) -> Result<Response, FetchError>
 ```
 
 Sends `req` and waits for the whole response. Header names arrive
-lower-case, one entry per name with repeated values joined by `, `;
-`content-type` and `vary` fill their own fields.
+lower-case and sorted, one line per name with repeated values joined by
+`, `; `content-type` fills its own field.
 
 ## fetchText
 
@@ -47,4 +47,5 @@ lower-case, one entry per name with repeated values joined by `, `;
 fn fetchText(url: String) -> Result<String, FetchError>
 ```
 
-`GET url`: the body of the response, whatever its status.
+`GET url`: the body of the response as text, whatever its status. A body
+that is not UTF-8 is a `BadResponse`; `fetch` answers its bytes.

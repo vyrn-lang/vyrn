@@ -173,7 +173,7 @@ fn create_paste(port: u16, title: &str, body: &str, lang: &str) -> String {
 
 /// Content negotiation must not move a byte of the document channel: `Accept: text/html`,
 /// no `Accept`, and a browser's navigation `Accept` get the same status, headers and
-/// body, and no `Vary` header, since the document is what this URL answers by default.
+/// body, and each says `Vary: Accept`, since the same URL answers JSON to another `Accept`.
 #[test]
 #[ignore = "generates the full bin app cold (minutes in a debug build) - run with the parity tier: cargo test --test universal_pages -- --ignored"]
 fn every_document_accept_is_byte_identical() {
@@ -193,8 +193,8 @@ fn every_document_accept_is_byte_identical() {
             assert_eq!(content_type(&stated.1), "text/html", "{path} @ {accept}");
             assert_eq!(
                 header(&stated.1, "vary"),
-                "",
-                "a document must not Vary: {path} @ {accept}"
+                "Accept",
+                "a document of a URL with two forms must say so: {path} @ {accept}"
             );
         }
     }

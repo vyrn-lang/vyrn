@@ -1,0 +1,11 @@
+/// What the handlers of the test client heard.
+let mut log: String = ""
+
+/// Appends `what` to the log.
+export fn note(what: String) {
+    log = "\{log}\{what};"
+}
+
+export fn heard() -> String {
+    return log.copy()
+}

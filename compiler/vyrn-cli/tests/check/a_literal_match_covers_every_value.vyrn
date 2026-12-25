@@ -1,0 +1,19 @@
+type Method = "GET" | "POST"
+type E = enum { A, B, C }
+fn a(m: Method) -> Int64 { return match m { "GET" => 1 } }
+fn b(m: Method) -> Int64 { return match m { "GET" => 1, _ => 2 } }
+fn c(m: Method) -> Int64 { return match m { "GET" => 1, "PUT" => 2, "POST" => 3 } }
+fn d(n: Int64) -> Int64 { return match n { 1 => 1 } }
+fn e(n: Int64) -> Int64 { return match n { 1 => 1, 1 => 2, _ => 3 } }
+fn f(n: Int64) -> Int64 { return match n { _ => 1, 1 => 2 } }
+fn g(n: Int64) -> Int64 { return match n { "a" => 1, _ => 2 } }
+fn h(x: E) -> Int64 { return match x { A => 1, _ => 2 } }
+fn i(o: Option<Bool>) -> Int64 { return match o { Some(true) => 1, None => 2 } }
+fn j(o: Option<Bool>) -> Int64 { return match o { Some(true) => 1, Some(_) => 3, None => 2 } }
+fn k(o: Option<Int64>) -> Int64 { return match o { Some(1) => 1, None => 2 } }
+fn l(o: Option<Int64>) -> Int64 { return match o { 1 => 1, _ => 2 } }
+fn m(b: Bool) -> Int64 { return match b { true => 1, false => 2, _ => 3 } }
+fn n(x: Int64) -> Int64 { return match x { 1 => 1, y => 2 } }
+fn o(x: UInt8) -> Int64 { return match x { 256 => 1, _ => 2 } }
+fn p(x: Float64) -> Int64 { return match x { 1 => 1, _ => 2 } }
+fn main() -> Int64 { return 0 }
