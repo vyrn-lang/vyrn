@@ -397,7 +397,7 @@ export async function mount(wasmBytes, mountEl, opts = {}) {
   }
 
   // --- the patch protocol -------------------------------------------------
-  // `vyrnPatch()` returns a `PatchOp` stream (std/html's `diff`). Paths are
+  // `vyrnPatch()` returns a `PatchOp` stream (std/htmldiff's `diff`). Paths are
   // child-index vectors from the mount root; each vnode is exactly one DOM node
   // so a path indexes `childNodes` directly. Ops apply strictly in order — the
   // differ emits them so each op's path/index is valid at its turn (see

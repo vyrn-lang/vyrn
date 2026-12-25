@@ -19,6 +19,7 @@
 /// `std/dom` runs the handlers in a browser. This module holds no state, so a server
 /// that renders the same view stays free of it.
 
+import { EventHandler } from "std/html"
 import { urlDecode } from "std/codecs"
 import { assertEq } from "std/assert"
 
@@ -67,11 +68,6 @@ export type SubmitEvent = { export fields: Array<FormField> }
 
 /// Whether a `<details>`, a `<dialog>` or a popover is open now.
 export type ToggleEvent = { export open: Bool }
-
-/// A handler: `run` takes the parts of the host's report of an event ([`valuesOf`]), and
-/// reads from them the fields its kind has. So a program holds the reader of a kind only
-/// when a view of it handles that kind.
-export type EventHandler = { run: fn(Array<String>) }
 
 /// A handler of an event that carries nothing.
 export fn onPlain(run: consume fn()) -> EventHandler {

@@ -2854,7 +2854,7 @@ fn vyxIndexOf(xs: Array<String>, s: String) -> Int64 {
 }
 
 /// The types every written module imports from `std/html`. It calls the functions there
-/// through `vyxHtml`, so a prop or a component may be named `text` or `empty`.
+/// under names of its own, so a prop or a component may be named `text` or `empty`.
 fn vyxHtmlNames() -> Array<String> {
     return ["Html", "Attr"]
 }
@@ -3157,7 +3157,15 @@ gen fn vyxBuildModule(set: consume Array<VyxComp>, kit: VyxKit, extra: Array<Str
     for n in vyxHtmlNames() {
         own.push(vyrn"\{name(n)}")
     }
-    let mut top: Array<Code> = [vyrn"import { \{join(own, vyrn", ")} } from \"std/html\"", vyrn"import * as vyxAttr from \"std/attr\"", vyrn"import * as vyxEvent from \"std/event\"", vyrn"import * as vyxHtml from \"std/html\""]
+    let mut top: Array<Code> = [vyrn"import { \{join(own, vyrn", ")} } from \"std/html\"", vyrn"import * as vyxAttr from \"std/attr\"", vyrn"import * as vyxHtml from \"std/html\""]
+    // A set with no `@` has no event, and its module loads no event code.
+    let mut events = false
+    for c in reg.comps {
+        events = events || vyxFind(c.src.bytes, bytes("@"), 0) >= 0
+    }
+    if events {
+        top.push(vyrn"import * as vyxEvent from \"std/event\"")
+    }
     if reg.placed.length > 0 {
         top.push(vyrn"import * as vyxState from \"std/viewstate\"")
     }
@@ -4076,7 +4084,7 @@ gen fn vyxEmitClientRender(hasLoad: Bool, hasParams: Bool, data: Code, generic: 
         return vyrn"""
             export fn clientRender(propsJson: String, paramsJson: String) -> String {
                 return match fromJson<Params>(paramsJson) {
-                    Valid(uiPrm) => vyxHtml.htmlJson(page(uiPrm)),
+                    Valid(uiPrm) => vyxJson.htmlJson(page(uiPrm)),
                     Invalid(uiI) => "__vyrn_fallback__",
                 }
             }
@@ -4085,7 +4093,7 @@ gen fn vyxEmitClientRender(hasLoad: Bool, hasParams: Bool, data: Code, generic: 
     if hasLoad == false {
         return vyrn"""
             export fn clientRender(propsJson: String, paramsJson: String) -> String {
-                return vyxHtml.htmlJson(page())
+                return vyxJson.htmlJson(page())
             }
             """
     }
@@ -4098,7 +4106,7 @@ gen fn vyxEmitClientRender(hasLoad: Bool, hasParams: Bool, data: Code, generic: 
             export fn clientRender(propsJson: String, paramsJson: String) -> String {
                 return match fromJson<\{named}>(propsJson) {
                     Valid(uiD) => match fromJson<Params>(paramsJson) {
-                        Valid(uiPrm) => vyxHtml.htmlJson(page(uiPrm, uiD)),
+                        Valid(uiPrm) => vyxJson.htmlJson(page(uiPrm, uiD)),
                         Invalid(uiI) => "__vyrn_fallback__",
                     },
                     Invalid(uiI) => "__vyrn_fallback__",
@@ -4110,7 +4118,7 @@ gen fn vyxEmitClientRender(hasLoad: Bool, hasParams: Bool, data: Code, generic: 
         \{alias}
         export fn clientRender(propsJson: String, paramsJson: String) -> String {
             return match fromJson<\{named}>(propsJson) {
-                Valid(uiD) => vyxHtml.htmlJson(page(uiD)),
+                Valid(uiD) => vyxJson.htmlJson(page(uiD)),
                 Invalid(uiI) => "__vyrn_fallback__",
             }
         }
@@ -4143,7 +4151,7 @@ gen fn vyxEmitClientRenderLoading(hasParams: Bool) -> Code {
         return vyrn"""
             export fn clientRenderLoading(paramsJson: String) -> String {
                 return match fromJson<Params>(paramsJson) {
-                    Valid(uiPrm) => vyxHtml.htmlJson(pageLoading(uiPrm)),
+                    Valid(uiPrm) => vyxJson.htmlJson(pageLoading(uiPrm)),
                     Invalid(uiI) => "__vyrn_fallback__",
                 }
             }
@@ -4151,7 +4159,7 @@ gen fn vyxEmitClientRenderLoading(hasParams: Bool) -> Code {
     }
     return vyrn"""
         export fn clientRenderLoading(paramsJson: String) -> String {
-            return vyxHtml.htmlJson(pageLoading())
+            return vyxJson.htmlJson(pageLoading())
         }
         """
 }
@@ -4343,6 +4351,9 @@ gen fn vyxBuildPageModule(source: String, srcPath: String, kit: VyxKit, client: 
     }
     if hasHeadFn && client {
         top.push(vyrn"import { headTitleOf } from \"std/ui\"")
+    }
+    if client {
+        top.push(vyrn"import * as vyxJson from \"std/htmljson\"")
     }
     // `PageData` is defined once in std/ui, so its constructors register once.
     if lazy {

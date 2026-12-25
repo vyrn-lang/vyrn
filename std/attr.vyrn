@@ -23,8 +23,8 @@
 /// An attribute that HTML reads by its presence, such as `disabled`, takes a `Bool`
 /// only, because `disabled="false"` disables.
 
-import { Html, Attr, toHtmlString } from "std/html"
-import { EventHandler, onPlain } from "std/event"
+import { EventHandler, Html, Attr, toHtmlString } from "std/html"
+import { onPlain } from "std/event"
 import { assertEq } from "std/assert"
 
 /// A value an attribute can hold. `None` leaves the attribute out.

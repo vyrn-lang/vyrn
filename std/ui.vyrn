@@ -2392,7 +2392,7 @@ gen fn uiBuildClientModule(pages: Array<UiPageInfo>, errors: Array<UiChrome>, th
         out = out + vyrn"""
             import { \{errGen} } from "std/vyx"
             import { PageError } from "std/ui"
-            import { htmlJson } from "std/html"
+            import { htmlJson } from "std/htmljson"
 
             """
     }

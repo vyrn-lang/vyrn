@@ -15,8 +15,10 @@
 /// The view last rendered stays here with its handlers, and an event finds them by the
 /// place of its element in that view.
 
-import { Attr, Html, diff, el, htmlJson, on, patchJson, text } from "std/html"
-import { EventHandler, KeyEvent, onInput, onKey, onPlain, isSet, reportText, runHandler } from "std/event"
+import { Attr, EventHandler, Html, el, on, text } from "std/html"
+import { diff, patchJson } from "std/htmldiff"
+import { htmlJson } from "std/htmljson"
+import { KeyEvent, onInput, onKey, onPlain, isSet, reportText, runHandler } from "std/event"
 import { dropUnshown } from "std/viewstate"
 import { assert, assertEq } from "std/assert"
 
