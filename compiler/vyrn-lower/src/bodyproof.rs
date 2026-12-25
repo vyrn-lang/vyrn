@@ -29,17 +29,22 @@ pub mod run;
 /// their statements.
 static BODY: &[u8] = include_bytes!("../../vyrn-logic/logic/body.image");
 
-/// Runs `f` over the model, loaded once per process.
+/// Runs `f` over the model. Each proof that runs beside another has a copy of
+/// its own, kept for the next, so a process loads as many as run at once.
 pub(crate) fn with_logic<T>(f: impl FnOnce(&mut Logic) -> T) -> T {
-    static LOGIC: std::sync::OnceLock<std::sync::Mutex<Logic>> = std::sync::OnceLock::new();
-    let logic = LOGIC.get_or_init(|| {
+    static IDLE: std::sync::Mutex<Vec<Logic>> = std::sync::Mutex::new(Vec::new());
+    let idle = || {
+        IDLE.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    };
+    let kept = idle().pop();
+    let mut logic = kept.unwrap_or_else(|| {
         let _p = vyrn_frontend::prof::phase("logic: load");
-        let logic = Logic::from_image(BODY).expect("body.image is an image vyrn_logic wrote");
-        std::sync::Mutex::new(logic)
+        Logic::from_image(BODY).expect("body.image is an image vyrn_logic wrote")
     });
-    f(&mut logic
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner))
+    let out = f(&mut logic);
+    idle().push(logic);
+    out
 }
 
 /// What a value is built of, as `std.arith.Signed` reads it.
