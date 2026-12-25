@@ -1,0 +1,14 @@
+import { gpuFill } from "std/gpu"
+
+fn half(x: Float32) -> Float32 {
+    return x / 2.0
+}
+
+fn scaled(i: Int64) -> Float32 {
+    let y = Float32(i)
+    return half(y) + y
+}
+
+fn main() -> Int64 {
+    return gpuFill(3, i -> scaled(i)).length
+}

@@ -58,17 +58,18 @@ a lambda:
   `fill` (`examples/unionimpls.vyrn`). Written that day for this.
 - A bound on a `fn` parameter: `effects trap` admits no allocation, no I/O, no
   module state and no unbounded loop, and its refusal names the chain of calls.
-  By its rule a failed check, such as an index out of bounds, is no effect. A
-  protocol's member may state one: `fill<T>(self, n: Int64, f: fn(Int64) -> T
-  effects trap)`. An impl has it too, and may admit more for its own callers, so
+  By its rule a failed check, such as an index out of bounds, is no effect: a
+  lane that fails one says so, and the CPU runs the lanes in order to report the
+  first, as `std/par` does. A protocol's member may state a bound:
+  `fill<T>(self, n: Int64, f: fn(Int64) -> T effects trap)`. An impl has it too, and may admit more for its own callers, so
   `Cpu.threads()` alone may take a function that allocates, and a `Device` takes
   what every device can run.
 
 ## Open
 
-- A lane that fails a check. A kernel must be trap-free today, so `xs[i]` with no
-  guard is refused. A lane could set a flag instead, and the CPU then runs the
-  array again to report the first trap in order, as `std/par` does.
+- A record as an element. A kernel holds integers, `Bool`, `Float32` and `read`
+  arrays of them, and `vyrn check` refuses any other function by its calls and
+  line.
 - How a program learns that a GPU runs its integer kernels and not its `Float32`
   ones, before the first call and not silently.
 

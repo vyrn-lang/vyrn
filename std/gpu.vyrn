@@ -2,10 +2,11 @@
 
 import { panic } from "std/assert"
 
-// The compiler writes `f` as a SPIR-V kernel where it is one, a function of
-// integers, `Float32`, `Bool` and `read` arrays of them that cannot trap, and
-// the host runs a lane of it per element (`gpu.c`). Where the machine has no
-// GPU, or the GPU fails, the loop below computes the same array.
+// The compiler writes `f` as a SPIR-V kernel, or refuses it: a kernel holds
+// integers, `Float32`, `Bool` and `read` arrays of them. The host runs a lane of
+// it per element (`gpu.c`). Where the machine has no GPU, or the GPU fails, the
+// loop below computes the same array. Where a lane fails a check, the loop fails
+// it too, and prints why.
 
 /// Runs the module of `size` bytes at `code` in `groups` groups over `count`
 /// spans, address and length each: 1, or 0 where no GPU ran it.
@@ -13,13 +14,13 @@ intrinsic fn hostLanes(code: Int32, size: Int32, spans: Int32, count: Int32, gro
 
 /// `f(0)` to `f(n - 1)`, computed by a GPU, or an empty array with room for
 /// them. `n` is above 0.
-intrinsic fn runLanes<R>(n: Int64, f: fn(Int64) -> R) -> Array<R> effects alloc
+intrinsic fn runLanes<R>(n: Int64, f: fn(Int64) -> R effects trap) -> Array<R> effects alloc
 
 /// The most elements one run computes: what a memory of 4 GiB could hold.
 let MOST = 4294967295
 
 /// `f` of each index from 0 up to `n`, in order.
-export fn gpuFill<R>(n: Int64, f: fn(Int64) -> R) -> Array<R> {
+export fn gpuFill<R>(n: Int64, f: fn(Int64) -> R effects trap) -> Array<R> {
     if n > MOST {
         panic("more elements than memory holds")
     }

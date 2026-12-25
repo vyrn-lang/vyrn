@@ -1,0 +1,11 @@
+import { gpuFill } from "std/gpu"
+
+type Point = { x: Int64 }
+
+fn point(i: Int64) -> Point {
+    return Point { x: i }
+}
+
+fn main() -> Int64 {
+    return gpuFill(3, point).length
+}

@@ -897,9 +897,18 @@ gives an instance of its own. The emitter writes that function as a module of
 one kernel into the data segment (`spirv::called`). The captures come before the
 lane, as a lambda's lifted function takes them. The program calls the import
 `vyrn_gpu.hostLanes(code, size, spans, count, groups)` with the address and the
-length of each binding. The host answers 1 where a device ran it. On 0, and for
-a function that is no kernel, `runLanes` answers an empty array and `gpuFill`
-computes each element on the CPU.
+length of each binding. The host answers 1 where a device ran it. On 0,
+`runLanes` answers an empty array and `gpuFill` computes each element on the CPU.
+
+A kernel holds the checks no pass proved: an index, a divisor, a shift, a
+`where` clause and a `panic`. A lane that fails one leaves every function it is
+in, writes no result and sets the last slot. `runLanes` then answers an empty
+array too, and the CPU runs the lanes in order, so the first that fails prints
+its message there. What is left is refused by `spirv::called`: a value that is no
+integer, `Bool`, `Float32` or `read` array of one, and an operation a GPU rounds
+in its own way. Only the emitter knows which function a call hands on, so
+`vyrn check` emits a program with a `main` that uses `std/gpu`. A library with
+none and the editor show no such refusal.
 
 One host runs them, `vyrn-codegen/src/gpu.c`: `vyrn` links it for `vyrn run`,
 and a native build compiles it into a program that calls a kernel

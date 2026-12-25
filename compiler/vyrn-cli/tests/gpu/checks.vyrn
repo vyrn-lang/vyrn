@@ -1,0 +1,41 @@
+import { print } from "std/io"
+import { panic } from "std/assert"
+import { gpuFill } from "std/gpu"
+
+/// No fact proves the index, the divisor or the shift, so each keeps its check.
+fn at(xs: read Array<Int64>, by: read Array<Int8>, i: Int64) -> Int64 {
+    let d = by[i % by.length]
+    return xs[(i * 7) % xs.length] / Int64(d) + (1 << (i % 70)) % 1000
+}
+
+fn small(n: Int64 where value >= 0 && value < 90) -> Int64 {
+    return n * 2
+}
+
+fn none(i: Int64) {
+    if i > 99 {
+        panic("past the end")
+    }
+}
+
+fn sum(xs: read Array<Int64>, by: read Array<Int8>, i: Int64) -> Int64 {
+    let mut out = 0
+    for k in 0..4 {
+        none(i + k)
+        out = out + at(xs, by, i + k) + small(i + k)
+    }
+    return out
+}
+
+fn main() -> Int64 {
+    let xs: Array<Int64> = [7, -9223372036854775807, 12, 40, -3]
+    let by: Array<Int8> = [3, -1, 5]
+    for x in gpuFill(60, i -> sum(xs, by, i)) {
+        print("\{x}")
+    }
+    // The last lane shifts by 70.
+    for x in gpuFill(68, i -> sum(xs, by, i)) {
+        print("\{x}")
+    }
+    return 0
+}

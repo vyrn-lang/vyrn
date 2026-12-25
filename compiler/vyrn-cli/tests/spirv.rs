@@ -427,13 +427,20 @@ fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
             .output()
             .expect("the program runs");
         let log = norm(&out.stderr);
-        assert!(out.status.success(), "{log}");
-        let ran = log.lines().filter(|l| l.contains(" ran ")).count();
-        (norm(&out.stdout), ran, log.lines().count())
+        let (gpu, said): (Vec<&str>, Vec<&str>) = log.lines().partition(|l| l.starts_with("gpu: "));
+        let ran = gpu.iter().filter(|l| l.contains(" ran ")).count();
+        let printed = (norm(&out.stdout), said.join("\n"), out.status.code());
+        (printed, ran, gpu.len())
     };
     let devices = gpu::devices();
     assert!(!devices.is_empty(), "no Vulkan device");
-    for (name, floats) in [("fills.vyrn", false), ("floats.vyrn", true)] {
+    // `checks` ends at the check its last kernel fails.
+    let programs = [
+        ("fills.vyrn", false, ""),
+        ("floats.vyrn", true, ""),
+        ("checks.vyrn", false, "error: "),
+    ];
+    for (name, floats, says) in programs {
         let src = tests.join(name);
         let built = |flags: &[&str]| {
             let exe = dir.join(format!("{name}-{}", flags.len()));
@@ -447,6 +454,8 @@ fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
         let (exe, any) = (built(&[]), built(&["--native-float"]));
         let (cpu, ran, kernels) = run(vyrn().arg("run").arg(&src), "off");
         assert!(ran == 0 && kernels > 0, "{name}");
+        assert!(cpu.1.starts_with(says), "{name}: {}", cpu.1);
+        assert_eq!(cpu.1.is_empty(), says.is_empty(), "{name}: {}", cpu.1);
         for (gpu, promises) in &devices {
             let exact = *promises
                 == Floats {
@@ -500,11 +509,11 @@ fn main() -> Int64 {
     let (_, out) = build(&scratch("spirv-precondition"), src, &[]);
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{err}");
-    let small = "a host does not check the `where` clause of `Small`, which";
+    let small = "a `where` clause on `Small`, the type of";
     for note in [
-        format!("`typed` has no entry point: {small} `i` holds"),
-        format!("`held` has no entry point: {small} `xs` holds"),
-        "`clause` has no entry point: a host does not check the `where` clause of `i`".into(),
+        format!("`typed` has no entry point: {small} `i`"),
+        format!("`held` has no entry point: {small} `xs`"),
+        "`clause` has no entry point: a `where` clause on `i`, which nothing checks".into(),
         "`shown` has no entry point: it relies on what each of its callers proves".into(),
     ] {
         assert!(

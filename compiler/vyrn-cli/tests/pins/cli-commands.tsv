@@ -23,5 +23,5 @@ emit-wat, emit-lean, emit-lowered	48	3
 run, build	37	0
 emit-gen	33	3
 laws	33	2
+check	18	0
 serve	16	2
-check	11	0

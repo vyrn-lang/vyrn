@@ -13867,7 +13867,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
     }
 
     /// `std/gpu`'s `runLanes(n, f)`: an `Array` with room for `n` results, filled by a GPU's
-    /// lanes 0 to `n` of `f`, or empty where none ran them. `f`'s captures follow `n` in `args`.
+    /// lanes 0 to `n` of `f`, or empty where none ran them or a lane failed a check. `f`'s captures follow `n` in `args`.
     fn run_lanes(
         &mut self,
         m: &mut Log,
@@ -13896,25 +13896,12 @@ impl<'a, 'p> Fn_<'a, 'p> {
             .ins(&Instruction::LocalGet(n))
             .ins(&Instruction::I64Store(at(arr_cap())));
         let cx = self.cx;
-        let code = match targets {
-            [Target::Lambda(name, ..) | Target::Fn(name)] => cx.world.body_of(name),
-            _ => None,
-        };
-        let code = code.and_then(|body| {
-            let native = cx.program.host.native_float;
-            crate::spirv::called(cx.program, &cx.world, &cx.erased, body, &of, native).ok()
-        });
+        let code = crate::spirv::called(cx.program, &cx.world, &cx.erased, targets, &of)?;
         b.ins(&Instruction::LocalGet(out));
-        let Some(code) = code else {
-            b.ins(&Instruction::I64Const(0))
-                .ins(&Instruction::I64Store(at(arr_len())))
-                .ins(&Instruction::LocalGet(out));
-            return Ok(aty);
-        };
         // The host's contract ([`crate::spirv`]): the slots, the results, then each array. The
-        // first lane is 0.
+        // first lane is 0, and no lane has failed.
         let captures = &args[1..];
-        let slots = b.alloc(8 * (captures.len() as u32 + 2), 8);
+        let slots = b.alloc(8 * (captures.len() as u32 + 3), 8);
         let spans = b.alloc(8 * (captures.len() as u32 + 2), 4);
         let word = |b: &mut Frame, off: u32, v: &dyn Fn(&mut Frame)| {
             b.slot(off);
@@ -13959,9 +13946,10 @@ impl<'a, 'p> Fn_<'a, 'p> {
         let lane = slots + 8 * captures.len() as u32;
         long(b, lane, &|b| _ = b.ins(&Instruction::I64Const(0)));
         long(b, lane + 8, &|b| _ = b.ins(&Instruction::LocalGet(n)));
+        long(b, lane + 16, &|b| _ = b.ins(&Instruction::I64Const(0)));
         word(b, spans, &|b| _ = b.slot(slots));
         word(b, spans + 4, &|b| {
-            b.ins(&Instruction::I32Const(8 * (captures.len() as i32 + 2)));
+            b.ins(&Instruction::I32Const(8 * (captures.len() as i32 + 3)));
         });
         word(b, spans + 8, &|b| arr_data(b, out));
         word(b, spans + 12, &|b| {
@@ -13985,6 +13973,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
             .ins(&Instruction::I64DivU)
             .ins(&Instruction::I32WrapI64)
             .ins(&Instruction::Call(host))
+            .slot(lane + 16)
+            .ins(&Instruction::I32Load(word_at(0)))
+            .ins(&Instruction::I32GtU)
             .ins(&Instruction::I64ExtendI32U)
             .ins(&Instruction::LocalGet(n))
             .ins(&Instruction::I64Mul)

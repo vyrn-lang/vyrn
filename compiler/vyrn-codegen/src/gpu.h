@@ -13,7 +13,8 @@
 #define VYRN_ENTRY "main"
 /* What a module built with `--native-float` names in its OpModuleProcessed. */
 #define VYRN_NATIVE "native-float"
-/* The binding a kernel writes; it reads every other. */
+/* The bindings a kernel writes; it reads every other. The slots hold whether a lane failed. */
+#define VYRN_SLOTS 0
 #define VYRN_RESULTS 1
 /* The most buffers one kernel binds: what every Vulkan device allows a stage. */
 #define VYRN_MOST_SPANS 16

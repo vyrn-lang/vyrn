@@ -171,6 +171,8 @@ compiler/vyrn-cli/tests/check/a_generic_parameter_does_not_launder_an_obligation
 compiler/vyrn-cli/tests/check/a_generic_result_fact_is_judged_per_instance.vyrn	0	cbf29ce484222325	20	19	2d6a09e27da06ebb
 compiler/vyrn-cli/tests/check/a_generic_validated_type_is_no_member_of_a_union.vyrn	0	cbf29ce484222325	20	18	dbf702b5738906b8
 compiler/vyrn-cli/tests/check/a_global_read_in_a_sibling_arm_is_still_impure.vyrn	0	cbf29ce484222325	20	17	81bf0b6a97802628
+compiler/vyrn-cli/tests/check/a_gpu_takes_no_division_of_floats.vyrn	0	cbf29ce484222325	20	15	e7917100ee139155
+compiler/vyrn-cli/tests/check/a_gpu_takes_no_record.vyrn	0	cbf29ce484222325	20	19	4c595900dfe0c044
 compiler/vyrn-cli/tests/check/a_grammar_path_the_caller_did_not_pass_is_refused.vyrn	0	cbf29ce484222325	20	18	1c9f209de385458d
 compiler/vyrn-cli/tests/check/a_grammar_that_cannot_be_read_is_a_report.vyrn	0	cbf29ce484222325	20	18	73aee12badce7c2f
 compiler/vyrn-cli/tests/check/a_grammar_that_does_not_load_is_a_report_at_its_place.vyrn	0	cbf29ce484222325	20	18	63682fa8db8b80d4
@@ -1237,6 +1239,7 @@ compiler/vyrn-cli/tests/cost/tries.vyrn	0	cbf29ce484222325	20	16	e8cb018fedaecf3
 compiler/vyrn-cli/tests/cost/whole.vyrn	0	cbf29ce484222325	20	16	e72e987a5a6eb934
 compiler/vyrn-cli/tests/fetch/roundtrip.vyrn	0	cbf29ce484222325	20	17	a79e7e71eeff3e90
 compiler/vyrn-cli/tests/fetch/tls.vyrn	0	cbf29ce484222325	20	17	44734161f2ad56e3
+compiler/vyrn-cli/tests/gpu/checks.vyrn	0	cbf29ce484222325	20	17	3e394a6378a5d700
 compiler/vyrn-cli/tests/gpu/fills.vyrn	0	cbf29ce484222325	20	17	ae4d3399e8139340
 compiler/vyrn-cli/tests/gpu/floats.vyrn	0	cbf29ce484222325	20	16	19f6824846ba72df
 compiler/vyrn-cli/tests/gpu/speed.vyrn	0	cbf29ce484222325	20	16	347422bda0f3e63b
@@ -2188,7 +2191,7 @@ std/fetch.vyrn	0	cbf29ce484222325	20	19	93b22dee10eb2c38
 std/float32.vyrn	0	cbf29ce484222325	20	15	41acdaf63955738c
 std/float64.vyrn	0	cbf29ce484222325	20	15	8dd91d2ac335f46d
 std/fs.vyrn	0	cbf29ce484222325	20	18	644b144b7c7ec82a
-std/gpu.vyrn	0	cbf29ce484222325	20	18	206ce03e8e864966
+std/gpu.vyrn	0	cbf29ce484222325	20	15	bb7e115a61aa4e12
 std/grammar.editor.vyrn	0	cbf29ce484222325	20	17	6868116978b2059b
 std/grammar.vyrn	0	cbf29ce484222325	20	17	7ee02ac010682691
 std/graphql.vyrn	0	cbf29ce484222325	20	17	d18edc32c07c2a56

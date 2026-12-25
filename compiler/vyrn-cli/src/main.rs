@@ -718,11 +718,18 @@ impl Call {
 
 /// `vyrn check [file]`. It must predict the one thing `build` can fail to
 /// finish: unbounded monomorphization, visible only while emitting (audit
-/// A5.2).
+/// A5.2), and a function handed to a GPU that is no kernel.
 fn check_cmd(call: &Call) -> Outcome {
     let (p, path) = call.root()?;
-    let (_, world) = p.checked(&path, &read_source(&path)?)?;
+    let source = read_source(&path)?;
+    let (program, world) = p.checked(&path, &source)?;
     failed(vyrn_codegen::check_instantiations(&world))?;
+    if vyrn_codegen::spirv::calls(&program) {
+        vyrn_frontend::movecheck::hosted(Host::Emit, || {
+            let (program, world) = p.checked(&path, &source)?;
+            failed(vyrn_codegen::direct::compile(&program, world))
+        })?;
+    }
     println!("ok");
     Ok(ExitCode::SUCCESS)
 }

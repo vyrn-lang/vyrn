@@ -440,7 +440,7 @@ static int run(uint32_t device, const char* entry, const uint8_t* code, size_t l
         if (ran && (seen || b != VYRN_RESULTS)) memcpy(rooms[b].at, spans[b].at, spans[b].len);
     }
     ran = ran && dispatch(g, k, rooms, groups);
-    if (ran) memcpy(spans[VYRN_RESULTS].at, rooms[VYRN_RESULTS].at, spans[VYRN_RESULTS].len);
+    for (uint32_t b = VYRN_SLOTS; ran && b <= VYRN_RESULTS; b++) memcpy(spans[b].at, rooms[b].at, spans[b].len);
     if (g->state > 0) {
         for (uint32_t b = 0; b < count; b++) {
             g->vkDestroyBuffer(g->device, rooms[b].buffer, NULL);
