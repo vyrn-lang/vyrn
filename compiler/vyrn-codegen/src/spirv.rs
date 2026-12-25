@@ -193,12 +193,6 @@ mod spv {
     pub const S_LESS: u16 = 177;
     pub const U_LESS_EQUAL: u16 = 178;
     pub const S_LESS_EQUAL: u16 = 179;
-    pub const F_EQUAL: u16 = 180;
-    pub const F_UNORDERED_NOT_EQUAL: u16 = 183;
-    pub const F_LESS: u16 = 184;
-    pub const F_GREATER: u16 = 186;
-    pub const F_LESS_EQUAL: u16 = 188;
-    pub const F_GREATER_EQUAL: u16 = 190;
     pub const SHIFT_RIGHT_LOGICAL: u16 = 194;
     pub const SHIFT_RIGHT_ARITHMETIC: u16 = 195;
     pub const SHIFT_LEFT: u16 = 196;
@@ -1157,24 +1151,59 @@ impl<'m, 'p> Frame<'m, 'p> {
 
     /// `a op b` on `Float32`: the operations `vyrn_lower::verdict` admits, each rounded alone.
     fn float_binary(&mut self, op: BinOp, a: u32, b: u32) -> Result<(u32, Scalar), String> {
-        let (ins, s) = match op {
-            BinOp::Add => (spv::F_ADD, Scalar::Float32),
-            BinOp::Sub => (spv::F_SUB, Scalar::Float32),
-            BinOp::Mul => (spv::F_MUL, Scalar::Float32),
-            BinOp::Eq => (spv::F_EQUAL, Scalar::Bool),
-            BinOp::NotEq => (spv::F_UNORDERED_NOT_EQUAL, Scalar::Bool),
-            BinOp::Lt => (spv::F_LESS, Scalar::Bool),
-            BinOp::LtEq => (spv::F_LESS_EQUAL, Scalar::Bool),
-            BinOp::Gt => (spv::F_GREATER, Scalar::Bool),
-            BinOp::GtEq => (spv::F_GREATER_EQUAL, Scalar::Bool),
+        let ins = match op {
+            BinOp::Add => spv::F_ADD,
+            BinOp::Sub => spv::F_SUB,
+            BinOp::Mul => spv::F_MUL,
+            _ => return self.float_order(op, a, b),
+        };
+        let ty = self.m.out.held(Scalar::Float32);
+        let v = self.value(ins, ty, &[a, b]);
+        self.m.out.decorate(v, &[spv::NO_CONTRACTION]);
+        Ok((v, Scalar::Float32))
+    }
+
+    /// `a op b` over the bits: a device may take a subnormal operand of a float comparison as
+    /// zero. A magnitude with its sign orders as the float does, and one past infinity's is NaN.
+    fn float_order(&mut self, op: BinOp, a: u32, b: u32) -> Result<(u32, Scalar), String> {
+        let ins = match op {
+            BinOp::Eq | BinOp::NotEq => spv::I_EQUAL,
+            BinOp::Lt => spv::S_LESS,
+            BinOp::LtEq => spv::S_LESS_EQUAL,
+            BinOp::Gt => spv::S_GREATER,
+            BinOp::GtEq => spv::S_GREATER_EQUAL,
             _ => return Err(format!("`{op:?}` on a `Float32`")),
         };
-        let ty = self.m.out.held(s);
-        let v = self.value(ins, ty, &[a, b]);
-        if s == Scalar::Float32 {
-            self.m.out.decorate(v, &[spv::NO_CONTRACTION]);
-        }
-        Ok((v, s))
+        let bits = Num {
+            signed: true,
+            ..INDEX
+        };
+        let (int, bool) = (
+            self.m.out.held(Scalar::Int(bits)),
+            self.m.out.held(Scalar::Bool),
+        );
+        let top = self.m.out.number(bits, 31);
+        let rest = self.m.out.number(bits, i32::MAX.into());
+        let infinity = self.m.out.number(bits, f32::INFINITY.to_bits().into());
+        let mut ordered = |v| {
+            let word = self.value(spv::BITCAST, int, &[v]);
+            let magnitude = self.value(spv::BIT_AND, int, &[word, rest]);
+            let sign = self.value(spv::SHIFT_RIGHT_ARITHMETIC, int, &[word, top]);
+            let flipped = self.value(spv::BIT_XOR, int, &[magnitude, sign]);
+            let order = self.value(spv::I_SUB, int, &[flipped, sign]);
+            (
+                order,
+                self.value(spv::S_LESS_EQUAL, bool, &[magnitude, infinity]),
+            )
+        };
+        let ((a, number_a), (b, number_b)) = (ordered(a), ordered(b));
+        let holds = self.value(ins, bool, &[a, b]);
+        let numbers = self.value(spv::LOGICAL_AND, bool, &[number_a, number_b]);
+        let v = self.value(spv::LOGICAL_AND, bool, &[holds, numbers]);
+        Ok(match op {
+            BinOp::NotEq => (self.value(spv::LOGICAL_NOT, bool, &[v]), Scalar::Bool),
+            _ => (v, Scalar::Bool),
+        })
     }
 
     /// `a % b` with the sign of `a`, over the magnitudes: Vulkan leaves `OpSRem` undefined where
