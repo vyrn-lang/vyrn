@@ -447,6 +447,10 @@ compiler/vyrn-cli/tests/check/a_test_word_before_no_string_is_no_declaration.vyr
 compiler/vyrn-cli/tests/check/a_theorem_cites_a_theorem_an_imported_impl_proves.vyrn	0	cbf29ce484222325	20	19	af06a1622fe99af3
 compiler/vyrn-cli/tests/check/a_theorem_is_cited_by_the_name_its_import_binds.vyrn	0	cbf29ce484222325	20	18	a5752556ad068ad8
 compiler/vyrn-cli/tests/check/a_theorem_is_cited_by_the_name_its_import_binds_lib.vyrn	0	cbf29ce484222325	20	19	e075603a2f5c1b87
+compiler/vyrn-cli/tests/check/a_theorem_names_a_function_as_its_module_imports_it.vyrn	0	cbf29ce484222325	20	20	eeeadca1239e2f46
+compiler/vyrn-cli/tests/check/a_theorem_names_a_function_as_its_module_imports_it_lib.vyrn	0	cbf29ce484222325	20	17	918e5197773e5208
+compiler/vyrn-cli/tests/check/a_theorem_names_no_function_its_imports_hide.vyrn	0	cbf29ce484222325	20	19	6d8aa722df557390
+compiler/vyrn-cli/tests/check/a_theorem_names_no_private_member_of_a_namespace.vyrn	0	cbf29ce484222325	20	19	22ec47120b847661
 compiler/vyrn-cli/tests/check/a_theorem_no_import_names_is_refused.vyrn	0	cbf29ce484222325	20	18	2a658682ac1a9cca
 compiler/vyrn-cli/tests/check/a_theorem_over_a_decided_type_applies_at_a_type_of_its_own_equality.vyrn	0	cbf29ce484222325	20	19	07566ebdc882739e
 compiler/vyrn-cli/tests/check/a_theorem_quantifies_over_a_fixed_width_integer.vyrn	0	cbf29ce484222325	20	20	ef1eabc27a2a4fee
@@ -1100,6 +1104,7 @@ compiler/vyrn-cli/tests/check/shrink_pop.vyrn	0	cbf29ce484222325	20	18	b2886fbbe
 compiler/vyrn-cli/tests/check/shrink_pop_match.vyrn	0	cbf29ce484222325	20	17	d68a793060f03e0c
 compiler/vyrn-cli/tests/check/shrink_swapremove.vyrn	0	cbf29ce484222325	20	13	a87b07daf6af55bb
 compiler/vyrn-cli/tests/check/simp_decides_a_comparison_a_bool_holds.vyrn	0	cbf29ce484222325	20	19	8cc29a9475737073
+compiler/vyrn-cli/tests/check/simp_rewrites_inside_a_condition.vyrn	0	cbf29ce484222325	20	19	b92a9c032a035045
 compiler/vyrn-cli/tests/check/simp_unfolds_an_operator_by_its_member.vyrn	0	cbf29ce484222325	20	18	082db17557f4ec45
 compiler/vyrn-cli/tests/check/sized_int_minimums_are_writable_negated.vyrn	0	cbf29ce484222325	20	17	fd5a40d36000c545
 compiler/vyrn-cli/tests/check/smallarray_at_a_contract_boundary_is_a_named_error.vyrn	0	cbf29ce484222325	20	17	7dcf7532901d2d4c

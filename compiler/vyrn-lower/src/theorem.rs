@@ -1908,6 +1908,7 @@ impl<'a> Elab<'a> {
                 let Some(Expr::Var { name: of, .. }) = args.first() else {
                     unreachable!("a type is a name")
                 };
+                let of = self.program.spellings.written(of);
                 match self.in_scope(&format!("{of}.{name}")).is_some() {
                     true => self.term(e, scope),
                     false => self.open(e, true, want, scope),
@@ -2079,7 +2080,7 @@ impl<'a> Elab<'a> {
         if self.bounded.iter().any(|b| b == tn) {
             return Ok(vyrn_prove::Term::Name(format!("{tn}.{m}")));
         }
-        if let Some(t) = self.cited(&format!("{tn}.{m}")) {
+        if let Some(t) = self.cited(&format!("{}.{m}", self.program.spellings.written(tn))) {
             return t;
         }
         let key = match (self.named(tn), &self.me) {
@@ -2354,12 +2355,7 @@ impl<'a> Elab<'a> {
     }
 
     fn function(&self, name: &str) -> Option<&'a Function> {
-        let fs = &self.program.functions;
-        // The link renames a root function apart from a std one of its name
-        // (`grow__from0`); a theorem still spells it as written.
-        let written = |f: &&Function| self.program.spellings.written(&f.name) == name;
-        (fs.iter().find(|f| f.name.as_str() == name))
-            .or_else(|| fs.iter().filter(written).find(|f| f.module.is_none()))
+        (self.program.functions.iter()).find(|f| f.name.as_str() == name)
     }
 
     /// The kernel name of std/logic's declaration `linked`: `std.logic.`,

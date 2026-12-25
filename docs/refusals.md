@@ -2790,6 +2790,8 @@ import alias `{local}` clashes with a top-level declaration of the same name in 
 
 `{orig}` is not in scope: it was imported as `{local}`; use that name (or import `{orig}` too)
 
+[Example](../compiler/vyrn-cli/tests/check/a_theorem_names_no_function_its_imports_hide.vyrn)
+
 ## NamespaceNoMember
 
 namespace `{ns}` (module `{target}`) has no exported member `{member}`: namespaces reach exported declarations only, one level deep
