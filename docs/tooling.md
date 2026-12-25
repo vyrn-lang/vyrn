@@ -480,6 +480,12 @@ declaration its symbol map names, or `null` for a page or a hand-written route.
 
 Scaffolds `vyrn.json`, `src/main.vyrn` and `.gitignore` under `<name>/`.
 
+### `vyrn help [command]`
+
+Prints the usage screen to stdout and exits 0, as `vyrn --help` and `vyrn -h` do.
+With a command's name it prints that command's part alone, as
+`vyrn <command> --help` does. `vyrn run` hands `--help` to the program.
+
 ## Packages
 
 ### `vyrn.json`
