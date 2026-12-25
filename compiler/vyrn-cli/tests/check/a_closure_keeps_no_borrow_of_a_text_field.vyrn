@@ -1,0 +1,5 @@
+type Book = { id: Int64, name: String }
+fn go(b: Book) -> fn() -> String {
+    return () -> "\{b.id}" + b.name
+}
+fn main() -> Int64 { return 0 }
