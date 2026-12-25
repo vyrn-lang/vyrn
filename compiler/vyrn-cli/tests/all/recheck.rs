@@ -342,13 +342,15 @@ fn corpus_edits_recheck_as_a_fresh_check() {
 
 /// A line put above every body moves no body's text, so each is replayed
 /// with its lines moved, except one whose check refused, because a sentence
-/// may name a line.
+/// may name a line. A body that inlines a projection, as `std/stream`'s read of
+/// a slot does, is checked on every check: the unedited program counts those.
 #[test]
 #[ignore = "walks corpus programs; in the gate list"]
 fn a_moved_body_is_replayed_on_its_new_lines() {
     let (path, text) = program("site/export.vyrn");
     let refused = format!("{text}{ADDED}{TEST_BAD}");
     let steps = [
+        (text.clone(), false),
         (text.clone(), false),
         (format!("\n{text}"), false),
         (refused.clone(), true),
@@ -361,8 +363,16 @@ fn a_moved_body_is_replayed_on_its_new_lines() {
         refused,
     });
     let rechecked = replay(&path, steps.collect());
-    assert_eq!(rechecked[1].0, 0, "the moved program: {:?}", rechecked[1]);
-    assert_eq!(rechecked[3].0, 1, "the moved refusal: {:?}", rechecked[3]);
+    let (always, replayed) = rechecked[1];
+    assert!(replayed > 100 * always, "unedited: {:?}", rechecked[1]);
+    assert_eq!(
+        rechecked[2].0, always,
+        "the moved program: {:?}",
+        rechecked[2]
+    );
+    // An analysis that ends in a refusal types the functions twice.
+    let twice = 2 * always + 1;
+    assert_eq!(rechecked[4].0, twice, "the moved refusal: {:?}", rechecked[4]);
 }
 
 /// A panic's site is no part of its body's text, so `std/regex`, which

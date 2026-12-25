@@ -5621,7 +5621,7 @@ fn build_wasm2c(
         cmd.args(native.net(trusted_test_root()?.as_deref())?);
     }
     if uses.serves {
-        cmd.arg(native.host_part("serve", vyrn_codegen::toolchain::WASI_SERVE_C)?);
+        cmd.arg(native.host_part("sockets", vyrn_codegen::toolchain::WASI_SERVE_C)?);
     }
     cmd.arg("-o").arg(&stage);
     native_link_flags(&mut cmd, uses);
