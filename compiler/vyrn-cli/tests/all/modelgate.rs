@@ -775,6 +775,186 @@ fn main() -> Int64 {
     );
 }
 
+/// Whether the body of `name` in each of `srcs` shows what the contracts of
+/// `src` ask of it. Each is `src` with a body edited, so the functions keep
+/// their ids and an edit that breaks a contract meets it as it stood.
+fn shows(src: &str, name: &str, srcs: &[&str]) -> Vec<Option<bool>> {
+    let (_, right) = checked(src, "right.vyrn");
+    (srcs.iter())
+        .map(|src| {
+            let (program, world) = checked(src, "edited.vyrn");
+            let types = vyrn_frontend::types::decl_map(&program);
+            let body = world.body_of(name).expect("the function has a body");
+            vyrn_lower::vcgen::obliged(body, &types, right.contracts(), right.contracts())
+        })
+        .collect()
+}
+
+/// `src` with `from` replaced by `to`, which it holds once.
+fn edited(src: &str, from: &str, to: &str) -> String {
+    assert_eq!(src.matches(from).count(), 1, "{from}");
+    src.replace(from, to)
+}
+
+const LINKS: &str = "fn links(n: Int64 where value >= 1) -> Array<Int64> {
+    let mut out: Array<Int64> = []
+    let mut i = 0
+    while i < n {
+        out.push(i)
+        i = i + 1
+    }
+    return out
+}
+
+fn swapEnds(p: modify Array<Int64>) {
+    let mut i = 0
+    let mut j = p.length - 1
+    while i < j {
+        let t = p[i]
+        p[i] = p[j]
+        p[j] = t
+        i = i + 1
+        j = j - 1
+    }
+}
+
+fn hops(p: Array<Int64>) -> Int64 {
+    let mut sum = 0
+    let mut s = 0
+    while s < p.length {
+        sum = sum + p[p[s]]
+        s = s + 1
+    }
+    return sum
+}
+
+fn main() -> Int64 {
+    let mut p = links(4)
+    swapEnds(p)
+    return hops(p) + p[0]
+}
+";
+
+/// An index read out of an array is still in range: the array's elements are
+/// bounded where a loop fills it, through a call that swaps them, and at the
+/// callee that follows them.
+#[test]
+fn an_index_read_back_out_of_an_array_keeps_its_range() {
+    proves_whole(LINKS, "links.vyrn", &[("hops", 2)]);
+}
+
+/// A value out of range stored into the array, by the caller or by the callee
+/// that writes it, and a callee that shortens it: none shows the contracts.
+#[test]
+fn a_body_that_breaks_the_range_of_an_arrays_elements_is_refused() {
+    let past = edited(
+        LINKS,
+        "    return hops(p)",
+        "    p[1] = 4\n    return hops(p)",
+    );
+    let under = edited(
+        LINKS,
+        "    return hops(p)",
+        "    p[1] = -1\n    return hops(p)",
+    );
+    let within = edited(
+        LINKS,
+        "    return hops(p)",
+        "    p[1] = 3\n    return hops(p)",
+    );
+    assert_eq!(
+        shows(LINKS, "main", &[LINKS, &within, &past, &under]),
+        [Some(true), Some(true), Some(false), Some(false)]
+    );
+    let raised = edited(LINKS, "p[j] = t\n", "p[j] = t + 1\n");
+    let shorter = edited(LINKS, "    while i < j {", "    p.pop()\n    while i < j {");
+    assert_eq!(
+        shows(LINKS, "swapEnds", &[LINKS, &raised, &shorter]),
+        [Some(true), Some(false), Some(false)]
+    );
+    let long = edited(LINKS, "out.push(i)", "out.push(i + 1)");
+    assert_eq!(
+        shows(LINKS, "links", &[LINKS, &long]),
+        [Some(true), Some(false)]
+    );
+}
+
+const BOOK: &str = "type Book = { rows: Array<Int64>, order: Array<Int64> }
+
+fn enter(b: modify Book, v: Int64) {
+    b.rows.push(v)
+}
+
+fn place(b: modify Book, row: Int64) {
+    if row < 0 || row >= b.rows.length {
+        return
+    }
+    b.order.push(row)
+}
+
+fn move(b: modify Book, at: Int64, row: Int64) {
+    if at < 0 || at >= b.order.length || row < 0 || row >= b.rows.length {
+        return
+    }
+    b.order[at] = row
+}
+
+fn total(b: Book) -> Int64 {
+    let mut sum = 0
+    let mut k = 0
+    while k < b.order.length {
+        sum = sum + b.rows[b.order[k]]
+        k = k + 1
+    }
+    return sum
+}
+
+fn main() -> Int64 {
+    let mut b = Book { rows: [], order: [] }
+    enter(b, 7)
+    place(b, 0)
+    move(b, 0, 0)
+    return total(b)
+}
+";
+
+/// A record a program declares keeps the bound of its array's elements, as
+/// every push and every store shows it.
+#[test]
+fn a_records_array_of_indexes_keeps_their_range() {
+    proves_whole(BOOK, "book.vyrn", &[("total", 2), ("move", 1)]);
+}
+
+/// A store or a push of a row past the end does not show it, nor does a pop
+/// of the rows it indexes, nor a store through an array that holds the record.
+#[test]
+fn a_body_that_breaks_the_range_of_a_records_elements_is_refused() {
+    let stored = edited(BOOK, "b.order[at] = row", "b.order[at] = row + 1");
+    assert_eq!(
+        shows(BOOK, "move", &[BOOK, &stored]),
+        [Some(true), Some(false)]
+    );
+    let pushed = edited(BOOK, "b.order.push(row)", "b.order.push(row + 1)");
+    assert_eq!(
+        shows(BOOK, "place", &[BOOK, &pushed]),
+        [Some(true), Some(false)]
+    );
+    let popped = edited(
+        BOOK,
+        "    return total(b)",
+        "    b.rows.pop()\n    return total(b)",
+    );
+    let held = edited(
+        BOOK,
+        "    return total(b)",
+        "    let mut bs: Array<Book> = [b.copy()]\n    bs[0].order[0] = 9\n    return total(bs[0])",
+    );
+    assert_eq!(
+        shows(BOOK, "main", &[BOOK, &popped, &held]),
+        [Some(true), Some(false), Some(false)]
+    );
+}
+
 /// A container a program declares, read by its own ticket: the test's answer
 /// states facts of the ticket's and the container's fields.
 #[test]

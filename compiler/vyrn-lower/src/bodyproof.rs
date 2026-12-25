@@ -1506,12 +1506,17 @@ impl<'a> Walk<'a> {
             }
             ps.push(self.shows_poly(p, s, &[])?);
         }
-        self.ob = Ob::Inv {
-            n,
-            entry,
-            cand: None,
-        };
-        let rest = self.shows(&[], qs, s, None)?;
+        for (i, q) in qs.iter().enumerate() {
+            let cand = tags[n].get(ls.len() + i).copied().flatten();
+            self.ob = Ob::Inv { n, entry, cand };
+            let p = self.quant(q, s, None)?;
+            let shown = match cand.is_some_and(|j| self.lost.contains(&(n, j))) {
+                true => self.n.refl,
+                false => self.shows_quant(q, s, &[])?,
+            };
+            ps.push((p, shown));
+        }
+        let rest = (self.n.truth, self.n.refl);
         Some((ps.into_iter().rev()).fold(rest, |r, p| {
             (self.both(p.0, r.0), self.pair(p.0, r.0, p.1, r.1))
         }))
@@ -2192,10 +2197,46 @@ impl<'a> Walk<'a> {
         if splits == 0 {
             return None;
         }
+        // Which write an element the goal reads comes from is a case of its
+        // own, and settling one ends: it counts for no split.
+        if let Some((x, y)) = self.unsettled(a, b) {
+            return self.split(&x, &y, goal, |w| w.search(a, b, splits));
+        }
         for (x, y) in open {
             let p = self.split(&x, &y, goal, |w| w.search(a, b, splits - 1));
             if p.is_some() {
                 return p;
+            }
+        }
+        None
+    }
+
+    /// The order that settles which of the stores into its array wrote an
+    /// element `a` or `b` reads, the last one first; `None` where the facts
+    /// settle each, or no array has two.
+    fn unsettled(&mut self, a: &Val, b: &Val) -> Option<(Val, Val)> {
+        let atoms: Vec<usize> = (a.poly.ts.keys().chain(b.poly.ts.keys()).flatten())
+            .copied()
+            .collect();
+        for i in atoms {
+            let What::At(mut of, at) = self.atoms[i].1.clone() else {
+                continue;
+            };
+            // One store is a split like any other.
+            match &self.seqs[of].1 {
+                Write::Put(old, ..) if matches!(self.seqs[*old].1, Write::Put(..)) => {}
+                _ => continue,
+            }
+            while let Write::Put(old, j, _) = self.seqs[of].1.clone() {
+                let (after, past) = (self.next(&at), self.next(&j));
+                if self.plain(&after, &j).is_none() && self.plain(&past, &at).is_none() {
+                    match (self.plain(&j, &at), self.plain(&at, &j)) {
+                        (None, _) => return Some((j, at)),
+                        (_, None) => return Some((at, j)),
+                        _ => break,
+                    }
+                }
+                of = old;
             }
         }
         None
@@ -3052,6 +3093,11 @@ impl Lower<'_> {
             Stmt::Pop(a) => {
                 self.arrays.insert(*a);
                 out.push(Do::DropLast(*a));
+            }
+            Stmt::Forget(a) => {
+                self.arrays.insert(*a);
+                out.push(Do::Forget(Vec::new(), vec![*a]));
+                out.push(self.typed(&[], &[*a]));
             }
             Stmt::Trap => out.push(Do::Check(vec![Poly::constant(-1)], Ob::Never)),
             Stmt::Assume(ls, qs) => {

@@ -1330,7 +1330,8 @@ pub enum Step {
 /// fact is its terms up to and including a [`HeadTerm::Ge`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum HeadTerm {
-    /// The factor times the integer name's value.
+    /// The factor times the integer name's value, or times each element of
+    /// the integer array the name holds.
     Val(i64, Name),
     /// The factor times the array or String name's length.
     Len(i64, Name),
