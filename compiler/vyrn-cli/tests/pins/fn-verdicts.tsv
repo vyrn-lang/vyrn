@@ -4319,9 +4319,11 @@ std/vyx.vyrn	vyxParseForHead	no, it calls `vyxSlice`, which is not trap-free	no,
 std/vyx.vyrn	vyxReading	yes	no, its effect set is alloc
 std/vyx.vyrn	vyxTextOf	yes	no, its effect set is alloc
 std/vyx.vyrn	vyxIsComponent	no, it keeps an index check	no, its effect set is alloc
-std/vyx.vyrn	vyxProcessElem	no, it calls `vyxIsComponent`, which is not trap-free	no, its effect set is alloc, trap
+std/vyx.vyrn	vyxProcessElem	no, it calls `vyxIsComponent`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 std/vyx.vyrn	vyxEndsChain	no, it calls `vyxDir`, which is not trap-free	no, its effect set is alloc
-std/vyx.vyrn	vyxGroupNodes	no, it calls `vyxColAt`, which is not trap-free	no, its effect set is alloc, trap
+std/vyx.vyrn	vyxCloser	yes	no, `open` is String, not an integer, Bool or a read array of one
+std/vyx.vyrn	vyxPairs	no, it keeps an index check	no, its effect set is alloc, gen-only
+std/vyx.vyrn	vyxGroupNodes	no, it calls `vyxColAt`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 std/vyx.vyrn	vyxFills	yes	no, its effect set is alloc
 std/vyx.vyrn	vyxFill	yes	no, its effect set is alloc
 std/vyx.vyrn	vyxBlocksOf	yes	no, its effect set is alloc, gen-only
@@ -4341,14 +4343,14 @@ std/vyx.vyrn	vyxScriptErr	yes	no, its effect set is alloc
 std/vyx.vyrn	vyxHelperText	yes	no, its effect set is alloc
 std/vyx.vyrn	vyxSlotsIn	yes	no, its effect set is alloc
 std/vyx.vyrn	vyxSlotParam	yes	no, its effect set is alloc
-std/vyx.vyrn	vyxParseTemplate	no, it keeps an index check	no, its effect set is alloc, trap
-std/vyx.vyrn	vyxTemplateOf	no, it calls `vyxGroupFile`, which is not trap-free	no, its effect set is alloc, trap
+std/vyx.vyrn	vyxParseTemplate	no, it keeps an index check	no, its effect set is alloc, trap, gen-only
+std/vyx.vyrn	vyxTemplateOf	no, it calls `vyxGroupFile`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 std/vyx.vyrn	vyxSectionFault	no, it calls `vyxStrayStyle`, which is not trap-free	no, its effect set is alloc
 std/vyx.vyrn	vyxStyleUnclosed	yes	no, `st` is VyxStylePart, not an integer, Bool or a read array of one
 std/vyx.vyrn	vyxStrayStyle	no, it calls `vyxFind`, which is not trap-free	no, its effect set is alloc
 std/vyx.vyrn	vyxCompileComponent	no, it calls `vyxCompileAt`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 std/vyx.vyrn	vyxCompileAt	no, it keeps an index check	no, its effect set is alloc, trap, gen-only
-std/vyx.vyrn	vyxGroupFile	no, it calls `vyxGroupNodes`, which is not trap-free	no, its effect set is alloc, trap
+std/vyx.vyrn	vyxGroupFile	no, it calls `vyxGroupNodes`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 std/vyx.vyrn	vyxReadFile	no, it calls `vyxSlice`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 std/vyx.vyrn	vyxClassUses	no, it calls `vyxFind`, which is not trap-free	no, its effect set is alloc
 std/vyx.vyrn	vyxClassWords	no, it keeps an index check	no, its effect set is alloc
@@ -4380,7 +4382,7 @@ std/vyx.vyrn	vyxKitAt	yes	no, its effect set is alloc, fs-read
 std/vyx.vyrn	vyxFoldersOf	no, it calls `vyxSlice`, which is not trap-free	no, its effect set is alloc
 std/vyx.vyrn	vyxFolders	no, it calls `vyxCompileComponent`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 std/vyx.vyrn	vyxTagOf	no, it calls `vyxFind`, which is not trap-free	no, its effect set is alloc
-std/vyx.vyrn	vyxSharedComps	no, it calls `vyxFoldersOf`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
+std/vyx.vyrn	vyxSharedComps	no, it calls `vyxFoldersOf`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
 std/vyx.vyrn	vyxFolderOf	yes	no, its effect set is alloc
 std/vyx.vyrn	vyxTagsIn	yes	no, its effect set is alloc
 std/vyx.vyrn	vyxTagsOf	yes	no, its effect set is alloc
@@ -4432,7 +4434,7 @@ std/vyx.vyrn	vyxOneEach	yes	no, `bodies` is Array<VyxBody>, not an integer, Bool
 std/vyx.vyrn	vyxEmitRootIf	no, it keeps an index check	no, its effect set is alloc, trap, gen-only
 std/vyx.vyrn	vyxEmitRootWrap	no, it calls `vyxEmitPush`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 std/vyx.vyrn	vyxNameApart	yes	no, its effect set is alloc
-std/vyx.vyrn	vyxBuildModule	no, it calls `Array.any`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
+std/vyx.vyrn	vyxBuildModule	no, it calls `Array.any`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
 std/vyx.vyrn	vyxClassMap	no, it keeps an index check	no, its effect set is alloc, trap, gen-only
 std/vyx.vyrn	vyxImportedNames	yes	no, its effect set is alloc
 std/vyx.vyrn	vyxHelperBlock	no, it calls `vyxAccessorCopy`, which is not trap-free	no, its effect set is alloc, trap, gen-only
@@ -4443,7 +4445,7 @@ std/vyx.vyrn	vyxCompNames	yes	no, its effect set is alloc
 std/vyx.vyrn	vyxNoSchema	yes	no, its effect set is alloc
 std/vyx.vyrn	vyxNoOrigin	yes	no, its effect set is alloc
 std/vyx.vyrn	vyxEmittedInterface	yes	no, its effect set is alloc
-std/vyx.vyrn	vyxFinish	no, it calls `checkContract`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
+std/vyx.vyrn	vyxFinish	no, it calls `checkContract`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
 std/vyx.vyrn	vyxCannotRead	yes	no, its effect set is alloc
 std/vyx.vyrn	vyxReadDir	yes	no, its effect set is alloc, fs-list
 std/vyx.vyrn	vyxReadFileOf	yes	no, its effect set is alloc, fs-read
@@ -4487,24 +4489,24 @@ std/vyx.vyrn	vyxEmitClientRenderLoading	yes	no, its effect set is gen-only
 std/vyx.vyrn	vyxCopyIn	no, it calls `vyxFind`, which is not trap-free	no, its effect set is alloc, gen-only
 std/vyx.vyrn	vyxPageFn	yes	no, its effect set is gen-only
 std/vyx.vyrn	vyxLoadFn	yes	no, its effect set is alloc, gen-only
-std/vyx.vyrn	vyxBuildPageModule	no, it keeps an index check	no, its effect set is alloc, fs-read, trap, gen-only
-std/vyx.vyrn	vyxPageOf	no, it calls `vyxBuildPageModule`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
-std/vyx.vyrn	vyxPage	no, it calls `vyxPageOf`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
-std/vyx.vyrn	vyxPageThemed	no, it calls `vyxPageOf`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
-std/vyx.vyrn	vyxPageClient	no, it calls `vyxPageOf`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
-std/vyx.vyrn	vyxPageClientThemed	no, it calls `vyxPageOf`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
-std/vyx.vyrn	vyxPageWith	no, it calls `vyxPageOf`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
-std/vyx.vyrn	vyxPageClientWith	no, it calls `vyxPageOf`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
+std/vyx.vyrn	vyxBuildPageModule	no, it keeps an index check	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
+std/vyx.vyrn	vyxPageOf	no, it calls `vyxBuildPageModule`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
+std/vyx.vyrn	vyxPage	no, it calls `vyxPageOf`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
+std/vyx.vyrn	vyxPageThemed	no, it calls `vyxPageOf`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
+std/vyx.vyrn	vyxPageClient	no, it calls `vyxPageOf`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
+std/vyx.vyrn	vyxPageClientThemed	no, it calls `vyxPageOf`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
+std/vyx.vyrn	vyxPageWith	no, it calls `vyxPageOf`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
+std/vyx.vyrn	vyxPageClientWith	no, it calls `vyxPageOf`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
 std/vyx.vyrn	vyxDirOf	no, it calls `vyxSlice`, which is not trap-free	no, its effect set is alloc
-std/vyx.vyrn	vyxBuildLayoutModule	no, it keeps an index check	no, its effect set is alloc, fs-read, trap, gen-only
-std/vyx.vyrn	vyxLayoutOf	no, it calls `vyxBuildLayoutModule`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
-std/vyx.vyrn	vyxLayout	no, it calls `vyxLayoutOf`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
-std/vyx.vyrn	vyxLayoutThemed	no, it calls `vyxLayoutOf`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
-std/vyx.vyrn	vyxLayoutWith	no, it calls `vyxLayoutOf`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
-std/vyx.vyrn	vyxBuildErrorModule	no, it calls `vyxCompileAt`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
-std/vyx.vyrn	vyxErrorOf	no, it calls `vyxBuildErrorModule`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
-std/vyx.vyrn	vyxError	no, it calls `vyxErrorOf`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
-std/vyx.vyrn	vyxErrorThemed	no, it calls `vyxErrorOf`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
-std/vyx.vyrn	vyxErrorWith	no, it calls `vyxErrorOf`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
+std/vyx.vyrn	vyxBuildLayoutModule	no, it keeps an index check	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
+std/vyx.vyrn	vyxLayoutOf	no, it calls `vyxBuildLayoutModule`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
+std/vyx.vyrn	vyxLayout	no, it calls `vyxLayoutOf`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
+std/vyx.vyrn	vyxLayoutThemed	no, it calls `vyxLayoutOf`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
+std/vyx.vyrn	vyxLayoutWith	no, it calls `vyxLayoutOf`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
+std/vyx.vyrn	vyxBuildErrorModule	no, it calls `vyxCompileAt`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
+std/vyx.vyrn	vyxErrorOf	no, it calls `vyxBuildErrorModule`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
+std/vyx.vyrn	vyxError	no, it calls `vyxErrorOf`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
+std/vyx.vyrn	vyxErrorThemed	no, it calls `vyxErrorOf`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
+std/vyx.vyrn	vyxErrorWith	no, it calls `vyxErrorOf`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
 std/vyx.vyrn	vyxScriptBodyOf	no, it calls `vyxOutlineOf`, which is not trap-free	no, its effect set is alloc
 std/vyx.vyrn	vyxTemplateBodyOf	no, it calls `vyxOutlineOf`, which is not trap-free	no, its effect set is alloc
