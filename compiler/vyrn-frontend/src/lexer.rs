@@ -408,6 +408,16 @@ pub fn line_col(src: &str, offset: usize) -> (usize, usize) {
     lines.of(src, offset)
 }
 
+/// Returns the byte offset of 1-based `line` and character column `col` of `src`,
+/// the inverse of [`line_col`]; the end of the line where the column is past it.
+pub(crate) fn offset_of(src: &str, line: usize, col: usize) -> usize {
+    let mut lines = src.split_inclusive('\n');
+    let start: usize = lines.by_ref().take(line - 1).map(str::len).sum();
+    let text = lines.next().unwrap_or("");
+    let at = text.char_indices().nth(col - 1);
+    start + at.map_or(text.len(), |(i, _)| i)
+}
+
 /// The 1-based line and character column of a byte offset, counted on from
 /// the offset asked before.
 #[derive(Clone, Copy)]
@@ -653,21 +663,20 @@ impl<I: Item> grammar::Hooks for Items<'_, I> {
     fn number(&mut self, start: usize, end: usize) -> Result<(), Box<Diagnostic>> {
         let at = self.lines.of(self.src, start);
         let text = &self.src[start..end];
-        let tok = if text.contains('.') {
+        let digits = text.replace('_', "");
+        let tok = if digits.contains('.') {
             // Every `digits.digits` text is in f64::from_str's grammar, which rounds a
             // text too large to infinity, so the parse never fails.
-            Tok::Float(text.parse().expect("digits.digits parses as f64"))
+            Tok::Float(digits.parse().expect("digits.digits parses as f64"))
         } else {
+            let value = match digits.as_bytes() {
+                [b'0', b'x', ..] => u64::from_str_radix(&digits[2..], 16),
+                [b'0', b'b', ..] => u64::from_str_radix(&digits[2..], 2),
+                _ => digits.parse(),
+            };
             // A literal above `i64::MAX`, reachable only for `UInt64`, keeps its `u64` bit
             // pattern.
-            match text.parse::<i64>() {
-                Ok(v) => Tok::Int(v),
-                Err(_) => Tok::Int(
-                    text.parse::<u64>()
-                        .map_err(|_| refuse!("lex", at.0, at.1, IntOutOfRange, text))?
-                        as i64,
-                ),
-            }
+            Tok::Int(value.map_err(|_| refuse!("lex", at.0, at.1, IntOutOfRange, text))? as i64)
         };
         self.push(TrivKind::Tok(tok), at, start..end, end);
         Ok(())
@@ -999,6 +1008,30 @@ mod tests {
                 .err()
                 .unwrap_or_else(|| panic!("{why}: {src:?} lexes"));
             assert_eq!((d.line, d.col), (1, 3), "{why}: {src:?}");
+        }
+    }
+
+    #[test]
+    fn a_number_reads_in_each_radix_with_separated_digits() {
+        for (src, want) in [
+            ("1_000", 1000),
+            ("0xFf", 255),
+            ("0b1010_0101", 165),
+            ("0xffff_ffff_ffff_ffff", -1),
+        ] {
+            assert_eq!(lex(src).unwrap()[0].tok, Tok::Int(want), "{src}");
+        }
+        assert_eq!(lex("1_0.2_5").unwrap()[0].tok, Tok::Float(10.25));
+    }
+
+    #[test]
+    fn a_number_that_runs_into_a_word_is_refused_at_its_start() {
+        for src in [
+            "0x", "0xg", "0b", "0b12", "1_", "1__0", "1.5_", "1e5", "0X1F",
+        ] {
+            let d = lex(src).err().unwrap_or_else(|| panic!("{src} lexes"));
+            assert!(d.message.contains("a number is"), "{src}: {}", d.message);
+            assert_eq!((d.line, d.col), (1, 1), "{src}");
         }
     }
 

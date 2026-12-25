@@ -28,8 +28,8 @@ Literals:
 
 | Form | Type | Notes |
 |---|---|---|
-| `42` | `Int64` | Adapts to a sized integer sibling: `x + 5` with `x: Int32`. |
-| `2.5` | `Float64` | Adapts to a `Float32` sibling. No exponent form. |
+| `42`, `0x2a`, `0b10_1010` | `Int64` | Adapts to a sized integer sibling: `x + 5` with `x: Int32`. |
+| `2.5` | `Float64` | Adapts to a `Float32` sibling. Decimal only, with no exponent form. |
 | `'a'`, `'\n'`, `'\x7f'` | `UInt8` | A byte. Escapes: `\n \t \r \' \\ \0 \xNN`. |
 | `true`, `false` | `Bool` | |
 | `"text \{expr}"` | `String` | Escapes: `\n \t \r \\ \" \u{HEX}`. A raw newline is text. |
@@ -37,7 +37,7 @@ Literals:
 | `[1, 2, 3]` | `Array<Int64, 3>` | Becomes `Array<T>` where the context wants one. |
 | `[:]`, `["a": 1]` | `Map<K, V>` | The context gives the value type. |
 
-Integer literals are decimal only: there is no hex, binary or `_` separator form. `\u{0}` writes a NUL, which a string holds like any other character.
+One `_` may stand between two digits of any number, as in `1_000_000`. The prefixes `0x` and `0b` are lower case, and hex digits are either case. A literal wider than 64 bits is refused. `\u{0}` writes a NUL, which a string holds like any other character.
 
 ## Declarations
 
@@ -806,7 +806,7 @@ import { squareOf } from squares()
 - `appPath(p)` answers an input path, limited like a read, as the project root spells it: the directory of `vyrn.json`, or without one the entry file's directory. Two importers that spell one input differently get one answer. A path outside the project stops the generation.
 - `moduleInterface(path)` reflects a module's exported functions and types as a `ModuleInterface` record. `moduleCode(path)` answers the same record inside a `ModuleCode`, with each type a generator writes paired with itself as `Code`. `contractOf(Name)` reflects a contract. All three work only during generation.
 - A `TypeInfo`'s `shape` is its declaration as an array of `TypeNode`s, node 0 the root: record fields, enum variants and their payloads, arrays, `Option`, `Result`, `Map`, and each `where` as source. A declared name is a `named` leaf, found in `ModuleInterface.types`.
-- `lex(src)` runs the compiler's lexer over text. `std/scan` is a comment- and string-aware cursor for other languages.
+- `lex(src)` runs the compiler's lexer over text. Text that does not lex is one token of kind `error`, whose text is the refusal at its line and column. `std/scan` is a comment- and string-aware cursor for other languages.
 - `vyrnModule(src)` and `vyrnType(src)` read text as a module or a type with the compiler's recognizer and answer its nodes as `Array<VyrnNode>`: a rule of `vyrn.syntax`, a byte range of `src` and the kids, as indices. A rule's node follows its kids, so the last node is the root. A declaration that does not parse has no node, a token no declaration starts with is an `Item` with no kids, a function's or an impl member's body is one unread `SkimBody` (a projection's is read, and so is each member of an impl of a protocol the language calls unspelled, such as `Eq` or `Show`, or of one that binds an associated type), and text that does not lex has no nodes. A generator copies text it cannot read, and the compile of what it wrote refuses it where the author wrote it. For an island, pass the slice and add its offset.
 - `codeRuns(src)` runs the compiler's classifier over text and answers its coloured runs as `CodeRun { start, stop, class }`: a byte range and a stylesheet class, in source order. Text in no run has no colour, and text that does not lex has no runs.
 - `testImports(src)` answers the lines of the braced imports of `src` that only its `test` and `bench` blocks spell, in source order. An imported module skips these imports, because it skips those blocks; text that does not lex has none.
