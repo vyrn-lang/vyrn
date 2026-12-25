@@ -1935,6 +1935,7 @@ impl<'a> Build<'a> {
                 line: self_line,
                 col: self_col,
                 clause: None,
+                effects: None,
             });
             more = self.eat(&Tok::Comma);
         }
@@ -1952,6 +1953,7 @@ impl<'a> Build<'a> {
                 line,
                 col,
                 clause: None,
+                effects: None,
             });
             more = self.eat(&Tok::Comma);
         }
@@ -2591,6 +2593,7 @@ impl<'a> Build<'a> {
                     line,
                     col,
                     clause: None,
+                    effects: None,
                 });
                 self.eat(&Tok::Comma);
             }
@@ -2601,6 +2604,7 @@ impl<'a> Build<'a> {
             b.eat(&Tok::Colon);
             let capability = b.capability();
             let ty = b.type_();
+            let effects = b.effects();
             let clause = b.eat(&Tok::Where).then(|| b.expr());
             params.push(Param {
                 id: Id::started((line, col)),
@@ -2610,9 +2614,22 @@ impl<'a> Build<'a> {
                 line,
                 col,
                 clause,
+                effects,
             });
         });
         params
+    }
+
+    /// `effects a + b`: the words, or `None` where no clause stands.
+    fn effects(&mut self) -> Option<Vec<String>> {
+        if !self.eat_word("effects") {
+            return None;
+        }
+        let mut words = vec![self.ident()];
+        while self.eat(&Tok::Plus) {
+            words.push(self.ident());
+        }
+        Some(words)
     }
 
     /// The body of the function named at `at`, whose declaration starts at
@@ -2727,7 +2744,7 @@ impl<'a> Build<'a> {
         out
     }
 
-    /// `intrinsic fn name<T>(params) -> Ret effects a, b`: a signature with no
+    /// `intrinsic fn name<T>(params) -> Ret effects a + b`: a signature with no
     /// body, of `impl owner { .. }` where `owner` is given as for [`function`].
     /// A result spelled `Never` is the call that does not return.
     fn intrinsic_function(&mut self, owner: Option<(&Type, &str)>) -> Function {
@@ -2750,13 +2767,7 @@ impl<'a> Build<'a> {
             false => Type::Unit,
         };
         let (clause_bounds, ret_clause) = self.where_clause();
-        let mut effects = Vec::new();
-        if self.eat_word("effects") {
-            effects.push(self.ident());
-            while self.eat(&Tok::Comma) {
-                effects.push(self.ident());
-            }
-        }
+        let effects = self.effects().unwrap_or_default();
         self.eat_semi();
         self.consts.close(mark);
         Function {

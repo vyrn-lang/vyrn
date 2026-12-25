@@ -1,0 +1,3 @@
+a_closure_keeps_no_borrow_of_a_text_field.vyrn:3:0: `b` may not be captured by a closure that outlives this call: it is a `read` parameter
+  fix: declare the parameter `b: consume ..` if this function should own it
+  fix: `b.copy()` if both sides need a value

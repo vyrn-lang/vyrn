@@ -162,6 +162,7 @@ fn unfolded(
         let params = (g.params.iter())
             .map(|p| vyrn_frontend::ast::Param {
                 clause: None,
+                effects: None,
                 ..p.clone()
             })
             .collect();

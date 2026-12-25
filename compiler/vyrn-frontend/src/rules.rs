@@ -997,6 +997,14 @@ rules! {
     AwaitInside { callee, param }
         "`{callee}` waits only because it calls `{param}` with no `await`"
         fix "pass a function that does not wait";
+    EffectsBeyond { callee, param, most, over }
+        "`{callee}` takes a `{param}` whose effects are at most {most}, and the function \
+        given here also has {over}"
+        fix "do that work before or after the call, or give a parameter passed on here an \
+        `effects` clause of its own";
+    EffectsOfNoFn { name, param }
+        "the `effects` clause of parameter `{param}` of `{name}` bounds a function, and \
+        its type is no `fn` type";
     InitializerWaits { callee }
         "a module-state initializer cannot wait, and `{callee}` waits: state is set \
         before `main` runs";

@@ -10,6 +10,7 @@ pub use grammar::{Tok, CONTEXTUAL, KEYWORDS, PUNCT_SPELLINGS};
 use crate::ast::Name;
 use crate::diagnostics::Diagnostic;
 use crate::rules::{refuse, rule, Rule};
+use std::borrow::Cow;
 
 /// An interpolation hole: its raw source and where that source starts, so the
 /// nodes parsed from it carry their own lines and columns (#471).
@@ -663,7 +664,10 @@ impl<I: Item> grammar::Hooks for Items<'_, I> {
     fn number(&mut self, start: usize, end: usize) -> Result<(), Box<Diagnostic>> {
         let at = self.lines.of(self.src, start);
         let text = &self.src[start..end];
-        let digits = text.replace('_', "");
+        let digits = match text.contains('_') {
+            true => Cow::Owned(text.replace('_', "")),
+            false => Cow::Borrowed(text),
+        };
         let tok = if digits.contains('.') {
             // Every `digits.digits` text is in f64::from_str's grammar, which rounds a
             // text too large to infinity, so the parse never fails.

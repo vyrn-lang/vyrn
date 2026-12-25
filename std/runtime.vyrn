@@ -340,6 +340,11 @@ fn auditDeath(p: Int32, cls: Int32) {
     }
 }
 
+/// Counts a block another instance made, which `std/par` moved into this memory.
+fn auditArrive(p: Int32) {
+    auditBirth(p, classSize(Int32(load32(p - 4))))
+}
+
 /// Uncounts a block the runtime holds for the process's life (`envGet`'s
 /// environment pair), so it is not reported as the program's residue.
 fn auditForget(p: Int32) {
