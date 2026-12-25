@@ -285,8 +285,8 @@ pub(crate) fn scaled(hs: &[Poly], g: &Poly, reach: Reach) -> Option<(i128, PCert
     // the same premises, and each attempt of a body asks them anew.
     type Key = (Vec<Poly>, Poly, Reach);
     thread_local! {
-        static SEEN: std::cell::RefCell<std::collections::HashMap<Key, Option<(i128, PCert)>>> =
-            std::cell::RefCell::new(std::collections::HashMap::new());
+        static SEEN: std::cell::RefCell<vyrn_logic::FxMap<Key, Option<(i128, PCert)>>> =
+            std::cell::RefCell::new(vyrn_logic::FxMap::default());
     }
     let key = (hs.to_vec(), g.clone(), reach);
     if let Some(r) = SEEN.with(|s| s.borrow().get(&key).cloned()) {
@@ -330,26 +330,44 @@ fn eliminated(hs: &[Poly], g: &Poly, reach: Reach) -> Option<(i128, PCert)> {
             .filter(|m| m.len() > 1)
             .cloned()
             .collect();
-        let mut products: Vec<(Vec<usize>, Poly)> = Vec::new();
-        for (a, &i) in small.iter().enumerate() {
-            for &j in &small[a..] {
-                if let Some(p) = hs[i].mul(&hs[j]).filter(|p| !p.linear()) {
-                    products.push((vec![i, j], p));
-                }
+        // Which premises name each local: a product has the monomial `x * y`
+        // only where one factor names `x` and the other `y`, so the rest are
+        // never multiplied out.
+        let mut naming: std::collections::BTreeMap<usize, Vec<usize>> = Default::default();
+        for &i in &small {
+            for m in hs[i].ts.keys() {
+                naming.entry(m[0]).or_default().push(i);
             }
         }
-        loop {
-            let (kept, rest): (Vec<_>, Vec<_>) = products
+        let mut taken = std::collections::BTreeSet::new();
+        let mut fresh: Vec<Vec<usize>> = wanted.iter().cloned().collect();
+        while !fresh.is_empty() {
+            let mut pairs = std::collections::BTreeSet::new();
+            for m in &fresh {
+                let &[x, y] = &m[..] else { continue };
+                let (Some(xs), Some(ys)) = (naming.get(&x), naming.get(&y)) else {
+                    continue;
+                };
+                for &i in xs {
+                    pairs.extend(ys.iter().map(|&j| (i.min(j), i.max(j))));
+                }
+            }
+            let kept: Vec<((usize, usize), Poly)> = pairs
                 .into_iter()
-                .partition(|(_, p)| p.ts.keys().any(|m| m.len() > 1 && wanted.contains(m)));
-            if kept.is_empty() {
-                break;
+                .filter(|at| !taken.contains(at))
+                .filter_map(|(i, j)| Some(((i, j), hs[i].mul(&hs[j])?)))
+                .filter(|(_, p)| p.ts.keys().any(|m| m.len() > 1 && wanted.contains(m)))
+                .collect();
+            fresh.clear();
+            for ((i, j), p) in kept {
+                for m in p.ts.keys().filter(|m| m.len() > 1) {
+                    if wanted.insert(m.clone()) {
+                        fresh.push(m.clone());
+                    }
+                }
+                taken.insert((i, j));
+                ps.push((vec![i, j], p));
             }
-            for (_, p) in &kept {
-                wanted.extend(p.ts.keys().filter(|m| m.len() > 1).cloned());
-            }
-            ps.extend(kept);
-            products = rest;
         }
     }
     combine(&ps, g)
@@ -359,20 +377,6 @@ fn eliminated(hs: &[Poly], g: &Poly, reach: Reach) -> Option<(i128, PCert)> {
 /// products `ps`, each the premises it names and its polynomial, with
 /// `mu * g + mu - 1 - sum k * p` a constant at least 0.
 fn combine(ps: &[(Vec<usize>, Poly)], g: &Poly) -> Option<(i128, PCert)> {
-    let cols: Vec<&Vec<usize>> = (ps.iter().flat_map(|p| p.1.ts.keys()))
-        .chain(g.ts.keys())
-        .collect::<std::collections::BTreeSet<_>>()
-        .into_iter()
-        .collect();
-    let row = |p: &Poly, k: i128| -> Option<Row> {
-        let ts = (cols.iter())
-            .map(|m| p.ts.get(*m).copied().unwrap_or(0).checked_mul(k))
-            .collect::<Option<Vec<_>>>()?;
-        Some(Row {
-            ts,
-            c: p.c.checked_mul(k)?,
-        })
-    };
     let closes = |mu: i128, ks: &[i128]| {
         let r = (ks.iter().zip(ps)).fold(g.scale(mu).shift(mu - 1), |r, (k, p)| match *k {
             0 => r,
@@ -390,11 +394,43 @@ fn combine(ps: &[(Vec<usize>, Poly)], g: &Poly) -> Option<(i128, PCert)> {
     if closes(1, &none) {
         return Some((1, found(none)));
     }
-    // The ranges' constants near 2^63 swamp an elimination that needs
-    // none of them, so it tries the premises without them first.
-    let small = |h: &Poly| h.c.abs() < 1 << 62;
-    let search = |keep: &dyn Fn(&Poly) -> bool| -> Option<(i128, Vec<i128>)> {
-        let used: Vec<usize> = (0..ps.len()).filter(|&i| keep(&ps[i].1)).collect();
+    // A refutation the goal takes part in reads only premises linked to
+    // its terms through shared terms; the premises alone the caller refutes
+    // with a constant goal, which links every premise.
+    let mut linked: Vec<bool> = vec![g.ts.is_empty(); ps.len()];
+    let mut terms: std::collections::BTreeSet<&Vec<usize>> = g.ts.keys().collect();
+    let mut grew = !g.ts.is_empty();
+    while grew {
+        grew = false;
+        for (i, p) in ps.iter().enumerate() {
+            if !linked[i] && p.1.ts.keys().any(|m| terms.contains(m)) {
+                linked[i] = true;
+                terms.extend(p.1.ts.keys());
+                grew = true;
+            }
+        }
+    }
+    // A column is a term some linked premise or the goal has.
+    let cols: std::collections::BTreeMap<&Vec<usize>, usize> = (ps.iter().zip(&linked))
+        .filter(|(_, linked)| **linked)
+        .flat_map(|(p, _)| p.1.ts.keys())
+        .chain(g.ts.keys())
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .enumerate()
+        .map(|(i, m)| (m, i))
+        .collect();
+    let row = |p: &Poly, k: i128| -> Option<Row> {
+        let mut ts = vec![0; cols.len()];
+        for (m, v) in &p.ts {
+            ts[cols[m]] = v.checked_mul(k)?;
+        }
+        Some(Row {
+            ts,
+            c: p.c.checked_mul(k)?,
+        })
+    };
+    let search = |used: &[usize]| -> Option<(i128, Vec<i128>)> {
         let mut rows = (used.iter().map(|&i| row(&ps[i].1, 1))).collect::<Option<Vec<_>>>()?;
         let mut negated = row(g, -1)?;
         negated.c = negated.c.checked_sub(1)?;
@@ -425,28 +461,16 @@ fn combine(ps: &[(Vec<usize>, Poly)], g: &Poly) -> Option<(i128, PCert)> {
         }
         closes(mu / d, &ks).then_some((mu / d, ks))
     };
-    // A refutation the goal takes part in reads only premises linked to
-    // its terms through shared terms; the premises alone the caller refutes
-    // with a constant goal, which links every premise.
-    let mut linked: Vec<bool> = vec![g.ts.is_empty(); ps.len()];
-    let mut terms: std::collections::BTreeSet<&Vec<usize>> = g.ts.keys().collect();
-    let mut grew = !g.ts.is_empty();
-    while grew {
-        grew = false;
-        for (i, p) in ps.iter().enumerate() {
-            if !linked[i] && p.1.ts.keys().any(|m| terms.contains(m)) {
-                linked[i] = true;
-                terms.extend(p.1.ts.keys());
-                grew = true;
-            }
-        }
-    }
-    let at = |p: &Poly| {
-        ps.iter()
-            .position(|q| std::ptr::eq(&q.1, p))
-            .is_some_and(|i| linked[i])
-    };
-    let (mu, ks) = search(&|p| small(p) && at(p)).or_else(|| search(&at))?;
+    // The ranges' constants near 2^63 swamp an elimination that needs
+    // none of them, so it tries the premises without them first.
+    let all: Vec<usize> = (0..ps.len()).filter(|&i| linked[i]).collect();
+    let small: Vec<usize> = (all.iter().copied())
+        .filter(|&i| ps[i].1.c.abs() < 1 << 62)
+        .collect();
+    let (mu, ks) = search(&small).or_else(|| match small.len() == all.len() {
+        true => None,
+        false => search(&all),
+    })?;
     Some((mu, found(ks)))
 }
 

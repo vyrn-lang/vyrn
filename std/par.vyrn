@@ -1,8 +1,8 @@
 /// Runs pure functions on several CPU threads, with the results a sequential run gives.
 
 import { free, malloc } from "std/runtime"
-import { copy as copyBytes, fill, heapBase, load32, store32 } from "std/mem"
-import { panic } from "std/assert"
+import { copy as copyBytes, fill, heapBase, load32, memorySize, store32 } from "std/mem"
+import { assert, panic } from "std/assert"
 
 // A worker is another instance of the program's own module on another thread,
 // with a memory of its own. A job is a closure: `start` builds it in one span of
@@ -132,17 +132,25 @@ fn startJob<B>(job: fn() -> B effects alloc + trap) -> Int32 {
     return send(root, () -> answer(job()))
 }
 
-/// The result of job `id`, or `None` when no worker gave one.
+/// The result of job `id`, or `None` when no worker gave one. Its image lands
+/// past the end of the heap, with room before it for a copy, and only the copy
+/// stays: blocks of the image itself would each need a later request of their
+/// own size to be used again. 512 bytes are for what `setAside` keeps.
 fn finish<B>(id: Int32) -> Option<B> {
     let n = hostJoin(id)
     if n < 0 {
         return None
     }
-    let saved = setAside()
+    let mut saved = setAside()
+    span(n + 512)
     let at = span(n)
-    putBack(saved, true)
-    let by = at - hostTake(id, at)
-    return Some(blockMoved<B>(at + 8, by))
+    let mut landed = Some(blockMoved<B>(at + 8, at - hostTake(id, at)))
+    putBack(saved, false)
+    let out = landed.copy()
+    saved = setAside()
+    landed = None
+    putBack(saved, false)
+    return out
 }
 
 /// How many jobs run at once: 1 where the host has no workers.
@@ -288,4 +296,19 @@ export fn par<A, B>(a: fn() -> A effects alloc + trap, b: fn() -> B effects allo
         }
     }
     return Pair { first: first, second: b() }
+}
+
+test "a repeated call holds the memory of one" {
+    let mut xs: Array<Int64> = []
+    for i in 0..100000 {
+        xs.push(i)
+    }
+    let mut held: Int32 = 0
+    for turn in 0..12 {
+        assert(parMap(xs, x -> x + 1)[99999] == 100000)
+        if turn == 3 {
+            held = memorySize()
+        }
+    }
+    assert(memorySize() == held)
 }
