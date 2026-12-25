@@ -1,7 +1,9 @@
-import { published } from "./nav"
+import { staticName } from "std/static"
 import { escapeHtml, shellHtml, inlineCode } from "./code"
 import { vyrnHtml } from "./snippets"
-import { Chapter, areaChapters, chapterKnown, chapterOf, blockCode, blockOf } from "./guide"
+import { ContentPage } from "std/content"
+import { PageHeader } from "./shape"
+import { areaChapters, chapterAt, blockCode, blockOf, programsOf } from "./guide"
 import { apiEntries, apiKnown, apiModules, exportPhrase } from "./docs"
 import { packages, packageKnown, offerOf, addCommand } from "./packages"
 import { frontLanes } from "./bench"
@@ -29,7 +31,7 @@ fn cardHeight() -> Int64 {
 }
 
 export fn cardImage(path: String) -> String {
-    let page = published(path)
+    let page = staticName(path)
     return "cards/" + page.substring(0, page.byteLength - 5) + ".jpg"
 }
 
@@ -84,17 +86,14 @@ export fn plateOf(path: String) -> Plate {
     if path == "/explore/" + leaf && packageKnown(leaf) {
         return packagePlate(leaf)
     }
-    if chapterKnown(leaf) {
-        let ch = chapterOf(leaf)
-        if path == "/" + ch.area + "/" + leaf {
-            return chapterPlate(ch)
-        }
+    if let Some(p) = chapterAt(path) {
+        return chapterPlate(p)
     }
-    let shelf = areaChapters(path.substring(1, path.byteLength))
+    let shelf = areaChapters(path)
     if shelf.length > 0 {
         let mut titles: Array<String> = []
         for ch in shelf {
-            titles.push(ch.title.copy())
+            titles.push(ch.header.title.copy())
         }
         return listPlate(counted(titles, "chapters"), titles)
     }
@@ -191,11 +190,11 @@ fn packagePlate(slug: String) -> Plate {
 }
 
 /// The chapter's first program with what it printed, or its section headings.
-fn chapterPlate(ch: Chapter) -> Plate {
+fn chapterPlate(ch: ContentPage<PageHeader>) -> Plate {
     let mut headings: Array<String> = []
     for s in ch.sections {
         headings.push(s.heading.copy())
-        for id in s.blocks {
+        for id in programsOf(s) {
             let printed = blockOf(id).output.trimEnd()
             let out = if printed.byteLength == 0 { "" } else { "<samp>" + escapeHtml(printed) + "</samp>" }
             return Plate { name: id + ".vyrn", body: markupString(blockCode(id)).trimEnd() + out }
@@ -268,7 +267,7 @@ test "a plate is the page's own data" {
     assertEq(first.name, "hello.vyrn")
     assert(first.body.contains("hello, world"))
     assert(plateOf("/explore/shelf").body.contains("github:"))
-    assertEq(plateOf("/guide").name, areaChapters("guide").length.toString() + " chapters")
+    assertEq(plateOf("/guide").name, areaChapters("/guide").length.toString() + " chapters")
 }
 
 test "a path no data source names has no plate" {

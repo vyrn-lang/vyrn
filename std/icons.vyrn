@@ -691,7 +691,7 @@ fn iconAttrOne(a: consume Attr, size: String, label: String, out: modify Array<A
         A(n, v) => iconAttrNamed(n, v, size, label, out),
         Cls(c) => iconAttrKeep(Cls(c), out),
         Id(i) => iconAttrKeep(Id(i), out),
-        On(e, h, p) => iconAttrKeep(On(e, h, p), out),
+        On(e, h) => iconAttrKeep(On(e, h), out),
         Key(k) => iconAttrKeep(Key(k), out),
     }
 }

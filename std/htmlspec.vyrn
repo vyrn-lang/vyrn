@@ -8,7 +8,7 @@
 
 import { embedFile } from "std/embed"
 import { embedded } from embedFile("std/htmlspec.json")
-import { join } from "std/code"
+import { arm, ifChainOr, join } from "std/code"
 import { panic, assert, assertEq } from "std/assert"
 
 /// One element. A missing field states no fact.
@@ -33,13 +33,14 @@ export type HtmlElement = {
 }
 
 /// The whole vocabulary: `attrs` are the global attributes, `aria` the closed ARIA
-/// set, `flags` the attributes HTML reads by their presence alone, `handlers` the inline script handlers and `urls` the attributes that hold a URL.
+/// set, `flags` the attributes HTML reads by their presence alone, `events` the events
+/// with the kind of each, whose handler `std/event` makes, and `urls` the attributes that hold a URL.
 export type HtmlSpec = {
     export elements: Map<String, HtmlElement>,
     export attrs: Array<String>,
     export aria: Array<String>,
     export flags: Array<String>,
-    export handlers: Array<String>,
+    export events: Map<String, String>,
     export urls: Array<String>,
 }
 
@@ -52,14 +53,35 @@ export fn htmlSpec() -> HtmlSpec {
     }
 }
 
-/// Writes `isHtmlFlag(name) -> Bool`, whether HTML reads the attribute `name` by its
-/// presence alone. A generator asks it without decoding the file again.
-export gen fn htmlFlags() -> Code {
-    let mut names: Array<Code> = []
-    for f in htmlSpec().flags {
-        names.push(vyrn"\{f}")
+/// Writes what a generator asks for every attribute it meets, so that it need not decode
+/// the file again: `isHtmlFlag(name) -> Bool`, whether HTML reads the attribute `name` by
+/// its presence alone; `htmlEventNames()`, every event; and `htmlEventKind(name) ->
+/// String`, the kind of one, or `""` for a name that is no event.
+export gen fn htmlNames() -> Code {
+    let spec = htmlSpec()
+    let mut flags: Array<Code> = []
+    for f in spec.flags {
+        flags.push(vyrn"\{f}")
     }
-    return vyrn"export fn isHtmlFlag(name: String) -> Bool { return [\{join(names, vyrn", ")}].includes(name) }"
+    let mut names: Array<Code> = []
+    let mut arms: Array<Code> = []
+    for name in spec.events.keys() {
+        names.push(vyrn"\{name}")
+        arms.push(arm(vyrn"name == \{name}", vyrn"return \{spec.events[name] ?? ""}"))
+    }
+    return vyrn"""
+        export fn isHtmlFlag(name: String) -> Bool {
+            return [\{join(flags, vyrn", ")}].includes(name)
+        }
+
+        export fn htmlEventNames() -> Array<String> {
+            return [\{join(names, vyrn", ")}]
+        }
+
+        export fn htmlEventKind(name: String) -> String {
+            \{ifChainOr(arms, vyrn"return \"\"")}
+        }
+        """
 }
 
 /// Whether `list` holds `name`. A missing list holds nothing.

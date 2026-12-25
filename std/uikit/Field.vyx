@@ -1,0 +1,44 @@
+<script>
+import { errorId, hintId } from "std/uikit"
+import { vyxCss } from theme("./ui.json")
+import { theme } from "std/theme"
+
+props {
+    label: String,
+    name: String,
+    hint: String = "",
+    error: String = "",
+    inline: Bool = false,
+}
+</script>
+<template>
+<div class="field">
+<label v-if="inline" class="row"><slot/>{{ label }}</label>
+<label v-if="!inline" class="label" :for="name">{{ label }}</label>
+<slot v-if="!inline"/>
+<p v-if='hint != ""' class="note" :id="hintId(name)">{{ hint }}</p>
+<p v-if='error != ""' class="fault" :id="errorId(name)">{{ error }}</p>
+</div>
+</template>
+<style>
+.field { display: grid; gap: 0.375rem; color: var(--ui-text); }
+.label { font-size: 0.875rem; font-weight: 500; }
+.row { display: inline-flex; align-items: center; gap: var(--ui-gap); width: fit-content; min-height: 1.5rem; }
+.note { margin: 0; color: var(--ui-muted); font-size: 0.8125rem; }
+.fault { margin: 0; color: var(--ui-fault); font-size: 0.8125rem; }
+.field :global(.control) {
+    box-sizing: border-box;
+    width: 100%;
+    min-height: var(--ui-high);
+    padding: 0.375rem var(--ui-pad);
+    border: 1px solid var(--ui-control);
+    border-radius: var(--ui-radius);
+    background: var(--ui-page);
+    color: var(--ui-text);
+    font: inherit;
+    font-size: var(--ui-type);
+}
+.field :global(.control:focus-visible) { outline: 2px solid var(--ui-text); outline-offset: 1px; }
+.field :global(.control[aria-invalid="true"]) { border-color: var(--ui-fault); }
+.field :global(.control:disabled) { opacity: 0.5; cursor: not-allowed; }
+</style>

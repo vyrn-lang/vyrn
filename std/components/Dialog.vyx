@@ -9,6 +9,6 @@ props {
 <dialog :id="id" closedby="any" :aria-labelledby='"\{id}-label"'>
     <h2 :id='"\{id}-label"'>{{ label }}</h2>
     <slot/>
-    <button type="button" command="close" :commandfor="id">{{ close }}</button>
+    <slot name="close"><button type="button" command="close" :commandfor="id">{{ close }}</button></slot>
 </dialog>
 </template>

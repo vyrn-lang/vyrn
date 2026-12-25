@@ -51,8 +51,10 @@ One `import type { A, B } from "spec"` line of a document header.
 ## VonDoc
 
 ```vyrn
-type VonDoc = { imports: Array<VonImport>, value: Von }
+type VonDoc = { imports: Array<VonImport>, value: Von, line: Int64, col: Int64 }
 ```
+
+A document: its header, its value, and the 1-based place where the value starts.
 
 ## copyVonArray
 

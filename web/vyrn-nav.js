@@ -271,7 +271,7 @@ function replaceContent(newDoc) {
 // unmarked after navigating into the documentation).
 function syncNavMark(newDoc) {
   const marked = new Set();
-  for (const el of newDoc.querySelectorAll("header [data-key][aria-current]")) {
+  for (const el of newDoc.querySelectorAll('header [data-key][aria-current="page"]')) {
     marked.add(el.getAttribute("data-key"));
   }
   for (const el of document.querySelectorAll("header [data-key]")) {

@@ -1,12 +1,19 @@
 <script>
-props { userLine: String, issueLine: String, idText: String }
+props {
+    userLine: String,
+    issueLine: String,
+    idText: String,
+    onId: fn(String),
+    onLoad: fn(),
+    onRemove: fn(),
+}
 </script>
 
 <template>
 <main>
     <h1>vyrn fullstack — typed RPC through .vyx components</h1>
     <Section title="Typed round trip" kind="roundtrip">
-        <Roundtrip :idText="idText" :userLine="userLine"/>
+        <Roundtrip :idText="idText" :userLine="userLine" @id="onId(event)" @load="onLoad()" @remove="onRemove()"/>
     </Section>
     <Section title="Issues (server-side, off the wire)" kind="issues">
         <IssuePanel :issueLine="issueLine"/>

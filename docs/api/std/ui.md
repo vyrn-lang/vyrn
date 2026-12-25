@@ -56,23 +56,17 @@ A lazy page's view data. `Loading` exists only on a client soft
 nav; the server always renders `Ready`. Defined once here, because each
 constructor may register only once.
 
-## Meta
-
-```vyrn
-type Meta = { name: String, content: String }
-```
-
 ## Head
 
 ```vyrn
-type Head = { title: Option<String>, stylesheets: Array<String>, modules: Array<String>, scripts: Array<String>, meta: Array<Meta> }
+type Head = { title: Option<String>, root: Array<Attr>, nodes: Array<Html> }
 ```
 
-What a page contributes to the document head, built from `noHead()` and
-the `with*` combinators:
+What a page or a layout contributes to the document: its title, attributes
+of the `html` element, and the nodes of its `<head>` in order.
 
     export fn head() -> Head {
-        return withModule(noHead(), "/app.js")
+        return Head { title: Some("Home"), root: [], nodes: [moduleScript("/app.js")] }
     }
 
 ## noHead
@@ -84,50 +78,41 @@ fn noHead() -> Head
 ## withTitle
 
 ```vyrn
-fn withTitle(h: Head, title: String) -> Head
+fn withTitle(h: consume Head, title: String) -> Head
 ```
 
-The page's title wins over its layouts'.
-
-## withStylesheet
+## stylesheet
 
 ```vyrn
-fn withStylesheet(h: Head, href: String) -> Head
+fn stylesheet(href: String) -> Html
 ```
 
-## withModule
+`<link rel="stylesheet" href=..>`.
+
+## moduleScript
 
 ```vyrn
-fn withModule(h: Head, src: String) -> Head
+fn moduleScript(src: String) -> Html
 ```
 
-## withScript
+`<script type="module" src=..>`.
+
+## meta
 
 ```vyrn
-fn withScript(h: Head, src: String) -> Head
+fn meta(name: String, content: String) -> Html
 ```
 
-## withMeta
+`<meta name=.. content=..>`.
+
+## PageAt
 
 ```vyrn
-fn withMeta(h: Head, name: String, content: String) -> Head
+type PageAt = { path: String, head: Head }
 ```
 
-## headHtml
-
-```vyrn
-fn headHtml(h: Head) -> Array<Html>
-```
-
-Stylesheets, then modules, then scripts, then meta, each in the order added.
-
-## headTitleOf
-
-```vyrn
-fn headTitleOf(h: Head) -> String
-```
-
-`""` when the head declares no title.
+The page a layout wraps: the path of its URL, and the head built so far, the
+page's own under those of the layouts inside this one.
 
 ## Query
 
@@ -205,6 +190,24 @@ fn noQuery() -> Query<Unit>
 ```
 
 The default `data` for a page that declares none.
+
+## noPaths
+
+```vyrn
+fn noPaths() -> Array<Unit>
+```
+
+The default `paths` for a page that declares none.
+
+## pagesStatic
+
+```vyrn
+fn pagesStatic(dir: String) -> Code
+```
+
+The router of [`pages`](#pages) for a site written to files, with `pagePaths()`: the
+path of every page, a dynamic page's from its `paths()`. A dynamic page
+without one is refused.
 
 ## pages
 

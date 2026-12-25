@@ -18,6 +18,10 @@ async function generatorNames() {
       for (const n of m[2].trim().split(/\s+/)) names.add(`${m[1]}:${n}`);
     }
   }
+  // `drawing()` draws each `icon` field of the site's data from its collection.
+  for (const m of (await readFile(path.join(app, "..", "site.von"), "utf8")).matchAll(/\bicon: "([^"]+)"/g)) {
+    names.add(`bytesize:${m[1]}`);
+  }
   return names;
 }
 
@@ -28,7 +32,7 @@ const PAGE_TAGS = {
   "docs/graph.vyx": "docs/graph.html",
   "tooling/editors.vyx": "tooling/editors.html",
 };
-const DOCS_TAGS = ["docs/std/[module].vyx", "guide/[chapter].vyx", "web/[chapter].vyx", "tooling/[chapter].vyx"];
+const DOCS_TAGS = ["docs/std/[module].vyx", "[area]/[page].vyx"];
 
 function tagsOf(src) {
   return [...src.matchAll(/<Icon\s([^>]*?)\/>/g)].map((m) => ({

@@ -1515,6 +1515,18 @@ pub fn names_on() {
     NAMES.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Runs `build` with [`profile_on`] and [`names_on`] undone, for a module no profile of this
+/// process measures.
+pub fn unmeasured<R>(build: impl FnOnce() -> R) -> R {
+    use std::sync::atomic::Ordering::Relaxed;
+    let was = [&PROFILE, &NAMES].map(|flag| (flag, flag.swap(false, Relaxed)));
+    let out = build();
+    for (flag, was) in was {
+        flag.store(was, Relaxed);
+    }
+    out
+}
+
 /// Whether a module names its functions and maps its code to source lines, for a sampler
 /// ([`names_on`]), the profile instrument or `VYRN_WASM_NAMES`. Its code is the same either way.
 pub fn named_build() -> bool {
@@ -4325,9 +4337,9 @@ pub(crate) struct Generated {
 
 /// The key of a generator's path argument under `std/`, which names a file beside
 /// std's modules, as an import does.
-fn std_input(arg: &str, opts: &LoadOptions) -> Option<String> {
+pub(crate) fn std_input(arg: &str, std_root: Option<&str>) -> Option<String> {
     let rest = arg.strip_prefix("std/")?;
-    Some(normalize(&format!("{}/{rest}", opts.std_root.as_deref()?)))
+    Some(normalize(&format!("{}/{rest}", std_root?)))
 }
 
 /// The target of the import of `program` that binds `name`, as far as
@@ -4385,7 +4397,7 @@ fn run_generator(
     let mut ident = format!("{name}\u{0}");
     for c in &consts {
         match c {
-            crate::consteval::ConstVal::Str(s) => match std_input(s, opts) {
+            crate::consteval::ConstVal::Str(s) => match std_input(s, opts.std_root.as_deref()) {
                 Some(key) => ident.push_str(&key),
                 None => ident.push_str(&join_importer_dir(importer, s)),
             },
@@ -4972,10 +4984,6 @@ fn gen_call<'a>(
                     aliased.push((s.clone(), key));
                 }
             }
-            if let Some(key) = std_input(s, opts) {
-                allowed.push(key.clone());
-                aliased.push((s.clone(), key));
-            }
         }
     }
     GenCall {
@@ -5474,14 +5482,22 @@ fn generator_cache_key(
     inputs.sort();
     inputs.dedup();
     let count = inputs.len().to_string();
-    let parts = [gen_mod_key, name, &call.arg_repr, &call.project, &count]
-        .into_iter()
-        .chain(inputs.into_iter().map(String::as_str))
-        .chain(
-            aliases
-                .into_iter()
-                .flat_map(|(a, t)| [a.as_str(), t.as_str()]),
-        );
+    let std_root = opts.std_root.as_deref().unwrap_or("");
+    let parts = [
+        gen_mod_key,
+        name,
+        &call.arg_repr,
+        &call.project,
+        std_root,
+        &count,
+    ]
+    .into_iter()
+    .chain(inputs.into_iter().map(String::as_str))
+    .chain(
+        aliases
+            .into_iter()
+            .flat_map(|(a, t)| [a.as_str(), t.as_str()]),
+    );
     for part in parts {
         blob.extend_from_slice(part.as_bytes());
         blob.push(0);
@@ -6542,6 +6558,21 @@ fn resolve_aliases(
         }
     }
 
+    // A declaration a module reaches as `ns.name` or by an alias, under a local of its
+    // name, is renamed too, or the local would capture the reference.
+    for m in modules.iter() {
+        let ns = ns_bindings.get(&m.key).map_or(&[][..], Vec::as_slice);
+        let aliases = |i: &ImportDecl| i.names.iter().any(|n| n.alias.is_some());
+        if ns.is_empty() && !m.program.imports.iter().any(aliases) {
+            continue;
+        }
+        for (target, name) in captured(m, ns, &module_exports) {
+            if (module_exports.get(target)).is_some_and(|x| x.contains(name)) {
+                rename_apart(&mut foreign_renames, target, name);
+            }
+        }
+    }
+
     // Name privacy: a non-exported decl is invisible outside its
     // module, so it never forces a consumer to rename. If its name also appears
     // in another module, it is renamed to a fresh symbol; nothing can import it
@@ -7345,6 +7376,136 @@ fn each_body<'a>(p: &'a Program, v: &mut impl BodyVisit<'a>) {
     for g in &p.globals {
         body_expr(&g.init, &HashSet::new(), v);
     }
+}
+
+/// Walks every body of `p` with `v`, its parameters in scope.
+fn walk_bodies<'a, V: BodyVisit<'a>>(p: &'a Program, v: &mut V) {
+    let methods = (p.impls.iter()).flat_map(|i| i.methods.iter().chain(&i.places));
+    for f in p.functions.iter().chain(methods) {
+        if let Some(b) = f.body.written() {
+            let params = f.params.iter().filter(|q| V::SCOPED && v.shadows(&q.name));
+            let mut locals = params.map(|q| q.name.to_string()).collect();
+            body_block(b, &mut locals, v);
+        }
+    }
+    let tests = p.tests.iter().map(|t| &t.body);
+    for b in tests.chain(p.benches.iter().map(|b| &b.body)) {
+        body_block(b, &mut HashSet::new(), v);
+    }
+    for g in &p.globals {
+        body_expr(&g.init, &HashSet::new(), v);
+    }
+}
+
+/// What a module calls by another name than its declaration: the members of its
+/// namespaces `ns`, and its aliased imports, each as the alias, the name and the target.
+struct Foreign<'a> {
+    ns: &'a [(String, String)],
+    aliased: Vec<(&'a str, &'a str, &'a str)>,
+}
+
+impl<'a> Foreign<'a> {
+    fn of(m: &'a Module, ns: &'a [(String, String)]) -> Self {
+        let imports = m.program.imports.iter().zip(&m.import_targets);
+        let aliased = imports.flat_map(|(i, target)| {
+            (i.names.iter())
+                .filter(|n| n.alias.is_some())
+                .map(move |n| (n.local(), n.original.as_str(), target.as_str()))
+        });
+        Foreign {
+            ns,
+            aliased: aliased.collect(),
+        }
+    }
+
+    /// The name `e` starts with, and the declaration it reaches: the target and the name.
+    fn reached(&self, e: &'a Expr) -> Option<(&'a str, &'a str, &'a str)> {
+        let dotted = match e {
+            Expr::Call {
+                form: CallForm::Method,
+                name,
+                args,
+                ..
+            } => (args.first()).map(|a| (a, crate::prelude::method_surface(name))),
+            Expr::Field { expr, field, .. } => Some((expr.as_ref(), field.as_str())),
+            _ => None,
+        };
+        if let Some((Expr::Var { name: head, .. }, member)) = dotted {
+            if let Some((_, target)) = self.ns.iter().find(|(n, _)| n == head) {
+                return Some((head, target, member));
+            }
+        }
+        let (Expr::Call { name, .. } | Expr::Var { name, .. }) = e else {
+            return None;
+        };
+        let (alias, original, target) = self.aliased.iter().find(|(a, ..)| a == name)?;
+        Some((alias, target, original))
+    }
+}
+
+/// The declarations, each as its target and name, that a body of `m` reaches by another
+/// name where a local has the declaration's. The reference becomes that bare name, so the
+/// declaration needs one no local has.
+fn captured<'a>(
+    m: &'a Module,
+    ns: &'a [(String, String)],
+    exports: &HashMap<String, HashSet<String>>,
+) -> BTreeSet<(&'a str, &'a str)> {
+    /// Whether a body binds a name that `exports` hold.
+    struct Shares<'a, F: Fn(&str) -> bool>(&'a F, bool);
+    impl<F: Fn(&str) -> bool> BodyVisit<'_> for Shares<'_, F> {
+        const SCOPED: bool = false;
+
+        fn bind(&mut self, name: &str, _: usize, _: usize, _: LocalKind, _: Option<&Type>) {
+            self.1 = self.1 || (self.0)(name);
+        }
+    }
+
+    struct Captured<'a, F: Fn(&str) -> bool> {
+        foreign: Foreign<'a>,
+        exported: F,
+        out: BTreeSet<(&'a str, &'a str)>,
+    }
+    impl<'a, F: Fn(&str) -> bool> BodyVisit<'a> for Captured<'a, F> {
+        fn shadows(&self, name: &str) -> bool {
+            (self.exported)(name)
+                || self.foreign.ns.iter().any(|(n, _)| n == name)
+                || self.foreign.aliased.iter().any(|(a, ..)| *a == name)
+        }
+
+        fn expr(&mut self, e: &'a Expr, locals: &HashSet<String>) -> bool {
+            if locals.is_empty() {
+                return true;
+            }
+            if let Some((head, target, name)) = self.foreign.reached(e) {
+                if locals.contains(name) && !locals.contains(head) {
+                    self.out.insert((target, name));
+                }
+            }
+            true
+        }
+    }
+
+    let foreign = Foreign::of(m, ns);
+    let targets =
+        || (foreign.ns.iter().map(|(_, t)| t.as_str())).chain(foreign.aliased.iter().map(|a| a.2));
+    let exported = |n: &str| targets().any(|t| exports.get(t).is_some_and(|x| x.contains(n)));
+    // Most modules bind no such name, and this first walk copies nothing.
+    let methods = (m.program.impls.iter()).flat_map(|i| i.methods.iter().chain(&i.places));
+    let mut fns = m.program.functions.iter().chain(methods);
+    let params = fns.any(|f| f.params.iter().any(|q| exported(&q.name)));
+    let mut shares = Shares(&exported, params);
+    walk_bodies(&m.program, &mut shares);
+    if !shares.1 {
+        return BTreeSet::new();
+    }
+    let mut v = Captured {
+        foreign: Foreign::of(m, ns),
+        exported,
+        out: BTreeSet::new(),
+    };
+    walk_bodies(&m.program, &mut v);
+    v.out
 }
 
 crate::body_scope_descent!(BodyVisit, body_block, body_stmt, body_expr);

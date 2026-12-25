@@ -472,6 +472,42 @@ fn a_generator_trap_reads_with_the_language_wording() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The engine dispatches to every exported generator of the program, and only the root's
+/// own `Int64` parameters link the function that reads one.
+#[test]
+fn a_generator_may_import_one_that_takes_an_integer() {
+    let dir = std::env::temp_dir().join(format!("vyrn_gen_int_import_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("inner.vyrn"),
+        "export gen fn number(n: Int64) -> Code { return vyrn\"\\{n}\" }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("outer.vyrn"),
+        "import { number } from \"./inner\"\n\
+         export gen fn seven(tag: String) -> Code {\n\
+         \x20   return vyrn\"export fn n() -> Int64 { return \\{number(7)} }\"\n}\n",
+    )
+    .unwrap();
+    let main = dir.join("main.vyrn");
+    std::fs::write(
+        &main,
+        "import { seven } from \"./outer\"\nimport { n } from seven(\"x\")\n\
+         fn main() -> Int64 {\n    return n()\n}\n",
+    )
+    .unwrap();
+    let out = emit_gen(&main);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.contains("return 7"),
+        "{text}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A generator no import runs may name a local as std/logic names a function:
 /// the load parses a logic module's bodies and gives none.
 #[test]

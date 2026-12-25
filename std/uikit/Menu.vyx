@@ -1,0 +1,29 @@
+<script>
+import * as base from components("std/components")
+import { components } from "std/vyx"
+import { Color, Variant, Size, defaultColor, defaultSize, vyxCss } from theme("./ui.json")
+import { theme } from "std/theme"
+
+props {
+    id: String,
+    label: String,
+    color: Color = "neutral",
+    variant: Variant = "outline",
+    size: Size = defaultSize(),
+}
+</script>
+<template>
+<base.Menu class="menu" :id="id" :label="label"><Button slot="button" :popover="id" aria-haspopup="menu" :color="color" :variant="variant" :size="size">{{ label }}</Button><slot/></base.Menu>
+</template>
+<style>
+.menu :global([role="menu"]) {
+    margin: 0.25rem 0;
+    min-width: 10rem;
+    max-width: min(20rem, 100vw);
+    padding: 0.25rem;
+    border: 1px solid var(--ui-line);
+    border-radius: var(--ui-radius);
+    background: var(--ui-page);
+    color: var(--ui-text);
+}
+</style>
