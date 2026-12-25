@@ -4,8 +4,8 @@ import { panic } from "std/assert"
 import { components } from "std/vyx"
 import { counters, form, list } from components("./components")
 import { Sub, every, fireEvent, keydown, mountedView, patchView, preventDefault, stopEvent, subscribeTo } from "std/dom"
-import { EventHandler, fieldOf, onInput, onKey, onMouse, onPlain, onSubmit, onToggle } from "std/event"
-import { Attr, el, empty, on, text, Html } from "std/html"
+import { fieldOf, onInput, onKey, onMouse, onPlain, onSubmit, onToggle } from "std/event"
+import { EventHandler, Attr, el, empty, on, text, Html } from "std/html"
 import { heard, note } from "./log"
 
 /// What JSON can say of a view: an event has its name and what its handler notes.

@@ -2,7 +2,7 @@
 
 What a DOM event hands its handler, and the handler as a view holds it.
 
-`std/vyx` writes a [`EventHandler`](#eventhandler) for each `@event="code"`, and the code reads the
+`std/vyx` writes a `EventHandler` for each `@event="code"`, and the code reads the
 event as `event`. `std/htmlspec.json` says which kind each event name has, and this
 module has a constructor of a handler for each kind: `click` is a `Mouse` event, so [`onMouse`](#onmouse)
 makes the handler and `event` is a [`MouseEvent`](#mouseevent). A `Plain` event carries nothing, and its
@@ -78,16 +78,6 @@ type ToggleEvent = { open: Bool }
 ```
 
 Whether a `<details>`, a `<dialog>` or a popover is open now.
-
-## EventHandler
-
-```vyrn
-type EventHandler = { run: fn(Array<String>) }
-```
-
-A handler: `run` takes the parts of the host's report of an event ([`valuesOf`](#valuesof)), and
-reads from them the fields its kind has. So a program holds the reader of a kind only
-when a view of it handles that kind.
 
 ## onPlain
 

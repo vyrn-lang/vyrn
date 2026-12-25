@@ -153,11 +153,14 @@ html	keyed
 html	toHtmlString
 html	toMarkup
 html	markupString
-html	diff
-html	htmlJson
-html	patchJson
 html	document
 html	withAttr
+htmldiff	diff
+htmldiff	patchJson
+htmljson	htmlJson
+htmljson	put
+htmljson	putHtml
+htmljson	putAttrs
 htmlspec	htmlSpec
 htmlspec	htmlNames
 htmlspec	specHas

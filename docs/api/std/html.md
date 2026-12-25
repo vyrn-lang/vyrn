@@ -2,9 +2,19 @@
 
 The view tree and its string renderer. A view is a pure function
 returning `Html`; the server renders it with `toHtmlString`, and in a browser
-`std/dom` sends the `diff` of two to `web/vyrn-dom.js`, which patches the DOM.
+`std/dom` sends the `diff` (`std/htmldiff`) of two to `web/vyrn-dom.js`, which patches the DOM.
 
   import { el, text, cls, attr, on, keyed, empty, toHtmlString, document } from "std/html"
+
+## EventHandler
+
+```vyrn
+type EventHandler = { run: fn(Array<String>) }
+```
+
+A handler: `run` takes the parts of the host's report of an event and reads from them
+the fields its kind has. `std/event` makes one for each kind, so a program holds the
+reader of a kind only when a view of it handles that kind.
 
 ## Attr
 
@@ -121,56 +131,6 @@ fn markupString(m: Markup) -> String
 ```
 
 The markup as written, for a reader such as a search index.
-
-## PatchOp
-
-```vyrn
-type PatchOp = enum { OpSetText(Array<Int64>, String), OpSetAttrs(Array<Int64>, Array<Attr>, Array<Attr>), OpReplace(Array<Int64>, Html), OpInsert(Array<Int64>, Int64, Html), OpRemove(Array<Int64>, Int64), OpMove(Array<Int64>, Int64, Int64) }
-```
-
-A DOM edit produced by `diff`, applied in order by `web/vyrn-dom.js`; the
-wire form is `patchJson(diff(a, b))`. A path is a child-index vector from the
-mount root (`[]` the root, `[2, 0]` the first child of its third child).
-Each vnode maps to one DOM node, so a vnode index is a `childNodes` index.
-
-`OpSetAttrs(path, old, new)` carries both attribute lists. The host writes
-where they differ and nowhere else, so what the browser or the user put on
-the element (typed text, a dialog's `open`) stays.
-
-Each op's path is valid against the DOM as patched by every earlier op:
-  - A kind or tag change is one `OpReplace`.
-  - An element's children come before its own `OpSetAttrs`, because a
-    `<select>` takes its value from the options it holds.
-  - Children pair up by key, or by having none: from the front while the
-    two lists agree, then from the back, then the nth child of a key left
-    in the middle with the nth of that key. `OpRemove` drops the unpaired
-    old children high to low; then, left to right, `OpInsert` adds the
-    unpaired new ones and `OpMove` moves the fewest paired ones that give
-    the new order. Each pair is diffed last, at its final index.
-
-## diff
-
-```vyrn
-fn diff(old: Html, new: Html) -> Array<PatchOp>
-```
-
-Applying the ops in order turns a DOM built from `old` into one built from `new`.
-
-## htmlJson
-
-```vyrn
-fn htmlJson(h: Html) -> String
-```
-
-`h` as the JSON that `web/vyrn-dom.js` builds.
-
-## patchJson
-
-```vyrn
-fn patchJson(ops: Array<PatchOp>) -> String
-```
-
-`ops` as the JSON that `web/vyrn-dom.js` applies.
 
 ## document
 

@@ -1,0 +1,59 @@
+/// A view tree as the JSON that `web/vyrn-dom.js` builds: the answer of a page to a browser
+/// that already runs the site, and the trees inside the edits of `std/htmldiff`.
+
+import { Attr, Html } from "std/html"
+
+// The wire form is what `toJson` writes of these types, but for a handler: a function
+// cannot leave the program, so `On` carries the event's name alone.
+
+/// `h` as the JSON that `web/vyrn-dom.js` builds.
+export fn htmlJson(h: Html) -> String {
+    let mut out: Array<UInt8> = []
+    putHtml(out, h)
+    return String.fromBytesOr(out, "")
+}
+
+export to "./htmldiff" fn put(out: modify Array<UInt8>, s: String) {
+    out.append(bytes(s))
+}
+
+export to "./htmldiff" fn putHtml(out: modify Array<UInt8>, h: Html) {
+    match h {
+        Empty => put(out, "\"Empty\""),
+        Text(s) => put(out, "{\"Text\":\{toJson(s)}}"),
+        Raw(m) => put(out, "{\"Raw\":\{toJson(m)}}"),
+        El(tag, attrs, kids) => {
+            put(out, "{\"El\":[\{toJson(tag)},")
+            putAttrs(out, attrs)
+            put(out, ",[")
+            let mut i = 0
+            while i < kids.length {
+                if i > 0 {
+                    out.push(',')
+                }
+                putHtml(out, kids[i])
+                i = i + 1
+            }
+            put(out, "]]}")
+        }
+    }
+}
+
+export to "./htmldiff" fn putAttrs(out: modify Array<UInt8>, attrs: Array<Attr>) {
+    out.push('[')
+    let mut i = 0
+    while i < attrs.length {
+        if i > 0 {
+            out.push(',')
+        }
+        put(out, match attrs[i] {
+            Cls(v) => "{\"Cls\":\{toJson(v)}}",
+            Id(v) => "{\"Id\":\{toJson(v)}}",
+            A(n, v) => "{\"A\":[\{toJson(n)},\{toJson(v)}]}",
+            On(event, _) => "{\"On\":\{toJson(event)}}",
+            Key(k) => "{\"Key\":\{toJson(k)}}",
+        })
+        i = i + 1
+    }
+    out.push(']')
+}

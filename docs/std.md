@@ -141,9 +141,11 @@ Each of these is a library of `gen fn`s. The compiler knows none of their domain
 
 | Module | Provides |
 |---|---|
-| `std/html` | The view tree (`el`, `text`, `cls`, `attr`, `on`, `keyed`, `withAttr`, `empty`), `toHtmlString`, `document`, and `diff`, which yields the `PatchOp` list `web/vyrn-dom.js` applies, as the JSON `patchJson` writes. Text is escaped; a bad tag or attribute name is refused. |
+| `std/html` | The view tree (`el`, `text`, `cls`, `attr`, `on`, `keyed`, `withAttr`, `empty`), `toHtmlString` and `document`. Text is escaped; a bad tag or attribute name is refused. |
+| `std/htmljson` | `htmlJson`, a view tree as the JSON `web/vyrn-dom.js` builds. |
+| `std/htmldiff` | `diff`, which yields the `PatchOp` list that takes one view tree to another and `web/vyrn-dom.js` applies, as the JSON `patchJson` writes. |
 | `std/vyx` | `components(dir)` compiles `.vyx` single-file components (a `<script>` of Vyrn, a `<template>` and a scoped `<style>`) into view functions, and `vyxCss()` into their scoped rules. `componentsWith(dir, kit)` lets them call the components of a second folder, whose `theme.json` checks the classes of both. `std/vyx.syntax` states the format and `std/vyx.errors` its sentences. `vyxParseTemplate` gives a generator the parsed `<template>`. |
-| `std/event` | What a DOM event hands its handler (`MouseEvent`, `KeyEvent`, `InputEvent`, `SubmitEvent`), `EventHandler`, and a constructor of one for each kind. |
+| `std/event` | What a DOM event hands its handler (`MouseEvent`, `KeyEvent`, `InputEvent`, `SubmitEvent`), and for each kind a constructor of its `EventHandler`. |
 | `std/viewstate` | The state of each copy of a component between renders, which the module `std/vyx` writes for a `state` block keeps here. |
 | `std/dom` | The client half of a mounted view: `patchView`, `mountedView`, `fireEvent` and `subscribeTo`, which a client exports, `every` and `keydown` for what the page hears beside its elements, and `stopEvent` and `preventDefault` for an event's code. |
 | `std/attr` | `AttrText`, what a bound `.vyx` attribute may hold (`None` leaves the attribute out), and `adorn`, which puts a caller's attributes on a component's root. |

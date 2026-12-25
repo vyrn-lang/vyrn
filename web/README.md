@@ -248,7 +248,7 @@ Architecture, host-side:
 
 - **render:** `mount(bytes, el, opts)` instantiates and calls the exported
   `vyrnPatch()`, at mount and after every event. It answers the ops of
-  `std/html`'s `diff` from the tree it last returned, starting from `Empty`, and
+  `std/htmldiff`'s `diff` from the tree it last returned, starting from `Empty`, and
   the host applies them. A child keeps its DOM node by key, or by its place among
   the children without one, so focus, caret and typed text survive.
 - **new mount:** `app.remount(el)` builds the exported `vyrnView()`

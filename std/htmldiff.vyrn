@@ -1,0 +1,374 @@
+/// The edits that turn one view tree into another: what `std/dom` sends the browser after
+/// an event. Only a client diffs, so a server that renders `std/html` does not hold this.
+
+import { Attr, Html, markupString } from "std/html"
+import { put, putAttrs, putHtml } from "std/htmljson"
+
+/// Whether two attributes put the same thing on the DOM. Two handlers of one event
+/// do: the element only listens, and the current view holds the code that runs.
+impl Eq for Attr {
+    fn eq(self, other: Attr) -> Bool {
+        return match self {
+            Cls(a) => match other { Cls(b) => a == b, Id(_) => false, A(_, _) => false, On(_, _) => false, Key(_) => false },
+            Id(a) => match other { Id(b) => a == b, Cls(_) => false, A(_, _) => false, On(_, _) => false, Key(_) => false },
+            A(n, v) => match other { A(m, w) => n == m && v == w, Cls(_) => false, Id(_) => false, On(_, _) => false, Key(_) => false },
+            On(a, _) => match other { On(b, _) => a == b, Cls(_) => false, Id(_) => false, A(_, _) => false, Key(_) => false },
+            Key(a) => match other { Key(b) => a == b, Cls(_) => false, Id(_) => false, A(_, _) => false, On(_, _) => false },
+        }
+    }
+}
+
+/// A DOM edit produced by `diff`, applied in order by `web/vyrn-dom.js`; the
+/// wire form is `patchJson(diff(a, b))`. A path is a child-index vector from the
+/// mount root (`[]` the root, `[2, 0]` the first child of its third child).
+/// Each vnode maps to one DOM node, so a vnode index is a `childNodes` index.
+///
+/// `OpSetAttrs(path, old, new)` carries both attribute lists. The host writes
+/// where they differ and nowhere else, so what the browser or the user put on
+/// the element (typed text, a dialog's `open`) stays.
+///
+/// Each op's path is valid against the DOM as patched by every earlier op:
+///   - A kind or tag change is one `OpReplace`.
+///   - An element's children come before its own `OpSetAttrs`, because a
+///     `<select>` takes its value from the options it holds.
+///   - Children pair up by key, or by having none: from the front while the
+///     two lists agree, then from the back, then the nth child of a key left
+///     in the middle with the nth of that key. `OpRemove` drops the unpaired
+///     old children high to low; then, left to right, `OpInsert` adds the
+///     unpaired new ones and `OpMove` moves the fewest paired ones that give
+///     the new order. Each pair is diffed last, at its final index.
+export type PatchOp = enum {
+    OpSetText(Array<Int64>, String),
+    OpSetAttrs(Array<Int64>, Array<Attr>, Array<Attr>),
+    OpReplace(Array<Int64>, Html),
+    OpInsert(Array<Int64>, Int64, Html),
+    OpRemove(Array<Int64>, Int64),
+    OpMove(Array<Int64>, Int64, Int64) }
+
+/// Applying the ops in order turns a DOM built from `old` into one built from `new`.
+export fn diff(old: Html, new: Html) -> Array<PatchOp> {
+    let mut path: Array<Int64> = []
+    let mut ops: Array<PatchOp> = []
+    diffNode(path, old, new, ops)
+    return ops
+}
+
+/// `path` is the pair's own on entry and again on return.
+fn diffNode(path: modify Array<Int64>, old: Html, new: Html, ops: modify Array<PatchOp>) {
+    let mut inPlace = false
+    match old {
+        Empty => {
+            if let Empty = new {
+                inPlace = true
+            }
+        }
+        Text(a) => {
+            if let Text(b) = new {
+                inPlace = true
+                if a != b {
+                    ops.push(OpSetText(path.copy(), b.copy()))
+                }
+            }
+        }
+        Raw(a) => {
+            if let Raw(b) = new {
+                inPlace = markupString(a) == markupString(b)
+            }
+        }
+        El(tag, attrs, kids) => {
+            if let El(newTag, newAttrs, newKids) = new {
+                if tag == newTag {
+                    inPlace = true
+                    diffChildren(path, kids, newKids, ops)
+                    if !attrsEqual(attrs, newAttrs) {
+                        ops.push(OpSetAttrs(path.copy(), attrs.copy(), newAttrs.copy()))
+                    }
+                }
+            }
+        }
+    }
+    if !inPlace {
+        ops.push(OpReplace(path.copy(), new.copy()))
+    }
+}
+
+fn attrsEqual(a: Array<Attr>, b: Array<Attr>) -> Bool {
+    if a.length != b.length {
+        return false
+    }
+    let mut i = 0
+    while i < a.length {
+        if a[i] != b[i] {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+/// `None` for anything but a keyed element. `keyed` appends the key, so the
+/// last one counts.
+fn htmlKey(h: Html) -> Option<String> {
+    if let El(_, attrs, _) = h {
+        let mut i = attrs.length - 1
+        while i >= 0 {
+            if let Key(k) = attrs[i] {
+                return Some(k.copy())
+            }
+            i = i - 1
+        }
+    }
+    return None
+}
+
+/// Whether both have one key, or neither has any.
+fn sameKey(a: Html, b: Html) -> Bool {
+    return match htmlKey(a) {
+        Some(x) => match htmlKey(b) {
+            Some(y) => x == y,
+            None => false,
+        },
+        None => match htmlKey(b) {
+            Some(_) => false,
+            None => true,
+        },
+    }
+}
+
+fn diffChildren(path: modify Array<Int64>, old: Array<Html>, new: Array<Html>, ops: modify Array<PatchOp>) {
+    let mut head = 0
+    while head < old.length && head < new.length && sameKey(old[head], new[head]) {
+        head = head + 1
+    }
+    let mut oldEnd = old.length
+    let mut newEnd = new.length
+    while oldEnd > head && newEnd > head && sameKey(old[oldEnd - 1], new[newEnd - 1]) {
+        oldEnd = oldEnd - 1
+        newEnd = newEnd - 1
+    }
+    let pairs = pairMiddle(old, new, head, oldEnd, newEnd)
+    placeMiddle(path, new, head, oldEnd, pairs, ops)
+    let mut c = 0
+    while c < new.length {
+        let from = if c < head {
+            c
+        } else if c >= newEnd {
+            c - newEnd + oldEnd
+        } else {
+            pairs[c - head]
+        }
+        if from >= 0 {
+            path.push(c)
+            diffNode(path, old[from], new[c], ops)
+            path.pop()
+        }
+        c = c + 1
+    }
+}
+
+/// `n` copies of `v`.
+fn filled(n: Int64, v: Int64) -> Array<Int64> {
+    let mut out: Array<Int64> = []
+    out.reserve(n)
+    while out.length < n {
+        out.push(v)
+    }
+    return out
+}
+
+/// For each new child in `head..newEnd`, the old child in `head..oldEnd` it
+/// pairs with, or -1.
+fn pairMiddle(old: Array<Html>, new: Array<Html>, head: Int64, oldEnd: Int64, newEnd: Int64) -> Array<Int64> {
+    if oldEnd == head {
+        return filled(newEnd - head, -1)
+    }
+    // The first old child left of each key, and after each the next of its key.
+    let mut first: Map<String, Int64> = [:]
+    let mut firstBare = -1
+    let mut next = filled(oldEnd - head, -1)
+    let mut o = oldEnd - 1
+    while o >= head {
+        match htmlKey(old[o]) {
+            Some(k) => {
+                if let Some(later) = first[k] {
+                    next[o - head] = later
+                }
+                first[k] = o
+            }
+            None => {
+                next[o - head] = firstBare
+                firstBare = o
+            }
+        }
+        o = o - 1
+    }
+    let mut pairs: Array<Int64> = []
+    let mut n = head
+    while n < newEnd {
+        let mut from = -1
+        match htmlKey(new[n]) {
+            Some(k) => {
+                if let Some(at) = first[k] {
+                    from = at
+                }
+                if from >= 0 {
+                    first[k] = next[from - head]
+                }
+            }
+            None => {
+                from = firstBare
+                if from >= 0 {
+                    firstBare = next[from - head]
+                }
+            }
+        }
+        pairs.push(from)
+        n = n + 1
+    }
+    return pairs
+}
+
+/// Emits the ops that take the old children `head..oldEnd` to the new order
+/// `pairs` describes.
+fn placeMiddle(path: Array<Int64>, new: Array<Html>, head: Int64, oldEnd: Int64, pairs: Array<Int64>, ops: modify Array<PatchOp>) {
+    // Slot 0 is the place before every old child, slot s the place of old child
+    // `head + s - 1`. `live` counts the DOM children in each slot, as a Fenwick
+    // tree, so `head + upTo(live, s)` is the index just past slot s.
+    let mut live = filled(oldEnd - head + 1, 0)
+    for from in pairs {
+        if from >= 0 {
+            shift(live, from - head + 1, 1)
+        }
+    }
+    let mut r = oldEnd - 1
+    while r >= head {
+        let s = r - head + 1
+        if upTo(live, s) == upTo(live, s - 1) {
+            ops.push(OpRemove(path.copy(), r))
+        }
+        r = r - 1
+    }
+    let stays = rising(pairs)
+    // The slot of the last child that stays; what follows it joins its slot.
+    let mut anchor = 0
+    let mut i = 0
+    while i < pairs.length {
+        let from = pairs[i]
+        if stays[i] {
+            anchor = from - head + 1
+        } else {
+            let gap = head + upTo(live, anchor)
+            if from < 0 {
+                ops.push(OpInsert(path.copy(), gap, new[head + i].copy()))
+            } else {
+                let at = head + upTo(live, from - head)
+                ops.push(OpMove(path.copy(), at, if at < gap { gap - 1 } else { gap }))
+                shift(live, from - head + 1, -1)
+            }
+            shift(live, anchor, 1)
+        }
+        i = i + 1
+    }
+}
+
+/// Adds `by` to slot `s` of a Fenwick tree.
+fn shift(tree: modify Array<Int64>, s: Int64, by: Int64) {
+    let mut i = s + 1
+    while i <= tree.length {
+        tree[i - 1] = tree[i - 1] + by
+        i = i + lowBit(i)
+    }
+}
+
+/// The sum of slots `0..=s` of a Fenwick tree.
+fn upTo(tree: Array<Int64>, s: Int64) -> Int64 {
+    let mut sum = 0
+    let mut i = s + 1
+    while i > 0 {
+        sum = sum + tree[i - 1]
+        i = i - lowBit(i)
+    }
+    return sum
+}
+
+/// The lowest set bit of a positive `i`.
+fn lowBit(i: Int64) -> Int64 {
+    return i & (0 - i)
+}
+
+/// Marks a longest strictly increasing run of `xs`, not necessarily adjacent,
+/// that leaves out every negative element.
+fn rising(xs: Array<Int64>) -> Array<Bool> {
+    // `ends[k]` is the index of the smallest element that ends a run of k + 1.
+    let mut ends: Array<Int64> = []
+    let mut before: Array<Int64> = []
+    let mut marked: Array<Bool> = []
+    let mut i = 0
+    while i < xs.length {
+        marked.push(false)
+        before.push(-1)
+        if xs[i] >= 0 {
+            let mut lo = 0
+            let mut hi = ends.length
+            while lo < hi {
+                let mid = (lo + hi) / 2
+                if xs[ends[mid]] < xs[i] {
+                    lo = mid + 1
+                } else {
+                    hi = mid
+                }
+            }
+            if lo > 0 {
+                before[i] = ends[lo - 1]
+            }
+            if lo == ends.length {
+                ends.push(i)
+            } else {
+                ends[lo] = i
+            }
+        }
+        i = i + 1
+    }
+    let mut at = if ends.length > 0 { ends[ends.length - 1] } else { -1 }
+    while at >= 0 {
+        marked[at] = true
+        at = before[at]
+    }
+    return marked
+}
+
+/// `ops` as the JSON that `web/vyrn-dom.js` applies.
+export fn patchJson(ops: Array<PatchOp>) -> String {
+    let mut out: Array<UInt8> = []
+    let mut sep = "["
+    for op in ops {
+        put(out, sep)
+        putOp(out, op)
+        sep = ","
+    }
+    put(out, if sep == "[" { "[]" } else { "]" })
+    return String.fromBytesOr(out, "")
+}
+
+fn putOp(out: modify Array<UInt8>, op: PatchOp) {
+    match op {
+        OpSetText(path, s) => put(out, "{\"OpSetText\":[\{toJson(path)},\{toJson(s)}"),
+        OpSetAttrs(path, old, new) => {
+            put(out, "{\"OpSetAttrs\":[\{toJson(path)},")
+            putAttrs(out, old)
+            out.push(',')
+            putAttrs(out, new)
+        }
+        OpReplace(path, node) => {
+            put(out, "{\"OpReplace\":[\{toJson(path)},")
+            putHtml(out, node)
+        }
+        OpInsert(path, at, node) => {
+            put(out, "{\"OpInsert\":[\{toJson(path)},\{at},")
+            putHtml(out, node)
+        }
+        OpRemove(path, at) => put(out, "{\"OpRemove\":[\{toJson(path)},\{at}"),
+        OpMove(path, from, to) => put(out, "{\"OpMove\":[\{toJson(path)},\{from},\{to}"),
+    }
+    put(out, "]}")
+}

@@ -1,5 +1,6 @@
 // The client side of the UI layer, driven by `web/vyrn-dom.js`.
-import { el, text, cls, attr, on, keyed, htmlJson, toHtmlString, Html, Attr } from "std/html"
+import { el, text, cls, attr, on, keyed, toHtmlString, Html, Attr } from "std/html"
+import { htmlJson } from "std/htmljson"
 import { Sub, every, fireEvent, mountedView, patchView, subscribeTo } from "std/dom"
 import { onInput, onMouse } from "std/event"
 import { print } from "std/io"

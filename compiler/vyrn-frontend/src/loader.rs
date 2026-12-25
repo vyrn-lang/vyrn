@@ -6542,20 +6542,19 @@ fn resolve_aliases(
         }
     }
 
-    // A member a module reaches as `ns.member` under a local of that name is
-    // renamed too, or the local would capture the call once `ns.` is gone.
+    // A declaration a module reaches as `ns.name` or by an alias, under a local of its
+    // name, is renamed too, or the local would capture the reference.
     for m in modules.iter() {
-        let Some(binds) = ns_bindings.get(&m.key).filter(|b| !b.is_empty()) else {
+        let ns = ns_bindings.get(&m.key).map_or(&[][..], Vec::as_slice);
+        let aliases = |i: &ImportDecl| i.names.iter().any(|n| n.alias.is_some());
+        if ns.is_empty() && !m.program.imports.iter().any(aliases) {
             continue;
-        };
-        let names = binds.iter().map(|(ns, _)| ns.clone()).collect();
-        shadowed_members(&m.program, &names, &mut |ns, member| {
-            for (_, target) in binds.iter().filter(|(n, _)| n == ns) {
-                if (module_exports.get(target)).is_some_and(|x| x.contains(member)) {
-                    rename_apart(&mut foreign_renames, target, member);
-                }
+        }
+        for (target, name) in captured(m, ns, &module_exports) {
+            if (module_exports.get(target)).is_some_and(|x| x.contains(name)) {
+                rename_apart(&mut foreign_renames, target, name);
             }
-        });
+        }
     }
 
     // Name privacy: a non-exported decl is invisible outside its
@@ -7358,48 +7357,134 @@ fn each_body<'a>(p: &'a Program, v: &mut impl BodyVisit<'a>) {
     }
 }
 
-/// Hands `found` each member that a body of `p` reaches through a namespace of `ns` where a
-/// local of its name is in scope, with the namespace. The call loses its namespace, so the
-/// member needs a name no local has.
-fn shadowed_members(p: &Program, ns: &HashSet<String>, found: &mut dyn FnMut(&str, &str)) {
-    struct Shadowed<'a>(&'a HashSet<String>, &'a mut dyn FnMut(&str, &str));
+/// Walks every body of `p` with `v`, its parameters in scope.
+fn walk_bodies<'a, V: BodyVisit<'a>>(p: &'a Program, v: &mut V) {
+    let methods = (p.impls.iter()).flat_map(|i| i.methods.iter().chain(&i.places));
+    for f in p.functions.iter().chain(methods) {
+        if let Some(b) = f.body.written() {
+            let params = f.params.iter().filter(|q| V::SCOPED && v.shadows(&q.name));
+            let mut locals = params.map(|q| q.name.to_string()).collect();
+            body_block(b, &mut locals, v);
+        }
+    }
+    let tests = p.tests.iter().map(|t| &t.body);
+    for b in tests.chain(p.benches.iter().map(|b| &b.body)) {
+        body_block(b, &mut HashSet::new(), v);
+    }
+    for g in &p.globals {
+        body_expr(&g.init, &HashSet::new(), v);
+    }
+}
 
-    impl BodyVisit<'_> for Shadowed<'_> {
-        fn expr(&mut self, e: &Expr, locals: &HashSet<String>) -> bool {
-            let (head, member) = match e {
-                Expr::Call {
-                    form: CallForm::Method,
-                    name,
-                    args,
-                    ..
-                } => (args.first(), crate::prelude::method_surface(name)),
-                Expr::Field { expr, field, .. } => (Some(expr.as_ref()), field.as_str()),
-                _ => return true,
-            };
-            if let Some(Expr::Var { name: head, .. }) = head {
-                if self.0.contains(head) && !locals.contains(head) && locals.contains(member) {
-                    (self.1)(head, member);
+/// What a module calls by another name than its declaration: the members of its
+/// namespaces `ns`, and its aliased imports, each as the alias, the name and the target.
+struct Foreign<'a> {
+    ns: &'a [(String, String)],
+    aliased: Vec<(&'a str, &'a str, &'a str)>,
+}
+
+impl<'a> Foreign<'a> {
+    fn of(m: &'a Module, ns: &'a [(String, String)]) -> Self {
+        let imports = m.program.imports.iter().zip(&m.import_targets);
+        let aliased = imports.flat_map(|(i, target)| {
+            (i.names.iter())
+                .filter(|n| n.alias.is_some())
+                .map(move |n| (n.local(), n.original.as_str(), target.as_str()))
+        });
+        Foreign {
+            ns,
+            aliased: aliased.collect(),
+        }
+    }
+
+    /// The name `e` starts with, and the declaration it reaches: the target and the name.
+    fn reached(&self, e: &'a Expr) -> Option<(&'a str, &'a str, &'a str)> {
+        let dotted = match e {
+            Expr::Call {
+                form: CallForm::Method,
+                name,
+                args,
+                ..
+            } => (args.first()).map(|a| (a, crate::prelude::method_surface(name))),
+            Expr::Field { expr, field, .. } => Some((expr.as_ref(), field.as_str())),
+            _ => None,
+        };
+        if let Some((Expr::Var { name: head, .. }, member)) = dotted {
+            if let Some((_, target)) = self.ns.iter().find(|(n, _)| n == head) {
+                return Some((head, target, member));
+            }
+        }
+        let (Expr::Call { name, .. } | Expr::Var { name, .. }) = e else {
+            return None;
+        };
+        let (alias, original, target) = self.aliased.iter().find(|(a, ..)| a == name)?;
+        Some((alias, target, original))
+    }
+}
+
+/// The declarations, each as its target and name, that a body of `m` reaches by another
+/// name where a local has the declaration's. The reference becomes that bare name, so the
+/// declaration needs one no local has.
+fn captured<'a>(
+    m: &'a Module,
+    ns: &'a [(String, String)],
+    exports: &HashMap<String, HashSet<String>>,
+) -> BTreeSet<(&'a str, &'a str)> {
+    /// Whether a body binds a name that `exports` hold.
+    struct Shares<'a, F: Fn(&str) -> bool>(&'a F, bool);
+    impl<F: Fn(&str) -> bool> BodyVisit<'_> for Shares<'_, F> {
+        const SCOPED: bool = false;
+
+        fn bind(&mut self, name: &str, _: usize, _: usize, _: LocalKind, _: Option<&Type>) {
+            self.1 = self.1 || (self.0)(name);
+        }
+    }
+
+    struct Captured<'a, F: Fn(&str) -> bool> {
+        foreign: Foreign<'a>,
+        exported: F,
+        out: BTreeSet<(&'a str, &'a str)>,
+    }
+    impl<'a, F: Fn(&str) -> bool> BodyVisit<'a> for Captured<'a, F> {
+        fn shadows(&self, name: &str) -> bool {
+            (self.exported)(name)
+                || self.foreign.ns.iter().any(|(n, _)| n == name)
+                || self.foreign.aliased.iter().any(|(a, ..)| *a == name)
+        }
+
+        fn expr(&mut self, e: &'a Expr, locals: &HashSet<String>) -> bool {
+            if locals.is_empty() {
+                return true;
+            }
+            if let Some((head, target, name)) = self.foreign.reached(e) {
+                if locals.contains(name) && !locals.contains(head) {
+                    self.out.insert((target, name));
                 }
             }
             true
         }
     }
 
-    let mut v = Shadowed(ns, found);
-    let methods = (p.impls.iter()).flat_map(|i| i.methods.iter().chain(&i.places));
-    for f in p.functions.iter().chain(methods) {
-        if let Some(b) = f.body.written() {
-            let mut locals = f.params.iter().map(|q| q.name.to_string()).collect();
-            body_block(b, &mut locals, &mut v);
-        }
+    let foreign = Foreign::of(m, ns);
+    let targets =
+        || (foreign.ns.iter().map(|(_, t)| t.as_str())).chain(foreign.aliased.iter().map(|a| a.2));
+    let exported = |n: &str| targets().any(|t| exports.get(t).is_some_and(|x| x.contains(n)));
+    // Most modules bind no such name, and this first walk copies nothing.
+    let methods = (m.program.impls.iter()).flat_map(|i| i.methods.iter().chain(&i.places));
+    let mut fns = m.program.functions.iter().chain(methods);
+    let params = fns.any(|f| f.params.iter().any(|q| exported(&q.name)));
+    let mut shares = Shares(&exported, params);
+    walk_bodies(&m.program, &mut shares);
+    if !shares.1 {
+        return BTreeSet::new();
     }
-    let tests = p.tests.iter().map(|t| &t.body);
-    for b in tests.chain(p.benches.iter().map(|b| &b.body)) {
-        body_block(b, &mut HashSet::new(), &mut v);
-    }
-    for g in &p.globals {
-        body_expr(&g.init, &HashSet::new(), &mut v);
-    }
+    let mut v = Captured {
+        foreign: Foreign::of(m, ns),
+        exported,
+        out: BTreeSet::new(),
+    };
+    walk_bodies(&m.program, &mut v);
+    v.out
 }
 
 crate::body_scope_descent!(BodyVisit, body_block, body_stmt, body_expr);
