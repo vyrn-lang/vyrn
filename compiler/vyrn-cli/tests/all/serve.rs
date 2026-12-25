@@ -1518,6 +1518,7 @@ fn counted(s: &Serve) {
     assert!(named("handle").unwrap().line > 0);
     // `std/serve` runs in the program, and each function of it is placed in its module.
     assert!(named("connection").unwrap().file.is_some());
+    assert_eq!(named("?"), None);
     // No exit has counted blocks.
     assert!(p.run.iter().all(|f| f.0 != "live blocks at exit"));
 }

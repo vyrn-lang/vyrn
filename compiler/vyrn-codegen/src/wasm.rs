@@ -374,6 +374,15 @@ impl Module {
         self
     }
 
+    /// Names each exported function that has no name by its export.
+    pub fn name_exports(&mut self) {
+        for (name, func) in &self.exports {
+            if !self.names.iter().any(|n| n.0 == *func) {
+                self.names.push((*func, name.clone()));
+            }
+        }
+    }
+
     /// Which functions an export reaches over the emitted calls, by index.
     fn reachable(&self) -> Vec<bool> {
         let n_imports = self.n_imports();
