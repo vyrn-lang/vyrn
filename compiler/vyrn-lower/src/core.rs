@@ -291,8 +291,9 @@ struct Reads<'a> {
 impl Reads<'_> {
     fn stmts(&mut self, stmts: &[St], depth: usize) {
         for st in stmts {
-            // A row is the plan's, not the core's: see [`last_owner`].
-            if matches!(st, St::Row { .. }) {
+            // A release the plan placed is not the core's: see [`last_owner`]. The
+            // reader's own `drop` has a line.
+            if matches!(st, St::Row { .. } | St::Drop(_, _, 0, _)) {
                 continue;
             }
             st.operands(&mut |v, u| {

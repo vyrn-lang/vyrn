@@ -1097,6 +1097,9 @@ examples/regionarena.vyrn	main	yes	no, its effect set is alloc, write-output, mo
 examples/regionarena.vyrn	tally	yes	yes, emulated Int64
 examples/regionescape.vyrn	detect	yes	no, its effect set is alloc, write-output
 examples/regionescape.vyrn	main	yes	no, its effect set is alloc, write-output, module-state
+examples/release_one_match_of_two.vyrn	made	yes	no, its effect set is alloc
+examples/release_one_match_of_two.vyrn	kind	yes	no, `p` is Part, not an integer, Bool or a read array of one
+examples/release_one_match_of_two.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/releaseacrossexit.vyrn	ringOf	yes	no, its effect set is alloc, write-output
 examples/releaseacrossexit.vyrn	maybeRing	yes	no, its effect set is alloc, write-output
 examples/releaseacrossexit.vyrn	overMatch	yes	no, its effect set is alloc, write-output
