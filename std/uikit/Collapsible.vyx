@@ -5,8 +5,11 @@ import { vyxCss } from theme("./ui.json")
 import { theme } from "std/theme"
 
 props {
+    /// The line that is always shown and opens the rest.
     label: String,
+    /// Whether the text starts open.
     open: Bool = false,
+    /// Of the collapsibles with the same group, one is open at a time.
     group: String = "",
 }
 </script>

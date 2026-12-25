@@ -1,0 +1,21 @@
+<script>
+import * as base from components("std/components")
+import { components } from "std/vyx"
+import { NavLink } from "std/components"
+
+fn values() -> Option<NavLink> {
+    return Some(NavLink { label: "Values and types", href: "/guide/values.html" })
+}
+
+fn functions() -> Option<NavLink> {
+    return Some(NavLink { label: "Functions", href: "/guide/functions.html" })
+}
+</script>
+
+<template>
+<base.Pager class="chapters" label="Chapters" :prev="values()" :next="functions()"/>
+</template>
+
+<style>
+.chapters { display: flex; justify-content: space-between; gap: 1rem; }
+</style>

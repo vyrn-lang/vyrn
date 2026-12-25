@@ -1,0 +1,5 @@
+<template>
+<Field label="Colour" name="paint" hint="Any colour the browser can show.">
+    <input type="color" id="paint" name="paint" value="#1d4ed8" aria-describedby="paint-hint"/>
+</Field>
+</template>

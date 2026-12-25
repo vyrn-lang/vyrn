@@ -18,7 +18,8 @@ answers the tags that name it, so a component may wrap one of the same name:
 
 A `.vyx` file has three sections:
   <script>   -- optional: a `props { name: Type, ... }` block (the view fn's
-               parameters; `name: Type = expr` may be left out of a call),
+               parameters; `name: Type = expr` may be left out of a call, and
+               `///` lines above an entry say what it is),
                `import` lines (copied as written, so a
                relative path resolves beside the `.vyx`; a name a sibling
                already imports from the same path is dropped), a
@@ -246,6 +247,32 @@ fn main() -> Int64 {
     return 0
 }
 ```
+
+## ComponentApi
+
+```vyrn
+type ComponentApi = { props: Array<ComponentProp>, slots: Array<String>, why: String }
+```
+
+What a caller of a component writes: its props, and the names of its slots, "" for
+the unnamed one. `why` is the first fault that stops its compile, "" for none.
+
+## ComponentProp
+
+```vyrn
+type ComponentProp = { name: String, ty: String, dflt: Option<String>, doc: String }
+```
+
+A prop, its type and its default as the script spells them. `doc` is the text of the
+`///` lines above it.
+
+## componentApi
+
+```vyrn
+fn componentApi(path: String) -> ComponentApi
+```
+
+What the component in the `.vyx` file at `path` takes.
 
 ## components
 

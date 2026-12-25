@@ -483,22 +483,34 @@ pub enum Found {
 }
 
 /// What a saved profile must match to be fresh: `source` and the modules the program linked
-/// ([`vyrn_frontend::ast::Program::module_hashes`]).
+/// ([`vyrn_frontend::ast::Program::module_hashes`]), each named by its real path, so the path a
+/// command takes to a project does not matter.
 pub fn stamp(source: &str, module_hashes: &BTreeMap<String, String>) -> String {
     let mut text = source.to_string();
-    for (module, hash) in module_hashes {
+    let modules: BTreeMap<String, &String> = (module_hashes.iter())
+        .map(|(key, hash)| {
+            // A generated module's key names the file that asked for it.
+            let file = vyrn_frontend::loader::generated_importer(key).unwrap_or(key);
+            (key.replace(file, &real(file)), hash)
+        })
+        .collect();
+    for (module, hash) in modules {
         text.push_str(&format!("\n{module}={hash}"));
     }
     sha256_hex(text.as_bytes())
 }
 
+/// The path of `file` with no link and no `..`, or `file` itself where no such file exists.
+fn real(file: &str) -> String {
+    std::fs::canonicalize(file).map_or_else(
+        |_| file.to_string(),
+        |p| p.to_string_lossy().replace('\\', "/"),
+    )
+}
+
 /// The file in `dir` that holds the last run of `root`.
 fn file(dir: &Path, root: &str) -> PathBuf {
-    let root = std::fs::canonicalize(root).map_or_else(
-        |_| root.to_string(),
-        |p| p.to_string_lossy().replace('\\', "/"),
-    );
-    dir.join(format!("{}.json", sha256_hex(root.as_bytes())))
+    dir.join(format!("{}.json", sha256_hex(real(root).as_bytes())))
 }
 
 /// Saves `profile` in `dir` as the last run of its root, with what the run it replaces measured

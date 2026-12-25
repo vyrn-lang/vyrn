@@ -4,8 +4,11 @@ import { vyxCss } from theme("./ui.json")
 import { theme } from "std/theme"
 
 props {
+    /// What the steps lead to: the accessible name of the list.
     label: String,
+    /// The name of each step, in order.
     steps: Array<String>,
+    /// The step being done, from 0. Those before it are done.
     current: Int64 = 0,
 }
 </script>

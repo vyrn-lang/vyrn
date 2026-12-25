@@ -1,9 +1,10 @@
-import { vyxHints } from "std/vyx-hints"
+import { vyxHints, vyxHintsWith } from "std/vyx-hints"
 import * as siteMarkup from vyxHints("./app")
+import * as demoMarkup from vyxHintsWith("./demos", "std/uikit")
 import { print } from "std/io"
 
 fn main() -> Int64 {
-    // Reading the count keeps the import from being dropped as unused.
-    print(siteMarkup.vyxHintsChecked())
+    // Reading the counts keeps the imports from being dropped as unused.
+    print(siteMarkup.vyxHintsChecked() + demoMarkup.vyxHintsChecked())
     return 0
 }

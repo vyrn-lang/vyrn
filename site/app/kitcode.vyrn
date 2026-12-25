@@ -1,0 +1,153 @@
+import { componentApi, ComponentApi } from "std/vyx"
+import { highlightSrc } from "./hl"
+import { escapeHtml } from "./code"
+import { quotedList, branch, lookup, entriesOf } from "./gensrc"
+import { reportHere } from "std/diag"
+import { join } from "std/code"
+import { readFile, listDirKinds } from "std/fs"
+import { assertEq } from "std/assert"
+
+/// The names of the `.vyx` files of `dir`, without the ending.
+fn vyxStems(dir: String) -> Array<String> {
+    let mut out: Array<String> = []
+    for entry in entriesOf(dir) {
+        if entry.endsWith(".vyx") {
+            out.push(entry.substring(0, entry.byteLength - 4))
+        }
+    }
+    return out
+}
+
+/// `partAt(key)`: what the component `<folder>/<Name>` under `root` takes, for every
+/// folder of `root` that holds components; and `partKeys()`.
+export gen fn componentParts(root: String) -> Code {
+    let mut keys: Array<String> = []
+    let mut arms: Array<Code> = []
+    for entry in listDirKinds(root) ?? [] {
+        if entry.endsWith("/") {
+            for stem in vyxStems(root + "/" + entry) {
+                let api = componentApi(root + "/" + entry + stem + ".vyx")
+                if api.why != "" {
+                    return reportHere(Error, "`" + entry + stem + ".vyx`: " + api.why)
+                }
+                keys.push(entry + stem)
+                arms.push(branch("key", entry + stem, vyrn"Some(\{partCode(stem, api)})"))
+            }
+        }
+    }
+    let pick = lookup("partAt", "key", vyrn"Option<Part>", arms, vyrn"None")
+    return vyrn"""
+        import { Part, PartProp } from "./part"
+
+        /// Every component, as `<folder>/<Name>`.
+        export fn partKeys() -> Array<String> { return \{quotedList(keys)} }
+        /// What a component takes.
+        \{pick}
+        """
+}
+
+gen fn partCode(name: String, api: ComponentApi) -> Code {
+    let mut props: Array<Code> = []
+    for p in api.props {
+        let dflt = match p.dflt {
+            Some(text) => vyrn"Some(\{text})",
+            None => vyrn"None",
+        }
+        props.push(vyrn"PartProp { name: \{p.name}, ty: \{p.ty}, dflt: \{dflt}, doc: \{p.doc} }")
+    }
+    return vyrn"Part { name: \{name}, props: [\{join(props, vyrn", ")}], slots: \{quotedList(api.slots)} }"
+}
+
+/// The components of `dir`, each an example that takes nothing and calls those of the
+/// folder `kit`: `demoView(id)`, its source, its coloured lines, and `demoCss()`.
+export gen fn demoCode(dir: String, kit: String) -> Code {
+    let mut views: Array<Code> = []
+    let mut srcs: Array<Code> = []
+    let mut lines: Array<Code> = []
+    let ids = vyxStems(dir)
+    for id in ids {
+        let src = readFile(dir + "/" + id + ".vyx") ?? ""
+        views.push(branch("id", id, vyrn"shown.\{name(id.toAsciiLowerFirst())}()"))
+        srcs.push(branch("id", id, vyrn"\{src}"))
+        lines.push(branch("id", id, quotedList(vyxRows(src))))
+    }
+    let viewFn = lookup("demoView", "id", vyrn"Html", views, vyrn"Empty")
+    let srcFn = lookup("demoSource", "id", vyrn"String", srcs, vyrn"\"\"")
+    let linesFn = lookup("demoLines", "id", vyrn"Array<String>", lines, vyrn"[]")
+    return vyrn"""
+        import { Html } from "std/html"
+        import { componentsWith } from "std/vyx"
+        import * as shown from componentsWith(\{dir}, \{kit})
+
+        /// Every example's name.
+        export fn demoIds() -> Array<String> { return \{quotedList(ids)} }
+        /// An example, rendered.
+        \{viewFn}
+        /// An example's file.
+        \{srcFn}
+        /// An example's file, coloured, one string per line.
+        \{linesFn}
+        /// The rules of the examples and of the components they call.
+        export fn demoCss() -> Array<String> { return shown.vyxCss() }
+        """
+}
+
+/// The lines of the `.vyx` text `src`, coloured: its script as Vyrn, the rest as markup.
+gen fn vyxRows(src: String) -> Array<String> {
+    let close = "</script>"
+    let open = "<script>"
+    let mut out = ""
+    if let Some(stop) = src.indexOf(close) {
+        let from = (src.indexOf(open) ?? 0) + open.byteLength
+        out = markupHtml(src.substring(0, from)) + highlightSrc(src.substring(from, stop)) + markupHtml(src.substring(stop, src.byteLength))
+    } else {
+        out = markupHtml(src)
+    }
+    return out.trimEnd().split("\n")
+}
+
+/// Markup, coloured: the names of its tags, a component's as a type, and the values of
+/// their attributes.
+fn markupHtml(src: String) -> String {
+    let mut out = ""
+    let mut plain = 0
+    let mut inTag = false
+    let mut i = 0
+    while i < src.byteLength {
+        let b = src[i]
+        let mut stop = i
+        let mut class = "s"
+        if b == '<' {
+            let slash = if i + 1 < src.byteLength && src[i + 1] == '/' { 1 } else { 0 }
+            i = i + 1 + slash
+            stop = i
+            while stop < src.byteLength && src[stop] != ' ' && src[stop] != '>' && src[stop] != '/' && src[stop] != '\n' {
+                stop = stop + 1
+            }
+            let upper = i < stop && src[i] >= 'A' && src[i] <= 'Z'
+            class = if upper || src.substring(i, stop).contains(".") { "t" } else { "k" }
+            inTag = true
+        } else if b == '>' {
+            inTag = false
+        } else if inTag && (b == '"' || b == '\'') {
+            stop = i + 1
+            while stop < src.byteLength && src[stop] != b {
+                stop = stop + 1
+            }
+            stop = if stop < src.byteLength { stop + 1 } else { stop }
+        }
+        if stop > i {
+            out = out + escapeHtml(src.substring(plain, i)) + "<span class=\"" + class + "\">" + escapeHtml(src.substring(i, stop)) + "</span>"
+            plain = stop
+            i = stop
+        } else {
+            i = i + 1
+        }
+    }
+    return out + escapeHtml(src.substring(plain, src.byteLength))
+}
+
+test "a tag's name and its values are coloured, and its text is not" {
+    assertEq(markupHtml("<p a=\"x > y\">\"b\"</p>"), "&lt;<span class=\"k\">p</span> a=<span class=\"s\">&quot;x &gt; y&quot;</span>&gt;&quot;b&quot;&lt;/<span class=\"k\">p</span>&gt;")
+    assertEq(markupHtml("<base.Tabs/><Tabs/>"), "&lt;<span class=\"t\">base.Tabs</span>/&gt;&lt;<span class=\"t\">Tabs</span>/&gt;")
+}

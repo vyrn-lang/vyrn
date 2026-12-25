@@ -5,16 +5,27 @@ import { Size, defaultSize, vyxCss } from theme("./ui.json")
 import { theme } from "std/theme"
 
 props {
+    /// The text beside the field, which is its accessible name.
     label: String,
+    /// The name the form sends, and the id of the field.
     name: String,
+    /// A line of help under the field.
     hint: String = "",
+    /// What is wrong with the value. It marks the field invalid and is read with it.
     error: String = "",
+    /// The height, the padding and the text size.
     size: Size = defaultSize(),
+    /// The browser refuses to send the form while the field is empty.
     required: Bool = false,
+    /// The field takes no input and is not sent.
     disabled: Bool = false,
+    /// The kind of text, which decides the keyboard of a phone and what the browser checks.
     kind: FieldKind = "text",
+    /// The value the field starts with.
     value: String = "",
+    /// An example, shown while the field is empty. It is no label.
     placeholder: String = "",
+    /// What the browser may fill in, such as `email` or `new-password`.
     autocomplete: String = "",
 }
 </script>

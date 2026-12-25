@@ -3,7 +3,10 @@ import { Moment } from "std/uikit"
 import { vyxCss } from theme("./ui.json")
 import { theme } from "std/theme"
 
-props { moments: Array<Moment> }
+props {
+    /// What happened, in the order shown.
+    moments: Array<Moment>,
+}
 </script>
 <template>
 <ol class="timeline"><li v-for="m in moments" :key="m.id" class="moment"><time class="when" :datetime="m.date">{{ m.shown }}</time><p class="title">{{ m.title }}</p><p v-if='m.body != ""' class="body">{{ m.body }}</p></li></ol>

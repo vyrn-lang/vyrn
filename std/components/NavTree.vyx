@@ -2,7 +2,9 @@
 import { NavNode, currentPage } from "std/components"
 
 props {
+    /// The rows. A row with children is a group.
     nodes: Array<NavNode>,
+    /// Whether a group can be closed.
     folds: Bool = true,
 }
 </script>
