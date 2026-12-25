@@ -42,7 +42,7 @@ fn main() -> Int64 {
     declaredCopies()
     print(toHtmlString(cartBody()))
     print("----")
-    print(document("Cart & Checkout", [
+    print(document("Cart & Checkout", [], [
         el("meta", [attr("name", "viewport"), attr("content", "width=device-width")], []),
     ], cartBody()))
     return 0

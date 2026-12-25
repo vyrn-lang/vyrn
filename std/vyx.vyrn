@@ -852,7 +852,7 @@ fn vyxImportsFirstViolation(sc: VyxScript) -> Int64 {
 /// start. For the unit tests.
 gen fn vyxParseScript(script: String, srcFile: String) -> VyxScript {
     let ba = bytes(script)
-    return vyxParseScriptAt(ba, 0, ba.length, "props", "", srcFile)
+    return vyxParseScriptAt(ba, 0, ba.length, "props", srcFile)
 }
 
 /// The entries of the block `ba[open, stop)`, read as a record type. A block that does
@@ -994,11 +994,10 @@ fn vyxFnIndex(fns: Array<VyxFn>, name: String) -> Int64 {
 }
 
 /// Parses the `<script>` section `ba[sStart, sEnd)` at whole-file positions: the single
-/// `kw { ... }` block (`props`, or a page's `params`), then with that block and each
-/// `skip { ... }` block (a layout's `head`) blanked, what the compiler reads as an
-/// import or a plain function, and every other line as a helper line. `skip` is "" for
-/// none. The compile of the generated module refuses a helper line that is no Vyrn.
-export to "./vyx.editor" gen fn vyxParseScriptAt(ba: Array<UInt8>, sStart: Int64, sEnd: Int64, kw: String, skip: String, srcFile: String) -> VyxScript {
+/// `kw { ... }` block (`props`, or a page's `params`), then with that block blanked,
+/// what the compiler reads as an import or a plain function, and every other line as a
+/// helper line. The compile of the generated module refuses a helper line that is no Vyrn.
+export to "./vyx.editor" gen fn vyxParseScriptAt(ba: Array<UInt8>, sStart: Int64, sEnd: Int64, kw: String, srcFile: String) -> VyxScript {
     let script = vyxSlice(ba, sStart, sEnd)
     let mut blank = bytes(script)
     let blocks = vyxBlocksOf(script, kw)
@@ -1018,13 +1017,6 @@ export to "./vyx.editor" gen fn vyxParseScriptAt(ba: Array<UInt8>, sStart: Int64
         props = consume parsed.props
         blockLine = vyxLineAt(ba, sStart + blocks[0].at)
         vyxBlank(blank, blocks[0].at, blocks[0].stop)
-    }
-    if skip != "" {
-        for b in vyxBlocksOf(script, skip) {
-            if b.open >= 0 {
-                vyxBlank(blank, b.at, b.stop)
-            }
-        }
     }
     let nodes = vyrnModule(vyxSlice(blank, 0, blank.length))
     let mut imports: Array<VyxImport> = []
@@ -1290,13 +1282,12 @@ fn vyxStrayStyle(o: vx.VyxOutline, ba: Array<UInt8>) -> Int64 {
 /// later, once every sibling name is known. `compName` is the file stem and
 /// `dir` the directory the generator read it from.
 gen fn vyxCompileComponent(compName: String, source: String, dir: String) -> VyxComp {
-    return vyxCompileAt(source, compName, dir + "/" + compName + ".vyx", "props", "")
+    return vyxCompileAt(source, compName, dir + "/" + compName + ".vyx", "props")
 }
 
 /// Compiles the `.vyx` text `source`, read from `srcPath`, into a `VyxComp` named
-/// `compName`. `kw` names the parameter block (`props`, or a page's `params`)
-/// and `skip` a block the script leaves out (a layout's `head`), "" for none.
-gen fn vyxCompileAt(source: String, compName: String, srcPath: String, kw: String, skip: String) -> VyxComp {
+/// `compName`. `kw` names the parameter block: `props`, or a page's `params`.
+gen fn vyxCompileAt(source: String, compName: String, srcPath: String, kw: String) -> VyxComp {
     let ba = bytes(source)
     let fnName = compName.toAsciiLowerFirst()
     if vyxIsIdentifier(fnName) == false {
@@ -1313,7 +1304,7 @@ gen fn vyxCompileAt(source: String, compName: String, srcPath: String, kw: Strin
 
     let mut script = vyxNoScript([], [])
     if let Some(part) = outline.script {
-        script = vyxParseScriptAt(ba, part.body.start, part.body.end, kw, skip, srcPath)
+        script = vyxParseScriptAt(ba, part.body.start, part.body.end, kw, srcPath)
         let bad = vyxImportsFirstViolation(script)
         if bad > 0 {
             return vyxCompErr(compName, fnName, srcPath, [vyxErr(srcPath, bad, "an `import` sits after the `\{kw}` block \u{2014} every import goes at the top of `<script>`")])
@@ -2370,10 +2361,11 @@ gen fn vyxEmitRootWrap(root: VyxFlow, reg: VyxRegistry, src: VyxSource, errs: mo
 /// Assembles the synthesized module. When `themed`, it imports the theme
 /// `theme` (resolved like `dir`) and routes every `class` through
 /// `vyxTheme.cls(...)`. `extra` are synthesized view parameters, for the one
-/// view of a page, layout or error module; `page` renames a page's accessors
-/// and exports its `type Data`; `skip` names imports the module leaves out.
+/// view of a page, layout or error module. The script's functions that
+/// `accessors` names go under a private name, because the module exports its
+/// own of that name. `skip` names imports the module leaves out.
 /// A finding goes to `errs`, and the result is then incomplete.
-gen fn vyxBuildModule(comps: consume Array<VyxComp>, themed: Bool, theme: String, extra: Array<Code>, page: Bool, skip: Array<String>, errs: modify Array<VyxErr>) -> Code {
+gen fn vyxBuildModule(comps: consume Array<VyxComp>, themed: Bool, theme: String, extra: Array<Code>, accessors: Array<String>, skip: Array<String>, errs: modify Array<VyxErr>) -> Code {
     // The registry takes the components: `VyxFlow` has no `copy`.
     let reg = VyxRegistry { names: vyxCompNames(comps), imported: vyxImportedNames(comps), comps: comps, themed: themed }
     for e in vyxImportConflicts(reg.comps) {
@@ -2401,7 +2393,7 @@ gen fn vyxBuildModule(comps: consume Array<VyxComp>, themed: Bool, theme: String
     }
     top.push(join(provided, vyrn"\n"))
     for c in reg.comps {
-        top.push(vyxHelperBlock(c, page))
+        top.push(vyxHelperBlock(c, accessors))
     }
     top.push(join(views, vyrn"\n"))
     top.push(vyxEmitCss(reg.comps, pulls))
@@ -2442,29 +2434,27 @@ fn vyxImportedNames(comps: Array<VyxComp>) -> Array<String> {
     return out
 }
 
-/// One component's helper lines, copied from its `.vyx`, and its functions. In a page,
-/// a `head` or `data` accessor is written under its private name ([`vyxAccessorName`])
-/// without `export`, and a statement-leading `type Data` is exported, because the
-/// router reaches it through the page's namespace.
-gen fn vyxHelperBlock(c: VyxComp, page: Bool) -> Code {
+/// One component's helper lines, copied from its `.vyx`, and its functions. A
+/// function of `accessors` is written under its private name ([`vyxAccessorName`])
+/// without `export`. In a page, whose accessors hold `data`, a statement-leading
+/// `type Data` is exported, because the router reaches it through the page's namespace.
+gen fn vyxHelperBlock(c: VyxComp, accessors: Array<String>) -> Code {
     let lines = c.script.helperLines
     let mut out: Array<Code> = []
     let mut i = 0
     while i < lines.length {
         let mut last = 0 - 1
-        if page {
-            for f in c.script.fns {
-                if f.line == lines[i].line && (f.name == "head" || f.name == "data") {
-                    out.push(vyxAccessorCopy(c.src, f, vyxAccessorName(f.name)))
-                    last = f.lastLine
-                }
+        for f in c.script.fns {
+            if f.line == lines[i].line && accessors.includes(f.name) {
+                out.push(vyxAccessorCopy(c.src, f, vyxAccessorName(f.name)))
+                last = f.lastLine
             }
         }
         if last >= 0 {
             while i < lines.length && lines[i].line <= last {
                 i = i + 1
             }
-        } else if page && lines[i].text.trim().startsWith("type Data") {
+        } else if accessors.includes("data") && lines[i].text.trim().startsWith("type Data") {
             out.push(vyxExportType(c.src.path, lines[i]))
             i = i + 1
         } else {
@@ -2607,7 +2597,7 @@ gen fn vyxFinish(comps: consume Array<VyxComp>, errs: Array<VyxErr>, dir: String
         return vyxReports(issues)
     }
     let mut found: Array<VyxErr> = []
-    let module = vyxBuildModule(comps, themed, theme, [], false, [], found)
+    let module = vyxBuildModule(comps, themed, theme, [], [], [], found)
     if found.length > 0 {
         return vyxReports(found)
     }
@@ -2849,7 +2839,7 @@ export to "./ui" gen fn vyxPageInterface(source: String) -> ModuleInterface {
     if vyxScriptUnclosed(outline) {
         return ModuleInterface { functions: fns, types: [] }
     }
-    for f in vyxParseScriptAt(bytes(source), vyxScriptFrom(outline), vyxScriptTo(outline), "params", "", "").fns {
+    for f in vyxParseScriptAt(bytes(source), vyxScriptFrom(outline), vyxScriptTo(outline), "params", "").fns {
         if f.exported {
             let mut ps: Array<ParamInfo> = []
             for spelling in f.paramTypes {
@@ -2873,7 +2863,7 @@ export to "./ui", "./ui.editor" gen fn vyxPageShape(source: String) -> VyxPageSh
         return vyxShapeErr("the `<script>` section is never closed \u{2014} an unterminated string or `/* \u{2026} */` comment swallows the closing `</script>`, so the page's params and loader are unknown")
     }
     let ba = bytes(source)
-    let sc = vyxParseScriptAt(ba, vyxScriptFrom(outline), vyxScriptTo(outline), "params", "", "")
+    let sc = vyxParseScriptAt(ba, vyxScriptFrom(outline), vyxScriptTo(outline), "params", "")
     if vyxImportsFirstViolation(sc) > 0 {
         return vyxShapeErr("an `import` sits after the `params` block \u{2014} every import goes at the top of `<script>`")
     }
@@ -2905,113 +2895,6 @@ gen fn vyxPageArgs(names: Array<String>) -> Code {
         parts.push(vyrn"p.\{name(n)}")
     }
     return join(parts, vyrn", ")
-}
-
-// The `head { ... }` block, for layouts and error pages.
-// Script includes use keywords, because a literal `</script>` would close the
-// section. One statement-leading entry per line:
-//
-//   head {
-//       title: displayTitle(data)      // the document <title> (dynamic ok)
-//       stylesheet "/theme.css"        // <link rel="stylesheet" href=...>
-//       module "/app.js"               // <script type="module" src=...></script>
-//       script "/legacy.js"            // <script src=...></script>
-//   }
-// ===========================================================================
-
-/// One head entry: a `kind` (`title`/`stylesheet`/`module`/`script`), its
-/// source `expr`, any String expression, and the expression's 1-based
-/// position in the `.vyx` file.
-type VyxHeadItem = { kind: String, expr: String, line: Int64, col: Int64 }
-
-/// A parsed head block: its entries in order and any diagnostic. The last
-/// `title` entry is the document title.
-type VyxHead = { found: Bool, items: Array<VyxHeadItem>, errs: Array<VyxErr> }
-
-fn vyxNoHead() -> VyxHead {
-    return VyxHead { found: false, items: [], errs: [] }
-}
-
-/// The head entry of `kind` whose expression follows `from` on the line that
-/// ends at `le`.
-fn vyxHeadEntry(ba: Array<UInt8>, kind: String, from: Int64, le: Int64) -> VyxHeadItem {
-    let x = vyxSkipWs(ba, from, le)
-    return VyxHeadItem { kind: kind.copy(), expr: vyxSlice(ba, x, le).trim(), line: vyxLineAt(ba, x), col: vyxColAt(ba, x) }
-}
-
-/// Parses the body of a `head { ... }` block, `ba[start, end)`.
-gen fn vyxParseHead(ba: Array<UInt8>, start: Int64, end: Int64, srcFile: String) -> VyxHead {
-    let mut items: Array<VyxHeadItem> = []
-    let mut ls = start
-    while ls < end {
-        let nl = vyxFind(ba, bytes("\n"), ls)
-        let le = if nl < 0 || nl > end { end } else { nl }
-        let at = vyxSkipWs(ba, ls, le)
-        let t = vyxSlice(ba, at, le).trim()
-        if t.byteLength == 0 || t.startsWith("//") {
-            // blank / comment
-        } else if t.startsWith("title:") {
-            items.push(vyxHeadEntry(ba, "title", at + 6, le))
-        } else if t.startsWith("stylesheet ") {
-            items.push(vyxHeadEntry(ba, "stylesheet", at + 11, le))
-        } else if t.startsWith("module ") {
-            items.push(vyxHeadEntry(ba, "module", at + 7, le))
-        } else if t.startsWith("script ") {
-            items.push(vyxHeadEntry(ba, "script", at + 7, le))
-        } else {
-            return VyxHead { found: true, items: items, errs: [vyxErr(srcFile, 0, "`\{t}` is not a `head` entry \u{2014} a head entry is `title:`, `stylesheet`, `module` or `script`")] }
-        }
-        ls = le + 1
-    }
-    return VyxHead { found: true, items: items, errs: [] }
-}
-
-/// The statement-leading `head { ... }` block of the script `ba[sStart, sEnd)`;
-/// `found` is false when there is none.
-gen fn vyxHeadOf(ba: Array<UInt8>, sStart: Int64, sEnd: Int64, srcFile: String) -> VyxHead {
-    let blocks = vyxBlocksOf(vyxSlice(ba, sStart, sEnd), "head")
-    if blocks.length == 0 || blocks[0].open < 0 {
-        return vyxNoHead()
-    }
-    return vyxParseHead(ba, sStart + blocks[0].open + 1, sStart + blocks[0].stop - 1, srcFile)
-}
-
-/// The `std/html` element expression for one head entry, its expression
-/// copied from `src`.
-gen fn vyxHeadItemExpr(it: VyxHeadItem, src: String) -> Code {
-    let x = codeAt(src, it.line, it.col, it.expr)
-    if it.kind == "stylesheet" {
-        return vyrn"el(\"link\", [A(\"rel\", \"stylesheet\"), A(\"href\", (\{x}))], [])"
-    }
-    if it.kind == "module" {
-        return vyrn"el(\"script\", [A(\"type\", \"module\"), A(\"src\", (\{x}))], [])"
-    }
-    return vyrn"el(\"script\", [A(\"src\", (\{x}))], [])"
-}
-
-/// Emits the module's `head(<sig>) -> Array<Html>` and
-/// `headTitle(<sig>) -> String`. `sig` is the parameter list (empty for a
-/// layout); `prelude` binds the locals the entries read (`let id = p.id`).
-/// Always emitted; an empty head gives `[]` and "". Each entry shows its
-/// errors at its position in `src`.
-gen fn vyxEmitHeadFns(head: VyxHead, sig: Code, prelude: Code, src: String) -> Code {
-    let mut pushes: Array<Code> = []
-    for it in head.items {
-        if it.kind != "title" {
-            pushes.push(at(vyrn"uiHd.push(\{vyxHeadItemExpr(it, src)})", src, it.line, it.col))
-        }
-    }
-    let body = join(pushes, vyrn"\n")
-    let title = vyxEmitHeadTitleFn(head, sig, prelude, src)
-    return vyrn"""
-        export fn head(\{sig}) -> Array<Html> {
-            \{prelude}
-            let mut uiHd: Array<Html> = []
-            \{body}
-            return uiHd
-        }
-        \{title}
-        """
 }
 
 /// The arguments for the page's `head` accessor, from its declared parameter
@@ -3049,41 +2932,29 @@ fn vyxHeadArgsOk(ptypes: Array<String>, hasParams: Bool, hasLoad: Bool) -> Bool 
     return false
 }
 
-/// Emits `head`/`headTitle` wrapping the page's `head(...)` accessor. `sig` is
-/// the router's call shape; `args` is what the accessor receives.
-gen fn vyxEmitAccessorHeadFns(sig: Code, args: Code) -> Code {
-    let title = vyxEmitAccessorHeadTitle(sig, args)
-    return vyrn"""
-        export fn head(\{sig}) -> Array<Html> {
-            return headHtml(\{name(vyxAccessorName("head"))}(\{args}))
-        }
-        \{title}
-        """
+/// The imports of [`vyxHeadFn`] and [`vyxHeadTitleFn`], under names no script spells.
+gen fn vyxHeadImports() -> Code {
+    return vyrn"import { Head as UiHead, PageAt as UiPageAt, noHead as uiNoHead, headTitleOf, joinHeads } from \"std/ui\""
 }
 
-/// Emits only `headTitle(<sig>)` from the `head(...)` accessor, for the client
-/// bundle of a dataless page.
-gen fn vyxEmitAccessorHeadTitle(sig: Code, args: Code) -> Code {
+/// `head(<sig>) -> Head`, what the page's `head(..)` accessor returns for `args`.
+/// `sig` is the router's call shape. A page without the accessor has no head.
+gen fn vyxHeadFn(hasHeadFn: Bool, sig: Code, args: Code) -> Code {
+    let own = if hasHeadFn { vyrn"\{name(vyxAccessorName("head"))}(\{args})" } else { vyrn"uiNoHead()" }
     return vyrn"""
-        export fn headTitle(\{sig}) -> String {
-            return headTitleOf(\{name(vyxAccessorName("head"))}(\{args}))
+        export fn head(\{sig}) -> UiHead {
+            return \{own}
         }
         """
 }
 
-/// Emits only `headTitle(<sig>) -> String`. The client bundle keeps it for a
-/// dataless page, so the host resolves the title with no round-trip.
-gen fn vyxEmitHeadTitleFn(head: VyxHead, sig: Code, prelude: Code, src: String) -> Code {
-    let mut ret = vyrn"return \"\""
-    for it in head.items {
-        if it.kind == "title" {
-            ret = at(vyrn"return (\{codeAt(src, it.line, it.col, it.expr)})", src, it.line, it.col)
-        }
-    }
+/// `headTitle() -> String`, for the client bundle of a dataless page, so the host
+/// resolves the title with no round-trip.
+gen fn vyxHeadTitleFn(hasHeadFn: Bool, sig: Code, args: Code) -> Code {
+    let own = if hasHeadFn { vyrn"headTitleOf(\{name(vyxAccessorName("head"))}(\{args}), \"\")" } else { vyrn"\"\"" }
     return vyrn"""
         export fn headTitle(\{sig}) -> String {
-            \{prelude}
-            \{ret}
+            return \{own}
         }
         """
 }
@@ -3420,8 +3291,8 @@ gen fn vyxLoadFn(runner: String, ret: Code, hasParams: Bool) -> Code {
 
 /// Builds the module of the `.vyx` page `source`, read from `srcPath`: the
 /// template compiles to a `uiPageBody(<params>[, data: Data])` view, and the
-/// module exports `page` and `Params`, and on the server `load`, `head`,
-/// `headTitle` and `encodeProps`. The `client` module, for `std/ui`'s
+/// module exports `page` and `Params`, and on the server `load`, `head` and
+/// `encodeProps`. The `client` module, for `std/ui`'s
 /// `pagesClient`, keeps the view and exports `clientRender` instead.
 gen fn vyxBuildPageModule(source: String, srcPath: String, themed: Bool, theme: String, client: Bool) -> Code {
     let ba = bytes(source)
@@ -3436,14 +3307,12 @@ gen fn vyxBuildPageModule(source: String, srcPath: String, themed: Bool, theme: 
         return reportHere(Error, "this page has no `<template>` section \u{2014} a page's view is the one element inside it")
     }
     let templateBody = vyxTemplateText(outline)
-    let sc = vyxParseScriptAt(ba, vyxScriptFrom(outline), vyxScriptTo(outline), "params", "", srcPath)
+    let sc = vyxParseScriptAt(ba, vyxScriptFrom(outline), vyxScriptTo(outline), "params", srcPath)
     let bad = vyxImportsFirstViolation(sc)
     if bad > 0 {
         return vyxReports([vyxErr(srcPath, bad, "an `import` sits after the `params` block \u{2014} every import goes at the top of `<script>`")])
     }
 
-    // A page has no `head { ... }` block: its head is the `head()` accessor. A
-    // leftover block fails to parse in the compiled body.
     let headAt = vyxFnIndex(sc.fns, "head")
     let hasHeadFn = headAt >= 0
     let ds = vyxDataShapeOf(sc)
@@ -3453,7 +3322,7 @@ gen fn vyxBuildPageModule(source: String, srcPath: String, themed: Bool, theme: 
     let hasLoad = ds.hasData
     let dataType = vyxLoaderDataType(ds.ret)
     let lazy = ds.lazy
-    let comp0 = vyxCompileAt(source, "UiPageBody", srcPath, "params", "")
+    let comp0 = vyxCompileAt(source, "UiPageBody", srcPath, "params")
     if comp0.errs.length > 0 {
         return vyxReports(comp0.errs)
     }
@@ -3519,7 +3388,7 @@ gen fn vyxBuildPageModule(source: String, srcPath: String, themed: Bool, theme: 
         extra.push(vyrn"data: \{data}")
     }
     let mut errs: Array<VyxErr> = []
-    let module = vyxBuildModule([comp], themed, theme, extra, true, dead, errs)
+    let module = vyxBuildModule([comp], themed, theme, extra, ["head", "data", "paths"], dead, errs)
     if errs.length > 0 {
         return vyxReports(errs)
     }
@@ -3531,11 +3400,8 @@ gen fn vyxBuildPageModule(source: String, srcPath: String, themed: Bool, theme: 
     if ds.hasData && client == false {
         top.push(vyrn"import { \{name(runner)} } from \"std/ui\"")
     }
-    if hasHeadFn && client == false {
-        top.push(vyrn"import { headHtml, headTitleOf } from \"std/ui\"")
-    }
-    if hasHeadFn && client {
-        top.push(vyrn"import { headTitleOf } from \"std/ui\"")
+    if hasHeadFn || client == false {
+        top.push(vyxHeadImports())
     }
     // `PageData` is defined once in std/ui, so its constructors register once.
     if lazy {
@@ -3552,22 +3418,15 @@ gen fn vyxBuildPageModule(source: String, srcPath: String, themed: Bool, theme: 
     let dataTy = if lazy { vyrn"consume \{data}" } else { data }
     let dataArg = if lazy { vyrn"Ready(consume d)" } else { vyrn"d" }
     top.push(vyxPageFn(hasLoad, vyxPageArgs(paramNames), dataTy, dataArg, hasParams))
-    // `head()`/`headTitle()` take `page`'s shape, so a dynamic head can read
-    // params and data.
+    // `head` takes `page`'s shape, so a dynamic head can read params and data.
     let mut sigParts: Array<Code> = []
-    let mut binds: Array<Code> = []
     if hasParams {
         sigParts.push(vyrn"p: Params")
     }
-    for n in paramNames {
-        binds.push(vyrn"let \{name(n)} = p.\{name(n)}")
-    }
     if hasLoad {
         sigParts.push(vyrn"d: \{data}")
-        binds.push(vyrn"let data = d")
     }
     let sig = join(sigParts, vyrn", ")
-    let prelude = join(binds, vyrn"\n")
     // Which of `head`'s four signatures the page chose, from its parameter
     // types. The wrapper's own signature is fixed by the router.
     let headTypes = if hasHeadFn { sc.fns[headAt].paramTypes.copy() } else { [] }
@@ -3578,7 +3437,7 @@ gen fn vyxBuildPageModule(source: String, srcPath: String, themed: Bool, theme: 
         )
     }
     let headArgs = vyxHeadCallArgs(headTypes, hasParams, hasLoad)
-    // The client omits `head`/`headTitle` and exports `clientRender` instead.
+    // The client omits `head` and exports `clientRender` instead.
     if client {
         top.push(vyxEmitClientRender(hasLoad, hasParams, data, dataType.contains("<")))
         // A lazy page also exports `pageLoading` and `clientRenderLoading`, so a
@@ -3590,16 +3449,17 @@ gen fn vyxBuildPageModule(source: String, srcPath: String, themed: Bool, theme: 
         // A dataless page keeps `headTitle`, so the host resolves the title with
         // no round-trip. A loader page's title depends on its data and travels
         // in the payload.
-        if hasLoad == false && hasHeadFn {
-            top.push(vyxEmitAccessorHeadTitle(sig, headArgs))
-        } else if hasLoad == false {
-            top.push(vyxEmitHeadTitleFn(vyxNoHead(), sig, prelude, srcPath))
+        if hasLoad == false {
+            top.push(vyxHeadTitleFn(hasHeadFn, sig, headArgs))
         }
     } else {
-        if hasHeadFn {
-            top.push(vyxEmitAccessorHeadFns(sig, headArgs))
-        } else {
-            top.push(vyxEmitHeadFns(vyxNoHead(), sig, prelude, srcPath))
+        top.push(vyxHeadFn(hasHeadFn, sig, headArgs))
+        if hasParams && vyxFnIndex(sc.fns, "paths") >= 0 {
+            top.push(vyrn"""
+                export fn paths() -> Array<Params> {
+                    return \{name(vyxAccessorName("paths"))}()
+                }
+                """)
         }
         // A loader page exports a typed props encoder: `toJson` cannot infer a
         // match-bound value's type, but a parameter carries it.
@@ -3658,12 +3518,12 @@ export to "./vyx.editor" fn vyxDirOf(path: String) -> String {
 }
 
 // `.vyx` layouts: a `layout.vyx` is a component with a
-// `<slot/>` for the page body and an optional `head { ... }`. It is not a
+// `<slot/>` for the page body and an optional `head` function. It is not a
 // route; the router wraps each page body in its layouts, nearest first.
 
 /// Builds the module of the `.vyx` layout `source`, read from `srcPath`:
-/// `layout(children: Array<Html>) -> Html` around the compiled template, which
-/// must contain `<slot/>`, plus `head()` and `headTitle()`.
+/// `layout(path, body)`, the compiled template around the page's body, which must
+/// contain `<slot/>`; and `head(path, inner)`, the page's head under the layout's own.
 gen fn vyxBuildLayoutModule(source: String, srcPath: String, themed: Bool, theme: String) -> Code {
     let ba = bytes(source)
     let outline = vyxOutlineOf(source)
@@ -3676,11 +3536,7 @@ gen fn vyxBuildLayoutModule(source: String, srcPath: String, themed: Bool, theme
     if vyxHasTemplatePart(outline) == false {
         return reportHere(Error, "this layout has no `<template>` section \u{2014} a layout's view is the one element inside it")
     }
-    let head = vyxHeadOf(ba, vyxScriptFrom(outline), vyxScriptTo(outline), "vyx_layout")
-    if head.errs.length > 0 {
-        return vyxReports(head.errs)
-    }
-    let comp = vyxCompileAt(source, "UiLayoutBody", srcPath, "props", "head")
+    let comp = vyxCompileAt(source, "UiLayoutBody", srcPath, "props")
     if comp.errs.length > 0 {
         return vyxReports(comp.errs)
     }
@@ -3691,17 +3547,29 @@ gen fn vyxBuildLayoutModule(source: String, srcPath: String, themed: Bool, theme
         )
     }
     let mut errs: Array<VyxErr> = []
-    let module = vyxBuildModule([comp], themed, theme, [], false, [], errs)
+    let headAt = vyxFnIndex(comp.script.fns, "head")
+    let own = if headAt < 0 {
+        vyrn"uiNoHead()"
+    } else if comp.script.fns[headAt].paramTypes.length > 0 {
+        vyrn"\{name(vyxAccessorName("head"))}(uiAt)"
+    } else {
+        vyrn"\{name(vyxAccessorName("head"))}()"
+    }
+    let module = vyxBuildModule([comp], themed, theme, [vyrn"path: String"], ["head"], [], errs)
     if errs.length > 0 {
         return vyxReports(errs)
     }
-    let heads = vyxEmitHeadFns(head, vyrn"", vyrn"", srcPath)
     return vyrn"""
+        \{vyxHeadImports()}
         \{module}
-        export fn layout(children: consume Array<Html>) -> Html {
-            return uiLayoutBody(children)
+        export fn layout(path: String, body: consume Html) -> Html {
+            return uiLayoutBody(path, [body])
         }
-        \{heads}
+        export fn head(path: String, inner: consume UiHead) -> UiHead {
+            let uiAt = UiPageAt { path: path.copy(), head: inner }
+            let uiOwn = \{own}
+            return joinHeads(uiOwn, consume uiAt.head)
+        }
         """
 }
 
@@ -3743,12 +3611,7 @@ gen fn vyxBuildErrorModule(source: String, srcPath: String, themed: Bool, theme:
     if vyxHasTemplatePart(outline) == false {
         return reportHere(Error, "this error page has no `<template>` section \u{2014} its view is the one element inside it")
     }
-    // Error pages render inside the layout, which owns the head.
-    let head = vyxHeadOf(ba, vyxScriptFrom(outline), vyxScriptTo(outline), "vyx_error")
-    if head.errs.length > 0 {
-        return vyxReports(head.errs)
-    }
-    let comp = vyxCompileAt(source, "UiErrorBody", srcPath, "props", "head")
+    let comp = vyxCompileAt(source, "UiErrorBody", srcPath, "props")
     if comp.errs.length > 0 {
         return vyxReports(comp.errs)
     }
@@ -3757,7 +3620,7 @@ gen fn vyxBuildErrorModule(source: String, srcPath: String, themed: Bool, theme:
         return vyxReports([vyxErr(srcPath, 0, "this component declares `props` more than once \u{2014} one component has one `props` block")])
     }
     let mut errs: Array<VyxErr> = []
-    let module = vyxBuildModule([comp], themed, theme, [vyrn"error: PageError"], false, ["PageError"], errs)
+    let module = vyxBuildModule([comp], themed, theme, [vyrn"error: PageError"], [], ["PageError"], errs)
     if errs.length > 0 {
         return vyxReports(errs)
     }
@@ -3895,12 +3758,12 @@ test "a props keyword in a comment does not trip imports-first" {
 test "a .vyx page with params before an import is rejected" {
     let src = "<script>\nparams { id: String }\nimport { Paste } from \"../wire\"\n</script>\n<template><h1>{{ id }}</h1></template>"
     let outline = vyxOutlineOf(src)
-    assertEq(vyxImportsFirstViolation(vyxParseScriptAt(bytes(src), vyxScriptFrom(outline), vyxScriptTo(outline), "params", "", "x")), 3)
+    assertEq(vyxImportsFirstViolation(vyxParseScriptAt(bytes(src), vyxScriptFrom(outline), vyxScriptTo(outline), "params", "x")), 3)
 }
 
 test "a .vyx page with imports before params compiles" {
     let src = "<script>\nimport { Paste } from \"../wire\"\nparams { id: String }\n</script>\n<template><h1>{{ id }}</h1></template>"
-    let comp = vyxCompileAt(src, "UiPageBody", "./routes/p.vyx", "params", "")
+    let comp = vyxCompileAt(src, "UiPageBody", "./routes/p.vyx", "params")
     assertEq(comp.errs.length, 0)
     assertEq(comp.script.props[0].name.text, "id")
 }

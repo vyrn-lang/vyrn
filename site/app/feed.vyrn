@@ -1,6 +1,6 @@
 import { Release, releaseRows, fixtureReleaseRows, wholeOf } from "./history"
 import { siteOrigin, releaseUrlOf, isPrerelease } from "./repo"
-import { hrefOf } from "./nav"
+import { staticHref } from "std/static"
 import { escapeHtml } from "./code"
 import { assert, assertEq } from "std/assert"
 
@@ -24,7 +24,7 @@ fn feedOf(rows: Array<Release>) -> String {
     let mut out = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
     out = out + "<rss version=\"2.0\" xmlns:atom=\"http://www.w3.org/2005/Atom\">\n<channel>\n"
     out = out + "<title>Vyrn releases</title>\n"
-    out = out + "<link>\{siteOrigin()}\{hrefOf("/releases").substring(1, hrefOf("/releases").byteLength)}</link>\n"
+    out = out + "<link>\{siteOrigin()}\{staticHref("/releases").substring(1, staticHref("/releases").byteLength)}</link>\n"
     out = out + "<atom:link href=\"\{feedUrl()}\" rel=\"self\" type=\"application/rss+xml\"/>\n"
     out = out + "<description>\{channelWords(rows.length)}</description>\n"
     out = out + "<language>en</language>\n"

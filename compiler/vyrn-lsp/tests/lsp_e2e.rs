@@ -1819,17 +1819,16 @@ fn v_for_key_error_maps_to_its_column() {
     assert_eq!((line, col), (6, 32), "{msg}");
 }
 
-/// Each `head` block entry of a layout sits under its expression's origin.
-/// `    stylesheet ` is 15 bytes.
+/// Like a page's, a layout's `head` accessor maps to its own line.
 #[test]
-fn layout_head_entry_error_maps_to_its_column() {
-    let layout = "<script>\nhead {\n    stylesheet 42\n}\n</script>\n\
+fn layout_head_error_maps_to_its_line() {
+    let layout = "<script>\nimport { Head, stylesheet } from \"std/ui\"\nexport fn head() -> Head {\n    return Head { title: None, root: [], nodes: [stylesheet(42)] }\n}\n</script>\n\
         <template>\n<div><slot/></div>\n</template>\n";
     let page = "<template>\n<main>x</main>\n</template>\n";
     let files = [("routes/index.vyx", page), ("routes/layout.vyx", layout)];
     let (line, col, msg) = first_input_diag(ROUTES_APP, &files, "layout.vyx");
     assert!(msg.contains("String"), "{msg}");
-    assert_eq!((line, col), (2, 15), "{msg}");
+    assert_eq!((line, col), (3, 0), "{msg}");
 }
 
 /// The break exists only in a `didChange` overlay, so the generator cache must
@@ -3729,7 +3728,7 @@ const STYLED_VYX: &str = "<script>\n\
     </template>\n";
 
 /// Links the app's stylesheet, which the editor reads as a global source.
-const STYLED_LAYOUT: &str = "<script>\nhead {\n    stylesheet \"/app.css\"\n}\n</script>\n\
+const STYLED_LAYOUT: &str = "<script>\nimport { Head, stylesheet } from \"std/ui\"\nexport fn head() -> Head {\n    return Head { title: None, root: [], nodes: [stylesheet(\"/app.css\")] }\n}\n</script>\n\
     <template>\n<div><slot/></div>\n</template>\n";
 
 /// `.book-card-x` and `.book-cards` must not match `book-card`; the descendant
@@ -4051,10 +4050,9 @@ const CONTRACT_PAGE: &str = "<script>\n\
     </script>\n\
     <template>\n<h1>home</h1>\n</template>\n";
 
-/// `head { ... }` is a layout form; a layout has no contract, so the editor
-/// offers it no members.
+/// A layout is in no role, so the editor offers it no members.
 const CONTRACT_LAYOUT: &str = "<script>\n\
-    head {\n    stylesheet \"/s.css\"\n}\n\
+    import { Head, stylesheet } from \"std/ui\"\nexport fn head() -> Head {\n    return Head { title: None, root: [], nodes: [stylesheet(\"/s.css\")] }\n}\n\
     \n\
     </script>\n\
     <template>\n<div><slot/></div>\n</template>\n";
@@ -6910,7 +6908,7 @@ fn classes_scratch(app: &str, vyx: &str, theme: Option<&str>) -> (LspClient, Str
     std::fs::write(dir.join("public/linked.css"), "\n.from-link { a: b; }\n").unwrap();
     std::fs::write(
         dir.join("routes/layout.vyx"),
-        "<script>\nhead {\n    stylesheet \"/linked.css\"\n}\n</script>\n<template>\n<div><slot/></div>\n</template>\n",
+        "<script>\nimport { Head, stylesheet } from \"std/ui\"\nexport fn head() -> Head {\n    return Head { title: None, root: [], nodes: [stylesheet(\"/linked.css\")] }\n}\n</script>\n<template>\n<div><slot/></div>\n</template>\n",
     )
     .unwrap();
     if let Some(t) = theme {

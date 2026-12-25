@@ -1493,7 +1493,7 @@ fn a_style_block_warns_of_undefined_classes_and_unused_rules() {
     write(&dir.join("public/app.css"), ".linked { a: b; }\n");
     write(
         &dir.join("routes/layout.vyx"),
-        "<script>\nhead {\n    stylesheet \"/app.css\"\n}\n</script>\n<template>\n<div><slot/></div>\n</template>\n",
+        "<script>\nimport { Head, stylesheet } from \"std/ui\"\nexport fn head() -> Head {\n    return Head { title: None, root: [], nodes: [stylesheet(\"/app.css\")] }\n}\n</script>\n<template>\n<div><slot/></div>\n</template>\n",
     );
     write(
         &dir.join("comp/Widget.vyx"),

@@ -1,7 +1,8 @@
 import { apiDocs } from "./apidoc"
 import { docModules, docLanguages, docSummary, docIntro, docEntries, docTests, docCount } from apiDocs("../../std")
-import { hrefOf } from "./nav"
+import { staticHref } from "std/static"
 import { blob } from "./repo"
+import { areas } from "./site"
 import { blurbFrom } from "./meta"
 import { Markup, markupString } from "std/html"
 import { assert, assertEq } from "std/assert"
@@ -18,50 +19,22 @@ export fn apiModules() -> Array<ApiModule> {
     return out
 }
 
-export type ApiGroup = { export name: String, export modules: Array<ApiModule>, export icon: String }
+export type ApiGroup = { export name: String, export modules: Array<ApiModule> }
 
-fn groupOf(m: String) -> String {
-    let text = ["strings", "text", "scan", "codecs", "hash", "num"]
-    let data = ["json", "jsonread", "jsondec", "von", "arrays", "math", "slots", "stream", "storage", "random", "symbolmap"]
-    let web = ["http", "rpc", "connect", "openapi", "graphql", "html", "ui", "vyx", "vyx-hints", "tw", "icons", "i18n"]
-    for n in text {
-        if n == m {
-            return "Text and bytes"
-        }
-    }
-    for n in data {
-        if n == m {
-            return "Data"
-        }
-    }
-    for n in web {
-        if n == m {
-            return "Web"
-        }
-    }
-    return "Programs and tools"
-}
-
-fn groupDefs() -> Array<ApiGroup> {
-    return [
-        ApiGroup { name: "Text and bytes", modules: [], icon: "file" },
-        ApiGroup { name: "Data", modules: [], icon: "archive" },
-        ApiGroup { name: "Web", modules: [], icon: "link" },
-        ApiGroup { name: "Programs and tools", modules: [], icon: "settings" },
-    ]
-}
-
+/// The groups of the site's data that hold modules, in its order.
 export fn apiGroups() -> Array<ApiGroup> {
     let mut out: Array<ApiGroup> = []
-    for g in groupDefs() {
-        let mut mods: Array<ApiModule> = []
-        for m in apiModules() {
-            if groupOf(m.name) == g.name {
-                mods.push(ApiModule { name: m.name.copy(), summary: m.summary.copy(), count: m.count, language: m.language })
+    for a in areas() {
+        for g in a.groups {
+            let mut mods: Array<ApiModule> = []
+            for m in g.modules {
+                if apiKnown(m) {
+                    mods.push(ApiModule { name: m.copy(), summary: docSummary(m), count: docCount(m), language: docLanguages().includes(m) })
+                }
             }
-        }
-        if mods.length > 0 {
-            out.push(ApiGroup { name: g.name.copy(), modules: mods.copy(), icon: g.icon.copy() })
+            if mods.length > 0 {
+                out.push(ApiGroup { name: g.name.copy(), modules: mods })
+            }
         }
     }
     return out
@@ -94,8 +67,13 @@ export fn apiTests(m: String) -> Array<String> {
     return docTests(m)
 }
 
+/// The path of the page of `std/<m>`.
+export fn apiPath(m: String) -> String {
+    return "/docs/std/" + m
+}
+
 export fn apiHref(m: String) -> String {
-    return hrefOf("/docs/std/" + m)
+    return staticHref(apiPath(m))
 }
 
 export fn apiSource(m: String) -> String {

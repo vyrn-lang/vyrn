@@ -652,7 +652,7 @@ makes, and its globs are registered relative to its directory. An event that
 creates, changes or deletes a `vyrn.json` withdraws that module's globs and
 registers the manifest then governing its directory. The extension starts the
 server in a workspace that holds a `vyrn.json`, so a `.calc` file opened first is
-served. In a static `class` or a string literal of a `:class`, completion offers the classes `vyrn_frontend::classes` reads, each with its source: the component's own style block (local), the stylesheets the app's layouts link with `stylesheet "..."`, mapped to the files under the manifest's `public` directory, and the files the `stylesheets` globs name (global); the theme's alphabet follows. Hover shows each rule that defines the class with its file and line, local first, and definition jumps to the first. There a name on an
+served. In a static `class` or a string literal of a `:class`, completion offers the classes `vyrn_frontend::classes` reads, each with its source: the component's own style block (local), the stylesheets the app's layouts link with `stylesheet("...")`, mapped to the files under the manifest's `public` directory, and the files the `stylesheets` globs name (global); the theme's alphabet follows. Hover shows each rule that defines the class with its file and line, local first, and definition jumps to the first. There a name on an
 import line the module dropped as a repeat maps to the import that kept it, and
 a component tag to the declaration of the view its file provides, so its hover
 shows the props. The module is analysed as the root's load saw it: its text
@@ -909,10 +909,13 @@ cargo test --release
 ## The site
 
 The website is a Vyrn program. `site/app/` holds the pages and helpers,
-`site/app/routes/` the `.vyx` pages, `site/guide/` the guide chapters, and
-`site/export.vyrn` the static export. `pages()` from `std/ui` builds the router;
-the export calls it once per path and writes each page twice: the document as
-`<name>.html` and the soft-navigation payload as `<name>.data.json`.
+`site/app/routes/` the `.vyx` pages, `site/guide/` the programs the chapters
+show, and `site/export.vyrn` the static export. `pagesStatic()` from `std/ui` builds the
+router and lists every path, and `writeStatic()` from `std/static` writes each
+page twice: the document as `<name>.html` and the soft-navigation payload as
+`<name>.data.json`. It writes the site's other files and `sitemap.xml` beside
+them, and refuses a link that leads nowhere and two pages with one title or
+description.
 
 ```
 mkdir -p out/docs/std out/guide out/web out/tooling out/explore
@@ -926,8 +929,19 @@ node --test "site/test/*.test.mjs"
 The export cannot create directories or spawn processes, so the caller makes
 the directories and the scripts record `history.json` and `demo.json`; the
 export refuses to publish without them. `site/release.txt` holds the newest
-published tag. The export checks that every internal link resolves, and the
-node tests serve `out/` under a path prefix and fetch every page and link.
+published tag. The node tests serve `out/` under a path prefix and fetch every
+page and link.
+
+To add a page, write `site/content/<area>/<page>.md`: its header states the
+title, the description, the group and the place in the group, and its text is
+Markdown. A block that is one link to a program of `site/guide/` shows that
+program and what it prints; one to a file of `site/compare/` shows the same
+program in several languages. `site/site.von` holds the areas and their groups
+in order, the icons, the menu, the titles and descriptions of the pages written
+as components, the group of each `std` module, and the addresses that moved.
+The sidebar, the pager, the search index, the page heads, the sitemap and the
+Markdown copies are read from these files. `site/app/shape.vyrn` declares their
+types, so a missing field fails the build at its line.
 
 A shared link shows a picture of its page. `site/app/card.vyrn` holds one record
 per page, `Card`, and writes the page's social tags and the picture's markup

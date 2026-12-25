@@ -39,7 +39,6 @@ const CENSUS: &[(&str, &str, &str)] = &[
     ("std/regex.vyrn", "joinHoles", "concat"),
     ("std/ui.vyrn", "uiAppendStr", "identity+fresh(end)"),
     ("std/ui.vyrn", "uiDynNamesOf", "subsequence pointwise"),
-    ("std/ui.vyrn", "uiHeadJoin2", "concat"),
     ("std/ui.vyrn", "uiDynArgs", "fresh"),
     ("std/ui.vyrn", "uiDispatchOrder", "fresh"),
     ("std/von.vyrn", "copyVonArray", "identity"),

@@ -11,6 +11,7 @@
 - [std/codecs](std/codecs.md) — Hex, base64 and percent encoding over UTF-8 bytes. These are the
 - [std/columns](std/columns.md) — A record type laid out as one array per field.
 - [std/connect](std/connect.md) — Connect wire compatibility as a library, built on
+- [std/content](std/content.md) — Data files and Markdown pages as typed values, read while a program compiles.
 - [std/contract](std/contract.md) — Check a module against a module contract.
 - [std/diag](std/diag.md) — A generator reports a diagnostic, anchored in a file it read.
 - [std/fetch](std/fetch.md) — Outbound HTTP: `fetch` sends a request and waits for its response while the
@@ -57,6 +58,7 @@
 - [std/seqmodel](std/seqmodel.md) — The logic's model of an array: a list of its elements, and the
 - [std/simd](std/simd.md) — The home of the SIMD vector types and the comparison masks: their builtin
 - [std/slots](std/slots.md) — A generational slab over `Array`, in Vyrn.
+- [std/static](std/static.md)
 - [std/storage](std/storage.md)
 - [std/stream](std/stream.md) — The linear `Stream<T>` combinators, written in Vyrn.
 - [std/strings](std/strings.md)

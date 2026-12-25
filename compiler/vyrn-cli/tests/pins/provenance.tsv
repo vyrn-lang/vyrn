@@ -21,7 +21,6 @@ std/openapi oaSorted	unknown	two paths hold different arrays	unknown	agrees
 std/regex joinHoles	concat		concat	agrees
 std/ui uiAppendStr	identity+fresh(end)		identity+fresh(end)	agrees
 std/ui uiDynNamesOf	subsequence pointwise		subsequence pointwise	agrees
-std/ui uiHeadJoin2	no core body		concat	differs
 std/ui uiDynArgs	fresh		fresh	agrees
 std/ui uiDispatchOrder	fresh		fresh	agrees
 std/von copyVonArray	identity pointwise		identity	differs
