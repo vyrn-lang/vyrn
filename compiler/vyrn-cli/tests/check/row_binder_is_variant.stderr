@@ -1,0 +1,1 @@
+row_binder_is_variant.vyrn:6:27: `red` is a variant of C, and a lone name here binds the payload: write `red()` for the variant, or rename the binder

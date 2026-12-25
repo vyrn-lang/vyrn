@@ -3216,8 +3216,8 @@ pub enum Stmt {
         line: usize,
         id: Id,
     },
-    /// `for var in iter { .. }` over an array; `var` is immutable and scoped to
-    /// the body.
+    /// `for var in iter { .. }` over a container or a [`BinOp::Range`]; `var` is
+    /// immutable and scoped to the body.
     ForIn {
         var: String,
         /// See [`Binder::col`].
@@ -3259,6 +3259,9 @@ pub enum BinOp {
     /// `p ==> q`: an implication, which only a result clause reads
     /// (`core::check::Implied`); the checker refuses it in a body.
     Implies,
+    /// `a..b`: the integers from `a` to the one before `b`, which only a `for`
+    /// reads. Its type is theirs.
+    Range,
     /// `s =~ "pattern"`: a full regular-expression match. The pattern is a
     /// string literal, compiled to a DFA at compile time.
     Match,
@@ -3362,6 +3365,7 @@ pub enum Expr {
         /// directly in statement position, where a block arm is legal. Every
         /// other synthesized `match` is false.
         stmt_pos: bool,
+        nest: Option<Box<Nest>>,
         line: usize,
         id: Id,
     },
@@ -3488,7 +3492,60 @@ impl ArmBody {
 #[derive(Debug, Clone, PartialEq)]
 pub struct MatchArm {
     pub pattern: Pattern,
+    /// Other names of the payloads, each with the binder it stands for. Only
+    /// [`crate::patterns`] gives one.
+    pub alias: Vec<(Binder, String)>,
+    /// Where the body stands under more than one alternative.
+    pub shared: Option<Box<Shared>>,
     pub body: ArmBody,
+}
+
+/// A body written once under several alternatives: where its pattern starts, and
+/// the names each alternative binds, to one type.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Shared {
+    pub at: (usize, usize),
+    pub names: Vec<String>,
+}
+
+/// What a `match` made of a written pattern carries to the passes that judge it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Nest {
+    /// The pattern around the payload the `match` reads, `{}` in its place.
+    pub within: Option<String>,
+    pub fault: Option<Fault>,
+    /// Whether the last arm is a `let`'s `else`, which must leave the block.
+    pub leaves: bool,
+}
+
+/// A written pattern the checker refuses.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Fault {
+    pub at: (usize, usize),
+    pub width: usize,
+    pub why: Why,
+}
+
+/// Why the checker refuses a written pattern.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Why {
+    /// The name an alternative does not bind.
+    Unbound(String),
+    /// No value reaches the pattern.
+    Unreached,
+    /// The cases the patterns stand for, as the refusal words the count.
+    Cases(String),
+}
+
+impl MatchArm {
+    pub fn new(pattern: Pattern, body: ArmBody) -> MatchArm {
+        MatchArm {
+            pattern,
+            alias: Vec::new(),
+            shared: None,
+            body,
+        }
+    }
 }
 
 /// A pattern in a `match` arm. Only [`Pattern::Variant`] can be written; a
@@ -3512,6 +3569,11 @@ pub enum Pattern {
 }
 
 impl Pattern {
+    /// Returns the pattern of a variant no source spells.
+    pub fn variant(name: impl Into<String>, binders: Vec<Binder>) -> Pattern {
+        Pattern::Variant(name.into(), binders, Id::NEW)
+    }
+
     /// Returns the names the pattern binds, in order.
     ///
     /// A desugar's binder is `@`-prefixed, so a reader that indexes source
@@ -3660,6 +3722,31 @@ impl Expr {
         slot!(self, &).col()
     }
 
+    /// The two ends of `a..b`.
+    pub fn as_range(&self) -> Option<(&Expr, &Expr)> {
+        match self {
+            Expr::Binary {
+                op: BinOp::Range,
+                lhs,
+                rhs,
+                ..
+            } => Some((lhs, rhs)),
+            _ => None,
+        }
+    }
+
+    /// Returns `match scrutinee { arms }` at `line`, as a value, with no id yet.
+    pub fn matching(scrutinee: Expr, arms: Vec<MatchArm>, line: usize) -> Self {
+        Expr::Match {
+            scrutinee: Box::new(scrutinee),
+            arms,
+            stmt_pos: false,
+            nest: None,
+            line,
+            id: Id::NEW,
+        }
+    }
+
     /// The pattern, scrutinee and two blocks of a parsed `if let`: a statement
     /// `match` whose last arm is [`Pattern::Other`], which no source writes.
     pub fn as_if_let(&self) -> Option<(&Pattern, &Expr, &Block, &Block)> {
@@ -3676,9 +3763,11 @@ impl Expr {
             [MatchArm {
                 pattern,
                 body: ArmBody::Block(then),
+                ..
             }, MatchArm {
                 pattern: Pattern::Other,
                 body: ArmBody::Block(els),
+                ..
             }] => Some((pattern, scrutinee, then, els)),
             _ => None,
         }
@@ -4137,6 +4226,7 @@ impl Numbering {
                         self.leaf(at);
                     }
                     self.binders(a.pattern.binders_mut());
+                    self.binders(a.alias.iter_mut().map(|(b, _)| b).collect());
                     match &mut a.body {
                         ArmBody::Expr(x) => self.expr(x),
                         ArmBody::Block(b) => self.block(b),
@@ -4356,13 +4446,13 @@ macro_rules! body_scope_descent {
 
             /// Sees an arm's pattern, at the `match`'s line, before the arm's
             /// bindings join the scope.
-            fn arm_pattern(
+            fn arm(
                 &mut self,
-                p: &$($lt)? $($mut_)? $crate::ast::Pattern,
+                arm: &$($lt)? $($mut_)? $crate::ast::MatchArm,
                 line: usize,
                 locals: &::std::collections::HashSet<String>,
             ) {
-                let _ = (p, line, locals);
+                let _ = (arm, line, locals);
             }
         }
 
@@ -4506,8 +4596,9 @@ macro_rules! body_scope_descent {
                     $ex(scrutinee, locals, v);
                     for arm in arms {
                         let mut inner = locals.clone();
-                        v.arm_pattern(&$($mut_)? arm.pattern, l, &inner);
-                        for b in arm.pattern.binders() {
+                        v.arm(arm, l, &inner);
+                        let named = arm.alias.iter().map(|(b, _)| b);
+                        for b in arm.pattern.binders().iter().chain(named.clone()) {
                             v.bind(
                                 b.name.as_str(),
                                 b.line,
@@ -4517,8 +4608,11 @@ macro_rules! body_scope_descent {
                             );
                         }
                         if V::SCOPED {
-                            for b in arm.pattern.bindings().into_iter().filter(|b| v.shadows(b)) {
-                                inner.insert(b.to_string());
+                            let named = named.map(|b| b.name.as_str());
+                            for b in arm.pattern.bindings().into_iter().chain(named) {
+                                if v.shadows(b) {
+                                    inner.insert(b.to_string());
+                                }
                             }
                         }
                         match &$($mut_)? arm.body {

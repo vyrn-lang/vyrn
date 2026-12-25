@@ -604,6 +604,21 @@ rules! {
     VariantNotImported { vname, ty, module }
         "`{vname}` is a variant of `{ty}`, which this module does not import: \
         add `import {{ {ty} }} from \"{module}\"`";
+    PatternUnbound { name }
+        "each side of `|` binds the same names: this one does not bind `{name}`, or the \
+        first does not";
+    BinderIsVariant { name, ty }
+        "`{name}` is a variant of {ty}, and a lone name here binds the payload: write \
+        `{name}()` for the variant, or rename the binder";
+    AlternativeTypes { name, a, b }
+        "`{name}` is {a} in one alternative and {b} in another, and the arm has one body: \
+        write an arm for each";
+    PatternUnreached {}
+        "this pattern never runs: the patterns above it take every value it matches, and \
+        `_` or a name does not stand for the variants a `match` leaves out";
+    PatternCases { count, limit }
+        "these patterns stand for {count} cases, and the limit is {limit}: write an arm for \
+        each variant and tell its payloads apart in a function of their own";
     PatternArity { vname, want, got }
         "variant `{vname}` has {want} payload(s), but the pattern binds {got}";
     IfNeedsElse {}
@@ -625,6 +640,7 @@ rules! {
     ArithOperands { l, r }
         "arithmetic needs matching numeric operands, \
         found {l} and {r}";
+    RangeEnds { l, r } "`a..b` counts between two integers of one type, found {l} and {r}";
     FloatRemainder { f } "no `%` on {f}; integer remainder only";
     RemainderOperands { l, r } "`%` needs matching integer operands, found {l} and {r}";
     CompareOperands { l, r }
@@ -1228,10 +1244,12 @@ rules! {
     LetMutPattern { variant }
         "`let mut {variant}(..)`: a pattern binder is a borrow of the \
         scrutinee's payload; bind it, then `copy()` what you mutate";
-    LetPatternScrutinee { variant }
-        "the scrutinee of `let {variant}(..)` must be a name: a \
-        multi-payload pattern reads it once per binder, so bind the \
-        value with an ordinary `let` first";
+    LetAlternatives {}
+        "a `let` pattern takes no `|`: the rest of the block is its one body, so ask with \
+        `if let` or `match`";
+    LetElseFalls {}
+        "the `else` of a `let` must leave the block: end it with `return`, `break`, \
+        `continue` or a call that never returns";
     LetEmptyVariant { variant }
         "`let {variant}()` binds nothing: a payload-free variant is a \
         question, and `if let`/`match` are how it is asked";

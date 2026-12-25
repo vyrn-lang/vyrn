@@ -754,17 +754,16 @@ fn derived_member(
                     .map(|k| crate::ast::Binder::synthetic(format!("@{tag}{k}")))
                     .collect()
             };
-            let pattern = |v: &crate::ast::EnumVariant, xs| {
-                crate::ast::Pattern::Variant(v.name.clone(), xs, Id::NEW)
-            };
-            let arm = |pattern, body| crate::ast::MatchArm {
-                pattern,
-                body: crate::ast::ArmBody::Block(block(body)),
+            let pattern =
+                |v: &crate::ast::EnumVariant, xs| crate::ast::Pattern::variant(v.name.clone(), xs);
+            let arm = |pattern, body| {
+                crate::ast::MatchArm::new(pattern, crate::ast::ArmBody::Block(block(body)))
             };
             let matching = |scrutinee: Expr, arms, stmt_pos| Expr::Match {
                 scrutinee: Box::new(scrutinee),
                 arms,
                 stmt_pos,
+                nest: None,
                 line,
                 id: Id::NEW,
             };
@@ -787,9 +786,11 @@ fn derived_member(
             if let (Some(o), Some(c)) = (other.as_deref(), apart) {
                 if c.binders.len() > 1 {
                     let arms = (variants.iter().enumerate())
-                        .map(|(t, v)| crate::ast::MatchArm {
-                            pattern: pattern(v, binders("z", v)),
-                            body: crate::ast::ArmBody::Expr(Expr::int(t as i64)),
+                        .map(|(t, v)| {
+                            crate::ast::MatchArm::new(
+                                pattern(v, binders("z", v)),
+                                crate::ast::ArmBody::Expr(Expr::int(t as i64)),
+                            )
                         })
                         .collect();
                     let mut tag = Stmt::let_(that_tag, matching(that(o), arms, false), line);

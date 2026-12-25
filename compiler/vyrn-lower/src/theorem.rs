@@ -2713,6 +2713,11 @@ impl<'a> Elab<'a> {
             if fields.len() < binders.len() {
                 return Err(format!("`{short}` has fewer fields than the arm binds"));
             }
+            for (b, of) in &arm.alias {
+                let of = (inner.locals.iter().rev()).find(|(n, _)| n == of);
+                let x = of.expect("an alias names a payload").1;
+                inner.locals.push((b.name.clone(), x));
+            }
             // In the arm the matched local is its pattern, as Lean's match
             // generalizes its discriminant: a minor premise that read the
             // local itself would differ at each step of the recursion.
