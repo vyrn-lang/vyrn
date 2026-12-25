@@ -1,0 +1,30 @@
+[tag]label
+[tag]label
+[tag]event
+plain
+event
+[tag]up
+[tag]after
+[tag]down
+[tag]after
+[tag]one 1
+[tag]two 1
+[tag]one 3
+[tag]two 3
+left at 4
+[tag]one 1
+[tag]two 1
+[tag]one 3
+[tag]two 3
+[tag]one 4
+[tag]two 4
+[tag]one 5
+[tag]two 5
+left at 0
+[tag]picked 1
+[tag]own 1
+other picked 0
+[tag]own 0
+0
+[tag]early
+[tag]early

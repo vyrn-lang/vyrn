@@ -174,6 +174,12 @@ examples/bytesrange.vyrn	main	no, it keeps an index check	no, its effect set is 
 examples/call_parameter_apart_from_the_callers.vyrn	main	no, it calls `g`, which is not trap-free	no, its effect set is write-output
 examples/call_parameter_apart_from_the_callers.vyrn	g	no, it calls `mapOne`, which is not trap-free	no, it is not trap-free
 examples/call_parameter_apart_from_the_callers.vyrn	mapOne	no, it calls a function value	no, it is not trap-free
+examples/callback_copies.vyrn	pair	yes	no, its effect set is alloc, write-output
+examples/callback_copies.vyrn	branches	no, it calls a function value	no, its effect set is alloc, write-output
+examples/callback_copies.vyrn	looped	no, it calls a function value	no, its effect set is alloc, write-output
+examples/callback_copies.vyrn	picked	no, it calls a function value	no, its effect set is alloc, write-output
+examples/callback_copies.vyrn	early	yes	no, its effect set is alloc
+examples/callback_copies.vyrn	main	no, it calls a function value	no, its effect set is alloc, write-output
 examples/capture_copy.vyrn	keep	yes	no, its effect set is alloc
 examples/capture_copy.vyrn	ask	yes	no, its effect set is alloc, module-state
 examples/capture_copy.vyrn	main	no, it calls a function value	no, its effect set is alloc, write-output, module-state
