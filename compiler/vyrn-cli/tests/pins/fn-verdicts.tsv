@@ -1720,6 +1720,10 @@ examples/storefromarms.vyrn	bounded	yes	no, its effect set is alloc
 examples/storefromarms.vyrn	fill	yes	no, its effect set is alloc
 examples/storefromarms.vyrn	kept	yes	no, its effect set is alloc
 examples/storefromarms.vyrn	main	yes	no, its effect set is alloc, write-output, module-state
+examples/storekeepspart.vyrn	mk	yes	no, its effect set is alloc
+examples/storekeepspart.vyrn	size	yes	no, `h` is Held, not an integer, Float32, Bool or a read array of one
+examples/storekeepspart.vyrn	sum	yes	no, it is recursive
+examples/storekeepspart.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/stream.vyrn	feed	yes	no, its effect set is alloc
 examples/stream.vyrn	relay	yes	no, its effect set is alloc
 examples/stream.vyrn	total	yes	no, `s` is Stream<Int64>, not an integer, Float32, Bool or a read array of one

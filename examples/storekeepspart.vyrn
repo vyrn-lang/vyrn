@@ -1,0 +1,70 @@
+// A store whose value moves a part of the old value on frees the rest of it.
+
+import { print } from "std/io"
+
+type Full = { items: Array<Int64> }
+
+type Two = { a: Array<Int64>, b: Array<Int64> }
+
+type Held = Full | Two
+
+type Box = { items: Array<Int64>, name: String }
+
+type Pair = { x: Box, y: Box }
+
+type End = {}
+
+type Cons = { head: Array<Int64>, tail: List }
+
+type List = End | Cons
+
+fn mk(n: Int64) -> Array<Int64> {
+    let mut xs: Array<Int64> = []
+    for i in 0..n {
+        xs.push(i)
+    }
+    return xs
+}
+
+fn size(h: Held) -> Int64 {
+    return match h { Full(items) => items.length, Two(a, b) => 10 * a.length + b.length }
+}
+
+fn sum(l: List) -> Int64 {
+    return match l { End => 0, Cons(h, t) => h.length + 10 * sum(t) }
+}
+
+fn main() -> Int64 {
+    // One payload moves on, the other is freed.
+    let mut h: Held = Two(mk(3), mk(4))
+    for i in 0..5 {
+        h = match h { Full(items) => Two(items, mk(2)), Two(a, b) => Full(a) }
+        print("\{size(h)}")
+    }
+    // One field moves on in one arm, and none in the other.
+    let mut b = Box { items: mk(3), name: "a\{1}" }
+    for i in 0..5 {
+        b = if i % 2 == 0 {
+            Box { items: consume b.items, name: "x\{i}" }
+        } else {
+            Box { items: mk(i), name: "y\{i}" }
+        }
+        print("\{b.items.length} \{b.name}")
+    }
+    // A field and a field of a field.
+    let mut p = Pair { x: Box { items: mk(2), name: "p\{1}" }, y: Box { items: mk(3), name: "q\{1}" } }
+    for i in 0..3 {
+        p = Pair { x: consume p.y, y: Box { items: consume p.x.items, name: "n\{i}" } }
+        print("\{p.x.items.length} \{p.x.name} \{p.y.items.length} \{p.y.name}")
+    }
+    // The tail moves on as the whole value.
+    let mut l: List = End
+    for i in 0..4 {
+        l = Cons(mk(i), l)
+    }
+    for i in 0..3 {
+        l = match l { End => End, Cons(h, t) => t }
+        print("\{sum(l)}")
+    }
+    return 0
+}
