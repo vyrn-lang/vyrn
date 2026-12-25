@@ -769,9 +769,18 @@ pub fn gen_scoped_path(
             crate::loader::normalize(&joined)
         }
     };
-    let under = |root: &str| resolved == root || resolved.starts_with(&format!("{root}/"));
+    // The working directory's own key is empty: a path lies under it unless it is
+    // absolute or starts with `..`.
+    let inside = |root: &str| match root.is_empty() {
+        true => {
+            !crate::audience::is_absolute(&resolved)
+                && resolved != ".."
+                && !resolved.starts_with("../")
+        }
+        false => resolved == root || resolved.starts_with(&format!("{root}/")),
+    };
     let std = std_root.map(crate::loader::normalize);
-    if !std.is_some_and(|root| under(&root)) && !allowed.iter().any(|root| under(root)) {
+    if !std.is_some_and(|root| inside(&root)) && !allowed.iter().any(|root| inside(root)) {
         return Err(format!(
             "generator read `{arg}` escapes its declared inputs ({}) \u{2014} a generator may only \
              read under its constant path arguments and `std`",
@@ -1424,6 +1433,24 @@ mod tests {
         assert!(scoped("std/../secret.vyrn").is_err());
         assert!(scoped("ui/../secret.vyrn").is_err());
         assert!(scoped("uikitten").is_err());
+    }
+
+    /// `"."` written in a file of the working directory, or `".."` one below it, names a
+    /// root with an empty key.
+    #[test]
+    fn the_working_directory_is_an_input_root() {
+        let root = [String::new()];
+        assert_eq!(
+            gen_scoped_path("", &root, &[], None, "./theme.json").unwrap(),
+            "theme.json"
+        );
+        assert_eq!(
+            gen_scoped_path("client", &root, &[], None, "../theme.json").unwrap(),
+            "theme.json"
+        );
+        assert!(gen_scoped_path("", &root, &[], None, "../theme.json").is_err());
+        assert!(gen_scoped_path("client", &root, &[], None, "../..").is_err());
+        assert!(gen_scoped_path("", &root, &[], None, "/etc/passwd").is_err());
     }
 
     /// Two builds of one size written inside the slack differ by their bytes.

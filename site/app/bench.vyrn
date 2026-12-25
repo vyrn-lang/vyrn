@@ -1,7 +1,10 @@
 /// Cuts the record with `indexOf` instead of parsing it: `std/jsonread` is too slow under the interpreter.
+import { von } from "std/content"
+import { document } from von("../bench.von")
+import { BenchProgram, Engine } from "./shape"
 import { parseFloat64 } from "std/num"
 import { ghBlob } from "./github"
-import { assert, assertEq } from "std/assert"
+import { assert, assertEq, panic } from "std/assert"
 import { readFile } from "std/fs"
 
 /// Times in integer microseconds; -1 marks a field the reader could not cut.
@@ -19,9 +22,8 @@ export type Measure = {
     artifactBytes: Int64,
 }
 
-export type Prog = { key: String, name: String, n: String, note: String, game: String }
-
-export type Series = { key: String, name: String, tone: String }
+/// `about` is the program's row in the data.
+export type Prog = { key: String, name: String, n: String, note: String, game: String, about: BenchProgram }
 
 /// A named group of a readout's numbers. A row is a label, a value and the lane segment the value belongs to, or "" for none.
 export type NumGroup = { name: String, rows: Array<Array<String>> }
@@ -42,7 +44,7 @@ export type Spark = { first: String, last: String, say: String, traces: Array<Tr
 export type Panel = { key: String, name: String, n: String, cause: String, label: String, verdict: String, game: String, lanes: Array<Lane>, spark: Spark }
 
 export fn run1File() -> String {
-    return "bench/results/2026-10-17.json"
+    return document().record
 }
 
 export fn run1Href() -> String {
@@ -50,7 +52,7 @@ export fn run1Href() -> String {
 }
 
 fn historyFile() -> String {
-    return "bench/results/history.json"
+    return document().history
 }
 
 fn after(src: String, needle: String) -> String {
@@ -178,7 +180,7 @@ fn recordText(file: String) -> String {
     return body
 }
 
-// Written out, not discovered, so a program missing from a re-run fails a test instead of shrinking the chart.
+// Named in the data, not discovered, so a program missing from a re-run fails a test instead of shrinking the chart.
 let mut progs: Array<Prog> = []
 
 export fn programs() -> Array<Prog> {
@@ -188,49 +190,23 @@ export fn programs() -> Array<Prog> {
     let src = recordText(run1File())
     let results = objectAt(src, "  ", "results")
     let mut out: Array<Prog> = []
-    for p in progNames() {
-        let slice = objectAt(results, "    ", p[0])
+    for p in document().programs {
+        let slice = objectAt(results, "    ", p.key)
         out.push(Prog {
-            key: p[0].copy(),
-            name: p[1].copy(),
+            key: p.key.copy(),
+            name: p.name.copy(),
             n: grouped(scalarAt(slice, "      ", "n")),
             note: textAt(slice, "      ", "note"),
-            game: gameHref(p[2]),
+            game: gameHref(p.game),
+            about: p.copy(),
         })
     }
     progs = out.copy()
     return out
 }
 
-fn progNames() -> Array<Array<String>> {
-    return [
-        ["nbody", "nbody", "nbody"],
-        ["spectralnorm", "spectral-norm", "spectralnorm"],
-        ["fannkuch", "fannkuch-redux", "fannkuchredux"],
-        ["binarytrees", "binary-trees", "binarytrees"],
-        ["fasta", "fasta", "fasta"],
-        ["revcomp", "reverse-complement", "revcomp"],
-        ["knucleotide", "k-nucleotide", "knucleotide"],
-        ["pidigits", "pidigits", "pidigits"],
-        ["mandelbrot", "mandelbrot", "mandelbrot"],
-        ["regexredux", "regex-redux", "regexredux"],
-    ]
-}
-
 fn gameHref(slug: String) -> String {
     return "https://benchmarksgame-team.pages.debian.net/benchmarksgame/performance/" + slug + ".html"
-}
-
-fn contestants() -> Array<Series> {
-    return [
-        Series { key: "c", name: "C", tone: "sr-c" },
-        Series { key: "rust", name: "Rust", tone: "sr-rust" },
-        Series { key: "js", name: "node", tone: "sr-node" },
-        Series { key: "bun", name: "bun", tone: "sr-bun" },
-        Series { key: "vyrn-native", name: "Vyrn native", tone: "sr-vyrn" },
-        Series { key: "vyrn-wasm", name: "Vyrn wasm", tone: "sr-vyrn sr-wasm" },
-        Series { key: "vyrn-wasm-opt", name: "Vyrn wasm-opt", tone: "sr-vyrn sr-wasmopt" },
-    ]
 }
 
 let mut cells: Array<Measure> = []
@@ -242,12 +218,12 @@ fn loadCells() {
     let src = recordText(run1File())
     let results = objectAt(src, "  ", "results")
     let boot = objectAt(src, "  ", "startup")
-    for p in progNames() {
-        let box = objectAt(objectAt(results, "    ", p[0]), "      ", "contestants")
-        for s in contestants() {
+    for p in document().programs {
+        let box = objectAt(objectAt(results, "    ", p.key), "      ", "contestants")
+        for s in document().engines {
             let cell = objectAt(box, "        ", s.key)
             cells.push(Measure {
-                program: p[0].copy(),
+                program: p.key.copy(),
                 contestant: s.key.copy(),
                 p50Us: microsOf(scalarAt(cell, "          ", "p50_s")),
                 p99Us: microsOf(scalarAt(cell, "          ", "p99_s")),
@@ -420,7 +396,7 @@ fn buildOf(us: Int64) -> String {
 /// The lanes of one program, fastest total first, on one linear scale whose full width is the largest build plus p99.
 export fn lanesFor(program: String) -> Array<Lane> {
     let mut ms: Array<Measure> = []
-    for s in contestants() {
+    for s in document().engines {
         ms.push(cellOf(program, s.key))
     }
     return lanesOf(ms, true)
@@ -429,10 +405,10 @@ export fn lanesFor(program: String) -> Array<Lane> {
 /// Each engine summed over every program: its builds, one startup, one run at p50 and one artifact per program, and the largest of each peak. A sum of p99s is no percentile, so `p99Us` is -1 and the lane has no tail.
 fn summed() -> Array<Measure> {
     let mut out: Array<Measure> = []
-    for s in contestants() {
+    for s in document().engines {
         let mut sum = Measure { program: "", contestant: s.key.copy(), p50Us: 0, p99Us: 0 - 1, startUs: 0, cpuUs: 0, peakBytes: 0, makeUs: 0, makePeakBytes: 0 - 1, gzBytes: 0, artifactBytes: 0 }
-        for p in progNames() {
-            let c = cellOf(p[0], s.key)
+        for p in document().programs {
+            let c = cellOf(p.key, s.key)
             sum.p50Us = sum.p50Us + c.p50Us
             sum.startUs = sum.startUs + c.startUs
             sum.cpuUs = sum.cpuUs + c.cpuUs
@@ -456,13 +432,13 @@ export fn frontLanes() -> Array<Lane> {
     return lanesOf(summed(), false)
 }
 
-fn seriesOf(key: String) -> Series {
-    for s in contestants() {
+fn seriesOf(key: String) -> Engine {
+    for s in document().engines {
         if s.key == key {
             return s
         }
     }
-    return Series { key: key.copy(), name: key.copy(), tone: "" }
+    return panic("site/bench.von has no engine `" + key + "`")
 }
 
 /// The lanes on one linear scale whose full width is the largest end, so `--w` is at most 1. `full` adds the numbers only the benchmarks page shows: startup, p99, cpu and sizes.
@@ -551,15 +527,14 @@ export fn nativeVsRust(program: String) -> String {
 export fn axisPanels() -> Array<Panel> {
     let mut out: Array<Panel> = []
     for p in programs() {
-        let row = causeRow(p.key)
         let lanes = lanesFor(p.key)
         out.push(Panel {
             key: p.key.copy(),
             name: p.name.copy(),
             n: p.n.copy(),
-            cause: row.cause.copy(),
-            label: row.label.copy(),
-            verdict: row.verdict.copy(),
+            cause: p.about.cause.copy(),
+            label: p.about.label.copy(),
+            verdict: p.about.verdict.copy(),
             game: p.game.copy(),
             lanes: lanes,
             spark: sparkOf(p.key),
@@ -659,32 +634,6 @@ fn usAt(us: Array<Int64>, i: Int64) -> Int64 {
         return 0 - 1
     }
     return us[i]
-}
-
-type Cause = { program: String, verdict: String, cause: String, label: String }
-
-fn causeRow(program: String) -> Cause {
-    for row in causeRows() {
-        if row.program == program {
-            return Cause { program: row.program.copy(), verdict: row.verdict.copy(), cause: row.cause.copy(), label: row.label.copy() }
-        }
-    }
-    return Cause { program: "", verdict: "", cause: "", label: "" }
-}
-
-fn causeRows() -> Array<Cause> {
-    return [
-        Cause { program: "nbody", verdict: "a deviation", cause: "Rust's compiler pairs the inner loop's multiplies into vector instructions, and Vyrn's does not: 103 paired multiplies against 5.", label: "no vector instructions" },
-        Cause { program: "spectralnorm", verdict: "inside the noise band", cause: "", label: "" },
-        Cause { program: "fannkuch", verdict: "at the edge of the band", cause: "The loop allocates nothing and checks no index. Where the remaining 152 ms against Rust goes is not yet measured.", label: "nothing allocated in the loop" },
-        Cause { program: "binarytrees", verdict: "ahead of the band", cause: "Both Vyrn builds reuse freed nodes from a free list of their size; the C and Rust entries call the system allocator for every node.", label: "who allocates the memory" },
-        Cause { program: "fasta", verdict: "a deviation", cause: "The random seed lives in a module global, so every byte drawn reads and writes memory where Rust keeps the seed in a register.", label: "a seed kept in memory" },
-        Cause { program: "revcomp", verdict: "a deviation", cause: "Every byte goes in through an append that checks capacity, where Rust writes it into place. C is 2.6 times Rust here.", label: "a capacity check per byte" },
-        Cause { program: "knucleotide", verdict: "ahead of the band", cause: "Maps carry a hash index, and the key is one number rolled along the sequence, not a fresh piece of text per position.", label: "faster than C, and why" },
-        Cause { program: "pidigits", verdict: "inside the noise band", cause: "", label: "" },
-        Cause { program: "mandelbrot", verdict: "inside the noise band", cause: "Plain floating-point arithmetic with no allocation, so six of the seven readings sit within 17% of C.", label: "the closest six readings here" },
-        Cause { program: "regexredux", verdict: "a deviation", cause: "Vyrn runs a general regular-expression engine written in Vyrn; the C and Rust entries carry a sixty-line matcher fitted to this corpus.", label: "not the same engine on both sides" },
-    ]
 }
 
 fn envText() -> String {
@@ -920,8 +869,8 @@ test "the front page's lanes sum every program, and claim no p99" {
     assertEq(lanes.length, 7)
     for l in lanes {
         let mut total = 0
-        for p in progNames() {
-            total = total + totalOf(cellOf(p[0], l.key))
+        for p in document().programs {
+            total = total + totalOf(cellOf(p.key, l.key))
         }
         assertEq(l.total, msOf(total))
         assertEq(rowCount(l), 5)
@@ -983,7 +932,7 @@ test "a row with nothing to explain explains nothing" {
 
 test "the page names no design record and no internal symbol" {
     let banned = ["RFC-", "std/", "noalias", "malloc", "sqrt", "()", "Int64", "wasm ", "UTF-8", "V8"]
-    for row in causeRows() {
+    for row in document().programs {
         for word in banned {
             assert(!row.cause.contains(word))
             assert(!row.label.contains(word))

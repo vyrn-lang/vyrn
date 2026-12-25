@@ -209,6 +209,14 @@ The router of [`pages`](#pages) for a site written to files, with `pagePaths()`:
 path of every page, a dynamic page's from its `paths()`. A dynamic page
 without one is refused.
 
+## pagesStaticWith
+
+```vyrn
+fn pagesStaticWith(dir: String, own: String, kit: String) -> Code
+```
+
+[`pagesStatic`](#pagesstatic) with shared components, as [`pagesWith`](#pageswith) takes them.
+
 ## pages
 
 ```vyrn
@@ -217,14 +225,15 @@ fn pages(dir: String) -> Code
 
 Scans `dir` for `.vyrn` and `.vyx` pages and returns the router module.
 
-## pagesThemed
+## pagesWith
 
 ```vyrn
-fn pagesThemed(dir: String, theme: String) -> Code
+fn pagesWith(dir: String, own: String, kit: String) -> Code
 ```
 
-[`pages`](#pages), with every `.vyx` page's classes checked against `theme`.
-`theme` resolves relative to the importing module.
+[`pages`](#pages), where a `.vyx` page, layout or error page may also call the components of
+the folder `own`, then those of the folder `kit`, which the ones in `own` may call
+too. `own` is `""` for none. A `theme.json` in the kit checks the classes of them all.
 
 ## pagesClient
 
@@ -234,10 +243,10 @@ fn pagesClient(dir: String) -> Code
 
 The client page bundle for `dir`.
 
-## pagesClientThemed
+## pagesClientWith
 
 ```vyrn
-fn pagesClientThemed(dir: String, theme: String) -> Code
+fn pagesClientWith(dir: String, own: String, kit: String) -> Code
 ```
 
-[`pagesClient`](#pagesclient) with a theme; the server side is [`pagesThemed`](#pagesthemed).
+[`pagesClient`](#pagesclient) with shared components; the server side is [`pagesWith`](#pageswith).

@@ -2729,9 +2729,9 @@ fn semantic_tokens_classify_constructor_in_vyx_script() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A `pagesThemed` app with one themed route, `routes/index.vyx`.
-const PAGES_PAGE_APP: &str = "import { pagesThemed } from \"std/ui\"\n\
-    import { route } from pagesThemed(\"./routes\", \"./theme.json\")\n\
+/// A `pagesWith` app with one themed route, `routes/index.vyx`.
+const PAGES_PAGE_APP: &str = "import { pagesWith } from \"std/ui\"\n\
+    import { route } from pagesWith(\"./routes\", \"\", \".\")\n\
     fn handle(req: Request) -> Response { return route(req) }\n\
         import { Request, Response } from \"std/message\"\n";
 const PAGES_INDEX: &str = "<script>\n\
@@ -2802,7 +2802,7 @@ fn live_transcript_pagesthemed() {
     let _ = read_diags_for(&mut client, "index.vyx");
     did_open(&mut client, &index_uri, "vyx", PAGES_INDEX);
 
-    println!("\n===== LIVE TRANSCRIPT (pagesThemed route: routes/index.vyx) =====");
+    println!("\n===== LIVE TRANSCRIPT (pagesWith route: routes/index.vyx) =====");
 
     for (label, line, name) in [
         ("format", 2u32, "format"),

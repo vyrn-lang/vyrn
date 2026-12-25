@@ -1,0 +1,29 @@
+<script>
+import { NavLink } from "std/components"
+import { Icon } from "../icons"
+import { askClaudeUrl, mdUrl } from "../pagemd"
+
+props {
+    trail: Array<NavLink>,
+    current: String,
+    href: String,
+    title: String,
+    source: String = "",
+}
+</script>
+
+<template>
+<div class="crumbrow">
+    <Breadcrumb class="crumbs" :trail="trail" :current="current"/>
+    <div class="docutils">
+        <a v-if='source != ""' :href="source">Source</a>
+        <a class="btn" :href="mdUrl(href)" data-copy-md>Copy page</a>
+        <Menu class="pagemenu" id="page-actions" label="More page actions">
+            <span slot="label" class="gl">▾</span>
+            <MenuItem :href="mdUrl(href)" data-copy-md><span class="ic"><Icon name="bytesize:clipboard"/></span><span class="t"><span>Copy page</span><span class="d">Markdown, ready to paste into an LLM</span></span></MenuItem>
+            <MenuItem :href="mdUrl(href)"><span class="ic"><Icon name="bytesize:file"/></span><span class="t"><span>View as Markdown</span><span class="d">This page as plain text</span></span></MenuItem>
+            <MenuItem :href="askClaudeUrl(href, title)"><span class="ic"><Icon name="bytesize:external"/></span><span class="t"><span>Open in Claude</span><span class="d">Ask Claude about this page</span></span></MenuItem>
+        </Menu>
+    </div>
+</div>
+</template>

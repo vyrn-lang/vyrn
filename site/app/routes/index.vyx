@@ -1,8 +1,10 @@
 <script>
 import { Head } from "std/ui"
+import { InstallTarget } from "../shape"
 import { pageHeadOf } from "../nav"
 import { shellHtml } from "../code"
-import { hasRelease, releaseTag, InstallTarget, installTargets } from "../repo"
+import { hasRelease, releaseTag } from "../repo"
+import { installTargets } from "../site"
 import { Markup } from "std/html"
 import { vyrnLine } from "../snippets"
 
@@ -132,10 +134,7 @@ fn installLabel() -> String {
                 <input class="sr-only" type="radio" name="os" id="os-windows" data-os="windows"/>
                 <div class="ospanes">
                     <div class="ospane" v-for="p in installTargets()" :key="p.id">
-                        <div class="cmd" data-copy>
-                            <code v-html="shellHtml(p.cmd)"></code>
-                            <button type="button" data-copy-btn aria-label="Copy the install command">Copy</button>
-                        </div>
+                        <CopyBox :code="shellHtml(p.cmd)" what="the install command"/>
                     </div>
                 </div>
                 <div class="tabrow">

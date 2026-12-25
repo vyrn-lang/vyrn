@@ -171,8 +171,8 @@ pub fn roles_for_project(
 /// `(path, source)` pairs of a project's entry points. A root module that says
 ///
 /// ```vyrn
-/// import { pagesThemed } from "std/ui"
-/// import { handle } from pagesThemed("./routes", "./theme.json")
+/// import { pagesWith } from "std/ui"
+/// import { handle } from pagesWith("./routes", "", ".")
 /// ```
 ///
 /// makes `./routes` a role governed by the one contract the generator's module

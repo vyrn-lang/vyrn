@@ -1,0 +1,16 @@
+<script>
+import { Markup } from "std/html"
+
+props {
+    code: Markup,
+    what: String,
+    spec: Option<String> = None,
+}
+</script>
+
+<template>
+<div class="cmd">
+    <code v-html="code" data-copy-source :data-spec="spec"></code>
+    <CopyButton :aria-label='"Copy " + what'/>
+</div>
+</template>

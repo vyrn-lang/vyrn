@@ -401,6 +401,59 @@ fn a_component_with_state_is_found_through_those_without() {
     assert!(!gen.contains("local_at("), "{gen}");
 }
 
+/// A page passes a place to a component of its own folder that has state, or that holds
+/// one of the kit's that does, in a loop too.
+#[test]
+fn a_page_finds_state_in_its_own_folder_and_past_it() {
+    let dir = scratch("ownstate");
+    let holder = |n: i32| {
+        format!("<script>\nstate {{ n: Int64 = {n} }}\n</script>\n<template><i @click=\"state.n = 0\">{{{{ state.n }}}}</i></template>")
+    };
+    write(&dir.join("kit/Mark.vyx"), &holder(7));
+    write(&dir.join("parts/Held.vyx"), &holder(8));
+    write(
+        &dir.join("parts/Through.vyx"),
+        "<template><b><Mark/></b></template>",
+    );
+    write(
+        &dir.join("parts/Plain.vyx"),
+        "<template><u>plain</u></template>",
+    );
+    write(
+        &dir.join("pages/index.vyx"),
+        "<template><main><Held/><Through/><Plain/><Held v-for=\"k in [1, 2]\" :key=\"k\"/></main></template>",
+    );
+    write(
+        &dir.join("app.vyrn"),
+        r#"import { pagesWith } from "std/ui"
+import { route } from pagesWith("./pages", "./parts", "./kit")
+import { print } from "std/io"
+import { Request } from "std/message"
+
+fn main() -> Int64 {
+    print(route(Request { method: "GET", path: "/", headers: [:], body: [] }).bodyText() ?? "")
+    return 0
+}
+"#,
+    );
+    let (ok, out) = run_app(&dir);
+    assert!(ok, "{out}");
+    assert!(
+        out.contains("<main><i>8</i><b><i>7</i></b><u>plain</u><i data-key=\"1\">8</i>"),
+        "{out}"
+    );
+    let gen = vyrn()
+        .arg("emit-gen")
+        .arg(dir.join("app.vyrn"))
+        .output()
+        .expect("emit-gen");
+    let gen = String::from_utf8_lossy(&gen.stdout).to_string();
+    for call in ["vyxOwn.held_at(", "vyxOwn.through_at(", "vyxKit.mark_at("] {
+        assert!(gen.contains(call), "{call}: {gen}");
+    }
+    assert!(!gen.contains("plain_at("), "{gen}");
+}
+
 /// Components declare the same names, each its own: in a hole of a string, in a type, an
 /// event and an argument, past a field, a label and a loop variable of the name. A prop may
 /// have the name of a `std/html` function the module calls.

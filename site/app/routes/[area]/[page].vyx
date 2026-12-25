@@ -6,10 +6,10 @@ import { pageHeadWith } from "../../nav"
 import { areaChapters, chapterAt, chapterBlurb, chapterNumber, chapters, sectionBody, sectionSpecs } from "../../guide"
 import { Area, PageHeader, Shelf } from "../../shape"
 import { areaOf } from "../../site"
-import { mdUrl, askClaudeUrl } from "../../pagemd"
+import { Snippet } from "../../snippets"
 import { inlineCode } from "../../code"
-import { TreeGroup, Pager, areaTree, pagerFor } from "../../docshell"
-import { Icon } from "../../icons"
+import { areaTree } from "../../docshell"
+import { NavLink, NavNode, Tab } from "std/components"
 params { area: String, page: String }
 
 type AreaPage = { area: Area, shelf: Shelf, page: ContentPage<PageHeader> }
@@ -43,12 +43,12 @@ fn fetchPage(p: Params) -> Result<AreaPage, PageError> {
     return Err(notFound(path + " is not a page of the documentation"))
 }
 
-fn tree(d: AreaPage) -> Array<TreeGroup> {
+fn tree(d: AreaPage) -> Array<NavNode> {
     return areaTree(d.area.path, d.page.path)
 }
 
-fn pager(d: AreaPage) -> Pager {
-    return pagerFor(tree(d))
+fn trail(d: AreaPage) -> Array<NavLink> {
+    return [NavLink { label: d.area.label.copy(), href: staticHref(d.area.path) }]
 }
 
 fn pagerName(d: AreaPage) -> String {
@@ -59,48 +59,33 @@ fn place(d: AreaPage) -> String {
     return d.shelf.unit + " " + chapterNumber(d.area.path, d.page.path).toString() + " of " + areaChapters(d.area.path).length.toString()
 }
 
-fn sectionHref(s: Section) -> String {
-    return "#" + s.anchor
+fn sections(d: AreaPage) -> Array<NavLink> {
+    let mut out: Array<NavLink> = []
+    for s in d.page.sections {
+        out.push(NavLink { label: s.heading.copy(), href: "#" + s.anchor })
+    }
+    return out
 }
 
-fn markdownHref(d: AreaPage) -> String {
-    return mdUrl(staticHref(d.page.path))
+/// A page can compare in more than one section, so a pane's id holds the section's.
+fn paneId(s: Section, n: Snippet) -> String {
+    return s.anchor + "-" + n.id
 }
 
-fn claudeHref(d: AreaPage) -> String {
-    return askClaudeUrl(staticHref(d.page.path), d.page.header.title)
+fn specTabs(s: Section) -> Array<Tab> {
+    let mut out: Array<Tab> = []
+    for n in sectionSpecs(s) {
+        out.push(Tab { id: paneId(s, n), label: n.label.copy() })
+    }
+    return out
 }
 </script>
 
 <template>
 <main class="page docs">
-    <aside class="docstree">
-        <details class="treebox">
-            <summary>{{ data.shelf.heading }}</summary>
-            <div class="treegroup" v-for="g in tree(data)" :key="g.name">
-                <p class="eyebrow"><span class="slot" v-html="g.icon"></span>{{ g.name }}</p>
-                <a v-for="r in g.rows" :key="r.href" :href="r.href" :aria-current="r.here">{{ r.label }}</a>
-            </div>
-        </details>
-    </aside>
+    <DocsTree :heading="data.shelf.heading" :nodes="tree(data)"/>
 
-    <div class="crumbrow">
-        <nav class="crumbs" aria-label="Breadcrumb">
-            <a :href="staticHref(data.area.path)">{{ data.area.label }}</a>
-            <span>{{ place(data) }}</span>
-        </nav>
-        <div class="docutils">
-            <a class="btn" :href="markdownHref(data)" data-copy-md>Copy page</a>
-            <details class="pagemenu">
-                <summary aria-label="More page actions"><span class="gl">▾</span></summary>
-                <div class="acts">
-                    <a :href="markdownHref(data)" data-copy-md><span class="ic"><Icon name="bytesize:clipboard"/></span><span class="t"><span>Copy page</span><span class="d">Markdown, ready to paste into an LLM</span></span></a>
-                    <a :href="markdownHref(data)"><span class="ic"><Icon name="bytesize:file"/></span><span class="t"><span>View as Markdown</span><span class="d">This page as plain text</span></span></a>
-                    <a :href="claudeHref(data)" rel="noopener"><span class="ic"><Icon name="bytesize:external"/></span><span class="t"><span>Open in Claude</span><span class="d">Ask Claude about this page</span></span></a>
-                </div>
-            </details>
-        </div>
-    </div>
+    <PageBar :trail="trail(data)" :current="place(data)" :href="staticHref(data.page.path)" :title="data.page.header.title"/>
 
     <section class="hero">
         <h1 class="display">{{ data.page.header.title }}</h1>
@@ -111,26 +96,17 @@ fn claudeHref(d: AreaPage) -> String {
         <h2>{{ s.heading }}</h2>
         <div v-html="sectionBody(s)"></div>
         <!-- Tabs, not a grid: a two-column grid clips the longest line at 1440px. -->
-        <div class="plate specplate" data-tabs v-if="sectionSpecs(s).length > 0">
-            <div class="tabs">
-                <button type="button" v-for="n in sectionSpecs(s)" :key="n.id" :data-tab="n.id">{{ n.label }}</button>
-            </div>
+        <Tabs class="tabset plate specplate" label="Examples" :tabs="specTabs(s)" v-if="sectionSpecs(s).length > 0">
             <div class="panes">
-                <div v-for="n in sectionSpecs(s)" :key="n.id" :data-pane="n.id">
+                <TabPane v-for="n in sectionSpecs(s)" :key="n.id" :id="paneId(s, n)">
                     <pre class="code" v-html="n.html"></pre>
-                </div>
+                </TabPane>
             </div>
-        </div>
+        </Tabs>
     </section>
 
-    <nav class="pager" :aria-label="pagerName(data)">
-        <a class="prev" v-if="pager(data).prevHref.byteLength > 0" :href="pager(data).prevHref"><span class="eyebrow">Previous</span>{{ pager(data).prevLabel }}</a>
-        <a class="next" v-if="pager(data).nextHref.byteLength > 0" :href="pager(data).nextHref"><span class="eyebrow">Next</span>{{ pager(data).nextLabel }}</a>
-    </nav>
+    <PageTurn :nodes="tree(data)" :label="pagerName(data)"/>
 
-    <aside class="onpage" v-if="data.page.sections.length >= 3">
-        <p class="eyebrow">On this page</p>
-        <a v-for="s in data.page.sections" :key="s.anchor" :href="sectionHref(s)">{{ s.heading }}</a>
-    </aside>
+    <OnPage v-if="data.page.sections.length >= 3" :links="sections(data)"/>
 </main>
 </template>

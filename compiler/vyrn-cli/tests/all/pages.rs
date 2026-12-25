@@ -102,11 +102,11 @@ fn emit_gen_shows_the_synthesized_router() {
     );
 
     assert!(
-        src.contains("export fn hrefUsers(id: Int64) -> RoutePath"),
+        src.contains("export fn hrefUsersId(id: Int64) -> RoutePath"),
         "dynamic helper:\n{src}"
     );
     assert!(
-        src.contains("export fn hrefItems(id: Int64) -> RoutePath"),
+        src.contains("export fn hrefItemsId(id: Int64) -> RoutePath"),
         "dynamic helper:\n{src}"
     );
     assert!(
@@ -374,10 +374,10 @@ fn a_string_segment_round_trips_through_the_url_boundary() {
     write(
         &dir.join("app.vyrn"),
         "import { pages } from \"std/ui\"\n\
-         import { route, hrefT } from pages(\"./pages\")\n\
+         import { route, hrefTV } from pages(\"./pages\")\n\
          fn hitAt(path: String) -> Response { return route(Request { method: \"GET\", path: path.copy(), headers: [:], body: [] }) }\n\
          fn trip(label: String, v: String) {\n\
-         let h = hrefT(v)\n\
+         let h = hrefTV(v)\n\
          let r = hitAt(h.copy())\n\
          print(\"\\{label}|\\{h}|\\{r.status}|\\{r.bodyText() ?? \"\"}\")\n\
          }\n\
@@ -464,8 +464,8 @@ fn vyx_page_with_loader_routes_through_pages_themed() {
     );
     write(
         &dir.join("app.vyrn"),
-        "import { pagesThemed } from \"std/ui\"\n\
-         import { route } from pagesThemed(\"./pages\", \"./theme.json\")\n\
+        "import { pagesWith } from \"std/ui\"\n\
+         import { route } from pagesWith(\"./pages\", \"\", \".\")\n\
          fn h(path: String) -> Response { return route(Request { method: \"GET\", path: path.copy(), headers: [:], body: [] }) }\n\
          fn main() -> Int64 {\n\
          let a = h(\"/\")\n\
@@ -666,8 +666,8 @@ fn layout_head_and_error_pages_route_end_to_end() {
     );
     write(
         &dir.join("app.vyrn"),
-        "import { pagesThemed } from \"std/ui\"\n\
-         import { route } from pagesThemed(\"./pages\", \"./theme.json\")\n\
+        "import { pagesWith } from \"std/ui\"\n\
+         import { route } from pagesWith(\"./pages\", \"\", \".\")\n\
          fn h(path: String) -> Response { return route(Request { method: \"GET\", path: path.copy(), headers: [:], body: [] }) }\n\
          fn main() -> Int64 {\n\
          let a = h(\"/\")\n\
