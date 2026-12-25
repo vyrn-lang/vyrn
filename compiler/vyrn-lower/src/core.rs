@@ -10277,9 +10277,9 @@ pub fn lambda_at(name: &str) -> Option<(usize, usize)> {
 /// [`Callee::Bound`] to its target, and a call that passes it on names that
 /// target. A lambda target's captures take the parameter's place; a call
 /// through it passes them first, and a call passing it on takes them after
-/// its own arguments (`direct::ho_args`). A bound parameter read once as a
-/// value is made where it is read: its target's closure variant. `None`
-/// where one is read twice, or a pass-through names no target.
+/// its own arguments (`direct::ho_args`). A bound parameter read as a value is
+/// made once, before its first read: its target's closure variant. `None`
+/// where a pass-through names no target.
 pub fn specialize(body: &Body, bound: &[(Name, Target)]) -> Option<Body> {
     if bound.iter().any(|(_, t)| matches!(t, Target::Param(..))) {
         return None;
@@ -10334,10 +10334,15 @@ pub fn specialize(body: &Body, bound: &[(Name, Target)]) -> Option<Body> {
             (info.releases, info.heap, info.borrow, info.borrow_kind) = (true, true, false, None);
         }
         let made = St::Let(*n, Rhs::Make(Ctor::Closure(t.clone()), parts));
-        if reads[n.index()] > 1 || !make_before_read(&mut out.stmts, &out.names, *n, made, release)
-        {
-            return None;
-        }
+        let all = reads[n.index()];
+        make_before_reads(
+            &mut out.stmts,
+            &mut vec![0; out.names.len()],
+            *n,
+            all,
+            made,
+            release,
+        );
     }
     out.params = (out.params.iter())
         .flat_map(|p| match caps.iter().find(|(n, _)| n == p) {
@@ -10349,55 +10354,48 @@ pub fn specialize(body: &Body, bound: &[(Name, Target)]) -> Option<Body> {
     Some(out)
 }
 
-/// Puts `made`, the row that binds `n`, before the one row that reads `n`, at
-/// that row's depth, and with `release` a release of `n` where its borrow
-/// ends ([`borrow_end`]) and before each exit until then. `names` is the
-/// body's names. `false` where no row reads it.
+/// Puts `made`, the row that binds `n`, before the first of the `all` rows
+/// that read `n`, in the innermost list that holds every one, and with
+/// `release` a release of `n` where its borrow ends ([`borrow_end`]) and before
+/// each exit until then. `reads` counts by name.
 ///
 /// `n` is a `read` parameter ([`Builder::targets_of`] binds a lambda only
 /// there), so the checker lets no row move or store it: each read is a
 /// borrow, which a `let` may alias.
-fn make_before_read(
+fn make_before_reads(
     ss: &mut Vec<St>,
-    names: &[NameInfo],
+    reads: &mut Vec<u32>,
     n: Name,
+    all: u32,
     made: St,
     release: bool,
-) -> bool {
-    let mut reads = vec![0; names.len()];
-    for i in 0..ss.len() {
-        let nested: Vec<&mut Vec<St>> = ss[i].lists_mut().collect();
-        let mut inner = 0;
-        for b in &nested {
-            count_reads(b, &mut reads);
-            inner += std::mem::take(&mut reads[n.index()]);
+) {
+    let mut count = |ss: &[St]| {
+        reads.fill(0);
+        count_reads(ss, reads);
+        reads[n.index()]
+    };
+    let mut within = |s: &mut St| s.lists_mut().position(|l| count(l) == all);
+    if let Some((i, l)) = (ss.iter_mut().enumerate()).find_map(|(i, s)| Some((i, within(s)?))) {
+        if let Some(inner) = ss[i].lists_mut().nth(l) {
+            make_before_reads(inner, reads, n, all, made, release);
         }
-        if inner > 0 {
-            return nested
-                .into_iter()
-                .find(|b| {
-                    count_reads(b, &mut reads);
-                    std::mem::take(&mut reads[n.index()]) > 0
-                })
-                .is_some_and(|b| make_before_read(b, names, n, made, release));
-        }
-        count_reads(std::slice::from_ref(&ss[i]), &mut reads);
-        if reads[n.index()] > 0 {
-            if release {
-                let end = borrow_end(&ss[i..], n);
-                let mut held: Vec<St> = ss.drain(i..=i + end).collect();
-                release_on_exits(&mut held, n, false);
-                held.push(St::Drop(n, Site::None, 0, None));
-                ss.splice(i..i, held);
-            }
-            ss.insert(i, made);
-            return true;
-        }
+        return;
     }
-    false
+    let first = |s: &St| count(std::slice::from_ref(s)) > 0;
+    let i = ss.iter().position(first).unwrap_or(0);
+    if release {
+        let end = borrow_end(&ss[i..], n);
+        let mut held: Vec<St> = ss.drain(i..=i + end).collect();
+        release_on_exits(&mut held, n, false);
+        held.push(St::Drop(n, Site::None, 0, None));
+        ss.splice(i..i, held);
+    }
+    ss.insert(i, made);
 }
 
-/// The index of the last row of `ss` that names `n` or a `let` alias of it.
+/// The index of the last row of `ss` that names `n`, or a name a row at any
+/// depth made an alias of it.
 fn borrow_end(ss: &[St], n: Name) -> usize {
     let mut aliases = vec![n];
     let mut end = 0;
@@ -10408,14 +10406,21 @@ fn borrow_end(ss: &[St], n: Name) -> usize {
         if ns.iter().any(|m| aliases.contains(m)) {
             end = i;
         }
-        let of = match s {
-            St::Let(m, Rhs::Val(a)) => Some((m, a.clone())),
-            St::Let(m, Rhs::Read(p)) => root_name(p).map(|a| (m, a)),
-            _ => None,
-        };
-        if let Some((m, Val::Name(a))) = of {
-            if aliases.contains(&a) {
-                aliases.push(*m);
+        for (r, _) in s.rows() {
+            let of = match r {
+                St::Let(m, Rhs::Val(a)) => Some((*m, a.clone())),
+                St::Let(m, Rhs::Read(p)) => root_name(p).map(|a| (*m, a)),
+                St::Store {
+                    place: Place::Name(m),
+                    value,
+                    ..
+                } => Some((*m, value.clone())),
+                _ => None,
+            };
+            if let Some((m, Val::Name(a))) = of {
+                if aliases.contains(&a) {
+                    aliases.push(m);
+                }
             }
         }
     }
