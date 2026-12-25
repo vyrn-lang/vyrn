@@ -8832,7 +8832,7 @@ fn mid(xs: Array<Int64>, lo: Int64 where value >= 0, hi: Int64 where value > lo 
     let why = vyrn().args(["why", "--cost"]).arg(&file).output().unwrap();
     let out = norm(&why.stdout);
     assert!(
-        out.contains("  mid: trap-free: yes; kernel: yes, emulated Int64\n"),
+        out.contains("  mid: trap-free: yes, the logic kernel proves its 6 removed checks; kernel: yes, emulated Int64\n"),
         "{out}"
     );
 }
