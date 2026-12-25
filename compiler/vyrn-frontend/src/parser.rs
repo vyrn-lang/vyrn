@@ -852,6 +852,8 @@ struct Build<'a> {
     /// The annotations on a `type` declaration's fields and variants, in source
     /// order, drained into its [`TypeDecl::annotations`].
     member_anns: Vec<Annotation>,
+    /// Their `///` docs, drained into its [`TypeDecl::member_docs`].
+    member_docs: Vec<MemberDoc>,
     /// The fields of a `type` declaration's outermost record not marked
     /// `export`, drained into its [`TypeDecl::private_fields`].
     member_private: crate::ast::Private,
@@ -951,6 +953,7 @@ impl<'a> Build<'a> {
             aliases: Default::default(),
             field_preds: None,
             member_anns: Vec::new(),
+            member_docs: Vec::new(),
             member_private: Default::default(),
             extra_stmts: Vec::new(),
             cases: 0,
@@ -968,6 +971,7 @@ impl<'a> Build<'a> {
             aliases: Default::default(),
             field_preds: None,
             member_anns: Vec::new(),
+            member_docs: Vec::new(),
             member_private: Default::default(),
             extra_stmts: Vec::new(),
             cases: 0,
@@ -2322,6 +2326,7 @@ impl<'a> Build<'a> {
                     predicate: Some(pred),
                     members: Vec::new(),
                     annotations: Vec::new(),
+                    member_docs: Vec::new(),
                     private_fields: Default::default(),
                     measure: None,
                     line,
@@ -2344,6 +2349,7 @@ impl<'a> Build<'a> {
                 predicate: t.predicate,
                 members: Vec::new(),
                 annotations: std::mem::take(&mut self.member_anns),
+                member_docs: std::mem::take(&mut self.member_docs),
                 private_fields: std::mem::take(&mut self.member_private),
                 measure: None,
                 line,
@@ -2388,14 +2394,24 @@ impl<'a> Build<'a> {
         }
     }
 
+    /// Keeps the doc of the field or variant `name` for its declaration.
+    fn member_doc(&mut self, doc: Option<String>, name: &str) {
+        self.member_docs.extend(doc.map(|doc| MemberDoc {
+            member: name.to_string(),
+            doc,
+        }));
+    }
+
     /// `enum { Variant(Type), Variant, ... }`: an enum. A trailing comma is allowed,
     /// as in a record; the checker refuses an enum with no variant.
     fn enum_type(&mut self) -> Type {
         self.eat(&Tok::LBrace);
         let mut variants = Vec::new();
         self.list_to(&Tok::RBrace, |b| {
+            let doc = b.take_docs();
             let anns = b.annotations();
             let name = b.ident();
+            b.member_doc(doc, &name);
             b.member_anns.extend(anns.into_iter().map(|a| Annotation {
                 member: Some(name.clone()),
                 ..a
@@ -2421,9 +2437,11 @@ impl<'a> Build<'a> {
         let mut fields = Vec::new();
         let mut at = 0;
         self.list_to(&Tok::RBrace, |b| {
+            let doc = b.take_docs();
             let anns = b.annotations();
             let exported = b.eat(&Tok::Export);
             let name = b.ident();
+            b.member_doc(doc, &name);
             if outer.is_some() && !exported {
                 b.member_private.mark(at, &name);
             }
@@ -4144,6 +4162,7 @@ impl<'a> Build<'a> {
             aliases: std::mem::take(&mut self.aliases),
             field_preds: None,
             member_anns: Vec::new(),
+            member_docs: Vec::new(),
             member_private: Default::default(),
             extra_stmts: Vec::new(),
             cases: 0,

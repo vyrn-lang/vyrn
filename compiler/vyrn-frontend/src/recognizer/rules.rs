@@ -623,7 +623,8 @@ impl Recognizer<'_> {
         let me = self;
         let hit = ({
             let p0 = me.save();
-            (({ loop { let p = me.cur; if !me._annotation()? || me.cur == p { break; } } true })
+            (({ loop { let p = me.cur; if !me.eat_if(matches!(me.peek(), Tok::Doc(_))) || me.cur == p { break; } } true })
+                && ({ loop { let p = me.cur; if !me._annotation()? || me.cur == p { break; } } true })
                 && (me._ident()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
                 && ({ let _ = ({
                 let p0 = me.save();
@@ -2765,6 +2766,7 @@ impl Recognizer<'_> {
                 ({
                     let p0 = me.save();
                     (me.flags.named
+                        && ({ loop { let p = me.cur; if !me.eat_if(matches!(me.peek(), Tok::Doc(_))) || me.cur == p { break; } } true })
                         && ({ loop { let p = me.cur; if !me._annotation()? || me.cur == p { break; } } true }))
                     || { me.back(p0); false }
                 })
@@ -2772,6 +2774,12 @@ impl Recognizer<'_> {
                     let p0 = me.save();
                     (matches!(me.peek(), Tok::At)
                         && (me.refuse((me.here().0, me.here().1), |me| rule!(AnnotationAnonymous))? || (me.committed(p0) && me.refuse((me.here().0, me.here().1), |me| rule!(AnnotationAnonymous))?)))
+                    || { me.back(p0); false }
+                })
+                || ({
+                    let p0 = me.save();
+                    (matches!(me.peek(), Tok::Doc(_))
+                        && (me.refuse((me.here().0, me.here().1), |me| rule!(DocAnonymous))? || (me.committed(p0) && me.refuse((me.here().0, me.here().1), |me| rule!(DocAnonymous))?)))
                     || { me.back(p0); false }
                 })
             ); true })

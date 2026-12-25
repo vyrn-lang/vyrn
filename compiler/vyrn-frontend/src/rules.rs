@@ -1385,6 +1385,9 @@ rules! {
     ExportToExtern {}
         "an `extern fn` takes no `export to`: the JS host imports it, not a module";
     AnnotationTarget {} "an annotation sits on a `type` declaration, a field or a variant";
+    DocAnonymous {}
+        "a `///` doc on a field needs the outermost record of a `type` declaration; \
+        name this record type and document it there, or write `//`";
     AnnotationAnonymous {}
         "an annotation on a field needs the outermost record of a `type` declaration; \
         an anonymous record has no declaration to carry it";

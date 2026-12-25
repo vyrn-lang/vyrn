@@ -544,12 +544,13 @@ pub fn annotated_lit(
 fn shape_nodes(t: &TypeDecl, types: &HashMap<String, TypeDecl>) -> Vec<(Expr, String)> {
     let mut nodes = Vec::new();
     let pred = t.predicate.as_ref().map(crate::checker::pred_summary);
-    push_node(&t.base, pred, types, &mut nodes);
+    push_node(&t.base, pred, &t.member_docs, types, &mut nodes);
     nodes
 }
 
 /// Appends the node for `ty` and its descendants to `nodes`, and returns its
-/// index and its spelling. `pred` is the `where` written on `ty`.
+/// index and its spelling. `pred` is the `where` written on `ty`, and `docs` are
+/// its members' `///` docs.
 ///
 /// Recursion follows the written type expression, never a declaration, so it
 /// ends: a declared name is a `named` leaf. The one declaration it enters is
@@ -559,12 +560,13 @@ fn shape_nodes(t: &TypeDecl, types: &HashMap<String, TypeDecl>) -> Vec<(Expr, St
 fn push_node(
     ty: &Type,
     pred: Option<String>,
+    docs: &[MemberDoc],
     types: &HashMap<String, TypeDecl>,
     nodes: &mut Vec<(Expr, String)>,
 ) -> (i64, String) {
     if let Some(d) = synthetic_decl(ty, |n| types.get(n)) {
         let pred = d.predicate.as_ref().map(crate::checker::pred_summary);
-        return push_node(&d.base, pred, types, nodes);
+        return push_node(&d.base, pred, docs, types, nodes);
     }
     let fields = |fs: &[Field]| {
         fs.iter()
@@ -624,7 +626,7 @@ fn push_node(
         let (ix, spelled): (Vec<Expr>, Vec<String>) = ts
             .iter()
             .map(|t| {
-                let (i, s) = push_node(t, None, types, nodes);
+                let (i, s) = push_node(t, None, &[], types, nodes);
                 (Expr::int(i), s)
             })
             .unzip();
@@ -635,9 +637,14 @@ fn push_node(
     let mut spelled = Vec::new();
     for (m, ts) in members {
         let (margs, s) = kids(&ts);
+        let doc = doc_in(docs, &m);
         lits.push(struct_lit(
             "TypeMember",
-            vec![("name", Expr::str(m.clone())), ("args", margs)],
+            vec![
+                ("name", Expr::str(m.clone())),
+                ("args", margs),
+                ("doc", opt_str(doc)),
+            ],
         ));
         spelled.push(match (kind, s.is_empty()) {
             ("record", _) => format!("{m}: {}", s.join("")),
@@ -944,7 +951,11 @@ fn ints(ix: Vec<usize>) -> Expr {
 fn member(name: String, args: Vec<usize>) -> Expr {
     struct_lit(
         "TypeMember",
-        vec![("name", Expr::str(name)), ("args", ints(args))],
+        vec![
+            ("name", Expr::str(name)),
+            ("args", ints(args)),
+            ("doc", none()),
+        ],
     )
 }
 

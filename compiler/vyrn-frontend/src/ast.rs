@@ -1039,6 +1039,9 @@ pub struct TypeDecl {
     /// `ctor::name_unions` fills it, before the checker, with `base` the
     /// members' base and `predicate` the `||` of their rules.
     pub members: Vec<Type>,
+    /// The `///` docs on the fields of its outermost record and on its
+    /// variants ([`TypeDecl::member_doc`]).
+    pub member_docs: Vec<MemberDoc>,
     /// The annotations written on the declaration and on its members, in
     /// source order. A synthetic `Decl.field` holds none: its field's stay here.
     pub annotations: Vec<Annotation>,
@@ -1059,6 +1062,19 @@ pub struct TypeDecl {
     /// ([`TypeDecl::written`]).
     pub written: Option<String>,
     pub line: usize,
+}
+
+/// The `///` doc of the field or variant `member` of a declaration.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MemberDoc {
+    pub member: String,
+    pub doc: String,
+}
+
+/// The doc in `docs` of `member`, a linked variant by the name its module wrote.
+pub fn doc_in<'a>(docs: &'a [MemberDoc], member: &str) -> Option<&'a str> {
+    let member = written_variant(member);
+    Some(&docs.iter().find(|d| d.member == member)?.doc)
 }
 
 /// The positions of a record's fields not marked `export`: the first 64 as
@@ -1166,6 +1182,11 @@ impl Annotation {
 }
 
 impl TypeDecl {
+    /// The `///` doc of the field or variant `member`.
+    pub fn member_doc(&self, member: &str) -> Option<&str> {
+        doc_in(&self.member_docs, member)
+    }
+
     /// The type `value` holds in the predicate: the base of a refinement of a
     /// scalar. `None` for a declaration without a predicate or over a record.
     pub fn refined(&self) -> Option<&Type> {

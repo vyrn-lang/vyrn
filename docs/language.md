@@ -20,7 +20,7 @@ fn main() -> Int64 {
 ## Lexical rules
 
 - A statement ends at the end of its line. `;` is an optional separator, so `let x = 1; let y = 2` is two statements.
-- `//` starts a comment. `///` is a documentation comment on the declaration that follows; `vyrn doc` and editor hover read it. There are no block comments.
+- `//` starts a comment. `///` is a documentation comment on the declaration that follows, or on a field of its outermost record or a variant; `vyrn doc`, editor hover, `jsonSchema` and `@cli` help read it. There are no block comments.
 - Names are lowerCamelCase for values and functions, UpperCamelCase for types and variants.
 - Keywords: `fn let mut if else while for in drop protocol import export impl self return true false type enum where match region break continue`. The words `gen`, `extern`, `test`, `bench`, `contract`, `logging`, `read`, `modify`, `consume`, `await`, `fork`, `lazy` and `as` are keywords only where the grammar expects them.
 
@@ -335,7 +335,7 @@ fn step(x: Int64) -> Int64 where small(x) ==> small(value) {
 - A `String` type whose patterns no string matches, such as `"a^b"`, is refused at its declaration: no value of it exists.
 - A `String` type whose regular expression denotes a finite language is a finite string type. A pattern with an assertion is a regular language like any other, so it takes part in the proofs below. An interpolation whose holes are all finite types has a finite type too, and assigning it to a refinement type over `String` is proven by automaton containment at compile time, or refused with the key that escapes.
 
-`schemaOf<T>()` reads a refinement type's declaration at compile time and answers a `Schema` record: name, base type, `///` doc, bounds, `multipleOf`, length bounds and pattern. `jsonSchema<T>()` writes the JSON Schema document for any type, a union's as the `anyOf` of its members' schemas, a union of records as their `oneOf`, a literal type's as its `const`, and a union's of literals as their `enum`. `schemaOf` of a union is refused, because one `Schema` describes one declaration. Either is refused over a type whose rule calls a function, because no schema keyword states a call. Either is refused over a type parameter, because the answer is computed where the call is checked. Neither is runtime reflection: the compiler computes the answer, and types are erased before the program runs.
+`schemaOf<T>()` reads a refinement type's declaration at compile time and answers a `Schema` record: name, base type, `///` doc, bounds, `multipleOf`, length bounds and pattern. `jsonSchema<T>()` writes the JSON Schema document for any type, a union's as the `anyOf` of its members' schemas, a union of records as their `oneOf`, a literal type's as its `const`, and a union's of literals as their `enum`. The `///` of a type, a field and a variant is its `description`, and an import of the document gives it back; `///` on a variant turns an `enum` of names into a `oneOf`, because a name in an `enum` holds no description. `schemaOf` of a union is refused, because one `Schema` describes one declaration. Either is refused over a type whose rule calls a function, because no schema keyword states a call. Either is refused over a type parameter, because the answer is computed where the call is checked. Neither is runtime reflection: the compiler computes the answer, and types are erased before the program runs.
 
 ### Proofs
 

@@ -192,7 +192,7 @@ TypeDecl = 'type' DeclName DeclBinder? '=' +collect(EnumType / Type) ('where' Ex
 PropDecl = &('type' Ident TypeBinder? '(') 'type' DeclName TypeBinder? Params '->' Type '=' 'enum' '{' list PRule sep ',' until '}' '}' ';'?
 PRule = doc* Ident Params? 'where' +nostruct(Expr)
 EnumType = 'enum' '{' list Variant sep ',' until '}' '}'
-Variant = Annotation* Ident ('(' list Type sep ',' until ')' ')')?
+Variant = doc* Annotation* Ident ('(' list Type sep ',' until ')' ')')?
 
 Global = 'let' 'mut'? n:DeclName (':' Type)? ('=' / ^GlobalNeedsInit(name=n)) Expr ';'?
 
@@ -382,7 +382,7 @@ TypeName = Ident
 // Only the outermost record of a `type` declaration may refine a field.
 RecordType = ?collect -collect(+named(RecordBody)) / -named(RecordBody)
 RecordBody = '{' (Alone / list Field sep ',' until '}') '}'
-Field = (?named Annotation* / &'@' ^AnnotationAnonymous)? 'export'? Ident ':' ( l:'lazy' (?named / ^LazyAnonymous@l) Type (w:'where' Expr (?named / ^WhereAnonymous@w) ^LazyWhere@w)?
+Field = (?named doc* Annotation* / &'@' ^AnnotationAnonymous / &doc ^DocAnonymous)? 'export'? Ident ':' ( l:'lazy' (?named / ^LazyAnonymous@l) Type (w:'where' Expr (?named / ^WhereAnonymous@w) ^LazyWhere@w)?
                   / Type (w:'where' Expr (?named / ^WhereAnonymous@w))? )
 
 // ------------------------------------------------------------- statements
