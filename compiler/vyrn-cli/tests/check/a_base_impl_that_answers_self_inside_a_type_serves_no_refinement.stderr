@@ -1,0 +1,1 @@
+a_base_impl_that_answers_self_inside_a_type_serves_no_refinement.vyrn:21:14: `next` requires `T: After`, but Digit does not satisfy `After`

@@ -8677,6 +8677,24 @@ fn why_proofs_names_the_source_of_each_premise() {
     }
 }
 
+/// A position that was a length is not negative by the length's own axiom, and the
+/// proof still names that axiom after the paths of an `if` meet.
+#[test]
+fn a_position_that_was_a_length_keeps_the_axiom_as_its_source() {
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/check/a_length_bounds_a_position_across_paths.vyrn");
+    let why = vyrn()
+        .args(["why", "--proofs"])
+        .arg(&file)
+        .output()
+        .unwrap();
+    let out = norm(&why.stdout);
+    assert!(
+        out.contains("i >= 0                   length axiom\n") && !out.contains("untraced"),
+        "{out}"
+    );
+}
+
 /// A parameter's promise is a premise on its own: `pick` reads `xs[i]` with no
 /// constant in sight, and the walk removes both halves of the index check
 /// from the clause of `i: Index<xs>` alone.

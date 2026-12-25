@@ -52,8 +52,8 @@ Site {
                 Group { name: "Reference", icon: "activity", modules: [] },
                 Group { name: "Text and bytes", icon: "file", modules: ["codecs", "hash", "num", "scan", "strings", "text"] },
                 Group { name: "Data", icon: "archive", modules: ["arrays", "json", "jsondec", "jsonread", "math", "random", "slots", "storage", "stream", "symbolmap", "von"] },
-                Group { name: "Web", icon: "link", modules: ["connect", "graphql", "html", "http", "i18n", "icons", "openapi", "rpc", "tw", "ui", "vyx-hints", "vyx"] },
-                Group { name: "Programs and tools", icon: "settings", modules: ["args", "arith", "assert", "bench", "bodymodel", "cli", "code", "columns", "content", "contract", "diag", "fetch", "float32", "float64", "fs", "grammar.editor", "grammar", "hints", "http.editor", "imports", "inline", "int32", "int64", "io", "json5", "keys", "lawful", "log", "logic", "mapmodel", "narrow", "option", "order", "regex", "result", "rpc.editor", "seqmodel", "simd", "static", "sum", "syntax", "syntaxreport", "task", "tile", "time", "tw.editor", "ui.editor", "uint32", "uint64", "vyx.editor"] },
+                Group { name: "Web", icon: "link", modules: ["attr", "components", "connect", "graphql", "html", "htmlspec", "http", "i18n", "icons", "openapi", "rpc", "theme", "tw", "ui", "uikit", "vyx-hints", "vyx"] },
+                Group { name: "Programs and tools", icon: "settings", modules: ["args", "arith", "assert", "bench", "bodymodel", "cli", "code", "columns", "content", "contract", "diag", "embed", "fetch", "float32", "float64", "fs", "grammar.editor", "grammar", "hints", "http.editor", "imports", "inline", "int32", "int64", "io", "json5", "keys", "lawful", "log", "logic", "mapmodel", "narrow", "option", "order", "par", "regex", "result", "rpc.editor", "seqmodel", "simd", "static", "sum", "syntax", "syntaxreport", "task", "tile", "time", "tw.editor", "ui.editor", "uint32", "uint64", "vyx.editor"] },
             ],
         },
         Area {

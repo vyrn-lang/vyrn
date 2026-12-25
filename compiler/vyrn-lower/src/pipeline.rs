@@ -128,6 +128,7 @@ fn check(
                     contracts: Vec::new(),
                     proofs: Vec::new(),
                     goals: Vec::new(),
+                    theorems: Vec::new(),
                     waits: Vec::new(),
                     islands: Vec::new(),
                 };
@@ -183,9 +184,12 @@ fn check(
         diags.extend(floor::decide(p, Some(&reached)));
     }
     // A theorem is proved over a program the rest accepts.
-    let mut seen = Vec::new();
+    let (mut seen, mut theorems) = (Vec::new(), Vec::new());
     if diags.is_empty() {
         let (found, traced) = crate::theorem::check(program, goals);
+        if goals {
+            theorems = crate::theorem::notes(program, &found);
+        }
         diags.extend(found);
         seen = traced;
     }
@@ -201,6 +205,7 @@ fn check(
         contracts: Vec::new(),
         proofs: Vec::new(),
         goals: seen,
+        theorems,
         waits: Vec::new(),
         islands,
     };
@@ -256,7 +261,7 @@ pub fn gen_refusal(program: &ast::Program) -> Option<GenError> {
 /// the load's floor decision.
 pub const JUDGE: symbols::Judge = symbols::Judge {
     check: |program, engine, pending, linker| {
-        for_editor(program, engine, pending, linker, Shows::Plain)
+        for_editor(program, engine, pending, linker, Shows::default())
     },
 };
 
@@ -264,7 +269,12 @@ pub const JUDGE: symbols::Judge = symbols::Judge {
 /// which decides the root's bodies: about 9 ms of a keystroke on `site/export.vyrn`.
 pub const JUDGE_COST: symbols::Judge = symbols::Judge {
     check: |program, engine, pending, linker| {
-        for_editor(program, engine, pending, linker, Shows::Cost)
+        let shows = Shows {
+            cost: true,
+            contracts: true,
+            proofs: false,
+        };
+        for_editor(program, engine, pending, linker, shows)
     },
 };
 
@@ -272,19 +282,38 @@ pub const JUDGE_COST: symbols::Judge = symbols::Judge {
 /// ([`crate::insight::root_proofs`]): one more walk of each root body, for a hover.
 pub const JUDGE_PROOFS: symbols::Judge = symbols::Judge {
     check: |program, engine, pending, linker| {
-        for_editor(program, engine, pending, linker, Shows::Proofs)
+        let shows = Shows {
+            cost: true,
+            contracts: true,
+            proofs: true,
+        };
+        for_editor(program, engine, pending, linker, shows)
     },
 };
 
-/// What the editor shows of the World beside the functions that wait, each level with the
-/// ones before it.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Shows {
-    Plain,
+/// [`JUDGE_PROOFS`] without the contracts, whose proof covers every body the
+/// program links: nearly all of the 3.8 s `vyrn why --cost` takes on a program of
+/// three lines, and 13 s in a browser.
+pub const JUDGE_ROWS: symbols::Judge = symbols::Judge {
+    check: |program, engine, pending, linker| {
+        let shows = Shows {
+            cost: true,
+            contracts: false,
+            proofs: true,
+        };
+        for_editor(program, engine, pending, linker, shows)
+    },
+};
+
+/// What the editor shows of the World beside the functions that wait.
+#[derive(Clone, Copy, Default)]
+struct Shows {
     /// The cost of each function of the root file.
-    Cost,
+    cost: bool,
+    /// The contracts inferred for them ([`crate::insight::contract_notes`]).
+    contracts: bool,
     /// The proof of each check the root file removes.
-    Proofs,
+    proofs: bool,
 }
 
 /// [`check`] with what the editor `shows` of the World.
@@ -301,11 +330,13 @@ fn for_editor(
             .waiting(program)
             .map(|(f, _)| f.name.to_string())
             .collect();
-        if shows >= Shows::Cost {
+        if shows.cost {
             judged.cost = crate::insight::fn_costs(program, &world);
+        }
+        if shows.contracts {
             judged.contracts = crate::insight::contract_notes(program, &world);
         }
-        if shows >= Shows::Proofs {
+        if shows.proofs {
             judged.proofs = crate::insight::root_proofs(program, &world);
         }
     }
@@ -396,13 +427,13 @@ fn lower_typed(
     // parameter may dispatch to any key.
     let impls = &program.impls;
     let refused_method = |out: &HashSet<String>, name: &str, key: Option<&str>| {
-        let refused = |i: &ast::ImplBlock, k: &str| {
+        let refused = |i: &ast::ImplBlock| {
             i.methods.iter().any(|m| m.name == name)
-                && out.contains(&types::impl_method_name(&i.protocol, k, name))
+                && i.member(name).is_some_and(|f| out.contains(&f))
         };
         match key {
-            Some(k) => impls.of_key(k).any(|i| refused(i, k)),
-            None => (impls.iter()).any(|i| types::type_key(&i.ty).is_some_and(|k| refused(i, &k))),
+            Some(k) => impls.of_key(k).any(refused),
+            None => impls.iter().any(refused),
         }
     };
     let dispatches = |b: &ast::Block, out: &HashSet<String>| {
@@ -461,11 +492,9 @@ fn lower_typed(
         .into_iter()
         .any(|b| ast::names_any(b, &[], &out) || dispatches(b, &out))
         || impls.iter().any(|i| {
-            types::type_key(&i.ty).is_none_or(|k| {
-                let refused = i
-                    .methods
-                    .iter()
-                    .any(|m| out.contains(&types::impl_method_name(&i.protocol, &k, &m.name)));
+            types::type_key(&i.ty).is_none_or(|_| {
+                let refused =
+                    (i.methods.iter().filter_map(|m| i.member(&m.name))).any(|f| out.contains(&f));
                 !refused
                     && i.methods.iter().any(|m| {
                         let b = m.body.written().expect("an impl method is written");

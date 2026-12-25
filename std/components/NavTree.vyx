@@ -1,0 +1,17 @@
+<script>
+import { NavNode, currentPage } from "std/components"
+
+props {
+    nodes: Array<NavNode>,
+    folds: Bool = true,
+}
+</script>
+<template>
+<ul>
+    <li v-for="n in nodes" :key="n.href">
+        <a v-if="n.children.length == 0" :href="n.href" :aria-current="currentPage(n.current)"><NavLabel :node="n"/></a>
+        <Collapsible v-else-if="folds" :open="n.open"><NavLabel slot="label" :node="n"/><NavTree :nodes="n.children"/></Collapsible>
+        <div v-else role="group" :aria-label="n.label"><NavLabel :node="n"/><NavTree :nodes="n.children" :folds="false"/></div>
+    </li>
+</ul>
+</template>

@@ -1,0 +1,19 @@
+fn main() -> Int64 {
+    for i in 0.."a" { }
+    for i in 0.0..1.0 { }
+    let n: Int32 = 4
+    let m: Int64 = 4
+    for i in n..m { }
+    for i in 0..n { let k: Int32 = i }
+    for i in 0..4 { i = 3 }
+    return 0
+}
+type Even = Int64 where value % 2 == 0
+fn g(a: Even, b: Even) -> Int64 {
+    for i in a..b { let s: String = i }
+    return 0
+}
+fn f<T: Num>(a: T, b: T) -> Int64 {
+    for i in a..b { }
+    return 0
+}

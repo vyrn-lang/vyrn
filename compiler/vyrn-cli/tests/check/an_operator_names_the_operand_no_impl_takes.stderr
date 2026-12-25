@@ -1,0 +1,2 @@
+an_operator_names_the_operand_no_impl_takes.vyrn:8:13: no `impl Mul for V` takes String (needed for `.mul(..)`)
+an_operator_names_the_operand_no_impl_takes.vyrn:9:15: no `impl Mul for V` takes Bool (needed for `.mul(..)`)

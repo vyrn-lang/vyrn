@@ -341,6 +341,19 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
         resume: m.reserve_func(&[ValType::I32, ValType::I32], &[ValType::I32]),
     });
 
+    // The host functions a linked module declares, one import each; `Module::sweep` drops the
+    // ones the program never calls.
+    let host = (program.intrinsics().iter())
+        .filter_map(|f| {
+            let name = PAR_HOST.iter().find(|n| **n == f.name.as_str())?;
+            let params: Vec<ValType> = f.params.iter().map(|p| word_type(&p.ty)).collect();
+            Some((
+                *name,
+                m.import(PAR_IMPORTS, name, &params, &[word_type(&f.ret)]),
+            ))
+        })
+        .collect();
+
     // A program that sends a request gets its replies as Strings the host writes into it.
     let net = (program.functions.iter())
         .filter_map(|f| world.state_use(world.fn_id(&f.name)?))
@@ -417,7 +430,9 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
         higher_order,
         skipped,
         mem,
+        host,
         fnval_copy: 0,
+        fnval_move: 0,
         fnval_free: 0,
         globals: HashMap::new(),
         aliasing: std::collections::HashSet::new(),
@@ -523,6 +538,7 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
     // every construction in the module, so their bodies wait for the last body, while a copy site
     // mid-walk must be able to call them.
     base.fnval_copy = m.reserve_func(&[ValType::I64, ValType::I32], &[ValType::I32]);
+    base.fnval_move = m.reserve_func(&[ValType::I64, ValType::I32], &[ValType::I32]);
     base.fnval_free = m.reserve_func(&[ValType::I64, ValType::I32], &[]);
     let base = &base;
 
@@ -650,8 +666,10 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
             break;
         }
         derived = true;
-        let fncopy = emit_here(&mut m, &cx, |log| lower_fnval_copy(log, &cx))?;
-        m.fill(cx.fnval_copy, fncopy)?;
+        for (index, dup) in [(cx.fnval_copy, Dup::Fresh), (cx.fnval_move, Dup::Moved)] {
+            let body = emit_here(&mut m, &cx, |log| lower_fnval_copy(log, &cx, dup))?;
+            m.fill(index, body)?;
+        }
         let fnfree = emit_here(&mut m, &cx, |log| lower_fnval_free(log, &cx))?;
         m.fill(cx.fnval_free, fnfree)?;
     }
@@ -1433,8 +1451,21 @@ enum ShapeWalk {
     Rel,
     /// Gives a copy its own heap ([`Fn_::copy_body`]).
     Copy,
+    /// Names each block where it lies after its bytes moved: the same walk under
+    /// [`Dup::Moved`].
+    Move,
     /// Records the running task as the holder of each task handle in it ([`Fn_::hold_body`]).
     Hold,
+}
+
+/// What the copy walk ([`Fn_::copy_body`]) puts in place of each block a value names.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Dup {
+    /// A fresh block with the same bytes.
+    Fresh,
+    /// The same block at its address plus the word at [`MOVED_BY`]: `blockMoved` of a value
+    /// whose blocks another instance laid out.
+    Moved,
 }
 
 /// What a `fn`-typed argument resolved to: the function a call through that parameter
@@ -1871,6 +1902,11 @@ struct Base<'a> {
     /// The module's one derived copy over [`Reg::fnvals`]: `(tag, block) -> block`. Filled after
     /// the drain loop, like a dispatcher, because capture layouts are complete only then.
     fnval_copy: u32,
+    /// [`Cx::fnval_copy`] under [`Dup::Moved`].
+    fnval_move: u32,
+    /// The index of each host import a linked module declares ([`PAR_HOST`]), by the
+    /// declaration's name.
+    host: HashMap<&'static str, u32>,
     /// The module's one derived RELEASE over that registry: `(tag, block) -> ()`.
     /// The twin of [`Cx::fnval_copy`], reserved and filled beside it.
     fnval_free: u32,
@@ -1926,6 +1962,27 @@ struct Base<'a> {
 /// The import module of the host's waits. A host starts the operation, returns its id, and
 /// later calls `__vyrn_wake` with that id (`std/task`'s run queue).
 pub const WAIT_IMPORTS: &str = "vyrn_wait";
+
+/// The import module of the host's worker instances (`std/par`).
+pub const PAR_IMPORTS: &str = "vyrn_par";
+
+/// The exports of `std/par` a host calls for a job on a worker: `room(size) -> at` empties the
+/// heap and returns where the job's image goes, and `run(at, by) -> span` runs it, `by` being
+/// the distance the image travelled. The span is the result's image: its start in the low half
+/// and its end in the high one.
+pub const PAR_EXPORTS: [&str; 2] = ["parRoom", "parRun"];
+
+/// Each host function `std/par` declares, which is its field in [`PAR_IMPORTS`]: how many
+/// workers there are, start a job, join it and take its result.
+pub const PAR_HOST: [&str; 4] = ["hostWorkers", "hostStart", "hostJoin", "hostTake"];
+
+/// The wasm type of a host import's word: an `Int64`, or any type of 32 bits or fewer.
+fn word_type(ty: &Type) -> ValType {
+    match ty {
+        Type::Int => ValType::I64,
+        _ => ValType::I32,
+    }
+}
 
 /// The export a host calls after a trap in a module that waits: `std/task`'s `taskTrapped`,
 /// which forgets the task that trapped and returns the host's id for it.
@@ -2735,7 +2792,10 @@ fn mem_ins(
                 ],
             ))
         }
-        _ => I::Call(rt.wasi.find(prim)?.0),
+        _ => I::Call(match cx.host.get(prim) {
+            Some(&f) => f,
+            None => rt.wasi.find(prim)?.0,
+        }),
     };
     Some((Vec::new(), vec![after]))
 }
@@ -2841,6 +2901,7 @@ fn f_shell(line: usize) -> Function {
         is_intrinsic: false,
         effects: Vec::new(),
         proof: Vec::new(),
+        rules: None,
     }
 }
 
@@ -2900,6 +2961,8 @@ struct Fn_<'a, 'p> {
     /// The holes the walk in progress must skip, relative to the place it looks at. Taken at the
     /// top of [`Fn_::rel_at`], so a walk into anything but a record starts empty.
     rel_holes: Vec<String>,
+    /// What the copy walk in progress puts in place of each block.
+    dup: Dup,
     /// Inside a specialization, each `fn`-typed parameter's direct-call target. Empty in
     /// an ordinary function, so no function table exists.
     fn_binds: HashMap<String, FnBinding>,
@@ -3000,6 +3063,7 @@ fn top_level<'a, 'p>(cx: &'a Cx<'p>) -> Fn_<'a, 'p> {
         placed: HashMap::new(),
         regions: Vec::new(),
         rel_holes: Vec::new(),
+        dup: Dup::Fresh,
         fn_binds: HashMap::new(),
         str_append: HashMap::new(),
         dest_used: false,
@@ -3492,9 +3556,10 @@ fn frame_fits(b: &Frame, name: &str, line: usize) -> Result<(), String> {
 /// The derived deep copy of a stored `fn` value's capture block: `(tag, block) -> block`.
 /// Only the tag says the block's size and captures, so the copy reads them off the registry.
 /// It mirrors [`lower_fnval_free`].
-fn lower_fnval_copy(m: &mut Log, cx: &Cx<'_>) -> Result<Frame, String> {
+fn lower_fnval_copy(m: &mut Log, cx: &Cx<'_>, dup: Dup) -> Result<Frame, String> {
     let mut b = Frame::new(&[ValType::I64, ValType::I32], &[ValType::I32], &[], 0);
     let mut f = top_level(cx);
+    f.dup = dup;
     let (tag, pay) = (0u32, 1u32);
     let vals = cx.reg.borrow().fnvals.clone();
     for (i, v) in vals.iter().enumerate() {
@@ -3509,11 +3574,16 @@ fn lower_fnval_copy(m: &mut Log, cx: &Cx<'_>) -> Result<Frame, String> {
         b.ins(&Instruction::I64Eq);
         b.ins(&Instruction::If(BlockType::Empty));
         let dst = b.local(ValType::I32);
-        b.ins(&Instruction::I64Const(bl.size as i64));
-        b.ins(&Instruction::Call(cx.rt.malloc));
-        b.ins(&Instruction::LocalTee(dst));
-        b.ins(&Instruction::LocalGet(pay));
-        b.copy(bl.size);
+        match dup {
+            Dup::Fresh => {
+                b.ins(&Instruction::I64Const(bl.size as i64));
+                b.ins(&Instruction::Call(cx.rt.malloc));
+                b.ins(&Instruction::LocalTee(dst));
+                b.ins(&Instruction::LocalGet(pay));
+                b.copy(bl.size);
+            }
+            Dup::Moved => f.moved(&mut b, pay, dst),
+        }
         fnval_captures(m, &mut f, &mut b, dst, &bl, &cap_tys, false)?;
         b.ins(&Instruction::LocalGet(dst));
         b.ins(&Instruction::Return);
@@ -3592,6 +3662,10 @@ fn lower_shape(
     match walk {
         ShapeWalk::Rel => f.rel_body(m, &mut b, 0, ty, holes, line)?,
         ShapeWalk::Copy => f.copy_body(m, &mut b, 0, ty, line)?,
+        ShapeWalk::Move => {
+            f.dup = Dup::Moved;
+            f.copy_body(m, &mut b, 0, ty, line)?
+        }
         ShapeWalk::Hold => f.hold_body(m, &mut b, 0, ty, line)?,
     }
     Ok(b)
@@ -6579,13 +6653,15 @@ impl<'p> Fn_<'_, 'p> {
 
     /// The spellings of the lambda frame `key` names: its captures, which it borrows, and then
     /// its own parameters, each in the frame's order.
-    fn lambda_frame(&self, key: &str) -> Option<(Vec<String>, Vec<String>)> {
+    fn lambda_frame(&self, key: &str) -> Option<(Vec<(String, Type)>, Vec<String>)> {
         let body = self.cx.world.body_of(key)?;
         let (caps, params): (Vec<&NameInfo>, Vec<&NameInfo>) = (body.params.iter())
             .map(|n| &body.names[n.index()])
             .partition(|i| i.borrow_kind == Some(BorrowKind::Capture));
-        let spell = |v: Vec<&NameInfo>| v.iter().map(|i| i.source.clone()).collect();
-        Some((spell(caps), spell(params)))
+        Some((
+            (caps.iter().map(|i| (i.source.clone(), i.ty.clone()))).collect(),
+            params.iter().map(|i| i.source.clone()).collect(),
+        ))
     }
 
     /// Lifts the lambda literal at `line` that `key` names to a top-level function
@@ -6609,18 +6685,12 @@ impl<'p> Fn_<'_, 'p> {
         // The capture list is part of the lifted signature. A call row names its captures with
         // their types, because the frame lifts the literal before its first statement, where no
         // capture is in scope.
-        let (cap_names, mut cap_tys) = match caps {
-            Some(c) => (
-                c.iter().map(|(n, _)| n.clone()).collect(),
-                c.iter().map(|(_, t)| self.cx.sub(t).into_owned()).collect(),
-            ),
-            None => (own_caps, Vec::new()),
-        };
-        for cn in cap_names.iter().skip(cap_tys.len()) {
+        let mut cap_tys = Vec::new();
+        for (cn, t) in caps.unwrap_or(&own_caps) {
             // A captured `fn`-typed parameter lives in `fn_binds`, not a slot. It is captured
             // as a `fn` value, which the site builds with `fnval_binding` and the lifted
             // function calls through the dispatcher.
-            if let Some(bnd) = self.fn_binds.get(cn) {
+            if let (None, Some(bnd)) = (caps, self.fn_binds.get(cn)) {
                 let t = &bnd.target;
                 cap_tys.push(crate::normalize_fn_sig(
                     &Type::Fn(
@@ -6631,15 +6701,14 @@ impl<'p> Fn_<'_, 'p> {
                 ));
                 continue;
             }
-            let (_, t) = self.lookup(cn, line)?;
-            cap_tys.push(self.cx.sub(&t).into_owned());
+            cap_tys.push(self.cx.sub(t).into_owned());
         }
+        let cap_names = caps.unwrap_or(&own_caps).iter().map(|(n, _)| n);
+        let ncaps = cap_tys.len();
         let ret = expected_ret.clone();
         let mut sf = f_shell(line);
         sf.name = format!("{LAMBDA} {}", self.owner).into();
-        sf.params = cap_names
-            .iter()
-            .zip(&cap_tys)
+        sf.params = (cap_names.zip(&cap_tys))
             .chain(params.iter().zip(ptys))
             .map(|(n, t)| Param::synth(n, t.clone()))
             .collect();
@@ -6664,10 +6733,7 @@ impl<'p> Fn_<'_, 'p> {
             HashMap::new(),
             key.to_string(),
         )?;
-        Ok(FnTarget {
-            sig,
-            ncaps: cap_names.len(),
-        })
+        Ok(FnTarget { sig, ncaps })
     }
 
     /// Returns the tag of a stored function value, registering it once per signature and target.
@@ -8771,8 +8837,14 @@ impl<'p> Fn_<'_, 'p> {
 
     /// Allocates `bytes + 1` bytes, copies `live` bytes from `src` into them, and returns
     /// the local holding the block. The extra byte keeps an empty copy from asking for zero.
+    ///
+    /// Under [`Dup::Moved`] the block at `src` moved, and the local holds where it lies.
     fn dup_buf(&mut self, b: &mut Frame, src: u32, live: u32, bytes: u32) -> u32 {
         let nb = b.local(ValType::I32);
+        if self.dup == Dup::Moved {
+            self.moved(b, src, nb);
+            return nb;
+        }
         b.ins(&Instruction::LocalGet(bytes));
         b.ins(&Instruction::I32Const(1));
         b.ins(&Instruction::I32Add);
@@ -8784,6 +8856,25 @@ impl<'p> Fn_<'_, 'p> {
         b.ins(&Instruction::LocalGet(live));
         b.ins(&MEMORY_COPY);
         nb
+    }
+
+    /// Sets `nb` to where the block another instance laid out at `src` lies in this memory. An
+    /// audited build counts the block as made here.
+    fn moved(&self, b: &mut Frame, src: u32, nb: u32) {
+        b.ins(&Instruction::LocalGet(src))
+            .ins(&Instruction::I32Const((STATICS_LIMIT + MOVED_BY) as i32))
+            .ins(&Instruction::I32Load(word()))
+            .ins(&Instruction::I32Add)
+            .ins(&Instruction::LocalSet(nb));
+        self.arrived(b, nb);
+    }
+
+    /// Counts the block at `p`, which another instance made, in an audited build.
+    fn arrived(&self, b: &mut Frame, p: u32) {
+        if self.cx.audit {
+            b.ins(&Instruction::LocalGet(p))
+                .ins(&Instruction::Call(self.cx.rt.audit_arrive));
+        }
     }
 
     /// Whether [`Fn_::each`] has work for an `elem`. A release walks only an element with a
@@ -8810,7 +8901,7 @@ impl<'p> Fn_<'_, 'p> {
     ) -> Result<(), String> {
         let visits = match walk {
             ShapeWalk::Rel => self.walks(true, elem),
-            ShapeWalk::Copy => self.walks(false, elem),
+            ShapeWalk::Copy | ShapeWalk::Move => self.walks(false, elem),
             ShapeWalk::Hold => self.holds_task(elem),
         };
         if !visits {
@@ -8841,7 +8932,7 @@ impl<'p> Fn_<'_, 'p> {
         b.ins(&Instruction::LocalSet(p));
         match walk {
             ShapeWalk::Rel => self.rel_at(m, b, p, elem, line)?,
-            ShapeWalk::Copy => self.copy_at(m, b, p, elem, line)?,
+            ShapeWalk::Copy | ShapeWalk::Move => self.copy_at(m, b, p, elem, line)?,
             ShapeWalk::Hold => self.hold_at(m, b, p, elem, line)?,
         }
         b.ins(&Instruction::LocalGet(i));
@@ -8870,7 +8961,11 @@ impl<'p> Fn_<'_, 'p> {
         if !self.owns_heap(ty) {
             return Ok(());
         }
-        let f = self.shape_fn(m, ShapeWalk::Copy, ty, line);
+        let walk = match self.dup {
+            Dup::Fresh => ShapeWalk::Copy,
+            Dup::Moved => ShapeWalk::Move,
+        };
+        let f = self.shape_fn(m, walk, ty, line);
         b.ins(&Instruction::LocalGet(a)).ins(&Instruction::Call(f));
         Ok(())
     }
@@ -9030,6 +9125,14 @@ impl<'p> Fn_<'_, 'p> {
             b.local(ValType::I32),
             b.local(ValType::I32),
         );
+        if self.dup == Dup::Moved {
+            b.ins(&Instruction::LocalSet(src));
+            self.moved(b, src, src);
+            arr_length(b, src);
+            b.ins(&Instruction::I32WrapI64);
+            b.ins(&Instruction::LocalSet(n));
+            return (src, n);
+        }
         b.ins(&Instruction::LocalTee(src));
         b.ins(&Instruction::I64Load(at(arr_len())));
         b.ins(&Instruction::I32WrapI64);
@@ -9233,7 +9336,10 @@ impl<'p> Fn_<'_, 'p> {
                 b.ins(&Instruction::LocalGet(a));
                 b.ins(&Instruction::I64Load(at(l.fields[0])));
                 load_wrapped(b, a, l.fields[1]);
-                b.ins(&Instruction::Call(self.cx.fnval_copy));
+                b.ins(&Instruction::Call(match self.dup {
+                    Dup::Fresh => self.cx.fnval_copy,
+                    Dup::Moved => self.cx.fnval_move,
+                }));
                 b.ins(&Instruction::I64ExtendI32U);
                 b.ins(&Instruction::I64Store(at(l.fields[1])));
                 Ok(())
@@ -11215,8 +11321,8 @@ fn int_op(op: BinOp, n: Num) -> Option<Instruction<'static>> {
             (false, true) => Instruction::I32ShrS,
             (false, false) => Instruction::I32ShrU,
         },
-        // `&&`, `||` and `=~` are not arithmetic; the caller lowers them before this.
-        BinOp::And | BinOp::Or | BinOp::Implies | BinOp::Match => return None,
+        // `&&`, `||`, `=~` and `..` are not arithmetic; the caller lowers them before this.
+        BinOp::And | BinOp::Or | BinOp::Implies | BinOp::Range | BinOp::Match => return None,
     })
 }
 
@@ -11393,6 +11499,10 @@ use vyrn_frontend::trap::REGION_MAX;
 /// words are 468, 472 and 476); the emitter writes only this word, to route the next `String`
 /// allocation to the open region's arena. See [`Fn_::arena_route`] and `std/runtime.vyrn`.
 const ARENA_ON: u32 = 476;
+
+/// Offset from `heapBase()` of the distance a moved value's blocks lie from the addresses it
+/// names ([`Dup::Moved`]): the head of class 1, which no block has.
+const MOVED_BY: u32 = 4;
 
 /// Replace a `String` on the stack with its byte length, an `i64`.
 fn str_len(b: &mut Frame) {
@@ -13235,9 +13345,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 Some(Spec::HostWait(ret)) => Ok(ret.clone()),
                 Some(Spec::Resumes) => Ok(INT32),
                 Some(Spec::Joins) => Ok(Type::string()),
-                Some(Spec::Tasks) => at
+                Some(Spec::Tasks | Spec::Blocks) => at
                     .clone()
-                    .ok_or_else(|| defect("a task's block the checker did not type", line)),
+                    .ok_or_else(|| defect("a block the checker did not type", line)),
                 Some(Spec::Logs) if callee == "logger" => Ok(Type::Logger),
                 Some(Spec::Logs) => Ok(Type::Unit),
                 // [`Fn_::lanes`] types a lane builtin as it emits; the row carries the
@@ -13446,7 +13556,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             "task$taskLeave" => return Ok(Type::Unit),
             _ => {}
         }
-        let ret = match callee {
+        match callee {
             "task$taskFree" => {
                 self.core_arg(m, b, callee, args, 1, Some(&Type::Bool), line)?;
                 b.ins(&Instruction::If(BlockType::Empty));
@@ -13459,39 +13569,58 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 self.rel_at(m, b, a, &t, line)?;
                 self.depth -= 1;
                 b.ins(&Instruction::End);
-                None
             }
-            _ => match self.cx.repr(&t, line)? {
-                Repr::Unit => None,
-                Repr::Scalar(v) => {
-                    let x = b.local(v);
-                    b.ins(&Instruction::LocalGet(blk))
-                        .ins(&self.cx.load(&t, at))
-                        .ins(&Instruction::LocalSet(x));
-                    Some(Place::Local(x))
-                }
-                Repr::Agg(l) => {
-                    let (dest, used) = match hint {
-                        Some((d, h)) if self.cx.shape(&h) == self.cx.shape(&t) => (d, true),
-                        _ => (Dest::Slot(b.alloc(l.size, l.align)), false),
-                    };
-                    dest.addr(b, 0);
-                    b.ins(&Instruction::LocalGet(blk))
-                        .ins(&Instruction::I32Const(at as i32))
-                        .ins(&Instruction::I32Add);
-                    b.copy(l.size);
-                    self.dest_used = used;
-                    Some(match dest {
-                        Dest::Slot(off) => Place::Slot(off),
-                        d => {
-                            let a = b.local(ValType::I32);
-                            d.addr(b, 0);
-                            b.ins(&Instruction::LocalSet(a));
-                            Place::Local(a)
-                        }
-                    })
-                }
-            },
+            _ => {
+                self.block_take(b, blk, at, &t, hint, line)?;
+                return Ok(t.clone());
+            }
+        }
+        b.ins(&Instruction::LocalGet(blk))
+            .ins(&Instruction::Call(self.cx.rt.free));
+        Ok(Type::Unit)
+    }
+
+    /// Moves the `t` at `blk + at` out of its block, into `hint`'s storage where it holds the
+    /// type, and frees the block.
+    fn block_take(
+        &mut self,
+        b: &mut Frame,
+        blk: u32,
+        at: u32,
+        t: &Type,
+        hint: Option<(Dest, Type)>,
+        line: usize,
+    ) -> Result<(), String> {
+        let ret = match self.cx.repr(t, line)? {
+            Repr::Unit => None,
+            Repr::Scalar(v) => {
+                let x = b.local(v);
+                b.ins(&Instruction::LocalGet(blk))
+                    .ins(&self.cx.load(t, at))
+                    .ins(&Instruction::LocalSet(x));
+                Some(Place::Local(x))
+            }
+            Repr::Agg(l) => {
+                let (dest, used) = match hint {
+                    Some((d, h)) if self.cx.shape(&h) == self.cx.shape(t) => (d, true),
+                    _ => (Dest::Slot(b.alloc(l.size, l.align)), false),
+                };
+                dest.addr(b, 0);
+                b.ins(&Instruction::LocalGet(blk))
+                    .ins(&Instruction::I32Const(at as i32))
+                    .ins(&Instruction::I32Add);
+                b.copy(l.size);
+                self.dest_used = used;
+                Some(match dest {
+                    Dest::Slot(off) => Place::Slot(off),
+                    d => {
+                        let a = b.local(ValType::I32);
+                        d.addr(b, 0);
+                        b.ins(&Instruction::LocalSet(a));
+                        Place::Local(a)
+                    }
+                })
+            }
         };
         b.ins(&Instruction::LocalGet(blk))
             .ins(&Instruction::Call(self.cx.rt.free));
@@ -13504,10 +13633,72 @@ impl<'a, 'p> Fn_<'a, 'p> {
             }
             None => {}
         }
-        Ok(match callee {
-            "task$taskFree" => Type::Unit,
-            _ => t.clone(),
-        })
+        Ok(())
+    }
+
+    /// `std/par`'s blocks: `blockFor(like)` is a fresh block with room for the
+    /// value `like` may hold, `blockPut(at, x)`
+    /// moves `x` into one, and `blockMoved(at, by)` is the value of the block at `at`, which
+    /// another instance filled at `at - by` and whose every block lies `by` bytes past the
+    /// address it names. The value owns its blocks; the one at `at` is freed.
+    #[allow(clippy::too_many_arguments)]
+    fn block_op(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        callee: &str,
+        args: &[(Val, Capability)],
+        ret: Option<&Type>,
+        hint: Option<(Dest, Type)>,
+        line: usize,
+    ) -> Result<Type, String> {
+        if callee == "blockFor" {
+            let t = self.core_arg(m, b, callee, args, 0, None, line)?;
+            let size = self.cx.layout(&t, line)?.size;
+            b.ins(&Instruction::Drop);
+            b.ins(&Instruction::I64Const(size as i64))
+                .ins(&Instruction::Call(self.cx.rt.malloc));
+            return Ok(INT32);
+        }
+        let blk = b.local(ValType::I32);
+        if callee == "blockPut" {
+            self.core_arg(m, b, callee, args, 0, Some(&INT32), line)?;
+            b.ins(&Instruction::LocalSet(blk));
+            let t = self.core_arg(m, b, callee, args, 1, None, line)?;
+            let v = match self.cx.repr(&t, line)? {
+                Repr::Unit => return Ok(Type::Unit),
+                Repr::Scalar(v) => Some(v),
+                Repr::Agg(_) => None,
+            };
+            let x = b.local(v.unwrap_or(ValType::I32));
+            b.ins(&Instruction::LocalSet(x))
+                .ins(&Instruction::LocalGet(blk))
+                .ins(&Instruction::LocalGet(x));
+            match v {
+                Some(_) => {
+                    b.ins(&self.cx.store(&t, 0));
+                }
+                None => {
+                    b.copy(self.cx.layout(&t, line)?.size);
+                }
+            }
+            return Ok(Type::Unit);
+        }
+        let Some(t) = ret.map(|t| self.cx.sub(t).into_owned()) else {
+            return internal("a moved block the checker did not type", line);
+        };
+        b.ins(&Instruction::I32Const((STATICS_LIMIT + MOVED_BY) as i32));
+        self.core_arg(m, b, callee, args, 1, Some(&INT32), line)?;
+        b.ins(&Instruction::I32Store(word()));
+        self.core_arg(m, b, callee, args, 0, Some(&INT32), line)?;
+        b.ins(&Instruction::LocalSet(blk));
+        self.arrived(b, blk);
+        self.dup = Dup::Moved;
+        let walked = self.copy_at(m, b, blk, &t, line);
+        self.dup = Dup::Fresh;
+        walked?;
+        self.block_take(b, blk, 0, &t, hint, line)?;
+        Ok(t)
     }
 
     /// [`Fn_::core_call`] with every argument a value.
@@ -13762,6 +13953,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             Some(Spec::Pulls) => return internal("a pull apart from its loop head", line),
             Some(Spec::HostWait(_)) => return self.host_wait(m, b, callee, args, line),
             Some(Spec::Tasks) => return self.task_op(m, b, callee, args, hint, line),
+            Some(Spec::Blocks) => return self.block_op(m, b, callee, args, ret, hint, line),
             Some(Spec::Joins) => return self.str_join(m, b, args, line),
             // The step of a task the run queue resumes: a call of the root dispatcher.
             Some(Spec::Resumes) => {
@@ -16650,8 +16842,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
                             Some(Spec::Builds) => ret
                                 .as_ref()
                                 .is_some_and(|t| matches!(self.cx.repr(t, 0), Ok(Repr::Agg(_)))),
-                            // `taskTake` of a layout copies it into the destination.
-                            Some(Spec::Tasks) => ret
+                            // `taskTake` and `blockMoved` of a layout copy it into the
+                            // destination.
+                            Some(Spec::Tasks | Spec::Blocks) => ret
                                 .as_ref()
                                 .is_some_and(|t| matches!(self.cx.repr(t, 0), Ok(Repr::Agg(_)))),
                             // `x.copy()` of a layout: [`Fn_::copy_stack`] builds
@@ -16864,8 +17057,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
 
     /// The first name the statement `s` reads, which is the only one the
     /// operand stack can be carrying for it. None for an aggregate call, a
-    /// variant and a store into a place, whose destination goes on the stack
-    /// before their parts, for a quote, whose first push is a part's pointer
+    /// variant, a closure and a store into a place, whose destination goes on
+    /// the stack before their parts, for a quote, whose first push is a part's pointer
     /// or a hole's tag, and for a call through a stored value, whose value goes
     /// there first.
     fn core_first_read(&self, s: Option<&St>) -> Option<Name> {
@@ -16881,6 +17074,10 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 if self.core_ctor(rhs)
                     || self.core_agg_call(rhs)
                     || self.core_rebuild(rhs)
+                    || matches!(
+                        rhs,
+                        Rhs::Prim(Op::Closure(_), ..) | Rhs::Make(Ctor::Closure(_), _)
+                    )
                     || matches!(rhs, Rhs::Call { callee, kind, args, .. }
                         if self.core_removes( callee, *kind, args).is_some()
                             || callee == vyrn_frontend::ast::QUOTE) =>
@@ -16953,6 +17150,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 | Spec::Resumes
                 | Spec::Joins
                 | Spec::Tasks
+                | Spec::Blocks
                 | Spec::Logs
                 | Spec::Traps,
             ) => true,
@@ -17325,6 +17523,7 @@ fn instance_shell(f: &Function, subst: &HashMap<String, Bound>) -> Function {
             line: p.line,
             col: p.col,
             clause: p.clause.clone(),
+            effects: None,
         });
     }
     // A shared constant is a hidden `Int64` after the written parameters,
@@ -17338,6 +17537,7 @@ fn instance_shell(f: &Function, subst: &HashMap<String, Bound>) -> Function {
             line: f.line,
             col: 0,
             clause: None,
+            effects: None,
         });
     }
     sf.ret = ftypes::substitute(&f.ret, subst);
@@ -17393,6 +17593,7 @@ fn ho_shell(
                 line: p.line,
                 col: p.col,
                 clause: p.clause.clone(),
+                effects: None,
             });
             continue;
         }
@@ -17655,7 +17856,9 @@ mod tests {
             higher_order: HashMap::new(),
             skipped: std::collections::HashSet::new(),
             mem: HashMap::new(),
+            host: HashMap::new(),
             fnval_copy: 0,
+            fnval_move: 0,
             fnval_free: 0,
             globals: HashMap::new(),
             aliasing: std::collections::HashSet::new(),

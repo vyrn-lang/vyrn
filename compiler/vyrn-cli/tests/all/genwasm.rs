@@ -508,6 +508,49 @@ fn a_generator_may_import_one_that_takes_an_integer() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A generator no import runs may name a local as std/logic names a function:
+/// the load parses a logic module's bodies and gives none.
+#[test]
+fn an_unrun_generator_spells_a_name_of_the_logic() {
+    let dir = common::scratch("genwasm_logic_name");
+    let made = "export gen fn twice(names: Array<String>) -> Code {
+    let mut both = names.copy()
+    both.push(\"b\")
+    return vyrn\"\"
+}
+
+export fn half() -> Int64 {
+    return 1
+}
+";
+    let main = "import { half } from \"./made\"
+import { Nat } from \"std/logic\"
+import { print } from \"std/io\"
+
+theorem plusZero(n: Nat) where n + 0 == n {
+    ring
+}
+
+fn main() -> Int64 {
+    print(half())
+    return 0
+}
+";
+    std::fs::write(dir.join("made.vyrn"), made).unwrap();
+    std::fs::write(dir.join("main.vyrn"), main).unwrap();
+    let ran = common::vyrn()
+        .arg("run")
+        .arg(dir.join("main.vyrn"))
+        .output();
+    let ran = ran.expect("vyrn runs");
+    assert_eq!(
+        common::norm(&ran.stdout),
+        "1\n",
+        "{}",
+        common::norm(&ran.stderr)
+    );
+}
+
 /// Fuel metering: without it a runaway generator hangs the editor. A
 /// regression shows as a hang.
 #[test]

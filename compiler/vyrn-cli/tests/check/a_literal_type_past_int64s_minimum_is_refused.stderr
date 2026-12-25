@@ -1,0 +1,2 @@
+a_literal_type_past_int64s_minimum_is_refused.vyrn:1:0: integer literal out of range: -9223372036854775809
+a_literal_type_past_int64s_minimum_is_refused.vyrn:2:0: integer literal out of range: -9223372036854775809

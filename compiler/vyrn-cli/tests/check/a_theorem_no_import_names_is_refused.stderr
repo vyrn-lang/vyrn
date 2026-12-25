@@ -1,0 +1,2 @@
+a_theorem_no_import_names_is_refused.vyrn:6:9: theorem `unnamed` is not proved: theorem `swap` is defined in `./a_theorem_is_cited_by_the_name_its_import_binds_lib` but not imported here: add it to an `import { .. } from` list, at the goal `a: Nat, b: Nat |- a + b == b + a`
+a_theorem_no_import_names_is_refused.vyrn:10:9: theorem `private` is not proved: `doubled` exists in `./a_theorem_is_cited_by_the_name_its_import_binds_lib` but is not exported: add `export` to its declaration, at the goal `n: Nat |- n + n == 2 * n`

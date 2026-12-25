@@ -1,0 +1,11 @@
+// `1` is a type with one value. `dbl` over it answers a `1`, so its sum, `2`,
+// is checked against the type and traps.
+fn dbl<T: Num>(x: T) -> T {
+    return x + x
+}
+
+fn main() -> Int64 {
+    let one: 1 = 1
+    let two = dbl(one)
+    return Int64(two)
+}

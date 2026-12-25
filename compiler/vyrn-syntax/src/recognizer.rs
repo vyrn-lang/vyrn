@@ -23,6 +23,7 @@ use crate::{At, Builtin, Embed, Grammar, HoleSrc, Level, Recover, RuleId, Throw,
 const TERMINALS: &[(&str, &str)] = &[
     ("ident", "Tok::Ident(_)"),
     ("int", "Tok::Int(0..)"),
+    ("whole", "Tok::Int(_)"),
     ("number", "Tok::Int(_) | Tok::Float(_)"),
     ("plainStr", "Tok::Str(_)"),
     ("byte", "Tok::Byte(_)"),

@@ -1,0 +1,21 @@
+type Bit = enum { Off, On }
+type Word = enum { Bits(Bit, Bit, Bit, Bit, Bit, Bit, Bit, Bit, Bit, Bit, Bit), Gap }
+
+// Eleven payloads of two variants, and the arm below them.
+fn counted(w: Word) -> Int64 {
+    return match w {
+        Bits(Off | On, Off | On, Off | On, Off | On, Off | On, Off | On, Off | On, Off | On, Off | On, Off | On, Off | On) => 1,
+        Gap => 0,
+    }
+}
+
+// The body is written at each of its 64 cases, and holds 65.
+fn nested(w: Word) -> Int64 {
+    return match w {
+        Bits(Off | On, Off | On, Off | On, Off | On, Off | On, Off | On, _, _, _, _, _) => match w {
+            Bits(Off | On, Off | On, Off | On, Off | On, Off | On, Off | On, _, _, _, _, _) => 1,
+            Gap => 0,
+        },
+        Gap => 0,
+    }
+}
