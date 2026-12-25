@@ -1860,7 +1860,13 @@ pub fn load_with_origins(
                 p.seen = seen;
                 p
             });
-            (linked, origins, warnings, graph, pending)
+            match linked {
+                Ok(p) => (Ok(p), origins, warnings, graph, pending),
+                Err(diags) => {
+                    let (diags, origins) = failed(diags, origins);
+                    (Err(diags), origins, warnings, graph, pending)
+                }
+            }
         }
     }
 }
