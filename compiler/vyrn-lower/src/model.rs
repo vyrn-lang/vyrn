@@ -2135,12 +2135,39 @@ pub fn removed(
 ) -> Result<Vec<Stmt>, Unfit> {
     let contract = contract.map(|c| Contract { oblige: false, ..c });
     let whole = contract.is_some();
-    let ss = model_of(body, slots, &std::cell::Cell::new(true), mode, contract)?;
-    let ss = match whole {
-        true => to_its_goals(body, ss),
-        false => ss,
-    };
+    let mut ss = model_of(body, slots, &std::cell::Cell::new(true), mode, contract)?;
+    if whole {
+        // What no value decides is shown before the first row, so no path to
+        // it is walked.
+        let mut fixed = Vec::new();
+        take_fixed(&mut ss, &mut fixed);
+        ss.splice(0..0, fixed);
+        ss = to_its_goals(body, ss);
+    }
     Ok(sliced(ss, slots.test, true))
+}
+
+/// Moves each check of `ss` over literals alone, a shift by a number, into
+/// `out`, one of each.
+fn take_fixed(ss: &mut Vec<Stmt>, out: &mut Vec<Stmt>) {
+    ss.retain_mut(|s| {
+        match s {
+            Stmt::Check(ps, ..) if !ps.is_empty() && ps.iter().all(|p| p.ts.is_empty()) => {
+                let check = std::mem::replace(s, Stmt::Trap);
+                if !out.contains(&check) {
+                    out.push(check);
+                }
+                return false;
+            }
+            Stmt::Block(b) | Stmt::Loop { body: b, .. } => take_fixed(b, out),
+            Stmt::Ite(_, a, b) => {
+                take_fixed(a, out);
+                take_fixed(b, out);
+            }
+            _ => {}
+        }
+        true
+    });
 }
 
 /// `ss`, the model of `body`, [`ended`] where nothing asks of its result.
@@ -2206,27 +2233,17 @@ fn jumps(ss: &[Stmt]) -> bool {
     })
 }
 
-/// Whether a row of `ss` has a goal: a check that states something, a loop's
-/// clause, or an operation that must fit.
+/// Whether a row of `ss` has a goal: a check that states something or a loop's
+/// clause. An operation past its width wraps and stops no run, so that it fits
+/// is a goal only where a check after it reads its value.
 fn asks(ss: &[Stmt]) -> bool {
-    fn fits(e: &Ex) -> bool {
-        match e {
-            Ex::Fit(_, _, e) => !matches!(**e, Ex::Call(..)),
-            Ex::Get(_, e) | Ex::Div(e, _) => fits(e),
-            Ex::Rel(_, a, b) => fits(a) || fits(b),
-            Ex::Op(_, es) => es.iter().any(fits),
-            Ex::Var(_) | Ex::Lit(_) | Ex::Len(_) | Ex::Call(..) => false,
-        }
-    }
     ss.iter().any(|s| match s {
         Stmt::Check(ps, ..) => !ps.is_empty(),
         Stmt::Loop {
             inv, quants, body, ..
         } => !quants.is_empty() || !inv.iter().all(Poly::of_a_length) || asks(body),
-        Stmt::Ite(e, a, b) => fits(e) || asks(a) || asks(b),
+        Stmt::Ite(_, a, b) => asks(a) || asks(b),
         Stmt::Block(b) => asks(b),
-        Stmt::Set(_, e) | Stmt::Push(_, e) | Stmt::Ret(e) => fits(e),
-        Stmt::Store(_, i, v) => fits(i) || fits(v),
         _ => false,
     })
 }
@@ -2347,6 +2364,18 @@ fn constant(e: &Ex) -> Option<i128> {
             }
         }
         _ => None,
+    }
+}
+
+/// The model `row` of a check a build runs: what it checks holds past it, in
+/// each branch of the model's own test.
+fn assumed_past(row: Stmt) -> Stmt {
+    let each = |b: Vec<Stmt>| b.into_iter().map(assumed_past).collect();
+    match row {
+        Stmt::Check(ps, ..) => Stmt::Assume(ps, Vec::new()),
+        Stmt::Block(b) => Stmt::Block(each(b)),
+        Stmt::Ite(c, a, b) => Stmt::Ite(c, each(a), each(b)),
+        row => row,
     }
 }
 
@@ -2955,6 +2984,31 @@ fn field_path(p: &Place) -> Option<String> {
         Place::Field(b, f) => Some(format!("{}{f}.", field_path(b)?)),
         _ => None,
     }
+}
+
+/// That each array `ss` pushes to is no longer than [`LENGTHS`], those in its
+/// loops too where `within`.
+fn grown(ss: &[Stmt], within: bool) -> Vec<Poly> {
+    let mut out = Vec::new();
+    for s in ss {
+        match s {
+            Stmt::Push(a, _) => out.extend(len_at(*a).map(|n| Poly::var(n, -1).shift(LENGTHS))),
+            Stmt::Block(b) => out.extend(grown(b, within)),
+            Stmt::Ite(_, a, b) if within => {
+                out.extend([grown(a, within), grown(b, within)].concat())
+            }
+            Stmt::Loop { body, .. } if within => out.extend(grown(body, within)),
+            _ => {}
+        }
+    }
+    let mut kept: Vec<Poly> = Vec::new();
+    out.retain(|p| {
+        !kept.contains(p) && {
+            kept.push(p.clone());
+            true
+        }
+    });
+    out
 }
 
 /// `len a = x`, as pairs `0 <= p`: array `a` has as many elements as slot
@@ -4472,9 +4526,7 @@ impl Arrays<'_> {
             (Calc::Add | Calc::Sub, [a, b]) if self.mode == Mode::WrapsAll => {
                 return Some(self.summed(x, e, *op == Calc::Add, a, b, every));
             }
-            (Calc::Mul, [a, Ex::Lit(c)] | [Ex::Lit(c), a])
-                if self.mode == Mode::WrapsAll && *c > 0 =>
-            {
+            (Calc::Mul, [a, Ex::Lit(c)] | [Ex::Lit(c), a]) if *c > 0 => {
                 let within = [
                     (Ex::Lit(-(-lo).div_euclid(*c)), a.clone()),
                     (a.clone(), Ex::Lit(hi.div_euclid(*c))),
@@ -6115,10 +6167,8 @@ impl Arrays<'_> {
                 }
             };
             let row = match (row, s) {
-                (Some(Stmt::Check(ps, ..)), St::Check(c))
-                    if self.kept && c.runs() || self.obliges() =>
-                {
-                    Some(Stmt::Assume(ps, Vec::new()))
+                (Some(row), St::Check(c)) if self.kept && c.runs() || self.obliges() => {
+                    Some(assumed_past(row))
                 }
                 (row, _) => row,
             };
@@ -6139,6 +6189,7 @@ impl Arrays<'_> {
                     let kept = (0..self.body.names.len()).flat_map(|x| self.invariant(x));
                     let (plain, every) = Quant::split(kept.collect(), self.slots.bound());
                     heads.extend(plain);
+                    heads.extend(grown(&body, true));
                     elems.extend(every);
                     // The elements a slot's length has stay as many.
                     for a in self.fields.iter().chain(&self.fresh) {
@@ -6159,7 +6210,13 @@ impl Arrays<'_> {
             out.extend(before);
             if let Some(s) = row {
                 self.track(&s);
+                let grown = match self.kept && self.contract.is_some() {
+                    true => grown(std::slice::from_ref(&s), false),
+                    false => Vec::new(),
+                };
                 out.push(s);
+                // The allocation of a longer array ends the run.
+                out.extend((!grown.is_empty()).then(|| Stmt::Assume(grown, Vec::new())));
             }
             out.extend(self.ruled(s));
             out.extend(self.elems_after(s));
