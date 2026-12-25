@@ -199,6 +199,143 @@ fn union_decl(name: String, members: Vec<Type>, types: &dyn Decls) -> TypeDecl {
     refinement(name, base, predicate, members)
 }
 
+crate::body_scope_descent!(RecordVisit, record_block, record_stmt, record_expr, mut);
+
+/// One declared record's fields in order, each with the literal its type is,
+/// where it is one: such a field has one value, so a construction leaves it out.
+type Shape = Vec<(String, Option<Literal>)>;
+
+/// Rewrites each construction of a declared record to its [`Expr::StructLit`]
+/// at each site the visitor reaches.
+struct RecordForms {
+    shapes: HashMap<String, Shape>,
+    fresh: Numbering,
+}
+
+impl RecordForms {
+    fn function(&mut self, f: &mut Function) {
+        let mut locals = (f.params.iter())
+            .filter(|p| self.shapes.contains_key(p.name.as_str()))
+            .map(|p| p.name.to_string())
+            .collect();
+        if let Some(b) = f.body.written_mut() {
+            record_block(b, &mut locals, self);
+        }
+    }
+}
+
+impl RecordVisit for RecordForms {
+    fn shadows(&self, name: &str) -> bool {
+        self.shapes.contains_key(name)
+    }
+
+    fn expr(&mut self, e: &mut Expr, locals: &HashSet<String>) -> bool {
+        let name = match e {
+            Expr::Call {
+                form: crate::ast::CallForm::Plain,
+                mark: crate::ast::Mark::Plain,
+                name,
+                type_args,
+                ..
+            } if type_args.is_empty() => name,
+            Expr::Var { name, .. } | Expr::StructLit { name, .. } => name,
+            _ => return true,
+        };
+        let Some(shape) = self.shapes.get(name).filter(|_| !locals.contains(name)) else {
+            return true;
+        };
+        let open = || shape.iter().filter(|(_, l)| l.is_none());
+        let fits = match e {
+            Expr::Call { args, .. } => args.len() == open().count(),
+            Expr::Var { .. } => open().next().is_none(),
+            _ => true,
+        };
+        if !fits {
+            return true;
+        }
+        let (id, name, line, mut fields) = match std::mem::replace(e, Expr::int(0)) {
+            Expr::Call {
+                id,
+                name,
+                args,
+                line,
+                ..
+            } => {
+                let names = open().map(|(f, _)| f.clone());
+                (id, name, line, names.zip(args).collect())
+            }
+            Expr::Var { id, name, line } => (id, name, line, Vec::new()),
+            Expr::StructLit {
+                id,
+                name,
+                fields,
+                line,
+            } => (id, name, line, fields),
+            _ => unreachable!("matched above"),
+        };
+        for (f, l) in shape {
+            if let Some(l) = l.as_ref().filter(|_| !fields.iter().any(|(g, _)| g == f)) {
+                let mut value = l.expr();
+                self.fresh.expr(&mut value);
+                fields.push((f.clone(), value));
+            }
+        }
+        *e = Expr::StructLit {
+            id,
+            name,
+            fields,
+            line,
+        };
+        true
+    }
+}
+
+/// Writes each record built by position, `Some(n)` for `type Some<T> = { value:
+/// T }`, and each record built by its name alone, `None` for `type None = {}`,
+/// as the literal it stands for, and fills in each field whose type is a
+/// literal. A call whose count of values is another stays for the checker to
+/// refuse.
+fn record_forms(program: &mut Program) {
+    let literal = |t: &Type| match t {
+        Type::Literal(l) => Some((**l).clone()),
+        Type::Named(n) => (program.type_decls.iter().rev())
+            .find(|d| d.name == n.as_str())
+            .and_then(|d| match &d.base {
+                Type::Literal(l) if d.predicate.is_none() => Some((**l).clone()),
+                _ => None,
+            }),
+        _ => None,
+    };
+    let shapes: HashMap<String, Shape> = (program.type_decls.iter())
+        .filter_map(|d| match &d.base {
+            Type::Record(fs) => Some((d, fs)),
+            _ => None,
+        })
+        .map(|(d, fs)| {
+            let shape = fs.iter().map(|f| (f.name.clone(), literal(&f.ty)));
+            (d.name.clone(), shape.collect())
+        })
+        .collect();
+    let mut forms = RecordForms {
+        shapes,
+        fresh: Numbering::unit(program.units),
+    };
+    program.functions.iter_mut().for_each(|f| forms.function(f));
+    for imp in &mut program.impls {
+        let bodies = imp.methods.iter_mut().chain(imp.places.iter_mut());
+        bodies.for_each(|f| forms.function(f));
+    }
+    let blocks = program.tests.iter_mut().map(|t| &mut t.body);
+    for b in blocks.chain(program.benches.iter_mut().map(|b| &mut b.body)) {
+        record_block(b, &mut HashSet::new(), &mut forms);
+    }
+    let bare = program.globals.iter_mut().map(|g| &mut g.init);
+    for e in bare.chain((program.type_decls.iter_mut()).filter_map(|d| d.predicate.as_mut())) {
+        record_expr(e, &HashSet::new(), &mut forms);
+    }
+    program.units += 1;
+}
+
 /// Makes each literal type and each union `program` writes a validated type
 /// before the checker runs, so every pass checks it as one: `"GET"` becomes
 /// the name of a declaration [`literal_decl`] writes and `Port | Age` of one
@@ -501,7 +638,8 @@ fn applied(t: &mut Type, named: &HashSet<String>) {
 }
 
 /// Runs the rewrites the checker reads the written program through, in
-/// order: kinds, module constants, defaults, value types, then unions.
+/// order: kinds, module constants, defaults, value types, records by position,
+/// then unions.
 /// Returns the value types it refuses, by line, which the check reports
 /// before its own.
 pub fn before_check(program: &mut Program) -> Vec<crate::diagnostics::Diagnostic> {
@@ -511,6 +649,7 @@ pub fn before_check(program: &mut Program) -> Vec<crate::diagnostics::Diagnostic
     fill_defaults(program);
     value_ctors(program);
     let refused = erase_values(program);
+    record_forms(program);
     name_unions(program);
     measures(program);
     derive_members(program);

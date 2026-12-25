@@ -6181,6 +6181,25 @@ impl<'a> Checker<'a> {
         crate::types::canonical_union(&[a.clone(), b.clone()], self).ok()
     }
 
+    /// The refusal of `name(..)` with `got` values, where no function has the
+    /// name. A record is built from a value for each field whose type is no
+    /// literal; a call with that many is [`crate::ctor`]'s to rewrite.
+    fn built_from(&self, name: &str, got: usize, line: usize) -> Diagnostic {
+        let Some(Type::Record(fields)) = self.decl(name).map(|d| &d.base) else {
+            return cerr!(line, UnknownFunction, name = DeclName(name));
+        };
+        let one_value = |t: &Type| {
+            let Type::Named(n) = t else { return false };
+            (self.decl(n)).is_some_and(|d| {
+                let pred = d.predicate.as_ref();
+                pred.and_then(|p| crate::types::predicate_literals(p, &d.base))
+                    .is_some_and(|ls| ls.len() == 1)
+            })
+        };
+        let want = fields.iter().filter(|f| !one_value(&f.ty)).count();
+        cerr!(line, CallArity, shown = DeclName(name), want, got)
+    }
+
     /// The type of the operand `e` beside one of type `other`: a literal
     /// takes `other` where it is sized or has a `FromNat` impl.
     fn literal(
@@ -7955,7 +7974,7 @@ impl<'a> Checker<'a> {
         let (params, ret) = match (self.sig(name), &seeded_sig) {
             (Some(sig), _) => sig,
             (None, Some((params, ret))) => (params.as_slice(), *ret),
-            (None, None) => return Err(cerr!(line, UnknownFunction, name = DeclName(name))),
+            (None, None) => return Err(self.built_from(name, args.len(), line)),
         };
         let seeded_generics = seeded.map(|f| &f.type_params).filter(|tps| !tps.is_empty());
         let seeded_caps = seeded.map(|f| {

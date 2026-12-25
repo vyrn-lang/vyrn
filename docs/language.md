@@ -218,6 +218,7 @@ next.age = next.age + 1
 
 - Compatibility is by shape. A value with more fields fits where fewer are wanted, with no cast; two record types with the same fields are interchangeable. Width applies at the top of a value only: a record inside an array, an `Option`, `Result` or enum payload, a `Map`, a function type or another record's field must have the same fields as the one expected. Copy explicitly, for example with `xs.map(..)`.
 - A type argument counts even where no field mentions it: a `Handle<Order>` is no `Handle<Person>`, at the top of a value or inside one, as in `Array<Handle<Order>>`. Two arguments with the same fields are interchangeable, so the brand is the argument's shape. A record type with the same fields and no argument fits in either direction, which is how `Handle { .. }` builds a handle of any brand.
+- A record is built by position too: `User("Ada", 36)` is `User { name: "Ada", age: 36 }`, and `Nil` alone builds `type Nil = {}`. A field whose type is one literal, as `kind` is in `type Circle = { kind: "circle", r: Int64 }`, has one value, so either form leaves it out: `Circle(2)`, `Circle { r: 2 }`. A variable of the type's name hides it.
 - A field of a `mut` binding is assigned in place.
 - `Omit<T, f, ..>`, `Pick<T, f, ..>`, `Merge<A, B>` (B wins a conflict) and `Partial<T>` (every field an `Option`) derive record types at compile time.
 - `==` and `!=` work on scalars and `String` only. Comparing two records or two enum values is refused; compare fields or `match`.

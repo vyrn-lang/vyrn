@@ -3212,16 +3212,7 @@ impl<'a> Elab<'a> {
                             .ok_or_else(|| format!("`{name}` needs its field `{}`", f.name))
                     })
                     .collect::<Res<Vec<_>>>()?;
-                let ind = self.declare(d)?;
-                let mk = self.variants(ind)?[0].0;
-                let ls = self
-                    .env
-                    .get(mk)
-                    .map(|c| c.params.to_vec())
-                    .unwrap_or_default();
-                let st = &mut self.env.store;
-                let ls: Vec<LevelId> = ls.iter().map(|u| st.param(*u)).collect();
-                let head = st.cnst(mk, &ls);
+                let (head, _) = self.ctor(name)?;
                 self.instance(name, head, d.type_params.len(), &args, want, scope)
             }
             Expr::Forall { var, ty, body, .. } => {
@@ -3547,14 +3538,16 @@ impl<'a> Elab<'a> {
         }
     }
 
-    /// The constructor `name` of a logic-only enum, at its own universe
-    /// parameters, and how many parameters of its type it takes first.
+    /// The constructor `name`: a variant, or the one of the record `name`, at
+    /// its own universe parameters, and how many parameters of its type it takes first.
     fn ctor(&mut self, name: &str) -> Res<(ExprId, usize)> {
+        let record = |d: &&ast::TypeDecl| d.name == name && matches!(d.base, Type::Record(_));
         let d = (self.with_variant(name))
+            .or_else(|| self.decls().find(record))
             .ok_or_else(|| format!("`{name}` names no logic function or constructor"))?;
         let ind = self.declare(d)?;
         let n = (self.variants(ind)?.into_iter())
-            .find(|(_, v)| v == name)
+            .find(|(_, v)| !d.is_enum || v == name)
             .map(|p| p.0)
             .ok_or_else(|| format!("`{name}` is no variant of `{}`", d.name))?;
         let k = self.env.store.show_name(n);
