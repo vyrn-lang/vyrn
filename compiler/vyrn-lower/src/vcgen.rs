@@ -330,26 +330,44 @@ fn eliminated(hs: &[Poly], g: &Poly, reach: Reach) -> Option<(i128, PCert)> {
             .filter(|m| m.len() > 1)
             .cloned()
             .collect();
-        let mut products: Vec<(Vec<usize>, Poly)> = Vec::new();
-        for (a, &i) in small.iter().enumerate() {
-            for &j in &small[a..] {
-                if let Some(p) = hs[i].mul(&hs[j]).filter(|p| !p.linear()) {
-                    products.push((vec![i, j], p));
-                }
+        // Which premises name each local: a product has the monomial `x * y`
+        // only where one factor names `x` and the other `y`, so the rest are
+        // never multiplied out.
+        let mut naming: std::collections::BTreeMap<usize, Vec<usize>> = Default::default();
+        for &i in &small {
+            for m in hs[i].ts.keys() {
+                naming.entry(m[0]).or_default().push(i);
             }
         }
-        loop {
-            let (kept, rest): (Vec<_>, Vec<_>) = products
+        let mut taken = std::collections::BTreeSet::new();
+        let mut fresh: Vec<Vec<usize>> = wanted.iter().cloned().collect();
+        while !fresh.is_empty() {
+            let mut pairs = std::collections::BTreeSet::new();
+            for m in &fresh {
+                let &[x, y] = &m[..] else { continue };
+                let (Some(xs), Some(ys)) = (naming.get(&x), naming.get(&y)) else {
+                    continue;
+                };
+                for &i in xs {
+                    pairs.extend(ys.iter().map(|&j| (i.min(j), i.max(j))));
+                }
+            }
+            let kept: Vec<((usize, usize), Poly)> = pairs
                 .into_iter()
-                .partition(|(_, p)| p.ts.keys().any(|m| m.len() > 1 && wanted.contains(m)));
-            if kept.is_empty() {
-                break;
+                .filter(|at| !taken.contains(at))
+                .filter_map(|(i, j)| Some(((i, j), hs[i].mul(&hs[j])?)))
+                .filter(|(_, p)| p.ts.keys().any(|m| m.len() > 1 && wanted.contains(m)))
+                .collect();
+            fresh.clear();
+            for ((i, j), p) in kept {
+                for m in p.ts.keys().filter(|m| m.len() > 1) {
+                    if wanted.insert(m.clone()) {
+                        fresh.push(m.clone());
+                    }
+                }
+                taken.insert((i, j));
+                ps.push((vec![i, j], p));
             }
-            for (_, p) in &kept {
-                wanted.extend(p.ts.keys().filter(|m| m.len() > 1).cloned());
-            }
-            ps.extend(kept);
-            products = rest;
         }
     }
     combine(&ps, g)
