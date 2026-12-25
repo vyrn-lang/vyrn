@@ -108,6 +108,20 @@ fn main() -> Int64 {
 - The output writes no `export`, no annotation and no name its module or another annotation of it declares; each is refused at the annotation. So a module generates in one round, after its imports.
 - A generator reads data annotations through `t.info.annotations`, by name and module.
 
+What Rust writes as an attribute, Vyrn writes as the construct that does the work, and an annotation is only data:
+
+| Rust | Vyrn |
+|---|---|
+| `#[derive(PartialEq, Hash)]` | `impl Eq for T` and `impl Hashable for T` with no body ([Generics and protocols](#generics-and-protocols)) |
+| `#[derive(Serialize, Deserialize)]` | Nothing: `toJson(x)` and `fromJson<T>(s)` read the type |
+| `#[derive(Parser)]` of clap, any derive macro | A generator annotation, such as `@cli` |
+| `#[get("/users")]`, any helper attribute | A data annotation, such as `@Route { .. }` |
+| `#[test]`, `#[bench]` | `test "name" { .. }`, `bench "name" { .. }` |
+| `#[must_use]` | `impl MustUse for T {}`; an unread failure is refused without it |
+| `#[no_mangle] pub extern "C" fn` | `export extern fn` |
+| `#[doc = ".."]` | `///` |
+| `#[inline]`, `#[allow(..)]`, `#[cfg(..)]`, `#[deprecated]` | None |
+
 ## Bindings
 
 `let` binds a value once. `let mut` allows assignment. The type is inferred from the initializer, or written.
@@ -694,6 +708,7 @@ With no `else` the `let` traps: `let Tagged(tag, n) = entry` stops with ``let `T
 
 - `expr?` resolves through `Fallible`: it yields the operand's success payload, or returns its failure from the enclosing function. The function's result type implements `Fallible` too, with a `Failure` the operand's is assignable to, and its `fail` builds the returned value. The failure itself is never converted.
 - `Option` and `Result` implement `Fallible` in `std/option` and `std/result`: `Some` and `Ok` succeed, `None` fails with `Unit` and `Err(e)` with `e`. So `?` on a `Result<T, E>` in a function that returns `Result<U, E>` returns its `Err`, and `?` on an `Option` in a function that returns `Result` is refused. A `Unit` failure has no value to hand on, so it goes only into a result whose failing variant carries nothing.
+- A call whose failure nothing reads is refused. A statement or a `match` arm used as one that yields a `Result`, or a value of any type whose `Fallible` failure is not `Unit`, is written with `?`, matched, or bound to `_` to say it is ignored: `let _ = removeFile(tmp)`. An `Option` carries no failure, so `m.remove(k)` stands alone.
 - `a ?? b` yields `a`'s success payload, or `b`. It works on `Option` and `Result`, and `b` may be `panic(..)`.
 - `panic(msg)`, imported from `std/assert`, ends the program with `error: msg (file:line)` on standard error and exit code 1. It is for a case that cannot happen. Nothing unwinds and nothing catches a panic.
 - A trap (an index out of range, a division by zero, a failed validation) ends the program with `error: <reason>` on standard error and exit code 1. Every engine prints the same bytes.

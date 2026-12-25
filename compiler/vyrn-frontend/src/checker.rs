@@ -5149,7 +5149,13 @@ impl<'a> Checker<'a> {
                 }
                 Ok(())
             }
-            Stmt::Expr(e, _) => self.expr(e, scope, None, Some(ret)).map(|_| ()),
+            Stmt::Expr(e, _) => {
+                let ty = self.expr(e, scope, None, Some(ret))?;
+                match self.failure_of(&ty) {
+                    None | Some(Type::Unit | Type::Never | Type::Err) => Ok(()),
+                    Some(failure) => Err(cerr!(e.line(), FailureUnread, ty, failure)),
+                }
+            }
             Stmt::Region { body, .. } => {
                 self.region_floor.borrow_mut().push(scope.len());
                 self.block(body, ret, scope);

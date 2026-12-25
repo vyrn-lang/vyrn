@@ -508,6 +508,11 @@ rules! {
         "a union's members share one base, but `{a}` is over `{ab}` and `{b}` over `{bb}`";
     RecordWhere {} "a record type cannot have a `where` clause";
     NotRecord { name } "`{name}` does not resolve to a record";
+    FailureUnread { ty, failure }
+        "this `{ty}` may hold a failure of type `{failure}` that nothing reads"
+        fix "`?` after the call, to hand the failure to the caller"
+        fix "`match` or `if let`, to handle it here"
+        fix "`let _ = ..`, to ignore it";
     AnnotationKind { name }
         "`@{name}` names no record type and no `gen fn`: an annotation names an imported one";
     AnnotationLocal { name }

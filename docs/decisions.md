@@ -120,6 +120,7 @@ pull request.
 - Bitwise operators bind tighter than comparison and looser than `+`, so `x & mask == 0` means `(x & mask) == 0`.
 - A shift by the bit width or more, or by a negative amount, traps, and is a compile error when the amount is constant. C's undefined behaviour and x86's masking are both rejected.
 - `%` is truncated remainder on integers only. `a % 0` traps; `INT_MIN % -1` is 0.
+- A value that is dropped as a statement while its `Fallible` failure is not `Unit` is refused, for `Result` and a user's type alike, and `let _ = ..` says it is ignored. The rule asks the impl, so no type is named, and an `Option` passes because its failure is `Unit`. It is no `MustUse` obligation: a bound `Result` may go unread.
 - `??` is handle-or-default on `Option` and `Result`, desugared to `match`. It binds tighter than comparison and is right-associative.
 - `?` reads its operand through the operand type's `Fallible` impl and returns the failure through the `fail` of the function result's impl. The two `Failure` types agree, so `?` never converts an error. `std/option` and `std/result` implement `Fallible` with intrinsic members: tag 1 succeeds and tag 0 fails with its payload or `Unit`, as `prelude::built_in` states; no rule of `?` names either type (decided 2026-12-11 by the lead, BREAKING: a user impl writes `type Failure`, `failure` and `fail`).
 - `a[i]` traps out of bounds rather than returning a `Result`. An operator in a hot path does not return its failure.
