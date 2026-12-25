@@ -1,0 +1,21 @@
+type Fast = { id: Int64 }
+type Named = { name: String }
+type Device = Fast | Named
+protocol Run {
+    fn run(self) -> Int64
+}
+impl Run for Fast {
+    fn run(self) -> Int64 {
+        return self.id
+    }
+}
+impl Run for Named {
+    fn run(self) -> Int64 {
+        return self.name.byteLength
+    }
+}
+impl Run for Device {}
+
+fn main() -> Int64 {
+    return 0
+}

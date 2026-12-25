@@ -719,11 +719,12 @@ pub(crate) fn predicates<'b>(
     out
 }
 
-/// What a predicate may do: allocate and trap. A clause reads its value,
+/// What a predicate may do: allocate, trap and run without a bound. A clause reads its value,
 /// which nothing else may change or observe.
 pub(crate) fn pure(e: Effects) -> bool {
     use vyrn_frontend::effects::Effect;
-    e.minus(Effects::of(Effect::Alloc).with(Effect::Trap))
+    let may = [Effect::Alloc, Effect::Trap, Effect::Unbounded];
+    e.minus(may.into_iter().fold(Effects::PURE, Effects::with))
         .is_pure()
 }
 

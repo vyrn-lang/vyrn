@@ -265,6 +265,20 @@ const HEADER_MARKER: &str = "/* @VYRN_W2C_HEADER@ */";
 /// host: HTTP/1.1 and TLS, the same requests `vyrn-cli/src/fetch.rs` sends.
 pub const WASI_NET_C: &str = concat!(include_str!("wasi_ops.h"), include_str!("wasi_net.c"));
 
+/// The GPU host, which a module that imports `vyrn_gpu` links beside the host, and which
+/// `vyrn` links for `vyrn run`: a Vulkan dispatch over the contract of [`crate::spirv`].
+pub const GPU_C: &str = concat!(
+    include_str!("gpu.h"),
+    include_str!("gpu_vk.h"),
+    include_str!("gpu.c")
+);
+
+/// Whether the module whose wasm2c header is `w2c_header` runs kernels: it imports
+/// `vyrn_gpu.hostLanes`, so its host defines `VYRN_GPU` and links [`GPU_C`].
+pub fn runs_kernels(w2c_header: &str) -> bool {
+    w2c_header.contains("w2c_vyrn__gpu_hostLanes(")
+}
+
 /// The server's sockets, which a module that imports `vyrn_wait.serve` links beside the host:
 /// the operations of `vyrn-cli/src/sockets.rs`.
 pub const WASI_SERVE_C: &str = concat!(include_str!("wasi_ops.h"), include_str!("wasi_serve.c"));
@@ -382,6 +396,10 @@ pub fn wasi_host_c(w2c_header: &str) -> String {
     if starts_jobs(w2c_header) {
         let stack = vyrn_frontend::trap::RUN_STACK_BYTES;
         block.push_str(&format!("#define VYRN_PAR 1\n#define VYRN_STACK {stack}\n"));
+    }
+    if runs_kernels(w2c_header) {
+        block.push_str("#define VYRN_GPU 1\n");
+        block.push_str(include_str!("gpu.h"));
     }
     if !stubs.is_empty() {
         block.push_str("struct w2c_vyrn {\n    int unused;\n};\nstatic struct w2c_vyrn g_vyrn;\n");

@@ -1542,6 +1542,7 @@ impl<'a> Build<'a> {
             let mut params = Vec::new();
             let mut names = Vec::new();
             let mut param_caps = Vec::new();
+            let mut param_effects = Vec::new();
             let mut more = match recv {
                 Some(_) => self.eat(&Tok::Comma),
                 None => !matches!(self.peek(), Tok::RParen),
@@ -1551,6 +1552,7 @@ impl<'a> Build<'a> {
                 self.eat(&Tok::Colon);
                 param_caps.push(self.capability());
                 params.push(self.type_());
+                param_effects.push(self.effects());
                 more = self.eat(&Tok::Comma);
             }
             self.eat(&Tok::RParen);
@@ -1573,6 +1575,7 @@ impl<'a> Build<'a> {
                 params,
                 names,
                 param_caps,
+                param_effects,
                 ret,
                 result_cap,
                 clause,
@@ -2000,6 +2003,7 @@ impl<'a> Build<'a> {
             self.eat(&Tok::Colon);
             let capability = self.capability();
             let ty = self.type_();
+            let effects = self.effects();
             params.push(Param {
                 id: Id::started((line, col)),
                 name: pname,
@@ -2008,7 +2012,7 @@ impl<'a> Build<'a> {
                 line,
                 col,
                 clause: None,
-                effects: None,
+                effects,
             });
             more = self.eat(&Tok::Comma);
         }

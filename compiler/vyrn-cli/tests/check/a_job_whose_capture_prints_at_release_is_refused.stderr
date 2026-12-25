@@ -1,2 +1,2 @@
-a_job_whose_capture_prints_at_release_is_refused.vyrn:17:0: `parMap` takes a `f` whose effects are at most `alloc`, `trap`, and the function given here also has `write-output`
+a_job_whose_capture_prints_at_release_is_refused.vyrn:17:0: `parMap` takes a `f` whose effects are at most `alloc`, `trap`, `unbounded`, and the function given here also has `write-output`; the lambda calls `Pool.release` at line 17, which writes output at line 8 via `print`
   fix: do that work before or after the call, or give a parameter passed on here an `effects` clause of its own

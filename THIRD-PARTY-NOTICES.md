@@ -2,7 +2,7 @@
 
 Vyrn itself is under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE). This
 file lists the third-party code committed to this repository, whose own notices
-must travel with it. It is short on purpose: there is one entry.
+must travel with it. It is short on purpose.
 
 ## Björn Höhrmann's UTF-8 decoder DFA
 
@@ -32,6 +32,17 @@ notice travels with those artifacts too.
     LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
     OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
     SOFTWARE.
+
+## The Khronos Vulkan header
+
+`compiler/vyrn-codegen/src/gpu_vk.h` holds the types and constants of
+`vulkan_core.h` 1.3.275 that `gpu.c` uses, cut from the file and otherwise
+unchanged. `vyrn` and a native binary that runs a kernel are compiled against it.
+
+    Copyright 2015-2024 The Khronos Group Inc.
+    SPDX-License-Identifier: Apache-2.0
+
+The licence's text is [LICENSE-APACHE](LICENSE-APACHE).
 
 ## Not third party, though the algorithm has a name
 

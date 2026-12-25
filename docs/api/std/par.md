@@ -32,7 +32,7 @@ How many jobs run at once: 1 where the host has no workers.
 ## parRuns
 
 ```vyrn
-fn parRuns<T, B>(xs: Array<T>, size: Int64, work: fn(Array<T>) -> B effects alloc + trap) -> Array<B>
+fn parRuns<T, B>(xs: Array<T>, size: Int64, work: fn(Array<T>) -> B effects alloc + trap + unbounded) -> Array<B>
 ```
 
 `work` of each run of `size` elements of `xs`, in order; the last run may be
@@ -41,7 +41,7 @@ shorter. Each run and each result is copied once to a worker and once back.
 ## parMap
 
 ```vyrn
-fn parMap<T, R>(xs: Array<T>, f: fn(T) -> R effects alloc + trap) -> Array<R>
+fn parMap<T, R>(xs: Array<T>, f: fn(T) -> R effects alloc + trap + unbounded) -> Array<R>
 ```
 
 `f` of each element of `xs`, in order.
@@ -49,7 +49,7 @@ fn parMap<T, R>(xs: Array<T>, f: fn(T) -> R effects alloc + trap) -> Array<R>
 ## parFilter
 
 ```vyrn
-fn parFilter<T>(xs: Array<T>, keep: fn(T) -> Bool effects alloc + trap) -> Array<T>
+fn parFilter<T>(xs: Array<T>, keep: fn(T) -> Bool effects alloc + trap + unbounded) -> Array<T>
 ```
 
 The elements of `xs` that `keep` holds of, in order. Only its answers come
@@ -58,7 +58,7 @@ back from a worker; the elements are copied from `xs`.
 ## parReduce
 
 ```vyrn
-fn parReduce<T>(xs: Array<T>, size: Int64, zero: T, f: fn(T, T) -> T effects alloc + trap) -> T
+fn parReduce<T>(xs: Array<T>, size: Int64, zero: T, f: fn(T, T) -> T effects alloc + trap + unbounded) -> T
 ```
 
 Each run of `size` elements folded from `zero` by `f`, and those answers
@@ -77,7 +77,7 @@ The two answers of `par`.
 ## par
 
 ```vyrn
-fn par<A, B>(a: fn() -> A effects alloc + trap, b: fn() -> B effects alloc + trap) -> Pair<A, B>
+fn par<A, B>(a: fn() -> A effects alloc + trap + unbounded, b: fn() -> B effects alloc + trap + unbounded) -> Pair<A, B>
 ```
 
 `a()` and `b()`, at the same time where the host has workers.

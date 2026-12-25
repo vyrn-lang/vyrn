@@ -55,6 +55,8 @@ pub struct Objects {
 pub struct Uses {
     /// The module sends requests ([`Native::net`]).
     pub sends: bool,
+    /// The module runs kernels ([`vyrn_codegen::toolchain::GPU_C`]).
+    pub kernels: bool,
     /// The module serves ([`vyrn_codegen::toolchain::WASI_SERVE_C`]).
     pub serves: bool,
 }
@@ -208,7 +210,7 @@ impl Native {
         let mut paths = built.into_iter().collect::<Result<Vec<_>, ()>>()?;
         let stem = named("host", &[headers, host.as_bytes()]);
         paths.push(self.compiled(&stem, &host, &[])?);
-        let mut text = format!("{} {}\n", uses.sends, uses.serves);
+        let mut text = format!("{} {} {}\n", uses.sends, uses.serves, uses.kernels);
         for p in &paths {
             text.push_str(&p.file_name().unwrap_or_default().to_string_lossy());
             text.push('\n');
@@ -224,10 +226,16 @@ impl Native {
         let path = self.dir.join(name);
         let text = std::fs::read_to_string(&path).ok()?;
         let mut lines = text.lines();
-        let (sends, serves) = lines.next()?.split_once(' ')?;
+        let [sends, serves, kernels] = lines
+            .next()?
+            .split(' ')
+            .collect::<Vec<_>>()
+            .try_into()
+            .ok()?;
         let uses = Uses {
             sends: sends.parse().ok()?,
             serves: serves.parse().ok()?,
+            kernels: kernels.parse().ok()?,
         };
         let paths = lines
             .map(|n| self.hit(n, &Sum::Hash))
@@ -248,6 +256,7 @@ impl Native {
         let host = vyrn_codegen::toolchain::wasi_host_c(&c.header);
         let uses = Uses {
             sends: vyrn_codegen::toolchain::sends_requests(&c.header),
+            kernels: vyrn_codegen::toolchain::runs_kernels(&c.header),
             serves: vyrn_codegen::toolchain::serves(&c.header),
         };
         Ok((c.texts(), host, uses))

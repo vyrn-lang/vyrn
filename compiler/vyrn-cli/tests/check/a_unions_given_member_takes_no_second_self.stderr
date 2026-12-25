@@ -1,0 +1,1 @@
+a_unions_given_member_takes_no_second_self.vyrn:17:1: `impl Same for Device` writes no member, so each call would go to the type `Device` holds, and `same` names `Self` beside its receiver; write the members

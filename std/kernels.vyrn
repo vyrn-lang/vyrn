@@ -1,0 +1,54 @@
+/// A device that runs one function over many indexes, and the CPU's threads as one.
+
+import { parRuns, workers } from "std/par"
+
+/// A device that computes an array by one function of the index. Each device
+/// gives the same array.
+export protocol Kernels {
+    /// `f` of each index from 0 up to `n`, in order.
+    fn fill<T>(self, n: Int64, f: fn(Int64) -> T effects trap) -> Array<T>
+}
+
+/// The CPU as a device.
+export type Cpu = { count: Int64 }
+
+impl Cpu {
+    /// The CPU's threads: as many as the host runs jobs on, and one where it runs none.
+    fn threads() -> Cpu {
+        let n = workers()
+        return Cpu { count: if n > 1 { n } else { 1 } }
+    }
+}
+
+/// `f` of each index from `from` up to `to`, in order.
+fn each<T>(from: Int64, to: Int64, f: fn(Int64) -> T effects alloc + trap + unbounded) -> Array<T> {
+    let mut out: Array<T> = []
+    if to > from {
+        out.reserve(to - from)
+    }
+    for i in from..to {
+        out.push(f(i))
+    }
+    return out
+}
+
+// A thread takes a run of indexes at a time, four for each thread, so one that
+// ends early takes another.
+impl Kernels for Cpu {
+    fn fill<T>(self, n: Int64, f: fn(Int64) -> T effects alloc + trap + unbounded) -> Array<T> {
+        if self.count < 2 || n < 2 {
+            return each(0, n, f)
+        }
+        let size = n / (self.count * 4) + 1
+        let starts = each(0, (n - 1) / size + 1, k -> k * size)
+        let runs = parRuns(starts, 1, at -> each(at[0], if at[0] + size < n { at[0] + size } else { n }, f))
+        let mut out: Array<T> = []
+        out.reserve(n)
+        for run in consume runs {
+            for x in consume run {
+                out.push(x)
+            }
+        }
+        return out
+    }
+}

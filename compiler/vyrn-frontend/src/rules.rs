@@ -322,12 +322,19 @@ rules! {
         "`impl {protocol} for {ty}` does not provide `{want}`, which protocol `{protocol}` \
         declares: a protocol's methods are all required, so anything \
         holding a `T: {protocol}` may call it";
+    UnionNotForwarded { protocol, ty, why }
+        "`impl {protocol} for {ty}` writes no member, so each call would go to the \
+        type `{ty}` holds, and {why}; write the members";
     MethodMismatchesProtocol { head, protocol, want, got }
         "`{head}` does not match protocol `{protocol}`: it declares `{want}`, this \
         provides `{got}`";
     ImplDemandsMore { head, protocol, member }
         "`{head}` demands more of an argument than `{protocol}.{member}` does: \
         an impl may read where the protocol consumes, never the reverse";
+    ImplAdmitsLess { head, protocol, member, param, less }
+        "`{head}` takes a `{param}` in `{member}` that may do less than \
+        `{protocol}.{member}` promises its caller: its `effects` clause lacks {less}"
+        fix "add the missing effects, or leave the clause out to have the protocol's";
     ImplMethodUndeclared { head, sig, protocol, fix }
         "`{head}` provides `{sig}`, which protocol `{protocol}` does not declare: \
         dispatch knows only a protocol's own method names, so this one is \
@@ -1064,9 +1071,9 @@ rules! {
     AwaitInside { callee, param }
         "`{callee}` waits only because it calls `{param}` with no `await`"
         fix "pass a function that does not wait";
-    EffectsBeyond { callee, param, most, over }
+    EffectsBeyond { callee, param, most, over, why }
         "`{callee}` takes a `{param}` whose effects are at most {most}, and the function \
-        given here also has {over}"
+        given here also has {over}{why}"
         fix "do that work before or after the call, or give a parameter passed on here an \
         `effects` clause of its own";
     EffectsOfNoFn { name, param }
