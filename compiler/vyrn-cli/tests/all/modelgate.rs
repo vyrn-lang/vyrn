@@ -2220,3 +2220,338 @@ fn main() -> Int64 {
     .replace("TESTS", &tests);
     proves_whole(&src, "calls.vyrn", &[("at", 1)]);
 }
+
+/// Each kind of check the walk removes is a goal the kernel proves: a shift's
+/// amount, a divisor and its overflow, a byte range and a vector's lanes.
+const GUARDED: &str = "fn rotl(x: Int64, k: Int64) -> Int64 {
+    if LOW k > 63 {
+        return x
+    }
+    return (x << k) | (x >> (64 - k))
+}
+
+fn mean(xs: Array<Int64>) -> Int64 {
+    if xs.length == EMPTY {
+        return 0
+    }
+    let mut s = 0
+    for x in xs {
+        s = s ^ x
+    }
+    return s / xs.length
+}
+
+fn head(s: String, n: Int64) -> Array<UInt8> {
+    if n < 0 || n > s.byteLengthMORE {
+        return bytes(s, 0, 0)
+    }
+    return bytes(s, 0, n)
+}
+
+fn lanes(xs: Array<Float32>) -> F32x4 {
+    let mut s = F32x4.splat(0.0)
+    let mut i = 0
+    while i + LANES <= xs.length {
+        s = s + F32x4.load(xs, i)
+        i = i + 4
+    }
+    return s
+}
+
+fn main() -> Int64 {
+    let v = lanes([1.0, 2.0, 3.0, 4.0])
+    return rotl(3, 2) + mean([1, 2]) + head(\"abc\", 2).length
+}
+";
+
+#[test]
+fn a_whole_body_proof_shows_every_kind_of_check() {
+    let src = (GUARDED.replace("LOW", "k < 1 ||").replace("EMPTY", "0"))
+        .replace("MORE", "")
+        .replace("LANES", "4");
+    let rows = [("rotl", 2), ("mean", 3), ("head", 2), ("lanes", 1)];
+    proves_whole(&src, "guarded.vyrn", &rows);
+}
+
+/// Asserts that no proof of a body of `names` closes with every check it runs
+/// removed, each of which a run may fail.
+fn proves_none(src: &str, file: &str, names: &[&str]) {
+    use vyrn_frontend::core::{check::Verdict, St};
+    fn remove(ss: &mut [St]) {
+        for s in ss {
+            match s {
+                St::Check(c) => c.verdict = Verdict::Proved,
+                St::If { then, els, .. } => {
+                    remove(then);
+                    remove(els);
+                }
+                St::Loop { body, .. } | St::Block { body, .. } => remove(body),
+                _ => {}
+            }
+        }
+    }
+    fn everywhere(body: &mut vyrn_frontend::core::Body) {
+        remove(&mut body.stmts);
+        body.lambdas.iter_mut().for_each(everywhere);
+    }
+    let (program, world) = checked(src, file);
+    let types = vyrn_frontend::types::decl_map(&program);
+    for name in names {
+        let mut body = world.body_of(name).expect("a body").clone();
+        everywhere(&mut body);
+        let kept = vyrn_frontend::core::rows(&body.stmts)
+            .filter(|(s, _)| matches!(s, St::Check(c) if c.runs()));
+        assert_eq!(kept.count(), 0, "{name}");
+        let none = model::Contracts::default();
+        assert!(!vcgen::removed(&body, &types, &none), "{name}");
+    }
+}
+
+/// With each test one off, a run may fail the check past it: where the walk
+/// removed that check all the same, no proof of the body closes.
+#[test]
+fn a_check_a_run_may_fail_is_not_proved_whole() {
+    let src = (GUARDED.replace("LOW", "k < 0 ||").replace("EMPTY", "1"))
+        .replace("MORE", " + 1")
+        .replace("LANES", "3");
+    proves_none(&src, "guarded.vyrn", &["rotl", "mean", "head", "lanes"]);
+    // A shift of a value below zero, the next element past a mask, and a
+    // value the body computes, whose own check is what its type's rule says.
+    let src = "type Idx = Int64 where value >= 0 && value < 8
+
+fn below(xs: Array<Int64, 24>, i: Int64) -> Int64 {
+    if i >= 192 {
+        return 0
+    }
+    return xs[i >> 3]
+}
+
+fn past(xs: Array<Int64, 8>, i: Int64) -> Int64 {
+    return xs[(i & 7) + 1]
+}
+
+fn after(i: Idx) -> Idx {
+    let next: Idx = i + 1
+    return next
+}
+
+fn main() -> Int64 {
+    let xs: Array<Int64, 24> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    return below(xs, 9) + past([1, 2, 3, 4, 5, 6, 7, 8], 2) + after(3)
+}
+";
+    proves_none(src, "received.vyrn", &["below", "past", "after"]);
+}
+
+/// An array of a fixed length has the length its type states, at a check and
+/// where a loop's test reads it, through a record's field too.
+#[test]
+fn a_fixed_length_is_what_the_type_states() {
+    let src = "type Grid = { cells: Array<Int64, 4>, n: Int64 }
+
+fn total(xs: Array<Int64, 8>) -> Int64 {
+    let mut s = 0
+    for x in xs {
+        s = s ^ x
+    }
+    return s ^ xs[7]
+}
+
+fn cell(g: Grid, i: Int64) -> Int64 {
+    if i < 0 || i >= g.cells.length {
+        return 0
+    }
+    return g.cells[i]
+}
+
+fn main() -> Int64 {
+    let g = Grid { cells: [1, 2, 3, 4], n: 1 }
+    return total([1, 2, 3, 4, 5, 6, 7, 8]) + cell(g, 2)
+}
+";
+    proves_whole(src, "fixedlength.vyrn", &[("total", 2), ("cell", 1)]);
+}
+
+/// A shift right by a literal is a whole number of its powers of two, and a
+/// mask one below a power of two what they leave, of a value at least zero.
+#[test]
+fn a_shift_and_its_mask_split_an_index() {
+    let src = "fn bits(xs: Array<Int64, 24>, i: Int64) -> Int64 {
+    if i < 0 || i >= 192 {
+        return 0
+    }
+    return (xs[i >> 3] >> (i & 7)) & 1
+}
+
+fn main() -> Int64 {
+    let xs: Array<Int64, 24> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    return bits(xs, 9)
+}
+";
+    proves_whole(src, "shiftmask.vyrn", &[("bits", 3)]);
+}
+
+/// A parameter and a call's result hold the rule of their validated type:
+/// what makes a value of it checked the rule.
+#[test]
+fn a_received_value_holds_the_rule_of_its_type() {
+    let src = "type Idx = Int64 where value >= 0 && value < 8
+
+fn after(i: Idx) -> Idx {
+    if i < 7 {
+        return i + 1
+    }
+    return 0
+}
+
+fn both(xs: Array<Int64>, i: Idx) -> Int64 {
+    if xs.length < 8 {
+        return 0
+    }
+    return xs[i] ^ xs[after(i)]
+}
+
+fn main() -> Int64 {
+    return both([1], 3)
+}
+";
+    proves_whole(src, "typerule.vyrn", &[("both", 2)]);
+}
+
+/// Every value that crosses into a type with a rule is checked, and a body
+/// that may fail the check is not trap-free, whichever way the value crosses:
+/// the emitter runs no check the verdict does not know of.
+#[test]
+fn a_check_at_a_crossing_is_a_trap_the_verdict_knows() {
+    let src = "type Idx = Int64 where value >= 0 && value < 8
+
+type Name = String where value.byteLength > 2
+
+type Range = { start: Int64, end: Int64 } where start < end
+
+type Plain = { start: Int64, end: Int64 }
+
+type Rec = { i: Idx, k: Int64 }
+
+type Choice = enum { One(Idx), Zero }
+
+fn take(i: Idx) -> Int64 {
+    return i
+}
+
+fn size(n: Name) -> Int64 {
+    return n.byteLength
+}
+
+fn span(r: Range) -> Int64 {
+    return r.end ^ r.start
+}
+
+fn byReturn(n: Int64) -> Idx {
+    return n
+}
+
+fn byLet(n: Int64) -> Int64 {
+    let i: Idx = n
+    return i
+}
+
+fn byArg(n: Int64) -> Int64 {
+    return take(n)
+}
+
+fn byField(n: Int64) -> Int64 {
+    let r = Rec { i: n, k: 1 }
+    return r.i
+}
+
+fn byVariant(n: Int64) -> Choice {
+    return One(n)
+}
+
+fn byElem(n: Int64) -> Int64 {
+    let xs: Array<Idx> = [n]
+    return xs.length
+}
+
+fn byPush(n: Int64) -> Int64 {
+    let mut xs: Array<Idx> = []
+    xs.push(n)
+    return xs.length
+}
+
+fn byOption(n: Int64) -> Option<Idx> {
+    return Some(n)
+}
+
+fn byBranch(n: Int64) -> Idx {
+    return if n > 3 { n } else { 1 }
+}
+
+fn byBorrow(s: String) -> Int64 {
+    return size(s)
+}
+
+fn byBuilt(s: String) -> Int64 {
+    return size(s + \"a\")
+}
+
+fn byRecord(p: Plain) -> Int64 {
+    return span(p)
+}
+
+fn byRecordLet(p: Plain) -> Int64 {
+    let r: Range = p
+    return r.end
+}
+
+fn next(i: Idx) -> Idx {
+    if i < 7 {
+        return i + 1
+    }
+    return 0
+}
+
+fn main() -> Int64 {
+    let p = Plain { start: 1, end: 2 }
+    let picked = match byVariant(1) {
+        One(i) => i,
+        Zero => 0,
+    }
+    return byReturn(1) + byLet(1) + byArg(1) + byField(1) + byElem(1) + byPush(1) + byBranch(1) + byBorrow(\"abc\") + byBuilt(\"abc\") + byRecord(p) + byRecordLet(p) + next(1) + picked + (byOption(1) ?? 0)
+}
+";
+    let (program, world) = checked(src, "crossing.vyrn");
+    for v in &vyrn_lower::verdict::table(&program, &world) {
+        let name = program.functions[v.id.index()].name.as_str();
+        // `next` proves its check, and the others receive a checked value.
+        let free = ["take", "size", "span", "next"].contains(&name);
+        if free || name.starts_with("by") {
+            assert_eq!(v.trap.is_none(), free, "{name}");
+        }
+    }
+}
+
+/// A lambda is a frame of its own: a body that holds one proves its own rows
+/// and the lambda's, and none where a run of the lambda may fail its check.
+#[test]
+fn a_body_with_a_lambda_shows_the_lambdas_checks_too() {
+    let src = "fn applied(f: fn(Int64) -> Int64, n: Int64) -> Int64 {
+    return f(n)
+}
+
+fn held(xs: Array<Int64>, i: Int64) -> Int64 {
+    if i < 0 || i >= xs.length {
+        return 0
+    }
+    return xs[i] ^ applied(j -> 100 >> (AMOUNT), i)
+}
+
+fn main() -> Int64 {
+    return held([1, 2, 3], 1)
+}
+";
+    let masked = src.replace("AMOUNT", "j & 7");
+    proves_whole(&masked, "lambda.vyrn", &[("held", 2)]);
+    proves_none(&src.replace("AMOUNT", "j"), "lambda.vyrn", &["held"]);
+}
