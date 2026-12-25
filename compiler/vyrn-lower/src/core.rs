@@ -207,7 +207,8 @@ fn borrow_root(sv: &Val, owns: bool) -> Option<Name> {
 ///
 /// A read of a borrow reads the names it was bound out of. A borrow of the
 /// switch's own payload does not count against that switch, whose take gives
-/// the payload away.
+/// the payload away, nor against a switch in another branch, which no path
+/// joins to it.
 ///
 /// A release row is not a read. The rows are derived from the take; letting
 /// a row decide the take made the answer depend on rows the placer had just
@@ -226,6 +227,7 @@ fn last_owner(top: &Body) -> std::collections::HashSet<NodeId> {
             lenders: vec![Vec::new(); f.names.len()],
             switches: Vec::new(),
             open: Vec::new(),
+            left: Vec::new(),
         };
         w.stmts(&f.stmts, 0);
         for p in &f.params {
@@ -289,6 +291,9 @@ struct Reads<'a> {
     /// The switches on a path to the row being read, by their place in
     /// `switches`. One in another branch of an `if` or a `match` is not.
     open: Vec<usize>,
+    /// The switches the branches read so far opened, which are open again after
+    /// the last branch.
+    left: Vec<usize>,
 }
 
 /// A name a borrow was bound out of, and the switch whose payload it is, by its
@@ -300,6 +305,9 @@ struct Switched {
     site: NodeId,
     on: Name,
     depth: usize,
+    /// The switches on `on` that every path to this one passed: a payload one of
+    /// them lent is read out of what this one would take.
+    earlier: Vec<usize>,
     /// Whether a path from the switch reads `on` again.
     read_after: bool,
 }
@@ -322,7 +330,7 @@ impl Reads<'_> {
                     let s = &mut self.switches[i];
                     s.read_after |= s.on == n
                         || (self.lenders[n.index()].iter())
-                            .any(|(m, by)| s.on == *m && *by != Some(i));
+                            .any(|(m, by)| s.on == *m && by.is_none_or(|j| s.earlier.contains(&j)));
                 }
                 let n = n.index();
                 self.deep[n] = depth;
@@ -351,25 +359,28 @@ impl Reads<'_> {
             }
             let St::Switch { on, arms, .. } = st else {
                 let inner = depth + usize::from(matches!(st, St::Loop { .. }));
-                let (before, mut after) = (self.open.len(), Vec::new());
+                let (before, left) = (self.open.len(), self.left.len());
                 for l in st.lists() {
                     self.stmts(l, inner);
-                    after.extend(self.open.drain(before..));
+                    self.left.extend(self.open.drain(before..));
                 }
-                self.open.append(&mut after);
+                self.open.extend(self.left.drain(left..));
                 continue;
             };
             let at = self.switches.len();
             if let (Val::Name(n), Some(a)) = (on, arms.first()) {
+                let same = |i: &usize| self.switches[*i].on == *n;
+                let earlier = self.open.iter().copied().filter(same).collect();
                 self.open.push(at);
                 self.switches.push(Switched {
                     site: a.site,
                     on: *n,
                     depth,
+                    earlier,
                     read_after: false,
                 });
             }
-            let (before, mut after) = (self.open.len(), Vec::new());
+            let (before, left) = (self.open.len(), self.left.len());
             for a in arms {
                 for b in &a.binds {
                     self.bound[b.index()] = depth;
@@ -379,9 +390,9 @@ impl Reads<'_> {
                 let (reads, rest) = a.body.split_at(a.reads(on).len());
                 reads.iter().for_each(|r| self.lend(r, Some(at)));
                 self.stmts(rest, depth);
-                after.extend(self.open.drain(before..));
+                self.left.extend(self.open.drain(before..));
             }
-            self.open.append(&mut after);
+            self.open.extend(self.left.drain(left..));
         }
     }
 
@@ -6816,8 +6827,10 @@ impl<'a> Builder<'a> {
                 let borrows = matches!(&rhs, Rhs::Val(v) if self.borrows(v));
                 let t = if self.lends(e) || borrows {
                     let t = self.borrow_name(e, ty, e.line());
-                    if let (None, Rhs::Val(Val::Name(n))) = (self.reader_path(e), &rhs) {
-                        self.named_as(t, Some(*n));
+                    if let Rhs::Val(Val::Name(n)) = &rhs {
+                        if self.reader_path(e).is_none() {
+                            self.named_as(t, Some(*n));
+                        }
                     }
                     t
                 } else {

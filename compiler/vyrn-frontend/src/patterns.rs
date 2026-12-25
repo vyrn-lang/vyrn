@@ -2,7 +2,7 @@
 //!
 //! A written pattern is a [`Pat`]: a variant over patterns, a binder, or
 //! alternatives. A [`MatchArm`] tests one variant and binds its payloads, so
-//! [`flat`] tells the payloads of nested patterns apart with a `match` on each
+//! [`Arms::finish`] tells the payloads of nested patterns apart with a `match` on each
 //! one's binder: `Some(Circle(r)) => a, None => b` is
 //! `Some(@0) => match @0 { Circle(r) => a }, None => b`. The arms are tried in
 //! the source's order, and a value is read once.
@@ -40,23 +40,112 @@ pub enum Pat {
     Any(Vec<Pat>),
 }
 
-impl Pat {
-    /// Returns the pattern an arm tests as it stands: a variant over binders.
-    pub fn as_flat(&self) -> Option<Pattern> {
-        let Pat::Variant(name, kids, at) = self else {
-            return None;
-        };
-        let binds = kids.iter().map(|k| match k {
-            Pat::Bind(b) => Some(b.clone()),
-            _ => None,
-        });
-        Some(Pattern::Variant(
-            name.clone(),
-            binds.collect::<Option<_>>()?,
-            *at,
-        ))
+/// The pattern of one arm.
+#[derive(Debug)]
+pub enum Written {
+    /// A variant over binders, which an arm tests as it stands.
+    Flat(String, Vec<Binder>, Id),
+    Nested(Pat),
+}
+
+impl Written {
+    pub fn into_pat(self) -> Pat {
+        match self {
+            Written::Flat(name, binds, at) => {
+                Pat::Variant(name, binds.into_iter().map(Pat::Bind).collect(), at)
+            }
+            Written::Nested(p) => p,
+        }
     }
 
+    /// The variant it names, with how many payloads it writes; `None` for
+    /// alternatives.
+    pub fn variant(&self) -> Option<(&str, usize)> {
+        match self {
+            Written::Flat(name, binds, _) => Some((name, binds.len())),
+            Written::Nested(Pat::Variant(name, kids, _)) => Some((name, kids.len())),
+            Written::Nested(_) => None,
+        }
+    }
+
+    /// Whether it holds alternatives.
+    pub fn has_alternatives(&self) -> bool {
+        matches!(self, Written::Nested(p) if p.has_alternatives())
+    }
+}
+
+/// The arms of a `match` as they are read. They are the flat `match`'s own until
+/// one is nested, so a `match` with none costs what its arms do.
+pub struct Arms {
+    flat: Vec<MatchArm>,
+    nested: Vec<(Pat, ArmBody)>,
+    /// How many cases each body holds, up to the last that holds one.
+    inner: Vec<usize>,
+}
+
+impl Arms {
+    pub fn with_capacity(arms: usize) -> Arms {
+        Arms {
+            flat: Vec::with_capacity(arms),
+            nested: Vec::new(),
+            inner: Vec::new(),
+        }
+    }
+
+    /// Adds an arm whose body holds `cases` cases.
+    pub fn push(&mut self, pattern: Written, body: ArmBody, cases: usize) {
+        self.holds(self.flat.len() + self.nested.len(), cases);
+        match pattern {
+            Written::Flat(name, binds, at) if self.nested.is_empty() => {
+                let pattern = Pattern::Variant(name, binds, at);
+                self.flat.push(MatchArm::new(pattern, body));
+            }
+            p => {
+                for a in self.flat.drain(..) {
+                    let Pattern::Variant(name, binds, at) = a.pattern else {
+                        unreachable!("a written arm tests a variant");
+                    };
+                    let pat = Written::Flat(name, binds, at).into_pat();
+                    self.nested.push((pat, a.body));
+                }
+                self.nested.push((p.into_pat(), body));
+            }
+        }
+    }
+
+    fn holds(&mut self, body: usize, cases: usize) {
+        if cases > 0 {
+            self.inner.resize(body, 0);
+            self.inner.push(cases);
+        }
+    }
+
+    /// The arms, and the `match` they belong to, or of an `if let` with the `else`
+    /// `els` and the cases it holds. `line` is the construct's, and `cases` the
+    /// count this construct adds to.
+    pub fn finish(
+        mut self,
+        els: Option<(Block, usize)>,
+        line: usize,
+        cases: &mut usize,
+    ) -> (Vec<MatchArm>, Option<Box<Nest>>) {
+        if self.nested.is_empty() {
+            self.flat.extend(els.map(|(b, _)| last_arm(b)));
+            return (self.flat, None);
+        }
+        let bodies = self.nested.len();
+        self.holds(bodies, els.as_ref().map_or(0, |e| e.1));
+        self.inner.resize(bodies + 1, 0);
+        flat(self.nested, els.map(|e| e.0), &self.inner, line, cases)
+    }
+}
+
+/// The arm of an `else`.
+fn last_arm(els: Block) -> MatchArm {
+    MatchArm::new(Pattern::Other, ArmBody::Block(els))
+}
+
+impl Pat {
     /// How many patterns [`Pat::alternatives`] returns.
     fn count(&self) -> u128 {
         match self {
@@ -147,26 +236,15 @@ struct Tree<'a> {
     line: usize,
 }
 
-/// The arms of `arms`, and the `match` they belong to, or of an `if let` with the
-/// `else` `els`. `line` is the construct's. `inner` is how many cases each body
-/// holds, the `else` last, and `cases` the count this construct adds to.
-pub fn flat(
+/// What [`Arms::finish`] returns of arms with a nested pattern. `inner` is how many
+/// cases each body holds, the `else` last.
+fn flat(
     arms: Vec<(Pat, ArmBody)>,
     els: Option<Block>,
     inner: &[usize],
     line: usize,
     cases: &mut usize,
 ) -> (Vec<MatchArm>, Option<Box<Nest>>) {
-    let last = |els| MatchArm::new(Pattern::Other, ArmBody::Block(els));
-    if let Some(flat) = arms
-        .iter()
-        .map(|(p, _)| p.as_flat())
-        .collect::<Option<Vec<_>>>()
-    {
-        let arms =
-            (flat.into_iter().zip(arms)).map(|(pattern, (_, body))| MatchArm::new(pattern, body));
-        return (arms.chain(els.map(last)).collect(), None);
-    }
     let (pats, bodies): (Vec<Pat>, Vec<ArmBody>) = arms.into_iter().unzip();
     let over = |count: String, els: Option<Block>| {
         let fault = Some(pats[0].fault(Why::Cases(count)));
@@ -174,7 +252,10 @@ pub fn flat(
             fault,
             ..Nest::default()
         };
-        (els.map(last).into_iter().collect(), Some(Box::new(nest)))
+        (
+            els.map(last_arm).into_iter().collect(),
+            Some(Box::new(nest)),
+        )
     };
     let count = (pats.iter()).fold(0u128, |n, p| n.saturating_add(p.count()));
     if count > CASES as u128 {

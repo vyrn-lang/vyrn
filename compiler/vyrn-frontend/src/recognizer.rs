@@ -28,7 +28,6 @@ use crate::ast::{Capability, OPEN_RULE_NAME};
 use crate::diagnostics::Diagnostic;
 use crate::lexer::{self, Hole, Tok, Token};
 use crate::parser::{self, StoreShape};
-use crate::patterns::Pat;
 use crate::rules::{rule, Rule};
 use std::collections::HashSet;
 
@@ -757,8 +756,8 @@ impl<'t> Recognizer<'t> {
                 if pat.has_alternatives() {
                     self.refuse(at, |_| rule!(LetAlternatives))?;
                 }
-                if let Pat::Variant(variant, kids, _) = pat {
-                    if kids.is_empty() && !has_else {
+                if let Some((variant, payloads)) = pat.variant() {
+                    if payloads == 0 && !has_else {
                         self.refuse(at, |_| rule!(LetEmptyVariant, variant))?;
                     }
                 }
