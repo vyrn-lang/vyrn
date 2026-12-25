@@ -1529,6 +1529,24 @@ the `where` clause of parameter `{param}` reads `{name}`, a `{cap}` parameter th
 
 [Example](../compiler/vyrn-cli/tests/refusals/r54_a_clause_names_a_consume_parameter.vyrn)
 
+## ClausesClash
+
+no call of `{name}` passes its `where` clauses: {why}
+
+[Example](../compiler/vyrn-cli/tests/check/clauses_that_contradict_each_other_are_warned_of.vyrn)
+
+## ResultClash
+
+no return of `{name}` passes its result clause: {why}
+
+[Example](../compiler/vyrn-cli/tests/check/clauses_that_contradict_each_other_are_warned_of.vyrn)
+
+## TypeClash
+
+no value passes the `where` clause of `{name}`: {why}
+
+[Example](../compiler/vyrn-cli/tests/check/clauses_that_contradict_each_other_are_warned_of.vyrn)
+
 ## ClauseEntry
 
 `{name}` may not carry a `where` clause on a parameter: {why}
@@ -2151,6 +2169,12 @@ theorem `{name}` is not proved: {why}
 the proof of `{name}` does not hold: {why}
 
 [Example](../compiler/vyrn-cli/tests/refusals/r301_bounds_needs_a_bound_on_each_factor.vyrn)
+
+## ProofEmpty
+
+this `proof` block holds no case, so it proves nothing: write `case result => omega` for the result clause, or delete the block
+
+[Example](../compiler/vyrn-cli/tests/check/a_proof_block_holds_a_case.vyrn)
 
 ## ResultFalse
 
