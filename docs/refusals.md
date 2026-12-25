@@ -3477,7 +3477,13 @@ String has no `length`: use `byteLength` for bytes or `charCount()` for Unicode 
 
 cannot access field `{field}` on non-record type {other}
 
-[Example](../compiler/vyrn-cli/tests/check/a_runtime_module_type_reads_as_its_module_wrote_it_in_the_checker.vyrn)
+[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+
+## FieldOnSum
+
+cannot access field `{field}` on `{ty}`, whose value is one of its cases: `match` it, and read `{field}` in the arm of the case that holds it
+
+[Example](../compiler/vyrn-cli/tests/check/a_field_is_read_from_a_case_of_its_sum.vyrn)
 
 ## TryConstructNotScalar
 
