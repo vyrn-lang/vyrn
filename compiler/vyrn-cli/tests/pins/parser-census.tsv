@@ -1,5 +1,5 @@
 file	kind	lines	diagnostics
-parser.rs	the tree of a form	2991	0
+parser.rs	the tree of a form	3002	0
 parser.rs	a desugar the parser states	518	0
 parser.rs	a table stated a second time	0	0
 parser.rs	the checks behind a row	79	0
@@ -9,5 +9,5 @@ lexer.rs	the tree of a form	0	0
 lexer.rs	a desugar the parser states	0	0
 lexer.rs	a table stated a second time	0	0
 lexer.rs	the checks behind a row	0	0
-lexer.rs	shared machinery	913	2
-lexer.rs	tests	294	0
+lexer.rs	shared machinery	926	2
+lexer.rs	tests	318	0

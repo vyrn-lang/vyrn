@@ -325,8 +325,7 @@ protocol Fallible {
 }
 
 protocol Copy {
-    type Copied
-    fn copy(self) -> Copied where value == self
+    fn copy(self) -> Self where value == self
 }
 
 protocol Index {
@@ -352,8 +351,7 @@ protocol Length {
 }
 
 protocol Eq {
-    type Other
-    fn eq(self, other: Other) -> Bool
+    fn eq(self, other: Self) -> Bool
     // Field by field, stopping at the first that differs.
     derive eq {
         start => true
@@ -364,25 +362,21 @@ protocol Eq {
 }
 
 protocol Ord: Eq {
-    type Other
-    fn less(self, other: Other) -> Bool
+    fn less(self, other: Self) -> Bool
 }
 
 protocol Num: Ord {}
 
 protocol Add {
-    type Other
-    fn add(self, other: Other) -> Other
+    fn add(self, other: Self) -> Self
 }
 
 protocol Sub {
-    type Other
-    fn sub(self, other: Other) -> Other
+    fn sub(self, other: Self) -> Self
 }
 
 protocol Mul {
-    type Other
-    fn mul(self, other: Other) -> Other
+    fn mul(self, other: Self) -> Self
 }
 
 protocol FromString {

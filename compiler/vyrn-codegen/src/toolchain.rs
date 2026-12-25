@@ -266,6 +266,12 @@ pub fn sends_requests(w2c_header: &str) -> bool {
     w2c_header.contains("w2c_vyrn__wait_fetch(")
 }
 
+/// Whether the module whose wasm2c header is `w2c_header` starts jobs on worker instances: it
+/// imports `vyrn_par.hostStart`, so its host defines `VYRN_PAR`.
+fn starts_jobs(w2c_header: &str) -> bool {
+    w2c_header.contains("w2c_vyrn__par_hostStart(")
+}
+
 /// The marker [`wasi_host_c`] fills with the `vyrn` namespace's stubs.
 const EXTERN_STUBS_MARKER: &str = "/*@VYRN_EXTERN_STUBS@*/";
 
@@ -350,6 +356,10 @@ pub fn wasi_host_c(w2c_header: &str) -> String {
     }
     if sends_requests(w2c_header) {
         block.push_str("#define VYRN_FETCH 1\n");
+    }
+    if starts_jobs(w2c_header) {
+        let stack = vyrn_frontend::trap::RUN_STACK_BYTES;
+        block.push_str(&format!("#define VYRN_PAR 1\n#define VYRN_STACK {stack}\n"));
     }
     if !stubs.is_empty() {
         block.push_str("struct w2c_vyrn {\n    int unused;\n};\nstatic struct w2c_vyrn g_vyrn;\n");

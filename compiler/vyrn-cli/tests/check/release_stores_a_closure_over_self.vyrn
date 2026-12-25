@@ -5,7 +5,7 @@ let mut k: Array<fn() -> Int64> = []
 
 impl Owned for R {
     fn release(consume self) {
-        k.push(() -> { return self.s.byteLength })
+        k.push(() -> { return self.s.trim().byteLength })
     }
 }
 

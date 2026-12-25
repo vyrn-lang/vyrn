@@ -1,13 +1,15 @@
 import { assert, assertEq } from "std/assert"
 
-export type Example = { id: String, title: String, src: String, stdin: String }
+export type Example = { id: String, export title: String, src: String, stdin: String }
 
 export fn playExamples() -> Array<Example> {
     return [
         Example {
             id: "hello",
             title: "Hello",
-            src: "fn main() -> Int64 {
+            src: "import { print } from \"std/io\"
+
+fn main() -> Int64 {
     print(\"hello\")
     return 0
 }
@@ -17,7 +19,9 @@ export fn playExamples() -> Array<Example> {
         Example {
             id: "types",
             title: "Types that carry their rule",
-            src: "type Age = Int64 where value >= 18
+            src: "import { print } from \"std/io\"
+
+type Age = Int64 where value >= 18
 
 fn admit(n: Int64) -> Int64 {
     // `Age?(n)` is None when the rule fails, so untrusted input never traps.
@@ -40,7 +44,9 @@ fn main() -> Int64 {
         Example {
             id: "ownership",
             title: "Ownership is a word on a parameter",
-            src: "type Ticket = { id: Int64, seats: Int64 }
+            src: "import { print } from \"std/io\"
+
+type Ticket = { id: Int64, seats: Int64 }
 
 fn seatCount(t: read Ticket) -> Int64 { return t.seats }
 fn addSeat(t: modify Ticket) { t.seats = t.seats + 1 }
@@ -62,7 +68,9 @@ fn main() -> Int64 {
         Example {
             id: "fib",
             title: "Recursion",
-            src: "fn fib(n: Int64) -> Int64 {
+            src: "import { print } from \"std/io\"
+
+fn fib(n: Int64) -> Int64 {
     if n < 2 { return n }
     return fib(n - 1) + fib(n - 2)
 }
@@ -81,7 +89,9 @@ fn main() -> Int64 {
         Example {
             id: "input",
             title: "Reading standard input",
-            src: "// The lines in the standard input box below arrive here, one per call.
+            src: "import { print } from \"std/io\"
+
+// The lines in the standard input box below arrive here, one per call.
 // At the end of them `readLine()` answers None, exactly as a pipe does.
 fn main() -> Int64 {
     let mut n = 0
@@ -101,7 +111,10 @@ gamma
         Example {
             id: "trap",
             title: "A trap, and the exit code",
-            src: "// A trap writes to standard error and the program exits non-zero — the same
+            src: "import { panic } from \"std/assert\"
+import { print } from \"std/io\"
+
+// A trap writes to standard error and the program exits non-zero — the same
 // channels a terminal gives it.
 fn main() -> Int64 {
     print(\"before\")

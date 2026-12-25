@@ -3232,10 +3232,13 @@ pub(crate) fn function_detail(f: &Function, sp: &Spellings) -> String {
             let rule = (p.clause.as_ref())
                 .map(|e| format!(" where {}", crate::checker::pred_summary(e)))
                 .unwrap_or_default();
+            let most = (p.effects.as_ref())
+                .map(|e| format!(" effects {}", e.join(" + ")))
+                .unwrap_or_default();
             if i == 0 && p.name == "self" {
                 format!("{word}self: {ty}")
             } else {
-                format!("{}: {word}{ty}{rule}", p.name)
+                format!("{}: {word}{ty}{most}{rule}", p.name)
             }
         })
         .collect::<Vec<_>>()

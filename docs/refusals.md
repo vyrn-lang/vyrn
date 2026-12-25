@@ -1,0 +1,3712 @@
+# Refusals
+
+Every rule the compiler refuses a program by, in the order of its table,
+`compiler/vyrn-frontend/src/rules.rs`. A name in braces stands for a part of
+your program. An example is the simplest program in the test suite whose
+refusal states the rule. A row that only names a way out is a `fix:` line
+under another rule. The editor shows a rule's name beside its message.
+
+`VYRN_PIN=write` writes this page from the table (the `refusaldoc` test), so
+change the table, not the page.
+
+## RedefinesBuiltinType
+
+cannot redefine built-in type `{name}`
+
+[Example](../compiler/vyrn-cli/tests/check/a_type_cannot_take_the_name_of_option.vyrn)
+
+## TypeDefinedTwice
+
+type `{name}` defined twice
+
+[Example](../compiler/vyrn-cli/tests/check/a_body_is_checked_under_each_declaration_of_its_name.vyrn)
+
+## ReservedName
+
+`{name}` is a reserved name
+
+## EnumVariantDefinedTwice
+
+enum variant `{name}` is defined twice
+
+## VariantClashesWithType
+
+enum variant `{name}` clashes with the type `{name}`{from}; rename the variant
+
+[Example](../compiler/vyrn-cli/tests/check/variant_named_like_a_std_type.vyrn)
+
+## FunctionIsVariant
+
+`{name}` is both a function and an enum variant
+
+## FunctionDefinedTwice
+
+function `{name}` defined twice
+
+[Example](../compiler/vyrn-cli/tests/check/two_functions_of_one_name_in_an_impl_are_refused.vyrn)
+
+## FunctionIsType
+
+`{name}` is both a type and a function name
+
+## ImplMissesAssociatedType
+
+`impl {protocol} for {ty}` does not bind the associated type `{name}`: add `type {name} = ..` (protocol `{protocol}` declares it)
+
+[Example](../compiler/vyrn-cli/tests/check/an_associated_type_no_member_names_is_bound_by_the_impl.vyrn)
+
+## AssocConstNotInteger
+
+`let {name}: {ty}` in an impl must fold to an integer constant of `{ty}`
+
+[Example](../compiler/vyrn-cli/tests/check/row_assoc_const_not_integer.vyrn)
+
+## AssocConstType
+
+`let {name}` has type `{got}`, and protocol `{protocol}` declares `{want}`
+
+[Example](../compiler/vyrn-cli/tests/check/row_assoc_const_type.vyrn)
+
+## AssocConstMissing
+
+`impl {protocol} for {ty}` does not bind `let {name}`
+
+[Example](../compiler/vyrn-cli/tests/check/row_assoc_const_missing.vyrn)
+
+## ImplBindsUndeclaredConst
+
+`impl {protocol} for {ty}` binds `let {name}`, which protocol `{protocol}` does not declare
+
+[Example](../compiler/vyrn-cli/tests/check/row_impl_binds_undeclared_const.vyrn)
+
+## ImplBindsUndeclaredType
+
+`impl {protocol} for {ty}` binds `type {name}`, which protocol `{protocol}` does not declare
+
+[Example](../compiler/vyrn-cli/tests/check/a_prelude_protocol_impl_binds_no_other_type.vyrn)
+
+## ImplMissesProjection
+
+`impl {protocol} for {ty}` does not provide the projection `{want}`, which protocol `{protocol}` declares: a protocol's members are all required
+
+[Example](../compiler/vyrn-cli/tests/check/a_missing_or_mismatched_projection_is_a_conformance_error_1.vyrn)
+
+## ProjectionMismatchesProtocol
+
+projection `{name}` does not match protocol `{protocol}`: it declares `{want}`, this provides `{got}`
+
+[Example](../compiler/vyrn-cli/tests/check/a_missing_or_mismatched_projection_is_a_conformance_error_3.vyrn)
+
+## ImplMissesMethod
+
+`impl {protocol} for {ty}` does not provide `{want}`, which protocol `{protocol}` declares: a protocol's methods are all required, so anything holding a `T: {protocol}` may call it
+
+[Example](../compiler/vyrn-cli/tests/check/a_prelude_protocol_impl_provides_every_method.vyrn)
+
+## MethodMismatchesProtocol
+
+`{head}` does not match protocol `{protocol}`: it declares `{want}`, this provides `{got}`
+
+[Example](../compiler/vyrn-cli/tests/check/a_known_protocols_impl_takes_the_declared_capabilities_3.vyrn)
+
+## ImplDemandsMore
+
+`{head}` demands more of an argument than `{protocol}.{member}` does: an impl may read where the protocol consumes, never the reverse
+
+[Example](../compiler/vyrn-cli/tests/check/a_known_protocols_impl_takes_the_declared_capabilities_2.vyrn)
+
+## ImplMethodUndeclared
+
+`{head}` provides `{sig}`, which protocol `{protocol}` does not declare: dispatch knows only a protocol's own method names, so this one is reachable from nowhere; {fix}
+
+[Example](../compiler/vyrn-cli/tests/check/a_prelude_protocol_impl_declares_no_other_method.vyrn)
+
+## ImplUnknownProtocol
+
+`impl {protocol} for {ty}`: there is no protocol named `{protocol}`; declare it with `protocol {protocol} {{ .. }}` or import it
+
+[Example](../compiler/vyrn-cli/tests/check/an_impl_of_an_undeclared_protocol_is_refused.vyrn)
+
+## ImplLacksRequired
+
+`{head}` needs `impl {required} for {ty}`: protocol `{protocol}` requires `{required}`, so a `T: {protocol}` bound grants its members
+
+[Example](../compiler/vyrn-cli/tests/refusals/r373_an_impl_of_a_protocol_without_what_it_requires.vyrn)
+
+## ImplLacksTheorem
+
+`{head}` needs `theorem {theorem} {{ .. }}`: protocol `{protocol}` states `{theorem}`, and each impl proves it of its type
+
+[Example](../compiler/vyrn-cli/tests/refusals/r374_an_impl_without_a_theorem_its_protocol_states.vyrn)
+
+## ImplProvesUnstated
+
+protocol `{protocol}` states no theorem `{theorem}`: an impl proves only the theorems its protocol states
+
+[Example](../compiler/vyrn-cli/tests/refusals/r375_an_impl_proves_a_theorem_its_protocol_does_not_state.vyrn)
+
+## ClauseBoundNotParam
+
+`{name}`'s clause names a bound on `{tp}`, which is no type parameter of `{name}`: a clause's bound is met or not at each call, by the type there
+
+[Example](../compiler/vyrn-cli/tests/refusals/r378_a_clause_bound_names_a_type_parameter.vyrn)
+
+## ClauseBoundUnknown
+
+`{name}`'s clause holds where a type meets `{b}`, and `{b}` is no protocol, so no type meets it
+
+[Example](../compiler/vyrn-cli/tests/refusals/r379_a_clause_bound_names_a_protocol.vyrn)
+
+## ClausePrivateField
+
+`{name}` is public, and its clause names `{ty}`'s private field `{field}`, which its callers cannot read: state the clause with a public predicate of `{ty}`'s module, and prove there the theorems callers need
+
+[Example](../compiler/vyrn-cli/tests/check/a_public_clause_names_no_private_field.vyrn)
+
+## FieldPrivate
+
+`{ty}`'s field `{field}` is private to the module that declares `{ty}`, so this module cannot {verb} it: mark the field `export`, or call a function `{ty}`'s module exports
+
+[Example](../compiler/vyrn-cli/tests/refusals/r380_a_private_field_read_from_another_module.vyrn)
+
+## ImplHeadCollides
+
+`{head}` collides with `{prev}` (line {prev_line}): Vyrn dispatches on the type constructor, so `{key}` may have only one impl of `{protocol}`; write one generic impl (`impl<T> {protocol} for {key}<T>`) to cover every instantiation
+
+[Example](../compiler/vyrn-cli/tests/check/two_modules_cannot_implement_one_protocol_for_one_type.vyrn)
+
+## ImplUnsupported
+
+`impl {protocol} for {ty}` is not supported: {why}
+
+## NoMain
+
+no `main` function found
+
+## MainSignature
+
+`main` must have signature `fn main() -> Int64`
+
+## ExternTakesFn
+
+an `extern` function may not take a `fn`-typed parameter
+
+[Example](../compiler/vyrn-cli/tests/check/extern_cannot_take_fn_param.vyrn)
+
+## GenTakesFn
+
+a `gen fn` may not take a `fn`-typed parameter in v1
+
+## ExternReturnsFn
+
+an `extern` function may not return a function value (closures do not cross the host boundary)
+
+## GenReturnsFn
+
+a `gen fn` may not return a function value
+
+## ProjectionOneReturn
+
+projection `{name}` must end with exactly one `return <place>`: a projection is inlined at the access site, so it has one exit
+
+[Example](../compiler/vyrn-cli/tests/check/a_projection_yields_once_and_last.vyrn)
+
+## ProjectionUsesTry
+
+projection `{name}` uses `?`, which returns: a projection is inlined at the access site, so there is no frame to return from. Check the condition and `panic` instead.
+
+[Example](../compiler/vyrn-cli/tests/check/a_projection_may_not_propagate_with_a_question_mark.vyrn)
+
+## ProjectionReturnsValue
+
+projection `{name}` returns a value, not a place: a `read`/`modify` result must be a field or element of `self`; a projection that computes a new value is an ordinary `fn` returning `-> T`
+
+[Example](../compiler/vyrn-cli/tests/check/a_projection_must_yield_a_place_not_a_value.vyrn)
+
+## OptionalProjectionSugarName
+
+`{name}` is dispatched by sugar that consumes a place unconditionally: an optional projection needs a name of its own
+
+[Example](../compiler/vyrn-cli/tests/check/the_sugar_names_cannot_be_optional.vyrn)
+
+## OptionalProjectionReadSelf
+
+optional projection `{name}` must take `read self`: the hit is a borrow the `if let` arm reads, and nothing writes through a miss
+
+[Example](../compiler/vyrn-cli/tests/check/an_optional_projection_must_take_read_self.vyrn)
+
+## OptionalProjectionShape
+
+optional projection `{name}` must hold one `if <miss> {{ return None }}` and end with `return Some(<place>)`: one prologue, one decision, and statements after the decision run only on the hit
+
+[Example](../compiler/vyrn-cli/tests/check/an_optional_projection_needs_its_shape.vyrn)
+
+## OptionalProjectionReturnsValue
+
+optional projection `{name}` answers `Some` of a value, not of a place: the hit must be a field or element of `self`; a computed value is an ordinary `fn` returning `-> Option<T>`
+
+[Example](../compiler/vyrn-cli/tests/check/an_optional_projection_answers_a_place_not_a_value.vyrn)
+
+## ProjectionForeignRoot
+
+projection `{name}` returns a place rooted at `{root}`, which the access site does not own: a projection may only return a place inside `self`, a parameter, or a prologue `let` that borrows from one
+
+[Example](../compiler/vyrn-cli/tests/check/a_projection_may_not_yield_somebody_elses_place.vyrn)
+
+## DuplicateBlockName
+
+duplicate {noun} name {name:?} (already declared on line {prev})
+
+[Example](../compiler/vyrn-cli/tests/check/duplicate_bench_names_are_rejected.vyrn)
+
+## MapKeyFloat
+
+`{key}` holds a float, and a `Map` key must hash and compare by equality: `NaN != NaN`, and `+0.0 == -0.0` would hash apart
+
+## MapKeyNeedsEq
+
+`{key}` owns heap or a payload, so a `Map` compares its keys through `impl Eq for {key}`, which it lacks
+
+## ChainedProjectionUnresolved
+
+the inner projection's result is not a concrete named type here, so no engine can resolve the chain: bind the inner access with a `let`, then read through the binding
+
+[Example](../compiler/vyrn-cli/tests/check/a_generic_chain_is_still_refused.vyrn)
+
+## OptionalPlaceTested
+
+an optional place is tested for its hit: write `if let Some(x) = ..{name}(..)`; the miss is the `else` arm
+
+## OptionalPlaceRead
+
+an optional place is read where it is tested: write `if let Some(x) = ..{method}(..)`, or reach for the copying reader when the value must outlive the test
+
+## ProjectionArity
+
+projection `{name}` expects {want} argument(s) besides `self`, got {got}
+
+## ProjectionArgType
+
+projection `{name}` argument is {got}, expected {want}
+
+## EmptyRefinement
+
+no string matches the patterns of `{name}`, so no value of it exists
+
+[Example](../compiler/vyrn-cli/tests/check/a_refinement_no_string_satisfies_is_refused.vyrn)
+
+## ConstFailsPredicate
+
+{cv} does not satisfy `{name}` (predicate `where {pred}` is false)
+
+[Example](../compiler/vyrn-cli/tests/check/validated_global_rejects_provably_invalid_constant.vyrn)
+
+## ConstUndecided
+
+consteval cannot decide whether {cv} satisfies `{name}` (predicate `where {pred}`)
+
+[Example](../compiler/vyrn-cli/tests/check/row_const_undecided.vyrn)
+
+## ValueFailsPredicate
+
+this value does not satisfy `{name}` (predicate `where {pred}` is false)
+
+[Example](../compiler/vyrn-cli/tests/check/structural_record_into_predicated_named_is_auto_checked_2.vyrn)
+
+## InterpolationFailsPredicate
+
+"{witness}" (a possible value of this interpolation) does not satisfy `{name}` (predicate `where {pred}` is false)
+
+[Example](../compiler/vyrn-cli/tests/check/an_interpolation_into_a_lookaround_type_has_a_witness.vyrn)
+
+## GenOnlyType
+
+the `{name}` type is only available during generation
+
+## SelfNotType
+
+`Self` names the implementing type only in a protocol's members
+
+[Example](../compiler/vyrn-cli/tests/check/self_outside_a_protocol_is_no_type_1.vyrn)
+
+## CtorUnbounded
+
+`{tp}<_>` needs a constructor protocol bound: the bound's impl names the hole
+
+[Example](../compiler/vyrn-cli/tests/refusals/r134_a_constructor_parameter_with_no_bound.vyrn)
+
+## CtorNoHead
+
+cannot infer `{tp}`: `{ty}` is a record shape, not an application of a constructor; annotate it
+
+[Example](../compiler/vyrn-cli/tests/refusals/r139_a_constructor_argument_that_applies_no_constructor.vyrn)
+
+## CtorArity
+
+`{tp}` is a constructor parameter and takes exactly one type argument
+
+[Example](../compiler/vyrn-cli/tests/refusals/r135_a_constructor_parameter_without_its_argument.vyrn)
+
+## CtorBareImpl
+
+`impl {protocol} for {ty}` names no hole: write `{ty}<_>`
+
+[Example](../compiler/vyrn-cli/tests/refusals/r136_a_constructor_impl_head_with_no_hole.vyrn)
+
+## CtorImplHoles
+
+`impl {protocol} for {ty}` needs exactly one `_`
+
+[Example](../compiler/vyrn-cli/tests/refusals/r137_a_constructor_impl_head_with_no_hole_among_its_arguments.vyrn)
+
+## CtorMixedProtocol
+
+`{name}` in constructor protocol `{protocol}` must take `self: Self<..>` or no receiver
+
+[Example](../compiler/vyrn-cli/tests/refusals/r138_a_constructor_protocol_member_with_an_untyped_receiver.vyrn)
+
+## StaticAmbiguous
+
+`{ty}.{name}(..)` is ambiguous: protocols `{first}` and `{second}` both give `{ty}` a static `{name}`
+
+[Example](../compiler/vyrn-cli/tests/refusals/r140_a_static_call_two_protocols_supply.vyrn)
+
+## UnknownType
+
+unknown type `{n}`
+
+[Example](../compiler/vyrn-cli/tests/check/a_use_of_unsized_int_is_an_unknown_type.vyrn)
+
+## UnfixedNamed
+
+`{name}` is fixed by no parameter, so only a clause may name it
+
+[Example](../compiler/vyrn-cli/tests/check/a_body_that_names_an_unfixed_type_parameter_is_refused.vyrn)
+
+## GenericNeedsArgs
+
+`{n}` is generic; write `{n}<...>` with type arguments
+
+[Example](../compiler/vyrn-cli/tests/check/rejects_generic_type_without_args.vyrn)
+
+## KindMismatch
+
+argument {i} of `{name}` is {got}, and the parameter is {want}
+
+[Example](../compiler/vyrn-cli/tests/check/a_constant_argument_to_a_type_parameter_is_refused.vyrn)
+
+## ConstOutOfRange
+
+`{arg}` does not fit `{ty}`, the type of the constant `{tp}`
+
+[Example](../compiler/vyrn-cli/tests/check/row_const_out_of_range.vyrn)
+
+## ConstAsType
+
+`{name}` is a constant parameter, not a type
+
+[Example](../compiler/vyrn-cli/tests/check/row_const_as_type.vyrn)
+
+## ConstDivZero
+
+`{arg}` divides by zero in this instance
+
+[Example](../compiler/vyrn-cli/tests/check/row_const_div_zero.vyrn)
+
+## DefaultNotTrailing
+
+`{tp}` has no default, but an earlier parameter has one: defaults trail
+
+[Example](../compiler/vyrn-cli/tests/check/row_default_not_trailing.vyrn)
+
+## ConstNotParam
+
+`{name}` in a constant is no constant parameter in scope
+
+[Example](../compiler/vyrn-cli/tests/check/row_const_not_param.vyrn)
+
+## KindNotInteger
+
+`{tp}` is bounded by `{kind}`, which is no integer type with a `where` clause
+
+[Example](../compiler/vyrn-cli/tests/check/row_kind_not_integer.vyrn)
+
+## ConstUnequal
+
+`{got}` is not `{want}`: their normal forms differ, and a type does not read facts
+
+[Example](../compiler/vyrn-cli/tests/check/row_const_unequal.vyrn)
+
+## ConstOnlyUnderArithmetic
+
+cannot infer `{tp}` of `{name}`: it appears only under arithmetic; write it at the call
+
+[Example](../compiler/vyrn-cli/tests/check/row_const_only_under_arithmetic.vyrn)
+
+## TypeArity
+
+`{name}` takes {want} type argument(s), got {got}
+
+[Example](../compiler/vyrn-cli/tests/check/rejects_wrong_type_arg_count.vyrn)
+
+## ValueArgNotName
+
+`{name}` depends on the value of a name, and `{arg}` is not a name; bind it first
+
+[Example](../compiler/vyrn-cli/tests/refusals/r125_a_value_argument_that_is_no_name.vyrn)
+
+## ValueArgNotRead
+
+`{ty}` names `{name}`; a parameter's value type names a `read` or `modify` parameter before it, and a result's a `read` one
+
+[Example](../compiler/vyrn-cli/tests/refusals/r126_a_result_value_type_over_a_modify_parameter.vyrn)
+
+## ValueFieldUnproved
+
+`{ty}`'s rule states a field's value type, which no build checks: {why}
+
+[Example](../compiler/vyrn-cli/tests/check/a_field_write_breaks_a_field_value_type.vyrn)
+
+## ValueArgNotField
+
+`{ty}` names `{name}`, and a field's value type names another field of its record
+
+[Example](../compiler/vyrn-cli/tests/refusals/r152_a_field_value_type_names_no_field.vyrn)
+
+## ValueTypePlace
+
+`{name}` depends on a value, so `{ty}` is the whole type of a parameter, a result or a `let`
+
+[Example](../compiler/vyrn-cli/tests/refusals/r128_a_value_type_inside_another_type.vyrn)
+
+## LetValueType
+
+the value type's rule takes a value of {want} here, and this value is {got}
+
+[Example](../compiler/vyrn-cli/tests/refusals/r199_a_let_map_key_of_another_type.vyrn)
+
+## ValueConstruct
+
+`{name}` depends on a value, so its construction writes each argument: `{form}`
+
+[Example](../compiler/vyrn-cli/tests/refusals/r129_a_construction_of_a_value_type.vyrn)
+
+## ValueConstructKind
+
+`{name}` takes a value of a protocol kind, whose associated type no signature names, so it has no constructor: a `let` of the type checks a value
+
+[Example](../compiler/vyrn-cli/tests/refusals/r367_a_construction_of_a_protocol_kind_value_type.vyrn)
+
+## TransformerBaseNotRecord
+
+the transformer's base must be a record type
+
+## TransformerFieldMissing
+
+field `{k}` is not in the transformer's base record
+
+[Example](../compiler/vyrn-cli/tests/check/rejects_unknown_transformer_key.vyrn)
+
+## MergeNeedsRecords
+
+`Merge` requires two record types
+
+## PartialNeedsRecord
+
+`Partial` requires a record type
+
+## IntegerNotType
+
+an integer is not a type; it is the argument of a const parameter, as `N` is in `SmallArray<T, N>`
+
+[Example](../compiler/vyrn-cli/tests/check/row_integer_not_type.vyrn)
+
+## MapKeyNeedsHashable
+
+`{key}` can be a `Map` key once it declares the obligation: `impl Hashable for {key}`; equal values must return equal hashes
+
+## MapKeyType
+
+a `Map` key is `String`, `Int64`, a parameter bounded by `Hashable`, or a record or enum with `impl Hashable`, found `{key}`
+
+## FnTypeTakesFn
+
+a function type may not take another function value
+
+[Example](../compiler/vyrn-cli/tests/check/fn_types_still_rejected_where_illegal_1.vyrn)
+
+## FnTypeReturnsFn
+
+a function type may not return another function value
+
+## DefaultMismatch
+
+{where_} defaults to {vty}, but is declared `{ty}`
+
+[Example](../compiler/vyrn-cli/tests/check/a_default_must_have_the_members_declared_type.vyrn)
+
+## FnTypeWhere
+
+a function type cannot carry a `where` predicate
+
+[Example](../compiler/vyrn-cli/tests/check/fn_types_still_rejected_where_illegal_2.vyrn)
+
+## DuplicateField
+
+duplicate field `{field}` in record `{record}`
+
+[Example](../compiler/vyrn-cli/tests/check/a_record_field_is_declared_once.vyrn)
+
+## EnumWhere
+
+an enum type cannot have a `where` clause
+
+[Example](../compiler/vyrn-cli/tests/check/an_enum_type_cannot_have_a_where_clause.vyrn)
+
+## EnumEmpty
+
+enum `{name}` has no variants
+
+[Example](../compiler/vyrn-cli/tests/check/an_enum_with_no_variant_is_refused.vyrn)
+
+## UnionMember
+
+`{m}` cannot be a member of a union: each member is a scalar refinement type, or a union of them
+
+[Example](../compiler/vyrn-cli/tests/check/an_enum_is_no_member_of_a_union.vyrn)
+
+## UnionBases
+
+a union's members share one base, but `{a}` is over `{ab}` and `{b}` over `{bb}`
+
+[Example](../compiler/vyrn-cli/tests/check/union_members_over_different_bases_are_refused.vyrn)
+
+## RecordWhere
+
+a record type cannot have a `where` clause
+
+[Example](../compiler/vyrn-cli/tests/check/a_derived_record_cannot_have_a_where_clause.vyrn)
+
+## NotRecord
+
+`{name}` does not resolve to a record
+
+[Example](../compiler/vyrn-cli/tests/check/a_derived_type_chain_past_its_depth_limit_does_not_resolve.vyrn)
+
+## AnnotationKind
+
+`@{name}` names no record type and no `gen fn`: an annotation names an imported one
+
+[Example](../compiler/vyrn-cli/tests/check/an_annotation_names_a_record_type.vyrn)
+
+## AnnotationLocal
+
+`@{name}` is declared here or by the language: an annotation names an imported record type
+
+[Example](../compiler/vyrn-cli/tests/check/an_annotation_names_an_imported_type.vyrn)
+
+## AnnotationArgs
+
+`@{name}` is a record type: write its fields as `@{name} {{ .. }}`
+
+[Example](../compiler/vyrn-cli/tests/check/an_annotation_record_is_written_with_braces.vyrn)
+
+## AnnotationFieldType
+
+`{name}` cannot be an annotation: its field `{field}` is `{ty}`, and an annotation's fields are `Int64`, `String` or `Bool`
+
+[Example](../compiler/vyrn-cli/tests/check/an_annotation_field_is_an_int_a_string_or_a_bool.vyrn)
+
+## AnnotationNotConstant
+
+field `{field}` of `@{name}` is no constant: an annotation holds literals
+
+[Example](../compiler/vyrn-cli/tests/check/an_annotation_holds_literals.vyrn)
+
+## AnnotationMember
+
+`@{name}` sits on `{member}`, which is no field or variant of `{decl}`
+
+[Example](../compiler/vyrn-cli/tests/check/an_annotation_sits_on_a_member_of_its_declaration.vyrn)
+
+## AnnotationGenOnMember
+
+`@{name}` runs a generator, so it sits on a `type` declaration, not on a field or a variant
+
+[Example](../compiler/vyrn-cli/tests/check/a_generator_annotation_sits_on_a_declaration.vyrn)
+
+## AnnotationGenSignature
+
+`gen fn {name}` annotates nothing: an annotation's generator takes a `TypeCode` and a `ModuleInterface` first
+
+[Example](../compiler/vyrn-cli/tests/check/an_annotation_generator_takes_a_type_code_and_an_interface_first.vyrn)
+
+## AnnotationConstArgs
+
+`@{name}(..)` takes compile-time constants: string, integer or boolean literals
+
+[Example](../compiler/vyrn-cli/tests/check/a_generator_annotation_takes_constants.vyrn)
+
+## AnnotationWroteExport
+
+`@{name}` wrote an `export`: what an annotation writes takes its declaration's visibility
+
+[Example](../compiler/vyrn-cli/tests/check/an_annotation_takes_its_declarations_visibility.vyrn)
+
+## AnnotationWroteAnnotation
+
+`@{name}` wrote an annotation: generated code holds none, so a module generates in one round
+
+[Example](../compiler/vyrn-cli/tests/check/generated_code_holds_no_annotation.vyrn)
+
+## AnnotationUnread
+
+no generator reads `@{name}`: annotate the declaration with a generator of the module that declares `{name}`
+
+[Example](../compiler/vyrn-cli/tests/check/a_data_annotation_needs_a_reader.vyrn)
+
+## AnnotationWroteTwice
+
+`@{name}` writes `{other}`, which line {line} declares already
+
+[Example](../compiler/vyrn-cli/tests/check/an_annotation_writes_no_name_its_module_declares.vyrn)
+
+## ValidatedBaseNotScalar
+
+`{name}` must have a scalar base (Int64, sized int, Float64, Bool, or String)
+
+[Example](../compiler/vyrn-cli/tests/check/a_refinement_alias_needs_a_scalar_base.vyrn)
+
+## PredicateCalls
+
+{kind} predicate for `{name}` may call only a `-> Bool` function of its own module, passing its binds
+
+[Example](../compiler/vyrn-cli/tests/check/rejects_predicate_with_call.vyrn)
+
+## PredicateImpure
+
+the predicate for `{name}` is not comptime-pure: it calls {chain}, which {reason}
+
+[Example](../compiler/vyrn-cli/tests/check/a_function_a_predicate_calls_is_comptime_pure.vyrn)
+
+## PredicateNotBool
+
+{kind} predicate for `{name}` must be Bool, found {pty}
+
+[Example](../compiler/vyrn-cli/tests/check/a_refinement_predicate_must_be_bool.vyrn)
+
+## ExternParamType
+
+extern fn `{func}` parameter `{param}` has type {ty}, which cannot cross the JS boundary (allowed: Int64, sized ints, Float64, Float32, Bool, String)
+
+[Example](../compiler/vyrn-cli/tests/check/extern_rejects_non_abi_types_1.vyrn)
+
+## ExternReturnType
+
+extern fn `{name}` returns {ret}, which cannot cross the JS boundary (allowed: Int64, sized ints, Float64, Float32, Bool, String, Unit)
+
+[Example](../compiler/vyrn-cli/tests/check/an_extern_result_must_cross_the_js_boundary.vyrn)
+
+## GlobalUnit
+
+cannot bind module state `{name}` to a Unit value
+
+[Example](../compiler/vyrn-cli/tests/check/module_state_cannot_bind_a_unit_value.vyrn)
+
+## ScopedState
+
+`{ty}` may not be module state: it holds a `Scoped` value, which stays in the scope that made it, and module state outlives every scope
+
+[Example](../compiler/vyrn-cli/tests/check/module_state_may_not_be_a_stream.vyrn)
+
+## InitMismatch
+
+`{name}` declared {declared} but initializer is {vty}
+
+[Example](../compiler/vyrn-cli/tests/check/module_state_initializer_has_the_declared_type.vyrn)
+
+## RegionEscape
+
+cannot store a heap value into `{name}`, which outlives the enclosing `region` (it would dangle when the region frees). Move `{name}` inside the region, or compute a non-heap result to carry out.
+
+[Example](../compiler/vyrn-cli/tests/check/rejects_heap_escaping_region_via_push.vyrn)
+
+## RegionConsume
+
+cannot hand a heap value to argument {arg} of `{callee}`, which is `consume`, inside a `region`. The region frees the value at its closing brace, so the callee cannot own it. Move the call out of the region, or pass a value that holds no heap.
+
+[Example](../compiler/vyrn-cli/tests/refusals/r33_region_consume_escapes.vyrn)
+
+## IntLiteralOverflow
+
+integer literal {n} exceeds Int64's maximum (9223372036854775807); only `UInt64` can hold it: annotate the binding (`let x: UInt64 = ...`)
+
+[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+
+## InferNone
+
+cannot infer the type of `None`; add an annotation (e.g. `let x: Option<Int64> = None;`)
+
+[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+
+## InferBinding
+
+cannot infer the type of `{name}`; add an annotation
+
+[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+
+## ArrayLiteralNotArray
+
+`[]` is an array literal, but {ty} is not an array type
+
+[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+
+## InferEmptyArray
+
+cannot infer the element type of `[]`; annotate it, e.g. `let a: Array<Int64> = [];`
+
+[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+
+## ArrayElementMismatch
+
+array elements must share a type: expected {elem_ty}, found {t}
+
+[Example](../compiler/vyrn-cli/tests/check/disagreeing_fields_report_the_mismatch_1.vyrn)
+
+## MapLiteralNotMap
+
+`[:]` is a map literal, but {ty} is not a map type
+
+[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+
+## InferEmptyMap
+
+cannot infer the type of `[:]`; annotate it, e.g. `let m: Map<String, Int64> = [:];`
+
+[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+
+## MapLiteralKeyMismatch
+
+the map is keyed by {key_ty}, but this key is {kt}
+
+[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+
+## MapValueMismatch
+
+map values must share a type: expected {val_ty}, found {vt}
+
+[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+
+## LambdaNeedsFnType
+
+a lambda `x -> ..` needs a function type from context: pass it to a `fn`-typed parameter, or give the binding a function type (e.g. `let f: fn(Int64) -> Int64 = x -> x * 2`)
+
+[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+
+## RecordFailsPredicate
+
+`{name} {{ .. }}` violates `where {pred}`
+
+[Example](../compiler/vyrn-cli/tests/check/cross_field_record_predicate_2.vyrn)
+
+## InferRecordParam
+
+cannot infer type parameter `{tp}` of `{name}`; no field value determines it, so annotate the binding (e.g. `let x: {name}<{shape}> = {name} {{ .. }}`)
+
+[Example](../compiler/vyrn-cli/tests/check/a_literal_that_settles_nothing_names_the_annotation_1.vyrn)
+
+## TryOutsideFn
+
+`?` can only be used inside a function
+
+## TryReturn
+
+`?` needs the function to return a type that implements `Fallible`, but it returns {ret}
+
+[Example](../compiler/vyrn-cli/tests/check/rejects_question_mark_when_function_returns_scalar.vyrn)
+
+## TryFailureMismatch
+
+`?` propagates the failure {failure}, but the function returns {ret}, whose failure is {rf}
+
+[Example](../compiler/vyrn-cli/tests/refusals/r217_a_try_whose_failure_the_result_cannot_take.vyrn)
+
+## TryOperand
+
+`?` needs a type that implements `Fallible`, found {other}
+
+## TryUnitFailure
+
+`?` propagates a failure of `Unit`, which has no value to hand on, but the function returns {ret}, whose failure carries one
+
+[Example](../compiler/vyrn-cli/tests/refusals/r218_a_try_whose_unit_failure_the_result_cannot_carry.vyrn)
+
+## MatchScrutinee
+
+`{form}` scrutinee must be an Option, Result, or enum, found {sty}
+
+## BlockArmAsValue
+
+a `match` used as a value has single-expression arms; a block arm needs statement position
+
+## BlockArmOutsideFn
+
+a block arm needs a function body around it
+
+## DefaultOperand
+
+`??` works on an Option or a Result, not on {sty}: `match` names the variant to fall back on
+
+## NotAVariant
+
+`{vname}` is not a variant of {sty}
+
+[Example](../compiler/vyrn-cli/tests/check/rejects_wrong_pattern_for_scrutinee.vyrn)
+
+## VariantNotImported
+
+`{vname}` is a variant of `{ty}`, which this module does not import: add `import {{ {ty} }} from "{module}"`
+
+[Example](../compiler/vyrn-cli/tests/refusals/r100_a_variant_of_an_enum_the_module_does_not_import.vyrn)
+
+## PatternArity
+
+variant `{vname}` has {want} payload(s), but the pattern binds {got}
+
+[Example](../compiler/vyrn-cli/tests/check/rejects_payload_variant_without_binding.vyrn)
+
+## IfNeedsElse
+
+`if` used as an expression needs an `else` (every branch must yield a value)
+
+[Example](../compiler/vyrn-cli/tests/check/if_expression_needs_an_else.vyrn)
+
+## ArmMismatch
+
+{form} have differing types: {rt} vs {bty}
+
+[Example](../compiler/vyrn-cli/tests/check/if_expression_branches_must_unify.vyrn)
+
+## ParamOperand
+
+cannot combine type parameter `{t}` with {r}
+
+## ParamNeedsNum
+
+`{t}` needs a `Num` bound for arithmetic
+
+[Example](../compiler/vyrn-cli/tests/check/rejects_operation_on_unbounded_type_param.vyrn)
+
+## ParamNeedsOrd
+
+`{t}` needs an `Ord` bound to compare
+
+## ParamNeedsEq
+
+`{t}` needs an `Eq` bound
+
+## ParamLogic
+
+`&&`/`||` need Bool operands
+
+## ParamMatch
+
+`=~` needs a String operand, not `{t}`
+
+## ParamBitwise
+
+bitwise operators need a concrete integer type, not `{t}`
+
+## SimdIntDivide
+
+`I32x4` has no `/`: no hardware has SIMD integer divide, so there is no instruction to emit. Read the lanes out and divide them, or use `F32x4`
+
+## ConcatOperands
+
+`+` concatenates two Strings, found {l} and {r}
+
+[Example](../compiler/vyrn-cli/tests/check/state_block_lambda_is_checked.vyrn)
+
+## ArithOperands
+
+arithmetic needs matching numeric operands, found {l} and {r}
+
+[Example](../compiler/vyrn-cli/tests/check/a_vector_does_not_mix_with_a_scalar_2.vyrn)
+
+## FloatRemainder
+
+no `%` on {f}; integer remainder only
+
+[Example](../compiler/vyrn-cli/tests/check/remainder_on_floats_gets_the_integer_only_hint.vyrn)
+
+## RemainderOperands
+
+`%` needs matching integer operands, found {l} and {r}
+
+## CompareOperands
+
+comparison needs matching numeric or String operands, or a type with `impl Ord`, found {l} and {r}
+
+[Example](../compiler/vyrn-cli/tests/check/string_ordering_type_rule_5.vyrn)
+
+## EqualityOperands
+
+`==`/`!=` needs matching scalar operands, or a type with `impl Eq`, found {l} and {r}
+
+[Example](../compiler/vyrn-cli/tests/check/fn_types_still_rejected_where_illegal_3.vyrn)
+
+## LogicOperands
+
+`&&`/`||` needs Bool operands, found {l} and {r}
+
+## BitwiseMismatch
+
+bitwise operators need matching integer operands, found {l} and {r}
+
+## BitwiseOperands
+
+bitwise operators need integer operands, found {l} and {r}
+
+## MatchOperands
+
+`=~` needs a String and a pattern, found {l} and {r}
+
+## LaneType
+
+{what} takes {lane} lanes, found {t}
+
+[Example](../compiler/vyrn-cli/tests/check/a_vector_does_not_mix_with_a_scalar_1.vyrn)
+
+## LaneCount
+
+`{what}(..)` takes {lanes} lanes, got {got}
+
+## SplatArity
+
+`{what}.splat(..)` takes 1 argument, got {got}
+
+## LaneArity
+
+`lane` takes a vector and a lane index, got {got} argument(s)
+
+## LaneReceiver
+
+`lane` must be called on a vector or a mask (e.g. `v.lane(0)`), found {other}
+
+## LaneIndex
+
+a lane index must be a compile-time constant in 0..{max} (that is what makes `lane` total: there is no bounds check to fall back on)
+
+[Example](../compiler/vyrn-cli/tests/check/a_lane_index_must_be_a_constant_in_range_2.vyrn)
+
+## ReplaceLaneArity
+
+`replaceLane` takes a lane index and a value (it is `v.replaceLane(k, x)`), got {got} argument(s)
+
+## ReplaceLaneReceiver
+
+`replaceLane` must be called on a vector (e.g. `v.replaceLane(0, x)`), found {v}
+
+## ReplaceLaneIndex
+
+a lane index must be a compile-time constant in 0..{max} (that is what makes `replaceLane` total: there is no bounds check to fall back on)
+
+## MaskArity
+
+`{what}` takes no arguments (it is `m.{what}()`), got {got}
+
+## MaskReceiver
+
+`{what}` must be called on a mask (e.g. `(a < b).{what}()`), found {m}
+
+## VectorOpArity
+
+`{what}.{op}(..)` takes {want} arguments, got {got}
+
+## VectorStoreTarget
+
+`{what}.store` needs an array binding as its first argument, not an expression
+
+## VectorArrayType
+
+`{what}.{op}` needs an Array<{lane}>, found {other}
+
+## VectorIndexType
+
+a vector load/store index must be an Int64, found {i}
+
+## VectorStoreValue
+
+`{what}.store` stores an {what}, found {v}
+
+## VectorOpType
+
+`{ty}.{what}` takes {ty}, found {t}
+
+## VectorNoMethod
+
+`{ty}` has no `{m}`
+
+## FnValueArity
+
+`{name}` is a function value taking {want} argument(s), got {got}
+
+## FnValueArgType
+
+`{name}` argument {arg} expects {pty}, found {aty}
+
+[Example](../compiler/vyrn-cli/tests/check/call_readfile.vyrn)
+
+## CallsLocal
+
+`{name}` is a local of type {ty}, not a function
+
+- Fix: rename the local to call the function `{name}`
+
+[Example](../compiler/vyrn-cli/tests/check/a_local_hides_a_function_in_call_position.vyrn)
+
+## TestOnly
+
+`{name}` is only available inside a `test` block: in ordinary code, use a refinement type or return a `Result` to signal failure
+
+[Example](../compiler/vyrn-cli/tests/check/assert_outside_a_test_is_rejected_1.vyrn)
+
+## TakesTwo
+
+`{name}` takes 2 arguments, got {got}
+
+## AssertEqOperands
+
+`assertEq` needs two equal, equatable values, found {a} and {b}
+
+[Example](../compiler/vyrn-cli/tests/check/asserteq_needs_equal_equatable_types.vyrn)
+
+## BlackBoxOutsideBench
+
+`blackBox` is only available inside a `bench` or `test` block: it exists to defeat the optimizer while measuring, not for ordinary code
+
+## TakesOne
+
+`{name}` takes 1 argument, got {got}
+
+## PanicArity
+
+`panic` takes 1 String argument, got {got}
+
+## PanicType
+
+`panic` needs a String, found {t}
+
+## GenOnly
+
+`{name}` is only available during generation
+
+## GenOnlySurface
+
+{surface} only available during generation
+
+[Example](../compiler/vyrn-cli/tests/check/syntax_parser_is_gen_only.vyrn)
+
+## QuoteSplice
+
+cannot splice {t} into a code quote (expected String, number, Bool, Name or Code)
+
+## GenArity
+
+`{name}` takes {want} arguments, got {got}
+
+## QuoteSpliceArray
+
+cannot splice an `Array<Code>` into a code quote
+
+- Fix: join the elements with `join(xs, sep)` from `std/code`
+
+[Example](../compiler/vyrn-cli/tests/refusals/r72_an_array_of_code_in_a_hole.vyrn)
+
+## QuoteSpliceOption
+
+cannot splice an `Option<Code>` into a code quote
+
+- Fix: write `x ?? vyrn""` for nothing in its place
+
+[Example](../compiler/vyrn-cli/tests/refusals/r73_an_option_of_code_in_a_hole.vyrn)
+
+## QuoteGlued
+
+a hole glued to a word writes part of a name, so it takes a `Name`, found {t}
+
+- Fix: make the `Name` with `name(s)`, which checks the identifier
+
+[Example](../compiler/vyrn-cli/tests/refusals/r71_a_glued_hole_takes_a_name.vyrn)
+
+## RenderType
+
+`render` needs a Code value, found {t}
+
+## BytesArity
+
+`bytes` takes 1 argument, or 3 with a byte range, got {got}
+
+## BytesType
+
+`bytes` needs a String, found {t}
+
+## UnaryOperand
+
+`{what}` needs {admits}, found {t}
+
+[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+
+## BytesOffsets
+
+`bytes` needs Int64 offsets, found {n}
+
+## PushReceiver
+
+`push` needs an Array as its first argument, found {other}
+
+## ArrayOpValue
+
+`{op}` value is {v} but the array holds {elem}
+
+[Example](../compiler/vyrn-cli/tests/check/rejects_push_wrong_element_type.vyrn)
+
+## MapKeyMismatch
+
+the map is keyed by {key}, but the key here is {k}
+
+## IndexReceiver
+
+indexing needs an Array or String, found {other}
+
+## IndexType
+
+`at` index must be an Int64, found {i}
+
+## StreamAddress
+
+`{name}` needs a boxed stream's address, found {at}
+
+## StreamElementContext
+
+`{name}` needs the element type from context: write `let x: {want} = {name}(a)`
+
+## StreamElementMismatch
+
+`{name}` answers a `{want}`, not {exp}
+
+## TakesNone
+
+`{name}` takes no arguments
+
+[Example](../compiler/vyrn-cli/tests/check/copy_takes_no_arguments.vyrn)
+
+## SwapRemoveArity
+
+`swapRemove` takes 1 argument (an index), got {got}
+
+## ArrayOpIndex
+
+`{op}` index must be an Int64, found {i}
+
+## ToArrayReceiver
+
+`toArray` needs a SmallArray, found {other}
+
+## CopyOwned
+
+`copy` cannot copy `{owned}`: it has a release and no `impl Copy`, so a field-by-field copy would release it twice
+
+- Fix: copy the parts you need; a type's own module may declare what a copy means with `impl Copy`
+
+[Example](../compiler/vyrn-cli/tests/check/copy_refuses_a_stream.vyrn)
+
+## CopyRecursive
+
+`copy` cannot copy `{name}`: it refers to itself, so a structural copy has no bottom to stop at. Write a recursive function that copies it one variant at a time, and declare it with `impl Copy for {name}`
+
+## MapOpReceiver
+
+`{op}` needs a Map as its receiver, found {other}
+
+## MapOpArity
+
+`{op}` takes 1 argument (a key)
+
+## MapRemoveReceiver
+
+`remove` needs a plain map variable as its receiver
+
+## ConversionArity
+
+`{name}` conversion takes 1 argument, got {got}
+
+## ConversionType
+
+`{name}(..)` converts a number, found {src}
+
+## TargetAsTypeArg
+
+`{name}` names its target as a type argument: write `{name}<{was}>({suffix})`
+
+## SchemaOfUnion
+
+`schemaOf` describes one declaration, and `{t}` is a union of several: ask it of each member
+
+[Example](../compiler/vyrn-cli/tests/check/schema_of_a_union_is_refused.vyrn)
+
+## SchemaOfCall
+
+`{name}` cannot state the rule of `{t}`: it calls a function, and no schema keyword does
+
+[Example](../compiler/vyrn-cli/tests/check/json_schema_cannot_state_a_rule_that_calls.vyrn)
+
+## ContractOfArity
+
+`contractOf` takes 1 argument (a contract name), got {got}
+
+## ContractOfUnknown
+
+`contractOf` needs a declared contract name; `{cn}` is not a contract
+
+[Example](../compiler/vyrn-cli/tests/check/contract_of_rejects_a_name_that_is_not_a_contract.vyrn)
+
+## ContractOfName
+
+`contractOf` needs a contract name
+
+## ToJsonArity
+
+`toJson` takes 1 argument (a value), got {got}
+
+## ToJsonUncodable
+
+`toJson` cannot encode `{off}` (not a codable type)
+
+[Example](../compiler/vyrn-cli/tests/check/validation_stays_non_codable.vyrn)
+
+## ValueType
+
+`value` boxes an Int64, Bool, or String, found {t}
+
+[Example](../compiler/vyrn-cli/tests/check/a_renamed_function_and_type_read_as_written_in_the_checker.vyrn)
+
+## ValueTypeNoShow
+
+`value` boxes an Int64, Bool, or String, found {t}: say how it renders with `impl Show for {key}`
+
+[Example](../compiler/vyrn-cli/tests/check/a_renamed_function_and_type_read_as_written_in_the_checker.vyrn)
+
+## ListType
+
+`@list` needs an Array, found {other}
+
+## SomePayload
+
+`Some` payload is {aty} but Option<{want}> was expected
+
+## InferVariant
+
+cannot infer the type of `{name}(..)`; add an annotation (e.g. `-> Result<Int64, Int64>`)
+
+[Example](../compiler/vyrn-cli/tests/check/rejects_uninferable_ok.vyrn)
+
+## VariantPayload
+
+`{name}` payload is {aty} but {want_ty} was expected
+
+## VariantNoArgs
+
+variant `{name}` takes no arguments
+
+[Example](../compiler/vyrn-cli/tests/check/a_runtime_module_type_reads_as_its_module_wrote_it_in_the_checker.vyrn)
+
+## VariantArity
+
+`{name}` takes {want} argument(s), got {got}
+
+[Example](../compiler/vyrn-cli/tests/check/a_runtime_module_type_reads_as_its_module_wrote_it_in_the_checker.vyrn)
+
+## InferParam
+
+cannot infer type parameter `{tp}` of `{name}`
+
+## NeedsReceiver
+
+`{name}` needs a `self` receiver
+
+## AmbiguousBound
+
+`{name}` is ambiguous: protocols {protocols} all declare it for this receiver; call `{recv}::{first}.{name}(..)` to pick one
+
+[Example](../compiler/vyrn-cli/tests/refusals/r83_two_bounds_declare_one_method.vyrn)
+
+## AmbiguousImpl
+
+`{name}` is ambiguous: protocols {protocols} all implement it for this receiver; call `{recv}::{first}.{name}(..)` to pick one
+
+[Example](../compiler/vyrn-cli/tests/refusals/r82_two_impls_declare_one_method.vyrn)
+
+## ProtocolCallUnknown
+
+`{protocol}` is not a protocol, so `{recv}::{protocol}.{name}(..)` calls nothing
+
+[Example](../compiler/vyrn-cli/tests/refusals/r79_a_protocol_call_names_no_protocol.vyrn)
+
+## ProtocolLacksMethod
+
+protocol `{protocol}` declares no method `{name}`
+
+[Example](../compiler/vyrn-cli/tests/refusals/r80_a_protocol_call_names_a_method_the_protocol_lacks.vyrn)
+
+## BoundAssociatedType
+
+`{name}` mentions `{proto}`'s associated type `{a}`, and a `<{t}: {proto}>` bound cannot name it: call `.{name}(..)` on a concrete type, where the impl (and so `{a}`) is known
+
+[Example](../compiler/vyrn-cli/tests/check/an_associated_type_resolves_at_the_impl_and_not_through_a_bound_2.vyrn)
+
+## NotImplemented
+
+{recv} does not implement protocol `{proto}` (needed for `.{name}(..)`)
+
+[Example](../compiler/vyrn-cli/tests/check/a_derived_member_needs_each_fields_impl.vyrn)
+
+## ProjectionOnBound
+
+`{name}` is a projection, and a projection inlines at its access site: a `<T: ..>` receiver has no body to inline, so call `.{name}(..)` on a concrete type
+
+[Example](../compiler/vyrn-cli/tests/check/a_bounded_receiver_cannot_dispatch_a_projection.vyrn)
+
+## UnknownFunction
+
+call to unknown function `{name}`
+
+[Example](../compiler/vyrn-cli/tests/check/a_removed_spelling_is_an_unknown_name_1.vyrn)
+
+## BoundUnsatisfied
+
+`{shown}` requires `{tp}: {b}`, but {concrete} does not satisfy `{b}`
+
+[Example](../compiler/vyrn-cli/tests/check/rejects_bound_violation_at_call.vyrn)
+
+## InferLambdaReturn
+
+cannot infer the return type of a block-bodied lambda passed to a generic `fn` parameter; use an expression body `x -> expr`
+
+[Example](../compiler/vyrn-cli/tests/check/a_block_lambda_to_a_generic_parameter_needs_its_return_type.vyrn)
+
+## ArgNotFn
+
+`{callee}` argument {arg} expects a function; `{vn}` is neither a lambda nor a known function
+
+## LambdaArity
+
+this lambda takes {got} parameter(s), but the expected function type `{exp}` takes {want}
+
+## FnValueUnsolved
+
+`{name}` cannot be stored as `{exp}`: nothing has solved {params} here, so there is no signature to check `{name}` against. Annotate the binding with a type that names `{first}`
+
+[Example](../compiler/vyrn-cli/tests/check/a_fn_field_declared_before_its_solver_is_refused_in_either_order_2.vyrn)
+
+## GenericFnValue
+
+`{name}` is generic and cannot be used as a function value in v1
+
+[Example](../compiler/vyrn-cli/tests/check/a_generic_function_is_not_a_function_value.vyrn)
+
+## ExternFnValue
+
+an `extern` function cannot be used as a function value: the host boundary dispatches by name
+
+[Example](../compiler/vyrn-cli/tests/check/an_extern_function_is_not_a_function_value.vyrn)
+
+## GenFnCall
+
+`{name}` is a `gen fn`, so only a `gen fn`, a test, a bench or the `from` of an import may call it; make the caller a `gen fn`
+
+[Example](../compiler/vyrn-cli/tests/refusals/r84_main_calls_a_gen_fn.vyrn)
+
+## GenFnValue
+
+a `gen fn` runs at generation time and cannot be used as a function value
+
+[Example](../compiler/vyrn-cli/tests/check/a_gen_fn_is_not_a_function_value.vyrn)
+
+## FnValueCapability
+
+`{name}` cannot be used as a function value: it takes `{param}` by `{cap}`, and a `fn` type reads every argument
+
+[Example](../compiler/vyrn-cli/tests/check/rejects_a_consume_function_passed_as_a_fn_argument.vyrn)
+
+## FnValueClause
+
+`{name}` cannot be used as a function value: its parameter `{param}` has a `where` clause, and a call through a `fn` value checks none
+
+[Example](../compiler/vyrn-cli/tests/refusals/r56_a_function_value_with_a_clause.vyrn)
+
+## ClauseForm
+
+the `where` clause of parameter `{param}` may compare only `value`, an earlier `read` parameter, the `.length`, `.byteLength` or integer field of one, the `.length` of a field of one, and integer literals, of one integer type, or sums and literal multiples of them over `Int64`, joined by `&&`
+
+[Example](../compiler/vyrn-cli/tests/check/a_clause_names_a_fields_length_but_no_deeper_part.vyrn)
+
+## ClauseProduct
+
+a `where` clause multiplies `{a}` by `{b}`, and only a conjunct of a result clause or a loop invariant of a function with a `proof` block multiplies two values
+
+[Example](../compiler/vyrn-cli/tests/refusals/r55_a_clause_multiplies_two_values.vyrn)
+
+## ClauseOwn
+
+the `where` clause of parameter `{param}` names `{param}`: a clause writes the value it constrains as `value`
+
+[Example](../compiler/vyrn-cli/tests/check/a_fact_clause_states_a_fact_of_value.vyrn)
+
+## ClauseLater
+
+the `where` clause of parameter `{param}` names `{name}`, which is no parameter declared before it
+
+[Example](../compiler/vyrn-cli/tests/refusals/r53_a_clause_names_a_later_parameter.vyrn)
+
+## ClauseChanges
+
+the `where` clause of parameter `{param}` reads `{name}`, a `{cap}` parameter the body may change
+
+[Example](../compiler/vyrn-cli/tests/refusals/r54_a_clause_names_a_consume_parameter.vyrn)
+
+## ClauseEntry
+
+`{name}` may not carry a `where` clause on a parameter: {why}
+
+[Example](../compiler/vyrn-cli/tests/refusals/r58_a_clause_on_an_export_extern_fn.vyrn)
+
+## OrderField
+
+`{order}` names `{field}`, which is no field of `{elem}`
+
+[Example](../compiler/vyrn-cli/tests/check/an_order_names_a_field_of_its_type.vyrn)
+
+## OrderKey
+
+`{order}` orders by `{field}`, of type `{ty}`: an order's key is an integer, a `Bool` or a `String`
+
+[Example](../compiler/vyrn-cli/tests/check/an_order_key_is_a_scalar.vyrn)
+
+## OrderElem
+
+`{order}` orders `{elem}` by its own value, and only an integer, a `Bool` or a `String` has one: name the fields to order by
+
+[Example](../compiler/vyrn-cli/tests/check/an_order_of_a_record_names_its_fields.vyrn)
+
+## OrderThen
+
+`Then` joins two orders of one type: `{a}` and `{b}` order different types
+
+[Example](../compiler/vyrn-cli/tests/check/then_joins_orders_of_one_type.vyrn)
+
+## OrderArity
+
+`{name}` takes {want}
+
+[Example](../compiler/vyrn-cli/tests/check/desc_takes_one_order.vyrn)
+
+## OrderInstance
+
+`{call}` orders by `{order}`, and these type arguments join orders of different types
+
+[Example](../compiler/vyrn-cli/tests/refusals/r370_an_instance_that_joins_orders_of_two_types.vyrn)
+
+## OrderUnwritten
+
+`{call}` orders here by `{order}`, which `{caller}` does not write, so no call of `{caller}` answers that it joins orders of one type: write `{order}` in `{caller}`
+
+[Example](../compiler/vyrn-cli/tests/refusals/r371_a_generic_order_its_caller_does_not_write.vyrn)
+
+## NotAnOrder
+
+`{ty}` is no order: an order is an `Asc`, a `Desc` or a `Then`
+
+[Example](../compiler/vyrn-cli/tests/check/desc_reverses_only_an_order.vyrn)
+
+## FactConjunct
+
+`{word}` states a fact, which no run-time check decides, so it is joined to its clause only by `&&`, never under `||` or `!`
+
+[Example](../compiler/vyrn-cli/tests/check/a_fact_is_only_a_conjunct.vyrn)
+
+## OpaqueConjunct
+
+`{clause}` is no comparison of integers, so no case of a `||` decides it: join it to its clause by `&&`
+
+[Example](../compiler/vyrn-cli/tests/check/an_opaque_predicate_is_a_conjunct.vyrn)
+
+## OpaquePredicate
+
+a `where` clause calls `{name}`, {why}: a clause calls only a function that takes `read` parameters and answers `Bool`
+
+[Example](../compiler/vyrn-cli/tests/check/a_clause_calls_only_a_bool_function.vyrn)
+
+## ImpliesForm
+
+`{clause}` states an implication, which only a result clause states, as a conjunct, between conjunctions of predicate calls and comparisons
+
+[Example](../compiler/vyrn-cli/tests/check/an_implication_joins_opaque_atoms.vyrn)
+
+## WindowForm
+
+`{clause}` compares two arrays element for element, which a clause writes `all(k in 0..n, xs[from + k] == ys[k])`: `xs` and `ys` arrays or `old(..)` of one, an offset `from` on one side at most, `k != i ==>` before the comparison to leave slot `i` out, and integer sums that do not read `k` for `n`, `from` and `i`
+
+[Example](../compiler/vyrn-cli/tests/check/an_element_comparison_of_two_offsets_is_refused.vyrn)
+
+## ImpliesOutside
+
+`==>` states an implication, which only a `where` clause on a result reads
+
+[Example](../compiler/vyrn-cli/tests/check/an_implication_is_no_expression.vyrn)
+
+## OpaqueImpure
+
+a `where` clause calls `{name}`, whose effects are `{effects}`: a clause calls only a function that does no more than allocate and trap
+
+[Example](../compiler/vyrn-cli/tests/check/an_effectful_predicate_is_refused.vyrn)
+
+## OpaqueUnshown
+
+{need} needs `{clause}`, and nothing shows it holds here
+
+[Example](../compiler/vyrn-cli/tests/check/a_let_element_promise_needs_a_store.vyrn)
+
+## OpaqueUnmet
+
+{need} needs `{clause}`, and nothing shows it holds here: `{callee}` on line {at} states its clause only where `{ty}: {b}`, and no impl gives `{ty}` that
+
+[Example](../compiler/vyrn-cli/tests/check/a_key_with_an_unproved_eq_gets_no_map_fact.vyrn)
+
+## OpaqueBroken
+
+this {write} drops `{clause}`, which {need} on line {line} needs
+
+[Example](../compiler/vyrn-cli/tests/check/a_result_element_fact_needs_its_store.vyrn)
+
+## FactOrder
+
+`{word}<{ty}>(value)` names `{ty}`, which is no order: write an `Asc`, a `Desc`, a `Then`, or a type parameter bound by `Order`
+
+[Example](../compiler/vyrn-cli/tests/check/a_fact_clause_names_an_order.vyrn)
+
+## FactSubject
+
+`{word}<{order}>(value)` states a fact of an `Array<{elem}>`, and `value` is of type `{ty}`
+
+[Example](../compiler/vyrn-cli/tests/check/a_fact_clause_orders_the_elements_of_its_array.vyrn)
+
+## FactMissing
+
+`{callee}` needs `{word}<{order}>` of {arg}, and nothing shows it holds
+
+[Example](../compiler/vyrn-cli/tests/check/an_unsorted_array_cannot_be_searched.vyrn)
+
+## FactOtherOrder
+
+`{callee}` needs `{word}<{order}>` of {arg}, and it holds `{word}<{held}>`
+
+[Example](../compiler/vyrn-cli/tests/check/an_array_sorted_by_another_order_cannot_be_searched.vyrn)
+
+## FactBroken
+
+`{callee}` needs `{word}<{order}>` of {arg}, and the {write} on line {at} may break it
+
+[Example](../compiler/vyrn-cli/tests/check/a_push_that_breaks_a_needed_order_is_named.vyrn)
+
+## ResultFactMissing
+
+the result of `{name}` holds `{word}<{order}>`, and nothing shows the value returned here does
+
+[Example](../compiler/vyrn-cli/tests/check/a_result_fact_the_body_does_not_establish_is_refused.vyrn)
+
+## FrameUnkept
+
+the result clause of `{name}` keeps every key of `{state}`, and a write of `{state}` before this return may add or drop one: only a write whose callee keeps every key, or one at a key `{state}` holds, keeps them
+
+[Example](../compiler/vyrn-cli/tests/refusals/r336_a_body_that_may_add_a_key_keeps_no_frame.vyrn)
+
+## FactUnproved
+
+the logic kernel accepts no proof of a fact the judgment derives here: {why}
+
+## ResultFactBroken
+
+the result of `{name}` holds `{word}<{order}>`, and the {write} on line {at} may break it
+
+## LetClauseForm
+
+the `where` clause of `{name}` may compare only `value`, its `.length`, `.byteLength` or integer field, the `.length` of its field, and integer literals, of one integer type, or sums and literal multiples of them over `Int64`, and state facts of `value`, joined by `&&`
+
+[Example](../compiler/vyrn-cli/tests/check/a_let_clause_sums_only_int64.vyrn)
+
+## LetClauseName
+
+the `where` clause of `{binding}` names `{name}`, which is no local name in scope: a `let` clause states a rule of `value` and the names before it
+
+[Example](../compiler/vyrn-cli/tests/check/a_let_clause_names_only_local_names.vyrn)
+
+## PromiseMissing
+
+`{name}` promises `{word}<{order}>(value)`, and nothing shows the value it is given here holds it
+
+[Example](../compiler/vyrn-cli/tests/check/a_let_promise_holds_of_the_value_it_binds.vyrn)
+
+## PromiseBroken
+
+the {write} on line {at} may break the promise of `{name}` on line {line}, `{word}<{order}>(value)`
+
+- Fix: drop the promise first: `let mut ys: {ty} = {name}`
+
+[Example](../compiler/vyrn-cli/tests/check/a_store_and_a_modify_call_may_break_a_promise.vyrn)
+
+## ClauseBroken
+
+the {write} on line {at} may break the clause of parameter `{name}` on line {line}, `{word}<{order}>(value)`, which holds after every write of a `modify` parameter
+
+[Example](../compiler/vyrn-cli/tests/check/a_push_may_break_a_modify_parameter_fact.vyrn)
+
+## ResultClauseForm
+
+the `where` clause on the result of `{name}` may compare only `value`, a `read` or `modify` parameter, the `.length`, `.byteLength` or integer field of one, the `.length` of a field of one, `old(e)` of a parameter or a part of one, and integer literals, of one integer type, or sums and literal multiples of them over `Int64`, joined by `&&` and `||` and negated by `!`
+
+[Example](../compiler/vyrn-cli/tests/refusals/r68_a_result_clause_sums_only_int64.vyrn)
+
+## OldOutside
+
+`old(e)` is the value of `e` where a call starts, so only a result clause names it
+
+[Example](../compiler/vyrn-cli/tests/refusals/r114_old_outside_a_result_clause.vyrn)
+
+## MeasureForm
+
+the loop on line {line} states at most one measure, `decreases(m)` with `m` an `Int64` sum of its names and integer literals
+
+[Example](../compiler/vyrn-cli/tests/check/a_loop_states_at_most_one_measure.vyrn)
+
+## MeasureStart
+
+the measure of the loop on line {line}, `{m}`, may be negative where the loop turns: {why}
+
+[Example](../compiler/vyrn-cli/tests/check/a_loop_measure_that_may_be_negative_is_refused.vyrn)
+
+## MeasureFall
+
+the measure of the loop on line {line}, `{m}`, may not fall on a turn that ends on line {at}: {why}
+
+[Example](../compiler/vyrn-cli/tests/check/a_loop_measure_that_may_not_fall_is_refused.vyrn)
+
+## InvariantForm
+
+the invariant of the loop on line {line} may compare only names in scope, their `.length`, `.byteLength` or integer field, the `.length` of a field of one, and integer literals, of one integer type, or sums and literal multiples of them over `Int64`, joined by `&&`
+
+[Example](../compiler/vyrn-cli/tests/check/an_invariant_compares_names_joined_by_and.vyrn)
+
+## InvariantName
+
+the invariant of the loop on line {line} names `{name}`, which is no local in scope
+
+[Example](../compiler/vyrn-cli/tests/check/an_invariant_names_only_locals_in_scope.vyrn)
+
+## InvariantBinds
+
+the invariant of the loop on line {line} names `{name}`, which the loop binds
+
+[Example](../compiler/vyrn-cli/tests/check/an_invariant_names_no_binding_of_the_loop.vyrn)
+
+## ValueWriteBreaks
+
+`{write}` may break the promise of `{binding}` on line {line}, which is read later; prove it or end `{binding}` first: {why}
+
+[Example](../compiler/vyrn-cli/tests/check/a_move_renames_the_name_a_value_type_reads.vyrn)
+
+## InvariantEntry
+
+the invariant of the loop on line {line}, `{inv}`, does not hold where the loop starts: {why}
+
+[Example](../compiler/vyrn-cli/tests/check/an_invariant_that_fails_where_the_loop_starts_is_refused.vyrn)
+
+## InvariantTurn
+
+the invariant of the loop on line {line}, `{inv}`, may not hold after a turn that ends on line {at}: {why}
+
+[Example](../compiler/vyrn-cli/tests/check/an_invariant_a_turn_may_break_is_refused.vyrn)
+
+## ResultClauseName
+
+the `where` clause on the result of `{name}` names `{param}`, which is no parameter of `{name}`
+
+[Example](../compiler/vyrn-cli/tests/refusals/r69_a_result_clause_names_no_parameter.vyrn)
+
+## ResultClauseChanges
+
+the `where` clause on the result of `{name}` reads `{param}`, a `{cap}` parameter the body may change
+
+[Example](../compiler/vyrn-cli/tests/refusals/r70_a_result_clause_names_a_consume_parameter.vyrn)
+
+## AwaitMissing
+
+`{callee}` waits, and its call has no `await` or `fork`
+
+- Fix: write `await` to wait for it here, or `fork` to run it in a task of its own
+
+[Example](../compiler/vyrn-cli/tests/check/a_waiting_call_without_await_is_refused.vyrn)
+
+## AwaitMissingValue
+
+`{callee}` waits, and its call has no `await`
+
+- Fix: write `await` before the call
+
+[Example](../compiler/vyrn-cli/tests/check/a_waiting_function_value_called_without_await_is_refused.vyrn)
+
+## AwaitNoWait
+
+`await` marks a call that waits, and `{callee}` does not wait
+
+[Example](../compiler/vyrn-cli/tests/check/an_await_on_an_element_read_is_refused.vyrn)
+
+## ForkValue
+
+`fork` starts a call of a declared function or a method, and `{name}` is a function value
+
+- Fix: fork a function that calls `{name}`
+
+[Example](../compiler/vyrn-cli/tests/refusals/r105_a_fork_through_a_function_value.vyrn)
+
+## ForkTakesValue
+
+`fork` cannot start `{callee}` over a function value: the task may outlive what the value captures
+
+- Fix: fork a function that takes no function value, or `await` the call here
+
+[Example](../compiler/vyrn-cli/tests/refusals/r108_a_fork_over_a_function_value.vyrn)
+
+## ForkInRegion
+
+`fork` cannot start a task inside a `region`: the task may outlive the region's arena
+
+[Example](../compiler/vyrn-cli/tests/refusals/r106_a_fork_inside_a_region.vyrn)
+
+## ForkScopedResult
+
+`fork` cannot start a call that answers `{ty}`, which holds a `Scoped` value
+
+- Fix: discharge the scoped value inside the call, and return what it gave
+
+[Example](../compiler/vyrn-cli/tests/check/a_fork_of_a_call_that_answers_a_stream_is_refused.vyrn)
+
+## ForkNoWait
+
+`fork` starts a call that waits, and `{callee}` does not wait
+
+[Example](../compiler/vyrn-cli/tests/refusals/r101_a_fork_of_a_call_that_does_not_wait.vyrn)
+
+## ForkModify
+
+`fork` hands its task every argument, and argument {arg} of `{callee}` is `modify`: the task may outlive `{place}`
+
+- Fix: return the value from `{callee}` instead
+
+[Example](../compiler/vyrn-cli/tests/refusals/r102_a_fork_with_a_modify_argument.vyrn)
+
+## AwaitInside
+
+`{callee}` waits only because it calls `{param}` with no `await`
+
+- Fix: pass a function that does not wait
+
+[Example](../compiler/vyrn-cli/tests/check/a_waiting_value_a_std_function_calls_is_refused_at_the_call.vyrn)
+
+## EffectsBeyond
+
+`{callee}` takes a `{param}` whose effects are at most {most}, and the function given here also has {over}
+
+- Fix: do that work before or after the call, or give a parameter passed on here an `effects` clause of its own
+
+[Example](../compiler/vyrn-cli/tests/check/a_job_whose_capture_prints_at_release_is_refused.vyrn)
+
+## EffectsOfNoFn
+
+the `effects` clause of parameter `{param}` of `{name}` bounds a function, and its type is no `fn` type
+
+[Example](../compiler/vyrn-cli/tests/check/an_effects_clause_needs_a_function_type.vyrn)
+
+## InitializerWaits
+
+a module-state initializer cannot wait, and `{callee}` waits: state is set before `main` runs
+
+[Example](../compiler/vyrn-cli/tests/check/a_module_state_initializer_cannot_wait.vyrn)
+
+## ModifyNotMut
+
+`{fname}` argument {arg} is `modify`, so `{vn}` must be declared `mut`
+
+[Example](../compiler/vyrn-cli/tests/check/rejects_modify_with_immutable_argument.vyrn)
+
+## ModifyTemporary
+
+`{fname}` argument {arg} is `modify`; pass a mutable variable, not a temporary
+
+[Example](../compiler/vyrn-cli/tests/check/rejects_modify_with_temporary_argument.vyrn)
+
+## RefinedHandoff
+
+`{fname}` argument {arg} takes {pty} to write, and a write could break the rule of `{aty}`
+
+- Fix: state the rule of `{aty}` in the result clause of `{fname}`, or write into a copy of type {pty}
+
+[Example](../compiler/vyrn-cli/tests/refusals/r286_a_refinement_value_to_a_modify_parameter_of_its_base.vyrn)
+
+## ModifyExactType
+
+`{fname}` argument {arg} is `modify` and needs exactly {pty}, found {aty} (width subtyping is read-only: a wider record could lose fields on write-back)
+
+[Example](../compiler/vyrn-cli/tests/check/rejects_modify_with_wider_record.vyrn)
+
+## ParamConflict
+
+type parameter `{t}` is both {bound} and {aty}
+
+[Example](../compiler/vyrn-cli/tests/check/rejects_inconsistent_type_param.vyrn)
+
+## ExpectedOption
+
+expected Option, found {aty}
+
+## ExpectedResult
+
+expected Result, found {aty}
+
+## Expected
+
+expected {pty}, found {aty}
+
+[Example](../compiler/vyrn-cli/tests/check/row_expected.vyrn)
+
+## ArgExpected
+
+argument expects {pty}, found {aty}
+
+## ArrayOpReceiver
+
+`{op}` needs a plain array variable as its receiver
+
+## GenImpure
+
+`gen fn {name}` is not comptime-pure: it {reason} ({HINT})
+
+[Example](../compiler/vyrn-cli/tests/check/gen_fn_touching_module_state_is_rejected.vyrn)
+
+## GenImpureVia
+
+`gen fn {name}` is not comptime-pure: it reaches `{cur}` (via {chain}), which {reason} ({HINT})
+
+[Example](../compiler/vyrn-cli/tests/check/a_gen_fn_cannot_wait.vyrn)
+
+## GlobalReadsItself
+
+module state `{own_name}` may not read itself in its own initializer
+
+[Example](../compiler/vyrn-cli/tests/check/initializer_may_not_read_itself.vyrn)
+
+## GlobalReadsLater
+
+initializer of `{own_name}` reads `{name}`, a module-state binding declared later: a global may only read earlier ones
+
+[Example](../compiler/vyrn-cli/tests/check/initializer_may_not_read_a_later_global.vyrn)
+
+## GlobalCalls
+
+initializer of `{own_name}` may not call `{name}`: a module-state initializer runs before `main`, so it may use only literals, operators, built-ins, and functions imported from another module (whose state initializes first)
+
+[Example](../compiler/vyrn-cli/tests/check/initializer_may_not_call_user_function.vyrn)
+
+## ShowReturnsString
+
+`Show`'s `toString` must hand back a String to render through, found {ret}
+
+[Example](../compiler/vyrn-cli/tests/check/a_show_that_is_not_a_string_is_refused.vyrn)
+
+## ExternConsume
+
+extern fn `{func}` parameter `{param}` may not be `consume`: the caller across this boundary is JS, and it releases the String when the call returns
+
+- Fix: take `{param}: String` and store `{param}.copy()`
+
+[Example](../compiler/vyrn-cli/tests/check/an_extern_string_parameter_may_not_be_consume_1.vyrn)
+
+## GoneModule
+
+`{name}` is `{module}`'s: add `import {{ {name} }} from "{module}"`
+
+[Example](../compiler/vyrn-cli/tests/check/a_moved_builtin_names_the_module_it_moved_to_4.vyrn)
+
+## GoneDesugared
+
+`{name}` is `{module}`'s, and `{sugar}` writes through it: add `import {{ {name} }} from "{module}"`
+
+## NeedsShow
+
+`{shown}` needs a number, Bool, or String, found {found}
+
+[Example](../compiler/vyrn-cli/tests/refusals/r113_an_interpolated_value_with_no_to_string.vyrn)
+
+## NeedsShowImpl
+
+`{shown}` needs a number, Bool, or String, found {found}: say how it renders with `impl Show for {key}`
+
+[Example](../compiler/vyrn-cli/tests/check/a_renamed_function_and_type_read_as_written_in_the_checker.vyrn)
+
+## LambdaAssignsCapture
+
+a lambda captures by read; it cannot assign to the captured binding `{name}` (line {line})
+
+[Example](../compiler/vyrn-cli/tests/check/cannot_assign_to_captured_binding.vyrn)
+
+## LambdaMutatesCapture
+
+a lambda captures by read; it cannot mutate a field of the captured binding `{name}` (line {line})
+
+[Example](../compiler/vyrn-cli/tests/check/a_lambda_cannot_mutate_a_field_of_a_captured_binding.vyrn)
+
+## LambdaStoresIntoCapture
+
+a lambda captures by read; it cannot store into the captured binding `{name}` (line {line})
+
+[Example](../compiler/vyrn-cli/tests/check/a_lambda_cannot_store_into_a_captured_binding.vyrn)
+
+## LambdaDropsCapture
+
+a lambda cannot `drop` the captured binding `{name}` (line {line})
+
+[Example](../compiler/vyrn-cli/tests/check/cannot_drop_captured_binding.vyrn)
+
+## LambdaConsumesCapture
+
+a lambda cannot consume the captured binding `{name}` (line {line})
+
+[Example](../compiler/vyrn-cli/tests/check/cannot_consume_captured_binding.vyrn)
+
+## LambdaNestsLambda
+
+a lambda body may not contain another lambda literal in v1 (line {line})
+
+[Example](../compiler/vyrn-cli/tests/check/nested_lambda_literal_is_rejected.vyrn)
+
+## ModifyAliased
+
+`{path}` is passed to `{fname}` as `modify` and read again in the same call: a `modify` borrow is exclusive
+
+- Fix: `{root}.copy()` for the second argument
+- Fix: or split the call so the two accesses do not overlap
+
+[Example](../compiler/vyrn-cli/tests/check/a_modify_of_module_state_beside_its_element_is_refused.vyrn)
+
+## UnterminatedString
+
+unterminated string literal
+
+[Example](../compiler/vyrn-cli/tests/check/row_unterminated_string.vyrn)
+
+## UnterminatedEscape
+
+unterminated escape in string
+
+[Example](../compiler/vyrn-cli/tests/check/row_unterminated_escape.vyrn)
+
+## UnterminatedInterpString
+
+unterminated string in interpolation
+
+[Example](../compiler/vyrn-cli/tests/check/row_unterminated_interp_string.vyrn)
+
+## UnterminatedInterpChar
+
+unterminated character literal in interpolation
+
+[Example](../compiler/vyrn-cli/tests/check/row_unterminated_interp_char.vyrn)
+
+## UnterminatedInterp
+
+unterminated `\{{` interpolation
+
+[Example](../compiler/vyrn-cli/tests/check/row_unterminated_interp.vyrn)
+
+## EmptyInterp
+
+empty `\{{ }}` interpolation
+
+[Example](../compiler/vyrn-cli/tests/check/row_empty_interp.vyrn)
+
+## UnknownEscape
+
+unknown escape `\{other}`
+
+[Example](../compiler/vyrn-cli/tests/check/row_unknown_escape.vyrn)
+
+## IntOutOfRange
+
+integer literal out of range: {text}
+
+[Example](../compiler/vyrn-cli/tests/check/row_int_out_of_range.vyrn)
+
+## NumberTail
+
+a number is decimal digits, `0x` and hex digits, or `0b` and binary digits, with a single `_` allowed between two digits
+
+[Example](../compiler/vyrn-cli/tests/check/row_number_tail.vyrn)
+
+## UnexpectedChar
+
+unexpected character {c}
+
+[Example](../compiler/vyrn-cli/tests/check/row_unexpected_char.vyrn)
+
+## ExpectedIdent
+
+expected identifier, found {found}
+
+[Example](../compiler/vyrn-cli/tests/check/a_struct_literal_after_self_names_a_namespace.vyrn)
+
+## DuplicateLogging
+
+duplicate `logging` config block
+
+[Example](../compiler/vyrn-cli/tests/check/row_duplicate_logging.vyrn)
+
+## TheoremUnproved
+
+theorem `{name}` is not proved: {why}
+
+[Example](../compiler/vyrn-cli/tests/refusals/r227_omega_refuses_a_claim_with_no_linear_proof.vyrn)
+
+## PropByRules
+
+`{name}` is no proposition by its rules: {why}
+
+[Example](../compiler/vyrn-cli/tests/refusals/r381_a_rule_concludes_its_proposition.vyrn)
+
+## ProofUnproved
+
+the proof of `{name}` does not hold: {why}
+
+[Example](../compiler/vyrn-cli/tests/refusals/r301_bounds_needs_a_bound_on_each_factor.vyrn)
+
+## ResultFalse
+
+the result clause of `{name}`, `{clause}`, is false: `{call}` returns {value}
+
+[Example](../compiler/vyrn-cli/tests/proved/core/unsignedbad.vyrn)
+
+## TacticExpected
+
+expected a tactic (`intro`, `exact`, `apply`, `rw`, `simp`, `ring`, `rfl`, `omega`, `decide`, `induction` or `cases`), found {found}
+
+[Example](../compiler/vyrn-cli/tests/check/a_word_that_is_no_tactic_is_refused.vyrn)
+
+## TopLevelExpected
+
+expected `fn`, `type`, `protocol`, `contract`, `impl`, `let`, or `logging` at top level, found {found}
+
+[Example](../compiler/vyrn-cli/tests/check/a_test_word_before_no_string_is_no_declaration.vyrn)
+
+## AssocTypeRhs
+
+`type {aname}` in a protocol declares an associated type and takes no right-hand side: the implementing type supplies it, so `type {aname} = ..` belongs in the `impl`
+
+[Example](../compiler/vyrn-cli/tests/check/row_assoc_type_rhs.vyrn)
+
+## AssocTypeAfterMethods
+
+`type {aname}` must be declared before the methods of `{name}`: an associated type is resolved where it is named, so a signature above it cannot see it
+
+[Example](../compiler/vyrn-cli/tests/check/row_assoc_type_after_methods.vyrn)
+
+## ProjectionReceiver
+
+`fn {name}` returns `{want} T`, so its receiver must be `{want} self`: the result is a place inside the receiver, and the two capabilities name one access
+
+[Example](../compiler/vyrn-cli/tests/check/a_result_capability_must_match_the_receiver.vyrn)
+
+## ContractMemberExpected
+
+expected `let` or `fn` in contract `{name}`, found {found} (a contract member is `let name: Type [= default]`, `fn name(..) -> T [= default]`, or the open rule `fn *(..) -> T`)
+
+[Example](../compiler/vyrn-cli/tests/check/row_contract_member_expected.vyrn)
+
+## ContractOpenRuleTwice
+
+contract `{name}` already has an open rule (line {line}): a contract has at most one
+
+[Example](../compiler/vyrn-cli/tests/check/a_second_open_rule_is_rejected.vyrn)
+
+## ContractMemberFormChange
+
+contract `{name}` declares `{member}` as both a value and a function (line {line}): alternative signatures are alternatives, not a change of member form
+
+[Example](../compiler/vyrn-cli/tests/check/row_contract_member_form_change.vyrn)
+
+## ContractMemberTwice
+
+contract `{name}` already declares `{member}` (line {line}): only `fn` members may have alternative signatures
+
+[Example](../compiler/vyrn-cli/tests/check/duplicate_contract_members_are_rejected.vyrn)
+
+## ContractMemberNeedsType
+
+contract member `{name}` needs a type: write `let {name}: Type` (a contract states the shape of an export, so the type is never inferred)
+
+[Example](../compiler/vyrn-cli/tests/check/a_contract_member_must_declare_its_type.vyrn)
+
+## ContractMemberParams
+
+contract member `{name}` cannot take `(..)`: only the open rule `fn *(..)` may leave its parameters open, because a named member's arity is part of what the name promises
+
+[Example](../compiler/vyrn-cli/tests/check/row_contract_member_params.vyrn)
+
+## ContractOpenRuleDefault
+
+a contract's open rule cannot have a default: it describes the shape of exports whose names the contract does not know, so there is no absent member for a default to supply
+
+[Example](../compiler/vyrn-cli/tests/check/row_contract_open_rule_default.vyrn)
+
+## ImplAssocTypeOrder
+
+`type {aname} = ..` must be declared before the methods of `impl {protocol} for {ty}`: an associated type is resolved where it is named, so a method above it cannot see it
+
+[Example](../compiler/vyrn-cli/tests/check/row_impl_assoc_type_order.vyrn)
+
+## ImplAssocTypeClash
+
+`type {aname}` collides with the `{aname}` this impl's head binds: an associated type and a type variable are different things and cannot share a name
+
+[Example](../compiler/vyrn-cli/tests/check/row_impl_assoc_type_clash.vyrn)
+
+## ConsumeResult
+
+a result is owned by its caller already: `-> consume T` is spelled `-> T`
+
+[Example](../compiler/vyrn-cli/tests/check/a_consume_result_is_spelled_arrow_t.vyrn)
+
+## UnknownLogLevel
+
+unknown log level `{name}` (trace/debug/info/warn/error)
+
+[Example](../compiler/vyrn-cli/tests/check/row_unknown_log_level.vyrn)
+
+## UnknownLoggingField
+
+unknown `logging` field `{other}` (expected `level` or `sink`)
+
+[Example](../compiler/vyrn-cli/tests/check/row_unknown_logging_field.vyrn)
+
+## FileSinkPath
+
+`file(..)` sink needs a string path, found {found}
+
+[Example](../compiler/vyrn-cli/tests/check/row_file_sink_path.vyrn)
+
+## UnknownSink
+
+unknown sink `{other}` (expected stderr, stdout, or file(".."))
+
+[Example](../compiler/vyrn-cli/tests/check/row_unknown_sink.vyrn)
+
+## ImportStarAs
+
+expected `as` after `import *`, found {found}
+
+[Example](../compiler/vyrn-cli/tests/check/row_import_star_as.vyrn)
+
+## ImportStarFrom
+
+expected `from` after `import * as {ns}`, found {found}
+
+[Example](../compiler/vyrn-cli/tests/check/row_import_star_from.vyrn)
+
+## ImportEmpty
+
+an import must name at least one binding: `import {{ name }} from ".."`
+
+[Example](../compiler/vyrn-cli/tests/check/row_import_empty.vyrn)
+
+## ImportFrom
+
+expected `from` after the import list, found {found}
+
+[Example](../compiler/vyrn-cli/tests/check/row_import_from.vyrn)
+
+## ImportPathExpected
+
+expected a module path string or a generator call after `from`, found {found}
+
+[Example](../compiler/vyrn-cli/tests/check/row_import_path_expected.vyrn)
+
+## InlineWhereBase
+
+an inline field `where` refines one record's fields, so the base of `type {name}` must be exactly `{{ .. }}`: a merge (`&`) or enum variant cannot carry refinements
+
+[Example](../compiler/vyrn-cli/tests/check/an_inline_refinement_on_a_merged_record_is_a_diagnostic_not_a_panic.vyrn)
+
+## LazyAnonymous
+
+a `lazy` field needs a named record type (`type T = {{ field: lazy U }}`); an anonymous record has no declaration to defer against
+
+[Example](../compiler/vyrn-cli/tests/check/row_lazy_anonymous.vyrn)
+
+## WhereAnonymous
+
+an inline field `where` needs a named record type (`type T = {{ field: .. where .. }}`); an anonymous record has no name to attach the refinement to
+
+[Example](../compiler/vyrn-cli/tests/check/inline_where_outside_a_type_decl_is_an_error.vyrn)
+
+## ForallForm
+
+a `forall` stands only as a frame conjunct of a result clause: `forall j: K, j != k ==> f(s, j) == f(old(s), j)`, or `forall j: K, f(s, j) == f(old(s), j)` for every key, where `k` is a parameter and `s` a `modify` parameter
+
+[Example](../compiler/vyrn-cli/tests/refusals/r203_a_forall_outside_a_result_clause.vyrn)
+
+## BoundedForm
+
+a quantifier `all(k in a..b, P)` or `any(k in a..b, P)` stands only as a conjunct of a loop invariant or a result clause, guarded by `value ==>` or `!value ==>` where the result is a `Bool`, and `P` is a conjunction of comparisons of `Int64` sums and of calls that answer `Bool`, negated or not, whose arguments are names and elements `xs[k]`, `xs[k + 1]` or `xs[k - 1]`
+
+[Example](../compiler/vyrn-cli/tests/refusals/r316_a_quantifier_is_only_a_clause_conjunct.vyrn)
+
+## FrameOfBody
+
+the `forall` frame of `{name}` needs an `intrinsic` declaration: the prover cannot show a body keeps it, and it is no run-time check
+
+[Example](../compiler/vyrn-cli/tests/refusals/r205_a_frame_of_a_body.vyrn)
+
+## LazyWhere
+
+a `lazy` field may not carry an inline `where`: name the refinement type and defer that (`field: lazy Body`)
+
+[Example](../compiler/vyrn-cli/tests/check/row_lazy_where.vyrn)
+
+## FreeFnCapability
+
+`fn {name}` cannot return a capability: a projection's result is a place inside its receiver, and a free function has none. Declare it on an `impl`.
+
+[Example](../compiler/vyrn-cli/tests/check/a_free_function_cannot_return_a_capability.vyrn)
+
+## ExportedExternBody
+
+an exported extern needs a body: a body-less `extern fn` is an import
+
+[Example](../compiler/vyrn-cli/tests/check/row_exported_extern_body.vyrn)
+
+## ExternBody
+
+an `extern fn` has no body
+
+[Example](../compiler/vyrn-cli/tests/check/row_extern_body.vyrn)
+
+## IntrinsicOutsideStd
+
+`intrinsic fn {name}` is declared outside std: only a std module may declare a function the machine supplies
+
+- Fix: declare `{name}` with a body
+
+[Example](../compiler/vyrn-cli/tests/check/an_intrinsic_outside_std_is_refused.vyrn)
+
+## IntrinsicTypeOutsideStd
+
+`intrinsic type {name}` is declared outside std: only a std module may declare a type the compiler supplies
+
+[Example](../compiler/vyrn-cli/tests/check/an_intrinsic_type_outside_std_is_refused.vyrn)
+
+## IntrinsicTheoremOutsideStd
+
+`intrinsic theorem {name}` is declared outside std: only a std module may state a theorem the logic takes with no proof
+
+- Fix: prove `{name}`: `theorem {name}(..) where .. {{ tactics }}`
+
+[Example](../compiler/vyrn-cli/tests/check/an_intrinsic_theorem_outside_std_is_refused.vyrn)
+
+## UnknownEffect
+
+`{word}` in the `effects` of `{name}` names no effect
+
+[Example](../compiler/vyrn-cli/tests/check/an_unknown_effect_word_on_a_parameter_is_refused.vyrn)
+
+## SmallArrayNeedsCapacity
+
+`SmallArray<T, N>` needs an inline capacity, e.g. `SmallArray<Int64, 16>`
+
+[Example](../compiler/vyrn-cli/tests/check/row_small_array_needs_capacity.vyrn)
+
+## NeedsField
+
+`{name}` needs at least one field, e.g. `{name}<T, field>`
+
+[Example](../compiler/vyrn-cli/tests/check/row_needs_field.vyrn)
+
+## NestingTooDeep
+
+nesting exceeds {max} levels
+
+[Example](../compiler/vyrn-cli/tests/check/row_nesting_too_deep.vyrn)
+
+## AwaitNotCall
+
+`await` marks a call: write `await f(..)`
+
+[Example](../compiler/vyrn-cli/tests/check/an_await_before_no_call_is_refused.vyrn)
+
+## ForkNotCall
+
+`fork` starts a call in a task of its own, and `{operand}` is no call
+
+[Example](../compiler/vyrn-cli/tests/check/a_fork_before_no_call_is_refused.vyrn)
+
+## GlobalNeedsInit
+
+module state `{name}` needs an initializer: write `let {name} = <value>` (top-level `let` has no default value)
+
+[Example](../compiler/vyrn-cli/tests/check/top_level_let_requires_initializer.vyrn)
+
+## LetMutPattern
+
+`let mut {variant}(..)`: a pattern binder is a borrow of the scrutinee's payload; bind it, then `copy()` what you mutate
+
+[Example](../compiler/vyrn-cli/tests/check/a_refutable_let_refuses_mut.vyrn)
+
+## LetPatternScrutinee
+
+the scrutinee of `let {variant}(..)` must be a name: a multi-payload pattern reads it once per binder, so bind the value with an ordinary `let` first
+
+[Example](../compiler/vyrn-cli/tests/check/a_refutable_let_needs_a_named_scrutinee.vyrn)
+
+## LetEmptyVariant
+
+`let {variant}()` binds nothing: a payload-free variant is a question, and `if let`/`match` are how it is asked
+
+[Example](../compiler/vyrn-cli/tests/check/a_refutable_let_that_binds_nothing_is_refused.vyrn)
+
+## IndexAssignTarget
+
+the left side of an index assignment `[i] = ..` must be an array variable, a record field, or an array element
+
+[Example](../compiler/vyrn-cli/tests/check/row_index_assign_target.vyrn)
+
+## FieldAssignTarget
+
+the left side of `[i].field = ..` must be an array variable, a record field, or an array element
+
+[Example](../compiler/vyrn-cli/tests/check/index_field_assign_on_non_variable_array_is_rejected.vyrn)
+
+## PushNoPlace
+
+this `push` has no place to write back to, so it would silently do nothing. Its receiver must be an assignable place: a variable (`xs.push(v)`), a record field (`r.xs.push(v)`), or an array element (`a[i].push(v)`), not a temporary or a deeper chain.
+
+[Example](../compiler/vyrn-cli/tests/check/push_on_a_temporary_is_rejected_not_silently_dropped.vyrn)
+
+## TemplateNoHole
+
+a tagged template `{name}".."` needs at least one `\{{ }}` interpolation; use a plain string otherwise
+
+[Example](../compiler/vyrn-cli/tests/check/row_template_no_hole.vyrn)
+
+## UnexpectedToken
+
+unexpected token in expression: {found}
+
+[Example](../compiler/vyrn-cli/tests/check/row_unexpected_token.vyrn)
+
+## InInterpolation
+
+in interpolation: {detail}
+
+[Example](../compiler/vyrn-cli/tests/check/a_refusal_in_a_tagged_hole_points_at_the_tag.vyrn)
+
+## InterpolationTrailing
+
+unexpected tokens after interpolation expression `{src}`
+
+[Example](../compiler/vyrn-cli/tests/check/row_interpolation_trailing.vyrn)
+
+## ProtocolCallNoValue
+
+`{receiver}::{protocol}` names the protocol of a method call and is not a value; write `{receiver}::{protocol}.method(..)`
+
+[Example](../compiler/vyrn-cli/tests/check/a_protocol_call_with_no_method_names_its_receiver.vyrn)
+
+## IfLetExpr
+
+`if let` is a statement, not an expression: use `match` to bind a pattern in an expression position
+
+[Example](../compiler/vyrn-cli/tests/check/if_let_as_expression_is_rejected_with_a_match_hint.vyrn)
+
+## IfExprStatements
+
+an `if` used as an expression takes a single expression in each branch, not statements: use the statement form or a function for multi-statement branches
+
+[Example](../compiler/vyrn-cli/tests/check/statements_in_an_expression_if_branch_are_rejected.vyrn)
+
+## FloorCannotInclude
+
+artifact `{artifact}` ({target}) cannot include `{module}`: {what}
+
+## FormatterInvariant
+
+internal formatter error: output would change the parse (source left unchanged)
+
+## DeriveWroteDerive
+
+a `toJson` or `fromJson` generator wrote a `toJson` or `fromJson` call
+
+## AudienceCannotImport
+
+`{importer}` is {from} and cannot import `{imported}`, which is {to}
+
+## AudienceRuntime
+
+`{shown}` cannot import `{fenced}`, whose audience is the runtime
+
+## AwayFromHome
+
+only `{home}` may call `{name}`
+
+[Example](../compiler/vyrn-cli/tests/check/a_stream_box_in_module_state_is_refused.vyrn)
+
+## ImplAwayFromType
+
+`impl {protocol} for {ty}` must be declared in `{home}`, the module that declares `{key}`
+
+[Example](../compiler/vyrn-cli/tests/refusals/r77_an_impl_of_a_kernel_protocol_outside_its_types_module.vyrn)
+
+## ImplAwayFromPackages
+
+`impl {protocol} for {ty}` is refused: an impl lives in the package that declares `{protocol}` or the one that declares `{ty}`; wrap `{ty}` in a record of this package
+
+## ImplOfNum
+
+`impl Num for {ty}` is refused: `Num` grants every arithmetic operator a number has, and only std implements it; implement `Add` or `Mul` to give `{ty}` `+` or `*`
+
+## LogicValue
+
+a `{ty}` exists only in proofs, and a run-time body cannot hold one
+
+[Example](../compiler/vyrn-cli/tests/refusals/r173_a_run_time_body_holds_a_logic_value.vyrn)
+
+## ImplOfFromNat
+
+`impl FromNat for {ty}` is refused: a literal builds a value through a natural number, which exists only in proofs until Vyrn has run-time big naturals, and a `{ty}` exists at run time
+
+## LengthFieldAndImpl
+
+`impl Length for {ty}` is refused: `{ty}` has a field `length`, and `x.length` reads one or the other
+
+## GenImportsDeep
+
+generator imports nest more than {max} deep: a generator likely imports itself with a growing argument
+
+[Example](../compiler/vyrn-cli/tests/refusals/gen/r84_a_generator_output_that_calls_its_generator_deeper.vyrn)
+
+## ImportCycle
+
+import cycle: {cycle} -> {key}
+
+## CannotLoad
+
+cannot load `{key}`: {why}
+
+## LoggingRootOnly
+
+`{key}`: only the root module may configure `logging {{ .. }}`
+
+## LawLost
+
+`{name}` no longer promises `{clause}`, which `{lock}` records and a caller outside the build may rest on
+
+- Fix: `vyrn laws accept` records the weaker law
+
+## LawRequired
+
+`{name}` requires `{clause}` of `{param}`, which `{lock}` does not record and a caller outside the build may not prove
+
+- Fix: `vyrn laws accept` records the stronger requirement
+
+## DeclaredByBoth
+
+`{name}` is declared by both `{first}` and `{second}`
+
+[Example](../compiler/vyrn-cli/tests/check/an_import_of_a_theorem_is_held_to_its_export.vyrn)
+
+## DeclaredByBothLinked
+
+`{name}` is declared by both `{first}` and `{second}`, and the link renames neither apart: a module sees both, or the name keeps its spelling, as an `extern` does
+
+[Example](../compiler/vyrn-cli/tests/check/one_module_imports_a_name_two_modules_export.vyrn)
+
+## SourceTooLong
+
+src_len {src_len} exceeds the input buffer
+
+## NotUtf8
+
+the source is not valid UTF-8
+
+## UnicodeEscapeBrace
+
+`\u` must be followed by `{{HEX}}`
+
+[Example](../compiler/vyrn-cli/tests/check/row_unicode_escape_brace.vyrn)
+
+## UnterminatedUnicodeEscape
+
+unterminated `\u{{` escape
+
+[Example](../compiler/vyrn-cli/tests/check/row_unterminated_unicode_escape.vyrn)
+
+## UnicodeEscapeDigits
+
+`\u{{}}` needs hex digits
+
+[Example](../compiler/vyrn-cli/tests/check/row_unicode_escape_digits.vyrn)
+
+## UnicodeEscapeScalar
+
+invalid Unicode scalar in `\u{{}}`
+
+[Example](../compiler/vyrn-cli/tests/check/row_unicode_escape_scalar.vyrn)
+
+## UnterminatedByte
+
+unterminated byte literal
+
+[Example](../compiler/vyrn-cli/tests/check/row_unterminated_byte.vyrn)
+
+## EmptyByte
+
+empty byte literal; a byte literal holds exactly one byte, e.g. 'a' or '\x0a'
+
+[Example](../compiler/vyrn-cli/tests/check/row_empty_byte.vyrn)
+
+## UnterminatedByteEscape
+
+unterminated byte escape
+
+[Example](../compiler/vyrn-cli/tests/check/row_unterminated_byte_escape.vyrn)
+
+## ByteHexDigits
+
+`\x` needs two hex digits
+
+[Example](../compiler/vyrn-cli/tests/check/row_byte_hex_digits.vyrn)
+
+## UnknownByteEscape
+
+unknown byte escape `\{other}`
+
+[Example](../compiler/vyrn-cli/tests/check/row_unknown_byte_escape.vyrn)
+
+## ByteNewline
+
+raw newline in byte literal; write '\n'
+
+[Example](../compiler/vyrn-cli/tests/check/row_byte_newline.vyrn)
+
+## ByteNotAscii
+
+byte literal must be a single ASCII byte; write the UTF-8 bytes explicitly
+
+[Example](../compiler/vyrn-cli/tests/check/row_byte_not_ascii.vyrn)
+
+## SingleQuotedString
+
+single-quoted strings are not allowed: '..' is a single byte (e.g. 'a', '\n', '\x41'); use ".." for text
+
+[Example](../compiler/vyrn-cli/tests/check/row_single_quoted_string.vyrn)
+
+## ModuleStateExport
+
+module state is not exportable: export accessor functions (a top-level `let` is module-private in every module)
+
+[Example](../compiler/vyrn-cli/tests/check/export_let_is_rejected_with_a_named_diagnostic.vyrn)
+
+## ExportNeedsDecl
+
+`export` must be followed by `fn`, `type`, `protocol`, `contract`, `extern fn`, `gen fn`, `mut fn`, or `theorem`
+
+[Example](../compiler/vyrn-cli/tests/check/row_export_needs_decl.vyrn)
+
+## ExportToExtern
+
+an `extern fn` takes no `export to`: the JS host imports it, not a module
+
+[Example](../compiler/vyrn-cli/tests/check/row_export_to_extern.vyrn)
+
+## AnnotationTarget
+
+an annotation sits on a `type` declaration, a field or a variant
+
+[Example](../compiler/vyrn-cli/tests/check/row_annotation_target.vyrn)
+
+## AnnotationAnonymous
+
+an annotation on a field needs the outermost record of a `type` declaration; an anonymous record has no declaration to carry it
+
+[Example](../compiler/vyrn-cli/tests/check/row_annotation_anonymous.vyrn)
+
+## LambdaNotHere
+
+`{form} ...` is not a lambda here; a lambda takes its parameters before an arrow
+
+- Fix: {fix}
+
+[Example](../compiler/vyrn-cli/tests/check/row_lambda_not_here.vyrn)
+
+## SkeletonDetail
+
+`vyrn".."` skeleton does not parse: {detail}
+
+[Example](../compiler/vyrn-cli/tests/check/row_skeleton_detail.vyrn)
+
+## SkeletonUnparsable
+
+`vyrn".."` skeleton does not parse as Vyrn code
+
+[Example](../compiler/vyrn-cli/tests/check/row_skeleton_unparsable.vyrn)
+
+## ImportNamespaceBuiltin
+
+`{spec}` cannot be imported as a namespace (`import * as`): its names are builtins; import them by name or use them directly
+
+## GenImportConstArgs
+
+generator import `{name}(..)` needs compile-time-constant arguments (v1: string / integer / boolean literals)
+
+## GenImportNotGen
+
+`{name}` is not an imported `gen fn`: a generator import target must be an exported `gen fn` in a module this file imports
+
+## GenImportArity
+
+generator `{name}` takes {want} argument(s), got {got}
+
+[Example](../compiler/vyrn-cli/tests/check/a_generator_annotation_takes_its_arguments.vyrn)
+
+## GenImportNotCode
+
+generator `{name}` returns `{ret}`; an imported generator returns `Code`
+
+## GenModuleReread
+
+cannot re-read generator module `{module}`: {why}
+
+## IslandRow
+
+{sentence}
+
+[Example](../compiler/vyrn-cli/tests/check/a_pattern_refusal_stands_inside_it.vyrn)
+
+## GenFailed
+
+generator `{name}({args})` failed: {trap}
+
+[Example](../compiler/vyrn-cli/tests/refusals/gen/r74_a_name_that_is_no_identifier.vyrn)
+
+## NamespaceBoundTwice
+
+namespace `{ns}` is bound twice in this module
+
+## NamespaceCollides
+
+namespace `{ns}` collides with a top-level declaration or import of the same name in this module
+
+## ImportedTwice
+
+`{local}` is imported twice into this module
+
+## AliasClashes
+
+import alias `{local}` clashes with a top-level declaration of the same name in this module
+
+## ImportedUnderAlias
+
+`{orig}` is not in scope: it was imported as `{local}`; use that name (or import `{orig}` too)
+
+## NamespaceNoMember
+
+namespace `{ns}` (module `{target}`) has no exported member `{member}`: namespaces reach exported declarations only, one level deep
+
+[Example](../compiler/vyrn-cli/tests/refusals/r93_a_namespace_member_the_module_does_not_export.vyrn)
+
+## NotNamespace
+
+`{ns}` is not an in-scope namespace
+
+## DotCallsFunction
+
+`{recv}.{name}(..)` is refused: `{name}` is a plain function, and a dot call reaches only its receiver type's own functions and protocol members; call `{name}({recv}, ..)`
+
+[Example](../compiler/vyrn-cli/tests/check/a_dot_call_of_a_plain_function_is_refused.vyrn)
+
+## StaticByDot
+
+`{ty}.{name}` takes no `self`, so a dot call cannot call it; write `{ty}.{name}(..)`
+
+[Example](../compiler/vyrn-cli/tests/check/a_static_function_called_by_dot_is_refused.vyrn)
+
+## AmbiguousOwned
+
+`{recv}.{name}(..)` is ambiguous: `{ty}` has its own `{name}`, and protocol `{protocol}` declares one; write `{recv}::{ty}.{name}(..)` or `{recv}::{protocol}.{name}(..)`
+
+[Example](../compiler/vyrn-cli/tests/check/a_dot_call_both_an_impl_and_a_protocol_answer_is_refused.vyrn)
+
+## OwnedAwayFromType
+
+`impl {ty} {{ .. }}` is refused here: a type's own functions live in the module that declares it, `{module}`
+
+[Example](../compiler/vyrn-cli/tests/check/an_impl_block_away_from_its_type_is_refused.vyrn)
+
+## OwnedNamesField
+
+`{ty}.{name}` is refused: `{ty}` has a field `{name}`, and `.{name}` on a `{ty}` names one or the other
+
+[Example](../compiler/vyrn-cli/tests/check/a_method_named_like_a_field_is_refused.vyrn)
+
+## StaticUnbound
+
+`{tp}.{name}(..)` calls a static member of `{tp}`'s bound, and `{tp}` has no bound: bound it by a protocol that declares `{name}`
+
+[Example](../compiler/vyrn-cli/tests/refusals/r368_a_static_call_on_an_unbound_type_parameter.vyrn)
+
+## TypeLacksFunction
+
+`{ty}` has no function `{name}`: no `impl {ty}` in `{module}` declares one
+
+[Example](../compiler/vyrn-cli/tests/check/a_type_whose_impl_lacks_the_function_is_refused.vyrn)
+
+## NamespacedVariant
+
+`{head}.{enum_name}.{variant}` is not a namespaced enum variant (namespaces are one level deep)
+
+[Example](../compiler/vyrn-cli/tests/check/a_namespaced_variant_names_the_enum_that_declares_it.vyrn)
+
+## NamespaceNotValue
+
+namespace `{name}` is not a value
+
+[Example](../compiler/vyrn-cli/tests/check/a_namespace_passed_as_an_argument_is_not_a_value.vyrn)
+
+## NotExported
+
+`{name}` exists in `{target}` but is not exported: add `export` to its declaration
+
+[Example](../compiler/vyrn-cli/tests/check/an_annotation_writes_with_its_declarations_visibility.vyrn)
+
+## ExportedOnlyTo
+
+`{name}` is exported from `{target}` only to {importers}
+
+## NotDefinedIn
+
+`{name}` is not defined in `{target}` (it lives in `{def_module}`)
+
+[Example](../compiler/vyrn-cli/tests/refusals/r95_an_import_of_a_name_another_module_defines.vyrn)
+
+## TargetLacks
+
+`{target}` does not define `{name}`
+
+[Example](../compiler/vyrn-cli/tests/refusals/r96_an_import_of_a_name_no_module_defines.vyrn)
+
+## NotImported
+
+{what} `{name}` is defined in `{def_module}` but not imported here: add it to an `import {{ .. }} from` list
+
+[Example](../compiler/vyrn-cli/tests/check/an_unimported_print_beside_a_loaded_std_module_is_refused.vyrn)
+
+## NotImportedList
+
+{what} `{name}` is defined in `{list}` but not imported here: add it to an `import {{ .. }} from` list
+
+[Example](../compiler/vyrn-cli/tests/check/a_dot_call_reaches_no_protocol_the_module_does_not_see.vyrn)
+
+## Consumed
+
+`{read}` is {what} here but was already consumed by {by} on line {l}
+  (a `consume` parameter takes ownership; the value can't be used afterward)
+
+[Example](../compiler/vyrn-cli/tests/check/consumed_a_drop.vyrn)
+
+## DroppedAfterConsume
+
+`{read}` is dropped here but was already consumed by {by} on line {l}
+
+[Example](../compiler/vyrn-cli/tests/refusals/r20_drop_after_consume.vyrn)
+
+## Moved
+
+`{s}` was moved here into {by}
+line {here}: ... and `{s}` is {what} again here
+
+- Fix: `{s}.copy()` if both sides need a value
+
+[Example](../compiler/vyrn-cli/tests/check/moved_a_stream_producer.vyrn)
+
+## Released
+
+`{s}` is {what} here after it was released
+
+## AliasRead
+
+`{place}` is written here while `{s}` still reads out of it
+line {here}: ... and `{s}` is {what} again here
+
+- Fix: `{src}.copy()` on line {at}, so `{s}` is a value of its own
+
+[Example](../compiler/vyrn-cli/tests/check/a_renamed_global_reads_as_written_in_an_import.vyrn)
+
+## ConsumedAndPassed
+
+`{s}` is consumed by {by}, and `{o}` is passed to the same call, so the callee could read what it frees
+
+- Fix: `{s}.copy()` for the `consume` parameter
+
+[Example](../compiler/vyrn-cli/tests/refusals/r44_consume_and_read_in_one_call.vyrn)
+
+## StateRead
+
+`{place}` is written here while `{s}` still reads out of it
+line {here}: ... and `{s}` is {what} again here
+
+[Example](../compiler/vyrn-cli/tests/refusals/r116_module_state_passed_to_a_call_that_stores_into_it.vyrn)
+
+## WholeWithHole
+
+`{s}{path}` was taken out of `{s}` here
+line {here}: ... and `{s}` is used as a whole here, with the hole still in it
+
+- Fix: `{s}{path}.copy()` on line {l} if `{s}` is still needed whole
+- Fix: write `{s}{path}` back before this line
+
+[Example](../compiler/vyrn-cli/tests/refusals/r48_read_whole_with_a_hole.vyrn)
+
+## ReadInHole
+
+`{s}{h}` was moved here into `consume`
+line {here}: ... and `{s}{h}` is used again here
+
+- Fix: `{s}{h}.copy()` if both sides need a value
+
+[Example](../compiler/vyrn-cli/tests/check/moved_a_prefix_takes_hole.vyrn)
+
+## StoreUnderHole
+
+`{s}{h}` was moved here into `consume`
+line {here}: ... and `{s}{path}` is written here, under the hole
+
+[Example](../compiler/vyrn-cli/tests/refusals/r115_a_store_under_a_hole.vyrn)
+
+## DropWithHole
+
+`{s}` may not be dropped: `{s}{h}` was taken out of it on line {l}, and `drop` releases the whole binding
+
+- Fix: write `{s}{h}` back before the `drop`, so the binding is whole again
+- Fix: delete the `drop`: the block's exit releases each part still here, and not the whole
+
+[Example](../compiler/vyrn-cli/tests/refusals/r22_drop_with_a_hole.vyrn)
+
+## ReleasedWithHole
+
+{info} is released whole although a `consume` took `{h}` out of it
+
+## StoreOverMustUse
+
+`{s}` holds a must-use value, and a store over it would release it undisposed
+
+- Fix: dispose of the old value first: `drop` it, `close` it, or hand it to a `consume` parameter
+
+[Example](../compiler/vyrn-cli/tests/refusals/r89_a_store_over_a_held_must_use_value.vyrn)
+
+## HeldAtExit
+
+{info} is still held at {exit}: no release is placed for it
+
+## HeldAtArmEnd
+
+{info} is still held where its arm ends: no release is placed for it
+
+## JoinHole
+
+{info} has a `consume` hole on one edge of a join and not on another
+
+## LoopMoved
+
+`{s}` is consumed by {by} inside a loop, so it would be used again on the next iteration
+
+[Example](../compiler/vyrn-cli/tests/check/consume_in_a_loop_a_while_condition.vyrn)
+
+## LoopBound
+
+{info} is bound inside a loop that would use it again on the next turn
+
+[Example](../compiler/vyrn-cli/tests/refusals/r119_a_name_moved_before_a_loop_and_bound_inside_it.vyrn)
+
+## LoopHole
+
+`{s}{h}` is consumed by `consume` inside a loop, so it would be used again on the next iteration
+
+- Fix: `{s}{h}.copy()` if both sides need a value
+
+[Example](../compiler/vyrn-cli/tests/check/consume_in_a_loop_a_take_of_a_projection.vyrn)
+
+## LoopHoleAt
+
+{info} has a `consume` hole at a loop's back edge it did not have at entry
+
+## NeverDisposed
+
+`{s}` is {a} `{ty}` and is never disposed
+
+[Example](../compiler/vyrn-cli/tests/refusals/r30_stream_never_disposed.vyrn)
+
+## DisposedTwice
+
+`{s}` is {a} `{ty}` and is disposed more than once
+
+[Example](../compiler/vyrn-cli/tests/refusals/r31_stream_disposed_twice.vyrn)
+
+## OwedDeclared
+
+`{ty}` declares `impl MustUse`, so a value of it must be handed on by name on every path: passed to a `consume` parameter, forwarded by returning it, or released with `drop {s}`
+
+## OwedUnnamed
+
+a `_` binder gives the `{ty}` no name to hand on: bind a name, such as `t`, and pass `t` to a `consume` parameter, return it, or release it with `{release}`
+
+## OwedHeld
+
+`{by}` declares `impl MustUse` and a `{ty}` holds one, so the `{ty}` must be handed on by name on every path: passed to a `consume` parameter, forwarded by returning it, or released with `drop {s}`, which releases what it holds
+
+## LeftUnreached
+
+`{s}` does not reach every element of `{of}`: a `break` or a `return` leaves the rest undisposed
+
+- Fix: let the loop run to its end, or take the elements one at a time with `pop` in a `while` loop
+
+[Example](../compiler/vyrn-cli/tests/refusals/r90_a_break_out_of_a_loop_that_owns_must_use_elements.vyrn)
+
+## OwedTemporary
+
+a `{ty}` a call returns must fill a position that takes it: a `let`, a `consume` parameter or a `return`
+
+## ReturnedCapture
+
+`{s}` may not be returned from a closure: it is a captured binding, and the closure's result is its caller's
+
+[Example](../compiler/vyrn-cli/tests/refusals/r28_return_a_capture_from_a_closure.vyrn)
+
+## ReturnedToJs
+
+`{s}` may not be returned from an exported function: it is {what}, and the JS caller releases what it is handed
+
+[Example](../compiler/vyrn-cli/tests/refusals/r17_export_returns_a_borrow.vyrn)
+
+## ReturnedBorrow
+
+`{s}` may not be returned: it is {what}, and a return is owned
+
+[Example](../compiler/vyrn-cli/tests/refusals/r18_return_a_read_parameter.vyrn)
+
+## TakenBorrow
+
+{may_not}: it is {what}
+
+[Example](../compiler/vyrn-cli/tests/check/map_key_binder_is_a_borrow.vyrn)
+
+## TakenReceiver
+
+`{s}` may not be moved out of its `release`: a new owner would release it again
+
+- Fix: `match consume {s}` or `consume {s}.field` takes it apart
+
+[Example](../compiler/vyrn-cli/tests/check/release_moves_a_record_self.vyrn)
+
+## CopyToOwn
+
+`{s}.copy()` if the value should own it
+
+[Example](../compiler/vyrn-cli/tests/check/borrow_put_into_a_constructor.vyrn)
+
+## CopyForCaller
+
+`{s}.copy()` if the caller needs its own value
+
+[Example](../compiler/vyrn-cli/tests/refusals/r28_return_a_capture_from_a_closure.vyrn)
+
+## CopyForJs
+
+`{s}.copy()`: an `export extern fn` owns its result
+
+[Example](../compiler/vyrn-cli/tests/refusals/r17_export_returns_a_borrow.vyrn)
+
+## CopyFromJs
+
+`{s}.copy()`: an `export extern fn` may not take ownership of a String its JS caller releases
+
+## CopyForCallee
+
+`{path}.copy()`: the callee owns its copy
+
+[Example](../compiler/vyrn-cli/tests/check/a_consume_parameter_of_an_element_names_its_container_at_depth_1.vyrn)
+
+## CopyBoth
+
+`{path}.copy()` if both sides need a value
+
+[Example](../compiler/vyrn-cli/tests/check/map_key_binder_is_a_borrow.vyrn)
+
+## ConsumeParam
+
+declare the parameter `{of}: consume ..` if this function should own it
+
+[Example](../compiler/vyrn-cli/tests/refusals/r87_a_for_over_a_read_stream_parameter.vyrn)
+
+## ConsumeNamedFn
+
+a named function with `{of}: consume ..`, called directly, if it should own it
+
+[Example](../compiler/vyrn-cli/tests/refusals/r50_lambda_returns_its_read_parameter.vyrn)
+
+## ForInConsume
+
+`for {path} in consume {of}` if the loop should take the elements
+
+[Example](../compiler/vyrn-cli/tests/check/consume_parameter_a_loop_variable.vyrn)
+
+## ConsumePrefix
+
+`consume {path}` if `{root}` should give it up: the field is dead afterwards
+
+[Example](../compiler/vyrn-cli/tests/check/consume_parameter_an_if_arm.vyrn)
+
+## ModuleStatePassed
+
+module state `{g}` may not be passed to a `consume` parameter via {by}: nothing may take ownership of module state (it lives for the whole module and is never dropped)
+
+[Example](../compiler/vyrn-cli/tests/refusals/r12_module_state_to_a_consume_parameter.vyrn)
+
+## ModuleStateConsumed
+
+module state `{g}` may not be consumed by {by}: nothing may take ownership of module state (it lives for the whole module and is never dropped)
+
+[Example](../compiler/vyrn-cli/tests/refusals/r29_for_in_consume_module_state.vyrn)
+
+## ReturnedModuleState
+
+`{s}` may not be returned: it is module state, which nothing may take, and a return is owned
+
+- Fix: `{s}.copy()`: the caller releases what it is handed
+
+[Example](../compiler/vyrn-cli/tests/refusals/r15_return_module_state.vyrn)
+
+## TakenModuleState
+
+{may_not}: it is module state, which nothing may take
+
+- Fix: `{s}.copy()`: the callee releases what it is handed
+
+[Example](../compiler/vyrn-cli/tests/check/consume_parameter_a_projection_of_module_state.vyrn)
+
+## RebuiltBorrow
+
+`{s}` is read out of `{src}` here: a place that owns it
+line {here}: ... and {by} takes `{s}`, so `{s}` must be a value of its own
+
+- Fix: `{src}.copy()` if `{s}` should own what {by} rebuilds
+
+[Example](../compiler/vyrn-cli/tests/refusals/r26_rebuild_a_borrowed_receiver.vyrn)
+
+## DroppedBorrow
+
+`{s}` may not be dropped: it is {kind}
+
+- Fix: `consume` the place where `{s}` is bound, so `{s}` takes the value rather than naming it
+- Fix: delete the `drop`: the place that owns it releases it
+
+[Example](../compiler/vyrn-cli/tests/refusals/r21_drop_a_borrow.vyrn)
+
+## EscapingCapture
+
+`{s}` may not be captured by a closure that outlives this call: it is {what}
+
+[Example](../compiler/vyrn-cli/tests/check/a_closure_keeps_no_borrow_of_a_text_field.vyrn)
+
+## ReleasedUnowned
+
+{info} is released although the body does not own it
+
+[Example](../compiler/vyrn-cli/tests/refusals/r86_a_read_parameter_does_not_release_a_must_use_value.vyrn)
+
+## ElementTaken
+
+`{path}` may not be taken: an element is not a place a take reaches
+
+[Example](../compiler/vyrn-cli/tests/check/a_consume_of_an_element_names_its_container_at_depth_1.vyrn)
+
+## SwapRemove
+
+`{container}.swapRemove(..)` returns the element and leaves the container one shorter
+
+[Example](../compiler/vyrn-cli/tests/check/a_consume_of_an_element_names_its_container_at_depth_1.vyrn)
+
+## LoopTakesNothing
+
+`consume` here has nothing to take: the loop already owns a container that is not a binding
+
+- Fix: drop the `consume`: the elements are already owned
+
+[Example](../compiler/vyrn-cli/tests/unlicensed/u09_for_in_consume_with_nothing_to_take.vyrn)
+
+## ConsumeTakesNothing
+
+`consume` here has nothing to take: the value is already owned, so there is no place to leave a hole in
+
+- Fix: drop the `consume`: the value is already owned
+
+[Example](../compiler/vyrn-cli/tests/refusals/r09_nothing_to_take.vyrn)
+
+## ConsumedBorrow
+
+`{root}` may not be consumed: it is {what}
+
+[Example](../compiler/vyrn-cli/tests/refusals/r87_a_for_over_a_read_stream_parameter.vyrn)
+
+## TakenApart
+
+{what} takes apart a `{t}`, and another module declares the release of `{t}`
+
+- Fix: take the part out through a function of the module that declares `{t}`
+- Fix: move the release onto the part, so `{t}` declares none
+
+[Example](../compiler/vyrn-cli/tests/refusals/r110_a_field_taken_out_of_a_type_another_module_releases.vyrn)
+
+## HandedOutOfLoopArm
+
+`{a}` may not be handed out of an arm inside a loop: the result is released on every turn, and `{a}` is bound outside the loop
+
+- Fix: `{a}.copy()` if the arm should hand out a value of its own
+
+## StoreRuled
+
+cannot mutate a field of `{n}` in place (its `where` invariant could be broken mid-update); rebuild it: `{name} = {n} {{ .. }}`
+
+[Example](../compiler/vyrn-cli/tests/refusals/r123_a_store_in_a_loop_condition.vyrn)
+
+## StoreRefined
+
+cannot write into `{name}` in place: a write could break the rule of `{n}`
+
+- Fix: assign `{name}` a whole new value, which proves the rule
+
+[Example](../compiler/vyrn-cli/tests/check/an_element_store_into_a_refinement_value_is_refused.vyrn)
+
+## GroupRead
+
+`{name}` is read whole while a store into its field leaves its `where` rule unchecked
+
+- Fix: read `{name}` before the first store into its fields, or after the last
+
+[Example](../compiler/vyrn-cli/tests/refusals/r45_a_group_record_read_whole_before_its_check.vyrn)
+
+## GroupCall
+
+`{f}` may read the caller's `{name}` while a store into its field leaves its `where` rule unchecked
+
+- Fix: call `{f}` before the first store into the fields of `{name}`, or after the last
+
+[Example](../compiler/vyrn-cli/tests/refusals/r46_a_call_while_a_callers_group_is_open.vyrn)
+
+## GroupExit
+
+`{what}` leaves `{name}` with its `where` rule unchecked
+
+- Fix: finish the stores into the fields of `{name}` before the `{what}`
+
+[Example](../compiler/vyrn-cli/tests/refusals/r47_an_exit_while_a_callers_group_is_open.vyrn)
+
+## GroupExitWhile
+
+the `while` condition leaves `{name}` with its `where` rule unchecked
+
+- Fix: store into the fields of `{name}` in the loop body, not in its condition
+
+[Example](../compiler/vyrn-cli/tests/refusals/r123_a_store_in_a_loop_condition.vyrn)
+
+## GroupFalse
+
+this group of stores into `{name}` ends after line {k} with `{name}.{long}` longer than `{name}.{short}`, which breaks the `where` rule of `{n}`
+
+- Fix: store into `{name}.{short}` before any statement after line {k} that does not store into `{name}`
+
+[Example](../compiler/vyrn-cli/tests/refusals/r49_a_group_that_ends_with_its_rule_false.vyrn)
+
+## PayloadUnshown
+
+the result clause of `{name}`, `{clause}`, states a value a variant of the result holds, which no build checks, and this `return` may break it: {why}
+
+[Example](../compiler/vyrn-cli/tests/refusals/r366_a_some_the_result_clause_cannot_show.vyrn)
+
+## ProvedKept
+
+the {what} check stays at run time, and this module is in `proved` (vyrn.json): {why}
+
+[Example](../compiler/vyrn-cli/tests/proved/core/bad.vyrn)
+
+## RemoveNotMut
+
+cannot `{op}` from `{name}` (declared without `mut`)
+
+[Example](../compiler/vyrn-cli/tests/check/mut_a_removal_bound_by_let.vyrn)
+
+## AssignNotMut
+
+cannot assign to `{name}` (declared without `mut`)
+
+[Example](../compiler/vyrn-cli/tests/check/mut_an_assign.vyrn)
+
+## FieldNotMut
+
+cannot mutate a field of `{name}` (declared without `mut`)
+
+[Example](../compiler/vyrn-cli/tests/check/mut_a_field_store.vyrn)
+
+## StoreNotMut
+
+cannot store into `{name}` (declared without `mut`)
+
+[Example](../compiler/vyrn-cli/tests/check/mut_an_index_store.vyrn)
+
+## OutsideLoop
+
+`{what}` outside a loop
+
+[Example](../compiler/vyrn-cli/tests/check/loop_a_break.vyrn)
+
+## DropModuleState
+
+cannot `drop` module state `{name}`: it lives for the whole module and is reclaimed at process exit
+
+[Example](../compiler/vyrn-cli/tests/check/drop_module_state.vyrn)
+
+## DropUnbound
+
+`drop` of unbound variable `{name}`
+
+[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+
+## DropTypeParam
+
+cannot `drop` `{name}`: its type `{t}` is a type parameter, so this body cannot know whether the instance owns heap. Release the value where its concrete type is known
+
+[Example](../compiler/vyrn-cli/tests/check/drop_a_called_generic.vyrn)
+
+## DropNotHeap
+
+`drop` needs a value that owns heap (a String, an Array, a Map, or a record or enum holding one) or a type declaring `impl MustUse`, but `{name}` is {t}
+
+[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+
+## KernelDefect
+
+internal error: the kernel reached {what}; please report it
+
+## CoreGap
+
+internal error: the core cannot state {what}, so `{body}` is not judged
+
+## CoreGapAt
+
+internal error: the core cannot state {what} `{detail}`, so `{body}` is not judged
+
+## FunctionFallsThrough
+
+function `{name}` must return {owes} on all paths
+
+[Example](../compiler/vyrn-cli/tests/check/a_served_stream_returns_to_its_caller.vyrn)
+
+## LambdaFallsThrough
+
+this lambda must return {owes} on all paths
+
+[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+
+## LiteralMisfit
+
+{kind} literal {v} does not fit {ty} (its range is {range})
+
+[Example](../compiler/vyrn-cli/tests/check/literal_a_negated_literal_in_an_unsigned_slot.vyrn)
+
+## ShiftOutOfRange
+
+shift amount {amt} is out of range for a {bits}-bit value (valid range is 0..{bits})
+
+[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+
+## InvalidRegex
+
+invalid regex `{pat}`: {err}
+
+[Example](../compiler/vyrn-cli/tests/check/literal_a_reversed_class.vyrn)
+
+## MatchNeedsPattern
+
+the right side of `=~` must be a string-literal pattern
+
+[Example](../compiler/vyrn-cli/tests/check/literal_a_literal_pattern.vyrn)
+
+## ArrayLiteralTooLong
+
+this array literal has {len} elements, past the limit of {limit}
+  note: a literal is lowered element by element into one call frame, so its length is a compile-time cost on both backends
+  note: a table this long belongs in a file the program reads, not in the program
+
+[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+
+## InlineTooLarge
+
+`{name}` needs {bytes} bytes of stack for one `{ty}`, past the frame limit of {max}
+  note: a value this big belongs on the heap, as an `Array<T>`
+
+[Example](../compiler/vyrn-cli/tests/check/smallarray_one_past_the_frame_is_rejected.vyrn)
+
+## SmallArrayOverflow
+
+this literal has {len} elements but the slot is SmallArray<_, {n}>
+
+[Example](../compiler/vyrn-cli/tests/check/literal_a_smallarray_slot.vyrn)
+
+## NegNeedsNumber
+
+unary `-` needs a numeric type, found {t}
+
+[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+
+## NotNeedsBool
+
+unary `!` needs Bool, found {t}
+
+[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+
+## BitNotNeedsInteger
+
+unary `~` needs an integer type, found {t}
+
+[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+
+## NoField
+
+type {ty} has no field `{field}`
+
+[Example](../compiler/vyrn-cli/tests/check/a_missing_field_in_the_path_is_refused_once.vyrn)
+
+## StringLength
+
+String has no `length`: use `byteLength` for bytes or `charCount()` for Unicode scalars
+
+[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+
+## FieldOnNonRecord
+
+cannot access field `{field}` on non-record type {other}
+
+[Example](../compiler/vyrn-cli/tests/check/a_runtime_module_type_reads_as_its_module_wrote_it_in_the_checker.vyrn)
+
+## TryConstructNotScalar
+
+`{name}?(..)` is only for scalar refinement types and nominal scalar types
+
+[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+
+## UnionConstruct
+
+`{name}` is a union, which has no constructor: construct one of its members
+
+[Example](../compiler/vyrn-cli/tests/check/a_union_has_no_constructor.vyrn)
+
+## TryConstructArity
+
+`{name}?` takes 1 argument, got {got}
+
+[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+
+## ConstructArity
+
+`{name}` construction takes 1 argument, got {got}
+
+[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+
+## ConstructFrom
+
+`{name}` is built from {base}, but the argument is {aty}
+
+[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+
+## NotRecordType
+
+`{name}` is not a record type
+
+[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+
+## RecordNoField
+
+record `{name}` has no field `{field}`
+
+[Example](../compiler/vyrn-cli/tests/check/a_missing_leaf_field_names_the_element_it_reaches.vyrn)
+
+## FieldSetTwice
+
+field `{field}` set twice
+
+[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+
+## MissingField
+
+missing field `{field}` for `{name}`
+
+[Example](../compiler/vyrn-cli/tests/check/an_annotation_without_braces_has_no_fields.vyrn)
+
+## VariantNeedsArgs
+
+variant `{name}` needs {payload} argument(s)
+
+[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+
+## CallArity
+
+`{shown}` expects {want} argument(s), got {got}
+
+[Example](../compiler/vyrn-cli/tests/check/call_args.vyrn)
+
+## NoTypeParams
+
+`{shown}` declares no type parameters, so it takes no type arguments
+
+[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+
+## ReceiverType
+
+the receiver of `{shown}` expects {pty}, found {aty}
+
+## SchemaOfParam
+
+`{name}` reads the declaration of its type, and `{t}` is a type parameter; write the type itself
+
+[Example](../compiler/vyrn-cli/tests/check/json_schema_of_a_type_parameter_is_refused.vyrn)
+
+## NotCodable
+
+`{shown}` cannot decode into `{off}` (not a codable type)
+
+[Example](../compiler/vyrn-cli/tests/check/from_json_of_a_type_parameter_says_one_sentence.vyrn)
+
+## LambdaArgArity
+
+this lambda takes {got} parameter(s), but `{callee}` argument {n} expects {want}
+
+[Example](../compiler/vyrn-cli/tests/check/fn_slot_an_arity.vyrn)
+
+## LambdaReturns
+
+this lambda returns {t}, but `{callee}` expects it to return {r}
+
+[Example](../compiler/vyrn-cli/tests/check/fn_slot_a_return_type.vyrn)
+
+## ValueArity
+
+{subject} is a {got}-argument function value, but `{callee}` argument {n} expects {want}
+
+[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+
+## ValueParam
+
+{owner} expects a {a} argument, but `{callee}` will pass it {b}
+
+[Example](../compiler/vyrn-cli/tests/check/fn_slot_a_rigid_parameter.vyrn)
+
+## GenericFnArg
+
+`{vn}` is generic and cannot be passed as a function value in v1
+
+[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+
+## FnArity
+
+`{vn}` takes {got} argument(s), but `{callee}` argument {n} expects a {want}-argument function
+
+[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+
+## NotFnArg
+
+`{callee}` argument {n} must be a lambda `x -> ..`, a function name, or an expression of `fn` type; found {aty}
+
+[Example](../compiler/vyrn-cli/tests/check/fn_slot_a_field.vyrn)
+
+## LambdaReturnsSlot
+
+this lambda returns {t}, but the expected function type `{exp}` returns {r}
+
+[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+
+## FnAritySlot
+
+`{name}` takes {got} argument(s), but the expected function type `{exp}` takes {want}
+
+[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+
+## FnReturnsSlot
+
+`{name}` returns {t}, but the expected function type `{exp}` returns {r}
+
+[Example](../compiler/vyrn-cli/tests/refusals/r63_a_wider_record_a_function_value_returns.vyrn)
+
+## BindUnit
+
+cannot bind `{name}` to a Unit value
+
+[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+
+## AssignMismatch
+
+`{name}` is {to} but assigned {vty}
+
+[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+
+## ReturnMismatch
+
+return type mismatch: expected {ret}, found {vty}
+
+[Example](../compiler/vyrn-cli/tests/check/a_generator_annotations_output_is_checked.vyrn)
+
+## ForNeedsIterable
+
+`for` needs an Array, a String, a Map, or a type that declares `impl Iterate` (a `size` method and an `nth` projection, `fn nth(read self, ..) -> read T`), found {t}
+
+[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+
+## NotRecordNoField
+
+`{name}` is not a record, so it has no field `{field}`
+
+[Example](../compiler/vyrn-cli/tests/check/a_field_through_a_map_entry_is_refused_once.vyrn)
+
+## FieldValidated
+
+field `{field}` is {fty} (a refinement type); assign an already-constructed `{fty}` value, e.g. `{fty}(..)`
+
+[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+
+## FieldMismatch
+
+field `{field}` is {fty} but assigned {vty}
+
+[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+
+## MapStoreKey
+
+`{name}` is keyed by {key}, but the key here is {k}
+
+[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+
+## MapStoreValue
+
+`{name}` holds values of type {val} but the stored value is {v}
+
+[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+
+## MapKeyChanged
+
+`{key}` is moved into `{name}` by this store, but the value changes `{key}` first
+
+- Fix: `{key}.copy()` as the key, so the store takes a value of its own
+
+[Example](../compiler/vyrn-cli/tests/refusals/r51_a_map_key_the_value_changes.vyrn)
+
+## IndexStoreNoContainer
+
+`{name}[i] = ..` needs an Array, a Map, or a type whose impl declares the `atSet` projection (`fn atSet(modify self, ..) -> modify T`), found {other}
+
+[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+
+## ArrayIndexType
+
+array index must be an Int64, found {i}
+
+[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+
+## IndexStoreKey
+
+`{name}[..] = ..` is keyed by {key}, found {i}
+
+[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+
+## ElementMismatch
+
+`{name}` holds {elem} but the stored value is {v}
+
+[Example](../compiler/vyrn-cli/tests/check/an_element_mismatch_names_the_field_it_reaches.vyrn)
+
+## AssignUnknown
+
+assignment to unknown variable `{name}`
+
+[Example](../compiler/vyrn-cli/tests/check/a_linked_type_assigned_as_a_variable_is_named_as_written.vyrn)
+
+## FieldAssignUnknown
+
+assignment to field of unknown variable `{name}`
+
+[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+
+## IndexAssignUnknown
+
+index-assignment to unknown variable `{name}`
+
+[Example](../compiler/vyrn-cli/tests/check/an_unknown_root_of_a_nested_store_is_refused_once.vyrn)
+
+## ConditionNotBool
+
+`{word}` condition must be Bool, found {t}
+
+[Example](../compiler/vyrn-cli/tests/check/a_run_time_body_holds_no_prop.vyrn)
+
+## UnknownVariable
+
+unknown variable `{name}`
+
+[Example](../compiler/vyrn-cli/tests/check/an_imported_type_name_is_not_a_value.vyrn)
+
+## ShrinkFixedArray
+
+`{op}` is not available on {t}, a fixed-size array (it cannot shrink); use a growable `Array<T>`
+
+[Example](../compiler/vyrn-cli/tests/check/shrink_pop.vyrn)
+
+## ShrinkNeedsArray
+
+`{op}` needs an `Array<T>`, found {t}
+
+[Example](../compiler/vyrn-cli/tests/check/shrink_a_string.vyrn)
+
+## DuplicateArm
+
+duplicate `{v}` arm
+
+[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+
+## MissingVariant
+
+`match` is missing variant `{v}`
+
+[Example](../compiler/vyrn-cli/tests/check/match_an_option.vyrn)
