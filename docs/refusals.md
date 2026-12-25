@@ -515,12 +515,6 @@ field `{k}` is not in the transformer's base record
 
 `Partial` requires a record type
 
-## IntegerNotType
-
-an integer is not a type; it is the argument of a const parameter, as `N` is in `SmallArray<T, N>`
-
-[Example](../compiler/vyrn-cli/tests/check/row_integer_not_type.vyrn)
-
 ## MapKeyNeedsHashable
 
 `{key}` can be a `Map` key once it declares the obligation: `impl Hashable for {key}`; equal values must return equal hashes
@@ -579,7 +573,7 @@ enum `{name}` has no variants
 
 a union's members share one base, but `{a}` is over `{ab}` and `{b}` over `{bb}`
 
-[Example](../compiler/vyrn-cli/tests/check/union_members_over_different_bases_are_refused.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/literal_types_over_two_bases_are_refused.vyrn)
 
 ## RecordWhere
 
@@ -954,6 +948,12 @@ comparison needs matching numeric or String operands, or a type with `impl Ord`,
 `==`/`!=` needs matching scalar operands, or a type with `impl Eq`, found {l} and {r}
 
 [Example](../compiler/vyrn-cli/tests/check/fn_types_still_rejected_where_illegal_3.vyrn)
+
+## NeverEqual
+
+a `{name}` is never {cv} (predicate `where {pred}` is false), so this comparison is always `{verdict}`
+
+[Example](../compiler/vyrn-cli/tests/check/a_comparison_that_never_holds_is_refused.vyrn)
 
 ## LogicOperands
 
