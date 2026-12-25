@@ -246,3 +246,23 @@ fn a_job_is_measured_where_it_is_started() {
     let calls = answer(&file, &["--by", "calls", "--rows", "1000"]);
     assert_eq!(first(&calls, "mk"), 9, "{calls}");
 }
+
+/// A system's profiler names a native binary's functions by its symbols. Windows keeps them in
+/// a file beside it.
+#[test]
+#[cfg(unix)]
+fn a_native_binary_carries_vyrns_names_for_a_system_profiler() {
+    let (dir, file) = program("native-names", PROGRAM);
+    let out = dir.join("app");
+    let built = ran(vyrn()
+        .env("VYRN_WASM_NAMES", "1")
+        .env("VYRN_DEBUG_SYMBOLS", "1")
+        .arg("build")
+        .arg(&file)
+        .arg("-o")
+        .arg(&out));
+    assert!(built.status.success(), "{}", norm(&built.stderr));
+    let binary = std::fs::read(&out).unwrap();
+    let name = b"w2c_prog_fib\0";
+    assert!(binary.windows(name.len()).any(|w| w == name));
+}

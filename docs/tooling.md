@@ -193,6 +193,21 @@ Sampling them takes 1.0 and 1.15 times (best of 3 on 4 cores). `VYRN_PROFILE=1`
 builds the counting module for any command that emits wasm, such as
 `vyrn build --target wasm`.
 
+A native binary has no instrument of its own. Its counts are those of
+`--profile`, because it is the same module. Its time is not quite that of
+`--profile=time`: clang optimizes the module again, so of five benchmarks two
+kept their hottest function and `binarytrees` spent 37% in `malloc`, not 11%. To
+sample the binary itself, build it with Vyrn's names and give it to the system's
+profiler, such as `perf`, VTune or Instruments:
+
+```
+$ VYRN_WASM_NAMES=1 VYRN_DEBUG_SYMBOLS=1 vyrn build app.vyrn
+$ perf record --call-graph dwarf ./app && perf report
+```
+
+A function `f` is `w2c_prog_f` there. Without `VYRN_DEBUG_SYMBOLS`, clang's
+inlining hides most functions in `_start`.
+
 ### `vyrn check [file]`
 
 Loads the program, runs every generator, type-checks, move-checks and judges
