@@ -1722,7 +1722,7 @@ site/app/card.vyrn	cardTags	yes	no, its effect set is alloc
 site/app/card.vyrn	property	yes	no, its effect set is alloc
 site/app/card.vyrn	named	yes	no, its effect set is alloc
 site/app/card.vyrn	headHtml	no, it calls `toHtmlString`, which is not trap-free	no, its effect set is alloc, trap
-site/app/card.vyrn	plateOf	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, module-state, trap
+site/app/card.vyrn	plateOf	no, it calls `lastSegment`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, module-state, trap
 site/app/card.vyrn	pagePlate	no, it calls `commandHtml`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, module-state, trap
 site/app/card.vyrn	counted	yes	no, its effect set is alloc
 site/app/card.vyrn	lastSegment	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
@@ -1736,10 +1736,10 @@ site/app/card.vyrn	benchPlate	no, it calls `frontLanes`, which is not trap-free	
 site/app/card.vyrn	graphPlate	no, it calls `escapeHtml`, which is not trap-free	no, its effect set is alloc, module-state, trap
 site/app/card.vyrn	cardSheet	no, it calls `cardHtml`, which is not trap-free	no, its effect set is alloc, trap
 site/app/card.vyrn	cardHtml	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, trap
-site/app/code.vyrn	rustWords	yes	no, its effect set is alloc
-site/app/code.vyrn	tsWords	yes	no, its effect set is alloc
-site/app/code.vyrn	goWords	yes	no, its effect set is alloc
+site/app/code.vyrn	languages	yes	no, its effect set is alloc
+site/app/code.vyrn	wordsOf	yes	no, its effect set is alloc
 site/app/code.vyrn	escapeByte	yes	no, its effect set is alloc
+site/app/code.vyrn	escapeText	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, trap
 site/app/code.vyrn	escapeHtml	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
 site/app/code.vyrn	isLetter	yes	yes, packed UInt8
 site/app/code.vyrn	isDigit	yes	yes, packed UInt8
@@ -1752,6 +1752,20 @@ site/app/code.vyrn	terminalHtml	no, it calls `String.split`, which is not trap-f
 site/app/code.vyrn	inlineCode	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
 site/app/code.vyrn	shellOutHtml	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
 site/app/code.vyrn	demoLineHtml	no, it calls `escapeHtml`, which is not trap-free	no, its effect set is alloc, trap
+site/app/compared.vyrn	compared	no, it calls `String.trimEnd`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
+site/app/compared.vyrn	sidesOf	no, it calls `String.lines`, which is not trap-free	no, its effect set is alloc, trap
+site/app/crawler.vyrn	cardNodes	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, module-state, trap
+site/app/crawler.vyrn	cardOf	no, it calls `cardImage`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, module-state, trap
+site/app/crawler.vyrn	statedCard	no, it calls `cardOf`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, module-state, trap
+site/app/crawler.vyrn	metaContent	yes	no, its effect set is alloc
+site/app/crawler.vyrn	attrOf	yes	no, its effect set is alloc
+site/app/crawler.vyrn	field	yes	no, its effect set is alloc
+site/app/crawler.vyrn	linkedData	yes	no, its effect set is alloc
+site/app/crawler.vyrn	isIndex	no, it calls `sectionPath`, which is not trap-free	no, its effect set is alloc, trap
+site/app/crawler.vyrn	sectionPath	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
+site/app/crawler.vyrn	articleSection	no, it calls `sectionPath`, which is not trap-free	no, its effect set is alloc, trap
+site/app/crawler.vyrn	absoluteUrl	no, it calls `staticName`, which is not trap-free	no, its effect set is alloc, trap
+site/app/crawler.vyrn	withoutSiteName	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
 site/app/demo.vyrn	demoPath	yes	no, the result is String, not an integer, Bool or a read array of one
 site/app/demo.vyrn	demoCommand	yes	no, its effect set is alloc
 site/app/demo.vyrn	demoIsFixture	no, it calls `loadDemo`, which is not trap-free	no, its effect set is alloc, fs-read, module-state
@@ -1771,8 +1785,6 @@ site/app/deps.vyrn	walk	no, it calls `dirsOf`, which is not trap-free	no, its ef
 site/app/deps.vyrn	depthOf	yes	no, its effect set is alloc
 site/app/deps.vyrn	moduleDeps	no, it calls `vyrnStems`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
 site/app/docs.vyrn	apiModules	yes	no, its effect set is alloc
-site/app/docs.vyrn	groupOf	yes	no, its effect set is alloc
-site/app/docs.vyrn	groupDefs	yes	no, its effect set is alloc
 site/app/docs.vyrn	apiGroups	yes	no, its effect set is alloc
 site/app/docs.vyrn	apiKnown	yes	no, its effect set is alloc
 site/app/docs.vyrn	apiEntries	yes	no, its effect set is alloc
@@ -1780,10 +1792,16 @@ site/app/docs.vyrn	exportPhrase	yes	no, its effect set is alloc
 site/app/docs.vyrn	apiBlurb	no, it calls `blurbFrom`, which is not trap-free	no, its effect set is alloc, trap
 site/app/docs.vyrn	apiIntro	yes	no, its effect set is alloc
 site/app/docs.vyrn	apiTests	yes	no, its effect set is alloc
-site/app/docs.vyrn	apiHref	no, it calls `hrefOf`, which is not trap-free	no, its effect set is alloc, trap
+site/app/docs.vyrn	apiPath	yes	no, its effect set is alloc
+site/app/docs.vyrn	apiHref	no, it calls `staticHref`, which is not trap-free	no, its effect set is alloc, trap
 site/app/docs.vyrn	apiSource	yes	no, its effect set is alloc
 site/app/docs.vyrn	apiSourceLine	yes	no, its effect set is alloc
 site/app/docshell.vyrn		does not check	does not check
+site/app/drawings.vyrn	drawings	no, it calls `vonFault`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
+site/app/drawings.vyrn	drawingModule	no, it calls `iconsModule`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
+site/app/drawings.vyrn	iconNames	yes	no, its effect set is alloc
+site/app/drawings.vyrn	addIcons	yes	no, its effect set is alloc
+site/app/drawings.vyrn	addAll	yes	no, its effect set is alloc
 site/app/editors.vyrn	extensionDir	yes	no, the result is String, not an integer, Bool or a read array of one
 site/app/editors.vyrn	serverDir	yes	no, the result is String, not an integer, Bool or a read array of one
 site/app/editors.vyrn	pageTitle	yes	no, the result is String, not an integer, Bool or a read array of one
@@ -1833,41 +1851,29 @@ site/app/github.vyrn	ghBlob	yes	no, its effect set is alloc
 site/app/github.vyrn	ghSpec	yes	no, its effect set is alloc
 site/app/github.vyrn	ghRaw	yes	no, its effect set is alloc
 site/app/github.vyrn	ghRelease	yes	no, its effect set is alloc
-site/app/guide.vyrn	blockOutput	no, it calls `demo`, which is not trap-free	no, its effect set is alloc, trap
 site/app/guide.vyrn	playHref	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, trap
 site/app/guide.vyrn	blockSource	yes	no, `id` is String, not an integer, Bool or a read array of one
-site/app/guide.vyrn	blockOf	no, it calls `blockOutput`, which is not trap-free	no, its effect set is alloc, trap
-site/app/guide.vyrn	escapeSrc	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, trap
+site/app/guide.vyrn	blockOf	no, it calls `guideOutput`, which is not trap-free	no, its effect set is alloc, trap
 site/app/guide.vyrn	lineCount	no, it calls `String.trimEnd`, which is not trap-free	no, its effect set is alloc, trap
 site/app/guide.vyrn	blockHtml	no, it calls `terminalHtml`, which is not trap-free	no, its effect set is alloc, trap
 site/app/guide.vyrn	blockCode	yes	no, its effect set is alloc
-site/app/guide.vyrn	sectionBody	no, it calls `blockOf`, which is not trap-free	no, its effect set is alloc, trap
-site/app/guide.vyrn	section	yes	no, its effect set is alloc
-site/app/guide.vyrn	compared	yes	no, its effect set is alloc
-site/app/guide.vyrn	chapters	yes	no, its effect set is alloc
-site/app/guide.vyrn	chapterSlugs	yes	no, its effect set is alloc
-site/app/guide.vyrn	chapterOf	yes	no, its effect set is alloc
+site/app/guide.vyrn	programOf	no, it calls `stemOf`, which is not trap-free	no, its effect set is alloc, trap
+site/app/guide.vyrn	comparedIn	no, it calls `stemOf`, which is not trap-free	no, its effect set is alloc, trap
+site/app/guide.vyrn	stemOf	no, it keeps an index check	no, its effect set is alloc, trap
+site/app/guide.vyrn	programsOf	no, it calls `programOf`, which is not trap-free	no, its effect set is alloc, trap
+site/app/guide.vyrn	sectionBody	no, it calls `markdownHtml`, which is not trap-free	no, its effect set is alloc, trap
+site/app/guide.vyrn	sectionSpecs	no, it calls `comparedIn`, which is not trap-free	no, its effect set is alloc, trap
+site/app/guide.vyrn	sectionLead	no, it calls `markdownHtml`, which is not trap-free	no, its effect set is alloc, trap
+site/app/guide.vyrn	siteLink	yes	no, its effect set is alloc
+site/app/guide.vyrn	chapters	no, it calls `areaChapters`, which is not trap-free	no, its effect set is alloc, module-state
+site/app/guide.vyrn	areaChapters	no, it calls `groupChapters`, which is not trap-free	no, its effect set is alloc, module-state
+site/app/guide.vyrn	groupChapters	no, it calls `Array.sortBy`, which is not trap-free	no, its effect set is alloc, module-state
+site/app/guide.vyrn	chapterAt	yes	no, its effect set is alloc, module-state
 site/app/guide.vyrn	chapterBlurb	no, it calls `inlineCode`, which is not trap-free	no, its effect set is alloc, trap
-site/app/guide.vyrn	chapterKnown	yes	no, its effect set is alloc
-site/app/guide.vyrn	areaChapters	yes	no, its effect set is alloc
-site/app/guide.vyrn	areaGroups	yes	no, its effect set is alloc
-site/app/guide.vyrn	groupChapters	yes	no, its effect set is alloc
-site/app/guide.vyrn	chapterArea	yes	no, its effect set is alloc
-site/app/guide.vyrn	chapterCount	yes	no, its effect set is alloc
-site/app/guide.vyrn	chapterNumber	yes	no, its effect set is alloc
-site/app/guide.vyrn	chapterHref	yes	no, its effect set is alloc
-site/app/guide.vyrn	movedChapters	yes	no, its effect set is alloc
-site/app/guide.vyrn	movedTarget	yes	no, its effect set is alloc
-site/app/guide.vyrn	prevSlug	no, it keeps an index check	no, its effect set is alloc
-site/app/guide.vyrn	nextSlug	yes	no, its effect set is alloc
-site/app/guide.vyrn	chapterOfBlock	yes	no, its effect set is alloc
-site/app/guide.vyrn	sectionOfBlock	yes	no, its effect set is alloc
+site/app/guide.vyrn	chapterNumber	no, it calls `areaChapters`, which is not trap-free	no, its effect set is alloc, module-state
 site/app/guide.vyrn	blockCount	yes	no, its effect set is alloc
-site/app/guide.vyrn	noDemo	yes	no, its effect set is alloc
-site/app/guide.vyrn	demoFor	no, it calls `demosFor`, which is not trap-free	no, its effect set is alloc, trap
-site/app/guide.vyrn	guideUseCount	no, it calls `demosFor`, which is not trap-free	no, its effect set is alloc, trap
-site/app/guide.vyrn	demosFor	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
-site/app/guide.vyrn	outsideCode	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
+site/app/guide.vyrn	demosFor	no, it calls `shows`, which is not trap-free	no, its effect set is alloc, module-state, trap
+site/app/guide.vyrn	shows	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
 site/app/guidecode.vyrn	mainTail	yes	no, the result is String, not an integer, Bool or a read array of one
 site/app/guidecode.vyrn	hasDemo	yes	no, `toks` is Array<Token>, not an integer, Bool or a read array of one
 site/app/guidecode.vyrn	fromAfter	no, it keeps an index check	no, it is not trap-free
@@ -1905,12 +1911,15 @@ site/app/markdown.vyrn	listKind	no, it calls `String.substring`, which is not tr
 site/app/markdown.vyrn	markerEnd	yes	no, its effect set is alloc
 site/app/markdown.vyrn	blockHtml	no, it calls `escapeHtml`, which is not trap-free	no, its effect set is alloc, trap
 site/app/markdown.vyrn	inlineHtml	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
-site/app/markdown.vyrn	boldHtml	no, it keeps an index check	no, its effect set is alloc, trap
+site/app/markdown.vyrn	runsOf	no, it calls `ticksAt`, which is not trap-free	no, its effect set is alloc, trap
+site/app/markdown.vyrn	ticksAt	no, it keeps an index check	no, it is not trap-free
+site/app/markdown.vyrn	closeOf	no, it calls `ticksAt`, which is not trap-free	no, it is not trap-free
+site/app/markdown.vyrn	spanText	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
 site/app/markdown.vyrn	linksHtml	no, it keeps an index check	no, its effect set is alloc, trap
-site/app/markdown.vyrn	urlOf	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
-site/app/meta.vyrn	pageMetas	yes	no, its effect set is alloc
+site/app/markdown.vyrn	quoted	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, trap
+site/app/markdown.vyrn	readmeHtml	no, it calls `markdownHtml`, which is not trap-free	no, its effect set is alloc, trap
+site/app/markdown.vyrn	readmeUrl	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
 site/app/meta.vyrn	metaOf	yes	no, its effect set is alloc
-site/app/meta.vyrn	hasMeta	yes	no, its effect set is alloc
 site/app/meta.vyrn	blurbLimit	yes	yes, emulated Int64
 site/app/meta.vyrn	blurbFloor	yes	yes, emulated Int64
 site/app/meta.vyrn	blurbFrom	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
@@ -1922,12 +1931,9 @@ site/app/meta.vyrn	lastSentenceEnd	yes	no, `text` is String, not an integer, Boo
 site/app/meta.vyrn	wordEnd	yes	no, `text` is String, not an integer, Bool or a read array of one
 site/app/nav.vyrn	pageHead	yes	no, its effect set is alloc
 site/app/nav.vyrn	pageHeadWith	yes	no, its effect set is alloc
-site/app/nav.vyrn	pageHeadOf	yes	no, its effect set is alloc
+site/app/nav.vyrn	pageHeadOf	no, it calls `panic`	no, its effect set is alloc, trap
 site/app/nav.vyrn	themeControl	yes	no, its effect set is alloc
-site/app/nav.vyrn	published	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
-site/app/nav.vyrn	hrefOf	no, it calls `published`, which is not trap-free	no, its effect set is alloc, trap
-site/app/nav.vyrn	upTo	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
-site/app/nav.vyrn	navRows	no, it calls `hrefOf`, which is not trap-free	no, its effect set is alloc, trap
+site/app/nav.vyrn	navRows	no, it calls `staticHref`, which is not trap-free	no, its effect set is alloc, trap
 site/app/packages.vyrn	examplesDir	yes	no, the result is String, not an integer, Bool or a read array of one
 site/app/packages.vyrn	projectSlugs	yes	no, its effect set is alloc, fs-read, fs-list, module-state
 site/app/packages.vyrn	fileText	yes	no, its effect set is alloc, fs-read, module-state
@@ -1936,12 +1942,12 @@ site/app/packages.vyrn	packageKnown	no, it calls `packages`, which is not trap-f
 site/app/packages.vyrn	packages	no, it calls `offerOf`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, module-state, trap
 site/app/packages.vyrn	packageOf	no, it calls `summaryOf`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, module-state, trap
 site/app/packages.vyrn	packageBlurb	no, it calls `blurbFrom`, which is not trap-free	no, its effect set is alloc, trap
-site/app/packages.vyrn	packageHref	no, it calls `hrefOf`, which is not trap-free	no, its effect set is alloc, trap
+site/app/packages.vyrn	packageHref	no, it calls `staticHref`, which is not trap-free	no, its effect set is alloc, trap
 site/app/packages.vyrn	packageSource	yes	no, its effect set is alloc
 site/app/packages.vyrn	summaryOf	no, it calls `headerOf`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, module-state, trap
 site/app/packages.vyrn	headerOf	no, it calls `String.lines`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
 site/app/packages.vyrn	firstSentence	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, trap
-site/app/packages.vyrn	packageReadme	no, it calls `markdownHtml`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
+site/app/packages.vyrn	packageReadme	no, it calls `readmeHtml`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
 site/app/packages.vyrn	packageDeps	no, it calls `apiHref`, which is not trap-free	no, its effect set is alloc, trap
 site/app/packages.vyrn	named	yes	no, `name` is String, not an integer, Bool or a read array of one
 site/app/packages.vyrn	moduleFiles	yes	no, its effect set is alloc, fs-list
@@ -1956,13 +1962,13 @@ site/app/packages.vyrn	artifactsOf	no, it calls `manifestFields`, which is not t
 site/app/packages.vyrn	withArtifact	yes	no, its effect set is alloc
 site/app/packages.vyrn	manifestFields	no, it calls `parseJson`, which is not trap-free	no, its effect set is alloc, fs-read, module-state
 site/app/pagemd.vyrn	mdUrl	no, it calls `swapExtension`, which is not trap-free	no, its effect set is alloc, trap
-site/app/pagemd.vyrn	mdName	no, it calls `published`, which is not trap-free	no, its effect set is alloc, trap
+site/app/pagemd.vyrn	mdName	no, it calls `staticName`, which is not trap-free	no, its effect set is alloc, trap
 site/app/pagemd.vyrn	swapExtension	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
-site/app/pagemd.vyrn	mdPaths	yes	no, its effect set is alloc
+site/app/pagemd.vyrn	mdPaths	no, it calls `chapters`, which is not trap-free	no, its effect set is alloc, module-state
 site/app/pagemd.vyrn	markdownOf	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, module-state, trap
 site/app/pagemd.vyrn	editorsMd	no, it calls `asMarkdown`, which is not trap-free	no, its effect set is alloc, trap
 site/app/pagemd.vyrn	graphMd	no, it calls `asMarkdown`, which is not trap-free	no, its effect set is alloc, module-state, trap
-site/app/pagemd.vyrn	chapterMd	no, it calls `asMarkdown`, which is not trap-free	no, its effect set is alloc, trap
+site/app/pagemd.vyrn	chapterMd	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, trap
 site/app/pagemd.vyrn	moduleMd	no, it calls `asMarkdown`, which is not trap-free	no, its effect set is alloc, trap
 site/app/pagemd.vyrn	fenced	no, it calls `String.trimEnd`, which is not trap-free	no, its effect set is alloc, trap
 site/app/pagemd.vyrn	trailer	yes	no, its effect set is alloc
@@ -1971,13 +1977,15 @@ site/app/pagemd.vyrn	asMarkdown	no, it calls `String.substring`, which is not tr
 site/app/pagemd.vyrn	closeFrom	yes	no, `html` is String, not an integer, Bool or a read array of one
 site/app/pagemd.vyrn	tagName	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
 site/app/pagemd.vyrn	attr	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
-site/app/pagemd.vyrn	upTo	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
+site/app/pagemd.vyrn	staticRoot	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
 site/app/pagemd.vyrn	collapse	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, trap
 site/app/pagemd.vyrn	askClaudeUrl	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
 site/app/play.vyrn	playExamples	no, it calls `rows`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list
 site/app/play.vyrn	rows	no, it calls `derive$jsondec$jsonDecoders$t235f7421ef232ecb`, which is not trap-free	no, its effect set is alloc, fs-read
 site/app/play.vyrn	namesIn	yes	no, its effect set is alloc, fs-list
 site/app/play.vyrn	textOf	yes	no, its effect set is alloc, fs-read
+site/app/redirects.vyrn	redirectTarget	yes	no, its effect set is alloc
+site/app/redirects.vyrn	redirectNodes	no, it calls `staticRoot`, which is not trap-free	no, its effect set is alloc, trap
 site/app/repo.vyrn	exampleCount	yes	yes, emulated Int64
 site/app/repo.vyrn	stdCount	yes	yes, emulated Int64
 site/app/repo.vyrn	stdModules	yes	no, its effect set is alloc
@@ -1995,21 +2003,28 @@ site/app/repo.vyrn	installTargets	yes	no, its effect set is alloc
 site/app/repo.vyrn	releaseUrl	no, it calls `releaseTag`, which is not trap-free	no, its effect set is alloc, fs-read, module-state
 site/app/repo.vyrn	releaseUrlOf	yes	no, its effect set is alloc
 site/app/search.vyrn	rows	no, it calls `oneLine`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, module-state, trap
-site/app/search.vyrn	firstOf	yes	no, its effect set is alloc
 site/app/search.vyrn	oneLine	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, trap
 site/app/search.vyrn	boundaryAt	yes	no, `text` is String, not an integer, Bool or a read array of one
 site/app/search.vyrn	indexJsonOf	no, it calls `emit`, which is not trap-free	no, its effect set is alloc, trap
 site/app/search.vyrn	indexName	yes	no, the result is String, not an integer, Bool or a read array of one
-site/app/search.vyrn	sectionCount	yes	no, its effect set is alloc
+site/app/search.vyrn	sectionCount	no, it calls `chapters`, which is not trap-free	no, its effect set is alloc, module-state
 site/app/search.vyrn	exportCount	yes	no, its effect set is alloc
+site/app/shape.vyrn	where$pLine	yes	no, `value` is String, not an integer, Bool or a read array of one
+site/app/shape.vyrn	where$cLine	no, it calls `panic`	no, its effect set is trap
+site/app/shape.vyrn	where$pOrder	yes	yes, emulated Int64
+site/app/shape.vyrn	where$cOrder	no, it calls `panic`	no, its effect set is trap
+site/app/shape.vyrn	where$pPath	yes	no, `value` is String, not an integer, Bool or a read array of one
+site/app/shape.vyrn	where$cPath	no, it calls `panic`	no, its effect set is trap
+site/app/site.vyrn	siteDescription	yes	no, its effect set is alloc
+site/app/site.vyrn	menu	yes	no, its effect set is alloc
+site/app/site.vyrn	areas	yes	no, its effect set is alloc
+site/app/site.vyrn	pageRows	yes	no, its effect set is alloc
+site/app/site.vyrn	moved	yes	no, its effect set is alloc
+site/app/site.vyrn	covers	yes	no, its effect set is alloc
+site/app/site.vyrn	areaOf	yes	no, its effect set is alloc
 site/app/snippets.vyrn	vyrnHtml	yes	no, its effect set is alloc
 site/app/snippets.vyrn	vyrnLine	no, it keeps an index check	no, its effect set is alloc
 site/app/snippets.vyrn	vyrnSource	yes	no, `id` is String, not an integer, Bool or a read array of one
-site/app/snippets.vyrn	snippet	yes	no, its effect set is alloc
-site/app/snippets.vyrn	specSet	no, it calls `typeSpecs`, which is not trap-free	no, its effect set is alloc, trap
-site/app/snippets.vyrn	typeSpecs	no, it calls `highlightWith`, which is not trap-free	no, its effect set is alloc, trap
-site/app/snippets.vyrn	memorySpecs	no, it calls `highlightWith`, which is not trap-free	no, its effect set is alloc, trap
-site/app/snippets.vyrn	failureSpecs	no, it calls `highlightWith`, which is not trap-free	no, its effect set is alloc, trap
 site/app/stdgraph.vyrn	searchRows	no, it calls `stripTags`, which is not trap-free	no, its effect set is alloc, trap
 site/app/stdgraph.vyrn	searchGroups	no, it calls `searchRows`, which is not trap-free	no, its effect set is alloc, trap
 site/app/stdgraph.vyrn	depthOf	yes	no, its effect set is alloc, module-state
@@ -2044,6 +2059,13 @@ site/app/stdgraph.vyrn	usedByModule	yes	no, its effect set is alloc
 site/app/stdgraph.vyrn	graphLede	yes	no, its effect set is alloc
 site/app/stdgraph.vyrn	graphIntro	yes	no, the result is String, not an integer, Bool or a read array of one
 site/app/stdgraph.vyrn	graphCaption	yes	no, its effect set is alloc
+site/app/theme.vyrn	themeNodes	no, it keeps an index check	no, its effect set is alloc, fs-read, fs-list, module-state, trap
+site/app/theme.vyrn	paperMeta	yes	no, its effect set is alloc
+site/app/theme.vyrn	bootScript	no, it calls `String.lines`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
+site/app/theme.vyrn	paperColours	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, module-state, trap
+site/app/theme.vyrn	siteSheet	no, it calls `stripCssComments`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap
+site/app/theme.vyrn	stripCssComments	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
+site/app/theme.vyrn	withoutBlankLines	no, it calls `String.lines`, which is not trap-free	no, its effect set is alloc, trap
 site/export.vyrn		does not check	does not check
 site/guide/arrays.vyrn	demo	yes	no, its effect set is alloc
 site/guide/benches.vyrn	hashTo	yes	yes, emulated Int64
@@ -2052,6 +2074,8 @@ site/guide/capabilities.vyrn	seatCount	yes	no, `t` is Ticket, not an integer, Bo
 site/guide/capabilities.vyrn	addSeat	yes	no, `t` is Ticket, not an integer, Bool or a read array of one
 site/guide/capabilities.vyrn	redeem	yes	no, `t` is Ticket, not an integer, Bool or a read array of one
 site/guide/capabilities.vyrn	demo	yes	no, its effect set is alloc
+site/guide/cases.vyrn	next	yes	no, `l` is Light, not an integer, Bool or a read array of one
+site/guide/cases.vyrn	demo	yes	no, the value of line 41 is Light, not an integer, Bool or a read array of one
 site/guide/cliargs.vyrn	demo	no, it calls `opt`, which is not trap-free	no, its effect set is alloc, trap
 site/guide/closures.vyrn	makeAdder	yes	no, its effect set is alloc
 site/guide/closures.vyrn	demo	no, it calls a function value	no, its effect set is alloc
@@ -2066,17 +2090,29 @@ site/guide/fallible.vyrn	Http.isSuccess	yes	no, `self` is Http, not an integer, 
 site/guide/fallible.vyrn	Http.success	no, it calls `panic`	no, its effect set is alloc, trap
 site/guide/fallible.vyrn	Http.failure	no, it calls `panic`	no, its effect set is alloc, trap
 site/guide/fallible.vyrn	Http.fail	yes	no, its effect set is alloc
+site/guide/files.vyrn	lineCount	no, it calls `String.trimEnd`, which is not trap-free	no, its effect set is alloc, fs-read, trap
+site/guide/files.vyrn	report	no, it calls `lineCount`, which is not trap-free	no, its effect set is alloc, write-output, fs-read, trap
+site/guide/files.vyrn	main	no, it calls `report`, which is not trap-free	no, its effect set is alloc, write-output, fs-read, fs-write, random, trap
 site/guide/firstfn.vyrn	area	yes	yes, emulated Int64
 site/guide/firstfn.vyrn	demo	yes	no, its effect set is alloc
 site/guide/gentiny.vyrn	squares	yes	no, its effect set is alloc, gen-only
 site/guide/genuse.vyrn	demo	yes	no, its effect set is alloc
+site/guide/groups.vyrn	size	yes	no, its effect set is waits
+site/guide/groups.vyrn	main	no, it calls `size`, which has no body to judge	no, its effect set is alloc, write-output, module-state, trap, waits
 site/guide/hello.vyrn	demo	yes	no, the result is String, not an integer, Bool or a read array of one
 site/guide/html.vyrn	row	yes	no, its effect set is alloc
 site/guide/html.vyrn	view	yes	no, its effect set is alloc
 site/guide/html.vyrn	demo	no, it calls `toHtmlString`, which is not trap-free	no, its effect set is alloc, trap
 site/guide/imports.vyrn	demo	yes	no, its effect set is alloc
+site/guide/invariants.vyrn	maxOf	yes	yes, emulated Int64
+site/guide/invariants.vyrn	halvings	yes	yes, emulated Int64
+site/guide/invariants.vyrn	sumOdd	yes	yes, emulated Int64
+site/guide/invariants.vyrn	demo	yes	no, its effect set is alloc
 site/guide/lambdas.vyrn	double	yes	yes, emulated Int64
 site/guide/lambdas.vyrn	demo	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc
+site/guide/laws.vyrn	Seat.eq	yes	no, `self` is Seat, not an integer, Bool or a read array of one
+site/guide/logging.vyrn	charge	yes	no, its effect set is alloc, write-output
+site/guide/logging.vyrn	main	yes	no, its effect set is alloc, write-output
 site/guide/maps.vyrn	score	yes	no, its effect set is alloc
 site/guide/maps.vyrn	demo	yes	no, its effect set is alloc
 site/guide/matching.vyrn	found	yes	no, its effect set is alloc
@@ -2086,6 +2122,12 @@ site/guide/options.vyrn	doubled	yes	no, its effect set is alloc
 site/guide/options.vyrn	quadrupled	yes	no, its effect set is alloc
 site/guide/options.vyrn	showResult	yes	no, its effect set is alloc
 site/guide/options.vyrn	demo	yes	no, its effect set is alloc
+site/guide/patterns.vyrn	yearOf	no, it calls `compile`, which is not trap-free	no, its effect set is alloc, module-state, trap
+site/guide/patterns.vyrn	squeeze	no, it calls `compile`, which is not trap-free	no, its effect set is alloc, module-state, trap
+site/guide/patterns.vyrn	shown	yes	no, its effect set is alloc
+site/guide/patterns.vyrn	main	no, it calls `yearOf`, which is not trap-free	no, its effect set is alloc, write-output, module-state, trap
+site/guide/patterns.vyrn	where$pSlug	yes	no, `value` is String, not an integer, Bool or a read array of one
+site/guide/patterns.vyrn	where$cSlug	no, it calls `panic`	no, its effect set is trap
 site/guide/protocols.vyrn	demo	yes	no, its effect set is alloc
 site/guide/protocols.vyrn	Int64.pretty	yes	no, its effect set is alloc
 site/guide/protocols.vyrn	Bool.pretty	yes	no, the result is String, not an integer, Bool or a read array of one
@@ -2093,10 +2135,19 @@ site/guide/protocols.vyrn	label	yes	no, its effect set is alloc
 site/guide/records.vyrn	greet	yes	no, its effect set is alloc
 site/guide/records.vyrn	demo	yes	no, its effect set is alloc
 site/guide/regions.vyrn	demo	yes	no, its effect set is alloc
+site/guide/rules.vyrn	get	yes	yes, emulated Int64
+site/guide/rules.vyrn	peek	no, it keeps an index check	no, it is not trap-free
+site/guide/rules.vyrn	clamp	yes	yes, emulated Int64
+site/guide/rules.vyrn	nearest	yes	yes, emulated Int64
+site/guide/rules.vyrn	demo	no, it calls `peek`, which is not trap-free	no, its effect set is alloc
 site/guide/schema.vyrn	bound	yes	no, its effect set is alloc
 site/guide/schema.vyrn	demo	yes	no, its effect set is alloc
 site/guide/schema.vyrn	where$pPort	yes	yes, emulated Int64
 site/guide/schema.vyrn	where$cPort	no, it calls `panic`	no, its effect set is trap
+site/guide/sortedfacts.vyrn	below	no, it calls `lowerBound`, which is not trap-free	no, it is not trap-free
+site/guide/sortedfacts.vyrn	demo	no, it calls `below`, which is not trap-free	no, its effect set is alloc
+site/guide/tasks.vyrn	fetchPart	yes	no, its effect set is alloc, write-output, waits
+site/guide/tasks.vyrn	main	no, it calls `fetchPart`, which has no body to judge	no, its effect set is alloc, write-output, module-state, trap, waits
 site/guide/tests.vyrn	clamp	yes	yes, emulated Int64
 site/guide/tests.vyrn	demo	yes	no, its effect set is alloc
 site/guide/text.vyrn	demo	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
@@ -2120,6 +2171,8 @@ site/play/types/main.vyrn	admit	yes	no, the value of line 7 is Option<Age>, not 
 site/play/types/main.vyrn	main	yes	no, its effect set is write-output
 site/play/types/main.vyrn	where$pAge	yes	yes, emulated Int64
 site/play/types/main.vyrn	where$cAge	no, it calls `panic`	no, its effect set is trap
+site/refused/proved/get.vyrn	get	no, it keeps an index check	no, it is not trap-free
+site/refused/unproved.vyrn		does not check	does not check
 std/args.vyrn	cli	yes	no, its effect set is alloc, args
 std/args.vyrn	cliOf	yes	no, its effect set is alloc
 std/args.vyrn	terminatorAt	yes	no, `a` is Args, not an integer, Bool or a read array of one
@@ -2208,6 +2261,21 @@ std/connect.vyrn	connectUnifyFn	yes	no, its effect set is alloc, gen-only
 std/connect.vyrn	connectProcFns	yes	no, its effect set is alloc, gen-only
 std/connect.vyrn	connectClient	no, it calls `connectValidateContract`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 std/connect.vyrn	connectClientModule	yes	no, its effect set is alloc, gen-only
+std/content.vyrn	von	no, it calls `vonLoad`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
+std/content.vyrn	vonLoad	no, it calls `vonFault`, which is not trap-free	no, its effect set is alloc, trap, gen-only
+std/content.vyrn	vonValue	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap, gen-only
+std/content.vyrn	lineOffset	yes	no, `src` is String, not an integer, Bool or a read array of one
+std/content.vyrn	vonFault	no, it keeps an index check	no, its effect set is alloc, trap, gen-only
+std/content.vyrn	content	no, it calls `pageFiles`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
+std/content.vyrn	pageFiles	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap
+std/content.vyrn	pageFaults	no, it calls `vonFault`, which is not trap-free	no, its effect set is alloc, trap, gen-only
+std/content.vyrn	headerVon	yes	no, its effect set is alloc
+std/content.vyrn	pageCode	yes	no, its effect set is alloc, gen-only
+std/content.vyrn	readPage	no, it calls `String.lines`, which is not trap-free	no, its effect set is alloc, trap
+std/content.vyrn	blocksFrom	no, it keeps an index check	no, its effect set is alloc, trap
+std/content.vyrn	headed	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
+std/content.vyrn	slugOf	yes	no, its effect set is alloc
+std/content.vyrn	blockOf	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
 std/contract.vyrn	nearThreshold	yes	yes, emulated Int64
 std/contract.vyrn	isTypeParam	yes	no, its effect set is alloc
 std/contract.vyrn	headOf	no, it calls `panic`	no, its effect set is alloc, trap
@@ -3210,6 +3278,32 @@ std/scan.vyrn	untilStr	no, it calls `panic`	no, its effect set is alloc, trap
 std/scan.vyrn	balanced	no, it calls `panic`	no, its effect set is alloc, trap
 std/seqmodel.vyrn	boolBefore	yes	yes, native
 std/slots.vyrn	takeIdentity	yes	no, its effect set is module-state
+std/static.vyrn	staticName	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
+std/static.vyrn	dataName	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
+std/static.vyrn	staticHref	no, it calls `staticName`, which is not trap-free	no, its effect set is alloc, trap
+std/static.vyrn	staticRoot	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
+std/static.vyrn	isNameByte	yes	yes, packed UInt8
+std/static.vyrn	isGap	yes	yes, packed UInt8
+std/static.vyrn	holdsAt	no, it keeps an index check	no, it is not trap-free
+std/static.vyrn	attrsOf	no, it keeps an index check	no, its effect set is alloc, trap
+std/static.vyrn	isUrlAttr	yes	no, its effect set is alloc
+std/static.vyrn	pathOf	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
+std/static.vyrn	isRooted	yes	no, `url` is String, not an integer, Bool or a read array of one
+std/static.vyrn	relativeTo	no, it calls `attrsOf`, which is not trap-free	no, its effect set is alloc, trap
+std/static.vyrn	factsOf	no, it calls `titleOf`, which is not trap-free	no, its effect set is alloc, trap
+std/static.vyrn	titleOf	no, it keeps an index check	no, its effect set is alloc, trap
+std/static.vyrn	linkProblems	no, it keeps an index check	no, its effect set is alloc, trap
+std/static.vyrn	nameProblems	yes	no, its effect set is alloc
+std/static.vyrn	sharedBy	yes	no, its effect set is alloc
+std/static.vyrn	sitemapOf	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, trap
+std/static.vyrn	outputOf	no, it calls a function value	no, its effect set is alloc, trap
+std/static.vyrn	staticProblems	no, it calls `outputOf`, which is not trap-free	no, its effect set is alloc, trap
+std/static.vyrn	writeStatic	no, it calls `outputOf`, which is not trap-free	no, its effect set is alloc, fs-read, fs-write, trap
+std/static.vyrn	writeFileOf	yes	no, its effect set is alloc, fs-read, fs-write
+std/static.vyrn	failure	yes	no, its effect set is alloc
+std/static.vyrn	demoPage	yes	no, its effect set is alloc
+std/static.vyrn	demoRoute	yes	no, its effect set is alloc
+std/static.vyrn	demoSite	yes	no, its effect set is alloc
 std/storage.vyrn	writeAtomic	yes	no, its effect set is alloc, fs-write, random
 std/storage.vyrn	writeAtomicTemp	yes	no, its effect set is alloc, fs-write
 std/storage.vyrn	tempName	yes	no, its effect set is alloc
@@ -3416,15 +3510,16 @@ std/ui.vyrn	notFound	yes	no, its effect set is alloc
 std/ui.vyrn	badRequest	yes	no, its effect set is alloc
 std/ui.vyrn	noHead	yes	no, its effect set is alloc
 std/ui.vyrn	withTitle	yes	no, its effect set is alloc
-std/ui.vyrn	withStylesheet	yes	no, its effect set is alloc
-std/ui.vyrn	withModule	yes	no, its effect set is alloc
-std/ui.vyrn	withScript	yes	no, its effect set is alloc
-std/ui.vyrn	withMeta	yes	no, its effect set is alloc
-std/ui.vyrn	headHtml	yes	no, its effect set is alloc
+std/ui.vyrn	stylesheet	yes	no, its effect set is alloc
+std/ui.vyrn	moduleScript	yes	no, its effect set is alloc
+std/ui.vyrn	meta	yes	no, its effect set is alloc
+std/ui.vyrn	joinHeads	yes	no, its effect set is alloc
 std/ui.vyrn	headTitleOf	yes	no, its effect set is alloc
+std/ui.vyrn	uiDocument	no, it calls `document`, which is not trap-free	no, its effect set is alloc, trap
 std/ui.vyrn	noQuery	yes	no, its effect set is alloc
 std/ui.vyrn	uiNoData	yes	no, the result is Unit, not an integer, Bool or a read array of one
-std/ui.vyrn	uiNoView	yes	no, the value of line 237 is Html, not an integer, Bool or a read array of one
+std/ui.vyrn	noPaths	yes	no, the value of line 198 is Array<Unit>, not an integer, Bool or a read array of one
+std/ui.vyrn	uiNoView	yes	no, the value of line 251 is Html, not an integer, Bool or a read array of one
 std/ui.vyrn	uiNoRespond	yes	no, its effect set is alloc
 std/ui.vyrn	uiAcceptNames	yes	no, its effect set is alloc
 std/ui.vyrn	uiWantsData	yes	no, its effect set is alloc
@@ -3478,7 +3573,6 @@ std/ui.vyrn	uiErrorIndex	yes	no, `p` is UiPageInfo, not an integer, Bool or a re
 std/ui.vyrn	uiCollisionErrors	no, it calls `uiUrlPatternOf`, which is not trap-free	no, its effect set is alloc
 std/ui.vyrn	uiHelperCollisions	no, it calls `uiUrlPatternOf`, which is not trap-free	no, its effect set is alloc
 std/ui.vyrn	uiFixedRuntime	yes	no, its effect set is gen-only
-std/ui.vyrn	uiHeadRuntime	yes	no, its effect set is gen-only
 std/ui.vyrn	uiErrorRuntime	yes	no, its effect set is gen-only
 std/ui.vyrn	uiNs	yes	no, its effect set is alloc, gen-only
 std/ui.vyrn	uiEmitRoute	no, it calls `uiEmitTryFn`, which is not trap-free	no, its effect set is alloc, gen-only
@@ -3491,10 +3585,9 @@ std/ui.vyrn	uiDynArgs	yes	no, its effect set is alloc, gen-only
 std/ui.vyrn	uiDynSegIndex	yes	no, `segs` is Array<String>, not an integer, Bool or a read array of one
 std/ui.vyrn	uiPageCallArgs	yes	no, its effect set is alloc, gen-only
 std/ui.vyrn	uiBodyCall	yes	no, its effect set is alloc, gen-only
-std/ui.vyrn	uiNeedsThreading	yes	no, `p` is UiPageInfo, not an integer, Bool or a read array of one
-std/ui.vyrn	uiWrapLayout	yes	no, its effect set is alloc, gen-only
-std/ui.vyrn	uiHeadExpr	yes	no, its effect set is alloc, gen-only
-std/ui.vyrn	uiTitleExpr	yes	no, its effect set is alloc, gen-only
+std/ui.vyrn	uiPageHead	yes	no, its effect set is alloc, gen-only
+std/ui.vyrn	uiThroughLayouts	yes	no, its effect set is alloc, gen-only
+std/ui.vyrn	uiUnderLayouts	yes	no, its effect set is alloc, gen-only
 std/ui.vyrn	uiDocResponse	yes	no, its effect set is gen-only
 std/ui.vyrn	uiSuccessResponse	yes	no, its effect set is alloc, gen-only
 std/ui.vyrn	uiUsesErrDoc	yes	no, `p` is UiPageInfo, not an integer, Bool or a read array of one
@@ -3518,8 +3611,12 @@ std/ui.vyrn	uiVyxRuntime	yes	no, its effect set is alloc, gen-only
 std/ui.vyrn	uiEmitRouteFn	yes	no, its effect set is alloc, gen-only
 std/ui.vyrn	uiEmitMountable	no, it calls `uiWirePatternOf`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 std/ui.vyrn	uiDispatchOrder	yes	no, its effect set is alloc
-std/ui.vyrn	uiFindings	no, it calls `uiCollisionErrors`, which is not trap-free	no, its effect set is alloc
+std/ui.vyrn	uiFindings	no, it calls `uiLayoutErrs`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
+std/ui.vyrn	uiLayoutErrs	no, it calls `checkContract`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
 std/ui.vyrn	uiRouter	no, it calls `uiScanAll`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
+std/ui.vyrn	uiRouterOf	no, it calls `uiBuildModule`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
+std/ui.vyrn	pagesStatic	no, it calls `uiScanAll`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
+std/ui.vyrn	uiPathPushes	yes	no, its effect set is alloc, gen-only
 std/ui.vyrn	pages	no, it calls `uiRouter`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
 std/ui.vyrn	pagesThemed	no, it calls `uiRouter`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
 std/ui.vyrn	uiPageId	yes	no, its effect set is alloc
@@ -3837,17 +3934,11 @@ std/vyx.vyrn	vyxShapeErr	yes	no, its effect set is alloc
 std/vyx.vyrn	vyxPageShape	no, it calls `vyxParseScriptAt`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 std/vyx.vyrn	vyxAccessorName	yes	no, its effect set is alloc
 std/vyx.vyrn	vyxPageArgs	yes	no, its effect set is alloc, gen-only
-std/vyx.vyrn	vyxNoHead	yes	no, its effect set is alloc
-std/vyx.vyrn	vyxHeadEntry	no, it calls `vyxSkipWs`, which is not trap-free	no, its effect set is alloc, trap
-std/vyx.vyrn	vyxParseHead	no, it calls `vyxFind`, which is not trap-free	no, its effect set is alloc, trap
-std/vyx.vyrn	vyxHeadOf	no, it calls `vyxSlice`, which is not trap-free	no, its effect set is alloc, trap, gen-only
-std/vyx.vyrn	vyxHeadItemExpr	yes	no, its effect set is gen-only
-std/vyx.vyrn	vyxEmitHeadFns	yes	no, its effect set is alloc, gen-only
 std/vyx.vyrn	vyxHeadCallArgs	yes	no, its effect set is alloc, gen-only
 std/vyx.vyrn	vyxHeadArgsOk	yes	no, `ptypes` is Array<String>, not an integer, Bool or a read array of one
-std/vyx.vyrn	vyxEmitAccessorHeadFns	yes	no, its effect set is alloc, gen-only
-std/vyx.vyrn	vyxEmitAccessorHeadTitle	yes	no, its effect set is alloc, gen-only
-std/vyx.vyrn	vyxEmitHeadTitleFn	yes	no, its effect set is gen-only
+std/vyx.vyrn	vyxHeadImports	yes	no, its effect set is gen-only
+std/vyx.vyrn	vyxHeadFn	yes	no, its effect set is alloc, gen-only
+std/vyx.vyrn	vyxHeadTitleFn	yes	no, its effect set is alloc, gen-only
 std/vyx.vyrn	vyxImportSpans	yes	no, its effect set is alloc
 std/vyx.vyrn	vyxSpansText	yes	no, its effect set is alloc
 std/vyx.vyrn	vyxMentions	no, it keeps an index check	no, its effect set is alloc
@@ -3871,7 +3962,7 @@ std/vyx.vyrn	vyxPageThemed	no, it calls `vyxPageOf`, which is not trap-free	no, 
 std/vyx.vyrn	vyxPageClient	no, it calls `vyxPageOf`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
 std/vyx.vyrn	vyxPageClientThemed	no, it calls `vyxPageOf`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
 std/vyx.vyrn	vyxDirOf	no, it calls `vyxSlice`, which is not trap-free	no, its effect set is alloc
-std/vyx.vyrn	vyxBuildLayoutModule	no, it calls `vyxCompileAt`, which is not trap-free	no, its effect set is alloc, trap, gen-only
+std/vyx.vyrn	vyxBuildLayoutModule	no, it keeps an index check	no, its effect set is alloc, trap, gen-only
 std/vyx.vyrn	vyxLayoutOf	no, it calls `vyxBuildLayoutModule`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
 std/vyx.vyrn	vyxLayout	no, it calls `vyxLayoutOf`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
 std/vyx.vyrn	vyxLayoutThemed	no, it calls `vyxLayoutOf`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
