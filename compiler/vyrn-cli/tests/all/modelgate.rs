@@ -2279,10 +2279,9 @@ fn a_whole_body_proof_shows_every_kind_of_check() {
     proves_whole(&src, "guarded.vyrn", &rows);
 }
 
-/// With each test one off, a run may fail the check past it: where the walk
-/// removed that check all the same, no proof of the body closes.
-#[test]
-fn a_check_a_run_may_fail_is_not_proved_whole() {
+/// Asserts that no proof of a body of `names` closes with every check it runs
+/// removed, each of which a run may fail.
+fn proves_none(src: &str, file: &str, names: &[&str]) {
     use vyrn_frontend::core::{check::Verdict, St};
     fn remove(ss: &mut [St]) {
         for s in ss {
@@ -2297,18 +2296,126 @@ fn a_check_a_run_may_fail_is_not_proved_whole() {
             }
         }
     }
-    let src = (GUARDED.replace("LOW", "k < 0 ||").replace("EMPTY", "1"))
-        .replace("MORE", " + 1")
-        .replace("LANES", "3");
-    let (program, world) = checked(&src, "guarded.vyrn");
+    let (program, world) = checked(src, file);
     let types = vyrn_frontend::types::decl_map(&program);
-    for name in ["rotl", "mean", "head", "lanes"] {
+    for name in names {
         let mut body = world.body_of(name).expect("a body").clone();
         remove(&mut body.stmts);
         let kept = vyrn_frontend::core::rows(&body.stmts)
             .filter(|(s, _)| matches!(s, St::Check(c) if c.runs()));
         assert_eq!(kept.count(), 0, "{name}");
-        let none = vyrn_lower::model::Contracts::default();
-        assert!(!vyrn_lower::vcgen::removed(&body, &types, &none), "{name}");
+        let none = model::Contracts::default();
+        assert!(!vcgen::removed(&body, &types, &none), "{name}");
     }
+}
+
+/// With each test one off, a run may fail the check past it: where the walk
+/// removed that check all the same, no proof of the body closes.
+#[test]
+fn a_check_a_run_may_fail_is_not_proved_whole() {
+    let src = (GUARDED.replace("LOW", "k < 0 ||").replace("EMPTY", "1"))
+        .replace("MORE", " + 1")
+        .replace("LANES", "3");
+    proves_none(&src, "guarded.vyrn", &["rotl", "mean", "head", "lanes"]);
+    // A shift of a value below zero, the next element past a mask, and a
+    // value the body computes, whose own check is what its type's rule says.
+    let src = "type Idx = Int64 where value >= 0 && value < 8
+
+fn below(xs: Array<Int64, 24>, i: Int64) -> Int64 {
+    if i >= 192 {
+        return 0
+    }
+    return xs[i >> 3]
+}
+
+fn past(xs: Array<Int64, 8>, i: Int64) -> Int64 {
+    return xs[(i & 7) + 1]
+}
+
+fn after(i: Idx) -> Idx {
+    let next: Idx = i + 1
+    return next
+}
+
+fn main() -> Int64 {
+    let xs: Array<Int64, 24> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    return below(xs, 9) + past([1, 2, 3, 4, 5, 6, 7, 8], 2) + after(3)
+}
+";
+    proves_none(src, "received.vyrn", &["below", "past", "after"]);
+}
+
+/// An array of a fixed length has the length its type states, at a check and
+/// where a loop's test reads it, through a record's field too.
+#[test]
+fn a_fixed_length_is_what_the_type_states() {
+    let src = "type Grid = { cells: Array<Int64, 4>, n: Int64 }
+
+fn total(xs: Array<Int64, 8>) -> Int64 {
+    let mut s = 0
+    for x in xs {
+        s = s ^ x
+    }
+    return s ^ xs[7]
+}
+
+fn cell(g: Grid, i: Int64) -> Int64 {
+    if i < 0 || i >= g.cells.length {
+        return 0
+    }
+    return g.cells[i]
+}
+
+fn main() -> Int64 {
+    let g = Grid { cells: [1, 2, 3, 4], n: 1 }
+    return total([1, 2, 3, 4, 5, 6, 7, 8]) + cell(g, 2)
+}
+";
+    proves_whole(src, "fixedlength.vyrn", &[("total", 2), ("cell", 1)]);
+}
+
+/// A shift right by a literal is a whole number of its powers of two, and a
+/// mask one below a power of two what they leave, of a value at least zero.
+#[test]
+fn a_shift_and_its_mask_split_an_index() {
+    let src = "fn bits(xs: Array<Int64, 24>, i: Int64) -> Int64 {
+    if i < 0 || i >= 192 {
+        return 0
+    }
+    return (xs[i >> 3] >> (i & 7)) & 1
+}
+
+fn main() -> Int64 {
+    let xs: Array<Int64, 24> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    return bits(xs, 9)
+}
+";
+    proves_whole(src, "shiftmask.vyrn", &[("bits", 3)]);
+}
+
+/// A parameter and a call's result hold the rule of their validated type:
+/// what makes a value of it checked the rule.
+#[test]
+fn a_received_value_holds_the_rule_of_its_type() {
+    let src = "type Idx = Int64 where value >= 0 && value < 8
+
+fn after(i: Idx) -> Idx {
+    if i < 7 {
+        return i + 1
+    }
+    return 0
+}
+
+fn both(xs: Array<Int64>, i: Idx) -> Int64 {
+    if xs.length < 8 {
+        return 0
+    }
+    return xs[i] ^ xs[after(i)]
+}
+
+fn main() -> Int64 {
+    return both([1], 3)
+}
+";
+    proves_whole(src, "typerule.vyrn", &[("both", 2)]);
 }

@@ -972,7 +972,8 @@ fn said(part: Part, body: &Body, slots: &Slots) -> Option<String> {
     })
 }
 
-/// What every entry of `body` holds: its parameters' clauses.
+/// What every entry of `body` holds: its parameters' clauses, and where
+/// `whole` the rules of their types.
 fn precondition(body: &Body, slots: &Slots, whole: bool) -> Option<Vec<Poly>> {
     let promised = (body.promises.iter())
         .filter(|(n, _)| body.params.contains(n))
@@ -998,7 +999,17 @@ fn precondition(body: &Body, slots: &Slots, whole: bool) -> Option<Vec<Poly>> {
         lengths.extend(fields.map(|x| [Poly::var(x, 1), Poly::var(x, -1).shift(most)]));
     }
     let tags = body.params.iter().flat_map(|p| slots.facts(p.index()));
-    Some([lins.concat(), lengths.concat(), tags.collect()].concat())
+    let mut out = [lins.concat(), lengths.concat(), tags.collect()].concat();
+    if whole {
+        // A value of a validated type has met the type's rule.
+        out.extend(
+            body.params
+                .iter()
+                .flat_map(|p| slots.rule(p.index()))
+                .cloned(),
+        );
+    }
+    Some(out)
 }
 
 /// Each loop's candidates, in source order: the precondition, and the
