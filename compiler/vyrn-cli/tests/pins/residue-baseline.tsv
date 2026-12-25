@@ -101,6 +101,8 @@ langbench	clean
 lazyfield	clean
 linkedlist	other
 listdir	clean
+literal_generic_fail	other
+literaltypes_fail	other
 logging	clean
 looptemp	clean
 mallocround	other

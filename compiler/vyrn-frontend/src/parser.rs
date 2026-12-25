@@ -2477,6 +2477,11 @@ impl<'a> Build<'a> {
             )
         };
         match self.peek() {
+            // `404 | 500` is a union of literal types; one literal alone is a
+            // constant.
+            Tok::Int(_) | Tok::True | Tok::False if *self.peek_next() == Tok::Pipe => {
+                Arg::Type(self.type_())
+            }
             Tok::Int(_) | Tok::LParen => Arg::Const(self.const_sum()),
             Tok::True | Tok::False => {
                 let b = matches!(self.peek(), Tok::True);
@@ -2879,6 +2884,9 @@ impl<'a> Build<'a> {
         if self.eat(&Tok::LBrace) {
             return self.record_type();
         }
+        if let Some(l) = self.literal() {
+            return Type::Literal(Box::new(l));
+        }
         // `fn(T, U) -> R`, or `fn(T)` for a Unit return. The checker
         // restricts it to a parameter position.
         if self.eat(&Tok::Fn) {
@@ -2911,6 +2919,21 @@ impl<'a> Build<'a> {
             return Type::App(Head::Decl(full.into()), args);
         }
         Type::Named(full.into())
+    }
+
+    /// The grammar's `Literal`, where one is next.
+    fn literal(&mut self) -> Option<Literal> {
+        let negative = self.eat(&Tok::Minus);
+        let l = match self.peek() {
+            Tok::Int(n) if negative => Literal::Int(-i128::from(*n as u64)),
+            Tok::Int(n) => Literal::Int(i128::from(*n as u64)),
+            Tok::True => Literal::Bool(true),
+            Tok::False => Literal::Bool(false),
+            Tok::Str(s) => Literal::Str(s.clone()),
+            _ => return None,
+        };
+        self.at += 1;
+        Some(l)
     }
 
     /// The type a constructor or primitive word spells, the word consumed.

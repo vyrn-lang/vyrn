@@ -458,9 +458,6 @@ rules! {
     TransformerFieldMissing { k } "field `{k}` is not in the transformer's base record";
     MergeNeedsRecords {} "`Merge` requires two record types";
     PartialNeedsRecord {} "`Partial` requires a record type";
-    IntegerNotType {}
-        "an integer is not a type; it is the argument of a const parameter, \
-        as `N` is in `SmallArray<T, N>`";
     MapKeyNeedsHashable { key }
         "`{key}` can be a `Map` key once it declares the obligation: `impl Hashable for {key}`; equal values must return equal hashes";
     MapKeyType { key }
@@ -619,6 +616,9 @@ rules! {
         found {l} and {r}";
     EqualityOperands { l, r }
         "`==`/`!=` needs matching scalar operands, or a type with `impl Eq`, found {l} and {r}";
+    NeverEqual { cv, name, pred, verdict }
+        "a `{name}` is never {cv} (predicate `where {pred}` is false), so this comparison is \
+        always `{verdict}`";
     LogicOperands { l, r } "`&&`/`||` needs Bool operands, found {l} and {r}";
     BitwiseMismatch { l, r }
         "bitwise operators need matching integer operands, \

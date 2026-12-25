@@ -3033,6 +3033,26 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Refuses `==` or `!=` between a constant and a value whose type's
+    /// predicate the constant fails: the two are never equal.
+    fn can_equal(&self, e: &Expr, other: &Type, op: BinOp, line: usize) -> Result<(), Diagnostic> {
+        let Type::Named(n) = other else { return Ok(()) };
+        let Some(decl) = self.decl(n) else {
+            return Ok(());
+        };
+        match crate::validate::constant_verdict(e, decl) {
+            Some((false, Some(cv))) => Err(cerr!(
+                line,
+                NeverEqual,
+                cv,
+                name = decl.name,
+                pred = pred_summary(decl.predicate.as_ref().unwrap()),
+                verdict = (op == BinOp::NotEq).to_string()
+            )),
+            _ => Ok(()),
+        }
+    }
+
     /// Refuses an interpolation or finite-string value that can fall outside
     /// the language of the validated string type it flows into, naming the
     /// shortest witness. Anything else keeps the runtime check.
@@ -3241,6 +3261,9 @@ impl<'a> Checker<'a> {
                         self.ensure_type_exists(p, line)?;
                     }
                 }
+            }
+            Type::Literal(l) if !l.fits() => {
+                return Err(cerr!(line, IntOutOfRange, text = l.to_string()))
             }
             Type::Union(ms) => {
                 for m in ms {
@@ -3769,9 +3792,9 @@ impl<'a> Checker<'a> {
             }
             return Ok(());
         }
-        // A union alias `ctor::name_unions` left forms no union, and this
-        // refuses it; a `where` over a union falls to the scalar base refusal.
-        if matches!(t.base, Type::Union(_)) && t.predicate.is_none() {
+        // A literal or a union `ctor::name_unions` left forms no type, and this
+        // refuses it; a `where` over one falls to the scalar base refusal.
+        if matches!(t.base, Type::Union(_) | Type::Literal(_)) && t.predicate.is_none() {
             return self.ensure_type_exists(&t.base, t.line);
         }
         // A function type alias is interchangeable with its structural form.
@@ -5352,6 +5375,10 @@ impl<'a> Checker<'a> {
                         (lt, rt)
                     }
                 };
+                if let BinOp::Eq | BinOp::NotEq = op {
+                    self.can_equal(lhs, &rt, *op, *line)?;
+                    self.can_equal(rhs, &lt, *op, *line)?;
+                }
                 // An operator on a user type calls its `Eq`, `Ord`, `Add`,
                 // `Sub` or `Mul` member; the last three answer the operands' type.
                 if let Some((role, swap, _)) = crate::prelude::operator_role(*op) {

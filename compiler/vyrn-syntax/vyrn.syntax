@@ -121,6 +121,8 @@ ident = !reserved word
 digits = digit+ ('_' digit+)*
 radix = '0x' hex+ ('_' hex+)* / '0b' [01]+ ('_' [01]+)*
 int = radix / digits !('.' digit)
+// An `int` past `Int64`'s maximum too, which a `UInt64` holds.
+whole = int
 number = q:(radix / digits ('.' digits)?) (!(alnum / '_') / ^NumberTail@q)
 
 string = q:'"""' (!'"""' strItem)* ('"""' / ^UnterminatedString@q)
@@ -333,10 +335,12 @@ OFn = 'fn' name:DeclName TypeBinder? '(' (Alone / &(SelfCap? 'self') Recv 'self'
 
 Type = Inter ('|' Inter)*
 Inter = TypeAtom ('&' TypeAtom)*
-nest TypeAtom = RecordType / FnType / &int ^IntegerNotType / DottedType / NamedType
+nest TypeAtom = RecordType / FnType / Literal / DottedType / NamedType
+// The one value a literal type holds, and what a literal arm compares with.
+Literal = plainStr / '-'? whole / 'true' / 'false'
 // A declaration's type argument: a type, a constant, `true` or `false`, which the checker
 // holds to the parameter's kind. Arithmetic over constants is a constant.
-TypeArg = &(int / '(' / ('min' / 'max') '(' / ident ('.' ident)? ('+' / '-' / '*' / '/' / '%')) Const / 'true' / 'false' / 'self' / Type
+TypeArg = &(int !'|' / '(' / ('min' / 'max') '(' / ident ('.' ident)? ('+' / '-' / '*' / '/' / '%')) Const / ('true' / 'false') !'|' / 'self' / Type
 Const = CTerm (('+' / '-') CTerm)*
 CTerm = CAtom (('*' / '/' / '%') CAtom)*
 CAtom = int / '(' Const ')' / ('min' / 'max') '(' Const (',' Const)* ')' / Ident ('.' Ident)?
