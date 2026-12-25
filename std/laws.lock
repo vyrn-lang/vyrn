@@ -57,6 +57,7 @@ contract	suppliesMember
 contract	matchedMember
 diag	report
 diag	reportHere
+env	env
 fetch	hostFetch
 fetch	fetch
 fetch	fetchText
@@ -66,8 +67,18 @@ fs	readFile
 fs	readFileBytes
 fs	writeFile
 fs	writeFileBytes
+fs	appendFile
+fs	appendFileBytes
+fs	copyFile
 fs	renameFile
 fs	fsyncFile
+fs	removeFile
+fs	removeDir
+fs	makeDir
+fs	createDir
+fs	statFile
+fs	fileInfo
+fs	exists
 fs	listDir
 fs	listDirKinds
 grammar.editor	vyrnCheckGrammar
@@ -277,6 +288,10 @@ mem	fdClose
 mem	procExit
 mem	pathOpen
 mem	pathRename
+mem	pathCreateDirectory
+mem	pathRemoveDirectory
+mem	pathUnlinkFile
+mem	pathFilestatGet
 mem	fdSync
 mem	fdPrestatGet
 mem	argsSizesGet
@@ -404,6 +419,7 @@ runtime	strOf
 runtime	writeAll
 runtime	printStr
 runtime	envGet
+runtime	envV
 runtime	nowMillis
 runtime	monoNanos
 runtime	randomSeedV
@@ -411,7 +427,9 @@ runtime	argsV
 runtime	readLineV
 runtime	openAt
 runtime	writeFileBytesV
+runtime	appendFileBytesV
 runtime	writeFileV
+runtime	appendFileV
 runtime	writeStdoutV
 runtime	readFileV
 runtime	readFileGenV
@@ -419,6 +437,10 @@ runtime	readFileBytesV
 runtime	readFileBytesGenV
 runtime	renameFileV
 runtime	fsyncFileV
+runtime	makeDirV
+runtime	removeDirV
+runtime	removeFileV
+runtime	statFileV
 runtime	listDirV
 runtime	listDirKindsV
 runtime	listDirGenV
