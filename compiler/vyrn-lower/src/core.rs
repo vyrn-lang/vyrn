@@ -194,6 +194,12 @@ fn over_a_literal(rhs: &Rhs) -> bool {
         if matches!(args.as_slice(), [(Arg::Val(Val::Lit(l)), _)] if !matches!(l, Lit::Opaque(_))))
 }
 
+/// Whether the block of `e`'s value is a callee's
+/// ([`NameInfo::receiver_malloc`]).
+fn mallocs(e: &Expr) -> bool {
+    matches!(e, Expr::Call { name, .. } if !name.starts_with('@'))
+}
+
 /// A field read or an element read, whatever its receiver: the reads whose
 /// receiver [`Builder::place`] binds to a temporary when it names no place.
 fn reads_a_part(e: &Expr) -> bool {
@@ -7333,6 +7339,48 @@ impl<'a> Builder<'a> {
         self.drop_receiver(r, malloc, holes, out);
     }
 
+    /// The place of `recv`, the receiver of a member called by name, and the
+    /// name it stands under with its block's origin where nothing else names
+    /// it. The caller releases that name ([`Builder::read_out`]).
+    fn received(
+        &mut self,
+        recv: &'a Expr,
+        out: &mut Vec<St>,
+    ) -> Result<(Place, Option<(Name, bool)>), Gap> {
+        let outer = self.frame.pending_receiver.take();
+        let place = self.place(recv, out)?;
+        let held = std::mem::replace(&mut self.frame.pending_receiver, outer);
+        Ok((place, held.map(|(r, _, malloc)| (r, malloc))))
+    }
+
+    /// The name `v`, the value of `recv`, stands under with its block's
+    /// origin, where its lowering minted an owned one: `made` names stood
+    /// before it.
+    fn minted(&self, v: &Val, made: usize, recv: &Expr) -> Option<(Name, bool)> {
+        let Val::Name(t) = *v else { return None };
+        let own = t.index() >= made && self.body.names[t.index()].releases;
+        own.then(|| (t, mallocs(recv)))
+    }
+
+    /// `read`, a value of type `ty` that borrows nothing of `receiver`, with
+    /// the receiver released once the value is bound.
+    fn read_out(
+        &mut self,
+        read: Rhs,
+        ty: Type,
+        receiver: Option<(Name, bool)>,
+        line: usize,
+        out: &mut Vec<St>,
+    ) -> Rhs {
+        let Some((r, malloc)) = receiver else {
+            return read;
+        };
+        let t = self.temp(ty, line);
+        out.push(St::Let(t, read));
+        self.drop_receiver(r, malloc, Vec::new(), out);
+        Rhs::Val(Val::Name(t))
+    }
+
     /// Releases the unnamed receiver `r` of a part read, around `holes`.
     fn drop_receiver(&mut self, r: Name, malloc: bool, holes: Vec<String>, out: &mut Vec<St>) {
         self.body.names[r.index()].holes = holes;
@@ -9224,12 +9272,7 @@ impl<'a> Builder<'a> {
                 match v {
                     Val::Name(t) => {
                         if self.body.names[t.index()].releases {
-                            // [`NameInfo::receiver_malloc`]: a callee's block.
-                            let malloc = matches!(
-                                e,
-                                Expr::Call { name, .. } if !name.starts_with('@')
-                            );
-                            self.frame.pending_receiver = Some((t, e.id(), malloc));
+                            self.frame.pending_receiver = Some((t, e.id(), mallocs(e)));
                         }
                         Ok(Place::Name(t))
                     }
@@ -9472,8 +9515,9 @@ impl<'a> Builder<'a> {
         } else if let Some(recv) = self.measured(name, args) {
             // A length member called by name reads the length, as its field
             // form does: `s.byteLength()` is `s.byteLength`.
-            let place = self.place(recv, out)?;
-            return Ok(Rhs::Read(Place::Field(Box::new(place), name.to_string())));
+            let (place, receiver) = self.received(recv, out)?;
+            let read = Rhs::Read(Place::Field(Box::new(place), name.to_string()));
+            return Ok(self.read_out(read, Type::Int, receiver, line, out));
         } else if let (Some(recv), Some(d)) = (self.released(name, args), dest) {
             // `s.release()` on a built-in `Owned` is `drop s`: the receiver,
             // taken by the call, is released here.
@@ -9498,6 +9542,7 @@ impl<'a> Builder<'a> {
         } else if let Some([recv, i]) = self.stepped(name, args) {
             // `nth` called by name reads the element a `for` over the
             // receiver binds at `i`.
+            let mut receiver = None;
             let rty = self.ty_of(recv)?.into_owned();
             let decls = self.proto.types();
             let keyed = vyrn_frontend::types::resolved(&rty, &decls)
@@ -9506,17 +9551,38 @@ impl<'a> Builder<'a> {
             let place = match keyed.clone() {
                 // A map's walk is over the snapshot of its keys, as a `for`'s.
                 Some(kv) => {
+                    let made = self.body.names.len();
                     let m = self.val(recv, out)?;
+                    let held = self.minted(&m, made, recv);
                     let snapshot = self.keys_of(m, kv, line, out);
+                    if let Some((r, malloc)) = held {
+                        self.drop_receiver(r, malloc, Vec::new(), out);
+                    }
                     if let Some(d) = dest {
                         self.keyed(snapshot, d.id());
                     }
                     Place::Name(snapshot)
                 }
-                None => self.place(recv, out)?,
+                None => {
+                    let (place, held) = self.received(recv, out)?;
+                    receiver = held;
+                    place
+                }
             };
             let i = self.val(i, out)?;
             let read = Rhs::Read(Place::Elem(Box::new(place), i));
+            // An unnamed receiver is released after the call, so an element
+            // that owns heap is handed back as a copy, as `f(x)[i]` is.
+            if let (Some(_), Some(d)) = (receiver, dest) {
+                let item = self.ty_of(d)?.into_owned();
+                if !self.owns(&item) {
+                    return Ok(self.read_out(read, item, receiver, line, out));
+                }
+                let t = self.borrow_temp(item.clone(), line);
+                out.push(St::Let(t, read));
+                let copy = self.copy_rhs(Val::Name(t), d)?;
+                return Ok(self.read_out(copy, item, receiver, line, out));
+            }
             // A map's snapshot is released after the call, so a key that owns
             // heap is handed back as a copy, as `m.keys()[i]` is.
             let (Some(d), Some(k)) = (dest, keyed.as_ref().map(|(k, _)| k)) else {
@@ -9532,6 +9598,7 @@ impl<'a> Builder<'a> {
             // `size` called by name is the length a `for` over the receiver
             // walks to.
             let ty = self.ty_of(recv)?.into_owned();
+            let made = self.body.names.len();
             let it = match self.val(recv, out)? {
                 Val::Name(t) => t,
                 v => {
@@ -9540,7 +9607,9 @@ impl<'a> Builder<'a> {
                     t
                 }
             };
-            return self.length_of(it, &ty, line);
+            let receiver = self.minted(&Val::Name(it), made, recv);
+            let read = self.length_of(it, &ty, line)?;
+            return Ok(self.read_out(read, Type::Int, receiver, line, out));
         } else if let Some((id, sig)) = match stat {
             Some(f) => self.bounded_member(name, f, None),
             None => (args.first()).and_then(|r| self.protocol_member(name, r, via)),
