@@ -414,6 +414,24 @@ import { print } from \"std/io\"\nimport { assertEq } from \"std/assert\"\n";
         assert_eq!(run_multi(root, &[("a.vyrn", a), ("b.vyrn", b)]), Ok(12));
     }
 
+    #[test]
+    fn a_function_named_like_a_surface_builtin_leaves_other_modules_the_builtin() {
+        // `m` declares its own `at`, and the generator in `g` calls the builtin.
+        let g = "export gen fn made(path: String) -> Code { \
+                     return at(vyrn\"export fn one() -> Int64 { return 1 }\", path, 1, 1) }";
+        let root = "import { first } from \"./m\" \n\
+                    import { made } from \"./g\" \n\
+                    import { one } from made(\"./m.vyrn\") \n\
+                    fn main() -> Int64 { let xs: Array<Int64> = [4] \n return first(xs) + one() }";
+        for export in ["", "export "] {
+            let m = format!(
+                "{export}fn at(xs: Array<Int64>, i: Int64) -> Int64 {{ return xs[i] }} \
+                 export fn first(xs: Array<Int64>) -> Int64 {{ return at(xs, 0) }}"
+            );
+            assert_eq!(run_multi(root, &[("m.vyrn", &m), ("g.vyrn", g)]), Ok(5));
+        }
+    }
+
     /// `e` declares a variant `Match`, and `t` a type of that name.
     const COLL: &str = "export type Coll = enum { Match, Miss } \
                         export fn coll() -> Coll { return Match }";

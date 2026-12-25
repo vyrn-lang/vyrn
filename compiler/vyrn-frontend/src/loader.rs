@@ -1116,6 +1116,14 @@ struct Module {
     linked_by: Option<&'static str>,
 }
 
+impl Module {
+    /// Whether a declaration or a body of it, cut ones included, spells `name`
+    /// as a reference.
+    fn spells(&self, name: &str) -> bool {
+        self.refs.contains(name) || (self.cut.iter()).any(|c| c.mentions.contains(name))
+    }
+}
+
 /// The state one load walks: the modules entered, their loading state, the
 /// generated-module identities, the origin maps, the warnings, the cycle stack
 /// and the real paths the runtime fence asked for.
@@ -6429,6 +6437,30 @@ fn resolve_aliases(
     for (name, homes) in &exporters {
         for key in homes.values().skip(1).flatten() {
             rename_apart(&mut foreign_renames, key, name);
+        }
+    }
+
+    // A module that neither declares nor imports a surface builtin's name means
+    // the builtin by it, and the passes after the link know a callee by its
+    // linked name alone, so a declaration of that name elsewhere is renamed
+    // apart from the builtin. Only a generator may call one, so a module with
+    // no `gen fn` calls none.
+    for name in crate::ast::SURFACE_BUILTINS {
+        if !name_module_count.contains_key(name) {
+            continue;
+        }
+        let means_builtin = |m: &Module| {
+            m.program.functions.iter().any(|f| f.is_gen)
+                && m.spells(name)
+                && !decls(&m.program).any(|d| d.name == name)
+                && !import_locals(&m.program).contains(name)
+        };
+        if modules.iter().any(means_builtin) {
+            for of in modules.iter().filter(|m| m.injected.is_none()) {
+                if decls(&of.program).any(|d| d.name == name && !d.is_extern) {
+                    rename_apart(&mut foreign_renames, &of.key, name);
+                }
+            }
         }
     }
 
