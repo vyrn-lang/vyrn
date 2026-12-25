@@ -21,8 +21,8 @@
 //! `Float32` is the device's own. A module that computes with it asks for each of the
 //! [`FLOAT_CONTROLS`] and no contraction, under which the operations a kernel may run round as the CPU's do; only
 //! the payload of a NaN is open. A driver need not offer the controls, so a host passes the
-//! module through `gpu.c`'s `vyrn_gpu_adapt`, which drops the ones the device lacks, or refuses
-//! the device where the module was built strict.
+//! module through `gpu.c`'s `vyrn_gpu_adapt`, which refuses a device that lacks one, or drops it
+//! where the module was built with `--native-float`.
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -54,8 +54,8 @@ const FLOAT_CONTROLS: [(u32, u32); 3] = [
     (spv::SIGNED_ZERO_INF_NAN, spv::MODE_SIGNED_ZERO_INF_NAN),
 ];
 
-/// What a strict module names in its `OpModuleProcessed`.
-const STRICT: &str = "strict-float";
+/// What a module built with `--native-float` names in its `OpModuleProcessed`.
+const NATIVE: &str = "native-float";
 
 /// The entry point of a module [`called`] writes.
 const ENTRY: &str = "main";
@@ -63,9 +63,9 @@ const ENTRY: &str = "main";
 /// The groups in one row of a dispatch: the most every device allows.
 pub const ROW: u32 = 65535;
 
-/// Returns the module of `program`'s root kernels. A `strict` one runs only on a device that
-/// promises the CPU's `Float32` results.
-pub fn compile(program: &Program, world: &World, strict: bool) -> Result<Module, String> {
+/// Returns the module of `program`'s root kernels. It runs only on a device that promises
+/// the CPU's `Float32` results, a `native` one on any.
+pub fn compile(program: &Program, world: &World, native: bool) -> Result<Module, String> {
     crate::check_instantiations(world)?;
     let kernels: Vec<FnId> = (verdict::table(program, world).into_iter())
         .filter(|v| v.kernel.is_ok())
@@ -99,7 +99,7 @@ pub fn compile(program: &Program, world: &World, strict: bool) -> Result<Module,
         }
     }
     Ok(Module {
-        bytes: m.out.bytes(strict),
+        bytes: m.out.bytes(native),
         entries,
         refused,
     })
@@ -114,7 +114,7 @@ pub fn called(
     erased: &Erased,
     body: &Body,
     returns: &Type,
-    strict: bool,
+    native: bool,
 ) -> Result<Vec<u8>, String> {
     verdict::lambda(program, world, erased, body, returns).map_err(|why| why.text(true))?;
     let mut m = Emitter::new(program, world, erased);
@@ -125,7 +125,7 @@ pub fn called(
         return Err(why);
     }
     m.entry(ENTRY, body)?;
-    Ok(m.out.bytes(strict))
+    Ok(m.out.bytes(native))
 }
 
 /// The SPIR-V numbers this module writes, from the specification's tables.
@@ -335,7 +335,7 @@ impl Sections {
         self.ids
     }
 
-    fn bytes(mut self, strict: bool) -> Vec<u8> {
+    fn bytes(mut self, native: bool) -> Vec<u8> {
         if self.floats {
             for (capability, mode) in FLOAT_CONTROLS {
                 self.capabilities.insert(capability);
@@ -343,8 +343,8 @@ impl Sections {
                     put(&mut self.modes, spv::EXECUTION_MODE, &[*main, mode, 32]);
                 }
             }
-            if strict {
-                put(&mut self.names, spv::MODULE_PROCESSED, &text(STRICT));
+            if native {
+                put(&mut self.names, spv::MODULE_PROCESSED, &text(NATIVE));
             }
         }
         let mut words = vec![spv::MAGIC, spv::VERSION_1_3, 0, self.ids + 1, 0];
@@ -1359,7 +1359,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("gpu.h defines no `{name}`"))
         };
         assert_eq!(stated("VYRN_ENTRY"), format!("{ENTRY:?}"));
-        assert_eq!(stated("VYRN_STRICT"), format!("{STRICT:?}"));
+        assert_eq!(stated("VYRN_NATIVE"), format!("{NATIVE:?}"));
         assert_eq!(stated("VYRN_ROW"), format!("{ROW}u"));
         let controls = ["VYRN_DENORM_PRESERVE", "VYRN_ROUND_RTE", "VYRN_SIGNED_ZERO"];
         for (name, (capability, mode)) in controls.iter().zip(FLOAT_CONTROLS) {

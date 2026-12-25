@@ -7,8 +7,8 @@
 
 /* The entry point of a kernel's module. */
 #define VYRN_ENTRY "main"
-/* What a strict module names in its OpModuleProcessed. */
-#define VYRN_STRICT "strict-float"
+/* What a module built with `--native-float` names in its OpModuleProcessed. */
+#define VYRN_NATIVE "native-float"
 /* The binding a kernel writes; it reads every other. */
 #define VYRN_RESULTS 1
 /* The most buffers one kernel binds: what every Vulkan device allows a stage. */

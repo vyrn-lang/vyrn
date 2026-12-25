@@ -254,7 +254,7 @@ because `consume p.f.copy()` is refused. Every other fix on the menu
 `fix` refuses it. A diagnostic with no `Fix` is reported, so is one in an
 imported file. A round is kept only if the diagnostic count falls.
 
-### `vyrn build [file] [-o out] [--target wasm|spirv] [--strict-float]`
+### `vyrn build [file] [-o out] [--target wasm|spirv] [--native-float]`
 
 With `--target wasm` (or `wasm32-wasi`), writes the module (default
 `<stem>.wasm`). It needs no LLVM, clang or sysroot.
@@ -265,17 +265,12 @@ entry point per kernel whose last parameter is an integer. A dispatch runs the
 kernel once per value of that parameter and fills an array with the results.
 A note names each kernel with no entry point, and a file with none is refused.
 `docs/compiler.md` ("Kernels as SPIR-V") states the buffers a host binds.
-`Float32` runs natively. A kernel gives the CPU's bits, NaN payloads aside,
+A kernel of `Float32` gives the CPU's bits, NaN payloads aside, and runs only
 where the driver promises to keep subnormals, to round to nearest even and to
-keep signed zeros, infinities and NaN. By default a host drops the promises
-the driver does not make, so there a result may differ from the CPU's: NVIDIA's
-610.88 compares a subnormal as zero, so `x > 0.0` is false for the smallest
-`x`. With `--strict-float` the module refuses such a device. It is a build
-option, because whether results must match is the program's property.
-
-The other targets take `--strict-float` too: a kernel the program calls through
-`std/gpu` then runs on the CPU where the GPU's driver does not promise the CPU's
-results.
+keep signed zeros, infinities and NaN. NVIDIA's 610.88 does not promise the
+first. `--native-float`, which every target takes, runs the kernel there too,
+and then a result may differ from the CPU's where a subnormal takes part. It is
+a build option, because whether results must match is the program's property.
 
 With no `--target`, writes a native executable (default `<stem>`, `<stem>.exe` on
 Windows). The route is the same module through `wasm2c`, compiled by clang

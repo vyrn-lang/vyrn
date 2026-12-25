@@ -1231,7 +1231,7 @@ compiler/vyrn-cli/tests/fetch/roundtrip.vyrn	0	cbf29ce484222325	20	17	a79e7e71ee
 compiler/vyrn-cli/tests/fetch/tls.vyrn	0	cbf29ce484222325	20	17	44734161f2ad56e3
 compiler/vyrn-cli/tests/gpu/fills.vyrn	0	cbf29ce484222325	20	17	ae4d3399e8139340
 compiler/vyrn-cli/tests/gpu/floats.vyrn	0	cbf29ce484222325	20	16	19f6824846ba72df
-compiler/vyrn-cli/tests/gpu/speed.vyrn	0	cbf29ce484222325	20	15	a27098f53aca01c9
+compiler/vyrn-cli/tests/gpu/speed.vyrn	0	cbf29ce484222325	20	17	4396de860c0b7aaa
 compiler/vyrn-cli/tests/proved/core/bad.vyrn	0	cbf29ce484222325	20	16	e608e9693e3a17ce
 compiler/vyrn-cli/tests/proved/core/belowbad.vyrn	0	cbf29ce484222325	20	20	e1a54e560984f734
 compiler/vyrn-cli/tests/proved/core/bytebad.vyrn	0	cbf29ce484222325	20	19	26f3e26388b643ee
@@ -1646,6 +1646,7 @@ compiler/vyrn-cli/tests/waits/trapheld.vyrn	0	cbf29ce484222325	20	16	425f1000643
 compiler/vyrn-cli/tests/waits/trapholder.vyrn	0	cbf29ce484222325	20	16	d26d8266986f9c3e
 compiler/vyrn-cli/tests/waits/trapped.vyrn	0	cbf29ce484222325	20	18	9dec915b62aadfd1
 compiler/vyrn-cli/tests/waits/zerogroup.vyrn	0	cbf29ce484222325	20	18	d5ca76755263043e
+compiler/vyrn-cli/tests/workers/again.vyrn	0	cbf29ce484222325	20	18	bbdc9a1debea5965
 compiler/vyrn-cli/tests/workers/forms.vyrn	0	cbf29ce484222325	20	17	57c57f3314c1d32e
 compiler/vyrn-cli/tests/workers/nested.vyrn	0	cbf29ce484222325	20	18	48ca2ba5c5c7fdb8
 compiler/vyrn-cli/tests/workers/recursive.vyrn	0	cbf29ce484222325	20	17	4f4311097ea7973f
@@ -2218,7 +2219,7 @@ std/openapi.vyrn	0	cbf29ce484222325	20	19	34ec0f22d11bba60
 std/option.vyrn	0	cbf29ce484222325	20	16	b894b6e08365464b
 std/order.vyrn	0	cbf29ce484222325	20	13	ecff3fe1c1596d5d
 std/packed.vyrn	0	cbf29ce484222325	20	17	b63a35e79c73093c
-std/par.vyrn	0	cbf29ce484222325	20	18	d378dd7b06a8ec11
+std/par.vyrn	0	cbf29ce484222325	20	20	d955bf939a2cf125
 std/random.vyrn	0	cbf29ce484222325	20	18	5ed3c66504d26eb3
 std/regex.vyrn	0	cbf29ce484222325	20	18	06090bece820500d
 std/result.vyrn	0	cbf29ce484222325	20	17	02ec8d45d1b5dd15

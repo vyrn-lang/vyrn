@@ -13901,8 +13901,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
             _ => None,
         };
         let code = code.and_then(|body| {
-            let strict = cx.program.host.strict_float;
-            crate::spirv::called(cx.program, &cx.world, &cx.erased, body, &of, strict).ok()
+            let native = cx.program.host.native_float;
+            crate::spirv::called(cx.program, &cx.world, &cx.erased, body, &of, native).ok()
         });
         b.ins(&Instruction::LocalGet(out));
         let Some(code) = code else {

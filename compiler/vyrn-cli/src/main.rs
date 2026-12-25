@@ -459,7 +459,7 @@ const COMMANDS: &[Cmd] = &[
     cmd("build", Host::Emit, Pos::File, build, "a native executable: the module through wasm2c and clang (needs wabt and simde under tools/, or $VYRN_WASM2C and $VYRN_SIMDE)", &[
         Flag("-o", Some("out"), ""),
         Flag("--target", Some("wasm|spirv"), "wasm writes the module itself, with no LLVM, clang or sysroot; spirv writes the root file's kernels for a GPU"),
-        Flag("--strict-float", None, "a kernel runs on no GPU whose driver does not promise the CPU's Float32 results, so the CPU computes it; by default the GPU runs it"),
+        Flag("--native-float", None, "a kernel of Float32 runs on a GPU whose driver does not promise the CPU's results too"),
     ]),
     cmd("test", Host::Emit, Pos::File, test_cmd, "runs the root file's `test` blocks", &[Flag("--name", Some("substring"), "")]).profiled(),
     cmd("bench", Host::Emit, Pos::File, bench_cmd, "times the root file's `bench` blocks natively", &[
@@ -5479,7 +5479,7 @@ fn build(call: &Call) -> Outcome {
         Some("wasm" | "wasm32-wasi") => true,
         Some("spirv") => {
             let (p, path) = call.root()?;
-            return build_spirv(&p, &path, call.value("-o"), call.has("--strict-float"));
+            return build_spirv(&p, &path, call.value("-o"), call.has("--native-float"));
         }
         Some(other) => {
             return Err(call.refuse(&format!(
@@ -5493,7 +5493,7 @@ fn build(call: &Call) -> Outcome {
         &path,
         call.value("-o"),
         wasm,
-        call.has("--strict-float"),
+        call.has("--native-float"),
     )
 }
 
@@ -5505,9 +5505,9 @@ fn stem(path: &str) -> &str {
 
 /// Writes the kernels of `path` as one SPIR-V module, and says which have no
 /// entry point.
-fn build_spirv(p: &Project, path: &str, out: Option<&str>, strict: bool) -> Outcome {
+fn build_spirv(p: &Project, path: &str, out: Option<&str>, native: bool) -> Outcome {
     let (program, world) = p.checked(path, &read_source(path)?)?;
-    let module = failed(vyrn_codegen::spirv::compile(&program, &world, strict))?;
+    let module = failed(vyrn_codegen::spirv::compile(&program, &world, native))?;
     for (name, why) in &module.refused {
         eprintln!("note: kernel `{name}` has no entry point: {why}");
     }
@@ -5526,13 +5526,13 @@ fn build_spirv(p: &Project, path: &str, out: Option<&str>, strict: bool) -> Outc
 
 /// Builds `path` to `out`, by default its stem in the working directory: the
 /// module itself under `wasm`, else a native executable.
-fn build_to(p: &Project, path: &str, out: Option<&str>, wasm: bool, strict: bool) -> Outcome {
+fn build_to(p: &Project, path: &str, out: Option<&str>, wasm: bool, native: bool) -> Outcome {
     // Before the compile, so a misspelled `nativeTarget` fails first. A wasm
     // build ignores it.
     let native_target = if wasm { None } else { Some(p.native_target()?) };
     let source = with_server_main(read_source(path)?);
     let (mut program, world) = p.checked(path, &source)?;
-    program.host.strict_float = strict;
+    program.host.native_float = native;
     let stem = stem(path);
     let out_path = out.map(str::to_string).unwrap_or_else(|| {
         if wasm {

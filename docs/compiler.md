@@ -885,8 +885,8 @@ module uses such an integer.
 A module that computes with `Float32` asks for `DenormPreserve`,
 `RoundingModeRTE` and `SignedZeroInfNanPreserve`, and forbids contraction. A
 driver need not offer all three: NVIDIA's 610.88 lacks the first. So a host
-passes the module through `vyrn_gpu_adapt` (`gpu.c`), which removes what the
-device lacks, or refuses the device where `--strict-float` marked the module. A
+passes the module through `vyrn_gpu_adapt` (`gpu.c`), which refuses such a
+device, or removes what it lacks where `--native-float` marked the module. A
 program that computes no `Float32` asks for nothing.
 
 ### A kernel called from a program

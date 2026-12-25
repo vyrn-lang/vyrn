@@ -222,8 +222,8 @@ static int open_device(struct gpu* g) {
 enum { OP_CAPABILITY = 17, OP_EXECUTION_MODE = 16, OP_MODULE_PROCESSED = 330 };
 
 /* Where the device `floats` tells of lacks a float control the module `code` of `*words`
-   words asks for, removes the request; 0 where the module was built strict, which no such
-   device may run. */
+   words asks for, removes the request; 0 where the module was not built with
+   `--native-float`, which no such device may run. */
 int vyrn_gpu_adapt(uint32_t* code, size_t* words, const struct vyrn_gpu_floats* floats) {
     const struct {
         uint32_t capability, mode, has;
@@ -232,7 +232,7 @@ int vyrn_gpu_adapt(uint32_t* code, size_t* words, const struct vyrn_gpu_floats* 
         {VYRN_ROUND_RTE, VYRN_ROUND_RTE_MODE, floats->round_to_even},
         {VYRN_SIGNED_ZERO, VYRN_SIGNED_ZERO_MODE, floats->signed_zero_inf_nan},
     };
-    int strict = 0, dropped = 0;
+    int native = 0, dropped = 0;
     size_t to = 5;
     for (size_t at = 5; at < *words;) {
         uint32_t op = code[at] & 0xffff, len = code[at] >> 16;
@@ -243,7 +243,7 @@ int vyrn_gpu_adapt(uint32_t* code, size_t* words, const struct vyrn_gpu_floats* 
                 ((op == OP_CAPABILITY && code[at + 1] == controls[c].capability) ||
                  (op == OP_EXECUTION_MODE && code[at + 2] == controls[c].mode)))
                 keep = 0;
-        if (op == OP_MODULE_PROCESSED && !strcmp((const char*)&code[at + 1], VYRN_STRICT)) strict = 1;
+        if (op == OP_MODULE_PROCESSED && !strcmp((const char*)&code[at + 1], VYRN_NATIVE)) native = 1;
         if (keep) {
             memmove(&code[to], &code[at], len * sizeof *code);
             to += len;
@@ -252,7 +252,7 @@ int vyrn_gpu_adapt(uint32_t* code, size_t* words, const struct vyrn_gpu_floats* 
         at += len;
     }
     *words = to;
-    return !(strict && dropped);
+    return native || !dropped;
 }
 
 /* The kernel `code`, made on first use; NULL where the device refuses it. */

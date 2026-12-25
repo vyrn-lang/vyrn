@@ -326,7 +326,7 @@ fn each_kernel_gives_on_every_device_what_the_cpu_gives() {
         .collect();
     src += &format!("fn main() -> Int64 {{\n{calls}    return 0\n}}\n");
 
-    let (spv, out) = build(&dir, &src, &[]);
+    let (spv, out) = build(&dir, &src, &["--native-float"]);
     let said = String::from_utf8_lossy(&out.stdout).trim().to_string();
     assert!(
         out.status.success(),
@@ -415,8 +415,8 @@ fn each_kernel_gives_on_every_device_what_the_cpu_gives() {
 
 /// Each program under `tests/gpu/` prints the same on every device, natively and under `vyrn run`,
 /// as with no GPU. The log counts the kernels a device ran, so a silent fall back to the CPU
-/// fails here. A strict build leaves a kernel of `Float32` to the CPU where the device does not
-/// promise the CPU's results.
+/// fails here. A kernel of `Float32` is left to the CPU where the device does not promise the
+/// CPU's results, and `--native-float` runs it there.
 #[test]
 #[ignore = "needs a Vulkan driver and clang (scripts/ci/spirv.sh)"]
 fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
@@ -435,35 +435,35 @@ fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
     assert!(!devices.is_empty(), "no Vulkan device");
     for (name, floats) in [("fills.vyrn", false), ("floats.vyrn", true)] {
         let src = tests.join(name);
-        let native = |flags: &[&str]| {
+        let built = |flags: &[&str]| {
             let exe = dir.join(format!("{name}-{}", flags.len()));
-            let built = (vyrn().arg("build").args(flags).arg("-o"))
+            let out = (vyrn().arg("build").args(flags).arg("-o"))
                 .args([&exe, &src])
                 .output()
                 .expect("vyrn build");
-            assert!(built.status.success(), "{}", norm(&built.stderr));
+            assert!(out.status.success(), "{}", norm(&out.stderr));
             exe
         };
-        let (exe, strict) = (native(&[]), native(&["--strict-float"]));
+        let (exe, any) = (built(&[]), built(&["--native-float"]));
         let (cpu, ran, kernels) = run(vyrn().arg("run").arg(&src), "off");
         assert!(ran == 0 && kernels > 0, "{name}");
         for (gpu, promises) in &devices {
-            let all = (cpu.clone(), kernels, kernels);
-            assert_eq!(
-                run(vyrn().arg("run").arg(&src), gpu),
-                all,
-                "{name} on {gpu}"
-            );
-            assert_eq!(run(&mut Command::new(&exe), gpu), all, "{name} on {gpu}");
-            let whole = *promises
+            let exact = *promises
                 == Floats {
                     subnormals: 1,
                     round_to_even: 1,
                     signed_zero_inf_nan: 1,
                 };
-            let left = if floats && !whole { 0 } else { kernels };
+            let left = if floats && !exact { 0 } else { kernels };
             let want = (cpu.clone(), left, kernels);
-            assert_eq!(run(&mut Command::new(&strict), gpu), want, "strict {name}");
+            assert_eq!(
+                run(vyrn().arg("run").arg(&src), gpu),
+                want,
+                "{name} on {gpu}"
+            );
+            assert_eq!(run(&mut Command::new(&exe), gpu), want, "{name} on {gpu}");
+            let all = (cpu.clone(), kernels, kernels);
+            assert_eq!(run(&mut Command::new(&any), gpu), all, "{name} on {gpu}");
         }
     }
 }
@@ -537,8 +537,8 @@ fn a_kernel_with_no_lane_is_named_and_a_file_with_none_is_refused() {
 }
 
 #[test]
-fn a_strict_module_takes_no_device_that_lacks_a_float_control() {
-    let dir = scratch("spirv-strict");
+fn only_a_native_module_takes_a_device_that_lacks_a_float_control() {
+    let dir = scratch("spirv-native");
     let all = Floats {
         subnormals: 1,
         round_to_even: 1,
@@ -562,10 +562,10 @@ fn a_strict_module_takes_no_device_that_lacks_a_float_control() {
     let floats = "fn twice(a: Float32, i: Int64) -> Float32 {\n    return a + a\n}\n";
     let ints = "fn twice(a: Int32, i: Int64) -> Int32 {\n    return a + a\n}\n";
     for (src, flags, runs) in [
-        (floats, &["--strict-float"][..], false),
-        (floats, &[], true),
+        (floats, &[][..], false),
+        (floats, &["--native-float"], true),
         // A module with no `Float32` asks for no control.
-        (ints, &["--strict-float"], true),
+        (ints, &[], true),
     ] {
         let (spv, out) = build(&dir, &format!("{src}{main}"), flags);
         assert!(
