@@ -428,7 +428,7 @@ compiler/vyrn-cli/tests/check/a_tactic_names_its_own_modules_function_first.vyrn
 compiler/vyrn-cli/tests/check/a_task_in_module_state_is_refused.vyrn	0	cbf29ce484222325	20	19	876557483765d33b
 compiler/vyrn-cli/tests/check/a_test_word_before_no_string_is_no_declaration.vyrn	4	9b61c25026178c52	20	20	00f2e0260c5e82ef
 compiler/vyrn-cli/tests/check/a_theorem_cites_a_theorem_an_imported_impl_proves.vyrn	0	cbf29ce484222325	20	19	af06a1622fe99af3
-compiler/vyrn-cli/tests/check/a_theorem_is_cited_by_the_name_its_import_binds.vyrn	0	cbf29ce484222325	20	19	7ac71811f43a8abd
+compiler/vyrn-cli/tests/check/a_theorem_is_cited_by_the_name_its_import_binds.vyrn	0	cbf29ce484222325	20	18	a5752556ad068ad8
 compiler/vyrn-cli/tests/check/a_theorem_is_cited_by_the_name_its_import_binds_lib.vyrn	0	cbf29ce484222325	20	19	e075603a2f5c1b87
 compiler/vyrn-cli/tests/check/a_theorem_no_import_names_is_refused.vyrn	0	cbf29ce484222325	20	18	2a658682ac1a9cca
 compiler/vyrn-cli/tests/check/a_theorem_over_a_decided_type_applies_at_a_type_of_its_own_equality.vyrn	0	cbf29ce484222325	20	19	07566ebdc882739e

@@ -6161,35 +6161,23 @@ fn theorem_imports(
     root_key: &str,
     opts: &LoadOptions,
 ) -> Vec<crate::ast::TheoremImport> {
-    let stated = |m: &Module| {
-        let all = m.program.theorems.iter().chain(&m.program.lemmas);
-        all.map(|t| (t.name.to_string(), t.exported, t.export_to.clone()))
-            .collect::<Vec<_>>()
-    };
-    let of: HashMap<String, Vec<_>> = (modules.iter())
-        .map(|m| (m.key.clone(), stated(m)))
-        .filter(|(_, ts)| !ts.is_empty())
-        .collect();
-    if of.is_empty() {
-        return Vec::new();
+    fn stated(m: &Module) -> impl Iterator<Item = &crate::ast::Theorem> {
+        m.program.theorems.iter().chain(&m.program.lemmas)
     }
     let module = |key: &str| (key != root_key).then(|| Name::from(key));
     let mut real_paths = HashMap::new();
     let mut out = Vec::new();
-    for m in modules.iter_mut() {
-        let own: HashSet<String> = (decls(&m.program).map(|d| d.name.to_string()))
-            .chain((of.get(&m.key).into_iter().flatten()).map(|t| t.0.clone()))
-            .collect();
-        let mut locals: HashMap<String, usize> = HashMap::new();
-        for l in m.program.imports.iter().flat_map(|i| &i.names) {
-            *locals.entry(l.local().to_string()).or_default() += 1;
-        }
-        let mut taken = Vec::new();
-        for (at, (imp, target)) in (m.program.imports.iter())
-            .zip(&m.import_targets)
-            .enumerate()
-        {
-            let Some(ts) = of.get(target) else { continue };
+    // Each name that is a theorem's, by its module, import and place there.
+    // Most imports name none, so nothing is built for them.
+    let mut taken = Vec::new();
+    for (mi, m) in modules.iter().enumerate() {
+        let edges = m.program.imports.iter().zip(&m.import_targets);
+        for (at, (imp, target)) in edges.enumerate() {
+            let Some(from) =
+                (modules.iter()).find(|t| t.key == *target && stated(t).next().is_some())
+            else {
+                continue;
+            };
             let bind = |local: String, name: &str| crate::ast::TheoremImport {
                 into: module(&m.key),
                 local,
@@ -6201,53 +6189,50 @@ fn theorem_imports(
                 admits(to, target, author, opts, &mut real_paths)
             };
             if let Some(ns) = &imp.namespace {
-                for (name, _, to) in ts.iter().filter(|t| t.1) {
-                    if admitted(to) {
-                        out.push(bind(format!("{ns}.{name}"), name));
+                for t in stated(from).filter(|t| t.exported) {
+                    if admitted(&t.export_to) {
+                        out.push(bind(format!("{ns}.{}", t.name), &t.name));
                     }
                 }
             }
             for (i, n) in imp.names.iter().enumerate() {
-                let Some((name, exported, to)) = ts.iter().find(|t| t.0 == n.original) else {
+                let Some(t) = stated(from).find(|t| t.name.as_str() == n.original) else {
                     continue;
                 };
-                taken.push((at, i));
-                let local = n.local();
-                let refused = if !exported {
-                    let target = spoken(&m.key, target, opts);
-                    Some(rule!(NotExported, name, target))
-                } else if !admitted(to) {
-                    Some(exported_only_to(name, to, target, &m.key, opts))
-                } else if locals[local] > 1 {
-                    Some(rule!(ImportedTwice, local))
-                } else if own.contains(local) {
-                    Some(match n.alias {
-                        Some(_) => rule!(AliasClashes, local),
-                        None => {
-                            let of = |key| spoken(&m.key, key, opts);
-                            rule!(
-                                DeclaredByBoth,
-                                name,
-                                first = of(target),
-                                second = of(&m.key)
-                            )
-                        }
-                    })
-                } else {
-                    None
+                taken.push((mi, at, i));
+                let (name, local) = (t.name.as_str(), n.local());
+                let names = m.program.imports.iter().flat_map(|i| &i.names);
+                let own = || {
+                    decls(&m.program).any(|d| d.name == local)
+                        || stated(m).any(|t| t.name.as_str() == local)
                 };
-                match refused {
-                    Some(rule) => {
-                        let d = Diagnostic::refusal(imp.line, n.col, "load", rule);
-                        errors.push(in_module(d, &m.key, root_key));
-                    }
-                    None => out.push(bind(local.to_string(), name)),
-                }
+                let of = |key: &str| spoken(&m.key, key, opts);
+                let refused = if !t.exported {
+                    rule!(NotExported, name, target = of(target))
+                } else if !admitted(&t.export_to) {
+                    exported_only_to(name, &t.export_to, target, &m.key, opts)
+                } else if names.filter(|n| n.local() == local).count() > 1 {
+                    rule!(ImportedTwice, local)
+                } else if !own() {
+                    out.push(bind(local.to_string(), name));
+                    continue;
+                } else if n.alias.is_some() {
+                    rule!(AliasClashes, local)
+                } else {
+                    rule!(
+                        DeclaredByBoth,
+                        name,
+                        first = of(target),
+                        second = of(&m.key)
+                    )
+                };
+                let d = Diagnostic::refusal(imp.line, n.col, "load", refused);
+                errors.push(in_module(d, &m.key, root_key));
             }
         }
-        for (at, i) in taken.into_iter().rev() {
-            m.program.imports[at].names.remove(i);
-        }
+    }
+    for (mi, at, i) in taken.into_iter().rev() {
+        modules[mi].program.imports[at].names.remove(i);
     }
     out
 }
@@ -8745,7 +8730,8 @@ fn cite(modules: &mut [Module]) -> Result<(), Vec<Diagnostic>> {
         return Ok(());
     }
     let mut cited: HashSet<String> = HashSet::new();
-    for p in modules.iter().map(|m| &m.program) {
+    for m in modules.iter() {
+        let p = &m.program;
         let stated = p.protocols.iter().flat_map(|p| &p.theorems);
         for t in p.theorems.iter().chain(&p.lemmas).chain(stated) {
             cited.extend(crate::movecheck::theorem_names(t));
@@ -8753,9 +8739,16 @@ fn cite(modules: &mut [Module]) -> Result<(), Vec<Diagnostic>> {
         for q in p.impls.iter().flat_map(|i| &i.proofs) {
             cited.extend(crate::movecheck::proof_names(None, &q.tactics));
         }
-        // An alias or a namespace hides the name its proofs cite.
-        let names = p.imports.iter().flat_map(|i| &i.names);
-        cited.extend(names.map(|n| n.original.clone()));
+        // An alias hides the name its proofs cite.
+        for (imp, target) in p.imports.iter().zip(&m.import_targets) {
+            let at = modules.iter().position(|t| t.key == *target);
+            let Some(b) = at.and_then(&laws) else {
+                continue;
+            };
+            let stated = |n: &str| b.laws.lines().any(|l| l.split(' ').nth(3) == Some(n));
+            let names = imp.names.iter().map(|n| &n.original);
+            cited.extend(names.filter(|n| stated(n)).cloned());
+        }
     }
     let mut read: HashSet<(usize, String)> = HashSet::new();
     while !cited.is_empty() {

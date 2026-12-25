@@ -342,10 +342,12 @@ pub(crate) fn proof_names(claim: Option<&Expr>, steps: &[crate::ast::TacticAt]) 
     out
 }
 
-/// The name a variable or a call spells.
+/// The name a variable, a call or a member spells: `ns.name` under a namespace
+/// cites `name`.
 fn named(e: &Expr) -> Option<String> {
     match e {
         Expr::Var { name, .. } | Expr::Call { name, .. } => Some(name.clone()),
+        Expr::Field { field, .. } => Some(field.clone()),
         _ => None,
     }
 }
