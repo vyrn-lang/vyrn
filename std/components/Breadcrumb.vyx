@@ -1,0 +1,17 @@
+<script>
+import { NavLink } from "std/components"
+
+props {
+    trail: Array<NavLink>,
+    current: String,
+    label: String = "Breadcrumb",
+}
+</script>
+<template>
+<nav :aria-label="label">
+    <ol>
+        <li v-for="l in trail" :key="l.href"><a :href="l.href">{{ l.label }}</a></li>
+        <li><span aria-current="page">{{ current }}</span></li>
+    </ol>
+</nav>
+</template>

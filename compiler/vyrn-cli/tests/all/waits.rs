@@ -296,10 +296,10 @@ fn a_fork_over_any_two_result_types_runs_on_both_engines() {
     }
 }
 
-/// What `tests/waits/<name>` prints under `vyrn run`, with its exit code, once the native build
+/// What the program `<from>/<name>` prints under `vyrn run`, with its exit code, once the native build
 /// and, where node runs, the browser shim printed the same. Every build carries the free audit.
-fn on_every_host(name: &str) -> String {
-    let dir = scratch(&format!("waits-{}", name.trim_end_matches(".vyrn")));
+pub fn on_every_host(from: &std::path::Path, name: &str) -> String {
+    let dir = scratch(&format!("hosts-{}", name.trim_end_matches(".vyrn")));
     let say = |o: &std::process::Output| {
         let out = (o.status.code(), norm(&o.stdout), norm(&o.stderr));
         format!(
@@ -315,7 +315,7 @@ fn on_every_host(name: &str) -> String {
             .args([name, "-o"])
             .arg(out)
             .env("VYRN_LEAK_CHECK", "1")
-            .current_dir(waits_dir())
+            .current_dir(from)
             .output()
             .expect("run vyrn build");
         assert!(built.status.success(), "{name}: {}", norm(&built.stderr));
@@ -323,7 +323,7 @@ fn on_every_host(name: &str) -> String {
     let engine = vyrn()
         .args(["run", name])
         .env("VYRN_LEAK_CHECK", "1")
-        .current_dir(waits_dir())
+        .current_dir(from)
         .output()
         .expect("run vyrn run");
     let engine = say(&engine);
@@ -355,7 +355,7 @@ fn on_every_host(name: &str) -> String {
 #[test]
 fn a_waiting_export_s_result_prints_the_same_bytes_on_every_host() {
     assert_eq!(
-        on_every_host("result.vyrn"),
+        on_every_host(&waits_dir(), "result.vyrn"),
         "exit Some(0)
 10
 after 3
@@ -409,7 +409,7 @@ joined u
 ",
         ),
     ] {
-        assert_eq!(on_every_host(name), want, "{name}");
+        assert_eq!(on_every_host(&waits_dir(), name), want, "{name}");
     }
 }
 
@@ -433,7 +433,7 @@ main ends
 ",
         ),
     ] {
-        assert_eq!(on_every_host(name), want, "{name}");
+        assert_eq!(on_every_host(&waits_dir(), name), want, "{name}");
     }
 }
 
@@ -480,7 +480,7 @@ fn a_trap_releases_the_handles_its_task_held() {
 #[test]
 fn a_fork_of_a_call_whose_result_crosses_in_words_runs_on_every_host() {
     assert_eq!(
-        on_every_host("forkwords.vyrn"),
+        on_every_host(&waits_dir(), "forkwords.vyrn"),
         "exit Some(0)
 1 2 xy 3 4 8
 "
@@ -492,7 +492,7 @@ fn a_fork_of_a_call_whose_result_crosses_in_words_runs_on_every_host() {
 #[test]
 fn a_cancel_aware_wait_answers_cancelled_on_every_host() {
     assert_eq!(
-        on_every_host("aware.vyrn"),
+        on_every_host(&waits_dir(), "aware.vyrn"),
         "exit Some(0)
 the parent cancelled its child
 main ends

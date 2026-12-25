@@ -1,0 +1,9 @@
+<script>
+import { given } from "std/components"
+
+props { href: String = "" }
+</script>
+<template>
+<a v-if='href != ""' role="menuitem" :href="href"><slot/></a>
+<button v-else type="button" role="menuitem"><slot/></button>
+</template>

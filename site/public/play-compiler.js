@@ -1,6 +1,9 @@
 // The compiler, off the page's thread. One module is downloaded and compiled per page, and every editor on the
 // page shares two workers over it, so a slow check never holds back the colours or a completion.
-const LANES = { edit: ["tokens", "complete", "hover", "signature"], build: ["check", "compile"] };
+const LANES = {
+  edit: ["files", "tokens", "complete", "hover", "signature", "definition", "rename", "format", "tests"],
+  build: ["check", "why", "compile", "compileTests"],
+};
 const CALL_LIMIT_MS = 15000;
 
 let opened = null;

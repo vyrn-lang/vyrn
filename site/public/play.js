@@ -2,10 +2,13 @@ import { $, $$ } from "./dom.js";
 import { writeClipboard } from "./copy.js";
 import { openCompiler } from "./play-compiler.js";
 import { painter, scrollLayer, showDiagnostics } from "./play-paint.js";
-import { runInWorker, say, showRun, stopWorker } from "./play-run.js";
+import { runInWorker, runTests, say, showRun, stopWorker } from "./play-run.js";
 import { encodeSource, sourceFromHash } from "./play-share.js";
 import { mountIde } from "./play-ide.js";
-import { squiggle } from "./play-intel.js";
+import { lineCol, squiggle } from "./play-intel.js";
+import { reveal } from "./play-edit.js";
+import { INDENT } from "./play-keys.js";
+import { showGoals, showTests, showWhy } from "./play-why.js";
 
 const CHECK_DELAY_MS = 350;
 
@@ -24,38 +27,34 @@ export function mountPlay(root, opts = {}) {
   const input = $("[data-play-src]", root);
   const layer = $("[data-play-hl]", root);
   const stdin = $("[data-play-stdin]", root);
-  const stdinBox = $("[data-play-stdin-box]", root);
   const outPane = $("[data-play-out]", root);
   const diagPane = $("[data-play-diags]", root);
   const status = $("[data-play-status]", root);
   const runBtn = $("[data-play-run]", root);
   const shareBtn = $("[data-play-share]", root);
   const resetBtn = $("[data-play-reset]", root);
-  const picker = $("[data-play-pick]", root);
   if (!input || !layer || !runBtn) return;
   const idleText = outPane.textContent.trim() || "Not run yet.";
 
   stopWorker();
 
   const examples = new Map();
-  for (const pre of $$("[data-play-example]", root)) {
-    examples.set(pre.dataset.playExample, { src: pre.textContent, stdin: "" });
-  }
-  for (const pre of $$("[data-play-example-stdin]", root)) {
-    const e = examples.get(pre.dataset.playExampleStdin);
-    if (e) e.stdin = pre.textContent;
+  for (const box of $$("[data-play-example]", root)) {
+    const files = $$("[data-play-file]", box).map((pre) => [pre.dataset.playFile, pre.textContent]);
+    examples.set(box.dataset.playExample, { files, stdin: $("[data-play-example-stdin]", box).textContent });
   }
 
   let play = null;
   let checkTimer = null;
   let ide = null;
-  const kindOf = (textarea) => (ide ? ide.kindOf(textarea) : "vyrn");
+  const kindOf = async (textarea) => (ide ? ide.kindOf(textarea) : "vyrn");
 
   // The painter of a textarea and its layer. A text that does not lex has no spans, and keeps the ones it carries.
   const painterOf = (t, code) =>
     painter(t, code, async (src) => {
-      const kind = kindOf(t);
-      if (!play || !kind) return null;
+      if (!play) return null;
+      const kind = await kindOf(t);
+      if (!kind) return null;
       return play.tokens(src, kind).then((answer) => answer.spans || null, () => null);
     });
   const paint = painterOf(input, layer);
@@ -68,14 +67,7 @@ export function mountPlay(root, opts = {}) {
     squiggle(srcHost(), diags);
   }
 
-  function caretToLine(line) {
-    const host = srcHost();
-    const lines = host.value.split("\n");
-    let at = 0;
-    for (let i = 0; i < Math.min(line - 1, lines.length); i++) at += lines[i].length + 1;
-    host.focus();
-    host.setSelectionRange(at, at);
-  }
+  const caretToLine = (line) => reveal(srcHost(), line, 1, 1);
 
   let checking = false;
   let checkAgain = false;
@@ -89,15 +81,11 @@ export function mountPlay(root, opts = {}) {
     }
     const host = srcHost();
     const src = host.value;
-    const kind = kindOf(host);
-    if (!src.trim() || !kind) {
-      showDiags(null);
-      return;
-    }
     checking = true;
-    let diags;
+    let diags = null;
     try {
-      diags = (await play.check(src, kind, project())).diagnostics;
+      const kind = await kindOf(host);
+      if (src.trim() && kind && !host.readOnly) diags = (await play.check(src, kind, project())).diagnostics;
     } catch (err) {
       const message = err.deep ? "this program is nested too deep for the browser to check" : err.message;
       diags = [{ line: 0, col: 0, severity: "error", message }];
@@ -108,10 +96,50 @@ export function mountPlay(root, opts = {}) {
       recheck();
     } else if (srcHost() === host && host.value === src) {
       showDiags(diags);
+      refreshTests();
+      refreshWhy();
     } else {
       scheduleCheck();
     }
   }
+
+  const testPane = $('[data-play-pane="tests"]', root);
+  const whyPane = $('[data-play-pane="why"]', root);
+  const testBtn = $('[data-play-cmd="test"]', root);
+  // The tests of the text `src`, and what each did when that text last ran them.
+  let tested = { src: null, tests: [], states: [] };
+  // What `vyrn why` says of the text `src`.
+  let why = { src: null, answer: null };
+
+  async function refreshTests() {
+    if (!play || !testPane) return;
+    const host = srcHost();
+    const src = host.value;
+    if (tested.src === src) return;
+    const kind = await kindOf(host);
+    const tests = kind === "vyrn" && !host.readOnly ? (await play.tests(src).catch(() => ({ tests: [] }))).tests : [];
+    if (srcHost().value !== src) return;
+    tested = { src, tests, states: [] };
+    testBtn.hidden = !tests.length;
+    showTests(testPane, tests, tested.states, caretToLine);
+  }
+
+  // A second analysis with the proofs traced, so only a pane that shows it asks.
+  async function refreshWhy() {
+    if (!play || !whyPane || whyPane.hidden) return;
+    const host = srcHost();
+    const src = host.value;
+    if (why.src !== src) {
+      const kind = await kindOf(host);
+      const answer = kind === "vyrn" && !host.readOnly ? await play.why(src, project()).catch(() => null) : null;
+      if (srcHost().value !== src) return;
+      why = { src, answer };
+      showWhy($("[data-play-why]", whyPane), answer, caretToLine);
+    }
+    const { line, col } = lineCol(src, host.selectionStart);
+    showGoals($("[data-play-goals]", whyPane), why.answer, line, col);
+  }
+  if (whyPane) for (const ev of ["click", "keyup"]) root.addEventListener(ev, refreshWhy);
 
   function scheduleCheck() {
     clearTimeout(checkTimer);
@@ -129,12 +157,48 @@ export function mountPlay(root, opts = {}) {
     status.textContent = label;
   }
 
-  function run() {
-    if (!play || kindOf(srcHost()) !== "vyrn") return;
+  async function starts() {
+    if (!play || srcHost().readOnly || (await kindOf(srcHost())) !== "vyrn") return false;
     showDiags(null);
     runBtn.disabled = true;
     setLabel(runBtn, "Running", "busy");
     status.textContent = "Running…";
+    return true;
+  }
+
+  async function test() {
+    if (!(await starts())) return;
+    const src = srcHost().value;
+    await refreshTests();
+    const { tests } = tested;
+    const states = [];
+    const show = () => {
+      if (tested.src !== src) return;
+      tested.states = states;
+      showTests(testPane, tests, states, caretToLine);
+    };
+    ide.showPane("tests");
+    show();
+    runTests(src, project(), play, {
+      tested: (k, failed) => {
+        states[k] = failed;
+        show();
+      },
+      done: (r) => {
+        if (r.exitCode === undefined && srcHost().value === src) showDiags(r.diagnostics);
+        else recheck();
+        finish(r.exitCode === undefined ? "Did not compile" : "Tests ran");
+      },
+      fail: (error, label) => {
+        states[states.length] = error;
+        show();
+        finish(label);
+      },
+    });
+  }
+
+  async function run() {
+    if (!(await starts())) return;
     say(outPane, "…", "dim");
     const src = srcHost().value;
     runInWorker(src, stdin ? stdin.value : "", project(), play, {
@@ -160,17 +224,6 @@ export function mountPlay(root, opts = {}) {
 
   let original = input.value;
 
-  function load(id) {
-    const e = examples.get(id);
-    if (!e) return;
-    input.value = e.src;
-    original = e.src;
-    if (stdin) stdin.value = e.stdin;
-    if (stdinBox) stdinBox.open = e.stdin.length > 0;
-    paint(true);
-    scheduleCheck();
-  }
-
   input.addEventListener("input", edited);
   input.addEventListener("scroll", () => scrollLayer(input, layer));
 
@@ -180,13 +233,13 @@ export function mountPlay(root, opts = {}) {
       run();
       return;
     }
-    if (e.key === "Tab" && !e.shiftKey) {
+    if (e.key === "Tab" && !e.shiftKey && !input.readOnly) {
       e.preventDefault();
       // insertText keeps the browser's undo stack; the splice below loses undo but not the text.
-      if (!document.execCommand || !document.execCommand("insertText", false, "  ")) {
+      if (!document.execCommand || !document.execCommand("insertText", false, INDENT)) {
         const at = input.selectionStart;
-        input.value = input.value.slice(0, at) + "  " + input.value.slice(input.selectionEnd);
-        input.setSelectionRange(at + 2, at + 2);
+        input.value = input.value.slice(0, at) + INDENT + input.value.slice(input.selectionEnd);
+        input.setSelectionRange(at + INDENT.length, at + INDENT.length);
       }
       edited();
     }
@@ -208,14 +261,7 @@ export function mountPlay(root, opts = {}) {
     });
   }
 
-  if (picker) {
-    picker.addEventListener("change", () => {
-      load(picker.value);
-      history.replaceState(null, "", location.pathname);
-    });
-  }
-
-  ide = mountIde(root, { input, layer, editor, runBtn, stdin, examples, diagPane, paint, painterOf, scheduleCheck, ready: () => play !== null, startCompiler, api: () => play });
+  ide = mountIde(root, { input, layer, editor, runBtn, stdin, examples, diagPane, paint, painterOf, scheduleCheck, ready: () => play !== null, startCompiler, api: () => play, test, say: (text) => (status.textContent = text) });
   const srcHost = ide ? ide.srcHost : () => input;
   // The tab being read and every tab's text: a relative import or a generator's
   // read resolves to a tab.
@@ -234,9 +280,6 @@ export function mountPlay(root, opts = {}) {
   if (fromLink !== null) {
     input.value = fromLink;
     original = fromLink;
-    if (picker) picker.value = "";
-  } else if (picker && picker.value) {
-    load(picker.value);
   }
   paint(true);
 

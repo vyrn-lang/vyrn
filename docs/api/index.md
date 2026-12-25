@@ -4,15 +4,18 @@
 - [std/arith](std/arith.md) — Arithmetic in the logic, proved in Vyrn: the laws a number type states, and the theorems the `ring` and `omega` tactics rest on.
 - [std/arrays](std/arrays.md) — Higher-order array helpers such as `any` and `sortBy`, and std's impls of
 - [std/assert](std/assert.md) — `panic`, which ends the program, and the checks a `test` block runs.
+- [std/attr](std/attr.md) — What a bound `.vyx` attribute may hold, and how it lands on an element.
 - [std/bench](std/bench.md) — The runtime the `vyrn bench` transform links against.
 - [std/bodymodel](std/bodymodel.md) — The model of a function body: what a run of its statements does, what must
 - [std/cli](std/cli.md) — The command line is a record type, and `@cli` writes its parser and help.
 - [std/code](std/code.md) — The `Code` helpers a generator writes in Vyrn: list forms over code quotes.
 - [std/codecs](std/codecs.md) — Hex, base64 and percent encoding over UTF-8 bytes. These are the
 - [std/columns](std/columns.md) — A record type laid out as one array per field.
+- [std/components](std/components.md) — The records that the components in `std/components` take, and the folder itself.
 - [std/connect](std/connect.md) — Connect wire compatibility as a library, built on
 - [std/contract](std/contract.md) — Check a module against a module contract.
 - [std/diag](std/diag.md) — A generator reports a diagnostic, anchored in a file it read.
+- [std/embed](std/embed.md) — A file's text, read while the program compiles and linked as a constant.
 - [std/fetch](std/fetch.md) — Outbound HTTP: `fetch` sends a request and waits for its response while the
 - [std/float32](std/float32.md) — The home of `Float32`: its builtin methods, which the machine supplies.
 - [std/float64](std/float64.md) — The home of `Float64`: its builtin methods, which the machine supplies.
@@ -23,6 +26,7 @@
 - [std/hash](std/hash.md) — Non-cryptographic byte hashing, and SHA-1 for the
 - [std/hints](std/hints.md) — Policy for checking libraries: per-project rule levels and per-line waivers.
 - [std/html](std/html.md) — The view tree and its string renderer. A view is a pure function
+- [std/htmlspec](std/htmlspec.md) — What HTML allows: its elements, their attributes and what each may hold.
 - [std/http](std/http.md) — The REST projection: hand-written routes over the same
 - [std/http.editor](std/http.editor.md) — Editor support for the generators `std/http` exports.
 - [std/i18n](std/i18n.md) — Typed translations as a generator library.
@@ -47,6 +51,7 @@
 - [std/openapi](std/openapi.md) — The contract as an OpenAPI 3.1 document, built from
 - [std/option](std/option.md) — Absence as a value: `Option<T>` is `Some(T)` or `None`, and no type has
 - [std/order](std/order.md) — Orders, the comparison under one, and the functions that sort by one.
+- [std/par](std/par.md) — Runs pure functions on several CPU threads, with the results a sequential run gives.
 - [std/random](std/random.md) — Deterministic pseudo-randomness with a host-seeded escape.
 - [std/regex](std/regex.md) — A regular expression that searches, counts and replaces.
 - [std/result](std/result.md) — Failure as a value: `Result<T, E>` is `Ok(T)` or `Err(E)`, and nothing
@@ -65,12 +70,14 @@
 - [std/syntaxreport](std/syntaxreport.md) — A refusal's sentence, for the modules `syntaxReport` (`std/syntax`) writes.
 - [std/task](std/task.md) — Waiting for the host: `sleep`, the host's timer, and the run queue.
 - [std/text](std/text.md) — UTF-8 decoding and byte-offset line and column, in Vyrn.
+- [std/theme](std/theme.md) — A design system as data: tokens, and the values each variant may take.
 - [std/tile](std/tile.md) — Integer matrix tiles: `mmaInt8` and `mmaUInt8`, the CPU oracle a GPU tile
 - [std/time](std/time.md) — Wall-clock time at the host boundary, and a pure calendar breakdown.
 - [std/tw](std/tw.md) — Theme-derived utility classes as a checked type. `tw(theme)` reads
 - [std/tw.editor](std/tw.editor.md) — Editor support for the theme modules `std/tw` writes.
 - [std/ui](std/ui.md) — File-based routing as a generator: `pages(dir)` scans a
 - [std/ui.editor](std/ui.editor.md) — Editor support for the `.vyx` pages `std/ui` claims.
+- [std/uikit](std/uikit.md) — What the components in `std/uikit` share, and the folder itself.
 - [std/uint32](std/uint32.md) — The home of `UInt32`: its builtin methods, which the machine supplies.
 - [std/uint64](std/uint64.md) — The home of `UInt64`: its builtin methods, which the machine supplies.
 - [std/von](std/von.md) — VON, Vyrn Object Notation, Vyrn's literal grammar saved to a file.

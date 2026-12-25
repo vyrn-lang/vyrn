@@ -409,6 +409,19 @@ const INFORMATIONAL: &[&str] = &[
     "$defs",
 ];
 
+/// The literal a `const` or an `enum` entry holds. A `f64` holds every integer
+/// up to 2^53 exactly.
+fn literal(j: &Json) -> Option<Literal> {
+    match j {
+        Json::Str(s) => Some(Literal::Str(s.clone())),
+        Json::Bool(b) => Some(Literal::Bool(*b)),
+        Json::Num(n) if n.fract() == 0.0 && n.abs() < (1u64 << 53) as f64 => {
+            Some(Literal::Int(*n as i128))
+        }
+        _ => None,
+    }
+}
+
 /// Converts one schema object to its base type, predicate, and the `$defs`
 /// names it references.
 fn convert(
@@ -440,7 +453,24 @@ fn convert(
         return Ok((Type::Named(target.into()), None, vec![target.to_string()]));
     }
 
-    // An `enum` of strings is a payload-less enum, the inverse of the emitter.
+    // A `const` is a literal type, the inverse of the emitter.
+    if let Some(c) = schema.get("const") {
+        if let Some((k, _)) =
+            (fields.iter()).find(|(k, _)| k != "const" && !INFORMATIONAL.contains(&k.as_str()))
+        {
+            return Err(format!(
+                "{module}: type `{name}`: unsupported keyword `{k}` alongside `const` \
+                 (Vyrn imports schemas exactly or not at all)"
+            ));
+        }
+        let l = literal(c).ok_or_else(|| {
+            format!("{module}: type `{name}`: `const` must be a string, an integer or a boolean")
+        })?;
+        return Ok((Type::Literal(Box::new(l)), None, Vec::new()));
+    }
+
+    // An `enum` of names is a payload-less enum, and one of other constants a
+    // union of literal types, the inverse of the emitter.
     if let Some(Json::Arr(items)) = schema.get("enum") {
         for (k, _) in fields {
             if k != "enum" && !INFORMATIONAL.contains(&k.as_str()) {
@@ -450,21 +480,28 @@ fn convert(
                 ));
             }
         }
-        let mut variants = Vec::new();
-        for it in items {
-            match it {
-                Json::Str(s) => variants.push(crate::ast::EnumVariant {
-                    name: s.clone(),
-                    payload: Vec::new(),
-                }),
-                _ => {
-                    return Err(format!(
-                        "{module}: type `{name}`: `enum` entries must all be strings"
-                    ))
-                }
-            }
+        let named = |it: &Json| it.as_str().is_some_and(crate::gen::is_bare_identifier);
+        if items.iter().all(named) {
+            let variant = |s: &str| crate::ast::EnumVariant {
+                name: s.to_string(),
+                payload: Vec::new(),
+            };
+            let variants = items.iter().filter_map(Json::as_str).map(variant);
+            return Ok((Type::Enum(variants.collect()), None, Vec::new()));
         }
-        return Ok((Type::Enum(variants), None, Vec::new()));
+        let ls: Vec<Type> = (items.iter().map(literal))
+            .collect::<Option<Vec<_>>>()
+            .filter(|ls| ls.iter().all(|l| l.ty() == ls[0].ty()))
+            .ok_or_else(|| {
+                format!(
+                    "{module}: type `{name}`: `enum` entries must all be strings, all integers \
+                     or all booleans"
+                )
+            })?
+            .into_iter()
+            .map(|l| Type::Literal(Box::new(l)))
+            .collect();
+        return Ok((Type::Union(ls), None, Vec::new()));
     }
 
     // A `oneOf` of externally tagged members is a payload enum, the
@@ -1397,6 +1434,43 @@ mod tests {
     }
 
     #[test]
+    fn a_literal_type_past_int64s_maximum_is_written_unsigned() {
+        let src = "type Ends = { least: -9223372036854775808, most: 18446744073709551615 }\n\
+                   type Rule = UInt64 where value == 18446744073709551615\n\
+                   fn main() -> Int64 { return 0 }";
+        let mut program = crate::check(src).unwrap();
+        crate::ctor::name_unions(&mut program);
+        let types = crate::types::decl_map(&program);
+        let ends = crate::types::json_schema_string(&types["Ends"], &types);
+        assert!(
+            ends.contains(r#""least":{"const":-9223372036854775808}"#)
+                && ends.contains(r#""most":{"const":18446744073709551615}"#),
+            "{ends}"
+        );
+        let rule = crate::types::json_schema_string(&types["Rule"], &types);
+        assert!(rule.contains(r#""const":18446744073709551615"#), "{rule}");
+    }
+
+    #[test]
+    fn a_const_and_an_enum_of_constants_import_as_literal_types() {
+        let base = |doc: &str| {
+            let decls = synthesize(doc, Some(&["R".to_string()]), "t.json")?;
+            let r = decls.into_iter().find(|d| d.name == "R").unwrap();
+            Ok::<_, String>(r.base.to_string())
+        };
+        for (doc, ty) in [
+            (r#"{"title": "R", "const": "a b"}"#, r#""a b""#),
+            (r#"{"title": "R", "const": true}"#, "true"),
+            (r#"{"title": "R", "enum": [404, -1]}"#, "404 | -1"),
+            (r#"{"title": "R", "enum": ["a b", "c"]}"#, r#""a b" | "c""#),
+        ] {
+            assert_eq!(base(doc).unwrap(), ty);
+        }
+        assert!(base(r#"{"title": "R", "const": 1.5}"#).is_err());
+        assert!(base(r#"{"title": "R", "const": 1, "minimum": 0}"#).is_err());
+    }
+
+    #[test]
     fn enum_schema_rejects_non_strings_and_extras() {
         let err = synthesize(
             r#"{"title": "Bad", "enum": ["A", 3]}"#,
@@ -1404,7 +1478,10 @@ mod tests {
             "t.json",
         )
         .unwrap_err();
-        assert!(err.contains("`enum` entries must all be strings"), "{err}");
+        assert!(
+            err.contains("`enum` entries must all be strings, all integers"),
+            "{err}"
+        );
         let err = synthesize(
             r#"{"title": "Bad", "enum": ["A"], "type": "string"}"#,
             Some(&["Bad".to_string()]),

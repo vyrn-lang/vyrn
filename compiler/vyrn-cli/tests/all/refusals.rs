@@ -1255,6 +1255,12 @@ fn census() -> Vec<Row> {
             "`Tally`'s field `count` is private to the module that declares `Tally`, so this module cannot read it: mark the field `export`, or call a function `Tally`'s module exports",
             Kernel::Elsewhere,
         ),
+        row(
+            "r381_a_rule_concludes_its_proposition.vyrn",
+            "a rule of a proposition gives a proof of it, so it concludes it",
+            "`Even` is no proposition by its rules: its rule `Next` concludes another claim",
+            Kernel::Elsewhere,
+        ),
     ]
 }
 
@@ -2265,7 +2271,7 @@ fn the_shapes_the_last_three_rules_unit_tests_pinned_are_still_refused() {
             true,
             format!(
                 "fn go(s: String) -> Int64 \
-                 {{ let f: fn(Int64) -> Int64 = n -> n + s.byteLength \
+                 {{ let f: fn(Int64) -> Int64 = n -> n + s.trim().byteLength \
                  return f(1) }}{END}"
             ),
         ),
@@ -2276,7 +2282,7 @@ fn the_shapes_the_last_three_rules_unit_tests_pinned_are_still_refused() {
             true,
             format!(
                 "fn reg(f: consume fn(Int64) -> Int64) -> Int64 {{ return f(0) }} \
-                 fn go(q: read String) -> Int64 {{ return reg(n -> n + q.byteLength) }}{END}"
+                 fn go(q: read String) -> Int64 {{ return reg(n -> n + q.trim().byteLength) }}{END}"
             ),
         ),
     ];

@@ -95,3 +95,247 @@ export fn reverse<T>(xs: List<T>) -> List<T> {
         Cons(h, t) => append(reverse(t), Cons(h, Nil)),
     }
 }
+
+/// `if c { yes } else { no }` in the logic: every body's `if` is a call of
+/// this, and its own is `Bool`'s recursor.
+fn choose<T>(c: Bool, yes: T, no: T) -> T {
+    return if c { yes } else { no }
+}
+
+/// `a && b` in the logic.
+fn both(a: Bool, b: Bool) -> Bool {
+    return if a { b } else { false }
+}
+
+/// `a || b` in the logic.
+fn any(a: Bool, b: Bool) -> Bool {
+    return if a { true } else { b }
+}
+
+/// `a ==> b` in the logic.
+fn implies(a: Bool, b: Bool) -> Bool {
+    return if a { b } else { true }
+}
+
+/// `!a` in the logic.
+fn flip(a: Bool) -> Bool {
+    return if a { false } else { true }
+}
+
+/// `==` on `Bool`.
+fn agree(a: Bool, b: Bool) -> Bool {
+    return if a { b } else { !b }
+}
+
+/// Equality in the logic: what a claim's `a == b` states.
+type Equal<T>(a: T, b: T) -> Prop = enum { refl where Equal(a, a) }
+
+/// What a claim's `p && q` states.
+type And(p: Prop, q: Prop) -> Prop = enum { intro where p ==> q ==> And(p, q) }
+
+/// What a claim's `p || q` states.
+type Or(p: Prop, q: Prop) -> Prop = enum { inl where p ==> Or(p, q), inr where q ==> Or(p, q) }
+
+/// The claim that holds.
+type True() -> Prop = enum { intro where True() }
+
+/// The claim that no rule proves.
+type False() -> Prop = enum {}
+
+/// What a claim's `!p` states.
+fn not(p: Prop) -> Prop {
+    return p ==> False()
+}
+
+/// What `rw` and `simp` build of an equation: its other direction, that of
+/// a claim that two values differ, a claim carried to its equal, and the
+/// equation under a function.
+theorem flipped<T>(a: T, b: T) where Equal(a, b) ==> Equal(b, a) {
+    intro(h)
+    cases h {
+        refl => apply refl,
+    }
+}
+
+theorem turned<T>(a: T, b: T) where not(Equal(a, b)) ==> not(Equal(b, a)) {
+    simp(not)
+    intro(h)
+    intro(k)
+    apply h
+    apply flipped
+    exact k
+}
+
+theorem carried(p: Prop, q: Prop) where Equal(p, q) ==> q ==> p {
+    intro(h)
+    cases h {
+        refl => intro(x) exact x,
+    }
+}
+
+theorem moved<T, U>(a: T, b: T, f: fn(T) -> U) where Equal(a, b) ==> Equal(f(a), f(b)) {
+    intro(h)
+    cases h {
+        refl => apply refl,
+    }
+}
+
+/// Two claims that give each other are equal. The logic takes it with no
+/// proof, and it is the one axiom of std.
+intrinsic theorem extensional(p: Prop, q: Prop) where (p ==> q) ==> (q ==> p) ==> p == q
+
+/// An `if` whose condition holds is its first branch.
+theorem ifTrue<T>(c: Bool, a: T, b: T) where c == true ==> (if c { a } else { b }) == a {
+    cases c {
+        true => simp,
+        false => simp,
+    }
+}
+
+/// An `if` whose condition fails is its second branch.
+theorem ifFalse<T>(c: Bool, a: T, b: T) where c == false ==> (if c { a } else { b }) == b {
+    cases c {
+        true => simp,
+        false => simp,
+    }
+}
+
+/// A claim that follows from a `Bool` and from its opposite holds.
+theorem either(b: Bool, p: Prop) where (b == true ==> p) ==> (b == false ==> p) ==> p {
+    cases b {
+        true => intro(x, y) apply x rfl,
+        false => intro(x, y) apply y rfl,
+    }
+}
+
+/// No claim holds beside its negation, so the two give any.
+theorem refuses(p: Prop, q: Prop) where !p ==> p ==> q {
+    intro(n, x)
+    simp
+}
+
+/// `false` is not `true`.
+theorem wrong(q: Prop) where false == true ==> q {
+    simp
+}
+
+/// A `Bool` that decides a claim that fails is `false`.
+theorem offOf(b: Bool, p: Prop) where (b == true ==> p) ==> !p ==> b == false {
+    cases b {
+        true => intro(f, n) apply refuses exact n apply f rfl,
+        false => intro(f, n) rfl,
+    }
+}
+
+/// A claim whose `Bool` is `false` fails.
+theorem noneOf(b: Bool, p: Prop) where (p ==> b == true) ==> b == false ==> !p {
+    cases b {
+        true => intro(t, e) simp,
+        false => intro(t, e, h) apply wrong apply t exact h,
+    }
+}
+
+/// `!b` decides `b == false`.
+theorem falseTo(b: Bool) where b == false ==> (!b) == true {
+    cases b {
+        true => simp,
+        false => simp,
+    }
+}
+
+theorem falseFrom(b: Bool) where (!b) == true ==> b == false {
+    cases b {
+        true => simp,
+        false => simp,
+    }
+}
+
+/// `!b` decides `!p` where `b` decides `p`.
+theorem notTo(b: Bool, p: Prop) where (b == true ==> p) ==> !p ==> (!b) == true {
+    cases b {
+        true => intro(f, n) apply refuses exact n apply f rfl,
+        false => intro(f, n) rfl,
+    }
+}
+
+theorem notFrom(b: Bool, p: Prop) where (p ==> b == true) ==> (!b) == true ==> !p {
+    cases b {
+        true => intro(t, e) simp,
+        false => intro(t, e, h) apply wrong apply t exact h,
+    }
+}
+
+/// `b && c` decides `p && q` where `b` decides `p` and `c` decides `q`.
+theorem andTo(b: Bool, c: Bool, p: Prop, q: Prop) where (p ==> b == true) ==> (q ==> c == true) ==> p && q ==> (b && c) == true {
+    cases b {
+        true => intro(f, g, h) cases h { intro(x, y) => simp apply g exact y },
+        false => intro(f, g, h) cases h { intro(x, y) => apply wrong apply f exact x },
+    }
+}
+
+theorem andFrom(b: Bool, c: Bool, p: Prop, q: Prop) where (b == true ==> p) ==> (c == true ==> q) ==> (b && c) == true ==> p && q {
+    cases b {
+        true => intro(f, g, h) apply intro apply f rfl apply g exact h,
+        false => intro(f, g, h) apply wrong exact h,
+    }
+}
+
+/// `b || c` decides `p || q`.
+theorem orTo(b: Bool, c: Bool, p: Prop, q: Prop) where (p ==> b == true) ==> (q ==> c == true) ==> p || q ==> (b || c) == true {
+    cases b {
+        true => intro(f, g, h) rfl,
+        false => intro(f, g, h) cases h {
+            inl(x) => apply wrong apply f exact x,
+            inr(y) => simp apply g exact y,
+        },
+    }
+}
+
+theorem orFrom(b: Bool, c: Bool, p: Prop, q: Prop) where (b == true ==> p) ==> (c == true ==> q) ==> (b || c) == true ==> p || q {
+    cases b {
+        true => intro(f, g, h) apply inl apply f rfl,
+        false => intro(f, g, h) apply inr apply g exact h,
+    }
+}
+
+/// `b ==> c` decides `p ==> q`.
+theorem impliesTo(b: Bool, c: Bool, p: Prop, q: Prop) where (b == true ==> p) ==> (q ==> c == true) ==> (p ==> q) ==> (b ==> c) == true {
+    cases b {
+        true => intro(f, g, h) simp apply g apply h apply f rfl,
+        false => intro(f, g, h) rfl,
+    }
+}
+
+theorem impliesFrom(b: Bool, c: Bool, p: Prop, q: Prop) where (p ==> b == true) ==> (c == true ==> q) ==> (b ==> c) == true ==> p ==> q {
+    cases b {
+        true => intro(f, g, h, x) apply g exact h,
+        false => intro(f, g, h, x) apply wrong apply f exact x,
+    }
+}
+
+/// An `==` that calls each value equal to itself calls equal values equal.
+theorem equalTo<T>(f: fn(T, T) -> Bool, a: T, b: T) where f(b, b) == true ==> a == b ==> f(a, b) == true {
+    intro(h, e)
+    rw(e)
+    exact h
+}
+
+theorem agreeReflexive(a: Bool) where agree(a, a) == true {
+    cases a {
+        true => simp(agree),
+        false => simp(agree),
+    }
+}
+
+theorem agreeSound(a: Bool, b: Bool) where agree(a, b) == true ==> a == b {
+    cases a {
+        true => cases b {
+            true => simp(agree),
+            false => simp(agree),
+        },
+        false => cases b {
+            true => simp(agree),
+            false => simp(agree),
+        },
+    }
+}

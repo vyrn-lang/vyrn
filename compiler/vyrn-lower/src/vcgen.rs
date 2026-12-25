@@ -261,14 +261,6 @@ impl Reach {
         }
     }
 
-    fn word(self) -> &'static str {
-        match self {
-            Reach::Linear => "omega",
-            Reach::Ring => "ring",
-            Reach::Bounds => "bounds",
-        }
-    }
-
     /// The word a failed proof's sentence gives the search.
     fn kind(self) -> &'static str {
         match self {
@@ -762,9 +754,7 @@ pub fn cases(body: &Body, types: &Types, cases: &[ProofCase]) -> Result<(), Stri
             ..
         }) => {
             let name = ob.name(&loops);
-            let words: Vec<&str> = (tactics(&name).iter().filter_map(Reach::of))
-                .map(|r| r.word())
-                .collect();
+            let words: Vec<&str> = tactics(&name).iter().map(ast::Tactic::word).collect();
             Err(format!(
                 "`{}` finds no {} proof of `{name}`, at the goal `{goal}`",
                 words.join("; "),

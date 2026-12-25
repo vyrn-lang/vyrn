@@ -319,6 +319,7 @@ mod tests {
             Type::string(),
             Type::Unit,
             Type::Named("R".into()),
+            Type::Literal(Box::new(crate::ast::Literal::Int(404))),
             Type::Union(vec![Type::Named("R".into())]),
             Type::Record(vec![Field {
                 name: "a".into(),
