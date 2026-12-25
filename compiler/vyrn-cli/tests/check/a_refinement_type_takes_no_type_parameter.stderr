@@ -1,0 +1,2 @@
+a_refinement_type_takes_no_type_parameter.vyrn:1:0: `Small` is a refinement type, so it takes no type parameter `T`: declare one refinement type for each base
+a_refinement_type_takes_no_type_parameter.vyrn:2:0: `Below` is a refinement type, so it takes no type parameter `T`: declare one refinement type for each base

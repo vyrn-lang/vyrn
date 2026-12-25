@@ -1,0 +1,47 @@
+// A literal as a type: the values a field, a parameter or an element may hold, written where they are used.
+
+import { print } from "std/io"
+
+type Method = "GET" | "POST"
+
+type Circle = { kind: "circle", r: Int64 }
+
+type Reply = { status: 200 | 404 | -1, cached: Option < true > }
+
+fn asks(m: Method) -> Bool {
+    return m == "GET"
+}
+
+fn count(ms: Array<Method>, wanted: "GET" | "POST") -> Int64 {
+    let mut n = 0
+    for m in ms {
+        if m == wanted {
+            n = n + 1
+        }
+    }
+    return n
+}
+
+fn main() -> Int64 {
+    let c = Circle { kind: "circle", r: 2 }
+    print("\{c.kind} \{c.r}")
+    print(asks("POST"))
+    print(count(["GET", "POST", "GET"], "GET"))
+    let hits: Map<Method, Int64> = ["GET": 3, "POST": 1]
+    print(hits.length)
+    let r = Reply { status: -1, cached: Some(true) }
+    print(r.status + 1)
+    print(jsonSchema<Circle>())
+    print(jsonSchema<Reply>())
+    for doc in ["{\"kind\": \"circle\", \"r\": 3}", "{\"kind\": \"square\", \"r\": 3}"] {
+        match fromJson<Circle>(doc) {
+            Valid(v) => print(v.r),
+            Invalid(issues) => {
+                for i in issues {
+                    print("\{i.path}: \{i.message}")
+                }
+            }
+        }
+    }
+    return 0
+}

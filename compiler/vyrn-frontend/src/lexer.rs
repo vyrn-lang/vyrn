@@ -53,7 +53,7 @@ fn known() -> &'static std::collections::HashSet<&'static str> {
         s.extend(p::METHODS.iter().map(|m| m.name));
         for pr in p::PROTOCOLS.iter() {
             s.insert(pr.name);
-            s.extend(pr.assoc);
+            s.extend(pr.assoc.iter().map(|(a, _)| a));
             s.extend(pr.members.iter().map(|m| m.name));
         }
         for (a, b) in p::BUILT_IN
