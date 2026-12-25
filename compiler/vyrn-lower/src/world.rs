@@ -681,6 +681,8 @@ impl World {
             // Whether each body's last proof stands: it does until a
             // contract it assumed drops.
             let mut stands: HashMap<FnId, bool> = HashMap::new();
+            // The bodies whose whole was once read with exact arithmetic.
+            let mut inexact = std::collections::HashSet::new();
             loop {
                 let mut changed = false;
                 for &id in &ids {
@@ -709,7 +711,12 @@ impl World {
                         let mode = Mode::WrapsAll;
                         crate::vcgen::obliged(&s.body, types, &kept, shows, mode) == Some(true)
                     };
-                    if shown(&kept, &kept) == Some(true) {
+                    let first = shown(&kept, &kept);
+                    // Exact arithmetic often shows all of it at once, where
+                    // the parts would each fail first.
+                    if first == Some(true)
+                        || first.is_some() && inexact.insert(id) && exactly(&kept)
+                    {
                         continue;
                     }
                     let mut lost = Vec::new();
