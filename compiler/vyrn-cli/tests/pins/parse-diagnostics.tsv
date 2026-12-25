@@ -1634,6 +1634,7 @@ examples/consume_borrowed.vyrn	0	cbf29ce484222325	20	18	deb8c4e9c0ed7c13
 examples/consume_handover.vyrn	0	cbf29ce484222325	20	18	10c98aa965719e38
 examples/consume_hole_break.vyrn	0	cbf29ce484222325	20	17	bd7c8b374f23b693
 examples/consume_hole_for_break.vyrn	0	cbf29ce484222325	20	19	1f2bae1de0578e6e
+examples/consume_payload_kept.vyrn	0	cbf29ce484222325	20	16	72c0981c6b7e1afc
 examples/consumeloop.vyrn	0	cbf29ce484222325	20	17	5bf7c87e27cdad0c
 examples/container.vyrn	0	cbf29ce484222325	20	18	10d0d4db9a243fc6
 examples/contractquery.vyrn	0	cbf29ce484222325	20	19	d6c9eaefca9c781b
