@@ -260,11 +260,9 @@ import { print } from \"std/io\"\nimport { assertEq } from \"std/assert\"\n";
     }
 
     #[test]
-    fn aliased_enum_import_brings_variants_under_own_names() {
-        // Importing an enum under an alias still brings its variants by their
-        // own (unaliased) names.
-        let lib = "export type Color = enum { Red, Green, Blue }";
-        let root = "import { Color as Hue } from \"./lib\" \
+    fn an_aliased_union_matches_by_its_cases_own_names() {
+        let lib = "export type Red = {} export type Green = {} export type Blue = {} export type Color = Red | Green | Blue";
+        let root = "import { Color as Hue, Red, Green, Blue } from \"./lib\" \
                     fn pick(h: Hue) -> Int64 { return match h { Red => 1, Green => 2, Blue => 3 } } \
                     fn main() -> Int64 { let c: Hue = Green return pick(c) }";
         assert_eq!(run_multi(root, &[("lib.vyrn", lib)]).unwrap(), 2);
@@ -433,30 +431,11 @@ import { print } from \"std/io\"\nimport { assertEq } from \"std/assert\"\n";
     }
 
     /// `e` declares a variant `Match`, and `t` a type of that name.
-    const COLL: &str = "export type Coll = enum { Match, Miss } \
+    const COLL: &str =
+        "export type Match = {} export type Miss = {} export type Coll = Match | Miss \
                         export fn coll() -> Coll { return Match }";
     const MATCH: &str = "export type Match = { export n: Int64 } \
                          export fn mk(n: Int64) -> Match { return Match { n: n } }";
-
-    #[test]
-    fn a_pattern_names_the_variant_beside_an_imported_type_of_its_name() {
-        // `Coll` reaches each `match` through the result of `coll`, so no module
-        // sees both names, and `Match` in a pattern is the variant.
-        let root = "import { Match } from \"./t\" \n\
-                    import { coll } from \"./e\" \n\
-                    fn main() -> Int64 { let m = Match { n: 4 } \n\
-                        return match coll() { Match => m.n, Miss => 0 } }";
-        let files = [("e.vyrn", COLL), ("t.vyrn", MATCH)];
-        assert_eq!(run_multi(root, &files), Ok(4));
-        // The same in the module that declares the type.
-        let t = "import { coll } from \"./e\" \n\
-                 export type Match = { export n: Int64 } \
-                 export fn mk(n: Int64) -> Match { \
-                     return match coll() { Match => Match { n: n }, Miss => Match { n: 0 } } }";
-        let root = "import { mk } from \"./t\" \n\
-                    fn main() -> Int64 { return mk(5).n }";
-        assert_eq!(run_multi(root, &[("e.vyrn", COLL), ("t.vyrn", t)]), Ok(5));
-    }
 
     #[test]
     fn a_type_linked_apart_from_a_variant_reads_as_written() {
@@ -472,13 +451,13 @@ import { print } from \"std/io\"\nimport { assertEq } from \"std/assert\"\n";
     const DUPS: [(&str, &str); 2] = [
         (
             "a.vyrn",
-            "export type A = enum { Dup(Int64), Ay } \
+            "export type Dup = { export value: Int64 } export type Ay = {} export type A = Dup | Ay \
              export fn mka() -> A { return Dup(3) } \
              export fn size(a: A) -> Int64 { return match a { Dup(n) => n, Ay => 0 } }",
         ),
         (
             "b.vyrn",
-            "export type B = enum { Dup(String), Bee } \
+            "export type Dup = { export value: String } export type Bee = {} export type B = Dup | Bee \
              export fn mkb() -> B { return Dup(\"four\") }",
         ),
     ];
@@ -487,16 +466,17 @@ import { print } from \"std/io\"\nimport { assertEq } from \"std/assert\"\n";
     fn two_modules_may_declare_one_variant_name() {
         // Each module means its own `Dup`, and the root the one it imports.
         let root = "import { mka, size } from \"./a\" \n\
-                    import { B, mkb } from \"./b\" \n\
+                    import { B, Dup, Bee, mkb } from \"./b\" \n\
                     fn len(b: B) -> Int64 { \
                         return match b { Dup(s) => s.byteLength, Bee => 0 } } \n\
                     fn main() -> Int64 { \
                         return size(mka()) * 25 + len(mkb()) * 5 + len(Dup(\"ab\")) }";
         assert_eq!(run_multi(root, &DUPS), Ok(97));
-        // The root's own enum is its `Dup` too.
+        // The root's own case is its `Dup` too.
         let root = "import { mka, size } from \"./a\" \n\
-                    type Mine = enum { Dup(Bool), No } \n\
-                    fn main() -> Int64 { let n = match Dup(true) { Dup(b) => 5, No => 0 } \n\
+                    type Dup = { value: Bool } type No = {} type Mine = Dup | No \n\
+                    fn main() -> Int64 { let d: Mine = Dup(true) \n\
+                        let n = match d { Dup(b) => 5, No => 0 } \n\
                         return size(mka()) * 10 + n }";
         assert_eq!(run_multi(root, &DUPS), Ok(35));
     }
@@ -505,30 +485,22 @@ import { print } from \"std/io\"\nimport { assertEq } from \"std/assert\"\n";
     fn a_namespace_says_whose_variant_a_shared_name_is() {
         let root = "import * as a from \"./a\" \n\
                     import * as b from \"./b\" \n\
-                    fn main() -> Int64 { let y = b.B.Dup(\"w\") \n\
-                        return a.size(a.A.Dup(4)) * 20 + toJson(y).byteLength }";
-        // `{"Dup":"w"}`: the wire holds the written name.
-        assert_eq!(run_multi(root, &DUPS), Ok(91));
+                    fn main() -> Int64 { let y: b.B = b.Dup(\"w\") \n\
+                        return a.size(a.Dup(4)) * 20 + toJson(y).byteLength }";
+        // `{"Dup":{"value":"w"}}`: the wire holds the written name.
+        assert_eq!(run_multi(root, &DUPS), Ok(101));
     }
 
     #[test]
-    fn a_module_that_sees_two_variants_of_one_name_is_refused() {
-        let named = "import { A } from \"./a\" \n\
-                     import { B } from \"./b\" \n\
-                     fn main() -> Int64 { return 0 }";
-        let reached = "import { size } from \"./a\" \n\
-                       import { mkb } from \"./b\" \n\
-                       fn main() -> Int64 { return size(Dup(1)) }";
-        for root in [named, reached] {
-            let e = run_multi(root, &DUPS).unwrap_err();
-            assert!(e.contains("enum variant `Dup` is defined twice"), "{e}");
-        }
-        // A pattern over the other enum names that enum's import, as written.
+    fn a_pattern_over_another_modules_case_of_its_name_is_refused() {
         let other = "import { mka } from \"./a\" \n\
                      import { B } from \"./b\" \n\
                      fn main() -> Int64 { return match mka() { Dup(n) => n, Ay => 0 } }";
         let e = run_multi(other, &DUPS).unwrap_err();
-        assert!(e.contains("`Dup` is a variant of `A`"), "{e}");
+        assert!(
+            e.contains("`Dup` is defined in `./a` but not imported"),
+            "{e}"
+        );
         assert!(!e.contains('$'), "{e}");
     }
 
@@ -615,6 +587,21 @@ import { print } from \"std/io\"\nimport { assertEq } from \"std/assert\"\n";
     }
 
     #[test]
+    fn a_union_joins_the_cases_it_imports() {
+        let lib = "export type Idle = {} \n export type Loading = { export n: Int64 }";
+        // An array, a map and an `if` hold the union, so no payload is dropped.
+        let root = "import { Idle, Loading } from \"./lib\" \n\
+                    type St = Idle | Loading \n\
+                    fn n(s: St) -> Int64 { return match s { Idle => 1, Loading(n) => n } } \n\
+                    fn main() -> Int64 { let mut t = 0 \n\
+                        for x in [Idle, Loading(4)] { t = t + n(x) } \n\
+                        let m = [\"a\": Idle, \"b\": Loading(50)] \n\
+                        let l = if t > 0 { Loading(200) } else { Idle } \n\
+                        return t + n(m[\"b\"] ?? Idle) + n(l) }";
+        assert_eq!(run_multi(root, &[("lib.vyrn", lib)]), Ok(255));
+    }
+
+    #[test]
     fn a_protocol_and_an_impl_name_a_type_by_its_alias_or_namespace() {
         // The root declares its own `Meter` and `Take`, so a name the rename missed
         // means the wrong declaration or none.
@@ -683,11 +670,11 @@ import { print } from \"std/io\"\nimport { assertEq } from \"std/assert\"\n";
     }
 
     #[test]
-    fn importing_an_enum_brings_its_variants() {
-        let lib = "export type Shape = enum { Circle(Int64), Dot } \
+    fn a_case_is_imported_by_name() {
+        let lib = "export type Circle = { export value: Int64 } export type Dot = {} export type Shape = Circle | Dot \
                    export fn area(s: Shape) -> Int64 { \
                        return match s { Circle(r) => 3 * r * r, Dot => 0 } }";
-        let root = "import { Shape, area } from \"./lib\" \
+        let root = "import { Circle, area } from \"./lib\" \
                     fn main() -> Int64 { return area(Circle(2)) }";
         assert_eq!(run_multi(root, &[("lib.vyrn", lib)]).unwrap(), 12);
     }
@@ -1058,11 +1045,11 @@ import { print } from \"std/io\"\nimport { assertEq } from \"std/assert\"\n";
     }
 
     #[test]
-    fn namespace_enum_variant_with_payload() {
-        let lib = "export type Shape = enum { Circle(Int64), Dot } \
+    fn a_namespace_names_a_case() {
+        let lib = "export type Circle = { export value: Int64 } export type Dot = {} export type Shape = Circle | Dot \
                    export fn area(s: Shape) -> Int64 { return match s { Circle(r) => r * r, Dot => 0 } }";
         let root = "import * as g from \"./lib\" \
-                    fn main() -> Int64 { return g.area(g.Shape.Circle(6)) }";
+                    fn main() -> Int64 { return g.area(g.Circle(6)) }";
         assert_eq!(run_multi(root, &[("lib.vyrn", lib)]).unwrap(), 36);
     }
 
@@ -1224,8 +1211,8 @@ import { print } from \"std/io\"\nimport { assertEq } from \"std/assert\"\n";
     fn hand_import_of_a_non_enum_decl_keeps_own_variant_spellings() {
         // Variant renames of an injected module follow only an import of the enum itself;
         // importing only `emit` leaves the consumer's own `JStr` alone.
-        let root = "import { emit, JStr } from \"std/json\" \
-                    type T = enum { JStr(Int64), JEnd } \
+        let root = "import { emit } from \"std/json\" \
+                    type JStr = { value: Int64 } type JEnd = {} type T = JStr | JEnd \
                     fn main() -> Int64 { \
                         let t: T = JStr(41) \
                         return match t { JStr(n) => n, JEnd => 0 } \

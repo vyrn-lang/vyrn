@@ -7,10 +7,26 @@ Every program names `Option`, `Some` and `None` without an import; the
 functions below need one. `None` is tag 0 and `Some` tag 1, the
 order `?`, `??` and `if let` read.
 
+## None
+
+```vyrn
+type None = {  }
+```
+
+Nothing, where an `Option` holds no value.
+
+## Some
+
+```vyrn
+type Some<T> = { value: T }
+```
+
+The value an `Option` holds.
+
 ## Option
 
 ```vyrn
-type Option = enum { None, Some(T) }
+type Option<T> = None | Some<T>
 ```
 
 A `T`, or nothing.

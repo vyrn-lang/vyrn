@@ -1,5 +1,5 @@
 // A key that owns heap or a payload is hashed and compared through its
-// type's Hashable and Eq impls, so a payload-bearing enum keys a map.
+// type's Hashable and Eq impls, so a payload-bearing union keys a map.
 
 import { print } from "std/io"
 

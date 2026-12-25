@@ -2,3 +2,7 @@
 8080
 99
 {"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"name":{"type":"string","minLength":3,"maxLength":16},"age":{"type":"integer","minimum":18,"maximum":130},"nick":{"type":"string"}},"required":["name","age"]}
+failed: disk
+{"tone":"High","state":{"Failed":{"why":"disk"}},"out":{"Ok":3}}
+validation failed for `Tone`
+{"$schema":"https://json-schema.org/draft/2020-12/schema","oneOf":[{"type":"object","properties":{"Failed":{"$ref":"#/$defs/Failed"}},"required":["Failed"]},{"const":"Done"}],"$defs":{"Failed":{"type":"object","properties":{"why":{"type":"string"}},"required":["why"]}}}

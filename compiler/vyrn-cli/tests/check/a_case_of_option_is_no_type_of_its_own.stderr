@@ -1,0 +1,2 @@
+a_case_of_option_is_no_type_of_its_own.vyrn:3:0: `Some` is a case of `Option`, and a type names the whole: write `Option`
+a_case_of_option_is_no_type_of_its_own.vyrn:5:0: `None` is a case of `Option`, and a type names the whole: write `Option`

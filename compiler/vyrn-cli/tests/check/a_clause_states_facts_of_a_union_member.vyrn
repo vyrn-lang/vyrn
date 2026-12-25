@@ -1,5 +1,5 @@
 // The arm that binds `Span(a, b)` holds what the callee's clause states of
-// the fields the member holds, by position, as an enum's variant does.
+// the fields the member holds, by position, as a union's variant does.
 type Nothing = {}
 
 type Span = { low: Int64, high: Int64 }

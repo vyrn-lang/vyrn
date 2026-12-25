@@ -1,0 +1,11 @@
+// `Some` and `None` are the cases of `Option`, which every program names. A type
+// names the whole, and the refusal says so.
+type Held = { value: Some<Int64> }
+
+fn none(x: None) -> Int64 {
+    return 0
+}
+
+fn main() -> Int64 {
+    return 0
+}

@@ -2,7 +2,7 @@ type Little = {}
 
 type Big = {}
 
-// A parameter bounded by Bool or a fieldless enum is a constant of that
+// A parameter bounded by Bool or a fieldless union is a constant of that
 // kind: an argument is true, false or a variant, and each instance is its
 // own type.
 type Endian = Little | Big

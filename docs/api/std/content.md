@@ -60,7 +60,7 @@ blocks before the first heading are a section with neither.
 ## ContentPage
 
 ```vyrn
-type ContentPage = { path: String, header: H, sections: Array<Section> }
+type ContentPage<H> = { path: String, header: H, sections: Array<Section> }
 ```
 
 A page whose header is an `H`: its path, its header, and its sections in order.

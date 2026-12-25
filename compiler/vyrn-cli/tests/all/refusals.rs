@@ -1867,8 +1867,9 @@ fn the_shapes_rule_twos_unit_tests_pinned_are_still_refused() {
 /// the whole first line, since the wording is what is pinned.
 #[test]
 fn the_shapes_rule_threes_unit_tests_pinned_are_still_refused() {
-    const TAG: &str = "type Tag = enum { Word(String), Num(Int64) } \
-                       let mut tag = Word(\"w\") ";
+    const TAG: &str =
+        "type Word = { value: String } type Num = { value: Int64 } type Tag = Word | Num \
+                       let mut tag: Tag = Word(\"w\") ";
     const END: &str = " fn main() -> Int64 { return 0 }";
     let cases: &[(&str, &str, String)] = &[
         (
@@ -2031,7 +2032,7 @@ fn wrapped_lends() -> Vec<Wrapped> {
         Wrapped {
             stem: "attrkey",
             seeds: "lending",
-            source: "type Attr = enum {\n    Key(String),\n    Pair(String, String) }\n\n\
+            source: "type Key = { value: String }\ntype Pair = { first: String, second: String } type Attr = Key | Pair\n\n\
                      fn attrKey(xs: Array<Attr>) -> Option<String> {\n\
                      \x20 let mut found: Option<String> = None\n\
                      \x20 for a in xs {\n\
@@ -2051,7 +2052,7 @@ fn wrapped_lends() -> Vec<Wrapped> {
         Wrapped {
             stem: "firstkey",
             seeds: "lending",
-            source: "type Attr = enum { Key(String), Pair(String, String) }\n\n\
+            source: "type Key = { value: String } type Pair = { first: String, second: String } type Attr = Key | Pair\n\n\
                      fn firstKey(xs: Array<Attr>) -> Option<String> {\n\
                      \x20 for a in xs {\n\
                      \x20   return match a {\n\
@@ -2139,7 +2140,7 @@ fn wrapped_lends() -> Vec<Wrapped> {
         Wrapped {
             stem: "rewrap",
             seeds: "lending",
-            source: "type Bag = enum { One(Array<String>), Nil }\n\n\
+            source: "type One = { value: Array<String> } type Nil = {} type Bag = One | Nil\n\n\
                      fn take(b: Bag) -> Bag {\n\
                      \x20 return match b {\n\
                      \x20   One(xs) => One(xs),\n\
@@ -2799,7 +2800,9 @@ fn an_argument_that_reads_a_global_the_call_writes_is_refused() {
 /// reads every payload; the hand-off would free it twice or leak the node.
 #[test]
 fn a_payload_of_a_type_that_declares_release_is_handed_on_only_at_home() {
-    let src = "type Node = enum {\n  Elem(String, Array<Int64>),\n  Text(String) }\n\
+    let src = "export type Elem = { export tag: String, export kids: Array<Int64> }\n\
+               export type Text = { export value: String }\n\
+               export type Node = Elem | Text\n\
                impl Owned for Node {\n  fn release(consume self) {\n    match consume self {\n      \
                Elem(tag, kids) => {\n        drop tag\n        drop kids\n      }\n      \
                Text(s) => {\n        drop s\n      }\n    }\n  }\n}\n\
@@ -2831,8 +2834,8 @@ fn a_payload_of_a_type_that_declares_release_is_handed_on_only_at_home() {
         ));
     }
     let (decl, user) = src.split_at(src.find("type One").expect("the user half"));
-    std::fs::write(dir.join("node.vyrn"), format!("export {decl}")).expect("write the module");
-    let user = format!("import {{ Node }} from \"./node\"\n{user}");
+    std::fs::write(dir.join("node.vyrn"), decl).expect("write the module");
+    let user = format!("import {{ Node, Elem, Text }} from \"./node\"\n{user}");
     std::fs::write(dir.join("away.vyrn"), user).expect("write the program");
     let (ok, text) = refusal_in(dir.to_path_buf(), "away.vyrn", false);
     if ok || !text.lines().next().is_some_and(|l| l.ends_with(want)) {
@@ -3667,10 +3670,10 @@ fn a_std_impl_blocks_refusal_stops_only_its_protocols_callers() {
     assert!(!ok, "accepted");
     assert_eq!(
         err,
-        "std/option.vyrn:29:8: `impl Mappable for Option<_>` does not match protocol `Mappable`: \
+        "std/option.vyrn:35:8: `impl Mappable for Option<_>` does not match protocol `Mappable`: \
          it declares `fn map(consume self: Option<A>, fn(A) -> B) -> Option<B>`, \
          this provides `fn map(consume self: Option<A>, fn(A) -> B) -> Option<Int64>`\n\
-         std/option.vyrn:31:24: `Some` payload is B but Option<Int64> was expected\n"
+         std/option.vyrn:37:24: `Some` payload is B but Option<Int64> was expected\n"
     );
 }
 
@@ -3689,43 +3692,24 @@ fn a_std_rows_constructor_parameter_scopes_its_body() {
     assert!(ok, "refused:\n{err}");
 }
 
-/// A build reaches an impl member by the receiver's type where the syntax
-/// names it, and by the member's name where it does not. A check reports the
-/// module's every body once a root reaches one, so it witnesses nothing here.
-#[test]
-fn a_typed_receiver_reaches_only_its_impls_member() {
-    let dir = common::scratch("std-keyed-reach");
+/// Builds each root beside a std module `sized` of source `module`: its name,
+/// its function over an import of `names`, and whether it is accepted. A
+/// refused one reports `wrong`, which only the body it reaches states. A check
+/// reports the module's every body once a root reaches one, so it witnesses
+/// nothing here.
+fn builds_beside_sized(
+    scratch: &str,
+    module: &str,
+    names: &str,
+    roots: &[(&str, &str, bool)],
+    wrong: &str,
+) {
+    let dir = common::scratch(scratch);
     let std_dir = std_copy(&dir);
-    let module = "export protocol Sized {\n    fn heft(read self) -> Int64\n}\n\n\
-        export type Box = { export n: Int64 }\n\nexport type Bag = { export n: Int64 }\n\n\
-        impl Sized for Box {\n    fn heft(read self) -> Int64 {\n        return self.n\n    }\n}\n\n\
-        impl Sized for Bag {\n    fn heft(read self) -> Int64 {\n        let wrong: Bool = 5\n        return self.n\n    }\n}\n";
     std::fs::write(std_dir.join("sized.vyrn"), module).expect("write std/sized.vyrn");
     let std = EditedStd(dir, std_dir);
-    let import = "import { Box, Bag, Sized } from \"std/sized\"\n\n";
-    let main = "fn main() -> Int64 {\n    return 0\n}\n";
-    let roots = [
-        (
-            "param",
-            "fn of(b: Box) -> Int64 {\n    return b.heft()\n}\n\n",
-            true,
-        ),
-        (
-            "lit",
-            "fn of() -> Int64 {\n    let b = Box { n: 3 }\n    return b.heft()\n}\n\n",
-            true,
-        ),
-        (
-            "bag",
-            "fn of() -> Int64 {\n    let b: Bag = Bag { n: 3 }\n    return b.heft()\n}\n\n",
-            false,
-        ),
-        (
-            "index",
-            "fn of(xs: Array<Box>) -> Int64 {\n    return xs[0].heft()\n}\n\n",
-            false,
-        ),
-    ];
+    let import = format!("import {{ {names} }} from \"std/sized\"\n\n");
+    let main = "\n\nfn main() -> Int64 {\n    return 0\n}\n";
     for (name, call, accepted) in roots {
         let file = format!("{name}.vyrn");
         std::fs::write(std.0.join(&file), format!("{import}{call}{main}")).expect("write a root");
@@ -3733,12 +3717,74 @@ fn a_typed_receiver_reaches_only_its_impls_member() {
         let (ok, err) = std.run(&["build", &file, "-o", &wasm]);
         match accepted {
             true => assert!(ok, "{name} refused:\n{err}"),
-            false => assert_eq!(
-                err, "std/sized.vyrn:17:13: `wrong` declared Bool but initializer is Int64\n",
-                "{name}"
-            ),
+            false => assert_eq!(err, wrong, "{name}"),
         }
     }
+}
+
+/// A build reaches an impl member by the receiver's type where the syntax
+/// names it, and by the member's name where it does not.
+#[test]
+fn a_typed_receiver_reaches_only_its_impls_member() {
+    let module = "export protocol Sized {\n    fn heft(read self) -> Int64\n}\n\n\
+        export type Box = { export n: Int64 }\n\nexport type Bag = { export n: Int64 }\n\n\
+        impl Sized for Box {\n    fn heft(read self) -> Int64 {\n        return self.n\n    }\n}\n\n\
+        impl Sized for Bag {\n    fn heft(read self) -> Int64 {\n        let wrong: Bool = 5\n        return self.n\n    }\n}\n";
+    let roots = [
+        (
+            "param",
+            "fn of(b: Box) -> Int64 {\n    return b.heft()\n}",
+            true,
+        ),
+        (
+            "lit",
+            "fn of() -> Int64 {\n    let b = Box { n: 3 }\n    return b.heft()\n}",
+            true,
+        ),
+        (
+            "bag",
+            "fn of() -> Int64 {\n    let b: Bag = Bag { n: 3 }\n    return b.heft()\n}",
+            false,
+        ),
+        (
+            "index",
+            "fn of(xs: Array<Box>) -> Int64 {\n    return xs[0].heft()\n}",
+            false,
+        ),
+    ];
+    let wrong = "std/sized.vyrn:17:13: `wrong` declared Bool but initializer is Int64\n";
+    builds_beside_sized("std-keyed-reach", module, "Box, Bag, Sized", &roots, wrong);
+}
+
+/// A union's impl member is reached by the union and by each of its cases, and
+/// by no other type.
+#[test]
+fn a_unions_impl_member_is_reached_by_it_and_its_cases() {
+    let module = "export protocol Sized {\n    fn heft(read self) -> Int64\n}\n\n\
+        export type Box = { export n: Int64 }\n\nexport type Dot = {}\n\n\
+        export type Ring = { export r: Int64 }\n\nexport type Shape = Dot | Ring\n\n\
+        impl Sized for Box {\n    fn heft(read self) -> Int64 {\n        return self.n\n    }\n}\n\n\
+        impl Sized for Shape {\n    fn heft(read self) -> Int64 {\n        let wrong: Bool = 5\n        return 1\n    }\n}\n";
+    let roots = [
+        (
+            "other",
+            "fn of(b: Box) -> Int64 {\n    return b.heft()\n}",
+            true,
+        ),
+        (
+            "whole",
+            "fn of(s: Shape) -> Int64 {\n    return s.heft()\n}",
+            false,
+        ),
+        (
+            "case",
+            "fn of(r: Ring) -> Int64 {\n    return r.heft()\n}",
+            false,
+        ),
+    ];
+    let wrong = "std/sized.vyrn:21:13: `wrong` declared Bool but initializer is Int64\n";
+    let names = "Box, Dot, Ring, Shape, Sized";
+    builds_beside_sized("std-union-reach", module, names, &roots, wrong);
 }
 
 /// A std impl of a protocol the language calls unspelled is read whole: a root
@@ -4269,7 +4315,7 @@ fn equality_of_two_instances_of_a_generic_impl_eq_is_refused() {
                fn main() -> Int64 {\n    let a = Box { v: 1 }\n    let b = Box { v: \"x\" }\n    if a == b {\n        return 1\n    }\n    return 0\n}\n";
     assert_eq!(
         refused_src("generic-eq-instances", src),
-        "main.vyrn:12:8: `==`/`!=` needs matching scalar operands, or a type with `impl Eq`, found { v: Int64 } and { v: String }\n"
+        "main.vyrn:12:8: `==`/`!=` needs matching scalar operands, or a type with `impl Eq`, found Box<Int64> and Box<String>\n"
     );
 }
 
@@ -4279,7 +4325,7 @@ fn a_map_keyed_by_a_parameter_without_a_hashable_bound_is_refused() {
                fn main() -> Int64 {\n    return 0\n}\n";
     assert_eq!(
         refused_src("map-key-unbounded", src),
-        "main.vyrn:1:0: a `Map` key is `String`, `Int64`, a parameter bounded by `Hashable`, or a record or enum with `impl Hashable`, found `K`\n"
+        "main.vyrn:1:0: a `Map` key is `String`, `Int64`, a parameter bounded by `Hashable`, or a record or union with `impl Hashable`, found `K`\n"
     );
 }
 

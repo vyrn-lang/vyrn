@@ -1,4 +1,4 @@
-// Accepted, the call stack was exhausted: a record's release recurses as an enum's does.
+// Accepted, the call stack was exhausted: a record's release recurses as a union's does.
 type R = { s: String }
 
 impl Owned for R {

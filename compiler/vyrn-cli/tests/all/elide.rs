@@ -3942,7 +3942,7 @@ fn main() -> Int64 {
     ),
     // Every arm of a `return match` is a return.
     (
-        r#"type K = enum { Zero, More }
+        r#"type Zero = {} type More = {} type K = Zero | More
 fn pick(i: Int64, k: K) -> Int64 {
     return match k {
         Zero => i,

@@ -188,7 +188,7 @@ import { print } from \"std/io\"\n";
 /// keyword off the message.
 #[test]
 fn match_exhaustiveness_pinned_to_match_keyword() {
-    let src = "type T = enum { A(Int64), B }
+    let src = "type A = { value: Int64 } type B = {} type T = A | B
 fn f(x: T) -> Int64 {
     let r = match x {
         A(n) => n,

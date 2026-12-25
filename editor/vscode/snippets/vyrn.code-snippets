@@ -24,15 +24,14 @@
     ],
     "description": "A record type"
   },
-  "type (enum)": {
-    "prefix": "type enum",
+  "type (union)": {
+    "prefix": "type union",
     "body": [
-      "type ${1:Name} = enum {",
-      "    ${2:Variant},",
-      "    ${0:Other},",
-      "}"
+      "type ${2:First} = { ${3:value}: ${4:Int64} }",
+      "type ${5:Second} = {}",
+      "type ${1:Name} = ${2:First} | ${5:Second}"
     ],
-    "description": "An enum / sum type"
+    "description": "A union of record types"
   },
   "protocol": {
     "prefix": "protocol",

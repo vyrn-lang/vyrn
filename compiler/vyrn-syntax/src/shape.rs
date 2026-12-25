@@ -2,7 +2,7 @@
 //!
 //! A label is a field. A rule with no label is a choice of rule references when each
 //! alternative holds one, and that reference when it holds one. Any other rule keeps
-//! its span alone. A `climb` rule is an enum of its operand and a binary node. A
+//! its span alone. A `climb` rule is a union of its operand and a binary node. A
 //! lexical rule's value is its text and its span, and a label on an `embed` holds the
 //! tree of its island.
 
@@ -18,12 +18,12 @@ pub(crate) enum Shape {
     Lexical,
     /// A record of these fields, and its span.
     Record(Vec<Field>),
-    /// An enum with one variant per alternative that can match; an alternative that
+    /// A union with one record per alternative that can match; an alternative that
     /// only refuses has none.
     Choice(Vec<Option<String>>),
     /// The rule's one reference: no type of its own.
     Same(RuleId),
-    /// An enum of this operand and a binary node.
+    /// A union of this operand and a binary node.
     Climb(RuleId),
 }
 

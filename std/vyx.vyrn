@@ -478,32 +478,32 @@ fn vyxErrsSay(errs: Array<VyxErr>, text: String) -> Bool {
 /// the wrong count does not compile.
 fn vyxSay(row: vx.Row) -> String {
     return match row {
-        AttrName => say.tAttrName__En(),
-        AttrUnquoted => say.tAttrUnquoted__En(),
-        CssNested => say.tCssNested__En(),
-        CssStray => say.tCssStray__En(),
-        CssUnclosed => say.tCssUnclosed__En(),
-        ElemUnclosed(tag) => say.tElemUnclosed__En(tag),
-        ElseIfOrphan => say.tElseIfOrphan__En(),
-        ElseOrphan => say.tElseOrphan__En(),
-        Expected(token) => say.tExpected__En(token),
-        InterpEmpty => say.tInterpEmpty__En(),
-        InterpUnclosed => say.tInterpUnclosed__En(),
-        ManyRoots => say.tManyRoots__En(),
-        NoElement => say.tNoElement__En(),
-        NoTag => say.tNoTag__En(),
-        NoTemplate => say.tNoTemplate__En(),
-        ScriptUnclosed => say.tScriptUnclosed__En(),
-        StrayClose(tag) => say.tStrayClose__En(tag),
-        StyleStray => say.tStyleStray__En(),
-        StyleUnclosed => say.tStyleUnclosed__En(),
-        TagMismatch(tag, close) => say.tTagMismatch__En(tag, close),
-        TagUnclosed => say.tTagUnclosed__En(),
-        TemplateUnclosed => say.tTemplateUnclosed__En(),
-        VforEmpty => say.tVforEmpty__En(),
-        VforNoIn => say.tVforNoIn__En(),
-        VforNoKey => say.tVforNoKey__En(),
-        VforRunsIn => say.tVforRunsIn__En(),
+        vx.AttrName => say.tAttrName__En(),
+        vx.AttrUnquoted => say.tAttrUnquoted__En(),
+        vx.CssNested => say.tCssNested__En(),
+        vx.CssStray => say.tCssStray__En(),
+        vx.CssUnclosed => say.tCssUnclosed__En(),
+        vx.ElemUnclosed(tag) => say.tElemUnclosed__En(tag),
+        vx.ElseIfOrphan => say.tElseIfOrphan__En(),
+        vx.ElseOrphan => say.tElseOrphan__En(),
+        vx.Expected(token) => say.tExpected__En(token),
+        vx.InterpEmpty => say.tInterpEmpty__En(),
+        vx.InterpUnclosed => say.tInterpUnclosed__En(),
+        vx.ManyRoots => say.tManyRoots__En(),
+        vx.NoElement => say.tNoElement__En(),
+        vx.NoTag => say.tNoTag__En(),
+        vx.NoTemplate => say.tNoTemplate__En(),
+        vx.ScriptUnclosed => say.tScriptUnclosed__En(),
+        vx.StrayClose(tag) => say.tStrayClose__En(tag),
+        vx.StyleStray => say.tStyleStray__En(),
+        vx.StyleUnclosed => say.tStyleUnclosed__En(),
+        vx.TagMismatch(tag, close) => say.tTagMismatch__En(tag, close),
+        vx.TagUnclosed => say.tTagUnclosed__En(),
+        vx.TemplateUnclosed => say.tTemplateUnclosed__En(),
+        vx.VforEmpty => say.tVforEmpty__En(),
+        vx.VforNoIn => say.tVforNoIn__En(),
+        vx.VforNoKey => say.tVforNoKey__En(),
+        vx.VforRunsIn => say.tVforRunsIn__En(),
     }
 }
 
@@ -595,7 +595,7 @@ fn vyxHasTemplatePart(o: vx.VyxOutline) -> Bool {
 /// no close tag, or under another name.
 fn vyxCloseFault(nodes: Array<vx.VyxNode>, src: VyxSource) -> Option<VyxErr> {
     for n in nodes {
-        if let VyxNodeVyxElem(e) = n {
+        if let vx.VyxNodeVyxElem(e) = n {
             if let Some(kids) = e.body {
                 let inner = vyxCloseFault(kids.nodes, src)
                 if let Some(fault) = inner {
@@ -605,11 +605,11 @@ fn vyxCloseFault(nodes: Array<vx.VyxNode>, src: VyxSource) -> Option<VyxErr> {
                 match kids.close {
                     Some(c) => {
                         if c.name.text != e.tag.text {
-                            return Some(vyxRow(src.path, line, TagMismatch(e.tag.text.copy(), c.name.text.copy())))
+                            return Some(vyxRow(src.path, line, vx.TagMismatch(e.tag.text.copy(), c.name.text.copy())))
                         }
                     }
                     None => {
-                        return Some(vyxRow(src.path, line, ElemUnclosed(e.tag.text.copy())))
+                        return Some(vyxRow(src.path, line, vx.ElemUnclosed(e.tag.text.copy())))
                     }
                 }
             }
@@ -668,15 +668,15 @@ gen fn vyxParseForHead(header: String, srcFile: String, line: Int64) -> VyxForHd
         i = i + 1
     }
     if i + 1 >= ba.length || ba[i] != 'i' || ba[i + 1] != 'n' {
-        return VyxForHdr { var: "", iter: "", iterAt: 0, errs: [vyxRow(srcFile, line, VforNoIn)] }
+        return VyxForHdr { var: "", iter: "", iterAt: 0, errs: [vyxRow(srcFile, line, vx.VforNoIn)] }
     }
     if i + 2 < ba.length && vyxIsWs(ba[i + 2]) == false {
-        return VyxForHdr { var: "", iter: "", iterAt: 0, errs: [vyxRow(srcFile, line, VforRunsIn)] }
+        return VyxForHdr { var: "", iter: "", iterAt: 0, errs: [vyxRow(srcFile, line, vx.VforRunsIn)] }
     }
     let iterAt = vyxSkipWs(ba, i + 2, ba.length)
     let iter = vyxSlice(ba, i + 2, ba.length).trim()
     if varName.byteLength == 0 || iter.byteLength == 0 {
-        return VyxForHdr { var: varName, iter: iter, iterAt: iterAt, errs: [vyxRow(srcFile, line, VforEmpty)] }
+        return VyxForHdr { var: varName, iter: iter, iterAt: iterAt, errs: [vyxRow(srcFile, line, vx.VforEmpty)] }
     }
     return VyxForHdr { var: varName, iter: iter, iterAt: iterAt, errs: [] }
 }
@@ -754,7 +754,7 @@ gen fn vyxProcessElem(e: vx.VyxElem, src: VyxSource, inComp: Bool) -> VyxOne {
     if vfor.found {
         let key = vyxDir(src.bytes, e.attrs, "key")
         if key.found == false {
-            errs.push(vyxRow(src.path, line, VforNoKey))
+            errs.push(vyxRow(src.path, line, vx.VforNoKey))
         }
         let h = vyxParseForHead(vfor.value, src.path, vfor.line)
         errs = vyxCat(errs, h.errs)
@@ -769,9 +769,9 @@ gen fn vyxProcessElem(e: vx.VyxElem, src: VyxSource, inComp: Bool) -> VyxOne {
 /// Whether `n` ends an open `v-if` chain: whitespace and a chained directive do not.
 fn vyxEndsChain(n: vx.VyxNode, ba: Array<UInt8>) -> Bool {
     return match n {
-        VyxNodeVyxText(t) => t.value.text.trimAscii().byteLength > 0,
-        VyxNodeVyxInterp(x) => true,
-        VyxNodeVyxElem(e) => vyxDir(ba, e.attrs, "v-if").found || (vyxDir(ba, e.attrs, "v-else-if").found == false && vyxDir(ba, e.attrs, "v-else").found == false),
+        vx.VyxNodeVyxText(t) => t.value.text.trimAscii().byteLength > 0,
+        vx.VyxNodeVyxInterp(x) => true,
+        vx.VyxNodeVyxElem(e) => vyxDir(ba, e.attrs, "v-if").found || (vyxDir(ba, e.attrs, "v-else-if").found == false && vyxDir(ba, e.attrs, "v-else").found == false),
     }
 }
 
@@ -837,20 +837,20 @@ gen fn vyxGroupNodes(nodes: Array<vx.VyxNode>, src: VyxSource, inComp: Bool) -> 
             bodies = []
         }
         match n {
-            VyxNodeVyxText(t) => {
+            vx.VyxNodeVyxText(t) => {
                 // Whitespace between branches belongs to no branch.
                 let text = vyxTextOf(t.value.text)
                 if text.byteLength > 0 && (conds.length == 0 || text.trimAscii().byteLength > 0) {
                     out.push(VNText(text))
                 }
             }
-            VyxNodeVyxInterp(x) => {
+            vx.VyxNodeVyxInterp(x) => {
                 let at = x.expr.start
                 let code = VyxSpan { text: x.expr.text.copy(), line: vyxLineAt(src.bytes, at), col: vyxColAt(src.bytes, at) }
                 vyxPairs(src.path, code, errs)
                 out.push(VNInterp(code))
             }
-            VyxNodeVyxElem(e) => {
+            vx.VyxNodeVyxElem(e) => {
                 for a in e.attrs {
                     if vyxEvt(a) || vyxDyn(a) || a.name.text.startsWith("v-") {
                         vyxPairs(src.path, vyxAttrValue(src.bytes, a), errs)
@@ -876,7 +876,7 @@ gen fn vyxGroupNodes(nodes: Array<vx.VyxNode>, src: VyxSource, inComp: Bool) -> 
                     bodies.push(VyxBody { nodes: [consume p.node] })
                 } else if chained.found {
                     if conds.length == 0 {
-                        errs.push(vyxRow(src.path, line, ElseIfOrphan))
+                        errs.push(vyxRow(src.path, line, vx.ElseIfOrphan))
                     } else {
                         conds.push(VyxSpan { text: consume chained.value, line: chained.line, col: chained.col })
                         let p = vyxProcessElem(e, src, inComp)
@@ -885,7 +885,7 @@ gen fn vyxGroupNodes(nodes: Array<vx.VyxNode>, src: VyxSource, inComp: Bool) -> 
                     }
                 } else if last.found {
                     if conds.length == 0 {
-                        errs.push(vyxRow(src.path, line, ElseOrphan))
+                        errs.push(vyxRow(src.path, line, vx.ElseOrphan))
                     } else {
                         let p = vyxProcessElem(e, src, inComp)
                         errs = vyxCat(errs, p.errs)
@@ -1488,7 +1488,7 @@ gen fn vyxTemplateOf(file: consume vx.VyxFile, source: String) -> VyxTemplate {
     if let Some(section) = consume file.template {
         return VyxTemplate { nodes: consume section.body.nodes, err: "" }
     }
-    return VyxTemplate { nodes: [], err: vyxSay(NoTemplate) }
+    return VyxTemplate { nodes: [], err: vyxSay(vx.NoTemplate) }
 }
 
 /// What is wrong with the sections of `o`, in the order a compile judges them.
@@ -1496,24 +1496,24 @@ fn vyxSectionFault(o: vx.VyxOutline, source: String, srcPath: String) -> Array<V
     let ba = bytes(source)
     if let Some(s) = o.script {
         if vyxScriptUnclosed(o) {
-            return [vyxRow(srcPath, vyxLineAt(ba, s.start), ScriptUnclosed)]
+            return [vyxRow(srcPath, vyxLineAt(ba, s.start), vx.ScriptUnclosed)]
         }
     }
     let template: Array<VyxErr> = match o.template {
-        None => [vyxRow(srcPath, 0, NoTemplate)],
-        Some(t) => if vyxTemplateUnclosed(o) { [vyxRow(srcPath, vyxLineAt(ba, t.start), TemplateUnclosed)] } else { [] },
+        None => [vyxRow(srcPath, 0, vx.NoTemplate)],
+        Some(t) => if vyxTemplateUnclosed(o) { [vyxRow(srcPath, vyxLineAt(ba, t.start), vx.TemplateUnclosed)] } else { [] },
     }
     if template.length > 0 {
         return template
     }
     if let Some(st) = o.style {
         if vyxStyleUnclosed(st) {
-            return [vyxRow(srcPath, vyxLineAt(ba, st.start), StyleUnclosed)]
+            return [vyxRow(srcPath, vyxLineAt(ba, st.start), vx.StyleUnclosed)]
         }
     }
     let stray = vyxStrayStyle(o, ba)
     if stray >= 0 {
-        return [vyxRow(srcPath, vyxLineAt(ba, stray), StyleStray)]
+        return [vyxRow(srcPath, vyxLineAt(ba, stray), vx.StyleStray)]
     }
     return []
 }
@@ -1604,10 +1604,10 @@ gen fn vyxCompileAt(source: String, compName: String, srcPath: String, kw: Strin
     // Exactly one root element; only whitespace-only text is exempt.
     let roots = vyxElementRoots(consume read.grouped.nodes)
     if roots.length == 0 {
-        return vyxCompErr(compName, fnName, srcPath, [vyxRow(srcPath, 0, NoElement)])
+        return vyxCompErr(compName, fnName, srcPath, [vyxRow(srcPath, 0, vx.NoElement)])
     }
     if roots.length > 1 {
-        return vyxCompErr(compName, fnName, srcPath, [vyxRow(srcPath, vyxRootLine(roots), ManyRoots)])
+        return vyxCompErr(compName, fnName, srcPath, [vyxRow(srcPath, vyxRootLine(roots), vx.ManyRoots)])
     }
     // A lone non-whitespace text run is no element either.
     let rootIsText = match roots[0] {
@@ -1621,7 +1621,7 @@ gen fn vyxCompileAt(source: String, compName: String, srcPath: String, kw: Strin
         VNFor(_, _, _, _, _, _) => false,
     }
     if rootIsText {
-        return vyxCompErr(compName, fnName, srcPath, [vyxRow(srcPath, 0, NoElement)])
+        return vyxCompErr(compName, fnName, srcPath, [vyxRow(srcPath, 0, vx.NoElement)])
     }
     // The root moves into the component (`VyxFlow` has no `copy`), so the slots
     // are read first.
@@ -1651,11 +1651,11 @@ gen fn vyxGroupFile(file: vx.VyxFile, src: VyxSource) -> VyxGroup {
         }
         if let Some(stray) = section.body.stray {
             let line = vyxLineAt(src.bytes, stray.start)
-            return VyxGroup { nodes: [], errs: [vyxRow(src.path, line, StrayClose(stray.name.text.copy()))] }
+            return VyxGroup { nodes: [], errs: [vyxRow(src.path, line, vx.StrayClose(stray.name.text.copy()))] }
         }
         return vyxGroupNodes(section.body.nodes, src, false)
     }
-    return VyxGroup { nodes: [], errs: [vyxRow(src.path, 0, NoTemplate)] }
+    return VyxGroup { nodes: [], errs: [vyxRow(src.path, 0, vx.NoTemplate)] }
 }
 
 /// A component's tree read from its file: the grouped template, the source its
@@ -1693,7 +1693,7 @@ gen fn vyxReadFile(file: vx.VyxFile, ba: Array<UInt8>, srcPath: String) -> VyxRe
 /// whose classes are built at run time. `vyrn_frontend::classes` warns from them.
 fn vyxClassUses(nodes: Array<vx.VyxNode>, ba: Array<UInt8>, path: String, out: modify Array<VyxClassUse>) {
     for n in nodes {
-        if let VyxNodeVyxElem(e) = n {
+        if let vx.VyxNodeVyxElem(e) = n {
             for a in e.attrs {
                 if a.name.text == "class" && vyxEvt(a) == false {
                     let v = vyxAttrValue(ba, a)
@@ -1740,8 +1740,8 @@ fn vyxScopeItems(items: Array<vx.VyxCssItem>, ba: Array<UInt8>, scope: String) -
     let mut out = ""
     for it in items {
         out = out + match it {
-            VyxCssItemVyxCssRule(r) => vyxScopeRule(r, scope),
-            VyxCssItemVyxCssAt(a) => vyxScopeAt(a, ba, scope),
+            vx.VyxCssItemVyxCssRule(r) => vyxScopeRule(r, scope),
+            vx.VyxCssItemVyxCssAt(a) => vyxScopeAt(a, ba, scope),
         } + "\n"
     }
     return out
@@ -1765,9 +1765,9 @@ fn vyxScopeAt(a: vx.VyxCssAt, ba: Array<UInt8>, scope: String) -> String {
             let mut inner = ""
             for it in b.items {
                 inner = inner + match it {
-                    VyxCssInnerVyxCssRule(r) => vyxScopeRule(r, scope),
-                    VyxCssInnerVyxCssAt(x) => vyxScopeAt(x, ba, scope),
-                    VyxCssInnerVyxCssDecl(d) => d.text.text + ";",
+                    vx.VyxCssInnerVyxCssRule(r) => vyxScopeRule(r, scope),
+                    vx.VyxCssInnerVyxCssAt(x) => vyxScopeAt(x, ba, scope),
+                    vx.VyxCssInnerVyxCssDecl(d) => d.text.text + ";",
                 } + "\n"
             }
             return "@" + a.name.text + prelude + "{\n" + inner + "}"

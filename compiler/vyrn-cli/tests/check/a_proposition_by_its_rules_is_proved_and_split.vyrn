@@ -1,18 +1,18 @@
 import { Nat, List, Zero, Succ } from "std/logic"
 
 /// `b` is `a` or a successor of a number reached from it.
-type Reach(a: Nat, b: Nat) -> Prop = enum {
+type Reach(a: Nat, b: Nat) -> Prop = {
     Here(n: Nat) where Reach(n, n),
     Next(m: Nat, n: Nat) where Reach(m, n) ==> Reach(m, Succ(n)),
 }
 
-type Even(n: Nat) -> Prop = enum { None where Even(Zero), Two(n: Nat) where Even(n) ==> Even(Succ(Succ(n))) }
+type Even(n: Nat) -> Prop = { None where Even(Zero), Two(n: Nat) where Even(n) ==> Even(Succ(Succ(n))) }
 
 /// A proposition no rule gives.
-type Never() -> Prop = enum {}
+type Never() -> Prop = {}
 
 /// A value holds `p`: over any type of the logic.
-type Has<T>(p: fn(T) -> Prop) -> Prop = enum { Here(p: fn(T) -> Prop, x: T) where p(x) ==> Has(p) }
+type Has<T>(p: fn(T) -> Prop) -> Prop = { Here(p: fn(T) -> Prop, x: T) where p(x) ==> Has(p) }
 
 theorem two(n: Nat) where Reach(n, Succ(Succ(n))) {
     apply Next

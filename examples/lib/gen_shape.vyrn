@@ -15,12 +15,12 @@ gen fn describe(nodes: Array<TypeArgNode>, i: Int64) -> String {
     if n.kind == "array" || n.kind == "option" {
         return n.kind + " of " + nodes[n.args[0]].shape.kind
     }
-    if n.kind == "enum" {
+    if n.kind == "union" {
         let mut arms: Array<String> = []
         for m in n.members {
             arms.push(m.name.copy())
         }
-        return "enum " + String.join(arms, " | ")
+        return "union " + String.join(arms, " | ")
     }
     return n.kind.copy()
 }

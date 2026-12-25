@@ -6,10 +6,26 @@ throws.
 Every program names `Result`, `Ok` and `Err` without an import. `Err` is
 tag 0 and `Ok` tag 1, the order `?`, `??` and `if let` read.
 
+## Err
+
+```vyrn
+type Err<E> = { value: E }
+```
+
+Why there is no value.
+
+## Ok
+
+```vyrn
+type Ok<T> = { value: T }
+```
+
+The value of what succeeded.
+
 ## Result
 
 ```vyrn
-type Result = enum { Err(E), Ok(T) }
+type Result<T, E> = Err<E> | Ok<T>
 ```
 
 A `T`, or an `E` that says why there is none.

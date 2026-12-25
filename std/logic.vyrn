@@ -140,19 +140,19 @@ fn agree(a: Bool, b: Bool) -> Bool {
 }
 
 /// Equality in the logic: what a claim's `a == b` states.
-type Equal<T>(a: T, b: T) -> Prop = enum { refl where Equal(a, a) }
+type Equal<T>(a: T, b: T) -> Prop = { refl where Equal(a, a) }
 
 /// What a claim's `p && q` states.
-type And(p: Prop, q: Prop) -> Prop = enum { intro where p ==> q ==> And(p, q) }
+type And(p: Prop, q: Prop) -> Prop = { intro where p ==> q ==> And(p, q) }
 
 /// What a claim's `p || q` states.
-type Or(p: Prop, q: Prop) -> Prop = enum { inl where p ==> Or(p, q), inr where q ==> Or(p, q) }
+type Or(p: Prop, q: Prop) -> Prop = { inl where p ==> Or(p, q), inr where q ==> Or(p, q) }
 
 /// The claim that holds.
-type True() -> Prop = enum { intro where True() }
+type True() -> Prop = { intro where True() }
 
 /// The claim that no rule proves.
-type False() -> Prop = enum {}
+type False() -> Prop = {}
 
 /// What a claim's `!p` states.
 fn not(p: Prop) -> Prop {

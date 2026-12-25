@@ -586,7 +586,7 @@ const ROWS: &[Row] = &[
         export: "selfReferring",
         today: Shape::Steady,
         why: "a type that reaches ITSELF is released part by part, as any type is. \
-              `type Twig = enum { Fork(String, Array<Twig>) }` has no bottom to a walk the \
+              `type Twig = Fork` over `type Fork = { name: String, kids: Array<Twig> }` has no bottom to a walk the \
               emitter expands in place, so the emitter writes one release function per type, \
               and the walk of `Array<Twig>` calls `Twig`'s again. The row is four ~900-byte \
               Strings a call in a tree, under a record that only reaches one. The depth is \
@@ -795,9 +795,9 @@ type Doc = {{ title: String, body: String }}
 
 /// A type that reaches ITSELF — `Twig` holds `Array<Twig>`, the shape
 /// `std/vyx.syntax`'s `VyxNode` and `std/graphql`'s `GqlSel` have.
-type Twig = enum {{
-    Tip(String),
-    Fork(String, Array<Twig>) }}
+type Tip = {{ value: String }}
+type Fork = {{ name: String, kids: Array<Twig> }}
+type Twig = Tip | Fork
 
 /// A record that merely REACHES the self-referring type.
 type Bough = {{ root: Twig, label: String }}
@@ -1914,9 +1914,9 @@ fn a_method_call_passes_its_argument_as_the_dispatched_impl_declares() {
 // riding in a payload word. Each store below displaced a value whose heap
 // the store's shallow snapshot never reached (record `m7-box`).
 const DISPLACED: &str = r#"type R = { o: Option<Array<Int64>>, n: Int64 }
-type E = enum {
-    A(Array<String>),
-    B(Int64) }
+type A = { value: Array<String> }
+type B = { value: Int64 }
+type E = A | B
 
 let mut g: Option<Array<Int64>> = None
 
@@ -2015,9 +2015,9 @@ fn a_store_runs_the_declared_release_of_what_it_displaces() {
 // `consume` parameter, leaves a hole in the scrutinee, and the scrutinee's
 // release walks around it (`vyxProcessElem` in `std/vyx.vyrn`). A miss is a
 // double free, exit 134.
-const PAYLOAD_DECLS: &str = r#"type Node = enum {
-    Elem(String, Array<Int64>, Int64),
-    Text(String) }
+const PAYLOAD_DECLS: &str = r#"type Elem = { name: String, kids: Array<Int64>, at: Int64 }
+type Text = { value: String }
+type Node = Elem | Text
 
 fn sum(xs: consume Array<Int64>) -> Int64 {
     let mut t = 0
@@ -3279,7 +3279,7 @@ Option<String>|Some("abcde".copy())|match consume v { Some(s) => s.byteLength, N
         ("let w = gate(g.z.byteLength, k)?", "w", 99, Some(99)),
     ];
     let mut src = String::from(
-        "type Bx = { s: String }\ntype K = enum { Ka(String), Kb }\n\
+        "type Bx = { s: String }\ntype Ka = { value: String } type Kb = {} type K = Ka | Kb\n\
          fn gate(z: Int64, k: Int64) -> Option<Int64> {\nif z == k { return None }\nreturn Some(z)\n}\n",
     );
     let (mut main, mut want, mut i) = (String::new(), String::new(), 0);
@@ -3381,7 +3381,7 @@ fn array_clear_append_and_copy_from_release_and_copy_their_elements() {
 /// the other, a binding, an assignment, a `?`, and a turn of a loop. The rows of a
 /// returned `if` had one key, so each branch ran the releases the other owed.
 const MOVED_IN_SOME_BRANCHES: &str = r#"type R = { a: String, b: String, c: String }
-type E = enum { One(String), Two(String, String), Zero }
+type One = { value: String } type Two = { first: String, second: String } type Zero = {} type E = One | Two | Zero
 fn e(c: Int64, x: String) -> E {
     let s = x + "!"
     let t = x + "?"

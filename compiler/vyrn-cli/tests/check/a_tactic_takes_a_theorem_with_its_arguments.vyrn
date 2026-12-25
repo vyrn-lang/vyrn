@@ -7,7 +7,7 @@ import { Semiring } from "std/arith"
 import { lengthOf, snoc } from "std/seqmodel"
 import * as seq from "std/seqmodel"
 
-type Reach(a: Nat, b: Nat) -> Prop = enum {
+type Reach(a: Nat, b: Nat) -> Prop = {
     Here(n: Nat) where Reach(n, n),
     Next(a: Nat, b: Nat) where Reach(a, b) ==> Reach(a, Succ(b)),
 }

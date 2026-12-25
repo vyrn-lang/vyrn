@@ -71,8 +71,8 @@ pub enum Wire {
     /// `{"7": 1}`. The decoder accepts canonical text only.
     MapI(Type),
     Record(Vec<Field>),
-    /// A sum type in external tagging, `Result<T, E>` included.
-    Enum(Vec<EnumVariant>),
+    /// `Result<T, E>`: `{"Ok":..}` or `{"Err":..}`. Carries `T` and `E`.
+    Result(Type, Type),
     /// A union of records, its members in the order written, and the field
     /// whose value names the member ([`crate::types::tag_field`]). With one, a
     /// value is its record; else it is `{"Circle":{..}}`, and `"Circle"` for a
@@ -99,7 +99,7 @@ pub fn wire(ty: &Type, types: &dyn Decls, decode: bool) -> Result<Wire, Type> {
         };
     }
     // A nested `Option` has no wire form: a double `null` has two readings. An
-    // `Option` of a payload enum does: a payload enum is never `null`.
+    // `Option` of a `Result` or a union does: neither is ever `null`.
     if let Some(inner) = crate::types::option_payload(ty) {
         if crate::types::option_payload(&crate::types::resolve(inner, types)).is_some() {
             return Err(ty.clone());
@@ -107,23 +107,12 @@ pub fn wire(ty: &Type, types: &dyn Decls, decode: bool) -> Result<Wire, Type> {
     }
     let r = crate::types::resolve(ty, types);
     // `resolve` answers `Enum` for both built-in sums, which keep their own wire
-    // forms: an `Option` is `null` or the value, and a `Result` lists `Ok` first,
-    // because a wire tag is a name, not an index.
+    // forms: an `Option` is `null` or the value, and a `Result` names its case.
     if let Some(inner) = crate::types::option_payload(&r) {
         return Ok(Wire::Option(inner.clone()));
     }
     if let Some((t, e)) = crate::types::result_payloads(&r) {
-        let sum = crate::sums::result();
-        return Ok(Wire::Enum(vec![
-            EnumVariant {
-                name: sum.success().to_string(),
-                payload: vec![t.clone()],
-            },
-            EnumVariant {
-                name: sum.failure().to_string(),
-                payload: vec![e.clone()],
-            },
-        ]));
+        return Ok(Wire::Result(t.clone(), e.clone()));
     }
     if let Some(ms) = crate::types::written_cases(ty, types) {
         let tag = crate::types::tag_field(&ms, types);
@@ -155,7 +144,6 @@ pub fn wire(ty: &Type, types: &dyn Decls, decode: bool) -> Result<Wire, Type> {
             }
         }
         Type::Record(fields) => Ok(Wire::Record(fields)),
-        Type::Enum(vs) => Ok(Wire::Enum(vs)),
         // Everything else has no wire form: the vectors, `Ref`, `Task`, `Stream`,
         // `SmallArray`, `Template`, `Logger`, `Fn`, `Param`, `Unit`, `Never`,
         // `Err`, and an unresolved name. An `Array<T, N>` decodes to none.
@@ -215,17 +203,14 @@ pub fn constant(e: &Expr, ty: &Type, types: &dyn Decls) -> Option<String> {
             _ => None,
         },
         Wire::Record(fields) => record(e, &fields, types),
-        Wire::Enum(vs) => {
-            let (name, args) = built(e)?;
-            let v = (vs.iter()).find(|v| v.name == name && v.payload.len() == args.len())?;
-            let name = written_variant(&v.name);
-            let mut xs = (args.iter().zip(&v.payload)).map(|(x, ty)| constant(x, ty, types));
-            let payload = list(&mut xs)?;
-            Some(match args.len() {
-                0 => quoted(name),
-                1 => object(name, payload),
-                _ => object(name, format!("[{payload}]")),
-            })
+        Wire::Result(ok, err) => {
+            let sum = crate::sums::result();
+            let (name, x, ty) = match built(e)? {
+                (n, [x]) if n == sum.success() => (n, x, ok),
+                (n, [x]) if n == sum.failure() => (n, x, err),
+                _ => return None,
+            };
+            Some(object(name, constant(x, &ty, types)?))
         }
         Wire::Cases(ms, tag) => {
             let name = match e {
@@ -327,8 +312,8 @@ pub fn decodable(ty: &Type, types: &dyn Decls) -> Result<(), String> {
 
 /// The gate, as a walk over [`Wire`]: it asks only whether every leaf has a
 /// wire form. The diagnostic stays here: a refusal names the user's spelling,
-/// so a named type re-badges a structural refusal, and an enum payload names
-/// its variant.
+/// so a named type re-badges a structural refusal, and a `Result`'s payload names
+/// its case.
 fn codable(
     ty: &Type,
     types: &dyn Decls,
@@ -347,17 +332,15 @@ fn codable(
         if seen.iter().any(|s| s == n) {
             return Ok(()); // break the cycle
         }
-        let Some(d) = types.decl(n) else {
+        if types.decl(n).is_none() {
             return Err(n.to_string());
-        };
+        }
         seen.push(n.to_string());
         let r = codable_wire(ty, &display, types, decode, seen);
         seen.pop();
         // Keep the variant or the member that a sum's refusal names; re-badge any
         // other refusal with the user's name.
-        let payload = |vs: &[EnumVariant]| vs.iter().any(|v| !v.payload.is_empty());
-        let sum = |d| crate::types::declared_variants(d).is_some_and(payload);
-        return r.map_err(|e| match crate::types::is_union(ty, types) || sum(d) {
+        return r.map_err(|e| match crate::types::is_union(ty, types) {
             true => e,
             false => n.to_string(),
         });
@@ -403,9 +386,14 @@ fn codable_wire(
             }
             Ok(())
         }
-        // A payload enum is codable when every payload is; the refusal
-        // names the variant (`Task<Int64> (payload of variant `Boxed`)`).
-        Ok(Wire::Enum(vs)) => enum_codable(&vs, types, decode, seen),
+        // The refusal names the case (`Task<Int64> (payload of variant `Ok`)`).
+        Ok(Wire::Result(ok, err)) => {
+            let sum = crate::sums::result();
+            for (case, p) in [(sum.success(), ok), (sum.failure(), err)] {
+                codable(&p, types, decode, seen).map_err(|_| payload_offender(&p, case))?;
+            }
+            Ok(())
+        }
         Ok(Wire::Cases(ms, _)) => {
             for m in &ms {
                 codable(m, types, decode, seen)?;
@@ -424,26 +412,9 @@ fn is_validation(ty: &Type) -> bool {
     }
 }
 
-/// Checks every variant's payloads; the error names the first offending
-/// variant and payload type.
-fn enum_codable(
-    vs: &[EnumVariant],
-    types: &dyn Decls,
-    decode: bool,
-    seen: &mut Vec<String>,
-) -> Result<(), String> {
-    for v in vs {
-        for p in &v.payload {
-            codable(p, types, decode, seen)
-                .map_err(|_| enum_payload_offender(p, crate::ast::written_variant(&v.name)))?;
-        }
-    }
-    Ok(())
-}
-
-/// Returns the refusal for a non-codable enum payload:
+/// Returns the refusal for a non-codable payload of a `Result`:
 /// `<type> (payload of variant `Name`)`.
-fn enum_payload_offender(p: &Type, variant: &str) -> String {
+fn payload_offender(p: &Type, variant: &str) -> String {
     format!("{} (payload of variant `{}`)", type_display(p), variant)
 }
 
@@ -519,7 +490,6 @@ mod tests {
             module: None,
             doc: None,
             type_params: params.into_iter().map(TypeParam::ty).collect(),
-            is_enum: matches!(base, Type::Enum(_)),
             base,
             predicate: None,
             members: Vec::new(),
@@ -670,7 +640,6 @@ mod tests {
                 doc: None,
                 type_params: Vec::new(),
                 base: Type::option(Type::Int),
-                is_enum: false,
                 predicate: None,
                 members: Vec::new(),
                 annotations: Vec::new(),
@@ -712,7 +681,6 @@ mod tests {
                     name: "next".into(),
                     ty: Type::array(Type::Named("L".into())),
                 }]),
-                is_enum: false,
                 predicate: None,
                 members: Vec::new(),
                 annotations: Vec::new(),

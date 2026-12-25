@@ -125,7 +125,6 @@ fn symbols_sections() -> Vec<Section> {
         sec("struct DocExport", Job),
         sec("enum SemKind", Job),
         sec("fn is_macro_builtin", Job),
-        sec("fn is_constructor_builtin", Job),
         sec("struct InlayHint", Job),
         sec("struct RefRange", Job),
         sec("fn classify_token", Job),

@@ -158,7 +158,6 @@ fn refinement(name: String, base: Type, predicate: Option<Expr>, members: Vec<Ty
         doc: None,
         type_params: Vec::new(),
         base,
-        is_enum: false,
         predicate,
         members,
         annotations: Vec::new(),
@@ -2151,9 +2150,6 @@ fn fieldless<'d>(decls: &'d [TypeDecl], d: &'d TypeDecl) -> Option<Vec<&'d str>>
     };
     match &d.base {
         _ if !d.type_params.is_empty() => None,
-        Type::Enum(vs) if d.is_enum => (vs.iter())
-            .map(|v| v.payload.is_empty().then_some(v.name.as_str()))
-            .collect(),
         Type::Union(ms) => ms.iter().map(empty).collect(),
         _ => None,
     }

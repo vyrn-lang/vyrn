@@ -1,0 +1,15 @@
+type Dot = {}
+
+type Ring = { r: Int64 }
+
+type Shape = Dot | Ring
+
+fn main() -> Int64 {
+    let a: Shape = Dot
+    let b: Shape = Ring(1)
+    let r = Ring(2)
+    let same = a == b
+    let less = r < r
+    let sum = r + r
+    return 0
+}
