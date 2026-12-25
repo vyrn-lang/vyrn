@@ -381,6 +381,9 @@ fn strongest(mut invs: Vec<crate::model::Invariant>) -> Vec<crate::model::Invari
         let others = || {
             (0..invs.len())
                 .filter(|&j| j != at && kept[j])
+                // An array with no element holds every element bound, so
+                // those bounds say nothing of the fields alone.
+                .filter(|&j| elem(&invs[at]) || !elem(&invs[j]))
                 .map(|j| &invs[j])
         };
         let implied = others().any(|o| {

@@ -1184,3 +1184,57 @@ fn an_append_of_nothing_adds_no_element() {
         .expect("the function has a verdict");
     assert_eq!(world.whole(v.id), None);
 }
+
+const TRAY: &str = "type Tray = { slots: Array<Int64> }
+
+fn order(n: Int64 where value >= 1) -> Array<Int64> {
+    let mut out: Array<Int64> = []
+    let mut i = 0
+    while i < n {
+        out.push(i)
+        i = i + 1
+    }
+    return out
+}
+
+fn swapped(t: consume Tray) -> Tray {
+    let mut a = t
+    let mut i = 0
+    let mut j = a.slots[0]
+    while i < j {
+        let v = a.slots[i]
+        a.slots[i] = a.slots[j]
+        a.slots[j] = v
+        i = i + 1
+        j = j - 1
+    }
+    return a
+}
+
+fn settles(p: consume Array<Int64>) -> Int64 {
+    let mut a = Tray { slots: p }
+    let mut n = 0
+    while a.slots[0] != 0 && n < 9 {
+        a = swapped(a)
+        n = n + 1
+    }
+    return n
+}
+
+fn main() -> Int64 {
+    let p = order(4)
+    return p[0] + settles(consume p)
+}
+";
+
+/// That each element of a field lies in the field's array says nothing of
+/// how many it has, so a record's facts keep that the array is not empty.
+#[test]
+fn a_records_element_range_leaves_its_length_bound_standing() {
+    proves_whole(TRAY, "tray.vyrn", &[("swapped", 5), ("settles", 1)]);
+    let empty = edited(TRAY, "swapped(a)", "swapped(Tray { slots: [] })");
+    assert_eq!(
+        shows(TRAY, "settles", &[TRAY, &empty]),
+        [Some(true), Some(false)]
+    );
+}
