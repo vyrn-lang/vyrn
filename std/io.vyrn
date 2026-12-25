@@ -1,4 +1,4 @@
-/// Standard output and standard error.
+/// Standard output and standard error: `print` and `printError` write a value and a newline.
 
 /// Writes `x` and a newline to standard output: a number, a `Bool`, a
 /// `String`, or a value whose type has `impl Show`. The machine renders it by
