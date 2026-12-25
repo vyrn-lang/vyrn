@@ -1197,6 +1197,9 @@ examples/recordunions.vyrn	upTo	yes	no, its effect set is alloc
 examples/recordunions.vyrn	show	yes	no, its effect set is alloc
 examples/recordunions.vyrn	widen	yes	no, its effect set is alloc
 examples/recordunions.vyrn	pins	yes	no, its effect set is alloc
+examples/recordunions.vyrn	either	yes	no, its effect set is alloc
+examples/recordunions.vyrn	pinElse	yes	no, its effect set is alloc
+examples/recordunions.vyrn	pinOr	yes	no, its effect set is alloc
 examples/recordunions.vyrn	main	no, it calls `derive$json$jsonEncoders$t4b01abd665fdb523`, which is not trap-free	no, its effect set is alloc, write-output, trap
 examples/recordunions.vyrn	Shape.named	yes	no, its effect set is alloc
 examples/recordunions.vyrn	Shape.eq	yes	no, `self` is Shape, not an integer, Bool or a read array of one

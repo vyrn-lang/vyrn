@@ -1,0 +1,3 @@
+a_union_that_names_itself_is_refused.vyrn:8:0: `Loop` cannot be a member of this union: the members are declared records with different names, or scalar refinement types, or unions of them
+a_union_that_names_itself_is_refused.vyrn:10:0: `Ping` cannot be a member of this union: the members are declared records with different names, or scalar refinement types, or unions of them
+a_union_that_names_itself_is_refused.vyrn:12:0: `Pong` cannot be a member of this union: the members are declared records with different names, or scalar refinement types, or unions of them
