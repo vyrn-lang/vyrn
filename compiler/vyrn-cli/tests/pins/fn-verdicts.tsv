@@ -750,6 +750,8 @@ examples/length.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/length.vyrn	Window.length	yes	no, `self` is Window, not an integer, Bool or a read array of one
 examples/length.vyrn	Bag.length	yes	no, `self` is Bag<Int64>, not an integer, Bool or a read array of one
 examples/lib/area_spelling.vyrn	Area__Pt__area	yes	no, `p` is Pt, not an integer, Bool or a read array of one
+examples/lib/bands.vyrn	band	yes	no, the value of line 11 is Band, not an integer, Bool or a read array of one
+examples/lib/bands.vyrn	across	yes	no, `b` is Band, not an integer, Bool or a read array of one
 examples/lib/gen_palette.vyrn	palette	yes	no, its effect set is alloc, fs-read, fs-list, gen-only
 examples/lib/gen_projection_site.vyrn	d1	yes	no, its effect set is write-output
 examples/lib/gen_projection_site.vyrn	probe	yes	no, `q` is Q, not an integer, Bool or a read array of one
@@ -771,6 +773,7 @@ examples/lib/greet_cat.vyrn	Pet.speak	yes	no, `self` is Pet, not an integer, Boo
 examples/lib/greet_dog.vyrn	dogSays	yes	no, its effect set is alloc
 examples/lib/greet_dog.vyrn	Pet.greet	yes	no, `self` is Pet, not an integer, Bool or a read array of one
 examples/lib/greet_dog.vyrn	Pet.speak	yes	no, `self` is Pet, not an integer, Bool or a read array of one
+examples/lib/marks.vyrn	bigger	yes	no, its effect set is alloc
 examples/lib/mathutil.vyrn	scale	yes	yes, emulated Int64
 examples/lib/mathutil.vyrn	double	yes	yes, emulated Int64
 examples/lib/mathutil.vyrn	where$pPercent	yes	yes, emulated Int64
@@ -1717,6 +1720,13 @@ examples/unionfindtested.vyrn	forest	yes	no, its effect set is alloc
 examples/unionfindtested.vyrn	find	yes	no, `f` is Forest, not an integer, Bool or a read array of one
 examples/unionfindtested.vyrn	union	yes	no, `f` is Forest, not an integer, Bool or a read array of one
 examples/unionfindtested.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/unionmembers.vyrn	greet	yes	no, its effect set is alloc
+examples/unionmembers.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/unionmembers.vyrn	Mark.shown	yes	no, its effect set is alloc
+examples/unionmembers.vyrn	Maybe.count	yes	no, `self` is Maybe<Int64>, not an integer, Bool or a read array of one
+examples/unionmembers.vyrn	Maybe.orElse	yes	no, `self` is Maybe<String>, not an integer, Bool or a read array of one
+examples/unionmembers.vyrn	weight	yes	no, the value of line 63 is Endian, not an integer, Bool or a read array of one
+examples/unionmembers.vyrn	width	yes	no, `c` is Codec<Big>, not an integer, Bool or a read array of one
 examples/unions.vyrn	pick	yes	yes, emulated Int64
 examples/unions.vyrn	widen	yes	yes, emulated Int64
 examples/unions.vyrn	checked	no, it keeps a where rule check	no, it is not trap-free
