@@ -856,10 +856,14 @@ local is typed and no import is linked, so completion after a `.` analyses the
 line with a placeholder member name, and signature help on an open call
 analyses the line with the call closed. The editor underlines each diagnostic
 `play_check` returns, its own span or, without a column, its line's text, and
-shows its sentence on hover. `play_tokens` and `play_check` take the tab's kind
-with its text: a `.vyrn`, `.vyx` or `.von` tab is Vyrn, a `.syntax` tab is checked by
-`vyrn_syntax::load` and coloured by `vyrn_syntax::colour` reading it with
-`syntax.syntax`, and a tab of any other kind is neither. Run runs a Vyrn tab only.
+shows its sentence on hover. `play_files` says what each tab of the project is:
+its kind, the name of its language and its icon. The last `languages` entry of
+the nearest `vyrn.json` that names the tab decides, as for the compiler, else
+the extensions `editor/vscode/package.json` registers. A `vyrn` tab is checked
+and run as Vyrn, a `syntax` tab is checked by `vyrn_syntax::load` and coloured by
+`vyrn_syntax::colour` reading it with `syntax.syntax`, and a tab of any other
+language, or of none, is neither. `play_tokens` and `play_check` take the kind
+with the text, so the page holds no list of kinds.
 The module runs off the page's thread. `site/public/play-compiler.js` compiles
 it once per page and shares two workers (`play-worker.js`) between the page's
 editors: one answers the colours and the cursor, one checks and compiles, so a
@@ -882,10 +886,14 @@ generator whose module calls `moduleInterface`, `moduleCode`, `contractOf` or
 `codeAt` fails with a sentence naming the call, unless the lowering refuses its
 program, which is then what the page shows.
 A diagnostic in another tab names its file.
-A `languages` entry of a tab's nearest `vyrn.json` may name `"icon"`, a path to an
-svg relative to that manifest; the tab and its explorer row show it in the text
-colour, for the last entry whose glob matches, as the compiler reads the entries.
-The compiler ignores the key.
+A `languages` entry may name `"icon"`, a path to an svg relative to its manifest;
+the tab and its explorer row show it in the text colour.
+
+The templates are data: `site/play/templates.json` lists them in order, and each
+one's folder holds its files, `main.vyrn` among them, and the lines of its
+standard input in `stdin.txt`. A template of one file opens as a file, a larger
+one as a folder. Every one is a corpus root, and
+`site/test/playtemplates.test.mjs` compiles each with `play.wasm`.
 
 It is outside the workspace, and the build must run from its own directory,
 because `.cargo/config.toml` there sets the linker's stack size:
