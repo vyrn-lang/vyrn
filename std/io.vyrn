@@ -1,6 +1,10 @@
-/// Standard output: `print` writes a value and a newline to it.
+/// Standard output and standard error: `print` and `printError` write a value and a newline.
 
 /// Writes `x` and a newline to standard output: a number, a `Bool`, a
 /// `String`, or a value whose type has `impl Show`. The machine renders it by
 /// the argument's type.
 export intrinsic fn print<T: Show>(x: T) effects writeOutput
+
+/// Writes `line` and a newline to standard error, where a program that prints a
+/// result says everything else.
+export intrinsic fn printError(line: String) effects writeOutput

@@ -171,7 +171,12 @@ fn emit_gen_connect_server_shows_the_router_and_dispatchers() {
         src.contains("fn connectDispatchGetUser(body: String) -> Response"),
         "{src}"
     );
-    assert!(src.contains("Valid(input) => Response { status: 200, contentType: \"application/json\", body: toJson(getUser(input)), vary: \"\", headers: [:] }"), "{src}");
+    assert!(
+        src.contains(
+            "Valid(input) => Response.text(200, \"application/json\", toJson(getUser(input)))"
+        ),
+        "{src}"
+    );
     assert!(
         src.contains("Invalid(issues) => connectFail400(issues)"),
         "{src}"
@@ -187,7 +192,10 @@ fn emit_gen_connect_server_shows_the_router_and_dispatchers() {
     // A known procedure with a non-POST method is a 405, not the 501 of an
     // unknown procedure.
     assert!(src.contains("if req.method != \"POST\""), "{src}");
-    assert!(src.contains("body: \"method not allowed\""), "{src}");
+    assert!(
+        src.contains("Response.text(405, \"text/plain\", \"method not allowed\")"),
+        "{src}"
+    );
     assert!(
         src.contains("if req.path.startsWith(\"/contract.\")"),
         "unknown-proc prefix:\n{src}"

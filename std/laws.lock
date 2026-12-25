@@ -1,3 +1,8 @@
+answer	answerBegin
+answer	answerStreams
+answer	answerNext
+answer	answerEnd
+answer	serveStream
 args	cli
 args	cliOf
 args	flag
@@ -65,6 +70,8 @@ content	content
 contract	checkContract
 contract	suppliesMember
 contract	matchedMember
+cookies	cookie
+cookies	cookies
 diag	report
 diag	reportHere
 dom	every
@@ -174,13 +181,27 @@ http	PUT
 http	PATCH
 http	DELETE
 http	surface
-http	sse
+http	httpEvents
 http	event
-http	ws
+http	httpSocket
 http	mount
 http	httpInput
 http	http
 http	mountedRows
+http1	headLimit
+http1	bodyLimit
+http1	malformed
+http1	headEnd	from: value >= 0
+http1	parseHead
+http1	reason
+http1	responseBytes
+http1	streamBytes
+http1	closeFrame
+http1	pongFrame
+http1	messageFrames
+http1	part
+http1	inbound
+http1	foreign
 i18n	i18n
 i18n	catalogue
 icons	icons
@@ -199,6 +220,7 @@ int64	Int64.clz
 int64	Int64.ctz
 int64	Int64.popcount
 io	print
+io	printError
 json	copyJson
 json	copyJsonArray
 json	copyJsonFields
@@ -272,6 +294,8 @@ jsonread	admitJsonKey
 jsonread	refuseJsonDuplicate
 jsonread	skipJsonValue
 jsonread	parseJson
+live	sse
+live	ws
 log	Logger.trace
 log	Logger.debug
 log	Logger.info
@@ -345,6 +369,7 @@ mem	randomGet
 mem	fdReaddir
 mem	genRead
 mem	genFetch
+message	headerOf
 narrow	toFloat16
 narrow	toFloat16Sat
 narrow	toBFloat16
@@ -386,6 +411,13 @@ order	insertSorted	xs: sorted<O>(value)	-> sorted<O>(value)
 order	mergeSorted	a: sorted<O>(value)	b: sorted<O>(value)	-> sorted<O>(value)
 order	dedupSorted	xs: sorted<O>(value)	-> strict<O>(value)
 order	lowerBound	xs: sorted<O>(value)	-> value >= 0	-> value <= xs.length
+packed	field
+packed	packed
+packed	unpacked
+packed	noFields
+packed	fieldCount
+packed	fieldBytes
+packed	fieldText
 par	hostWorkers
 par	hostStart
 par	hostJoin
@@ -460,6 +492,7 @@ runtime	bytesOf
 runtime	strOf
 runtime	writeAll
 runtime	printStr
+runtime	printErrorV
 runtime	envGet
 runtime	envV
 runtime	nowMillis
@@ -531,6 +564,9 @@ seqmodel	boolBefore
 seqmodel	boolKey
 seqmodel	bytesBefore
 seqmodel	bytesKey
+serve	hostServe
+serve	serve
+serve	serveArgs
 simd	F32x4.lane
 simd	F32x4.replaceLane
 simd	I32x4.lane
@@ -564,6 +600,9 @@ stream	cursorSet
 stream	unfold
 stream	take
 stream	merge
+stream	keep
+stream	keptNext
+stream	keptEnd
 stream	Stream.close
 strings	validUtf8
 sum	sum
@@ -586,6 +625,8 @@ task	hostResume
 task	sleep
 task	join
 task	joinOr
+task	settled
+task	runningTask
 task	cancel
 task	both
 task	race
@@ -711,8 +752,11 @@ vyx	vyxDyn
 vyx	vyxAttrText
 vyx	vyxAttrValue
 vyx	vyxOutlineOf
+vyx	vyxIsComponent
 vyx	vyxParseScriptAt
 vyx	vyxParseTemplate
+vyx	vyxFolders
+vyx	vyxTagOf
 vyx	vyxIsIdentifier
 vyx	components
 vyx	componentsThemed

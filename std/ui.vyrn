@@ -24,6 +24,7 @@ import { el, empty, document, Html, Attr } from "std/html"
 import { checkContract, matchedMember } from "std/contract"
 import { report, reportHere, Severity } from "std/diag"
 import { join } from "std/code"
+import { Request, Response } from "std/message"
 import { Symbol, symbol, strField, symbolMapFn } from "std/symbolmap"
 import { panic, assert, assertEq } from "std/assert"
 import { readFile, listDirKinds } from "std/fs"
@@ -162,8 +163,8 @@ export to "./ui", "./vyx" fn headTitleOf(h: Head, dflt: String) -> String {
     }
 }
 
-export to "./ui" fn uiDocument(status: Int64, h: Head, dflt: String, body: Html, vary: String) -> Response {
-    return Response { status: status, contentType: "text/html", body: document(headTitleOf(h, dflt), h.root, h.nodes, body), vary: vary.copy(), headers: [:] }
+export to "./ui" fn uiDocument(status: Int64, h: Head, dflt: String, body: Html) -> Response {
+    return Response.text(status, "text/html", document(headTitleOf(h, dflt), h.root, h.nodes, body))
 }
 
 /// A page's data, produced by a deferred call. The page blocks until the data
@@ -296,7 +297,7 @@ fn uiNoView() -> Html {
 
 /// The default that makes `respond` optional. See [`uiNoView`].
 fn uiNoRespond() -> Response {
-    return Response { status: 404, contentType: "text/plain", body: "", vary: "", headers: [:] }
+    return Response.text(404, "text/plain", "")
 }
 
 // Runtime helpers the router uses to answer a soft-nav data request with
@@ -335,7 +336,7 @@ export to "./ui" fn uiErrorPayload(status: Int64, props: String) -> String {
 /// A data fetch always answers 200; the payload says what to render. `vary:
 /// "Accept"` keeps a shared cache from serving a page's JSON to a browser.
 export to "./ui" fn uiDataResponse(body: String) -> Response {
-    return Response { status: 200, contentType: "application/json", body: body.copy(), vary: "Accept", headers: [:] }
+    return Response.text(200, "application/json", body.copy()).with("Vary", "Accept")
 }
 
 /// The data response when no route matched.
@@ -1354,7 +1355,7 @@ fn uiRouteNone(o: Option<Response>) -> Bool {
     }
 }
 fn uiRouteNotFound() -> Response {
-    return uiDocument(404, noHead(), "Not Found", el("main", [], [el("h1", [], [text("404 \u{2014} Not Found")])]), "")
+    return uiDocument(404, noHead(), "Not Found", el("main", [], [el("h1", [], [text("404 \u{2014} Not Found")])]))
 }
 fn uiRouteIssue(iss: Issue) -> Html {
     return el("li", [], [text(iss.path + ": " + iss.message)])
@@ -1584,8 +1585,8 @@ gen fn uiUnderLayouts(path: Code, rest: Code, layoutIdxs: Array<Int64>) -> Code 
 /// its own sheets ([`uiVyxRuntime`]).
 gen fn uiDocResponse(p: UiPageInfo, status: Code, title: String, head: Code, body: Code, sheet: Bool) -> Code {
     let linked = if sheet { vyrn"uiVyxHead(\{head})" } else { head }
-    let vary = if uiClientRenderable(p) { "Accept" } else { "" }
-    return vyrn"uiDocument(\{status}, \{linked}, \{title}, \{body}, \{vary})"
+    let page = vyrn"uiDocument(\{status}, \{linked}, \{title}, \{body})"
+    return if uiClientRenderable(p) { vyrn"\{page}.with(\"Vary\", \"Accept\")" } else { page }
 }
 
 /// `d` must be in scope when the page has a loader.
@@ -1883,6 +1884,7 @@ gen fn uiBuildModule(call: String, pages: Array<UiPageInfo>, layouts: Array<UiCh
         import { el, text, empty, toHtmlString, Html, Attr } from "std/html"
         import { noHead, uiDocument } from "std/ui"
         import { Route, httpRoute, GET } from "std/http"
+        import { Request, Response } from "std/message"
         import { stringFromBytes } from "std/text"
 
         """
@@ -2065,7 +2067,7 @@ gen fn uiEmitRouteFn(pages: Array<UiPageInfo>, anyClientPage: Bool, sheet: Bool)
             if req.method == "GET" && req.path == "/vyx.css" {
                 let sheet = uiVyxSheet()
                 if sheet != "" {
-                    return Response { status: 200, contentType: "text/css", body: sheet, vary: "", headers: [:] }
+                    return Response.text(200, "text/css", sheet)
                 }
             }
 

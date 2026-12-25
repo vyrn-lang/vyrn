@@ -1,0 +1,14 @@
+<script>
+import { Color, Variant, Size, defaultColor, defaultSize, vyxCss } from theme("./ui.json")
+import { theme } from "std/theme"
+
+props {
+    dialog: String,
+    color: Color = defaultColor(),
+    variant: Variant = "solid",
+    size: Size = defaultSize(),
+}
+</script>
+<template>
+<Button command="show-modal" :target="dialog" aria-haspopup="dialog" :color="color" :variant="variant" :size="size"><slot/></Button>
+</template>

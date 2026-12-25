@@ -178,13 +178,14 @@ fn a_page_shadowed_by_an_earlier_group_is_a_startup_error() {
          import { mount, surface } from \"std/http\"\n\
          fn under(req: Request) -> Option<Response> { return None }\n\
          fn main() -> Int64 {\n\
-         \x20   let req = Request { method: \"GET\", path: \"/\", headers: [:], body: \"\" }\n\
+         \x20   let req = Request { method: \"GET\", path: \"/\", headers: [:], body: [] }\n\
          \x20   match mount(req, [[surface(\"/users\", under)], site.routes()], [], []) {\n\
          \x20       Some(r) => print(\"answered\"),\n\
          \x20       None => print(\"none\"),\n\
          \x20   }\n\
          \x20   return 0\n\
-         }\nimport { print } from \"std/io\"\n",
+         }\nimport { print } from \"std/io\"\n\
+        import { Request, Response } from \"std/message\"\n",
     );
     let out = vyrn()
         .arg("run")
@@ -316,21 +317,23 @@ fn string_segment_and_respond_route_end_to_end() {
         &dir.join("pages/raw/[id].vyrn"),
         "export type Params = { export id: String }\n\
          export fn respond(p: Params) -> Response {\n\
-         return Response { status: 200, contentType: \"text/plain; charset=utf-8\", body: \"raw:\" + p.id, vary: \"\", headers: [:] }\n\
-         }\n",
+         return Response.text(200, \"text/plain; charset=utf-8\", \"raw:\" + p.id)\n\
+         }\n\
+        import { Response } from \"std/message\"\n",
     );
     write(
         &dir.join("app.vyrn"),
         "import { pages } from \"std/ui\"\n\
          import { route } from pages(\"./pages\")\n\
-         fn h(path: String) -> Response { return route(Request { method: \"GET\", path: path.copy(), headers: [:], body: \"\" }) }\n\
+         fn h(path: String) -> Response { return route(Request { method: \"GET\", path: path.copy(), headers: [:], body: [] }) }\n\
          fn main() -> Int64 {\n\
          let a = h(\"/p/deadbeef\")\n\
-         print(\"P:\\{a.status}:\\{a.body.byteLength}\")\n\
+         print(\"P:\\{a.status}:\\{a.body.length}\")\n\
          let b = h(\"/raw/cafe\")\n\
-         print(\"R:\\{b.status}:\\{b.contentType}:\\{b.body}\")\n\
+         print(\"R:\\{b.status}:\\{b.contentType}:\\{b.bodyText() ?? \"\"}\")\n\
          return 0\n\
-         }\nimport { print } from \"std/io\"\n",
+         }\nimport { print } from \"std/io\"\n\
+        import { Request, Response } from \"std/message\"\n",
     );
     let out = vyrn()
         .arg("run")
@@ -364,18 +367,19 @@ fn a_string_segment_round_trips_through_the_url_boundary() {
         &dir.join("pages/t/[v].vyrn"),
         "export type Params = { export v: String }\n\
          export fn respond(p: Params) -> Response {\n\
-         return Response { status: 200, contentType: \"text/plain\", body: \"[\" + p.v + \"]\", vary: \"\", headers: [:] }\n\
-         }\n",
+         return Response.text(200, \"text/plain\", \"[\" + p.v + \"]\")\n\
+         }\n\
+        import { Response } from \"std/message\"\n",
     );
     write(
         &dir.join("app.vyrn"),
         "import { pages } from \"std/ui\"\n\
          import { route, hrefTV } from pages(\"./pages\")\n\
-         fn hitAt(path: String) -> Response { return route(Request { method: \"GET\", path: path.copy(), headers: [:], body: \"\" }) }\n\
+         fn hitAt(path: String) -> Response { return route(Request { method: \"GET\", path: path.copy(), headers: [:], body: [] }) }\n\
          fn trip(label: String, v: String) {\n\
          let h = hrefTV(v)\n\
          let r = hitAt(h.copy())\n\
-         print(\"\\{label}|\\{h}|\\{r.status}|\\{r.body}\")\n\
+         print(\"\\{label}|\\{h}|\\{r.status}|\\{r.bodyText() ?? \"\"}\")\n\
          }\n\
          fn wire(label: String, path: String) { print(\"\\{label}|\\{hitAt(path).status}\") }\n\
          fn main() -> Int64 {\n\
@@ -392,7 +396,8 @@ fn a_string_segment_round_trips_through_the_url_boundary() {
          wire(\"badhex\", \"/t/a%zzb\")\n\
          wire(\"truncated\", \"/t/a%4\")\n\
          return 0\n\
-         }\nimport { print } from \"std/io\"\n",
+         }\nimport { print } from \"std/io\"\n\
+        import { Request, Response } from \"std/message\"\n",
     );
     let out = vyrn()
         .arg("run")
@@ -461,16 +466,17 @@ fn vyx_page_with_loader_routes_through_pages_themed() {
         &dir.join("app.vyrn"),
         "import { pagesWith } from \"std/ui\"\n\
          import { route } from pagesWith(\"./pages\", \"\", \".\")\n\
-         fn h(path: String) -> Response { return route(Request { method: \"GET\", path: path.copy(), headers: [:], body: \"\" }) }\n\
+         fn h(path: String) -> Response { return route(Request { method: \"GET\", path: path.copy(), headers: [:], body: [] }) }\n\
          fn main() -> Int64 {\n\
          let a = h(\"/\")\n\
          print(\"home:\\{a.status}\")\n\
          let b = h(\"/book/42\")\n\
-         print(\"book:\\{b.status}:\\{b.body.contains(\"Book #42\")}:\\{b.body.contains(\"id 42\")}\")\n\
+         print(\"book:\\{b.status}:\\{(b.bodyText() ?? \"\").contains(\"Book #42\")}:\\{(b.bodyText() ?? \"\").contains(\"id 42\")}\")\n\
          let c = h(\"/book/notint\")\n\
          print(\"badid:\\{c.status}\")\n\
          return 0\n\
-         }\nimport { print } from \"std/io\"\n",
+         }\nimport { print } from \"std/io\"\n\
+        import { Request, Response } from \"std/message\"\n",
     );
     let out = vyrn()
         .arg("run")
@@ -560,10 +566,11 @@ fn imported_params_type_works_via_the_closure() {
         "import { pages } from \"std/ui\"\n\
          import { route } from pages(\"./pages\")\n\
          fn main() -> Int64 {\n\
-             let r = route(Request { method: \"GET\", path: \"/users/7\", headers: [:], body: \"\" })\n\
+             let r = route(Request { method: \"GET\", path: \"/users/7\", headers: [:], body: [] })\n\
              print(\"\\{r.status}\")\n\
              return 0\n\
-         }\nimport { print } from \"std/io\"\n",
+         }\nimport { print } from \"std/io\"\n\
+        import { Request } from \"std/message\"\n",
     );
     let out = vyrn()
         .arg("run")
@@ -661,20 +668,21 @@ fn layout_head_and_error_pages_route_end_to_end() {
         &dir.join("app.vyrn"),
         "import { pagesWith } from \"std/ui\"\n\
          import { route } from pagesWith(\"./pages\", \"\", \".\")\n\
-         fn h(path: String) -> Response { return route(Request { method: \"GET\", path: path.copy(), headers: [:], body: \"\" }) }\n\
+         fn h(path: String) -> Response { return route(Request { method: \"GET\", path: path.copy(), headers: [:], body: [] }) }\n\
          fn main() -> Int64 {\n\
          let a = h(\"/\")\n\
-         print(\"home:\\{a.status}:\\{a.body.contains(\"class=\\\"shell\\\"\")}:\\{a.body.contains(\"/style.css\")}\")\n\
+         print(\"home:\\{a.status}:\\{(a.bodyText() ?? \"\").contains(\"class=\\\"shell\\\"\")}:\\{(a.bodyText() ?? \"\").contains(\"/style.css\")}\")\n\
          let b = h(\"/p/good\")\n\
-         print(\"good:\\{b.status}:\\{b.body.contains(\"<title>Good One</title>\")}:\\{b.body.contains(\"class=\\\"shell\\\"\")}\")\n\
+         print(\"good:\\{b.status}:\\{(b.bodyText() ?? \"\").contains(\"<title>Good One</title>\")}:\\{(b.bodyText() ?? \"\").contains(\"class=\\\"shell\\\"\")}\")\n\
          let c = h(\"/p/bad\")\n\
-         print(\"bad:\\{c.status}:\\{c.body.contains(\"Oops 404\")}:\\{c.body.contains(\"no id bad\")}:\\{c.body.contains(\"class=\\\"shell\\\"\")}\")\n\
+         print(\"bad:\\{c.status}:\\{(c.bodyText() ?? \"\").contains(\"Oops 404\")}:\\{(c.bodyText() ?? \"\").contains(\"no id bad\")}:\\{(c.bodyText() ?? \"\").contains(\"class=\\\"shell\\\"\")}\")\n\
          let d = h(\"/v/-1\")\n\
-         print(\"val:\\{d.status}:\\{d.body.contains(\"Oops 422\")}:\\{d.body.contains(\"must be positive\")}\")\n\
+         print(\"val:\\{d.status}:\\{(d.bodyText() ?? \"\").contains(\"Oops 422\")}:\\{(d.bodyText() ?? \"\").contains(\"must be positive\")}\")\n\
          let e = h(\"/solo\")\n\
-         print(\"solo:\\{e.status}:\\{e.body.contains(\"class=\\\"shell\\\"\")}:\\{e.body.contains(\"Solo\")}\")\n\
+         print(\"solo:\\{e.status}:\\{(e.bodyText() ?? \"\").contains(\"class=\\\"shell\\\"\")}:\\{(e.bodyText() ?? \"\").contains(\"Solo\")}\")\n\
          return 0\n\
-         }\nimport { print } from \"std/io\"\n",
+         }\nimport { print } from \"std/io\"\n\
+        import { Request, Response } from \"std/message\"\n",
     );
     let out = vyrn()
         .arg("run")
@@ -758,12 +766,13 @@ fn the_page_contract_members_route_end_to_end() {
         &dir.join("app.vyrn"),
         "import { pages } from \"std/ui\"\n\
          import { route } from pages(\"./pages\")\n\
-         fn h(path: String) -> Response { return route(Request { method: \"GET\", path: path.copy(), headers: [:], body: \"\" }) }\n\
+         fn h(path: String) -> Response { return route(Request { method: \"GET\", path: path.copy(), headers: [:], body: [] }) }\n\
          fn main() -> Int64 {\n\
          let a = h(\"/\")\n\
-         print(\"new:\\{a.status}:\\{a.body.contains(\"<title>Home</title>\")}:\\{a.body.contains(\"/style.css\")}:\\{a.body.contains(\"<h1>2</h1>\")}\")\n\
+         print(\"new:\\{a.status}:\\{(a.bodyText() ?? \"\").contains(\"<title>Home</title>\")}:\\{(a.bodyText() ?? \"\").contains(\"/style.css\")}:\\{(a.bodyText() ?? \"\").contains(\"<h1>2</h1>\")}\")\n\
          return 0\n\
-         }\nimport { print } from \"std/io\"\n",
+         }\nimport { print } from \"std/io\"\n\
+        import { Request, Response } from \"std/message\"\n",
     );
     let out = vyrn()
         .arg("run")
@@ -1144,10 +1153,11 @@ fn a_static_tree_lists_every_path() {
         &dir.join("app.vyrn"),
         "import { pagesStatic } from \"std/ui\"\n\
          import { print } from \"std/io\"\n\
+         import { Request } from \"std/message\"\n\
          import { pagePaths, route } from pagesStatic(\"./pages\")\n\
          fn main() -> Int64 {\n\
          for path in pagePaths() {\n\
-         print(path + \" \" + route(Request { method: \"GET\", path: path, headers: [:], body: \"\" }).status.toString())\n}\n\
+         print(path + \" \" + route(Request { method: \"GET\", path: path, headers: [:], body: [] }).status.toString())\n}\n\
          return 0\n}\n",
     );
     let run = || {
@@ -1248,11 +1258,12 @@ fn a_layout_reads_the_page_it_wraps() {
         &dir.join("app.vyrn"),
         "import { pages } from \"std/ui\"\n\
          import { print } from \"std/io\"\n\
+         import { Request } from \"std/message\"\n\
          import { route } from pages(\"./pages\")\n\
          fn main() -> Int64 {\n\
          for path in [\"/\", \"/p/a%20b\", \"/p/plain\", \"/p/bad\"] {\n\
-         print(route(Request { method: \"GET\", path: path, headers: [:], body: \"\" }).body.replace(\"\\n\", \"\"))\n}\n\
-         print(route(Request { method: \"GET\", path: \"/p/plain\", headers: [\"accept\": \"application/json\"], body: \"\" }).body)\n\
+         print((route(Request { method: \"GET\", path: path, headers: [:], body: [] }).bodyText() ?? \"\").replace(\"\\n\", \"\"))\n}\n\
+         print(route(Request { method: \"GET\", path: \"/p/plain\", headers: [\"accept\": \"application/json\"], body: [] }).bodyText() ?? \"\")\n\
          return 0\n}\n",
     );
     let out = vyrn()
@@ -1430,14 +1441,15 @@ fn two_slugs_reaching_one_helper_name_are_a_diagnostic() {
 /// The app that prints what the router answers for `/` and `/vyx.css`.
 const SHEET_APP: &str = "import { pages } from \"std/ui\"\n\
      import { route } from pages(\"./pages\")\n\
-     fn h(path: String) -> Response { return route(Request { method: \"GET\", path: path.copy(), headers: [:], body: \"\" }) }\n\
+     fn h(path: String) -> Response { return route(Request { method: \"GET\", path: path.copy(), headers: [:], body: [] }) }\n\
      fn main() -> Int64 {\n\
-     print(h(\"/\").body)\n\
+     print(h(\"/\").bodyText() ?? \"\")\n\
      let css = h(\"/vyx.css\")\n\
      print(\"sheet:\\{css.status}:\\{css.contentType}\")\n\
-     print(css.body)\n\
+     print(css.bodyText() ?? \"\")\n\
      return 0\n\
-     }\nimport { print } from \"std/io\"\n";
+     }\nimport { print } from \"std/io\"\n\
+        import { Request, Response } from \"std/message\"\n";
 
 /// The router serves the scoped rules of every `.vyx` module its pages reach at
 /// `/vyx.css`, each component once, and links the sheet from every document; a

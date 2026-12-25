@@ -261,7 +261,7 @@ fn shows(id: String, module: String, name: String) -> Bool {
     let wanted = module + ":" + name
     let dot = name.indexOf(".")
     for used in guideUses(id) {
-        // An x.f( call counts for every std member named f; a test in docs.vyrn keeps those names distinct.
+        // An x.f( call counts for every std member named f; a test in export.vyrn keeps to one the members a block calls.
         let called = match dot {
             Some(at) => used == name || used == name.substring(at, name.byteLength),
             None => false,

@@ -523,7 +523,6 @@ const LATTICE: &[(&str, &str, bool)] = &[
     ("@warn", "write-output", false),
     ("@error", "write-output", false),
     ("args", "args", false),
-    ("serveStream", "serve", false),
     ("@panicAt", "trap", true),
     ("runtime$trap", "trap", true),
     ("appPath", "gen-only", true),

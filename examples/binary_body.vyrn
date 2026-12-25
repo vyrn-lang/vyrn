@@ -1,0 +1,45 @@
+/// A server whose bodies are bytes: it answers an image, refuses an upload that
+/// is not text, and keeps a session in a cookie. `vyrn serve` runs it; `main`
+/// calls `handle` as a test does.
+import { Request, Response } from "std/message"
+import { cookie, cookies } from "std/cookies"
+import { print } from "std/io"
+
+/// A 1 by 1 GIF.
+fn dot() -> Array<UInt8> {
+    return [71, 73, 70, 56, 57, 97, 1, 0, 1, 0, 0, 255, 0, 44, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 0, 59]
+}
+
+fn handle(req: Request) -> Response {
+    if req.path == "/dot.gif" {
+        return Response.bytes(200, "image/gif", dot()).with("Cache-Control", "max-age=86400")
+    }
+    if req.path == "/upload" {
+        return match req.bodyText() {
+            Ok(text) => Response.text(200, "text/plain", "\{text.byteLength} bytes of text"),
+            Err(why) => Response.text(415, "text/plain", "not text: \{why}"),
+        }
+    }
+    let sent = cookies(req)
+    if let Some(name) = sent["name"] {
+        return Response.text(200, "text/plain", "hello again, \{name}")
+    }
+    return Response.text(200, "text/plain", "hello").with("Set-Cookie", cookie("name", "ada").lasting(3600).line())
+}
+
+fn show(path: String, headers: Map<String, String>, body: Array<UInt8>) {
+    let r = handle(Request { method: "GET", path: path.copy(), headers: headers.copy(), body: body.copy() })
+    print("\{path} -> \{r.status} \{r.contentType}, \{r.body.length} bytes: \{r.bodyText() ?? "not text"}")
+    for h in r.headers {
+        print("  \{h.name}: \{h.value}")
+    }
+}
+
+fn main() -> Int64 {
+    show("/dot.gif", [:], [])
+    show("/upload", [:], bytes("caf\u{e9}"))
+    show("/upload", [:], [99, 255, 0])
+    show("/", [:], [])
+    show("/", ["cookie": "theme=dark; name=ada"], [])
+    return 0
+}

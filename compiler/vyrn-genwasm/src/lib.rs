@@ -148,6 +148,7 @@ fn serve(
             &inputs.importer_dir,
             &inputs.allowed,
             &inputs.aliased,
+            inputs.opts.std_root.as_deref(),
             path,
         )?;
         let read = reads
@@ -180,10 +181,17 @@ fn serve(
         &inputs.importer_dir,
         &inputs.allowed,
         &inputs.aliased,
+        inputs.opts.std_root.as_deref(),
         path,
     )?;
     if mode == MODE_APP_PATH {
-        let rel = vyrn_frontend::gen::app_path(&inputs.project, &inputs.aliased, path, &resolved)?;
+        let rel = vyrn_frontend::gen::app_path(
+            &inputs.project,
+            &inputs.aliased,
+            inputs.opts.std_root.as_deref(),
+            path,
+            &resolved,
+        )?;
         return Ok(Served::Bytes(0, rel.into_bytes()));
     }
     if mode == MODE_LIST || mode == MODE_LIST_KINDS {

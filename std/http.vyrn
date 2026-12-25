@@ -23,8 +23,9 @@
 import { Json, JsonField, copyJson, emit } from "std/json"
 import { parseJson } from "std/jsonread"
 import { fieldsOf, hasField } from "std/jsondec"
-import { fnv1aStr, sha1 } from "std/hash"
+import { fnv1a, sha1 } from "std/hash"
 import { importBlock, procImports } from "std/imports"
+import { HeaderValue, Request, Response } from "std/message"
 import { join } from "std/code"
 // A path segment is wire text and a placeholder binds a value: `httpMatch`
 // decodes on the way in, `httpFill` encodes on the way out, with the RFC 3986
@@ -219,7 +220,7 @@ export protocol Policy {
     /// answered with 304. A missing field writes no header rather than trapping.
     fn lastModified(self, field: String) -> Route
 
-    /// The `Vary` header, written to `Response.vary`.
+    /// The `Vary` header, in place of the handler's.
     fn vary(self, headers: String) -> Route
 
     /// The status a successful answer carries, such as 202. An error keeps its
@@ -288,18 +289,17 @@ impl Policy for Route {
     }
 }
 
-/// What a mounted stream runs: the request, the bindings, and the cursor, which
-/// is the client's `Last-Event-ID` when the route is `resumable` and `0`
-/// otherwise. It yields encoded frames (see `event`): a `Stream`'s `map` is
-/// eager, so mapping records to frames would buffer the whole feed.
-export type Feed = fn(Request, Map<String, String>, Int64) -> Stream<String>
+/// Opens the stream a mounted feed answers with, and hands it to the server.
+/// `std/live` makes one of a feed, so a program that streams nothing loads no
+/// module that does.
+export type Opens = fn(Request, Map<String, String>, Int64)
 
 /// A mounted event stream. Not a `Route`: every `Policy` option describes a
 /// response that exists all at once, and an option meaningless to a transport is
 /// absent from it.
 export type Live = {
     pattern: String,
-    feed: Feed,
+    opens: Opens,
     // `retry: N` in milliseconds, written before the first frame; `0` writes
     // none (`retryAfter`).
     retry: Int64,
@@ -308,13 +308,13 @@ export type Live = {
     export derived: String,
 }
 
-/// Mounts `feed` as an event stream at `pattern`. The pattern is an argument: a
-/// feed takes the request, not a record, so there are no fields to check the
-/// placeholders against.
-export fn sse(pattern: String, feed: consume Feed) -> Live {
+/// An event stream at `pattern`, which `opens` starts; `std/live`'s `sse` is the
+/// one to call. The pattern is an argument: a feed takes the request, not a
+/// record, so there are no fields to check the placeholders against.
+export fn httpEvents(pattern: String, opens: consume Opens) -> Live {
     return Live {
         pattern: httpTidy(pattern),
-        feed: feed,
+        opens: opens,
         retry: 0,
         resume: false,
         derived: "SSE " + httpTidy(pattern),
@@ -339,7 +339,7 @@ impl Wire for Live {
     fn retryAfter(self, ms: Int64) -> Live {
         return Live {
             pattern: self.pattern.copy(),
-            feed: self.feed.copy(),
+            opens: self.opens.copy(),
             retry: ms,
             resume: self.resume,
             derived: self.derived + " retry=\{ms}",
@@ -349,7 +349,7 @@ impl Wire for Live {
     fn resumable(self) -> Live {
         return Live {
             pattern: self.pattern.copy(),
-            feed: self.feed.copy(),
+            opens: self.opens.copy(),
             retry: self.retry,
             resume: true,
             derived: self.derived + " resumable",
@@ -393,7 +393,7 @@ fn sseOneLine(s: String) -> String {
 /// failed write already detects a vanished peer.
 export type Socket = {
     pattern: String,
-    feed: Feed,
+    opens: Opens,
     // The close code the host sends when the feed ends (`closeCode`); 1000 is
     // normal closure.
     closing: Int64,
@@ -406,13 +406,14 @@ export type Socket = {
     export derived: String,
 }
 
-/// Mounts `feed` as a WebSocket at `pattern`. The element is the message payload,
-/// not a frame: Vyrn owns what the user chooses (SSE's fields), and the host owns
-/// what the protocol fixes (opcode, length, mask).
-export fn ws(pattern: String, feed: consume Feed) -> Socket {
+/// A WebSocket at `pattern`, which `opens` starts; `std/live`'s `ws` is the one
+/// to call. The element is the message payload, not a frame: Vyrn owns what the
+/// user chooses (SSE's fields), and the host owns what the protocol fixes
+/// (opcode, length, mask).
+export fn httpSocket(pattern: String, opens: consume Opens) -> Socket {
     return Socket {
         pattern: httpTidy(pattern),
-        feed: feed,
+        opens: opens,
         closing: 1000,
         subproto: "",
         fragment: 0,
@@ -431,7 +432,7 @@ impl Frames for Socket {
     fn closeCode(self, code: Int64) -> Socket {
         return Socket {
             pattern: self.pattern.copy(),
-            feed: self.feed.copy(),
+            opens: self.opens.copy(),
             closing: code,
             subproto: self.subproto.copy(),
             fragment: self.fragment,
@@ -442,7 +443,7 @@ impl Frames for Socket {
     fn subprotocol(self, name: String) -> Socket {
         return Socket {
             pattern: self.pattern.copy(),
-            feed: self.feed.copy(),
+            opens: self.opens.copy(),
             closing: self.closing,
             subproto: name.copy(),
             fragment: self.fragment,
@@ -453,7 +454,7 @@ impl Frames for Socket {
     fn maxFrame(self, size: Int64) -> Socket {
         return Socket {
             pattern: self.pattern.copy(),
-            feed: self.feed.copy(),
+            opens: self.opens.copy(),
             closing: self.closing,
             subproto: self.subproto.copy(),
             fragment: size,
@@ -472,46 +473,27 @@ fn httpWsGuid() -> String {
 /// the close code and the fragment limit for the host, which writes none of it.
 fn httpOpenSocket(w: Socket, req: Request, ps: Map<String, String>) -> Response {
     if httpHeader(req, "sec-websocket-version") != "13" {
-        return Response {
-            status: 426,
-            contentType: "text/plain",
-            body: "this endpoint speaks WebSocket version 13",
-            vary: "",
-            headers: ["Sec-WebSocket-Version": "13"],
-        }
+        return Response.text(426, "text/plain", "this endpoint speaks WebSocket version 13").with("Sec-WebSocket-Version", "13")
     }
     let key = httpHeader(req, "sec-websocket-key")
     if key == "" || httpHasToken(httpHeader(req, "upgrade"), "websocket") == false || httpHasToken(httpHeader(req, "connection"), "upgrade") == false {
-        return Response {
-            status: 400,
-            contentType: "text/plain",
-            body: "not a WebSocket upgrade",
-            vary: "",
-            headers: [:],
-        }
+        return Response.text(400, "text/plain", "not a WebSocket upgrade")
     }
     let accept = base64EncodeBytes(sha1(bytes(key + httpWsGuid())))
-    let mut headers: Map<String, String> = [
-        "Upgrade": "websocket",
-        "Connection": "Upgrade",
-        "Sec-WebSocket-Accept": accept,
-    ]
+    let mut answer = Response.text(101, "", "\{w.closing} \{w.fragment}")
+    .with("Upgrade", "websocket")
+    .with("Connection", "Upgrade")
+    .with("Sec-WebSocket-Accept", accept)
     // The echo is the client's own spelling of the offered token: a client
     // fails a handshake selecting a subprotocol it did not send (section 4.2.2).
     if w.subproto != "" {
         let offered = httpTokenAsOffered(httpHeader(req, "sec-websocket-protocol"), w.subproto)
         if offered != "" {
-            headers["Sec-WebSocket-Protocol"] = offered
+            answer = answer.with("Sec-WebSocket-Protocol", offered)
         }
     }
-    serveStream(httpFeed(w.feed, req, ps, 0))
-    return Response {
-        status: 101,
-        contentType: "",
-        body: "\{w.closing} \{w.fragment}",
-        vary: "",
-        headers: headers,
-    }
+    httpStart(w.opens, req, ps, 0)
+    return answer
 }
 
 /// The client's spelling of `token` in the comma-separated header `value`, or "".
@@ -553,20 +535,14 @@ fn httpLiveRoute(l: Live) -> Route {
 /// signal. The `body` is the prologue written before the first frame.
 fn httpOpen(l: Live, req: Request, ps: Map<String, String>) -> Response {
     let seed = if l.resume { httpLastEventId(req) } else { 0 }
-    serveStream(httpFeed(l.feed, req, ps, seed))
+    httpStart(l.opens, req, ps, seed)
     let prologue = if l.retry > 0 { "retry: \{l.retry}\n\n" } else { "" }
-    return Response {
-        status: 200,
-        contentType: "text/event-stream",
-        body: prologue,
-        vary: "",
-        headers: [:],
-    }
+    return Response.text(200, "text/event-stream", prologue)
 }
 
-/// Calls the stored feed; a `fn` value is called only through a parameter.
-fn httpFeed(f: Feed, req: Request, ps: Map<String, String>, seed: Int64) -> Stream<String> {
-    return f(req, ps, seed)
+/// Calls the stored opener; a `fn` value is called only through a parameter.
+fn httpStart(f: Opens, req: Request, ps: Map<String, String>, seed: Int64) {
+    f(req, ps, seed)
 }
 
 /// The cursor a reconnecting client resumes from; absent or non-integer reads as `0`.
@@ -587,13 +563,7 @@ export fn mount(req: Request, groups: Array<Array<Route>>, live: Array<Live>, so
     // A malformed escape is a fault in the request: 400, as `httpOpenSocket`
     // answers an unreadable upgrade. Checked once, before every route.
     if httpIsUrl(req.path) == false {
-        return Some(Response {
-            status: 400,
-            contentType: "text/plain",
-            body: "the request path is not percent-encoded text",
-            vary: "",
-            headers: [:],
-        })
+        return Some(Response.text(400, "text/plain", "the request path is not percent-encoded text"))
     }
     for w in sockets {
         if let Some(ps) = httpSocketMatch(w, req) {
@@ -647,23 +617,18 @@ fn httpApply(r: Route, req: Request, resp: consume Response) -> Response {
         return answered
     }
     let tag = if r.validator { httpEtag(answered.contentType, answered.body) } else { "" }
-    let stamp = if r.modified == "" { "" } else { httpStamp(answered.body, r.modified) }
-    let loc = if r.location == "" { "" } else { httpFill(r.location, answered.body) }
-    let hs = httpHeaders(answered.headers, r, tag, stamp, loc)
-    if r.varyOn != "" {
-        answered.vary = r.varyOn.copy()
-    }
+    let stamp = if r.modified == "" { "" } else { httpStamp(answered.bodyText() ?? "", r.modified) }
+    let loc = if r.location == "" { "" } else { httpFill(r.location, answered.bodyText() ?? "") }
+    answered = httpHeaders(answered, r, tag, stamp, loc)
     // RFC 9110 section 15.4.5: a 304 keeps the validators and `Cache-Control`
     // and drops the content and its media type.
     if httpFresh(req, tag, stamp) {
         answered.status = 304
-        answered.contentType = ""
-        answered.body = ""
-        answered.headers = hs
+        answered.contentType = HeaderValue("")
+        answered.body = []
         return answered
     }
     answered.status = httpStatus(r, answered.status, loc)
-    answered.headers = hs
     return answered
 }
 
@@ -678,29 +643,33 @@ fn httpStatus(r: Route, given: Int64, loc: String) -> Int64 {
     return given
 }
 
-fn httpHeaders(base: Map<String, String>, r: Route, tag: String, stamp: String, loc: String) -> Map<String, String> {
-    let mut hs: Map<String, String> = [:]
-    for k in base.keys() {
-        hs[k] = httpAt(base, k)
+/// `resp` with the header lines the route's policy states, each in place of
+/// the handler's line of that name.
+fn httpHeaders(resp: consume Response, r: Route, tag: String, stamp: String, loc: String) -> Response {
+    let mut out = resp
+    if r.varyOn != "" {
+        out = out.set("Vary", r.varyOn)
     }
     if r.maxAge >= 0 {
-        hs["Cache-Control"] = "max-age=\{r.maxAge}"
+        out = out.set("Cache-Control", "max-age=\{r.maxAge}")
     }
     if tag != "" {
-        hs["ETag"] = tag.copy()
+        out = out.set("ETag", tag)
     }
     if stamp != "" {
-        hs["Last-Modified"] = stamp.copy()
+        out = out.set("Last-Modified", stamp)
     }
     if loc != "" {
-        hs["Location"] = loc.copy()
+        out = out.set("Location", loc)
     }
-    return hs
+    return out
 }
 
 /// The strong validator; see `etag`.
-fn httpEtag(contentType: String, body: String) -> String {
-    return "\"" + String.toHex(fnv1aStr(contentType + "\n" + body)) + "\""
+fn httpEtag(contentType: String, body: Array<UInt8>) -> String {
+    let mut all = bytes(contentType + "\n")
+    all.append(body.copy())
+    return "\"" + String.toHex(fnv1a(all)) + "\""
 }
 
 /// Whether the request already holds this answer. When `If-None-Match` is
@@ -749,7 +718,7 @@ fn httpMapMissing(r: Route, resp: consume Response) -> Response {
     if resp.status != 200 {
         return resp
     }
-    return match httpErrOf(resp.body) {
+    return match httpErrOf(resp.bodyText() ?? "") {
         Some(why) => httpMaybe404(r, resp, why),
         None => resp,
     }
@@ -1086,9 +1055,11 @@ fn httpSubsumes(a: Route, b: Route) -> Bool {
 /// Fields named in `numeric` bind as integers, so `/users/{id}` over an `Int64`
 /// gives `{"id":7}`; a value that does not parse stays a string, for the decoder
 /// to report. A `Float64` path field stays text: `parse` reads integers only.
-export to "./http" fn httpInput(ps: Map<String, String>, body: String, numeric: Array<String>) -> String {
-    if ps.length == 0 {
-        return body.copy()
+export to "./http" fn httpInput(ps: Map<String, String>, sent: Array<UInt8>, numeric: Array<String>) -> String {
+    // `""` is no JSON, so the decoder refuses a body that is not text.
+    let body = String.fromBytesOr(sent, "")
+    if ps.length == 0 || body == "" && sent.length > 0 {
+        return body
     }
     let mut fs: Array<JsonField> = []
     for k in ps.keys() {
@@ -1206,14 +1177,14 @@ gen fn httpAdapter(f: FnCode, fields: Array<HttpField>, cap: String) -> Code {
     let run = name("httpRun" + cap)
     let unit = name("httpRun" + cap + "Unit")
     let call = name(f.info.name + "__real")
-    let unprocessable = vyrn"""Some(Response { status: 422, contentType: "application/json", body: toJson(HttpIssues { issues: issues }), vary: "", headers: [:] })"""
+    let unprocessable = vyrn"""Some(Response.text(422, "application/json", toJson(HttpIssues { issues: issues })))"""
     if f.params.length == 1 {
         let req = f.params[0].ty
         return match f.ret {
             Some(_) => vyrn"""
                 fn \{run}(req: Request, ps: Map<String, String>) -> Option<Response> {
                     return match fromJson<\{req}>(httpInput(ps, req.body, \{httpNumericLit(fields)})) {
-                        Valid(input) => Some(Response { status: 200, contentType: "application/json", body: toJson(\{call}(input)), vary: "", headers: [:] }),
+                        Valid(input) => Some(Response.text(200, "application/json", toJson(\{call}(input)))),
                         Invalid(issues) => \{unprocessable},
                     }
                 }
@@ -1228,7 +1199,7 @@ gen fn httpAdapter(f: FnCode, fields: Array<HttpField>, cap: String) -> Code {
                 }
                 fn \{unit}(input: \{req}) -> Option<Response> {
                     \{call}(input)
-                    return Some(Response { status: 204, contentType: "application/json", body: "", vary: "", headers: [:] })
+                    return Some(Response.text(204, "application/json", ""))
                 }
 
                 """,
@@ -1237,14 +1208,14 @@ gen fn httpAdapter(f: FnCode, fields: Array<HttpField>, cap: String) -> Code {
     return match f.ret {
         Some(_) => vyrn"""
             fn \{run}(req: Request, ps: Map<String, String>) -> Option<Response> {
-                return Some(Response { status: 200, contentType: "application/json", body: toJson(\{call}()), vary: "", headers: [:] })
+                return Some(Response.text(200, "application/json", toJson(\{call}())))
             }
 
             """,
         None => vyrn"""
             fn \{run}(req: Request, ps: Map<String, String>) -> Option<Response> {
                 \{call}()
-                return Some(Response { status: 204, contentType: "application/json", body: "", vary: "", headers: [:] })
+                return Some(Response.text(204, "application/json", ""))
             }
 
             """,
@@ -1303,6 +1274,7 @@ gen fn httpModule(m: ModuleCode, module: String) -> Code {
     let base = httpBasePath(module)
     let mut out = vyrn"""
         import { Route, httpRoute, httpInput } from "std/http"
+        import { Request, Response } from "std/message"
 
         """
     out = out + importBlock(m.iface, module, procImports(m.iface, true)) + vyrn"""
@@ -1323,9 +1295,9 @@ test "httpInput lets a placeholder win over a body field of the same name" {
     // A duplicate key would be a 422, so the body's `id` is dropped.
     let ps: Map<String, String> = ["id": "7"]
     let numeric: Array<String> = ["id"]
-    assertEq(httpInput(ps, "{\"id\":9,\"name\":\"x\"}", numeric), "{\"id\":7,\"name\":\"x\"}")
-    assertEq(httpInput(ps, "{\"name\":\"x\"}", numeric), "{\"id\":7,\"name\":\"x\"}")
-    assertEq(httpInput([:], "{\"a\":1}", []), "{\"a\":1}")
+    assertEq(httpInput(ps, bytes("{\"id\":9,\"name\":\"x\"}"), numeric), "{\"id\":7,\"name\":\"x\"}")
+    assertEq(httpInput(ps, bytes("{\"name\":\"x\"}"), numeric), "{\"id\":7,\"name\":\"x\"}")
+    assertEq(httpInput([:], bytes("{\"a\":1}"), []), "{\"a\":1}")
 }
 
 test "the subprotocol echo is the client's own spelling" {

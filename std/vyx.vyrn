@@ -10,7 +10,9 @@
 ///   import { itemRow, cart } from components("./components")
 ///
 /// `componentsWith(dir, kit)` also resolves tags in the folder `kit`, after the
-/// siblings and the imported providers.
+/// siblings and the imported providers. A folder the script imports as a namespace
+/// answers the tags that name it, so a component may wrap one of the same name:
+/// `import * as base from components("std/components")`, then `<base.Tabs>`.
 ///
 /// A `.vyx` file has three sections:
 ///   <script>   -- optional: a `props { name: Type, ... }` block (the view fn's
@@ -44,7 +46,7 @@
 ///
 /// Every written module exports `vyxCss() -> Array<String>`: one chunk of scoped
 /// rules per component with a block, in directory order, then the chunks of each
-/// components module its scripts import by name. `std/ui`'s router serves the
+/// components module its scripts import. `std/ui`'s router serves the
 /// chunks of every page, layout and error page it routes, each once, at
 /// `/vyx.css` from `route` (the `routes()` mount tree holds pages only), and links that sheet first in every document's head when it holds a
 /// rule. A component only a client program reaches is outside the server's
@@ -393,8 +395,8 @@ export type VyxSpan = { export text: String, export line: Int64, export col: Int
 ///   it shows when the caller fills it with nothing.
 /// - `VNFill(slot, node)`: a component's child that fills its named slot; `node` holds
 ///   the one node.
-/// - `VNElem(tag, isComp, attrs, kids, line)`: an element, or a component when `tag`
-///   starts with an uppercase letter (`isComp`). `line` is the `<`'s.
+/// - `VNElem(tag, isComp, attrs, kids, line)`: an element, or a component
+///   ([`vyxIsComponent`]). `line` is the `<`'s.
 /// - `VNIf(conds, bodies, elseBody, hasElse)`: a `v-if` chain, one body per condition.
 /// - `VNFor(var, iter, key, body, line, col)`: `v-for` with its `:key`, where `iter` is
 ///   the iterable with its position, and `line` and `col` are the header's.
@@ -698,6 +700,13 @@ fn vyxTextOf(raw: String) -> String {
     return vyxCollapseWs(raw)
 }
 
+/// Whether `tag` calls a component: it starts with an uppercase letter, or names a
+/// namespace.
+export to "./vyx-hints" fn vyxIsComponent(tag: String) -> Bool {
+    let ba = bytes(tag)
+    return (ba[0] >= 'A' && ba[0] <= 'Z') || vyxFind(ba, bytes("."), 0) >= 0
+}
+
 /// Compiles one element: groups its children, applies `v-html`, and wraps a `v-for`
 /// element into `VNFor`. A `<slot/>` is `VNSlot`.
 gen fn vyxProcessElem(e: vx.VyxElem, src: VyxSource, inComp: Bool) -> VyxOne {
@@ -720,7 +729,7 @@ gen fn vyxProcessElem(e: vx.VyxElem, src: VyxSource, inComp: Bool) -> VyxOne {
         }
         return VyxOne { node: VNSlot(consume named.value, consume fallback.nodes), errs: errs }
     }
-    let isComp = bytes(tag)[0] >= 'A' && bytes(tag)[0] <= 'Z'
+    let isComp = vyxIsComponent(tag)
     let line = vyxLineAt(src.bytes, e.start)
     let vhtml = vyxDir(src.bytes, e.attrs, "v-html")
     let mut childNodes: Array<VyxFlow> = []
@@ -1715,8 +1724,12 @@ fn vyxScopeOne(sel: String, scope: String) -> String {
     let ba = bytes(sel)
     let g = vyxGlobalAt(ba, 0)
     let headEnd = if g >= 0 { g } else { ba.length }
-    let head = vyxSlice(ba, 0, headEnd)
-    let core = head.trim()
+    // A combinator before a `:global` joins it to the compound that takes the attribute.
+    let mut coreEnd = headEnd
+    while coreEnd > 0 && vyxCssJoins(ba[coreEnd - 1]) {
+        coreEnd = coreEnd - 1
+    }
+    let core = vyxSlice(ba, 0, coreEnd)
     let tail = vyxUnwrapGlobals(vyxSlice(ba, headEnd, ba.length))
     if core.byteLength == 0 {
         return tail
@@ -1726,8 +1739,7 @@ fn vyxScopeOne(sel: String, scope: String) -> String {
     let mut start = 0
     let mut k = 0
     while k < cb.length {
-        let c = cb[k]
-        if (c == ' ' || c == '>' || c == '+' || c == '~' || c == '\t' || c == '\n') && vyxCssDepth(cb, k) == 0 {
+        if vyxCssJoins(cb[k]) && vyxCssDepth(cb, k) == 0 {
             start = k + 1
         }
         k = k + 1
@@ -1740,9 +1752,13 @@ fn vyxScopeOne(sel: String, scope: String) -> String {
         }
         j = j - 1
     }
-    // `sel` starts with no whitespace, so the gap before a `:global` follows `core`.
-    let gap = vyxSlice(ba, core.byteLength, headEnd)
+    let gap = vyxSlice(ba, coreEnd, headEnd)
     return vyxSlice(cb, 0, at) + "[" + scope + "]" + vyxSlice(cb, at, cb.length) + gap + tail
+}
+
+/// Whether `c` stands between two compounds of a selector: a combinator or whitespace.
+fn vyxCssJoins(c: UInt8) -> Bool {
+    return c == ' ' || c == '>' || c == '+' || c == '~' || c == '\t' || c == '\r' || c == '\n'
 }
 
 /// How many brackets, parentheses and quotes enclose byte `at` of `ba`.
@@ -1805,8 +1821,8 @@ fn vyxUnwrapGlobals(s: String) -> String {
 /// imports `vyxCss`, or runs a generator the script imports from this module, which
 /// always writes one.
 fn vyxWritesCss(imp: VyxImport, all: Array<VyxImport>) -> Bool {
-    if imp.ns || imp.names.includes("vyxCss") {
-        return imp.ns == false
+    if imp.names.includes("vyxCss") {
+        return true
     }
     for from in all {
         if from.spec == "\"std/vyx\"" {
@@ -2067,21 +2083,20 @@ fn vyxHoles(ba: Array<UInt8>, from: Int64, stop: Int64) -> Array<VyxHole> {
 // template text shows its errors at that text's `.vyx` position. A finding goes
 // to `errs`; a provider tag's import, found inside a view, goes to `imports`.
 
-/// The components a capitalized tag can resolve to: sibling `comps` first, then
-/// the provider names in `imported`, then the page's shared folder in `own`, then the
-/// kit's components in `kit`. When `themed`, every `class` goes through
-/// `vyxTheme.cls(...)` instead of `Cls(...)`. `placed`, `ownPlaced` and `kitPlaced` name
-/// those of `comps`, `own` and `kit` whose view takes its place.
-type VyxRegistry = {
-    imported: Array<String>,
-    comps: Array<VyxComp>,
-    own: Array<VyxComp>,
-    kit: Array<VyxComp>,
-    themed: Bool,
-    placed: Array<String>,
-    ownPlaced: Array<String>,
-    kitPlaced: Array<String>,
-}
+/// The components a tag can resolve to: sibling `comps` first, then the provider names
+/// in `imported`, then those of other folders in `shared`. When `themed`, every `class`
+/// goes through `vyxTheme.cls(...)` instead of `Cls(...)`.
+/// `placed` holds the tags of those whose view takes its place.
+type VyxRegistry = { imported: Array<String>, comps: Array<VyxComp>, shared: Array<VyxShared>, themed: Bool, placed: Array<String> }
+
+/// A component of another folder: the `tag` that calls it, `Tone` for one of a folder of
+/// [`vyxNearFolders`] and `base.Tone` for one of the module a script imports as `base`,
+/// the name `from` of that module, and the folder `dir` it is read from.
+type VyxShared = { tag: String, from: String, dir: String, comp: VyxComp }
+
+/// A folder of components a script imports as a namespace: `import * as <alias> from
+/// components("<dir>")`. `dir` resolves where the script's own component does.
+export to "./vyx-hints" type VyxFolder = { export alias: String, export dir: String }
 
 /// Where a module's shared components and classes come from: the program's own
 /// directory of `.vyx` components, which call those of the kit in `dir`, each `""` for
@@ -2103,34 +2118,87 @@ gen fn vyxKitAt(own: String, dir: String) -> VyxKit {
     }
 }
 
-/// The components in the directory `dir` that a tag in `comps` calls: a capitalized tag
-/// that no sibling file, no import and none of `nearer` answers. Only those files are
-/// read. A tag no file answers is left to the call, which refuses it.
-gen fn vyxSharedComps(comps: Array<VyxComp>, dir: String, nearer: Array<VyxComp>, errs: modify Array<VyxErr>) -> Array<VyxComp> {
-    let mut out: Array<VyxComp> = []
-    if dir == "" {
-        return out
+/// The folders a tag without a namespace is looked for in, in order, each under the name
+/// its module is imported as: the program's own, then the kit.
+fn vyxNearFolders(kit: VyxKit) -> Array<VyxFolder> {
+    let all: Array<VyxFolder> = [VyxFolder { alias: "vyxOwn", dir: kit.own.copy() }, VyxFolder { alias: "vyxKit", dir: kit.dir.copy() }]
+    return all.filter(f -> f.dir != "")
+}
+
+/// The folders the script of `c` imports as a namespace: the first argument of each
+/// generator call. Whatever the generator, a tag looks for its file there.
+fn vyxFoldersOf(c: VyxComp) -> Array<VyxFolder> {
+    let mut out: Array<VyxFolder> = []
+    for imp in c.script.imports {
+        let ba = bytes(imp.spec)
+        let arg = vyxCallArg(ba, 0)
+        if imp.ns && imp.spec.startsWith("\"") == false && arg.stop >= 0 {
+            out.push(VyxFolder { alias: imp.alias.copy(), dir: vyxBeside(c.src.path, vyxSlice(ba, arg.open + 1, arg.stop)) })
+        }
     }
-    let names = vyxCompNames(comps)
-    let taken = vyxCompNames(nearer)
-    let imported = vyxImportedNames(comps)
+    return out
+}
+
+/// The folders the script of `<name>.vyx` in `dir`, whose text is `source`, imports as a
+/// namespace, for a tool that follows its tags.
+export to "./vyx-hints" gen fn vyxFolders(source: String, dir: String, name: String) -> Array<VyxFolder> {
+    return vyxFoldersOf(vyxCompileComponent(name, source, dir))
+}
+
+/// The namespace and the name of `tag`: `base` and `Tone` of `base.Tone`, and no
+/// namespace of `Tone`.
+export to "./vyx-hints" type VyxTag = { export ns: String, export name: String }
+
+export to "./vyx-hints" fn vyxTagOf(tag: String) -> VyxTag {
+    let ba = bytes(tag)
+    let dot = vyxFind(ba, bytes("."), 0)
+    return VyxTag { ns: if dot < 0 { "" } else { vyxSlice(ba, 0, dot) }, name: vyxSlice(ba, dot + 1, ba.length) }
+}
+
+/// The components of other folders that a tag in `comps` calls: a tag with a namespace,
+/// and a plain one that no sibling file and no import answers, which the first folder of
+/// [`vyxNearFolders`] that has the file does. Only those files are read. A tag no file
+/// answers is left to the call, which refuses it.
+gen fn vyxSharedComps(comps: Array<VyxComp>, kit: VyxKit, errs: modify Array<VyxErr>) -> Array<VyxShared> {
+    let mut out: Array<VyxShared> = []
+    let mut folders: Array<VyxFolder> = []
     let mut tags: Array<String> = []
     for c in comps {
+        folders.append(vyxFoldersOf(c))
         vyxTagsOf(c.root, tags)
     }
+    let near = vyxNearFolders(kit)
+    let names = vyxCompNames(comps)
+    let imported = vyxImportedNames(comps)
     for tag in tags {
-        if names.includes(tag) == false && taken.includes(tag) == false && imported.includes(tag) == false {
-            let read = vyxReadFileOf(dir + "/" + tag + ".vyx")
+        if names.includes(tag) || imported.includes(tag) {
+            continue
+        }
+        let t = vyxTagOf(tag)
+        let among = if t.ns == "" { near.copy() } else { folders.filter(f -> f.alias == t.ns) }
+        for f in among {
+            let read = vyxReadFileOf(f.dir + "/" + t.name + ".vyx")
             if read.err == "" {
-                let comp = vyxCompileComponent(tag, read.src, dir)
+                let comp = vyxCompileComponent(t.name, read.src, f.dir)
                 for e in comp.errs {
                     errs.push(e.copy())
                 }
-                out.push(comp)
+                out.push(VyxShared { tag: tag.copy(), from: f.alias.copy(), dir: f.dir.copy(), comp: comp })
+                break
             }
         }
     }
     return out
+}
+
+/// The directory of the folder `alias` in `folders`, or `""`.
+fn vyxFolderOf(folders: Array<VyxFolder>, alias: String) -> String {
+    for f in folders {
+        if f.alias == alias {
+            return f.dir.copy()
+        }
+    }
+    return ""
 }
 
 /// Adds the component tags of `nodes`, at any depth, to `out`, each once.
@@ -2164,14 +2232,15 @@ fn vyxTagsOf(n: VyxFlow, out: modify Array<String>) {
 }
 
 /// The names of the components of `comps` that have state, or whose template holds one
-/// that does: the view of each takes its place. `among` are more such names.
+/// that does: the view of each takes its place. `among` are the tags of more such ones,
+/// which the result holds too.
 fn vyxPlaced(comps: Array<VyxComp>, among: Array<String>) -> Array<String> {
-    let mut out: Array<String> = []
+    let mut out = among.copy()
     let mut grew = true
     while grew {
         grew = false
         for c in comps {
-            if out.includes(c.name) == false && (c.script.state.length > 0 || vyxTagsAny(c, comps, out, among)) {
+            if out.includes(c.name) == false && (c.script.state.length > 0 || vyxTagsAny(c, out)) {
                 out.push(c.name.copy())
                 grew = true
             }
@@ -2180,54 +2249,71 @@ fn vyxPlaced(comps: Array<VyxComp>, among: Array<String>) -> Array<String> {
     return out
 }
 
-/// Whether a tag of `c` is in `placed`, or in `among` with no sibling in `comps` first.
-fn vyxTagsAny(c: VyxComp, comps: Array<VyxComp>, placed: Array<String>, among: Array<String>) -> Bool {
+/// Whether a tag of `c` is in `placed`.
+fn vyxTagsAny(c: VyxComp, placed: Array<String>) -> Bool {
     let mut tags: Array<String> = []
     vyxTagsOf(c.root, tags)
-    for t in tags {
-        if placed.includes(t) || (among.includes(t) && vyxLookup(comps, t) < 0) {
-            return true
-        }
-    }
-    return false
+    return tags.any(t -> placed.includes(t))
 }
 
-/// [`vyxPlaced`] for the components `held` of the directory `dir`, whose tags the
-/// directory `beyond` answers next. One may hold others of either directory, which no
-/// tag here names, so those are read too.
-gen fn vyxFolderPlaced(held: Array<VyxComp>, dir: String, beyond: String) -> Array<String> {
-    let mut all: Array<VyxComp> = []
-    let mut todo = vyxCompNames(held)
+/// A component file and the files its tags call, for [`vyxSharedPlaced`].
+type VyxReach = { path: String, state: Bool, calls: Array<String> }
+
+/// The tags of `shared` whose view takes its place. One may hold others of its folder,
+/// or of a folder its own script imports, which no tag here names, so those are read too.
+/// The program's own folder answers a tag it has no file for with the kit `kit`.
+gen fn vyxSharedPlaced(shared: Array<VyxShared>, kit: VyxKit) -> Array<String> {
+    let mut all: Array<VyxReach> = []
     let mut seen: Array<String> = []
-    while todo.length > 0 {
-        let tag = todo.pop() ?? ""
-        if seen.includes(tag) == false {
-            seen.push(tag.copy())
-            let read = vyxReadFileOf(dir + "/" + tag + ".vyx")
+    let mut dirs: Array<String> = []
+    let mut names: Array<String> = []
+    for s in shared {
+        dirs.push(s.dir.copy())
+        names.push(s.comp.name.copy())
+    }
+    while dirs.length > 0 {
+        let dir = dirs.pop() ?? ""
+        let name = names.pop() ?? ""
+        let path = dir + "/" + name + ".vyx"
+        if seen.includes(path) == false {
+            seen.push(path.copy())
+            let read = vyxReadFileOf(path)
             if read.err == "" {
-                let comp = vyxCompileComponent(tag, read.src, dir)
-                vyxTagsOf(comp.root, todo)
-                all.push(comp)
+                let comp = vyxCompileComponent(name, read.src, dir)
+                let folders = vyxFoldersOf(comp)
+                let mut tags: Array<String> = []
+                let mut calls: Array<String> = []
+                vyxTagsOf(comp.root, tags)
+                for tag in tags {
+                    let t = vyxTagOf(tag)
+                    let beyond = t.ns == "" && dir == kit.own && vyxReadFileOf(dir + "/" + t.name + ".vyx").err != ""
+                    let there = if beyond { kit.dir.copy() } else if t.ns == "" { dir.copy() } else { vyxFolderOf(folders, t.ns) }
+                    calls.push(there + "/" + t.name + ".vyx")
+                    dirs.push(there)
+                    names.push(t.name.copy())
+                }
+                all.push(VyxReach { path: path, state: comp.script.state.length > 0, calls: calls })
             }
         }
     }
-    if beyond == "" {
-        return vyxPlaced(all, [])
+    let mut placed: Array<String> = []
+    let mut grew = true
+    while grew {
+        grew = false
+        for r in all {
+            if placed.includes(r.path) == false && (r.state || r.calls.any(p -> placed.includes(p))) {
+                placed.push(r.path.copy())
+                grew = true
+            }
+        }
     }
-    // The generated module of `dir` reports the faults of what it calls.
-    let mut said: Array<VyxErr> = []
-    return vyxPlaced(all, vyxFolderPlaced(vyxSharedComps(all, beyond, [], said), beyond, ""))
-}
-
-/// Whether the view `<tag>` calls takes its place.
-fn vyxTakesPlace(reg: VyxRegistry, tag: String) -> Bool {
-    if vyxLookup(reg.comps, tag) >= 0 {
-        return reg.placed.includes(tag)
+    let mut out: Array<String> = []
+    for s in shared {
+        if placed.includes(s.dir + "/" + s.comp.name + ".vyx") {
+            out.push(s.tag.copy())
+        }
     }
-    if vyxLookup(reg.own, tag) >= 0 {
-        return reg.ownPlaced.includes(tag)
-    }
-    return vyxLookup(reg.kit, tag) >= 0 && reg.kitPlaced.includes(tag)
+    return out
 }
 
 /// The index of the component `name` in `comps`, or -1.
@@ -2329,22 +2415,26 @@ gen fn vyxCompExpr(tag: String, attrs: Array<vx.VyxAttr>, kids: Array<VyxFlow>, 
     if reg.imported.includes(tag) {
         return vyxEmitProvider(tag, attrs, kids, line, path, src, errs, imports)
     }
-    let nearer = vyxLookup(reg.own, tag)
-    if nearer >= 0 {
-        return vyxCallOf(reg.own[nearer], "vyxOwn", tag, attrs, kids, line, path, reg, src, pre, errs, imports)
+    for s in reg.shared {
+        if s.tag == tag {
+            return vyxCallOf(s.comp, s.from, tag, attrs, kids, line, path, reg, src, pre, errs, imports)
+        }
     }
-    let shared = vyxLookup(reg.kit, tag)
-    if shared < 0 {
-        errs.push(vyxErr(src.path, line, "`<\{tag}>` names no component \u{2014} a component is a `.vyx` file in the same directory, or a generation-time provider a `<script>` imports"))
-        return vyrn"vyxHtml.empty()"
+    let t = vyxTagOf(tag)
+    let why = if t.ns == "" {
+        "a component is a `.vyx` file in the same directory, or a generation-time provider a `<script>` imports"
+    } else {
+        "`\{t.ns}` is a folder that holds `\{t.name}.vyx`, imported as `import * as \{t.ns} from components(\"./folder\")`"
     }
-    return vyxCallOf(reg.kit[shared], "vyxKit", tag, attrs, kids, line, path, reg, src, pre, errs, imports)
+    errs.push(vyxErr(src.path, line, "`<\{tag}>` names no component \u{2014} \{why}"))
+    return vyrn"vyxHtml.empty()"
 }
 
-/// The call of `comp`, from the module bound to `from`, as `<tag>` wrote it.
+/// The call of `comp` as `<tag>` wrote it, in the module imported as `from`, or in this
+/// one when that is `""`.
 gen fn vyxCallOf(comp: VyxComp, from: String, tag: String, attrs: Array<vx.VyxAttr>, kids: Array<VyxFlow>, line: Int64, path: String, reg: VyxRegistry, src: VyxSource, pre: modify Array<Code>, errs: modify Array<VyxErr>, imports: modify Array<Code>) -> Code {
     let mut args: Array<Code> = []
-    let takesPlace = vyxTakesPlace(reg, tag)
+    let takesPlace = reg.placed.includes(tag)
     if takesPlace {
         args.push(vyrn"vyxAt + \{"/" + path}")
     }
@@ -2434,7 +2524,7 @@ fn vyxEventAt(attrs: Array<vx.VyxAttr>, prop: String) -> Int64 {
     return -1
 }
 
-/// The function `view` of the module bound to `from`, or of this one when that is empty.
+/// The function `view` of the module imported as `from`, or of this one when that is `""`.
 gen fn vyxViewName(from: String, view: String) -> Code {
     return if from == "" { vyrn"\{name(view)}" } else { vyrn"\{name(from)}.\{name(view)}" }
 }
@@ -2612,7 +2702,7 @@ gen fn vyxEmitFor(v: String, it: VyxSpan, key: VyxSpan, body: Array<VyxFlow>, li
     vyxTagsIn(body, tags)
     let mut place = vyrn""
     for t in tags {
-        if vyxTakesPlace(reg, t) {
+        if reg.placed.includes(t) {
             place = at(vyrn"let vyxAt = vyxState.rowPlace(vyxAt, (\{vyxCopyScript(within, key)}).toString())", src.path, key.line, key.col)
         }
     }
@@ -2970,18 +3060,29 @@ gen fn vyxCopyTail(src: String, imp: VyxImport, from: Int64) -> Code {
     let sp = imp.span
     let ba = bytes(sp.text)
     let source = ba.length - imp.spec.byteLength - (if sp.text.endsWith(";") { 1 } else { 0 })
-    let q1 = vyxFind(ba, bytes("\""), source)
-    let q2 = if q1 < 0 { 0 - 1 } else { vyxFind(ba, bytes("\""), q1 + 1) }
-    let isCall = imp.spec.startsWith("\"") == false
-    if isCall == false || q2 < 0 {
+    let arg = vyxCallArg(ba, source)
+    if imp.spec.startsWith("\"") || arg.stop < 0 {
         return vyxCopyPart(src, sp, from, ba.length)
     }
-    let arg = vyxSlice(ba, q1 + 1, q2)
-    if arg.startsWith("./") == false && arg.startsWith("../") == false {
+    let path = vyxSlice(ba, arg.open + 1, arg.stop)
+    let joined = vyxBeside(src, path)
+    if joined == path {
         return vyxCopyPart(src, sp, from, ba.length)
     }
-    let joined = vyxDirOf(src) + "/" + arg
-    return vyxCopyPart(src, sp, from, q1) + vyrn"\{joined}" + vyxCopyPart(src, sp, q2 + 1, ba.length)
+    return vyxCopyPart(src, sp, from, arg.open) + vyrn"\{joined}" + vyxCopyPart(src, sp, arg.stop + 1, ba.length)
+}
+
+/// The quotes of the first string in `ba` from `from` on, -1 when there is none.
+type VyxQuotes = { open: Int64, stop: Int64 }
+
+fn vyxCallArg(ba: Array<UInt8>, from: Int64) -> VyxQuotes {
+    let open = vyxFind(ba, bytes("\""), from)
+    return VyxQuotes { open: open, stop: if open < 0 { -1 } else { vyxFind(ba, bytes("\""), open + 1) } }
+}
+
+/// `path` as the module written for the file `src` reaches it: beside `src` when relative.
+fn vyxBeside(src: String, path: String) -> String {
+    return if path.startsWith("./") || path.startsWith("../") { vyxDirOf(src) + "/" + path } else { path.copy() }
 }
 
 /// A component's view: `fn name(<props>, <extra>, children: Array<Html>) ->
@@ -3175,19 +3276,10 @@ gen fn vyxBuildModule(set: consume Array<VyxComp>, kit: VyxKit, extra: Array<Str
     let mut comps = set
     vyxNameApart(comps)
     // The registry takes the components: `VyxFlow` has no `copy`.
-    let near = vyxSharedComps(comps, kit.own, [], errs)
-    let shared = vyxSharedComps(comps, kit.dir, near, errs)
+    let shared = vyxSharedComps(comps, kit, errs)
     let themed = kit.theme != ""
-    let ownPlaced = vyxFolderPlaced(near, kit.own, kit.dir)
-    let kitPlaced = vyxFolderPlaced(shared, kit.dir, "")
-    let mut among = ownPlaced.copy()
-    for n in kitPlaced {
-        if vyxLookup(near, n) < 0 {
-            among.push(n.copy())
-        }
-    }
-    let placed = vyxPlaced(comps, among)
-    let reg = VyxRegistry { imported: vyxImportedNames(comps), comps: comps, own: near, kit: shared, themed: themed, placed: placed, ownPlaced: ownPlaced, kitPlaced: kitPlaced }
+    let placed = vyxPlaced(comps, vyxSharedPlaced(shared, kit))
+    let reg = VyxRegistry { imported: vyxImportedNames(comps), comps: comps, shared: shared, themed: themed, placed: placed }
     for e in vyxImportConflicts(reg.comps) {
         errs.push(e.copy())
     }
@@ -3218,21 +3310,22 @@ gen fn vyxBuildModule(set: consume Array<VyxComp>, kit: VyxKit, extra: Array<Str
     }
     // Each folder is one module, however many modules call it.
     let mut folders: Array<String> = []
-    let mut gens: Array<String> = []
-    if reg.own.length > 0 {
-        folders.push("vyxOwn")
-        gens.push(if kit.dir == "" { "components" } else { "componentsWith" })
-        top.push(if kit.dir == "" { vyrn"import * as vyxOwn from components(\{kit.own})" } else { vyrn"import * as vyxOwn from componentsWith(\{kit.own}, \{kit.dir})" })
-    }
-    if reg.kit.length > 0 {
-        folders.push("vyxKit")
-        gens.push(if themed { "componentsThemed" } else { "components" })
-        top.push(if themed { vyrn"import * as vyxKit from componentsThemed(\{kit.dir}, \{kit.theme})" } else { vyrn"import * as vyxKit from components(\{kit.dir})" })
-    }
-    // A script that calls a generator itself has imported it.
-    for g in gens {
-        if !reg.imported.includes(g) {
-            top.push(vyrn"import { \{name(g)} } from \"std/vyx\"")
+    for f in vyxNearFolders(kit) {
+        if reg.shared.any(s -> s.from == f.alias) {
+            let behind = f.alias == "vyxOwn" && kit.dir != ""
+            let maker = if behind { "componentsWith" } else if themed { "componentsThemed" } else { "components" }
+            let mut from: Array<Code> = [vyrn"\{f.dir}"]
+            if behind {
+                from.push(vyrn"\{kit.dir}")
+            } else if themed {
+                from.push(vyrn"\{kit.theme}")
+            }
+            top.push(vyrn"import * as \{name(f.alias)} from \{name(maker)}(\{join(from, vyrn", ")})")
+            // A script that calls a generator itself has imported it.
+            if !reg.imported.includes(maker) {
+                top.push(vyrn"import { \{name(maker)} } from \"std/vyx\"")
+            }
+            folders.push(f.alias.copy())
         }
     }
     top.push(vyxCopyImports(reg.comps, skip))
@@ -4709,6 +4802,12 @@ test "a literal close-script tag inside a helper string does not truncate the se
 
 // The template section is markup. Each case asserts the exact extent; read as
 // code, each runs past the real close tag or stops before it.
+
+test "a combinator before a global part stays between it and the scoped one" {
+    assert(vyxScopeSelector(".a > :global(.b > .c:hover)", "s") == ".a[s] > .b > .c:hover")
+    assert(vyxScopeSelector(".a:hover :global(b)", "s") == ".a[s]:hover b")
+    assert(vyxScopeSelector(".a + .b", "s") == ".a + .b[s]")
+}
 
 test "an odd double quote in text content is a character, not a string" {
     let src = "<template><p>a 6\" nail</p></template>\n"

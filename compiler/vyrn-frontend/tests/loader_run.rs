@@ -615,6 +615,31 @@ import { print } from \"std/io\"\nimport { assertEq } from \"std/assert\"\n";
     }
 
     #[test]
+    fn a_protocol_and_an_impl_name_a_type_by_its_alias_or_namespace() {
+        // The root declares its own `Meter` and `Take`, so a name the rename missed
+        // means the wrong declaration or none.
+        let lib = "export type Meter = { export n: Int64 } \n\
+                   export protocol Take { fn take(self) -> Int64 } \n\
+                   impl Take for Meter { fn take(self) -> Int64 { return self.n } }";
+        let root = "import { Meter as M, Take as Grab } from \"./lib\" \n\
+                    import * as lib from \"./lib\" \n\
+                    type Meter = { s: String } \n\
+                    type Take = { s: String } \n\
+                    protocol Q: Grab { type Other = M \n fn q(self, o: Other) -> Int64 \n\
+                        fn r<T: Grab>(self, m: lib.Meter, t: T) -> Int64 } \n\
+                    impl Q for M { fn q(self, o: M) -> Int64 { return self.n + o.n } \n\
+                        fn r<T: Grab>(self, m: lib.Meter, t: T) -> Int64 { return m.n * t.take() } } \n\
+                    protocol Size { fn size(self) -> Int64 } \n\
+                    impl Size for lib.Meter { fn size(self) -> Int64 { return self.n * 100 } } \n\
+                    type V = { x: Int64 } \n\
+                    impl Mul for V { type Other = lib.Meter \n\
+                        fn mul(self, m: lib.Meter) -> V { return V { x: self.x * m.n } } } \n\
+                    fn main() -> Int64 { let m = M { n: 2 } \n\
+                        return m.q(m) + m.r(m, m) + m.size() + (V { x: 3 } * m).x }";
+        assert_eq!(run_multi(root, &[("lib.vyrn", lib)]), Ok(214));
+    }
+
+    #[test]
     fn a_namespace_call_is_not_a_bare_use_of_an_aliased_original() {
         // An aliased import hides the original name. `bt.routes()` is not a use of it: it
         // is a namespace call, which method sugar parses as `routes(bt)`. Counting it as a

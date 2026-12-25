@@ -1,0 +1,5 @@
+a_number_type_has_every_operator_num_grants.vyrn:9:1: `impl Num for Cents` needs `impl Ord for Cents`: protocol `Num` requires `Ord`, so a `T: Num` bound grants its members
+a_number_type_has_every_operator_num_grants.vyrn:9:1: `impl Num for Cents` needs `impl Sub for Cents`: protocol `Num` requires `Sub`, so a `T: Num` bound grants its members
+a_number_type_has_every_operator_num_grants.vyrn:9:1: `impl Num for Cents` needs `impl Mul for Cents`: protocol `Num` requires `Mul`, so a `T: Num` bound grants its members
+a_number_type_has_every_operator_num_grants.vyrn:9:1: `impl Num for Cents` needs `impl Div for Cents`: protocol `Num` requires `Div`, so a `T: Num` bound grants its members
+a_number_type_has_every_operator_num_grants.vyrn:9:1: `impl Num for Cents` needs `impl Neg for Cents`: protocol `Num` requires `Neg`, so a `T: Num` bound grants its members

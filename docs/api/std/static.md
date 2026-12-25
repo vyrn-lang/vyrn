@@ -3,10 +3,10 @@
 ## FileBody
 
 ```vyrn
-type FileBody = enum { FileText(String), FileCopy(String) }
+type FileBody = enum { FileText(String), FileBytes(Array<UInt8>), FileCopy(String) }
 ```
 
-What a file holds: the text, or the bytes of the file at a path.
+What a file holds: the text, the bytes, or the bytes of the file at a path.
 
 ## StaticFile
 

@@ -2144,7 +2144,7 @@ fn facts(
                 Type::Order(o) => Some(o.elem().clone()),
                 Type::Param(p) => (of.bounds().and_then(|bs| bs.get(p)).into_iter())
                     .flatten()
-                    .any(|b| Some(b.as_str()) == bound)
+                    .any(|b| Some(b.protocol.as_str()) == bound)
                     .then(|| Type::Elem(Box::new(order.clone()))),
                 _ => None,
             };
