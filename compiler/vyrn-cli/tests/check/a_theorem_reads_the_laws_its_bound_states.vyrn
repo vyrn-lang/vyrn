@@ -81,7 +81,6 @@ impl Sum for Nat {
 type Flag = enum { Up, Down }
 
 impl Add for Flag {
-    type Other = Flag
     fn add(self, other: Flag) -> Flag {
         return match self {
             Up => Up,

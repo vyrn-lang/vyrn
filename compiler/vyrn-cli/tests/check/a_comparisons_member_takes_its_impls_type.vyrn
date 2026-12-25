@@ -1,0 +1,12 @@
+type V = { x: Int64 }
+type W = { x: Int64, y: Int64 }
+
+impl Eq for V {
+    fn eq(self, other: W) -> Bool {
+        return self.x == other.y
+    }
+}
+
+fn main() -> Int64 {
+    return 0
+}

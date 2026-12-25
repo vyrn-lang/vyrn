@@ -1468,10 +1468,11 @@ pub struct ImplBlock {
     pub type_params: Vec<TypeParam>,
     pub type_bounds: Bounds,
     pub ty: Type,
-    /// The associated type names this impl binds, in declaration order. The
-    /// parser has already substituted each binding into the methods; a stored
-    /// bound [`Type`] would be a second copy no loader walk rewrites.
-    pub assoc: Vec<String>,
+    /// The associated types this impl binds, `type Output = T`, in declaration
+    /// order. The parser has substituted each into the methods; the checker
+    /// holds the methods to it. A walk over an impl's types reaches it through
+    /// [`ImplBlock::types_mut`].
+    pub assoc: Vec<(String, Type)>,
     /// The associated constants this impl binds, `let SIZE: Int64 = 16`, in
     /// declaration order.
     pub consts: Vec<(String, Type, Expr)>,
@@ -1512,6 +1513,11 @@ impl Function {
 }
 
 impl ImplBlock {
+    /// The types the impl itself writes: its head's and each binding's.
+    pub fn types_mut(&mut self) -> impl Iterator<Item = &mut Type> {
+        std::iter::once(&mut self.ty).chain(self.assoc.iter_mut().map(|(_, t)| t))
+    }
+
     /// Whether the machine supplies the impl: a built-in type's impl in its
     /// std home, with an intrinsic member or none (`impl Num for Int8 {}`),
     /// which the link drops and `prelude::BUILT_IN` states. The link refuses
