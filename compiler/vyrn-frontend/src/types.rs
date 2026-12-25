@@ -1010,9 +1010,9 @@ fn type_schema(ty: &Type, cx: &mut SchemaCx) -> String {
             let written = written.to_string();
             let words = written.split(|c: char| !c.is_ascii_alphanumeric());
             let words: Vec<&str> = words.filter(|w| !w.is_empty()).collect();
-            cx.def(&spelled, &words.join("_"), |cx| wire_schema(ty, cx))
+            cx.def(&spelled, &words.join("_"), |cx| wire_schema(ty, &[], cx))
         }
-        _ => wire_schema(ty, cx),
+        _ => wire_schema(ty, &[], cx),
     }
 }
 
@@ -1033,8 +1033,9 @@ fn holds_itself(name: &str, types: &dyn Decls) -> bool {
     false
 }
 
-/// The JSON Schema object for what `ty` writes, spelled out in place.
-fn wire_schema(ty: &Type, cx: &mut SchemaCx) -> String {
+/// The JSON Schema object for what `ty` writes, spelled out in place, with
+/// `docs` as the descriptions of its fields or variants.
+fn wire_schema(ty: &Type, docs: &[MemberDoc], cx: &mut SchemaCx) -> String {
     // A schema describes what is written: the encode direction.
     match crate::codec::wire(ty, cx.types, false) {
         // A sized int's width bounds are part of the contract; Int64's are
@@ -1065,18 +1066,19 @@ fn wire_schema(ty: &Type, cx: &mut SchemaCx) -> String {
                     type_schema(&val, cx)
                 )
         }
-        Ok(Wire::Record(fields)) => record_schema(&fields, cx),
-        // A payload-less sum is an `enum` of its names; any other (and
-        // `Result`) is the externally tagged `oneOf`.
+        Ok(Wire::Record(fields)) => record_schema(&fields, docs, cx),
+        // A payload-less sum is an `enum` of its names, which holds no
+        // description; any other (and `Result`) is the externally tagged
+        // `oneOf`.
         Ok(Wire::Enum(variants)) => {
-            if variants.iter().all(|v| v.payload.is_empty()) {
+            if docs.is_empty() && variants.iter().all(|v| v.payload.is_empty()) {
                 let names: Vec<String> = variants
                     .iter()
                     .map(|v| format!("\"{}\"", json_escape(crate::ast::written_variant(&v.name))))
                     .collect();
                 format!("{{\"enum\":[{}]}}", names.join(","))
             } else {
-                enum_oneof_schema(&variants, cx)
+                enum_oneof_schema(&variants, docs, cx)
             }
         }
         Ok(Wire::Cases(ms, tag)) => cases_schema(&ms, tag.is_some(), cx),
@@ -1088,12 +1090,12 @@ fn wire_schema(ty: &Type, cx: &mut SchemaCx) -> String {
 /// The `oneOf` schema for a payload enum, in declaration order: a nullary
 /// variant is a `const`, a single payload a one-property object, a tuple
 /// payload `prefixItems` with `"items":false`.
-fn enum_oneof_schema(variants: &[EnumVariant], cx: &mut SchemaCx) -> String {
+fn enum_oneof_schema(variants: &[EnumVariant], docs: &[MemberDoc], cx: &mut SchemaCx) -> String {
     let branches: Vec<String> = variants
         .iter()
         .map(|v| {
             let name = json_escape(crate::ast::written_variant(&v.name));
-            match v.payload.len() {
+            let schema = match v.payload.len() {
                 0 => format!("{{\"const\":\"{name}\"}}"),
                 1 => {
                     let p = type_schema(&v.payload[0], cx);
@@ -1112,7 +1114,8 @@ fn enum_oneof_schema(variants: &[EnumVariant], cx: &mut SchemaCx) -> String {
                         "{{\"type\":\"object\",\"properties\":{{\"{name}\":{tuple}}},\"required\":[\"{name}\"]}}"
                     )
                 }
-            }
+            };
+            described(schema, doc_in(docs, &v.name))
         })
         .collect();
     format!("{{\"oneOf\":[{}]}}", branches.join(","))
@@ -1126,14 +1129,16 @@ fn cases_schema(ms: &[Type], flat: bool, cx: &mut SchemaCx) -> String {
     let types = cx.types;
     let name = |m: &Type| json_escape(written_name(m, types).unwrap_or_default());
     let unit = |m: &Type| record_fields(m, types).is_none_or(|fs| fs.is_empty());
-    if ms.iter().all(unit) {
+    let doc = |m: &Type| types.decl(decl_name(m)?)?.doc.clone();
+    // An `enum` of names holds no description.
+    if ms.iter().all(|m| unit(m) && doc(m).is_none()) {
         let names: Vec<String> = ms.iter().map(|m| format!("\"{}\"", name(m))).collect();
         return format!("{{\"enum\":[{}]}}", names.join(","));
     }
     let branches: Vec<String> = (ms.iter())
         .map(|m| match (flat, unit(m), name(m)) {
             (true, ..) => type_schema(m, cx),
-            (_, true, n) => format!("{{\"const\":\"{n}\"}}"),
+            (_, true, n) => described(format!("{{\"const\":\"{n}\"}}"), doc(m).as_deref()),
             (_, _, n) => format!(
                 "{{\"type\":\"object\",\"properties\":{{\"{n}\":{}}},\"required\":[\"{n}\"]}}",
                 type_schema(m, cx)
@@ -1179,6 +1184,24 @@ fn intn_schema(bits: u8, signed: bool, extra: &[(String, String)]) -> String {
 /// The schema for a named declaration: a validated scalar carries its `where`
 /// constraints; anything else defers to its base.
 fn named_schema(decl: &TypeDecl, cx: &mut SchemaCx) -> String {
+    let schema = decl_schema(decl, cx);
+    described(schema, decl.doc.as_deref())
+}
+
+/// The object `schema` with `doc` as its `description`, which goes first.
+fn described(schema: String, doc: Option<&str>) -> String {
+    let Some(doc) = doc else {
+        return schema;
+    };
+    let text = format!("{{\"description\":\"{}\"", json_escape(doc));
+    match &schema[1..] {
+        "}" => text + "}",
+        rest => format!("{text},{rest}"),
+    }
+}
+
+/// [`named_schema`] without the declaration's own doc.
+fn decl_schema(decl: &TypeDecl, cx: &mut SchemaCx) -> String {
     if let Some(ls) = (decl.predicate.as_ref())
         .and_then(|p| predicate_literals(p, &resolve(&decl.base, cx.types)))
     {
@@ -1217,10 +1240,11 @@ fn named_schema(decl: &TypeDecl, cx: &mut SchemaCx) -> String {
         // JSON Schema cannot relate properties, so a record's `where` becomes
         // a `$comment`.
         Type::Record(fields) if pred.is_some() => {
-            let obj = record_schema(fields, cx);
+            let obj = record_schema(fields, &decl.member_docs, cx);
             let comment = unmapped_comment(pred.unwrap());
             format!("{}{}}}", &obj[..obj.len() - 1], format!(",{comment}"))
         }
+        t @ (Type::Record(_) | Type::Enum(_)) => wire_schema(t, &decl.member_docs, cx),
         other => type_schema(other, cx),
     }
 }
@@ -1349,11 +1373,14 @@ fn json_escape(s: &str) -> String {
 }
 
 /// A record is an `object`; its non-`Option` fields are `required`.
-fn record_schema(fields: &[Field], cx: &mut SchemaCx) -> String {
+fn record_schema(fields: &[Field], docs: &[MemberDoc], cx: &mut SchemaCx) -> String {
     // `toJson` forces a `lazy T` field, so it is a `T` on the wire.
     let props: Vec<String> = fields
         .iter()
-        .map(|f| format!("\"{}\":{}", f.name, type_schema(&forced(&f.ty), cx)))
+        .map(|f| {
+            let schema = described(type_schema(&forced(&f.ty), cx), doc_in(docs, &f.name));
+            format!("\"{}\":{schema}", f.name)
+        })
         .collect();
     let required: Vec<String> = fields
         .iter()
@@ -2825,8 +2852,9 @@ fn resolve_d<'a>(ty: &'a Type, types: &'a dyn Decls, depth: usize) -> Cow<'a, Ty
         // One annotation of a reflected type (`TypeInfo.annotations`). `name` is
         // its declaration as written and `module` the specifier of that
         // declaration's module, as `TypeInfo.module` spells one. `member` is the
-        // field or variant it sits on, `""` for the declaration; `fields` are its
-        // constants by field or parameter name; `origin` is where its `@` is.
+        // field, variant or parameter it sits on, `""` for the declaration;
+        // `value` is its record as JSON, or its arguments by parameter name,
+        // which `fromJson` reads; `origin` is where its `@` is.
         Type::Named(n) if n == "AnnotationInfo" && types.decl(n).is_none() => {
             let field = |name: &str, ty: Type| Field {
                 name: name.to_string(),
@@ -2837,20 +2865,8 @@ fn resolve_d<'a>(ty: &'a Type, types: &'a dyn Decls, depth: usize) -> Cow<'a, Ty
                 field("name", Type::string()),
                 field("module", Type::string()),
                 field("member", Type::string()),
-                field("fields", Type::array(named("AnnotationField"))),
+                field("value", Type::string()),
                 field("origin", named("Origin")),
-            ]))
-        }
-        Type::Named(n) if n == "AnnotationField" && types.decl(n).is_none() => {
-            Owned(Type::Record(vec![
-                Field {
-                    name: "name".to_string(),
-                    ty: Type::string(),
-                },
-                Field {
-                    name: "value".to_string(),
-                    ty: Type::Named("Value".into()),
-                },
             ]))
         }
         Type::Named(n) if n == "Token" && types.decl("Token").is_none() => {
@@ -3399,6 +3415,36 @@ mod json_schema_tests {
                 panic!("strict reader refused its own output ({src}): {e:?}\n{s}")
             });
         }
+    }
+
+    /// Every doc of a declaration and of its members is a description, and an
+    /// import of the document gives each back.
+    #[test]
+    fn docs_are_descriptions_and_survive_an_import() {
+        let src =
+            "/// A \"job\".\ntype Job = {\n/// How many\n/// times.\nn: Int64 where value > 3,\n\
+                   tone: Tone,\n/// Its state.\nstate: State }\n\
+                   type Tone = enum {\n/// Loud.\nHigh, Low }\n\
+                   type State = enum {\n/// With a reason.\nFailed(String), Done }";
+        let s = schema_of(src, "Job");
+        for part in [
+            "\"description\":\"A \\\"job\\\".\",\"type\":\"object\"",
+            "\"n\":{\"description\":\"How many\\ntimes.\",\"type\":\"integer\"",
+            "\"state\":{\"description\":\"Its state.\",\"$ref\":",
+            "{\"oneOf\":[{\"description\":\"Loud.\",\"const\":\"High\"},{\"const\":\"Low\"}]}",
+            "{\"description\":\"With a reason.\",\"type\":\"object\"",
+        ] {
+            assert!(s.contains(part), "no `{part}` in {s}");
+        }
+        let titled = s.replacen('{', "{\"title\":\"Job\",", 1);
+        let read =
+            crate::schema::synthesize(&titled, None, "job.json").expect("reads its own output");
+        let of = |n: &str| read.iter().find(|d| d.name == n).expect("declared");
+        assert_eq!(of("Job").doc.as_deref(), Some("A \"job\"."));
+        assert_eq!(of("Job").member_doc("n"), Some("How many\ntimes."));
+        assert_eq!(of("Job").member_doc("tone"), None);
+        assert_eq!(of("Tone").member_doc("High"), Some("Loud."));
+        assert_eq!(of("State").member_doc("Failed"), Some("With a reason."));
     }
 
     #[test]

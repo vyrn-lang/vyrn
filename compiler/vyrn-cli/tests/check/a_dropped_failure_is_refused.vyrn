@@ -1,0 +1,40 @@
+type Refused = { why: String }
+
+fn save(n: Int64) -> Result<Int64, Refused> {
+    if n > 0 {
+        return Ok(n)
+    }
+    return Err(Refused { why: "none" })
+}
+
+fn find(n: Int64) -> Option<Int64> {
+    return Some(n)
+}
+
+/// A user's own `Fallible` counts by its `Failure`, as `Result` does.
+type Answer = { code: Int64 }
+
+impl Fallible for Answer {
+    fn isSuccess(self) -> Bool { return self.code == 0 }
+    fn success(self) -> Bool { return true }
+    fn failure(self) -> Int64 { return self.code }
+    fn fail(f: consume Int64) -> Answer { return Answer { code: f } }
+}
+
+fn ask() -> Answer {
+    return Answer { code: 1 }
+}
+
+fn all() -> Result<Int64, Refused> {
+    save(1)
+    ask()
+    match find(1) {
+        Some(n) => save(n),
+        None => {},
+    }
+    // Read, handed on, ignored in words, or nothing to lose.
+    save(2)?
+    let _ = save(3)
+    find(4)
+    return save(5)
+}

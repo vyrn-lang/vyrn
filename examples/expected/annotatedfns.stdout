@@ -1,0 +1,2 @@
+GET /users #users #search ?q ?max=20 -> findUsers
+POST /users for admin -> addUser

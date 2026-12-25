@@ -1,0 +1,16 @@
+import { Mark as M } from "./fn_annotations_lib"
+import * as lib from "./fn_annotations_lib"
+
+@M { text: "type" }
+export type T = { @lib.Mark { text: "field" } a: Int64 }
+
+@lib.Mark { text: "function" }
+@M { text: "again" }
+export fn f(@M { text: "parameter" } x: Int64, @M { text: "" } @lib.Mark { text: "" } y: Int64) -> Int64 {
+    return x + y
+}
+
+@M { text: "generic" }
+export gen fn g(n: Int64) -> Code {
+    return vyrn""
+}

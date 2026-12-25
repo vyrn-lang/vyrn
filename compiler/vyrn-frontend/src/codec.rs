@@ -11,8 +11,11 @@
 //! parses integers exactly, and runs every `where` clause; failures
 //! accumulate as `Issue`s instead of trapping.
 
+use std::collections::HashMap;
+
 use crate::ast::*;
-use crate::types::Decls;
+use crate::consteval::{self, ConstVal};
+use crate::types::{only_value, Decls};
 
 /// Escapes a string into a JSON string body, without the quotes: `\" \\ \n
 /// \t \r`, `\u00XX` for other control characters, everything else verbatim.
@@ -162,6 +165,137 @@ pub fn wire(ty: &Type, types: &dyn Decls, decode: bool) -> Result<Wire, Type> {
             }
             _ => Err(other),
         },
+    }
+}
+
+/// The JSON text of the constant `e` of type `ty`, which `fromJson` reads as
+/// `e`'s value. `None`
+/// where `e` is no constant: a scalar [`consteval::eval`] folds, or a
+/// literal, an option, a variant or a record of constants.
+pub fn constant(e: &Expr, ty: &Type, types: &dyn Decls) -> Option<String> {
+    let list = |xs: &mut dyn Iterator<Item = Option<String>>| -> Option<String> {
+        Some(xs.collect::<Option<Vec<_>>>()?.join(","))
+    };
+    let object = |key: &str, value: String| format!("{{{}:{value}}}", quoted(key));
+    let folded = || consteval::eval(e, &HashMap::new());
+    match wire(ty, types, true).ok()? {
+        Wire::IntN { signed: false, .. } => match folded()? {
+            ConstVal::Int(n) => Some((n as u64).to_string()),
+            _ => None,
+        },
+        Wire::Int | Wire::IntN { .. } | Wire::Float | Wire::Float32 | Wire::Bool | Wire::Str => {
+            scalar(&folded()?)
+        }
+        Wire::Option(inner) => {
+            let sum = crate::sums::option();
+            match built(e)? {
+                (n, []) if n == sum.failure() => Some("null".to_string()),
+                (n, [x]) if n == sum.success() => constant(x, &inner, types),
+                _ => None,
+            }
+        }
+        Wire::Array(inner) | Wire::FixedArray(inner, _) => match e {
+            Expr::ArrayLit { elems, .. } => {
+                let mut xs = elems.iter().map(|x| constant(x, &inner, types));
+                Some(format!("[{}]", list(&mut xs)?))
+            }
+            _ => None,
+        },
+        Wire::Map(value) | Wire::MapI(value) => match e {
+            Expr::MapLit { entries, .. } => {
+                let mut xs = entries.iter().map(|(k, v)| {
+                    let k = match consteval::eval(k, &HashMap::new())? {
+                        ConstVal::Str(s) => s,
+                        k => k.to_string(),
+                    };
+                    Some(format!("{}:{}", quoted(&k), constant(v, &value, types)?))
+                });
+                Some(format!("{{{}}}", list(&mut xs)?))
+            }
+            _ => None,
+        },
+        Wire::Record(fields) => record(e, &fields, types),
+        Wire::Enum(vs) => {
+            let (name, args) = built(e)?;
+            let v = (vs.iter()).find(|v| v.name == name && v.payload.len() == args.len())?;
+            let name = written_variant(&v.name);
+            let mut xs = (args.iter().zip(&v.payload)).map(|(x, ty)| constant(x, ty, types));
+            let payload = list(&mut xs)?;
+            Some(match args.len() {
+                0 => quoted(name),
+                1 => object(name, payload),
+                _ => object(name, format!("[{payload}]")),
+            })
+        }
+        Wire::Cases(ms, tag) => {
+            let name = match e {
+                Expr::StructLit { name, .. } => name,
+                _ => built(e)?.0,
+            };
+            let m = (ms.iter()).find(|m| crate::types::decl_name(m) == Some(name))?;
+            let written = crate::types::written_name(m, types)?;
+            let fields = crate::types::record_fields(m, types)?;
+            let text = record(e, &fields, types)?;
+            Some(match (fields.is_empty(), tag) {
+                (true, _) => quoted(written),
+                (false, Some(_)) => text,
+                (false, None) => object(written, text),
+            })
+        }
+    }
+}
+
+/// [`constant`] of a record of `fields`: a literal by names, or a member of a
+/// union by position. A field whose type has one value takes it.
+fn record(e: &Expr, fields: &[Field], types: &dyn Decls) -> Option<String> {
+    let named: Vec<(&str, &Expr)> = match e {
+        Expr::StructLit { fields, .. } => fields.iter().map(|(n, x)| (n.as_str(), x)).collect(),
+        _ => {
+            let stored = (fields.iter()).filter(|f| only_value(&f.ty, types).is_none());
+            let args = built(e)?.1;
+            (stored.map(|f| f.name.as_str()).zip(args)).collect()
+        }
+    };
+    let mut out = Vec::new();
+    for f in fields {
+        let text = match named.iter().find(|(n, _)| *n == f.name) {
+            Some((_, x)) => constant(x, &f.ty, types)?,
+            None => match only_value(&f.ty, types) {
+                Some(Literal::Str(s)) => quoted(&s),
+                Some(Literal::Int(n)) => n.to_string(),
+                Some(Literal::Bool(b)) => b.to_string(),
+                None => continue,
+            },
+        };
+        out.push(format!("{}:{text}", quoted(&f.name)));
+    }
+    Some(format!("{{{}}}", out.join(",")))
+}
+
+/// The JSON text of a scalar constant; `None` for a float no JSON number
+/// spells.
+pub fn scalar(c: &ConstVal) -> Option<String> {
+    match c {
+        ConstVal::Str(s) => Some(quoted(s)),
+        ConstVal::Float(f) if !f.is_finite() => None,
+        c => Some(c.to_string()),
+    }
+}
+
+/// `s` as a JSON string.
+fn quoted(s: &str) -> String {
+    let mut out = String::from("\"");
+    escape_into(s, &mut out);
+    out.push('"');
+    out
+}
+
+/// The name `e` builds a sum's value by, and its payload.
+fn built(e: &Expr) -> Option<(&str, &[Expr])> {
+    match e {
+        Expr::Var { name, .. } => Some((name, &[])),
+        Expr::Call { name, args, .. } => Some((name, args)),
+        _ => None,
     }
 }
 
@@ -392,6 +526,7 @@ mod tests {
             predicate: None,
             members: Vec::new(),
             annotations: Vec::new(),
+            member_docs: Vec::new(),
             private_fields: Default::default(),
             measure: None,
             line: 0,
@@ -540,6 +675,7 @@ mod tests {
                 predicate: None,
                 members: Vec::new(),
                 annotations: Vec::new(),
+                member_docs: Vec::new(),
                 private_fields: Default::default(),
                 measure: None,
                 line: 0,
@@ -580,6 +716,7 @@ mod tests {
                 predicate: None,
                 members: Vec::new(),
                 annotations: Vec::new(),
+                member_docs: Vec::new(),
                 private_fields: Default::default(),
                 measure: None,
                 line: 0,
