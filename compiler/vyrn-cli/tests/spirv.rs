@@ -434,11 +434,17 @@ fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
     };
     let devices = gpu::devices();
     assert!(!devices.is_empty(), "no Vulkan device");
-    // Each with its fills. `checks` ends at the check its last kernel fails.
+    // Each with its fills. `checks` and `rules` end at the check their last kernel fails.
     let programs = [
         ("fills.vyrn", 5, false, ""),
-        ("floats.vyrn", 1, true, ""),
+        ("floats.vyrn", 2, true, ""),
         ("checks.vyrn", 2, false, "error: "),
+        (
+            "rules.vyrn",
+            2,
+            false,
+            "error: validation failed for `Small`",
+        ),
     ];
     for (name, fills, floats, says) in programs {
         let src = tests.join(name);
