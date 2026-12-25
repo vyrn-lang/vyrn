@@ -944,7 +944,10 @@ To add a page, write `site/content/<area>/<page>.md`: its header states the
 title, the description, the group and the place in the group, and its text is
 Markdown. A block that is one link to a program of `site/guide/` shows that
 program and what it prints; one to a file of `site/compare/` shows the same
-program in several languages. `site/site.von` holds the areas and their groups
+program in several languages. The `pagesays` test runs each `$ vyrn ..` line of a
+code block at the repository root and compares what it prints with the lines
+under it, where a line `...` stands for any lines. `site/refused/` holds the
+programs a page shows being refused. `site/site.von` holds the areas and their groups
 in order, the icons, the menu, the titles and descriptions of the pages written
 as components, the group of each `std` module, and the addresses that moved.
 The sidebar, the pager, the search index, the page heads, the sitemap and the

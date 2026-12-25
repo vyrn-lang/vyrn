@@ -9,6 +9,8 @@ pre.code {
   tab-size: 4;
 }
 pre.code::-webkit-scrollbar { display: none; }
+.band > div > pre.code { white-space: pre-wrap; overflow-wrap: anywhere; }
+.band > div > :is(pre.code, .plate) + p { margin-top: var(--s2); }
 .plate pre.code { margin: 0; border: 0; background: transparent; }
 
 .k { color: var(--syn-kw); }

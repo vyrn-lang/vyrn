@@ -65,6 +65,7 @@ mod mustuse;
 mod nullish;
 mod numbers;
 mod pages;
+mod pagesays;
 mod parallel;
 mod parser_census;
 mod places;

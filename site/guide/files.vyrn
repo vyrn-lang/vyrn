@@ -1,0 +1,27 @@
+// A file is read or written whole, and each call answers a `Result`.
+// `writeAtomic` leaves the whole old file or the whole new one.
+import { readFile } from "std/fs"
+import { writeAtomic } from "std/storage"
+import { print } from "std/io"
+
+/// `?` hands a failed read to the caller.
+fn lineCount(path: String) -> Result<Int64, String> {
+    let text = readFile(path)?
+    return Ok(text.trimEnd().split("\n").length)
+}
+
+fn report(path: String) {
+    match lineCount(path) {
+        Ok(n) => print("\{n} lines"),
+        Err(why) => print("error: \{why}"),
+    }
+}
+
+fn main() -> Int64 {
+    match writeAtomic("notes.tmp.txt", "milk\nbread\neggs\n") {
+        Ok(done) => report("notes.tmp.txt"),
+        Err(why) => print("error: \{why}"),
+    }
+    report("missing.txt")
+    return 0
+}

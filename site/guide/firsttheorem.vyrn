@@ -1,0 +1,17 @@
+// The sum of the first n odd numbers is n squared, for every n at once.
+// The theorem and the function it speaks of emit no code.
+import { Nat } from "std/logic"
+
+fn oddSum(n: Nat) -> Nat {
+    return match n {
+        Zero => 0,
+        Succ(k) => oddSum(k) + 2 * k + 1,
+    }
+}
+
+theorem oddSumSquare(n: Nat) where oddSum(n) == n * n {
+    induction n {
+        Zero => simp(oddSum),
+        Succ(k), ih => simp(oddSum, ih) ring,
+    }
+}

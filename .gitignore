@@ -8,6 +8,7 @@ target/
 *.pdb
 # Files written by I/O examples — recreated on every run
 examples/data/*.tmp.txt
+notes.tmp.txt
 # storage.vyrn atomic-write artifacts — recreated on every run
 # (`.store.json` targets and their transient `.store.json.tmp` siblings)
 examples/data/*.store.json

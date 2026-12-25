@@ -1,0 +1,14 @@
+// A clause can state that an array is in order. `sort` proves the fact of its
+// result, `lowerBound` asks for it, and nothing checks it at run time.
+import { Asc, sort, sorted, lowerBound } from "std/order"
+
+/// How many of `xs` are below `limit`.
+fn below(xs: Array<Int64> where sorted<Asc<Int64>>(value), limit: Int64) -> Int64 {
+    return lowerBound<Asc<Int64>>(xs, limit)
+}
+
+export fn demo() -> String {
+    let times = sort<Asc<Int64>>([40, 10, 30, 20])
+    // below([40, 10], 25) is refused: nothing shows that array is sorted.
+    return "\{below(times, 25)} of \{times.length} are below 25"
+}

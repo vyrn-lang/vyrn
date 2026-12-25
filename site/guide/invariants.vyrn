@@ -1,0 +1,45 @@
+// A loop's clause says what holds at the head of every turn. The prover
+// checks it once where the loop starts and once where a turn ends.
+
+/// The largest element: at least every element, and equal to one of them.
+fn maxOf(xs: Array<Int64> where value.length >= 1) -> Int64
+where all(k in 0..xs.length, xs[k] <= value) && any(k in 0..xs.length, xs[k] == value) {
+    let mut m = xs[0]
+    let mut i = 1
+    while i < xs.length
+    where 1 <= i && i <= xs.length && all(k in 0..i, xs[k] <= m) && any(k in 0..i, xs[k] == m) {
+        if m < xs[i] {
+            m = xs[i]
+        }
+        i = i + 1
+    }
+    return m
+}
+
+/// The measure falls on every turn, so the loop ends.
+fn halvings(n: Int64 where value >= 0) -> Int64 {
+    let mut k = n
+    let mut steps = 0
+    while k > 0 where k >= 0 && decreases(k) {
+        k = k / 2
+        steps = steps + 1
+    }
+    return steps
+}
+
+/// A product is beyond the default proof, so the case names a tactic.
+fn sumOdd(n: Int64 where value >= 0 && value < 1000) -> Int64 where value == n * n {
+    let mut s = 0
+    let mut i = 0
+    while i < n where 0 <= i && i <= n && s == i * i && decreases(n - i) {
+        s = s + 2 * i + 1
+        i = i + 1
+    }
+    return s
+} proof {
+    case loop.keeps => ring
+}
+
+export fn demo() -> String {
+    return "\{maxOf([3, 9, 4])} \{halvings(100)} \{sumOdd(10)}"
+}
