@@ -12,7 +12,8 @@
 //! Calling convention: `input_ptr(n)` reserves `n` bytes to write; an entry
 //! point takes the length and returns the result length, and [`play_tokens`] and
 //! [`play_check`] take the tab's kind, `vyrn` or `syntax`, before the text, and
-//! [`play_check`] and [`play_compile`] take the [`Project`] after it;
+//! [`play_check`], [`play_compile`] and the three cursor questions take the
+//! [`Project`] after it;
 //! `result_ptr()` says where the result is. The result is UTF-8 JSON, or from [`play_compile`] a
 //! wasm module, told apart by the first byte (`\0asm` against `{`). A memory
 //! growth detaches `memory.buffer`, so the page re-reads both pointers after
@@ -167,9 +168,19 @@ fn with_kind(
 /// JSON diagnostics of a program that did not compile.
 #[no_mangle]
 pub extern "C" fn play_compile(src_len: usize, project_len: usize) -> usize {
+    with_project(src_len, project_len, compile_result)
+}
+
+/// Reads the input as a text of `src_len` bytes and a project of `project_len`,
+/// and publishes `f`'s answer.
+fn with_project(
+    src_len: usize,
+    project_len: usize,
+    f: impl FnOnce(&str, &Project) -> Vec<u8>,
+) -> usize {
     with_input(src_len.saturating_add(project_len), |all| {
         match (all.get(..src_len), all.get(src_len..)) {
-            (Some(src), Some(project)) => compile_result(src, &Project::of(project)),
+            (Some(src), Some(project)) => f(src, &Project::of(project)),
             _ => b"{}".to_vec(),
         }
     })
@@ -582,16 +593,23 @@ fn compile_result(src: &str, project: &Project) -> Vec<u8> {
 /// `{"items":[{"label","kind","detail","doc"}]}`, unfiltered; the page
 /// filters by the typed prefix.
 #[no_mangle]
-pub extern "C" fn play_complete(src_len: usize, line: usize, col: usize) -> usize {
-    with_input(src_len, |src| complete_json(src, line, col).into_bytes())
+pub extern "C" fn play_complete(
+    src_len: usize,
+    project_len: usize,
+    line: usize,
+    col: usize,
+) -> usize {
+    with_project(src_len, project_len, |src, project| {
+        complete_json(src, project, line, col).into_bytes()
+    })
 }
 
 /// The hover at the cursor, as `play_complete` places it:
 /// `{"signature":...,"doc":...}`, or `{}` where nothing resolves.
 #[no_mangle]
-pub extern "C" fn play_hover(src_len: usize, line: usize, col: usize) -> usize {
-    with_input(src_len, |src| {
-        let found = resolve(&analysis(src), line, col);
+pub extern "C" fn play_hover(src_len: usize, project_len: usize, line: usize, col: usize) -> usize {
+    with_project(src_len, project_len, |src, project| {
+        let found = resolve(&analysis(src, project), line, col);
         hover_json(found, None).into_bytes()
     })
 }
@@ -600,27 +618,34 @@ pub extern "C" fn play_hover(src_len: usize, line: usize, col: usize) -> usize {
 /// the hover of its callee plus `"arg"`, the 0-based argument the cursor is
 /// in, or `{}` outside a call.
 #[no_mangle]
-pub extern "C" fn play_signature(src_len: usize, line: usize, col: usize) -> usize {
-    with_input(src_len, |src| signature_json(src, line, col).into_bytes())
+pub extern "C" fn play_signature(
+    src_len: usize,
+    project_len: usize,
+    line: usize,
+    col: usize,
+) -> usize {
+    with_project(src_len, project_len, |src, project| {
+        signature_json(src, project, line, col).into_bytes()
+    })
 }
 
-fn signature_json(src: &str, line: usize, col: usize) -> String {
+fn signature_json(src: &str, project: &Project, line: usize, col: usize) -> String {
     let Some((l, c, arg)) = call_at(src, line, col) else {
         return "{}".to_string();
     };
-    let found =
-        resolve(&analysis(src), l, c).or_else(|| resolve(&analysis(&closed_call(src, l, c)), l, c));
+    let found = resolve(&analysis(src, project), l, c)
+        .or_else(|| resolve(&analysis(&closed_call(src, l, c), project), l, c));
     hover_json(found, Some(arg))
 }
 
 /// The analysis `vyrn-lsp` answers an editor from, linked against the
-/// embedded `std/`.
-fn analysis(src: &str) -> Analysis {
-    let files = std::sync::Arc::new(Project::default().resolver());
+/// embedded `std/` and the project's tabs.
+fn analysis(src: &str, project: &Project) -> Analysis {
+    let files = std::sync::Arc::new(project.resolver());
     let engine = engine(files.clone());
     analyze_linked(
         src,
-        "play.vyrn",
+        project.root(),
         &options(Default::default()),
         &*files,
         Some(&*engine),
@@ -631,7 +656,7 @@ fn analysis(src: &str) -> Analysis {
 /// names after `from "std/` and the keys of a finite string type, a member
 /// position the receiver's members, anywhere else the names in scope and the
 /// keywords.
-fn complete_json(src: &str, line: usize, col: usize) -> String {
+fn complete_json(src: &str, project: &Project, line: usize, col: usize) -> String {
     let mut out = Vec::new();
     if string_context(src, line, col) {
         if let Some(prefix) = std_import_prefix(src, line, col) {
@@ -644,16 +669,20 @@ fn complete_json(src: &str, line: usize, col: usize) -> String {
                 }
             }
         } else {
-            for c in string_literal_completions(&analysis(src), src, line, col) {
+            for c in string_literal_completions(&analysis(src, project), src, line, col) {
                 out.push(completion_json(&c));
             }
         }
     } else if member_context(src, line, col) {
-        for c in member_completions(&analysis(&with_member_name(src, line, col)), line, col) {
+        for c in member_completions(
+            &analysis(&with_member_name(src, line, col), project),
+            line,
+            col,
+        ) {
             out.push(completion_json(&c));
         }
     } else {
-        for c in scope_completions(&analysis(src), line) {
+        for c in scope_completions(&analysis(src, project), line) {
             out.push(completion_json(&c));
         }
         for k in lexer::KEYWORDS.iter().chain(lexer::CONTEXTUAL) {
@@ -1146,7 +1175,7 @@ mod tests {
     #[test]
     fn a_dot_still_being_typed_offers_the_receivers_members() {
         let src = "fn main() -> Int64 {\n    let xs = [1, 2]; xs.\n    return 0\n}\n";
-        let json = complete_json(src, 2, 25);
+        let json = complete_json(src, &Project::default(), 2, 25);
         for m in ["at", "length"] {
             assert!(json.contains(&format!("\"label\":\"{m}\"")), "{json}");
         }
@@ -1158,7 +1187,7 @@ mod tests {
 
     #[test]
     fn a_name_offers_locals_imports_and_keywords() {
-        let json = complete_json(FIELD_PATH, 5, 5);
+        let json = complete_json(FIELD_PATH, &Project::default(), 5, 5);
         for m in ["parts", "fieldPath", "main", "return"] {
             assert!(json.contains(&format!("\"label\":\"{m}\"")), "{json}");
         }
@@ -1166,13 +1195,16 @@ mod tests {
 
     #[test]
     fn a_std_specifier_offers_the_embedded_modules() {
-        let json = complete_json("import { split } from \"std/st", 1, 30);
+        let json = complete_json("import { split } from \"std/st", &Project::default(), 1, 30);
         assert!(json.contains("\"label\":\"strings\""), "{json}");
     }
 
     #[test]
     fn hover_on_a_std_function_shows_its_signature_and_doc() {
-        let json = hover_json(resolve(&analysis(FIELD_PATH), 4, 17), None);
+        let json = hover_json(
+            resolve(&analysis(FIELD_PATH, &Project::default()), 4, 17),
+            None,
+        );
         assert!(
             json.contains("fn fieldPath(parent: String, field: String)"),
             "{json}"
@@ -1193,11 +1225,27 @@ mod tests {
     #[test]
     fn signature_help_resolves_an_imported_callee_while_its_call_is_open() {
         let open = FIELD_PATH.replace("fieldPath(\"a,b\", \",\")", "fieldPath(\"a,b\", ");
-        let json = signature_json(&open, 4, 34);
+        let json = signature_json(&open, &Project::default(), 4, 34);
         assert!(
             json.contains("fn fieldPath(parent: String, field: String)"),
             "{json}"
         );
         assert!(json.contains("\"arg\":1"), "{json}");
+    }
+
+    /// A type, a field and a function another tab declares, asked for at each
+    /// kind of cursor.
+    #[test]
+    fn the_editor_answers_from_the_projects_other_tabs() {
+        let project = Project::of(
+            r#"{"path": "app/main.vyrn", "files": {"app/shape.vyrn": "export type Point = { export x: Int64 }\nexport fn at(x: Int64) -> Point { return Point { x: x } }\n"}}"#,
+        );
+        let src = "import { at } from \"./shape\"\nfn main() -> Int64 {\n    let p = at(1)\n    return p.x\n}\n";
+        let members = complete_json(src, &project, 4, 14);
+        assert!(members.contains("\"label\":\"x\""), "{members}");
+        let hover = hover_json(resolve(&analysis(src, &project), 3, 13), None);
+        assert!(hover.contains("fn at(x: Int64) -> Point"), "{hover}");
+        let call = signature_json(src, &project, 3, 16);
+        assert!(call.contains("\"arg\":0"), "{call}");
     }
 }

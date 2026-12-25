@@ -843,8 +843,8 @@ with its text: a `.vyrn`, `.vyx` or `.von` tab is Vyrn, a `.syntax` tab is check
 `vyrn_syntax::load` and coloured by `vyrn_syntax::colour` reading it with
 `syntax.syntax`, and a tab of any other kind is neither. Run runs a Vyrn tab only.
 `site/public/play-worker.js` runs the compiled program with `web/wasi-min.js`.
-`play_check` and `play_compile` also take the project: the path of the tab
-being read and every tab's text by path, so a relative import or a
+Every entry point but `play_tokens` also takes the project: the path of the
+tab being read and every tab's text by path, so a relative import or a
 generator's read resolves to a tab, and a missing one reports
 `module not found`. `std/` is embedded at build time.
 A generator runs in the page: the module calls its one import,
