@@ -2195,3 +2195,34 @@ fn main() -> Int64 {
         &[("heads", 4)],
     );
 }
+
+/// What `first` shows of its call holds before the tests after it, each of
+/// which doubles the paths, so the proof ends at the call.
+#[test]
+fn a_caller_shows_nothing_past_its_last_call() {
+    let tests: String = (0..24)
+        .map(|k| {
+            format!(
+                "    if (flags ^ {k}) > 3 {{\n        x = {k}\n    }}\n    if x == n {{\n        return {k}\n    }}\n"
+            )
+        })
+        .collect();
+    let src = "fn at(xs: Array<Int64>, i: Int64) -> Int64 {
+    return xs[i]
+}
+
+fn first(xs: Array<Int64>, flags: Int64, n: Int64) -> Int64 {
+    let mut x = 0
+    if xs.length > 0 {
+        x = at(xs, 0)
+    }
+TESTS    return x
+}
+
+fn main() -> Int64 {
+    return first([1, 2], 3, 4)
+}
+"
+    .replace("TESTS", &tests);
+    proves_whole(&src, "calls.vyrn", &[("at", 1)]);
+}
