@@ -20,7 +20,7 @@ export fn bodyLimit() -> Int64 {
 }
 
 /// The line and the headers of a request, and how many bytes of body follow.
-export type Head = {
+export type RequestHead = {
     export method: String,
     export path: String,
     export headers: Map<String, String>,
@@ -57,7 +57,7 @@ export fn headEnd(b: Array<UInt8>, from: Int64 where value >= 0) -> Option<Int64
 /// The request line and headers `text` spells, without the blank line. Names
 /// are lower-cased, and the values of a repeated name joined with `, ` (RFC
 /// 9110, section 5.3).
-export fn parseHead(text: String) -> Result<Head, Refused> {
+export fn parseHead(text: String) -> Result<RequestHead, Refused> {
     let lines = text.split("\r\n")
     let words = lines[0].split(" ")
     if words.length != 3 || words[0] == "" || words[1] == "" || !words[2].startsWith("HTTP/") {
@@ -86,7 +86,7 @@ export fn parseHead(text: String) -> Result<Head, Refused> {
         if length > bodyLimit() {
             return Err(Refused { status: 413, why: "request body too large", method: words[0].copy(), path: words[1].copy() })
         }
-        return Ok(Head { method: words[0].copy(), path: words[1].copy(), headers: headers, length: length })
+        return Ok(RequestHead { method: words[0].copy(), path: words[1].copy(), headers: headers, length: length })
     }
     return Err(malformed())
 }

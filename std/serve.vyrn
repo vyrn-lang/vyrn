@@ -21,7 +21,7 @@
 /// capability, which a page's artifact lacks.
 
 import { Request, Response } from "std/message"
-import { Head, Refused, closeFrame, foreign, headEnd, headLimit, inbound, malformed, messageFrames, parseHead, part, pongFrame, responseBytes, streamBytes } from "std/http1"
+import { RequestHead, Refused, closeFrame, foreign, headEnd, headLimit, inbound, malformed, messageFrames, parseHead, part, pongFrame, responseBytes, streamBytes } from "std/http1"
 import { Fields, field, fieldBytes, fieldText, noFields, packed, unpacked } from "std/packed"
 import { answerBegin, answerEnd, answerNext, answerStreams } from "std/answer"
 import { settled, sleep, timeout } from "std/task"
@@ -172,7 +172,7 @@ fn readBody(c: String, text: String, b: Array<UInt8>, at: Int64) -> Result<Optio
 }
 
 /// The request of `head`, whose body starts at byte `at` of `b`.
-fn readRest(c: String, head: consume Head, b: Array<UInt8>, at: Int64) -> Result<Option<Request>, Refused> {
+fn readRest(c: String, head: consume RequestHead, b: Array<UInt8>, at: Int64) -> Result<Option<Request>, Refused> {
     let have = if b.length - at < head.length { b.length } else { at + head.length }
     let mut body = part(b, at, have)
     while body.length < head.length {
