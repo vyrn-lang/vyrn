@@ -1,0 +1,75 @@
+# Devices: a GPU, an NPU or CPU threads as a value
+
+Decided by Max on 2026-12-25. Checked against `gpu-kernel-calls` at 581b8af2 on
+the same day. Built so far: one Vulkan host, `gpuFill` and its compiler half.
+`Kernels` on `Gpu` and `Cpu.threads()` comes next. Everything under "Not built"
+waits for a program that needs it and a measurement.
+
+## A device is a value, and a protocol is what it can do
+
+```vyrn
+protocol Kernels { fill, map, reduce }      // Gpu, Cpu.threads()
+protocol Tensors { matmul, conv, .. }       // Npu, Gpu, Cpu
+protocol Digest  { sha256, .. }             // a hashing ASIC, Cpu
+
+let dev = Gpu.open() ?? Cpu.threads()
+let weights = dev.fill(1000000, i -> weigh(xs, k, i))
+```
+
+- Code asks for the protocol it needs: `fn infer<D: Tensors>(dev: D, ..)`. A
+  device that lacks it is refused at the call, and the message names the
+  protocol. Nothing in the compiler names a device.
+- `open` answers an `Option`, and the program writes its fallback with `??`.
+  Nothing falls back by itself. A chain is one type with the protocols that all
+  its members have.
+- A device's impl lives in std or in a library, over its host API: Vulkan,
+  Metal, WebGPU, WebNN, CUDA, DirectML. It is an external boundary.
+- `VYRN_GPU_LOG=1` says which device ran each call.
+
+## What a kernel may run
+
+The effect judgment decides, with one rule for every device: no allocation, no
+I/O, no unknown function value, bounded loops. A capture is read-only for the
+whole kernel, and one the function writes is refused. An element is any plain
+data, stated by a protocol. A refusal names the reason, the line and the call
+chain: "`weigh` allocates at line 12 via `Array.push`". A device picked at run
+time holds a function to the rules of every device it may be.
+
+## Results
+
+A type gives one result on every device. `Int64` and narrower integers do so on
+Vulkan. `Float32` does where the driver promises to keep subnormals and signed
+zeros and to round to nearest even, and only such a GPU runs a kernel of it.
+`--native-float` gives that up for a build. A reduction has a fixed order, or a
+reduction of floats is refused until it has one. Precision is the element's
+type, `Tensor<Float16>`, and nothing converts down unasked.
+
+## What the language has, and lacks
+
+Tried on 2026-12-25 with a `Kernels` protocol whose `fill` is generic and takes
+a lambda:
+
+- A device as a record with `impl Kernels for Gpu` and `for Cpu`, and
+  `fn use<D: Kernels>(d: D)`: works.
+- `Gpu.open() ?? Cpu.threads()`: with `type Device = Gpu | Cpu` declared, the two
+  join to `Device`. With no such declaration they are refused as differing
+  types.
+- `Device` as a `Kernels`: refused, "Device does not satisfy `Kernels`". An impl
+  written by hand, which matches and calls each member's `fill`, works. So one
+  rule is missing: a union has a protocol where each member has it.
+- A bound on a `fn` parameter exists, `effects alloc + trap`. It has no word for
+  an unbounded loop, and by its rule a failed check, such as an index out of
+  bounds, is no effect.
+
+## Open
+
+- A lane that fails a check. A kernel must be trap-free today, so `xs[i]` with no
+  guard is refused. A lane could set a flag instead, and the CPU then runs the
+  array again to report the first trap in order, as `std/par` does.
+- How a program learns that a GPU runs its integer kernels and not its `Float32`
+  ones, before the first call and not silently.
+
+## Not built
+
+`Npu` and `Tensors`, `Digest` and other fixed-function protocols, and every host
+API but Vulkan.
