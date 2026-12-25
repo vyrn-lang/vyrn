@@ -2136,6 +2136,12 @@ theorem `{name}` is not proved: {why}
 
 [Example](../compiler/vyrn-cli/tests/refusals/r227_omega_refuses_a_claim_with_no_linear_proof.vyrn)
 
+## PropByRules
+
+`{name}` is no proposition by its rules: {why}
+
+[Example](../compiler/vyrn-cli/tests/refusals/r381_a_rule_concludes_its_proposition.vyrn)
+
 ## ProofUnproved
 
 the proof of `{name}` does not hold: {why}
@@ -2360,6 +2366,14 @@ an `extern fn` has no body
 
 [Example](../compiler/vyrn-cli/tests/check/an_intrinsic_type_outside_std_is_refused.vyrn)
 
+## IntrinsicTheoremOutsideStd
+
+`intrinsic theorem {name}` is declared outside std: only a std module may state a theorem the logic takes with no proof
+
+- Fix: prove `{name}`: `theorem {name}(..) where .. {{ tactics }}`
+
+[Example](../compiler/vyrn-cli/tests/check/an_intrinsic_theorem_outside_std_is_refused.vyrn)
+
 ## UnknownEffect
 
 `{word}` in the `effects` of `{name}` names no effect
@@ -2576,6 +2590,8 @@ cannot load `{key}`: {why}
 
 `{name}` is declared by both `{first}` and `{second}`
 
+[Example](../compiler/vyrn-cli/tests/check/an_import_of_a_theorem_is_held_to_its_export.vyrn)
+
 ## DeclaredByBothLinked
 
 `{name}` is declared by both `{first}` and `{second}`, and the link renames neither apart: a module sees both, or the name keeps its spelling, as an `extern` does
@@ -2670,7 +2686,7 @@ module state is not exportable: export accessor functions (a top-level `let` is 
 
 ## ExportNeedsDecl
 
-`export` must be followed by `fn`, `type`, `protocol`, `contract`, `extern fn`, `gen fn`, or `mut fn`
+`export` must be followed by `fn`, `type`, `protocol`, `contract`, `extern fn`, `gen fn`, `mut fn`, or `theorem`
 
 [Example](../compiler/vyrn-cli/tests/check/row_export_needs_decl.vyrn)
 

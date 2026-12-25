@@ -1,0 +1,19 @@
+// A theorem of another module is cited by an imported name alone, and a private
+// one by none. A hypothesis may share the name of either.
+import { Nat } from "std/logic"
+import { twice } from "./a_theorem_is_cited_by_the_name_its_import_binds_lib"
+
+theorem unnamed(a: Nat, b: Nat) where a + b == b + a {
+    apply swap
+}
+
+theorem private(n: Nat) where n + n == 2 * n {
+    apply doubled
+}
+
+theorem hypothesis(n: Nat) where n == 0 ==> n == 0 {
+    intro(swap)
+    exact swap
+}
+
+fn main() -> Int64 { return 0 }

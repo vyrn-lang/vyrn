@@ -35,7 +35,7 @@ mod world;
 
 pub use pipeline::{
     check_and_synthesize, gen_engine, gen_refusal, load, load_admitting, load_warned, refusals,
-    JUDGE, JUDGE_COST, JUDGE_PROOFS,
+    JUDGE, JUDGE_COST, JUDGE_PROOFS, JUDGE_ROWS,
 };
 
 pub use world::{analyze, FnRow, Fns, World};
@@ -673,20 +673,18 @@ impl<'a, 'r> Walk<'a, 'r> {
     /// the protocol member, which has no body.
     fn dispatched(&mut self, e: &Expr, name: &str, args: &[Expr], form: &CallForm) {
         let via = match form {
-            CallForm::Method => None,
+            CallForm::Method | CallForm::Plain => None,
             CallForm::Protocol(p) => Some(p.as_str()),
             CallForm::Static(f) => return self.static_call(e, f, name, args),
-            CallForm::Plain => return,
         };
-        // The core build follows a call on a type parameter; only one on
-        // `F<A>` waits for the walk, and only a generic impl member has an
-        // instance to follow.
+        // Only a receiver whose type is a parameter waits for the walk, and
+        // only a generic impl member has an instance to follow.
         let written = args
             .first()
             .and_then(|r| self.recorded.node_types.get(&r.id()));
         if !matches!(
             written,
-            Some(Type::App(vyrn_frontend::ast::Head::Param(_), _))
+            Some(Type::Param(_) | Type::App(vyrn_frontend::ast::Head::Param(_), _))
         ) {
             return;
         }
@@ -694,11 +692,18 @@ impl<'a, 'r> Walk<'a, 'r> {
         if !(self.impls.iter()).any(|i| i.methods.iter().any(generic)) {
             return;
         }
+        let plain = matches!(form, CallForm::Plain);
+        if plain && self.functions.iter().any(|f| f.name == name) {
+            return;
+        }
         let Some(recv) = args.first().and_then(|r| self.recorded(r)) else {
             return;
         };
+        let Some(on) = self.impls.read_as(&recv, self.decls, name, via) else {
+            return;
+        };
         let operand = || self.recorded(args.get(1)?);
-        let Some(imp) = self.impls.answering(&recv, name, via, operand, self.decls) else {
+        let Some(imp) = self.impls.answering(&on, name, via, operand, self.decls) else {
             return;
         };
         let Some(f) = imp.member(name) else { return };
@@ -708,7 +713,8 @@ impl<'a, 'r> Walk<'a, 'r> {
         if target.type_params.is_empty() {
             return;
         }
-        let tys = args.iter().map(|a| self.recorded(a).map(Cow::Owned));
+        let rest = args[1..].iter().map(|a| self.recorded(a).map(Cow::Owned));
+        let tys = std::iter::once(Some(on)).chain(rest);
         let checked: Vec<(String, Bound)> = (self.recorded.node_substs.get(&e.id()))
             .map(|(_, s)| {
                 s.iter()

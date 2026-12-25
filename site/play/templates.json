@@ -5,5 +5,7 @@
   {"id": "modules", "title": "Two files, one import"},
   {"id": "fib", "title": "Recursion"},
   {"id": "input", "title": "Reading standard input"},
-  {"id": "trap", "title": "A trap, and the exit code"}
+  {"id": "trap", "title": "A trap, and the exit code"},
+  {"id": "tests", "title": "Tests beside the code"},
+  {"id": "proof", "title": "Proofs, and the checks they remove"}
 ]

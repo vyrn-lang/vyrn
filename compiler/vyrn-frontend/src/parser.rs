@@ -773,6 +773,7 @@ fn build(
         benches: Vec::new(),
         theorems: Vec::new(),
         lemmas: Vec::new(),
+        theorem_imports: Default::default(),
         logic: None,
         run_queue: None,
         log_level: DEFAULT_LOG_LEVEL,
@@ -1272,6 +1273,13 @@ impl<'a> Build<'a> {
                 program.functions.push(f);
             }
             Tok::Import => program.imports.push(self.import_decl()),
+            Tok::Type if self.at_prop() => {
+                let mut f = self.prop_decl();
+                f.doc = doc;
+                f.exported = exported;
+                f.export_to = export_to;
+                program.functions.push(f);
+            }
             Tok::Type => {
                 let mut ds = self.type_decl();
                 annotations.append(&mut ds[0].annotations);
@@ -1327,6 +1335,18 @@ impl<'a> Build<'a> {
                     line,
                 });
             }
+            _ if self.at_word("intrinsic") && !matches!(self.peek_next(), Tok::Fn) => {
+                self.at += 1;
+                let mut t = self.theorem(doc);
+                t.is_intrinsic = true;
+                t.exported = exported;
+                t.export_to = export_to;
+                self.eat_semi();
+                match imported {
+                    true => program.lemmas.push(t),
+                    false => program.theorems.push(t),
+                }
+            }
             _ if self.at_word("intrinsic") => {
                 let mut f = self.intrinsic_function(None);
                 f.doc = doc;
@@ -1336,7 +1356,9 @@ impl<'a> Build<'a> {
             }
             _ if self.at_word("logging") => self.logging_config(program),
             _ if self.at_word("theorem") => {
-                let t = self.theorem(doc);
+                let mut t = self.theorem(doc);
+                t.exported = exported;
+                t.export_to = export_to;
                 match imported {
                     true => program.lemmas.push(t),
                     false => program.theorems.push(t),
@@ -1811,6 +1833,7 @@ impl<'a> Build<'a> {
                 let tactics = self.proof();
                 proofs.push(crate::ast::ImplProof {
                     name,
+                    given: false,
                     tactics,
                     line,
                     col,
@@ -2006,6 +2029,7 @@ impl<'a> Build<'a> {
                 is_intrinsic: intrinsic,
                 effects: Vec::new(),
                 proof: Vec::new(),
+                rules: None,
             },
             result_cap,
         )
@@ -2041,6 +2065,7 @@ impl<'a> Build<'a> {
         let params = self.params(None);
         self.eat(&Tok::Where);
         let claim = self.expr();
+        let stated = self.last_end();
         // A protocol's theorem may state the proof of an impl that writes
         // none.
         let tactics = match self.eat(&Tok::LBrace) {
@@ -2055,11 +2080,17 @@ impl<'a> Build<'a> {
             params,
             claim,
             tactics,
+            is_intrinsic: false,
+            exported: false,
+            export_to: Vec::new(),
             of: None,
+            given_by: None,
             module: None,
             doc,
             line,
             col,
+            stated,
+            end: self.last_end(),
         }
     }
 
@@ -2718,6 +2749,89 @@ impl<'a> Build<'a> {
             is_intrinsic: false,
             effects: Vec::new(),
             proof,
+            rules: None,
+        }
+    }
+
+    /// Whether the `type` here declares a proposition by its rules, whose
+    /// parameters come before any `=`.
+    fn at_prop(&self) -> bool {
+        (2..)
+            .map(|n| self.peek_nth(n))
+            .find(|t| matches!(t, Tok::LParen | Tok::Eq | Tok::Eof))
+            .is_some_and(|t| *t == Tok::LParen)
+    }
+
+    /// `type P<T>(params) -> Prop = enum { Rule(params) where claim, .. }`: a
+    /// proposition by its rules, as the function that answers it.
+    fn prop_decl(&mut self) -> Function {
+        let line = self.line();
+        self.at += 1;
+        let col = self.col();
+        let name = self.name();
+        let (type_params, type_bounds) = self.type_param_binder(false);
+        let mark = self.scope(&type_params);
+        let params = self.params(None);
+        self.eat(&Tok::Arrow);
+        let ret = self.type_();
+        self.eat(&Tok::Eq);
+        self.eat(&Tok::Enum);
+        self.eat(&Tok::LBrace);
+        let (mut rules, mut stmts) = (Vec::new(), Vec::new());
+        self.list_to(&Tok::RBrace, |b| {
+            let doc = b.take_docs();
+            let (line, col) = (b.line(), b.col());
+            let name = b.ident();
+            let over = match b.peek() {
+                Tok::LParen => b.params(None),
+                _ => Vec::new(),
+            };
+            b.eat(&Tok::Where);
+            let claim = (over.into_iter().rev()).fold(b.expr(), |body, p| Expr::Forall {
+                id: Id::NEW,
+                var: p.name.as_str().to_string(),
+                ty: p.ty,
+                body: Box::new(body),
+                line: p.line,
+            });
+            rules.push(PropRule {
+                name,
+                doc,
+                line,
+                col,
+            });
+            stmts.push(Stmt::Return {
+                value: Some(claim),
+                line,
+                id: Id::NEW,
+            });
+        });
+        self.eat_semi();
+        self.consts.close(mark);
+        Function {
+            name,
+            exported: false,
+            export_to: Vec::new(),
+            module: None,
+            doc: None,
+            type_params,
+            type_bounds,
+            params,
+            ret,
+            ret_clause: None,
+            clause_bounds: Bounds::default(),
+            body: Body::Written(Block { id: Id::NEW, stmts }),
+            line,
+            col,
+            is_extern: false,
+            is_export_extern: false,
+            is_gen: false,
+            is_mut: false,
+            caller_line: false,
+            is_intrinsic: false,
+            effects: Vec::new(),
+            proof: Vec::new(),
+            rules: Some(rules),
         }
     }
 
@@ -2843,6 +2957,7 @@ impl<'a> Build<'a> {
             is_intrinsic: false,
             effects: Vec::new(),
             proof: Vec::new(),
+            rules: None,
         }
     }
 

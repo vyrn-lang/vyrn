@@ -52,6 +52,22 @@ fn replaceAt<V>(xs: List<V>, i: Nat, v: V) -> List<V>
 
 `xs` with element `i` replaced by `v`; `xs` itself where `i` is past its end.
 
+## lengthSnoc
+
+```vyrn
+theorem lengthSnoc<V>(xs: List<V>, v: V) where lengthOf(snoc(xs, v)) == Succ(lengthOf(xs))
+```
+
+A push adds one element.
+
+## elementSnoc
+
+```vyrn
+theorem elementSnoc<V>(xs: List<V>, v: V, d: V) where elementAt(snoc(xs, v), lengthOf(xs), d) == v
+```
+
+The element at the old lengthOf after a push is the pushed value.
+
 ## below
 
 ```vyrn

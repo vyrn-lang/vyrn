@@ -1,0 +1,10 @@
+<script>
+props { id: String }
+</script>
+<template>
+<section class="pane" role="tabpanel" tabindex="0" :id="id" :aria-labelledby='"\{id}-tab"'><slot/></section>
+</template>
+<style>
+.pane:not([data-state], :target, :has(:target)):is(.pane ~ .pane, :has(~ .pane:target, ~ .pane :target)),
+.pane[data-state="inactive"] { display: none }
+</style>
