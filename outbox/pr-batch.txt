@@ -1,0 +1,36 @@
+kind: pr
+head: batch-previews-numbers-closures-par
+base: main
+title: Land five reviewed branches together: previews, templates, numbers, closures, std/par
+
+Five reviewed branches land as one, because each moves the same pins and would need its own catch-up, CI run and queue slot. Every branch keeps its own commits.
+
+## What changed
+
+- `site-social-cards` (#511): each page of the site has a social preview picture.
+- `playground-template-imports` (#510): the playground's templates import what they use.
+- `feat-number-literals`: `0xff`, `0b1010` and `1_000_000` are numbers. `lex` gives a generator the refusal of text that does not lex, so a malformed VON file is refused at the token and not at line 1.
+- `closure-field-capture`: a stored closure whose body reads only heapless fields of a record captures those fields. It keeps no copy of the rest and borrows nothing, so it may outlive a call that was only lent the record.
+- `std-par-worker-instances`: `std/par` runs functions on CPU threads (`parMap`, `parFilter`, `parRuns`, `parReduce`, `par`) with the bytes a sequential run prints. A `fn` parameter may state the most its function does: `f: fn(T) -> R effects alloc + trap`.
+- The same branch fixes two defects of main: a function type naming a recursive type overflowed the compiler's stack, and `out = f(out, x)` through a function value leaked the old value.
+- BREAKING CHANGE: the words of an `effects` clause are joined by `+`, not a comma.
+- One commit re-pins the merged tree. It also contains #527, which is in the merge queue ahead of it.
+
+## Numbers
+
+| | before | after |
+|---|---|---|
+| 3 million closures over an owned record, best of 5 interleaved | 557 ms | 443 ms |
+| `std/par` at 4 workers on 4 cores, integer work, native / `vyrn run` | 1x | 3.3x / 2.8x |
+| the same on strings | 1x | 3.2x / 2.1x |
+| rows of wasm-sha256.tsv moved / added against #527 | | 0 / 2 |
+
+The timings are the branches' own and were not measured again on the merged tree.
+
+## Gates
+
+- [x] `cargo fmt --all --check`
+- [x] `cargo build --release -p vyrn-cli`, 0 warnings
+- [x] `cargo nextest run --release --workspace`: 2,086 of 2,093 pass on the merged tree, and the other 7 need `wasm2c`, which the machine lacks
+- [x] the census, canon, verdict, parse, residue and wasm hash suites, re-pinned on the merged tree
+- [ ] the rest of the ignored suites, and the corpus diff against main: for CI
