@@ -5665,7 +5665,7 @@ impl<'a> Checker<'a> {
                     // With no type written, the elements join as arms do.
                     if free && !self.coercible(&t, &elem_ty) {
                         let mut r = Some(elem_ty.clone());
-                        if let Ok(j) = self.unify_arm(&mut r, t.clone(), *line, "") {
+                        if let Ok(j) = self.unify_arm(&mut r, None, t.clone(), *line, "") {
                             elem_ty = j;
                         }
                     }
@@ -6074,7 +6074,7 @@ impl<'a> Checker<'a> {
                 match &arm.body {
                     ArmBody::Expr(e) => {
                         let bty = self.expr(e, &inner, result.as_ref(), fn_ret)?;
-                        self.unify_arm(&mut result, bty, line, "`match` arms")?;
+                        self.unify_arm(&mut result, expected, bty, line, "`match` arms")?;
                     }
                     ArmBody::Block(b) => {
                         self.arm_block(b, stmt_pos, line, &mut inner, fn_ret)?;
@@ -6136,7 +6136,7 @@ impl<'a> Checker<'a> {
             match &arm.body {
                 ArmBody::Expr(e) => {
                     let bty = self.expr(e, &inner, result.as_ref(), fn_ret)?;
-                    self.unify_arm(&mut result, bty, line, "`match` arms")?;
+                    self.unify_arm(&mut result, expected, bty, line, "`match` arms")?;
                 }
                 ArmBody::Block(b) => {
                     self.arm_block(b, stmt_pos, line, &mut inner, fn_ret)?;
@@ -6170,16 +6170,17 @@ impl<'a> Checker<'a> {
         self.expr(cond, scope, Some(&Type::Bool), fn_ret)?;
         let mut result: Option<Type> = expected.cloned();
         let tty = self.expr(then_branch, scope, result.as_ref(), fn_ret)?;
-        self.unify_arm(&mut result, tty, line, "`if` branches")?;
+        self.unify_arm(&mut result, expected, tty, line, "`if` branches")?;
         let ety = self.expr(else_branch, scope, result.as_ref(), fn_ret)?;
-        self.unify_arm(&mut result, ety, line, "`if` branches")
+        self.unify_arm(&mut result, expected, ety, line, "`if` branches")
     }
 
     /// Joins an arm's type into the result type of the arms `form` names and
-    /// returns the join.
+    /// returns the join. A type the context wrote stands where the arm fits it.
     fn unify_arm(
         &self,
         result: &mut Option<Type>,
+        expected: Option<&Type>,
         bty: Type,
         line: usize,
         form: &str,
@@ -6189,7 +6190,8 @@ impl<'a> Checker<'a> {
             // Two records of other names, and a record and a union, join by
             // name before one is read as the other by its fields.
             Some(rt) if self.by_name(&rt, &bty) => {
-                let fits = crate::types::cases(&rt, self).is_some() && self.assignable(&bty, &rt);
+                let wide = expected == Some(&rt) || crate::types::cases(&rt, self).is_some();
+                let fits = wide && self.assignable(&bty, &rt);
                 let joined = match fits {
                     true => Some(rt.clone()),
                     false => (self.union(&rt, &bty)).and_then(|u| self.declared_union(u)),

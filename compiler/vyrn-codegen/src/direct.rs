@@ -5541,58 +5541,7 @@ impl<'p> Fn_<'_, 'p> {
                 b.slot(off);
                 Ok(())
             }
-            // The tag, then each stored field's payload words. A field wider than its
-            // words is read where the record holds it: the view frees no box.
-            layout::Rung::Case => {
-                let src = self.scratch(b, ValType::I32, 0);
-                b.ins(&Instruction::LocalSet(src));
-                let (tag, off, dl) = self.zeroed_sum(b, from, to, rung, line)?;
-                let sl = self.cx.layout(from, line)?;
-                let all = self.cx.fields(from).unwrap_or_default();
-                b.slot(off);
-                b.ins(&Instruction::I64Const(tag as i64));
-                b.ins(&Instruction::I64Store(at(0)));
-                let stored = ftypes::case_fields(from, &self.cx.types);
-                let payload: Vec<Type> = stored.iter().map(|f| f.ty.clone()).collect();
-                for (i, f) in stored.iter().enumerate() {
-                    let j = all.iter().position(|g| g.name == f.name);
-                    let held = sl.fields[j.ok_or_else(|| crate::plan_disagrees(from, to, rung))?];
-                    b.slot(off + dl.fields[self.cx.payload_slot(&payload, i)]);
-                    b.ins(&Instruction::LocalGet(src));
-                    let word = self.word2(&f.ty)?;
-                    if matches!(word, Word::Inline2 | Word::Boxed) {
-                        b.ins(&Instruction::I32Const(held as i32));
-                        b.ins(&Instruction::I32Add);
-                    }
-                    match word {
-                        Word::Direct => {
-                            b.ins(&self.cx.load(&f.ty, held));
-                        }
-                        Word::Ext(_) => {
-                            b.ins(&self.cx.load(&f.ty, held));
-                            b.ins(&Instruction::I64ExtendI32U);
-                        }
-                        Word::Float(v) => {
-                            b.ins(&self.cx.load(&f.ty, held));
-                            float_into_word(b, v);
-                        }
-                        Word::Inline2 => {
-                            b.copy(16);
-                            continue;
-                        }
-                        Word::Boxed => {
-                            b.ins(&Instruction::I64ExtendI32U);
-                        }
-                        Word::Void => {
-                            b.ins(&Instruction::Drop);
-                            b.ins(&Instruction::I64Const(0));
-                        }
-                    }
-                    b.ins(&Instruction::I64Store(at(0)));
-                }
-                b.slot(off);
-                Ok(())
-            }
+            layout::Rung::Case => self.view_case(b, from, to, line),
             // The tag is at offset 0 and the slots follow, so the shared bytes are a
             // prefix: zero the destination, copy the prefix, then renumber the tag.
             layout::Rung::Reshape | layout::Rung::Retag => {
@@ -5606,19 +5555,19 @@ impl<'p> Fn_<'_, 'p> {
                 if rung == layout::Rung::Retag {
                     let (had, has) = (self.cx.sum_vs(from), self.cx.sum_vs(to));
                     let (had, has) = (had.unwrap_or_default(), has.unwrap_or_default());
-                    b.slot(off);
+                    b.ins(&Instruction::LocalGet(b.base()));
                     b.ins(&Instruction::I64Const(0));
                     for (i, v) in had.iter().enumerate() {
                         let tag = has.iter().position(|w| w.name == v.name);
                         let tag = tag.ok_or_else(|| crate::plan_disagrees(from, to, rung))?;
                         b.ins(&Instruction::I64Const(tag as i64));
                         b.ins(&Instruction::LocalGet(src));
-                        b.ins(&Instruction::I64Load(at(0)));
+                        b.ins(&Instruction::I64Load(at(sl.fields[0])));
                         b.ins(&Instruction::I64Const(i as i64));
                         b.ins(&Instruction::I64Ne);
                         b.ins(&Instruction::Select);
                     }
-                    b.ins(&Instruction::I64Store(at(0)));
+                    b.ins(&Instruction::I64Store(at(off + dl.fields[0])));
                 }
                 b.slot(off);
                 Ok(())
@@ -5627,6 +5576,63 @@ impl<'p> Fn_<'_, 'p> {
                 unsupported(&format!("a conversion from `{from}` to `{to}`"), line)
             }
         }
+    }
+
+    /// The borrowed record on the stack as a case of the union `to`: the tag, then
+    /// each stored field's payload words. A field wider than its words is read where
+    /// the record holds it: the view frees no box.
+    fn view_case(
+        &mut self,
+        b: &mut Frame,
+        from: &Type,
+        to: &Type,
+        line: usize,
+    ) -> Result<(), String> {
+        let src = self.scratch(b, ValType::I32, 0);
+        b.ins(&Instruction::LocalSet(src));
+        let (tag, off, dl) = self.zeroed_sum(b, from, to, layout::Rung::Case, line)?;
+        let sl = self.cx.layout(from, line)?;
+        let all = self.cx.fields(from).unwrap_or_default();
+        b.ins(&Instruction::LocalGet(b.base()));
+        b.ins(&Instruction::I64Const(tag as i64));
+        b.ins(&Instruction::I64Store(at(off + dl.fields[0])));
+        let stored = ftypes::case_fields(from, &self.cx.types);
+        let payload: Vec<Type> = stored.iter().map(|f| f.ty.clone()).collect();
+        for (i, f) in stored.iter().enumerate() {
+            let j = all.iter().position(|g| g.name == f.name);
+            let held =
+                sl.fields[j.ok_or_else(|| crate::plan_disagrees(from, to, layout::Rung::Case))?];
+            let word = off + dl.fields[self.cx.payload_slot(&payload, i)];
+            let addr = |b: &mut Frame| {
+                b.ins(&Instruction::LocalGet(src));
+                b.ins(&Instruction::I32Const(held as i32));
+                b.ins(&Instruction::I32Add);
+            };
+            match self.word2(&f.ty)? {
+                // The slot is zeros already.
+                Word::Void => continue,
+                Word::Inline2 => {
+                    b.slot(word);
+                    addr(b);
+                    b.copy(self.cx.layout(&f.ty, line)?.size);
+                    continue;
+                }
+                Word::Boxed => {
+                    b.ins(&Instruction::LocalGet(b.base()));
+                    addr(b);
+                    b.ins(&Instruction::I64ExtendI32U);
+                }
+                _ => {
+                    b.ins(&Instruction::LocalGet(b.base()));
+                    b.ins(&Instruction::LocalGet(src));
+                    b.ins(&self.cx.load(&f.ty, held));
+                    self.encode_word2(b, &f.ty, line)?;
+                }
+            }
+            b.ins(&Instruction::I64Store(at(word)));
+        }
+        b.slot(off);
+        Ok(())
     }
 
     /// A frame slot of zeros for the sum `to`, its offset and layout, with the

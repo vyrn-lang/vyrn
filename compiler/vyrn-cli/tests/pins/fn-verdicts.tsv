@@ -139,6 +139,14 @@ examples/bsearch.vyrn	half	yes	yes, emulated Int64
 examples/bsearch.vyrn	mid	yes	yes, emulated Int64
 examples/bsearch.vyrn	bsearch	yes	no, the loop is no counter loop
 examples/bsearch.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/byposition.vyrn	swap	yes	no, `p` is Point, not an integer, Bool or a read array of one
+examples/byposition.vyrn	empty	yes	no, the value of line 18 is Empty, not an integer, Bool or a read array of one
+examples/byposition.vyrn	hidden	yes	yes, emulated Int64
+examples/byposition.vyrn	main	yes	no, its effect set is alloc, write-output, module-state
+examples/byposition.vyrn	where$p"circle"	yes	no, `value` is String, not an integer, Bool or a read array of one
+examples/byposition.vyrn	where$c"circle"	no, it calls `panic`	no, its effect set is trap
+examples/byposition.vyrn	where$pOdd	yes	yes, emulated Int64
+examples/byposition.vyrn	where$cOdd	no, it calls `panic`	no, its effect set is trap
 examples/bytecount.vyrn	countDigits	yes	no, `s` is String, not an integer, Bool or a read array of one
 examples/bytecount.vyrn	maxBraceDepth	yes	no, `s` is String, not an integer, Bool or a read array of one
 examples/bytecount.vyrn	show	yes	no, its effect set is alloc, write-output
@@ -1140,6 +1148,21 @@ examples/recordorder.vyrn	boxed	yes	no, `b` is Box1<A>, not an integer, Bool or 
 examples/recordorder.vyrn	main	no, it calls `callMake`, which is not trap-free	no, its effect set is alloc, write-output
 examples/recordorder.vyrn	A.hash	yes	no, `self` is A, not an integer, Bool or a read array of one
 examples/recordorder.vyrn	B.hash	yes	no, `self` is B, not an integer, Bool or a read array of one
+examples/recordunions.vyrn	area	yes	no, `s` is Shape, not an integer, Bool or a read array of one
+examples/recordunions.vyrn	words	yes	no, its effect set is alloc
+examples/recordunions.vyrn	upTo	yes	no, its effect set is alloc
+examples/recordunions.vyrn	show	yes	no, its effect set is alloc
+examples/recordunions.vyrn	widen	yes	no, its effect set is alloc
+examples/recordunions.vyrn	pins	yes	no, its effect set is alloc
+examples/recordunions.vyrn	main	no, it calls `derive$json$jsonEncoders$t4b01abd665fdb523`, which is not trap-free	no, its effect set is alloc, write-output, trap
+examples/recordunions.vyrn	Shape.named	yes	no, its effect set is alloc
+examples/recordunions.vyrn	Shape.eq	yes	no, `self` is Shape, not an integer, Bool or a read array of one
+examples/recordunions.vyrn	Shape.hash	yes	no, `self` is Shape, not an integer, Bool or a read array of one
+examples/recordunions.vyrn	where$p"circle"	yes	no, `value` is String, not an integer, Bool or a read array of one
+examples/recordunions.vyrn	where$c"circle"	no, it calls `panic`	no, its effect set is trap
+examples/recordunions.vyrn	where$p"square"	yes	no, `value` is String, not an integer, Bool or a read array of one
+examples/recordunions.vyrn	where$c"square"	no, it calls `panic`	no, its effect set is trap
+examples/recordunions.vyrn	size	yes	no, it is recursive
 examples/refined_generic_fail.vyrn	main	no, it calls `twice`, which is not trap-free	no, its effect set is alloc, write-output
 examples/refined_generic_fail.vyrn	where$pPort	yes	yes, emulated Int64
 examples/refined_generic_fail.vyrn	where$cPort	no, it calls `panic`	no, its effect set is trap
@@ -2704,6 +2727,10 @@ std/json.vyrn	jsonEq	no, it calls `emit`, which is not trap-free	no, its effect 
 std/json.vyrn	jsonEncoders	no, it keeps an index check	no, its effect set is alloc, gen-only
 std/json.vyrn	jsonEncoder	no, it keeps an index check	no, its effect set is alloc, gen-only
 std/json.vyrn	jsonEncoderBody	no, it keeps an index check	no, its effect set is alloc, gen-only
+std/json.vyrn	jsonRecordOf	no, it keeps an index check	no, it is not trap-free
+std/json.vyrn	jsonFields	no, it keeps an index check	no, its effect set is alloc, gen-only
+std/json.vyrn	jsonLiteral	no, it keeps an index check	no, its effect set is gen-only
+std/json.vyrn	jsonCase	no, it keeps an index check	no, its effect set is alloc, gen-only
 std/json.vyrn	jsonVariant	no, it calls `jsonEncoder`, which is not trap-free	no, its effect set is alloc, gen-only
 std/json.vyrn	Json.copy	yes	no, its effect set is alloc
 std/json5.vyrn	maxDepth	yes	yes, emulated Int64
@@ -2759,6 +2786,7 @@ std/jsondec.vyrn	keySet	yes	no, its effect set is alloc
 std/jsondec.vyrn	member	yes	no, its effect set is alloc
 std/jsondec.vyrn	mapMember	no, it calls `admitJsonKey`, which is not trap-free	no, its effect set is alloc
 std/jsondec.vyrn	skipMember	no, it calls `mapMember`, which is not trap-free	no, its effect set is alloc
+std/jsondec.vyrn	tagAt	no, it calls `readJsonNumber`, which is not trap-free	no, its effect set is alloc
 std/jsondec.vyrn	takeIssues	no, it keeps an index check	no, its effect set is alloc
 std/jsondec.vyrn	putIssues	no, it keeps an index check	no, its effect set is alloc
 std/jsondec.vyrn	copyIssue	yes	no, its effect set is alloc
@@ -2776,7 +2804,10 @@ std/jsondec.vyrn	isName	yes	no, its effect set is alloc
 std/jsondec.vyrn	expectLine	yes	no, its effect set is gen-only
 std/jsondec.vyrn	jsonDecoderBody	no, it keeps an index check	no, its effect set is alloc, gen-only
 std/jsondec.vyrn	jsonRecordBody	no, it keeps an index check	no, its effect set is alloc, gen-only
+std/jsondec.vyrn	jsonTaggedBody	no, it keeps an index check	no, its effect set is alloc, gen-only
+std/jsondec.vyrn	jsonTagValue	no, it keeps an index check	no, its effect set is alloc
 std/jsondec.vyrn	jsonVariantsBody	no, it keeps an index check	no, its effect set is alloc, gen-only
+std/jsondec.vyrn	jsonBare	no, it keeps an index check	no, it is not trap-free
 std/jsondec.vyrn	jsonPayloadArm	no, it keeps an index check	no, its effect set is alloc, gen-only
 std/jsondec.vyrn	jsonScalarBody	no, it keeps an index check	no, its effect set is gen-only
 std/jsondec.vyrn	narrowed	yes	no, its effect set is gen-only

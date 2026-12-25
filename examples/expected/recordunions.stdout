@@ -1,0 +1,21 @@
+12 9 2
+square tile true false
+1
+0
+circle
+square wide
+n1 n2 n3 .
+pin a1 3 1.500000 false, pin a1 3 1.500000 false, pin a1 3 1.500000 false, nil
+alpha 7
+pin p0 1 0.500000 true
+pin p1 2 0.500000 true
+10 20 0
+{"kind":"square","side":4,"label":"tile"}
+{"Cons":{"head":"n1","tail":"Nil"}}
+75
+kind: expected one of `circle`, `square`, found `tri`
+kind: missing required field `kind`
+side: missing required field `side`
+label: missing required field `label`
+a .
+{"$schema":"https://json-schema.org/draft/2020-12/schema","oneOf":[{"$ref":"#/$defs/Circle"},{"$ref":"#/$defs/Square"}],"$defs":{"Circle":{"type":"object","properties":{"kind":{"const":"circle"},"r":{"type":"integer"}},"required":["kind","r"]},"Square":{"type":"object","properties":{"kind":{"const":"square"},"side":{"type":"integer"},"label":{"type":"string"}},"required":["kind","side","label"]}}}
