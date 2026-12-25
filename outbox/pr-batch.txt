@@ -1,0 +1,58 @@
+kind: pr
+head: site-components-guide-and-gpu-floats
+base: main
+title: feat!: the site from the component library, ten guide chapters, Float32 on the GPU, a leak fix
+
+Five branches that share pins land together: the site built from `std/components` (#543), ten guide chapters (#544), Float32 kernels, one error for broken template code, and a memory leak fix. It is built on #542.
+
+## What changed
+
+**Memory**
+
+- A store whose value reads the old one through an `if`, a `match`, `??`, `?` or a map literal frees the old value. Each such store leaked it. `examples/storefromarms.vyrn` holds the forms.
+
+**Site and components** (#543)
+
+- `pagesWith(dir, own, kit)` gives a router the program's own component folder beside a kit.
+- The site's navigation, tabs, copy boxes, menus and theme button come from `std/components`, and three more pages read their rows from data files. `tabs.js`, `rail.js`, `theme.js` and six redirect pages are deleted.
+- `writeStatic` also writes the files the router serves to its pages, and a document at each address that moved.
+
+**Guide** (#544)
+
+- Six chapters on proofs, and four on tasks, files, regular expressions and logging. A test runs each `vyrn` command a page shows and holds the page to the output.
+- `vyrn why --goals` says that a protocol's tactics prove a derived proof, where it printed raw kernel terms.
+
+**Vyx**
+
+- After a refused statement the parser counts the brackets the statement opened. This holds for any Vyrn source.
+- A bracket without a partner in template code, and an error of the link, are reported at their place in the `.vyx` file.
+- A keyed row that moves keeps the focus inside it.
+
+**Float32 kernels**
+
+- A kernel may use Float32 `+`, `-`, `*`, comparisons and a conversion from an integer. Division keeps a function off the GPU, because Vulkan allows a quotient an error.
+- A kernel runs natively by default. With `vyrn build --target spirv --strict-float`, `spirv::for_device` refuses a device that does not promise the CPU's results.
+
+BREAKING CHANGE: `pagesWith`, `pagesClientWith` and `pagesStaticWith` take the program's own component folder before the kit, `""` for none. `pagesThemed` and `pagesClientThemed` are gone: a kit's `theme.json` is its theme. A URL helper's name ends in its route's parameters (`hrefUsersId`). A `StaticSite` has the field `moved`.
+
+## Numbers
+
+| | before | after |
+|---|---|---|
+| errors for `@click="press(n) }"` | 168 | 1 |
+| errors for 300 random one-token edits of examples | 2,066 | 1,337 |
+| guide chapters | 12 | 22 |
+| search index, gzipped (ceiling) | (13,000) | 14,368 (14,700) |
+
+20,280 kernel results on `lavapipe` equal the CPU's. Before the last kernel was added, 19,500 of 19,500 were equal on an AMD RDNA 2 GPU. An RTX 3060, which does not promise subnormals, gave 19,498 equal and 2 with a subnormal as zero.
+
+The leak fix ran on 31 small programs with the free audit on: none frees a value twice. A `match` arm that keeps one field of a value and drops another still leaks the other, as it did before.
+
+## Gates
+
+- [x] `cargo fmt --all --check`
+- [x] `cargo build --release -p vyrn-cli`, 0 warnings
+- [x] `cargo nextest run --release --workspace`: 2,241 of 2,241. LSP 190, site 98 and browser 124 pass
+- [x] ignored suites: the pin, verdict, census and kernel tests pass; the native route, guard mutation and fuel are left to CI
+- [x] corpus diff against #542: two roots move, each named in a trailer, `site/app/redirects.vyrn` is deleted, and the rest are new roots
+- [x] allocations against #542: within 0.1%, 325 programs compared
