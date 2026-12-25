@@ -380,6 +380,238 @@ fn main() -> Int64 {
     );
 }
 
+/// What a search returns is known where it is the variant that holds it.
+#[test]
+fn a_result_fact_names_what_a_variant_holds() {
+    proves_whole(
+        "fn find(xs: Array<Int64>, v: Int64, from: Int64 where value >= 0) -> Option<Int64> {
+    let mut i = from
+    while i < xs.length {
+        if xs[i] == v {
+            return Some(i)
+        }
+        i = i + 1
+    }
+    return None
+}
+
+fn next(xs: Array<Int64>, v: Int64) -> Int64 {
+    if let Some(at) = find(xs, v, 1) {
+        return xs[at - 1]
+    }
+    return 0
+}
+
+fn main() -> Int64 {
+    let xs: Array<Int64> = [3, 5]
+    return next(xs, 5)
+}
+",
+        "find.vyrn",
+        &[("next", 2)],
+    );
+}
+
+/// A Bool a body returns as `a && b` states both where it is true.
+#[test]
+fn a_returned_conjunction_states_its_parts() {
+    proves_whole(
+        "fn within(xs: Array<Int64>, i: Int64) -> Bool {
+    return i >= 0 && i < xs.length
+}
+
+fn at(xs: Array<Int64>, i: Int64) -> Int64 {
+    if within(xs, i) {
+        return xs[i]
+    }
+    return 0
+}
+
+fn main() -> Int64 {
+    let xs: Array<Int64> = [3, 5]
+    return at(xs, 1)
+}
+",
+        "conjunction.vyrn",
+        &[("at", 1)],
+    );
+}
+
+/// A counter and the list its loop fills stay in step past the loop, also
+/// past a second loop that writes neither, and a list one branch fills is
+/// as long wherever that branch's test holds.
+#[test]
+fn a_list_a_loop_fills_is_as_long_as_its_counter() {
+    proves_whole(
+        "fn table(s: String, n: Int64) -> Array<UInt32> {
+    let mut out: Array<UInt32> = []
+    let mut k = 0
+    while k < 256 {
+        out.push(UInt32(1))
+        k = k + 1
+    }
+    let mut j = 0
+    while j < n && j < 256 {
+        out[j] = UInt32(2)
+        j = j + 1
+    }
+    return out
+}
+
+fn third(t: Array<UInt32> where value.length >= 256) -> Int64 {
+    return Int64(t[3])
+}
+
+fn wide(s: String, n: Int64) -> Bool {
+    return s.byteLength >= 2 && n >= 512
+}
+
+fn total(a: String, n: Int64) -> Int64 {
+    let big = wide(a, n)
+    let t: Array<UInt32> = if big { table(a, n) } else { [] }
+    let mut s = 0
+    let mut i = 0
+    while i < n {
+        if big {
+            s = s + third(t)
+        }
+        i = i + 1
+    }
+    return s
+}
+
+fn main() -> Int64 {
+    return total(\"ab\", 200)
+}
+",
+        "table.vyrn",
+        &[("table", 1), ("total", 1)],
+    );
+}
+
+/// A counter stays at least where it started, also where the bound that keeps
+/// its step from wrapping comes from an inner loop left by either half of its
+/// test.
+#[test]
+fn a_loop_keeps_where_its_counter_started() {
+    proves_whole(
+        "fn place(xs: Array<Int64>, ys: Array<Int64>, from: Int64 where value >= 0) -> Int64 {
+    let n = ys.length
+    let mut i = from
+    while i < xs.length {
+        let mut j = 0
+        while j < n && ys[j] != xs[i] {
+            j = j + 1
+        }
+        if j == n {
+            return i
+        }
+        i = i + 1
+    }
+    return i
+}
+
+fn beyond(xs: Array<Int64>, ys: Array<Int64>, from: Int64 where value >= 0) -> Int64 {
+    let at = place(xs, ys, from)
+    if at < xs.length {
+        return xs[at - from]
+    }
+    return 0
+}
+
+fn main() -> Int64 {
+    return beyond([3, 5], [3], 1)
+}
+",
+        "place.vyrn",
+        &[("beyond", 2)],
+    );
+}
+
+/// A step by a 32-bit word up to a length never wraps, though a sum in the
+/// same body may.
+#[test]
+fn a_step_by_a_word_up_to_a_length_does_not_wrap() {
+    proves_whole(
+        "fn sparse(xs: Array<Int64>, steps: Array<UInt32> where value.length >= 1) -> Int64 {
+    let n = xs.length
+    let mut i = 0
+    let mut s = 0
+    while i < n {
+        s = s + xs[i]
+        i = i + Int64(steps[0])
+    }
+    return s
+}
+
+fn main() -> Int64 {
+    let xs: Array<Int64> = [3, 5]
+    let steps: Array<UInt32> = [1]
+    return sparse(xs, steps)
+}
+",
+        "sparse.vyrn",
+        &[("sparse", 2)],
+    );
+}
+
+/// The difference of two values that are at least zero never wraps. A callee
+/// that takes one by `modify` may leave it below zero, and so a copy of it.
+#[test]
+fn a_length_a_callee_may_write_is_no_longer_at_least_zero() {
+    const SRC: &str = "fn sink(n: modify Int64) {
+    n = -9223372036854775807
+}
+
+fn kept(xs: Array<Int64>, ys: Array<Int64>) -> Int64 {
+    let n = xs.length
+    let m = ys.length
+    let d = m - n
+    return if d >= 0 && d < ys.length { ys[d] } else { 0 }
+}
+
+fn lent(xs: Array<Int64>, ys: Array<Int64>) -> Int64 {
+    let mut n = xs.length
+    sink(n)
+    let m = ys.length
+    let d = m - n
+    return if d >= 0 && d < ys.length { ys[d] } else { 0 }
+}
+
+fn copied(xs: Array<Int64>, ys: Array<Int64>) -> Int64 {
+    let mut n = xs.length
+    sink(n)
+    let k = n
+    let m = ys.length
+    let d = m - k
+    return if d >= 0 && d < ys.length { ys[d] } else { 0 }
+}
+
+fn main() -> Int64 {
+    let xs: Array<Int64> = [3, 5]
+    return kept(xs, xs) + lent(xs, xs) + copied(xs, xs)
+}
+";
+    /// Whether `ss` sets local `d` to a difference on every path, with no
+    /// test that it fits.
+    fn exact(ss: &[model::Stmt], d: usize) -> bool {
+        ss.iter().any(|s| match s {
+            model::Stmt::Set(x, model::Ex::Op(model::Calc::Sub, _)) => *x == d,
+            model::Stmt::Block(b) => exact(b, d),
+            _ => false,
+        })
+    }
+    let (program, world) = checked(SRC, "lent.vyrn");
+    let types = vyrn_frontend::types::decl_map(&program);
+    for (name, never_wraps) in [("kept", true), ("lent", false), ("copied", false)] {
+        let body = world.body_of(name).expect("the function has a body");
+        let slots = model::Slots::of(body, &types).expect("the model reads the body");
+        let ss = model::removed(body, &slots, true, None).expect("the model reads the body");
+        let d = (body.names.iter().position(|n| n.source == "d")).expect("the body names `d`");
+        assert_eq!(exact(&ss, d), never_wraps, "{name}");
+    }
+}
+
 /// Pushes to two fields in turn keep the fields equal in length: each push
 /// takes and stores its own field, and shows nothing of the record.
 #[test]
