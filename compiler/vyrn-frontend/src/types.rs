@@ -904,54 +904,96 @@ fn type_schema(ty: &Type, cx: &mut SchemaCx) -> String {
                 None => "{}".to_string(),
             }
         }
-        // A schema describes what is written: the encode direction.
-        _ => match crate::codec::wire(ty, cx.types, false) {
-            // A sized int's width bounds are part of the contract; Int64's are
-            // not.
-            Ok(Wire::Int) => "{\"type\":\"integer\"}".to_string(),
-            Ok(Wire::IntN { bits, signed }) => intn_schema(bits, signed, &[]),
-            Ok(Wire::Float | Wire::Float32) => "{\"type\":\"number\"}".to_string(),
-            Ok(Wire::Bool) => "{\"type\":\"boolean\"}".to_string(),
-            Ok(Wire::Str) => "{\"type\":\"string\"}".to_string(),
-            // Optionality is omission from the object's `required` list.
-            Ok(Wire::Option(inner)) => type_schema(&inner, cx),
-            Ok(Wire::Array(inner) | Wire::FixedArray(inner, _)) => {
-                format!(
-                    "{{\"type\":\"array\",\"items\":{}}}",
-                    type_schema(&inner, cx)
-                )
+        // An instance that holds itself goes among the named types, under its
+        // spelling as one identifier.
+        Type::App(Head::Decl(n), _) if holds_itself(n, cx.types) => {
+            let spelled = ty.to_string();
+            if spelled == cx.root {
+                return "{\"$ref\":\"#\"}".to_string();
             }
-            Ok(Wire::Map(val)) => {
-                format!(
-                    "{{\"type\":\"object\",\"additionalProperties\":{}}}",
-                    type_schema(&val, cx)
-                )
+            let words = spelled.split(|c: char| !c.is_ascii_alphanumeric());
+            let name = words
+                .filter(|w| !w.is_empty())
+                .collect::<Vec<_>>()
+                .join("_");
+            if !cx.defs.iter().any(|(dn, _)| *dn == name) {
+                let i = cx.defs.len();
+                cx.defs.push((name.clone(), None));
+                let body = wire_schema(ty, cx);
+                cx.defs[i].1 = Some(body);
             }
-            // Keys are canonical decimal texts.
-            Ok(Wire::MapI(val)) => {
-                format!(
+            format!("{{\"$ref\":\"#/$defs/{name}\"}}")
+        }
+        _ => wire_schema(ty, cx),
+    }
+}
+
+/// Whether the declaration `name` reaches itself through the types it writes.
+fn holds_itself(name: &str, types: &dyn Decls) -> bool {
+    let (mut seen, mut next) = (Vec::new(), vec![name.to_string()]);
+    while let Some(n) = next.pop() {
+        let Some(d) = types.decl(&n) else { continue };
+        walk_type(&d.base, &mut |t| {
+            next.extend(decl_name(t).map(String::from))
+        });
+        if next.iter().any(|m| m == name) {
+            return true;
+        }
+        seen.push(n);
+        next.retain(|m| !seen.contains(m));
+    }
+    false
+}
+
+/// The JSON Schema object for what `ty` writes, spelled out in place.
+fn wire_schema(ty: &Type, cx: &mut SchemaCx) -> String {
+    // A schema describes what is written: the encode direction.
+    match crate::codec::wire(ty, cx.types, false) {
+        // A sized int's width bounds are part of the contract; Int64's are
+        // not.
+        Ok(Wire::Int) => "{\"type\":\"integer\"}".to_string(),
+        Ok(Wire::IntN { bits, signed }) => intn_schema(bits, signed, &[]),
+        Ok(Wire::Float | Wire::Float32) => "{\"type\":\"number\"}".to_string(),
+        Ok(Wire::Bool) => "{\"type\":\"boolean\"}".to_string(),
+        Ok(Wire::Str) => "{\"type\":\"string\"}".to_string(),
+        // Optionality is omission from the object's `required` list.
+        Ok(Wire::Option(inner)) => type_schema(&inner, cx),
+        Ok(Wire::Array(inner) | Wire::FixedArray(inner, _)) => {
+            format!(
+                "{{\"type\":\"array\",\"items\":{}}}",
+                type_schema(&inner, cx)
+            )
+        }
+        Ok(Wire::Map(val)) => {
+            format!(
+                "{{\"type\":\"object\",\"additionalProperties\":{}}}",
+                type_schema(&val, cx)
+            )
+        }
+        // Keys are canonical decimal texts.
+        Ok(Wire::MapI(val)) => {
+            format!(
                     "{{\"type\":\"object\",\"propertyNames\":{{\"pattern\":\"^-?(0|[1-9][0-9]*)$\"}},\"additionalProperties\":{}}}",
                     type_schema(&val, cx)
                 )
+        }
+        Ok(Wire::Record(fields)) => record_schema(&fields, cx),
+        // A payload-less sum is an `enum` of its names; any other (and
+        // `Result`) is the externally tagged `oneOf`.
+        Ok(Wire::Enum(variants)) => {
+            if variants.iter().all(|v| v.payload.is_empty()) {
+                let names: Vec<String> = variants
+                    .iter()
+                    .map(|v| format!("\"{}\"", json_escape(&v.name)))
+                    .collect();
+                format!("{{\"enum\":[{}]}}", names.join(","))
+            } else {
+                enum_oneof_schema(&variants, cx)
             }
-            Ok(Wire::Record(fields)) => record_schema(&fields, cx),
-            // A payload-less sum is an `enum` of its names; any other (and
-            // `Result`) is the externally tagged `oneOf`.
-            Ok(Wire::Enum(variants)) => {
-                if variants.iter().all(|v| v.payload.is_empty()) {
-                    let names: Vec<String> = variants
-                        .iter()
-                        .map(|v| format!("\"{}\"", json_escape(&v.name)))
-                        .collect();
-                    format!("{{\"enum\":[{}]}}", names.join(","))
-                } else {
-                    enum_oneof_schema(&variants, cx)
-                }
-            }
-            Ok(Wire::Cases(ms, tag)) => cases_schema(&ms, tag.is_some(), cx),
-            // No wire form: `{}`, "anything".
-            Err(_) => "{}".to_string(),
-        },
+        }
+        Ok(Wire::Cases(ms, tag)) => cases_schema(&ms, tag.is_some(), cx),
+        // No wire form: `{}`, "anything".
+        Err(_) => "{}".to_string(),
     }
 }
 
@@ -2065,6 +2107,21 @@ fn based(ty: &Type, types: &dyn Decls, wanted: impl Fn(&Type) -> bool) -> Option
         .zip(args.iter().cloned().map(Bound::from))
         .collect();
     Some(substitute(&d.base, &solved))
+}
+
+/// The declaration `ty` names, at its type arguments: `List<Int64>` as a
+/// declaration of that name with no parameter.
+pub fn instance<'a>(ty: &Type, types: &'a dyn Decls) -> Option<Cow<'a, TypeDecl>> {
+    let d = types.decl(decl_name(ty)?)?;
+    Some(match ty {
+        Type::App(..) => Cow::Owned(TypeDecl {
+            name: ty.to_string(),
+            type_params: Vec::new(),
+            base: based(ty, types, |_| true)?,
+            ..d.clone()
+        }),
+        _ => Cow::Borrowed(d),
+    })
 }
 
 /// The members of a union of declared records, ordered by name: the cases a

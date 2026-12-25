@@ -7358,7 +7358,7 @@ impl<'a> Builder<'a> {
     }
 
     /// The String `jsonSchema<T>()` renders from `T`'s declaration at compile
-    /// time. `direct::Fn_::reflected` renders the same declaration.
+    /// time, at the arguments `T` is written with.
     fn schema(&self, e: &Expr) -> Option<Lit> {
         let Expr::Call {
             name, type_args, ..
@@ -7366,15 +7366,16 @@ impl<'a> Builder<'a> {
         else {
             return None;
         };
-        let [vyrn_frontend::ast::Arg::Type(Type::Named(t) | Type::App(Head::Decl(t), _))] =
-            type_args.as_slice()
-        else {
+        let [vyrn_frontend::ast::Arg::Type(ty)] = type_args.as_slice() else {
             return None;
         };
+        if name != "jsonSchema" {
+            return None;
+        }
         let types = self.proto.types();
-        let decl = types.get(t.as_str()).filter(|_| name == "jsonSchema")?;
+        let decl = vyrn_frontend::types::instance(ty, types)?;
         Some(Lit::Str(vyrn_frontend::types::json_schema_string(
-            decl, types,
+            &decl, types,
         )))
     }
 
