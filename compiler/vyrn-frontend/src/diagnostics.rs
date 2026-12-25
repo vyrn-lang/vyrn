@@ -113,6 +113,14 @@ impl Diagnostic {
         }
     }
 
+    /// Builds the warning that states `rule` for `stage` at `(line, col)`.
+    pub fn advice(line: usize, col: usize, stage: &'static str, rule: Rule) -> Self {
+        Diagnostic {
+            severity: Severity::Warning,
+            ..Diagnostic::refusal(line, col, stage, rule)
+        }
+    }
+
     /// Renders the rule's sentence again, as `spellings` spell it in the
     /// diagnostic's module. A diagnostic without a rule keeps its message.
     pub fn speak(&mut self, spellings: &crate::ast::Spellings) {

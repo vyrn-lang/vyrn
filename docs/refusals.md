@@ -131,7 +131,7 @@ projection `{name}` does not match protocol `{protocol}`: it declares `{want}`, 
 
 `{head}` needs `impl {required} for {ty}`: protocol `{protocol}` requires `{required}`, so a `T: {protocol}` bound grants its members
 
-[Example](../compiler/vyrn-cli/tests/refusals/r373_an_impl_of_a_protocol_without_what_it_requires.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_number_type_has_every_operator_num_grants.vyrn)
 
 ## ImplLacksTheorem
 
@@ -593,6 +593,16 @@ a record type cannot have a `where` clause
 
 [Example](../compiler/vyrn-cli/tests/check/a_derived_type_chain_past_its_depth_limit_does_not_resolve.vyrn)
 
+## FailureUnread
+
+this `{ty}` may hold a failure of type `{failure}` that nothing reads
+
+- Fix: `?` after the call, to hand the failure to the caller
+- Fix: `match` or `if let`, to handle it here
+- Fix: `let _ = ..`, to ignore it
+
+[Example](../compiler/vyrn-cli/tests/check/a_dropped_failure_is_refused.vyrn)
+
 ## AnnotationKind
 
 `@{name}` names no record type and no `gen fn`: an annotation names an imported one
@@ -613,13 +623,13 @@ a record type cannot have a `where` clause
 
 ## AnnotationFieldType
 
-`{name}` cannot be an annotation: its field `{field}` is `{ty}`, and an annotation's fields are `Int64`, `String` or `Bool`
+`{name}` cannot be an annotation: its field `{field}` holds `{ty}`, which has no JSON form, and a generator reads an annotation by `fromJson`
 
-[Example](../compiler/vyrn-cli/tests/check/an_annotation_field_is_an_int_a_string_or_a_bool.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/an_annotation_field_has_a_json_form.vyrn)
 
 ## AnnotationNotConstant
 
-field `{field}` of `@{name}` is no constant: an annotation holds literals
+field `{field}` of `@{name}` is no constant: an annotation holds literals, and options, variants, arrays, maps and records of them
 
 [Example](../compiler/vyrn-cli/tests/check/an_annotation_holds_literals.vyrn)
 
@@ -631,9 +641,9 @@ field `{field}` of `@{name}` is no constant: an annotation holds literals
 
 ## AnnotationGenOnMember
 
-`@{name}` runs a generator, so it sits on a `type` declaration, not on a field or a variant
+`@{name}` runs a generator, so it sits on a `type` declaration alone
 
-[Example](../compiler/vyrn-cli/tests/check/a_generator_annotation_sits_on_a_declaration.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_generator_annotation_does_not_sit_on_a_function.vyrn)
 
 ## AnnotationGenSignature
 
@@ -661,9 +671,15 @@ field `{field}` of `@{name}` is no constant: an annotation holds literals
 
 ## AnnotationUnread
 
-no generator reads `@{name}`: annotate the declaration with a generator of the module that declares `{name}`
+no generator reads `@{name}`: the module that declares it exports none that reflects a module, and none of its generators annotates this declaration
 
-[Example](../compiler/vyrn-cli/tests/check/a_data_annotation_needs_a_reader.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/an_annotation_on_a_function_needs_a_reflection.vyrn)
+
+## AnnotationUnlisted
+
+no generator reads `@{name}`: a reflection lists a module's exports, and `{decl}` is private
+
+[Example](../compiler/vyrn-cli/tests/check/an_annotation_on_a_private_function_is_unread.vyrn)
 
 ## AnnotationWroteTwice
 
@@ -877,6 +893,10 @@ a block arm needs a function body around it
 
 [Example](../compiler/vyrn-cli/tests/refusals/r100_a_variant_of_an_enum_the_module_does_not_import.vyrn)
 
+## MemberOfAnotherModule
+
+the `{vname}` this module names is not the one {sty} holds, which "{module}" declares: name that one, `import {{ {vname} as .. }} from "{module}"`
+
 ## PatternUnbound
 
 each side of `|` binds the same names: this one does not bind `{name}`, or the first does not
@@ -929,19 +949,17 @@ variant `{vname}` has {want} payload(s), but the pattern binds {got}
 
 cannot combine type parameter `{t}` with {r}
 
-## ParamNeedsNum
+## ParamTakes
 
-`{t}` needs a `Num` bound for arithmetic
+`{sign}` on a `{t}` and {r} needs the bound `{t}: {bound}<{assoc} = {r}>`
+
+[Example](../compiler/vyrn-cli/tests/check/a_bounds_fixed_types_type_the_operator.vyrn)
+
+## ParamNeedsBound
+
+`{sign}` on a `{t}` needs the bound `{t}: {bound}`
 
 [Example](../compiler/vyrn-cli/tests/check/rejects_operation_on_unbounded_type_param.vyrn)
-
-## ParamNeedsOrd
-
-`{t}` needs an `Ord` bound to compare
-
-## ParamNeedsEq
-
-`{t}` needs an `Eq` bound
 
 ## ParamLogic
 
@@ -950,10 +968,6 @@ cannot combine type parameter `{t}` with {r}
 ## ParamMatch
 
 `=~` needs a String operand, not `{t}`
-
-## ParamBitwise
-
-bitwise operators need a concrete integer type, not `{t}`
 
 ## SimdIntDivide
 
@@ -1411,9 +1425,27 @@ protocol `{protocol}` declares no method `{name}`
 
 ## BoundAssociatedType
 
-`{name}` mentions `{proto}`'s associated type `{a}`, and a `<{t}: {proto}>` bound cannot name it: call `.{name}(..)` on a concrete type, where the impl (and so `{a}`) is known
+`{name}` mentions `{proto}`'s associated type `{a}`, which the bound `{t}: {proto}` leaves open: fix it, as in `{t}: {proto}<{a} = Int64>`
 
 [Example](../compiler/vyrn-cli/tests/check/an_associated_type_resolves_at_the_impl_and_not_through_a_bound_2.vyrn)
+
+## BoundFixesUnknown
+
+the bound `{tp}: {proto}` fixes `{assoc}`, but `{proto}` declares no such associated type
+
+[Example](../compiler/vyrn-cli/tests/check/a_bound_fixes_what_its_protocol_declares.vyrn)
+
+## BoundFixesTwice
+
+the bound `{tp}: {proto}` fixes `{assoc}` twice
+
+[Example](../compiler/vyrn-cli/tests/check/a_bound_fixes_what_its_protocol_declares.vyrn)
+
+## CtorBoundFixes
+
+`{tp}` is a constructor parameter, so its bound `{proto}` cannot fix `{assoc}`
+
+[Example](../compiler/vyrn-cli/tests/check/a_bound_fixes_what_its_protocol_declares.vyrn)
 
 ## NotImplemented
 
@@ -1536,6 +1568,24 @@ the `where` clause of parameter `{param}` names `{name}`, which is no parameter 
 the `where` clause of parameter `{param}` reads `{name}`, a `{cap}` parameter the body may change
 
 [Example](../compiler/vyrn-cli/tests/refusals/r54_a_clause_names_a_consume_parameter.vyrn)
+
+## ClausesClash
+
+no call of `{name}` passes its `where` clauses: {why}
+
+[Example](../compiler/vyrn-cli/tests/check/clauses_that_contradict_each_other_are_warned_of.vyrn)
+
+## ResultClash
+
+no return of `{name}` passes its result clause: {why}
+
+[Example](../compiler/vyrn-cli/tests/check/clauses_that_contradict_each_other_are_warned_of.vyrn)
+
+## TypeClash
+
+no value passes the `where` clause of `{name}`: {why}
+
+[Example](../compiler/vyrn-cli/tests/check/clauses_that_contradict_each_other_are_warned_of.vyrn)
 
 ## ClauseEntry
 
@@ -2011,10 +2061,6 @@ extern fn `{func}` parameter `{param}` may not be `consume`: the caller across t
 
 [Example](../compiler/vyrn-cli/tests/check/a_moved_builtin_names_the_module_it_moved_to_4.vyrn)
 
-## GoneDesugared
-
-`{name}` is `{module}`'s, and `{sugar}` writes through it: add `import {{ {name} }} from "{module}"`
-
 ## NeedsShow
 
 `{shown}` needs a number, Bool, or String, found {found}
@@ -2161,6 +2207,12 @@ theorem `{name}` is not proved: {why}
 the proof of `{name}` does not hold: {why}
 
 [Example](../compiler/vyrn-cli/tests/refusals/r301_bounds_needs_a_bound_on_each_factor.vyrn)
+
+## ProofEmpty
+
+this `proof` block holds no case, so it proves nothing: write `case result => omega` for the result clause, or delete the block
+
+[Example](../compiler/vyrn-cli/tests/check/a_proof_block_holds_a_case.vyrn)
 
 ## ResultFalse
 
@@ -2552,9 +2604,11 @@ only `{home}` may call `{name}`
 
 [Example](../compiler/vyrn-cli/tests/check/an_operator_over_two_foreign_types_is_refused.vyrn)
 
-## ImplOfNum
+## OperatorStated
 
-`impl Num for {ty}` is refused: `Num` grants every arithmetic operator a number has, and only std implements it; implement `Add` or `Mul` to give `{ty}` `+` or `*`
+`{protocol}` cannot state an `operator`: the language's protocols state each of them, and a type implements theirs
+
+[Example](../compiler/vyrn-cli/tests/check/only_the_language_states_an_operator.vyrn)
 
 ## LogicValue
 
@@ -2712,9 +2766,15 @@ an `extern fn` takes no `export to`: the JS host imports it, not a module
 
 ## AnnotationTarget
 
-an annotation sits on a `type` declaration, a field or a variant
+an annotation sits on a `type` declaration, a field, a variant, a function or a parameter of one
 
 [Example](../compiler/vyrn-cli/tests/check/row_annotation_target.vyrn)
+
+## DocAnonymous
+
+a `///` doc on a field needs the outermost record of a `type` declaration; name this record type and document it there, or write `//`
+
+[Example](../compiler/vyrn-cli/tests/check/a_field_doc_needs_a_named_record.vyrn)
 
 ## AnnotationAnonymous
 
@@ -2799,6 +2859,8 @@ import alias `{local}` clashes with a top-level declaration of the same name in 
 ## ImportedUnderAlias
 
 `{orig}` is not in scope: it was imported as `{local}`; use that name (or import `{orig}` too)
+
+[Example](../compiler/vyrn-cli/tests/check/a_theorem_names_no_function_its_imports_hide.vyrn)
 
 ## NamespaceNoMember
 
@@ -3487,7 +3549,13 @@ String has no `length`: use `byteLength` for bytes or `charCount()` for Unicode 
 
 cannot access field `{field}` on non-record type {other}
 
-[Example](../compiler/vyrn-cli/tests/check/a_runtime_module_type_reads_as_its_module_wrote_it_in_the_checker.vyrn)
+[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+
+## FieldOnSum
+
+cannot access field `{field}` on `{ty}`, whose value is one of its cases: `match` it, and read `{field}` in the arm of the case that holds it
+
+[Example](../compiler/vyrn-cli/tests/check/a_field_is_read_from_a_case_of_its_sum.vyrn)
 
 ## TryConstructNotScalar
 

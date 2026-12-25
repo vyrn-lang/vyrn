@@ -1,0 +1,6 @@
+import { reads } from "./annotations_lib"
+
+@reads
+export fn f() -> Int64 {
+    return 1
+}

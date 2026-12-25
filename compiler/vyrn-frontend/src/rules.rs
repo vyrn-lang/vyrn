@@ -183,6 +183,22 @@ impl IntoHole for crate::ast::Arg {
     }
 }
 
+impl IntoHole for crate::ast::Bounded {
+    fn hole(&self) -> Hole {
+        if self.fixes.is_empty() {
+            return Hole::Text(self.protocol.clone());
+        }
+        let mut parts = vec![Hole::Text(self.protocol.clone())];
+        for (i, (a, t)) in self.fixes.iter().enumerate() {
+            let open = if i == 0 { "<" } else { ", " };
+            parts.push(Hole::Text(format!("{open}{a} = ")));
+            parts.push(Hole::Type(t.clone()));
+        }
+        parts.push(Hole::Text(">".to_string()));
+        Hole::Parts(parts)
+    }
+}
+
 impl IntoHole for crate::ast::Bound {
     fn hole(&self) -> Hole {
         match self {
@@ -492,20 +508,26 @@ rules! {
         "a union's members share one base, but `{a}` is over `{ab}` and `{b}` over `{bb}`";
     RecordWhere {} "a record type cannot have a `where` clause";
     NotRecord { name } "`{name}` does not resolve to a record";
+    FailureUnread { ty, failure }
+        "this `{ty}` may hold a failure of type `{failure}` that nothing reads"
+        fix "`?` after the call, to hand the failure to the caller"
+        fix "`match` or `if let`, to handle it here"
+        fix "`let _ = ..`, to ignore it";
     AnnotationKind { name }
         "`@{name}` names no record type and no `gen fn`: an annotation names an imported one";
     AnnotationLocal { name }
         "`@{name}` is declared here or by the language: an annotation names an imported record type";
     AnnotationArgs { name } "`@{name}` is a record type: write its fields as `@{name} {{ .. }}`";
     AnnotationFieldType { name, field, ty }
-        "`{name}` cannot be an annotation: its field `{field}` is `{ty}`, and an \
-        annotation's fields are `Int64`, `String` or `Bool`";
+        "`{name}` cannot be an annotation: its field `{field}` holds `{ty}`, which has no JSON form, \
+        and a generator reads an annotation by `fromJson`";
     AnnotationNotConstant { name, field }
-        "field `{field}` of `@{name}` is no constant: an annotation holds literals";
+        "field `{field}` of `@{name}` is no constant: an annotation holds literals, and options, \
+        variants, arrays, maps and records of them";
     AnnotationMember { name, member, decl }
         "`@{name}` sits on `{member}`, which is no field or variant of `{decl}`";
     AnnotationGenOnMember { name }
-        "`@{name}` runs a generator, so it sits on a `type` declaration, not on a field or a variant";
+        "`@{name}` runs a generator, so it sits on a `type` declaration alone";
     AnnotationGenSignature { name }
         "`gen fn {name}` annotates nothing: an annotation's generator takes a `TypeCode` and a \
         `ModuleInterface` first";
@@ -516,7 +538,10 @@ rules! {
     AnnotationWroteAnnotation { name }
         "`@{name}` wrote an annotation: generated code holds none, so a module generates in one round";
     AnnotationUnread { name }
-        "no generator reads `@{name}`: annotate the declaration with a generator of the module that declares `{name}`";
+        "no generator reads `@{name}`: the module that declares it exports none that reflects a \
+        module, and none of its generators annotates this declaration";
+    AnnotationUnlisted { name, decl }
+        "no generator reads `@{name}`: a reflection lists a module's exports, and `{decl}` is private";
     AnnotationWroteTwice { name, other, line }
         "`@{name}` writes `{other}`, which line {line} declares already";
     ValidatedBaseNotScalar { name }
@@ -606,6 +631,9 @@ rules! {
     VariantNotImported { vname, ty, module }
         "`{vname}` is a variant of `{ty}`, which this module does not import: \
         add `import {{ {ty} }} from \"{module}\"`";
+    MemberOfAnotherModule { vname, sty, module }
+        "the `{vname}` this module names is not the one {sty} holds, which \"{module}\" \
+        declares: name that one, `import {{ {vname} as .. }} from \"{module}\"`";
     PatternUnbound { name }
         "each side of `|` binds the same names: this one does not bind `{name}`, or the \
         first does not";
@@ -628,12 +656,11 @@ rules! {
         must yield a value)";
     ArmMismatch { form, rt, bty } "{form} have differing types: {rt} vs {bty}";
     ParamOperand { t, r } "cannot combine type parameter `{t}` with {r}";
-    ParamNeedsNum { t } "`{t}` needs a `Num` bound for arithmetic";
-    ParamNeedsOrd { t } "`{t}` needs an `Ord` bound to compare";
-    ParamNeedsEq { t } "`{t}` needs an `Eq` bound";
+    ParamTakes { t, sign, r, bound, assoc }
+        "`{sign}` on a `{t}` and {r} needs the bound `{t}: {bound}<{assoc} = {r}>`";
+    ParamNeedsBound { t, sign, bound } "`{sign}` on a `{t}` needs the bound `{t}: {bound}`";
     ParamLogic {} "`&&`/`||` need Bool operands";
     ParamMatch { t } "`=~` needs a String operand, not `{t}`";
-    ParamBitwise { t } "bitwise operators need a concrete integer type, not `{t}`";
     SimdIntDivide {}
         "`I32x4` has no `/`: no hardware has SIMD integer \
         divide, so there is no instruction to emit. Read the lanes out \
@@ -792,9 +819,14 @@ rules! {
         "`{protocol}` is not a protocol, so `{recv}::{protocol}.{name}(..)` calls nothing";
     ProtocolLacksMethod { protocol, name } "protocol `{protocol}` declares no method `{name}`";
     BoundAssociatedType { name, proto, a, t }
-        "`{name}` mentions `{proto}`'s associated type `{a}`, and \
-        a `<{t}: {proto}>` bound cannot name it: call `.{name}(..)` on a \
-        concrete type, where the impl (and so `{a}`) is known";
+        "`{name}` mentions `{proto}`'s associated type `{a}`, which \
+        the bound `{t}: {proto}` leaves open: fix it, as in \
+        `{t}: {proto}<{a} = Int64>`";
+    BoundFixesUnknown { tp, proto, assoc }
+        "the bound `{tp}: {proto}` fixes `{assoc}`, but `{proto}` declares no such associated type";
+    BoundFixesTwice { tp, proto, assoc } "the bound `{tp}: {proto}` fixes `{assoc}` twice";
+    CtorBoundFixes { tp, proto, assoc }
+        "`{tp}` is a constructor parameter, so its bound `{proto}` cannot fix `{assoc}`";
     NotImplemented { recv, proto, name }
         "{recv} does not implement protocol `{proto}` \
         (needed for `.{name}(..)`)";
@@ -861,6 +893,12 @@ rules! {
     ClauseChanges { param, name, cap }
         "the `where` clause of parameter `{param}` reads `{name}`, a `{cap}` \
         parameter the body may change";
+    ClausesClash { name, why }
+        "no call of `{name}` passes its `where` clauses: {why}";
+    ResultClash { name, why }
+        "no return of `{name}` passes its result clause: {why}";
+    TypeClash { name, why }
+        "no value passes the `where` clause of `{name}`: {why}";
     ClauseEntry { name, why }
         "`{name}` may not carry a `where` clause on a parameter: {why}";
     OrderField { order, field, elem }
@@ -1082,9 +1120,6 @@ rules! {
         fix "take `{param}: String` and store `{param}.copy()`";
     GoneModule { name, module }
         "`{name}` is `{module}`'s: add `import {{ {name} }} from \"{module}\"`";
-    GoneDesugared { name, module, sugar }
-        "`{name}` is `{module}`'s, and `{sugar}` writes through it: add \
-        `import {{ {name} }} from \"{module}\"`";
     NeedsShow { shown, found } "`{shown}` needs a number, Bool, or String, found {found}";
     NeedsShowImpl { shown, found, key }
         "`{shown}` needs a number, Bool, or String, found {found}: say how it \
@@ -1126,6 +1161,9 @@ rules! {
     TheoremUnproved { name, why } "theorem `{name}` is not proved: {why}";
     PropByRules { name, why } "`{name}` is no proposition by its rules: {why}";
     ProofUnproved { name, why } "the proof of `{name}` does not hold: {why}";
+    ProofEmpty {}
+        "this `proof` block holds no case, so it proves nothing: write \
+        `case result => omega` for the result clause, or delete the block";
     ResultFalse { name, clause, call, value }
         "the result clause of `{name}`, `{clause}`, is false: `{call}` returns {value}";
     TacticExpected { found }
@@ -1302,8 +1340,8 @@ rules! {
         "`impl {protocol} for {ty}` must be declared in `{home}`, the module that declares `{key}`";
     ImplAwayFromPackages { protocol, ty }
         "`impl {protocol} for {ty}` is refused: an impl lives in the package that declares `{protocol}` or the one that declares `{ty}`; wrap `{ty}` in a record of this package";
-    ImplOfNum { ty }
-        "`impl Num for {ty}` is refused: `Num` grants every arithmetic operator a number has, and only std implements it; implement `Add` or `Mul` to give `{ty}` `+` or `*`";
+    OperatorStated { protocol }
+        "`{protocol}` cannot state an `operator`: the language's protocols state each of them, and a type implements theirs";
     LogicValue { ty }
         "a `{ty}` exists only in proofs, and a run-time body cannot hold one";
     ImplOfFromNat { ty }
@@ -1355,7 +1393,12 @@ rules! {
         `extern fn`, `gen fn`, `mut fn`, or `theorem`";
     ExportToExtern {}
         "an `extern fn` takes no `export to`: the JS host imports it, not a module";
-    AnnotationTarget {} "an annotation sits on a `type` declaration, a field or a variant";
+    AnnotationTarget {}
+        "an annotation sits on a `type` declaration, a field, a variant, a function \
+        or a parameter of one";
+    DocAnonymous {}
+        "a `///` doc on a field needs the outermost record of a `type` declaration; \
+        name this record type and document it there, or write `//`";
     AnnotationAnonymous {}
         "an annotation on a field needs the outermost record of a `type` declaration; \
         an anonymous record has no declaration to carry it";
@@ -1704,6 +1747,8 @@ rules! {
         "String has no `length`: use `byteLength` for bytes or `charCount()` for Unicode \
         scalars";
     FieldOnNonRecord { field, other } "cannot access field `{field}` on non-record type {other}";
+    FieldOnSum { field, ty }
+        "cannot access field `{field}` on `{ty}`, whose value is one of its cases: `match` it, and read `{field}` in the arm of the case that holds it";
     TryConstructNotScalar { name } "`{name}?(..)` is only for scalar refinement types and nominal scalar types";
     UnionConstruct { name } "`{name}` is a union, which has no constructor: construct one of its members";
     TryConstructArity { name, got } "`{name}?` takes 1 argument, got {got}";

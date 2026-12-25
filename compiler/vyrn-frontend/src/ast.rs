@@ -618,6 +618,10 @@ pub struct Program {
     /// key, for the types this program declares: a module the program does
     /// not load still meets a clause's bound by them.
     pub proved_impls: std::collections::BTreeSet<(String, String)>,
+    /// The modules that export a `gen fn` and reflect a module, so a record
+    /// one declares may annotate what a reflection lists. The link names them
+    /// where the program holds an annotation.
+    pub reflectors: std::collections::BTreeSet<Name>,
     /// The session of the host that analyses this program. The loader stamps
     /// the load's; a parsed program has none.
     pub session: crate::session::SessionRef,
@@ -795,10 +799,7 @@ pub const DEFAULT_LOG_LEVEL: usize = 2;
 /// `vyrnModule` and `vyrnType` answer. A program pays nothing for one it does not name;
 /// `types::record_fields` states the fields.
 pub fn is_gen_record(n: &str) -> bool {
-    matches!(
-        n,
-        "Token" | "VyrnNode" | "AnnotationInfo" | "AnnotationField"
-    )
+    matches!(n, "Token" | "VyrnNode" | "AnnotationInfo")
 }
 
 /// The builtins spelled as ordinary identifiers rather than with an `@` prefix.
@@ -998,12 +999,13 @@ pub fn owned_name(ty: &str, f: &str) -> String {
 
 /// The type key and the function a name [`owned_name`] wrote holds, or
 /// `None` for a plain function. The dot in `where$pUser.age`, the predicate of a
-/// field's rule, belongs to the type's name ([`is_synthetic`]).
+/// field's rule, belongs to the type's name ([`is_synthetic`]), and the one in
+/// `Show$lib.Meter$show`, an impl's member, to a type a namespace names.
 pub fn owner_of(name: &str) -> Option<(&str, &str)> {
     let rule = [crate::ctor::PRED_PREFIX, crate::ctor::CTOR_PREFIX];
     match rule.iter().any(|p| name.starts_with(p)) {
         true => None,
-        false => name.rsplit_once('.'),
+        false => name.rsplit_once('.').filter(|(_, f)| !f.contains('$')),
     }
 }
 
@@ -1038,6 +1040,9 @@ pub struct TypeDecl {
     /// `ctor::name_unions` fills it, before the checker, with `base` the
     /// members' base and `predicate` the `||` of their rules.
     pub members: Vec<Type>,
+    /// The `///` docs on the fields of its outermost record and on its
+    /// variants ([`TypeDecl::member_doc`]).
+    pub member_docs: Vec<MemberDoc>,
     /// The annotations written on the declaration and on its members, in
     /// source order. A synthetic `Decl.field` holds none: its field's stay here.
     pub annotations: Vec<Annotation>,
@@ -1054,7 +1059,23 @@ pub struct TypeDecl {
     /// `predicate` (`ctor::erase_values`): no build checks the rule, so a
     /// value the prover cannot show holds it is refused.
     pub proved: bool,
+    /// The name its module wrote, where the link gave it another
+    /// ([`TypeDecl::written`]).
+    pub written: Option<String>,
     pub line: usize,
+}
+
+/// The `///` doc of the field or variant `member` of a declaration.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MemberDoc {
+    pub member: String,
+    pub doc: String,
+}
+
+/// The doc in `docs` of `member`, a linked variant by the name its module wrote.
+pub fn doc_in<'a>(docs: &'a [MemberDoc], member: &str) -> Option<&'a str> {
+    let member = written_variant(member);
+    Some(&docs.iter().find(|d| d.member == member)?.doc)
 }
 
 /// The positions of a record's fields not marked `export`: the first 64 as
@@ -1085,6 +1106,11 @@ impl Private {
 }
 
 impl TypeDecl {
+    /// The name its module wrote: what JSON, a schema and a sentence say.
+    pub fn written(&self) -> &str {
+        self.written.as_deref().unwrap_or(&self.name)
+    }
+
     /// Whether field `field` of the declaration's record is private to its
     /// module.
     pub fn private_field(&self, field: &str) -> bool {
@@ -1120,11 +1146,11 @@ pub struct IntrinsicType {
 }
 
 /// `@name`, `@name(args)` or `@Name { field: value }` before a type
-/// declaration, a field of its outermost record or a variant. It never
-/// changes the declaration it sits on.
+/// declaration, a field of its outermost record, a variant, a function or a
+/// parameter of one. It never changes the declaration it sits on.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Annotation {
-    /// The field or variant it sits on; `None` for the declaration.
+    /// The field, variant or parameter it sits on; `None` for the declaration.
     pub member: Option<String>,
     /// What follows the `@`: a name ([`Expr::Var`], or [`Expr::Field`] through a
     /// namespace until the loader resolves it), a record literal
@@ -1157,6 +1183,11 @@ impl Annotation {
 }
 
 impl TypeDecl {
+    /// The `///` doc of the field or variant `member`.
+    pub fn member_doc(&self, member: &str) -> Option<&str> {
+        doc_in(&self.member_docs, member)
+    }
+
     /// The type `value` holds in the predicate: the base of a refinement of a
     /// scalar. `None` for a declaration without a predicate or over a record.
     pub fn refined(&self) -> Option<&Type> {
@@ -1175,6 +1206,18 @@ pub struct EnumVariant {
     pub name: String,
     /// Empty for a nullary variant.
     pub payload: Vec<Type>,
+}
+
+/// The name a variant's enum wrote for it, from its linked name: `json$JStr`
+/// is a runtime module's `JStr`, and `Dup$1` a `Dup` that the link told apart
+/// from another module's. No source spells a `$`, and no name starts with a
+/// digit, so the two forms never meet.
+pub fn written_variant(linked: &str) -> &str {
+    match linked.rsplit_once('$') {
+        Some((name, n)) if n.starts_with(|c: char| c.is_ascii_digit()) => written_variant(name),
+        Some((_, name)) => name,
+        None => linked,
+    }
 }
 
 /// A protocol: a named set of method signatures. A type provides them with
@@ -1206,6 +1249,10 @@ pub struct ProtocolDecl {
     /// How members derive over a type's fields, for an impl that writes
     /// none: `impl Eq for P {}`.
     pub derives: Vec<Derive>,
+    /// The operators its members are, `operator a < b => a.less(b)`: each as
+    /// written and the call it stands for. Only the prelude's protocols state
+    /// any ([`crate::prelude::OPERATORS`]).
+    pub operators: Vec<(Expr, Expr)>,
     pub line: usize,
 }
 
@@ -1355,6 +1402,31 @@ impl ProtocolDecl {
     /// static.
     pub fn is_ctor(&self) -> bool {
         self.methods.iter().any(MethodSig::of_ctor)
+    }
+
+    /// Every type the declaration writes: its members' signatures, the types
+    /// their bounds fix, and its associated types' defaults.
+    pub fn types_mut(&mut self) -> impl Iterator<Item = &mut Type> {
+        let defaults = self.assoc.iter_mut().filter_map(|(_, d)| d.as_mut());
+        let members = self.methods.iter_mut().flat_map(|m| {
+            let recv = m.recv.as_mut().and_then(|r| r.ty.as_mut());
+            recv.into_iter()
+                .chain(&mut m.params)
+                .chain([&mut m.ret])
+                .chain(m.type_bounds.types_mut())
+        });
+        defaults.chain(members)
+    }
+
+    /// Every protocol the declaration names: the ones it requires, and its
+    /// members' bounds.
+    pub fn bounds_mut(&mut self) -> impl Iterator<Item = &mut String> {
+        let members = self
+            .methods
+            .iter_mut()
+            .flat_map(|m| m.type_bounds.values_mut());
+        let members = members.flatten().map(|b| &mut b.protocol);
+        self.requires.iter_mut().chain(members)
     }
 }
 
@@ -1591,13 +1663,23 @@ impl ImplBlock {
     /// impls of one protocol for one type, `impl Mul for Vec3` by a `Float64`
     /// and by a `Mat3`. `None` for a member with no such operand.
     pub fn selector(&self, method: &str) -> Option<std::borrow::Cow<'_, str>> {
+        self.selector_as(method, |key| key)
+    }
+
+    /// [`ImplBlock::selector`] with each type key read as `link` names it: a
+    /// module may write one type as `M` and as `lib.Meter`.
+    pub fn selector_as<'a>(
+        &'a self,
+        method: &str,
+        link: impl Fn(std::borrow::Cow<'a, str>) -> std::borrow::Cow<'a, str>,
+    ) -> Option<std::borrow::Cow<'a, str>> {
         let f = self.methods.iter().find(|m| m.name == method)?;
-        let own = crate::types::type_key(&self.ty);
+        let own = crate::types::type_key(&self.ty).map(&link);
         f.operands().iter().find_map(|p| match &p.ty {
             Type::Param(t) => (self.type_params.iter())
                 .any(|tp| tp.name == *t)
                 .then_some(ANY.into()),
-            t => crate::types::type_key(t).filter(|k| Some(k) != own.as_ref()),
+            t => (crate::types::type_key(t).map(&link)).filter(|k| Some(k) != own.as_ref()),
         })
     }
 
@@ -1707,6 +1789,9 @@ pub struct Function {
     /// The words of an `intrinsic fn`'s `effects` clause, as written; empty without one.
     /// [`crate::effects::declared`] reads them.
     pub effects: Vec<String>,
+    /// The annotations written on the function and on its parameters, in
+    /// source order. No judgment of the body reads them.
+    pub annotations: Vec<Annotation>,
     /// The cases of the `proof` block after the body; empty without one.
     pub proof: Vec<ProofCase>,
     /// The rules of a proposition declared by them, `type P(..) -> Prop =
@@ -1799,10 +1884,11 @@ impl Body {
 
 impl Function {
     /// Whether the type parameter `p` is fixed by no call: no parameter or
-    /// result type names it, so only a clause may.
+    /// result type names it, nor a type a bound fixes, so only a clause may.
     pub fn unfixed(&self, p: &str) -> bool {
         let mut named = false;
-        for t in self.params.iter().map(|q| &q.ty).chain([&self.ret]) {
+        let written = self.params.iter().map(|q| &q.ty).chain([&self.ret]);
+        for t in written.chain(self.type_bounds.types()) {
             crate::types::walk_type(t, &mut |x| {
                 named |= matches!(x, Type::Param(n) | Type::Named(n) | Type::App(Head::Param(n), _) if n == p);
             });
@@ -1857,6 +1943,7 @@ impl Function {
             is_intrinsic: false,
             effects: Vec::new(),
             proof: Vec::new(),
+            annotations: Vec::new(),
             rules: None,
         }
     }
@@ -2264,14 +2351,50 @@ impl Arg {
     }
 }
 
+/// One bound of a type parameter: a protocol, and the type each associated
+/// type it writes is fixed to. `Mul<Other = K, Output = V>` fixes two; a
+/// plain `Mul` fixes none, so each is the protocol's default.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Bounded {
+    pub protocol: String,
+    pub fixes: Vec<(String, Type)>,
+}
+
+impl Bounded {
+    pub fn plain(protocol: impl Into<String>) -> Bounded {
+        Bounded {
+            protocol: protocol.into(),
+            fixes: Vec::new(),
+        }
+    }
+
+    /// The bound with each type it fixes read through `f`.
+    pub fn map_types(&self, f: &dyn Fn(&Type) -> Type) -> Bounded {
+        Bounded {
+            protocol: self.protocol.clone(),
+            fixes: (self.fixes.iter().map(|(a, t)| (a.clone(), f(t)))).collect(),
+        }
+    }
+}
+
+impl std::fmt::Display for Bounded {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.protocol)?;
+        for (i, (a, t)) in self.fixes.iter().enumerate() {
+            write!(f, "{}{a} = {t}", if i == 0 { "<" } else { ", " })?;
+        }
+        f.write_str(if self.fixes.is_empty() { "" } else { ">" })
+    }
+}
+
 /// The protocol bounds of a declaration's type parameters, in source order:
 /// the parameters as written, then each bound as written. A walk over it is
 /// the source's order, so a diagnostic it reaches prints the same every run.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Bounds(Vec<(String, Vec<String>)>);
+pub struct Bounds(Vec<(String, Vec<Bounded>)>);
 
 impl Bounds {
-    pub fn get(&self, tp: &str) -> Option<&Vec<String>> {
+    pub fn get(&self, tp: &str) -> Option<&Vec<Bounded>> {
         self.0.iter().find(|(p, _)| p == tp).map(|(_, bs)| bs)
     }
 
@@ -2280,7 +2403,7 @@ impl Bounds {
     }
 
     /// Gives `tp` the bounds `bs`, in its place if it has bounds already.
-    pub fn insert(&mut self, tp: String, bs: Vec<String>) {
+    pub fn insert(&mut self, tp: String, bs: Vec<Bounded>) {
         match self.0.iter_mut().find(|(p, _)| *p == tp) {
             Some((_, old)) => *old = bs,
             None => self.0.push((tp, bs)),
@@ -2288,7 +2411,7 @@ impl Bounds {
     }
 
     /// Appends `bs` to the bounds of `tp`.
-    pub fn extend(&mut self, tp: &str, bs: impl IntoIterator<Item = String>) {
+    pub fn extend(&mut self, tp: &str, bs: impl IntoIterator<Item = Bounded>) {
         match self.0.iter_mut().find(|(p, _)| p == tp) {
             Some((_, old)) => old.extend(bs),
             None => self.0.push((tp.to_string(), bs.into_iter().collect())),
@@ -2299,15 +2422,39 @@ impl Bounds {
         self.into_iter()
     }
 
-    pub fn values(&self) -> impl Iterator<Item = &Vec<String>> {
+    pub fn values(&self) -> impl Iterator<Item = &Vec<Bounded>> {
         self.0.iter().map(|(_, bs)| bs)
     }
 
-    pub fn values_mut(&mut self) -> impl Iterator<Item = &mut Vec<String>> {
+    pub fn values_mut(&mut self) -> impl Iterator<Item = &mut Vec<Bounded>> {
         self.0.iter_mut().map(|(_, bs)| bs)
     }
 
-    pub fn retain(&mut self, mut keep: impl FnMut(&String, &Vec<String>) -> bool) {
+    /// The bounds with each type they fix read through `f`; themselves where
+    /// they fix none.
+    pub fn map_types(&self, f: impl Fn(&Type) -> Type) -> std::borrow::Cow<'_, Bounds> {
+        if self.types().next().is_none() {
+            return std::borrow::Cow::Borrowed(self);
+        }
+        let each = |(tp, bs): &(String, Vec<Bounded>)| {
+            (tp.clone(), bs.iter().map(|b| b.map_types(&f)).collect())
+        };
+        std::borrow::Cow::Owned(Bounds(self.0.iter().map(each).collect()))
+    }
+
+    /// The types the bounds fix associated types to.
+    pub fn types(&self) -> impl Iterator<Item = &Type> {
+        let fixes = self.values().flatten().flat_map(|b| &b.fixes);
+        fixes.map(|(_, t)| t)
+    }
+
+    /// [`Bounds::types`], to rewrite.
+    pub fn types_mut(&mut self) -> impl Iterator<Item = &mut Type> {
+        let fixes = self.values_mut().flatten().flat_map(|b| &mut b.fixes);
+        fixes.map(|(_, t)| t)
+    }
+
+    pub fn retain(&mut self, mut keep: impl FnMut(&String, &Vec<Bounded>) -> bool) {
         self.0.retain(|(p, bs)| keep(p, bs));
     }
 
@@ -2317,10 +2464,10 @@ impl Bounds {
 }
 
 impl<'a> IntoIterator for &'a Bounds {
-    type Item = (&'a String, &'a Vec<String>);
+    type Item = (&'a String, &'a Vec<Bounded>);
     type IntoIter = std::iter::Map<
-        std::slice::Iter<'a, (String, Vec<String>)>,
-        fn(&'a (String, Vec<String>)) -> (&'a String, &'a Vec<String>),
+        std::slice::Iter<'a, (String, Vec<Bounded>)>,
+        fn(&'a (String, Vec<Bounded>)) -> (&'a String, &'a Vec<Bounded>),
     >;
 
     fn into_iter(self) -> Self::IntoIter {
@@ -2328,8 +2475,8 @@ impl<'a> IntoIterator for &'a Bounds {
     }
 }
 
-impl FromIterator<(String, Vec<String>)> for Bounds {
-    fn from_iter<I: IntoIterator<Item = (String, Vec<String>)>>(it: I) -> Self {
+impl FromIterator<(String, Vec<Bounded>)> for Bounds {
+    fn from_iter<I: IntoIterator<Item = (String, Vec<Bounded>)>>(it: I) -> Self {
         let mut b = Bounds::default();
         for (tp, bs) in it {
             b.insert(tp, bs);
@@ -3338,6 +3485,13 @@ pub enum BinOp {
     Shr,    // >>
 }
 
+/// An operator of one operand or two.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sign {
+    Un(UnOp),
+    Bin(BinOp),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UnOp {
     Neg,
@@ -4184,6 +4338,9 @@ impl Numbering {
         }
         if let Body::Written(b) = &mut f.body {
             self.block(b);
+        }
+        for a in &mut f.annotations {
+            self.expr(&mut a.expr);
         }
     }
 

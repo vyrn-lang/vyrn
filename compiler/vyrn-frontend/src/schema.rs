@@ -363,6 +363,7 @@ pub fn synthesize(
         }
         out.push(TypeDecl {
             proved: false,
+            written: None,
             name,
             exported,
             export_to: Vec::new(),
@@ -375,6 +376,7 @@ pub fn synthesize(
             predicate,
             members: Vec::new(),
             annotations: Vec::new(),
+            member_docs: member_docs_of(schema),
             private_fields: Default::default(),
             measure: None,
             line: 1, // line 0 means "parser-injected" and is deduplicated away
@@ -395,6 +397,34 @@ fn doc_of(schema: &Json) -> Option<String> {
         .get("description")
         .and_then(|d| d.as_str())
         .map(|s| s.to_string())
+}
+
+/// The descriptions of an object's properties, and of the members of a
+/// `oneOf` by the variant each names.
+fn member_docs_of(schema: &Json) -> Vec<MemberDoc> {
+    let properties = |j: &Json| match j.get("properties") {
+        Some(Json::Obj(ps)) => ps.clone(),
+        _ => Vec::new(),
+    };
+    let member = |m: &Json| {
+        let name = match m.get("const").and_then(|c| c.as_str()) {
+            Some(name) => name.to_string(),
+            None => properties(m).first()?.0.clone(),
+        };
+        Some((name, m.clone()))
+    };
+    let members: Vec<(String, Json)> = match schema.get("oneOf") {
+        Some(Json::Arr(ms)) => ms.iter().filter_map(member).collect(),
+        _ => properties(schema),
+    };
+    (members.into_iter())
+        .filter_map(|(member, m)| {
+            Some(MemberDoc {
+                member,
+                doc: doc_of(&m)?,
+            })
+        })
+        .collect()
 }
 
 /// Keywords ignored everywhere.
@@ -694,6 +724,7 @@ fn convert(
                 // validates at its boundaries.
                 nested.push(TypeDecl {
                     proved: false,
+                    written: None,
                     name: format!("{name}.item"),
                     exported: false,
                     export_to: Vec::new(),
@@ -705,6 +736,7 @@ fn convert(
                     predicate: pred,
                     members: Vec::new(),
                     annotations: Vec::new(),
+                    member_docs: Vec::new(),
                     private_fields: Default::default(),
                     measure: None,
                     line: 1,
@@ -732,6 +764,7 @@ fn convert(
                     // Constrained values become a synthetic validated type, as array items do.
                     nested.push(TypeDecl {
                         proved: false,
+                        written: None,
                         name: format!("{name}.value"),
                         exported: false,
                         export_to: Vec::new(),
@@ -743,6 +776,7 @@ fn convert(
                         predicate: pred,
                         members: Vec::new(),
                         annotations: Vec::new(),
+                        member_docs: Vec::new(),
                         private_fields: Default::default(),
                         measure: None,
                         line: 1,
@@ -804,17 +838,19 @@ fn convert(
                 let fty = if fpred.is_some() || matches!(fty, Type::Record(_)) {
                     nested.push(TypeDecl {
                         proved: false,
+                        written: None,
                         name: sub_name.clone(),
                         exported: false,
                         export_to: Vec::new(),
                         module: None,
-                        doc: doc_of(fschema),
+                        doc: None, // the parent's `member_docs` hold it
                         type_params: Vec::new(),
                         base: fty,
                         is_enum: false,
                         predicate: fpred,
                         members: Vec::new(),
                         annotations: Vec::new(),
+                        member_docs: member_docs_of(fschema),
                         private_fields: Default::default(),
                         measure: None,
                         line: 1,
@@ -946,6 +982,7 @@ fn convert_payload_type(
     if ppred.is_some() || matches!(pty, Type::Record(_)) {
         nested.push(TypeDecl {
             proved: false,
+            written: None,
             name: sub_name.to_string(),
             exported: false,
             export_to: Vec::new(),
@@ -957,6 +994,7 @@ fn convert_payload_type(
             predicate: ppred,
             members: Vec::new(),
             annotations: Vec::new(),
+            member_docs: Vec::new(),
             private_fields: Default::default(),
             measure: None,
             line: 1,

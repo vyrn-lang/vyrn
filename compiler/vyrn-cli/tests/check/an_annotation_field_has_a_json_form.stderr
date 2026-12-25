@@ -1,0 +1,1 @@
+an_annotation_field_has_a_json_form.vyrn:3:1: `Wide` cannot be an annotation: its field `run` holds `fn() -> Int64`, which has no JSON form, and a generator reads an annotation by `fromJson`

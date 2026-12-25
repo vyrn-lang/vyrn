@@ -83,9 +83,8 @@ impl Names {
         // An order predicate, by its signature alone: one type parameter
         // bound by `Order`, one array parameter, a `Bool` answer.
         let pred = |f: &crate::ast::Function| match (&f.type_params[..], &f.params[..], &f.ret) {
-            ([tp], [p], Type::Bool) if p.ty.array_of().is_some() => {
-                (f.type_bounds.get(&tp.name)).is_some_and(|bs| bs.iter().any(|b| Some(b) == bound))
-            }
+            ([tp], [p], Type::Bool) if p.ty.array_of().is_some() => (f.type_bounds.get(&tp.name))
+                .is_some_and(|bs| bs.iter().any(|b| Some(&b.protocol) == bound)),
             _ => false,
         };
         let preds = (program.functions.iter())
@@ -590,7 +589,7 @@ pub fn name(program: &mut Program) -> Vec<(usize, Rule)> {
     };
     let bound = names.name(Known::Order).map(str::to_string);
     let orders = |b: &crate::ast::Bounds, p: &str| {
-        (b.get(p)).is_some_and(|bs| bs.iter().any(|x| Some(x) == bound.as_ref()))
+        (b.get(p)).is_some_and(|bs| bs.iter().any(|x| Some(&x.protocol) == bound.as_ref()))
     };
     // A function's own `Order` parameters are orders in its signature,
     // clauses and body.

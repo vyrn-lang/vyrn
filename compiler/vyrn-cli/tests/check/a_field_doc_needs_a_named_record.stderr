@@ -1,0 +1,1 @@
+a_field_doc_needs_a_named_record.vyrn:7:9: a `///` doc on a field needs the outermost record of a `type` declaration; name this record type and document it there, or write `//`

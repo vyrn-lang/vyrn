@@ -1,0 +1,12 @@
+a_dropped_failure_is_refused.vyrn:29:0: this `Result<Int64, Refused>` may hold a failure of type `Refused` that nothing reads
+  fix: `?` after the call, to hand the failure to the caller
+  fix: `match` or `if let`, to handle it here
+  fix: `let _ = ..`, to ignore it
+a_dropped_failure_is_refused.vyrn:30:0: this `Answer` may hold a failure of type `Int64` that nothing reads
+  fix: `?` after the call, to hand the failure to the caller
+  fix: `match` or `if let`, to handle it here
+  fix: `let _ = ..`, to ignore it
+a_dropped_failure_is_refused.vyrn:31:0: this `Result<Int64, Refused>` may hold a failure of type `Refused` that nothing reads
+  fix: `?` after the call, to hand the failure to the caller
+  fix: `match` or `if let`, to handle it here
+  fix: `let _ = ..`, to ignore it

@@ -953,7 +953,7 @@ fn census() -> Vec<Row> {
         row(
             "r230_cases_reads_only_the_theorems_parameters.vyrn",
             "a proposition cases splits on reads the theorem's parameters and the fields a constructor's arm binds, never a proof an arm binds",
-            "theorem `wrong` is not proved: `cases` reads the theorem's parameters and the names a constructor's arm binds, and `h` is neither",
+            "theorem `wrong` is not proved: a tactic's expression reads the theorem's parameters and the names a constructor's arm binds, and `h` is neither",
             Kernel::Elsewhere,
         ),
         row(
@@ -995,13 +995,13 @@ fn census() -> Vec<Row> {
         row(
             "r258_a_proof_case_omega_cannot_close_is_refused.vyrn",
             "a proof block's obligation no certificate closes is refused, with its goal",
-            "the proof of `countUp` does not hold: `omega; bounds` finds no polynomial proof of `fits`, at the goal `n >= 0, -n + 999 >= 0, n - i >= 1, s >= 0, i >= 0 |- -s + 9223372036854775805 >= 0`",
+            "the proof of `countUp` does not hold: `omega; bounds` finds no polynomial proof of `fits`, at the goal `n >= 0, n <= 999, n > i, s >= 0, i >= 0 |- s <= 9223372036854775805`, which is false where `s` is 9223372036854775806",
             Kernel::Elsewhere,
         ),
         row(
             "r301_bounds_needs_a_bound_on_each_factor.vyrn",
             "bounds closes a product's goal only from bounds on its factors",
-            "the proof of `square` does not hold: `bounds` finds no polynomial proof of `fits`, at the goal `a >= 0, a * a >= 0 |- -a * a + 9223372036854775807 >= 0`",
+            "the proof of `square` does not hold: `bounds` finds no polynomial proof of `fits`, at the goal `a >= 0, a * a >= 0 |- a * a <= 9223372036854775807`, which is false where `a` is 9223372036854775806",
             Kernel::Elsewhere,
         ),
         row(
@@ -1037,7 +1037,7 @@ fn census() -> Vec<Row> {
         row(
             "r317_a_measure_a_halving_turn_may_keep_is_refused.vyrn",
             "a measure the proof cannot show falls on each turn is refused, with its goal",
-            "the proof of `search` does not hold: `omega; bounds` finds no polynomial proof of `loop.ends`, at the goal `xs.length >= 0, lo >= 0, -lo + hi >= 1, xs.length - hi >= 0, -lo + hi - 2 * ((-lo + hi) / 2) >= 0, lo - hi + 2 * ((-lo + hi) / 2) + 1 >= 0, lo + ((-lo + hi) / 2) >= 0, xs.length - lo - ((-lo + hi) / 2) >= 1, -key + xs[lo + ((-lo + hi) / 2)] >= 1, ((-lo + hi) / 2) + 1 >= 0 |- -lo + hi - ((-lo + hi) / 2) >= 2`",
+            "the proof of `search` does not hold: `omega; bounds` finds no polynomial proof of `loop.ends`, at the goal `xs.length >= 0, lo >= 0, hi > lo, xs.length >= hi, hi >= lo + 2 * ((-lo + hi) / 2), hi <= lo + 2 * ((-lo + hi) / 2) + 1, lo + ((-lo + hi) / 2) >= 0, xs.length > lo + ((-lo + hi) / 2), xs[lo + ((-lo + hi) / 2)] > key, ((-lo + hi) / 2) >= -1 |- hi >= lo + ((-lo + hi) / 2) + 2`",
             Kernel::Elsewhere,
         ),
         row(
@@ -4256,7 +4256,7 @@ fn a_generic_impl_eq_comparing_an_unbounded_parameter_is_refused() {
                fn main() -> Int64 {\n    return 0\n}\n";
     assert_eq!(
         refused_src("generic-eq-unbounded", src),
-        "main.vyrn:5:16: `T` needs an `Eq` bound\n"
+        "main.vyrn:5:16: `==` on a `T` needs the bound `T: Eq`\n"
     );
 }
 
@@ -4278,16 +4278,6 @@ fn a_map_keyed_by_a_parameter_without_a_hashable_bound_is_refused() {
     assert_eq!(
         refused_src("map-key-unbounded", src),
         "main.vyrn:1:0: a `Map` key is `String`, `Int64`, a parameter bounded by `Hashable`, or a record or enum with `impl Hashable`, found `K`\n"
-    );
-}
-
-#[test]
-fn a_program_impl_of_num_is_refused() {
-    let src = "type P = { x: Int64 }\n\nimpl Num for P {}\n\n\
-               fn main() -> Int64 {\n    return 0\n}\n";
-    assert_eq!(
-        refused_src("impl-num", src),
-        "main.vyrn:3:1: `impl Num for P` is refused: `Num` grants every arithmetic operator a number has, and only std implements it; implement `Add` or `Mul` to give `P` `+` or `*`\n"
     );
 }
 

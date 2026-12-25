@@ -771,6 +771,7 @@ mod tests {
             "Tree".to_string(),
             TypeDecl {
                 proved: false,
+                written: None,
                 name: "Tree".to_string(),
                 base: Type::Enum(vec![
                     EnumVariant {
@@ -792,6 +793,7 @@ mod tests {
                 private_fields: Default::default(),
                 members: Vec::new(),
                 annotations: Vec::new(),
+                member_docs: Vec::new(),
                 measure: None,
                 line: 1,
             },

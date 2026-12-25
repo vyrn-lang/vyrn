@@ -8,6 +8,31 @@ examples/aliascontext.vyrn	describe	yes	no, its effect set is alloc
 examples/aliascontext.vyrn	main	no, it calls `derive$json$jsonEncoders$t52339b6344f7e59b`, which is not trap-free	no, its effect set is alloc, write-output, trap
 examples/aliascontext.vyrn	where$pAge	yes	yes, emulated Int64
 examples/aliascontext.vyrn	where$cAge	no, it calls `panic`	no, its effect set is trap
+examples/annotated/route_gen.vyrn	describe	yes	no, its effect set is alloc
+examples/annotated/route_gen.vyrn	shown	yes	no, its effect set is alloc
+examples/annotated/route_gen.vyrn	routeTable	no, it calls `derive$jsondec$jsonDecoders$t5b5c6a8a5d81f52e`, which is not trap-free	no, its effect set is alloc, gen-only
+examples/annotated/users.vyrn	findUsers	yes	no, `text` is String, not an integer, Bool or a read array of one
+examples/annotated/users.vyrn	addUser	yes	no, `name` is String, not an integer, Bool or a read array of one
+examples/annotated/users.vyrn	helper	yes	yes, emulated Int64
+examples/annotated/values.vyrn	byName	yes	yes, emulated Int64
+examples/annotated/values.vyrn	byNamespace	yes	yes, emulated Int64
+examples/annotated/values.vyrn	where$p"circle"	yes	no, `value` is String, not an integer, Bool or a read array of one
+examples/annotated/values.vyrn	where$c"circle"	no, it calls `panic`	no, its effect set is trap
+examples/annotated/values.vyrn	where$p"dot"	yes	no, `value` is String, not an integer, Bool or a read array of one
+examples/annotated/values.vyrn	where$c"dot"	no, it calls `panic`	no, its effect set is trap
+examples/annotated/values_gen.vyrn	readBack	no, it keeps an index check	no, its effect set is alloc, trap, gen-only
+examples/annotated/values_gen.vyrn	where$p"circle"	yes	no, `value` is String, not an integer, Bool or a read array of one
+examples/annotated/values_gen.vyrn	where$c"circle"	no, it calls `panic`	no, its effect set is trap
+examples/annotated/values_gen.vyrn	where$p"dot"	yes	no, `value` is String, not an integer, Bool or a read array of one
+examples/annotated/values_gen.vyrn	where$c"dot"	no, it calls `panic`	no, its effect set is trap
+examples/annotated/values_gen.vyrn	where$pPort	yes	yes, emulated Int64
+examples/annotated/values_gen.vyrn	where$cPort	no, it calls `panic`	no, its effect set is trap
+examples/annotatedfns.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/annotatedvalues.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/annotatedvalues.vyrn	where$p"circle"	yes	no, `value` is String, not an integer, Bool or a read array of one
+examples/annotatedvalues.vyrn	where$c"circle"	no, it calls `panic`	no, its effect set is trap
+examples/annotatedvalues.vyrn	where$p"dot"	yes	no, `value` is String, not an integer, Bool or a read array of one
+examples/annotatedvalues.vyrn	where$c"dot"	no, it calls `panic`	no, its effect set is trap
 examples/appendreserve.vyrn	line	yes	no, its effect set is alloc
 examples/appendreserve.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
 examples/arenas.vyrn	worker	yes	no, its effect set is alloc, write-output, waits
@@ -67,7 +92,7 @@ examples/bin/server/api/pastes.http.vyrn	sockets	no, it calls `ws`, which is not
 examples/bin/server/api/pastes.vyrn	recent	no, it calls `listPastes`, which is not trap-free	no, its effect set is alloc, module-state
 examples/bin/server/api/pastes.vyrn	byId	yes	no, its effect set is alloc, module-state
 examples/bin/server/api/pastes.vyrn	create	no, it calls `createPaste`, which is not trap-free	no, its effect set is alloc, write-output, fs-write, clock, random, module-state, trap
-examples/bin/server/persist.vyrn	loadStore	no, it calls `derive$jsondec$jsonDecoders$t7b41935a1aea7dd7`, which is not trap-free	no, its effect set is alloc, write-output, fs-read, module-state
+examples/bin/server/persist.vyrn	loadStore	no, it calls `loadFile`, which is not trap-free	no, its effect set is alloc, write-output, fs-read, module-state
 examples/bin/server/persist.vyrn	emptyStore	yes	no, its effect set is alloc
 examples/bin/server/persist.vyrn	warnEmpty	yes	no, its effect set is alloc, write-output, module-state
 examples/bin/server/persist.vyrn	saveStore	no, it calls `writeStore`, which is not trap-free	no, its effect set is alloc, write-output, fs-write, random, module-state, trap
@@ -447,6 +472,11 @@ examples/fasta.vyrn	generate	no, it calls `pick`, which is not trap-free	no, its
 examples/fasta.vyrn	main	no, it calls `run`, which is not trap-free	no, its effect set is alloc, write-output, module-state
 examples/fib.vyrn	fib	yes	no, it is recursive
 examples/fib.vyrn	main	yes	no, its effect set is write-output
+examples/fielddocs.vyrn	main	yes	no, its effect set is write-output
+examples/fielddocs.vyrn	where$pLog.rate	yes	yes, emulated Int64
+examples/fielddocs.vyrn	where$cLog.rate	no, it calls `panic`	no, its effect set is trap
+examples/fielddocs.vyrn	where$pPort	yes	yes, emulated Int64
+examples/fielddocs.vyrn	where$cPort	no, it calls `panic`	no, its effect set is trap
 examples/fieldmut.vyrn	sumFirst	no, it keeps an index check	no, it is not trap-free
 examples/fieldmut.vyrn	record	yes	no, its effect set is alloc, module-state
 examples/fieldmut.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output, module-state
@@ -640,6 +670,15 @@ examples/inlinewhere.vyrn	where$pUser.age	yes	yes, emulated Int64
 examples/inlinewhere.vyrn	where$cUser.age	no, it calls `panic`	no, its effect set is trap
 examples/inlinewhere.vyrn	where$pUser.name	yes	no, `value` is String, not an integer, Bool or a read array of one
 examples/inlinewhere.vyrn	where$cUser.name	no, it calls `panic`	no, its effect set is trap
+examples/inplace.vyrn	series	yes	no, its effect set is alloc, write-output
+examples/inplace.vyrn	show	no, it keeps an index check	no, its effect set is alloc
+examples/inplace.vyrn	main	no, it calls `Series.add`, which is not trap-free	no, its effect set is alloc, write-output
+examples/inplace.vyrn	Series.add	no, it keeps an index check	no, its effect set is alloc, write-output
+examples/inplace.vyrn	Series.addAssign	no, it keeps an index check	no, its effect set is write-output
+examples/inplace.vyrn	Series.neg	yes	no, its effect set is alloc, write-output
+examples/inplace.vyrn	Series.negAssign	yes	no, its effect set is write-output
+examples/inplace.vyrn	Series*Int64.add	yes	no, its effect set is alloc, write-output
+examples/inplace.vyrn	total	no, it calls `Series.add`, which is not trap-free	no, its effect set is alloc, write-output
 examples/input.vyrn	nextLine	yes	no, its effect set is alloc, read-input
 examples/input.vyrn	numericValue	yes	no, `line` is String, not an integer, Bool or a read array of one
 examples/input.vyrn	isWord	yes	no, `line` is String, not an integer, Bool or a read array of one
@@ -780,6 +819,8 @@ examples/lib/mathutil.vyrn	where$pPercent	yes	yes, emulated Int64
 examples/lib/mathutil.vyrn	where$cPercent	no, it calls `panic`	no, its effect set is trap
 examples/lib/metrics.vyrn	origin	yes	yes, emulated Int64
 examples/lib/metrics.vyrn	describe	yes	no, the result is String, not an integer, Bool or a read array of one
+examples/lib/outlines.vyrn	outline	yes	no, `m` is Mark, not an integer, Bool or a read array of one
+examples/lib/outlines.vyrn	inside	yes	no, `m` is Mark, not an integer, Bool or a read array of one
 examples/lib/remover.vyrn	remove	yes	yes, emulated Int64
 examples/lib/renamed_helper_a.vyrn	helper	yes	yes, emulated Int64
 examples/lib/renamed_helper_a.vyrn	fromA	yes	no, its effect set is alloc
@@ -1018,6 +1059,26 @@ examples/nohashkey.vyrn		does not check	does not check
 examples/numberliterals.vyrn	flagsOf	yes	no, the value of line 8 is Flags, not an integer, Bool or a read array of one
 examples/numberliterals.vyrn	red	yes	yes, packed UInt8
 examples/numberliterals.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/numbertypes.vyrn	divisor	yes	no, it is recursive
+examples/numbertypes.vyrn	ratio	no, it keeps a division check	no, it is not trap-free
+examples/numbertypes.vyrn	main	no, it calls `ratio`, which is not trap-free	no, its effect set is alloc, write-output
+examples/numbertypes.vyrn	Ratio.toString	yes	no, its effect set is alloc
+examples/numbertypes.vyrn	Ratio.less	yes	no, `self` is Ratio, not an integer, Bool or a read array of one
+examples/numbertypes.vyrn	Ratio.add	no, it calls `ratio`, which is not trap-free	no, it is not trap-free
+examples/numbertypes.vyrn	Ratio.sub	no, it calls `Ratio.add`, which is not trap-free	no, it is not trap-free
+examples/numbertypes.vyrn	Ratio.mul	no, it calls `ratio`, which is not trap-free	no, it is not trap-free
+examples/numbertypes.vyrn	Ratio.div	no, it calls `ratio`, which is not trap-free	no, it is not trap-free
+examples/numbertypes.vyrn	Ratio.neg	yes	no, `self` is Ratio, not an integer, Bool or a read array of one
+examples/numbertypes.vyrn	Flags.bitOr	yes	no, `self` is Flags, not an integer, Bool or a read array of one
+examples/numbertypes.vyrn	Flags.bitAnd	yes	no, `self` is Flags, not an integer, Bool or a read array of one
+examples/numbertypes.vyrn	Flags.bitXor	yes	no, `self` is Flags, not an integer, Bool or a read array of one
+examples/numbertypes.vyrn	Flags.bitNot	yes	no, `self` is Flags, not an integer, Bool or a read array of one
+examples/numbertypes.vyrn	Flags*UInt32.shl	no, it keeps a shift check	no, it is not trap-free
+examples/numbertypes.vyrn	Flags*UInt32.shr	no, it keeps a shift check	no, it is not trap-free
+examples/numbertypes.vyrn	Ratio.eq	yes	no, `self` is Ratio, not an integer, Bool or a read array of one
+examples/numbertypes.vyrn	slope	yes	no, `x` is Float64, and WGSL has no 64-bit float
+examples/numbertypes.vyrn	without	yes	no, `all` is Flags, not an integer, Bool or a read array of one
+examples/numbertypes.vyrn	wrap	no, it keeps a division check	no, it is not trap-free
 examples/numbytes.vyrn	opaque	yes	no, `x` is Float64, and WGSL has no 64-bit float
 examples/numbytes.vyrn	pow10	yes	no, `x` is Float64, and WGSL has no 64-bit float
 examples/numbytes.vyrn	halved	yes	no, `x` is Float64, and WGSL has no 64-bit float
@@ -1594,8 +1655,9 @@ examples/statemod/right.vyrn	bumpFromRight	yes	no, its effect set is module-stat
 examples/statemod/store.vyrn	currentCount	yes	no, its effect set is module-state
 examples/statemod/store.vyrn	bump	yes	no, its effect set is module-state
 examples/statemod/trace.vyrn	mark	yes	no, its effect set is write-output
+examples/storage.vyrn	config	no, it calls `derive$jsondec$jsonDecoders$tcfed6fa2bea6a177`, which is not trap-free	no, its effect set is alloc
 examples/storage.vyrn	describe	yes	no, its effect set is alloc
-examples/storage.vyrn	main	no, it calls `derive$json$jsonEncoders$tcfed6fa2bea6a177`, which is not trap-free	no, its effect set is alloc, write-output, fs-read, fs-write, random, trap
+examples/storage.vyrn	main	no, it calls `loadFile`, which is not trap-free	no, its effect set is alloc, write-output, fs-read, fs-write, random, trap
 examples/stream.vyrn	feed	yes	no, its effect set is alloc
 examples/stream.vyrn	relay	yes	no, its effect set is alloc
 examples/stream.vyrn	total	yes	no, `s` is Stream<Int64>, not an integer, Bool or a read array of one
@@ -1712,6 +1774,16 @@ examples/tryplace.vyrn	ensureSlab	yes	no, its effect set is alloc, module-state
 examples/tryplace.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output, module-state, trap
 examples/twdemo.vyrn	badge	no, it calls `toHtmlString`, which is not trap-free	no, its effect set is alloc, trap
 examples/twdemo.vyrn	main	no, it calls `badge`, which is not trap-free	no, its effect set is alloc, write-output, trap
+examples/twotypes.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
+examples/twotypes.vyrn	Vec2*Float64.mul	yes	no, `self` is Vec2, not an integer, Bool or a read array of one
+examples/twotypes.vyrn	Vec2.mul	yes	no, `self` is Vec2, not an integer, Bool or a read array of one
+examples/twotypes.vyrn	Countdown*Int64.item	yes	no, `self` is Countdown, not an integer, Bool or a read array of one
+examples/twotypes.vyrn	Words*Int64.item	no, it keeps an index check	no, its effect set is alloc
+examples/twotypes.vyrn	dotScaled	yes	no, `v` is Vec2, not an integer, Bool or a read array of one
+examples/twotypes.vyrn	gather	no, it calls a function value	no, its effect set is alloc
+examples/twotypes.vyrn	scale	yes	yes, emulated Int64
+examples/twotypes.vyrn	squared	yes	yes, emulated Int64
+examples/twotypes.vyrn	sum	yes	no, `s` is Countdown, not an integer, Bool or a read array of one
 examples/unionfind.vyrn	forest	yes	no, its effect set is alloc
 examples/unionfind.vyrn	find	no, it keeps an index check	no, it is not trap-free
 examples/unionfind.vyrn	union	no, it keeps an index check	no, it is not trap-free
@@ -1725,7 +1797,7 @@ examples/unionmembers.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/unionmembers.vyrn	Mark.shown	yes	no, its effect set is alloc
 examples/unionmembers.vyrn	Maybe.count	yes	no, `self` is Maybe<Int64>, not an integer, Bool or a read array of one
 examples/unionmembers.vyrn	Maybe.orElse	yes	no, `self` is Maybe<String>, not an integer, Bool or a read array of one
-examples/unionmembers.vyrn	weight	yes	no, the value of line 63 is Endian, not an integer, Bool or a read array of one
+examples/unionmembers.vyrn	weight	yes	no, the value of line 67 is Endian, not an integer, Bool or a read array of one
 examples/unionmembers.vyrn	width	yes	no, `c` is Codec<Big>, not an integer, Bool or a read array of one
 examples/unions.vyrn	pick	yes	yes, emulated Int64
 examples/unions.vyrn	widen	yes	yes, emulated Int64
@@ -2377,7 +2449,7 @@ std/cli.vyrn	cliBaseOf	yes	no, its effect set is alloc
 std/cli.vyrn	cliBytes	yes	no, its effect set is alloc
 std/cli.vyrn	cliBoundsText	yes	no, its effect set is alloc
 std/cli.vyrn	cliWant	yes	no, its effect set is alloc
-std/cli.vyrn	cliOptShort	yes	no, its effect set is alloc
+std/cli.vyrn	cliOptShort	no, it calls `derive$jsondec$jsonDecoders$te85c3847bd30f572`, which is not trap-free	no, its effect set is alloc
 std/cli.vyrn	cliPlansOf	no, it keeps an index check	no, its effect set is alloc, trap
 std/cli.vyrn	cliDeclaresHelp	yes	no, `plans` is Array<CliPlan>, not an integer, Bool or a read array of one
 std/cli.vyrn	cliHelpLeft	yes	no, its effect set is alloc

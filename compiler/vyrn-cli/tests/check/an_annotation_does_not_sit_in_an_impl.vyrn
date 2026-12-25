@@ -1,0 +1,10 @@
+import { Mark } from "./fn_annotations_lib"
+
+type A = {}
+
+impl A {
+    @Mark { text: "a" }
+    fn f(self) -> Int64 {
+        return 1
+    }
+}

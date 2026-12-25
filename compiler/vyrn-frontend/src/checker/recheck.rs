@@ -534,7 +534,7 @@ fn world(p: &Program) -> u64 {
     }
     for i in &p.impls {
         let mut bounds: Vec<_> = i.type_bounds.iter().collect();
-        bounds.sort();
+        bounds.sort_by_key(|(tp, _)| *tp);
         let (protocol, params, ty, assoc) = (&i.protocol, &i.type_params, &i.ty, &i.assoc);
         let _ = write!(h, "{protocol}|{params:?}|{bounds:?}|{ty:?}|{assoc:?}|");
         for f in &i.methods {
@@ -552,7 +552,7 @@ fn world(p: &Program) -> u64 {
 /// its positions.
 pub(crate) fn head(h: &mut impl std::fmt::Write, f: &Function) {
     let mut bounds: Vec<_> = f.type_bounds.iter().collect();
-    bounds.sort();
+    bounds.sort_by_key(|(tp, _)| *tp);
     let params: Vec<_> = (f.params.iter())
         .map(|p| (&p.name, p.capability, &p.ty, &p.effects))
         .collect();

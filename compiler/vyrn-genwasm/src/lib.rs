@@ -2088,7 +2088,7 @@ fn run_wasm(
         .collect();
     let policy = wasi::Policy::generator(fuel);
     let (mut store, inst) =
-        wasi::start(&prepared.pre, &policy, &argv, gen, ()).map_err(EngineError::Failed)?;
+        wasi::start(&prepared.pre, &policy, &argv, gen, (), |_| ()).map_err(EngineError::Failed)?;
     let result = match inst.get_typed_func::<(), ()>(&mut store, "_start") {
         Ok(start) => start.call(&mut store, ()),
         Err(e) => return Err(EngineError::Failed(format!("_start: {e}"))),

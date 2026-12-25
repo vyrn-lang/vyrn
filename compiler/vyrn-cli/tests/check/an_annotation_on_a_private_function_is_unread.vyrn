@@ -1,0 +1,6 @@
+import { Mark } from "./fn_annotations_lib"
+
+@Mark { text: "a" }
+fn f(@Mark { text: "b" } x: Int64) -> Int64 {
+    return x
+}
