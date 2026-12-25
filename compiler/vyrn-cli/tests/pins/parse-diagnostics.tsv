@@ -1794,6 +1794,7 @@ examples/region.vyrn	0	cbf29ce484222325	20	17	909b8fd8204a4d24
 examples/region_consume.vyrn	0	cbf29ce484222325	20	17	8e2e8eec03be293d
 examples/regionarena.vyrn	0	cbf29ce484222325	20	18	e213c741afacbbc5
 examples/regionescape.vyrn	0	cbf29ce484222325	20	18	34bbbb291ea8ba4b
+examples/release_in_else.vyrn	0	cbf29ce484222325	20	18	3b9a2db8e056d8d6
 examples/release_one_match_of_two.vyrn	0	cbf29ce484222325	20	18	15ad6c8c321938a7
 examples/releaseacrossexit.vyrn	0	cbf29ce484222325	20	19	dad0f16cec3e5261
 examples/releaseacrosstry.vyrn	0	cbf29ce484222325	20	19	4f74f7fa91935e59

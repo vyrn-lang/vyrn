@@ -1097,6 +1097,13 @@ examples/regionarena.vyrn	main	yes	no, its effect set is alloc, write-output, mo
 examples/regionarena.vyrn	tally	yes	yes, emulated Int64
 examples/regionescape.vyrn	detect	yes	no, its effect set is alloc, write-output
 examples/regionescape.vyrn	main	yes	no, its effect set is alloc, write-output, module-state
+examples/release_in_else.vyrn	made	yes	no, its effect set is alloc
+examples/release_in_else.vyrn	empty	yes	no, `p` is Part, not an integer, Bool or a read array of one
+examples/release_in_else.vyrn	named	yes	no, `p` is Part, not an integer, Bool or a read array of one
+examples/release_in_else.vyrn	must	no, it calls `panic`	no, its effect set is trap
+examples/release_in_else.vyrn	branch	yes	no, its effect set is write-output
+examples/release_in_else.vyrn	count	yes	no, its effect set is alloc, write-output
+examples/release_in_else.vyrn	main	no, it calls `must`, which is not trap-free	no, its effect set is alloc, write-output, trap
 examples/release_one_match_of_two.vyrn	made	yes	no, its effect set is alloc
 examples/release_one_match_of_two.vyrn	kind	yes	no, `p` is Part, not an integer, Bool or a read array of one
 examples/release_one_match_of_two.vyrn	main	yes	no, its effect set is alloc, write-output

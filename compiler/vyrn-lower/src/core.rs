@@ -3132,7 +3132,8 @@ impl<'a> Builder<'a> {
                         index: i as u32,
                     });
                 }
-                self.covers(&core_arms, &rt, e, *mline, out)?;
+                let taken = consuming.then_some(&sv);
+                self.covers(&mut core_arms, taken, &rt, e, *mline, out)?;
                 out.push(St::Switch {
                     on: sv,
                     arms: core_arms,
@@ -5634,10 +5635,12 @@ impl<'a> Builder<'a> {
     /// a tag twice, or, with no default arm, a variant no arm takes. A
     /// `match` with no arm also gets a `trap` ahead of the switch, so the
     /// kernel never joins a switch no edge leaves. A refusal sits on `m`, the
-    /// `match`.
+    /// `match`. The default arm of a `match` that takes `on` binds no payload,
+    /// so it releases `on` first where a variant left to it owns one.
     fn covers(
         &mut self,
-        arms: &[Arm],
+        arms: &mut [Arm],
+        on: Option<&Val>,
         rt: &Type,
         m: &Expr,
         line: usize,
@@ -5650,7 +5653,7 @@ impl<'a> Builder<'a> {
             out.push(St::Trap);
         }
         let mut taken = vec![false; variants.len()];
-        for a in arms {
+        for a in arms.iter() {
             if let Test::Tag(t) = a.test {
                 let Some(seen) = taken.get_mut(t as usize) else {
                     return gap("a variant the enum does not have", line);
@@ -5665,7 +5668,16 @@ impl<'a> Builder<'a> {
                 *seen = true;
             }
         }
-        if arms.iter().any(|a| a.test == Test::Else) {
+        if let Some(rest) = arms.iter_mut().find(|a| a.test == Test::Else) {
+            let mut left = variants.iter().zip(&taken).filter(|(_, t)| !**t);
+            match on {
+                Some(Val::Name(n)) if self.body.released != Some(*n) => {
+                    if left.any(|(v, _)| v.payload.iter().any(|p| self.owns(p))) {
+                        rest.body.insert(0, St::Drop(*n, Site::None, 0, None));
+                    }
+                }
+                _ => {}
+            }
             return Ok(());
         }
         if let Some((v, _)) = variants.iter().zip(&taken).find(|(_, t)| !**t) {
@@ -7818,7 +7830,8 @@ impl<'a> Builder<'a> {
                         index: i as u32,
                     });
                 }
-                self.covers(&core_arms, &rt, e, *line, out)?;
+                let taken = consuming.then_some(&sv);
+                self.covers(&mut core_arms, taken, &rt, e, *line, out)?;
                 self.join_borrows(res, &yields);
                 out.push(St::Switch {
                     on: sv,
