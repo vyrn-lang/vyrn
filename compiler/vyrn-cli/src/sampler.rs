@@ -6,11 +6,12 @@
 //! the one before, less what the walk took. A sample lands at the first look after the tick, so
 //! straight code that runs long counts at the look that ends it.
 //!
-//! A guest inside a host call looks at nothing. So a host call that lasted an interval or more is
-//! a sample of its own, and its time is [`HOST`]'s, under the function that made the call.
+//! A guest inside a host call looks at nothing. So a tick that comes in a host call is a sample
+//! when the call returns, and its time is [`HOST`]'s, under the function that made the call. The
+//! time between two calls into the guest counts nowhere.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use wasmtime::{CallHook, Config, Engine, Store, UpdateDeadline, WasmBacktrace};
@@ -18,7 +19,7 @@ use wasmtime::{CallHook, Config, Engine, Store, UpdateDeadline, WasmBacktrace};
 /// The time between two samples.
 pub const INTERVAL: Duration = Duration::from_millis(1);
 
-/// The function index of time in the host: an import, or between two calls into the guest.
+/// The function index of time in a host call the guest made.
 pub const HOST: u32 = u32::MAX;
 
 /// The deepest stack a sample walks, from the innermost call out. A deeper stack counts at the
@@ -80,6 +81,8 @@ pub struct Sampler {
     counted: Instant,
     /// When the guest last left for the host.
     left: Instant,
+    /// The ticks at `counted`: a look with no tick since is no sample.
+    seen: u64,
 }
 
 impl Sampler {
@@ -95,10 +98,11 @@ impl Sampler {
             samples: Samples::default(),
             counted: now,
             left: now,
+            seen: 0,
         }
     }
 
-    /// The host calls the guest again. The time since the guest last left was the host's own, so
+    /// The host calls the guest again. The time since the guest last left was not the guest's, so
     /// it counts nowhere.
     fn resume(&mut self) {
         let now = Instant::now();
@@ -119,52 +123,50 @@ impl Sampler {
 /// instantiation included: the engine ends a guest at its first look with no deadline set. The
 /// caller keeps the [`Ticker`] while the guest runs.
 pub fn arm<T: 'static>(store: &mut Store<T>, of: fn(&mut T) -> Option<&mut Sampler>) -> Ticker {
+    let ticker = Ticker::start(store.engine().clone());
     store.set_epoch_deadline(1);
+    let ticks = ticker.ticks.clone();
     store.epoch_deadline_callback(move |mut cx| {
-        let now = Instant::now();
-        if of(cx.data_mut()).is_some() {
+        let (now, count) = (Instant::now(), ticks.load(Ordering::Relaxed));
+        if of(cx.data_mut()).is_some_and(|s| s.seen != count) {
             let frames = frames(&WasmBacktrace::force_capture(&cx));
             if let Some(s) = of(cx.data_mut()) {
                 s.take(&frames, now);
+                s.seen = count;
             }
         }
         Ok(UpdateDeadline::Continue(1))
     });
+    let ticks = ticker.ticks.clone();
+    // The ticks when the guest last left for the host, and how many calls into the guest are
+    // open: an import may call it again.
+    let (mut before, mut depth) = (0, 0usize);
     store.call_hook(move |mut cx, hook| {
-        let now = Instant::now();
+        let (now, count) = (Instant::now(), ticks.load(Ordering::Relaxed));
+        match hook {
+            CallHook::CallingWasm => depth += 1,
+            CallHook::ReturningFromWasm => depth -= 1,
+            _ => {}
+        }
         let Some(s) = of(cx.data_mut()) else {
             return Ok(());
         };
         if hook.entering_host() {
-            s.left = now;
-        } else if now.duration_since(s.left) >= INTERVAL {
-            // The time before the call is the guest's, at the same stack.
-            let left = s.left;
-            let mut at = match hook {
-                CallHook::ReturningFromHost => frames(&WasmBacktrace::force_capture(&cx)),
-                _ => Vec::new(),
-            };
+            (s.left, before) = (now, count);
+        } else if depth == 1 && matches!(hook, CallHook::CallingWasm) {
+            s.resume();
+            s.seen = count;
+        } else if count != before {
+            let mut at = frames(&WasmBacktrace::force_capture(&cx));
             if let Some(s) = of(cx.data_mut()) {
-                if !at.is_empty() {
-                    s.take(&at, left);
-                }
-                s.counted = left;
                 at.push((HOST, 0));
                 s.take(&at, now);
+                s.seen = count;
             }
         }
         Ok(())
     });
-    Ticker::start(store.engine().clone())
-}
-
-/// Leaves the time since the guest of `store` last ran out of its samples. The next tick starts
-/// over too: one that came meanwhile would put every call's first function in a sample.
-pub fn resume<T: 'static>(store: &mut Store<T>, of: fn(&mut T) -> Option<&mut Sampler>) {
-    if let Some(s) = of(store.data_mut()) {
-        s.resume();
-        store.set_epoch_deadline(1);
-    }
+    ticker
 }
 
 /// The stack of `trace`, outermost first.
@@ -175,21 +177,25 @@ fn frames(trace: &WasmBacktrace) -> Vec<(u32, usize)> {
 
 /// Moves an engine's epoch every [`INTERVAL`] until dropped.
 pub struct Ticker {
+    ticks: Arc<AtomicU64>,
     stop: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Ticker {
     fn start(engine: Engine) -> Ticker {
+        let ticks = Arc::new(AtomicU64::new(0));
         let stop = Arc::new(AtomicBool::new(false));
-        let stopped = stop.clone();
+        let (count, stopped) = (ticks.clone(), stop.clone());
         let thread = std::thread::spawn(move || {
             while !stopped.load(Ordering::Relaxed) {
                 std::thread::sleep(INTERVAL);
+                count.fetch_add(1, Ordering::Relaxed);
                 engine.increment_epoch();
             }
         });
         Ticker {
+            ticks,
             stop,
             thread: Some(thread),
         }

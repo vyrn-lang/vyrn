@@ -488,10 +488,8 @@ const WAKE: &str = "__vyrn_wake";
 use vyrn_codegen::direct::TRAPPED_EXPORT as TRAPPED;
 
 /// Makes the host the caller of the next call into a module that counts its call paths: a call
-/// that returned or trapped leaves its own path current. A sampled module gets none of the time
-/// since the call before.
+/// that returned or trapped leaves its own path current.
 fn from_host(store: &mut Store<Host>, inst: &wasmtime::Instance) {
-    sampler::resume(store, sampled);
     if let Some(r) = &mut store.data_mut().x.record {
         r.ran = true;
     }

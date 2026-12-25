@@ -135,6 +135,31 @@ fn two_runs_compare_and_a_changed_source_is_said() {
     assert!(!text.contains("  fib"), "{text}");
 }
 
+/// Each write takes a fraction of the time between two samples.
+#[test]
+fn many_short_host_calls_are_the_hosts_time() {
+    let source = "import { writeFile } from \"std/fs\"
+fn main() -> Int64 {
+    let s = \"x\".repeat(200000)
+    let mut i = 0
+    while i < 2000 {
+        let _ = writeFile(\"out.txt\", s)
+        i = i + 1
+    }
+    return 0
+}
+";
+    let (dir, file) = program("profile-short", source);
+    let mut run = vyrn();
+    run.args(["run", "--profile=time"]).arg(&file);
+    let out = ran(run.current_dir(&*dir));
+    assert!(out.status.success(), "{}", norm(&out.stderr));
+    let p = vyrn_lower::profile::Profile::parse(&answer(&file, &["--json"])).unwrap();
+    let host = p.funcs.iter().position(|f| f.name == "(host)").unwrap();
+    let (own, whole) = (p.by_func()[host].0[0], p.whole()[0]);
+    assert!(own > whole / 2, "{own} of {whole}");
+}
+
 /// The host waits for the line, so the guest runs nothing and the time is the host's, under the
 /// function that asked.
 #[test]

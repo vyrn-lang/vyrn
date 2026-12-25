@@ -111,8 +111,8 @@ save it; `run` and `test` also print its report to stderr:
   path. A program that reads the same input gives the same counts on every
   machine, so two runs compare without noise.
 - `--profile=time` samples the wall time of the module a plain run executes,
-  once a millisecond. Time the guest waits in a host call, such as a read, is
-  the row `(host)` under the function that made the call. Time
+  once a millisecond. Time in a host call, such as a read of a file or a write
+  to a socket, is the row `(host)` under the function that made the call. Time
   in which every task waits, as at an awaited `sleep`, is in no row. A sample
   lands at a function's entry or a loop's head, so its line stands for the
   code that led there.
