@@ -1594,11 +1594,12 @@ pub const RT_MODULES: &[RtModule] = &[
     },
     // The run queue, in every program that waits: such a program imports
     // `std/task`, whose `sleep` waits for a timer, or mentions `hostFetch`
-    // through `std/fetch`. The emitter calls its queue by these spellings.
+    // through `std/fetch` or `hostServe` through `std/serve`. The emitter
+    // calls its queue by these spellings.
     RtModule {
         spec: TASK_SPEC,
         prefix: TASK_PREFIX,
-        desugared: &["hostFetch"],
+        desugared: &["hostFetch", "hostServe"],
         always: false,
         global: true,
         entries: Entries::Named(&[
@@ -5298,10 +5299,9 @@ pub(crate) fn generator_opts(opts: &LoadOptions, caller: &str) -> Result<LoadOpt
     // writes, whose `args()` reads no source can prove. The cache key omits it.
     inner.proved = Default::default();
     // A generator program's node ids repeat the importer's, so its sites
-    // expand in a table of their own.
-    if opts.expansions.is_shared() {
-        inner.expansions = crate::project::Expansions::shared();
-    }
+    // expand in a table of their own. It is shared under every importer, the
+    // editor and `vyrn routes` included, because the program is compiled.
+    inner.expansions = crate::project::Expansions::shared();
     Ok(inner)
 }
 
@@ -6789,18 +6789,23 @@ fn resolve_aliases(
     let mut flattened = Vec::new();
     for m in modules.iter() {
         let renames = [rewrites.get(&m.key), foreign_renames.get(&m.key)];
+        let links = Links {
+            binds: ns_bindings.get(&m.key).map_or(&[][..], Vec::as_slice),
+            all: &foreign_renames,
+            renames,
+        };
         for im in &m.program.impls {
             let Some(k) = crate::types::type_key(&im.ty) else {
                 continue;
             };
-            let (p, k_linked) = (linked(renames, &im.protocol), linked(renames, &k));
+            let (p, k_linked) = (links.name(&im.protocol), links.name(&k));
             for me in &im.methods {
                 // Both keys the name holds follow their types' renames.
                 let by = im.selector(&me.name);
-                let by_linked = by.as_deref().map(|by| linked(renames, by));
+                let by_linked = im.selector_as(&me.name, |key| links.key(key));
                 let name = crate::types::member_name;
                 let old = name(&im.protocol, &k, by.as_deref(), &me.name);
-                let new = name(p, k_linked, by_linked, &me.name);
+                let new = name(p, k_linked, by_linked.as_deref(), &me.name);
                 flattened.push((m.key.clone(), old, new));
             }
         }
@@ -7471,6 +7476,11 @@ impl NsResolver<'_> {
                 body_expr_mut(&mut a.expr, &HashSet::new(), self);
             }
         }
+        for pr in &mut p.protocols {
+            let line = pr.line;
+            (pr.bounds_mut()).for_each(|b| self.resolve_bound(b, line));
+            pr.types_mut().for_each(|t| self.rewrite_type(t));
+        }
         for g in &mut p.globals {
             if let Some(ty) = &mut g.ty {
                 self.rewrite_type(ty);
@@ -7496,9 +7506,12 @@ impl NsResolver<'_> {
         }
         self.rewrite_type(&mut f.ret);
         for bounds in f.type_bounds.values_mut() {
-            bounds
-                .iter_mut()
-                .for_each(|b| self.resolve_bound(b, f.line));
+            for b in bounds.iter_mut() {
+                self.resolve_bound(&mut b.protocol, f.line);
+                for (_, t) in &mut b.fixes {
+                    self.rewrite_type(t);
+                }
+            }
         }
     }
 
@@ -7935,6 +7948,12 @@ fn link(
         let mut outside_std = || {
             !*in_std_tree.get_or_insert_with(|| std_tree.holds(&m.key) || is_std_file(&m.key, opts))
         };
+        for p in (m.program.protocols.iter()).filter(|p| !p.operators.is_empty()) {
+            let rule = rule!(OperatorStated, protocol = p.name);
+            let mut d = load_error(&m.key, root_key, p.line, rule);
+            d.speak(&spellings);
+            errors.push(d);
+        }
         for imp in &m.program.impls {
             let (protocol, ty) = (&imp.protocol, &imp.ty);
             // A module that declares the protocol or the type is in its package.
@@ -7961,11 +7980,9 @@ fn link(
                 let known = (p_known || prelude(protocol)) && t_known;
                 known && !p_here && !t_here && !operand_here()
             };
-            let num = protocol == crate::prelude::Role::Num.name() && prelude(protocol);
             let from_nat = protocol == crate::prelude::Role::FromNat.name() && prelude(protocol);
             let rule = match away {
                 true => rule!(ImplAwayFromPackages, protocol, ty),
-                false if num && outside_std() => rule!(ImplOfNum, ty),
                 false if from_nat && outside_std() => rule!(ImplOfFromNat, ty),
                 false => continue,
             };
@@ -8401,7 +8418,10 @@ fn link(
             }
             for bounds in f.type_bounds.values() {
                 for b in bounds {
-                    check_name(b, f.line, "protocol", &mut errors);
+                    check_name(&b.protocol, f.line, "protocol", &mut errors);
+                    for n in b.fixes.iter().flat_map(|(_, t)| type_names(t)) {
+                        check_name(&n, f.line, "type", &mut errors);
+                    }
                 }
             }
         }
@@ -8605,7 +8625,8 @@ fn link(
     Ok(program)
 }
 
-/// The [`crate::prelude::TYPE_HOMES`] type names `modules` write as the head of a
+/// The [`crate::prelude::TYPE_HOMES`] types whose home links on a mention
+/// ([`crate::prelude::home_links_on_mention`]) that `modules` write as the head of a
 /// `T.f(..)` call or whose `impl T { .. }` answers a name a dot call spells
 /// or a cut body holds ([`crate::prelude::TYPE_HOME_FNS`]). A dot call whose
 /// receiver's syntax fixes another home's type ([`Keys::receiver`]) links
@@ -8737,6 +8758,7 @@ fn home_mentions(modules: &[Module]) -> Vec<&'static str> {
             heads.push(t);
         }
     }
+    heads.retain(|t| crate::prelude::home_links_on_mention(t));
     heads
 }
 
@@ -8758,7 +8780,7 @@ fn own_bound(m: &Module, f: &Function, recv: &Expr) -> bool {
     if let Some(b) = f.body.written() {
         crate::ast::each_binding_of(b, v, &mut |_, _| rebound = true);
     }
-    let declared = |b: &String| m.program.protocols.iter().any(|d| d.name == *b);
+    let declared = |b: &Bounded| m.program.protocols.iter().any(|d| d.name == b.protocol);
     let bounds = f.type_bounds.get(tp).filter(|bs| !bs.is_empty());
     m.cut.is_none() && !rebound && bounds.is_some_and(|bs| bs.iter().all(declared))
 }
@@ -9403,7 +9425,7 @@ fn parse_reached(
         let impls = modules.iter().flat_map(|m| m.program.impls.iter());
         let named: HashSet<&str> = (fns.map(|f| &f.type_bounds))
             .chain(impls.map(|i| &i.type_bounds))
-            .flat_map(|b| b.values().flatten().map(String::as_str))
+            .flat_map(|b| b.values().flatten().map(|b| b.protocol.as_str()))
             .collect();
         let (now, rest): (Vec<_>, Vec<_>) = blocks.into_iter().partition(|(mi, p, at)| {
             named.contains(p) || at.iter().any(|&ri| reached.contains(&(*mi, ri)))
@@ -10059,6 +10081,41 @@ fn linked<'a>(renames: [Option<&'a HashMap<String, String>>; 2], n: &'a str) -> 
     held.next().map_or(n, String::as_str)
 }
 
+/// What the names a module writes become once linked.
+struct Links<'a> {
+    /// The module's namespaces, by the module each names.
+    binds: &'a [(String, String)],
+    all: &'a Renames,
+    /// The module's own [`linked`] renames.
+    renames: [Option<&'a HashMap<String, String>>; 2],
+}
+
+impl<'a> Links<'a> {
+    /// The linked name of `n`. One a namespace leads, `lib.Meter`, is what its
+    /// module's declaration is renamed to.
+    fn name<'n>(&self, n: &'n str) -> &'n str
+    where
+        'a: 'n,
+    {
+        let through = n.split_once('.').and_then(|(ns, member)| {
+            let (_, target) = self.binds.iter().find(|(b, _)| b == ns)?;
+            Some(linked([self.all.get(target), None], member))
+        });
+        through.unwrap_or_else(|| linked(self.renames, n))
+    }
+
+    /// [`Links::name`] of a type key.
+    fn key<'n>(&self, key: Cow<'n, str>) -> Cow<'n, str>
+    where
+        'a: 'n,
+    {
+        match key {
+            Cow::Borrowed(k) => self.name(k).into(),
+            Cow::Owned(k) => self.name(&k).to_string().into(),
+        }
+    }
+}
+
 /// The renames of the link, by declaring module: original name -> linked name.
 /// Keyed by module first, so a lookup allocates no key.
 type Renames = HashMap<String, HashMap<String, String>>;
@@ -10346,8 +10403,11 @@ fn rewrite_function(f: &mut Function, rn: &mut Renamer) {
     // A `<T: P>` bound naming an aliased protocol resolves through `map` too.
     for bounds in f.type_bounds.values_mut() {
         for b in bounds.iter_mut() {
-            ren(rn.map, b);
+            ren(rn.map, &mut b.protocol);
         }
+    }
+    for t in f.type_bounds.types_mut() {
+        rewrite_type(t, rn.map);
     }
     let clauses = (f.params.iter_mut()).filter_map(|p| p.clause.as_mut());
     for c in clauses.chain(f.ret_clause.as_mut()) {
@@ -10441,7 +10501,10 @@ fn theorems_mut<V: TheoremRefs>(p: &mut Program, imported: &HashSet<String>, v: 
             v.ty(&mut pm.ty);
         }
         for bounds in t.type_bounds.values_mut() {
-            bounds.iter_mut().for_each(|b| v.bound(b, t.line));
+            for b in bounds.iter_mut() {
+                v.bound(&mut b.protocol, t.line);
+                b.fixes.iter_mut().for_each(|(_, t)| v.ty(t));
+            }
         }
         let params: HashSet<String> = t.params.iter().map(|p| p.name.to_string()).collect();
         body_expr_mut(&mut t.claim, &params, v);
@@ -10533,9 +10596,10 @@ fn rewrite_module_refs(p: &mut Program, rn: &mut Renamer) {
         body_expr_mut(&mut g.init, &HashSet::new(), rn);
     }
     for pr in &mut p.protocols {
-        for t in pr.methods.iter_mut().flat_map(MethodSig::types_mut) {
-            rewrite_type(t, map);
-        }
+        pr.bounds_mut().for_each(|b| {
+            ren(map, b);
+        });
+        pr.types_mut().for_each(|t| rewrite_type(t, map));
     }
     // A contract member's types name declarations too.
     for c in &mut p.contracts {
@@ -10620,6 +10684,9 @@ fn program_ref_kinds(p: &Program, split_ambiguous: bool) -> (HashSet<String>, Ha
             add_type(&pm.ty, &mut out, &mut totals);
         }
         add_type(&f.ret, &mut out, &mut totals);
+        for t in f.type_bounds.types() {
+            add_type(t, &mut out, &mut totals);
+        }
         if let Some(b) = f.body.written() {
             add_scoped_block(
                 b,

@@ -1,0 +1,2 @@
+a_bound_that_fixes_a_type_keeps_its_rule.vyrn:11:79: `*` on a `W` and Int64 needs the bound `W: Mul<Other = Int64>`
+a_bound_that_fixes_a_type_keeps_its_rule.vyrn:12:29: `any` requires `W: Mul<Other = Int64, Output = Int64>`, but Wire does not satisfy `Mul<Other = Int64, Output = Int64>`

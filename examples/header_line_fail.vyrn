@@ -1,0 +1,15 @@
+// A header's value holds no line's end, so text from a request adds no header.
+
+import { Request, Response } from "std/message"
+import { print } from "std/io"
+
+fn handle(req: Request) -> Response {
+    return Response.text(200, "text/plain", "ok").with("X-Path", req.path)
+}
+
+fn main() -> Int64 {
+    let r = handle(Request { method: "GET", path: "/a", headers: [:], body: [] })
+    print(r.header("x-path") ?? "none")
+    handle(Request { method: "GET", path: "/a\r\nSet-Cookie: admin=1", headers: [:], body: [] })
+    return 0
+}

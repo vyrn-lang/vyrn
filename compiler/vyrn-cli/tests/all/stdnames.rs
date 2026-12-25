@@ -231,7 +231,8 @@ fn names_export(lit: &str, exports: &BTreeSet<String>) -> bool {
     exports.contains(s) && !SUM_NAMES.contains(&s)
 }
 
-/// The literals of a crate's sources outside test modules.
+/// The string literals of one crate's sources. A table a test writes from Vyrn
+/// (`// Written by`) is the Vyrn's spelling, so its literals are not the crate's.
 fn crate_literals(krate: &str) -> Vec<String> {
     let mut files = Vec::new();
     files_with(
@@ -239,7 +240,10 @@ fn crate_literals(krate: &str) -> Vec<String> {
         "rs",
         &mut files,
     );
-    files.iter().flat_map(|f| literals(&read(f))).collect()
+    (files.iter().map(|f| read(f)))
+        .filter(|src| !src.starts_with("// Written by"))
+        .flat_map(|src| literals(&src))
+        .collect()
 }
 
 /// Holds `rows` to the pin `name`, which only shrinks: under `VYRN_PIN=write` a
@@ -318,8 +322,7 @@ fn the_sum_name_census_only_shrinks() {
 
 /// Pins the literals per crate that are exactly a prelude protocol's name: the
 /// checker reads a protocol by its role (`prelude::Role`), not its spelling.
-/// A table a test writes from Vyrn (`// Written by`) is the Vyrn's spelling,
-/// and `vyrn-syntax`'s `"Fallible"` names a grammar rule.
+/// `vyrn-syntax`'s `"Fallible"` names a grammar rule.
 #[test]
 fn the_protocol_name_census_only_shrinks() {
     let names: Vec<&str> = (vyrn_frontend::prelude::PROTOCOLS.iter())
@@ -327,16 +330,7 @@ fn the_protocol_name_census_only_shrinks() {
         .collect();
     let rows = (CRATES.iter())
         .map(|krate| {
-            let mut files = Vec::new();
-            files_with(
-                &repo_root().join("compiler").join(krate).join("src"),
-                "rs",
-                &mut files,
-            );
-            let lits: Vec<String> = (files.iter().map(|f| read(f)))
-                .filter(|src| !src.starts_with("// Written by"))
-                .flat_map(|src| literals(&src))
-                .collect();
+            let lits = crate_literals(krate);
             let counts = names.iter().map(|n| lits.iter().filter(|l| l == n).count());
             (krate.to_string(), counts.collect())
         })

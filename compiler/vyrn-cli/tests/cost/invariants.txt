@@ -7,6 +7,7 @@ fn main() -> Int64
 summary: allocating rows 2 (0 in loops), growing rows 0 (0 in loops), copies 1 (0 in loops), checks kept 0 (0 in loops), checks proved 1 (0 in loops)
   cursor: trap-free: yes; kernel: no, its effect set is alloc
   step: trap-free: yes; kernel: no, `c` is Cursor, not an integer, Bool or a read array of one
+    ensures the length of c.text stays (inferred); each return shows it
   behind: trap-free: yes, the logic kernel proves its removed check; kernel: no, `c` is Cursor, not an integer, Bool or a read array of one
   main: trap-free: yes; kernel: no, its effect set is alloc, write-output
   type Cursor: invariant at <= text.byteLength and at >= 0 (inferred); every body that writes one shows it

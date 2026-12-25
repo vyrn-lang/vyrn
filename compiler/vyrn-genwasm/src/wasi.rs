@@ -359,13 +359,17 @@ fn os_random(buf: &mut [u8]) -> bool {
 }
 
 /// The path of `len` bytes at `path`, under the preopen `fd` that shows `root`,
-/// or the errno that refuses it.
+/// or the errno that refuses it. An empty path names nothing, as POSIX has it and the
+/// native host's calls answer; joined to the root it would name the root.
 fn at_path(data: &[u8], root: &Path, fd: i32, path: i32, len: i32) -> Result<PathBuf, i32> {
     if fd != PREOPEN_FD {
         return Err(BADF);
     }
     let raw = (data.get(path as usize..(path + len) as usize)).ok_or(BADF)?;
     let name = std::str::from_utf8(raw).map_err(|_| NOENT)?;
+    if name.is_empty() {
+        return Err(NOENT);
+    }
     under_root(root, name).ok_or(NOTCAPABLE)
 }
 

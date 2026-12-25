@@ -8,8 +8,7 @@
 //! `@`.
 
 use crate::ast::{
-    ArmBody, BinOp, Block, CallForm, Expr, Function, LambdaBody, MatchArm, Pattern, Spellings,
-    Stmt, UnOp,
+    ArmBody, BinOp, Block, CallForm, Expr, Function, LambdaBody, MatchArm, Pattern, Spellings, Stmt,
 };
 
 /// `f`'s signature, then its body.
@@ -138,11 +137,7 @@ fn expr(e: &Expr, depth: usize, sp: &Spellings, out: &mut String) {
         Expr::Str(s, _) => out.push_str(&format!("{s:?}")),
         Expr::Var { name: n, .. } => out.push_str(name(n, sp)),
         Expr::Unary { op, expr: x, .. } => {
-            out.push_str(match op {
-                UnOp::Neg => "-",
-                UnOp::Not => "!",
-                UnOp::BitNot => "~",
-            });
+            out.push_str(crate::parser::unop_text(*op));
             operand(x, depth, sp, out);
         }
         Expr::Binary { op, lhs, rhs, .. } => {

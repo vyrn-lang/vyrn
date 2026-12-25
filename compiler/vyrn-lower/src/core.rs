@@ -20,7 +20,7 @@ use vyrn_frontend::ast::Bound;
 use vyrn_frontend::ast::{
     ArmBody, At, BinOp, Binder, Block, CallForm, Capability, Expr, FnId, Function, Head, Id,
     Intrinsic, Kind, LambdaBody, Literal, Mark, MethodId, MethodSig, NodeId, Pattern, Program,
-    SourceBody, Speech, Step, Stmt, Type, TypeDecl, UnOp,
+    Sign, SourceBody, Speech, Step, Stmt, Type, TypeDecl, UnOp,
 };
 use vyrn_frontend::declared::{CapsOf, NameMemo, Owned};
 use vyrn_frontend::diagnostics::{Diagnostic, Fix};
@@ -29,8 +29,8 @@ use vyrn_frontend::layout;
 use vyrn_frontend::movecheck::{Judgment, JudgmentKey, Refusal};
 use vyrn_frontend::own::{Bucket, DropKind, Exit, Linear, MemoryRow, Ownership, Release};
 use vyrn_frontend::prelude;
-use vyrn_frontend::prelude::Role;
 pub use vyrn_frontend::prelude::Spec;
+use vyrn_frontend::prelude::{Operator, Role};
 use vyrn_frontend::project::is_place_read;
 
 use crate::fact_flow::Built;
@@ -40,8 +40,8 @@ use crate::{Instance, NodeTypes, OutsideBody, World};
 use vyrn_frontend::core::check::{Ensures, Guard, Invariant, Promise, Raises, Verdict};
 use vyrn_frontend::core::{
     count_reads, names_in, rows, Arg, Arm, AtRead, Await, Body, BorrowKind, Callee, Cand, Copied,
-    Ctor, Facts, Forked, Lit, Name, NameInfo, NotOwned, Old, Op, Opaque, Payload, Place, Rhs, Said,
-    Site, Span, Spelled, St, Target, Test, Use, Val, Walk,
+    Ctor, Facts, Forked, Lit, Name, NameInfo, NotOwned, Old, Op, Opaque, Payload, Place, ReadFrom,
+    Rhs, Said, Site, Span, Spelled, St, Target, Test, Use, Val, Walk,
 };
 use vyrn_frontend::rule;
 use vyrn_frontend::rules::{DeclName, Rule};
@@ -1159,7 +1159,9 @@ fn unbound(
             DECODABLE => vyrn_frontend::codec::decodable(&base, decls).is_err(),
             _ if bound == show => match &*base {
                 Type::Param(p) => !(outer.get(p)).is_some_and(|bs| {
-                    (bs.iter()).any(|b| vyrn_frontend::prelude::grants(&program.protocols, b, show))
+                    (bs.iter()).any(|b| {
+                        vyrn_frontend::prelude::grants(&program.protocols, &b.protocol, show)
+                    })
                 }),
                 _ => types::show_dispatch(impls, t, &base).is_none() && !types::renders(&base),
             },
@@ -1211,7 +1213,7 @@ fn unbound(
                 {
                     return None;
                 }
-                bounds.get(tp)?.iter().find_map(|b| {
+                bounds.get(tp)?.iter().map(|b| &b.protocol).find_map(|b| {
                     let named = [w, t].into_iter().find(|t| fails(t, b))?;
                     Some(Said::of(e.line(), subject, sentence(shown, named, b)))
                 })
@@ -1810,6 +1812,14 @@ struct Unreached {
     words: Option<(String, String)>,
 }
 
+/// Whether `e` reads `root` or a place inside it.
+fn reads_of(e: &Expr, root: &str) -> bool {
+    match e {
+        Expr::Var { name, .. } => name == root,
+        _ => vyrn_frontend::ast::place_path(e).is_some_and(|(r, _)| r == root),
+    }
+}
+
 /// How an operator calls an impl member ([`Builder::operator_impl`]).
 struct Operated {
     callee: String,
@@ -2125,6 +2135,7 @@ impl<'a> Builder<'a> {
             receiver: None,
             producer: None,
             arg_drop: None,
+            read_from: ReadFrom::Unstated,
             holes: Vec::new(),
             payload: None,
             receiver_malloc: false,
@@ -2564,7 +2575,7 @@ impl<'a> Builder<'a> {
         via: Option<&str>,
     ) -> Option<(MethodId, &'a MethodSig)> {
         let bound = self.bounds?.get(t)?;
-        let named = |p: &str| bound.iter().any(|b| b == p) && via.is_none_or(|v| v == p);
+        let named = |p: &str| bound.iter().any(|b| b.protocol == p) && via.is_none_or(|v| v == p);
         self.program.every_protocol(named).find_map(|(i, p)| {
             let j = (named(&p.name)).then(|| p.methods.iter().position(|m| m.name == name))??;
             let id = MethodId {
@@ -3156,6 +3167,7 @@ impl<'a> Builder<'a> {
             (Rhs::Make(Ctor::Record(r, _), _), Some((to, line))) if *r == to => Some((to, line)),
             _ => None,
         };
+        self.note_read(n, &rhs);
         out.push(St::Let(n, rhs));
         // A validated record literal the checker did not prove is checked
         // whole once it is made: its constructor reads it.
@@ -3165,6 +3177,24 @@ impl<'a> Builder<'a> {
         for t in std::mem::take(&mut self.frame.after_of_rhs) {
             out.push(St::Drop(t, Site::None, 0, None));
         }
+    }
+
+    /// States what `n`, bound to `rhs`, was read out of.
+    fn note_read(&mut self, n: Name, rhs: &Rhs) {
+        self.body.names[n.index()].read_from = match rhs {
+            Rhs::Read(p) => {
+                let mut p = p;
+                loop {
+                    p = match p {
+                        Place::Name(k) => break ReadFrom::Name(*k),
+                        Place::Global(_) => break ReadFrom::Module,
+                        Place::Field(b, _) | Place::Elem(b, _) | Place::Key(b, _) => b,
+                    };
+                }
+            }
+            Rhs::Val(Val::Name(k)) => ReadFrom::Name(*k),
+            _ => ReadFrom::Unstated,
+        };
     }
 
     /// The names in scope that the clause `e` reads, each once, in the order
@@ -4069,6 +4099,7 @@ impl<'a> Builder<'a> {
             if std::ptr::eq(read, value) {
                 self.spell_take(read, n);
             }
+            self.note_read(n, &rhs);
             out.push(St::Let(n, rhs));
             self.release_receiver(read, out, true);
             self.drop_since(mark, out);
@@ -4274,6 +4305,11 @@ impl<'a> Builder<'a> {
                     }
                     _ => None,
                 };
+                if let (Some(n), None, None) = (n, &check, &grown) {
+                    if self.accumulates(n, name, value, sid, out)? {
+                        return Ok(());
+                    }
+                }
                 self.frame.rebinding = grown.is_none();
                 let v = match (check, grown) {
                     (_, Some((n, parts))) => self.str_append(n, &parts, *line, out),
@@ -5935,8 +5971,18 @@ impl<'a> Builder<'a> {
     ) -> Result<(Val, bool), Gap> {
         if !matches!(e, Expr::Var { .. }) && is_place_read(e) {
             // A field or an element: the construct borrows it, and its
-            // binders borrow what they name.
+            // binders borrow what they name. A key's temporary (`m[k()]`) ends
+            // with the read, before an arm can leave the function; a receiver
+            // this frame owns outlives the arms that borrow it.
+            let mark = self.frame.after.len();
             let v = self.read_val(e, out)?;
+            let read = self.frame.after.split_off(mark);
+            for t in read {
+                match self.body.names[t.index()].arg_drop {
+                    Some(_) => self.frame.after.push(t),
+                    None => out.push(St::Drop(t, Site::None, 0, None)),
+                }
+            }
             return Ok((v, false));
         }
         match e {
@@ -6442,13 +6488,10 @@ impl<'a> Builder<'a> {
         self.read_at(e, out, None)
     }
 
-    /// A read in an argument position, with the position it fills. An
-    /// operator is a call (`a + b` is `@concat(a, b)`), so its operands come
-    /// through here too.
     /// The operator a call of `name` on `args` is, where its receiver is a
     /// built-in type the language gives the member `name` of a protocol
     /// whose form is an operator.
-    fn member_operator(&self, name: &str, args: &[Expr]) -> Option<BinOp> {
+    fn member_operator(&self, name: &str, args: &[Expr]) -> Option<Sign> {
         if !prelude::operates(name) {
             return None;
         }
@@ -6671,6 +6714,9 @@ impl<'a> Builder<'a> {
         ops.find(|o| of(o).is_some()).and_then(|o| o.route(false))
     }
 
+    /// A read in an argument position, with the position it fills. An
+    /// operator is a call (`a + b` is `@concat(a, b)`), so its operands come
+    /// through here too.
     fn read_arg(
         &mut self,
         e: &'a Expr,
@@ -6737,11 +6783,7 @@ impl<'a> Builder<'a> {
                 true
             }
             Expr::Call { name, args, .. } => args.iter().all(|a| {
-                let is_root_read = match a {
-                    Expr::Var { name: v, .. } => v == root,
-                    _ => vyrn_frontend::ast::place_path(a).is_some_and(|(r, _)| r == root),
-                };
-                if !is_root_read {
+                if !reads_of(a, root) {
                     return self.read_only_mentions(a, root, out);
                 }
                 if self.calls_value(name)
@@ -6758,10 +6800,18 @@ impl<'a> Builder<'a> {
                     false
                 }
             }),
-            Expr::Binary { lhs, rhs, .. } => {
-                self.read_only_mentions(lhs, root, out) && self.read_only_mentions(rhs, root, out)
+            // An operator's member reads its operands and answers a value of
+            // its own, so an operand that is the place itself is a read.
+            Expr::Binary { op, lhs, rhs, .. } => {
+                let reads = prelude::operator(Sign::Bin(*op)).is_some();
+                [lhs, rhs]
+                    .into_iter()
+                    .all(|x| reads && reads_of(x, root) || self.read_only_mentions(x, root, out))
             }
-            Expr::Unary { expr, .. } => self.read_only_mentions(expr, root, out),
+            Expr::Unary { op, expr, .. } => {
+                prelude::operator(Sign::Un(*op)).is_some() && reads_of(expr, root)
+                    || self.read_only_mentions(expr, root, out)
+            }
             Expr::StructLit { fields, .. } => fields
                 .iter()
                 .all(|(_, v)| self.read_only_mentions(v, root, out)),
@@ -6940,26 +6990,167 @@ impl<'a> Builder<'a> {
 
     /// The impl member `lhs op rhs` calls, by the types of both operands, its
     /// type arguments and its result, and whether the call swaps the operands
-    /// and negates the answer, as `prelude::operator_role` says.
-    fn operator_impl(&self, op: BinOp, lhs: &Expr, rhs: &Expr) -> Option<Operated> {
-        let (role, swap, negate) = prelude::operator_role(op)?;
+    /// and negates the answer, as its row of `prelude::OPERATORS` says.
+    fn operator_impl(&self, o: Option<&Operator>, lhs: &Expr, rhs: &Expr) -> Option<Operated> {
+        let o = o?;
         let impls = &self.program.impls;
-        if !impls.any_of(role.name()) {
+        if !impls.any_of(o.protocol) {
             return None;
         }
         let (l, r) = (self.ty_of(lhs).ok()?, self.ty_of(rhs).ok()?);
-        let (l, r) = if swap { (r, l) } else { (l, r) };
-        let (imp, f, ret) =
-            impls.taking(role.name(), role.member(0), &l, &r, self.proto.types())?;
+        let (l, r) = if o.swap { (r, l) } else { (l, r) };
+        let (imp, f, ret) = impls.taking(o.protocol, o.member, &l, &r, self.proto.types())?;
         let callee = imp.member(&f.name)?;
         let solved = self.impl_args(&callee, [Some(l), Some(r)], None, &[])?;
         Some(Operated {
             callee,
             solved,
             ret,
-            swap,
-            negate,
+            swap: o.swap,
+            negate: o.negate,
         })
+    }
+
+    /// The impl member `op x` calls, its type arguments and its result, as
+    /// [`Builder::operator_impl`] answers them for two operands.
+    fn unary_impl(&self, o: Option<&Operator>, x: &Expr) -> Option<Operated> {
+        let o = o?;
+        let impls = &self.program.impls;
+        if !impls.any_of(o.protocol) {
+            return None;
+        }
+        let ty = self.ty_of(x).ok()?;
+        let (imp, f, ret) = impls.unary(o.protocol, o.member, &ty, self.proto.types())?;
+        let callee = imp.member(&f.name)?;
+        let solved = self.impl_args(&callee, [Some(ty)], None, &[])?;
+        Some(Operated {
+            callee,
+            solved,
+            ret,
+            swap: o.swap,
+            negate: o.negate,
+        })
+    }
+
+    /// The call of the in-place member `by` on `to`, which it writes the
+    /// operator's answer into, and `rest`, its other operands.
+    fn write_into(
+        &self,
+        by: Operated,
+        to: Name,
+        rest: &[Val],
+        e: &Expr,
+        site: NodeId,
+    ) -> Result<St, Gap> {
+        let vals = std::iter::once(Val::Name(to)).chain(rest.iter().cloned());
+        let mut rhs = self.member_call(by.callee, by.solved, Type::Unit, vals, e.line())?;
+        if let Rhs::Call { args, .. } = &mut rhs {
+            args[0].1 = Capability::Modify;
+        }
+        Ok(St::Do {
+            rhs,
+            line: e.line(),
+            col: start_col(e),
+            end: e.end(),
+            site,
+        })
+    }
+
+    /// States `total = total + x` as the operator's in-place member on `total`,
+    /// where its type has one: the store ends the old value, so nothing reads
+    /// it again. `x` may not read `total`, which the member is writing, by its
+    /// name or through a local that reads out of it. False, with nothing
+    /// stated, where the store is an ordinary one.
+    fn accumulates(
+        &mut self,
+        n: Name,
+        name: &str,
+        value: &'a Expr,
+        sid: NodeId,
+        out: &mut Vec<St>,
+    ) -> Result<bool, Gap> {
+        let Expr::Binary { op, lhs, rhs, .. } = value else {
+            return Ok(false);
+        };
+        let own =
+            matches!(&**lhs, Expr::Var { name: l, .. } if l == name) && !self.operand_views(rhs, n);
+        if !own || self.frame.region > 0 || !self.slot_owns(n) {
+            return Ok(false);
+        }
+        let Some(by) = self.operator_impl(prelude::in_place(Sign::Bin(*op)), lhs, rhs) else {
+            return Ok(false);
+        };
+        let new = self.operator_impl(prelude::operator(Sign::Bin(*op)), lhs, rhs);
+        if new.is_none_or(|new| new.ret != self.body.names[n.index()].ty) {
+            return Ok(false);
+        }
+        let mark = self.frame.after.len();
+        self.frame.drain += 1;
+        let x = self.read_arg(rhs, out, OPERANDS, 1)?;
+        self.frame.drain -= 1;
+        out.push(self.write_into(by, n, &[x], value, sid)?);
+        self.drop_since(mark, out);
+        Ok(true)
+    }
+
+    /// Whether a name `e` mentions is `n`, or a borrow that may read out of it.
+    fn operand_views(&self, e: &Expr, n: Name) -> bool {
+        let mut found = false;
+        vyrn_frontend::ast::each_expr_in(e, &mut |x| {
+            if let Expr::Var { name, .. } = x {
+                found |= self.lookup(name).is_some_and(|m| self.may_view(m, n));
+            }
+            !found
+        });
+        found
+    }
+
+    /// Whether `m` is `n`, or a borrow that may read out of it: each step
+    /// goes to the name a borrow was read from. A parameter borrows from the
+    /// caller, who passed nothing else of what `n` holds; a borrow no binding
+    /// states the source of may read anything.
+    fn may_view(&self, m: Name, n: Name) -> bool {
+        let mut m = m;
+        loop {
+            let info = &self.body.names[m.index()];
+            if m == n || !info.borrow {
+                return m == n;
+            }
+            m = match (info.read_from, &info.borrow_kind) {
+                (ReadFrom::Name(k), _) => k,
+                (ReadFrom::Module, _) => return false,
+                (_, Some(BorrowKind::Param { .. } | BorrowKind::Capture)) => return false,
+                _ => return true,
+            };
+        }
+    }
+
+    /// The value of an operator that has an in-place member, `by`, where its
+    /// first operand `e` is a temporary this frame would release: the member
+    /// writes the answer there, and the temporary is the answer. `ret` is the
+    /// operator's own result, which the temporary must be a value of. A
+    /// region's temporaries are the arena's, so nothing grows one there.
+    fn in_place(
+        &mut self,
+        by: Operated,
+        ret: &Type,
+        e: &Expr,
+        operands: &[Val],
+        out: &mut Vec<St>,
+    ) -> Result<Option<Val>, Gap> {
+        let Some(&Val::Name(t)) = operands.first() else {
+            return Ok(None);
+        };
+        let info = &mut self.body.names[t.index()];
+        let named = matches!(e, Expr::Var { .. } | Expr::Consume { .. });
+        let ours = !named && info.releases && self.frame.after.contains(&t);
+        if !ours || info.ty != *ret || self.frame.region > 0 {
+            return Ok(None);
+        }
+        (info.arg_drop, info.mutable) = (None, true);
+        self.frame.after.retain(|n| *n != t);
+        out.push(self.write_into(by, t, &operands[1..], e, NodeId::NONE)?);
+        Ok(Some(Val::Name(t)))
     }
 
     /// The `FromString` member that builds the string literal `e`, where its
@@ -6984,7 +7175,7 @@ impl<'a> Builder<'a> {
         f: String,
         solved: Vec<(String, Bound)>,
         ret: Type,
-        [x, y]: [Val; 2],
+        operands: impl IntoIterator<Item = Val>,
         line: usize,
     ) -> Result<Rhs, Gap> {
         let Some(id) = self.fn_id(&f) else {
@@ -6992,10 +7183,9 @@ impl<'a> Builder<'a> {
         };
         Ok(Rhs::Call {
             callee: f,
-            args: vec![
-                (Arg::Val(x), Capability::Read),
-                (Arg::Val(y), Capability::Read),
-            ],
+            args: (operands.into_iter())
+                .map(|v| (Arg::Val(v), Capability::Read))
+                .collect(),
             write_back: false,
             kind: Callee::Fn(id),
             ret: Some(ret),
@@ -8159,6 +8349,18 @@ impl<'a> Builder<'a> {
                 gap("a quantifier, which the checker refuses in a body", *line)
             }
             Expr::Unary { op, expr, line, .. } => {
+                let sign = Sign::Un(*op);
+                if let Some(by) = self.unary_impl(prelude::operator(sign), expr) {
+                    self.frame.drain += 1;
+                    let v = [self.read_arg(expr, out, OPERANDS, 0)?];
+                    self.frame.drain -= 1;
+                    if let Some(at) = self.unary_impl(prelude::in_place(sign), expr) {
+                        if let Some(v) = self.in_place(at, &by.ret, expr, &v, out)? {
+                            return Ok(Rhs::Val(v));
+                        }
+                    }
+                    return self.member_call(by.callee, by.solved, by.ret, v, *line);
+                }
                 let v = self.read_val(expr, out)?;
                 Ok(self.operated(Op::Un(*op), vec![v], self.produced(e), *line, out))
             }
@@ -8185,7 +8387,8 @@ impl<'a> Builder<'a> {
                         let t = vyrn_frontend::types::resolved(&t, self.proto.types());
                         prelude::built_in(Role::Add.name(), &t) && !t.is_numeric()
                     });
-                let by = self.operator_impl(*op, lhs, rhs);
+                let sign = Sign::Bin(*op);
+                let by = self.operator_impl(prelude::operator(sign), lhs, rhs);
                 let compares = op.compare().is_some() || by.is_some();
                 let a = if concat || compares || matches!(op, BinOp::Match) {
                     self.read_arg(lhs, out, OPERANDS, 0)?
@@ -8199,6 +8402,12 @@ impl<'a> Builder<'a> {
                 };
                 self.frame.drain -= 1;
                 if let Some(by) = by {
+                    if let Some(at) = self.operator_impl(prelude::in_place(sign), lhs, rhs) {
+                        let vals = [a.clone(), b.clone()];
+                        if let Some(v) = self.in_place(at, &by.ret, lhs, &vals, out)? {
+                            return Ok(Rhs::Val(v));
+                        }
+                    }
                     let negate = by.negate;
                     let vals = if by.swap { [b, a] } else { [a, b] };
                     let call = self.member_call(by.callee, by.solved, by.ret, vals, *line)?;
@@ -9250,14 +9459,16 @@ impl<'a> Builder<'a> {
         } else if let Some(op) = self.member_operator(name, args) {
             // A member the language gives a built-in type, called by name,
             // is its operator: `x.add(y)` on an `Int64` is `x + y`.
-            let [l, r] = args else {
-                return gap("an operator member with no two operands", line);
+            let op = match op {
+                Sign::Un(op) => Op::Un(op),
+                Sign::Bin(op) => Op::Bin(op),
             };
             self.frame.drain += 1;
-            let a = self.read_arg(l, out, OPERANDS, 0)?;
-            let b = self.read_arg(r, out, OPERANDS, 1)?;
+            let vals = (args.iter().enumerate())
+                .map(|(i, a)| self.read_arg(a, out, OPERANDS, i))
+                .collect::<Result<Vec<_>, _>>()?;
             self.frame.drain -= 1;
-            return Ok(self.operated(Op::Bin(op), vec![a, b], ret, line, out));
+            return Ok(self.operated(op, vals, ret, line, out));
         } else if let Some(recv) = self.measured(name, args) {
             // A length member called by name reads the length, as its field
             // form does: `s.byteLength()` is `s.byteLength`.
@@ -9706,7 +9917,9 @@ impl<'a> Builder<'a> {
         if let Some(Type::Param(t)) = node_ty(self.own, recv.id()) {
             let bounds = self.bounds.and_then(|b| b.get(t));
             let protocols = &self.program.protocols;
-            let grants = |b: &String| vyrn_frontend::prelude::grants(protocols, b, show);
+            let grants = |b: &vyrn_frontend::ast::Bounded| {
+                vyrn_frontend::prelude::grants(protocols, &b.protocol, show)
+            };
             return bounds.is_some_and(|bs| bs.iter().any(grants));
         }
         let decls = self.proto.types();
@@ -10064,9 +10277,9 @@ pub fn lambda_at(name: &str) -> Option<(usize, usize)> {
 /// [`Callee::Bound`] to its target, and a call that passes it on names that
 /// target. A lambda target's captures take the parameter's place; a call
 /// through it passes them first, and a call passing it on takes them after
-/// its own arguments (`direct::ho_args`). A bound parameter read once as a
-/// value is made where it is read: its target's closure variant. `None`
-/// where one is read twice, or a pass-through names no target.
+/// its own arguments (`direct::ho_args`). A bound parameter read as a value is
+/// made once, before its first read: its target's closure variant. `None`
+/// where a pass-through names no target.
 pub fn specialize(body: &Body, bound: &[(Name, Target)]) -> Option<Body> {
     if bound.iter().any(|(_, t)| matches!(t, Target::Param(..))) {
         return None;
@@ -10121,10 +10334,15 @@ pub fn specialize(body: &Body, bound: &[(Name, Target)]) -> Option<Body> {
             (info.releases, info.heap, info.borrow, info.borrow_kind) = (true, true, false, None);
         }
         let made = St::Let(*n, Rhs::Make(Ctor::Closure(t.clone()), parts));
-        if reads[n.index()] > 1 || !make_before_read(&mut out.stmts, &out.names, *n, made, release)
-        {
-            return None;
-        }
+        let all = reads[n.index()];
+        make_before_reads(
+            &mut out.stmts,
+            &mut vec![0; out.names.len()],
+            *n,
+            all,
+            made,
+            release,
+        );
     }
     out.params = (out.params.iter())
         .flat_map(|p| match caps.iter().find(|(n, _)| n == p) {
@@ -10136,55 +10354,48 @@ pub fn specialize(body: &Body, bound: &[(Name, Target)]) -> Option<Body> {
     Some(out)
 }
 
-/// Puts `made`, the row that binds `n`, before the one row that reads `n`, at
-/// that row's depth, and with `release` a release of `n` where its borrow
-/// ends ([`borrow_end`]) and before each exit until then. `names` is the
-/// body's names. `false` where no row reads it.
+/// Puts `made`, the row that binds `n`, before the first of the `all` rows
+/// that read `n`, in the innermost list that holds every one, and with
+/// `release` a release of `n` where its borrow ends ([`borrow_end`]) and before
+/// each exit until then. `reads` counts by name.
 ///
 /// `n` is a `read` parameter ([`Builder::targets_of`] binds a lambda only
 /// there), so the checker lets no row move or store it: each read is a
 /// borrow, which a `let` may alias.
-fn make_before_read(
+fn make_before_reads(
     ss: &mut Vec<St>,
-    names: &[NameInfo],
+    reads: &mut Vec<u32>,
     n: Name,
+    all: u32,
     made: St,
     release: bool,
-) -> bool {
-    let mut reads = vec![0; names.len()];
-    for i in 0..ss.len() {
-        let nested: Vec<&mut Vec<St>> = ss[i].lists_mut().collect();
-        let mut inner = 0;
-        for b in &nested {
-            count_reads(b, &mut reads);
-            inner += std::mem::take(&mut reads[n.index()]);
+) {
+    let mut count = |ss: &[St]| {
+        reads.fill(0);
+        count_reads(ss, reads);
+        reads[n.index()]
+    };
+    let mut within = |s: &mut St| s.lists_mut().position(|l| count(l) == all);
+    if let Some((i, l)) = (ss.iter_mut().enumerate()).find_map(|(i, s)| Some((i, within(s)?))) {
+        if let Some(inner) = ss[i].lists_mut().nth(l) {
+            make_before_reads(inner, reads, n, all, made, release);
         }
-        if inner > 0 {
-            return nested
-                .into_iter()
-                .find(|b| {
-                    count_reads(b, &mut reads);
-                    std::mem::take(&mut reads[n.index()]) > 0
-                })
-                .is_some_and(|b| make_before_read(b, names, n, made, release));
-        }
-        count_reads(std::slice::from_ref(&ss[i]), &mut reads);
-        if reads[n.index()] > 0 {
-            if release {
-                let end = borrow_end(&ss[i..], n);
-                let mut held: Vec<St> = ss.drain(i..=i + end).collect();
-                release_on_exits(&mut held, n, false);
-                held.push(St::Drop(n, Site::None, 0, None));
-                ss.splice(i..i, held);
-            }
-            ss.insert(i, made);
-            return true;
-        }
+        return;
     }
-    false
+    let first = |s: &St| count(std::slice::from_ref(s)) > 0;
+    let i = ss.iter().position(first).unwrap_or(0);
+    if release {
+        let end = borrow_end(&ss[i..], n);
+        let mut held: Vec<St> = ss.drain(i..=i + end).collect();
+        release_on_exits(&mut held, n, false);
+        held.push(St::Drop(n, Site::None, 0, None));
+        ss.splice(i..i, held);
+    }
+    ss.insert(i, made);
 }
 
-/// The index of the last row of `ss` that names `n` or a `let` alias of it.
+/// The index of the last row of `ss` that names `n`, or a name a row at any
+/// depth made an alias of it.
 fn borrow_end(ss: &[St], n: Name) -> usize {
     let mut aliases = vec![n];
     let mut end = 0;
@@ -10195,14 +10406,21 @@ fn borrow_end(ss: &[St], n: Name) -> usize {
         if ns.iter().any(|m| aliases.contains(m)) {
             end = i;
         }
-        let of = match s {
-            St::Let(m, Rhs::Val(a)) => Some((m, a.clone())),
-            St::Let(m, Rhs::Read(p)) => root_name(p).map(|a| (m, a)),
-            _ => None,
-        };
-        if let Some((m, Val::Name(a))) = of {
-            if aliases.contains(&a) {
-                aliases.push(*m);
+        for (r, _) in s.rows() {
+            let of = match r {
+                St::Let(m, Rhs::Val(a)) => Some((*m, a.clone())),
+                St::Let(m, Rhs::Read(p)) => root_name(p).map(|a| (*m, a)),
+                St::Store {
+                    place: Place::Name(m),
+                    value,
+                    ..
+                } => Some((*m, value.clone())),
+                _ => None,
+            };
+            if let Some((m, Val::Name(a))) = of {
+                if aliases.contains(&a) {
+                    aliases.push(m);
+                }
             }
         }
     }

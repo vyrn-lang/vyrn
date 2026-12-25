@@ -1,0 +1,33 @@
+import { print } from "std/io"
+import {
+    appendFile, copyFile, createDir, exists, fileInfo, fsyncFile, listDir, listDirKinds, readFile, readFileBytes,
+    removeDir, removeFile, renameFile, writeFile,
+} from "std/fs"
+
+// An empty path names nothing, the working directory included.
+
+fn show<T>(what: String, r: Result<T, String>) {
+    print(match r {
+        Ok(_) => "\{what}: answered",
+        Err(why) => "\{what}: \{why}",
+    })
+}
+
+fn main() -> Int64 {
+    show("readFile", readFile(""))
+    show("readFileBytes", readFileBytes(""))
+    show("writeFile", writeFile("", "x"))
+    show("appendFile", appendFile("", "x"))
+    show("copyFile", copyFile("", "data/never"))
+    show("renameFile", renameFile("", "data/never"))
+    show("fsyncFile", fsyncFile(""))
+    show("removeFile", removeFile(""))
+    show("removeDir", removeDir(""))
+    show("createDir", createDir(""))
+    show("createDir", createDir("/never"))
+    show("fileInfo", fileInfo(""))
+    show("listDir", listDir(""))
+    show("listDirKinds", listDirKinds(""))
+    print("exists: \{exists("")}")
+    return 0
+}

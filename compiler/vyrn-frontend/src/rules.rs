@@ -183,6 +183,22 @@ impl IntoHole for crate::ast::Arg {
     }
 }
 
+impl IntoHole for crate::ast::Bounded {
+    fn hole(&self) -> Hole {
+        if self.fixes.is_empty() {
+            return Hole::Text(self.protocol.clone());
+        }
+        let mut parts = vec![Hole::Text(self.protocol.clone())];
+        for (i, (a, t)) in self.fixes.iter().enumerate() {
+            let open = if i == 0 { "<" } else { ", " };
+            parts.push(Hole::Text(format!("{open}{a} = ")));
+            parts.push(Hole::Type(t.clone()));
+        }
+        parts.push(Hole::Text(">".to_string()));
+        Hole::Parts(parts)
+    }
+}
+
 impl IntoHole for crate::ast::Bound {
     fn hole(&self) -> Hole {
         match self {
@@ -529,10 +545,10 @@ rules! {
     PredicateNotBool { kind, name, pty } "{kind} predicate for `{name}` must be Bool, found {pty}";
     ExternParamType { func, param, ty }
         "extern fn `{func}` parameter `{param}` has type {ty}, which cannot cross \
-        the JS boundary (allowed: Int64, sized ints, Float64, Float32, Bool, String)";
+        the JS boundary (allowed: Int64, sized ints, Float64, Float32, Bool, String, Array<UInt8>)";
     ExternReturnType { name, ret }
         "extern fn `{name}` returns {ret}, which cannot cross the JS boundary \
-        (allowed: Int64, sized ints, Float64, Float32, Bool, String, Unit)";
+        (allowed: Int64, sized ints, Float64, Float32, Bool, String, Array<UInt8>, Unit)";
     GlobalUnit { name } "cannot bind module state `{name}` to a Unit value";
     ScopedState { ty }
         "`{ty}` may not be module state: it holds a `Scoped` value, which stays in the \
@@ -631,12 +647,11 @@ rules! {
         must yield a value)";
     ArmMismatch { form, rt, bty } "{form} have differing types: {rt} vs {bty}";
     ParamOperand { t, r } "cannot combine type parameter `{t}` with {r}";
-    ParamNeedsNum { t } "`{t}` needs a `Num` bound for arithmetic";
-    ParamNeedsOrd { t } "`{t}` needs an `Ord` bound to compare";
-    ParamNeedsEq { t } "`{t}` needs an `Eq` bound";
+    ParamTakes { t, sign, r, bound, assoc }
+        "`{sign}` on a `{t}` and {r} needs the bound `{t}: {bound}<{assoc} = {r}>`";
+    ParamNeedsBound { t, sign, bound } "`{sign}` on a `{t}` needs the bound `{t}: {bound}`";
     ParamLogic {} "`&&`/`||` need Bool operands";
     ParamMatch { t } "`=~` needs a String operand, not `{t}`";
-    ParamBitwise { t } "bitwise operators need a concrete integer type, not `{t}`";
     SimdIntDivide {}
         "`I32x4` has no `/`: no hardware has SIMD integer \
         divide, so there is no instruction to emit. Read the lanes out \
@@ -795,9 +810,14 @@ rules! {
         "`{protocol}` is not a protocol, so `{recv}::{protocol}.{name}(..)` calls nothing";
     ProtocolLacksMethod { protocol, name } "protocol `{protocol}` declares no method `{name}`";
     BoundAssociatedType { name, proto, a, t }
-        "`{name}` mentions `{proto}`'s associated type `{a}`, and \
-        a `<{t}: {proto}>` bound cannot name it: call `.{name}(..)` on a \
-        concrete type, where the impl (and so `{a}`) is known";
+        "`{name}` mentions `{proto}`'s associated type `{a}`, which \
+        the bound `{t}: {proto}` leaves open: fix it, as in \
+        `{t}: {proto}<{a} = Int64>`";
+    BoundFixesUnknown { tp, proto, assoc }
+        "the bound `{tp}: {proto}` fixes `{assoc}`, but `{proto}` declares no such associated type";
+    BoundFixesTwice { tp, proto, assoc } "the bound `{tp}: {proto}` fixes `{assoc}` twice";
+    CtorBoundFixes { tp, proto, assoc }
+        "`{tp}` is a constructor parameter, so its bound `{proto}` cannot fix `{assoc}`";
     NotImplemented { recv, proto, name }
         "{recv} does not implement protocol `{proto}` \
         (needed for `.{name}(..)`)";
@@ -1311,8 +1331,8 @@ rules! {
         "`impl {protocol} for {ty}` must be declared in `{home}`, the module that declares `{key}`";
     ImplAwayFromPackages { protocol, ty }
         "`impl {protocol} for {ty}` is refused: an impl lives in the package that declares `{protocol}` or the one that declares `{ty}`; wrap `{ty}` in a record of this package";
-    ImplOfNum { ty }
-        "`impl Num for {ty}` is refused: `Num` grants every arithmetic operator a number has, and only std implements it; implement `Add` or `Mul` to give `{ty}` `+` or `*`";
+    OperatorStated { protocol }
+        "`{protocol}` cannot state an `operator`: the language's protocols state each of them, and a type implements theirs";
     LogicValue { ty }
         "a `{ty}` exists only in proofs, and a run-time body cannot hold one";
     ImplOfFromNat { ty }

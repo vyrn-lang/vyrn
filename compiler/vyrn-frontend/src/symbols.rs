@@ -768,9 +768,10 @@ fn analyze_inner(
         .iter()
         .chain(program.impls.iter().flat_map(|i| i.methods.iter()))
         .flat_map(|f| {
-            f.type_bounds
-                .iter()
-                .map(|(tp, bs)| (f.line, tp.clone(), bs.clone()))
+            f.type_bounds.iter().map(|(tp, bs)| {
+                let names = bs.iter().map(|b| b.protocol.clone()).collect();
+                (f.line, tp.clone(), names)
+            })
         })
         .collect();
     // Each declaring module is lexed once, for its fields' name tokens: the root's

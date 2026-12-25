@@ -32,7 +32,6 @@ fn needles() -> Vec<Needle> {
         whole(trap::OUT_OF_MEMORY),
         whole(trap::NO_STREAM),
         whole(trap::BAD_FN_VALUE),
-        whole(trap::SERVE_STREAM),
         split(trap::ARRAY_INDEX),
         split(trap::STRING_INDEX),
         whole(trap::STACK_EXHAUSTED),

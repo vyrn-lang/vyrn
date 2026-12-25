@@ -1,1 +1,0 @@
-a_served_stream_returns_to_its_caller.vyrn:3:4: function `go` must return Int64 on all paths

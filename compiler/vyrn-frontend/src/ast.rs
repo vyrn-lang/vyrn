@@ -998,12 +998,13 @@ pub fn owned_name(ty: &str, f: &str) -> String {
 
 /// The type key and the function a name [`owned_name`] wrote holds, or
 /// `None` for a plain function. The dot in `where$pUser.age`, the predicate of a
-/// field's rule, belongs to the type's name ([`is_synthetic`]).
+/// field's rule, belongs to the type's name ([`is_synthetic`]), and the one in
+/// `Show$lib.Meter$show`, an impl's member, to a type a namespace names.
 pub fn owner_of(name: &str) -> Option<(&str, &str)> {
     let rule = [crate::ctor::PRED_PREFIX, crate::ctor::CTOR_PREFIX];
     match rule.iter().any(|p| name.starts_with(p)) {
         true => None,
-        false => name.rsplit_once('.'),
+        false => name.rsplit_once('.').filter(|(_, f)| !f.contains('$')),
     }
 }
 
@@ -1226,6 +1227,10 @@ pub struct ProtocolDecl {
     /// How members derive over a type's fields, for an impl that writes
     /// none: `impl Eq for P {}`.
     pub derives: Vec<Derive>,
+    /// The operators its members are, `operator a < b => a.less(b)`: each as
+    /// written and the call it stands for. Only the prelude's protocols state
+    /// any ([`crate::prelude::OPERATORS`]).
+    pub operators: Vec<(Expr, Expr)>,
     pub line: usize,
 }
 
@@ -1375,6 +1380,31 @@ impl ProtocolDecl {
     /// static.
     pub fn is_ctor(&self) -> bool {
         self.methods.iter().any(MethodSig::of_ctor)
+    }
+
+    /// Every type the declaration writes: its members' signatures, the types
+    /// their bounds fix, and its associated types' defaults.
+    pub fn types_mut(&mut self) -> impl Iterator<Item = &mut Type> {
+        let defaults = self.assoc.iter_mut().filter_map(|(_, d)| d.as_mut());
+        let members = self.methods.iter_mut().flat_map(|m| {
+            let recv = m.recv.as_mut().and_then(|r| r.ty.as_mut());
+            recv.into_iter()
+                .chain(&mut m.params)
+                .chain([&mut m.ret])
+                .chain(m.type_bounds.types_mut())
+        });
+        defaults.chain(members)
+    }
+
+    /// Every protocol the declaration names: the ones it requires, and its
+    /// members' bounds.
+    pub fn bounds_mut(&mut self) -> impl Iterator<Item = &mut String> {
+        let members = self
+            .methods
+            .iter_mut()
+            .flat_map(|m| m.type_bounds.values_mut());
+        let members = members.flatten().map(|b| &mut b.protocol);
+        self.requires.iter_mut().chain(members)
     }
 }
 
@@ -1611,13 +1641,23 @@ impl ImplBlock {
     /// impls of one protocol for one type, `impl Mul for Vec3` by a `Float64`
     /// and by a `Mat3`. `None` for a member with no such operand.
     pub fn selector(&self, method: &str) -> Option<std::borrow::Cow<'_, str>> {
+        self.selector_as(method, |key| key)
+    }
+
+    /// [`ImplBlock::selector`] with each type key read as `link` names it: a
+    /// module may write one type as `M` and as `lib.Meter`.
+    pub fn selector_as<'a>(
+        &'a self,
+        method: &str,
+        link: impl Fn(std::borrow::Cow<'a, str>) -> std::borrow::Cow<'a, str>,
+    ) -> Option<std::borrow::Cow<'a, str>> {
         let f = self.methods.iter().find(|m| m.name == method)?;
-        let own = crate::types::type_key(&self.ty);
+        let own = crate::types::type_key(&self.ty).map(&link);
         f.operands().iter().find_map(|p| match &p.ty {
             Type::Param(t) => (self.type_params.iter())
                 .any(|tp| tp.name == *t)
                 .then_some(ANY.into()),
-            t => crate::types::type_key(t).filter(|k| Some(k) != own.as_ref()),
+            t => (crate::types::type_key(t).map(&link)).filter(|k| Some(k) != own.as_ref()),
         })
     }
 
@@ -1819,10 +1859,11 @@ impl Body {
 
 impl Function {
     /// Whether the type parameter `p` is fixed by no call: no parameter or
-    /// result type names it, so only a clause may.
+    /// result type names it, nor a type a bound fixes, so only a clause may.
     pub fn unfixed(&self, p: &str) -> bool {
         let mut named = false;
-        for t in self.params.iter().map(|q| &q.ty).chain([&self.ret]) {
+        let written = self.params.iter().map(|q| &q.ty).chain([&self.ret]);
+        for t in written.chain(self.type_bounds.types()) {
             crate::types::walk_type(t, &mut |x| {
                 named |= matches!(x, Type::Param(n) | Type::Named(n) | Type::App(Head::Param(n), _) if n == p);
             });
@@ -2284,14 +2325,50 @@ impl Arg {
     }
 }
 
+/// One bound of a type parameter: a protocol, and the type each associated
+/// type it writes is fixed to. `Mul<Other = K, Output = V>` fixes two; a
+/// plain `Mul` fixes none, so each is the protocol's default.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Bounded {
+    pub protocol: String,
+    pub fixes: Vec<(String, Type)>,
+}
+
+impl Bounded {
+    pub fn plain(protocol: impl Into<String>) -> Bounded {
+        Bounded {
+            protocol: protocol.into(),
+            fixes: Vec::new(),
+        }
+    }
+
+    /// The bound with each type it fixes read through `f`.
+    pub fn map_types(&self, f: &dyn Fn(&Type) -> Type) -> Bounded {
+        Bounded {
+            protocol: self.protocol.clone(),
+            fixes: (self.fixes.iter().map(|(a, t)| (a.clone(), f(t)))).collect(),
+        }
+    }
+}
+
+impl std::fmt::Display for Bounded {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.protocol)?;
+        for (i, (a, t)) in self.fixes.iter().enumerate() {
+            write!(f, "{}{a} = {t}", if i == 0 { "<" } else { ", " })?;
+        }
+        f.write_str(if self.fixes.is_empty() { "" } else { ">" })
+    }
+}
+
 /// The protocol bounds of a declaration's type parameters, in source order:
 /// the parameters as written, then each bound as written. A walk over it is
 /// the source's order, so a diagnostic it reaches prints the same every run.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Bounds(Vec<(String, Vec<String>)>);
+pub struct Bounds(Vec<(String, Vec<Bounded>)>);
 
 impl Bounds {
-    pub fn get(&self, tp: &str) -> Option<&Vec<String>> {
+    pub fn get(&self, tp: &str) -> Option<&Vec<Bounded>> {
         self.0.iter().find(|(p, _)| p == tp).map(|(_, bs)| bs)
     }
 
@@ -2300,7 +2377,7 @@ impl Bounds {
     }
 
     /// Gives `tp` the bounds `bs`, in its place if it has bounds already.
-    pub fn insert(&mut self, tp: String, bs: Vec<String>) {
+    pub fn insert(&mut self, tp: String, bs: Vec<Bounded>) {
         match self.0.iter_mut().find(|(p, _)| *p == tp) {
             Some((_, old)) => *old = bs,
             None => self.0.push((tp, bs)),
@@ -2308,7 +2385,7 @@ impl Bounds {
     }
 
     /// Appends `bs` to the bounds of `tp`.
-    pub fn extend(&mut self, tp: &str, bs: impl IntoIterator<Item = String>) {
+    pub fn extend(&mut self, tp: &str, bs: impl IntoIterator<Item = Bounded>) {
         match self.0.iter_mut().find(|(p, _)| p == tp) {
             Some((_, old)) => old.extend(bs),
             None => self.0.push((tp.to_string(), bs.into_iter().collect())),
@@ -2319,15 +2396,39 @@ impl Bounds {
         self.into_iter()
     }
 
-    pub fn values(&self) -> impl Iterator<Item = &Vec<String>> {
+    pub fn values(&self) -> impl Iterator<Item = &Vec<Bounded>> {
         self.0.iter().map(|(_, bs)| bs)
     }
 
-    pub fn values_mut(&mut self) -> impl Iterator<Item = &mut Vec<String>> {
+    pub fn values_mut(&mut self) -> impl Iterator<Item = &mut Vec<Bounded>> {
         self.0.iter_mut().map(|(_, bs)| bs)
     }
 
-    pub fn retain(&mut self, mut keep: impl FnMut(&String, &Vec<String>) -> bool) {
+    /// The bounds with each type they fix read through `f`; themselves where
+    /// they fix none.
+    pub fn map_types(&self, f: impl Fn(&Type) -> Type) -> std::borrow::Cow<'_, Bounds> {
+        if self.types().next().is_none() {
+            return std::borrow::Cow::Borrowed(self);
+        }
+        let each = |(tp, bs): &(String, Vec<Bounded>)| {
+            (tp.clone(), bs.iter().map(|b| b.map_types(&f)).collect())
+        };
+        std::borrow::Cow::Owned(Bounds(self.0.iter().map(each).collect()))
+    }
+
+    /// The types the bounds fix associated types to.
+    pub fn types(&self) -> impl Iterator<Item = &Type> {
+        let fixes = self.values().flatten().flat_map(|b| &b.fixes);
+        fixes.map(|(_, t)| t)
+    }
+
+    /// [`Bounds::types`], to rewrite.
+    pub fn types_mut(&mut self) -> impl Iterator<Item = &mut Type> {
+        let fixes = self.values_mut().flatten().flat_map(|b| &mut b.fixes);
+        fixes.map(|(_, t)| t)
+    }
+
+    pub fn retain(&mut self, mut keep: impl FnMut(&String, &Vec<Bounded>) -> bool) {
         self.0.retain(|(p, bs)| keep(p, bs));
     }
 
@@ -2337,10 +2438,10 @@ impl Bounds {
 }
 
 impl<'a> IntoIterator for &'a Bounds {
-    type Item = (&'a String, &'a Vec<String>);
+    type Item = (&'a String, &'a Vec<Bounded>);
     type IntoIter = std::iter::Map<
-        std::slice::Iter<'a, (String, Vec<String>)>,
-        fn(&'a (String, Vec<String>)) -> (&'a String, &'a Vec<String>),
+        std::slice::Iter<'a, (String, Vec<Bounded>)>,
+        fn(&'a (String, Vec<Bounded>)) -> (&'a String, &'a Vec<Bounded>),
     >;
 
     fn into_iter(self) -> Self::IntoIter {
@@ -2348,8 +2449,8 @@ impl<'a> IntoIterator for &'a Bounds {
     }
 }
 
-impl FromIterator<(String, Vec<String>)> for Bounds {
-    fn from_iter<I: IntoIterator<Item = (String, Vec<String>)>>(it: I) -> Self {
+impl FromIterator<(String, Vec<Bounded>)> for Bounds {
+    fn from_iter<I: IntoIterator<Item = (String, Vec<Bounded>)>>(it: I) -> Self {
         let mut b = Bounds::default();
         for (tp, bs) in it {
             b.insert(tp, bs);
@@ -2789,6 +2890,17 @@ impl Type {
     /// a resolved type answers too.
     pub fn is_string(&self) -> bool {
         matches!(self, Type::Named(n) if n == STRING)
+    }
+
+    /// `String` or `Array<UInt8>`: one word, the address of a block of bytes,
+    /// which a host boundary crosses as its bytes.
+    pub fn is_bytes(&self) -> bool {
+        self.is_string()
+            || self.array_of()
+                == Some(&Type::IntN {
+                    bits: 8,
+                    signed: false,
+                })
     }
 
     /// Returns `Array<t>`.
@@ -3356,6 +3468,13 @@ pub enum BinOp {
     BitXor, // ^
     Shl,    // <<
     Shr,    // >>
+}
+
+/// An operator of one operand or two.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sign {
+    Un(UnOp),
+    Bin(BinOp),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

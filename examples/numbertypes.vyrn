@@ -1,0 +1,129 @@
+// A program's own number and its own set of flags, with every operator the
+// language has for them.
+
+import { print } from "std/io"
+
+// A fraction in lowest terms, with its sign on top.
+type Ratio = { top: Int64, bottom: Int64 }
+
+fn divisor(a: Int64, b: Int64) -> Int64 {
+    return if b == 0 { a } else { divisor(b, a % b) }
+}
+
+fn ratio(top: Int64, bottom: Int64) -> Ratio {
+    let by = divisor(top, bottom)
+    let by = if (by < 0) != (bottom < 0) { -by } else { by }
+    return Ratio(top / by, bottom / by)
+}
+
+impl Show for Ratio {
+    fn toString(self) -> String {
+        return "\{self.top}/\{self.bottom}"
+    }
+}
+
+impl Eq for Ratio {}
+
+impl Ord for Ratio {
+    fn less(self, other: Ratio) -> Bool {
+        return self.top * other.bottom < other.top * self.bottom
+    }
+}
+
+impl Add for Ratio {
+    fn add(self, other: Ratio) -> Ratio {
+        return ratio(self.top * other.bottom + other.top * self.bottom, self.bottom * other.bottom)
+    }
+}
+
+impl Sub for Ratio {
+    fn sub(self, other: Ratio) -> Ratio {
+        return self + -other
+    }
+}
+
+impl Mul for Ratio {
+    fn mul(self, other: Ratio) -> Ratio {
+        return ratio(self.top * other.top, self.bottom * other.bottom)
+    }
+}
+
+impl Div for Ratio {
+    fn div(self, other: Ratio) -> Ratio {
+        return ratio(self.top * other.bottom, self.bottom * other.top)
+    }
+}
+
+impl Neg for Ratio {
+    fn neg(self) -> Ratio {
+        return Ratio(-self.top, self.bottom)
+    }
+}
+
+// Each operator `Num` grants is there, so a `Ratio` is a number.
+impl Num for Ratio {}
+
+fn slope<T: Num>(x: T, y: T, low: T) -> T {
+    return if x < low { -(y / low) } else { (y - low) / x }
+}
+
+fn wrap<T: Rem + Add>(value: T, size: T) -> T {
+    return (value % size + size) % size
+}
+
+type Flags = { bits: UInt32 }
+
+impl BitOr for Flags {
+    fn bitOr(self, other: Flags) -> Flags {
+        return Flags(self.bits | other.bits)
+    }
+}
+
+impl BitAnd for Flags {
+    fn bitAnd(self, other: Flags) -> Flags {
+        return Flags(self.bits & other.bits)
+    }
+}
+
+impl BitXor for Flags {
+    fn bitXor(self, other: Flags) -> Flags {
+        return Flags(self.bits ^ other.bits)
+    }
+}
+
+impl BitNot for Flags {
+    fn bitNot(self) -> Flags {
+        return Flags(~self.bits)
+    }
+}
+
+// The operand of a shift is another type than what it shifts.
+impl Shl for Flags {
+    fn shl(self, by: UInt32) -> Flags {
+        return Flags(self.bits << by)
+    }
+}
+
+impl Shr for Flags {
+    fn shr(self, by: UInt32) -> Flags {
+        return Flags(self.bits >> by)
+    }
+}
+
+fn without<T: BitAnd + BitNot>(all: T, some: T) -> T {
+    return all & ~some
+}
+
+fn main() -> Int64 {
+    let half = ratio(1, 2)
+    let third = ratio(-2, -6)
+    print("\{half + third} \{half - third} \{half * third} \{half / third} \{-half}")
+    print("\{half > third} \{half == ratio(2, 4)} \{half / -third}")
+    print("\{slope(half, third, third)} \{slope(2, 9, 1)} \{slope(0.5, 3.0, 2.0)}")
+    print("\{wrap(-3, 5)} \{(-7).neg()} \{9.rem(4)} \{6.bitXor(3)}")
+    let read = Flags(1)
+    let both = read | read << 1
+    print("\{both.bits} \{(both ^ read).bits} \{without(both, read).bits} \{(both >> 1).bits}")
+    print("\{(both & read).bits} \{without(255, 15)}")
+    return 0
+}

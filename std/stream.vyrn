@@ -189,6 +189,27 @@ export fn merge<T>(a: consume Stream<T>, b: consume Stream<T>) -> Stream<T> {
     return fromArray(out)
 }
 
+/// A stream of text that module state may hold, which no must-use value may be:
+/// the address of its box. `keptEnd` owes it the close.
+export type Kept = { at: Int64 }
+
+/// Keeps `s` until `keptEnd`.
+export fn keep(s: consume Stream<String>) -> Kept {
+    return Kept { at: boxStream(s) }
+}
+
+/// The next element of the kept stream, or `None` at its end.
+export fn keptNext(k: Kept) -> Option<String> {
+    let next: Option<String> = pullAt(k.at)
+    return next
+}
+
+/// Closes the kept stream. No copy of `k` may be read after it.
+export fn keptEnd(k: consume Kept) {
+    let s: Stream<String> = unboxStream(k.at)
+    close(s)
+}
+
 /// A linear sequence of `T` a source yields one at a time, whose operations
 /// are the compiler's.
 export intrinsic type Stream<T>
