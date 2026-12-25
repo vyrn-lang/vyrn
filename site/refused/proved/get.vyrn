@@ -1,0 +1,3 @@
+export fn get(xs: Array<Int64>, i: Int64) -> Int64 {
+    return xs[i]
+}

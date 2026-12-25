@@ -8776,6 +8776,19 @@ fn why_cost_counts_a_row_the_proof_block_closes_as_proved() {
 
 /// A goal `simp` leaves names each local as the theorem wrote it, also inside
 /// an `if` a definition's body unfolded to.
+/// A proof the protocol gives has its tactics in another file, so the report
+/// names the theorem and no line of this file.
+#[test]
+fn why_goals_places_no_goal_of_a_given_proof() {
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/check/a_derived_key_is_given_its_laws.vyrn");
+    let why = vyrn().args(["why", "--goals"]).arg(&file).output().unwrap();
+    let said = String::from_utf8_lossy(&why.stdout);
+    let given = "theorem `Point.sound` is proved by its protocol's tactics";
+    assert!(said.contains(given), "{said}");
+    assert!(!said.contains("Point.sound:"), "{said}");
+}
+
 #[test]
 fn why_goals_names_the_locals_simp_leaves() {
     let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/branch.vyrn");

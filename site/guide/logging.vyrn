@@ -1,0 +1,21 @@
+// The root module sets the threshold and the stream for the whole program.
+import { print } from "std/io"
+
+logging { level: info, sink: stdout }
+
+fn charge(cents: Int64) -> Bool {
+    let log = logger("billing")
+    log.debug("charging \{cents}")
+    if cents <= 0 {
+        log.warn("refused an amount of \{cents}")
+        return false
+    }
+    log.info("charged \{cents}")
+    return true
+}
+
+fn main() -> Int64 {
+    print(charge(500))
+    print(charge(0))
+    return 0
+}

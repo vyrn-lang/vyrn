@@ -1,0 +1,32 @@
+// A file is read or written whole, and each call answers a `Result`.
+import { readFile, appendFile, removeFile } from "std/fs"
+import { writeAtomic } from "std/storage"
+import { print } from "std/io"
+
+/// `?` hands a failed read to the caller.
+fn lineCount(path: String) -> Result<Int64, String> {
+    let text = readFile(path)?
+    return Ok(text.trimEnd().split("\n").length)
+}
+
+/// Writes a list, adds to it, counts it, and removes it.
+fn round(path: String) -> Result<Int64, String> {
+    writeAtomic(path, "milk\nbread\n")?
+    appendFile(path, "eggs\n")?
+    let lines = lineCount(path)?
+    removeFile(path)?
+    return Ok(lines)
+}
+
+fn shown(r: Result<Int64, String>) -> String {
+    return match r {
+        Ok(n) => "\{n} lines",
+        Err(why) => "error: \{why}",
+    }
+}
+
+fn main() -> Int64 {
+    print(shown(round("notes.tmp.txt")))
+    print(shown(lineCount("missing.txt")))
+    return 0
+}
