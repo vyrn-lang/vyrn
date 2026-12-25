@@ -642,7 +642,7 @@ pub struct GenInputs<'a> {
     /// one the entry file's (`loader::project_dir`).
     pub project: String,
     /// Resolved path prefixes the generator may read under: its constant path
-    /// arguments. Empty means no filesystem access.
+    /// arguments. A read under std needs none.
     pub allowed: Vec<String>,
     /// The constant path arguments that name a manifest dependency, with the
     /// module key the import map resolves each to, so a read reaches
@@ -680,6 +680,7 @@ pub struct GenInputs<'a> {
 pub fn app_path(
     project: &str,
     aliased: &[(String, String)],
+    std_root: Option<&str>,
     arg: &str,
     resolved: &str,
 ) -> Result<String, String> {
@@ -704,7 +705,8 @@ pub fn app_path(
     };
     let base = fold(project.trim_end_matches('/'));
     let under = fold(&key);
-    let spelled = || under_alias(aliased, arg).map(|_| crate::loader::normalize_key(arg));
+    let spelled =
+        || in_std_or_alias(aliased, std_root, arg).map(|_| crate::loader::normalize_key(arg));
     if base.is_empty() {
         let outside = project.is_empty() && (absolute(&key) || key.starts_with("../"));
         if let Some(spelling) = spelled().filter(|_| outside) {
@@ -721,6 +723,16 @@ pub fn app_path(
     })
 }
 
+/// The key `arg` resolves to when it lies under `std/` or under an alias.
+fn in_std_or_alias(
+    aliased: &[(String, String)],
+    std_root: Option<&str>,
+    arg: &str,
+) -> Option<String> {
+    crate::loader::std_input(arg, std_root)
+        .or_else(|| under_alias(aliased, arg).map(|(key, rest)| format!("{key}{rest}")))
+}
+
 /// The key of the alias whose spelling `arg` is or lies under, and the rest of `arg`.
 fn under_alias<'a>(aliased: &'a [(String, String)], arg: &'a str) -> Option<(&'a str, &'a str)> {
     aliased.iter().find_map(|(spelling, key)| {
@@ -730,22 +742,24 @@ fn under_alias<'a>(aliased: &'a [(String, String)], arg: &'a str) -> Option<(&'a
 }
 
 /// Resolves a mediated path argument against the importer's directory and
-/// checks that it stays under one of the generator's declared input roots.
+/// checks that it stays under one of the generator's declared input roots, or under
+/// `std_root`: std is the toolchain's own text, and a component folder there calls another.
 /// Returns the resolver key, or the scoping trap message.
 ///
 /// An argument in `aliased`, or a path under one, resolves by the key the loader gave
-/// that spelling: a lock-pinned remote key, or a path under the manifest's directory
-/// or std's, which path arithmetic cannot reach. The input-root check still decides on
+/// that spelling: a lock-pinned remote key, or a path under the manifest's directory,
+/// which path arithmetic cannot reach. The input-root check still decides on
 /// the resolved key. The wasm generation engine mediates its host imports with this
 /// same rule.
 pub fn gen_scoped_path(
     importer_dir: &str,
     allowed: &[String],
     aliased: &[(String, String)],
+    std_root: Option<&str>,
     arg: &str,
 ) -> Result<String, String> {
-    let resolved = match under_alias(aliased, arg) {
-        Some((key, rest)) => crate::loader::normalize_key(&format!("{key}{rest}")),
+    let resolved = match in_std_or_alias(aliased, std_root, arg) {
+        Some(key) => crate::loader::normalize_key(&key),
         None => {
             let joined = if importer_dir.is_empty() {
                 arg.to_string()
@@ -755,13 +769,12 @@ pub fn gen_scoped_path(
             crate::loader::normalize(&joined)
         }
     };
-    let ok = allowed
-        .iter()
-        .any(|root| resolved == *root || resolved.starts_with(&format!("{root}/")));
-    if !ok {
+    let under = |root: &str| resolved == root || resolved.starts_with(&format!("{root}/"));
+    let std = std_root.map(crate::loader::normalize);
+    if !std.is_some_and(|root| under(&root)) && !allowed.iter().any(|root| under(root)) {
         return Err(format!(
             "generator read `{arg}` escapes its declared inputs ({}) \u{2014} a generator may only \
-             read under its constant path arguments",
+             read under its constant path arguments and `std`",
             allowed.join(", ")
         ));
     }
@@ -795,7 +808,13 @@ pub fn gen_module_lit(
     } else {
         format!("{path}.vyrn")
     };
-    let resolved = gen_scoped_path(importer_dir, allowed, aliased, &spec)?;
+    let resolved = gen_scoped_path(
+        importer_dir,
+        allowed,
+        aliased,
+        opts.std_root.as_deref(),
+        &spec,
+    )?;
     if opts.nest.importers.contains(&resolved) {
         return Err(format!(
             "`{}` cannot reflect `{path}`, because `{path}` imports this generator",
@@ -1377,31 +1396,30 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_path_under_an_alias_resolves_by_its_key_and_answers_as_spelled() {
-        let aliased = [("std/kit".to_string(), "/opt/vyrn/std/kit".to_string())];
-        let allowed = ["app/std/kit".to_string(), "/opt/vyrn/std/kit".to_string()];
-        let scoped = |arg: &str| gen_scoped_path("app", &allowed, &aliased, arg);
+    fn a_path_under_std_or_an_alias_resolves_by_its_key_and_answers_as_spelled() {
+        let std = Some("/opt/vyrn/std");
+        let aliased = [("ui".to_string(), "vendor/ui".to_string())];
+        let allowed = ["app/ui".to_string(), "vendor/ui".to_string()];
+        let scoped = |arg: &str| gen_scoped_path("app", &allowed, &aliased, std, arg);
+        let spelled = |project: &str, std: Option<&str>, arg: &str| {
+            app_path(project, &aliased, std, arg, &scoped(arg).unwrap())
+        };
         assert_eq!(scoped("std/kit").unwrap(), "/opt/vyrn/std/kit");
-        let key = scoped("std/kit/Btn.vyx").unwrap();
-        assert_eq!(key, "/opt/vyrn/std/kit/Btn.vyx");
         assert_eq!(
-            app_path("/home/me/app", &aliased, "std/kit/Btn.vyx", &key).unwrap(),
-            "std/kit/Btn.vyx"
+            scoped("std/kit/Btn.vyx").unwrap(),
+            "/opt/vyrn/std/kit/Btn.vyx"
         );
-        for project in ["", "/opt/vyrn"] {
+        for project in ["/home/me/app", "", "/opt/vyrn"] {
             assert_eq!(
-                app_path(project, &aliased, "std/kit/Btn.vyx", &key).unwrap(),
+                spelled(project, std, "std/kit/Btn.vyx").unwrap(),
                 "std/kit/Btn.vyx"
             );
         }
-        let vendored = [("ui".to_string(), "vendor/ui".to_string())];
-        assert_eq!(
-            app_path("", &vendored, "ui/Btn.vyx", "vendor/ui/Btn.vyx").unwrap(),
-            "vendor/ui/Btn.vyx"
-        );
-        assert!(app_path("/home/me/app", &[], "std/kit/Btn.vyx", &key).is_err());
-        assert!(scoped("std/kit/../secret.vyrn").is_err());
-        assert!(scoped("std/kitten").is_err());
+        assert_eq!(spelled("", std, "ui/Btn.vyx").unwrap(), "vendor/ui/Btn.vyx");
+        assert!(spelled("/home/me/app", None, "std/kit/Btn.vyx").is_err());
+        assert!(scoped("std/../secret.vyrn").is_err());
+        assert!(scoped("ui/../secret.vyrn").is_err());
+        assert!(scoped("uikitten").is_err());
     }
 
     /// Two builds of one size written inside the slack differ by their bytes.
