@@ -843,7 +843,15 @@ cannot infer type parameter `{tp}` of `{name}`; no field value determines it, so
 
 ## MatchScrutinee
 
-`{form}` scrutinee must be an Option, Result, or enum, found {sty}
+`{form}` reads an Option, a Result, an enum, an integer, a Bool or a String, found {sty}
+
+[Example](../compiler/vyrn-cli/tests/check/a_literal_match_covers_every_value.vyrn)
+
+## PatternLiteral
+
+the literal {l} never matches a value of type {sty}
+
+[Example](../compiler/vyrn-cli/tests/check/a_literal_match_covers_every_value.vyrn)
 
 ## BlockArmAsValue
 
@@ -3745,10 +3753,28 @@ unknown variable `{name}`
 
 duplicate `{v}` arm
 
-[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_literal_match_covers_every_value.vyrn)
 
 ## MissingVariant
 
 `match` is missing variant `{v}`
 
 [Example](../compiler/vyrn-cli/tests/check/match_an_option.vyrn)
+
+## MissingLiteral
+
+`match` is missing `{v}`
+
+[Example](../compiler/vyrn-cli/tests/check/a_literal_match_covers_every_value.vyrn)
+
+## WildListed
+
+`_` cannot stand for a value that can be listed: write an arm for `{v}`
+
+[Example](../compiler/vyrn-cli/tests/check/a_literal_match_covers_every_value.vyrn)
+
+## MatchOpen
+
+the values of {sty} cannot be listed, so this `match` needs a last arm `_`
+
+[Example](../compiler/vyrn-cli/tests/check/a_literal_match_covers_every_value.vyrn)

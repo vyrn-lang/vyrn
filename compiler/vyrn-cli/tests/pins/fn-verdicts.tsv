@@ -789,6 +789,21 @@ examples/literal_generic_fail.vyrn	main	no, it calls `dbl`, which is not trap-fr
 examples/literal_generic_fail.vyrn	where$p1	yes	yes, emulated Int64
 examples/literal_generic_fail.vyrn	where$c1	no, it calls `panic`	no, its effect set is trap
 examples/literal_generic_fail.vyrn	dbl	no, it keeps a where rule check	no, it is not trap-free
+examples/literalpatterns.vyrn	verb	yes	no, `m` is Method, not an integer, Bool or a read array of one
+examples/literalpatterns.vyrn	count	yes	no, its effect set is alloc
+examples/literalpatterns.vyrn	shape	yes	no, its effect set is alloc
+examples/literalpatterns.vyrn	key	yes	no, its effect set is alloc
+examples/literalpatterns.vyrn	next	yes	no, its effect set is alloc
+examples/literalpatterns.vyrn	orDefault	yes	no, `s` is String, not an integer, Bool or a read array of one
+examples/literalpatterns.vyrn	edge	yes	no, the result is String, not an integer, Bool or a read array of one
+examples/literalpatterns.vyrn	four	yes	no, `o` is Option<Int64>, not an integer, Bool or a read array of one
+examples/literalpatterns.vyrn	main	no, it calls a function value	no, its effect set is alloc, write-output
+examples/literalpatterns.vyrn	where$p"GET"	yes	no, `value` is String, not an integer, Bool or a read array of one
+examples/literalpatterns.vyrn	where$c"GET"	no, it calls `panic`	no, its effect set is trap
+examples/literalpatterns.vyrn	where$p"POST"	yes	no, `value` is String, not an integer, Bool or a read array of one
+examples/literalpatterns.vyrn	where$c"POST"	no, it calls `panic`	no, its effect set is trap
+examples/literalpatterns.vyrn	where$pMethod	yes	no, `value` is String, not an integer, Bool or a read array of one
+examples/literalpatterns.vyrn	where$cMethod	no, it calls `panic`	no, its effect set is trap
 examples/literaltypes.vyrn	asks	yes	no, `m` is Method, not an integer, Bool or a read array of one
 examples/literaltypes.vyrn	count	yes	no, `ms` is Array<Method>, not an integer, Bool or a read array of one
 examples/literaltypes.vyrn	main	no, it calls `derive$jsondec$jsonDecoders$t2f77d86f44f9786a`, which is not trap-free	no, its effect set is alloc, write-output

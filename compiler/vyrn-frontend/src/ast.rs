@@ -1983,6 +1983,23 @@ impl Literal {
         }
     }
 
+    /// Whether a value of the scalar type `base` can equal the literal.
+    pub fn is_of(&self, base: &Type) -> bool {
+        match (self, base) {
+            (Literal::Int(n), Type::Int) => i64::try_from(*n).is_ok(),
+            (Literal::Int(n), Type::IntN { bits, signed }) => {
+                let half = 1i128 << (bits - 1);
+                match signed {
+                    true => (-half..half).contains(n),
+                    false => (0..2 * half).contains(n),
+                }
+            }
+            (Literal::Bool(_), Type::Bool) => true,
+            (Literal::Str(_), t) => t.is_string(),
+            _ => false,
+        }
+    }
+
     pub fn expr(&self) -> Expr {
         match self {
             Literal::Int(n) if *n < 0 => Expr::Unary {
@@ -3548,13 +3565,19 @@ impl MatchArm {
     }
 }
 
-/// A pattern in a `match` arm. Only [`Pattern::Variant`] can be written; a
-/// desugar builds the others.
+/// A pattern in a `match` arm. A source writes [`Pattern::Variant`],
+/// [`Pattern::Literals`] and [`Pattern::Wild`]; a desugar builds the others.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Pattern {
     /// `Circle(r)`, `Empty`, `Some(x)`, `None`, `Ok(x)`, `Err(e)`. The scrutinee
     /// decides what the name means. The slot starts where the name is spelled.
     Variant(String, Vec<Binder>, Id),
+    /// `"GET"`, or `1 | 2`: the values equal to one of the literals. The slot
+    /// starts where the first is spelled.
+    Literals(Vec<Literal>, Id),
+    /// `_`: every value no arm above takes, of a type whose values cannot be
+    /// listed.
+    Wild(Id),
     /// The tag-1 arm: `Some` or `Ok`. The parser's `??` desugar has no types to
     /// choose with, so it builds this and `??` inherits `match`'s drops,
     /// ownership and validation.
@@ -3589,7 +3612,7 @@ impl Pattern {
         match self {
             Pattern::Success(b) | Pattern::Failure(b) => std::slice::from_ref(b),
             Pattern::Variant(_, binds, _) => binds,
-            Pattern::Other => &[],
+            Pattern::Literals(..) | Pattern::Wild(_) | Pattern::Other => &[],
         }
     }
 
@@ -3597,7 +3620,7 @@ impl Pattern {
         match self {
             Pattern::Success(b) | Pattern::Failure(b) => vec![b],
             Pattern::Variant(_, binds, _) => binds.iter_mut().collect(),
-            Pattern::Other => Vec::new(),
+            Pattern::Literals(..) | Pattern::Wild(_) | Pattern::Other => Vec::new(),
         }
     }
 }
@@ -4222,7 +4245,10 @@ impl Numbering {
             } => {
                 self.expr(scrutinee);
                 for a in arms {
-                    if let Pattern::Variant(_, _, at) = &mut a.pattern {
+                    if let Pattern::Variant(_, _, at)
+                    | Pattern::Literals(_, at)
+                    | Pattern::Wild(at) = &mut a.pattern
+                    {
                         self.leaf(at);
                     }
                     self.binders(a.pattern.binders_mut());

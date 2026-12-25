@@ -5981,7 +5981,7 @@ impl<'a> Checker<'a> {
         Some(crate::types::substitute(&f.params.first()?.ty, &solved))
     }
 
-    /// Checks a `match` over a sum type (an `Option`, a `Result` or an enum).
+    /// Checks a `match` over an `Option`, a `Result`, an enum, or a scalar.
     #[allow(clippy::too_many_arguments)]
     fn check_match(
         &self,
@@ -6017,7 +6017,12 @@ impl<'a> Checker<'a> {
             _ => raw_sty.clone(),
         };
         // `base` answers `Enum` for `Option` and `Result` too.
-        let Type::Enum(evs) = self.base(&sty) else {
+        let base = self.base(&sty);
+        if matches!(base, Type::Int | Type::IntN { .. } | Type::Bool) || base.is_string() {
+            let of = |arm: &MatchArm| self.check_literals(&arm.pattern, &sty, &base, line);
+            return self.check_arms(arms, line, scope, expected, fn_ret, stmt_pos, &of);
+        }
+        let Type::Enum(evs) = base else {
             let form = if if_let { "if let" } else { "match" };
             return Err(cerr!(line, MatchScrutinee, form, sty));
         };
@@ -6131,23 +6136,7 @@ impl<'a> Checker<'a> {
         fn_ret: Option<&Type>,
         stmt_pos: bool,
     ) -> Result<Type, Diagnostic> {
-        let mut result: Option<Type> = expected.cloned();
-        for arm in arms {
-            // A desugar's last arm: any remaining variant, no bindings. No
-            // source can write it.
-            if matches!(arm.pattern, Pattern::Other) {
-                let mut inner = scope.clone();
-                match &arm.body {
-                    ArmBody::Expr(e) => {
-                        let bty = self.expr(e, &inner, result.as_ref(), fn_ret)?;
-                        self.unify_arm(&mut result, expected, bty, line, "`match` arms")?;
-                    }
-                    ArmBody::Block(b) => {
-                        self.arm_block(b, stmt_pos, line, &mut inner, fn_ret)?;
-                    }
-                }
-                continue;
-            }
+        let of = |arm: &MatchArm| {
             let (vname, bind, at) = match &arm.pattern {
                 Pattern::Variant(n, b, at) => (n.clone(), b.clone(), at.start()),
                 // The `??` desugar's patterns name a tag of an
@@ -6159,20 +6148,20 @@ impl<'a> Checker<'a> {
                 {
                     let at = usize::from(matches!(arm.pattern, Pattern::Success(_)));
                     let v = &evs[at];
-                    (
-                        v.name.clone(),
-                        if v.payload.is_empty() {
-                            Vec::new()
-                        } else {
-                            vec![b.clone()]
-                        },
-                        (0, 0),
-                    )
+                    let bind = match v.payload.is_empty() {
+                        true => Vec::new(),
+                        false => vec![b.clone()],
+                    };
+                    (v.name.clone(), bind, (0, 0))
                 }
                 Pattern::Success(_) | Pattern::Failure(_) => {
                     return Err(cerr!(line, DefaultOperand, sty))
                 }
-                Pattern::Other => unreachable!("the default arm is checked above the match"),
+                Pattern::Literals(ls, _) => {
+                    return Err(cerr!(line, PatternLiteral, l = ls[0].to_string(), sty))
+                }
+                // Whether `_` may stand here is the core's rule too.
+                Pattern::Wild(_) | Pattern::Other => return Ok(Vec::new()),
             };
             let Some(ev) = evs.iter().find(|v| v.name == vname) else {
                 return Err(self.not_a_variant(&vname, sty, evs, line, at));
@@ -6186,11 +6175,65 @@ impl<'a> Checker<'a> {
                     got = bind.len()
                 ));
             }
+            Ok(bind.into_iter().zip(ev.payload.iter().cloned()).collect())
+        };
+        self.check_arms(arms, line, scope, expected, fn_ret, stmt_pos, &of)
+    }
+
+    /// Checks the pattern of an arm over `sty`, whose base is the scalar
+    /// `base`: each literal is a value of `sty`.
+    fn check_literals(
+        &self,
+        p: &Pattern,
+        sty: &Type,
+        base: &Type,
+        line: usize,
+    ) -> Result<Vec<(Binder, Type)>, Diagnostic> {
+        let decl = match sty {
+            Type::Named(n) => self.decl(n),
+            _ => None,
+        };
+        let refused = |l: &&Literal| {
+            let rule = decl.and_then(|d| crate::validate::constant_verdict(&l.expr(), d));
+            !l.is_of(base) || rule.is_some_and(|(holds, _)| !holds)
+        };
+        match p {
+            Pattern::Literals(ls, at) => match ls.iter().find(refused) {
+                Some(l) => {
+                    let (at, col) = at.start();
+                    let at = if at == 0 { line } else { at };
+                    let d = cerr!(at, PatternLiteral, l = l.to_string(), sty);
+                    Err(d.at(col, col))
+                }
+                None => Ok(Vec::new()),
+            },
+            Pattern::Variant(v, _, at) => Err(self.not_a_variant(v, sty, &[], line, at.start())),
+            Pattern::Success(_) | Pattern::Failure(_) => Err(cerr!(line, DefaultOperand, sty)),
+            Pattern::Wild(_) | Pattern::Other => Ok(Vec::new()),
+        }
+    }
+
+    /// Checks the arms of a `match` and joins their types. `of` checks an
+    /// arm's pattern and answers its binders, each with its type.
+    #[allow(clippy::too_many_arguments)]
+    fn check_arms(
+        &self,
+        arms: &[MatchArm],
+        line: usize,
+        scope: &Scope,
+        expected: Option<&Type>,
+        fn_ret: Option<&Type>,
+        stmt_pos: bool,
+        of: &dyn Fn(&MatchArm) -> Result<Vec<(Binder, Type)>, Diagnostic>,
+    ) -> Result<Type, Diagnostic> {
+        let mut result: Option<Type> = expected.cloned();
+        for arm in arms {
+            let bind = of(arm)?;
             let mut inner = scope.clone();
             if !bind.is_empty() {
                 inner.push(HashMap::new());
-                for (b, pty) in bind.iter().zip(&ev.payload) {
-                    self.bind_payload(&mut inner, b, pty.clone())?;
+                for (b, ty) in bind {
+                    self.bind_payload(&mut inner, &b, ty)?;
                 }
             }
             if !arm.alias.is_empty() {

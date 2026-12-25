@@ -594,7 +594,8 @@ rules! {
         "`?` propagates a failure of `Unit`, which has no value to hand on, but \
         the function returns {ret}, whose failure carries one";
     MatchScrutinee { form, sty }
-        "`{form}` scrutinee must be an Option, Result, or enum, found {sty}";
+        "`{form}` reads an Option, a Result, an enum, an integer, a Bool or a String, found {sty}";
+    PatternLiteral { l, sty } "the literal {l} never matches a value of type {sty}";
     BlockArmAsValue {}
         "a `match` used as a value has single-expression arms; a block arm needs statement position";
     BlockArmOutsideFn {} "a block arm needs a function body around it";
@@ -1773,4 +1774,8 @@ rules! {
     ShrinkNeedsArray { op, t } "`{op}` needs an `Array<T>`, found {t}";
     DuplicateArm { v } "duplicate `{v}` arm";
     MissingVariant { v } "`match` is missing variant `{v}`";
+    MissingLiteral { v } "`match` is missing `{v}`";
+    WildListed { v } "`_` cannot stand for a value that can be listed: write an arm for `{v}`";
+    MatchOpen { sty }
+        "the values of {sty} cannot be listed, so this `match` needs a last arm `_`";
 }

@@ -3779,24 +3779,25 @@ impl Recognizer<'_> {
             return me.refuse((me.here().0, me.here().1), |me| rule!(NestingTooDeep, max = "1024"));
         }
         me.depth += 1;
-        let hit = ({
-            let p0 = me.save();
-            (me._ident()?
-                && ({ loop { let p = me.cur; if !({
+        let hit = me._literal()?
+            || ({
                 let p0 = me.save();
-                (me.eat(&Tok::Dot)
-                    && (me._ident()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
+                (me._ident()?
+                    && ({ loop { let p = me.cur; if !({
+                    let p0 = me.save();
+                    (me.eat(&Tok::Dot)
+                        && (me._ident()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
+                    || { me.back(p0); false }
+                }) || me.cur == p { break; } } true })
+                    && ({ let _ = ({
+                    let p0 = me.save();
+                    (me.eat(&Tok::LParen)
+                        && (({ loop { let p = me.cur; if matches!(me.peek(), Tok::RParen) { break; } if !me._pattern()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } if !me.eat(&Tok::Comma) || me.cur == p { break; } } true }) || (me.committed(p0) && me.expected("\"\"")?))
+                        && (me.eat(&Tok::RParen) || (me.committed(p0) && me.expected("RParen")?)))
+                    || { me.back(p0); false }
+                }); true }))
                 || { me.back(p0); false }
-            }) || me.cur == p { break; } } true })
-                && ({ let _ = ({
-                let p0 = me.save();
-                (me.eat(&Tok::LParen)
-                    && (({ loop { let p = me.cur; if matches!(me.peek(), Tok::RParen) { break; } if !me._pattern()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } if !me.eat(&Tok::Comma) || me.cur == p { break; } } true }) || (me.committed(p0) && me.expected("\"\"")?))
-                    && (me.eat(&Tok::RParen) || (me.committed(p0) && me.expected("RParen")?)))
-                || { me.back(p0); false }
-            }); true }))
-            || { me.back(p0); false }
-        });
+            });
         me.depth -= 1;
         Ok(hit)
     }
