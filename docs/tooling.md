@@ -78,8 +78,8 @@ count, groups) -> ran` (compiler.md, "A kernel called from a program"). `vyrn
 run` and a native binary run the kernel through the machine's Vulkan driver, on
 a discrete GPU first. `VYRN_GPU=off` uses none, and `VYRN_GPU=<part of a name>`
 picks the device with that name, a software one included. `VYRN_GPU_LOG=1`
-prints a line per kernel on stderr: the device, and whether it ran. The CPU
-computes what no device ran.
+prints a line per kernel on stderr: the device, and whether it ran. The first
+is the kernel `Gpu.open()` tries.
 
 The clock is logical. `sleep(ms)` is due `ms` after the deadline of the wake
 the program runs in: 0 at the start, and in `serve`, `dev` and a page's call

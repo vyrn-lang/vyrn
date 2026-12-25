@@ -127,6 +127,7 @@ pub fn called(
     erased: &Erased,
     targets: &[Target],
     returns: &Type,
+    floats: bool,
 ) -> Result<Vec<u8>, String> {
     let body = match targets {
         [Target::Lambda(name, ..) | Target::Fn(name)] => world.body_of(name),
@@ -137,6 +138,7 @@ pub fn called(
     };
     let mut m = Emitter::new(program, world, erased);
     m.fails = true;
+    m.floats = floats;
     m.returns = body.id.map(|id| (id, returns));
     let declared =
         (body.id.and_then(|id| program.functions.get(id.index()))).filter(|f| f.name == *body.name);
@@ -152,11 +154,14 @@ pub fn called(
 /// of such a program emits it.
 pub fn calls(program: &Program) -> bool {
     let runs = program.functions.iter().any(|f| f.name == *"main");
-    runs && program.intrinsics().iter().any(|f| f.name == *LANES)
+    let lanes = |f: &Function| {
+        matches!(
+            vyrn_frontend::prelude::intrinsic_op(&f.name).map(|o| &o.spec),
+            Some(vyrn_frontend::prelude::Spec::Kernels(_))
+        )
+    };
+    runs && program.intrinsics().iter().any(lanes)
 }
-
-/// The intrinsic of `std/gpu` that runs a kernel.
-pub const LANES: &str = "runLanes";
 
 /// The SPIR-V numbers this module writes, from the specification's tables.
 mod spv {
@@ -602,6 +607,8 @@ struct Emitter<'p> {
     returns: Option<(FnId, &'p Type)>,
     /// Whether the entry point has a slot for a failed check.
     fails: bool,
+    /// Whether a kernel may compute `Float32`.
+    floats: bool,
     /// The functions being read, the outermost first: each one's row, name and current line.
     path: Vec<(FnId, String, usize)>,
     out: Sections,
@@ -613,6 +620,9 @@ impl<'p> Emitter<'p> {
         match Num::of(&ty) {
             Some(n) => Ok(Scalar::Int(n)),
             None if ty == Type::Bool => Ok(Scalar::Bool),
+            None if ty == Type::Float32 && !self.floats => {
+                Err("a `Float32`, which only a GPU that promises the CPU's results computes".into())
+            }
             None if ty == Type::Float32 => Ok(Scalar::Float32),
             None => Err(format!("a `{written}`, which no kernel holds")),
         }
@@ -679,6 +689,7 @@ impl<'p> Emitter<'p> {
             erased,
             returns: None,
             fails: false,
+            floats: true,
             path: Vec::new(),
             out: Sections::default(),
         }

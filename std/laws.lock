@@ -121,7 +121,7 @@ fs	listDir
 fs	listDirKinds
 gpu	hostLanes
 gpu	runLanes
-gpu	gpuFill
+gpu	runFloatLanes
 grammar.editor	vyrnCheckGrammar
 grammar.editor	vyrnDefinitionGrammar
 grammar.editor	vyrnHoverGrammar

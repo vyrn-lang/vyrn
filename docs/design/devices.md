@@ -1,14 +1,14 @@
 # Devices: a GPU, an NPU or CPU threads as a value
 
-Decided by Max on 2026-12-25. Checked against `gpu-kernel-calls` at 581b8af2 on
-the same day. Built so far: one Vulkan host, `gpuFill` and its compiler half.
-`Kernels` on `Gpu` and `Cpu.threads()` comes next. Everything under "Not built"
-waits for a program that needs it and a measurement.
+Decided by Max on 2026-12-25. Built so far: one Vulkan host, and `Kernels` with
+`fill` on `Gpu`, `FloatGpu` and `Cpu.threads()` (`std/kernels`, `std/gpu`). `map`
+and `reduce` wait for a measurement of `fill`. Everything under "Not built" waits
+for a program that needs it and a measurement.
 
 ## A device is a value, and a protocol is what it can do
 
 ```vyrn
-protocol Kernels { fill, map, reduce }      // Gpu, Cpu.threads()
+protocol Kernels { fill, map, reduce }      // Gpu, FloatGpu, Cpu.threads()
 protocol Tensors { matmul, conv, .. }       // Npu, Gpu, Cpu
 protocol Digest  { sha256, .. }             // a hashing ASIC, Cpu
 
@@ -40,7 +40,10 @@ time holds a function to the rules of every device it may be.
 A type gives one result on every device. `Int64` and narrower integers do so on
 Vulkan. `Float32` does where the driver promises to keep subnormals and signed
 zeros and to round to nearest even, and only such a GPU runs a kernel of it.
-`--native-float` gives that up for a build. A reduction has a fixed order, or a
+`--native-float` gives that up for a build. A GPU may run integers exactly and
+not `Float32`, so there are two to open: `FloatGpu.open()` is `None` where the
+driver does not promise it, and a `Float32` kernel on a `Gpu` is refused by
+`vyrn check` (proposed, open to Max). A reduction has a fixed order, or a
 reduction of floats is refused until it has one. Precision is the element's
 type, `Tensor<Float16>`, and nothing converts down unasked.
 
@@ -70,8 +73,6 @@ a lambda:
 - A record as an element. A kernel holds integers, `Bool`, `Float32` and `read`
   arrays of them, and `vyrn check` refuses any other function by its calls and
   line.
-- How a program learns that a GPU runs its integer kernels and not its `Float32`
-  ones, before the first call and not silently.
 
 ## Not built
 

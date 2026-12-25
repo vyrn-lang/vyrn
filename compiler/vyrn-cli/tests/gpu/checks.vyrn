@@ -1,6 +1,7 @@
 import { print } from "std/io"
 import { panic } from "std/assert"
-import { gpuFill } from "std/gpu"
+import { Gpu } from "std/gpu"
+import { Cpu, Kernels } from "std/kernels"
 
 /// No fact proves the index, the divisor or the shift, so each keeps its check.
 fn at(xs: read Array<Int64>, by: read Array<Int8>, i: Int64) -> Int64 {
@@ -28,13 +29,14 @@ fn sum(xs: read Array<Int64>, by: read Array<Int8>, i: Int64) -> Int64 {
 }
 
 fn main() -> Int64 {
+    let dev = Gpu.open() ?? Cpu.threads()
     let xs: Array<Int64> = [7, -9223372036854775807, 12, 40, -3]
     let by: Array<Int8> = [3, -1, 5]
-    for x in gpuFill(60, i -> sum(xs, by, i)) {
+    for x in dev.fill(60, i -> sum(xs, by, i)) {
         print("\{x}")
     }
     // The last lane shifts by 70.
-    for x in gpuFill(68, i -> sum(xs, by, i)) {
+    for x in dev.fill(68, i -> sum(xs, by, i)) {
         print("\{x}")
     }
     return 0

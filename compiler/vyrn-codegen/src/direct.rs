@@ -13510,7 +13510,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 Some(Spec::HostWait(ret)) => Ok(ret.clone()),
                 Some(Spec::Resumes) => Ok(INT32),
                 Some(Spec::Joins) => Ok(Type::string()),
-                Some(Spec::Tasks | Spec::Blocks | Spec::Kernels) => at
+                Some(Spec::Tasks | Spec::Blocks | Spec::Kernels(_)) => at
                     .clone()
                     .ok_or_else(|| defect("a block the checker did not type", line)),
                 Some(Spec::Logs) if callee == "logger" => Ok(Type::Logger),
@@ -13867,11 +13867,13 @@ impl<'a, 'p> Fn_<'a, 'p> {
     }
 
     /// `std/gpu`'s `runLanes(n, f)`: an `Array` with room for `n` results, filled by a GPU's
-    /// lanes 0 to `n` of `f`, or empty where none ran them or a lane failed a check. `f`'s captures follow `n` in `args`.
+    /// lanes 0 to `n` of `f`, or empty where none ran them or a lane failed a check. `f`'s
+    /// captures follow `n` in `args`, and it computes `Float32` only where `floats` lets it.
     fn run_lanes(
         &mut self,
         m: &mut Log,
         b: &mut Frame,
+        floats: bool,
         targets: &[Target],
         args: &[(Val, Capability)],
         ret: Option<&Type>,
@@ -13896,7 +13898,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             .ins(&Instruction::LocalGet(n))
             .ins(&Instruction::I64Store(at(arr_cap())));
         let cx = self.cx;
-        let code = crate::spirv::called(cx.program, &cx.world, &cx.erased, targets, &of)?;
+        let code = crate::spirv::called(cx.program, &cx.world, &cx.erased, targets, &of, floats)?;
         b.ins(&Instruction::LocalGet(out));
         // The host's contract ([`crate::spirv`]): the slots, the results, then each array. The
         // first lane is 0, and no lane has failed.
@@ -14237,7 +14239,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
             Some(Spec::HostWait(_)) => return self.host_wait(m, b, callee, args, line),
             Some(Spec::Tasks) => return self.task_op(m, b, callee, args, hint, line),
             Some(Spec::Blocks) => return self.block_op(m, b, callee, args, ret, hint, line),
-            Some(Spec::Kernels) => return self.run_lanes(m, b, targets, args, ret, line),
+            Some(Spec::Kernels(floats)) => {
+                return self.run_lanes(m, b, *floats, targets, args, ret, line)
+            }
             Some(Spec::Joins) => return self.str_join(m, b, args, line),
             // The step of a task the run queue resumes: a call of the root dispatcher.
             Some(Spec::Resumes) => {
@@ -17124,7 +17128,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                                 .is_some_and(|t| matches!(self.cx.repr(t, 0), Ok(Repr::Agg(_)))),
                             // `taskTake` and `blockMoved` of a layout copy it into the
                             // destination.
-                            Some(Spec::Tasks | Spec::Blocks | Spec::Kernels) => ret
+                            Some(Spec::Tasks | Spec::Blocks | Spec::Kernels(_)) => ret
                                 .as_ref()
                                 .is_some_and(|t| matches!(self.cx.repr(t, 0), Ok(Repr::Agg(_)))),
                             // `x.copy()` of a layout: [`Fn_::copy_stack`] builds
@@ -17431,7 +17435,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 | Spec::Joins
                 | Spec::Tasks
                 | Spec::Blocks
-                | Spec::Kernels
+                | Spec::Kernels(_)
                 | Spec::Logs
                 | Spec::Traps,
             ) => true,

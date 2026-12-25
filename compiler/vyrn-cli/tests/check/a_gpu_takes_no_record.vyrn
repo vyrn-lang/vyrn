@@ -1,4 +1,5 @@
-import { gpuFill } from "std/gpu"
+import { Gpu } from "std/gpu"
+import { Cpu, Kernels } from "std/kernels"
 
 type Point = { x: Int64 }
 
@@ -7,5 +8,6 @@ fn point(i: Int64) -> Point {
 }
 
 fn main() -> Int64 {
-    return gpuFill(3, point).length
+    let dev = Gpu.open() ?? Cpu.threads()
+    return dev.fill(3, point).length
 }

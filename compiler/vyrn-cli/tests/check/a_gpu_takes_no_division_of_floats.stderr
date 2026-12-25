@@ -1,1 +1,1 @@
-error: a GPU cannot run the lambda of line 13: it calls `scaled` at line 13, which calls `half` at line 9, which has a division of `Float32`, which a GPU rounds in its own way, at line 4
+error: a GPU cannot run the lambda of line 15: it calls `scaled` at line 15, which calls `half` at line 10, which has a division of `Float32`, which a GPU rounds in its own way, at line 5

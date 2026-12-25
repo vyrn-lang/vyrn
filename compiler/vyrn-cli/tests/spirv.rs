@@ -414,9 +414,9 @@ fn each_kernel_gives_on_every_device_what_the_cpu_gives() {
 }
 
 /// Each program under `tests/gpu/` prints the same on every device, natively and under `vyrn run`,
-/// as with no GPU. The log counts the kernels a device ran, so a silent fall back to the CPU
-/// fails here. A kernel of `Float32` is left to the CPU where the device does not promise the
-/// CPU's results, and `--native-float` runs it there.
+/// as with no GPU. The log names the kernel that opens the device, then each fill, so a fill that
+/// ran on the CPU in silence fails here. `FloatGpu.open()` is `None` where the device does not
+/// promise the CPU's results, and `--native-float` opens it there.
 #[test]
 #[ignore = "needs a Vulkan driver and clang (scripts/ci/spirv.sh)"]
 fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
@@ -434,13 +434,13 @@ fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
     };
     let devices = gpu::devices();
     assert!(!devices.is_empty(), "no Vulkan device");
-    // `checks` ends at the check its last kernel fails.
+    // Each with its fills. `checks` ends at the check its last kernel fails.
     let programs = [
-        ("fills.vyrn", false, ""),
-        ("floats.vyrn", true, ""),
-        ("checks.vyrn", false, "error: "),
+        ("fills.vyrn", 5, false, ""),
+        ("floats.vyrn", 1, true, ""),
+        ("checks.vyrn", 2, false, "error: "),
     ];
-    for (name, floats, says) in programs {
+    for (name, fills, floats, says) in programs {
         let src = tests.join(name);
         let built = |flags: &[&str]| {
             let exe = dir.join(format!("{name}-{}", flags.len()));
@@ -452,8 +452,8 @@ fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
             exe
         };
         let (exe, any) = (built(&[]), built(&["--native-float"]));
-        let (cpu, ran, kernels) = run(vyrn().arg("run").arg(&src), "off");
-        assert!(ran == 0 && kernels > 0, "{name}");
+        let (cpu, ran, tried) = run(vyrn().arg("run").arg(&src), "off");
+        assert_eq!((ran, tried), (0, 1), "{name}");
         assert!(cpu.1.starts_with(says), "{name}: {}", cpu.1);
         assert_eq!(cpu.1.is_empty(), says.is_empty(), "{name}: {}", cpu.1);
         for (gpu, promises) in &devices {
@@ -463,15 +463,17 @@ fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
                     round_to_even: 1,
                     signed_zero_inf_nan: 1,
                 };
-            let left = if floats && !exact { 0 } else { kernels };
-            let want = (cpu.clone(), left, kernels);
+            let all = (cpu.clone(), 1 + fills, 1 + fills);
+            let want = match floats && !exact {
+                true => (cpu.clone(), 0, 1),
+                false => all.clone(),
+            };
             assert_eq!(
                 run(vyrn().arg("run").arg(&src), gpu),
                 want,
                 "{name} on {gpu}"
             );
             assert_eq!(run(&mut Command::new(&exe), gpu), want, "{name} on {gpu}");
-            let all = (cpu.clone(), kernels, kernels);
             assert_eq!(run(&mut Command::new(&any), gpu), all, "{name} on {gpu}");
         }
     }

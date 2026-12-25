@@ -892,21 +892,24 @@ program that computes no `Float32` asks for nothing.
 
 ### A kernel called from a program
 
-`std/gpu`'s `gpuFill(n, f)` calls the intrinsic `runLanes(n, f)`, and each `f`
-gives an instance of its own. The emitter writes that function as a module of
+`fill(n, f)` on a `std/gpu` device calls the intrinsic `runLanes(n, f)`, or
+`runFloatLanes` where the device may compute `Float32`, and each `f` gives an
+instance of its own. The emitter writes that function as a module of
 one kernel into the data segment (`spirv::called`). The captures come before the
 lane, as a lambda's lifted function takes them. The program calls the import
 `vyrn_gpu.hostLanes(code, size, spans, count, groups)` with the address and the
-length of each binding. The host answers 1 where a device ran it. On 0,
-`runLanes` answers an empty array and `gpuFill` computes each element on the CPU.
+length of each binding. The host answers 1 where a device ran it. On 0 the
+intrinsic answers an empty array. `Gpu.open()` and `FloatGpu.open()` run a kernel
+of one lane and answer `None` on it, so a program knows before its first fill.
 
 A kernel holds the checks no pass proved: an index, a divisor, a shift, a
 `where` clause and a `panic`. A lane that fails one leaves every function it is
-in, writes no result and sets the last slot. `runLanes` then answers an empty
-array too, and the CPU runs the lanes in order, so the first that fails prints
-its message there. What is left is refused by `spirv::called`: a value that is no
-integer, `Bool`, `Float32` or `read` array of one, and an operation a GPU rounds
-in its own way. Only the emitter knows which function a call hands on, so
+in, writes no result and sets the last slot. The intrinsic then answers an empty
+array too, and `fill` runs the lanes in order on the CPU, so the first that fails
+prints its message there. Where none fails, the device was lost, and `fill`
+panics with that. What is left is refused by `spirv::called`: a value that is no
+integer, `Bool`, `Float32` or `read` array of one, a `Float32` in `runLanes`, and
+an operation a GPU rounds in its own way. Only the emitter knows which function a call hands on, so
 `vyrn check` emits a program with a `main` that uses `std/gpu`. A library with
 none and the editor show no such refusal.
 
