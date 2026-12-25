@@ -97,13 +97,8 @@ fn every_example_agrees_between_the_wasm2c_route_and_the_wasm_engine() {
 
         let module = exe.with_extension("wasm");
         let mut wasm_cmd = Command::new(&wasmtime);
-        wasm_cmd.arg("run").arg("--dir").arg(".");
-        wasm_cmd
-            .arg("--env")
-            .arg(format!("VYRN_FIXED_TIME={FIXED_TIME}"));
-        wasm_cmd
-            .arg("--env")
-            .arg(format!("VYRN_FIXED_SEED={FIXED_SEED}"));
+        // The guest sees the environment the native binary does, fixed clock and seed included.
+        wasm_cmd.args(["run", "--dir", ".", "-S", "inherit-env"]);
         wasm_cmd.arg(&module);
         wasm_cmd.args(&prog_args);
         let w = run_io(wasm_cmd, &dir, &stdin_fixture);
