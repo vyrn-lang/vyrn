@@ -6092,6 +6092,7 @@ impl<'a> Checker<'a> {
             _ => (line, 0),
         };
         let sp = self.spellings;
+        let vname = sp.written(vname);
         let hidden = (evs.iter()).find_map(|v| sp.decls.get(&v.name).filter(|(w, _)| w == vname));
         let enum_name = match sty {
             Type::App(Head::Decl(n), _) | Type::Named(n) => Some(n),
@@ -6101,7 +6102,10 @@ impl<'a> Checker<'a> {
             (Some((_, m)), Some(n)) => {
                 let here = self.frame.borrow().here.clone();
                 let module = sp.import_path(here.as_deref().unwrap_or(&sp.root), m);
-                cerr!(line, VariantNotImported, vname, ty = sp.written(n), module)
+                match crate::types::is_union(sty, self) {
+                    true => cerr!(line, MemberOfAnotherModule, vname, sty, module),
+                    false => cerr!(line, VariantNotImported, vname, ty = sp.written(n), module),
+                }
             }
             _ => cerr!(line, NotAVariant, vname = DeclName(vname), sty),
         };

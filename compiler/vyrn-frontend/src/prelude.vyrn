@@ -38,14 +38,6 @@ type Issue = { key: String, path: String, message: String }
 
 type Validation<T> = enum { Valid(T), Invalid(Array<Issue>) }
 
-// Persistence outcome: the three honest results of `load`ing a
-// typed value from a file - the file is absent (`Missing`), present but not
-// decodable (`Corrupt` with the accumulated `Issue`s), or decoded (`Loaded`).
-// A missing file is deliberately NOT the same as a corrupt one. Injected like
-// `Validation` so `load(TypeName, path)` (a call-site desugar) can name its
-// variants without an import.
-type LoadResult<T> = enum { Missing, Corrupt(Array<Issue>), Loaded(T) }
-
 // `Schema` (type reflection): the extractable shape of a validated type,
 // produced by `schemaOf(TypeName)` - its name, base spelling, `///` doc,
 // and everything its `where` predicate implies (numeric bounds, multipleOf,
@@ -250,8 +242,10 @@ type TypeMember = { name: String, args: Array<Int64> }
 type TypeArg = { roots: Array<Int64>, nodes: Array<TypeArgNode> }
 
 // One node of a `TypeArg`: its shape, and its type as `Code`, which the
-// generator splices. Only generation makes or reads one.
-type TypeArgNode = { shape: TypeNode, code: Code }
+// generator splices. An `enum` node's `ctors[i]` builds and matches the variant
+// `shape.members[i]`, whose `name` is the wire's. Only generation makes or reads
+// one.
+type TypeArgNode = { shape: TypeNode, code: Code, ctors: Array<Code> }
 
 // One coloured run of `codeRuns`: a byte range of its source and the stylesheet
 // class that colours it.

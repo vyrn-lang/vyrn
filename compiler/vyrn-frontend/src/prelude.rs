@@ -2810,7 +2810,6 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                 "Template",
                 "Issue",
                 "Validation",
-                "LoadResult",
                 "Schema",
                 "Origin",
                 "ParamInfo",

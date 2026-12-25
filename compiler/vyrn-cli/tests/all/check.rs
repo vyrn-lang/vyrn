@@ -1,8 +1,9 @@
 //! Every `tests/check/<name>.vyrn` is a program, and `<name>.stderr` beside it
 //! holds what `vyrn check <name>.vyrn` prints, run from `tests/check/`. A
 //! program with no `.stderr`, or an empty one, is accepted: exit 0 and nothing
-//! printed. Any other program is refused: a nonzero exit and exactly the bytes
-//! of its `.stderr`.
+//! printed. One whose `.stderr` holds only warnings is accepted too: exit 0 and
+//! exactly those bytes. Any other program is refused: a nonzero exit and
+//! exactly the bytes of its `.stderr`.
 //!
 //! Add a test by adding the two files. `VYRN_PIN=write` writes every `.stderr`
 //! from the run and deletes the ones an accepted program leaves empty.
@@ -38,16 +39,13 @@ fn verdict(name: &str, write: bool) -> Option<String> {
     }
     let want = std::fs::read(&file).map(|b| norm(&b)).unwrap_or_default();
     let code = out.status.code();
-    if got == want && out.status.success() == want.is_empty() {
+    let refused = want.lines().any(|l| !l.contains(": warning: "));
+    if got == want && out.status.success() != refused {
         return None;
     }
     Some(format!(
         "{name}: exit {code:?}, and the program is {}\n{}",
-        if want.is_empty() {
-            "accepted"
-        } else {
-            "refused"
-        },
+        if refused { "refused" } else { "accepted" },
         first_diff("stderr", "recorded", &want, "run", &got).unwrap_or_default()
     ))
 }

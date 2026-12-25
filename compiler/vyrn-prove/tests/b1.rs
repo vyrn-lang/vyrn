@@ -137,6 +137,7 @@ fn a_false_statement_leaves_the_zero_case_open() {
     let Err(Unsolved {
         goal: Some(goal),
         reason,
+        ..
     }) = prove(&mut env, ty, &script(), &laws, None)
     else {
         panic!("a false statement has no proof");

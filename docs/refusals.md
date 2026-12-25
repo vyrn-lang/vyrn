@@ -877,6 +877,10 @@ a block arm needs a function body around it
 
 [Example](../compiler/vyrn-cli/tests/refusals/r100_a_variant_of_an_enum_the_module_does_not_import.vyrn)
 
+## MemberOfAnotherModule
+
+the `{vname}` this module names is not the one {sty} holds, which "{module}" declares: name that one, `import {{ {vname} as .. }} from "{module}"`
+
 ## PatternUnbound
 
 each side of `|` binds the same names: this one does not bind `{name}`, or the first does not
@@ -1525,6 +1529,24 @@ the `where` clause of parameter `{param}` reads `{name}`, a `{cap}` parameter th
 
 [Example](../compiler/vyrn-cli/tests/refusals/r54_a_clause_names_a_consume_parameter.vyrn)
 
+## ClausesClash
+
+no call of `{name}` passes its `where` clauses: {why}
+
+[Example](../compiler/vyrn-cli/tests/check/clauses_that_contradict_each_other_are_warned_of.vyrn)
+
+## ResultClash
+
+no return of `{name}` passes its result clause: {why}
+
+[Example](../compiler/vyrn-cli/tests/check/clauses_that_contradict_each_other_are_warned_of.vyrn)
+
+## TypeClash
+
+no value passes the `where` clause of `{name}`: {why}
+
+[Example](../compiler/vyrn-cli/tests/check/clauses_that_contradict_each_other_are_warned_of.vyrn)
+
 ## ClauseEntry
 
 `{name}` may not carry a `where` clause on a parameter: {why}
@@ -1999,10 +2021,6 @@ extern fn `{func}` parameter `{param}` may not be `consume`: the caller across t
 
 [Example](../compiler/vyrn-cli/tests/check/a_moved_builtin_names_the_module_it_moved_to_4.vyrn)
 
-## GoneDesugared
-
-`{name}` is `{module}`'s, and `{sugar}` writes through it: add `import {{ {name} }} from "{module}"`
-
 ## NeedsShow
 
 `{shown}` needs a number, Bool, or String, found {found}
@@ -2149,6 +2167,12 @@ theorem `{name}` is not proved: {why}
 the proof of `{name}` does not hold: {why}
 
 [Example](../compiler/vyrn-cli/tests/refusals/r301_bounds_needs_a_bound_on_each_factor.vyrn)
+
+## ProofEmpty
+
+this `proof` block holds no case, so it proves nothing: write `case result => omega` for the result clause, or delete the block
+
+[Example](../compiler/vyrn-cli/tests/check/a_proof_block_holds_a_case.vyrn)
 
 ## ResultFalse
 
@@ -2789,6 +2813,8 @@ import alias `{local}` clashes with a top-level declaration of the same name in 
 ## ImportedUnderAlias
 
 `{orig}` is not in scope: it was imported as `{local}`; use that name (or import `{orig}` too)
+
+[Example](../compiler/vyrn-cli/tests/check/a_theorem_names_no_function_its_imports_hide.vyrn)
 
 ## NamespaceNoMember
 

@@ -696,7 +696,15 @@ impl Recognizer<'_> {
             ((matches!(me.peek(), Tok::Ident(w) if w == "proof") && matches!(me.ahead(1), Tok::LBrace))
                 && (me.word("proof") || (me.committed(p0) && me.expected("\"proof\"")?))
                 && (me.eat(&Tok::LBrace) || (me.committed(p0) && me.expected("LBrace")?))
-                && (({ loop { if matches!(me.peek(), Tok::RBrace) { break; } let p = me.cur; if !me._p_case()? { me.expected("\"case\"")?; } if me.cur == p { break; } } true }) || (me.committed(p0) && me.expected("\"\"")?))
+                && ((
+                ({
+                    let p0 = me.save();
+                    (matches!(me.peek(), Tok::RBrace)
+                        && (me.refuse((me.here().0, me.here().1), |me| rule!(ProofEmpty))? || (me.committed(p0) && me.refuse((me.here().0, me.here().1), |me| rule!(ProofEmpty))?)))
+                    || { me.back(p0); false }
+                })
+                || ({ loop { if matches!(me.peek(), Tok::RBrace) { break; } let p = me.cur; if !me._p_case()? { me.expected("\"case\"")?; } if me.cur == p { break; } } true })
+            ) || (me.committed(p0) && me.expected("\"\"")?))
                 && (me.eat(&Tok::RBrace) || (me.committed(p0) && me.expected("RBrace")?)))
             || { me.back(p0); false }
         });

@@ -606,6 +606,9 @@ rules! {
     VariantNotImported { vname, ty, module }
         "`{vname}` is a variant of `{ty}`, which this module does not import: \
         add `import {{ {ty} }} from \"{module}\"`";
+    MemberOfAnotherModule { vname, sty, module }
+        "the `{vname}` this module names is not the one {sty} holds, which \"{module}\" \
+        declares: name that one, `import {{ {vname} as .. }} from \"{module}\"`";
     PatternUnbound { name }
         "each side of `|` binds the same names: this one does not bind `{name}`, or the \
         first does not";
@@ -858,6 +861,12 @@ rules! {
     ClauseChanges { param, name, cap }
         "the `where` clause of parameter `{param}` reads `{name}`, a `{cap}` \
         parameter the body may change";
+    ClausesClash { name, why }
+        "no call of `{name}` passes its `where` clauses: {why}";
+    ResultClash { name, why }
+        "no return of `{name}` passes its result clause: {why}";
+    TypeClash { name, why }
+        "no value passes the `where` clause of `{name}`: {why}";
     ClauseEntry { name, why }
         "`{name}` may not carry a `where` clause on a parameter: {why}";
     OrderField { order, field, elem }
@@ -1079,9 +1088,6 @@ rules! {
         fix "take `{param}: String` and store `{param}.copy()`";
     GoneModule { name, module }
         "`{name}` is `{module}`'s: add `import {{ {name} }} from \"{module}\"`";
-    GoneDesugared { name, module, sugar }
-        "`{name}` is `{module}`'s, and `{sugar}` writes through it: add \
-        `import {{ {name} }} from \"{module}\"`";
     NeedsShow { shown, found } "`{shown}` needs a number, Bool, or String, found {found}";
     NeedsShowImpl { shown, found, key }
         "`{shown}` needs a number, Bool, or String, found {found}: say how it \
@@ -1123,6 +1129,9 @@ rules! {
     TheoremUnproved { name, why } "theorem `{name}` is not proved: {why}";
     PropByRules { name, why } "`{name}` is no proposition by its rules: {why}";
     ProofUnproved { name, why } "the proof of `{name}` does not hold: {why}";
+    ProofEmpty {}
+        "this `proof` block holds no case, so it proves nothing: write \
+        `case result => omega` for the result clause, or delete the block";
     ResultFalse { name, clause, call, value }
         "the result clause of `{name}`, `{clause}`, is false: `{call}` returns {value}";
     TacticExpected { found }

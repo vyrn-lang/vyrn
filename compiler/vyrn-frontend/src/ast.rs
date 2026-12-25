@@ -1054,6 +1054,9 @@ pub struct TypeDecl {
     /// `predicate` (`ctor::erase_values`): no build checks the rule, so a
     /// value the prover cannot show holds it is refused.
     pub proved: bool,
+    /// The name its module wrote, where the link gave it another
+    /// ([`TypeDecl::written`]).
+    pub written: Option<String>,
     pub line: usize,
 }
 
@@ -1085,6 +1088,11 @@ impl Private {
 }
 
 impl TypeDecl {
+    /// The name its module wrote: what JSON, a schema and a sentence say.
+    pub fn written(&self) -> &str {
+        self.written.as_deref().unwrap_or(&self.name)
+    }
+
     /// Whether field `field` of the declaration's record is private to its
     /// module.
     pub fn private_field(&self, field: &str) -> bool {
@@ -1175,6 +1183,18 @@ pub struct EnumVariant {
     pub name: String,
     /// Empty for a nullary variant.
     pub payload: Vec<Type>,
+}
+
+/// The name a variant's enum wrote for it, from its linked name: `json$JStr`
+/// is a runtime module's `JStr`, and `Dup$1` a `Dup` that the link told apart
+/// from another module's. No source spells a `$`, and no name starts with a
+/// digit, so the two forms never meet.
+pub fn written_variant(linked: &str) -> &str {
+    match linked.rsplit_once('$') {
+        Some((name, n)) if n.starts_with(|c: char| c.is_ascii_digit()) => written_variant(name),
+        Some((_, name)) => name,
+        None => linked,
+    }
 }
 
 /// A protocol: a named set of method signatures. A type provides them with

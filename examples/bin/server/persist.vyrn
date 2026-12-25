@@ -4,13 +4,13 @@
 ///
 /// Writes go through `writeAtomic` (temp-then-rename), so a crash
 /// mid-write cannot tear the file — a reader/next-boot sees the whole old
-/// store or the whole new one. Reads go through `load`, whose three honest
+/// store or the whole new one. Reads go through `loadFile`, whose three honest
 /// outcomes (`Missing`/`Corrupt`/`Loaded`) replace the hand-rolled
 /// `readFile`+`fromJson` dance and let us keep logging a corrupt file distinctly
 /// from an absent one.
 import { StoreFile } from "../shared/wire/paste"
 import { createDir } from "std/fs"
-import { writeAtomic } from "std/storage"
+import { loadFile, writeAtomic } from "std/storage"
 
 /// The store file, relative to the process cwd (examples/bin/ under vyrn dev).
 let dir = "data"
@@ -19,7 +19,7 @@ let path = dir + "/pastes.json"
 /// Load the store at startup. A missing file starts empty silently; a corrupt one
 /// starts empty WITH a warning; a good one loads — never a crash.
 export fn loadStore() -> StoreFile {
-    return match load(StoreFile, path) {
+    return match loadFile<StoreFile>(path, s -> fromJson<StoreFile>(s)) {
         Loaded(s) => s,
         Corrupt(issues) => warnEmpty(),
         Missing => emptyStore(),

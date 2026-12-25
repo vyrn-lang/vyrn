@@ -562,6 +562,25 @@ impl Store {
         })
     }
 
+    /// Whether `e` mentions its loose bound variable `i`.
+    pub fn mentions_bvar(&self, e: ExprId, i: u32) -> bool {
+        if self.bvars(e) <= i {
+            return false;
+        }
+        match self.node(e) {
+            Expr::BVar(j) => j == i,
+            Expr::App(a, b) => self.mentions_bvar(a, i) || self.mentions_bvar(b, i),
+            Expr::Lam(a, b) | Expr::Pi(a, b) => {
+                self.mentions_bvar(a, i) || self.mentions_bvar(b, i + 1)
+            }
+            Expr::Let(t, v, b) => {
+                self.mentions_bvar(t, i) || self.mentions_bvar(v, i) || self.mentions_bvar(b, i + 1)
+            }
+            Expr::Proj(_, _, a) => self.mentions_bvar(a, i),
+            _ => false,
+        }
+    }
+
     /// Whether `e` mentions a constant `pred` accepts.
     pub fn mentions(&self, e: ExprId, pred: &dyn Fn(Name) -> bool) -> bool {
         let mut seen = FxSet::default();
