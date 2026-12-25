@@ -5,9 +5,13 @@ import { vyxCss } from theme("./ui.json")
 import { theme } from "std/theme"
 
 props {
+    /// The page shown, from 1.
     page: Int64,
+    /// How many pages there are.
     count: Int64,
+    /// The start of each page's address. The number is added to its end.
     href: String,
+    /// The accessible name of the list of links.
     label: String = "Pages",
 }
 </script>

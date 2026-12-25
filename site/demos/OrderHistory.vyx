@@ -1,0 +1,15 @@
+<script>
+import { Moment } from "std/uikit"
+
+fn moments() -> Array<Moment> {
+    return [
+        Moment { id: "paid", date: "2026-03-02", shown: "2 March", title: "Paid", body: "" },
+        Moment { id: "sent", date: "2026-03-03", shown: "3 March", title: "Sent", body: "It left the warehouse in Lviv." },
+        Moment { id: "here", date: "2026-03-05", shown: "5 March", title: "Delivered", body: "" },
+    ]
+}
+</script>
+
+<template>
+<Timeline :moments="moments()"/>
+</template>

@@ -48,7 +48,8 @@ pub struct Sheet {
 }
 
 /// One class a rule's selector names, at the 1-based line and column of its `.`
-/// in `file`. `text` is the whole rule as written.
+/// in `file`. `text` is the whole rule as written. A class from a `:global(` on is
+/// `global`: it may stand on an element another file writes.
 #[derive(Clone, Debug)]
 pub struct Rule {
     pub class: String,
@@ -57,6 +58,7 @@ pub struct Rule {
     pub line: usize,
     pub col: usize,
     pub text: String,
+    pub global: bool,
 }
 
 /// The style block of the `.vyx` text `text` at `file`: the text between the
@@ -179,7 +181,7 @@ fn scan(sheet: &Sheet, from: usize, to: usize, out: &mut Vec<Rule>) {
                     scan(sheet, i + 1, close, out);
                 } else {
                     let text = css[start..=close].to_string();
-                    for (class, at) in selector_classes(&css[start..i]) {
+                    for (class, at, global) in selector_classes(&css[start..i]) {
                         let (line, col) = line_col(css, start + at);
                         out.push(Rule {
                             class,
@@ -188,6 +190,7 @@ fn scan(sheet: &Sheet, from: usize, to: usize, out: &mut Vec<Rule>) {
                             line,
                             col,
                             text: text.clone(),
+                            global,
                         });
                     }
                 }
@@ -228,12 +231,15 @@ fn matching_brace(css: &str, open: usize, to: usize) -> Option<usize> {
     None
 }
 
-/// Each class `selector` names, unescaped, with the byte offset of its `.`. A
+/// Each class `selector` names, unescaped, with the byte offset of its `.` and whether a
+/// `:global(` of the same selector of the list stands before it. A
 /// `.` inside brackets or a string, as in `[href$=".css"]`, names none.
-fn selector_classes(selector: &str) -> Vec<(String, usize)> {
+fn selector_classes(selector: &str) -> Vec<(String, usize, bool)> {
     let b = selector.as_bytes();
     let mut out = Vec::new();
     let mut depth = 0i32;
+    let mut parens = 0i32;
+    let mut global = false;
     let mut quote = 0u8;
     let mut i = 0usize;
     while i < b.len() {
@@ -250,6 +256,13 @@ fn selector_classes(selector: &str) -> Vec<(String, usize)> {
             depth += 1;
         } else if c == b']' {
             depth -= 1;
+        } else if c == b'(' {
+            parens += 1;
+            global |= selector[..i].ends_with(":global");
+        } else if c == b')' {
+            parens -= 1;
+        } else if c == b',' && parens == 0 {
+            global = false;
         } else if c == b'.' && depth == 0 {
             let mut name = String::new();
             let mut j = i + 1;
@@ -267,7 +280,7 @@ fn selector_classes(selector: &str) -> Vec<(String, usize)> {
                 }
             }
             if !name.is_empty() && !name.starts_with(|c: char| c.is_ascii_digit()) {
-                out.push((name, i));
+                out.push((name, i, global));
             }
             i = j;
             continue;
@@ -356,7 +369,7 @@ pub fn warnings(
         }
         let mut told: Vec<&str> = Vec::new();
         for r in &local {
-            if named(&r.class) || told.contains(&r.class.as_str()) {
+            if r.global || named(&r.class) || told.contains(&r.class.as_str()) {
                 continue;
             }
             told.push(&r.class);
@@ -414,6 +427,16 @@ mod tests {
                 ("c-d".into(), 1, 18)
             ]
         );
+    }
+
+    #[test]
+    fn a_class_from_a_global_part_on_is_global_up_to_the_next_selector() {
+        let r = rules(&[sheet(".a :global(.b:is(.c, .d)) .e, .f { x: y; }")]);
+        let global: Vec<&str> = (r.iter().filter(|r| r.global))
+            .map(|r| r.class.as_str())
+            .collect();
+        assert_eq!(global, ["b", "c", "d", "e"]);
+        assert_eq!(r.len(), 6);
     }
 
     #[test]

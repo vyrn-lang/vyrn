@@ -2,7 +2,9 @@
 import { Tab, tabSelected } from "std/components"
 
 props {
+    /// What the tabs choose between: the accessible name of the row of tabs.
     label: String,
+    /// The tabs, each with its text and the id of its pane.
     tabs: Array<Tab>,
 }
 </script>

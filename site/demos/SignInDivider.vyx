@@ -1,0 +1,7 @@
+<template>
+<div>
+    <Button>Sign in with a passkey</Button>
+    <Separator label="or"/>
+    <Button variant="outline">Send me a link</Button>
+</div>
+</template>

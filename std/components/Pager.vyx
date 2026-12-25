@@ -2,8 +2,11 @@
 import { NavLink, optionRows } from "std/components"
 
 props {
+    /// The page before this one.
     prev: Option<NavLink> = None,
+    /// The page after this one.
     next: Option<NavLink> = None,
+    /// The accessible name of the pair of links.
     label: String = "Pages",
 }
 </script>

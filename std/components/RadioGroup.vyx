@@ -2,9 +2,13 @@
 import { Choice } from "std/components"
 
 props {
+    /// The question, which names the group.
     label: String,
+    /// The name the form sends.
     name: String,
+    /// The answers, each with the value the form sends and the text shown.
     choices: Array<Choice>,
+    /// The value of the answer that starts chosen.
     value: String = "",
 }
 </script>

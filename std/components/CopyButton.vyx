@@ -1,7 +1,10 @@
 <script>
 props {
+    /// The text of the button.
     label: String = "Copy",
+    /// The text shown after the copy.
     done: String = "Copied",
+    /// The text shown when the browser refuses the copy.
     failed: String = "Press Ctrl+C",
 }
 </script>

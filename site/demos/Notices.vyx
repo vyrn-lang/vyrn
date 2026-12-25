@@ -1,0 +1,6 @@
+<template>
+<div>
+    <Checkbox label="Send me a summary every week" name="weekly" checked/>
+    <Checkbox label="Dark pages at night" name="night" hint="By the clock of this device." switch/>
+</div>
+</template>

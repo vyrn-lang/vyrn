@@ -3,7 +3,9 @@ import { vyxCss } from theme("./ui.json")
 import { theme } from "std/theme"
 
 props {
+    /// The id of the panel, which the button names.
     id: String,
+    /// The text of the button, which names the panel too.
     label: String,
 }
 </script>

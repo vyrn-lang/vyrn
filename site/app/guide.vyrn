@@ -12,6 +12,7 @@ import { Snippet } from "./snippets"
 import { base64Encode } from "std/codecs"
 import { escapeHtml, escapeText, terminalHtml, inlineCode } from "./code"
 import { blob } from "./repo"
+import { componentKeys, demoNames, demoOf, vyxHtml, vyxKey } from "./kit"
 import { blurbFrom, stripTags } from "./meta"
 import { staticHref } from "std/static"
 import { Markup, markupString, TrustedMarkup } from "std/html"
@@ -98,6 +99,28 @@ fn comparedIn(b: ContentBlock) -> Option<String> {
     }
 }
 
+/// The `.vyx` file a block shows, by [`vyxKey`].
+export fn vyxOf(b: ContentBlock) -> Option<String> {
+    return match b {
+        Prose(text) => None,
+        Embed(label, target) => vyxKey(target),
+    }
+}
+
+/// Whether a page shows an example, which needs the examples' style sheet.
+export fn showsDemo(p: ContentPage<PageHeader>) -> Bool {
+    for s in p.sections {
+        for b in s.blocks {
+            if let Some(key) = vyxOf(b) {
+                if let Some(id) = demoOf(key) {
+                    return true
+                }
+            }
+        }
+    }
+    return false
+}
+
 /// `../a/b.md` -> `b` for the ending `.md`.
 fn stemOf(target: String, ending: String) -> Option<String> {
     if !target.endsWith(ending) {
@@ -129,6 +152,9 @@ export fn sectionBody(s: Section) -> Markup {
         }
         if let Some(id) = programOf(b) {
             out = out + blockHtml(blockOf(id))
+        }
+        if let Some(key) = vyxOf(b) {
+            out = out + vyxHtml(key)
         }
     }
     return TrustedMarkup(out)
@@ -297,6 +323,8 @@ test "every program of the book is on one page, and every page's programs exist"
                 if let Some(id) = programOf(b) {
                     assert(!shown.includes(id))
                     shown.push(id.copy())
+                } else if let Some(key) = vyxOf(b) {
+                    assert(vyxHtml(key).byteLength > 0)
                 } else if let Embed(label, target) = b {
                     assertEq(sectionSpecs(s).length, 4)
                 }
@@ -308,6 +336,32 @@ test "every program of the book is on one page, and every page's programs exist"
         assert(guideBlocks().includes(id))
         assert(guideLines(id).length > 0)
     }
+}
+
+test "every component and every example is on one page" {
+    let mut shown: Array<String> = []
+    for p in chapters() {
+        for s in p.sections {
+            for b in s.blocks {
+                if let Some(key) = vyxOf(b) {
+                    assert(!shown.includes(key))
+                    shown.push(key.copy())
+                }
+            }
+        }
+    }
+    let mut missing: Array<String> = []
+    for key in componentKeys() {
+        if !shown.includes(key) {
+            missing.push(key.copy())
+        }
+    }
+    for id in demoNames() {
+        if !shown.includes("demos/" + id) {
+            missing.push("demos/" + id)
+        }
+    }
+    assertEq(String.join(missing, ", "), "")
 }
 
 test "a chapter is found by its path, and counted in its own area" {

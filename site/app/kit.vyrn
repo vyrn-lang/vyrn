@@ -1,0 +1,185 @@
+/// The components of the standard library, read from their files, and the examples in
+/// `site/demos`, compiled with the rest of the site.
+import { componentParts, demoCode } from "./kitcode"
+import { partAt, partKeys } from componentParts("../../std")
+import { demoCss, demoIds, demoLines, demoSource, demoView } from demoCode("../demos", "std/uikit")
+import { Part } from "./part"
+import { apiEntries, apiHref } from "./docs"
+import { markdownInline } from "./markdown"
+import { siteLink } from "./say"
+import { escapeText } from "./code"
+import { blob } from "./repo"
+import { markupString, toMarkup } from "std/html"
+import { assert, assertEq } from "std/assert"
+
+/// The components of every folder of the library, as `<folder>/<Name>`.
+export fn componentKeys() -> Array<String> {
+    return partKeys()
+}
+
+/// The names of the examples.
+export fn demoNames() -> Array<String> {
+    return demoIds()
+}
+
+/// The end of a `.vyx` file's address that tells one from another: its folder and its
+/// name.
+export fn vyxKey(target: String) -> Option<String> {
+    let at = target.split("/")
+    if !target.endsWith(".vyx") || at.length < 2 {
+        return None
+    }
+    let name = at[at.length - 1]
+    return Some(at[at.length - 2] + "/" + name.substring(0, name.byteLength - 4))
+}
+
+/// The name of the example at `key`.
+export fn demoOf(key: String) -> Option<String> {
+    for id in demoIds() {
+        if key == "demos/" + id {
+            return Some(id.copy())
+        }
+    }
+    return None
+}
+
+/// The block that shows the `.vyx` file at `key`: an example with its source, or what a
+/// component takes.
+export fn vyxHtml(key: String) -> String {
+    if let Some(id) = demoOf(key) {
+        return demoHtml(id)
+    }
+    return match partAt(key) {
+        Some(part) => partHtml(key, part),
+        None => "",
+    }
+}
+
+/// The same block in a page's Markdown twin.
+export fn vyxMarkdown(key: String) -> String {
+    if let Some(id) = demoOf(key) {
+        return "```html\n" + demoSource(id).trimEnd() + "\n```\n\n"
+    }
+    return match partAt(key) {
+        Some(part) => partMarkdown(part),
+        None => "",
+    }
+}
+
+/// The style sheet of the examples.
+export fn kitSheet() -> String {
+    return String.join(demoCss(), "\n")
+}
+
+fn demoHtml(id: String) -> String {
+    let mut out = "<div class=\"plate block\">"
+    out = out + "<div class=\"plate-head\"><a class=\"eyebrow src\" href=\"" + blob("site/demos/" + id + ".vyx") + "\">site/demos/" + id + ".vyx</a></div>"
+    out = out + "<div class=\"demo\">" + markupString(toMarkup(demoView(id))) + "</div>"
+    return out + "<pre class=\"code\">" + String.join(demoLines(id), "\n") + "</pre></div>"
+}
+
+fn partHtml(key: String, part: Part) -> String {
+    let mut out = "<h3 class=\"part\"><a href=\"" + blob("std/" + key + ".vyx") + "\"><code>&lt;" + part.name + "&gt;</code></a></h3>"
+    if part.props.length > 0 {
+        out = out + "<div class=\"scroller\" role=\"region\" tabindex=\"0\" aria-label=\"Props of " + part.name + "\"><table class=\"props\"><thead><tr><th scope=\"col\">Prop</th><th scope=\"col\">Type</th><th scope=\"col\">Default</th><th scope=\"col\">What it is</th></tr></thead><tbody>"
+        for p in part.props {
+            let dflt = match p.dflt {
+                Some(text) => "<code>" + escapeText(text) + "</code>",
+                None => "required",
+            }
+            out = out + "<tr><th scope=\"row\"><code>" + p.name + "</code></th><td><code>" + typeHtml(p.ty) + "</code></td><td>" + dflt + "</td><td>" + markdownInline(p.doc, siteLink) + "</td></tr>"
+        }
+        out = out + "</tbody></table></div>"
+    }
+    return out + "<p>" + markdownInline(takes(part), siteLink) + "</p>"
+}
+
+fn partMarkdown(part: Part) -> String {
+    let mut out = "### `<" + part.name + ">`\n\n"
+    if part.props.length > 0 {
+        out = out + "| Prop | Type | Default | What it is |\n|---|---|---|---|\n"
+        for p in part.props {
+            let dflt = match p.dflt {
+                Some(text) => "`" + text + "`",
+                None => "required",
+            }
+            out = out + "| `" + p.name + "` | `" + p.ty + "` | " + dflt + " | " + p.doc + " |\n"
+        }
+        out = out + "\n"
+    }
+    return out + takes(part) + "\n\n"
+}
+
+/// What stands inside the tag of `part`, in Markdown.
+fn takes(part: Part) -> String {
+    let mut named: Array<String> = []
+    for s in part.slots {
+        if s != "" {
+            named.push("`" + s + "`")
+        }
+    }
+    let content = if part.slots.includes("") { "It takes content." } else { "It takes no content." }
+    if named.length == 0 {
+        return if part.props.length == 0 { "It has no props. " + content } else { content }
+    }
+    return content + " Named slots: " + String.join(named, ", ") + "."
+}
+
+/// The type `ty`, each name of the library's component modules a link to it.
+fn typeHtml(ty: String) -> String {
+    let mut out = escapeText(ty)
+    for module in kitModules() {
+        for e in apiEntries(module) {
+            if wordsIn(ty).includes(e.name) {
+                out = out.replace(e.name, "<a href=\"" + apiHref(module) + "#e-" + e.name + "\">" + e.name + "</a>")
+            }
+        }
+    }
+    return out
+}
+
+/// The modules that hold the records components take: each is named as its folder.
+fn kitModules() -> Array<String> {
+    let mut out: Array<String> = []
+    for key in partKeys() {
+        let folder = key.split("/")[0]
+        if !out.includes(folder) {
+            out.push(folder.copy())
+        }
+    }
+    return out
+}
+
+fn wordsIn(ty: String) -> Array<String> {
+    return ty.replace("<", " ").replace(">", " ").replace(",", " ").split(" ")
+}
+
+test "a component's file is named by its folder and its name" {
+    assertEq(vyxKey("../../../std/uikit/Tabs.vyx") ?? "", "uikit/Tabs")
+    assertEq(vyxKey("../../guide/hello.vyrn") ?? "", "")
+    assertEq(vyxKey("Tabs.vyx") ?? "", "")
+}
+
+test "every prop of every component says what it is" {
+    assert(partKeys().length > 40)
+    for key in partKeys() {
+        if let Some(part) = partAt(key) {
+            for p in part.props {
+                assert(p.doc.byteLength > 0)
+                assert(p.doc.endsWith("."))
+            }
+        } else {
+            assert(false)
+        }
+    }
+}
+
+test "a type links the record it names" {
+    assertEq(typeHtml("Array<Tab>"), "Array&lt;<a href=\"/docs/std/components.html#e-Tab\">Tab</a>&gt;")
+    assertEq(typeHtml("String"), "String")
+}
+
+test "a component says what stands inside its tag" {
+    assertEq(takes(Part { name: "A", props: [], slots: [] }), "It has no props. It takes no content.")
+    assertEq(takes(Part { name: "A", props: [], slots: ["", "end"] }), "It takes content. Named slots: `end`.")
+}

@@ -2113,16 +2113,24 @@ pub fn removed(
     let contract = contract.map(|c| Contract { oblige: false, ..c });
     let whole = contract.is_some();
     let ss = model_of(body, slots, &std::cell::Cell::new(true), mode, contract)?;
-    let ss = match whole && body.post.is_empty() && body.implied.is_empty() {
-        true => ended(ss, true),
+    let ss = match whole {
+        true => to_its_goals(body, ss),
         false => ss,
     };
     Ok(sliced(ss, slots.test, true))
 }
 
-/// `ss`, of a body whose result nothing asks about, with a bare return for
-/// the rows past its last goal, where every run of them returns (`last` where
-/// falling off the end does too): no goal is on their paths.
+/// `ss`, the model of `body`, [`ended`] where nothing asks of its result.
+fn to_its_goals(body: &Body, ss: Vec<Stmt>) -> Vec<Stmt> {
+    match body.post.is_empty() && body.implied.is_empty() {
+        true => ended(ss, true),
+        false => ss,
+    }
+}
+
+/// `ss` with a bare return for the rows past its last goal, where every run
+/// of them returns (`last` where falling off the end does too): no goal is on
+/// their paths.
 fn ended(mut ss: Vec<Stmt>, last: bool) -> Vec<Stmt> {
     let at = (ss.iter())
         .rposition(|s| asks(std::slice::from_ref(s)))
@@ -2233,7 +2241,7 @@ pub fn obligations(
             Stmt::Check(vec![Poly::constant(-1)], Raises::Where, None),
         );
     }
-    Ok(any_obligation(&ss).then(|| sliced(ss, slots.test, false)))
+    Ok(any_obligation(&ss).then(|| sliced(to_its_goals(body, ss), slots.test, false)))
 }
 
 /// Whether no row of `ss`, the model of `body`, gives a new length to a field

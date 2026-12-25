@@ -1,0 +1,3 @@
+<template>
+<Textarea label="What went wrong?" name="feedback" :rows="3" hint="Leave out passwords."/>
+</template>

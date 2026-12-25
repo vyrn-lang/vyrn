@@ -684,6 +684,8 @@ pub fn app_path(
     arg: &str,
     resolved: &str,
 ) -> Result<String, String> {
+    // The key is normalized, so a project found through `..` is too.
+    let project = &crate::loader::normalize(project);
     // A key is as relative as the path the CLI was handed, and the manifest's
     // directory may be absolute: the key is then spelled from the working
     // directory, which need not be the project's.
@@ -1433,6 +1435,16 @@ mod tests {
         assert!(scoped("std/../secret.vyrn").is_err());
         assert!(scoped("ui/../secret.vyrn").is_err());
         assert!(scoped("uikitten").is_err());
+    }
+
+    #[test]
+    fn a_project_found_through_a_parent_directory_holds_its_files() {
+        let of = |project: &str, key: &str| app_path(project, &[], None, key, key);
+        let key = "/home/me/app/ui/Btn.vyx";
+        assert_eq!(of("/home/me/app/tests/..", key).unwrap(), "ui/Btn.vyx");
+        assert_eq!(of("./app/../app", "app/ui/Btn.vyx").unwrap(), "ui/Btn.vyx");
+        assert!(of("/home/me/app/..x", key).is_err());
+        assert!(of("/home/me/app/tests/../src", key).is_err());
     }
 
     /// `"."` written in a file of the working directory, or `".."` one below it, names a

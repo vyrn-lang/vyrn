@@ -5,10 +5,15 @@ import { Color, Variant, Size, defaultColor, defaultSize, vyxCss } from theme(".
 import { theme } from "std/theme"
 
 props {
+    /// The id of the list, which the button names.
     id: String,
+    /// The text of the button, which names the menu too.
     label: String,
+    /// The colour, one of the theme's.
     color: Color = "neutral",
+    /// How the colour is used, such as `outline`.
     variant: Variant = "outline",
+    /// The height, the padding and the text size.
     size: Size = defaultSize(),
 }
 </script>

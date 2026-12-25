@@ -1,0 +1,6 @@
+<template>
+<div>
+    <User name="Grace Hopper" note="Wrote the first compiler"/>
+    <Avatar name="Ada Lovelace" size="lg"/>
+</div>
+</template>

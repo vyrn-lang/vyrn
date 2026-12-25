@@ -57,13 +57,7 @@ struct Tally {
 fn gate_root(rel: &str, t: &mut Tally) {
     let path = repo_root().join(rel);
     let src = std::fs::read_to_string(&path).expect("the root reads");
-    let manifest = vyrn_frontend::manifest::find(path.parent().expect("a file has a directory"));
-    let opts = vyrn_frontend::loader::LoadOptions {
-        std_root: Some(slash(&repo_root().join("std"))),
-        artifacts: manifest.ok().flatten().and_then(|m| m.artifacts),
-        expansions: vyrn_frontend::project::Expansions::shared(),
-        ..Default::default()
-    };
+    let opts = common::cli_load(&slash(&path));
     let engine = vyrn_genwasm::engine();
     let loaded = vyrn_lower::load_warned(
         &src,
@@ -2194,4 +2188,35 @@ fn main() -> Int64 {
         "heads.vyrn",
         &[("heads", 4)],
     );
+}
+
+/// What `first` shows of its call holds before the tests after it, each of
+/// which doubles the paths, so the proof ends at the call.
+#[test]
+fn a_caller_shows_nothing_past_its_last_call() {
+    let tests: String = (0..24)
+        .map(|k| {
+            format!(
+                "    if (flags ^ {k}) > 3 {{\n        x = {k}\n    }}\n    if x == n {{\n        return {k}\n    }}\n"
+            )
+        })
+        .collect();
+    let src = "fn at(xs: Array<Int64>, i: Int64) -> Int64 {
+    return xs[i]
+}
+
+fn first(xs: Array<Int64>, flags: Int64, n: Int64) -> Int64 {
+    let mut x = 0
+    if xs.length > 0 {
+        x = at(xs, 0)
+    }
+TESTS    return x
+}
+
+fn main() -> Int64 {
+    return first([1, 2], 3, 4)
+}
+"
+    .replace("TESTS", &tests);
+    proves_whole(&src, "calls.vyrn", &[("at", 1)]);
 }

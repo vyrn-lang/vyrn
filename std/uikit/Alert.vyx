@@ -3,8 +3,11 @@ import { Color, Variant, defaultColor, vyxCss } from theme("./ui.json")
 import { theme } from "std/theme"
 
 props {
+    /// The first line, which names the alert.
     label: String,
+    /// The colour, one of the theme's.
     color: Color = defaultColor(),
+    /// How the colour is used, such as `outline`.
     variant: Variant = "soft",
 }
 </script>

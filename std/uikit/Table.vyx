@@ -4,8 +4,11 @@ import { theme } from "std/theme"
 import { TableRow, cellsOf, headOf } from "std/uikit"
 
 props {
+    /// What the table shows. It is above the table and names it.
     caption: String,
+    /// The heading of each column.
     columns: Array<String>,
+    /// The rows. The first cell of each names its row.
     rows: Array<TableRow>,
 }
 </script>

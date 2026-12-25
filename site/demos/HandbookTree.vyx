@@ -1,0 +1,28 @@
+<script>
+import * as base from components("std/components")
+import { components } from "std/vyx"
+import { NavNode } from "std/components"
+
+fn row(label: String, href: String, children: consume Array<NavNode>) -> NavNode {
+    return NavNode {
+        label: label.copy(),
+        icon: None,
+        href: href.copy(),
+        current: false,
+        open: true,
+        children: children,
+    }
+}
+
+fn handbook() -> Array<NavNode> {
+    let chapters: Array<NavNode> = [
+        row("Values and types", "/guide/values.html", []),
+        row("Functions", "/guide/functions.html", []),
+    ]
+    return [row("The guide", "/guide.html", chapters), row("Reference", "/docs.html", [])]
+}
+</script>
+
+<template>
+<nav aria-label="Handbook"><base.NavTree :nodes="handbook()"/></nav>
+</template>

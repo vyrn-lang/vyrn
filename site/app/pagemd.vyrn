@@ -1,6 +1,7 @@
 import { ContentBlock, ContentPage, Prose } from "std/content"
 import { PageHeader } from "./shape"
-import { chapters, chapterAt, programOf, blockOf, blockSource } from "./guide"
+import { chapters, chapterAt, programOf, blockOf, blockSource, vyxOf } from "./guide"
+import { vyxMarkdown } from "./kit"
 import { apiModules, apiEntries, apiIntro, apiHref, apiPath } from "./docs"
 import { staticHref, staticName } from "std/static"
 import { siteOrigin } from "./site"
@@ -96,6 +97,9 @@ fn chapterMd(p: ContentPage<PageHeader>) -> String {
                 if printed.byteLength > 0 {
                     out = out + "Built output:\n\n" + fenced("", printed)
                 }
+            }
+            if let Some(key) = vyxOf(b) {
+                out = out + vyxMarkdown(key)
             }
         }
     }

@@ -1,0 +1,5 @@
+<template>
+<Empty title="No posts" body="What you write shows up here.">
+    <Button>Write a post</Button>
+</Empty>
+</template>
