@@ -1,0 +1,2 @@
+a_namespace_is_one_level_deep.vyrn:6:20: namespace `shapes` (module `./a_module_exporting_an_enum_and_a_record`) has no exported member `Nope`: namespaces reach exported declarations only, one level deep
+a_namespace_is_one_level_deep.vyrn:7:26: `shapes.Point.Dot` goes two levels into a namespace, which is one level deep

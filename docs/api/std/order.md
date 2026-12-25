@@ -8,7 +8,7 @@ are compiler-known: an order is a type, never a value, and only `Asc`,
 ## Asc
 
 ```vyrn
-type Asc = Never
+type Asc<T> = Never
 ```
 
 The ascending order of `T`: by each named field in turn, or by `T`'s own
@@ -18,7 +18,7 @@ an integer, a `Bool` or a `String`; `String`s compare bytewise.
 ## Desc
 
 ```vyrn
-type Desc = Never
+type Desc<O> = Never
 ```
 
 The order `O` reversed.
@@ -26,7 +26,7 @@ The order `O` reversed.
 ## Then
 
 ```vyrn
-type Then = Never
+type Then<A, B> = Never
 ```
 
 The order `A`, then `B` among the values `A` ties. `A` and `B` order one
@@ -35,7 +35,7 @@ type.
 ## Elem
 
 ```vyrn
-type Elem = Never
+type Elem<O> = Never
 ```
 
 The type the order `O` compares: `Elem<Asc<Person, age>>` is `Person`.

@@ -28,7 +28,7 @@ checker-rules.vyrn:156:14: `for` needs an Array, a String, a Map, or a type that
 checker-rules.vyrn:162:0: cannot `drop` module state `g`: it lives for the whole module and is reclaimed at process exit
 checker-rules.vyrn:166:0: `drop` of unbound variable `zz`
 checker-rules.vyrn:170:0: cannot `drop` `x`: its type `T` is a type parameter, so this body cannot know whether the instance owns heap. Release the value where its concrete type is known
-checker-rules.vyrn:175:0: `drop` needs a value that owns heap (a String, an Array, a Map, or a record or enum holding one) or a type declaring `impl MustUse`, but `n` is Int64
+checker-rules.vyrn:175:0: `drop` needs a value that owns heap (a String, an Array, a Map, or a record or union holding one) or a type declaring `impl MustUse`, but `n` is Int64
 checker-rules.vyrn:179:20: integer literal 300 does not fit UInt8 (its range is 0..=255)
 checker-rules.vyrn:187:19: byte literal 255 does not fit Int8 (its range is -128..=127)
 checker-rules.vyrn:195:16: unknown variable `A`
@@ -169,4 +169,4 @@ checker-rules.vyrn:582:13: call to unknown function `Label`
 checker-rules.vyrn:862:12: `addPair` is a local of type Int64, not a function
   fix: rename the local to call the function `addPair`
 checker-rules.vyrn:868:14: `clz` needs Int32, UInt32, Int64 or UInt64, found Float64
-checker-rules.vyrn:639:13: `match` reads an Option, a Result, an enum, an integer, a Bool or a String, found B
+checker-rules.vyrn:639:13: `match` reads an Option, a Result, a union, an integer, a Bool or a String, found B

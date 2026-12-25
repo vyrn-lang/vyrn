@@ -44,6 +44,16 @@ const TINY_BYTES: f64 = 65536.0;
 /// its row.
 const KNOWN: &[(&str, &str, &str)] = &[];
 
+/// A union `T` of `n` records `V0`, `V1`, .. that are each `record`.
+fn union(n: usize, record: &str) -> String {
+    let cases: Vec<String> = (0..n).map(|i| format!("V{i}")).collect();
+    let mut s: String = (cases.iter())
+        .map(|c| format!("type {c} = {record}\n"))
+        .collect();
+    writeln!(s, "type T = {}", cases.join(" | ")).unwrap();
+    s
+}
+
 /// The programs of one size. Each reaches every item from `main`.
 fn shapes(n: usize) -> Vec<(&'static str, String)> {
     let mut out = Vec::new();
@@ -81,30 +91,20 @@ fn shapes(n: usize) -> Vec<(&'static str, String)> {
     s.push_str("    return s\n}\n");
     out.push(("many locals", s));
 
-    // A long `match`: one enum of `n` variants, one arm each.
-    let mut s = String::from("type T = enum {\n");
-    for i in 0..n {
-        writeln!(s, "    V{i},").unwrap();
-    }
-    s.push_str("}\nfn pick(t: T) -> Int64 {\n    return match t {\n");
+    // A long `match`: one union of `n` cases, one arm each.
+    let mut s = union(n, "{}");
+    s.push_str("fn pick(t: T) -> Int64 {\n    return match t {\n");
     for i in 0..n {
         writeln!(s, "        V{i} => {i},").unwrap();
     }
     s.push_str("    }\n}\nfn main() -> Int64 { return pick(V0) }\n");
     out.push(("long match", s));
 
-    // A match over payload variants: `n` variants that each carry a String,
+    // A match over a union of `n` records that each carry a String,
     // `n` arms that each bind it.
-    let mut s = String::from(
-        "type T = enum {
-",
-    );
-    for i in 0..n {
-        writeln!(s, "    V{i}(String),").unwrap();
-    }
+    let mut s = union(n, "{ value: String }");
     s.push_str(
-        "}
-fn pick(t: T) -> Int64 {
+        "fn pick(t: T) -> Int64 {
     return match t {
 ",
     );
@@ -241,18 +241,11 @@ fn main() -> Int64 {
     );
     out.push(("long if chain", s));
 
-    // A user `match` of `n / 4` payload variants, each arm indexing by its
+    // A user `match` of `n / 4` records, each arm indexing by its
     // binder.
-    let mut s = String::from(
-        "type T = enum {
-",
-    );
-    for i in 0..n / 4 {
-        writeln!(s, "    V{i}(Int64),").unwrap();
-    }
+    let mut s = union(n / 4, "{ value: Int64 }");
     s.push_str(
-        "}
-fn pick(t: T, xs: Array<Int64>) -> Int64 {
+        "fn pick(t: T, xs: Array<Int64>) -> Int64 {
     let mut s: Int64 = 0
     match t {
 ",

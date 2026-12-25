@@ -88,7 +88,6 @@ fn sections() -> Vec<Section> {
         sec("fn place_result", Desugar),
         sec("fn implements", Judgment),
         sec("fn declared_owned_in", Surface),
-        sec("fn enum_type_params", Shared),
         sec("fn reaches", Shared),
         sec("fn contains_fn", Surface),
         sec("fn assignable", Judgment),

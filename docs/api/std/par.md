@@ -69,7 +69,7 @@ host. For an associative `f` with `f(zero, x) == x` it is the fold of `xs`.
 ## Pair
 
 ```vyrn
-type Pair = { first: A, second: B }
+type Pair<A, B> = { first: A, second: B }
 ```
 
 The two answers of `par`.

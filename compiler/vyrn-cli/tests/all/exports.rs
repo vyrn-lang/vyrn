@@ -68,10 +68,16 @@ const WIRE: &str = r#"/// A user id (positive).
 export type UserId = Int64 where value >= 1
 /// A bounded display name.
 export type UserName = String where value.byteLength >= 1 && value.byteLength <= 40
-/// A shape with payload and nullary variants.
-export type Shape = enum { Circle(Int64), Rect(Int64, Int64), Dot }
-/// A nullary-only colour.
-export type Colour = enum { Red, Green, Blue }
+export type Circle = { export value: Int64 }
+export type Rect = { export first: Int64, export second: Int64 }
+export type Dot = {}
+/// A shape with full and empty cases.
+export type Shape = Circle | Rect | Dot
+export type Red = {}
+export type Green = {}
+export type Blue = {}
+/// A colour of empty cases.
+export type Colour = Red | Green | Blue
 /// A stored user.
 export type User = { id: UserId, name: UserName, colour: Colour }
 /// A create request.
@@ -82,7 +88,7 @@ export type UserResult = Result<User, String>
 export type Tally = Map<String, Int64>
 "#;
 
-const CONTRACT: &str = r#"import { UserId, UserName, User, CreateReq, UserResult, Tally, Shape } from "./wire"
+const CONTRACT: &str = r#"import { UserId, UserName, User, CreateReq, UserResult, Tally, Shape, Dot } from "./wire"
 /// A fetch-by-id request.
 export type IdReq = { id: UserId }
 /// Fetch a user by id.
@@ -377,23 +383,16 @@ fn graphql_sdl_is_wellformed_and_deterministic() {
     assert!(sdl.contains("scalar UserId"), "validated scalar:\n{sdl}");
     assert!(sdl.contains("value >= 1"), "constraint documented:\n{sdl}");
     assert!(sdl.contains("id: UserId!"), "non-null field:\n{sdl}");
-    assert!(sdl.contains("enum Colour {"), "nullary enum:\n{sdl}");
     assert!(
-        sdl.contains("type Shape {"),
-        "payload enum -> tagged type:\n{sdl}"
+        sdl.contains("enum Colour {"),
+        "union of empty records:\n{sdl}"
     );
+    assert!(sdl.contains("type Shape {"), "union -> tagged type:\n{sdl}");
     assert!(
-        sdl.contains("Circle: Int"),
-        "single-payload variant:\n{sdl}"
+        sdl.contains("Circle: Circle") && sdl.contains("Rect: Rect"),
+        "a case is its record:\n{sdl}"
     );
-    assert!(
-        sdl.contains("Rect: JSON"),
-        "multi-payload variant -> JSON:\n{sdl}"
-    );
-    assert!(
-        sdl.contains("Dot: Boolean"),
-        "nullary variant marker:\n{sdl}"
-    );
+    assert!(sdl.contains("Dot: Boolean"), "empty case marker:\n{sdl}");
     assert!(
         sdl.contains("type UserResult {")
             && sdl.contains("Ok: User")

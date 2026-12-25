@@ -20,7 +20,7 @@ It is deliberately tiny and plain-JavaScript (no TypeScript compile step):
   reserved words, contextual words where the grammar reads them, numbers,
   operators, and the naming conventions for types and calls. Works even without
   the server. Do not edit it: `VYRN_PIN=write cargo test -p vyrn-syntax` rewrites it.
-- `snippets/vyrn.code-snippets` — snippets for `fn`, `main`, record/enum `type`,
+- `snippets/vyrn.code-snippets` — snippets for `fn`, `main`, record/union `type`,
   `protocol`, `impl`, `match`, `import`, the `logging` block, `test` and `bench`.
 - `language-configuration.json` — `//` comment toggle + bracket matching.
 
@@ -137,7 +137,7 @@ functions, methods, types, and variants (imported symbols are excluded).
 nothing, because the line already names the type. An annotation, a record
 literal, and a literal value are all evidence enough; a call, a `match`, a
 field read, and an element read are not. A binding whose type is an
-anonymous enum is hinted with the variant arms hover writes (`{ A(Int64) | B }`)
+declared union is hinted by its name, as hover writes it
 — one renderer, so the two surfaces cannot disagree. A `.vyx` `<script>` gets
 the same hints: its bindings are mapped out of the synthesized module and back
 into the author's own coordinates, and a hint that would land in generated glue

@@ -655,15 +655,11 @@ fn check_accum_inner(
     for (i, t) in program.type_decls.iter().enumerate() {
         let name = DeclName(&t.name);
         // A declared type keys its impls by its name (`types::type_key`), and
-        // these are the keys of built-in types. An ambient sum's own
-        // declaration, as its home states it, is the one that may take its
-        // name; the link drops an ambient type's own (`prelude::ambient_type`).
-        let sum = crate::sums::named(&t.name);
+        // these are the keys of built-in types. The link drops what the home of
+        // an ambient type (`prelude::ambient_type`) or sum declares of it.
+        let sum = crate::sums::homing(&t.name).is_some();
         let ambient = crate::prelude::ambient_type(&t.name).is_some();
-        if matches!(t.name.as_str(), "Int64" | "Bool" | "Unit")
-            || sum.is_some_and(|s| !s.declares(t))
-            || ambient
-        {
+        if matches!(t.name.as_str(), "Int64" | "Bool" | "Unit") || sum || ambient {
             out.push(cerr!(t.line, RedefinesBuiltinType, name).in_file(t.module.clone()));
             continue;
         }
@@ -675,57 +671,6 @@ fn check_accum_inner(
             continue;
         }
         types.insert(&t.name, (DeclId::nth(DeclKind::Type, i), t));
-    }
-
-    // 1b. Collect enum variants into a global constructor table.
-    let mut variants: HashMap<String, VariantInfo> = HashMap::new();
-    let mut ids = (0..).map(|i| DeclId::nth(DeclKind::Variant, i));
-    for t in &program.type_decls {
-        if let Some(vs) = crate::types::declared_variants(t) {
-            for (v, id) in vs.iter().zip(&mut ids) {
-                if reserved(&v.name) {
-                    out.push(cerr!(t.line, ReservedName, name = v.name).in_file(t.module.clone()));
-                    continue;
-                }
-                if variants.contains_key(&v.name) {
-                    out.push(
-                        cerr!(t.line, EnumVariantDefinedTwice, name = v.name)
-                            .in_file(t.module.clone()),
-                    );
-                    continue;
-                }
-                if let Some((_, ty)) = types.get(v.name.as_str()) {
-                    // Type and variant names share one namespace across the
-                    // linked program, so the other declaration may be in std.
-                    let from = ty
-                        .module
-                        .as_deref()
-                        .map(|m| {
-                            let std_root = crate::manifest::std_root();
-                            let spec = crate::loader::import_specifier("", m, std_root.as_deref());
-                            let shown = match spec.starts_with("std/") {
-                                true => spec,
-                                false => m.rsplit('/').next().unwrap_or(m).to_string(),
-                            };
-                            format!(" declared in `{shown}`")
-                        })
-                        .unwrap_or_default();
-                    out.push(
-                        cerr!(t.line, VariantClashesWithType, name = v.name, from)
-                            .in_file(t.module.clone()),
-                    );
-                    continue;
-                }
-                variants.insert(
-                    v.name.clone(),
-                    VariantInfo {
-                        id,
-                        enum_name: t.name.clone(),
-                        payload: v.payload.clone(),
-                    },
-                );
-            }
-        }
     }
 
     // 2. Collect function signatures (forward references allowed). A call
@@ -740,8 +685,6 @@ fn check_accum_inner(
         // the bodies that name it.
         let rule = if reserved(name) {
             rule!(ReservedName, name)
-        } else if variants.contains_key(name.as_str()) {
-            rule!(FunctionIsVariant, name = DeclName(name))
         } else if fn_decls.contains_key(name.as_str()) {
             rule!(FunctionDefinedTwice, name = DeclName(name))
         } else if types.contains_key(name.as_str()) {
@@ -1284,7 +1227,7 @@ fn check_accum_inner(
                         imp.ty, imp.protocol, imp.ty
                     )
                 } else {
-                    "implement protocols for a number, `Bool`, `String`, a record, an enum, `Option` \
+                    "implement protocols for a number, `Bool`, `String`, a record, a union, `Option` \
                      or `Result`"
                         .to_string()
                 };
@@ -1348,7 +1291,6 @@ fn check_accum_inner(
             .map(|(_, d)| (d.name.as_str(), Default::default()))
             .collect(),
         contracts: &contracts,
-        variants: &variants,
         all_bounds: &all_bounds,
         param_orders: &program.param_orders,
         protocol_methods: &protocol_methods,
@@ -1958,8 +1900,8 @@ pub struct Recorded {
     /// judgment reads for a call through a value.
     pub stored: StoredFnEffects,
     /// Each source body's name lookups, each key once per body, in the order
-    /// read: a function, module state, a type declaration and an enum
-    /// variant ([`Checker::read`]). A body the check typed again repeats its
+    /// read: a function, module state and a type declaration
+    /// ([`Checker::read`]). A body the check typed again repeats its
     /// rows.
     pub reads: Vec<(SourceBody, Key)>,
     /// Each body a [`recheck`] entry holds, replayed or stored by this check,
@@ -2071,7 +2013,6 @@ struct Cx<'a> {
     /// ([`Decls::joined`]).
     joined: HashMap<&'a str, std::sync::OnceLock<Option<Cases>>>,
     contracts: &'a HashMap<String, ContractDecl>,
-    variants: &'a HashMap<String, VariantInfo>,
     /// Function name to (type parameter to bounds).
     all_bounds: &'a HashMap<&'a str, &'a crate::ast::Bounds>,
     /// Function name to the orders it writes over its `Order` parameters.
@@ -2373,12 +2314,6 @@ struct DeclaredCall<'a> {
     written: &'a [Arg],
 }
 
-struct VariantInfo {
-    id: DeclId,
-    enum_name: String,
-    payload: Vec<Type>,
-}
-
 #[derive(Clone)]
 struct Binding {
     ty: Type,
@@ -2465,6 +2400,10 @@ impl Decls for Checker<'_> {
 
     fn find_decl(&self, is: &dyn Fn(&TypeDecl) -> bool) -> Option<&TypeDecl> {
         self.types.values().map(|(_, d)| *d).find(|d| is(d))
+    }
+
+    fn within(&self, module: Option<&str>) -> bool {
+        self.frame.borrow().here.as_deref() == module
     }
 
     fn coerced(&self, from: &Type, to: &Type) {
@@ -2566,6 +2505,16 @@ impl<'a> Checker<'a> {
     /// The representation type: a named type decays to its base.
     fn base(&self, ty: &Type) -> Type {
         crate::types::resolve(ty, self)
+    }
+
+    /// What a built-in operator reads `ty` as: its base, or `ty` as written
+    /// where that is a record or a union, which no built-in operator takes and
+    /// a refusal names.
+    fn operand(&self, ty: &Type) -> Type {
+        match self.base(ty) {
+            Type::Record(_) | Type::Enum(_) => ty.clone(),
+            base => base,
+        }
     }
 
     /// Refuses a projection whose receiver is a projection call the engines
@@ -2842,12 +2791,6 @@ impl<'a> Checker<'a> {
                 .find_map(|v| v.payload.iter().find_map(|p| deeper(p))),
             _ => None,
         }
-    }
-
-    fn enum_type_params(&self, enum_name: &str) -> Vec<TypeParam> {
-        self.decl(enum_name)
-            .map(|d| d.type_params.clone())
-            .unwrap_or_default()
     }
 
     fn reaches(&self, ty: &Type, at: &dyn Fn(&Type) -> Reach) -> bool {
@@ -3284,7 +3227,7 @@ impl<'a> Checker<'a> {
             }
             Type::Named(n) => match self.decl(n) {
                 None if crate::prelude::ambient_type(n).is_some() => {}
-                None => return Err(cerr!(line, UnknownType, n)),
+                None => return Err(cerr!(line; crate::sums::unknown_type(n))),
                 Some(d) if !d.type_params.is_empty() => {
                     return Err(cerr!(line, GenericNeedsArgs, n))
                 }
@@ -3298,7 +3241,8 @@ impl<'a> Checker<'a> {
                 ));
             }
             Type::App(Head::Decl(name), args) => {
-                let d = (self.decl(name)).ok_or_else(|| cerr!(line, UnknownType, n = name))?;
+                let d = (self.decl(name))
+                    .ok_or_else(|| cerr!(line; crate::sums::unknown_type(name)))?;
                 if d.type_params.len() != args.len() {
                     return Err(cerr!(
                         line,
@@ -3921,20 +3865,6 @@ impl<'a> Checker<'a> {
             self.check_predicate(t, "cross-field", binds)?;
             return Ok(());
         }
-        if let Some(vs) = crate::types::declared_variants(t) {
-            if t.predicate.is_some() {
-                return Err(cerr!(t.line, EnumWhere));
-            }
-            if vs.is_empty() {
-                return Err(cerr!(t.line, EnumEmpty, name = DeclName(&t.name)));
-            }
-            for v in vs {
-                for p in &v.payload {
-                    self.ensure_type_exists(p, t.line)?;
-                }
-            }
-            return Ok(());
-        }
         // A refinement type is one type with one rule and one constructor; a
         // type parameter would make one for each instance.
         if let (Some(tp), true) = (t.type_params.first(), t.predicate.is_some()) {
@@ -4019,9 +3949,7 @@ impl<'a> Checker<'a> {
         if let (Annotated::Type(t), Some(member)) = (on, &a.member) {
             let field = crate::types::record_fields(&t.base, self)
                 .is_some_and(|fs| fs.iter().any(|f| &f.name == member));
-            let variant = crate::types::declared_variants(t)
-                .is_some_and(|vs| vs.iter().any(|v| &v.name == member));
-            if !(field || variant) {
+            if !field {
                 return refuse(rule!(
                     AnnotationMember,
                     name,
@@ -5623,23 +5551,6 @@ impl<'a> Checker<'a> {
                         _ => Type::Int,
                     });
                 }
-                if let Some(info) = self.resolve_variant(name) {
-                    if !info.payload.is_empty() {
-                        return self.judged();
-                    }
-                    let tps = self.enum_type_params(&info.enum_name);
-                    if tps.is_empty() {
-                        return Ok(Type::Named(info.enum_name.clone().into()));
-                    }
-                    // A generic enum's nullary variant takes its type
-                    // arguments from context, as `None` does.
-                    return match expected {
-                        Some(Type::App(Head::Decl(en), _)) if en == &info.enum_name => {
-                            Ok(expected.unwrap().clone())
-                        }
-                        _ => Err(cerr!(line, InferBinding, name)),
-                    };
-                }
                 // A bare function name as a value is a stored function value
                 // source: `let g = double` takes its signature.
                 if let Some((sptys, sret)) = self.sig(name) {
@@ -5754,8 +5665,8 @@ impl<'a> Checker<'a> {
                         }
                     }
                 }
-                let mut l = self.base(&lt);
-                let mut r = self.base(&rt);
+                let mut l = self.operand(&lt);
+                let mut r = self.operand(&rt);
                 if l == Type::Int {
                     if let Some(t) = adapt_int_literal(lhs, &r) {
                         l = t;
@@ -8094,8 +8005,8 @@ impl<'a> Checker<'a> {
                 .resolve_fn(name)
                 .filter(|d| self.functions[d.index()].caller_line)
             {
-                let a = self.base(&self.expr(&args[0], scope, None, fn_ret)?);
-                let b = self.base(&self.expr(&args[1], scope, Some(&a), fn_ret)?);
+                let a = self.operand(&self.expr(&args[0], scope, None, fn_ret)?);
+                let b = self.operand(&self.expr(&args[1], scope, Some(&a), fn_ret)?);
                 if matches!(a, Type::Err) || matches!(b, Type::Err) {
                     return Ok(Type::Unit);
                 }
@@ -8545,69 +8456,6 @@ impl<'a> Checker<'a> {
                 ));
             }
             return Ok(Type::result(t, e));
-        }
-
-        if let Some(info) = self.resolve_variant(name) {
-            let payload = info.payload.clone();
-            if payload.is_empty() {
-                return Err(cerr!(line, VariantNoArgs, name = DeclName(name)));
-            }
-            if args.len() != payload.len() {
-                return Err(cerr!(
-                    line,
-                    VariantArity,
-                    name = DeclName(name),
-                    want = payload.len(),
-                    got = args.len()
-                ));
-            }
-            let mut subst: HashMap<String, Bound> = HashMap::new();
-            for (arg, pty) in args.iter().zip(&payload) {
-                // Each payload type with what the earlier arguments solved is
-                // the expectation, as a call's parameter is: `Cons(x, Nil)`
-                // types `Nil` at `x`'s type, never at the bare `List<T>`.
-                let solved;
-                let want = match subst.is_empty() {
-                    true => pty,
-                    false => {
-                        solved = crate::types::substitute(pty, &subst);
-                        &solved
-                    }
-                };
-                let want = match want {
-                    Type::Param(_) | Type::App(Head::Param(_), _) => None,
-                    w => Some(w),
-                };
-                let aty = self.expr(arg, scope, want, fn_ret)?;
-                self.unify(pty, &aty, &mut subst, line)?;
-            }
-            let tps = self.enum_type_params(&info.enum_name);
-            if tps.is_empty() {
-                return Ok(Type::Named(info.enum_name.clone().into()));
-            }
-            // The expected type fills what the payload leaves open:
-            // `Invalid(issues)` learns `T` from a `Validation<T>` return.
-            if let Some(Type::App(Head::Decl(en), targs)) = expected {
-                if en == &info.enum_name {
-                    for (tp, ta) in tps.iter().zip(targs) {
-                        subst
-                            .entry(tp.name.clone())
-                            .or_insert_with(|| ta.clone().into());
-                    }
-                }
-            }
-            for tp in &tps {
-                if !subst.contains_key(&tp.name) {
-                    return Err(cerr!(
-                        line,
-                        InferParam,
-                        tp = &tp.name,
-                        name = info.enum_name
-                    ));
-                }
-            }
-            let targs = tps.iter().map(|tp| subst[&tp.name].of_param()).collect();
-            return Ok(Type::App(Head::Decl(info.enum_name.clone().into()), targs));
         }
 
         // Only a validated type constructs; an alias has no constructor, and
@@ -10094,12 +9942,6 @@ impl<'a> Checker<'a> {
         self.read(name, hit)
     }
 
-    /// The enum variant named `name`.
-    fn resolve_variant(&self, name: &str) -> Option<&'a VariantInfo> {
-        let variants = self.variants;
-        self.read(name, variants.get(name).map(|v| (v.id, v)))
-    }
-
     /// The module state named `name`, once its initializer is checked.
     fn resolve_global(&self, name: &str) -> Option<Binding> {
         let hit = self.globals.borrow().get(name).cloned();
@@ -10940,7 +10782,7 @@ mod tests {
 
     #[test]
     fn a_literal_builds_a_type_with_a_from_nat_impl() {
-        let nat = "export type Nat = enum { Zero, Succ(Nat) }\n\n\
+        let nat = "export type Zero = {} export type Succ = { export value: Nat } export type Nat = Zero | Succ\n\n\
                    impl FromNat for Nat {\n    fn fromNat(n: Nat) -> Nat {\n        return Zero\n    }\n}\n\n\
                    impl Add for Nat {\n    fn add(self, other: Nat) -> Nat {\n        return Zero\n    }\n}\n\n";
         let two = format!("{nat}fn two() -> Nat {{\n    return 2\n}}\n");
@@ -11184,13 +11026,13 @@ mod tests {
     }
 
     #[test]
-    fn an_enum_spelled_with_a_sums_variants_is_refused() {
+    fn a_union_spelled_with_a_sums_cases_is_refused() {
         for src in [
-            "type Maybe = enum { None, Some(Int64) }\n",
-            "type Outcome = enum { Err(String), Ok(Int64) }\n",
+            "type None = {} type Some = { value: Int64 } type Maybe = None | Some\n",
+            "type Err = { value: String } type Ok = { value: Int64 } type Outcome = Err | Ok\n",
         ] {
             let err = check_src(src).expect_err(src);
-            assert!(err.contains("is a reserved name"), "{err}");
+            assert!(err.contains("cannot redefine built-in type"), "{err}");
         }
     }
 
@@ -11232,15 +11074,6 @@ mod tests {
         let src = "type Box<T> = { value: T }; \
                    fn open<T>(b: Box<T>) -> T { return b.value; } \
                    fn main() -> Int64 { let n = Box { value: 41 }; return open(n); }";
-        assert!(check_src(src).is_ok());
-    }
-
-    #[test]
-    fn accepts_generic_enum() {
-        let src = "type Opt<T> = enum { Wrap(T), Empty }; \
-                   fn oe<T>(o: Opt<T>, d: T) -> T { return match o { Wrap(x) => x, Empty => d }; } \
-                   fn main() -> Int64 { let a = Wrap(41); let b: Opt<Int64> = Empty; \
-                                      return oe(a, 0) + oe(b, 1); }";
         assert!(check_src(src).is_ok());
     }
 

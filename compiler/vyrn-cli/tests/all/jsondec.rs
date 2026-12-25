@@ -17,7 +17,7 @@ use vyrn_frontend::hash::sha256_hex;
 use crate::common;
 
 /// The transcript's SHA-256.
-const CORPUS_DIGEST: &str = "41b65a23126315011a6659be00463b187c6bb674c11c950f34a3ed734d095b02";
+const CORPUS_DIGEST: &str = "0faf52a96e701fbe47ee43a69712bc8720a502e94d6e53ac05caec7e3f8047da";
 
 fn repo_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -291,7 +291,7 @@ const TARGETS: &[Target] = &[
     },
     Target {
         tag: "enum",
-        decls: "type Color = enum { Red, Green }",
+        decls: "type Red = {} type Green = {} type Color = Red | Green",
         ty: "Color",
         show: "toJson(x)",
         inputs: &[
@@ -308,23 +308,22 @@ const TARGETS: &[Target] = &[
     },
     Target {
         tag: "shape",
-        decls: "type Shape = enum { Dot, Circle(Int64), Rect(Int64, Int64) }",
+        decls: "type Dot = {} type Circle = { value: Int64 } type Rect = { w: Int64, h: Int64 } type Shape = Dot | Circle | Rect",
         ty: "Shape",
         show: "toJson(x)",
         inputs: &[
             "\"Dot\"",
             "\"Circle\"",
+            "{\"Circle\":{\"value\":3}}",
+            "{\"Circle\":{\"value\":\"3\"}}",
             "{\"Circle\":3}",
-            "{\"Circle\":\"3\"}",
             "{\"Circle\":null}",
+            "{\"Rect\":{\"w\":2,\"h\":5}}",
+            "{\"Rect\":{\"w\":2}}",
+            "{\"Rect\":{}}",
             "{\"Rect\":[2,5]}",
-            "{\"Rect\":[2]}",
-            "{\"Rect\":[]}",
-            "{\"Rect\":[2,5,9]}",
-            "{\"Rect\":2}",
-            "{\"Rect\":[\"a\",\"b\"]}",
             "{\"Dot\":null}",
-            "{\"Circle\":3,\"Rect\":[1,2]}",
+            "{\"Circle\":{\"value\":3},\"Rect\":{\"w\":1,\"h\":2}}",
             "{\"Nope\":1}",
             "{}",
         ],
@@ -417,29 +416,16 @@ const TARGETS: &[Target] = &[
         ],
     },
     Target {
-        tag: "tuple",
-        decls: "type Op = enum { Nop, Move(Int64, Age), Say(String) } 
+        tag: "ops",
+        decls: "type Nop = {} type Move = { by: Int64, age: Age } type Say = { value: String } type Op = Nop | Move | Say 
  type Ops = Array<Op>",
         ty: "Ops",
         show: "toJson(x)",
         inputs: &[
-            "[\"Nop\",{\"Move\":[1,2]},{\"Say\":\"hi\"}]",
-            "[{\"Move\":[1]},{\"Move\":[1,0]},{\"Move\":3},{\"Say\":4}]",
-            "[\"Jump\",{\"Nop\":1},{\"Move\":[1,2],\"Say\":\"a\"},null]",
+            "[\"Nop\",{\"Move\":{\"by\":1,\"age\":2}},{\"Say\":{\"value\":\"hi\"}}]",
+            "[{\"Move\":{\"by\":1}},{\"Move\":{\"by\":1,\"age\":0}},{\"Move\":3},{\"Say\":4}]",
+            "[\"Jump\",{\"Nop\":1},{\"Move\":{},\"Say\":{}},null]",
             "{\"Nop\":null}",
-        ],
-    },
-    // A short all-`Option` tuple would read its missing members as `None`, so
-    // only the arity check refuses it.
-    Target {
-        tag: "optpair",
-        decls: "type OP = enum { P(Option<Int64>, Option<Int64>) }",
-        ty: "OP",
-        show: "toJson(x)",
-        inputs: &[
-            "{\"P\":[null,null]}",
-            "{\"P\":[]}",
-            "{\"P\":[null,null,null]}",
         ],
     },
     Target {
@@ -633,7 +619,7 @@ fn the_decode_corpus_answers_exactly_this() {
         "json.type@note: expected string, found number"
     );
 
-    // Exactly one wire form per enum value.
+    // Exactly one wire form per union value.
     assert_eq!(row("shape", "\"Dot\""), "ok \"Dot\"");
     assert_eq!(
         row("shape", "\"Circle\""),
@@ -644,15 +630,19 @@ fn the_decode_corpus_answers_exactly_this() {
         "json.type@: expected one of `Dot`, `Circle`, `Rect`, found object"
     );
     assert_eq!(
-        row("shape", "{\"Circle\":3,\"Rect\":[1,2]}"),
+        row(
+            "shape",
+            "{\"Circle\":{\"value\":3},\"Rect\":{\"w\":1,\"h\":2}}"
+        ),
         "json.type@: expected one of `Dot`, `Circle`, `Rect`, found object"
     );
-    assert_eq!(row("shape", "{\"Rect\":[2,5]}"), "ok {\"Rect\":[2,5]}");
-    // A short tuple payload is refused on arity before any member decodes: the
-    // encoder never writes one, even where every member would accept `null`.
     assert_eq!(
-        row("shape", "{\"Rect\":[2]}"),
-        "json.type@Rect: expected array of length 2, found array of length 1"
+        row("shape", "{\"Rect\":{\"w\":2,\"h\":5}}"),
+        "ok {\"Rect\":{\"w\":2,\"h\":5}}"
+    );
+    assert_eq!(
+        row("shape", "{\"Rect\":{\"w\":2}}"),
+        "json.missing@Rect.h: missing required field `h`"
     );
 
     // The strictness rules: surrogate pairs decode, duplicate keys refuse.

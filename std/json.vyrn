@@ -484,7 +484,7 @@ gen fn jsonEncoderBody(t: TypeArg, i: Int64) -> Code {
             return VyrnRt_JObj(fs)
             """
     }
-    if n.kind == "enum" {
+    if n.kind == "result" {
         let mut arms = vyrn""
         let mut k = 0
         for m in n.members {
@@ -595,24 +595,10 @@ gen fn jsonCase(t: TypeArg, m: TypeMember, tag: Code, flat: Bool) -> Code {
         """
 }
 
-/// One match arm in wire form: a nullary variant is a bare string, one payload
-/// `{"Tag":<v>}`, several `{"Tag":[..]}`. `tag` is the variant's constructor.
+/// One match arm for a case of `Result`, `{"Ok":<v>}`. `tag` is the case as
+/// generated code names it.
 gen fn jsonVariant(t: TypeArg, m: TypeMember, tag: Code) -> Code {
-    if m.args.length == 0 {
-        return vyrn"\{tag} => VyrnRt_JStr(\{m.name})"
-    }
-    let mut binds = vyrn""
-    let mut items = vyrn""
-    let mut i = 0
-    for a in m.args {
-        let sep = if i == 0 { vyrn"" } else { vyrn", " }
-        let p = name("p" + i.toString())
-        binds = binds + sep + vyrn"\{p}"
-        items = items + sep + vyrn"\{jsonEncoder(t, a)}(\{p})"
-        i = i + 1
-    }
-    let value = if m.args.length == 1 { items } else { vyrn"VyrnRt_JArr([\{items}])" }
-    return vyrn"\{tag}(\{binds}) => VyrnRt_JObj([VyrnRt_JsonField { key: \{m.name}, value: \{value} }])"
+    return vyrn"\{tag}(p0) => VyrnRt_JObj([VyrnRt_JsonField { key: \{m.name}, value: \{jsonEncoder(t, m.args[0])}(p0) }])"
 }
 
 /// A cursor over one document, which `std/jsonread`'s functions read. It is

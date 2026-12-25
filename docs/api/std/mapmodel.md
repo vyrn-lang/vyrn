@@ -9,7 +9,7 @@ std/map state of `m[k] = v` and `m.remove(k)` are theorems here.
 ## Entry
 
 ```vyrn
-type Entry = { key: K, value: V }
+type Entry<K, V> = { key: K, value: V }
 ```
 
 An entry of a map: its key and its value.

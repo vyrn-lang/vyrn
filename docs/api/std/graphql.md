@@ -16,9 +16,9 @@ Mapping rules:
   - a scalar refinement type (`BookId = Int64 where value >= 0`) becomes a
     named `scalar` whose description carries its base and constraint.
   - `Map<String, V>` becomes `scalar JSON`; a named map alias its own `scalar`.
-  - a payload enum (including `Result<A, B>`) becomes an object with one
-    nullable field per variant (nullary => `Boolean`, one payload => its type,
-    more => `JSON`); a nullary-only enum is a GraphQL `enum`.
+  - a union of records (`Result<A, B>` too) becomes an object with one
+    nullable field per record, its type, or `Boolean` for a record with no
+    field; a union of records with no fields is a GraphQL `enum`.
   - a `mut fn` is a `Mutation` field, any other procedure a `Query` field
     (`FnInfo.mutates`). A procedure with a parameter takes
     `(input: <Req>Input)`. An empty `Mutation` is omitted.

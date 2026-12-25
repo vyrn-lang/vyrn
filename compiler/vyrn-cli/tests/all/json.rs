@@ -57,15 +57,15 @@ fn emit_refuses_a_jnum_that_is_not_a_json_number() {
 }
 
 /// A program that mentions `toJson` links `std/json` without saying so.
-/// Every name here is one `std/json` also declares; the variant `JStr` is the
-/// sharpest, since a variant clash with a linked module is otherwise refused.
+/// Every name here is one `std/json` also declares; the case `JStr` is the
+/// sharpest, since a clash with a name of a linked module is otherwise refused.
 #[test]
 fn an_injected_runtime_module_cannot_collide_with_the_users_names() {
     let dir = common::scratch("m2b-inject");
     let file = dir.join("collide.vyrn");
     std::fs::write(
         &file,
-        "type Json = enum { Mine, JStr(String) }\n\
+        "type Mine = {} type JStr = { value: String } type Json = Mine | JStr\n\
          type P = { n: Int64 }\n\
          fn emit(x: Int64) -> String { return \"user emit \" + x.toString() }\n\
          fn hex2(b: Int64) -> String { return \"user hex2\" }\n\
@@ -74,7 +74,8 @@ fn an_injected_runtime_module_cannot_collide_with_the_users_names() {
          print(emit(7))\n\
          print(hex2(3))\n\
          print(emitString(\"q\"))\n\
-         print(match JStr(\"v\") { Mine => \"mine\", JStr(s) => s })\n\
+         let j: Json = JStr(\"v\")\n\
+         print(match j { Mine => \"mine\", JStr(s) => s })\n\
          print(toJson(P { n: 5 }))\n\
          return 0\n\
          }\nimport { print } from \"std/io\"\n",

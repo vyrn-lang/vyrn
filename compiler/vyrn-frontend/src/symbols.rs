@@ -8,14 +8,14 @@
 use std::collections::HashMap;
 
 use crate::ast::{
-    self, Capability, EnumVariant, Expr, Function, GlobalDecl, Head, Intrinsic, MethodSig, Name,
-    ProtocolDecl, Speech, Spellings, Stmt, Type, TypeDecl,
+    self, Capability, Expr, Function, GlobalDecl, Head, Intrinsic, MethodSig, Name, ProtocolDecl,
+    Speech, Spellings, Stmt, Type, TypeDecl,
 };
 use crate::checker;
 use crate::diagnostics::Diagnostic;
 use crate::lexer::{self, Tok};
 use crate::parser;
-use crate::schema_reflect::{field_text, variant_arm};
+use crate::schema_reflect::field_text;
 use crate::symbolmap::MappedSymbol;
 
 /// Kind of a top-level symbol or a local binding (returned by [`resolve`]).
@@ -23,7 +23,9 @@ use crate::symbolmap::MappedSymbol;
 pub enum SymbolKind {
     Function,
     Type,
-    Variant,
+    /// A string an argument may be: a key of a finite string type, or a class.
+    /// String completion only: it is no declaration.
+    Key,
     Method,
     /// A record field. Member completion only: a field is not a standalone
     /// declaration, so it never appears in the symbol index.
@@ -50,8 +52,8 @@ pub struct Symbol {
     /// Hover / signature text.
     pub detail: String,
     /// The declaration's `///` documentation (markdown), shown beneath the
-    /// signature on hover. `None` without a doc comment, and for enum variants
-    /// and protocol method signatures, which carry no doc in the AST.
+    /// signature on hover. `None` without a doc comment, and for protocol
+    /// method signatures, which carry no doc in the AST.
     pub doc: Option<String>,
     /// The module file this symbol was declared in: `None` for the open document,
     /// `Some(path)` for a symbol imported by [`analyze_linked`]. A foreign
@@ -710,7 +712,7 @@ fn analyze_inner(
         .unwrap_or_default();
     let decl_lines = decl_lines(&program);
     let fn_lines = fn_lines(&program);
-    let mut symbols = index_symbols(&program, &tok_info, &decl_lines, &spellings);
+    let mut symbols = index_symbols(&program, &tok_info, &spellings);
     // Declarations the root imports, indexed from each module's own parse with
     // their file, so hover and go-to-definition reach the imported module.
     if checked.is_some() {
@@ -815,7 +817,7 @@ fn analyze_inner(
                             field_text(
                                 f,
                                 |n| member_src.type_decls.iter().find(|d| d.name == n),
-                                &|t| spell(&say, t),
+                                &|t| say.ty(t).to_string(),
                             )
                         },
                         doc: t.member_doc(&f.name).map(str::to_string),
@@ -1357,11 +1359,10 @@ pub fn resolve(analysis: &Analysis, line: usize, col: usize) -> Option<Resolutio
                         let hover = hover_of(&detail, &[doc_piece(&f.doc)]);
                         Some(nowhere(&tok.text, SymbolKind::Function, hover))
                     }
-                    None => {
-                        sum_symbol(&tok.text, &analysis.spellings).map(|(kind, detail, doc)| {
-                            nowhere(&tok.text, kind, hover_of(&detail, &[doc_piece(&doc)]))
-                        })
-                    }
+                    None => sum_symbol(&tok.text, &analysis.spellings).map(|(detail, doc)| {
+                        let hover = hover_of(&detail, &[doc_piece(&doc)]);
+                        nowhere(&tok.text, SymbolKind::Type, hover)
+                    }),
                 },
             },
         },
@@ -1470,29 +1471,12 @@ fn row_declaration(b: &crate::prelude::Builtin, sp: &Spellings) -> String {
     }
 }
 
-/// An ambient sum ([`crate::sums`]) or one of its variants named `name`: its
-/// kind, its detail and its declaration's doc.
-fn sum_symbol(name: &str, sp: &Spellings) -> Option<(SymbolKind, String, Option<String>)> {
-    let s = crate::sums::named(name).or_else(|| crate::sums::of_variant(name))?;
-    let decl = s.decl();
-    let Type::Enum(vs) = &decl.base else {
-        return None;
-    };
-    let detail = match vs.iter().find(|v| v.name == name) {
-        Some(v) => variant_detail(s.name, v, sp),
-        None => {
-            let arms = (vs.iter())
-                .map(|v| variant_arm(v, &|t| t.to_string()))
-                .collect::<Vec<_>>()
-                .join(", ");
-            format!("type {name}<{}> = enum {{ {arms} }}", s.params.join(", "))
-        }
-    };
-    let kind = match s.name == name {
-        true => SymbolKind::Type,
-        false => SymbolKind::Variant,
-    };
-    Some((kind, detail, decl.doc.clone()))
+/// The declaration of an ambient sum ([`crate::sums`]) or of one of its cases
+/// named `name`: its detail and its doc.
+fn sum_symbol(name: &str, sp: &Spellings) -> Option<(String, Option<String>)> {
+    let all = crate::sums::homing(name)?.declared();
+    let decl = all.iter().find(|d| d.name == name)?;
+    Some((type_decl_detail(decl, all, sp), decl.doc.clone()))
 }
 
 /// The function whose line range contains `cursor_line`, if any. The range is
@@ -1552,19 +1536,15 @@ pub fn completions(analysis: &Analysis) -> Vec<Completion> {
             doc: s.doc.clone(),
         })
         .collect();
-    // The ambient sums and their variants are always in scope.
+    // The ambient sums and their cases are always in scope.
     for sum in crate::sums::all() {
-        let names = std::iter::once(sum.name).chain(sum.variants.iter().map(|(v, _)| *v));
-        for name in names {
-            if let Some((kind, detail, doc)) = sum_symbol(name, &analysis.spellings) {
-                out.push(Completion {
-                    label: name.to_string(),
-                    kind,
-                    detail,
-                    doc,
-                });
-            }
-        }
+        let decls = sum.declared();
+        out.extend(decls.iter().map(|d| Completion {
+            label: d.name.clone(),
+            kind: SymbolKind::Type,
+            detail: type_decl_detail(d, decls, &analysis.spellings),
+            doc: d.doc.clone(),
+        }));
     }
     // An intrinsic a call names bare (`print`), by its declaration.
     for f in crate::prelude::intrinsics() {
@@ -1864,7 +1844,7 @@ pub fn string_literal_completions(
         .iter()
         .map(|k| Completion {
             label: k.clone(),
-            kind: SymbolKind::Variant,
+            kind: SymbolKind::Key,
             detail: format!("{ty_name} \u{2014} a key of this finite string type"),
             doc: None,
         })
@@ -1893,7 +1873,7 @@ pub fn class_completions(
             .iter()
             .map(|c| Completion {
                 label: c.clone(),
-                kind: SymbolKind::Variant,
+                kind: SymbolKind::Key,
                 detail: format!("{ty_name} \u{2014} theme utility/safelist class"),
                 doc: None,
             })
@@ -2354,8 +2334,7 @@ enum Of {
 }
 
 /// One declaration as a [`Symbol`] at column 0 with no `file`, and the
-/// members an index takes with it: a protocol's methods or an enum's
-/// variants. A variant's line is its type's.
+/// members an index takes with it: a protocol's methods.
 struct Decl {
     of: Of,
     sym: Symbol,
@@ -2452,21 +2431,10 @@ fn decl_symbols(
             continue;
         }
         let detail = type_decl_detail(t, &program.type_decls, sp);
-        let mut d = one(
+        let d = one(
             Of::Type,
             sym(&t.name, SymbolKind::Type, t.line, detail, t.doc.clone()),
         );
-        d.members = (crate::types::declared_variants(t).into_iter().flatten())
-            .map(|v| {
-                sym(
-                    &v.name,
-                    SymbolKind::Variant,
-                    t.line,
-                    variant_detail(&t.name, v, sp),
-                    t.member_doc(&v.name).map(str::to_string),
-                )
-            })
-            .collect();
         out.push(d);
     }
     for t in &program.intrinsic_types {
@@ -2492,15 +2460,10 @@ fn decl_symbols(
 }
 
 /// The root's declarations, each at its name token ([`place`]).
-fn index_symbols(
-    program: &ast::Program,
-    tok_info: &[TokenInfo],
-    lines: &[usize],
-    sp: &Spellings,
-) -> Vec<Symbol> {
+fn index_symbols(program: &ast::Program, tok_info: &[TokenInfo], sp: &Spellings) -> Vec<Symbol> {
     let mut out = Vec::new();
     for mut d in decl_symbols(program, sp, |_, _, _| true) {
-        place(&mut d, tok_info, lines);
+        place(&mut d, tok_info);
         out.push(d.sym);
         out.extend(d.members);
     }
@@ -2521,11 +2484,10 @@ fn prelude_symbols() -> &'static [Symbol] {
         let mut tokens = Vec::new();
         token_infos(&lexed, (1, 1), &mut tokens);
         let program = parser::parse_imported(lexed, true).0;
-        let lines = decl_lines(&program);
         let sp = Spellings::default();
         let mut out = Vec::new();
         for mut d in decl_symbols(&program, &sp, |of, _, _| of == Of::Type) {
-            place(&mut d, &tokens, &lines);
+            place(&mut d, &tokens);
             let file = Some(crate::prelude::FILE.to_string());
             out.push(Symbol {
                 file: file.clone(),
@@ -2541,12 +2503,10 @@ fn prelude_symbols() -> &'static [Symbol] {
 }
 
 /// Moves `d` and its members to their name tokens among `tokens`, the
-/// identifiers of the module that declares them; `lines` is its
-/// [`decl_lines`]. A variant is the first token of its name between its
-/// type's line and the next declaration's. A test or bench anchors at its
+/// identifiers of the module that declares them. A test or bench anchors at its
 /// keyword, because its name is a string. Called before an alias renames
 /// the symbol.
-fn place(d: &mut Decl, tokens: &[TokenInfo], lines: &[usize]) {
+fn place(d: &mut Decl, tokens: &[TokenInfo]) {
     let s = &mut d.sym;
     let anchor = match d.of {
         Of::Test => "test",
@@ -2555,25 +2515,15 @@ fn place(d: &mut Decl, tokens: &[TokenInfo], lines: &[usize]) {
         _ => &s.name,
     };
     (s.col, s.end_col) = name_col_on_line(tokens, anchor, s.line);
-    let next = (lines.iter().find(|&&l| l > s.line).copied()).unwrap_or(usize::MAX);
     for m in &mut d.members {
-        match m.kind {
-            SymbolKind::Variant => {
-                let at =
-                    (tokens.iter()).find(|t| t.text == m.name && t.line >= m.line && t.line < next);
-                if let Some(t) = at {
-                    (m.line, m.col, m.end_col) = (t.line, t.col, t.end_col);
-                }
-            }
-            _ => (m.col, m.end_col) = name_col_on_line(tokens, &m.name, m.line),
-        }
+        (m.col, m.end_col) = name_col_on_line(tokens, &m.name, m.line);
     }
 }
 
 /// Indexes the declarations the root imports, each read from its declaring
 /// module's own parse ([`declared`]), so what the link kept never shows. Only
 /// names the root's imports bring into scope are indexed, with an imported
-/// enum's variants and an imported protocol's methods, each at its name token
+/// protocol's methods, each at its name token
 /// in the module's text ([`place`]); `file` names the source module.
 /// `graph` is the load's, which resolves each root import to its module.
 fn index_imported_symbols(
@@ -2603,7 +2553,6 @@ fn index_imported_symbols(
         let Some(Declared { program, tokens }) = declared(target, resolver, gen) else {
             continue;
         };
-        let lines = decl_lines(&program);
         let own = graph.iter().find(|(k, _, _)| k == target);
         let sp = declared_spellings(
             (&root_key, root, targets),
@@ -2616,7 +2565,7 @@ fn index_imported_symbols(
                 && local_of(name).is_some()
         };
         for mut d in decl_symbols(&program, &sp, keep) {
-            place(&mut d, &tokens, &lines);
+            place(&mut d, &tokens);
             let mut s = d.sym;
             let local = local_of(&s.name).expect("`keep` admitted it").local();
             if local != s.name {
@@ -2775,7 +2724,6 @@ fn namespace_members(
     let Some(Declared { program, tokens }) = declared(target, resolver, gen_source) else {
         return Vec::new();
     };
-    let lines = decl_lines(&program);
     let file = gen_source.is_none().then(|| target.to_string());
     let mut real_paths = std::collections::HashMap::new();
     let qualified = (program
@@ -2806,7 +2754,7 @@ fn namespace_members(
     };
     let mut out = Vec::new();
     for mut d in decl_symbols(&program, &Spellings::default(), exported) {
-        place(&mut d, &tokens, &lines);
+        place(&mut d, &tokens);
         out.push(Symbol {
             file: file.clone(),
             ..d.sym
@@ -3088,7 +3036,7 @@ fn with_doc(detail: &str, doc: &Option<String>) -> String {
     hover_of(detail, &[doc_piece(doc)]).text
 }
 
-/// The declaration of the user record or enum `name`, shown beneath a value's
+/// The declaration of the user type `name`, shown beneath a value's
 /// hover: its one-line declaration and doc, never a recursive
 /// expansion. `None` for a builtin or a type the root does not import.
 fn type_structure(analysis: &Analysis, name: &str) -> Option<String> {
@@ -3186,7 +3134,7 @@ fn local_detail(b: &LocalBinding, sp: &Spellings) -> String {
     }
 }
 
-/// ` = enum { Rule(x: T) where claim, .. }` of a proposition declared by its
+/// ` = { Rule(x: T) where claim, .. }` of a proposition declared by its
 /// rules, each claim in the body's `return` at its rule's place.
 fn rules_detail(f: &Function, rules: &[crate::ast::PropRule], sp: &Spellings) -> String {
     let claims = f.body.written().map_or(&[][..], |b| &b.stmts);
@@ -3207,7 +3155,7 @@ fn rules_detail(f: &Function, rules: &[crate::ast::PropRule], sp: &Spellings) ->
         let claim = (claim.map(|e| crate::unparse::claim(e, sp))).unwrap_or_default();
         format!(" {}{over} where {claim}", rule.name)
     });
-    format!(" = enum {{{} }}", shown.collect::<Vec<_>>().join(","))
+    format!(" = {{{} }}", shown.collect::<Vec<_>>().join(","))
 }
 
 pub(crate) fn function_detail(f: &Function, sp: &Spellings) -> String {
@@ -3228,7 +3176,7 @@ pub(crate) fn function_detail(f: &Function, sp: &Spellings) -> String {
                 Capability::Modify => "modify ",
                 Capability::Consume => "consume ",
             };
-            let ty = spell(&say, &p.ty);
+            let ty = say.ty(&p.ty).to_string();
             // A clause is part of the contract: the call checks it.
             let rule = (p.clause.as_ref())
                 .map(|e| format!(" where {}", crate::checker::pred_summary(e)))
@@ -3272,7 +3220,7 @@ pub(crate) fn function_detail(f: &Function, sp: &Spellings) -> String {
         say.name(&f.name),
         tp,
         params,
-        spell(&say, &f.ret)
+        say.ty(&f.ret).to_string()
     )
 }
 
@@ -3285,7 +3233,7 @@ fn global_detail(g: &GlobalDecl, sp: &Spellings) -> String {
     match ty {
         Some(t) => {
             let say = signature_speech(sp, &[&t], &[&g.name]);
-            format!("{} {}: {}", kw, say.name(&g.name), spell(&say, &t))
+            format!("{} {}: {}", kw, say.name(&g.name), say.ty(&t).to_string())
         }
         None => format!(
             "{} {}",
@@ -3339,7 +3287,9 @@ fn method_sig(m: &MethodSig, say: &Speech) -> String {
     };
     let mut ps: Vec<String> = (m.recv.iter())
         .map(|r| {
-            let ty = r.ty.as_ref().map(|t| format!("self: {}", spell(say, t)));
+            let ty =
+                r.ty.as_ref()
+                    .map(|t| format!("self: {}", say.ty(t).to_string()));
             cap(r.cap, ty.unwrap_or_else(|| "self".to_string()))
         })
         .collect();
@@ -3347,10 +3297,15 @@ fn method_sig(m: &MethodSig, say: &Speech) -> String {
         let most = effects_clause(&m.param_effects[i]);
         cap(
             m.param_caps.get(i).copied().unwrap_or(Capability::Read),
-            format!("{}{most}", spell(say, t)),
+            format!("{}{most}", say.ty(t)),
         )
     }));
-    format!("fn {}({}) -> {}", m.name, ps.join(", "), spell(say, &m.ret))
+    format!(
+        "fn {}({}) -> {}",
+        m.name,
+        ps.join(", "),
+        say.ty(&m.ret).to_string()
+    )
 }
 
 /// An `effects` clause after the type it bounds; empty for none.
@@ -3407,27 +3362,26 @@ fn protocol_detail(p: &ProtocolDecl, sp: &Spellings) -> String {
 
 fn type_decl_detail(t: &TypeDecl, all: &[TypeDecl], sp: &Spellings) -> String {
     let say = signature_speech(sp, &[&t.base], &[&t.name]);
-    let name = say.name(&t.name);
+    let mut name = say.name(&t.name).to_string();
+    if !t.type_params.is_empty() {
+        let ps: Vec<String> = t.type_params.iter().map(|p| p.to_string()).collect();
+        name += &format!("<{}>", ps.join(", "));
+    }
     match &t.base {
-        // An enum body. An alias of an ambient sum spells itself `Option<T>`
-        // or `Result<T, E>`, as the module wrote it.
-        Type::Enum(vs) if t.is_enum => {
-            let arms = (vs.iter())
-                .map(|v| variant_arm(v, &|t| spell(&say, t)))
-                .collect::<Vec<_>>()
-                .join(", ");
-            format!("type {name} = enum {{ {arms} }}")
-        }
         Type::Record(fields) => {
             let fs = fields
                 .iter()
-                .map(|f| field_text(f, |n| all.iter().find(|d| d.name == n), &|t| spell(&say, t)))
+                .map(|f| {
+                    field_text(f, |n| all.iter().find(|d| d.name == n), &|t| {
+                        say.ty(t).to_string()
+                    })
+                })
                 .collect::<Vec<_>>()
                 .join(", ");
             format!("type {name} = {{ {fs} }}")
         }
         _ => {
-            let s = spell(&say, &t.base);
+            let s = say.ty(&t.base).to_string();
             match &t.predicate {
                 Some(p) => format!(
                     "type {name} = {s} where {}",
@@ -3439,7 +3393,7 @@ fn type_decl_detail(t: &TypeDecl, all: &[TypeDecl], sp: &Spellings) -> String {
     }
 }
 
-/// Each documented field or variant of `t`, as `vyrn doc` heads it, with its
+/// Each documented field of `t`, as `vyrn doc` heads it, with its
 /// doc.
 fn member_doc_lines(t: &TypeDecl, all: &[TypeDecl]) -> Vec<(String, String)> {
     let written = |t: &Type| t.to_string();
@@ -3448,9 +3402,6 @@ fn member_doc_lines(t: &TypeDecl, all: &[TypeDecl]) -> Vec<(String, String)> {
         Type::Record(fields) => (fields.iter())
             .map(|f| (f.name.as_str(), field_text(f, find, &written)))
             .collect(),
-        Type::Enum(vs) => (vs.iter())
-            .map(|v| (v.name.as_str(), variant_arm(v, &written)))
-            .collect(),
         _ => Vec::new(),
     };
     (members.into_iter())
@@ -3458,36 +3409,11 @@ fn member_doc_lines(t: &TypeDecl, all: &[TypeDecl]) -> Vec<(String, String)> {
         .collect()
 }
 
-fn variant_detail(enum_name: &str, v: &EnumVariant, sp: &Spellings) -> String {
-    let types: Vec<&Type> = v.payload.iter().collect();
-    let say = signature_speech(sp, &types, &[enum_name]);
-    format!(
-        "variant of {}: {}",
-        say.name(enum_name),
-        variant_arm(v, &|t| spell(&say, t))
-    )
-}
-
-/// `ty` as `say` spells it. The AST's `Display` spells every type but an
-/// enum, which renders its variant arms.
-fn spell(say: &Speech, ty: &Type) -> String {
-    match ty {
-        Type::Enum(vs) if !crate::types::is_sum_alias(ty) => {
-            let arms = vs
-                .iter()
-                .map(|v| variant_arm(v, &|t| spell(say, t)))
-                .collect::<Vec<_>>();
-            format!("enum {{ {} }}", arms.join(", "))
-        }
-        other => say.ty(other).to_string(),
-    }
-}
-
 /// The user-facing spelling of a type, as hover writes it: each declaration as
 /// its module wrote it (`sp`). Public because the LSP's inlay type hints render
 /// the same string, so a hint and a hover agree.
 pub fn type_to_string(ty: &Type, sp: &Spellings) -> String {
-    spell(&signature_speech(sp, &[ty], &[]), ty)
+    signature_speech(sp, &[ty], &[]).ty(ty).to_string()
 }
 
 /// One exported declaration to document: its signature line, as hover
@@ -3719,10 +3645,8 @@ pub fn module_doc(source: &str) -> ModuleDoc {
 pub enum SemKind {
     /// An `import * as ns` binding, or a `ns.` qualifier.
     Namespace,
-    /// A type or enum name, imported ones included.
+    /// A type name, imported ones included.
     Type,
-    /// An enum variant or option-result constructor (`Circle`, `Some`, `Ok`).
-    EnumMember,
     /// A function parameter.
     Parameter,
     /// A `let` or `for` local, or module state.
@@ -3770,19 +3694,12 @@ fn is_macro_builtin(name: &str) -> bool {
         && !crate::prelude::lends(name)
 }
 
-/// Whether `name` is a variant of an ambient sum, which colours as
-/// `enumMember` like a user variant.
-fn is_constructor_builtin(name: &str) -> bool {
-    crate::sums::of_variant(name).is_some()
-}
-
 fn sem_of_symbol_kind(k: SymbolKind) -> SemKind {
     match k {
         SymbolKind::Function => SemKind::Function,
         SymbolKind::Type => SemKind::Type,
-        SymbolKind::Variant => SemKind::EnumMember,
         SymbolKind::Method => SemKind::Method,
-        SymbolKind::Field => SemKind::Property,
+        SymbolKind::Field | SymbolKind::Key => SemKind::Property,
         SymbolKind::Param => SemKind::Parameter,
         SymbolKind::Local => SemKind::Variable,
         SymbolKind::Global => SemKind::Variable,
@@ -4086,8 +4003,8 @@ pub fn import_spec_at(
 /// Resolves an identifier token to a [`SemKind`] and [`SemMods`] in
 /// [`resolve_token`]'s order. Its member is a record field on a typed local
 /// receiver, a `property`, as member completion finds it. Builtins come last:
-/// free functions colour `macro`, option and result constructors
-/// `enumMember`, method builtins (`push`, `info`) `method`.
+/// free functions colour `macro`, an ambient sum and its cases `type`,
+/// method builtins (`push`, `info`) `method`.
 fn classify_token(analysis: &Analysis, tok: &TokenInfo) -> Option<(SemKind, SemMods)> {
     let field = || {
         receiver_before_dot(analysis, tok.line, tok.col)?;
@@ -4144,8 +4061,8 @@ fn classify_token(analysis: &Analysis, tok: &TokenInfo) -> Option<(SemKind, SemM
             Some((sem_of_symbol_kind(s.kind), mods))
         }
         None if is_macro_builtin(&tok.text) => Some((SemKind::Macro, mods_default_lib())),
-        None if is_constructor_builtin(&tok.text) => {
-            Some((SemKind::EnumMember, mods_default_lib()))
+        None if crate::sums::homing(&tok.text).is_some() => {
+            Some((SemKind::Type, mods_default_lib()))
         }
         None if builtin_method(&tok.text).is_some() => Some((SemKind::Method, mods_default_lib())),
         None => None,
@@ -4225,18 +4142,6 @@ fn builtin_methods_for(ty: &Type) -> Vec<BuiltinMethod> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The colouring filter answers for the constructors only: `Result` and
-    /// `Option` are types, and must not colour as variants.
-    #[test]
-    fn only_the_constructors_colour_as_variants() {
-        for name in ["Ok", "Err", "Some", "None"] {
-            assert!(is_constructor_builtin(name), "{name}");
-        }
-        assert!(!is_constructor_builtin("Result"));
-        assert!(!is_constructor_builtin("Option"));
-        assert!(!is_constructor_builtin("Somewhere"));
-    }
 
     /// Every entry says something: a blank hover reads as a broken editor.
     #[test]
@@ -4845,7 +4750,7 @@ mod tests {
     fn a_proposition_shows_its_rules() {
         let src = "import { Nat, Zero, Succ } from \"std/logic\"\n\
                    /// what it says\n\
-                   export type R(a: Nat, b: Nat) -> Prop = enum {\n\
+                   export type R(a: Nat, b: Nat) -> Prop = {\n\
                    Here(n: Nat) where R(n, n),\n\
                    Next(m: Nat, n: Nat) where R(m, n) ==> !(m == n) ==> R(m, Succ(n)),\n\
                    All where (forall x: Nat, R(x, x)) ==> R(Zero, Zero),\n\
@@ -4854,7 +4759,7 @@ mod tests {
         assert_eq!(d.exports[0].doc.as_deref(), Some("what it says"));
         assert_eq!(
             d.exports[0].signature,
-            "type R(a: Nat, b: Nat) -> Prop = enum { Here(n: Nat) where R(n, n), \
+            "type R(a: Nat, b: Nat) -> Prop = { Here(n: Nat) where R(n, n), \
              Next(m: Nat, n: Nat) where R(m, n) ==> (!(m == n)) ==> R(m, Succ(n)), \
              All where (forall x: Nat, R(x, x)) ==> R(Zero, Zero) }"
         );
@@ -5104,13 +5009,13 @@ fn main() -> Int64 {
     #[test]
     fn a_member_shows_its_own_doc() {
         let src = "type User = {\n    /// In years.\n    age: Int64,\n}\n\
-                   type Tone = enum {\n    /// Loud.\n    High,\n    Low,\n}\n\
+                   /// Loud.\ntype High = {}\ntype Low = {}\ntype Tone = High | Low\n\
                    fn f(u: User) -> Int64 { return u.age }\n\
                    fn g() -> Tone { return High }\n\
                    fn main() -> Int64 { return 0 }";
         let a = analyze(src);
         assert!(a.diagnostics.is_empty(), "{:?}", a.diagnostics);
-        for (line, at, doc) in [(10, "age }", "In years."), (11, "High", "Loud.")] {
+        for (line, at, doc) in [(9, "age }", "In years."), (10, "High", "Loud.")] {
             let col = src.lines().nth(line - 1).unwrap().find(at).unwrap() + 1;
             let r = resolve(&a, line, col).expect("resolves");
             assert!(r.hover.contains(doc), "{}", r.hover);

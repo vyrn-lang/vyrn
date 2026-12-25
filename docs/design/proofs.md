@@ -152,7 +152,9 @@ theorem sumOddLoop_spec (n : Nat) : {| True |} sumOddLoop n {| s => s = n * n |}
 #### B2: reverse of reverse is the identity on lists (stage 3)
 
 ```vyrn
-type List<T> = enum { Nil, Cons(T, List<T>) }
+type Nil = {}
+type Cons<T> = { head: T, tail: List<T> }
+type List<T> = Nil | Cons<T>
 
 fn append<T: Copy>(xs: List<T>, ys: List<T>) -> List<T> {
     return match xs {
@@ -463,7 +465,7 @@ Every existing prover becomes an untrusted search whose output the logic kernel 
 
 ### Two layers
 
-- The logic fragment: a function whose effect set holds at most `alloc` and `trap`, with no loop, and whose recursion is structural on an enum or states a measure (`decreases` on a `fn`, stage 3), is a logic definition. Its body translates directly: `match` is the recursor, a record is a structure, `.copy()` is the identity, ownership modes vanish. `rev`, `append`, `oddSum`, `sorted` and `redact` are of this kind. This is Liquid Haskell's reflection, F*'s total functions, Verus's `spec fn` and Dafny's `function`, decided by the effect judgment instead of a keyword.
+- The logic fragment: a function whose effect set holds at most `alloc` and `trap`, with no loop, and whose recursion is structural on a union or states a measure (`decreases` on a `fn`, stage 3), is a logic definition. Its body translates directly: `match` is the recursor, a record is a structure, `.copy()` is the identity, ownership modes vanish. `rev`, `append`, `oddSum`, `sorted` and `redact` are of this kind. This is Liquid Haskell's reflection, F*'s total functions, Verus's `spec fn` and Dafny's `function`, decided by the effect judgment instead of a keyword.
 - The program layer: every other body has a model in a monad, and a theorem about it is a Hoare triple.
 
 ### The model is a functional translation, and the vcgen is a tactic
@@ -528,7 +530,7 @@ Lean has no ghost code; it has proofs and definitions that the compiler erases. 
 
 ### The hard part
 
-The model: a translation of the named core into logic terms that is small enough to trust, faithful to what the emitter emits (wrapping, traps, the order of evaluation, `modify` write-back, `Switch` over enums, `Break` and `Continue`), and shaped so that `auto` closes the goals the linear search closes today. The kernel and the elaborator are known engineering with Lean as the reference; the model is the part only Vyrn has [judgement].
+The model: a translation of the named core into logic terms that is small enough to trust, faithful to what the emitter emits (wrapping, traps, the order of evaluation, `modify` write-back, `Switch` over unions, `Break` and `Continue`), and shaped so that `auto` closes the goals the linear search closes today. The kernel and the elaborator are known engineering with Lean as the reference; the model is the part only Vyrn has [judgement].
 
 The toy: `Int64` and `Bool` locals, `Let`, `Store` to a name, `If`, `Loop` with `Break`, `Return`, `Check`, and the four wrapping operations. Solved when `countUp` with the invariant `s == 2 * i && i <= n` (refused today, `countinv.vyrn`) is proved through the logic kernel, and `countbad.vyrn` is refused with its counterexample.
 

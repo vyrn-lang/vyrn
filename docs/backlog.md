@@ -9,7 +9,7 @@ Each item was checked against main at cbe254f on 2026-12-17, with `vyrn` built f
 - `for i in a..b`. Open: `for i in 0..10 { }` is refused with "expected LBrace, found `..`".
 - Typed lambda parameters. Open: `ap((x: Int64) -> x + 1)` is refused with "expected RParen, found `:`".
 - A block lambda passed to a generic parameter. Open: `ap(x -> { let y = x * 2 return y })`, with `fn ap<R>(f: fn(Int64) -> R) -> R`, is refused with "cannot infer the return type of a block-bodied lambda passed to a generic `fn` parameter".
-- `==` on records and enums. Open: `p == q` over `type P = { a: Int64, b: String }`, and `x == B` over `type E = enum { A(Int64), B }`, are refused without an `impl Eq`. Blocked by a decision: derive `Eq` by structure, or keep it written.
+- `==` on records and unions. Open: `p == q` over `type P = { a: Int64, b: String }`, and `x == y` over `type E = A | B`, are refused without an `impl Eq`. Blocked by a decision: derive `Eq` by structure, or keep it written.
 - A literal bound by `let` keeps its fixed size. Open: `let xs = [1, 2, 3]` then `sum(xs)`, with `fn sum(xs: Array<Int64>)`, is refused with "found Array<Int64, 3>", although the literal table of `docs/language.md` says a literal becomes `Array<T>` where the context wants one. Blocked by a decision: whether a binding's later use is its literal's context.
 - The `x` flag of a regular expression, whitespace and comments in a pattern. Open: `std/regex.syntax` and `std/regex.vyrn` have no such mode. Blocked by a grammar design.
 
@@ -31,7 +31,8 @@ Each item was checked against main at cbe254f on 2026-12-17, with `vyrn` built f
 - A refused `if` condition hides the typed refusals of its body. Open: in `if nope() { let y = g("s") }`, with `fn g(x: Int64)`, only `nope` is reported; the same body under `while bad2` reports its argument mismatch.
 - `vyrn check` reads a `.vyx` file as Vyrn. Open: `vyrn check x.vyx` on a template prints one "expected `fn` ... at top level" refusal per token (22 for a one-line template).
 - A join of two refinement types prints its base. Open: `let x = if b { p } else { a }` with `p: Port`, `a: Age`, then `let y: String = x`, says "initializer is Int64", not `Port | Age`.
-- An enum is spelled by its structure in the `==` refusal: "found enum { A, B }", not `E`.
+- A union is spelled by its cases in the `==` refusal: "found A | B", not `E`.
+- `ns.T.f(..)`, a function of a type reached through a namespace, is refused with the sentence of a call of `f`, not of `T`.
 
 ## Prover
 
@@ -48,7 +49,6 @@ Each item was checked against main at cbe254f on 2026-12-17, with `vyrn` built f
 
 - A place's root is walked four times: `vyrn-lower/src/core.rs` `root_name`, `kernel.rs` `root_of`, `elide.rs` `place_root`, `provenance.rs` `place_root`.
 - `std/contract.vyrn` `isTypeParam` states `parser::is_member_type_param` a second time; its comment says it mirrors it.
-- `vyrn-frontend/src/migrate.rs` (149 lines) rewrites the leading-bar enum form for `vyrn fix`, and its doc says to delete a rewrite once no maintained source holds its spelling. None does: `git grep -nE '^\s*(export )?type \w+(<[^>]*>)? = \|'` over `*.vyrn`, `*.vyx` and `*.md` finds nothing. Nothing blocks the deletion.
 - `VyrnNode.rule` is a `String` (`vyrn-frontend/src/gen.rs`, `Expr::str(n.rule)`), so a misspelt rule name compiles.
 - `VyxTemplate` holds `err` beside its nodes (`std/vyx.vyrn`), not a sum of the two.
 - `Program.seen` is a public field (`ast::Program`).
@@ -178,7 +178,7 @@ The rule landed: `T.f` and the receiver fallback through `prelude::TYPE_HOMES`, 
 Slices 1 to 6, 8 and 11 landed, and so did question 7's clause on a part of a part: `std/proof.vyrn` is gone, `vyrn why --proofs` and `--uses` exist, loops state invariants and measures, a result clause reads `old(e)`, and the proof glyph has a hover. The stage 3 theorems of `docs/proofs.md` reversed this design's rule of no `prove` block; `docs/proofs.md` holds that item.
 
 - Slice 7: `counter_loop` deleted, and a counter loop judged by an inferred measure (recommendation 10a). Open: `elide::counter_loop` exists, and the kernel line of `docs/decisions.md` reads it.
-- Slice 9: measured recursion, `decreases(m)` on a function. `docs/design/proofs.md` needs it too, for a logic definition that recurses on no enum. Open: `vyrn check` refuses `fn down(n: Int64 where value >= 0) -> Int64 where decreases(n)` with the result clause sentence, and `docs/language.md` says "A recursive lemma runs: no measure shows that its recursion ends".
+- Slice 9: measured recursion, `decreases(m)` on a function. `docs/design/proofs.md` needs it too, for a logic definition that recurses on no union. Open: `vyrn check` refuses `fn down(n: Int64 where value >= 0) -> Int64 where decreases(n)` with the result clause sentence, and `docs/language.md` says "A recursive lemma runs: no measure shows that its recursion ends".
 - Slice 10: `/`, `%`, masks and shifts by a literal in a clause. Open: `vyrn check` refuses `fn lo(n: Int64 where value % 2 == 0)`, and the sentence allows only "sums and literal multiples".
 - An array of 1 GiB cannot grow by `push` or `append`: doubling asks `malloc` for 2 GiB and the 16-byte header, though the greatest block has room for 2 GiB less 16. `reserve` reaches it (`the_longest_array_is_sixteen_below_two_to_the_31`). Open: `arrPush`, `arrAppend` and `strAppend` in `std/runtime` double without that limit, and code there reaches every program, so measure its bytes. `LEN_MAX` could then be 2^31 less 16, and `Int32(xs.length)` exact.
 - Slice 12: a quantifier in a type's rule, with its own design first. Open: rule `BoundedForm` in `compiler/vyrn-frontend/src/rules.rs` admits a quantifier only in a loop invariant or a result clause.

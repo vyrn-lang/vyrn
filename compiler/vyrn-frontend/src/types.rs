@@ -832,7 +832,7 @@ fn base_spelling(ty: &Type) -> &'static str {
         Type::Bool => "Bool",
         t if t.is_string() => crate::ast::STRING,
         Type::Record(_) => "record",
-        Type::Enum(_) if !is_sum_alias(ty) => "enum",
+        Type::Union(_) => "union",
         _ => "?",
     }
 }
@@ -1067,19 +1067,13 @@ fn wire_schema(ty: &Type, docs: &[MemberDoc], cx: &mut SchemaCx) -> String {
                 )
         }
         Ok(Wire::Record(fields)) => record_schema(&fields, docs, cx),
-        // A payload-less sum is an `enum` of its names, which holds no
-        // description; any other (and `Result`) is the externally tagged
-        // `oneOf`.
-        Ok(Wire::Enum(variants)) => {
-            if docs.is_empty() && variants.iter().all(|v| v.payload.is_empty()) {
-                let names: Vec<String> = variants
-                    .iter()
-                    .map(|v| format!("\"{}\"", json_escape(crate::ast::written_variant(&v.name))))
-                    .collect();
-                format!("{{\"enum\":[{}]}}", names.join(","))
-            } else {
-                enum_oneof_schema(&variants, docs, cx)
-            }
+        Ok(Wire::Result(ok, err)) => {
+            let sum = crate::sums::result();
+            let of =
+                |case: &str, p: &Type, cx: &mut SchemaCx| tagged_schema(case, type_schema(p, cx));
+            let ok = of(sum.success(), &ok, cx);
+            let err = of(sum.failure(), &err, cx);
+            format!("{{\"oneOf\":[{ok},{err}]}}")
         }
         Ok(Wire::Cases(ms, tag)) => cases_schema(&ms, tag.is_some(), cx),
         // No wire form: `{}`, "anything".
@@ -1087,38 +1081,11 @@ fn wire_schema(ty: &Type, docs: &[MemberDoc], cx: &mut SchemaCx) -> String {
     }
 }
 
-/// The `oneOf` schema for a payload enum, in declaration order: a nullary
-/// variant is a `const`, a single payload a one-property object, a tuple
-/// payload `prefixItems` with `"items":false`.
-fn enum_oneof_schema(variants: &[EnumVariant], docs: &[MemberDoc], cx: &mut SchemaCx) -> String {
-    let branches: Vec<String> = variants
-        .iter()
-        .map(|v| {
-            let name = json_escape(crate::ast::written_variant(&v.name));
-            let schema = match v.payload.len() {
-                0 => format!("{{\"const\":\"{name}\"}}"),
-                1 => {
-                    let p = type_schema(&v.payload[0], cx);
-                    format!(
-                        "{{\"type\":\"object\",\"properties\":{{\"{name}\":{p}}},\"required\":[\"{name}\"]}}"
-                    )
-                }
-                _ => {
-                    let items: Vec<String> =
-                        v.payload.iter().map(|p| type_schema(p, cx)).collect();
-                    let tuple = format!(
-                        "{{\"type\":\"array\",\"prefixItems\":[{}],\"items\":false}}",
-                        items.join(",")
-                    );
-                    format!(
-                        "{{\"type\":\"object\",\"properties\":{{\"{name}\":{tuple}}},\"required\":[\"{name}\"]}}"
-                    )
-                }
-            };
-            described(schema, doc_in(docs, &v.name))
-        })
-        .collect();
-    format!("{{\"oneOf\":[{}]}}", branches.join(","))
+/// The schema of an object of one property, the case `name` over `payload`.
+fn tagged_schema(name: &str, payload: String) -> String {
+    format!(
+        "{{\"type\":\"object\",\"properties\":{{\"{name}\":{payload}}},\"required\":[\"{name}\"]}}"
+    )
 }
 
 /// The schema for a union of records, in the order its members are written.
@@ -1139,10 +1106,7 @@ fn cases_schema(ms: &[Type], flat: bool, cx: &mut SchemaCx) -> String {
         .map(|m| match (flat, unit(m), name(m)) {
             (true, ..) => type_schema(m, cx),
             (_, true, n) => described(format!("{{\"const\":\"{n}\"}}"), doc(m).as_deref()),
-            (_, _, n) => format!(
-                "{{\"type\":\"object\",\"properties\":{{\"{n}\":{}}},\"required\":[\"{n}\"]}}",
-                type_schema(m, cx)
-            ),
+            (_, _, n) => tagged_schema(&n, type_schema(m, cx)),
         })
         .collect();
     format!("{{\"oneOf\":[{}]}}", branches.join(","))
@@ -2053,6 +2017,12 @@ pub trait Decls {
     /// A declaration `is` holds of.
     fn find_decl(&self, is: &dyn Fn(&TypeDecl) -> bool) -> Option<&TypeDecl>;
 
+    /// Whether the code being read is in `module`: a union it declares there
+    /// tells its cases apart ([`other_case`]). A table reads for no module.
+    fn within(&self, _module: Option<&str>) -> bool {
+        false
+    }
+
     /// Notes that [`assignable`] or [`interchangeable`] took a record of type
     /// `from` where a record of type `to` is expected, by width or by an equal
     /// field set. The checker records each pair ([`record_node`]).
@@ -2107,8 +2077,40 @@ impl<T: Decls + ?Sized> Decls for &T {
         (**self).find_decl(is)
     }
 
+    fn within(&self, module: Option<&str>) -> bool {
+        (**self).within(module)
+    }
+
     fn coerced(&self, from: &Type, to: &Type) {
         (**self).coerced(from, to)
+    }
+}
+
+/// `types` as code in `module` reads them.
+pub struct Read<'a> {
+    pub types: &'a dyn Decls,
+    pub module: Option<&'a str>,
+}
+
+impl Decls for Read<'_> {
+    fn decl(&self, name: &str) -> Option<&TypeDecl> {
+        self.types.decl(name)
+    }
+
+    fn joined<'a>(&'a self, d: &'a TypeDecl) -> Option<&'a Cases> {
+        self.types.joined(d)
+    }
+
+    fn find_decl(&self, is: &dyn Fn(&TypeDecl) -> bool) -> Option<&TypeDecl> {
+        self.types.find_decl(is)
+    }
+
+    fn within(&self, module: Option<&str>) -> bool {
+        self.module == module
+    }
+
+    fn coerced(&self, from: &Type, to: &Type) {
+        self.types.coerced(from, to)
     }
 }
 
@@ -2652,8 +2654,8 @@ fn joins_cases(
     Some((width || fs.len() == ts.len()) && fs.iter().all(fits))
 }
 
-/// The union that the module of `a` or of `b` declares with both of these
-/// records as cases. Each is told from the other by its name, so neither is
+/// The union that the module of `a` or of `b`, or the one being read
+/// ([`Decls::within`]), declares with both of these records as cases. Each is told from the other by its name, so neither is
 /// read as the other by the fields it has: `Dot`, with none, would take any
 /// case and drop what it holds.
 ///
@@ -2668,9 +2670,23 @@ pub fn other_case<'d>(a: &Type, b: &Type, types: &'d dyn Decls) -> Option<&'d Ty
     let holds = |cs: &[Type], n: &str| cs.iter().any(|c| decl_name(c) == Some(n));
     types.find_decl(&|d| {
         matches!(d.base, Type::Union(_))
-            && homes.contains(&&d.module)
+            && (homes.contains(&&d.module) || types.within(d.module.as_deref()))
+            && lists(&d.base, a, types, 0)
+            && lists(&d.base, b, types, 0)
             && cases(&d.base, types).is_some_and(|cs| holds(&cs, a) && holds(&cs, b))
     })
+}
+
+/// Whether the union `ty`, or a union or an alias inside it, names `n`: what
+/// asks before [`cases`] builds the members.
+fn lists(ty: &Type, n: &str, types: &dyn Decls, depth: usize) -> bool {
+    match ty {
+        Type::Union(ms) => ms.iter().any(|m| lists(m, n, types, depth)),
+        _ => decl_name(ty).is_some_and(|d| {
+            let base = || types.decl(d).filter(|_| depth < MAX_DEPTH);
+            d == n || base().is_some_and(|d| lists(&d.base, n, types, depth + 1))
+        }),
+    }
 }
 
 const MAX_ASSIGNABLE_DEPTH: usize = 64;
@@ -3113,24 +3129,9 @@ pub fn result_payloads(ty: &Type) -> Option<(&Type, &Type)> {
 }
 
 /// Whether a declaration's `base` is an ambient sum, as in
-/// `type Maybe = Option<Int64>`. A variant name is unique across a program, so
-/// no user enum answers true.
+/// `type Maybe = Option<Int64>`.
 pub fn is_sum_alias(base: &Type) -> bool {
     matches!(base, Type::Enum(vs) if crate::sums::of_variants(vs).is_some())
-}
-
-/// The variants a declaration declares: those of its enum body. A sum's own
-/// declaration, as its home states it, declares none, because every program
-/// names its variants already (`crate::sums`).
-pub fn declared_variants(t: &TypeDecl) -> Option<&[EnumVariant]> {
-    match &t.base {
-        Type::Enum(vs)
-            if t.is_enum && !crate::sums::named(&t.name).is_some_and(|s| s.declares(t)) =>
-        {
-            Some(vs)
-        }
-        _ => None,
-    }
 }
 
 /// What a `lazy T` field defers, or `None` for a field not forced on read.
@@ -3566,15 +3567,16 @@ mod json_schema_tests {
         let src =
             "/// A \"job\".\ntype Job = {\n/// How many\n/// times.\nn: Int64 where value > 3,\n\
                    tone: Tone,\n/// Its state.\nstate: State }\n\
-                   type Tone = enum {\n/// Loud.\nHigh, Low }\n\
-                   type State = enum {\n/// With a reason.\nFailed(String), Done }";
+                   /// Loud.\ntype High = {}\ntype Low = {}\ntype Tone = High | Low\n\
+                   type Failed = {\n/// With a reason.\nwhy: String }\n\
+                   type Done = {}\ntype State = Failed | Done";
         let s = schema_of(src, "Job");
         for part in [
             "\"description\":\"A \\\"job\\\".\",\"type\":\"object\"",
             "\"n\":{\"description\":\"How many\\ntimes.\",\"type\":\"integer\"",
             "\"state\":{\"description\":\"Its state.\",\"$ref\":",
             "{\"oneOf\":[{\"description\":\"Loud.\",\"const\":\"High\"},{\"const\":\"Low\"}]}",
-            "{\"description\":\"With a reason.\",\"type\":\"object\"",
+            "\"why\":{\"description\":\"With a reason.\",\"type\":\"string\"}",
         ] {
             assert!(s.contains(part), "no `{part}` in {s}");
         }
@@ -3585,8 +3587,8 @@ mod json_schema_tests {
         assert_eq!(of("Job").doc.as_deref(), Some("A \"job\"."));
         assert_eq!(of("Job").member_doc("n"), Some("How many\ntimes."));
         assert_eq!(of("Job").member_doc("tone"), None);
-        assert_eq!(of("Tone").member_doc("High"), Some("Loud."));
-        assert_eq!(of("State").member_doc("Failed"), Some("With a reason."));
+        assert_eq!(of("High").doc.as_deref(), Some("Loud."));
+        assert_eq!(of("Failed").member_doc("why"), Some("With a reason."));
     }
 
     #[test]
@@ -3652,28 +3654,32 @@ mod json_schema_tests {
     }
 
     #[test]
-    fn payloadless_enum_emits_enum_schema() {
+    fn a_union_of_empty_records_emits_enum_schema() {
         assert_eq!(
-            schema_of("type Color = enum { Red, Green, Blue }", "Color"),
+            schema_of(
+                "type Red = {} type Green = {} type Blue = {} type Color = Red | Green | Blue",
+                "Color"
+            ),
             "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\
              \"enum\":[\"Red\",\"Green\",\"Blue\"]}"
         );
     }
 
     #[test]
-    fn payload_enum_emits_oneof() {
+    fn a_union_of_records_emits_oneof() {
         let s = schema_of(
-            "type Shape = enum { Circle(Int64), Rect(Int64, Int64), Unit }",
+            "type Circle = { value: Int64 } type Rect = { first: Int64, second: Int64 } type Dot = {} type Shape = Circle | Rect | Dot",
             "Shape",
         );
         assert_eq!(
             s,
             "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\
              \"oneOf\":[\
-             {\"type\":\"object\",\"properties\":{\"Circle\":{\"type\":\"integer\"}},\"required\":[\"Circle\"]},\
-             {\"type\":\"object\",\"properties\":{\"Rect\":{\"type\":\"array\",\
-             \"prefixItems\":[{\"type\":\"integer\"},{\"type\":\"integer\"}],\"items\":false}},\"required\":[\"Rect\"]},\
-             {\"const\":\"Unit\"}]}"
+             {\"type\":\"object\",\"properties\":{\"Circle\":{\"$ref\":\"#/$defs/Circle\"}},\"required\":[\"Circle\"]},\
+             {\"type\":\"object\",\"properties\":{\"Rect\":{\"$ref\":\"#/$defs/Rect\"}},\"required\":[\"Rect\"]},\
+             {\"const\":\"Dot\"}],\
+             \"$defs\":{\"Circle\":{\"type\":\"object\",\"properties\":{\"value\":{\"type\":\"integer\"}},\"required\":[\"value\"]},\
+             \"Rect\":{\"type\":\"object\",\"properties\":{\"first\":{\"type\":\"integer\"},\"second\":{\"type\":\"integer\"}},\"required\":[\"first\",\"second\"]}}}"
         );
     }
 
@@ -3827,14 +3833,13 @@ mod sum_alias_tests {
     }
 
     #[test]
-    fn a_result_alias_declares_no_variants() {
+    fn a_result_alias_is_a_sum_alias() {
         for src in [
             "export type DeleteResult = Result<Bool, String>",
             "type DeleteResult = Result<Int64, String>",
         ] {
             let d = decl_of(src, "DeleteResult");
             assert!(is_sum_alias(&d.base), "{src}");
-            assert!(declared_variants(&d).is_none(), "{src}");
         }
     }
 
@@ -3849,32 +3854,5 @@ mod sum_alias_tests {
             assert!(matches!(base, Type::Enum(_)), "{ty} resolves to an enum");
             assert!(is_sum_alias(&base), "{ty}");
         }
-    }
-
-    #[test]
-    fn a_declared_enum_still_declares_its_variants() {
-        let src = "type Shape = enum {\n    Circle(Int64),\n    Rect(Int64, Int64),\n    Nothing }\ntype Lookup = Result<Shape, String>\n";
-        let shape = decl_of(src, "Shape");
-        assert!(!is_sum_alias(&shape.base));
-        let vs = declared_variants(&shape).expect("Shape declares variants");
-        assert_eq!(
-            vs.iter().map(|v| v.name.as_str()).collect::<Vec<_>>(),
-            ["Circle", "Rect", "Nothing"]
-        );
-        let lookup = decl_of(src, "Lookup");
-        assert!(is_sum_alias(&lookup.base));
-        assert!(declared_variants(&lookup).is_none());
-    }
-
-    #[test]
-    fn an_enum_body_spelled_as_a_sum_declares_its_variants() {
-        let maybe = decl_of("type Maybe = enum { None, Some(Int64) }", "Maybe");
-        let vs = declared_variants(&maybe).expect("an enum body declares variants");
-        assert_eq!(
-            vs.iter().map(|v| v.name.as_str()).collect::<Vec<_>>(),
-            ["None", "Some"]
-        );
-        let home = decl_of("type Option<T> = enum { None, Some(T) }", "Option");
-        assert!(declared_variants(&home).is_none());
     }
 }

@@ -26,7 +26,6 @@ pub mod layout;
 pub mod lexer;
 pub mod loader;
 pub mod manifest;
-pub mod migrate;
 pub mod movecheck;
 pub mod norm;
 pub mod order;

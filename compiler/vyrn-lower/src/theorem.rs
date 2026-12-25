@@ -80,7 +80,6 @@ fn summed(program: &Program) -> Vec<Cow<'_, ast::TypeDecl>> {
         let ms = vyrn_frontend::types::written_cases(&d.base, &index)?;
         Some(ast::TypeDecl {
             base: vyrn_frontend::types::sum_of_cases(&ms, &index),
-            is_enum: true,
             ..d.clone()
         })
     };
@@ -90,6 +89,13 @@ fn summed(program: &Program) -> Vec<Cow<'_, ast::TypeDecl>> {
             _ => Cow::Borrowed(d),
         })
         .collect()
+}
+
+/// Whether `d` declares the cases of its base: a union [`summed`] or an ambient
+/// sum's own declaration, and no alias of one, as `type R = Option<Nat>`.
+fn declares_cases(d: &ast::TypeDecl) -> bool {
+    matches!(&d.base, Type::Enum(vs)
+        if vyrn_frontend::sums::of_variants(vs).is_none_or(|s| s.name == d.name))
 }
 
 /// Every theorem of `program` its tactics do not prove, as a refusal at the
@@ -2742,11 +2748,11 @@ impl<'a> Elab<'a> {
             .or_else(|| sums.filter(|s| s.name == key).map(|s| s.decl()).next())
     }
 
-    /// The enum with a variant `name`: the program's, else an ambient sum's.
+    /// The sum with a case `name`: the program's, else an ambient sum's.
     fn with_variant(&self, name: &str) -> Option<&'a ast::TypeDecl> {
         let sums = vyrn_frontend::sums::all().iter();
         (self.decls())
-            .filter(|d| d.is_enum)
+            .filter(|d| declares_cases(d))
             .find(|d| matches!(&d.base, Type::Enum(vs) if vs.iter().any(|v| v.name == name)))
             .or_else(|| {
                 sums.filter(|s| s.variants.iter().any(|v| v.0 == name))
@@ -2767,7 +2773,7 @@ impl<'a> Elab<'a> {
             let ps: Vec<&str> = d.type_params.iter().map(|p| p.name.as_str()).collect();
             let mut args = vec![None; ps.len()];
             let shaped = match (&d.base, t) {
-                (Type::Enum(_), Type::Enum(_)) => d.is_enum,
+                (Type::Enum(_), Type::Enum(_)) => declares_cases(d),
                 (Type::Record(_), Type::Record(_)) => true,
                 _ => false,
             };
@@ -2787,7 +2793,7 @@ impl<'a> Elab<'a> {
     /// The kernel name of the program's type `d`: its module's path, then
     /// its written name, so a program's own `Nat` is never std/logic's.
     fn type_name(&self, d: &ast::TypeDecl) -> String {
-        let home = vyrn_frontend::sums::all().iter().find(|s| s.declares(d));
+        let home = vyrn_frontend::sums::all().iter().find(|s| s.name == d.name);
         let path = match home {
             Some(s) => s.home.replace('/', "."),
             None => self.module_path(&d.module).to_string(),
@@ -2857,7 +2863,7 @@ impl<'a> Elab<'a> {
             return Ok(n);
         }
         let variants: Vec<(&str, Vec<&Type>)> = match &d.base {
-            Type::Enum(vs) if d.is_enum && d.predicate.is_none() => (vs.iter())
+            Type::Enum(vs) if declares_cases(d) && d.predicate.is_none() => (vs.iter())
                 .map(|v| (v.name.as_str(), v.payload.iter().collect()))
                 .collect(),
             Type::Record(fs) if d.predicate.is_none() => {
@@ -4342,7 +4348,7 @@ impl<'a> Elab<'a> {
             .ok_or_else(|| format!("`{name}` names no logic function or constructor"))?;
         let ind = self.declare(d)?;
         let n = (self.variants(ind)?.into_iter())
-            .find(|(_, v)| !d.is_enum || v == name)
+            .find(|(_, v)| !declares_cases(d) || v == name)
             .map(|p| p.0)
             .ok_or_else(|| format!("`{name}` is no variant of `{}`", d.name))?;
         let k = self.env.store.show_name(n);

@@ -2433,7 +2433,9 @@ type Plain = { start: Int64, end: Int64 }
 
 type Rec = { i: Idx, k: Int64 }
 
-type Choice = enum { One(Idx), Zero }
+type One = { value: Idx } type Zero = {}
+
+type Choice = One | Zero
 
 fn take(i: Idx) -> Int64 {
     return i

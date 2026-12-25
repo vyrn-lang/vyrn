@@ -1,4 +1,4 @@
 import { Nat, Zero, Succ } from "std/logic"
-type Even(n: Nat) -> Prop = enum { None where Even(Zero), Two where Even(n) ==> Even(Succ(Succ(n))) }
-type P(a: Nat, b: Nat) -> Prop = enum { X(c: Nat) where P(c, b) }
+type Even(n: Nat) -> Prop = { None where Even(Zero), Two where Even(n) ==> Even(Succ(Succ(n))) }
+type P(a: Nat, b: Nat) -> Prop = { X(c: Nat) where P(c, b) }
 fn main() -> Int64 { return 0 }

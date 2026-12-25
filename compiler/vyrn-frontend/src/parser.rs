@@ -748,7 +748,7 @@ pub(crate) fn type_text(tokens: &[Token], answers: &HashSet<String>) -> String {
 
 /// The name of the `type` declaration at event `open` when a refinement it
 /// collected sits outside the one record of its base: a `&` wrapped the record in
-/// [`Type::Merge`], or an enum payload holds it, so there is no single record to
+/// [`Type::Merge`], or a union holds it, so there is no single record to
 /// hang `Decl.field` on.
 pub(crate) fn inline_where_outside_record(
     view: View<'_>,
@@ -933,7 +933,6 @@ struct TypeParts {
     name: String,
     type_params: Vec<TypeParam>,
     base: Type,
-    is_enum: bool,
     predicate: Option<Expr>,
     preds: Vec<(String, Expr)>,
 }
@@ -2331,7 +2330,6 @@ impl<'a> Build<'a> {
                     doc: None,
                     type_params: Vec::new(),
                     base: std::mem::replace(&mut field.ty, Type::Named(synthetic.into())),
-                    is_enum: false,
                     predicate: Some(pred),
                     members: Vec::new(),
                     annotations: Vec::new(),
@@ -2355,7 +2353,6 @@ impl<'a> Build<'a> {
                 doc: None,
                 type_params: t.type_params,
                 base,
-                is_enum: t.is_enum,
                 predicate: t.predicate,
                 members: Vec::new(),
                 annotations: std::mem::take(&mut self.member_anns),
@@ -2384,11 +2381,7 @@ impl<'a> Build<'a> {
         self.eat(&Tok::Eq);
         // The collector is what makes `where` legal in field position.
         self.field_preds = Some(Vec::new());
-        let is_enum = self.eat(&Tok::Enum);
-        let base = match is_enum {
-            true => self.enum_type(),
-            false => self.type_(),
-        };
+        let base = self.type_();
         let preds = self.field_preds.take().unwrap_or_default();
         let predicate = self.eat(&Tok::Where).then(|| self.expr());
         self.eat_semi();
@@ -2398,7 +2391,6 @@ impl<'a> Build<'a> {
             name,
             type_params,
             base,
-            is_enum,
             predicate,
             preds,
         }
@@ -2410,29 +2402,6 @@ impl<'a> Build<'a> {
             member: name.to_string(),
             doc,
         }));
-    }
-
-    /// `enum { Variant(Type), Variant, ... }`: an enum. A trailing comma is allowed,
-    /// as in a record; the checker refuses an enum with no variant.
-    fn enum_type(&mut self) -> Type {
-        self.eat(&Tok::LBrace);
-        let mut variants = Vec::new();
-        self.list_to(&Tok::RBrace, |b| {
-            let doc = b.take_docs();
-            let anns = b.annotations();
-            let name = b.ident();
-            b.member_doc(doc, &name);
-            b.member_anns.extend(anns.into_iter().map(|a| Annotation {
-                member: Some(name.clone()),
-                ..a
-            }));
-            let mut payload = Vec::new();
-            if b.eat(&Tok::LParen) {
-                b.list_to(&Tok::RParen, |b| payload.push(b.type_()));
-            }
-            variants.push(EnumVariant { name, payload });
-        });
-        Type::Enum(variants)
     }
 
     /// `{ field: Type, ... }`, the brace consumed: a record type. In a `type`
@@ -2844,7 +2813,7 @@ impl<'a> Build<'a> {
             .is_some_and(|t| *t == Tok::LParen)
     }
 
-    /// `type P<T>(params) -> Prop = enum { Rule(params) where claim, .. }`: a
+    /// `type P<T>(params) -> Prop = { Rule(params) where claim, .. }`: a
     /// proposition by its rules, as the function that answers it.
     fn prop_decl(&mut self) -> Function {
         let line = self.line();
@@ -2857,7 +2826,6 @@ impl<'a> Build<'a> {
         self.eat(&Tok::Arrow);
         let ret = self.type_();
         self.eat(&Tok::Eq);
-        self.eat(&Tok::Enum);
         self.eat(&Tok::LBrace);
         let (mut rules, mut stmts) = (Vec::new(), Vec::new());
         self.list_to(&Tok::RBrace, |b| {
@@ -4230,7 +4198,7 @@ impl<'a> Build<'a> {
 
     /// Desugars a tagged template `tag"a\{e}b"` into
     /// `tag(list([parts..]), list([value(e)..]))`, each value boxed in the built-in
-    /// `Value` enum. Needs at least one hole.
+    /// `Value`. Needs at least one hole.
     fn tagged_template(
         &mut self,
         tag: String,
@@ -4789,7 +4757,7 @@ test \"t\" {{ assert(c(1) == 1) }}"
     #[test]
     fn a_refutable_let_desugars_to_a_match_with_a_default_arm() {
         let p = parse_src(
-            "type Shape = enum { Circle(Int64), Dot }\n\
+            "type Circle = { value: Int64 } type Dot = {} type Shape = Circle | Dot\n\
              fn main() -> Int64 { let c = Circle(7)\n let Circle(r) = c\n return r }",
         );
         let f = p.functions.iter().find(|f| f.name == "main").unwrap();
@@ -4817,7 +4785,7 @@ test \"t\" {{ assert(c(1) == 1) }}"
     #[test]
     fn a_multi_payload_refutable_let_binds_each_position() {
         let p = parse_src(
-            "type Pair = enum { Two(Int64, Int64), Zero }\n\
+            "type Two = { first: Int64, second: Int64 } type Zero = {} type Pair = Two | Zero\n\
              fn main() -> Int64 { let q = Two(1, 2)\n let Two(a, b) = q\n return a + b }",
         );
         let f = p.functions.iter().find(|f| f.name == "main").unwrap();

@@ -745,7 +745,7 @@ mod tests {
                    type Txn = { id: Int64 } \
                    impl MustUse for Txn {} \
                    type Pool = { n: Int64, xs: Array<Txn> } \
-                   type Slot = enum { Empty, Full(Txn) } \
+                   type Empty = {} type Full = { value: Txn } type Slot = Empty | Full \
                    type Node = { t: Txn, next: Option<Node> } \
                    type Plain = { n: Int64, next: Option<Plain> } \
                    fn main() -> Int64 { return 0 }";
@@ -789,7 +789,6 @@ mod tests {
                 module: None,
                 doc: None,
                 type_params: vec![],
-                is_enum: true,
                 predicate: None,
                 private_fields: Default::default(),
                 members: Vec::new(),

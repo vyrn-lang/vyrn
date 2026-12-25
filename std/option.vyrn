@@ -5,8 +5,14 @@
 /// functions below need one. `None` is tag 0 and `Some` tag 1, the
 /// order `?`, `??` and `if let` read.
 
+/// Nothing, where an `Option` holds no value.
+export type None = {}
+
+/// The value an `Option` holds.
+export type Some<T> = { export value: T }
+
 /// A `T`, or nothing.
-export type Option<T> = enum { None, Some(T) }
+export type Option<T> = None | Some<T>
 
 /// Whether `o` is `Some`.
 export fn isSome<T>(o: Option<T>) -> Bool {

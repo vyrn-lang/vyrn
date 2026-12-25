@@ -1,0 +1,12 @@
+a_union_of_imported_cases_tells_them_apart.vyrn:10:12: return type mismatch: expected Idle, found Loading
+  fix: write `State` as the type, which holds both Idle and Loading
+a_union_of_imported_cases_tells_them_apart.vyrn:23:5: `s` is Idle but assigned Loading
+  fix: write `State` as the type, which holds both Idle and Loading
+a_union_of_imported_cases_tells_them_apart.vyrn:24:9: `t` declared Idle but initializer is Loading
+  fix: write `State` as the type, which holds both Idle and Loading
+a_union_of_imported_cases_tells_them_apart.vyrn:25:17: argument expects Idle, found Loading
+  fix: write `State` as the type, which holds both Idle and Loading
+a_union_of_imported_cases_tells_them_apart.vyrn:28:13: `xs` holds Idle but the stored value is Loading
+a_union_of_imported_cases_tells_them_apart.vyrn:29:12: `keep` argument 1 expects Idle, found Loading
+  fix: write `State` as the type, which holds both Idle and Loading
+a_union_of_imported_cases_tells_them_apart.vyrn:29:36: this lambda returns Loading, but `call` expects it to return Idle

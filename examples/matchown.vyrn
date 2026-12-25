@@ -157,7 +157,7 @@ fn main() -> Int64 {
             drop tx
         }
     }
-    print("enum=\{xs.length}")
+    print("union=\{xs.length}")
     let mut deep = "none"
     match nested(4) {
         Some(inner) => {

@@ -23,7 +23,7 @@ order matters.
 ## Handle
 
 ```vyrn
-type Handle = { slot: Int64, gen: Int64, owner: Int64 }
+type Handle<T> = { slot: Int64, gen: Int64, owner: Int64 }
 ```
 
 A handle into a `Slots<T>`. `T` only brands it, so the compiler refuses a
@@ -32,7 +32,7 @@ A handle into a `Slots<T>`. `T` only brands it, so the compiler refuses a
 ## Slots
 
 ```vyrn
-type Slots = { vals: Array<T>, gens: Array<Int64>, dense: Array<Int64>, denseAt: Array<Int64>, free: Int64, owner: Int64 }
+type Slots<T> = { vals: Array<T>, gens: Array<Int64>, dense: Array<Int64>, denseAt: Array<Int64>, free: Int64, owner: Int64 }
 ```
 
 A generational slab.

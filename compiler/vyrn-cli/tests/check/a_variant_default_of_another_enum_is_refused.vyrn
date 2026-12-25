@@ -2,7 +2,7 @@ type Little = {}
 
 type Big = {}
 
-// A variant default is of its parameter's enum.
+// A variant default is of its parameter's union.
 type Endian = Little | Big
 
 type Up = {}

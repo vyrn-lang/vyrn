@@ -1,10 +1,19 @@
 // JSON Schema type imports.
 
 import type { User, Port } from "./user.schema.json"
+import type { Job, State, Tone, Failed, Done } from "./job.schema.json"
 import { print } from "std/io"
 
 fn mk(name: String, n: Int64) -> User {
     return User { name: name.copy(), age: n, nick: None }
+}
+
+// A `oneOf` of tagged members is a union, and each tag is a record to import.
+fn say(s: read State) -> String {
+    return match s {
+        Failed(why) => "failed: \{why}",
+        Done => "done"
+    }
 }
 
 fn main() -> Int64 {
@@ -18,5 +27,14 @@ fn main() -> Int64 {
     print(dyn.age) // 99
 
     print(jsonSchema<User>())
+
+    let job = Job { tone: "High", state: Failed("disk"), out: Ok(3) }
+    print(say(job.state)) // failed: disk
+    print(toJson(job)) // {"tone":"High","state":{"Failed":{"why":"disk"}},"out":{"Ok":3}}
+    match fromJson<Tone>("\"Mid\"") { // an `enum` is a union of literals
+        Valid(tone) => print(tone),
+        Invalid(issues) => print(issues[0].message) // validation failed for `Tone`
+    }
+    print(jsonSchema<State>())
     return 0
 }
