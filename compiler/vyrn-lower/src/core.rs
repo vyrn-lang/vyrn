@@ -201,9 +201,13 @@ fn borrow_root(sv: &Val, owns: bool) -> Option<Name> {
 /// A construct takes its value where nothing reads the name after it (a
 /// payload binder is a name of its own) and where the binding and the
 /// construct stand under the same loops, so one value is not taken twice. A
-/// [`Cand::Switch`] takes where the name's last read is the switch's own; a
+/// [`Cand::Switch`] takes where nothing reads the name after it; a
 /// [`Cand::Loop`] where the last read is deeper than the binding, so inside
 /// the loop.
+///
+/// A read of a borrow reads the names it was bound out of. A borrow of the
+/// switch's own payload does not count against that switch, whose take gives
+/// the payload away.
 ///
 /// A release row is not a read. The rows are derived from the take; letting
 /// a row decide the take made the answer depend on rows the placer had just
@@ -216,12 +220,11 @@ fn last_owner(top: &Body) -> std::collections::HashSet<NodeId> {
         }
         let mut w = Reads {
             names: &f.names,
-            last: vec![0; f.names.len()],
             deep: vec![0; f.names.len()],
             bound: vec![usize::MAX; f.names.len()],
             handed: vec![false; f.names.len()],
+            lenders: vec![Vec::new(); f.names.len()],
             switches: Vec::new(),
-            order: 0,
         };
         w.stmts(&f.stmts, 0);
         for p in &f.params {
@@ -230,10 +233,8 @@ fn last_owner(top: &Body) -> std::collections::HashSet<NodeId> {
         for (site, n, kind) in &f.cands {
             let takes = match kind {
                 Cand::Switch => {
-                    let at = w.switches.iter().find(|(s, m, _, _)| s == site && m == n);
-                    at.is_some_and(|(_, _, depth, order)| {
-                        w.last[n.index()] == *order && w.bound[n.index()] == *depth
-                    })
+                    let at = (w.switches.iter()).find(|s| s.site == *site && s.on == *n);
+                    at.is_some_and(|s| !s.read_after && w.bound[n.index()] == s.depth)
                 }
                 Cand::Loop => {
                     w.bound[n.index()] != usize::MAX && w.deep[n.index()] > w.bound[n.index()]
@@ -274,18 +275,29 @@ fn root_name(p: &Place) -> Option<Val> {
     }
 }
 
-/// One frame's last read of each name, the loop depth that read stood at,
-/// the loop depth each name was bound at, and every switch over a bare name
-/// with its depth and the order of its own read. See [`last_owner`].
+/// One frame's reads: the loop depth of each name's last read, the loop depth
+/// it was bound at, and every switch over a bare name. See [`last_owner`].
 struct Reads<'a> {
     names: &'a [NameInfo],
-    last: Vec<usize>,
     deep: Vec<usize>,
     bound: Vec<usize>,
     /// Whether the name was handed on rather than only read ([`Cand::Elem`]).
     handed: Vec<bool>,
-    switches: Vec<(NodeId, Name, usize, usize)>,
-    order: usize,
+    lenders: Vec<Vec<Lender>>,
+    switches: Vec<Switched>,
+}
+
+/// A name a borrow was bound out of, and the switch whose payload it is, by its
+/// place in [`Reads::switches`].
+type Lender = (Name, Option<usize>);
+
+/// A switch over the bare name `on`, under `depth` loops.
+struct Switched {
+    site: NodeId,
+    on: Name,
+    depth: usize,
+    /// Whether a later row reads `on`.
+    read_after: bool,
 }
 
 impl Reads<'_> {
@@ -297,16 +309,20 @@ impl Reads<'_> {
             }
             st.operands(&mut |v, u| {
                 let Val::Name(n) = *v else { return };
-                let n = n.index();
                 if u == Use::Bind {
-                    self.bound[n] = depth;
+                    self.bound[n.index()] = depth;
                     return;
                 }
-                self.order += 1;
-                self.last[n] = self.order;
+                for (i, s) in self.switches.iter_mut().enumerate() {
+                    s.read_after |= s.on == n
+                        || (self.lenders[n.index()].iter())
+                            .any(|(m, by)| s.on == *m && *by != Some(i));
+                }
+                let n = n.index();
                 self.deep[n] = depth;
                 self.handed[n] |= matches!(u, Use::Hand | Use::Key);
             });
+            self.lend(st, None);
             // The reader's `drop` hands the value on; a placed release has
             // line 0 and is the plan's.
             if let St::Drop(n, _, line, _) = st {
@@ -332,8 +348,14 @@ impl Reads<'_> {
                 st.lists().for_each(|l| self.stmts(l, inner));
                 continue;
             };
+            let at = self.switches.len();
             if let (Val::Name(n), Some(a)) = (on, arms.first()) {
-                self.switches.push((a.site, *n, depth, self.order));
+                self.switches.push(Switched {
+                    site: a.site,
+                    on: *n,
+                    depth,
+                    read_after: false,
+                });
             }
             for a in arms {
                 for b in &a.binds {
@@ -341,9 +363,39 @@ impl Reads<'_> {
                 }
                 // The rows that read a binder out of the scrutinee
                 // are the binder's, not a read of the scrutinee.
-                self.stmts(&a.body[a.reads(on).len()..], depth);
+                let (reads, rest) = a.body.split_at(a.reads(on).len());
+                reads.iter().for_each(|r| self.lend(r, Some(at)));
+                self.stmts(rest, depth);
             }
         }
+    }
+
+    /// Records what the borrow `st` binds or stores into was bound out of, `by`
+    /// the switch whose payload it reads.
+    fn lend(&mut self, st: &St, by: Option<usize>) {
+        let n = match st {
+            St::Let(n, _) => *n,
+            St::Store {
+                place: Place::Name(n),
+                ..
+            } => *n,
+            _ => return,
+        };
+        // A payload binder is the payload's address, whatever it owns.
+        if by.is_none() && !self.names[n.index()].borrow {
+            return;
+        }
+        let mut from = std::mem::take(&mut self.lenders[n.index()]);
+        st.operands(&mut |v, u| match v {
+            Val::Name(m) if u != Use::Bind && *m != n => {
+                from.push((*m, by));
+                from.extend(&self.lenders[m.index()]);
+            }
+            _ => {}
+        });
+        from.sort_unstable_by_key(|(m, by)| (m.index(), *by));
+        from.dedup();
+        self.lenders[n.index()] = from;
     }
 }
 
@@ -1328,6 +1380,7 @@ fn seeded<'a>(
                 }
                 b.body.names[n.index()].borrow_kind = param_borrow(p.capability, &p.name, false);
                 b.body.names[n.index()].mutable = p.capability == Capability::Modify;
+                b.body.names[n.index()].most = p.most();
                 b.body.names[n.index()].binder = Spelled::binder(p.line, p.col, &p.name);
                 b.frame.scope.push((p.name.to_string(), n));
                 b.keyed(n, p.id());
@@ -1897,6 +1950,7 @@ impl<'a> Builder<'a> {
                 promises: Vec::new(),
                 stmts: Vec::new(),
                 lambdas: Vec::new(),
+                bounds: Vec::new(),
                 cands: Vec::new(),
                 loop_buffers: Vec::new(),
                 unbound_drops: Vec::new(),
@@ -1939,6 +1993,7 @@ impl<'a> Builder<'a> {
             heap,
             borrow: heap && !releases,
             borrow_kind: None,
+            most: None,
             line,
             binder: None,
             value_col: 0,
@@ -6125,7 +6180,9 @@ impl<'a> Builder<'a> {
                 if !is_root_read {
                     return self.read_only_mentions(a, root, out);
                 }
-                if !mc::call_may_forward(name, &self.own.place_names, self.program.intrinsics()) {
+                if self.calls_value(name)
+                    || !mc::call_may_forward(name, &self.own.place_names, self.program.intrinsics())
+                {
                     true
                 } else if self.declares(name)
                     && !name.starts_with('@')
@@ -6235,17 +6292,23 @@ impl<'a> Builder<'a> {
         if mc::arg_verdict(&s) == mc::ArgVerdict::Released {
             return true;
         }
-        // A call through a fn value has no capability row, but every target
-        // reads every argument and keeps nothing: a named function by
-        // `Checker::reads_every_param`, a lambda by its frame's `read`
-        // parameters. As in `examples/rpc.vyrn`'s `cb(Done(..))`.
-        self.lookup(callee).is_some_and(|n| {
-            let ty = &self.body.names[n.index()].ty;
-            matches!(
-                &*vyrn_frontend::types::resolved(ty, &self.proto.types()),
-                Type::Fn(..)
-            )
-        })
+        self.calls_value(callee)
+    }
+
+    /// Whether a call to `callee` goes through a function value in scope or in
+    /// module state. Every target reads every argument and keeps nothing: a
+    /// named function by `Checker::reads_every_param`, a lambda by its frame's
+    /// `read` parameters. As in `examples/rpc.vyrn`'s `cb(Done(..))`.
+    fn calls_value(&self, callee: &str) -> bool {
+        let decls = self.proto.types();
+        let is_fn =
+            |ty: &Type| matches!(&*vyrn_frontend::types::resolved(ty, &decls), Type::Fn(..));
+        if let Some(n) = self.lookup(callee) {
+            return is_fn(&self.body.names[n.index()].ty);
+        }
+        self.declared(callee).is_none()
+            && (self.program.globals.iter())
+                .any(|g| g.name == callee && g.ty.as_ref().is_some_and(is_fn))
     }
 
     /// The type a forced `lazy` field read yields, where it owns heap.
@@ -6649,7 +6712,7 @@ impl<'a> Builder<'a> {
     /// call's target names is monomorphized away ([`Builder::targets_of`]).
     /// The body is its own frame ([`Builder::lambda_frame`]).
     fn lambda(&mut self, e: &'a Expr, out: &mut Vec<St>) -> Result<Val, Gap> {
-        let caps = self.captures(e);
+        let caps = self.kept_captures(e, out)?;
         let ty = self.ty_of(e).map_or(Type::Unit, Cow::into_owned);
         let t = self.name("@lambda", ty.clone(), self.owns(&ty), e.line());
         // Taken from the cell, so a nested or sibling lambda asks its own
@@ -6754,6 +6817,7 @@ impl<'a> Builder<'a> {
                 promises: Vec::new(),
                 stmts: Vec::new(),
                 lambdas: Vec::new(),
+                bounds: Vec::new(),
                 cands: Vec::new(),
                 loop_buffers: Vec::new(),
                 unbound_drops: Vec::new(),
@@ -6785,8 +6849,9 @@ impl<'a> Builder<'a> {
                 continue;
             };
             let info = &outer.names[n.index()];
-            let (source, ty) = (info.source.clone(), info.ty.clone());
+            let (source, ty, most) = (info.source.clone(), info.ty.clone(), info.most);
             let m = self.name(&source, ty, false, *line);
+            self.body.names[m.index()].most = most;
             // A capture is the enclosing frame's; the kernel refuses a take.
             self.body.names[m.index()].borrow_kind = Some(BorrowKind::Capture);
             self.frame.scope.push((source, m));
@@ -6843,6 +6908,65 @@ impl<'a> Builder<'a> {
             .iter()
             .filter_map(|n| self.lookup(n).map(Val::Name))
             .collect()
+    }
+
+    /// The captures of a closure that is a value: [`Builder::captures`], but where
+    /// the body reads nothing of a captured record except fields that own no heap,
+    /// each such field, read here, takes the record's place. A closure keeps what it
+    /// captures, so it then keeps no copy of the rest, and no borrow of the record.
+    fn kept_captures(&mut self, e: &'a Expr, out: &mut Vec<St>) -> Result<Vec<Val>, Gap> {
+        let Expr::Lambda { params, body, .. } = e else {
+            return Ok(Vec::new());
+        };
+        let captured = self.captures(e);
+        let owner = |v: &Val| match v {
+            Val::Name(n) => self.owns(&self.body.names[n.index()].ty),
+            Val::Lit(_) => false,
+        };
+        if !captured.iter().any(owner) {
+            return Ok(captured);
+        }
+        let locals = params.iter().map(|p| p.name.clone()).collect();
+        let fields = field_reads(body, locals, &|root, x| {
+            (self.lookup(root)).is_some_and(|n| owner(&Val::Name(n)))
+                && !self.forces(x)
+                && !self.calls_length(x)
+                && self.ty_of(x).is_ok_and(|t| !self.owns(&t))
+        });
+        let mut caps = Vec::new();
+        for v in captured {
+            let source = match &v {
+                Val::Name(n) => self.body.names[n.index()].source.clone(),
+                Val::Lit(_) => String::new(),
+            };
+            let of: Vec<_> = fields.iter().filter(|(root, ..)| *root == source).collect();
+            if of.is_empty() {
+                caps.push(v);
+            }
+            for (_, path, x) in of {
+                let ty = self.ty_of(x)?.into_owned();
+                let place = self.place(x, out)?;
+                let t = self.temp(ty, x.line());
+                self.body.names[t.index()].source.clone_from(path);
+                out.push(St::Let(t, Rhs::Read(place)));
+                caps.push(Val::Name(t));
+            }
+        }
+        Ok(caps)
+    }
+
+    /// The capture that stands for the field `e` reads ([`Builder::kept_captures`]).
+    fn captured_field(&self, e: &Expr) -> Option<Name> {
+        let mut root = e;
+        while let Expr::Field { expr, .. } = root {
+            root = expr;
+        }
+        // Every field read asks this, so it compares the path in place and spells none.
+        let in_scope = matches!(root, Expr::Var { name, .. } if self.lookup(name).is_some());
+        (!in_scope)
+            .then(|| self.frame.scope.iter().rev().find(|(n, _)| spells(n, e)))
+            .flatten()
+            .map(|(_, n)| *n)
     }
 
     /// [`NameInfo::closure_reads`] for one lambda literal.
@@ -7457,6 +7581,9 @@ impl<'a> Builder<'a> {
                 Ok(self.operated(Op::Bin(*op), vec![a, b], self.produced(e), *line, out))
             }
             Expr::Field { expr, field, .. } => {
+                if let Some(n) = self.captured_field(e) {
+                    return Ok(Rhs::Val(Val::Name(n)));
+                }
                 if let Some(inner) = self.deferred_of(e) {
                     return Ok(self.force(e, inner, out)?);
                 }
@@ -7961,7 +8088,7 @@ impl<'a> Builder<'a> {
                 Ok(Rhs::Val(Val::Name(res)))
             }
             Expr::Lambda { .. } => {
-                let caps = self.captures(e);
+                let caps = self.kept_captures(e, out)?;
                 // Waits for the name `bind` gives ([`Builder::pending_closure`]).
                 self.frame.pending_closure = self.closure_reads(e, &caps);
                 let key = self.lambda_frame(e, &caps)?;
@@ -8197,6 +8324,9 @@ impl<'a> Builder<'a> {
     /// A place, for a read or a store. A field chain over a name, an element
     /// of one, or a temporary the expression produced (an unnamed receiver).
     fn place(&mut self, e: &'a Expr, out: &mut Vec<St>) -> Result<Place, Gap> {
+        if let (Expr::Field { .. }, Some(n)) = (e, self.captured_field(e)) {
+            return Ok(Place::Name(n));
+        }
         match e {
             Expr::Var { name, .. } => match self.lookup(name) {
                 Some(n) => Ok(Place::Name(n)),
@@ -8691,6 +8821,18 @@ impl<'a> Builder<'a> {
         };
         let program = self.program;
         let params = callee_fn.map(|id| &program.functions[id.index()].params);
+        for (p, a) in params.into_iter().flatten().zip(args) {
+            if let Some(most) = p.most() {
+                let given = self.given_fn(a)?;
+                self.body.bounds.push(vyrn_frontend::effects::Bound {
+                    callee: name.into(),
+                    param: p.name.clone(),
+                    line,
+                    most,
+                    given,
+                });
+            }
+        }
         let param_ty = |k: usize| match params {
             Some(ps) => ps.get(k).map(|p| &p.ty),
             None => payload.get(k),
@@ -8998,6 +9140,25 @@ impl<'a> Builder<'a> {
         out
     }
 
+    /// The function the argument `a` gives a parameter with an `effects` clause.
+    fn given_fn(&self, a: &Expr) -> Result<vyrn_frontend::effects::Given, Gap> {
+        use vyrn_frontend::effects::Given;
+        Ok(match a {
+            Expr::Lambda { line, col, .. } => {
+                Given::Lambda(lambda_spelling(&self.body.name, *line, *col).into())
+            }
+            Expr::Var { name, .. } => match self.lookup(name) {
+                Some(n) => {
+                    let info = &self.body.names[n.index()];
+                    (info.most).map_or_else(|| Given::Value(info.ty.clone()), Given::Within)
+                }
+                None if self.declared(name).is_some() => Given::Fn(name.as_str().into()),
+                None => Given::Value(self.ty_of(a)?.into_owned()),
+            },
+            _ => Given::Value(self.ty_of(a)?.into_owned()),
+        })
+    }
+
     /// Whether a bare name no binding holds is a nullary constructor: `None`
     /// or a fieldless variant.
     fn is_nullary(&self, name: &str) -> bool {
@@ -9018,6 +9179,17 @@ vyrn_frontend::body_scope_descent!(BodyVisit, body_block, body_stmt, body_expr);
 /// The binding a place expression names: `s.id[0]` names `s`.
 fn place_base(name: &str) -> &str {
     &name[..name.find(['.', '[']).unwrap_or(name.len())]
+}
+
+/// Whether `path` is the spelling [`vyrn_frontend::ast::place_path`] gives `e`.
+fn spells(path: &str, e: &Expr) -> bool {
+    match e {
+        Expr::Var { name, .. } => name == path,
+        Expr::Field { expr, field, .. } => (path.strip_suffix(field.as_str()))
+            .and_then(|rest| rest.strip_suffix('.'))
+            .is_some_and(|rest| spells(rest, expr)),
+        _ => false,
+    }
 }
 
 /// Whether a lambda body's mentions read `base` or a place under it.
@@ -9090,6 +9262,62 @@ fn lambda_captures(
         LambdaBody::Block(b) => body_block(b, &mut locals, &mut v),
     }
     v.out
+}
+
+/// The fields a lambda body reads of the enclosing locals it reads in no other way:
+/// the local, the field's path and its first read, in first-seen order. `keeps` answers
+/// for a local and one read of a field of it whether the closure may hold that field.
+fn field_reads<'e>(
+    body: &'e LambdaBody,
+    locals: std::collections::HashSet<String>,
+    keeps: &dyn Fn(&str, &Expr) -> bool,
+) -> Vec<(String, String, &'e Expr)> {
+    struct Reads<'e, 'k> {
+        fields: Vec<(String, String, &'e Expr)>,
+        whole: std::collections::HashSet<String>,
+        keeps: &'k dyn Fn(&str, &Expr) -> bool,
+    }
+
+    impl<'e> BodyVisit<'e> for Reads<'e, '_> {
+        fn expr(&mut self, e: &'e Expr, locals: &std::collections::HashSet<String>) -> bool {
+            match e {
+                Expr::Field { .. } => {
+                    let Some((root, path)) = vyrn_frontend::ast::place_path(e) else {
+                        return true;
+                    };
+                    if locals.contains(&root) || !(self.keeps)(&root, e) {
+                        return true;
+                    }
+                    if !self.fields.iter().any(|(_, p, _)| *p == path) {
+                        self.fields.push((root, path, e));
+                    }
+                    return false;
+                }
+                Expr::Var { name, .. } if !locals.contains(place_base(name)) => {
+                    self.whole.insert(place_base(name).to_string());
+                }
+                Expr::Call { name, .. } if !locals.contains(name) => {
+                    self.whole.insert(name.clone());
+                }
+                _ => {}
+            }
+            true
+        }
+    }
+
+    let mut v = Reads {
+        fields: Vec::new(),
+        whole: std::collections::HashSet::new(),
+        keeps,
+    };
+    let mut locals = locals;
+    match body {
+        LambdaBody::Expr(e) => body_expr(e, &locals, &mut v),
+        LambdaBody::Block(b) => body_block(b, &mut locals, &mut v),
+    }
+    let whole = v.whole;
+    v.fields.retain(|(root, ..)| !whole.contains(root));
+    v.fields
 }
 
 /// Every `Var` node in a lambda's body, nested lambdas included, minus the
@@ -10548,6 +10776,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     }
     let alone: Vec<&Body> = (inits.iter()).filter_map(|e| e.3.as_ref().ok()).collect();
     let mut waiting: Vec<Refusal> = Vec::new();
+    let mut bounds: Vec<Refusal> = Vec::new();
     let mut waiting_values = Vec::new();
     let named = crate::fact_flow::predicates(program, own.proto.types(), tops.iter().map(|t| t.1));
     use crate::effects::judge_built;
@@ -10639,11 +10868,12 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
             for ((job, at), (_, frames)) in served_jobs.clone().zip(served_at).zip(&late) {
                 foreign[*at..*at + frames.len()].fill(lazy(job.module()));
             }
-            // The waiting rules over every frame, built, served or alone. The
-            // memo keeps none of their refusals, because they read the judgment.
+            // The waiting rules and the bounds of `effects` clauses over every frame, built,
+            // served or alone. The memo keeps none of their refusals, because they read the
+            // judgment.
             let mut rules =
                 |i: usize, at: Waiting, file: &Option<vyrn_frontend::ast::Name>, body: &str| {
-                    for (line, rule) in judged.wait_rules(i, at, &foreign) {
+                    let say = |out: &mut Vec<Refusal>, line: usize, rule: Rule| {
                         let mut d =
                             Diagnostic::refusal(line, 0, "check", rule).in_file(file.clone());
                         // A callee of `std/task` is linked as `task$sleep`.
@@ -10653,13 +10883,19 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                             let o = &r.diagnostic;
                             (&o.file, o.line, &o.message) == (&d.file, d.line, &d.message)
                         };
-                        if !waiting.iter().any(same) {
+                        if !out.iter().any(same) {
                             let body = body.to_string();
-                            waiting.push(Refusal {
+                            out.push(Refusal {
                                 diagnostic: d,
                                 body,
                             });
                         }
+                    };
+                    for (line, rule) in judged.wait_rules(i, at, &foreign) {
+                        say(&mut waiting, line, rule);
+                    }
+                    for (line, rule) in judged.bound_rules(i) {
+                        say(&mut bounds, line, rule);
                     }
                 };
             for (i, b) in refs.iter().enumerate() {
@@ -10685,7 +10921,14 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
             )
         },
     );
+    // A frame of std refuses what the program's own call into it already names.
+    let std = std_keys(program);
+    let own_call = |r: &Refusal| (r.diagnostic.file.as_deref()).is_none_or(|f| !std.contains(f));
+    if bounds.iter().any(own_call) {
+        bounds.retain(own_call);
+    }
     r.kernel.extend(waiting);
+    r.kernel.extend(bounds);
     drop((tops, late));
     w.reached = reached;
     w.allocating = allocating;

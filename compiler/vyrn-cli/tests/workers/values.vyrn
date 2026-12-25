@@ -1,0 +1,27 @@
+import { print } from "std/io"
+import { parMap } from "std/par"
+type E = enum { A(String), B(Array<Int64>), C(Option<Array<String>>), D }
+type P = { name: String, tags: Map<String, Array<Int64>>, e: E, g: fn(Int64) -> Int64 }
+fn mk(i: Int64) -> P {
+    let mut m: Map<String, Array<Int64>> = [:]
+    m["k\{i}"] = [i, i + 1]
+    m["z"] = []
+    let mut e = A("x\{i}")
+    if i % 4 == 1 { e = B([i]) }
+    if i % 4 == 2 { e = C(Some(["q", "r\{i}"])) }
+    if i % 4 == 3 { e = D }
+    let big = [i, i * 2]
+    return P { name: "n\{i}", tags: m, e: e, g: x -> x + big[1] }
+}
+fn show(p: P) -> String {
+    let e = match p.e { A(s) => s.copy(), B(b) => "\{b.length}", C(o) => match o { Some(a) => a[1].copy(), None => "none" }, D => "d" }
+    return p.name + e + "\{p.tags.length}" + "\{ap(p.g)}"
+}
+fn main() -> Int64 {
+    let k = 5
+    let xs: Array<Int64> = [1, 2, 3, 4, 5, 6, 7, 8, 9]
+    let ps = parMap(xs, x -> mk(x + k))
+    for s in parMap(ps, p -> show(p)) { print(s) }
+    return 0
+}
+fn ap(g: fn(Int64) -> Int64) -> Int64 { return g(1) }

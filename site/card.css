@@ -1,0 +1,35 @@
+/* The preview picture of a page: `site/app/card.vyrn` writes the markup, `scripts/site-cards.mjs` photographs it. Sizes suit a card shown at a third of its width. */
+body { background: none; }
+.ogcard:not(.shown) { display: none; }
+.ogcard {
+  position: relative; overflow: hidden; display: grid;
+  grid-template: auto 1fr auto / 520px 1fr; column-gap: 44px; padding: 52px 0 48px 60px;
+  background: oklch(0.07 0.008 262); color: var(--ink);
+}
+.ogcard canvas { position: absolute; inset: 0; }
+.ogcard > :not(canvas) { position: relative; }
+.ogcard header { display: flex; align-items: center; gap: 18px; font: 500 22px/1 var(--sans); color: var(--muted); }
+.ogcard header b { font-weight: 500; letter-spacing: 0.34em; text-transform: uppercase; color: var(--ink); }
+.ogcard header span { padding-left: 18px; border-left: 1px solid var(--rule); color: var(--accent); }
+.ogcard .say { align-self: center; min-height: 0; }
+.ogcard h1 { font: 400 104px/0.96 var(--serif); letter-spacing: -0.02em; text-wrap: balance; }
+.ogcard .say p { margin-top: 24px; font: 400 25px/1.42 var(--sans); color: oklch(0.87 0.017 250); }
+.ogcard footer { font: 400 19px/1 var(--mono); color: var(--muted); white-space: nowrap; }
+.ogcard figure {
+  grid-area: 1 / 2 / 4 / 3; align-self: center; margin: 0 -24px 0 0; max-height: 510px; overflow: hidden;
+  mask-image: linear-gradient(#000 440px, transparent 510px);
+  padding: 24px 28px 28px; border: 1px solid var(--rule); border-radius: 18px 0 0 18px;
+  background: oklch(0.1 0.014 262 / 0.72); backdrop-filter: blur(9px);
+}
+.ogcard figcaption { margin-bottom: 18px; font: 500 17px/1 var(--sans); letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
+.ogcard pre { margin: 0; font: 400 20px/1.62 var(--mono); font-variant-ligatures: none; white-space: pre; mask-image: linear-gradient(90deg, #000 78%, transparent 97%); }
+.ogcard .command { white-space: pre-wrap; word-break: break-all; padding-right: 40px; }
+.ogcard .command + .command, .ogcard .names { margin-top: 28px; }
+.ogcard samp { display: block; margin-top: 18px; padding-left: 18px; border-left: 2px solid var(--accent); color: var(--muted); font: inherit; }
+.ogcard ul { list-style: none; margin: 0; padding: 0; font: 400 25px/1.75 var(--sans); }
+.ogcard pre:has(.command, .lanes) { mask-image: none; }
+.ogcard .lanes { padding-right: 40px; }
+.ogcard .lanes li { grid-template-columns: 170px 1fr; font-size: 20px; padding-block: 9px; }
+.ogcard .lanes .lbar { height: 30px; }
+.ogcard svg.graph { width: 1500px; max-width: none; }
+.ogcard svg.graph .wire { stroke: var(--accent); stroke-opacity: 0.4; }

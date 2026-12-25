@@ -130,7 +130,7 @@ export fn strI64(p: Int32) -> Int64 {
 /// needs no early exit. Accepts exactly what Rust's `from_utf8` accepts. The
 /// ASCII prefix goes eight bytes at a time.
 export fn utf8Valid(s: Int32, len: Int32, table: Int32) -> Bool {
-    let hi: UInt64 = 9259542123273814144 // 0x8080808080808080
+    let hi: UInt64 = 0x8080_8080_8080_8080
     let mut i: Int32 = 0
     while len - i >= 8 {
         if (load64(s + i) & hi) != 0 {
@@ -338,6 +338,11 @@ fn auditDeath(p: Int32, cls: Int32) {
         store64(row + 16, load64(row + 16) + 1)
         store64(row + 24, load64(row + 24) - UInt64(classSize(cls)))
     }
+}
+
+/// Counts a block another instance made, which `std/par` moved into this memory.
+fn auditArrive(p: Int32) {
+    auditBirth(p, classSize(Int32(load32(p - 4))))
 }
 
 /// Uncounts a block the runtime holds for the process's life (`envGet`'s
@@ -635,7 +640,7 @@ export fn strFromBytes(data: Int32, len: Int32, fault: Int32, butf8: Int32) -> R
 
 /// FNV-1a over the `n` bytes at `p`.
 fn mapHash(p: Int32, n: Int32) -> UInt64 {
-    let mut h: UInt64 = 14695981039346656037 // 0xCBF29CE484222325
+    let mut h: UInt64 = 0xcbf2_9ce4_8422_2325
     let mut i: Int32 = 0
     while i < n {
         h = (h ^ UInt64(load8(p + i))) * 1099511628211
@@ -647,8 +652,8 @@ fn mapHash(p: Int32, n: Int32) -> UInt64 {
 /// `Int64`'s `hash`: SplitMix64's finalizer, the mix `mapSlotI64` probes a
 /// map keyed by `Int64` with.
 export fn hashInt64V(k: Int64) -> UInt64 {
-    let m1: UInt64 = 13787848793156543929 // 0xBF58476D1CE4E5B9
-    let m2: UInt64 = 10723151780598845931 // 0x94D049BB133111EB
+    let m1: UInt64 = 0xbf58_476d_1ce4_e5b9
+    let m2: UInt64 = 0x94d0_49bb_1331_11eb
     let mut h: UInt64 = UInt64(k)
     h = (h ^ (h >> 30)) * m1
     h = (h ^ (h >> 27)) * m2
@@ -658,8 +663,8 @@ export fn hashInt64V(k: Int64) -> UInt64 {
 /// `String`'s `hash`: FNV-1a over the UTF-8 bytes, as `mapHash` hashes a
 /// map's `String` key.
 export fn hashStringV(s: String) -> UInt64 {
-    let prime: UInt64 = 1099511628211 // 0x100000001B3
-    let mut h: UInt64 = 14695981039346656037 // 0xCBF29CE484222325
+    let prime: UInt64 = 0x0100_0000_01b3
+    let mut h: UInt64 = 0xcbf2_9ce4_8422_2325
     let mut i = 0
     while i < s.byteLength {
         h = (h ^ UInt64(s[i])) * prime
@@ -731,8 +736,8 @@ fn mapKeyEq(kind: Int32, klen: Int32, keys: Int32, i: Int32, key: Int64) -> Bool
 /// `mapSlotBytes` hashes with FNV-1a and compares through `mapKeyEq`.
 fn mapSlotI64(keys: Int32, idx: Int32, nb: Int32, key: Int64) -> Int32 {
     let mask = nb - 1
-    let m1: UInt64 = 13787848793156543929 // 0xBF58476D1CE4E5B9
-    let m2: UInt64 = 10723151780598845931 // 0x94D049BB133111EB
+    let m1: UInt64 = 0xbf58_476d_1ce4_e5b9
+    let m2: UInt64 = 0x94d0_49bb_1331_11eb
     let mut h: UInt64 = UInt64(key)
     h = (h ^ (h >> 30)) * m1
     h = (h ^ (h >> 27)) * m2
