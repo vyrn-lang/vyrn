@@ -11,8 +11,8 @@ import { Html, toHtmlString } from "std/html"
 // The universal page bundle: the same app/routes/ tree compiled for the
 // client, exporting renderPage(payloadJson) so a soft nav renders the next page
 // itself (vyrn-nav v3) instead of fetching HTML.
-import { pagesClientThemed } from "std/ui"
-import { renderPage, resolvePage } from pagesClientThemed("../app/routes", "../theme.json")
+import { pagesClientWith } from "std/ui"
+import { renderPage, resolvePage } from pagesClientWith("../app/routes", "", "..")
 import { assert, assertEq } from "std/assert"
 
 fn view() -> Html {

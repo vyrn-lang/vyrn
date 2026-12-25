@@ -78,6 +78,49 @@ export fn stylesheet(href: String) -> Html {
     return el("link", [A("rel", "stylesheet"), A("href", href.copy())], [])
 }
 
+/// `h` with a link to the sheet `href` before its first stylesheet, so the rules
+/// of `h` win a tie; last when it has none.
+export to "./ui" fn sheetBefore(h: consume Head, href: String) -> Head {
+    let mut nodes: Array<Html> = []
+    let mut linked = false
+    for n in h.nodes {
+        if !linked && isSheet(n) {
+            nodes.push(stylesheet(href))
+            linked = true
+        }
+        nodes.push(n.copy())
+    }
+    if !linked {
+        nodes.push(stylesheet(href))
+    }
+    return Head { title: h.title.copy(), root: h.root.copy(), nodes: nodes }
+}
+
+fn isSheet(n: Html) -> Bool {
+    return attrOf(n, "rel") == "stylesheet"
+}
+
+/// The value of the attribute `key` of the element `n`, `""` for none.
+fn attrOf(n: Html, key: String) -> String {
+    if let El(tag, attrs, kids) = n {
+        for a in attrs {
+            if let A(name, value) = a {
+                if name == key {
+                    return value.copy()
+                }
+            }
+        }
+    }
+    return ""
+}
+
+test "a sheet is linked before the first of a head, or last" {
+    let of = sheetBefore(Head { title: None, root: [], nodes: [meta("a", "b"), stylesheet("/x.css"), stylesheet("/y.css")] }, "/v.css")
+    assert(of.nodes.length == 4 && attrOf(of.nodes[1], "href") == "/v.css" && attrOf(of.nodes[2], "href") == "/x.css")
+    let alone = sheetBefore(Head { title: None, root: [], nodes: [meta("a", "b")] }, "/v.css")
+    assert(alone.nodes.length == 2 && attrOf(alone.nodes[1], "href") == "/v.css")
+}
+
 /// `<script type="module" src=..>`.
 export fn moduleScript(src: String) -> Html {
     return el("script", [A("type", "module"), A("src", src.copy())], [])
@@ -501,13 +544,12 @@ gen fn uiStaticHelperName(segs: Array<String>) -> String {
     return uiIdentLead(out + "Path")
 }
 
-/// `href` and the PascalCase static segments: `/users/[id]` -> `hrefUsers`.
+/// `href` and each segment in PascalCase, so a route and one below it differ:
+/// `/users/[id]` -> `hrefUsersId`, `/users/[id]/[tab]` -> `hrefUsersIdTab`.
 gen fn uiDynHelperName(segs: Array<String>) -> String {
     let mut out = "href"
     for s in segs {
-        if uiIsDynSeg(s) == false {
-            out = out + uiSegIdent(s).toAsciiUpperFirst()
-        }
+        out = out + uiSegIdent(if uiIsDynSeg(s) { uiDynName(s) } else { s.copy() }).toAsciiUpperFirst()
     }
     return out
 }
@@ -1539,8 +1581,8 @@ gen fn uiUnderLayouts(path: Code, rest: Code, layoutIdxs: Array<Int64>) -> Code 
 }
 
 /// The `text/html` reply of `p`. A page that also answers JSON at its URL varies on
-/// `Accept`, as [`uiDataResponse`] does. With `sheet`, the head links `/vyx.css` first
-/// ([`uiVyxRuntime`]).
+/// `Accept`, as [`uiDataResponse`] does. With `sheet`, the head links `/vyx.css` before
+/// its own sheets ([`uiVyxRuntime`]).
 gen fn uiDocResponse(p: UiPageInfo, status: Code, title: String, head: Code, body: Code, sheet: Bool) -> Code {
     let linked = if sheet { vyrn"uiVyxHead(\{head})" } else { head }
     let page = vyrn"uiDocument(\{status}, \{linked}, \{title}, \{body})"
@@ -1719,12 +1761,16 @@ gen fn uiParamFieldInits(segs: Array<String>) -> Code {
     return join(parts, vyrn", ")
 }
 
-/// `import * as <alias> from <gen>(<path>[, <theme>])`: a `.vyx` file through a
+/// The folders of components a router's pages share: the program's own, `""` for none,
+/// and the kit behind it.
+type UiKit = { own: String, dir: String }
+
+/// `import * as <alias> from <gen>(<path>[, <own>, <kit>])`: a `.vyx` file through a
 /// nested `std/vyx` generator import.
-gen fn uiGenImport(alias: Name, gen: Name, path: String, theme: Option<String>) -> Code {
-    return match theme {
-        Some(t) => vyrn"""
-            import * as \{alias} from \{gen}(\{path}, \{t})
+gen fn uiGenImport(alias: Name, gen: Name, path: String, kit: Option<UiKit>) -> Code {
+    return match kit {
+        Some(k) => vyrn"""
+            import * as \{alias} from \{gen}(\{path}, \{k.own}, \{k.dir})
 
             """,
         None => vyrn"""
@@ -1734,18 +1780,18 @@ gen fn uiGenImport(alias: Name, gen: Name, path: String, theme: Option<String>) 
     }
 }
 
-/// `"Themed"` for a themed generator's name, `""` otherwise.
-gen fn uiThemed(theme: Option<String>) -> String {
-    return match theme {
-        Some(_) => "Themed",
+/// `"With"` for the name of a generator that takes a kit, `""` otherwise.
+gen fn uiWith(kit: Option<UiKit>) -> String {
+    return match kit {
+        Some(_) => "With",
         None => "",
     }
 }
 
 /// The page's namespace import `p<n>`; a foreign `Params` comes in beside it.
-gen fn uiEmitImport(p: UiPageInfo, n: Int64, theme: Option<String>) -> Code {
+gen fn uiEmitImport(p: UiPageInfo, n: Int64, kit: Option<UiKit>) -> Code {
     if p.isVyx {
-        return uiGenImport(uiNs("p", n), name("vyxPage" + uiThemed(theme)), p.modPath + ".vyx", theme)
+        return uiGenImport(uiNs("p", n), name("vyxPage" + uiWith(kit)), p.modPath + ".vyx", kit)
     }
     let out = vyrn"""
         import * as \{uiNs("p", n)} from \{p.modPath}
@@ -1809,17 +1855,17 @@ gen fn uiAnyVyx(pages: Array<UiPageInfo>) -> Bool {
 }
 
 /// The `std/vyx` generators the router's imports call; empty when it calls none.
-gen fn uiVyxGenImports(pages: Array<UiPageInfo>, layouts: Array<UiChrome>, errors: Array<UiChrome>, theme: Option<String>) -> Code {
-    let themed = uiThemed(theme)
+gen fn uiVyxGenImports(pages: Array<UiPageInfo>, layouts: Array<UiChrome>, errors: Array<UiChrome>, kit: Option<UiKit>) -> Code {
+    let with = uiWith(kit)
     let mut gens: Array<Code> = []
     if uiAnyVyx(pages) {
-        gens.push(vyrn"\{name("vyxPage" + themed)}")
+        gens.push(vyrn"\{name("vyxPage" + with)}")
     }
     if layouts.length > 0 {
-        gens.push(vyrn"\{name("vyxLayout" + themed)}")
+        gens.push(vyrn"\{name("vyxLayout" + with)}")
     }
     if errors.length > 0 {
-        gens.push(vyrn"\{name("vyxError" + themed)}")
+        gens.push(vyrn"\{name("vyxError" + with)}")
     }
     if gens.length == 0 {
         return vyrn""
@@ -1830,10 +1876,10 @@ gen fn uiVyxGenImports(pages: Array<UiPageInfo>, layouts: Array<UiChrome>, error
         """
 }
 
-/// The router module. With a `theme`, `.vyx` pages, layouts and error pages
-/// check their classes against it.
+/// The router module. With a `kit`, `.vyx` pages, layouts and error pages call its
+/// components and check their classes against its theme.
 /// `call` names the generator call, which slugs the module's symbol map.
-gen fn uiBuildModule(call: String, pages: Array<UiPageInfo>, layouts: Array<UiChrome>, errors: Array<UiChrome>, theme: Option<String>) -> Code {
+gen fn uiBuildModule(call: String, pages: Array<UiPageInfo>, layouts: Array<UiChrome>, errors: Array<UiChrome>, kit: Option<UiKit>) -> Code {
     let mut out = vyrn"""
         import { el, text, empty, toHtmlString, Html, Attr } from "std/html"
         import { noHead, uiDocument } from "std/ui"
@@ -1842,22 +1888,22 @@ gen fn uiBuildModule(call: String, pages: Array<UiPageInfo>, layouts: Array<UiCh
         import { stringFromBytes } from "std/text"
 
         """
-    out = out + uiVyxGenImports(pages, layouts, errors, theme)
+    out = out + uiVyxGenImports(pages, layouts, errors, kit)
 
     let mut i = 0
     while i < pages.length {
-        out = out + uiEmitImport(pages[i], i, theme)
+        out = out + uiEmitImport(pages[i], i, kit)
         i = i + 1
     }
-    let themed = uiThemed(theme)
+    let with = uiWith(kit)
     let mut li = 0
     while li < layouts.length {
-        out = out + uiGenImport(uiNs("uiLay", li), name("vyxLayout" + themed), layouts[li].modPath + ".vyx", theme)
+        out = out + uiGenImport(uiNs("uiLay", li), name("vyxLayout" + with), layouts[li].modPath + ".vyx", kit)
         li = li + 1
     }
     let mut ei = 0
     while ei < errors.length {
-        out = out + uiGenImport(uiNs("uiErrPg", ei), name("vyxError" + themed), errors[ei].modPath + ".vyx", theme)
+        out = out + uiGenImport(uiNs("uiErrPg", ei), name("vyxError" + with), errors[ei].modPath + ".vyx", kit)
         ei = ei + 1
     }
 
@@ -1953,8 +1999,8 @@ gen fn uiBuildModule(call: String, pages: Array<UiPageInfo>, layouts: Array<UiCh
 
 /// The style sheet of a router that reaches a `.vyx` module: `uiVyxSheet()`, every
 /// chunk the `vyxCss` of its `.vyx` pages, then its layouts, then its error pages
-/// answer, each once in that order; and `uiVyxHead(h)`, `h` after a link to
-/// `/vyx.css` when the sheet holds a rule. A chunk names its component's scope, so
+/// answer, each once in that order; and `uiVyxHead(h)`, `h` with a link to
+/// `/vyx.css` before its own sheets when the sheet holds a rule. A chunk names its component's scope, so
 /// two equal chunks are one component's.
 gen fn uiVyxRuntime(pages: Array<UiPageInfo>, layouts: Int64, errors: Int64) -> Code {
     let mut mods: Array<Code> = []
@@ -1984,7 +2030,7 @@ gen fn uiVyxRuntime(pages: Array<UiPageInfo>, layouts: Int64, errors: Int64) -> 
             """
     }
     return vyrn"""
-        import { Head, joinHeads, stylesheet } from "std/ui"
+        import { Head, sheetBefore } from "std/ui"
         fn uiVyxKeep(seen: modify Array<String>, chunk: String) {
             for s in seen {
                 if s == chunk {
@@ -2006,7 +2052,7 @@ gen fn uiVyxRuntime(pages: Array<UiPageInfo>, layouts: Int64, errors: Int64) -> 
             if uiVyxSheet() == "" {
                 return h
             }
-            return joinHeads(Head { title: None, root: [], nodes: [stylesheet("/vyx.css")] }, h)
+            return sheetBefore(h, "/vyx.css")
         }
 
         """
@@ -2177,25 +2223,34 @@ gen fn uiLayoutErrs(layouts: Array<UiChrome>) -> Array<UiErr> {
 
 /// The page tree under `dir` as the server router, or with `client` as the
 /// client page bundle; its findings instead when it has any.
-gen fn uiRouter(call: String, dir: String, theme: Option<String>, client: Bool) -> Code {
-    return uiRouterOf(call, dir, uiScanAll(dir, []), theme, client)
+gen fn uiRouter(call: String, dir: String, kit: Option<UiKit>, client: Bool) -> Code {
+    return uiRouterOf(call, dir, uiScanAll(dir, []), kit, client)
 }
 
-gen fn uiRouterOf(call: String, dir: String, scan: UiScan, theme: Option<String>, client: Bool) -> Code {
+gen fn uiRouterOf(call: String, dir: String, scan: UiScan, kit: Option<UiKit>, client: Bool) -> Code {
     let errs = uiFindings(dir, scan)
     if errs.length > 0 {
         return uiReports(errs)
     }
     if client {
-        return uiBuildClientModule(scan.pages, scan.errors, theme)
+        return uiBuildClientModule(scan.pages, scan.errors, kit)
     }
-    return uiBuildModule(call, scan.pages, scan.layouts, scan.errors, theme)
+    return uiBuildModule(call, scan.pages, scan.layouts, scan.errors, kit)
 }
 
 /// The router of [`pages`] for a site written to files, with `pagePaths()`: the
 /// path of every page, a dynamic page's from its `paths()`. A dynamic page
 /// without one is refused.
 export gen fn pagesStatic(dir: String) -> Code {
+    return uiStaticRouter("pagesStatic(" + dir + ")", dir, None)
+}
+
+/// [`pagesStatic`] with shared components, as [`pagesWith`] takes them.
+export gen fn pagesStaticWith(dir: String, own: String, kit: String) -> Code {
+    return uiStaticRouter("pagesStaticWith(" + dir + ")", dir, Some(UiKit { own: own.copy(), dir: kit.copy() }))
+}
+
+gen fn uiStaticRouter(call: String, dir: String, kit: Option<UiKit>) -> Code {
     let mut scan = uiScanAll(dir, [])
     let mut pushes: Array<Code> = []
     let mut i = 0
@@ -2212,7 +2267,7 @@ export gen fn pagesStatic(dir: String) -> Code {
         }
         i = i + 1
     }
-    let router = uiRouterOf("pagesStatic(" + dir + ")", dir, scan, None, false)
+    let router = uiRouterOf(call, dir, scan, kit, false)
     return router + vyrn"""
         /// The path of every page, a dynamic page's from its `paths()`.
         export fn pagePaths() -> Array<String> {
@@ -2246,10 +2301,11 @@ export gen fn pages(dir: String) -> Code {
     return uiRouter("pages(" + dir + ")", dir, None, false)
 }
 
-/// [`pages`], with every `.vyx` page's classes checked against `theme`.
-/// `theme` resolves relative to the importing module.
-export gen fn pagesThemed(dir: String, theme: String) -> Code {
-    return uiRouter("pagesThemed(" + dir + ")", dir, Some(theme.copy()), false)
+/// [`pages`], where a `.vyx` page, layout or error page may also call the components of
+/// the folder `own`, then those of the folder `kit`, which the ones in `own` may call
+/// too. `own` is `""` for none. A `theme.json` in the kit checks the classes of them all.
+export gen fn pagesWith(dir: String, own: String, kit: String) -> Code {
+    return uiRouter("pagesWith(" + dir + ")", dir, Some(UiKit { own: own.copy(), dir: kit.copy() }), false)
 }
 
 // The client page bundle: one client module per `.vyx`
@@ -2437,14 +2493,14 @@ gen fn uiEmitResolvePage(pages: Array<UiPageInfo>) -> Code {
         """
 }
 
-gen fn uiBuildClientModule(pages: Array<UiPageInfo>, errors: Array<UiChrome>, theme: Option<String>) -> Code {
-    let themed = uiThemed(theme)
-    let errGen = name("vyxError" + themed)
+gen fn uiBuildClientModule(pages: Array<UiPageInfo>, errors: Array<UiChrome>, kit: Option<UiKit>) -> Code {
+    let with = uiWith(kit)
+    let errGen = name("vyxError" + with)
     let mut out = vyrn"""
         import { emit, Json, JsonField, copyJson } from "std/json"
         import { parseJson } from "std/jsonread"
         import { stringFromBytes } from "std/text"
-        import { \{name("vyxPageClient" + themed)} } from "std/vyx"
+        import { \{name("vyxPageClient" + with)} } from "std/vyx"
 
         """
     let hasErr = errors.length > 0
@@ -2460,14 +2516,14 @@ gen fn uiBuildClientModule(pages: Array<UiPageInfo>, errors: Array<UiChrome>, th
     let mut i = 0
     while i < pages.length {
         if uiClientRenderable(pages[i]) {
-            out = out + uiGenImport(uiNs("p", i), name("vyxPageClient" + themed), pages[i].modPath + ".vyx", theme)
+            out = out + uiGenImport(uiNs("p", i), name("vyxPageClient" + with), pages[i].modPath + ".vyx", kit)
         }
         i = i + 1
     }
     // Only the root `error.vyx` is bundled; the payload does not name one.
     let mut arms = vyrn""
     if hasErr {
-        out = out + uiGenImport(uiNs("uiErrPg", 0), errGen, errors[0].modPath + ".vyx", theme)
+        out = out + uiGenImport(uiNs("uiErrPg", 0), errGen, errors[0].modPath + ".vyx", kit)
         arms = vyrn"""
             if uiPage == "@error" {
                 return match fromJson<PageError>(uiProps) {
@@ -2523,9 +2579,9 @@ export gen fn pagesClient(dir: String) -> Code {
     return uiRouter("pagesClient(" + dir + ")", dir, None, true)
 }
 
-/// [`pagesClient`] with a theme; the server side is [`pagesThemed`].
-export gen fn pagesClientThemed(dir: String, theme: String) -> Code {
-    return uiRouter("pagesClientThemed(" + dir + ")", dir, Some(theme.copy()), true)
+/// [`pagesClient`] with shared components; the server side is [`pagesWith`].
+export gen fn pagesClientWith(dir: String, own: String, kit: String) -> Code {
+    return uiRouter("pagesClientWith(" + dir + ")", dir, Some(UiKit { own: own.copy(), dir: kit.copy() }), true)
 }
 
 /// The text of [`uiDynHelperBody`], for a test.
@@ -2565,7 +2621,8 @@ test "String param types are supported and shape their segment regex" {
 test "typed-URL helper names and bodies" {
     assertEq(uiStaticHelperName([]), "rootPath")
     assertEq(uiStaticHelperName(["items"]), "itemsPath")
-    assertEq(uiDynHelperName(["users", "[id]"]), "hrefUsers")
+    assertEq(uiDynHelperName(["users", "[id]"]), "hrefUsersId")
+    assertEq(uiDynHelperName(["[area]", "[page]"]), "hrefAreaPage")
     assertEq(uiHelperBodyText(["users", "[id]"], ["Int64"]), "\"/users/\" + \"\\{id}\"")
     assertEq(uiHelperBodyText(["tags", "[name]"], ["String"]), "\"/tags/\" + \"\\{urlEncode(name)}\"")
 }
@@ -2586,7 +2643,7 @@ test "an awkward slug still makes a legal helper name" {
     assertEq(uiStaticHelperName(["items", "sub-page"]), "itemsSubPagePath")
     assertEq(uiStaticHelperName(["2fa"]), "_2faPath")
     assertEq(uiStaticHelperName(["return"]), "returnPath")
-    assertEq(uiDynHelperName(["sign-in", "[token]"]), "hrefSignIn")
+    assertEq(uiDynHelperName(["sign-in", "[token]"]), "hrefSignInToken")
 }
 
 test "two slugs may reach one helper name \u{2014} that is the collision to report" {

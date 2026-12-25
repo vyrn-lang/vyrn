@@ -1,0 +1,12 @@
+<script>
+import { NavLink } from "std/components"
+
+props { links: Array<NavLink> }
+</script>
+
+<template>
+<aside class="onpage">
+    <p class="eyebrow">On this page</p>
+    <Toc :links="links"/>
+</aside>
+</template>

@@ -1,0 +1,45 @@
+/// The lists of the page Why Vyrn: its parts, the words on a parameter and what the
+/// language leaves out. A `why` is Markdown, and `snippet` names a program of
+/// app/snippets.
+import type { WhyPage, Part, Capability, NonGoal } from "./app/shape"
+
+WhyPage {
+    parts: [
+        Part { id: "intent", label: "intent" },
+        Part { id: "rules", label: "rules" },
+        Part { id: "ownership", label: "ownership" },
+        Part { id: "refuses", label: "non-goals" },
+        Part { id: "predictable", label: "predictability" },
+    ],
+    capabilities: [
+        Capability {
+            id: "read",
+            word: "read",
+            means: "The function looks at the value and does not change it.",
+            refuses: "Assigning through the parameter is a compile error, and the caller still owns the value afterwards.",
+            snippet: "capRead",
+        },
+        Capability {
+            id: "modify",
+            word: "modify",
+            means: "The function changes the value in place.",
+            refuses: "The caller keeps the value, changed. No second alias to it may exist while the call runs.",
+            snippet: "capModify",
+        },
+        Capability {
+            id: "consume",
+            word: "consume",
+            means: "The function takes ownership.",
+            refuses: "Naming the value again after the call is a compile error.",
+            snippet: "capConsume",
+        },
+    ],
+    nonGoals: [
+        NonGoal { what: "No garbage collector", why: "Collection time is a cost you cannot see in the source. Ownership is declared instead, and memory is reclaimed at a site the compiler can name." },
+        NonGoal { what: "No async", why: "Two colours of function split a library in half. Nothing declares a function async: the compiler infers which functions wait, and `await` marks each call that does. The host owns the loop; Vyrn owns the state and the logic." },
+        NonGoal { what: "No macros", why: "A generator is ordinary Vyrn that runs at compile time and returns Vyrn source, and `vyrn emit-gen` prints what it produced. RPC, UI, i18n, OpenAPI and GraphQL are libraries built this way." },
+        NonGoal { what: "No higher-kinded types", why: "The cost lands on every error message, paid by every reader, to serve a few abstractions." },
+        NonGoal { what: "No inheritance, no metaclasses", why: "A protocol states what a type does. A record states what it holds. Nothing needs a third relationship." },
+        NonGoal { what: "No null", why: "Option<T>, Result<T, E>, exhaustive match, and ? propagation. A failure is a value you have to look at." },
+    ],
+}

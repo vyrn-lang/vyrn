@@ -36,6 +36,33 @@ export const cases = {
     };
   },
 
+  "an element that moves keeps the focus inside it"({ h, show, $, noted }) {
+    const view = (...keys) => h("ul", {}, ...keys.map((k) =>
+      h("li", { key: k }, h("input", { id: k, "@blur": "blur" }))));
+    const kept = (what) => {
+      show(view("a", "b", "c", "d"));
+      $("#a").focus();
+      $("#a").value = "typed";
+      $("#a").setSelectionRange(1, 3);
+      const at = [];
+      for (const keys of ["bcda", "dabc", "cbad"]) {
+        show(view(...keys));
+        const { id, value, selectionStart, selectionEnd } = document.activeElement;
+        at.push(`${[...$("ul").children].map((li) => li.firstChild.id).join("")} ${id} ${value} ${selectionStart}-${selectionEnd}`);
+      }
+      return { [what]: [at.join(), "bcda a typed 1-3,dabc a typed 1-3,cbad a typed 1-3"] };
+    };
+    const results = { ...kept("moved in place"), "no blur": [noted(), ""] };
+    // A browser without `moveBefore`.
+    const native = Element.prototype.moveBefore;
+    delete Element.prototype.moveBefore;
+    try {
+      return { ...results, "the browser moves in place": [typeof native, "function"], ...kept("taken out and put back") };
+    } finally {
+      Element.prototype.moveBefore = native;
+    }
+  },
+
   "a new mount takes the whole view and the next patch fits it"({ h, set, show, app, root, $ }) {
     show(h("p", {}, "one"));
     set(h("ul", {}, h("li", {}, "a")));

@@ -246,7 +246,7 @@ because `consume p.f.copy()` is refused. Every other fix on the menu
 `fix` refuses it. A diagnostic with no `Fix` is reported, so is one in an
 imported file. A round is kept only if the diagnostic count falls.
 
-### `vyrn build [file] [-o out] [--target wasm|spirv]`
+### `vyrn build [file] [-o out] [--target wasm|spirv] [--strict-float]`
 
 With `--target wasm` (or `wasm32-wasi`), writes the module (default
 `<stem>.wasm`). It needs no LLVM, clang or sysroot.
@@ -257,6 +257,13 @@ entry point per kernel whose last parameter is an integer. A dispatch runs the
 kernel once per value of that parameter and fills an array with the results.
 A note names each kernel with no entry point, and a file with none is refused.
 `docs/compiler.md` ("Kernels as SPIR-V") states the buffers a host binds.
+`Float32` runs natively. A kernel gives the CPU's bits, NaN payloads aside,
+where the driver promises to keep subnormals, to round to nearest even and to
+keep signed zeros, infinities and NaN. By default a host drops the promises
+the driver does not make, so there a result may differ from the CPU's: NVIDIA's
+610.88 compares a subnormal as zero, so `x > 0.0` is false for the smallest
+`x`. With `--strict-float` the module refuses such a device. It is a build
+option, because whether results must match is the program's property.
 `vyrn` dispatches no module itself.
 
 With no `--target`, writes a native executable (default `<stem>`, `<stem>.exe` on
@@ -510,17 +517,18 @@ compile, except `--contract`.
   invariant. `kernel:` says
   whether a GPU could run it, by these rules in this order: its effect set
   is empty; it is trap-free; it is in no cycle of the call graph; every
-  parameter, local and result is an integer or `Bool`, or a `read` array of
-  one, so `Float32` and `Float64` are named reasons; every loop is a counter
+  parameter, local and result is an integer, `Float32` or `Bool`, or a `read`
+  array of one, so `Float64` is a named reason; it runs no `Float32` division
+  and no conversion from `Float32`, which a GPU rounds in its own way; every loop is a counter
   loop or states a measure; and every callee is a kernel, a call the emitter erases aside. Its `yes` names the form the kernel
   needs on a GPU and the first type that needs it: `native` for 32-bit
   integers and `Bool`, `packed` for 8- and 16-bit integers held in `u32`
-  words, and `emulated` for 64-bit integers held as two `u32` words, as in
+  words, and `emulated` for `Float32` and 64-bit integers held in `u32` words, as in
   `kernel: yes, emulated Int64`. A callee's form counts, so the type may be a
   callee's. A counter loop opens with `while k < c`, where `c` is a literal
   or a value the loop does not write, and each turn steps `k` by a positive
   literal, its only write. `vyrn build --target spirv` writes the kernels, with
-  the device's own 8-, 16- and 64-bit integers in place of the packed and
+  the device's own `Float32` and 8-, 16- and 64-bit integers in place of the packed and
   emulated forms.
 - `vyrn why --postulates <file>`: each clause on a declaration with no body,
   which no proof checks and every call assumes: a clause of an `intrinsic
@@ -1090,10 +1098,15 @@ To add a page, write `site/content/<area>/<page>.md`: its header states the
 title, the description, the group and the place in the group, and its text is
 Markdown. A block that is one link to a program of `site/guide/` shows that
 program and what it prints; one to a file of `site/compare/` shows the same
-program in several languages. `site/site.von` holds the areas and their groups
+program in several languages. The `pagesays` test runs each `$ vyrn ..` line of a
+code block at the repository root and compares what it prints with the lines
+under it, where a line `...` stands for any lines. `site/refused/` holds the
+programs a page shows being refused. `site/site.von` holds the areas and their groups
 in order, the icons, the menu, the titles and descriptions of the pages written
-as components, the group of each `std` module, and the addresses that moved.
-The sidebar, the pager, the search index, the page heads, the sitemap and the
+as components, the group of each `std` module, the address of the site, the
+install commands, and the addresses that moved. `site/editors.von`,
+`site/why.von` and `site/bench.von` hold the rows and the texts of those three
+pages. The sidebar, the pager, the search index, the page heads, the sitemap and the
 Markdown copies are read from these files. `site/app/shape.vyrn` declares their
 types, so a missing field fails the build at its line.
 

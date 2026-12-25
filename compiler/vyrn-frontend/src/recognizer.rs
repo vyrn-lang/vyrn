@@ -1127,25 +1127,44 @@ impl<'t> Recognizer<'t> {
     }
 
     /// Skips a failed statement's tokens to a token on a new line at this block's
-    /// brace depth, past a `;` at that depth, to the block's `}`, or to `Eof`. A
-    /// statement that consumed nothing loses one token first. Each round moves one
-    /// token toward `Eof`.
+    /// brace depth, past a `;` there outside the brackets the statement opened, to the
+    /// block's `}`, or to `Eof`. A brace the statement consumed closes first, unless the
+    /// text lacks a `}`: the block's own is then the next one. A statement that
+    /// consumed nothing loses one token first. Each round moves one token toward `Eof`.
     fn sync_to_stmt(&mut self, start: Cursor) {
         if self.cur == start {
             self.bump();
         }
-        let mut depth = 0u32;
+        let opened = |toks: &[Token], open: &[Tok], close: &[Tok]| {
+            toks.iter().fold(0u32, |n, t| match &t.tok {
+                t if open.contains(t) => n + 1,
+                t if close.contains(t) => n.saturating_sub(1),
+                _ => n,
+            })
+        };
+        let taken = &self.toks[start.at as usize..self.cur.at as usize];
+        let mut brackets = opened(
+            taken,
+            &[Tok::LParen, Tok::LBracket],
+            &[Tok::RParen, Tok::RBracket],
+        );
+        let mut depth = opened(taken, &[Tok::LBrace], &[Tok::RBrace]);
+        if depth > 0 && opened(self.toks, &[Tok::LBrace], &[Tok::RBrace]) > 0 {
+            depth = 0;
+        }
         loop {
             match self.peek() {
                 Tok::Eof => return,
                 Tok::LBrace => depth += 1,
                 Tok::RBrace if depth == 0 => return,
                 Tok::RBrace => depth -= 1,
-                Tok::Semi if depth == 0 => {
+                Tok::Semi if depth == 0 && brackets == 0 => {
                     self.bump();
                     return;
                 }
                 _ if depth == 0 && !self.no_newline() => return,
+                Tok::LParen | Tok::LBracket => brackets += 1,
+                Tok::RParen | Tok::RBracket => brackets = brackets.saturating_sub(1),
                 _ => {}
             }
             self.bump();

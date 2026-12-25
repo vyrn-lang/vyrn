@@ -6,6 +6,7 @@ import path from "node:path";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const routes = path.join(here, "..", "app", "routes");
+const parts = path.join(here, "..", "app", "parts");
 const app = path.join(here, "..", "app");
 const out = path.join(here, "..", "..", "out");
 
@@ -29,10 +30,8 @@ const SHELL = "layout.vyx";
 const SHELL_MARK = 'class="wordmark"';
 const PAGE_TAGS = {
   "docs/index.vyx": "docs.html",
-  "docs/graph.vyx": "docs/graph.html",
-  "tooling/editors.vyx": "tooling/editors.html",
 };
-const DOCS_TAGS = ["docs/std/[module].vyx", "[area]/[page].vyx"];
+const DOCS_TAGS = ["docs/std/[module].vyx"];
 
 function tagsOf(src) {
   return [...src.matchAll(/<Icon\s([^>]*?)\/>/g)].map((m) => ({
@@ -117,7 +116,7 @@ test("each page carries exactly the glyphs its templates name", async () => {
 
 test("the export carries no glyph the templates did not name", async () => {
   const named = new Set();
-  for (const t of await templates(routes)) {
+  for (const t of [...(await templates(routes)), ...(await templates(parts))]) {
     for (const tag of tagsOf(await readFile(t, "utf8"))) named.add(tag.name);
   }
   for (const n of await generatorNames()) named.add(n);

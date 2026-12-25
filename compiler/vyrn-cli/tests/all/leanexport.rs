@@ -22,6 +22,9 @@ fn declares_theorem(src: &str) -> bool {
     src.lines().any(|l| theorem(l.trim_start()))
 }
 
+/// The folders of programs that a test or a page shows being refused.
+const REFUSED: [&str; 2] = ["compiler/vyrn-cli/tests/", "site/refused/"];
+
 #[test]
 #[ignore = "exports every theorem-bearing root; run explicitly: cargo test -p vyrn-cli --test leanexport -- --ignored"]
 fn every_theorem_bearing_root_exports() {
@@ -46,9 +49,10 @@ fn every_theorem_bearing_root_exports() {
             .expect("vyrn runs");
         let said = norm(&out.stderr);
         if !out.status.success() {
-            // Only the refusal corpus holds a theorem its tactics do not prove.
+            // Only the refusal corpus and the site's refused programs hold a
+            // theorem its tactics do not prove.
             assert!(
-                rel.starts_with("compiler/vyrn-cli/tests/"),
+                (REFUSED.iter()).any(|dir| rel.starts_with(dir)),
                 "{rel} is refused: {said}"
             );
             rows.push(format!("{rel}\trefused\t-\t-\t-"));

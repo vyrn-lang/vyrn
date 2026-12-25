@@ -1,0 +1,35 @@
+// `=~` asks whether a whole string matches a pattern the build knows.
+// `std/regex` compiles a pattern once, then searches and replaces with it.
+import { compile, countMatches, replaceAll, captures, named } from "std/regex"
+import { print } from "std/io"
+
+type Slug = String where value =~ "[a-z]+(-[a-z]+)*"
+
+fn yearOf(text: String) -> Result<String, String> {
+    let date = compile("(?<year>\\d{4})-(?<month>\\d{2})")?
+    if let Some(found) = captures(date, text, 0) {
+        if let Some(year) = named(date, found, "year") {
+            return Ok(text.substring(year.at, year.end))
+        }
+    }
+    return Err("no date in \{text}")
+}
+
+fn squeeze(text: String) -> Result<String, String> {
+    let gaps = compile("\\s+")?
+    return Ok("\{countMatches(gaps, text)} gaps: " + replaceAll(gaps, text, " "))
+}
+
+fn shown(r: consume Result<String, String>) -> String {
+    return match r {
+        Ok(text) => text,
+        Err(why) => "error: " + why,
+    }
+}
+
+fn main() -> Int64 {
+    print(Slug("first-post")) // proved while it compiles
+    print(shown(yearOf("released 2026-12-24")))
+    print(shown(squeeze("too   many    spaces")))
+    return 0
+}

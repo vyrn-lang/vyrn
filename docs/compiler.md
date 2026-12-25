@@ -880,7 +880,16 @@ A group is 64 lanes, and a lane past the number of lanes stores nothing. A
 callee is one SPIR-V function per set of arrays it reads, because a buffer is
 no value a function takes. The device needs `shaderInt64`,
 `storageBuffer8BitAccess` and `storageBuffer16BitAccess` where a kernel of the
-module uses such an integer. `vyrn-cli/tests/spirv.rs` runs each kernel of
+module uses such an integer.
+
+A module that computes with `Float32` asks for `DenormPreserve`,
+`RoundingModeRTE` and `SignedZeroInfNanPreserve`, and forbids contraction. A
+driver need not offer all three: NVIDIA's 610.88 lacks the first. So a host
+passes the module through `spirv::for_device`, which removes what the device
+lacks, or refuses the device where `--strict-float` marked the module. A
+program that computes no `Float32` asks for nothing.
+
+`vyrn-cli/tests/spirv.rs` runs each kernel of
 `tests/spirv/kernels.vyrn` on every Vulkan device of the machine and compares
 each result with `vyrn run`; CI runs it on Mesa's `lavapipe`
 (`scripts/ci/spirv.sh`).

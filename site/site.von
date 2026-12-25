@@ -1,9 +1,15 @@
 /// What the site is made of: its menu, the areas of its documentation with
 /// their groups in order, the pages no Markdown file holds, and the addresses
 /// that moved. A Markdown page under `content/` names its group in its header.
-import type { Site, MenuRow, Area, Shelf, Group, PageRow, Place, Move } from "./app/shape"
+import type { Site, MenuRow, Area, Shelf, Group, PageRow, Place, Note, InstallTarget } from "./app/shape"
+import type { Moved } from "std/static"
 
 Site {
+    origin: "https://vyrn-lang.github.io/",
+    install: [
+        InstallTarget { id: "unix", name: "macOS & Linux", script: "install.sh", cmd: "curl -fsSL {origin}install.sh | sh" },
+        InstallTarget { id: "windows", name: "Windows", script: "install.ps1", cmd: "powershell -c \"irm {origin}install.ps1|iex\"" },
+    ],
     description: "Vyrn is a systems language with the expressiveness of TypeScript. Write the rule, and the compiler proves it, checks it, or tells you why not. No garbage collector.",
     menu: [
         MenuRow { path: "/guide", label: "Docs" },
@@ -15,19 +21,34 @@ Site {
             path: "/guide",
             label: "Guide",
             icon: "book",
-            shelf: Some(Shelf { heading: "The guide", unit: "Chapter", suffix: "the Vyrn guide" }),
+            shelf: Some(Shelf {
+                heading: "The guide",
+                unit: "Chapter",
+                suffix: "the Vyrn guide",
+                intro: "{pages} chapters, from the first program to a command-line tool, for a developer who knows one other language. Each chapter builds on the ones before it. The web stack and the toolchain have their own sections: [Web](/web.html) and [Tooling](/tooling.html).",
+                notes: [
+                    Note { heading: "Code blocks", text: "Every code block in this documentation is a file in `site/guide/`: {programs} programs, each run while the pages were built. The output under a block is what that program printed. The run link opens the whole source in the playground." },
+                ],
+            }),
             groups: [
                 Group { name: "First steps", icon: "book", modules: [] },
                 Group { name: "The memory model", icon: "archive", modules: [] },
                 Group { name: "Abstractions", icon: "code", modules: [] },
                 Group { name: "Programs", icon: "activity", modules: [] },
+                Group { name: "Proofs", icon: "checkmark", modules: [] },
             ],
         },
         Area {
             path: "/web",
             label: "Web",
             icon: "link",
-            shelf: Some(Shelf { heading: "Web", unit: "Page", suffix: "Vyrn docs" }),
+            shelf: Some(Shelf {
+                heading: "Web",
+                unit: "Page",
+                suffix: "Vyrn docs",
+                intro: "The view tree, single-file components, routes and RPC, styling and icons. The whole stack is libraries and generators; the compiler has no web feature.",
+                notes: [],
+            }),
             groups: [
                 Group { name: "The page", icon: "file", modules: [] },
                 Group { name: "The server", icon: "link", modules: [] },
@@ -37,7 +58,13 @@ Site {
             path: "/tooling",
             label: "Tooling",
             icon: "settings",
-            shelf: Some(Shelf { heading: "Tooling", unit: "Page", suffix: "Vyrn docs" }),
+            shelf: Some(Shelf {
+                heading: "Tooling",
+                unit: "Page",
+                suffix: "Vyrn docs",
+                intro: "The CLI, the test and bench runner, projects and dependency pinning, and the editors.",
+                notes: [],
+            }),
             groups: [
                 Group { name: "Commands", icon: "settings", modules: [] },
                 Group { name: "Workspace", icon: "bookmark", modules: [] },
@@ -158,11 +185,11 @@ Site {
         },
     ],
     moved: [
-        Move { from: "/philosophy", to: "/why-vyrn" },
-        Move { from: "/editors", to: "/tooling/editors" },
-        Move { from: "/docs/editors", to: "/tooling/editors" },
-        Move { from: "/compare", to: "/benchmarks" },
-        Move { from: "/guide/testing", to: "/tooling/testing" },
-        Move { from: "/guide/web", to: "/web/views" },
+        Moved { from: "/philosophy", to: "/why-vyrn" },
+        Moved { from: "/editors", to: "/tooling/editors" },
+        Moved { from: "/docs/editors", to: "/tooling/editors" },
+        Moved { from: "/compare", to: "/benchmarks" },
+        Moved { from: "/guide/testing", to: "/tooling/testing" },
+        Moved { from: "/guide/web", to: "/web/views" },
     ],
 }

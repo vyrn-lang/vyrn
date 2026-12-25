@@ -146,7 +146,7 @@ const PAIRS = [
   ["body text on a plate", "var(--ink)", PLATE, 7],
   ["secondary prose (.lede, .note, .notice)", "var(--muted)", PAPER, 4.5],
   ["secondary prose on a plate", "var(--muted)", PLATE, 4.5],
-  ["meta text (.modgrid .count, .rail .n, chart axis)", "var(--n2)", PAPER, 4.5],
+  ["meta text (.modgrid .count, .rail number, chart axis)", "var(--n2)", PAPER, 4.5],
   ["meta text on a plate (line numbers, .lines .cl.head)", "var(--n2)", PLATE, 4.5],
   ["the copy button's word, over the command it copies", "var(--n2)", CMD, 4.5],
   ["a link, and every accented heading", "var(--accent)", PAPER, 4.5],

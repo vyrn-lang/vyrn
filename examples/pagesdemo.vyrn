@@ -1,7 +1,7 @@
 // File-based routing on generator imports.
 import { Request } from "std/message"
 import { pages } from "std/ui"
-import { route, hrefUsers, hrefItems, rootPath, itemsPath } from pages("./pages")
+import { route, hrefUsersId, hrefItemsId, rootPath, itemsPath } from pages("./pages")
 import { print } from "std/io"
 import { assert, assertEq } from "std/assert"
 
@@ -21,8 +21,8 @@ fn main() -> Int64 {
 
     print(rootPath()) // /
     print(itemsPath()) // /items
-    print(hrefItems(5)) // /items/5
-    print(hrefUsers(7)) // /users/7
+    print(hrefItemsId(5)) // /items/5
+    print(hrefUsersId(7)) // /users/7
     return 0
 }
 
@@ -54,6 +54,6 @@ test "a rendered page carries its content and typed-URL helpers hold" {
     assertEq(r.status, 200)
     assert((r.bodyText() ?? "").contains("User 7"))
     assert((r.bodyText() ?? "").contains("user7, age 30"))
-    assertEq(hrefUsers(7), "/users/7")
+    assertEq(hrefUsersId(7), "/users/7")
     assertEq(itemsPath(), "/items")
 }

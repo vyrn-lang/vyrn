@@ -1,5 +1,6 @@
 import { Release, releaseRows, fixtureReleaseRows, wholeOf } from "./history"
-import { siteOrigin, releaseUrlOf, isPrerelease } from "./repo"
+import { releaseUrlOf, isPrerelease } from "./repo"
+import { siteOrigin } from "./site"
 import { staticHref } from "std/static"
 import { escapeHtml } from "./code"
 import { assert, assertEq } from "std/assert"

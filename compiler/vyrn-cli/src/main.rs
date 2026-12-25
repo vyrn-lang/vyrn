@@ -458,6 +458,7 @@ const COMMANDS: &[Cmd] = &[
     cmd("build", Host::Emit, Pos::File, build, "a native executable: the module through wasm2c and clang (needs wabt and simde under tools/, or $VYRN_WASM2C and $VYRN_SIMDE)", &[
         Flag("-o", Some("out"), ""),
         Flag("--target", Some("wasm|spirv"), "wasm writes the module itself, with no LLVM, clang or sysroot; spirv writes the root file's kernels for a GPU"),
+        Flag("--strict-float", None, "with --target spirv: refuses a GPU whose driver does not promise the CPU's Float32 results, where the default drops the promise"),
     ]),
     cmd("test", Host::Emit, Pos::File, test_cmd, "runs the root file's `test` blocks", &[Flag("--name", Some("substring"), "")]).profiled(),
     cmd("bench", Host::Emit, Pos::File, bench_cmd, "times the root file's `bench` blocks natively", &[
@@ -1893,6 +1894,9 @@ fn why_goals(flags: GlobalFlags, file: &str) -> Outcome {
             Some(d) => {
                 open += 1;
                 println!("{}", d.message);
+            }
+            None if t.given_by.is_some() => {
+                println!("theorem `{name}` is proved by its protocol's tactics");
             }
             None => println!("theorem `{name}` is proved"),
         }
@@ -5477,7 +5481,7 @@ fn build(call: &Call) -> Outcome {
         Some("wasm" | "wasm32-wasi") => true,
         Some("spirv") => {
             let (p, path) = call.root()?;
-            return build_spirv(&p, &path, call.value("-o"));
+            return build_spirv(&p, &path, call.value("-o"), call.has("--strict-float"));
         }
         Some(other) => {
             return Err(call.refuse(&format!(
@@ -5485,6 +5489,9 @@ fn build(call: &Call) -> Outcome {
             )))
         }
     };
+    if call.has("--strict-float") {
+        return Err(call.refuse("`--strict-float` needs `--target spirv`"));
+    }
     let (p, path) = call.root()?;
     build_to(&p, &path, call.value("-o"), wasm)
 }
@@ -5497,9 +5504,9 @@ fn stem(path: &str) -> &str {
 
 /// Writes the kernels of `path` as one SPIR-V module, and says which have no
 /// entry point.
-fn build_spirv(p: &Project, path: &str, out: Option<&str>) -> Outcome {
+fn build_spirv(p: &Project, path: &str, out: Option<&str>, strict: bool) -> Outcome {
     let (program, world) = p.checked(path, &read_source(path)?)?;
-    let module = failed(vyrn_codegen::spirv::compile(&program, &world))?;
+    let module = failed(vyrn_codegen::spirv::compile(&program, &world, strict))?;
     for (name, why) in &module.refused {
         eprintln!("note: kernel `{name}` has no entry point: {why}");
     }

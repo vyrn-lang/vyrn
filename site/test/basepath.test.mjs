@@ -67,8 +67,10 @@ for (const prefix of PREFIXES) {
         const html = await res.text();
 
         const payload = await fetch(`${base}/${page.slice(0, -5)}.data.json`);
-        assert.equal(payload.status, 200, `${page}: no payload beside it`);
-        assert.doesNotMatch(await payload.text(), / (?:href|src)=\\"\//, `${page}: its payload names a root`);
+        // An address that moved sends its reader on by itself, so only a page has a payload.
+        const moved = html.includes('http-equiv="refresh"');
+        assert.equal(payload.status, moved ? 404 : 200, `${page}: ${moved ? "a payload" : "no payload"} beside it`);
+        if (!moved) assert.doesNotMatch(await payload.text(), / (?:href|src)=\\"\//, `${page}: its payload names a root`);
 
         for (const name of ["href", "src"]) {
           for (const value of attr(html, name)) {

@@ -1,0 +1,25 @@
+// A value saved as JSON, and read back through a decoder that checks it.
+import { writeAtomic, loadFile, LoadResult } from "std/storage"
+import { writeFile, removeFile } from "std/fs"
+import { print } from "std/io"
+
+type Config = { port: Int64 where value > 0, name: String }
+
+fn describe(path: String) -> String {
+    return match loadFile<Config>(path, s -> fromJson<Config>(s)) {
+        Loaded(c) => "\{c.name} on port \{c.port}",
+        Corrupt(issues) => "corrupt: \{issues[0].path} \{issues[0].message}",
+        Missing => "no file yet",
+    }
+}
+
+fn main() -> Int64 {
+    let path = "config.tmp.json"
+    print(describe(path))
+    let _ = writeAtomic(path, toJson(Config { port: 8080, name: "shop" }))
+    print(describe(path))
+    let _ = writeFile(path, "{ \"port\": 0, \"name\": \"shop\" }")
+    print(describe(path))
+    let _ = removeFile(path)
+    return 0
+}

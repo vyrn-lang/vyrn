@@ -1,0 +1,17 @@
+<script>
+import { NavNode } from "std/components"
+
+props {
+    heading: String,
+    nodes: Array<NavNode>,
+}
+</script>
+
+<template>
+<aside class="docstree">
+    <details class="treebox">
+        <summary>{{ heading }}</summary>
+        <NavTree :nodes="nodes" :folds="false"/>
+    </details>
+</aside>
+</template>

@@ -71,11 +71,11 @@ h2, .cards h3 { font-family: var(--sans-d); letter-spacing: -0.02em; font-weight
 }
 
 /* Trimmed to the cap height, so a label sits in the middle of its box whatever the face's ascent. */
-button, .btn, .cta, .vx-btn, .find, .theme, .pagemenu > summary, .ostabs label { text-box: trim-both cap alphabetic; }
+button, .btn, .tabset [role="tab"], .cta, .vx-btn, .find, .theme, .pagemenu > button, .ostabs label { text-box: trim-both cap alphabetic; }
 /* A link styled as a button centres its label the way a <button> does. */
 a.btn { display: inline-flex; justify-content: center; }
 /* A flex button, such as a .jsonly one, centres its label as a block one does. */
-button, .btn {
+button, .btn, .tabset [role="tab"] {
   align-items: center;
   font: 500 var(--t-mono)/1 var(--sans);
   padding: 10px 12px;
@@ -85,17 +85,17 @@ button, .btn {
   cursor: pointer;
   transition: border-color 160ms var(--expo), color 160ms var(--expo), background 160ms var(--expo), transform 160ms var(--overshoot);
 }
-button:hover, .btn:hover { border-color: color-mix(in oklab, var(--accent) 55%, transparent); color: var(--accent); }
+button:hover, .btn:hover, .tabset [role="tab"]:hover { border-color: color-mix(in oklab, var(--accent) 55%, transparent); color: var(--accent); }
 button:active { transform: translateY(1px); }
 button[aria-pressed="true"], button.on { border-color: var(--accent); color: var(--accent); }
 
 .controls { display: flex; gap: var(--s1); flex-wrap: wrap; }
 
 /* Corners for every boxed thing, in one place. A box whose children paint to its edge clips them. */
-code, kbd, .key, .skip, .kindpill, .findtabs [data-sect], .pagemenu .acts a, .pagemenu .acts .ic, .ostabs label, .idefile, .tabghost, .lanes li {
+code, kbd, .key, .skip, .kindpill, .findtabs [data-sect], .pagemenu > [role="menu"] a, .pagemenu > [role="menu"] .ic, .ostabs label, .idefile, .tabghost, .lanes li {
   border-radius: var(--r-s);
 }
-button, .btn, .find, .theme, .cmd, .ostabs, .notice, .finder input, .regsearch, .pager a, .pagemenu > summary, .pagemenu .acts, .ctxmenu, .tpl, .newname, .idehelp .tipbox, .intel {
+button, .btn, .tabset [role="tab"], .find, .theme, .cmd, .ostabs, .notice, .finder input, .regsearch, .pager a, .pagemenu > button, .pagemenu > [role="menu"], .ctxmenu, .tpl, .newname, .idehelp .tipbox, .intel {
   border-radius: var(--r-m);
 }
 .plate, pre.code, pre.doccode, .cards > li, .specplate, .reglist, .findpanel, .idewrap > .ideside, .idewrap > .idemain, .idewrap > .idepanel {

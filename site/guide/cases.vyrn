@@ -1,0 +1,46 @@
+// `cases` splits a proof where the function splits: by a constructor, or by
+// whether a claim holds.
+import { Nat } from "std/logic"
+
+type Light = enum {
+    Red,
+    Green,
+    Amber }
+
+fn next(l: Light) -> Light {
+    return match l {
+        Red => Green,
+        Green => Amber,
+        Amber => Red,
+    }
+}
+
+theorem threeTurns(l: Light) where next(next(next(l))) == l {
+    cases l {
+        Red => simp(next),
+        Green => simp(next),
+        Amber => simp(next),
+    }
+}
+
+fn smaller(a: Nat, b: Nat) -> Nat {
+    if a <= b {
+        return a
+    }
+    return b
+}
+
+theorem smallerIsLow(a: Nat, b: Nat) where smaller(a, b) <= b {
+    cases a <= b {
+        true, h => simp(smaller, h),
+        false, h => simp(smaller, h) omega,
+    }
+}
+
+export fn demo() -> String {
+    return match next(Red) {
+        Red => "red",
+        Green => "green",
+        Amber => "amber",
+    }
+}

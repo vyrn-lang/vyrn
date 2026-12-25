@@ -1,0 +1,24 @@
+// `await` waits here. `fork` starts the call in a task of its own, and the
+// caller goes on. `join` waits for that task and returns its result.
+import { sleep, join, both, timeout } from "std/task"
+import { print } from "std/io"
+
+fn fetchPart(name: String, ms: Int64) -> String {
+    print("start \{name}")
+    await sleep(ms)
+    print("end \{name}")
+    return "\{name} after \{ms} ms"
+}
+
+fn main() -> Int64 {
+    let user = fork fetchPart("user", 20)
+    let first = await fetchPart("settings", 5)
+    print(first)
+    print(await join(user))
+
+    let pair = await both(fork fetchPart("posts", 10), fork fetchPart("likes", 5))
+    print("\{pair.first}, \{pair.second}")
+
+    print(await timeout(5, fork fetchPart("report", 50)) ?? "gave up on the report")
+    return 0
+}
