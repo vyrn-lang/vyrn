@@ -1,0 +1,7 @@
+<template>
+<Menu id="page-menu" label="Page">
+    <MenuItem href="/components/menu.md">Open as Markdown</MenuItem>
+    <MenuItem href="/components.html">All components</MenuItem>
+    <MenuItem href="/web/views.html">The view tree</MenuItem>
+</Menu>
+</template>

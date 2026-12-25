@@ -4,7 +4,9 @@ import { theme } from "std/theme"
 import { countTo } from "std/uikit"
 
 props {
+    /// What is loading. It is read out and not shown.
     label: String,
+    /// How many lines of text it stands for.
     lines: Int64 = 3,
 }
 </script>

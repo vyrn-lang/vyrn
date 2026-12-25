@@ -4,7 +4,10 @@ import { components } from "std/vyx"
 import { vyxCss } from theme("./ui.json")
 import { theme } from "std/theme"
 
-props { id: String }
+props {
+    /// The id of the tab this pane belongs to.
+    id: String,
+}
 </script>
 <template>
 <base.TabPane class="pane" :id="id"><slot/></base.TabPane>

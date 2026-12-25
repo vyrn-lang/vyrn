@@ -1,0 +1,8 @@
+<template>
+<div>
+    <Button>Save</Button>
+    <Button variant="outline" href="/components/button.html">Read more</Button>
+    <Button color="error" variant="soft">Delete</Button>
+    <Button disabled>Saved</Button>
+</div>
+</template>

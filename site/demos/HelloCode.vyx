@@ -1,0 +1,8 @@
+<script>
+import * as base from components("std/components")
+import { components } from "std/vyx"
+</script>
+
+<template>
+<base.CodeBlock name="hello.vyrn">print("hello, world")</base.CodeBlock>
+</template>

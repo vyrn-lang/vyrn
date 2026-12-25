@@ -1,0 +1,15 @@
+<script>
+import { Choice } from "std/components"
+
+fn plans() -> Array<Choice> {
+    return [
+        Choice { value: "free", label: "Free" },
+        Choice { value: "team", label: "Team" },
+        Choice { value: "company", label: "Company" },
+    ]
+}
+</script>
+
+<template>
+<Select label="Plan" name="plan" :choices="plans()" value="team"/>
+</template>

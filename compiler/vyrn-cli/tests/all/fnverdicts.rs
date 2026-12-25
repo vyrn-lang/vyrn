@@ -27,18 +27,11 @@ fn slash(p: &Path) -> String {
 /// kind.
 type Row = (String, [&'static str; 2]);
 
-/// The census rows of the root `rel`, under its project's `artifacts` map
-/// as `vyrn check` loads it.
+/// The census rows of the root `rel`, loaded as `vyrn check` loads it.
 fn rows_of(rel: &str) -> Vec<Row> {
     let path = repo_root().join(rel);
     let src = std::fs::read_to_string(&path).expect("the root reads");
-    let manifest = vyrn_frontend::manifest::find(path.parent().expect("a file has a directory"));
-    let opts = vyrn_frontend::loader::LoadOptions {
-        std_root: Some(slash(&repo_root().join("std"))),
-        artifacts: manifest.ok().flatten().and_then(|m| m.artifacts),
-        expansions: vyrn_frontend::project::Expansions::shared(),
-        ..Default::default()
-    };
+    let opts = common::cli_load(&slash(&path));
     let engine = vyrn_genwasm::engine();
     let loaded = vyrn_lower::load_warned(
         &src,

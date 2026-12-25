@@ -1,0 +1,21 @@
+<script>
+import * as base from components("std/components")
+import { components } from "std/vyx"
+import { NavLink } from "std/components"
+
+fn above() -> Array<NavLink> {
+    return [
+        NavLink { label: "Docs", href: "/guide.html" },
+        NavLink { label: "Components", href: "/components.html" },
+    ]
+}
+</script>
+
+<template>
+<base.Breadcrumb class="trail" :trail="above()" current="Breadcrumb"/>
+</template>
+
+<style>
+.trail > :global(ol) { display: flex; gap: 0.5rem; margin: 0; padding: 0; list-style: none; }
+.trail > :global(ol > li + li)::before { content: "/ "; }
+</style>

@@ -135,6 +135,22 @@ fn two_runs_compare_and_a_changed_source_is_said() {
     assert!(!text.contains("  fib"), "{text}");
 }
 
+/// The two commands name the program and so its import by different paths.
+#[test]
+fn a_saved_run_answers_by_any_path_to_the_program() {
+    let source = "import { twice } from \"./lib\"\nfn main() -> Int64 { return twice(0) }\n";
+    let (dir, file) = program("profile-path", source);
+    let lib = "export fn twice(n: Int64) -> Int64 { return n * 2 }\n";
+    std::fs::write(dir.join("lib.vyrn"), lib).unwrap();
+    let name = file.file_name().unwrap();
+    let run = ran(vyrn()
+        .args(["run", "--profile"])
+        .arg(name)
+        .current_dir(&*dir));
+    assert!(run.status.success(), "{}", norm(&run.stderr));
+    assert_eq!(norm(&ask(&file, &[]).stderr), "");
+}
+
 /// Each write takes a fraction of the time between two samples.
 #[test]
 fn many_short_host_calls_are_the_hosts_time() {

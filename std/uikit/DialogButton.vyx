@@ -3,9 +3,13 @@ import { Color, Variant, Size, defaultColor, defaultSize, vyxCss } from theme(".
 import { theme } from "std/theme"
 
 props {
+    /// The id of the dialog to open.
     dialog: String,
+    /// The colour, one of the theme's.
     color: Color = defaultColor(),
+    /// How the colour is used, such as `outline`.
     variant: Variant = "solid",
+    /// The height, the padding and the text size.
     size: Size = defaultSize(),
 }
 </script>

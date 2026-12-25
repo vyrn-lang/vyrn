@@ -4,14 +4,23 @@ import { vyxCss } from theme("./ui.json")
 import { theme } from "std/theme"
 
 props {
+    /// The text beside the field, which is its accessible name.
     label: String,
+    /// The name the form sends, and the id of the field.
     name: String,
+    /// A line of help under the field.
     hint: String = "",
+    /// What is wrong with the value. It marks the field invalid and is read with it.
     error: String = "",
+    /// The lowest value.
     min: Int64 = 0,
+    /// The highest value.
     max: Int64 = 100,
+    /// The distance between two values.
     step: Int64 = 1,
+    /// The value the field starts with.
     value: Int64 = 0,
+    /// The field takes no input and is not sent.
     disabled: Bool = false,
 }
 </script>

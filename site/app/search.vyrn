@@ -1,11 +1,14 @@
 import { emit, Json, JsonField } from "std/json"
 import { apiModules, apiEntries, apiHref } from "./docs"
-import { chapters, sectionLead } from "./guide"
+import { chapters, sectionLead, vyxOf } from "./guide"
 import { packages, packageHref } from "./packages"
 import { pageRows } from "./site"
 import { stripTags, decodeEntities } from "./meta"
 import { hasRelease, releaseTag, releaseDate, releasePre } from "./repo"
 import { staticHref } from "std/static"
+import { ContentPage, Section } from "std/content"
+import { PageHeader } from "./shape"
+import { isSome } from "std/option"
 import { assert, assertEq } from "std/assert"
 
 /// One-byte keys keep the index small; `widgets.js` is the only reader.
@@ -19,7 +22,7 @@ export fn rows() -> Array<FindRow> {
     for p in chapters() {
         let href = staticHref(p.path)
         out.push(FindRow { s: "Docs", t: p.header.title.copy(), u: href.copy(), d: oneLine(p.header.description) })
-        for sec in p.sections {
+        for sec in namedSections(p) {
             out.push(FindRow { s: "Docs", t: "\{p.header.title} — \{sec.heading}", u: "\{href}#\{sec.anchor}", d: oneLine(sectionLead(sec)) })
         }
     }
@@ -39,6 +42,21 @@ export fn rows() -> Array<FindRow> {
         out.push(FindRow { s: "Releases", t: releaseTag(), u: staticHref("/releases"), d: "Published \{releaseDate()} as a \{kind}." })
     }
     return out
+}
+
+/// The sections of `p` a reader looks for by name. An example or a table of props has the
+/// same heading on each component's page, so the page's own row finds it.
+fn namedSections(p: ContentPage<PageHeader>) -> Array<Section> {
+    return p.sections.filter(s -> !showsVyx(s))
+}
+
+fn showsVyx(s: Section) -> Bool {
+    for b in s.blocks {
+        if isSome(vyxOf(b)) {
+            return true
+        }
+    }
+    return false
 }
 
 fn oneLine(text: String) -> String {
@@ -100,7 +118,7 @@ test "the index covers every section, and the counts are the census's" {
 fn sectionCount() -> Int64 {
     let mut n = 0
     for p in chapters() {
-        n = n + p.sections.length
+        n = n + namedSections(p).length
     }
     return n
 }
