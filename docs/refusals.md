@@ -551,6 +551,12 @@ duplicate field `{field}` in record `{record}`
 
 [Example](../compiler/vyrn-cli/tests/check/a_record_field_is_declared_once.vyrn)
 
+## GenericRefinement
+
+`{name}` is a refinement type, so it takes no type parameter `{param}`: declare one refinement type for each base
+
+[Example](../compiler/vyrn-cli/tests/check/a_refinement_type_takes_no_type_parameter.vyrn)
+
 ## EnumWhere
 
 an enum type cannot have a `where` clause
