@@ -31,6 +31,8 @@ fn main() {
     let mut rows = Vec::new();
     let mut fns = Vec::new();
     let mut built = Vec::new();
+    // The homes' types that `export type` declares (`prelude::TYPE_HOME_NAMED`).
+    let mut named = Vec::new();
     let mut sources = Vec::new();
     for entry in std::fs::read_dir(&std_dir).expect("the std tree beside the compiler") {
         let path = entry.expect("a std entry").path();
@@ -109,6 +111,7 @@ fn main() {
         // `std/option`, `String` in `std/strings`).
         for name in declared.into_iter().filter(|t| ctor.contains(t)) {
             rows.push(format!("    (\"{name}\", \"std/{stem}\"),\n"));
+            named.push(format!("    \"{name}\",\n"));
             homes.push(name);
         }
         if !homes.is_empty() {
@@ -141,6 +144,8 @@ fn main() {
     write("type_home_fns.rs", &fns);
     built.sort();
     write("type_home_built_fns.rs", &built);
+    named.sort();
+    write("type_home_named.rs", &named);
     sources.sort();
     let sources: Vec<String> = (sources.iter())
         .map(|path| {

@@ -8058,7 +8058,8 @@ fn link(
     Ok(program)
 }
 
-/// The [`crate::prelude::TYPE_HOMES`] type names `modules` write as the head of a
+/// The [`crate::prelude::TYPE_HOMES`] types whose home links on a mention
+/// ([`crate::prelude::home_links_on_mention`]) that `modules` write as the head of a
 /// `T.f(..)` call or whose `impl T { .. }` answers a name a dot call spells
 /// or a cut body holds ([`crate::prelude::TYPE_HOME_FNS`]). A dot call whose
 /// receiver's syntax fixes another home's type ([`Keys::receiver`]) links
@@ -8190,6 +8191,7 @@ fn home_mentions(modules: &[Module]) -> Vec<&'static str> {
             heads.push(t);
         }
     }
+    heads.retain(|t| crate::prelude::home_links_on_mention(t));
     heads
 }
 
