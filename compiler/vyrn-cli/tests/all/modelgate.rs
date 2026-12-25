@@ -129,7 +129,8 @@ fn gate_root(rel: &str, t: &mut Tally) {
         ..Default::default()
     };
     // The toy functions call nothing, so the instance needs no `main` run.
-    let compiled = vyrn_cli::wasmrun::compile(&bytes, false).expect("the module translates");
+    let compiled = vyrn_cli::wasmrun::compile(&bytes, vyrn_cli::wasmrun::Gauge::None)
+        .expect("the module translates");
     let mut wasm =
         vyrn_cli::wasmrun::instantiate(&compiled, &run, None).expect("the module instantiates");
     for i in toy {

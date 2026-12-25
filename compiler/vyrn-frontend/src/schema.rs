@@ -515,6 +515,17 @@ fn convert(
                 ));
             }
         }
+        // Members that name records are a union of them: each record holds the
+        // field that tells it from the others.
+        if members.iter().all(|m| m.get("$ref").is_some()) {
+            let (mut ms, mut refs) = (Vec::new(), Vec::new());
+            for m in members {
+                let (ty, _, named) = convert(m, name, module, root, nested)?;
+                ms.push(ty);
+                refs.extend(named);
+            }
+            return Ok((Type::Union(ms), None, refs));
+        }
         let mut variants = Vec::new();
         let mut refs = Vec::new();
         for m in members {

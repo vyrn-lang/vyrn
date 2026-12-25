@@ -1,0 +1,14 @@
+type P = { x: Int64, y: Int64 }
+type C = { kind: "c", r: Int64 }
+type Odd = { n: Int64 } where n % 2 == 1
+
+fn main() -> Int64 {
+    let a = P(1)
+    let b = P(1, 2, 3)
+    let c = C("c", 1)
+    let d = P("one", 2)
+    let e = P
+    let f = C { kind: "d", r: 1 }
+    let g = Odd(4)
+    return 0
+}

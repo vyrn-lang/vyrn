@@ -1,0 +1,13 @@
+type A = { x: Int64 }
+type B = {}
+type C = {}
+type Two = A | B
+type Three = A | B | C
+
+fn f(t: consume Three) -> Two {
+    return t
+}
+
+fn main() -> Int64 {
+    return 0
+}

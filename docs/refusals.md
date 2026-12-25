@@ -571,9 +571,9 @@ enum `{name}` has no variants
 
 ## UnionMember
 
-`{m}` cannot be a member of a union: each member is a scalar refinement type, or a union of them
+`{m}` cannot be a member of this union: the members are declared records with different names, or scalar refinement types, or unions of them
 
-[Example](../compiler/vyrn-cli/tests/check/an_enum_is_no_member_of_a_union.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_union_of_two_instances_of_a_record_is_refused.vyrn)
 
 ## UnionBases
 
@@ -843,7 +843,15 @@ cannot infer type parameter `{tp}` of `{name}`; no field value determines it, so
 
 ## MatchScrutinee
 
-`{form}` scrutinee must be an Option, Result, or enum, found {sty}
+`{form}` reads an Option, a Result, an enum, an integer, a Bool or a String, found {sty}
+
+[Example](../compiler/vyrn-cli/tests/check/a_literal_match_covers_every_value.vyrn)
+
+## PatternLiteral
+
+the literal {l} never matches a value of type {sty}
+
+[Example](../compiler/vyrn-cli/tests/check/a_literal_match_covers_every_value.vyrn)
 
 ## BlockArmAsValue
 
@@ -1946,6 +1954,8 @@ expected {pty}, found {aty}
 ## ArgExpected
 
 argument expects {pty}, found {aty}
+
+[Example](../compiler/vyrn-cli/tests/check/a_record_by_position_takes_each_open_field.vyrn)
 
 ## ArrayOpReceiver
 
@@ -3643,7 +3653,7 @@ cannot bind `{name}` to a Unit value
 
 return type mismatch: expected {ret}, found {vty}
 
-[Example](../compiler/vyrn-cli/tests/check/a_generator_annotations_output_is_checked.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_larger_union_is_no_smaller_one.vyrn)
 
 ## ForNeedsIterable
 
@@ -3759,10 +3769,28 @@ unknown variable `{name}`
 
 duplicate `{v}` arm
 
-[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_literal_match_covers_every_value.vyrn)
 
 ## MissingVariant
 
 `match` is missing variant `{v}`
 
 [Example](../compiler/vyrn-cli/tests/check/match_an_option.vyrn)
+
+## MissingLiteral
+
+`match` is missing `{v}`
+
+[Example](../compiler/vyrn-cli/tests/check/a_literal_match_covers_every_value.vyrn)
+
+## WildListed
+
+`_` cannot stand for a value that can be listed: write an arm for `{v}`
+
+[Example](../compiler/vyrn-cli/tests/check/a_literal_match_covers_every_value.vyrn)
+
+## MatchOpen
+
+the values of {sty} cannot be listed, so this `match` needs a last arm `_`
+
+[Example](../compiler/vyrn-cli/tests/check/a_literal_match_covers_every_value.vyrn)

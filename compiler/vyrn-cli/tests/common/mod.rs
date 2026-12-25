@@ -543,8 +543,7 @@ pub const FIXED_TIME: &str = "1700000000000";
 pub const FIXED_SEED: &str = "424242";
 
 /// Runs `cmd` in `dir` with stdin from `stdin_fixture` when it exists, else closed so a
-/// `readLine()` example cannot hang, and with the fixed clock and seed. The
-/// wasm run forwards those to the guest with `--env`.
+/// `readLine()` example cannot hang, and with the fixed clock and seed.
 pub fn run_io(mut cmd: Command, dir: &Path, stdin_fixture: &Path) -> std::process::Output {
     cmd.current_dir(dir);
     cmd.env("VYRN_FIXED_TIME", FIXED_TIME);

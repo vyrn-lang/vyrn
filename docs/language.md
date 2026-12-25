@@ -219,6 +219,7 @@ next.age = next.age + 1
 
 - Compatibility is by shape. A value with more fields fits where fewer are wanted, with no cast; two record types with the same fields are interchangeable. Width applies at the top of a value only: a record inside an array, an `Option`, `Result` or enum payload, a `Map`, a function type or another record's field must have the same fields as the one expected. Copy explicitly, for example with `xs.map(..)`.
 - A type argument counts even where no field mentions it: a `Handle<Order>` is no `Handle<Person>`, at the top of a value or inside one, as in `Array<Handle<Order>>`. Two arguments with the same fields are interchangeable, so the brand is the argument's shape. A record type with the same fields and no argument fits in either direction, which is how `Handle { .. }` builds a handle of any brand.
+- A record is built by position too: `User("Ada", 36)` is `User { name: "Ada", age: 36 }`, and `Nil` alone builds `type Nil = {}`. A field whose type is one literal, as `kind` is in `type Circle = { kind: "circle", r: Int64 }`, has one value, so either form leaves it out: `Circle(2)`, `Circle { r: 2 }`. A variable of the type's name hides it.
 - A field of a `mut` binding is assigned in place.
 - `Omit<T, f, ..>`, `Pick<T, f, ..>`, `Merge<A, B>` (B wins a conflict) and `Partial<T>` (every field an `Option`) derive record types at compile time.
 - `==` and `!=` work on scalars and `String` only. Comparing two records or two enum values is refused; compare fields or `match`.
@@ -241,6 +242,34 @@ type Level = enum { Debug, Info, Warn }
 - A variant name is unique across the whole program, so `Circle(2)` needs no qualifier. Declaring the same variant name in two enums is refused.
 - A nullary variant takes its type from context: `let s: Shape = Point`.
 - A record or enum type may take type parameters: `type Box<T> = { value: T }`, `type Opt<T> = enum { Wrap(T), Empty }`.
+
+### Unions of records
+
+`A | B` over declared record types is a value of one of them, and the record's name tells which. The union creates no name: each member is a type declared on its own, so a misspelled one is an unknown type.
+
+```vyrn
+type Circle = { kind: "circle", r: Int64 }
+type Square = { kind: "square", side: Int64 }
+type Shape = Circle | Square
+
+type Nil = {}
+type Cons<T> = { head: T, tail: List<T> }
+type List<T> = Nil | Cons<T>
+
+fn area(s: Shape) -> Int64 {
+    return match s {
+        Circle(r) => 3 * r * r,
+        Square(side) => side * side,
+    }
+}
+```
+
+- A value of a member is a value of the union, with nothing written: `area(Circle(2))`, `let s: Shape = Square(3)`. It fits by its name, so a record with the same fields under another name does not. A union fits a larger one that has each of its members.
+- A pattern names the member and binds its fields in order, leaving out a field whose type is one literal: `Circle(r)`. A `match` covers every member.
+- Branches of an `if`, arms of a `match` and elements of an array join to the union a declaration names: `if ok { Cons(1, Nil) } else { Nil }` is a `List<Int64>`. Two records no declaration joins are refused there, unless the type is written.
+- A union is the set of its members: the order they are written in matters to a derived member alone, which counts them in it, and a union inside a union gives its own. Two members with one name, as in `Some<Int64> | Some<String>`, are refused, and so is a bare type parameter.
+- A union takes impls, derived ones too, and may be recursive and generic. `Array<Circle>` is no `Array<Shape>`, because the elements are stored differently.
+- Crossing into a union moves the record's fields beside a tag, so a value that is only read is refused where it would be kept, as in any other move: write `.copy()`. A `read` parameter takes it as it is.
 
 ### Option and Result
 
@@ -304,7 +333,7 @@ fn step(x: Int64) -> Int64 where small(x) ==> small(value) {
 - A `String` type whose patterns no string matches, such as `"a^b"`, is refused at its declaration: no value of it exists.
 - A `String` type whose regular expression denotes a finite language is a finite string type. A pattern with an assertion is a regular language like any other, so it takes part in the proofs below. An interpolation whose holes are all finite types has a finite type too, and assigning it to a refinement type over `String` is proven by automaton containment at compile time, or refused with the key that escapes.
 
-`schemaOf<T>()` reads a refinement type's declaration at compile time and answers a `Schema` record: name, base type, `///` doc, bounds, `multipleOf`, length bounds and pattern. `jsonSchema<T>()` writes the JSON Schema document for any type, a union's as the `anyOf` of its members' schemas, a literal type's as its `const`, and a union's of literals as their `enum`. `schemaOf` of a union is refused, because one `Schema` describes one declaration. Either is refused over a type whose rule calls a function, because no schema keyword states a call. Either is refused over a type parameter, because the answer is computed where the call is checked. Neither is runtime reflection: the compiler computes the answer, and types are erased before the program runs.
+`schemaOf<T>()` reads a refinement type's declaration at compile time and answers a `Schema` record: name, base type, `///` doc, bounds, `multipleOf`, length bounds and pattern. `jsonSchema<T>()` writes the JSON Schema document for any type, a union's as the `anyOf` of its members' schemas, a union of records as their `oneOf`, a literal type's as its `const`, and a union's of literals as their `enum`. `schemaOf` of a union is refused, because one `Schema` describes one declaration. Either is refused over a type whose rule calls a function, because no schema keyword states a call. Either is refused over a type parameter, because the answer is computed where the call is checked. Neither is runtime reflection: the compiler computes the answer, and types are erased before the program runs.
 
 ### Proofs
 
@@ -612,10 +641,13 @@ let text = match s {
 }
 ```
 
-- A pattern is a variant name with one pattern per payload. A payload's pattern is a binder, `_`, or another variant, as in `Some(Circle(r))`. A lone name on a payload binds it, unless it starts with a capital letter: then it is a variant without a payload, as in `Some(Red)`. A variant spelled in lower case takes parentheses there, `Some(red())`, and a binder that spells a variant of the payload's own enum is refused. There are no literal patterns.
+- A pattern is a variant name with one pattern per payload. A payload's pattern is a binder, `_`, or another variant, as in `Some(Circle(r))`. A lone name on a payload binds it, unless it starts with a capital letter: then it is a variant without a payload, as in `Some(Red)`. A variant spelled in lower case takes parentheses there, `Some(red())`, and a binder that spells a variant of the payload's own enum is refused.
+- A literal is a pattern for the value it spells, on an integer, a `Bool` or a `String`, alone or in a payload: `0 =>`, `"GET" | "HEAD" =>`, `Some(true) =>`. A literal the type never holds is refused. A float, a record and an array have no literal patterns.
+- Where the values of a type can be listed, each has an arm: a `Bool`, and a type whose rule names its values, such as `type Method = "GET" | "POST"`. A missing one is refused by its value: `` `match` is missing `"POST"` ``. Any other integer or `String` ends in an arm `_`, which takes every value the arms above leave.
+- A literal arm is the branch of an `if` that compares: in `0 | 3 => xs[n]` a proof knows that `n` is 0 or 3, and after it `_` knows that `n` is neither. In the logic, `true` and `false` are the only literal patterns, because the others spell no constructor.
 - `|` separates alternatives, at any depth: `Some(Red | Green) => .., Some(Blue) | None => ..`. Each side binds the same names, to the same types. The body is compiled once per alternative, so a long body belongs in a function. Alternatives in several payloads multiply, and the patterns of one `match` may stand for at most 1024 cases, counted before any is compiled.
 - Arms are tried in order. An arm that no value reaches is refused, and so is a `match` that misses a value: `` `match` is missing variant `Two(Green, Red)` ``.
-- `_` and a binder take the payload of an arm, never a variant the `match` leaves out. There is no wildcard arm: after `Some(Red) => ..`, an arm `Some(_) => ..` is refused, and `Some(Green | Blue) => ..` is written instead.
+- `_` and a binder take the payload of an arm, never a variant the `match` leaves out. So after `Some(Red) => ..`, an arm `Some(_) => ..` is refused, and `Some(Green | Blue) => ..` is written instead.
 - `match` is an expression, and its arms unify to one type, or to a union of refinement types ([Refinement types](#refinement-types)). An arm that calls `panic` has type `Never` and fits any arm type.
 - In statement position an arm may be a block: `Wide(a, b) => { .. }`. A block arm yields no value.
 - `match consume s { .. }` moves the payloads out of `s`, those of nested patterns too.
@@ -813,7 +845,7 @@ import type { User, Port } from "./user.schema.json"
 - `print` comes from `std/io`, and `panic`, `assert` and `assertEq` from `std/assert`. A module that calls one without the import is refused with the import line to add.
 - `main` and `logging` are root-module only. Module state exists in every module and is private to it; `export let` is refused, so export accessor functions.
 
-`import type { .. } from "x.schema.json"` synthesizes refinement types from a JSON Schema document. Bounds, lengths and patterns become `where` clauses, `required` decides `Option`, `$defs` entries are importable, a `const` becomes a literal type, an `enum` of names becomes a fieldless enum, and an `enum` of other strings, integers or booleans a union of literal types. A root `title` that is also a `$defs` key is refused. A schema keyword Vyrn cannot express is refused, never weakened.
+`import type { .. } from "x.schema.json"` synthesizes refinement types from a JSON Schema document. Bounds, lengths and patterns become `where` clauses, `required` decides `Option`, `$defs` entries are importable, a `const` becomes a literal type, an `enum` of names becomes a fieldless enum, and an `enum` of other strings, integers or booleans a union of literal types. A `oneOf` of `$ref`s is the union of the records they name. A root `title` that is also a `$defs` key is refused. A schema keyword Vyrn cannot express is refused, never weakened.
 
 A remote specifier is `github:owner/repo@ref/path`, `gist:user/id[@rev]/file` or an `https://` URL. The first resolve pins it in `vyrn.lock` as specifier, immutable URL and SHA-256; every later load verifies the hash against the cache under `~/.vyrn/cache`. `--offline` never fetches. A remote module's relative imports stay inside its pinned base.
 
@@ -859,7 +891,7 @@ import { squareOf } from squares()
 - The loader runs the call with constant arguments, caches the result by content, and links the returned code as an ordinary module. An imported generator that does not return `Code` is refused. `vyrn emit-gen file.vyrn` prints what each generator wrote.
 - Only a `gen fn`, a test, a bench or the `from` of an import calls a `gen fn`, because no run reaches one. A lambda inside one of them counts as inside it.
 - A generator is comptime-pure, and so is everything it calls: no `extern`, module state, `print`, `writeFile`, `readLine`, `args`, clock, entropy, logging sink or wait. A call to one is refused, naming it. So a generator gives the same answer on every machine.
-- A generator may read with `std/fs`'s `readFile`, `readFileBytes`, `listDir` and `listDirKinds`, limited to the paths its caller passed.
+- A generator may read with `std/fs`'s `readFile`, `readFileBytes`, `listDir` and `listDirKinds`, limited to the paths its caller passed. `fileInfo` and `exists` are refused: a modification time changes where the bytes a cached result depends on do not.
 - `appPath(p)` answers an input path, limited like a read, as the project root spells it: the directory of `vyrn.json`, or without one the entry file's directory. Two importers that spell one input differently get one answer. A path outside the project answers as spelled under `std/` or a dependency's name, and any other stops the generation.
 - `moduleInterface(path)` reflects a module's exported functions and types as a `ModuleInterface` record. `moduleCode(path)` answers the same record inside a `ModuleCode`, with each type a generator writes paired with itself as `Code`. `contractOf(Name)` reflects a contract. All three work only during generation.
 - A `TypeInfo`'s `shape` is its declaration as an array of `TypeNode`s, node 0 the root: record fields, enum variants and their payloads, arrays, `Option`, `Result`, `Map`, and each `where` as source. A declared name is a `named` leaf, found in `ModuleInterface.types`.
@@ -984,12 +1016,17 @@ An extern signature may use `Int64`, the sized integers, `Float64`, `Float32`, `
 |---|---|
 | `writeStdout(bytes)` | Writes raw bytes. |
 | `args()` | `Array<String>`: the arguments after the program name. |
+| `env(name)`, from `std/env` | `Option<String>`: an environment variable, `None` where it is not set. An artifact for a page may not read one. |
 | `readLine()` | `Option<String>`: the next line of standard input, `None` at the end. |
 | `readFile(p)`, `readFileBytes(p)` | `Result<String, String>`, `Result<Array<UInt8>, String>`. |
 | `writeFile(p, s)`, `writeFileBytes(p, b)` | `Result<Bool, String>`. `writeFile` truncates first. |
-| `renameFile(a, b)`, `fsyncFile(p)` | `Result<Bool, String>`. |
+| `appendFile(p, s)`, `appendFileBytes(p, b)` | `Result<Bool, String>`. Writes at the end; a missing file is created. |
+| `copyFile(a, b)`, `renameFile(a, b)`, `fsyncFile(p)` | `Result<Bool, String>`. |
+| `removeFile(p)`, `removeDir(p)` | `Result<Bool, String>`; `Ok(false)` where nothing was there. `removeDir` removes only an empty directory. |
+| `createDir(p)` | `Result<Bool, String>`; creates the missing directories above `p` too, and answers `Ok(false)` where `p` was there. |
+| `fileInfo(p)`, `exists(p)` | `Result<FileInfo, String>`, a record of `isDir`, `size` and `modifiedMs`; and `Bool`. |
 | `listDir(p)`, `listDirKinds(p)` | `Result<Array<String>, String>`; the second marks a directory with a trailing `/`. |
-| `toJson(x)` | The canonical JSON `String`: fields in declaration order, no whitespace, a `None` field omitted. |
+| `toJson(x)` | The canonical JSON `String`: fields in declaration order, no whitespace, a `None` field omitted. A union of records writes `{"Circle":{..}}`, and `"Nil"` for a member with no field; where one field holds a literal of its own in each member, as `kind` does, a value is that record alone. |
 | `fromJson<T>(s)` | `Validation<T>`. Runs every `where` clause, ignores unknown fields, and reports every problem with its path. A union decodes its base and holds where one member's rule does; its issue names the union. |
 
 `save(path, value)`, `load(T, path)` and `loadOr` persist a typed value atomically through `std/storage`; `load` answers `Missing`, `Corrupt(issues)` or `Loaded(value)`.

@@ -34,6 +34,8 @@ pub enum Pat {
     /// A variant's name, dotted where a namespace spells it, over its payloads.
     /// The slot starts where the name is spelled.
     Variant(String, Vec<Pat>, Id),
+    /// A constant the value equals. The slot starts where it is spelled.
+    Literal(Literal, Id),
     /// A name for the value, or `_`.
     Bind(Binder),
     /// The patterns between `|`.
@@ -129,7 +131,15 @@ impl Arms {
         line: usize,
         cases: &mut usize,
     ) -> (Vec<MatchArm>, Option<Box<Nest>>) {
-        if self.nested.is_empty() {
+        // Literals and `_` are read as nested ones, and tested as they stand.
+        let stands = |(p, _): &(Pat, ArmBody)| p.as_flat();
+        if let Some(flat) = self.nested.iter().map(stands).collect::<Option<Vec<_>>>() {
+            let bodies = self.nested.drain(..).map(|(_, b)| b);
+            (self.flat).extend(
+                flat.into_iter()
+                    .zip(bodies)
+                    .map(|(p, b)| MatchArm::new(p, b)),
+            );
             self.flat.extend(els.map(|(b, _)| last_arm(b)));
             return (self.flat, None);
         }
@@ -149,16 +159,46 @@ impl Pat {
     /// How many patterns [`Pat::alternatives`] returns.
     fn count(&self) -> u128 {
         match self {
-            Pat::Bind(_) => 1,
+            Pat::Bind(_) | Pat::Literal(..) => 1,
             Pat::Any(ps) => (ps.iter()).fold(0, |n, p| n.saturating_add(p.count())),
             Pat::Variant(_, ps, _) => (ps.iter()).fold(1, |n, p| n.saturating_mul(p.count())),
         }
     }
 
+    /// Returns the pattern an arm tests as it stands: a variant over binders,
+    /// literals, or `_`.
+    pub fn as_flat(&self) -> Option<Pattern> {
+        let (name, kids, at) = match self {
+            Pat::Variant(name, kids, at) => (name, kids, at),
+            Pat::Literal(l, at) => return Some(Pattern::Literals(vec![l.clone()], *at)),
+            Pat::Bind(b) => return (b.name == "_").then_some(Pattern::Wild(b.id)),
+            Pat::Any(ps) => {
+                let mut all = Vec::new();
+                for p in ps {
+                    let Pat::Literal(l, _) = p else { return None };
+                    all.push(l.clone());
+                }
+                let Pat::Literal(_, at) = &ps[0] else {
+                    return None;
+                };
+                return Some(Pattern::Literals(all, *at));
+            }
+        };
+        let binds = kids.iter().map(|k| match k {
+            Pat::Bind(b) => Some(b.clone()),
+            _ => None,
+        });
+        Some(Pattern::Variant(
+            name.clone(),
+            binds.collect::<Option<_>>()?,
+            *at,
+        ))
+    }
+
     /// Returns the patterns with no alternative that `self` stands for, in order.
     fn alternatives(&self) -> Vec<Pat> {
         match self {
-            Pat::Bind(_) => vec![self.clone()],
+            Pat::Bind(_) | Pat::Literal(..) => vec![self.clone()],
             Pat::Any(ps) => ps.iter().flat_map(Pat::alternatives).collect(),
             Pat::Variant(name, kids, at) => {
                 let mut heads = vec![Vec::new()];
@@ -180,6 +220,7 @@ impl Pat {
     /// Adds the names `self` binds to `out`.
     fn names<'p>(&'p self, out: &mut BTreeSet<&'p str>) {
         match self {
+            Pat::Literal(..) => {}
             Pat::Bind(b) if b.name == "_" => {}
             Pat::Bind(b) => drop(out.insert(&b.name)),
             Pat::Variant(_, ps, _) | Pat::Any(ps) => ps.iter().for_each(|p| p.names(out)),
@@ -189,7 +230,7 @@ impl Pat {
     /// Whether `self` holds alternatives.
     pub fn has_alternatives(&self) -> bool {
         match self {
-            Pat::Bind(_) => false,
+            Pat::Bind(_) | Pat::Literal(..) => false,
             Pat::Any(_) => true,
             Pat::Variant(_, ps, _) => ps.iter().any(Pat::has_alternatives),
         }
@@ -199,6 +240,7 @@ impl Pat {
     fn fault(&self, why: Why) -> Fault {
         let (at, name) = match self {
             Pat::Variant(name, _, at) => (at.start(), name),
+            Pat::Literal(l, at) => (at.start(), &l.to_string()),
             Pat::Bind(b) => ((b.line, b.col), &b.name),
             Pat::Any(ps) => return ps[0].fault(why),
         };
@@ -218,6 +260,14 @@ struct Row {
     arm: Option<usize>,
     /// The alternative's place among every arm's.
     index: usize,
+}
+
+/// What a row tests a part for: two rows go on together where theirs are equal.
+#[derive(Clone, PartialEq)]
+enum Head {
+    /// A variant's own name, and how many payloads it is written over.
+    Variant(String, usize),
+    Literal(Literal),
 }
 
 struct Tree<'a> {
@@ -329,24 +379,36 @@ impl Tree<'_> {
     fn arms(&mut self, rows: &[Row], part: &str, seen: &str) -> Vec<MatchArm> {
         let test = |r: &Row| match r.tests.iter().find(|(p, _)| p == part) {
             Some((_, Pat::Variant(name, kids, at))) => Some((name.clone(), kids.clone(), *at)),
+            Some((_, Pat::Literal(l, at))) => Some((l.to_string(), Vec::new(), *at)),
             _ => None,
         };
-        let key = |r: &Row| test(r).map(|(n, k, _)| (last(&n).to_string(), k.len()));
+        let key = |r: &Row| match r.tests.iter().find(|(p, _)| p == part) {
+            Some((_, Pat::Variant(n, k, _))) => Some(Head::Variant(last(n).to_string(), k.len())),
+            Some((_, Pat::Literal(l, _))) => Some(Head::Literal(l.clone())),
+            _ => None,
+        };
         let mut heads = Vec::new();
         for r in rows {
             if let Some(k) = key(r).filter(|k| !heads.contains(k)) {
                 heads.push(k);
             }
         }
+        // The values a literal leaves over are the rows' that name none. An
+        // enum's variants can be listed, so there a row stands under each.
+        let open = heads.iter().any(|h| matches!(h, Head::Literal(_)));
         let mut out = Vec::new();
         for head in heads {
+            let arity = match &head {
+                Head::Variant(_, n) => *n,
+                Head::Literal(_) => 0,
+            };
             let taken: Vec<&Row> = (rows.iter())
                 .filter(|r| key(r).is_none_or(|k| k == head))
                 .collect();
             let (name, _, at) = (taken.iter().find_map(|r| test(r))).expect("a row tests the head");
             let mut next: Vec<Row> = taken.iter().map(|r| (*r).clone()).collect();
             let mut binds = Vec::new();
-            for i in 0..head.1 {
+            for i in 0..arity {
                 let kids: Vec<Option<Pat>> = (taken.iter())
                     .map(|r| test(r).map(|(_, k, _)| k[i].clone()))
                     .collect();
@@ -357,19 +419,28 @@ impl Tree<'_> {
                 false => "_".to_string(),
             });
             let slots = slots.collect::<Vec<_>>().join(", ");
-            let made = match head.1 {
-                0 => head.0,
-                _ => format!("{}({slots})", head.0),
+            let (made, literal) = match head {
+                Head::Variant(name, 0) => (name, None),
+                Head::Variant(name, _) => (format!("{name}({slots})"), None),
+                Head::Literal(l) => (l.to_string(), Some(l)),
             };
             let seen = seen.replacen(&format!("{part}@"), &made, 1);
             for r in &mut next {
                 r.tests.retain(|(p, _)| p != part);
             }
-            out.push(self.arm(Pattern::Variant(name, binds, at), &next, &seen));
+            let pattern = match literal {
+                Some(l) => Pattern::Literals(vec![l], at),
+                None => Pattern::Variant(name, binds, at),
+            };
+            out.push(self.arm(pattern, &next, &seen));
         }
-        if self.els.is_some() {
-            let rest: Vec<Row> = rows.iter().filter(|r| key(r).is_none()).cloned().collect();
-            out.push(self.arm(Pattern::Other, &rest, seen));
+        let rest: Vec<Row> = rows.iter().filter(|r| key(r).is_none()).cloned().collect();
+        if self.els.is_some() || open && !rest.is_empty() {
+            let last = match self.els {
+                Some(_) => Pattern::Other,
+                None => Pattern::Wild(Id::NEW),
+            };
+            out.push(self.arm(last, &rest, seen));
         }
         out
     }
@@ -390,7 +461,9 @@ impl Tree<'_> {
         for (r, k) in next.iter_mut().zip(kids) {
             match k {
                 Some(Pat::Bind(b)) if b.name != "_" => r.alias.push((b.clone(), name.clone())),
-                Some(p @ Pat::Variant(..)) => r.tests.push((name.clone(), p.clone())),
+                Some(p @ (Pat::Variant(..) | Pat::Literal(..))) => {
+                    r.tests.push((name.clone(), p.clone()))
+                }
                 _ => {}
             }
         }

@@ -1450,7 +1450,7 @@ runtime_calls! {
     now_millis = "nowMillis" (I32) -> (I64);
     mono_nanos = "monoNanos" (I32) -> (I64);
     random_seed = "randomSeedV" (I32) -> (I64);
-    open_at = "openAt" (I32, I32, I64) -> (I32);
+    open_at = "openAt" (I32, I32, I64, I32) -> (I32);
     // The traps and renderers. `boolStr` takes the two interned literals; `trapAt`'s table is
     // `trap::Rule`'s, laid out by `runtime`.
     /// Write the canonical line on descriptor 2 and exit 1; every refusal this backend emits
@@ -1515,6 +1515,20 @@ fn flag(name: &str) -> bool {
 }
 
 static PROFILE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static NAMES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Asks for function names and source lines in each module ([`named_build`]).
+pub fn names_on() {
+    NAMES.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether a module names its functions and maps its code to source lines, for a sampler
+/// ([`names_on`]), the profile instrument or `VYRN_WASM_NAMES`. Its code is the same either way.
+pub fn named_build() -> bool {
+    NAMES.load(std::sync::atomic::Ordering::Relaxed)
+        || profile_build(false)
+        || flag("VYRN_WASM_NAMES")
+}
 
 /// Asks for the profile instrument: an audited build whose allocator also
 /// counts blocks per source line. `vyrn run --profile` calls it before the
@@ -1634,6 +1648,14 @@ pub const RT_MODULES: &[RtModule] = &[
         spec: "std/fs",
         prefix: "fs$",
         desugared: &[FS_READ_FILE],
+        always: false,
+        global: true,
+        entries: Entries::Named(&[]),
+    },
+    RtModule {
+        spec: "std/env",
+        prefix: "env$",
+        desugared: &[],
         always: false,
         global: true,
         entries: Entries::Named(&[]),
@@ -1825,12 +1847,7 @@ pub fn load_with_origins(
         Ok((modules, root_key, origins, warnings, pending, seen)) => {
             let _p = crate::prof::phase("load: link");
             let graph = graph_of(&modules);
-            // The floor's judgment reads the effects of every instance, so a
-            // load it still has to judge drops nothing.
-            let lazy = match pending.is_some() {
-                true => HashSet::new(),
-                false => lazy_modules(&modules, &root_key, opts),
-            };
+            let lazy = lazy_modules(&modules, &root_key, opts);
             let linked = link(modules, &root_key, &lazy, opts).map(|mut p| {
                 member_clauses(&mut p);
                 p.expansions = opts.expansions.clone();
@@ -9155,7 +9172,7 @@ fn runtime_module(key: &str, opts: &LoadOptions) -> Option<&'static RtModule> {
 /// spells it: an entry of the runtime module whose prefix it carries
 /// ([`RtModule::entries`]), or a flattened impl method (`Copy$json$Json$copy`),
 /// which dispatch reaches by type.
-fn called_by_name(name: &str) -> bool {
+pub fn called_by_name(name: &str) -> bool {
     let own = |rt: &&RtModule| (name.strip_prefix(rt.prefix)).is_some_and(|n| !n.contains('$'));
     match RT_MODULES.iter().find(own).map(|rt| &rt.entries) {
         Some(Entries::Every) => true,
