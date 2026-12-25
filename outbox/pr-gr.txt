@@ -1,0 +1,35 @@
+kind: pr
+head: gpu-kernel-where-rules
+base: main
+title: fix(gpu): a kernel reads every kind of array, and checks a type's `where` rule
+
+A GPU function that captured an array of fixed length read zeros without a word, or crashed the program. It now reads every kind of array, and it can make values of a type with a `where` rule.
+
+Built on #551, which lands first.
+
+## What changed
+
+- **Wrong results on a GPU, on main since #550.** With `let xs = [3, 5, 0, 7]`, `dev.fill(2, i -> xs[i])` gave `0 0` on a GPU and `3 5` on the CPU. The kernel accepts each kind of array, and the call that hands the captures to the GPU host knew only the heap array `Array<T>`: it passed any other array's address as a number and bound no elements. It now takes each array apart as a loop does.
+- **`where` rules.** A kernel that makes a value of such a type was refused. It now calls the type's predicate, the function the CPU calls too, so any rule a kernel can run is checked: `value % 2 == 0`, or a range of a `Float32`. When a lane fails the rule, the CPU prints the message.
+- **An ignored test asked for an array that cannot exist.** An `Array` keeps its 16-byte header in its block, so the longest one is 2^31 less 16 bytes. The test fills that one now. It also showed a limit, written in `docs/backlog.md`: an array of 1 GiB cannot grow by `push` or `append`.
+
+The message of commit `fix(gpu): a kernel reads every kind of array it captures` says that its test printed other numbers before the fix. It crashed with a segmentation fault; the zeros come from the shorter program above.
+
+## Numbers
+
+Against the head of #551:
+
+| | before | after |
+|---|---|---|
+| lines, compiler sources | | +69 -15 |
+| existing roots whose output moved | | 0 |
+| recorded wasm modules that changed | | 0 |
+| compiler allocations, every root | | within 0.1% |
+
+## Gates
+
+- [x] `cargo fmt --all --check`
+- [x] `cargo build --release -p vyrn-cli`, 0 warnings
+- [x] `cargo nextest run --release --workspace`: 2,254 of 2,254
+- [x] ignored suites with `VYRN_WASM_MANIFEST=check`: the wasm, canon, verdict, layout, recheck, proof and residue suites and the longest array pass; `tests/spirv` passes 5 of 5 on lavapipe
+- [x] corpus diff against #551: two new roots, nothing moved
