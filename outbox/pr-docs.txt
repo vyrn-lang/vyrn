@@ -1,0 +1,43 @@
+kind: pr
+head: component-docs-and-profile-paths
+base: main
+title: feat(site): a page for each component, and saved profiles that answer by any path
+
+The site gets a page for each component with live examples, and two faults in how a project's path is read are fixed. It is built on #546.
+
+## What changed
+
+**Component docs**
+
+- 35 pages under `/components`, with 33 live examples. Each page's table of props comes from the `///` comments on the component's props, through `componentApi` in `std/vyx`.
+- A class inside `:global(...)` no longer gets the unused-rule warning.
+- The playground's `.pane` rules stay in the playground.
+
+**Paths**
+
+- `vyrn profile` and the editor's cost lenses called a program changed when its run was started by another path to it: a relative one, or one through a symlink. Each module is now named by its real path. This is the macOS failure on main: the temp directory there is a symlink, so `dev_profiles_each_build_of_the_server_and_leaves_the_client_plain` failed each time it ran.
+- A project found through `..` holds its own files, so a file of it is no longer refused as another project's.
+- The canon, verdict and model censuses load a root as the command line does. Before, they recorded five site files as "does not check".
+
+## Numbers
+
+| | before | after |
+|---|---|---|
+| test `dev_profiles_each_build...` through a symlinked temp directory | fails 10 of 10 | passes |
+| roots the verdict census cannot check | 37 | 32 |
+| search index, gzipped / raw, in bytes | | 16,467 / 101,934 |
+| allocations, `pagesdemo` | | +0.257% |
+
+The index's ceilings go to 16,800 and 104,000 bytes. A commit asks `Allocs-Budget: 0.5%` for `pagesdemo`, whose props now carry their documentation; every other root of the 326 is within it too.
+
+`site/app/docshell.vyrn` and `site/export.vyrn` still do not check in the verdict census, as on main: their icon package needs a download.
+
+## Gates
+
+- [x] `cargo fmt --all --check`
+- [x] `cargo build --release -p vyrn-cli`, 0 warnings
+- [x] `cargo nextest run --release --workspace`: 2,245 of 2,245, and 190 of 190 in `vyrn-lsp`
+- [x] ignored pin suites with `VYRN_WASM_MANIFEST=write`, before the profile fix, which changes no compiled output
+- [x] corpus diff: only new roots, no existing root's output moves
+- [x] site tests 98 of 98, browser tests 124 of 124
+- [ ] not run here: guardmut, fuel, the native route, Lean
