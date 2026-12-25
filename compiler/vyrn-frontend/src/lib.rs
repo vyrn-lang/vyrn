@@ -4,6 +4,7 @@
 pub mod artifacts;
 pub mod ast;
 pub mod audience;
+pub mod bodies;
 pub mod checker;
 pub mod classes;
 pub mod classify;
@@ -42,6 +43,7 @@ pub mod proved;
 pub mod reader;
 pub mod recognizer;
 pub mod regex;
+pub mod rename;
 pub mod rules;
 pub mod schema;
 pub mod schema_reflect;

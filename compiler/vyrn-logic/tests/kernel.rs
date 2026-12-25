@@ -372,6 +372,8 @@ fn only_the_three_axioms_are_accepted() {
 #[test]
 fn quot_needs_eq() {
     let mut t = T::new();
+    assert!(t.env.add(Decl::Quot).is_err());
+    let mut t = T::with(Env::lean());
     assert_eq!(
         t.env.add(Decl::Quot),
         Err(KernelError::Quot("`Eq` is not declared"))
@@ -402,7 +404,7 @@ const NAT_COMM: &str = include_str!("natcomm.ndjson");
 
 #[test]
 fn lean_export_of_nat_add_comm_checks() {
-    let mut env = Env::default();
+    let mut env = Env::lean();
     let r = export::check(&mut env, BufReader::new(NAT_COMM.as_bytes())).unwrap();
     assert_eq!((r.accepted, r.refused.len()), (37, 0));
 }
@@ -427,7 +429,7 @@ const MATCH_ARMS: &str = include_str!("matcharms.ndjson");
 /// `big` arm would add the literal in unary.
 #[test]
 fn a_matcher_unfolds_before_its_arms_compare() {
-    let mut env = Env::default();
+    let mut env = Env::lean();
     let r = export::check(&mut env, BufReader::new(MATCH_ARMS.as_bytes())).unwrap();
     assert_eq!((r.accepted, r.refused.len()), (42, 0));
 }
@@ -437,7 +439,7 @@ fn a_wrong_recursor_in_an_export_is_refused() {
     let at = NAT_COMM.find("\"rhs\":").expect("a recursor rule") + "\"rhs\":".len();
     let end = at + NAT_COMM[at..].find(|c: char| !c.is_ascii_digit()).unwrap();
     let tampered = format!("{}0{}", &NAT_COMM[..at], &NAT_COMM[end..]);
-    let mut env = Env::default();
+    let mut env = Env::lean();
     let r = export::check(&mut env, BufReader::new(tampered.as_bytes())).unwrap();
     let (_, e) = &r.refused[0];
     assert!(matches!(
@@ -451,7 +453,7 @@ fn a_wrong_recursor_in_an_export_is_refused() {
 
 #[test]
 fn nat_literals_compute() {
-    let mut env = Env::default();
+    let mut env = Env::lean();
     export::check(&mut env, BufReader::new(NAT_COMM.as_bytes())).unwrap();
     let mut t = T::with(env);
     let add = t.c("Nat.add", &[]);
@@ -525,7 +527,7 @@ fn an_operation_of_std_logic_satisfies_its_equations() {
 #[test]
 fn a_constructor_takes_no_name_the_kernel_computes() {
     for name in ["std.logic.Nat.add", "Nat.add", "Nat.log2"] {
-        let mut t = T::new();
+        let mut t = T::with(Env::lean());
         t.nat_eq();
         let (nat, e, ty) = (t.c("std.logic.Nat", &[]), t.c("E", &[]), t.sort(1));
         let ctor = t.pi(nat, e);
@@ -660,4 +662,113 @@ fn a_projection_reduces_before_the_other_side_unfolds() {
     });
     let r = wait.recv_timeout(std::time::Duration::from_secs(20));
     assert_eq!(r, Ok(Ok(())));
+}
+
+/// std/logic's axiom is taken with its own statement: a kernel that read its
+/// name alone would take `forall p q: Prop, p == q` for it, and one that read
+/// `Equal`'s name alone would take it over any other family.
+#[test]
+fn the_axiom_is_taken_by_its_statement() {
+    assert!(matches!(axiom(false, true), Err(KernelError::Axiom(_))));
+    assert!(matches!(axiom(true, false), Err(KernelError::Axiom(_))));
+    assert_eq!(axiom(true, true), Ok(()));
+}
+
+/// Adds the axiom, with its `premises` or without, over an `Equal` with its
+/// one rule if `least`, or with a second, `any(a, b): Equal(a, b)`.
+fn axiom(premises: bool, least: bool) -> Result<(), KernelError> {
+    let mut t = T::new();
+    t.nat_eq();
+    let (u, lu) = t.u();
+    let (sort, prop) = {
+        let up = t.env.store.succ(lu);
+        (t.env.store.sort(up), t.sort(0))
+    };
+    let equal = t.c(vyrn_logic::EQ, &[lu]);
+    let ty = {
+        let inner = t.pi(t.b(1), prop);
+        let mid = t.pi(t.b(0), inner);
+        t.pi(sort, mid)
+    };
+    let refl = {
+        let same = t.app(equal, &[t.b(1), t.b(0), t.b(0)]);
+        let mid = t.pi(t.b(0), same);
+        t.pi(sort, mid)
+    };
+    let mut ctors = vec![(t.n(vyrn_logic::REFL), refl)];
+    if !least {
+        let any = t.app(equal, &[t.b(2), t.b(1), t.b(0)]);
+        let any = t.pi(t.b(1), any);
+        let any = t.pi(t.b(0), any);
+        ctors.push((t.n("std.logic.Equal.any"), t.pi(sort, any)));
+    }
+    let d = Inductive {
+        params: vec![u],
+        num_params: 2,
+        types: vec![IndType {
+            name: t.n(vyrn_logic::EQ),
+            ty,
+            ctors,
+        }],
+    };
+    t.env.add(Decl::Inductive(d)).unwrap();
+    let zero = t.env.store.zero();
+    let same = t.c(vyrn_logic::EQ, &[zero]);
+    let (p, q) = if premises { (3, 2) } else { (1, 0) };
+    let mut ty = t.app(same, &[prop, t.b(p), t.b(q)]);
+    if premises {
+        let (there, back) = (t.pi(t.b(1), t.b(1)), t.pi(t.b(1), t.b(3)));
+        ty = t.pi(back, ty);
+        ty = t.pi(there, ty);
+    }
+    ty = t.pi(prop, ty);
+    ty = t.pi(prop, ty);
+    let name = t.n(vyrn_logic::EXTENSIONAL);
+    t.env.add(Decl::Axiom {
+        name,
+        params: vec![],
+        ty,
+    })
+}
+
+/// The logic trusts none of Lean's names: `Nat.add` is a constant like any
+/// other, and an axiom of Lean's is refused.
+#[test]
+fn the_logic_has_none_of_leans_rules() {
+    let mut t = T::new();
+    t.nat_eq();
+    t.add("Nat.add").unwrap();
+    let nat = t.c("std.logic.Nat", &[]);
+    let ty = {
+        let inner = t.pi(nat, nat);
+        t.pi(nat, inner)
+    };
+    let name = t.n("Nat.mul");
+    let (params, value) = (vec![], t.c("Nat.add", &[]));
+    let hint = Hint::Regular(2);
+    t.env
+        .add(Decl::Def {
+            name,
+            params,
+            ty,
+            value,
+            hint,
+        })
+        .unwrap();
+    let mul = t.c("Nat.mul", &[]);
+    let two = t.num(2);
+    let three = t.num(3);
+    let (lhs, five, six) = (t.app(mul, &[two, three]), t.num(5), t.num(6));
+    assert_eq!(t.by_rfl("itsDefinition", lhs, five), Ok(()));
+    assert!(t.by_rfl("itsName", lhs, six).is_err());
+    let sort = t.sort(0);
+    for axiom in ["propext", "Quot.sound", "Classical.choice"] {
+        let name = t.n(axiom);
+        let r = t.env.add(Decl::Axiom {
+            name,
+            params: vec![],
+            ty: sort,
+        });
+        assert_eq!(r, Err(KernelError::Axiom(axiom.into())));
+    }
 }

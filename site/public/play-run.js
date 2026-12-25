@@ -18,12 +18,22 @@ export function stopWorker() {
 }
 
 // Compiles `src` with `compiler`, then runs the module in a worker of its own, which the limit can end.
-export async function runInWorker(src, stdin, project, compiler, { done, fail }) {
+export function runInWorker(src, stdin, project, compiler, handlers) {
+  return runModule(() => compiler.compile(src, project), { stdin }, handlers);
+}
+
+// Runs each `test` block of `src` in one instance, in order. `tested(k, error)` hears each as it ends, with a null
+// `error` for one that passed.
+export function runTests(src, project, compiler, handlers) {
+  return runModule(() => compiler.compileTests(src, project), { tests: true }, handlers);
+}
+
+async function runModule(compile, how, { done, fail, tested }) {
   stopWorker();
   const mine = runs;
   let answer;
   try {
-    answer = await compiler.compile(src, project);
+    answer = await compile();
   } catch (err) {
     if (mine === runs) fail(err.deep ? TOO_DEEP : err.message, "Stopped");
     return;
@@ -35,6 +45,10 @@ export async function runInWorker(src, stdin, project, compiler, { done, fail })
   }
   worker = new Worker(new URL("play-runner.js", import.meta.url), { type: "module" });
   worker.onmessage = ({ data }) => {
+    if (data.test !== undefined) {
+      tested(data.test, data.failed);
+      return;
+    }
     stopWorker();
     if (data.error === undefined) done(data.result);
     else fail(data.error, "Stopped");
@@ -47,7 +61,7 @@ export async function runInWorker(src, stdin, project, compiler, { done, fail })
     stopWorker();
     fail(`Stopped after ${RUN_LIMIT_MS / 1000} seconds. The program was still running.`, "Stopped");
   }, RUN_LIMIT_MS);
-  worker.postMessage({ module: answer.module, stdin });
+  worker.postMessage({ module: answer.module, ...how });
 }
 
 export function say(pane, text, cls) {

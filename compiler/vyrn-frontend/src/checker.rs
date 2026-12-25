@@ -506,11 +506,12 @@ fn dispatches_on(ty: &Type, types: &HashMap<&str, (DeclId, &TypeDecl)>) -> bool 
         // A refinement type is its own type: dispatch is static, by the
         // type the checker gives the value.
         Type::Named(n) => types.get(n.as_str()).is_some_and(|(_, d)| {
-            matches!(d.base, Type::Enum(_) | Type::Record(_)) || d.predicate.is_some()
+            matches!(d.base, Type::Enum(_) | Type::Record(_) | Type::Union(_))
+                || d.predicate.is_some()
         }),
         Type::App(Head::Decl(n), _) => matches!(
             types.get(n.as_str()).map(|(_, d)| &d.base),
-            Some(Type::Enum(_) | Type::Record(_))
+            Some(Type::Enum(_) | Type::Record(_) | Type::Union(_))
         ),
         _ => false,
     }
@@ -4016,15 +4017,38 @@ impl<'a> Checker<'a> {
 
     /// Whether `ty` or its base declares an `impl <bound>`. The type's own key
     /// comes first: a record type resolves to a `Type::Record`, which has no
-    /// key. The base serves a plain alias (`type Meters = Int64`).
+    /// key. The base serves a plain alias (`type Meters = Int64`), and a
+    /// refinement where no member can make a value its rule does not hold for.
     fn declares_an_impl(&self, ty: &Type, base: &Type, bound: &str) -> bool {
-        [crate::types::type_key(ty), crate::types::type_key(base)]
-            .into_iter()
-            .flatten()
-            .any(|k| {
+        let declares = |t| {
+            crate::types::type_key(t).is_some_and(|k| {
                 let mut impls = self.impls.all(bound, &k);
                 impls.any(|i| dispatches_on(&i.ty, self.types) && self.is_default(bound, i))
             })
+        };
+        let ruled =
+            || matches!(ty, Type::Named(n) if self.decl(n).is_some_and(|d| d.predicate.is_some()));
+        declares(ty) || (declares(base) && (!ruled() || self.only_reads_self(bound)))
+    }
+
+    /// Whether each member of `protocol` takes `Self` to read or consume and
+    /// answers it, if at all, as its whole result, which the call's boundary
+    /// checks. A `modify` or a `Self` inside another type has no such check.
+    fn only_reads_self(&self, protocol: &str) -> bool {
+        let Some(p) = self.protocols.iter().find(|p| p.name == protocol) else {
+            return true;
+        };
+        let own = |t: &Type| matches!(t, Type::Named(n) if n == SELF);
+        let within = |t: &Type| mentions_named(t, SELF);
+        p.methods.iter().all(|m| {
+            let writes = |(t, c): (&Type, &Capability)| *c == Capability::Modify && within(t);
+            m.recv_cap() != Capability::Modify
+                && !m.params.iter().zip(&m.param_caps).any(writes)
+                && m.params
+                    .iter()
+                    .chain([&m.ret])
+                    .all(|t| own(t) || !within(t))
+        })
     }
 
     /// Whether `imp` fixes each associated type of `protocol` with a default
@@ -4418,6 +4442,9 @@ impl<'a> Checker<'a> {
     /// Checks `f` with `body` as its body. A `test` or `bench` has a synthetic
     /// head and its real body node, because the record is keyed by address.
     fn function_body(&self, f: &Function, body: &Block) -> Result<(), Diagnostic> {
+        if let Some(rules) = &f.rules {
+            by_rules(f, rules, body)?;
+        }
         self.enter(Frame::of(f, self.host));
         self.errors.borrow_mut().clear();
         // A local shadows a global of the same name.
@@ -5376,7 +5403,9 @@ impl<'a> Checker<'a> {
                 // `FromNat` type, so the other is read first: `h ^
                 // 14695981039346656037` is a `UInt64` where `h` is one.
                 let (lt, rt) = match (&**lhs, &**rhs) {
-                    (Expr::Int(..), r) if !matches!(r, Expr::Int(..)) => {
+                    (Expr::Int(..) | Expr::StructLit { .. }, r)
+                        if std::mem::discriminant(&**lhs) != std::mem::discriminant(r) =>
+                    {
                         let rt = self.expr(rhs, scope, None, fn_ret)?;
                         (self.literal(lhs, &rt, scope, fn_ret)?, rt)
                     }
@@ -5565,7 +5594,22 @@ impl<'a> Checker<'a> {
                 fields,
                 line,
                 id: _,
-            } => self.check_struct_lit(expr, name, fields, *line, scope, expected, fn_ret),
+            } => {
+                // Where a union with a case of this name is wanted, the record
+                // is that case. One with a rule is checked as a record first.
+                let ruled = || self.decl(name).is_some_and(|d| d.predicate.is_some());
+                let case = (expected.filter(|u| crate::types::decl_name(u) != Some(name)))
+                    .and_then(|u| Some((u, crate::types::case_named(u, name, self)?)))
+                    .filter(|_| !ruled());
+                let want = case.as_ref().map(|(_, m)| m).or(expected);
+                let got = self.check_struct_lit(expr, name, fields, *line, scope, want, fn_ret)?;
+                Ok(match case {
+                    Some((u, _)) if self.open_params(u).is_empty() && self.assignable(&got, u) => {
+                        u.clone()
+                    }
+                    _ => got,
+                })
+            }
             Expr::Field {
                 expr, field, line, ..
             } => {
@@ -5660,7 +5704,8 @@ impl<'a> Checker<'a> {
                 };
                 let first = self.expr(&elems[0], scope, elem_expected.as_ref(), fn_ret)?;
                 // An open parameter settles nothing; the first element does.
-                let elem_ty = match elem_expected {
+                let free = elem_expected.is_none();
+                let mut elem_ty = match elem_expected {
                     Some(t) if self.is_open_param(&t) => first.clone(),
                     other => other.unwrap_or(first.clone()),
                 };
@@ -5669,8 +5714,15 @@ impl<'a> Checker<'a> {
                     let t = if i == 0 {
                         first.clone()
                     } else {
-                        self.expr(e, scope, Some(&elem_ty), fn_ret)?
+                        self.expr(e, scope, (!free).then_some(&elem_ty), fn_ret)?
                     };
+                    // With no type written, the elements join as arms do.
+                    if free && !self.coercible(&t, &elem_ty) {
+                        let mut r = Some(elem_ty.clone());
+                        if let Ok(j) = self.unify_arm(&mut r, None, t.clone(), *line, "") {
+                            elem_ty = j;
+                        }
+                    }
                     if !self.coercible(&t, &elem_ty) {
                         return Err(cerr!(line, ArrayElementMismatch, elem_ty, t));
                     }
@@ -6114,7 +6166,7 @@ impl<'a> Checker<'a> {
                 match &arm.body {
                     ArmBody::Expr(e) => {
                         let bty = self.expr(e, &inner, result.as_ref(), fn_ret)?;
-                        self.unify_arm(&mut result, bty, line, "`match` arms")?;
+                        self.unify_arm(&mut result, expected, bty, line, "`match` arms")?;
                     }
                     ArmBody::Block(b) => {
                         self.arm_block(b, stmt_pos, line, &mut inner, fn_ret)?;
@@ -6183,7 +6235,7 @@ impl<'a> Checker<'a> {
             match &arm.body {
                 ArmBody::Expr(e) => {
                     let bty = self.expr(e, &inner, result.as_ref(), fn_ret)?;
-                    self.unify_arm(&mut result, bty, line, "`match` arms")?;
+                    self.unify_arm(&mut result, expected, bty, line, "`match` arms")?;
                 }
                 ArmBody::Block(b) => {
                     self.arm_block(b, stmt_pos, line, &mut inner, fn_ret)?;
@@ -6217,22 +6269,37 @@ impl<'a> Checker<'a> {
         self.expr(cond, scope, Some(&Type::Bool), fn_ret)?;
         let mut result: Option<Type> = expected.cloned();
         let tty = self.expr(then_branch, scope, result.as_ref(), fn_ret)?;
-        self.unify_arm(&mut result, tty, line, "`if` branches")?;
+        self.unify_arm(&mut result, expected, tty, line, "`if` branches")?;
         let ety = self.expr(else_branch, scope, result.as_ref(), fn_ret)?;
-        self.unify_arm(&mut result, ety, line, "`if` branches")
+        self.unify_arm(&mut result, expected, ety, line, "`if` branches")
     }
 
     /// Joins an arm's type into the result type of the arms `form` names and
-    /// returns the join.
+    /// returns the join. A type the context wrote stands where the arm fits it.
     fn unify_arm(
         &self,
         result: &mut Option<Type>,
+        expected: Option<&Type>,
         bty: Type,
         line: usize,
         form: &str,
     ) -> Result<Type, Diagnostic> {
         let joined = match result.take() {
             None => bty,
+            // Two records of other names, and a record and a union, join by
+            // name before one is read as the other by its fields.
+            Some(rt) if self.by_name(&rt, &bty) => {
+                let wide = expected == Some(&rt) || crate::types::cases(&rt, self).is_some();
+                let fits = wide && self.assignable(&bty, &rt);
+                let joined = match fits {
+                    true => Some(rt.clone()),
+                    false => (self.union(&rt, &bty)).and_then(|u| self.declared_union(u)),
+                };
+                match joined {
+                    Some(u) => u,
+                    None => return Err(cerr!(line, ArmMismatch, form, rt, bty)),
+                }
+            }
             Some(rt) if self.assignable(&bty, &rt) => rt,
             // The join is the wider type: keeping a validated `Age` would pass
             // a raw `Int` arm without its check.
@@ -6246,6 +6313,67 @@ impl<'a> Checker<'a> {
         Ok(joined)
     }
 
+    /// Whether `a` and `b` are unions of records or declared records, and not
+    /// two of one declaration.
+    fn by_name(&self, a: &Type, b: &Type) -> bool {
+        use crate::types::decl_name;
+        let written = |t: &Type| matches!(t, Type::Union(_)) || decl_name(t).is_some();
+        if a == b || !written(a) || !written(b) {
+            return false;
+        }
+        let name = |t: &Type| match crate::types::cases(t, self) {
+            Some(_) => Some(None),
+            None => (crate::types::record_fields(t, self))
+                .and_then(|_| crate::types::decl_name(t))
+                .map(|n| Some(n.to_string())),
+        };
+        match (name(a), name(b)) {
+            (Some(None), Some(_)) | (Some(_), Some(None)) => true,
+            (Some(x), Some(y)) => x != y,
+            _ => false,
+        }
+    }
+
+    /// The union of records `u` as the program declares it: the first
+    /// declaration of the same cases, at the instance that gives them, or `u`
+    /// itself where a declaration has more. `None` where no declaration joins
+    /// its members, so two records nothing relates do not join by accident.
+    fn declared_union(&self, u: Type) -> Option<Type> {
+        use crate::types::{cases, decl_name, solve_param, substitute};
+        let Some(ms) = cases(&u, self) else {
+            return Some(u);
+        };
+        let mut within = false;
+        let mut unions: Vec<_> = (self.types.values())
+            .filter(|(_, d)| matches!(d.base, Type::Union(_)))
+            .collect();
+        unions.sort_by_key(|(id, _)| id.index);
+        for (_, d) in unions {
+            let Some(cs) = cases(&d.base, self) else {
+                continue;
+            };
+            let mut subst = HashMap::new();
+            let of = |m: &Type| cs.iter().find(|c| decl_name(c) == decl_name(m));
+            for (m, c) in ms.iter().filter_map(|m| Some((m, of(m)?))) {
+                solve_param(c, m, &mut subst);
+            }
+            if !(ms.iter()).all(|m| of(m).is_some_and(|c| substitute(c, &subst) == *m)) {
+                continue;
+            }
+            within = true;
+            let args: Option<Vec<Arg>> = (d.type_params.iter())
+                .map(|p| subst.get(&p.name)?.arg())
+                .collect();
+            if let Some(args) = args.filter(|_| cs.len() == ms.len()) {
+                return Some(match args.is_empty() {
+                    true => Type::Named(d.name.as_str().into()),
+                    false => Type::App(Head::Decl(d.name.as_str().into()), args),
+                });
+            }
+        }
+        within.then_some(u)
+    }
+
     /// The union of `a` and `b` ([`crate::types::canonical_union`]). A
     /// validated record or array stays out: a store into its part is checked
     /// against its declared rule, and a union declares none.
@@ -6253,8 +6381,21 @@ impl<'a> Checker<'a> {
         crate::types::canonical_union(&[a.clone(), b.clone()], self).ok()
     }
 
+    /// The refusal of `name(..)` with `got` values, where no function has the
+    /// name. A record is built from a value for each field whose type is no
+    /// literal; a call with that many is [`crate::ctor`]'s to rewrite.
+    fn built_from(&self, name: &str, got: usize, line: usize) -> Diagnostic {
+        let Some(Type::Record(fields)) = self.decl(name).map(|d| &d.base) else {
+            return cerr!(line, UnknownFunction, name = DeclName(name));
+        };
+        let one_value = |t: &Type| crate::types::one_value(t, self);
+        let want = fields.iter().filter(|f| !one_value(&f.ty)).count();
+        cerr!(line, CallArity, shown = DeclName(name), want, got)
+    }
+
     /// The type of the operand `e` beside one of type `other`: a literal
-    /// takes `other` where it is sized or has a `FromNat` impl.
+    /// takes `other` where it is sized or has a `FromNat` impl, and a record
+    /// literal where `other` is a union with a member of its name.
     fn literal(
         &self,
         e: &Expr,
@@ -6262,8 +6403,12 @@ impl<'a> Checker<'a> {
         scope: &Scope,
         fn_ret: Option<&Type>,
     ) -> Result<Type, Diagnostic> {
-        let sized = || matches!(self.base(other), Type::IntN { .. }) || self.from_nat(other);
-        let expected = (matches!(e, Expr::Int(..)) && sized()).then_some(other);
+        let takes = match e {
+            Expr::Int(..) => matches!(self.base(other), Type::IntN { .. }) || self.from_nat(other),
+            Expr::StructLit { name, .. } => crate::types::case_named(other, name, self).is_some(),
+            _ => false,
+        };
+        let expected = takes.then_some(other);
         self.expr(e, scope, expected, fn_ret)
     }
 
@@ -7043,6 +7188,16 @@ impl<'a> Checker<'a> {
         // receiver is the growable array, as against an `Array<T>` parameter.
         let hint = matches!(args[0], Expr::ArrayLit { .. }).then(growable);
         let recv = self.expr(&args[0], scope, hint, fn_ret)?;
+        // A refinement or an alias with no impl of its own is read as its base, as a
+        // bound reads it.
+        let on = match self.impls.read_as(&recv, self, name, None) {
+            Some(on) if *on != recv => Some(on.into_owned()),
+            _ => None,
+        };
+        let (recv, given) = match on {
+            Some(base) => (base, Some(recv)),
+            None => (recv, None),
+        };
         // The impl table picks between protocols that declare the same
         // name. With no impl, the first candidate reports below.
         let (proto, sig) = {
@@ -7217,6 +7372,10 @@ impl<'a> Checker<'a> {
                     .sig(&mangled)
                     .ok_or_else(|| cerr!(line, NotImplemented, recv, proto, name))?;
                 let mcaps = self.caps(&mangled);
+                let modifies = mcaps.as_ref().is_some_and(|c| c[0] == Capability::Modify);
+                if let Some(given) = given.filter(|_| modifies) {
+                    self.check_refined_handoff((&mangled, name), 0, &given, &recv, line)?;
+                }
                 let ret = self.check_declared_call(
                     &DeclaredCall {
                         key: mangled.as_str(),
@@ -8030,7 +8189,7 @@ impl<'a> Checker<'a> {
         let (params, ret) = match (self.sig(name), &seeded_sig) {
             (Some(sig), _) => sig,
             (None, Some((params, ret))) => (params.as_slice(), *ret),
-            (None, None) => return Err(cerr!(line, UnknownFunction, name = DeclName(name))),
+            (None, None) => return Err(self.built_from(name, args.len(), line)),
         };
         let seeded_generics = seeded.map(|f| &f.type_params).filter(|tps| !tps.is_empty());
         let seeded_caps = seeded.map(|f| {
@@ -9030,6 +9189,23 @@ impl<'a> Checker<'a> {
                     Ok(())
                 }
             },
+            // A record or a smaller union binds a union's parameters by the
+            // cases it has.
+            _ if crate::types::decl_name(pty) != crate::types::decl_name(aty)
+                && type_mentions_param(pty)
+                && self.by_name(pty, aty) =>
+            {
+                use crate::types::{cases, decl_name};
+                let given = cases(aty, self).unwrap_or_else(|| vec![aty.clone()]);
+                let wanted = cases(pty, self).unwrap_or_default();
+                for g in &given {
+                    match wanted.iter().find(|w| decl_name(w) == decl_name(g)) {
+                        Some(w) if top => self.unify_at(w, g, false, subst, line)?,
+                        _ => return Err(cerr!(line, Expected, pty, aty)),
+                    }
+                }
+                Ok(())
+            }
             _ if crate::types::option_payload(pty).is_some() => {
                 let inner = crate::types::option_payload(pty).expect("an Option payload");
                 match crate::types::option_payload(aty) {
@@ -10113,6 +10289,42 @@ pub fn expr_refs(e: &Expr) -> HashSet<String> {
     let mut out = HashSet::new();
     body_expr(e, &HashSet::new(), &mut Refs(&mut out));
     out
+}
+
+/// Whether the rules of the proposition `f`, whose claims `body` holds, are
+/// rules of it: it answers `Prop`, no two share a name, and each concludes it.
+fn by_rules(f: &Function, rules: &[crate::ast::PropRule], body: &Block) -> Result<(), Diagnostic> {
+    let name = DeclName(&f.name);
+    if f.ret != Type::PROP {
+        let why = format!("it answers `{}`, and only a `Prop` has rules", f.ret);
+        return Err(cerr!(f.line; rule!(PropByRules, name, why)));
+    }
+    for (i, (rule, claim)) in rules.iter().zip(&body.stmts).enumerate() {
+        if rules[..i].iter().any(|r| r.name == rule.name) {
+            let why = format!("two of its rules are named `{}`", rule.name);
+            return Err(cerr!(rule.line; rule!(PropByRules, name, why)));
+        }
+        let mut end = match claim {
+            Stmt::Return { value, .. } => value.as_ref(),
+            _ => None,
+        };
+        while let Some(
+            Expr::Forall { body: next, .. }
+            | Expr::Binary {
+                op: BinOp::Implies,
+                rhs: next,
+                ..
+            },
+        ) = end
+        {
+            end = Some(next);
+        }
+        if !matches!(end, Some(Expr::Call { name, .. }) if *name == *f.name) {
+            let why = format!("its rule `{}` concludes another claim", rule.name);
+            return Err(cerr!(rule.line; rule!(PropByRules, name, why)));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

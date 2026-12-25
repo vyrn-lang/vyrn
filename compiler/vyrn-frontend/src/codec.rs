@@ -70,6 +70,11 @@ pub enum Wire {
     Record(Vec<Field>),
     /// A sum type in external tagging, `Result<T, E>` included.
     Enum(Vec<EnumVariant>),
+    /// A union of records, its members in the order written, and the field
+    /// whose value names the member ([`crate::types::tag_field`]). With one, a
+    /// value is its record; else it is `{"Circle":{..}}`, and `"Circle"` for a
+    /// record with no field.
+    Cases(Vec<Type>, Option<String>),
 }
 
 /// Returns the wire form of `ty`, or `Err` with the resolved type that has
@@ -116,6 +121,10 @@ pub fn wire(ty: &Type, types: &dyn Decls, decode: bool) -> Result<Wire, Type> {
                 payload: vec![e.clone()],
             },
         ]));
+    }
+    if let Some(ms) = crate::types::written_cases(ty, types) {
+        let tag = crate::types::tag_field(&ms, types);
+        return Ok(Wire::Cases(ms, tag));
     }
     match r {
         Type::Int => Ok(Wire::Int),
@@ -259,6 +268,12 @@ fn codable_wire(
         // A payload enum is codable when every payload is; the refusal
         // names the variant (`Task<Int64> (payload of variant `Boxed`)`).
         Ok(Wire::Enum(vs)) => enum_codable(&vs, types, decode, seen),
+        Ok(Wire::Cases(ms, _)) => {
+            for m in &ms {
+                codable(m, types, decode, seen)?;
+            }
+            Ok(())
+        }
     }
 }
 

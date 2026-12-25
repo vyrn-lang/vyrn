@@ -1,0 +1,15 @@
+type Zero = {}
+type Next = { pred: N }
+type N = Zero | Next
+
+fn plus(a: consume N, b: consume N) -> N {
+    return match a { Zero => b, Next(n) => Next(plus(n, b)) }
+}
+
+theorem plusZero(a: N) where plus(a, Zero) == a {
+    induction a { Zero => simp(plus), Next(n), ih => simp(plus, ih) }
+}
+
+fn main() -> Int64 {
+    return 0
+}

@@ -173,7 +173,11 @@ fn a_lazy_field_lowers_exactly_as_the_stored_closure_it_is() {
             .output()
             .expect("vyrn emit-wat");
         assert!(out.status.success(), "{name}: {}", norm(&out.stderr));
-        norm(&out.stdout)
+        // The two sources differ by a line and in the field's type, and so do the profiler's line
+        // table and the names of the releases.
+        let wat = norm(&out.stdout).replace("lazy String", "fn() -> String");
+        let code = wat.lines().filter(|l| !l.contains("vyrn:lines"));
+        code.collect::<Vec<_>>().join("\n")
     };
     let deferred = wat_of(
         "wat_lazy",

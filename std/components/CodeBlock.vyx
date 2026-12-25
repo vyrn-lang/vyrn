@@ -1,0 +1,6 @@
+<script>
+props { name: String = "" }
+</script>
+<template>
+<figure><figcaption v-if='name != ""'>{{ name }}</figcaption><slot name="actions"><CopyButton/></slot><pre tabindex="0"><code data-copy-source><slot/></code></pre></figure>
+</template>

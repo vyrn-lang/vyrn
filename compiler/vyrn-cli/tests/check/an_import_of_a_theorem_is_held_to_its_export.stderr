@@ -1,0 +1,3 @@
+an_import_of_a_theorem_is_held_to_its_export.vyrn:1:10: `doubled` exists in `./a_theorem_is_cited_by_the_name_its_import_binds_lib` but is not exported: add `export` to its declaration
+an_import_of_a_theorem_is_held_to_its_export.vyrn:1:19: `swap` is declared by both `./a_theorem_is_cited_by_the_name_its_import_binds_lib` and `./an_import_of_a_theorem_is_held_to_its_export`
+an_import_of_a_theorem_is_held_to_its_export.vyrn:1:25: `./a_theorem_is_cited_by_the_name_its_import_binds_lib` does not define `absent`

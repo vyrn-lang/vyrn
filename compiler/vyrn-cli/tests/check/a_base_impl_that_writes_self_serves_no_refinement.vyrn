@@ -1,0 +1,25 @@
+import { print } from "std/io"
+
+protocol Grow {
+    fn grow(modify self)
+}
+
+impl Grow for Int64 {
+    fn grow(modify self) {
+        self = self + 100
+    }
+}
+
+type Digit = Int64 where value < 10
+
+fn step<T: Grow>(v: modify T) {
+    v.grow()
+}
+
+fn main() -> Int64 {
+    let mut d: Digit = 5
+    d.grow()
+    step(d)
+    print("\{d}")
+    return 0
+}

@@ -225,6 +225,30 @@ impl Impls {
         self.of_key(key).find(|i| i.protocol == protocol)
     }
 
+    /// The type a `ty` is read as where the member `name` is called on it, of `via` where
+    /// a bound names the protocol: `ty` if an impl of its own has the member, or else its
+    /// base, which is what a bound accepts a refinement or an alias by.
+    /// [`Impls::answering`] picks among the impls of that type.
+    pub fn read_as<'t>(
+        &self,
+        ty: &'t Type,
+        decls: &'t dyn Decls,
+        name: &str,
+        via: Option<&str>,
+    ) -> Option<Cow<'t, Type>> {
+        let answers = |t: &Type| {
+            type_key(t).is_some_and(|k| {
+                self.of_key(&k).any(|i| {
+                    via.is_none_or(|p| i.protocol == p) && i.methods.iter().any(|m| m.name == name)
+                })
+            })
+        };
+        if answers(ty) {
+            return Some(Cow::Borrowed(ty));
+        }
+        Some(resolved(ty, decls)).filter(|base| answers(base))
+    }
+
     /// Returns the flattened name of `method` in `impl protocol for ty`, or
     /// `None` where `ty` has no such impl or the impl no such method.
     pub fn method(&self, protocol: &str, ty: &Type, method: &str) -> Option<String> {
@@ -904,53 +928,96 @@ fn type_schema(ty: &Type, cx: &mut SchemaCx) -> String {
                 None => "{}".to_string(),
             }
         }
-        // A schema describes what is written: the encode direction.
-        _ => match crate::codec::wire(ty, cx.types, false) {
-            // A sized int's width bounds are part of the contract; Int64's are
-            // not.
-            Ok(Wire::Int) => "{\"type\":\"integer\"}".to_string(),
-            Ok(Wire::IntN { bits, signed }) => intn_schema(bits, signed, &[]),
-            Ok(Wire::Float | Wire::Float32) => "{\"type\":\"number\"}".to_string(),
-            Ok(Wire::Bool) => "{\"type\":\"boolean\"}".to_string(),
-            Ok(Wire::Str) => "{\"type\":\"string\"}".to_string(),
-            // Optionality is omission from the object's `required` list.
-            Ok(Wire::Option(inner)) => type_schema(&inner, cx),
-            Ok(Wire::Array(inner) | Wire::FixedArray(inner, _)) => {
-                format!(
-                    "{{\"type\":\"array\",\"items\":{}}}",
-                    type_schema(&inner, cx)
-                )
+        // An instance that holds itself goes among the named types, under its
+        // spelling as one identifier.
+        Type::App(Head::Decl(n), _) if holds_itself(n, cx.types) => {
+            let spelled = ty.to_string();
+            if spelled == cx.root {
+                return "{\"$ref\":\"#\"}".to_string();
             }
-            Ok(Wire::Map(val)) => {
-                format!(
-                    "{{\"type\":\"object\",\"additionalProperties\":{}}}",
-                    type_schema(&val, cx)
-                )
+            let words = spelled.split(|c: char| !c.is_ascii_alphanumeric());
+            let name = words
+                .filter(|w| !w.is_empty())
+                .collect::<Vec<_>>()
+                .join("_");
+            if !cx.defs.iter().any(|(dn, _)| *dn == name) {
+                let i = cx.defs.len();
+                cx.defs.push((name.clone(), None));
+                let body = wire_schema(ty, cx);
+                cx.defs[i].1 = Some(body);
             }
-            // Keys are canonical decimal texts.
-            Ok(Wire::MapI(val)) => {
-                format!(
+            format!("{{\"$ref\":\"#/$defs/{name}\"}}")
+        }
+        _ => wire_schema(ty, cx),
+    }
+}
+
+/// Whether the declaration `name` reaches itself through the types it writes.
+fn holds_itself(name: &str, types: &dyn Decls) -> bool {
+    let (mut seen, mut next) = (Vec::new(), vec![name.to_string()]);
+    while let Some(n) = next.pop() {
+        let Some(d) = types.decl(&n) else { continue };
+        walk_type(&d.base, &mut |t| {
+            next.extend(decl_name(t).map(String::from))
+        });
+        if next.iter().any(|m| m == name) {
+            return true;
+        }
+        seen.push(n);
+        next.retain(|m| !seen.contains(m));
+    }
+    false
+}
+
+/// The JSON Schema object for what `ty` writes, spelled out in place.
+fn wire_schema(ty: &Type, cx: &mut SchemaCx) -> String {
+    // A schema describes what is written: the encode direction.
+    match crate::codec::wire(ty, cx.types, false) {
+        // A sized int's width bounds are part of the contract; Int64's are
+        // not.
+        Ok(Wire::Int) => "{\"type\":\"integer\"}".to_string(),
+        Ok(Wire::IntN { bits, signed }) => intn_schema(bits, signed, &[]),
+        Ok(Wire::Float | Wire::Float32) => "{\"type\":\"number\"}".to_string(),
+        Ok(Wire::Bool) => "{\"type\":\"boolean\"}".to_string(),
+        Ok(Wire::Str) => "{\"type\":\"string\"}".to_string(),
+        // Optionality is omission from the object's `required` list.
+        Ok(Wire::Option(inner)) => type_schema(&inner, cx),
+        Ok(Wire::Array(inner) | Wire::FixedArray(inner, _)) => {
+            format!(
+                "{{\"type\":\"array\",\"items\":{}}}",
+                type_schema(&inner, cx)
+            )
+        }
+        Ok(Wire::Map(val)) => {
+            format!(
+                "{{\"type\":\"object\",\"additionalProperties\":{}}}",
+                type_schema(&val, cx)
+            )
+        }
+        // Keys are canonical decimal texts.
+        Ok(Wire::MapI(val)) => {
+            format!(
                     "{{\"type\":\"object\",\"propertyNames\":{{\"pattern\":\"^-?(0|[1-9][0-9]*)$\"}},\"additionalProperties\":{}}}",
                     type_schema(&val, cx)
                 )
+        }
+        Ok(Wire::Record(fields)) => record_schema(&fields, cx),
+        // A payload-less sum is an `enum` of its names; any other (and
+        // `Result`) is the externally tagged `oneOf`.
+        Ok(Wire::Enum(variants)) => {
+            if variants.iter().all(|v| v.payload.is_empty()) {
+                let names: Vec<String> = variants
+                    .iter()
+                    .map(|v| format!("\"{}\"", json_escape(&v.name)))
+                    .collect();
+                format!("{{\"enum\":[{}]}}", names.join(","))
+            } else {
+                enum_oneof_schema(&variants, cx)
             }
-            Ok(Wire::Record(fields)) => record_schema(&fields, cx),
-            // A payload-less sum is an `enum` of its names; any other (and
-            // `Result`) is the externally tagged `oneOf`.
-            Ok(Wire::Enum(variants)) => {
-                if variants.iter().all(|v| v.payload.is_empty()) {
-                    let names: Vec<String> = variants
-                        .iter()
-                        .map(|v| format!("\"{}\"", json_escape(&v.name)))
-                        .collect();
-                    format!("{{\"enum\":[{}]}}", names.join(","))
-                } else {
-                    enum_oneof_schema(&variants, cx)
-                }
-            }
-            // No wire form: `{}`, "anything".
-            Err(_) => "{}".to_string(),
-        },
+        }
+        Ok(Wire::Cases(ms, tag)) => cases_schema(&ms, tag.is_some(), cx),
+        // No wire form: `{}`, "anything".
+        Err(_) => "{}".to_string(),
     }
 }
 
@@ -982,6 +1049,31 @@ fn enum_oneof_schema(variants: &[EnumVariant], cx: &mut SchemaCx) -> String {
                     )
                 }
             }
+        })
+        .collect();
+    format!("{{\"oneOf\":[{}]}}", branches.join(","))
+}
+
+/// The schema for a union of records, in the order its members are written.
+/// Where a field of their own tells the members apart, each is its record's
+/// schema; else each is an object of one property, the member's name, and a
+/// record with no field a `const` of it.
+fn cases_schema(ms: &[Type], flat: bool, cx: &mut SchemaCx) -> String {
+    let types = cx.types;
+    let name = |m: &Type| json_escape(decl_name(m).unwrap_or_default());
+    let unit = |m: &Type| record_fields(m, types).is_none_or(|fs| fs.is_empty());
+    if ms.iter().all(unit) {
+        let names: Vec<String> = ms.iter().map(|m| format!("\"{}\"", name(m))).collect();
+        return format!("{{\"enum\":[{}]}}", names.join(","));
+    }
+    let branches: Vec<String> = (ms.iter())
+        .map(|m| match (flat, unit(m), name(m)) {
+            (true, ..) => type_schema(m, cx),
+            (_, true, n) => format!("{{\"const\":\"{n}\"}}"),
+            (_, _, n) => format!(
+                "{{\"type\":\"object\",\"properties\":{{\"{n}\":{}}},\"required\":[\"{n}\"]}}",
+                type_schema(m, cx)
+            ),
         })
         .collect();
     format!("{{\"oneOf\":[{}]}}", branches.join(","))
@@ -1661,6 +1753,7 @@ pub fn substitute(ty: &Type, subst: &(impl Solution + ?Sized)) -> Type {
                 })
                 .collect(),
         ),
+        Type::Union(ms) => Type::Union(ms.iter().map(|m| substitute(m, subst)).collect()),
         Type::Omit(b, k) => Type::Omit(Box::new(substitute(b, subst)), k.clone()),
         Type::Pick(b, k) => Type::Pick(Box::new(substitute(b, subst)), k.clone()),
         Type::Merge(a, b) => Type::Merge(
@@ -2018,6 +2111,168 @@ pub fn union_of<'a>(ty: &'a Type, types: &'a dyn Decls) -> Option<&'a [Type]> {
     }
 }
 
+/// Whether `ty` is a union no refinement stands for, as one of records is, or
+/// an instance of a declaration of one.
+pub fn is_union(ty: &Type, types: &dyn Decls) -> bool {
+    let union = |t: &Type| matches!(t, Type::Union(_));
+    union(ty)
+        || decl_name(ty)
+            .and_then(|n| types.decl(n))
+            .is_some_and(|d| union(&d.base))
+}
+
+/// The name of the declaration `ty` is an instance of.
+pub fn decl_name(ty: &Type) -> Option<&str> {
+    match ty {
+        Type::Named(n) | Type::App(Head::Decl(n), _) => Some(n),
+        _ => None,
+    }
+}
+
+/// The base of the declaration `ty` names, under its type arguments, where
+/// `wanted` answers for the base as declared.
+fn based(ty: &Type, types: &dyn Decls, wanted: impl Fn(&Type) -> bool) -> Option<Type> {
+    let d = types.decl(decl_name(ty)?).filter(|d| wanted(&d.base))?;
+    let Type::App(_, args) = ty else {
+        return Some(d.base.clone());
+    };
+    let solved: HashMap<String, Bound> = (d.type_params.iter())
+        .map(|tp| tp.name.clone())
+        .zip(args.iter().cloned().map(Bound::from))
+        .collect();
+    Some(substitute(&d.base, &solved))
+}
+
+/// The declaration `ty` names, at its type arguments: `List<Int64>` as a
+/// declaration of that name with no parameter.
+pub fn instance<'a>(ty: &Type, types: &'a dyn Decls) -> Option<Cow<'a, TypeDecl>> {
+    let d = types.decl(decl_name(ty)?)?;
+    Some(match ty {
+        Type::App(..) => Cow::Owned(TypeDecl {
+            name: ty.to_string(),
+            type_params: Vec::new(),
+            base: based(ty, types, |_| true)?,
+            ..d.clone()
+        }),
+        _ => Cow::Borrowed(d),
+    })
+}
+
+/// The members of a union of declared records, ordered by name: the cases a
+/// value of `ty` is one of, each told from the others by its declaration's
+/// name. A union inside it gives its own members, and an alias the record it
+/// names. `None` for any other type, and where two members share a name,
+/// `Some<Int64> | Some<String>`, or one is no declared record.
+pub fn cases(ty: &Type, types: &dyn Decls) -> Option<Vec<Type>> {
+    let mut out = written_cases(ty, types)?;
+    out.sort_by(|a, b| decl_name(a).cmp(&decl_name(b)));
+    let distinct = (out.windows(2)).all(|w| decl_name(&w[0]) != decl_name(&w[1]));
+    distinct.then_some(out)
+}
+
+/// [`cases`] in the order they are written, which a derived member counts
+/// them in: `Low | High` derives an order with `Low` first.
+pub fn written_cases(ty: &Type, types: &dyn Decls) -> Option<Vec<Type>> {
+    fn enter(ms: Vec<Type>, types: &dyn Decls, depth: usize, out: &mut Vec<Type>) -> Option<()> {
+        for mut m in ms {
+            // Past `MAX_DEPTH` an alias cycle is the only way down.
+            if depth > MAX_DEPTH {
+                return None;
+            }
+            let inside = |t: &Type| matches!(t, Type::Union(_) | Type::Named(_) | Type::App(..));
+            match based(&m, types, inside) {
+                Some(Type::Union(ms)) => enter(ms, types, depth + 1, out)?,
+                Some(alias) => enter(vec![alias], types, depth + 1, out)?,
+                None => {
+                    if let Type::Union(ms) = &mut m {
+                        enter(std::mem::take(ms), types, depth + 1, out)?;
+                        continue;
+                    }
+                    decl_name(&m)?;
+                    record_fields(&m, types)?;
+                    if !out.contains(&m) {
+                        out.push(m);
+                    }
+                }
+            }
+        }
+        Some(())
+    }
+    let ms = match ty {
+        Type::Union(ms) => ms.clone(),
+        _ => match based(ty, types, |t| matches!(t, Type::Union(_)))? {
+            Type::Union(ms) => ms,
+            _ => return None,
+        },
+    };
+    let mut out = Vec::with_capacity(ms.len());
+    enter(ms, types, 0, &mut out)?;
+    Some(out)
+}
+
+/// The sum whose variants are the union members `ms`, each carrying the
+/// fields it stores.
+pub fn sum_of_cases(ms: &[Type], types: &dyn Decls) -> Type {
+    let variant = |m: &Type| EnumVariant {
+        name: decl_name(m).unwrap_or_default().to_string(),
+        payload: (case_fields(m, types).into_iter()).map(|f| f.ty).collect(),
+    };
+    Type::Enum(ms.iter().map(variant).collect())
+}
+
+/// The member of the union `ty` that the declaration `name` is.
+pub fn case_named(ty: &Type, name: &str, types: &dyn Decls) -> Option<Type> {
+    (cases(ty, types)?.into_iter()).find(|m| decl_name(m) == Some(name))
+}
+
+/// Whether `ty` is a literal type, whose one value a record need not store.
+pub fn one_value(ty: &Type, types: &dyn Decls) -> bool {
+    only_value(ty, types).is_some()
+}
+
+/// The one value of the literal type `ty`.
+pub fn only_value(ty: &Type, types: &dyn Decls) -> Option<Literal> {
+    let mut ls = match ty {
+        Type::Literal(l) => return Some((**l).clone()),
+        Type::Named(n) => {
+            let d = types.decl(n)?;
+            predicate_literals(d.predicate.as_ref()?, &d.base)?
+        }
+        _ => return None,
+    };
+    ls.pop().filter(|_| ls.is_empty())
+}
+
+/// The field that tells the union members `ms` apart by its value: each has it
+/// at a literal type of one base, and no two hold the same literal. The first
+/// such field, as the first member declares them.
+pub fn tag_field(ms: &[Type], types: &dyn Decls) -> Option<String> {
+    let value = |m: &Type, name: &str| {
+        let fs = record_fields(m, types)?;
+        only_value(&fs.iter().find(|f| f.name == name)?.ty, types)
+    };
+    let tells = |name: &str| {
+        let Some(ls) = ms
+            .iter()
+            .map(|m| value(m, name))
+            .collect::<Option<Vec<_>>>()
+        else {
+            return false;
+        };
+        (ls.iter().enumerate()).all(|(i, l)| l.ty() == ls[0].ty() && !ls[..i].contains(l))
+    };
+    let first = record_fields(ms.first()?, types)?;
+    (first.iter().map(|f| &f.name)).find(|n| tells(n)).cloned()
+}
+
+/// The fields a value of the union member `m` stores, in order: each whose
+/// type has more than one value.
+pub fn case_fields(m: &Type, types: &dyn Decls) -> Vec<Field> {
+    let mut fields = record_fields(m, types).map_or(Vec::new(), Cow::into_owned);
+    fields.retain(|f| !one_value(&f.ty, types));
+    fields
+}
+
 /// Why a list of types forms no union ([`canonical_union`]).
 #[derive(Debug)]
 pub enum UnionFault {
@@ -2049,6 +2304,9 @@ pub fn canonical_union(ms: &[Type], types: &dyn Decls) -> Result<Type, UnionFaul
             }
         }
         Ok(())
+    }
+    if let Some(ms) = cases(&Type::Union(ms.to_vec()), types) {
+        return Ok(Type::Union(ms));
     }
     let mut flattened = Vec::new();
     flat(ms, types, 0, &mut flattened)?;
@@ -2092,7 +2350,7 @@ pub fn canonical_union(ms: &[Type], types: &dyn Decls) -> Result<Type, UnionFaul
 /// checker meets a type no declaration names.
 pub fn decay_unions(ty: &mut Type, types: &dyn Decls) {
     walk_type_mut(ty, &mut |t| {
-        if matches!(t, Type::Union(_)) {
+        if matches!(t, Type::Union(_)) && cases(t, types).is_none() {
             *t = resolve(t, types);
         }
     });
@@ -2112,6 +2370,34 @@ pub fn assignable(from: &Type, to: &Type, types: &dyn Decls) -> bool {
 /// would need a hidden copy of every element.
 pub fn interchangeable(from: &Type, to: &Type, types: &dyn Decls) -> bool {
     assignable_d(from, to, false, 0, types)
+}
+
+/// Whether `from` fits `to` where either is a union of records, `None` where
+/// neither is. A record fits a union with a member of its name; at the top of a
+/// value only, since the union stores it beside its tag. A union fits another
+/// with each of its cases, and inside a value the two have the same ones.
+fn joins_cases(
+    from: &Type,
+    to: &Type,
+    width: bool,
+    depth: usize,
+    types: &dyn Decls,
+) -> Option<bool> {
+    let (fs, ts) = (cases(from, types), cases(to, types));
+    if fs.is_none() && ts.is_none() {
+        return None;
+    }
+    let Some(ts) = ts else { return Some(false) };
+    let fs = match fs {
+        Some(fs) => fs,
+        None if width => vec![from.clone()],
+        None => return Some(false),
+    };
+    let fits = |m: &Type| {
+        let named = ts.iter().find(|t| decl_name(t) == decl_name(m));
+        named.is_some_and(|t| assignable_d(m, t, false, depth + 1, types))
+    };
+    Some((width || fs.len() == ts.len()) && fs.iter().all(fits))
 }
 
 const MAX_ASSIGNABLE_DEPTH: usize = 64;
@@ -2139,6 +2425,11 @@ fn assignable_d(from: &Type, to: &Type, width: bool, depth: usize, types: &dyn D
     // `Never` is the bottom type, in one direction only.
     if matches!(from, Type::Never) {
         return true;
+    }
+    if is_union(from, types) || is_union(to, types) {
+        if let Some(fits) = joins_cases(from, to, width, depth, types) {
+            return fits;
+        }
     }
     // A union fits where each member fits, and a type fits a union where it
     // fits one member.
@@ -2481,6 +2772,7 @@ fn resolve_d<'a>(ty: &'a Type, types: &'a dyn Decls, depth: usize) -> Cow<'a, Ty
         },
         Type::Literal(l) => Owned(l.ty()),
         // A union's members share one base.
+        Type::Union(_) if let Some(ms) = cases(ty, types) => Owned(sum_of_cases(&ms, types)),
         Type::Union(ms) => match ms.first() {
             Some(m) => resolve_d(m, types, depth + 1),
             None => Owned(Type::Unit),
