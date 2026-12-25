@@ -24,11 +24,17 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <bcrypt.h>
+#include <direct.h>
 #include <io.h>
 #define vh_open _open
 #define vh_read _read
 #define vh_write _write
 #define vh_close _close
+#define vh_mkdir(p) _mkdir(p)
+#define vh_rmdir _rmdir
+#define vh_unlink _unlink
+#define vh_stat _stat64
+#define vh_lstat _stat64
 #define VH_BINARY _O_BINARY
 #else
 #include <dirent.h>
@@ -37,6 +43,11 @@
 #define vh_read read
 #define vh_write write
 #define vh_close close
+#define vh_mkdir(p) mkdir(p, 0777)
+#define vh_rmdir rmdir
+#define vh_unlink unlink
+#define vh_stat stat
+#define vh_lstat lstat
 #define VH_BINARY 0
 #endif
 #include "wasm-rt.h"
@@ -60,6 +71,7 @@
 #define RIGHT_FD_READ (1ull << 1)
 #define RIGHT_FD_WRITE (1ull << 6)
 #define FDFLAGS_APPEND 1
+#define LOOKUP_SYMLINK_FOLLOW 1
 /* The preopened directory: the working directory, as fd 3, named `.`. */
 #define PREOPEN_FD 3
 #define FILETYPE_UNKNOWN 0
@@ -572,6 +584,92 @@ uint32_t w2c_wasi__snapshot__preview1_path_rename(struct w2c_wasi__snapshot__pre
     free(from);
     free(to);
     return rc;
+}
+
+/* The path at `at` under the preopen `fd`, in a buffer the caller frees, or
+   NULL with the errno that refuses it in `rc`. */
+static char* named(uint32_t fd, uint32_t at, uint32_t len, uint32_t* rc) {
+    *rc = E_BADF;
+    if (fd != PREOPEN_FD) return NULL;
+    char* name = path_at(at, len);
+    if (!name || under_root(name, len)) return name;
+    free(name);
+    *rc = E_NOTCAPABLE;
+    return NULL;
+}
+
+uint32_t w2c_wasi__snapshot__preview1_path_create_directory(
+    struct w2c_wasi__snapshot__preview1* w, uint32_t fd, uint32_t path, uint32_t len) {
+    (void)w;
+    uint32_t rc;
+    char* name = named(fd, path, len, &rc);
+    if (!name) return rc;
+    rc = vh_mkdir(name) == 0 ? E_SUCCESS : wasi_errno(errno);
+    free(name);
+    return rc;
+}
+
+uint32_t w2c_wasi__snapshot__preview1_path_remove_directory(
+    struct w2c_wasi__snapshot__preview1* w, uint32_t fd, uint32_t path, uint32_t len) {
+    (void)w;
+    uint32_t rc;
+    char* name = named(fd, path, len, &rc);
+    if (!name) return rc;
+    rc = vh_rmdir(name) == 0 ? E_SUCCESS : wasi_errno(errno);
+    free(name);
+    return rc;
+}
+
+uint32_t w2c_wasi__snapshot__preview1_path_unlink_file(struct w2c_wasi__snapshot__preview1* w,
+                                                       uint32_t fd, uint32_t path,
+                                                       uint32_t len) {
+    (void)w;
+    uint32_t rc;
+    char* name = named(fd, path, len, &rc);
+    if (!name) return rc;
+    rc = vh_unlink(name) == 0 ? E_SUCCESS : wasi_errno(errno);
+    free(name);
+    return rc;
+}
+
+uint32_t w2c_wasi__snapshot__preview1_path_filestat_get(struct w2c_wasi__snapshot__preview1* w,
+                                                        uint32_t fd, uint32_t flags,
+                                                        uint32_t path, uint32_t len,
+                                                        uint32_t out) {
+    (void)w;
+    uint32_t rc;
+    char* name = named(fd, path, len, &rc);
+    if (!name) return rc;
+    struct vh_stat st;
+    int bad = flags & LOOKUP_SYMLINK_FOLLOW ? vh_stat(name, &st) : vh_lstat(name, &st);
+    rc = bad ? wasi_errno(errno) : E_SUCCESS;
+    free(name);
+    if (bad) return rc;
+#ifdef _WIN32
+    uint64_t atim = (uint64_t)st.st_atime * 1000000000ull;
+    uint64_t mtim = (uint64_t)st.st_mtime * 1000000000ull;
+#elif defined(__APPLE__)
+    uint64_t atim = (uint64_t)st.st_atimespec.tv_sec * 1000000000ull + (uint64_t)st.st_atimespec.tv_nsec;
+    uint64_t mtim = (uint64_t)st.st_mtimespec.tv_sec * 1000000000ull + (uint64_t)st.st_mtimespec.tv_nsec;
+#else
+    uint64_t atim = (uint64_t)st.st_atim.tv_sec * 1000000000ull + (uint64_t)st.st_atim.tv_nsec;
+    uint64_t mtim = (uint64_t)st.st_mtim.tv_sec * 1000000000ull + (uint64_t)st.st_mtim.tv_nsec;
+#endif
+    unsigned mode = st.st_mode & S_IFMT;
+    uint64_t kind = mode == S_IFDIR   ? FILETYPE_DIRECTORY
+                    : mode == S_IFREG ? FILETYPE_REGULAR_FILE
+#ifdef S_IFLNK
+                    : mode == S_IFLNK ? FILETYPE_SYMBOLIC_LINK
+#endif
+                                      : FILETYPE_UNKNOWN;
+    /* filestat { dev, ino, filetype, nlink, size, atim, mtim, ctim }, eight
+       bytes each. The device, the inode and the change time are 0, as the wasm
+       engine's host answers. */
+    uint64_t words[8] = {0, 0, kind, 1, (uint64_t)st.st_size, atim, mtim, 0};
+    void* p = mem_at(out, sizeof words);
+    if (!p) return E_BADF;
+    memcpy(p, words, sizeof words);
+    return E_SUCCESS;
 }
 
 uint32_t w2c_wasi__snapshot__preview1_fd_prestat_get(struct w2c_wasi__snapshot__preview1* w,

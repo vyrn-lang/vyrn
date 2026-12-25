@@ -106,7 +106,7 @@ impl Capability {
     pub fn of(e: crate::effects::Effect) -> Option<Capability> {
         use crate::effects::Effect;
         Some(match e {
-            Effect::FsRead | Effect::FsWrite | Effect::FsList => Capability::Fs,
+            Effect::FsRead | Effect::FsWrite | Effect::FsList | Effect::FsInfo => Capability::Fs,
             Effect::ReadInput => Capability::Stdin,
             Effect::Args => Capability::Args,
             Effect::Extern => Capability::Extern,

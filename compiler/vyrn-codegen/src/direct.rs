@@ -812,6 +812,7 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
                 .ins(&Instruction::I32Const(path as i32))
                 .ins(&Instruction::I32Const(OFLAGS_CREAT_TRUNC))
                 .ins(&Instruction::I64Const(RIGHT_FD_WRITE))
+                .ins(&Instruction::I32Const(0))
                 .ins(&Instruction::Call(open_at))
                 .ins(&Instruction::I32Store(word()));
         }

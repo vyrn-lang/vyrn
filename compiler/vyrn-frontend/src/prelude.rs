@@ -1907,6 +1907,12 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             routed("Hashable$String$hash", "runtime$hashStringV", None),
             routed("fs$writeFile", "runtime$writeFileV", None),
             routed("fs$writeFileBytes", "runtime$writeFileBytesV", None),
+            routed("fs$appendFile", "runtime$appendFileV", None),
+            routed("fs$appendFileBytes", "runtime$appendFileBytesV", None),
+            routed("fs$makeDir", "runtime$makeDirV", None),
+            routed("fs$removeDir", "runtime$removeDirV", None),
+            routed("fs$removeFile", "runtime$removeFileV", None),
+            routed("fs$statFile", "runtime$statFileV", None),
             routed("fs$renameFile", "runtime$renameFileV", None),
             routed("fs$fsyncFile", "runtime$fsyncFileV", None),
             routed(

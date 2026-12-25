@@ -16,7 +16,7 @@
 - [std/fetch](std/fetch.md) — Outbound HTTP: `fetch` sends a request and waits for its response while the
 - [std/float32](std/float32.md) — The home of `Float32`: its builtin methods, which the machine supplies.
 - [std/float64](std/float64.md) — The home of `Float64`: its builtin methods, which the machine supplies.
-- [std/fs](std/fs.md) — Files and directories: read and write a file whole, rename it, flush it,
+- [std/fs](std/fs.md) — Files and directories: read, write, append to, copy, rename and remove a
 - [std/grammar](std/grammar.md) — The language of a `.syntax` file: the file format, `std/syntax.syntax`, which
 - [std/grammar.editor](std/grammar.editor.md) — Editor support for the `.syntax` files `std/grammar` reads.
 - [std/graphql](std/graphql.md) — The contract as a GraphQL SDL document, built on

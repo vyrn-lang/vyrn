@@ -389,7 +389,7 @@ The kernel knows no surface syntax. It judges core bodies.
   rules.
 - Effect (`vyrn_lower::effects`). A body's effect set is the join of its own
   atoms and its callees' sets, taken to a fixpoint by `fixpoint::solve`,
-  callees first. The lattice is `vyrn_frontend::effects::Effect`, sixteen
+  callees first. The lattice is `vyrn_frontend::effects::Effect`, seventeen
   effects: `alloc`, the I/O effects, `extern`, `serve`, module state, `trap`,
   generation-only, `waits` and `net`. An atom of `net` also waits
   (`Effect::set`). The floor asks it what an artifact reaches

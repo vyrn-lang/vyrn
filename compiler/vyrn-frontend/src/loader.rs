@@ -1449,7 +1449,7 @@ runtime_calls! {
     now_millis = "nowMillis" (I32) -> (I64);
     mono_nanos = "monoNanos" (I32) -> (I64);
     random_seed = "randomSeedV" (I32) -> (I64);
-    open_at = "openAt" (I32, I32, I64) -> (I32);
+    open_at = "openAt" (I32, I32, I64, I32) -> (I32);
     // The traps and renderers. `boolStr` takes the two interned literals; `trapAt`'s table is
     // `trap::Rule`'s, laid out by `runtime`.
     /// Write the canonical line on descriptor 2 and exit 1; every refusal this backend emits

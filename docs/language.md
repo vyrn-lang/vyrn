@@ -802,7 +802,7 @@ import { squareOf } from squares()
 - The loader runs the call with constant arguments, caches the result by content, and links the returned code as an ordinary module. An imported generator that does not return `Code` is refused. `vyrn emit-gen file.vyrn` prints what each generator wrote.
 - Only a `gen fn`, a test, a bench or the `from` of an import calls a `gen fn`, because no run reaches one. A lambda inside one of them counts as inside it.
 - A generator is comptime-pure, and so is everything it calls: no `extern`, module state, `print`, `writeFile`, `readLine`, `args`, clock, entropy, logging sink or wait. A call to one is refused, naming it. So a generator gives the same answer on every machine.
-- A generator may read with `std/fs`'s `readFile`, `readFileBytes`, `listDir` and `listDirKinds`, limited to the paths its caller passed.
+- A generator may read with `std/fs`'s `readFile`, `readFileBytes`, `listDir` and `listDirKinds`, limited to the paths its caller passed. `fileInfo` and `exists` are refused: a modification time changes where the bytes a cached result depends on do not.
 - `appPath(p)` answers an input path, limited like a read, as the project root spells it: the directory of `vyrn.json`, or without one the entry file's directory. Two importers that spell one input differently get one answer. A path outside the project stops the generation.
 - `moduleInterface(path)` reflects a module's exported functions and types as a `ModuleInterface` record. `moduleCode(path)` answers the same record inside a `ModuleCode`, with each type a generator writes paired with itself as `Code`. `contractOf(Name)` reflects a contract. All three work only during generation.
 - A `TypeInfo`'s `shape` is its declaration as an array of `TypeNode`s, node 0 the root: record fields, enum variants and their payloads, arrays, `Option`, `Result`, `Map`, and each `where` as source. A declared name is a `named` leaf, found in `ModuleInterface.types`.
@@ -930,7 +930,11 @@ An extern signature may use `Int64`, the sized integers, `Float64`, `Float32`, `
 | `readLine()` | `Option<String>`: the next line of standard input, `None` at the end. |
 | `readFile(p)`, `readFileBytes(p)` | `Result<String, String>`, `Result<Array<UInt8>, String>`. |
 | `writeFile(p, s)`, `writeFileBytes(p, b)` | `Result<Bool, String>`. `writeFile` truncates first. |
-| `renameFile(a, b)`, `fsyncFile(p)` | `Result<Bool, String>`. |
+| `appendFile(p, s)`, `appendFileBytes(p, b)` | `Result<Bool, String>`. Writes at the end; a missing file is created. |
+| `copyFile(a, b)`, `renameFile(a, b)`, `fsyncFile(p)` | `Result<Bool, String>`. |
+| `removeFile(p)`, `removeDir(p)` | `Result<Bool, String>`; `Ok(false)` where nothing was there. `removeDir` removes only an empty directory. |
+| `createDir(p)` | `Result<Bool, String>`; creates the missing directories above `p` too, and answers `Ok(false)` where `p` was there. |
+| `fileInfo(p)`, `exists(p)` | `Result<FileInfo, String>`, a record of `isDir`, `size` and `modifiedMs`; and `Bool`. |
 | `listDir(p)`, `listDirKinds(p)` | `Result<Array<String>, String>`; the second marks a directory with a trailing `/`. |
 | `toJson(x)` | The canonical JSON `String`: fields in declaration order, no whitespace, a `None` field omitted. |
 | `fromJson<T>(s)` | `Validation<T>`. Runs every `where` clause, ignores unknown fields, and reports every problem with its path. A union decodes its base and holds where one member's rule does; its issue names the union. |
