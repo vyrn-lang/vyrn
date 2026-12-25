@@ -75,11 +75,12 @@ const BUILD: usize = 1 << 17;
 
 /// The most the searches of a claim's proof may read. std's record is proved
 /// once for every build, so the proof of a whole body there may search as far
-/// as any; one of a `part` of the checks may not, as a body has many.
+/// as any. One of a `part` of the checks may search less, as a body has many.
 fn most(part: bool, recorded: bool) -> usize {
-    match recorded && !part {
-        true => crate::bodyproof::WORK,
-        false => BUILD,
+    match (recorded, part) {
+        (true, false) => crate::bodyproof::WORK,
+        (true, true) | (false, false) => BUILD,
+        (false, true) => BUILD / 2,
     }
 }
 
