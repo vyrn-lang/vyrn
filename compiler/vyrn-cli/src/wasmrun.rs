@@ -88,6 +88,9 @@ pub struct Run {
     pub test_roots: Vec<Vec<u8>>,
     /// How many workers `std/par` finds; [`workers::count`] where `None`.
     pub workers: Option<usize>,
+    /// Leaves every job of `std/par` to the workers, where the program otherwise runs one that
+    /// none has taken: a test counts [`Outcome::jobs`] on a machine that schedules them late.
+    pub patient: bool,
 }
 
 /// Wall time per host phase of a run.
@@ -683,6 +686,7 @@ impl Compiled {
         let module = Arc::new(self.clone());
         Some(Crew::new(
             run.workers.unwrap_or_else(workers::count),
+            run.patient,
             Arc::new(move || hand(module.clone())),
         ))
     }
