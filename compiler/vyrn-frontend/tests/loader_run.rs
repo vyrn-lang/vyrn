@@ -414,6 +414,42 @@ import { print } from \"std/io\"\nimport { assertEq } from \"std/assert\"\n";
         assert_eq!(run_multi(root, &[("a.vyrn", a), ("b.vyrn", b)]), Ok(12));
     }
 
+    /// `e` declares a variant `Match`, and `t` a type of that name.
+    const COLL: &str = "export type Coll = enum { Match, Miss } \
+                        export fn coll() -> Coll { return Match }";
+    const MATCH: &str = "export type Match = { export n: Int64 } \
+                         export fn mk(n: Int64) -> Match { return Match { n: n } }";
+
+    #[test]
+    fn a_pattern_names_the_variant_beside_an_imported_type_of_its_name() {
+        // `Coll` reaches each `match` through the result of `coll`, so no module
+        // sees both names, and `Match` in a pattern is the variant.
+        let root = "import { Match } from \"./t\" \n\
+                    import { coll } from \"./e\" \n\
+                    fn main() -> Int64 { let m = Match { n: 4 } \n\
+                        return match coll() { Match => m.n, Miss => 0 } }";
+        let files = [("e.vyrn", COLL), ("t.vyrn", MATCH)];
+        assert_eq!(run_multi(root, &files), Ok(4));
+        // The same in the module that declares the type.
+        let t = "import { coll } from \"./e\" \n\
+                 export type Match = { export n: Int64 } \
+                 export fn mk(n: Int64) -> Match { \
+                     return match coll() { Match => Match { n: n }, Miss => Match { n: 0 } } }";
+        let root = "import { mk } from \"./t\" \n\
+                    fn main() -> Int64 { return mk(5).n }";
+        assert_eq!(run_multi(root, &[("e.vyrn", COLL), ("t.vyrn", t)]), Ok(5));
+    }
+
+    #[test]
+    fn a_type_linked_apart_from_a_variant_reads_as_written() {
+        let root = "import { mk } from \"./t\" \n\
+                    import { Coll, coll } from \"./e\" \n\
+                    fn main() -> Int64 { let x: Int64 = mk(1) \n return x }";
+        let e = run_multi(root, &[("e.vyrn", COLL), ("t.vyrn", MATCH)]).unwrap_err();
+        assert!(e.contains("initializer is Match"), "{e}");
+        assert!(!e.contains("__from"), "{e}");
+    }
+
     #[test]
     fn a_namespace_call_is_not_a_bare_use_of_an_aliased_original() {
         // An aliased import hides the original name. `bt.routes()` is not a use of it: it

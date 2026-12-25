@@ -1,0 +1,10 @@
+import { panic } from "std/assert"
+import { print } from "std/io"
+
+// A trap writes to standard error and the program exits non-zero — the same
+// channels a terminal gives it.
+fn main() -> Int64 {
+    print("before")
+    panic("this is a trap")
+    return 0
+}
