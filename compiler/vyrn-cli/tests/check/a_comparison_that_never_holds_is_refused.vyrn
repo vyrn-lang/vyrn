@@ -1,0 +1,6 @@
+type Method = "GET" | "POST"
+type Port = Int64 where value >= 1 && value <= 65535
+fn get(m: Method) -> Bool { return m == "get" }
+fn low(p: Port) -> Bool { return 0 != p }
+fn open(p: Port) -> Bool { return p == 80 }
+fn main() -> Int64 { return 0 }

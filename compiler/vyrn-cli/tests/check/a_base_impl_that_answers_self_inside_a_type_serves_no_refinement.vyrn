@@ -1,0 +1,23 @@
+import { print } from "std/io"
+
+protocol After {
+    fn after(self) -> Option<Self>
+}
+
+impl After for Int64 {
+    fn after(self) -> Option<Int64> {
+        return Some(self + 100)
+    }
+}
+
+type Digit = Int64 where value < 10
+
+fn next<T: After>(v: T) -> Option<T> {
+    return v.after()
+}
+
+fn main() -> Int64 {
+    let d: Digit = 5
+    print("\{next(d) ?? d}")
+    return 0
+}

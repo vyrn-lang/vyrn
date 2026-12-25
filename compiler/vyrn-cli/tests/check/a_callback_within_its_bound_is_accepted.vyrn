@@ -1,0 +1,12 @@
+fn twice(f: fn(Int64) -> Int64 effects alloc + trap, x: Int64) -> Int64 {
+    return f(f(x))
+}
+
+fn thrice(f: fn(Int64) -> Int64 effects trap, x: Int64) -> Int64 {
+    return f(twice(f, x))
+}
+
+fn main() -> Int64 {
+    let kept: fn(Int64) -> Int64 = x -> x * 3
+    return thrice(x -> x * 2, 1) + twice(kept, 1) - 17
+}

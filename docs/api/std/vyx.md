@@ -11,13 +11,18 @@ layouts and error pages through `vyxPage`, `vyxLayout` and `vyxError`.
   import { components } from "std/vyx"
   import { itemRow, cart } from components("./components")
 
+`componentsWith(dir, kit)` also resolves tags in the folder `kit`, after the
+siblings and the imported providers.
+
 A `.vyx` file has three sections:
   <script>   -- optional: a `props { name: Type, ... }` block (the view fn's
-               parameters), `import` lines (copied as written, so a
+               parameters; `name: Type = expr` may be left out of a call),
+               `import` lines (copied as written, so a
                relative path resolves beside the `.vyx`; a name a sibling
                already imports from the same path is dropped), and plain
                `fn`/`let`/`type` helpers (module-private).
-  <template> -- exactly one root element, compiled to the view fn body.
+  <template> -- exactly one root element, compiled to the view fn body. A `v-if`
+               with a `v-else` is a root too: each branch is one.
   <style>    -- optional, last: CSS scoped to the component. A component with a
                block stamps `data-v-<id>` on every element its template writes,
                where `id` is 8 hex digits of the FNV-1a hash of the file's
@@ -48,16 +53,25 @@ Template grammar (Vue-flavored):
   {{ expr }}                  -> text((expr).toString())     (escaped)
   v-html="expr"               -> Raw(expr) as the element's content; `expr` is a
                                 `Markup`, which `Raw` never escapes
-  <slot/>                     -> splices the trailing children param
+  <slot/> / <slot name="x">fallback</slot>  -> what the caller put in the slot, or
+                                the fallback when that is nothing. A child fills a
+                                named slot with `slot="x"`; the view holds it as
+                                `slot_x: Array<Html>`, the unnamed one as `children`
+                                (a slot takes a `name` and a `v-if` chain only)
   v-if="c" / v-else-if="c" / v-else   -> nested Empty-elided conditionals; a
                                 v-else-if/v-else must be the next element
                                 sibling (whitespace and comments between are
                                 fine)
   v-for="x in expr"  (+ required :key="expr")   -> keyed loop
-  :name="expr"  (incl. :class, :value)          -> dynamic attribute
+  :name="expr"  (incl. :class, :value)          -> dynamic attribute: the text of
+                                any `std/attr:AttrText`, and nothing for `None`;
+                                a `Bool` for one HTML reads by presence (`disabled`)
   name="..."                  -> static attribute (`class` is checked when
                                 themed)
-  <Capitalized :p="e" q="s"/> / <Capitalized>...</Capitalized>  -> component call
+  <Capitalized :p="e" q="s" r/> / <Capitalized>...</Capitalized>  -> component
+                                call: a prop by its name, `true` for a bare one;
+                                `class`, `@event` and a hyphenated attribute that
+                                is no prop land on the component's root element
   @click="handler" / @click="handler(scalar)" (also @input/@change/@submit/...)
                               -> On(event, "handler", (scalar).toString())
 
@@ -212,3 +226,14 @@ fn componentsThemed(dir: String, theme: String) -> Code
 `vyxTheme`, a static class literal is checked against `Tw` at compile time
 at its `.vyx` position, and a dynamic `:class` is coerced at run time.
 `theme` resolves relative to the importing module, like `dir`.
+
+## componentsWith
+
+```vyrn
+fn componentsWith(dir: String, kit: String) -> Code
+```
+
+[`components`](#components) with a kit: a directory of `.vyx` components the ones in `dir` call
+too. A tag resolves to a sibling file, then to an imported provider, then to a file
+of the kit. A `theme.json` in the kit is the theme of both. `kit` resolves relative
+to the importing module, like `dir`, and a kit of `std` is spelled `std/<name>`.

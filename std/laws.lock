@@ -21,6 +21,9 @@ arrays	ArrayN.replace	-> self.length == old(self.length)	-> self[i] == v	-> all(
 assert	panic
 assert	assert
 assert	assertEq
+attr	bindAttr
+attr	bindFlag
+attr	adorn
 bench	minOf
 bench	mean
 bench	median
@@ -50,6 +53,10 @@ codecs	base64Decode
 codecs	urlEncode
 codecs	urlDecode
 columns	columns
+components	optionRows
+components	given
+components	currentPage
+components	tabSelected
 connect	connectServer
 connect	connectClient
 contract	checkContract
@@ -57,6 +64,7 @@ contract	suppliesMember
 contract	matchedMember
 diag	report
 diag	reportHere
+embed	embedFile
 fetch	hostFetch
 fetch	fetch
 fetch	fetchText
@@ -114,6 +122,11 @@ html	markupString
 html	diff
 html	document
 html	withAttr
+htmlspec	htmlSpec
+htmlspec	htmlFlags
+htmlspec	specHas
+htmlspec	specFlag
+htmlspec	htmlElement
 http.editor	vyrnSymbolMapsHttp
 http	httpRoute
 http	GET
@@ -329,6 +342,21 @@ order	insertSorted	xs: sorted<O>(value)	-> sorted<O>(value)
 order	mergeSorted	a: sorted<O>(value)	b: sorted<O>(value)	-> sorted<O>(value)
 order	dedupSorted	xs: sorted<O>(value)	-> strict<O>(value)
 order	lowerBound	xs: sorted<O>(value)	-> value >= 0	-> value <= xs.length
+par	hostWorkers
+par	hostStart
+par	hostJoin
+par	hostTake
+par	blockFor
+par	blockPut
+par	blockMoved
+par	parRoom
+par	parRun
+par	workers
+par	parRuns
+par	parMap
+par	parFilter
+par	parReduce
+par	par
 random	hostRandomSeed
 random	randomSeed
 random	seededRng
@@ -517,6 +545,7 @@ text	lineAt
 text	colAt
 text	showCps
 text	stringFromBytes
+theme	theme
 tile	mmaInt8
 tile	mmaUInt8
 time	hostNowMillis
@@ -569,6 +598,19 @@ ui	pages
 ui	pagesThemed
 ui	pagesClient
 ui	pagesClientThemed
+uikit	hintId
+uikit	errorId
+uikit	noted
+uikit	invalid
+uikit	switchRole
+uikit	headOf
+uikit	cellsOf
+uikit	countTo
+uikit	reached
+uikit	pagesAround
+uikit	stepsOf
+uikit	currentStep
+uikit	initials
 uint32	UInt32.clz
 uint32	UInt32.ctz
 uint32	UInt32.popcount
@@ -583,6 +625,7 @@ von	emitVon
 von	toVon
 von	jsonToVon
 vyx-hints	vyxHints
+vyx-hints	vyxHintsWith
 vyx-hints	vyxHintsConfigured
 vyx.editor	vyrnCompleteVyx
 vyx.editor	vyxScriptView
@@ -606,6 +649,7 @@ vyx	vyxParseTemplate
 vyx	vyxIsIdentifier
 vyx	components
 vyx	componentsThemed
+vyx	componentsWith
 vyx	vyxDataFormIsLazy
 vyx	vyxDataFormHasParams
 vyx	vyxDataRunner
@@ -616,8 +660,12 @@ vyx	vyxPage
 vyx	vyxPageThemed
 vyx	vyxPageClient
 vyx	vyxPageClientThemed
+vyx	vyxPageWith
+vyx	vyxPageClientWith
 vyx	vyxDirOf
 vyx	vyxLayout
 vyx	vyxLayoutThemed
+vyx	vyxLayoutWith
 vyx	vyxError
 vyx	vyxErrorThemed
+vyx	vyxErrorWith

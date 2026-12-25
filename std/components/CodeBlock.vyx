@@ -1,0 +1,9 @@
+<script>
+props {
+    name: String = "",
+    label: String = "Code",
+}
+</script>
+<template>
+<figure><figcaption v-if='name != ""'>{{ name }}</figcaption><slot name="actions"><CopyButton/></slot><pre tabindex="0" role="group" :aria-label='if name == "" { label.copy() } else { name.copy() }'><code data-copy-source><slot/></code></pre></figure>
+</template>

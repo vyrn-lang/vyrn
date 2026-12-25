@@ -28,7 +28,7 @@ const pages = files.filter((f) => f.endsWith(".html"));
 test("the export is there to check", () => {
   assert.ok(pages.length >= 70, `expected the exported tree in out/, found ${pages.length} page(s) — run: vyrn run site/export.vyrn out`);
   assert.ok(!pages.includes("backstage.html"), "the backstage was removed and should not be exported");
-  for (const f of ["style.css", "widgets.js", "vyrn-nav.js", "favicon.svg", "play.wasm", "play-worker.js"])
+  for (const f of ["style.css", "widgets.js", "vyrn-nav.js", "favicon.svg", "play.wasm", "play-worker.js", "play-runner.js"])
     assert.ok(files.includes(f), `out/${f} is missing`);
 });
 
@@ -91,7 +91,7 @@ for (const prefix of PREFIXES) {
         }
       }
 
-      for (const asset of ["play.wasm", "play-worker.js"]) wanted.set(`${base}/${asset}`, "the site's scripts");
+      for (const asset of ["play.wasm", "play-worker.js", "play-runner.js"]) wanted.set(`${base}/${asset}`, "the site's scripts");
 
       for (const [url, named] of wanted) {
         const res = await fetch(url);

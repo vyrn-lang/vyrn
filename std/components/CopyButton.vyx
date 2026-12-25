@@ -1,0 +1,15 @@
+<script>
+props {
+    label: String = "Copy",
+    done: String = "Copied",
+    failed: String = "Press Ctrl+C",
+}
+</script>
+<template>
+<button class="copy" type="button" data-copy :data-done="done" :data-failed="failed">{{ label }}</button>
+</template>
+<style>
+@media (scripting: none) {
+    .copy { display: none }
+}
+</style>

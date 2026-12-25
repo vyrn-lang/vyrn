@@ -1,0 +1,26 @@
+import { assertEq } from "std/assert"
+import { print } from "std/io"
+
+fn clamp(value: Int64, low: Int64, high: Int64) -> Int64 {
+    if value < low {
+        return low
+    }
+    if value > high {
+        return high
+    }
+    return value
+}
+
+test "a value in range stays" {
+    assertEq(clamp(5, 0, 10), 5)
+}
+
+test "a value out of range moves to the nearer end" {
+    assertEq(clamp(-3, 0, 10), 0)
+    assertEq(clamp(42, 0, 10), 10)
+}
+
+fn main() -> Int64 {
+    print("\{clamp(42, 0, 10)}")
+    return 0
+}

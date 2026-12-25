@@ -1,0 +1,7 @@
+type Circle = { kind: "circle", r: Int64 }
+fn main() -> Int64 {
+    let m: "GET" | "POST" = "get"
+    let c = Circle { kind: "square", r: 2 }
+    let n: -1 = 1
+    return 0
+}

@@ -1,0 +1,15 @@
+// A value from outside meets a literal type where it crosses into it, and traps there.
+
+import { print } from "std/io"
+
+type Method = "GET" | "POST"
+
+fn method(line: consume String) -> Method {
+    return line
+}
+
+fn main() -> Int64 {
+    print(method("GE" + "T"))
+    print(method("PU" + "T"))
+    return 0
+}

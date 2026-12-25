@@ -1,0 +1,8 @@
+import { doubled, swap, absent } from "./a_theorem_is_cited_by_the_name_its_import_binds_lib"
+import { Nat } from "std/logic"
+
+theorem swap(n: Nat) where n == n {
+    rfl
+}
+
+fn main() -> Int64 { return 0 }

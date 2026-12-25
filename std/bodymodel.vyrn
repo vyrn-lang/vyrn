@@ -2,8 +2,8 @@
 /// hold for one to end as its caller asks, and the proof that it then does.
 
 import { Nat, Int, List } from "std/logic"
-import { Ordered } from "std/arith"
-import { elementAt, replaceAt, lengthOf, snoc } from "std/seqmodel"
+import { Ordered, falseOf } from "std/arith"
+import { elementAt, elementSnoc, lengthSnoc, replaceAt, lengthOf, snoc } from "std/seqmodel"
 
 /// The locals of a run by their places: a balanced tree, so that a write and a read cost its depth.
 type Tree<V> = enum { Leaf(V), Fork(Tree<V>, Tree<V>) }
