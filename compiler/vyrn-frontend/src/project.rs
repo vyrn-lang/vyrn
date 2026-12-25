@@ -765,13 +765,17 @@ fn rename_bindings(b: &mut Block, map: &HashMap<String, String>) {
             true
         }
 
-        fn arm_pattern(
+        fn arm(
             &mut self,
-            p: &mut crate::ast::Pattern,
+            a: &mut crate::ast::MatchArm,
             _: usize,
             _: &std::collections::HashSet<String>,
         ) {
-            for n in p.binders_mut() {
+            for (b, of) in &mut a.alias {
+                self.put(&mut b.name);
+                self.put(of);
+            }
+            for n in a.pattern.binders_mut() {
                 self.put(&mut n.name);
             }
         }

@@ -540,7 +540,7 @@ gen fn jsonDecoderBody(t: TypeArg, i: Int64) -> Code {
             first = false
         }
         if n.kind == "where" {
-            holds = vyrn"VyrnWp_\{name(n.spelling)}(\{binds})"
+            holds = vyrn"VyrnWp_\{name(n.name)}(\{binds})"
         }
         return vyrn"""
             let mut out: Array<\{ty}> = []
