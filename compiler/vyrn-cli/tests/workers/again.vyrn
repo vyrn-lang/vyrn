@@ -1,0 +1,20 @@
+import { env } from "std/env"
+import { print } from "std/io"
+import { parMap } from "std/par"
+
+// A program keeps the environment it read before its first job, and `parMap` results of two types
+// reuse one another's memory.
+fn main() -> Int64 {
+    let path = env("PATH") ?? "none"
+    let mut xs: Array<Int64> = []
+    for i in 0..4000 { xs.push(i) }
+    let mut sum = 0
+    for turn in 0..10 {
+        let tripled = parMap(xs, x -> x * 3)
+        let texts = parMap(xs, x -> "\{x}")
+        sum = sum + tripled[turn] + texts[turn].byteLength
+        if (env("PATH") ?? "none") == path { sum = sum + 1000 }
+    }
+    print("\{sum}")
+    return 0
+}
