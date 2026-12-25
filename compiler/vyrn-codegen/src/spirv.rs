@@ -31,7 +31,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use vyrn_frontend::ast::{BinOp, FnId, Function, Program, Type, UnOp};
+use vyrn_frontend::ast::{BinOp, Capability, FnId, Function, Program, Type, UnOp};
 use vyrn_frontend::core::check::{Atom, Guard, Side};
 use vyrn_frontend::core::{Arg, Body, Callee, Lit, Name, Op, Place, Rhs, St, Target, Val};
 use vyrn_frontend::validate;
@@ -1051,11 +1051,47 @@ impl<'m, 'p> Frame<'m, 'p> {
                 holds
             }
             Guard::Span(..) | Guard::Range(..) => return Err("a run of elements".into()),
-            Guard::Rule(_) | Guard::Scalar(..) => {
-                return Err("a value its type's `where` rule checks".into())
-            }
+            Guard::Scalar(n, ty) => self.ruled(ty, &Val::Name(*n))?,
+            Guard::Rule(_) => return Err("a record its type's `where` rule checks".into()),
         };
         self.require(holds)
+    }
+
+    /// Whether the `where` rule of the type `ty` holds of `v`: its predicate, which runs as any
+    /// function of the kernel does.
+    fn ruled(&mut self, ty: &str, v: &Val) -> Result<u32, String> {
+        let pred = self.m.world.body_of(&vyrn_frontend::ctor::pred_name(ty));
+        let args = [(Arg::Val(v.clone()), Capability::Read)];
+        let holds = self.run(pred.ok_or("a `where` rule with no body")?, &args)?;
+        Ok(holds.ok_or("a `where` rule that answers nothing")?.0)
+    }
+
+    /// The value `rhs` makes of a type with a `where` rule from one of its base, `None` where it
+    /// makes none. A row states the check of an integer named ([`Guard::Scalar`]).
+    fn refines(&mut self, rhs: &Rhs) -> Result<Option<(u32, Scalar)>, String> {
+        let Rhs::Call {
+            callee, args, kind, ..
+        } = rhs
+        else {
+            return Ok(None);
+        };
+        let types = self.m.world.ownership.proto.types();
+        let (Callee::Named | Callee::Proven, [(Arg::Val(v), _)]) = (kind, args.as_slice()) else {
+            return Ok(None);
+        };
+        if types
+            .get(callee.as_str())
+            .is_none_or(|d| d.predicate.is_none())
+        {
+            return Ok(None);
+        }
+        let s = self.m.scalar(&Type::Named(callee.clone().into()))?;
+        let stated = vyrn_frontend::core::check::scalar_arg(rhs, types).is_some();
+        if matches!(kind, Callee::Named) && !stated {
+            let holds = self.ruled(callee, v)?;
+            self.require(holds)?;
+        }
+        Ok(Some((self.val(v, s)?, s)))
     }
 
     /// Whether each of `atoms` holds.
@@ -1321,6 +1357,9 @@ impl<'m, 'p> Frame<'m, 'p> {
 
     /// The value a call answers, `None` where it answers nothing.
     fn call(&mut self, rhs: &Rhs) -> Result<Option<(u32, Scalar)>, String> {
+        if let Some(made) = self.refines(rhs)? {
+            return Ok(Some(made));
+        }
         let (id, args) = match rhs {
             Rhs::Call {
                 kind: Callee::Fn(id),
@@ -1334,6 +1373,15 @@ impl<'m, 'p> Frame<'m, 'p> {
         let body = world
             .body_at(*id)
             .ok_or("a call to a function with no body")?;
+        self.run(body, args)
+    }
+
+    /// The value `body` answers for `args`, `None` where it answers nothing.
+    fn run(
+        &mut self,
+        body: &'p Body,
+        args: &[(Arg, Capability)],
+    ) -> Result<Option<(u32, Scalar)>, String> {
         let (mut buffers, mut values) = (Vec::new(), Vec::new());
         for ((arg, _), p) in args.iter().zip(&body.params) {
             let ty = &body.names[p.index()].ty;
