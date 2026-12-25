@@ -1048,6 +1048,14 @@ impl Slots {
         )
     }
 
+    /// The slots that hold the length of a string or an array in a field of
+    /// record name `x`.
+    pub fn lengths(&self, x: usize) -> impl Iterator<Item = usize> + '_ {
+        (self.fields(x))
+            .filter(|(y, f)| self.list_elem(&f.ty).is_some() && !self.list(*y))
+            .map(|(y, _)| y)
+    }
+
     /// The type of the elements of `ty`, a string or an array.
     fn list_elem<'t>(&self, ty: &'t Type) -> Option<&'t Type> {
         match ty {

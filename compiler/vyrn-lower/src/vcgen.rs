@@ -838,8 +838,9 @@ fn precondition(body: &Body, slots: &Slots, whole: bool) -> Option<Vec<Poly>> {
         .collect::<Option<Vec<_>>>()?;
     // A model array is a list, which may be of any length; a Vyrn array is
     // not, so every entry holds each length in `0..=MAX`. A whole body's
-    // proof knows the ceiling an allocation has; a user's proof does not
-    // rest on it, and its refusal lists what it does rest on.
+    // proof knows the ceiling an allocation has, of an array in a record
+    // too; a user's proof does not rest on it, and its refusal lists what it
+    // does rest on.
     let most = if whole { model::LENGTHS } else { MAX };
     let lengths = (body.params.iter())
         .filter(|p| slots.list(p.index()))
@@ -847,7 +848,11 @@ fn precondition(body: &Body, slots: &Slots, whole: bool) -> Option<Vec<Poly>> {
             let len = Poly::var(model::len_at(p.index())?, 1);
             Some([len.clone(), len.scale(-1).shift(most)])
         });
-    let lengths = lengths.collect::<Option<Vec<_>>>()?;
+    let mut lengths = lengths.collect::<Option<Vec<_>>>()?;
+    if whole {
+        let fields = body.params.iter().flat_map(|p| slots.lengths(p.index()));
+        lengths.extend(fields.map(|x| [Poly::var(x, 1), Poly::var(x, -1).shift(most)]));
+    }
     let tags = body.params.iter().flat_map(|p| slots.facts(p.index()));
     Some([lins.concat(), lengths.concat(), tags.collect()].concat())
 }

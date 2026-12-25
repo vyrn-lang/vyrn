@@ -1493,6 +1493,32 @@ fn main() -> Int64 {
     );
 }
 
+/// A sum of a cursor and a length does not wrap, as the cursor is inside an
+/// array of the record, which no allocation makes longer than 2^31.
+#[test]
+fn an_array_in_a_record_parameter_has_the_ceiling_of_an_allocation() {
+    proves_whole(
+        "type Text = { src: Array<Int64>, pos: Int64, n: Int64 }
+
+fn after(t: modify Text, name: Array<Int64>) -> Int64 {
+    let close = t.pos + name.length + 1
+    if close >= t.n || t.src[t.pos] != 7 {
+        return 0
+    }
+    t.pos = close
+    return 1
+}
+
+fn main() -> Int64 {
+    let mut t = Text { src: [7, 2, 3], pos: 0, n: 3 }
+    return after(t, [1])
+}
+",
+        "cursor.vyrn",
+        &[("after", 1)],
+    );
+}
+
 /// A record a callee writes, one row of which `ROW` stands for.
 const LEFT: &str =
     "type Log = { at: Array<Int64>, words: Array<Int64>, notes: Array<String>, bad: Int64 }
