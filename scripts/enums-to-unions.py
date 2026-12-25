@@ -28,7 +28,7 @@ FIELDS = os.path.join(ROOT, "scripts", "enum-fields.tsv")
 # The compiler reads these as enums until the form goes (`crate::sums`).
 KEPT = {"std/option.vyrn", "std/result.vyrn", "compiler/vyrn-frontend/src/prelude.vyrn"}
 
-TOKEN = re.compile(r"""//[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\[^']+|\\'|[^'\\])'|\w+|->|=>|\s+|.""", re.S)
+TOKEN = re.compile(r"""//[^\n]*|\"{3}(?:\\.|[^\\])*?\"{3}|"(?:\\.|[^"\\])*"|'(?:\\[^']+|\\'|[^'\\])'|\w+|->|=>|\s+|.""", re.S)
 DECL = re.compile(r"(^[ \t]*|(?<=[ \t]))((?:export )?)type (\w+)((?:<[^=\n]*>)?) *= *enum\s*\{", re.M)
 
 
@@ -77,6 +77,16 @@ def names_in(text):
                 out |= names_in(hole)
         elif tok[:2] != "//" and tok[0] != "'":
             out |= set(re.findall(r"\w+", tok))
+    return out
+
+
+def names_quoted(text):
+    """The words of the Vyrn a generator quotes in `text`, comments left out."""
+    out, last = set(), ""
+    for tok, _ in tokens(text, 0):
+        if last == "vyrn" and tok.startswith('"'):
+            out |= set(re.findall(r"\w+", re.sub(r"//[^\n]*", "", tok)))
+        last = tok
     return out
 
 
@@ -147,10 +157,10 @@ def add_imports(path, text, exports, specs):
     """`text` with each case it names imported beside its union, and `ns.Case`
     for each `ns.Union.Case` of a module it imports as `ns`. An import that
     does not start its line stands in a generator's quote: it takes a case
-    where it names the union, or one whose payload holds it, and any text of the file names the case, strings
-    included."""
+    where it names the union, or one whose payload holds it, and a quote of the
+    file names the case."""
     body = re.sub(r"^[ \t]*import .*$", "", text, flags=re.M)
-    words, quoted = names_in(body), set(re.findall(r"\w+", body))
+    words, quoted = names_in(body), names_quoted(body)
 
     def one(m):
         home = exports.get(specs(path, m[5]))
