@@ -4,6 +4,7 @@
 import { print } from "std/io"
 import { across, band } from "./lib/bands"
 import { Dot, Mark, Ring, bigger } from "./lib/marks"
+import { inside, outline } from "./lib/outlines"
 
 protocol Shown {
     fn shown(self) -> String
@@ -70,6 +71,7 @@ fn main() -> Int64 {
     // The type of `ring` is `Ring`, and `shown` is the union's.
     let ring = Ring(4, "ring")
     print("\{ring.shown()}, \{Dot.shown()}, \{ring.r}")
+    print("\{outline(ring)} \{inside(ring)} \{outline(Dot) + inside(Dot)}")
     print(bigger(ring).shown())
     print("\{Some2(5).count()} \{Some2("a").orElse("b")}")
     print(greet(En("hello")))

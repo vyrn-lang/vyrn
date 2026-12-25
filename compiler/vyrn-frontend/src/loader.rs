@@ -6781,28 +6781,34 @@ fn resolve_aliases(
         ns
     };
 
-    // The linked spelling of each renamed variant, the only names a pattern
+    // Each renamed variant and its linked spelling, the only renames a pattern
     // follows (see [`Renamer::arms`]).
-    let mut arms: HashSet<&str> = (injected_variants.values())
-        .flat_map(|by_enum| by_enum.values().flat_map(HashMap::values))
-        .map(String::as_str)
+    let mut arms: HashSet<(&str, &str)> = (injected_variants.values())
+        .flat_map(|by_enum| by_enum.values().flatten())
+        .map(|(v, linked)| (v.as_str(), linked.as_str()))
         .collect();
-    // A record is a case of any union that lists it, so a pattern follows its
-    // rename too, unless an enum has a variant of that name.
-    for m in modules.iter() {
-        let Some(map) = foreign_renames.get(&m.key) else {
-            continue;
-        };
-        let records = (m.program.type_decls.iter()).filter(|d| matches!(d.base, Type::Record(_)));
-        for (name, linked) in records.filter_map(|d| map.get_key_value(&d.name)) {
-            let of = |d: &TypeDecl| {
-                crate::types::declared_variants(d)
-                    .is_some_and(|vs| vs.iter().any(|v| v.name == *name))
-            };
-            if !modules.iter().any(|m| m.program.type_decls.iter().any(of)) {
-                arms.insert(linked);
+    // A record is a case of any union that lists it, so a pattern follows the
+    // record's rename and an importer's alias of it too, unless an enum has a
+    // variant of the name written.
+    {
+        let mut records: HashSet<&str> = HashSet::new();
+        let mut variants: HashSet<&str> = HashSet::new();
+        for m in modules.iter() {
+            let renames = foreign_renames.get(&m.key);
+            for d in &m.program.type_decls {
+                if matches!(d.base, Type::Record(_)) {
+                    let linked = renames.and_then(|r| r.get(&d.name));
+                    records.insert(linked.unwrap_or(&d.name));
+                }
+                let vs = crate::types::declared_variants(d).unwrap_or_default();
+                variants.extend(vs.iter().map(|v| v.name.as_str()));
             }
         }
+        let renames = foreign_renames.values().chain(rewrites.values()).flatten();
+        arms.extend(
+            (renames.map(|(n, linked)| (n.as_str(), linked.as_str())))
+                .filter(|(n, linked)| records.contains(linked) && !variants.contains(n)),
+        );
     }
 
     // Pass 3: apply the foreign-decl renames to the definition and its module's
@@ -7498,8 +7504,10 @@ impl BodyVisitMut for NsResolver<'_> {
                 let variant = rest.rsplit('.').next().unwrap_or(rest).to_string();
                 let enum_name = rest.split('.').next().unwrap_or(rest).to_string();
                 if self.ns.contains_key(&ns) {
-                    let _ = self.resolve_member(&ns, &enum_name, line, 0);
-                    *v = variant;
+                    let linked = self.resolve_member(&ns, &enum_name, line, 0);
+                    // `ns.Ring` names a union's member, by its linked spelling.
+                    let member = linked.filter(|_| !rest.contains('.'));
+                    *v = member.unwrap_or(variant);
                 }
             }
         }
@@ -9878,10 +9886,11 @@ struct Renamer<'a> {
     /// `V(..)` with one of these constructs the module's own enum and is not a
     /// reference to a same-spelled global or protocol.
     variants: &'a HashSet<String>,
-    /// The linked spellings that name a variant or a union's member. A pattern
-    /// never names any other type, so it follows only a rename to one of these;
+    /// The names a pattern may write for a variant or a union's member, each
+    /// with its linked spelling. A pattern never names any other type, so it
+    /// follows only one of these;
     /// `None` where the map holds no type a pattern could spell.
-    arms: Option<&'a HashSet<&'a str>>,
+    arms: Option<&'a HashSet<(&'a str, &'a str)>>,
 }
 
 /// Renames the calls of a clause and their type arguments through the map,
@@ -9989,7 +9998,10 @@ impl Renamer<'_> {
     fn rename_variant(&self, p: &mut Pattern) {
         if let Pattern::Variant(v, ..) = p {
             let renamed = self.map.get(v.as_str());
-            let renamed = renamed.filter(|r| self.arms.is_none_or(|a| a.contains(r.as_str())));
+            let renamed = renamed.filter(|r| {
+                self.arms
+                    .is_none_or(|a| a.contains(&(v.as_str(), r.as_str())))
+            });
             if let Some(r) = renamed.filter(|_| !self.variants.contains(v.as_str())) {
                 v.clone_from(r);
             }
@@ -10032,7 +10044,7 @@ fn rewrite_module_refs(
     map: &HashMap<String, String>,
     ns: &HashSet<String>,
     variants: &HashSet<String>,
-    arms: Option<&HashSet<&str>>,
+    arms: Option<&HashSet<(&str, &str)>>,
 ) {
     if map.is_empty() {
         return;
@@ -10245,7 +10257,7 @@ fn rename_decls_in_module(
     p: &mut Program,
     map: &HashMap<String, String>,
     ns: &HashSet<String>,
-    arms: &HashSet<&str>,
+    arms: &HashSet<(&str, &str)>,
 ) {
     for t in &mut p.type_decls {
         ren(map, &mut t.name);
