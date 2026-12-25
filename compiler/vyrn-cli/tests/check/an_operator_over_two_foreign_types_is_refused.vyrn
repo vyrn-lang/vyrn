@@ -1,0 +1,8 @@
+// Neither type is this package's, so another package could write the impl too.
+impl Mul for Float64 {
+    fn mul(self, k: Int64) -> Float64 { return self * Float64(k) }
+}
+
+fn main() -> Int64 {
+    return 0
+}

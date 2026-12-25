@@ -1,0 +1,12 @@
+// The operator's member by name checks the refinement type's rule in an
+// instance, as the operator does: 8 + 8 is no `Port`.
+
+type Port = Int64 where value < 10
+
+fn twice<T: Add>(v: T) -> T { return v.add(v) }
+
+fn main() -> Int64 {
+    let p: Port = 8
+    let q = twice(p)
+    return 0
+}

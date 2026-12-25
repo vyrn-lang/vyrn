@@ -468,13 +468,13 @@ impl<'a> FormUse<'a> for Counter<'_> {
         true
     }
 
-    fn arm_pattern(
+    fn arm(
         &mut self,
-        p: &'a vyrn_frontend::ast::Pattern,
+        a: &'a vyrn_frontend::ast::MatchArm,
         _: usize,
         _: &std::collections::HashSet<String>,
     ) {
-        self.bump("Pattern", p);
+        self.bump("Pattern", &a.pattern);
     }
 }
 

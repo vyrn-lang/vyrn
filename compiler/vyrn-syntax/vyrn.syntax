@@ -95,7 +95,7 @@ row ProjectionReceiver
 row InlineWhereBase
 row AwaitNotCall
 row ForkNotCall
-row LetPatternScrutinee
+row LetAlternatives
 row LetEmptyVariant
 row IndexAssignTarget
 row FieldAssignTarget
@@ -121,6 +121,8 @@ ident = !reserved word
 digits = digit+ ('_' digit+)*
 radix = '0x' hex+ ('_' hex+)* / '0b' [01]+ ('_' [01]+)*
 int = radix / digits !('.' digit)
+// An `int` past `Int64`'s maximum too, which a `UInt64` holds.
+whole = int
 number = q:(radix / digits ('.' digits)?) (!(alnum / '_') / ^NumberTail@q)
 
 string = q:'"""' (!'"""' strItem)* ('"""' / ^UnterminatedString@q)
@@ -266,9 +268,9 @@ LogLevel = 'trace' / 'debug' / 'info' / 'warn' / 'error' / n:Ident ^UnknownLogLe
 Sink = 'stderr' / 'stdout' / s:'file' '(' (plainStr / ^FileSinkPath(found=found)@s!) ')' / n:Ident ^UnknownSink(other=n)@n
 
 Protocol = 'protocol' pname:DeclName (':' Ident ('+' Ident)*)? '{' (Alone / many PAssoc until (doc* !'type') many PItem until '}') '}'
-PAssoc = doc* t:'type' n:TName (&'=' ^AssocTypeRhs(aname=n)@t / ';'?)
+PAssoc = doc* 'type' TName ('=' Type)? ';'?
 PItem = doc* ( &'}'
-             / t:'type' n:Ident (&'=' ^AssocTypeRhs(aname=n)@t / ^AssocTypeAfterMethods(aname=n, name=pname)@t)
+             / t:'type' n:Ident ^AssocTypeAfterMethods(aname=n, name=pname)@t
              / PLet
              / PTheorem
              / PDerive
@@ -333,10 +335,12 @@ OFn = 'fn' name:DeclName TypeBinder? '(' (Alone / &(SelfCap? 'self') Recv 'self'
 
 Type = Inter ('|' Inter)*
 Inter = TypeAtom ('&' TypeAtom)*
-nest TypeAtom = RecordType / FnType / &int ^IntegerNotType / DottedType / NamedType
+nest TypeAtom = RecordType / FnType / Literal / DottedType / NamedType
+// The one value a literal type holds, and what a literal arm compares with.
+Literal = plainStr / '-'? whole / 'true' / 'false'
 // A declaration's type argument: a type, a constant, `true` or `false`, which the checker
 // holds to the parameter's kind. Arithmetic over constants is a constant.
-TypeArg = &(int / '(' / ('min' / 'max') '(' / ident ('.' ident)? ('+' / '-' / '*' / '/' / '%')) Const / 'true' / 'false' / 'self' / Type
+TypeArg = &(int !'|' / '(' / ('min' / 'max') '(' / ident ('.' ident)? ('+' / '-' / '*' / '/' / '%')) Const / ('true' / 'false') !'|' / 'self' / Type
 Const = CTerm (('+' / '-') CTerm)*
 CTerm = CAtom (('*' / '/' / '%') CAtom)*
 CAtom = int / '(' Const ')' / ('min' / 'max') '(' Const (',' Const)* ')' / Ident ('.' Ident)?
@@ -380,14 +384,15 @@ Stmt = Let / Return / Break / Continue / If / While / For / Region / Drop / Assi
 Let = l:'let' ( &('mut' ident '(') 'mut' v:ident ^LetMutPattern(variant=v)@(l,v)
               / &(ident '(') RefLet
               / 'mut'? Ident (':' Type ('where' Expr)?)? '=' Expr ';'? )
-RefLet = ident '(' list Ident sep ',' until ')' ')' '=' Expr ';'?
+RefLet = Pattern '=' Expr ('else' Block)? ';'?
 Return = 'return' (&(';' / '}' / eof) / Expr) ';'?
 Break = 'break' ';'?
 Continue = 'continue' ';'?
 If = 'if' ('let' Pattern '=' +nostruct(Expr) Block Else? / +nostruct(Expr) Block Else?)
 Else = 'else' ('if' ('let' Pattern '=' +nostruct(Expr) Block Else? / +nostruct(Expr) Block Else?) / Block)
 While = 'while' ('let' Pattern '=' +nostruct(Expr) Block / +nostruct(Expr) ('where' +nostruct(Expr))? Block)
-For = 'for' Ident 'in' (&('consume' ident) 'consume')? +nostruct(Expr) Block
+// `for i in a..b` counts from `a` to the value before `b`.
+For = 'for' Ident 'in' (&('consume' ident) 'consume' +nostruct(Expr) / +nostruct(Expr ('..' Expr)?)) Block
 Region = 'region' Block
 Drop = 'drop' Ident ';'?
 Assign = &((ident / 'self') '=') (Ident / 'self') '=' Expr ';'?
@@ -467,7 +472,8 @@ ArrayLit = '[' -nostruct( ':' ']' / ']'
                         / Expr ( ':' Expr (',' (&']' / Expr ':' Expr))* ']' / (',' (&']' / Expr))* ']' ) )
 Match = 'match' +nostruct(Expr) '{' (Alone / many Arm until ('}' / eof)) '}'
 Arm = Pattern '=>' (Block ','? / Expr (',' / ?quote &eof / &'}'))
-Pattern = Ident ('.' Ident)* ('(' list Ident sep ',' until ')' ')')?
+Pattern = PatAtom ('|' PatAtom)*
+nest PatAtom = Ident ('.' Ident)* ('(' list Pattern sep ',' until ')' ')')?
 IfExpr = i:'if' IfTail
 IfTail = &'let' ^IfLetExpr@(i,here) / +nostruct(Expr) IfBranch ('else' (i:'if' IfTail / IfBranch))?
 IfBranch = b:'{' ( &('let' / 'return' / 'while' / 'for' / 'region' / 'drop' / 'break' / 'continue') ^IfExprStatements

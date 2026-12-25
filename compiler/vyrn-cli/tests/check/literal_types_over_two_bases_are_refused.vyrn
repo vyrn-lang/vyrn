@@ -1,0 +1,2 @@
+fn f(x: "GET" | 404) -> Int64 { return 0 }
+fn main() -> Int64 { return 0 }

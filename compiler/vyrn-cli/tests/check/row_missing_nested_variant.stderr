@@ -1,0 +1,2 @@
+row_missing_nested_variant.vyrn:4:12: `match` is missing variant `Two(Green, Red)`
+row_missing_nested_variant.vyrn:4:12: `match` is missing variant `One(Some(Green))`

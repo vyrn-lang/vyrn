@@ -343,9 +343,9 @@ rules! {
         `{ty}`, so this module cannot {verb} it: mark the field `export`, or \
         call a function `{ty}`'s module exports";
     ImplHeadCollides { head, prev, prev_line, key, protocol }
-        "`{head}` collides with `{prev}` (line {prev_line}): Vyrn \
-        dispatches on the type constructor, so `{key}` may have only one \
-        impl of `{protocol}`; write one generic impl (`impl<T> {protocol} for {key}<T>`) to \
+        "`{head}` collides with `{prev}` (line {prev_line}): a call picks an impl of `{protocol}` \
+        by the type constructor, and by the operand where the protocol lets it differ, \
+        and the two answer one call; write one generic impl (`impl<T> {protocol} for {key}<T>`) to \
         cover every instantiation";
     ImplUnsupported { protocol, ty, why } "`impl {protocol} for {ty}` is not supported: {why}";
     NoMain {} "no `main` function found";
@@ -471,9 +471,6 @@ rules! {
     TransformerFieldMissing { k } "field `{k}` is not in the transformer's base record";
     MergeNeedsRecords {} "`Merge` requires two record types";
     PartialNeedsRecord {} "`Partial` requires a record type";
-    IntegerNotType {}
-        "an integer is not a type; it is the argument of a const parameter, \
-        as `N` is in `SmallArray<T, N>`";
     MapKeyNeedsHashable { key }
         "`{key}` can be a `Map` key once it declares the obligation: `impl Hashable for {key}`; equal values must return equal hashes";
     MapKeyType { key }
@@ -483,6 +480,9 @@ rules! {
     DefaultMismatch { where_, vty, ty } "{where_} defaults to {vty}, but is declared `{ty}`";
     FnTypeWhere {} "a function type cannot carry a `where` predicate";
     DuplicateField { field, record } "duplicate field `{field}` in record `{record}`";
+    GenericRefinement { name, param }
+        "`{name}` is a refinement type, so it takes no type parameter `{param}`: declare \
+        one refinement type for each base";
     EnumWhere {} "an enum type cannot have a `where` clause";
     EnumEmpty { name } "enum `{name}` has no variants";
     UnionMember { m }
@@ -604,6 +604,21 @@ rules! {
     VariantNotImported { vname, ty, module }
         "`{vname}` is a variant of `{ty}`, which this module does not import: \
         add `import {{ {ty} }} from \"{module}\"`";
+    PatternUnbound { name }
+        "each side of `|` binds the same names: this one does not bind `{name}`, or the \
+        first does not";
+    BinderIsVariant { name, ty }
+        "`{name}` is a variant of {ty}, and a lone name here binds the payload: write \
+        `{name}()` for the variant, or rename the binder";
+    AlternativeTypes { name, a, b }
+        "`{name}` is {a} in one alternative and {b} in another, and the arm has one body: \
+        write an arm for each";
+    PatternUnreached {}
+        "this pattern never runs: the patterns above it take every value it matches, and \
+        `_` or a name does not stand for the variants a `match` leaves out";
+    PatternCases { count, limit }
+        "these patterns stand for {count} cases, and the limit is {limit}: write an arm for \
+        each variant and tell its payloads apart in a function of their own";
     PatternArity { vname, want, got }
         "variant `{vname}` has {want} payload(s), but the pattern binds {got}";
     IfNeedsElse {}
@@ -625,6 +640,7 @@ rules! {
     ArithOperands { l, r }
         "arithmetic needs matching numeric operands, \
         found {l} and {r}";
+    RangeEnds { l, r } "`a..b` counts between two integers of one type, found {l} and {r}";
     FloatRemainder { f } "no `%` on {f}; integer remainder only";
     RemainderOperands { l, r } "`%` needs matching integer operands, found {l} and {r}";
     CompareOperands { l, r }
@@ -632,6 +648,9 @@ rules! {
         found {l} and {r}";
     EqualityOperands { l, r }
         "`==`/`!=` needs matching scalar operands, or a type with `impl Eq`, found {l} and {r}";
+    NeverEqual { cv, name, pred, verdict }
+        "a `{name}` is never {cv} (predicate `where {pred}` is false), so this comparison is \
+        always `{verdict}`";
     LogicOperands { l, r } "`&&`/`||` needs Bool operands, found {l} and {r}";
     BitwiseMismatch { l, r }
         "bitwise operators need matching integer operands, \
@@ -777,6 +796,13 @@ rules! {
     NotImplemented { recv, proto, name }
         "{recv} does not implement protocol `{proto}` \
         (needed for `.{name}(..)`)";
+    NoImplTakes { recv, proto, name, operand }
+        "no `impl {proto} for {recv}` takes {operand} \
+        (needed for `.{name}(..)`)";
+    LiteralAmbiguous { recv, proto, name, first, second }
+        "an `impl {proto} for {recv}` by {first} and one by {second} both take this literal \
+        (needed for `.{name}(..)`): bind it to a name of the type you mean, \
+        `let n: {first} = ..`";
     ProjectionOnBound { name }
         "`{name}` is a projection, and a projection inlines at its \
         access site: a `<T: ..>` receiver has no body to inline, \
@@ -1105,10 +1131,6 @@ rules! {
     TopLevelExpected { found }
         "expected `fn`, `type`, `protocol`, `contract`, `impl`, `let`, or \
         `logging` at top level, found {found}";
-    AssocTypeRhs { aname }
-        "`type {aname}` in a protocol declares an associated type and takes no \
-        right-hand side: the implementing type supplies it, so \
-        `type {aname} = ..` belongs in the `impl`";
     AssocTypeAfterMethods { aname, name }
         "`type {aname}` must be declared before the methods of `{name}`: an \
         associated type is resolved where it is named, so a signature above \
@@ -1222,10 +1244,12 @@ rules! {
     LetMutPattern { variant }
         "`let mut {variant}(..)`: a pattern binder is a borrow of the \
         scrutinee's payload; bind it, then `copy()` what you mutate";
-    LetPatternScrutinee { variant }
-        "the scrutinee of `let {variant}(..)` must be a name: a \
-        multi-payload pattern reads it once per binder, so bind the \
-        value with an ordinary `let` first";
+    LetAlternatives {}
+        "a `let` pattern takes no `|`: the rest of the block is its one body, so ask with \
+        `if let` or `match`";
+    LetElseFalls {}
+        "the `else` of a `let` must leave the block: end it with `return`, `break`, \
+        `continue` or a call that never returns";
     LetEmptyVariant { variant }
         "`let {variant}()` binds nothing: a payload-free variant is a \
         question, and `if let`/`match` are how it is asked";

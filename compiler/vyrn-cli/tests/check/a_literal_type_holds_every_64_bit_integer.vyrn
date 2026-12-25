@@ -1,0 +1,9 @@
+type Least = -9223372036854775808
+type Most = 18446744073709551615
+fn least(x: Least) -> Int64 { return x }
+fn main() -> Int64 {
+    let a: Least = -9223372036854775808
+    let b: Most = 18446744073709551615
+    let c: Option<18446744073709551615> = Some(b)
+    return least(a) - a
+}
