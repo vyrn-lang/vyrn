@@ -19,8 +19,8 @@ use crate::effects::Waiting;
 use vyrn_frontend::ast::Bound;
 use vyrn_frontend::ast::{
     ArmBody, At, BinOp, Binder, Block, CallForm, Capability, Expr, FnId, Function, Head, Id,
-    Intrinsic, Kind, LambdaBody, Mark, MethodId, MethodSig, NodeId, Pattern, Program, SourceBody,
-    Speech, Step, Stmt, Type, TypeDecl, UnOp,
+    Intrinsic, Kind, LambdaBody, Literal, Mark, MethodId, MethodSig, NodeId, Pattern, Program,
+    SourceBody, Speech, Step, Stmt, Type, TypeDecl, UnOp,
 };
 use vyrn_frontend::declared::{CapsOf, NameMemo, Owned};
 use vyrn_frontend::diagnostics::{Diagnostic, Fix};
@@ -109,6 +109,49 @@ fn lit_of(e: &Expr) -> Option<Lit> {
         Expr::Str(s, _) => Lit::Str(s.clone()),
         _ => return None,
     })
+}
+
+fn lit_of_literal(l: &Literal) -> Lit {
+    match l {
+        // An `Int` row holds a `UInt64`'s bits.
+        Literal::Int(n) => Lit::Int(*n as i64),
+        Literal::Bool(b) => Lit::Bool(*b),
+        Literal::Str(s) => Lit::Str(s.clone()),
+    }
+}
+
+/// The place of the first arm of the `match` `m` whose pattern is a written `_`.
+fn wild_arm(m: &Expr) -> Option<usize> {
+    let Expr::Match { arms, .. } = m else {
+        return None;
+    };
+    (arms.iter()).position(|a| matches!(a.pattern, Pattern::Wild(_)))
+}
+
+/// `v` in the pattern around the payload the `match` `m` reads.
+fn within(m: &Expr, v: &str) -> String {
+    match m {
+        Expr::Match { nest: Some(n), .. } => match &n.within {
+            Some(around) => around.replacen("{}", v, 1),
+            None => v.to_string(),
+        },
+        _ => v.to_string(),
+    }
+}
+
+/// The store of `value` in the result name `res` of a construct whose branches
+/// each make it.
+fn stored_in(res: Name, value: Val, line: usize) -> St {
+    St::Store {
+        place: Place::Name(res),
+        value,
+        old: Old::Nothing,
+        line,
+        col: 0,
+        site: Site::None,
+        releases: false,
+        holes: Vec::new(),
+    }
 }
 
 /// Calls `f` on every row of `ss` and every row under it, in program order,
@@ -342,9 +385,11 @@ impl Reads<'_> {
             if let St::Drop(n, _, line, _) = st {
                 self.handed[n.index()] |= *line > 0;
             }
-            // A loop over `consume g` takes `g` into its container.
+            // A loop over `consume g` takes `g` into its container, and a
+            // union the record that crosses into it ([`Builder::into_union`]).
             if let St::Let(t, Rhs::Val(Val::Name(n))) = st {
-                self.handed[n.index()] |= self.names[t.index()].for_consume;
+                let (t, n) = (&self.names[t.index()], n.index());
+                self.handed[n] |= t.for_consume || t.is_temp() && t.ty != self.names[n].ty;
             }
             // A take out of a sub-place hands that part on, so what is left
             // is this turn's: `out.push(consume p.value)` in a `for p in ..`.
@@ -458,6 +503,22 @@ fn expr_kind(e: &Expr) -> &'static str {
         | Expr::Str(_, _) => "literal",
         Expr::Call { name, .. } if name.starts_with('@') => "builtin call",
         _ => crate::kind(e),
+    }
+}
+
+/// The call that builds the case `name` of `to` over its stored fields.
+fn case_value(name: &str, vals: Vec<Val>, to: &Type) -> Rhs {
+    Rhs::Call {
+        callee: name.into(),
+        args: (vals.into_iter())
+            .map(|v| (Arg::Val(v), Capability::Consume))
+            .collect(),
+        write_back: false,
+        kind: Callee::Ctor,
+        ret: Some(to.clone()),
+        solved: Vec::new(),
+        targets: Vec::new(),
+        awaits: None,
     }
 }
 
@@ -2796,6 +2857,9 @@ impl<'a> Builder<'a> {
         };
         let n = *n;
         let decls = self.proto.types();
+        if let Some(r) = self.into_union(n, to, line, out)? {
+            return Ok(Val::Name(r));
+        }
         let from = &self.body.names[n.index()].ty;
         if !wider(from, to, decls) || vyrn_frontend::validate::required(from, to, decls).is_some() {
             return Ok(v);
@@ -2853,6 +2917,123 @@ impl<'a> Builder<'a> {
             *h = r;
         }
         Ok(Val::Name(r))
+    }
+
+    /// Whether a value of `from` changes to be one of the union of records
+    /// `to`: `from` is a record, or a union of fewer cases.
+    fn crosses(&self, from: &Type, to: &Type) -> bool {
+        let decls = self.proto.types();
+        if from == to || !vyrn_frontend::types::is_union(to, decls) {
+            return false;
+        }
+        let Type::Enum(cases) = &*vyrn_frontend::types::resolved(to, decls) else {
+            return false;
+        };
+        match &*vyrn_frontend::types::resolved(from, decls) {
+            Type::Enum(vs) => vs.len() < cases.len(),
+            Type::Record(_) => true,
+            _ => false,
+        }
+    }
+
+    /// The value `n` as one of the union of records `to`, where its type is a
+    /// case of `to` or a union of fewer cases; `None` where it needs no change.
+    /// Its fields move beside the tag, so a borrow of a value that owns heap is
+    /// handed on whole: the judgment refuses it, or finds its owner
+    /// ([`last_owner`]).
+    fn into_union(
+        &mut self,
+        n: Name,
+        to: &Type,
+        line: usize,
+        out: &mut Vec<St>,
+    ) -> Result<Option<Name>, Gap> {
+        use vyrn_frontend::types::{case_fields, decl_name, resolved};
+        if !self.crosses(&self.body.names[n.index()].ty, to) {
+            return Ok(None);
+        }
+        let from = self.body.names[n.index()].ty.clone();
+        let decls = self.proto.types();
+        let had = resolved(&from, decls);
+        let owns = self.owns(&from);
+        if owns && self.body.names[n.index()].borrow {
+            let r = self.temp(to.clone(), line);
+            out.push(St::Let(r, Rhs::Val(Val::Name(n))));
+            return Ok(Some(r));
+        }
+        let r = match &*had {
+            Type::Enum(vs) => {
+                let r = self.temp(to.clone(), line);
+                let mut arms = Vec::new();
+                for (i, v) in vs.iter().enumerate() {
+                    let binds: Vec<Name> = (v.payload.iter())
+                        .map(|t| self.temp(t.clone(), line))
+                        .collect();
+                    let vals = binds.iter().map(|b| Val::Name(*b)).collect();
+                    let c = self.temp(to.clone(), line);
+                    let body = vec![
+                        St::Let(c, case_value(&v.name, vals, to)),
+                        St::Store {
+                            place: Place::Name(r),
+                            value: Val::Name(c),
+                            old: Old::Nothing,
+                            line,
+                            col: 0,
+                            site: Site::None,
+                            releases: false,
+                            holes: Vec::new(),
+                        },
+                    ];
+                    arms.push(Arm {
+                        binds,
+                        frees: Some(Vec::new()),
+                        body,
+                        test: Test::Tag(i as u64),
+                        site: NodeId::NONE,
+                        index: i as u32,
+                    });
+                }
+                out.push(St::Switch {
+                    on: Val::Name(n),
+                    arms,
+                    consuming: true,
+                    carries: false,
+                    owns: true,
+                    site: NodeId::NONE,
+                    line,
+                });
+                r
+            }
+            _ => {
+                let Some(name) = decl_name(&from) else {
+                    return Ok(None);
+                };
+                let (mut vals, mut holes) = (Vec::new(), Vec::new());
+                for f in case_fields(&from, decls) {
+                    let place = Place::Field(Box::new(Place::Name(n)), f.name.clone());
+                    let x = self.temp(f.ty.clone(), line);
+                    let read = match self.owns(&f.ty) {
+                        true => {
+                            holes.push(format!(".{}", f.name));
+                            Rhs::Take(place)
+                        }
+                        false => Rhs::Read(place),
+                    };
+                    out.push(St::Let(x, read));
+                    vals.push(Val::Name(x));
+                }
+                let r = self.temp(to.clone(), line);
+                out.push(St::Let(r, case_value(name, vals, to)));
+                if owns {
+                    out.push(St::Drop(n, Site::None, 0, Some(holes)));
+                }
+                r
+            }
+        };
+        if let Some(h) = self.frame.held.iter_mut().find(|h| **h == n) {
+            *h = r;
+        }
+        Ok(Some(r))
     }
 
     /// [`Builder::check`] bound to a temporary of the validated type `to`.
@@ -3239,6 +3420,10 @@ impl<'a> Builder<'a> {
             } if arms.iter().all(|a| matches!(a.body, ArmBody::Expr(_))) => {
                 let sty = self.ty_of(scrutinee)?;
                 let rt = vyrn_frontend::types::resolve(&sty, self.proto.types());
+                if rt.is_scalar() {
+                    self.match_literals(e, Some(line), out)?;
+                    return Ok(true);
+                }
                 let mid = e.id();
                 let (sv, consuming) = self.scrutinee(scrutinee, mid, Takes::of(e), out)?;
                 let owns = self.owns_boxes(scrutinee, consuming);
@@ -3261,7 +3446,7 @@ impl<'a> Builder<'a> {
                     let ArmBody::Expr(ae) = &arm.body else {
                         return gap("a block arm under a returned match", *mline);
                     };
-                    let v = self.arm_value(ae, &mut body)?;
+                    let v = self.arm_value(ae, line, &mut body)?;
                     let frees = self.arm_frees(mid, i as u32, &binds, &mut body);
                     self.edge_drops(mid, i as u32, &mut body)?;
                     // Every arm returns, so the scrutinee's release goes here:
@@ -3302,16 +3487,19 @@ impl<'a> Builder<'a> {
             return Ok(());
         }
         let held = self.frame.held.len();
-        let v = self.arm_value(e, out)?;
+        let v = self.arm_value(e, line, out)?;
         self.frame.held.truncate(held);
         self.return_exit(Some(v), e.id(), line, out)
     }
 
-    /// The value of an arm of a returned `if` or `match`, read as a statement of
-    /// its own, so a refusal finds the arm's spelling of a name and not another's.
-    fn arm_value(&mut self, e: &'a Expr, out: &mut Vec<St>) -> Result<Val, Gap> {
+    /// The value of an arm of a returned `if` or `match`, as the type the frame
+    /// returns. It is read as a statement of its own, so a refusal finds the arm's
+    /// spelling of a name and not another's.
+    fn arm_value(&mut self, e: &'a Expr, line: usize, out: &mut Vec<St>) -> Result<Val, Gap> {
         let outer = std::mem::replace(&mut self.frame.stmt, e.id());
         let v = self.val(e, out);
+        let ret = self.frame.ret.clone();
+        let v = v.and_then(|v| self.fit(v, ret.as_ref(), line, out));
         self.frame.stmt = outer;
         v
     }
@@ -3852,7 +4040,9 @@ impl<'a> Builder<'a> {
             _ => value,
         };
         let global = self.in_module_state(read);
+        let union = annotation.filter(|t| self.crosses(&ty, t));
         if check.is_none()
+            && union.is_none()
             && !copied
             && (global || !matches!(read, Expr::Var { .. }))
             && is_place_read(read)
@@ -3883,9 +4073,17 @@ impl<'a> Builder<'a> {
                 let outer = std::mem::take(&mut self.frame.after);
                 let rhs = self.copy_of(value, out);
                 self.frame.after_of_rhs = std::mem::replace(&mut self.frame.after, outer);
-                (rhs?, ty)
+                match union {
+                    Some(to) => {
+                        let t = self.temp(ty.clone(), line);
+                        out.push(St::Let(t, rhs?));
+                        let v = self.fit(Val::Name(t), Some(to), line, out)?;
+                        (Rhs::Val(v), to.clone())
+                    }
+                    None => (rhs?, ty),
+                }
             }
-            None => match annotation.filter(|t| wider(&ty, t, self.proto.types())) {
+            None => match union.or(annotation.filter(|t| wider(&ty, t, self.proto.types()))) {
                 Some(t) => {
                     let v = self.val(value, out)?;
                     let v = self.fit(v, Some(t), line, out)?;
@@ -5834,7 +6032,7 @@ impl<'a> Builder<'a> {
     fn arm_test(&self, p: &Pattern, rt: &Type, line: usize) -> Result<Test, Gap> {
         let Pattern::Variant(v, ..) = p else {
             return Ok(match p {
-                Pattern::Other => Test::Else,
+                Pattern::Wild(_) | Pattern::Other => Test::Else,
                 _ => Test::Tag(u64::from(matches!(p, Pattern::Success(_)))),
             });
         };
@@ -5888,7 +6086,9 @@ impl<'a> Builder<'a> {
             Expr::Match { nest, .. } => nest.as_deref(),
             _ => None,
         };
-        if let Some(rest) = arms.iter_mut().find(|a| a.test == Test::Else) {
+        let wild = wild_arm(m);
+        let rest = arms.iter_mut().find(|a| a.test == Test::Else);
+        if let Some(rest) = rest.filter(|_| wild.is_none()) {
             if nest.is_some_and(|n| n.leaves) && !ends(&rest.body, true) {
                 (self.body.refused).push(Said::of(line, m, rule!(LetElseFalls)));
             }
@@ -5903,16 +6103,204 @@ impl<'a> Builder<'a> {
             }
             return Ok(());
         }
-        if let Some((v, _)) = variants.iter().zip(&taken).find(|(_, t)| !**t) {
-            let v = self.body.speech().name(&v.name);
-            let v = match nest.and_then(|n| n.within.as_deref()) {
-                Some(around) => around.replacen("{}", &v, 1),
-                None => v.to_string(),
-            };
-            let refusal = rule!(MissingVariant, v);
-            self.body.refused.push(Said::of(line, m, refusal));
-        }
+        let left = variants.iter().zip(&taken).find(|(_, t)| !**t);
+        let left = left.map(|(v, _)| self.body.speech().name(&v.name).to_string());
+        let refusal = match (left, wild) {
+            (Some(v), Some(_)) => rule!(WildListed, v = within(m, &v)),
+            (Some(v), None) => rule!(MissingVariant, v = within(m, &v)),
+            (None, Some(_)) => rule!(PatternUnreached),
+            (None, None) => return Ok(()),
+        };
+        self.body.refused.push(Said::of(line, m, refusal));
         Ok(())
+    }
+
+    /// [`Builder::covers`] of the `match` `m` on a scalar of type `sty`, whose base
+    /// is `rt`. A type whose rule lists its values, or a `Bool`, has an arm for
+    /// each and no `_`; any other ends in a `_`.
+    fn covers_literals(&mut self, m: &Expr, sty: &Type, rt: &Type, line: usize) {
+        let Expr::Match { arms, .. } = m else { return };
+        let mut taken: Vec<&Literal> = Vec::new();
+        let mut twice = None;
+        for a in arms {
+            if let Pattern::Literals(ls, _) = &a.pattern {
+                for l in ls {
+                    match taken.contains(&l) {
+                        true => twice = twice.or(Some(l)),
+                        false => taken.push(l),
+                    }
+                }
+            }
+        }
+        let all = match sty {
+            Type::Named(n) => (self.proto.types().get(n.as_str()))
+                .and_then(|d| vyrn_frontend::types::predicate_literals(d.predicate.as_ref()?, rt)),
+            _ => None,
+        };
+        let all = all.or_else(|| {
+            (*rt == Type::Bool).then(|| vec![Literal::Bool(true), Literal::Bool(false)])
+        });
+        let left = all
+            .as_ref()
+            .map(|all| all.iter().find(|l| !taken.contains(l)));
+        let wild = wild_arm(m);
+        let early = wild.is_some_and(|at| at + 1 < arms.len());
+        let els = arms.last().is_some_and(|a| a.pattern == Pattern::Other);
+        let refusal = match (left, wild) {
+            _ if twice.is_some() => {
+                rule!(DuplicateArm, v = twice.expect("the guard's").to_string())
+            }
+            _ if els => return,
+            _ if early => rule!(PatternUnreached),
+            (Some(Some(l)), Some(_)) => rule!(WildListed, v = within(m, &l.to_string())),
+            (Some(None), Some(_)) => rule!(PatternUnreached),
+            (Some(Some(l)), None) => rule!(MissingLiteral, v = within(m, &l.to_string())),
+            (None, None) => {
+                let ([sty], []) = self.body.speech().say([sty], []);
+                rule!(MatchOpen, sty)
+            }
+            (Some(None), None) | (None, Some(_)) => return,
+        };
+        (self.body.refused).push(Said::of(line, m, refusal));
+    }
+
+    /// Lowers the `match` `m` on a scalar as the `if` chain that compares it with
+    /// each arm's literals in turn, so a proof reads an arm as it reads a branch.
+    /// The last arm takes what is left. With `ret`, a `return`'s line,
+    /// each arm ends in the return; without it each stores its value in the name
+    /// this answers.
+    fn match_literals(
+        &mut self,
+        m: &'a Expr,
+        ret: Option<usize>,
+        out: &mut Vec<St>,
+    ) -> Result<Rhs, Gap> {
+        let Expr::Match {
+            scrutinee,
+            arms,
+            line,
+            ..
+        } = m
+        else {
+            return gap("a scalar `match` that is none", m.line());
+        };
+        let line = *line;
+        let ty = self.ty_of(m)?.into_owned();
+        let sty = self.ty_of(scrutinee)?.into_owned();
+        let rt = vyrn_frontend::types::resolve(&sty, self.proto.types());
+        let mid = m.id();
+        self.covers_literals(m, &sty, &rt, line);
+        let res = match ret {
+            None => Some(self.temp(ty.clone(), line)),
+            Some(_) => None,
+        };
+        let on = self.compared(scrutinee, mid, out)?;
+        let outer = self.body.names.len();
+        let held = self.frame.held.len();
+        let mut yields = Vec::new();
+        let mut chain = Vec::new();
+        for (i, arm) in arms.iter().enumerate() {
+            let mut test = Vec::new();
+            let cond = match &arm.pattern {
+                Pattern::Literals(ls, at) if i + 1 < arms.len() => {
+                    Some((self.equals_one(&on, ls, line, &mut test), at.0))
+                }
+                _ => None,
+            };
+            self.frame.held.truncate(held);
+            let mut body = Vec::new();
+            let mark = self.frame.scope.len();
+            self.alias(&arm.alias);
+            match (&arm.body, res) {
+                (ArmBody::Expr(e), Some(res)) => {
+                    let v = self.val(e, &mut body)?;
+                    let v = self.fit(v, Some(&ty), line, &mut body)?;
+                    if let Some(a) = self.alias_out(e, &v, outer) {
+                        self.frame.loop_aliased.insert(res, a);
+                    }
+                    yields.push(v.clone());
+                    body.push(stored_in(res, v, line));
+                }
+                (ArmBody::Expr(e), None) => {
+                    let at = ret.expect("no result, so a return");
+                    let v = self.arm_value(e, at, &mut body)?;
+                    self.drops_at(Exit::Scrutinee, mid, &mut body)?;
+                    self.return_exit(Some(v), e.id(), at, &mut body)?;
+                }
+                (ArmBody::Block(b), _) => self.block(b, &mut body)?,
+            }
+            if let Some((_, site)) = cond {
+                self.edge_drops(site, 0, &mut body)?;
+            }
+            self.frame.scope.truncate(mark);
+            chain.push((test, cond, body));
+        }
+        let mut rest = Vec::new();
+        for (mut test, cond, body) in chain.into_iter().rev() {
+            let Some((cond, site)) = cond else {
+                rest = body;
+                continue;
+            };
+            self.edge_drops(site, 1, &mut rest)?;
+            test.push(St::If {
+                cond,
+                then: body,
+                els: rest,
+                site,
+            });
+            rest = test;
+        }
+        out.extend(rest);
+        let Some(res) = res else {
+            return Ok(Rhs::Val(Val::Lit(Lit::Opaque(Opaque::Trapped))));
+        };
+        self.join_borrows(res, &yields);
+        self.drops_at(Exit::Scrutinee, mid, out)?;
+        Ok(Rhs::Val(Val::Name(res)))
+    }
+
+    /// The value a `match` on a scalar compares, read once: a name or a place is
+    /// borrowed, and a value the frame makes is released after the construct.
+    fn compared(&mut self, e: &'a Expr, m: NodeId, out: &mut Vec<St>) -> Result<Val, Gap> {
+        if is_place_read(e) {
+            return self.read_val(e, out);
+        }
+        let outer = self.frame.scrutinee.replace(e.id());
+        let v = self.val(e, out);
+        self.frame.scrutinee = outer;
+        let v = v?;
+        if let Val::Name(t) = v {
+            self.keyed(t, m);
+        }
+        Ok(v)
+    }
+
+    /// Whether `on` equals one of `ls`, tested until one holds.
+    fn equals_one(&mut self, on: &Val, ls: &[Literal], line: usize, out: &mut Vec<St>) -> Val {
+        let res = self.temp(Type::Bool, line);
+        let equals = |l: &Literal| {
+            let l = Val::Lit(lit_of_literal(l));
+            Rhs::Prim(Op::Bin(BinOp::Eq), vec![on.clone(), l], Some(Type::Bool))
+        };
+        let [l, more @ ..] = ls else {
+            return Val::Lit(Lit::Bool(false));
+        };
+        if more.is_empty() {
+            out.push(St::Let(res, equals(l)));
+            return Val::Name(res);
+        }
+        let first = self.temp(Type::Bool, line);
+        out.push(St::Let(first, equals(l)));
+        let mut els = Vec::new();
+        let v = self.equals_one(on, more, line, &mut els);
+        els.push(stored_in(res, v, line));
+        out.push(St::If {
+            cond: Val::Name(first),
+            then: vec![stored_in(res, Val::Lit(Lit::Bool(true)), line)],
+            els,
+            site: NodeId::NONE,
+        });
+        Val::Name(res)
     }
 
     /// Binds a pattern's names: owned binders when the match consumed its
@@ -5934,7 +6322,8 @@ impl<'a> Builder<'a> {
         let decls = self.proto.types();
         // Each binder with its type, its node and the line it is spelled on.
         let (payloads, variant): (Vec<(String, Type, NodeId, usize)>, String) = match p {
-            Pattern::Other => (Vec::new(), String::new()),
+            Pattern::Literals(..) => return gap("a literal pattern on a non-scalar", line),
+            Pattern::Wild(_) | Pattern::Other => (Vec::new(), String::new()),
             // `??`'s pair names a tag: variant 1 succeeds, 0 fails.
             Pattern::Success(n) | Pattern::Failure(n) => match rt {
                 Type::Enum(vs) if vs.len() == 2 => {
@@ -6369,6 +6758,47 @@ impl<'a> Builder<'a> {
             }
             _ => false,
         }
+    }
+
+    /// The fields the case `name` of the union of records `ty` stores, where
+    /// the checker typed a literal of the record as the union.
+    fn case_in(&self, ty: &Type, name: &str) -> Option<Vec<vyrn_frontend::ast::Field>> {
+        let decls = self.proto.types();
+        let own = vyrn_frontend::types::decl_name(ty) == Some(name);
+        if own || !vyrn_frontend::types::is_union(ty, decls) {
+            return None;
+        }
+        let Type::Enum(vs) = &*vyrn_frontend::types::resolved(ty, decls) else {
+            return None;
+        };
+        let v = vs.iter().find(|v| v.name == name)?;
+        let of = Type::Named(name.into());
+        let mut fields = vyrn_frontend::types::case_fields(&of, decls);
+        for (f, t) in fields.iter_mut().zip(&v.payload) {
+            f.ty = t.clone();
+        }
+        Some(fields)
+    }
+
+    /// The union value `name { field: .. }` builds in place: the fields in the
+    /// order they are written, stored in the order they are declared. A field
+    /// with one value holds nothing and does nothing.
+    fn case_literal(
+        &mut self,
+        name: &str,
+        case: Vec<vyrn_frontend::ast::Field>,
+        fields: &'a [(String, Expr)],
+        to: Type,
+        line: usize,
+        out: &mut Vec<St>,
+    ) -> Result<Rhs, Gap> {
+        let mut vals = vec![Val::Lit(Lit::Opaque(Opaque::Unbound)); case.len()];
+        for (f, a) in fields {
+            if let Some(k) = case.iter().position(|c| &c.name == f) {
+                vals[k] = self.proven_val(a, Some(&case[k].ty), line, out)?;
+            }
+        }
+        Ok(case_value(name, vals, &to))
     }
 
     /// Whether the program declares a callable of this name: a function, a
@@ -6818,6 +7248,18 @@ impl<'a> Builder<'a> {
                 _ => self.take_prefix(place, id.col(), *line, out),
             },
             Expr::Lambda { .. } => self.lambda(e, out),
+            // A case with no stored field is a nullary constructor.
+            Expr::StructLit { name, line, .. }
+                if let Ok(ty) = self.ty_of(e)
+                    && self.case_in(&ty, name).is_some_and(|fs| fs.is_empty()) =>
+            {
+                let ty = ty.into_owned();
+                let t = self.name("@nullary", ty.clone(), false, *line);
+                self.body.names[t.index()].borrow = false;
+                self.body.names[t.index()].not_owned = Some(NotOwned::Static);
+                out.push(St::Let(t, case_value(name, Vec::new(), &ty)));
+                Ok(Val::Name(t))
+            }
             _ => {
                 let ty = self.ty_of(e)?.into_owned();
                 if is_place_read(e) && self.owns(&ty) && !self.forces(e) {
@@ -7325,7 +7767,7 @@ impl<'a> Builder<'a> {
     }
 
     /// The String `jsonSchema<T>()` renders from `T`'s declaration at compile
-    /// time. `direct::Fn_::reflected` renders the same declaration.
+    /// time, at the arguments `T` is written with.
     fn schema(&self, e: &Expr) -> Option<Lit> {
         let Expr::Call {
             name, type_args, ..
@@ -7333,15 +7775,16 @@ impl<'a> Builder<'a> {
         else {
             return None;
         };
-        let [vyrn_frontend::ast::Arg::Type(Type::Named(t) | Type::App(Head::Decl(t), _))] =
-            type_args.as_slice()
-        else {
+        let [vyrn_frontend::ast::Arg::Type(ty)] = type_args.as_slice() else {
             return None;
         };
+        if name != "jsonSchema" {
+            return None;
+        }
         let types = self.proto.types();
-        let decl = types.get(t.as_str()).filter(|_| name == "jsonSchema")?;
+        let decl = vyrn_frontend::types::instance(ty, types)?;
         Some(Lit::Str(vyrn_frontend::types::json_schema_string(
-            decl, types,
+            &decl, types,
         )))
     }
 
@@ -7979,6 +8422,16 @@ impl<'a> Builder<'a> {
                 id: _,
             } => {
                 let ty = self.ty_of(e).ok();
+                if let Some(case) = ty.as_ref().and_then(|t| self.case_in(t, name)) {
+                    return self.case_literal(
+                        name,
+                        case,
+                        fields,
+                        ty.expect("it has a case").into_owned(),
+                        *line,
+                        out,
+                    );
+                }
                 let mut vs = Vec::new();
                 for (f, a) in fields {
                     let fty = ty.as_ref().and_then(|t| self.field_ty(t, f, *line).ok());
@@ -8096,6 +8549,9 @@ impl<'a> Builder<'a> {
                 let ty = self.ty_of(e)?.into_owned();
                 let sty = self.ty_of(scrutinee)?;
                 let rt = vyrn_frontend::types::resolve(&sty, self.proto.types());
+                if rt.is_scalar() {
+                    return self.match_literals(e, None, out);
+                }
                 let mid = e.id();
                 let res = self.temp(ty.clone(), *line);
                 let (sv, consuming) = self.scrutinee(scrutinee, mid, Takes::of(e), out)?;
@@ -9020,6 +9476,23 @@ impl<'a> Builder<'a> {
             Some(ps) => ps.get(k).map(|p| &p.ty),
             None => payload.get(k),
         };
+        // A union parameter a member crosses into, at the call's instance: the
+        // case holds the payload types the arguments solved.
+        let at_call: &[(String, Bound)] = match &method {
+            Some((.., solved)) => solved,
+            None => dest
+                .and_then(|d| self.solved.get(&d.id()))
+                .map_or(&[], Vec::as_slice),
+        };
+        let union_ty = |b: &Self, v: &Val, k: usize| {
+            let (Val::Name(n), Some(to)) = (v, param_ty(k)) else {
+                return None;
+            };
+            b.crosses(&b.body.names[n.index()].ty, to).then(|| {
+                let solved: HashMap<String, Bound> = at_call.iter().cloned().collect();
+                vyrn_frontend::types::substitute(to, &solved)
+            })
+        };
         let mut targets = Vec::new();
         // A lambda target's captures and a stored value follow the call's own
         // arguments, where [`specialize`] puts a forwarded target's.
@@ -9080,7 +9553,8 @@ impl<'a> Builder<'a> {
                     self.take_place(a, out)?
                 } else {
                     let v = self.val(a, out)?;
-                    match param_ty(k) {
+                    let union = union_ty(self, &v, k);
+                    match union.as_ref().or(param_ty(k)) {
                         Some(t) => self.fit(v, Some(t), line, out)?,
                         None => {
                             let slot = self.builtin_slot(name, args, k, &v);
@@ -10990,16 +11464,14 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                 .collect();
             let built = (states.iter().filter(|s| s.built().is_some())).zip(top);
             let served = (states.iter().filter(|s| s.answered().is_some())).zip(served_at);
-            let mut reached = Vec::new();
-            for (s, at) in built.chain(served) {
-                match s.job {
+            let reached = (built.chain(served))
+                .filter_map(|(s, at)| match s.job {
                     Job::Inst(inst) if !inst.func.is_gen => {
-                        let e = reach.effects[*at];
-                        crate::effects::join_reach(&mut reached, &inst.func.module, e);
+                        crate::effects::carrying(s.job.id(), &inst.func.module, reach.effects[*at])
                     }
-                    _ => {}
-                }
-            }
+                    _ => None,
+                })
+                .collect();
             // Each function a clause calls whose row does more than allocate
             // and trap.
             let built = (states.iter().filter(|s| s.built().is_some())).zip(top);

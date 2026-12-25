@@ -532,6 +532,88 @@ import { print } from \"std/io\"\nimport { assertEq } from \"std/assert\"\n";
         assert!(!e.contains('$'), "{e}");
     }
 
+    /// `a` and `b` each declare records `Dup`, `Nil` and `Tag`, and a union of
+    /// the first two.
+    const RECORDS: [(&str, &str); 2] = [
+        (
+            "a.vyrn",
+            "export type Dup = { export n: Int64 } \
+             export type Nil = {} \
+             export type Tag = { export kind: \"a\", export n: Int64 } \
+             export type Own = Dup | Nil \
+             export fn mk() -> Own { return Dup { n: 9 } } \
+             export fn size(o: Own) -> Int64 { return match o { Dup(n) => n, Nil => 0 } }",
+        ),
+        (
+            "b.vyrn",
+            "export type Dup = { export s: String } \
+             export type Nil = {} \
+             export type Tag = { export kind: \"b\", export s: String } \
+             export type Other = Dup | Nil",
+        ),
+    ];
+
+    #[test]
+    fn a_union_of_records_two_modules_name_alike_matches_and_encodes_as_written() {
+        // `Dup` links apart in one of the modules, and each `match` still names it.
+        let root = "import { mk, size } from \"./a\" \n\
+                    import { Dup, Nil } from \"./FROM\" \n\
+                    import { Other } from \"./b\" \n\
+                    type U = Dup | Nil \n\
+                    fn len(u: U) -> Int64 { \
+                        return match u { Dup(x) => toJson(x).byteLength, Nil => 0 } } \n\
+                    fn wire(u: U) -> String { return toJson(u) } \n\
+                    fn back(s: String) -> Int64 { \
+                        return match fromJson<U>(s) { Valid(u) => len(u), Invalid(i) => 90 } } \n\
+                    fn main() -> Int64 { \
+                        let text = wire(Dup { FIELD }) \n\
+                        if text.startsWith(\"{\\\"Dup\\\":{\") == false { return 91 } \n\
+                        let doc = jsonSchema<U>() \n\
+                        if doc.contains(\"$defs/Dup\\\"\") == false { return 92 } \n\
+                        if doc.contains(\"__from\") { return 93 } \n\
+                        return size(mk()) + back(text) + back(\"\\\"Nil\\\"\") }";
+        for (from, field, want) in [("a", "n: 7", 10), ("b", "s: \"seven\"", 16)] {
+            let root = root.replace("FROM", from).replace("FIELD", field);
+            assert_eq!(run_multi(&root, &RECORDS), Ok(want), "{from}");
+        }
+        // The other module's `Dup` is no member, and the sentence says whose is.
+        let root = "import { mk } from \"./a\" \n\
+                    import { Dup, Nil } from \"./b\" \n\
+                    fn main() -> Int64 { return match mk() { Dup(n) => 1, Nil => 0 } }";
+        let e = run_multi(root, &RECORDS).unwrap_err();
+        assert!(e.contains("import { Dup as .. } from \"./a\""), "{e}");
+    }
+
+    #[test]
+    fn a_union_holds_two_records_of_one_name() {
+        let head = "import * as a from \"./a\" \n import * as b from \"./b\" \n";
+        // A field tells the two apart on the wire, and the namespace in a pattern,
+        // nested or not.
+        let root = format!(
+            "{head} type U = a.Tag | b.Tag \n\
+             fn size(u: U) -> Int64 {{ \
+                 return match u {{ a.Tag(n) => n, b.Tag(s) => s.byteLength }} }} \n\
+             fn deep(o: Option<U>) -> Int64 {{ return match o {{ \
+                 Some(a.Tag(n)) => n, Some(b.Tag(s)) => s.byteLength * 10, None => 0 }} }} \n\
+             fn back(s: String) -> Int64 {{ \
+                 return match fromJson<U>(s) {{ Valid(u) => size(u), Invalid(i) => 90 }} }} \n\
+             fn main() -> Int64 {{ let u: U = b.Tag {{ kind: \"b\", s: \"xy\" }} \n\
+                 let doc = jsonSchema<U>() \n\
+                 if doc.contains(\"$defs/Tag_2\") == false {{ return 91 }} \n\
+                 return size(a.Tag {{ kind: \"a\", n: 4 }}) + back(toJson(u)) \
+                     + deep(Some(b.Tag {{ kind: \"b\", s: \"xy\" }})) }}"
+        );
+        assert_eq!(run_multi(&root, &RECORDS), Ok(26));
+        // With no such field both would be `{{\"Dup\":..}}`, so neither has a wire form.
+        let root = format!(
+            "{head} type U = a.Dup | b.Dup \n\
+             fn wire(u: U) -> String {{ return toJson(u) }} \n\
+             fn main() -> Int64 {{ return 0 }}"
+        );
+        let e = run_multi(&root, &RECORDS).unwrap_err();
+        assert!(e.contains("cannot encode"), "{e}");
+    }
+
     #[test]
     fn a_namespace_call_is_not_a_bare_use_of_an_aliased_original() {
         // An aliased import hides the original name. `bt.routes()` is not a use of it: it

@@ -9,10 +9,12 @@
 /// `readFile`+`fromJson` dance and let us keep logging a corrupt file distinctly
 /// from an absent one.
 import { StoreFile } from "../shared/wire/paste"
+import { createDir } from "std/fs"
 import { loadFile, writeAtomic } from "std/storage"
 
 /// The store file, relative to the process cwd (examples/bin/ under vyrn dev).
-let path = "data/pastes.json"
+let dir = "data"
+let path = dir + "/pastes.json"
 
 /// Load the store at startup. A missing file starts empty silently; a corrupt one
 /// starts empty WITH a warning; a good one loads — never a crash.
@@ -39,6 +41,13 @@ fn warnEmpty() -> StoreFile {
 /// never leave a torn file. Best-effort: a failed write is logged and serving
 /// continues from memory (the on-disk store is left untouched).
 export fn saveStore(s: StoreFile) -> Bool {
+    return match createDir(dir) {
+        Ok(_) => writeStore(s),
+        Err(why) => logFail(why),
+    }
+}
+
+fn writeStore(s: StoreFile) -> Bool {
     return match writeAtomic(path, toJson(s)) {
         Ok(done) => done,
         Err(why) => logFail(why),

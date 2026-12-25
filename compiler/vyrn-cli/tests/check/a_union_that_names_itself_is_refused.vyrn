@@ -1,0 +1,22 @@
+// A union's members are types written before it: one that reaches itself, straight
+// or through another union, has no list of members.
+
+type Alpha = { x: Int64 }
+
+type Beta = { y: Int64 }
+
+type Loop = Loop | Alpha
+
+type Ping = Pong | Alpha
+
+type Pong = Ping | Beta
+
+fn same(l: Loop) -> Loop {
+    return l
+}
+
+fn main() -> Int64 {
+    let looped = same(Alpha(1))
+    let ping: Ping = Alpha(2)
+    return 0
+}

@@ -149,6 +149,7 @@ fn failure(decl: &TypeDecl, line: usize) -> Stmt {
 fn refinement(name: String, base: Type, predicate: Option<Expr>, members: Vec<Type>) -> TypeDecl {
     TypeDecl {
         proved: false,
+        written: None,
         name,
         exported: false,
         export_to: Vec::new(),
@@ -197,6 +198,158 @@ fn union_decl(name: String, members: Vec<Type>, types: &dyn Decls) -> TypeDecl {
         });
     let base = crate::types::resolve(&members[0], types);
     refinement(name, base, predicate, members)
+}
+
+crate::body_scope_descent!(RecordVisit, record_block, record_stmt, record_expr, mut);
+
+/// Rewrites each construction of a declared record to its [`Expr::StructLit`]
+/// at each site the visitor reaches.
+struct RecordForms<'a> {
+    /// Each declared record and each declared literal type, by name.
+    decls: HashMap<&'a str, &'a Type>,
+    fresh: Numbering,
+}
+
+impl<'a> RecordForms<'a> {
+    /// The fields of the declared record `name`, in order.
+    fn fields(&self, name: &str) -> Option<&'a [crate::ast::Field]> {
+        match self.decls.get(name)? {
+            Type::Record(fs) => Some(fs),
+            _ => None,
+        }
+    }
+
+    /// The literal the field `f`'s type is: such a field has one value, so a
+    /// construction leaves it out.
+    fn literal(&self, f: &'a crate::ast::Field) -> Option<&'a Literal> {
+        match &f.ty {
+            Type::Literal(l) => Some(&**l),
+            Type::Named(n) => match self.decls.get(n.as_str())? {
+                Type::Literal(l) => Some(&**l),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    fn function(&mut self, f: &mut Function) {
+        let mut locals = (f.params.iter())
+            .filter(|p| self.shadows(p.name.as_str()))
+            .map(|p| p.name.to_string())
+            .collect();
+        if let Some(b) = f.body.written_mut() {
+            record_block(b, &mut locals, self);
+        }
+    }
+}
+
+impl RecordVisit for RecordForms<'_> {
+    fn shadows(&self, name: &str) -> bool {
+        self.fields(name).is_some()
+    }
+
+    fn expr(&mut self, e: &mut Expr, locals: &HashSet<String>) -> bool {
+        let name = match e {
+            Expr::Call {
+                form: crate::ast::CallForm::Plain,
+                mark: crate::ast::Mark::Plain,
+                name,
+                type_args,
+                ..
+            } if type_args.is_empty() => name,
+            Expr::Var { name, .. } | Expr::StructLit { name, .. } => name,
+            _ => return true,
+        };
+        let Some(shape) = self.fields(name).filter(|_| !locals.contains(name)) else {
+            return true;
+        };
+        let open = || shape.iter().filter(|f| self.literal(f).is_none());
+        let fits = match e {
+            Expr::Call { args, .. } => args.len() == open().count(),
+            Expr::Var { .. } => open().next().is_none(),
+            _ => true,
+        };
+        if !fits {
+            return true;
+        }
+        let (id, name, line, mut fields) = match std::mem::replace(e, Expr::int(0)) {
+            Expr::Call {
+                id,
+                name,
+                args,
+                line,
+                ..
+            } => {
+                let names = open().map(|f| f.name.clone());
+                (id, name, line, names.zip(args).collect())
+            }
+            Expr::Var { id, name, line } => (id, name, line, Vec::new()),
+            Expr::StructLit {
+                id,
+                name,
+                fields,
+                line,
+            } => (id, name, line, fields),
+            _ => unreachable!("matched above"),
+        };
+        for f in shape {
+            let given = fields.iter().any(|(g, _)| *g == f.name);
+            if let Some(l) = self.literal(f).filter(|_| !given) {
+                let mut value = l.expr();
+                self.fresh.expr(&mut value);
+                fields.push((f.name.clone(), value));
+            }
+        }
+        *e = Expr::StructLit {
+            id,
+            name,
+            fields,
+            line,
+        };
+        true
+    }
+}
+
+/// Writes each record built by position, `Some(n)` for `type Some<T> = { value:
+/// T }`, and each record built by its name alone, `None` for `type None = {}`,
+/// as the literal it stands for, and fills in each field whose type is a
+/// literal. A call whose count of values is another stays for the checker to
+/// refuse.
+fn record_forms(program: &mut Program) {
+    // The rules are taken out, so the pass rewrites them and reads the types.
+    let mut decls = std::mem::take(&mut program.type_decls);
+    let mut rules: Vec<_> = decls.iter_mut().map(|d| d.predicate.take()).collect();
+    let mut named = HashMap::with_capacity(decls.len());
+    for (d, rule) in decls.iter().zip(&rules) {
+        if matches!(
+            (&d.base, rule),
+            (Type::Record(_), _) | (Type::Literal(_), None)
+        ) {
+            named.insert(d.name.as_str(), &d.base);
+        }
+    }
+    let mut forms = RecordForms {
+        decls: named,
+        fresh: Numbering::unit(program.units),
+    };
+    program.functions.iter_mut().for_each(|f| forms.function(f));
+    for imp in &mut program.impls {
+        let bodies = imp.methods.iter_mut().chain(imp.places.iter_mut());
+        bodies.for_each(|f| forms.function(f));
+    }
+    let blocks = program.tests.iter_mut().map(|t| &mut t.body);
+    for b in blocks.chain(program.benches.iter_mut().map(|b| &mut b.body)) {
+        record_block(b, &mut HashSet::new(), &mut forms);
+    }
+    let bare = program.globals.iter_mut().map(|g| &mut g.init);
+    for e in bare.chain(rules.iter_mut().flatten()) {
+        record_expr(e, &HashSet::new(), &mut forms);
+    }
+    for (d, rule) in decls.iter_mut().zip(rules) {
+        d.predicate = rule;
+    }
+    program.type_decls = decls;
+    program.units += 1;
 }
 
 /// Makes each literal type and each union `program` writes a validated type
@@ -264,6 +417,10 @@ pub fn name_unions(program: &mut Program) {
         .filter(|d| d.predicate.is_none())
     {
         let Type::Union(ms) = &d.base else { continue };
+        // A union of records stays one: its members are its cases.
+        if crate::types::cases(&d.base, &types).is_some() {
+            continue;
+        }
         match canonical(ms) {
             Some(Type::Union(ms)) if ms.len() > 1 => {
                 let u = number(union_decl(d.name.clone(), ms, &types));
@@ -276,8 +433,8 @@ pub fn name_unions(program: &mut Program) {
     }
     let mut made: Vec<TypeDecl> = Vec::new();
     each_written_type(program, &mut |t, _| {
-        let Some(u) = (match t {
-            Type::Union(ms) => canonical(ms),
+        let Some(u) = (match &*t {
+            Type::Union(ms) if crate::types::cases(t, &types).is_none() => canonical(ms),
             _ => None,
         }) else {
             return;
@@ -501,7 +658,8 @@ fn applied(t: &mut Type, named: &HashSet<String>) {
 }
 
 /// Runs the rewrites the checker reads the written program through, in
-/// order: kinds, module constants, defaults, value types, then unions.
+/// order: kinds, module constants, defaults, value types, records by position,
+/// then unions.
 /// Returns the value types it refuses, by line, which the check reports
 /// before its own.
 pub fn before_check(program: &mut Program) -> Vec<crate::diagnostics::Diagnostic> {
@@ -511,6 +669,7 @@ pub fn before_check(program: &mut Program) -> Vec<crate::diagnostics::Diagnostic
     fill_defaults(program);
     value_ctors(program);
     let refused = erase_values(program);
+    record_forms(program);
     name_unions(program);
     measures(program);
     derive_members(program);
@@ -557,10 +716,16 @@ fn derive_members(program: &mut Program) {
         let Some(td) = program.type_decls.iter().find(|d| d.name == *key) else {
             continue;
         };
+        let types = matches!(td.base, Type::Union(_)).then(|| crate::types::decl_map(program));
+        let sum = types.as_ref().and_then(|types| {
+            let ms = crate::types::written_cases(&td.base, types)?;
+            Some(crate::types::sum_of_cases(&ms, types))
+        });
+        let base = sum.as_ref().unwrap_or(&td.base);
         let members: Option<Vec<Function>> = (decl.methods.iter())
             .map(|sig| {
                 let d = derives.iter().find(|d| d.member == sig.name)?;
-                derived_member(imp, &decl.assoc, sig, d, td)
+                derived_member(imp, &decl.assoc, sig, d, &td.name, base)
             })
             .collect();
         let Some(members) = members else { continue };
@@ -598,13 +763,14 @@ fn derive_members(program: &mut Program) {
     }
 }
 
-/// The member `sig` of `imp` that `d` derives over the type `td` declares.
+/// The member `sig` of `imp` that `d` derives over the type `name` of `base`.
 fn derived_member(
     imp: &ImplBlock,
     assoc: &[(String, Option<Type>)],
     sig: &crate::ast::MethodSig,
     d: &crate::ast::Derive,
-    td: &TypeDecl,
+    name: &str,
+    base: &Type,
 ) -> Option<Function> {
     let recv = sig.recv.as_ref()?;
     let line = imp.line;
@@ -734,9 +900,9 @@ fn derived_member(
     };
     let this = || Expr::var("self", line);
     let that = |o: &str| Expr::var(o, line);
-    let body = match &td.base {
+    let body = match base {
         Type::Record(fields) => fold(
-            &td.name,
+            name,
             0,
             (fields.iter())
                 .map(|f| {

@@ -1,0 +1,39 @@
+// A record is built by position, one with no fields by its name alone, and a
+// field whose type is one literal is left out.
+import { print } from "std/io"
+
+type Point = { x: Int64, y: Int64 }
+type Boxed<T> = { value: T }
+type Empty = {}
+type Circle = { kind: "circle", r: Int64 }
+type Odd = { n: Int64 } where n % 2 == 1
+
+let origin = Point(0, 0)
+
+fn swap(p: Point) -> Point {
+    return Point(p.y, p.x)
+}
+
+fn empty() -> Empty {
+    return Empty
+}
+
+// A name the body binds hides the type of that name.
+fn hidden(Empty: Int64) -> Int64 {
+    return Empty + 1
+}
+
+fn main() -> Int64 {
+    let p = swap(Point(1, 2))
+    print("\{p.x} \{p.y} \{origin.x}")
+    let points = [Point(3, 4), Point { x: 5, y: 6 }]
+    print(points[0].y + points[1].x)
+    print(Boxed("boxed").value)
+    let c = Circle(4)
+    let d = Circle { r: 5 }
+    print("\{c.kind} \{c.r} \{d.kind} \{d.r}")
+    print(Odd(7).n)
+    let e = empty()
+    print(hidden(1))
+    return 0
+}

@@ -1,0 +1,7 @@
+type Circle = { r: Int64 }
+type User = { age: Int64 }
+
+fn main() -> Int64 {
+    let x = if 1 < 2 { Circle(1) } else { User(2) }
+    return 0
+}

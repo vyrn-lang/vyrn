@@ -1,0 +1,19 @@
+type Circle = { kind: "circle", r: Int64 }
+type Square = { kind: "square", side: Int64 }
+type Empty = {}
+type Shape = Circle | Square | Empty
+
+fn area(s: Option<Shape>) -> Int64 {
+    return match s {
+        Some(Circle(n) | Square(n)) => n * n,
+        Some(Empty) | None => 0,
+    }
+}
+
+fn pair(s: Result<Shape, Shape>) -> Int64 {
+    return match s {
+        Ok(Circle(n)) | Err(Circle(n)) => n,
+        Ok(Square(_)) => 1,
+        Err(Square(_) | Empty) => 2,
+    }
+}

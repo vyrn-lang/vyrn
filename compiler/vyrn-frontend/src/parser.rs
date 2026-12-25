@@ -2291,6 +2291,7 @@ impl<'a> Build<'a> {
                     .expect("collected predicate names an existing field");
                 decls.push(TypeDecl {
                     proved: false,
+                    written: None,
                     exported: false,
                     export_to: Vec::new(),
                     module: None,
@@ -2312,6 +2313,7 @@ impl<'a> Build<'a> {
             0,
             TypeDecl {
                 proved: false,
+                written: None,
                 name,
                 exported: false,
                 export_to: Vec::new(),
@@ -4339,8 +4341,20 @@ impl<'a> Build<'a> {
     }
 
     fn pat_atom(&mut self) -> Written {
-        let at = Id::started(self.binder_pos());
+        let (line, col) = self.binder_pos();
+        let at = Id::started((line, col));
+        if let Some(l) = self.literal() {
+            return Written::Nested(Pat::Literal(l, at));
+        }
         let mut name = self.ident();
+        if name == "_" {
+            return Written::Nested(Pat::Bind(Binder {
+                name,
+                line,
+                col,
+                id: at,
+            }));
+        }
         while self.eat(&Tok::Dot) {
             name = format!("{name}.{}", self.ident());
         }

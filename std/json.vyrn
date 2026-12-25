@@ -448,30 +448,12 @@ gen fn jsonEncoder(t: TypeArg, i: Int64) -> Name {
 gen fn jsonEncoderBody(t: TypeArg, i: Int64) -> Code {
     let n = t.nodes[i].shape
     // A `where` type or a union encodes as its base.
-    if n.kind == "where" || n.kind == "union" {
+    if n.kind == "where" || n.kind == "union" || n.kind == "literal" {
         return jsonEncoderBody(t, n.args[0])
     }
     if n.kind == "record" {
-        let mut fields = vyrn""
-        for m in n.members {
-            let f = t.nodes[m.args[0]].shape
-            let field = name(m.name)
-            // A `None` field is omitted; `push` returns the array.
-            if f.kind == "option" {
-                fields = fields + vyrn"""
-                    fs = match v.\{field} { Some(x) => fs.push(VyrnRt_JsonField { key: \{m.name}, value: \{jsonEncoder(t, f.args[0])}(x) }), None => fs }
-
-                    """
-            } else {
-                fields = fields + vyrn"""
-                    fs.push(VyrnRt_JsonField { key: \{m.name}, value: \{jsonEncoder(t, m.args[0])}(v.\{field}) })
-
-                    """
-            }
-        }
         return vyrn"""
-            let mut fs: Array<VyrnRt_JsonField> = []
-            \{fields}
+            \{jsonFields(t, n, false)}
             return VyrnRt_JObj(fs)
             """
     }
@@ -505,6 +487,15 @@ gen fn jsonEncoderBody(t: TypeArg, i: Int64) -> Code {
         }
         return vyrn"return match v { \{arms} }"
     }
+    if n.kind == "cases" {
+        let mut arms = vyrn""
+        let mut k = 0
+        for m in n.members {
+            arms = arms + jsonCase(t, m, t.nodes[i].ctors[k], n.predicate != "") + vyrn", "
+            k = k + 1
+        }
+        return vyrn"match v { \{arms} }"
+    }
     if n.kind == "Bool" {
         return vyrn"return VyrnRt_JBool(v)"
     }
@@ -513,6 +504,89 @@ gen fn jsonEncoderBody(t: TypeArg, i: Int64) -> Code {
         return vyrn"return VyrnRt_JStr(v.copy())"
     }
     return vyrn"return VyrnRt_JNum(v.toString())"
+}
+
+/// The node of the record the node `i` holds, below each `where` it declares.
+gen fn jsonRecordOf(t: TypeArg, i: Int64) -> Int64 {
+    let n = t.nodes[i].shape
+    return if n.kind == "where" { jsonRecordOf(t, n.args[0]) } else { i }
+}
+
+/// Pushes each field of the record `n` into a new `fs`: read off `v`, or where
+/// `n` is a union's member off the binders of its pattern, which binds no
+/// field with one value.
+gen fn jsonFields(t: TypeArg, n: TypeNode, bound: Bool) -> Code {
+    let mut fields = vyrn"""
+        let mut fs: Array<VyrnRt_JsonField> = []
+
+        """
+    let mut i = 0
+    for m in n.members {
+        let f = t.nodes[m.args[0]].shape
+        let fixed = bound && f.kind == "literal"
+        let at = if bound { vyrn"\{name("p" + i.toString())}" } else { vyrn"v.\{name(m.name)}" }
+        if fixed {
+            fields = fields + vyrn"""
+                fs.push(VyrnRt_JsonField { key: \{m.name}, value: \{jsonLiteral(t, f)} })
+
+                """
+        } else if f.kind == "option" {
+            // A `None` field is omitted; `push` returns the array.
+            fields = fields + vyrn"""
+                fs = match \{at} { Some(x) => fs.push(VyrnRt_JsonField { key: \{m.name}, value: \{jsonEncoder(t, f.args[0])}(x) }), None => fs }
+
+                """
+        } else {
+            fields = fields + vyrn"""
+                fs.push(VyrnRt_JsonField { key: \{m.name}, value: \{jsonEncoder(t, m.args[0])}(\{at}) })
+
+                """
+        }
+        if !fixed {
+            i = i + 1
+        }
+    }
+    return fields
+}
+
+/// The one value of a literal type, in wire form.
+gen fn jsonLiteral(t: TypeArg, n: TypeNode) -> Code {
+    let text = n.members[0].name
+    let base = t.nodes[n.args[0]].shape.kind
+    if base == "String" {
+        return vyrn"VyrnRt_JStr(\{text})"
+    }
+    if base == "Bool" {
+        return if text == "true" { vyrn"VyrnRt_JBool(true)" } else { vyrn"VyrnRt_JBool(false)" }
+    }
+    return vyrn"VyrnRt_JNum(\{text})"
+}
+
+/// One match arm for a member of a union of records: its record where a field
+/// tells the members apart (`flat`), else `{"Tag":{..}}`, and `"Tag"` for a
+/// record with no field. `tag` is the record as generated code names it.
+gen fn jsonCase(t: TypeArg, m: TypeMember, tag: Code, flat: Bool) -> Code {
+    let n = t.nodes[jsonRecordOf(t, m.args[0])].shape
+    if n.members.length == 0 {
+        return vyrn"\{tag} => { return VyrnRt_JStr(\{m.name}) }"
+    }
+    let mut binds = vyrn""
+    let mut i = 0
+    for f in n.members {
+        if t.nodes[f.args[0]].shape.kind != "literal" {
+            let sep = if i == 0 { vyrn"" } else { vyrn", " }
+            binds = binds + sep + vyrn"\{name("p" + i.toString())}"
+            i = i + 1
+        }
+    }
+    let pattern = if i == 0 { vyrn"\{tag}" } else { vyrn"\{tag}(\{binds})" }
+    let value = if flat { vyrn"VyrnRt_JObj(fs)" } else { vyrn"VyrnRt_JObj([VyrnRt_JsonField { key: \{m.name}, value: VyrnRt_JObj(fs) }])" }
+    return vyrn"""
+        \{pattern} => {
+            \{jsonFields(t, n, true)}
+            return \{value}
+        }
+        """
 }
 
 /// One match arm in wire form: a nullary variant is a bare string, one payload

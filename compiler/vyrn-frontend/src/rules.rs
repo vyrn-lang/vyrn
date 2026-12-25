@@ -486,7 +486,8 @@ rules! {
     EnumWhere {} "an enum type cannot have a `where` clause";
     EnumEmpty { name } "enum `{name}` has no variants";
     UnionMember { m }
-        "`{m}` cannot be a member of a union: each member is a scalar refinement type, or a union of them";
+        "`{m}` cannot be a member of this union: the members are declared records with different names, \
+        or scalar refinement types, or unions of them";
     UnionBases { a, ab, b, bb }
         "a union's members share one base, but `{a}` is over `{ab}` and `{b}` over `{bb}`";
     RecordWhere {} "a record type cannot have a `where` clause";
@@ -593,7 +594,8 @@ rules! {
         "`?` propagates a failure of `Unit`, which has no value to hand on, but \
         the function returns {ret}, whose failure carries one";
     MatchScrutinee { form, sty }
-        "`{form}` scrutinee must be an Option, Result, or enum, found {sty}";
+        "`{form}` reads an Option, a Result, an enum, an integer, a Bool or a String, found {sty}";
+    PatternLiteral { l, sty } "the literal {l} never matches a value of type {sty}";
     BlockArmAsValue {}
         "a `match` used as a value has single-expression arms; a block arm needs statement position";
     BlockArmOutsideFn {} "a block arm needs a function body around it";
@@ -604,6 +606,9 @@ rules! {
     VariantNotImported { vname, ty, module }
         "`{vname}` is a variant of `{ty}`, which this module does not import: \
         add `import {{ {ty} }} from \"{module}\"`";
+    MemberOfAnotherModule { vname, sty, module }
+        "the `{vname}` this module names is not the one {sty} holds, which \"{module}\" \
+        declares: name that one, `import {{ {vname} as .. }} from \"{module}\"`";
     PatternUnbound { name }
         "each side of `|` binds the same names: this one does not bind `{name}`, or the \
         first does not";
@@ -1774,4 +1779,8 @@ rules! {
     ShrinkNeedsArray { op, t } "`{op}` needs an `Array<T>`, found {t}";
     DuplicateArm { v } "duplicate `{v}` arm";
     MissingVariant { v } "`match` is missing variant `{v}`";
+    MissingLiteral { v } "`match` is missing `{v}`";
+    WildListed { v } "`_` cannot stand for a value that can be listed: write an arm for `{v}`";
+    MatchOpen { sty }
+        "the values of {sty} cannot be listed, so this `match` needs a last arm `_`";
 }

@@ -606,6 +606,16 @@ fn push_node(
                 ("enum", "", Vec::new(), vs.collect())
             }
         },
+        // A member carries its record, and nothing where it has no field.
+        Type::Union(_) if let Some(ms) = crate::types::written_cases(ty, types) => {
+            let carried = |m: &Type| match crate::types::record_fields(m, types) {
+                Some(fs) if fs.is_empty() => Vec::new(),
+                _ => vec![m.clone()],
+            };
+            let name = |m: &Type| crate::types::decl_name(m).unwrap_or_default().to_string();
+            let ms = ms.iter().map(|m| (name(m), carried(m)));
+            ("enum", "", Vec::new(), ms.collect())
+        }
         _ => ("other", "", Vec::new(), Vec::new()),
     };
     let at = nodes.len();
@@ -637,7 +647,7 @@ fn push_node(
     }
     let written = match kind {
         "record" => format!("{{ {} }}", spelled.join(", ")),
-        "enum" => format!("enum {{ {} }}", spelled.join(", ")),
+        "enum" if matches!(ty, Type::Enum(_)) => format!("enum {{ {} }}", spelled.join(", ")),
         _ => ty.to_string(),
     };
     let spelling = match &pred {
@@ -747,7 +757,11 @@ fn type_code(spelling: String) -> Expr {
 /// Spells a type as generated source, with `std/json`'s `$` names folded onto
 /// [`PH`].
 fn spell(ty: &Type) -> String {
-    ty.to_string().replace(crate::loader::RT_PREFIX, PH)
+    let text = ty.to_string();
+    match text.contains(crate::loader::RT_PREFIX) {
+        true => text.replace(crate::loader::RT_PREFIX, PH),
+        false => text,
+    }
 }
 
 /// Returns whether `ty`'s spelling holds a `lazy` the parser refuses: `lazy`
@@ -806,22 +820,26 @@ impl ArgWalk<'_> {
                 return Some(i);
             }
             self.rule(&node_name(&key), &decl.name);
+            let why = crate::trap::validation_of(&decl);
+            if let Some(l) = crate::types::only_value(ty, self.types) {
+                let text = match &l {
+                    crate::ast::Literal::Str(s) => s.clone(),
+                    l => l.to_string(),
+                };
+                let ms = vec![member(text, Vec::new())];
+                self.nodes[i] = type_node("literal", &key, ty, vec![base], ms, why);
+                return Some(i);
+            }
             let binds = crate::types::predicate_binds(&decl)
                 .into_iter()
                 .filter(|(_, _, field)| field.is_some())
                 .map(|(n, _, _)| member(n, Vec::new()))
                 .collect();
-            self.nodes[i] = type_node(
-                "where",
-                &key,
-                ty,
-                vec![base],
-                binds,
-                crate::trap::validation_of(&decl),
-            );
+            self.nodes[i] = type_node("where", &key, ty, vec![base], binds, why);
             return Some(i);
         }
         let scalar = |t: Type| (t.to_string(), Vec::new(), Vec::new());
+        let mut tagged = String::new();
         let (kind, args, mut members): (String, Vec<usize>, Vec<(String, Vec<usize>)>) =
             match crate::codec::wire(ty, self.types, false).ok()? {
                 Wire::Int => scalar(Type::Int),
@@ -863,21 +881,37 @@ impl ArgWalk<'_> {
                     }
                     ("enum".into(), Vec::new(), ms)
                 }
+                Wire::Cases(cs, tag) => {
+                    let mut ms = Vec::new();
+                    for c in cs {
+                        let name = crate::types::decl_name(&c)?.to_string();
+                        ms.push((name, vec![self.node(&c)?]));
+                    }
+                    tagged = tag.unwrap_or_default();
+                    ("cases".into(), Vec::new(), ms)
+                }
             };
         let mut ctors = Vec::new();
-        if kind == "enum" {
+        if matches!(&*kind, "enum" | "cases") {
             for (n, (linked, _)) in members.iter_mut().enumerate() {
+                let written = match self.types.get(linked).filter(|_| kind == "cases") {
+                    Some(d) => d.written(),
+                    None => crate::ast::written_variant(linked),
+                };
                 let mut spelled = linked.clone();
-                if linked.contains('$') {
-                    spelled = format!("{CTOR}{}_{n}", node_name(&key));
-                    let written = crate::ast::written_variant(linked).to_string();
-                    (self.folds).insert(spelled.clone(), std::mem::replace(linked, written));
+                if written != linked {
+                    let written = written.to_string();
+                    if linked.contains('$') {
+                        spelled = format!("{CTOR}{}_{n}", node_name(&key));
+                        self.folds.insert(spelled.clone(), linked.clone());
+                    }
+                    *linked = written;
                 }
                 ctors.push(type_code(spelled));
             }
         }
         let members = members.into_iter().map(|(n, ix)| member(n, ix)).collect();
-        let shape = type_shape(&kind, &key, ty, args, members, String::new());
+        let shape = type_shape(&kind, &key, ty, args, members, tagged);
         self.nodes[i] = arg_node(shape, spell(ty), ctors);
         Some(i)
     }
@@ -1069,6 +1103,7 @@ pub(crate) fn field_text<'a>(
     match synthetic_decl(&f.ty, decl) {
         Some(TypeDecl {
             proved: false,
+            written: None,
             base,
             predicate: Some(p),
             ..

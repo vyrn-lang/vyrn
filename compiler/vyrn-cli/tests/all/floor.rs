@@ -190,7 +190,7 @@ fn why_capability_names_the_artifact_and_every_chain() {
     let (code, text) = why(&["--capability", "sockets", "app"], &leak);
     assert_eq!(code, 2, "{text}");
     assert!(text.contains("unknown capability `sockets`"), "{text}");
-    assert!(text.contains("fs, stdin, args, extern"), "{text}");
+    assert!(text.contains("fs, stdin, args, env, extern"), "{text}");
 
     let (code, text) = why(&["--capability", "fs", "nope"], &leak);
     assert_eq!(code, 2, "{text}");
@@ -420,6 +420,34 @@ fn an_unreached_host_import_is_no_capability() {
         assert!(!out.status.success(), "{name}: {pass}");
         assert_eq!(judged, pass, "{name}: the judgment changed the refusal");
     }
+}
+
+/// A library module's function that no code of the artifact calls is not in the
+/// artifact, so a page may import a module that reads files only while it
+/// generates. One the page calls, through any number of library functions, is
+/// refused.
+#[test]
+fn a_library_function_nothing_calls_is_no_capability() {
+    const MANIFEST: &str = "{ \"name\": \"p\", \"artifacts\": { \
+         \"app\": { \"entry\": \"boot.vyrn\", \"target\": \"browser\" } } }\n";
+    let page = |body: &str| {
+        format!(
+            "import {{ exists, readFile }} from \"std/fs\"\nimport {{ print }} from \"std/io\"\n\n\
+             gen fn title() -> Code {{\n    \
+             let t = match readFile(\"a.txt\") {{ Ok(s) => s, Err(e) => e, }}\n    \
+             return vyrn\"x\"\n}}\n\n\
+             fn main() -> Int64 {{\n    print({body})\n    return 0\n}}\n"
+        )
+    };
+    let dir = scratch("libdead");
+    write(&dir, "vyrn.json", MANIFEST);
+    write(&dir, "boot.vyrn", &page("1"));
+    let (ok, err) = check(&dir.join("boot.vyrn"));
+    assert!(ok, "the page calls no function of std/fs:\n{err}");
+    write(&dir, "boot.vyrn", &page("exists(\"a.txt\")"));
+    let (ok, err) = check(&dir.join("boot.vyrn"));
+    assert!(!ok, "a page has no files:\n{err}");
+    assert!(err.contains("it reaches the filesystem"), "{err}");
 }
 
 /// The sink is a declaration and no effect set holds it, so the pass decides it
