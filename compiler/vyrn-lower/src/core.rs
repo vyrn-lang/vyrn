@@ -9896,7 +9896,7 @@ impl<'a> Builder<'a> {
                     match union.as_ref().or(param_ty(k)) {
                         Some(t) => self.fit(v, Some(t), line, out)?,
                         None => {
-                            let slot = self.builtin_slot(name, args, k);
+                            let slot = self.builtin_slot(name, args, k, &v);
                             self.fit(v, slot.as_ref(), line, out)?
                         }
                     }
@@ -9908,7 +9908,7 @@ impl<'a> Builder<'a> {
                 let ruled = |n: &Name, to: &&Type| {
                     let from = &self.body.names[n.index()].ty;
                     let decls = self.proto.types();
-                    !self.owns(from) && vyrn_frontend::validate::required(from, to, decls).is_some()
+                    vyrn_frontend::validate::required(from, to, decls).is_some() && !self.owns(from)
                 };
                 let to = match &v {
                     Val::Name(n) => param_ty(k).filter(|to| ruled(n, to)),
@@ -9984,10 +9984,24 @@ impl<'a> Builder<'a> {
 
     /// The type of the slot argument `k` of the builtin `name` fills, under
     /// the type arguments its receiver solves: `T` of `xs.push(v)` is the
-    /// element type of `xs`.
-    fn builtin_slot(&self, name: &str, args: &[Expr], k: usize) -> Option<Type> {
-        let sig = prelude::signature(name)?;
+    /// element type of `xs`. `None` where [`Builder::fit`] leaves `v` as it
+    /// is: a literal, or no record at a receiver whose type names no rule.
+    fn builtin_slot(&self, name: &str, args: &[Expr], k: usize, v: &Val) -> Option<Type> {
+        use vyrn_frontend::types::{record_fields, walk_type};
+        let Val::Name(n) = v else {
+            return None;
+        };
+        let decls = self.proto.types();
         let recv = self.ty_of(args.first()?).ok()?;
+        let mut ruled = false;
+        walk_type(&recv, &mut |t| {
+            ruled |= matches!(t, Type::Named(n)
+                if decls.get(n.as_str()).is_some_and(|d| d.predicate.is_some()));
+        });
+        if !ruled {
+            record_fields(&self.body.names[n.index()].ty, decls)?;
+        }
+        let sig = prelude::signature(name)?;
         let mut subst = HashMap::new();
         vyrn_frontend::types::solve_param(&sig.params.first()?.ty, &recv, &mut subst);
         Some(vyrn_frontend::types::substitute(
