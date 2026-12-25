@@ -1,0 +1,38 @@
+<script>
+import { Choice, NavLink, NavNode, Tab } from "std/components"
+
+fn node(label: String, href: String, current: Bool, children: consume Array<NavNode>) -> NavNode {
+    return NavNode { label: label.copy(), icon: None, href: href.copy(), current: current, open: current, children: children }
+}
+
+fn tree() -> Array<NavNode> {
+    return [
+        node("Guide", "/guide", true, [node("Install", "/install", true, [])]),
+        node("Reference", "/reference", false, [node("Types", "/types", false, [])]),
+        node("Blog", "/blog", false, []),
+    ]
+}
+</script>
+<template>
+<div>
+<section data-of="Breadcrumb"><Breadcrumb :trail='[NavLink { label: "Docs", href: "/docs" }]' current="Install"/></section>
+<section data-of="NavTree NavLabel"><nav aria-label="Site"><NavTree :nodes="tree()"/></nav></section>
+<section data-of="Toc"><Toc :links='[NavLink { label: "First", href: "#first" }, NavLink { label: "Second", href: "#second" }]'/></section>
+<section data-of="Pager"><Pager :prev='Some(NavLink { label: "Welcome", href: "/welcome" })' :next='Some(NavLink { label: "Usage", href: "/usage" })'/></section>
+<section data-of="Tabs TabPane">
+<Tabs label="Package manager" :tabs='[Tab { id: "npm", label: "npm" }, Tab { id: "bun", label: "Bun" }, Tab { id: "pnpm", label: "pnpm" }]'>
+<TabPane id="npm">npm install</TabPane><TabPane id="bun">bun install</TabPane><TabPane id="pnpm">pnpm install</TabPane>
+</Tabs>
+</section>
+<section data-of="Menu MenuItem"><Menu id="page-menu" label="Page"><MenuItem>Copy page</MenuItem><MenuItem href="#first">Open source</MenuItem><MenuItem>Copy link</MenuItem></Menu></section>
+<section data-of="Dialog DialogButton"><DialogButton dialog="terms">Read the terms</DialogButton><Dialog id="terms" label="Terms"><p>Be kind.</p></Dialog></section>
+<section data-of="Collapsible"><Collapsible label="Details" group="faq">Hidden text</Collapsible><Collapsible label="More" group="faq">Other text</Collapsible></section>
+<section data-of="RadioGroup"><RadioGroup label="Plan" name="plan" value="pro" :choices='[Choice { value: "free", label: "Free" }, Choice { value: "pro", label: "Pro" }]'/></section>
+<section data-of="CodeBlock CopyButton"><CodeBlock name="main.vyrn">let answer = 42</CodeBlock></section>
+<section data-of="ThemeButton"><ThemeButton/></section>
+<h2 id="first">First</h2><p class="tall">Text</p><h2 id="second">Second</h2><p class="tall">Text</p>
+</div>
+</template>
+<style>
+.tall { height: 100vh }
+</style>
