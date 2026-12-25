@@ -216,8 +216,9 @@ fn native_compile_flags(cmd: &mut Command, target: NativeTarget) {
 }
 
 /// The flags only the link step takes; clang warns about them on a compile.
-/// A module that sends requests adds [`TLS_SYSTEM_LIBS`]. A flag both lists
-/// name is passed once, at its first place: ld64 warns on a repeated library.
+/// A module that sends requests adds [`TLS_SYSTEM_LIBS`], and one that serves the
+/// sockets of Windows. A flag two lists name is passed once, at its first place:
+/// ld64 warns on a repeated library.
 ///
 /// - `-lm`: below SSE4.1 the vector roundings scalarize to `ceilf`/`floorf`/
 ///   `truncf`/`rintf`, in libm on Unix. Windows links them from the UCRT by
@@ -225,7 +226,7 @@ fn native_compile_flags(cmd: &mut Command, target: NativeTarget) {
 /// - `/STACK`: the run stack; see `trap::RUN_STACK_BYTES`.
 /// - `-lbcrypt`: `random_get` is `BCryptGenRandom`, as in
 ///   `vyrn-genwasm/src/wasi.rs`.
-fn native_link_flags(cmd: &mut Command, sends: bool) {
+fn native_link_flags(cmd: &mut Command, sends: bool, serves: bool) {
     let own = if cfg!(windows) {
         vec![
             format!("-Wl,/STACK:{}", vyrn_frontend::trap::RUN_STACK_BYTES),
@@ -238,8 +239,9 @@ fn native_link_flags(cmd: &mut Command, sends: bool) {
         .iter()
         .filter(|_| sends)
         .map(|f| f.to_string());
+    let sockets = (serves && cfg!(windows)).then(|| "-lws2_32".to_string());
     let mut flags: Vec<String> = Vec::new();
-    for f in own.into_iter().chain(tls) {
+    for f in own.into_iter().chain(tls).chain(sockets) {
         if !flags.contains(&f) {
             flags.push(f);
         }
@@ -6734,11 +6736,18 @@ fn build_wasm2c(
         native.runtime("wasm-rt-impl")?,
         native.runtime("wasm-rt-mem-impl")?,
     ];
-    // Only a module that sends requests links the client, so every other program links what
-    // it linked before `std/fetch` existed.
+    // Only a module that sends requests links the client, and only one that serves the
+    // server's sockets.
     let sends = vyrn_codegen::toolchain::sends_requests(&header);
+    let serves = vyrn_codegen::toolchain::serves(&header);
+    if sends || serves {
+        objs.push(native.host_part("ops", vyrn_codegen::toolchain::WASI_OPS_C)?);
+    }
     if sends {
         objs.extend(native.net(trusted_test_root()?.as_deref())?);
+    }
+    if serves {
+        objs.push(native.host_part("serve", vyrn_codegen::toolchain::WASI_SERVE_C)?);
     }
     let stage = vyrn_frontend::manifest::stage_beside(&out);
     let mut cmd = native.cc();
@@ -6749,7 +6758,7 @@ fn build_wasm2c(
         .arg("-o")
         .arg(&stage)
         .arg(&hdr_def);
-    native_link_flags(&mut cmd, sends);
+    native_link_flags(&mut cmd, sends, serves);
     let linked = match cmd.status() {
         Ok(s) if s.success() => Ok(()),
         Ok(s) => {

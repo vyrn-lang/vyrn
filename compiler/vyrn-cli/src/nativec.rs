@@ -169,6 +169,12 @@ impl Native {
         self.object(&name, &show_path(host_c), &[define])
     }
 
+    /// Returns the object of `text`, one of the host's own C sources, named by its hash.
+    pub fn host_part(&self, name: &str, text: &str) -> Result<PathBuf, ()> {
+        let stem = format!("{name}-{}", &sha256_hex(text.as_bytes())[..32]);
+        self.compiled(&stem, text, &[])
+    }
+
     /// Returns what a module that sends requests links beside its host: the client
     /// ([`vyrn_codegen::toolchain::WASI_NET_C`]), rustls-ffi's static library, and the
     /// roots' object. `extra` is a PEM certificate the roots end with: the test harness's
