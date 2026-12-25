@@ -5848,8 +5848,9 @@ impl Arrays<'_> {
     }
 
     /// Whether no slot holds anything of place `p`: module state, an opaque
-    /// name, an element of an array whose elements no slot holds (a view's,
-    /// a field's), and any part of such a place.
+    /// name, a field no slot holds ([`Arrays::no_slot`]), an element of an
+    /// array whose elements no slot holds (a view's, a field's), and any part
+    /// of such a place.
     fn unheld(&self, p: &Place) -> bool {
         match p {
             Place::Global(_) => true,
@@ -5867,8 +5868,20 @@ impl Arrays<'_> {
                         _ => false,
                     }
             }
-            Place::Field(q, _) | Place::Key(q, _) => self.unheld(q),
+            Place::Field(q, f) => self.unheld(q) || self.no_slot(q, f),
+            Place::Key(q, _) => self.unheld(q),
         }
+    }
+
+    /// Whether field `f` of the record `p` names is of a type whose slot no
+    /// row reads ([`part_window`]), a map or a float.
+    fn no_slot(&self, p: &Place, f: &str) -> bool {
+        let Some((r, prefix)) = path(p) else {
+            return false;
+        };
+        let name = format!("{prefix}{f}");
+        (self.slots.fields(r.index()))
+            .any(|(_, g)| g.name == name && part_window(&g.ty, MAX).is_none())
     }
 
     /// Each place of `args` a call modifies set to any value.

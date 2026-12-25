@@ -1337,14 +1337,18 @@ fn main() -> Int64 {{
     removable_in(&src, "at")
 }
 
-/// A record whose arrays hold words, records, strings and arrays.
+/// A record whose arrays hold words, records, strings and arrays, one of a
+/// type of its own name.
 const GROWN: &str = "type Item = { x: Int64, y: Int64 }
 
-type Bag = { words: Array<Int64>, items: Array<Item>, texts: Array<String>, rows: Array<Array<Int64>> }
+type Items = Array<Item>
+
+type Bag = { words: Array<Int64>, items: Array<Item>, named: Items, texts: Array<String>, rows: Array<Array<Int64>> }
 
 fn emit(b: modify Bag, v: Int64) {
     b.words.push(v)
     b.items.push(Item { x: v, y: v })
+    b.named.push(Item { x: v, y: v })
     b.texts.push(\"a\")
     b.rows.push([v])
 }
@@ -1361,7 +1365,7 @@ fn grown(b: modify Bag) -> Int64 {
 }
 
 fn main() -> Int64 {
-    let mut b = Bag { words: [], items: [], texts: [], rows: [] }
+    let mut b = Bag { words: [], items: [], named: [], texts: [], rows: [] }
     return grown(b)
 }
 ";
@@ -1374,11 +1378,18 @@ fn a_write_of_a_record_may_change_each_length_in_it() {
     for (field, elem) in [
         ("words", "7"),
         ("items", "Item { x: 7, y: 7 }"),
+        ("named", "Item { x: 7, y: 7 }"),
         ("texts", "\"b\""),
         ("rows", "[7]"),
     ] {
         let of = |row: &str| GROWN.replace("FIELD", field).replace("CALL", row);
-        assert!(removable_in(&of("let k = 0"), "grown"), "{field}: no write");
+        // The length of an array of a type of its own name reads as any value.
+        let exact = field != "named";
+        assert_eq!(
+            removable_in(&of("let k = 0"), "grown"),
+            exact,
+            "{field}: no write"
+        );
         for row in [
             "emit(b, 7)".to_string(),
             format!("b.{field}.push({elem})"),
@@ -1389,6 +1400,44 @@ fn a_write_of_a_record_may_change_each_length_in_it() {
             assert!(!removable_in(&of(&row), "grown"), "{field}: {row}");
         }
     }
+}
+
+/// A record with a map beside its arrays.
+const KEYED: &str =
+    "type Index = { ids: Map<String, Int64>, words: Array<Int64>, marks: Array<Bool> }
+
+fn enter(x: modify Index, key: consume String, v: Int64) -> Int64 {
+    let at = x.words.length
+    x.ids[key] = at
+    x.words.push(v)
+    x.marks.push(false)
+    return at
+}
+
+fn total(x: Index) -> Int64 {
+    let mut sum = 0
+    let mut i = 0
+    while i < x.words.length {
+        if x.marks[i] {
+            sum = sum + x.words[i]
+        }
+        i = i + 1
+    }
+    return sum
+}
+
+fn main() -> Int64 {
+    let mut x = Index { ids: [:], words: [], marks: [] }
+    enter(x, \"a\", 4)
+    return total(x)
+}
+";
+
+/// A store into a map that is a record's field changes no fact the proof
+/// holds: the body that makes it still shows the record's.
+#[test]
+fn a_store_into_a_map_in_a_record_keeps_the_records_facts() {
+    proves_whole(KEYED, "keyed.vyrn", &[("total", 2)]);
 }
 
 /// Each index is in range where nothing wraps, and one input makes it wrap out
