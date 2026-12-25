@@ -2458,6 +2458,109 @@ fn var_units(v: usize, out: &mut std::collections::BTreeSet<Unit>) {
     }
 }
 
+/// Atom `c` with each slot it reads as `f` gives it; `None` past `usize`.
+fn atom_moved(c: usize, f: &dyn Fn(usize) -> usize) -> Option<usize> {
+    if let Some((k, x, y)) = rel_parts(c) {
+        return rel_at(k, atom_moved(x, f)?, atom_moved(y, f)?);
+    }
+    match atomic(c) {
+        Atomic::Local(x) => Some(f(x)),
+        Atomic::Read { a, r: 1, j } => code(f(a), f(j), 1),
+        Atomic::Read { a, r, j } => code(f(a), j, r),
+    }
+}
+
+impl Poly {
+    fn moved(&self, f: &dyn Fn(usize) -> usize) -> Option<Poly> {
+        for c in self.ts.keys().flatten() {
+            atom_moved(*c, f)?;
+        }
+        self.rename(|c| atom_moved(c, f).unwrap_or(c))
+    }
+}
+
+impl Quant {
+    /// `self` with each slot as `f` gives it.
+    pub fn moved(&self, f: &dyn Fn(usize) -> usize) -> Option<Quant> {
+        let each = |ps: &[Poly]| ps.iter().map(|p| p.moved(f)).collect::<Option<_>>();
+        let k = match self.k {
+            Quant::NONE => Quant::NONE,
+            k => f(k),
+        };
+        let inner = self.inner.iter().map(|(j, p)| Some((f(*j), p.moved(f)?)));
+        Some(Quant {
+            any: self.any,
+            k,
+            lo: self.lo.moved(f)?,
+            hi: self.hi.moved(f)?,
+            inner: inner.collect::<Option<_>>()?,
+            body: each(&self.body)?,
+            guard: each(&self.guard)?,
+        })
+    }
+}
+
+fn ex_moved(e: &Ex, f: &dyn Fn(usize) -> usize) -> Ex {
+    let sub = |e: &Ex| Box::new(ex_moved(e, f));
+    let each = |xs: &[usize]| xs.iter().map(|x| f(*x)).collect();
+    match e {
+        Ex::Var(x) => Ex::Var(f(*x)),
+        Ex::Lit(i) => Ex::Lit(*i),
+        Ex::Len(a) => Ex::Len(f(*a)),
+        Ex::Get(a, i) => Ex::Get(f(*a), sub(i)),
+        Ex::Div(a, d) => Ex::Div(sub(a), *d),
+        Ex::Fit(lo, m, a) => Ex::Fit(*lo, *m, sub(a)),
+        Ex::Rel(k, a, b) => Ex::Rel(*k, sub(a), sub(b)),
+        Ex::Call(k, arrays, words) => Ex::Call(*k, each(arrays), each(words)),
+        Ex::Op(c, xs) => Ex::Op(*c, xs.iter().map(|x| ex_moved(x, f)).collect()),
+    }
+}
+
+/// `ps` with each slot as `f` gives it; `None` where an atom is past `usize`.
+pub fn polys_moved(ps: &[Poly], f: &dyn Fn(usize) -> usize) -> Option<Vec<Poly>> {
+    ps.iter().map(|p| p.moved(f)).collect()
+}
+
+/// `qs` with each slot as `f` gives it.
+pub fn quants_moved(qs: &[Quant], f: &dyn Fn(usize) -> usize) -> Option<Vec<Quant>> {
+    qs.iter().map(|q| q.moved(f)).collect()
+}
+
+/// `ss` with each slot as `f` gives it. `f` meets every slot `ss` names.
+pub fn moved(ss: &[Stmt], f: &dyn Fn(usize) -> usize) -> Option<Vec<Stmt>> {
+    let one = |s: &Stmt| {
+        Some(match s {
+            Stmt::Set(x, e) => Stmt::Set(f(*x), ex_moved(e, f)),
+            Stmt::Ite(c, a, b) => Stmt::Ite(ex_moved(c, f), moved(a, f)?, moved(b, f)?),
+            Stmt::Loop {
+                inv,
+                quants,
+                body,
+                line,
+                heads,
+                elems,
+            } => Stmt::Loop {
+                inv: polys_moved(inv, f)?,
+                quants: quants_moved(quants, f)?,
+                body: moved(body, f)?,
+                line: *line,
+                heads: polys_moved(heads, f)?,
+                elems: quants_moved(elems, f)?,
+            },
+            Stmt::Block(b) => Stmt::Block(moved(b, f)?),
+            Stmt::Ret(e) => Stmt::Ret(ex_moved(e, f)),
+            Stmt::Check(ps, r, at) => Stmt::Check(polys_moved(ps, f)?, r.clone(), *at),
+            Stmt::Store(a, i, v) => Stmt::Store(f(*a), ex_moved(i, f), ex_moved(v, f)),
+            Stmt::Push(a, v) => Stmt::Push(f(*a), ex_moved(v, f)),
+            Stmt::Pop(a) => Stmt::Pop(f(*a)),
+            Stmt::Forget(a) => Stmt::Forget(f(*a)),
+            Stmt::Assume(ps, qs) => Stmt::Assume(polys_moved(ps, f)?, quants_moved(qs, f)?),
+            Stmt::Brk | Stmt::Cont | Stmt::Trap => s.clone(),
+        })
+    };
+    ss.iter().map(one).collect()
+}
+
 /// What a slice ([`sliced`]) needs or cuts: a local or an array's length,
 /// by its slot, or the elements of an array, apart from its length.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

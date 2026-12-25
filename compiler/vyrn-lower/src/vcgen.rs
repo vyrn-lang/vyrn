@@ -633,8 +633,8 @@ fn answered(body: &Body, slots: &Slots, ss: &[Stmt], part: bool) -> (Found, Opti
     // Which locals hold a length guides the search, so it is a part of what
     // the answer rests on.
     let lengths: Vec<usize> = (0..body.names.len()).filter(|x| slots.length(*x)).collect();
-    let claim = format!("{:?}", (&said, &pre, &post, slots.r, &typing, lengths));
-    let found = answers::ask(&claim, part, |most| {
+    let claim = claim_of(&said, &pre, &post, slots.r, &typing, &lengths);
+    let found = answers::ask(&claim, part, body.file.as_deref(), |most| {
         match prove(body, slots, ss, &|_| Reach::Bounds, true, most) {
             Ok(()) => Found::Proved,
             Err(Short { capped: true, .. }) => Found::Capped,
@@ -650,6 +650,45 @@ fn answered(body: &Body, slots: &Slots, ss: &[Stmt], part: bool) -> (Found, Opti
         _ => None,
     };
     (found, row)
+}
+
+/// The claim that `ss` shows its goals and `post` of result `r` under `pre`,
+/// as [`answers::ask`] keys it: each slot by its rank among those the claim
+/// names, so what a claim names nothing of, a type argument's fields, leaves
+/// it the same. A typing or a length of a slot it does not name bounds
+/// nothing it says.
+fn claim_of(
+    ss: &[Stmt],
+    pre: &[Poly],
+    post: &[Quant],
+    r: usize,
+    typing: &Typing,
+    lengths: &[usize],
+) -> String {
+    let of = |f: &dyn Fn(usize) -> usize| {
+        let (pre, post) = (model::polys_moved(pre, f)?, model::quants_moved(post, f)?);
+        Some((model::moved(ss, f)?, pre, post, f(r)))
+    };
+    let named = std::cell::RefCell::new(std::collections::BTreeSet::new());
+    let all = of(&|x| {
+        named.borrow_mut().insert(x);
+        x
+    });
+    let named: Vec<usize> = named.into_inner().into_iter().collect();
+    let rank = |x: usize| named.binary_search(&x).ok();
+    // The rank of a slot is at most the slot, so no atom outgrows `usize`.
+    let said = all.and_then(|_| of(&|x| rank(x).unwrap_or(x)));
+    let wins = |ws: &[(usize, (i128, i128))]| -> Vec<_> {
+        ws.iter()
+            .filter_map(|(x, w)| Some((rank(*x)?, *w)))
+            .collect()
+    };
+    let long: Vec<_> = lengths.iter().filter_map(|x| rank(*x)).collect();
+    let typed = (wins(&typing.v), wins(&typing.a), &typing.o, &typing.t);
+    match said {
+        Some(said) => format!("{:?}", (said, typed, long)),
+        None => format!("{:?}", (ss, pre, post, r, typing, lengths)),
+    }
 }
 
 /// Takes what only a refusal reads out of `ss`, the row of each check and the

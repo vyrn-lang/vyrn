@@ -10,6 +10,49 @@ use vyrn_frontend::ast::FnId;
 
 use crate::common;
 
+/// For each generic function a module of `files` exports, the first program of
+/// `examples` that imports it and that `load` loads: a generic body is one only where a program
+/// calls it, and its claims name nothing of the type argument, so one program
+/// answers for every other.
+fn generic_uses<W>(
+    files: &[PathBuf],
+    examples: &Path,
+    load: impl Fn(&PathBuf) -> Option<W>,
+) -> Vec<W> {
+    let read = |p: &PathBuf| std::fs::read_to_string(p).unwrap_or_default();
+    let mut programs: Vec<PathBuf> = std::fs::read_dir(examples)
+        .expect("read examples")
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "vyrn"))
+        .collect();
+    programs.sort();
+    let imports: Vec<(&PathBuf, String)> = programs.iter().map(|p| (p, read(p))).collect();
+    let mut uses = std::collections::BTreeMap::new();
+    for file in files {
+        let module = file.file_stem().expect("a module").to_string_lossy();
+        let from = format!("}} from \"std/{module}\"");
+        let src = read(file);
+        let generic = src.lines().filter_map(|l| {
+            let name = l.strip_prefix("export fn ")?.split('(').next()?;
+            Some(name.split_once('<')?.0)
+        });
+        for name in generic {
+            let takes = |src: &str| {
+                let line = src.lines().find(|l| l.ends_with(&from));
+                line.and_then(|l| l.strip_prefix("import {")?.strip_suffix(&from))
+                    .is_some_and(|l| l.split(',').any(|n| n.trim() == name))
+            };
+            for (p, _) in imports.iter().filter(|(_, src)| takes(src)) {
+                if uses.entry(*p).or_insert_with(|| load(p)).is_some() {
+                    break;
+                }
+            }
+        }
+    }
+    uses.into_values().flatten().collect()
+}
+
 #[test]
 #[ignore = "proves every std module, minutes on four cores"]
 fn std_s_proofs_are_what_the_record_holds() {
@@ -33,18 +76,20 @@ fn std_s_proofs_are_what_the_record_holds() {
     let engine = vyrn_genwasm::engine();
     // A load runs generators, whose own proofs depend on what the generator
     // cache holds, so every module loads before the record starts.
-    let worlds: Vec<_> = (files.iter())
-        .filter_map(|path| {
-            let src = std::fs::read_to_string(path).expect("read a std module");
-            let at = slash(path);
-            let disk = &vyrn_frontend::loader::DiskResolver;
-            let loaded = vyrn_lower::load_warned(&src, &at, &opts, disk, Some(&*engine));
-            // `std/logic` is the kernel's own and loads as no root.
-            loaded.0.ok().map(|(_, world)| world)
-        })
-        .collect();
+    let load = |path: &PathBuf| {
+        let src = std::fs::read_to_string(path).expect("read a module");
+        let at = slash(path);
+        let disk = &vyrn_frontend::loader::DiskResolver;
+        let loaded = vyrn_lower::load_warned(&src, &at, &opts, disk, Some(&*engine));
+        loaded.0.ok().map(|(_, world)| world)
+    };
+    // `std/logic` is the kernel's own and loads as no root.
+    let worlds: Vec<_> = files.iter().filter_map(load).collect();
     assert!(worlds.len() + 1 >= files.len(), "every std module loads");
-    let text = vyrn_lower::answers::record(|| {
+    let programs = generic_uses(&files, &std.join("../examples"), load);
+    let sets = [worlds, programs];
+    let prove = |set: usize| {
+        let worlds = &sets[set];
         let next = AtomicUsize::new(0);
         let work = || {
             while let Some(world) = worlds.get(next.fetch_add(1, Ordering::Relaxed)) {
@@ -59,7 +104,8 @@ fn std_s_proofs_are_what_the_record_holds() {
                 deep.spawn_scoped(s, work).expect("a thread");
             }
         });
-    });
+    };
+    let text = vyrn_lower::answers::record(|| prove(0), &slash(&std), || prove(1));
     let file = std.join("proofs.lock");
     if common::pin_write() {
         std::fs::write(&file, &text).expect("write std/proofs.lock");

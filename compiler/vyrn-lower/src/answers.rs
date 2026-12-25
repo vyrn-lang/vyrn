@@ -13,7 +13,7 @@
 //! own directory, so neither another program's file nor another compiler's
 //! answer is one.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
@@ -43,6 +43,32 @@ static FOUND: Condvar = Condvar::new();
 /// Whether the process proves std's record ([`record`]).
 static RECORDS: AtomicBool = AtomicBool::new(false);
 
+/// What the record keeps of the claims asked while [`record`] runs.
+static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
+
+struct Kept {
+    keys: HashSet<String>,
+    /// std's directory, where the roots are programs that use std: only the
+    /// claims of a function a file there declares are std's.
+    std: Option<String>,
+}
+
+/// Whether the process records claim `key`, of a function of `file`.
+fn recorded(key: &str, file: Option<&str>) -> bool {
+    let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
+    let Some(kept) = kept.as_mut() else {
+        return false;
+    };
+    let ours = match &kept.std {
+        Some(dir) => file.is_some_and(|f| f.replace('\\', "/").starts_with(dir)),
+        None => true,
+    };
+    if ours {
+        kept.keys.insert(key.to_string());
+    }
+    ours
+}
+
 /// The most the searches of a build's proof may read: 97 in 100 of the proofs
 /// that close read less, and one that does not is given up in about a second.
 const BUILD: usize = 1 << 17;
@@ -50,8 +76,8 @@ const BUILD: usize = 1 << 17;
 /// The most the searches of a claim's proof may read. std's record is proved
 /// once for every build, so the proof of a whole body there may search as far
 /// as any; one of a `part` of the checks may not, as a body has many.
-pub(crate) fn most(part: bool) -> usize {
-    match RECORDS.load(Ordering::Relaxed) && !part {
+fn most(part: bool, recorded: bool) -> usize {
+    match recorded && !part {
         true => crate::bodyproof::WORK,
         false => BUILD,
     }
@@ -63,9 +89,17 @@ fn known() -> MutexGuard<'static, Option<HashMap<String, Option<Found>>>> {
 
 /// The answer to `claim`: a stored one, else what `prove` finds within
 /// [`most`], which it stores.
-pub(crate) fn ask(claim: &str, part: bool, prove: impl FnOnce(usize) -> Found) -> Found {
+///
+/// `from` is the file of the function the claim is of, `None` for the root's.
+pub(crate) fn ask(
+    claim: &str,
+    part: bool,
+    from: Option<&str>,
+    prove: impl FnOnce(usize) -> Found,
+) -> Found {
     let mut key = hash::sha256_hex_of(&[claim.as_bytes(), &[u8::from(part)]]);
     key.truncate(32);
+    let recorded = recorded(&key, from);
     let mut have = known();
     // Two bodies that claim the same ask once: the second waits for the first.
     while let Some(found) = have.as_ref().and_then(|k| k.get(&key)) {
@@ -83,7 +117,7 @@ pub(crate) fn ask(claim: &str, part: bool, prove: impl FnOnce(usize) -> Found) -
     let found = match (!records).then(stored).flatten() {
         Some(found) => found,
         None => {
-            let found = prove(most(part));
+            let found = prove(most(part, recorded));
             if disk {
                 let (file, body) = (file(&key), written(found));
                 let tag = loader::gen_cache_tag(&file, body.as_bytes());
@@ -112,14 +146,29 @@ impl Drop for Asking<'_> {
     }
 }
 
-/// Proves every claim `run` makes, reading no stored answer, and returns the
-/// record of them. For the process that writes or checks `std/proofs.lock`.
-pub fn record(run: impl FnOnce()) -> String {
+/// The record of std's claims, each proved with no stored answer read:
+/// those `modules` makes, over std's own modules, and those `uses` makes of
+/// the functions declared under the directory `std`, over programs that call
+/// its generic ones. For the process that writes or checks `std/proofs.lock`.
+pub fn record(modules: impl FnOnce(), std: &str, uses: impl FnOnce()) -> String {
+    let keep = |std, keys| {
+        *KEPT.lock().unwrap_or_else(PoisonError::into_inner) = Some(Kept { keys, std });
+    };
+    let take = || {
+        let kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner).take();
+        kept.map(|k| k.keys).unwrap_or_default()
+    };
     RECORDS.store(true, Ordering::Relaxed);
     known().take();
-    run();
+    keep(None, HashSet::new());
+    modules();
+    let own = take();
+    keep(Some(format!("{std}/")), own);
+    uses();
+    let keys = take();
     RECORDS.store(false, Ordering::Relaxed);
     let all: BTreeMap<String, Found> = (known().take().into_iter().flatten())
+        .filter(|(key, _)| keys.contains(key))
         .filter_map(|(key, found)| Some((key, found?)))
         .collect();
     let row = |(key, found): (String, Found)| format!("{key} {}\n", written(found));
