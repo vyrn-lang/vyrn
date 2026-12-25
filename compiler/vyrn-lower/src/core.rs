@@ -512,13 +512,16 @@ fn expr_kind(e: &Expr) -> &'static str {
     }
 }
 
+/// `v` as an argument its call takes.
+fn held(v: Val) -> (Arg, Capability) {
+    (Arg::Val(v), Capability::Consume)
+}
+
 /// The call that builds the case `name` of `to` over its stored fields.
-fn case_value(name: &str, vals: Vec<Val>, to: &Type) -> Rhs {
+fn case_value(name: &str, args: Vec<(Arg, Capability)>, to: &Type) -> Rhs {
     Rhs::Call {
         callee: name.into(),
-        args: (vals.into_iter())
-            .map(|v| (Arg::Val(v), Capability::Consume))
-            .collect(),
+        args,
         write_back: false,
         kind: Callee::Ctor,
         ret: Some(to.clone()),
@@ -2995,7 +2998,7 @@ impl<'a> Builder<'a> {
                     let binds: Vec<Name> = (v.payload.iter())
                         .map(|t| self.temp(t.clone(), line))
                         .collect();
-                    let vals = binds.iter().map(|b| Val::Name(*b)).collect();
+                    let vals = binds.iter().map(|b| held(Val::Name(*b))).collect();
                     let c = self.temp(to.clone(), line);
                     let body = vec![
                         St::Let(c, case_value(&v.name, vals, to)),
@@ -3050,7 +3053,7 @@ impl<'a> Builder<'a> {
                         false => Rhs::Read(place),
                     };
                     out.push(St::Let(x, read));
-                    vals.push(Val::Name(x));
+                    vals.push(held(Val::Name(x)));
                 }
                 let r = self.temp(to.clone(), line);
                 out.push(St::Let(r, case_value(name, vals, to)));
@@ -6845,45 +6848,48 @@ impl<'a> Builder<'a> {
         read || self.ty_of(e).is_ok_and(|t| !self.proto.owns_heap(&t))
     }
 
-    /// The fields the case `name` of the union of records `ty` stores, where
-    /// the checker typed a literal of the record as the union.
-    fn case_in(&self, ty: &Type, name: &str) -> Option<Vec<vyrn_frontend::ast::Field>> {
+    /// The types of the fields the case `name` of the union of records `ty`
+    /// stores, where the checker typed a literal of the record as the union.
+    fn case_in<'t>(&'t self, ty: &'t Type, name: &str) -> Option<Cow<'t, [Type]>> {
         let decls = self.proto.types();
         let own = vyrn_frontend::types::decl_name(ty) == Some(name);
         if own || !vyrn_frontend::types::is_union(ty, decls) {
             return None;
         }
-        let Type::Enum(vs) = &*vyrn_frontend::types::resolved(ty, decls) else {
-            return None;
-        };
-        let v = vs.iter().find(|v| v.name == name)?;
-        let of = Type::Named(name.into());
-        let mut fields = vyrn_frontend::types::case_fields(&of, decls);
-        for (f, t) in fields.iter_mut().zip(&v.payload) {
-            f.ty = t.clone();
+        match vyrn_frontend::types::resolved(ty, decls) {
+            Cow::Borrowed(Type::Enum(vs)) => {
+                Some(Cow::Borrowed(&vs.iter().find(|v| v.name == name)?.payload))
+            }
+            Cow::Owned(Type::Enum(vs)) => {
+                let v = vs.into_iter().find(|v| v.name == name)?;
+                Some(Cow::Owned(v.payload))
+            }
+            _ => None,
         }
-        Some(fields)
     }
 
-    /// The union value `name { field: .. }` builds in place: the fields in the
-    /// order they are written, stored in the order they are declared. A field
-    /// with one value holds nothing and does nothing.
+    /// The union value `name { field: .. }` builds in place, whose stored
+    /// fields have the types `case`: the fields in the order they are written,
+    /// stored in the order they are declared. A field with one value holds
+    /// nothing and does nothing.
     fn case_literal(
         &mut self,
         name: &str,
-        case: Vec<vyrn_frontend::ast::Field>,
+        case: &[Type],
         fields: &'a [(String, Expr)],
-        to: Type,
+        to: &Type,
         line: usize,
         out: &mut Vec<St>,
     ) -> Result<Rhs, Gap> {
-        let mut vals = vec![Val::Lit(Lit::Opaque(Opaque::Unbound)); case.len()];
+        let of = Type::Named(name.into());
+        let mut args = vec![held(Val::Lit(Lit::Opaque(Opaque::Unbound))); case.len()];
         for (f, a) in fields {
-            if let Some(k) = case.iter().position(|c| &c.name == f) {
-                vals[k] = self.proven_val(a, Some(&case[k].ty), line, out)?;
+            let at = vyrn_frontend::types::stored_at(&of, f, self.proto.types());
+            if let Some(k) = at {
+                args[k] = held(self.proven_val(a, Some(&case[k]), line, out)?);
             }
         }
-        Ok(case_value(name, vals, &to))
+        Ok(case_value(name, args, to))
     }
 
     /// Whether the program declares a callable of this name: a function, a
@@ -8712,15 +8718,11 @@ impl<'a> Builder<'a> {
                 id: _,
             } => {
                 let ty = self.ty_of(e).ok();
-                if let Some(case) = ty.as_ref().and_then(|t| self.case_in(t, name)) {
-                    return self.case_literal(
-                        name,
-                        case,
-                        fields,
-                        ty.expect("it has a case").into_owned(),
-                        *line,
-                        out,
-                    );
+                if let Some(to) = &ty {
+                    let case = self.case_in(to, name).map(Cow::into_owned);
+                    if let Some(case) = case {
+                        return self.case_literal(name, &case, fields, to, *line, out);
+                    }
                 }
                 let mut vs = Vec::new();
                 for (f, a) in fields {

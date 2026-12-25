@@ -2044,6 +2044,12 @@ pub fn written_params(ty: &Type) -> Option<Type> {
 pub trait Decls {
     fn decl(&self, name: &str) -> Option<&TypeDecl>;
 
+    /// The cases of the union of records that `d`, one of these declarations,
+    /// is, where the table holds them. Without them a reader builds its own.
+    fn joined<'a>(&'a self, d: &'a TypeDecl) -> Option<&'a Cases> {
+        d.sum.as_ref()
+    }
+
     /// A declaration `is` holds of.
     fn find_decl(&self, is: &dyn Fn(&TypeDecl) -> bool) -> Option<&TypeDecl>;
 
@@ -2091,6 +2097,10 @@ impl Decls for Index<'_> {
 impl<T: Decls + ?Sized> Decls for &T {
     fn decl(&self, name: &str) -> Option<&TypeDecl> {
         (**self).decl(name)
+    }
+
+    fn joined<'a>(&'a self, d: &'a TypeDecl) -> Option<&'a Cases> {
+        (**self).joined(d)
     }
 
     fn find_decl(&self, is: &dyn Fn(&TypeDecl) -> bool) -> Option<&TypeDecl> {
@@ -2230,12 +2240,21 @@ pub fn decl_map(p: &crate::ast::Program) -> HashMap<String, TypeDecl> {
     {
         let of = decl_index(&p.type_decls);
         for d in table.values_mut() {
-            d.sum = matches!(d.base, Type::Union(_))
-                .then(|| Some(sum_of_cases(&cases(&d.base, &of)?, &of)))
-                .flatten();
+            d.sum = joined_cases(d, &of);
         }
     }
     table
+}
+
+/// The cases of the union of records `d` declares, for a table to hold
+/// ([`Decls::joined`]).
+pub fn joined_cases(d: &TypeDecl, types: &dyn Decls) -> Option<Cases> {
+    if !matches!(d.base, Type::Union(_)) {
+        return None;
+    }
+    let members = cases(&d.base, types)?.into_owned();
+    let sum = sum_of_cases(&members, types);
+    Some(Cases { members, sum })
 }
 
 /// The [`Index`] of `decls`.
@@ -2295,11 +2314,15 @@ fn based(ty: &Type, types: &dyn Decls, wanted: impl Fn(&Type) -> bool) -> Option
     let Type::App(_, args) = ty else {
         return Some(d.base.clone());
     };
-    let solved: HashMap<String, Bound> = (d.type_params.iter())
+    Some(substitute(&d.base, &solved(d, args)))
+}
+
+/// The parameters of `d` at `args`.
+fn solved(d: &TypeDecl, args: &[Arg]) -> HashMap<String, Bound> {
+    (d.type_params.iter())
         .map(|tp| tp.name.clone())
         .zip(args.iter().cloned().map(Bound::from))
-        .collect();
-    Some(substitute(&d.base, &solved))
+        .collect()
 }
 
 /// The declaration `ty` names, at its type arguments: `List<Int64>` as a
@@ -2323,11 +2346,26 @@ pub fn instance<'a>(ty: &Type, types: &'a dyn Decls) -> Option<Cow<'a, TypeDecl>
 /// name. A union inside it gives its own members, and an alias the record it
 /// names. `None` for any other type, and where two members share a name,
 /// `Some<Int64> | Some<String>`, or one is no declared record.
-pub fn cases(ty: &Type, types: &dyn Decls) -> Option<Vec<Type>> {
+pub fn cases<'a>(ty: &'a Type, types: &'a dyn Decls) -> Option<Cow<'a, [Type]>> {
+    if let Some(d) = decl_name(ty).and_then(|n| types.decl(n)) {
+        if !matches!(d.base, Type::Union(_)) {
+            return None;
+        }
+        if let Some(c) = types.joined(d) {
+            return Some(match ty {
+                Type::App(_, args) => {
+                    let solved = solved(d, args);
+                    let at = |m: &Type| substitute(m, &solved);
+                    Cow::Owned(c.members.iter().map(at).collect())
+                }
+                _ => Cow::Borrowed(&c.members),
+            });
+        }
+    }
     let mut out = written_cases(ty, types)?;
     out.sort_by(|a, b| decl_name(a).cmp(&decl_name(b)));
     let distinct = (out.windows(2)).all(|w| decl_name(&w[0]) != decl_name(&w[1]));
-    distinct.then_some(out)
+    distinct.then_some(Cow::Owned(out))
 }
 
 /// [`cases`] in the order they are written, which a derived member counts
@@ -2425,7 +2463,9 @@ pub fn one_union<'t>(
 
 /// The member of the union `ty` that the declaration `name` is.
 pub fn case_named(ty: &Type, name: &str, types: &dyn Decls) -> Option<Type> {
-    (cases(ty, types)?.into_iter()).find(|m| decl_name(m) == Some(name))
+    (cases(ty, types)?.iter())
+        .find(|m| decl_name(m) == Some(name))
+        .cloned()
 }
 
 /// Whether `ty` is a literal type, whose one value a record need not store.
@@ -2477,6 +2517,14 @@ pub fn case_fields(m: &Type, types: &dyn Decls) -> Vec<Field> {
         .collect()
 }
 
+/// Where a value of the union member `m` stores its field `name` among
+/// [`case_fields`]; `None` where it has no such field or does not store it.
+pub fn stored_at(m: &Type, name: &str, types: &dyn Decls) -> Option<usize> {
+    (record_fields(m, types)?.iter())
+        .filter(|f| !one_value(&f.ty, types))
+        .position(|f| f.name == name)
+}
+
 /// Why a list of types forms no union ([`canonical_union`]).
 #[derive(Debug)]
 pub enum UnionFault {
@@ -2510,7 +2558,7 @@ pub fn canonical_union(ms: &[Type], types: &dyn Decls) -> Result<Type, UnionFaul
         Ok(())
     }
     if let Some(ms) = cases(&Type::Union(ms.to_vec()), types) {
-        return Ok(Type::Union(ms));
+        return Ok(Type::Union(ms.into_owned()));
     }
     let mut flattened = Vec::new();
     flat(ms, types, 0, &mut flattened)?;
@@ -2594,7 +2642,7 @@ fn joins_cases(
     let Some(ts) = ts else { return Some(false) };
     let fs = match fs {
         Some(fs) => fs,
-        None if width => vec![from.clone()],
+        None if width => Cow::Borrowed(std::slice::from_ref(from)),
         None => return Some(false),
     };
     let fits = |m: &Type| {
@@ -2982,8 +3030,10 @@ fn resolve_d<'a>(ty: &'a Type, types: &'a dyn Decls, depth: usize) -> Cow<'a, Ty
             ]))
         }
         Type::Named(n) => match types.decl(n) {
-            Some(TypeDecl { sum: Some(s), .. }) => Borrowed(s),
-            Some(d) => resolve_d(&d.base, types, depth + 1),
+            Some(d) => match types.joined(d) {
+                Some(c) => Borrowed(&c.sum),
+                None => resolve_d(&d.base, types, depth + 1),
+            },
             None => Owned(Type::Unit),
         },
         Type::Literal(l) => Owned(l.ty()),
@@ -2995,15 +3045,12 @@ fn resolve_d<'a>(ty: &'a Type, types: &'a dyn Decls, depth: usize) -> Cow<'a, Ty
         },
         Type::App(Head::Decl(name), args) => match types.decl(name) {
             Some(d) if d.type_params.len() == args.len() => {
-                let s: HashMap<String, Bound> = (d.type_params.iter())
-                    .map(|tp| tp.name.clone())
-                    .zip(args.iter().cloned().map(Bound::from))
-                    .collect();
+                let s = solved(d, args);
                 // A field of a literal type is stored by no case, and only an
                 // argument can make one of a parameter.
                 let stored = |a: &Arg| a.ty().is_none_or(|t| !one_value(t, types));
-                if let Some(sum) = d.sum.as_ref().filter(|_| args.iter().all(stored)) {
-                    return Owned(substitute(sum, &s));
+                if let Some(c) = types.joined(d).filter(|_| args.iter().all(stored)) {
+                    return Owned(substitute(&c.sum, &s));
                 }
                 let based = substitute(&d.base, &s);
                 Owned(resolve_d(&based, types, depth + 1).into_owned())

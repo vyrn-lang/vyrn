@@ -70,23 +70,26 @@ const ROOT: &str = "root";
 /// program would name std's declarations.
 const LOCAL: &str = "local";
 
-/// `program` as the logic reads it: a union of records is its sum, and a
-/// member's record the case, in the order the declaration writes them, so
-/// `Zero | Succ` is the inductive with `Zero` first. A program that declares no
-/// union is read as it is.
-fn summed(program: &Program) -> Cow<'_, Program> {
-    let union = |d: &ast::TypeDecl| matches!(d.base, ast::Type::Union(_));
-    if !program.type_decls.iter().any(union) {
-        return Cow::Borrowed(program);
-    }
-    let map = vyrn_frontend::types::decl_map(program);
-    let mut summed = program.clone();
-    for d in &mut summed.type_decls {
-        if let Some(ms) = vyrn_frontend::types::written_cases(&d.base, &map) {
-            (d.base, d.is_enum) = (vyrn_frontend::types::sum_of_cases(&ms, &map), true);
-        }
-    }
-    Cow::Owned(summed)
+/// The type declarations of `program` as the logic reads them: a union of
+/// records is its sum, and a member's record the case, in the order the
+/// declaration writes them, so `Zero | Succ` is the inductive with `Zero`
+/// first.
+fn summed(program: &Program) -> Vec<Cow<'_, ast::TypeDecl>> {
+    let index = vyrn_frontend::types::decl_index(&program.type_decls);
+    let sum = |d: &ast::TypeDecl| {
+        let ms = vyrn_frontend::types::written_cases(&d.base, &index)?;
+        Some(ast::TypeDecl {
+            base: vyrn_frontend::types::sum_of_cases(&ms, &index),
+            is_enum: true,
+            ..d.clone()
+        })
+    };
+    (program.type_decls.iter())
+        .map(|d| match d.base {
+            Type::Union(_) => sum(d).map_or(Cow::Borrowed(d), Cow::Owned),
+            _ => Cow::Borrowed(d),
+        })
+        .collect()
 }
 
 /// Every theorem of `program` its tactics do not prove, as a refusal at the
@@ -101,7 +104,7 @@ pub fn check(program: &Program, traced: bool) -> (Vec<Diagnostic>, Vec<TacticGoa
     if program.theorems.is_empty() && ruled.is_empty() {
         return Default::default();
     }
-    let program = &*summed(program);
+    let decls = summed(program);
     let _p = vyrn_frontend::prof::phase("theorems");
     let memo = traced
         .then(|| movecheck::Judgments::open(program))
@@ -121,7 +124,7 @@ pub fn check(program: &Program, traced: bool) -> (Vec<Diagnostic>, Vec<TacticGoa
     let mut e = None;
     let (mut diags, mut goals, mut kept) = (Vec::new(), Vec::new(), HashMap::new());
     for f in ruled {
-        let e = e.get_or_insert_with(|| Elab::new(program, PROVE));
+        let e = e.get_or_insert_with(|| Elab::new(program, &decls, PROVE));
         if let Err(why) = e.func(f) {
             let rule = vyrn_frontend::rule!(PropByRules, name = f.name, why);
             let end = f.col + f.name.as_str().len();
@@ -134,7 +137,7 @@ pub fn check(program: &Program, traced: bool) -> (Vec<Diagnostic>, Vec<TacticGoa
         let proved = match served[i].take() {
             Some(p) => p.moved(by),
             None => {
-                let e = e.get_or_insert_with(|| Elab::new(program, PROVE));
+                let e = e.get_or_insert_with(|| Elab::new(program, &decls, PROVE));
                 let mut goals = Vec::new();
                 let refusal = e.judge(t, traced, &mut goals);
                 movecheck::Proved { refusal, goals }
@@ -197,8 +200,8 @@ pub fn notes(program: &Program, refused: &[Diagnostic]) -> Vec<TheoremNote> {
 pub fn axioms(program: &Program, t: &ast::Theorem) -> Result<Vec<String>, Diagnostic> {
     let own = |of: &ast::Theorem| std::ptr::eq(of, t);
     let last = program.theorems.iter().position(own);
-    let program = &*summed(program);
-    let mut e = Elab::new(program, PROOFS);
+    let decls = summed(program);
+    let mut e = Elab::new(program, &decls, PROOFS);
     // The theorems before `t` are those it may cite.
     for (i, before) in program.theorems.iter().enumerate() {
         let refused = e.judge(before, false, &mut Vec::new());
@@ -258,8 +261,8 @@ pub fn export(
     program: &Program,
     out: &mut impl std::io::Write,
 ) -> Result<vyrn_logic::export::Written, String> {
-    let program = &*summed(program);
-    let mut e = Elab::new(program, PROOFS);
+    let decls = summed(program);
+    let mut e = Elab::new(program, &decls, PROOFS);
     for t in &program.theorems {
         if let Some(refusal) = e.judge(t, false, &mut Vec::new()) {
             return Err(refusal.message);
@@ -290,8 +293,8 @@ pub fn library(program: &Program, path: &str) -> Result<vyrn_logic::Env, String>
 ///
 /// The refusal of the first theorem its tactics do not prove.
 pub fn library_laws(program: &Program, path: &str) -> Result<(vyrn_logic::Env, String), String> {
-    let program = &*summed(program);
-    let mut e = Elab::new(program, PROOFS);
+    let decls = summed(program);
+    let mut e = Elab::new(program, &decls, PROOFS);
     e.root = path.into();
     e.env = ground(path, PROOFS);
     for t in &program.theorems {
@@ -417,6 +420,8 @@ const COMPARED: usize = 1 << 10;
 
 struct Elab<'a> {
     program: &'a Program,
+    /// The program's type declarations ([`summed`]).
+    decls: &'a [Cow<'a, ast::TypeDecl>],
     env: Env,
     /// Each logic function elaborated, by its linked name.
     fns: HashMap<String, Sig>,
@@ -544,7 +549,7 @@ struct Opened {
 
 impl<'a> Elab<'a> {
     /// An elaboration of `program`'s theorems over std/logic's export.
-    fn new(program: &'a Program, held: &[u8]) -> Elab<'a> {
+    fn new(program: &'a Program, decls: &'a [Cow<'a, ast::TypeDecl>], held: &[u8]) -> Elab<'a> {
         // A std module checked on its own is named by its std path, as when
         // a program imports it: std/logic's `Nat` is `std.logic.Nat`.
         // The loader's std root holds the std/logic it linked, which the
@@ -567,6 +572,7 @@ impl<'a> Elab<'a> {
             };
         Elab {
             program,
+            decls,
             env: ground(&root, held),
             fns: HashMap::new(),
             types: HashMap::new(),
@@ -2625,7 +2631,7 @@ impl<'a> Elab<'a> {
     /// name ([`Elab::named`]), a variant ([`Elab::with_variant`]) or its
     /// shape, so a compile parses its home only when a theorem reads it.
     fn decls(&self) -> impl Iterator<Item = &'a ast::TypeDecl> {
-        self.program.type_decls.iter()
+        self.decls.iter().map(|d| &**d)
     }
 
     /// The kernel name of the program's declaration `d`: its module's path
@@ -4275,8 +4281,7 @@ impl<'a> Elab<'a> {
             return None;
         };
         let local = scope.locals.iter().any(|(n, _)| n == name);
-        let mut types = self.program.type_decls.iter();
-        (!local && types.any(|d| d.name == *name)).then_some(name)
+        (!local && self.decls().any(|d| d.name == *name)).then_some(name)
     }
 
     /// The member `name`, which takes no receiver, of the type or type

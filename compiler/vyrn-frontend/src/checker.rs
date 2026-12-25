@@ -1316,6 +1316,10 @@ fn check_accum_inner(
         fn_decls: &fn_decls,
         sigs: &sigs,
         types: &types,
+        joined: (types.values())
+            .filter(|(_, d)| matches!(d.base, Type::Union(_)))
+            .map(|(_, d)| (d.name.as_str(), Default::default()))
+            .collect(),
         contracts: &contracts,
         variants: &variants,
         all_bounds: &all_bounds,
@@ -2036,6 +2040,9 @@ struct Cx<'a> {
     /// The type declarations by name with their ids, which the checker reads
     /// as [`crate::types::Decls`], recording each lookup.
     types: &'a HashMap<&'a str, (DeclId, &'a TypeDecl)>,
+    /// The cases of each union declaration, built at the first ask
+    /// ([`Decls::joined`]).
+    joined: HashMap<&'a str, std::sync::OnceLock<Option<Cases>>>,
     contracts: &'a HashMap<String, ContractDecl>,
     variants: &'a HashMap<String, VariantInfo>,
     /// Function name to (type parameter to bounds).
@@ -2399,10 +2406,34 @@ impl std::ops::DerefMut for Scope {
     }
 }
 
+/// The program's declarations, read for no body.
+struct Declared<'a>(&'a HashMap<&'a str, (DeclId, &'a TypeDecl)>);
+
+impl Decls for Declared<'_> {
+    fn decl(&self, name: &str) -> Option<&TypeDecl> {
+        self.0.get(name).map(|(_, d)| *d)
+    }
+
+    fn find_decl(&self, is: &dyn Fn(&TypeDecl) -> bool) -> Option<&TypeDecl> {
+        self.0.values().map(|(_, d)| *d).find(|d| is(d))
+    }
+}
+
 impl Decls for Checker<'_> {
     fn decl(&self, name: &str) -> Option<&TypeDecl> {
         let types = self.types;
         self.read(name, types.get(name).map(|(d, t)| (*d, *t)))
+    }
+
+    /// Not in a check that records reads: a body is checked again when a
+    /// declaration it read changes, and one that takes the cases from here
+    /// reads no member.
+    fn joined<'a>(&'a self, d: &'a TypeDecl) -> Option<&'a Cases> {
+        let held = self.joined.get(d.name.as_str())?;
+        if self.record_reads {
+            return None;
+        }
+        (held.get_or_init(|| crate::types::joined_cases(d, &Declared(self.types)))).as_ref()
     }
 
     fn find_decl(&self, is: &dyn Fn(&TypeDecl) -> bool) -> Option<&TypeDecl> {
@@ -6632,11 +6663,11 @@ impl<'a> Checker<'a> {
         if a == b || !written(a) || !written(b) {
             return false;
         }
-        let name = |t: &Type| match crate::types::cases(t, self) {
+        let name = |t| match crate::types::cases(t, self) {
             Some(_) => Some(None),
             None => (crate::types::record_fields(t, self))
-                .and_then(|_| crate::types::decl_name(t))
-                .map(|n| Some(n.to_string())),
+                .and_then(|_| decl_name(t))
+                .map(Some),
         };
         match (name(a), name(b)) {
             (Some(None), Some(_)) | (Some(_), Some(None)) => true,
@@ -9699,9 +9730,10 @@ impl<'a> Checker<'a> {
                 && self.by_name(pty, aty) =>
             {
                 use crate::types::{cases, decl_name};
-                let given = cases(aty, self).unwrap_or_else(|| vec![aty.clone()]);
+                let given = cases(aty, self);
+                let given = given.as_deref().unwrap_or(std::slice::from_ref(aty));
                 let wanted = cases(pty, self).unwrap_or_default();
-                for g in &given {
+                for g in given {
                     match wanted.iter().find(|w| decl_name(w) == decl_name(g)) {
                         Some(w) if top => self.unify_at(w, g, false, subst, line)?,
                         _ => return Err(cerr!(line, Expected, pty, aty)),
