@@ -380,6 +380,7 @@ compiler/vyrn-cli/tests/check/a_refinement_type_over_an_array_implements_a_proto
 compiler/vyrn-cli/tests/check/a_refinement_type_takes_no_type_parameter.vyrn	0	cbf29ce484222325	20	13	5696b6f8ad519812
 compiler/vyrn-cli/tests/check/a_refusal_in_a_returned_arm_points_at_the_arm.vyrn	0	cbf29ce484222325	20	17	76708995aa0ed378
 compiler/vyrn-cli/tests/check/a_refusal_in_a_tagged_hole_points_at_the_tag.vyrn	1	d9a5d621f99564b3	20	20	e2ef2e184d78fc17
+compiler/vyrn-cli/tests/check/a_refusal_spells_a_forall_and_a_function_in_vyrn.vyrn	0	cbf29ce484222325	20	19	38f3b45e3a29e596
 compiler/vyrn-cli/tests/check/a_refutable_let_refuses_mut.vyrn	1	9b6ddd8367340f92	20	20	aea6190ca251ede1
 compiler/vyrn-cli/tests/check/a_refutable_let_that_binds_nothing_is_refused.vyrn	1	c3836f12984e0423	20	20	65634858c2c70e41
 compiler/vyrn-cli/tests/check/a_removal_through_a_place_is_legal_in_any_position.vyrn	0	cbf29ce484222325	20	17	8d011be26871d987
