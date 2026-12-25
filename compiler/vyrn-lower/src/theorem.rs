@@ -537,6 +537,8 @@ impl<'a> Elab<'a> {
         traced: bool,
         goals: &mut Vec<TacticGoals>,
     ) -> Option<Diagnostic> {
+        // A proof the protocol gives has its tactics in the protocol's source.
+        let traced = traced && t.given_by.is_none();
         let mut seen = Vec::new();
         let proved = self.theorem(t, traced.then_some(&mut seen));
         if traced {

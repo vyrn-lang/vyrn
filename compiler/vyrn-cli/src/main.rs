@@ -1846,6 +1846,9 @@ fn why_goals(flags: GlobalFlags, file: &str) -> Outcome {
                 open += 1;
                 println!("{}", d.message);
             }
+            None if t.given_by.is_some() => {
+                println!("theorem `{name}` is proved by its protocol's tactics");
+            }
             None => println!("theorem `{name}` is proved"),
         }
         let own = |g: &&vyrn_frontend::symbols::TacticGoals| {
