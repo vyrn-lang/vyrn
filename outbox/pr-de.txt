@@ -1,0 +1,44 @@
+kind: pr
+head: delete-enum
+base: main
+title: feat(lang)!: the `enum` form is deleted, and a choice is a union of types
+
+A choice is written one way: `type Circle = { radius: Int64 }`, `type Dot = {}`, `type Shape = Circle | Dot`. `enum` is no keyword any more.
+
+## What changed
+
+- **The form is gone** from the grammar, the front end, the editor's colours and snippets, and `vyrn fix`. The script and tables that converted the old declarations go with it.
+- **`Option`, `Result` and the prelude's types are unions.** Every program names `Some`, `None`, `Ok` and `Err` as before. `Some<Int64>` written as a type is refused with "write `Option`".
+- **JSON Schema imports declare unions.** `{"enum": ["High", "Low"]}` is `"High" | "Low"`, and a `oneOf` of tagged members is a union of one record per tag.
+- **`std/syntax`** writes its rows and trees as unions, so a reader names a row's holes by the grammar's own names.
+- **A proposition lists its rules in braces:** `type P(..) -> Prop = { Rule(..) where claim }`.
+- **A union over imported cases tells them apart.** With `type St = Idle | Loading` over imported cases, `let mut s = Idle` and then `s = Loading(3)` kept `Idle` without a word. It is refused now, and the refusal names `St`.
+- **Refusals name a record or a union by its declaration,** where they printed the fields or the cases.
+
+Breaking changes: `type T = enum { A(X), B }` is refused. `typeInfo<T>().kind` and `schemaOf` say "union". `ns.T.Case` is `ns.Case`. In a JSON Schema, a tag whose value is no object is refused. A reader of `std/syntax` imports the rows and alternatives it matches.
+
+## Numbers
+
+Against main:
+
+| | before | after |
+|---|---|---|
+| lines, all files | | +2,060 -3,493 |
+| lines, compiler sources | | +962 -2,095 |
+| lines, std | | +294 -355 |
+| existing roots whose output moved | | 4, each named in a `Corpus-Moves` trailer: "enum" reads "union" |
+| existing roots deleted with the form | | 7 |
+| recorded wasm modules that changed | | 31: 29 keep their size, `syntaxcalc` grows by 2 bytes, and `schemaimport` has new source that decodes JSON |
+| compiler allocations, worst root | | 2.96% more (`literaltypes_fail`) |
+| compiler allocations, `check site/export.vyrn` | | 0.05% more |
+
+`Allocs-Budget: 3.1%`. Every program pays about 120 allocations, because the prelude declares five more types (`IntVal`, `StrVal`, `BoolVal`, `Valid`, `Invalid`) where two enums held them. 310 roots pass 0.1% and 220 pass 1%, all of them small programs.
+
+## Gates
+
+- [x] `cargo fmt --all --check`
+- [x] `cargo build --release -p vyrn-cli`, 0 warnings
+- [x] `cargo nextest run --release --workspace`: 2,249 of 2,249
+- [x] ignored suites: the wasm, canon, verdict, layout, recheck, proof and residue suites pass, and `tests/spirv` 5 of 5
+- [x] corpus diff against main: every moved root is named
+- [x] the editor server's 189 tests, the browser runtime's 124, the site's 27 and 98
