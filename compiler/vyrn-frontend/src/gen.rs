@@ -1140,6 +1140,10 @@ pub fn island_verdicts(
                 continue;
             }
         };
+        // Only a report needs its place, and finding it lexes the whole module.
+        if written.reports.is_empty() {
+            continue;
+        }
         let src = resolver.read(site.module.as_deref().unwrap_or(&root)).ok();
         let map = maps.entry(site.module.clone()).or_insert_with(|| {
             (src.as_deref()).map_or(Vec::new(), |s| {
