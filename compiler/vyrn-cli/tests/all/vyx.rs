@@ -213,6 +213,61 @@ fn a_wrong_event_is_refused_at_its_attribute() {
     }
 }
 
+/// What is wrong with the code of a template is one error at its place, wherever the
+/// code breaks and whichever step refuses it.
+#[test]
+fn wrong_template_code_is_one_error_at_its_place() {
+    // `stopEvent` is not imported here, and the program links its module.
+    const LINKED: &str = "import { mountedView } from \"std/dom\"\n";
+    for (tag, node, says) in [
+        (
+            "oneclose",
+            "<b @click=\"pick(1) }\">x</b>",
+            "Widget.vyx:5:20: `}` closes no bracket",
+        ),
+        (
+            "oneopen",
+            "<b :title=\"f([1)\">x</b>",
+            "Widget.vyx:5:16: `)` closes no bracket",
+        ),
+        (
+            "onelast",
+            "<b>{{ f(\")\" }}</b>",
+            "Widget.vyx:5:8: `(` is never closed",
+        ),
+        (
+            "oneentity",
+            "<b @click=\"pick(&quot;x&quot;)\">x</b>",
+            "Widget.vyx:5:12: unexpected token in expression: `&`",
+        ),
+        (
+            "oneblock",
+            "<b @click=\"{ pick(1) }\">x</b>",
+            "Widget.vyx:5:12: unexpected token in expression: `{`",
+        ),
+        (
+            "oneimport",
+            "<b @click=\"stopEvent()\">x</b>",
+            "Widget.vyx:5:12: function `stopEvent` is defined in `std/dom`",
+        ),
+    ] {
+        let dir = scratch(tag);
+        write(
+            &dir.join("comp/Widget.vyx"),
+            &format!(
+                "<script>\nfn pick(id: Int64) {{}}\n</script>\n<template>\n{node}\n</template>\n"
+            ),
+        );
+        write(&dir.join("app.vyrn"), &format!("{LINKED}{APP}"));
+        let (ok, text) = check_app(&dir);
+        assert!(!ok && text.contains(says), "{node}:\n{text}");
+        let errors = text
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("note:"));
+        assert_eq!(errors.count(), 1, "{node}:\n{text}");
+    }
+}
+
 /// `@pick` on a component is its prop `onPick`, whose type says what `event` is.
 #[test]
 fn a_component_event_fills_a_function_prop() {
