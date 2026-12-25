@@ -5559,6 +5559,29 @@ test \"t\" {{ assert(c(1) == 1) }}"
     }
 
     #[test]
+    fn a_refused_statement_reports_once_and_stays_in_its_block() {
+        // The refusal stands past a `{`, inside `( .. ; .. )`, and past a record's `{`.
+        for bad in [
+            "{ go() }",
+            "go(& x; y & z;)",
+            "go(P { x: ; })",
+            "go(P { x: ;\n})",
+        ] {
+            let src = format!(
+                "fn main() -> Int64 {{\n\
+                 on(() -> {{\n{bad}\n}})\n\
+                 return 0\n\
+                 }}\n\
+                 fn next() {{}}"
+            );
+            let (p, errors) = parse_accum(lex(&src).unwrap());
+            assert_eq!(errors.len(), 1, "{bad}: {errors:?}");
+            assert_eq!(errors[0].line, 3, "{bad}");
+            assert_eq!(p.functions.len(), 2, "{bad}");
+        }
+    }
+
+    #[test]
     fn body_error_does_not_hide_a_later_bad_declaration() {
         // A body error must not swallow a separate broken declaration after it, and
         // `main` still parses.
