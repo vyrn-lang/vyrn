@@ -2045,3 +2045,47 @@ fn main() -> Int64 {
         &[("first", 2)],
     );
 }
+
+/// `e` is inside `cells` as it is below an entry of `ends`, whose elements the
+/// model follows because an index is compared with one.
+#[test]
+fn a_whole_body_proof_follows_what_bounds_an_index() {
+    proves_whole(
+        "type Rows = { ends: Array<Int64>, cells: Array<Int64> }
+
+fn build(n: Int64) -> Rows {
+    let mut r = Rows { ends: [0], cells: [] }
+    let mut v = 0
+    while v < n {
+        let mut e = 0
+        while e < v {
+            r.cells.push(e)
+            e = e + 1
+        }
+        r.ends.push(r.cells.length)
+        v = v + 1
+    }
+    return r
+}
+
+fn sum(r: Rows, v: Int64) -> Int64 {
+    if v < 0 || v + 1 >= r.ends.length {
+        return 0
+    }
+    let mut s = 0
+    let mut e = r.ends[v]
+    while e < r.ends[v + 1] {
+        s = s + r.cells[e]
+        e = e + 1
+    }
+    return s
+}
+
+fn main() -> Int64 {
+    return sum(build(4), 2)
+}
+",
+        "row.vyrn",
+        &[("sum", 1)],
+    );
+}

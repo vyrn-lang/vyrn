@@ -2859,8 +2859,8 @@ fn bounded_fields(body: &Body, slots: &Slots, c: &Contract) -> Vec<usize> {
 }
 
 /// For each name of `body`, whether a value it holds, or an element of its
-/// array, may come to index an array, be an argument, or be what a contract
-/// bounds, a record's where `fields`: the elements of any other array show
+/// array, may come to index an array, be compared with one that does, be an
+/// argument, or be what a contract bounds, a record's where `fields`: the elements of any other array show
 /// nothing.
 fn needed(body: &Body, c: &Contract, fields: bool) -> Vec<bool> {
     use crate::facts::{Lin, Term};
@@ -2943,6 +2943,16 @@ fn needed(body: &Body, c: &Contract, fields: bool) -> Vec<bool> {
                     more |= set(value, &mut need);
                 }
                 _ => {}
+            }
+            // What a needed value is compared with bounds it.
+            if let St::Let(_, Rhs::Prim(Op::Bin(op), vs, _)) = s {
+                let orders = matches!(op, BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq);
+                let of = |v: &Val| matches!(v, Val::Name(n) if need[n.index()]);
+                if orders && vs.iter().any(of) {
+                    for v in vs {
+                        more |= set(v, &mut need);
+                    }
+                }
             }
             // An argument a call writes takes what the others hold.
             if let St::Let(_, Rhs::Call { args, .. })
