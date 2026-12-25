@@ -1605,6 +1605,19 @@ impl Poly {
         (self.ts.keys().flatten()).any(|c| *c == x || dep(x, *c))
     }
 
+    /// Whether it says only that an array's length is at least zero, or at
+    /// most [`MAX`].
+    fn of_a_length(&self) -> bool {
+        let len = |c: usize| matches!(atomic(c), Atomic::Read { a, .. } if len_at(a) == Some(c));
+        let mut ts = self.ts.iter();
+        match (ts.next(), ts.next()) {
+            (Some((m, k)), None) if m.len() == 1 && m.iter().all(|c| len(*c)) => {
+                (*k == 1 && self.c == 0) || (*k == -1 && self.c == MAX)
+            }
+            _ => false,
+        }
+    }
+
     /// Whether every monomial has one slot.
     pub fn linear(&self) -> bool {
         self.ts.keys().all(|m| m.len() == 1)
@@ -2499,8 +2512,12 @@ fn sliced(ss: Vec<Stmt>, test: usize, all: bool) -> Vec<Stmt> {
                     grow(b, need, all, defs);
                 }
                 Stmt::Loop { inv, body, .. } => {
+                    // That a length lies in its range is true of any array, so
+                    // only what reads the array needs it.
                     if all {
-                        inv.iter().for_each(|p| poly_units(p, need));
+                        inv.iter()
+                            .filter(|p| !p.of_a_length())
+                            .for_each(|p| poly_units(p, need));
                     }
                     grow(body, need, all, defs);
                 }
@@ -2556,7 +2573,10 @@ fn sliced(ss: Vec<Stmt>, test: usize, all: bool) -> Vec<Stmt> {
                     heads,
                     elems,
                 } => out.push(Stmt::Loop {
-                    inv,
+                    inv: inv
+                        .into_iter()
+                        .filter(|p| !p.of_a_length() || keep(p))
+                        .collect(),
                     quants,
                     body: cut(body, need, test),
                     line,

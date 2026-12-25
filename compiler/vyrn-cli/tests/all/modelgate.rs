@@ -2089,3 +2089,28 @@ fn main() -> Int64 {
         &[("sum", 1)],
     );
 }
+
+/// Each test doubles the paths to the loop only where its push matters: no
+/// check reads `out`, and that its length lies in its range is no goal.
+#[test]
+fn a_push_no_check_reads_leaves_the_paths_alone() {
+    let tests: String = (0..18)
+        .map(|k| format!("    if flags > {k} {{\n        out.push({k})\n    }}\n"))
+        .collect();
+    let src = "fn notes(flags: Int64, xs: Array<Int64>, out: modify Array<Int64>) {
+TESTS    let mut i = 0
+    while i < xs.length {
+        out.push(xs[i])
+        i = i + 1
+    }
+}
+
+fn main() -> Int64 {
+    let mut out: Array<Int64> = []
+    notes(3, [1, 2], out)
+    return out.length
+}
+"
+    .replace("TESTS", &tests);
+    proves_whole(&src, "notes.vyrn", &[("notes", 1)]);
+}
