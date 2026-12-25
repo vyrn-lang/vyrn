@@ -13,10 +13,20 @@
 //! of one the source wrote. A binder or `_` never stands for the variants a
 //! `match` leaves out, so a missing one is refused by name.
 //!
-//! A body whose alternatives end in several leaves is written at each.
+//! A body whose alternatives end in several leaves is written at each. Payloads
+//! multiply: `W(A | B, A | B)` stands for four cases, and two arms that each name a
+//! payload the other leaves open meet in a leaf more. So the cases are counted, a
+//! nested `match` that a copied body holds with every copy, and past [`CASES`] the
+//! arms are refused and not written.
 
 use crate::ast::*;
 use std::collections::BTreeSet;
+
+/// The most cases the patterns of one `match` may stand for.
+///
+/// Every later pass reads the leaves, so this bounds what a line of source costs
+/// them: a `match` at the limit checks in 0.1 s.
+pub const CASES: usize = 1024;
 
 /// A pattern as the source writes it.
 #[derive(Debug, Clone, PartialEq)]
@@ -45,6 +55,15 @@ impl Pat {
             binds.collect::<Option<_>>()?,
             *at,
         ))
+    }
+
+    /// How many patterns [`Pat::alternatives`] returns.
+    fn count(&self) -> u128 {
+        match self {
+            Pat::Bind(_) => 1,
+            Pat::Any(ps) => (ps.iter()).fold(0, |n, p| n.saturating_add(p.count())),
+            Pat::Variant(_, ps, _) => (ps.iter()).fold(1, |n, p| n.saturating_mul(p.count())),
+        }
     }
 
     /// Returns the patterns with no alternative that `self` stands for, in order.
@@ -88,14 +107,14 @@ impl Pat {
     }
 
     /// The refusal of `self`, at the name it starts with.
-    fn fault(&self, unbound: Option<String>) -> Fault {
+    fn fault(&self, why: Why) -> Fault {
         let (at, name) = match self {
             Pat::Variant(name, _, at) => (at.start(), name),
             Pat::Bind(b) => ((b.line, b.col), &b.name),
-            Pat::Any(ps) => return ps[0].fault(unbound),
+            Pat::Any(ps) => return ps[0].fault(why),
         };
         let width = name.chars().count();
-        Fault { at, width, unbound }
+        Fault { at, width, why }
     }
 }
 
@@ -115,6 +134,12 @@ struct Row {
 struct Tree<'a> {
     bodies: &'a [ArmBody],
     els: Option<&'a Block>,
+    /// The cases inside each body, the `else` last, and the leaves it is written at.
+    inner: &'a [usize],
+    leaves: Vec<usize>,
+    /// The cases so far: a leaf, and what a copied body holds. The first copy
+    /// counts with the second, so a body written once costs its leaf alone.
+    cases: usize,
     /// Per arm, where it has more than one alternative.
     shared: Vec<Option<Box<Shared>>>,
     reached: Vec<bool>,
@@ -123,11 +148,14 @@ struct Tree<'a> {
 }
 
 /// The arms of `arms`, and the `match` they belong to, or of an `if let` with the
-/// `else` `els`. `line` is the construct's.
+/// `else` `els`. `line` is the construct's. `inner` is how many cases each body
+/// holds, the `else` last, and `cases` the count this construct adds to.
 pub fn flat(
     arms: Vec<(Pat, ArmBody)>,
     els: Option<Block>,
+    inner: &[usize],
     line: usize,
+    cases: &mut usize,
 ) -> (Vec<MatchArm>, Option<Box<Nest>>) {
     let last = |els| MatchArm::new(Pattern::Other, ArmBody::Block(els));
     if let Some(flat) = arms
@@ -140,6 +168,18 @@ pub fn flat(
         return (arms.chain(els.map(last)).collect(), None);
     }
     let (pats, bodies): (Vec<Pat>, Vec<ArmBody>) = arms.into_iter().unzip();
+    let over = |count: String, els: Option<Block>| {
+        let fault = Some(pats[0].fault(Why::Cases(count)));
+        let nest = Nest {
+            fault,
+            ..Nest::default()
+        };
+        (els.map(last).into_iter().collect(), Some(Box::new(nest)))
+    };
+    let count = (pats.iter()).fold(0u128, |n, p| n.saturating_add(p.count()));
+    if count > CASES as u128 {
+        return over(count.to_string(), els);
+    }
     let mut rows = Vec::new();
     let mut ends_of: Vec<Pat> = Vec::new();
     let mut shared = Vec::new();
@@ -152,7 +192,7 @@ pub fn flat(
             let mut own = BTreeSet::new();
             e.names(&mut own);
             if let Some(name) = names.symmetric_difference(&own).next() {
-                fault = fault.or(Some(e.fault(Some(name.to_string()))));
+                fault = fault.or(Some(e.fault(Why::Unbound(name.to_string()))));
             }
             rows.push(Row {
                 tests: vec![(String::new(), e.clone())],
@@ -164,7 +204,7 @@ pub fn flat(
         }
         shared.push((ends.len() > 1).then(|| {
             let names = names.iter().map(|n| n.to_string()).collect();
-            let at = p.fault(None).at;
+            let at = p.fault(Why::Unreached).at;
             Box::new(Shared { at, names })
         }));
     }
@@ -172,6 +212,9 @@ pub fn flat(
         reached: vec![false; rows.len()],
         bodies: &bodies,
         els: els.as_ref(),
+        inner,
+        leaves: vec![0; inner.len()],
+        cases: 0,
         shared,
         parts: 0,
         line,
@@ -185,8 +228,12 @@ pub fn flat(
         });
     }
     let arms = tree.arms(&rows, "", "@");
+    if tree.cases > CASES {
+        return over(format!("more than {CASES}"), els);
+    }
+    *cases += tree.cases;
     let dead = tree.reached.iter().position(|r| !r);
-    let fault = fault.or(dead.map(|i| ends_of[i].fault(None)));
+    let fault = fault.or(dead.map(|i| ends_of[i].fault(Why::Unreached)));
     let nest = Nest {
         fault,
         ..Nest::default()
@@ -273,7 +320,15 @@ impl Tree<'_> {
     /// on the first part it still tests.
     fn arm(&mut self, pattern: Pattern, rows: &[Row], seen: &str) -> MatchArm {
         let first = &rows[0];
+        if self.cases > CASES {
+            let stmts = Vec::new();
+            return MatchArm::new(pattern, ArmBody::Block(Block { id: Id::NEW, stmts }));
+        }
         let Some((part, _)) = first.tests.first() else {
+            let body = first.arm.unwrap_or(self.bodies.len());
+            let copies = [0, 2, 1][self.leaves[body].min(2)];
+            self.leaves[body] += 1;
+            self.cases += 1 + copies * self.inner[body];
             let Some(arm) = first.arm else {
                 let els = self.els.expect("only an `else` has no arm");
                 return MatchArm::new(pattern, ArmBody::Block(els.clone()));

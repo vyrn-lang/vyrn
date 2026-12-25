@@ -288,6 +288,7 @@ fn step(x: Int64) -> Int64 where small(x) ==> small(value) {
 - An element of an array field the rule reads only as `.length` is assigned in place with no check: `c.xs[i] = v` keeps every length. A store into a field of module state, or into a field of a nested record with its own rule, is refused; rebuild the record.
 - A value of a refinement type decays to its base type, so a `Port` is usable as an `Int64`. A refinement type over any base is a type of its own: `type Small = Array<Int64> where value.length <= 3` too.
 - A value of a refinement type is read through its base, never written through it. Handing it to a `modify` parameter of its base is refused unless the callee's result clause states each conjunct of the rule over that parameter, so each return proves it again: `` `grow` argument 1 takes Array<Int64> to write, and a write could break the rule of `Small` ``. A store into its elements and a removal such as `pop` are refused; an assignment of a whole value, which `s.push(v)` is, proves the rule. A `consume` parameter of the base takes it: the caller holds no value of the refinement type after the call.
+- In a generic body `v + v` over `v: T` is a `T`. An instance whose `T` is a refinement type checks the rule at the operator and traps where it fails: with `type Port = Int64 where value < 10`, `twice(Port(8))` traps in `fn twice<T: Num>(v: T) -> T { return v + v }`.
 - Branches of an `if` or arms of a `match` of different scalar refinement types over one base join to their union. `if fast { Port(8080) } else { Age(30) }` is a `Port | Age`: an `Int64` where `Port`'s rule or `Age`'s holds. Each branch proved its own side, so the join adds no check.
 - A union is written `Port | Age` in any type position: an annotation, a parameter, a return, a record field, a type argument and an alias (`type Open = Port | Age`). `|` binds loosest in a type, so `Option<Port | Age>` holds a union and `fn() -> Port | Age` returns one.
 - Each member is a scalar refinement type, or a union of them, over one base. A record, an array, an enum, a type parameter, a generic refinement type and a member over another base are refused, each with one sentence. A union lists each member once, in source order, and a union of unions flattens. A member equal to the base absorbs the rest, so `Port | Int64` is `Int64`, and a union of one member is that member. Record and array refinement types, and types over different bases, do not join.
@@ -455,6 +456,40 @@ fn makeAdder(n: Int64) -> Transform {
 }
 ```
 
+A `fn` parameter may bound what the function given for it does: `f: fn(T) -> R effects alloc + trap`. The words are an `intrinsic fn`'s ([Host interop](#host-interop)), and `effects pure` admits none. Every call is checked against the effect judgment, whatever it gives: a named function, a lambda, a stored value or a parameter of its own. A capture whose release has effects counts, because the function's copies release it. A failed check, such as an index out of bounds or a broken rule, is no effect, so every bound admits it.
+
+```vyrn
+fn twice(f: fn(Int64) -> Int64 effects alloc + trap, x: Int64) -> Int64 {
+    return f(f(x))
+}
+```
+
+`twice(x -> say(x), 1)`, where `say` prints, is refused: `` `twice` takes a `f` whose effects are at most `alloc`, `trap`, and the function given here also has `write-output` ``.
+
+### Running on several threads
+
+`std/par` runs functions on CPU threads. Each is ordinary Vyrn code whose `fn` parameters are bounded by `effects alloc + trap`, so the program prints what it would print on one thread.
+
+| Call | Result |
+|---|---|
+| `parMap(xs, f)` | `f` of each element, in order |
+| `parFilter(xs, keep)` | the elements `keep` holds of, in order |
+| `parRuns(xs, size, work)` | `work` of each run of `size` elements, in order |
+| `parReduce(xs, size, zero, f)` | each run folded from `zero`, then those answers folded; the grouping depends on `size` and the length alone, so a rounding `f` gives one answer on every host |
+| `par(a, b)` | `Pair { first, second }` of two calls |
+
+```vyrn
+import { parMap } from "std/par"
+
+fn squares(xs: Array<Int64>) -> Array<Int64> {
+    return parMap(xs, x -> x * x)
+}
+```
+
+- No memory is shared. A job's captures and elements are copied to the thread, and its result is copied back, so a job must cost more than its copies. A plain loop adds an `Array<Float64>` faster than any split of it.
+- A trap is the one a sequential run reports: the first in the order of the elements.
+- `workers()` is the number of threads the host offers. `VYRN_WORKERS` sets it; the default is what the machine has. A browser page, a generator and a job itself have one, and then every call runs where it stands.
+
 ### Lazy fields
 
 A record field typed `lazy T` holds a computation. The construction site passes a thunk; every read of the field runs it and yields a `T`. Nothing is cached, so two reads run it twice. `toJson` reads every lazy field.
@@ -542,6 +577,7 @@ fn redeem(t: consume Ticket) -> Int64 {
 A lambda is `x -> expr`, `(a, b) -> expr`, `() -> expr`, or `x -> { statements }` with `return`. Its parameter types come from the expected `fn` type.
 
 - A lambda that reads an outer local captures a copy of it, taken where the lambda is evaluated. A later assignment to the local does not change the capture.
+- Where the body reads nothing of a record but fields that own no heap (`book.id`, `book.name.byteLength`), it captures those fields and not the record. So a closure that outlives the call may read `book.id` of a parameter or a loop variable, which only lend the record ([capture_field.vyrn](../examples/capture_field.vyrn)). A `String` field owns heap: copy it into a binding first.
 - Module state is not captured: a lambda reads it live.
 - A `fn`-typed parameter is resolved per call site at compile time. A stored function value becomes one enum per signature with one variant per lambda, so every call is a direct call and no function pointer exists at run time.
 
@@ -571,7 +607,7 @@ let text = match s {
 ```
 
 - A pattern is a variant name with one pattern per payload. A payload's pattern is a binder, `_`, or another variant, as in `Some(Circle(r))`. A lone name on a payload binds it, unless it starts with a capital letter: then it is a variant without a payload, as in `Some(Red)`. A variant spelled in lower case takes parentheses there, `Some(red())`, and a binder that spells a variant of the payload's own enum is refused. There are no literal patterns.
-- `|` separates alternatives, at any depth: `Some(Red | Green) => .., Some(Blue) | None => ..`. Each side binds the same names, to the same types. The body is compiled once per alternative, so a long body belongs in a function.
+- `|` separates alternatives, at any depth: `Some(Red | Green) => .., Some(Blue) | None => ..`. Each side binds the same names, to the same types. The body is compiled once per alternative, so a long body belongs in a function. Alternatives in several payloads multiply, and the patterns of one `match` may stand for at most 1024 cases, counted before any is compiled.
 - Arms are tried in order. An arm that no value reaches is refused, and so is a `match` that misses a value: `` `match` is missing variant `Two(Green, Red)` ``.
 - `_` and a binder take the payload of an arm, never a variant the `match` leaves out. There is no wildcard arm: after `Some(Red) => ..`, an arm `Some(_) => ..` is refused, and `Some(Green | Blue) => ..` is written instead.
 - `match` is an expression, and its arms unify to one type, or to a union of refinement types ([Refinement types](#refinement-types)). An arm that calls `panic` has type `Never` and fits any arm type.
@@ -667,7 +703,7 @@ fn label<T: Pretty>(x: T) -> String {
 - A protocol method and a function of one name do not clash. `x.m()` is the method and `m(x)` the function. A dot call reaches a protocol member only where the module declares or imports the protocol, or the protocol is in the prelude, such as `Show`, or bounds the receiver.
 - Where two protocols the receiver implements, or two of its bounds, declare one method name, `x.m()` is refused as ambiguous. `x::P.m(args)` calls `m` as protocol `P` declares it, on receiver `x`: `P` is named as an impl head names it, declared or imported flat, and `x`'s type implements `P` by an impl or a bound. The form is allowed where `x.m()` is not ambiguous, and means the same call. `x::P` alone is no value.
 - `impl<T> P for Box<T>` is a generic impl, specialized per instantiation.
-- A protocol may declare an associated type, `type Output`, that each impl fixes: `type Output = Int64`. A method signature names it, and an impl whose member names it fixes it by that member: `fn success(self) -> Int64` fixes `Output` to `Int64`.
+- A protocol may declare an associated type, `type Output`, that each impl fixes: `type Output = Int64`. A method signature names it, and an impl whose member names it fixes it by that member: `fn success(self) -> Int64` fixes `Output` to `Int64`. An impl fixes it once: a member that names it with another type than the `type` line or an earlier member is refused (`compiler/vyrn-cli/tests/check/a_member_holds_the_associated_type_its_impl_binds.vyrn`, `an_impl_fixes_an_associated_type_once.vyrn`).
 - A protocol may declare an associated constant, `let SIZE: Int64`, and each impl binds it with a value: `let SIZE: Int64 = 16`. The value folds at compile time to an integer that fits the type the protocol declares, which is an integer type. An impl that leaves one unbound, or binds one the protocol does not declare, is refused.
 - A function with a parameter `B: Block` may write `B.SIZE` as a type's constant argument: `fn pad<B: Block>(b: B) -> SmallArray<UInt8, B.SIZE>`. A call takes the value the impl of `B`'s solution binds, and the instance it builds is checked as a written `SmallArray<UInt8, 16>` is. `B.SIZE` is a constant like `N`, so `SmallArray<UInt8, B.SIZE + 1>` is written as `SmallArray<UInt8, N + 1>` is. A body reads `B.SIZE` as an `Int64` value, as it reads `N`. A caller with its own parameter `C: Block` satisfies the bound and passes `C.SIZE` on: `fn outer<C: Block>(c: C)` may call `pad(c)` and name `SmallArray<UInt8, C.SIZE>`.
 - A refinement type's home may implement a protocol for it. Dispatch is static, by the type the checker gives the value, so a `Port` renders by its own `impl Show` and an `Int64` by `Int64`'s.
@@ -708,17 +744,17 @@ An impl of `MustUse`, `Owned` or `Copy` is declared in the module that declares 
 | Protocol | Members | Effect |
 |---|---|---|
 | `Show` | `fn toString(self) -> String` | Renders the type in `print`, `toString()` and interpolation. A scalar renders as the language renders it. |
-| `Copy` | `fn copy(self) -> Copied where value == self` | Replaces the structural `x.copy()`. The built-in copy holds the clause, so it holds every fact its receiver holds; an impl is checked against the signature only. |
+| `Copy` | `fn copy(self) -> Self where value == self` | Replaces the structural `x.copy()`. The built-in copy holds the clause, so it holds every fact its receiver holds; an impl is checked against the signature only. |
 | `Owned` | `fn release(consume self)` | Says how the type is released. A self-referring type must declare it. |
 | `MustUse` | none | A value must be disposed of by name, as a `Stream` must. |
 | `Index` | `fn at(read self, k: Key) -> read Item` | `x[k]` on a user type. Any other projection may sit beside `at`. |
 | `IndexStore` | `fn atSet(modify self, k: Key) -> modify Item` | `x[k] = v` on a user type. |
 | `Iterate` | `fn size(self) -> Int64`, `fn nth(read self, i: Int64) -> read Item` | `for x in c` on a user type. |
-| `Eq` | `fn eq(self, other: Other) -> Bool` | `a == b` and `a != b` on a user type, which has no other equality. |
-| `Ord` | `fn less(self, other: Other) -> Bool` | `a < b` on a user type; `a > b` is `b < a`, `a <= b` is `!(b < a)` and `a >= b` is `!(a < b)`. |
-| `Add` | `fn add(self, other: Other) -> Other` | `a + b` on a user type, and on a parameter bounded by it. `std/builtins` implements it for `String`, as concatenation, and for the numbers, whose `+` is the machine's. |
-| `Sub` | `fn sub(self, other: Other) -> Other` | `a - b` on a user type, and on a parameter bounded by it. `std/builtins` implements it for the numbers. |
-| `Mul` | `fn mul(self, other: Other) -> Other` | `a * b` on a user type, and on a parameter bounded by it. `std/builtins` implements it for the numbers. |
+| `Eq` | `fn eq(self, other: Self) -> Bool` | `a == b` and `a != b` on a user type, which has no other equality. |
+| `Ord` | `fn less(self, other: Self) -> Bool` | `a < b` on a user type; `a > b` is `b < a`, `a <= b` is `!(b < a)` and `a >= b` is `!(a < b)`. |
+| `Add` | `fn add(self, other: Self) -> Self` | `a + b` on a user type, and on a parameter bounded by it. `std/builtins` implements it for `String`, as concatenation, and for the numbers, whose `+` is the machine's. |
+| `Sub` | `fn sub(self, other: Self) -> Self` | `a - b` on a user type, and on a parameter bounded by it. `std/builtins` implements it for the numbers. |
+| `Mul` | `fn mul(self, other: Self) -> Self` | `a * b` on a user type, and on a parameter bounded by it. `std/builtins` implements it for the numbers. |
 | `FromString` | `fn fromString(s: consume String) -> Self` | A string literal where a type that implements it is expected: an annotated `let`, an argument, a return value, a record field, an element. `let n: Name = "x"` is `Name.fromString("x")`, which owns the literal. A literal expected as a type parameter `T: FromString` is a `T`, and each instance calls its own impl member, as `T.fromString("x")` does. An operand of `+`, an interpolated literal and a literal typed by nothing stay `String`. A member whose body is `return s` builds nothing, so its literal costs no call: `std/strings` implements it so for `String`. |
 | `FromNat` | `fn fromNat(n: Nat) -> Self` | An integer literal where a type that implements it is expected, and an operand of an operator whose other operand has that type: `oddSum(k) + 1`. `Nat` is std/logic's. `std/builtins` implements it for the numbers, whose literals are typed as before; a program implements it only for a type that itself exists only in proofs, because a run-time natural number does not exist. |
 | `Bytes` | `fn bytes(self) -> Array<UInt8> where value.length == self.byteLength`, `fn byteLength(self) -> Int64` | The byte view of a `String`: `bytes(s)` and `s.byteLength`, and a clause's `byteLength` is a length as `length` is. `std/builtins` implements it for `String`; on a user type `s.bytes()` calls its member, and `x.byteLength` is not read through it. |
@@ -927,7 +963,7 @@ export contract Page {
 
 An extern signature may use `Int64`, the sized integers, `Float64`, `Float32`, `Bool` and `String`. Any other type is refused at the declaration.
 
-`intrinsic fn name<T>(..) -> R effects a, b` declares a function the machine supplies: a signature, a doc and the effects of a call, and no body. Only a std module may declare one; any other is refused at the declaration. A module calls it after it imports it, as any std function: `print` is `std/io`'s and `panic` is `std/assert`'s. Each word after `effects` names an effect in camel case (`writeOutput`, `trap`), and a word that names none is refused. A result spelled `Never` is a call that does not return. A result clause after the result type, in the grammar of a function's, is a postulate: no body proves it, and every call assumes it. An `intrinsic fn` member of an `impl T { .. }` in the home of `T`, named by a builtin's method (`Array.push`, `Array.pop`, `Array.swapRemove`) or by a builtin with no method spelling (`String.bytes`), states what each call of that builtin assumes, over the call as the compiler writes it (`xs.push(v)` is `xs = push(xs, v)`); the compiler reads it, and no program calls it by name.
+`intrinsic fn name<T>(..) -> R effects a + b` declares a function the machine supplies: a signature, a doc and the effects of a call, and no body. Only a std module may declare one; any other is refused at the declaration. A module calls it after it imports it, as any std function: `print` is `std/io`'s and `panic` is `std/assert`'s. Each word after `effects` names an effect in camel case (`writeOutput`, `trap`), and a word that names none is refused. A result spelled `Never` is a call that does not return. A result clause after the result type, in the grammar of a function's, is a postulate: no body proves it, and every call assumes it. An `intrinsic fn` member of an `impl T { .. }` in the home of `T`, named by a builtin's method (`Array.push`, `Array.pop`, `Array.swapRemove`) or by a builtin with no method spelling (`String.bytes`), states what each call of that builtin assumes, over the call as the compiler writes it (`xs.push(v)` is `xs = push(xs, v)`); the compiler reads it, and no program calls it by name.
 
 `intrinsic type Name<T>` declares a type the compiler supplies: its spelling, layout and operations are the compiler's, and the declaring module is its home. Only a std module may declare one; any other is refused at the declaration. `std/int64`, `std/strings` and `std/arrays` declare `Int64`, `String` and `Array<T>`.
 

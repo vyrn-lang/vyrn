@@ -45,6 +45,9 @@ pub struct NameInfo {
     /// bound by a place read carries none: the kernel's alias table words it
     /// from the place. The kernel needs this to refuse a take of a parameter.
     pub borrow_kind: Option<BorrowKind>,
+    /// For a parameter with an `effects` clause, and a lambda's capture of one: the
+    /// most a call through it does.
+    pub most: Option<crate::effects::Effects>,
     pub line: usize,
     /// Where the reader spelled the binder of a `let` or a parameter, or
     /// where a must-use temporary's expression starts; `None` for any other
@@ -758,8 +761,11 @@ pub enum St {
     },
     Return {
         value: Option<Val>,
-        /// The `return` statement, or the `?` expression when `is_try`.
+        /// The exit its releases are keyed by: the `return` statement, the value of the
+        /// arm the lowering ended with one, or the `?` expression when `is_try`.
         site: NodeId,
+        /// The statement a refusal of it names.
+        stmt: NodeId,
         is_try: bool,
         line: usize,
     },
@@ -1421,6 +1427,8 @@ pub struct Body {
     /// parameters and captures are borrowed inputs, and the plan keys its
     /// rows by its own nodes under the enclosing function's name.
     pub lambdas: Vec<Body>,
+    /// The functions this body's own calls give parameters with an `effects` clause.
+    pub bounds: Vec<crate::effects::Bound>,
     /// Every construct that may take the value it was handed: its node, the
     /// value's name here, and its shape. `vyrn_lower::core::last_owner` decides whether it
     /// does, and the second build acts on that.

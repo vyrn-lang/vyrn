@@ -1,0 +1,22 @@
+// A generic sum of a refinement type traps where the rule fails, before an index
+// that trusts the rule reads past the array.
+
+import { print } from "std/io"
+
+type Idx = Int64 where value >= 0 && value < 8
+
+fn twice<T: Num>(v: T) -> T {
+    return v + v
+}
+
+fn pick(xs: Array<Int64, 8>, i: Idx) -> Int64 {
+    return xs[i]
+}
+
+fn main() -> Int64 {
+    let xs: Array<Int64, 8> = [1, 2, 3, 4, 5, 6, 7, 8]
+    let i: Idx = 3
+    print(pick(xs, twice(i)))
+    print(pick(xs, twice(twice(i))))
+    return 0
+}

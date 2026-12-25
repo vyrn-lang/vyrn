@@ -941,6 +941,7 @@ impl Recognizer<'_> {
                 && (me.eat(&Tok::Colon) || (me.committed(p0) && me.expected("Colon")?))
                 && ({ let _ = me._cap()?; true })
                 && (me._type()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
+                && ({ let _ = me._effects()?; true })
                 && ({ let _ = ({
                 let p0 = me.save();
                 (me.eat(&Tok::Where)
@@ -1102,8 +1103,7 @@ impl Recognizer<'_> {
                 && (me._ident()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
                 && ({ loop { let p = me.cur; if !({
                 let p0 = me.save();
-                ((matches!(me.peek(), Tok::Comma) && matches!(me.ahead(1), Tok::Ident(_)))
-                    && (me.eat(&Tok::Comma) || (me.committed(p0) && me.expected("Comma")?))
+                (me.eat(&Tok::Plus)
                     && (me._ident()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
                 || { me.back(p0); false }
             }) || me.cur == p { break; } } true }))

@@ -1468,10 +1468,11 @@ pub struct ImplBlock {
     pub type_params: Vec<TypeParam>,
     pub type_bounds: Bounds,
     pub ty: Type,
-    /// The associated type names this impl binds, in declaration order. The
-    /// parser has already substituted each binding into the methods; a stored
-    /// bound [`Type`] would be a second copy no loader walk rewrites.
-    pub assoc: Vec<String>,
+    /// The associated types this impl binds, `type Output = T`, in declaration
+    /// order. The parser has substituted each into the methods; the checker
+    /// holds the methods to it. A walk over an impl's types reaches it through
+    /// [`ImplBlock::types_mut`].
+    pub assoc: Vec<(String, Type)>,
     /// The associated constants this impl binds, `let SIZE: Int64 = 16`, in
     /// declaration order.
     pub consts: Vec<(String, Type, Expr)>,
@@ -1512,6 +1513,11 @@ impl Function {
 }
 
 impl ImplBlock {
+    /// The types the impl itself writes: its head's and each binding's.
+    pub fn types_mut(&mut self) -> impl Iterator<Item = &mut Type> {
+        std::iter::once(&mut self.ty).chain(self.assoc.iter_mut().map(|(_, t)| t))
+    }
+
     /// Whether the machine supplies the impl: a built-in type's impl in its
     /// std home, with an intrinsic member or none (`impl Num for Int8 {}`),
     /// which the link drops and `prelude::BUILT_IN` states. The link refuses
@@ -1848,6 +1854,9 @@ pub struct Param {
     /// before it, which every call checks and the body assumes
     /// ([`crate::core::check::clauses`]).
     pub clause: Option<Expr>,
+    /// The words of an `effects` clause after a `fn` type, as written: the most a
+    /// function given here may do ([`crate::effects::Bound`]).
+    pub effects: Option<Vec<String>>,
 }
 
 /// A type. A validated type is a [`Type::Named`] whose [`TypeDecl`] carries the
@@ -3357,9 +3366,18 @@ pub struct Nest {
 pub struct Fault {
     pub at: (usize, usize),
     pub width: usize,
-    /// The name an alternative does not bind; `None` where no value reaches the
-    /// pattern.
-    pub unbound: Option<String>,
+    pub why: Why,
+}
+
+/// Why the checker refuses a written pattern.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Why {
+    /// The name an alternative does not bind.
+    Unbound(String),
+    /// No value reaches the pattern.
+    Unreached,
+    /// The cases the patterns stand for, as the refusal words the count.
+    Cases(String),
 }
 
 impl MatchArm {
@@ -3680,7 +3698,13 @@ impl Param {
             line: 0,
             col: 0,
             clause: None,
+            effects: None,
         }
+    }
+
+    /// The most a function given to this parameter may do, by its `effects` clause.
+    pub fn most(&self) -> Option<crate::effects::Effects> {
+        self.effects.as_deref().map(crate::effects::clause)
     }
 
     pub fn id(&self) -> NodeId {

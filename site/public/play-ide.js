@@ -144,6 +144,8 @@ export function mountIde(root, core) {
     }
   }
   new MutationObserver(updateRunState).observe(runBtn, { attributes: true, attributeFilter: ["disabled", "data-state"] });
+  // The tab `name` and every file, as play.wasm reads a project.
+  const projectOf = (name) => ({ path: name === WELCOME ? "" : name || "", files: Object.fromEntries(userFiles) });
   const contentOf = (name) => userFiles.get(name) || "";
   const groups = () => (gB ? [gA, gB] : [gA]);
 
@@ -302,7 +304,7 @@ export function mountIde(root, core) {
   }
 
   function bindGroup(g) {
-    bindIntel(g.input, g.editorEl, api, () => kindOf(g.active));
+    bindIntel(g.input, g.editorEl, api, () => kindOf(g.active), () => projectOf(g.active));
     g.input.addEventListener("focus", () => {
       focusedG = g;
       syncG(g);
@@ -948,6 +950,5 @@ export function mountIde(root, core) {
     startCompiler();
   });
 
-  const project = () => ({ path: focusedG.active === WELCOME ? "" : focusedG.active || "", files: Object.fromEntries(userFiles) });
-  return { srcHost: () => focusedG.input, project, kindOf: (textarea) => kindOf(groups().find((g) => g.input === textarea)?.active ?? ""), onPlayReady, shareHash };
+  return { srcHost: () => focusedG.input, project: () => projectOf(focusedG.active), kindOf: (textarea) => kindOf(groups().find((g) => g.input === textarea)?.active ?? ""), onPlayReady, shareHash };
 }

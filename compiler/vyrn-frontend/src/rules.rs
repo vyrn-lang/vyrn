@@ -603,6 +603,9 @@ rules! {
     PatternUnreached {}
         "this pattern never runs: the patterns above it take every value it matches, and \
         `_` or a name does not stand for the variants a `match` leaves out";
+    PatternCases { count, limit }
+        "these patterns stand for {count} cases, and the limit is {limit}: write an arm for \
+        each variant and tell its payloads apart in a function of their own";
     PatternArity { vname, want, got }
         "variant `{vname}` has {want} payload(s), but the pattern binds {got}";
     IfNeedsElse {}
@@ -998,6 +1001,14 @@ rules! {
     AwaitInside { callee, param }
         "`{callee}` waits only because it calls `{param}` with no `await`"
         fix "pass a function that does not wait";
+    EffectsBeyond { callee, param, most, over }
+        "`{callee}` takes a `{param}` whose effects are at most {most}, and the function \
+        given here also has {over}"
+        fix "do that work before or after the call, or give a parameter passed on here an \
+        `effects` clause of its own";
+    EffectsOfNoFn { name, param }
+        "the `effects` clause of parameter `{param}` of `{name}` bounds a function, and \
+        its type is no `fn` type";
     InitializerWaits { callee }
         "a module-state initializer cannot wait, and `{callee}` waits: state is set \
         before `main` runs";
