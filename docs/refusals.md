@@ -2594,6 +2594,8 @@ cannot load `{key}`: {why}
 
 `{name}` is declared by both `{first}` and `{second}`
 
+[Example](../compiler/vyrn-cli/tests/check/an_import_of_a_theorem_is_held_to_its_export.vyrn)
+
 ## DeclaredByBothLinked
 
 `{name}` is declared by both `{first}` and `{second}`, and the link renames neither apart: a module sees both, or the name keeps its spelling, as an `extern` does
@@ -2688,7 +2690,7 @@ module state is not exportable: export accessor functions (a top-level `let` is 
 
 ## ExportNeedsDecl
 
-`export` must be followed by `fn`, `type`, `protocol`, `contract`, `extern fn`, `gen fn`, or `mut fn`
+`export` must be followed by `fn`, `type`, `protocol`, `contract`, `extern fn`, `gen fn`, `mut fn`, or `theorem`
 
 [Example](../compiler/vyrn-cli/tests/check/row_export_needs_decl.vyrn)
 

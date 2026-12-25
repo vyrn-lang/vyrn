@@ -3069,7 +3069,7 @@ fn render_doc_page(name: &str, doc: &vyrn_frontend::ModuleDoc) -> String {
         }
         for (sig, d) in &e.members {
             parts.push(format!("### `{sig}`"));
-            parts.push(links(d));
+            parts.extend((!d.is_empty()).then(|| links(d)));
         }
         blocks.push(parts.join("\n\n"));
     }

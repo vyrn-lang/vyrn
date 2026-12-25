@@ -363,7 +363,8 @@ impl Recognizer<'_> {
                             && ((
                             me.eat(&Tok::Fn)
                             || me.eat(&Tok::Type)
-                        ) || (me.committed(p0) && me.expected("Type")?)))
+                            || me.word("theorem")
+                        ) || (me.committed(p0) && me.expected("\"theorem\"")?)))
                         || { me.back(p0); false }
                     })
                     || ({
@@ -379,6 +380,7 @@ impl Recognizer<'_> {
                             && (me.eat(&Tok::Fn) || (me.committed(p0) && me.expected("Fn")?)))
                         || { me.back(p0); false }
                     })
+                    || me.word("theorem")
                 )))
                     && (me._decl()? || (me.committed(p0) && me.expected("\"\"")?)))
                 || { me.back(p0); false }

@@ -172,7 +172,7 @@ Annotation = '@' Ident ('.' Ident)? (Args / StructBody)?
 
 Export = 'export' ( &(ExportTo 'extern' 'fn') ExportTo ^ExportToExtern / ExportTo? +exported(ExportTarget) )
 ExportTo = &('to' plainStr) 'to' plainStr (&(',' plainStr) ',' plainStr)*
-ExportTarget = &('fn' / 'type' / 'protocol' / 'extern' 'fn' / 'intrinsic' ('fn' / 'type') / 'gen' 'fn' / ContractHead / 'mut' 'fn') Decl
+ExportTarget = &('fn' / 'type' / 'protocol' / 'extern' 'fn' / 'intrinsic' ('fn' / 'type' / 'theorem') / 'gen' 'fn' / ContractHead / 'mut' 'fn' / 'theorem') Decl
              / &'let' ^ModuleStateExport
              / ^ExportNeedsDecl
 

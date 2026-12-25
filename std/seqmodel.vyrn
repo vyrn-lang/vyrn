@@ -66,7 +66,7 @@ export fn replaceAt<V>(xs: List<V>, i: Nat, v: V) -> List<V> {
 }
 
 /// A push adds one element.
-theorem lengthSnoc<V>(xs: List<V>, v: V) where lengthOf(snoc(xs, v)) == Succ(lengthOf(xs)) {
+export theorem lengthSnoc<V>(xs: List<V>, v: V) where lengthOf(snoc(xs, v)) == Succ(lengthOf(xs)) {
     induction xs {
         Nil => simp(snoc, lengthOf),
         Cons(h, t), ih => simp(snoc, lengthOf, ih),
@@ -82,7 +82,7 @@ theorem snocAppend<V>(xs: List<V>, v: V) where snoc(xs, v) == append(xs, Cons(v,
 }
 
 /// The element at the old lengthOf after a push is the pushed value.
-theorem elementSnoc<V>(xs: List<V>, v: V, d: V) where elementAt(snoc(xs, v), lengthOf(xs), d) == v {
+export theorem elementSnoc<V>(xs: List<V>, v: V, d: V) where elementAt(snoc(xs, v), lengthOf(xs), d) == v {
     induction xs {
         Nil => simp(snoc, lengthOf, elementAt),
         Cons(h, t), ih => simp(snoc, lengthOf, elementAt, ih),

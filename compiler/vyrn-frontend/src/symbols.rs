@@ -3362,6 +3362,29 @@ fn method_sig_detail(m: &MethodSig, sp: &Spellings) -> String {
     method_sig(m, &signature_speech(sp, &types, &[]))
 }
 
+/// The statement of `t`, a theorem `source` declares, as written there but on
+/// one line, without its proof.
+fn theorem_detail(t: &ast::Theorem, source: &str) -> String {
+    let axiom = if t.is_intrinsic { "intrinsic " } else { "" };
+    let mut out = format!("{axiom}theorem ");
+    let lines = source.lines().enumerate().skip(t.line - 1);
+    for (i, line) in lines.take(t.stated.0 + 1 - t.line) {
+        let from = if i + 1 == t.line { t.col - 1 } else { 0 };
+        let to = if i + 1 == t.stated.0 {
+            t.stated.1 - 1
+        } else {
+            usize::MAX
+        };
+        let part: String = line.chars().take(to).skip(from).collect();
+        let part = part.trim();
+        if !out.ends_with([' ', '(']) && !part.starts_with(')') {
+            out.push(' ');
+        }
+        out.push_str(part);
+    }
+    out
+}
+
 fn protocol_detail(p: &ProtocolDecl, sp: &Spellings) -> String {
     let types: Vec<&Type> = p.methods.iter().flat_map(method_types).collect();
     let say = signature_speech(sp, &types, &[&p.name]);
@@ -3456,9 +3479,10 @@ pub struct DocExport {
     pub signature: String,
     /// The declaration's `///` documentation (markdown), verbatim.
     pub doc: Option<String>,
-    /// `(signature, doc)` per protocol method that carries a `///` block. Empty
-    /// for everything else: an undocumented member adds nothing the protocol's
-    /// signature does not say.
+    /// `(signature, doc)` per protocol method that carries a `///` block, for
+    /// an undocumented one adds nothing the protocol's signature does not say,
+    /// then per theorem the protocol states, its doc empty where it has none.
+    /// Empty for everything else.
     pub members: Vec<(String, String)>,
 }
 
@@ -3599,7 +3623,24 @@ pub fn module_doc(source: &str) -> ModuleDoc {
                             .clone()
                             .map(|d| (method_sig_detail(m, &Spellings::default()), d))
                     })
+                    // A law shows without a doc: no signature above holds it.
+                    .chain(p.theorems.iter().map(|t| {
+                        let doc = t.doc.clone().unwrap_or_default();
+                        (theorem_detail(t, source), doc)
+                    }))
                     .collect(),
+            });
+        }
+    }
+    for t in &program.theorems {
+        if t.exported && t.export_to.is_empty() {
+            exports.push(DocExport {
+                name: t.name.to_string(),
+                kind: SymbolKind::Function,
+                line: t.line,
+                signature: theorem_detail(t, source),
+                doc: t.doc.clone(),
+                members: Vec::new(),
             });
         }
     }
@@ -4681,6 +4722,29 @@ mod tests {
         assert_eq!(names, ["b", "A"]);
         assert_eq!(d.exports[0].signature, "fn b() -> Int64");
         assert_eq!(d.exports[1].signature, "type A = { x: Int64 }");
+    }
+
+    #[test]
+    fn module_doc_states_each_exported_theorem_and_each_law() {
+        let src = "theorem hidden(a: Nat) where a == a { rfl }\n\
+                   /// The proof.\n\
+                   export theorem flip<T: Eq>(a: T, b: T)\n\
+                   where (a == b)\n  ==> b == a { simp }\n\
+                   export protocol P: Eq {\n\
+                   theorem same(a: Self) where a.eq(a) == true\n\
+                   }\n";
+        let d = module_doc(src);
+        let said: Vec<&str> = d.exports.iter().map(|e| e.signature.as_str()).collect();
+        assert_eq!(
+            said,
+            [
+                "theorem flip<T: Eq>(a: T, b: T) where (a == b) ==> b == a",
+                "protocol P"
+            ]
+        );
+        assert_eq!(d.exports[0].doc.as_deref(), Some("The proof."));
+        let law = "theorem same(a: Self) where a.eq(a) == true".to_string();
+        assert_eq!(d.exports[1].members, [(law, String::new())]);
     }
 
     #[test]

@@ -40,7 +40,7 @@ impl<T: Eq> Eq for List<T> {
 
 /// The law of a fold that stops at the first `false`, as a derived `Eq`
 /// does: stopping at `p` or going on to `rest` is `p && rest`.
-theorem foldStop(p: Bool, rest: Bool) where (if !p { p } else { rest }) == (p && rest) {
+export theorem foldStop(p: Bool, rest: Bool) where (if !p { p } else { rest }) == (p && rest) {
     cases p {
         true => simp,
         false => simp,

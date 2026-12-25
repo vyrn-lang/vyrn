@@ -940,7 +940,10 @@ impl<'a> Elab<'a> {
             false => t.type_params.iter().map(|p| p.name.clone()).collect(),
         };
         let outer = std::mem::replace(&mut self.bounded, bounded);
-        let cites = std::mem::replace(&mut self.within, t.module.clone());
+        let cites = std::mem::replace(
+            &mut self.within,
+            t.given_by.as_ref().unwrap_or(&t.module).clone(),
+        );
         let steps: Res<Vec<_>> = (t.tactics.iter())
             .map(|step| self.tactic(&step.tactic, &scope))
             .collect();
@@ -1834,10 +1837,7 @@ impl<'a> Elab<'a> {
 
     /// Whether `n` names a logic function, a theorem or a constructor.
     fn names_logic(&self, n: &str) -> bool {
-        self.function(n).is_some()
-            || (self.program.theorems.iter().chain(&self.program.lemmas))
-                .any(|t| self.program.spellings.written(t.name.as_str()) == n)
-            || self.with_variant(n).is_some()
+        self.function(n).is_some() || self.in_scope(n).is_some() || self.with_variant(n).is_some()
     }
 
     /// A tactic's argument: a hypothesis by its name, or a logic function,
@@ -1866,8 +1866,40 @@ impl<'a> Elab<'a> {
                     .expect("a function is a constant");
                 Ok(vyrn_prove::Term::Const(n))
             }
-            None => Ok(vyrn_prove::Term::Name(name.clone())),
+            None => Ok(match self.elsewhere(name) {
+                Some(why) => vyrn_prove::Term::Hyp(name.clone(), why),
+                None => vyrn_prove::Term::Name(name.clone()),
+            }),
         }
+    }
+
+    /// The theorem `written` names where the module at hand cites it: what an
+    /// import binds, then the module's own. `T.law` is the law an impl proves
+    /// for `T`, which every module that names `T` may cite.
+    fn in_scope(&self, written: &str) -> Option<&'a ast::Theorem> {
+        let p = self.program;
+        let bound = (p.theorem_imports.iter())
+            .find(|i| i.into == self.within && i.local == written)
+            .map(|i| (&i.from, i.name.as_str()));
+        let (from, name) = bound.unwrap_or((&self.within, written));
+        let law = bound.is_none() && written.contains('.');
+        let same = |t: &&ast::Theorem| p.spellings.written(t.name.as_str()) == name;
+        let mut all = p.theorems.iter().chain(&p.lemmas).filter(same);
+        all.find(|t| law || t.module == *from)
+    }
+
+    /// Why `written` is no theorem here, where it is another module's.
+    fn elsewhere(&self, written: &str) -> Option<String> {
+        let p = self.program;
+        let t = (p.lemmas.iter()).find(|t| t.name.as_str() == written)?;
+        let key = t.module.as_deref()?;
+        let from = vyrn_frontend::loader::import_specifier("", key, self.std.as_deref());
+        let (name, what) = (written, "theorem");
+        let rule = match t.exported {
+            true => vyrn_frontend::rule!(NotImported, what, name, def_module = from),
+            false => vyrn_frontend::rule!(NotExported, name, target = from),
+        };
+        Some(rule.render())
     }
 
     /// The theorem a tactic cites by its written name, `None` where none
@@ -1875,9 +1907,8 @@ impl<'a> Elab<'a> {
     /// constant yet, and the prover's refusal names it as written. An
     /// imported module's is proved where it is first cited.
     fn cited(&mut self, written: &str) -> Option<Res<vyrn_prove::Term>> {
-        let p = self.program;
-        let same = |t: &&ast::Theorem| p.spellings.written(t.name.as_str()) == written;
-        if let Some(t) = p.theorems.iter().find(same) {
+        let t = self.in_scope(written)?;
+        if t.module.is_none() {
             let n = self.theorem_name(t);
             self.taken(t, n);
             return Some(Ok(match self.env.get(n) {
@@ -1885,19 +1916,6 @@ impl<'a> Elab<'a> {
                 None => vyrn_prove::Term::Name(t.name.as_str().to_string()),
             }));
         }
-        // A module's own theorem comes first, then its own function: an
-        // imported module may name a theorem of its own the same.
-        let own = |m: &Option<ast::Name>| *m == self.within;
-        let t = match p.lemmas.iter().filter(same).find(|t| own(&t.module)) {
-            Some(t) => t,
-            None => {
-                let named = |f: &&Function| p.spellings.written(&f.name) == written;
-                if (p.functions.iter().filter(named)).any(|f| own(&f.module)) {
-                    return None;
-                }
-                p.lemmas.iter().find(same)?
-            }
-        };
         let n = self.theorem_name(t);
         self.taken(t, n);
         if self.env.get(n).is_none() {

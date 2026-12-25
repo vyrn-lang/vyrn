@@ -574,6 +574,9 @@ pub struct Program {
     /// The imported modules' theorems, each with its module: a tactic that
     /// cites one has it proved then, so no check proves one no proof cites.
     pub lemmas: Vec<Theorem>,
+    /// The theorems each module's imports name, which its tactics cite by
+    /// the name the import binds. Empty for a program no load linked.
+    pub theorem_imports: std::sync::Arc<[TheoremImport]>,
     /// The module of std/logic where the link holds it, as a declaration's
     /// `module` spells it: `Some(None)` where it is the root. A type it
     /// declares exists only in proofs ([`Program::logic_only`]).
@@ -689,16 +692,37 @@ pub struct Theorem {
     /// Whether the logic takes it with no proof: an `intrinsic theorem`,
     /// which only a std module declares.
     pub is_intrinsic: bool,
+    /// Whether another module may import it, as a function's.
+    pub exported: bool,
+    /// The modules `export to` names; empty for every module.
+    pub export_to: Vec<String>,
     /// The type an impl proves a protocol's theorem of, which `Self`
     /// names; `None` for a theorem written on its own.
     pub of: Option<Type>,
+    /// The protocol's module where an impl left the proof to its protocol's
+    /// tactics, which cite what that module may; `None` where `module` wrote
+    /// them.
+    pub given_by: Option<Option<Name>>,
     /// `None` for the root module. Set by the loader.
     pub module: Option<Name>,
     pub doc: Option<String>,
     pub line: usize,
     pub col: usize,
+    /// The line and column its statement ends at, before its tactics.
+    pub stated: (usize, usize),
     /// The line and column its last token ends at.
     pub end: (usize, usize),
+}
+
+/// A theorem an import of `into` names: `import { name as local } from
+/// "from"`, or `local` is `ns.name` under `import * as ns`. A module is spelled
+/// as a declaration's `module` spells it.
+#[derive(Debug, Clone, PartialEq, Hash)]
+pub struct TheoremImport {
+    pub into: Option<Name>,
+    pub local: String,
+    pub from: Option<Name>,
+    pub name: String,
 }
 
 /// `theorem name { tactics }` in an impl: the proof of the theorem `name`
@@ -706,6 +730,8 @@ pub struct Theorem {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ImplProof {
     pub name: String,
+    /// Whether the protocol's own tactics are the proof.
+    pub given: bool,
     pub tactics: Vec<TacticAt>,
     pub line: usize,
     pub col: usize,

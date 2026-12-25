@@ -1350,7 +1350,7 @@ rules! {
         (a top-level `let` is module-private in every module)";
     ExportNeedsDecl {}
         "`export` must be followed by `fn`, `type`, `protocol`, `contract`, \
-        `extern fn`, `gen fn`, or `mut fn`";
+        `extern fn`, `gen fn`, `mut fn`, or `theorem`";
     ExportToExtern {}
         "an `extern fn` takes no `export to`: the JS host imports it, not a module";
     AnnotationTarget {} "an annotation sits on a `type` declaration, a field or a variant";

@@ -320,7 +320,8 @@ JSON file as VON (Vyrn Object Notation) with a typed header.
 ### `vyrn doc [file|dir] [-o <dir>] [--std] [--verify]`
 
 Writes Markdown API docs: one `.md` per module plus `index.md`, with each `///`
-block verbatim (fenced Mermaid blocks pass through). It documents exports only
+block verbatim (fenced Mermaid blocks pass through). It documents exports only,
+an exported theorem by its statement and a protocol with the laws it states,
 and reads a parse, not a checked program. Output is byte-stable: every list is
 sorted, newlines are LF. The default output is `docs/api/`; `--std` documents
 the standard library.
