@@ -886,8 +886,20 @@ impl World {
                 let Some(p) = body.params.get(k.param()) else {
                     continue;
                 };
+                let ty = &body.names[p.index()].ty;
                 let p = body.spoken(*p);
                 let what = match k {
+                    Keep::Fields(_, of) => {
+                        let fs =
+                            vyrn_frontend::types::record_fields(ty, self.ownership.proto.types());
+                        let left = (fs.iter().flat_map(|fs| fs.iter()).zip(0..u64::BITS))
+                            .filter(|(_, i)| of >> i & 1 == 1)
+                            .map(|(f, _)| format!("{p}.{}", f.name));
+                        format!(
+                            "the lengths of {} stay",
+                            left.collect::<Vec<_>>().join(", ")
+                        )
+                    }
                     Keep::Elems(_) => format!("{p} keeps each element between two it held"),
                     Keep::Grows(_) => format!("{p} never gets shorter"),
                     Keep::Shrinks(_) => format!("{p} never gets longer"),

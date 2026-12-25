@@ -577,19 +577,23 @@ impl Summaries {
     }
 
     /// What each body keeps of the integer arrays it takes by `modify`
-    /// ([`Frame::own`]) or answers the elements of ([`Frame::result`]), by
-    /// the body, where it keeps any.
+    /// ([`Frame::own`]) or answers the elements of ([`Frame::result`]), and
+    /// of the records it takes by `modify` ([`Frame::lists`]), by the body,
+    /// where it keeps any.
     fn keeps(&self) -> HashMap<FnId, Vec<crate::model::Keep>> {
         use crate::model::Keep;
         let mut out: HashMap<FnId, Vec<Keep>> = HashMap::new();
         let mut own: Vec<_> = (self.frames.iter())
-            .filter(|(_, fr)| fr.own || fr.result)
+            .filter(|(_, fr)| fr.own || fr.result || fr.left() != 0)
             .collect();
         own.sort_by_key(|((f, k), _)| (f.index(), *k));
         for ((f, k), frame) in own {
             let of = out.entry(*f).or_default();
             if frame.result {
                 of.push(Keep::Result(*k));
+            }
+            if frame.left() != 0 {
+                of.push(Keep::Fields(*k, frame.left()));
             }
             if !frame.own {
                 continue;
@@ -1232,6 +1236,19 @@ struct Frame {
     /// For a `modify` index array: the same of every element the argument
     /// holds at exit.
     own: bool,
+    /// For a `modify` record: its fields that are strings or arrays, a bit
+    /// each by the field's index, the first 64.
+    lists: u64,
+}
+
+impl Frame {
+    /// The fields of [`Frame::lists`] whose length the body leaves alone.
+    fn left(&self) -> u64 {
+        (self.moves.iter().zip(0..u64::BITS))
+            .filter(|(m, _)| **m == Moves::Keeps)
+            .fold(0, |of, (_, i)| of | 1 << i)
+            & self.lists
+    }
 }
 
 /// Per body's row and parameter, its [`Frame`].
@@ -1258,7 +1275,14 @@ fn frames(
             let moves = vec![Moves::Keeps; slots(b, *p, decls).unwrap_or(0)];
             let row = index_elements(&b.names[p.index()].ty, decls);
             if !moves.is_empty() || row {
+                let fields = (!moves.is_empty())
+                    .then(|| vyrn_frontend::types::record_fields(&b.names[p.index()].ty, decls))
+                    .flatten();
+                let list = |t: &Type| t.is_string() || t.array_of().is_some();
                 let frame = Frame {
+                    lists: (fields.iter().flat_map(|fs| fs.iter()).zip(0..u64::BITS))
+                        .filter(|(f, _)| list(&f.ty))
+                        .fold(0, |of, (_, i)| of | 1 << i),
                     result: row && returns_index_array(b, decls),
                     own: row && !moves.is_empty(),
                     moves,

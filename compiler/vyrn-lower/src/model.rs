@@ -2076,8 +2076,77 @@ pub fn obligations(
         Mode::Wraps,
         Some(contract),
     )?;
-    let ss = only_obligations(ss);
+    let left = leaves_fields(body, slots, shows, types, &ss);
+    let mut ss = only_obligations(ss);
+    if !left {
+        ss.insert(0, Stmt::Check(vec![Poly::constant(-1)], Raises::Where));
+    }
     Ok(any_obligation(&ss).then(|| sliced(ss, slots.test, false)))
+}
+
+/// Whether no row of `ss`, the model of `body`, gives a new length to a field
+/// `shows` says the body leaves alone ([`Keep::Fields`]).
+fn leaves_fields(
+    body: &Body,
+    slots: &Slots,
+    shows: &Contracts,
+    types: &Types,
+    ss: &[Stmt],
+) -> bool {
+    let keeps = body.id.and_then(|f| shows.keeps.get(&f));
+    (keeps.into_iter().flatten()).all(|k| {
+        let Keep::Fields(k, of) = *k else { return true };
+        let Some(p) = body.params.get(k) else {
+            return false;
+        };
+        // Each name that writes through the parameter.
+        let source = &body.names[p.index()].source;
+        let names = (0..body.names.len()).filter(|n| {
+            use vyrn_frontend::core::BorrowKind;
+            *n == p.index()
+                || matches!(&body.names[*n].borrow_kind,
+                    Some(BorrowKind::Param { of, .. }) if of == source)
+        });
+        let lengths = |n: usize| field_lengths(slots, types, &body.names[n].ty, n, "", of);
+        let Some(kept) = names.map(lengths).collect::<Option<Vec<_>>>() else {
+            return false;
+        };
+        kept.iter().flatten().all(|x| !sets(ss, *x))
+    })
+}
+
+/// Whether a row of `ss` sets slot `x`. One that moves the elements an array
+/// of that number holds beside it sets no slot.
+fn sets(ss: &[Stmt], x: usize) -> bool {
+    ss.iter().any(|s| match s {
+        Stmt::Set(y, _) => *y == x,
+        Stmt::Block(b) | Stmt::Loop { body: b, .. } => sets(b, x),
+        Stmt::Ite(_, a, b) => sets(a, x) || sets(b, x),
+        _ => false,
+    })
+}
+
+/// The slots that hold the lengths of the fields `of` sets the bit of, in the
+/// record of type `ty` name `x` holds under the flat prefix `part`; `None`
+/// where one has none.
+fn field_lengths(
+    slots: &Slots,
+    types: &Types,
+    ty: &Type,
+    x: usize,
+    part: &str,
+    of: u64,
+) -> Option<Vec<usize>> {
+    let fields = record_fields(ty, types)?;
+    (0..u64::BITS as usize)
+        .filter(|i| of >> i & 1 == 1)
+        .map(|i| {
+            let f = fields.get(i)?;
+            slots.list_elem(&f.ty)?;
+            let y = slots.field(x, &format!("{part}{}", f.name))?;
+            (!slots.list(y)).then_some(y)
+        })
+        .collect()
 }
 
 /// The value of `e`, where it reads only literals, as arithmetic on them
@@ -2233,6 +2302,18 @@ fn writes(s: &Stmt, out: &mut std::collections::BTreeSet<Unit>) {
         Stmt::Ite(_, a, b) => a.iter().chain(b).for_each(|s| writes(s, out)),
         _ => {}
     }
+}
+
+/// `ss` without its sets of the slots `kept`.
+fn leave(ss: &mut Vec<Stmt>, kept: &[usize]) {
+    ss.retain_mut(|s| match s {
+        Stmt::Set(x, _) => !kept.contains(x),
+        Stmt::Block(b) => {
+            leave(b, kept);
+            true
+        }
+        _ => true,
+    });
 }
 
 /// Whether `ss` shows a goal of [`sliced`]'s: an invariant's, or where
@@ -2501,7 +2582,8 @@ pub enum Part {
 pub type Invariant = Vec<(Part, i64)>;
 
 /// What a body keeps of its parameter of that number, an integer array it
-/// takes by `modify`, or whose elements it answers.
+/// takes by `modify`, or whose elements it answers, or a record it takes by
+/// `modify`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Keep {
     /// Every element it leaves lies between two the array held at entry.
@@ -2512,12 +2594,19 @@ pub enum Keep {
     Shrinks(usize),
     /// Every element of the result lies between two the array held at entry.
     Result(usize),
+    /// The length of each field whose bit is set, by the field's place in the
+    /// record's declaration, a string or an array.
+    Fields(usize, u64),
 }
 
 impl Keep {
     /// The number of the parameter.
     pub fn param(self) -> usize {
-        let (Keep::Elems(k) | Keep::Grows(k) | Keep::Shrinks(k) | Keep::Result(k)) = self;
+        let (Keep::Elems(k)
+        | Keep::Grows(k)
+        | Keep::Shrinks(k)
+        | Keep::Result(k)
+        | Keep::Fields(k, _)) = self;
         k
     }
 }
@@ -2744,7 +2833,8 @@ fn needed(body: &Body, c: &Contract, fields: bool) -> Vec<bool> {
         Arg::Place(p) => p.root().map(Val::Name),
     };
     let keeps = body.id.and_then(|f| of.keeps.get(&f));
-    for k in keeps.into_iter().flatten() {
+    let elems = |k: &&Keep| !matches!(k, Keep::Fields(..));
+    for k in keeps.into_iter().flatten().filter(elems) {
         let p = body.params.get(k.param());
         need[p.map_or(0, |p| p.index())] |= p.is_some();
     }
@@ -4541,34 +4631,32 @@ impl Arrays<'_> {
         }
     }
 
+    /// The type of place `p`, a named array's as the array; `None` for a place
+    /// of module state or a key.
+    fn place_type(&self, p: &Place) -> Option<Type> {
+        let types = self.contract?.types;
+        let ty = match p {
+            Place::Name(n) => self.body.names[n.index()].ty.clone(),
+            Place::Elem(b, _) => self.place_type(b)?.array_of()?.clone(),
+            Place::Field(b, f) => {
+                let fs = record_fields(&self.place_type(b)?, types)?;
+                fs.into_iter().find(|x| &x.name == f)?.ty
+            }
+            Place::Key(..) | Place::Global(_) => return None,
+        };
+        let Type::Named(d) = &ty else { return Some(ty) };
+        let decl = types.get(d.as_str());
+        let named = decl.filter(|d| d.base.array_of().is_some() && d.type_params.is_empty());
+        Some(named.map_or(ty.clone(), |d| d.base.clone()))
+    }
+
     /// The declaration of the record whose field place `p` writes, where
     /// the model can name it; `None` for a place of module state or a key.
     fn written_decl(&self, p: &Place) -> Option<Option<String>> {
-        fn ty_of(a: &Arrays, p: &Place) -> Option<Type> {
-            let types = a.contract?.types;
-            let resolve = |t: Type| match t {
-                Type::Named(d) => match types.get(d.as_str()) {
-                    Some(decl) if decl.base.array_of().is_some() && decl.type_params.is_empty() => {
-                        decl.base.clone()
-                    }
-                    _ => Type::Named(d),
-                },
-                t => t,
-            };
-            Some(resolve(match p {
-                Place::Name(n) => a.body.names[n.index()].ty.clone(),
-                Place::Elem(b, _) => ty_of(a, b)?.array_of()?.clone(),
-                Place::Field(b, f) => {
-                    let fs = record_fields(&ty_of(a, b)?, types)?;
-                    fs.into_iter().find(|x| &x.name == f)?.ty
-                }
-                Place::Key(..) | Place::Global(_) => return None,
-            }))
-        }
         let Place::Field(b, _) = p else {
             return Some(None);
         };
-        match ty_of(self, b) {
+        match self.place_type(b) {
             Some(Type::Named(d) | Type::App(vyrn_frontend::ast::Head::Decl(d), _)) => {
                 Some(Some(d.to_string()))
             }
@@ -5039,7 +5127,10 @@ impl Arrays<'_> {
                         .into_iter()
                         .flatten(),
                 ),
-                _ => ps.extend(self.length_moves(&p, m).into_iter().flatten()),
+                Keep::Fields(..) => {}
+                Keep::Grows(_) | Keep::Shrinks(_) => {
+                    ps.extend(self.length_moves(&p, m).into_iter().flatten())
+                }
             }
         }
         for k in 0..self.body.params.len() {
@@ -5079,6 +5170,10 @@ impl Arrays<'_> {
     fn keeps_shown(&self, value: Option<&Val>) -> Vec<Stmt> {
         let mut ps = Vec::new();
         for (k, of) in self.keeps() {
+            // Its model shows it whole ([`leaves_fields`]).
+            if matches!(k, Keep::Fields(..)) {
+                continue;
+            }
             let goal = of.and_then(|(p, m)| {
                 let p = Place::Name(p);
                 match k {
@@ -5089,6 +5184,7 @@ impl Arrays<'_> {
                     }
                     Keep::Grows(_) => Some(vec![self.length_moves(&p, m)?[0].clone()]),
                     Keep::Shrinks(_) => Some(vec![self.length_moves(&p, m)?[1].clone()]),
+                    Keep::Fields(..) => None,
                 }
             });
             ps.extend(goal.unwrap_or_else(|| vec![Poly::constant(-1)]));
@@ -5165,6 +5261,8 @@ impl Arrays<'_> {
                     let i = usize::from(matches!(k, Keep::Shrinks(_)));
                     after.push(Stmt::Assume(vec![moves[i].clone()], Vec::new()));
                 }
+                // The call writes no slot of it ([`Arrays::modified_any`]).
+                Keep::Fields(..) => {}
             }
         }
         (before, after)
@@ -5845,16 +5943,16 @@ impl Arrays<'_> {
                 Some(Stmt::Block(out))
             }
             // A call writes any value into each place it modifies.
-            St::Let(n, Rhs::Call { callee, args, .. }) => {
-                let mut out = self.modified_any(args)?;
+            St::Let(n, rhs @ Rhs::Call { callee, args, .. }) => {
+                let mut out = self.modified_any(rhs, args)?;
                 out.push(self.havoc(*n, true)?);
                 out.extend(self.resized(*n, callee, args));
                 Some(Stmt::Block(out))
             }
             St::Do {
-                rhs: Rhs::Call { args, .. },
+                rhs: rhs @ Rhs::Call { args, .. },
                 ..
-            } => Some(Stmt::Block(self.modified_any(args)?)),
+            } => Some(Stmt::Block(self.modified_any(rhs, args)?)),
             _ => None,
         }
     }
@@ -5896,9 +5994,11 @@ impl Arrays<'_> {
             .any(|(_, g)| g.name == name && part_window(&g.ty, MAX).is_none())
     }
 
-    /// Each place of `args` a call modifies set to any value.
+    /// Each place of `args` the call `rhs` modifies set to any value, but the
+    /// lengths its callee leaves alone ([`Keep::Fields`]).
     fn modified_any(
         &mut self,
+        rhs: &Rhs,
         args: &[(Arg, vyrn_frontend::ast::Capability)],
     ) -> Option<Vec<Stmt>> {
         let modified = args
@@ -5911,7 +6011,27 @@ impl Arrays<'_> {
                 Arg::Val(Val::Lit(_)) => None,
             })
             .collect::<Option<_>>()?;
-        places.iter().map(|p| self.store_any(p)).collect()
+        let mut out: Vec<Stmt> = (places.iter())
+            .map(|p| self.store_any(p))
+            .collect::<Option<_>>()?;
+        let kept: Vec<usize> = (self.kept(rhs).iter())
+            .filter_map(|k| {
+                let Keep::Fields(k, of) = *k else { return None };
+                let p = match &args.get(k)?.0 {
+                    Arg::Val(Val::Name(n)) => Place::Name(*n),
+                    Arg::Place(p) => p.clone(),
+                    Arg::Val(Val::Lit(_)) => return None,
+                };
+                let (n, part) = path(&p)?;
+                let (ty, types) = (self.place_type(&p)?, self.contract?.types);
+                field_lengths(self.slots, types, &ty, n.index(), &part, of)
+            })
+            .flatten()
+            .collect();
+        if !kept.is_empty() {
+            leave(&mut out, &kept);
+        }
+        Some(out)
     }
 
     /// Place `place` set to any value of its type: a name's slots each so
