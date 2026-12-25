@@ -40,8 +40,8 @@ use crate::{Instance, NodeTypes, OutsideBody, World};
 use vyrn_frontend::core::check::{Ensures, Guard, Invariant, Promise, Raises, Verdict};
 use vyrn_frontend::core::{
     count_reads, names_in, rows, Arg, Arm, AtRead, Await, Body, BorrowKind, Callee, Cand, Copied,
-    Ctor, Facts, Forked, Lit, Name, NameInfo, NotOwned, Old, Op, Opaque, Payload, Place, Rhs, Said,
-    Site, Span, Spelled, St, Target, Test, Use, Val, Walk,
+    Ctor, Facts, Forked, Lit, Name, NameInfo, NotOwned, Old, Op, Opaque, Payload, Place, ReadFrom,
+    Rhs, Said, Site, Span, Spelled, St, Target, Test, Use, Val, Walk,
 };
 use vyrn_frontend::rule;
 use vyrn_frontend::rules::{DeclName, Rule};
@@ -2133,6 +2133,7 @@ impl<'a> Builder<'a> {
             receiver: None,
             producer: None,
             arg_drop: None,
+            read_from: ReadFrom::Unstated,
             holes: Vec::new(),
             payload: None,
             receiver_malloc: false,
@@ -3164,6 +3165,7 @@ impl<'a> Builder<'a> {
             (Rhs::Make(Ctor::Record(r, _), _), Some((to, line))) if *r == to => Some((to, line)),
             _ => None,
         };
+        self.note_read(n, &rhs);
         out.push(St::Let(n, rhs));
         // A validated record literal the checker did not prove is checked
         // whole once it is made: its constructor reads it.
@@ -3173,6 +3175,24 @@ impl<'a> Builder<'a> {
         for t in std::mem::take(&mut self.frame.after_of_rhs) {
             out.push(St::Drop(t, Site::None, 0, None));
         }
+    }
+
+    /// States what `n`, bound to `rhs`, was read out of.
+    fn note_read(&mut self, n: Name, rhs: &Rhs) {
+        self.body.names[n.index()].read_from = match rhs {
+            Rhs::Read(p) => {
+                let mut p = p;
+                loop {
+                    p = match p {
+                        Place::Name(k) => break ReadFrom::Name(*k),
+                        Place::Global(_) => break ReadFrom::Module,
+                        Place::Field(b, _) | Place::Elem(b, _) | Place::Key(b, _) => b,
+                    };
+                }
+            }
+            Rhs::Val(Val::Name(k)) => ReadFrom::Name(*k),
+            _ => ReadFrom::Unstated,
+        };
     }
 
     /// The names in scope that the clause `e` reads, each once, in the order
@@ -4077,6 +4097,7 @@ impl<'a> Builder<'a> {
             if std::ptr::eq(read, value) {
                 self.spell_take(read, n);
             }
+            self.note_read(n, &rhs);
             out.push(St::Let(n, rhs));
             self.release_receiver(read, out, true);
             self.drop_since(mark, out);
@@ -7025,8 +7046,9 @@ impl<'a> Builder<'a> {
 
     /// States `total = total + x` as the operator's in-place member on `total`,
     /// where its type has one: the store ends the old value, so nothing reads
-    /// it again. `x` may not read `total`, which the member is writing. False,
-    /// with nothing stated, where the store is an ordinary one.
+    /// it again. `x` may not read `total`, which the member is writing, by its
+    /// name or through a local that reads out of it. False, with nothing
+    /// stated, where the store is an ordinary one.
     fn accumulates(
         &mut self,
         n: Name,
@@ -7038,8 +7060,8 @@ impl<'a> Builder<'a> {
         let Expr::Binary { op, lhs, rhs, .. } = value else {
             return Ok(false);
         };
-        let own = matches!(&**lhs, Expr::Var { name: l, .. } if l == name)
-            && !vyrn_frontend::ast::mentions_place(rhs, name);
+        let own =
+            matches!(&**lhs, Expr::Var { name: l, .. } if l == name) && !self.operand_views(rhs, n);
         if !own || self.frame.region > 0 || !self.slot_owns(n) {
             return Ok(false);
         }
@@ -7057,6 +7079,38 @@ impl<'a> Builder<'a> {
         out.push(self.write_into(by, n, &[x], value, sid)?);
         self.drop_since(mark, out);
         Ok(true)
+    }
+
+    /// Whether a name `e` mentions is `n`, or a borrow that may read out of it.
+    fn operand_views(&self, e: &Expr, n: Name) -> bool {
+        let mut found = false;
+        vyrn_frontend::ast::each_expr_in(e, &mut |x| {
+            if let Expr::Var { name, .. } = x {
+                found |= self.lookup(name).is_some_and(|m| self.may_view(m, n));
+            }
+            !found
+        });
+        found
+    }
+
+    /// Whether `m` is `n`, or a borrow that may read out of it: each step
+    /// goes to the name a borrow was read from. A parameter borrows from the
+    /// caller, who passed nothing else of what `n` holds; a borrow no binding
+    /// states the source of may read anything.
+    fn may_view(&self, m: Name, n: Name) -> bool {
+        let mut m = m;
+        loop {
+            let info = &self.body.names[m.index()];
+            if m == n || !info.borrow {
+                return m == n;
+            }
+            m = match (info.read_from, &info.borrow_kind) {
+                (ReadFrom::Name(k), _) => k,
+                (ReadFrom::Module, _) => return false,
+                (_, Some(BorrowKind::Param { .. } | BorrowKind::Capture)) => return false,
+                _ => return true,
+            };
+        }
     }
 
     /// The value of an operator that has an in-place member, `by`, where its

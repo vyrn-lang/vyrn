@@ -3703,3 +3703,59 @@ fn main() -> Int64 {
     let want = "in place\nin place\n4\nnew\nnew\n9\nnew\nin place\nnew\nnew\n2 7 0 1\n";
     assert_eq!(audited_run("opinplace", src), (Some(0), want.to_string()));
 }
+
+/// `t = t + r` calls `add` where `r` reads out of `t`, through one local or
+/// two, so an `AddAssign` refuses no program `Add` alone accepts. A
+/// local that reads out of another value still lets the store write in place.
+#[test]
+fn an_operator_does_not_write_into_what_its_operand_reads() {
+    let src = r#"import { print } from "std/io"
+type V = { data: Array<Int64> }
+impl Add for V {
+    type Other = Array<Int64>
+    fn add(self, other: Array<Int64>) -> V {
+        print("new")
+        let mut data = self.data.copy()
+        for x in other { data.push(x) }
+        return V(data)
+    }
+}
+impl AddAssign for V {
+    type Other = Array<Int64>
+    fn addAssign(modify self, other: Array<Int64>) {
+        print("in place")
+        for x in other { self.data.push(x) }
+    }
+}
+fn into(t: modify V, a: Array<Int64>) {
+    let r = t.data
+    t = t + r
+    t = t + a
+}
+fn sum(v: V) -> Int64 {
+    let mut n = 0
+    for x in v.data { n = n * 3 + x }
+    return n
+}
+fn main() -> Int64 {
+    let other = V([1])
+    let mut t = V([1, 2])
+    let r = t.data
+    t = t + r
+    print("\{sum(t)}")
+    let first = t.data
+    let second = first
+    t = t + second
+    print("\{t.data.length} \{sum(t)}")
+    let far = other.data
+    t = t + far
+    print("\{t.data.length}")
+    let mut u = V([1, 2])
+    into(u, far)
+    print("\{u.data.length}")
+    return 0
+}
+"#;
+    let want = "new\n50\nnew\n8 4100\nin place\n9\nnew\nin place\n5\n";
+    assert_eq!(audited_run("opview", src), (Some(0), want.to_string()));
+}
