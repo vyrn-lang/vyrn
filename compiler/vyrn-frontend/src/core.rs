@@ -1524,6 +1524,29 @@ impl Body {
         own.count() + self.lambdas.iter().map(Body::checks_removed).sum::<usize>()
     }
 
+    /// Keeps each removed check row `which` picks, of this body and of its
+    /// lambdas, and returns how many it kept. A proof row is left out: no
+    /// build runs one ([`check::Raises::proof`]).
+    pub fn keep_checks(&mut self, which: impl Fn(&check::Check) -> bool) -> usize {
+        fn walk(ss: &mut [St], which: &impl Fn(&check::Check) -> bool, kept: &mut usize) {
+            for s in ss {
+                if let St::Check(c) = s {
+                    if c.verdict == check::Verdict::Proved && !c.rule.proof() && which(c) {
+                        c.verdict = check::Verdict::Kept;
+                        c.why = check::Why::NoProof;
+                        *kept += 1;
+                    }
+                }
+                for l in s.lists_mut() {
+                    walk(l, which, kept);
+                }
+            }
+        }
+        let mut kept = 0;
+        self.each_frame_mut(&mut |b| walk(&mut b.stmts, &which, &mut kept));
+        kept
+    }
+
     /// `n` as a sentence says it: the source spelling, or `the value of line
     /// N` for a temporary the naming pass minted.
     pub fn spoken(&self, n: Name) -> std::borrow::Cow<'_, str> {

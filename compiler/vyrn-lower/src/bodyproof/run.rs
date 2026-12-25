@@ -81,6 +81,7 @@ fn started<T>(
         typing: &Typing::default(),
         tags: &[],
         reach: &|_| Reach::Linear,
+        most: super::WORK,
         say: &|_| None,
         length: &|_| false,
     };

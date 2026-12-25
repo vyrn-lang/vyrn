@@ -10,6 +10,7 @@ use std::sync::{Arc, OnceLock};
 
 use vyrn_frontend::ast::{FnId, Function, Key, Name, Program, Type};
 use vyrn_frontend::checker;
+use vyrn_frontend::core::check::Verdict;
 use vyrn_frontend::core::{rows, Body, Callee, Facts, Rhs, St};
 use vyrn_frontend::diagnostics::{Diagnostic, Severity};
 use vyrn_frontend::loader::{RUNTIME_PREFIX, TASK_PREFIX};
@@ -549,25 +550,76 @@ impl World {
                     body
                 })
             };
+            // An analysis that feeds no emitter has no whole program to prove
+            // the contracts of, so an editor shows what the walk removed.
+            if self.facts.is_some() {
+                self.keep_unproved(&mut body);
+            }
+            // What the body's own proof shows holds whatever that one finds.
             crate::vcgen::mark(&mut body, self.covered(s));
             body
         }))
     }
 
-    /// How many check rows the walk removed from row `id`'s body, where the
-    /// logic kernel proves the whole body never traps with each of them
-    /// left out and every kept one run ([`crate::vcgen::removed`]). `None`
-    /// where it removed none, a `proof` block covers the body, or no proof
-    /// closes.
+    /// Keeps each check the walk removed from `body` that the logic kernel
+    /// does not prove a run never fails ([`crate::vcgen::removed`]).
+    ///
+    /// Where no one proof shows all of them, each part is proved with every
+    /// other check run, down to a check alone. Sound by induction on a run's
+    /// steps: the first check that would fail comes after ones that held, and
+    /// those are all its part's proof assumes. Past [`CAPS`] proofs that ended
+    /// at a cap, every check still open is kept.
+    pub fn keep_unproved(&self, body: &mut Body) {
+        let types = self.ownership.proto.types();
+        let contracts = self.contracts();
+        let shown = |body: &Body, part| crate::vcgen::removed(body, types, contracts, part);
+        if body.checks_removed() == 0 || shown(body, false).is_ok() {
+            return;
+        }
+        let mut sites = Vec::new();
+        for (s, _) in frames(body).iter().flat_map(|b| rows(&b.stmts)) {
+            if let St::Check(c) = s {
+                if c.verdict == Verdict::Proved && !sites.contains(&c.site) {
+                    sites.push(c.site);
+                }
+            }
+        }
+        let mut lost = Vec::new();
+        let mut caps = 0;
+        let mut parts = vec![sites];
+        while let Some(mut part) = parts.pop() {
+            if caps > CAPS {
+                lost.append(&mut part);
+                continue;
+            }
+            let mut alone = body.clone();
+            alone.keep_checks(|c| !part.contains(&c.site));
+            let Err((capped, open)) = shown(&alone, true) else {
+                continue;
+            };
+            caps += usize::from(capped);
+            let open = open.and_then(|row| part.iter().position(|s| *s == row));
+            match open {
+                // The rest is asked again with this one run.
+                Some(at) => lost.push(part.remove(at)),
+                None if part.len() == 1 => lost.append(&mut part),
+                None => parts.push(part.split_off(part.len() / 2)),
+            }
+            if !part.is_empty() {
+                parts.push(part);
+            }
+        }
+        body.keep_checks(|c| lost.contains(&c.site));
+    }
+
+    /// How many check rows a build leaves out of row `id`'s body, where the
+    /// logic kernel proves the whole body never traps with each of them left
+    /// out and every kept one run ([`World::keep_unproved`]). `None` where it
+    /// leaves out none, or a `proof` block covers the body.
     pub fn whole(&self, id: FnId) -> Option<usize> {
         let s = self.bodies.get(&id)?.as_ref()?;
-        if s.cases.is_some() || self.proves(&s.body) {
-            return None;
-        }
-        let body = self.body_at(id)?;
-        let removed = body.checks_removed();
-        let types = self.ownership.proto.types();
-        (removed > 0 && crate::vcgen::removed(body, types, self.contracts())).then_some(removed)
+        let removed = self.body_at(id)?.checks_removed();
+        (removed > 0 && self.facts.is_some() && s.cases.is_none()).then_some(removed)
     }
 
     /// The [`crate::elide::Summaries::contracts`] every body shows: each
@@ -639,48 +691,72 @@ impl World {
                 .collect();
             ids.sort_by_key(|f| f.index());
             kept.group = self.groups(&ids);
-            // What each body assumes and what it shows, by contract.
-            let parts = |id: FnId, kept: &Contracts| -> (Vec<Item>, Vec<Item>) {
+            // The declarations each body mentions and the bodies its calls run,
+            // `true` for one of its own recursion group.
+            let mut uses: HashMap<FnId, Uses> = HashMap::new();
+            for &id in &ids {
                 let Some(Some(s)) = self.bodies.get(&id) else {
-                    return (Vec::new(), Vec::new());
+                    continue;
                 };
                 // A lambda's rows count as its function's, which the model
                 // cannot read.
                 let frames = frames(&s.body);
-                let mut mentioned = BTreeSet::new();
+                let of = uses.entry(id).or_default();
                 for n in frames.iter().flat_map(|b| &b.names) {
-                    mentions(&n.ty, types, &mut mentioned);
+                    mentions(&n.ty, types, &mut of.decls);
                 }
-                let decls = (mentioned.into_iter())
-                    .filter_map(|d| Some((kept.of.get(&d)?.clone(), d)))
-                    .flat_map(|(fs, d)| fs.into_iter().map(move |f| Item::Invariant(d.clone(), f)));
-                let mut shows: Vec<Item> = decls.collect();
-                let mut assumes = shows.clone();
-                assumes.extend(Item::entries(kept, id));
-                shows.extend(Item::posts(kept, id));
                 for (st, _) in frames.iter().flat_map(|b| rows(&b.stmts)) {
                     let (St::Let(_, rhs) | St::Do { rhs, .. }) = st else {
                         continue;
                     };
-                    if let Some(g) = &kept.runs(rhs) {
-                        for item in Item::entries(kept, *g) {
-                            if !shows.contains(&item) {
-                                shows.push(item);
-                            }
-                        }
-                        let within = kept
-                            .group
-                            .get(g)
-                            .is_some_and(|k| kept.group.get(&id) == Some(k));
-                        for item in Item::posts(kept, *g).filter(|_| !within) {
-                            if !assumes.contains(&item) {
-                                assumes.push(item);
-                            }
-                        }
+                    let Some(g) = kept.runs(rhs) else { continue };
+                    if of.calls.iter().all(|(f, _)| *f != g) {
+                        let group = kept.group.get(&g);
+                        let within = group.is_some() && kept.group.get(&id) == group;
+                        of.calls.push((g, within));
                     }
                 }
-                (assumes, shows)
+            }
+            // What each body shows, by contract.
+            let shown_by = |id: FnId, kept: &Contracts| -> Vec<Item> {
+                let Some(of) = uses.get(&id) else {
+                    return Vec::new();
+                };
+                let decls = (of.decls.iter())
+                    .filter_map(|d| Some((kept.of.get(d)?, d)))
+                    .flat_map(|(fs, d)| fs.iter().map(|f| Item::Invariant(d.clone(), f.clone())));
+                let mut shows: Vec<Item> = decls.chain(Item::posts(kept, id)).collect();
+                for (g, _) in &of.calls {
+                    shows.extend(Item::entries(kept, *g));
+                }
+                shows
             };
+            // Whether body `id` assumes contract `item` where it holds.
+            let assumes = |id: FnId, item: &Item| {
+                uses.get(&id).is_some_and(|of| match item {
+                    Item::Invariant(d, _) => of.decls.contains(d),
+                    Item::Entry(f, _) => *f == id,
+                    Item::Post(f, ..) | Item::Keep(f, _) => of.calls.contains(&(*f, false)),
+                })
+            };
+            // The first claim of each body rests on no other's answer, so
+            // every thread proves them before the loop reads them.
+            vyrn_frontend::par::in_parallel(
+                &ids,
+                |id| match self.bodies.get(id) {
+                    Some(Some(s)) => s.body.stmts.len(),
+                    _ => 0,
+                },
+                || (),
+                |(), id| {
+                    if let Some(Some(s)) = self.bodies.get(id) {
+                        if !shown_by(*id, &kept).is_empty() {
+                            let mode = crate::model::Mode::Wraps;
+                            crate::vcgen::obliged(&s.body, types, &kept, &kept, mode);
+                        }
+                    }
+                },
+            );
             // Whether each body's last proof stands: it does until a
             // contract it assumed drops.
             let mut stands: HashMap<FnId, bool> = HashMap::new();
@@ -693,7 +769,7 @@ impl World {
                         continue;
                     }
                     stands.insert(id, true);
-                    let (_, shows) = parts(id, &kept);
+                    let shows = shown_by(id, &kept);
                     if shows.is_empty() {
                         continue;
                     }
@@ -762,8 +838,7 @@ impl World {
                         item.drop(&mut kept, id);
                     }
                     for &other in &ids {
-                        let (assumes, _) = parts(other, &kept_with(&kept, &lost));
-                        if assumes.iter().any(|a| lost.contains(a)) {
+                        if lost.iter().any(|item| assumes(other, item)) {
                             stands.insert(other, false);
                         }
                     }
@@ -1560,6 +1635,9 @@ fn strongest(fs: &[crate::facts::Lin]) -> Vec<&crate::facts::Lin> {
 /// one still open drops.
 const UNREAD: usize = 4;
 
+/// How many proofs past a cap [`World::keep_unproved`] asks of one body.
+const CAPS: usize = 8;
+
 /// That fields `a` and `b` of a record are equally long, as two bounds.
 fn equal_lengths(a: &str, b: &str) -> [crate::model::Invariant; 2] {
     use crate::model::Part;
@@ -1603,6 +1681,15 @@ fn length_word(ty: Option<&Type>) -> &'static str {
         }
         _ => vyrn_frontend::prelude::LENGTH,
     }
+}
+
+/// What a body reads of the program's contracts.
+#[derive(Default)]
+struct Uses {
+    /// The declarations its names' types mention.
+    decls: BTreeSet<String>,
+    /// The bodies its calls run, and whether each is of its recursion group.
+    calls: Vec<(FnId, bool)>,
 }
 
 /// A contract of [`World::contracts`]: one fact of a record type's
@@ -1691,8 +1778,7 @@ impl Item {
     }
 }
 
-/// `kept` with the contracts `gone` added: with those it dropped, what a
-/// body assumed before they did.
+/// `kept` with the contracts `gone` added.
 fn kept_with(kept: &Contracts, gone: &[Item]) -> Contracts {
     let mut out = kept.clone();
     for item in gone {

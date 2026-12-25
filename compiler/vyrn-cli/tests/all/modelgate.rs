@@ -341,6 +341,61 @@ fn main() -> Int64 {
     }
 }
 
+/// A removal the fact walk got wrong stays a check: the kernel has no proof
+/// that `past` reads within the array, whoever asks for the check to go. The
+/// two reads of the same body it does prove stay out.
+#[test]
+fn a_check_removed_without_a_proof_is_kept() {
+    use vyrn_frontend::core::check::{Verdict, Why};
+    use vyrn_frontend::core::{rows, St};
+    const SRC: &str = "export fn past(xs: Array<Int64>, i: Int64) -> Int64 {
+    if i < 1 {
+        return 0
+    }
+    if i >= xs.length {
+        return 0
+    }
+    let a = xs[i]
+    let b = xs[i + 1]
+    let c = xs[i - 1]
+    return a + b + c
+}
+
+fn main() -> Int64 {
+    let xs: Array<Int64> = [3, 5, 8]
+    return past(xs, 1)
+}
+";
+    let (_, world) = checked(SRC, "past.vyrn");
+    let mut body = world.body_of("past").expect("past has a body").clone();
+    let verdicts = |body: &vyrn_frontend::core::Body| {
+        rows(&body.stmts)
+            .filter_map(|(s, _)| match s {
+                St::Check(c) => Some((c.site.line, c.verdict == Verdict::Proved)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let right = verdicts(&body);
+    assert_eq!(right.iter().filter(|(_, gone)| !gone).count(), 1);
+    fn remove(ss: &mut [St]) {
+        for s in ss {
+            if let St::Check(c) = s {
+                c.verdict = Verdict::Proved;
+            }
+            s.lists_mut().into_iter().for_each(|l| remove(l));
+        }
+    }
+    remove(&mut body.stmts);
+    world.keep_unproved(&mut body);
+    assert_eq!(verdicts(&body), right);
+    let kept = rows(&body.stmts).find_map(|(s, _)| match s {
+        St::Check(c) if c.verdict == Verdict::Kept => Some(c.why.clone()),
+        _ => None,
+    });
+    assert!(matches!(kept, Some(Why::NoProof)));
+}
+
 /// Asserts that the logic kernel proves function `name` of `src` whole, for
 /// each `(name, rows)`, removing `rows` checks.
 fn proves_whole(src: &str, file: &str, names: &[(&str, usize)]) {
@@ -1325,7 +1380,7 @@ fn removable_in(src: &str, name: &str) -> bool {
         .expect("the function has a body")
         .clone();
     removed_all(&mut body.stmts);
-    vyrn_lower::vcgen::removed(&body, &types, &Default::default())
+    vyrn_lower::vcgen::removed(&body, &types, &Default::default(), false).is_ok()
 }
 
 /// [`removable_in`] of a function `at` that holds `rows`.
@@ -1621,7 +1676,7 @@ fn a_call_keeps_the_lengths_its_callee_leaves_alone() {
         let types = vyrn_frontend::types::decl_map(&program);
         let mut body = world.body_of("reset").expect("the body reads").clone();
         removed_all(&mut body.stmts);
-        vyrn_lower::vcgen::removed(&body, &types, world.contracts())
+        vyrn_lower::vcgen::removed(&body, &types, world.contracts(), false).is_ok()
     };
     assert!(index("l.words[0] = 2"));
     assert!(index("l.at.pop()"), "a write of another field");
@@ -2309,7 +2364,10 @@ fn proves_none(src: &str, file: &str, names: &[&str]) {
             .filter(|(s, _)| matches!(s, St::Check(c) if c.runs()));
         assert_eq!(kept.count(), 0, "{name}");
         let none = model::Contracts::default();
-        assert!(!vcgen::removed(&body, &types, &none), "{name}");
+        assert!(
+            vcgen::removed(&body, &types, &none, false).is_err(),
+            "{name}"
+        );
     }
 }
 

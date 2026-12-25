@@ -678,6 +678,22 @@ magnitude less one. The premises of a certificate, `State::norm`'s
 rewrite of the goal, `Cert::Dead`, and a divisor's disequality stay in
 Rust: std/logic does not model the state.
 
+A build leaves out a check the walk removed only where the kernel also proves
+the whole body without it. `World::keep_unproved` asks `vcgen::removed` for one
+proof of every removed row, each kept row assumed. Where none closes it asks
+for each half with the rest run, down to a row alone, and keeps a row no proof
+shows (`check::Why::NoProof`). What the walk assumed of callers, callees and
+types is a `Contracts` each body proves, a greatest fixpoint
+(`World::contracts`). An analysis that feeds no emitter, an editor's, shows
+what the walk removed.
+
+`answers::ask` proves a claim once. Its key is a hash of the claim itself: the
+model's statements, what holds at the start, what holds of the result and the
+types' windows, with no name, line or file. Std's answers are in
+`std/proofs.lock`, which the compiler embeds and the ignored test `stdproofs`
+proves again; the rest lie in the generator cache as `proof-<key>`, under its
+per-user secret. `VYRN_NO_GEN_CACHE` reads and writes only the first.
+
 A clause a sampled call breaks is refused with the call, and the kernel
 replays it: `bodyproof::run::traps` evaluates `outcomeOf` from the sampled
 arguments in a world whose overflows wrap as the machine's do (`wrapping`),

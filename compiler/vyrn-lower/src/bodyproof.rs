@@ -288,6 +288,8 @@ struct Walk<'a> {
     guess: bool,
     /// How many facts its searches have read.
     work: usize,
+    /// How many they may.
+    most: usize,
     /// The splits left to the leaf's search.
     tries: usize,
 }
@@ -303,7 +305,7 @@ const TRIES: usize = 200;
 /// The most facts the searches of one walk read, counted once for each
 /// search, and [`STEP`] for each step it takes: a body past it is left to the
 /// fact walk.
-const WORK: usize = 1 << 20;
+pub const WORK: usize = 1 << 20;
 
 /// What one step of a path costs of [`WORK`].
 const STEP: usize = 16;
@@ -1184,7 +1186,7 @@ impl<'a> Walk<'a> {
         };
         // A path costs the search nothing, and a body may have a great many.
         self.work += STEP;
-        if self.work > WORK {
+        if self.work > self.most {
             return None;
         }
         let next = self.after(rest, q)?;
@@ -2313,7 +2315,7 @@ impl<'a> Walk<'a> {
         if let Some(p) = self.said_by(a, b) {
             return Some(p);
         }
-        if self.work > WORK {
+        if self.work > self.most {
             return None;
         }
         let given = self.facts.len();
@@ -3396,6 +3398,8 @@ pub struct Claim<'a> {
     pub typing: &'a Typing,
     /// The candidate each entry of each loop's invariant is.
     pub tags: &'a [Vec<Option<usize>>],
+    /// The most its searches may read, at most [`WORK`].
+    pub most: usize,
     /// What a certificate for an obligation may read.
     pub reach: &'a dyn Fn(Ob) -> Reach,
     /// How a refusal spells the body's names.
@@ -3409,7 +3413,7 @@ pub fn prove(c: &Claim) -> Answer {
     let walked = walk(c, |w, ds| {
         let whole = w.whole(ds);
         // A round that ends early still tells which goals failed.
-        if w.work <= WORK && !w.failed.is_empty() {
+        if w.work <= w.most && !w.failed.is_empty() {
             return Answer::Open(std::mem::take(&mut w.failed));
         }
         match whole.map(|(ty, proof)| w.lg.check(ty, proof)) {
@@ -3510,6 +3514,7 @@ impl<'a> Walk<'a> {
             lost: Default::default(),
             guess: false,
             work: 0,
+            most: c.most,
             slots,
             arrays,
             atoms: Vec::new(),
@@ -3642,6 +3647,7 @@ mod tests {
             typing: &Typing::default(),
             tags: &[],
             reach: &|_| Reach::Linear,
+            most: WORK,
             say: &|_| None,
             length: &|_| false,
         };
