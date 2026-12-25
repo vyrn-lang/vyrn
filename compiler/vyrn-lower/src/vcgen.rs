@@ -594,7 +594,11 @@ fn prove(
     let pre = precondition(body, slots, whole).ok_or(capped(None))?;
     let mut cands: Vec<Vec<Poly>> = Vec::new();
     let (before, known) = (&mut Vec::new(), &mut Vec::new());
-    candidates(ss, &pre, whole, before, known, None, &mut cands);
+    let mut elems = Vec::new();
+    if whole {
+        assumed_of_each(ss, &mut elems);
+    }
+    candidates(ss, &pre, &elems, whole, before, known, None, &mut cands);
     // Most invariants a body needs are its own: guesses are tried only where
     // it does not close without them, as each is a goal on every path.
     let none = vec![Vec::new(); cands.len()];
@@ -978,11 +982,13 @@ fn precondition(body: &Body, slots: &Slots, whole: bool) -> Option<Vec<Poly>> {
 /// or an array's length, while neither is written. Where `whole`, also the
 /// facts the walk holds at the head and a copy of another local that the
 /// loop writes neither side of. `outer` is the enclosing loop's candidates,
-/// where `whole`. A proof's invariants state what it needs,
+/// where `whole`, and `elems` what the body assumes of each element of an
+/// array. A proof's invariants state what it needs,
 /// and its verdict must not rest on the walk's inferred facts.
 fn candidates(
     ss: &[Stmt],
     pre: &[Poly],
+    elems: &[Quant],
     whole: bool,
     before: &mut Vec<(usize, Poly)>,
     known: &mut Vec<Poly>,
@@ -1062,6 +1068,10 @@ fn candidates(
                     asked(body, &mut asks);
                     let asks = asks.into_iter().filter(moved);
                     c.extend(asks.flat_map(|l| [l.clone(), l.shift(1)]));
+                    // A local each turn takes from an array keeps to what
+                    // every element of the array does.
+                    let given = |x: usize| before.iter().any(|(y, _)| *y == x);
+                    c.extend(drawn(body, elems, given));
                     // A fact an earlier loop left over what this loop never
                     // writes holds at every turn of it.
                     c.extend(known.iter().filter(|l| stays(l)).cloned());
@@ -1116,14 +1126,14 @@ fn candidates(
                 cands.push(Vec::new());
                 let (mut b, mut k) = (Vec::new(), Vec::new());
                 let outer = whole.then_some(&c[..]);
-                candidates(body, pre, whole, &mut b, &mut k, outer, cands);
+                candidates(body, pre, elems, whole, &mut b, &mut k, outer, cands);
                 cands[at] = c;
                 forget(before, &written);
             }
             Stmt::Ite(test, a, b) => {
                 let mut arm = |ss: &[Stmt]| {
                     let (mut b, mut k) = (before.clone(), known.clone());
-                    candidates(ss, pre, whole, &mut b, &mut k, outer, cands);
+                    candidates(ss, pre, elems, whole, &mut b, &mut k, outer, cands);
                     (b, k)
                 };
                 let (yes, no) = (arm(a), arm(b));
@@ -1166,7 +1176,7 @@ fn candidates(
                     }
                 }
             }
-            Stmt::Block(b) => candidates(b, pre, whole, before, known, outer, cands),
+            Stmt::Block(b) => candidates(b, pre, elems, whole, before, known, outer, cands),
             // What a body assumes on its way, a callee's result clause or an
             // entry fact its callers show, is known where it is assumed.
             Stmt::Assume(ps, _) if whole => {
@@ -1179,6 +1189,91 @@ fn candidates(
             _ => {}
         }
     }
+}
+
+/// Appends what `ss` assumes of each element of an array, without a premise.
+fn assumed_of_each(ss: &[Stmt], out: &mut Vec<Quant>) {
+    for s in ss {
+        match s {
+            Stmt::Assume(_, qs) => {
+                let plain = |q: &&Quant| !q.any && q.inner.is_empty() && q.guard.is_empty();
+                for q in qs.iter().filter(plain) {
+                    if !out.contains(q) {
+                        out.push(q.clone());
+                    }
+                }
+            }
+            Stmt::Loop { body, .. } | Stmt::Block(body) => assumed_of_each(body, out),
+            Stmt::Ite(_, a, b) => {
+                assumed_of_each(a, out);
+                assumed_of_each(b, out);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// What `elems` says of each element of an array, of each local among
+/// `given` that loop body `ss` sets to an element of that array, itself or
+/// through other locals.
+fn drawn(ss: &[Stmt], elems: &[Quant], given: impl Fn(usize) -> bool) -> Vec<Poly> {
+    fn sets<'a>(ss: &'a [Stmt], out: &mut Vec<(usize, &'a Ex)>) {
+        for s in ss {
+            match s {
+                Stmt::Set(x, e) => out.push((*x, e)),
+                Stmt::Loop { body, .. } | Stmt::Block(body) => sets(body, out),
+                Stmt::Ite(_, a, b) => {
+                    sets(a, out);
+                    sets(b, out);
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    if elems.is_empty() {
+        return out;
+    }
+    let mut rows = Vec::new();
+    sets(ss, &mut rows);
+    // Each `(x, a)` where `x` may hold an element of array `a`.
+    let mut from: Vec<(usize, usize)> = Vec::new();
+    loop {
+        let known = from.len();
+        for (x, e) in &rows {
+            let of: Vec<usize> = match e {
+                Ex::Get(a, _) => vec![*a],
+                Ex::Var(y) => from.iter().filter(|(z, _)| z == y).map(|f| f.1).collect(),
+                _ => continue,
+            };
+            for a in of {
+                if !from.contains(&(*x, a)) {
+                    from.push((*x, a));
+                }
+            }
+        }
+        if from.len() == known {
+            break;
+        }
+    }
+    for q in elems {
+        for p in &q.body {
+            let mut at = p.ts.keys().flatten().filter(|c| match model::atomic(**c) {
+                Atomic::Local(x) => x == q.k,
+                Atomic::Read { j, .. } => j == q.k,
+            });
+            let (Some(c), None) = (at.next(), at.next()) else {
+                continue;
+            };
+            let Atomic::Read { a, r: 1, .. } = model::atomic(*c) else {
+                continue;
+            };
+            for (x, _) in from.iter().filter(|(x, b)| *b == a && given(*x)) {
+                out.extend(p.subst(*c, &Poly::var(*x, 1)));
+            }
+        }
+    }
+    out
 }
 
 /// The facts comparison `e` gives where it holds and where it fails; an

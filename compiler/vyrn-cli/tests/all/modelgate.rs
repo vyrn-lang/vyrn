@@ -1889,3 +1889,47 @@ fn main() -> Int64 {
         &[("sorted", 11)],
     );
 }
+
+/// `s` is an entry of `next`, each of which lies more than three below the
+/// length, so the next turn reads a row at `s`.
+#[test]
+fn a_loop_keeps_a_value_it_reads_to_what_each_element_keeps() {
+    proves_whole(
+        "type Table = { next: Array<Int64>, hits: Int64 }
+
+fn row(t: modify Table) -> Int64 {
+    let at = t.next.length - 4
+    let mut j = 0
+    while j < 4 {
+        t.next.push(0 - 4)
+        j = j + 1
+    }
+    return at
+}
+
+fn walk(t: modify Table, hay: Array<Int64>) -> Int64 {
+    let mut s = 0
+    let mut i = 0
+    while i < hay.length {
+        let mut to = t.next[s + (hay[i] & 3)]
+        if to < 0 {
+            to = row(t)
+            if to < 0 || to > t.next.length - 4 {
+                return i
+            }
+        }
+        s = to
+        i = i + 1
+    }
+    return s
+}
+
+fn main() -> Int64 {
+    let mut t = Table { next: [0, 0, 0, 0], hits: 0 }
+    return walk(t, [1, 2, 3])
+}
+",
+        "table.vyrn",
+        &[("walk", 2)],
+    );
+}
