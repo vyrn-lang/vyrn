@@ -1,3 +1,3 @@
-a_proof_that_needs_an_unheld_value_is_refused.vyrn:7:4: the proof of `floatyBad` does not hold: `omega` finds no linear proof of `index`, at the goal `xs.length >= 0 |- xs.length >= 1`
-a_proof_that_needs_an_unheld_value_is_refused.vyrn:17:4: the proof of `called` does not hold: `omega` finds no linear proof of `index`, at the goal `xs.length >= 0 |- k >= 0`
-a_proof_that_needs_an_unheld_value_is_refused.vyrn:24:4: the proof of `joinedBad` does not hold: `omega` finds no linear proof of `index`, at the goal `a.byteLength >= 0 |- the value of line 26.byteLength >= 2`
+a_proof_that_needs_an_unheld_value_is_refused.vyrn:10:0: the proof of `floatyBad` does not hold: `omega` finds no linear proof of `index`, at the goal `xs.length >= 0 |- xs.length >= 1`, which is false where `xs.length` is 0
+a_proof_that_needs_an_unheld_value_is_refused.vyrn:19:0: the proof of `called` does not hold: `omega` finds no linear proof of `index`, at the goal `xs.length >= 0 |- k >= 0`, which is false where `k` is -1
+a_proof_that_needs_an_unheld_value_is_refused.vyrn:27:0: the proof of `joinedBad` does not hold: `omega` finds no linear proof of `index`, at the goal `a.byteLength >= 0 |- the value of line 26.byteLength >= 2`, which is false where `the value of line 26.byteLength` is 0

@@ -6482,18 +6482,28 @@ fn save_word_profile(path: &std::path::Path, text: &str) {
     ));
     let hashes =
         vyrn_frontend::analyze_judged(text, linker, None, &vyrn_lower::JUDGE).module_hashes;
-    let site = |verb: &str, blocks, bytes| vyrn_lower::lastrun::SiteCount {
-        function: "word".to_string(),
+    let mut run = vyrn_lower::profile::Profile::new(&["operations", "blocks", "bytes"]);
+    let root = path.to_string_lossy().into_owned();
+    let func = run.func(vyrn_lower::profile::Func {
+        name: "word".to_string(),
+        file: Some(root.clone()),
+        line: 1,
+    });
+    run.nodes.push(vyrn_lower::profile::Node {
+        func,
+        caller: None,
+        own: vec![200, 3, 40],
+    });
+    run.lines.push(vyrn_lower::profile::Line {
+        func,
         line: 2,
-        verb: verb.to_string(),
-        blocks,
-        bytes,
-        freed: blocks,
-        live: 0,
-    };
-    let stamp = vyrn_lower::lastrun::stamp(text, &hashes);
-    let sites = [site("allocates", 3, 40)];
-    vyrn_lower::lastrun::save(profile_dir(), &path.to_string_lossy(), &stamp, &sites);
+        what: "allocates".to_string(),
+        text: String::new(),
+        own: vec![0, 3, 40],
+    });
+    run.stamp = vyrn_lower::profile::stamp(text, &hashes);
+    run.root = root;
+    vyrn_lower::profile::save(profile_dir(), run);
 }
 
 fn word_file(tag: &str) -> std::path::PathBuf {
@@ -6565,7 +6575,10 @@ fn a_fresh_profile_adds_the_runs_blocks() {
         cost_hints(&mut client, &uri),
         ["2 allocates String x2 \u{b7} 3 blocks"]
     );
-    assert_eq!(cost_lenses(&mut client, &uri), ["1 last run: 3 blocks"]);
+    assert_eq!(
+        cost_lenses(&mut client, &uri),
+        ["1 last run: 100.0% of operations, 100.0% its own \u{b7} 3 blocks"]
+    );
 }
 
 /// When the buffer differs from the saved profile's source, no count shows and one lens says so.

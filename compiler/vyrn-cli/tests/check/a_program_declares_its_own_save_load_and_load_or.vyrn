@@ -1,0 +1,11 @@
+import { print } from "std/io"
+type LoadResult = enum { Missing, Loaded(Int64) }
+fn save(a: Int64, b: Int64) -> Int64 { return a + b }
+fn load(a: String, b: Int64) -> LoadResult { return if b > 0 { Loaded(a.byteLength + b) } else { Missing } }
+fn loadOr(a: Int64, b: Int64, c: Int64) -> Int64 { return a + b + c }
+fn main() -> Int64 {
+    print(save(1, 2))
+    print(match load("abc", 2) { Loaded(n) => n, Missing => 0 })
+    print(loadOr(1, 2, 3))
+    return 0
+}

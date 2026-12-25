@@ -199,7 +199,7 @@ Global = 'let' 'mut'? n:DeclName (':' Type)? ('=' / ^GlobalNeedsInit(name=n)) Ex
 FnDecl = 'fn' name:DeclName TypeBinder? Params Ret? ('where' Guard? +nostruct(Expr))? SkimBody Proof?
 // The tactics that close the body's obligations, each named as `vcgen` names it:
 // `loop.keeps`, `loop2.entry`, `result`, `fits`, `pre(f)`, `promise(x)`.
-Proof = &('proof' '{') 'proof' '{' many PCase until '}' '}'
+Proof = &('proof' '{') 'proof' '{' (&'}' ^ProofEmpty / many PCase until '}') '}'
 PCase = 'case' Ident ('.' Ident / '(' Ident ')')? '=>' many TacItem until ('case' / '}')
 // The host skips these unread in a module it skims or imports.
 SkimBody = Block
@@ -478,7 +478,7 @@ ArrayLit = '[' -nostruct( ':' ']' / ']'
 Match = 'match' +nostruct(Expr) '{' (Alone / many Arm until ('}' / eof)) '}'
 Arm = Pattern '=>' (Block ','? / Expr (',' / ?quote &eof / &'}'))
 Pattern = PatAtom ('|' PatAtom)*
-nest PatAtom = Ident ('.' Ident)* ('(' list Pattern sep ',' until ')' ')')?
+nest PatAtom = Literal / Ident ('.' Ident)* ('(' list Pattern sep ',' until ')' ')')?
 IfExpr = i:'if' IfTail
 IfTail = &'let' ^IfLetExpr@(i,here) / +nostruct(Expr) IfBranch ('else' (i:'if' IfTail / IfBranch))?
 IfBranch = b:'{' ( &('let' / 'return' / 'while' / 'for' / 'region' / 'drop' / 'break' / 'continue') ^IfExprStatements

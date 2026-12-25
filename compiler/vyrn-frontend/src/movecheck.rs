@@ -308,30 +308,47 @@ pub(crate) fn theorem_names(t: &crate::ast::Theorem) -> Vec<String> {
     proof_names(Some(&t.claim), &t.tactics)
 }
 
-/// Every name `claim` and `steps` spell.
-pub(crate) fn proof_names(claim: Option<&Expr>, steps: &[crate::ast::TacticAt]) -> Vec<String> {
-    fn tactics<'t>(steps: &'t [crate::ast::TacticAt], out: &mut Vec<&'t Expr>) {
-        use crate::ast::Tactic;
-        for s in steps {
-            match &s.tactic {
-                Tactic::Exact(e) | Tactic::Apply(e) => out.push(e),
-                Tactic::Rw(es) | Tactic::Simp(es) => out.extend(es),
-                Tactic::Cases(e, arms) => {
-                    out.push(e);
-                    arms.iter().for_each(|a| tactics(&a.tactics, out))
-                }
-                Tactic::Induction(_, arms) => arms.iter().for_each(|a| tactics(&a.tactics, out)),
-                Tactic::Intro(_)
-                | Tactic::Ring
-                | Tactic::Bounds
-                | Tactic::Rfl
-                | Tactic::Omega
-                | Tactic::Decide => {}
+/// Every expression `steps` spell.
+fn tactic_exprs<'t>(steps: &'t [crate::ast::TacticAt], out: &mut Vec<&'t Expr>) {
+    use crate::ast::Tactic;
+    for s in steps {
+        match &s.tactic {
+            Tactic::Exact(e) | Tactic::Apply(e) => out.push(e),
+            Tactic::Rw(es) | Tactic::Simp(es) => out.extend(es),
+            Tactic::Cases(e, arms) => {
+                out.push(e);
+                arms.iter().for_each(|a| tactic_exprs(&a.tactics, out))
             }
+            Tactic::Induction(_, arms) => arms.iter().for_each(|a| tactic_exprs(&a.tactics, out)),
+            Tactic::Intro(_)
+            | Tactic::Ring
+            | Tactic::Bounds
+            | Tactic::Rfl
+            | Tactic::Omega
+            | Tactic::Decide => {}
         }
     }
+}
+
+/// Every claim and tactic expression of `p`, an impl's proofs and a protocol's
+/// statements included.
+pub(crate) fn proof_exprs(p: &Program) -> Vec<&Expr> {
+    let mut out = Vec::new();
+    let laws = p.protocols.iter().flat_map(|p| &p.theorems);
+    for t in p.theorems.iter().chain(&p.lemmas).chain(laws) {
+        out.push(&t.claim);
+        tactic_exprs(&t.tactics, &mut out);
+    }
+    for q in p.impls.iter().flat_map(|i| &i.proofs) {
+        tactic_exprs(&q.tactics, &mut out);
+    }
+    out
+}
+
+/// Every name `claim` and `steps` spell.
+pub(crate) fn proof_names(claim: Option<&Expr>, steps: &[crate::ast::TacticAt]) -> Vec<String> {
     let mut exprs: Vec<&Expr> = claim.into_iter().collect();
-    tactics(steps, &mut exprs);
+    tactic_exprs(steps, &mut exprs);
     let mut out = Vec::new();
     for e in exprs {
         crate::ast::each_expr_in(e, &mut |x| {

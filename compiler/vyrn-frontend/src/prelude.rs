@@ -1924,8 +1924,15 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             // `hash` by name runs the body a map's lane mixes the key with.
             routed("Hashable$Int64$hash", "runtime$hashInt64V", None),
             routed("Hashable$String$hash", "runtime$hashStringV", None),
+            routed("env$env", "runtime$envV", None),
             routed("fs$writeFile", "runtime$writeFileV", None),
             routed("fs$writeFileBytes", "runtime$writeFileBytesV", None),
+            routed("fs$appendFile", "runtime$appendFileV", None),
+            routed("fs$appendFileBytes", "runtime$appendFileBytesV", None),
+            routed("fs$makeDir", "runtime$makeDirV", None),
+            routed("fs$removeDir", "runtime$removeDirV", None),
+            routed("fs$removeFile", "runtime$removeFileV", None),
+            routed("fs$statFile", "runtime$statFileV", None),
             routed("fs$renameFile", "runtime$renameFileV", None),
             routed("fs$fsyncFile", "runtime$fsyncFileV", None),
             routed(
@@ -2785,7 +2792,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
     }
 
     #[test]
-    fn the_prelude_declares_twenty_four_types_twenty_six_protocols_and_nothing_else() {
+    fn the_prelude_declares_twenty_three_types_twenty_six_protocols_and_nothing_else() {
         let names: Vec<&str> = type_decls().iter().map(|t| t.name.as_str()).collect();
         assert_eq!(
             names,
@@ -2794,7 +2801,6 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                 "Template",
                 "Issue",
                 "Validation",
-                "LoadResult",
                 "Schema",
                 "Origin",
                 "ParamInfo",

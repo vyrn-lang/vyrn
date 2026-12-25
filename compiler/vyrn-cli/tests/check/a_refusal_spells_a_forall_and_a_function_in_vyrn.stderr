@@ -1,0 +1,6 @@
+a_refusal_spells_a_forall_and_a_function_in_vyrn.vyrn:11:9: theorem `anArgument` is not proved: argument 4 is `forall x: Nat, forall y: Nat, x + y == y + x`, and the term takes `Succ(a) == Succ(a)`, at the goal `a: Nat |- Succ(a) == Succ(a)`
+a_refusal_spells_a_forall_and_a_function_in_vyrn.vyrn:12:9: theorem `aFunction` is not proved: `exact` gives a term of another type, at the goal `p: fn(Nat) -> Bool, x: Nat, h: forall y: Nat, p(y) == true ==> (p(Succ(y)) == true) |- x == Zero`
+a_refusal_spells_a_forall_and_a_function_in_vyrn.vyrn:18:9: theorem `premises` is not proved: `exact` gives a term of another type, at the goal `a: Nat, b: Nat, h: a == b ==> (b == a) |- a == b`
+a_refusal_spells_a_forall_and_a_function_in_vyrn.vyrn:19:9: theorem `aLambda` is not proved: the two sides differ, at the goal `f: fn(Nat) -> Nat, a: Nat |- at(x -> f(x) + 1, a) == a`
+a_refusal_spells_a_forall_and_a_function_in_vyrn.vyrn:20:9: theorem `polymorphic` is not proved: the two sides differ, at the goal `T: Type, f: fn(T) -> T, a: T |- f(a) == a`
+a_refusal_spells_a_forall_and_a_function_in_vyrn.vyrn:21:9: theorem `tooMany` is not proved: `comm` takes 2 arguments and is given 3, at the goal `a: Nat |- a + 1 == 1 + a`

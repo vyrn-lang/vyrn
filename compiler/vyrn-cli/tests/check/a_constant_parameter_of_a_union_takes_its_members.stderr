@@ -1,0 +1,1 @@
+a_constant_parameter_of_a_union_takes_its_members.vyrn:15:0: argument 1 of `Codec` is a type, and the parameter is a variant of `Endian`

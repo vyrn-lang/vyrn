@@ -1,0 +1,77 @@
+/// Literal arms on a `String`, an integer and a `Bool`, alone, as alternatives and
+/// inside a payload. Where the values can be listed every one has an arm; where they
+/// cannot, the last arm is `_`.
+import { print } from "std/io"
+
+type Method = "GET" | "POST"
+type Shape = enum { Dot, Sized(Int64), Named(String, Bool) }
+
+/// No `_`: the type lists its values.
+fn verb(m: Method) -> String {
+    return match m { "GET" => "read", "POST" => "write" }
+}
+
+fn count(n: Int64) -> String {
+    return match n {
+        0 => "zero",
+        1 | 2 | 3 => "few",
+        -1 => "minus one",
+        _ => "many \{n}",
+    }
+}
+
+fn shape(s: Shape) -> String {
+    return match s {
+        Dot => "dot",
+        Sized(0) => "empty",
+        Sized(1 | 2) => "small",
+        Sized(n) => "big \{n}",
+        Named("a", true) => "a!",
+        Named("a", false) => "a",
+        Named(x, true) => "\{x}!",
+        Named(x, false) => x.copy(),
+    }
+}
+
+fn key(n: Int64) -> String {
+    return "k\{n}"
+}
+
+/// The scrutinee is made here and released on every path.
+fn next(n: Int64) -> String {
+    return match key(n) { "k0" => "first", _ => key(n + 1) }
+}
+
+/// An arm may hand on the value the `match` reads.
+fn orDefault(s: consume String) -> String {
+    return match s { "" => "default", _ => s }
+}
+
+fn edge(b: UInt64) -> String {
+    return match b { 0 => "min", 18446744073709551615 => "max", _ => "between" }
+}
+
+fn four(o: Option<Int64>) -> Bool {
+    let Some(4) = o else { return false }
+    return true
+}
+
+fn main() -> Int64 {
+    print("\{verb("GET")} \{verb("POST")}")
+    for n in [0, 2, 9, -1] { print(count(n)) }
+    for s in [Dot, Sized(0), Sized(2), Sized(9), Named("a", true), Named("a", false), Named("b", true), Named("c", false)] {
+        print(shape(s))
+    }
+    print("\{next(0)} \{next(3)}")
+    print("\{orDefault("")} \{orDefault(key(5))}")
+    print("\{edge(0)} \{edge(7)} \{edge(18446744073709551615)}")
+    print("\{four(Some(4))} \{four(Some(3))} \{four(None)}")
+    match key(7) {
+        "k7" => { print("seven") }
+        _ => { print("other") }
+    }
+    if let "k1" = key(1) { print("one") }
+    let size: fn(Int64) -> String = n -> match n { 1 => "one", _ => "more" }
+    print("\{size(1)} \{size(2)}")
+    return 0
+}

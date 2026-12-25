@@ -68,6 +68,7 @@ contract	matchedMember
 diag	report
 diag	reportHere
 embed	embedFile
+env	env
 fetch	hostFetch
 fetch	fetch
 fetch	fetchText
@@ -77,8 +78,18 @@ fs	readFile
 fs	readFileBytes
 fs	writeFile
 fs	writeFileBytes
+fs	appendFile
+fs	appendFileBytes
+fs	copyFile
 fs	renameFile
 fs	fsyncFile
+fs	removeFile
+fs	removeDir
+fs	makeDir
+fs	createDir
+fs	statFile
+fs	fileInfo
+fs	exists
 fs	listDir
 fs	listDirKinds
 grammar.editor	vyrnCheckGrammar
@@ -203,6 +214,7 @@ jsondec	keySet
 jsondec	member
 jsondec	mapMember
 jsondec	skipMember
+jsondec	tagAt
 jsondec	takeIssues
 jsondec	putIssues
 jsondec	dStr
@@ -242,7 +254,7 @@ log	Logger.warn
 log	Logger.error
 logic	append
 logic	reverse
-map	Map.remove	-> !self.has(k)	-> ..
+map	Map.remove	-> !self.has(k)	-> forall j: K, j != k ==> (self.has(j) == old(self).has(j))
 map	Map.keys
 map	Map.tally
 map	Map.tallyBytes
@@ -293,6 +305,10 @@ mem	fdClose
 mem	procExit
 mem	pathOpen
 mem	pathRename
+mem	pathCreateDirectory
+mem	pathRemoveDirectory
+mem	pathUnlinkFile
+mem	pathFilestatGet
 mem	fdSync
 mem	fdPrestatGet
 mem	argsSizesGet
@@ -420,6 +436,7 @@ runtime	strOf
 runtime	writeAll
 runtime	printStr
 runtime	envGet
+runtime	envV
 runtime	nowMillis
 runtime	monoNanos
 runtime	randomSeedV
@@ -427,7 +444,9 @@ runtime	argsV
 runtime	readLineV
 runtime	openAt
 runtime	writeFileBytesV
+runtime	appendFileBytesV
 runtime	writeFileV
+runtime	appendFileV
 runtime	writeStdoutV
 runtime	readFileV
 runtime	readFileGenV
@@ -435,6 +454,10 @@ runtime	readFileBytesV
 runtime	readFileBytesGenV
 runtime	renameFileV
 runtime	fsyncFileV
+runtime	makeDirV
+runtime	removeDirV
+runtime	removeFileV
+runtime	statFileV
 runtime	listDirV
 runtime	listDirKindsV
 runtime	listDirGenV
@@ -508,6 +531,8 @@ static	staticHref
 static	staticRoot
 static	staticProblems
 static	writeStatic
+storage	loadFile
+storage	loadFileOr
 storage	writeAtomic
 stream	cursorGet
 stream	cursorSet

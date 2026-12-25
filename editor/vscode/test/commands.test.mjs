@@ -26,11 +26,19 @@ const [source, manifestText] = await Promise.all([
 ]);
 const manifest = JSON.parse(manifestText);
 
-// `vsc.commands.registerCommand("id", ...)` — the only way this extension
+// The profile commands are rows of a table in the source, registered in one loop.
+const table = source.match(/^const PROFILES = (\{[\s\S]*?^\});/m)[1];
+const PROFILES = new Function(`return ${table}`)();
+const profiles = Object.keys(PROFILES);
+const profileSteps = new Function(
+  `return ${source.match(/^function profileSteps[\s\S]*?^\}/m)[0]}`,
+)();
+
+// `vsc.commands.registerCommand("id", ...)` — the only other way this extension
 // registers one, and a textual scan is the right tool because the alternative is
 // loading the extension outside VS Code.
 const registered = new Set(
-  [...source.matchAll(/registerCommand\(\s*"([^"]+)"/g)].map((m) => m[1]),
+  [...source.matchAll(/registerCommand\(\s*"([^"]+)"/g)].map((m) => m[1]).concat(profiles),
 );
 const declared = new Set(manifest.contributes.commands.map((c) => c.command));
 
@@ -98,21 +106,15 @@ test("every CodeLens invokes a registered command", () => {
 // which makes the wrong order here indistinguishable from a broken profiler.
 // It was written the wrong way round first.
 test("the profile commands put the flag before the file", () => {
-  const bodies = [...source.matchAll(/registerCommand\("vyrn\.profile[A-Za-z]*",[\s\S]{0,220}?\)\n/g)].map(
-    (m) => m[0],
-  );
-  assert.ok(bodies.length >= 2, `found ${bodies.length} profile command bodies, expected 2`);
-  for (const body of bodies) {
-    const args = body.match(/\[([^\]]*)\]/);
-    assert.ok(args, `no argument list in: ${body}`);
-    const parts = args[1].split(",").map((s) => s.trim());
-    const flagAt = parts.indexOf('"--profile"');
-    const fileAt = parts.indexOf("file");
-    assert.ok(flagAt >= 0, `no --profile in: ${args[1]}`);
-    assert.ok(fileAt >= 0, `no file in: ${args[1]}`);
-    assert.ok(
-      flagAt < fileAt,
-      `--profile must precede the file, or vyrn hands it to the program: ${args[1]}`,
-    );
+  assert.ok(profiles.length >= 2, `found ${profiles.length} profile commands`);
+  for (const [command, p] of Object.entries(PROFILES)) {
+    const steps = profileSteps("app.vyrn", `out.${p.format}`, p).map((s) => s.args);
+    assert.deepEqual(steps[1], [p.verb, p.flag, "app.vyrn"], command);
   }
+});
+
+test("a profile stops at a compile error and not at the program's own exit code", () => {
+  const [check, measure, write] = profileSteps("app.vyrn", "out.cpuprofile", PROFILES["vyrn.profile"]);
+  assert.equal(check.args[0], "check");
+  assert.deepEqual([check, measure, write].map((s) => !!s.mayFail), [false, true, false]);
 });

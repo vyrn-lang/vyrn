@@ -129,7 +129,8 @@ fn gate_root(rel: &str, t: &mut Tally) {
         ..Default::default()
     };
     // The toy functions call nothing, so the instance needs no `main` run.
-    let compiled = vyrn_cli::wasmrun::compile(&bytes, false).expect("the module translates");
+    let compiled = vyrn_cli::wasmrun::compile(&bytes, vyrn_cli::wasmrun::Gauge::None)
+        .expect("the module translates");
     let mut wasm =
         vyrn_cli::wasmrun::instantiate(&compiled, &run, None).expect("the module instantiates");
     for i in toy {
@@ -650,7 +651,8 @@ fn main() -> Int64 {
     for (name, never_wraps) in [("kept", true), ("lent", false), ("copied", false)] {
         let body = world.body_of(name).expect("the function has a body");
         let slots = model::Slots::of(body, &types).expect("the model reads the body");
-        let ss = model::removed(body, &slots, true, None).expect("the model reads the body");
+        let ss = model::removed(body, &slots, model::Mode::Wraps, None)
+            .expect("the model reads the body");
         let d = (body.names.iter().position(|n| n.source == "d")).expect("the body names `d`");
         assert_eq!(exact(&ss, d), never_wraps, "{name}");
     }
@@ -1236,5 +1238,389 @@ fn a_records_element_range_leaves_its_length_bound_standing() {
     assert_eq!(
         shows(TRAY, "settles", &[TRAY, &empty]),
         [Some(true), Some(false)]
+    );
+}
+
+const WIDE: &str = "type Cursor = { text: String, at: Int64 }
+
+fn mixed(data: Array<UInt8>) -> UInt64 {
+    let step: UInt64 = 1099511628211
+    let mut h: UInt64 = 14695981039346656037
+    let mut i = 0
+    while i < data.length {
+        h = (h ^ UInt64(data[i])) * step
+        i = i + 1
+    }
+    return h
+}
+
+fn matches(c: Cursor, word: String) -> Bool {
+    if c.at < 0 || c.at + word.byteLength > c.text.byteLength {
+        return false
+    }
+    let mut j = 0
+    while j < word.byteLength {
+        if c.text[c.at + j] != word[j] {
+            return false
+        }
+        j = j + 1
+    }
+    return true
+}
+
+fn wheel(n: Int64) -> Int64 {
+    let spokes: Array<Int64> = [2, 3, 5, 7]
+    let mut sum = 0
+    let mut i = 0
+    while i < n {
+        sum = sum + spokes[i % 4] + spokes[i & 3]
+        i = i + 1
+    }
+    return sum
+}
+
+fn main() -> Int64 {
+    let c = Cursor { text: \"a word\", at: 2 }
+    let hit = if matches(c, \"word\") { 1 } else { 0 }
+    return Int64(mixed([1, 2]) % 7) + wheel(9) + hit
+}
+";
+
+/// An operation of any width wraps, as the wasm does, and is exact where a
+/// test of its operands shows it fits: a hash's product, a cursor's field and
+/// a counter added, and a counter's remainder and mask.
+#[test]
+fn a_whole_body_proof_reads_arithmetic_that_may_wrap() {
+    proves_whole(
+        WIDE,
+        "wide.vyrn",
+        &[("mixed", 1), ("matches", 2), ("wheel", 2)],
+    );
+}
+
+/// Whether the logic kernel proves the body of `name` in `src`, were each
+/// check of it removed.
+fn removable_in(src: &str, name: &str) -> bool {
+    let (program, world) = checked(src, "at.vyrn");
+    let types = vyrn_frontend::types::decl_map(&program);
+    let mut body = world
+        .body_of(name)
+        .expect("the function has a body")
+        .clone();
+    fn remove(ss: &mut [vyrn_frontend::core::St]) {
+        use vyrn_frontend::core::{check::Verdict, St};
+        for s in ss {
+            match s {
+                St::Check(c) if c.runs() => c.verdict = Verdict::Proved,
+                _ => s.lists_mut().for_each(|b| remove(b)),
+            }
+        }
+    }
+    remove(&mut body.stmts);
+    vyrn_lower::vcgen::removed(&body, &types, &Default::default())
+}
+
+/// [`removable_in`] of a function `at` that holds `rows`.
+fn removable(rows: &str) -> bool {
+    let src = format!(
+        "fn at(i: Int64, j: Int64, b: UInt8, u: UInt64, xs: Array<Int64>) -> Int64 {{
+    let four: Array<Int64> = [2, 3, 5, 7]
+{rows}
+    return 0
+}}
+
+fn main() -> Int64 {{
+    let xs: Array<Int64> = [1]
+    return at(1, 2, 3, 4, xs)
+}}
+"
+    );
+    removable_in(&src, "at")
+}
+
+/// A record whose arrays hold words, records, strings and arrays, one of a
+/// type of its own name.
+const GROWN: &str = "type Item = { x: Int64, y: Int64 }
+
+type Items = Array<Item>
+
+type Bag = { words: Array<Int64>, items: Array<Item>, named: Items, texts: Array<String>, rows: Array<Array<Int64>> }
+
+fn emit(b: modify Bag, v: Int64) {
+    b.words.push(v)
+    b.items.push(Item { x: v, y: v })
+    b.named.push(Item { x: v, y: v })
+    b.texts.push(\"a\")
+    b.rows.push([v])
+}
+
+fn grown(b: modify Bag) -> Int64 {
+    let two: Array<Int64> = [1, 2]
+    let before = b.FIELD.length
+    CALL
+    let after = b.FIELD.length
+    if after == before {
+        return two[1]
+    }
+    return two[5]
+}
+
+fn main() -> Int64 {
+    let mut b = Bag { words: [], items: [], named: [], texts: [], rows: [] }
+    return grown(b)
+}
+";
+
+/// A call that may write a record may grow each array of it, whatever the
+/// array holds, as a push or a store does; a row that writes none of it leaves
+/// each length as it was.
+#[test]
+fn a_write_of_a_record_may_change_each_length_in_it() {
+    for (field, elem) in [
+        ("words", "7"),
+        ("items", "Item { x: 7, y: 7 }"),
+        ("named", "Item { x: 7, y: 7 }"),
+        ("texts", "\"b\""),
+        ("rows", "[7]"),
+    ] {
+        let of = |row: &str| GROWN.replace("FIELD", field).replace("CALL", row);
+        // The length of an array of a type of its own name reads as any value.
+        let exact = field != "named";
+        assert_eq!(
+            removable_in(&of("let k = 0"), "grown"),
+            exact,
+            "{field}: no write"
+        );
+        for row in [
+            "emit(b, 7)".to_string(),
+            format!("b.{field}.push({elem})"),
+            format!("b.{field} = [{elem}, {elem}, {elem}]"),
+            format!("while b.{field}.length < 3 {{ b.{field}.push({elem}) }}"),
+            format!("let o = Some(b.{field}.copy())\n    emit(b, 7)\n    b.{field} = match o {{ Some(xs) => xs, None => [] }}\n    b.{field}.push({elem})"),
+        ] {
+            assert!(!removable_in(&of(&row), "grown"), "{field}: {row}");
+        }
+    }
+}
+
+/// A record in a field of another, which a call modifies there.
+const INNER: &str = "type Prog = { op: Array<Int64>, a: Array<Int64>, start: Int64 }
+
+type Scan = { next: Array<Int64>, accepts: Array<Bool>, gen: Int64, at: Int64 }
+
+type Search = { fwd: Scan, rev: Scan }
+
+fn add(re: Prog, list: modify Array<Int64>, sc: modify Scan, pc: Int64) {
+    if pc >= 0 && pc < re.op.length {
+        list.push(re.a[pc])
+        sc.next.push(pc)
+        sc.accepts.push(true)
+    }
+}
+
+fn look(re: Prog, from: Int64, se: modify Search) -> Int64 {
+    let mut list: Array<Int64> = []
+    add(re, list, se.fwd, re.start)
+    CALL
+    return list.length
+}
+
+fn count(sc: Scan) -> Int64 {
+    let mut n = 0
+    let mut i = 0
+    while i < sc.next.length {
+        if sc.accepts[i] {
+            n = n + 1
+        }
+        i = i + 1
+    }
+    return n
+}
+
+fn main() -> Int64 {
+    let mut se = Search { fwd: Scan { next: [], accepts: [], gen: 0, at: 0 }, rev: Scan { next: [], accepts: [], gen: 0, at: 0 } }
+    let re = Prog { op: [1, 2], a: [3, 4], start: 0 }
+    return look(re, 1, se) + count(se.fwd)
+}
+";
+
+/// A call that modifies the record in a field shows that record's facts, and
+/// the caller's own write into it shows them or loses them.
+#[test]
+fn a_call_that_modifies_a_record_in_a_field_leaves_its_facts() {
+    let of = |row: &str| INNER.replace("CALL", row);
+    let whole = |src: &str| {
+        let (program, world) = checked(src, "inner.vyrn");
+        let v = (vyrn_lower::verdict::table(&program, &world).into_iter())
+            .find(|v| program.functions[v.id.index()].name == "count")
+            .expect("the function has a verdict");
+        world.whole(v.id).is_some()
+    };
+    assert!(whole(&of("add(re, list, se.rev, 1)")));
+    assert!(!whole(&of("se.fwd.next = [1]")));
+}
+
+/// A record with a map beside its arrays.
+const KEYED: &str =
+    "type Index = { ids: Map<String, Int64>, words: Array<Int64>, marks: Array<Bool> }
+
+fn enter(x: modify Index, key: consume String, v: Int64) -> Int64 {
+    let at = x.words.length
+    x.ids[key] = at
+    x.words.push(v)
+    x.marks.push(false)
+    return at
+}
+
+fn total(x: Index) -> Int64 {
+    let mut sum = 0
+    let mut i = 0
+    while i < x.words.length {
+        if x.marks[i] {
+            sum = sum + x.words[i]
+        }
+        i = i + 1
+    }
+    return sum
+}
+
+fn main() -> Int64 {
+    let mut x = Index { ids: [:], words: [], marks: [] }
+    enter(x, \"a\", 4)
+    return total(x)
+}
+";
+
+/// A store into a map that is a record's field changes no fact the proof
+/// holds: the body that makes it still shows the record's.
+#[test]
+fn a_store_into_a_map_in_a_record_keeps_the_records_facts() {
+    proves_whole(KEYED, "keyed.vyrn", &[("total", 2)]);
+}
+
+/// Each index is in range where nothing wraps, and one input makes it wrap out
+/// of range where the bound that rules it out is gone.
+#[test]
+fn an_index_that_may_wrap_keeps_its_check() {
+    for (right, wrong) in [
+        (
+            "    if i >= 0 && j >= 0 && i <= 9 && j <= 9 && i + j < xs.length { return xs[i + j] }",
+            "    if i >= 0 && j >= 0 && i + j < xs.length { return xs[i + j] }",
+        ),
+        (
+            "    if i >= 0 && i <= 9 && i * 4 < xs.length { return xs[i * 4] }",
+            "    if i >= 0 && i * 4 < xs.length { return xs[i * 4] }",
+        ),
+        (
+            "    if i >= 0 { return four[i % 4] }",
+            "    return four[i % 4]",
+        ),
+        ("    return four[i & 3]", "    return four[i & 4]"),
+        (
+            "    if b >= 200 && b <= 203 { return four[Int64(b - 200)] }",
+            "    if b <= 203 { return four[Int64(b - 200)] }",
+        ),
+        (
+            "    if b < 3 { return four[Int64(b + 1)] }",
+            "    if b < 3 { return four[Int64(b + 254)] }",
+        ),
+        (
+            "    if u >= 1 && u < 4 { return four[Int64(u - 1)] }",
+            "    if u < 4 { return four[Int64(u - 1)] }",
+        ),
+        (
+            "    if u < 4 { return four[Int64(u)] }",
+            "    if Int64(u) < 4 { return four[Int64(u)] }",
+        ),
+        (
+            "    if i >= 0 && i < 4 { return four[Int64(UInt8(i))] }",
+            "    if i >= 0 && i < 260 { return four[Int64(UInt8(i))] }",
+        ),
+    ] {
+        assert!(removable(right), "{right}");
+        assert!(!removable(wrong), "{wrong}");
+    }
+}
+
+const FORKED: &str = "type Pair = { a: Array<Int64>, b: Array<Int64> }
+
+fn sumOver(p: Pair) -> Int64 {
+    let mut sum = 0
+    let mut i = 0
+    while i < p.a.length {
+        sum = sum + p.b[i]
+        i = i + 1
+    }
+    return sum
+}
+
+fn made(k: Int64) -> Option<Pair> {
+    let mut p = Pair { a: [], b: [] }
+    p.a.push(k)
+    p.b.push(k)
+    if k < 0 {
+        return None
+    }
+    return Some(p)
+}
+
+fn forked(k: Int64) -> Option<Pair> {
+    let mut p = Pair { a: [], b: [] }
+    p.a.push(k)
+    p.b.push(k)
+    if k > 3 {
+        return Some(p)
+    } else {
+        return Some(p)
+    }
+}
+
+fn main() -> Int64 {
+    let first = match made(4) {
+        Some(p) => sumOver(p),
+        None => 0,
+    }
+    let second = match forked(2) {
+        Some(p) => sumOver(p),
+        None => 0,
+    }
+    return first + second
+}
+";
+
+/// A record a call hands on inside an `Option` keeps its type's facts where a
+/// `match` takes it out, as the row that put it there showed them.
+#[test]
+fn a_payload_a_match_takes_out_holds_what_its_maker_showed() {
+    let long = edited(
+        FORKED,
+        "    if k < 0 {\n",
+        "    p.a.push(k)\n    if k < 0 {\n",
+    );
+    assert_eq!(
+        shows(FORKED, "made", &[FORKED, &long]),
+        [Some(true), Some(false)]
+    );
+    assert_eq!(shows(FORKED, "main", &[FORKED]), [Some(true)]);
+    proves_whole(FORKED, "forked.vyrn", &[("sumOver", 1)]);
+}
+
+/// Each branch shows what it hands on: a fact shown in one says nothing of a
+/// run that takes the other.
+#[test]
+fn a_branch_shows_a_record_for_itself() {
+    let half = edited(
+        FORKED,
+        "    if k > 3 {\n",
+        "    if k <= 3 {\n        p.a.push(k)\n    }\n    if k > 3 {\n",
+    );
+    let one = edited(
+        &half,
+        "    } else {\n        return Some(p)",
+        "    } else {\n        return None",
+    );
+    assert_eq!(
+        shows(FORKED, "forked", &[FORKED, &one, &half]),
+        [Some(true), Some(true), Some(false)]
     );
 }

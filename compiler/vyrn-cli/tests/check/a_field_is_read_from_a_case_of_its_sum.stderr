@@ -1,0 +1,3 @@
+a_field_is_read_from_a_case_of_its_sum.vyrn:10:14: cannot access field `x` on `One`, whose value is one of its cases: `match` it, and read `x` in the arm of the case that holds it
+a_field_is_read_from_a_case_of_its_sum.vyrn:14:14: cannot access field `x` on `Two`, whose value is one of its cases: `match` it, and read `x` in the arm of the case that holds it
+a_field_is_read_from_a_case_of_its_sum.vyrn:19:38: cannot access field `x` on `Option<A>`, whose value is one of its cases: `match` it, and read `x` in the arm of the case that holds it

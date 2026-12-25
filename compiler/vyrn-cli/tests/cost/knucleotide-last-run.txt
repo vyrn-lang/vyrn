@@ -44,5 +44,5 @@ summary: allocating rows 17 (7 in loops), growing rows 6 (5 in loops), copies 0 
   ranked: trap-free: yes, the logic kernel proves its removed check; kernel: no, its effect set is alloc
   report: trap-free: no, it calls `countKmers` at line 113, which is not trap-free; kernel: no, its effect set is alloc, write-output, module-state, trap
   countOf: trap-free: no, it calls `countKmers` at line 122, which is not trap-free; kernel: no, its effect set is alloc, module-state, trap
-  syntheticSequence: trap-free: yes; kernel: no, its effect set is alloc
+  syntheticSequence: trap-free: yes, the logic kernel proves its 4 removed checks; kernel: no, its effect set is alloc
   main: trap-free: no, it calls `report` at line 154, which is not trap-free; kernel: no, its effect set is alloc, read-input, write-output, module-state, trap

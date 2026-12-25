@@ -3,5 +3,5 @@ a_runtime_module_type_reads_as_its_module_wrote_it_in_the_checker.vyrn:17:13: `t
 a_runtime_module_type_reads_as_its_module_wrote_it_in_the_checker.vyrn:22:9: `c` declared Option<Json> but initializer is Int64
 a_runtime_module_type_reads_as_its_module_wrote_it_in_the_checker.vyrn:27:13: `JStr` takes 1 argument(s), got 2
 a_runtime_module_type_reads_as_its_module_wrote_it_in_the_checker.vyrn:32:13: variant `JNull` takes no arguments
-a_runtime_module_type_reads_as_its_module_wrote_it_in_the_checker.vyrn:38:22: cannot access field `nosuch` on non-record type enum { JNull, JBool, JNum, JStr, JArr, JObj }
+a_runtime_module_type_reads_as_its_module_wrote_it_in_the_checker.vyrn:38:22: cannot access field `nosuch` on `Json`, whose value is one of its cases: `match` it, and read `nosuch` in the arm of the case that holds it
 a_runtime_module_type_reads_as_its_module_wrote_it_in_the_checker.vyrn:44:13: `bound` requires `S: R`, but Json does not satisfy `R`

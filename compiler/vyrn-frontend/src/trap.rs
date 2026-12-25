@@ -268,6 +268,8 @@ pub const IO: &[(&str, &str)] = &[
     // A cross-device (`EXDEV`) rename is reported, not degraded to a copy.
     // Other rename failures use `writeerr`.
     ("xdeverr", "cannot rename `%s` across devices"),
+    ("mkdirerr", "cannot create the directory `%s`"),
+    ("rmerr", "cannot remove `%s`"),
     // Byte-bridge errors, with no path: fixed payloads for `stringFromBytes`.
     // `tallyBytes` traps where `stringFromBytes` answers: a count
     // map's key must be a `String`, and `stringFromBytes` gives the reason.

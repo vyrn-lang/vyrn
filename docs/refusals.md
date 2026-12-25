@@ -571,9 +571,9 @@ enum `{name}` has no variants
 
 ## UnionMember
 
-`{m}` cannot be a member of a union: each member is a scalar refinement type, or a union of them
+`{m}` cannot be a member of this union: the members are declared records with different names, or scalar refinement types, or unions of them
 
-[Example](../compiler/vyrn-cli/tests/check/an_enum_is_no_member_of_a_union.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_union_of_two_instances_of_a_record_is_refused.vyrn)
 
 ## UnionBases
 
@@ -843,7 +843,15 @@ cannot infer type parameter `{tp}` of `{name}`; no field value determines it, so
 
 ## MatchScrutinee
 
-`{form}` scrutinee must be an Option, Result, or enum, found {sty}
+`{form}` reads an Option, a Result, an enum, an integer, a Bool or a String, found {sty}
+
+[Example](../compiler/vyrn-cli/tests/check/a_literal_match_covers_every_value.vyrn)
+
+## PatternLiteral
+
+the literal {l} never matches a value of type {sty}
+
+[Example](../compiler/vyrn-cli/tests/check/a_literal_match_covers_every_value.vyrn)
 
 ## BlockArmAsValue
 
@@ -868,6 +876,10 @@ a block arm needs a function body around it
 `{vname}` is a variant of `{ty}`, which this module does not import: add `import {{ {ty} }} from "{module}"`
 
 [Example](../compiler/vyrn-cli/tests/refusals/r100_a_variant_of_an_enum_the_module_does_not_import.vyrn)
+
+## MemberOfAnotherModule
+
+the `{vname}` this module names is not the one {sty} holds, which "{module}" declares: name that one, `import {{ {vname} as .. }} from "{module}"`
 
 ## PatternUnbound
 
@@ -1529,6 +1541,24 @@ the `where` clause of parameter `{param}` reads `{name}`, a `{cap}` parameter th
 
 [Example](../compiler/vyrn-cli/tests/refusals/r54_a_clause_names_a_consume_parameter.vyrn)
 
+## ClausesClash
+
+no call of `{name}` passes its `where` clauses: {why}
+
+[Example](../compiler/vyrn-cli/tests/check/clauses_that_contradict_each_other_are_warned_of.vyrn)
+
+## ResultClash
+
+no return of `{name}` passes its result clause: {why}
+
+[Example](../compiler/vyrn-cli/tests/check/clauses_that_contradict_each_other_are_warned_of.vyrn)
+
+## TypeClash
+
+no value passes the `where` clause of `{name}`: {why}
+
+[Example](../compiler/vyrn-cli/tests/check/clauses_that_contradict_each_other_are_warned_of.vyrn)
+
 ## ClauseEntry
 
 `{name}` may not carry a `where` clause on a parameter: {why}
@@ -1947,6 +1977,8 @@ expected {pty}, found {aty}
 
 argument expects {pty}, found {aty}
 
+[Example](../compiler/vyrn-cli/tests/check/a_record_by_position_takes_each_open_field.vyrn)
+
 ## ArrayOpReceiver
 
 `{op}` needs a plain array variable as its receiver
@@ -2000,10 +2032,6 @@ extern fn `{func}` parameter `{param}` may not be `consume`: the caller across t
 `{name}` is `{module}`'s: add `import {{ {name} }} from "{module}"`
 
 [Example](../compiler/vyrn-cli/tests/check/a_moved_builtin_names_the_module_it_moved_to_4.vyrn)
-
-## GoneDesugared
-
-`{name}` is `{module}`'s, and `{sugar}` writes through it: add `import {{ {name} }} from "{module}"`
 
 ## NeedsShow
 
@@ -2151,6 +2179,12 @@ theorem `{name}` is not proved: {why}
 the proof of `{name}` does not hold: {why}
 
 [Example](../compiler/vyrn-cli/tests/refusals/r301_bounds_needs_a_bound_on_each_factor.vyrn)
+
+## ProofEmpty
+
+this `proof` block holds no case, so it proves nothing: write `case result => omega` for the result clause, or delete the block
+
+[Example](../compiler/vyrn-cli/tests/check/a_proof_block_holds_a_case.vyrn)
 
 ## ResultFalse
 
@@ -2789,6 +2823,8 @@ import alias `{local}` clashes with a top-level declaration of the same name in 
 ## ImportedUnderAlias
 
 `{orig}` is not in scope: it was imported as `{local}`; use that name (or import `{orig}` too)
+
+[Example](../compiler/vyrn-cli/tests/check/a_theorem_names_no_function_its_imports_hide.vyrn)
 
 ## NamespaceNoMember
 
@@ -3477,7 +3513,13 @@ String has no `length`: use `byteLength` for bytes or `charCount()` for Unicode 
 
 cannot access field `{field}` on non-record type {other}
 
-[Example](../compiler/vyrn-cli/tests/check/a_runtime_module_type_reads_as_its_module_wrote_it_in_the_checker.vyrn)
+[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+
+## FieldOnSum
+
+cannot access field `{field}` on `{ty}`, whose value is one of its cases: `match` it, and read `{field}` in the arm of the case that holds it
+
+[Example](../compiler/vyrn-cli/tests/check/a_field_is_read_from_a_case_of_its_sum.vyrn)
 
 ## TryConstructNotScalar
 
@@ -3643,7 +3685,7 @@ cannot bind `{name}` to a Unit value
 
 return type mismatch: expected {ret}, found {vty}
 
-[Example](../compiler/vyrn-cli/tests/check/a_generator_annotations_output_is_checked.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_larger_union_is_no_smaller_one.vyrn)
 
 ## ForNeedsIterable
 
@@ -3759,10 +3801,28 @@ unknown variable `{name}`
 
 duplicate `{v}` arm
 
-[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_literal_match_covers_every_value.vyrn)
 
 ## MissingVariant
 
 `match` is missing variant `{v}`
 
 [Example](../compiler/vyrn-cli/tests/check/match_an_option.vyrn)
+
+## MissingLiteral
+
+`match` is missing `{v}`
+
+[Example](../compiler/vyrn-cli/tests/check/a_literal_match_covers_every_value.vyrn)
+
+## WildListed
+
+`_` cannot stand for a value that can be listed: write an arm for `{v}`
+
+[Example](../compiler/vyrn-cli/tests/check/a_literal_match_covers_every_value.vyrn)
+
+## MatchOpen
+
+the values of {sty} cannot be listed, so this `match` needs an arm `{v}`
+
+[Example](../compiler/vyrn-cli/tests/check/a_literal_match_covers_every_value.vyrn)
