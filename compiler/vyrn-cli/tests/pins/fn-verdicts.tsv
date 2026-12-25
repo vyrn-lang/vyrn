@@ -1049,6 +1049,31 @@ examples/part_of_a_temporary.vyrn	main	no, it keeps an index check	no, its effec
 examples/patchdemo.vyrn	row	yes	no, its effect set is alloc
 examples/patchdemo.vyrn	show	no, it calls `derive$json$jsonEncoders$t4b54191ea05c176d`, which is not trap-free	no, its effect set is alloc, write-output, trap
 examples/patchdemo.vyrn	main	no, it calls `show`, which is not trap-free	no, its effect set is alloc, write-output, trap
+examples/pattern_limit.vyrn	known	yes	no, `w` is Word, not an integer, Bool or a read array of one
+examples/pattern_limit.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/patterns.vyrn	area	yes	no, `o` is Option<Shape>, not an integer, Bool or a read array of one
+examples/patterns.vyrn	label	yes	no, its effect set is alloc
+examples/patterns.vyrn	parts	yes	no, its effect set is alloc
+examples/patterns.vyrn	text	yes	no, `o` is Option<Shape>, not an integer, Bool or a read array of one
+examples/patterns.vyrn	textOf	yes	no, `o` is Option<Shape>, not an integer, Bool or a read array of one
+examples/patterns.vyrn	redWidth	yes	no, `s` is Shape, not an integer, Bool or a read array of one
+examples/patterns.vyrn	firstWide	yes	no, `xs` is Array<Shape>, not an integer, Bool or a read array of one
+examples/patterns.vyrn	tint	yes	no, its effect set is alloc
+examples/patterns.vyrn	owned	yes	no, `o` is Option<Shape>, not an integer, Bool or a read array of one
+examples/patterns.vyrn	sumTail	yes	no, its effect set is alloc
+examples/patterns.vyrn	make	yes	no, its effect set is alloc
+examples/patterns.vyrn	main	no, it calls `panic`	no, its effect set is alloc, write-output, trap
+examples/patterns_release.vyrn	made	yes	no, its effect set is alloc
+examples/patterns_release.vyrn	owned	yes	no, `w` is W, not an integer, Bool or a read array of one
+examples/patterns_release.vyrn	asked	yes	no, its effect set is alloc
+examples/patterns_release.vyrn	shown	yes	no, its effect set is alloc
+examples/patterns_release.vyrn	keep	yes	no, `s` is S, not an integer, Bool or a read array of one
+examples/patterns_release.vyrn	part	yes	no, `w` is W, not an integer, Bool or a read array of one
+examples/patterns_release.vyrn	both	yes	no, its effect set is alloc
+examples/patterns_release.vyrn	one	yes	no, `w` is W, not an integer, Bool or a read array of one
+examples/patterns_release.vyrn	lent	yes	no, its effect set is alloc
+examples/patterns_release.vyrn	all	yes	no, its effect set is alloc, write-output
+examples/patterns_release.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/payloadkey.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/payloadkey.vyrn	Shape.hash	yes	no, `self` is Shape, not an integer, Bool or a read array of one
 examples/payloadkey.vyrn	Shape.eq	yes	no, `self` is Shape, not an integer, Bool or a read array of one
@@ -1110,6 +1135,19 @@ examples/quotient.vyrn	seventh	yes	yes, emulated Int64
 examples/quotient.vyrn	rest	yes	yes, emulated Int64
 examples/quotient.vyrn	half	no, it keeps a where clause check	no, it is not trap-free
 examples/quotient.vyrn	main	no, it calls `half`, which is not trap-free	no, its effect set is alloc, write-output
+examples/range_refined_fail.vyrn	half	yes	yes, emulated Int64
+examples/range_refined_fail.vyrn	halves	yes	no, its effect set is alloc, write-output
+examples/range_refined_fail.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/range_refined_fail.vyrn	where$pEven	yes	yes, emulated Int64
+examples/range_refined_fail.vyrn	where$cEven	no, it calls `panic`	no, its effect set is trap
+examples/ranges.vyrn	sum	yes	yes, emulated Int64
+examples/ranges.vyrn	unequalPairs	yes	yes, emulated Int64
+examples/ranges.vyrn	topBytes	yes	yes, emulated Int64
+examples/ranges.vyrn	sumFrom	yes	yes, emulated Int64
+examples/ranges.vyrn	end	yes	no, its effect set is alloc, write-output
+examples/ranges.vyrn	main	no, it calls a function value	no, its effect set is alloc, write-output
+examples/ranges.vyrn	where$pIndex	yes	yes, emulated Int64
+examples/ranges.vyrn	where$cIndex	no, it calls `panic`	no, its effect set is trap
 examples/recdepth.vyrn	down	yes	no, it is recursive
 examples/recdepth.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/record.vyrn	greet	yes	no, `who` is Named, not an integer, Bool or a read array of one
