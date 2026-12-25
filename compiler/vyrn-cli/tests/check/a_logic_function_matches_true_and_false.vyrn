@@ -1,0 +1,23 @@
+import { Nat } from "std/logic"
+
+fn pick(b: Bool, x: Nat, y: Nat) -> Nat {
+    return match b { true => x, false => y }
+}
+
+fn flip(b: Bool) -> Bool {
+    return match b { false => true, true => false }
+}
+
+theorem same(b: Bool, x: Nat) where pick(b, x, x) == x {
+    cases b { true => rfl, false => rfl }
+}
+
+theorem twice(b: Bool) where flip(flip(b)) == b {
+    cases b { true => rfl, false => rfl }
+}
+
+theorem wrong(b: Bool) where flip(b) == b {
+    cases b { true => rfl, false => rfl }
+}
+
+fn main() -> Int64 { return 0 }

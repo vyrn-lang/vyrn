@@ -1,0 +1,30 @@
+create: true
+create again: false
+append: true
+append: true
+copy: true
+append: true
+one
+two
+three
+
+one
+two
+
+data/ops/deep/log.txt: 14 bytes, true
+data/ops: a directory, true
+cannot read `data/ops/none`
+a directory under a file: cannot create the directory `data/ops/deep/log.txt`
+a directory where a file is: cannot create the directory `data/ops/deep/log.txt`
+a file where a directory is: cannot remove `data/ops/deep`
+a directory that is not empty: cannot remove `data/ops/deep`
+append to a directory: cannot write `data/ops/deep`
+copy nothing: cannot read `data/ops/none`
+outside: cannot create the directory `..`
+remove: true
+remove again: false
+remove: true
+remove: true
+remove: true
+remove again: false
+left: false

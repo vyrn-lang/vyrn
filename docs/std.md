@@ -55,13 +55,12 @@ The compiler injects these declarations into every program, so a file names them
 |---|---|
 | `Option<T>`, `Result<T, E>` | Absence and failure. |
 | `Issue = { key, path, message }`, `Validation<T> = Valid(T) \| Invalid(Array<Issue>)` | Every problem at once, each with a translation key and a field path. |
-| `LoadResult<T> = Missing \| Corrupt(Array<Issue>) \| Loaded(T)` | The result of `load`. |
 | `Value`, `Template` | Tagged-template holes and `template"..."`. |
 | `Schema` | What `schemaOf<T>()` answers. |
 | `ModuleInterface`, `FnInfo`, `ParamInfo`, `TypeInfo`, `Origin`, `TypeNode`, `TypeMember` | What `moduleInterface(path)` answers in a generator. `TypeInfo.shape` is the declaration as a tree of nodes. |
 | `VyrnNode` | What `vyrnModule(src)` and `vyrnType(src)` answer in a generator: a grammar rule, its byte range and its kids. Only generation names one, and it has no declaration, as `Token` has none. |
 | `ModuleCode`, `FnCode`, `ParamCode`, `TypeCode` | What `moduleCode(path)` answers in a generator: the `ModuleInterface`, with each parameter type, return type (`None` for `Unit`), type declaration and shape node paired with itself as `Code`; `TypeCode.nodes[i]` is `info.shape[i]` as a `TypeArgNode`. |
-| `TypeArg`, `TypeArgNode` | What `toJson`'s and `fromJson`'s generators receive: the checked types its call sites need, as one graph of nodes, each a `TypeNode` paired with its type as `Code`. |
+| `TypeArg`, `TypeArgNode` | What `toJson`'s and `fromJson`'s generators receive: the checked types its call sites need, as one graph of nodes, each a `TypeNode` paired with its type as `Code`, and an enum's node with the constructor of each variant (`ctors`). |
 | `ContractInfo`, `MemberInfo` | What `contractOf(Name)` answers in a generator. |
 | `Request`, `Response` | The HTTP surface `vyrn serve` and `std/ui` use. Request header names are lowercase; `Response.headers` holds every header but `Vary`, which has its own field. |
 
@@ -119,7 +118,7 @@ The compiler injects these declarations into every program, so a file names them
 | `std/json5` | `parseJson5` into the same tree. There is no JSON5 writer. |
 | `std/jsondec` | The untyped half of `fromJson`, and the tree accessors (`fieldsOf`, `fieldAt`, `itemsOf`) for a parsed `Json`. The compiler generates the typed half per target type; it reads the document once and builds no `Json` tree. |
 | `std/von` | VON, Vyrn's literal grammar as a file format: `parseVon` (a `gen fn`, so a config error is a build error), `toVon`, `emitVon`, `jsonToVon`. |
-| `std/storage` | `writeAtomic(path, content)`: a temp file renamed over the target, so a crash leaves the old file or the new one. The builtins `save`, `load` and `loadOr` expand to it with `toJson` and `fromJson`. |
+| `std/storage` | `writeAtomic(path, content)`: a temp file renamed over the target, so a crash leaves the old file or the new one. `loadFile(path, decode)` answers `LoadResult<T> = Missing \| Corrupt(Array<Issue>) \| Loaded(T)`, and `loadFileOr(path, decode, other)` the value or `other`. |
 
 ### Programs
 
@@ -130,7 +129,8 @@ The compiler injects these declarations into every program, so a file names them
 | `std/bench` | The harness `vyrn bench` links; no program imports it. |
 | `std/assert` | `panic(msg)`, and `assert(c)` and `assertEq(a, b)`, legal only in a `test` block. Each check fails the test with `assertion failed at line N`, the line of its call; `assertEq` adds both sides as `toString` renders them. |
 | `std/io` | `print(x)`: `x` and a newline on standard output. |
-| `std/fs` | `readFile`, `readFileBytes`, `writeFile`, `writeFileBytes`, `renameFile`, `fsyncFile`, `listDir` and `listDirKinds`: a file read or written whole, a rename, a flush and a directory listing, each answering a `Result` whose error says why. A generator reads through the loader's resolver, limited to the paths its caller passed. |
+| `std/env` | `env(name)`, an environment variable's value or `None`. It needs the `env` capability, which a page's artifact lacks. |
+| `std/fs` | `readFile`, `readFileBytes`, `writeFile`, `writeFileBytes`, `appendFile`, `appendFileBytes`, `copyFile`, `renameFile`, `removeFile` and `fsyncFile` for files, `createDir`, `removeDir`, `listDir` and `listDirKinds` for directories, and `fileInfo` and `exists` for either. Each but `exists` answers a `Result` whose error names the path. A generator reads through the loader's resolver, limited to the paths its caller passed. |
 | `std/fetch` | `fetch(req)` sends a `FetchRequest` and waits for the `Response` or a `FetchError`; `fetchText(url)` is the body of a `GET`. A cancelled fetch is aborted on the host. HTTP/1.1, no redirect followed. |
 | `std/task` | `sleep(ms)` waits `ms` milliseconds while the host runs other tasks. A function that calls it waits, and each call is marked `await` (language.md, Waiting). `join(t)` waits for a task `fork` started and `cancel(t)` ends it; `both`, `race`, `timeout`, `joinAll` and `Group` wait for several tasks at once (language.md, Tasks and Running calls at once). |
 | `std/par` | `parMap`, `parFilter`, `parRuns`, `parReduce` and `par` run functions on CPU threads with the results of a sequential run (language.md, Running on several threads). |

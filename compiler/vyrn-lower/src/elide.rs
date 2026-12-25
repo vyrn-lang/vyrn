@@ -7547,7 +7547,9 @@ impl<'a> Walk<'a> {
                             Effect::ReadInput
                                 | Effect::FsRead
                                 | Effect::FsList
+                                | Effect::FsInfo
                                 | Effect::Args
+                                | Effect::Env
                                 | Effect::Clock
                                 | Effect::Random
                         )

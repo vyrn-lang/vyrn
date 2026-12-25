@@ -4,3 +4,5 @@
 {"$schema":"https://json-schema.org/draft/2020-12/schema","type":"number","exclusiveMinimum":0,"maximum":1}
 {"$schema":"https://json-schema.org/draft/2020-12/schema","type":"string","minLength":3,"maxLength":16}
 {"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"handle":{"$ref":"#/$defs/Username"},"age":{"$ref":"#/$defs/Age"},"nick":{"type":"string"}},"required":["handle","age"],"$defs":{"Username":{"type":"string","minLength":3,"maxLength":16},"Age":{"type":"integer","minimum":18}}}
+{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"first":{"type":"integer"},"second":{"type":"integer"}},"required":["first","second"]}
+{"$schema":"https://json-schema.org/draft/2020-12/schema","oneOf":[{"const":"Leaf"},{"type":"object","properties":{"Node":{"type":"array","prefixItems":[{"type":"integer"},{"$ref":"#"}],"items":false}},"required":["Node"]}]}

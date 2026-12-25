@@ -330,6 +330,8 @@ fn the_profile_counts_the_operations_a_metered_run_spends() {
                     .ok()
                     .and_then(|t| t.trim().rsplit('\t').next()?.parse::<u64>().ok());
                 let mut cmd = vyrn();
+                // A program that reads its environment scans as many variables of as many bytes.
+                cmd.env("VYRN_FUEX", &log);
                 cmd.arg("run").arg("--profile").arg(path).args(&args);
                 let err = norm(&run_io(cmd, &dir, &stdin).stderr);
                 let counted = err.lines().find_map(|l| {

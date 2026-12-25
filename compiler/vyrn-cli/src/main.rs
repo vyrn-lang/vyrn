@@ -7,19 +7,20 @@
 //! The file argument is optional when a `vyrn.json` found by walking up from
 //! the current directory declares a `"main"`.
 
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use vyrn_frontend::movecheck::Host;
 use vyrn_frontend::project::Expansions;
 use vyrn_genwasm::engine;
 use vyrn_lower::insight::{self, CostFn, CostTable};
-use vyrn_lower::lastrun;
+use vyrn_lower::profile::{self as measured, group, Found, Profile};
 use vyrn_lower::provenance;
 
 use vyrn_codegen::toolchain::find_clang;
 
 mod nativec;
+mod profile;
 mod remote;
 mod w2csplit;
 // In the library target because `vyrn-frontend`'s tests run their programs
@@ -35,6 +36,21 @@ fn wants_version(args: &[String]) -> bool {
         .any(|a| a == "--version" || a == "-V")
 }
 
+/// How `--profile` watches a program.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Instrument {
+    /// Counts in the module: the same numbers on every machine.
+    Counts,
+    /// Samples of the wall time of the module a plain run executes.
+    Time,
+}
+
+/// The spellings of `--profile`.
+const PROFILE: &[(&str, Instrument)] = &[
+    ("--profile", Instrument::Counts),
+    ("--profile=time", Instrument::Time),
+];
+
 /// The flags every command shares, each also set by an environment variable.
 /// `real_main` takes them off the command line once; nothing else reads them
 /// from the command line or the environment.
@@ -49,8 +65,8 @@ struct GlobalFlags {
     /// `--native-target` or `VYRN_NATIVE_TARGET`; `None` defers to the
     /// manifest's `nativeTarget`.
     native_target: Option<NativeTarget>,
-    /// `--profile` before the file.
-    profile: bool,
+    /// `--profile` or `--profile=time` before the file.
+    profile: Option<Instrument>,
     /// `--wasm-opt`: [`wasm_opt`] rewrites each module a build emits.
     wasm_opt: bool,
 }
@@ -108,13 +124,16 @@ impl GlobalFlags {
             .position(|a| !a.starts_with('-'))
             .map_or(args.len(), |i| i + 2)
             .max(2.min(args.len()));
-        let at = args
-            .get(2.min(args.len())..head)
-            .and_then(|h| h.iter().position(|a| a == "--profile"));
+        let at = args.get(2.min(args.len())..head).and_then(|h| {
+            let spelled = |a: &String| PROFILE.iter().find(|p| p.0 == a);
+            h.iter()
+                .enumerate()
+                .find_map(|(i, a)| Some((i, spelled(a)?.1)))
+        });
         // Removed once, so a program's own `--profile` further along survives.
-        if let Some(i) = at {
+        if let Some((i, how)) = at {
             args.remove(i + 2);
-            flags.profile = true;
+            flags.profile = Some(how);
         }
         Ok(flags)
     }
@@ -290,12 +309,13 @@ fn real_main() -> ExitCode {
 
 fn dispatch(args: &mut Vec<String>) -> Outcome {
     let flags = GlobalFlags::take(args)?;
-    // Off `run`, `--profile` reports the build phases, and `main` prints the
-    // table. On `run` it reports the guest's operation count (`wasm_profile`).
-    if flags.profile && args.get(1).map(String::as_str) != Some("run") {
-        vyrn_frontend::prof::arm();
-    } else if flags.profile {
-        vyrn_frontend::loader::profile_on();
+    // Where a program runs, `--profile` measures it; elsewhere it reports the build phases, and
+    // `main` prints that table.
+    match (flags.profile, args.get(1).map(String::as_str)) {
+        (Some(Instrument::Counts), Some("run" | "test")) => vyrn_frontend::loader::profile_on(),
+        (Some(Instrument::Time), Some("run" | "test")) => vyrn_frontend::loader::names_on(),
+        (Some(_), _) => vyrn_frontend::prof::arm(),
+        (None, _) => {}
     }
     // Before the usage screen, which exits 2: a package manager reads that as
     // a broken install. The release workflow checks the tag against this line.
@@ -381,7 +401,8 @@ const GLOBAL_FLAGS: &[Flag] = &[
     Flag("--offline", None, "never touch the network; a lock or cache miss is an error (also VYRN_OFFLINE=1)"),
     Flag("--deny-warnings", None, "a load warning fails the command (also VYRN_DENY_WARNINGS=1)"),
     Flag("--native-target", Some("target"), "the native build's microarchitecture, over vyrn.json's `nativeTarget` (also VYRN_NATIVE_TARGET)"),
-    Flag("--profile", None, "where the time went, to stderr; it counts only before the file, so a program can take its own"),
+    Flag("--profile", None, "what `run` or `test` executed and allocated, per function, line and call path, to stderr; elsewhere, the time of each compile phase. It counts only before the file, so a program can take its own"),
+    Flag("--profile=time", None, "the same report of wall time, sampled on the module a plain run executes"),
     Flag("--wasm-opt", None, "runs Binaryen's `wasm-opt -O3` over the module `build`, `bench` and `dev` emit (the `binaryen` pin, tools/, or $VYRN_WASM_OPT)"),
 ];
 
@@ -432,6 +453,14 @@ const COMMANDS: &[Cmd] = &[
     ]),
     cmd("serve", Host::Emit, Pos::File, serve_cmd, "an HTTP host for `fn handle(req: Request) -> Response`", &[PORT, WORKERS]),
     cmd("dev", Host::Emit, Pos::None, dev_cmd, "fullstack: builds vyrn.json's `client` to wasm, then serves its `server`, static files and the runtimes", &[PORT, WORKERS]),
+    cmd("profile", Host::Report, Pos::File, profile_cmd, "reports the last `--profile` run of the file without running it", &[
+        Flag("--by", Some("metric"), "the metric to rank by: time, operations, calls, blocks or bytes"),
+        Flag("--function", Some("name"), "one function: its callers, its callees and its lines"),
+        Flag("--rows", Some("N"), "rows per table (default 10)"),
+        Flag("--json", None, "the whole run as JSON, which --compare reads"),
+        Flag("--compare", Some("baseline.json"), "the functions whose own share changed since the baseline"),
+        Flag("-o", Some("out"), "writes a .cpuprofile (time) or .heapprofile (bytes), which VS Code opens as a flame graph"),
+    ]),
     cmd("fmt", Host::Emit, Pos::Many("file.vyrn"), fmt_cmd, "the canonical formatter; no files = the project's main and its local imports", &[
         Flag("--check", None, "writes nothing and lists the files that would change"),
         Flag("--from-json", Some("file.json"), "prints the JSON file as VON instead, headed by `import type`"),
@@ -1682,13 +1711,14 @@ fn why_cost(flags: GlobalFlags, file: &str) -> Outcome {
     let (path, source, (program, world)) = why_checked(flags, file)?;
     println!("{}", dos_to_slash(file));
     // The last `vyrn run --profile` of this root, when its source and imports are the same.
-    let last = match lastrun::load(&path, &lastrun::stamp(&source, &program.module_hashes)) {
-        lastrun::Found::Stale => {
+    let last = match measured::load(&path, &measured::stamp(&source, &program.module_hashes)) {
+        Found::Stale => {
             println!("profile: stale; the source changed since the last `vyrn run --profile`");
             None
         }
-        lastrun::Found::Never => None,
-        lastrun::Found::Fresh(sites) => Some(sites),
+        Found::Never => None,
+        // A run that only sampled counted no block.
+        Found::Fresh(p) => p.metric("blocks").map(|_| p.sites()),
     };
     let (table, [alloc, grow, copy, kept, proved]) = cost_table(&program, &world, &path, false);
     for (id, shown) in table {
@@ -3783,7 +3813,8 @@ fn test_project(call: &Call, p: &Project, dir: &str) -> Outcome {
 /// Runs the `test` blocks of the root `path` ([`test_cmd`]).
 fn test_root(call: &Call, p: &Project, path: &str) -> Outcome {
     let filter = call.value("--name");
-    let (program, _) = p.checked(path, &read_source(path)?)?;
+    let source = read_source(path)?;
+    let (program, _) = p.checked(path, &source)?;
     let bodies: Vec<_> = program
         .tests
         .iter()
@@ -3794,7 +3825,9 @@ fn test_root(call: &Call, p: &Project, path: &str) -> Outcome {
         println!("no tests");
         return Ok(ExitCode::SUCCESS);
     }
-    Ok(bodies_wasm(path, &program, "test", &bodies))
+    let stamp = || measured::stamp(&source, &program.module_hashes);
+    let profile = call.flags.profile.map(|how| (how, stamp()));
+    Ok(bodies_wasm(path, &program, "test", &bodies, profile))
 }
 
 /// `vyrn bench`: runs the root file's `bench` blocks in declaration order.
@@ -3839,7 +3872,7 @@ fn bench_cmd(call: &Call) -> Outcome {
             .filter(|b| matches(&b.name))
             .cloned()
             .collect();
-        return Ok(bodies_wasm(&path, &program, "bench", &bodies));
+        return Ok(bodies_wasm(&path, &program, "bench", &bodies, None));
     }
     if let Some(baseline) = compare {
         let ungate = call.value("--ungate");
@@ -4772,7 +4805,7 @@ fn serve_build(
     quiet.number();
     let quiet_world = vyrn_lower::analyze(&quiet);
     let bytes = vyrn_codegen::direct::compile(&quiet, quiet_world).map_err(said)?;
-    let module = wasmrun::compile(&bytes, false).map_err(said)?;
+    let module = wasmrun::compile(&bytes, wasmrun::Gauge::None).map_err(said)?;
     Ok(Served::Pool(std::sync::Arc::new((module, serve_run(root)))))
 }
 
@@ -6163,19 +6196,19 @@ fn run_cmd(call: &Call) -> Outcome {
     let profile = call
         .flags
         .profile
-        .then(|| (load, lastrun::stamp(&source, &program.module_hashes)));
+        .map(|how| (load, how, measured::stamp(&source, &program.module_hashes)));
     Ok(run_wasm(&path, &program, world, &call.pos, profile))
 }
 
 /// Compiles the program and runs it in the embedded wasmtime; the exit code is
-/// the guest's. `profile` is the load's time and the stamp of the source under
-/// `vyrn run --profile` (see [`wasm_profile`], [`vyrn_lower::lastrun`]).
+/// the guest's. `profile` is the load's time, the instrument and the stamp of the source under
+/// `vyrn run --profile` (see [`keep_profile`]).
 fn run_wasm(
     path: &str,
     program: &vyrn_frontend::ast::Program,
     world: std::sync::Arc<vyrn_lower::World>,
     prog_args: &[String],
-    profile: Option<(std::time::Duration, String)>,
+    profile: Option<(std::time::Duration, Instrument, String)>,
 ) -> ExitCode {
     let clock = std::time::Instant::now();
     let table = profile
@@ -6194,19 +6227,22 @@ fn run_wasm(
     let run = wasmrun::Run {
         argv,
         meter: profile.is_some(),
+        sampled: matches!(profile, Some((_, Instrument::Time, _))),
         ..Default::default()
     };
     match wasmrun::run(&bytes, run) {
         Ok(out) => {
-            if let (Some((load, stamp)), Some(meter), Some(counts), Some(table)) = (
-                &profile,
-                out.meter.as_ref(),
-                out.counts.as_ref(),
-                table.as_ref(),
-            ) {
-                let dir = vyrn_frontend::manifest::profile_dir();
-                lastrun::save(&dir, path, stamp, &counts.sites);
-                wasm_profile(*load, compile, meter, (counts, program, table.as_slice()));
+            if let (Some((load, _, stamp)), Some(meter), Some(measured), Some(table)) =
+                (profile, out.meter.as_ref(), out.profile, table)
+            {
+                if vyrn_frontend::prof::phases_on() {
+                    vyrn_frontend::prof::charge("load", load);
+                    vyrn_frontend::prof::charge("compile", compile);
+                    vyrn_frontend::prof::charge("translate", meter.translate);
+                    vyrn_frontend::prof::charge("instantiate", meter.instantiate);
+                    vyrn_frontend::prof::charge("run", meter.run);
+                }
+                keep_profile(measured, program, &table, &|_| None, path, prog_args, stamp);
             }
             ExitCode::from((out.code & 0xff) as u8)
         }
@@ -6217,147 +6253,115 @@ fn run_wasm(
     }
 }
 
-/// Prints what the guest did to stderr: the operations it executed, the blocks it made at each
-/// line of the root file and the operations of each function ([`profile_report`]). Under
-/// `VYRN_BUILD_PROFILE`, the phase table follows when `main` exits.
-///
-/// The operations are counted as wasmtime's fuel meter counts them, minus the instrument's own.
-/// Unlike the times, they are the same number on any machine.
-fn wasm_profile(
-    load: std::time::Duration,
-    compile: std::time::Duration,
-    meter: &wasmrun::Meter,
-    sites: (&wasmrun::Counts, &vyrn_frontend::ast::Program, &[CostFn]),
+/// Adds to `measured` what only the program knows, saves it as the last run of `path` and prints
+/// its report to stderr: where each function is declared, what each allocating row does
+/// ([`insight::table`]) and the source text of each sampled line. `spelled` renames a function
+/// the driver made.
+fn keep_profile(
+    mut measured: Profile,
+    program: &vyrn_frontend::ast::Program,
+    table: &[CostFn],
+    spelled: &dyn Fn(&str) -> Option<String>,
+    path: &str,
+    args: &[String],
+    stamp: String,
 ) {
-    if vyrn_frontend::prof::phases_on() {
-        vyrn_frontend::prof::charge("load", load);
-        vyrn_frontend::prof::charge("compile", compile);
-        vyrn_frontend::prof::charge("translate", meter.translate);
-        vyrn_frontend::prof::charge("instantiate", meter.instantiate);
-        vyrn_frontend::prof::charge("run", meter.run);
+    let declared: HashMap<&str, &vyrn_frontend::ast::Function> =
+        (program.functions.iter()).map(|f| (&*f.name, f)).collect();
+    for f in &mut measured.funcs {
+        let Some(d) = declared.get(f.name.as_str()).filter(|d| d.line > 0) else {
+            continue;
+        };
+        f.file = Some(
+            d.module
+                .as_ref()
+                .map_or(path.to_string(), |m| m.to_string()),
+        );
+        f.line = d.line as u32;
     }
-    eprint!("{}", profile_report(sites));
-}
-
-/// `n` with a comma between thousands.
-fn group(n: u64) -> String {
-    let digits = n.to_string();
-    let mut out = String::new();
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i) % 3 == 0 {
-            out.push(',');
+    let mut sources: HashMap<String, Vec<String>> = HashMap::new();
+    let rows: HashMap<&str, _> = (table.iter())
+        .map(|(id, rows)| (&*program.functions[id.index()].name, rows))
+        .collect();
+    for l in &mut measured.lines {
+        let f = &measured.funcs[l.func];
+        // A sample at the function's entry.
+        if l.line == 0 && l.what.is_empty() {
+            l.line = f.line;
         }
-        out.push(c);
+        let same = |k: &&(u32, insight::Verb)| k.0 == l.line && k.1.word() == l.what;
+        let row = rows
+            .get(f.name.as_str())
+            .and_then(|r| Some((r.keys().find(same)?, r)));
+        if let Some((key, rows)) = row {
+            l.text = rows[key].text(key.1);
+        } else if let (true, Some(file)) = (l.what.is_empty() && l.line > 0, &f.file) {
+            let text = sources.entry(file.clone()).or_insert_with(|| {
+                let text = std::fs::read_to_string(file).unwrap_or_default();
+                text.lines().map(|l| l.trim().to_string()).collect()
+            });
+            l.text = text.get(l.line as usize - 1).cloned().unwrap_or_default();
+        }
     }
-    out
+    for f in &mut measured.funcs {
+        f.name = spelled(&f.name).unwrap_or(std::mem::take(&mut f.name));
+    }
+    measured.stamp = stamp;
+    measured.root = path.to_string();
+    measured.args = args.to_vec();
+    if let Some(by) = measured.leading(&measured.whole()) {
+        eprint!("{}", profile::report(&measured, by, profile::ROWS));
+        eprintln!("\nmore: vyrn profile {path} [--function name] [--by metric] [--json]");
+    }
+    measured::save(&vyrn_frontend::manifest::profile_dir(), measured);
 }
 
-/// How many lines of the profile table `vyrn run --profile` prints.
-const PROFILE_ROWS: usize = 10;
+/// `file` as an absolute path with `/`, or as given when it is no file.
+fn absolute(file: &str) -> String {
+    std::fs::canonicalize(file).map_or(file.to_string(), |p| dos_to_slash(&p.to_string_lossy()))
+}
 
-/// The text of `vyrn run --profile`: one line of totals, then the lines that made the most
-/// bytes, heaviest first, then the functions that executed the most operations. A block made by
-/// a function of another file counts at the line that called it ([`insight::Verb::Enters`]); a
-/// block made before any line ran has no line.
-fn profile_report(
-    (counts, program, table): (&wasmrun::Counts, &vyrn_frontend::ast::Program, &[CostFn]),
-) -> String {
-    let ops = counts.fns.iter().map(|f| f.ops).sum::<u64>();
-    let mut out = format!("run: {} operations", group(ops));
-    let total = |f: fn(&lastrun::SiteCount) -> u64| counts.sites.iter().map(f).sum::<u64>();
-    let (blocks, bytes) = (total(|s| s.blocks), total(|s| s.bytes));
-    out += &format!(
-        "; {} blocks, {} bytes; {} freed; peak live {} bytes; live at exit {}\n",
-        group(blocks),
-        group(bytes),
-        group(total(|s| s.freed)),
-        group(counts.peak.into()),
-        counts.live_blocks,
-    );
-    // The counters of one line and verb, summed over the sites that share them.
-    let mut lines: BTreeMap<(&str, u32, &str), [u64; 3]> = BTreeMap::new();
-    for s in counts.sites.iter().filter(|s| s.blocks > 0) {
-        let at = lines.entry((&s.function, s.line, &s.verb)).or_default();
-        *at = [at[0] + s.blocks, at[1] + s.bytes, at[2] + s.live];
+/// `vyrn profile [file]`: answers from the last run `--profile` saved. It says on stderr when the
+/// source changed since, or no longer checks.
+fn profile_cmd(call: &Call) -> Outcome {
+    let (project, path) = call.root()?;
+    let refuse = |e: String| call.refuse(&e);
+    let p = measured::last(&path).ok_or_else(|| {
+        refuse(format!(
+            "no saved run; `vyrn run --profile {path}` makes one"
+        ))
+    })?;
+    let source = read_source(&path)?;
+    let now = (project.checked(&path, &source).ok())
+        .map(|(program, _)| measured::stamp(&source, &program.module_hashes));
+    if now.as_deref() != Some(&*p.stamp) {
+        eprintln!("note: {path} or an import changed since this run");
     }
-    let mut rows: Vec<_> = lines.into_iter().collect();
-    rows.sort_by_key(|(k, v)| (std::cmp::Reverse((v[1], v[0])), *k));
-    let what = |function: &str, line: u32, verb: &str| {
-        let shown = table
-            .iter()
-            .find(|(id, _)| program.functions[id.index()].name == function);
-        let row = shown.and_then(|(_, rows)| {
-            rows.iter()
-                .find(|((l, v), _)| *l == line && v.word() == verb)
-        });
-        match row {
-            Some(((_, v), r)) => r.text(*v),
-            None => verb.to_string(),
+    let rows = call.parsed::<usize>("--rows", "a count")?;
+    let base = match call.value("--compare") {
+        None => None,
+        Some(file) => {
+            Some(Profile::parse(&read_source(file)?).map_err(|e| refuse(format!("{file}: {e}")))?)
         }
     };
-    let width = rows
-        .iter()
-        .map(|((f, ..), _)| f.len())
-        .max()
-        .unwrap_or(8)
-        .max(8);
-    out += &format!(
-        "\nline  {:<width$}  {:>11}  {:>13}  {:>11}  what\n",
-        "function", "blocks", "bytes", "live"
-    );
-    for ((function, line, verb), v) in rows.iter().take(PROFILE_ROWS) {
-        out += &format!(
-            "{line:>4}  {function:<width$}  {:>11}  {:>13}  {:>11}  {}\n",
-            group(v[0]),
-            group(v[1]),
-            group(v[2]),
-            what(function, *line, verb),
-        );
+    if let Some(out) = call.value("-o") {
+        let text = profile::export(&p, out).map_err(refuse)?;
+        std::fs::write(out, text).map_err(|e| refuse(format!("cannot write {out}: {e}")))?;
+        println!("wrote {out}");
+        return Ok(ExitCode::SUCCESS);
     }
-    let rest = rows.get(PROFILE_ROWS..).unwrap_or_default();
-    if !rest.is_empty() {
-        out += &format!(
-            "...   {} more lines, {} blocks\n",
-            rest.len(),
-            group(rest.iter().map(|(_, v)| v[0]).sum::<u64>())
-        );
+    if call.has("--json") {
+        print!("{}", p.json());
+        return Ok(ExitCode::SUCCESS);
     }
-    // A function's instances share a name; a function the emitter built unnamed is `?`.
-    let mut fns: BTreeMap<&str, [u64; 2]> = BTreeMap::new();
-    for f in &counts.fns {
-        let at = fns.entry(&f.name).or_default();
-        *at = [at[0] + f.calls, at[1] + f.ops];
-    }
-    let mut fns: Vec<_> = fns.into_iter().collect();
-    fns.sort_by_key(|(name, v)| (std::cmp::Reverse(v[1]), *name));
-    let width = fns
-        .iter()
-        .map(|(n, _)| n.len())
-        .max()
-        .unwrap_or(8)
-        .clamp(8, 40);
-    out += &format!(
-        "\n{:<width$}  {:>13}  {:>15}  {:>13}\n",
-        "function", "calls", "operations", "per call"
-    );
-    for (name, v) in fns.iter().take(PROFILE_ROWS) {
-        out += &format!(
-            "{:<width$}  {:>13}  {:>15}  {:>13}\n",
-            if name.is_empty() { "?" } else { name },
-            group(v[0]),
-            group(v[1]),
-            group(v[1] / v[0].max(1)),
-        );
-    }
-    let rest = fns.get(PROFILE_ROWS..).unwrap_or_default();
-    if !rest.is_empty() {
-        out += &format!(
-            "...   {} more functions, {} operations\n",
-            rest.len(),
-            group(rest.iter().map(|(_, v)| v[1]).sum::<u64>())
-        );
-    }
-    out
+    let ask = profile::Ask {
+        by: call.value("--by"),
+        function: call.value("--function"),
+        rows,
+        base,
+    };
+    print!("{}", profile::answer(&p, &ask).map_err(refuse)?);
+    Ok(ExitCode::SUCCESS)
 }
 
 /// `vyrn test` and `vyrn bench --check`: runs each body once as compiled wasm.
@@ -6366,12 +6370,14 @@ fn profile_report(
 /// `__vyrn_body_<k>`, so body `k+1` sees the module state body `k` wrote.
 /// A trap ends the call, not the store: its message becomes the
 /// `FAILED:` line and the next body runs. Each caller says `no tests` or
-/// `no benches` instead of passing no body.
+/// `no benches` instead of passing no body. `profile` is the instrument and the source's stamp
+/// ([`keep_profile`]).
 fn bodies_wasm(
     path: &str,
     program: &vyrn_frontend::ast::Program,
     kind: &str,
     bodies: &[vyrn_frontend::ast::NamedBlock],
+    profile: Option<(Instrument, String)>,
 ) -> ExitCode {
     use vyrn_frontend::bodies::{door, lift};
     let mut prog = lift(program, bodies);
@@ -6380,6 +6386,10 @@ fn bodies_wasm(
     let world = vyrn_lower::analyze(&prog);
     let reach = vyrn_codegen::direct::gen_reach(&prog, &world);
     let generation = (0..bodies.len()).any(|k| reach.contains(&door(k)));
+    let table = match &profile {
+        Some(_) => cost_table(&prog, &world, path, false).0,
+        None => Vec::new(),
+    };
     let compiled = if generation {
         vyrn_genwasm::prepare(&mut prog)
             .ok_or_else(|| "a `test` block calls a generator this route cannot compile".to_string())
@@ -6411,6 +6421,7 @@ fn bodies_wasm(
         capture_stderr: true,
         // A body's timers fire at once, in deadline order.
         virtual_clock: true,
+        sampled: matches!(profile, Some((Instrument::Time, _))),
         ..Default::default()
     };
     let gen = generation.then(|| vyrn_genwasm::GenState::new(&prog));
@@ -6446,6 +6457,15 @@ fn bodies_wasm(
             }
         }
         let _ = stdout.flush();
+    }
+    if let Some(((_, stamp), measured)) = profile.zip(res.profile()) {
+        let spelled = |name: &str| {
+            let body = &bodies[(0..bodies.len()).find(|k| door(*k) == name)?];
+            Some(format!("{kind} {:?}", body.name))
+        };
+        // No program takes this argument, so a run of `main` never merges with one of tests.
+        let args = [format!("vyrn {kind}")];
+        keep_profile(measured, &prog, &table, &spelled, path, &args, stamp);
     }
     let verdict = if kind == "test" { "passed" } else { "ok" };
     println!("\n{ok} {verdict}, {failed} failed");

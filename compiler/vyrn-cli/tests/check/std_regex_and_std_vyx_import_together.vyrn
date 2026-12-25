@@ -1,0 +1,7 @@
+import { print } from "std/io"
+import { compile } from "std/regex"
+import { vyxParseTemplate } from "std/vyx"
+fn main() -> Int64 {
+    match compile("a+") { Ok(re) => print("compiled"), Err(e) => print("refused") }
+    return 0
+}

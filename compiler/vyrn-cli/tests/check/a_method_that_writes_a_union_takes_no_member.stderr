@@ -1,0 +1,1 @@
+a_method_that_writes_a_union_takes_no_member.vyrn:21:7: `clear` argument 1 is `modify` and needs exactly Slot, found Full (width subtyping is read-only: a wider record could lose fields on write-back)

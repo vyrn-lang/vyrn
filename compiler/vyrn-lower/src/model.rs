@@ -29,8 +29,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use vyrn_frontend::ast::{BinOp, Field, FnId, NodeId, Type, TypeDecl, UnOp};
 use vyrn_frontend::core::check::{
-    Arm, Arms, Atom, Bounded, Flow, Guard, Head, Implied, Opaque, Operand, Product, Raises, Side,
-    Stated, Term,
+    Arm, Arms, Atom, Bounded, Ensures, Flow, Guard, Head, Implied, Opaque, Operand, Product,
+    Raises, Side, Site, Stated, Term,
 };
 use vyrn_frontend::core::{
     rows, Arg, Body, Callee, Ctor, HeadTerm, Lit, Name, Op, Place, Rhs, St, Test, Use, Val,
@@ -364,7 +364,7 @@ pub const INT64: (i128, u128) = (i64::MIN as i128, 1 << 64);
 /// there are; `None` for `Int64`, whose operations fit [`INT64`]
 /// themselves, and for every type that is no integer. A slot holds
 /// `[-2^63, 2^64)`, every width's window.
-fn window(ty: &Type) -> Option<(i128, u128)> {
+pub(crate) fn window(ty: &Type) -> Option<(i128, u128)> {
     let Type::IntN { bits, signed } = *ty else {
         return None;
     };
@@ -419,7 +419,7 @@ fn win_of(l: &[(usize, (i128, i128))], x: usize) -> (i128, i128) {
 
 /// The value literal `v` of a type with window `w` holds: the one in the
 /// window its bits give, so a `UInt64` literal past `Int64` reads as itself.
-fn lit_in(v: i64, w: Option<(i128, u128)>) -> i128 {
+pub(crate) fn lit_in(v: i64, w: Option<(i128, u128)>) -> i128 {
     match w {
         Some((lo, m)) => (i128::from(v) - lo).rem_euclid(m as i128) + lo,
         None => i128::from(v),
@@ -452,6 +452,10 @@ pub struct Slots {
     /// For each loop that states a measure, by its clause's line, the slot
     /// that holds the measure where a turn starts.
     measures: Vec<(usize, usize)>,
+    /// The first of the slots that hold what a call's result clause reads as
+    /// `old(..)`, set before the call ([`Arrays::ensured`]); every call takes
+    /// the same.
+    old: usize,
     /// The functions a clause's quantifier calls, relation `k` the `k`th,
     /// each at its type arguments and with the row the body's calls of it
     /// reach.
@@ -630,6 +634,9 @@ impl Slots {
                 }
             }
         }
+        let old = next;
+        let olds = body.ensured.iter().map(|e| e.clause.olds().len());
+        next += olds.max().unwrap_or(0);
         // The result has the type of every name a `return` hands back; a
         // body that returns only literals returns a scalar.
         let returned = rows(&body.stmts).find_map(|(s, _)| match s {
@@ -824,6 +831,7 @@ impl Slots {
             result,
             test,
             measures,
+            old,
             rels,
             calls,
             clause,
@@ -1236,6 +1244,21 @@ impl Slots {
         })
     }
 
+    /// Whether slot `x` holds a length: an array's or a string's, a record's
+    /// field of one, or what a variant of a sum holds of one.
+    pub fn length(&self, x: usize) -> bool {
+        let held = |k: &Kind| match k {
+            Kind::Sum { variants, .. } => variants.iter().any(|(_, first, ps)| {
+                (x.checked_sub(*first).and_then(|j| ps.get(j)))
+                    .is_some_and(|p| inner_elem(p).is_some())
+            }),
+            _ => false,
+        };
+        (x < self.kinds.len() && self.list(x))
+            || self.length_part(x).is_some()
+            || self.kinds.iter().chain([&self.result]).any(held)
+    }
+
     /// The name, the result's slot for the result, and the part of it that
     /// slot `y` holds, as [`Slots::parts`] spells it.
     pub fn owner(&self, y: usize) -> Option<(usize, String)> {
@@ -1371,6 +1394,9 @@ fn evaluates(ss: &[Stmt]) -> bool {
         _ => true,
     })
 }
+
+/// An argument of a call, and how the callee takes it.
+type Passed = (Arg, vyrn_frontend::ast::Capability);
 
 /// The oracle an inner element of an array of arrays reads: a
 /// proof reads no call's value, so each read is any value of its window.
@@ -1591,6 +1617,18 @@ impl Poly {
 const MIN: i128 = i64::MIN as i128;
 const MAX: i128 = i64::MAX as i128;
 
+/// The facts `l op r` states; `None` for an operator that states none.
+pub(crate) fn compared(op: BinOp, l: &Poly, r: &Poly) -> Option<Vec<Poly>> {
+    Some(match op {
+        BinOp::LtEq => vec![r.plus(l, -1)],
+        BinOp::Lt => vec![r.plus(l, -1).shift(-1)],
+        BinOp::GtEq => vec![l.plus(r, -1)],
+        BinOp::Gt => vec![l.plus(r, -1).shift(-1)],
+        BinOp::Eq => vec![r.plus(l, -1), l.plus(r, -1)],
+        _ => return None,
+    })
+}
+
 /// The greatest length of an array: an allocation past it traps, so a step
 /// by a word of 32 bits from an index below a length never wraps.
 pub(crate) const LENGTHS: i128 = crate::facts::LEN_MAX as i128;
@@ -1611,14 +1649,7 @@ pub fn atom_polys(a: &Atom, slots: &Slots) -> Option<Vec<Poly>> {
     }
     let w = window(&a.ty);
     let (l, r) = (side_poly(&a.l, slots, w)?, side_poly(&a.r, slots, w)?);
-    let mut out = match a.op {
-        BinOp::LtEq => vec![r.plus(&l, -1)],
-        BinOp::Lt => vec![r.plus(&l, -1).shift(-1)],
-        BinOp::GtEq => vec![l.plus(&r, -1)],
-        BinOp::Gt => vec![l.plus(&r, -1).shift(-1)],
-        BinOp::Eq => vec![r.plus(&l, -1), l.plus(&r, -1)],
-        _ => return None,
-    };
+    let mut out = compared(a.op, &l, &r)?;
     if a.l.alone().is_none() || a.r.alone().is_none() {
         for side in [&a.l, &a.r] {
             if side.alone().is_none() {
@@ -1631,7 +1662,7 @@ pub fn atom_polys(a: &Atom, slots: &Slots) -> Option<Vec<Poly>> {
 
 /// The facts that make `p` hold. It is a fact of mathematical integers,
 /// which no run-time check decides, so no range joins it.
-fn product_polys(p: &Product, slots: &Slots) -> Option<Vec<Poly>> {
+pub fn product_polys(p: &Product, slots: &Slots) -> Option<Vec<Poly>> {
     let mono = |(k, m): &(i64, Vec<Operand>)| {
         (m.iter()).try_fold(Poly::constant(i128::from(*k)), |acc, o| {
             acc.mul(&operand_poly(1, o, slots, None)?)
@@ -2026,7 +2057,8 @@ pub enum Stmt {
     Brk,
     Cont,
     Ret(Ex),
-    Check(Vec<Poly>, Raises),
+    /// The row it is of, where a check row of the body states it.
+    Check(Vec<Poly>, Raises, Option<Site>),
     Store(usize, Ex, Ex),
     Push(usize, Ex),
     Pop(usize),
@@ -2088,7 +2120,10 @@ pub fn obligations(
     let left = leaves_fields(body, slots, shows, types, &ss);
     let mut ss = only_obligations(ss);
     if !left {
-        ss.insert(0, Stmt::Check(vec![Poly::constant(-1)], Raises::Where));
+        ss.insert(
+            0,
+            Stmt::Check(vec![Poly::constant(-1)], Raises::Where, None),
+        );
     }
     Ok(any_obligation(&ss).then(|| sliced(ss, slots.test, false)))
 }
@@ -2181,8 +2216,8 @@ fn constant(e: &Ex) -> Option<i128> {
 fn only_obligations(ss: Vec<Stmt>) -> Vec<Stmt> {
     (ss.into_iter())
         .map(|s| match s {
-            Stmt::Check(ps, Raises::Where) => Stmt::Check(ps, Raises::Where),
-            Stmt::Check(ps, _) => Stmt::Assume(ps, Vec::new()),
+            Stmt::Check(ps, Raises::Where, at) => Stmt::Check(ps, Raises::Where, at),
+            Stmt::Check(ps, ..) => Stmt::Assume(ps, Vec::new()),
             Stmt::Trap => Stmt::Assume(vec![Poly::constant(-1)], Vec::new()),
             // A wrapping write is any value of its window: no goal asks
             // that what it wraps lies in `Int64`. An array's length never
@@ -2329,7 +2364,7 @@ fn leave(ss: &mut Vec<Stmt>, kept: &[usize]) {
 /// `all`, any check or return.
 fn shows(ss: &[Stmt], all: bool) -> bool {
     ss.iter().any(|s| match s {
-        Stmt::Check(_, Raises::Where) => true,
+        Stmt::Check(_, Raises::Where, _) => true,
         Stmt::Check(..) | Stmt::Ret(_) => all,
         Stmt::Block(b) | Stmt::Loop { body: b, .. } => shows(b, all),
         Stmt::Ite(_, a, b) => shows(a, all) || shows(b, all),
@@ -2385,8 +2420,8 @@ fn sliced(ss: Vec<Stmt>, test: usize, all: bool) -> Vec<Stmt> {
     fn grow(ss: &[Stmt], need: &mut BTreeSet<Unit>, all: bool, defs: &Defs) {
         for s in ss {
             match s {
-                Stmt::Check(ps, Raises::Where) => ps.iter().for_each(|p| poly_units(p, need)),
-                Stmt::Check(ps, _) if all => ps.iter().for_each(|p| poly_units(p, need)),
+                Stmt::Check(ps, Raises::Where, _) => ps.iter().for_each(|p| poly_units(p, need)),
+                Stmt::Check(ps, ..) if all => ps.iter().for_each(|p| poly_units(p, need)),
                 Stmt::Ret(e) if all => ex_units(e, need),
                 // An assumption that ties a needed unit to others needs them,
                 // and one of an array's elements where they are needed.
@@ -2570,7 +2605,7 @@ fn any_quant(ss: &[Stmt]) -> bool {
 
 fn any_obligation(ss: &[Stmt]) -> bool {
     ss.iter().any(|s| match s {
-        Stmt::Check(_, Raises::Where) => true,
+        Stmt::Check(_, Raises::Where, _) => true,
         Stmt::Block(b) | Stmt::Loop { body: b, .. } => any_obligation(b),
         Stmt::Ite(_, a, b) => any_obligation(a) || any_obligation(b),
         _ => false,
@@ -3478,6 +3513,7 @@ fn implied(
         inner.push(Stmt::Check(
             then.into_iter().flat_map(|h| h.polys).collect(),
             Raises::Result,
+            None,
         ));
         let mut check = inner;
         for h in when.iter().rev() {
@@ -3883,7 +3919,7 @@ impl Arrays<'_> {
     fn law(
         &mut self,
         l: &vyrn_frontend::core::Law,
-        args: &[(Arg, vyrn_frontend::ast::Capability)],
+        args: &[Passed],
         solved: &[(String, Bound)],
     ) -> Result<Stmt, Unfit> {
         let name = |k: usize| match args.get(k) {
@@ -3979,7 +4015,7 @@ impl Arrays<'_> {
     /// A measure's row: where a turn starts, `m >= 0`, then `m` kept in the
     /// loop's measure slot; where a turn ends, `m >= 0` and `m` below the
     /// kept value, so the proof shows the measure falls.
-    fn measure(&self, atoms: &[Atom], rule: Raises) -> Result<Stmt, Unfit> {
+    fn measure(&self, atoms: &[Atom], rule: Raises, row: Site) -> Result<Stmt, Unfit> {
         let Raises::Measure { line, start } = rule else {
             return Err("a measure row of another rule");
         };
@@ -3995,12 +4031,12 @@ impl Arrays<'_> {
                 .map(|(l, r)| Ex::Op(Calc::Sub, vec![l, r]))
                 .ok_or("a measure outside the fragment")?;
             return Ok(Stmt::Block(vec![
-                Stmt::Check(polys, rule),
+                Stmt::Check(polys, rule, self.sited(row)),
                 Stmt::Set(x, at),
             ]));
         }
         polys.push(Poly::var(x, 1).plus(&m, -1).shift(-1));
-        Ok(Stmt::Check(polys, rule))
+        Ok(Stmt::Check(polys, rule, self.sited(row)))
     }
 
     fn array(&self, n: Name) -> bool {
@@ -4014,7 +4050,7 @@ impl Arrays<'_> {
         n: usize,
         g: FnId,
         solved: &[(String, Bound)],
-        args: &[(Arg, vyrn_frontend::ast::Capability)],
+        args: &[Passed],
     ) -> Result<Stmt, Unfit> {
         let k = self.slots.call(g, solved).ok_or("a call")?;
         let (mut arrays, mut words, mut slot) = (Vec::new(), Vec::new(), Vec::new());
@@ -4057,7 +4093,7 @@ impl Arrays<'_> {
                     .ok_or("a requirement over a part")?;
                 let fns = &self.body.implied_fns;
                 let h = clause_atom(&o, self.slots, fns, self.ghosts, &mut next, &mut checks)?;
-                checks.push(Stmt::Check(h.polys, Raises::Clause));
+                checks.push(Stmt::Check(h.polys, Raises::Clause, None));
             }
         }
         let e = Ex::Call(k, arrays, words);
@@ -4746,7 +4782,7 @@ impl Arrays<'_> {
             .filter_map(|(n, part)| self.showing(n.index(), &part))
             .collect();
         if broken {
-            out.push(Stmt::Check(vec![Poly::constant(-1)], Raises::Where));
+            out.push(Stmt::Check(vec![Poly::constant(-1)], Raises::Where, None));
         }
         out.extend(self.entry_shown(s));
         if let St::Return { value, is_try, .. } = s {
@@ -5345,7 +5381,7 @@ impl Arrays<'_> {
         }
         let mut out = Vec::new();
         if !plain.is_empty() {
-            out.push(Stmt::Check(plain, Raises::Where));
+            out.push(Stmt::Check(plain, Raises::Where, None));
         }
         for (a, ps) in of {
             let below = Ex::Op(Calc::Lt, vec![Ex::Var(at), Ex::Len(a)]);
@@ -5353,7 +5389,7 @@ impl Arrays<'_> {
                 Stmt::Set(spare, below),
                 Stmt::Ite(
                     Ex::Var(spare),
-                    vec![Stmt::Check(ps, Raises::Where)],
+                    vec![Stmt::Check(ps, Raises::Where, None)],
                     Vec::new(),
                 ),
             ];
@@ -5787,6 +5823,7 @@ impl Arrays<'_> {
             if let (St::Loop { .. }, Some(_)) = (s, self.contract) {
                 self.shown.fill(false);
             }
+            out.extend(self.olds_kept(s));
             let row = match self.element(s).map_or_else(|| self.row(s), |s| Ok(Some(s))) {
                 Ok(row) => row,
                 Err(why) => {
@@ -5795,7 +5832,7 @@ impl Arrays<'_> {
                 }
             };
             let row = match (row, s) {
-                (Some(Stmt::Check(ps, _)), St::Check(c))
+                (Some(Stmt::Check(ps, ..)), St::Check(c))
                     if self.kept && c.runs() || self.obliges() =>
                 {
                     Some(Stmt::Assume(ps, Vec::new()))
@@ -5846,8 +5883,148 @@ impl Arrays<'_> {
             out.extend(self.keeps_answered(s));
             self.unshow(s);
             out.extend(self.assumed(s));
+            // Past the row, which decides what holds its result's length.
+            out.extend(self.ensured(s));
         }
         Ok(out)
+    }
+
+    /// The row a check names, which only a `proof` block's refusal reads. A
+    /// contract's model leaves it out, so that two branches that run the same
+    /// checks are the same rows ([`sliced`]).
+    fn sited(&self, row: Site) -> Option<Site> {
+        self.contract.is_none().then_some(row)
+    }
+
+    /// The declared result clause of the callee of row `s`, a direct call
+    /// ([`Body::ensured`]), with the name the call binds and its arguments.
+    fn stated<'s>(&'s self, s: &'s St) -> Option<(Option<Name>, &'s [Passed], &'s Ensures)> {
+        let (n, rhs) = match s {
+            St::Let(n, rhs) => (Some(*n), rhs),
+            St::Do { rhs, .. } => (None, rhs),
+            _ => return None,
+        };
+        let Rhs::Call {
+            kind: Callee::Fn(g),
+            args,
+            solved,
+            ..
+        } = rhs
+        else {
+            return None;
+        };
+        let e = (self.body.ensured.iter()).find(|e| e.id == *g && e.solved == *solved)?;
+        Some((n, args, &e.clause))
+    }
+
+    /// The value of argument `k` of `args` as the model reads it.
+    fn passed(&self, args: &[Passed], k: usize) -> Option<Val> {
+        match &args.get(k)?.0 {
+            Arg::Val(Val::Name(m)) | Arg::Place(Place::Name(m)) => Some(self.rooted(*m)),
+            Arg::Val(v) => Some(v.clone()),
+            Arg::Place(_) => None,
+        }
+    }
+
+    /// The sets that keep, before the call of row `s`, what its callee's
+    /// result clause reads as `old(..)`.
+    fn olds_kept(&self, s: &St) -> Vec<Stmt> {
+        let Some((_, args, e)) = self.stated(s) else {
+            return Vec::new();
+        };
+        let kept = e.olds().into_iter().enumerate().map(|(j, (k, part, _))| {
+            let was = self
+                .passed(args, k)
+                .and_then(|of| match (of, part.as_deref()) {
+                    (Val::Name(m), Some(f)) if is_length(f) => self.length_of(m).ok(),
+                    (Val::Name(m), Some(f)) => self.slots.field(m.index(), f).map(Ex::Var),
+                    (Val::Name(m), None) => (!self.whole(m)).then(|| Ex::Var(m.index())),
+                    (Val::Lit(_), _) => None,
+                });
+            // One the model does not read is any value.
+            Stmt::Set(self.slots.old + j, was.unwrap_or_else(|| any(None)))
+        });
+        kept.collect()
+    }
+
+    /// What the declared result clause of the callee of row `s` states after
+    /// it, over the call's result and arguments and what
+    /// [`Arrays::olds_kept`] set. Every return of the callee checks or proves
+    /// the clause. A comparison the model does not read is left out, which
+    /// assumes less.
+    fn ensured(&self, s: &St) -> Vec<Stmt> {
+        let Some((n, args, e)) = self.stated(s) else {
+            return Vec::new();
+        };
+        let param = |k: usize| self.passed(args, k);
+        let olds = e.olds();
+        let old = |k: usize, part: Option<&str>| {
+            let j = (olds.iter()).position(|(m, p, _)| *m == k && p.as_deref() == part)?;
+            Some(Val::Name(Name((self.slots.old + j) as u32)))
+        };
+        let result = n.map(|n| self.rooted(n));
+        let result = result.as_ref();
+        let read = |ps: Option<Vec<Poly>>| self.view_lengths(ps?).ok();
+        let assume = |ps: Vec<Poly>| vec![Stmt::Assume(ps, Vec::new())];
+        let mut after = Vec::new();
+        for p in e.products_over(result, &param, &old).flatten() {
+            after.extend(
+                read(product_polys(&p, self.slots))
+                    .map(assume)
+                    .into_iter()
+                    .flatten(),
+            );
+        }
+        for a in e.payload_over(result, &param, &old).flatten() {
+            after.extend(n.and_then(|n| self.of_variant(n, &a)));
+        }
+        // One of several cases holds, and the oracle's Boolean picks it, so
+        // every run is the model's. Where one says nothing the model reads,
+        // neither do they all.
+        let mut cases = (0..e.cases()).map(|c| -> Vec<Poly> {
+            (e.over(c, result, &param, &old).flatten())
+                .filter_map(|a| read(atom_polys(&a, self.slots)))
+                .flatten()
+                .collect()
+        });
+        let mut said: Vec<Vec<Poly>> = cases.by_ref().take_while(|c| !c.is_empty()).collect();
+        if said.len() == e.cases() {
+            let last = said.pop().map(assume).unwrap_or_default();
+            after.extend(said.into_iter().fold(last, |rest, c| {
+                let pick = |x| Stmt::Ite(x, assume(c.clone()), rest.clone());
+                vec![self.through_test(Some((0, 2)), pick)]
+            }));
+        }
+        after
+    }
+
+    /// Name `n` as the model reads it: an array under the name it borrows.
+    fn rooted(&self, n: Name) -> Val {
+        Val::Name(Name(self.root[n.index()] as u32))
+    }
+
+    /// Atom `a` over what a variant of the sum name `n` holds, assumed where
+    /// `n` is that variant; `None` where the model does not read it.
+    fn of_variant(&self, n: Name, a: &Atom) -> Option<Stmt> {
+        use vyrn_frontend::core::check::payload_of;
+        let (tag, variants) = self.slots.sum(n.index())?;
+        let mut sides = a.l.terms().chain(a.r.terms());
+        let (c, _) = sides.find_map(|(_, o)| payload_of(o.part.as_deref()?))?;
+        let t = variants.iter().position(|(v, ..)| v == c)?;
+        let (_, first, ps) = &variants[t];
+        let a = a.map(&|o| match o.part.as_deref().and_then(payload_of) {
+            None => Some(o.clone()),
+            Some((d, i)) => (d == c && bounds(ps.get(i)?).is_some())
+                .then(|| Operand::of(Val::Name(Name((first + i) as u32)))),
+        })?;
+        let ps = self.view_lengths(atom_polys(&a, self.slots)?).ok()?;
+        let spare = self.spare();
+        let is = Ex::Op(Calc::Eq, vec![Ex::Var(tag), Ex::Lit(t as i128)]);
+        let then = vec![Stmt::Assume(ps, Vec::new())];
+        Some(Stmt::Block(vec![
+            Stmt::Set(spare, is),
+            Stmt::Ite(Ex::Var(spare), then, Vec::new()),
+        ]))
     }
 
     /// The elements of array literal `vs` that array name `x` takes, each a
@@ -5876,12 +6053,7 @@ impl Arrays<'_> {
     /// or its receiver's, shifted within the clause's bounds
     /// ([`prelude::resizes`]). `None` where the clause has a case for only
     /// some receivers, or the model reads no operand's length.
-    fn resized(
-        &self,
-        n: Name,
-        callee: &str,
-        args: &[(Arg, vyrn_frontend::ast::Capability)],
-    ) -> Option<Stmt> {
+    fn resized(&self, n: Name, callee: &str, args: &[Passed]) -> Option<Stmt> {
         self.view(n)?;
         let len = |k: usize| match &args.get(k)?.0 {
             Arg::Val(Val::Lit(Lit::Str(text))) => Some(Poly::constant(text.len() as i128)),
@@ -6005,11 +6177,7 @@ impl Arrays<'_> {
 
     /// Each place of `args` the call `rhs` modifies set to any value, but the
     /// lengths its callee leaves alone ([`Keep::Fields`]).
-    fn modified_any(
-        &mut self,
-        rhs: &Rhs,
-        args: &[(Arg, vyrn_frontend::ast::Capability)],
-    ) -> Option<Vec<Stmt>> {
+    fn modified_any(&mut self, rhs: &Rhs, args: &[Passed]) -> Option<Vec<Stmt>> {
         let modified = args
             .iter()
             .filter(|(_, c)| *c == vyrn_frontend::ast::Capability::Modify);
@@ -6901,7 +7069,7 @@ impl Arrays<'_> {
             St::Drop(..) | St::Row { .. } => return Ok(None),
             St::Check(c) => match &c.guard {
                 Guard::Clause { atoms, .. } if matches!(c.rule, Raises::Measure { .. }) => {
-                    self.measure(atoms, c.rule)?
+                    self.measure(atoms, c.rule, c.site)?
                 }
                 Guard::Clause {
                     atoms,
@@ -6911,7 +7079,7 @@ impl Arrays<'_> {
                 } if or.is_empty() => {
                     let polys = clause_polys(atoms, products, self.slots)
                         .ok_or("a clause outside the fragment")?;
-                    Stmt::Check(self.view_lengths(polys)?, c.rule)
+                    Stmt::Check(self.view_lengths(polys)?, c.rule, self.sited(c.site))
                 }
                 Guard::Index(p, i) => {
                     let len = match self.inner_len(p) {
@@ -6926,11 +7094,17 @@ impl Arrays<'_> {
                         Ex::Lit(v) => Poly::constant(v),
                         _ => return Err("an index other than a name or a literal"),
                     };
-                    Stmt::Check(vec![i.clone(), len.plus(&i, -1).shift(-1)], c.rule)
+                    Stmt::Check(
+                        vec![i.clone(), len.plus(&i, -1).shift(-1)],
+                        c.rule,
+                        self.sited(c.site),
+                    )
                 }
-                Guard::NonZero(Val::Lit(Lit::Int(k))) if *k != 0 => Stmt::Check(vec![], c.rule),
+                Guard::NonZero(Val::Lit(Lit::Int(k))) if *k != 0 => {
+                    Stmt::Check(vec![], c.rule, self.sited(c.site))
+                }
                 Guard::NoOverflow(_, Val::Lit(Lit::Int(k)), _) if *k != -1 => {
-                    Stmt::Check(vec![], c.rule)
+                    Stmt::Check(vec![], c.rule, self.sited(c.site))
                 }
                 _ => return Err("a check other than a clause or an index"),
             },
@@ -7236,6 +7410,7 @@ mod tests {
         ss.push(Stmt::Check(
             vec![equal.clone(), equal.scale(-1)],
             Raises::Where,
+            None,
         ));
         assert_eq!(sliced(ss.clone(), test, false), ss);
     }
@@ -7251,7 +7426,7 @@ mod tests {
                 vec![Stmt::Push(out, Ex::Lit(92)), Stmt::Push(out, Ex::Var(byte))],
                 vec![Stmt::Push(out, Ex::Var(byte))],
             ),
-            Stmt::Check(vec![len], Raises::Where),
+            Stmt::Check(vec![len], Raises::Where, None),
         ];
         let [Stmt::Block(b), Stmt::Check(..)] = &sliced(ss, test, false)[..] else {
             panic!("the test's own row stays");

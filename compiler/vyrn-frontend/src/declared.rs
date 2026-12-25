@@ -771,6 +771,7 @@ mod tests {
             "Tree".to_string(),
             TypeDecl {
                 proved: false,
+                written: None,
                 name: "Tree".to_string(),
                 base: Type::Enum(vec![
                     EnumVariant {
