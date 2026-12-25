@@ -2044,8 +2044,8 @@ pub fn written_params(ty: &Type) -> Option<Type> {
 pub trait Decls {
     fn decl(&self, name: &str) -> Option<&TypeDecl>;
 
-    /// Whether `is` holds of a declaration.
-    fn any_decl(&self, is: &dyn Fn(&TypeDecl) -> bool) -> bool;
+    /// A declaration `is` holds of.
+    fn find_decl(&self, is: &dyn Fn(&TypeDecl) -> bool) -> Option<&TypeDecl>;
 
     /// Notes that [`assignable`] or [`interchangeable`] took a record of type
     /// `from` where a record of type `to` is expected, by width or by an equal
@@ -2058,8 +2058,8 @@ impl Decls for HashMap<String, TypeDecl> {
         self.get(name)
     }
 
-    fn any_decl(&self, is: &dyn Fn(&TypeDecl) -> bool) -> bool {
-        self.values().any(is)
+    fn find_decl(&self, is: &dyn Fn(&TypeDecl) -> bool) -> Option<&TypeDecl> {
+        self.values().find(|d| is(d))
     }
 }
 
@@ -2069,8 +2069,8 @@ impl Decls for Vec<TypeDecl> {
         self.iter().find(|d| d.name == name)
     }
 
-    fn any_decl(&self, is: &dyn Fn(&TypeDecl) -> bool) -> bool {
-        self.iter().any(is)
+    fn find_decl(&self, is: &dyn Fn(&TypeDecl) -> bool) -> Option<&TypeDecl> {
+        self.iter().find(|d| is(d))
     }
 }
 
@@ -2083,8 +2083,8 @@ impl Decls for Index<'_> {
         self.0.get(name).copied()
     }
 
-    fn any_decl(&self, is: &dyn Fn(&TypeDecl) -> bool) -> bool {
-        self.0.values().any(|d| is(d))
+    fn find_decl(&self, is: &dyn Fn(&TypeDecl) -> bool) -> Option<&TypeDecl> {
+        self.0.values().copied().find(|d| is(d))
     }
 }
 
@@ -2093,8 +2093,8 @@ impl<T: Decls + ?Sized> Decls for &T {
         (**self).decl(name)
     }
 
-    fn any_decl(&self, is: &dyn Fn(&TypeDecl) -> bool) -> bool {
-        (**self).any_decl(is)
+    fn find_decl(&self, is: &dyn Fn(&TypeDecl) -> bool) -> Option<&TypeDecl> {
+        (**self).find_decl(is)
     }
 
     fn coerced(&self, from: &Type, to: &Type) {
@@ -2604,20 +2604,25 @@ fn joins_cases(
     Some((width || fs.len() == ts.len()) && fs.iter().all(fits))
 }
 
-/// Whether the records `from` and `to` are two cases of a union the program
-/// declares. Each is told from the other by its name, so neither is read as the
-/// other by the fields it has: `Dot`, with none, would take any case and drop
-/// what it holds.
-fn other_case(from: &Type, to: &Type, types: &dyn Decls) -> bool {
-    let (Some(a), Some(b)) = (decl_name(from), decl_name(to)) else {
-        return false;
-    };
+/// The union that the module of `a` or of `b` declares with both of these
+/// records as cases. Each is told from the other by its name, so neither is
+/// read as the other by the fields it has: `Dot`, with none, would take any
+/// case and drop what it holds.
+///
+/// A union declared elsewhere does not count: what a module means would then
+/// depend on what the rest of the program imports.
+pub fn other_case<'d>(a: &Type, b: &Type, types: &'d dyn Decls) -> Option<&'d TypeDecl> {
+    let (a, b) = (decl_name(a)?, decl_name(b)?);
+    if a == b {
+        return None;
+    }
+    let homes = [&types.decl(a)?.module, &types.decl(b)?.module];
     let holds = |cs: &[Type], n: &str| cs.iter().any(|c| decl_name(c) == Some(n));
-    a != b
-        && types.any_decl(&|d| {
-            matches!(d.base, Type::Union(_))
-                && cases(&d.base, types).is_some_and(|cs| holds(&cs, a) && holds(&cs, b))
-        })
+    types.find_decl(&|d| {
+        matches!(d.base, Type::Union(_))
+            && homes.contains(&&d.module)
+            && cases(&d.base, types).is_some_and(|cs| holds(&cs, a) && holds(&cs, b))
+    })
 }
 
 const MAX_ASSIGNABLE_DEPTH: usize = 64;
@@ -2775,7 +2780,7 @@ fn assignable_d(from: &Type, to: &Type, width: bool, depth: usize, types: &dyn D
                         && assignable_d(&have.ty, &need.ty, false, depth + 1, types)
                 })
             })
-            && !other_case(from, to, types);
+            && other_case(from, to, types).is_none();
         if fits {
             types.coerced(from, to);
         }

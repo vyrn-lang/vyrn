@@ -1483,6 +1483,7 @@ fn check_accum_inner(
     let dispatched = earlier.iter().chain(&effects.dispatched);
     check_comptime_purity(program, &effects.through, dispatched, &mut out);
     for d in &mut out {
+        d.name_union(&program.type_decls);
         d.speak(&program.spellings);
     }
 
@@ -2404,8 +2405,8 @@ impl Decls for Checker<'_> {
         self.read(name, types.get(name).map(|(d, t)| (*d, *t)))
     }
 
-    fn any_decl(&self, is: &dyn Fn(&TypeDecl) -> bool) -> bool {
-        self.types.values().any(|(_, d)| is(d))
+    fn find_decl(&self, is: &dyn Fn(&TypeDecl) -> bool) -> Option<&TypeDecl> {
+        self.types.values().map(|(_, d)| *d).find(|d| is(d))
     }
 
     fn coerced(&self, from: &Type, to: &Type) {
@@ -6644,18 +6645,22 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// The union of records `u` as the program declares it: the first
-    /// declaration of the same cases, at the instance that gives them, or `u`
-    /// itself where a declaration has more. `None` where no declaration joins
-    /// its members, so two records nothing relates do not join by accident.
+    /// The union of records `u` as this module or the module of a member
+    /// declares it: the first declaration of the same cases, at the instance
+    /// that gives them, or `u` itself where a declaration has more. `None`
+    /// where neither joins its members, so two records nothing relates do not
+    /// join by accident, nor by what another module declares.
     fn declared_union(&self, u: Type) -> Option<Type> {
         use crate::types::{cases, decl_name, solve_param, substitute};
         let Some(ms) = cases(&u, self) else {
             return Some(u);
         };
         let mut within = false;
+        let home = |m: &Type| Some(self.decl(decl_name(m)?)?.module.clone());
+        let mut homes: Vec<_> = ms.iter().filter_map(home).collect();
+        homes.push(self.frame.borrow().here.clone());
         let mut unions: Vec<_> = (self.types.values())
-            .filter(|(_, d)| matches!(d.base, Type::Union(_)))
+            .filter(|(_, d)| matches!(d.base, Type::Union(_)) && homes.contains(&d.module))
             .collect();
         unions.sort_by_key(|(id, _)| id.index);
         for (_, d) in unions {

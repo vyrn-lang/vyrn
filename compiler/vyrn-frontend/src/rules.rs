@@ -55,6 +55,20 @@ macro_rules! rules {
                 }
             }
 
+            /// The types its holes hold, in the row's order.
+            #[allow(unused_mut)]
+            pub fn types(&self) -> Vec<&Type> {
+                let mut types = Vec::new();
+                match self {
+                    $(Rule::$rule { $($hole),* } => {
+                        $(if let Hole::Type(t) = $hole {
+                            types.push(t);
+                        })*
+                    })*
+                }
+                types
+            }
+
             /// Renders the sentence by linked names, then one fix line per way
             /// out.
             pub fn render(&self) -> String {
@@ -654,6 +668,8 @@ rules! {
     IfNeedsElse {}
         "`if` used as an expression needs an `else` (every branch \
         must yield a value)";
+    OtherCase { union, a, b }
+        "write `{union}` as the type, which holds both {a} and {b}";
     ArmMismatch { form, rt, bty } "{form} have differing types: {rt} vs {bty}";
     ParamOperand { t, r } "cannot combine type parameter `{t}` with {r}";
     ParamTakes { t, sign, r, bound, assoc }

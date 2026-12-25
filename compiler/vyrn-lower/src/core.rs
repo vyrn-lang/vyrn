@@ -1122,7 +1122,7 @@ fn judged(facts: &NodeTypes<'_>, own: &Ownership, sp: &Speech, islanded: bool) -
                         let fits = matches!(pty, Type::Fn(..))
                             || vyrn_frontend::types::coercible(aty, pty, decls);
                         (!fits).then(|| {
-                            let ([pty, aty], [shown]) = sp.say([pty, aty], [&d.shown]);
+                            let shown = DeclName(&d.shown);
                             match i.checked_sub(dot) {
                                 Some(k) => {
                                     rule!(FnValueArgType, name = shown, arg = k + 1, pty, aty)
@@ -4067,8 +4067,7 @@ impl<'a> Builder<'a> {
             let decls = self.proto.types();
             let refusal = match annotation {
                 Some(t) if !vyrn_frontend::types::coercible(&vty, t, decls) => {
-                    let ([declared, vty], []) = self.body.speech().say([t, &vty], []);
-                    Some(rule!(InitMismatch, name, declared, vty))
+                    Some(rule!(InitMismatch, name, declared = t, vty))
                 }
                 _ if *vyrn_frontend::types::resolved(&vty, decls) == Type::Unit => {
                     Some(rule!(BindUnit, name))
@@ -4270,7 +4269,6 @@ impl<'a> Builder<'a> {
                 let vty = node_ty(self.own, value.id()).filter(|_| self.written);
                 if let (Some(to), Some(vty)) = (&to, vty) {
                     if !vyrn_frontend::types::coercible(vty, to, self.proto.types()) {
-                        let ([to, vty], []) = self.body.speech().say([to, vty], []);
                         let name = self.written(name);
                         let refusal = rule!(AssignMismatch, name, to, vty);
                         self.body.mistyped.push(Said::at(*line, id.col(), refusal));
@@ -4432,7 +4430,6 @@ impl<'a> Builder<'a> {
                 };
                 if let (Some(vty), Some(ret), true) = (vty, &self.frame.ret, self.written) {
                     if !vyrn_frontend::types::coercible(vty, ret, self.proto.types()) {
-                        let ([ret, vty], []) = self.body.speech().say([ret, vty], []);
                         let refusal = rule!(ReturnMismatch, ret, vty);
                         self.body.mistyped.push(match value {
                             Some(e) => Said::of(*line, e, refusal),
@@ -5237,7 +5234,6 @@ impl<'a> Builder<'a> {
                     if fits {
                         return Ok(());
                     }
-                    let ([fty, vty], []) = self.body.speech().say([fty, &vty], []);
                     let refusal = match validated {
                         true => rule!(FieldValidated, field, fty),
                         false => rule!(FieldMismatch, field, fty, vty),
@@ -5283,7 +5279,6 @@ impl<'a> Builder<'a> {
                         Some((rule!(MapStoreKey, name, key, k), index))
                     }
                     (_, Some(v)) if !coercible(&v, &val) => {
-                        let ([val, v], []) = sp.say([&val, &v], []);
                         Some((rule!(MapStoreValue, name, val, v), value))
                     }
                     _ => None,
@@ -11530,6 +11525,7 @@ fn typed(
     let refused = !found.is_empty() || !unshown.is_empty();
     out.extend(found.into_iter().map(|s| {
         let mut d = Diagnostic::refusal(s.line, s.col(), "check", s.rule).in_file(file.clone());
+        d.name_union(&program.type_decls);
         d.speak(&program.spellings);
         d
     }));

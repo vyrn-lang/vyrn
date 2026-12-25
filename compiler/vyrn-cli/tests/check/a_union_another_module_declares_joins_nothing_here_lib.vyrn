@@ -1,0 +1,13 @@
+import { Pt, Pt3 } from "./a_union_another_module_declares_joins_nothing_here_records"
+
+export type Any = Pt | Pt3
+
+export fn first(p: Any) -> Int64 {
+    return match p { Pt(x) => x, Pt3(x, y) => x }
+}
+
+// Here the module's own union joins the two.
+export fn either(c: Bool) -> Int64 {
+    let p = if c { Pt { x: 1 } } else { Pt3 { x: 2, y: 3 } }
+    return first(p)
+}

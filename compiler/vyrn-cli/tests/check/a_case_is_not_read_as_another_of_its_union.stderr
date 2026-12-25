@@ -1,4 +1,8 @@
 a_case_is_not_read_as_another_of_its_union.vyrn:13:9: `i` declared Idle but initializer is Loading
+  fix: write `State` as the type, which holds both Idle and Loading
 a_case_is_not_read_as_another_of_its_union.vyrn:15:5: `s` is Idle but assigned Loading
+  fix: write `State` as the type, which holds both Idle and Loading
 a_case_is_not_read_as_another_of_its_union.vyrn:18:30: array elements must share a type: expected Idle, found Loading
+  fix: write `State` as the type, which holds both Idle and Loading
 a_case_is_not_read_as_another_of_its_union.vyrn:19:12: `keep` argument 1 expects Idle, found Loading
+  fix: write `State` as the type, which holds both Idle and Loading
