@@ -6462,10 +6462,10 @@ impl<'a> Checker<'a> {
         self.expr(e, scope, expected, fn_ret)
     }
 
-    /// The operand type the constant `e` takes in a call of `method` on
+    /// The operand type the constant or array literal `e` takes in a call of `method` on
     /// `recv`, where no impl of `protocol` takes the type it has alone: the
     /// one type among the impls' whose values hold it, so `v * 2.0` runs the
-    /// impl by `Float32`. `None` where no impl's operand is of its kind, and a
+    /// impl by `Float32` and `v + [3]` the one by `Array<Int64>`. `None` where no impl's operand is of its kind, and a
     /// refusal where two hold it, or where the only one of its kind does not.
     fn read_literal(
         &self,
@@ -6478,14 +6478,21 @@ impl<'a> Checker<'a> {
         let constant = |e: &Expr| matches!(e, Expr::Int(..) | Expr::Float(..) | Expr::Byte(..));
         let negated =
             |e: &Expr| matches!(e, Expr::Unary { op: UnOp::Neg, expr, .. } if constant(expr));
-        if !constant(e) && !negated(e) {
+        let array = matches!(e, Expr::ArrayLit { .. });
+        if !constant(e) && !negated(e) && !array {
             return Ok(None);
         }
         let (mut hold, mut miss) = (Vec::new(), Vec::new());
         for want in self.impls.operands(protocol, method, recv) {
             let base = self.base(&want);
-            if self.expr(e, scope, Some(&want), fn_ret)? != base {
-                continue;
+            match self.expr(e, scope, Some(&want), fn_ret) {
+                Ok(t) if t == base => {}
+                // An array's elements may be of another kind than this impl's.
+                Err(_) if array => continue,
+                r => {
+                    r?;
+                    continue;
+                }
             }
             let outside = match (int_literal_value(e), &base) {
                 (Some(v), Type::IntN { bits, signed }) => misfit("integer", v, *bits, *signed),
