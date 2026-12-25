@@ -8,6 +8,31 @@ examples/aliascontext.vyrn	describe	yes	no, its effect set is alloc
 examples/aliascontext.vyrn	main	no, it calls `derive$json$jsonEncoders$t52339b6344f7e59b`, which is not trap-free	no, its effect set is alloc, write-output, trap
 examples/aliascontext.vyrn	where$pAge	yes	yes, emulated Int64
 examples/aliascontext.vyrn	where$cAge	no, it calls `panic`	no, its effect set is trap
+examples/annotated/route_gen.vyrn	describe	yes	no, its effect set is alloc
+examples/annotated/route_gen.vyrn	shown	yes	no, its effect set is alloc
+examples/annotated/route_gen.vyrn	routeTable	no, it calls `derive$jsondec$jsonDecoders$t5b5c6a8a5d81f52e`, which is not trap-free	no, its effect set is alloc, gen-only
+examples/annotated/users.vyrn	findUsers	yes	no, `text` is String, not an integer, Bool or a read array of one
+examples/annotated/users.vyrn	addUser	yes	no, `name` is String, not an integer, Bool or a read array of one
+examples/annotated/users.vyrn	helper	yes	yes, emulated Int64
+examples/annotated/values.vyrn	byName	yes	yes, emulated Int64
+examples/annotated/values.vyrn	byNamespace	yes	yes, emulated Int64
+examples/annotated/values.vyrn	where$p"circle"	yes	no, `value` is String, not an integer, Bool or a read array of one
+examples/annotated/values.vyrn	where$c"circle"	no, it calls `panic`	no, its effect set is trap
+examples/annotated/values.vyrn	where$p"dot"	yes	no, `value` is String, not an integer, Bool or a read array of one
+examples/annotated/values.vyrn	where$c"dot"	no, it calls `panic`	no, its effect set is trap
+examples/annotated/values_gen.vyrn	readBack	no, it keeps an index check	no, its effect set is alloc, trap, gen-only
+examples/annotated/values_gen.vyrn	where$p"circle"	yes	no, `value` is String, not an integer, Bool or a read array of one
+examples/annotated/values_gen.vyrn	where$c"circle"	no, it calls `panic`	no, its effect set is trap
+examples/annotated/values_gen.vyrn	where$p"dot"	yes	no, `value` is String, not an integer, Bool or a read array of one
+examples/annotated/values_gen.vyrn	where$c"dot"	no, it calls `panic`	no, its effect set is trap
+examples/annotated/values_gen.vyrn	where$pPort	yes	yes, emulated Int64
+examples/annotated/values_gen.vyrn	where$cPort	no, it calls `panic`	no, its effect set is trap
+examples/annotatedfns.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/annotatedvalues.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/annotatedvalues.vyrn	where$p"circle"	yes	no, `value` is String, not an integer, Bool or a read array of one
+examples/annotatedvalues.vyrn	where$c"circle"	no, it calls `panic`	no, its effect set is trap
+examples/annotatedvalues.vyrn	where$p"dot"	yes	no, `value` is String, not an integer, Bool or a read array of one
+examples/annotatedvalues.vyrn	where$c"dot"	no, it calls `panic`	no, its effect set is trap
 examples/appendreserve.vyrn	line	yes	no, its effect set is alloc
 examples/appendreserve.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
 examples/arenas.vyrn	worker	yes	no, its effect set is alloc, write-output, waits
@@ -447,6 +472,11 @@ examples/fasta.vyrn	generate	no, it calls `pick`, which is not trap-free	no, its
 examples/fasta.vyrn	main	no, it calls `run`, which is not trap-free	no, its effect set is alloc, write-output, module-state
 examples/fib.vyrn	fib	yes	no, it is recursive
 examples/fib.vyrn	main	yes	no, its effect set is write-output
+examples/fielddocs.vyrn	main	yes	no, its effect set is write-output
+examples/fielddocs.vyrn	where$pLog.rate	yes	yes, emulated Int64
+examples/fielddocs.vyrn	where$cLog.rate	no, it calls `panic`	no, its effect set is trap
+examples/fielddocs.vyrn	where$pPort	yes	yes, emulated Int64
+examples/fielddocs.vyrn	where$cPort	no, it calls `panic`	no, its effect set is trap
 examples/fieldmut.vyrn	sumFirst	no, it keeps an index check	no, it is not trap-free
 examples/fieldmut.vyrn	record	yes	no, its effect set is alloc, module-state
 examples/fieldmut.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output, module-state
@@ -2419,7 +2449,7 @@ std/cli.vyrn	cliBaseOf	yes	no, its effect set is alloc
 std/cli.vyrn	cliBytes	yes	no, its effect set is alloc
 std/cli.vyrn	cliBoundsText	yes	no, its effect set is alloc
 std/cli.vyrn	cliWant	yes	no, its effect set is alloc
-std/cli.vyrn	cliOptShort	yes	no, its effect set is alloc
+std/cli.vyrn	cliOptShort	no, it calls `derive$jsondec$jsonDecoders$te85c3847bd30f572`, which is not trap-free	no, its effect set is alloc
 std/cli.vyrn	cliPlansOf	no, it keeps an index check	no, its effect set is alloc, trap
 std/cli.vyrn	cliDeclaresHelp	yes	no, `plans` is Array<CliPlan>, not an integer, Bool or a read array of one
 std/cli.vyrn	cliHelpLeft	yes	no, its effect set is alloc

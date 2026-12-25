@@ -1,0 +1,6 @@
+import { Skip } from "./annotations_lib"
+
+@Skip
+protocol P {
+    fn f(self) -> Int64
+}

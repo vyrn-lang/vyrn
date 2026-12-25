@@ -593,6 +593,16 @@ a record type cannot have a `where` clause
 
 [Example](../compiler/vyrn-cli/tests/check/a_derived_type_chain_past_its_depth_limit_does_not_resolve.vyrn)
 
+## FailureUnread
+
+this `{ty}` may hold a failure of type `{failure}` that nothing reads
+
+- Fix: `?` after the call, to hand the failure to the caller
+- Fix: `match` or `if let`, to handle it here
+- Fix: `let _ = ..`, to ignore it
+
+[Example](../compiler/vyrn-cli/tests/check/a_dropped_failure_is_refused.vyrn)
+
 ## AnnotationKind
 
 `@{name}` names no record type and no `gen fn`: an annotation names an imported one
@@ -613,13 +623,13 @@ a record type cannot have a `where` clause
 
 ## AnnotationFieldType
 
-`{name}` cannot be an annotation: its field `{field}` is `{ty}`, and an annotation's fields are `Int64`, `String` or `Bool`
+`{name}` cannot be an annotation: its field `{field}` holds `{ty}`, which has no JSON form, and a generator reads an annotation by `fromJson`
 
-[Example](../compiler/vyrn-cli/tests/check/an_annotation_field_is_an_int_a_string_or_a_bool.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/an_annotation_field_has_a_json_form.vyrn)
 
 ## AnnotationNotConstant
 
-field `{field}` of `@{name}` is no constant: an annotation holds literals
+field `{field}` of `@{name}` is no constant: an annotation holds literals, and options, variants, arrays, maps and records of them
 
 [Example](../compiler/vyrn-cli/tests/check/an_annotation_holds_literals.vyrn)
 
@@ -631,9 +641,9 @@ field `{field}` of `@{name}` is no constant: an annotation holds literals
 
 ## AnnotationGenOnMember
 
-`@{name}` runs a generator, so it sits on a `type` declaration, not on a field or a variant
+`@{name}` runs a generator, so it sits on a `type` declaration alone
 
-[Example](../compiler/vyrn-cli/tests/check/a_generator_annotation_sits_on_a_declaration.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_generator_annotation_does_not_sit_on_a_function.vyrn)
 
 ## AnnotationGenSignature
 
@@ -661,9 +671,15 @@ field `{field}` of `@{name}` is no constant: an annotation holds literals
 
 ## AnnotationUnread
 
-no generator reads `@{name}`: annotate the declaration with a generator of the module that declares `{name}`
+no generator reads `@{name}`: the module that declares it exports none that reflects a module, and none of its generators annotates this declaration
 
-[Example](../compiler/vyrn-cli/tests/check/a_data_annotation_needs_a_reader.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/an_annotation_on_a_function_needs_a_reflection.vyrn)
+
+## AnnotationUnlisted
+
+no generator reads `@{name}`: a reflection lists a module's exports, and `{decl}` is private
+
+[Example](../compiler/vyrn-cli/tests/check/an_annotation_on_a_private_function_is_unread.vyrn)
 
 ## AnnotationWroteTwice
 
@@ -2750,9 +2766,15 @@ an `extern fn` takes no `export to`: the JS host imports it, not a module
 
 ## AnnotationTarget
 
-an annotation sits on a `type` declaration, a field or a variant
+an annotation sits on a `type` declaration, a field, a variant, a function or a parameter of one
 
 [Example](../compiler/vyrn-cli/tests/check/row_annotation_target.vyrn)
+
+## DocAnonymous
+
+a `///` doc on a field needs the outermost record of a `type` declaration; name this record type and document it there, or write `//`
+
+[Example](../compiler/vyrn-cli/tests/check/a_field_doc_needs_a_named_record.vyrn)
 
 ## AnnotationAnonymous
 
