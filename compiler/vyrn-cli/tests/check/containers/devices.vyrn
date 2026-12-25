@@ -1,0 +1,33 @@
+// A union of two records with private fields, whose empty impl gives it their members.
+
+export type Fast = { id: Int64 }
+
+export type Slow = { steps: Int64 }
+
+export type Device = Fast | Slow
+
+export protocol Run {
+    fn run(self, n: Int64) -> Int64
+}
+
+export fn fast(ok: Bool) -> Option<Fast> {
+    return if ok { Some(Fast { id: 7 }) } else { None }
+}
+
+export fn slow() -> Slow {
+    return Slow { steps: 2 }
+}
+
+impl Run for Fast {
+    fn run(self, n: Int64) -> Int64 {
+        return n + self.id
+    }
+}
+
+impl Run for Slow {
+    fn run(self, n: Int64) -> Int64 {
+        return n * self.steps
+    }
+}
+
+impl Run for Device {}

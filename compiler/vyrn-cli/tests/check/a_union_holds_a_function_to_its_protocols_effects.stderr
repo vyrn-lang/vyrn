@@ -1,0 +1,6 @@
+a_union_holds_a_function_to_its_protocols_effects.vyrn:30:0: `fill` takes a `f` whose effects are at most `trap`, and the function given here also has `alloc`; the lambda calls `grow` at line 30, which allocates at line 26 via `push`
+  fix: do that work before or after the call, or give a parameter passed on here an `effects` clause of its own
+a_union_holds_a_function_to_its_protocols_effects.vyrn:37:0: `fill` takes a `f` whose effects are at most `trap`, and the function given here also has `alloc`; the lambda calls `grow` at line 37, which allocates at line 26 via `push`
+  fix: do that work before or after the call, or give a parameter passed on here an `effects` clause of its own
+a_union_holds_a_function_to_its_protocols_effects.vyrn:38:0: `fill` takes a `f` whose effects are at most `trap`, and the function given here also has `alloc`; the lambda calls `grow` at line 38, which allocates at line 26 via `push`
+  fix: do that work before or after the call, or give a parameter passed on here an `effects` clause of its own

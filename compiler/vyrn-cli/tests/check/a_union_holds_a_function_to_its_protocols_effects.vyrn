@@ -1,0 +1,40 @@
+protocol Kernels {
+    fn fill<T>(self, n: Int64, f: fn(Int64) -> T effects trap) -> Array<T>
+}
+type Fast = { id: Int64 }
+type Slow = { lanes: Int64 }
+type Device = Fast | Slow
+
+impl Kernels for Fast {
+    fn fill<T>(self, n: Int64, f: fn(Int64) -> T) -> Array<T> {
+        let mut out: Array<T> = []
+        for i in 0..n { out.push(f(i)) }
+        return out
+    }
+}
+impl Kernels for Slow {
+    fn fill<T>(self, n: Int64, f: fn(Int64) -> T effects alloc + trap + unbounded) -> Array<T> {
+        let mut out: Array<T> = []
+        for i in 0..n { out.push(f(i)) }
+        return out
+    }
+}
+impl Kernels for Device {}
+
+fn grow(x: Int64) -> Int64 {
+    let mut xs: Array<Int64> = []
+    xs.push(x)
+    return xs.length
+}
+fn use<D: Kernels>(d: D) -> Int64 {
+    return d.fill(3, i -> grow(i)).length
+}
+fn main() -> Int64 {
+    let some = Slow { lanes: 2 }
+    let quick = Fast { id: 1 }
+    let any: Device = if quick.id == 1 { quick } else { some }
+    let a = some.fill(2, i -> grow(i)).length
+    let b = quick.fill(2, i -> grow(i)).length
+    let c = any.fill(2, i -> grow(i)).length
+    return a + b + c + use(some) + use(quick) + use(any)
+}

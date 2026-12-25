@@ -1,0 +1,6 @@
+an_impl_admits_no_less_than_its_protocol.vyrn:9:8: `impl Kernels for Narrow` takes a `f` in `fill` that may do less than `Kernels.fill` promises its caller: its `effects` clause lacks `trap`
+  fix: add the missing effects, or leave the clause out to have the protocol's
+an_impl_admits_no_less_than_its_protocol.vyrn:13:8: `impl Kernels for Narrow` takes a `f` in `free` that may do less than `Kernels.free` promises its caller: its `effects` clause lacks every effect
+  fix: add the missing effects, or leave the clause out to have the protocol's
+an_impl_admits_no_less_than_its_protocol.vyrn:4:0: the `effects` clause of parameter `n` of `odd` bounds a function, and its type is no `fn` type
+an_impl_admits_no_less_than_its_protocol.vyrn:17:8: the `effects` clause of parameter `n` of `Narrow*Int64.odd` bounds a function, and its type is no `fn` type

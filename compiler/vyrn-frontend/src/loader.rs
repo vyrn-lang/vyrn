@@ -1874,6 +1874,7 @@ pub fn load_with_origins(
             let lazy = lazy_modules(&modules, &root_key, opts);
             let linked = link(modules, &root_key, &lazy, opts).map(|mut p| {
                 member_clauses(&mut p);
+                member_effects(&mut p);
                 p.expansions = opts.expansions.clone();
                 p.session = crate::session::SessionRef(opts.session.clone());
                 p.seen = seen;
@@ -1886,6 +1887,31 @@ pub fn load_with_origins(
                     (Err(diags), origins, warnings, graph, pending)
                 }
             }
+        }
+    }
+}
+
+/// Gives each parameter of an impl member that states no `effects` clause its
+/// protocol member's, so a call of either holds a function to it.
+fn member_effects(p: &mut Program) {
+    let mut bounds: HashMap<String, &MethodSig> = HashMap::new();
+    for imp in &p.impls {
+        let Some(decl) = p.protocols.iter().rev().find(|d| d.name == imp.protocol) else {
+            continue;
+        };
+        for sig in &decl.methods {
+            if sig.param_effects.iter().any(Option::is_some) {
+                bounds.extend(imp.member(&sig.name).map(|n| (n, sig)));
+            }
+        }
+    }
+    for f in &mut p.functions {
+        let Some(sig) = bounds.get(f.name.as_str()) else {
+            continue;
+        };
+        let own = f.params.iter_mut().skip(usize::from(sig.recv.is_some()));
+        for (p, most) in own.zip(&sig.param_effects) {
+            p.effects = p.effects.take().or_else(|| most.clone());
         }
     }
 }
@@ -8356,6 +8382,14 @@ fn link(
                 if let Some(word) = crate::effects::unknown_word(words) {
                     let rule = rule!(UnknownEffect, name = f.name, word);
                     errors.push(load_error(&m.key, root_key, f.line, rule));
+                }
+            }
+        }
+        for sig in m.program.protocols.iter().flat_map(|p| &p.methods) {
+            for words in sig.param_effects.iter().flatten() {
+                if let Some(word) = crate::effects::unknown_word(words) {
+                    let rule = rule!(UnknownEffect, name = sig.name, word);
+                    errors.push(load_error(&m.key, root_key, sig.line, rule));
                 }
             }
         }

@@ -1,0 +1,9 @@
+// The module that declares the union gives its members, so no other builds the
+// records they hold.
+import { Run, fast, slow } from "./containers/devices"
+
+fn main() -> Int64 {
+    let a = fast(true) ?? slow()
+    let b = fast(false) ?? slow()
+    return a.run(10) + b.run(10)
+}

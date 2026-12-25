@@ -42,7 +42,7 @@ use vyrn_frontend::movecheck::{Judgment, JudgmentKey};
 use vyrn_frontend::session::Session;
 
 /// The format word that opens an entry.
-const TAG: &str = "stdrows7";
+const TAG: &str = "stdrows8";
 
 /// The stored rows of a program's given functions, each decoded once from
 /// its module's entry and named as the program names it.

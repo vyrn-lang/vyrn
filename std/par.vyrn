@@ -110,7 +110,7 @@ fn answer<B>(x: B) -> Int64 {
 
 /// Hands `job` to a worker, and returns its id. `root` is the block made for
 /// it first of its image, and every block the job owns was made since.
-fn send(root: Int32, job: consume fn() -> Int64 effects alloc + trap) -> Int32 {
+fn send(root: Int32, job: consume fn() -> Int64 effects alloc + trap + unbounded) -> Int32 {
     blockPut(root, job)
     return hostStart(root - 8, heapEnd())
 }
@@ -118,7 +118,7 @@ fn send(root: Int32, job: consume fn() -> Int64 effects alloc + trap) -> Int32 {
 /// Starts `work` of the elements of `xs` from `lo` up to `hi` on a worker. The
 /// caller holds `setAside` around the call, so what this frame releases as it
 /// ends goes with the image.
-fn start<T, B>(xs: Array<T>, lo: Int64, hi: Int64, work: fn(Array<T>) -> B effects alloc + trap) -> Int32 {
+fn start<T, B>(xs: Array<T>, lo: Int64, hi: Int64, work: fn(Array<T>) -> B effects alloc + trap + unbounded) -> Int32 {
     let like: Option<fn() -> Int64> = None
     let root = blockFor(like)
     let piece = part(xs, lo, hi)
@@ -126,7 +126,7 @@ fn start<T, B>(xs: Array<T>, lo: Int64, hi: Int64, work: fn(Array<T>) -> B effec
 }
 
 /// Starts `job` on a worker, under the caller's `setAside` as in `start`.
-fn startJob<B>(job: fn() -> B effects alloc + trap) -> Int32 {
+fn startJob<B>(job: fn() -> B effects alloc + trap + unbounded) -> Int32 {
     let like: Option<fn() -> Int64> = None
     let root = blockFor(like)
     return send(root, () -> answer(job()))
@@ -176,7 +176,7 @@ fn part<T>(xs: Array<T>, lo: Int64, hi: Int64) -> Array<T> {
 
 /// `work` of each run of `size` elements of `xs`, in order; the last run may be
 /// shorter. Each run and each result is copied once to a worker and once back.
-export fn parRuns<T, B>(xs: Array<T>, size: Int64, work: fn(Array<T>) -> B effects alloc + trap) -> Array<B> {
+export fn parRuns<T, B>(xs: Array<T>, size: Int64, work: fn(Array<T>) -> B effects alloc + trap + unbounded) -> Array<B> {
     if size < 1 {
         panic("a run of no elements")
     }
@@ -221,7 +221,7 @@ fn min(a: Int64, b: Int64) -> Int64 {
 }
 
 /// `f` of each element of `xs`, in order, on one thread.
-fn each<T, R>(xs: Array<T>, f: fn(T) -> R effects alloc + trap) -> Array<R> {
+fn each<T, R>(xs: Array<T>, f: fn(T) -> R effects alloc + trap + unbounded) -> Array<R> {
     let mut out: Array<R> = []
     out.reserve(xs.length)
     for x in xs {
@@ -231,7 +231,7 @@ fn each<T, R>(xs: Array<T>, f: fn(T) -> R effects alloc + trap) -> Array<R> {
 }
 
 /// `f` of each element of `xs`, in order.
-export fn parMap<T, R>(xs: Array<T>, f: fn(T) -> R effects alloc + trap) -> Array<R> {
+export fn parMap<T, R>(xs: Array<T>, f: fn(T) -> R effects alloc + trap + unbounded) -> Array<R> {
     if workers() == 1 {
         return each(xs, f)
     }
@@ -248,7 +248,7 @@ export fn parMap<T, R>(xs: Array<T>, f: fn(T) -> R effects alloc + trap) -> Arra
 
 /// The elements of `xs` that `keep` holds of, in order. Only its answers come
 /// back from a worker; the elements are copied from `xs`.
-export fn parFilter<T>(xs: Array<T>, keep: fn(T) -> Bool effects alloc + trap) -> Array<T> {
+export fn parFilter<T>(xs: Array<T>, keep: fn(T) -> Bool effects alloc + trap + unbounded) -> Array<T> {
     let kept = parMap(xs, keep)
     let mut out: Array<T> = []
     let mut i: Int64 = 0
@@ -262,7 +262,7 @@ export fn parFilter<T>(xs: Array<T>, keep: fn(T) -> Bool effects alloc + trap) -
 }
 
 /// `xs` folded from `zero` by `f`.
-fn fold<T>(xs: Array<T>, zero: T, f: fn(T, T) -> T effects alloc + trap) -> T {
+fn fold<T>(xs: Array<T>, zero: T, f: fn(T, T) -> T effects alloc + trap + unbounded) -> T {
     let mut out = zero.copy()
     for x in xs {
         out = f(out, x)
@@ -274,7 +274,7 @@ fn fold<T>(xs: Array<T>, zero: T, f: fn(T, T) -> T effects alloc + trap) -> T {
 /// folded from `zero` by `f` in turn. So the order of the calls depends on
 /// `size` and the length alone, and a rounding `f` gives one answer on every
 /// host. For an associative `f` with `f(zero, x) == x` it is the fold of `xs`.
-export fn parReduce<T>(xs: Array<T>, size: Int64, zero: T, f: fn(T, T) -> T effects alloc + trap) -> T {
+export fn parReduce<T>(xs: Array<T>, size: Int64, zero: T, f: fn(T, T) -> T effects alloc + trap + unbounded) -> T {
     return fold(parRuns(xs, size, run -> fold(run, zero, f)), zero, f)
 }
 
@@ -282,7 +282,7 @@ export fn parReduce<T>(xs: Array<T>, size: Int64, zero: T, f: fn(T, T) -> T effe
 export type Pair<A, B> = { export first: A, export second: B }
 
 /// `a()` and `b()`, at the same time where the host has workers.
-export fn par<A, B>(a: fn() -> A effects alloc + trap, b: fn() -> B effects alloc + trap) -> Pair<A, B> {
+export fn par<A, B>(a: fn() -> A effects alloc + trap + unbounded, b: fn() -> B effects alloc + trap + unbounded) -> Pair<A, B> {
     let mut id: Int32 = 0
     if workers() > 1 {
         let saved = setAside()

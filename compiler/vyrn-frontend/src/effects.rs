@@ -50,10 +50,14 @@ pub enum Effect {
     /// An outbound request is made, and the task waits for its reply
     /// ([`Effect::set`]).
     Net,
+    /// Nothing bounds how long the function runs: a loop that is no counter loop
+    /// and states no measure, or a function that calls itself. No atom: the
+    /// judgment finds it.
+    Unbounded,
 }
 
 impl Effect {
-    pub const ALL: [Effect; 18] = [
+    pub const ALL: [Effect; 19] = [
         Effect::Alloc,
         Effect::ReadInput,
         Effect::WriteOutput,
@@ -72,6 +76,7 @@ impl Effect {
         Effect::GenOnly,
         Effect::Waits,
         Effect::Net,
+        Effect::Unbounded,
     ];
 
     /// The name the table and every printout use.
@@ -95,6 +100,32 @@ impl Effect {
             Effect::GenOnly => "gen-only",
             Effect::Waits => "waits",
             Effect::Net => "net",
+            Effect::Unbounded => "unbounded",
+        }
+    }
+
+    /// The words that say a function has the effect: "`say` writes output".
+    pub fn does(self) -> &'static str {
+        match self {
+            Effect::Alloc => "allocates",
+            Effect::ReadInput => "reads standard input",
+            Effect::WriteOutput => "writes output",
+            Effect::FsRead => "reads a file",
+            Effect::FsWrite => "writes a file",
+            Effect::FsList => "lists a directory",
+            Effect::FsInfo => "reads a path's kind or size",
+            Effect::Args => "reads the command line",
+            Effect::Env => "reads an environment variable",
+            Effect::Clock => "reads the clock",
+            Effect::Random => "reads entropy",
+            Effect::Extern => "calls a host function",
+            Effect::Serve => "listens for connections",
+            Effect::ModuleState => "uses module state",
+            Effect::Trap => "may trap",
+            Effect::GenOnly => "reads the compiler's state",
+            Effect::Waits => "waits",
+            Effect::Net => "makes an outbound request",
+            Effect::Unbounded => "loops with no bound",
         }
     }
 
@@ -159,6 +190,15 @@ impl Effects {
 
     pub fn is_pure(self) -> bool {
         self.0 == 0
+    }
+
+    /// The names as a refusal lists them, each in backquotes.
+    pub fn quoted(self) -> String {
+        if self.is_pure() {
+            return format!("`{self}`");
+        }
+        let names: Vec<String> = self.iter().map(|e| format!("`{}`", e.name())).collect();
+        names.join(", ")
     }
 
     pub fn iter(self) -> impl Iterator<Item = Effect> {
@@ -248,9 +288,12 @@ impl Effect {
     /// where the bytes the key holds do not.
     pub fn gen(self) -> bool {
         match self {
-            Effect::Alloc | Effect::FsRead | Effect::FsList | Effect::Trap | Effect::GenOnly => {
-                true
-            }
+            Effect::Alloc
+            | Effect::FsRead
+            | Effect::FsList
+            | Effect::Trap
+            | Effect::GenOnly
+            | Effect::Unbounded => true,
             Effect::ReadInput
             | Effect::WriteOutput
             | Effect::FsWrite

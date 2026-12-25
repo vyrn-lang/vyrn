@@ -185,6 +185,24 @@ fn largest(xs: read Array<Float32>, i: Int32) -> Float32 {
     return m
 }
 
+/// The turns a point of the Mandelbrot set stays near 0: names that start as a literal.
+fn escape(x: Float32, i: Int32) -> UInt8 {
+    let y = Float32(i % 256) * 0.0078125 - 1.0
+    let mut a: Float32 = 0.0
+    let mut b: Float32 = -0.0
+    let mut n: UInt8 = 0
+    for turn in 0..50 {
+        let aa = a * a
+        let bb = b * b
+        if aa + bb < 4.0 {
+            b = a * b * 2.0 + y
+            a = aa - bb + x
+            n = n + 1
+        }
+    }
+    return n
+}
+
 /// No kernel: Vulkan allows a quotient an error.
 fn ratio(a: Float32, i: Int64) -> Float32 {
     return a / Float32(i)

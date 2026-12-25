@@ -98,6 +98,12 @@ struct w2c_vyrn__par {
 };
 static struct w2c_vyrn__par g_vyrn__par;
 
+/* The GPU of `std/gpu`, `vyrn_gpu`. */
+struct w2c_vyrn__gpu {
+    int unused;
+};
+static struct w2c_vyrn__gpu g_vyrn__gpu;
+
 /* The extern `vyrn` namespace. Only a browser page implements it, so a binary
    answers every name in it with the one refusal the interpreter and the
    embedded engine give - `extern \`name\` is not available on this target` on
@@ -106,8 +112,8 @@ static struct w2c_vyrn__par g_vyrn__par;
    signatures cannot disagree with the module's imports. It defines
    `VYRN_INSTANTIATE`, whose arguments are the namespaces the module imports,
    `VYRN_WAKE` when the module waits, `VYRN_FETCH` when it sends requests,
-   `VYRN_SERVE` when it serves, `VYRN_OPS` with either, and `VYRN_PAR` when it
-   starts jobs on workers. */
+   `VYRN_SERVE` when it serves, `VYRN_OPS` with either, `VYRN_PAR` when it
+   starts jobs on workers, and `VYRN_GPU` when it runs kernels. */
 /*@VYRN_EXTERN_STUBS@*/
 
 /* One open descriptor above the preopen: a file, or a directory listing read
@@ -1114,6 +1120,25 @@ uint32_t w2c_vyrn__par_hostTake(struct w2c_vyrn__par* w, uint32_t id, uint32_t t
     }
     UNLOCK();
     return from;
+}
+#endif
+
+#ifdef VYRN_GPU
+/* Runs a kernel through `gpu.c`, which one thread at a time may call: a worker's kernel
+   runs on the CPU. */
+uint32_t w2c_vyrn__gpu_hostLanes(struct w2c_vyrn__gpu* w, uint32_t code, uint32_t size, uint32_t spans, uint32_t count, uint32_t groups) {
+    (void)w;
+    struct vyrn_gpu_span bound[VYRN_MOST_SPANS];
+    if (t_worker || count > VYRN_MOST_SPANS) return 0;
+    const uint32_t* pairs = mem_at(spans, count * 8);
+    const uint8_t* module = mem_at(code, size);
+    if (!pairs || !module) return 0;
+    for (uint32_t i = 0; i < count; i++) {
+        bound[i].at = mem_at(pairs[2 * i], pairs[2 * i + 1]);
+        bound[i].len = pairs[2 * i + 1];
+        if (!bound[i].at) return 0;
+    }
+    return (uint32_t)vyrn_gpu_run(module, size, bound, count, groups);
 }
 #endif
 

@@ -731,6 +731,7 @@ fn open(
                 },
             )?;
             link_workers(linker)?;
+            link_gpu(linker)?;
             // After `sweep`, a `vyrn` import is an `extern fn` the program reaches.
             // Only a browser page supplies that namespace. A terminal answers each
             // name with `trap::extern_unavailable`'s sentence on fd 2, then exit 1,
@@ -817,6 +818,30 @@ fn link_workers(linker: &mut wasmtime::Linker<Host>) -> wasmtime::Result<()> {
             let mem = (c.data().wasi.mem).ok_or_else(no_job)?;
             mem.write(&mut c, at as u32 as usize, &image.bytes)?;
             Ok(image.at)
+        },
+    )?;
+    Ok(())
+}
+
+/// The host function of `std/gpu` over [`crate::gpu`].
+fn link_gpu(linker: &mut wasmtime::Linker<Host>) -> wasmtime::Result<()> {
+    linker.func_wrap(
+        vyrn_codegen::direct::GPU_IMPORTS,
+        vyrn_codegen::direct::GPU_HOST,
+        |mut c: Caller<'_, Host>,
+         code: i32,
+         size: i32,
+         spans: i32,
+         count: i32,
+         groups: i32|
+         -> i32 {
+            let Some(mem) = c.data().wasi.mem else {
+                return 0;
+            };
+            let at = |v: i32| v as u32 as usize;
+            let (code, spans) = ((at(code), at(size)), (at(spans), at(count)));
+            let ran = crate::gpu::run(mem.data_mut(&mut c), code, spans, groups as u32);
+            i32::from(ran)
         },
     )?;
     Ok(())
