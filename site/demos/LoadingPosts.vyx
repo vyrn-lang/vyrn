@@ -1,0 +1,3 @@
+<template>
+<Skeleton label="Loading the posts" :lines="3"/>
+</template>

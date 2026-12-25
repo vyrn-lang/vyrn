@@ -1,0 +1,19 @@
+<script>
+import { Tab } from "std/components"
+
+fn systems() -> Array<Tab> {
+    return [
+        Tab { id: "on-linux", label: "Linux" },
+        Tab { id: "on-mac", label: "macOS" },
+        Tab { id: "on-windows", label: "Windows" },
+    ]
+}
+</script>
+
+<template>
+<Tabs label="Operating system" :tabs="systems()">
+    <TabPane id="on-linux">Run the shell script.</TabPane>
+    <TabPane id="on-mac">Run the shell script, as on Linux.</TabPane>
+    <TabPane id="on-windows">Run the PowerShell script.</TabPane>
+</Tabs>
+</template>

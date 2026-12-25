@@ -1,0 +1,16 @@
+<script>
+import * as base from components("std/components")
+import { components } from "std/vyx"
+import { NavLink } from "std/components"
+
+fn sections() -> Array<NavLink> {
+    return [
+        NavLink { label: "Example", href: "#example" },
+        NavLink { label: "Props", href: "#props" },
+    ]
+}
+</script>
+
+<template>
+<base.Toc :links="sections()" label="Sections of this example"/>
+</template>

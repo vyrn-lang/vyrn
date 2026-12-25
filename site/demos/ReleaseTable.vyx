@@ -1,0 +1,14 @@
+<script>
+import { TableRow } from "std/uikit"
+
+fn releases() -> Array<TableRow> {
+    return [
+        TableRow { id: "two", cells: ["2.0", "May", "New parser"] },
+        TableRow { id: "one", cells: ["1.0", "March", "First release"] },
+    ]
+}
+</script>
+
+<template>
+<Table caption="Releases" :columns='["Version", "Month", "What changed"]' :rows="releases()"/>
+</template>

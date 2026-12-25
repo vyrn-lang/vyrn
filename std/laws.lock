@@ -758,6 +758,7 @@ vyx	vyxParseTemplate
 vyx	vyxFolders
 vyx	vyxTagOf
 vyx	vyxIsIdentifier
+vyx	componentApi
 vyx	components
 vyx	componentsThemed
 vyx	componentsWith

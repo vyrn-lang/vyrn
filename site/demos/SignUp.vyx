@@ -1,0 +1,7 @@
+<template>
+<form>
+    <Input label="Name" name="full-name" autocomplete="name" required/>
+    <Input label="Email" name="email" kind="email" hint="You sign in with it." required/>
+    <Input label="Handle" name="handle" value="ada lovelace" error="A handle has no space."/>
+</form>
+</template>

@@ -32,15 +32,7 @@ fn slash(p: &Path) -> String {
 
 /// The program and World of `src`, checked as `vyrn check` loads `path`.
 fn load(src: &str, path: &Path) -> Option<(Program, std::sync::Arc<World>)> {
-    let manifest = path
-        .parent()
-        .and_then(|d| vyrn_frontend::manifest::find(d).ok().flatten());
-    let opts = vyrn_frontend::loader::LoadOptions {
-        std_root: Some(slash(&repo_root().join("std"))),
-        artifacts: manifest.and_then(|m| m.artifacts),
-        expansions: vyrn_frontend::project::Expansions::shared(),
-        ..Default::default()
-    };
+    let opts = common::cli_load(&slash(path));
     let engine = vyrn_genwasm::engine();
     let loaded = vyrn_lower::load_warned(
         src,

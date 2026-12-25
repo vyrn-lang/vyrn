@@ -1,0 +1,3 @@
+<template>
+<Steps label="Checkout" :steps='["Cart", "Address", "Payment"]' :current="1"/>
+</template>

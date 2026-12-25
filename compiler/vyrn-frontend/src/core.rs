@@ -30,6 +30,10 @@ impl std::fmt::Debug for Name {
 pub struct NameInfo {
     /// The source spelling, or `@tN` for a temporary the naming pass minted.
     pub source: String,
+    /// How many names in scope where this one is bound have its spelling. With
+    /// it, the spelling says which binding a row is of, in every build of the
+    /// body.
+    pub hides: u32,
     pub ty: Type,
     /// Whether a held value of this name owes a release at an exit: its type
     /// owns heap or carries a must-use obligation, and the name is not a

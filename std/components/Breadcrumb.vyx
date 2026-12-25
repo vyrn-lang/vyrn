@@ -2,8 +2,11 @@
 import { NavLink } from "std/components"
 
 props {
+    /// The pages above this one, from the top.
     trail: Array<NavLink>,
+    /// The name of this page, which is no link.
     current: String,
+    /// The accessible name of the trail.
     label: String = "Breadcrumb",
 }
 </script>

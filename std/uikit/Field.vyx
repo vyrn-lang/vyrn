@@ -4,10 +4,15 @@ import { vyxCss } from theme("./ui.json")
 import { theme } from "std/theme"
 
 props {
+    /// The text beside the field, which is its accessible name.
     label: String,
+    /// The id of the field in the slot, which the label, the hint and the error follow.
     name: String,
+    /// A line of help under the field.
     hint: String = "",
+    /// What is wrong with the value. It marks the field invalid and is read with it.
     error: String = "",
+    /// Puts the field on the line of its label, as a checkbox has it.
     inline: Bool = false,
 }
 </script>

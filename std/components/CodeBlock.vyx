@@ -1,6 +1,8 @@
 <script>
 props {
+    /// The name of the file, shown above the code.
     name: String = "",
+    /// The accessible name of a block with no `name`.
     label: String = "Code",
 }
 </script>

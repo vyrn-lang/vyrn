@@ -5,13 +5,21 @@ import { Color, Variant, Size, defaultColor, defaultVariant, defaultSize, vyxCss
 import { theme } from "std/theme"
 
 props {
+    /// The colour, one of the theme's.
     color: Color = defaultColor(),
+    /// How the colour is used, such as `outline`.
     variant: Variant = defaultVariant(),
+    /// The height, the padding and the text size.
     size: Size = defaultSize(),
+    /// The address to go to. With one, the button is a link.
     href: String = "",
+    /// The button cannot be pressed. A link ignores it.
     disabled: Bool = false,
+    /// The id of the popover the button opens and closes.
     popover: String = "",
+    /// What the button tells the element `target` names, such as `show-modal`.
     command: ButtonCommand = "",
+    /// The id of the element that `command` acts on.
     target: String = "",
 }
 </script>

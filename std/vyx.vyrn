@@ -16,7 +16,8 @@
 ///
 /// A `.vyx` file has three sections:
 ///   <script>   -- optional: a `props { name: Type, ... }` block (the view fn's
-///                parameters; `name: Type = expr` may be left out of a call),
+///                parameters; `name: Type = expr` may be left out of a call, and
+///                `///` lines above an entry say what it is),
 ///                `import` lines (copied as written, so a
 ///                relative path resolves beside the `.vyx`; a name a sibling
 ///                already imports from the same path is dropped), a
@@ -1006,6 +1007,22 @@ fn vyxBlank(b: modify Array<UInt8>, s: Int64, e: Int64) {
     }
 }
 
+/// The `///` lines of `b` as spaces: a record type with no name takes none.
+fn vyxBlankDocs(b: modify Array<UInt8>) {
+    let mut from = 0
+    let mut i = 0
+    while i <= b.length {
+        if i == b.length || b[i] == '\n' {
+            let at = vyxSkipWs(b, from, i)
+            if at + 2 < i && b[at] == '/' && b[at + 1] == '/' && b[at + 2] == '/' {
+                vyxBlank(b, at, i)
+            }
+            from = i + 1
+        }
+        i = i + 1
+    }
+}
+
 /// The file line of the first import after the script's `props` or `params` block,
 /// breaking the imports-first rule; 0 when there is none.
 fn vyxImportsFirstViolation(sc: VyxScript) -> Int64 {
@@ -1039,6 +1056,7 @@ gen fn vyxParseProps(ba: Array<UInt8>, open: Int64, stop: Int64, kw: String, src
     for d in defaults {
         vyxBlank(plain, d.at, d.stop)
     }
+    vyxBlankDocs(plain)
     let nodes = vyrnType(vyxSlice(plain, 0, plain.length))
     let mut props: Array<VyxProp> = []
     if nodes.length > 0 {
@@ -3640,6 +3658,54 @@ gen fn vyxReadFileOf(path: String) -> VyxFileRead {
     }
 }
 
+/// What a caller of a component writes: its props, and the names of its slots, "" for
+/// the unnamed one. `why` is the first fault that stops its compile, "" for none.
+export type ComponentApi = { export props: Array<ComponentProp>, export slots: Array<String>, export why: String }
+
+/// A prop, its type and its default as the script spells them. `doc` is the text of the
+/// `///` lines above it.
+export type ComponentProp = { export name: String, export ty: String, export dflt: Option<String>, export doc: String }
+
+/// What the component in the `.vyx` file at `path` takes.
+export gen fn componentApi(path: String) -> ComponentApi {
+    let read = vyxReadFileOf(path)
+    if read.err != "" {
+        return ComponentApi { props: [], slots: [], why: vyxCannotRead(path, read.err) }
+    }
+    let at = path.split("/")
+    let file = at[at.length - 1]
+    return vyxApiOf(file.substring(0, file.byteLength - 4), read.src, vyxDirOf(path))
+}
+
+gen fn vyxApiOf(name: String, source: String, dir: String) -> ComponentApi {
+    let comp = vyxCompileComponent(name, source, dir)
+    let lines = source.lines()
+    let mut props: Array<ComponentProp> = []
+    for p in comp.script.props {
+        let dflt = match p.dflt {
+            Some(d) => Some(d.text.copy()),
+            None => None,
+        }
+        props.push(ComponentProp { name: p.name.text.copy(), ty: p.ty.text.copy(), dflt: dflt, doc: vyxDocAbove(lines, p.name.line) })
+    }
+    return ComponentApi { props: props, slots: comp.slots.copy(), why: if comp.errs.length > 0 { comp.errs[0].message.copy() } else { "" } }
+}
+
+/// The text of the `///` lines right above the 1-based `line`, joined by spaces.
+fn vyxDocAbove(lines: Array<String>, line: Int64) -> String {
+    let mut from = line - 1
+    while from > 0 && lines[from - 1].trimStart().startsWith("///") {
+        from = from - 1
+    }
+    let mut said: Array<String> = []
+    while from < line - 1 {
+        let text = lines[from].trim()
+        said.push(text.substring(3, text.byteLength).trim())
+        from = from + 1
+    }
+    return String.join(said, " ")
+}
+
 /// Compiles every `<Name>.vyx` under `dir` into one module exporting one view
 /// per component. `class` is unchecked; `componentsThemed` checks it.
 export gen fn components(dir: String) -> Code {
@@ -4994,4 +5060,20 @@ test "a close tag that closes nothing is refused, not the end of the template" {
     let comp = vyxCompileComponent("C", src, "./c")
     assert(vyxErrsSay(comp.errs, "`</b>` closes no element"))
     assertEq(comp.errs[0].line, 2)
+}
+
+gen fn sampleApi() -> ComponentApi {
+    return vyxApiOf("Row", "<script>\nprops {\n    /// The text, `a: b`.\n    /// Shown first.\n    label: String,\n    open: Bool = f(1, 2),\n}\n</script>\n<template>\n<p>{{ label }}<slot name=\"end\"/><slot/></p>\n</template>\n", ".")
+}
+
+test "a component's props carry the comments above them, and its slots their names" {
+    let api = sampleApi()
+    assertEq(api.why, "")
+    assertEq(api.props.length, 2)
+    assertEq(api.props[0].doc, "The text, `a: b`. Shown first.")
+    assertEq(api.props[0].name, "label")
+    assertEq(api.props[1].ty, "Bool")
+    assertEq(api.props[1].dflt ?? "", "f(1, 2)")
+    assertEq(api.props[1].doc, "")
+    assertEq(String.join(api.slots, ","), "end,")
 }

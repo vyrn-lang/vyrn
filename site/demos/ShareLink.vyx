@@ -1,0 +1,5 @@
+<template>
+<Popover id="share-link" label="Share">
+    <p>Send the address of this page. Everyone can open it.</p>
+</Popover>
+</template>

@@ -1,0 +1,6 @@
+<template>
+<div>
+    <Progress label="Uploading photo.png" :value="Some(40)"/>
+    <Progress label="Waiting for the server"/>
+</div>
+</template>

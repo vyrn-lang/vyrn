@@ -3,7 +3,9 @@ import { vyxCss } from theme("./ui.json")
 import { theme } from "std/theme"
 
 props {
+    /// What there is none of.
     title: String,
+    /// What the reader can do about it.
     body: String = "",
 }
 </script>
