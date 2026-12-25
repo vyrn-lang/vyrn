@@ -3,6 +3,7 @@
 //! programs through one host.
 
 mod fetch;
+mod sampler;
 pub mod wasmrun;
 pub mod wire;
 pub mod workers;

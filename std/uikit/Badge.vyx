@@ -1,0 +1,25 @@
+<script>
+import { Color, Variant, defaultColor, vyxCss } from theme("./ui.json")
+import { theme } from "std/theme"
+
+props {
+    color: Color = defaultColor(),
+    variant: Variant = "soft",
+}
+</script>
+<template>
+<span class="badge" :data-color="color" :data-variant="variant"><slot/></span>
+</template>
+<style>
+.badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.125rem 0.5rem;
+    border: 1px solid var(--ui-edge);
+    border-radius: var(--ui-radius);
+    background: var(--ui-face);
+    color: var(--ui-mark);
+    font-size: 0.75rem;
+    font-weight: 500;
+}
+</style>

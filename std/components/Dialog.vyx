@@ -1,0 +1,14 @@
+<script>
+props {
+    id: String,
+    label: String,
+    close: String = "Close",
+}
+</script>
+<template>
+<dialog :id="id" closedby="any" :aria-labelledby='"\{id}-label"'>
+    <h2 :id='"\{id}-label"'>{{ label }}</h2>
+    <slot/>
+    <button type="button" command="close" :commandfor="id">{{ close }}</button>
+</dialog>
+</template>

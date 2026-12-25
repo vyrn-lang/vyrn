@@ -29,16 +29,6 @@ use vyrn_frontend::gen::{
 };
 use vyrn_frontend::loader::GEN_HOST;
 
-/// Calls this path cannot serve; a module containing one is declined (see
-/// [`engine`]). A `gen fn` may not call the write capabilities, so this only
-/// declines a module that contains one somewhere.
-const UNSERVED: &[&str] = &[
-    "fs$writeFile",
-    "writeAtomic",
-    "fs$renameFile",
-    "fs$fsyncFile",
-];
-
 /// Returns the wasm generation engine, which a host passes to each load.
 #[cfg(feature = "host")]
 pub fn engine() -> Box<GenEngine> {
@@ -93,16 +83,12 @@ enum EngineError {
     Refused(Vec<vyrn_frontend::diagnostics::Diagnostic>),
 }
 
-/// The first call anywhere in the program this path cannot serve: one of
-/// [`UNSERVED`] or of the path's own `extra`.
-///
-/// Whole-program rather than reachability-precise: a false decline costs
-/// speed, a false accept would run a generator outside its sandbox.
-fn reaches_unserved(program: &Program, extra: &[&str]) -> Option<String> {
+/// The first call anywhere in the program that `unserved` names.
+fn reaches_unserved(program: &Program, unserved: &[&str]) -> Option<String> {
     program.functions.iter().find_map(|f| {
         let calls = vyrn_frontend::checker::fn_calls(f.block(), &Default::default());
         (calls.iter())
-            .filter(|c| UNSERVED.contains(&c.as_str()) || extra.contains(&c.as_str()))
+            .filter(|c| unserved.contains(&c.as_str()))
             .min()
             .map(|c| c.to_string())
     })
@@ -128,12 +114,7 @@ fn run(
     let mut reads = Vec::new();
     // Only a fingerprinted key is trusted across processes; see `artifact_key`.
     let persist = inputs.sources_fingerprint.is_some();
-    // Judged only when the artifact is built: the key names the program's
-    // sources, so a cached artifact is one a program with no unserved call built.
     let written = run_module(&key, persist, &argv, program, inputs, &mut reads, || {
-        if let Some(what) = reaches_unserved(program, &[]) {
-            return Err(decline(&format!("the module reaches `{what}`")));
-        }
         let wrapper = wrapper_program(program)
             .ok_or_else(|| decline("the wrapper program cannot be synthesized"))?;
         compile_to_wasm(&key, &wrapper)
@@ -202,7 +183,7 @@ fn serve(
         path,
     )?;
     if mode == MODE_APP_PATH {
-        let rel = vyrn_frontend::gen::app_path(&inputs.project, &resolved)?;
+        let rel = vyrn_frontend::gen::app_path(&inputs.project, &inputs.aliased, path, &resolved)?;
         return Ok(Served::Bytes(0, rel.into_bytes()));
     }
     if mode == MODE_LIST || mode == MODE_LIST_KINDS {
@@ -338,8 +319,7 @@ pub struct PageHost {
     reads: Vec<GenRead>,
 }
 
-/// The calls the page's host cannot serve: module reflection and `codeAt`,
-/// beside the write capabilities every engine declines.
+/// The calls the page's host cannot serve: module reflection and `codeAt`.
 const UNSERVED_PURE: &[&str] = &["moduleInterface", "moduleCode", "contractOf", "codeAt"];
 
 /// Runs generator `fn_name` without wasmtime, for the playground, where the

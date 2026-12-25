@@ -15,4 +15,4 @@ V SmallArray	0
 V map key column	4
 V heap map	2
 M std/mem calls in std/par	18
-M std/mem calls in std/runtime	407
+M std/mem calls in std/runtime	446

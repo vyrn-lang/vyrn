@@ -93,38 +93,85 @@ Compiles the file and runs it. Arguments after the file reach the program's
 `args()`. The process exits with `main`'s return value once every task has
 ended; a trap prints one `error: ...` line on stderr and exits 1.
 
-`vyrn run --profile [file] [args...]` prints to stderr the operations the guest
-executed, the blocks it made, freed and held live at its peak, the lines of the
-root file that made the most bytes, heaviest first, and the functions that
-executed the most operations, with their calls and operations per call. A call
-into a function of another file counts at the calling line. The operations are
-counted as wasmtime's fuel meter counts them, less the instrument's own: the
-sum of the function rows equals the fuel `_start` spends in a plain run
-(`VYRN_FUEL=<file>` appends that fuel to a file). `memory.copy` and `memory.fill`
-cost one operation per byte, as in the meter. `VYRN_BUILD_PROFILE=1` adds the
-compile phases and the `lines read` row. The flag counts only before the file,
-so a program can take its own `--profile`.
+`vyrn run --profile [file] [args...]` and `vyrn run --profile=time [file]
+[args...]` also measure the run: see [`vyrn profile`](#vyrn-profile-file). The
+flag counts only before the file, so a program can take its own `--profile`.
+`VYRN_FUEL=<file>` appends the fuel `_start` spent to a file.
+`VYRN_BUILD_PROFILE=1` prints the time of each compile phase.
+
+### `vyrn profile [file]`
+
+Answers questions about the last measured run of a file, without running it
+again. Two flags of `run` and `test` make the measurement, print its report to
+stderr and save it:
+
+- `--profile` counts, on an audited build with counters (`docs/memory.md`):
+  the wasm operations, the calls, and the heap blocks and bytes made, per call
+  path. A program that reads the same input gives the same counts on every
+  machine, so two runs compare without noise.
+- `--profile=time` samples the wall time of the module a plain run executes,
+  once a millisecond. Time the guest waits in a host call, such as a read or a
+  sleep, is the row `(host)` under the function that made the call. A sample
+  lands at a function's entry or a loop's head, so its line stands for the
+  code that led there.
 
 ```
-run: 18,495,784 operations; 1,334 blocks, 1,395,504 bytes; 1,334 freed; peak live 335,896 bytes; live at exit 0
+$ vyrn run --profile examples/knucleotide.vyrn < examples/knucleotide.stdin
+run: 16,268,104 operations; 197,786 calls; 1,141 blocks; 1,403,632 bytes; 1,141 freed; peak live bytes 337,960; live blocks at exit 0
 
-line  function         blocks          bytes         live  what
-  88  countKmers          153      1,331,584            0  grows tally(..)
-  67  thirdSequence       587         22,696            0  enters toUpper(..) in std/strings
+operations   self  with callees          calls  blocks  bytes  function
+ 6,080,526  37.4%     6,080,526  37.4%  68,741       0      0  runtime$mapSlotI64
+ 3,205,599  19.7%    14,562,825  89.5%       7       0      0  countKmers
+...
 
-function                  calls       operations       per call
-runtime$mapSlotI64       68,741        6,277,886             91
-countKmers                    7        3,380,670        482,952
-runtime$mapPut           33,762        1,688,100             50
+    bytes  blocks  freed  line
+1,331,584     153    153  examples/knucleotide.vyrn:60  countKmers  `tally(..)` may allocate when it outgrows its capacity
+...
+
+operations          call tree
+16,268,104  100.0%  _start
+16,267,929  100.0%    main
+12,249,660   75.3%      countOf
+12,244,284   75.3%        countKmers
+...
 ```
 
-The run is an audited build with a counter per source line and per function
-(`docs/memory.md`). It costs time: on `binarytrees` at order 16 the run took 2.6
-times as long as a plain one, on `nbody` at three million steps 1.1 times.
-It saves the counts for `vyrn why --cost` under `~/.vyrn/cache/profile`
-(`VYRN_PROFILE_DIR` overrides), one file per root.
-`VYRN_PROFILE=1` builds the same module for any command that emits wasm, such
-as `vyrn build --target wasm`.
+`self` is what a function's own body did, and `with callees` adds what it
+called. The tree leaves out the paths under one percent. A recursive call
+counts at the function's first place on the path, so recursion adds no depth.
+Under `vyrn test`, each test is a root of the tree under its name, and a test
+that fails is still measured. A program that traps is measured up to the trap. A measured
+run starts no `std/par` workers: each job runs on the calling thread, so its work
+is in the tree.
+
+| Question | Command |
+|---|---|
+| The report again | `vyrn profile app.vyrn` |
+| Ranked by another metric | `--by bytes`; a wrong name lists the ones the run has |
+| One function: callers, callees, lines | `--function countKmers` |
+| More or fewer rows | `--rows 30` |
+| All of it, for a script or an agent | `--json` |
+| What changed since an earlier run | `--compare before.json`, a file `--json` wrote |
+| A flame graph | `-o app.cpuprofile` (time) or `-o app.heapprofile` (bytes), which VS Code and Chrome's DevTools open |
+
+The JSON lists its `metrics`, each with its unit and what it means; then
+`functions`, `paths` (each a function, the path that called it and its own
+values) and `lines`. A value that is absent is 0.
+
+A count and a time of the same source, imports and arguments share one saved
+run, so one `vyrn profile` answers both. When the source changed since, the
+command says so on stderr and answers from the old run. Runs are saved one
+file per root under `~/.vyrn/cache/profile` (`VYRN_PROFILE_DIR` overrides).
+`vyrn why --cost` and the editor read the same file.
+
+The operations are counted as wasmtime's fuel meter counts them, less the
+instrument's own, so they equal the fuel of a plain run. `memory.copy` and
+`memory.fill` cost one operation per byte, as in the meter. Counting costs
+time per call: `binarytrees` at order 18, with 341 million calls, takes 3.9
+times as long as a plain run, and `nbody` at eight million steps 1.4 times.
+Sampling them takes 1.0 and 1.15 times (best of 3 on 4 cores). `VYRN_PROFILE=1`
+builds the counting module for any command that emits wasm, such as
+`vyrn build --target wasm`.
 
 ### `vyrn check [file]`
 
@@ -323,7 +370,8 @@ JSON file as VON (Vyrn Object Notation) with a typed header.
 ### `vyrn doc [file|dir] [-o <dir>] [--std] [--verify]`
 
 Writes Markdown API docs: one `.md` per module plus `index.md`, with each `///`
-block verbatim (fenced Mermaid blocks pass through). It documents exports only
+block verbatim (fenced Mermaid blocks pass through). It documents exports only,
+an exported theorem by its statement and a protocol with the laws it states,
 and reads a parse, not a checked program. Output is byte-stable: every list is
 sorted, newlines are LF. The default output is `docs/api/`; `--std` documents
 the standard library.
@@ -467,7 +515,7 @@ declaration its symbol map names, or `null` for a page or a hand-written route.
 
 - `vyrn emit-wat [file]`: the module `build --target wasm` writes, as WAT.
 - `vyrn emit-lean [file]`: each theorem of the root module and every declaration
-  it reaches, std/logic's and Lean's `Init`'s included, in Lean's NDJSON export
+  it reaches, std/logic's included, in Lean's NDJSON export
   format (`lean4export` 3.1.0), so a checker that shares no code with the logic
   kernel re-checks them. Binder names are anonymous. Stderr counts what it wrote;
   a refused theorem exits 1.
@@ -696,7 +744,7 @@ client highlights it. In the `full` style a row is a few plain words, such as `c
 or `index checked`, and the tooltip holds each row of `vyrn why --cost` in
 Markdown, with the full reason and the loops around it.
 
-If the document's last `vyrn run --profile` ran the same source and imports as
+If the document's last run under `--profile` ran the same source and imports as
 the buffer, each hint also reads the blocks that run made there
 (`allocates String`, a middle dot, `171 blocks`; in the compact style a last
 glyph with the count), and the request
@@ -739,6 +787,14 @@ goal. `after` holds the goals the tactic leaves; it is `null` for an arm and
 for a tactic that fails. Off every tactic the answer is `null`. The goals
 come from the proof run that decides the theorem's diagnostic, so the two
 cannot disagree. The hover on a tactic or an arm shows its first goal.
+
+The request `vyrn/theoremLenses` takes `{ textDocument }` and answers how that
+run left each theorem of the document: `{ line, title, name }`, `line` 0-based,
+`title` one of `✓ proved`, `✗ not proved` and `axiom, taken with no proof`,
+then how many later theorems of the file cite it. A law that an impl's protocol
+proves for it (`impl LawfulEq for Point {}`) stands at the impl and names the
+law. `name` is what `vyrn why --axioms` takes. The answer is empty while another
+error refuses the document, because no theorem is then read.
 
 A namespace that names a generated module, such as
 `import * as reported from syntaxReport("./calc.syntax")`, has no file to
@@ -804,11 +860,17 @@ The command "Vyrn: Show Goals" opens a panel beside the editor, as Lean's
 infoview, that shows what `vyrn/goals` answers at the cursor and follows the
 cursor as it moves.
 
-CodeLenses: Run and Profile over `fn main`; Run test over each `test` block
-and Run all tests over the first; the same pair for `bench` blocks; Run dev
+CodeLenses: Run, Profile and Memory over `fn main`; Run test over each `test`
+block and Run all tests, Profile tests and Test memory over the first; the same
+run pair for `bench` blocks; Run dev
 server over a root module that imports `rpcServer`. Each runs `vyrn` in a shared
-terminal named `vyrn`. The server adds a lens above each function that the
-last profile counted (see above).
+terminal named `vyrn`. Profile samples the run's time and Memory records its
+blocks; each then opens the run in VS Code's own profile viewer, as a table
+whose rows open the source, and as a flame graph with the extension
+`ms-vscode.vscode-js-profile-flame`. The server adds a lens above each function that the
+last profile counted (see above), and one above each theorem that says whether
+it is proved; a click on it runs `vyrn why --axioms`, which prints the axioms it
+rests on.
 
 Settings:
 
@@ -839,6 +901,9 @@ a dependency.
   promise of the result, settled when its task ends.
 - `vyrn-dom.js`: applies the patch stream `std/html` computes in wasm.
 - `vyrn-nav.js`: soft navigation between server-rendered pages.
+- `vyrn-ui.js`: keys for `role="tablist"` and `role="menu"`, copy buttons (`data-copy`),
+  the current section (`data-spy`) and a choice kept on `<html>` (`data-cycle`), for
+  `std/components` and any markup that states the same.
 - `vyrn-rpc.js`, `vyrn-query.js`: the client halves of `std/rpc` and page data.
 
 `web/build.ps1` builds the demo modules.
@@ -875,7 +940,7 @@ editors: one answers the colours and the cursor, one checks and compiles, so a
 slow check delays neither. A call has 15 seconds; past them its worker is ended
 and the next call starts another. `play-runner.js`, a worker per run, runs the
 compiled program with `web/wasi-min.js` and is ended after 5 seconds.
-Every entry point but `play_tokens` also takes the project: the path of the
+Every entry point but `play_tokens` and `play_tests` also takes the project: the path of the
 tab being read and every tab's text by path, so a relative import or a
 generator's read resolves to a tab, and a missing one reports
 `module not found`. `std/` is embedded at build time.
@@ -899,6 +964,26 @@ one's folder holds its files, `main.vyrn` among them, and the lines of its
 standard input in `stdin.txt`. A template of one file opens as a file, a larger
 one as a folder. Every one is a corpus root, and
 `site/test/playtemplates.test.mjs` compiles each with `play.wasm`.
+
+The editor's commands are rows of `COMMANDS` in `site/public/play-edit.js`,
+which the keys, the toolbar buttons and the help panel read:
+
+| Command | Keys | What answers |
+| --- | --- | --- |
+| Run | Shift+F10 | `play_compile` |
+| Run the file's tests | Shift+F9 | `play_tests` lists the `test` blocks, `play_test` compiles them to one module with an export for each. The Tests pane shows each with its state |
+| Format | Shift+Alt+F | `play_format`, the text `vyrn fmt` writes. It is one step of the editor's undo |
+| Go to definition | F12, Ctrl+click | `play_definition`. A declaration of `std/` opens in a read-only tab, which the project does not hold |
+| Rename | F2 | `play_rename`, the edits `vyrn-lsp` makes, in every `.vyrn` tab |
+| Complete | Ctrl+Space | `play_complete` |
+
+The Proof and cost pane shows `play_why`: the rows of `vyrn why --cost` for each
+function, the proof of each check the compiler removed, and at the cursor the
+goal of the proof step it is on. It leaves out the inferred contracts and the
+`trap-free` summary, which are proved over every body the program links and take
+13 seconds in a browser.
+A test that calls a generator runs under `vyrn test` only, and a rename does not
+edit a `.vyx` tab.
 
 It is outside the workspace, and the build must run from its own directory,
 because `.cargo/config.toml` there sets the linker's stack size:

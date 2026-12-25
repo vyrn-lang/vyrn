@@ -13,7 +13,7 @@ use vyrn_frontend::checker;
 use vyrn_frontend::core::check::Verdict;
 use vyrn_frontend::core::{rows, Body, Callee, Facts, Rhs, St};
 use vyrn_frontend::diagnostics::{Diagnostic, Severity};
-use vyrn_frontend::loader::TASK_PREFIX;
+use vyrn_frontend::loader::{RUNTIME_PREFIX, TASK_PREFIX};
 use vyrn_frontend::movecheck::Refusal;
 use vyrn_frontend::own::{self, Ownership};
 
@@ -51,10 +51,9 @@ pub struct World {
     pub(crate) refusals: Vec<Refusal>,
     /// What the typed judgment refused, as `vyrn check` words it.
     pub(crate) typed: Vec<Diagnostic>,
-    /// Per module, the join of the effect judgment's sets for the instances
-    /// the placer judged that it declares, a `gen fn` left out: what
-    /// [`crate::effects::reaches`] reads.
-    pub(crate) reached: Vec<(Option<Name>, vyrn_frontend::effects::Effects)>,
+    /// The instances the placer judged that carry a capability of the floor's,
+    /// a `gen fn` left out: what [`crate::effects::reaches`] reads.
+    pub(crate) reached: Vec<crate::effects::Reach>,
     /// The functions declared outside the root file whose effect set holds `alloc`, as the
     /// placer judged them, a body the judgment memo served included, with their file: what
     /// [`World::allocating_file`] answers.
@@ -365,11 +364,11 @@ pub(crate) fn add_callees(top: &Body, fns: &HashMap<&str, (FnId, &Function)>, ou
 /// `w`'s calls ([`World::callees`]). An entry is a function of a module
 /// [`Program::lazy`] does not name, an `extern` or `export extern` function,
 /// a function the emitter, a desugar or dispatch enters by its reserved
-/// spelling (a `$` in its name; the run queue's only where the program
-/// [`World::waits`]), a function a `fn` value may be
-/// ([`checker::StoredFnEffects::every_source`]), and every row that is no
-/// function: a projection, a test, a bench, a module-state initializer, a
-/// type's check, an instance, a lambda frame. A gen fn is none: it runs only
+/// spelling ([`vyrn_frontend::loader::called_by_name`], and every one of
+/// `std/runtime`; the run queue's only where the program [`World::waits`]), a
+/// function a `fn` value may be ([`checker::StoredFnEffects::every_source`]),
+/// and every row that is no function: a projection, a test, a bench, a
+/// module-state initializer, a type's check, an instance, a lambda frame. A gen fn is none: it runs only
 /// in its own load. Empty where `program.lazy` is `None`.
 pub(crate) fn unreached(program: &Program, w: &World) -> HashSet<FnId> {
     unreached_from(program, w, |_| true)
@@ -388,7 +387,10 @@ fn unreached_from(
     let lazy = |m: &Option<Name>| m.as_ref().is_some_and(|k| lazy.contains(k.as_str()));
     let fns = program.functions.len();
     let queued = w.waits(program);
-    let reserved = |n: &str| n.contains('$') && (queued || !n.starts_with(TASK_PREFIX));
+    let reserved = |n: &str| {
+        (n.starts_with(RUNTIME_PREFIX) || vyrn_frontend::loader::called_by_name(n))
+            && (queued || !n.starts_with(TASK_PREFIX))
+    };
     let entry = |f: &Function| {
         (!f.is_gen && ((!lazy(&f.module) && enters(f)) || reserved(&f.name)))
             || f.is_extern
@@ -593,11 +595,25 @@ impl World {
                 let body = self.bodies.get(f).and_then(Option::as_ref);
                 body.is_some_and(|s| s.body.id == Some(*f))
             });
-            if (kept.is_empty() && kept.pre.is_empty() && kept.post.is_empty())
+            kept.keeps.retain(|f, _| {
+                let body = self.bodies.get(f).and_then(Option::as_ref);
+                body.is_some_and(|s| s.body.id == Some(*f))
+            });
+            if (kept.is_empty()
+                && kept.pre.is_empty()
+                && kept.post.is_empty()
+                && kept.keeps.is_empty())
                 || self.bodies.values().any(Option::is_none)
             {
                 return Contracts::default();
             }
+            kept.steady = (kept.post.iter())
+                .filter_map(|(f, (post, _))| Some((*f, post, self.bodies.get(f)?.as_ref()?)))
+                .flat_map(|(f, post, s)| {
+                    let of = crate::model::steady(&s.body, post);
+                    of.into_iter().map(move |k| (f, k))
+                })
+                .collect();
             let types = self.ownership.proto.types();
             let mut ids: Vec<FnId> = (self.bodies.keys())
                 .filter(|f| !self.unreached.contains(f))
@@ -863,6 +879,30 @@ impl World {
                 }
             }
         }
+        if let Some(keeps) = first.keeps.get(&id) {
+            use crate::model::Keep;
+            let held = kept.keeps.get(&id).map(Vec::as_slice).unwrap_or_default();
+            let mut keeps = keeps.clone();
+            keeps.sort_by_key(|k| k.param());
+            for k in keeps {
+                let Some(p) = body.params.get(k.param()) else {
+                    continue;
+                };
+                let p = body.spoken(*p);
+                let what = match k {
+                    Keep::Elems(_) => format!("{p} keeps each element between two it held"),
+                    Keep::Grows(_) => format!("{p} never gets shorter"),
+                    Keep::Shrinks(_) => format!("{p} never gets longer"),
+                    Keep::Result(_) => format!("each element of result lies between two of {p}"),
+                };
+                out.push(match held.contains(&k) {
+                    true => format!("ensures {what} (inferred); each return shows it"),
+                    false => {
+                        format!("ensures {what} (inferred), unproved: a return does not show it")
+                    }
+                });
+            }
+        }
         out
     }
 
@@ -908,6 +948,7 @@ impl World {
                 Some(Part::Len(f)) => {
                     format!("{f}.{}", length_word(field_type(decl, f, types).as_ref()))
                 }
+                Some(Part::Elem(f)) => format!("{f}[k]"),
                 _ => "a bound".into(),
             })
         };
@@ -1501,12 +1542,14 @@ fn length_word(ty: Option<&Type>) -> &'static str {
 
 /// A contract of [`World::contracts`]: one fact of a record type's
 /// invariants, of a body's entry facts, or of its result facts (those of
-/// every return, or where `when`, of every return at least zero).
+/// every return, or where `when`, of every return at least zero), or what
+/// the body keeps of a parameter.
 #[derive(Clone, PartialEq, Eq)]
 enum Item {
     Invariant(String, crate::model::Invariant),
     Entry(FnId, crate::facts::Lin),
     Post(FnId, bool, crate::facts::Lin),
+    Keep(FnId, crate::model::Keep),
 }
 
 impl Item {
@@ -1515,12 +1558,14 @@ impl Item {
         (kept.pre.get(&f).into_iter().flatten()).map(move |l| Item::Entry(f, l.clone()))
     }
 
-    /// Each of `f`'s result facts `kept` holds.
+    /// Each of `f`'s result facts `kept` holds, and what it keeps.
     fn posts(kept: &Contracts, f: FnId) -> impl Iterator<Item = Item> + '_ {
-        (kept.post.get(&f).into_iter()).flat_map(move |(post, when)| {
-            (post.iter().map(move |l| Item::Post(f, false, l.clone())))
-                .chain(when.iter().map(move |l| Item::Post(f, true, l.clone())))
-        })
+        (kept.post.get(&f).into_iter())
+            .flat_map(move |(post, when)| {
+                (post.iter().map(move |l| Item::Post(f, false, l.clone())))
+                    .chain(when.iter().map(move |l| Item::Post(f, true, l.clone())))
+            })
+            .chain((kept.keeps.get(&f).into_iter().flatten()).map(move |k| Item::Keep(f, *k)))
     }
 
     /// `kept` with the contracts `items` alone.
@@ -1567,6 +1612,15 @@ impl Item {
                 }
                 kept.broken_post.insert(*f);
             }
+            Item::Keep(f, k) => {
+                if let Some(ks) = kept.keeps.get_mut(f) {
+                    ks.retain(|x| x != k);
+                    if ks.is_empty() {
+                        kept.keeps.remove(f);
+                    }
+                }
+                kept.broken_post.insert(*f);
+            }
         }
     }
 }
@@ -1581,6 +1635,7 @@ fn kept_with(kept: &Contracts, gone: &[Item]) -> Contracts {
             Item::Entry(f, l) => out.pre.entry(*f).or_default().push(l.clone()),
             Item::Post(f, false, l) => out.post.entry(*f).or_default().0.push(l.clone()),
             Item::Post(f, true, l) => out.post.entry(*f).or_default().1.push(l.clone()),
+            Item::Keep(f, k) => out.keeps.entry(*f).or_default().push(*k),
         }
     }
     out

@@ -1255,6 +1255,12 @@ fn census() -> Vec<Row> {
             "`Tally`'s field `count` is private to the module that declares `Tally`, so this module cannot read it: mark the field `export`, or call a function `Tally`'s module exports",
             Kernel::Elsewhere,
         ),
+        row(
+            "r381_a_rule_concludes_its_proposition.vyrn",
+            "a rule of a proposition gives a proof of it, so it concludes it",
+            "`Even` is no proposition by its rules: its rule `Next` concludes another claim",
+            Kernel::Elsewhere,
+        ),
     ]
 }
 

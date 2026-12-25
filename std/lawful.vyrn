@@ -40,7 +40,7 @@ impl<T: Eq> Eq for List<T> {
 
 /// The law of a fold that stops at the first `false`, as a derived `Eq`
 /// does: stopping at `p` or going on to `rest` is `p && rest`.
-theorem foldStop(p: Bool, rest: Bool) where (if !p { p } else { rest }) == (p && rest) {
+export theorem foldStop(p: Bool, rest: Bool) where (if !p { p } else { rest }) == (p && rest) {
     cases p {
         true => simp,
         false => simp,
@@ -156,97 +156,105 @@ impl<T: Eq> LawfulEq for List<T> {
 /// and its `==` is `Int`'s, whose laws give each impl below.
 impl LawfulEq for Int8 {
     theorem reflexive {
-        simp(Int8.eq, Int.reflexive)
+        simp(Int8.eq)
     }
 
     theorem sound {
         intro(b)
         simp(Int8.eq)
-        apply Int.sound
+        intro(h)
+        exact h
     }
 }
 
 impl LawfulEq for Int16 {
     theorem reflexive {
-        simp(Int16.eq, Int.reflexive)
+        simp(Int16.eq)
     }
 
     theorem sound {
         intro(b)
         simp(Int16.eq)
-        apply Int.sound
+        intro(h)
+        exact h
     }
 }
 
 impl LawfulEq for Int32 {
     theorem reflexive {
-        simp(Int32.eq, Int.reflexive)
+        simp(Int32.eq)
     }
 
     theorem sound {
         intro(b)
         simp(Int32.eq)
-        apply Int.sound
+        intro(h)
+        exact h
     }
 }
 
 impl LawfulEq for Int64 {
     theorem reflexive {
-        simp(Int64.eq, Int.reflexive)
+        simp(Int64.eq)
     }
 
     theorem sound {
         intro(b)
         simp(Int64.eq)
-        apply Int.sound
+        intro(h)
+        exact h
     }
 }
 
 impl LawfulEq for UInt8 {
     theorem reflexive {
-        simp(UInt8.eq, Int.reflexive)
+        simp(UInt8.eq)
     }
 
     theorem sound {
         intro(b)
         simp(UInt8.eq)
-        apply Int.sound
+        intro(h)
+        exact h
     }
 }
 
 impl LawfulEq for UInt16 {
     theorem reflexive {
-        simp(UInt16.eq, Int.reflexive)
+        simp(UInt16.eq)
     }
 
     theorem sound {
         intro(b)
         simp(UInt16.eq)
-        apply Int.sound
+        intro(h)
+        exact h
     }
 }
 
 impl LawfulEq for UInt32 {
     theorem reflexive {
-        simp(UInt32.eq, Int.reflexive)
+        simp(UInt32.eq)
     }
 
     theorem sound {
         intro(b)
         simp(UInt32.eq)
-        apply Int.sound
+        intro(h)
+        exact h
     }
 }
 
 impl LawfulEq for UInt64 {
     theorem reflexive {
-        simp(UInt64.eq, Int.reflexive)
+        simp(UInt64.eq)
     }
 
     theorem sound {
         intro(b)
         simp(UInt64.eq)
-        apply Int.sound
+        intro(h)
+        exact h
     }
 }
 

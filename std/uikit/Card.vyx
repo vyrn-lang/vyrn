@@ -1,0 +1,14 @@
+<template>
+<div class="card"><header v-if="slot_head.length > 0" class="head"><slot name="head"/></header><slot/><footer v-if="slot_foot.length > 0" class="foot"><slot name="foot"/></footer></div>
+</template>
+<style>
+.card {
+    padding: 1rem;
+    border: 1px solid var(--ui-line);
+    border-radius: var(--ui-radius);
+    background: var(--ui-page);
+    color: var(--ui-text);
+}
+.head { margin-bottom: 0.75rem; font-weight: 600; }
+.foot { margin-top: 0.75rem; color: var(--ui-muted); }
+</style>

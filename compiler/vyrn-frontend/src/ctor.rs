@@ -1016,6 +1016,7 @@ fn given_proofs(program: &mut Program) {
             }
             b.proofs.push(crate::ast::ImplProof {
                 name: name.to_string(),
+                given: true,
                 tactics: t.tactics.clone(),
                 line: b.line,
                 col: b.col,
@@ -1060,6 +1061,7 @@ pub fn proofs(program: &mut Program) {
                 type_bounds,
                 tactics: proof.tactics.clone(),
                 of: Some(b.ty.clone()),
+                given_by: proof.given.then(|| p.module.clone()),
                 module: b.module.clone(),
                 line: proof.line,
                 col: proof.col,

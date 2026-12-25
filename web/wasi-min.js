@@ -344,12 +344,16 @@ export async function runVyrn(wasmBytes, hooks = {}) {
     // No filesystem: every open fails, so `readFile`/`writeFile` return their
     // canonical `Err` payloads in-page (never a crash).
     path_open: () => ERRNO_NOENT,
-    // A module using `renameFile`/`writeAtomic`/`fsyncFile` pulls in
-    // path_rename / fd_sync. With no filesystem in a page, rename fails (NOENT →
+    // A module that renames, creates, removes or inspects a path, or calls
+    // `fsyncFile`, pulls in the path_* calls / fd_sync. With no filesystem in a page, each path_* call fails (NOENT →
     // canonical `Err`); fsync never reaches an open fd (the fopen already
     // failed), so its stub is a harmless success. Provided so the module still
     // instantiates and degrades gracefully rather than failing to link.
     path_rename: () => ERRNO_NOENT,
+    path_create_directory: () => ERRNO_NOENT,
+    path_remove_directory: () => ERRNO_NOENT,
+    path_unlink_file: () => ERRNO_NOENT,
+    path_filestat_get: () => ERRNO_NOENT,
     fd_sync: () => ERRNO_SUCCESS,
     // `listDir` pulls in fd_readdir. Its open already failed
     // (path_open above), so the stub is never reached; it exists so the
@@ -626,10 +630,13 @@ export async function runVyrn(wasmBytes, hooks = {}) {
   // number 42 as a pointer, and `wantsInt("7")` allocate a string and pass its
   // address as a number, both without a word of complaint. A declared `string`
   // parameter now takes a JS string or refuses.
+  //
+  // `__vyrn_body_<k>` is a door too: the `k`th `test` block of a module built to
+  // run them, which the playground calls as `vyrn test` does.
   const RESERVED = new Set(["memory", "_start", "__vyrn_malloc", "__vyrn_free"]);
   const wrappedExports = {};
   for (const [field, { params, ret, waits }] of abi.exports) {
-    if (RESERVED.has(field) || field.startsWith("__")) continue;
+    if (RESERVED.has(field) || (field.startsWith("__") && !field.startsWith("__vyrn_body_"))) continue;
     const raw = instance.exports[field];
     // Declared but swept, or renamed: the section lists what the source says,
     // and only what the instance actually exports is callable.
@@ -702,7 +709,9 @@ export async function runVyrn(wasmBytes, hooks = {}) {
           out = decode(raw(...call));
         } catch (e) {
           // A trap leaves the module unusable, but a `panic` the page catches
-          // does not, so the release runs on both paths.
+          // does not, so the release runs on both paths. The frames it unwound
+          // left the shadow stack's pointer where they had moved it.
+          if (sp) sp.value = top;
           release();
           throw e;
         }
