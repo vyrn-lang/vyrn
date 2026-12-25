@@ -2265,7 +2265,7 @@ fn the_shapes_the_last_three_rules_unit_tests_pinned_are_still_refused() {
             true,
             format!(
                 "fn go(s: String) -> Int64 \
-                 {{ let f: fn(Int64) -> Int64 = n -> n + s.byteLength \
+                 {{ let f: fn(Int64) -> Int64 = n -> n + s.trim().byteLength \
                  return f(1) }}{END}"
             ),
         ),
@@ -2276,7 +2276,7 @@ fn the_shapes_the_last_three_rules_unit_tests_pinned_are_still_refused() {
             true,
             format!(
                 "fn reg(f: consume fn(Int64) -> Int64) -> Int64 {{ return f(0) }} \
-                 fn go(q: read String) -> Int64 {{ return reg(n -> n + q.byteLength) }}{END}"
+                 fn go(q: read String) -> Int64 {{ return reg(n -> n + q.trim().byteLength) }}{END}"
             ),
         ),
     ];

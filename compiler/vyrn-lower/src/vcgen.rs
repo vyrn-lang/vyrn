@@ -244,14 +244,6 @@ impl Reach {
         }
     }
 
-    fn word(self) -> &'static str {
-        match self {
-            Reach::Linear => "omega",
-            Reach::Ring => "ring",
-            Reach::Bounds => "bounds",
-        }
-    }
-
     /// The word a failed proof's sentence gives the search.
     fn kind(self) -> &'static str {
         match self {
@@ -724,9 +716,7 @@ pub fn cases(body: &Body, types: &Types, cases: &[ProofCase]) -> Result<(), Stri
             ..
         }) => {
             let name = ob.name(&loops);
-            let words: Vec<&str> = (tactics(&name).iter().filter_map(Reach::of))
-                .map(|r| r.word())
-                .collect();
+            let words: Vec<&str> = tactics(&name).iter().map(ast::Tactic::word).collect();
             Err(format!(
                 "`{}` finds no {} proof of `{name}`, at the goal `{goal}`",
                 words.join("; "),
@@ -843,6 +833,9 @@ fn candidates(
                     Ex::Lit(c) => Some(Poly::constant(*c)),
                     Ex::Len(a) => model::len_at(*a).map(|l| Poly::var(l, 1)),
                     Ex::Var(y) if whole && *y < model::ATOMS && y != x => Some(Poly::var(*y, 1)),
+                    Ex::Op(Calc::Add | Calc::Sub, _) if whole => {
+                        ex_poly(e).filter(|p| !p.reads(*x))
+                    }
                     _ => None,
                 };
                 before.extend(p.map(|p| (*x, p)));
@@ -858,6 +851,7 @@ fn candidates(
                 let written = changes(body);
                 let stays = |l: &Poly| !written.iter().any(|w| l.reads(*w));
                 let mut c: Vec<Poly> = pre.to_vec();
+                let mut pairs: Vec<Poly> = Vec::new();
                 if whole {
                     c.extend(heads.iter().cloned());
                     // Two arrays a loop grows or shrinks, or two locals it
@@ -871,10 +865,21 @@ fn candidates(
                     for (i, x) in lens.iter().enumerate() {
                         for y in &lens[i + 1..] {
                             let d = Poly::var(*x, 1).plus(&Poly::var(*y, 1), -1);
-                            c.push(d.scale(-1));
-                            c.push(d);
+                            pairs.extend([d.scale(-1), d]);
                         }
                     }
+                    c.extend(pairs.iter().cloned());
+                    // A local each turn gives a value lengths bound stays far
+                    // from wrapping.
+                    let given = (written.iter())
+                        .filter(|w| **w < model::ATOMS && before.iter().any(|(x, _)| x == *w));
+                    c.extend(
+                        given.map(|w| Poly::var(*w, -1).shift(i128::from(crate::facts::EXACT))),
+                    );
+                    // A turn that a test let in moves what the test compares
+                    // by one, so the test's bound holds past it by one less.
+                    let moved = |l: &Poly| !l.ts.is_empty() && !stays(l);
+                    c.extend(guards(body).into_iter().map(|l| l.shift(1)).filter(moved));
                     // A fact an earlier loop left over what this loop never
                     // writes holds at every turn of it.
                     c.extend(known.iter().filter(|l| stays(l)).cloned());
@@ -892,11 +897,12 @@ fn candidates(
                         Some(outer) => c.extend(outer.iter().filter(|l| stays(l)).cloned()),
                     }
                 }
-                // A copy of a local is a candidate only where the loop
-                // writes neither side, so it holds at every turn.
-                let kept = |(x, v): &&(usize, Poly)| {
+                // A value read from locals is a candidate only where the loop
+                // writes none of them. Where it writes the name it was given
+                // to, the name may still only grow from it, or only shrink.
+                let kept = |(_, v): &&(usize, Poly)| {
                     let copy = v.ts.keys().any(|m| m.iter().any(|y| *y < model::ATOMS));
-                    !copy || !written.iter().any(|w| w == x || v.reads(*w))
+                    !copy || stays(v)
                 };
                 for (x, v) in before.iter().filter(kept) {
                     c.push(Poly::var(*x, 1).plus(v, -1));
@@ -913,12 +919,12 @@ fn candidates(
                         true
                     }
                 });
-                // What the loop leaves: the walk's facts at its head and the
-                // test that ends it, which the next loop's turns keep where
-                // it writes none of them.
+                // What the loop leaves: the walk's facts at its head, what it
+                // kept in step and the test that ends it, which the next
+                // loop's turns keep where it writes none of them.
                 if whole {
                     known.retain(|l| stays(l));
-                    for l in heads.iter().cloned().chain(exit(body)) {
+                    for l in heads.iter().cloned().chain(pairs).chain(exit(body)) {
                         if !known.contains(&l) {
                             known.push(l);
                         }
@@ -932,25 +938,13 @@ fn candidates(
                 cands[at] = c;
                 forget(before, &written);
             }
-            Stmt::Ite(_, a, b) => {
-                candidates(
-                    a,
-                    pre,
-                    whole,
-                    &mut before.clone(),
-                    &mut known.clone(),
-                    outer,
-                    cands,
-                );
-                candidates(
-                    b,
-                    pre,
-                    whole,
-                    &mut before.clone(),
-                    &mut known.clone(),
-                    outer,
-                    cands,
-                );
+            Stmt::Ite(test, a, b) => {
+                let mut arm = |ss: &[Stmt]| {
+                    let (mut b, mut k) = (before.clone(), known.clone());
+                    candidates(ss, pre, whole, &mut b, &mut k, outer, cands);
+                    (b, k)
+                };
+                let (yes, no) = (arm(a), arm(b));
                 let mut written = changes(a);
                 written.extend(changes(b));
                 // Past a test one side of which never falls through, the
@@ -981,6 +975,14 @@ fn candidates(
                 }
                 forget(before, &written);
                 known.retain(|l| !written.iter().any(|w| l.reads(*w)));
+                if let (Ex::Var(t), true) = (test, whole) {
+                    // A comparison's local is no part of a fact: `cmpF` reads
+                    // a branch on it only where nothing else does.
+                    let compared = tests.iter().any(|(x, _)| x == t);
+                    if !compared && !written.contains(t) {
+                        known.extend(tested(*t, &yes, &no));
+                    }
+                }
             }
             Stmt::Block(b) => candidates(b, pre, whole, before, known, outer, cands),
             // What a body assumes on its way, a callee's result clause or an
@@ -1025,6 +1027,54 @@ fn diverges(ss: &[Stmt]) -> bool {
         Some(Stmt::Ite(_, a, b)) => diverges(a) && diverges(b),
         _ => false,
     }
+}
+
+/// The least values the arms of a branch on `t`, a Bool, leave a local both
+/// give one: `x >= c` where `t` holds is `x >= c * t` past the branch, as
+/// long as `x` is at least zero where it does not, with the window of `t`
+/// that reads it back. Each arm is the values
+/// [`candidates`] knows at its end and the facts.
+fn tested(
+    t: usize,
+    (yes, facts): &(Vec<(usize, Poly)>, Vec<Poly>),
+    (no, _): &(Vec<(usize, Poly)>, Vec<Poly>),
+) -> Vec<Poly> {
+    let given = yes.iter().filter(|(x, _)| no.iter().any(|(y, _)| x == y));
+    let mut out: Vec<Poly> = given
+        .flat_map(|(x, v)| {
+            facts.iter().filter_map(move |l| {
+                let least = l.c < 0 && l.ts == v.ts && v.c == 0;
+                least.then(|| Poly::var(*x, 1).plus(&Poly::var(t, 1), l.c))
+            })
+        })
+        .collect();
+    if !out.is_empty() {
+        out.extend([Poly::var(t, 1), Poly::var(t, -1).shift(1)]);
+    }
+    out
+}
+
+/// The comparisons a turn of loop body `body` passes before its first way
+/// out, each where it holds.
+fn guards(body: &[Stmt]) -> Vec<Poly> {
+    fn walk(ss: &[Stmt], out: &mut Vec<Poly>) -> bool {
+        ss.iter().any(|s| match s {
+            Stmt::Set(_, e) => {
+                out.extend(comparison(e).into_iter().flat_map(|[yes, _]| yes));
+                false
+            }
+            Stmt::Block(b) => walk(b, out),
+            Stmt::Ite(_, a, b) => {
+                let (a, b) = (walk(a, out), walk(b, out));
+                a || b
+            }
+            Stmt::Loop { .. } | Stmt::Brk | Stmt::Ret(_) => true,
+            _ => false,
+        })
+    }
+    let mut out = Vec::new();
+    walk(body, &mut out);
+    out
 }
 
 /// Where loop body `body` opens with a test that breaks out where it fails,

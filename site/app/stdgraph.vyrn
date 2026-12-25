@@ -8,10 +8,10 @@ import { assert, assertEq } from "std/assert"
 export type SearchRow = { export name: String, href: String, summary: Markup, count: Int64, export exports: Array<String>, q: String, e: String }
 
 /// `inDot` and `outDot` are the classes of the dots before and after the label: `dot` where a code wire attaches, `dot test` where only test wires do, and empty where no wire does.
-export type GraphNode = { name: String, href: String, x: String, ox: String, inDot: String, outDot: String, y: String, tx: String, ty: String, hx: String, hy: String, w: String, uses: String, usedBy: String, label: String }
+export type GraphNode = { export name: String, href: String, x: String, ox: String, inDot: String, outDot: String, y: String, export tx: String, export ty: String, hx: String, hy: String, w: String, uses: String, usedBy: String, label: String }
 
 /// `cls` is the wire's class: `wire`, or `wire test` for an import only tests use.
-export type GraphEdge = { id: String, d: String, from: String, to: String, cls: String }
+export type GraphEdge = { id: String, export d: String, from: String, to: String, export cls: String }
 
 export fn searchRows() -> Array<SearchRow> {
     let mut out: Array<SearchRow> = []
