@@ -1,5 +1,5 @@
 import { $, $$ } from "./dom.js";
-import { highlight, scrollLayer } from "./play-paint.js";
+import { lineHtml, paintLines, scrollLayer } from "./play-paint.js";
 import { encodeSource, projectFromHash } from "./play-share.js";
 import { zipOf } from "./play-zip.js";
 import { editorKeys } from "./play-keys.js";
@@ -63,7 +63,7 @@ function bindProblems(root, diagPane) {
 }
 
 export function mountIde(root, core) {
-  const { input, layer, editor, runBtn, stdin, examples, diagPane, paint, scheduleCheck, spansOf, ready, startCompiler, api } = core;
+  const { input, layer, editor, runBtn, stdin, examples, diagPane, paint, painterOf, scheduleCheck, ready, startCompiler, api } = core;
   bindProblems(root, diagPane);
   const tabsBox = $("[data-play-tabs]", root);
   const filesBox = $("[data-play-files]", root);
@@ -130,7 +130,7 @@ export function mountIde(root, core) {
     }
   }
 
-  const gA = makeGroup({ strip: tabsBox, input, layer, gutter, curline, editorEl: editor, main: $(".idemain", root), runBtn, minimap, mmtext, mmview });
+  const gA = makeGroup({ paint, strip: tabsBox, input, layer, gutter, curline, editorEl: editor, main: $(".idemain", root), runBtn, minimap, mmtext, mmview });
   let gB = null;
   let focusedG = gA;
 
@@ -144,36 +144,31 @@ export function mountIde(root, core) {
     }
   }
   new MutationObserver(updateRunState).observe(runBtn, { attributes: true, attributeFilter: ["disabled", "data-state"] });
+  // The tab `name` and every file, as play.wasm reads a project.
+  const projectOf = (name) => ({ path: name === WELCOME ? "" : name || "", files: Object.fromEntries(userFiles) });
   const contentOf = (name) => userFiles.get(name) || "";
   const groups = () => (gB ? [gA, gB] : [gA]);
-
-  function paintG(g) {
-    if (g === gA) {
-      paint();
-      return;
-    }
-    g.layer.innerHTML = highlight(g.input.value, spansOf(g.input.value, kindOf(g.active)));
-    scrollLayer(g.input, g.layer);
-  }
 
   function syncG(g) {
     if (g.gutter) {
       const n = g.input.value.split("\n").length;
-      if (g.gutter.childElementCount !== n) {
-        g.gutter.textContent = "";
-        for (let i = 1; i <= n; i++) {
-          const d = document.createElement("span");
-          d.textContent = i;
-          g.gutter.append(d);
-        }
+      while (g.gutter.childElementCount > n) g.gutter.lastElementChild.remove();
+      while (g.gutter.childElementCount < n) {
+        const d = document.createElement("span");
+        d.textContent = g.gutter.childElementCount + 1;
+        g.gutter.append(d);
       }
       g.gutter.scrollTop = g.input.scrollTop;
     }
     const before = g.input.value.slice(0, g.input.selectionStart).split("\n");
     const line = before.length;
     if (g.gutter) {
-      const kids = g.gutter.children;
-      for (let i = 0; i < kids.length; i++) kids[i].classList.toggle("on", i + 1 === line);
+      const on = g.gutter.children[line - 1];
+      if (g.onLine !== on) {
+        if (g.onLine) g.onLine.classList.remove("on");
+        on.classList.add("on");
+        g.onLine = on;
+      }
     }
     if (g.curline) {
       const cs = getComputedStyle(g.input);
@@ -183,7 +178,7 @@ export function mountIde(root, core) {
     }
     if (g === focusedG && lncol) lncol.textContent = "Ln " + line + ", Col " + (before[before.length - 1].length + 1);
     if (g.mmtext) {
-      if (g.mmtext.textContent !== g.input.value) g.mmtext.textContent = g.input.value;
+      if (g.mapped !== g.input.value) paintLines(g.mmtext, lineHtml((g.mapped = g.input.value), []));
       if (g.mmview) {
         const mapH = g.mmtext.scrollHeight;
         g.mmview.style.top = (g.input.scrollTop / g.input.scrollHeight) * mapH + "px";
@@ -222,7 +217,7 @@ export function mountIde(root, core) {
     focusedG = g;
     if (name !== WELCOME) {
       g.input.value = contentOf(name);
-      paintG(g);
+      g.paint(true);
       scheduleCheck();
     }
     if (g === gA) applyWelcome();
@@ -265,10 +260,12 @@ export function mountIde(root, core) {
       '<div class="minimap" aria-hidden="true"><pre class="mmtext"></pre><div class="mmview"></div></div></div>';
     gA.main.after(sash, wrap);
     wrapEl.classList.add("splitview");
+    const second = { t: $("textarea", wrap), code: $("code", wrap) };
     gB = makeGroup({
+      paint: painterOf(second.t, second.code),
       strip: $(".idetabs", wrap),
-      input: $("textarea", wrap),
-      layer: $("code", wrap),
+      input: second.t,
+      layer: second.code,
       gutter: $(".gutter", wrap),
       curline: $(".curline", wrap),
       editorEl: $(".editor", wrap),
@@ -302,7 +299,7 @@ export function mountIde(root, core) {
   }
 
   function bindGroup(g) {
-    bindIntel(g.input, g.editorEl, api, () => kindOf(g.active));
+    bindIntel(g.input, g.editorEl, api, () => kindOf(g.active), () => projectOf(g.active));
     g.input.addEventListener("focus", () => {
       focusedG = g;
       syncG(g);
@@ -314,7 +311,7 @@ export function mountIde(root, core) {
         persistFiles();
       }
       if (g !== gA) {
-        paintG(g);
+        g.paint();
         scheduleCheck();
       }
       syncG(g);
@@ -458,11 +455,11 @@ export function mountIde(root, core) {
       else if (from.active) {
         if (from === gA) {
           gA.input.value = contentOf(gA.active);
-          if (gA.active !== WELCOME) paintG(gA);
+          if (gA.active !== WELCOME) gA.paint(true);
           applyWelcome();
         } else {
           gB.input.value = contentOf(gB.active);
-          paintG(gB);
+          gB.paint(true);
         }
       }
     }
@@ -649,7 +646,7 @@ export function mountIde(root, core) {
     persistFiles();
     for (const g of groups()) {
       renderTabsG(g);
-      paintG(g);
+      g.paint(true);
     }
     scheduleCheck();
     updateRunState();
@@ -882,7 +879,7 @@ export function mountIde(root, core) {
 
   const onPlayReady = () => {
     for (const g of groups()) {
-      paintG(g);
+      g.paint(true);
       syncG(g);
     }
     updateRunState();
@@ -948,6 +945,5 @@ export function mountIde(root, core) {
     startCompiler();
   });
 
-  const project = () => ({ path: focusedG.active === WELCOME ? "" : focusedG.active || "", files: Object.fromEntries(userFiles) });
-  return { srcHost: () => focusedG.input, project, kindOf: (textarea) => kindOf(groups().find((g) => g.input === textarea)?.active ?? ""), onPlayReady, shareHash };
+  return { srcHost: () => focusedG.input, project: () => projectOf(focusedG.active), kindOf: (textarea) => kindOf(groups().find((g) => g.input === textarea)?.active ?? ""), onPlayReady, shareHash };
 }

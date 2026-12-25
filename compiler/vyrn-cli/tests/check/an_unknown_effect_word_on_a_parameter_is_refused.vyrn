@@ -1,0 +1,2 @@
+fn f(g: fn() -> Int64 effects sing) -> Int64 { return g() }
+fn main() -> Int64 { return f(() -> 1) }

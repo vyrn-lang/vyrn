@@ -1,0 +1,48 @@
+// What a `match` or `??` yields reads the value it came from, so that value
+// lives while the result is read: a later `match` on it borrows too.
+import { print } from "std/io"
+
+type Name = enum { Known(String), Alias(String), Unknown }
+
+fn twice(n: consume Name) -> String {
+    let first = match n { Known(t) => t, Alias(t) => t, Unknown => "who" }
+    let again = match n { Known(t) => t + "!", Alias(_) => "alias", Unknown => "?" }
+    return first + " " + again
+}
+
+fn branch(n: consume Name, loud: Bool) -> String {
+    let name = match n { Known(t) => t, Alias(t) => t, Unknown => "who" }
+    if loud {
+        let said = match n { Known(t) => t + "!", Alias(t) => t + "?", Unknown => "!" }
+        print(said)
+    }
+    return name + "."
+}
+
+fn either(a: consume Option<String>, b: consume Option<String>) -> String {
+    let one = a ?? (b ?? "none")
+    let two = (a ?? "no a") + (b ?? "no b")
+    return one + " " + two
+}
+
+type Entry = enum { Tagged(String, Int64), Blank }
+
+fn parts(i: Int64) -> String {
+    let e = Tagged("tag " + "\{i}", i)
+    let Tagged(tag, n) = e
+    return tag + " is \{n}"
+}
+
+fn main() -> Int64 {
+    for i in [1, 2] {
+        print(twice(Known("name \{i}")))
+        print(twice(Alias("alias \{i}")))
+        print(branch(Known("name \{i}"), i == 1))
+        print(either(Some("a\{i}"), Some("b\{i}")))
+        print(parts(i))
+        print(either(None, Some("b\{i}")))
+    }
+    print(twice(Unknown))
+    print(either(None, None))
+    return 0
+}

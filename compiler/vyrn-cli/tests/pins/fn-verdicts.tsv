@@ -115,6 +115,11 @@ examples/blockarms.vyrn	toss	yes	no, `s` is Shape, not an integer, Bool or a rea
 examples/blockarms.vyrn	maybe	yes	no, the value of line 21 is Option<Int64>, not an integer, Bool or a read array of one
 examples/blockarms.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/blockvalarm.vyrn		does not check	does not check
+examples/borrow_from_a_join.vyrn	twice	yes	no, its effect set is alloc
+examples/borrow_from_a_join.vyrn	branch	yes	no, its effect set is alloc, write-output
+examples/borrow_from_a_join.vyrn	either	yes	no, its effect set is alloc
+examples/borrow_from_a_join.vyrn	parts	no, it calls `panic`	no, its effect set is alloc, trap
+examples/borrow_from_a_join.vyrn	main	no, it calls `parts`, which is not trap-free	no, its effect set is alloc, write-output, trap
 examples/bounded_call_dispatches_through_the_bounds_protocol.vyrn	mk	yes	no, its effect set is alloc
 examples/bounded_call_dispatches_through_the_bounds_protocol.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/bounded_call_dispatches_through_the_bounds_protocol.vyrn	P.eat	yes	no, `self` is P, not an integer, Bool or a read array of one
@@ -148,6 +153,9 @@ examples/call_parameter_apart_from_the_callers.vyrn	mapOne	no, it calls a functi
 examples/capture_copy.vyrn	keep	yes	no, its effect set is alloc
 examples/capture_copy.vyrn	ask	yes	no, its effect set is alloc, module-state
 examples/capture_copy.vyrn	main	no, it calls a function value	no, its effect set is alloc, write-output, module-state
+examples/capture_field.vyrn	reads	yes	no, its effect set is alloc
+examples/capture_field.vyrn	main	no, it calls a function value	no, its effect set is alloc, write-output
+examples/capture_field.vyrn	adder	yes	no, its effect set is alloc
 examples/capturefn.vyrn	twice	yes	yes, emulated Int64
 examples/capturefn.vyrn	negate	yes	yes, emulated Int64
 examples/capturefn.vyrn	applyAll	no, it calls a function value	no, its effect set is alloc
@@ -912,6 +920,9 @@ examples/nestedsum.vyrn	show	yes	no, its effect set is alloc, write-output
 examples/nestedsum.vyrn	peel	yes	no, `o` is Option<Option<Int64>>, not an integer, Bool or a read array of one
 examples/nestedsum.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/nohashkey.vyrn		does not check	does not check
+examples/numberliterals.vyrn	flagsOf	yes	no, the value of line 8 is Flags, not an integer, Bool or a read array of one
+examples/numberliterals.vyrn	red	yes	yes, packed UInt8
+examples/numberliterals.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/numbytes.vyrn	opaque	yes	no, `x` is Float64, and WGSL has no 64-bit float
 examples/numbytes.vyrn	pow10	yes	no, `x` is Float64, and WGSL has no 64-bit float
 examples/numbytes.vyrn	halved	yes	no, `x` is Float64, and WGSL has no 64-bit float
@@ -1060,6 +1071,18 @@ examples/recordorder.vyrn	boxed	yes	no, `b` is Box1<A>, not an integer, Bool or 
 examples/recordorder.vyrn	main	no, it calls `callMake`, which is not trap-free	no, its effect set is alloc, write-output
 examples/recordorder.vyrn	A.hash	yes	no, `self` is A, not an integer, Bool or a read array of one
 examples/recordorder.vyrn	B.hash	yes	no, `self` is B, not an integer, Bool or a read array of one
+examples/refined_generic_fail.vyrn	main	no, it calls `twice`, which is not trap-free	no, its effect set is alloc, write-output
+examples/refined_generic_fail.vyrn	where$pPort	yes	yes, emulated Int64
+examples/refined_generic_fail.vyrn	where$cPort	no, it calls `panic`	no, its effect set is trap
+examples/refined_generic_fail.vyrn	where$pTone	yes	no, `value` is String, not an integer, Bool or a read array of one
+examples/refined_generic_fail.vyrn	where$cTone	no, it calls `panic`	no, its effect set is trap
+examples/refined_generic_fail.vyrn	squares	no, it keeps a where rule check	no, its effect set is alloc
+examples/refined_generic_fail.vyrn	twice	no, it keeps a where rule check	no, it is not trap-free
+examples/refined_generic_index_fail.vyrn	pick	yes	no, `xs` is Array<Int64, 8>, not an integer, Bool or a read array of one
+examples/refined_generic_index_fail.vyrn	main	no, it calls `twice`, which is not trap-free	no, its effect set is write-output
+examples/refined_generic_index_fail.vyrn	where$pIdx	yes	yes, emulated Int64
+examples/refined_generic_index_fail.vyrn	where$cIdx	no, it calls `panic`	no, its effect set is trap
+examples/refined_generic_index_fail.vyrn	twice	no, it keeps a where rule check	no, it is not trap-free
 examples/reflection.vyrn	has	yes	no, `o` is Option<Int64>, not an integer, Bool or a read array of one
 examples/reflection.vyrn	optOr	yes	no, `o` is Option<Int64>, not an integer, Bool or a read array of one
 examples/reflection.vyrn	optStrOr	yes	no, its effect set is alloc
@@ -2867,6 +2890,16 @@ std/openapi.vyrn	oaRequestSchema	yes	no, its effect set is alloc
 std/openapi.vyrn	oaPathValue	yes	no, its effect set is alloc
 std/openapi.vyrn	oaTypeNames	yes	no, its effect set is alloc
 std/openapi.vyrn	openapi	yes	no, its effect set is alloc, gen-only
+std/par.vyrn	setAside	no, it calls `copy`	no, its effect set is alloc, trap
+std/par.vyrn	putBack	no, it calls `load32`	no, its effect set is trap
+std/par.vyrn	heapEnd	no, it calls `load32`	no, its effect set is trap
+std/par.vyrn	span	no, it calls `store32`	no, its effect set is alloc, trap
+std/par.vyrn	parRoom	no, it calls `fill`	no, its effect set is alloc, trap
+std/par.vyrn	parRun	no, it calls a function value	no, its effect set is alloc
+std/par.vyrn	send	no, it calls `heapEnd`, which is not trap-free	no, its effect set is trap
+std/par.vyrn	workers	yes	yes, emulated Int64
+std/par.vyrn	share	no, it keeps a division check	no, it is not trap-free
+std/par.vyrn	min	yes	yes, emulated Int64
 std/random.vyrn	randomSeed	yes	no, its effect set is random
 std/random.vyrn	seededRng	yes	no, the value of line 29 is Rng, not an integer, Bool or a read array of one
 std/random.vyrn	nextInt	yes	no, `rng` is Rng, not an integer, Bool or a read array of one
@@ -3074,6 +3107,7 @@ std/runtime.vyrn	auditInit	no, it calls `store32`	no, its effect set is alloc, t
 std/runtime.vyrn	auditBirthNew	yes	no, the result is Unit, not an integer, Bool or a read array of one
 std/runtime.vyrn	auditBirth	no, it calls `load32`	no, its effect set is trap
 std/runtime.vyrn	auditDeath	no, it calls `load32`	no, its effect set is trap
+std/runtime.vyrn	auditArrive	yes	no, the result is Unit, not an integer, Bool or a read array of one
 std/runtime.vyrn	auditForget	no, it calls `load32`	no, its effect set is trap
 std/runtime.vyrn	auditFail	no, it calls `load32`	no, its effect set is trap
 std/runtime.vyrn	auditExit	no, it calls `load32`	no, its effect set is trap
@@ -3522,6 +3556,8 @@ std/von.vyrn	showTok	no, it calls `kindAt`, which is not trap-free	no, its effec
 std/von.vyrn	lineStartOffset	yes	no, `p` is VonP, not an integer, Bool or a read array of one
 std/von.vyrn	colOffset	yes	no, the loop is no counter loop
 std/von.vyrn	rawNumber	no, it keeps an index check	no, its effect set is alloc
+std/von.vyrn	isDecimalByte	yes	yes, packed UInt8
+std/von.vyrn	notDecimal	yes	no, its effect set is alloc
 std/von.vyrn	hasLeadingZero	yes	no, its effect set is alloc
 std/von.vyrn	readNumber	no, it calls `kindAt`, which is not trap-free	no, its effect set is alloc
 std/von.vyrn	fieldLine	yes	no, `seen` is Map<String, Int64>, not an integer, Bool or a read array of one
@@ -3543,8 +3579,8 @@ std/von.vyrn	hasBom	yes	yes, emulated Int64
 std/von.vyrn	layoutError	yes	no, its effect set is alloc
 std/von.vyrn	parseVon	no, it calls `walkVon`, which is not trap-free	no, its effect set is alloc, gen-only
 std/von.vyrn	vonLex	yes	no, its effect set is alloc, gen-only
-std/von.vyrn	walkVon	no, it calls `skipDocs`, which is not trap-free	no, its effect set is alloc
-std/von.vyrn	firstErrorToken	yes	no, its effect set is alloc
+std/von.vyrn	walkVon	no, it calls `firstErrorToken`, which is not trap-free	no, its effect set is alloc
+std/von.vyrn	firstErrorToken	no, it keeps an index check	no, its effect set is alloc
 std/von.vyrn	indent	yes	no, its effect set is alloc
 std/von.vyrn	hex2	yes	no, its effect set is alloc
 std/von.vyrn	emitString	no, it calls `pushUnicodeEscape`, which is not trap-free	no, its effect set is alloc
@@ -3580,7 +3616,7 @@ std/von.vyrn	jsonToVon	no, it calls `jsonTopDoc`, which is not trap-free	no, its
 std/von.vyrn	notAnObject	yes	no, the result is String, not an integer, Bool or a read array of one
 std/von.vyrn	jsonTopDoc	no, it calls `toVon`, which is not trap-free	no, its effect set is alloc, trap
 std/von.vyrn	parseErr	no, it calls `parseVon`, which is not trap-free	no, its effect set is alloc, gen-only
-std/von.vyrn	roundTrip	no, it calls `toVon`, which is not trap-free	no, its effect set is alloc, trap, gen-only
+std/von.vyrn	roundTrip	no, it calls `parseVon`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 std/von.vyrn	converted	no, it calls `jsonToVon`, which is not trap-free	no, its effect set is alloc, trap
 std/von.vyrn	nested	yes	no, its effect set is alloc
 std/von.vyrn	Von.copy	yes	no, its effect set is alloc

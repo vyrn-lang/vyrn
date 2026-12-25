@@ -1,0 +1,11 @@
+import { print } from "std/io"
+import { parMap } from "std/par"
+fn row(x: Int64) -> Array<Int64> { let ys: Array<Int64> = [x, x + 1, x + 2]
+    return parMap(ys, y -> y * x) }
+fn main() -> Int64 {
+    let xs: Array<Int64> = [1, 2, 3, 4, 5, 6]
+    for r in parMap(xs, x -> row(x)) { print("\{r[0]} \{r[2]}") }
+    let none: Array<Int64> = []
+    print("\{parMap(none, x -> row(x)).length}")
+    return 0
+}

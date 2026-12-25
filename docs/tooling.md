@@ -59,6 +59,19 @@ off. A native build also trusts the PEM root that `VYRN_TEST_TLS_ROOT` names and
 says so on stderr; `tests/all/fetch.rs` uses it for its own server. The shim sends each request with the page's `fetch` and
 aborts it with an `AbortController`, so a page reads only what CORS lets it.
 
+A module that uses `std/par` imports `vyrn_par.hostWorkers() -> n`,
+`hostStart(at, end) -> id`, `hostJoin(id) -> size` and `hostTake(id, at) -> from`,
+and exports `parRoom(size) -> at` and `parRun(at, by) -> span`. A worker is a
+thread with an instance of the module. The host copies the bytes from `at` to
+`end` to where the worker's `parRoom` says, and calls `parRun` with the
+distance they moved. The low half of `span` is where the result starts and the
+high half where it ends. `hostJoin` answers -1 for a job that trapped or that
+no worker took, and the program runs that job itself. `vyrn run`, `serve`,
+`test` and a native binary start up to `VYRN_WORKERS` threads, by default as
+many as the machine runs at once. A run that counts (`--profile`, `VYRN_FUEL`)
+starts none, and neither do the shim and a generator, which answer 1 worker.
+`wasmtime run` lacks these imports and refuses such a module.
+
 The clock is logical. `sleep(ms)` is due `ms` after the deadline of the wake
 the program runs in: 0 at the start, and in `serve`, `dev` and a page's call
 of an export the time the host began the call. A host waits out real time
@@ -124,6 +137,8 @@ Diagnostics print as `file:line:col: message`; `col` is 0 when a stage knows
 only the line. Once a file parses, every type and ownership error across all
 functions is reported. The parser recovers per declaration and per statement,
 and while any parse error exists the later passes are skipped.
+[refusals.md](refusals.md) lists every rule a diagnostic can state.
+In the editor a diagnostic's code is the name of its rule there.
 
 `vyrn check --profile` reports the generation phases alone. It needs a cold
 generator cache to mean anything.
@@ -464,6 +479,12 @@ declaration its symbol map names, or `null` for a page or a hand-written route.
 ### `vyrn new <name>`
 
 Scaffolds `vyrn.json`, `src/main.vyrn` and `.gitignore` under `<name>/`.
+
+### `vyrn help [command]`
+
+Prints the usage screen to stdout and exits 0, as `vyrn --help` and `vyrn -h` do.
+With a command's name it prints that command's part alone, as
+`vyrn <command> --help` does. `vyrn run` hands `--help` to the program.
 
 ## Packages
 
@@ -839,9 +860,14 @@ shows its sentence on hover. `play_tokens` and `play_check` take the tab's kind
 with its text: a `.vyrn`, `.vyx` or `.von` tab is Vyrn, a `.syntax` tab is checked by
 `vyrn_syntax::load` and coloured by `vyrn_syntax::colour` reading it with
 `syntax.syntax`, and a tab of any other kind is neither. Run runs a Vyrn tab only.
-`site/public/play-worker.js` runs the compiled program with `web/wasi-min.js`.
-`play_check` and `play_compile` also take the project: the path of the tab
-being read and every tab's text by path, so a relative import or a
+The module runs off the page's thread. `site/public/play-compiler.js` compiles
+it once per page and shares two workers (`play-worker.js`) between the page's
+editors: one answers the colours and the cursor, one checks and compiles, so a
+slow check delays neither. A call has 15 seconds; past them its worker is ended
+and the next call starts another. `play-runner.js`, a worker per run, runs the
+compiled program with `web/wasi-min.js` and is ended after 5 seconds.
+Every entry point but `play_tokens` also takes the project: the path of the
+tab being read and every tab's text by path, so a relative import or a
 generator's read resolves to a tab, and a missing one reports
 `module not found`. `std/` is embedded at build time.
 A generator runs in the page: the module calls its one import,

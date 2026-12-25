@@ -1,7 +1,7 @@
 // A closure that outlives this call may not capture a borrow — the
 // captured buffer belongs to the caller.
 fn hold(s: String) -> fn() -> Int64 {
-    let g: fn() -> Int64 = () -> s.byteLength
+    let g: fn() -> Int64 = () -> s.trim().byteLength
     return g
 }
 
