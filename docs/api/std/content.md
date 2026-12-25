@@ -27,10 +27,22 @@ value a `where` clause refuses are errors in the `.md` file. A `##` line
 starts a section. A blank line ends a block, and a block that is one link to
 a file, by a path from the page, embeds that file: the program decides how.
 
+## Prose
+
+```vyrn
+type Prose = { value: String }
+```
+
+## Embed
+
+```vyrn
+type Embed = { label: String, target: String }
+```
+
 ## ContentBlock
 
 ```vyrn
-type ContentBlock = enum { Prose(String), Embed(String, String) }
+type ContentBlock = Prose | Embed
 ```
 
 A block of a section: Markdown text, or an embedded file by the link's label

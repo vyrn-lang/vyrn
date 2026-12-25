@@ -9,8 +9,18 @@ type Fam = { sur: String, kids: Array<Kid>, note: Option<String> }
 
 type Nums = { i: Int64, i8v: Int8, u32v: UInt32, u64v: UInt64, f: Float64, b: Bool }
 
-type Color = enum { Red, Green }
-type Shape = enum { Dot, Circle(Int64), Rect(Int64, Int64) }
+type Red = {}
+
+type Green = {}
+
+type Color = Red | Green
+type Dot = {}
+
+type Circle = { value: Int64 }
+
+type Rect = { width: Int64, height: Int64 }
+
+type Shape = Dot | Circle | Rect
 
 fn issue(i: Issue) -> String {
     return i.key + "@" + i.path + ": " + i.message
@@ -92,8 +102,8 @@ fn main() -> Int64 {
     print(ageOf("42"))
     print(colorOf("\"Green\""))
     print(shapeOf("\"Dot\""))
-    print(shapeOf("{\"Circle\":3}"))
-    print(shapeOf("{\"Rect\":[2,5]}"))
+    print(shapeOf("{\"Circle\":{\"value\":3}}"))
+    print(shapeOf("{\"Rect\":{\"width\":2,\"height\":5}}"))
 
     print(famOf("{}"))
     print(famOf("{\"sur\":7,\"kids\":{}}"))
@@ -102,7 +112,7 @@ fn main() -> Int64 {
     print(ageOf("0"))
     print(ageOf("\"7\""))
     print(colorOf("\"Blue\""))
-    print(shapeOf("{\"Circle\":3,\"Rect\":[1,2]}"))
+    print(shapeOf("{\"Circle\":{\"value\":3},\"Rect\":{\"width\":1,\"height\":2}}"))
     print(shapeOf("\"Circle\""))
 
     print(famOf("{ bad"))
@@ -180,8 +190,8 @@ test "a refined scalar accumulates rather than trapping" {
 test "enums decode by name, and an unknown tag lists what was expected" {
     assertEq(colorOf("\"Green\""), "ok \"Green\"")
     assertEq(colorOf("\"Blue\""), "json.type@: expected one of `Red`, `Green`, found string")
-    assertEq(shapeOf("{\"Circle\":3}"), "ok {\"Circle\":3}")
-    assertEq(shapeOf("{\"Rect\":[2,5]}"), "ok {\"Rect\":[2,5]}")
+    assertEq(shapeOf("{\"Circle\":{\"value\":3}}"), "ok {\"Circle\":{\"value\":3}}")
+    assertEq(shapeOf("{\"Rect\":{\"width\":2,\"height\":5}}"), "ok {\"Rect\":{\"width\":2,\"height\":5}}")
 }
 
 test "the three rows the strictness ruling moved" {

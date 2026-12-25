@@ -1,0 +1,12 @@
+fn list(n: Int64) -> Array<Int64> {
+    return [n]
+}
+
+fn main() -> Int64 {
+    let xs = ["a": list(1), "b": []]
+    let os = ["a": Some(1), "b": None, "c": Some(2)]
+    let ms = ["a": ["k": 1], "b": [:]]
+    let nested = [list(1), []]
+    let some = [Some(1), None]
+    return xs.length + os.length + ms.length + nested.length + some.length
+}

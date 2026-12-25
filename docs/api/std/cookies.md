@@ -34,10 +34,28 @@ type CookieScope = String where isCookieScope(..)
 
 The `Path` or `Domain` of a cookie: text no `;` or line end cuts short.
 
+## SameSiteOnly
+
+```vyrn
+type SameSiteOnly = {  }
+```
+
+## LinksToo
+
+```vyrn
+type LinksToo = {  }
+```
+
+## CrossSite
+
+```vyrn
+type CrossSite = {  }
+```
+
 ## SameSite
 
 ```vyrn
-type SameSite = enum { SameSiteOnly, LinksToo, CrossSite }
+type SameSite = SameSiteOnly | LinksToo | CrossSite
 ```
 
 Which requests from another site send a cookie: none, a followed link

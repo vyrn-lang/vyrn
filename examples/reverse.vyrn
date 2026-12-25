@@ -2,7 +2,7 @@
 // over std/logic's List. A theorem cites an earlier one by its name, as
 // `simp` and `rw` cite a hypothesis; the logic kernel checks every proof.
 
-import { List, append, reverse } from "std/logic"
+import { List, append, reverse, Nil, Cons } from "std/logic"
 
 theorem appendNil<T>(xs: List<T>) where append(xs, Nil) == xs {
     induction xs {

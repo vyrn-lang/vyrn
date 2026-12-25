@@ -634,7 +634,7 @@ fn a_quote_dedents_and_a_hole_takes_declarations() {
 /// A report is `Code` the loader reads as a diagnostic.
 #[test]
 fn a_report_is_read_as_a_diagnostic() {
-    let gen = r#"import { reportHere } from "std/diag"
+    let gen = r#"import { reportHere, Error } from "std/diag"
 export gen fn loud() -> Code {
     return reportHere(Error, "the input is broken") + vyrn"export fn made() -> Int64 { return 7 }"
 }

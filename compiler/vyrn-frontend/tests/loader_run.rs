@@ -1224,7 +1224,7 @@ import { print } from \"std/io\"\nimport { assertEq } from \"std/assert\"\n";
     fn hand_import_of_a_non_enum_decl_keeps_own_variant_spellings() {
         // Variant renames of an injected module follow only an import of the enum itself;
         // importing only `emit` leaves the consumer's own `JStr` alone.
-        let root = "import { emit } from \"std/json\" \
+        let root = "import { emit, JStr } from \"std/json\" \
                     type T = enum { JStr(Int64), JEnd } \
                     fn main() -> Int64 { \
                         let t: T = JStr(41) \
@@ -1238,7 +1238,7 @@ import { print } from \"std/io\"\nimport { assertEq } from \"std/assert\"\n";
         // The other half of the gate: an importer of the enum itself follows
         // the variant renames, so its own same-spelled variant is NOT created
         // and the folded constructor runs std/json's code.
-        let root = "import { Json, emit } from \"std/json\" \
+        let root = "import { Json, emit, JStr } from \"std/json\" \
                     fn main() -> Int64 { \
                         let j: Json = JStr(\"hi\") \
                         return if emit(j).byteLength == 4 { 1 } else { 0 } \

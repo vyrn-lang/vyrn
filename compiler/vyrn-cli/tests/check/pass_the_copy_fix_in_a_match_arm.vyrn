@@ -1,4 +1,8 @@
-type Tag = enum { Word(String), Num(Int64) }
+type Word = { value: String }
+
+type Num = { value: Int64 }
+
+type Tag = Word | Num
 let mut tag: Tag = Num(1)
 fn text() -> String { return match tag { Word(s) => s.copy(), Num(n) => "num", } }
 fn main() -> Int64 { return 0 }

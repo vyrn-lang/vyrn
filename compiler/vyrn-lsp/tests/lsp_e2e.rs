@@ -3973,7 +3973,7 @@ fn is_dev_entry_positive_and_negative() {
 
 /// Emits one warning report anchored at `legacy.vyrn:2:1`. No std generator
 /// emits warnings, so the channel's fixture is synthetic.
-const WARN_GEN: &str = "import { report, Severity } from \"std/diag\"\n\
+const WARN_GEN: &str = "import { report, Severity, Warning } from \"std/diag\"\n\
     export gen fn legacy(path: String) -> Code {\n    \
     return report(Warning, path, 2, 1, \"`fn old` is deprecated — write `fn new` instead\") +\n        \
     vyrn\"export fn greeting() -> String {\n    return \\\"hi\\\"\n}\n\"\n}\n";
@@ -8006,7 +8006,7 @@ two
 ",
     )
     .unwrap();
-    let gen = "import { report, reportHere } from \"std/diag\"
+    let gen = "import { report, reportHere, Warning } from \"std/diag\"
 
         export gen fn mk(path: String) -> Code {
             let w = report(Warning, path, 2, 3, \"line two is odd\")
@@ -8048,7 +8048,7 @@ fn goals(client: &mut LspClient, uri: &str, line: u32, ch: u32) -> serde_json::V
 }
 
 const ODD_SUM: &str = "\
-import { Nat } from \"std/logic\"
+import { Nat, Zero, Succ } from \"std/logic\"
 fn oddSum(n: Nat) -> Nat {
     return match n {
         Zero => 0,

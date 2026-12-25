@@ -15,7 +15,11 @@ theorem dropped<T: Sum>(a: T, b: T) where a + b == a {
     simp(T.swap)
 }
 
-type Flag = enum { Up, Down }
+type Up = {}
+
+type Down = {}
+
+type Flag = Up | Down
 
 impl Add for Flag {
     fn add(self, other: Flag) -> Flag {

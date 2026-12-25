@@ -1,7 +1,7 @@
 /// The Markdown text of the site's data files, as HTML and as Markdown.
 import { markdownInline } from "./markdown"
 import { installTargets, siteOrigin } from "./site"
-import { Markup, markupString } from "std/html"
+import { Markup, markupString, TrustedMarkup } from "std/html"
 import { assertEq } from "std/assert"
 
 /// One paragraph's Markdown as HTML. A link's target is an address of the site.

@@ -30,7 +30,7 @@
 /// the file that puts it there. A rule that needs a rendered page or the author's
 /// intent would fire when unsure.
 
-import { reportHere, Severity } from "std/diag"
+import { reportHere, Severity, Warning, Error } from "std/diag"
 import { Finding, earned, findingsText, noPolicy, policyOf, reports, unusedWaivers, HintPolicy } from "std/hints"
 import { vyxAttrText, vyxAttrValue, vyxDyn, vyxEvt, vyxFolders, vyxIsComponent, vyxParseTemplate, vyxTagOf, VyxFolder, VyxTag, VyxTemplate } from "std/vyx"
 import { syntax } from "std/syntax"

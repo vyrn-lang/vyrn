@@ -1,6 +1,6 @@
 // Benchmarks of the common operations.
 
-import { Json, JsonField, emit } from "std/json"
+import { Json, JsonField, emit, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
 import { parseJson } from "std/jsonread"
 import { print } from "std/io"
 

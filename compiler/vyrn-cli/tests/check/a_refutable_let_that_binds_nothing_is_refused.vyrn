@@ -1,4 +1,8 @@
-type Shape = enum { Circle(Int64), Dot }
-fn main() -> Int64 { let d = Dot
+type Circle = { value: Int64 }
+
+type Dot = {}
+
+type Shape = Circle | Dot
+fn main() -> Int64 { let d: Shape = Dot
     let Dot() = d
     return 0 }

@@ -234,7 +234,7 @@ fn unstamped(text: &str) -> String {
 #[test]
 fn a_cold_fill_writes_each_entry_alike_in_any_order() {
     let strings_first = "fn main() -> Int64 {\n    print(String.join([\"a\"], \",\"))\n    return 0\n}\nimport { print } from \"std/io\"\n";
-    let json_first = "import { Json, emit } from \"std/json\"\n\
+    let json_first = "import { Json, emit, JNull } from \"std/json\"\n\
                       fn main() -> Int64 {\n    print(emit(JNull))\n    print(String.join([\"a\"], \",\"))\n    return 0\n}\nimport { print } from \"std/io\"\n";
     let a = tree_of("stdrows-order-a", strings_first);
     let mut b = tree_of("stdrows-order-b", json_first);

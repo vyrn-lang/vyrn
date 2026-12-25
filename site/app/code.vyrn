@@ -1,4 +1,4 @@
-import { Markup, markupString } from "std/html"
+import { Markup, markupString, TrustedMarkup } from "std/html"
 import { assertEq } from "std/assert"
 
 /// The keywords of each language a snippet is shown in, by the name of its fence.

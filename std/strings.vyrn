@@ -12,9 +12,13 @@
 import { decodeUtf8, showCps, stringFault, stringFromBytes } from "std/text"
 import { panic, assertEq } from "std/assert"
 
+export type OutOfRange = { export value: Int64 }
+
+export type SplitsCharacter = { export value: Int64 }
+
 /// The two ways a byte range fails to name a substring, each carrying the
 /// offset that failed.
-export type SliceError = enum { OutOfRange(Int64), SplitsCharacter(Int64) }
+export type SliceError = OutOfRange | SplitsCharacter
 
 impl String {
     /// The lowercase 16-digit hex of `n`.

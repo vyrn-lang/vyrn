@@ -5,7 +5,7 @@
 // `apply` finds a cited theorem's parameters in its conclusion, so a fact
 // with an intermediate value (`transOk`) is stated as a Bool that holds.
 
-import { Nat, List } from "std/logic"
+import { Nat, List, Zero, Succ, Nil, Cons } from "std/logic"
 
 fn insert(x: Nat, xs: List<Nat>) -> List<Nat> {
     return match xs {

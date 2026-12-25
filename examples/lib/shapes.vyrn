@@ -4,10 +4,13 @@
 
 export type Point = { export x: Int64, export y: Int64 }
 
-export type Color = enum {
-    Red,
-    Green,
-    Blue }
+export type Red = {}
+
+export type Green = {}
+
+export type Blue = {}
+
+export type Color = Red | Green | Blue
 
 export fn origin() -> Point {
     return Point { x: 0, y: 0 }

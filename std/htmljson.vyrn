@@ -1,10 +1,11 @@
 /// A view tree as the JSON that `web/vyrn-dom.js` builds: the answer of a page to a browser
 /// that already runs the site, and the trees inside the edits of `std/htmldiff`.
 
-import { Attr, Html } from "std/html"
+import { Attr, Html, markupString, Cls, Id, A, On, Key, Empty, Text, Raw, El } from "std/html"
 
-// The wire form is what `toJson` writes of these types, but for a handler: a function
-// cannot leave the program, so `On` carries the event's name alone.
+// The wire form is shorter than what `toJson` writes: a case is an object of its name,
+// holding its one field or the list of them, and not each field's name. A function cannot
+// leave the program, so `On` carries the event's name alone.
 
 /// `h` as the JSON that `web/vyrn-dom.js` builds.
 export fn htmlJson(h: Html) -> String {
@@ -21,7 +22,7 @@ export to "./htmldiff" fn putHtml(out: modify Array<UInt8>, h: Html) {
     match h {
         Empty => put(out, "\"Empty\""),
         Text(s) => put(out, "{\"Text\":\{toJson(s)}}"),
-        Raw(m) => put(out, "{\"Raw\":\{toJson(m)}}"),
+        Raw(m) => put(out, "{\"Raw\":\{toJson(markupString(m))}}"),
         El(tag, attrs, kids) => {
             put(out, "{\"El\":[\{toJson(tag)},")
             putAttrs(out, attrs)

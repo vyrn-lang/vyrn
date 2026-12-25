@@ -37,8 +37,8 @@
 /// <div tabindex="2">Start here</div>
 /// ```
 
-import { report, Severity } from "std/diag"
-import { Json, copyJson, emit } from "std/json"
+import { report, Severity, Warning, Error } from "std/diag"
+import { Json, copyJson, emit, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
 import { parseJson } from "std/jsonread"
 import { fieldsOf, tagOf } from "std/jsondec"
 import { assert, assertEq } from "std/assert"
@@ -64,7 +64,7 @@ export fn noPolicy() -> HintPolicy {
 export fn policyOf(configText: String, key: String) -> Result<HintPolicy, String> {
     let doc = parseJson(configText)?
     let mut found = false
-    let mut section = JNull
+    let mut section: Json = JNull
     let top = fieldsOf(doc)
     for f in top {
         if f.key == key {

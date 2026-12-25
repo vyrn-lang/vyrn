@@ -12,15 +12,21 @@ import { panic, assertEq } from "std/assert"
 
 export type JsonField = { export key: String, export value: Json }
 
+export type JNull = {}
+
+export type JBool = { export value: Bool }
+
+export type JNum = { export value: String }
+
+export type JStr = { export value: String }
+
+export type JArr = { export value: Array<Json> }
+
+export type JObj = { export value: Array<JsonField> }
+
 /// A JSON value. `JNum` holds the raw, validated number text, never a float,
 /// so emit -> parse -> emit is byte-stable.
-export type Json = enum {
-    JNull,
-    JBool(Bool),
-    JNum(String),
-    JStr(String),
-    JArr(Array<Json>),
-    JObj(Array<JsonField>) }
+export type Json = JNull | JBool | JNum | JStr | JArr | JObj
 
 /// A hand-written copy: `Json` reaches itself through `JArr` and `JObj`, so the
 /// structural copy has no bottom and is refused. The declaration covers a
@@ -628,14 +634,14 @@ test "emits compact JSON with correct escaping" {
 }
 
 test "emitPretty indents nested structures" {
-    let j = JObj([JsonField { key: "a", value: JArr([JNum("1"), JNum("2")]) }])
+    let j: Json = JObj([JsonField { key: "a", value: JArr([JNum("1"), JNum("2")]) }])
     assertEq(emitPretty(j, 2), "{\n  \"a\": [\n    1,\n    2\n  ]\n}")
     assertEq(emitPretty(JArr([]), 2), "[]")
     assertEq(emitPretty(JObj([]), 2), "{}")
 }
 
 test "sortKeys orders every object recursively and moves nothing stored" {
-    let j = JObj([
+    let j: Json = JObj([
         JsonField { key: "b", value: JNum("1") },
         JsonField {
             key: "a",

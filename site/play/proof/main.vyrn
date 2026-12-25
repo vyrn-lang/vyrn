@@ -1,5 +1,5 @@
 // Put the cursor on a step of a proof and open "Proof and cost" to see its goal.
-import { List, append, reverse } from "std/logic"
+import { List, append, reverse, Nil, Cons } from "std/logic"
 
 theorem appendNil<T>(xs: List<T>) where append(xs, Nil) == xs {
     induction xs {

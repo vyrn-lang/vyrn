@@ -1,4 +1,4 @@
-import { Nat } from "std/logic"
+import { Nat, Succ } from "std/logic"
 import { Reach, reachNext } from "./a_module_proves_of_an_imported_proposition_lib"
 
 theorem two(n: Nat) where Reach(n, Succ(Succ(n))) {

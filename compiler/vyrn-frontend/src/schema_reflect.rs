@@ -1132,6 +1132,7 @@ pub(crate) fn field_text<'a>(
         Some(TypeDecl {
             proved: false,
             written: None,
+            sum: None,
             base,
             predicate: Some(p),
             ..

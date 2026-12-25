@@ -1,7 +1,7 @@
 // `simp` takes an `if` whose condition is `a == a`, or one a hypothesis or
 // a fact it is given states, to its first branch, and one whose negation
 // such a fact states to its second.
-import { Nat, List } from "std/logic"
+import { Nat, List, Nil, Cons } from "std/logic"
 
 fn holds(xs: List<Nat>, k: Nat) -> Bool {
     return match xs {

@@ -5,8 +5,8 @@ ok {"i":9007199254740993,"i8v":-128,"u32v":4294967295,"u64v":1844674407370955161
 ok 42
 ok "Green"
 ok "Dot"
-ok {"Circle":3}
-ok {"Rect":[2,5]}
+ok {"Circle":{"value":3}}
+ok {"Rect":{"width":2,"height":5}}
 json.missing@sur: missing required field `sur` | json.missing@kids: missing required field `kids`
 json.type@sur: expected string, found number | json.type@kids: expected array, found object
 validate@kids[0].age: validation failed for `Age` | json.missing@kids[1].name: missing required field `name` | validate@kids[1].age: validation failed for `Age`

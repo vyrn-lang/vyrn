@@ -1343,6 +1343,10 @@ fn check_accum_inner(
         fn_decls: &fn_decls,
         sigs: &sigs,
         types: &types,
+        joined: (types.values())
+            .filter(|(_, d)| matches!(d.base, Type::Union(_)))
+            .map(|(_, d)| (d.name.as_str(), Default::default()))
+            .collect(),
         contracts: &contracts,
         variants: &variants,
         all_bounds: &all_bounds,
@@ -1379,8 +1383,8 @@ fn check_accum_inner(
             out.extend(s);
         }
         for a in t.annotations.iter().filter(|a| a.generator.is_none()) {
-            if let Err(s) = checker
-                .unit(|| checker.check_annotation(Annotated::Type(t), a, &program.reflectors))
+            if let Err(s) =
+                checker.unit(|| checker.check_annotation(Annotated::Type(t), a, program))
             {
                 out.extend(s.map(|d| d.in_file(t.module.clone())));
             }
@@ -1389,8 +1393,7 @@ fn check_accum_inner(
     checker.reader.set(None);
     for f in &program.functions {
         for a in &f.annotations {
-            if let Err(s) =
-                checker.unit(|| checker.check_annotation(Annotated::Fn(f), a, &program.reflectors))
+            if let Err(s) = checker.unit(|| checker.check_annotation(Annotated::Fn(f), a, program))
             {
                 out.extend(s.map(|d| d.in_file(f.module.clone())));
             }
@@ -1511,6 +1514,7 @@ fn check_accum_inner(
     let dispatched = earlier.iter().chain(&effects.dispatched);
     check_comptime_purity(program, &effects.through, dispatched, &mut out);
     for d in &mut out {
+        d.name_union(&program.type_decls);
         d.speak(&program.spellings);
     }
 
@@ -2063,6 +2067,9 @@ struct Cx<'a> {
     /// The type declarations by name with their ids, which the checker reads
     /// as [`crate::types::Decls`], recording each lookup.
     types: &'a HashMap<&'a str, (DeclId, &'a TypeDecl)>,
+    /// The cases of each union declaration, built at the first ask
+    /// ([`Decls::joined`]).
+    joined: HashMap<&'a str, std::sync::OnceLock<Option<Cases>>>,
     contracts: &'a HashMap<String, ContractDecl>,
     variants: &'a HashMap<String, VariantInfo>,
     /// Function name to (type parameter to bounds).
@@ -2426,10 +2433,38 @@ impl std::ops::DerefMut for Scope {
     }
 }
 
+/// The program's declarations, read for no body.
+struct Declared<'a>(&'a HashMap<&'a str, (DeclId, &'a TypeDecl)>);
+
+impl Decls for Declared<'_> {
+    fn decl(&self, name: &str) -> Option<&TypeDecl> {
+        self.0.get(name).map(|(_, d)| *d)
+    }
+
+    fn find_decl(&self, is: &dyn Fn(&TypeDecl) -> bool) -> Option<&TypeDecl> {
+        self.0.values().map(|(_, d)| *d).find(|d| is(d))
+    }
+}
+
 impl Decls for Checker<'_> {
     fn decl(&self, name: &str) -> Option<&TypeDecl> {
         let types = self.types;
         self.read(name, types.get(name).map(|(d, t)| (*d, *t)))
+    }
+
+    /// Not in a check that records reads: a body is checked again when a
+    /// declaration it read changes, and one that takes the cases from here
+    /// reads no member.
+    fn joined<'a>(&'a self, d: &'a TypeDecl) -> Option<&'a Cases> {
+        let held = self.joined.get(d.name.as_str())?;
+        if self.record_reads {
+            return None;
+        }
+        (held.get_or_init(|| crate::types::joined_cases(d, &Declared(self.types)))).as_ref()
+    }
+
+    fn find_decl(&self, is: &dyn Fn(&TypeDecl) -> bool) -> Option<&TypeDecl> {
+        self.types.values().map(|(_, d)| *d).find(|d| is(d))
     }
 
     fn coerced(&self, from: &Type, to: &Type) {
@@ -3971,13 +4006,13 @@ impl<'a> Checker<'a> {
 
     /// Checks annotation `a` on `on`: it sits on a member `on` declares, and it
     /// is a literal of constants of an imported record type whose fields have a
-    /// JSON form, which one of `reflectors` or a generator
+    /// JSON form, which one of `program`'s reflectors or a generator
     /// annotation beside it reads.
     fn check_annotation(
         &self,
         on: Annotated,
         a: &Annotation,
-        reflectors: &std::collections::BTreeSet<Name>,
+        program: &Program,
     ) -> Result<(), Diagnostic> {
         let refuse = |rule: Rule| Err(cerr!(a.line; rule).at(a.col, a.col));
         let name = DeclName(a.name());
@@ -4028,17 +4063,23 @@ impl<'a> Checker<'a> {
             _ => return refuse(rule!(AnnotationArgs, name)),
         }
         // The module declaring the record reads it: by a generator annotation
-        // on the same type, or by a reflection of this module, which lists its
-        // exports.
+        // on the same type or on one that names it, whose generator is handed
+        // both, or by a reflection of this module, which lists its exports.
         let Some(home) = &d.module else {
             return refuse(rule!(AnnotationUnread, name));
         };
         let beside = match on {
-            Annotated::Type(t) => (t.annotations.iter().filter_map(|g| g.generator.as_ref()))
-                .any(|g| *g.module == **home),
+            Annotated::Type(t) => {
+                let reads = |t: &TypeDecl| {
+                    let mut gens = t.annotations.iter().filter_map(|a| a.generator.as_ref());
+                    gens.any(|g| *g.module == **home)
+                };
+                let of = |u: &&TypeDecl| reads(u) && crate::types::names_type(u, &t.name, self);
+                reads(t) || program.type_decls.iter().any(|u| of(&u))
+            }
             Annotated::Fn(_) => false,
         };
-        let reflected = reflectors.contains(home);
+        let reflected = program.reflectors.contains(home);
         match (beside || reflected && on.exported(), reflected) {
             (true, _) => Ok(()),
             (false, true) => refuse(rule!(AnnotationUnlisted, name, decl = DeclName(on.name()))),
@@ -5987,14 +6028,10 @@ impl<'a> Checker<'a> {
                     let t = if i == 0 {
                         first.clone()
                     } else {
-                        self.expr(e, scope, (!free).then_some(&elem_ty), fn_ret)?
+                        self.expr(e, scope, Some(&elem_ty), fn_ret)?
                     };
-                    // With no type written, the elements join as arms do.
-                    if free && !self.coercible(&t, &elem_ty) {
-                        let mut r = Some(elem_ty.clone());
-                        if let Ok(j) = self.unify_arm(&mut r, None, t.clone(), *line, "") {
-                            elem_ty = j;
-                        }
+                    if free {
+                        elem_ty = self.joined_part(elem_ty, &t, *line);
                     }
                     if !self.coercible(&t, &elem_ty) {
                         return Err(cerr!(line, ArrayElementMismatch, elem_ty, t));
@@ -6035,7 +6072,8 @@ impl<'a> Checker<'a> {
                 let key_ty = key_ty.unwrap_or(Type::string());
                 let first_val = self.expr(&entries[0].1, scope, val_expected.as_ref(), fn_ret)?;
                 // An open parameter settles nothing; the first value does.
-                let val_ty = match val_expected {
+                let free = val_expected.is_none();
+                let mut val_ty = match val_expected {
                     Some(t) if self.is_open_param(&t) => first_val.clone(),
                     other => other.unwrap_or_else(|| first_val.clone()),
                 };
@@ -6052,6 +6090,9 @@ impl<'a> Checker<'a> {
                     } else {
                         self.expr(v, scope, Some(&val_ty), fn_ret)?
                     };
+                    if free {
+                        val_ty = self.joined_part(val_ty, &vt, *line);
+                    }
                     if !self.coercible(&vt, &val_ty) {
                         return Err(cerr!(line, MapValueMismatch, val_ty, vt));
                     }
@@ -6378,6 +6419,7 @@ impl<'a> Checker<'a> {
             _ => (line, 0),
         };
         let sp = self.spellings;
+        let named = self.decl(vname).is_some();
         let vname = sp.written(vname);
         let hidden = (evs.iter()).find_map(|v| sp.decls.get(&v.name).filter(|(w, _)| w == vname));
         let enum_name = match sty {
@@ -6388,9 +6430,11 @@ impl<'a> Checker<'a> {
             (Some((_, m)), Some(n)) => {
                 let here = self.frame.borrow().here.clone();
                 let module = sp.import_path(here.as_deref().unwrap_or(&sp.root), m);
+                let ty = sp.written(n);
                 match crate::types::is_union(sty, self) {
-                    true => cerr!(line, MemberOfAnotherModule, vname, sty, module),
-                    false => cerr!(line, VariantNotImported, vname, ty = sp.written(n), module),
+                    true if named => cerr!(line, MemberOfAnotherModule, vname, sty, module),
+                    true => cerr!(line, VariantNotImported, vname, ty, name = vname, module),
+                    false => cerr!(line, VariantNotImported, vname, ty, name = ty, module),
                 }
             }
             _ => cerr!(line, NotAVariant, vname = DeclName(vname), sty),
@@ -6649,6 +6693,17 @@ impl<'a> Checker<'a> {
         Ok(joined)
     }
 
+    /// The type of a literal's parts with one of type `t` beside those of
+    /// `parts`, where no type is written: they join as arms do, and `parts`
+    /// stands where they do not, for the caller to refuse `t`.
+    fn joined_part(&self, parts: Type, t: &Type, line: usize) -> Type {
+        if self.coercible(t, &parts) {
+            return parts;
+        }
+        let mut r = Some(parts.clone());
+        (self.unify_arm(&mut r, None, t.clone(), line, "")).unwrap_or(parts)
+    }
+
     /// Whether `a` and `b` are unions of records or declared records, and not
     /// two of one declaration.
     fn by_name(&self, a: &Type, b: &Type) -> bool {
@@ -6657,11 +6712,11 @@ impl<'a> Checker<'a> {
         if a == b || !written(a) || !written(b) {
             return false;
         }
-        let name = |t: &Type| match crate::types::cases(t, self) {
+        let name = |t| match crate::types::cases(t, self) {
             Some(_) => Some(None),
             None => (crate::types::record_fields(t, self))
-                .and_then(|_| crate::types::decl_name(t))
-                .map(|n| Some(n.to_string())),
+                .and_then(|_| decl_name(t))
+                .map(Some),
         };
         match (name(a), name(b)) {
             (Some(None), Some(_)) | (Some(_), Some(None)) => true,
@@ -6670,18 +6725,22 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// The union of records `u` as the program declares it: the first
-    /// declaration of the same cases, at the instance that gives them, or `u`
-    /// itself where a declaration has more. `None` where no declaration joins
-    /// its members, so two records nothing relates do not join by accident.
+    /// The union of records `u` as this module or the module of a member
+    /// declares it: the first declaration of the same cases, at the instance
+    /// that gives them, or `u` itself where a declaration has more. `None`
+    /// where neither joins its members, so two records nothing relates do not
+    /// join by accident, nor by what another module declares.
     fn declared_union(&self, u: Type) -> Option<Type> {
         use crate::types::{cases, decl_name, solve_param, substitute};
         let Some(ms) = cases(&u, self) else {
             return Some(u);
         };
         let mut within = false;
+        let home = |m: &Type| Some(self.decl(decl_name(m)?)?.module.clone());
+        let mut homes: Vec<_> = ms.iter().filter_map(home).collect();
+        homes.push(self.frame.borrow().here.clone());
         let mut unions: Vec<_> = (self.types.values())
-            .filter(|(_, d)| matches!(d.base, Type::Union(_)))
+            .filter(|(_, d)| matches!(d.base, Type::Union(_)) && homes.contains(&d.module))
             .collect();
         unions.sort_by_key(|(id, _)| id.index);
         for (_, d) in unions {
@@ -9720,9 +9779,10 @@ impl<'a> Checker<'a> {
                 && self.by_name(pty, aty) =>
             {
                 use crate::types::{cases, decl_name};
-                let given = cases(aty, self).unwrap_or_else(|| vec![aty.clone()]);
+                let given = cases(aty, self);
+                let given = given.as_deref().unwrap_or(std::slice::from_ref(aty));
                 let wanted = cases(pty, self).unwrap_or_default();
-                for g in &given {
+                for g in given {
                     match wanted.iter().find(|w| decl_name(w) == decl_name(g)) {
                         Some(w) if top => self.unify_at(w, g, false, subst, line)?,
                         _ => return Err(cerr!(line, Expected, pty, aty)),

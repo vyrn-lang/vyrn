@@ -1,7 +1,7 @@
 // The round trips `tests/all/fetch.rs` runs on every host. The test serves
 // `upstream` and gives `closed` a port nothing listens on; the ports here are
 // placeholders it replaces.
-import { fetch, fetchText, FetchRequest, FetchError } from "std/fetch"
+import { fetch, fetchText, FetchRequest, FetchError, BadUrl, Unreachable, Untrusted, BadResponse } from "std/fetch"
 import { timeout } from "std/task"
 import { Header } from "std/message"
 

@@ -1,7 +1,13 @@
 import { print } from "std/io"
 
+type Blank = {}
+
+type Point = { value: Int64 }
+
+type Run = { start: Int64, end: Int64 }
+
 /// A mark on a line: nothing, a point, or a run from `lo` up to `hi`.
-type Mark = enum { Blank, Point(Int64), Run(Int64, Int64) }
+type Mark = Blank | Point | Run
 
 /// How many cells `m` covers. The model keeps a sum's tag and each payload
 /// in a slot of its own, and a `match` tests the tag.

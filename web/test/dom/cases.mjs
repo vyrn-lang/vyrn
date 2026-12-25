@@ -331,11 +331,21 @@ export async function drive() {
       kids.map((k) => (typeof k === "string" ? { Text: k } : k)),
     ],
   });
-  // The view tree under the names of `Node` in `app.vyrn`.
-  const names = { El: "Tag", Text: "Words", A: "Named", Key: "Keyed", On: "Hears" };
+  // The view tree as the JSON of `Node` in `app.vyrn`: each case under its name there, with its
+  // fields by theirs.
+  const names = {
+    El: ["Tag", "name", "attrs", "kids"],
+    Text: ["Words", "value"],
+    A: ["Named", "name", "value"],
+    Key: ["Keyed", "value"],
+    On: ["Hears", "event", "what"],
+  };
   const written = (tree) => JSON.stringify(tree, (_, v) => {
     const [[kind, of] = []] = v && typeof v === "object" && !Array.isArray(v) ? Object.entries(v) : [];
-    return kind in names ? { [names[kind]]: of } : v;
+    if (!(kind in names)) return v;
+    const [name, ...fields] = names[kind];
+    const values = fields.length === 1 ? [of] : of;
+    return { [name]: Object.fromEntries(fields.map((f, i) => [f, values[i]])) };
   });
   const results = {};
   for (const [name, run] of Object.entries(cases)) {

@@ -19,13 +19,15 @@ type Serve = {
     verbose: Bool,
 }
 
-type Level = enum {
-    /// Every request.
-    All,
-    /// Requests that failed.
-    Failed,
-    Off,
-}
+/// Every request.
+type All = {}
+
+/// Requests that failed.
+type Failed = {}
+
+type Off = {}
+
+type Level = All | Failed | Off
 
 /// What to log.
 type Log = {

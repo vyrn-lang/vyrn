@@ -1,7 +1,8 @@
-type Opt<T> = enum {
-    Wrap(T),
-    Empty,
-}
+type Wrap<T> = { value: T }
+
+type Empty = {}
+
+type Opt<T> = Wrap<T> | Empty
 
 fn get(o: Opt<Int64>) -> Int64 {
     return match o { Wrap(x) => x, Empty => 0 }

@@ -6,8 +6,16 @@ protocol Unwrap {
     fn valueOr(self, fallback: Output) -> Output
 }
 
-type Reading = enum { Unread, Celsius(Int64) }
-type Line = enum { Blank, Words(String) }
+type Unread = {}
+
+type Celsius = { value: Int64 }
+
+type Reading = Unread | Celsius
+type Blank = {}
+
+type Words = { value: String }
+
+type Line = Blank | Words
 
 impl<T> Unwrap for Option<T> {
     type Output = T

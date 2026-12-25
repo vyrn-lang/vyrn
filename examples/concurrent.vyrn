@@ -2,7 +2,7 @@
 // Each fork runs its task to its first `await`; the host's timers decide what
 // ends first. A race cancels its loser where it waits, and the loser's frame
 // releases what it holds.
-import { both, race, join, sleep, Race } from "std/task"
+import { both, race, join, sleep, Race, First, Second } from "std/task"
 import { print } from "std/io"
 
 type Tally = { evens: Array<Int64>, odds: Array<Int64> }

@@ -2,7 +2,7 @@
 /// theorems the fact judgment's certificates read about a push, a store,
 /// a prefix and a suffix of one.
 
-import { Int, Nat, List, append } from "std/logic"
+import { Int, Nat, List, append, Zero, Succ, OfNat, NegSucc, Nil, Cons } from "std/logic"
 import { Option } from "std/option"
 
 /// The number of elements of `xs`.

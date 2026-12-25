@@ -4,10 +4,13 @@ import { print } from "std/io"
 
 type Radius = Int64 where value >= 1
 
-type Shape = enum {
-    Circle(Radius),
-    Rect(Int64, Int64),
-    Nothing }
+type Circle = { value: Radius }
+
+type Rect = { width: Int64, height: Int64 }
+
+type Nothing = {}
+
+type Shape = Circle | Rect | Nothing
 
 type Lookup = Result<Shape, String>
 
@@ -57,20 +60,20 @@ fn main() -> Int64 {
     print(toJson(bare))
 
     print("--- decode ok ---")
-    decodeShape("{\"Circle\":5}")
-    decodeShape("{\"Rect\":[2,3]}")
+    decodeShape("{\"Circle\":{\"value\":5}}")
+    decodeShape("{\"Rect\":{\"width\":2,\"height\":3}}")
     decodeShape("\"Nothing\"")
-    decodeLookup("{\"Ok\":{\"Circle\":3}}")
+    decodeLookup("{\"Ok\":{\"Circle\":{\"value\":3}}}")
     decodeLookup("{\"Err\":\"missing\"}")
 
     print("--- decode errors ---")
     decodeShape("\"Sphere\"")
     decodeShape("{\"Nothing\":null}")
     decodeShape("\"Circle\"")
-    decodeShape("{\"Circle\":5,\"Rect\":[1,2]}")
-    decodeShape("{\"Circle\":\"big\"}")
+    decodeShape("{\"Circle\":{\"value\":5},\"Rect\":{\"width\":1,\"height\":2}}")
+    decodeShape("{\"Circle\":{\"value\":\"big\"}}")
     decodeShape("{\"Rect\":5}")
-    decodeShape("{\"Circle\":0}")
+    decodeShape("{\"Circle\":{\"value\":0}}")
     decodeLookup("\"Ok\"")
 
     return 0

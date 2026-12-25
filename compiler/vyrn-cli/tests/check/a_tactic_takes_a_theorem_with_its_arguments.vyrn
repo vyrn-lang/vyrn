@@ -1,7 +1,7 @@
 // A tactic takes a theorem, a law, a hypothesis or a rule applied to its
 // arguments, each a proof or a value, and finds its type arguments and what
 // their bounds give from them.
-import { Nat, List } from "std/logic"
+import { Nat, List, Zero, Succ } from "std/logic"
 import { LawfulEq } from "std/lawful"
 import { Semiring } from "std/arith"
 import { lengthOf, snoc } from "std/seqmodel"

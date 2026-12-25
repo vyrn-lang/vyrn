@@ -1,6 +1,6 @@
-import { Nat } from "std/logic"
+import { Nat, Zero, Succ } from "std/logic"
 
-type Liar(n: Nat) -> Prop = enum { Of where (Liar(Zero) ==> Zero == Succ(Zero)) ==> Liar(Zero) }
+type Liar(n: Nat) -> Prop = enum { Of where (Liar(Zero) ==> false) ==> Liar(Zero) }
 
 type Even(n: Nat) -> Prop = enum { None where Even(Zero), Next(n: Nat) where Odd(n) ==> Even(Succ(n)) }
 

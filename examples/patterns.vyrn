@@ -2,8 +2,24 @@
 /// drop an arm and the refusal spells the value it leaves out.
 import { print } from "std/io"
 
-type Color = enum { Red, Green, Blue }
-type Shape = enum { Circle(Int64), Rect(Int64, Int64), Tinted(Color, String), Named(Array<String>, Option<String>), Empty }
+type Red = {}
+
+type Green = {}
+
+type Blue = {}
+
+type Color = Red | Green | Blue
+type Circle = { value: Int64 }
+
+type Rect = { width: Int64, height: Int64 }
+
+type Tinted = { color: Color, name: String }
+
+type Named = { names: Array<String>, label: Option<String> }
+
+type Empty = {}
+
+type Shape = Circle | Rect | Tinted | Named | Empty
 
 fn area(o: Option<Shape>) -> Int64 {
     return match o {

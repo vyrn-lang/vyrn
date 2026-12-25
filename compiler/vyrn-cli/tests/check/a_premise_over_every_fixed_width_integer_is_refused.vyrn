@@ -2,7 +2,7 @@
 // premise that quantifies over the type asks for all of the model's values,
 // so it is false of the logic where a run finds it true, and would prove
 // anything.
-import { Int, List } from "std/logic"
+import { Int, List, Nil, Cons } from "std/logic"
 import { Ordered } from "std/arith"
 
 type Box = { a: UInt8 }

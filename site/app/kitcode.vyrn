@@ -2,7 +2,7 @@ import { componentApi, ComponentApi } from "std/vyx"
 import { highlightSrc } from "./hl"
 import { escapeHtml } from "./code"
 import { quotedList, branch, lookup, entriesOf } from "./gensrc"
-import { reportHere } from "std/diag"
+import { reportHere, Error } from "std/diag"
 import { join } from "std/code"
 import { readFile, listDirKinds } from "std/fs"
 import { assertEq } from "std/assert"
@@ -75,7 +75,7 @@ export gen fn demoCode(dir: String, kit: String) -> Code {
     let srcFn = lookup("demoSource", "id", vyrn"String", srcs, vyrn"\"\"")
     let linesFn = lookup("demoLines", "id", vyrn"Array<String>", lines, vyrn"[]")
     return vyrn"""
-        import { Html } from "std/html"
+        import { Html, Empty } from "std/html"
         import { componentsWith } from "std/vyx"
         import * as shown from componentsWith(\{dir}, \{kit})
 

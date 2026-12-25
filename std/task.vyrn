@@ -49,12 +49,20 @@ export fn sleep(ms: Int64) {
 /// The results of the two tasks of a `both`, in argument order.
 export type Both<A, B> = { export first: A, export second: B }
 
+export type First<A> = { export value: A }
+
+export type Second<B> = { export value: B }
+
 /// The task of a `race` that returned first, and its result.
-export type Race<A, B> = enum { First(A), Second(B) }
+export type Race<A, B> = First<A> | Second<B>
+
+export type Done<T> = { export value: T }
+
+export type Cancelled<T> = { export value: Task<T> }
 
 /// What `joinOr` answers: the task's result, or its handle when the caller was
 /// cancelled while it waited.
-export type Joined<T> = enum { Done(T), Cancelled(Task<T>) }
+export type Joined<T> = Done<T> | Cancelled<T>
 
 /// Waits for `t` to end and returns its result. If `t` is cancelled, the
 /// caller is cancelled where it waits.

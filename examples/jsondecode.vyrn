@@ -6,7 +6,17 @@ import { print } from "std/io"
 
 let rounds = 1
 
-type Status = enum { Pending, Paid, Shipped, Delivered, Returned }
+type Pending = {}
+
+type Paid = {}
+
+type Shipped = {}
+
+type Delivered = {}
+
+type Returned = {}
+
+type Status = Pending | Paid | Shipped | Delivered | Returned
 
 type Qty = Int64 where value >= 1 && value <= 1000
 

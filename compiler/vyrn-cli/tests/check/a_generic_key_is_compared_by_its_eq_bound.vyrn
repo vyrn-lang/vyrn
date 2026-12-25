@@ -1,7 +1,7 @@
 // A type parameter bounded by `Eq` gives the logic a decision of its
 // equality, as Lean's DecidableEq does: a map model over any key type
 // compares keys with `==` and proves a read after an update.
-import { Nat, List } from "std/logic"
+import { Nat, List, Nil, Cons } from "std/logic"
 
 type Entry<K, V> = { key: K, value: V }
 

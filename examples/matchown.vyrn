@@ -2,13 +2,17 @@
 
 import { print } from "std/io"
 
-type Node = enum {
-    Leaf(Int64),
-    Bunch(Array<Int64>, String) }
+type Leaf = { value: Int64 }
 
-type Wrap = enum {
-    Empty,
-    Words(Array<String>) }
+type Bunch = { items: Array<Int64>, name: String }
+
+type Node = Leaf | Bunch
+
+type Empty = {}
+
+type Words = { value: Array<String> }
+
+type Wrap = Empty | Words
 
 impl Owned for Wrap {
     fn release(consume self) {
@@ -23,9 +27,11 @@ impl Owned for Wrap {
 
 type Doc = { title: String, body: String }
 
-type Attr = enum {
-    Cls(String),
-    Key(String) }
+type Cls = { value: String }
+
+type Key = { value: String }
+
+type Attr = Cls | Key
 
 fn emptyInts() -> Array<Int64> {
     let xs: Array<Int64> = []
@@ -175,7 +181,7 @@ fn main() -> Int64 {
     }
     print("call=\{n}")
 
-    let wo = Words(words(2))
+    let wo: Wrap = Words(words(2))
     let w1 = match wo {
         Empty => emptyStrs(),
         Words(ws) => takeWords(ws),

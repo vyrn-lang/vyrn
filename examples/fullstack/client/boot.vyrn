@@ -14,7 +14,7 @@
 /// same typed round trips. When a reply lands, the dispatcher updates module state
 /// and the host re-renders (the page calls `rerender()` after each
 /// completion). Server behavior and the wire protocol are identical.
-import { usersById, usersCreate, usersDel, GetUserReq, CreateUserReq, User, DeleteReq, DeleteResult, RpcReply, RpcIssue, rpcIssuesFrom } from client("../server/api")
+import { usersById, usersCreate, usersDel, GetUserReq, CreateUserReq, User, DeleteReq, DeleteResult, RpcReply, Done, Rejected, Failed, RpcIssue, rpcIssuesFrom } from client("../server/api")
 import { client } from "std/rpc"
 import { fireEvent, mountedView, patchView } from "std/dom"
 import { Html } from "std/html"

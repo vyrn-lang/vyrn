@@ -1,6 +1,6 @@
 // Crash-safe persistence over the JSON codec.
 
-import { LoadResult, loadFile, loadFileOr, writeAtomic } from "std/storage"
+import { LoadResult, loadFile, loadFileOr, writeAtomic, Missing, Corrupt, Loaded } from "std/storage"
 import { print } from "std/io"
 import { readFile, fsyncFile } from "std/fs"
 

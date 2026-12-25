@@ -53,7 +53,7 @@ fn emit_gen_shows_the_synthesized_translation_module() {
 
     // Module state is the generator sandbox's carve-out.
     assert!(
-        src.contains("export type Locale = enum { En, Uk }"),
+        src.contains("export type Locale = En | Uk"),
         "Locale enum:\n{src}"
     );
     assert!(

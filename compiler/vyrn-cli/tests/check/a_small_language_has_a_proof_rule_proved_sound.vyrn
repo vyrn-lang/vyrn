@@ -4,11 +4,19 @@
 // claim fits the claim a goal states, and a claim a definition names applies as
 // what it stands for.
 
-import { Nat, Int, List } from "std/logic"
+import { Nat, Int, List, Zero, Succ, Nil, Cons } from "std/logic"
 import { Ordered } from "std/arith"
 import { elementAt, replaceAt, lengthOf } from "std/seqmodel"
 
-type Ex = enum { Var(Nat), Lit(Int), Add(Ex, Ex), Lt(Ex, Ex) }
+type Var = { value: Nat }
+
+type Lit = { value: Int }
+
+type Add = { left: Ex, right: Ex }
+
+type Lt = { left: Ex, right: Ex }
+
+type Ex = Var | Lit | Add | Lt
 
 fn flag(p: Bool) -> Int {
     return if p == true { 1 } else { 0 }
@@ -27,19 +35,38 @@ fn valueOf(e: Ex, s: List<Int>) -> Int {
     }
 }
 
-type Step = enum {
-    Skip,
-    Set(Nat, Ex),
-    Seq(Step, Step),
-    Ite(Ex, Step, Step),
-    Loop(fn(List<Int>) -> Prop, Step),
-    Break,
-    Ret(Ex),
-    Check(Ex, Ex),
-}
+type Skip = {}
 
-type Went = enum { Next, Broke, Gave(Int) }
-type Outcome = enum { Done(Went, List<Int>), Trap, Out }
+type Set = { at: Nat, value: Ex }
+
+type Seq = { first: Step, next: Step }
+
+type Ite = { test: Ex, then: Step, other: Step }
+
+type Loop = { keeps: fn(List<Int>) -> Prop, body: Step }
+
+type Break = {}
+
+type Ret = { value: Ex }
+
+type Check = { left: Ex, right: Ex }
+
+type Step = Skip | Set | Seq | Ite | Loop | Break | Ret | Check
+
+type Next = {}
+
+type Broke = {}
+
+type Gave = { value: Int }
+
+type Went = Next | Broke | Gave
+type Done = { went: Went, state: List<Int> }
+
+type Trap = {}
+
+type Out = {}
+
+type Outcome = Done | Trap | Out
 
 /// Goes on by `k` where `o` falls through.
 fn after(o: Outcome, k: fn(List<Int>) -> Outcome) -> Outcome {

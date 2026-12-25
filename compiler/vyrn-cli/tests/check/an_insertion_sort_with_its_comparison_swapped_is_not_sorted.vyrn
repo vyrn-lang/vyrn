@@ -1,7 +1,7 @@
 // An insertion sort with its comparison swapped sorts nothing: the proof that
 // its result is sorted is refused.
 
-import { Nat, List } from "std/logic"
+import { Nat, List, Zero, Succ, Nil, Cons } from "std/logic"
 
 fn insert(x: Nat, xs: List<Nat>) -> List<Nat> {
     return match xs {

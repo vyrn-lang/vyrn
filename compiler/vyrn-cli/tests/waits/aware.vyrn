@@ -1,6 +1,6 @@
 // A task cancelled while it waits in `joinOr` runs on with its child's handle,
 // and cancels the child in its `Cancelled` arm.
-import { sleep, cancel, joinOr, Joined } from "std/task"
+import { sleep, cancel, joinOr, Joined, Done, Cancelled } from "std/task"
 
 fn later(ms: Int64, s: consume String) -> String {
     await sleep(ms)

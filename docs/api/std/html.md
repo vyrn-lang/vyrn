@@ -16,20 +16,56 @@ A handler: `run` takes the parts of the host's report of an event and reads from
 the fields its kind has. `std/event` makes one for each kind, so a program holds the
 reader of a kind only when a view of it handles that kind.
 
+## Cls
+
+```vyrn
+type Cls = { value: String }
+```
+
+## Id
+
+```vyrn
+type Id = { value: String }
+```
+
+## A
+
+```vyrn
+type A = { name: String, value: String }
+```
+
+## On
+
+```vyrn
+type On = { event: String, handler: EventHandler }
+```
+
+## Key
+
+```vyrn
+type Key = { value: String }
+```
+
 ## Attr
 
 ```vyrn
-type Attr = enum { Cls(String), Id(String), A(String, String), On(String, EventHandler), Key(String) }
+type Attr = Cls | Id | A | On | Key
 ```
 
 An attribute on an element. `On(event, handler)` runs `handler` on the DOM event
 `event`; it stays in the tree, so markup shows nothing of it. `Key(k)` is list
 identity for the keyed differ and renders as `data-key="k"`.
 
+## TrustedMarkup
+
+```vyrn
+type TrustedMarkup = { value: String }
+```
+
 ## Markup
 
 ```vyrn
-type Markup = enum { TrustedMarkup(String) }
+type Markup = TrustedMarkup
 ```
 
 Markup the program vouches for. `Raw` and `v-html` take only this, so no
@@ -39,10 +75,34 @@ hatch: write it only for markup the program owns, never for text from input.
 `fromJson` also builds one, so decode a `Markup` only from the program's own
 output.
 
+## Empty
+
+```vyrn
+type Empty = {  }
+```
+
+## Text
+
+```vyrn
+type Text = { value: String }
+```
+
+## Raw
+
+```vyrn
+type Raw = { value: Markup }
+```
+
+## El
+
+```vyrn
+type El = { tag: String, attrs: Array<Attr>, kids: Array<Html> }
+```
+
 ## Html
 
 ```vyrn
-type Html = enum { Empty, Text(String), Raw(Markup), El(String, Array<Attr>, Array<Html>) }
+type Html = Empty | Text | Raw | El
 ```
 
 A node in the view tree. `Text` is always escaped; `Raw` is never escaped.

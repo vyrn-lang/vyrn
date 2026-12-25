@@ -1,2 +1,6 @@
+type Nothing = {}
+
+type Just = { value: String }
+
 // A nullary constructor is a value with no owner, not a name to consume twice.
-type Maybe = enum { Nothing, Just(String) } fn takeM(m: consume Maybe) -> Int64 { return 0 } fn main() -> Int64 { let a = takeM(Nothing) let b = takeM(Nothing) return a + b }
+type Maybe = Nothing | Just fn takeM(m: consume Maybe) -> Int64 { return 0 } fn main() -> Int64 { let a = takeM(Nothing) let b = takeM(Nothing) return a + b }

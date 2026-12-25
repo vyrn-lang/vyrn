@@ -13,6 +13,7 @@
 //! image ([`PROVE`]) already holds is read from it: the kernel decides that
 //! the program's source is definitionally the image's.
 
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use vyrn_frontend::ast::{self, BinOp, Expr, Function, Program, Stmt, Type};
@@ -69,6 +70,28 @@ const ROOT: &str = "root";
 /// program would name std's declarations.
 const LOCAL: &str = "local";
 
+/// The type declarations of `program` as the logic reads them: a union of
+/// records is its sum, and a member's record the case, in the order the
+/// declaration writes them, so `Zero | Succ` is the inductive with `Zero`
+/// first.
+fn summed(program: &Program) -> Vec<Cow<'_, ast::TypeDecl>> {
+    let index = vyrn_frontend::types::decl_index(&program.type_decls);
+    let sum = |d: &ast::TypeDecl| {
+        let ms = vyrn_frontend::types::written_cases(&d.base, &index)?;
+        Some(ast::TypeDecl {
+            base: vyrn_frontend::types::sum_of_cases(&ms, &index),
+            is_enum: true,
+            ..d.clone()
+        })
+    };
+    (program.type_decls.iter())
+        .map(|d| match d.base {
+            Type::Union(_) => sum(d).map_or(Cow::Borrowed(d), Cow::Owned),
+            _ => Cow::Borrowed(d),
+        })
+        .collect()
+}
+
 /// Every theorem of `program` its tactics do not prove, as a refusal at the
 /// theorem's name, and where `traced`, the goals at each tactic and arm.
 ///
@@ -81,20 +104,7 @@ pub fn check(program: &Program, traced: bool) -> (Vec<Diagnostic>, Vec<TacticGoa
     if program.theorems.is_empty() && ruled.is_empty() {
         return Default::default();
     }
-    // The logic reads a union of records as its sum, and a member's record as
-    // the case. A program that declares none is read as it is.
-    let written = |d: &ast::TypeDecl| matches!(d.base, ast::Type::Union(_));
-    let summed = (program.type_decls.iter().any(written)).then(|| {
-        let map = vyrn_frontend::types::decl_map(program);
-        let union = |d: &&ast::TypeDecl| vyrn_frontend::types::cases(&d.base, &map).is_some();
-        let mut summed = program.clone();
-        for d in summed.type_decls.iter_mut().filter(|d| union(&&**d)) {
-            d.base = vyrn_frontend::types::resolve(&d.base, &map);
-            d.is_enum = true;
-        }
-        summed
-    });
-    let program = summed.as_ref().unwrap_or(program);
+    let decls = summed(program);
     let _p = vyrn_frontend::prof::phase("theorems");
     let memo = traced
         .then(|| movecheck::Judgments::open(program))
@@ -114,7 +124,7 @@ pub fn check(program: &Program, traced: bool) -> (Vec<Diagnostic>, Vec<TacticGoa
     let mut e = None;
     let (mut diags, mut goals, mut kept) = (Vec::new(), Vec::new(), HashMap::new());
     for f in ruled {
-        let e = e.get_or_insert_with(|| Elab::new(program, PROVE));
+        let e = e.get_or_insert_with(|| Elab::new(program, &decls, PROVE));
         if let Err(why) = e.func(f) {
             let rule = vyrn_frontend::rule!(PropByRules, name = f.name, why);
             let end = f.col + f.name.as_str().len();
@@ -127,7 +137,7 @@ pub fn check(program: &Program, traced: bool) -> (Vec<Diagnostic>, Vec<TacticGoa
         let proved = match served[i].take() {
             Some(p) => p.moved(by),
             None => {
-                let e = e.get_or_insert_with(|| Elab::new(program, PROVE));
+                let e = e.get_or_insert_with(|| Elab::new(program, &decls, PROVE));
                 let mut goals = Vec::new();
                 let refusal = e.judge(t, traced, &mut goals);
                 movecheck::Proved { refusal, goals }
@@ -188,11 +198,14 @@ pub fn notes(program: &Program, refused: &[Diagnostic]) -> Vec<TheoremNote> {
 ///
 /// The refusal of `t` where its tactics do not prove it.
 pub fn axioms(program: &Program, t: &ast::Theorem) -> Result<Vec<String>, Diagnostic> {
-    let mut e = Elab::new(program, PROOFS);
+    let own = |of: &ast::Theorem| std::ptr::eq(of, t);
+    let last = program.theorems.iter().position(own);
+    let decls = summed(program);
+    let mut e = Elab::new(program, &decls, PROOFS);
     // The theorems before `t` are those it may cite.
-    for before in &program.theorems {
+    for (i, before) in program.theorems.iter().enumerate() {
         let refused = e.judge(before, false, &mut Vec::new());
-        if std::ptr::eq(before, t) {
+        if Some(i) == last {
             refused.map_or(Ok(()), Err)?;
             break;
         }
@@ -248,7 +261,8 @@ pub fn export(
     program: &Program,
     out: &mut impl std::io::Write,
 ) -> Result<vyrn_logic::export::Written, String> {
-    let mut e = Elab::new(program, PROOFS);
+    let decls = summed(program);
+    let mut e = Elab::new(program, &decls, PROOFS);
     for t in &program.theorems {
         if let Some(refusal) = e.judge(t, false, &mut Vec::new()) {
             return Err(refusal.message);
@@ -279,7 +293,8 @@ pub fn library(program: &Program, path: &str) -> Result<vyrn_logic::Env, String>
 ///
 /// The refusal of the first theorem its tactics do not prove.
 pub fn library_laws(program: &Program, path: &str) -> Result<(vyrn_logic::Env, String), String> {
-    let mut e = Elab::new(program, PROOFS);
+    let decls = summed(program);
+    let mut e = Elab::new(program, &decls, PROOFS);
     e.root = path.into();
     e.env = ground(path, PROOFS);
     for t in &program.theorems {
@@ -405,6 +420,8 @@ const COMPARED: usize = 1 << 10;
 
 struct Elab<'a> {
     program: &'a Program,
+    /// The program's type declarations ([`summed`]).
+    decls: &'a [Cow<'a, ast::TypeDecl>],
     env: Env,
     /// Each logic function elaborated, by its linked name.
     fns: HashMap<String, Sig>,
@@ -532,7 +549,7 @@ struct Opened {
 
 impl<'a> Elab<'a> {
     /// An elaboration of `program`'s theorems over std/logic's export.
-    fn new(program: &'a Program, held: &[u8]) -> Elab<'a> {
+    fn new(program: &'a Program, decls: &'a [Cow<'a, ast::TypeDecl>], held: &[u8]) -> Elab<'a> {
         // A std module checked on its own is named by its std path, as when
         // a program imports it: std/logic's `Nat` is `std.logic.Nat`.
         // The loader's std root holds the std/logic it linked, which the
@@ -555,6 +572,7 @@ impl<'a> Elab<'a> {
             };
         Elab {
             program,
+            decls,
             env: ground(&root, held),
             fns: HashMap::new(),
             types: HashMap::new(),
@@ -2613,7 +2631,7 @@ impl<'a> Elab<'a> {
     /// name ([`Elab::named`]), a variant ([`Elab::with_variant`]) or its
     /// shape, so a compile parses its home only when a theorem reads it.
     fn decls(&self) -> impl Iterator<Item = &'a ast::TypeDecl> {
-        self.program.type_decls.iter()
+        self.decls.iter().map(|d| &**d)
     }
 
     /// The kernel name of the program's declaration `d`: its module's path
@@ -2753,7 +2771,7 @@ impl<'a> Elab<'a> {
                 (Type::Record(_), Type::Record(_)) => true,
                 _ => false,
             };
-            if shaped && d.predicate.is_none() && unify(&d.base, t, &ps, &mut args) {
+            if shaped && d.predicate.is_none() && unify(&ordered(&d.base, t), t, &ps, &mut args) {
                 if let Some(args) = args.into_iter().collect::<Option<Vec<Type>>>() {
                     found.push((d, args));
                 }
@@ -4263,8 +4281,7 @@ impl<'a> Elab<'a> {
             return None;
         };
         let local = scope.locals.iter().any(|(n, _)| n == name);
-        let mut types = self.program.type_decls.iter();
-        (!local && types.any(|d| d.name == *name)).then_some(name)
+        (!local && self.decls().any(|d| d.name == *name)).then_some(name)
     }
 
     /// The member `name`, which takes no receiver, of the type or type
@@ -4357,6 +4374,25 @@ impl<'a> Elab<'a> {
         let key = self.types.get(&n)?;
         let own = format!("{}.{key}", vyrn_logic::BUILTINS);
         (self.env.store.name(&own) == n).then(|| key.clone())
+    }
+}
+
+/// The enum `base` with its variants in the order of `t`'s, where both have the
+/// same names: a resolved union lists its members by name, its declaration as
+/// they are written.
+fn ordered<'t>(base: &'t Type, t: &Type) -> Cow<'t, Type> {
+    let (Type::Enum(vs), Type::Enum(of)) = (base, t) else {
+        return Cow::Borrowed(base);
+    };
+    if vs.len() != of.len() || vs.iter().zip(of).all(|(v, o)| v.name == o.name) {
+        return Cow::Borrowed(base);
+    }
+    let found = of
+        .iter()
+        .map(|o| vs.iter().find(|v| v.name == o.name).cloned());
+    match found.collect() {
+        Some(vs) => Cow::Owned(Type::Enum(vs)),
+        None => Cow::Borrowed(base),
     }
 }
 

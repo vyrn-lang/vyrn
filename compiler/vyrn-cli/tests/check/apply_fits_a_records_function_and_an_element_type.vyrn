@@ -2,7 +2,7 @@
 // states with a lambda already applied, and a theorem over any element type
 // whose type only a premise fixes.
 
-import { Nat, Int, List } from "std/logic"
+import { Nat, Int, List, Zero, Succ } from "std/logic"
 import { Ordered } from "std/arith"
 import { lengthOf } from "std/seqmodel"
 
@@ -37,7 +37,11 @@ theorem sameIs(n: Nat) where same(n) == n {
     }
 }
 
-type Way = enum { Go(Nat), Stay }
+type Go = { value: Nat }
+
+type Stay = {}
+
+type Way = Go | Stay
 
 fn through(w: Way, f: fn(Nat) -> Nat) -> Nat {
     return match w {

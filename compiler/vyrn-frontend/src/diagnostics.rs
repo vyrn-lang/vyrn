@@ -121,6 +121,20 @@ impl Diagnostic {
         }
     }
 
+    /// Where the rule names two types and they are cases of one union
+    /// ([`crate::types::other_case`]), adds the fix that names the union.
+    /// [`Diagnostic::speak`] spells it.
+    pub fn name_union(&mut self, decls: &Vec<crate::ast::TypeDecl>) {
+        let types = self.rule.as_ref().map(Rule::types).unwrap_or_default();
+        let [a, b] = types[..] else {
+            return;
+        };
+        if let Some(u) = crate::types::other_case(a, b, decls) {
+            let union = crate::rules::DeclName(&u.name);
+            (self.more).push(crate::rules::rule!(OtherCase, union, a, b));
+        }
+    }
+
     /// Renders the rule's sentence again, as `spellings` spell it in the
     /// diagnostic's module. A diagnostic without a rule keeps its message.
     pub fn speak(&mut self, spellings: &crate::ast::Spellings) {

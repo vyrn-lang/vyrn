@@ -1,5 +1,5 @@
 import { print } from "std/io"
-import { Attr, attr } from "std/html"
+import { Attr, attr, Key } from "std/html"
 type Item = { name: String }
 fn items() -> Array<Item> { return [Item { name: "a" }, Item { name: "bc" }] }
 fn shown(a: Attr) -> String {
