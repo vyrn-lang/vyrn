@@ -558,6 +558,12 @@ impl Summaries {
             .collect()
     }
 
+    /// Whether the body of `f` rests on a fact its callers prove
+    /// ([`Summary::pre`]), so no caller outside the program may enter it.
+    pub fn requires(&self, f: FnId) -> bool {
+        (self.at.get(&f)).is_some_and(|i| !self.values[*i].pre.is_empty())
+    }
+
     /// The facts every return of each body proves ([`Summary::post`]) and
     /// those every return of a value at least zero proves
     /// ([`Summary::when`]), each naming only values and lengths of

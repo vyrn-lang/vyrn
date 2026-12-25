@@ -20,7 +20,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use vyrn_frontend::ast::{BinOp, FnId, Program, Type, UnOp};
+use vyrn_frontend::ast::{BinOp, FnId, Function, Program, Type, UnOp};
 use vyrn_frontend::core::{Arg, Body, Callee, Lit, Name, Op, Place, Rhs, St, Val};
 use vyrn_frontend::validate;
 use vyrn_lower::verdict::{self, Erased};
@@ -58,10 +58,19 @@ pub fn compile(program: &Program, world: &World) -> Result<Module, String> {
         if body.name.contains("@lambda") || !kernels.contains(&source) {
             continue;
         }
-        let name = program.functions[source.index()].name.to_string();
+        let f = &program.functions[source.index()];
+        // The predicate of a type's `where` clause is a function no source declares.
+        if f.line == 0 {
+            continue;
+        }
+        let name = f.name.to_string();
         // A refused kernel leaves nothing behind.
         let before = m.out.clone();
-        match m.entry(&name, body) {
+        let entered = match m.precondition(f, body) {
+            Some(why) => Err(why),
+            None => m.entry(&name, body),
+        };
+        match entered {
             Ok(()) => entries.push(name),
             Err(why) => {
                 m.out = before;
@@ -456,6 +465,42 @@ impl<'p> Emitter<'p> {
         let id = body.id.ok_or("a frame with no row")?;
         let ty = verdict::result(self.program, self.world, id).ok_or("a result with no type")?;
         self.scalar(&ty)
+    }
+
+    /// What `body` assumes of its arguments, which a caller proves or a check row at the call
+    /// holds. A host does neither, so an index the assumption proves would leave its buffer.
+    fn precondition(&self, f: &Function, body: &Body) -> Option<String> {
+        for (p, n) in f.params.iter().zip(&body.params) {
+            if p.clause.is_some() {
+                let name = &p.name;
+                return Some(format!(
+                    "a host does not check the `where` clause of `{name}`"
+                ));
+            }
+            if let Some(ty) = self.refined(&body.names[n.index()].ty) {
+                let name = &p.name;
+                return Some(format!(
+                    "a host does not check the `where` clause of `{ty}`, which `{name}` holds"
+                ));
+            }
+        }
+        let inferred = |id| self.world.summaries().requires(id);
+        (!body.assumes.is_empty() || body.id.is_some_and(inferred)).then(|| {
+            "it relies on what each of its callers proves, and a host proves nothing".into()
+        })
+    }
+
+    /// The type with a `where` clause that `ty` or its element is.
+    fn refined<'t>(&'t self, mut ty: &'t Type) -> Option<&'t str> {
+        let types = self.world.ownership.proto.types();
+        while let Type::Named(n) = ty {
+            let d = types.get(n.as_str())?;
+            if d.predicate.is_some() {
+                return Some(n.as_str());
+            }
+            ty = &d.base;
+        }
+        self.refined(ty.elem()?)
     }
 
     /// The entry point `name`, which runs `body` once per lane.

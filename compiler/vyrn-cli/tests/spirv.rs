@@ -307,6 +307,54 @@ fn each_kernel_gives_on_every_device_what_the_cpu_gives() {
     assert!(ran > 0, "no Vulkan device ran the kernels");
 }
 
+/// A host passes any value, so a kernel that assumes one of its arguments is only a callee.
+#[test]
+fn a_kernel_with_a_precondition_has_no_entry_point() {
+    let src = "type Small = Int64 where value >= 0 && value < 4
+
+fn typed(xs: read Array<Int64>, i: Small) -> Int64 {
+    return if xs.length == 4 { xs[i] } else { 0 }
+}
+
+fn held(xs: read Array<Small>, i: Int64) -> Int64 {
+    return i + xs.length
+}
+
+fn clause(xs: read Array<Int64>, i: Int64 where value >= 0 && value < xs.length) -> Int64 {
+    return xs[i]
+}
+
+fn shown(xs: read Array<Int64>, i: Int64) -> Int64 {
+    return xs[i]
+}
+
+fn caller(xs: read Array<Int64>, i: Int64) -> Int64 {
+    return if i >= 0 && i < xs.length { shown(xs, i) + clause(xs, i) } else { 0 }
+}
+
+fn main() -> Int64 {
+    return caller([1], 0) + typed([1], 0) + held([1], 0)
+}
+";
+    let (_, out) = build(&scratch("spirv-precondition"), src);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{err}");
+    let small = "a host does not check the `where` clause of `Small`, which";
+    for note in [
+        format!("`typed` has no entry point: {small} `i` holds"),
+        format!("`held` has no entry point: {small} `xs` holds"),
+        "`clause` has no entry point: a host does not check the `where` clause of `i`".into(),
+        "`shown` has no entry point: it relies on what each of its callers proves".into(),
+    ] {
+        assert!(
+            err.contains(&format!("note: kernel {note}")),
+            "{note}: {err}"
+        );
+    }
+    let said = err.to_string() + &String::from_utf8_lossy(&out.stdout);
+    assert!(said.trim_end().ends_with(": caller"), "{said}");
+}
+
 #[test]
 fn a_kernel_with_no_lane_is_named_and_a_file_with_none_is_refused() {
     let dir = scratch("spirv-refused");

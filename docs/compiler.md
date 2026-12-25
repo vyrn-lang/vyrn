@@ -870,6 +870,12 @@ descriptor set 0:
 | 1 | the results, laid out as an `Array` of the result type |
 | 2 and up | each `read` array's elements, in parameter order |
 
+A host proves nothing of what it passes, so a kernel that assumes a fact of its
+arguments has no entry point and runs only as a callee: one with a `where`
+clause on a parameter or on a parameter's type, and a private one whose
+callers all prove a fact its body rests on. The build names each and the
+reason. A `where` clause's own predicate is no entry point either.
+
 A group is 64 lanes, and a lane past the number of lanes stores nothing. A
 callee is one SPIR-V function per set of arrays it reads, because a buffer is
 no value a function takes. The device needs `shaderInt64`,
