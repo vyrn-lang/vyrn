@@ -514,10 +514,11 @@ rules! {
         "`@{name}` is declared here or by the language: an annotation names an imported record type";
     AnnotationArgs { name } "`@{name}` is a record type: write its fields as `@{name} {{ .. }}`";
     AnnotationFieldType { name, field, ty }
-        "`{name}` cannot be an annotation: its field `{field}` is `{ty}`, and an \
-        annotation's fields are `Int64`, `String` or `Bool`";
+        "`{name}` cannot be an annotation: its field `{field}` holds `{ty}`, which has no JSON form, \
+        and a generator reads an annotation by `fromJson`";
     AnnotationNotConstant { name, field }
-        "field `{field}` of `@{name}` is no constant: an annotation holds literals";
+        "field `{field}` of `@{name}` is no constant: an annotation holds literals, and options, \
+        variants, arrays, maps and records of them";
     AnnotationMember { name, member, decl }
         "`@{name}` sits on `{member}`, which is no field or variant of `{decl}`";
     AnnotationGenOnMember { name }

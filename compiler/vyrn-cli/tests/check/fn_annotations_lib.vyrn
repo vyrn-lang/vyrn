@@ -1,6 +1,11 @@
 /// Read off a module's exported functions and types by [`list`].
 export type Mark = { export text: String }
 
+/// A record of nested constants.
+export type Notes = { export texts: Array<String>, export level: Option<Level> }
+
+export type Level = Int64 where value > 0
+
 /// Reads `@Mark`, and writes nothing.
 export gen fn list(path: String) -> Code {
     let iface = moduleInterface(path)

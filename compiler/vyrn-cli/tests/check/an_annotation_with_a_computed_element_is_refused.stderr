@@ -1,0 +1,2 @@
+an_annotation_with_a_computed_element_is_refused.vyrn:7:0: field `texts` of `@Notes` is no constant: an annotation holds literals, and options, variants, arrays, maps and records of them
+an_annotation_with_a_computed_element_is_refused.vyrn:12:31: 0 does not satisfy `Level` (predicate `where value > 0` is false)

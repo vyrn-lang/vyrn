@@ -4577,10 +4577,17 @@ fn annotate(
     // modules declare reads the first; a resolver per import scope if one
     // generator ever reads a second.
     let mut types: HashMap<String, TypeDecl> = HashMap::new();
-    let all =
-        (program.type_decls.iter()).chain(w.modules.iter().flat_map(|m| &m.program.type_decls));
-    for t in all {
-        types.entry(t.name.clone()).or_insert_with(|| t.clone());
+    let loaded = w.modules.iter().map(|m| &m.program);
+    for p in std::iter::once(&*program).chain(loaded) {
+        for t in &p.type_decls {
+            types.entry(t.name.clone()).or_insert_with(|| {
+                let mut t = t.clone();
+                for a in &mut t.annotations {
+                    body_expr_mut(&mut a.expr, &HashSet::new(), &mut Declared(&p.imports));
+                }
+                t
+            });
+        }
     }
     let std_root = opts.std_root.as_deref();
     let mut specifiers: HashMap<Option<Name>, String> = HashMap::new();
@@ -4595,7 +4602,7 @@ fn annotate(
     let mut written: Vec<(String, usize)> =
         (decls(program).map(|d| (d.name.to_string(), d.line))).collect();
     for (ti, ai, name, consts) in runs {
-        let t = &program.type_decls[ti];
+        let t = &types[&program.type_decls[ti].name];
         let a = &t.annotations[ai];
         let g = a.generator.as_ref().expect("the pass above resolved it");
         let (code, iface) = crate::schema_reflect::annotated_lit(t, &types, &specifiers, &origins);
@@ -4686,6 +4693,53 @@ fn annotate(
         out.joins = Some(key.to_string());
     }
     Ok(())
+}
+
+/// Spells each name an unlinked module's imports bind as its own module
+/// declares it: `O` of `import { Opt as O }`, and `ns.Opt`.
+struct Declared<'a>(&'a [ImportDecl]);
+
+impl Declared<'_> {
+    fn is_ns(&self, e: &Expr) -> bool {
+        matches!(e, Expr::Var { name, .. }
+            if self.0.iter().any(|i| i.namespace.as_deref() == Some(name)))
+    }
+
+    fn own(&self, name: &mut String) {
+        if let Some((ns, n)) = name.split_once('.') {
+            if self.0.iter().any(|i| i.namespace.as_deref() == Some(ns)) {
+                *name = n.to_string();
+                return;
+            }
+        }
+        let bound = self.0.iter().flat_map(|i| &i.names);
+        if let Some(n) = bound.into_iter().find(|n| n.local() == *name) {
+            name.clone_from(&n.original);
+        }
+    }
+}
+
+impl BodyVisitMut for Declared<'_> {
+    fn expr(&mut self, e: &mut Expr, _: &HashSet<String>) -> bool {
+        match e {
+            Expr::Field {
+                expr, field, line, ..
+            } if self.is_ns(expr) => *e = Expr::var(std::mem::take(field), *line),
+            Expr::Call {
+                name, args, form, ..
+            } => {
+                if *form == CallForm::Method && args.first().is_some_and(|a| self.is_ns(a)) {
+                    args.remove(0);
+                    *form = CallForm::Plain;
+                } else {
+                    self.own(name);
+                }
+            }
+            Expr::Var { name, .. } | Expr::StructLit { name, .. } => self.own(name),
+            _ => {}
+        }
+        true
+    }
 }
 
 /// [`load_modules`]'s walk, which enters one module and what it imports.

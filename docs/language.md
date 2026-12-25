@@ -82,9 +82,9 @@ export fn findUsers(@Query { name: "q" } text: String) -> Array<String> {
 }
 ```
 
-- `Name` is an imported record type whose fields are `Int64`, `String` or `Bool`, or `ns.Name` through a namespace import. Every field of the literal is a constant.
+- `Name` is an imported record type whose fields have a JSON form ([Input and output](#input-and-output)), or `ns.Name` through a namespace import. Every field of the literal is a constant: a literal, or an option, a variant, an array, a map or a record of constants. A constant a refinement type rejects is refused where it is written.
 - An annotation never changes the declaration it sits on, and no judgment of the program reads it.
-- Reflection carries it: `TypeInfo.annotations` and `FnInfo.annotations` list each one as an `AnnotationInfo`, with its declaration's written name and the import specifier of that declaration's module, the field, variant or parameter it sits on (`""` for the declaration), its fields as `Value`s and the `Origin` of its `@`.
+- Reflection carries it: `TypeInfo.annotations` and `FnInfo.annotations` list each one as an `AnnotationInfo`, with its declaration's written name and the import specifier of that declaration's module, the field, variant or parameter it sits on (`""` for the declaration), its value as JSON and the `Origin` of its `@`. A generator gets the record back typed: `fromJson<Route>(a.value)`.
 - It needs a reader, because a mark nothing reads does nothing. The module that declares `Name` reads it in one of two ways: a generator annotation of that module sits on the same type, or the module exports a `gen fn` and reflects a module with `moduleInterface` or `moduleCode`. A reflection lists a module's exports, so the second way reads no annotation on a private declaration. Any other annotation is refused.
 - An annotation on a protocol, an impl, a method, a theorem, a statement or a field of an anonymous record is refused.
 

@@ -323,10 +323,8 @@ fn cliWant(named: String, base: String, bounds: String) -> String {
 gen fn cliOptShort(t: TypeInfo, field: String) -> Option<String> {
     for a in t.annotations {
         if a.member == field && a.name == "Opt" && a.module == "std/cli" {
-            for f in a.fields {
-                if let StrVal(s) = f.value {
-                    return Some(s.copy())
-                }
+            if let Valid(opt) = fromJson<Opt>(a.value) {
+                return Some(opt.short.copy())
             }
         }
     }

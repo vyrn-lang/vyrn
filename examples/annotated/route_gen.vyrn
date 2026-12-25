@@ -1,27 +1,67 @@
 import { join } from "std/code"
 
-/// The path and the method a function answers.
-export type Route = { export path: String, export method: String }
+export type Method = enum { Get, Post, Delete }
+
+export type Access = enum { Anyone, Role(String) }
+
+/// The path and the method a function answers, and who may call it.
+export type Route = {
+    export path: String,
+    export method: Method,
+    export access: Access,
+    export tags: Array<String>,
+}
 
 /// A parameter the caller passes in the query string.
-export type Query = { export name: String }
+export type Query = { export name: String, export fallback: Option<Int64> }
+
+/// `route` as one line of the table.
+fn describe(route: Route) -> String {
+    let method = match route.method {
+        Get => "GET",
+        Post => "POST",
+        Delete => "DELETE",
+    }
+    let access = match route.access {
+        Anyone => "",
+        Role(name) => " for " + name,
+    }
+    let mut text = method + " " + route.path + access
+    for tag in route.tags {
+        text = text + " #" + tag
+    }
+    return text
+}
+
+/// `query` as the table writes it: `?max=20`.
+fn shown(query: Query) -> String {
+    return match query.fallback {
+        Some(n) => " ?\{query.name}=\{n}",
+        None => " ?" + query.name,
+    }
+}
 
 /// Writes `routes() -> Array<String>`: a line for each function of the module
 /// at `path` that carries `@Route`.
 export gen fn routeTable(path: String) -> Code {
     let mut lines: Array<Code> = []
     for f in moduleInterface(path).functions {
-        let mut line = ""
+        let mut route = ""
+        let mut queries = ""
         for a in f.annotations {
-            for x in a.fields {
-                if let StrVal(text) = x.value {
-                    let on = if a.member == "" { x.name } else { a.member }
-                    line = line + "\{on}=\{text} "
+            if a.name == "Route" {
+                if let Valid(r) = fromJson<Route>(a.value) {
+                    route = describe(r)
+                }
+            }
+            if a.name == "Query" {
+                if let Valid(q) = fromJson<Query>(a.value) {
+                    queries = queries + shown(q)
                 }
             }
         }
-        if line != "" {
-            let text = line + "-> " + f.name
+        if route != "" {
+            let text = route + queries + " -> " + f.name
             lines.push(vyrn"\{text}")
         }
     }

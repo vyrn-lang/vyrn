@@ -1,14 +1,14 @@
-import { Query, Route } from "./route_gen"
+import { Access, Method, Query, Route } from "./route_gen"
 
 /// Lists the users whose name holds `text`.
-@Route { path: "/users", method: "GET" }
-export fn findUsers(@Query { name: "q" } text: String, @Query { name: "max" } limit: Int64) -> Array<String> {
+@Route { path: "/users", method: Get, access: Anyone, tags: ["users", "search"] }
+export fn findUsers(@Query { name: "q", fallback: None } text: String, @Query { name: "max", fallback: Some(20) } limit: Int64) -> Array<String> {
     return []
 }
 
-@Route { path: "/users", method: "POST" }
+@Route { path: "/users", method: Post, access: Role("admin"), tags: [] }
 export mut fn addUser(name: String) -> Int64 {
-    return name.length
+    return name.byteLength
 }
 
 /// No route: the table leaves it out.

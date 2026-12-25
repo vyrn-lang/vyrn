@@ -11,7 +11,7 @@
 //! TypeInfo { name: String, source: String, module: String, schema: Schema, origin: Origin, shape: Array<TypeNode>, annotations: Array<AnnotationInfo> }
 //! TypeNode { kind: String, name: String, spelling: String, args: Array<Int64>, members: Array<TypeMember>, predicate: String }
 //! Origin   { file: String, line: Int64, col: Int64, name: String }
-//! AnnotationInfo { name: String, module: String, member: String, fields: Array<AnnotationField>, origin: Origin }
+//! AnnotationInfo { name: String, module: String, member: String, value: String, origin: Origin }
 //! ```
 //! `ret` and `spelling` are type spellings; `TypeInfo.source` is the canonical
 //! `type` declaration text; `uncodable` and `retUncodable` are
@@ -188,7 +188,15 @@ pub fn module_lit(
         let lit = |a: &Annotation| {
             let name = program.spellings.decls.get(a.name());
             let name = name.map_or(a.name(), |(written, _)| written);
-            annotation_lit(module, a, types.get(a.name()), name, specifiers, origins)
+            annotation_lit(
+                module,
+                a,
+                types.get(a.name()),
+                name,
+                &types,
+                specifiers,
+                origins,
+            )
         };
         anns.iter().map(lit).collect::<Vec<_>>()
     };
@@ -447,6 +455,7 @@ fn annotation_lit(
     a: &Annotation,
     decl: Option<&TypeDecl>,
     name: &str,
+    types: &HashMap<String, TypeDecl>,
     specifiers: &HashMap<Option<Name>, String>,
     origins: &Origins,
 ) -> Expr {
@@ -455,35 +464,33 @@ fn annotation_lit(
         None => decl.map(|d| d.module.clone()),
     };
     let home = home.and_then(|m| specifiers.get(&m)).cloned();
-    let written: Vec<(&str, &Expr)> = match (&a.expr, &a.generator) {
-        (Expr::StructLit { fields, .. }, _) => {
-            fields.iter().map(|(f, e)| (f.as_str(), e)).collect()
+    // `None` is no constant, which the checker or the loader refuses.
+    let value = match &a.generator {
+        None => decl.and_then(|d| crate::codec::constant(&a.expr, &d.base, types)),
+        Some(g) => {
+            let args = match &a.expr {
+                Expr::Call { args, form, .. } => &args[usize::from(*form == CallForm::Method)..],
+                _ => &[],
+            };
+            let pairs = g.params.iter().zip(args).map(|(p, e)| {
+                let c = crate::consteval::eval(e, &HashMap::new())?;
+                let (key, value) = (
+                    crate::consteval::ConstVal::Str(p.clone()),
+                    crate::codec::scalar(&c)?,
+                );
+                Some(format!("{}:{value}", crate::codec::scalar(&key)?))
+            });
+            let pairs: Option<Vec<_>> = pairs.collect();
+            pairs.map(|p| format!("{{{}}}", p.join(",")))
         }
-        (Expr::Call { args, form, .. }, Some(g)) => {
-            let args = &args[usize::from(*form == CallForm::Method)..];
-            g.params.iter().map(String::as_str).zip(args).collect()
-        }
-        _ => Vec::new(),
     };
-    let fields = written.into_iter().filter_map(|(field, e)| {
-        let value = match crate::consteval::eval(e, &HashMap::new())? {
-            crate::consteval::ConstVal::Int(n) => Expr::call("IntVal", vec![Expr::int(n)], 0),
-            crate::consteval::ConstVal::Str(s) => Expr::call("StrVal", vec![Expr::str(s)], 0),
-            crate::consteval::ConstVal::Bool(b) => {
-                Expr::call("BoolVal", vec![Expr::Bool(b, Id::NEW)], 0)
-            }
-            crate::consteval::ConstVal::Float(_) => return None,
-        };
-        let pair = vec![("name", Expr::str(field)), ("value", value)];
-        Some(struct_lit("AnnotationField", pair))
-    });
     struct_lit(
         "AnnotationInfo",
         vec![
             ("name", Expr::str(name)),
             ("module", Expr::str(home.unwrap_or_default())),
             ("member", Expr::str(a.member.clone().unwrap_or_default())),
-            ("fields", array_lit(fields.collect())),
+            ("value", Expr::str(value.unwrap_or_default())),
             ("origin", origins.at(module, name, a.line, a.col)),
         ],
     )
@@ -506,7 +513,7 @@ pub fn annotated_lit(
             .map(|a| {
                 let decl = types.get(a.name());
                 let name = decl.map_or(a.name(), |d| d.name.as_str());
-                annotation_lit(&d.module, a, decl, name, specifiers, origins)
+                annotation_lit(&d.module, a, decl, name, types, specifiers, origins)
             })
             .collect();
         (type_info_lit(d, spec, &shape, anns, types, origins), shape)

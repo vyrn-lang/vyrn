@@ -2852,8 +2852,9 @@ fn resolve_d<'a>(ty: &'a Type, types: &'a dyn Decls, depth: usize) -> Cow<'a, Ty
         // One annotation of a reflected type (`TypeInfo.annotations`). `name` is
         // its declaration as written and `module` the specifier of that
         // declaration's module, as `TypeInfo.module` spells one. `member` is the
-        // field or variant it sits on, `""` for the declaration; `fields` are its
-        // constants by field or parameter name; `origin` is where its `@` is.
+        // field, variant or parameter it sits on, `""` for the declaration;
+        // `value` is its record as JSON, or its arguments by parameter name,
+        // which `fromJson` reads; `origin` is where its `@` is.
         Type::Named(n) if n == "AnnotationInfo" && types.decl(n).is_none() => {
             let field = |name: &str, ty: Type| Field {
                 name: name.to_string(),
@@ -2864,20 +2865,8 @@ fn resolve_d<'a>(ty: &'a Type, types: &'a dyn Decls, depth: usize) -> Cow<'a, Ty
                 field("name", Type::string()),
                 field("module", Type::string()),
                 field("member", Type::string()),
-                field("fields", Type::array(named("AnnotationField"))),
+                field("value", Type::string()),
                 field("origin", named("Origin")),
-            ]))
-        }
-        Type::Named(n) if n == "AnnotationField" && types.decl(n).is_none() => {
-            Owned(Type::Record(vec![
-                Field {
-                    name: "name".to_string(),
-                    ty: Type::string(),
-                },
-                Field {
-                    name: "value".to_string(),
-                    ty: Type::Named("Value".into()),
-                },
             ]))
         }
         Type::Named(n) if n == "Token" && types.decl("Token").is_none() => {

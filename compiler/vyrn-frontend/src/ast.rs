@@ -799,10 +799,7 @@ pub const DEFAULT_LOG_LEVEL: usize = 2;
 /// `vyrnModule` and `vyrnType` answer. A program pays nothing for one it does not name;
 /// `types::record_fields` states the fields.
 pub fn is_gen_record(n: &str) -> bool {
-    matches!(
-        n,
-        "Token" | "VyrnNode" | "AnnotationInfo" | "AnnotationField"
-    )
+    matches!(n, "Token" | "VyrnNode" | "AnnotationInfo")
 }
 
 /// The builtins spelled as ordinary identifiers rather than with an `@` prefix.

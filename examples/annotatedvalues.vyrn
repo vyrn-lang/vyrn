@@ -1,0 +1,12 @@
+// An annotation holds any constant with a JSON form, and its generator gets the
+// record back typed with `fromJson`.
+import { readBack } from "./annotated/values_gen"
+import { seen } from readBack("./annotated/values")
+import { print } from "std/io"
+
+fn main() -> Int64 {
+    for line in seen() {
+        print(line)
+    }
+    return 0
+}

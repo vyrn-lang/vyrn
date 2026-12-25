@@ -3931,8 +3931,8 @@ impl<'a> Checker<'a> {
     }
 
     /// Checks annotation `a` on `on`: it sits on a member `on` declares, and it
-    /// is a literal of constants of an imported record type whose fields are
-    /// `Int64`, `String` or `Bool`, which one of `reflectors` or a generator
+    /// is a literal of constants of an imported record type whose fields have a
+    /// JSON form, which one of `reflectors` or a generator
     /// annotation beside it reads.
     fn check_annotation(
         &self,
@@ -3962,25 +3962,23 @@ impl<'a> Checker<'a> {
         if d.module == *on.module() || d.line == 0 {
             return refuse(rule!(AnnotationLocal, name));
         }
-        if let Some(f) =
-            (fields.iter()).find(|f| !(matches!(f.ty, Type::Int | Type::Bool) || f.ty.is_string()))
-        {
-            return refuse(rule!(AnnotationFieldType, name, field = f.name, ty = f.ty));
+        for f in fields {
+            if let Err(ty) = crate::codec::decodable(&f.ty, self) {
+                return refuse(rule!(AnnotationFieldType, name, field = f.name, ty));
+            }
         }
         match &a.expr {
             Expr::StructLit {
                 fields: written, ..
             } => {
                 self.expr(&a.expr, &Scope::closed(), None, None)?;
-                match written
-                    .iter()
-                    .find(|(_, e)| consteval::eval(e, &HashMap::new()).is_none())
-                {
-                    Some((field, e)) => {
-                        let line = e.line().max(a.line);
-                        return Err(cerr!(line, AnnotationNotConstant, name, field));
-                    }
-                    None => {}
+                let constant = |(n, e): &&(String, Expr)| {
+                    (fields.iter().find(|f| f.name == *n))
+                        .is_some_and(|f| crate::codec::constant(e, &f.ty, self).is_some())
+                };
+                if let Some((field, e)) = written.iter().find(|w| !constant(w)) {
+                    let line = e.line().max(a.line);
+                    return Err(cerr!(line, AnnotationNotConstant, name, field));
                 }
             }
             Expr::Var { .. } => {

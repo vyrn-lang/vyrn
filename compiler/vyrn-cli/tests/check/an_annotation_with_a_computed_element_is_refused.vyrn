@@ -1,0 +1,15 @@
+import { Notes } from "./fn_annotations_lib"
+
+fn made() -> String {
+    return "b"
+}
+
+@Notes { texts: ["a", made()], level: Some(1) }
+export fn f() -> Int64 {
+    return 1
+}
+
+@Notes { texts: ["a"], level: Some(0) }
+export fn g() -> Int64 {
+    return 1
+}
