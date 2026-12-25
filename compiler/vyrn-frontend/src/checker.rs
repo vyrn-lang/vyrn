@@ -5962,7 +5962,7 @@ impl<'a> Checker<'a> {
                     let t = if i == 0 {
                         first.clone()
                     } else {
-                        self.expr(e, scope, (!free).then_some(&elem_ty), fn_ret)?
+                        self.expr(e, scope, Some(&elem_ty), fn_ret)?
                     };
                     if free {
                         elem_ty = self.joined_part(elem_ty, &t, *line);
@@ -6022,7 +6022,7 @@ impl<'a> Checker<'a> {
                     let vt = if i == 0 {
                         first_val.clone()
                     } else {
-                        self.expr(v, scope, (!free).then_some(&val_ty), fn_ret)?
+                        self.expr(v, scope, Some(&val_ty), fn_ret)?
                     };
                     if free {
                         val_ty = self.joined_part(val_ty, &vt, *line);
