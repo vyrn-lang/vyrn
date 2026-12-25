@@ -839,7 +839,12 @@ shows its sentence on hover. `play_tokens` and `play_check` take the tab's kind
 with its text: a `.vyrn`, `.vyx` or `.von` tab is Vyrn, a `.syntax` tab is checked by
 `vyrn_syntax::load` and coloured by `vyrn_syntax::colour` reading it with
 `syntax.syntax`, and a tab of any other kind is neither. Run runs a Vyrn tab only.
-`site/public/play-worker.js` runs the compiled program with `web/wasi-min.js`.
+The module runs off the page's thread. `site/public/play-compiler.js` compiles
+it once per page and shares two workers (`play-worker.js`) between the page's
+editors: one answers the colours and the cursor, one checks and compiles, so a
+slow check delays neither. A call has 15 seconds; past them its worker is ended
+and the next call starts another. `play-runner.js`, a worker per run, runs the
+compiled program with `web/wasi-min.js` and is ended after 5 seconds.
 Every entry point but `play_tokens` also takes the project: the path of the
 tab being read and every tab's text by path, so a relative import or a
 generator's read resolves to a tab, and a missing one reports
