@@ -1,0 +1,41 @@
+kind: pr
+head: fix-joined-borrow-outlives-its-value
+base: main
+title: Refuse a read of a `match` result after the value it came from has ended
+
+What a `match`, a `??` or a destructuring `let` yields is a borrow of the value it reads, and the compiler lost track of that where the arms join.
+
+```vyrn
+fn a(s: consume S) -> String {
+    let r = match s { M(t) => t, Z => "z" }
+    let n = eat(s)
+    return r + n.toString()
+}
+```
+
+On main this program compiles, `eat` frees `s`, and `r` reads the freed text: it prints `1` where the text and `1` were meant.
+
+## What changed
+
+- A borrowed name keeps every place it may read, at a join of arms and around a loop. Before, a join of a borrow with a literal, or of two borrows, kept one or none.
+- The release of a value waits for the last read of anything borrowed out of it.
+- Two refusals name the place to copy (`xs[..].copy()`) where they named the binder.
+- BREAKING CHANGE: a program that reads such a result after its owner was moved, replaced or released is refused, at the write, with the copy that fixes it.
+- The branch contains #531, which is in the merge queue ahead of it, so the pins are written once.
+
+## Numbers
+
+| | before | after |
+|---|---|---|
+| shapes that read freed memory, of the five in the tests | 5 | 0 |
+| compiler allocations, most any checked root moves, before the merge with #531 | | under 0.1% |
+| rows of wasm-sha256.tsv moved / added | | 1 / 1 |
+| `refutablelet.vyrn`, bytes of wasm | 6225 | 6232 |
+
+## Gates
+
+- [x] `cargo fmt --all --check`
+- [x] `cargo build --release -p vyrn-cli`, 0 warnings
+- [x] `cargo nextest run --release --workspace`: 2,086 of 2,093 pass, and the other 7 need `wasm2c`, which the machine lacks
+- [x] the census, canon, verdict, parse, residue and wasm hash suites on the merged tree
+- [ ] corpus diff against main: two moved roots, each named in the fix's commit
