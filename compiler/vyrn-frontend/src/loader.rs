@@ -1101,6 +1101,8 @@ struct Module {
     hash: Option<String>,
     /// [`program_ref_names`] of `program` as loaded, before `link` renames.
     refs: Rc<HashSet<String>>,
+    /// [`Parsed::gen_refs`].
+    gen_refs: Rc<HashSet<String>>,
     /// The parse whose cut bodies ([`Parsed::bodies`]) `program`'s empty and
     /// given ones stand for.
     cut: Option<Rc<Parsed>>,
@@ -2214,6 +2216,7 @@ fn load_modules(
                 injected: None,
                 hash: None,
                 refs: Rc::default(),
+                gen_refs: Rc::default(),
                 cut: None,
                 unclosed: false,
                 joins: None,
@@ -2451,6 +2454,7 @@ fn load_modules(
             injected: None,
             hash: Some(hash),
             refs: parsed.refs.clone(),
+            gen_refs: parsed.gen_refs.clone(),
             cut: cut.then(|| parsed.clone()),
             unclosed: false,
             joins: None,
@@ -2480,6 +2484,17 @@ fn load_modules(
     // initializers are outside it, and may not call user code anyway. Only the
     // modules loaded before this loop mention; an injected one does not.
     let mentioning = w.modules.len();
+    // A `gen fn`'s mention counts where one may run or be checked: in a
+    // generator's own load, and beside a user's `gen fn`, test or bench.
+    let gens = opts.nest.gen.is_some()
+        || (w.modules.iter())
+            .filter(|m| !skims(&m.key, &root_key, opts))
+            .any(|m| {
+                let p = &m.program;
+                p.functions.iter().any(|f| f.is_gen)
+                    || !(p.tests.is_empty() && p.benches.is_empty())
+            });
+    let mentions = |m: &Module, b: &str| m.refs.contains(b) && (gens || !m.gen_refs.contains(b));
     for rt in RT_MODULES {
         let wanted = rt.always
             || rt
@@ -2487,7 +2502,7 @@ fn load_modules(
                 .iter()
                 .copied()
                 .chain(rt.routes().map(|(b, _)| b))
-                .any(|b| w.modules[..mentioning].iter().any(|m| m.refs.contains(b)));
+                .any(|b| w.modules[..mentioning].iter().any(|m| mentions(m, b)));
         // A missing std root is not an error here: whoever needs the runtime
         // refuses at the call.
         let Ok(target) = resolve_spec(rt.spec, &root_key, opts) else {
@@ -2664,6 +2679,10 @@ struct Parsed {
     /// (attribution, panic sites, the dropped `std/result` import) moves a
     /// reference name.
     refs: Rc<HashSet<String>>,
+    /// The names of `refs` that only the bodies of an imported std module's
+    /// `gen fn`s spell. Such a body runs in its generator's own load, so
+    /// elsewhere its mention of a builtin links no runtime module.
+    gen_refs: Rc<HashSet<String>>,
     /// The top-level functions an imported std module's parse cut: `program`
     /// holds an empty block for each, and an [`interface_parse`]'s leaves them
     /// out.
@@ -3485,7 +3504,8 @@ fn module_parse(
     if !errors.is_empty() {
         return Err(in_key(errors));
     }
-    let (bodies, mentions) = match skimmed {
+    let mut gen_refs = HashSet::new();
+    let (bodies, mentions, refs) = match skimmed {
         Some(s) => {
             // A body that may mention a runtime builtin is parsed here, so
             // `refs` holds every mention the scan in [`load_modules`] reads.
@@ -3494,17 +3514,36 @@ fn module_parse(
                 .collect();
             let mentions = Mentions::of(s.idents());
             let bodies = Bodies::of(&program, s, text).map_err(|d| in_key(vec![d]))?;
-            for (f, _) in (program.functions.iter_mut()).zip(rt).filter(|(_, rt)| *rt) {
-                if let Some(r) = bodies.row(f) {
-                    f.body = Body::Written(bodies.parse(&r.cut, &f.type_params).map_err(in_key)?);
+            let fill = |program: &mut Program, gen: bool| -> Result<bool, Vec<Diagnostic>> {
+                let mut any = false;
+                for (f, _) in (program.functions.iter_mut().zip(&rt))
+                    .filter(|(f, rt)| **rt && f.is_gen == gen)
+                {
+                    if let Some(r) = bodies.row(f) {
+                        let body = bodies.parse(&r.cut, &f.type_params).map_err(in_key)?;
+                        f.body = Body::Written(body);
+                        any = true;
+                    }
                 }
-            }
-            (Some(bodies), mentions)
+                Ok(any)
+            };
+            fill(&mut program, false)?;
+            let run = program_ref_names(&program);
+            let refs = match fill(&mut program, true)? {
+                true => {
+                    let all = program_ref_names(&program);
+                    gen_refs = all.difference(&run).cloned().collect();
+                    all
+                }
+                false => run,
+            };
+            (Some(bodies), mentions, refs)
         }
-        None => (None, Mentions::default()),
+        None => (None, Mentions::default(), program_ref_names(&program)),
     };
     let parsed = Parsed {
-        refs: Rc::new(program_ref_names(&program)),
+        refs: Rc::new(refs),
+        gen_refs: Rc::new(gen_refs),
         bodies,
         mentions,
     };
@@ -3557,7 +3596,7 @@ fn skims(key: &str, root_key: &str, opts: &LoadOptions) -> bool {
 }
 
 /// The format word that opens a std module's interface entry.
-const INTERFACE_TAG: &str = "interface16";
+const INTERFACE_TAG: &str = "interface17";
 
 /// `text` with each top-level `test` and `bench` block, its doc lines
 /// included, cut out and its newlines kept. An imported module's parse skips
@@ -3732,6 +3771,7 @@ fn interface_parse(
     }
     let parsed = Parsed {
         refs: Rc::new(interface.refs),
+        gen_refs: Rc::new(interface.gen_refs),
         bodies: Some(Bodies {
             source: text.into(),
             answers: interface.answers,
@@ -3839,6 +3879,8 @@ fn deferred_blocks(program: &Program, b: &Bodies, text: &str) -> Vec<std::ops::R
 /// bodies would add to [`Parsed::refs`] and [`Parsed::mentions`].
 struct Interface {
     refs: HashSet<String>,
+    /// [`Parsed::gen_refs`].
+    gen_refs: HashSet<String>,
     mentions: Mentions,
     /// The method-form names the module answers to ([`Bodies::answers`]),
     /// which its text, cut of its functions, may not declare.
@@ -3954,6 +3996,7 @@ impl Interface {
         let out = cut_tests(out).map_err(|d| in_key(vec![d]))?;
         Ok(Interface {
             refs: (*full.refs).clone(),
+            gen_refs: (*full.gen_refs).clone(),
             mentions: full.mentions.clone(),
             answers: b.answers.clone(),
             stateful,
@@ -3970,7 +4013,7 @@ impl Interface {
         })
     }
 
-    /// The entry as text: the tag line, the counted refs, mentions, answers
+    /// The entry as text: the tag line, the counted refs, gen refs, mentions, answers
     /// and stateful rows, the given bodies' names, the rows and the kept
     /// imports, each after its length in bytes, then the cut text.
     fn render(&self, key: &str) -> String {
@@ -3985,6 +4028,7 @@ impl Interface {
             }
         };
         set(&mut body, &self.refs);
+        set(&mut body, &self.gen_refs);
         body.push_str(&format!("{}\n", self.mentions.iter().count()));
         body.push_str(&self.mentions.0);
         set(&mut body, &self.answers);
@@ -4035,7 +4079,7 @@ impl Interface {
                 })
                 .collect()
         };
-        let refs = names(&mut rest)?;
+        let (refs, gen_refs) = (names(&mut rest)?, names(&mut rest)?);
         let mentions = mentions(&mut rest)?;
         let (answers, stateful) = (names(&mut rest)?, names(&mut rest)?);
         let mut table = || -> Option<&str> {
@@ -4049,6 +4093,7 @@ impl Interface {
         let (deferred, laws) = (table()?, table()?);
         Some(Interface {
             refs,
+            gen_refs,
             mentions,
             answers,
             stateful,
@@ -8591,7 +8636,7 @@ fn link(
         let imports = m.program.imports.iter().flat_map(|imp| &imp.names);
         named.extend(imports.map(|n| n.original.clone()));
     }
-    let generators: HashSet<String> = generator_calls(&modules).map(str::to_string).collect();
+    let generators = generators(&modules);
     // An island type keeps its tag under the name the link gave it.
     let linked = |key: &str, ty: &str| {
         let renamed = spellings
@@ -8940,13 +8985,19 @@ fn mentions_runtime(tokens: &[lexer::Token]) -> bool {
     })
 }
 
-/// Every `gen fn` name an import line of `modules` calls (`from g(..)`). A
-/// generator call names the exported `gen fn` it runs by its declared name.
-fn generator_calls(modules: &[Module]) -> impl Iterator<Item = &str> {
-    (modules.iter().flat_map(|m| &m.program.imports)).filter_map(|imp| match &imp.source {
-        ImportSource::Generator { name, .. } => Some(name.as_str()),
-        ImportSource::Path(_) => None,
-    })
+/// Every name of `modules` that only a generator's own load runs, by its
+/// declared name: each `gen fn` an import line calls (`from g(..)`), and each
+/// exported `gen fn`, which an import may name for an annotation (`@cli`).
+fn generators(modules: &[Module]) -> HashSet<String> {
+    let calls =
+        (modules.iter().flat_map(|m| &m.program.imports)).filter_map(|imp| match &imp.source {
+            ImportSource::Generator { name, .. } => Some(name.as_str()),
+            ImportSource::Path(_) => None,
+        });
+    let own = (modules.iter().flat_map(|m| &m.program.functions))
+        .filter(|f| f.is_gen && f.exported)
+        .map(|f| f.name.as_str());
+    calls.chain(own).map(str::to_string).collect()
 }
 
 /// The rows no spelling reached yet: each name's range of the rows, a module
@@ -9274,7 +9325,7 @@ fn parse_reached(
     resolver: &dyn ModuleResolver,
     read: &mut HashMap<String, Option<String>>,
 ) -> Result<(), Vec<Diagnostic>> {
-    let generators: HashSet<String> = generator_calls(modules).map(str::to_string).collect();
+    let generators = generators(modules);
     // Each module's cut functions, held apart from `modules`, which the end
     // writes.
     let cuts: Vec<Option<Rc<Parsed>>> = modules.iter().map(|m| m.cut.clone()).collect();
@@ -9632,7 +9683,7 @@ fn lazy_modules(modules: &[Module], root_key: &str, opts: &LoadOptions) -> HashS
 /// method call `x.f()` arrives as a call named `f`, and the linked namespace is
 /// flat, so a name reaches the one function it can mean.
 ///
-/// `generators` names each `gen fn` an import line calls ([`generator_calls`]).
+/// `generators` names each `gen fn` an import may name ([`generators`]).
 /// Its import is no root, so a `lazy` one is kept only where a kept body spells
 /// it.
 fn drop_unreached(
