@@ -20,7 +20,7 @@
 /// `GET(pattern, proc)` could not do that: a type parameter cannot name a type to
 /// `fromJson`.
 
-import { Json, JsonField, copyJson, emit } from "std/json"
+import { Json, JsonField, copyJson, emit, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
 import { parseJson } from "std/jsonread"
 import { fieldsOf, hasField } from "std/jsondec"
 import { fnv1a, sha1 } from "std/hash"

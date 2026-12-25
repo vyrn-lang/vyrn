@@ -1,8 +1,18 @@
 import { join } from "std/code"
 
-export type Method = enum { Get, Post, Delete }
+export type Get = {}
 
-export type Access = enum { Anyone, Role(String) }
+export type Post = {}
+
+export type Delete = {}
+
+export type Method = Get | Post | Delete
+
+export type Anyone = {}
+
+export type Role = { export value: String }
+
+export type Access = Anyone | Role
 
 /// The path and the method a function answers, and who may call it.
 export type Route = {

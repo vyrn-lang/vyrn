@@ -5,7 +5,7 @@
 import { client } from "std/rpc"
 import * as api from client("../server/api")
 import { i18n } from "std/i18n"
-import { setLocale, locale, Locale, transKey, t } from i18n("../strings")
+import { setLocale, locale, Locale, En, Uk, transKey, t } from i18n("../strings")
 import { splitTrim } from "../shared/util"
 import { BookView, TagCount } from "../shared/types"
 

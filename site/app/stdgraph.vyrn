@@ -2,7 +2,7 @@ import { moduleDeps } from "./deps"
 import { depUses, depTestUses, depUsedBy, depDepth, depExamples } from moduleDeps("../../std", "../../examples")
 import { apiModules, apiGroups, apiEntries, apiHref } from "./docs"
 import { stripTags, decodeEntities } from "./meta"
-import { Markup } from "std/html"
+import { Markup, TrustedMarkup } from "std/html"
 import { assert, assertEq } from "std/assert"
 
 export type SearchRow = { export name: String, href: String, summary: Markup, count: Int64, export exports: Array<String>, q: String, e: String }

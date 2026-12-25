@@ -1,6 +1,6 @@
 // `simp` rewrites the condition of an `if` with the rest of it: the Bool that
 // decides it is a value like another.
-import { Nat, List } from "std/logic"
+import { Nat, List, Zero, Succ, Nil, Cons } from "std/logic"
 
 fn pick(a: Nat, b: Nat) -> Nat { return if a == b { a } else { b } }
 

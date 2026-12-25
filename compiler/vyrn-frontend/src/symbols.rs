@@ -4839,7 +4839,7 @@ mod tests {
     /// A proposition reads as its declaration, each rule with its whole claim.
     #[test]
     fn a_proposition_shows_its_rules() {
-        let src = "import { Nat } from \"std/logic\"\n\
+        let src = "import { Nat, Zero, Succ } from \"std/logic\"\n\
                    /// what it says\n\
                    export type R(a: Nat, b: Nat) -> Prop = enum {\n\
                    Here(n: Nat) where R(n, n),\n\

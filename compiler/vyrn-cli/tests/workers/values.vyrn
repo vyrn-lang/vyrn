@@ -1,12 +1,20 @@
 import { print } from "std/io"
 import { parMap } from "std/par"
-type E = enum { A(String), B(Array<Int64>), C(Option<Array<String>>), D }
+type A = { value: String }
+
+type B = { value: Array<Int64> }
+
+type C = { value: Option<Array<String>> }
+
+type D = {}
+
+type E = A | B | C | D
 type P = { name: String, tags: Map<String, Array<Int64>>, e: E, g: fn(Int64) -> Int64 }
 fn mk(i: Int64) -> P {
     let mut m: Map<String, Array<Int64>> = [:]
     m["k\{i}"] = [i, i + 1]
     m["z"] = []
-    let mut e = A("x\{i}")
+    let mut e: E = A("x\{i}")
     if i % 4 == 1 { e = B([i]) }
     if i % 4 == 2 { e = C(Some(["q", "r\{i}"])) }
     if i % 4 == 3 { e = D }

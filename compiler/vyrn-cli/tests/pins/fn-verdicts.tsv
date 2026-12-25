@@ -152,7 +152,7 @@ examples/bitcount.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/bits.vyrn	dynamicWidth	yes	yes, emulated Int64
 examples/bits.vyrn	main	no, it keeps a shift check	no, its effect set is write-output
 examples/blockarms.vyrn	toss	yes	no, `s` is Shape, not an integer, Float32, Bool or a read array of one
-examples/blockarms.vyrn	maybe	yes	no, the value of line 21 is Option<Int64>, not an integer, Float32, Bool or a read array of one
+examples/blockarms.vyrn	maybe	yes	no, the value of line 23 is Option<Int64>, not an integer, Float32, Bool or a read array of one
 examples/blockarms.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/blockvalarm.vyrn		does not check	does not check
 examples/borrow_from_a_join.vyrn	twice	yes	no, its effect set is alloc
@@ -867,7 +867,7 @@ examples/lib/serve.vyrn	where$pPort	yes	yes, emulated Int64
 examples/lib/serve.vyrn	where$cPort	no, it calls `panic`	no, its effect set is trap
 examples/lib/serve.vyrn	where$pRoot	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
 examples/lib/serve.vyrn	where$cRoot	no, it calls `panic`	no, its effect set is trap
-examples/lib/shapes.vyrn	origin	yes	no, the value of line 13 is Point, not an integer, Float32, Bool or a read array of one
+examples/lib/shapes.vyrn	origin	yes	no, the value of line 16 is Point, not an integer, Float32, Bool or a read array of one
 examples/lib/shapes.vyrn	shift	yes	no, `p` is Point, not an integer, Float32, Bool or a read array of one
 examples/lib/shapes.vyrn	colorRank	yes	no, `c` is Color, not an integer, Float32, Bool or a read array of one
 examples/lib/shapes.vyrn	describe	yes	no, the result is String, not an integer, Float32, Bool or a read array of one
@@ -1158,7 +1158,7 @@ examples/option.vyrn	main	yes	no, its effect set is write-output
 examples/option.vyrn	where$pAge	yes	yes, emulated Int64
 examples/option.vyrn	where$cAge	no, it calls `panic`	no, its effect set is trap
 examples/options.vyrn	cells	yes	no, `m` is Mark, not an integer, Float32, Bool or a read array of one
-examples/options.vyrn	indexOf	yes	no, the value of line 29 is Option<Int64>, not an integer, Float32, Bool or a read array of one
+examples/options.vyrn	indexOf	yes	no, the value of line 35 is Option<Int64>, not an integer, Float32, Bool or a read array of one
 examples/options.vyrn	read	yes	no, `at` is Option<Int64>, not an integer, Float32, Bool or a read array of one
 examples/options.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/own_fn_beside_imported_variant.vyrn	JNum	yes	no, its effect set is alloc, write-output
@@ -1332,7 +1332,7 @@ examples/recordorder.vyrn	arrays	yes	no, `xs` is Array<A>, not an integer, Float
 examples/recordorder.vyrn	first	yes	no, `bs` is Array<B>, not an integer, Float32, Bool or a read array of one
 examples/recordorder.vyrn	lookup	yes	no, `m` is Map<String, B>, not an integer, Float32, Bool or a read array of one
 examples/recordorder.vyrn	firstKey	yes	no, its effect set is alloc
-examples/recordorder.vyrn	make	yes	no, the value of line 83 is A, not an integer, Float32, Bool or a read array of one
+examples/recordorder.vyrn	make	yes	no, the value of line 91 is A, not an integer, Float32, Bool or a read array of one
 examples/recordorder.vyrn	callMake	no, it calls a function value	no, it is not trap-free
 examples/recordorder.vyrn	callShow	no, it calls a function value	no, its effect set is alloc, write-output
 examples/recordorder.vyrn	showInt	yes	no, its effect set is alloc, write-output
@@ -1855,11 +1855,13 @@ examples/unionfindtested.vyrn	find	yes	no, `f` is Forest, not an integer, Float3
 examples/unionfindtested.vyrn	union	yes	no, `f` is Forest, not an integer, Float32, Bool or a read array of one
 examples/unionfindtested.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/unionmembers.vyrn	greet	yes	no, its effect set is alloc
+examples/unionmembers.vyrn	slot	yes	no, its effect set is alloc
+examples/unionmembers.vyrn	signed	yes	no, its effect set is alloc
 examples/unionmembers.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/unionmembers.vyrn	Mark.shown	yes	no, its effect set is alloc
 examples/unionmembers.vyrn	Maybe.count	yes	no, `self` is Maybe<Int64>, not an integer, Float32, Bool or a read array of one
 examples/unionmembers.vyrn	Maybe.orElse	yes	no, `self` is Maybe<String>, not an integer, Float32, Bool or a read array of one
-examples/unionmembers.vyrn	weight	yes	no, the value of line 67 is Endian, not an integer, Float32, Bool or a read array of one
+examples/unionmembers.vyrn	weight	yes	no, the value of line 83 is Endian, not an integer, Float32, Bool or a read array of one
 examples/unionmembers.vyrn	width	yes	no, `c` is Codec<Big>, not an integer, Float32, Bool or a read array of one
 examples/unions.vyrn	pick	yes	yes, emulated Int64
 examples/unions.vyrn	widen	yes	yes, emulated Int64
@@ -2398,12 +2400,10 @@ site/guide/capabilities.vyrn	addSeat	yes	no, `t` is Ticket, not an integer, Floa
 site/guide/capabilities.vyrn	redeem	yes	no, `t` is Ticket, not an integer, Float32, Bool or a read array of one
 site/guide/capabilities.vyrn	demo	yes	no, its effect set is alloc
 site/guide/cases.vyrn	next	yes	no, `l` is Light, not an integer, Float32, Bool or a read array of one
-site/guide/cases.vyrn	demo	yes	no, the value of line 41 is Light, not an integer, Float32, Bool or a read array of one
+site/guide/cases.vyrn	demo	yes	no, the value of line 44 is Light, not an integer, Float32, Bool or a read array of one
 site/guide/cliargs.vyrn	demo	no, it calls `opt`, which is not trap-free	no, its effect set is alloc, trap
 site/guide/closures.vyrn	makeAdder	yes	no, its effect set is alloc
 site/guide/closures.vyrn	demo	no, it calls a function value	no, its effect set is alloc
-site/guide/enums.vyrn	describeShape	yes	no, its effect set is alloc
-site/guide/enums.vyrn	demo	yes	no, its effect set is alloc
 site/guide/fallible.vyrn	fetch	yes	no, its effect set is alloc
 site/guide/fallible.vyrn	shout	no, it calls `Http.failure`, which is not trap-free	no, its effect set is alloc, trap
 site/guide/fallible.vyrn	describeHttp	yes	no, its effect set is alloc
@@ -2479,6 +2479,8 @@ site/guide/tasks.vyrn	main	no, it calls `fetchPart`, which has no body to judge	
 site/guide/tests.vyrn	clamp	yes	yes, emulated Int64
 site/guide/tests.vyrn	demo	yes	no, its effect set is alloc
 site/guide/text.vyrn	demo	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
+site/guide/unions.vyrn	describeShape	yes	no, its effect set is alloc
+site/guide/unions.vyrn	demo	yes	no, its effect set is alloc
 site/guide/validated.vyrn	admit	yes	no, its effect set is alloc
 site/guide/validated.vyrn	demo	yes	no, its effect set is alloc
 site/guide/validated.vyrn	where$pAge	yes	yes, emulated Int64
@@ -2836,7 +2838,7 @@ std/hints.vyrn	reportText	no, it calls `earned`, which is not trap-free	no, its 
 std/html.vyrn	copyHtmlArray	yes	no, its effect set is alloc
 std/html.vyrn	el	yes	no, its effect set is alloc
 std/html.vyrn	text	yes	no, its effect set is alloc
-std/html.vyrn	empty	yes	no, the value of line 77 is Html, not an integer, Float32, Bool or a read array of one
+std/html.vyrn	empty	yes	no, the value of line 88 is Html, not an integer, Float32, Bool or a read array of one
 std/html.vyrn	cls	yes	no, its effect set is alloc
 std/html.vyrn	attr	yes	no, its effect set is alloc
 std/html.vyrn	on	yes	no, its effect set is alloc
@@ -4047,8 +4049,8 @@ std/ui.vyrn	headTitleOf	yes	no, its effect set is alloc
 std/ui.vyrn	uiDocument	no, it calls `document`, which is not trap-free	no, its effect set is alloc, trap
 std/ui.vyrn	noQuery	yes	no, its effect set is alloc
 std/ui.vyrn	uiNoData	yes	no, the result is Unit, not an integer, Float32, Bool or a read array of one
-std/ui.vyrn	noPaths	yes	no, the value of line 242 is Array<Unit>, not an integer, Float32, Bool or a read array of one
-std/ui.vyrn	uiNoView	yes	no, the value of line 295 is Html, not an integer, Float32, Bool or a read array of one
+std/ui.vyrn	noPaths	yes	no, the value of line 246 is Array<Unit>, not an integer, Float32, Bool or a read array of one
+std/ui.vyrn	uiNoView	yes	no, the value of line 299 is Html, not an integer, Float32, Bool or a read array of one
 std/ui.vyrn	uiNoRespond	yes	no, its effect set is alloc
 std/ui.vyrn	uiAcceptNames	yes	no, its effect set is alloc
 std/ui.vyrn	uiWantsData	yes	no, its effect set is alloc

@@ -46,10 +46,22 @@ fn notFound(message: String) -> PageError
 fn badRequest(message: String) -> PageError
 ```
 
+## Loading
+
+```vyrn
+type Loading = {  }
+```
+
+## Ready
+
+```vyrn
+type Ready = { value: T }
+```
+
 ## PageData
 
 ```vyrn
-type PageData = enum { Loading, Ready(T) }
+type PageData = Loading | Ready<T>
 ```
 
 A lazy page's view data. `Loading` exists only on a client soft

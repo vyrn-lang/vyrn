@@ -1,6 +1,6 @@
 // A recursive call on a field of an inner `match` is no structural recursion
 // on the parameter the outer `match` reads.
-import { Nat } from "std/logic"
+import { Nat, Zero, Succ } from "std/logic"
 
 fn swap(a: Nat, b: Nat) -> Nat {
     return match a {

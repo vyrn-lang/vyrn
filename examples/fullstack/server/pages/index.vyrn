@@ -4,7 +4,7 @@
 /// from `public/`), mounts the client wasm into `#app`, and keeps the two raw-wire
 /// demonstrations (a server-side 422 and the `$schema` registry). The former
 /// `public/index.html` is gone — `/` now falls through `handle` to `route`.
-import { el, text, Html, Attr } from "std/html"
+import { el, text, Html, Attr, Cls, Id, A } from "std/html"
 
 export fn page() -> Html {
     return el("div", [Id("root")], [

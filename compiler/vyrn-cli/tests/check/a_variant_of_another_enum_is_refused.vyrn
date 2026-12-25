@@ -1,5 +1,13 @@
-type Endian = enum { Little, Big }
-type Mode = enum { Fast, Slow }
+type Little = {}
+
+type Big = {}
+
+type Endian = Little | Big
+type Fast = {}
+
+type Slow = {}
+
+type Mode = Fast | Slow
 
 type Codec<E: Endian> = { buf: Array<UInt8> }
 

@@ -13,15 +13,22 @@ import { panic } from "std/assert"
 /// reader of a kind only when a view of it handles that kind.
 export type EventHandler = { export run: fn(Array<String>) }
 
+export type Cls = { export value: String }
+
+export type Id = { export value: String }
+
+export type A = { export name: String, export value: String }
+
+export type On = { export event: String, export handler: EventHandler }
+
+export type Key = { export value: String }
+
 /// An attribute on an element. `On(event, handler)` runs `handler` on the DOM event
 /// `event`; it stays in the tree, so markup shows nothing of it. `Key(k)` is list
 /// identity for the keyed differ and renders as `data-key="k"`.
-export type Attr = enum {
-    Cls(String),
-    Id(String),
-    A(String, String),
-    On(String, EventHandler),
-    Key(String) }
+export type Attr = Cls | Id | A | On | Key
+
+export type TrustedMarkup = { export value: String }
 
 /// Markup the program vouches for. `Raw` and `v-html` take only this, so no
 /// `String` reaches the page unescaped. `toMarkup` renders a tree, and
@@ -29,15 +36,19 @@ export type Attr = enum {
 /// hatch: write it only for markup the program owns, never for text from input.
 /// `fromJson` also builds one, so decode a `Markup` only from the program's own
 /// output.
-export type Markup = enum { TrustedMarkup(String) }
+export type Markup = TrustedMarkup
+
+export type Empty = {}
+
+export type Text = { export value: String }
+
+export type Raw = { export value: Markup }
+
+export type El = { export tag: String, export attrs: Array<Attr>, export kids: Array<Html> }
 
 /// A node in the view tree. `Text` is always escaped; `Raw` is never escaped.
 /// `Empty` renders as nothing.
-export type Html = enum {
-    Empty,
-    Text(String),
-    Raw(Markup),
-    El(String, Array<Attr>, Array<Html>) }
+export type Html = Empty | Text | Raw | El
 
 /// Written out because `Html` reaches itself through `El`, and the structural
 /// copy has no bottom to stop at.

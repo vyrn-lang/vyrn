@@ -5,8 +5,14 @@ import { print } from "std/io"
 
 @shapeOf
 type Point = { x: Int64, y: Int64 }
+type Light = {}
+
+type Dark = {}
+
+type Custom = { value: String }
+
 @shapeOf
-type Shade = enum { Light, Dark, Custom(String) }
+type Shade = Light | Dark | Custom
 @shapeOf
 type Names = Array<String>
 @shapeOf

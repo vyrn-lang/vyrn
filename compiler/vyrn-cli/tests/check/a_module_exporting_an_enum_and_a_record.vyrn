@@ -1,8 +1,10 @@
 export type Point = { export x: Int64 }
 
-export type Shape = enum {
-    Circle(Int64),
-    Dot }
+export type Circle = { export value: Int64 }
+
+export type Dot = {}
+
+export type Shape = Circle | Dot
 
 export fn size(s: Shape) -> Int64 {
     return match s {

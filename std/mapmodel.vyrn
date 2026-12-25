@@ -4,7 +4,7 @@
 /// A key's equality is decided (`K: Eq`). The clauses std/builtins and
 /// std/map state of `m[k] = v` and `m.remove(k)` are theorems here.
 
-import { List } from "std/logic"
+import { List, Nil, Cons } from "std/logic"
 
 /// An entry of a map: its key and its value.
 export type Entry<K, V> = { key: K, value: V }

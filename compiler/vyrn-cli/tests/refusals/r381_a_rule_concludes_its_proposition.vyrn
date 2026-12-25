@@ -1,4 +1,4 @@
-import { Nat } from "std/logic"
+import { Nat, Zero } from "std/logic"
 
 type Even(n: Nat) -> Prop = enum { None where Even(Zero), Next(n: Nat) where Even(n) ==> n == n }
 

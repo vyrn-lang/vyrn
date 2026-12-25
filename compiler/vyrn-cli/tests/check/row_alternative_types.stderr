@@ -1,2 +1,2 @@
-row_alternative_types.vyrn:6:22: `x` is Int64 in one alternative and String in another, and the arm has one body: write an arm for each
-row_alternative_types.vyrn:9:22: `x` is Int64 in one alternative and String in another, and the arm has one body: write an arm for each
+row_alternative_types.vyrn:12:22: `x` is Int64 in one alternative and String in another, and the arm has one body: write an arm for each
+row_alternative_types.vyrn:15:22: `x` is Int64 in one alternative and String in another, and the arm has one body: write an arm for each

@@ -246,30 +246,18 @@ next.age = next.age + 1
 - A record is built by position too: `User("Ada", 36)` is `User { name: "Ada", age: 36 }`, and `Nil` alone builds `type Nil = {}`. A field whose type is one literal, as `kind` is in `type Circle = { kind: "circle", r: Int64 }`, has one value, so either form leaves it out: `Circle(2)`, `Circle { r: 2 }`. A variable of the type's name hides it.
 - A field of a `mut` binding is assigned in place.
 - `Omit<T, f, ..>`, `Pick<T, f, ..>`, `Merge<A, B>` (B wins a conflict) and `Partial<T>` (every field an `Option`) derive record types at compile time.
-- `==` and `!=` work on scalars and `String` only. Comparing two records or two enum values is refused; compare fields or `match`.
-
-### Enums
-
-An enum value is exactly one variant, and a variant may carry payloads.
-
-```vyrn
-type Shape = enum {
-    Circle(Int64),
-    Rect(Int64, Int64),
-    Point,
-}
-
-type Level = enum { Debug, Info, Warn }
-```
-
-- An enum declares one variant or more, separated by commas; a trailing comma is allowed.
-- A variant name is unique across the whole program, so `Circle(2)` needs no qualifier. Declaring the same variant name in two enums is refused.
-- A nullary variant takes its type from context: `let s: Shape = Point`.
-- A record or enum type may take type parameters: `type Box<T> = { value: T }`, `type Opt<T> = enum { Wrap(T), Empty }`.
+- `==` and `!=` work on scalars and `String` only. Comparing two records or two values of a union is refused; compare fields or `match`.
 
 ### Unions of records
 
 `A | B` over declared record types is a value of one of them, and the record's name tells which. The union creates no name: each member is a type declared on its own, so a misspelled one is an unknown type.
+
+```vyrn
+type Debug = {}
+type Info = {}
+type Warn = {}
+type Level = Debug | Info | Warn
+```
 
 ```vyrn
 type Circle = { kind: "circle", r: Int64 }
@@ -293,9 +281,11 @@ fn area(s: Shape) -> Int64 {
 - Branches of an `if`, arms of a `match` and elements of an array join to the union a declaration names: `if ok { Cons(1, Nil) } else { Nil }` is a `List<Int64>`. Two records no declaration joins are refused there, unless the type is written.
 - A union is the set of its members: the order they are written in matters to a derived member alone, which counts them in it, and a union inside a union gives its own. Two members with one name, as in `Some<Int64> | Some<String>`, are refused, and so is a bare type parameter.
 - A record without its own method answers with the one union that lists it: `Circle(2).area()` calls the `area` of `impl Shape`. Two unions that both have the member leave the call refused, and so does a method that takes `modify self`, because it could write another member into the record's place.
+- A member is never read as another by its fields: with `let mut l = Debug`, a later `l = Info` is refused, and `let mut l: Level = Debug` takes both. Outside a union two records fit by shape.
 - `type Locale = En`, with `En` a record, is the union of that one member, so a list of cases may start with one.
 - A union takes impls, derived ones too, and may be recursive and generic. `Array<Circle>` is no `Array<Shape>`, because the elements are stored differently.
 - Crossing into a union moves the record's fields beside a tag, so a value that is only read is refused where it would be kept, as in any other move: write `.copy()`. A `read` parameter takes it as it is.
+- `enum { A(Int64), B }` is the older form of the same choice, which `Option`, `Result`, `Validation` and the propositions of the logic still use. It declares its variants inside itself, and it goes once those are unions. A new declaration is a union.
 
 ### Option and Result
 
@@ -472,7 +462,7 @@ fn main() -> Int64 {
 - Forking does not wait, so a function that only forks does not wait. A forker that joins waits, by `join`.
 - A `Task<T>` is an owned value, not a must-use one. `drop t`, a store over it, `clear` and the end of its scope release it, and the task runs to its end: only `cancel(t)` ends a task early, so a task with no handle cannot be cancelled. A copy is refused, because two handles would release one task twice. Module state cannot hold a task, and a lambda cannot consume one it captures.
 - `main`'s exit waits for every task that still runs, as Node's does, and the exit code is `main`'s.
-- `joinOr(t)` from `std/task` is the cancel-aware wait: `fn joinOr<T>(t: consume Task<T>) -> Joined<T>`, where `Joined<T>` is `enum { Done(T), Cancelled(Task<T>) }`. It waits for `t` as `join` does and answers `Done` of its result. If the caller is cancelled while it waits there, it answers `Cancelled(t)` instead of ending the caller: the code decides to cancel, keep or hand on `t`, and returns, and any other wait it reaches after that ends it there. If `t` was cancelled, the caller is cancelled where it waits, as by `join`.
+- `joinOr(t)` from `std/task` is the cancel-aware wait: `fn joinOr<T>(t: consume Task<T>) -> Joined<T>`, where `Joined<T>` is `Done<T> | Cancelled<T>`. It waits for `t` as `join` does and answers `Done` of its result. If the caller is cancelled while it waits there, it answers `Cancelled(t)` instead of ending the caller: the code decides to cancel, keep or hand on `t`, and returns, and any other wait it reaches after that ends it there. If `t` was cancelled, the caller is cancelled where it waits, as by `join`.
 - A task cancelled where it waits releases what a `return` there would, and the tasks its released handles name run on. If the host cancels a task's wait, the task ends cancelled. Its owner learns it only by waiting for it: a `join`, `both`, `race`, `joinAll` or `room` that waits for the task is cancelled where it waits, and one that starts after the task ended is cancelled at once.
 - Under `vyrn run`, a native build and the browser shim, a trap ends the program with its message, whichever task it happens in. A program that listens (`std/serve`), `dev` and `test` end the trapped task alone: its `join` is cancelled, each task whose handle it held runs on without an owner, and the trap of a task no handle owns is logged.
 - Tasks move in wake order, and a task's end readies only the task that joins it, so the same deliveries print the same bytes.

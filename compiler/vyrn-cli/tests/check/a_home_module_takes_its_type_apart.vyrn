@@ -12,7 +12,11 @@ impl Owned for Kid {
     }
 }
 
-type Slot = enum { Full(String), Empty }
+type Full = { value: String }
+
+type Empty = {}
+
+type Slot = Full | Empty
 
 impl Owned for Slot {
     fn release(consume self) {
@@ -32,7 +36,7 @@ fn unkid(k: consume Kid) -> String {
 
 fn main() -> Int64 {
     print(unkid(Kid { name: "a" + "b", note: "c" + "d" }))
-    let s = Full("e" + "f")
+    let s: Slot = Full("e" + "f")
     match consume s {
         Full(x) => print(x),
         Empty => {}

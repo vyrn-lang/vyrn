@@ -25,16 +25,20 @@
 /// starts a section. A blank line ends a block, and a block that is one link to
 /// a file, by a path from the page, embeds that file: the program decides how.
 
-import { parseVon, Von, VonDoc } from "std/von"
+import { parseVon, Von, VonDoc, VRecord } from "std/von"
 import { parseInt64 } from "std/num"
-import { report, reportHere } from "std/diag"
+import { report, reportHere, Error } from "std/diag"
 import { join } from "std/code"
 import { readFile, listDirKinds } from "std/fs"
 import { assertEq } from "std/assert"
 
+export type Prose = { export value: String }
+
+export type Embed = { export label: String, export target: String }
+
 /// A block of a section: Markdown text, or an embedded file by the link's label
 /// and its target as the page writes it.
-export type ContentBlock = enum { Prose(String), Embed(String, String) }
+export type ContentBlock = Prose | Embed
 
 /// A `##` heading, the fragment that names it, and what stands under it. The
 /// blocks before the first heading are a section with neither.
@@ -132,7 +136,7 @@ export gen fn content(dir: String, from: String, header: String) -> Code {
     return vyrn"""
         \{faults}
         import { \{name(header)} } from \{from}
-        import { ContentPage, Section, ContentBlock } from "std/content"
+        import { ContentPage, Section, ContentBlock, Prose, Embed } from "std/content"
 
         /// Every page, sorted by path.
         export fn pages() -> Array<ContentPage<\{name(header)}>> {

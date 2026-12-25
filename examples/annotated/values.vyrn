@@ -1,4 +1,4 @@
-import { Big, Circle, Dot, Every as All, Host, Nil, Step } from "./values_gen"
+import { Big, Circle, Dot, Every as All, Host, Nil, Step, Stop, Wait, Call } from "./values_gen"
 import * as v from "./values_gen"
 
 @All {

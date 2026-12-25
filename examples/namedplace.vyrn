@@ -2,9 +2,11 @@
 
 import { print } from "std/io"
 
-type Entry = enum {
-    Named(String),
-    Blank }
+type Named = { value: String }
+
+type Blank = {}
+
+type Entry = Named | Blank
 
 type Ledger = { entries: Array<Entry>, labels: Array<String> }
 

@@ -10,7 +10,9 @@ joins in with one member:
 ```vyrn
 import { AttrText } from "std/attr"
 
-type Side = enum { Start, End }
+type Start = {}
+type End = {}
+type Side = Start | End
 
 impl AttrText for Side {
     fn attrText(self) -> Option<String> {

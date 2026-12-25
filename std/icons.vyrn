@@ -34,11 +34,11 @@
 /// The tag takes `name`, and optionally `size` (a CSS length), `label` (the
 /// accessible name) and `class`; any other attribute is refused.
 
-import { Json, JsonField } from "std/json"
+import { Json, JsonField, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
 import { parseJson } from "std/jsonread"
 import { fieldsOf, numText, tagOf } from "std/jsondec"
-import { el, toHtmlString, Html, Attr } from "std/html"
-import { report, reportHere, Severity } from "std/diag"
+import { el, toHtmlString, Html, Attr, Cls, Id, A, On, Key, TrustedMarkup, Empty, Text, Raw, El } from "std/html"
+import { report, reportHere, Severity, Error } from "std/diag"
 import { assert, assertEq } from "std/assert"
 import { readFile } from "std/fs"
 
@@ -350,7 +350,7 @@ fn reservedNames() -> Array<String> {
 /// `currentColor` and `1em` follows the text, so theme and font size reach it.
 gen fn iconHelper() -> Code {
     return vyrn"""
-        import { el, Html, Attr } from "std/html"
+        import { el, Html, Attr, A, TrustedMarkup, Raw } from "std/html"
         /// One glyph: an inline `<svg>` that follows the surrounding colour and
         /// font size. Decorative \u{2014} give it an accessible name at the use site when
         /// the icon is the whole content.

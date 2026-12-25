@@ -15,7 +15,7 @@
 /// compiler's whole contribution is `std/diag`: a severity, an anchor, a
 /// message.
 
-import { report, reportHere, Severity } from "std/diag"
+import { report, reportHere, Severity, Warning, Error } from "std/diag"
 import { readFile } from "std/fs"
 
 export gen fn table(path: String) -> Code {

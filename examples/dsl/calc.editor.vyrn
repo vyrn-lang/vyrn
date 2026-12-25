@@ -4,7 +4,7 @@
 /// No program links this module. The editor finds it beside `calc.vyrn`.
 
 import { syntax, syntaxReport } from "std/syntax"
-import { report, Severity } from "std/diag"
+import { report, Severity, Error } from "std/diag"
 import { isAccount } from "./calc"
 import * as ledger from syntax("./calc.syntax")
 import * as reported from syntaxReport("./calc.syntax")

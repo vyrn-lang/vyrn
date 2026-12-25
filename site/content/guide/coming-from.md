@@ -29,9 +29,9 @@ A `panic` is for a case that cannot happen. Nothing unwinds: there is no `catch`
 
 [Errors](../../compare/failure.md)
 
-## Records and enums {#shapes}
+## Records and unions {#shapes}
 
-A `record` is a struct with named fields and no inheritance. An `enum` is a closed choice with payloads, and `match` covers every case. The compiler counts the arms, so a new variant is a compile error at every site that reads it.
+A `record` is a struct with named fields and no inheritance. A union, `Circle | Square`, is a closed choice between records, and `match` covers every case. The compiler counts the arms, so a new case is a compile error at every site that reads it.
 
 Generics are monomorphised, protocols are how a type says what it can do, and a protocol bound is checked at the call rather than at run time. Records are structural, as in TypeScript: a record with the same fields, or more, fits where a record type is wanted.
 
@@ -51,6 +51,6 @@ If you write Rust: read [Ownership](/guide/ownership.html) first — it is the c
 
 If you write TypeScript: read [Values and types](/guide/values.html) and then [Errors](/guide/errors.html). Numbers state their width here, and validation is a type rather than a library.
 
-If you write Go: read [Records, enums, match](/guide/records.html) — the closed enum and exhaustive `match` are what replace the interface-and-type-switch pattern.
+If you write Go: read [Records, unions, match](/guide/records.html) — the closed union and exhaustive `match` are what replace the interface-and-type-switch pattern.
 
 The [benchmarks](/benchmarks.html) answer the other question a reader arrives with, and every reading there is published.

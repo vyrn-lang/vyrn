@@ -4,7 +4,13 @@
 import { print } from "std/io"
 
 type Method = "GET" | "POST"
-type Shape = enum { Dot, Sized(Int64), Named(String, Bool) }
+type Dot = {}
+
+type Sized = { value: Int64 }
+
+type Named = { name: String, loud: Bool }
+
+type Shape = Dot | Sized | Named
 
 /// No `_`: the type lists its values.
 fn verb(m: Method) -> String {

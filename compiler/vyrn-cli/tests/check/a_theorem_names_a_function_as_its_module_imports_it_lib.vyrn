@@ -1,7 +1,11 @@
 // What a_theorem_names_a_function_as_its_module_imports_it.vyrn imports.
-import { Nat } from "std/logic"
+import { Nat, Succ } from "std/logic"
 
-export type Tree = enum { Leaf, Node(Tree, Nat) }
+export type Leaf = {}
+
+export type Node = { export left: Tree, export value: Nat }
+
+export type Tree = Leaf | Node
 
 export fn grow(n: Nat) -> Nat { return Succ(n) }
 

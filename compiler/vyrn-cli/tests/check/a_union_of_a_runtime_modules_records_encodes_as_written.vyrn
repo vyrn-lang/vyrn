@@ -1,5 +1,5 @@
 import { print } from "std/io"
-import { JsonField, JsonReader, Json } from "std/json"
+import { JsonField, JsonReader, Json, JNum } from "std/json"
 type U = JsonField | JsonReader
 fn show(u: U) -> String { return match u { JsonField(key, value) => key.copy(), JsonReader(src, n, pos, depth, err) => src.copy() } }
 fn main() -> Int64 {

@@ -217,7 +217,7 @@ const FORKED: [Forked; 5] = [
 /// them with `form`, and what it prints. The second task's wait is the shorter.
 fn fork_family(form: &str) -> (String, String) {
     let mut src =
-        "import { both, race, sleep, Race } from \"std/task\"\ntype P = { x: Int64, s: String }\n"
+        "import { both, race, sleep, Race, First, Second } from \"std/task\"\ntype P = { x: Int64, s: String }\n"
             .to_string();
     for (k, ty, val, show, _) in FORKED {
         let ret = |e: &str| match e {

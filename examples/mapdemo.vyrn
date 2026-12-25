@@ -6,7 +6,11 @@ type Count = Int64 where value >= 0
 
 type IntMap = Map<String, Int64>
 
-type Event = enum { Batch(Map<String, Int64>), Empty }
+type Batch = { value: Map<String, Int64> }
+
+type Empty = {}
+
+type Event = Batch | Empty
 
 fn look(m: Map<String, Int64>, k: String) -> Int64 {
     return match m[k] {
@@ -85,8 +89,8 @@ fn main() -> Int64 {
     let mut mm: Map<String, Int64> = [:]
     mm["x"] = 1
     mm["y"] = 2
-    let ev = Batch(mm)
-    print(toJson(ev)) // {"Batch":{"x":1,"y":2}}
+    let ev: Event = Batch(mm)
+    print(toJson(ev)) // {"Batch":{"value":{"x":1,"y":2}}}
 
     let mut counts: Map<String, Count> = [:]
     counts["hits"] = 7 // runs `Count`'s `where` clause; 7 >= 0, so it holds

@@ -5,13 +5,23 @@ import { components } from "std/vyx"
 import { counters, form, list } from components("./components")
 import { Sub, every, fireEvent, keydown, mountedView, patchView, preventDefault, stopEvent, subscribeTo } from "std/dom"
 import { fieldOf, onInput, onKey, onMouse, onPlain, onSubmit, onToggle } from "std/event"
-import { EventHandler, Attr, el, empty, on, text, Html } from "std/html"
+import { EventHandler, Attr, el, empty, on, text, Html, A, Key, Empty } from "std/html"
 import { heard, note } from "./log"
 
-/// What JSON can say of a view: an event has its name and what its handler notes.
-type Node = enum { Words(String), Tag(String, Array<At>, Array<Node>) }
+type Words = { value: String }
 
-type At = enum { Named(String, String), Keyed(String), Hears(String, String) }
+type Tag = { name: String, attrs: Array<At>, kids: Array<Node> }
+
+/// What JSON can say of a view: an event has its name and what its handler notes.
+type Node = Words | Tag
+
+type Named = { name: String, value: String }
+
+type Keyed = { value: String }
+
+type Hears = { event: String, what: String }
+
+type At = Named | Keyed | Hears
 
 let mut tree: Html = Empty
 let mut counted: Option<Array<String>> = None

@@ -2,7 +2,7 @@ import { Request, Response } from "std/message"
 import { pagesStaticWith } from "std/ui"
 import { route, pagePaths, rootPath, docsGraphPath, docsPath, explorePath, hrefArea, toolingEditorsPath, playPath, hrefDocsStdModule, hrefExplorePackage } from pagesStaticWith("./app/routes", "./app/parts", "std/components")
 import { navRows } from "./app/nav"
-import { StaticFile, StaticSite, staticHref, staticName, staticProblems, staticRoot, writeStatic } from "std/static"
+import { StaticFile, StaticSite, staticHref, staticName, staticProblems, staticRoot, writeStatic, FileText, FileCopy } from "std/static"
 import { Card, cardSheet, cardTags, headHtml, imageUrl, plateOf } from "./app/card"
 import { isIndex, articleSection, absoluteUrl, cardOf, withoutSiteName } from "./app/crawler"
 import { siteSheet } from "./app/theme"

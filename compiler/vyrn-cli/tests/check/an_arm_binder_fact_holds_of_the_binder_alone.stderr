@@ -1,1 +1,1 @@
-an_arm_binder_fact_holds_of_the_binder_alone.vyrn:22:0: the call to `need` needs `small(value)`, and nothing shows it holds here
+an_arm_binder_fact_holds_of_the_binder_alone.vyrn:28:0: the call to `need` needs `small(value)`, and nothing shows it holds here

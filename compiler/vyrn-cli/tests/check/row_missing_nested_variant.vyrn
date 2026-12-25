@@ -1,5 +1,15 @@
-type C = enum { Red, Green, Blue }
-type P = enum { Two(C, C), One(Option<C>) }
+type Red = {}
+
+type Green = {}
+
+type Blue = {}
+
+type C = Red | Green | Blue
+type Two = { first: C, second: C }
+
+type One = { value: Option<C> }
+
+type P = Two | One
 fn f(p: P) -> Int64 {
     return match p {
         Two(Red, Red) => 1,

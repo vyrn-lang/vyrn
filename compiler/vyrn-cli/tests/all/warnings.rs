@@ -44,7 +44,7 @@ fn scratch(tag: &str) -> PathBuf {
 
 /// Generators emitting a module with a report whose anchor is an input
 /// position.
-const GEN_WARNING: &str = r#"import { report, reportHere, Severity } from "std/diag"
+const GEN_WARNING: &str = r#"import { report, reportHere, Severity, Warning, Error } from "std/diag"
 
 gen fn body() -> Code {
     return vyrn"export fn greeting() -> String {\n    return \"hi\"\n}\n"

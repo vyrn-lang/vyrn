@@ -12,7 +12,11 @@ impl Owned for Kid {
     }
 }
 
-export type Slot = enum { Full(String), Empty }
+export type Full = { export value: String }
+
+export type Empty = {}
+
+export type Slot = Full | Empty
 
 impl Owned for Slot {
     fn release(consume self) {

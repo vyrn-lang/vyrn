@@ -3,10 +3,46 @@
 The edits that turn one view tree into another: what `std/dom` sends the browser after
 an event. Only a client diffs, so a server that renders `std/html` does not hold this.
 
+## OpSetText
+
+```vyrn
+type OpSetText = { path: Array<Int64>, text: String }
+```
+
+## OpSetAttrs
+
+```vyrn
+type OpSetAttrs = { path: Array<Int64>, old: Array<Attr>, new: Array<Attr> }
+```
+
+## OpReplace
+
+```vyrn
+type OpReplace = { path: Array<Int64>, html: Html }
+```
+
+## OpInsert
+
+```vyrn
+type OpInsert = { path: Array<Int64>, index: Int64, html: Html }
+```
+
+## OpRemove
+
+```vyrn
+type OpRemove = { path: Array<Int64>, index: Int64 }
+```
+
+## OpMove
+
+```vyrn
+type OpMove = { path: Array<Int64>, source: Int64, target: Int64 }
+```
+
 ## PatchOp
 
 ```vyrn
-type PatchOp = enum { OpSetText(Array<Int64>, String), OpSetAttrs(Array<Int64>, Array<Attr>, Array<Attr>), OpReplace(Array<Int64>, Html), OpInsert(Array<Int64>, Int64, Html), OpRemove(Array<Int64>, Int64), OpMove(Array<Int64>, Int64, Int64) }
+type PatchOp = OpSetText | OpSetAttrs | OpReplace | OpInsert | OpRemove | OpMove
 ```
 
 A DOM edit produced by `diff`, applied in order by `web/vyrn-dom.js`; the

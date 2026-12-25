@@ -6,9 +6,11 @@ import { print } from "std/io"
 
 type Pt = { x: Int64, y: Int64 }
 
-type Shape = enum {
-    Circle(Int64),
-    Rect(Pt, String) }
+type Circle = { value: Int64 }
+
+type Rect = { at: Pt, name: String }
+
+type Shape = Circle | Rect
 
 fn wait(ms: Int64) -> String {
     await sleep(ms)

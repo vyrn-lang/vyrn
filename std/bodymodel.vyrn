@@ -1,18 +1,34 @@
 /// The model of a function body: what a run of its statements does, what must
 /// hold for one to end as its caller asks, and the proof that it then does.
 
-import { Nat, Int, List } from "std/logic"
+import { Nat, Int, List, Zero, Succ, OfNat, NegSucc, Nil, Cons } from "std/logic"
 import { Ordered, falseOf } from "std/arith"
 import { elementAt, elementSnoc, lengthSnoc, replaceAt, lengthOf, snoc } from "std/seqmodel"
 
+type Leaf<V> = { value: V }
+
+type Fork<V> = { low: Tree<V>, high: Tree<V> }
+
 /// The locals of a run by their places: a balanced tree, so that a write and a read cost its depth.
-type Tree<V> = enum { Leaf(V), Fork(Tree<V>, Tree<V>) }
+type Tree<V> = Leaf<V> | Fork<V>
+
+type Here = {}
+
+type Low = { value: Path }
+
+type High = { value: Path }
 
 /// The place of one leaf.
-type Path = enum { Here, Low(Path), High(Path) }
+type Path = Here | Low | High
+
+type Unmarked = {}
+
+type Marked = {}
+
+type Halves = { low: Marks, high: Marks }
 
 /// A set of leaves.
-type Marks = enum { Unmarked, Marked, Halves(Marks, Marks) }
+type Marks = Unmarked | Marked | Halves
 
 fn pick<V>(t: consume Tree<V>, p: Path, d: consume V) -> V {
     return match t {
@@ -57,22 +73,48 @@ type World = {
 /// The locals of a run: its words, its arrays, and how many unknown values it read.
 type State = { words: Tree<Int>, arrays: Tree<List<Int>>, clock: Nat }
 
-type Ex = enum {
-    Var(Path),
-    Lit(Int),
-    Added(Ex, Ex),
-    Taken(Ex, Ex),
-    Scaled(Ex, Ex),
-    Divided(Ex, Nat),
-    Less(Ex, Ex),
-    Same(Ex, Ex),
-    Not(Ex),
-    Len(Path),
-    Get(Path, Ex),
-    Fit(Int, Int, Ex),
-    Rel(Nat, Ex, Ex),
-    Call(Nat, List<Path>, List<Path>),
-}
+type Var = { value: Path }
+
+type Lit = { value: Int }
+
+type Added = { left: Ex, right: Ex }
+
+type Taken = { left: Ex, right: Ex }
+
+type Scaled = { left: Ex, right: Ex }
+
+type Divided = { value: Ex, by: Nat }
+
+type Less = { left: Ex, right: Ex }
+
+type Same = { left: Ex, right: Ex }
+
+type Not = { value: Ex }
+
+type Len = { value: Path }
+
+type Get = { at: Path, index: Ex }
+
+type Fit = { low: Int, high: Int, value: Ex }
+
+type Rel = { name: Nat, left: Ex, right: Ex }
+
+type Call = { name: Nat, words: List<Path>, arrays: List<Path> }
+
+type Ex = Var
+| Lit
+| Added
+| Taken
+| Scaled
+| Divided
+| Less
+| Same
+| Not
+| Len
+| Get
+| Fit
+| Rel
+| Call
 
 fn flag(p: Bool) -> Int {
     return if p == true { 1 } else { 0 }
@@ -319,23 +361,51 @@ theorem notShows(x: Bool, yes: Bool) where x == opposite(yes) ==> holding(flag(!
     }
 }
 
-type How = enum { Put(Ex, Ex), Push(Ex), DropLast }
+type Put = { index: Ex, value: Ex }
+
+type Push = { value: Ex }
+
+type DropLast = {}
+
+type How = Put | Push | DropLast
+
+export type Skip = {}
+
+export type Set = { export at: Path, export value: Ex }
+
+export type Edit = { export at: Path, export how: How }
+
+export type Forget = { export words: Marks, export arrays: Marks }
+
+export type Suppose = { export value: fn(State) -> Prop }
+
+export type Check = { export value: fn(State) -> Prop }
+
+export type Seq = { export first: Step, export next: Step }
+
+export type Ite = { export test: Ex, export then: Step, export other: Step }
+
+export type Loop = { export words: Marks, export arrays: Marks, export keeps: fn(State) -> Prop, export body: Step }
+
+export type Break = {}
+
+export type Continue = {}
+
+export type Ret = { export value: Ex }
 
 /// The statements a body is made of, as the proof about it reads them.
-export type Step = enum {
-    Skip,
-    Set(Path, Ex),
-    Edit(Path, How),
-    Forget(Marks, Marks),
-    Suppose(fn(State) -> Prop),
-    Check(fn(State) -> Prop),
-    Seq(Step, Step),
-    Ite(Ex, Step, Step),
-    Loop(Marks, Marks, fn(State) -> Prop, Step),
-    Break,
-    Continue,
-    Ret(Ex),
-}
+export type Step = Skip
+| Set
+| Edit
+| Forget
+| Suppose
+| Check
+| Seq
+| Ite
+| Loop
+| Break
+| Continue
+| Ret
 
 fn putAt(xs: List<Int>, i: Int, v: Int) -> List<Int> {
     return match i {
@@ -640,9 +710,23 @@ theorem stateNear(mw: Marks, ma: Marks, s: State, t: State, p: fn(State) -> Prop
     }
 }
 
+type Next = {}
+
+type Broke = {}
+
+type Continued = {}
+
+type Gave = { value: Int }
+
 /// What a run may end with.
-type Went = enum { Next, Broke, Continued, Gave(Int) }
-type Outcome = enum { Done(Went, State), Trap, Out }
+type Went = Next | Broke | Continued | Gave
+type Done = { went: Went, state: State }
+
+type Trap = {}
+
+type Out = {}
+
+type Outcome = Done | Trap | Out
 
 /// What each way of going on owes.
 type Posts = {

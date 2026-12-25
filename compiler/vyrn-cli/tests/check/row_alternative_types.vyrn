@@ -1,4 +1,10 @@
-type P = enum { A(Int64), B(String), D(Int64) }
+type A = { value: Int64 }
+
+type B = { value: String }
+
+type D = { value: Int64 }
+
+type P = A | B | D
 fn f(p: Option<P>) -> Int64 {
     return match p { Some(A(x) | D(x)) => x, Some(B(_)) | None => 0 }
 }

@@ -1,8 +1,8 @@
 // A claim and a tactic name a function, a type and a theorem by what the
 // module's imports bind: another name, or a namespace's member. The module's
 // own function of an imported one's first name is its own.
-import { Nat, List as Seq } from "std/logic"
-import { grow as up, twiceIsTwo as two } from "./a_theorem_names_a_function_as_its_module_imports_it_lib"
+import { Nat, List as Seq, Succ } from "std/logic"
+import { grow as up, twiceIsTwo as two, Leaf } from "./a_theorem_names_a_function_as_its_module_imports_it_lib"
 import * as lib from "./a_theorem_names_a_function_as_its_module_imports_it_lib"
 
 fn grow(n: Nat) -> Nat { return n }
@@ -16,7 +16,7 @@ theorem aMember(n: Nat) where lib.grow(n) == Succ(n) { simp(lib.grow) }
 theorem aTheorem(n: Nat) where lib.twice(n) == Succ(Succ(n)) { exact two(n) }
 theorem itsMember(n: Nat) where lib.twice(n) == Succ(Succ(n)) { exact lib.twiceIsTwo(n) }
 theorem aParameter(up: Nat, lib: Nat) where up + lib == lib + up { ring }
-theorem aType(t: lib.Tree, xs: Seq<Nat>) where t == lib.Tree.Leaf ==> xs == xs ==> lib.Tree.Leaf == t {
+theorem aType(t: lib.Tree, xs: Seq<Nat>) where t == lib.Leaf ==> xs == xs ==> lib.Leaf == t {
     intro(h, _)
     rw(h)
 }

@@ -4,12 +4,17 @@ import { print } from "std/io"
 
 type Point = { x: Int64, y: Int64 }
 
-type Bag = enum {
-    Empty,
-    Ints(Array<Int64>),
-    Words(Array<String>),
-    Points(Array<Point>),
-    Tagged(Int64, Array<Int64>) }
+type Empty = {}
+
+type Ints = { value: Array<Int64> }
+
+type Words = { value: Array<String> }
+
+type Points = { value: Array<Point> }
+
+type Tagged = { tag: Int64, items: Array<Int64> }
+
+type Bag = Empty | Ints | Words | Points | Tagged
 
 fn total(xs: Array<Int64>) -> Int64 {
     let mut sum = 0
@@ -67,7 +72,7 @@ fn main() -> Int64 {
     describe(Points([Point { x: 1, y: 2 }, Point { x: 3, y: 4 }]))
     describe(Tagged(9, [10, 20, 30]))
 
-    let b = Ints([5, 6, 7])
+    let b: Bag = Ints([5, 6, 7])
     describe(b)
 
     showLoad(true)
@@ -75,9 +80,9 @@ fn main() -> Int64 {
     showOpt(true)
     showOpt(false)
 
-    let enc = toJson(Words(["x", "y"]))
-    print(enc)
-    match fromJson<Bag>("{\"Ints\":[8,9]}") {
+    let words: Bag = Words(["x", "y"])
+    print(toJson(words))
+    match fromJson<Bag>("{\"Ints\":{\"value\":[8,9]}}") {
         Valid(v) => describe(v),
         Invalid(_) => 0,
     }

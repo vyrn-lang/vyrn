@@ -1,5 +1,5 @@
 // n * n is no sum of odd numbers plus one: no tactic closes the base case.
-import { Nat } from "std/logic"
+import { Nat, Zero, Succ } from "std/logic"
 
 fn oddSum(n: Nat) -> Nat {
     return match n {

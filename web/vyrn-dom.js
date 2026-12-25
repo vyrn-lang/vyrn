@@ -53,11 +53,11 @@ function createEl(tag, ns) {
 }
 
 // ---------------------------------------------------------------------------
-// Parse the JSON `Html` tree (the wire form of std/html's payload enum)
+// Parse the JSON `Html` tree (the wire form of std/html's `Html`)
 // into normalized vnodes. Encoding recap:
 //   Empty                 -> "Empty"
 //   Text(s)               -> {"Text": s}
-//   Raw(TrustedMarkup(s)) -> {"Raw": {"TrustedMarkup": s}}
+//   Raw(m)                -> {"Raw": s}, the markup's text
 //   El(tag, attrs, kids)  -> {"El": [tag, [attr…], [html…]]}
 //   Cls/Id/Key(v)         -> {"Cls": v} …            A(n,v) -> {"A": [n, v]}
 //   On(event, handler)    -> {"On": event}
@@ -66,7 +66,7 @@ function parseHtml(j, ns) {
   if (j === "Empty") return { kind: "empty", key: null };
   if (j && typeof j === "object") {
     if ("Text" in j) return { kind: "text", text: String(j.Text), key: null };
-    if ("Raw" in j) return { kind: "raw", html: String(j.Raw.TrustedMarkup), key: null };
+    if ("Raw" in j) return { kind: "raw", html: String(j.Raw), key: null };
     if ("El" in j) {
       const [tag, attrsJson, kidsJson] = j.El;
       const { attrs, events, key } = parseAttrs(attrsJson || []);

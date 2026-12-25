@@ -1,4 +1,4 @@
-import { ContentBlock, ContentPage } from "std/content"
+import { ContentBlock, ContentPage, Prose } from "std/content"
 import { PageHeader } from "./shape"
 import { chapters, chapterAt, programOf, blockOf, blockSource } from "./guide"
 import { apiModules, apiEntries, apiIntro, apiHref, apiPath } from "./docs"

@@ -1,4 +1,8 @@
-type E = enum { Tag(Array<Int64>), Blank }
+type Tag = { value: Array<Int64> }
+
+type Blank = {}
+
+type E = Tag | Blank
 let mut g: E = Blank
 fn main() -> Int64 {
     let Tag(xs) = g

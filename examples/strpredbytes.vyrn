@@ -1,6 +1,6 @@
 // The string predicates and `slice`.
 
-import { SliceError } from "std/strings"
+import { SliceError, OutOfRange, SplitsCharacter } from "std/strings"
 import { print } from "std/io"
 import { assertEq } from "std/assert"
 

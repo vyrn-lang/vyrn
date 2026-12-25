@@ -1,4 +1,4 @@
-import { Markup, markupString } from "std/html"
+import { Markup, markupString, TrustedMarkup } from "std/html"
 import { vyrnCode } from "./hl"
 import { hlLines, hlSource } from vyrnCode()
 import { assert, assertEq } from "std/assert"

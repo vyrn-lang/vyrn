@@ -1,1 +1,1 @@
-an_impl_fixes_an_associated_type_once.vyrn:22:8: `impl Fallible for Got` does not match protocol `Fallible`: it declares `fn fail(consume Lost) -> Got`, this provides `fn fail(consume Late) -> Got`
+an_impl_fixes_an_associated_type_once.vyrn:26:8: `impl Fallible for Got` does not match protocol `Fallible`: it declares `fn fail(consume Lost) -> Got`, this provides `fn fail(consume Late) -> Got`

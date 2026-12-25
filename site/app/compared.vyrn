@@ -26,7 +26,7 @@ export gen fn compared(dir: String) -> Code {
     let pick = lookup("comparison", "name", vyrn"Array<Snippet>", arms, vyrn"[]")
     return vyrn"""
         import { Snippet } from "./snippets"
-        import { Markup } from "std/html"
+        import { Markup, TrustedMarkup } from "std/html"
 
         /// The same program in each language of one comparison.
         \{pick}

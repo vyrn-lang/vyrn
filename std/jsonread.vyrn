@@ -17,7 +17,7 @@
 /// moves the cursor to the end, so every later reader sees the end of input,
 /// refuses nothing more, and returns.
 
-import { Json, JsonField, JsonReader, emit, emitPretty, jsonEq } from "std/json"
+import { Json, JsonField, JsonReader, emit, emitPretty, jsonEq, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
 import { fnv1aStr } from "std/hash"
 import { assert, assertEq } from "std/assert"
 
@@ -752,7 +752,7 @@ test "reports line and column across newlines" {
 }
 
 test "round-trip law: parse(emit(j)) is structurally j" {
-    let j = JObj([
+    let j: Json = JObj([
         JsonField { key: "name", value: JStr("vyrn") },
         JsonField { key: "nums", value: JArr([JNum("1"), JNum("-2.5"), JNum("3e4")]) },
         JsonField { key: "nested", value: JObj([JsonField { key: "ok", value: JBool(true) }]) },
@@ -775,7 +775,7 @@ test "the round-trip law holds for the awkward keys and values too" {
         Ok(v) => v,
         Err(e) => "",
     }
-    let j = JObj([
+    let j: Json = JObj([
         JsonField { key: "a\"quoted\": {key}, [here]", value: JStr("}\",") },
         JsonField { key: "back\\slash", value: JStr("\\") },
         JsonField { key: ctrl, value: JStr("\n\t") },

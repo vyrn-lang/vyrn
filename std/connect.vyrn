@@ -18,7 +18,7 @@
 // self-contained.
 import { importBlock, procImports } from "std/imports"
 
-import { reportHere, Severity } from "std/diag"
+import { reportHere, Severity, Error } from "std/diag"
 import { assertEq } from "std/assert"
 
 fn connectIsNamedType(spelling: String, iface: ModuleInterface) -> Bool {

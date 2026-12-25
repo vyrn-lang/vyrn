@@ -1,7 +1,7 @@
 /// The edits that turn one view tree into another: what `std/dom` sends the browser after
 /// an event. Only a client diffs, so a server that renders `std/html` does not hold this.
 
-import { Attr, Html, markupString } from "std/html"
+import { Attr, Html, markupString, Cls, Id, A, On, Key, Empty, Text, Raw, El } from "std/html"
 import { put, putAttrs, putHtml } from "std/htmljson"
 
 /// Whether two attributes put the same thing on the DOM. Two handlers of one event
@@ -17,6 +17,18 @@ impl Eq for Attr {
         }
     }
 }
+
+export type OpSetText = { export path: Array<Int64>, export text: String }
+
+export type OpSetAttrs = { export path: Array<Int64>, export old: Array<Attr>, export new: Array<Attr> }
+
+export type OpReplace = { export path: Array<Int64>, export html: Html }
+
+export type OpInsert = { export path: Array<Int64>, export index: Int64, export html: Html }
+
+export type OpRemove = { export path: Array<Int64>, export index: Int64 }
+
+export type OpMove = { export path: Array<Int64>, export source: Int64, export target: Int64 }
 
 /// A DOM edit produced by `diff`, applied in order by `web/vyrn-dom.js`; the
 /// wire form is `patchJson(diff(a, b))`. A path is a child-index vector from the
@@ -37,13 +49,7 @@ impl Eq for Attr {
 ///     old children high to low; then, left to right, `OpInsert` adds the
 ///     unpaired new ones and `OpMove` moves the fewest paired ones that give
 ///     the new order. Each pair is diffed last, at its final index.
-export type PatchOp = enum {
-    OpSetText(Array<Int64>, String),
-    OpSetAttrs(Array<Int64>, Array<Attr>, Array<Attr>),
-    OpReplace(Array<Int64>, Html),
-    OpInsert(Array<Int64>, Int64, Html),
-    OpRemove(Array<Int64>, Int64),
-    OpMove(Array<Int64>, Int64, Int64) }
+export type PatchOp = OpSetText | OpSetAttrs | OpReplace | OpInsert | OpRemove | OpMove
 
 /// Applying the ops in order turns a DOM built from `old` into one built from `new`.
 export fn diff(old: Html, new: Html) -> Array<PatchOp> {

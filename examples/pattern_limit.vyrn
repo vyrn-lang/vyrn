@@ -3,8 +3,14 @@
 
 import { print } from "std/io"
 
-type Bit = enum { Off, On }
-type Word = enum { Bits(Bit, Bit, Bit, Bit, Bit, Bit, Bit, Bit, Bit, Bit) }
+type Off = {}
+
+type On = {}
+
+type Bit = Off | On
+type Bits = { b0: Bit, b1: Bit, b2: Bit, b3: Bit, b4: Bit, b5: Bit, b6: Bit, b7: Bit, b8: Bit, b9: Bit }
+
+type Word = Bits
 
 fn known(w: Word) -> Int64 {
     return match w {

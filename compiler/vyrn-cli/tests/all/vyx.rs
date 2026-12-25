@@ -1162,9 +1162,9 @@ fn audit_hostile_sections_agree_with_the_generator() {
 /// `<script>` imports and becomes a nested generation. The provider reports an unknown
 /// glyph at the anchor it is given.
 const PROVIDER: &str = r##"import { parseJson } from "std/jsonread"
-import { Json } from "std/json"
+import { Json, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
 import { fieldsOf, fieldAt } from "std/jsondec"
-import { report, Severity } from "std/diag"
+import { report, Severity, Error } from "std/diag"
 
 fn attrOf(attrs: String, key: String) -> String {
     let j = match parseJson(attrs) {
@@ -1189,7 +1189,7 @@ export gen fn Glyph(attrs: String, file: String, line: Int64, col: Int64) -> Cod
     }
     let body = if glyph == "github" { "M8 0 L16 8 L8 16 Z" } else { "M2 2 H14 V14 H2 Z" }
     return vyrn"""
-        import { el, text, Attr, Html } from "std/html"
+        import { el, text, Attr, Html, A } from "std/html"
         export fn provide() -> Html {
             return el("svg", [A("aria-label", \{label})], [text(\{body})])
         }

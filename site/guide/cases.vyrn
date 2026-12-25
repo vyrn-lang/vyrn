@@ -2,10 +2,13 @@
 // whether a claim holds.
 import { Nat } from "std/logic"
 
-type Light = enum {
-    Red,
-    Green,
-    Amber }
+type Red = {}
+
+type Green = {}
+
+type Amber = {}
+
+type Light = Red | Green | Amber
 
 fn next(l: Light) -> Light {
     return match l {

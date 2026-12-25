@@ -1,5 +1,11 @@
 type Method = "GET" | "POST"
-type E = enum { A, B, C }
+type A = {}
+
+type B = {}
+
+type C = {}
+
+type E = A | B | C
 fn a(m: Method) -> Int64 { return match m { "GET" => 1 } }
 fn b(m: Method) -> Int64 { return match m { "GET" => 1, _ => 2 } }
 fn c(m: Method) -> Int64 { return match m { "GET" => 1, "PUT" => 2, "POST" => 3 } }
