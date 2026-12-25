@@ -1,0 +1,36 @@
+// A `match` in each branch of an `if` takes the value the branches share, so
+// both move its text out. No run takes it twice.
+import { print } from "std/io"
+
+type Name = enum { Known(String), Unknown }
+
+fn shown(n: consume Name, loud: Bool) -> String {
+    let said = if loud {
+        match n { Known(t) => t + "!", Unknown => "who!" }
+    } else {
+        match n { Known(t) => t, Unknown => "who" }
+    }
+    return said
+}
+
+fn first(n: consume Name, m: consume Name, swap: Bool) -> String {
+    return match n {
+        Known(a) => if swap { match m { Known(b) => b, Unknown => a } } else { a },
+        Unknown => match m { Known(b) => b, Unknown => "nobody" },
+    }
+}
+
+fn known(i: Int64) -> Name {
+    return if i == 0 { Unknown } else { Known("name \{i}") }
+}
+
+fn main() -> Int64 {
+    for i in [0, 1] {
+        for b in [true, false] {
+            print(shown(known(i), b))
+            print(first(known(i), known(2), b))
+            print(first(known(i), Unknown, b))
+        }
+    }
+    return 0
+}

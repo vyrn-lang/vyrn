@@ -95,7 +95,7 @@ row ProjectionReceiver
 row InlineWhereBase
 row AwaitNotCall
 row ForkNotCall
-row LetPatternScrutinee
+row LetAlternatives
 row LetEmptyVariant
 row IndexAssignTarget
 row FieldAssignTarget
@@ -384,14 +384,15 @@ Stmt = Let / Return / Break / Continue / If / While / For / Region / Drop / Assi
 Let = l:'let' ( &('mut' ident '(') 'mut' v:ident ^LetMutPattern(variant=v)@(l,v)
               / &(ident '(') RefLet
               / 'mut'? Ident (':' Type ('where' Expr)?)? '=' Expr ';'? )
-RefLet = ident '(' list Ident sep ',' until ')' ')' '=' Expr ';'?
+RefLet = Pattern '=' Expr ('else' Block)? ';'?
 Return = 'return' (&(';' / '}' / eof) / Expr) ';'?
 Break = 'break' ';'?
 Continue = 'continue' ';'?
 If = 'if' ('let' Pattern '=' +nostruct(Expr) Block Else? / +nostruct(Expr) Block Else?)
 Else = 'else' ('if' ('let' Pattern '=' +nostruct(Expr) Block Else? / +nostruct(Expr) Block Else?) / Block)
 While = 'while' ('let' Pattern '=' +nostruct(Expr) Block / +nostruct(Expr) ('where' +nostruct(Expr))? Block)
-For = 'for' Ident 'in' (&('consume' ident) 'consume')? +nostruct(Expr) Block
+// `for i in a..b` counts from `a` to the value before `b`.
+For = 'for' Ident 'in' (&('consume' ident) 'consume' +nostruct(Expr) / +nostruct(Expr ('..' Expr)?)) Block
 Region = 'region' Block
 Drop = 'drop' Ident ';'?
 Assign = &((ident / 'self') '=') (Ident / 'self') '=' Expr ';'?
@@ -471,7 +472,8 @@ ArrayLit = '[' -nostruct( ':' ']' / ']'
                         / Expr ( ':' Expr (',' (&']' / Expr ':' Expr))* ']' / (',' (&']' / Expr))* ']' ) )
 Match = 'match' +nostruct(Expr) '{' (Alone / many Arm until ('}' / eof)) '}'
 Arm = Pattern '=>' (Block ','? / Expr (',' / ?quote &eof / &'}'))
-Pattern = Ident ('.' Ident)* ('(' list Ident sep ',' until ')' ')')?
+Pattern = PatAtom ('|' PatAtom)*
+nest PatAtom = Ident ('.' Ident)* ('(' list Pattern sep ',' until ')' ')')?
 IfExpr = i:'if' IfTail
 IfTail = &'let' ^IfLetExpr@(i,here) / +nostruct(Expr) IfBranch ('else' (i:'if' IfTail / IfBranch))?
 IfBranch = b:'{' ( &('let' / 'return' / 'while' / 'for' / 'region' / 'drop' / 'break' / 'continue') ^IfExprStatements

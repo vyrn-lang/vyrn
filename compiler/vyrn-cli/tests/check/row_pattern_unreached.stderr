@@ -1,0 +1,1 @@
+row_pattern_unreached.vyrn:3:38: this pattern never runs: the patterns above it take every value it matches, and `_` or a name does not stand for the variants a `match` leaves out

@@ -33,7 +33,7 @@ enum variant `{name}` is defined twice
 
 enum variant `{name}` clashes with the type `{name}`{from}; rename the variant
 
-[Example](../compiler/vyrn-cli/tests/check/variant_named_like_a_std_type.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_variant_named_like_an_imported_type_is_refused.vyrn)
 
 ## FunctionIsVariant
 
@@ -869,6 +869,36 @@ a block arm needs a function body around it
 
 [Example](../compiler/vyrn-cli/tests/refusals/r100_a_variant_of_an_enum_the_module_does_not_import.vyrn)
 
+## PatternUnbound
+
+each side of `|` binds the same names: this one does not bind `{name}`, or the first does not
+
+[Example](../compiler/vyrn-cli/tests/check/row_pattern_unbound.vyrn)
+
+## BinderIsVariant
+
+`{name}` is a variant of {ty}, and a lone name here binds the payload: write `{name}()` for the variant, or rename the binder
+
+[Example](../compiler/vyrn-cli/tests/check/row_binder_is_variant.vyrn)
+
+## AlternativeTypes
+
+`{name}` is {a} in one alternative and {b} in another, and the arm has one body: write an arm for each
+
+[Example](../compiler/vyrn-cli/tests/check/row_alternative_types.vyrn)
+
+## PatternUnreached
+
+this pattern never runs: the patterns above it take every value it matches, and `_` or a name does not stand for the variants a `match` leaves out
+
+[Example](../compiler/vyrn-cli/tests/check/row_pattern_unreached.vyrn)
+
+## PatternCases
+
+these patterns stand for {count} cases, and the limit is {limit}: write an arm for each variant and tell its payloads apart in a function of their own
+
+[Example](../compiler/vyrn-cli/tests/check/row_pattern_cases.vyrn)
+
 ## PatternArity
 
 variant `{vname}` has {want} payload(s), but the pattern binds {got}
@@ -932,6 +962,12 @@ bitwise operators need a concrete integer type, not `{t}`
 arithmetic needs matching numeric operands, found {l} and {r}
 
 [Example](../compiler/vyrn-cli/tests/check/a_vector_does_not_mix_with_a_scalar_2.vyrn)
+
+## RangeEnds
+
+`a..b` counts between two integers of one type, found {l} and {r}
+
+[Example](../compiler/vyrn-cli/tests/check/row_range_ends.vyrn)
 
 ## FloatRemainder
 
@@ -2378,11 +2414,17 @@ module state `{name}` needs an initializer: write `let {name} = <value>` (top-le
 
 [Example](../compiler/vyrn-cli/tests/check/a_refutable_let_refuses_mut.vyrn)
 
-## LetPatternScrutinee
+## LetAlternatives
 
-the scrutinee of `let {variant}(..)` must be a name: a multi-payload pattern reads it once per binder, so bind the value with an ordinary `let` first
+a `let` pattern takes no `|`: the rest of the block is its one body, so ask with `if let` or `match`
 
-[Example](../compiler/vyrn-cli/tests/check/a_refutable_let_needs_a_named_scrutinee.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/row_let_alternatives.vyrn)
+
+## LetElseFalls
+
+the `else` of a `let` must leave the block: end it with `return`, `break`, `continue` or a call that never returns
+
+[Example](../compiler/vyrn-cli/tests/check/row_let_else_falls.vyrn)
 
 ## LetEmptyVariant
 

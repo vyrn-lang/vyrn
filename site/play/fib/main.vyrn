@@ -1,0 +1,15 @@
+import { print } from "std/io"
+
+fn fib(n: Int64) -> Int64 {
+    if n < 2 { return n }
+    return fib(n - 1) + fib(n - 2)
+}
+
+fn main() -> Int64 {
+    let mut i = 0
+    while i <= 15 {
+        print(fib(i))
+        i = i + 1
+    }
+    return 0
+}

@@ -36,6 +36,14 @@ fn area(s: Shape) -> Int64 {
     }
 }
 
+// A member stands inside another pattern as a variant does.
+fn width(s: Option<Shape>) -> Int64 {
+    return match s {
+        Some(Circle(n) | Square(n, _)) => n,
+        None => 0,
+    }
+}
+
 fn words(xs: List<String>) -> String {
     return match xs {
         Nil => ".",
@@ -95,6 +103,7 @@ fn pins(n: Int64) -> Array<Pin> {
 }
 
 fn main() -> Int64 {
+    print("\{width(Some(Circle(2)))} \{width(Some(Square(5, "s")))} \{width(None)}")
     // A member is a value of the union, read or kept.
     let c = Circle(2)
     print("\{area(c)} \{area(Square(3, ""))} \{c.r}")
