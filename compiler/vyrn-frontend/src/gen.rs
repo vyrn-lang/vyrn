@@ -1035,15 +1035,16 @@ pub fn generate(
     args: &[crate::consteval::ConstVal],
     inputs: GenInputs<'_>,
 ) -> Result<GenOutput, GenError> {
+    let named = program.spellings.written(fn_name);
     // Without an engine no `gen fn` can run, and the error says so.
     let Some(engine) = inputs.engine else {
         return Err(GenError::Failed(format!(
-            "cannot run the generator `{fn_name}`: no generation engine is installed"
+            "cannot run the generator `{named}`: no generation engine is installed"
         )));
     };
     engine(program, fn_name, args, &inputs).unwrap_or_else(|| {
         Err(GenError::Failed(format!(
-            "cannot run the generator `{fn_name}`: the installed generation engine declined it"
+            "cannot run the generator `{named}`: the installed generation engine declined it"
         )))
     })
 }
@@ -1223,6 +1224,7 @@ pub fn derive(
         }
     }
     for g in gens {
+        let (key, name) = declared(program, g);
         let roots: Vec<crate::ast::Type> = sites
             .iter()
             .filter(|s| s.g == g)
@@ -1231,16 +1233,15 @@ pub fn derive(
         let (arg, placed) = crate::schema_reflect::type_arg_lit(&roots, &types);
         if let Some(i) = placed.iter().position(Option::is_none) {
             return Err(unplaced(format!(
-                "generator `{g}` cannot reflect `{}`: it has no wire form or no source spelling",
+                "generator `{name}` cannot reflect `{}`: it has no wire form or no source spelling",
                 roots[i]
             )));
         }
         let Some((_, opts, resolver)) = linker else {
             return Err(unplaced(format!(
-                "cannot run the generator `{g}`: no load links its module"
+                "cannot run the generator `{name}`: no load links its module"
             )));
         };
-        let (key, name) = declared(program, g);
         let inner = crate::loader::generator_opts(opts, key).map_err(|r| unplaced(r.render()))?;
         let root = program.spellings.root.as_str();
         let refused = |ds: Vec<Diagnostic>| -> String {
@@ -1250,7 +1251,7 @@ pub fn derive(
                     Some(_) => d,
                     None => crate::loader::in_module(d, key, root),
                 })
-                .map(|d| format!("generator `{g}` does not check: {}", d.render()))
+                .map(|d| format!("generator `{name}` does not check: {}", d.render()))
                 .collect()
         };
         // The cache key holds the `TypeArg` literal, so a change to a reflected
@@ -1291,11 +1292,11 @@ pub fn derive(
                 unplaced("the engine asked to check a checked program".to_string())
             }
         })?;
-        let (fns, decls) = adopt(&written.written.source, g).map_err(unplaced)?;
+        let (fns, decls) = adopt(&written.written.source, g, name).map_err(unplaced)?;
         for s in sites.iter().filter(|s| s.g == g) {
             if !fns.iter().any(|f| f.name == derived_name(g, &s.ty)) {
                 return Err(unplaced(format!(
-                    "generator `{g}` wrote no entry for `{}`: each root node's `name` must be a function",
+                    "generator `{name}` wrote no entry for `{}`: each root node's `name` must be a function",
                     s.ty
                 )));
             }
@@ -1320,19 +1321,19 @@ fn declared<'a>(program: &'a Program, g: &'a str) -> (&'a str, &'a str) {
     (module.unwrap_or(&program.spellings.root), g)
 }
 
-/// Parses what generator `g` wrote, `src`, and renames each function and type
+/// Parses what generator `g`, declared as `name`, wrote, `src`, and renames each function and type
 /// it defines to `derive$g$<name>`.
-fn adopt(src: &str, g: &str) -> Result<Derived, String> {
+fn adopt(src: &str, g: &str, name: &str) -> Result<Derived, String> {
     let tokens = crate::lexer::lex(src).map_err(|d| {
         format!(
-            "generator `{g}` wrote text that does not lex: {}\n{src}",
+            "generator `{name}` wrote text that does not lex: {}\n{src}",
             d.message
         )
     })?;
     let (mut written, errors) = crate::parser::parse_bare(tokens);
     if let Some(d) = errors.first() {
         return Err(format!(
-            "generator `{g}` wrote text that does not parse: {}\n{src}",
+            "generator `{name}` wrote text that does not parse: {}\n{src}",
             d.message
         ));
     }
