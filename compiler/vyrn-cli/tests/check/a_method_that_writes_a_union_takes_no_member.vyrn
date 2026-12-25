@@ -1,0 +1,23 @@
+// `s` is a `Full` and stays one, so a method that may write another member of
+// the union into it is refused.
+type Full = { value: Int64 }
+
+type Empty = {}
+
+type Slot = Full | Empty
+
+protocol Clear {
+    fn clear(modify self)
+}
+
+impl Clear for Slot {
+    fn clear(modify self) {
+        self = Empty
+    }
+}
+
+fn main() -> Int64 {
+    let mut s = Full(3)
+    s.clear()
+    return s.value
+}

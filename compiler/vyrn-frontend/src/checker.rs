@@ -7038,8 +7038,23 @@ impl<'a> Checker<'a> {
         let Some((key, module)) = self.home_of(&ty) else {
             return Ok(None);
         };
-        let Some(callee) = self.owned_fn(&key, module, name) else {
-            return Ok(None);
+        // A record without its own answers with its union's.
+        let taken = |f: &str| {
+            let f = &self.functions[self.resolve_fn(f)?.index()];
+            Some(&f.params.first()?.ty)
+        };
+        let of_union = || {
+            let fns = self.owned.by.get(name)?;
+            let u = crate::types::one_union(&ty, fns.iter().filter_map(|f| taken(f.2)), self)?;
+            let (key, module) = self.home_of(&u)?;
+            Some((self.owned_fn(&key, module, name)?, key.into_owned()))
+        };
+        let (callee, key) = match self.owned_fn(&key, module, name) {
+            Some(f) => (f, key),
+            None => match of_union() {
+                Some((f, key)) => (f, std::borrow::Cow::Owned(key)),
+                None => return Ok(None),
+            },
         };
         self.owned_method(callee, &key, name, line)?;
         let protocol = (self.protocol_methods.get(name).into_iter())
@@ -7232,9 +7247,9 @@ impl<'a> Checker<'a> {
         // receiver is the growable array, as against an `Array<T>` parameter.
         let hint = matches!(args[0], Expr::ArrayLit { .. }).then(growable);
         let recv = self.expr(&args[0], scope, hint, fn_ret)?;
-        // A refinement or an alias with no impl of its own is read as its base, as a
-        // bound reads it.
-        let on = match self.impls.read_as(&recv, self, name, None) {
+        // A type with no impl of its own is read as its base, as a bound reads it, or as
+        // its union.
+        let on = match self.impls.read_as(&recv, self, name, via) {
             Some(on) if *on != recv => Some(on.into_owned()),
             _ => None,
         };
@@ -7419,6 +7434,19 @@ impl<'a> Checker<'a> {
                 let modifies = mcaps.as_ref().is_some_and(|c| c[0] == Capability::Modify);
                 if let Some(given) = given.filter(|_| modifies) {
                     self.check_refined_handoff((&mangled, name), 0, &given, &recv, line)?;
+                    // The write would reach a copy of the case, not the case.
+                    if crate::types::is_union(&recv, self) && !crate::types::is_union(&given, self)
+                    {
+                        let fname = DeclName(name);
+                        return Err(cerr!(
+                            line,
+                            ModifyExactType,
+                            fname,
+                            arg = 1usize,
+                            pty = &recv,
+                            aty = &given
+                        ));
+                    }
                 }
                 let ret = self.check_declared_call(
                     &DeclaredCall {

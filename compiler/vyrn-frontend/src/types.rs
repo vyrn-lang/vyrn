@@ -227,7 +227,8 @@ impl Impls {
 
     /// The type a `ty` is read as where the member `name` is called on it, of `via` where
     /// a bound names the protocol: `ty` if an impl of its own has the member, or else its
-    /// base, which is what a bound accepts a refinement or an alias by.
+    /// base, which is what a bound accepts a refinement or an alias by, or else the one
+    /// union that lists the record `ty` and has the member ([`one_union`]).
     /// [`Impls::answering`] picks among the impls of that type.
     pub fn read_as<'t>(
         &self,
@@ -236,17 +237,19 @@ impl Impls {
         name: &str,
         via: Option<&str>,
     ) -> Option<Cow<'t, Type>> {
-        let answers = |t: &Type| {
-            type_key(t).is_some_and(|k| {
-                self.of_key(&k).any(|i| {
-                    via.is_none_or(|p| i.protocol == p) && i.methods.iter().any(|m| m.name == name)
-                })
-            })
+        let has = |i: &&ImplBlock| {
+            via.is_none_or(|p| i.protocol == p) && i.methods.iter().any(|m| m.name == name)
         };
+        let answers = |t: &Type| type_key(t).is_some_and(|k| self.of_key(&k).any(|i| has(&i)));
         if answers(ty) {
             return Some(Cow::Borrowed(ty));
         }
-        Some(resolved(ty, decls)).filter(|base| answers(base))
+        let base = resolved(ty, decls);
+        if answers(&base) {
+            return Some(base);
+        }
+        let unions = self.blocks.iter().filter(has).map(|i| &i.ty);
+        one_union(ty, unions, decls).map(Cow::Owned)
     }
 
     /// Returns the flattened name of `method` in `impl protocol for ty`, or
@@ -2218,6 +2221,46 @@ pub fn sum_of_cases(ms: &[Type], types: &dyn Decls) -> Type {
         payload: (case_fields(m, types).into_iter()).map(|f| f.ty).collect(),
     };
     Type::Enum(ms.iter().map(variant).collect())
+}
+
+/// The one type among `unions` that lists the record `recv`, at the arguments
+/// that make it the member. `None` where two do.
+pub fn one_union<'t>(
+    recv: &Type,
+    unions: impl Iterator<Item = &'t Type>,
+    decls: &dyn Decls,
+) -> Option<Type> {
+    let name = decl_name(recv)?;
+    let mut found = None;
+    for u in unions.filter(|u| is_union(u, decls)) {
+        // An impl of a constructor, `Mappable for Option<_>`, is of every
+        // instance, so the parameters stand for its arguments.
+        let whole = decl_name(u).and_then(|n| decls.decl(n)).map(|d| {
+            let args: Vec<Arg> = d
+                .type_params
+                .iter()
+                .filter_map(|p| p.bound().arg())
+                .collect();
+            match args.is_empty() {
+                true => Type::Named(d.name.as_str().into()),
+                false => Type::App(Head::Decl(d.name.as_str().into()), args),
+            }
+        });
+        let u = whole.as_ref().unwrap_or(u);
+        let Some(member) = case_named(u, name, decls) else {
+            continue;
+        };
+        let mut subst = HashMap::new();
+        solve_param(&member, recv, &mut subst);
+        let u = substitute(u, &subst);
+        if case_named(&u, name, decls).as_ref() != Some(recv) || mentions_param(&u) {
+            continue;
+        }
+        if found.replace(u.clone()).is_some_and(|f| f != u) {
+            return None;
+        }
+    }
+    found
 }
 
 /// The member of the union `ty` that the declaration `name` is.
