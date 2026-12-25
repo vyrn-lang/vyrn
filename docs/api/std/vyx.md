@@ -12,7 +12,9 @@ layouts and error pages through `vyxPage`, `vyxLayout` and `vyxError`.
   import { itemRow, cart } from components("./components")
 
 `componentsWith(dir, kit)` also resolves tags in the folder `kit`, after the
-siblings and the imported providers.
+siblings and the imported providers. A folder the script imports as a namespace
+answers the tags that name it, so a component may wrap one of the same name:
+`import * as base from components("std/components")`, then `<base.Tabs>`.
 
 A `.vyx` file has three sections:
   <script>   -- optional: a `props { name: Type, ... }` block (the view fn's
@@ -46,7 +48,7 @@ A `.vyx` file has three sections:
 
 Every written module exports `vyxCss() -> Array<String>`: one chunk of scoped
 rules per component with a block, in directory order, then the chunks of each
-components module its scripts import by name. `std/ui`'s router serves the
+components module its scripts import. `std/ui`'s router serves the
 chunks of every page, layout and error page it routes, each once, at
 `/vyx.css` from `route` (the `routes()` mount tree holds pages only), and links that sheet first in every document's head when it holds a
 rule. A component only a client program reaches is outside the server's
