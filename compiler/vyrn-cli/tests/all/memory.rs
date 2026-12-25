@@ -1719,9 +1719,8 @@ import { print } from "std/io"
 }
 
 // `place_frames` files a whole-value row under four keys: the exit, a join's
-// edge, an arm's binder, and a store. The report counts all four. A name held
-// at both arms of a returned `match` is filed as one edge row per arm, because
-// an exit row inside an arm would be emitted on the arm beside it.
+// edge, an arm's binder, and a store. The report counts all four. Each arm of a
+// returned `match` is an exit of its own, so a name held at both has two rows.
 
 const RETURNED_MATCH: &str = r#"type R = { id: Int64 }
 type Pack = { j: String }
@@ -1758,7 +1757,7 @@ fn a_name_held_at_a_returned_match_is_reported_reclaimed_and_is() {
         text.contains(
             "arg              reclaimed at block exit — releasing what the { j: String } holds"
         ),
-        "the row the edge table carries:\n{text}"
+        "the rows of both arms:\n{text}"
     );
 
     // The free audit on the same program confirms the report.
@@ -3375,6 +3374,140 @@ fn array_clear_append_and_copy_from_release_and_copy_their_elements() {
     for (name, src, prints) in cases {
         clean_on_both_routes(&dir, name, &src, prints);
     }
+}
+
+/// A value that only some branches move is released in the others and in no branch that
+/// moved it, whatever the branches are part of: a returned `if` or `match`, one inside
+/// the other, a binding, an assignment, a `?`, and a turn of a loop. The rows of a
+/// returned `if` had one key, so each branch ran the releases the other owed.
+const MOVED_IN_SOME_BRANCHES: &str = r#"type R = { a: String, b: String, c: String }
+type E = enum { One(String), Two(String, String), Zero }
+fn e(c: Int64, x: String) -> E {
+    let s = x + "!"
+    let t = x + "?"
+    return if c == 0 { One(s) } else if c == 1 { Two(s, t) } else { Zero }
+}
+fn tmp(c: Bool, x: String) -> Array<String> {
+    return if c { [x + "1", x + "2"] } else { [] }
+}
+fn part(c: Int64, x: String) -> String {
+    let r = R { a: x + "a", b: x + "b", c: x + "c" }
+    let k = consume r.c
+    return if c == 0 { consume r.a } else if c == 1 { consume r.b } else { k }
+}
+fn loopRet(c: Bool, xs: Array<String>) -> Option<String> {
+    let mut last = ""
+    for x in xs {
+        let y = x + "!"
+        if x == "stop" {
+            return if c { Some(last) } else { Some(y) }
+        }
+        last = y
+    }
+    return if c { None } else { Some(last) }
+}
+fn binder(o: consume Option<String>, c: Bool) -> String {
+    return match consume o {
+        Some(s) => if c { s } else { "no" },
+        None => "none",
+    }
+}
+fn cond(xs: consume Array<String>) -> Array<String> {
+    return if xs.length > 1 { xs } else { ["few"] }
+}
+fn propagate(c: Bool, x: String) -> Result<String, String> {
+    let s = x + "!"
+    let n = parse(c)?
+    return if n > 0 { Ok(s) } else { Err(s + "e") }
+}
+fn parse(c: Bool) -> Result<Int64, String> { return if c { Ok(1) } else { Err("bad" + "x") } }
+fn unwrapped(c: Bool, x: String) -> String {
+    let s = x + "!"
+    let v = if c { s } else { "l" + x }
+    let w = match Some(c) { Some(k) => v, None => "q" + x }
+    return w
+}
+fn whole(c: Bool, x: String) -> String {
+    let mut s = x + "!"
+    let mut acc = ""
+    if c { acc = s } else { acc = "n" + x }
+    s = x + "again"
+    return acc + s
+}
+fn param(c: Bool, x: consume String) -> Option<String> {
+    return if c { Some(x) } else { None }
+}
+fn ifMatch(d: Bool, c: Option<Int64>, x: String) -> String {
+    let s = x + "!"
+    return if d { match c { Some(n) => s, None => "" } } else { "f" }
+}
+fn holesMatch(c: Option<Int64>, x: String) -> R {
+    let r = R { a: x + "!", b: x + "?", c: x + "." }
+    let t = consume r.a
+    return match c { Some(n) => R { a: t, b: consume r.b, c: "" }, None => R { a: "", b: "", c: "" } }
+}
+fn show(e: E) -> String { return match e { One(a) => a.copy(), Two(a, b) => a + b, Zero => "zero" } }
+fn main() -> Int64 {
+    let mut i = 0
+    while i < 3 {
+        print(show(e(i, "word word word")))
+        print(part(i, "part part part"))
+        i = i + 1
+    }
+    for c in [true, false] {
+        print(tmp(c, "tmp tmp tmp").length.toString())
+        print(loopRet(c, ["one", "two", "stop"]) ?? "none")
+        print(loopRet(c, ["one", "two"]) ?? "none")
+        print(binder(Some("bind " + "bind"), c))
+        print(cond(if c { ["a" + "b", "c" + "d"] } else { ["a" + "b"] })[0])
+        print(match propagate(c, "prop prop") { Ok(v) => v, Err(m) => "err " + m })
+        print(unwrapped(c, "unwrap unwrap"))
+        print(whole(c, "whole whole"))
+        print(param(c, "param " + "param") ?? "none")
+        let n: Option<Int64> = if c { Some(1) } else { None }
+        print(ifMatch(true, n, "if match") + ifMatch(false, n, "if match"))
+        let h = holesMatch(n, "holes holes")
+        print(h.a + h.b)
+    }
+    return 0
+}
+"#;
+
+#[test]
+fn a_value_moved_in_some_branches_is_released_in_the_others() {
+    let dir = std::env::temp_dir().join(format!("vyrn-branchmove-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let prints = "\
+word word word!\n\
+part part parta\n\
+word word word!word word word?\n\
+part part partb\n\
+zero\n\
+part part partc\n\
+2\n\
+two!\n\
+none\n\
+bind bind\n\
+ab\n\
+prop prop!\n\
+unwrap unwrap!\n\
+whole whole!whole wholeagain\n\
+param param\n\
+if match!f\n\
+holes holes!holes holes?\n\
+0\n\
+stop!\n\
+two!\n\
+no\n\
+few\n\
+err badx\n\
+lunwrap unwrap\n\
+nwhole wholewhole wholeagain\n\
+none\n\
+f";
+    clean_on_both_routes(&dir, "branches", MOVED_IN_SOME_BRANCHES, prints);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Runs `src` as `name` under the free audit on the engine (`vyrn run`) and on the wasm2c route

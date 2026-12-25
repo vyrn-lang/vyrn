@@ -565,7 +565,7 @@ fn side(lg: &mut crate::model::Logic, row: &[i128], sign: i128) -> vyrn_logic::E
 }
 
 /// The largest length of any array or String (obligation O9).
-const LEN_MAX: i64 = vyrn_frontend::trap::LENGTH_LIMIT as i64 + 1;
+pub const LEN_MAX: i64 = vyrn_frontend::trap::LENGTH_LIMIT as i64 + 1;
 
 /// The bound an exact `Int64` sum must provably stay within: `2^62`, so no
 /// premise or goal of the prover itself leaves `i64`.
