@@ -1,0 +1,3 @@
+a_match_result_ends_where_its_value_is_replaced.vyrn:6:0: `s` is written here while `r` still reads out of it
+line 7: ... and `r` is used again here
+  fix: `s.copy()` on line 5, so `r` is a value of its own

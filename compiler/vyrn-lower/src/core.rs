@@ -201,9 +201,13 @@ fn borrow_root(sv: &Val, owns: bool) -> Option<Name> {
 /// A construct takes its value where nothing reads the name after it (a
 /// payload binder is a name of its own) and where the binding and the
 /// construct stand under the same loops, so one value is not taken twice. A
-/// [`Cand::Switch`] takes where the name's last read is the switch's own; a
+/// [`Cand::Switch`] takes where nothing reads the name after it; a
 /// [`Cand::Loop`] where the last read is deeper than the binding, so inside
 /// the loop.
+///
+/// A read of a borrow reads the names it was bound out of. A borrow of the
+/// switch's own payload does not count against that switch, whose take gives
+/// the payload away.
 ///
 /// A release row is not a read. The rows are derived from the take; letting
 /// a row decide the take made the answer depend on rows the placer had just
@@ -216,12 +220,11 @@ fn last_owner(top: &Body) -> std::collections::HashSet<NodeId> {
         }
         let mut w = Reads {
             names: &f.names,
-            last: vec![0; f.names.len()],
             deep: vec![0; f.names.len()],
             bound: vec![usize::MAX; f.names.len()],
             handed: vec![false; f.names.len()],
+            lenders: vec![Vec::new(); f.names.len()],
             switches: Vec::new(),
-            order: 0,
         };
         w.stmts(&f.stmts, 0);
         for p in &f.params {
@@ -230,10 +233,8 @@ fn last_owner(top: &Body) -> std::collections::HashSet<NodeId> {
         for (site, n, kind) in &f.cands {
             let takes = match kind {
                 Cand::Switch => {
-                    let at = w.switches.iter().find(|(s, m, _, _)| s == site && m == n);
-                    at.is_some_and(|(_, _, depth, order)| {
-                        w.last[n.index()] == *order && w.bound[n.index()] == *depth
-                    })
+                    let at = (w.switches.iter()).find(|s| s.site == *site && s.on == *n);
+                    at.is_some_and(|s| !s.read_after && w.bound[n.index()] == s.depth)
                 }
                 Cand::Loop => {
                     w.bound[n.index()] != usize::MAX && w.deep[n.index()] > w.bound[n.index()]
@@ -274,18 +275,29 @@ fn root_name(p: &Place) -> Option<Val> {
     }
 }
 
-/// One frame's last read of each name, the loop depth that read stood at,
-/// the loop depth each name was bound at, and every switch over a bare name
-/// with its depth and the order of its own read. See [`last_owner`].
+/// One frame's reads: the loop depth of each name's last read, the loop depth
+/// it was bound at, and every switch over a bare name. See [`last_owner`].
 struct Reads<'a> {
     names: &'a [NameInfo],
-    last: Vec<usize>,
     deep: Vec<usize>,
     bound: Vec<usize>,
     /// Whether the name was handed on rather than only read ([`Cand::Elem`]).
     handed: Vec<bool>,
-    switches: Vec<(NodeId, Name, usize, usize)>,
-    order: usize,
+    lenders: Vec<Vec<Lender>>,
+    switches: Vec<Switched>,
+}
+
+/// A name a borrow was bound out of, and the switch whose payload it is, by its
+/// place in [`Reads::switches`].
+type Lender = (Name, Option<usize>);
+
+/// A switch over the bare name `on`, under `depth` loops.
+struct Switched {
+    site: NodeId,
+    on: Name,
+    depth: usize,
+    /// Whether a later row reads `on`.
+    read_after: bool,
 }
 
 impl Reads<'_> {
@@ -297,16 +309,20 @@ impl Reads<'_> {
             }
             st.operands(&mut |v, u| {
                 let Val::Name(n) = *v else { return };
-                let n = n.index();
                 if u == Use::Bind {
-                    self.bound[n] = depth;
+                    self.bound[n.index()] = depth;
                     return;
                 }
-                self.order += 1;
-                self.last[n] = self.order;
+                for (i, s) in self.switches.iter_mut().enumerate() {
+                    s.read_after |= s.on == n
+                        || (self.lenders[n.index()].iter())
+                            .any(|(m, by)| s.on == *m && *by != Some(i));
+                }
+                let n = n.index();
                 self.deep[n] = depth;
                 self.handed[n] |= matches!(u, Use::Hand | Use::Key);
             });
+            self.lend(st, None);
             // The reader's `drop` hands the value on; a placed release has
             // line 0 and is the plan's.
             if let St::Drop(n, _, line, _) = st {
@@ -332,8 +348,14 @@ impl Reads<'_> {
                 st.lists().for_each(|l| self.stmts(l, inner));
                 continue;
             };
+            let at = self.switches.len();
             if let (Val::Name(n), Some(a)) = (on, arms.first()) {
-                self.switches.push((a.site, *n, depth, self.order));
+                self.switches.push(Switched {
+                    site: a.site,
+                    on: *n,
+                    depth,
+                    read_after: false,
+                });
             }
             for a in arms {
                 for b in &a.binds {
@@ -341,9 +363,39 @@ impl Reads<'_> {
                 }
                 // The rows that read a binder out of the scrutinee
                 // are the binder's, not a read of the scrutinee.
-                self.stmts(&a.body[a.reads(on).len()..], depth);
+                let (reads, rest) = a.body.split_at(a.reads(on).len());
+                reads.iter().for_each(|r| self.lend(r, Some(at)));
+                self.stmts(rest, depth);
             }
         }
+    }
+
+    /// Records what the borrow `st` binds or stores into was bound out of, `by`
+    /// the switch whose payload it reads.
+    fn lend(&mut self, st: &St, by: Option<usize>) {
+        let n = match st {
+            St::Let(n, _) => *n,
+            St::Store {
+                place: Place::Name(n),
+                ..
+            } => *n,
+            _ => return,
+        };
+        // A payload binder is the payload's address, whatever it owns.
+        if by.is_none() && !self.names[n.index()].borrow {
+            return;
+        }
+        let mut from = std::mem::take(&mut self.lenders[n.index()]);
+        st.operands(&mut |v, u| match v {
+            Val::Name(m) if u != Use::Bind && *m != n => {
+                from.push((*m, by));
+                from.extend(&self.lenders[m.index()]);
+            }
+            _ => {}
+        });
+        from.sort_unstable_by_key(|(m, by)| (m.index(), *by));
+        from.dedup();
+        self.lenders[n.index()] = from;
     }
 }
 
