@@ -52,6 +52,16 @@ impl Door {
         self.port
     }
 
+    /// Puts back connections an instance took and did not read, in the order
+    /// they came, before the ones that wait.
+    fn give_back(&self, taken: Vec<TcpStream>) {
+        let mut queue = locked(&self.queue);
+        for s in taken.into_iter().rev() {
+            queue.push_front(s);
+        }
+        self.ready.notify_all();
+    }
+
     /// The next connection, or `None` once `cancelled` answers true.
     fn next(&self, cancelled: impl Fn() -> bool) -> Option<TcpStream> {
         let mut queue = locked(&self.queue);
@@ -93,6 +103,9 @@ pub struct Hosted {
 /// A connection the module holds.
 struct Open {
     stream: TcpStream,
+    /// Whether the module asked for its bytes: a read that waits ends with the
+    /// module and takes the connection along.
+    asked: bool,
     /// The first bytes that came.
     first: Vec<u8>,
     /// Whether an answer began.
@@ -104,6 +117,8 @@ struct Open {
 struct Held {
     next: u64,
     open: HashMap<u64, Open>,
+    /// Whether a newer build replaced the module, which then takes none.
+    replaced: bool,
 }
 
 /// One module's server.
@@ -162,14 +177,20 @@ impl Sockets {
                 let Some(door) = self.door.clone() else {
                     return refuse("not listening");
                 };
+                let back = Arc::clone(&door);
                 let hold = move |stream| {
                     let mut held = locked(&held);
+                    if held.replaced {
+                        back.give_back(vec![stream]);
+                        return Vec::new();
+                    }
                     held.next += 1;
                     let id = held.next;
                     held.open.insert(
                         id,
                         Open {
                             stream,
+                            asked: false,
                             first: Vec::new(),
                             answered: false,
                         },
@@ -188,6 +209,9 @@ impl Sockets {
                 let Some(mut s) = stream() else {
                     return refuse("closed");
                 };
+                if let Some(o) = locked(&held).open.get_mut(&conn) {
+                    o.asked = true;
+                }
                 let took = move |b: &[u8]| {
                     if let Some(o) = locked(&held).open.get_mut(&conn) {
                         if o.first.is_empty() {
@@ -308,10 +332,21 @@ impl Sockets {
         }
     }
 
-    /// The module ends, replaced by a newer build: answers 503 on every
-    /// connection whose request came and whose answer did not begin.
+    /// The module ends, replaced by a newer build. A connection it did not ask
+    /// to read goes back for the new build to take; one whose request it read
+    /// and did not begin to answer gets a 503.
     pub fn replaced(&mut self) {
-        for (_, mut o) in locked(&self.held).open.drain() {
+        let mut held = locked(&self.held);
+        held.replaced = true;
+        let mut open: Vec<_> = held.open.drain().collect();
+        drop(held);
+        open.sort_by_key(|(id, _)| *id);
+        let (asked, unread): (Vec<_>, Vec<_>) =
+            (open.into_iter().map(|(_, o)| o)).partition(|o| o.asked);
+        if let Some(door) = &self.door {
+            door.give_back(unread.into_iter().map(|o| o.stream).collect());
+        }
+        for mut o in asked {
             if o.answered || o.first.is_empty() {
                 continue;
             }
@@ -356,4 +391,63 @@ fn finish(mut s: TcpStream) {
     let mut b = [0; 16 * 1024];
     let until = std::time::Instant::now() + Duration::from_secs(2);
     while matches!(s.read(&mut b), Ok(1..)) && std::time::Instant::now() < until {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The connection number an `accept` that found one replies with.
+    fn accepted(s: &mut Sockets) -> String {
+        match s.start(&reply(&[b"accept"])) {
+            Op::Done(r) => {
+                let f = crate::wire::fields(&r).expect("a reply");
+                String::from_utf8_lossy(f[1]).into_owned()
+            }
+            Op::Waits(_) => panic!("no connection waits"),
+        }
+    }
+
+    #[test]
+    fn a_connection_the_old_build_did_not_read_goes_to_the_new_one() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("listen");
+        let door = Door::open(listener).expect("a door");
+        let mut clients = Vec::new();
+        for n in 1..=3 {
+            let mut c = TcpStream::connect(("127.0.0.1", door.port())).expect("connect");
+            write!(c, "{n}").expect("write");
+            clients.push(c);
+            while locked(&door.queue).len() < n {
+                std::thread::yield_now();
+            }
+        }
+        let on = |door: &Arc<Door>| Sockets {
+            door: Some(Arc::clone(door)),
+            ..Sockets::default()
+        };
+        let mut old = on(&door);
+        let read = accepted(&mut old);
+        let _ = accepted(&mut old);
+        let Op::Done(_) = old.start(&reply(&[b"read", read.as_bytes()])) else {
+            panic!("the first connection's byte came")
+        };
+        old.replaced();
+        // An `accept` that raced with the swap takes nothing either.
+        let Op::Done(late) = old.start(&reply(&[b"accept"])) else {
+            panic!("two connections wait")
+        };
+        assert!(late.is_empty());
+
+        let mut new = on(&door);
+        for want in [b"2", b"3"] {
+            let conn = accepted(&mut new);
+            let Op::Done(r) = new.start(&reply(&[b"read", conn.as_bytes()])) else {
+                panic!("the byte came")
+            };
+            assert_eq!(crate::wire::fields(&r).expect("a reply")[1], want);
+        }
+        let mut said = String::new();
+        let _ = clients[0].read_to_string(&mut said);
+        assert!(said.starts_with("HTTP/1.1 503 "), "{said}");
+    }
 }

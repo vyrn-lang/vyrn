@@ -186,7 +186,8 @@ impl Net {
 
     /// The next reply, waited for at most `left`, or until one comes when
     /// `left` is `None`; `None` when the time ran out, nothing is in flight or a
-    /// bell rang.
+    /// bell rang. A bell comes before every reply: what rang it may end the
+    /// module that would take one.
     /// `first` waits for the earliest request in start order alone, the
     /// virtual clock's rule.
     pub fn next(
@@ -197,6 +198,9 @@ impl Net {
         let until = left.map(|d| std::time::Instant::now() + d);
         loop {
             self.arrived();
+            if self.rung {
+                return None;
+            }
             let want = if first {
                 let id = self.flying.first()?.0;
                 self.held.iter().position(|h| h.0 == id)
@@ -208,7 +212,7 @@ impl Net {
                 self.flying.retain(|f| f.0 != id);
                 return Some((id, reply));
             }
-            if self.flying.is_empty() || self.rung {
+            if self.flying.is_empty() {
                 return None;
             }
             let got = match until {
@@ -534,6 +538,19 @@ fn read_chunked(r: &mut impl BufRead) -> Result<Vec<u8>, Fail> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bell_comes_before_a_reply_that_waits() {
+        let mut net = Net::new(Vec::new());
+        net.run(1, Box::new(|_| b"one".to_vec()));
+        while !net.arrived() {
+            std::thread::yield_now();
+        }
+        net.bell().ring();
+        assert_eq!(net.next(None, false), None);
+        assert!(net.rang());
+        assert_eq!(net.next(None, false), Some((1, b"one".to_vec())));
+    }
 
     #[test]
     fn a_url_names_its_host_port_and_target() {
