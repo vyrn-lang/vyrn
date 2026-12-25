@@ -579,8 +579,21 @@ pub const DECODABLE: &str = "@Decodable";
 /// protocol's impl for it, which `build.rs` reads from the std tree the
 /// compiler is built from. Its `impl T { .. }` declares the functions `T.f(..)` and
 /// `x.f(..)` call ([`TYPE_HOME_FNS`]). A declared type's home is the module that
-/// declares it. A home links on a mention.
+/// declares it. A home links on a mention ([`home_links_on_mention`]).
 pub static TYPE_HOMES: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/type_homes.rs"));
+
+/// Each [`TYPE_HOMES`] type its home declares `export type`, sorted.
+static TYPE_HOME_NAMED: &[&str] = include!(concat!(env!("OUT_DIR"), "/type_home_named.rs"));
+
+/// Whether a mention links the home of the [`TYPE_HOMES`] type `t`: a program
+/// may hold a value of it with no import. An import names any other declared
+/// type (`Response`), so its home is loaded wherever a value of it is, and a
+/// dot call on another type (`text.bytes()`) loads nothing.
+pub fn home_links_on_mention(t: &str) -> bool {
+    TYPE_HOME_NAMED.binary_search(&t).is_err()
+        || crate::sums::named(t).is_some()
+        || ambient_type(t).is_some()
+}
 
 /// Each function of an `impl T { .. }` of a [`TYPE_HOMES`] module, as `(type
 /// key, name)`, sorted: a dot call that spells the name links the home.

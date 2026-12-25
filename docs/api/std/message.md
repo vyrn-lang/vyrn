@@ -91,7 +91,7 @@ The body as text, or why it is not UTF-8.
 ## Response.text
 
 ```vyrn
-fn Response.text(status: Int64, contentType: String, body: String) -> Response
+fn Response.text(code: Int64, contentType: String, body: String) -> Response
 ```
 
 A response whose body is the UTF-8 bytes of `body`.
@@ -99,7 +99,7 @@ A response whose body is the UTF-8 bytes of `body`.
 ## Response.bytes
 
 ```vyrn
-fn Response.bytes(status: Int64, contentType: String, body: consume Array<UInt8>) -> Response
+fn Response.bytes(code: Int64, contentType: String, body: consume Array<UInt8>) -> Response
 ```
 
 A response whose body is `body`, such as a file's bytes.
