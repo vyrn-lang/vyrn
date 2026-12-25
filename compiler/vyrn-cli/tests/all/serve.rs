@@ -7,6 +7,8 @@
 
 use crate::common;
 use crate::serving;
+use vyrn_cli::wasmrun::custom_section;
+use vyrn_lower::profile::Profile;
 
 use std::io::{Read, Write};
 use std::net::TcpStream;
@@ -89,7 +91,7 @@ fn wait_for(acc: &Arc<Mutex<String>>, needle: &str, timeout: Duration) -> String
 
 fn start_server_on(src: &str, extra: &[&str]) -> Serve {
     let file = write_temp_source(src);
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_vyrn"));
+    let mut cmd = common::vyrn();
     cmd.arg("serve").arg(&file.path).args(extra);
     listening(&mut cmd, vec![file])
 }
@@ -1353,6 +1355,10 @@ fn start_dev() -> Dev {
 }
 
 fn start_dev_on(server: &str) -> Dev {
+    start_dev_with(server, &[])
+}
+
+fn start_dev_with(server: &str, extra: &[&str]) -> Dev {
     let dir = common::scratch("dev-reload");
     let files = [
         (
@@ -1369,8 +1375,9 @@ fn start_dev_on(server: &str) -> Dev {
     for (name, text) in files {
         std::fs::write(dir.join(name), text).unwrap();
     }
-    let mut child = Command::new(env!("CARGO_BIN_EXE_vyrn"))
+    let mut child = common::vyrn()
         .args(["dev", "--port", "0"])
+        .args(extra)
         .current_dir(&dir)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -1449,6 +1456,130 @@ fn dev_builds_nothing_for_a_file_the_build_did_not_read() {
     // The watcher is alive: an edit of a file the build read still builds.
     let err = d.edit(&dev_msg("two"), "dev: rebuilt");
     assert_eq!(err.matches("dev: rebuilt").count(), 1, "{err}");
+}
+
+/// The profile of `root` once `done` says it holds what the caller waits for: a server saves it
+/// shortly after an answer.
+fn profile_of(root: &std::path::Path, done: impl Fn(&Profile) -> bool) -> Profile {
+    let start = Instant::now();
+    loop {
+        let out = common::vyrn()
+            .arg("profile")
+            .arg(root)
+            .arg("--json")
+            .output();
+        let out = out.expect("vyrn starts");
+        let text = String::from_utf8_lossy(&out.stdout);
+        if let Ok(p) = Profile::parse(&text) {
+            if done(&p) {
+                let said = String::from_utf8_lossy(&out.stderr);
+                assert_eq!(said, "", "the running source is the saved one");
+                return p;
+            }
+        }
+        let waited = start.elapsed() < Duration::from_secs(60);
+        assert!(waited, "no such profile:\n{text}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// What `name`'s own bodies did of `metric`.
+fn own(p: &Profile, name: &str, metric: &str) -> u64 {
+    let f = p.funcs.iter().position(|f| f.name == name);
+    f.map_or(0, |f| p.by_func()[f].0[p.metric(metric).unwrap()])
+}
+
+/// The profile once `handle` answered `n` requests. The server takes a connection before it calls
+/// `handle`, so the two counts agree only then.
+fn answered(root: &std::path::Path, n: u64) -> Profile {
+    let p = profile_of(root, |p| own(p, "handle", "calls") == n);
+    assert_eq!(requests(&p), n);
+    p
+}
+
+fn requests(p: &Profile) -> u64 {
+    p.run.iter().find(|f| f.0 == "requests").map_or(0, |f| f.1)
+}
+
+/// The path of the program `s` serves.
+fn root_of(s: &Serve) -> &std::path::Path {
+    &s._files[0].path
+}
+
+/// What `handle` did in a server that answered three requests.
+fn counted(s: &Serve) {
+    get(s.server.port, "/health");
+    answered(root_of(s), 1);
+    // A request that traps is measured too.
+    get(s.server.port, "/boom");
+    get(s.server.port, "/health");
+    let p = answered(root_of(s), 3);
+    let named = |name: &str| p.funcs.iter().find(|f| f.name == name);
+    assert!(named("handle").unwrap().line > 0);
+    // `std/serve` runs in the program, and each function of it is placed in its module.
+    assert!(named("connection").unwrap().file.is_some());
+    assert_eq!(named("?"), None);
+    // No exit has counted blocks.
+    assert!(p.run.iter().all(|f| f.0 != "live blocks at exit"));
+}
+
+#[test]
+fn a_profile_counts_every_request_while_the_server_runs() {
+    counted(&start_server_on(SERVER_SRC, &["--profile"]));
+}
+
+/// `vyrn run` serves a root with a `handle` and no `main`, with a `main` of its own after the
+/// file's last line. That one is in no file.
+#[test]
+fn a_server_under_run_is_profiled_as_under_serve() {
+    let main = "fn main() -> Int64 {\n    print(\"server up\")\n    return 0\n}\n";
+    assert!(SERVER_SRC.contains(main));
+    let file = write_temp_source(&SERVER_SRC.replace(main, ""));
+    let mut cmd = common::vyrn();
+    cmd.args(["run", "--profile"]).arg(&file.path);
+    let s = listening(&mut cmd, vec![file]);
+    counted(&s);
+    let p = answered(root_of(&s), 3);
+    let main = p.funcs.iter().find(|f| f.name == "main").unwrap();
+    assert_eq!(main.file, None);
+}
+
+#[test]
+fn the_time_between_requests_is_not_the_programs() {
+    let s = start_server_on(SERVER_SRC, &["--profile=time"]);
+    get(s.server.port, "/health");
+    std::thread::sleep(Duration::from_millis(1500));
+    get(s.server.port, "/health");
+    let p = profile_of(root_of(&s), |p| requests(p) == 2);
+    let time = p.whole()[p.metric("time").unwrap()];
+    assert!(time < 1_000_000_000, "{time} ns for two short requests");
+}
+
+#[test]
+fn a_profile_of_many_workers_is_refused() {
+    let file = write_temp_source(SERVER_SRC);
+    let out = common::vyrn()
+        .args(["serve", "--profile", "--workers", "2", "--port", "0"])
+        .arg(&file.path)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("a profile measures one instance"), "{err}");
+}
+
+#[test]
+fn dev_profiles_each_build_of_the_server_and_leaves_the_client_plain() {
+    let d = start_dev_with(DEV_SERVER, &["--profile"]);
+    let root = d.dir.join("server.vyrn");
+    get(d.server.port, "/");
+    get(d.server.port, "/");
+    answered(&root, 2);
+    d.edit(&dev_msg("two"), "dev: rebuilt");
+    get(d.server.port, "/");
+    answered(&root, 1);
+    let client = std::fs::read(d.dir.join(".vyrn-dev/client.wasm")).unwrap();
+    assert_eq!(custom_section(&client, "vyrn:sites"), None);
 }
 
 /// A `handle` that waits: `/slow` and `/boom` wait long, every other path

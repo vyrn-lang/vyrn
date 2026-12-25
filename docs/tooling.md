@@ -103,16 +103,17 @@ flag counts only before the file, so a program can take its own `--profile`.
 ### `vyrn profile [file]`
 
 Answers questions about the last measured run of a file, without running it
-again. Two flags of `run` and `test` make the measurement, print its report to
-stderr and save it:
+again. Two flags of `run`, `test`, `serve` and `dev` make the measurement and
+save it; `run` and `test` also print its report to stderr:
 
 - `--profile` counts, on an audited build with counters (`docs/memory.md`):
   the wasm operations, the calls, and the heap blocks and bytes made, per call
   path. A program that reads the same input gives the same counts on every
   machine, so two runs compare without noise.
 - `--profile=time` samples the wall time of the module a plain run executes,
-  once a millisecond. Time the guest waits in a host call, such as a read or a
-  sleep, is the row `(host)` under the function that made the call. A sample
+  once a millisecond. Time in a host call, such as a read of a file or a write
+  to a socket, is the row `(host)` under the function that made the call. Time
+  in which every task waits, as at an awaited `sleep`, is in no row. A sample
   lands at a function's entry or a loop's head, so its line stands for the
   code that led there.
 
@@ -145,6 +146,28 @@ that fails is still measured. A program that traps is measured up to the trap. A
 run starts no `std/par` workers: each job runs on the calling thread, so its work
 is in the tree.
 
+A server's profile is on disk while it answers, under `vyrn serve`, `vyrn dev`
+and `vyrn run`, so `vyrn profile` in another terminal reports every request so
+far:
+
+```
+$ vyrn serve --profile=time app.vyrn
+serving app.vyrn on http://localhost:8080
+profiling: `vyrn profile app.vyrn` answers while this runs
+```
+
+Its `run` line counts the `requests`: the connections the server took, each of
+which carries one. The server is `std/serve` and runs in the program, so its
+functions and those of `std/http1` are rows beside `handle`. The time in which
+the server waits for a request is in no row. A row under `live` that grows with
+the requests is a leak. The server saves when it next waits, and rests 19 times
+as long as a save took before the next, so a report can miss the last few
+milliseconds. Each `vyrn dev` build starts a new profile, and `vyrn dev`
+measures the server only, not the client in the browser. A profile measures one
+instance, so `--workers` is refused beside it. On a request of 2.2 ms, sampling
+adds 0.1 ms and counting 2.7 ms (medians of 1,000 requests, best of 3 on 4
+cores).
+
 | Question | Command |
 |---|---|
 | The report again | `vyrn profile app.vyrn` |
@@ -173,6 +196,22 @@ times as long as a plain run, and `nbody` at eight million steps 1.4 times.
 Sampling them takes 1.0 and 1.15 times (best of 3 on 4 cores). `VYRN_PROFILE=1`
 builds the counting module for any command that emits wasm, such as
 `vyrn build --target wasm`.
+
+A native binary has no instrument of its own. Its counts are those of
+`--profile`, because it is the same module. Its time is not quite that of
+`--profile=time`: clang optimizes the module again, so of five benchmarks two
+kept their hottest function and `binarytrees` spent 37% in `malloc`, not 11%. To
+sample the binary itself, such as a native server under load, build it with
+Vyrn's names and give it to the system's profiler, such as `perf`, VTune or
+Instruments:
+
+```
+$ VYRN_WASM_NAMES=1 VYRN_DEBUG_SYMBOLS=1 vyrn build app.vyrn
+$ perf record --call-graph dwarf ./app && perf report
+```
+
+A function `f` is `w2c_prog_f` there. Without `VYRN_DEBUG_SYMBOLS`, clang's
+inlining hides most functions in `_start`.
 
 ### `vyrn check [file]`
 

@@ -155,6 +155,11 @@ impl Sockets {
         self.door.is_some()
     }
 
+    /// How many connections the module took. Each carries one request.
+    pub fn taken(&self) -> u64 {
+        locked(&self.held).next
+    }
+
     /// Starts the operation that `packed` names.
     pub fn start(&mut self, packed: &[u8]) -> Op {
         let refuse = |why: &str| Op::Done(reply(&[b"error", why.as_bytes()]));
