@@ -1743,6 +1743,8 @@ impl Body {
         // one of them is proved, by the integer prover or the logic kernel.
         let word = match c.verdict {
             _ if c.rule.proof() => "proof",
+            // The fact walk shows it, and the logic kernel has no proof.
+            check::Verdict::Kept if matches!(c.why, check::Why::NoProof) => "unproven",
             check::Verdict::Kept => "check",
             check::Verdict::Proved => "proved",
         };

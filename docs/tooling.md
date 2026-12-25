@@ -598,6 +598,9 @@ declaration its symbol map names, or `null` for a page or a hand-written route.
 - `vyrn emit-lowered [file]`: the named core the emitter reads, root module only.
   The text is deterministic and starts with a version line; its format promises
   no stability, and nothing parses it.
+  A check row starts with `proved` where the build leaves the check out,
+  `check` where it runs, and `unproven` where it runs because the fact walk
+  shows the check cannot fail but the logic kernel has no proof of it.
 - `vyrn emit-gen [file] [--maps]`: the source of every module a generator import of the program
   synthesizes, each under a `// ==== ... ====` banner naming its call site.
   `--maps` prints each module's symbol map as one JSON document per line, with

@@ -132,6 +132,15 @@ pub fn proofs(
             }],
         });
     }
+    // One the logic kernel has no proof of stays, whatever the walk found.
+    let unproved: Vec<Site> = (rows(&decided.stmts))
+        .filter_map(|(s, _)| match s {
+            St::Check(c) if matches!(c.why, Why::NoProof) => Some(c.site),
+            _ => None,
+        })
+        .collect();
+    b.keep_checks(|c| unproved.contains(&c.site));
+    out.retain(|p| !unproved.contains(&p.site));
     let verdicts = |b: &Body| -> Vec<(Site, Verdict)> {
         (rows(&b.stmts))
             .filter_map(|(s, _)| match s {
