@@ -412,8 +412,8 @@ pub(crate) fn unplaced_under(x: &impl std::fmt::Debug, base: usize) -> String {
 
 /// A writer that passes the `{:?}` text of a tree to `out` with the value of
 /// every `doc` field outside a string literal left out, and the number of
-/// every `line` field written less `base`, or with `base` `None` left out
-/// with every `col` number. Two trees that differ only in their doc comments
+/// every `line` field but 0 written less `base`, or with `base` `None` left
+/// out with every `col` number. Two trees that differ only in their doc comments
 /// and in which line they start on write alike under their first lines. The
 /// AST has no `char` field, so a `"` always opens or closes a literal; a
 /// `doc` value is `None` or `Some("..")`, so it ends at the next `,` or `}`
@@ -459,7 +459,10 @@ impl<W: std::fmt::Write> std::fmt::Write for Unplaced<W> {
                     continue;
                 }
                 match (*line, self.base) {
-                    (true, Some(b)) => write!(self.out, "{}", n.wrapping_sub(b))?,
+                    // A node the parser made up, as the binder of a `??`, is on
+                    // line 0 wherever its body stands.
+                    (true, Some(b)) if *n > 0 => write!(self.out, "{}", n.wrapping_sub(b))?,
+                    (true, Some(_)) => self.out.write_str("made")?,
                     (false, Some(_)) => write!(self.out, "{n}")?,
                     (_, None) => {}
                 }
