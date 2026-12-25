@@ -1,0 +1,28 @@
+// A `match` that takes a value the caller handed over frees all of it, the box
+// around a payload included, when another branch leaves the value to a release.
+import { print } from "std/io"
+
+type Part = enum { Named(String), Maybe(Option<String>), Empty }
+
+fn made(i: Int64) -> Part {
+    if i == 0 { return Named("part " + "\{i}") }
+    if i == 1 { return Maybe(Some("part " + "\{i}")) }
+    return Empty
+}
+
+fn kind(p: consume Part, ask: Bool) -> String {
+    let said = if ask {
+        match p { Maybe(_) => "maybe", Named(_) => "named", Empty => "empty" }
+    } else {
+        "not asked"
+    }
+    return said
+}
+
+fn main() -> Int64 {
+    for i in [0, 1, 2] {
+        print(kind(made(i), true))
+        print(kind(made(i), false))
+    }
+    return 0
+}

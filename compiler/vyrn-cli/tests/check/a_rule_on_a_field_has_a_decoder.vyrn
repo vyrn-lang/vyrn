@@ -1,0 +1,7 @@
+type User = { name: String where value.byteLength >= 3 }
+fn main() -> Int64 {
+    match fromJson<User>("{\"name\":\"al\"}") {
+        Valid(u) => { return u.name.byteLength }
+        Invalid(is) => { return is.length }
+    }
+}

@@ -1,0 +1,11 @@
+type V = { x: Float64 }
+
+impl Mul for V { fn mul(self, k: Float64) -> V { return V { x: self.x * k } } }
+impl Mul for V { fn mul(self, other: V) -> Float64 { return self.x * other.x } }
+
+fn main() -> Int64 {
+    let v = V { x: 1.0 }
+    let a = v * "a"
+    let b = v.mul(true)
+    return 0
+}

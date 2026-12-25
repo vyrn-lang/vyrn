@@ -1,0 +1,1 @@
+row_let_alternatives.vyrn:2:9: a `let` pattern takes no `|`: the rest of the block is its one body, so ask with `if let` or `match`

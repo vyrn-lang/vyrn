@@ -1,0 +1,6 @@
+a_refusal_in_a_returned_arm_points_at_the_arm.vyrn:2:63: `s` may not be passed to a `consume` parameter via `take(..)`: it is a `read` parameter
+  fix: declare the parameter `s: consume ..` if this function should own it
+  fix: `s.copy()` if both sides need a value
+a_refusal_in_a_returned_arm_points_at_the_arm.vyrn:2:75: `s` may not be returned: it is a `read` parameter, and a return is owned
+  fix: declare the parameter `s: consume ..` if this function should own it
+  fix: `s.copy()` if both sides need a value
