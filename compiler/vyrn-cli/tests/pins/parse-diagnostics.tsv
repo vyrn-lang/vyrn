@@ -1586,6 +1586,7 @@ examples/appendreserve.vyrn	0	cbf29ce484222325	20	18	a53625789b0e67f2
 examples/arenas.vyrn	0	cbf29ce484222325	20	15	d96cb8a75211cedf
 examples/args.vyrn	0	cbf29ce484222325	20	16	0f530fe5453b6ab5
 examples/argsdemo.vyrn	0	cbf29ce484222325	20	15	5a35d78c14dc12bd
+examples/arm_continue.vyrn	0	cbf29ce484222325	20	15	a626e7fbd215a727
 examples/arrays.vyrn	0	cbf29ce484222325	20	17	681a7f923fdecf89
 examples/assoctype.vyrn	0	cbf29ce484222325	20	20	341c57ee0681f1b0
 examples/assoctype_unbound.vyrn	0	cbf29ce484222325	20	20	bd3f6c2575306a74

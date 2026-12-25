@@ -17,6 +17,12 @@ examples/arenas.vyrn	main	no, it calls `worker`, which has no body to judge	no, 
 examples/args.vyrn	main	yes	no, its effect set is alloc, write-output, args
 examples/argsdemo.vyrn	showOpt	yes	no, its effect set is alloc, write-output
 examples/argsdemo.vyrn	main	no, it calls `flag`, which is not trap-free	no, its effect set is alloc, write-output, args, trap
+examples/arm_continue.vyrn	take	yes	no, `s` is String, not an integer, Bool or a read array of one
+examples/arm_continue.vyrn	piece	yes	no, its effect set is alloc
+examples/arm_continue.vyrn	skips	yes	no, its effect set is alloc
+examples/arm_continue.vyrn	stops	yes	no, its effect set is alloc
+examples/arm_continue.vyrn	direct	yes	no, its effect set is alloc
+examples/arm_continue.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/arrays.vyrn	weekdayLetters	yes	no, its effect set is alloc
 examples/arrays.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/assoctype.vyrn	main	yes	no, its effect set is alloc, write-output
