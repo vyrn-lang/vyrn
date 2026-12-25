@@ -2087,14 +2087,14 @@ pub fn union_of<'a>(ty: &'a Type, types: &'a dyn Decls) -> Option<&'a [Type]> {
     }
 }
 
-/// Whether `ty` is a union, or an instance of a declaration of one.
+/// Whether `ty` is a union no refinement stands for, as one of records is, or
+/// an instance of a declaration of one.
 pub fn is_union(ty: &Type, types: &dyn Decls) -> bool {
-    match ty {
-        Type::App(Head::Decl(n), _) => types
-            .decl(n)
-            .is_some_and(|d| matches!(d.base, Type::Union(_))),
-        _ => union_of(ty, types).is_some(),
-    }
+    let union = |t: &Type| matches!(t, Type::Union(_));
+    union(ty)
+        || decl_name(ty)
+            .and_then(|n| types.decl(n))
+            .is_some_and(|d| union(&d.base))
 }
 
 /// The name of the declaration `ty` is an instance of.

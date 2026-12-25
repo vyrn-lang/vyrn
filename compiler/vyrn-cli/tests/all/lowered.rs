@@ -710,7 +710,7 @@ fn coercion_census() -> Vec<CoercionSite> {
         code,
     };
     vec![
-        site("vyrn-frontend/src/layout.rs", "pub fn coerce_plan(from: &Type, to: &Type, types: &HashMap<String, TypeDecl>) -> Rung {", "shared", true, true, 64),
+        site("vyrn-frontend/src/layout.rs", "pub fn coerce_plan(from: &Type, to: &Type, types: &HashMap<String, TypeDecl>) -> Rung {", "shared", true, true, 67),
         site("vyrn-codegen/src/direct.rs", "fn coerce(", "wasm", true, false, 187),
         site("vyrn-frontend/src/checker.rs", "fn prove_coercion(&self, expr: &Expr, to: &Type, line: usize) -> Result<(), Diagnostic> {", "checker", false, false, 27),
     ]

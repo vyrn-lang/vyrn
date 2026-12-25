@@ -526,28 +526,32 @@ pub fn coerce_plan(from: &Type, to: &Type, types: &HashMap<String, TypeDecl>) ->
         _ => {}
     }
     // Before the shapes, which say nothing of which case a tag names.
-    let (cases, wanted) = (sum_variants(&rf), sum_variants(&rt));
-    match (&cases, &wanted) {
-        (Some(a), Some(b)) if a != b => {
-            return match a.iter().all(|c| b.contains(c)) {
-                true => Rung::Retag,
-                false => Rung::Refuse,
+    if crate::types::is_union(to, types) {
+        match (sum_variants(&rf), sum_variants(&rt)) {
+            (Some(a), Some(b)) if a != b => {
+                return match a.iter().all(|c| b.contains(c)) {
+                    true => Rung::Retag,
+                    false => Rung::Refuse,
+                }
             }
-        }
-        (None, Some(b)) if matches!(*rf, Type::Record(_)) => {
-            return match crate::types::decl_name(from) {
-                Some(n) if b.iter().any(|c| c == n) => Rung::Case,
-                _ => Rung::Refuse,
+            (None, Some(b)) if matches!(*rf, Type::Record(_)) => {
+                return match crate::types::decl_name(from) {
+                    Some(n) if b.iter().any(|c| c == n) => Rung::Case,
+                    _ => Rung::Refuse,
+                }
             }
+            _ => {}
         }
-        _ => {}
     }
     if shape_of(from, types) == shape_of(to, types) {
         return Rung::Identity;
     }
-    // Two shapes of one sum, as a generic enum at two instantiations has.
-    if cases.is_some() && cases == wanted {
-        return Rung::Reshape;
+    // Two shapes of one sum. The variant names decide, so a generic enum at two
+    // instantiations qualifies and two different enums of one width do not.
+    if let (Some(a), Some(b)) = (sum_variants(&rf), sum_variants(&rt)) {
+        if a == b {
+            return Rung::Reshape;
+        }
     }
     match (record_fields(&rf, types), record_fields(&rt, types)) {
         (Some(_), Some(_)) => Rung::Rebuild,
