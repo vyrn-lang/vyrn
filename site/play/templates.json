@@ -1,0 +1,9 @@
+[
+  {"id": "hello", "title": "Hello"},
+  {"id": "types", "title": "Types that carry their rule"},
+  {"id": "ownership", "title": "Ownership is a word on a parameter"},
+  {"id": "modules", "title": "Two files, one import"},
+  {"id": "fib", "title": "Recursion"},
+  {"id": "input", "title": "Reading standard input"},
+  {"id": "trap", "title": "A trap, and the exit code"}
+]

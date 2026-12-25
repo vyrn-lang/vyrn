@@ -1,0 +1,3 @@
+type Under = -9223372036854775809
+fn f(x: -9223372036854775809 | 1) -> Int64 { return 0 }
+fn main() -> Int64 { return 0 }

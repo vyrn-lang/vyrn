@@ -765,8 +765,6 @@ pub enum St {
         /// The exit its releases are keyed by: the `return` statement, the value of the
         /// arm the lowering ended with one, or the `?` expression when `is_try`.
         site: NodeId,
-        /// The statement a refusal of it names.
-        stmt: NodeId,
         is_try: bool,
         line: usize,
     },

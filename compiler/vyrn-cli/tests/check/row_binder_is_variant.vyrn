@@ -1,0 +1,7 @@
+type C = enum { red, green }
+fn f(o: Option<C>) -> Int64 {
+    return match o { Some(red()) => 1, Some(green()) => 3, None => 2 }
+}
+fn g(o: Option<C>) -> Int64 {
+    return match o { Some(red) => 1, None => 2 }
+}

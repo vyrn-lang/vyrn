@@ -226,6 +226,10 @@ function api(instance) {
       const [k, n] = put([kind, src]);
       return take(wasm.play_tokens(k, n));
     },
+    files(project) {
+      const [n] = put([JSON.stringify(project || {})]);
+      return take(wasm.play_files(n));
+    },
     check(src, kind, project) {
       const [k, n, p] = put([kind, src, JSON.stringify(project || {})]);
       return take(wasm.play_check(k, n, p));

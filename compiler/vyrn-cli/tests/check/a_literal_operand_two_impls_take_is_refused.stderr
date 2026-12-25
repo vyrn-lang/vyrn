@@ -1,0 +1,3 @@
+a_literal_operand_two_impls_take_is_refused.vyrn:26:13: an `impl Mul for X` by UInt8 and one by Int32 both take this literal (needed for `.mul(..)`): bind it to a name of the type you mean, `let n: UInt8 = ..`
+a_literal_operand_two_impls_take_is_refused.vyrn:27:15: an `impl Mul for X` by UInt8 and one by Int32 both take this literal (needed for `.mul(..)`): bind it to a name of the type you mean, `let n: UInt8 = ..`
+a_literal_operand_two_impls_take_is_refused.vyrn:29:13: 0 does not satisfy `Times` (predicate `where value > 0` is false)

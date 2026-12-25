@@ -1,0 +1,55 @@
+// The `else` of an `if let` that takes its value frees it, and so does the end
+// of a `while let`: neither names a payload, so nothing else can.
+import { print } from "std/io"
+import { panic } from "std/assert"
+
+type Part = enum { Named(String), Maybe(Option<String>), Empty }
+
+fn made(i: Int64) -> Part {
+    if i == 0 { return Named("part " + "\{i}") }
+    if i == 1 { return Maybe(Some("part " + "\{i}")) }
+    return Empty
+}
+
+fn empty(p: consume Part) -> String {
+    if let Empty = consume p { return "empty" } else { return "full" }
+}
+
+fn named(p: consume Part) -> String {
+    if let Named(n) = p { return n }
+    return "no name"
+}
+
+fn must(p: consume Part) -> String {
+    if let Named(n) = p { return n } else { panic("no name") }
+}
+
+fn branch(p: consume Part, ask: Bool) -> String {
+    if ask {
+        if let Named(n) = p { return n } else { print("no name") }
+    } else {
+        print("not asked")
+    }
+    return "end"
+}
+
+fn count() -> Int64 {
+    let mut i = 0
+    while let Named(n) = made(i) {
+        i = i + 1
+        print(n)
+    }
+    return i
+}
+
+fn main() -> Int64 {
+    for i in [0, 1, 2] {
+        print(empty(made(i)))
+        print(named(made(i)))
+        print(branch(made(i), true))
+        print(branch(made(i), false))
+    }
+    print(must(made(0)))
+    print("\{count()}")
+    return 0
+}

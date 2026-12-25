@@ -1,0 +1,1 @@
+an_operator_over_two_foreign_types_is_refused.vyrn:2:1: `impl Mul for Float64` is refused: an impl lives in the package that declares `Mul` or the one that declares `Float64`; wrap `Float64` in a record of this package

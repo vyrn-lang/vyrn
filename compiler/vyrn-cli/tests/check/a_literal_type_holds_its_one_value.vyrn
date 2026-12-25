@@ -1,0 +1,13 @@
+type Circle = { kind: "circle", r: Int64 }
+type Method = "GET" | "POST"
+type Code = 404 | 500 | -1
+fn area(c: Circle) -> Int64 { return c.r * c.r }
+fn known(m: Method) -> Bool { return m == "GET" }
+fn both(a: Array<Method>, o: Option<Code>, t: true) -> Int64 { return a.length }
+fn main() -> Int64 {
+    let c: Circle = Circle { kind: "circle", r: 2 }
+    let a: Array<Method> = ["GET", "POST"]
+    let code: Code = -1
+    let one: "GET" = "GET"
+    return area(c) + both(a, Some(404), true)
+}

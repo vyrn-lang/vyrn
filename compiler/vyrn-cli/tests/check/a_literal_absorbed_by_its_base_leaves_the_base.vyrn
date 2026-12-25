@@ -1,0 +1,2 @@
+fn f(x: "GET" | String) -> Int64 { return x.byteLength }
+fn main() -> Int64 { return f("anything") }

@@ -1,0 +1,9 @@
+fn f(o: Option<Int64>) -> Int64 {
+    let mut n = 0
+    while n < 3 {
+        n = n + 1
+        let Some(x) = o else { if n > 1 { continue } }
+        n = n + x
+    }
+    return n
+}

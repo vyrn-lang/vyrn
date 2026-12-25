@@ -271,3 +271,37 @@ fn the_profile_counts_blocks_per_line() {
         assert!(table.contains(row), "no `{row}`:\n{table}");
     }
 }
+
+/// `x.m()` is a protocol's method and `m(x)` the function of that name: at a
+/// built-in type as at a declared one, and in a generic through its bound. It
+/// is no example, since the compiler it is compared with ran the function.
+#[test]
+fn a_method_call_runs_no_function_of_its_name() {
+    let dir = common::scratch("method-beside-function");
+    let src = dir.join("beside.vyrn");
+    let text = r#"
+import { print } from "std/io"
+
+fn size(v: Array<Int64>) -> Int64 { return 100 }
+fn mul(a: Int64, b: Int64) -> Int64 { return 7 }
+
+fn steps<T: Iterate>(v: T) -> Int64 { return v.size() }
+fn product<T: Mul>(a: T, b: T) -> T { return a.mul(b) }
+
+fn main() -> Int64 {
+    let xs: Array<Int64> = [1, 2, 3]
+    print("\{steps(xs)} \{xs.size()} \{size(xs)}")
+    let n = 3
+    print("\{product(n, 4)} \{n.mul(4)} \{mul(n, 4)}")
+    return 0
+}
+"#;
+    std::fs::write(&src, text).unwrap();
+    let out = common::vyrn()
+        .arg("run")
+        .arg(&src)
+        .output()
+        .expect("run vyrn");
+    assert!(out.status.success(), "the program failed: {out:?}");
+    assert_eq!(common::norm(&out.stdout), "3 3 100\n12 12 7\n");
+}

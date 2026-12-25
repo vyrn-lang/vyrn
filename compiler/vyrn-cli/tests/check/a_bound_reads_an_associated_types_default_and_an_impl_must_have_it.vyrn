@@ -1,0 +1,14 @@
+// In `twice`, `x * x` is a `T`, so a type whose only `*` answers another type
+// does not satisfy the bound.
+type Day = { n: Int64 }
+type Span = { days: Int64 }
+
+impl Mul for Day {
+    fn mul(self, other: Day) -> Span { return Span { days: self.n * other.n } }
+}
+
+fn twice<T: Mul>(x: T) -> T { return x * x }
+
+fn main() -> Int64 {
+    return twice(Day { n: 2 }).n
+}
