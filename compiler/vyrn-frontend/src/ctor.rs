@@ -313,8 +313,9 @@ impl RecordVisit for RecordForms<'_> {
 /// T }`, and each record built by its name alone, `None` for `type None = {}`,
 /// as the literal it stands for, and fills in each field whose type is a
 /// literal. A call whose count of values is another stays for the checker to
-/// refuse.
-fn record_forms(program: &mut Program) {
+/// refuse. It rewrites the functions from `at` on, and with them, where `at` is
+/// 0, everything else the program evaluates.
+pub fn record_forms(program: &mut Program, at: usize) {
     // The rules are taken out, so the pass rewrites them and reads the types.
     let mut decls = std::mem::take(&mut program.type_decls);
     let mut rules: Vec<_> = decls.iter_mut().map(|d| d.predicate.take()).collect();
@@ -331,17 +332,21 @@ fn record_forms(program: &mut Program) {
         decls: named,
         fresh: Numbering::unit(program.units),
     };
-    program.functions.iter_mut().for_each(|f| forms.function(f));
-    for imp in &mut program.impls {
+    program.functions[at..]
+        .iter_mut()
+        .for_each(|f| forms.function(f));
+    let whole = at == 0;
+    for imp in program.impls.iter_mut().filter(|_| whole) {
         let bodies = imp.methods.iter_mut().chain(imp.places.iter_mut());
         bodies.for_each(|f| forms.function(f));
     }
     let blocks = program.tests.iter_mut().map(|t| &mut t.body);
-    for b in blocks.chain(program.benches.iter_mut().map(|b| &mut b.body)) {
+    let blocks = blocks.chain(program.benches.iter_mut().map(|b| &mut b.body));
+    for b in blocks.filter(|_| whole) {
         record_block(b, &mut HashSet::new(), &mut forms);
     }
     let bare = program.globals.iter_mut().map(|g| &mut g.init);
-    for e in bare.chain(rules.iter_mut().flatten()) {
+    for e in bare.chain(rules.iter_mut().flatten()).filter(|_| whole) {
         record_expr(e, &HashSet::new(), &mut forms);
     }
     for (d, rule) in decls.iter_mut().zip(rules) {
@@ -687,7 +692,7 @@ pub fn before_check(program: &mut Program) -> Vec<crate::diagnostics::Diagnostic
     fill_defaults(program);
     value_ctors(program);
     let refused = erase_values(program);
-    record_forms(program);
+    record_forms(program, 0);
     name_unions(program);
     measures(program);
     derive_members(program);
