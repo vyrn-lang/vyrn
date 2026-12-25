@@ -1051,6 +1051,19 @@ in `std/` runs), `vyrn doc --std --verify` (the API docs match `std/`), and
 `fmt.rs` with `cargo fmt --check` (the formatter's re-lex invariant and the
 Rust style).
 
+### Jobs on worker instances
+
+`std/par` builds a job in one span of memory, its image. It sets the
+allocator's free lists and arena words aside, so every new block comes from
+the end of the heap, and puts them back once the host has the bytes. The first
+block is the root, which holds the closure or the result. `blockFor`,
+`blockPut` and `blockMoved` (`prelude::Spec::Blocks`) make, fill and take a
+block of any type. `blockMoved` runs the copy walk of the type in
+`Dup::Moved`: it adds the distance the image moved to each owned address and
+allocates nothing, so a type that copies also crosses. The import names are
+`direct::PAR_HOST` and the exports `direct::PAR_EXPORTS`; the hosts are
+`vyrn_cli::workers` and the `VYRN_PAR` part of `wasi_host.c`.
+
 ## Switches for diagnosis
 
 | Variable | Effect |

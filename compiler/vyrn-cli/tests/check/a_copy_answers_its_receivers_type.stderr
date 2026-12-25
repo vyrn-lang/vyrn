@@ -1,0 +1,1 @@
+a_copy_answers_its_receivers_type.vyrn:5:8: `impl Copy for V` does not match protocol `Copy`: it declares `fn copy(self) -> V`, this provides `fn copy(self) -> D`

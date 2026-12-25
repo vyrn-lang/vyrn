@@ -35,7 +35,8 @@ pub enum Exit {
 #[derive(Debug, Clone)]
 pub struct Release {
     /// The node the exit is at: a `Block`, the owning `match` / `if let` /
-    /// `for in`, a `Stmt::Break` / `Continue` / `Return`, or an `Expr::Try`.
+    /// `for in`, a `Stmt::Break` / `Continue` / `Return`, the value of a returned arm,
+    /// or an `Expr::Try`.
     pub site: NodeId,
     /// The owning node: a `Stmt::Let`, a parameter, a pattern binder, a `for`
     /// body for its variable, or the construct for its temporary.
