@@ -133,6 +133,7 @@ projection	clean
 protocol	clean
 protoplace	clean
 protorec	clean
+range_refined_fail	other
 recdepth	other
 record	clean
 refined_generic_fail	other

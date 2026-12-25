@@ -27,6 +27,16 @@ fn topBytes(from: UInt8) -> Int64 {
     return n
 }
 
+type Index = Int64 where value >= 0
+
+/// `i` is an `Int64`: a value between two of a refined type may break its rule.
+/// What the ends state still holds of it, so `xs[i]` runs no check.
+fn sumFrom(xs: Array<Int64>, from: Index) -> Int64 {
+    let mut n = 0
+    for i in from..xs.length { n = n + xs[i] }
+    return n
+}
+
 fn end(name: String, value: Int64) -> Int64 {
     print("\{name} is read")
     return value
@@ -36,6 +46,11 @@ fn main() -> Int64 {
     print(sum([1, 2, 3]))
     print(unequalPairs([1, 2, 1]))
     print(topBytes(250))
+    print(sumFrom([1, 2, 3], 1))
+    // Each closure holds the value its own turn had.
+    let mut adds: Array<fn(Int64) -> Int64> = []
+    for i in 0..3 { adds.push(x -> x + i) }
+    for add in adds { print(add(10)) }
     for i in end("the start", 0)..end("the end", 2) { print(i) }
     for i in 3..0 { print("never \{i}") }
     for i in -2..9 {
