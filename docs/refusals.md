@@ -3374,7 +3374,7 @@ internal error: the core cannot state {what} `{detail}`, so `{body}` is not judg
 
 function `{name}` must return {owes} on all paths
 
-[Example](../compiler/vyrn-cli/tests/check/a_served_stream_returns_to_its_caller.vyrn)
+[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
 
 ## LambdaFallsThrough
 

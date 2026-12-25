@@ -3,8 +3,8 @@ why	1056	15
 bench	500	11
 dev	449	16
 (dispatch)	387	4
-build	363	20
 doc	299	9
+build	283	17
 serve, dev	256	6
 routes	226	1
 run	208	2
