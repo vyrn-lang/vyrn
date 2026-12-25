@@ -239,7 +239,7 @@ log	Logger.warn
 log	Logger.error
 logic	append
 logic	reverse
-map	Map.remove	-> !self.has(k)	-> ..
+map	Map.remove	-> !self.has(k)	-> forall j: K, j != k ==> (self.has(j) == old(self).has(j))
 map	Map.keys
 map	Map.tally
 map	Map.tallyBytes

@@ -1434,6 +1434,7 @@ pub fn spelled(e: &Expr) -> String {
             BinOp::Mul | BinOp::Div | BinOp::Rem => 5,
             _ => 3,
         },
+        Expr::Forall { .. } => 0,
         _ => 6,
     };
     match e {
@@ -1493,9 +1494,26 @@ pub fn spelled(e: &Expr) -> String {
                 true => format!("({})", spelled(x)),
                 false => spelled(x),
             };
+            // `p ==> q ==> r` is `p ==> (q ==> r)`, so a premise that is an
+            // implication keeps its parentheses.
+            let premise = *op == BinOp::Implies;
+            let implies = |e: &Expr| {
+                matches!(
+                    e,
+                    Expr::Binary {
+                        op: BinOp::Implies,
+                        ..
+                    }
+                )
+            };
             let op = crate::parser::binop_text(*op);
-            format!("{} {op} {}", wrap(lhs, false), wrap(rhs, true))
+            format!(
+                "{} {op} {}",
+                wrap(lhs, premise && implies(lhs)),
+                wrap(rhs, true)
+            )
         }
+        Expr::Forall { var, ty, body, .. } => format!("forall {var}: {ty}, {}", spelled(body)),
         Expr::Bounded {
             any,
             var,
