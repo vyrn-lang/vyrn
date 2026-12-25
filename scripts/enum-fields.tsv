@@ -1,0 +1,96 @@
+# The field names scripts/enums-to-unions.py gives a case with two or more values:
+# its file, its name, and the names in the order of the values.
+compiler/vyrn-cli/tests/check/a_derived_key_is_given_its_laws.vyrn	Pair	key, name
+compiler/vyrn-cli/tests/check/a_nested_payload_of_a_read_is_not_returned.vyrn	N	tags, label
+compiler/vyrn-cli/tests/check/a_small_language_has_a_proof_rule_proved_sound.vyrn	Add	left, right
+compiler/vyrn-cli/tests/check/a_small_language_has_a_proof_rule_proved_sound.vyrn	Lt	left, right
+compiler/vyrn-cli/tests/check/a_small_language_has_a_proof_rule_proved_sound.vyrn	Set	at, value
+compiler/vyrn-cli/tests/check/a_small_language_has_a_proof_rule_proved_sound.vyrn	Seq	first, next
+compiler/vyrn-cli/tests/check/a_small_language_has_a_proof_rule_proved_sound.vyrn	Ite	test, then, other
+compiler/vyrn-cli/tests/check/a_small_language_has_a_proof_rule_proved_sound.vyrn	Loop	keeps, body
+compiler/vyrn-cli/tests/check/a_small_language_has_a_proof_rule_proved_sound.vyrn	Check	left, right
+compiler/vyrn-cli/tests/check/a_small_language_has_a_proof_rule_proved_sound.vyrn	Done	went, state
+compiler/vyrn-cli/tests/check/a_type_over_a_nat_exists_only_in_proofs.vyrn	Plus	left, right
+compiler/vyrn-cli/tests/check/a_variant_of_three_with_two_values_carries_their_facts.vyrn	Span	start, end
+compiler/vyrn-cli/tests/check/a_variant_with_two_values_shows_each.vyrn	Span	start, end
+compiler/vyrn-cli/tests/check/an_arm_binder_fact_holds_of_the_binder_alone.vyrn	Span	start, end
+compiler/vyrn-cli/tests/check/an_arm_binder_holds_what_its_variant_holds.vyrn	Span	start, end
+compiler/vyrn-cli/tests/check/multi_payload_variant.vyrn	Rect	width, height
+compiler/vyrn-cli/tests/check/payload_enum_is_codable.vyrn	Rect	width, height
+compiler/vyrn-cli/tests/check/row_missing_nested_variant.vyrn	Two	first, second
+compiler/vyrn-cli/tests/check/row_pattern_cases.vyrn	Bits	b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10
+compiler/vyrn-cli/tests/check/row_pattern_unbound.vyrn	B	low, high
+compiler/vyrn-cli/tests/proved/core/spanwidth.vyrn	Span	start, end
+compiler/vyrn-cli/tests/proved/core/spanwidthbad.vyrn	Span	start, end
+compiler/vyrn-cli/tests/shapes/a-payload-handed-on-from-a-scrutinee-the-frame-keeps.vyrn	E	name, items
+compiler/vyrn-cli/tests/shapes/a-unit-join-of-a-match-statement.vyrn	Pair	key, name
+examples/binarytrees.vyrn	Node	left, right
+examples/blockarms.vyrn	Wide	first, second
+examples/borrow_from_a_join.vyrn	Tagged	tag, size
+examples/copy.vyrn	Counted	name, count
+examples/derived.vyrn	Pair	key, name
+examples/enum.vyrn	Rect	width, height
+examples/enumarray.vyrn	Tagged	tag, items
+examples/enumcodec.vyrn	Rect	width, height
+examples/jsondecbytes.vyrn	Rect	width, height
+examples/jsonschema.vyrn	Node	value, rest
+examples/literalpatterns.vyrn	Named	name, loud
+examples/matchown.vyrn	Bunch	items, name
+examples/options.vyrn	Run	start, end
+examples/pattern_limit.vyrn	Bits	b0, b1, b2, b3, b4, b5, b6, b7, b8, b9
+examples/patterns.vyrn	Rect	width, height
+examples/patterns.vyrn	Tinted	color, name
+examples/patterns.vyrn	Named	names, label
+examples/patterns_release.vyrn	Two	first, second
+examples/recordorder.vyrn	Two	first, second
+examples/refutablelet.vyrn	Tagged	tag, size
+examples/regionescape.vyrn	Wrapped	text, size
+examples/waiting.vyrn	Rect	at, name
+site/guide/enums.vyrn	Rect	width, height
+std/arith.vyrn	Plus	left, right
+std/arith.vyrn	Times	left, right
+std/arith.vyrn	More	times, atoms, rest
+std/arith.vyrn	Fact	low, high, rest
+std/arith.vyrn	Sum	weights, scale, slack
+std/arith.vyrn	Cut	weights, divisor, rest, low, high, slack, next
+std/arith.vyrn	Total	left, right
+std/arith.vyrn	Minus	left, right
+std/arith.vyrn	Product	left, right
+std/arith.vyrn	Claim	low, high, rest
+std/bodymodel.vyrn	Fork	low, high
+std/bodymodel.vyrn	Halves	low, high
+std/bodymodel.vyrn	Added	left, right
+std/bodymodel.vyrn	Taken	left, right
+std/bodymodel.vyrn	Scaled	left, right
+std/bodymodel.vyrn	Divided	value, by
+std/bodymodel.vyrn	Less	left, right
+std/bodymodel.vyrn	Same	left, right
+std/bodymodel.vyrn	Get	at, index
+std/bodymodel.vyrn	Fit	low, high, value
+std/bodymodel.vyrn	Rel	name, left, right
+std/bodymodel.vyrn	Call	name, words, arrays
+std/bodymodel.vyrn	Put	index, value
+std/bodymodel.vyrn	Set	at, value
+std/bodymodel.vyrn	Edit	at, how
+std/bodymodel.vyrn	Forget	words, arrays
+std/bodymodel.vyrn	Seq	first, next
+std/bodymodel.vyrn	Ite	test, then, other
+std/bodymodel.vyrn	Loop	words, arrays, keeps, body
+std/bodymodel.vyrn	Done	went, state
+std/html.vyrn	A	name, value
+std/html.vyrn	On	event, handler, payload
+std/html.vyrn	El	tag, attrs, kids
+std/html.vyrn	Every	ms, handler
+std/html.vyrn	Keydown	key, handler
+std/html.vyrn	OpSetText	path, text
+std/html.vyrn	OpSetAttrs	path, attrs
+std/html.vyrn	OpReplace	path, html
+std/html.vyrn	OpInsert	path, index, html
+std/html.vyrn	OpRemove	path, index
+std/html.vyrn	OpMove	path, source, target
+std/logic.vyrn	Cons	head, tail
+std/von.vyrn	VRecord	name, fields
+std/von.vyrn	VVariant	name, values
+std/vyx.vyrn	VNElem	tag, isComp, attrs, kids, line
+std/vyx.vyrn	VNIf	conds, bodies, elseBody, hasElse
+std/vyx.vyrn	VNFor	binder, iter, key, body, line, col
