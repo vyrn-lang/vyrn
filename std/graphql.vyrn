@@ -502,30 +502,30 @@ export type GqlQuery = { root: String, sels: Array<GqlSel>, err: String }
 /// The sentence of `row`, the one place a refusal is said.
 fn gqlSay(row: gq.Row) -> String {
     return match row {
-        AliasField(alias) => say.tAliasField__En(alias),
-        ArgumentColon(name) => say.tArgumentColon__En(name),
-        ArgumentName => say.tArgumentName__En(),
-        ArgumentsUnclosed => say.tArgumentsUnclosed__En(),
-        DuplicateArgument(name) => say.tDuplicateArgument__En(name),
-        DuplicateKey(key) => say.tDuplicateKey__En(key),
-        GqlExpected(token) => say.tGqlExpected__En(token),
-        FieldName => say.tFieldName__En(),
-        ListUnclosed => say.tListUnclosed__En(),
-        MalformedNumber(number) => say.tMalformedNumber__En(number),
-        MalformedString(why) => say.tMalformedString__En(why),
-        ManyOperations => say.tManyOperations__En(),
-        NoQuery => say.tNoQuery__En(),
-        ObjectColon(field) => say.tObjectColon__En(field),
-        ObjectFieldName => say.tObjectFieldName__En(),
-        ObjectUnclosed => say.tObjectUnclosed__En(),
-        OperationType(found) => say.tOperationType__En(found),
-        SelSetEmpty => say.tSelSetEmpty__En(),
-        SelSetOpen => say.tSelSetOpen__En(),
-        SelSetUnclosed => say.tSelSetUnclosed__En(),
-        GqlTooDeep => say.tGqlTooDeep__En(),
-        NoValue => say.tNoValue__En(),
-        Variable(name) => say.tVariable__En(name),
-        VariableDefinitions => say.tVariableDefinitions__En(),
+        gq.AliasField(alias) => say.tAliasField__En(alias),
+        gq.ArgumentColon(name) => say.tArgumentColon__En(name),
+        gq.ArgumentName => say.tArgumentName__En(),
+        gq.ArgumentsUnclosed => say.tArgumentsUnclosed__En(),
+        gq.DuplicateArgument(name) => say.tDuplicateArgument__En(name),
+        gq.DuplicateKey(key) => say.tDuplicateKey__En(key),
+        gq.GqlExpected(token) => say.tGqlExpected__En(token),
+        gq.FieldName => say.tFieldName__En(),
+        gq.ListUnclosed => say.tListUnclosed__En(),
+        gq.MalformedNumber(number) => say.tMalformedNumber__En(number),
+        gq.MalformedString(why) => say.tMalformedString__En(why),
+        gq.ManyOperations => say.tManyOperations__En(),
+        gq.NoQuery => say.tNoQuery__En(),
+        gq.ObjectColon(field) => say.tObjectColon__En(field),
+        gq.ObjectFieldName => say.tObjectFieldName__En(),
+        gq.ObjectUnclosed => say.tObjectUnclosed__En(),
+        gq.OperationType(found) => say.tOperationType__En(found),
+        gq.SelSetEmpty => say.tSelSetEmpty__En(),
+        gq.SelSetOpen => say.tSelSetOpen__En(),
+        gq.SelSetUnclosed => say.tSelSetUnclosed__En(),
+        gq.GqlTooDeep => say.tGqlTooDeep__En(),
+        gq.NoValue => say.tNoValue__En(),
+        gq.Variable(name) => say.tVariable__En(name),
+        gq.VariableDefinitions => say.tVariableDefinitions__En(),
     }
 }
 
@@ -534,17 +534,17 @@ fn gqlSay(row: gq.Row) -> String {
 /// decoder and one number grammar.
 fn gqlValue(v: gq.GqlValue) -> Result<Json, gq.Row> {
     return match v {
-        GqlValueGqlString(s) => match parseJson(s.text) {
+        gq.GqlValueGqlString(s) => match parseJson(s.text) {
             Ok(j) => Ok(j),
-            Err(e) => Err(MalformedString(e)),
+            Err(e) => Err(gq.MalformedString(e)),
         },
-        GqlValueGqlNumber(n) => match parseJson(n.text) {
+        gq.GqlValueGqlNumber(n) => match parseJson(n.text) {
             Ok(j) => Ok(j),
-            Err(e) => Err(MalformedNumber(n.text.copy())),
+            Err(e) => Err(gq.MalformedNumber(n.text.copy())),
         },
-        GqlValueGqlList(l) => gqlList(l),
-        GqlValueGqlObject(o) => gqlObject(o),
-        GqlValueGqlName(w) => Ok(gqlWord(w.text)),
+        gq.GqlValueGqlList(l) => gqlList(l),
+        gq.GqlValueGqlObject(o) => gqlObject(o),
+        gq.GqlValueGqlName(w) => Ok(gqlWord(w.text)),
     }
 }
 
@@ -637,7 +637,7 @@ fn gqlArgs(a: gq.GqlArgs) -> Result<Array<JsonField>, gq.Row> {
     let mut names: Map<String, Bool> = [:]
     for arg in a.args {
         if gqlArgTaken(out, arg.name.text, names) {
-            return Err(DuplicateArgument(arg.name.text.copy()))
+            return Err(gq.DuplicateArgument(arg.name.text.copy()))
         }
         out.push(JsonField { key: arg.name.text.copy(), value: gqlValue(arg.value)? })
     }
@@ -651,7 +651,7 @@ fn gqlSels(set: gq.GqlSelSet) -> Result<Array<GqlSel>, gq.Row> {
     let mut keys: Map<String, Bool> = [:]
     for s in set.sels {
         if gqlKeyTaken(out, s.key.text, keys) {
-            return Err(DuplicateKey(s.key.text.copy()))
+            return Err(gq.DuplicateKey(s.key.text.copy()))
         }
         let name = match s.name {
             Some(n) => n.text.copy(),

@@ -706,7 +706,7 @@ impl Writer<'_> {
             self.labels(*first, "")
         ));
         self.line(format!(
-            "let mut left = {ty}{}(operand)",
+            "let mut left: {ty} = {ty}{}(operand)",
             type_name(&self.g.body(*first).name)
         ));
         self.open("while true {");
@@ -850,15 +850,12 @@ export fn parsed{name}(text: {island}) -> {ty} {{
     fn finish(self, rules: &[RuleId]) -> String {
         let g = self.g;
         let mut head = String::from("import { SyntaxError } from \"std/syntax\"\n\n");
-        head.push_str("export type Row = enum {\n");
         for (row, holes) in &self.rows {
-            let fields = vec!["String"; holes.len()].join(", ");
-            let _ = match holes.is_empty() {
-                true => writeln!(head, "    {row},"),
-                false => writeln!(head, "    {row}({fields}),"),
-            };
+            let fields: Vec<String> = holes.iter().map(|h| format!("{h}: String")).collect();
+            let _ = writeln!(head, "export type {row} = {}", record(&fields));
         }
-        head.push_str("}\n\n");
+        let rows: Vec<&str> = self.rows.keys().map(|r| &**r).collect();
+        let _ = writeln!(head, "\nexport type Row = {}\n", rows.join(" | "));
         self.types(&mut head, rules);
         head.push_str("type Parse = {\n    pos: Int64,\n    last: Int64,\n    stop: Int64,\n    oplen: Int64,\n    quiet: Int64,\n    looking: Int64,\n    depth: Int64,\n    refused: Bool,\n    errors: Array<SyntaxError<Row>>,\n");
         for f in &g.flags {
@@ -898,21 +895,22 @@ export fn parsed{name}(text: {island}) -> {ty} {{
                     let _ = writeln!(o, "export type {name} = {{ {} }}\n", parts.join(", "));
                 }
                 Shape::Choice(variants) => {
-                    let mut parts: Vec<String> = Vec::new();
+                    let mut cases: Vec<(String, String)> = Vec::new();
                     for (v, t) in crate::shape::variants(self.g, variants, r) {
-                        let part = format!("{v}({})", self.ty(Ty::Rule(t)));
-                        if !parts.contains(&part) {
-                            parts.push(part);
+                        let case = (v.to_string(), self.ty(Ty::Rule(t)));
+                        if !cases.contains(&case) {
+                            cases.push(case);
                         }
                     }
-                    let _ = writeln!(o, "export type {name} = enum {{ {} }}\n", parts.join(", "));
+                    union(o, &name, &cases);
                 }
                 Shape::Climb(operand) => {
-                    let _ = writeln!(
+                    let first = type_name(&self.g.body(*operand).name);
+                    let first = (format!("{name}{first}"), self.ty(Ty::Rule(*operand)));
+                    union(
                         o,
-                        "export type {name} = enum {{ {name}{}({}), {name}Op({name}Binary) }}\n",
-                        type_name(&self.g.body(*operand).name),
-                        self.ty(Ty::Rule(*operand))
+                        &name,
+                        &[first, (format!("{name}Op"), format!("{name}Binary"))],
                     );
                     let _ = writeln!(
                         o,
@@ -1948,6 +1946,24 @@ export gen fn {text_report}(path: String, text: String) -> Code {{
     Ok(o)
 }
 
+/// The text of a record type of `fields`.
+fn record(fields: &[String]) -> String {
+    match fields.is_empty() {
+        true => "{}".to_string(),
+        false => format!("{{ {} }}", fields.join(", ")),
+    }
+}
+
+/// Writes the union `name` and a record for each of its `cases`: a case's name
+/// and the type of the `value` it holds.
+fn union(o: &mut String, name: &str, cases: &[(String, String)]) {
+    for (case, ty) in cases {
+        let _ = writeln!(o, "export type {case} = {{ value: {ty} }}");
+    }
+    let names: Vec<&str> = cases.iter().map(|c| c.0.as_str()).collect();
+    let _ = writeln!(o, "\nexport type {name} = {}\n", names.join(" | "));
+}
+
 /// The helpers a written module may call, each before the helpers it calls.
 fn helpers(g: &Grammar, rows: &BTreeMap<Rc<str>, Vec<Rc<str>>>) -> Vec<(&'static str, String)> {
     let trivia = match g.rule("trivia").is_some() {
@@ -2336,10 +2352,13 @@ mod tests {
 
     #[test]
     fn a_row_line_names_its_holes() {
-        let g = crate::load("expect ^E\nrow Two(a, b)\nrow None\nDoc = 'x'\n").expect("loads");
+        let g = crate::load("expect ^E\nrow Two(a, b)\nrow Bare\nDoc = 'x'\n").expect("loads");
         let written = parser(&g).expect("writes").0;
-        assert!(written.contains("    Two(String, String),\n"), "{written}");
-        assert!(written.contains("    None,\n"), "{written}");
+        assert!(
+            written.contains("type Two = { a: String, b: String }\n"),
+            "{written}"
+        );
+        assert!(written.contains("type Bare = {}\n"), "{written}");
         for bad in ["row Two(a, a)", "row Two(a", "row Two(1)", "row 1"] {
             let no = crate::load(&format!("expect ^E\n{bad}\nDoc = 'x'\n"));
             assert!(no.is_err(), "{bad}");

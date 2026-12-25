@@ -3,7 +3,7 @@
 // tree it built, and the islands of a string parse at their own offsets.
 
 import { syntax, SyntaxError } from "std/syntax"
-import { Expr, Fn, Item, Let, Primary, Program, Row, Stmt, Type, Unary, parseProgram } from syntax("./syntaxcalc.syntax")
+import { Expr, Fn, Item, Let, Primary, Program, Row, Stmt, Type, Unary, parseProgram, BadEscape, BadName, Expected, ExpectedName, ExprOp, ExprUnary, HoleTrailing, InHole, ItemFn, ItemLet, LetNeedsInit, MissingSemi, PrimaryLambda, PrimaryNum, PrimaryParen, PrimaryStruct, PrimaryTagged, PrimaryText, PrimaryVar, PrimaryYes, StmtBare, StmtIf, StmtLet, StmtReturn, TooDeep, TopLevel, UnaryNeg, UnaryPostfix, UnclosedHole, UnterminatedString } from syntax("./syntaxcalc.syntax")
 import { print } from "std/io"
 
 fn say(row: Row) -> String {

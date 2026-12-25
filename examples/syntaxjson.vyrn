@@ -2,7 +2,7 @@
 // and refuses each mistake at its row, line and column.
 
 import { syntax, SyntaxError } from "std/syntax"
-import { parseDocument, Document, Json, Member, Row } from syntax("./syntaxjson.syntax")
+import { parseDocument, Document, Json, Member, Row, BadEscape, Expected, JsonFalse, JsonList, JsonNull, JsonNum, JsonObj, JsonStr, JsonTrue, UnterminatedString } from syntax("./syntaxjson.syntax")
 import { print } from "std/io"
 
 fn say(row: Row) -> String {

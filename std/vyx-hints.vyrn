@@ -276,7 +276,7 @@ fn vhPlant(spec: HtmlSpec, from: Array<vx.VyxNode>, ba: Array<UInt8>, opaque: Bo
     let mut first = -1
     let mut last = -1
     for n in from {
-        if let VyxNodeVyxElem(e) = n {
+        if let vx.VyxNodeVyxElem(e) = n {
             let i = out.length
             let at = VhMark { line: vhAnchorLine(ba, e.attrs, lineAt(ba, e.start)), col: vhAnchorCol(ba, e.attrs) }
             let el = htmlElement(spec, if opaque { "" } else { e.tag.text })
@@ -470,9 +470,9 @@ fn vhHasText(body: Option<vx.VyxKids>) -> Bool {
     if let Some(kids) = body {
         for k in kids.nodes {
             let elem = match k {
-                VyxNodeVyxElem(_) => true,
-                VyxNodeVyxText(_) => false,
-                VyxNodeVyxInterp(_) => false,
+                vx.VyxNodeVyxElem(_) => true,
+                vx.VyxNodeVyxText(_) => false,
+                vx.VyxNodeVyxInterp(_) => false,
             }
             if elem == false && vhNodeHasContent(k) {
                 return true
@@ -586,7 +586,7 @@ fn vhNodes(
     out: modify Array<Finding>,
 ) {
     for n in nodes {
-        if let VyxNodeVyxElem(e) = n {
+        if let vx.VyxNodeVyxElem(e) = n {
             // `<slot/>` is where a caller's markup goes, which its own file checks.
             if e.tag.text != "slot" {
                 if let Some(kids) = e.body {
@@ -1041,7 +1041,7 @@ fn vhSlice(s: String, from: Int64, to: Int64) -> String {
 /// `""`. Nested elements report their own text.
 fn vhEntityInText(kids: Array<vx.VyxNode>) -> String {
     for k in kids {
-        if let VyxNodeVyxText(t) = k {
+        if let vx.VyxNodeVyxText(t) = k {
             let hit = vhEntityIn(t.value.text)
             if hit != "" {
                 return hit
@@ -1145,7 +1145,7 @@ fn vhHasContent(kids: Array<vx.VyxNode>) -> Bool {
 }
 
 fn vhNodeHasContent(n: vx.VyxNode) -> Bool {
-    if let VyxNodeVyxText(t) = n {
+    if let vx.VyxNodeVyxText(t) = n {
         return t.value.text.trimAscii() != ""
     }
     return true
