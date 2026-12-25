@@ -456,6 +456,40 @@ fn makeAdder(n: Int64) -> Transform {
 }
 ```
 
+A `fn` parameter may bound what the function given for it does: `f: fn(T) -> R effects alloc + trap`. The words are an `intrinsic fn`'s ([Host interop](#host-interop)), and `effects pure` admits none. Every call is checked against the effect judgment, whatever it gives: a named function, a lambda, a stored value or a parameter of its own. A capture whose release has effects counts, because the function's copies release it. A failed check, such as an index out of bounds or a broken rule, is no effect, so every bound admits it.
+
+```vyrn
+fn twice(f: fn(Int64) -> Int64 effects alloc + trap, x: Int64) -> Int64 {
+    return f(f(x))
+}
+```
+
+`twice(x -> say(x), 1)`, where `say` prints, is refused: `` `twice` takes a `f` whose effects are at most `alloc`, `trap`, and the function given here also has `write-output` ``.
+
+### Running on several threads
+
+`std/par` runs functions on CPU threads. Each is ordinary Vyrn code whose `fn` parameters are bounded by `effects alloc + trap`, so the program prints what it would print on one thread.
+
+| Call | Result |
+|---|---|
+| `parMap(xs, f)` | `f` of each element, in order |
+| `parFilter(xs, keep)` | the elements `keep` holds of, in order |
+| `parRuns(xs, size, work)` | `work` of each run of `size` elements, in order |
+| `parReduce(xs, size, zero, f)` | each run folded from `zero`, then those answers folded; the grouping depends on `size` and the length alone, so a rounding `f` gives one answer on every host |
+| `par(a, b)` | `Pair { first, second }` of two calls |
+
+```vyrn
+import { parMap } from "std/par"
+
+fn squares(xs: Array<Int64>) -> Array<Int64> {
+    return parMap(xs, x -> x * x)
+}
+```
+
+- No memory is shared. A job's captures and elements are copied to the thread, and its result is copied back, so a job must cost more than its copies. A plain loop adds an `Array<Float64>` faster than any split of it.
+- A trap is the one a sequential run reports: the first in the order of the elements.
+- `workers()` is the number of threads the host offers. `VYRN_WORKERS` sets it; the default is what the machine has. A browser page, a generator and a job itself have one, and then every call runs where it stands.
+
 ### Lazy fields
 
 A record field typed `lazy T` holds a computation. The construction site passes a thunk; every read of the field runs it and yields a `T`. Nothing is cached, so two reads run it twice. `toJson` reads every lazy field.
@@ -916,7 +950,7 @@ export contract Page {
 
 An extern signature may use `Int64`, the sized integers, `Float64`, `Float32`, `Bool` and `String`. Any other type is refused at the declaration.
 
-`intrinsic fn name<T>(..) -> R effects a, b` declares a function the machine supplies: a signature, a doc and the effects of a call, and no body. Only a std module may declare one; any other is refused at the declaration. A module calls it after it imports it, as any std function: `print` is `std/io`'s and `panic` is `std/assert`'s. Each word after `effects` names an effect in camel case (`writeOutput`, `trap`), and a word that names none is refused. A result spelled `Never` is a call that does not return. A result clause after the result type, in the grammar of a function's, is a postulate: no body proves it, and every call assumes it. An `intrinsic fn` member of an `impl T { .. }` in the home of `T`, named by a builtin's method (`Array.push`, `Array.pop`, `Array.swapRemove`) or by a builtin with no method spelling (`String.bytes`), states what each call of that builtin assumes, over the call as the compiler writes it (`xs.push(v)` is `xs = push(xs, v)`); the compiler reads it, and no program calls it by name.
+`intrinsic fn name<T>(..) -> R effects a + b` declares a function the machine supplies: a signature, a doc and the effects of a call, and no body. Only a std module may declare one; any other is refused at the declaration. A module calls it after it imports it, as any std function: `print` is `std/io`'s and `panic` is `std/assert`'s. Each word after `effects` names an effect in camel case (`writeOutput`, `trap`), and a word that names none is refused. A result spelled `Never` is a call that does not return. A result clause after the result type, in the grammar of a function's, is a postulate: no body proves it, and every call assumes it. An `intrinsic fn` member of an `impl T { .. }` in the home of `T`, named by a builtin's method (`Array.push`, `Array.pop`, `Array.swapRemove`) or by a builtin with no method spelling (`String.bytes`), states what each call of that builtin assumes, over the call as the compiler writes it (`xs.push(v)` is `xs = push(xs, v)`); the compiler reads it, and no program calls it by name.
 
 `intrinsic type Name<T>` declares a type the compiler supplies: its spelling, layout and operations are the compiler's, and the declaring module is its home. Only a std module may declare one; any other is refused at the declaration. `std/int64`, `std/strings` and `std/arrays` declare `Int64`, `String` and `Array<T>`.
 
