@@ -42,7 +42,10 @@ type En = { hello: String }
 
 type Locale = En
 
-fn greet(l: Locale) -> String {
+// Another name for that union.
+type Site = Locale
+
+fn greet(l: Site) -> String {
     return match l { En(hello) => hello.copy() }
 }
 

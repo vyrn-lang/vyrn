@@ -364,9 +364,18 @@ fn record_forms(program: &mut Program) {
 pub fn name_unions(program: &mut Program) {
     let decls = &program.type_decls;
     let named = |d: &TypeDecl| {
-        let of = (crate::types::decl_name(&d.base)).filter(|_| d.predicate.is_none());
-        let of = of.and_then(|n| decls.iter().find(|m| m.name == n));
-        of.is_some_and(|m| matches!(m.base, Type::Record(_) | Type::Union(_)))
+        let mut of = (crate::types::decl_name(&d.base)).filter(|_| d.predicate.is_none());
+        // Past one step for each declaration, an alias cycle is all there is.
+        for _ in decls {
+            let Some(m) = of.and_then(|n| decls.iter().find(|m| m.name == n)) else {
+                return false;
+            };
+            if matches!(m.base, Type::Record(_) | Type::Union(_)) {
+                return true;
+            }
+            of = crate::types::decl_name(&m.base).filter(|_| m.predicate.is_none());
+        }
+        false
     };
     let ones: Vec<usize> = (0..decls.len()).filter(|&i| named(&decls[i])).collect();
     // The table is a clone, built only for a declaration that may be one.
