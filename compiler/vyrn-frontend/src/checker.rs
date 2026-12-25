@@ -4061,6 +4061,8 @@ impl<'a> Checker<'a> {
         let mut ready: HashSet<String> = HashSet::new();
         for (i, g) in program.globals.iter().enumerate() {
             self.reading(SourceBody::Global(i as u32));
+            // The initializer reads its own module's private fields.
+            self.frame.borrow_mut().here = g.module.clone();
             // A literal initializer's range error names the global's line.
             *self.stmt_line.borrow_mut() = g.line;
             let bty = self.unit(|| -> Result<Type, Diagnostic> {
