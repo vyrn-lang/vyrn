@@ -682,7 +682,8 @@ import { Request, Response } from "std/message"
 /// resolves to. No server runs, so no stream is pulled (`serveStream` needs a request),
 /// but it shows which shape answered and with what prologue.
 const LIVE_ROOT: &str = "\
-import { mount, surface, event, sse, ws, Frames, Live, Route, Socket, Wire } from \"std/http\"
+import { mount, surface, event, Frames, Live, Route, Socket, Wire } from \"std/http\"
+import { sse, ws } from \"std/live\"
 import * as api from \"./notes.http\"
 import * as stream from \"std/stream\"
 

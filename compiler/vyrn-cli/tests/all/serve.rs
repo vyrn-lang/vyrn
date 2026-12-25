@@ -1197,7 +1197,8 @@ fn max_frame_splits_a_message_and_the_feeds_end_carries_the_programs_close_code(
 /// mechanism `WS_SRC` pins. It lives here because `tests/all/http.rs` has no
 /// `vyrn serve` harness.
 const WS_MOUNTED_SRC: &str = r#"
-import { Frames, Live, Route, Socket, mount, ws } from "std/http"
+import { Frames, Live, Route, Socket, mount } from "std/http"
+import { ws } from "std/live"
 import * as stream from "std/stream"
 
 fn step(c: stream.Cursor) -> Option<String> {

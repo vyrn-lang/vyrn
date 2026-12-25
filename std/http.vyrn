@@ -26,7 +26,6 @@ import { fieldsOf, hasField } from "std/jsondec"
 import { fnv1a, sha1 } from "std/hash"
 import { importBlock, procImports } from "std/imports"
 import { HeaderValue, Request, Response } from "std/message"
-import { serveStream } from "std/answer"
 import { join } from "std/code"
 // A path segment is wire text and a placeholder binds a value: `httpMatch`
 // decodes on the way in, `httpFill` encodes on the way out, with the RFC 3986
@@ -290,18 +289,17 @@ impl Policy for Route {
     }
 }
 
-/// What a mounted stream runs: the request, the bindings, and the cursor, which
-/// is the client's `Last-Event-ID` when the route is `resumable` and `0`
-/// otherwise. It yields encoded frames (see `event`): a `Stream`'s `map` is
-/// eager, so mapping records to frames would buffer the whole feed.
-export type Feed = fn(Request, Map<String, String>, Int64) -> Stream<String>
+/// Opens the stream a mounted feed answers with, and hands it to the server.
+/// `std/live` makes one of a feed, so a program that streams nothing loads no
+/// module that does.
+export type Opens = fn(Request, Map<String, String>, Int64)
 
 /// A mounted event stream. Not a `Route`: every `Policy` option describes a
 /// response that exists all at once, and an option meaningless to a transport is
 /// absent from it.
 export type Live = {
     pattern: String,
-    feed: Feed,
+    opens: Opens,
     // `retry: N` in milliseconds, written before the first frame; `0` writes
     // none (`retryAfter`).
     retry: Int64,
@@ -310,13 +308,13 @@ export type Live = {
     export derived: String,
 }
 
-/// Mounts `feed` as an event stream at `pattern`. The pattern is an argument: a
-/// feed takes the request, not a record, so there are no fields to check the
-/// placeholders against.
-export fn sse(pattern: String, feed: consume Feed) -> Live {
+/// An event stream at `pattern`, which `opens` starts; `std/live`'s `sse` is the
+/// one to call. The pattern is an argument: a feed takes the request, not a
+/// record, so there are no fields to check the placeholders against.
+export fn httpEvents(pattern: String, opens: consume Opens) -> Live {
     return Live {
         pattern: httpTidy(pattern),
-        feed: feed,
+        opens: opens,
         retry: 0,
         resume: false,
         derived: "SSE " + httpTidy(pattern),
@@ -341,7 +339,7 @@ impl Wire for Live {
     fn retryAfter(self, ms: Int64) -> Live {
         return Live {
             pattern: self.pattern.copy(),
-            feed: self.feed.copy(),
+            opens: self.opens.copy(),
             retry: ms,
             resume: self.resume,
             derived: self.derived + " retry=\{ms}",
@@ -351,7 +349,7 @@ impl Wire for Live {
     fn resumable(self) -> Live {
         return Live {
             pattern: self.pattern.copy(),
-            feed: self.feed.copy(),
+            opens: self.opens.copy(),
             retry: self.retry,
             resume: true,
             derived: self.derived + " resumable",
@@ -395,7 +393,7 @@ fn sseOneLine(s: String) -> String {
 /// failed write already detects a vanished peer.
 export type Socket = {
     pattern: String,
-    feed: Feed,
+    opens: Opens,
     // The close code the host sends when the feed ends (`closeCode`); 1000 is
     // normal closure.
     closing: Int64,
@@ -408,13 +406,14 @@ export type Socket = {
     export derived: String,
 }
 
-/// Mounts `feed` as a WebSocket at `pattern`. The element is the message payload,
-/// not a frame: Vyrn owns what the user chooses (SSE's fields), and the host owns
-/// what the protocol fixes (opcode, length, mask).
-export fn ws(pattern: String, feed: consume Feed) -> Socket {
+/// A WebSocket at `pattern`, which `opens` starts; `std/live`'s `ws` is the one
+/// to call. The element is the message payload, not a frame: Vyrn owns what the
+/// user chooses (SSE's fields), and the host owns what the protocol fixes
+/// (opcode, length, mask).
+export fn httpSocket(pattern: String, opens: consume Opens) -> Socket {
     return Socket {
         pattern: httpTidy(pattern),
-        feed: feed,
+        opens: opens,
         closing: 1000,
         subproto: "",
         fragment: 0,
@@ -433,7 +432,7 @@ impl Frames for Socket {
     fn closeCode(self, code: Int64) -> Socket {
         return Socket {
             pattern: self.pattern.copy(),
-            feed: self.feed.copy(),
+            opens: self.opens.copy(),
             closing: code,
             subproto: self.subproto.copy(),
             fragment: self.fragment,
@@ -444,7 +443,7 @@ impl Frames for Socket {
     fn subprotocol(self, name: String) -> Socket {
         return Socket {
             pattern: self.pattern.copy(),
-            feed: self.feed.copy(),
+            opens: self.opens.copy(),
             closing: self.closing,
             subproto: name.copy(),
             fragment: self.fragment,
@@ -455,7 +454,7 @@ impl Frames for Socket {
     fn maxFrame(self, size: Int64) -> Socket {
         return Socket {
             pattern: self.pattern.copy(),
-            feed: self.feed.copy(),
+            opens: self.opens.copy(),
             closing: self.closing,
             subproto: self.subproto.copy(),
             fragment: size,
@@ -493,7 +492,7 @@ fn httpOpenSocket(w: Socket, req: Request, ps: Map<String, String>) -> Response 
             answer = answer.with("Sec-WebSocket-Protocol", offered)
         }
     }
-    serveStream(httpFeed(w.feed, req, ps, 0))
+    httpStart(w.opens, req, ps, 0)
     return answer
 }
 
@@ -536,14 +535,14 @@ fn httpLiveRoute(l: Live) -> Route {
 /// signal. The `body` is the prologue written before the first frame.
 fn httpOpen(l: Live, req: Request, ps: Map<String, String>) -> Response {
     let seed = if l.resume { httpLastEventId(req) } else { 0 }
-    serveStream(httpFeed(l.feed, req, ps, seed))
+    httpStart(l.opens, req, ps, seed)
     let prologue = if l.retry > 0 { "retry: \{l.retry}\n\n" } else { "" }
     return Response.text(200, "text/event-stream", prologue)
 }
 
-/// Calls the stored feed; a `fn` value is called only through a parameter.
-fn httpFeed(f: Feed, req: Request, ps: Map<String, String>, seed: Int64) -> Stream<String> {
-    return f(req, ps, seed)
+/// Calls the stored opener; a `fn` value is called only through a parameter.
+fn httpStart(f: Opens, req: Request, ps: Map<String, String>, seed: Int64) {
+    f(req, ps, seed)
 }
 
 /// The cursor a reconnecting client resumes from; absent or non-integer reads as `0`.

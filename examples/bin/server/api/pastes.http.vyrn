@@ -8,7 +8,8 @@
 /// derived RPC surface these same procedures already answer on (`/_/pastes/*`)
 /// stays exactly as it was; it is what the pages call, and it needed no file.
 import { Request } from "std/message"
-import { event, http, Frames, Live, Policy, Route, Socket, sse, Wire, ws, GET, POST } from "std/http"
+import { event, http, Frames, Live, Policy, Route, Socket, Wire, GET, POST } from "std/http"
+import { sse, ws } from "std/live"
 import { recent, byId, create } from http("./pastes")
 import * as store from "../store"
 import * as stream from "std/stream"
