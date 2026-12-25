@@ -260,8 +260,8 @@ A note names each kernel with no entry point, and a file with none is refused.
 `Float32` runs natively. A kernel gives the CPU's bits, NaN payloads aside,
 where the driver promises to keep subnormals, to round to nearest even and to
 keep signed zeros, infinities and NaN. By default a host drops the promises
-the driver does not make, so there a result may differ from the CPU's, most
-likely for a subnormal. With `--strict-float` the module refuses such a
+the driver does not make, so there a result may differ from the CPU's: NVIDIA's
+610.88 compares a subnormal as zero, so `x > 0.0` is false for the smallest `x`. With `--strict-float` the module refuses such a
 device. It is a build option, because whether results must match is the
 program's property.
 `vyrn` dispatches no module itself.

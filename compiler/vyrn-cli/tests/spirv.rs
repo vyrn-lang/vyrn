@@ -3,8 +3,9 @@
 //!
 //! The inputs come from each kernel's signature: arrays of 0, 1 and 100 elements, and scalars and
 //! first lanes at the edges of their type, so the lanes also wrap. A `Float32` is compared by its
-//! bits, a NaN as a NaN. A new kernel in the file is
-//! tested with no line here. Ignored, because it needs `spirv-val` and a Vulkan driver: run it with
+//! bits, a NaN as a NaN. A device that does not promise subnormals may instead give what the CPU
+//! gives with each subnormal as a zero, and the count of such lanes is printed. A new kernel in
+//! the file is tested with no line here. Ignored, because it needs `spirv-val` and a Vulkan driver: run it with
 //! `cargo test --release -p vyrn-cli --test spirv -- --ignored --nocapture`. Mesa's `lavapipe`
 //! is a driver that needs no GPU (`scripts/ci/spirv.sh`).
 
@@ -74,6 +75,14 @@ impl Scalar {
     fn same(self, got: i128, want: i128) -> bool {
         let nan = |v: i128| self.is_float() && f32::from_bits(v as u32).is_nan();
         got == want || nan(got) && nan(want)
+    }
+
+    /// `v` with a subnormal as the zero of its sign.
+    fn flushed(self, v: i128) -> i128 {
+        match self.is_float() && f32::from_bits(v as u32).is_subnormal() {
+            true => v & 0x8000_0000,
+            false => v,
+        }
     }
 
     /// The value the low bits of `v` spell.
@@ -152,6 +161,7 @@ impl Scalar {
 
 /// A function of the kernels' file: its name, its parameters and whether each is an array, and
 /// its result.
+#[derive(Clone)]
 struct Signature {
     name: String,
     params: Vec<(Scalar, bool)>,
@@ -195,6 +205,17 @@ impl Case {
             })
             .collect();
         Case { of, args }
+    }
+
+    /// This case with each subnormal as a zero, where it has one.
+    fn flushed(&self) -> Option<Case> {
+        let args: Vec<Vec<i128>> = (self.of.params.iter().zip(&self.args))
+            .map(|((s, _), v)| v.iter().map(|v| s.flushed(*v)).collect())
+            .collect();
+        (args != self.args).then(|| Case {
+            of: self.of.clone(),
+            args,
+        })
     }
 
     /// A function that prints the result of each lane.
@@ -289,6 +310,14 @@ fn each_kernel_gives_on_every_device_what_the_cpu_gives() {
     for turn in 0..6 {
         cases.extend(signatures().filter(laned).map(|s| Case::new(s, turn)));
     }
+    let count = cases.len();
+    let mut twins = vec![None; count];
+    for at in 0..count {
+        if let Some(c) = cases[at].flushed() {
+            twins[at] = Some(cases.len());
+            cases.push(c);
+        }
+    }
     let mut src = format!("{IMPORTS}{KERNELS}");
     for (at, c) in cases.iter().enumerate() {
         src += &c.source(at);
@@ -325,9 +354,10 @@ fn each_kernel_gives_on_every_device_what_the_cpu_gives() {
     let printed = String::from_utf8(run.stdout).unwrap();
     let cpu: Vec<&str> = printed.lines().collect();
     assert_eq!(cpu.len(), cases.len() * LANES);
+    let cpu: Vec<&[&str]> = cpu.chunks(LANES).collect();
 
     let vulkan = vulkan::Vulkan::load().expect("a Vulkan loader");
-    let mut ran = 0;
+    let (mut ran, mut wrong) = (0, Vec::new());
     for gpu in vulkan.devices() {
         let gpu = match gpu {
             Ok(g) => g,
@@ -337,24 +367,32 @@ fn each_kernel_gives_on_every_device_what_the_cpu_gives() {
             }
         };
         let words = for_device(&words, gpu.floats).expect("no module here is strict");
-        for (c, cpu) in cases.iter().zip(cpu.chunks(LANES)) {
+        let mut flushed = 0;
+        for (at, c) in cases[..count].iter().enumerate() {
             let mut buffers = c.buffers();
             let groups = (LANES as u32).div_ceil(GROUP);
             gpu.dispatch(&words, &c.of.name, &mut buffers, groups);
             let s = c.of.result;
             let size = s.bits as usize / 8;
             let (stored, rest) = buffers[1].split_at(LANES * size);
-            for (lane, (got, want)) in stored.chunks(size).zip(cpu).enumerate() {
+            let twin = twins[at].filter(|_| !gpu.floats.subnormals);
+            for (lane, (got, want)) in stored.chunks(size).zip(cpu[at]).enumerate() {
                 let mut bytes = [0; 16];
                 bytes[..size].copy_from_slice(got);
                 let (got, want) = (s.wrap(i128::from_le_bytes(bytes)), s.parse(want));
-                assert!(
-                    s.same(got, want),
-                    "{}: `{}` at lane {lane} of {:?}: {got}, not {want}",
-                    gpu.name,
-                    c.of.name,
-                    c.args,
-                );
+                if s.same(got, want) {
+                    continue;
+                }
+                let zeros = twin.map(|t| s.flushed(s.parse(cpu[t][lane])));
+                match zeros.is_some_and(|z| s.same(s.flushed(got), z)) {
+                    true => flushed += 1,
+                    false => wrong.push(format!(
+                        "{}: `{}` at lane {lane} of turn {}: {got}, not {want}",
+                        gpu.name,
+                        c.of.name,
+                        at / names.len(),
+                    )),
+                }
             }
             assert!(
                 rest.iter().all(|b| *b == UNWRITTEN),
@@ -363,14 +401,21 @@ fn each_kernel_gives_on_every_device_what_the_cpu_gives() {
             );
         }
         println!(
-            "{}: {} results equal the CPU's; {:?}",
+            "{}: {} results, {flushed} with a subnormal as a zero; {:?}",
             gpu.name,
-            cpu.len(),
+            count * LANES,
             gpu.floats
         );
         ran += 1;
     }
     assert!(ran > 0, "no Vulkan device ran the kernels");
+    let first = &wrong[..wrong.len().min(20)];
+    assert!(
+        wrong.is_empty(),
+        "{} wrong:\n{}",
+        wrong.len(),
+        first.join("\n")
+    );
 }
 
 /// A host passes any value, so a kernel that assumes one of its arguments is only a callee.
