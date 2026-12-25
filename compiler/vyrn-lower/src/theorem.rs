@@ -82,15 +82,18 @@ pub fn check(program: &Program, traced: bool) -> (Vec<Diagnostic>, Vec<TacticGoa
         return Default::default();
     }
     // The logic reads a union of records as its sum, and a member's record as
-    // the case. A program that declares none is read as it is.
+    // the case, in the order the declaration writes them: `Zero | Succ` is the
+    // inductive with `Zero` first. A program that declares none is read as it is.
     let written = |d: &ast::TypeDecl| matches!(d.base, ast::Type::Union(_));
     let summed = (program.type_decls.iter().any(written)).then(|| {
         let map = vyrn_frontend::types::decl_map(program);
-        let union = |d: &&ast::TypeDecl| vyrn_frontend::types::cases(&d.base, &map).is_some();
         let mut summed = program.clone();
-        for d in summed.type_decls.iter_mut().filter(|d| union(&&**d)) {
-            d.base = vyrn_frontend::types::resolve(&d.base, &map);
-            d.is_enum = true;
+        for d in &mut summed.type_decls {
+            if vyrn_frontend::types::cases(&d.base, &map).is_some() {
+                let ms = vyrn_frontend::types::written_cases(&d.base, &map);
+                let sum = vyrn_frontend::types::sum_of_cases(&ms.expect("the cases"), &map);
+                (d.base, d.is_enum) = (sum, true);
+            }
         }
         summed
     });
@@ -2753,7 +2756,7 @@ impl<'a> Elab<'a> {
                 (Type::Record(_), Type::Record(_)) => true,
                 _ => false,
             };
-            if shaped && d.predicate.is_none() && unify(&d.base, t, &ps, &mut args) {
+            if shaped && d.predicate.is_none() && unify(&ordered(&d.base, t), t, &ps, &mut args) {
                 if let Some(args) = args.into_iter().collect::<Option<Vec<Type>>>() {
                     found.push((d, args));
                 }
@@ -4357,6 +4360,25 @@ impl<'a> Elab<'a> {
         let key = self.types.get(&n)?;
         let own = format!("{}.{key}", vyrn_logic::BUILTINS);
         (self.env.store.name(&own) == n).then(|| key.clone())
+    }
+}
+
+/// The enum `base` with its variants in the order of `t`'s, where both have the
+/// same names: a resolved union lists its members by name, its declaration as
+/// they are written.
+fn ordered<'t>(base: &'t Type, t: &Type) -> std::borrow::Cow<'t, Type> {
+    let (Type::Enum(vs), Type::Enum(of)) = (base, t) else {
+        return std::borrow::Cow::Borrowed(base);
+    };
+    if vs.len() != of.len() || vs.iter().zip(of).all(|(v, o)| v.name == o.name) {
+        return std::borrow::Cow::Borrowed(base);
+    }
+    let found = of
+        .iter()
+        .map(|o| vs.iter().find(|v| v.name == o.name).cloned());
+    match found.collect() {
+        Some(vs) => std::borrow::Cow::Owned(Type::Enum(vs)),
+        None => std::borrow::Cow::Borrowed(base),
     }
 }
 
