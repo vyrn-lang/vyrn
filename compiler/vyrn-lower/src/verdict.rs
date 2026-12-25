@@ -20,7 +20,7 @@
 
 use std::collections::HashMap;
 
-use vyrn_frontend::ast::{FnId, Program, Type};
+use vyrn_frontend::ast::{FnId, Program, Type, TypeDecl};
 use vyrn_frontend::core::check::Invariant;
 use vyrn_frontend::core::{rows, Body, BorrowKind, Callee, Rhs, St};
 use vyrn_frontend::effects::{atom, Effect, Effects};
@@ -262,8 +262,9 @@ impl<'w> Graph<'w> {
         // Each frame is pushed once, when `node` numbers it, so the walk
         // ends.
         let mut next = 0;
+        let types = vyrn_frontend::types::decl_map(program);
         while let Some(&(_, b)) = g.frames.get(next) {
-            (g.own[next], g.calls[next]) = g.walk(program, world, b, erased);
+            (g.own[next], g.calls[next]) = g.walk(program, world, &types, b, erased);
             next += 1;
         }
         g
@@ -285,6 +286,7 @@ impl<'w> Graph<'w> {
         &mut self,
         program: &Program,
         world: &'w World,
+        types: &HashMap<String, TypeDecl>,
         b: &'w Body,
         erased: Option<&Erased>,
     ) -> (Option<Cause>, Vec<Call>) {
@@ -320,6 +322,9 @@ impl<'w> Graph<'w> {
             };
             if backtracks(rhs) {
                 cause(Trap::Backtracks, last);
+            }
+            if unstated(world, types, b, rhs) {
+                cause(Trap::Kept("where rule"), last);
             }
             let Rhs::Call { callee, .. } = rhs else {
                 continue;
@@ -391,6 +396,38 @@ pub fn backtracks(rhs: &Rhs) -> bool {
     match rhs {
         Rhs::Prim(Op::Bin(vyrn_frontend::ast::BinOp::Match), args, _) => {
             matches!(args.get(1), Some(Val::Lit(Lit::Str(p))) if vyrn_frontend::regex::backtracks(p))
+        }
+        _ => false,
+    }
+}
+
+/// Whether the build checks a type's rule at the call `rhs` of `b` where no
+/// row says so: at the constructor of a type over a string or an array, which
+/// no check row states, and at an argument that is a borrow, which no
+/// constructor takes.
+fn unstated(world: &World, types: &HashMap<String, TypeDecl>, b: &Body, rhs: &Rhs) -> bool {
+    use vyrn_frontend::core::{check::integer_rule, Arg, Val};
+    let Rhs::Call {
+        callee, kind, args, ..
+    } = rhs
+    else {
+        return false;
+    };
+    match kind {
+        Callee::Named => (vyrn_frontend::validate::of(types.get(callee.as_str())))
+            .is_some_and(|d| !integer_rule(d) && !matches!(d.base, Type::Record(_))),
+        Callee::Fn(_) => {
+            let to = world.summaries().runs(rhs).and_then(|id| world.body_at(id));
+            let params = to
+                .iter()
+                .flat_map(|to| to.params.iter().map(move |p| (to, p)));
+            params.zip(args).any(|((to, p), (a, _))| {
+                let Arg::Val(Val::Name(n)) = a else {
+                    return false;
+                };
+                let (from, to) = (&b.names[n.index()].ty, &to.names[p.index()].ty);
+                vyrn_frontend::validate::required(from, to, types).is_some()
+            })
         }
         _ => false,
     }
