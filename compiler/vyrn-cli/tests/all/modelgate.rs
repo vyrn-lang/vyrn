@@ -1455,6 +1455,44 @@ fn main() -> Int64 {
     );
 }
 
+/// The lengths a type's `where` rule states equal bound a read, though another
+/// function writes a field of the same name in an array.
+#[test]
+fn the_lengths_a_types_rule_states_equal_bound_a_read() {
+    proves_whole(
+        "type Row = { x: Int64, y: Int64 }
+
+type Cols = { x: Array<Int64>, y: Array<Int64> } where x.length == y.length
+
+fn shift(rows: modify Array<Row>) {
+    let mut i = 0
+    while i < rows.length {
+        rows[i].x = 7
+        i = i + 1
+    }
+}
+
+fn dot(c: Cols) -> Int64 {
+    let mut sum = 0
+    let mut i = 0
+    while i < c.x.length {
+        sum = c.y[i]
+        i = i + 1
+    }
+    return sum
+}
+
+fn main() -> Int64 {
+    let mut rows: Array<Row> = [Row { x: 1, y: 2 }]
+    shift(rows)
+    return dot(Cols { x: [1, 2], y: [3, 4] }) + rows[0].x
+}
+",
+        "columns.vyrn",
+        &[("dot", 1)],
+    );
+}
+
 /// A record a callee writes, one row of which `ROW` stands for.
 const LEFT: &str =
     "type Log = { at: Array<Int64>, words: Array<Int64>, notes: Array<String>, bad: Int64 }

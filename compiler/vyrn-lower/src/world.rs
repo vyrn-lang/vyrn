@@ -586,6 +586,21 @@ impl World {
         self.contracts.get_or_init(|| {
             let _p = vyrn_frontend::prof::phase("vcgen: contracts");
             let mut kept = self.summaries().contracts();
+            // The lengths a type's own rule states equal hold of each value
+            // the walk reads, so its proofs state them too.
+            for (name, decl) in self.ownership.proto.types() {
+                let rule = decl.predicate.as_ref();
+                let pairs = rule.map(vyrn_frontend::types::predicate_equal_lengths);
+                for (a, b) in pairs.into_iter().flatten() {
+                    kept.of
+                        .entry(name.clone())
+                        .or_default()
+                        .extend(equal_lengths(&a, &b));
+                }
+            }
+            for facts in kept.of.values_mut() {
+                *facts = crate::elide::strongest(std::mem::take(facts));
+            }
             // A body's returns show the facts of the row it names, which for
             // a generic function is an instance's: a row whose body names
             // another shows nothing, so it states nothing.
@@ -1522,6 +1537,15 @@ fn strongest(fs: &[crate::facts::Lin]) -> Vec<&crate::facts::Lin> {
     (fs.iter())
         .filter(|l| !fs.iter().any(|m| m.terms == l.terms && m.c < l.c))
         .collect()
+}
+
+/// That fields `a` and `b` of a record are equally long, as two bounds.
+fn equal_lengths(a: &str, b: &str) -> [crate::model::Invariant; 2] {
+    use crate::model::Part;
+    let mut of = [a, b];
+    of.sort();
+    let [a, b] = of.map(|f| Part::Len(f.to_string()));
+    [(1, -1), (-1, 1)].map(|(x, y)| vec![(a.clone(), x), (b.clone(), y)])
 }
 
 /// Of the facts `fs`, those `held` keeps and those it dropped.

@@ -361,7 +361,7 @@ type RecordFact = Vec<(Part, i64)>;
 /// `invs` less each that one or two of the others imply: a proof shows and
 /// assumes each fact at every step, and that four lengths are equal is six
 /// bounds, not the twelve between each two.
-fn strongest(mut invs: Vec<crate::model::Invariant>) -> Vec<crate::model::Invariant> {
+pub(crate) fn strongest(mut invs: Vec<crate::model::Invariant>) -> Vec<crate::model::Invariant> {
     use crate::model::{Invariant, Part};
     let elem = |i: &Invariant| i.iter().any(|(p, _)| matches!(p, Part::Elem(_)));
     // `a - b`, parts sorted, the constant last.
