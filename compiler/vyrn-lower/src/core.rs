@@ -27,7 +27,7 @@ use vyrn_frontend::diagnostics::{Diagnostic, Fix};
 use vyrn_frontend::effects::Walked;
 use vyrn_frontend::layout;
 use vyrn_frontend::movecheck::{Judgment, JudgmentKey, Refusal};
-use vyrn_frontend::own::{Bucket, DropKind, Exit, Linear, MemoryRow, Ownership, Release};
+use vyrn_frontend::own::{Bucket, DropKind, EdgeRow, Exit, Linear, MemoryRow, Ownership, Release};
 use vyrn_frontend::prelude;
 pub use vyrn_frontend::prelude::Spec;
 use vyrn_frontend::prelude::{Operator, Role};
@@ -1497,7 +1497,7 @@ fn seeded<'a>(
                 b.body.names[n.index()].mutable = p.capability == Capability::Modify;
                 b.body.names[n.index()].most = p.most();
                 b.body.names[n.index()].binder = Spelled::binder(p.line, p.col, &p.name);
-                b.frame.scope.push((p.name.to_string(), n));
+                b.enter(p.name.to_string(), n);
                 b.keyed(n, p.id());
                 b.body.params.push(n);
             }
@@ -1516,7 +1516,7 @@ fn seeded<'a>(
                         _ => Type::Int,
                     };
                     let n = b.name(&tp.name, ty, false, f.line);
-                    b.frame.scope.push((tp.name.clone(), n));
+                    b.enter(tp.name.clone(), n);
                     b.body.params.push(n);
                     let types = b.proto.types();
                     let pred = (tp.refined.as_ref()).and_then(|r| types.get(r)?.predicate.as_ref());
@@ -1733,7 +1733,7 @@ fn seeded<'a>(
             b.closed = binds.is_some();
             for (name, ty) in binds.unwrap_or_default() {
                 let n = b.name(name, ty.clone(), false, e.line());
-                b.frame.scope.push((name.clone(), n));
+                b.enter(name.clone(), n);
                 b.body.params.push(n);
             }
             // A gap under a refusal the builder states is that refusal, as in
@@ -2127,6 +2127,7 @@ impl<'a> Builder<'a> {
         let (heap, linear, runs) = self.proto.name_facts(&ty, self.names);
         self.body.names.push(NameInfo {
             source: source.into(),
+            hides: 0,
             ty,
             releases,
             heap,
@@ -2765,7 +2766,7 @@ impl<'a> Builder<'a> {
                 let place = self.place(&p.place, &mut hit)?;
                 let n = self.name(bind.name.as_str(), ty, false, line);
                 hit.push(St::Let(n, Rhs::Read(place)));
-                self.frame.scope.push((bind.name.clone(), n));
+                self.enter(bind.name.clone(), n);
             }
         }
         self.block(then_block, &mut hit)?;
@@ -3249,11 +3250,24 @@ impl<'a> Builder<'a> {
     }
 
     fn lookup(&self, name: &str) -> Option<Name> {
-        self.frame
-            .scope
-            .iter()
-            .rev()
-            .find(|(n, _)| n == name)
+        self.bound_as(name).next_back()
+    }
+
+    /// Puts `n` in scope as `name`, hiding each name of that spelling.
+    fn enter(&mut self, name: String, n: Name) {
+        let hides = self.bound_as(&name).count() as u32;
+        let info = &mut self.body.names[n.index()];
+        // An `as` name is a second spelling of a binding, which keeps its own.
+        if info.source == name {
+            info.hides = hides;
+        }
+        self.frame.scope.push((name, n));
+    }
+
+    /// The names in scope that the source spells `name`, outermost first.
+    fn bound_as<'s>(&'s self, name: &'s str) -> impl DoubleEndedIterator<Item = Name> + 's {
+        (self.frame.scope.iter())
+            .filter(move |(n, _)| n == name)
             .map(|(_, i)| *i)
     }
 
@@ -3743,7 +3757,7 @@ impl<'a> Builder<'a> {
         {
             let n = self.name(name, Type::Err, false, *line);
             self.body.names[n.index()].mutable = *mutable;
-            self.frame.scope.push((name.clone(), n));
+            self.enter(name.clone(), n);
         }
     }
 
@@ -4111,7 +4125,7 @@ impl<'a> Builder<'a> {
             self.release_receiver(read, out, true);
             self.drop_since(mark, out);
             self.grows(n, name);
-            self.frame.scope.push((name.to_string(), n));
+            self.enter(name.to_string(), n);
             self.keyed_binding(n, s, value);
             return Ok(());
         }
@@ -4190,7 +4204,7 @@ impl<'a> Builder<'a> {
             self.release_receiver(value, out, false);
         }
         self.grows(n, name);
-        self.frame.scope.push((name.to_string(), n));
+        self.enter(name.to_string(), n);
         self.keyed_binding(n, s, value);
         Ok(())
     }
@@ -4797,7 +4811,7 @@ impl<'a> Builder<'a> {
                     self.step(i, &mut head);
                 }
                 let mark = self.frame.scope.len();
-                self.frame.scope.push((var.clone(), x));
+                self.enter(var.clone(), x);
                 self.frame.walks.push(unreached);
                 let r = self.block_with(body, head, &mut l);
                 self.frame.walks.pop();
@@ -5125,16 +5139,16 @@ impl<'a> Builder<'a> {
         let Some(ers) = self.own.placed.edges.get(&join).cloned() else {
             return Ok(());
         };
-        for (name, e, holes) in &ers {
-            if *e != edge {
-                continue;
-            }
+        for row in ers.iter().filter(|r| r.edge == edge) {
+            let EdgeRow { name, holes, .. } = row;
             // `d.line`: a sub-place the other edge took, released on this one
             // as a take into a temporary dropped at once, so the kernel sees
             // the hole.
             let mut parts = name.split('.');
             let root = parts.next().unwrap_or_default();
-            let Some(n) = self.lookup(root) else {
+            // The innermost of the spelling may be the arm's own binder.
+            let owed = |n: &Name| self.body.names[n.index()].hides == row.hides;
+            let Some(n) = self.bound_as(root).find(owed) else {
                 return gap_d("an edge release of a name out of scope", name, 0);
             };
             let mut place = Place::Name(n);
@@ -5780,7 +5794,7 @@ impl<'a> Builder<'a> {
         let mut head = vec![St::Let(x, Rhs::Val(Val::Name(i)))];
         self.step(i, &mut head);
         let mark = self.frame.scope.len();
-        self.frame.scope.push((var.to_string(), x));
+        self.enter(var.to_string(), x);
         self.frame.walks.push(None);
         let r = self.block_with(body, head, &mut l);
         self.frame.walks.pop();
@@ -6471,7 +6485,7 @@ impl<'a> Builder<'a> {
             // `_` never enters the scope, but its payload is real and a
             // consumed scrutinee's arm still owes its release.
             if name != "_" {
-                self.frame.scope.push((name, n));
+                self.enter(name, n);
             }
             binds.push(n);
         }
@@ -6483,7 +6497,7 @@ impl<'a> Builder<'a> {
         for (b, of) in alias {
             let n = self.lookup(of).expect("an alias names a payload");
             self.body.names[n.index()].path = Some(b.name.clone());
-            self.frame.scope.push((b.name.clone(), n));
+            self.enter(b.name.clone(), n);
         }
     }
 
@@ -7744,13 +7758,13 @@ impl<'a> Builder<'a> {
             self.body.names[m.index()].most = most;
             // A capture is the enclosing frame's; the kernel refuses a take.
             self.body.names[m.index()].borrow_kind = Some(BorrowKind::Capture);
-            self.frame.scope.push((source, m));
+            self.enter(source, m);
             self.body.params.push(m);
         }
         for (p, pt) in params.iter().zip(ptys) {
             let m = self.name(&p.name, pt, false, *line);
             self.body.names[m.index()].borrow_kind = param_borrow(Capability::Read, &p.name, true);
-            self.frame.scope.push((p.name.clone(), m));
+            self.enter(p.name.clone(), m);
             self.body.params.push(m);
         }
         let mut stmts = Vec::new();
@@ -10818,6 +10832,17 @@ fn plan_holes(holes: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// Adds `row` to the releases of a join where it has none of the same binding,
+/// sub-place and edge, and says whether it did.
+fn owe_edge(rows: &mut Vec<EdgeRow>, row: EdgeRow) -> bool {
+    let same = |r: &EdgeRow| (&r.name, r.hides, r.edge) == (&row.name, row.hides, row.edge);
+    if rows.iter().any(same) {
+        return false;
+    }
+    rows.push(row);
+    true
+}
+
 /// Folds one frame's statements into the side table. Called after the placer
 /// has added every row, so this is the core the emitters run.
 fn fold_facts(body: &Body, proto: &Owned, out: &mut Facts) {
@@ -10844,14 +10869,17 @@ fn fold_facts(body: &Body, proto: &Owned, out: &mut Facts) {
                     }
                 }
                 Site::Edge(join, edge) => {
-                    let name = body.names[n.index()].source.clone();
-                    let holes = plan_holes(body.drop_holes(*n, holes));
+                    let info = &body.names[n.index()];
+                    let row = EdgeRow {
+                        name: info.source.clone(),
+                        hides: info.hides,
+                        edge: *edge,
+                        holes: plan_holes(body.drop_holes(*n, holes)),
+                    };
                     let rows = out.edges.entry(*join).or_default();
                     // One row per name and edge: a generic instantiated twice
                     // folds the same join twice when the two share a node.
-                    if !rows.iter().any(|(r, e, _)| *r == name && e == edge) {
-                        rows.push((name, *edge, holes));
-                    }
+                    owe_edge(rows, row);
                 }
                 Site::None => {}
             },
@@ -12928,8 +12956,13 @@ fn place_frames(
                 // Keyed by name, so a loop variable qualifies.
                 MissingKind::Edge { edge } => {
                     let rows = own.placed.edges.entry(m.site).or_default();
-                    if !rows.iter().any(|(n, e, _)| *n == info.source && *e == edge) {
-                        rows.push((info.source.clone(), edge, holes));
+                    let row = EdgeRow {
+                        name: info.source.clone(),
+                        hides: info.hides,
+                        edge,
+                        holes,
+                    };
+                    if owe_edge(rows, row) {
                         touched.insert(owner);
                     }
                     continue;
@@ -12937,10 +12970,14 @@ fn place_frames(
                 // The sub-place one edge took, released on the other, spelled
                 // `d.line`.
                 MissingKind::EdgePlace { edge, path } => {
-                    let name = format!("{}{}", info.source, path);
                     let rows = own.placed.edges.entry(m.site).or_default();
-                    if !rows.iter().any(|(n, e, _)| *n == name && *e == edge) {
-                        rows.push((name, edge, Vec::new()));
+                    let row = EdgeRow {
+                        name: format!("{}{}", info.source, path),
+                        hides: info.hides,
+                        edge,
+                        holes: Vec::new(),
+                    };
+                    if owe_edge(rows, row) {
                         touched.insert(owner);
                     }
                     continue;

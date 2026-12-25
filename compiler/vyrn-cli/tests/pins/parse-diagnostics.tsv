@@ -1665,6 +1665,7 @@ examples/arenas.vyrn	0	cbf29ce484222325	20	15	d96cb8a75211cedf
 examples/args.vyrn	0	cbf29ce484222325	20	16	a32576cf33aedfd0
 examples/argsdemo.vyrn	0	cbf29ce484222325	20	15	a1078afce6b56d55
 examples/arm_continue.vyrn	0	cbf29ce484222325	20	15	d99fa763e9f13f33
+examples/armhidesname.vyrn	0	cbf29ce484222325	20	20	1d39df63b76ed066
 examples/arrays.vyrn	0	cbf29ce484222325	20	17	c4f81063ca52d65f
 examples/assoctype.vyrn	0	cbf29ce484222325	20	20	0f97df2ccbd161fe
 examples/assoctype_unbound.vyrn	0	cbf29ce484222325	20	20	bd3f6c2575306a74
