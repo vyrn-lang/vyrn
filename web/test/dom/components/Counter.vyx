@@ -1,0 +1,17 @@
+<script>
+props { label: String, open: Bool, onCount: fn(Int64) = _ -> {} }
+state { open: Bool = open, count: Int64 = 0, name: String = label }
+
+fn press(state: modify State) {
+    state.open = !state.open
+    state.count = state.count + 1
+}
+</script>
+<template>
+<section @click="press(state)">
+  <button @click="press(state)" @blur="onCount(state.count)">{{ state.name }}</button>
+  <input @input="state.name = event.value.copy()"/>
+  <b v-if="state.open">{{ state.count }}</b>
+  <slot/>
+</section>
+</template>

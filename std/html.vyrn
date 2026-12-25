@@ -1,24 +1,37 @@
 /// The view tree and its string renderer. A view is a pure function
-/// returning `Html`; the server renders it with `toHtmlString`, and the client
-/// ships `toJson(view())` or a `diff` to `web/vyrn-dom.js`, which builds and
-/// patches the DOM.
+/// returning `Html`; the server renders it with `toHtmlString`, and in a browser
+/// `std/dom` sends the `diff` of two to `web/vyrn-dom.js`, which patches the DOM.
 ///
 ///   import { el, text, cls, attr, on, keyed, empty, toHtmlString, document } from "std/html"
 
 // Every buffer decoded here is an ASCII escape of valid UTF-8, so the `Err`
 // arm of the decode is unreachable.
 import { panic } from "std/assert"
+import { EventHandler } from "std/event"
 
-/// An attribute on an element. `On(event, handler, payload)` renders as
-/// `data-on-<event>="handler" data-arg-<event>="payload"`; `web/vyrn-dom.js`
-/// calls the root-exported `export extern fn` named `handler`. `Key(k)` is list
+/// An attribute on an element. `On(event, handler)` runs `handler` on the DOM event
+/// `event`; it stays in the tree, so markup shows nothing of it. `Key(k)` is list
 /// identity for the keyed differ and renders as `data-key="k"`.
 export type Attr = enum {
     Cls(String),
     Id(String),
     A(String, String),
-    On(String, String, String),
+    On(String, EventHandler),
     Key(String) }
+
+/// Whether two attributes put the same thing on the DOM. Two handlers of one event
+/// do: the element only listens, and the current view holds the code that runs.
+impl Eq for Attr {
+    fn eq(self, other: Attr) -> Bool {
+        return match self {
+            Cls(a) => match other { Cls(b) => a == b, Id(_) => false, A(_, _) => false, On(_, _) => false, Key(_) => false },
+            Id(a) => match other { Id(b) => a == b, Cls(_) => false, A(_, _) => false, On(_, _) => false, Key(_) => false },
+            A(n, v) => match other { A(m, w) => n == m && v == w, Cls(_) => false, Id(_) => false, On(_, _) => false, Key(_) => false },
+            On(a, _) => match other { On(b, _) => a == b, Cls(_) => false, Id(_) => false, A(_, _) => false, Key(_) => false },
+            Key(a) => match other { Key(b) => a == b, Cls(_) => false, Id(_) => false, A(_, _) => false, On(_, _) => false },
+        }
+    }
+}
 
 /// Markup the program vouches for. `Raw` and `v-html` take only this, so no
 /// `String` reaches the page unescaped. `toMarkup` renders a tree, and
@@ -35,15 +48,6 @@ export type Html = enum {
     Text(String),
     Raw(Markup),
     El(String, Array<Attr>, Array<Html>) }
-
-/// A host subscription. An app may export `vyrnSubs() -> String` returning
-/// `toJson(subs())`; after each render `web/vyrn-dom.js` diffs the list by
-/// value and wires what appeared and unwires what went. `Every(ms, handler)`
-/// calls `handler` every `ms` milliseconds; `Keydown(key, handler)` calls it
-/// when `key` (a `KeyboardEvent.key` value) is pressed on the document.
-export type Sub = enum {
-    Every(Int64, String),
-    Keydown(String, String) }
 
 /// Written out because `Html` reaches itself through `El`, and the structural
 /// copy has no bottom to stop at.
@@ -91,8 +95,8 @@ export fn attr(n: consume String, v: consume String) -> Attr {
     return A(n, v)
 }
 
-export fn on(event: consume String, handler: consume String, payload: consume String) -> Attr {
-    return On(event, handler, payload)
+export fn on(event: consume String, handler: consume EventHandler) -> Attr {
+    return On(event, handler)
 }
 
 /// Keying a non-element node returns it unchanged.
@@ -169,7 +173,7 @@ fn nameOk(n: String) -> Bool {
     return true
 }
 
-/// `kind` is `tag`, `attribute` or `event`, for the message.
+/// `kind` is `tag` or `attribute`, for the message.
 fn requireName(kind: String, n: String) {
     if !nameOk(n) {
         panic("html: `" + n + "` is not a usable " + kind + " name \u{2014} a name holds only letters, digits, `-`, `_` and `:`; untrusted text belongs in a VALUE, which is escaped")
@@ -193,7 +197,7 @@ fn renderAttr(a: Attr) -> String {
         Cls(v) => attrPair("class", v),
         Id(v) => attrPair("id", v),
         A(n, v) => attrPair(n, v),
-        On(event, handler, payload) => onPair(event, handler, payload),
+        On(_, _) => "",
         Key(k) => attrPair("data-key", k),
     }
 }
@@ -201,14 +205,6 @@ fn renderAttr(a: Attr) -> String {
 fn attrPair(n: String, v: String) -> String {
     requireName("attribute", n)
     return " " + n + "=\"" + escapeAttr(v) + "\""
-}
-
-/// The event name is part of an attribute name, so it is checked, not escaped.
-fn onPair(event: String, handler: String, payload: String) -> String {
-    requireName("event", event)
-    let mut out = " data-on-" + event + "=\"" + escapeAttr(handler) + "\""
-    out = out + " data-arg-" + event + "=\"" + escapeAttr(payload) + "\""
-    return out
 }
 
 fn renderAttrs(attrs: Array<Attr>) -> String {
@@ -244,7 +240,7 @@ fn renderEl(tag: String, attrs: Array<Attr>, kids: Array<Html>) -> String {
 ///
 /// # Panics
 ///
-/// On a tag, attribute or event name outside `[A-Za-z0-9_:-]`, or children on
+/// On a tag or attribute name outside `[A-Za-z0-9_:-]`, or children on
 /// a void element.
 export fn toHtmlString(h: Html) -> String {
     return match h {
@@ -269,22 +265,27 @@ export fn markupString(m: Markup) -> String {
 }
 
 /// A DOM edit produced by `diff`, applied in order by `web/vyrn-dom.js`; the
-/// wire form is `toJson(diff(a, b))`. A path is a child-index vector from the
+/// wire form is `patchJson(diff(a, b))`. A path is a child-index vector from the
 /// mount root (`[]` the root, `[2, 0]` the first child of its third child).
 /// Each vnode maps to one DOM node, so a vnode index is a `childNodes` index.
 ///
+/// `OpSetAttrs(path, old, new)` carries both attribute lists. The host writes
+/// where they differ and nowhere else, so what the browser or the user put on
+/// the element (typed text, a dialog's `open`) stays.
+///
 /// Each op's path is valid against the DOM as patched by every earlier op:
-///   - A kind or tag change is one `OpReplace`; otherwise a node's own ops come
-///     before its children's.
-///   - Positional children: diff the common prefix, `OpRemove` the surplus
-///     high to low, then `OpInsert` the new tail low to high.
-///   - Keyed children (as `patchKeyed` in `web/vyrn-dom.js`): `OpRemove` dropped
-///     keys high to low; then, left to right, `OpInsert` new keys and `OpMove`
-///     reused ones (always leftward); then diff matched children at their final
-///     indices.
+///   - A kind or tag change is one `OpReplace`.
+///   - An element's children come before its own `OpSetAttrs`, because a
+///     `<select>` takes its value from the options it holds.
+///   - Children pair up by key, or by having none: from the front while the
+///     two lists agree, then from the back, then the nth child of a key left
+///     in the middle with the nth of that key. `OpRemove` drops the unpaired
+///     old children high to low; then, left to right, `OpInsert` adds the
+///     unpaired new ones and `OpMove` moves the fewest paired ones that give
+///     the new order. Each pair is diffed last, at its final index.
 export type PatchOp = enum {
     OpSetText(Array<Int64>, String),
-    OpSetAttrs(Array<Int64>, Array<Attr>),
+    OpSetAttrs(Array<Int64>, Array<Attr>, Array<Attr>),
     OpReplace(Array<Int64>, Html),
     OpInsert(Array<Int64>, Int64, Html),
     OpRemove(Array<Int64>, Int64),
@@ -292,360 +293,385 @@ export type PatchOp = enum {
 
 /// Applying the ops in order turns a DOM built from `old` into one built from `new`.
 export fn diff(old: Html, new: Html) -> Array<PatchOp> {
-    let root: Array<Int64> = []
-    return diffNode(root, old, new)
-}
-
-/// A bare `[]` needs the element type.
-fn noOps() -> Array<PatchOp> {
-    let o: Array<PatchOp> = []
-    return o
-}
-
-/// `None` for anything but a keyed element.
-fn htmlKey(h: Html) -> Option<String> {
-    return match h {
-        El(tag, attrs, kids) => attrKey(attrs),
-        Empty => None,
-        Text(s) => None,
-        Raw(s) => None,
-    }
-}
-
-/// The last `Key(k)`; `keyed` appends exactly one.
-fn attrKey(attrs: Array<Attr>) -> Option<String> {
-    let mut found: Option<String> = None
-    for a in attrs {
-        found = match a {
-            Key(k) => Some(k.copy()),
-            Cls(v) => found,
-            Id(v) => found,
-            A(n, v) => found,
-            On(e, h, p) => found,
-        }
-    }
-    return found
-}
-
-/// A different kind or tag forces `OpReplace`.
-fn sameKind(a: Html, b: Html) -> Bool {
-    return match a {
-        Empty => match b {
-            Empty => true,
-            Text(y) => false,
-            Raw(y) => false,
-            El(t, at, k) => false,
-        },
-        Text(s) => match b {
-            Empty => false,
-            Text(y) => true,
-            Raw(y) => false,
-            El(t, at, k) => false,
-        },
-        Raw(s) => match b {
-            Empty => false,
-            Text(y) => false,
-            Raw(y) => true,
-            El(t, at, k) => false,
-        },
-        El(tag, at, k) => match b {
-            Empty => false,
-            Text(y) => false,
-            Raw(y) => false,
-            El(tag2, at2, k2) => tag == tag2,
-        },
-    }
-}
-
-/// Only called behind `sameKind`.
-fn htmlText(h: Html) -> String {
-    return match h {
-        Text(s) => s.copy(),
-        Empty => "",
-        Raw(m) => markupString(m),
-        El(t, a, k) => "",
-    }
-}
-
-fn htmlRaw(h: Html) -> String {
-    return match h {
-        Raw(m) => markupString(m),
-        Empty => "",
-        Text(s) => s.copy(),
-        El(t, a, k) => "",
-    }
-}
-
-fn htmlAttrs(h: Html) -> Array<Attr> {
-    return match h {
-        El(t, a, k) => a.copy(),
-        Empty => [],
-        Text(s) => [],
-        Raw(s) => [],
-    }
-}
-
-fn htmlKids(h: Html) -> Array<Html> {
-    return match h {
-        El(t, a, k) => copyHtmlArray(k),
-        Empty => [],
-        Text(s) => [],
-        Raw(s) => [],
-    }
-}
-
-/// Equal when they render identically, so an unusable name traps here too. A
-/// false negative costs only a redundant `OpSetAttrs`.
-fn attrsEqual(a: Array<Attr>, b: Array<Attr>) -> Bool {
-    return renderAttrs(a) == renderAttrs(b)
-}
-
-fn childPath(p: Array<Int64>, i: Int64) -> Array<Int64> {
-    let mut out: Array<Int64> = []
-    for x in p {
-        out.push(x)
-    }
-    out.push(i)
-    return out
-}
-
-fn diffNode(path: Array<Int64>, old: Html, new: Html) -> Array<PatchOp> {
-    if !sameKind(old, new) {
-        return [OpReplace(path.copy(), new.copy())]
-    }
-    return match old {
-        Empty => noOps(),
-        Text(s) => diffText(path, s, new),
-        Raw(m) => diffRaw(path, markupString(m), new),
-        El(tag, attrs, kids) => diffEl(path, attrs, kids, new),
-    }
-}
-
-fn diffText(path: Array<Int64>, oldS: String, new: Html) -> Array<PatchOp> {
-    let newS = htmlText(new)
-    if oldS == newS {
-        return noOps()
-    }
-    return [OpSetText(path.copy(), newS)]
-}
-
-fn diffRaw(path: Array<Int64>, oldS: String, new: Html) -> Array<PatchOp> {
-    let newS = htmlRaw(new)
-    if oldS == newS {
-        return noOps()
-    }
-    return [OpReplace(path.copy(), new.copy())]
-}
-
-fn diffEl(path: Array<Int64>, oldAttrs: Array<Attr>, oldKids: Array<Html>, new: Html) -> Array<PatchOp> {
-    let newAttrs = htmlAttrs(new)
-    let newKids = htmlKids(new)
+    let mut path: Array<Int64> = []
     let mut ops: Array<PatchOp> = []
-    if !attrsEqual(oldAttrs, newAttrs) {
-        ops.push(OpSetAttrs(path.copy(), newAttrs))
-    }
-    for o in diffChildren(path, oldKids, newKids) {
-        ops.push(o)
-    }
+    diffNode(path, old, new, ops)
     return ops
 }
 
-/// Keyed or positional reconciliation, as `patchChildren` in `web/vyrn-dom.js`.
-fn anyKeyed(kids: Array<Html>) -> Bool {
-    for k in kids {
-        let has = match htmlKey(k) {
-            Some(x) => true,
-            None => false,
-        }
-        if has {
-            return true
-        }
-    }
-    return false
-}
-
-fn diffChildren(path: Array<Int64>, oldKids: Array<Html>, newKids: Array<Html>) -> Array<PatchOp> {
-    if anyKeyed(oldKids) || anyKeyed(newKids) {
-        return diffKeyed(path, oldKids, newKids)
-    }
-    return diffPositional(path, oldKids, newKids)
-}
-
-fn diffPositional(path: Array<Int64>, oldKids: Array<Html>, newKids: Array<Html>) -> Array<PatchOp> {
-    let mut ops: Array<PatchOp> = []
-    let oldLen = oldKids.length
-    let newLen = newKids.length
-    let mut common = oldLen
-    if newLen < common {
-        common = newLen
-    }
-    let mut i = 0
-    while i < common {
-        let cp = childPath(path, i)
-        for o in diffNode(cp, oldKids[i], newKids[i]) {
-            ops.push(o)
-        }
-        i = i + 1
-    }
-    let mut r = oldLen - 1
-    while r >= common {
-        ops.push(OpRemove(path.copy(), r))
-        r = r - 1
-    }
-    let mut k = common
-    while k < newLen {
-        ops.push(OpInsert(path.copy(), k, newKids[k].copy()))
-        k = k + 1
-    }
-    return ops
-}
-
-fn diffKeyed(path: Array<Int64>, oldKids: Array<Html>, newKids: Array<Html>) -> Array<PatchOp> {
-    let oldLen = oldKids.length
-    let newLen = newKids.length
-    let mut ops: Array<PatchOp> = []
-
-    // Match each new child to an old index or -1, using each old child once.
-    let mut used: Array<Bool> = []
-    let mut u = 0
-    while u < oldLen {
-        used.push(false)
-        u = u + 1
-    }
-    let mut matchOf: Array<Int64> = []
-    let mut ni = 0
-    while ni < newLen {
-        let m = matchNew(oldKids, used, newKids[ni])
-        if m >= 0 {
-            used[m] = true
-        }
-        matchOf.push(m)
-        ni = ni + 1
-    }
-
-    // Remove unused old children, high to low.
-    let mut r = oldLen - 1
-    while r >= 0 {
-        if !used[r] {
-            ops.push(OpRemove(path.copy(), r))
-        }
-        r = r - 1
-    }
-
-    // The live children after removal: reused old indices, ascending.
-    let mut cur: Array<Int64> = []
-    let mut a = 0
-    while a < oldLen {
-        if used[a] {
-            cur.push(a)
-        }
-        a = a + 1
-    }
-
-    // Left to right: insert new keys, move reused ones.
-    let mut i = 0
-    while i < newLen {
-        let m = matchOf[i]
-        if m < 0 {
-            ops.push(OpInsert(path.copy(), i, newKids[i].copy()))
-            cur = listInsert(cur, i, -2)
-        } else {
-            let j = listIndexOf(cur, m)
-            if j != i {
-                ops.push(OpMove(path.copy(), j, i))
-                cur = listMove(cur, j, i)
+/// `path` is the pair's own on entry and again on return.
+fn diffNode(path: modify Array<Int64>, old: Html, new: Html, ops: modify Array<PatchOp>) {
+    let mut inPlace = false
+    match old {
+        Empty => {
+            if let Empty = new {
+                inPlace = true
             }
         }
-        i = i + 1
-    }
-
-    // Recurse into matched children at their final indices.
-    let mut c = 0
-    while c < newLen {
-        let m = matchOf[c]
-        if m >= 0 {
-            let cp = childPath(path, c)
-            for o in diffNode(cp, oldKids[m], newKids[c]) {
-                ops.push(o)
-            }
-        }
-        c = c + 1
-    }
-    return ops
-}
-
-/// The unused old index with the same key and kind as `newChild`, or -1.
-fn matchNew(oldKids: Array<Html>, used: Array<Bool>, newChild: Html) -> Int64 {
-    return match htmlKey(newChild) {
-        None => -1,
-        Some(k) => findOld(oldKids, used, k, newChild),
-    }
-}
-
-fn findOld(oldKids: Array<Html>, used: Array<Bool>, key: String, newChild: Html) -> Int64 {
-    let mut j = 0
-    let mut found = -1
-    while j < oldKids.length {
-        if found < 0 {
-            if !used[j] {
-                let sameKey = match htmlKey(oldKids[j]) {
-                    Some(x) => x == key,
-                    None => false,
+        Text(a) => {
+            if let Text(b) = new {
+                inPlace = true
+                if a != b {
+                    ops.push(OpSetText(path.copy(), b.copy()))
                 }
-                if sameKey {
-                    if sameKind(oldKids[j], newChild) {
-                        found = j
+            }
+        }
+        Raw(a) => {
+            if let Raw(b) = new {
+                inPlace = markupString(a) == markupString(b)
+            }
+        }
+        El(tag, attrs, kids) => {
+            if let El(newTag, newAttrs, newKids) = new {
+                if tag == newTag {
+                    inPlace = true
+                    diffChildren(path, kids, newKids, ops)
+                    if !attrsEqual(attrs, newAttrs) {
+                        ops.push(OpSetAttrs(path.copy(), attrs.copy(), newAttrs.copy()))
                     }
                 }
             }
         }
-        j = j + 1
     }
-    return found
+    if !inPlace {
+        ops.push(OpReplace(path.copy(), new.copy()))
+    }
 }
 
-fn listInsert(xs: Array<Int64>, at: Int64, v: Int64) -> Array<Int64> {
-    let mut out: Array<Int64> = []
+fn attrsEqual(a: Array<Attr>, b: Array<Attr>) -> Bool {
+    if a.length != b.length {
+        return false
+    }
     let mut i = 0
-    while i < xs.length {
-        if i == at {
-            out.push(v)
+    while i < a.length {
+        if a[i] != b[i] {
+            return false
         }
-        out.push(xs[i])
         i = i + 1
     }
-    if at >= xs.length {
+    return true
+}
+
+/// `None` for anything but a keyed element. `keyed` appends the key, so the
+/// last one counts.
+fn htmlKey(h: Html) -> Option<String> {
+    if let El(_, attrs, _) = h {
+        let mut i = attrs.length - 1
+        while i >= 0 {
+            if let Key(k) = attrs[i] {
+                return Some(k.copy())
+            }
+            i = i - 1
+        }
+    }
+    return None
+}
+
+/// Whether both have one key, or neither has any.
+fn sameKey(a: Html, b: Html) -> Bool {
+    return match htmlKey(a) {
+        Some(x) => match htmlKey(b) {
+            Some(y) => x == y,
+            None => false,
+        },
+        None => match htmlKey(b) {
+            Some(_) => false,
+            None => true,
+        },
+    }
+}
+
+fn diffChildren(path: modify Array<Int64>, old: Array<Html>, new: Array<Html>, ops: modify Array<PatchOp>) {
+    let mut head = 0
+    while head < old.length && head < new.length && sameKey(old[head], new[head]) {
+        head = head + 1
+    }
+    let mut oldEnd = old.length
+    let mut newEnd = new.length
+    while oldEnd > head && newEnd > head && sameKey(old[oldEnd - 1], new[newEnd - 1]) {
+        oldEnd = oldEnd - 1
+        newEnd = newEnd - 1
+    }
+    let pairs = pairMiddle(old, new, head, oldEnd, newEnd)
+    placeMiddle(path, new, head, oldEnd, pairs, ops)
+    let mut c = 0
+    while c < new.length {
+        let from = if c < head {
+            c
+        } else if c >= newEnd {
+            c - newEnd + oldEnd
+        } else {
+            pairs[c - head]
+        }
+        if from >= 0 {
+            path.push(c)
+            diffNode(path, old[from], new[c], ops)
+            path.pop()
+        }
+        c = c + 1
+    }
+}
+
+/// `n` copies of `v`.
+fn filled(n: Int64, v: Int64) -> Array<Int64> {
+    let mut out: Array<Int64> = []
+    out.reserve(n)
+    while out.length < n {
         out.push(v)
     }
     return out
 }
 
-/// The first index of `v` in `xs`, or -1.
-fn listIndexOf(xs: Array<Int64>, v: Int64) -> Int64 {
+/// For each new child in `head..newEnd`, the old child in `head..oldEnd` it
+/// pairs with, or -1.
+fn pairMiddle(old: Array<Html>, new: Array<Html>, head: Int64, oldEnd: Int64, newEnd: Int64) -> Array<Int64> {
+    if oldEnd == head {
+        return filled(newEnd - head, -1)
+    }
+    // The first old child left of each key, and after each the next of its key.
+    let mut first: Map<String, Int64> = [:]
+    let mut firstBare = -1
+    let mut next = filled(oldEnd - head, -1)
+    let mut o = oldEnd - 1
+    while o >= head {
+        match htmlKey(old[o]) {
+            Some(k) => {
+                if let Some(later) = first[k] {
+                    next[o - head] = later
+                }
+                first[k] = o
+            }
+            None => {
+                next[o - head] = firstBare
+                firstBare = o
+            }
+        }
+        o = o - 1
+    }
+    let mut pairs: Array<Int64> = []
+    let mut n = head
+    while n < newEnd {
+        let mut from = -1
+        match htmlKey(new[n]) {
+            Some(k) => {
+                if let Some(at) = first[k] {
+                    from = at
+                }
+                if from >= 0 {
+                    first[k] = next[from - head]
+                }
+            }
+            None => {
+                from = firstBare
+                if from >= 0 {
+                    firstBare = next[from - head]
+                }
+            }
+        }
+        pairs.push(from)
+        n = n + 1
+    }
+    return pairs
+}
+
+/// Emits the ops that take the old children `head..oldEnd` to the new order
+/// `pairs` describes.
+fn placeMiddle(path: Array<Int64>, new: Array<Html>, head: Int64, oldEnd: Int64, pairs: Array<Int64>, ops: modify Array<PatchOp>) {
+    // Slot 0 is the place before every old child, slot s the place of old child
+    // `head + s - 1`. `live` counts the DOM children in each slot, as a Fenwick
+    // tree, so `head + upTo(live, s)` is the index just past slot s.
+    let mut live = filled(oldEnd - head + 1, 0)
+    for from in pairs {
+        if from >= 0 {
+            shift(live, from - head + 1, 1)
+        }
+    }
+    let mut r = oldEnd - 1
+    while r >= head {
+        let s = r - head + 1
+        if upTo(live, s) == upTo(live, s - 1) {
+            ops.push(OpRemove(path.copy(), r))
+        }
+        r = r - 1
+    }
+    let stays = rising(pairs)
+    // The slot of the last child that stays; what follows it joins its slot.
+    let mut anchor = 0
     let mut i = 0
-    let mut found = -1
+    while i < pairs.length {
+        let from = pairs[i]
+        if stays[i] {
+            anchor = from - head + 1
+        } else {
+            let gap = head + upTo(live, anchor)
+            if from < 0 {
+                ops.push(OpInsert(path.copy(), gap, new[head + i].copy()))
+            } else {
+                let at = head + upTo(live, from - head)
+                ops.push(OpMove(path.copy(), at, if at < gap { gap - 1 } else { gap }))
+                shift(live, from - head + 1, -1)
+            }
+            shift(live, anchor, 1)
+        }
+        i = i + 1
+    }
+}
+
+/// Adds `by` to slot `s` of a Fenwick tree.
+fn shift(tree: modify Array<Int64>, s: Int64, by: Int64) {
+    let mut i = s + 1
+    while i <= tree.length {
+        tree[i - 1] = tree[i - 1] + by
+        i = i + lowBit(i)
+    }
+}
+
+/// The sum of slots `0..=s` of a Fenwick tree.
+fn upTo(tree: Array<Int64>, s: Int64) -> Int64 {
+    let mut sum = 0
+    let mut i = s + 1
+    while i > 0 {
+        sum = sum + tree[i - 1]
+        i = i - lowBit(i)
+    }
+    return sum
+}
+
+/// The lowest set bit of a positive `i`.
+fn lowBit(i: Int64) -> Int64 {
+    return i & (0 - i)
+}
+
+/// Marks a longest strictly increasing run of `xs`, not necessarily adjacent,
+/// that leaves out every negative element.
+fn rising(xs: Array<Int64>) -> Array<Bool> {
+    // `ends[k]` is the index of the smallest element that ends a run of k + 1.
+    let mut ends: Array<Int64> = []
+    let mut before: Array<Int64> = []
+    let mut marked: Array<Bool> = []
+    let mut i = 0
     while i < xs.length {
-        if found < 0 {
-            if xs[i] == v {
-                found = i
+        marked.push(false)
+        before.push(-1)
+        if xs[i] >= 0 {
+            let mut lo = 0
+            let mut hi = ends.length
+            while lo < hi {
+                let mid = (lo + hi) / 2
+                if xs[ends[mid]] < xs[i] {
+                    lo = mid + 1
+                } else {
+                    hi = mid
+                }
+            }
+            if lo > 0 {
+                before[i] = ends[lo - 1]
+            }
+            if lo == ends.length {
+                ends.push(i)
+            } else {
+                ends[lo] = i
             }
         }
         i = i + 1
     }
-    return found
+    let mut at = if ends.length > 0 { ends[ends.length - 1] } else { -1 }
+    while at >= 0 {
+        marked[at] = true
+        at = before[at]
+    }
+    return marked
 }
 
-fn listMove(xs: Array<Int64>, from: Int64, to: Int64) -> Array<Int64> {
-    let v = xs[from]
-    let mut without: Array<Int64> = []
-    let mut i = 0
-    while i < xs.length {
-        if i != from {
-            without.push(xs[i])
+// The wire form is what `toJson` writes of these types, but for a handler: a function
+// cannot leave the program, so `On` carries the event's name alone.
+
+/// `h` as the JSON that `web/vyrn-dom.js` builds.
+export fn htmlJson(h: Html) -> String {
+    let mut out: Array<UInt8> = []
+    putHtml(out, h)
+    return String.fromBytesOr(out, "")
+}
+
+/// `ops` as the JSON that `web/vyrn-dom.js` applies.
+export fn patchJson(ops: Array<PatchOp>) -> String {
+    let mut out: Array<UInt8> = []
+    let mut sep = "["
+    for op in ops {
+        put(out, sep)
+        putOp(out, op)
+        sep = ","
+    }
+    put(out, if sep == "[" { "[]" } else { "]" })
+    return String.fromBytesOr(out, "")
+}
+
+fn put(out: modify Array<UInt8>, s: String) {
+    out.append(bytes(s))
+}
+
+fn putHtml(out: modify Array<UInt8>, h: Html) {
+    match h {
+        Empty => put(out, "\"Empty\""),
+        Text(s) => put(out, "{\"Text\":\{toJson(s)}}"),
+        Raw(m) => put(out, "{\"Raw\":\{toJson(m)}}"),
+        El(tag, attrs, kids) => {
+            put(out, "{\"El\":[\{toJson(tag)},")
+            putAttrs(out, attrs)
+            put(out, ",[")
+            let mut i = 0
+            while i < kids.length {
+                if i > 0 {
+                    out.push(',')
+                }
+                putHtml(out, kids[i])
+                i = i + 1
+            }
+            put(out, "]]}")
         }
+    }
+}
+
+fn putAttrs(out: modify Array<UInt8>, attrs: Array<Attr>) {
+    out.push('[')
+    let mut i = 0
+    while i < attrs.length {
+        if i > 0 {
+            out.push(',')
+        }
+        put(out, match attrs[i] {
+            Cls(v) => "{\"Cls\":\{toJson(v)}}",
+            Id(v) => "{\"Id\":\{toJson(v)}}",
+            A(n, v) => "{\"A\":[\{toJson(n)},\{toJson(v)}]}",
+            On(event, _) => "{\"On\":\{toJson(event)}}",
+            Key(k) => "{\"Key\":\{toJson(k)}}",
+        })
         i = i + 1
     }
-    return listInsert(without, to, v)
+    out.push(']')
+}
+
+fn putOp(out: modify Array<UInt8>, op: PatchOp) {
+    match op {
+        OpSetText(path, s) => put(out, "{\"OpSetText\":[\{toJson(path)},\{toJson(s)}"),
+        OpSetAttrs(path, old, new) => {
+            put(out, "{\"OpSetAttrs\":[\{toJson(path)},")
+            putAttrs(out, old)
+            out.push(',')
+            putAttrs(out, new)
+        }
+        OpReplace(path, node) => {
+            put(out, "{\"OpReplace\":[\{toJson(path)},")
+            putHtml(out, node)
+        }
+        OpInsert(path, at, node) => {
+            put(out, "{\"OpInsert\":[\{toJson(path)},\{at},")
+            putHtml(out, node)
+        }
+        OpRemove(path, at) => put(out, "{\"OpRemove\":[\{toJson(path)},\{at}"),
+        OpMove(path, from, to) => put(out, "{\"OpMove\":[\{toJson(path)},\{from},\{to}"),
+    }
+    put(out, "]}")
 }
 
 /// A full `<!doctype html>` page. `title` is escaped, and `root` holds the

@@ -15,6 +15,12 @@ fn colorName(c: shapes.Color) -> String {
     }
 }
 
+// A member is reached under a local of its name: `shapes.` says which one is meant.
+fn past(describe: String, colorRank: Int64) -> String {
+    let origin = shapes.origin().x + colorRank
+    return describe + shapes.describe() + (shapes.origin().x + origin).toString()
+}
+
 fn main() -> Int64 {
     let p: shapes.Point = shapes.shift(shapes.origin(), 3, 4)
     print(p.x + p.y) // 7
@@ -39,6 +45,8 @@ fn main() -> Int64 {
 
     print(pal.colorCount()) // 3
     print(pal.firstTheme()) // dark.txt
+
+    print(past("the ", 5)) // the shapes5
 
     return 0
 }

@@ -223,11 +223,13 @@ test "every route answers 200 as a document and as data" {
     }
 }
 
-test "the two representations of one URL differ" {
+test "the two representations of one URL differ, and both say so" {
     let doc = route(documentRequest(rootPath()))
     let data = route(dataRequest(rootPath()))
     assertEq(doc.contentType, "text/html")
     assertEq(data.contentType, "application/json")
+    assertEq(doc.vary, "Accept")
+    assertEq(data.vary, "Accept")
 }
 
 test "every published document marks exactly one thing in its masthead" {

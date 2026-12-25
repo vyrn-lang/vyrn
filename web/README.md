@@ -237,32 +237,47 @@ server's own 422 issues, and a query-cache dedupe + invalidate demo.
 [`std/html`](../std/html.vyrn) is a pure library: an `Html` payload enum
 (`Empty` / `Text` / `Raw` / `El`) with `Attr` (`Cls` / `Id` / `A` / `On` /
 `Key`), trivial constructors, and a total `toHtmlString` SSR renderer (the
-locked escaping rules, the void-element set, `On` → `data-on-<event>` /
-`data-arg-<event>`). A component is a pure `fn view() -> Html` of module state —
-so SSR (`toHtmlString(view())`) and the client (`toJson(view())`) share it, and
+locked escaping rules, the void-element set; `On` holds a function and prints
+nothing). A component is a pure `fn view() -> Html` of module state, so SSR
+(`toHtmlString(view())`) and the client (`patchView(view())`) share it, and
 views are three-way parity citizens (see [examples/htmltree.vyrn](../examples/htmltree.vyrn)).
 
 **[vyrn-dom.js](vyrn-dom.js) — the client runtime.** Zero deps, beside
 `wasi-min.js`, talking to ordinary wasm exports (nothing privileged). The Elm
 Architecture, host-side:
 
-- **boot:** `mount(bytes, el, opts)` instantiates, calls the exported
-  `vyrnView()` (= `toJson(view())`), parses the JSON `Html` tree, builds the DOM.
-- **update:** after any handler returns it calls `vyrnView()` again and diffs
-  new vs. retained — **keyed** where `Key` attrs are present (a reused node is
-  *moved*, so input value / caret / focus survive a reorder), positional
-  otherwise — patching minimally.
-- **events:** one delegated listener per event type on the mount root; on an
-  event it walks to the nearest `data-on-<type>` and invokes the exported handler
-  by name. Locked ABI: every handler is `export extern fn name(arg: String)` —
-  `click`/`keydown` send the `data-arg` payload, `input`/`change` the control
-  value, `submit` the payload (+ `preventDefault`).
-- **subscriptions:** the app may export `vyrnSubs()` (= `toJson(subs())`) of
-  `Sub = Every(ms, handler) | Keydown(key, handler)`; the host reconciles the
-  list by value after each render — appeared wire, disappeared unwire.
+- **render:** `mount(bytes, el, opts)` instantiates and calls the exported
+  `vyrnPatch()`, at mount and after every event. It answers the ops of
+  `std/html`'s `diff` from the tree it last returned, starting from `Empty`, and
+  the host applies them. A child keeps its DOM node by key, or by its place among
+  the children without one, so focus, caret and typed text survive.
+- **new mount:** `app.remount(el)` builds the exported `vyrnView()`
+  under another element and keeps the instance.
+- **events:** one delegated listener per event type on the mount root. The host
+  sends `vyrnEvent()` the event's name, the place of its element in the view and
+  what it carries, and [`std/dom`](../std/dom.vyrn) runs the handlers the view
+  holds there and on each element around it. `stopEvent()` ends that climb and
+  `preventDefault()` keeps the browser from its own response, which a `submit`
+  always does. An event that does not bubble (`focus`, `mouseenter`) reaches its
+  own element alone. An event a render causes is handled after that render.
+  [`std/event`](../std/event.vyrn) has what each kind of event carries.
+- **component state:** a `.vyx` component's `state` block is kept per copy in
+  [`std/viewstate`](../std/viewstate.vyrn), and `patchView` drops the state of a copy
+  the new view leaves out.
+- **subscriptions:** the app may export `vyrnSubs()` (= `subscribeTo(subs())`) of
+  `every(ms, run)` and `keydown(key, run)`; the host reconciles the names it gets
+  after each render: appeared wire, disappeared unwire.
 - **effects:** a `data-effect="name"` node invokes a host-registered effect
   (`app.effect(name, fn)` / `opts.effects`) on appear, with an optional cleanup
-  returned for disappear.
+  returned for disappear; a changed name does both.
+
+```vyrn
+import { fireEvent, mountedView, patchView } from "std/dom"
+
+export extern fn vyrnPatch() -> String { return patchView(view()) }
+export extern fn vyrnView() -> String { return mountedView() }
+export extern fn vyrnEvent(event: String) -> Bool { return fireEvent(event) }
+```
 
 ```js
 import { mount } from "./vyrn-dom.js";

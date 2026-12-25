@@ -5137,14 +5137,14 @@ fn renaming_a_procedure_in_the_corpus_reaches_every_generated_call_site() {
 
     let decl = format!("{l}:{}=add", c - "create".len() as u32);
     assert_eq!(edits_for(&changes, "server/api/pastes.vyrn"), [decl]);
-    let boot: Vec<&str> = edits_for(&changes, "client/boot.vyrn")
+    let draft: Vec<&str> = edits_for(&changes, "client/draft.vyrn")
         .iter()
         .map(|s| s.as_str())
         .collect();
-    assert_eq!(boot.len(), 1, "{boot:?}");
+    assert_eq!(draft.len(), 1, "{draft:?}");
     assert!(
-        boot[0].ends_with("=pastesAdd"),
-        "the derived stub name moves too: {boot:?}"
+        draft[0].ends_with("=pastesAdd"),
+        "the derived stub name moves too: {draft:?}"
     );
     // `http()`'s re-export: the import list and `POST(create("/"))`.
     let http: Vec<&str> = edits_for(&changes, "pastes.http.vyrn")

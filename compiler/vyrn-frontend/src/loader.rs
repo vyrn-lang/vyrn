@@ -6542,6 +6542,22 @@ fn resolve_aliases(
         }
     }
 
+    // A member a module reaches as `ns.member` under a local of that name is
+    // renamed too, or the local would capture the call once `ns.` is gone.
+    for m in modules.iter() {
+        let Some(binds) = ns_bindings.get(&m.key).filter(|b| !b.is_empty()) else {
+            continue;
+        };
+        let names = binds.iter().map(|(ns, _)| ns.clone()).collect();
+        shadowed_members(&m.program, &names, &mut |ns, member| {
+            for (_, target) in binds.iter().filter(|(n, _)| n == ns) {
+                if (module_exports.get(target)).is_some_and(|x| x.contains(member)) {
+                    rename_apart(&mut foreign_renames, target, member);
+                }
+            }
+        });
+    }
+
     // Name privacy: a non-exported decl is invisible outside its
     // module, so it never forces a consumer to rename. If its name also appears
     // in another module, it is renamed to a fresh symbol; nothing can import it
@@ -7339,6 +7355,50 @@ fn each_body<'a>(p: &'a Program, v: &mut impl BodyVisit<'a>) {
     }
     for g in &p.globals {
         body_expr(&g.init, &HashSet::new(), v);
+    }
+}
+
+/// Hands `found` each member that a body of `p` reaches through a namespace of `ns` where a
+/// local of its name is in scope, with the namespace. The call loses its namespace, so the
+/// member needs a name no local has.
+fn shadowed_members(p: &Program, ns: &HashSet<String>, found: &mut dyn FnMut(&str, &str)) {
+    struct Shadowed<'a>(&'a HashSet<String>, &'a mut dyn FnMut(&str, &str));
+
+    impl BodyVisit<'_> for Shadowed<'_> {
+        fn expr(&mut self, e: &Expr, locals: &HashSet<String>) -> bool {
+            let (head, member) = match e {
+                Expr::Call {
+                    form: CallForm::Method,
+                    name,
+                    args,
+                    ..
+                } => (args.first(), crate::prelude::method_surface(name)),
+                Expr::Field { expr, field, .. } => (Some(expr.as_ref()), field.as_str()),
+                _ => return true,
+            };
+            if let Some(Expr::Var { name: head, .. }) = head {
+                if self.0.contains(head) && !locals.contains(head) && locals.contains(member) {
+                    (self.1)(head, member);
+                }
+            }
+            true
+        }
+    }
+
+    let mut v = Shadowed(ns, found);
+    let methods = (p.impls.iter()).flat_map(|i| i.methods.iter().chain(&i.places));
+    for f in p.functions.iter().chain(methods) {
+        if let Some(b) = f.body.written() {
+            let mut locals = f.params.iter().map(|q| q.name.to_string()).collect();
+            body_block(b, &mut locals, &mut v);
+        }
+    }
+    let tests = p.tests.iter().map(|t| &t.body);
+    for b in tests.chain(p.benches.iter().map(|b| &b.body)) {
+        body_block(b, &mut HashSet::new(), &mut v);
+    }
+    for g in &p.globals {
+        body_expr(&g.init, &HashSet::new(), &mut v);
     }
 }
 

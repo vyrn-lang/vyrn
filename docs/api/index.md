@@ -16,8 +16,10 @@
 - [std/content](std/content.md) — Data files and Markdown pages as typed values, read while a program compiles.
 - [std/contract](std/contract.md) — Check a module against a module contract.
 - [std/diag](std/diag.md) — A generator reports a diagnostic, anchored in a file it read.
+- [std/dom](std/dom.md) — The program's side of a mounted view: what `web/vyrn-dom.js` calls after each
 - [std/embed](std/embed.md) — A file's text, read while the program compiles and linked as a constant.
 - [std/env](std/env.md) — Environment variables: the settings a deployment hands a program without
+- [std/event](std/event.md) — What a DOM event hands its handler, and the handler as a view holds it.
 - [std/fetch](std/fetch.md) — Outbound HTTP: `fetch` sends a request and waits for its response while the
 - [std/float32](std/float32.md) — The home of `Float32`: its builtin methods, which the machine supplies.
 - [std/float64](std/float64.md) — The home of `Float64`: its builtin methods, which the machine supplies.
@@ -83,6 +85,7 @@
 - [std/uikit](std/uikit.md) — What the components in `std/uikit` share, and the folder itself.
 - [std/uint32](std/uint32.md) — The home of `UInt32`: its builtin methods, which the machine supplies.
 - [std/uint64](std/uint64.md) — The home of `UInt64`: its builtin methods, which the machine supplies.
+- [std/viewstate](std/viewstate.md) — The state of the components a view shows, which outlives each render of it.
 - [std/von](std/von.md) — VON, Vyrn Object Notation, Vyrn's literal grammar saved to a file.
 - [std/vyx](std/vyx.md) — The `.vyx` single-file component compiler, in comptime-pure Vyrn.
 - [std/vyx-hints](std/vyx-hints.md) — Accessibility, security and performance rules for `.vyx` components.

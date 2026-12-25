@@ -46,19 +46,6 @@ fn a_tag_name_carrying_markup_is_refused() {
     );
 }
 
-#[test]
-fn an_event_name_carrying_markup_is_refused() {
-    let (_, err, code) = run(
-        "event",
-        "    print(toHtmlString(el(\"button\", [on(\"click\\\" onload=\\\"alert(1)\", \"h\", \"1\")], [])))\n",
-    );
-    assert_eq!(code, Some(1), "the refusal must end the run:\n{err}");
-    assert!(
-        err.contains("is not a usable event name"),
-        "an event name forms part of the attribute name, so it is checked too:\n{err}"
-    );
-}
-
 /// An empty name would render `<>`, which is text, not an element.
 #[test]
 fn an_empty_name_is_refused() {
@@ -94,13 +81,13 @@ fn children_of_a_void_element_are_refused_not_dropped() {
 fn legitimate_names_and_hostile_values_still_render() {
     let (out, err, code) = run(
         "ok",
-        "    print(toHtmlString(el(\"my-widget\", [attr(\"xml:lang\", \"en\"), attr(\"data_x\", \"1\"), on(\"click\", \"h\", \"7\")], [text(\"hi\")])))\n\
+        "    print(toHtmlString(el(\"my-widget\", [attr(\"xml:lang\", \"en\"), attr(\"data_x\", \"1\")], [text(\"hi\")])))\n\
          \x20   print(toHtmlString(el(\"p\", [attr(\"title\", \"\\\" onload=\\\"alert(1)\")], [])))\n",
     );
     assert_eq!(code, Some(0), "no refusal was due here:\n{err}");
     assert_eq!(
         out,
-        "<my-widget xml:lang=\"en\" data_x=\"1\" data-on-click=\"h\" data-arg-click=\"7\">hi</my-widget>\n\
+        "<my-widget xml:lang=\"en\" data_x=\"1\">hi</my-widget>\n\
          <p title=\"&quot; onload=&quot;alert(1)\"></p>\n"
     );
 }

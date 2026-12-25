@@ -649,15 +649,14 @@ fn vhElemRules(
 
     for a in attrs {
         let v = vyxAttrValue(ba, a)
-        // sec/inline-handler. `@click` dispatches through the export table and
-        // needs no `script-src 'unsafe-inline'`.
-        if vyxEvt(a) == false && spec.handlers.includes(a.name.text) {
+        // sec/inline-handler. `@click` runs the view's own code and needs no `script-src 'unsafe-inline'`.
+        if vyxEvt(a) == false && a.name.text.startsWith("on") && spec.events.has(vhEventOf(a.name.text)) {
             out.push(Finding {
                 code: "sec/inline-handler",
                 dflt: Error,
                 line: v.line,
                 col: v.col,
-                message: "`\{a.name.text}` is an inline script handler; write `@\{vhEventOf(a.name.text)}`, which dispatches through the export table",
+                message: "`\{a.name.text}` is an inline script handler; write `@\{vhEventOf(a.name.text)}`, which runs Vyrn code the compiler checks",
             })
         }
         // sec/unsafe-url. Static only: a dynamic URL is a value this library
