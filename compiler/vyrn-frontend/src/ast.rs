@@ -3363,9 +3363,18 @@ pub struct Nest {
 pub struct Fault {
     pub at: (usize, usize),
     pub width: usize,
-    /// The name an alternative does not bind; `None` where no value reaches the
-    /// pattern.
-    pub unbound: Option<String>,
+    pub why: Why,
+}
+
+/// Why the checker refuses a written pattern.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Why {
+    /// The name an alternative does not bind.
+    Unbound(String),
+    /// No value reaches the pattern.
+    Unreached,
+    /// The cases the patterns stand for, as the refusal words the count.
+    Cases(String),
 }
 
 impl MatchArm {

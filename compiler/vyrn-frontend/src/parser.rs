@@ -420,12 +420,18 @@ pub(crate) fn binop(tok: &Tok) -> Option<BinOp> {
 
 /// `if let P = e { A } else { B }` as the statement `match e { P => { A },
 /// _ => { B } }`, which [`Expr::as_if_let`] reads back.
-fn if_let(pat: Pat, scrutinee: Expr, then: Block, els: Option<Block>, line: usize) -> Stmt {
-    let els = els.unwrap_or(Block {
-        id: Id::NEW,
-        stmts: Vec::new(),
-    });
-    let (arms, nest) = patterns::flat(vec![(pat, ArmBody::Block(then))], Some(els), line);
+/// `then` and `els` come with the cases each holds, and `cases` is
+/// [`patterns::flat`]'s count.
+fn if_let(
+    pat: Pat,
+    scrutinee: Expr,
+    (then, in_then): (Block, usize),
+    (els, in_els): (Block, usize),
+    line: usize,
+    cases: &mut usize,
+) -> Stmt {
+    let arms = vec![(pat, ArmBody::Block(then))];
+    let (arms, nest) = patterns::flat(arms, Some(els), &[in_then, in_els], line, cases);
     let m = Expr::Match {
         id: Id::NEW,
         stmt_pos: true,
@@ -848,6 +854,8 @@ struct Build<'a> {
     /// Extra statements from a one-statement desugar. `stmt` returns the first and
     /// stashes the rest here; `block` drains them right after.
     extra_stmts: Vec<Stmt>,
+    /// The cases of the patterns read so far ([`patterns::flat`]).
+    cases: usize,
     /// The const, type and constructor parameters in scope, each with whether
     /// it names a type. A type argument reads a const one as a constant
     /// ([`Build::type_arg`]); `T.unit()` and `F.wrap(x)` call the static
@@ -941,6 +949,7 @@ impl<'a> Build<'a> {
             member_anns: Vec::new(),
             member_private: Default::default(),
             extra_stmts: Vec::new(),
+            cases: 0,
             consts: Params::lease(),
         }
     }
@@ -957,6 +966,7 @@ impl<'a> Build<'a> {
             member_anns: Vec::new(),
             member_private: Default::default(),
             extra_stmts: Vec::new(),
+            cases: 0,
             consts: Params::default(),
         }
     }
@@ -3127,9 +3137,21 @@ impl<'a> Build<'a> {
         let pattern = self.pattern();
         self.eat(&Tok::Eq);
         let scrutinee = self.expr();
-        let then_block = self.block();
-        let else_block = self.else_tail();
-        if_let(pattern, scrutinee, then_block, else_block, line)
+        let then = self.counted(Self::block);
+        let els = self.counted(|b| {
+            b.else_tail().unwrap_or(Block {
+                id: Id::NEW,
+                stmts: Vec::new(),
+            })
+        });
+        if_let(pattern, scrutinee, then, els, line, &mut self.cases)
+    }
+
+    /// What `read` reads, and the cases of the patterns in it.
+    fn counted<T>(&mut self, read: impl FnOnce(&mut Self) -> T) -> (T, usize) {
+        let before = self.cases;
+        let read = read(self);
+        (read, self.cases - before)
     }
 
     /// Returns a desugar's first statement and queues the rest in
@@ -3159,7 +3181,7 @@ impl<'a> Build<'a> {
         let (pat, scrut, has_else) = self.ref_let_parts();
         let els = has_else.then(|| {
             self.at += 1;
-            self.block()
+            self.counted(Self::block)
         });
         self.eat_semi();
         self.at += 1;
@@ -3171,15 +3193,16 @@ impl<'a> Build<'a> {
             (Some(Pattern::Variant(v, binds, _)), Expr::Var { .. }) if els.is_none() => (v, binds),
             _ => {
                 let fail = Expr::call(crate::ast::PANIC_AT, vec![Expr::str(msg)], line);
-                let els = els.unwrap_or(Block {
+                let fail = Block {
                     id: Id::NEW,
                     stmts: vec![Stmt::expr(fail)],
-                });
-                let rest = Block {
-                    id: Id::NEW,
-                    stmts: self.stmts(),
                 };
-                let mut s = if_let(pat, scrut, rest, Some(els), line);
+                let rest = self.counted(|b| Block {
+                    id: Id::NEW,
+                    stmts: b.stmts(),
+                });
+                let els = els.unwrap_or((fail, 0));
+                let mut s = if_let(pat, scrut, rest, els, line, &mut self.cases);
                 if let Stmt::Expr(Expr::Match { nest, .. }, _) = &mut s {
                     nest.get_or_insert_default().leaves = true;
                 }
@@ -3296,18 +3319,19 @@ impl<'a> Build<'a> {
                     let pattern = self.pattern();
                     self.eat(&Tok::Eq);
                     let scrutinee = self.expr();
-                    let body = self.block();
+                    let body = self.counted(Self::block);
                     let brk = Block {
                         id: Id::NEW,
                         stmts: vec![Stmt::Break { id: Id::NEW, line }],
                     };
+                    let turn = if_let(pattern, scrutinee, body, (brk, 0), line, &mut self.cases);
                     return Stmt::While {
                         id: Id::NEW,
                         cond: Expr::Bool(true, Id::NEW),
                         invariant: None,
                         body: Block {
                             id: Id::NEW,
-                            stmts: vec![if_let(pattern, scrutinee, body, Some(brk), line)],
+                            stmts: vec![turn],
                         },
                         line,
                     };
@@ -3936,6 +3960,7 @@ impl<'a> Build<'a> {
             member_anns: Vec::new(),
             member_private: Default::default(),
             extra_stmts: Vec::new(),
+            cases: 0,
             consts: std::mem::take(&mut self.consts),
         };
         let e = sub.expr();
@@ -4075,20 +4100,21 @@ impl<'a> Build<'a> {
     fn match_expr(&mut self, line: usize) -> Expr {
         let scrutinee = self.expr();
         self.eat(&Tok::LBrace);
-        let mut arms = Vec::new();
+        let (mut arms, mut inner) = (Vec::new(), Vec::new());
         self.list_to(&Tok::RBrace, |b| {
             let pat = b.pattern();
             b.eat(&Tok::FatArrow);
             // `pat => { stmts }` is a block arm: a bare `{` starts no
             // expression, so the brace decides. The checker allows one only in statement
             // position. A block arm needs no comma.
-            let body = match b.peek() {
+            let (body, cases) = b.counted(|b| match b.peek() {
                 Tok::LBrace => ArmBody::Block(b.block()),
                 _ => ArmBody::Expr(b.expr()),
-            };
+            });
             arms.push((pat, body));
+            inner.push(cases);
         });
-        let (arms, nest) = patterns::flat(arms, None, line);
+        let (arms, nest) = patterns::flat(arms, None, &inner, line, &mut self.cases);
         Expr::Match {
             id: Id::NEW,
             scrutinee: Box::new(scrutinee),

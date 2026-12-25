@@ -5438,9 +5438,13 @@ impl<'a> Checker<'a> {
             } => {
                 if let Some(f) = nest.as_ref().and_then(|n| n.fault.as_ref()) {
                     let ((line, col), end) = (f.at, f.at.1 + f.width);
-                    return Err(match &f.unbound {
-                        Some(name) => cerr_at!(line, (col, end), PatternUnbound, name),
-                        None => cerr_at!(line, (col, end), PatternUnreached),
+                    return Err(match &f.why {
+                        Why::Unbound(name) => cerr_at!(line, (col, end), PatternUnbound, name),
+                        Why::Unreached => cerr_at!(line, (col, end), PatternUnreached),
+                        Why::Cases(count) => {
+                            let limit = crate::patterns::CASES;
+                            cerr_at!(line, (col, end), PatternCases, count, limit)
+                        }
                     });
                 }
                 let whole = nest.as_ref().is_some_and(|n| n.within.is_none());

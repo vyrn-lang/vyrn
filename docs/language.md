@@ -606,7 +606,7 @@ let text = match s {
 ```
 
 - A pattern is a variant name with one pattern per payload. A payload's pattern is a binder, `_`, or another variant, as in `Some(Circle(r))`. A lone name on a payload binds it, unless it starts with a capital letter: then it is a variant without a payload, as in `Some(Red)`. A variant spelled in lower case takes parentheses there, `Some(red())`, and a binder that spells a variant of the payload's own enum is refused. There are no literal patterns.
-- `|` separates alternatives, at any depth: `Some(Red | Green) => .., Some(Blue) | None => ..`. Each side binds the same names, to the same types. The body is compiled once per alternative, so a long body belongs in a function.
+- `|` separates alternatives, at any depth: `Some(Red | Green) => .., Some(Blue) | None => ..`. Each side binds the same names, to the same types. The body is compiled once per alternative, so a long body belongs in a function. Alternatives in several payloads multiply, and the patterns of one `match` may stand for at most 1024 cases, counted before any is compiled.
 - Arms are tried in order. An arm that no value reaches is refused, and so is a `match` that misses a value: `` `match` is missing variant `Two(Green, Red)` ``.
 - `_` and a binder take the payload of an arm, never a variant the `match` leaves out. There is no wildcard arm: after `Some(Red) => ..`, an arm `Some(_) => ..` is refused, and `Some(Green | Blue) => ..` is written instead.
 - `match` is an expression, and its arms unify to one type, or to a union of refinement types ([Refinement types](#refinement-types)). An arm that calls `panic` has type `Never` and fits any arm type.

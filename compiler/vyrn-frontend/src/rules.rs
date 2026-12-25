@@ -603,6 +603,9 @@ rules! {
     PatternUnreached {}
         "this pattern never runs: the patterns above it take every value it matches, and \
         `_` or a name does not stand for the variants a `match` leaves out";
+    PatternCases { count, limit }
+        "these patterns stand for {count} cases, and the limit is {limit}: write an arm for \
+        each variant and tell its payloads apart in a function of their own";
     PatternArity { vname, want, got }
         "variant `{vname}` has {want} payload(s), but the pattern binds {got}";
     IfNeedsElse {}
