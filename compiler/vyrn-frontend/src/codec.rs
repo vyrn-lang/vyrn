@@ -512,6 +512,7 @@ mod tests {
         let d = |name: &str, base: Type, params: Vec<String>| TypeDecl {
             proved: false,
             written: None,
+            sum: None,
             name: name.to_string(),
             exported: false,
             export_to: Vec::new(),
@@ -661,6 +662,7 @@ mod tests {
             TypeDecl {
                 proved: false,
                 written: None,
+                sum: None,
                 name: "MaybeInt".to_string(),
                 exported: false,
                 export_to: Vec::new(),
@@ -699,6 +701,7 @@ mod tests {
             TypeDecl {
                 proved: false,
                 written: None,
+                sum: None,
                 name: "L".to_string(),
                 exported: false,
                 export_to: Vec::new(),

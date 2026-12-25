@@ -1065,6 +1065,11 @@ pub struct TypeDecl {
     /// The name its module wrote, where the link gave it another
     /// ([`TypeDecl::written`]).
     pub written: Option<String>,
+    /// The sum of the cases of the union of records this declares, its
+    /// parameters free: what [`crate::types::resolve`] reads the name as. Only
+    /// [`crate::types::decl_map`] sets it, so a program's own declarations hold
+    /// `None` and none goes stale when a pass rewrites a member.
+    pub sum: Option<Type>,
     pub line: usize,
 }
 

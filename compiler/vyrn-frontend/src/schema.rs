@@ -364,6 +364,7 @@ pub fn synthesize(
         out.push(TypeDecl {
             proved: false,
             written: None,
+            sum: None,
             name,
             exported,
             export_to: Vec::new(),
@@ -725,6 +726,7 @@ fn convert(
                 nested.push(TypeDecl {
                     proved: false,
                     written: None,
+                    sum: None,
                     name: format!("{name}.item"),
                     exported: false,
                     export_to: Vec::new(),
@@ -765,6 +767,7 @@ fn convert(
                     nested.push(TypeDecl {
                         proved: false,
                         written: None,
+                        sum: None,
                         name: format!("{name}.value"),
                         exported: false,
                         export_to: Vec::new(),
@@ -839,6 +842,7 @@ fn convert(
                     nested.push(TypeDecl {
                         proved: false,
                         written: None,
+                        sum: None,
                         name: sub_name.clone(),
                         exported: false,
                         export_to: Vec::new(),
@@ -983,6 +987,7 @@ fn convert_payload_type(
         nested.push(TypeDecl {
             proved: false,
             written: None,
+            sum: None,
             name: sub_name.to_string(),
             exported: false,
             export_to: Vec::new(),

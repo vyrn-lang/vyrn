@@ -2074,6 +2074,20 @@ impl Decls for Vec<TypeDecl> {
     }
 }
 
+/// Declarations by name, borrowed, for a caller that reads them as written and
+/// builds nothing of its own ([`decl_index`]).
+pub struct Index<'a>(HashMap<&'a str, &'a TypeDecl>);
+
+impl Decls for Index<'_> {
+    fn decl(&self, name: &str) -> Option<&TypeDecl> {
+        self.0.get(name).copied()
+    }
+
+    fn any_decl(&self, is: &dyn Fn(&TypeDecl) -> bool) -> bool {
+        self.0.values().any(|d| is(d))
+    }
+}
+
 impl<T: Decls + ?Sized> Decls for &T {
     fn decl(&self, name: &str) -> Option<&TypeDecl> {
         (**self).decl(name)
@@ -2207,10 +2221,26 @@ pub fn contains_task(ty: &Type, types: &dyn Decls) -> bool {
 /// [`crate::declared::Owned`] should use its copy.
 pub fn decl_map(p: &crate::ast::Program) -> HashMap<String, TypeDecl> {
     let _pp = crate::prof::phase("types::decl_map");
-    p.type_decls
-        .iter()
+    let mut table: HashMap<String, TypeDecl> = (p.type_decls.iter())
         .map(|t| (t.name.clone(), t.clone()))
-        .collect()
+        .collect();
+    if p.type_decls
+        .iter()
+        .any(|d| matches!(d.base, Type::Union(_)))
+    {
+        let of = decl_index(&p.type_decls);
+        for d in table.values_mut() {
+            d.sum = matches!(d.base, Type::Union(_))
+                .then(|| Some(sum_of_cases(&cases(&d.base, &of)?, &of)))
+                .flatten();
+        }
+    }
+    table
+}
+
+/// The [`Index`] of `decls`.
+pub fn decl_index(decls: &[TypeDecl]) -> Index<'_> {
+    Index(decls.iter().map(|d| (d.name.as_str(), d)).collect())
 }
 
 /// The members of `ty` if it is a union: a [`Type::Union`], or the name of a
@@ -2281,6 +2311,7 @@ pub fn instance<'a>(ty: &Type, types: &'a dyn Decls) -> Option<Cow<'a, TypeDecl>
             name: ty.to_string(),
             type_params: Vec::new(),
             base: based(ty, types, |_| true)?,
+            sum: None,
             ..d.clone()
         }),
         _ => Cow::Borrowed(d),
@@ -2344,7 +2375,10 @@ pub fn written_cases(ty: &Type, types: &dyn Decls) -> Option<Vec<Type>> {
 pub fn sum_of_cases(ms: &[Type], types: &dyn Decls) -> Type {
     let variant = |m: &Type| EnumVariant {
         name: decl_name(m).unwrap_or_default().to_string(),
-        payload: (case_fields(m, types).into_iter()).map(|f| f.ty).collect(),
+        payload: (record_fields(m, types).iter().flat_map(|fs| fs.iter()))
+            .filter(|f| !one_value(&f.ty, types))
+            .map(|f| f.ty.clone())
+            .collect(),
     };
     Type::Enum(ms.iter().map(variant).collect())
 }
@@ -2437,9 +2471,10 @@ pub fn tag_field(ms: &[Type], types: &dyn Decls) -> Option<String> {
 /// The fields a value of the union member `m` stores, in order: each whose
 /// type has more than one value.
 pub fn case_fields(m: &Type, types: &dyn Decls) -> Vec<Field> {
-    let mut fields = record_fields(m, types).map_or(Vec::new(), Cow::into_owned);
-    fields.retain(|f| !one_value(&f.ty, types));
-    fields
+    (record_fields(m, types).iter().flat_map(|fs| fs.iter()))
+        .filter(|f| !one_value(&f.ty, types))
+        .cloned()
+        .collect()
 }
 
 /// Why a list of types forms no union ([`canonical_union`]).
@@ -2942,6 +2977,7 @@ fn resolve_d<'a>(ty: &'a Type, types: &'a dyn Decls, depth: usize) -> Cow<'a, Ty
             ]))
         }
         Type::Named(n) => match types.decl(n) {
+            Some(TypeDecl { sum: Some(s), .. }) => Borrowed(s),
             Some(d) => resolve_d(&d.base, types, depth + 1),
             None => Owned(Type::Unit),
         },
@@ -2958,6 +2994,12 @@ fn resolve_d<'a>(ty: &'a Type, types: &'a dyn Decls, depth: usize) -> Cow<'a, Ty
                     .map(|tp| tp.name.clone())
                     .zip(args.iter().cloned().map(Bound::from))
                     .collect();
+                // A field of a literal type is stored by no case, and only an
+                // argument can make one of a parameter.
+                let stored = |a: &Arg| a.ty().is_none_or(|t| !one_value(t, types));
+                if let Some(sum) = d.sum.as_ref().filter(|_| args.iter().all(stored)) {
+                    return Owned(substitute(sum, &s));
+                }
                 let based = substitute(&d.base, &s);
                 Owned(resolve_d(&based, types, depth + 1).into_owned())
             }

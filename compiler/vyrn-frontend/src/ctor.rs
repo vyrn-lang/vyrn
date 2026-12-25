@@ -150,6 +150,7 @@ fn refinement(name: String, base: Type, predicate: Option<Expr>, members: Vec<Ty
     TypeDecl {
         proved: false,
         written: None,
+        sum: None,
         name,
         exported: false,
         export_to: Vec::new(),
@@ -385,22 +386,23 @@ pub fn name_unions(program: &mut Program) {
         false
     };
     let ones: Vec<usize> = (0..decls.len()).filter(|&i| named(&decls[i])).collect();
-    // The table is a clone, built only for a declaration that may be one.
     if !ones.is_empty() {
-        let types = crate::types::decl_map(program);
-        for i in ones {
-            let d = &mut program.type_decls[i];
-            let one = Type::Union(vec![d.base.clone()]);
-            if crate::types::cases(&one, &types).is_some() {
-                d.base = one;
-            }
+        let types = crate::types::decl_index(decls);
+        let ones: Vec<(usize, Type)> = (ones.into_iter())
+            .map(|i| (i, Type::Union(vec![decls[i].base.clone()])))
+            .filter(|(_, one)| crate::types::cases(one, &types).is_some())
+            .collect();
+        for (i, one) in ones {
+            program.type_decls[i].base = one;
         }
     }
     // A program that writes neither pays one walk and no allocation.
-    let (mut literals, mut unions) = (false, false);
+    let (mut literals, mut unions) = (false, Vec::new());
     each_written_type(program, &mut |t, _| {
         literals |= matches!(t, Type::Literal(_));
-        unions |= matches!(t, Type::Union(_));
+        if matches!(t, Type::Union(_)) && !unions.contains(t) {
+            unions.push(t.clone());
+        }
     });
     // Numbered after the program's own units, as `Program::number_appended`
     // numbers an appended function.
@@ -439,7 +441,10 @@ pub fn name_unions(program: &mut Program) {
         });
         program.type_decls.extend(made);
     }
-    if !unions {
+    // A union of records stays one: its members are its cases. The table is a
+    // clone, built only where another union is written.
+    let of = crate::types::decl_index(&program.type_decls);
+    if unions.iter().all(|u| crate::types::cases(u, &of).is_some()) {
         program.units = units;
         return;
     }
@@ -451,7 +456,6 @@ pub fn name_unions(program: &mut Program) {
         .filter(|d| d.predicate.is_none())
     {
         let Type::Union(ms) = &d.base else { continue };
-        // A union of records stays one: its members are its cases.
         if crate::types::cases(&d.base, &types).is_some() {
             continue;
         }
@@ -751,7 +755,8 @@ fn derive_members(program: &mut Program) {
         let Some(td) = program.type_decls.iter().find(|d| d.name == *key) else {
             continue;
         };
-        let types = matches!(td.base, Type::Union(_)).then(|| crate::types::decl_map(program));
+        let types = matches!(td.base, Type::Union(_))
+            .then(|| crate::types::decl_index(&program.type_decls));
         let sum = types.as_ref().and_then(|types| {
             let ms = crate::types::written_cases(&td.base, types)?;
             Some(crate::types::sum_of_cases(&ms, types))
