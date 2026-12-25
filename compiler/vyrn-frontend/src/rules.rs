@@ -628,9 +628,9 @@ rules! {
         "`??` works on an Option or a Result, not on {sty}: \
         `match` names the variant to fall back on";
     NotAVariant { vname, sty } "`{vname}` is not a variant of {sty}";
-    VariantNotImported { vname, ty, module }
+    VariantNotImported { vname, ty, name, module }
         "`{vname}` is a variant of `{ty}`, which this module does not import: \
-        add `import {{ {ty} }} from \"{module}\"`";
+        add `import {{ {name} }} from \"{module}\"`";
     MemberOfAnotherModule { vname, sty, module }
         "the `{vname}` this module names is not the one {sty} holds, which \"{module}\" \
         declares: name that one, `import {{ {vname} as .. }} from \"{module}\"`";
