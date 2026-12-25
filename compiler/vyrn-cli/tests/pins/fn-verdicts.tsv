@@ -2585,7 +2585,7 @@ std/hints.vyrn	reportText	no, it calls `earned`, which is not trap-free	no, its 
 std/html.vyrn	copyHtmlArray	yes	no, its effect set is alloc
 std/html.vyrn	el	yes	no, its effect set is alloc
 std/html.vyrn	text	yes	no, its effect set is alloc
-std/html.vyrn	empty	yes	no, the value of line 87 is Html, not an integer, Bool or a read array of one
+std/html.vyrn	empty	yes	no, the value of line 77 is Html, not an integer, Bool or a read array of one
 std/html.vyrn	cls	yes	no, its effect set is alloc
 std/html.vyrn	attr	yes	no, its effect set is alloc
 std/html.vyrn	on	yes	no, its effect set is alloc
@@ -2604,30 +2604,30 @@ std/html.vyrn	renderEl	no, it calls `panic`	no, its effect set is alloc, trap
 std/html.vyrn	toHtmlString	no, it calls `renderEl`, which is not trap-free	no, its effect set is alloc, trap
 std/html.vyrn	toMarkup	no, it calls `toHtmlString`, which is not trap-free	no, its effect set is alloc, trap
 std/html.vyrn	markupString	yes	no, its effect set is alloc
-std/html.vyrn	diff	no, it calls `diffNode`, which is not trap-free	no, its effect set is alloc
-std/html.vyrn	diffNode	no, it calls `diffChildren`, which is not trap-free	no, its effect set is alloc
-std/html.vyrn	attrsEqual	yes	no, `a` is Array<Attr>, not an integer, Bool or a read array of one
-std/html.vyrn	htmlKey	yes	no, its effect set is alloc
-std/html.vyrn	sameKey	yes	no, its effect set is alloc
-std/html.vyrn	diffChildren	no, it keeps an index check	no, its effect set is alloc
-std/html.vyrn	filled	yes	no, its effect set is alloc
-std/html.vyrn	pairMiddle	no, it keeps an index check	no, its effect set is alloc
-std/html.vyrn	placeMiddle	no, it keeps an index check	no, its effect set is alloc
-std/html.vyrn	shift	no, it keeps an index check	no, it is not trap-free
-std/html.vyrn	upTo	no, it keeps an index check	no, it is not trap-free
-std/html.vyrn	lowBit	yes	yes, emulated Int64
-std/html.vyrn	rising	no, it keeps an index check	no, its effect set is alloc
-std/html.vyrn	htmlJson	no, it calls `putHtml`, which is not trap-free	no, its effect set is alloc, trap
-std/html.vyrn	patchJson	no, it calls `putOp`, which is not trap-free	no, its effect set is alloc, trap
-std/html.vyrn	put	yes	no, its effect set is alloc
-std/html.vyrn	putHtml	no, it calls `derive$json$jsonEncoders$t1b359776dc2c060e`, which is not trap-free	no, its effect set is alloc, trap
-std/html.vyrn	putAttrs	no, it calls `derive$json$jsonEncoders$t1b359776dc2c060e`, which is not trap-free	no, its effect set is alloc, trap
-std/html.vyrn	putOp	no, it calls `derive$json$jsonEncoders$t74306b48682b96d5`, which is not trap-free	no, its effect set is alloc, trap
 std/html.vyrn	document	no, it calls `toHtmlString`, which is not trap-free	no, its effect set is alloc, trap
 std/html.vyrn	withAttr	yes	no, its effect set is alloc
 std/html.vyrn	pushed	yes	no, its effect set is alloc
-std/html.vyrn	Attr.eq	yes	no, `self` is Attr, not an integer, Bool or a read array of one
 std/html.vyrn	Html.copy	yes	no, its effect set is alloc
+std/htmldiff.vyrn	diff	no, it calls `diffNode`, which is not trap-free	no, its effect set is alloc
+std/htmldiff.vyrn	diffNode	no, it calls `diffChildren`, which is not trap-free	no, its effect set is alloc
+std/htmldiff.vyrn	attrsEqual	yes	no, `a` is Array<Attr>, not an integer, Bool or a read array of one
+std/htmldiff.vyrn	htmlKey	yes	no, its effect set is alloc
+std/htmldiff.vyrn	sameKey	yes	no, its effect set is alloc
+std/htmldiff.vyrn	diffChildren	no, it keeps an index check	no, its effect set is alloc
+std/htmldiff.vyrn	filled	yes	no, its effect set is alloc
+std/htmldiff.vyrn	pairMiddle	no, it keeps an index check	no, its effect set is alloc
+std/htmldiff.vyrn	placeMiddle	no, it keeps an index check	no, its effect set is alloc
+std/htmldiff.vyrn	shift	no, it keeps an index check	no, it is not trap-free
+std/htmldiff.vyrn	upTo	no, it keeps an index check	no, it is not trap-free
+std/htmldiff.vyrn	lowBit	yes	yes, emulated Int64
+std/htmldiff.vyrn	rising	no, it keeps an index check	no, its effect set is alloc
+std/htmldiff.vyrn	patchJson	no, it calls `putOp`, which is not trap-free	no, its effect set is alloc, trap
+std/htmldiff.vyrn	putOp	no, it calls `derive$json$jsonEncoders$t74306b48682b96d5`, which is not trap-free	no, its effect set is alloc, trap
+std/htmldiff.vyrn	Attr.eq	yes	no, `self` is Attr, not an integer, Bool or a read array of one
+std/htmljson.vyrn	htmlJson	no, it calls `putHtml`, which is not trap-free	no, its effect set is alloc, trap
+std/htmljson.vyrn	put	yes	no, its effect set is alloc
+std/htmljson.vyrn	putHtml	no, it calls `derive$json$jsonEncoders$t1b359776dc2c060e`, which is not trap-free	no, its effect set is alloc, trap
+std/htmljson.vyrn	putAttrs	no, it calls `derive$json$jsonEncoders$t1b359776dc2c060e`, which is not trap-free	no, its effect set is alloc, trap
 std/htmlspec.vyrn	htmlSpec	no, it keeps an index check	no, its effect set is alloc, trap
 std/htmlspec.vyrn	htmlNames	no, it calls `htmlSpec`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 std/htmlspec.vyrn	specHas	yes	no, `list` is Option<Array<String>>, not an integer, Bool or a read array of one
@@ -3780,10 +3780,16 @@ std/uikit.vyrn	headOf	yes	no, its effect set is alloc
 std/uikit.vyrn	cellsOf	yes	no, its effect set is alloc
 std/uikit.vyrn	countTo	yes	no, its effect set is alloc
 std/uikit.vyrn	reached	yes	no, `value` is Option<Int64>, not an integer, Bool or a read array of one
+std/uikit.vyrn	pagesAround	yes	no, its effect set is alloc
+std/uikit.vyrn	stepsOf	yes	no, its effect set is alloc
+std/uikit.vyrn	currentStep	yes	no, its effect set is alloc
 std/uikit.vyrn	firstOf	yes	no, its effect set is alloc
 std/uikit.vyrn	initials	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
+std/uikit.vyrn	placesLine	yes	no, its effect set is alloc
 std/uikit.vyrn	where$pFieldKind	yes	no, `value` is String, not an integer, Bool or a read array of one
 std/uikit.vyrn	where$cFieldKind	no, it calls `panic`	no, its effect set is trap
+std/uikit.vyrn	where$pStepState	yes	no, `value` is String, not an integer, Bool or a read array of one
+std/uikit.vyrn	where$cStepState	no, it calls `panic`	no, its effect set is trap
 std/viewstate.vyrn	stateOf	yes	no, its effect set is alloc, module-state
 std/viewstate.vyrn	shownState	yes	no, its effect set is alloc, module-state
 std/viewstate.vyrn	keepState	yes	no, its effect set is alloc, module-state
@@ -4092,7 +4098,7 @@ std/vyx.vyrn	vyxOneEach	yes	no, `bodies` is Array<VyxBody>, not an integer, Bool
 std/vyx.vyrn	vyxEmitRootIf	no, it keeps an index check	no, its effect set is alloc, trap, gen-only
 std/vyx.vyrn	vyxEmitRootWrap	no, it calls `vyxEmitPush`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 std/vyx.vyrn	vyxNameApart	yes	no, its effect set is alloc
-std/vyx.vyrn	vyxBuildModule	no, it calls `vyxEmitComponent`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
+std/vyx.vyrn	vyxBuildModule	no, it calls `vyxFind`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
 std/vyx.vyrn	vyxClassMap	no, it keeps an index check	no, its effect set is alloc, trap, gen-only
 std/vyx.vyrn	vyxImportedNames	yes	no, its effect set is alloc
 std/vyx.vyrn	vyxHelperBlock	no, it calls `vyxAccessorCopy`, which is not trap-free	no, its effect set is alloc, trap, gen-only
