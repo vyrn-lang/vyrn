@@ -989,7 +989,7 @@ An extern signature may use `Int64`, the sized integers, `Float64`, `Float32`, `
 | `toJson(x)` | The canonical JSON `String`: fields in declaration order, no whitespace, a `None` field omitted. |
 | `fromJson<T>(s)` | `Validation<T>`. Runs every `where` clause, ignores unknown fields, and reports every problem with its path. A union decodes its base and holds where one member's rule does; its issue names the union. |
 
-`save(path, value)`, `load(T, path)` and `loadOr` persist a typed value atomically through `std/storage`; `load` answers `Missing`, `Corrupt(issues)` or `Loaded(value)`.
+`std/storage` persists a typed value: `writeAtomic(path, toJson(value))` replaces the file whole, and `loadFile<T>(path, s -> fromJson<T>(s))` answers `Missing`, `Corrupt(issues)` or `Loaded(value)`.
 
 `vyrn serve` runs a program that declares `fn handle(req: Request) -> Response`. `Request` and `Response` are records every program can name; request header names are lowercase.
 

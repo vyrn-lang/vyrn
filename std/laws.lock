@@ -487,6 +487,8 @@ slots	remove
 slots	count
 slots	capacity
 slots	handles
+storage	loadFile
+storage	loadFileOr
 storage	writeAtomic
 stream	cursorGet
 stream	cursorSet

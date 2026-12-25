@@ -2001,10 +2001,6 @@ extern fn `{func}` parameter `{param}` may not be `consume`: the caller across t
 
 [Example](../compiler/vyrn-cli/tests/check/a_moved_builtin_names_the_module_it_moved_to_4.vyrn)
 
-## GoneDesugared
-
-`{name}` is `{module}`'s, and `{sugar}` writes through it: add `import {{ {name} }} from "{module}"`
-
 ## NeedsShow
 
 `{shown}` needs a number, Bool, or String, found {found}

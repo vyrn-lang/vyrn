@@ -1,5 +1,30 @@
 # std/storage
 
+## LoadResult
+
+```vyrn
+type LoadResult = enum { Missing, Corrupt(Array<Issue>), Loaded(T) }
+```
+
+What `loadFile` found. A missing file is not a corrupt one.
+
+## loadFile
+
+```vyrn
+fn loadFile<T>(path: String, decode: fn(String) -> Validation<T>) -> LoadResult<T>
+```
+
+Reads the file at `path` and decodes its text. A file that cannot be read
+is `Missing`; `Corrupt` holds every issue `decode` reports.
+
+## loadFileOr
+
+```vyrn
+fn loadFileOr<T>(path: String, decode: fn(String) -> Validation<T>, other: consume T) -> T
+```
+
+The value `loadFile` finds, or `other` where the file is missing or corrupt.
+
 ## writeAtomic
 
 ```vyrn

@@ -1080,9 +1080,6 @@ rules! {
         fix "take `{param}: String` and store `{param}.copy()`";
     GoneModule { name, module }
         "`{name}` is `{module}`'s: add `import {{ {name} }} from \"{module}\"`";
-    GoneDesugared { name, module, sugar }
-        "`{name}` is `{module}`'s, and `{sugar}` writes through it: add \
-        `import {{ {name} }} from \"{module}\"`";
     NeedsShow { shown, found } "`{shown}` needs a number, Bool, or String, found {found}";
     NeedsShowImpl { shown, found, key }
         "`{shown}` needs a number, Bool, or String, found {found}: say how it \

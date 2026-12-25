@@ -1280,8 +1280,7 @@ pub fn std_home(name: &str, opts: &LoadOptions, resolver: &dyn ModuleResolver) -
 }
 
 /// Turns each refusal of an unknown function that one std module exports into
-/// the refusal that names its import ([`std_home`]). A name the parser's
-/// `save` sugar writes names the sugar too.
+/// the refusal that names its import ([`std_home`]).
 pub fn name_std_homes(diags: &mut [Diagnostic], opts: &LoadOptions, resolver: &dyn ModuleResolver) {
     for d in diags {
         let Some(crate::rules::Rule::UnknownFunction {
@@ -1293,17 +1292,7 @@ pub fn name_std_homes(diags: &mut [Diagnostic], opts: &LoadOptions, resolver: &d
         let Some(module) = std_home(name, opts, resolver) else {
             continue;
         };
-        let rule = match name.as_str() {
-            crate::parser::SAVE_TARGET => {
-                rule!(
-                    GoneDesugared,
-                    name,
-                    module,
-                    sugar = crate::parser::SAVE_SUGAR
-                )
-            }
-            _ => rule!(GoneModule, name, module),
-        };
+        let rule = rule!(GoneModule, name, module);
         d.message = rule.render();
         d.rule = Some(rule);
     }
@@ -1499,10 +1488,6 @@ pub const REGEX_SPEC: &str = "std/regex";
 /// The reserved prefix of every `std/task` declaration.
 pub const TASK_PREFIX: &str = "task$";
 
-/// The read a `load` or `loadOr` desugars to (`Build::storage_desugar`), in
-/// its reserved spelling, so the helpers need no import.
-pub const FS_READ_FILE: &str = "fs$readFile";
-
 /// Whether this build is audited: `VYRN_LEAK_CHECK` set to anything but `0` in
 /// the compiler's environment, or the profile instrument ([`profile_build`]),
 /// which is the audit plus per-line counters.
@@ -1636,12 +1621,11 @@ pub const RT_MODULES: &[RtModule] = &[
         global: false,
         entries: Entries::Named(&[crate::regex::BACKTRACK_MATCH]),
     },
-    // The file system, in a program that imports it or whose `load` desugars
-    // to its read.
+    // The file system, in a program that imports it.
     RtModule {
         spec: "std/fs",
         prefix: "fs$",
-        desugared: &[FS_READ_FILE],
+        desugared: &[],
         always: false,
         global: true,
         entries: Entries::Named(&[]),
@@ -8295,9 +8279,8 @@ fn own_bound(m: &Module, f: &Function, recv: &Expr) -> bool {
 }
 
 /// Whether a skimmed body's tokens can mention a builtin whose mention links a
-/// runtime module ([`RT_MODULES`]): its name, or a `save`, `load`, `loadOr` or
-/// template, which the parser desugars to `toJson`, `fromJson` and `@str`
-/// (`Build::storage_desugar`, `Build::template`). A code quote `vyrn"..."`
+/// runtime module ([`RT_MODULES`]): its name, or a template, which the
+/// parser desugars to `@str` (`Build::template`). A code quote `vyrn"..."`
 /// desugars to host calls, so it mentions only what its holes mention: a
 /// runtime name, or a template.
 fn mentions_runtime(tokens: &[lexer::Token]) -> bool {
@@ -8310,7 +8293,6 @@ fn mentions_runtime(tokens: &[lexer::Token]) -> bool {
                 .copied()
                 .chain(rt.routes().map(|(b, _)| b))
         }))
-        .chain(["save", "load", "loadOr"])
         .collect()
     });
     let quote = |at: usize| match (at.checked_sub(1)).map(|i| &tokens[i]) {

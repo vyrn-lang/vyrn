@@ -38,14 +38,6 @@ type Issue = { key: String, path: String, message: String }
 
 type Validation<T> = enum { Valid(T), Invalid(Array<Issue>) }
 
-// Persistence outcome: the three honest results of `load`ing a
-// typed value from a file - the file is absent (`Missing`), present but not
-// decodable (`Corrupt` with the accumulated `Issue`s), or decoded (`Loaded`).
-// A missing file is deliberately NOT the same as a corrupt one. Injected like
-// `Validation` so `load(TypeName, path)` (a call-site desugar) can name its
-// variants without an import.
-type LoadResult<T> = enum { Missing, Corrupt(Array<Issue>), Loaded(T) }
-
 // `Schema` (type reflection): the extractable shape of a validated type,
 // produced by `schemaOf(TypeName)` - its name, base spelling, `///` doc,
 // and everything its `where` predicate implies (numeric bounds, multipleOf,
