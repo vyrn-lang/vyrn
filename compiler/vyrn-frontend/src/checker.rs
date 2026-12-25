@@ -731,6 +731,11 @@ fn check_accum_inner(
     // method takes no field's name.
     let mut away: HashSet<(&Option<Name>, &str)> = HashSet::new();
     for f in &program.functions {
+        // The constructor of a field's own rule, `where$pListen.port`, in a
+        // program checked before: no type owns it.
+        if f.name.starts_with(crate::ctor::PREFIX) {
+            continue;
+        }
         let Some((ty, name)) = crate::ast::owner_of(program.spellings.written(&f.name)) else {
             continue;
         };
