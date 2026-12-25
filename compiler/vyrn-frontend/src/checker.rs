@@ -6093,6 +6093,12 @@ impl<'a> Checker<'a> {
         Err(cerr!(line, FieldPrivate, field, ty, verb))
     }
 
+    /// Whether the function being checked is a member of `imp`.
+    fn owns_frame(&self, imp: &ImplBlock) -> bool {
+        let frame = self.frame.borrow();
+        (imp.methods.iter()).any(|m| imp.member(&m.name).as_deref() == Some(frame.name.as_str()))
+    }
+
     /// Checks `Name { field: expr, ... }`, solving a generic record's
     /// parameters. An unknown or non-record type, or a field unknown, repeated
     /// or missing, is [`Checker::judged`].
@@ -6107,7 +6113,16 @@ impl<'a> Checker<'a> {
         fn_ret: Option<&Type>,
     ) -> Result<Type, Diagnostic> {
         let decl = self.decl(name);
-        if let Some(f) = decl.and_then(|d| d.first_private_field()) {
+        // A union's given member rebuilds the case its receiver already is.
+        let given = || {
+            self.lookup(scope, "self").is_some_and(|b| {
+                let of = crate::types::type_key(&b.ty);
+                let mut own = of.iter().flat_map(|k| self.impls.of_key(k));
+                own.any(|i| i.derived && self.owns_frame(i))
+            })
+        };
+        let private = decl.and_then(|d| d.first_private_field());
+        if let Some(f) = private.filter(|_| !given()) {
             self.field_visible(&Type::Named(name.into()), f, "build", line)?;
         }
         // A generation record has no declaration; `types::record_fields` states its

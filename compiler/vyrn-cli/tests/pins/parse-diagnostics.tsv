@@ -512,6 +512,7 @@ compiler/vyrn-cli/tests/check/a_union_takes_no_impl_a_member_lacks.vyrn	0	cbf29c
 compiler/vyrn-cli/tests/check/a_union_that_names_itself_is_refused.vyrn	0	cbf29ce484222325	20	17	6b23f3ba9b3934af
 compiler/vyrn-cli/tests/check/a_union_written_in_every_type_position_checks.vyrn	0	cbf29ce484222325	20	18	f86beefb7f8ae529
 compiler/vyrn-cli/tests/check/a_unions_given_member_copies_no_memory.vyrn	0	cbf29ce484222325	20	20	a9af4b600b980c77
+compiler/vyrn-cli/tests/check/a_unions_given_member_reads_private_fields.vyrn	0	cbf29ce484222325	20	17	99b75db6a0f64297
 compiler/vyrn-cli/tests/check/a_unions_given_member_takes_no_second_self.vyrn	0	cbf29ce484222325	20	16	ca3ec5eef80daabd
 compiler/vyrn-cli/tests/check/a_use_of_unsized_int_is_an_unknown_type.vyrn	0	cbf29ce484222325	20	16	066e968c7486723a
 compiler/vyrn-cli/tests/check/a_user_container_states_a_clause_under_a_bound.vyrn	0	cbf29ce484222325	20	18	c73ce9deb722b93f
@@ -795,6 +796,7 @@ compiler/vyrn-cli/tests/check/consumed_a_regions_shadowing_let.vyrn	0	cbf29ce484
 compiler/vyrn-cli/tests/check/consumed_a_second_call.vyrn	0	cbf29ce484222325	20	16	a04d278114b17bd1
 compiler/vyrn-cli/tests/check/consumed_a_test_body.vyrn	0	cbf29ce484222325	20	17	24da4a148e4cdb0b
 compiler/vyrn-cli/tests/check/containers/badlocker.vyrn	0	cbf29ce484222325	20	17	bd5916f364010a5b
+compiler/vyrn-cli/tests/check/containers/devices.vyrn	0	cbf29ce484222325	20	17	6b6f04ecdbd0421f
 compiler/vyrn-cli/tests/check/containers/lockers.vyrn	0	cbf29ce484222325	20	20	d71815b7ba8bb491
 compiler/vyrn-cli/tests/check/contextual_array_literal_in_let_param_return.vyrn	0	cbf29ce484222325	20	19	6067272aac2d8506
 compiler/vyrn-cli/tests/check/contract_members_may_name_declared_types_and_open_type_params.vyrn	0	cbf29ce484222325	20	18	bea74c363e92ad67
