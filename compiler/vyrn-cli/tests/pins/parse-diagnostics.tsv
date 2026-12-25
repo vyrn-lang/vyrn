@@ -1791,6 +1791,8 @@ examples/record.vyrn	0	cbf29ce484222325	20	16	5764682cf0f4cf8d
 examples/record_literal_parameter_apart_from_the_callers.vyrn	0	cbf29ce484222325	20	16	49de1c2386ef4123
 examples/record_width_slots.vyrn	0	cbf29ce484222325	20	20	6ab84881c2f285f5
 examples/recordorder.vyrn	0	cbf29ce484222325	20	18	ec51e638db5cd923
+examples/refined_generic_fail.vyrn	0	cbf29ce484222325	20	18	7e1816f61e4adbc8
+examples/refined_generic_index_fail.vyrn	0	cbf29ce484222325	20	18	c3480d2ba8fac2be
 examples/reflection.vyrn	0	cbf29ce484222325	20	19	15372dc86348d79f
 examples/refutablelet.vyrn	0	cbf29ce484222325	20	14	b65205e3bc86e2fe
 examples/regex.vyrn	0	cbf29ce484222325	20	18	9866de3676058034
