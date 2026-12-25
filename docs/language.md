@@ -28,8 +28,8 @@ Literals:
 
 | Form | Type | Notes |
 |---|---|---|
-| `42` | `Int64` | Adapts to a sized integer sibling: `x + 5` with `x: Int32`. |
-| `2.5` | `Float64` | Adapts to a `Float32` sibling. No exponent form. |
+| `42`, `0x2a`, `0b10_1010` | `Int64` | Adapts to a sized integer sibling: `x + 5` with `x: Int32`. |
+| `2.5` | `Float64` | Adapts to a `Float32` sibling. Decimal only, with no exponent form. |
 | `'a'`, `'\n'`, `'\x7f'` | `UInt8` | A byte. Escapes: `\n \t \r \' \\ \0 \xNN`. |
 | `true`, `false` | `Bool` | |
 | `"text \{expr}"` | `String` | Escapes: `\n \t \r \\ \" \u{HEX}`. A raw newline is text. |
@@ -37,7 +37,7 @@ Literals:
 | `[1, 2, 3]` | `Array<Int64, 3>` | Becomes `Array<T>` where the context wants one. |
 | `[:]`, `["a": 1]` | `Map<K, V>` | The context gives the value type. |
 
-Integer literals are decimal only: there is no hex, binary or `_` separator form. `\u{0}` writes a NUL, which a string holds like any other character.
+One `_` may stand between two digits of any number, as in `1_000_000`. The prefixes `0x` and `0b` are lower case, and hex digits are either case. A literal wider than 64 bits is refused. `\u{0}` writes a NUL, which a string holds like any other character.
 
 ## Declarations
 
@@ -459,6 +459,40 @@ fn makeAdder(n: Int64) -> Transform {
 }
 ```
 
+A `fn` parameter may bound what the function given for it does: `f: fn(T) -> R effects alloc + trap`. The words are an `intrinsic fn`'s ([Host interop](#host-interop)), and `effects pure` admits none. Every call is checked against the effect judgment, whatever it gives: a named function, a lambda, a stored value or a parameter of its own. A capture whose release has effects counts, because the function's copies release it. A failed check, such as an index out of bounds or a broken rule, is no effect, so every bound admits it.
+
+```vyrn
+fn twice(f: fn(Int64) -> Int64 effects alloc + trap, x: Int64) -> Int64 {
+    return f(f(x))
+}
+```
+
+`twice(x -> say(x), 1)`, where `say` prints, is refused: `` `twice` takes a `f` whose effects are at most `alloc`, `trap`, and the function given here also has `write-output` ``.
+
+### Running on several threads
+
+`std/par` runs functions on CPU threads. Each is ordinary Vyrn code whose `fn` parameters are bounded by `effects alloc + trap`, so the program prints what it would print on one thread.
+
+| Call | Result |
+|---|---|
+| `parMap(xs, f)` | `f` of each element, in order |
+| `parFilter(xs, keep)` | the elements `keep` holds of, in order |
+| `parRuns(xs, size, work)` | `work` of each run of `size` elements, in order |
+| `parReduce(xs, size, zero, f)` | each run folded from `zero`, then those answers folded; the grouping depends on `size` and the length alone, so a rounding `f` gives one answer on every host |
+| `par(a, b)` | `Pair { first, second }` of two calls |
+
+```vyrn
+import { parMap } from "std/par"
+
+fn squares(xs: Array<Int64>) -> Array<Int64> {
+    return parMap(xs, x -> x * x)
+}
+```
+
+- No memory is shared. A job's captures and elements are copied to the thread, and its result is copied back, so a job must cost more than its copies. A plain loop adds an `Array<Float64>` faster than any split of it.
+- A trap is the one a sequential run reports: the first in the order of the elements.
+- `workers()` is the number of threads the host offers. `VYRN_WORKERS` sets it; the default is what the machine has. A browser page, a generator and a job itself have one, and then every call runs where it stands.
+
 ### Lazy fields
 
 A record field typed `lazy T` holds a computation. The construction site passes a thunk; every read of the field runs it and yields a `T`. Nothing is cached, so two reads run it twice. `toJson` reads every lazy field.
@@ -546,6 +580,7 @@ fn redeem(t: consume Ticket) -> Int64 {
 A lambda is `x -> expr`, `(a, b) -> expr`, `() -> expr`, or `x -> { statements }` with `return`. Its parameter types come from the expected `fn` type.
 
 - A lambda that reads an outer local captures a copy of it, taken where the lambda is evaluated. A later assignment to the local does not change the capture.
+- Where the body reads nothing of a record but fields that own no heap (`book.id`, `book.name.byteLength`), it captures those fields and not the record. So a closure that outlives the call may read `book.id` of a parameter or a loop variable, which only lend the record ([capture_field.vyrn](../examples/capture_field.vyrn)). A `String` field owns heap: copy it into a binding first.
 - Module state is not captured: a lambda reads it live.
 - A `fn`-typed parameter is resolved per call site at compile time. A stored function value becomes one enum per signature with one variant per lambda, so every call is a direct call and no function pointer exists at run time.
 
@@ -809,7 +844,7 @@ import { squareOf } from squares()
 - `appPath(p)` answers an input path, limited like a read, as the project root spells it: the directory of `vyrn.json`, or without one the entry file's directory. Two importers that spell one input differently get one answer. A path outside the project stops the generation.
 - `moduleInterface(path)` reflects a module's exported functions and types as a `ModuleInterface` record. `moduleCode(path)` answers the same record inside a `ModuleCode`, with each type a generator writes paired with itself as `Code`. `contractOf(Name)` reflects a contract. All three work only during generation.
 - A `TypeInfo`'s `shape` is its declaration as an array of `TypeNode`s, node 0 the root: record fields, enum variants and their payloads, arrays, `Option`, `Result`, `Map`, and each `where` as source. A declared name is a `named` leaf, found in `ModuleInterface.types`.
-- `lex(src)` runs the compiler's lexer over text. `std/scan` is a comment- and string-aware cursor for other languages.
+- `lex(src)` runs the compiler's lexer over text. Text that does not lex is one token of kind `error`, whose text is the refusal at its line and column. `std/scan` is a comment- and string-aware cursor for other languages.
 - `vyrnModule(src)` and `vyrnType(src)` read text as a module or a type with the compiler's recognizer and answer its nodes as `Array<VyrnNode>`: a rule of `vyrn.syntax`, a byte range of `src` and the kids, as indices. A rule's node follows its kids, so the last node is the root. A declaration that does not parse has no node, a token no declaration starts with is an `Item` with no kids, a function's or an impl member's body is one unread `SkimBody` (a projection's is read, and so is each member of an impl of a protocol the language calls unspelled, such as `Eq` or `Show`, or of one that binds an associated type), and text that does not lex has no nodes. A generator copies text it cannot read, and the compile of what it wrote refuses it where the author wrote it. For an island, pass the slice and add its offset.
 - `codeRuns(src)` runs the compiler's classifier over text and answers its coloured runs as `CodeRun { start, stop, class }`: a byte range and a stylesheet class, in source order. Text in no run has no colour, and text that does not lex has no runs.
 - `testImports(src)` answers the lines of the braced imports of `src` that only its `test` and `bench` blocks spell, in source order. An imported module skips these imports, because it skips those blocks; text that does not lex has none.
@@ -918,7 +953,7 @@ export contract Page {
 
 An extern signature may use `Int64`, the sized integers, `Float64`, `Float32`, `Bool` and `String`. Any other type is refused at the declaration.
 
-`intrinsic fn name<T>(..) -> R effects a, b` declares a function the machine supplies: a signature, a doc and the effects of a call, and no body. Only a std module may declare one; any other is refused at the declaration. A module calls it after it imports it, as any std function: `print` is `std/io`'s and `panic` is `std/assert`'s. Each word after `effects` names an effect in camel case (`writeOutput`, `trap`), and a word that names none is refused. A result spelled `Never` is a call that does not return. A result clause after the result type, in the grammar of a function's, is a postulate: no body proves it, and every call assumes it. An `intrinsic fn` member of an `impl T { .. }` in the home of `T`, named by a builtin's method (`Array.push`, `Array.pop`, `Array.swapRemove`) or by a builtin with no method spelling (`String.bytes`), states what each call of that builtin assumes, over the call as the compiler writes it (`xs.push(v)` is `xs = push(xs, v)`); the compiler reads it, and no program calls it by name.
+`intrinsic fn name<T>(..) -> R effects a + b` declares a function the machine supplies: a signature, a doc and the effects of a call, and no body. Only a std module may declare one; any other is refused at the declaration. A module calls it after it imports it, as any std function: `print` is `std/io`'s and `panic` is `std/assert`'s. Each word after `effects` names an effect in camel case (`writeOutput`, `trap`), and a word that names none is refused. A result spelled `Never` is a call that does not return. A result clause after the result type, in the grammar of a function's, is a postulate: no body proves it, and every call assumes it. An `intrinsic fn` member of an `impl T { .. }` in the home of `T`, named by a builtin's method (`Array.push`, `Array.pop`, `Array.swapRemove`) or by a builtin with no method spelling (`String.bytes`), states what each call of that builtin assumes, over the call as the compiler writes it (`xs.push(v)` is `xs = push(xs, v)`); the compiler reads it, and no program calls it by name.
 
 `intrinsic type Name<T>` declares a type the compiler supplies: its spelling, layout and operations are the compiler's, and the declaring module is its home. Only a std module may declare one; any other is refused at the declaration. `std/int64`, `std/strings` and `std/arrays` declare `Int64`, `String` and `Array<T>`.
 

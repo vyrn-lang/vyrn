@@ -101,6 +101,7 @@ langbench	clean
 lazyfield	clean
 linkedlist	other
 listdir	clean
+literal_generic_fail	other
 literaltypes_fail	other
 logging	clean
 looptemp	clean
@@ -136,6 +137,8 @@ protoplace	clean
 protorec	clean
 recdepth	other
 record	clean
+refined_generic_fail	other
+refined_generic_index_fail	other
 reflection	clean
 refutablelet	clean
 regex	clean

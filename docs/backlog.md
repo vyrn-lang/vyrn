@@ -183,5 +183,5 @@ Slices 1 to 6, 8 and 11 landed, and so did question 7's clause on a part of a pa
 ## Parked
 
 - View values: `t::A` as a value of a view type, and `-> some A`. Open: `let v = t::A` is refused with "`t::A` names the protocol of a method call and is not a value". Blocked by a program that needs one (Max, 2026-11-05).
-- The GPU route: the naga probe, a SPIR-V emitter checked by `spirv-val`, the browser through WGSL, a Vulkan host. Open: nothing in the tree names SPIR-V or naga. Blocked by order: last (Max, 2026-11-04).
+- The GPU route: the naga probe, a SPIR-V emitter checked by `spirv-val`, the browser through WGSL, a Vulkan host. Open: nothing in the tree names SPIR-V or naga. Kernels fill a result array, and use the device's `Int64` and `Float32` where Vulkan keeps results exact. No CUDA or HIP. Next after `std/par` (Max, 2026-12-24).
 - The first pre-release, `v0.1.0-alpha.1`. Open: the remote has no tag (`git ls-remote --tags origin`); `docs/releasing.md` names it. Blocked by Max.

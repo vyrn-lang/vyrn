@@ -1,0 +1,1 @@
+an_effects_clause_needs_a_function_type.vyrn:1:4: the `effects` clause of parameter `x` of `f` bounds a function, and its type is no `fn` type

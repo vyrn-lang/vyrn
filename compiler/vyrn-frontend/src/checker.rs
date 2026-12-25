@@ -4188,6 +4188,17 @@ impl<'a> Checker<'a> {
                 if self.contains_fn(&p.ty) && f.is_gen {
                     return Err(cerr_at!(f.line, f.name_span(self.spellings), GenTakesFn));
                 }
+                if p.effects.is_some()
+                    && !matches!(*crate::types::resolved(&p.ty, self), Type::Fn(..))
+                {
+                    return Err(cerr_at!(
+                        f.line,
+                        f.name_span(self.spellings),
+                        EffectsOfNoFn,
+                        name = f.name,
+                        param = p.name
+                    ));
+                }
                 // A value type's constructor takes each value argument at the
                 // kind its declaration states, which a site's argument meets.
                 if crate::ctor::valued_param(f, p) {

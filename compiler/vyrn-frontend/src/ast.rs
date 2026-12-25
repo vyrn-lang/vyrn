@@ -1859,6 +1859,9 @@ pub struct Param {
     /// before it, which every call checks and the body assumes
     /// ([`crate::core::check::clauses`]).
     pub clause: Option<Expr>,
+    /// The words of an `effects` clause after a `fn` type, as written: the most a
+    /// function given here may do ([`crate::effects::Bound`]).
+    pub effects: Option<Vec<String>>,
 }
 
 /// A constant a type or a `match` arm spells: `"GET"`, `-1`, `true`.
@@ -3697,7 +3700,13 @@ impl Param {
             line: 0,
             col: 0,
             clause: None,
+            effects: None,
         }
+    }
+
+    /// The most a function given to this parameter may do, by its `effects` clause.
+    pub fn most(&self) -> Option<crate::effects::Effects> {
+        self.effects.as_deref().map(crate::effects::clause)
     }
 
     pub fn id(&self) -> NodeId {
