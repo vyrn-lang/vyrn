@@ -2047,7 +2047,10 @@ site/app/pagemd.vyrn	attr	no, it calls `String.substring`, which is not trap-fre
 site/app/pagemd.vyrn	upTo	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
 site/app/pagemd.vyrn	collapse	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, trap
 site/app/pagemd.vyrn	askClaudeUrl	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
-site/app/play.vyrn	playExamples	yes	no, its effect set is alloc
+site/app/play.vyrn	playExamples	no, it calls `rows`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list
+site/app/play.vyrn	rows	no, it calls `derive$jsondec$jsonDecoders$t235f7421ef232ecb`, which is not trap-free	no, its effect set is alloc, fs-read
+site/app/play.vyrn	namesIn	yes	no, its effect set is alloc, fs-list
+site/app/play.vyrn	textOf	yes	no, its effect set is alloc, fs-read
 site/app/repo.vyrn	exampleCount	yes	yes, emulated Int64
 site/app/repo.vyrn	stdCount	yes	yes, emulated Int64
 site/app/repo.vyrn	stdModules	yes	no, its effect set is alloc
@@ -2175,6 +2178,21 @@ site/guide/validated.vyrn	demo	yes	no, its effect set is alloc
 site/guide/validated.vyrn	where$pAge	yes	yes, emulated Int64
 site/guide/validated.vyrn	where$cAge	no, it calls `panic`	no, its effect set is trap
 site/markup.vyrn	main	yes	no, its effect set is write-output
+site/play/fib/main.vyrn	fib	yes	no, it is recursive
+site/play/fib/main.vyrn	main	yes	no, its effect set is write-output
+site/play/hello/main.vyrn	main	yes	no, its effect set is write-output
+site/play/input/main.vyrn	main	yes	no, its effect set is alloc, read-input, write-output
+site/play/modules/main.vyrn	main	yes	no, its effect set is write-output
+site/play/modules/shape.vyrn	area	yes	no, `s` is Shape, not an integer, Bool or a read array of one
+site/play/ownership/main.vyrn	seatCount	yes	no, `t` is Ticket, not an integer, Bool or a read array of one
+site/play/ownership/main.vyrn	addSeat	yes	no, `t` is Ticket, not an integer, Bool or a read array of one
+site/play/ownership/main.vyrn	redeem	yes	no, `t` is Ticket, not an integer, Bool or a read array of one
+site/play/ownership/main.vyrn	main	yes	no, its effect set is write-output
+site/play/trap/main.vyrn	main	no, it calls `panic`	no, its effect set is write-output, trap
+site/play/types/main.vyrn	admit	yes	no, the value of line 7 is Option<Age>, not an integer, Bool or a read array of one
+site/play/types/main.vyrn	main	yes	no, its effect set is write-output
+site/play/types/main.vyrn	where$pAge	yes	yes, emulated Int64
+site/play/types/main.vyrn	where$cAge	no, it calls `panic`	no, its effect set is trap
 std/args.vyrn	cli	yes	no, its effect set is alloc, args
 std/args.vyrn	cliOf	yes	no, its effect set is alloc
 std/args.vyrn	terminatorAt	yes	no, `a` is Args, not an integer, Bool or a read array of one
