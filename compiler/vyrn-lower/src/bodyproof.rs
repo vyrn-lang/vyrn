@@ -3019,7 +3019,7 @@ impl<'a> Walk<'a> {
         new: usize,
     ) -> (Vec<usize>, Vec<Poly>) {
         let hs: Vec<(usize, &Poly)> = self.differences().collect();
-        let mut seen: std::collections::HashSet<&[usize]> = seen.iter().map(|m| &m[..]).collect();
+        let mut seen: vyrn_logic::FxSet<&[usize]> = seen.iter().map(|m| &m[..]).collect();
         let mut used: Vec<bool> = hs.iter().map(|(i, _)| *i >= new).collect();
         loop {
             let before = seen.len();
