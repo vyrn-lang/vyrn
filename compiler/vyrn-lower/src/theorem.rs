@@ -1343,7 +1343,12 @@ impl<'a> Elab<'a> {
     }
 
     /// `u` in Vyrn: the reason, then its goal.
-    fn unsolved(&self, u: vyrn_prove::Unsolved) -> String {
+    fn unsolved(&self, mut u: vyrn_prove::Unsolved) -> String {
+        if let (Some(g), Some((n, at, got))) = (&u.goal, u.unfit) {
+            let names: Vec<_> = g.hyps.iter().map(|(n, x, _)| (*x, n.clone())).collect();
+            let [at, got] = [at, got].map(|t| self.spelled(t, &names));
+            u.reason = format!("argument {n} is `{got}`, and the term takes `{at}`");
+        }
         match u.goal {
             Some(g) => format!("{}, at the goal `{}`", u.reason, self.shown(&g)),
             None => u.reason,
@@ -1683,10 +1688,14 @@ impl<'a> Elab<'a> {
         use vyrn_prove::Tactic as T;
         Ok(match t {
             ast::Tactic::Intro(xs) => T::Intro(xs.clone()),
-            ast::Tactic::Exact(e) => T::Exact(self.term(e)?),
-            ast::Tactic::Apply(e) => T::Apply(self.term(e)?),
-            ast::Tactic::Rw(es) => T::Rw(es.iter().map(|e| self.term(e)).collect::<Res<_>>()?),
-            ast::Tactic::Simp(es) => T::Simp(es.iter().map(|e| self.term(e)).collect::<Res<_>>()?),
+            ast::Tactic::Exact(e) => T::Exact(self.term(e, scope)?),
+            ast::Tactic::Apply(e) => T::Apply(self.term(e, scope)?),
+            ast::Tactic::Rw(es) => {
+                T::Rw(es.iter().map(|e| self.term(e, scope)).collect::<Res<_>>()?)
+            }
+            ast::Tactic::Simp(es) => {
+                T::Simp(es.iter().map(|e| self.term(e, scope)).collect::<Res<_>>()?)
+            }
             ast::Tactic::Ring => {
                 self.arithmetic();
                 T::Ring
@@ -1707,7 +1716,9 @@ impl<'a> Elab<'a> {
                 vyrn_prove::Term::Name(name.clone()),
                 self.split_arms(name, arms, scope)?,
             ),
-            ast::Tactic::Cases(e, arms) => T::Cases(self.open(e, scope)?, self.arms(arms, scope)?),
+            ast::Tactic::Cases(e, arms) => {
+                T::Cases(self.open(e, false, None, scope)?, self.arms(arms, scope)?)
+            }
         })
     }
 
@@ -1720,10 +1731,14 @@ impl<'a> Elab<'a> {
         arms: &[ast::TacticArm],
         scope: &Scope,
     ) -> Res<Vec<vyrn_prove::Case>> {
-        // Only a `cases` proposition reads an arm's names (`Elab::open`).
+        // Only a `cases` proposition and an argument a term states read an
+        // arm's names (`Elab::open`).
         fn splits(ts: &[ast::TacticAt]) -> bool {
+            let states = |e: &Expr| matches!(e, Expr::Call { .. });
             ts.iter().any(|t| match &t.tactic {
                 ast::Tactic::Cases(..) => true,
+                ast::Tactic::Exact(e) | ast::Tactic::Apply(e) => states(e),
+                ast::Tactic::Rw(es) | ast::Tactic::Simp(es) => es.iter().any(states),
                 ast::Tactic::Induction(_, arms) => arms.iter().any(|a| splits(&a.tactics)),
                 _ => false,
             })
@@ -1795,10 +1810,17 @@ impl<'a> Elab<'a> {
             .collect()
     }
 
-    /// The proposition `e` as a closed function of the theorem's parameters
+    /// The proposition `e`, or if `value` its value, of the type `want` where
+    /// that is known, as a closed function of the theorem's parameters
     /// and arm-bound fields it reads, which the prover applies to the
     /// hypotheses of their names. A proof an arm binds has no type here.
-    fn open(&mut self, e: &Expr, scope: &Scope) -> Res<vyrn_prove::Term> {
+    fn open(
+        &mut self,
+        e: &Expr,
+        value: bool,
+        want: Option<ExprId>,
+        scope: &Scope,
+    ) -> Res<vyrn_prove::Term> {
         let mut free = Vec::new();
         walk(e, &mut |e| match e {
             Expr::Var { name, .. } | Expr::Call { name, .. } => free.push(name.clone()),
@@ -1808,10 +1830,13 @@ impl<'a> Elab<'a> {
         let known = |n: &String| params.clone().any(|(p, _)| p == n);
         if let Some(n) = free.iter().find(|n| !known(n) && !self.names_logic(n)) {
             return Err(format!(
-                "`cases` reads the theorem's parameters and the names a constructor's arm binds, and `{n}` is neither"
+                "a tactic's expression reads the theorem's parameters and the names a constructor's arm binds, and `{n}` is neither"
             ));
         }
-        let p = self.prop(e, scope)?;
+        let p = match value {
+            false => self.prop(e, scope)?,
+            true => self.expr(e, want, scope)?,
+        };
         let (mut xs, mut names) = (Vec::new(), Vec::new());
         // What each type parameter's bounds give comes after the types.
         let given = scope.types.iter().flat_map(|(n, x)| {
@@ -1842,13 +1867,71 @@ impl<'a> Elab<'a> {
 
     /// A tactic's argument: a hypothesis by its name, or a logic function,
     /// which the tactic unfolds or applies by its constant.
-    fn term(&mut self, e: &Expr) -> Res<vyrn_prove::Term> {
+    /// Applied to arguments, `f(x, h)`, it is that term at them, each a name,
+    /// such a term or a value.
+    fn term(&mut self, e: &Expr, scope: &Scope) -> Res<vyrn_prove::Term> {
+        if let Expr::Call {
+            name, args, form, ..
+        } = e
+        {
+            let method = *form == ast::CallForm::Method;
+            let (head, args) = match &args[..] {
+                [of, args @ ..] if method => (self.member(of, name)?, args),
+                _ => (self.named_term(name)?, &args[..]),
+            };
+            let wants = self.stated_types(name, scope);
+            let args = (args.iter().enumerate())
+                .map(|(i, a)| self.argument(a, wants.get(i).copied().flatten(), scope))
+                .collect::<Res<_>>()?;
+            return Ok(vyrn_prove::Term::App(Box::new(head), args));
+        }
         if let Expr::Field { expr, field, .. } = e {
             return self.member(expr, field);
         }
         let Expr::Var { name, .. } = e else {
-            return Err("a tactic's argument is a name".into());
+            return Err("a tactic's argument is a name, or one applied to arguments".into());
         };
+        self.named_term(name)
+    }
+
+    /// An argument a tactic's term states: a term of its own where it is a
+    /// name or calls one the prover reads, else the value of `e`.
+    fn argument(&mut self, e: &Expr, want: Option<ExprId>, scope: &Scope) -> Res<vyrn_prove::Term> {
+        let of_type = |e: &Expr| match e {
+            Expr::Var { name, .. } => !scope.locals.iter().any(|(n, _)| n == name),
+            _ => false,
+        };
+        match e {
+            Expr::Var { .. } => self.term(e, scope),
+            Expr::Call { form, .. } if *form != ast::CallForm::Method => self.term(e, scope),
+            Expr::Call { args, name, .. } if args.first().is_some_and(of_type) => {
+                let Some(Expr::Var { name: of, .. }) = args.first() else {
+                    unreachable!("a type is a name")
+                };
+                match self.in_scope(&format!("{of}.{name}")).is_some() {
+                    true => self.term(e, scope),
+                    false => self.open(e, true, want, scope),
+                }
+            }
+            _ => self.open(e, true, want, scope),
+        }
+    }
+
+    /// The type of each parameter of the theorem or function `name` that
+    /// names no type parameter, which a number written for it has.
+    fn stated_types(&mut self, name: &str, scope: &Scope) -> Vec<Option<ExprId>> {
+        let of = match (self.in_scope(name), self.function(name)) {
+            (Some(t), _) => (&t.type_params, &t.params),
+            (None, Some(f)) => (&f.type_params, &f.params),
+            (None, None) => return Vec::new(),
+        };
+        if !of.0.is_empty() {
+            return Vec::new();
+        }
+        of.1.iter().map(|p| self.ty(&p.ty, scope).ok()).collect()
+    }
+
+    fn named_term(&mut self, name: &str) -> Res<vyrn_prove::Term> {
         if let Some(t) = self.cited(name) {
             return t;
         }
@@ -1866,9 +1949,16 @@ impl<'a> Elab<'a> {
                     .expect("a function is a constant");
                 Ok(vyrn_prove::Term::Const(n))
             }
+            None if self.with_variant(name).is_some() => Ok(match self.ctor(name) {
+                Ok((c, _)) => {
+                    let (n, _) = (self.env.store.head_const(c)).expect("a constructor");
+                    vyrn_prove::Term::Variant(name.into(), n)
+                }
+                Err(_) => vyrn_prove::Term::Name(name.into()),
+            }),
             None => Ok(match self.elsewhere(name) {
-                Some(why) => vyrn_prove::Term::Hyp(name.clone(), why),
-                None => vyrn_prove::Term::Name(name.clone()),
+                Some(why) => vyrn_prove::Term::Hyp(name.into(), why),
+                None => vyrn_prove::Term::Name(name.into()),
             }),
         }
     }

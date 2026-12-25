@@ -953,7 +953,7 @@ fn census() -> Vec<Row> {
         row(
             "r230_cases_reads_only_the_theorems_parameters.vyrn",
             "a proposition cases splits on reads the theorem's parameters and the fields a constructor's arm binds, never a proof an arm binds",
-            "theorem `wrong` is not proved: `cases` reads the theorem's parameters and the names a constructor's arm binds, and `h` is neither",
+            "theorem `wrong` is not proved: a tactic's expression reads the theorem's parameters and the names a constructor's arm binds, and `h` is neither",
             Kernel::Elsewhere,
         ),
         row(

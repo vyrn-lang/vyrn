@@ -1,0 +1,7 @@
+a_tactics_argument_of_another_type_is_refused.vyrn:8:9: theorem `aList` is not proved: argument 2 is `List<Nat>`, and the term takes `Nat`, at the goal `a: Nat, xs: List<Nat> |- a + a == a + a`
+a_tactics_argument_of_another_type_is_refused.vyrn:9:9: theorem `anotherProof` is not proved: argument 3 is `a < b`, and the term takes `b < a`, at the goal `a: Nat, b: Nat, h: a < b |- b <= a`
+a_tactics_argument_of_another_type_is_refused.vyrn:10:9: theorem `oneTooMany` is not proved: a term that takes 2 arguments is given 3, at the goal `a: Nat |- a + a == a + a`
+a_tactics_argument_of_another_type_is_refused.vyrn:11:9: theorem `anotherClaim` is not proved: `exact` gives a term of another type, at the goal `a: Nat |- a + a == a`
+a_tactics_argument_of_another_type_is_refused.vyrn:12:9: theorem `noName` is not proved: `missing` names no hypothesis or constant, at the goal `a: Nat |- Nat`
+a_tactics_argument_of_another_type_is_refused.vyrn:13:9: theorem `aNumber` is not proved: a tactic's argument is a name, or one applied to arguments
+a_tactics_argument_of_another_type_is_refused.vyrn:14:9: theorem `overAnIntroducedName` is not proved: a tactic's expression reads the theorem's parameters and the names a constructor's arm binds, and `x` is neither
