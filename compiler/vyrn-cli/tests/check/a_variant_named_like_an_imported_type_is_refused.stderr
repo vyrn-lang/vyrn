@@ -1,0 +1,1 @@
+a_variant_named_like_an_imported_type_is_refused.vyrn:2:0: enum variant `Match` clashes with the type `Match` declared in `std/regex`; rename the variant
