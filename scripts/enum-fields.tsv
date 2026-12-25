@@ -94,3 +94,9 @@ std/von.vyrn	VVariant	name, values
 std/vyx.vyrn	VNElem	tag, isComp, attrs, kids, line
 std/vyx.vyrn	VNIf	conds, bodies, elseBody, hasElse
 std/vyx.vyrn	VNFor	binder, iter, key, body, line, col
+compiler/vyrn-cli/tests/check/a_theorem_names_a_function_as_its_module_imports_it_lib.vyrn	Node	left, value
+examples/annotated/values_gen.vyrn	Call	count, host
+std/vyx.vyrn	VNSlot	name, fallback
+std/vyx.vyrn	VNFill	slot, node
+compiler/vyrn-cli/tests/shapes/a-literal-the-checker-proved-inside-a-payload.vyrn	Pair	tag, count
+compiler/vyrn-cli/tests/shapes/a-store-into-module-state-of-an-array-an-enum-a-record-and-a-map-key.vyrn	Tagged	tag, count

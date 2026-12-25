@@ -29,7 +29,7 @@ FIELDS = os.path.join(ROOT, "scripts", "enum-fields.tsv")
 KEPT = {"std/option.vyrn", "std/result.vyrn", "compiler/vyrn-frontend/src/prelude.vyrn"}
 
 TOKEN = re.compile(r"""//[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\[^']+|\\'|[^'\\])'|\w+|->|=>|\s+|.""", re.S)
-DECL = re.compile(r"^([ \t]*)((?:export )?)type (\w+)((?:<[^=\n]*>)?) *= *enum\s*\{", re.M)
+DECL = re.compile(r"(^[ \t]*|(?<=[ \t]))((?:export )?)type (\w+)((?:<[^=\n]*>)?) *= *enum\s*\{", re.M)
 
 
 def tokens(text, at):
@@ -81,16 +81,21 @@ def names_in(text):
 
 
 def convert(path, text, fields, missing):
-    """`text` with its enums as unions, and each enum's cases."""
+    """`text` with its enums as unions, and by enum its cases, the words of
+    their payloads, and whether it is the file's own: an indented one stands in
+    a generator's quote."""
     out, last, made = "", 0, {}
     for m in DECL.finditer(text):
         indent, export, name, params = m.groups()
+        # A declaration may follow another on its line; then so do its cases.
+        before = text[text.rfind("\n", 0, m.start()) + 1:m.start()]
+        inline = bool(before.strip())
+        if inline and "//" in before or before.count('"') % 2:
+            continue
         parts, end = split(text, m.end(), "}")
         letters = re.findall(r"(\w+)", re.sub(r":[^,>]*", "", params))
         kinds = dict(zip(letters, [p.strip() for p in params[1:-1].split(",")]))
-        lines, members, cases = [], [], []
-        parts = [p for p in parts]
-        tail = parts[-1].strip()
+        lines, members, cases, reads = [], [], [], set()
         for i, part in enumerate(parts):
             if not part.strip():
                 continue
@@ -111,16 +116,17 @@ def convert(path, text, fields, missing):
             used = [p for p in letters if any(re.search(rf"\b{p}\b", t) for t in payload)]
             of = f"<{', '.join(kinds[p] for p in used)}>" if used else ""
             body = ", ".join(f"{export}{n}: {t}" for n, t in zip(names, payload))
-            lines += [indent + h for h in head]
-            lines.append(f"{indent}{export}type {c}{of} = {{ {body} }}" if body
-                         else f"{indent}{export}type {c} = {{}}")
+            # A case's own comment and annotations stay on the lines above it.
+            lines.append("".join(f"{indent}{h}\n" for h in head)
+                         + f"{indent}{export}type {c}{of} = " + (f"{{ {body} }}" if body else "{}"))
             if rest:
                 lines[-1] += " " + rest
             members.append(c + (f"<{', '.join(used)}>" if used else ""))
             cases.append(c)
+            reads |= names_in(" ".join(payload))
         # The enum's own comment stays above it: the cases go before that comment.
         start = m.start()
-        while start:
+        while start and not inline:
             prev = text.rfind("\n", 0, start - 1) + 1
             if not re.match(r"[ \t]*(//|@)", text[prev:start]):
                 break
@@ -128,33 +134,43 @@ def convert(path, text, fields, missing):
         doc = text[start:m.start()]
         union = f"{indent}{export}type {name}{params} = "
         joined = " | ".join(members)
-        if len(union + joined) > 100:
+        if len(union + joined) > 100 and not inline:
             joined = f"\n{indent}    | ".join(members)
-        out += text[last:start] + "\n\n".join(lines) + "\n\n" + doc + union + joined
+        gap = " " if inline else "\n\n"
+        out += text[last:start] + gap.join(lines) + gap + doc + union + joined
         last = end
-        made[name] = cases
+        made[name] = cases, reads, not indent
     return out + text[last:], made
 
 
 def add_imports(path, text, exports, specs):
-    """`text` with each case it names imported beside its union."""
-    words = None
+    """`text` with each case it names imported beside its union, and `ns.Case`
+    for each `ns.Union.Case` of a module it imports as `ns`. An import that
+    does not start its line stands in a generator's quote: it takes a case
+    where it names the union, or one whose payload holds it, and any text of the file names the case, strings
+    included."""
+    body = re.sub(r"^[ \t]*import .*$", "", text, flags=re.M)
+    words, quoted = names_in(body), set(re.findall(r"\w+", body))
 
     def one(m):
-        nonlocal words
-        spec = m[3]
-        home = specs(path, spec)
-        if home not in exports:
+        home = exports.get(specs(path, m[5]))
+        if home is None:
             return m[0]
-        have = [n.strip() for n in m[2].split(",") if n.strip()]
+        have = [n.strip() for n in m[3].split(",") if n.strip()]
         plain = {re.sub(r"^type ", "", n).split(" as ")[0] for n in have}
-        if words is None:
-            words = names_in(re.sub(r"^import .*$", "", text, flags=re.M))
-        for cases in exports[home].values():
-            have += [c for c in cases if c in words and c not in plain]
-        return f"{m[1]}{{ {', '.join(have)} }} from \"{spec}\""
+        held = set(home) if not m[1] else plain & set(home)
+        while more := {u for h in held for u in home[h][1] if u in home} - held:
+            held |= more
+        for union, (cases, _) in home.items():
+            if union in held:
+                have += [c for c in cases if c in (quoted if m[1] else words) and c not in plain]
+        return f"{m[1]}{m[2]}{{ {', '.join(have)} }} from {m[4]}{m[5]}{m[4]}"
 
-    return re.sub(r'^(import )\{([^}]*)\} from "([^"]+)"', one, text, flags=re.M)
+    new = re.sub(r'^([ \t]+|(?!//)[^\n]*\bvyrn"|)(import )\{([^}\\]*)\} from (\\?")([^"\\]+)\4', one, text, flags=re.M)
+    for ns, spec in re.findall(r'^import \* as (\w+) from "([^"]+)"', text, re.M):
+        for union, (cases, _) in exports.get(specs(path, spec), {}).items():
+            new = re.sub(rf"\b{ns}\.{union}\.({'|'.join(cases)})\b", rf"{ns}.\1", new)
+    return new
 
 
 def annotate(text, unions):
@@ -200,9 +216,9 @@ def main():
         refused += missing
         if missing or not made:
             continue
-        texts[f], exports[f] = new, made
         count += len(made)
-        unions[f] = {c: u for u, cs in made.items() for c in cs if not re.search(rf"\btype {u}<", new)}
+        texts[f], exports[f] = new, {u: (cs, reads) for u, (cs, reads, own) in made.items() if own}
+        unions[f] = {c: u for u, (cs, *_) in made.items() for c in cs if not re.search(rf"\btype {u}<", new)}
         if not listing:
             open(os.path.join(ROOT, f), "w", encoding="utf-8", newline="").write(new)
     for f, old in texts.items():
