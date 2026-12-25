@@ -5198,9 +5198,10 @@ impl<'a> Builder<'a> {
                 out.push(St::Let(t, Rhs::Take(place)));
                 out.push(St::Drop(t, at, 0, None));
             } else {
-                let holes =
-                    (!holes.is_empty()).then(|| holes.iter().map(|h| format!(".{h}")).collect());
-                out.push(St::Drop(n, at, 0, holes));
+                // The row's own set, even when empty: the name's is what some
+                // other edge took.
+                let holes = holes.iter().map(|h| format!(".{h}")).collect();
+                out.push(St::Drop(n, at, 0, Some(holes)));
             }
         }
         Ok(())
@@ -6805,17 +6806,23 @@ impl<'a> Builder<'a> {
         if !self.ty_of(value).is_ok_and(|t| self.proto.owns_heap(&t)) {
             return false;
         }
-        self.read_only_mentions(value, name)
+        self.read_only_mentions(value, name, false)
     }
 
     /// Whether every mention of `root` in `e` is a read that cannot hand
-    /// `root`'s own storage back.
-    fn read_only_mentions(&self, e: &Expr, root: &str) -> bool {
+    /// `root`'s own storage back, or moves a part of the place out, which the
+    /// kernel notes as a hole of the old value. With `part`, `root` is a payload
+    /// name of a `match` on the place, itself such a part.
+    fn read_only_mentions(&self, e: &Expr, root: &str, part: bool) -> bool {
         use vyrn_frontend::movecheck as mc;
         if !vyrn_frontend::ast::mentions_place(e, root) {
             return true;
         }
         let read = match e {
+            Expr::Var { .. } => part,
+            Expr::Consume { place, .. } => {
+                reads_of(place, root) && (part || !matches!(**place, Expr::Var { .. }))
+            }
             // A call that forwards none of its arguments builds its result
             // afresh (`xs[j].copy()`), whatever it reads.
             Expr::Call { name, .. }
@@ -6829,7 +6836,7 @@ impl<'a> Builder<'a> {
             }
             Expr::Call { name, args, .. } => args.iter().all(|a| {
                 if !reads_of(a, root) {
-                    return self.read_only_mentions(a, root);
+                    return self.read_only_mentions(a, root, part);
                 }
                 self.calls_value(name)
                     || self.declares(name)
@@ -6842,22 +6849,25 @@ impl<'a> Builder<'a> {
                 let reads = prelude::operator(Sign::Bin(*op)).is_some();
                 [lhs, rhs]
                     .into_iter()
-                    .all(|x| reads && reads_of(x, root) || self.read_only_mentions(x, root))
+                    .all(|x| reads && reads_of(x, root) || self.read_only_mentions(x, root, part))
             }
             Expr::Unary { op, expr, .. } => {
                 prelude::operator(Sign::Un(*op)).is_some() && reads_of(expr, root)
-                    || self.read_only_mentions(expr, root)
+                    || self.read_only_mentions(expr, root, part)
             }
-            Expr::StructLit { fields, .. } => {
-                fields.iter().all(|(_, v)| self.read_only_mentions(v, root))
-            }
+            Expr::StructLit { fields, .. } => fields
+                .iter()
+                .all(|(_, v)| self.read_only_mentions(v, root, part)),
             Expr::ArrayLit { elems, .. } | Expr::TryConstruct { args: elems, .. } => {
-                elems.iter().all(|v| self.read_only_mentions(v, root))
+                elems.iter().all(|v| self.read_only_mentions(v, root, part))
             }
-            Expr::MapLit { entries, .. } => (entries.iter())
-                .all(|(k, v)| [k, v].into_iter().all(|v| self.read_only_mentions(v, root))),
+            Expr::MapLit { entries, .. } => (entries.iter()).all(|(k, v)| {
+                [k, v]
+                    .into_iter()
+                    .all(|v| self.read_only_mentions(v, root, part))
+            }),
             // What a call answers inside its `Ok` or `Some`.
-            Expr::Try { expr, .. } => self.read_only_mentions(expr, root),
+            Expr::Try { expr, .. } => self.read_only_mentions(expr, root, part),
             Expr::IfExpr {
                 cond,
                 then_branch,
@@ -6866,21 +6876,22 @@ impl<'a> Builder<'a> {
             } => [Some(cond), Some(then_branch), else_branch.as_ref()]
                 .into_iter()
                 .flatten()
-                .all(|v| self.read_only_mentions(v, root)),
+                .all(|v| self.read_only_mentions(v, root, part)),
             // A payload name of a `match` on the place is a part of it.
             Expr::Match {
                 scrutinee, arms, ..
             } => {
                 let of_root = reads_of(scrutinee, root);
-                (of_root || self.read_only_mentions(scrutinee, root))
+                (of_root || self.read_only_mentions(scrutinee, root, part))
                     && arms.iter().all(|arm| {
                         let Some(v) = arm.body.as_expr() else {
                             return false;
                         };
                         let alias = arm.alias.iter().map(|(b, _)| b);
                         let mut parts = arm.pattern.binders().iter().chain(alias);
-                        self.read_only_mentions(v, root)
-                            && (!of_root || parts.all(|b| self.read_only_mentions(v, &b.name)))
+                        self.read_only_mentions(v, root, part)
+                            && (!of_root
+                                || parts.all(|b| self.read_only_mentions(v, &b.name, true)))
                     })
             }
             _ => false,
@@ -9330,7 +9341,15 @@ impl<'a> Builder<'a> {
             _ => {
                 let v = self.val(e, out)?;
                 match v {
-                    Val::Name(t) => {
+                    Val::Name(mut t) => {
+                        // `(consume s).n`: the receiver is a value of its own.
+                        // `s` may be stored to again, and then owes a release
+                        // the receiver's would stand for.
+                        if self.body.names[t.index()].binding.is_some() {
+                            let taken = self.temp(self.ty_of(e)?.into_owned(), e.line());
+                            out.push(St::Let(taken, Rhs::Val(v)));
+                            t = taken;
+                        }
                         if self.body.names[t.index()].releases {
                             self.frame.pending_receiver = Some((t, e.id(), mallocs(e)));
                         }
