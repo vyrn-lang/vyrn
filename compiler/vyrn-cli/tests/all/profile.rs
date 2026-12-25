@@ -215,3 +215,21 @@ fn a_program_that_traps_is_measured() {
     assert_eq!(out.status.code(), Some(1));
     has(&norm(&out.stderr), &["out of bounds", "run: ", "  main"]);
 }
+
+/// A measured run starts no worker, so a job's own work is in the tree and not a wait.
+#[test]
+fn a_job_is_measured_where_it_is_started() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let file = root.join("tests/workers/values.vyrn");
+    let plain = ran(vyrn().arg("run").arg(&file));
+    for how in ["--profile", "--profile=time"] {
+        let out = ran(vyrn()
+            .args(["run", how])
+            .arg(&file)
+            .env("VYRN_WORKERS", "4"));
+        assert_eq!(norm(&out.stdout), norm(&plain.stdout), "{how}");
+    }
+    // The jobs call `mk` once for each of nine elements.
+    let calls = answer(&file, &["--by", "calls", "--rows", "1000"]);
+    assert_eq!(first(&calls, "mk"), 9, "{calls}");
+}

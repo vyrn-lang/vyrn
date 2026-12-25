@@ -109,3 +109,4 @@ mod wasmabi;
 mod wasmhash;
 mod wasmio;
 mod whyproofs;
+mod workers;

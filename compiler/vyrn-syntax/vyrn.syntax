@@ -117,8 +117,11 @@ word = (alpha / '_') (alnum / '_')*
 // rule reads a hole with nothing glued, which stands for items of its list, any number.
 splice = '\0' (alnum / '_' / '\0')*
 ident = !reserved word
-int = digit+ !('.' digit)
-number = digit+ ('.' digit+)?
+// A `_` separates two digits.
+digits = digit+ ('_' digit+)*
+radix = '0x' hex+ ('_' hex+)* / '0b' [01]+ ('_' [01]+)*
+int = radix / digits !('.' digit)
+number = q:(radix / digits ('.' digits)?) (!(alnum / '_') / ^NumberTail@q)
 
 string = q:'"""' (!'"""' strItem)* ('"""' / ^UnterminatedString@q)
        / q:'"' (!'"' strItem)* ('"' / ^UnterminatedString@q)
@@ -217,7 +220,8 @@ Params = '(' (Alone / list Param sep ',' until ')') ')'
 // `where K: LawfulHash => self.has(k)`.
 Guard = &(Ident ':' Ident) Bound (',' Bound)* '=>'
 Bound = Ident ':' Ident ('+' Ident)*
-Param = Ident ':' Cap? Type ('where' Expr)?
+// A parameter of a `fn` type may bound the effects of the function it takes.
+Param = Ident ':' Cap? Type Effects? ('where' Expr)?
 CapWord = 'read' / 'modify' / 'consume'
 Cap = &(CapWord (ident / 'fn')) CapWord
 Ret = '->' ( &('consume' (ident / '(' / 'fn')) ^ConsumeResult
@@ -234,7 +238,7 @@ Intrinsic = &('intrinsic' 'fn') 'intrinsic' 'fn' name:Ident TypeBinder? Params R
 // module that declares it is its home (`T.f` reaches that module's exports). Its fields,
 // where it states them, are its run-time layout in declared order.
 IntrinsicType = &('intrinsic' 'type') 'intrinsic' 'type' DeclName DeclBinder? RecordBody? ';'?
-Effects = &('effects' ident) 'effects' Ident (&(',' ident) ',' Ident)*
+Effects = &('effects' ident) 'effects' Ident ('+' Ident)*
 Test = &('test' plainStr) 'test' plainStr TestBody
 Bench = &('bench' plainStr) 'bench' plainStr TestBody
 // A statement over the parameters, proved by tactics in the logic; it emits no code.
