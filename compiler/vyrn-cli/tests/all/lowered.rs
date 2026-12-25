@@ -200,7 +200,8 @@ enum InstRule {
     /// body for it. The lowering has one, because the program does.
     GenFn,
     /// No entry reaches the function over the World's calls
-    /// (`vyrn_lower::World::runs`), so the emitter lowers no body for it.
+    /// (`vyrn_lower::World::runs`), so the emitter lowers no body for it, or
+    /// each call of this instance is in such a body.
     Unreached,
 }
 
@@ -472,6 +473,40 @@ fn walk(path: &std::path::Path) -> Seen {
         .iter()
         .map(|f| (f.name.as_str(), f))
         .collect();
+    // Each instance's callers. An instance only unreached bodies call is
+    // unreached, though another instance of its function runs.
+    let mut callers: HashMap<String, Vec<String>> = HashMap::new();
+    for inst in &lowered.instances {
+        let from = inst_key(&inst.func.name, &inst.type_args, &decls);
+        for (callee, solved) in &inst.calls {
+            let Some(f) = by_name.get(callee.as_str()) else {
+                continue;
+            };
+            let args = f.type_params.iter().map(|p| solved.get(&p.name).cloned());
+            let Some(args) = args.collect::<Option<Vec<_>>>() else {
+                continue;
+            };
+            let to = inst_key(callee, &args, &decls);
+            callers.entry(to).or_default().push(from.clone());
+        }
+    }
+    let mut idle: BTreeSet<&str> = (lowering.iter())
+        .filter(|k| !runs(k.split('<').next().unwrap_or(k)))
+        .map(String::as_str)
+        .collect();
+    // Measure: the instances not idle yet.
+    loop {
+        let before = idle.len();
+        for k in lowering.iter().filter(|k| !backend.contains(*k)) {
+            let by = callers.get(k).map_or(&[][..], Vec::as_slice);
+            if !by.is_empty() && by.iter().all(|c| c == k || idle.contains(c.as_str())) {
+                idle.insert(k);
+            }
+        }
+        if idle.len() == before {
+            break;
+        }
+    }
     for k in &lowering {
         if backend.contains(k) {
             continue;
@@ -483,7 +518,7 @@ fn walk(path: &std::path::Path) -> Seen {
         // so a shell that shows up here is a real difference.
         match by_name.get(f) {
             Some(f) if f.is_gen => *s.inst_rules.entry(InstRule::GenFn).or_insert(0) += 1,
-            Some(f) if !runs(&f.name) => *s.inst_rules.entry(InstRule::Unreached).or_insert(0) += 1,
+            Some(_) if idle.contains(k.as_str()) => *s.inst_rules.entry(InstRule::Unreached).or_insert(0) += 1,
             _ => {
                 s.extra.entry(k.clone()).or_insert(name.clone());
             }
