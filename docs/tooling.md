@@ -73,6 +73,14 @@ many as the machine runs at once. A run that counts (`--profile`, `VYRN_FUEL`)
 starts none, and neither do the shim and a generator, which answer 1 worker.
 `wasmtime run` lacks these imports and refuses such a module.
 
+A module that uses `std/gpu` imports `vyrn_gpu.hostLanes(code, size, spans,
+count, groups) -> ran` (compiler.md, "A kernel called from a program"). `vyrn
+run` and a native binary run the kernel through the machine's Vulkan driver, on
+a discrete GPU first. `VYRN_GPU=off` uses none, and `VYRN_GPU=<part of a name>`
+picks the device with that name, a software one included. `VYRN_GPU_LOG=1`
+prints a line per kernel on stderr: the device, and whether it ran. The CPU
+computes what no device ran.
+
 The clock is logical. `sleep(ms)` is due `ms` after the deadline of the wake
 the program runs in: 0 at the start, and in `serve`, `dev` and a page's call
 of an export the time the host began the call. A host waits out real time
@@ -264,7 +272,10 @@ the driver does not make, so there a result may differ from the CPU's: NVIDIA's
 610.88 compares a subnormal as zero, so `x > 0.0` is false for the smallest
 `x`. With `--strict-float` the module refuses such a device. It is a build
 option, because whether results must match is the program's property.
-`vyrn` dispatches no module itself.
+
+The other targets take `--strict-float` too: a kernel the program calls through
+`std/gpu` then runs on the CPU where the GPU's driver does not promise the CPU's
+results.
 
 With no `--target`, writes a native executable (default `<stem>`, `<stem>.exe` on
 Windows). The route is the same module through `wasm2c`, compiled by clang

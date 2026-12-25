@@ -1,0 +1,63 @@
+import { print } from "std/io"
+import { gpuFill } from "std/gpu"
+
+fn weigh(xs: read Array<Int64>, a: Int64, i: Int64) -> Int64 {
+    if i >= 0 && i < xs.length {
+        return xs[i] * a
+    }
+    return a - i
+}
+
+fn narrow(bytes: read Array<UInt8>, low: Int8, i: Int64) -> Int64 {
+    let mut sum = Int64(low) * i
+    for b in bytes {
+        sum = sum + Int64(b)
+    }
+    return sum
+}
+
+fn collatz(i: Int64) -> UInt16 {
+    let mut n = i + 1
+    let mut steps: UInt16 = 0
+    for turn in 0..200 {
+        if n != 1 {
+            n = if n % 2 == 0 { n / 2 } else { n * 3 + 1 }
+            steps = steps + 1
+        }
+    }
+    return steps
+}
+
+fn main() -> Int64 {
+    let xs: Array<Int64> = [3, -1, 9223372036854775807]
+    let bytes: Array<UInt8> = [250, 7]
+    let none: Array<Int32> = []
+    let on = true
+    let k = -7
+    let low: Int8 = -128
+    // Each kind of capture: arrays, an empty one, a Bool, a narrow and a wide integer.
+    for x in gpuFill(5, i -> weigh(xs, k, i)) {
+        print("\{x}")
+    }
+    for x in gpuFill(3, i -> narrow(bytes, low, i) + none.length) {
+        print("\{x}")
+    }
+    for x in gpuFill(3, i -> on && i == 1) {
+        print("\{x}")
+    }
+    // A function by its name.
+    let mut sum = 0
+    for x in gpuFill(1000, collatz) {
+        sum = sum + Int64(x)
+    }
+    print("\{sum}")
+    // More groups than one row of a dispatch, and a last one with idle lanes.
+    let mut odd = 0
+    for b in gpuFill(4200001, i -> UInt8(i % 251)) {
+        odd = odd * 31 + Int64(b)
+    }
+    print("\{odd}")
+    // No element.
+    print("\{gpuFill(0, i -> i).length} \{gpuFill(-4, i -> i).length}")
+    return 0
+}

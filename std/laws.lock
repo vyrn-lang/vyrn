@@ -119,6 +119,9 @@ fs	fileInfo
 fs	exists
 fs	listDir
 fs	listDirKinds
+gpu	hostLanes
+gpu	runLanes
+gpu	gpuFill
 grammar.editor	vyrnCheckGrammar
 grammar.editor	vyrnDefinitionGrammar
 grammar.editor	vyrnHoverGrammar

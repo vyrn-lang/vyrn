@@ -351,12 +351,11 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
     // ones the program never calls.
     let host = (program.intrinsics().iter())
         .filter_map(|f| {
-            let name = PAR_HOST.iter().find(|n| **n == f.name.as_str())?;
+            let (from, name) = (PAR_HOST.iter().map(|n| (PAR_IMPORTS, *n)))
+                .chain([(GPU_IMPORTS, GPU_HOST)])
+                .find(|(_, n)| *n == f.name.as_str())?;
             let params: Vec<ValType> = f.params.iter().map(|p| word_type(&p.ty)).collect();
-            Some((
-                *name,
-                m.import(PAR_IMPORTS, name, &params, &[word_type(&f.ret)]),
-            ))
+            Some((name, m.import(from, name, &params, &[word_type(&f.ret)])))
         })
         .collect();
 
@@ -433,6 +432,7 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
     let audit = vyrn_frontend::loader::audit_build(program.host.gen);
     let profile = vyrn_frontend::loader::profile_build(program.host.gen);
     let mut base = Base {
+        program,
         types: analysis.ownership.proto.types(),
         oracle,
         sigs: HashMap::new(),
@@ -1914,6 +1914,7 @@ fn emit_here<'p>(
 /// What every body's emitter reads and none writes: the program's tables and the indices and
 /// addresses fixed before the first body.
 struct Base<'a> {
+    program: &'a Program,
     types: &'a HashMap<String, TypeDecl>,
     /// The check oracle's host imports and its row labels, under
     /// [`vyrn_lower::check::Mode::Count`]; `None` in every other build.
@@ -1934,7 +1935,7 @@ struct Base<'a> {
     fnval_copy: u32,
     /// [`Cx::fnval_copy`] under [`Dup::Moved`].
     fnval_move: u32,
-    /// The index of each host import a linked module declares ([`PAR_HOST`]), by the
+    /// The index of each host import a linked module declares ([`PAR_HOST`], [`GPU_HOST`]), by the
     /// declaration's name.
     host: HashMap<&'static str, u32>,
     /// The module's one derived RELEASE over that registry: `(tag, block) -> ()`.
@@ -2007,6 +2008,14 @@ pub const PAR_EXPORTS: [&str; 2] = ["parRoom", "parRun"];
 /// Each host function `std/par` declares, which is its field in [`PAR_IMPORTS`]: how many
 /// workers there are, start a job, join it and take its result.
 pub const PAR_HOST: [&str; 4] = ["hostWorkers", "hostStart", "hostJoin", "hostTake"];
+
+/// The import module of the GPU host (`gpu.c`).
+pub const GPU_IMPORTS: &str = "vyrn_gpu";
+
+/// The GPU host's one function, which `std/gpu` declares: runs a kernel's module over spans of
+/// memory, `(address, length)` pairs in the order of its bindings, and answers 1, or 0 where no
+/// device ran it.
+pub const GPU_HOST: &str = "hostLanes";
 
 /// The wasm type of a host import's word: an `Int64`, or any type of 32 bits or fewer.
 fn word_type(ty: &Type) -> ValType {
@@ -13500,7 +13509,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 Some(Spec::HostWait(ret)) => Ok(ret.clone()),
                 Some(Spec::Resumes) => Ok(INT32),
                 Some(Spec::Joins) => Ok(Type::string()),
-                Some(Spec::Tasks | Spec::Blocks) => at
+                Some(Spec::Tasks | Spec::Blocks | Spec::Kernels) => at
                     .clone()
                     .ok_or_else(|| defect("a block the checker did not type", line)),
                 Some(Spec::Logs) if callee == "logger" => Ok(Type::Logger),
@@ -13856,6 +13865,133 @@ impl<'a, 'p> Fn_<'a, 'p> {
         Ok(t)
     }
 
+    /// `std/gpu`'s `runLanes(n, f)`: an `Array` with room for `n` results, filled by a GPU's
+    /// lanes 0 to `n` of `f`, or empty where none ran them. `f`'s captures follow `n` in `args`.
+    fn run_lanes(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        targets: &[Target],
+        args: &[(Val, Capability)],
+        ret: Option<&Type>,
+        line: usize,
+    ) -> Result<Type, String> {
+        let Some(aty) = ret.map(|t| self.cx.sub(t).into_owned()) else {
+            return internal("a kernel run the checker did not type", line);
+        };
+        let Some(of) = self.cx.resolve(&aty).into_array() else {
+            return internal("a kernel run of no array", line);
+        };
+        let (size, head) = (self.stride(&of, line)?, arr_data_at());
+        self.core_arg(m, b, "runLanes", args, 0, Some(&Type::Int), line)?;
+        let (n, out) = (b.local(ValType::I64), b.local(ValType::I32));
+        b.ins(&Instruction::LocalTee(n))
+            .ins(&Instruction::I64Const(size.into()))
+            .ins(&Instruction::I64Mul)
+            .ins(&Instruction::I64Const(head.into()))
+            .ins(&Instruction::I64Add)
+            .ins(&Instruction::Call(self.cx.rt.malloc))
+            .ins(&Instruction::LocalTee(out))
+            .ins(&Instruction::LocalGet(n))
+            .ins(&Instruction::I64Store(at(arr_cap())));
+        let cx = self.cx;
+        let code = match targets {
+            [Target::Lambda(name, ..) | Target::Fn(name)] => cx.world.body_of(name),
+            _ => None,
+        };
+        let code = code.and_then(|body| {
+            let strict = cx.program.host.strict_float;
+            crate::spirv::called(cx.program, &cx.world, &cx.erased, body, &of, strict).ok()
+        });
+        b.ins(&Instruction::LocalGet(out));
+        let Some(code) = code else {
+            b.ins(&Instruction::I64Const(0))
+                .ins(&Instruction::I64Store(at(arr_len())))
+                .ins(&Instruction::LocalGet(out));
+            return Ok(aty);
+        };
+        // The host's contract ([`crate::spirv`]): the slots, the results, then each array. The
+        // first lane is 0.
+        let captures = &args[1..];
+        let slots = b.alloc(8 * (captures.len() as u32 + 2), 8);
+        let spans = b.alloc(8 * (captures.len() as u32 + 2), 4);
+        let word = |b: &mut Frame, off: u32, v: &dyn Fn(&mut Frame)| {
+            b.slot(off);
+            v(b);
+            b.ins(&Instruction::I32Store(word_at(0)));
+        };
+        let long = |b: &mut Frame, off: u32, v: &dyn Fn(&mut Frame)| {
+            b.slot(off);
+            v(b);
+            b.ins(&Instruction::I64Store(at(0)));
+        };
+        let mut bound = 2;
+        for (i, (v, _)) in (0..).zip(captures) {
+            let t = self.core_ty(v, &Type::Int);
+            let r = self.cx.resolve(&t);
+            if let Some(of) = r.array_of() {
+                let stride = self.stride(of, line)?;
+                self.core_val(m, b, v, &t, line)?;
+                let xs = b.local(ValType::I32);
+                b.ins(&Instruction::LocalSet(xs));
+                long(b, slots + 8 * i, &|b| arr_length(b, xs));
+                word(b, spans + 8 * bound, &|b| arr_data(b, xs));
+                word(b, spans + 8 * bound + 4, &|b| {
+                    arr_length(b, xs);
+                    b.ins(&Instruction::I32WrapI64)
+                        .ins(&Instruction::I32Const(stride as i32))
+                        .ins(&Instruction::I32Mul);
+                });
+                bound += 1;
+                continue;
+            }
+            b.slot(slots + 8 * i);
+            self.core_val(m, b, v, &t, line)?;
+            // A `Bool` or a narrow integer rides an `i32`, which the slot holds.
+            b.ins(&match self.cx.repr(&t, line)?.val() {
+                Some(ValType::I32) => Instruction::I32Store(word_at(0)),
+                Some(ValType::I64) => Instruction::I64Store(at(0)),
+                Some(ValType::F32) => Instruction::F32Store(word_at(0)),
+                _ => return internal("a kernel's capture of no scalar", line),
+            });
+        }
+        let lane = slots + 8 * captures.len() as u32;
+        long(b, lane, &|b| _ = b.ins(&Instruction::I64Const(0)));
+        long(b, lane + 8, &|b| _ = b.ins(&Instruction::LocalGet(n)));
+        word(b, spans, &|b| _ = b.slot(slots));
+        word(b, spans + 4, &|b| {
+            b.ins(&Instruction::I32Const(8 * (captures.len() as i32 + 2)));
+        });
+        word(b, spans + 8, &|b| arr_data(b, out));
+        word(b, spans + 12, &|b| {
+            b.ins(&Instruction::LocalGet(n))
+                .ins(&Instruction::I32WrapI64)
+                .ins(&Instruction::I32Const(size as i32))
+                .ins(&Instruction::I32Mul);
+        });
+        let Some(&host) = self.cx.host.get(GPU_HOST) else {
+            return internal("a kernel run with no host function declared", line);
+        };
+        let len = code.len() as i32;
+        b.hole(m.data(code, 4).0)
+            .ins(&Instruction::I32Const(len))
+            .slot(spans)
+            .ins(&Instruction::I32Const(bound as i32))
+            .ins(&Instruction::LocalGet(n))
+            .ins(&Instruction::I64Const(i64::from(crate::spirv::GROUP) - 1))
+            .ins(&Instruction::I64Add)
+            .ins(&Instruction::I64Const(crate::spirv::GROUP.into()))
+            .ins(&Instruction::I64DivU)
+            .ins(&Instruction::I32WrapI64)
+            .ins(&Instruction::Call(host))
+            .ins(&Instruction::I64ExtendI32U)
+            .ins(&Instruction::LocalGet(n))
+            .ins(&Instruction::I64Mul)
+            .ins(&Instruction::I64Store(at(arr_len())))
+            .ins(&Instruction::LocalGet(out));
+        Ok(aty)
+    }
+
     /// [`Fn_::core_call`] with every argument a value.
     fn core_call_vals(
         &mut self,
@@ -14109,6 +14245,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             Some(Spec::HostWait(_)) => return self.host_wait(m, b, callee, args, line),
             Some(Spec::Tasks) => return self.task_op(m, b, callee, args, hint, line),
             Some(Spec::Blocks) => return self.block_op(m, b, callee, args, ret, hint, line),
+            Some(Spec::Kernels) => return self.run_lanes(m, b, targets, args, ret, line),
             Some(Spec::Joins) => return self.str_join(m, b, args, line),
             // The step of a task the run queue resumes: a call of the root dispatcher.
             Some(Spec::Resumes) => {
@@ -16995,7 +17132,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                                 .is_some_and(|t| matches!(self.cx.repr(t, 0), Ok(Repr::Agg(_)))),
                             // `taskTake` and `blockMoved` of a layout copy it into the
                             // destination.
-                            Some(Spec::Tasks | Spec::Blocks) => ret
+                            Some(Spec::Tasks | Spec::Blocks | Spec::Kernels) => ret
                                 .as_ref()
                                 .is_some_and(|t| matches!(self.cx.repr(t, 0), Ok(Repr::Agg(_)))),
                             // `x.copy()` of a layout: [`Fn_::copy_stack`] builds
@@ -17302,6 +17439,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 | Spec::Joins
                 | Spec::Tasks
                 | Spec::Blocks
+                | Spec::Kernels
                 | Spec::Logs
                 | Spec::Traps,
             ) => true,
@@ -17999,6 +18137,9 @@ mod tests {
         let base = Box::leak(Box::new(Base {
             world: Default::default(),
             erased: Default::default(),
+            program: Box::leak(Box::new(
+                vyrn_frontend::parser::parse_accum(vyrn_frontend::lexer::lex("").unwrap()).0,
+            )),
             types: Box::leak(Box::default()),
             oracle: None,
             sigs: HashMap::new(),

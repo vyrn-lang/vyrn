@@ -216,7 +216,7 @@ pub fn table(program: &Program, world: &World) -> Vec<Verdicts> {
     let erased = erased(program, world);
     let graph = Graph::of(program, world, &tops, Some(&erased));
     let causes = graph.causes();
-    let unfit = graph.judged(program, world, &causes, Rules::Kernel);
+    let unfit = graph.judged(program, world, &causes, Rules::Kernel(None));
     (tops.into_iter())
         .filter_map(|(id, b)| {
             let i = *graph.at.get(&b.id?)?;
@@ -224,6 +224,24 @@ pub fn table(program: &Program, world: &World) -> Vec<Verdicts> {
             Some(Verdicts { id, trap, kernel })
         })
         .collect()
+}
+
+/// The kernel verdict of the lambda `body`, whose captures come before its own
+/// parameters and which answers `returns`: no declaration states a lambda's
+/// result.
+pub fn lambda(
+    program: &Program,
+    world: &World,
+    erased: &Erased,
+    body: &Body,
+    returns: &Type,
+) -> Result<Form, Unfit> {
+    let Some(id) = body.id else {
+        return Err(Unfit::Effects(None));
+    };
+    let graph = Graph::of(program, world, &[(id, body)], Some(erased));
+    let rules = Rules::Kernel(Some((id, returns)));
+    graph.judged(program, world, &graph.causes(), rules)[graph.at[&id]].clone()
 }
 
 /// The frames the root file's functions reach by direct calls and declared
@@ -502,8 +520,9 @@ impl crate::fixpoint::Lattice for Dist {
 /// parameters. An erased call needs no form, so its frames pass as
 /// [`Form::Native`].
 #[derive(Clone, Copy)]
-enum Rules {
-    Kernel,
+enum Rules<'a> {
+    /// With the lambda whose result no declaration states.
+    Kernel(Option<(FnId, &'a Type)>),
     Erased,
 }
 
@@ -516,7 +535,7 @@ impl Graph<'_> {
         program: &Program,
         world: &World,
         causes: &[Option<Cause>],
-        rules: Rules,
+        rules: Rules<'_>,
     ) -> Vec<Result<Form, Unfit>> {
         let edges = self.edges();
         let mut out: Vec<Result<Form, Unfit>> = vec![Ok(Form::Native); self.frames.len()];
@@ -525,11 +544,14 @@ impl Graph<'_> {
             for &i in &comp {
                 let (id, b) = self.frames[i];
                 let own = || match rules {
-                    Rules::Kernel => kernel_form(program, world, id, b),
+                    Rules::Kernel(lambda) => {
+                        let given = lambda.filter(|l| l.0 == id).map(|l| l.1.clone());
+                        kernel_form(world, b, given.or_else(|| result(program, world, id)))
+                    }
                     Rules::Erased => unfit_param(program, world, id).map_or(Ok(Form::Native), Err),
                 };
                 let called = |c: &Call| match rules {
-                    Rules::Kernel => Unfit::Callee(c.0.clone(), c.1),
+                    Rules::Kernel(_) => Unfit::Callee(c.0.clone(), c.1),
                     Rules::Erased => Unfit::Stays(c.0.clone(), c.1),
                 };
                 // The first call into a frame that fails, else every
@@ -547,7 +569,7 @@ impl Graph<'_> {
                     Some(_) if cyclic => Err(Unfit::Recursive),
                     Some(_) => own()
                         .and_then(|f| match rules {
-                            Rules::Kernel => inexact(world, b).map_or(Ok(f), Err),
+                            Rules::Kernel(_) => inexact(world, b).map_or(Ok(f), Err),
                             Rules::Erased => Ok(f),
                         })
                         .and_then(|f| unfit_loop(b).map_or(Ok(f), Err))
@@ -668,7 +690,7 @@ fn line_of(s: &St, b: &Body) -> Option<usize> {
 
 /// The form of the frame `b` of row `id` by its own types, the names in order
 /// and then the result, or the first whose type no kernel holds.
-fn kernel_form(program: &Program, world: &World, id: FnId, b: &Body) -> Result<Form, Unfit> {
+fn kernel_form(world: &World, b: &Body, returns: Option<Type>) -> Result<Form, Unfit> {
     let decls = world.ownership.proto.types();
     let resolve = |t: &Type| vyrn_frontend::types::resolve(t, decls);
     let scalar = |t: &Type| match resolve(t) {
@@ -706,7 +728,7 @@ fn kernel_form(program: &Program, world: &World, id: FnId, b: &Body) -> Result<F
         }
     }
     let said = |t: &Type| b.speech().ty(t).to_string();
-    match result(program, world, id) {
+    match returns {
         Some(t) => match scalar(&t) {
             Ok(f) => Ok(form.join(&f)),
             Err(kind) => Err(Unfit::Type("the result".into(), said(&t), kind)),

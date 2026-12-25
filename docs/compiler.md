@@ -885,13 +885,33 @@ module uses such an integer.
 A module that computes with `Float32` asks for `DenormPreserve`,
 `RoundingModeRTE` and `SignedZeroInfNanPreserve`, and forbids contraction. A
 driver need not offer all three: NVIDIA's 610.88 lacks the first. So a host
-passes the module through `spirv::for_device`, which removes what the device
-lacks, or refuses the device where `--strict-float` marked the module. A
+passes the module through `vyrn_gpu_adapt` (`gpu.c`), which removes what the
+device lacks, or refuses the device where `--strict-float` marked the module. A
 program that computes no `Float32` asks for nothing.
+
+### A kernel called from a program
+
+`std/gpu`'s `gpuFill(n, f)` calls the intrinsic `runLanes(n, f)`, and each `f`
+gives an instance of its own. The emitter writes that function as a module of
+one kernel into the data segment (`spirv::called`). The captures come before the
+lane, as a lambda's lifted function takes them. The program calls the import
+`vyrn_gpu.hostLanes(code, size, spans, count, groups)` with the address and the
+length of each binding. The host answers 1 where a device ran it. On 0, and for
+a function that is no kernel, `runLanes` answers an empty array and `gpuFill`
+computes each element on the CPU.
+
+One host runs them, `vyrn-codegen/src/gpu.c`: `vyrn` links it for `vyrn run`,
+and a native build compiles it into a program that calls a kernel
+(`nativec::Uses`). It opens the machine's Vulkan loader at run time, so neither
+needs a Vulkan SDK or a GPU. A device it cannot use, a module it may not run
+there and a failure at any step are each an answer of 0. It keeps up to 64
+kernels ready, by their bytes. A worker of `std/par`, a generator and the
+browser shim answer 0.
 
 `vyrn-cli/tests/spirv.rs` runs each kernel of
 `tests/spirv/kernels.vyrn` on every Vulkan device of the machine and compares
-each result with `vyrn run`; CI runs it on Mesa's `lavapipe`
+each result with `vyrn run`, and runs the programs of `tests/gpu` with a GPU and
+without, under `vyrn run` and as native programs; CI runs it on Mesa's `lavapipe`
 (`scripts/ci/spirv.sh`).
 
 ## Where the module runs

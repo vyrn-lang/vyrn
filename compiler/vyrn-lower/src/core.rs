@@ -9733,7 +9733,7 @@ impl<'a> Builder<'a> {
             _ => None,
         };
         let bound = match (kind, &method) {
-            (Callee::Fn(_), _) => self.targets_of(name, args),
+            (Callee::Fn(_) | Callee::Builtin, _) => self.targets_of(name, args),
             (Callee::Method, Some((_, f, _))) => self.targets_of(f, args),
             _ => Vec::new(),
         };
@@ -10033,7 +10033,8 @@ impl<'a> Builder<'a> {
     /// callee takes no function. A parameter is `fn`-typed as written; one of
     /// an alias type takes a stored value.
     fn targets_of(&self, name: &str, args: &[Expr]) -> Vec<Option<Target>> {
-        let Some((_, f)) = self.declared(name) else {
+        let row = || (self.program.intrinsics().iter()).find(|f| f.name == name);
+        let Some(f) = self.declared(name).map(|(_, f)| f).or_else(row) else {
             return Vec::new();
         };
         if !f.params.iter().any(|p| matches!(p.ty, Type::Fn(..))) {

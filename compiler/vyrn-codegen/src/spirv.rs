@@ -11,18 +11,18 @@
 //! - binding 1, the results, laid out as `Array` of the result type.
 //! - binding 2 and up, each `read` array's elements, in parameter order.
 //!
-//! A group is [`GROUP`] lanes, and a lane past the number of lanes stores nothing.
+//! A group is [`GROUP`] lanes, a row of a dispatch is [`ROW`] groups, and a lane past the number of lanes stores nothing.
 //!
 //! The values are the ones `direct` computes, bit for bit: an integer narrower than 32 bits rides
 //! a 32-bit one and is renormalized after each operator that can leave its range. Each type is
 //! declared with its sign, which SPIR-V leaves to the operator: naga takes the sign of a shift
 //! and of a widening from the type. No row here traps, because a kernel is trap-free.
 //!
-//! `Float32` is the device's own. A module that computes with it asks for each [`FloatControls`]
-//! and no contraction, under which the operations a kernel may run round as the CPU's do; only
+//! `Float32` is the device's own. A module that computes with it asks for each of the
+//! [`FLOAT_CONTROLS`] and no contraction, under which the operations a kernel may run round as the CPU's do; only
 //! the payload of a NaN is open. A driver need not offer the controls, so a host passes the
-//! module through [`for_device`], which drops the ones the device lacks, or refuses the device
-//! where the module was built strict.
+//! module through `gpu.c`'s `vyrn_gpu_adapt`, which drops the ones the device lacks, or refuses
+//! the device where the module was built strict.
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -46,85 +46,33 @@ pub struct Module {
     pub refused: Vec<(String, String)>,
 }
 
-/// What a device promises of `Float32`: `VkPhysicalDeviceVulkan12Properties`'
-/// `shaderDenormPreserveFloat32`, `shaderRoundingModeRTEFloat32` and
-/// `shaderSignedZeroInfNanPreserveFloat32`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct FloatControls {
-    pub subnormals: bool,
-    pub round_to_even: bool,
-    pub signed_zero_inf_nan: bool,
-}
-
-impl FloatControls {
-    /// Each control's capability and execution mode, and whether the device offers it.
-    fn rows(self) -> [(u32, u32, bool); 3] {
-        [
-            (
-                spv::DENORM_PRESERVE,
-                spv::MODE_DENORM_PRESERVE,
-                self.subnormals,
-            ),
-            (
-                spv::ROUND_TO_EVEN,
-                spv::MODE_ROUND_TO_EVEN,
-                self.round_to_even,
-            ),
-            (
-                spv::SIGNED_ZERO_INF_NAN,
-                spv::MODE_SIGNED_ZERO_INF_NAN,
-                self.signed_zero_inf_nan,
-            ),
-        ]
-    }
-}
+/// Each float control a module that computes with `Float32` asks for: its capability and its
+/// execution mode.
+const FLOAT_CONTROLS: [(u32, u32); 3] = [
+    (spv::DENORM_PRESERVE, spv::MODE_DENORM_PRESERVE),
+    (spv::ROUND_TO_EVEN, spv::MODE_ROUND_TO_EVEN),
+    (spv::SIGNED_ZERO_INF_NAN, spv::MODE_SIGNED_ZERO_INF_NAN),
+];
 
 /// What a strict module names in its `OpModuleProcessed`.
 const STRICT: &str = "strict-float";
 
-/// The words of a module of [`compile`] as a device that offers `offers` takes them: without the
-/// float controls it lacks. `None` where the module is strict and the device lacks one it asks
-/// for, or where `module` is not SPIR-V.
-pub fn for_device(module: &[u32], offers: FloatControls) -> Option<Vec<u32>> {
-    let lacks = |at: usize, v: u32| offers.rows().iter().any(|r| !r.2 && [r.0, r.1][at] == v);
-    let head = module.get(..5).filter(|h| h[0] == spv::MAGIC)?;
-    let (mut out, mut rest) = (head.to_vec(), &module[5..]);
-    let (mut strict, mut dropped) = (false, false);
-    while let Some(&first) = rest.first() {
-        let ins = rest.get(..(first >> 16).max(1) as usize)?;
-        rest = &rest[ins.len()..];
-        let drop = match (first as u16, ins) {
-            (spv::CAPABILITY, [_, c]) => lacks(0, *c),
-            (spv::EXECUTION_MODE, [_, _, mode, ..]) => lacks(1, *mode),
-            // Without a control, the extension adds nothing.
-            (spv::EXTENSION, [_, name @ ..]) => {
-                offers == FloatControls::default() && name == text(spv::FLOAT_CONTROLS_EXTENSION)
-            }
-            _ => false,
-        };
-        strict |= first as u16 == spv::MODULE_PROCESSED && ins[1..] == text(STRICT);
-        dropped |= drop;
-        if !drop {
-            out.extend_from_slice(ins);
-        }
-    }
-    (!(strict && dropped)).then_some(out)
-}
+/// The entry point of a module [`called`] writes.
+const ENTRY: &str = "main";
+
+/// The groups in one row of a dispatch: the most every device allows.
+pub const ROW: u32 = 65535;
 
 /// Returns the module of `program`'s root kernels. A `strict` one runs only on a device that
-/// promises the CPU's `Float32` results ([`for_device`]).
+/// promises the CPU's `Float32` results.
 pub fn compile(program: &Program, world: &World, strict: bool) -> Result<Module, String> {
     crate::check_instantiations(world)?;
     let kernels: Vec<FnId> = (verdict::table(program, world).into_iter())
         .filter(|v| v.kernel.is_ok())
         .map(|v| v.id)
         .collect();
-    let mut m = Emitter {
-        program,
-        world,
-        erased: verdict::erased(program, world),
-        out: Sections::default(),
-    };
+    let erased = verdict::erased(program, world);
+    let mut m = Emitter::new(program, world, &erased);
     let (mut entries, mut refused) = (Vec::new(), Vec::new());
     for (source, body) in vyrn_lower::insight::root_frames(program, world) {
         if body.name.contains("@lambda") || !kernels.contains(&source) {
@@ -138,7 +86,7 @@ pub fn compile(program: &Program, world: &World, strict: bool) -> Result<Module,
         let name = f.name.to_string();
         // A refused kernel leaves nothing behind.
         let before = m.out.clone();
-        let entered = match m.precondition(f, body) {
+        let entered = match m.precondition(Some(f), body) {
             Some(why) => Err(why),
             None => m.entry(&name, body),
         };
@@ -155,6 +103,29 @@ pub fn compile(program: &Program, world: &World, strict: bool) -> Result<Module,
         entries,
         refused,
     })
+}
+
+/// Returns the module of one kernel, `body`, a function the program hands to `std/gpu` or a
+/// lambda whose captures come before the lane. It answers `returns`, and its entry point is
+/// [`ENTRY`]. Each capture is a value the program holds, so its type's `where` clause holds.
+pub fn called(
+    program: &Program,
+    world: &World,
+    erased: &Erased,
+    body: &Body,
+    returns: &Type,
+    strict: bool,
+) -> Result<Vec<u8>, String> {
+    verdict::lambda(program, world, erased, body, returns).map_err(|why| why.text(true))?;
+    let mut m = Emitter::new(program, world, erased);
+    m.returns = body.id.map(|id| (id, returns));
+    let declared =
+        (body.id.and_then(|id| program.functions.get(id.index()))).filter(|f| f.name == *body.name);
+    if let Some(why) = m.precondition(declared, body) {
+        return Err(why);
+    }
+    m.entry(ENTRY, body)?;
+    Ok(m.out.bytes(strict))
 }
 
 /// The SPIR-V numbers this module writes, from the specification's tables.
@@ -372,7 +343,7 @@ impl Sections {
 
     fn bytes(mut self, strict: bool) -> Vec<u8> {
         if self.floats {
-            for (capability, mode, _) in FloatControls::default().rows() {
+            for (capability, mode) in FLOAT_CONTROLS {
                 self.capabilities.insert(capability);
                 for main in &self.mains {
                     put(&mut self.modes, spv::EXECUTION_MODE, &[*main, mode, 32]);
@@ -573,7 +544,9 @@ enum Held {
 struct Emitter<'p> {
     program: &'p Program,
     world: &'p World,
-    erased: Erased,
+    erased: &'p Erased,
+    /// The lambda and its result, which no declaration states.
+    returns: Option<(FnId, &'p Type)>,
     out: Sections,
 }
 
@@ -598,14 +571,27 @@ impl<'p> Emitter<'p> {
 
     fn result(&self, body: &Body) -> Result<Scalar, String> {
         let id = body.id.ok_or("a frame with no row")?;
+        if let Some((_, ty)) = self.returns.filter(|r| r.0 == id) {
+            return self.scalar(ty);
+        }
         let ty = verdict::result(self.program, self.world, id).ok_or("a result with no type")?;
         self.scalar(&ty)
     }
 
+    fn new(program: &'p Program, world: &'p World, erased: &'p Erased) -> Self {
+        Emitter {
+            program,
+            world,
+            erased,
+            returns: None,
+            out: Sections::default(),
+        }
+    }
+
     /// What `body` assumes of its arguments, which a caller proves or a check row at the call
     /// holds. A host does neither, so an index the assumption proves would leave its buffer.
-    fn precondition(&self, f: &Function, body: &Body) -> Option<String> {
-        for (p, n) in f.params.iter().zip(&body.params) {
+    fn precondition(&self, f: Option<&Function>, body: &Body) -> Option<String> {
+        for (p, n) in f.iter().flat_map(|f| &f.params).zip(&body.params) {
             if p.clause.is_some() {
                 let name = &p.name;
                 return Some(format!(
@@ -683,8 +669,12 @@ impl<'p> Emitter<'p> {
         let int = f.m.out.held(Scalar::Int(INDEX));
         let input = f.m.out.lane();
         let vector = f.m.out.ty(spv::TYPE_VECTOR, &[int, 3]);
-        let at = f.value(spv::LOAD, vector, &[input]);
-        let at = f.value(spv::COMPOSITE_EXTRACT, int, &[at, 0]);
+        let id = f.value(spv::LOAD, vector, &[input]);
+        let x = f.value(spv::COMPOSITE_EXTRACT, int, &[id, 0]);
+        let row = f.value(spv::COMPOSITE_EXTRACT, int, &[id, 1]);
+        let per = f.m.out.constant(spv::CONSTANT, int, &[ROW * GROUP]);
+        let before = f.value(spv::I_MUL, int, &[row, per]);
+        let at = f.value(spv::I_ADD, int, &[before, x]);
         let lanes = f.slot(slots, count, Scalar::Int(INDEX));
         let bool = f.m.out.held(Scalar::Bool);
         let runs = f.value(spv::U_LESS, bool, &[at, lanes]);
@@ -940,12 +930,14 @@ impl<'m, 'p> Frame<'m, 'p> {
         Ok((id, s))
     }
 
-    /// The type of `v`; a literal number has none of its own.
+    /// The type of `v`; a literal integer has none of its own.
     fn type_of(&self, v: &Val) -> Result<Option<Scalar>, String> {
         match v {
             Val::Name(n) => (self.m.scalar(&self.body()?.0.names[n.index()].ty)).map(Some),
             Val::Lit(Lit::Bool(_)) => Ok(Some(Scalar::Bool)),
-            Val::Lit(Lit::Int(_) | Lit::Byte(_) | Lit::Float(_)) => Ok(None),
+            // No kernel holds a `Float64`.
+            Val::Lit(Lit::Float(_)) => Ok(Some(Scalar::Float32)),
+            Val::Lit(Lit::Int(_) | Lit::Byte(_)) => Ok(None),
             Val::Lit(_) => Err("a literal no kernel holds".into()),
         }
     }
@@ -1318,5 +1310,32 @@ impl<'m, 'p> Frame<'m, 'p> {
             self.ins(spv::UNREACHABLE, &[]);
         }
         goes
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The host's C states each number a module is written by a second time.
+    #[test]
+    fn the_host_reads_the_numbers_a_module_is_written_by() {
+        let stated = |name: &str| {
+            (include_str!("gpu.h").lines())
+                .find_map(|l| {
+                    l.strip_prefix("#define ")?
+                        .strip_prefix(name)?
+                        .strip_prefix(' ')
+                })
+                .unwrap_or_else(|| panic!("gpu.h defines no `{name}`"))
+        };
+        assert_eq!(stated("VYRN_ENTRY"), format!("{ENTRY:?}"));
+        assert_eq!(stated("VYRN_STRICT"), format!("{STRICT:?}"));
+        assert_eq!(stated("VYRN_ROW"), format!("{ROW}u"));
+        let controls = ["VYRN_DENORM_PRESERVE", "VYRN_ROUND_RTE", "VYRN_SIGNED_ZERO"];
+        for (name, (capability, mode)) in controls.iter().zip(FLOAT_CONTROLS) {
+            assert_eq!(stated(name), capability.to_string(), "{name}");
+            assert_eq!(stated(&format!("{name}_MODE")), mode.to_string(), "{name}");
+        }
     }
 }

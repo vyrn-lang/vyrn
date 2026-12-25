@@ -1,0 +1,36 @@
+/// Fills arrays on the machine's GPU, with the results the CPU gives.
+
+import { panic } from "std/assert"
+
+// The compiler writes `f` as a SPIR-V kernel where it is one, a function of
+// integers, `Float32`, `Bool` and `read` arrays of them that cannot trap, and
+// the host runs a lane of it per element (`gpu.c`). Where the machine has no
+// GPU, or the GPU fails, the loop below computes the same array.
+
+/// Runs the module of `size` bytes at `code` in `groups` groups over `count`
+/// spans, address and length each: 1, or 0 where no GPU ran it.
+intrinsic fn hostLanes(code: Int32, size: Int32, spans: Int32, count: Int32, groups: Int32) -> Int32
+
+/// `f(0)` to `f(n - 1)`, computed by a GPU, or an empty array with room for
+/// them. `n` is above 0.
+intrinsic fn runLanes<R>(n: Int64, f: fn(Int64) -> R) -> Array<R> effects alloc
+
+/// The most elements one run computes: what a memory of 4 GiB could hold.
+let MOST = 4294967295
+
+/// `f` of each index from 0 up to `n`, in order.
+export fn gpuFill<R>(n: Int64, f: fn(Int64) -> R) -> Array<R> {
+    if n > MOST {
+        panic("more elements than memory holds")
+    }
+    if n < 1 {
+        return []
+    }
+    let mut out = runLanes(n, f)
+    let mut i = out.length
+    while i < n {
+        out.push(f(i))
+        i = i + 1
+    }
+    return out
+}
