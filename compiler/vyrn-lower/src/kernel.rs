@@ -1734,25 +1734,11 @@ impl<'b> Kernel<'b> {
             (Mode::Place, End::Arm(site, arm)) => {
                 Some((Exit::Block, site, MissingKind::ArmBinder { arm }))
             }
-            // An exit row is keyed by the exit alone, so an exit inside an arm
-            // would also fire on a sibling arm that took the name
-            // (`std/html.vyrn` `keyed`). Such a name goes to an arm-keyed
-            // table: the binder's row, or the Rule N edge.
-            //
-            // The edge table names a row by its spelling and releases it
-            // whole, so a minted temporary (`std/hash.vyrn` `sha1Hex`) or a
-            // name with holes (`graphql.vyrn` `gqlResolve`) takes the exit row
-            // instead, as [`Kernel::equalize`] rules one level down.
+            // Each arm's return is an exit of its own (`Builder::return_through`),
+            // so a row reaches no sibling arm. An arm's binder has the arm's row.
             (Mode::Place, End::Exit(exit, site)) => Some(match self.arms.last() {
                 Some((s, arm, binds)) if *s != NodeId::NONE && binds.contains(&n) => {
                     (Exit::Block, *s, MissingKind::ArmBinder { arm: *arm })
-                }
-                Some((s, arm, _))
-                    if *s != NodeId::NONE
-                        && !self.body.names[n.index()].source.starts_with('@')
-                        && self.body.names[n.index()].holes.is_empty() =>
-                {
-                    (exit, *s, MissingKind::Edge { edge: *arm })
                 }
                 _ => (exit, site, MissingKind::Exit),
             }),
@@ -2449,9 +2435,9 @@ impl<'b> Kernel<'b> {
                     },
                 };
             }
-            St::Return { line, site, .. } => {
+            St::Return { line, stmt, .. } => {
                 self.here = *line;
-                self.stmt = *site;
+                self.stmt = *stmt;
                 self.by = By::Return;
                 self.takes.set(Taker::Stores);
             }

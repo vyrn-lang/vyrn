@@ -822,7 +822,7 @@ fn check_accum_inner(
                 let names = |t: &Type| mentions_param(t, |n| n == name.as_str());
                 let by_member =
                     (p.methods.iter()).any(|m| names(&m.ret) || m.params.iter().any(names));
-                if !imp.assoc.contains(name) && !by_member {
+                if !imp.assoc.iter().any(|(a, _)| a == name) && !by_member {
                     out.push(cerr_at!(
                         imp.line,
                         imp.head_span(),
@@ -874,7 +874,7 @@ fn check_accum_inner(
                     ));
                 }
             }
-            for name in &imp.assoc {
+            for (name, _) in &imp.assoc {
                 if !declared.contains(name) {
                     out.push(cerr_at!(
                         imp.line,
@@ -911,12 +911,29 @@ fn check_accum_inner(
                     }
                 },
             };
-            // A position naming an associated type is not compared: the impl's
-            // methods hold the substituted binding, and `ImplBlock::assoc`
-            // keeps only the names, so nothing here can prove them equal.
-            let opaque = |t: &Type| mentions_param(t, |n| p.assoc.iter().any(|a| a == n));
+            // What the impl fixes each associated type to: the type it binds,
+            // else the type its first position naming one holds. Every later
+            // position is held to it.
+            let mut fixed: HashMap<String, Bound> = (imp.assoc.iter())
+                .filter(|(a, _)| p.assoc.contains(a))
+                .map(|(a, t)| (a.clone(), Bound::Type(t.clone())))
+                .collect();
             let refused_ctor = p.is_ctor() && ctor.is_none();
             for sig in p.methods.iter().filter(|_| !refused_ctor) {
+                let own = if sig.result_cap.is_some() {
+                    &imp.places
+                } else {
+                    &imp.methods
+                };
+                let provided = own.iter().find(|m| m.name == sig.name);
+                if let Some(f) = provided.filter(|_| fixed.len() < p.assoc.len()) {
+                    let got = self_split(f).1.iter().map(|p| &p.ty);
+                    let positions = std::iter::zip(&sig.params, got);
+                    for (w, g) in positions.chain([(&sig.ret, &f.ret)]) {
+                        crate::types::solve_param(w, g, &mut fixed);
+                    }
+                    fixed.retain(|n, _| p.assoc.contains(n));
+                }
                 let want = || {
                     let recv = sig.recv.as_ref().map(|r| (r.cap, r.ty.clone()));
                     render_method_sig(&sig.name, recv, &sig.params, &sig.param_caps, &sig.ret)
@@ -930,14 +947,15 @@ fn check_accum_inner(
                     let own: Vec<&TypeParam> = (f.type_params.iter().skip(imp.type_params.len()))
                         .filter(|tp| !tp.name.contains('.'))
                         .collect();
-                    let mut subst: HashMap<String, Bound> = (sig.type_params.iter().zip(&own))
-                        .map(|(w, g)| (w.name.clone(), g.bound()))
-                        .collect();
+                    let mut subst = std::borrow::Cow::Borrowed(&fixed);
+                    for (w, g) in sig.type_params.iter().zip(&own) {
+                        subst.to_mut().insert(w.name.clone(), g.bound());
+                    }
                     if let Some(c) = &ctor {
-                        subst.insert(SELF.to_string(), Bound::Ctor(c.clone()));
+                        (subst.to_mut()).insert(SELF.to_string(), Bound::Ctor(c.clone()));
                     }
                     let sub = |t: &Type| {
-                        crate::types::with_self(crate::types::substitute(t, &subst), &imp.ty)
+                        crate::types::with_self(crate::types::substitute(t, &*subst), &imp.ty)
                     };
                     let recv = (sig.recv.as_ref()).map(|r| (r.cap, r.ty.as_ref().map(sub)));
                     let params: Vec<Type> = sig.params.iter().map(sub).collect();
@@ -963,8 +981,8 @@ fn check_accum_inner(
                     arity
                         && recv_agrees
                         && got.len() == params.len()
-                        && (ret == f.ret || opaque(&sig.ret))
-                        && std::iter::zip(got, &params).all(|(g, w)| *w == g.ty || opaque(w))
+                        && ret == f.ret
+                        && std::iter::zip(got, &params).all(|(g, w)| *w == g.ty)
                 };
                 // A generic body is judged per instance, so an impl may demand
                 // less than its protocol. A projection's receiver capability is
@@ -983,20 +1001,7 @@ fn check_accum_inner(
                     let got: Vec<Type> = rest.iter().map(|p| p.ty.clone()).collect();
                     let got_caps: Vec<Capability> = rest.iter().map(|p| p.capability).collect();
                     let (_, recv, params, ret) = bound(f);
-                    let opened = |w: &Type, b: Type, g: Option<&Type>| match g {
-                        Some(g) if opaque(w) => g.clone(),
-                        _ => b,
-                    };
-                    let params: Vec<Type> = (sig.params.iter().zip(params).enumerate())
-                        .map(|(i, (w, b))| opened(w, b, got.get(i)))
-                        .collect();
-                    let want = render_method_sig(
-                        &sig.name,
-                        recv,
-                        &params,
-                        &sig.param_caps,
-                        &opened(&sig.ret, ret, Some(&f.ret)),
-                    );
+                    let want = render_method_sig(&sig.name, recv, &params, &sig.param_caps, &ret);
                     let own = own.map(|p| (p.capability, ctor.as_ref().map(|_| p.ty.clone())));
                     (
                         render_method_sig(&f.name, own, &got, &got_caps, &f.ret),
@@ -1004,7 +1009,7 @@ fn check_accum_inner(
                     )
                 };
                 if sig.result_cap.is_some() {
-                    let Some(f) = imp.places.iter().find(|m| m.name == sig.name) else {
+                    let Some(f) = provided else {
                         out.push(cerr_at!(
                             imp.line,
                             imp.head_span(),
@@ -1029,7 +1034,7 @@ fn check_accum_inner(
                     }
                     continue;
                 }
-                let Some(f) = imp.methods.iter().find(|m| m.name == sig.name) else {
+                let Some(f) = provided else {
                     out.push(cerr_at!(
                         imp.line,
                         imp.head_span(),
