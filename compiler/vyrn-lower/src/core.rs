@@ -3028,7 +3028,11 @@ impl<'a> Builder<'a> {
                     site: NodeId::NONE,
                     line,
                 });
-                r
+                // The arms store into a join, which a reader binds as it does
+                // an `if`'s.
+                let joined = self.temp(to.clone(), line);
+                out.push(St::Let(joined, Rhs::Val(Val::Name(r))));
+                joined
             }
             _ => {
                 let Some(name) = decl_name(&from) else {
