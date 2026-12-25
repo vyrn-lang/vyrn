@@ -280,35 +280,38 @@ impl ModuleResolver for RecordingResolver<'_> {
 
 /// Normalizes a slash-separated path lexically: resolves `.` and `..` and
 /// collapses duplicate separators.
+///
+/// A load asks for many paths, so the answer is the one allocation.
 pub fn normalize(path: &str) -> String {
-    let slashed = path.replace('\\', "/");
+    let sep = |c: char| c == '/' || c == '\\';
     // A verbatim path (`\\?\D:\..`, which `canonicalize` gives on Windows)
     // names the same file as the path after its prefix.
-    let slashed = match slashed.strip_prefix("//?/") {
-        Some(rest) => rest.to_string(),
-        None => slashed,
+    let path = match path.as_bytes() {
+        [b'/' | b'\\', b'/' | b'\\', b'?', b'/' | b'\\', ..] => &path[4..],
+        _ => path,
     };
-    let mut out: Vec<&str> = Vec::new();
-    for seg in slashed.split('/') {
+    let mut out = String::with_capacity(path.len() + 1);
+    // An absolute path stays one ("N:/..", "/..").
+    if path.starts_with(sep) {
+        out.push('/');
+    }
+    let root = out.len();
+    for seg in path.split(sep) {
+        let last = out[root..].rfind('/').map_or(root, |i| root + i + 1);
         match seg {
             "" | "." => {}
-            ".." => {
-                if out.last().is_some_and(|s| *s != "..") {
-                    out.pop();
-                } else {
-                    out.push("..");
-                }
+            ".." if out.len() > root && &out[last..] != ".." => {
+                out.truncate(last.saturating_sub(1).max(root));
             }
-            s => out.push(s),
+            seg => {
+                if out.len() > root {
+                    out.push('/');
+                }
+                out.push_str(seg);
+            }
         }
     }
-    let joined = out.join("/");
-    // Preserve absolute paths / drive letters ("N:/..", "/..").
-    if slashed.starts_with('/') && !joined.starts_with('/') {
-        format!("/{joined}")
-    } else {
-        joined
-    }
+    out
 }
 
 /// Returns the import specifier for the module at resolved key `key`, written
@@ -10927,6 +10930,21 @@ fn rename_decls_in_module(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_path_normalizes_lexically() {
+        for (path, want) in [
+            ("a/./b//c", "a/b/c"),
+            ("a/b/../../c", "c"),
+            ("a/../../b", "../b"),
+            ("/a/../..", "/.."),
+            ("N:\\x\\..\\y", "N:/y"),
+            ("//?/D:/x/", "D:/x"),
+            ("", ""),
+        ] {
+            assert_eq!(normalize(path), want, "{path}");
+        }
+    }
 
     // Tests of this module's internals only. A test that runs a linked program
     // needs the driver's engine, and a dev-dependency on `vyrn-cli` would build a
