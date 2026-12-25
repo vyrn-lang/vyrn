@@ -3905,12 +3905,12 @@ impl Arrays<'_> {
                 .map(|(l, r)| Ex::Op(Calc::Sub, vec![l, r]))
                 .ok_or("a measure outside the fragment")?;
             return Ok(Stmt::Block(vec![
-                Stmt::Check(polys, rule, Some(row)),
+                Stmt::Check(polys, rule, self.sited(row)),
                 Stmt::Set(x, at),
             ]));
         }
         polys.push(Poly::var(x, 1).plus(&m, -1).shift(-1));
-        Ok(Stmt::Check(polys, rule, Some(row)))
+        Ok(Stmt::Check(polys, rule, self.sited(row)))
     }
 
     fn array(&self, n: Name) -> bool {
@@ -5616,6 +5616,13 @@ impl Arrays<'_> {
         Ok(out)
     }
 
+    /// The row a check names, which only a `proof` block's refusal reads. A
+    /// contract's model leaves it out, so that two branches that run the same
+    /// checks are the same rows ([`sliced`]).
+    fn sited(&self, row: Site) -> Option<Site> {
+        self.contract.is_none().then_some(row)
+    }
+
     /// What the declared result clause of the callee of row `s`, a direct
     /// call, states after it, over the call's result and arguments
     /// ([`Body::ensured`]), and the sets that keep what it reads as `old(..)`,
@@ -6754,7 +6761,7 @@ impl Arrays<'_> {
                 } if or.is_empty() => {
                     let polys = clause_polys(atoms, products, self.slots)
                         .ok_or("a clause outside the fragment")?;
-                    Stmt::Check(self.view_lengths(polys)?, c.rule, Some(c.site))
+                    Stmt::Check(self.view_lengths(polys)?, c.rule, self.sited(c.site))
                 }
                 Guard::Index(p, i) => {
                     let len = match self.inner_len(p) {
@@ -6772,14 +6779,14 @@ impl Arrays<'_> {
                     Stmt::Check(
                         vec![i.clone(), len.plus(&i, -1).shift(-1)],
                         c.rule,
-                        Some(c.site),
+                        self.sited(c.site),
                     )
                 }
                 Guard::NonZero(Val::Lit(Lit::Int(k))) if *k != 0 => {
-                    Stmt::Check(vec![], c.rule, Some(c.site))
+                    Stmt::Check(vec![], c.rule, self.sited(c.site))
                 }
                 Guard::NoOverflow(_, Val::Lit(Lit::Int(k)), _) if *k != -1 => {
-                    Stmt::Check(vec![], c.rule, Some(c.site))
+                    Stmt::Check(vec![], c.rule, self.sited(c.site))
                 }
                 _ => return Err("a check other than a clause or an index"),
             },
