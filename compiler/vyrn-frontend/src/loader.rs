@@ -6778,10 +6778,27 @@ fn resolve_aliases(
 
     // The linked spelling of each renamed variant, the only names a pattern
     // follows (see [`Renamer::arms`]).
-    let arms: HashSet<&str> = (injected_variants.values())
+    let mut arms: HashSet<&str> = (injected_variants.values())
         .flat_map(|by_enum| by_enum.values().flat_map(HashMap::values))
         .map(String::as_str)
         .collect();
+    // A record is a case of any union that lists it, so a pattern follows its
+    // rename too, unless an enum has a variant of that name.
+    for m in modules.iter() {
+        let Some(map) = foreign_renames.get(&m.key) else {
+            continue;
+        };
+        let records = (m.program.type_decls.iter()).filter(|d| matches!(d.base, Type::Record(_)));
+        for (name, linked) in records.filter_map(|d| map.get_key_value(&d.name)) {
+            let of = |d: &TypeDecl| {
+                crate::types::declared_variants(d)
+                    .is_some_and(|vs| vs.iter().any(|v| v.name == *name))
+            };
+            if !modules.iter().any(|m| m.program.type_decls.iter().any(of)) {
+                arms.insert(linked);
+            }
+        }
+    }
 
     // Pass 3: apply the foreign-decl renames to the definition and its module's
     // references. The module's own namespace bindings keep its `ns.member(..)`
@@ -9850,8 +9867,8 @@ struct Renamer<'a> {
     /// `V(..)` with one of these constructs the module's own enum and is not a
     /// reference to a same-spelled global or protocol.
     variants: &'a HashSet<String>,
-    /// The linked spellings that name a variant. A pattern names a variant and
-    /// never the type of its name, so it follows only a rename to one of these;
+    /// The linked spellings that name a variant or a union's member. A pattern
+    /// never names any other type, so it follows only a rename to one of these;
     /// `None` where the map holds no type a pattern could spell.
     arms: Option<&'a HashSet<&'a str>>,
 }
