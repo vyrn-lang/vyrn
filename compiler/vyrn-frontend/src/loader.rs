@@ -6266,7 +6266,16 @@ fn resolve_aliases(
     root_key: &str,
     opts: &LoadOptions,
     homes: &BTreeMap<&'static str, String>,
+    theorem_imports: &[crate::ast::TheoremImport],
 ) -> Spellings {
+    // By module key, the theorems its imports bind.
+    let mut theorems: HashMap<String, HashSet<String>> = HashMap::new();
+    for i in theorem_imports {
+        let into = i.into.as_deref().unwrap_or(root_key).to_string();
+        theorems.entry(into).or_default().insert(i.local.clone());
+    }
+    let no_theorems = HashSet::new();
+    let theorems = |key: &str| theorems.get(key).unwrap_or(&no_theorems);
     // Top-level decl names per module.
     let mut module_decls: HashMap<&str, HashSet<&str>> = HashMap::new();
     let (no_names, no_exports) = (HashSet::new(), HashSet::new());
@@ -6493,7 +6502,7 @@ fn resolve_aliases(
                     let orig = &n.original;
                     if !mine.contains(orig.as_str())
                         && !bare_imported.contains(orig.as_str())
-                        && refs.contains(orig)
+                        && (refs.contains(orig) || proofs_name(&m.program, orig))
                         // An argument-bearing call to a protocol method name may
                         // be `widget.render()`, which dispatches to impls before
                         // any free function, so it is not a direct use.
@@ -6794,7 +6803,7 @@ fn resolve_aliases(
             continue;
         };
         let ns_names = guarded(i, &tm.key);
-        rename_decls_in_module(&mut tm.program, map, &ns_names, &arms);
+        rename_decls_in_module(&mut tm.program, map, &ns_names, &arms, theorems(&tm.key));
     }
 
     // Pass 3b: the injected module's enum variant names in the declarations.
@@ -6833,7 +6842,14 @@ fn resolve_aliases(
             // [`Renamer::variants`]): an alias local or injected spelling that
             // collides with one must not fold the constructor sites.
             let variants = own_variant_names(&m.program);
-            rewrite_module_refs(&mut m.program, map, &ns_names, &variants, Some(&arms));
+            let rn = &mut Renamer {
+                map,
+                ns: &ns_names,
+                variants: &variants,
+                arms: Some(&arms),
+                theorems: theorems(&m.key),
+            };
+            rewrite_module_refs(&mut m.program, rn);
         }
         for (imp, target) in m.program.imports.iter_mut().zip(&m.import_targets) {
             for n in &mut imp.names {
@@ -6885,6 +6901,7 @@ fn resolve_aliases(
             statics: &statics,
             types,
             type_calls: HashSet::new(),
+            theorems: theorems(&m.key),
             module_key: m.key.clone(),
             root_key: root_key.to_string(),
             opts,
@@ -6969,24 +6986,26 @@ fn type_heads_of(
         )
         .filter_map(|f| f.body.written())
         .chain(p.tests.iter().chain(&p.benches).map(|t| &t.body));
-    for b in bodies {
-        crate::ast::each_expr(b, &mut |e| {
-            if let Expr::Call {
-                form: CallForm::Method,
-                args,
-                ..
-            } = e
-            {
-                if let Some(Expr::Var { name: t, .. }) = args.first() {
-                    if !out.contains_key(t) {
-                        if let Some(k) = home(t) {
-                            out.insert(t.clone(), k);
-                        }
+    let mut head = |e: &Expr| {
+        if let Expr::Call {
+            form: CallForm::Method,
+            args,
+            ..
+        } = e
+        {
+            if let Some(Expr::Var { name: t, .. }) = args.first() {
+                if !out.contains_key(t) {
+                    if let Some(k) = home(t) {
+                        out.insert(t.clone(), k);
                     }
                 }
             }
-            true
-        });
+        }
+        true
+    };
+    bodies.for_each(|b| crate::ast::each_expr(b, &mut head));
+    for e in crate::movecheck::proof_exprs(p) {
+        crate::ast::each_expr_in(e, &mut head);
     }
     out
 }
@@ -7145,6 +7164,9 @@ struct NsResolver<'a> {
     types: HashMap<String, String>,
     /// The linked names the `T.f(..)` calls resolved to ([`Module::type_calls`]).
     type_calls: HashSet<String>,
+    /// The theorems the module's imports bind, `ns.name` among them, which a
+    /// tactic cites as written ([`Program::theorem_imports`]).
+    theorems: &'a HashSet<String>,
     module_key: String,
     root_key: String,
     opts: &'a LoadOptions,
@@ -7189,6 +7211,11 @@ impl NsResolver<'_> {
     }
 
     fn resolve_program(&mut self, p: &mut Program) {
+        // `T.f(..)` in a theorem may be a law `T`'s impl proves, which no
+        // module declares: the logic reads it as written.
+        let types = std::mem::take(&mut self.types);
+        theorems_mut(p, self.theorems, self);
+        self.types = types;
         for f in &mut p.functions {
             let mut locals: HashSet<String> =
                 f.params.iter().map(|pm| pm.name.to_string()).collect();
@@ -7256,17 +7283,24 @@ impl NsResolver<'_> {
         }
         self.rewrite_type(&mut f.ret);
         for bounds in f.type_bounds.values_mut() {
-            for b in bounds.iter_mut() {
-                // A bound is a plain string; a dotted `ns.Show` resolves like a
-                // type.
-                if let Some((ns, member)) = b.split_once('.') {
-                    let line = f.line;
-                    if let Some(sym) = self.resolve_member(ns, member, line, 0) {
-                        *b = sym;
-                    }
-                }
+            bounds
+                .iter_mut()
+                .for_each(|b| self.resolve_bound(b, f.line));
+        }
+    }
+
+    /// A bound is a plain string; a dotted `ns.Show` resolves like a type.
+    fn resolve_bound(&mut self, b: &mut String, line: usize) {
+        if let Some((ns, member)) = b.split_once('.') {
+            if let Some(sym) = self.resolve_member(ns, member, line, 0) {
+                *b = sym;
             }
         }
+    }
+
+    /// Whether `ns.name` is a theorem an import binds.
+    fn is_theorem(&self, ns: &str, name: &str) -> bool {
+        !self.theorems.is_empty() && self.theorems.contains(&format!("{ns}.{name}"))
     }
 
     /// Rewrites every namespace-qualified head (`ns.User`, `ns.Box<T>`) in a type
@@ -7331,6 +7365,12 @@ impl BodyVisitMut for NsResolver<'_> {
                     if *form == CallForm::Method && self.is_ns(head, locals) {
                         let head = head.clone();
                         let member = crate::prelude::method_surface(name);
+                        if self.is_theorem(&head, member) {
+                            for a in &mut args[1..] {
+                                body_expr_mut(a, locals, self);
+                            }
+                            return false;
+                        }
                         if let Some(sym) = self.resolve_member(&head, member, l, col) {
                             *name = sym;
                         }
@@ -7417,6 +7457,9 @@ impl BodyVisitMut for NsResolver<'_> {
                 if let Expr::Var { name: head, .. } = expr.as_ref() {
                     if self.is_ns(head, locals) {
                         let head = head.clone();
+                        if self.is_theorem(&head, field) {
+                            return false;
+                        }
                         if let Some(sym) = self.resolve_member(&head, field, l, col) {
                             *e = Expr::var(sym, l);
                         }
@@ -7542,7 +7585,14 @@ fn link(
     let alias_span = crate::prof::phase("link: resolve_aliases");
     let homes = linked_homes(&modules, root_key, opts);
     let theorem_imports = theorem_imports(&mut modules, &mut errors, root_key, opts);
-    let spellings = resolve_aliases(&mut modules, &mut errors, root_key, opts, &homes);
+    let spellings = resolve_aliases(
+        &mut modules,
+        &mut errors,
+        root_key,
+        opts,
+        &homes,
+        &theorem_imports,
+    );
     drop(alias_span);
     let index_span = crate::prof::phase("link: index");
 
@@ -8970,6 +9020,11 @@ fn parse_reached(
         for d in m.program.derivations() {
             d.spelled(&mut names);
         }
+        // A proof names an import's function by itself, which the imports
+        // hold, or as `ns.f`.
+        for e in crate::movecheck::proof_exprs(&m.program) {
+            crate::ast::expr_spelled(e, &mut names);
+        }
         let imports = m.program.imports.iter().flat_map(|imp| &imp.names);
         let imported = imports.map(|n| n.original.as_str());
         names.extend(imported.filter(|n| !generators.contains(*n)));
@@ -9251,6 +9306,9 @@ fn drop_unreached(
     }
     for t in program.tests.iter().chain(&program.benches) {
         crate::ast::spelled(&t.body, &mut roots);
+    }
+    for e in crate::movecheck::proof_exprs(program) {
+        crate::ast::expr_spelled(e, &mut roots);
     }
     roots.extend(program.globals.iter().map(|g| g.name.as_str()));
     for p in program
@@ -9835,7 +9893,15 @@ fn rewrite_type(ty: &mut Type, map: &HashMap<String, String>) {
 /// Generated source spells the injected module's reserved names as `VyrnRt_`
 /// placeholders, because a `$` does not lex, and this pass folds them back.
 pub(crate) fn rewrite_names(p: &mut Program, map: &HashMap<String, String>) {
-    rewrite_module_refs(p, map, &HashSet::new(), &HashSet::new(), None);
+    let none = &HashSet::new();
+    let rn = &mut Renamer {
+        map,
+        ns: none,
+        variants: none,
+        arms: None,
+        theorems: none,
+    };
+    rewrite_module_refs(p, rn);
 }
 
 /// The reference renamer at each site of [`body_scope_descent`].
@@ -9854,6 +9920,9 @@ struct Renamer<'a> {
     /// never the type of its name, so it follows only a rename to one of these;
     /// `None` where the map holds no type a pattern could spell.
     arms: Option<&'a HashSet<&'a str>>,
+    /// The theorems the module's imports bind, which a tactic cites as
+    /// written.
+    theorems: &'a HashSet<String>,
 }
 
 /// Renames the calls of a clause and their type arguments through the map,
@@ -9953,18 +10022,18 @@ impl BodyVisitMut for Renamer<'_> {
 
     fn arm(&mut self, a: &mut MatchArm, _line: usize, _locals: &HashSet<String>) {
         // A `match` arm always constructs; it is never a declaration reference.
-        self.rename_variant(&mut a.pattern);
+        if let Pattern::Variant(v, ..) = &mut a.pattern {
+            self.rename_variant(v);
+        }
     }
 }
 
 impl Renamer<'_> {
-    fn rename_variant(&self, p: &mut Pattern) {
-        if let Pattern::Variant(v, ..) = p {
-            let renamed = self.map.get(v.as_str());
-            let renamed = renamed.filter(|r| self.arms.is_none_or(|a| a.contains(r.as_str())));
-            if let Some(r) = renamed.filter(|_| !self.variants.contains(v.as_str())) {
-                v.clone_from(r);
-            }
+    fn rename_variant(&self, v: &mut String) {
+        let renamed = self.map.get(v.as_str());
+        let renamed = renamed.filter(|r| self.arms.is_none_or(|a| a.contains(r.as_str())));
+        if let Some(r) = renamed.filter(|_| !self.variants.contains(v.as_str())) {
+            v.clone_from(r);
         }
     }
 }
@@ -9996,25 +10065,146 @@ fn rewrite_function(f: &mut Function, rn: &mut Renamer) {
     }
 }
 
+/// Whether a claim or a tactic of `p` names `name`, which none of its
+/// theorems' parameters or own names is.
+fn proofs_name(p: &Program, name: &str) -> bool {
+    let own = p.theorems.iter().chain(&p.lemmas);
+    let mut own =
+        own.flat_map(|t| std::iter::once(&t.name).chain(t.params.iter().map(|p| &p.name)));
+    let mut found = false;
+    for e in crate::movecheck::proof_exprs(p) {
+        body_expr(e, &HashSet::new(), &mut Named(name, &mut found));
+    }
+    found && !own.any(|n| n.as_str() == name)
+}
+
+/// Whether an expression names a declaration `0` outside a local's scope.
+struct Named<'a>(&'a str, &'a mut bool);
+
+impl BodyVisit<'_> for Named<'_> {
+    fn expr(&mut self, e: &Expr, locals: &HashSet<String>) -> bool {
+        if let Expr::Var { name, .. } | Expr::Call { name, .. } = e {
+            *self.1 |= name == self.0 && !locals.contains(name);
+        }
+        true
+    }
+}
+
+/// What a pass over a module's references does at a theorem's.
+trait TheoremRefs: BodyVisitMut {
+    fn ty(&mut self, t: &mut Type);
+    fn bound(&mut self, b: &mut String, line: usize);
+    fn ctor(&mut self, c: &mut String);
+}
+
+impl TheoremRefs for Renamer<'_> {
+    fn ty(&mut self, t: &mut Type) {
+        rewrite_type(t, self.map);
+    }
+
+    fn bound(&mut self, b: &mut String, _line: usize) {
+        ren(self.map, b);
+    }
+
+    fn ctor(&mut self, c: &mut String) {
+        self.rename_variant(c);
+    }
+}
+
+impl TheoremRefs for NsResolver<'_> {
+    fn ty(&mut self, t: &mut Type) {
+        self.rewrite_type(t);
+    }
+
+    fn bound(&mut self, b: &mut String, line: usize) {
+        self.resolve_bound(b, line);
+    }
+
+    fn ctor(&mut self, _: &mut String) {}
+}
+
+/// Walks the references of `p`'s theorems with `v`: each one's parameter
+/// types, bounds and claim, and its tactics', an impl's proofs and a protocol's
+/// statements included. A theorem is no declaration of the flat namespace, so a
+/// tactic's name that is a theorem's, the module's own or one of `imported`,
+/// stays as written.
+fn theorems_mut<V: TheoremRefs>(p: &mut Program, imported: &HashSet<String>, v: &mut V) {
+    let every = || p.theorems.iter().chain(&p.lemmas);
+    let proofs = p.impls.iter().any(|i| !i.proofs.is_empty());
+    let laws = p.protocols.iter().any(|p| !p.theorems.is_empty());
+    if every().next().is_none() && !proofs && !laws {
+        return;
+    }
+    let cited: HashSet<String> = (every().map(|t| t.name.to_string()))
+        .chain(imported.iter().cloned())
+        .collect();
+    let laws = p.protocols.iter_mut().flat_map(|p| &mut p.theorems);
+    for t in p.theorems.iter_mut().chain(&mut p.lemmas).chain(laws) {
+        for pm in &mut t.params {
+            v.ty(&mut pm.ty);
+        }
+        for bounds in t.type_bounds.values_mut() {
+            bounds.iter_mut().for_each(|b| v.bound(b, t.line));
+        }
+        let params: HashSet<String> = t.params.iter().map(|p| p.name.to_string()).collect();
+        body_expr_mut(&mut t.claim, &params, v);
+        let mut locals = cited.clone();
+        locals.extend(params);
+        tactics_mut(&mut t.tactics, &locals, v);
+    }
+    for q in p.impls.iter_mut().flat_map(|i| &mut i.proofs) {
+        tactics_mut(&mut q.tactics, &cited, v);
+    }
+}
+
+/// Walks what `tactics` name with `v`. A name an `intro` or an arm binds is a
+/// local from there on.
+fn tactics_mut<V: TheoremRefs>(
+    tactics: &mut [crate::ast::TacticAt],
+    locals: &HashSet<String>,
+    v: &mut V,
+) {
+    use crate::ast::Tactic;
+    let mut locals = locals.clone();
+    for t in tactics {
+        match &mut t.tactic {
+            Tactic::Intro(names) => locals.extend(names.iter().cloned()),
+            Tactic::Exact(e) | Tactic::Apply(e) => body_expr_mut(e, &locals, v),
+            Tactic::Rw(es) | Tactic::Simp(es) => {
+                es.iter_mut().for_each(|e| body_expr_mut(e, &locals, v))
+            }
+            Tactic::Cases(e, arms) => {
+                body_expr_mut(e, &locals, v);
+                arms_mut(arms, &locals, v);
+            }
+            Tactic::Induction(_, arms) => arms_mut(arms, &locals, v),
+            Tactic::Ring | Tactic::Rfl | Tactic::Omega | Tactic::Bounds | Tactic::Decide => {}
+        }
+    }
+}
+
+fn arms_mut<V: TheoremRefs>(
+    arms: &mut [crate::ast::TacticArm],
+    locals: &HashSet<String>,
+    v: &mut V,
+) {
+    for a in arms {
+        v.ctor(&mut a.ctor);
+        let mut inner = locals.clone();
+        inner.extend(a.names.iter().cloned());
+        tactics_mut(&mut a.tactics, &inner, v);
+    }
+}
+
 /// Rewrites every reference (types, calls, variables, bounds) in one module
 /// through `map`. Declaration names stay; [`rename_decls_in_module`] renames
 /// those. `ns` is the module's namespace-binding names (see [`Renamer`]).
-fn rewrite_module_refs(
-    p: &mut Program,
-    map: &HashMap<String, String>,
-    ns: &HashSet<String>,
-    variants: &HashSet<String>,
-    arms: Option<&HashSet<&str>>,
-) {
+fn rewrite_module_refs(p: &mut Program, rn: &mut Renamer) {
+    let map = rn.map;
     if map.is_empty() {
         return;
     }
-    let rn = &mut Renamer {
-        map,
-        ns,
-        variants,
-        arms,
-    };
+    theorems_mut(p, rn.theorems, rn);
     for f in &mut p.functions {
         rewrite_function(f, rn);
     }
@@ -10218,6 +10408,7 @@ fn rename_decls_in_module(
     map: &HashMap<String, String>,
     ns: &HashSet<String>,
     arms: &HashSet<&str>,
+    theorems: &HashSet<String>,
 ) {
     for t in &mut p.type_decls {
         ren(map, &mut t.name);
@@ -10238,7 +10429,14 @@ fn rename_decls_in_module(
     }
     // Construction sites follow the map: a variant guard here never changed a
     // site.
-    rewrite_module_refs(p, map, ns, &HashSet::new(), Some(arms));
+    let rn = &mut Renamer {
+        map,
+        ns,
+        variants: &HashSet::new(),
+        arms: Some(arms),
+        theorems,
+    };
+    rewrite_module_refs(p, rn);
 }
 
 #[cfg(test)]

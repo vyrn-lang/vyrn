@@ -223,6 +223,15 @@ pub enum Term {
     Const(Name),
     Expr(ExprId),
     Open(ExprId, Vec<String>),
+    /// A hypothesis by name, else the constructor of that name of the type
+    /// wanted, else this one.
+    Variant(String, Name),
+    /// A hypothesis by name, else this constant: a tactic's own name shadows a
+    /// theorem or a function of the same one.
+    Local(String, Name),
+    /// A term applied to the arguments it states. What comes before them, its
+    /// types and what their bounds give, the arguments tell.
+    App(Box<Term>, Vec<Term>),
 }
 
 /// One arm of `induction` or `cases`: the constructor's last name part, the
@@ -248,6 +257,9 @@ pub struct Unsolved {
     /// `None` where a tactic follows the last closed goal.
     pub goal: Option<Open>,
     pub reason: String,
+    /// The argument a term states that does not fit, counted from 1, the type
+    /// the term takes there and the argument's own.
+    pub unfit: Option<(usize, ExprId, ExprId)>,
 }
 
 /// An open goal: each hypothesis's name, its local and its type, in the
@@ -712,6 +724,14 @@ pub fn prove(
     Ok(p.build(root))
 }
 
+/// What `f` takes by its bounds. A term with its first arguments has taken it.
+fn taken<'d>(dicts: &'d Dicts, st: &Store, f: ExprId) -> &'d [Given] {
+    match st.node(f) {
+        Expr::Const(n, _) => dicts.takes.get(&n).map_or(&[], |ts| ts),
+        _ => &[],
+    }
+}
+
 impl Prover<'_> {
     fn hole(&mut self) -> usize {
         self.fills.push(None);
@@ -734,6 +754,7 @@ impl Prover<'_> {
                 return Err(Unsolved {
                     goal: None,
                     reason: "a tactic follows the last closed goal".into(),
+                    unfit: None,
                 });
             }
             let traced = self.seen(&goals).map(|before| {
@@ -792,6 +813,7 @@ impl Prover<'_> {
         Unsolved {
             goal: Some(self.open(g)),
             reason: reason.into(),
+            unfit: None,
         }
     }
 
@@ -805,7 +827,9 @@ impl Prover<'_> {
         match t {
             Tactic::Intro(names) => self.intro(h, g, names),
             Tactic::Exact(term) => {
-                let (e, _) = self.term(g, term)?;
+                let Some(e) = self.applied(g, term, Some(g.target))? else {
+                    return Err(self.fail(g, "`exact` gives a term of another type"));
+                };
                 let ty = self.s.infer(e);
                 let ty = self.kernel(g, ty)?;
                 let eq = self.s.is_def_eq(ty, g.target);
@@ -947,8 +971,14 @@ impl Prover<'_> {
                 let e = self.s.store().apps(*f, &xs);
                 return Ok((self.beta(e), Vec::new()));
             }
-            Term::Name(n) | Term::Hyp(n, _) => n,
+            Term::Name(n) | Term::Hyp(n, _) | Term::Variant(n, _) | Term::Local(n, _) => n,
             Term::Const(n) => return self.constant(g, *n),
+            Term::App(..) => {
+                return match self.applied(g, t, None)? {
+                    Some(e) => Ok((e, Vec::new())),
+                    None => Err(self.fail(g, "the arguments a term states do not tell its types")),
+                }
+            }
         };
         if let Some((_, x)) = g.hyps.iter().rev().find(|(n, _)| n == name) {
             return Ok((*x, Vec::new()));
@@ -956,13 +986,151 @@ impl Prover<'_> {
         if let Term::Hyp(_, why) = t {
             return Err(self.fail(g, why));
         }
-        let n = self.s.store().name(name);
-        if self.s.env().get(n).is_none() {
+        if let Term::Local(_, n) = t {
+            return self.constant(g, *n);
+        }
+        let n = match t {
+            Term::Variant(_, n) => *n,
+            _ => self.s.store().name(name),
+        };
+        if matches!(t, Term::Variant(..)) || self.s.env().get(n).is_none() {
             if let Some(c) = self.ctor_named(g, name)? {
                 return self.constant(g, c);
             }
         }
         self.constant(g, n)
+    }
+
+    /// `t` with the arguments it states, and before them its types and what
+    /// their bounds give. The arguments fix those, then `want`, the type of
+    /// the whole; `None` where one stays open.
+    fn applied(&mut self, g: &Goal, t: &Term, want: Option<ExprId>) -> Res<Option<ExprId>> {
+        let (head, args) = match t {
+            Term::App(f, args) => (&**f, &args[..]),
+            _ => (t, &[][..]),
+        };
+        let (f, levels) = match head {
+            Term::App(..) => match self.applied(g, head, None)? {
+                Some(f) => (f, Vec::new()),
+                None => return Ok(None),
+            },
+            // A constructor's name is read at the type wanted.
+            _ => match want.filter(|w| *w != g.target) {
+                Some(target) => {
+                    let hyps = g.hyps.clone();
+                    self.term(&Goal { hyps, target }, head)?
+                }
+                None => self.term(g, head)?,
+            },
+        };
+        // Only a constant takes types before what it states.
+        if args.is_empty() && !matches!(self.s.store().node(f), Expr::Const(..)) {
+            return Ok(Some(f));
+        }
+        let ty = self.s.infer(f);
+        let ty = self.kernel(g, ty)?;
+        let (mut mv, mut concl) = self.open_pis(ty, usize::MAX);
+        // A constructor's parameters are its type's, which its fields tell.
+        let mut lead = match self.s.store().node(f) {
+            Expr::Const(n, _) => match self.s.env().get(n).map(|c| &c.kind) {
+                Some(Kind::Ctor { num_params, .. }) => *num_params as usize,
+                _ => 0,
+            },
+            _ => 0,
+        };
+        while let Some(&x) = mv.get(lead) {
+            let sort = self.s.local_type(x);
+            let sort = self.s.whnf(sort);
+            let sort = self.kernel(g, sort)?;
+            let a_type = match self.s.store().node(sort) {
+                Expr::Sort(l) => !self.s.store().level_is_zero(l),
+                _ => false,
+            };
+            if !a_type
+                && !taken(self.dicts, self.s.store(), f)
+                    .iter()
+                    .any(|t| t.at == lead)
+            {
+                break;
+            }
+            lead += 1;
+        }
+        if lead == 0 && args.is_empty() && levels.is_empty() {
+            return Ok(Some(f));
+        }
+        // A claim a definition names takes what it stands for takes:
+        // `h: a != b` a proof of `a == b`.
+        while mv.len() < lead + args.len() {
+            let t = self.s.whnf(concl);
+            let t = self.kernel(g, t)?;
+            let (more, t) = self.open_pis(t, usize::MAX);
+            if more.is_empty() {
+                let (takes, given) = (mv.len() - lead, args.len());
+                let why = format!("a term that takes {takes} arguments is given {given}");
+                return Err(self.fail(g, &why));
+            }
+            mv.extend(more);
+            concl = t;
+        }
+        let k = lead + args.len();
+        let rest = self.s.bind(true, &mv[k..], concl);
+        mv.truncate(k);
+        let mut m = self.metas(&mv, &levels);
+        let mut whole = want;
+        loop {
+            let mut moved = false;
+            for (i, a) in args.iter().enumerate() {
+                let x = mv[lead + i];
+                if m.get(x).is_some() {
+                    continue;
+                }
+                let at = self.s.local_type(x);
+                let at = m.subst(self.s.store(), at);
+                let known = !mv.iter().any(|y| self.mentions(at, *y));
+                let Some(v) = self.applied(g, a, known.then_some(at))? else {
+                    continue;
+                };
+                let got = self.s.infer(v);
+                let got = self.kernel(g, got)?;
+                if !m.matches(self.s.store(), at, got) {
+                    let same = known && {
+                        let same = self.s.is_def_eq(at, got);
+                        self.kernel(g, same)?
+                    };
+                    if !same {
+                        let [at, got] = [at, got].map(|t| self.settle(t));
+                        return Err(self.unfit(g, i + 1, at, got));
+                    }
+                }
+                m.matches(self.s.store(), x, v);
+                moved = true;
+            }
+            self.by_types(g, &mv, &mut m)?;
+            if let Some(why) = self.give(g, f, &mv, &mut m) {
+                return Err(self.fail(g, &why));
+            }
+            if m.solved() {
+                let xs: Vec<ExprId> = mv.iter().filter_map(|x| m.get(*x)).collect();
+                let f = m.subst(self.s.store(), f);
+                return Ok(Some(self.s.store().apps(f, &xs)));
+            }
+            if moved {
+                continue;
+            }
+            // The arguments tell no more, so the type of the whole does.
+            let Some(want) = whole.take() else {
+                return Ok(None);
+            };
+            m.matches(self.s.store(), rest, want);
+        }
+    }
+
+    /// The refusal of the `n`th argument a term states, whose type is `got`
+    /// where the term takes `at`.
+    fn unfit(&mut self, g: &Goal, n: usize, at: ExprId, got: ExprId) -> Unsolved {
+        let mut u = self.fail(g, "an argument a term states is of another type");
+        u.unfit = Some((n, at, got));
+        u
     }
 
     /// The constructor `name` of the inductive the goal is of: `apply intro`
@@ -1079,7 +1247,7 @@ impl Prover<'_> {
             // with `h: extended(d, t, xs, v)`. What a bound gives is no such
             // premise: another law of its shape would fix the wrong member.
             let dicts = self.dicts;
-            let takes = (self.s.store().head_const(e)).and_then(|(n, _)| dicts.takes.get(&n));
+            let takes = taken(dicts, self.s.store(), e);
             // The claims come first: `xs: List<T>` alone would take `T` from
             // the first list among the hypotheses.
             let order = [true, false]
@@ -1087,8 +1255,8 @@ impl Prover<'_> {
                 .flat_map(|c| (0..mv.len()).map(move |i| (c, i)));
             for (claims, i) in order {
                 let x = mv[i];
-                let taken = takes.is_some_and(|ts| ts.iter().any(|t| t.at == i));
-                if taken || m.get(x).is_some() {
+                let given = takes.iter().any(|t| t.at == i);
+                if given || m.get(x).is_some() {
                     continue;
                 }
                 let stated = self.s.local_type(x);
@@ -1110,7 +1278,7 @@ impl Prover<'_> {
                     if !tried.matches(self.s.store(), want, t) {
                         continue;
                     }
-                    if takes.is_some() {
+                    if !takes.is_empty() {
                         self.by_types(g, &mv, &mut tried)?;
                         // A type without the impl a bound asks is no match.
                         if self.give(g, e, &mv, &mut tried).is_some() {
@@ -1250,8 +1418,7 @@ impl Prover<'_> {
     fn give(&mut self, g: &Goal, f: ExprId, mv: &[ExprId], m: &mut Metas) -> Option<String> {
         let mut missing = None;
         let dicts = self.dicts;
-        let takes = (self.s.store().head_const(f)).and_then(|(n, _)| dicts.takes.get(&n));
-        for t in takes.into_iter().flatten() {
+        for t in taken(dicts, self.s.store(), f) {
             let (Some(&x), Some(ty)) = (mv.get(t.at), mv.get(t.of).and_then(|x| m.get(*x))) else {
                 continue;
             };
@@ -1320,8 +1487,7 @@ impl Prover<'_> {
     /// that have them; `None` where `f` takes none.
     fn candidates(&mut self, g: &Goal, f: ExprId, mv: &[ExprId]) -> Option<(ExprId, Vec<ExprId>)> {
         let dicts = self.dicts;
-        let (n, _) = self.s.store().head_const(f)?;
-        let takes = dicts.takes.get(&n)?;
+        let takes = taken(dicts, self.s.store(), f);
         let first = takes.first()?;
         let mine: Vec<&Given> = takes.iter().filter(|t| t.of == first.of).collect();
         let mut types: Vec<ExprId> = Vec::new();
