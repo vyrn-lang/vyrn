@@ -1,0 +1,16 @@
+<script>
+import { Choice } from "std/components"
+
+props {
+    label: String,
+    name: String,
+    choices: Array<Choice>,
+    value: String = "",
+}
+</script>
+<template>
+<fieldset>
+    <legend>{{ label }}</legend>
+    <label v-for="c in choices" :key="c.value"><input type="radio" :name="name" :value="c.value" :checked="c.value == value"/>{{ c.label }}</label>
+</fieldset>
+</template>

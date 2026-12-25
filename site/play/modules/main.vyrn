@@ -1,0 +1,8 @@
+import { print } from "std/io"
+import { Shape, area } from "./shape"
+
+fn main() -> Int64 {
+    let room = Shape { width: 4, height: 3 }
+    print(area(room))
+    return 0
+}

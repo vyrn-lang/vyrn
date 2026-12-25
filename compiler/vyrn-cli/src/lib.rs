@@ -5,3 +5,4 @@
 mod fetch;
 pub mod wasmrun;
 pub mod wire;
+pub mod workers;

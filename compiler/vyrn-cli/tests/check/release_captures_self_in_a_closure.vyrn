@@ -3,7 +3,7 @@ type R = { s: String }
 
 impl Owned for R {
     fn release(consume self) {
-        let f: fn() -> Int64 = () -> { return self.s.byteLength }
+        let f: fn() -> Int64 = () -> { return self.s.trim().byteLength }
         print(f())
     }
 }

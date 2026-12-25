@@ -22,8 +22,8 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::ast::{
-    Arg, BinOp, Block, Bound, ContractMemberKind, Expr, Function, Head, Id, ImplBlock, Kind, Norm,
-    Numbering, Param, Program, ProtocolDecl, Stmt, Type, TypeDecl, TypeParam, UnOp,
+    Arg, BinOp, Block, Bound, ContractMemberKind, Expr, Function, Head, Id, ImplBlock, Kind,
+    Literal, Norm, Numbering, Param, Program, ProtocolDecl, Stmt, Type, TypeDecl, TypeParam, UnOp,
 };
 use crate::rules::{rule, Rule};
 use crate::types::Decls;
@@ -40,9 +40,12 @@ pub fn pred_name(name: &str) -> String {
     format!("{PRED_PREFIX}{name}")
 }
 
+/// What [`ctor_name`] puts before a type's name.
+pub const CTOR_PREFIX: &str = "where$c";
+
 /// Returns the name of `decl`'s constructor: `fn(value: Base)`, which traps.
 pub fn ctor_name(name: &str) -> String {
-    format!("{PREFIX}c{name}")
+    format!("{CTOR_PREFIX}{name}")
 }
 
 /// Returns the arguments of a call to [`pred_name`], given the expression for
@@ -141,6 +144,40 @@ fn failure(decl: &TypeDecl, line: usize) -> Stmt {
     Stmt::expr(Expr::call("panic", vec![says], line))
 }
 
+/// A declaration the compiler writes: the values of `base` that `predicate`
+/// holds of.
+fn refinement(name: String, base: Type, predicate: Option<Expr>, members: Vec<Type>) -> TypeDecl {
+    TypeDecl {
+        proved: false,
+        name,
+        exported: false,
+        export_to: Vec::new(),
+        module: None,
+        doc: None,
+        type_params: Vec::new(),
+        base,
+        is_enum: false,
+        predicate,
+        members,
+        annotations: Vec::new(),
+        private_fields: Default::default(),
+        measure: None,
+        line: 0,
+    }
+}
+
+/// The declaration of the literal type `l`: its base where `value == l`.
+fn literal_decl(name: String, l: &Literal) -> TypeDecl {
+    let rule = Expr::Binary {
+        op: BinOp::Eq,
+        lhs: Box::new(Expr::var("value", 0)),
+        rhs: Box::new(l.expr()),
+        line: 0,
+        id: Id::NEW,
+    };
+    refinement(name, l.ty(), Some(rule), Vec::new())
+}
+
 /// The declaration of the union of `members`, each a validated scalar type
 /// over one base: that base, the `||` of the members' rules, and the members.
 fn union_decl(name: String, members: Vec<Type>, types: &dyn Decls) -> TypeDecl {
@@ -158,41 +195,26 @@ fn union_decl(name: String, members: Vec<Type>, types: &dyn Decls) -> TypeDecl {
             line: 0,
             id: Id::NEW,
         });
-    TypeDecl {
-        proved: false,
-        name,
-        exported: false,
-        export_to: Vec::new(),
-        module: None,
-        doc: None,
-        type_params: Vec::new(),
-        base: crate::types::resolve(&members[0], types),
-        is_enum: false,
-        predicate,
-        members,
-        annotations: Vec::new(),
-        private_fields: Default::default(),
-        measure: None,
-        line: 0,
-    }
+    let base = crate::types::resolve(&members[0], types);
+    refinement(name, base, predicate, members)
 }
 
-/// Makes each union `program` writes a validated type before the checker
-/// runs, so every pass checks it as one: `Port | Age` becomes the name of a
-/// declaration [`union_decl`] writes, and `type Open = Port | Age` becomes
-/// that declaration itself. A union of one member is that member, and one
-/// whose base absorbed the rest is the base. A union that forms none
-/// ([`crate::types::canonical_union`]) stays, for the checker to refuse.
+/// Makes each literal type and each union `program` writes a validated type
+/// before the checker runs, so every pass checks it as one: `"GET"` becomes
+/// the name of a declaration [`literal_decl`] writes and `Port | Age` of one
+/// [`union_decl`] writes, and `type Get = "GET"` or `type Open = Port | Age`
+/// becomes that declaration itself. A union of one member is that member, and one
+/// whose base absorbed the rest is the base. A literal no type holds, and a
+/// union that forms none ([`crate::types::canonical_union`]), stay for the
+/// checker to refuse.
 /// Running it again names only what the last run did not.
 pub fn name_unions(program: &mut Program) {
-    // A program that writes no union pays one walk and no allocation.
-    let mut seen = false;
-    each_written_type(program, &mut |t, _| seen |= matches!(t, Type::Union(_)));
-    if !seen {
-        return;
-    }
-    let types = crate::types::decl_map(program);
-    let canonical = |ms: &[Type]| crate::types::canonical_union(ms, &types).ok();
+    // A program that writes neither pays one walk and no allocation.
+    let (mut literals, mut unions) = (false, false);
+    each_written_type(program, &mut |t, _| {
+        literals |= matches!(t, Type::Literal(_));
+        unions |= matches!(t, Type::Union(_));
+    });
     // Numbered after the program's own units, as `Program::number_appended`
     // numbers an appended function.
     let mut units = program.units;
@@ -203,6 +225,39 @@ pub fn name_unions(program: &mut Program) {
         }
         d
     };
+    if literals {
+        for d in (program.type_decls.iter_mut()).filter(|d| d.predicate.is_none()) {
+            if let Type::Literal(l) = &d.base {
+                if !l.fits() {
+                    continue;
+                }
+                let of = number(literal_decl(d.name.clone(), l));
+                (d.base, d.predicate) = (of.base, of.predicate);
+            }
+        }
+        let mut known: HashSet<String> = (program.type_decls.iter())
+            .map(|d| d.name.clone())
+            .collect();
+        let mut made: Vec<TypeDecl> = Vec::new();
+        each_written_type(program, &mut |t, _| {
+            let Type::Literal(l) = t else { return };
+            if !l.fits() {
+                return;
+            }
+            let n = l.to_string();
+            if known.insert(n.clone()) {
+                made.push(number(literal_decl(n.clone(), l)));
+            }
+            *t = Type::Named(n.into());
+        });
+        program.type_decls.extend(made);
+    }
+    if !unions {
+        program.units = units;
+        return;
+    }
+    let types = crate::types::decl_map(program);
+    let canonical = |ms: &[Type]| crate::types::canonical_union(ms, &types).ok();
     for d in program
         .type_decls
         .iter_mut()
@@ -278,7 +333,9 @@ fn refine_kinds(program: &mut Program) {
     for i in &mut program.impls {
         let named = bounded(&mut i.type_params, &mut i.type_bounds, decls);
         if !named.is_empty() {
-            crate::types::walk_type_mut(&mut i.ty, &mut |t| applied(t, &named));
+            for t in i.types_mut() {
+                crate::types::walk_type_mut(t, &mut |t| applied(t, &named));
+            }
         }
     }
     let fns = (program.impls.iter_mut()).flat_map(|i| i.methods.iter_mut().chain(&mut i.places));
@@ -509,7 +566,7 @@ fn derive_members(program: &mut Program) {
         let Some(members) = members else { continue };
         let names = members.iter().map(|f| f.name.to_string()).collect();
         for mut f in members {
-            f.name = crate::types::impl_method_name(&imp.protocol, &key, &f.name).into();
+            f.name = imp.member(&f.name).expect("its target has a key").into();
             program.functions.push(f);
         }
         made.push((i, names));
@@ -529,7 +586,8 @@ fn derive_members(program: &mut Program) {
                 .map(|i| crate::prelude::protocol(i).assoc.clone())
         })
         .unwrap_or_default();
-        imp.assoc = decl_assoc;
+        let bound = decl_assoc.into_iter().map(|(a, _)| (a, imp.ty.clone()));
+        imp.assoc = bound.collect();
         imp.derived = true;
         for n in names {
             let mut f = program.functions[next].clone();
@@ -543,7 +601,7 @@ fn derive_members(program: &mut Program) {
 /// The member `sig` of `imp` that `d` derives over the type `td` declares.
 fn derived_member(
     imp: &ImplBlock,
-    assoc: &[String],
+    assoc: &[(String, Option<Type>)],
     sig: &crate::ast::MethodSig,
     d: &crate::ast::Derive,
     td: &TypeDecl,
@@ -553,7 +611,7 @@ fn derived_member(
     let own = |t: &Type| {
         let mut t = crate::types::with_self(t.clone(), &imp.ty);
         crate::types::walk_type_mut(&mut t, &mut |x| {
-            if matches!(x, Type::Param(a) if assoc.iter().any(|n| n == a.as_str())) {
+            if matches!(x, Type::Param(a) if assoc.iter().any(|(n, _)| n == a.as_str())) {
                 *x = imp.ty.clone();
             }
         });
@@ -567,6 +625,7 @@ fn derived_member(
         col: 0,
         id: Id::NEW,
         clause: None,
+        effects: None,
     }];
     for (j, t) in sig.params.iter().enumerate() {
         let name = (sig.names.get(j).cloned()).unwrap_or_else(|| match sig.params.len() {
@@ -585,6 +644,7 @@ fn derived_member(
             col: 0,
             id: Id::NEW,
             clause: None,
+            effects: None,
         });
     }
     // A member of two values pairs the other operand's fields with the
@@ -694,17 +754,16 @@ fn derived_member(
                     .map(|k| crate::ast::Binder::synthetic(format!("@{tag}{k}")))
                     .collect()
             };
-            let pattern = |v: &crate::ast::EnumVariant, xs| {
-                crate::ast::Pattern::Variant(v.name.clone(), xs, Id::NEW)
-            };
-            let arm = |pattern, body| crate::ast::MatchArm {
-                pattern,
-                body: crate::ast::ArmBody::Block(block(body)),
+            let pattern =
+                |v: &crate::ast::EnumVariant, xs| crate::ast::Pattern::variant(v.name.clone(), xs);
+            let arm = |pattern, body| {
+                crate::ast::MatchArm::new(pattern, crate::ast::ArmBody::Block(block(body)))
             };
             let matching = |scrutinee: Expr, arms, stmt_pos| Expr::Match {
                 scrutinee: Box::new(scrutinee),
                 arms,
                 stmt_pos,
+                nest: None,
                 line,
                 id: Id::NEW,
             };
@@ -727,9 +786,11 @@ fn derived_member(
             if let (Some(o), Some(c)) = (other.as_deref(), apart) {
                 if c.binders.len() > 1 {
                     let arms = (variants.iter().enumerate())
-                        .map(|(t, v)| crate::ast::MatchArm {
-                            pattern: pattern(v, binders("z", v)),
-                            body: crate::ast::ArmBody::Expr(Expr::int(t as i64)),
+                        .map(|(t, v)| {
+                            crate::ast::MatchArm::new(
+                                pattern(v, binders("z", v)),
+                                crate::ast::ArmBody::Expr(Expr::int(t as i64)),
+                            )
                         })
                         .collect();
                     let mut tag = Stmt::let_(that_tag, matching(that(o), arms, false), line);
@@ -790,6 +851,7 @@ fn given_proofs(program: &mut Program) {
             }
             b.proofs.push(crate::ast::ImplProof {
                 name: name.to_string(),
+                given: true,
                 tactics: t.tactics.clone(),
                 line: b.line,
                 col: b.col,
@@ -834,6 +896,7 @@ pub fn proofs(program: &mut Program) {
                 type_bounds,
                 tactics: proof.tactics.clone(),
                 of: Some(b.ty.clone()),
+                given_by: proof.given.then(|| p.module.clone()),
                 module: b.module.clone(),
                 line: proof.line,
                 col: proof.col,
@@ -1543,7 +1606,7 @@ impl Kinds {
         let mut solved = HashMap::new();
         crate::types::solve_param(&generic(&imp.ty), ty, &mut solved);
         let mut out = Vec::new();
-        for a in &p.assoc {
+        for (a, _) in &p.assoc {
             let names = |t: &Type| matches!(t, Type::Param(n) | Type::Named(n) if n == a);
             let stated = p.methods.iter().find_map(|sig| {
                 let m = (imp.methods.iter().chain(&imp.places)).find(|f| f.name == sig.name)?;
@@ -1775,6 +1838,9 @@ fn named_consts(program: &mut Program) {
     }
     for i in &mut program.impls {
         in_type(&mut i.ty, &i.type_params);
+        for (_, t) in &mut i.assoc {
+            in_type(t, &i.type_params);
+        }
     }
     let fns = (program.impls.iter_mut()).flat_map(|i| i.methods.iter_mut().chain(&mut i.places));
     for f in program.functions.iter_mut().chain(fns) {
@@ -1967,7 +2033,7 @@ fn written_types<'f>(
         sites.function(f);
     }
     for i in &mut program.impls {
-        walk(&mut i.ty, 0, &mut sites);
+        i.types_mut().for_each(|t| walk(t, 0, &mut sites));
     }
     for g in &mut program.globals {
         let line = g.init.line();

@@ -252,9 +252,11 @@ pub fn simde_from(start: &Path) -> Option<(PathBuf, &'static str)> {
 }
 
 /// The WASI host the wasm2c route links: the imports [`crate::WASI_IMPORTS`] lists, each
-/// doing what the embedded engine does in `vyrn-genwasm/src/wasi.rs`. The driver defines
-/// `VYRN_W2C_HEADER` to the header wasm2c wrote.
+/// doing what the embedded engine does in `vyrn-genwasm/src/wasi.rs`.
 const WASI_HOST_C: &str = include_str!("wasi_host.c");
+
+/// The line of [`WASI_HOST_C`] that the header wasm2c wrote replaces.
+const HEADER_MARKER: &str = "/* @VYRN_W2C_HEADER@ */";
 
 /// The outbound-request client a module that imports `vyrn_wait.fetch` links beside the
 /// host: threads, sockets and HTTP/1.1, the same requests `vyrn-cli/src/fetch.rs` sends.
@@ -264,6 +266,12 @@ pub const WASI_NET_C: &str = include_str!("wasi_net.c");
 /// `vyrn_wait.fetch`, so its host defines `VYRN_FETCH` and links [`WASI_NET_C`].
 pub fn sends_requests(w2c_header: &str) -> bool {
     w2c_header.contains("w2c_vyrn__wait_fetch(")
+}
+
+/// Whether the module whose wasm2c header is `w2c_header` starts jobs on worker instances: it
+/// imports `vyrn_par.hostStart`, so its host defines `VYRN_PAR`.
+fn starts_jobs(w2c_header: &str) -> bool {
+    w2c_header.contains("w2c_vyrn__par_hostStart(")
 }
 
 /// The marker [`wasi_host_c`] fills with the `vyrn` namespace's stubs.
@@ -351,11 +359,17 @@ pub fn wasi_host_c(w2c_header: &str) -> String {
     if sends_requests(w2c_header) {
         block.push_str("#define VYRN_FETCH 1\n");
     }
+    if starts_jobs(w2c_header) {
+        let stack = vyrn_frontend::trap::RUN_STACK_BYTES;
+        block.push_str(&format!("#define VYRN_PAR 1\n#define VYRN_STACK {stack}\n"));
+    }
     if !stubs.is_empty() {
         block.push_str("struct w2c_vyrn {\n    int unused;\n};\nstatic struct w2c_vyrn g_vyrn;\n");
         block.push_str(&stubs);
     }
-    WASI_HOST_C.replace(EXTERN_STUBS_MARKER, &block)
+    WASI_HOST_C
+        .replace(EXTERN_STUBS_MARKER, &block)
+        .replacen(HEADER_MARKER, w2c_header, 1)
 }
 
 /// Returns `w2c_c`, the C wasm2c wrote, with every function that returns

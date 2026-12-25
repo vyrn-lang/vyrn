@@ -4,6 +4,7 @@
 
 use crate::ast::{BinOp, Capability, FnId, NodeId, Type, UnOp};
 use crate::own::{DropKind, EdgeRow, Exit, Linear};
+use crate::rules::Rule;
 
 pub mod check;
 
@@ -45,6 +46,9 @@ pub struct NameInfo {
     /// bound by a place read carries none: the kernel's alias table words it
     /// from the place. The kernel needs this to refuse a take of a parameter.
     pub borrow_kind: Option<BorrowKind>,
+    /// For a parameter with an `effects` clause, and a lambda's capture of one: the
+    /// most a call through it does.
+    pub most: Option<crate::effects::Effects>,
     pub line: usize,
     /// Where the reader spelled the binder of a `let` or a parameter, or
     /// where a must-use temporary's expression starts; `None` for any other
@@ -260,23 +264,23 @@ impl BorrowKind {
     /// The named ways out. `path` is what was read out of the binding, and
     /// `copies` says whether its value has a `.copy()` to offer. A capture
     /// has none: the checker answers that shape at the capture.
-    pub fn fixes(&self, path: &str, copies: bool) -> Vec<String> {
+    pub fn fixes(&self, path: &str, copies: bool) -> Vec<Rule> {
         use crate::rules::rule;
-        let copy = || copies.then(|| rule!(CopyBoth, path).render());
+        let copy = || copies.then(|| rule!(CopyBoth, path));
         let fixes = match self {
             // A `fn` type reads every argument, so the function that takes
             // ownership must be a named one, called directly.
             BorrowKind::Param {
                 of, lambda: true, ..
             } => {
-                vec![copy(), Some(rule!(ConsumeNamedFn, of).render())]
+                vec![copy(), Some(rule!(ConsumeNamedFn, of))]
             }
-            BorrowKind::Param { of, .. } => vec![Some(rule!(ConsumeParam, of).render()), copy()],
+            BorrowKind::Param { of, .. } => vec![Some(rule!(ConsumeParam, of)), copy()],
             BorrowKind::Capture => Vec::new(),
             // `for .. in consume` helps only when the whole element is handed
             // on; a field of one is a partial move, so a path gets the copy.
             BorrowKind::LoopVar { of } if crate::ast::root_of(path) == path => {
-                vec![Some(rule!(ForInConsume, path, of).render()), copy()]
+                vec![Some(rule!(ForInConsume, path, of)), copy()]
             }
             BorrowKind::LoopVar { .. } | BorrowKind::Place => vec![copy()],
         };
@@ -758,7 +762,8 @@ pub enum St {
     },
     Return {
         value: Option<Val>,
-        /// The `return` statement, or the `?` expression when `is_try`.
+        /// The exit its releases are keyed by: the `return` statement, the value of the
+        /// arm the lowering ended with one, or the `?` expression when `is_try`.
         site: NodeId,
         is_try: bool,
         line: usize,
@@ -1231,14 +1236,21 @@ impl<'a> Iterator for Rows<'a> {
     }
 }
 
-/// A sentence a pass refuses a construct with, at the construct's line and the
+/// A rule a pass refuses a construct with, at the construct's line and the
 /// 1-based column of the name it spells, else of where it starts: 0 where
 /// neither is on that line.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct Said {
     pub line: usize,
     col: usize,
-    pub text: String,
+    pub rule: Rule,
+}
+
+/// Equal where they print the same sentence at the same place.
+impl PartialEq for Said {
+    fn eq(&self, o: &Said) -> bool {
+        (self.line, self.col) == (o.line, o.col) && self.rule.render() == o.rule.render()
+    }
 }
 
 impl Said {
@@ -1246,10 +1258,10 @@ impl Said {
         self.col
     }
 
-    /// `text` at `line`, on the name `e` spells when `e` starts on that line,
+    /// `rule` at `line`, on the name `e` spells when `e` starts on that line,
     /// else where `e` starts when that is on `line`. A callee with no spelling
     /// of its own (`@at`, whose column is its `]`) spells none.
-    pub fn of(line: usize, e: &crate::ast::Expr, text: String) -> Said {
+    pub fn of(line: usize, e: &crate::ast::Expr, rule: Rule) -> Said {
         let unspelled =
             matches!(e, crate::ast::Expr::Call { name, .. } if name == crate::project::AT);
         let col = match e.start() {
@@ -1257,18 +1269,18 @@ impl Said {
             (l, col) if l == line => col,
             _ => 0,
         };
-        Said { line, col, text }
+        Said { line, col, rule }
     }
 
-    /// `text` at `line` on the name spelled at 1-based column `col`, as a
+    /// `rule` at `line` on the name spelled at 1-based column `col`, as a
     /// binder or an assignment records it; 0 is the whole line.
-    pub fn at(line: usize, col: usize, text: String) -> Said {
-        Said { line, col, text }
+    pub fn at(line: usize, col: usize, rule: Rule) -> Said {
+        Said { line, col, rule }
     }
 
-    /// `text` about the whole of `line`: a construct that spells no name.
-    pub fn line(line: usize, text: String) -> Said {
-        Said { line, col: 0, text }
+    /// `rule` about the whole of `line`: a construct that spells no name.
+    pub fn line(line: usize, rule: Rule) -> Said {
+        Said { line, col: 0, rule }
     }
 }
 
@@ -1330,7 +1342,8 @@ pub enum Step {
 /// fact is its terms up to and including a [`HeadTerm::Ge`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum HeadTerm {
-    /// The factor times the integer name's value.
+    /// The factor times the integer name's value, or times each element of
+    /// the integer array the name holds.
     Val(i64, Name),
     /// The factor times the array or String name's length.
     Len(i64, Name),
@@ -1421,6 +1434,8 @@ pub struct Body {
     /// parameters and captures are borrowed inputs, and the plan keys its
     /// rows by its own nodes under the enclosing function's name.
     pub lambdas: Vec<Body>,
+    /// The functions this body's own calls give parameters with an `effects` clause.
+    pub bounds: Vec<crate::effects::Bound>,
     /// Every construct that may take the value it was handed: its node, the
     /// value's name here, and its shape. `vyrn_lower::core::last_owner` decides whether it
     /// does, and the second build acts on that.

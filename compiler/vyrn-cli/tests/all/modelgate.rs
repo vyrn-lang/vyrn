@@ -380,6 +380,282 @@ fn main() -> Int64 {
     );
 }
 
+/// What a search returns is known where it is the variant that holds it.
+#[test]
+fn a_result_fact_names_what_a_variant_holds() {
+    proves_whole(
+        "fn find(xs: Array<Int64>, v: Int64, from: Int64 where value >= 0) -> Option<Int64> {
+    let mut i = from
+    while i < xs.length {
+        if xs[i] == v {
+            return Some(i)
+        }
+        i = i + 1
+    }
+    return None
+}
+
+fn next(xs: Array<Int64>, v: Int64) -> Int64 {
+    if let Some(at) = find(xs, v, 1) {
+        return xs[at - 1]
+    }
+    return 0
+}
+
+fn main() -> Int64 {
+    let xs: Array<Int64> = [3, 5]
+    return next(xs, 5)
+}
+",
+        "find.vyrn",
+        &[("next", 2)],
+    );
+}
+
+/// A Bool a body returns as `a && b` states both where it is true.
+#[test]
+fn a_returned_conjunction_states_its_parts() {
+    proves_whole(
+        "fn within(xs: Array<Int64>, i: Int64) -> Bool {
+    return i >= 0 && i < xs.length
+}
+
+fn at(xs: Array<Int64>, i: Int64) -> Int64 {
+    if within(xs, i) {
+        return xs[i]
+    }
+    return 0
+}
+
+fn main() -> Int64 {
+    let xs: Array<Int64> = [3, 5]
+    return at(xs, 1)
+}
+",
+        "conjunction.vyrn",
+        &[("at", 1)],
+    );
+}
+
+/// A counter and the list its loop fills stay in step past the loop, also
+/// past a second loop that writes neither, and a list one branch fills is
+/// as long wherever that branch's test holds.
+#[test]
+fn a_list_a_loop_fills_is_as_long_as_its_counter() {
+    proves_whole(
+        "fn table(s: String, n: Int64) -> Array<UInt32> {
+    let mut out: Array<UInt32> = []
+    let mut k = 0
+    while k < 256 {
+        out.push(UInt32(1))
+        k = k + 1
+    }
+    let mut j = 0
+    while j < n && j < 256 {
+        out[j] = UInt32(2)
+        j = j + 1
+    }
+    return out
+}
+
+fn third(t: Array<UInt32> where value.length >= 256) -> Int64 {
+    return Int64(t[3])
+}
+
+fn wide(s: String, n: Int64) -> Bool {
+    return s.byteLength >= 2 && n >= 512
+}
+
+fn total(a: String, n: Int64) -> Int64 {
+    let big = wide(a, n)
+    let t: Array<UInt32> = if big { table(a, n) } else { [] }
+    let mut s = 0
+    let mut i = 0
+    while i < n {
+        if big {
+            s = s + third(t)
+        }
+        i = i + 1
+    }
+    return s
+}
+
+fn main() -> Int64 {
+    return total(\"ab\", 200)
+}
+",
+        "table.vyrn",
+        &[("table", 1), ("total", 1)],
+    );
+}
+
+/// A counter stays at least where it started, also where the bound that keeps
+/// its step from wrapping comes from an inner loop left by either half of its
+/// test.
+#[test]
+fn a_loop_keeps_where_its_counter_started() {
+    proves_whole(
+        "fn place(xs: Array<Int64>, ys: Array<Int64>, from: Int64 where value >= 0) -> Int64 {
+    let n = ys.length
+    let mut i = from
+    while i < xs.length {
+        let mut j = 0
+        while j < n && ys[j] != xs[i] {
+            j = j + 1
+        }
+        if j == n {
+            return i
+        }
+        i = i + 1
+    }
+    return i
+}
+
+fn beyond(xs: Array<Int64>, ys: Array<Int64>, from: Int64 where value >= 0) -> Int64 {
+    let at = place(xs, ys, from)
+    if at < xs.length {
+        return xs[at - from]
+    }
+    return 0
+}
+
+fn main() -> Int64 {
+    return beyond([3, 5], [3], 1)
+}
+",
+        "place.vyrn",
+        &[("beyond", 2)],
+    );
+}
+
+/// A step by a 32-bit word up to a length never wraps, though a sum in the
+/// same body may.
+#[test]
+fn a_step_by_a_word_up_to_a_length_does_not_wrap() {
+    proves_whole(
+        "fn sparse(xs: Array<Int64>, steps: Array<UInt32> where value.length >= 1) -> Int64 {
+    let n = xs.length
+    let mut i = 0
+    let mut s = 0
+    while i < n {
+        s = s + xs[i]
+        i = i + Int64(steps[0])
+    }
+    return s
+}
+
+fn main() -> Int64 {
+    let xs: Array<Int64> = [3, 5]
+    let steps: Array<UInt32> = [1]
+    return sparse(xs, steps)
+}
+",
+        "sparse.vyrn",
+        &[("sparse", 2)],
+    );
+}
+
+/// No array is longer than an allocation may be, so an index below a length
+/// has room for a small step, whether a call made the array or the caller.
+#[test]
+fn a_small_step_below_a_length_does_not_wrap() {
+    proves_whole(
+        "fn escapes(text: String) -> Int64 {
+    let raw = bytes(text)
+    let mut i = 0
+    let mut n = 0
+    while i < raw.length {
+        if raw[i] == 92 && i + 5 < raw.length {
+            n = n + Int64(raw[i + 5])
+            i = i + 6
+        } else {
+            i = i + 1
+        }
+    }
+    return n
+}
+
+fn within(b: Array<UInt8>, e: Int64 where 0 <= value && value <= b.length) -> Int64 {
+    let mut i = 0
+    let mut n = 0
+    while i < e {
+        if b[i] == 92 && i + 5 < e {
+            n = n + Int64(b[i + 5])
+            i = i + 6
+        } else {
+            i = i + 1
+        }
+    }
+    return n
+}
+
+fn main() -> Int64 {
+    let b: Array<UInt8> = [3, 5]
+    return escapes(\"abc\") + within(b, 2)
+}
+",
+        "escapes.vyrn",
+        &[("escapes", 2), ("within", 2)],
+    );
+}
+
+/// The difference of two values that are at least zero never wraps. A callee
+/// that takes one by `modify` may leave it below zero, and so a copy of it.
+#[test]
+fn a_length_a_callee_may_write_is_no_longer_at_least_zero() {
+    const SRC: &str = "fn sink(n: modify Int64) {
+    n = -9223372036854775807
+}
+
+fn kept(xs: Array<Int64>, ys: Array<Int64>) -> Int64 {
+    let n = xs.length
+    let m = ys.length
+    let d = m - n
+    return if d >= 0 && d < ys.length { ys[d] } else { 0 }
+}
+
+fn lent(xs: Array<Int64>, ys: Array<Int64>) -> Int64 {
+    let mut n = xs.length
+    sink(n)
+    let m = ys.length
+    let d = m - n
+    return if d >= 0 && d < ys.length { ys[d] } else { 0 }
+}
+
+fn copied(xs: Array<Int64>, ys: Array<Int64>) -> Int64 {
+    let mut n = xs.length
+    sink(n)
+    let k = n
+    let m = ys.length
+    let d = m - k
+    return if d >= 0 && d < ys.length { ys[d] } else { 0 }
+}
+
+fn main() -> Int64 {
+    let xs: Array<Int64> = [3, 5]
+    return kept(xs, xs) + lent(xs, xs) + copied(xs, xs)
+}
+";
+    /// Whether `ss` sets local `d` to a difference on every path, with no
+    /// test that it fits.
+    fn exact(ss: &[model::Stmt], d: usize) -> bool {
+        ss.iter().any(|s| match s {
+            model::Stmt::Set(x, model::Ex::Op(model::Calc::Sub, _)) => *x == d,
+            model::Stmt::Block(b) => exact(b, d),
+            _ => false,
+        })
+    }
+    let (program, world) = checked(SRC, "lent.vyrn");
+    let types = vyrn_frontend::types::decl_map(&program);
+    for (name, never_wraps) in [("kept", true), ("lent", false), ("copied", false)] {
+        let body = world.body_of(name).expect("the function has a body");
+        let slots = model::Slots::of(body, &types).expect("the model reads the body");
+        let ss = model::removed(body, &slots, true, None).expect("the model reads the body");
+        let d = (body.names.iter().position(|n| n.source == "d")).expect("the body names `d`");
+        assert_eq!(exact(&ss, d), never_wraps, "{name}");
+    }
+}
+
 /// Pushes to two fields in turn keep the fields equal in length: each push
 /// takes and stores its own field, and shows nothing of the record.
 #[test]
@@ -496,6 +772,186 @@ fn main() -> Int64 {
 ",
         "generic.vyrn",
         &[("at", 1), ("seat", 1)],
+    );
+}
+
+/// Whether the body of `name` in each of `srcs` shows what the contracts of
+/// `src` ask of it. Each is `src` with a body edited, so the functions keep
+/// their ids and an edit that breaks a contract meets it as it stood.
+fn shows(src: &str, name: &str, srcs: &[&str]) -> Vec<Option<bool>> {
+    let (_, right) = checked(src, "right.vyrn");
+    (srcs.iter())
+        .map(|src| {
+            let (program, world) = checked(src, "edited.vyrn");
+            let types = vyrn_frontend::types::decl_map(&program);
+            let body = world.body_of(name).expect("the function has a body");
+            vyrn_lower::vcgen::obliged(body, &types, right.contracts(), right.contracts())
+        })
+        .collect()
+}
+
+/// `src` with `from` replaced by `to`, which it holds once.
+fn edited(src: &str, from: &str, to: &str) -> String {
+    assert_eq!(src.matches(from).count(), 1, "{from}");
+    src.replace(from, to)
+}
+
+const LINKS: &str = "fn links(n: Int64 where value >= 1) -> Array<Int64> {
+    let mut out: Array<Int64> = []
+    let mut i = 0
+    while i < n {
+        out.push(i)
+        i = i + 1
+    }
+    return out
+}
+
+fn swapEnds(p: modify Array<Int64>) {
+    let mut i = 0
+    let mut j = p.length - 1
+    while i < j {
+        let t = p[i]
+        p[i] = p[j]
+        p[j] = t
+        i = i + 1
+        j = j - 1
+    }
+}
+
+fn hops(p: Array<Int64>) -> Int64 {
+    let mut sum = 0
+    let mut s = 0
+    while s < p.length {
+        sum = sum + p[p[s]]
+        s = s + 1
+    }
+    return sum
+}
+
+fn main() -> Int64 {
+    let mut p = links(4)
+    swapEnds(p)
+    return hops(p) + p[0]
+}
+";
+
+/// An index read out of an array is still in range: the array's elements are
+/// bounded where a loop fills it, through a call that swaps them, and at the
+/// callee that follows them.
+#[test]
+fn an_index_read_back_out_of_an_array_keeps_its_range() {
+    proves_whole(LINKS, "links.vyrn", &[("hops", 2)]);
+}
+
+/// A value out of range stored into the array, by the caller or by the callee
+/// that writes it, and a callee that shortens it: none shows the contracts.
+#[test]
+fn a_body_that_breaks_the_range_of_an_arrays_elements_is_refused() {
+    let past = edited(
+        LINKS,
+        "    return hops(p)",
+        "    p[1] = 4\n    return hops(p)",
+    );
+    let under = edited(
+        LINKS,
+        "    return hops(p)",
+        "    p[1] = -1\n    return hops(p)",
+    );
+    let within = edited(
+        LINKS,
+        "    return hops(p)",
+        "    p[1] = 3\n    return hops(p)",
+    );
+    assert_eq!(
+        shows(LINKS, "main", &[LINKS, &within, &past, &under]),
+        [Some(true), Some(true), Some(false), Some(false)]
+    );
+    let raised = edited(LINKS, "p[j] = t\n", "p[j] = t + 1\n");
+    let shorter = edited(LINKS, "    while i < j {", "    p.pop()\n    while i < j {");
+    assert_eq!(
+        shows(LINKS, "swapEnds", &[LINKS, &raised, &shorter]),
+        [Some(true), Some(false), Some(false)]
+    );
+    let long = edited(LINKS, "out.push(i)", "out.push(i + 1)");
+    assert_eq!(
+        shows(LINKS, "links", &[LINKS, &long]),
+        [Some(true), Some(false)]
+    );
+}
+
+const BOOK: &str = "type Book = { rows: Array<Int64>, order: Array<Int64> }
+
+fn enter(b: modify Book, v: Int64) {
+    b.rows.push(v)
+}
+
+fn place(b: modify Book, row: Int64) {
+    if row < 0 || row >= b.rows.length {
+        return
+    }
+    b.order.push(row)
+}
+
+fn move(b: modify Book, at: Int64, row: Int64) {
+    if at < 0 || at >= b.order.length || row < 0 || row >= b.rows.length {
+        return
+    }
+    b.order[at] = row
+}
+
+fn total(b: Book) -> Int64 {
+    let mut sum = 0
+    let mut k = 0
+    while k < b.order.length {
+        sum = sum + b.rows[b.order[k]]
+        k = k + 1
+    }
+    return sum
+}
+
+fn main() -> Int64 {
+    let mut b = Book { rows: [], order: [] }
+    enter(b, 7)
+    place(b, 0)
+    move(b, 0, 0)
+    return total(b)
+}
+";
+
+/// A record a program declares keeps the bound of its array's elements, as
+/// every push and every store shows it.
+#[test]
+fn a_records_array_of_indexes_keeps_their_range() {
+    proves_whole(BOOK, "book.vyrn", &[("total", 2), ("move", 1)]);
+}
+
+/// A store or a push of a row past the end does not show it, nor does a pop
+/// of the rows it indexes, nor a store through an array that holds the record.
+#[test]
+fn a_body_that_breaks_the_range_of_a_records_elements_is_refused() {
+    let stored = edited(BOOK, "b.order[at] = row", "b.order[at] = row + 1");
+    assert_eq!(
+        shows(BOOK, "move", &[BOOK, &stored]),
+        [Some(true), Some(false)]
+    );
+    let pushed = edited(BOOK, "b.order.push(row)", "b.order.push(row + 1)");
+    assert_eq!(
+        shows(BOOK, "place", &[BOOK, &pushed]),
+        [Some(true), Some(false)]
+    );
+    let popped = edited(
+        BOOK,
+        "    return total(b)",
+        "    b.rows.pop()\n    return total(b)",
+    );
+    let held = edited(
+        BOOK,
+        "    return total(b)",
+        "    let mut bs: Array<Book> = [b.copy()]\n    bs[0].order[0] = 9\n    return total(bs[0])",
+    );
+    assert_eq!(
+        shows(BOOK, "main", &[BOOK, &popped, &held]),
+        [Some(true), Some(false), Some(false)]
     );
 }
 
@@ -630,4 +1086,155 @@ fn count_up_is_proved_and_its_wrong_body_is_refuted() {
         "a run that returns is no trap"
     );
     assert!(!run::traps(&ss, &[(n, 9)], 3), "nor is one out of turns");
+}
+
+const DECK: &str = "fn order(n: Int64 where value >= 1) -> Array<Int64> {
+    let mut out: Array<Int64> = []
+    let mut i = 0
+    while i < n {
+        out.push(i)
+        i = i + 1
+    }
+    return out
+}
+
+fn turned(p: consume Array<Int64>, k: Int64) -> Array<Int64> {
+    let mut a = p
+    let t = a[0]
+    a[0] = a[k]
+    a[k] = t
+    return a
+}
+
+fn climbs(p: consume Array<Int64>) -> Int64 {
+    let mut a = p
+    let mut n = 0
+    let mut k = a[0]
+    while k != 0 && n < 9 {
+        a = turned(a, k)
+        n = n + 1
+        k = a[0]
+    }
+    return n
+}
+
+fn joined(n: Int64) -> Int64 {
+    let mut a: Array<Int64> = [1, 2]
+    let b: Array<Int64> = [3]
+    a.append(b)
+    return a[2] + n
+}
+
+fn main() -> Int64 {
+    let p = order(4)
+    let mut q: Array<Int64> = []
+    q.copyFrom(p)
+    return p[0] + joined(1) + climbs(consume q)
+}
+";
+
+/// A copy, a refill and an append are as long as what they copy, and hold the
+/// elements of what they copy. A function that takes an array and answers it
+/// says how long the answer is and where its elements lie, so a loop that
+/// gives its array away each turn keeps both.
+#[test]
+fn an_array_given_away_and_answered_keeps_its_length_and_its_range() {
+    proves_whole(
+        DECK,
+        "deck.vyrn",
+        &[("turned", 4), ("climbs", 2), ("joined", 1)],
+    );
+}
+
+/// An answer that is longer than what was given, or holds an element the
+/// array given does not bound, is not shown; nor is a call that gives an
+/// index outside the array, or an array not refilled first.
+#[test]
+fn an_answer_that_breaks_the_length_or_the_range_is_not_shown() {
+    let grown = edited(DECK, "    a[k] = t\n", "    a[k] = t\n    a.push(t)\n");
+    let past = edited(DECK, "    a[k] = t\n", "    a[k] = t + 1\n");
+    assert_eq!(
+        shows(DECK, "turned", &[DECK, &grown, &past]),
+        [Some(true), Some(false), Some(false)]
+    );
+    let late = edited(DECK, "turned(a, k)", "turned(a, k + 1)");
+    assert_eq!(
+        shows(DECK, "climbs", &[DECK, &late]),
+        [Some(true), Some(false)]
+    );
+    let empty = edited(DECK, "    q.copyFrom(p)\n", "");
+    let added = edited(
+        DECK,
+        "    q.copyFrom(p)\n",
+        "    q.copyFrom(p)\n    q.push(9)\n",
+    );
+    assert_eq!(
+        shows(DECK, "main", &[DECK, &empty, &added]),
+        [Some(true), Some(false), Some(false)]
+    );
+}
+
+/// An append adds as many elements as the array it reads has, and no more.
+#[test]
+fn an_append_of_nothing_adds_no_element() {
+    let none = edited(DECK, "= [3]", "= []");
+    let (program, world) = checked(&none, "none.vyrn");
+    let v = (vyrn_lower::verdict::table(&program, &world).into_iter())
+        .find(|v| program.functions[v.id.index()].name == "joined")
+        .expect("the function has a verdict");
+    assert_eq!(world.whole(v.id), None);
+}
+
+const TRAY: &str = "type Tray = { slots: Array<Int64> }
+
+fn order(n: Int64 where value >= 1) -> Array<Int64> {
+    let mut out: Array<Int64> = []
+    let mut i = 0
+    while i < n {
+        out.push(i)
+        i = i + 1
+    }
+    return out
+}
+
+fn swapped(t: consume Tray) -> Tray {
+    let mut a = t
+    let mut i = 0
+    let mut j = a.slots[0]
+    while i < j {
+        let v = a.slots[i]
+        a.slots[i] = a.slots[j]
+        a.slots[j] = v
+        i = i + 1
+        j = j - 1
+    }
+    return a
+}
+
+fn settles(p: consume Array<Int64>) -> Int64 {
+    let mut a = Tray { slots: p }
+    let mut n = 0
+    while a.slots[0] != 0 && n < 9 {
+        a = swapped(a)
+        n = n + 1
+    }
+    return n
+}
+
+fn main() -> Int64 {
+    let p = order(4)
+    return p[0] + settles(consume p)
+}
+";
+
+/// That each element of a field lies in the field's array says nothing of
+/// how many it has, so a record's facts keep that the array is not empty.
+#[test]
+fn a_records_element_range_leaves_its_length_bound_standing() {
+    proves_whole(TRAY, "tray.vyrn", &[("swapped", 5), ("settles", 1)]);
+    let empty = edited(TRAY, "swapped(a)", "swapped(Tray { slots: [] })");
+    assert_eq!(
+        shows(TRAY, "settles", &[TRAY, &empty]),
+        [Some(true), Some(false)]
+    );
 }

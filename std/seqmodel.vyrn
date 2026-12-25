@@ -66,7 +66,7 @@ export fn replaceAt<V>(xs: List<V>, i: Nat, v: V) -> List<V> {
 }
 
 /// A push adds one element.
-theorem lengthSnoc<V>(xs: List<V>, v: V) where lengthOf(snoc(xs, v)) == Succ(lengthOf(xs)) {
+export theorem lengthSnoc<V>(xs: List<V>, v: V) where lengthOf(snoc(xs, v)) == Succ(lengthOf(xs)) {
     induction xs {
         Nil => simp(snoc, lengthOf),
         Cons(h, t), ih => simp(snoc, lengthOf, ih),
@@ -82,7 +82,7 @@ theorem snocAppend<V>(xs: List<V>, v: V) where snoc(xs, v) == append(xs, Cons(v,
 }
 
 /// The element at the old lengthOf after a push is the pushed value.
-theorem elementSnoc<V>(xs: List<V>, v: V, d: V) where elementAt(snoc(xs, v), lengthOf(xs), d) == v {
+export theorem elementSnoc<V>(xs: List<V>, v: V, d: V) where elementAt(snoc(xs, v), lengthOf(xs), d) == v {
     induction xs {
         Nil => simp(snoc, lengthOf, elementAt),
         Cons(h, t), ih => simp(snoc, lengthOf, elementAt, ih),
@@ -853,9 +853,7 @@ theorem boolIrreflexive(x: Bool) where boolBefore(x, x) == false {
 /// `false` before `true` is transitive.
 theorem boolTransitive(x: Bool, y: Bool, z: Bool) where boolBefore(x, y) == true ==> boolBefore(y, z) == true ==> boolBefore(x, z) == true {
     cases y {
-        true => simp(boolBefore) intro(h1) intro(h2) cases h2 {
-            intro(p, q) => simp(),
-        },
+        true => simp(boolBefore) intro(h1) intro(h2) simp(),
         false => simp(boolBefore) intro(h1) cases h1 {
             intro(p, q) => simp(),
         },
@@ -865,11 +863,9 @@ theorem boolTransitive(x: Bool, y: Bool, z: Bool) where boolBefore(x, y) == true
 /// Any Bool is after `x` or before `z` where `x` is before `z`.
 theorem boolSplit(x: Bool, y: Bool, z: Bool) where boolBefore(x, z) == true ==> boolBefore(x, y) == true || boolBefore(y, z) == true {
     cases x {
-        true => simp(boolBefore) intro(h) cases h {
-            intro(p, q) => simp(),
-        },
+        true => simp(boolBefore),
         false => cases y {
-            true => simp(boolBefore) intro(h) apply inl apply intro simp() rfl,
+            true => simp(boolBefore) intro(h) apply inl rfl,
             false => simp(boolBefore) intro(h) apply inr exact h,
         },
     }

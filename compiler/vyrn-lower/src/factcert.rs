@@ -30,7 +30,7 @@ use vyrn_frontend::ast::Type;
 use vyrn_frontend::core::{Name, Rhs, St};
 use vyrn_frontend::order::{Key, Order};
 use vyrn_frontend::types::Decls;
-use vyrn_logic::{image, Env, Expr, ExprId, LevelId, Session};
+use vyrn_logic::{image, Env, Expr, ExprId, Session};
 
 use crate::fact_flow::{Atom, Held, State, Term};
 use crate::laws::Laws;
@@ -520,24 +520,14 @@ impl<'e, 's> Ob<'e, 's> {
 
     /// The constant `name` at level 0 for each of its `levels` parameters.
     fn k(&mut self, name: &'static str, levels: usize) -> ExprId {
-        self.konst(name, levels, false)
-    }
-
-    /// `Eq` and `Ne` at a type in `Type`: level 1.
-    fn k1(&mut self, name: &'static str) -> ExprId {
-        self.konst(name, 1, true)
-    }
-
-    fn konst(&mut self, name: &'static str, levels: usize, one: bool) -> ExprId {
-        let key = (name, if one { usize::MAX } else { levels });
+        let key = (name, levels);
         if let Some(&e) = self.cache.consts.get(&key) {
             return e;
         }
         let s = self.env.store();
         let n = *self.cache.names.entry(name).or_insert_with(|| s.name(name));
         let z = s.zero();
-        let l: LevelId = if one { s.succ(z) } else { z };
-        let e = s.cnst(n, &[l; 2][..levels]);
+        let e = s.cnst(n, &[z; 2][..levels]);
         self.cache.consts.insert(key, e);
         e
     }
@@ -621,15 +611,36 @@ impl<'e, 's> Ob<'e, 's> {
     }
 
     fn eq(&mut self, ty: ExprId, a: ExprId, b: ExprId) -> ExprId {
-        let e = self.k1(vyrn_logic::EQ);
+        let e = self.k(vyrn_logic::EQ, 1);
         self.app(e, &[ty, a, b])
     }
 
     /// `a != b`, as std/seqmodel's claims state it: `Not (a = b)`.
     fn ne(&mut self, ty: ExprId, a: ExprId, b: ExprId) -> ExprId {
         let e = self.eq(ty, a, b);
-        let not = self.k("Not", 0);
+        let not = self.k(vyrn_logic::NOT, 0);
         self.app(not, &[e])
+    }
+
+    /// What a theorem over `K: Eq` takes of the type `ty`: its `==`, and
+    /// that it is equality.
+    #[cfg(test)]
+    fn equality(&mut self, ty: ExprId) -> [ExprId; 3] {
+        let answer = self.bool_ty();
+        let to = self.arrow(ty, answer);
+        let f = self.arrow(ty, to);
+        let f = self.local(f);
+        let on = self.boolean(true);
+        let (a, b) = (self.local(ty), self.local(ty));
+        let same = self.app(f, &[a, a]);
+        let same = self.eq(answer, same, on);
+        let reflexive = self.bind(true, &[a], same);
+        let (found, equal) = (self.app(f, &[a, b]), self.eq(ty, a, b));
+        let found = self.eq(answer, found, on);
+        let sound = self.arrow(found, equal);
+        let sound = self.bind(true, &[a, b], sound);
+        self.unbind(&[a, b]);
+        [f, self.local(reflexive), self.local(sound)]
     }
 
     fn nil(&mut self) -> ExprId {
@@ -678,11 +689,11 @@ impl<'e, 's> Ob<'e, 's> {
     }
 
     fn boolean(&mut self, b: bool) -> ExprId {
-        self.k(if b { "Bool.true" } else { "Bool.false" }, 0)
+        self.k(if b { vyrn_logic::ON } else { vyrn_logic::OFF }, 0)
     }
 
     fn bool_ty(&mut self) -> ExprId {
-        self.k("Bool", 0)
+        self.k(vyrn_logic::BOOL, 0)
     }
 
     fn var(&mut self) -> u32 {
@@ -759,7 +770,7 @@ impl<'e, 's> Ob<'e, 's> {
         let nil = self.k(NIL, 1);
         let nil = self.app(nil, &[rel_ty]);
         let rels = self.list_of(rel_ty);
-        let refl = self.k1("Eq.refl");
+        let refl = self.k(vyrn_logic::REFL, 1);
         let refl = self.app(refl, &[rels, nil]);
         let mut w = self.seq("std.seqmodel.weakNoKeys", &[self.v, nil, refl]);
         let mut ks = nil;
@@ -895,7 +906,7 @@ impl<'e, 's> Ob<'e, 's> {
                 let a = self.arr_of(x);
                 self.app(p, &[a])
             }
-            P::False => self.k("False", 0),
+            P::False => self.k(vyrn_logic::FALSE, 0),
         })
     }
 
@@ -1434,7 +1445,11 @@ impl<'e, 's> Ob<'e, 's> {
             .collect();
         for (t, y, hs) in somes {
             if let Some(hn) = self.prove(&P::IsNone(t)) {
-                let (f, o, yv) = (self.k("False", 0), self.opt_of(t), self.vars[y as usize]);
+                let (f, o, yv) = (
+                    self.k(vyrn_logic::FALSE, 0),
+                    self.opt_of(t),
+                    self.vars[y as usize],
+                );
                 return Some(self.seq("std.seqmodel.someNone", &[self.v, f, o, yv, hn, hs]));
             }
         }
@@ -1939,16 +1954,17 @@ impl Certifier {
         let one = ob.env.store().succ(z);
         let ty = ob.env.store().sort(one);
         let (key, val) = (ob.local(ty), ob.local(ty));
-        let dec = ob.k1("DecidableEq");
-        let dec = ob.app(dec, &[key]);
-        let inst = ob.local(dec);
+        let same = ob.equality(key);
+        let inst = same[0];
         let entry = ob.at("std.mapmodel.Entry");
         let entry = ob.app(entry, &[key, val]);
         let list = ob.at("std.logic.List");
         let map = ob.app(list, &[entry]);
         let before = ob.local(map);
         let k = ob.local(key);
-        let mut binders = vec![key, val, inst, before, k];
+        let mut binders = vec![key, val];
+        binders.extend(same);
+        binders.extend([before, k]);
         let mut write = vec![key, val, inst, before, k];
         if m.valued {
             let v = ob.local(val);
@@ -2460,14 +2476,7 @@ impl Certifier {
         let (st, key) = (ob.local(ty), ob.local(ty));
         let mut binders = vec![st, key];
         if r == KeyRule::FrameSame {
-            // `K: Eq`'s decision: `(a b: K) -> Decidable (a = b)`.
-            let (x, y) = (ob.local(key), ob.local(key));
-            let e = ob.eq(key, x, y);
-            let d = ob.k("Decidable", 0);
-            let d = ob.app(d, &[e]);
-            let dec = ob.bind(true, &[x, y], d);
-            ob.unbind(&[x, y]);
-            binders.push(ob.local(dec));
+            binders.extend(ob.equality(key));
         }
         let b = ob.bool_ty();
         let kb = ob.arrow(key, b);

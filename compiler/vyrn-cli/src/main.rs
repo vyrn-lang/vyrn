@@ -21,6 +21,7 @@ use vyrn_codegen::toolchain::find_clang;
 
 mod nativec;
 mod remote;
+mod w2csplit;
 // In the library target because `vyrn-frontend`'s tests run their programs
 // through it too.
 use vyrn_cli::wasmrun;
@@ -306,16 +307,39 @@ fn dispatch(args: &mut Vec<String>) -> Outcome {
         eprintln!("{}", usage());
         return Err(ExitCode::from(2));
     };
-    let Some(cmd) = COMMANDS.iter().find(|c| c.name == name) else {
+    if is_help(name) {
+        println!("{}", usage());
+        return Ok(ExitCode::SUCCESS);
+    }
+    let cmd = command(name)?;
+    // `run` hands its arguments to the program, `--help` among them.
+    if !matches!(cmd.pos, Pos::Program) && args[2..].iter().any(|a| is_help(a)) {
+        print!("{}", cmd.help());
+        return Ok(ExitCode::SUCCESS);
+    }
+    vyrn_frontend::movecheck::declare(cmd.host);
+    (cmd.run)(&Call::parse(cmd, flags, &args[2..])?)
+}
+
+/// Whether `arg` is the flag that asks for help.
+fn is_help(arg: &str) -> bool {
+    matches!(arg, "--help" | "-h")
+}
+
+/// The command `name` names.
+///
+/// # Errors
+///
+/// No command has the name: prints every name, exit 2.
+fn command(name: &str) -> Result<&'static Cmd, ExitCode> {
+    COMMANDS.iter().find(|c| c.name == name).ok_or_else(|| {
         let names: Vec<&str> = COMMANDS.iter().map(|c| c.name).collect();
         eprintln!(
             "unknown command `{name}` (expected one of: {})",
             names.join(", ")
         );
-        return Err(ExitCode::from(2));
-    };
-    vyrn_frontend::movecheck::declare(cmd.host);
-    (cmd.run)(&Call::parse(cmd, flags, &args[2..])?)
+        ExitCode::from(2)
+    })
 }
 
 /// One `vyrn` command. The usage screen, the unknown-command sentence, the
@@ -451,6 +475,7 @@ const COMMANDS: &[Cmd] = &[
     ]),
     cmd("deps", Host::Report, Pos::Maybe("artifact"), deps, "every declared artifact's module graph, then the toolchain", &[]),
     cmd("laws", Host::Report, Pos::Maybe("accept"), laws_cmd, "records the clauses of the project's proved modules in vyrn.lock, else std's in laws.lock; a weaker one only under `accept`", &[]),
+    cmd("help", Host::Report, Pos::Maybe("command"), help_cmd, "prints this screen, or one command's part of it (also `vyrn --help` and `vyrn <command> --help`)", &[]),
 ];
 
 impl Cmd {
@@ -470,6 +495,16 @@ impl Cmd {
         }
         line
     }
+
+    /// The synopsis, the gloss, and each flag's gloss: this command's part of
+    /// the usage screen, and what `vyrn help <name>` prints.
+    fn help(&self) -> String {
+        let mut out = format!("  {}\n      {}\n", self.synopsis(), self.about);
+        for f in self.flags.iter().filter(|f| !f.2.is_empty()) {
+            out.push_str(&format!("      {}: {}\n", f.0, f.2));
+        }
+        out
+    }
 }
 
 impl Flag {
@@ -487,10 +522,7 @@ impl Flag {
 fn usage() -> String {
     let mut out = String::from("usage: vyrn <command> [arguments] [global flags]\n");
     for c in COMMANDS {
-        out.push_str(&format!("  {}\n      {}\n", c.synopsis(), c.about));
-        for f in c.flags.iter().filter(|f| !f.2.is_empty()) {
-            out.push_str(&format!("      {}: {}\n", f.0, f.2));
-        }
+        out.push_str(&c.help());
     }
     out.push_str("global flags:\n");
     for f in GLOBAL_FLAGS {
@@ -498,6 +530,14 @@ fn usage() -> String {
     }
     out.push_str("  vyrn --version (also -V)");
     out
+}
+
+fn help_cmd(call: &Call) -> Outcome {
+    match call.arg() {
+        Some(topic) => print!("{}", command(topic)?.help()),
+        None => println!("{}", usage()),
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 /// One command line, parsed against its [`Cmd`] row.
@@ -1526,7 +1566,7 @@ fn mounted_routes_wasm(
         })
         .collect();
     stmts.push(Stmt::ret(Expr::int(0), 0));
-    prog.functions.push(synth_fn(
+    prog.functions.push(vyrn_frontend::bodies::synth_fn(
         "main".to_string(),
         Block { id: Id::NEW, stmts },
         Type::Int,
@@ -2039,20 +2079,16 @@ fn why_audience(flags: GlobalFlags, file: &str) -> Outcome {
     let map = p.manifest.as_ref().and_then(|m| m.audience.as_ref());
 
     println!("{path}");
-    // The compiler declares the audience of these two modules, by path identity
+    // The compiler declares the audience of these modules, by path identity
     // as the loader's fence does; no manifest has a say.
     let fenced = std_root().and_then(|root| {
-        use vyrn_frontend::loader::{MEM_SPEC, RUNTIME_SPEC};
+        use vyrn_frontend::loader::{fence_audience, FENCES};
         let is = |spec: &str| {
             real_path(&format!("{root}/{}.vyrn", &spec["std/".len()..])).as_deref() == Some(&*path)
         };
-        if is(MEM_SPEC) {
-            Some(format!("`{RUNTIME_SPEC}`, declared by the compiler"))
-        } else if is(RUNTIME_SPEC) {
-            Some("the compiler, which links it into every program".to_string())
-        } else {
-            None
-        }
+        let (_, readers) = FENCES.iter().find(|(spec, _)| is(spec))?;
+        let who = fence_audience(readers);
+        Some(format!("{who}, declared by the compiler"))
     });
     match (&fenced, &map) {
         (Some(who), _) => println!("  audience: {who}"),
@@ -2681,9 +2717,7 @@ fn fmt_cmd(call: &Call) -> Outcome {
     let mut would_change: Vec<String> = Vec::new();
     let mut written = 0usize;
     for path in &targets {
-        // The formatter lexes Vyrn: another grammar, such as a generator input's,
-        // would gain spaces inside every tag and sentence.
-        if !path.ends_with(".vyrn") && !path.ends_with(".von") {
+        if !vyrn_frontend::fmt::formats(path) {
             eprintln!("note: skipping {path}: `vyrn fmt` formats only .vyrn and .von files");
             continue;
         }
@@ -3034,7 +3068,7 @@ fn render_doc_page(name: &str, doc: &vyrn_frontend::ModuleDoc) -> String {
         }
         for (sig, d) in &e.members {
             parts.push(format!("### `{sig}`"));
-            parts.push(links(d));
+            parts.extend((!d.is_empty()).then(|| links(d)));
         }
         blocks.push(parts.join("\n\n"));
     }
@@ -3260,24 +3294,6 @@ fn apply_edits(text: &str, at: &[Fix]) -> Result<String, String> {
         out.replace_range(start + from..start + to, with);
     }
     Ok(out)
-}
-
-/// A function this driver synthesizes: no parameters, no type parameters, no
-/// doc, in the root module, at column 0. `door` makes it an export, which the
-/// host calls and which makes the body a sweep root.
-fn synth_fn(
-    name: String,
-    body: vyrn_frontend::ast::Block,
-    ret: vyrn_frontend::ast::Type,
-    line: usize,
-    door: bool,
-) -> vyrn_frontend::ast::Function {
-    vyrn_frontend::ast::Function {
-        body: vyrn_frontend::ast::Body::Written(body),
-        line,
-        is_export_extern: door,
-        ..vyrn_frontend::ast::Function::synth(name, Vec::new(), ret, Vec::new())
-    }
 }
 
 /// A checked program and the World its check judged.
@@ -3768,15 +3784,11 @@ fn test_project(call: &Call, p: &Project, dir: &str) -> Outcome {
 fn test_root(call: &Call, p: &Project, path: &str) -> Outcome {
     let filter = call.value("--name");
     let (program, _) = p.checked(path, &read_source(path)?)?;
-    let bodies: Vec<Body> = program
+    let bodies: Vec<_> = program
         .tests
         .iter()
         .filter(|t| filter.is_none_or(|s| t.name.contains(s)))
-        .map(|t| Body {
-            name: t.name.clone(),
-            body: t.body.clone(),
-            line: t.line,
-        })
+        .cloned()
         .collect();
     if bodies.is_empty() {
         println!("no tests");
@@ -3821,15 +3833,11 @@ fn bench_cmd(call: &Call) -> Outcome {
     }
 
     if check {
-        let bodies: Vec<Body> = program
+        let bodies: Vec<_> = program
             .benches
             .iter()
             .filter(|b| matches(&b.name))
-            .map(|b| Body {
-                name: b.name.clone(),
-                body: b.body.clone(),
-                line: b.line,
-            })
+            .cloned()
             .collect();
         return Ok(bodies_wasm(&path, &program, "bench", &bodies));
     }
@@ -3886,7 +3894,7 @@ import {{ benchOne }} from \"std/bench\"
     }
     let mut measure_calls: Vec<Expr> = Vec::new();
     for (slot, b) in selected.iter().enumerate() {
-        program.functions.push(synth_fn(
+        program.functions.push(vyrn_frontend::bodies::synth_fn(
             format!("__vyrn_bench_body_{slot}"),
             b.body.clone(),
             Type::Unit,
@@ -3938,7 +3946,7 @@ import {{ benchOne }} from \"std/bench\"
     harness_stmts.push(Stmt::ret(Expr::int(0), 0));
 
     program.functions.retain(|f| f.name != "main");
-    program.functions.push(synth_fn(
+    program.functions.push(vyrn_frontend::bodies::synth_fn(
         "main".to_string(),
         Block {
             id: Id::NEW,
@@ -3994,7 +4002,7 @@ import {{ benchOne }} from \"std/bench\"
         let _ = std::fs::remove_dir_all(&dir);
         return Err(ExitCode::FAILURE);
     }
-    // `VYRN_BENCH_KEEP` leaves the temp dir (the wasm, the C, the binary) for a
+    // `VYRN_BENCH_KEEP` leaves the temp dir (the wasm, the binary) for a
     // debugger: a binary that faults dies before its report line.
     let keep = std::env::var_os("VYRN_BENCH_KEEP").is_some();
     let cleanup = |dir: &std::path::Path| {
@@ -6352,13 +6360,6 @@ fn profile_report(
     out
 }
 
-/// One `test` or `bench` body, as [`bodies_wasm`] runs it.
-struct Body {
-    name: String,
-    body: vyrn_frontend::ast::Block,
-    line: usize,
-}
-
 /// `vyrn test` and `vyrn bench --check`: runs each body once as compiled wasm.
 ///
 /// One module and one instance, with each body an exported
@@ -6370,40 +6371,15 @@ fn bodies_wasm(
     path: &str,
     program: &vyrn_frontend::ast::Program,
     kind: &str,
-    bodies: &[Body],
+    bodies: &[vyrn_frontend::ast::NamedBlock],
 ) -> ExitCode {
-    use vyrn_frontend::ast::{Block, Expr, Id, Stmt, Type};
-    let mut prog = program.clone();
-    prog.functions
-        .retain(|f| !(f.name == "main" && f.module.is_none()));
-    prog.tests.clear();
-    prog.benches.clear();
-    for (k, b) in bodies.iter().enumerate() {
-        prog.functions.push(synth_fn(
-            format!("__vyrn_body_{k}"),
-            b.body.clone(),
-            Type::Unit,
-            b.line,
-            true,
-        ));
-    }
-    // `_start` initializes module state and needs a `main`; this one does
-    // nothing else.
-    let main = Block {
-        id: Id::NEW,
-        stmts: vec![Stmt::ret(Expr::int(0), 0)],
-    };
-    prog.functions
-        .push(synth_fn("main".to_string(), main, Type::Int, 0, false));
-    prog.number();
-
+    use vyrn_frontend::bodies::{door, lift};
+    let mut prog = lift(program, bodies);
     // A body that reaches a `gen fn` compiles the module as a generator host;
-    // otherwise it pays for no `vyrn_gen` import. As a test host, the checker
-    // accepts `assert`, `assertEq` and `blackBox` in the lifted bodies.
-    prog.host.test = true;
+    // otherwise it pays for no `vyrn_gen` import.
     let world = vyrn_lower::analyze(&prog);
     let reach = vyrn_codegen::direct::gen_reach(&prog, &world);
-    let generation = (0..bodies.len()).any(|k| reach.contains(&format!("__vyrn_body_{k}")));
+    let generation = (0..bodies.len()).any(|k| reach.contains(&door(k)));
     let compiled = if generation {
         vyrn_genwasm::prepare(&mut prog)
             .ok_or_else(|| "a `test` block calls a generator this route cannot compile".to_string())
@@ -6454,7 +6430,7 @@ fn bodies_wasm(
         let _ = stderr.flush();
     }
     for (k, b) in bodies.iter().enumerate() {
-        let (rest, message) = res.call_body(&format!("__vyrn_body_{k}"));
+        let (rest, message) = res.call_body(&door(k));
         let mut stderr = std::io::stderr().lock();
         let _ = stderr.write_all(rest.as_bytes());
         let _ = stderr.flush();
@@ -6608,8 +6584,7 @@ fn wasm_opt(start: &Path, wasm: &Path) -> Result<(), ()> {
 /// with the WASI host and wabt's wasm-rt into an executable. Under `optimize`
 /// the module passes through [`wasm_opt`] first.
 ///
-/// The intermediate files stay beside the output for inspection: `<out>.wasm`,
-/// `<out>.w2c.c`, `<out>.w2c.h`, `<out>.host.c`.
+/// The module stays beside the output as `<out>.wasm`.
 fn build_wasm2c(
     path: &str,
     program: &vyrn_frontend::ast::Program,
@@ -6652,7 +6627,7 @@ fn build_wasm2c(
         }
     };
 
-    let bytes = match vyrn_codegen::direct::compile(program, world) {
+    let mut bytes = match vyrn_codegen::direct::compile(program, world) {
         Ok(b) => b,
         Err(e) => {
             eprintln!("error: {e}");
@@ -6661,105 +6636,27 @@ fn build_wasm2c(
     };
     let out = PathBuf::from(out_path);
     let wasm_path = out.with_extension("wasm");
-    let c_path = out.with_extension("w2c.c");
-    let host_path = out.with_extension("host.c");
-    let write = |p: &Path, data: &[u8]| -> bool {
-        if let Err(e) = std::fs::write(p, data) {
-            eprintln!("error: cannot write {}: {e}", p.display());
-            return false;
-        }
-        true
-    };
-    if !write(&wasm_path, &bytes) {
-        return Err(());
-    }
+    std::fs::write(&wasm_path, &bytes)
+        .map_err(|e| eprintln!("error: cannot write {}: {e}", wasm_path.display()))?;
     if optimize {
         wasm_opt(&start, &wasm_path)?;
+        bytes = std::fs::read(&wasm_path)
+            .map_err(|e| eprintln!("error: cannot read {}: {e}", wasm_path.display()))?;
     }
-    // The module name fixes the C names the host calls (`w2c_prog`,
-    // `wasm2c_prog_instantiate`, `w2c_prog_0x5Fstart`); wasm2c would otherwise
-    // take it from the output file's name.
-    let st = Command::new(&w2c.exe)
-        .arg("-n")
-        .arg("prog")
-        .arg(&wasm_path)
-        .arg("-o")
-        .arg(&c_path)
-        .status();
-    match st {
-        Ok(s) if s.success() => {}
-        Ok(s) => {
-            eprintln!("error: wasm2c exited with {s}");
-            return Err(());
-        }
-        Err(e) => {
-            eprintln!("error: failed to run wasm2c ({}): {e}", w2c.exe.display());
-            return Err(());
-        }
-    }
-    if cfg!(all(windows, target_arch = "x86_64")) {
-        let c = match std::fs::read_to_string(&c_path) {
-            Ok(s) => s,
-            Err(e) => {
-                eprintln!("error: cannot read {}: {e}", c_path.display());
-                return Err(());
-            }
-        };
-        if !write(
-            &c_path,
-            vyrn_codegen::toolchain::sysv_multi_returns(&c).as_bytes(),
-        ) {
-            return Err(());
-        }
-    }
-    // The host is written from wasm2c's header: the `vyrn` import namespace is
-    // per program. See `toolchain::wasi_host_c`.
-    let h_path = out.with_extension("w2c.h");
-    let header = match std::fs::read_to_string(&h_path) {
-        Ok(s) => s,
-        Err(e) => {
-            eprintln!("error: cannot read {}: {e}", h_path.display());
-            return Err(());
-        }
-    };
-    let host_text = vyrn_codegen::toolchain::wasi_host_c(&header);
-    if !write(&host_path, host_text.as_bytes()) {
-        return Err(());
-    }
-
-    // The header is included by its bare name: the host sits beside it, and a
-    // full path would put backslashes into a C string literal.
-    let h_name = h_path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let hdr_def = format!("-DVYRN_W2C_HEADER=\"{h_name}\"");
-    // Only the program's own C file compiles here; the rest is cached. See
-    // `nativec`.
     let native = nativec::Native::open(&clang, &w2c, &simde, native_target)?;
-    let pch = native.pch()?;
-    // The link order of the single clang call this replaced; it fixes where
-    // the program's functions land.
-    let mut objs = vec![
-        native.host(&host_path, &host_text, &header, &hdr_def)?,
-        native.runtime("wasm-rt-impl")?,
-        native.runtime("wasm-rt-mem-impl")?,
-    ];
+    let nativec::Objects { paths, sends } = native.program(&bytes)?;
+    let stage = vyrn_frontend::manifest::stage_beside(&out);
+    // The link order fixes where the program's functions land.
+    let mut cmd = native.cc();
+    cmd.args(&paths)
+        .arg(native.runtime("wasm-rt-impl")?)
+        .arg(native.runtime("wasm-rt-mem-impl")?);
     // Only a module that sends requests links the client, so every other program links what
     // it linked before `std/fetch` existed.
-    let sends = vyrn_codegen::toolchain::sends_requests(&header);
     if sends {
-        objs.extend(native.net(trusted_test_root()?.as_deref())?);
+        cmd.args(native.net(trusted_test_root()?.as_deref())?);
     }
-    let stage = vyrn_frontend::manifest::stage_beside(&out);
-    let mut cmd = native.cc();
-    cmd.arg("-include-pch")
-        .arg(&pch)
-        .arg(&c_path)
-        .args(&objs)
-        .arg("-o")
-        .arg(&stage)
-        .arg(&hdr_def);
+    cmd.arg("-o").arg(&stage);
     native_link_flags(&mut cmd, sends);
     let linked = match cmd.status() {
         Ok(s) if s.success() => Ok(()),

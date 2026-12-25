@@ -1,0 +1,2 @@
+a_rule_that_changes_a_parameter_it_names_is_refused.vyrn:2:6: `Even` is no proposition by its rules: a rule names its parameter `n`, so each rule passes `n` on as it is
+a_rule_that_changes_a_parameter_it_names_is_refused.vyrn:3:6: `P` is no proposition by its rules: a rule names its parameter `b`, so each rule passes `a` on as it is

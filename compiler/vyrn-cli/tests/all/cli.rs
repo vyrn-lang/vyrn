@@ -1,4 +1,4 @@
-//! The `vyrn` command's own flags: `--version`, `-V` and `--profile`.
+//! The `vyrn` command's own flags: `--version`, `-V`, `--help`, `-h` and `--profile`.
 
 use std::process::Command;
 
@@ -22,6 +22,61 @@ fn version_prints_the_crate_version_and_exits_zero() {
             "`vyrn {flag}` prints one line, and it is the crate's version"
         );
     }
+}
+
+/// Asking for help is no mistake: it answers on stdout and exits 0, unlike a
+/// bare `vyrn`, which prints the same screen to stderr and exits 2.
+#[test]
+fn help_prints_the_usage_screen_and_exits_zero() {
+    let bare = vyrn().output().expect("vyrn");
+    assert_eq!(bare.status.code(), Some(2));
+    for ask in ["help", "--help", "-h"] {
+        let out = vyrn().arg(ask).output().expect("vyrn help");
+        assert_eq!(out.status.code(), Some(0), "`vyrn {ask}` exits 0");
+        assert_eq!(
+            out.stdout, bare.stderr,
+            "`vyrn {ask}` prints the usage screen"
+        );
+    }
+}
+
+/// `vyrn help test`, `vyrn test --help` and `vyrn test -h` print one command's
+/// part of the usage screen.
+#[test]
+fn help_for_one_command_prints_its_row() {
+    for ask in [["help", "test"], ["test", "--help"], ["test", "-h"]] {
+        let out = vyrn().args(ask).output().expect("vyrn help test");
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "`vyrn {}` exits 0",
+            ask.join(" ")
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            "  vyrn test [file.vyrn] [--name <substring>]\n      runs the root file's `test` blocks\n",
+        );
+    }
+}
+
+/// `vyrn run` hands its arguments to the program, `--help` among them.
+#[test]
+fn run_hands_help_to_the_program() {
+    let dir = common::scratch("cli-help");
+    let file = dir.join("h.vyrn");
+    std::fs::write(
+        &file,
+        "import { print } from \"std/io\"\n\
+         fn main() -> Int64 {\n    print(args()[0])\n    return 0\n}\n",
+    )
+    .expect("write h.vyrn");
+    let out = vyrn()
+        .arg("run")
+        .arg(&file)
+        .arg("--help")
+        .output()
+        .expect("vyrn run");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "--help\n");
 }
 
 /// A piped stdout carries the same bytes with the flag as without it. The flag is the
@@ -215,4 +270,38 @@ fn the_profile_counts_blocks_per_line() {
     ] {
         assert!(table.contains(row), "no `{row}`:\n{table}");
     }
+}
+
+/// `x.m()` is a protocol's method and `m(x)` the function of that name: at a
+/// built-in type as at a declared one, and in a generic through its bound. It
+/// is no example, since the compiler it is compared with ran the function.
+#[test]
+fn a_method_call_runs_no_function_of_its_name() {
+    let dir = common::scratch("method-beside-function");
+    let src = dir.join("beside.vyrn");
+    let text = r#"
+import { print } from "std/io"
+
+fn size(v: Array<Int64>) -> Int64 { return 100 }
+fn mul(a: Int64, b: Int64) -> Int64 { return 7 }
+
+fn steps<T: Iterate>(v: T) -> Int64 { return v.size() }
+fn product<T: Mul>(a: T, b: T) -> T { return a.mul(b) }
+
+fn main() -> Int64 {
+    let xs: Array<Int64> = [1, 2, 3]
+    print("\{steps(xs)} \{xs.size()} \{size(xs)}")
+    let n = 3
+    print("\{product(n, 4)} \{n.mul(4)} \{mul(n, 4)}")
+    return 0
+}
+"#;
+    std::fs::write(&src, text).unwrap();
+    let out = common::vyrn()
+        .arg("run")
+        .arg(&src)
+        .output()
+        .expect("run vyrn");
+    assert!(out.status.success(), "the program failed: {out:?}");
+    assert_eq!(common::norm(&out.stdout), "3 3 100\n12 12 7\n");
 }

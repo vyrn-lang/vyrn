@@ -1,0 +1,4 @@
+fn f(o: Option<Int64>) -> Int64 {
+    let Some(x) | None = o else { return 1 }
+    return x
+}

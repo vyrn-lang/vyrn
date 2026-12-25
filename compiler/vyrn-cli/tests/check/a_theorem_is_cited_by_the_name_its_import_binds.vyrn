@@ -1,0 +1,26 @@
+// An import binds a theorem as it binds a function: by its name, by an alias,
+// or under a namespace. The alias leaves the name free for a theorem of the
+// importer's own.
+import { List, Nat } from "std/logic"
+import { twice, swap as turn } from "./a_theorem_is_cited_by_the_name_its_import_binds_lib"
+import { lengthOf, snoc } from "std/seqmodel"
+import * as model from "std/seqmodel"
+import * as laws from "./a_theorem_is_cited_by_the_name_its_import_binds_lib"
+
+theorem bare(n: Nat) where n + n == 2 * n {
+    apply twice
+}
+
+theorem swap(a: Nat, b: Nat) where a + b == b + a {
+    apply turn
+}
+
+theorem named(a: Nat, b: Nat) where a + b == b + a {
+    apply laws.swap
+}
+
+theorem grown(xs: List<Nat>, v: Nat) where lengthOf(snoc(xs, v)) == Succ(lengthOf(xs)) {
+    apply model.lengthSnoc
+}
+
+fn main() -> Int64 { return 0 }

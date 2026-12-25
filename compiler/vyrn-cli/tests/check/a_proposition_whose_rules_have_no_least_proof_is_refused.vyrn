@@ -1,0 +1,13 @@
+import { Nat } from "std/logic"
+
+type Liar(n: Nat) -> Prop = enum { Of where (Liar(Zero) ==> Zero == Succ(Zero)) ==> Liar(Zero) }
+
+type Even(n: Nat) -> Prop = enum { None where Even(Zero), Next(n: Nat) where Odd(n) ==> Even(Succ(n)) }
+
+type Odd(n: Nat) -> Prop = enum { Next(n: Nat) where Even(n) ==> Odd(Succ(n)) }
+
+type Outer(n: Nat) -> Prop = enum { Of where n == Zero ==> Outer(Zero) }
+
+fn main() -> Int64 {
+    return 0
+}

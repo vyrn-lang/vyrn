@@ -1,0 +1,10 @@
+a_callback_with_more_effects_than_its_bound_is_refused.vyrn:10:0: `twice` takes a `f` whose effects are at most `alloc`, `trap`, and the function given here also has `write-output`, `module-state`
+  fix: do that work before or after the call, or give a parameter passed on here an `effects` clause of its own
+a_callback_with_more_effects_than_its_bound_is_refused.vyrn:14:0: `twice` takes a `f` whose effects are at most `alloc`, `trap`, and the function given here also has `write-output`
+  fix: do that work before or after the call, or give a parameter passed on here an `effects` clause of its own
+a_callback_with_more_effects_than_its_bound_is_refused.vyrn:33:0: `twice` takes a `f` whose effects are at most `alloc`, `trap`, and the function given here also has `write-output`
+  fix: do that work before or after the call, or give a parameter passed on here an `effects` clause of its own
+a_callback_with_more_effects_than_its_bound_is_refused.vyrn:33:0: `twice` takes a `f` whose effects are at most `alloc`, `trap`, and the function given here also has `module-state`
+  fix: do that work before or after the call, or give a parameter passed on here an `effects` clause of its own
+a_callback_with_more_effects_than_its_bound_is_refused.vyrn:33:0: `twice` takes a `f` whose effects are at most `alloc`, `trap`, and the function given here also has `write-output`, `module-state`
+  fix: do that work before or after the call, or give a parameter passed on here an `effects` clause of its own
