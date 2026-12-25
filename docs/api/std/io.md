@@ -1,6 +1,6 @@
 # std/io
 
-Standard output and standard error.
+Standard output and standard error: `print` and `printError` write a value and a newline.
 
 ## print
 
