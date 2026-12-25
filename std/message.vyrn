@@ -81,7 +81,7 @@ export type Request = {
 /// empty `contentType` writes no line.
 export type Response = {
     export status: Int64,
-    export contentType: String,
+    export contentType: HeaderValue,
     export headers: Array<Header>,
     export body: Array<UInt8>,
 }
@@ -103,12 +103,12 @@ impl Request {
 
 impl Response {
     /// A response whose body is the UTF-8 bytes of `body`.
-    fn text(code: Int64, contentType: String, body: String) -> Response {
+    fn text(code: Int64, contentType: HeaderValue, body: String) -> Response {
         return Response { status: code, contentType: contentType.copy(), headers: [], body: bytes(body) }
     }
 
     /// A response whose body is `body`, such as a file's bytes.
-    fn bytes(code: Int64, contentType: String, body: consume Array<UInt8>) -> Response {
+    fn bytes(code: Int64, contentType: HeaderValue, body: consume Array<UInt8>) -> Response {
         return Response { status: code, contentType: contentType.copy(), headers: [], body: body }
     }
 

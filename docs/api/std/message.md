@@ -65,7 +65,7 @@ joins the values of a repeated name with `, ` (RFC 9110, section 5.3). A
 ## Response
 
 ```vyrn
-type Response = { status: Int64, contentType: String, headers: Array<Header>, body: Array<UInt8> }
+type Response = { status: Int64, contentType: HeaderValue, headers: Array<Header>, body: Array<UInt8> }
 ```
 
 A response. `headers` holds every header line but `Content-Type`, in the
@@ -91,7 +91,7 @@ The body as text, or why it is not UTF-8.
 ## Response.text
 
 ```vyrn
-fn Response.text(code: Int64, contentType: String, body: String) -> Response
+fn Response.text(code: Int64, contentType: HeaderValue, body: String) -> Response
 ```
 
 A response whose body is the UTF-8 bytes of `body`.
@@ -99,7 +99,7 @@ A response whose body is the UTF-8 bytes of `body`.
 ## Response.bytes
 
 ```vyrn
-fn Response.bytes(code: Int64, contentType: String, body: consume Array<UInt8>) -> Response
+fn Response.bytes(code: Int64, contentType: HeaderValue, body: consume Array<UInt8>) -> Response
 ```
 
 A response whose body is `body`, such as a file's bytes.

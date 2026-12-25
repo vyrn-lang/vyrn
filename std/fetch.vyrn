@@ -6,7 +6,8 @@
 /// redirect. The request and the reply cross the host boundary as packed
 /// fields (compiler.md, Host waits).
 
-import { Header, Response, headerOf } from "std/message"
+import { assertEq } from "std/assert"
+import { Header, HeaderValue, Response, headerOf } from "std/message"
 import { parseInt64 } from "std/num"
 
 /// Sends a packed request and waits for the packed reply while the host runs
@@ -138,21 +139,39 @@ fn fetchResponse(reply: Array<UInt8>, spans: Array<FetchSpan>, status: Int64, n:
     if n < 0 || spans.length != 4 + 2 * n {
         return Err(BadResponse)
     }
-    let mut contentType = ""
+    let mut contentType = HeaderValue("")
     let mut headers: Array<Header> = []
     let mut i = 0
     while i < n {
         let name = fetchText1(reply, spans, 3 + 2 * i)
         let value = fetchText1(reply, spans, 4 + 2 * i)
         i = i + 1
-        if name == "content-type" {
-            contentType = value
-        } else if let Some(h) = headerOf(name, value) {
-            headers.push(h)
+        if let Some(h) = headerOf(name, value) {
+            if name == "content-type" {
+                contentType = h.value
+            } else {
+                headers.push(h)
+            }
         } else {
             return Err(BadResponse)
         }
     }
     let body = fetchBytes(reply, spans[3 + 2 * n])
     return Ok(Response { status: status, contentType: contentType, headers: headers, body: body })
+}
+
+/// The content type of a packed reply whose one header is `name: value`, or
+/// "refused".
+fn typeOf(name: String, value: String) -> String {
+    let fields: Array<String> = ["ok", "200", "1", name.copy(), value.copy(), "hi"]
+    return match fetchUnpack(bytes(String.join(fields.map(f -> fetchField(f)), ""))) {
+        Ok(r) => r.contentType.copy(),
+        Err(_) => "refused",
+    }
+}
+
+test "a reply's header that is not one is no response" {
+    assertEq(typeOf("content-type", "text/plain"), "text/plain")
+    assertEq(typeOf("content-type", "text/plain\r\nx: 1"), "refused")
+    assertEq(typeOf("x", "1\r\ny: 1"), "refused")
 }
