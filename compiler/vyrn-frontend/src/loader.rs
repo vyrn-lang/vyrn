@@ -5183,10 +5183,9 @@ pub(crate) fn generator_opts(opts: &LoadOptions, caller: &str) -> Result<LoadOpt
     // writes, whose `args()` reads no source can prove. The cache key omits it.
     inner.proved = Default::default();
     // A generator program's node ids repeat the importer's, so its sites
-    // expand in a table of their own.
-    if opts.expansions.is_shared() {
-        inner.expansions = crate::project::Expansions::shared();
-    }
+    // expand in a table of their own. It is shared under every importer, the
+    // editor and `vyrn routes` included, because the program is compiled.
+    inner.expansions = crate::project::Expansions::shared();
     Ok(inner)
 }
 

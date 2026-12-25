@@ -266,6 +266,45 @@ fn routes_shows_the_hand_written_projection_beside_the_derived_surface() {
     assert!(!text.contains("/_ "), "{text}");
 }
 
+/// `vyrn routes` runs a generator that reads an element through a projection.
+/// The command's own load compiles nothing, and the generator is compiled.
+#[test]
+fn routes_runs_a_generator_that_reads_through_a_projection() {
+    let dir = scratch("projection");
+    write(
+        &dir,
+        "row.vyrn",
+        r#"type Row = { items: Array<Int64>, start: Int64 }
+
+impl Index for Row {
+    fn at(read self, i: Int64) -> read Int64 {
+        return self.items[self.start + i]
+    }
+}
+
+/// One function that answers an element a projection reads.
+export gen fn held() -> Code {
+    let row = Row { items: [3, 5, 7], start: 1 }
+    let n = row[1]
+    return vyrn"export fn seven() -> Int64 { return \{n} }"
+}
+"#,
+    );
+    write(
+        &dir,
+        "main.vyrn",
+        "import { seven } from held()\nimport { held } from \"./row\"\n\n\
+         fn main() -> Int64 {\n    return seven()\n}\n",
+    );
+    let out = vyrn()
+        .args(["routes", "main.vyrn"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "stderr: {err}");
+}
+
 /// A page row and an rpc row, as `--json` prints them. Both come from the symbol
 /// maps: a page has no one declaration, so its origin is `null`; a procedure's
 /// is the declaration `rpc` reflected.
