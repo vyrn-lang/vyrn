@@ -1643,6 +1643,7 @@ compiler/vyrn-cli/tests/waits/trapheld.vyrn	0	cbf29ce484222325	20	16	425f1000643
 compiler/vyrn-cli/tests/waits/trapholder.vyrn	0	cbf29ce484222325	20	16	d26d8266986f9c3e
 compiler/vyrn-cli/tests/waits/trapped.vyrn	0	cbf29ce484222325	20	18	9dec915b62aadfd1
 compiler/vyrn-cli/tests/waits/zerogroup.vyrn	0	cbf29ce484222325	20	18	d5ca76755263043e
+compiler/vyrn-cli/tests/workers/again.vyrn	0	cbf29ce484222325	20	18	bbdc9a1debea5965
 compiler/vyrn-cli/tests/workers/forms.vyrn	0	cbf29ce484222325	20	17	57c57f3314c1d32e
 compiler/vyrn-cli/tests/workers/nested.vyrn	0	cbf29ce484222325	20	18	48ca2ba5c5c7fdb8
 compiler/vyrn-cli/tests/workers/recursive.vyrn	0	cbf29ce484222325	20	17	4f4311097ea7973f
@@ -2230,7 +2231,7 @@ std/openapi.vyrn	0	cbf29ce484222325	20	19	34ec0f22d11bba60
 std/option.vyrn	0	cbf29ce484222325	20	16	1d5e585970a99dc2
 std/order.vyrn	0	cbf29ce484222325	20	13	c9a80a45da0e8fdc
 std/packed.vyrn	0	cbf29ce484222325	20	17	9364fbe7ccead96e
-std/par.vyrn	0	cbf29ce484222325	20	18	d378dd7b06a8ec11
+std/par.vyrn	0	cbf29ce484222325	20	20	d955bf939a2cf125
 std/random.vyrn	0	cbf29ce484222325	20	18	3f706e66329bb964
 std/regex.vyrn	0	cbf29ce484222325	20	18	55f3558adca626a0
 std/result.vyrn	0	cbf29ce484222325	20	17	e4786031b11c5f13
