@@ -10,8 +10,11 @@ fn themes() -> Array<Choice> {
 }
 
 props {
+    /// The text before the name of the theme.
     label: String = "Theme",
+    /// The themes the button goes through. The value of each is written to `data-theme` on `<html>`, and an empty one removes it.
     choices: Array<Choice> = themes(),
+    /// The key the choice is kept under in `localStorage`.
     store: String = "theme",
 }
 </script>

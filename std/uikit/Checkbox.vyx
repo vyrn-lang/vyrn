@@ -4,14 +4,23 @@ import { vyxCss } from theme("./ui.json")
 import { theme } from "std/theme"
 
 props {
+    /// The text beside the field, which is its accessible name.
     label: String,
+    /// The name the form sends, and the id of the field.
     name: String,
+    /// What the form sends when the box is checked.
     value: String = "on",
+    /// A line of help under the field.
     hint: String = "",
+    /// What is wrong with the value. It marks the field invalid and is read with it.
     error: String = "",
+    /// Whether the box starts checked.
     checked: Bool = false,
+    /// The browser refuses to send the form while the box is not checked.
     required: Bool = false,
+    /// The field takes no input and is not sent.
     disabled: Bool = false,
+    /// Shows a switch, and reads as one.
     switch: Bool = false,
 }
 </script>

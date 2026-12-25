@@ -1,0 +1,7 @@
+<template>
+<div>
+    <Badge>New</Badge>
+    <Badge color="success">Passed</Badge>
+    <Badge color="warning" variant="outline">Beta</Badge>
+</div>
+</template>

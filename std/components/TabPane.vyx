@@ -1,5 +1,8 @@
 <script>
-props { id: String }
+props {
+    /// The id of the tab this pane belongs to.
+    id: String,
+}
 </script>
 <template>
 <section class="pane" role="tabpanel" tabindex="0" :id="id" :aria-labelledby='"\{id}-tab"'><slot/></section>

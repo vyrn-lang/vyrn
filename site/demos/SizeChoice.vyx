@@ -1,0 +1,17 @@
+<script>
+import * as base from components("std/components")
+import { components } from "std/vyx"
+import { Choice } from "std/components"
+
+fn sizes() -> Array<Choice> {
+    return [
+        Choice { value: "s", label: "Small" },
+        Choice { value: "m", label: "Medium" },
+        Choice { value: "l", label: "Large" },
+    ]
+}
+</script>
+
+<template>
+<base.RadioGroup label="Size" name="shirt-size" :choices="sizes()" value="m"/>
+</template>

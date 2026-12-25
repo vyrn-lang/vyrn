@@ -4,7 +4,10 @@ import { components } from "std/vyx"
 import { vyxCss } from theme("./ui.json")
 import { theme } from "std/theme"
 
-props { href: String = "" }
+props {
+    /// The address to go to. With one, the item is a link, and without one a button.
+    href: String = "",
+}
 </script>
 <template>
 <base.MenuItem class="item" :href="href"><slot/></base.MenuItem>

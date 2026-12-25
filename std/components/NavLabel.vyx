@@ -1,7 +1,10 @@
 <script>
 import { NavNode, optionRows } from "std/components"
 
-props { node: NavNode }
+props {
+    /// The row to show: its icon and its text.
+    node: NavNode,
+}
 </script>
 <template>
 <span><span v-for="i in optionRows(node.icon.copy())" :key='"icon"' aria-hidden="true" v-html="i"></span>{{ node.label }}</span>

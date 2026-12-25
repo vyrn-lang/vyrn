@@ -1,0 +1,8 @@
+<template>
+<div>
+    <Alert label="Saved" color="success">Readers see the new text now.</Alert>
+    <Alert label="The certificate ends soon" color="warning" variant="outline">
+        Renew it before Friday.
+    </Alert>
+</div>
+</template>

@@ -1,0 +1,5 @@
+/// What a component takes: its props, and the names of its slots, "" for the unnamed
+/// one.
+export type Part = { export name: String, export props: Array<PartProp>, export slots: Array<String> }
+
+export type PartProp = { export name: String, export ty: String, export dflt: Option<String>, export doc: String }

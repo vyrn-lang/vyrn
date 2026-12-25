@@ -138,3 +138,16 @@ svg.graph .node.on circle { fill-opacity: 1; }
 .specs dd.links a { color: var(--accent); text-decoration: none; }
 .specs dd.links a:hover { text-decoration: underline; }
 .specs dd.links .none { color: var(--muted); font-size: var(--t-cap); }
+
+/* An example keeps its own rules: the page sets the space around it and between its parts. */
+.demo { padding: var(--s3); border-bottom: 1px solid var(--hair); background: var(--paper); font-family: var(--sans); }
+.demo > div:not([class]), .demo > form { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
+.demo > form > * { flex: 1 1 14rem; align-self: start; }
+:where(.demo) table { margin: 0; min-width: 0; }
+:where(.demo) :is(th, td) { font: inherit; letter-spacing: normal; text-transform: none; color: inherit; }
+.part { margin-top: var(--s4); }
+.part + p, .page.docs .band pre.code + p { margin-top: var(--s2); }
+.part a { text-decoration: none; }
+.scroller:has(> .props) + p { margin-top: var(--s2); }
+table.props th[scope="row"] { font-size: var(--t-note); letter-spacing: 0; text-transform: none; }
+table.props td:nth-child(3) { white-space: nowrap; }

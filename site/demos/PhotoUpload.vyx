@@ -1,0 +1,3 @@
+<template>
+<FileInput label="Photo" name="photo" accept="image/*" hint="PNG or JPEG."/>
+</template>

@@ -2,8 +2,11 @@
 import { given } from "std/components"
 
 props {
+    /// The line that is always shown and opens the rest.
     label: String = "",
+    /// Whether the text starts open.
     open: Bool = false,
+    /// Of the collapsibles with the same group, one is open at a time.
     group: String = "",
 }
 </script>

@@ -85,12 +85,12 @@
 .ptab:hover { color: var(--ink); }
 .ptab.on { color: var(--ink); box-shadow: inset 0 -2px 0 var(--accent); }
 .ptab .badge { font: var(--t-key)/1 var(--mono); color: var(--paper); background: var(--danger, var(--accent)); border-radius: 8px; padding: 2px 6px; }
-.pane { min-height: 96px; }
+.idepanel .pane { min-height: 96px; }
 .ide .diags { margin: var(--s1) var(--s2) 0; }
 .ide .out { margin: 0; border-left: 0; background: none; min-height: 72px; }
-.pane .cap { padding: var(--s1) var(--s2); margin: 0; }
-.pane textarea { display: block; width: 100%; border: 0; background: none; color: var(--ink); font: var(--t-code-s)/1.6 var(--mono); padding: var(--s1) var(--s2); min-height: 64px; resize: vertical; }
-.pane textarea:focus-visible { outline: 1px solid color-mix(in oklab, var(--accent) 45%, transparent); outline-offset: -1px; }
+.idepanel .pane .cap { padding: var(--s1) var(--s2); margin: 0; }
+.idepanel .pane textarea { display: block; width: 100%; border: 0; background: none; color: var(--ink); font: var(--t-code-s)/1.6 var(--mono); padding: var(--s1) var(--s2); min-height: 64px; resize: vertical; }
+.idepanel .pane textarea:focus-visible { outline: 1px solid color-mix(in oklab, var(--accent) 45%, transparent); outline-offset: -1px; }
 .idestatus { grid-row: 4; grid-column: 1 / -1; display: flex; align-items: center; gap: var(--s3); padding: 6px var(--s1) 0; color: var(--muted); font: var(--t-key)/1.4 var(--mono); }
 .idestatus > span { display: inline-flex; align-items: center; line-height: 1; }
 .idestatus .stat { text-transform: uppercase; letter-spacing: 0.08em; }
@@ -198,7 +198,7 @@ button.whyrow:hover { background: color-mix(in oklab, var(--accent) 8%, transpar
 .whyrow:is(.bad, .check-refused) .verb { color: var(--danger); }
 .whyrow.check-kept .verb { color: var(--amber); }
 .whyrow .note { grid-column: 3; color: var(--danger); white-space: pre-wrap; }
-.pane .proof { margin: 0 var(--s2) var(--s1) calc(3rem + var(--s1) + var(--s2)); padding-left: var(--s1); border-left: 2px solid var(--hair); font: var(--t-code-s)/1.5 var(--mono); color: var(--muted); white-space: pre-wrap; }
+.idepanel .pane .proof { margin: 0 var(--s2) var(--s1) calc(3rem + var(--s1) + var(--s2)); padding-left: var(--s1); border-left: 2px solid var(--hair); font: var(--t-code-s)/1.5 var(--mono); color: var(--muted); white-space: pre-wrap; }
 .goal { margin: var(--s1) var(--s2); }
 .goal .eyebrow { margin: 0 0 4px; }
 .goal pre { margin: 0 0 var(--s1); font: var(--t-code-s)/1.5 var(--mono); white-space: pre-wrap; }

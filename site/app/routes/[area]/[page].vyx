@@ -1,9 +1,9 @@
 <script>
-import { Head, PageError, ParamQuery, notFound, paramQuery } from "std/ui"
+import { Head, PageError, ParamQuery, notFound, paramQuery, stylesheet } from "std/ui"
 import { ContentPage, Section } from "std/content"
 import { staticHref } from "std/static"
 import { pageHeadWith } from "../../nav"
-import { areaChapters, chapterAt, chapterBlurb, chapterNumber, chapters, sectionBody, sectionSpecs } from "../../guide"
+import { areaChapters, chapterAt, chapterBlurb, chapterNumber, chapters, sectionBody, sectionSpecs, showsDemo } from "../../guide"
 import { Area, PageHeader, Shelf } from "../../shape"
 import { areaOf } from "../../site"
 import { Snippet } from "../../snippets"
@@ -15,7 +15,11 @@ params { area: String, page: String }
 type AreaPage = { area: Area, shelf: Shelf, page: ContentPage<PageHeader> }
 
 export fn head(d: AreaPage) -> Head {
-    return pageHeadWith(d.page.header.title + " — " + d.shelf.suffix, chapterBlurb(d.page))
+    let mut out = pageHeadWith(d.page.header.title + " — " + d.shelf.suffix, chapterBlurb(d.page))
+    if showsDemo(d.page) {
+        out.nodes.push(stylesheet("/kit.css"))
+    }
+    return out
 }
 
 export fn paths() -> Array<Params> {

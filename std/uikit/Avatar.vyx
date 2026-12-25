@@ -4,8 +4,11 @@ import { theme } from "std/theme"
 import { initials } from "std/uikit"
 
 props {
+    /// Who the picture shows: its accessible name, and the initials shown when there is no picture.
     name: String,
+    /// The address of the picture.
     src: String = "",
+    /// The width and the height.
     size: Size = defaultSize(),
 }
 </script>
