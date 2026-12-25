@@ -969,7 +969,7 @@ A shared link shows a picture of its page. `site/app/card.vyrn` holds one record
 per page, `Card`, and writes the page's social tags and the picture's markup
 from it. The export writes every card to `out/cards.html`, and
 `scripts/site-cards.mjs` turns that page into `out/cards/<page>.jpg` with Chrome
-and deletes it. `CHROME` names the browser when `google-chrome` is not on `PATH`.
+and deletes it. `CHROME` names the browser when it is not at a usual place.
 
 `site.yml` runs this on every pull request, plus `vyrn test` over each site
 module, `vyrn run site/markup.vyrn` (the template hints) and `vyrn fmt --check`.
