@@ -50,6 +50,8 @@ pub struct Crew {
     next: i32,
     /// How many ends [`Crew::take`] handed over.
     done: usize,
+    /// Whether [`Crew::join`] waits for a worker to take a queued job.
+    patient: bool,
 }
 
 /// How many workers a program gets: `VYRN_WORKERS`, else the machine's available parallelism.
@@ -61,8 +63,9 @@ pub fn count() -> usize {
 }
 
 impl Crew {
-    /// A crew of up to `size` workers, each hired when a job first needs it.
-    pub fn new(size: usize, hire: Arc<dyn Fn() -> Hand + Send + Sync>) -> Crew {
+    /// A crew of up to `size` workers, each hired when a job first needs it. A `patient` one
+    /// leaves every job to them.
+    pub fn new(size: usize, patient: bool, hire: Arc<dyn Fn() -> Hand + Send + Sync>) -> Crew {
         Crew {
             shared: Arc::default(),
             hire,
@@ -70,6 +73,7 @@ impl Crew {
             hired: 0,
             next: 0,
             done: 0,
+            patient,
         }
     }
 
@@ -97,9 +101,12 @@ impl Crew {
     /// one no worker took yet, which leaves the queue: the caller runs either itself.
     pub fn join(&mut self, id: i32) -> Option<usize> {
         let mut board = self.shared.lock();
-        if let Some(i) = board.queue.iter().position(|(n, _)| *n == id) {
-            board.queue.remove(i);
-            return None;
+        // Without a worker nothing would end the wait.
+        if !self.patient || self.hired == 0 {
+            if let Some(i) = board.queue.iter().position(|(n, _)| *n == id) {
+                board.queue.remove(i);
+                return None;
+            }
         }
         loop {
             match board.ends.get(&id) {
