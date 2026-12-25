@@ -237,7 +237,7 @@ fn hover_definition_completion_on_enum_vyrn() {
     let mut client = open_enum();
     let mut ids = Ids::new();
 
-    // `Circle` at the call site: 1-based line 17, cols 18-23.
+    // `Circle` at the call site: 1-based line 20, cols 18-23.
     let hover_id = ids.next();
     client.send(&serde_json::json!({
         "jsonrpc": "2.0",
@@ -245,7 +245,7 @@ fn hover_definition_completion_on_enum_vyrn() {
         "method": "textDocument/hover",
         "params": {
             "textDocument": { "uri": enum_uri() },
-            "position": { "line": 16, "character": 17 }
+            "position": { "line": 19, "character": 17 }
         }
     }));
     let hover_resp = client.read_response(&hover_id);
@@ -256,15 +256,11 @@ fn hover_definition_completion_on_enum_vyrn() {
         .and_then(|v| v.as_str())
         .expect("hover contents.value");
     assert!(
-        value.contains("variant of Shape") && value.contains("Circle"),
-        "hover detail: {value}"
-    );
-    assert!(
-        value.contains("Circle(Int64)"),
+        value.contains("type Circle = { value: Int64 }"),
         "hover carries the payload: {value}"
     );
 
-    // `area` at the call site: 1-based line 17, cols 13-16.
+    // `area` at the call site: 1-based line 20, cols 13-16.
     let def_id = ids.next();
     client.send(&serde_json::json!({
         "jsonrpc": "2.0",
@@ -272,12 +268,12 @@ fn hover_definition_completion_on_enum_vyrn() {
         "method": "textDocument/definition",
         "params": {
             "textDocument": { "uri": enum_uri() },
-            "position": { "line": 16, "character": 12 }
+            "position": { "line": 19, "character": 12 }
         }
     }));
     let def_resp = client.read_response(&def_id);
     let loc = def_resp.get("result").expect("definition result");
-    // `fn area`: 1-based line 8, name cols 4-7.
+    // `fn area`: 1-based line 11, name cols 4-7.
     let start_line = loc
         .pointer("/range/start/line")
         .and_then(|v| v.as_i64())
@@ -287,7 +283,7 @@ fn hover_definition_completion_on_enum_vyrn() {
         .and_then(|v| v.as_i64())
         .expect("range.start.character");
     assert_eq!(
-        start_line, 7,
+        start_line, 10,
         "definition lands on the fn area declaration line"
     );
     assert_eq!(
@@ -303,7 +299,7 @@ fn hover_definition_completion_on_enum_vyrn() {
         "method": "textDocument/completion",
         "params": {
             "textDocument": { "uri": enum_uri() },
-            "position": { "line": 16, "character": 1 }
+            "position": { "line": 19, "character": 1 }
         }
     }));
     let comp_resp = client.read_response(&comp_id);
@@ -315,7 +311,7 @@ fn hover_definition_completion_on_enum_vyrn() {
         .iter()
         .filter_map(|i| i.get("label").and_then(|l| l.as_str()))
         .collect();
-    for expected in ["Shape", "Circle", "Rect", "Unit", "area", "main"] {
+    for expected in ["Shape", "Circle", "Rect", "Point", "area", "main"] {
         assert!(
             labels.contains(&expected),
             "completion missing {expected}: {labels:?}"
@@ -359,7 +355,7 @@ fn document_symbol_lists_top_level_declarations() {
         .and_then(|r| r.as_array())
         .expect("documentSymbol result is a list");
 
-    // LSP SymbolKind: Method=6, Function=12, EnumMember=22, Struct=23.
+    // LSP SymbolKind: Method=6, Function=12, Struct=23.
     let mut by_name: std::collections::HashMap<&str, (i64, i64)> = std::collections::HashMap::new();
     for it in items {
         let name = it
@@ -377,18 +373,18 @@ fn document_symbol_lists_top_level_declarations() {
         by_name.insert(name, (line, kind));
     }
 
-    for expected in ["Shape", "Circle", "Rect", "Unit", "area", "main"] {
+    for expected in ["Shape", "Circle", "Rect", "Point", "area", "main"] {
         assert!(
             by_name.contains_key(expected),
             "documentSymbol missing {expected}: {by_name:?}"
         );
     }
-    assert_eq!(by_name["Shape"].0, 2, "Shape declared on 0-based line 2");
-    assert_eq!(by_name["Circle"].0, 3, "Circle variant on 0-based line 3");
-    assert_eq!(by_name["area"].0, 7, "area declared on 0-based line 7");
-    assert_eq!(by_name["main"].0, 15, "main declared on 0-based line 15");
+    assert_eq!(by_name["Shape"].0, 8, "Shape declared on 0-based line 8");
+    assert_eq!(by_name["Circle"].0, 2, "Circle declared on 0-based line 2");
+    assert_eq!(by_name["area"].0, 10, "area declared on 0-based line 10");
+    assert_eq!(by_name["main"].0, 18, "main declared on 0-based line 18");
     assert_eq!(by_name["Shape"].1, 23, "type → Struct(23)");
-    assert_eq!(by_name["Circle"].1, 22, "variant → EnumMember(22)");
+    assert_eq!(by_name["Circle"].1, 23, "a case is a type → Struct(23)");
     assert_eq!(by_name["area"].1, 12, "function → Function(12)");
     assert_eq!(by_name["main"].1, 12, "function → Function(12)");
 
@@ -6142,7 +6138,7 @@ fn hover_and_hints_name_a_runtime_module_type_as_its_module_wrote_it() {
     let dir = std::env::temp_dir().join(format!("vyrn_lsp_rt_{}_{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let root = "import { Json } from \"std/json\"\n\
+    let root = "import { Json, JNull } from \"std/json\"\n\
                 fn main() -> Int64 {\n    let j: Json = JNull\n    let k = j\n    return 0\n}\n";
     let path = dir.join("main.vyrn");
     std::fs::write(&path, root).unwrap();
