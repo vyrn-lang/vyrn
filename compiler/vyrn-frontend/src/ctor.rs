@@ -355,12 +355,31 @@ fn record_forms(program: &mut Program) {
 /// before the checker runs, so every pass checks it as one: `"GET"` becomes
 /// the name of a declaration [`literal_decl`] writes and `Port | Age` of one
 /// [`union_decl`] writes, and `type Get = "GET"` or `type Open = Port | Age`
-/// becomes that declaration itself. A union of one member is that member, and one
-/// whose base absorbed the rest is the base. A literal no type holds, and a
+/// becomes that declaration itself. A union of one scalar member is that member,
+/// and one whose base absorbed the rest is the base. A declaration that names one
+/// record, `type Locale = En`, is the union with that one member. A literal no type holds, and a
 /// union that forms none ([`crate::types::canonical_union`]), stay for the
 /// checker to refuse.
 /// Running it again names only what the last run did not.
 pub fn name_unions(program: &mut Program) {
+    let decls = &program.type_decls;
+    let named = |d: &TypeDecl| {
+        let of = (crate::types::decl_name(&d.base)).filter(|_| d.predicate.is_none());
+        let of = of.and_then(|n| decls.iter().find(|m| m.name == n));
+        of.is_some_and(|m| matches!(m.base, Type::Record(_) | Type::Union(_)))
+    };
+    let ones: Vec<usize> = (0..decls.len()).filter(|&i| named(&decls[i])).collect();
+    // The table is a clone, built only for a declaration that may be one.
+    if !ones.is_empty() {
+        let types = crate::types::decl_map(program);
+        for i in ones {
+            let d = &mut program.type_decls[i];
+            let one = Type::Union(vec![d.base.clone()]);
+            if crate::types::cases(&one, &types).is_some() {
+                d.base = one;
+            }
+        }
+    }
     // A program that writes neither pays one walk and no allocation.
     let (mut literals, mut unions) = (false, false);
     each_written_type(program, &mut |t, _| {
