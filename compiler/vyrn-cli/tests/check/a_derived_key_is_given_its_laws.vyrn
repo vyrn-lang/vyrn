@@ -1,4 +1,4 @@
-// A record and an enum whose `==` and `hash` are derived are given
+// A record and a union whose `==` and `hash` are derived are given
 // `LawfulEq` and `LawfulHash` by the protocols' own proofs: neither impl
 // writes one.
 import { LawfulEq, LawfulHash } from "std/lawful"

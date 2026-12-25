@@ -181,11 +181,11 @@ type ContractInfo = {
 
 // One node of a reflected type expression. `args` and each member's `args`
 // index the array the node lives in. `kind` is a scalar's spelling (`Int64`,
-// `String`, ...) or one of `record`, `enum`, `array`, `option`, `result`,
+// `String`, ...) or one of `record`, `union`, `array`, `option`, `result`,
 // `map`, `named`, `param`, `other`. `name` is a `named` node's declaration,
 // which `ModuleInterface.types` holds, or a `param` node's type parameter.
-// `members` are a record's fields (`args` = its type) or an enum's variants
-// (`args` = the payloads), with its `///` on the declaration node 0 is; a
+// `members` are a record's fields (`args` = its type) or a union's
+// records (`args` = the record, none for one with no field), with its `///` on the declaration node 0 is; a
 // `TypeArg` holds no doc. `predicate` is the `where` written on the node.
 type TypeNode = {
     kind: String,
@@ -202,8 +202,8 @@ type TypeMember = { name: String, args: Array<Int64>, doc: Option<String> }
 // one graph of `TypeNode`s. `roots` holds one node per distinct type at a call
 // site, in source order. A node is one checked type. Its `name` is `t` and the
 // type's `struct_key`, an identifier. Its `kind` is its wire form: a scalar's
-// spelling, `record`, `option`, `array`, `map` or `enum`, `where` for a
-// declared type with a `where` clause, or `union` for a union of validated
+// spelling, `record`, `option`, `array`, `map`, `result` or `cases` (a union of
+// records), `where` for a declared type with a `where` clause, or `union` for a union of validated
 // types. A `where` node's `args` hold its base, its `members` the fields its
 // predicate binds (none: it binds the value), and its `predicate` the sentence
 // a failed check reports. A `union` node is a `where` node whose `members`
@@ -213,7 +213,7 @@ type TypeMember = { name: String, args: Array<Int64>, doc: Option<String> }
 type TypeArg = { roots: Array<Int64>, nodes: Array<TypeArgNode> }
 
 // One node of a `TypeArg`: its shape, and its type as `Code`, which the
-// generator splices. An `enum` node's `ctors[i]` builds and matches the variant
+// generator splices. The `ctors[i]` of a `result` or `cases` node builds and matches
 // `shape.members[i]`, whose `name` is the wire's. Only generation makes or reads
 // one.
 type TypeArgNode = { shape: TypeNode, code: Code, ctors: Array<Code> }

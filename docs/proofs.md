@@ -54,7 +54,7 @@ An item is checked only with the pull request that did it and the file or comman
 ## Stage 5: facts as theorems
 
 - [x] `sorted` and `strict` stated by theorems in `std/order`, read by shape; no fact rule names a function or word. #482 (`compiler/vyrn-lower/src/laws.rs`; `Vyrn.Seq` defines no `Sorted`).
-- [x] `std/option`'s clause intrinsics gone: clauses state array windows and variants by shape, for any variant of any enum. #482, #483, #484.
+- [x] `std/option`'s clause intrinsics gone: clauses state array windows and variants by shape, for any case of any union. #482, #483, #484.
 - [x] `Map.get` over `Key<m>`. #441 (`std/map.vyrn`, `examples/mapkeys.vyrn`).
 - [x] `factcert` kernel-checks each fact the walk derives. #476, #481, #482.
 - [ ] B3: insertion sort over an array, in place with a `modify` parameter, returns a sorted permutation. Open: `examples/isort.vyrn` (#476) proves it over `List<Nat>` in the logic, not over the array program.

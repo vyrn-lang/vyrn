@@ -1,4 +1,4 @@
-// a store into a name of an array, an enum and a record
+// a store into a name of an array, a union and a record
 // A store into a name of a layout copies the value's bytes into the name's
 // place and releases what the place held where the row says so, in a loop
 // and out of one.

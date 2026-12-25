@@ -2290,7 +2290,6 @@ fn attribute_and_event_completion() {
 const SEM_TYPES: &[&str] = &[
     "namespace",
     "type",
-    "enumMember",
     "parameter",
     "variable",
     "property",
@@ -2392,7 +2391,7 @@ fn semantic_tokens_classify_by_kind() {
          export type Red = {} export type Green = {} export type Blue = {} export type Color = Red | Green | Blue\n",
     )
     .unwrap();
-    let main_src = "import { greet, Color } from \"./lib\"\n\
+    let main_src = "import { greet, Color, Green } from \"./lib\"\n\
 \n\
 type Point = { x: Int64, y: Int64 }\n\
 \n\
@@ -2632,9 +2631,10 @@ fn vyx_script_import_hover_and_classification() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// In every position: call, pattern, bare and nested.
+/// A case is a declared type, the program's own and an ambient one alike, in
+/// every position: call, pattern, bare and nested.
 #[test]
-fn semantic_tokens_classify_constructors_as_enum_member() {
+fn semantic_tokens_classify_cases_as_types() {
     let dir = std::env::temp_dir().join(format!("vyrn-lsp-ctor-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -2674,8 +2674,8 @@ fn main() -> Int64 { return 0 }\n";
         let (l, c) = at(main_src, line, name);
         assert_eq!(
             kind_at(&toks, l, c),
-            Some("enumMember"),
-            "`{name}` on line {line} → enumMember: {toks:?}"
+            Some("type"),
+            "`{name}` on line {line} → type: {toks:?}"
         );
     };
     expect("Circle", 3);
@@ -2722,8 +2722,8 @@ fn semantic_tokens_classify_constructor_in_vyx_script() {
     let (l, c) = at(CTOR_VYX, 2, "Ok(n)");
     assert_eq!(
         kind_at(&toks, l, c),
-        Some("enumMember"),
-        "`.vyx` script `Ok` → enumMember: {toks:?}"
+        Some("type"),
+        "`.vyx` script `Ok` → type: {toks:?}"
     );
 
     let _ = std::fs::remove_dir_all(&dir);
@@ -3248,11 +3248,11 @@ fn vyx_document_symbol_lists_script_declarations() {
             )
         })
         .collect();
-    // LSP SymbolKind: Variable=13, Function=12, EnumMember=22, Struct=23.
+    // LSP SymbolKind: Variable=13, Function=12, Struct=23.
     let want = [
-        ("Tone", 23, 2, 5),
-        ("Calm", 22, 2, 19),
-        ("Loud", 22, 2, 25),
+        ("Calm", 23, 2, 5),
+        ("Loud", 23, 2, 20),
+        ("Tone", 23, 2, 35),
         ("greeting", 13, 3, 4),
         ("shout", 12, 4, 3),
     ];

@@ -235,7 +235,7 @@ server's own 422 issues, and a query-cache dedupe + invalidate demo.
 
 ## The UI layer — `view()` + `vyrn-dom.js`
 
-[`std/html`](../std/html.vyrn) is a pure library: an `Html` payload enum
+[`std/html`](../std/html.vyrn) is a pure library: an `Html` union
 (`Empty` / `Text` / `Raw` / `El`) with `Attr` (`Cls` / `Id` / `A` / `On` /
 `Key`), trivial constructors, and a total `toHtmlString` SSR renderer (the
 locked escaping rules, the void-element set; `On` holds a function and prints

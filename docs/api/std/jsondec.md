@@ -72,8 +72,9 @@ Element `i`, or `JNull` when the index is past the end.
 fn tagOf(v: Json) -> String
 ```
 
-A bare string's content (a nullary enum variant's wire form), or `""`. No
-variant can be named `""`, so the sentinel cannot collide with a real tag.
+A bare string's content (the wire form of a union's record with no field),
+or `""`. No record can be named `""`, so the sentinel cannot collide with a
+real tag.
 
 ## pushType
 
@@ -107,7 +108,7 @@ same.
 fn fieldPath(parent: String, field: String) -> String
 ```
 
-A dotted path extended by a record field (or an enum tag).
+A dotted path extended by a record field (or a union's tag).
 
 ## indexPath
 

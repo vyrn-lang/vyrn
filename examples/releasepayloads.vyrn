@@ -1,4 +1,4 @@
-// A release takes every payload of a recursive enum: one word with no heap,
+// A release takes every payload of a recursive union: one word with no heap,
 // a wide record with no heap, a record with heap, itself and an array of itself.
 
 import { print } from "std/io"

@@ -2,8 +2,8 @@ type Nowhere = {}
 
 type At = { value: Int64 }
 
-// `value == C(y) ==> q` reads the shape of the result's enum, two variants
-// of which one holds a value: an enum of the program's own gets the facts an
+// `value == C(y) ==> q` reads the shape of the result's union, two variants
+// of which one holds a value: a union of the program's own gets the facts an
 // `Option` gets. `At(x)` shows `small` of its value, and a caller that hands
 // the result on keeps it.
 type Found = Nowhere | At

@@ -1,4 +1,4 @@
-// A record or an enum the program declares is a type of the logic, declared
+// A record or a union the program declares is a type of the logic, declared
 // from its Vyrn source; so is `Option`, which every program names.
 
 type Pair<A, B> = { first: A, second: B }

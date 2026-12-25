@@ -25,20 +25,6 @@ type `{name}` defined twice
 
 `{name}` is a reserved name
 
-## EnumVariantDefinedTwice
-
-enum variant `{name}` is defined twice
-
-## VariantClashesWithType
-
-enum variant `{name}` clashes with the type `{name}`{from}; rename the variant
-
-[Example](../compiler/vyrn-cli/tests/check/a_variant_named_like_an_imported_type_is_refused.vyrn)
-
-## FunctionIsVariant
-
-`{name}` is both a function and an enum variant
-
 ## FunctionDefinedTwice
 
 function `{name}` defined twice
@@ -527,7 +513,7 @@ field `{k}` is not in the transformer's base record
 
 ## MapKeyType
 
-a `Map` key is `String`, `Int64`, a parameter bounded by `Hashable`, or a record or enum with `impl Hashable`, found `{key}`
+a `Map` key is `String`, `Int64`, a parameter bounded by `Hashable`, or a record or union with `impl Hashable`, found `{key}`
 
 ## FnTypeTakesFn
 
@@ -562,18 +548,6 @@ duplicate field `{field}` in record `{record}`
 `{name}` is a refinement type, so it takes no type parameter `{param}`: declare one refinement type for each base
 
 [Example](../compiler/vyrn-cli/tests/check/a_refinement_type_takes_no_type_parameter.vyrn)
-
-## EnumWhere
-
-an enum type cannot have a `where` clause
-
-[Example](../compiler/vyrn-cli/tests/check/an_enum_type_cannot_have_a_where_clause.vyrn)
-
-## EnumEmpty
-
-enum `{name}` has no variants
-
-[Example](../compiler/vyrn-cli/tests/check/an_enum_with_no_variant_is_refused.vyrn)
 
 ## UnionMember
 
@@ -863,7 +837,7 @@ cannot infer type parameter `{tp}` of `{name}`; no field value determines it, so
 
 ## MatchScrutinee
 
-`{form}` reads an Option, a Result, an enum, an integer, a Bool or a String, found {sty}
+`{form}` reads an Option, a Result, a union, an integer, a Bool or a String, found {sty}
 
 [Example](../compiler/vyrn-cli/tests/check/a_literal_match_covers_every_value.vyrn)
 
@@ -1388,14 +1362,6 @@ cannot infer the type of `{name}(..)`; add an annotation (e.g. `-> Result<Int64,
 ## VariantPayload
 
 `{name}` payload is {aty} but {want_ty} was expected
-
-## VariantNoArgs
-
-variant `{name}` takes no arguments
-
-## VariantArity
-
-`{name}` takes {want} argument(s), got {got}
 
 ## InferParam
 
@@ -2366,7 +2332,7 @@ expected a module path string or a generator call after `from`, found {found}
 
 ## InlineWhereBase
 
-an inline field `where` refines one record's fields, so the base of `type {name}` must be exactly `{{ .. }}`: a merge (`&`) or enum variant cannot carry refinements
+an inline field `where` refines one record's fields, so the base of `type {name}` must be exactly `{{ .. }}`: a merge (`&`) cannot carry refinements
 
 [Example](../compiler/vyrn-cli/tests/check/an_inline_refinement_on_a_merged_record_is_a_diagnostic_not_a_panic.vyrn)
 
@@ -2920,11 +2886,11 @@ namespace `{ns}` (module `{target}`) has no exported member `{member}`: namespac
 
 [Example](../compiler/vyrn-cli/tests/check/a_type_whose_impl_lacks_the_function_is_refused.vyrn)
 
-## NamespacedVariant
+## NamespaceDepth
 
-`{head}.{enum_name}.{variant}` is not a namespaced enum variant (namespaces are one level deep)
+`{path}` goes two levels into a namespace, which is one level deep
 
-[Example](../compiler/vyrn-cli/tests/check/a_namespaced_variant_names_the_enum_that_declares_it.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_namespace_is_one_level_deep.vyrn)
 
 ## NamespaceNotValue
 
@@ -3448,7 +3414,7 @@ cannot `drop` `{name}`: its type `{t}` is a type parameter, so this body cannot 
 
 ## DropNotHeap
 
-`drop` needs a value that owns heap (a String, an Array, a Map, or a record or enum holding one) or a type declaring `impl MustUse`, but `{name}` is {t}
+`drop` needs a value that owns heap (a String, an Array, a Map, or a record or union holding one) or a type declaring `impl MustUse`, but `{name}` is {t}
 
 [Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
 
@@ -3616,10 +3582,6 @@ field `{field}` set twice
 missing field `{field}` for `{name}`
 
 [Example](../compiler/vyrn-cli/tests/check/an_annotation_without_braces_has_no_fields.vyrn)
-
-## VariantNeedsArgs
-
-variant `{name}` needs {payload} argument(s)
 
 ## CallArity
 

@@ -55,13 +55,13 @@ type Loading = {  }
 ## Ready
 
 ```vyrn
-type Ready = { value: T }
+type Ready<T> = { value: T }
 ```
 
 ## PageData
 
 ```vyrn
-type PageData = Loading | Ready<T>
+type PageData<T> = Loading | Ready<T>
 ```
 
 A lazy page's view data. `Loading` exists only on a client soft
@@ -129,7 +129,7 @@ page's own under those of the layouts inside this one.
 ## Query
 
 ```vyrn
-type Query = { run: fn() -> T }
+type Query<T> = { run: fn() -> T }
 ```
 
 A page's data, produced by a deferred call. The page blocks until the data
@@ -142,7 +142,7 @@ lands; return a [`Lazy`](#lazy) to render first and fill in later.
 ## Lazy
 
 ```vyrn
-type Lazy = { run: fn() -> T }
+type Lazy<T> = { run: fn() -> T }
 ```
 
 A page's data when the page renders lazily: on a client soft nav
@@ -153,7 +153,7 @@ generator reads types, not function bodies.
 ## ParamQuery
 
 ```vyrn
-type ParamQuery = { run: fn(P) -> T }
+type ParamQuery<P, T> = { run: fn(P) -> T }
 ```
 
 A page's data when it depends on the route parameters. `P` is the page's own
@@ -166,7 +166,7 @@ A page's data when it depends on the route parameters. `P` is the page's own
 ## ParamLazy
 
 ```vyrn
-type ParamLazy = { run: fn(P) -> T }
+type ParamLazy<P, T> = { run: fn(P) -> T }
 ```
 
 ## query

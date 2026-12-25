@@ -13,7 +13,7 @@ from "Where the rules live", is for a person who changes the compiler.
 
 A type owns heap when a value of it holds an allocation: `String`, `Array<T>`,
 `SmallArray<T, n>`, `Map<K, V>`, `Stream<T>`, a function value, a type that
-reaches itself (its recursive field is boxed), and every record, enum or fixed
+reaches itself (its recursive field is boxed), and every record, union or fixed
 array with such a part. `declared::owns_heap` in `vyrn-frontend` states the
 rule.
 
@@ -43,7 +43,7 @@ refused, and the fix is `{ st.copy() }` in the branch. The branch that does
 not yield `st` releases it at the join. `xs = if c { xs.push(1) } else { xs }`
 hands `xs` back to itself and stays legal.
 
-A value that owns no heap (a number, a `Bool`, a record or enum of them)
+A value that owns no heap (a number, a `Bool`, a record or union of them)
 copies on `let` and on assignment. It still moves into a `consume` parameter:
 a `consume` parameter always takes its argument, whatever the type.
 
@@ -206,7 +206,7 @@ part out through a function of the type's module, or move the release onto the
 part.
 
 A release takes `self` apart: `consume self.field` takes a part, and one
-`match consume self` takes an enum. Every other move of `self` is refused, and
+`match consume self` takes a union. Every other move of `self` is refused, and
 so is a closure that outlives its call and captures `self`, because a new owner
 would release it by calling this release. The caller frees the boxes of
 `self`'s payloads after the call.
@@ -224,7 +224,7 @@ first. A name bound to a value with no parts, such as `None` or `[]`, holds
 nothing to dispose of. `for t in consume xs` over a must-use element owns
 each `t`: the body disposes of it, and a `break` or `return` that leaves
 elements unreached is refused. A binder of a `match consume` arm owns its
-payload the same way: the arm disposes of it. An array, a map, an enum, an
+payload the same way: the arm disposes of it. An array, a map, a union, an
 `Option` or a `Result` that holds a must-use value is itself must-use. A
 record is must-use only when it declares `impl MustUse`: a must-use field
 leaves with the record's release, and `drop` may release such a record. A path that never disposes of
@@ -270,8 +270,8 @@ The compiler releases an owned value at each exit where it is still held:
   after it.
 
 A store releases the value its place held, unless the place owns no heap or
-the value hands the place back (`xs = xs.push(v)`). Releasing a record, enum
-or container releases its places; for an enum, only the live variant.
+the value hands the place back (`xs = xs.push(v)`). Releasing a record, union
+or container releases its places; for a union, only the live case.
 
 The editor's hover says, per binding, whether it is reclaimed, how, and the
 reason when it is not. A binding whose type owns no heap has no row.
@@ -378,7 +378,7 @@ The target is wasm32. A pointer is 4 bytes.
   used at its address: during the call only the callee touches it, because
   every call passes an out-pointer apart from it, and the caller never reads
   it after. An `export` or `gen` function with an aggregate result copies it.
-- A boxed enum payload lives in its own block.
+- A boxed union's record lives in its own block.
 - A function that waits keeps its frame in a heap block, not on the shadow
   stack. The block holds every local and parameter, 8 bytes each and 16 for a
   `V128`. The call that enters the function allocates it; the step that

@@ -832,7 +832,7 @@ fn base_spelling(ty: &Type) -> &'static str {
         Type::Bool => "Bool",
         t if t.is_string() => crate::ast::STRING,
         Type::Record(_) => "record",
-        Type::Enum(_) if !is_sum_alias(ty) => "enum",
+        Type::Union(_) => "union",
         _ => "?",
     }
 }
@@ -1067,19 +1067,13 @@ fn wire_schema(ty: &Type, docs: &[MemberDoc], cx: &mut SchemaCx) -> String {
                 )
         }
         Ok(Wire::Record(fields)) => record_schema(&fields, docs, cx),
-        // A payload-less sum is an `enum` of its names, which holds no
-        // description; any other (and `Result`) is the externally tagged
-        // `oneOf`.
-        Ok(Wire::Enum(variants)) => {
-            if docs.is_empty() && variants.iter().all(|v| v.payload.is_empty()) {
-                let names: Vec<String> = variants
-                    .iter()
-                    .map(|v| format!("\"{}\"", json_escape(crate::ast::written_variant(&v.name))))
-                    .collect();
-                format!("{{\"enum\":[{}]}}", names.join(","))
-            } else {
-                enum_oneof_schema(&variants, docs, cx)
-            }
+        Ok(Wire::Result(ok, err)) => {
+            let sum = crate::sums::result();
+            let of =
+                |case: &str, p: &Type, cx: &mut SchemaCx| tagged_schema(case, type_schema(p, cx));
+            let ok = of(sum.success(), &ok, cx);
+            let err = of(sum.failure(), &err, cx);
+            format!("{{\"oneOf\":[{ok},{err}]}}")
         }
         Ok(Wire::Cases(ms, tag)) => cases_schema(&ms, tag.is_some(), cx),
         // No wire form: `{}`, "anything".
@@ -1087,38 +1081,11 @@ fn wire_schema(ty: &Type, docs: &[MemberDoc], cx: &mut SchemaCx) -> String {
     }
 }
 
-/// The `oneOf` schema for a payload enum, in declaration order: a nullary
-/// variant is a `const`, a single payload a one-property object, a tuple
-/// payload `prefixItems` with `"items":false`.
-fn enum_oneof_schema(variants: &[EnumVariant], docs: &[MemberDoc], cx: &mut SchemaCx) -> String {
-    let branches: Vec<String> = variants
-        .iter()
-        .map(|v| {
-            let name = json_escape(crate::ast::written_variant(&v.name));
-            let schema = match v.payload.len() {
-                0 => format!("{{\"const\":\"{name}\"}}"),
-                1 => {
-                    let p = type_schema(&v.payload[0], cx);
-                    format!(
-                        "{{\"type\":\"object\",\"properties\":{{\"{name}\":{p}}},\"required\":[\"{name}\"]}}"
-                    )
-                }
-                _ => {
-                    let items: Vec<String> =
-                        v.payload.iter().map(|p| type_schema(p, cx)).collect();
-                    let tuple = format!(
-                        "{{\"type\":\"array\",\"prefixItems\":[{}],\"items\":false}}",
-                        items.join(",")
-                    );
-                    format!(
-                        "{{\"type\":\"object\",\"properties\":{{\"{name}\":{tuple}}},\"required\":[\"{name}\"]}}"
-                    )
-                }
-            };
-            described(schema, doc_in(docs, &v.name))
-        })
-        .collect();
-    format!("{{\"oneOf\":[{}]}}", branches.join(","))
+/// The schema of an object of one property, the case `name` over `payload`.
+fn tagged_schema(name: &str, payload: String) -> String {
+    format!(
+        "{{\"type\":\"object\",\"properties\":{{\"{name}\":{payload}}},\"required\":[\"{name}\"]}}"
+    )
 }
 
 /// The schema for a union of records, in the order its members are written.
@@ -1139,10 +1106,7 @@ fn cases_schema(ms: &[Type], flat: bool, cx: &mut SchemaCx) -> String {
         .map(|m| match (flat, unit(m), name(m)) {
             (true, ..) => type_schema(m, cx),
             (_, true, n) => described(format!("{{\"const\":\"{n}\"}}"), doc(m).as_deref()),
-            (_, _, n) => format!(
-                "{{\"type\":\"object\",\"properties\":{{\"{n}\":{}}},\"required\":[\"{n}\"]}}",
-                type_schema(m, cx)
-            ),
+            (_, _, n) => tagged_schema(&n, type_schema(m, cx)),
         })
         .collect();
     format!("{{\"oneOf\":[{}]}}", branches.join(","))
@@ -3113,18 +3077,9 @@ pub fn result_payloads(ty: &Type) -> Option<(&Type, &Type)> {
 }
 
 /// Whether a declaration's `base` is an ambient sum, as in
-/// `type Maybe = Option<Int64>`. A variant name is unique across a program, so
-/// no user enum answers true.
+/// `type Maybe = Option<Int64>`.
 pub fn is_sum_alias(base: &Type) -> bool {
     matches!(base, Type::Enum(vs) if crate::sums::of_variants(vs).is_some())
-}
-
-/// The variants a declaration declares: those of its enum body.
-pub fn declared_variants(t: &TypeDecl) -> Option<&[EnumVariant]> {
-    match &t.base {
-        Type::Enum(vs) if t.is_enum => Some(vs),
-        _ => None,
-    }
 }
 
 /// What a `lazy T` field defers, or `None` for a field not forced on read.
@@ -3826,14 +3781,13 @@ mod sum_alias_tests {
     }
 
     #[test]
-    fn a_result_alias_declares_no_variants() {
+    fn a_result_alias_is_a_sum_alias() {
         for src in [
             "export type DeleteResult = Result<Bool, String>",
             "type DeleteResult = Result<Int64, String>",
         ] {
             let d = decl_of(src, "DeleteResult");
             assert!(is_sum_alias(&d.base), "{src}");
-            assert!(declared_variants(&d).is_none(), "{src}");
         }
     }
 

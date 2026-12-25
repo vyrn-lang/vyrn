@@ -1,5 +1,5 @@
-// A pattern names a variant of the scrutinee's enum, which another module
-// declares: the module that matches imports the enum, and so its variants.
+// A pattern names a variant of the scrutinee's union, which another module
+// declares: the module that matches imports the union, and so its variants.
 import { race, sleep } from "std/task"
 
 fn pause(ms: Int64) -> Int64 {

@@ -22,7 +22,6 @@ keyword Return 'return'
 keyword True 'true'
 keyword False 'false'
 keyword Type 'type'
-keyword Enum 'enum'
 keyword Where 'where'
 keyword Match 'match'
 keyword Region 'region'
@@ -187,12 +186,10 @@ ImportName = Ident ('as' Ident)?
 DeclName = Ident
 Source = plainStr / &(ident '(') ident Args / ?quote splice / ^ImportPathExpected(found=found)@(i,here)
 
-TypeDecl = 'type' DeclName DeclBinder? '=' +collect(EnumType / Type) ('where' Expr)? ';'?
+TypeDecl = 'type' DeclName DeclBinder? '=' +collect(Type) ('where' Expr)? ';'?
 // A proposition by its rules: each states a claim it proves, as a theorem does.
-PropDecl = &('type' Ident TypeBinder? '(') 'type' DeclName TypeBinder? Params '->' Type '=' 'enum' '{' list PRule sep ',' until '}' '}' ';'?
+PropDecl = &('type' Ident TypeBinder? '(') 'type' DeclName TypeBinder? Params '->' Type '=' '{' list PRule sep ',' until '}' '}' ';'?
 PRule = doc* Ident Params? 'where' +nostruct(Expr)
-EnumType = 'enum' '{' list Variant sep ',' until '}' '}'
-Variant = doc* Annotation* Ident ('(' list Type sep ',' until ')' ')')?
 
 Global = 'let' 'mut'? n:DeclName (':' Type)? ('=' / ^GlobalNeedsInit(name=n)) Expr ';'?
 

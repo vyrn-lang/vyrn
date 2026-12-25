@@ -90,14 +90,24 @@ impl Sum {
         })
     }
 
-    /// The declaration as the home's file states it, with its doc and the sum
-    /// of its cases as its base, parsed on the first call: a host that shows
-    /// it, not a compile, reads it.
+    /// The declaration as the home's file states it, with the sum of its
+    /// cases as its base.
     pub fn decl(&self) -> &'static TypeDecl {
-        static DECLS: OnceLock<[TypeDecl; 2]> = OnceLock::new();
-        let decls = DECLS.get_or_init(|| SOURCES.map(parse));
-        (decls.iter())
-            .find(|d| d.name == self.name)
+        &self.home().sum
+    }
+
+    /// The declarations of the home's file, the sum's cases among them.
+    pub fn declared(&self) -> &'static [TypeDecl] {
+        &self.home().decls
+    }
+
+    /// The home's file, parsed on the first call: a host that shows it, or a
+    /// proof, not a compile, reads it.
+    fn home(&self) -> &'static Home {
+        static HOMES: OnceLock<[Home; 2]> = OnceLock::new();
+        let homes = HOMES.get_or_init(|| SOURCES.map(parse));
+        (homes.iter())
+            .find(|h| h.sum.name == self.name)
             .expect("each sum's home declares it")
     }
 }
@@ -108,21 +118,29 @@ const SOURCES: [&str; 2] = [
     include_str!("../../../std/result.vyrn"),
 ];
 
-/// The union a home's text declares, as the sum of its cases.
-fn parse(src: &str) -> TypeDecl {
+/// What a home's file declares.
+struct Home {
+    /// The union, with the sum of its cases as its base.
+    sum: TypeDecl,
+    /// Each type as written, the union included.
+    decls: Vec<TypeDecl>,
+}
+
+/// The declarations of a home's text.
+fn parse(src: &str) -> Home {
     let tokens = crate::lexer::lex(src).expect("a sum's home lexes");
     let (program, errors) = crate::parser::parse_bare(tokens);
     assert!(errors.is_empty(), "a sum's home parses");
     let index = crate::types::decl_index(&program.type_decls);
     let mut unions = (program.type_decls.iter())
         .filter_map(|d| Some((d, crate::types::joined_cases(d, &index)?.sum)));
-    match (unions.next(), unions.next()) {
-        (Some((d, base)), None) => TypeDecl {
-            base,
-            is_enum: true,
-            ..d.clone()
-        },
+    let sum = match (unions.next(), unions.next()) {
+        (Some((d, base)), None) => TypeDecl { base, ..d.clone() },
         _ => panic!("a sum's home declares one union"),
+    };
+    Home {
+        sum,
+        decls: program.type_decls,
     }
 }
 
@@ -216,12 +234,12 @@ mod tests {
         let mut fresh = String::from(HEADER);
         for (home, src) in ["std/option", "std/result"].into_iter().zip(SOURCES) {
             let d = parse(src);
-            let Type::Enum(vs) = &d.base else {
+            let Type::Enum(vs) = &d.sum.base else {
                 panic!("{home} declares a union");
             };
             assert_eq!(vs.len(), 2, "{home} declares two variants");
             let slot = |t: &Type| match t {
-                Type::Param(p) => d.type_params.iter().position(|q| q.name == *p),
+                Type::Param(p) => d.sum.type_params.iter().position(|q| q.name == *p),
                 _ => None,
             };
             let variants: Vec<String> = (vs.iter())
@@ -236,11 +254,15 @@ mod tests {
                 .flat_map(|v| v.payload.iter().filter_map(slot))
                 .collect();
             filled.sort_unstable();
-            assert_eq!(filled, (0..d.type_params.len()).collect::<Vec<_>>());
+            assert_eq!(filled, (0..d.sum.type_params.len()).collect::<Vec<_>>());
             fresh += &format!(
                 "    Sum {{ home: {home:?}, name: {:?}, params: &{:?}, variants: [{}] }},\n",
-                d.name,
-                d.type_params.iter().map(|p| &p.name).collect::<Vec<_>>(),
+                d.sum.name,
+                d.sum
+                    .type_params
+                    .iter()
+                    .map(|p| &p.name)
+                    .collect::<Vec<_>>(),
                 variants.join(", ")
             );
         }

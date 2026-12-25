@@ -304,10 +304,6 @@ rules! {
     RedefinesBuiltinType { name } "cannot redefine built-in type `{name}`";
     TypeDefinedTwice { name } "type `{name}` defined twice";
     ReservedName { name } "`{name}` is a reserved name";
-    EnumVariantDefinedTwice { name } "enum variant `{name}` is defined twice";
-    VariantClashesWithType { name, from }
-        "enum variant `{name}` clashes with the type `{name}`{from}; rename the variant";
-    FunctionIsVariant { name } "`{name}` is both a function and an enum variant";
     FunctionDefinedTwice { name } "function `{name}` defined twice";
     FunctionIsType { name } "`{name}` is both a type and a function name";
     ImplMissesAssociatedType { protocol, ty, name }
@@ -506,7 +502,7 @@ rules! {
     MapKeyNeedsHashable { key }
         "`{key}` can be a `Map` key once it declares the obligation: `impl Hashable for {key}`; equal values must return equal hashes";
     MapKeyType { key }
-        "a `Map` key is `String`, `Int64`, a parameter bounded by `Hashable`, or a record or enum with `impl Hashable`, found `{key}`";
+        "a `Map` key is `String`, `Int64`, a parameter bounded by `Hashable`, or a record or union with `impl Hashable`, found `{key}`";
     FnTypeTakesFn {} "a function type may not take another function value";
     FnTypeReturnsFn {} "a function type may not return another function value";
     DefaultMismatch { where_, vty, ty } "{where_} defaults to {vty}, but is declared `{ty}`";
@@ -515,8 +511,6 @@ rules! {
     GenericRefinement { name, param }
         "`{name}` is a refinement type, so it takes no type parameter `{param}`: declare \
         one refinement type for each base";
-    EnumWhere {} "an enum type cannot have a `where` clause";
-    EnumEmpty { name } "enum `{name}` has no variants";
     UnionMember { m }
         "`{m}` cannot be a member of this union: the members are declared records with different names, \
         or scalar refinement types, or unions of them";
@@ -635,7 +629,7 @@ rules! {
         "`?` propagates a failure of `Unit`, which has no value to hand on, but \
         the function returns {ret}, whose failure carries one";
     MatchScrutinee { form, sty }
-        "`{form}` reads an Option, a Result, an enum, an integer, a Bool or a String, found {sty}";
+        "`{form}` reads an Option, a Result, a union, an integer, a Bool or a String, found {sty}";
     PatternLiteral { l, sty } "the literal {l} never matches a value of type {sty}";
     BlockArmAsValue {}
         "a `match` used as a value has single-expression arms; a block arm needs statement position";
@@ -823,8 +817,6 @@ rules! {
         "cannot infer the type of `{name}(..)`; add an annotation \
         (e.g. `-> Result<Int64, Int64>`)";
     VariantPayload { name, aty, want_ty } "`{name}` payload is {aty} but {want_ty} was expected";
-    VariantNoArgs { name } "variant `{name}` takes no arguments";
-    VariantArity { name, want, got } "`{name}` takes {want} argument(s), got {got}";
     InferParam { tp, name } "cannot infer type parameter `{tp}` of `{name}`";
     NeedsReceiver { name } "`{name}` needs a `self` receiver";
     AmbiguousBound { name, protocols, recv, first }
@@ -1247,8 +1239,8 @@ rules! {
         found {found}";
     InlineWhereBase { name }
         "an inline field `where` refines one record's fields, so the base of \
-        `type {name}` must be exactly `{{ .. }}`: a merge (`&`) or enum \
-        variant cannot carry refinements";
+        `type {name}` must be exactly `{{ .. }}`: a merge (`&`) \
+        cannot carry refinements";
     LazyAnonymous {}
         "a `lazy` field needs a named record type \
         (`type T = {{ field: lazy U }}`); an anonymous record \
@@ -1469,9 +1461,8 @@ rules! {
         bound it by a protocol that declares `{name}`";
     TypeLacksFunction { ty, name, module }
         "`{ty}` has no function `{name}`: no `impl {ty}` in `{module}` declares one";
-    NamespacedVariant { head, enum_name, variant }
-        "`{head}.{enum_name}.{variant}` is not a namespaced enum \
-        variant (namespaces are one level deep)";
+    NamespaceDepth { path }
+        "`{path}` goes two levels into a namespace, which is one level deep";
     NamespaceNotValue { name } "namespace `{name}` is not a value";
     NotExported { name, target }
         "`{name}` exists in `{target}` but is not exported: \
@@ -1726,7 +1717,7 @@ rules! {
         "cannot `drop` `{name}`: its type `{t}` is a type parameter, so this body cannot know \
         whether the instance owns heap. Release the value where its concrete type is known";
     DropNotHeap { name, t }
-        "`drop` needs a value that owns heap (a String, an Array, a Map, or a record or enum \
+        "`drop` needs a value that owns heap (a String, an Array, a Map, or a record or union \
         holding one) or a type declaring `impl MustUse`, but `{name}` is {t}";
 
     // A state the builder and the placer rule out, met by the kernel.
@@ -1776,7 +1767,6 @@ rules! {
     RecordNoField { name, field } "record `{name}` has no field `{field}`";
     FieldSetTwice { field } "field `{field}` set twice";
     MissingField { field, name } "missing field `{field}` for `{name}`";
-    VariantNeedsArgs { name, payload } "variant `{name}` needs {payload} argument(s)";
     CallArity { shown, want, got } "`{shown}` expects {want} argument(s), got {got}";
     NoTypeParams { shown }
         "`{shown}` declares no type parameters, so it takes no type arguments";

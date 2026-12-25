@@ -1,4 +1,4 @@
-// An enum that holds a `Nat`, itself or through a list of itself, exists only
+// A union that holds a `Nat`, itself or through a list of itself, exists only
 // in proofs, so a function over it is a logic function.
 import { Nat } from "std/logic"
 

@@ -4282,7 +4282,7 @@ fn a_map_keyed_by_a_parameter_without_a_hashable_bound_is_refused() {
                fn main() -> Int64 {\n    return 0\n}\n";
     assert_eq!(
         refused_src("map-key-unbounded", src),
-        "main.vyrn:1:0: a `Map` key is `String`, `Int64`, a parameter bounded by `Hashable`, or a record or enum with `impl Hashable`, found `K`\n"
+        "main.vyrn:1:0: a `Map` key is `String`, `Int64`, a parameter bounded by `Hashable`, or a record or union with `impl Hashable`, found `K`\n"
     );
 }
 

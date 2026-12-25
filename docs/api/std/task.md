@@ -18,7 +18,7 @@ or of the request: the time the task computes before it counts against it.
 ## Both
 
 ```vyrn
-type Both = { first: A, second: B }
+type Both<A, B> = { first: A, second: B }
 ```
 
 The results of the two tasks of a `both`, in argument order.
@@ -26,19 +26,19 @@ The results of the two tasks of a `both`, in argument order.
 ## First
 
 ```vyrn
-type First = { value: A }
+type First<A> = { value: A }
 ```
 
 ## Second
 
 ```vyrn
-type Second = { value: B }
+type Second<B> = { value: B }
 ```
 
 ## Race
 
 ```vyrn
-type Race = First<A> | Second<B>
+type Race<A, B> = First<A> | Second<B>
 ```
 
 The task of a `race` that returned first, and its result.
@@ -46,19 +46,19 @@ The task of a `race` that returned first, and its result.
 ## Done
 
 ```vyrn
-type Done = { value: T }
+type Done<T> = { value: T }
 ```
 
 ## Cancelled
 
 ```vyrn
-type Cancelled = { value: Task<T> }
+type Cancelled<T> = { value: Task<T> }
 ```
 
 ## Joined
 
 ```vyrn
-type Joined = Done<T> | Cancelled<T>
+type Joined<T> = Done<T> | Cancelled<T>
 ```
 
 What `joinOr` answers: the task's result, or its handle when the caller was
@@ -157,7 +157,7 @@ and is cancelled.
 ## Group
 
 ```vyrn
-type Group = { tasks: Array<Task<T>>, ids: Array<Int64>, limit: Int64 }
+type Group<T> = { tasks: Array<Task<T>>, ids: Array<Int64>, limit: Int64 }
 ```
 
 Tasks of one result type, at most `limit` of them running at once, joined

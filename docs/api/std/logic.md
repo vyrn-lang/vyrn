@@ -55,13 +55,13 @@ type Nil = {  }
 ## Cons
 
 ```vyrn
-type Cons = { head: T, tail: List<T> }
+type Cons<T> = { head: T, tail: List<T> }
 ```
 
 ## List
 
 ```vyrn
-type List = Nil | Cons<T>
+type List<T> = Nil | Cons<T>
 ```
 
 A list: empty, or a head before a list.

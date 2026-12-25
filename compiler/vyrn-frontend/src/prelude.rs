@@ -2345,8 +2345,6 @@ mod tests {
         }
     }
 
-    use super::*;
-
     /// The table [`resizes`] reads is the declarations' clauses. A clause the
     /// prover cannot read would state nothing, silently, so it fails here.
     /// The builtin the declaration `T.name`, or the protocol member `name`,

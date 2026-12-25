@@ -87,8 +87,9 @@ export fn elemAt(items: Array<Json>, i: Int64) -> Json {
     return copyJson(items[i])
 }
 
-/// A bare string's content (a nullary enum variant's wire form), or `""`. No
-/// variant can be named `""`, so the sentinel cannot collide with a real tag.
+/// A bare string's content (the wire form of a union's record with no field),
+/// or `""`. No record can be named `""`, so the sentinel cannot collide with a
+/// real tag.
 export fn tagOf(v: Json) -> String {
     return match v {
         JStr(s) => s.copy(),
@@ -125,7 +126,7 @@ export fn pushValidate(iss: modify Array<Issue>, path: String, message: String) 
     iss.push(Issue { key: "validate", path: path.copy(), message: message.copy() })
 }
 
-/// A dotted path extended by a record field (or an enum tag).
+/// A dotted path extended by a record field (or a union's tag).
 export fn fieldPath(parent: String, field: String) -> String {
     if parent == "" {
         return field.copy()
@@ -683,7 +684,7 @@ gen fn jsonDecoderBody(t: TypeArg, i: Int64) -> Code {
     if n.kind == "cases" && n.predicate != "" {
         return jsonTaggedBody(t, i)
     }
-    if n.kind == "enum" || n.kind == "cases" {
+    if n.kind == "result" || n.kind == "cases" {
         return vyrn"""
             let mut out: Array<\{ty}> = []
             \{jsonVariantsBody(t, i)}
@@ -882,9 +883,8 @@ gen fn jsonTagValue(t: TypeArg, i: Int64, tag: String) -> String {
     return ""
 }
 
-/// A sum in wire form: a bare string is a nullary variant, and a one-key
-/// object `{"Tag":..}` a payload variant, a tuple payload as an array. Any
-/// other form is a `json.type` issue that names every variant. A payload's
+/// A sum in wire form: a bare string is a record with no field, and a one-key
+/// object `{"Tag":..}` any other case. Any other form is a `json.type` issue that names every case. A payload's
 /// value waits in `got` and its Issues in `late` until the object proves to
 /// hold one member.
 gen fn jsonVariantsBody(t: TypeArg, i: Int64) -> Code {
@@ -898,12 +898,11 @@ gen fn jsonVariantsBody(t: TypeArg, i: Int64) -> Code {
         let tag = t.nodes[i].ctors[k]
         k = k + 1
         expected = expected + (if expected == "" { "one of `" } else { ", `" }) + m.name + "`"
-        if jsonBare(t, m, n.kind == "cases") {
+        if n.kind == "cases" && jsonBare(t, m) {
             nullary = true
-            let bare = if m.args.length == 0 { tag } else { vyrn"\{tag} {}" }
             tags = tags + vyrn"""
                 if tag == \{m.name} {
-                    out.push(\{bare})
+                    out.push(\{tag} {})
                     return out
                 }
 
@@ -968,76 +967,19 @@ gen fn jsonVariantsBody(t: TypeArg, i: Int64) -> Code {
         """
 }
 
-/// Whether a sum's member is written as its name alone: it carries nothing, or
-/// is a `union`'s record with no field.
-gen fn jsonBare(t: TypeArg, m: TypeMember, union: Bool) -> Bool {
-    if m.args.length != 1 {
-        return m.args.length == 0
-    }
+/// Whether a union's record is written as its name alone: it has no field.
+gen fn jsonBare(t: TypeArg, m: TypeMember) -> Bool {
     let n = t.nodes[m.args[0]].shape
-    return union && n.kind == "record" && n.members.length == 0
+    return n.kind == "record" && n.members.length == 0
 }
 
-/// One payload variant's arm, decoding at `path.Tag` and a tuple's members at
-/// `path.Tag[i]`, with Issues into `late`. The record a `union` names is the
-/// member itself. A tuple's arity is checked once the
-/// array is read; its members' Issues count only when the arity holds, so they
-/// wait in `el`. `tag` is the variant's constructor.
+/// One case's arm, decoding at `path.Tag`, with Issues into `late`. The record
+/// a `union` names is the case itself; else `tag` builds it.
 gen fn jsonPayloadArm(t: TypeArg, m: TypeMember, tag: Code, union: Bool) -> Code {
-    if m.args.length == 1 {
-        let made = if union { vyrn"a0" } else { vyrn"\{tag}(a0)" }
-        return vyrn"""
-            for a0 in \{jsonDecoder(t, m.args[0])}(p, here, \{m.name}, 0 - 1, late) {
-                got.push(\{made})
-            }
-            """
-    }
-    let mut decls = vyrn""
-    let mut reads: Array<Code> = []
-    let mut guards = vyrn""
-    let mut binds = vyrn""
-    let mut i = 0
-    for a in m.args {
-        let v = name("a" + i.toString())
-        let sep = if i == 0 { vyrn"" } else { vyrn", " }
-        let and = if i == 0 { vyrn"" } else { vyrn" && " }
-        decls = decls + vyrn"""
-            let mut \{v}: Array<\{t.nodes[a].code}> = []
-
-            """
-        let read = vyrn"""
-            \{v} = \{jsonDecoder(t, a)}(p, c, "", \{i}, el)
-            """
-        reads.push(arm(vyrn"n == \{i}", read))
-        guards = guards + and + vyrn"\{v}.length == 1"
-        binds = binds + sep + vyrn"\{v}.swapRemove(0)"
-        i = i + 1
-    }
-    let arity = m.args.length
-    let want = "array of length " + arity.toString()
+    let made = if union { vyrn"a0" } else { vyrn"\{tag}(a0)" }
     return vyrn"""
-        let c = VyrnRd_fieldPath(here, \{m.name})
-        if VyrnRd_expect(p, c, "", 0 - 2, late, '[', "array") {
-            let mut el: Array<Issue> = []
-            \{decls}
-            let mut n = 0
-            if VyrnRd_enterArray(p) {
-                while true {
-                    \{ifChainOr(reads, vyrn"VyrnRd_skipValue(p)")}
-                    n = n + 1
-                    if VyrnRd_nextItem(p) == false {
-                        break
-                    }
-                }
-            }
-            if n != \{arity} {
-                VyrnRd_pushType(late, c, \{want}, "array of length " + n.toString())
-            } else {
-                VyrnRd_putIssues(late, el, 0, el.length)
-                if \{guards} {
-                    got.push(\{tag}(\{binds}))
-                }
-            }
+        for a0 in \{jsonDecoder(t, m.args[0])}(p, here, \{m.name}, 0 - 1, late) {
+            got.push(\{made})
         }
         """
 }

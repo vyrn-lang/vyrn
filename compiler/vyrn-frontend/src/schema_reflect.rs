@@ -572,7 +572,7 @@ fn shape_nodes(t: &TypeDecl, types: &HashMap<String, TypeDecl>) -> Vec<(Expr, St
 /// Recursion follows the written type expression, never a declaration, so it
 /// ends: a declared name is a `named` leaf. The one declaration it enters is
 /// the synthetic `Parent.field` of an inline field refinement, whose base is
-/// part of the written expression. A record or enum spells itself from its
+/// part of the written expression. A record spells itself from its
 /// members, so such a field spells as written, not as `Parent.field`.
 fn push_node(
     ty: &Type,
@@ -613,17 +613,13 @@ fn push_node(
             let fs = crate::types::record_fields(ty, types).unwrap_or_default();
             ("record", "", Vec::new(), fields(&fs))
         }
-        Type::Enum(vs) => match (
+        Type::Enum(_) => match (
             crate::types::option_payload(ty),
             crate::types::result_payloads(ty),
         ) {
             (Some(t), _) => ("option", "", vec![t.clone()], Vec::new()),
             (_, Some((ok, err))) => ("result", "", vec![ok.clone(), err.clone()], Vec::new()),
-            _ => {
-                let name = |v: &EnumVariant| crate::ast::written_variant(&v.name).to_string();
-                let vs = vs.iter().map(|v| (name(v), v.payload.clone()));
-                ("enum", "", Vec::new(), vs.collect())
-            }
+            _ => ("other", "", Vec::new(), Vec::new()),
         },
         // A member carries its record, and nothing where it has no field.
         Type::Union(_) if let Some(ms) = crate::types::written_cases(ty, types) => {
@@ -633,7 +629,7 @@ fn push_node(
             };
             let name = |m: &Type| crate::types::decl_name(m).unwrap_or_default().to_string();
             let ms = ms.iter().map(|m| (name(m), carried(m)));
-            ("enum", "", Vec::new(), ms.collect())
+            ("union", "", Vec::new(), ms.collect())
         }
         _ => ("other", "", Vec::new(), Vec::new()),
     };
@@ -663,15 +659,10 @@ fn push_node(
                 ("doc", opt_str(doc)),
             ],
         ));
-        spelled.push(match (kind, s.is_empty()) {
-            ("record", _) => format!("{m}: {}", s.join("")),
-            (_, true) => m,
-            (_, false) => format!("{m}({})", s.join(", ")),
-        });
+        spelled.push(format!("{m}: {}", s.join("")));
     }
     let written = match kind {
         "record" => format!("{{ {} }}", spelled.join(", ")),
-        "enum" if matches!(ty, Type::Enum(_)) => format!("enum {{ {} }}", spelled.join(", ")),
         _ => ty.to_string(),
     };
     let spelling = match &pred {
@@ -767,7 +758,7 @@ pub(crate) const PLACEHOLDERS: &[(&str, &str)] = &[
 pub(crate) const RULE: &str = "VyrnWp_";
 
 /// The placeholder prefix of a variant whose linked name no source spells
-/// ([`crate::ast::written_variant`]), followed by its enum's node and its index.
+/// ([`TypeDecl::written`]), followed by its union's node and its index.
 const CTOR: &str = "VyrnVn_";
 
 /// A reflected type or type declaration as `Code`: its text, which the
@@ -894,16 +885,13 @@ impl ArgWalk<'_> {
                     }
                     ("record".into(), Vec::new(), ms)
                 }
-                Wire::Enum(vs) => {
+                Wire::Result(ok, err) => {
+                    let sum = crate::sums::result();
                     let mut ms = Vec::new();
-                    for v in vs {
-                        let mut ps = Vec::new();
-                        for p in &v.payload {
-                            ps.push(self.node(p)?);
-                        }
-                        ms.push((v.name, ps));
+                    for (case, p) in [(sum.success(), ok), (sum.failure(), err)] {
+                        ms.push((case.to_string(), vec![self.node(&p)?]));
                     }
-                    ("enum".into(), Vec::new(), ms)
+                    ("result".into(), Vec::new(), ms)
                 }
                 Wire::Cases(cs, tag) => {
                     let mut ms = Vec::new();
@@ -916,12 +904,9 @@ impl ArgWalk<'_> {
                 }
             };
         let mut ctors = Vec::new();
-        if matches!(&*kind, "enum" | "cases") {
+        if matches!(&*kind, "result" | "cases") {
             for (n, (linked, _)) in members.iter_mut().enumerate() {
-                let written = match self.types.get(linked).filter(|_| kind == "cases") {
-                    Some(d) => d.written(),
-                    None => crate::ast::written_variant(linked),
-                };
+                let written = self.types.get(linked).map_or(&**linked, |d| d.written());
                 let mut spelled = linked.clone();
                 if written != linked {
                     let written = written.to_string();
@@ -982,7 +967,7 @@ fn node_name(key: &str) -> String {
     format!("t{key}")
 }
 
-/// A `TypeArgNode` of no enum: the node's shape, paired with its type as `Code`.
+/// A `TypeArgNode` of no sum: the node's shape, paired with its type as `Code`.
 fn type_node(
     kind: &str,
     key: &str,
@@ -1017,7 +1002,7 @@ fn type_shape(
 }
 
 /// A `TypeArgNode`: `shape`, paired with `spelling` as `Code` and with the
-/// constructor of each member of an enum.
+/// constructor of each case of a sum.
 fn arg_node(shape: Expr, spelling: String, ctors: Vec<Expr>) -> Expr {
     struct_lit(
         "TypeArgNode",
@@ -1087,17 +1072,6 @@ fn render_type_decl(t: &TypeDecl, types: &HashMap<String, TypeDecl>) -> String {
                 out.push_str(&crate::checker::pred_summary(pred));
             }
         }
-        // An enum body. An alias of a built-in sum spells itself
-        // `Result<T, E>` in the arm below, as the module wrote it.
-        Type::Enum(variants) if t.is_enum => {
-            let rendered: Vec<String> = variants
-                .iter()
-                .map(|v| variant_arm(v, &|t| t.to_string()))
-                .collect();
-            out.push_str("enum { ");
-            out.push_str(&rendered.join(", "));
-            out.push_str(" }");
-        }
         base => {
             out.push_str(&base.to_string());
             if let Some(pred) = &t.predicate {
@@ -1143,17 +1117,6 @@ pub(crate) fn field_text<'a>(
             crate::checker::pred_summary(p)
         ),
         _ => format!("{}: {}", f.name, spell(&f.ty)),
-    }
-}
-
-/// An enum arm: `Name`, or `Name(T, U)` for a payload. `spell` renders a type.
-pub(crate) fn variant_arm(v: &EnumVariant, spell: &dyn Fn(&Type) -> String) -> String {
-    let name = crate::ast::written_variant(&v.name);
-    if v.payload.is_empty() {
-        name.to_string()
-    } else {
-        let ps: Vec<String> = v.payload.iter().map(spell).collect();
-        format!("{name}({})", ps.join(", "))
     }
 }
 
@@ -1342,7 +1305,7 @@ mod tests {
         );
         assert_eq!(
             shape_rows(&shape_lit(&d, &t)),
-            ["enum  `X | Y` [] X[] Y[1]", "named Y `Y` [] ",]
+            ["union  `X | Y` [] X[] Y[1]", "named Y `Y` [] ",]
         );
     }
 

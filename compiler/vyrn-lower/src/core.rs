@@ -1080,16 +1080,6 @@ fn judged(facts: &NodeTypes<'_>, own: &Ownership, sp: &Speech, islanded: bool) -
                     .find(|f| fields.iter().all(|(g, _)| *g != f.name))?;
                 Some(rule!(MissingField, field = f.name, name))
             }
-            Expr::Var { name, .. } => {
-                let payload = decls
-                    .values()
-                    .filter_map(vyrn_frontend::types::declared_variants)
-                    .flatten()
-                    .find(|v| &v.name == name)?
-                    .payload
-                    .len();
-                Some(rule!(VariantNeedsArgs, name, payload))
-            }
             Expr::Call {
                 args,
                 type_args,
@@ -1165,7 +1155,7 @@ fn unbound(
     let fails = |t: &Type, bound: &str| {
         let base = types::resolved(t, decls);
         match bound {
-            DECODABLE => vyrn_frontend::codec::decodable(&base, decls).is_err(),
+            DECODABLE => vyrn_frontend::codec::decodable(t, decls).is_err(),
             _ if bound == show => match &*base {
                 Type::Param(p) => !(outer.get(p)).is_some_and(|bs| {
                     (bs.iter()).any(|b| {
@@ -5500,7 +5490,7 @@ impl<'a> Builder<'a> {
     /// module state answers, or `T?(..)` of an undeclared type.
     fn unknown_of(&self, e: &Expr) -> Option<Said> {
         match e {
-            Expr::Var { name, line, id: _ } if !self.answers(name) && !self.is_variant(name) => {
+            Expr::Var { name, line, id: _ } if !self.answers(name) => {
                 let refusal = rule!(UnknownVariable, name = DeclName(name));
                 Some(Said::of(*line, e, refusal))
             }
@@ -6969,8 +6959,7 @@ impl<'a> Builder<'a> {
             views,
             view_copies,
             constructs: vyrn_frontend::sums::of_variant(callee).is_some()
-                || matches!(callee, "Success" | "Failure")
-                || self.is_variant(callee),
+                || matches!(callee, "Success" | "Failure"),
             cap: self.own.arg_caps.at(of, ix),
         };
         if mc::arg_verdict(&s) == mc::ArgVerdict::Released {
@@ -9639,7 +9628,7 @@ impl<'a> Builder<'a> {
             kind = Callee::Method;
             member = Some(id);
             sig.caps()
-        } else if vyrn_frontend::sums::of_variant(name).is_some() || self.is_variant(name) {
+        } else if vyrn_frontend::sums::of_variant(name).is_some() {
             kind = Callee::Ctor;
             vec![Capability::Consume; args.len()]
         } else if vyrn_frontend::checker::reserved(name)
@@ -10125,18 +10114,9 @@ impl<'a> Builder<'a> {
         })
     }
 
-    /// Whether a bare name no binding holds is a nullary constructor: `None`
-    /// or a fieldless variant.
+    /// Whether a bare name no binding holds is a sum's nullary case, `None`.
     fn is_nullary(&self, name: &str) -> bool {
-        vyrn_frontend::sums::nullary(name) || self.is_variant(name)
-    }
-
-    fn is_variant(&self, name: &str) -> bool {
-        let decls = self.proto.types();
-        decls.values().any(|d| {
-            vyrn_frontend::types::declared_variants(d)
-                .is_some_and(|vs| vs.iter().any(|v| v.name == name))
-        })
+        vyrn_frontend::sums::nullary(name)
     }
 }
 

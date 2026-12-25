@@ -8,7 +8,7 @@ use crate::ast::{BinOp, Capability, Sign, Type, UnOp};
 /// The byte offset of the prelude's first protocol: a compile parses the text
 /// before it.
 #[rustfmt::skip]
-pub const SECTION: usize = 12313;
+pub const SECTION: usize = 12376;
 
 pub const COUNT: usize = 48;
 

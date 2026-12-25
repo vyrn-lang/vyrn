@@ -17,10 +17,9 @@ return	Tok::Return	1	1	0	2
 true	Tok::True	1	9	1	11
 false	Tok::False	1	6	1	8
 type	Tok::Type	1	7	0	8
-enum	Tok::Enum	1	2	0	3
 where	Tok::Where	1	9	0	10
 match	Tok::Match	1	1	0	2
 region	Tok::Region	1	1	0	2
 break	Tok::Break	1	1	0	2
 continue	Tok::Continue	1	1	0	2
-all		24	79	8	111
+all		23	77	8	108

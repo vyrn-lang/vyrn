@@ -1,4 +1,4 @@
-// Payload enums through the JSON codec.
+// Payload unions through the JSON codec.
 
 import { print } from "std/io"
 

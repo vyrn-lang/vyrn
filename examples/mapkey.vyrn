@@ -1,4 +1,4 @@
-// A heapless record and a fieldless enum as `Map` keys.
+// A heapless record and a fieldless union as `Map` keys.
 
 import { print } from "std/io"
 

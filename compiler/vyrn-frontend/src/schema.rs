@@ -407,7 +407,6 @@ fn helper(name: impl Into<String>, base: Type, predicate: Option<Expr>) -> TypeD
         doc: None,
         type_params: Vec::new(),
         base,
-        is_enum: false,
         predicate,
         members: Vec::new(),
         annotations: Vec::new(),

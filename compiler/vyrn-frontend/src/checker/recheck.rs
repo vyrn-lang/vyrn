@@ -35,7 +35,7 @@
 //! on every check, for two reasons: a replay moves rows into the body's own
 //! unit alone ([`in_unit`]), and the world writes a root projection without
 //! the lines its expansion keeps. No read row names a protocol
-//! (`Checker::read` records functions, types, module state and variants), so
+//! (`Checker::read` records functions, types and module state), so
 //! what a body reads of a protocol or an `impl` is in the world.
 //!
 //! A body's typing reads the declarations and the module state, never what
@@ -49,7 +49,7 @@
 //! A key or a fingerprint is 64 bits of SipHash; a collision between two
 //! bodies' keys would replay the other body's result.
 
-use std::cell::{OnceCell, RefCell};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::hash::{Hash as _, Hasher as _};
@@ -157,8 +157,6 @@ pub(super) struct Session<'a> {
     answers: RefCell<HashMap<u64, Option<u64>>>,
     /// Each read's row in this check by [`Read::id`].
     keys: RefCell<HashMap<u64, Key>>,
-    /// Variant names by [`DeclId::index`], filled on first use.
-    variants: OnceCell<Vec<&'a str>>,
 }
 
 impl<'a> Session<'a> {
@@ -178,7 +176,6 @@ impl<'a> Session<'a> {
             world,
             answers: RefCell::default(),
             keys: RefCell::default(),
-            variants: OnceCell::new(),
         }
     }
 
@@ -255,10 +252,6 @@ impl<'a> Session<'a> {
                 let bound = (&b.ty, b.mutable);
                 write!(h, "{name}|{mutable}|{ty:?}|{module:?}|{bound:?}")
             }
-            Looked::Decl(DeclKind::Variant, n) => {
-                let v = c.variants.get(n)?;
-                write!(h, "{}|{:?}", v.enum_name, v.payload)
-            }
             Looked::Decl(DeclKind::Protocol, _) => return None,
             // A miss names no table, so a declaration of the name in any of
             // them moves it.
@@ -266,8 +259,7 @@ impl<'a> Session<'a> {
                 let fs = c.fn_decls.contains_key(n.as_str());
                 let ts = c.types.contains_key(n.as_str());
                 let gs = c.globals.borrow().contains_key(n);
-                let vs = c.variants.contains_key(n);
-                write!(h, "{fs}{ts}{gs}{vs}")
+                write!(h, "{fs}{ts}{gs}")
             }
         };
         Some(h.0.finish())
@@ -300,13 +292,6 @@ impl<'a> Session<'a> {
             DeclKind::Fn => &p.functions[d.index()].name,
             DeclKind::Type => &p.type_decls[d.index()].name,
             DeclKind::Global => &p.globals[d.index()].name,
-            DeclKind::Variant => self.variants.get_or_init(|| {
-                (p.type_decls.iter())
-                    .filter_map(crate::types::declared_variants)
-                    .flatten()
-                    .map(|v| v.name.as_str())
-                    .collect()
-            })[d.index()],
             DeclKind::Protocol => return None,
         })
     }
@@ -323,7 +308,6 @@ impl<'a> Session<'a> {
                 DeclKind::Fn => c.fn_decls[n.as_str()],
                 DeclKind::Type => c.types[n.as_str()].0,
                 DeclKind::Global => c.globals.borrow()[n].0,
-                DeclKind::Variant => c.variants[n].id,
                 DeclKind::Protocol => unreachable!("a protocol read is never stored"),
             }),
             Looked::Miss(m, n) => Key::Miss(ScopeId { module: m.clone() }, n.clone()),
