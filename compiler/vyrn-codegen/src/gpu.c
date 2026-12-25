@@ -5,7 +5,6 @@
    answer of 0, and the caller computes the result on the CPU. */
 
 #ifdef _WIN32
-#define _CRT_SECURE_NO_WARNINGS
 #include <windows.h>
 #else
 #include <dlfcn.h>

@@ -1,5 +1,9 @@
 #ifndef VYRN_GPU_H
 #define VYRN_GPU_H
+/* Before any header of Windows' C library, which else warns of `getenv`. */
+#ifndef _CRT_SECURE_NO_WARNINGS
+#define _CRT_SECURE_NO_WARNINGS
+#endif
 /* What a host passes the GPU host `gpu.c`, and the numbers `spirv.rs` writes its modules
    by. A test of `spirv.rs` holds the two to one another. */
 #include <stddef.h>
