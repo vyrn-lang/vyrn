@@ -1,0 +1,130 @@
+/// What HTML allows: its elements, their attributes and what each may hold.
+///
+/// The facts are data, `std/htmlspec.json` beside this module, and this module
+/// gives them a type and answers questions about them. `std/vyx-hints` judges a
+/// template by them. The vocabulary is `html-validate`'s and
+/// `wooorm/html-element-attributes`'s, the ARIA names are `aria-query`'s, and the
+/// content models are the HTML standard's.
+
+import { embedFile } from "std/embed"
+import { embedded } from embedFile("std/htmlspec.json")
+import { join } from "std/code"
+import { panic, assert, assertEq } from "std/assert"
+
+/// One element. A missing field states no fact.
+///
+/// `is` lists its categories; `"interactive if href"` holds where the attribute is
+/// written, and `"interactive unless type=hidden"` where it has not that value. An
+/// element that is `transparent` holds what its parent may hold. `holds`, `never` and
+/// `within` list element names and `@category` names: the children allowed, the
+/// descendants refused at any depth, and the parents allowed. The contents of an
+/// `opaque` element follow no rule here. An `operable` element answers a keyboard.
+export type HtmlElement = {
+    export is: Option<Array<String>>,
+    export void: Option<Bool>,
+    export removed: Option<Bool>,
+    export opaque: Option<Bool>,
+    export operable: Option<Bool>,
+    export holds: Option<Array<String>>,
+    export never: Option<Array<String>>,
+    export within: Option<Array<String>>,
+    export attrs: Option<Array<String>>,
+    export removedAttrs: Option<Array<String>>,
+}
+
+/// The whole vocabulary: `attrs` are the global attributes, `aria` the closed ARIA
+/// set, `flags` the attributes HTML reads by their presence alone, `handlers` the inline script handlers and `urls` the attributes that hold a URL.
+export type HtmlSpec = {
+    export elements: Map<String, HtmlElement>,
+    export attrs: Array<String>,
+    export aria: Array<String>,
+    export flags: Array<String>,
+    export handlers: Array<String>,
+    export urls: Array<String>,
+}
+
+/// The facts of `std/htmlspec.json`. It decodes the file on each call, so a caller
+/// asks once and passes the answer on.
+export fn htmlSpec() -> HtmlSpec {
+    return match fromJson<HtmlSpec>(embedded()) {
+        Valid(s) => s,
+        Invalid(issues) => panic("htmlspec: std/htmlspec.json: \{issues[0].path}: \{issues[0].message}"),
+    }
+}
+
+/// Writes `isHtmlFlag(name) -> Bool`, whether HTML reads the attribute `name` by its
+/// presence alone. A generator asks it without decoding the file again.
+export gen fn htmlFlags() -> Code {
+    let mut names: Array<Code> = []
+    for f in htmlSpec().flags {
+        names.push(vyrn"\{f}")
+    }
+    return vyrn"export fn isHtmlFlag(name: String) -> Bool { return [\{join(names, vyrn", ")}].includes(name) }"
+}
+
+/// Whether `list` holds `name`. A missing list holds nothing.
+export fn specHas(list: Option<Array<String>>, name: String) -> Bool {
+    return match list {
+        Some(xs) => xs.includes(name),
+        None => false,
+    }
+}
+
+/// Whether a flag of an element is set.
+export fn specFlag(flag: Option<Bool>) -> Bool {
+    return flag ?? false
+}
+
+/// The facts of `tag`, or an element that states none for a name HTML does not have.
+export fn htmlElement(spec: HtmlSpec, tag: String) -> HtmlElement {
+    return match spec.elements[tag] {
+        Some(e) => e.copy(),
+        None => HtmlElement { is: None, void: None, removed: None, opaque: None, operable: None, holds: None, never: None, within: None, attrs: None, removedAttrs: None },
+    }
+}
+
+/// Whether `name` is an element of `spec`, or an `@name` category some element has.
+fn hsNamed(spec: HtmlSpec, name: String) -> Bool {
+    if name.startsWith("@") == false {
+        return spec.elements.has(name)
+    }
+    for tag in spec.elements.keys() {
+        for c in htmlElement(spec, tag).is ?? [] {
+            if "@" + c.split(" ")[0] == name {
+                return true
+            }
+        }
+    }
+    return false
+}
+
+/// The names of `list` that nothing in `spec` is, one per line.
+fn hsStrays(spec: HtmlSpec, list: Option<Array<String>>) -> String {
+    let mut out = ""
+    if let Some(names) = list {
+        for name in names {
+            if hsNamed(spec, name) == false {
+                out = out + name + "\n"
+            }
+        }
+    }
+    return out
+}
+
+test "every name a rule uses is an element or a category" {
+    let spec = htmlSpec()
+    for tag in spec.elements.keys() {
+        let e = htmlElement(spec, tag)
+        assertEq(hsStrays(spec, e.holds), "")
+        assertEq(hsStrays(spec, e.never), "")
+        assertEq(hsStrays(spec, e.within), "")
+    }
+}
+
+test "an element states its facts, and an unknown one states none" {
+    let spec = htmlSpec()
+    assert(specFlag(htmlElement(spec, "br").void))
+    assert(specFlag(htmlElement(spec, "center").removed))
+    assert(specHas(htmlElement(spec, "tr").within, "tbody"))
+    assert(specHas(htmlElement(spec, "nope").is, "flow") == false)
+}

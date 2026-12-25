@@ -1,0 +1,3 @@
+a_base_impl_that_writes_self_serves_no_refinement.vyrn:21:7: `grow` argument 1 takes Int64 to write, and a write could break the rule of `Digit`
+  fix: state the rule of `Digit` in the result clause of `grow`, or write into a copy of type Int64
+a_base_impl_that_writes_self_serves_no_refinement.vyrn:22:5: `step` requires `T: Grow`, but Digit does not satisfy `Grow`

@@ -1,0 +1,50 @@
+// A type with no impl of its own answers a protocol by its base's: a direct call
+// and a bound both take `Tone` as a String and `Few` as an array. An impl for the
+// type itself wins over its base's, as `Loud`'s does.
+
+import { print } from "std/io"
+
+protocol Label {
+    fn label(self) -> String
+}
+
+impl Label for String {
+    fn label(self) -> String {
+        return "text \{self}"
+    }
+}
+
+impl<T> Label for Array<T> {
+    fn label(self) -> String {
+        return "\{self.length} of them"
+    }
+}
+
+type Tone = String where value =~ "soft|solid"
+
+type Few = Array<Int64> where value.length <= 3
+
+type Loud = String where value =~ "[A-Z]+"
+
+impl Label for Loud {
+    fn label(self) -> String {
+        return "loud \{self}"
+    }
+}
+
+fn show<T: Label>(v: T) {
+    print(v.label())
+}
+
+fn main() -> Int64 {
+    let tone: Tone = "soft"
+    let few: Few = [1, 2]
+    let loud: Loud = "HEY"
+    print(tone.label())
+    show(tone)
+    print(few.label())
+    show(few)
+    print(loud.label())
+    show(loud)
+    return 0
+}

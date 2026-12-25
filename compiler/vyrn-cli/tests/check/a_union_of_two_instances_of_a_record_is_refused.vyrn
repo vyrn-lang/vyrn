@@ -1,0 +1,6 @@
+type Some2<T> = { value: T }
+type Two = Some2<Int64> | Some2<String>
+
+fn main() -> Int64 {
+    return 0
+}

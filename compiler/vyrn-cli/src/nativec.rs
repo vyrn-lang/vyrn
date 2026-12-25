@@ -262,7 +262,7 @@ impl Native {
         // `wasm2c_prog_instantiate`, `w2c_prog_0x5Fstart`). With two outputs
         // wasm2c gives every function external linkage.
         let st = Command::new(&self.wasm2c)
-            .args(["-n", "prog"])
+            .args(["--enable-multi-memory", "-n", "prog"])
             .args(split.then_some("--num-outputs=2"))
             .arg(&wasm)
             .arg("-o")

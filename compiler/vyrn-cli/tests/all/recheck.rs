@@ -372,7 +372,11 @@ fn a_moved_body_is_replayed_on_its_new_lines() {
     );
     // An analysis that ends in a refusal types the functions twice.
     let twice = 2 * always + 1;
-    assert_eq!(rechecked[4].0, twice, "the moved refusal: {:?}", rechecked[4]);
+    assert_eq!(
+        rechecked[4].0, twice,
+        "the moved refusal: {:?}",
+        rechecked[4]
+    );
 }
 
 /// A panic's site is no part of its body's text, so `std/regex`, which

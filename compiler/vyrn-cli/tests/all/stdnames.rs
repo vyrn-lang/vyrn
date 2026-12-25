@@ -351,12 +351,13 @@ fn the_postulate_census_only_shrinks() {
     let mut files = Vec::new();
     files_with(&repo_root().join("std"), "vyrn", &mut files);
     let (mut externs, mut intrinsics, mut empty, mut stubs) = (Vec::new(), Vec::new(), 0, 0);
-    let mut clauses = 0;
+    let (mut clauses, mut axioms) = (0, 0);
     for f in &files {
         let src = read(f);
         let tokens = vyrn_frontend::lexer::lex(&src)
             .unwrap_or_else(|e| panic!("{} lexes: {}", f.display(), e.render()));
         let (program, _) = vyrn_frontend::parser::parse_accum(tokens);
+        axioms += (program.theorems.iter()).filter(|t| t.is_intrinsic).count();
         // A built-in type's protocol member, as `Map`'s `atSet`, is no
         // function of the module.
         // A clause the logic proves of its model is no postulate
@@ -399,9 +400,10 @@ fn the_postulate_census_only_shrinks() {
                 externs.push(func.name.clone());
             } else if func.is_intrinsic {
                 intrinsics.push(func.name.clone());
-            } else if block.stmts.is_empty() && func.proof.is_empty() {
+            } else if block.stmts.is_empty() && func.proof.is_empty() && func.rules.is_none() {
                 // An empty body with a proof is a theorem of its parameters
-                // as they stand, which the prover checks: no postulate.
+                // as they stand, which the prover checks: no postulate. A
+                // proposition of no rules is `False`.
                 empty += 1;
             } else if matches!(block.stmts.first(),
                 Some(vyrn_frontend::ast::Stmt::Expr(vyrn_frontend::ast::Expr::Call { name, .. }, _))
@@ -426,6 +428,7 @@ fn the_postulate_census_only_shrinks() {
         ("empty std body".to_string(), vec![empty]),
         ("noBody stub".to_string(), vec![stubs]),
         ("postulated clause".to_string(), vec![clauses]),
+        ("intrinsic theorem".to_string(), vec![axioms]),
     ];
     shrinking_pin("postulates", "kind\tcount", rows);
 }

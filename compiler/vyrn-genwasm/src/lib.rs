@@ -183,7 +183,7 @@ fn serve(
         path,
     )?;
     if mode == MODE_APP_PATH {
-        let rel = vyrn_frontend::gen::app_path(&inputs.project, &resolved)?;
+        let rel = vyrn_frontend::gen::app_path(&inputs.project, &inputs.aliased, path, &resolved)?;
         return Ok(Served::Bytes(0, rel.into_bytes()));
     }
     if mode == MODE_LIST || mode == MODE_LIST_KINDS {

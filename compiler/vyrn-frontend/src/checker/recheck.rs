@@ -23,7 +23,8 @@
 //! What no read row records, [`world`] fingerprints, and an entry answers
 //! only under the same fingerprint: the other modules' texts, which also
 //! decide how the linker rewrites their bodies, the names of their protocols
-//! and contracts, the root's protocols and contracts, every `impl` head, the
+//! and contracts, the root's protocols and contracts, every union of records
+//! and `impl` head, the
 //! root's projection bodies, the host and the surface shadows. The root's
 //! parts are written without their positions and docs ([`unplaced`]): each
 //! is checked on its own, so no body's result holds one of its lines, and no
@@ -525,6 +526,11 @@ fn world(p: &Program) -> u64 {
             Some(_) => write!(h, "{}|", x.name),
             None => write!(h, "{}|", unplaced(x)),
         };
+    }
+    // A join reads which unions declare its members, and names none it missed.
+    let union = |d: &&crate::ast::TypeDecl| matches!(d.base, crate::ast::Type::Union(_));
+    for d in p.type_decls.iter().filter(union) {
+        let _ = write!(h, "{}|{:?}|{:?}|", d.name, d.type_params, d.base);
     }
     for i in &p.impls {
         let mut bounds: Vec<_> = i.type_bounds.iter().collect();

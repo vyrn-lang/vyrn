@@ -165,6 +165,8 @@ the playground serves an embedded `std/`. The loader:
   builtin its engine calls in what it adds after the load (`loader::GEN_HOST`,
   which `vyrn-genwasm` spells its calls by), and links `std/int64`, whose
   `parse` reads an `Int64` argument;
+  A top-level theorem of the module is cut the same way, and parsed only where
+  a proof the load reads spells its name (`loader::cite`).
 - runs each generator annotation of a module after its imports load
   (`annotate`), on a `TypeCode` and a `ModuleInterface` the module's written
   declarations and its loaded imports give (`schema_reflect::annotated_lit`),
@@ -496,41 +498,42 @@ no cycle.
 `vyrn-logic` is the logic kernel, kept apart from "the kernel" above, which
 judges ownership. It checks terms of Lean 4's type theory: universes,
 dependent functions, `let`, inductive families (mutual and nested) with the
-recursors it derives, projections and structure eta, quotients, proof
-irrelevance, and `Nat` and `String` literals with Lean's arithmetic on
-literals.
+recursors it derives, projections and structure eta, proof irrelevance, and
+`Nat` literals with std/logic's arithmetic on them.
 
 Its trusted base is the crate: the term store (`expr.rs`), the level order
 (`level.rs`), inference and definitional equality (`tc.rs`), and inductive
-types and quotients (`inductive.rs`). The axioms are `propext`, `Quot.sound`
-and `Classical.choice`; `Env::add` refuses any other, `sorryAx` included.
-The literal arithmetic trusts that the constants named `Nat.add` and its
-siblings compute what their names say, as Lean's kernel does.
+types (`inductive.rs`). Vyrn's one axiom is std/logic's
+`extensional`, an `intrinsic theorem`: two claims that give each other are
+equal. `Env::add` takes it with that statement alone, over an `Equal` whose one
+rule is `Equal(a, a)`, and refuses any other.
+The literal arithmetic trusts no name: a definition computes on literals only
+once it satisfies its operation's equations.
 
 `Env::add` checks one declaration and adds it, or adds nothing.
 `export::check` reads Lean's NDJSON export (format 3.1.0, `leanexport` of
 Lean 4.36.0) and adds each declaration; it compares each recursor the file
 carries with the one the kernel derived, and never takes one from the file.
-The ignored test `init_rechecks` re-checks Lean's whole `Init` this way.
+The ignored test `init_rechecks` re-checks Lean's whole `Init` this way, in an
+`Env::lean()`, which adds the rules Lean's kernel has and the logic does not:
+arithmetic trusted by Lean's names, `String` literals, quotients and Lean's
+three axioms. No proof of Vyrn's is checked in one.
 `Env::check` checks a term against a type and adds nothing; `Env::whnf`
 evaluates a closed term.
 
-Every theorem the compiler reads is written in Vyrn, under `std/`. What comes
-from Lean is `base.ndjson`, the connectives, equality and decisions of Lean's
-own library that the elaborator and the tactics name, which `leanexport`
-writes from `Init`. The test `the_base_rechecks` re-checks it through the
-logic kernel, and `the_base_is_the_export_of_init`, ignored because it needs
-Lean, fails while it differs from what Lean writes. The test
-`logicimages::each_image_is_the_checked_export` (vyrn-cli) writes the images
-the compiler embeds (`vyrn_logic::image`). `base.image` is `base.ndjson` alone,
-`proofs.image` is std/arith's theorems proved from its Vyrn source over
-`base.image`, `prove.image` is the same with each theorem by its statement
-alone and without the lemmas only std/arith's own proofs cite, `cert.image` holds
-only what its `followsOf` reaches, `seq.image` is std/seqmodel's and
-`body.image` std/bodymodel's (`vyrn_lower::theorem::library`), so an image
-holds std/logic's `Nat` as Vyrn declares it, never Lean's; the test
-`no_linked_type_comes_from_lean` fails if an export brings its own. A module
-`proofs.image` holds is proved over `base.image`, never over itself. A check
+Every theorem the compiler reads is written in Vyrn, under `std/`, and nothing
+comes from Lean's library: std/logic declares equality, `And`, `Or`, `True`,
+`False` and `not` as propositions by rules, and proves the lemmas a rewrite
+applies. The elaborator declares `Bool`, the language's own type
+(`Elab::found`). The test `logicimages::each_image_is_the_checked_export`
+(vyrn-cli) writes the images the compiler embeds (`vyrn_logic::image`).
+`logic.image` is std/logic proved over nothing, `proofs.image` is std/arith's
+theorems proved from its Vyrn source over `logic.image`, `prove.image` is the
+same with each theorem by its statement alone and without the lemmas only
+std/arith's own proofs cite, `cert.image` holds only what its `followsOf`
+reaches, `seq.image` is std/seqmodel's and `body.image` std/bodymodel's
+(`vyrn_lower::theorem::library`). A module `proofs.image` holds is proved over
+`logic.image`, never over itself. A check
 reads `prove.image`, because it needs no proof's value; `vyrn emit-lean` and
 the list of a theorem's axioms read `proofs.image`. `prove.laws` lists what
 the theorems `ring` and `omega` apply take by their bounds, and what each
@@ -572,10 +575,19 @@ integers: Pugh's dark and grey shadows are not built. `ringOf` is a theorem
 about any `T: Semiring` and `orderOf` about any `T: Ordered`, so the tactics
 name no type: `vyrn_prove::Dicts` holds the members and laws each impl gives,
 and a type parameter's come from its bound. `omega` adds the fact `0 <= x`
-for each atom of a type that is also `Natural`. `decide` builds the goal's `Decidable` instance from `T.decEq`
-and one decision per connective (Lean's `instDecidableNot` and its
-siblings), and the kernel evaluates `decide` to `true` in
-`of_decide_eq_true`.
+for each atom of a type that is also `Natural`.
+
+A claim's decision is a `Bool` with a proof each way that the claim holds
+where the `Bool` is `true` (`vyrn_prove::Decision`). The logic has no other
+kind. `Prover::decision` builds one from the claim: `a == b` over `T` from
+`T.eq` and `T`'s two laws in std/lawful's `LawfulEq`, an order from its own
+`Bool`, and a connective from its operands by a lemma of std/logic
+(`andTo`, `andFrom` and their siblings). `Prover::reads` goes back from a
+body's `Bool` to the claim it decides. `decide` has the kernel evaluate the
+`Bool` to `true`, `cases` on a proposition splits on it, and `simp` reads
+`b == true` as the claim. A body's `if`, `&&`, `||`, `==>`, `!` and `==` on
+`Bool` are std/logic's `choose`, `both`, `any`, `implies`, `flip` and
+`agree`, ordinary functions of Vyrn source.
 
 An order `a < b` over `T` is the equation `T.less(a, b) == true`, and
 `a <= b` is `T.less(b, a) == false`, by `T`'s `Ord` impl; the logic has no
@@ -1100,9 +1112,13 @@ allocates nothing, so a type that copies also crosses. The import names are
 | `VYRN_BLESS=1` | re-blesses the `emit-lowered` snapshots |
 
 `vyrn check --profile` and `VYRN_BUILD_PROFILE=1` print where a load or a run
-spent its time, per phase (`prof.rs`). `vyrn run --profile` prints the guest's
-operation count and the blocks it made per source line (`direct.rs` `Profile`,
-`std/runtime` `auditBirth`, `wasmrun.rs` `Counts`).
+spent its time, per phase (`prof.rs`). `--profile` before `run`'s or `test`'s
+file measures the guest: `vyrn_lower::profile` is the one model of a measured
+run, and its `METRICS` the one list of what a run can measure. The counting
+module fills it from the call paths (`paths.rs`) and the site table
+(`std/runtime` `auditBirth`); `--profile=time` fills it from samples of the
+plain module's stack (`sampler.rs`), which epoch interruption takes. The
+reports, `vyrn profile`, the exports and the editor read the model alone.
 
 `vyrn why --cost` prints `insight::facts` (`insight.rs`): per line, the rows of
 the decided core that allocate, copy, grow a container or keep a check. A

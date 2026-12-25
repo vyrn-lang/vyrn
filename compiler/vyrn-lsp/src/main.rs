@@ -871,6 +871,9 @@ fn handle_request(server: &mut Server, req: Request) -> Response {
         }
         "vyrn/costLenses" => Response::new_ok(req.id, Some(handle_cost_lenses(server, req.params))),
         "vyrn/costRows" => Response::new_ok(req.id, Some(handle_cost_rows(server, req.params))),
+        "vyrn/theoremLenses" => {
+            Response::new_ok(req.id, Some(handle_theorem_lenses(server, req.params)))
+        }
         "vyrn/goals" => Response::new_ok(req.id, handle_goals(server, req.params)),
         "vyrn/generatedSource" => {
             Response::new_ok(req.id, handle_generated_source(server, req.params))
@@ -921,6 +924,49 @@ fn handle_cost_lenses(server: &Server, params: serde_json::Value) -> Vec<serde_j
         return Vec::new();
     };
     cost::lenses(&analysis, uri_path(&uri).as_deref(), &src)
+}
+
+/// `vyrn/theoremLenses`: one `{ line, title, name }` per theorem of the document, `line`
+/// 0-based and `name` as `vyrn why --axioms` takes it: proved or not, or an axiom, and how many
+/// later theorems cite it. A law an impl's protocol proves for it stands at the impl, by name.
+/// Empty for a document another error refuses, whose theorems no check read.
+fn handle_theorem_lenses(server: &Server, params: serde_json::Value) -> Vec<serde_json::Value> {
+    use vyrn_frontend::symbols::TheoremState;
+    let uri = (params.pointer("/textDocument/uri"))
+        .and_then(|v| v.as_str())
+        .and_then(|u| Url::parse(u).ok());
+    let Some(uri) = uri.filter(is_vyrn_uri) else {
+        return Vec::new();
+    };
+    let (Some((analysis, _)), Some(src)) = (lookup(server, &uri), doc_text(server, &uri)) else {
+        return Vec::new();
+    };
+    (analysis.theorems.iter())
+        .map(|t| {
+            let state = match t.state {
+                TheoremState::Proved => "\u{2713} proved",
+                TheoremState::Refused => "\u{2717} not proved",
+                TheoremState::Axiom => "axiom, taken with no proof",
+            };
+            let member = t.name.rsplit('.').next().unwrap_or_default();
+            let written =
+                (line_of_text(&src, t.line - 1).split_whitespace()).any(|w| w == "theorem");
+            let of = if written {
+                String::new()
+            } else {
+                format!(": {member}")
+            };
+            let cited = match t.cited {
+                0 => String::new(),
+                n => format!(" \u{b7} cited by {n}"),
+            };
+            serde_json::json!({
+                "line": t.line - 1,
+                "title": format!("{state}{of}{cited}"),
+                "name": t.name,
+            })
+        })
+        .collect()
 }
 
 /// `vyrn/costRows`: the cost rows of the document `uri` ([`cost::rows`]), each
@@ -3436,7 +3482,7 @@ fn derived_hover_note(server: &Server, uri: &Url, line: usize, col: usize) -> Op
 fn rename_target(
     server: &Server,
     pos: &TextDocumentPositionParams,
-) -> Result<(rename::Target, Url), String> {
+) -> Result<(vyrn_frontend::rename::Target, Url), String> {
     let uri = &pos.text_document.uri;
     if !is_vyrn_uri(uri) {
         return Err("rename works on a `.vyrn` declaration; this file is a generator input".into());
@@ -3447,7 +3493,7 @@ fn rename_target(
     let (analysis, _) = lookup(server, uri).ok_or_else(|| {
         "this document has not been analyzed yet \u{2014} save it once and try again".to_string()
     })?;
-    let target = rename::target_at(&analysis, &path, line, col)?;
+    let target = vyrn_frontend::rename::target_at(&analysis, &path, line, col)?;
     Ok((target, uri.clone()))
 }
 
@@ -3467,27 +3513,20 @@ fn handle_prepare_rename(
 fn handle_rename(server: &Server, params: serde_json::Value) -> Result<WorkspaceEdit, String> {
     let p: RenameParams = serde_json::from_value(params).map_err(|e| e.to_string())?;
     let (target, uri) = rename_target(server, &p.text_document_position)?;
-    let overlays = overlays_of(server);
-    // The manifest's aliases, so an import through one resolves as in the linker.
-    let opts = load_context(&server.session, &uri, &overlays)
-        .map(|(o, _, _, _)| o)
-        .unwrap_or_else(|| vyrn_frontend::loader::LoadOptions {
-            std_root: std_root(),
-            ..Default::default()
-        });
     let path = uri_path(&uri).ok_or_else(|| "this document has no file path".to_string())?;
+    // The manifest's aliases, so an import through one resolves as in the linker.
+    let (opts, files, _, _) = load_context(&server.session, &uri, &overlays_of(server))
+        .ok_or_else(|| "this document has no file path".to_string())?;
     let maps = all_mapped_symbols(server, &path);
     let (analysis, _) = lookup(server, &uri).ok_or_else(|| "no analysis".to_string())?;
-    let decl_text = doc_text(server, &uri).unwrap_or_default();
     rename::workspace_edit(
         &target,
-        &decl_text,
         &p.new_name,
         &maps,
         &analysis,
         &uri,
-        &overlays,
         &opts,
+        &files,
         &|u: &Url| input_view(server, u).map(|v| v.code),
     )
 }

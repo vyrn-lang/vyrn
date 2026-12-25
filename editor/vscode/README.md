@@ -32,17 +32,16 @@ compiler is resolved as: the `vyrn.path` setting, else
 `${workspaceFolder}/compiler/target/release/vyrn(.exe)`, else the `debug`
 build, else `cargo run -p vyrn-cli -- run <file>`.
 
-Beside it, a **◷ Profile** CodeLens runs `vyrn run --profile <file>`: the same
-program as an audited build, plus a table of the operations and bytes each line
-and function spent. The flag
-goes BEFORE the file on purpose — everything past the file is the program's own
-`args()`, so `vyrn run app.vyrn --profile` hands the flag to
-`app.vyrn` and prints no table at all.
+Beside it, **◷ Profile** samples the program's wall time (`vyrn run --profile=time`) and
+**◷ Memory** records every block it allocates (`vyrn run --profile`). Both open the run in VS
+Code's own profile viewer: a table of functions, where a click opens the source, and a flame
+graph once its extension, `ms-vscode.vscode-js-profile-flame`, is installed. The report and its
+queries are `vyrn profile <file>` in the terminal.
 
 For tests, a **▶ Run test** CodeLens sits above every
 `test "name" { .. }` block — it runs `vyrn test <file> --name "name"` — and a
 **▶ Run all tests** CodeLens sits above the first test block (`vyrn test
-<file>`), with a **◷ Profile tests** beside it. Benches get the same
+<file>`), with **◷ Profile tests** and **◷ Test memory** beside it. Benches get the same
 pair: **▶ Run bench** per block and **▶ Run all benches** over the first. All of
 them use the same terminal and compiler-resolution as ▶ Run.
 

@@ -300,7 +300,7 @@ fn auditBirth(p: Int32, size: Int32) {
     if s == 0 {
         return
     }
-    let at = site()
+    let at = site(size)
     let live = load32(s + 4) + UInt32(size)
     store32(p - 8, UInt32(at + 1))
     store32(s, load32(s) + 1)
