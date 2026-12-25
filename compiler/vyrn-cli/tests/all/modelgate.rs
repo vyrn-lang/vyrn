@@ -1851,3 +1851,41 @@ fn a_branch_shows_a_record_for_itself() {
         [Some(true), Some(true), Some(false)]
     );
 }
+
+/// Two below a length does not wrap, so an insertion sort of pairs keeps its
+/// index two below it, though its sums may wrap.
+#[test]
+fn a_step_down_from_a_length_is_exact() {
+    proves_whole(
+        "fn sorted(ranges: Array<Int64>) -> Int64 {
+    let mut v: Array<Int64> = []
+    let mut i = 0
+    while i + 1 < ranges.length {
+        let lo = ranges[i]
+        v.push(lo)
+        v.push(ranges[i + 1])
+        let mut j = v.length - 2
+        while j >= 2 && v[j - 2] > lo {
+            v[j] = v[j - 2]
+            v[j + 1] = v[j - 1]
+            j = j - 2
+        }
+        v[j] = lo
+        v[j + 1] = ranges[i + 1]
+        i = i + 2
+    }
+    let mut s = 0
+    for x in v {
+        s = s * 3 + x
+    }
+    return s
+}
+
+fn main() -> Int64 {
+    return sorted([5, 6, 1, 2])
+}
+",
+        "pairs.vyrn",
+        &[("sorted", 11)],
+    );
+}

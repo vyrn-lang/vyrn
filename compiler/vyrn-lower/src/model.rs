@@ -4283,6 +4283,11 @@ impl Arrays<'_> {
                 return Some(Stmt::Block(self.exact_where(x, e, &within, every)));
             }
             (Calc::Add, [a, Ex::Lit(c)] | [Ex::Lit(c), a]) => by(a, *c),
+            // A value at least zero has room for a step down, a length's last
+            // index.
+            (Calc::Sub, [a, Ex::Lit(c)]) if (lo..=0).contains(&-*c) && natural(a) => {
+                return Some(Stmt::Set(x, e.clone()))
+            }
             (Calc::Sub, [a, Ex::Lit(c)]) => by(a, -*c),
             // Two values at least zero differ by a value of a signed type.
             (Calc::Sub, [a, b]) if lo < 0 && natural(a) && natural(b) => {
