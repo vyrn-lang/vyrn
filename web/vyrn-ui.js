@@ -25,6 +25,20 @@ const SPY_LINE = 0.25;
 const modified = (e) => e.metaKey || e.ctrlKey || e.shiftKey || e.altKey;
 const own = (root, sel, within) => [...root.querySelectorAll(sel)].filter((el) => el.closest(within) === root);
 
+// The id the hash `hash` names, or null for an empty one and one that does not decode.
+export function idOf(hash) {
+  try {
+    return decodeURIComponent(hash.slice(1)) || null;
+  } catch {
+    return null;
+  }
+}
+
+const named = (hash) => {
+  const id = idOf(hash);
+  return id && document.getElementById(id);
+};
+
 // --- tabs --------------------------------------------------------------------
 
 const paneOf = (tab) => document.getElementById(tab.getAttribute("aria-controls"));
@@ -41,7 +55,7 @@ function select(list, chosen) {
 
 // The hash wins, as it does for the CSS that shows a pane without this file.
 function syncTabs(root = document) {
-  const target = location.hash.length > 1 && document.getElementById(decodeURIComponent(location.hash.slice(1)));
+  const target = named(location.hash);
   for (const list of root.querySelectorAll('[role="tablist"]')) {
     const tabs = tabsOf(list);
     const chosen =
@@ -213,7 +227,7 @@ function spy() {
     let current = null;
     let last = null;
     for (const link of nav.querySelectorAll('a[href^="#"]')) {
-      const section = document.getElementById(decodeURIComponent(link.hash.slice(1)));
+      const section = named(link.hash);
       if (!section) continue;
       last = link;
       if (!current || section.getBoundingClientRect().top <= innerHeight * SPY_LINE) current = link;

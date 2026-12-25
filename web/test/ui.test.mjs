@@ -4,7 +4,7 @@
 // Run: node --test web/test/
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { moveBy, nearestSource, nextWith } from "../vyrn-ui.js";
+import { idOf, moveBy, nearestSource, nextWith } from "../vyrn-ui.js";
 
 test("arrow keys wrap, and Home and End reach the ends", () => {
   assert.deepEqual(["ArrowRight", "ArrowLeft", "Home", "End"].map((k) => moveBy(k, 2, 3)), [0, 1, 0, 2]);
@@ -34,4 +34,9 @@ test("a letter moves to the next item that starts with it, past the end too", ()
   assert.equal(nextWith("C", 2, items), 0);
   assert.equal(nextWith("o", 1, items), 1);
   assert.equal(nextWith("x", 0, items), -1);
+});
+
+test("a hash that does not decode names nothing", () => {
+  assert.equal(idOf("#a%20b"), "a b");
+  assert.deepEqual(["", "#", "#%", "#%zz"].map(idOf), [null, null, null, null]);
 });
