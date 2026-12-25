@@ -1870,7 +1870,7 @@ fn button_project(tag: &str, call: &str) -> PathBuf {
         &dir.join("size.vyrn"),
         r#"import { AttrText } from "std/attr"
 
-export type Size = enum { Small, Medium }
+export type Small = {} export type Medium = {} export type Size = Small | Medium
 
 impl AttrText for Size {
     fn attrText(self) -> Option<String> {
@@ -1885,7 +1885,7 @@ impl AttrText for Size {
     write(
         &dir.join("c/Btn.vyx"),
         r#"<script>
-import { Size } from "../size"
+import { Size, Medium } from "../size"
 
 props {
     size: Size = Medium,
@@ -1900,7 +1900,7 @@ props {
     );
     write(
         &dir.join("c/Page.vyx"),
-        &format!("<script>\nprops {{ here: Bool }}\n</script>\n<template>\n{call}\n</template>\n"),
+        &format!("<script>import {{ Small }} from \"../size\"\nprops {{ here: Bool }}\n</script>\n<template>\n{call}\n</template>\n"),
     );
     write(
         &dir.join("app.vyrn"),

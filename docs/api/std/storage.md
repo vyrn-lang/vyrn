@@ -15,13 +15,13 @@ type Corrupt = { value: Array<Issue> }
 ## Loaded
 
 ```vyrn
-type Loaded = { value: T }
+type Loaded<T> = { value: T }
 ```
 
 ## LoadResult
 
 ```vyrn
-type LoadResult = Missing | Corrupt | Loaded<T>
+type LoadResult<T> = Missing | Corrupt | Loaded<T>
 ```
 
 What `loadFile` found. A missing file is not a corrupt one.

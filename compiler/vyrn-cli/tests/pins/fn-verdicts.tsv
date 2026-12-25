@@ -1486,7 +1486,12 @@ examples/rpcsplit/shared/wire.vyrn	where$pId	yes	yes, emulated Int64
 examples/rpcsplit/shared/wire.vyrn	where$cId	no, it calls `panic`	no, its effect set is trap
 examples/scan.vyrn	main	no, it calls `ident`, which is not trap-free	no, its effect set is alloc, write-output, trap
 examples/schemaimport.vyrn	mk	no, it keeps a where rule check	no, its effect set is alloc
-examples/schemaimport.vyrn	main	no, it calls `mk`, which is not trap-free	no, its effect set is alloc, write-output
+examples/schemaimport.vyrn	say	yes	no, its effect set is alloc
+examples/schemaimport.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output, trap
+examples/schemaimport.vyrn	where$p"High"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+examples/schemaimport.vyrn	where$c"High"	no, it calls `panic`	no, its effect set is trap
+examples/schemaimport.vyrn	where$p"Low"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+examples/schemaimport.vyrn	where$c"Low"	no, it calls `panic`	no, its effect set is trap
 examples/search.vyrn	search	yes	no, the value of line 17 is Option<Int64>, not an integer, Float32, Bool or a read array of one
 examples/search.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/server.vyrn	main	no, it calls `handle`, which is not trap-free	no, its effect set is alloc, write-output, module-state
@@ -3208,7 +3213,7 @@ std/json.vyrn	jsonRecordOf	no, it keeps an index check	no, it is not trap-free
 std/json.vyrn	jsonFields	no, it keeps an index check	no, its effect set is alloc, gen-only
 std/json.vyrn	jsonLiteral	no, it keeps an index check	no, its effect set is gen-only
 std/json.vyrn	jsonCase	no, it keeps an index check	no, its effect set is alloc, gen-only
-std/json.vyrn	jsonVariant	no, it calls `jsonEncoder`, which is not trap-free	no, its effect set is alloc, gen-only
+std/json.vyrn	jsonVariant	no, it keeps an index check	no, its effect set is alloc, gen-only
 std/json.vyrn	Json.copy	yes	no, its effect set is alloc
 std/json5.vyrn	maxDepth	yes	yes, emulated Int64
 std/json5.vyrn	newP5	yes	no, its effect set is alloc
@@ -3248,7 +3253,7 @@ std/jsondec.vyrn	pathAt	yes	no, its effect set is alloc
 std/jsondec.vyrn	openDoc	yes	no, its effect set is alloc
 std/jsondec.vyrn	closeDoc	no, it calls `finishJson`, which is not trap-free	no, its effect set is alloc
 std/jsondec.vyrn	kindAt	yes	no, `p` is JsonReader, not an integer, Float32, Bool or a read array of one
-std/jsondec.vyrn	kindName	yes	no, the value of line 179 is String, not an integer, Float32, Bool or a read array of one
+std/jsondec.vyrn	kindName	yes	no, the value of line 180 is String, not an integer, Float32, Bool or a read array of one
 std/jsondec.vyrn	expect	no, it calls `skipJsonValue`, which is not trap-free	no, its effect set is alloc
 std/jsondec.vyrn	readNull	no, it calls `readJsonKeyword`, which is not trap-free	no, its effect set is alloc
 std/jsondec.vyrn	readString	no, it calls `readJsonString`, which is not trap-free	no, its effect set is alloc

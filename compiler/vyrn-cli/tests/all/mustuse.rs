@@ -722,7 +722,7 @@ fn a_loop_that_takes_its_container_owns_each_must_use_element() {
 /// declares `impl MustUse`: one that holds a must-use field may leave scope,
 /// and `drop` may still release it.
 #[test]
-fn an_enum_holding_a_must_use_value_is_must_use_and_a_record_is_not() {
+fn a_union_holding_a_must_use_value_is_must_use_and_a_record_is_not() {
     let cases: [(&str, String, Result<&str, &str>); 4] = [
         (
             "record",
@@ -734,10 +734,10 @@ fn an_enum_holding_a_must_use_value_is_must_use_and_a_record_is_not() {
 end a"),
         ),
         (
-            "enum",
+            "union",
             format!(
-                "{TXN} type Slot = enum {{ Empty, Full(Txn) }} \
-                 fn main() -> Int64 {{ let s = Full(begin(\"a\")) return 0 }}"
+                "{TXN} type Empty = {{}} type Full = {{ value: Txn }} type Slot = Empty | Full \
+                 fn main() -> Int64 {{ let s: Slot = Full(begin(\"a\")) return 0 }}"
             ),
             Err("`s` is a `Slot` and is never disposed"),
         ),

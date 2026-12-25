@@ -831,14 +831,25 @@ fn break_exits_only_the_inner_of_nested_loops() {
 }
 
 #[test]
-fn if_let_over_result_and_user_enum() {
+fn a_generic_union_is_built_and_matched() {
+    let src = "type Wrap<T> = { value: T } type Empty = {} type Opt<T> = Wrap<T> | Empty \
+                   fn or<T>(o: consume Opt<T>, d: consume T) -> T { \
+                       return match o { Wrap(x) => x, Empty => d } } \
+                   fn main() -> Int64 { \
+                       let a: Opt<Int64> = Wrap(41) let b: Opt<Int64> = Empty \
+                       return or(a, 0) + or(b, 1) }";
+    assert_eq!(run(src), Ok(42));
+}
+
+#[test]
+fn if_let_over_result_and_user_union() {
     let ok = "fn f() -> Result<Int64, String> { return Ok(4) } \
                   fn main() -> Int64 { if let Ok(n) = f() { return n } return 0 }";
     assert_eq!(run(ok).unwrap(), 4);
-    let enm = "type Shape = enum { Circle(Int64), Rect(Int64, Int64), Empty } \
-                   fn main() -> Int64 { let s = Rect(3, 4) \
+    let union = "type Circle = { value: Int64 } type Rect = { first: Int64, second: Int64 } type Empty = {} type Shape = Circle | Rect | Empty \
+                   fn main() -> Int64 { let s: Shape = Rect(3, 4) \
                        if let Rect(w, h) = s { return w * h } return 0 }";
-    assert_eq!(run(enm).unwrap(), 12);
+    assert_eq!(run(union).unwrap(), 12);
 }
 
 #[test]

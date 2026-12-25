@@ -1,5 +1,5 @@
-// an enum and an array element a `for` hands on
-// The element may be any layout: an enum and an array are bound at their
+// a union and an array element a `for` hands on
+// The element may be any layout: a union and an array are bound at their
 // address in the buffer as a record is, and leave the same ways.
 type A = { value: String }
 

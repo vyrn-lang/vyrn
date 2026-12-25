@@ -2161,32 +2161,39 @@ fn whole_document_range(text: &str) -> Range {
     }
 }
 
-/// The semantic token legend. The order of both vecs defines the wire indices;
-/// [`sem_type_index`] and [`sem_mods_bits`] must agree with it.
+/// The standard token types the server sends; [`token_index`] is a type's place.
+const STANDARD_TOKENS: [SemanticTokenType; 15] = [
+    SemanticTokenType::NAMESPACE,
+    SemanticTokenType::TYPE,
+    SemanticTokenType::PARAMETER,
+    SemanticTokenType::VARIABLE,
+    SemanticTokenType::PROPERTY,
+    SemanticTokenType::FUNCTION,
+    SemanticTokenType::METHOD,
+    SemanticTokenType::MACRO,
+    SemanticTokenType::KEYWORD,
+    SemanticTokenType::COMMENT,
+    SemanticTokenType::STRING,
+    SemanticTokenType::NUMBER,
+    SemanticTokenType::OPERATOR,
+    SemanticTokenType::REGEXP,
+    SemanticTokenType::DECORATOR,
+];
+
+/// The legend index of a standard token type.
+fn token_index(t: SemanticTokenType) -> u32 {
+    let at = STANDARD_TOKENS.iter().position(|s| *s == t);
+    at.expect("STANDARD_TOKENS lists the type") as u32
+}
+
+/// The semantic token legend: [`STANDARD_TOKENS`], then the scopes no standard
+/// type names, in `CUSTOM_TOKENS` order. The order of the modifiers defines
+/// their bits; [`sem_mods_bits`] must agree with it.
 fn semantic_tokens_legend() -> SemanticTokensLegend {
     SemanticTokensLegend {
-        token_types: vec![
-            SemanticTokenType::NAMESPACE,   // 0
-            SemanticTokenType::TYPE,        // 1
-            SemanticTokenType::ENUM_MEMBER, // 2
-            SemanticTokenType::PARAMETER,   // 3
-            SemanticTokenType::VARIABLE,    // 4
-            SemanticTokenType::PROPERTY,    // 5
-            SemanticTokenType::FUNCTION,    // 6
-            SemanticTokenType::METHOD,      // 7
-            SemanticTokenType::MACRO,       // 8
-            SemanticTokenType::KEYWORD,     // 9, from here on a grammar's scopes
-            SemanticTokenType::COMMENT,     // 10
-            SemanticTokenType::STRING,      // 11
-            SemanticTokenType::NUMBER,      // 12
-            SemanticTokenType::OPERATOR,    // 13
-            SemanticTokenType::REGEXP,      // 14
-            SemanticTokenType::DECORATOR,   // 15: a label
-                                            // 16 on: a scope no standard type names, in `CUSTOM_TOKENS` order.
-        ]
-        .into_iter()
-        .chain((vyrn_syntax::CUSTOM_TOKENS.iter()).map(|t| SemanticTokenType::new(t.1)))
-        .collect(),
+        token_types: (STANDARD_TOKENS.into_iter())
+            .chain((vyrn_syntax::CUSTOM_TOKENS.iter()).map(|t| SemanticTokenType::new(t.1)))
+            .collect(),
         token_modifiers: vec![
             SemanticTokenModifier::DECLARATION,     // bit 0
             SemanticTokenModifier::READONLY,        // bit 1
@@ -2198,19 +2205,18 @@ fn semantic_tokens_legend() -> SemanticTokensLegend {
     }
 }
 
-/// The legend index of a [`SemKind`], per [`semantic_tokens_legend`].
+/// The legend index of a [`SemKind`].
 fn sem_type_index(k: SemKind) -> u32 {
-    match k {
-        SemKind::Namespace => 0,
-        SemKind::Type => 1,
-        SemKind::EnumMember => 2,
-        SemKind::Parameter => 3,
-        SemKind::Variable => 4,
-        SemKind::Property => 5,
-        SemKind::Function => 6,
-        SemKind::Method => 7,
-        SemKind::Macro => 8,
-    }
+    token_index(match k {
+        SemKind::Namespace => SemanticTokenType::NAMESPACE,
+        SemKind::Type => SemanticTokenType::TYPE,
+        SemKind::Parameter => SemanticTokenType::PARAMETER,
+        SemKind::Variable => SemanticTokenType::VARIABLE,
+        SemKind::Property => SemanticTokenType::PROPERTY,
+        SemKind::Function => SemanticTokenType::FUNCTION,
+        SemKind::Method => SemanticTokenType::METHOD,
+        SemKind::Macro => SemanticTokenType::MACRO,
+    })
 }
 
 /// The modifier bitset of [`SemMods`], per [`semantic_tokens_legend`].
@@ -2758,16 +2764,15 @@ fn align_expr_span(input_line: &str, origin_col: usize, gen_line: &str) -> Optio
     None
 }
 
-/// An outline entry for a top-level symbol; `None` for a field, param or local,
+/// An outline entry for a top-level symbol; `None` for a key, field, param or local,
 /// which the top-level index never holds.
 fn to_document_symbol(sym: &vyrn_frontend::Symbol, text: &str) -> Option<DocumentSymbol> {
     let kind = match sym.kind {
         SymbolKind::Function => lsp_types::SymbolKind::FUNCTION,
         SymbolKind::Method => lsp_types::SymbolKind::METHOD,
         SymbolKind::Type => lsp_types::SymbolKind::STRUCT,
-        SymbolKind::Variant => lsp_types::SymbolKind::ENUM_MEMBER,
         SymbolKind::Global => lsp_types::SymbolKind::VARIABLE,
-        SymbolKind::Field | SymbolKind::Param | SymbolKind::Local => return None,
+        SymbolKind::Key | SymbolKind::Field | SymbolKind::Param | SymbolKind::Local => return None,
     };
     let range = lsp_range(text, sym.line, sym.col, sym.end_col);
     let detail = if sym.detail.is_empty() {
@@ -3109,7 +3114,7 @@ fn to_lsp_kind(kind: SymbolKind) -> CompletionItemKind {
     match kind {
         SymbolKind::Function | SymbolKind::Method => CompletionItemKind::FUNCTION,
         SymbolKind::Type => CompletionItemKind::CLASS,
-        SymbolKind::Variant => CompletionItemKind::ENUM_MEMBER,
+        SymbolKind::Key => CompletionItemKind::ENUM_MEMBER,
         SymbolKind::Field => CompletionItemKind::FIELD,
         SymbolKind::Global | SymbolKind::Param | SymbolKind::Local => CompletionItemKind::VARIABLE,
     }
@@ -3685,25 +3690,24 @@ fn language_runs(server: &Server, uri: &Url) -> Option<Vec<vyrn_syntax::colour::
     ))
 }
 
-/// The legend index and modifier bits of a grammar's scope, per
-/// [`semantic_tokens_legend`].
+/// The legend index and modifier bits of a grammar's scope.
 fn scope_token(s: vyrn_syntax::Scope) -> (u32, u32) {
     use vyrn_syntax::Scope;
     let library = 1 << 2;
-    match s {
-        Scope::Doc | Scope::Comment => (10, 0),
-        Scope::String | Scope::Char => (11, 0),
-        Scope::Number => (12, 0),
-        Scope::Operator => (13, 0),
-        Scope::CharClass => (14, 0),
-        Scope::Label => (15, 0),
-        Scope::Keyword => (9, 0),
-        Scope::Function => (6, 0),
-        Scope::SupportFunction => (6, library),
-        Scope::TypeName => (1, 0),
-        Scope::SupportType => (1, library),
-        Scope::Parameter => (3, 0),
-        Scope::Variable => (4, 0),
+    let (of, mods) = match s {
+        Scope::Doc | Scope::Comment => (SemanticTokenType::COMMENT, 0),
+        Scope::String | Scope::Char => (SemanticTokenType::STRING, 0),
+        Scope::Number => (SemanticTokenType::NUMBER, 0),
+        Scope::Operator => (SemanticTokenType::OPERATOR, 0),
+        Scope::CharClass => (SemanticTokenType::REGEXP, 0),
+        Scope::Label => (SemanticTokenType::DECORATOR, 0),
+        Scope::Keyword => (SemanticTokenType::KEYWORD, 0),
+        Scope::Function => (SemanticTokenType::FUNCTION, 0),
+        Scope::SupportFunction => (SemanticTokenType::FUNCTION, library),
+        Scope::TypeName => (SemanticTokenType::TYPE, 0),
+        Scope::SupportType => (SemanticTokenType::TYPE, library),
+        Scope::Parameter => (SemanticTokenType::PARAMETER, 0),
+        Scope::Variable => (SemanticTokenType::VARIABLE, 0),
         Scope::Escape
         | Scope::Group
         | Scope::Quantifier
@@ -3712,12 +3716,11 @@ fn scope_token(s: vyrn_syntax::Scope) -> (u32, u32) {
         | Scope::Anchor
         | Scope::Backref => {
             let custom = vyrn_syntax::CUSTOM_TOKENS.iter().position(|t| t.0 == s);
-            (
-                16 + custom.expect("CUSTOM_TOKENS lists the scope") as u32,
-                0,
-            )
+            let at = custom.expect("CUSTOM_TOKENS lists the scope");
+            return ((STANDARD_TOKENS.len() + at) as u32, 0);
         }
-    }
+    };
+    (token_index(of), mods)
 }
 
 /// The `.vyrn` files nearest `dir`, at most [`MAX_OWNER_CANDIDATES`]: `dir`'s
@@ -4100,7 +4103,7 @@ fn class_items(
             detail: format!("{} \u{2014} {file}:{}", r.source.label(), r.line),
             doc: Some(format!("```css\n{}\n```", r.text.trim())),
             label: r.class,
-            kind: vyrn_frontend::SymbolKind::Variant,
+            kind: vyrn_frontend::SymbolKind::Key,
         });
     }
     let theme: Vec<vyrn_frontend::Completion> = (class_completions(analysis, src, line, col)
@@ -4257,45 +4260,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
     use super::*;
-    use vyrn_frontend::ast::{EnumVariant, Type};
-
-    /// An anonymous enum binding is hinted with hover's spelling, which keeps
-    /// the payloads `Type`'s `Display` drops.
-    #[test]
-    fn an_anonymous_enum_binding_is_hinted_with_the_hover_spelling() {
-        let ty = Type::Enum(vec![
-            EnumVariant {
-                name: "A".to_string(),
-                payload: vec![Type::Int],
-            },
-            EnumVariant {
-                name: "B".to_string(),
-                payload: vec![],
-            },
-        ]);
-        let b = vyrn_frontend::LocalBinding {
-            name: "e".to_string(),
-            kind: LocalKind::Let { mutable: false },
-            ty: Some(ty.clone()),
-            annotated: false,
-            line: 1,
-            col: 5,
-            end_col: 6,
-            fn_line: 1,
-        };
-        let label = type_hint_label(&b, &Default::default(), "let e = pick()", 6)
-            .expect("the call hides the type");
-        assert_eq!(
-            label, "enum { A(Int64), B }",
-            "the arms, as hover writes them"
-        );
-        assert_eq!(
-            label,
-            vyrn_frontend::type_to_string(&ty, &Default::default()),
-            "one renderer"
-        );
-        assert_ne!(label, ty.to_string(), "`Display` drops the payloads");
-    }
+    use vyrn_frontend::ast::Type;
 
     /// The annotation is the parser's, not the line's: a binding the AST
     /// marks annotated earns no hint, whatever its line spells.

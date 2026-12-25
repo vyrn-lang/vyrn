@@ -219,42 +219,42 @@ let countBudget = 16384
 /// The sentence of `row`, the one place a refusal is said.
 fn regexSay(row: rx.Row) -> String {
     return match row {
-        Backwards => say.tBackwards__En(),
-        ClassBackslash => say.tClassBackslash__En(),
-        ClassUnclosed => say.tClassUnclosed__En(),
-        CountBudget => say.tCountBudget__En(),
-        CountForm => say.tCountForm__En(),
-        CountLarge => say.tCountLarge__En(),
-        CountNumber => say.tCountNumber__En(),
-        CountOrder => say.tCountOrder__En(),
-        CountUnclosed => say.tCountUnclosed__En(),
-        EmptyClass => say.tEmptyClass__En(),
-        Expected(token) => say.tExpected__En(token),
-        GroupUnclosed => say.tGroupUnclosed__En(),
-        NoCountTerm => say.tNoCountTerm__En(),
-        NoTerm => say.tNoTerm__En(),
-        PatternBackslash => say.tPatternBackslash__En(),
-        StrayBrace => say.tStrayBrace__En(),
-        StrayParen => say.tStrayParen__En(),
-        TooDeep => say.tTooDeep__En(),
-        AssertionRepeat => say.tAssertionRepeat__En(),
-        LookCapture => say.tLookCapture__En(),
-        ClassAnchor(c) => say.tClassAnchor__En(c),
-        ClassRange => say.tClassRange__En(),
-        CodepointRange => say.tCodepointRange__En(),
-        ControlLetter => say.tControlLetter__En(),
-        HexDigits(e) => say.tHexDigits__En(e),
-        OctalEscape => say.tOctalEscape__En(),
-        PcreControl(form) => say.tPcreControl__En(form),
-        PosixName => say.tPosixName__En(),
-        PropertyClass(form) => say.tPropertyClass__En(form),
-        SetOperand => say.tSetOperand__En(),
-        UnknownEscape(c) => say.tUnknownEscape__En(c),
-        FlagUnknown(f) => say.tFlagUnknown__En(f),
-        GroupForm => say.tGroupForm__En(),
-        GroupName => say.tGroupName__En(),
-        NameTwice => say.tNameTwice__En(),
-        BackrefMissing => say.tBackrefMissing__En(),
+        rx.Backwards => say.tBackwards__En(),
+        rx.ClassBackslash => say.tClassBackslash__En(),
+        rx.ClassUnclosed => say.tClassUnclosed__En(),
+        rx.CountBudget => say.tCountBudget__En(),
+        rx.CountForm => say.tCountForm__En(),
+        rx.CountLarge => say.tCountLarge__En(),
+        rx.CountNumber => say.tCountNumber__En(),
+        rx.CountOrder => say.tCountOrder__En(),
+        rx.CountUnclosed => say.tCountUnclosed__En(),
+        rx.EmptyClass => say.tEmptyClass__En(),
+        rx.Expected(token) => say.tExpected__En(token),
+        rx.GroupUnclosed => say.tGroupUnclosed__En(),
+        rx.NoCountTerm => say.tNoCountTerm__En(),
+        rx.NoTerm => say.tNoTerm__En(),
+        rx.PatternBackslash => say.tPatternBackslash__En(),
+        rx.StrayBrace => say.tStrayBrace__En(),
+        rx.StrayParen => say.tStrayParen__En(),
+        rx.TooDeep => say.tTooDeep__En(),
+        rx.AssertionRepeat => say.tAssertionRepeat__En(),
+        rx.LookCapture => say.tLookCapture__En(),
+        rx.ClassAnchor(c) => say.tClassAnchor__En(c),
+        rx.ClassRange => say.tClassRange__En(),
+        rx.CodepointRange => say.tCodepointRange__En(),
+        rx.ControlLetter => say.tControlLetter__En(),
+        rx.HexDigits(e) => say.tHexDigits__En(e),
+        rx.OctalEscape => say.tOctalEscape__En(),
+        rx.PcreControl(form) => say.tPcreControl__En(form),
+        rx.PosixName => say.tPosixName__En(),
+        rx.PropertyClass(form) => say.tPropertyClass__En(form),
+        rx.SetOperand => say.tSetOperand__En(),
+        rx.UnknownEscape(c) => say.tUnknownEscape__En(c),
+        rx.FlagUnknown(f) => say.tFlagUnknown__En(f),
+        rx.GroupForm => say.tGroupForm__En(),
+        rx.GroupName => say.tGroupName__En(),
+        rx.NameTwice => say.tNameTwice__En(),
+        rx.BackrefMissing => say.tBackrefMissing__En(),
     }
 }
 
@@ -659,7 +659,7 @@ fn codeOf(pattern: String, from: Int64, to: Int64) -> Int64 {
 fn escapeChar(bd: modify Builder, pattern: String, from: Int64, to: Int64) -> Int64 {
     let c = codeOf(pattern, from, to)
     if c < 0 {
-        refuse(bd, CodepointRange)
+        refuse(bd, rx.CodepointRange)
         return 0
     }
     return c
@@ -700,8 +700,8 @@ fn lastChar(pattern: String, end: Int64) -> Int64 {
 /// The code point of the class bound `b`.
 fn boundChar(bd: modify Builder, pattern: String, b: rx.RegexBound) -> Int64 {
     return match b {
-        RegexBoundRegexEscapeInClass(e) => escapeChar(bd, pattern, e.start + 1, e.end),
-        RegexBoundRegexSingle(s) => charAt(pattern, s.start),
+        rx.RegexBoundRegexEscapeInClass(e) => escapeChar(bd, pattern, e.start + 1, e.end),
+        rx.RegexBoundRegexSingle(s) => charAt(pattern, s.start),
     }
 }
 
@@ -709,27 +709,27 @@ fn boundChar(bd: modify Builder, pattern: String, b: rx.RegexBound) -> Int64 {
 /// bounds.
 fn itemChars(bd: modify Builder, pattern: String, item: rx.RegexItem) -> Array<Int64> {
     return match item {
-        RegexItemRegexClassPosix(p) => posixChars(pattern, p.start),
-        RegexItemRegexClass(c) => classChars(bd, pattern, c),
-        RegexItemRegexMember(m) => memberChars(bd, pattern, m),
+        rx.RegexItemRegexClassPosix(p) => posixChars(pattern, p.start),
+        rx.RegexItemRegexClass(c) => classChars(bd, pattern, c),
+        rx.RegexItemRegexMember(m) => memberChars(bd, pattern, m),
     }
 }
 
 fn memberChars(bd: modify Builder, pattern: String, m: rx.RegexMember) -> Array<Int64> {
     match m.lo {
-        RegexBoundRegexEscapeInClass(e) => {
+        rx.RegexBoundRegexEscapeInClass(e) => {
             if isShorthand(pattern[e.start + 1]) {
                 return shorthandChars(pattern[e.start + 1])
             }
         }
-        RegexBoundRegexSingle(s) => {}
+        rx.RegexBoundRegexSingle(s) => {}
     }
     let lo = boundChar(bd, pattern, m.lo)
     if let Some(r) = m.range {
         if let Some(h) = r.hi {
             let hi = boundChar(bd, pattern, h)
             if hi < lo {
-                refuse(bd, Backwards)
+                refuse(bd, rx.Backwards)
             }
             return charsOf([lo, hi])
         }
@@ -836,7 +836,7 @@ fn fragGroup(bd: modify Builder, pattern: String, g: rx.RegexSubpattern) -> Frag
         return f
     }
     if bd.lookDepth > 0 {
-        refuse(bd, LookCapture)
+        refuse(bd, rx.LookCapture)
     }
     let name = if named { open.substring(if open[2] == 'P' { 4 } else { 3 }, open.byteLength - 1) } else { "" }
     let k = groupNumber(bd, g.start, name)
@@ -1020,7 +1020,7 @@ fn groupNumber(bd: modify Builder, at: Int64, name: String) -> Int64 {
             return i + 1
         }
         if name != "" && bd.names[i] == name {
-            refuse(bd, NameTwice)
+            refuse(bd, rx.NameTwice)
         }
         i = i + 1
     }
@@ -1105,7 +1105,7 @@ fn resolveRefs(bd: modify Builder) {
             }
         }
         if k < 1 || k > bd.groupAt.length {
-            refuse(bd, BackrefMissing)
+            refuse(bd, rx.BackrefMissing)
         }
         bd.a[pc] = 2 * k + bd.a[pc] % 2
         r = r + 1
@@ -1201,35 +1201,35 @@ fn fragOp(bd: modify Builder, f: consume Frag, op: String, lazy: Bool) -> Frag {
 /// character, whose other bytes `fragPiece` emits before it.
 fn fragTerm(bd: modify Builder, pattern: String, atom: rx.RegexAtom) -> Frag {
     match atom {
-        RegexAtomRegexFlags(f) => {
+        rx.RegexAtomRegexFlags(f) => {
             setFlags(bd, pattern, f.start + 2, f.end - 1)
             return fragEmpty(bd)
         }
-        RegexAtomRegexComment(c) => {
+        rx.RegexAtomRegexComment(c) => {
             return fragEmpty(bd)
         }
-        RegexAtomRegexSubpattern(g) => {
+        rx.RegexAtomRegexSubpattern(g) => {
             return fragGroup(bd, pattern, g)
         }
-        RegexAtomRegexClass(c) => {
+        rx.RegexAtomRegexClass(c) => {
             return fragChars(bd, classChars(bd, pattern, c))
         }
-        RegexAtomRegexEscape(e) => {
+        rx.RegexAtomRegexEscape(e) => {
             return fragEscape(bd, pattern, e.start, e.end)
         }
-        RegexAtomRegexClassDot(d) => {
+        rx.RegexAtomRegexClassDot(d) => {
             return fragChars(bd, dotChars(bd))
         }
-        RegexAtomRegexLiteral(l) => {
+        rx.RegexAtomRegexLiteral(l) => {
             return fragChar(bd, charAt(pattern, l.start))
         }
-        RegexAtomRegexLook(l) => {
+        rx.RegexAtomRegexLook(l) => {
             return fragLookaround(bd, pattern, l)
         }
-        RegexAtomRegexAnchor(a) => {
+        rx.RegexAtomRegexAnchor(a) => {
             return fragAnchor(bd, anchorText(pattern, a))
         }
-        RegexAtomRegexBackref(r) => {
+        rx.RegexAtomRegexBackref(r) => {
             return fragBackref(bd, pattern, r.start, r.end)
         }
     }
@@ -1288,21 +1288,21 @@ fn pieceSize(bd: modify Builder, pattern: String, piece: rx.RegexPiece) -> Int64
     let term = termSize(bd, pattern, piece.atom)
     let mut prefix = 0
     match piece.atom {
-        RegexAtomRegexFlags(f) => {}
-        RegexAtomRegexComment(c) => {}
-        RegexAtomRegexSubpattern(g) => {}
-        RegexAtomRegexClass(c) => {}
-        RegexAtomRegexEscape(e) => {
+        rx.RegexAtomRegexFlags(f) => {}
+        rx.RegexAtomRegexComment(c) => {}
+        rx.RegexAtomRegexSubpattern(g) => {}
+        rx.RegexAtomRegexClass(c) => {}
+        rx.RegexAtomRegexEscape(e) => {
             let q = quoteEnd(pattern, e.start, e.end)
             if pattern[e.start + 1] == 'Q' && q > e.start + 2 {
                 prefix = lastChar(pattern, q) - e.start - 2
             }
         }
-        RegexAtomRegexClassDot(d) => {}
-        RegexAtomRegexLiteral(l) => {}
-        RegexAtomRegexLook(l) => {}
-        RegexAtomRegexAnchor(a) => {}
-        RegexAtomRegexBackref(r) => {}
+        rx.RegexAtomRegexClassDot(d) => {}
+        rx.RegexAtomRegexLiteral(l) => {}
+        rx.RegexAtomRegexLook(l) => {}
+        rx.RegexAtomRegexAnchor(a) => {}
+        rx.RegexAtomRegexBackref(r) => {}
     }
     if let Some(c) = piece.count {
         let copies = copiesOf(boundsOf(pattern, c))
@@ -1333,16 +1333,16 @@ fn altSize(bd: modify Builder, pattern: String, alt: rx.RegexAlt) -> Int64 {
 /// walk would raise building the atom.
 fn termSize(bd: modify Builder, pattern: String, atom: rx.RegexAtom) -> Int64 {
     return match atom {
-        RegexAtomRegexFlags(f) => 1,
-        RegexAtomRegexComment(c) => 1,
-        RegexAtomRegexSubpattern(g) => altSize(bd, pattern, g.alt),
-        RegexAtomRegexClass(c) => charsSize(classChars(bd, pattern, c)),
-        RegexAtomRegexEscape(e) => escapeSize(pattern, e.start, e.end),
-        RegexAtomRegexClassDot(d) => charsSize(dotChars(bd)),
-        RegexAtomRegexLiteral(l) => l.end - l.start,
-        RegexAtomRegexLook(l) => 1,
-        RegexAtomRegexAnchor(a) => anchorSize(anchorText(pattern, a)),
-        RegexAtomRegexBackref(r) => 1,
+        rx.RegexAtomRegexFlags(f) => 1,
+        rx.RegexAtomRegexComment(c) => 1,
+        rx.RegexAtomRegexSubpattern(g) => altSize(bd, pattern, g.alt),
+        rx.RegexAtomRegexClass(c) => charsSize(classChars(bd, pattern, c)),
+        rx.RegexAtomRegexEscape(e) => escapeSize(pattern, e.start, e.end),
+        rx.RegexAtomRegexClassDot(d) => charsSize(dotChars(bd)),
+        rx.RegexAtomRegexLiteral(l) => l.end - l.start,
+        rx.RegexAtomRegexLook(l) => 1,
+        rx.RegexAtomRegexAnchor(a) => anchorSize(anchorText(pattern, a)),
+        rx.RegexAtomRegexBackref(r) => 1,
     }
 }
 
@@ -1387,11 +1387,11 @@ fn fragCount(bd: modify Builder, pattern: String, atom: rx.RegexAtom, n: Bounds,
     let copies = copiesOf(n)
     let cost = copies * termSize(bd, pattern, atom)
     if n.min > 255 || n.max > 255 {
-        refuse(bd, CountLarge)
+        refuse(bd, rx.CountLarge)
     } else if n.max < n.min {
-        refuse(bd, CountOrder)
+        refuse(bd, rx.CountOrder)
     } else if bd.expanded + cost > countBudget {
-        refuse(bd, CountBudget)
+        refuse(bd, rx.CountBudget)
     }
     if copies == 0 && !refused(bd) {
         // The term is walked once all the same, so its groups have their numbers
@@ -1419,22 +1419,22 @@ fn fragPiece(bd: modify Builder, pattern: String, piece: rx.RegexPiece) -> Frag 
     let mut from = 0
     let mut to = 0
     match piece.atom {
-        RegexAtomRegexFlags(f) => {}
-        RegexAtomRegexComment(c) => {}
-        RegexAtomRegexSubpattern(g) => {}
-        RegexAtomRegexClass(c) => {}
-        RegexAtomRegexEscape(e) => {
+        rx.RegexAtomRegexFlags(f) => {}
+        rx.RegexAtomRegexComment(c) => {}
+        rx.RegexAtomRegexSubpattern(g) => {}
+        rx.RegexAtomRegexClass(c) => {}
+        rx.RegexAtomRegexEscape(e) => {
             let q = quoteEnd(pattern, e.start, e.end)
             if pattern[e.start + 1] == 'Q' && q > e.start + 2 {
                 from = e.start + 2
                 to = lastChar(pattern, q)
             }
         }
-        RegexAtomRegexClassDot(d) => {}
-        RegexAtomRegexLiteral(l) => {}
-        RegexAtomRegexLook(l) => {}
-        RegexAtomRegexAnchor(a) => {}
-        RegexAtomRegexBackref(r) => {}
+        rx.RegexAtomRegexClassDot(d) => {}
+        rx.RegexAtomRegexLiteral(l) => {}
+        rx.RegexAtomRegexLook(l) => {}
+        rx.RegexAtomRegexAnchor(a) => {}
+        rx.RegexAtomRegexBackref(r) => {}
     }
     let mut f = fragRepeat(bd, pattern, piece)
     let mut i = to - 1

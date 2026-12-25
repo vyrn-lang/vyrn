@@ -92,7 +92,6 @@
       {
         "language": "vyrn",
         "scopes": {
-          "enumMember": ["variable.other.enummember"],
           "namespace": ["entity.name.namespace"],
           "type": ["entity.name.type"],
           "parameter": ["variable.parameter"],
@@ -111,7 +110,6 @@
       {
         "language": "vyx",
         "scopes": {
-          "enumMember": ["variable.other.enummember"],
           "namespace": ["entity.name.namespace"],
           "type": ["entity.name.type"],
           "parameter": ["variable.parameter"],

@@ -1182,7 +1182,7 @@ fn kind_name(k: SymbolKind) -> &'static str {
     match k {
         SymbolKind::Function => "function",
         SymbolKind::Type => "type",
-        SymbolKind::Variant => "variant",
+        SymbolKind::Key => "key",
         SymbolKind::Method => "method",
         SymbolKind::Field => "field",
         SymbolKind::Param => "param",

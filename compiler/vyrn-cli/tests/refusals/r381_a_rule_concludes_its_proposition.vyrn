@@ -1,6 +1,6 @@
 import { Nat, Zero } from "std/logic"
 
-type Even(n: Nat) -> Prop = enum { None where Even(Zero), Next(n: Nat) where Even(n) ==> n == n }
+type Even(n: Nat) -> Prop = { None where Even(Zero), Next(n: Nat) where Even(n) ==> n == n }
 
 fn main() -> Int64 {
     return 0

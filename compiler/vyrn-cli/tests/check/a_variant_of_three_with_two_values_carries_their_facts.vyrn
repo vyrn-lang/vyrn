@@ -4,7 +4,7 @@ type One = { value: Int64 }
 
 type Span = { start: Int64, end: Int64 }
 
-// `value == C(y1, .., yn) ==> q` reads any variant of any enum: here one of
+// `value == C(y1, .., yn) ==> q` reads any variant of any union: here one of
 // three variants, holding two values. `Span(a, b)` shows `small` of each,
 // and a caller that hands the result on keeps both.
 type Seen = Nothing | One | Span

@@ -6,7 +6,7 @@ lookup by one needs no run-time check.
 ## Key
 
 ```vyrn
-type Key = m.Key where @has(..)
+type Key<m: Contains> = m.Key where @has(..)
 ```
 
 A key `m` holds, for any type that implements `Contains`, with no run-time

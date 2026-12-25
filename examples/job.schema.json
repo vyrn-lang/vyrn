@@ -1,0 +1,77 @@
+{
+  "title": "Job",
+  "type": "object",
+  "properties": {
+    "tone": {
+      "$ref": "#/$defs/Tone"
+    },
+    "state": {
+      "$ref": "#/$defs/State"
+    },
+    "out": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "Ok": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "Ok"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "Err": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "Err"
+          ]
+        }
+      ]
+    }
+  },
+  "required": [
+    "tone",
+    "state",
+    "out"
+  ],
+  "$defs": {
+    "State": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "Failed": {
+              "type": "object",
+              "properties": {
+                "why": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "why"
+              ]
+            }
+          },
+          "required": [
+            "Failed"
+          ]
+        },
+        {
+          "const": "Done"
+        }
+      ]
+    },
+    "Tone": {
+      "enum": [
+        "High",
+        "Low"
+      ]
+    }
+  }
+}

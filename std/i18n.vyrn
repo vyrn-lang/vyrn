@@ -209,33 +209,33 @@ type Decl = { name: String, arg: String, func: String }
 /// The sentence of `row`, the one place a refusal of a message is said.
 gen fn mfSay(row: mf.Row) -> String {
     return match row {
-        ArgName(name) => "`$\{name}` is no parameter name: an argument is letters, digits and `_`, and does not start with `__`",
-        Attribute => "an attribute (`@name`) is not supported",
-        BadNumberKey(key) => "`\{key}` is no key of a `:number` selector: a key is an integer, `zero`, `one`, `two`, `few`, `many`, `other` or `*`",
-        DuplicateDeclaration(name) => "`$\{name}` is declared twice, or declared after a declaration reads it",
-        DuplicateVariant => "two variants have the same keys",
-        Escape => "a backslash escapes only `\\`, `{`, `|` or `}`",
-        ExpressionForm => "a placeholder holds a variable, `{$name}` or `{$name :function}`",
-        ExpressionUnclosed => "a placeholder is not closed: `{` needs a matching `}`",
-        FunctionAlone => "a function needs a variable before it: `{$name :function}`",
-        FunctionOption => "a function option is not supported",
-        KeyCount => "a variant needs one key per selector",
-        KindClash(name) => "`$\{name}` is read by two different functions",
-        LiteralAlone => "a literal placeholder is not supported; a literal brace is written `\\{`",
-        ManySelectors => "`.match` takes one selector",
-        MarkupPlaceholder => "markup (`{#name}`, `{/name}`) is not supported",
-        MessageBody => "a complex message ends in a quoted pattern `{{...}}` or a `.match`",
-        MessageBrace => "a `}` closes nothing; a literal brace is written `\\}`",
-        MessageExpected(token) => "the message is expected to hold \{token} here",
-        MessageTrailing => "text follows the end of a complex message",
-        MissingAnnotation(name) => "the selector `$\{name}` needs a declaration with a function, as `.input {$\{name} :number}`",
-        MissingFallback => "`.match` needs a variant whose keys are all `*`",
-        QuotedLiteral => "a quoted literal is not closed: `|` needs a matching `|`",
-        QuotedOpen => "a quoted pattern `{{...}}` is expected here",
-        QuotedUnclosed => "a quoted pattern is not closed: `{{` needs a matching `}}`",
-        Selector => "`.match` needs a selector, as `.match $count`",
-        SelectorFunction(name) => "`:\{name}` does not select; a selector uses `:number` or `:string`",
-        UnknownFunction(name) => "`:\{name}` is not a function std/i18n knows: it knows `:number`, `:string` and `:list`",
+        mf.ArgName(name) => "`$\{name}` is no parameter name: an argument is letters, digits and `_`, and does not start with `__`",
+        mf.Attribute => "an attribute (`@name`) is not supported",
+        mf.BadNumberKey(key) => "`\{key}` is no key of a `:number` selector: a key is an integer, `zero`, `one`, `two`, `few`, `many`, `other` or `*`",
+        mf.DuplicateDeclaration(name) => "`$\{name}` is declared twice, or declared after a declaration reads it",
+        mf.DuplicateVariant => "two variants have the same keys",
+        mf.Escape => "a backslash escapes only `\\`, `{`, `|` or `}`",
+        mf.ExpressionForm => "a placeholder holds a variable, `{$name}` or `{$name :function}`",
+        mf.ExpressionUnclosed => "a placeholder is not closed: `{` needs a matching `}`",
+        mf.FunctionAlone => "a function needs a variable before it: `{$name :function}`",
+        mf.FunctionOption => "a function option is not supported",
+        mf.KeyCount => "a variant needs one key per selector",
+        mf.KindClash(name) => "`$\{name}` is read by two different functions",
+        mf.LiteralAlone => "a literal placeholder is not supported; a literal brace is written `\\{`",
+        mf.ManySelectors => "`.match` takes one selector",
+        mf.MarkupPlaceholder => "markup (`{#name}`, `{/name}`) is not supported",
+        mf.MessageBody => "a complex message ends in a quoted pattern `{{...}}` or a `.match`",
+        mf.MessageBrace => "a `}` closes nothing; a literal brace is written `\\}`",
+        mf.MessageExpected(token) => "the message is expected to hold \{token} here",
+        mf.MessageTrailing => "text follows the end of a complex message",
+        mf.MissingAnnotation(name) => "the selector `$\{name}` needs a declaration with a function, as `.input {$\{name} :number}`",
+        mf.MissingFallback => "`.match` needs a variant whose keys are all `*`",
+        mf.QuotedLiteral => "a quoted literal is not closed: `|` needs a matching `|`",
+        mf.QuotedOpen => "a quoted pattern `{{...}}` is expected here",
+        mf.QuotedUnclosed => "a quoted pattern is not closed: `{{` needs a matching `}}`",
+        mf.Selector => "`.match` needs a selector, as `.match $count`",
+        mf.SelectorFunction(name) => "`:\{name}` does not select; a selector uses `:number` or `:string`",
+        mf.UnknownFunction(name) => "`:\{name}` is not a function std/i18n knows: it knows `:number`, `:string` and `:list`",
     }
 }
 
@@ -274,9 +274,9 @@ gen fn mfUnescape(s: String) -> String {
 /// The value of a variant key: `*`, a quoted literal's text, or the name as written.
 gen fn mfKey(k: mf.I18nKey) -> String {
     return match k {
-        I18nKeyI18nStar(s) => "*",
-        I18nKeyI18nLiteral(l) => mfUnescape(l.text.substring(1, l.text.byteLength - 1)),
-        I18nKeyI18nUnquoted(u) => u.text.copy(),
+        mf.I18nKeyI18nStar(s) => "*",
+        mf.I18nKeyI18nLiteral(l) => mfUnescape(l.text.substring(1, l.text.byteLength - 1)),
+        mf.I18nKeyI18nUnquoted(u) => u.text.copy(),
     }
 }
 
@@ -341,10 +341,10 @@ gen fn argNameOk(name: String) -> Bool {
 gen fn mfUse(args: modify Array<Arg>, use: Decl) -> Option<mf.Row> {
     let kind = mfKind(use.func)
     if use.func != "" && kind == "" {
-        return Some(UnknownFunction(use.func.copy()))
+        return Some(mf.UnknownFunction(use.func.copy()))
     }
     if !argNameOk(use.arg) {
-        return Some(ArgName(use.arg.copy()))
+        return Some(mf.ArgName(use.arg.copy()))
     }
     let i = argIndex(args, use.arg)
     if i < 0 {
@@ -356,7 +356,7 @@ gen fn mfUse(args: modify Array<Arg>, use: Decl) -> Option<mf.Row> {
         return None
     }
     if held != "" {
-        return Some(KindClash(use.arg.copy()))
+        return Some(mf.KindClash(use.arg.copy()))
     }
     args[i].kind = kind
     return None
@@ -377,12 +377,12 @@ gen fn mfFunc(e: mf.I18nExpression) -> String {
 gen fn mfPatternUses(p: mf.I18nPattern, decls: Array<Decl>, args: modify Array<Arg>) -> Option<Miss> {
     for part in p.parts {
         match part {
-            I18nPartI18nExpression(e) => {
+            mf.I18nPartI18nExpression(e) => {
                 if let Some(row) = mfUse(args, mfResolve(decls, e.var.name.text, mfFunc(e))) {
                     return Some(Miss { row: row, at: e.start })
                 }
             }
-            I18nPartI18nText(t) => {}
+            mf.I18nPartI18nText(t) => {}
         }
     }
     return None
@@ -401,7 +401,7 @@ gen fn mfDeclare(
 ) -> Option<Miss> {
     let src = e.var.name.text
     if declIndex(decls, name) >= 0 || read.includes(name) || (name == src && !input) {
-        return Some(Miss { row: DuplicateDeclaration(name.copy()), at: at })
+        return Some(Miss { row: mf.DuplicateDeclaration(name.copy()), at: at })
     }
     let use = mfResolve(decls, src, mfFunc(e))
     if let Some(row) = mfUse(args, use) {
@@ -426,31 +426,31 @@ gen fn mfNumberKey(k: String) -> Bool {
 /// Checks the selector and the variants of `m`, and records what they read.
 gen fn mfMatcher(m: mf.I18nMatcher, decls: Array<Decl>, args: modify Array<Arg>) -> Option<Miss> {
     if m.sels.length != 1 {
-        return Some(Miss { row: ManySelectors, at: m.start })
+        return Some(Miss { row: mf.ManySelectors, at: m.start })
     }
     let s = m.sels[0].name.text
     let d = declIndex(decls, s)
     if d < 0 {
-        return Some(Miss { row: MissingAnnotation(s.copy()), at: m.sels[0].start })
+        return Some(Miss { row: mf.MissingAnnotation(s.copy()), at: m.sels[0].start })
     }
     if decls[d].func == "" {
-        return Some(Miss { row: MissingAnnotation(s.copy()), at: m.sels[0].start })
+        return Some(Miss { row: mf.MissingAnnotation(s.copy()), at: m.sels[0].start })
     }
     let func = decls[d].func.copy()
     if func == "list" {
-        return Some(Miss { row: SelectorFunction(func), at: m.sels[0].start })
+        return Some(Miss { row: mf.SelectorFunction(func), at: m.sels[0].start })
     }
     let mut keys: Array<String> = []
     for v in m.variants {
         if v.keys.length != 1 {
-            return Some(Miss { row: KeyCount, at: v.start })
+            return Some(Miss { row: mf.KeyCount, at: v.start })
         }
         let k = mfKey(v.keys[0])
         if func == "number" && !mfNumberKey(k) {
-            return Some(Miss { row: BadNumberKey(k), at: v.start })
+            return Some(Miss { row: mf.BadNumberKey(k), at: v.start })
         }
         if keys.includes(k) {
-            return Some(Miss { row: DuplicateVariant, at: v.start })
+            return Some(Miss { row: mf.DuplicateVariant, at: v.start })
         }
         if let Some(miss) = mfPatternUses(v.pattern.pattern, decls, args) {
             return Some(miss)
@@ -458,7 +458,7 @@ gen fn mfMatcher(m: mf.I18nMatcher, decls: Array<Decl>, args: modify Array<Arg>)
         keys.push(k)
     }
     if !keys.includes("*") {
-        return Some(Miss { row: MissingFallback, at: m.start })
+        return Some(Miss { row: mf.MissingFallback, at: m.start })
     }
     if func == "string" {
         let mut picked: Array<String> = []
@@ -487,8 +487,8 @@ gen fn mfArgs(tree: mf.I18nMessage, decls: modify Array<Decl>) -> Result<Array<A
     if let Some(c) = tree.complex {
         for d in c.decls {
             let miss = match d {
-                I18nDeclarationI18nInput(i) => mfDeclare(i.expr.var.name.text, i.expr, i.start, true, decls, read, args),
-                I18nDeclarationI18nLocal(l) => mfDeclare(l.var.name.text, l.expr, l.start, false, decls, read, args),
+                mf.I18nDeclarationI18nInput(i) => mfDeclare(i.expr.var.name.text, i.expr, i.start, true, decls, read, args),
+                mf.I18nDeclarationI18nLocal(l) => mfDeclare(l.var.name.text, l.expr, l.start, false, decls, read, args),
             }
             if let Some(m) = miss {
                 return Err(m)
@@ -574,10 +574,10 @@ gen fn mfText(p: mf.I18nPattern) -> String {
     let mut out = ""
     for part in p.parts {
         match part {
-            I18nPartI18nText(t) => {
+            mf.I18nPartI18nText(t) => {
                 out = out + mfUnescape(t.text)
             }
-            I18nPartI18nExpression(e) => {}
+            mf.I18nPartI18nExpression(e) => {}
         }
     }
     return out
@@ -588,10 +588,10 @@ gen fn mfPattern(p: mf.I18nPattern, decls: Array<Decl>, args: Array<Arg>, tag: S
     let mut stmts: Array<Code> = []
     for part in p.parts {
         match part {
-            I18nPartI18nText(t) => {
+            mf.I18nPartI18nText(t) => {
                 stmts.push(vyrn"__acc = __acc + \{mfUnescape(t.text)}")
             }
-            I18nPartI18nExpression(e) => {
+            mf.I18nPartI18nExpression(e) => {
                 let a = args[argIndex(args, mfResolve(decls, e.var.name.text, "").arg)]
                 let v = name(a.name)
                 if a.kind == "number" {

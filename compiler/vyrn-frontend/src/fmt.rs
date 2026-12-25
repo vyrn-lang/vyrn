@@ -673,11 +673,11 @@ mod tests {
     }
 
     #[test]
-    fn an_enum_indents_its_variants_by_brace_depth() {
-        let src = "type Shape=enum{\nCircle(Int64),\nRect(Int64,Int64),\nUnit,\n}\n";
+    fn a_record_indents_its_fields_by_brace_depth() {
+        let src = "type Rect={\nw:Int64,\nh:Int64,\n}\ntype Shape=Rect|Unit\n";
         assert_eq!(
             f(src),
-            "type Shape = enum {\n    Circle(Int64),\n    Rect(Int64, Int64),\n    Unit,\n}\n"
+            "type Rect = {\n    w: Int64,\n    h: Int64,\n}\ntype Shape = Rect | Unit\n"
         );
     }
 

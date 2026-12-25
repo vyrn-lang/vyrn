@@ -226,8 +226,7 @@ pub enum SourceBody {
 
 /// Names one declaration of a linked program: its kind and its position in
 /// that kind's list, which the loader fixes when it links. A function's
-/// index is its [`FnId`]; a variant's counts every enum's variants in
-/// `Program::type_decls` order.
+/// index is its [`FnId`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct DeclId {
     pub kind: DeclKind,
@@ -244,8 +243,6 @@ pub enum DeclKind {
     Global,
     /// `Program::protocols`.
     Protocol,
-    /// An enum's variant.
-    Variant,
 }
 
 impl DeclId {
@@ -1044,10 +1041,6 @@ pub struct TypeDecl {
     pub doc: Option<String>,
     pub type_params: Vec<TypeParam>,
     pub base: Type,
-    /// Whether the body is a variant list, `enum { .. }`: then `base` is the
-    /// [`Type::Enum`] the declaration declares. An alias of a sum, as
-    /// `type R = Result<Int64, String>`, has an enum `base` and declares none.
-    pub is_enum: bool,
     /// A predicate over the variable `value`.
     pub predicate: Option<Expr>,
     /// The members of the union this declaration names, each a validated
@@ -1084,16 +1077,15 @@ pub struct TypeDecl {
     pub line: usize,
 }
 
-/// The `///` doc of the field or variant `member` of a declaration.
+/// The `///` doc of the field `member` of a declaration.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MemberDoc {
     pub member: String,
     pub doc: String,
 }
 
-/// The doc in `docs` of `member`, a linked variant by the name its module wrote.
+/// The doc in `docs` of `member`.
 pub fn doc_in<'a>(docs: &'a [MemberDoc], member: &str) -> Option<&'a str> {
-    let member = written_variant(member);
     Some(&docs.iter().find(|d| d.member == member)?.doc)
 }
 
@@ -1225,18 +1217,6 @@ pub struct EnumVariant {
     pub name: String,
     /// Empty for a nullary variant.
     pub payload: Vec<Type>,
-}
-
-/// The name a variant's enum wrote for it, from its linked name: `json$JStr`
-/// is a runtime module's `JStr`, and `Dup$1` a `Dup` that the link told apart
-/// from another module's. No source spells a `$`, and no name starts with a
-/// digit, so the two forms never meet.
-pub fn written_variant(linked: &str) -> &str {
-    match linked.rsplit_once('$') {
-        Some((name, n)) if n.starts_with(|c: char| c.is_ascii_digit()) => written_variant(name),
-        Some((_, name)) => name,
-        None => linked,
-    }
 }
 
 /// A protocol: a named set of method signatures. A type provides them with
@@ -1817,7 +1797,7 @@ pub struct Function {
     /// The cases of the `proof` block after the body; empty without one.
     pub proof: Vec<ProofCase>,
     /// The rules of a proposition declared by them, `type P(..) -> Prop =
-    /// enum { .. }`: then the body holds a `return` of each rule's claim, in
+    /// { .. }`: then the body holds a `return` of each rule's claim, in
     /// order, quantified over the rule's parameters. `None` for a function.
     pub rules: Option<Vec<PropRule>>,
 }
@@ -3153,8 +3133,11 @@ impl<'a> std::fmt::Display for Said<'a> {
                     write!(f, ">")
                 }
                 _ => {
-                    let names: Vec<String> = vs.iter().map(|v| name(&v.name)).collect();
-                    write!(f, "enum {{ {} }}", names.join(", "))
+                    for (i, v) in vs.iter().enumerate() {
+                        let sep = if i == 0 { "" } else { " | " };
+                        write!(f, "{sep}{}", name(&v.name))?;
+                    }
+                    Ok(())
                 }
             },
             Type::App(head, args) => {
@@ -3301,6 +3284,14 @@ pub struct Speech<'a> {
 }
 
 impl<'a> Speech<'a> {
+    /// `types` as the sentence's module reads them.
+    pub fn reads(&self, types: &'a dyn crate::types::Decls) -> crate::types::Read<'a> {
+        crate::types::Read {
+            types,
+            module: self.from,
+        }
+    }
+
     /// The speech for one sentence that shows `types` and the declarations
     /// `names`.
     pub fn sentence(&self, types: &[&Type], names: &[&str]) -> Speech<'a> {
@@ -3819,8 +3810,8 @@ pub enum Pattern {
     /// an `Option` the checker binds nothing.
     Failure(Binder),
     /// Matches any value and binds nothing. The refutable-`let` and `if let`
-    /// desugars place it last, because the parser cannot see the enum's
-    /// variants.
+    /// desugars place it last, because the parser cannot see the sum's
+    /// cases.
     Other,
 }
 

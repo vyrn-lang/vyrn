@@ -60,7 +60,7 @@ The compiler injects these declarations into every program, so a file names them
 | `ModuleInterface`, `FnInfo`, `ParamInfo`, `TypeInfo`, `Origin`, `TypeNode`, `TypeMember` | What `moduleInterface(path)` answers in a generator. `TypeInfo.shape` is the declaration as a tree of nodes, and `TypeMember.doc` the `///` of a field or variant. |
 | `VyrnNode` | What `vyrnModule(src)` and `vyrnType(src)` answer in a generator: a grammar rule, its byte range and its kids. Only generation names one, and it has no declaration, as `Token` has none. |
 | `ModuleCode`, `FnCode`, `ParamCode`, `TypeCode` | What `moduleCode(path)` answers in a generator: the `ModuleInterface`, with each parameter type, return type (`None` for `Unit`), type declaration and shape node paired with itself as `Code`; `TypeCode.nodes[i]` is `info.shape[i]` as a `TypeArgNode`. |
-| `TypeArg`, `TypeArgNode` | What `toJson`'s and `fromJson`'s generators receive: the checked types its call sites need, as one graph of nodes, each a `TypeNode` paired with its type as `Code`, and an enum's node with the constructor of each variant (`ctors`). |
+| `TypeArg`, `TypeArgNode` | What `toJson`'s and `fromJson`'s generators receive: the checked types its call sites need, as one graph of nodes, each a `TypeNode` paired with its type as `Code`, and a `Result`'s or a union's node with the constructor of each case (`ctors`). |
 | `ContractInfo`, `MemberInfo` | What `contractOf(Name)` answers in a generator. |
 
 ## Modules
@@ -176,7 +176,7 @@ Each of these is a library of `gen fn`s. The compiler knows none of their domain
 | `std/code` | `join(xs, sep)`: the one list form a code quote takes. |
 | `std/diag` | `report` and `reportHere`: a generator's diagnostic at a file and line it read, as `Code`. |
 | `std/grammar` | The language of a `.syntax` file, `std/syntax.syntax`, which the editor reads grammar files through; it exports to its companion how a grammar names its rules, and the companion gives a grammar file its refusals, rule definition, hover and completion. |
-| `std/syntax` | `syntax(path)`: the generator import that writes a parser from a `.syntax` grammar, with its `Row` enum and a typed tree, and `SyntaxError<R>`, what the parser refuses with. `syntaxReport(path)` writes, from the same grammar, a `gen fn report<Start>(path)` per start rule that reports each refusal of a file in the sentences of `<stem>.errors/en.json` beside the grammar. |
+| `std/syntax` | `syntax(path)`: the generator import that writes a parser from a `.syntax` grammar, with its `Row` union and a typed tree, and `SyntaxError<R>`, what the parser refuses with. `syntaxReport(path)` writes, from the same grammar, a `gen fn report<Start>(path)` per start rule that reports each refusal of a file in the sentences of `<stem>.errors/en.json` beside the grammar. |
 | `std/syntaxreport` | `syntaxSentence(row, catalogue)`: the sentence of a refusal's row in a grammar's catalogue, which the modules `syntaxReport` writes call; `SyntaxRow` and `SyntaxHole`, a row as text. |
 | `std/embed` | `embedFile(path)`: a file's text as a constant, `embedded()`, read while the program compiles. |
 | `std/htmlspec` | `htmlSpec()`: HTML's elements, attributes and content models, typed from the data file `std/htmlspec.json`. |

@@ -3,7 +3,7 @@
 A parser written from a `.syntax` grammar, as ordinary Vyrn code.
 
 `syntax(path)` is a generator import. It writes one `parse<Start>` for each rule
-no other rule reads, one type per rule a reader can read, and a `Row` enum of the
+no other rule reads, one type per rule a reader can read, and a `Row` union of the
 rows the grammar names. The parser runs at generation and at run time alike, and
 no interpreter of a grammar ships.
 
@@ -29,7 +29,7 @@ program that only parses imports `syntax(path)` alone and links no report.
 ## SyntaxError
 
 ```vyrn
-type SyntaxError = { row: R, line: Int64, col: Int64, end: Int64 }
+type SyntaxError<R> = { row: R, line: Int64, col: Int64, end: Int64 }
 ```
 
 One refusal of a grammar whose rows are `R`: its row, a 1-based line and column,

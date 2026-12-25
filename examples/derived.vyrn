@@ -2,7 +2,7 @@
 /// over the type's fields, as each protocol's fold declares.
 ///
 /// `Eq` compares field by field and stops at the first that differs (for an
-/// enum, the variant, then the payload), and `Hashable` folds each field's
+/// union, the variant, then the payload), and `Hashable` folds each field's
 /// hash with FNV-1a's mix. A user protocol declares its own fold the same
 /// way: `Pretty` writes the type's or variant's name and each field's name,
 /// and `Before` orders lexicographically, stopping at the first field that

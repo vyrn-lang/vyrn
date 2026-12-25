@@ -1,0 +1,30 @@
+// The union is this module's and its cases another's: `Idle`, with no field,
+// takes no `Loading` here, on any way in.
+import { Idle, Loading } from "./a_union_of_imported_cases_tells_them_apart_lib"
+
+type State = Idle | Loading
+
+type Box = { s: Idle }
+
+fn idle() -> Idle {
+    return Loading(6)
+}
+
+fn keep(s: Idle) -> Int64 {
+    return 1
+}
+
+fn call(f: fn(Int64) -> Idle) -> Int64 {
+    return 2
+}
+
+fn main() -> Int64 {
+    let mut s = Idle
+    s = Loading(3)
+    let t: Idle = Loading(1)
+    let mut b = Box { s: Loading(9) }
+    b.s = Loading(2)
+    let mut xs: Array<Idle> = [Idle]
+    xs[0] = Loading(2)
+    return keep(Loading(7)) + call(n -> Loading(n))
+}

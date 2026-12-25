@@ -4,8 +4,14 @@
 /// Every program names `Result`, `Ok` and `Err` without an import. `Err` is
 /// tag 0 and `Ok` tag 1, the order `?`, `??` and `if let` read.
 
+/// Why there is no value.
+export type Err<E> = { export value: E }
+
+/// The value of what succeeded.
+export type Ok<T> = { export value: T }
+
 /// A `T`, or an `E` that says why there is none.
-export type Result<T, E> = enum { Err(E), Ok(T) }
+export type Result<T, E> = Err<E> | Ok<T>
 
 impl<E> Mappable for Result<_, E> {
     /// `Ok(f(x))` for `Ok(x)`; an `Err` passes through.
