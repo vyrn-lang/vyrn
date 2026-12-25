@@ -201,9 +201,9 @@ fn borrow_root(sv: &Val, owns: bool) -> Option<Name> {
 /// A construct takes its value where nothing reads the name after it (a
 /// payload binder is a name of its own) and where the binding and the
 /// construct stand under the same loops, so one value is not taken twice. A
-/// [`Cand::Switch`] takes where the name's last read is the switch's own; a
-/// [`Cand::Loop`] where the last read is deeper than the binding, so inside
-/// the loop.
+/// [`Cand::Switch`] takes where no path from the switch reads the name again,
+/// so a switch in each branch of an `if` takes; a [`Cand::Loop`] where the
+/// last read is deeper than the binding, so inside the loop.
 ///
 /// A release row is not a read. The rows are derived from the take; letting
 /// a row decide the take made the answer depend on rows the placer had just
@@ -216,12 +216,11 @@ fn last_owner(top: &Body) -> std::collections::HashSet<NodeId> {
         }
         let mut w = Reads {
             names: &f.names,
-            last: vec![0; f.names.len()],
             deep: vec![0; f.names.len()],
             bound: vec![usize::MAX; f.names.len()],
             handed: vec![false; f.names.len()],
             switches: Vec::new(),
-            order: 0,
+            open: Vec::new(),
         };
         w.stmts(&f.stmts, 0);
         for p in &f.params {
@@ -230,10 +229,8 @@ fn last_owner(top: &Body) -> std::collections::HashSet<NodeId> {
         for (site, n, kind) in &f.cands {
             let takes = match kind {
                 Cand::Switch => {
-                    let at = w.switches.iter().find(|(s, m, _, _)| s == site && m == n);
-                    at.is_some_and(|(_, _, depth, order)| {
-                        w.last[n.index()] == *order && w.bound[n.index()] == *depth
-                    })
+                    let at = (w.switches.iter()).find(|s| s.site == *site && s.on == *n);
+                    at.is_some_and(|s| !s.read_after && w.bound[n.index()] == s.depth)
                 }
                 Cand::Loop => {
                     w.bound[n.index()] != usize::MAX && w.deep[n.index()] > w.bound[n.index()]
@@ -274,18 +271,27 @@ fn root_name(p: &Place) -> Option<Val> {
     }
 }
 
-/// One frame's last read of each name, the loop depth that read stood at,
-/// the loop depth each name was bound at, and every switch over a bare name
-/// with its depth and the order of its own read. See [`last_owner`].
+/// One frame's reads: the loop depth of each name's last read, the loop depth
+/// it was bound at, and every switch over a bare name. See [`last_owner`].
 struct Reads<'a> {
     names: &'a [NameInfo],
-    last: Vec<usize>,
     deep: Vec<usize>,
     bound: Vec<usize>,
     /// Whether the name was handed on rather than only read ([`Cand::Elem`]).
     handed: Vec<bool>,
-    switches: Vec<(NodeId, Name, usize, usize)>,
-    order: usize,
+    switches: Vec<Switched>,
+    /// The switches on a path to the row being read, by their place in
+    /// `switches`. One in another branch of an `if` or a `match` is not.
+    open: Vec<usize>,
+}
+
+/// A switch over the bare name `on`, under `depth` loops.
+struct Switched {
+    site: NodeId,
+    on: Name,
+    depth: usize,
+    /// Whether a path from the switch reads `on` again.
+    read_after: bool,
 }
 
 impl Reads<'_> {
@@ -298,13 +304,15 @@ impl Reads<'_> {
             }
             st.operands(&mut |v, u| {
                 let Val::Name(n) = *v else { return };
+                for &i in &self.open {
+                    let s = &mut self.switches[i];
+                    s.read_after |= s.on == n && u != Use::Bind;
+                }
                 let n = n.index();
                 if u == Use::Bind {
                     self.bound[n] = depth;
                     return;
                 }
-                self.order += 1;
-                self.last[n] = self.order;
                 self.deep[n] = depth;
                 self.handed[n] |= matches!(u, Use::Hand | Use::Key);
             });
@@ -330,12 +338,24 @@ impl Reads<'_> {
             }
             let St::Switch { on, arms, .. } = st else {
                 let inner = depth + usize::from(matches!(st, St::Loop { .. }));
-                st.lists().for_each(|l| self.stmts(l, inner));
+                let (before, mut after) = (self.open.len(), Vec::new());
+                for l in st.lists() {
+                    self.stmts(l, inner);
+                    after.extend(self.open.drain(before..));
+                }
+                self.open.append(&mut after);
                 continue;
             };
             if let (Val::Name(n), Some(a)) = (on, arms.first()) {
-                self.switches.push((a.site, *n, depth, self.order));
+                self.open.push(self.switches.len());
+                self.switches.push(Switched {
+                    site: a.site,
+                    on: *n,
+                    depth,
+                    read_after: false,
+                });
             }
+            let (before, mut after) = (self.open.len(), Vec::new());
             for a in arms {
                 for b in &a.binds {
                     self.bound[b.index()] = depth;
@@ -343,7 +363,9 @@ impl Reads<'_> {
                 // The rows that read a binder out of the scrutinee
                 // are the binder's, not a read of the scrutinee.
                 self.stmts(&a.body[a.reads(on).len()..], depth);
+                after.extend(self.open.drain(before..));
             }
+            self.open.append(&mut after);
         }
     }
 }

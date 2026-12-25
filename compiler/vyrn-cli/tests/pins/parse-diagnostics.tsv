@@ -1729,6 +1729,7 @@ examples/mapkey.vyrn	0	cbf29ce484222325	20	17	af789299be3c94e2
 examples/mapkeyborrowed.vyrn	0	cbf29ce484222325	20	17	34c44f455557c221
 examples/mapkeyowned.vyrn	0	cbf29ce484222325	20	16	7381f9860a0cb7d6
 examples/mapkeys.vyrn	0	cbf29ce484222325	20	18	a384dc2ee83d701c
+examples/match_in_each_branch.vyrn	0	cbf29ce484222325	20	20	11086e64072e451e
 examples/matchown.vyrn	0	cbf29ce484222325	20	18	9bdf1f2e6452b477
 examples/maxof.vyrn	0	cbf29ce484222325	20	19	0937c55b2c8b432b
 examples/membench.vyrn	0	cbf29ce484222325	20	17	221bf736745f8e17
