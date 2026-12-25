@@ -5,7 +5,8 @@
 /// other body is refused with 501. Every response but a stream's announces its
 /// length, and every one closes its connection.
 
-import { Request, Response, Header } from "std/message"
+import { Request, Response, Header, headerOf } from "std/message"
+import { isNone } from "std/option"
 import { assert, assertEq } from "std/assert"
 
 /// The most bytes a request's line and headers may take.
@@ -67,13 +68,15 @@ export fn parseHead(text: String) -> Result<RequestHead, Refused> {
     let mut i = 1
     while i < lines.length {
         if let Some(cut) = lines[i].indexOf(":") {
-            // A line end alone, which some readers take for one, a space before the colon, or none of a name, is a header two
-            // readers may read as two (RFC 9112, section 5.1).
+            // A name that is no token, a control character in a value, or a
+            // second `Host` is a head two readers may read as two (RFC 9112,
+            // sections 3.2, 5.1 and 5.5).
             let name = lines[i].substring(0, cut).toAsciiLower()
-            if name == "" || name.trimAscii() != name || lines[i].contains("\n") || lines[i].contains("\r") {
+            let value = lines[i].substring(cut + 1, lines[i].byteLength).trimAscii()
+            if isNone(headerOf(name, value)) || name == "host" && headers.has(name) {
                 return Err(malformed())
             }
-            addHeader(headers, name, lines[i].substring(cut + 1, lines[i].byteLength).trimAscii())
+            addHeader(headers, name, value)
         } else {
             return Err(malformed())
         }
@@ -374,6 +377,9 @@ test "a request two readers may read apart is refused" {
     assertEq(refusal("GET / HTTP/1.1\r\nContent-Length : 3"), 400)
     assertEq(refusal("GET / HTTP/1.1\r\n folded: 3"), 400)
     assertEq(refusal("GET / HTTP/1.1\r\na: b\nc: d"), 400)
+    assertEq(refusal("GET / HTTP/1.1\r\na b: c"), 400)
+    assertEq(refusal("GET / HTTP/1.1\r\na: b\u{0}c"), 400)
+    assertEq(refusal("GET / HTTP/1.1\r\nHost: x\r\nhost: y"), 400)
     assertEq(refusal("GET / HTTP/1.1\r\nContent-Length: +3"), 400)
     assertEq(refusal("GET / HTTP/1.1\r\nContent-Length: 3\r\nContent-Length: 4"), 400)
     assertEq(refusal("POST / HTTP/1.1\r\nTransfer-Encoding: chunked"), 501)
