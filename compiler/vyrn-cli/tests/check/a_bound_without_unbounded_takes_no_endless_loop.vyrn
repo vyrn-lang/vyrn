@@ -1,0 +1,56 @@
+fn once(f: fn(Int64) -> Int64 effects trap) -> Int64 {
+    return f(3)
+}
+
+fn counted(n: Int64) -> Int64 {
+    let mut s = 0
+    for i in 0..n {
+        s = s + i
+    }
+    let mut k = 0
+    while k < n {
+        k = k + 1
+    }
+    return s + k
+}
+
+fn halved(n: Int64) -> Int64 {
+    let mut x = if n < 0 { 0 } else { n }
+    let mut steps = 0
+    while x > 0 where x >= 0 && decreases(x) {
+        x = x / 2
+        steps = steps + 1
+    }
+    return steps
+}
+
+fn collatz(n: Int64) -> Int64 {
+    let mut x = if n < 0 { 0 } else { n }
+    let mut steps = 0
+    while x != 1 {
+        x = if x % 2 == 0 { x / 2 } else { 3 * x + 1 }
+        steps = steps + 1
+    }
+    return steps
+}
+
+fn sum(n: Int64) -> Int64 {
+    return if n <= 0 { 0 } else { n + sum(n - 1) }
+}
+
+fn even(n: Int64) -> Bool {
+    return n == 0 || odd(n - 1)
+}
+
+fn odd(n: Int64) -> Bool {
+    return n != 0 && even(n - 1)
+}
+
+fn parity(n: Int64) -> Int64 {
+    return if even(n) { 1 } else { 0 }
+}
+
+fn main() -> Int64 {
+    let good = once(counted) + once(halved)
+    return good + once(x -> collatz(x) + 1) + once(sum) + once(parity)
+}

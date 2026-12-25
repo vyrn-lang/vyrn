@@ -2,7 +2,11 @@
 // in proofs, so a function over it is a logic function.
 import { Nat } from "std/logic"
 
-type Term = enum { Num(Nat), Plus(Term, Term) }
+type Num = { value: Nat }
+
+type Plus = { left: Term, right: Term }
+
+type Term = Num | Plus
 
 fn size(t: Term) -> Nat {
     return match t {

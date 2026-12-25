@@ -1,4 +1,10 @@
-type S = enum { N(Array<String>, Option<String>), M(String), Z }
+type N = { tags: Array<String>, label: Option<String> }
+
+type M = { value: String }
+
+type Z = {}
+
+type S = N | M | Z
 fn a(s: read Option<S>) -> String {
     return match s { Some(M(t)) => t, Some(N(_, _)) | Some(Z) | None => "z" }
 }

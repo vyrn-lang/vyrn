@@ -31,10 +31,58 @@ type VonEntry = { key: String, value: Von, line: Int64 }
 
 One `"key": value` entry of a map literal.
 
+## VRecord
+
+```vyrn
+type VRecord = { name: String, fields: Array<VonField> }
+```
+
+## VVariant
+
+```vyrn
+type VVariant = { name: String, values: Array<Von> }
+```
+
+## VArray
+
+```vyrn
+type VArray = { value: Array<Von> }
+```
+
+## VMap
+
+```vyrn
+type VMap = { value: Array<VonEntry> }
+```
+
+## VStr
+
+```vyrn
+type VStr = { value: String }
+```
+
+## VInt
+
+```vyrn
+type VInt = { value: String }
+```
+
+## VFloat
+
+```vyrn
+type VFloat = { value: String }
+```
+
+## VBool
+
+```vyrn
+type VBool = { value: Bool }
+```
+
 ## Von
 
 ```vyrn
-type Von = enum { VRecord(String, Array<VonField>), VVariant(String, Array<Von>), VArray(Array<Von>), VMap(Array<VonEntry>), VStr(String), VInt(String), VFloat(String), VBool(Bool) }
+type Von = VRecord | VVariant | VArray | VMap | VStr | VInt | VFloat | VBool
 ```
 
 A VON value. Numbers hold their raw, validated source text, so

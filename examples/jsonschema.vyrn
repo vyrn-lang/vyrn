@@ -12,7 +12,11 @@ type User = { handle: Username, age: Age, nick: Option<String> }
 
 type Pair<T> = { first: T, second: T }
 
-type Tree<T> = enum { Leaf, Node(T, Tree<T>) }
+type Leaf = {}
+
+type Node<T> = { value: T, rest: Tree<T> }
+
+type Tree<T> = Leaf | Node<T>
 
 fn main() -> Int64 {
     print(jsonSchema<Age>())

@@ -59,7 +59,7 @@ fn emit_gen_shows_the_synthesized_theme_module() {
     let src = String::from_utf8_lossy(&out.stdout);
 
     assert!(
-        src.contains("import { Attr } from \"std/html\""),
+        src.contains("import { Attr, Cls } from \"std/html\""),
         "html import:\n{}",
         &src[..src.len().min(400)]
     );
@@ -110,7 +110,7 @@ fn a_typoed_class_literal_fails_check() {
         &dir.join("app.vyrn"),
         "import { tw } from \"std/tw\"\n\
          import * as theme from tw(\"./theme.json\")\n\
-         import { Attr } from \"std/html\"\n\
+         import { Attr, Cls } from \"std/html\"\n\
          fn main() -> Int64 {\n\
          let c: Attr = theme.cls(\"px-2 bg-brnd-500\")\n\
          return 0\n\
@@ -145,7 +145,7 @@ fn a_valid_class_literal_checks_clean() {
         &dir.join("app.vyrn"),
         "import { tw } from \"std/tw\"\n\
          import * as theme from tw(\"./theme.json\")\n\
-         import { Attr } from \"std/html\"\n\
+         import { Attr, Cls } from \"std/html\"\n\
          fn main() -> Int64 {\n\
          let c: Attr = theme.cls(\"px-2 rounded bg-brand-500 md:hover:bg-brand-600\")\n\
          return 0\n\
@@ -274,7 +274,7 @@ fn a_forging_breakpoint_key_fails_generation() {
         &dir.join("app.vyrn"),
         "import { tw } from \"std/tw\"\n\
          import * as theme from tw(\"./theme.json\")\n\
-         import { Attr } from \"std/html\"\n\
+         import { Attr, Cls } from \"std/html\"\n\
          fn main() -> Int64 {\n\
          let c: Attr = theme.cls(\"evbg-white\")\n\
          return 0\n\

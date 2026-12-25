@@ -50,6 +50,22 @@ fn greet(l: Site) -> String {
     return match l { En(hello) => hello.copy() }
 }
 
+type Blank = {}
+
+type Sign = Blank | Mark
+
+type Slot = { sign: Sign, turn: Int64 }
+
+// The arms join to a union of two cases, which moves into one of three.
+fn slot(ring: Bool) -> Slot {
+    let mark = if ring { Ring(2, "arm") } else { Dot }
+    return Slot { sign: mark, turn: 1 }
+}
+
+fn signed(s: Slot) -> String {
+    return match s.sign { Blank => "blank", Dot => "dot", Ring(r, name) => "\{name} \{r}" }
+}
+
 type Little = {}
 
 type Big = {}
@@ -76,6 +92,7 @@ fn main() -> Int64 {
     print("\{Some2(5).count()} \{Some2("a").orElse("b")}")
     print(greet(En("hello")))
     print("\{across(band(3))} \{across(band(0))}")
+    print("\{signed(slot(true))}, \{signed(slot(false))}")
     // `Big` is a constant where a parameter takes one, and a type elsewhere.
     let codec: Codec<Big> = Codec { bytes: [1, 2, 3] }
     let bigs: Array<Big> = [Big, Big]

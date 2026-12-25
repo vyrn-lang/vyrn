@@ -1,6 +1,6 @@
 // A refusal quotes `std/json`'s type and variants as that module wrote them,
 // though the loader spells them `json$Json` and `json$JStr`.
-import { Json } from "std/json"
+import { Json, JNull, JStr } from "std/json"
 
 protocol R { fn r(self) -> Int64 }
 
@@ -24,12 +24,12 @@ fn nested() -> Int64 {
 }
 
 fn payload() -> Int64 {
-    let d = JStr(1, 2)
+    let d: Json = JStr(1, 2)
     return 0
 }
 
 fn none() -> Int64 {
-    let e = JNull(1)
+    let e: Json = JNull(1)
     return 0
 }
 

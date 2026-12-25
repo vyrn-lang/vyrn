@@ -1,1 +1,1 @@
-row_pattern_unbound.vyrn:3:29: each side of `|` binds the same names: this one does not bind `y`, or the first does not
+row_pattern_unbound.vyrn:9:29: each side of `|` binds the same names: this one does not bind `y`, or the first does not

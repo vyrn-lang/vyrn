@@ -1,1 +1,5 @@
-type E = enum { Val(Int64), Empty } fn f(e: E) -> Int64 { return match e { Val => 1, Empty => 0 } } fn main() -> Int64 { return f(Empty) }
+type Val = { value: Int64 }
+
+type Empty = {}
+
+type E = Val | Empty fn f(e: E) -> Int64 { return match e { Val => 1, Empty => 0 } } fn main() -> Int64 { return f(Empty) }

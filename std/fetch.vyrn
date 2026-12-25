@@ -23,6 +23,14 @@ export type FetchRequest = {
     export body: Array<UInt8>,
 }
 
+export type BadUrl = {}
+
+export type Unreachable = {}
+
+export type Untrusted = {}
+
+export type BadResponse = {}
+
 /// Why a request has no response.
 ///
 /// `BadUrl`: the URL is not `http://` or `https://` with a host, or its port
@@ -31,7 +39,7 @@ export type FetchRequest = {
 /// server's certificate does not verify. `BadResponse`: the reply is not
 /// HTTP/1.x, its length or a chunk is malformed, or a header is not a header
 /// line in UTF-8.
-export type FetchError = enum { BadUrl, Unreachable, Untrusted, BadResponse }
+export type FetchError = BadUrl | Unreachable | Untrusted | BadResponse
 
 /// Sends `req` and waits for the whole response. Header names arrive
 /// lower-case and sorted, one line per name with repeated values joined by

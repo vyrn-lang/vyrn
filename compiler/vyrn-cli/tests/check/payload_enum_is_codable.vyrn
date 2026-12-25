@@ -1,1 +1,7 @@
-type Shape = enum { Circle(Int64), Rect(Int64, Int64), Unit } fn f(s: Shape) -> String { return toJson(s) } fn g(s: String) -> Validation<Shape> { return fromJson<Shape>(s) } fn main() -> Int64 { return 0 }
+type Circle = { value: Int64 }
+
+type Rect = { width: Int64, height: Int64 }
+
+type Point = {}
+
+type Shape = Circle | Rect | Point fn f(s: Shape) -> String { return toJson(s) } fn g(s: String) -> Validation<Shape> { return fromJson<Shape>(s) } fn main() -> Int64 { return 0 }

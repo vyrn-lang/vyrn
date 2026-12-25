@@ -1,7 +1,11 @@
 // `?` hands what `failure` answers to `fail`, so both name one type.
 type Lost = { code: Int64 }
 type Late = { at: String }
-type Got = enum { Good(Int64), Bad(Lost) }
+type Good = { value: Int64 }
+
+type Bad = { value: Lost }
+
+type Got = Good | Bad
 
 impl Fallible for Got {
     fn isSuccess(self) -> Bool {

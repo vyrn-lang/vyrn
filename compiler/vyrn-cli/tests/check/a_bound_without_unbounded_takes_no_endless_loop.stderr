@@ -1,0 +1,6 @@
+a_bound_without_unbounded_takes_no_endless_loop.vyrn:55:0: `once` takes a `f` whose effects are at most `trap`, and the function given here also has `unbounded`; the lambda calls `collatz` at line 55, which loops with no bound at line 30
+  fix: do that work before or after the call, or give a parameter passed on here an `effects` clause of its own
+a_bound_without_unbounded_takes_no_endless_loop.vyrn:55:0: `once` takes a `f` whose effects are at most `trap`, and the function given here also has `unbounded`; `sum` is recursive
+  fix: do that work before or after the call, or give a parameter passed on here an `effects` clause of its own
+a_bound_without_unbounded_takes_no_endless_loop.vyrn:55:0: `once` takes a `f` whose effects are at most `trap`, and the function given here also has `unbounded`; `parity` calls `even` at line 50, which is recursive
+  fix: do that work before or after the call, or give a parameter passed on here an `effects` clause of its own

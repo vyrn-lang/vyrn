@@ -3,7 +3,7 @@
 // call changes is generalized in the recursor's motive, and a `match` inside
 // an arm splits on another local without recursing.
 
-import { Nat, List, append } from "std/logic"
+import { Nat, List, append, Zero, Succ, Nil, Cons } from "std/logic"
 
 fn length<T>(xs: List<T>) -> Nat {
     return match xs {

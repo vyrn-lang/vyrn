@@ -1,0 +1,11 @@
+# The files that still declare an `enum`, and why. scripts/enums-to-unions.py leaves them as they
+# are, and the test `forms::no_new_enum_is_declared` refuses one in any other file. A proposition
+# defined by its rules, `-> Prop = enum { .. }`, is not counted.
+std/option.vyrn	the compiler reads `Option` by its variants (`crate::sums`)
+std/result.vyrn	the compiler reads `Result` by its variants (`crate::sums`)
+compiler/vyrn-frontend/src/prelude.vyrn	`Value` and `Validation`, which every program names
+compiler/vyrn-cli/tests/check/a_variant_named_like_an_imported_type_is_refused.vyrn	a rule of the form
+compiler/vyrn-cli/tests/check/an_enum_is_no_member_of_a_union.vyrn	a rule of the form
+compiler/vyrn-cli/tests/check/an_enum_type_cannot_have_a_where_clause.vyrn	a rule of the form
+compiler/vyrn-cli/tests/check/an_enum_with_no_variant_is_refused.vyrn	a rule of the form
+compiler/vyrn-cli/tests/check/an_inline_refinement_in_an_enum_variant_is_a_diagnostic_not_a_panic.vyrn	a rule of the form

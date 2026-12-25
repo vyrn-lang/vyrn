@@ -1,0 +1,1 @@
+error: a GPU cannot run the lambda of line 6: it has a result of `Float32`, which only a GPU that promises the CPU's results computes

@@ -55,6 +55,20 @@ macro_rules! rules {
                 }
             }
 
+            /// The types its holes hold, in the row's order.
+            #[allow(unused_mut)]
+            pub fn types(&self) -> Vec<&Type> {
+                let mut types = Vec::new();
+                match self {
+                    $(Rule::$rule { $($hole),* } => {
+                        $(if let Hole::Type(t) = $hole {
+                            types.push(t);
+                        })*
+                    })*
+                }
+                types
+            }
+
             /// Renders the sentence by linked names, then one fix line per way
             /// out.
             pub fn render(&self) -> String {
@@ -322,12 +336,19 @@ rules! {
         "`impl {protocol} for {ty}` does not provide `{want}`, which protocol `{protocol}` \
         declares: a protocol's methods are all required, so anything \
         holding a `T: {protocol}` may call it";
+    UnionNotForwarded { protocol, ty, why }
+        "`impl {protocol} for {ty}` writes no member, so each call would go to the \
+        type `{ty}` holds, and {why}; write the members";
     MethodMismatchesProtocol { head, protocol, want, got }
         "`{head}` does not match protocol `{protocol}`: it declares `{want}`, this \
         provides `{got}`";
     ImplDemandsMore { head, protocol, member }
         "`{head}` demands more of an argument than `{protocol}.{member}` does: \
         an impl may read where the protocol consumes, never the reverse";
+    ImplAdmitsLess { head, protocol, member, param, less }
+        "`{head}` takes a `{param}` in `{member}` that may do less than \
+        `{protocol}.{member}` promises its caller: its `effects` clause lacks {less}"
+        fix "add the missing effects, or leave the clause out to have the protocol's";
     ImplMethodUndeclared { head, sig, protocol, fix }
         "`{head}` provides `{sig}`, which protocol `{protocol}` does not declare: \
         dispatch knows only a protocol's own method names, so this one is \
@@ -539,7 +560,7 @@ rules! {
         "`@{name}` wrote an annotation: generated code holds none, so a module generates in one round";
     AnnotationUnread { name }
         "no generator reads `@{name}`: the module that declares it exports none that reflects a \
-        module, and none of its generators annotates this declaration";
+        module, and none of its generators annotates this declaration or one that names it";
     AnnotationUnlisted { name, decl }
         "no generator reads `@{name}`: a reflection lists a module's exports, and `{decl}` is private";
     AnnotationWroteTwice { name, other, line }
@@ -628,9 +649,9 @@ rules! {
         "`??` works on an Option or a Result, not on {sty}: \
         `match` names the variant to fall back on";
     NotAVariant { vname, sty } "`{vname}` is not a variant of {sty}";
-    VariantNotImported { vname, ty, module }
+    VariantNotImported { vname, ty, name, module }
         "`{vname}` is a variant of `{ty}`, which this module does not import: \
-        add `import {{ {ty} }} from \"{module}\"`";
+        add `import {{ {name} }} from \"{module}\"`";
     MemberOfAnotherModule { vname, sty, module }
         "the `{vname}` this module names is not the one {sty} holds, which \"{module}\" \
         declares: name that one, `import {{ {vname} as .. }} from \"{module}\"`";
@@ -654,6 +675,8 @@ rules! {
     IfNeedsElse {}
         "`if` used as an expression needs an `else` (every branch \
         must yield a value)";
+    OtherCase { union, a, b }
+        "write `{union}` as the type, which holds both {a} and {b}";
     ArmMismatch { form, rt, bty } "{form} have differing types: {rt} vs {bty}";
     ParamOperand { t, r } "cannot combine type parameter `{t}` with {r}";
     ParamTakes { t, sign, r, bound, assoc }
@@ -1064,9 +1087,9 @@ rules! {
     AwaitInside { callee, param }
         "`{callee}` waits only because it calls `{param}` with no `await`"
         fix "pass a function that does not wait";
-    EffectsBeyond { callee, param, most, over }
+    EffectsBeyond { callee, param, most, over, why }
         "`{callee}` takes a `{param}` whose effects are at most {most}, and the function \
-        given here also has {over}"
+        given here also has {over}{why}"
         fix "do that work before or after the call, or give a parameter passed on here an \
         `effects` clause of its own";
     EffectsOfNoFn { name, param }

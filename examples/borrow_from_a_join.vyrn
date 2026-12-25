@@ -2,7 +2,13 @@
 // lives while the result is read: a later `match` on it borrows too.
 import { print } from "std/io"
 
-type Name = enum { Known(String), Alias(String), Unknown }
+type Known = { value: String }
+
+type Alias = { value: String }
+
+type Unknown = {}
+
+type Name = Known | Alias | Unknown
 
 fn twice(n: consume Name) -> String {
     let first = match n { Known(t) => t, Alias(t) => t, Unknown => "who" }
@@ -25,10 +31,14 @@ fn either(a: consume Option<String>, b: consume Option<String>) -> String {
     return one + " " + two
 }
 
-type Entry = enum { Tagged(String, Int64), Blank }
+type Tagged = { tag: String, size: Int64 }
+
+type Blank = {}
+
+type Entry = Tagged | Blank
 
 fn parts(i: Int64) -> String {
-    let e = Tagged("tag " + "\{i}", i)
+    let e: Entry = Tagged("tag " + "\{i}", i)
     let Tagged(tag, n) = e
     return tag + " is \{n}"
 }

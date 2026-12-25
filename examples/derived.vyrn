@@ -62,7 +62,13 @@ impl Pretty for Point {}
 
 impl Before for Point {}
 
-type Shape = enum { Dot, Circle(Int64), Pair(Int64, String) }
+type Dot = {}
+
+type Circle = { value: Int64 }
+
+type Pair = { key: Int64, name: String }
+
+type Shape = Dot | Circle | Pair
 
 impl Eq for Shape {}
 
@@ -80,9 +86,11 @@ fn main() -> Int64 {
     print(a == c)
     print(a.hash() == b.hash())
     print(a.hash() == c.hash())
-    print(Circle(3) == Circle(3))
-    print(Circle(3) == Dot)
-    print(Pair(1, "x") == Pair(1, "y"))
+    let round: Shape = Circle(3)
+    let named: Shape = Pair(1, "x")
+    print(round == Circle(3))
+    print(round == Dot)
+    print(named == Pair(1, "y"))
     print(Dot.hash() == Circle(0).hash())
     print(Point { x: 1, name: "b" }.before(Point { x: 2, name: "a" }))
     print(Point { x: 2, name: "a" }.before(Point { x: 1, name: "b" }))

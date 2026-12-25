@@ -4,13 +4,17 @@
 // the caller with its payload intact.
 import { panic } from "std/assert"
 
-type HttpError = enum {
-    NotFound,
-    ServerError(String) }
+type NotFound = {}
 
-type Http = enum {
-    Body(String),
-    Failed(HttpError) }
+type ServerError = { value: String }
+
+type HttpError = NotFound | ServerError
+
+type Body = { value: String }
+
+type Failed = { value: HttpError }
+
+type Http = Body | Failed
 
 impl Fallible for Http {
     type Output = String

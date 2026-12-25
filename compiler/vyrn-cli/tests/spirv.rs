@@ -10,13 +10,12 @@
 //! is a driver that needs no GPU (`scripts/ci/spirv.sh`).
 
 mod common;
-#[path = "spirv/vulkan.rs"]
-mod vulkan;
 
 use common::*;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use vyrn_codegen::spirv::{for_device, FloatControls, GROUP};
+use vyrn_cli::gpu::{self, Floats};
+use vyrn_codegen::spirv::GROUP;
 
 const KERNELS: &str = include_str!("spirv/kernels.vyrn");
 
@@ -327,7 +326,7 @@ fn each_kernel_gives_on_every_device_what_the_cpu_gives() {
         .collect();
     src += &format!("fn main() -> Int64 {{\n{calls}    return 0\n}}\n");
 
-    let (spv, out) = build(&dir, &src, &[]);
+    let (spv, out) = build(&dir, &src, &["--native-float"]);
     let said = String::from_utf8_lossy(&out.stdout).trim().to_string();
     assert!(
         out.status.success(),
@@ -339,7 +338,7 @@ fn each_kernel_gives_on_every_device_what_the_cpu_gives() {
 
     let words = module(&spv);
     validate(&dir, &words);
-    validate(&dir, &for_device(&words, FloatControls::default()).unwrap());
+    validate(&dir, &gpu::adapt(&words, Floats::default()).unwrap());
 
     let run = vyrn()
         .arg("run")
@@ -356,26 +355,23 @@ fn each_kernel_gives_on_every_device_what_the_cpu_gives() {
     assert_eq!(cpu.len(), cases.len() * LANES);
     let cpu: Vec<&[&str]> = cpu.chunks(LANES).collect();
 
-    let vulkan = vulkan::Vulkan::load().expect("a Vulkan loader");
-    let (mut ran, mut wrong) = (0, Vec::new());
-    for gpu in vulkan.devices() {
-        let gpu = match gpu {
-            Ok(g) => g,
-            Err(lacks) => {
-                println!("skipped {lacks}");
-                continue;
-            }
-        };
-        let words = for_device(&words, gpu.floats).expect("no module here is strict");
+    let code = std::fs::read(&spv).unwrap();
+    let mut wrong = Vec::new();
+    let devices = gpu::devices();
+    for (device, (gpu, floats)) in devices.iter().enumerate() {
         let mut flushed = 0;
         for (at, c) in cases[..count].iter().enumerate() {
             let mut buffers = c.buffers();
             let groups = (LANES as u32).div_ceil(GROUP);
-            gpu.dispatch(&words, &c.of.name, &mut buffers, groups);
+            assert!(
+                gpu::run_on(device, &c.of.name, &code, &mut buffers, groups),
+                "{gpu} did not run `{}`",
+                c.of.name
+            );
             let s = c.of.result;
             let size = s.bits as usize / 8;
             let (stored, rest) = buffers[1].split_at(LANES * size);
-            let twin = twins[at].filter(|_| !gpu.floats.subnormals);
+            let twin = twins[at].filter(|_| floats.subnormals == 0);
             for (lane, (got, want)) in stored.chunks(size).zip(cpu[at]).enumerate() {
                 let mut bytes = [0; 16];
                 bytes[..size].copy_from_slice(got);
@@ -388,7 +384,7 @@ fn each_kernel_gives_on_every_device_what_the_cpu_gives() {
                     true => flushed += 1,
                     false => wrong.push(format!(
                         "{}: `{}` at lane {lane} of turn {}: {got}, not {want}",
-                        gpu.name,
+                        gpu,
                         c.of.name,
                         at / names.len(),
                     )),
@@ -402,13 +398,12 @@ fn each_kernel_gives_on_every_device_what_the_cpu_gives() {
         }
         println!(
             "{}: {} results, {flushed} with a subnormal as a zero; {:?}",
-            gpu.name,
+            gpu,
             count * LANES,
-            gpu.floats
+            floats
         );
-        ran += 1;
     }
-    assert!(ran > 0, "no Vulkan device ran the kernels");
+    assert!(!devices.is_empty(), "no Vulkan device ran the kernels");
     let first = &wrong[..wrong.len().min(20)];
     assert!(
         wrong.is_empty(),
@@ -416,6 +411,72 @@ fn each_kernel_gives_on_every_device_what_the_cpu_gives() {
         wrong.len(),
         first.join("\n")
     );
+}
+
+/// Each program under `tests/gpu/` prints the same on every device, natively and under `vyrn run`,
+/// as with no GPU. The log names the kernel that opens the device, then each fill, so a fill that
+/// ran on the CPU in silence fails here. `FloatGpu.open()` is `None` where the device does not
+/// promise the CPU's results, and `--native-float` opens it there.
+#[test]
+#[ignore = "needs a Vulkan driver and clang (scripts/ci/spirv.sh)"]
+fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
+    let dir = scratch("gpu-programs");
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/gpu");
+    let run = |cmd: &mut Command, gpu: &str| {
+        let out = (cmd.env("VYRN_GPU", gpu).env("VYRN_GPU_LOG", "1"))
+            .output()
+            .expect("the program runs");
+        let log = norm(&out.stderr);
+        let (gpu, said): (Vec<&str>, Vec<&str>) = log.lines().partition(|l| l.starts_with("gpu: "));
+        let ran = gpu.iter().filter(|l| l.contains(" ran ")).count();
+        let printed = (norm(&out.stdout), said.join("\n"), out.status.code());
+        (printed, ran, gpu.len())
+    };
+    let devices = gpu::devices();
+    assert!(!devices.is_empty(), "no Vulkan device");
+    // Each with its fills. `checks` ends at the check its last kernel fails.
+    let programs = [
+        ("fills.vyrn", 5, false, ""),
+        ("floats.vyrn", 1, true, ""),
+        ("checks.vyrn", 2, false, "error: "),
+    ];
+    for (name, fills, floats, says) in programs {
+        let src = tests.join(name);
+        let built = |flags: &[&str]| {
+            let exe = dir.join(format!("{name}-{}", flags.len()));
+            let out = (vyrn().arg("build").args(flags).arg("-o"))
+                .args([&exe, &src])
+                .output()
+                .expect("vyrn build");
+            assert!(out.status.success(), "{}", norm(&out.stderr));
+            exe
+        };
+        let (exe, any) = (built(&[]), built(&["--native-float"]));
+        let (cpu, ran, tried) = run(vyrn().arg("run").arg(&src), "off");
+        assert_eq!((ran, tried), (0, 1), "{name}");
+        assert!(cpu.1.starts_with(says), "{name}: {}", cpu.1);
+        assert_eq!(cpu.1.is_empty(), says.is_empty(), "{name}: {}", cpu.1);
+        for (gpu, promises) in &devices {
+            let exact = *promises
+                == Floats {
+                    subnormals: 1,
+                    round_to_even: 1,
+                    signed_zero_inf_nan: 1,
+                };
+            let all = (cpu.clone(), 1 + fills, 1 + fills);
+            let want = match floats && !exact {
+                true => (cpu.clone(), 0, 1),
+                false => all.clone(),
+            };
+            assert_eq!(
+                run(vyrn().arg("run").arg(&src), gpu),
+                want,
+                "{name} on {gpu}"
+            );
+            assert_eq!(run(&mut Command::new(&exe), gpu), want, "{name} on {gpu}");
+            assert_eq!(run(&mut Command::new(&any), gpu), all, "{name} on {gpu}");
+        }
+    }
 }
 
 /// A host passes any value, so a kernel that assumes one of its arguments is only a callee.
@@ -450,11 +511,11 @@ fn main() -> Int64 {
     let (_, out) = build(&scratch("spirv-precondition"), src, &[]);
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{err}");
-    let small = "a host does not check the `where` clause of `Small`, which";
+    let small = "a `where` clause on `Small`, the type of";
     for note in [
-        format!("`typed` has no entry point: {small} `i` holds"),
-        format!("`held` has no entry point: {small} `xs` holds"),
-        "`clause` has no entry point: a host does not check the `where` clause of `i`".into(),
+        format!("`typed` has no entry point: {small} `i`"),
+        format!("`held` has no entry point: {small} `xs`"),
+        "`clause` has no entry point: a `where` clause on `i`, which nothing checks".into(),
         "`shown` has no entry point: it relies on what each of its callers proves".into(),
     ] {
         assert!(
@@ -487,24 +548,24 @@ fn a_kernel_with_no_lane_is_named_and_a_file_with_none_is_refused() {
 }
 
 #[test]
-fn a_strict_module_takes_no_device_that_lacks_a_float_control() {
-    let dir = scratch("spirv-strict");
-    let all = FloatControls {
-        subnormals: true,
-        round_to_even: true,
-        signed_zero_inf_nan: true,
+fn only_a_native_module_takes_a_device_that_lacks_a_float_control() {
+    let dir = scratch("spirv-native");
+    let all = Floats {
+        subnormals: 1,
+        round_to_even: 1,
+        signed_zero_inf_nan: 1,
     };
     let lacks = [
-        FloatControls {
-            subnormals: false,
+        Floats {
+            subnormals: 0,
             ..all
         },
-        FloatControls {
-            round_to_even: false,
+        Floats {
+            round_to_even: 0,
             ..all
         },
-        FloatControls {
-            signed_zero_inf_nan: false,
+        Floats {
+            signed_zero_inf_nan: 0,
             ..all
         },
     ];
@@ -512,10 +573,10 @@ fn a_strict_module_takes_no_device_that_lacks_a_float_control() {
     let floats = "fn twice(a: Float32, i: Int64) -> Float32 {\n    return a + a\n}\n";
     let ints = "fn twice(a: Int32, i: Int64) -> Int32 {\n    return a + a\n}\n";
     for (src, flags, runs) in [
-        (floats, &["--strict-float"][..], false),
-        (floats, &[], true),
+        (floats, &[][..], false),
+        (floats, &["--native-float"], true),
         // A module with no `Float32` asks for no control.
-        (ints, &["--strict-float"], true),
+        (ints, &[], true),
     ] {
         let (spv, out) = build(&dir, &format!("{src}{main}"), flags);
         assert!(
@@ -524,9 +585,9 @@ fn a_strict_module_takes_no_device_that_lacks_a_float_control() {
             String::from_utf8_lossy(&out.stderr)
         );
         let words = module(&spv);
-        assert_eq!(for_device(&words, all).as_ref(), Some(&words));
+        assert_eq!(gpu::adapt(&words, all).as_ref(), Some(&words));
         for offers in lacks {
-            let fitted = for_device(&words, offers);
+            let fitted = gpu::adapt(&words, offers);
             assert_eq!(fitted.is_some(), runs, "{offers:?}");
             assert_eq!(
                 fitted.is_some_and(|f| f.len() < words.len()),
@@ -534,13 +595,4 @@ fn a_strict_module_takes_no_device_that_lacks_a_float_control() {
             );
         }
     }
-    let wasm = (vyrn().args(["build", "--strict-float"]))
-        .arg(dir.join("kernels.vyrn"))
-        .output()
-        .unwrap();
-    let err = String::from_utf8_lossy(&wasm.stderr);
-    assert!(
-        err.contains("`--strict-float` needs `--target spirv`"),
-        "{err}"
-    );
 }

@@ -9,7 +9,7 @@ import { htmlNames } from "std/htmlspec"
 import { htmlEventNames } from htmlNames()
 import { syntax } from "std/syntax"
 import * as vx from syntax("std/vyx.syntax")
-import { Json, JsonField, emit } from "std/json"
+import { Json, JsonField, emit, JNum, JStr, JArr, JObj } from "std/json"
 import { assertEq } from "std/assert"
 import { readFile, listDir } from "std/fs"
 

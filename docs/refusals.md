@@ -103,6 +103,12 @@ projection `{name}` does not match protocol `{protocol}`: it declares `{want}`, 
 
 [Example](../compiler/vyrn-cli/tests/check/a_prelude_protocol_impl_provides_every_method.vyrn)
 
+## UnionNotForwarded
+
+`impl {protocol} for {ty}` writes no member, so each call would go to the type `{ty}` holds, and {why}; write the members
+
+[Example](../compiler/vyrn-cli/tests/check/a_union_takes_no_impl_a_member_lacks.vyrn)
+
 ## MethodMismatchesProtocol
 
 `{head}` does not match protocol `{protocol}`: it declares `{want}`, this provides `{got}`
@@ -114,6 +120,14 @@ projection `{name}` does not match protocol `{protocol}`: it declares `{want}`, 
 `{head}` demands more of an argument than `{protocol}.{member}` does: an impl may read where the protocol consumes, never the reverse
 
 [Example](../compiler/vyrn-cli/tests/check/a_known_protocols_impl_takes_the_declared_capabilities_2.vyrn)
+
+## ImplAdmitsLess
+
+`{head}` takes a `{param}` in `{member}` that may do less than `{protocol}.{member}` promises its caller: its `effects` clause lacks {less}
+
+- Fix: add the missing effects, or leave the clause out to have the protocol's
+
+[Example](../compiler/vyrn-cli/tests/check/an_impl_admits_no_less_than_its_protocol.vyrn)
 
 ## ImplMethodUndeclared
 
@@ -671,7 +685,7 @@ field `{field}` of `@{name}` is no constant: an annotation holds literals, and o
 
 ## AnnotationUnread
 
-no generator reads `@{name}`: the module that declares it exports none that reflects a module, and none of its generators annotates this declaration
+no generator reads `@{name}`: the module that declares it exports none that reflects a module, and none of its generators annotates this declaration or one that names it
 
 [Example](../compiler/vyrn-cli/tests/check/an_annotation_on_a_function_needs_a_reflection.vyrn)
 
@@ -768,8 +782,6 @@ cannot infer the type of `None`; add an annotation (e.g. `let x: Option<Int64> =
 ## InferBinding
 
 cannot infer the type of `{name}`; add an annotation
-
-[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
 
 ## ArrayLiteralNotArray
 
@@ -889,7 +901,7 @@ a block arm needs a function body around it
 
 ## VariantNotImported
 
-`{vname}` is a variant of `{ty}`, which this module does not import: add `import {{ {ty} }} from "{module}"`
+`{vname}` is a variant of `{ty}`, which this module does not import: add `import {{ {name} }} from "{module}"`
 
 [Example](../compiler/vyrn-cli/tests/refusals/r100_a_variant_of_an_enum_the_module_does_not_import.vyrn)
 
@@ -938,6 +950,12 @@ variant `{vname}` has {want} payload(s), but the pattern binds {got}
 `if` used as an expression needs an `else` (every branch must yield a value)
 
 [Example](../compiler/vyrn-cli/tests/check/if_expression_needs_an_else.vyrn)
+
+## OtherCase
+
+write `{union}` as the type, which holds both {a} and {b}
+
+[Example](../compiler/vyrn-cli/tests/check/a_case_is_not_read_as_another_of_its_union.vyrn)
 
 ## ArmMismatch
 
@@ -1383,13 +1401,9 @@ cannot infer the type of `{name}(..)`; add an annotation (e.g. `-> Result<Int64,
 
 variant `{name}` takes no arguments
 
-[Example](../compiler/vyrn-cli/tests/check/a_runtime_module_type_reads_as_its_module_wrote_it_in_the_checker.vyrn)
-
 ## VariantArity
 
 `{name}` takes {want} argument(s), got {got}
-
-[Example](../compiler/vyrn-cli/tests/check/a_runtime_module_type_reads_as_its_module_wrote_it_in_the_checker.vyrn)
 
 ## InferParam
 
@@ -1937,7 +1951,7 @@ the `where` clause on the result of `{name}` reads `{param}`, a `{cap}` paramete
 
 ## EffectsBeyond
 
-`{callee}` takes a `{param}` whose effects are at most {most}, and the function given here also has {over}
+`{callee}` takes a `{param}` whose effects are at most {most}, and the function given here also has {over}{why}
 
 - Fix: do that work before or after the call, or give a parameter passed on here an `effects` clause of its own
 
@@ -3615,8 +3629,6 @@ missing field `{field}` for `{name}`
 
 variant `{name}` needs {payload} argument(s)
 
-[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
-
 ## CallArity
 
 `{shown}` expects {want} argument(s), got {got}
@@ -3715,7 +3727,7 @@ cannot bind `{name}` to a Unit value
 
 `{name}` is {to} but assigned {vty}
 
-[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_case_is_not_read_as_another_of_its_union.vyrn)
 
 ## ReturnMismatch
 

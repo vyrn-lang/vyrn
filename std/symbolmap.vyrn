@@ -16,7 +16,7 @@
 /// `derived` is whatever `Json` the generator puts there; an empty one is
 /// omitted.
 
-import { Json, JsonField, copyJsonFields, emit } from "std/json"
+import { Json, JsonField, copyJsonFields, emit, JNum, JStr, JArr, JObj } from "std/json"
 import { fnv1aStr } from "std/hash"
 import { assert, assertEq } from "std/assert"
 

@@ -1,6 +1,10 @@
 // A second owner of `self` would release it again, inside its own release.
 type Box = { s: String, n: Int64, m: Int64 }
-type Tree = enum { Leaf(Box), Empty }
+type Leaf = { value: Box }
+
+type Empty = {}
+
+type Tree = Leaf | Empty
 
 impl Owned for Tree {
     fn release(consume self) {
@@ -13,6 +17,6 @@ impl Owned for Tree {
 }
 
 fn main() -> Int64 {
-    let t = Leaf(Box { s: "a" + "b", n: 1, m: 2 })
+    let t: Tree = Leaf(Box { s: "a" + "b", n: 1, m: 2 })
     return 0
 }

@@ -999,7 +999,7 @@ fn laziness_comes_from_the_declared_type() {
     write(
         &dir.join("pages/index.vyx"),
         "<script>\n\
-         import { Lazy, PageData, query, lazy } from \"std/ui\"\n\
+         import { Lazy, PageData, query, lazy, Loading, Ready } from \"std/ui\"\n\
          export fn data() -> Lazy<Int64> {\n    return lazy(query(seven))\n}\n\
          fn seven() -> Int64 {\n    return 7\n}\n\
          fn shown(d: PageData<Int64>) -> String {\n\

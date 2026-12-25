@@ -238,17 +238,17 @@ fn emit_gen_client_shows_stubs_and_dispatchers() {
         "{src}"
     );
     // The structured-reply surface: the wire issue shape and the reply
-    // enum (a `Rejected` arm, since the prelude `Validation` already owns `Invalid`).
+    // union (a `Rejected` case, since the prelude `Validation` already owns `Invalid`).
     assert!(
         src.contains("export type RpcIssue = { key: String, path: String, message: String }"),
         "RpcIssue type:\n{src}"
     );
     assert!(
-        src.contains("export type RpcReply<T> = enum {"),
+        src.contains("export type RpcReply<T> = "),
         "RpcReply type:\n{src}"
     );
     assert!(
-        src.contains("    Rejected(Array<RpcIssue>),"),
+        src.contains("export type Rejected = { export value: Array<RpcIssue> }"),
         "RpcReply Rejected arm:\n{src}"
     );
     assert!(

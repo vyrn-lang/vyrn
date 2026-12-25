@@ -1,6 +1,6 @@
 // The patch protocol.
-import { el, text, cls, keyed, empty, copyHtmlArray, Html } from "std/html"
-import { PatchOp, diff, patchJson } from "std/htmldiff"
+import { el, text, cls, keyed, empty, copyHtmlArray, Html, Empty, Text, Raw, El } from "std/html"
+import { PatchOp, diff, patchJson, OpSetText, OpSetAttrs, OpReplace, OpInsert, OpRemove, OpMove } from "std/htmldiff"
 import { htmlJson } from "std/htmljson"
 import { print } from "std/io"
 import { assertEq } from "std/assert"

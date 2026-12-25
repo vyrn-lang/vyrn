@@ -20,10 +20,22 @@ A `Warning` changes no exit code and no output byte, unless the build passes
 1-based line and column, resolved against the module that imported the
 generator.
 
+## Warning
+
+```vyrn
+type Warning = {  }
+```
+
+## Error
+
+```vyrn
+type Error = {  }
+```
+
 ## Severity
 
 ```vyrn
-type Severity = enum { Warning, Error }
+type Severity = Warning | Error
 ```
 
 `Warning`: this compiled, but. `Error`: this does not compile.

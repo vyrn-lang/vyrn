@@ -13,7 +13,13 @@ impl LawfulEq for Point {}
 
 impl LawfulHash for Point {}
 
-type Shape = enum { Dot, Circle(Int64), Pair(Int64, String) }
+type Dot = {}
+
+type Circle = { value: Int64 }
+
+type Pair = { key: Int64, name: String }
+
+type Shape = Dot | Circle | Pair
 
 impl Eq for Shape {}
 

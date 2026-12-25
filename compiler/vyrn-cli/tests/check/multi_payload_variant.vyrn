@@ -1,1 +1,5 @@
-type Shape = enum { Rect(Int64, Int64), Empty } fn area(s: Shape) -> Int64 { return match s { Rect(w, h) => w * h, Empty => 0 } } fn main() -> Int64 { return area(Rect(3, 4)) }
+type Rect = { width: Int64, height: Int64 }
+
+type Empty = {}
+
+type Shape = Rect | Empty fn area(s: Shape) -> Int64 { return match s { Rect(w, h) => w * h, Empty => 0 } } fn main() -> Int64 { return area(Rect(3, 4)) }

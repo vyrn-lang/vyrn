@@ -1,7 +1,7 @@
 // A goal and an argument's type read as the source writes them: a `forall`
 // with a name of its own, a function's type, its call and a lambda, and an
 // implication's sides in parentheses where they need them.
-import { Nat } from "std/logic"
+import { Nat, Zero, Succ } from "std/logic"
 
 theorem comm(a: Nat, b: Nat) where a + b == b + a { ring }
 theorem trans<T>(a: T, b: T, c: T) where a == b ==> b == c ==> a == c { intro(h, k) rw(h, k) }

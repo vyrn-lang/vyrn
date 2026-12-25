@@ -1,5 +1,5 @@
 // Unfolding alone leaves the step open; the goal names k and ih as the arm does.
-import { Nat } from "std/logic"
+import { Nat, Zero, Succ } from "std/logic"
 
 fn oddSum(n: Nat) -> Nat {
     return match n {

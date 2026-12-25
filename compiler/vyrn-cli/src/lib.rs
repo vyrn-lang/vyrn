@@ -3,6 +3,7 @@
 //! programs through one host.
 
 pub mod fetch;
+pub mod gpu;
 mod sampler;
 pub mod sockets;
 pub mod wasmrun;

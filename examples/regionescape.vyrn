@@ -4,9 +4,11 @@ import { print } from "std/io"
 
 type Tagged = { label: String, size: Int64 }
 
-type Boxed = enum {
-    Empty,
-    Wrapped(String, Int64) }
+type Empty = {}
+
+type Wrapped = { text: String, size: Int64 }
+
+type Boxed = Empty | Wrapped
 
 let mut held: String = ""
 

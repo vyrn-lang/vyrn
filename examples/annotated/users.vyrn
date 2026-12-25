@@ -1,4 +1,4 @@
-import { Access, Method, Query, Route } from "./route_gen"
+import { Access, Method, Query, Route, Get, Post, Anyone, Role } from "./route_gen"
 
 /// Lists the users whose name holds `text`.
 @Route { path: "/users", method: Get, access: Anyone, tags: ["users", "search"] }

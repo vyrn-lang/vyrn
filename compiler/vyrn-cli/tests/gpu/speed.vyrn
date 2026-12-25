@@ -1,0 +1,115 @@
+// How long a fill takes on the GPU, on CPU threads and on one thread. Run by hand, as a native
+// program; `VYRN_GPU_LOG=1` names the GPU.
+// Each row is the fastest and the middle of 11 turns, and a turn times all three in order. The
+// first GPU turn also makes the kernel ready, and stands alone.
+
+import { print } from "std/io"
+import { FloatGpu, Gpu } from "std/gpu"
+import { Cpu, Kernels } from "std/kernels"
+import { workers } from "std/par"
+import { monotonic } from "std/time"
+
+fn collatz(i: Int64) -> UInt16 {
+    let mut n = i + 1
+    let mut steps: UInt16 = 0
+    for turn in 0..200 {
+        if n != 1 {
+            n = if n % 2 == 0 { n / 2 } else { n * 3 + 1 }
+            steps = steps + 1
+        }
+    }
+    return steps
+}
+
+fn mandel(i: Int64) -> UInt8 {
+    let w: Float32 = 0.001
+    let x = Float32(i % 2048) * w - 1.5
+    let y = Float32(i / 2048 % 2048) * w - 1.0
+    let mut a: Float32 = 0.0
+    let mut b: Float32 = 0.0
+    let mut n: UInt8 = 0
+    for turn in 0..100 {
+        let aa = a * a
+        let bb = b * b
+        if aa + bb < 4.0 {
+            b = a * b * 2.0 + y
+            a = aa - bb + x
+            n = n + 1
+        }
+    }
+    return n
+}
+
+fn oneFill<R>(n: Int64, f: fn(Int64) -> R effects trap) -> Array<R> {
+    let mut out: Array<R> = []
+    if n > 0 {
+        out.reserve(n)
+    }
+    for i in 0..n {
+        out.push(f(i))
+    }
+    return out
+}
+
+fn row(times: Array<Int64>) -> String {
+    let mut fastest = times[0]
+    let mut middle = 0
+    for t in times {
+        let mut below = 0
+        for u in times {
+            if u < t { below = below + 1 }
+        }
+        if t < fastest { fastest = t }
+        if below <= times.length / 2 && t > middle { middle = t }
+    }
+    return "\{fastest / 1000} (\{middle / 1000})"
+}
+
+fn compare<D: Kernels, R: Eq>(dev: D, name: String, n: Int64, f: fn(Int64) -> R effects trap) {
+    let cpu = Cpu.threads()
+    let mut gpu: Array<Int64> = []
+    let mut threads: Array<Int64> = []
+    let mut one: Array<Int64> = []
+    let start = monotonic()
+    let ready = dev.fill(n, f)
+    let first = (monotonic() - start) / 1000
+    let mut same = true
+    for turn in 0..11 {
+        let a = monotonic()
+        let x = dev.fill(n, f)
+        let b = monotonic()
+        let y = cpu.fill(n, f)
+        let c = monotonic()
+        let z = oneFill(n, f)
+        let d = monotonic()
+        gpu.push(b - a)
+        threads.push(c - b)
+        one.push(d - c)
+        for i in 0..n {
+            if x[i] != z[i] || y[i] != z[i] { same = false }
+        }
+    }
+    print("\{name} \{n}: gpu \{row(gpu)}, threads \{row(threads)}, one thread \{row(one)}, first gpu \{first} us, same results: \{same}")
+}
+
+fn main() -> Int64 {
+    let k = 3
+    print("\{workers()} workers; microseconds, fastest (middle) of 11")
+    let sizes: Array<Int64> = [1000, 4000, 16000, 64000, 256000, 1000000, 4000000]
+    if let Some(dev) = Gpu.open() {
+        for n in sizes {
+            compare(dev, "cheap", n, i -> i * k + 1)
+            compare(dev, "collatz", n, collatz)
+        }
+    } else {
+        print("no GPU")
+    }
+    if let Some(dev) = FloatGpu.open() {
+        for n in sizes {
+            compare(dev, "mandelbrot", n, mandel)
+        }
+    } else {
+        print("no GPU that computes Float32 exactly")
+    }
+    return 0
+}

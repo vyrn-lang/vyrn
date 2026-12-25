@@ -1,7 +1,11 @@
+type Little = {}
+
+type Big = {}
+
 // A parameter bounded by Bool or a fieldless enum is a constant of that
 // kind: an argument is true, false or a variant, and each instance is its
 // own type.
-type Endian = enum { Little, Big }
+type Endian = Little | Big
 
 type Codec<E: Endian> = { buf: Array<UInt8> }
 

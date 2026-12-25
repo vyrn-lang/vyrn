@@ -772,6 +772,7 @@ mod tests {
             TypeDecl {
                 proved: false,
                 written: None,
+                sum: None,
                 name: "Tree".to_string(),
                 base: Type::Enum(vec![
                     EnumVariant {

@@ -1,6 +1,6 @@
 // A body that returns `a == b` returns its decision, a claim calls an impl's
 // member as a method, and a premise equating two constructors refutes itself.
-import { Nat } from "std/logic"
+import { Nat, Zero, Succ } from "std/logic"
 
 fn same(a: Nat, b: Nat) -> Bool {
     return a == b

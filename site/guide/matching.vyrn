@@ -1,9 +1,11 @@
 // `match` is an expression: it answers with a value, so a binding can take it
 // directly. `if let` reads one variant when the others need no arm of their own.
 
-type Level = enum {
-    Info,
-    Warn(String) }
+type Info = {}
+
+type Warn = { value: String }
+
+type Level = Info | Warn
 
 fn found(haystack: String, needle: String) -> String {
     if let Some(at) = haystack.indexOf(needle) {

@@ -7977,12 +7977,17 @@ fn extents(ss: &[St], names: usize) -> Vec<Option<u32>> {
 /// The rows a loop runs on every turn that reaches its end: the body's own
 /// rows and those of the blocks among them.
 fn every_turn(ss: &[St]) -> Vec<&St> {
-    ss.iter()
-        .flat_map(|s| match s {
-            St::Block { body, .. } => every_turn(body),
-            s => vec![s],
-        })
-        .collect()
+    fn add<'b>(ss: &'b [St], out: &mut Vec<&'b St>) {
+        for s in ss {
+            match s {
+                St::Block { body, .. } => add(body, out),
+                s => out.push(s),
+            }
+        }
+    }
+    let mut out = Vec::with_capacity(ss.len());
+    add(ss, &mut out);
+    out
 }
 
 /// How many rows of `ss` write `n`: a `let`, a store, a binder, or a call
@@ -8065,10 +8070,14 @@ fn bound_test(body: &[St]) -> Option<(Name, Name, Lin)> {
         ([Val::Name(k), Val::Name(n)], [], [St::Break { .. }]) => (k, Lin::of(Term::Val(*n))),
         _ => return None,
     };
-    if measure.is_some_and(|l| bound != Lin::of(Term::Val(l))) {
+    let of = |l| bound.c == 0 && bound.terms[..] == [(Term::Val(l), 1)];
+    if measure.is_some_and(|l| !of(l)) {
         return None;
     }
-    let bound = bound.plus(i64::from(*op == BinOp::LtEq))?;
+    let bound = match op {
+        BinOp::LtEq => bound.plus(1)?,
+        _ => bound,
+    };
     (c == t).then_some((*t, *k, bound))
 }
 

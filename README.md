@@ -151,7 +151,7 @@ vyrn why --cost examples/ownership.vyrn
 | Area | Examples |
 |------|----------|
 | Records, width subtyping, `Omit` / `Pick` / `Merge` | [record](examples/record.vyrn), [utility](examples/utility.vyrn) |
-| Enums, exhaustive `match`, control flow | [enum](examples/enum.vyrn), [controlflow](examples/controlflow.vyrn) |
+| Unions, exhaustive `match`, control flow | [enum](examples/enum.vyrn), [controlflow](examples/controlflow.vyrn) |
 | Generics, protocols and bounds | [generics](examples/generics.vyrn), [protocol](examples/protocol.vyrn) |
 | Function values and closures | [lambdas](examples/lambdas.vyrn), [closures2](examples/closures2.vyrn) |
 | Arrays, maps, in-place element stores | [arrays](examples/arrays.vyrn), [mapdemo](examples/mapdemo.vyrn), [placeorder](examples/placeorder.vyrn) |

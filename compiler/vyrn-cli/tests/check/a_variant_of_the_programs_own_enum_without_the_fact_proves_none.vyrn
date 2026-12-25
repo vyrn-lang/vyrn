@@ -1,6 +1,10 @@
+type Nowhere = {}
+
+type At = { value: Int64 }
+
 // The twin of a_variant_of_the_programs_own_enum_carries_its_value_facts:
 // `find` takes any `x`, so nothing shows `small` of the value `At` holds.
-type Found = enum { Nowhere, At(Int64) }
+type Found = Nowhere | At
 
 fn small(x: Int64) -> Bool {
     return x < 10

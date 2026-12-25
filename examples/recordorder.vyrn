@@ -4,8 +4,16 @@ import { print } from "std/io"
 
 type A = { x: Int64, y: Int64 }
 type B = { y: Int64, x: Int64 }
-type E = enum { Nothing, Has(B) }
-type Pair = enum { Two(B, Int64), Empty }
+type Nothing = {}
+
+type Has = { value: B }
+
+type E = Nothing | Has
+type Two = { first: B, second: Int64 }
+
+type Empty = {}
+
+type Pair = Two | Empty
 type HA = { p: A }
 type HB = { p: B }
 type P = { b: Bool, n: Int64, s: String, k: Int8 }

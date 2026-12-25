@@ -1,5 +1,5 @@
 // A claim may not name an import by the name its alias replaced.
-import { Nat } from "std/logic"
+import { Nat, Succ } from "std/logic"
 import { grow as up } from "./a_theorem_names_a_function_as_its_module_imports_it_lib"
 
 theorem first(n: Nat) where grow(n) == Succ(n) { simp(up) }

@@ -10,11 +10,15 @@ impl Hashable for Point {
     }
 }
 
-type Suit = enum {
-    Clubs,
-    Diamonds,
-    Hearts,
-    Spades }
+type Clubs = {}
+
+type Diamonds = {}
+
+type Hearts = {}
+
+type Spades = {}
+
+type Suit = Clubs | Diamonds | Hearts | Spades
 
 impl Hashable for Suit {
     fn hash(self) -> UInt64 {

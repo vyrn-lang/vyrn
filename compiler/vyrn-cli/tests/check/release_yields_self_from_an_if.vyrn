@@ -1,6 +1,10 @@
 // Accepted, the call stack was exhausted.
 type Box = { s: String, n: Int64, m: Int64 }
-type E = enum { Leaf(Box), Empty }
+type Leaf = { value: Box }
+
+type Empty = {}
+
+type E = Leaf | Empty
 fn c() -> Bool {
     return true
 }
@@ -11,6 +15,6 @@ impl Owned for E {
 }
 
 fn main() -> Int64 {
-    let e = Leaf(Box { s: "a" + "b", n: 1, m: 2 })
+    let e: E = Leaf(Box { s: "a" + "b", n: 1, m: 2 })
     return 0
 }

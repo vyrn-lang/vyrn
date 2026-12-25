@@ -512,13 +512,16 @@ fn expr_kind(e: &Expr) -> &'static str {
     }
 }
 
+/// `v` as an argument its call takes.
+fn held(v: Val) -> (Arg, Capability) {
+    (Arg::Val(v), Capability::Consume)
+}
+
 /// The call that builds the case `name` of `to` over its stored fields.
-fn case_value(name: &str, vals: Vec<Val>, to: &Type) -> Rhs {
+fn case_value(name: &str, args: Vec<(Arg, Capability)>, to: &Type) -> Rhs {
     Rhs::Call {
         callee: name.into(),
-        args: (vals.into_iter())
-            .map(|v| (Arg::Val(v), Capability::Consume))
-            .collect(),
+        args,
         write_back: false,
         kind: Callee::Ctor,
         ret: Some(to.clone()),
@@ -1122,7 +1125,7 @@ fn judged(facts: &NodeTypes<'_>, own: &Ownership, sp: &Speech, islanded: bool) -
                         let fits = matches!(pty, Type::Fn(..))
                             || vyrn_frontend::types::coercible(aty, pty, decls);
                         (!fits).then(|| {
-                            let ([pty, aty], [shown]) = sp.say([pty, aty], [&d.shown]);
+                            let shown = DeclName(&d.shown);
                             match i.checked_sub(dot) {
                                 Some(k) => {
                                     rule!(FnValueArgType, name = shown, arg = k + 1, pty, aty)
@@ -3032,7 +3035,7 @@ impl<'a> Builder<'a> {
                     let binds: Vec<Name> = (v.payload.iter())
                         .map(|t| self.temp(t.clone(), line))
                         .collect();
-                    let vals = binds.iter().map(|b| Val::Name(*b)).collect();
+                    let vals = binds.iter().map(|b| held(Val::Name(*b))).collect();
                     let c = self.temp(to.clone(), line);
                     let body = vec![
                         St::Let(c, case_value(&v.name, vals, to)),
@@ -3065,7 +3068,11 @@ impl<'a> Builder<'a> {
                     site: NodeId::NONE,
                     line,
                 });
-                r
+                // The arms store into a join, which a reader binds as it does
+                // an `if`'s.
+                let joined = self.temp(to.clone(), line);
+                out.push(St::Let(joined, Rhs::Val(Val::Name(r))));
+                joined
             }
             _ => {
                 let Some(name) = decl_name(&from) else {
@@ -3083,7 +3090,7 @@ impl<'a> Builder<'a> {
                         false => Rhs::Read(place),
                     };
                     out.push(St::Let(x, read));
-                    vals.push(Val::Name(x));
+                    vals.push(held(Val::Name(x)));
                 }
                 let r = self.temp(to.clone(), line);
                 out.push(St::Let(r, case_value(name, vals, to)));
@@ -4104,8 +4111,7 @@ impl<'a> Builder<'a> {
             let decls = self.proto.types();
             let refusal = match annotation {
                 Some(t) if !vyrn_frontend::types::coercible(&vty, t, decls) => {
-                    let ([declared, vty], []) = self.body.speech().say([t, &vty], []);
-                    Some(rule!(InitMismatch, name, declared, vty))
+                    Some(rule!(InitMismatch, name, declared = t, vty))
                 }
                 _ if *vyrn_frontend::types::resolved(&vty, decls) == Type::Unit => {
                     Some(rule!(BindUnit, name))
@@ -4307,7 +4313,6 @@ impl<'a> Builder<'a> {
                 let vty = node_ty(self.own, value.id()).filter(|_| self.written);
                 if let (Some(to), Some(vty)) = (&to, vty) {
                     if !vyrn_frontend::types::coercible(vty, to, self.proto.types()) {
-                        let ([to, vty], []) = self.body.speech().say([to, vty], []);
                         let name = self.written(name);
                         let refusal = rule!(AssignMismatch, name, to, vty);
                         self.body.mistyped.push(Said::at(*line, id.col(), refusal));
@@ -4469,7 +4474,6 @@ impl<'a> Builder<'a> {
                 };
                 if let (Some(vty), Some(ret), true) = (vty, &self.frame.ret, self.written) {
                     if !vyrn_frontend::types::coercible(vty, ret, self.proto.types()) {
-                        let ([ret, vty], []) = self.body.speech().say([ret, vty], []);
                         let refusal = rule!(ReturnMismatch, ret, vty);
                         self.body.mistyped.push(match value {
                             Some(e) => Said::of(*line, e, refusal),
@@ -5194,9 +5198,10 @@ impl<'a> Builder<'a> {
                 out.push(St::Let(t, Rhs::Take(place)));
                 out.push(St::Drop(t, at, 0, None));
             } else {
-                let holes =
-                    (!holes.is_empty()).then(|| holes.iter().map(|h| format!(".{h}")).collect());
-                out.push(St::Drop(n, at, 0, holes));
+                // The row's own set, even when empty: the name's is what some
+                // other edge took.
+                let holes = holes.iter().map(|h| format!(".{h}")).collect();
+                out.push(St::Drop(n, at, 0, Some(holes)));
             }
         }
         Ok(())
@@ -5274,7 +5279,6 @@ impl<'a> Builder<'a> {
                     if fits {
                         return Ok(());
                     }
-                    let ([fty, vty], []) = self.body.speech().say([fty, &vty], []);
                     let refusal = match validated {
                         true => rule!(FieldValidated, field, fty),
                         false => rule!(FieldMismatch, field, fty, vty),
@@ -5320,7 +5324,6 @@ impl<'a> Builder<'a> {
                         Some((rule!(MapStoreKey, name, key, k), index))
                     }
                     (_, Some(v)) if !coercible(&v, &val) => {
-                        let ([val, v], []) = sp.say([&val, &v], []);
                         Some((rule!(MapStoreValue, name, val, v), value))
                     }
                     _ => None,
@@ -6803,17 +6806,23 @@ impl<'a> Builder<'a> {
         if !self.ty_of(value).is_ok_and(|t| self.proto.owns_heap(&t)) {
             return false;
         }
-        self.read_only_mentions(value, name)
+        self.read_only_mentions(value, name, false)
     }
 
     /// Whether every mention of `root` in `e` is a read that cannot hand
-    /// `root`'s own storage back.
-    fn read_only_mentions(&self, e: &Expr, root: &str) -> bool {
+    /// `root`'s own storage back, or moves a part of the place out, which the
+    /// kernel notes as a hole of the old value. With `part`, `root` is a payload
+    /// name of a `match` on the place, itself such a part.
+    fn read_only_mentions(&self, e: &Expr, root: &str, part: bool) -> bool {
         use vyrn_frontend::movecheck as mc;
         if !vyrn_frontend::ast::mentions_place(e, root) {
             return true;
         }
         let read = match e {
+            Expr::Var { .. } => part,
+            Expr::Consume { place, .. } => {
+                reads_of(place, root) && (part || !matches!(**place, Expr::Var { .. }))
+            }
             // A call that forwards none of its arguments builds its result
             // afresh (`xs[j].copy()`), whatever it reads.
             Expr::Call { name, .. }
@@ -6827,7 +6836,7 @@ impl<'a> Builder<'a> {
             }
             Expr::Call { name, args, .. } => args.iter().all(|a| {
                 if !reads_of(a, root) {
-                    return self.read_only_mentions(a, root);
+                    return self.read_only_mentions(a, root, part);
                 }
                 self.calls_value(name)
                     || self.declares(name)
@@ -6840,22 +6849,25 @@ impl<'a> Builder<'a> {
                 let reads = prelude::operator(Sign::Bin(*op)).is_some();
                 [lhs, rhs]
                     .into_iter()
-                    .all(|x| reads && reads_of(x, root) || self.read_only_mentions(x, root))
+                    .all(|x| reads && reads_of(x, root) || self.read_only_mentions(x, root, part))
             }
             Expr::Unary { op, expr, .. } => {
                 prelude::operator(Sign::Un(*op)).is_some() && reads_of(expr, root)
-                    || self.read_only_mentions(expr, root)
+                    || self.read_only_mentions(expr, root, part)
             }
-            Expr::StructLit { fields, .. } => {
-                fields.iter().all(|(_, v)| self.read_only_mentions(v, root))
-            }
+            Expr::StructLit { fields, .. } => fields
+                .iter()
+                .all(|(_, v)| self.read_only_mentions(v, root, part)),
             Expr::ArrayLit { elems, .. } | Expr::TryConstruct { args: elems, .. } => {
-                elems.iter().all(|v| self.read_only_mentions(v, root))
+                elems.iter().all(|v| self.read_only_mentions(v, root, part))
             }
-            Expr::MapLit { entries, .. } => (entries.iter())
-                .all(|(k, v)| [k, v].into_iter().all(|v| self.read_only_mentions(v, root))),
+            Expr::MapLit { entries, .. } => (entries.iter()).all(|(k, v)| {
+                [k, v]
+                    .into_iter()
+                    .all(|v| self.read_only_mentions(v, root, part))
+            }),
             // What a call answers inside its `Ok` or `Some`.
-            Expr::Try { expr, .. } => self.read_only_mentions(expr, root),
+            Expr::Try { expr, .. } => self.read_only_mentions(expr, root, part),
             Expr::IfExpr {
                 cond,
                 then_branch,
@@ -6864,21 +6876,22 @@ impl<'a> Builder<'a> {
             } => [Some(cond), Some(then_branch), else_branch.as_ref()]
                 .into_iter()
                 .flatten()
-                .all(|v| self.read_only_mentions(v, root)),
+                .all(|v| self.read_only_mentions(v, root, part)),
             // A payload name of a `match` on the place is a part of it.
             Expr::Match {
                 scrutinee, arms, ..
             } => {
                 let of_root = reads_of(scrutinee, root);
-                (of_root || self.read_only_mentions(scrutinee, root))
+                (of_root || self.read_only_mentions(scrutinee, root, part))
                     && arms.iter().all(|arm| {
                         let Some(v) = arm.body.as_expr() else {
                             return false;
                         };
                         let alias = arm.alias.iter().map(|(b, _)| b);
                         let mut parts = arm.pattern.binders().iter().chain(alias);
-                        self.read_only_mentions(v, root)
-                            && (!of_root || parts.all(|b| self.read_only_mentions(v, &b.name)))
+                        self.read_only_mentions(v, root, part)
+                            && (!of_root
+                                || parts.all(|b| self.read_only_mentions(v, &b.name, true)))
                     })
             }
             _ => false,
@@ -6887,45 +6900,48 @@ impl<'a> Builder<'a> {
         read || self.ty_of(e).is_ok_and(|t| !self.proto.owns_heap(&t))
     }
 
-    /// The fields the case `name` of the union of records `ty` stores, where
-    /// the checker typed a literal of the record as the union.
-    fn case_in(&self, ty: &Type, name: &str) -> Option<Vec<vyrn_frontend::ast::Field>> {
+    /// The types of the fields the case `name` of the union of records `ty`
+    /// stores, where the checker typed a literal of the record as the union.
+    fn case_in<'t>(&'t self, ty: &'t Type, name: &str) -> Option<Cow<'t, [Type]>> {
         let decls = self.proto.types();
         let own = vyrn_frontend::types::decl_name(ty) == Some(name);
         if own || !vyrn_frontend::types::is_union(ty, decls) {
             return None;
         }
-        let Type::Enum(vs) = &*vyrn_frontend::types::resolved(ty, decls) else {
-            return None;
-        };
-        let v = vs.iter().find(|v| v.name == name)?;
-        let of = Type::Named(name.into());
-        let mut fields = vyrn_frontend::types::case_fields(&of, decls);
-        for (f, t) in fields.iter_mut().zip(&v.payload) {
-            f.ty = t.clone();
+        match vyrn_frontend::types::resolved(ty, decls) {
+            Cow::Borrowed(Type::Enum(vs)) => {
+                Some(Cow::Borrowed(&vs.iter().find(|v| v.name == name)?.payload))
+            }
+            Cow::Owned(Type::Enum(vs)) => {
+                let v = vs.into_iter().find(|v| v.name == name)?;
+                Some(Cow::Owned(v.payload))
+            }
+            _ => None,
         }
-        Some(fields)
     }
 
-    /// The union value `name { field: .. }` builds in place: the fields in the
-    /// order they are written, stored in the order they are declared. A field
-    /// with one value holds nothing and does nothing.
+    /// The union value `name { field: .. }` builds in place, whose stored
+    /// fields have the types `case`: the fields in the order they are written,
+    /// stored in the order they are declared. A field with one value holds
+    /// nothing and does nothing.
     fn case_literal(
         &mut self,
         name: &str,
-        case: Vec<vyrn_frontend::ast::Field>,
+        case: &[Type],
         fields: &'a [(String, Expr)],
-        to: Type,
+        to: &Type,
         line: usize,
         out: &mut Vec<St>,
     ) -> Result<Rhs, Gap> {
-        let mut vals = vec![Val::Lit(Lit::Opaque(Opaque::Unbound)); case.len()];
+        let of = Type::Named(name.into());
+        let mut args = vec![held(Val::Lit(Lit::Opaque(Opaque::Unbound))); case.len()];
         for (f, a) in fields {
-            if let Some(k) = case.iter().position(|c| &c.name == f) {
-                vals[k] = self.val_at(a, Some(&case[k].ty), line, out)?;
+            let at = vyrn_frontend::types::stored_at(&of, f, self.proto.types());
+            if let Some(k) = at {
+                args[k] = held(self.val_at(a, Some(&case[k]), line, out)?);
             }
         }
-        Ok(case_value(name, vals, &to))
+        Ok(case_value(name, args, to))
     }
 
     /// Whether the program declares a callable of this name: a function, a
@@ -8754,15 +8770,11 @@ impl<'a> Builder<'a> {
                 id: _,
             } => {
                 let ty = self.ty_of(e).ok();
-                if let Some(case) = ty.as_ref().and_then(|t| self.case_in(t, name)) {
-                    return self.case_literal(
-                        name,
-                        case,
-                        fields,
-                        ty.expect("it has a case").into_owned(),
-                        *line,
-                        out,
-                    );
+                if let Some(to) = &ty {
+                    let case = self.case_in(to, name).map(Cow::into_owned);
+                    if let Some(case) = case {
+                        return self.case_literal(name, &case, fields, to, *line, out);
+                    }
                 }
                 let mut vs = Vec::new();
                 for (f, a) in fields {
@@ -9329,7 +9341,15 @@ impl<'a> Builder<'a> {
             _ => {
                 let v = self.val(e, out)?;
                 match v {
-                    Val::Name(t) => {
+                    Val::Name(mut t) => {
+                        // `(consume s).n`: the receiver is a value of its own.
+                        // `s` may be stored to again, and then owes a release
+                        // the receiver's would stand for.
+                        if self.body.names[t.index()].binding.is_some() {
+                            let taken = self.temp(self.ty_of(e)?.into_owned(), e.line());
+                            out.push(St::Let(taken, Rhs::Val(v)));
+                            t = taken;
+                        }
                         if self.body.names[t.index()].releases {
                             self.frame.pending_receiver = Some((t, e.id(), mallocs(e)));
                         }
@@ -9792,7 +9812,7 @@ impl<'a> Builder<'a> {
             _ => None,
         };
         let bound = match (kind, &method) {
-            (Callee::Fn(_), _) => self.targets_of(name, args),
+            (Callee::Fn(_) | Callee::Builtin, _) => self.targets_of(name, args),
             (Callee::Method, Some((_, f, _))) => self.targets_of(f, args),
             _ => Vec::new(),
         };
@@ -10111,7 +10131,8 @@ impl<'a> Builder<'a> {
     /// callee takes no function. A parameter is `fn`-typed as written; one of
     /// an alias type takes a stored value.
     fn targets_of(&self, name: &str, args: &[Expr]) -> Vec<Option<Target>> {
-        let Some((_, f)) = self.declared(name) else {
+        let row = || (self.program.intrinsics().iter()).find(|f| f.name == name);
+        let Some(f) = self.declared(name).map(|(_, f)| f).or_else(row) else {
             return Vec::new();
         };
         if !f.params.iter().any(|p| matches!(p.ty, Type::Fn(..))) {
@@ -11600,6 +11621,7 @@ fn typed(
     let refused = !found.is_empty() || !unshown.is_empty();
     out.extend(found.into_iter().map(|s| {
         let mut d = Diagnostic::refusal(s.line, s.col(), "check", s.rule).in_file(file.clone());
+        d.name_union(&program.type_decls);
         d.speak(&program.spellings);
         d
     }));
@@ -11957,6 +11979,11 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
             for ((job, at), (_, frames)) in served_jobs.clone().zip(served_at).zip(&late) {
                 foreign[*at..*at + frames.len()].fill(lazy(job.module()));
             }
+            let sources = crate::effects::Sources {
+                bodies: refs,
+                foreign: &foreign,
+                decls: own.proto.types(),
+            };
             // The waiting rules and the bounds of `effects` clauses over every frame, built,
             // served or alone. The memo keeps none of their refusals, because they read the
             // judgment.
@@ -11983,7 +12010,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                     for (line, rule) in judged.wait_rules(i, at, &foreign) {
                         say(&mut waiting, line, rule);
                     }
-                    for (line, rule) in judged.bound_rules(i) {
+                    for (line, rule) in judged.bound_rules(i, &sources) {
                         say(&mut bounds, line, rule);
                     }
                 };

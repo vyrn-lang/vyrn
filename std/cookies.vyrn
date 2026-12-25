@@ -43,10 +43,16 @@ fn isCookieScope(s: String) -> Bool {
     return true
 }
 
+export type SameSiteOnly = {}
+
+export type LinksToo = {}
+
+export type CrossSite = {}
+
 /// Which requests from another site send a cookie: none, a followed link
 /// alone, or all of them. A browser takes the last only where the cookie is
 /// `Secure`, so its line always says so.
-export type SameSite = enum { SameSiteOnly, LinksToo, CrossSite }
+export type SameSite = SameSiteOnly | LinksToo | CrossSite
 
 /// A cookie a response sets. An empty `domain` is the host that sets it alone,
 /// and a `maxAge` of `None` ends it with the browser's session.

@@ -3,16 +3,16 @@
 import { palette } from "./lib/gen_palette"
 
 import * as shapes from "./lib/shapes"
-import { describe as named } from "./lib/shapes"
+import { describe as named, Red, Green, Blue } from "./lib/shapes"
 import * as metrics from "./lib/metrics"
 import * as pal from palette("./data")
 import { print } from "std/io"
 
 fn colorName(c: shapes.Color) -> String {
     return match c {
-        shapes.Color.Red => "red",
-        shapes.Color.Green => "green",
-        shapes.Color.Blue => "blue",
+        shapes.Red => "red",
+        shapes.Green => "green",
+        shapes.Blue => "blue",
     }
 }
 
@@ -27,13 +27,13 @@ fn main() -> Int64 {
     let p: shapes.Point = shapes.shift(shapes.origin(), 3, 4)
     print(p.x + p.y) // 7
 
-    let colors: Array<shapes.Color> = [shapes.Color.Green, shapes.Color.Blue]
+    let colors: Array<shapes.Color> = [shapes.Green, shapes.Blue]
     let mut total = 0
     for c in colors {
         total = total + shapes.colorRank(c)
     }
     print(total) // 5
-    print(colorName(shapes.Color.Red)) // red
+    print(colorName(shapes.Red)) // red
 
     print(shapes.describe()) // shapes
     print(metrics.describe()) // metrics

@@ -1,7 +1,13 @@
+type Nothing = {}
+
+type One = { value: Int64 }
+
+type Span = { start: Int64, end: Int64 }
+
 // The arm that binds `Span(a, b)` holds what the callee's clause states of
 // the values the variant holds, by position: `b` is `small`, so the call of
 // `need` shows its parameter's clause.
-type Seen = enum { Nothing, One(Int64), Span(Int64, Int64) }
+type Seen = Nothing | One | Span
 
 fn small(x: Int64) -> Bool {
     return x < 10

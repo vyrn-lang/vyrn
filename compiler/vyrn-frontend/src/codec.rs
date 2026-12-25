@@ -353,16 +353,13 @@ fn codable(
         seen.push(n.to_string());
         let r = codable_wire(ty, &display, types, decode, seen);
         seen.pop();
-        // Keep a payload enum's variant offender; re-badge any other refusal with
-        // the user's name.
-        return r.map_err(|e| {
-            if crate::types::declared_variants(d)
-                .is_some_and(|vs| vs.iter().any(|v| !v.payload.is_empty()))
-            {
-                e
-            } else {
-                n.to_string()
-            }
+        // Keep the variant or the member that a sum's refusal names; re-badge any
+        // other refusal with the user's name.
+        let payload = |vs: &[EnumVariant]| vs.iter().any(|v| !v.payload.is_empty());
+        let sum = |d| crate::types::declared_variants(d).is_some_and(payload);
+        return r.map_err(|e| match crate::types::is_union(ty, types) || sum(d) {
+            true => e,
+            false => n.to_string(),
         });
     }
     if resolving_head(ty) {
@@ -515,6 +512,7 @@ mod tests {
         let d = |name: &str, base: Type, params: Vec<String>| TypeDecl {
             proved: false,
             written: None,
+            sum: None,
             name: name.to_string(),
             exported: false,
             export_to: Vec::new(),
@@ -664,6 +662,7 @@ mod tests {
             TypeDecl {
                 proved: false,
                 written: None,
+                sum: None,
                 name: "MaybeInt".to_string(),
                 exported: false,
                 export_to: Vec::new(),
@@ -702,6 +701,7 @@ mod tests {
             TypeDecl {
                 proved: false,
                 written: None,
+                sum: None,
                 name: "L".to_string(),
                 exported: false,
                 export_to: Vec::new(),

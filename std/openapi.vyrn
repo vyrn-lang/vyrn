@@ -165,7 +165,7 @@ export gen fn openapi(contract: String) -> Code {
     // and callers ask for it per HTTP request.
     return importBlock(iface, "", []) + vyrn"""
 
-        import { Json, JsonField, copyJsonArray, emitPretty } from "std/json"
+        import { Json, JsonField, copyJsonArray, emitPretty, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
         import { parseJson } from "std/jsonread"
 
         fn oaNode(s: String) -> Json {

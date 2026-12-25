@@ -4,7 +4,11 @@
 import { print } from "std/io"
 import { el, toHtmlString, text } from "std/html"
 
-type Msg = enum { Header, Handle }
+type Header = {}
+
+type Handle = {}
+
+type Msg = Header | Handle
 
 fn name(m: Msg) -> String {
     return match m {

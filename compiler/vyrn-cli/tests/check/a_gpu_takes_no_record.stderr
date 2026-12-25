@@ -1,0 +1,1 @@
+error: a GPU cannot run `point`: it has a result of `Point`, which no kernel holds

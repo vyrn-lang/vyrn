@@ -1,9 +1,21 @@
 # std/strings
 
+## OutOfRange
+
+```vyrn
+type OutOfRange = { value: Int64 }
+```
+
+## SplitsCharacter
+
+```vyrn
+type SplitsCharacter = { value: Int64 }
+```
+
 ## SliceError
 
 ```vyrn
-type SliceError = enum { OutOfRange(Int64), SplitsCharacter(Int64) }
+type SliceError = OutOfRange | SplitsCharacter
 ```
 
 The two ways a byte range fails to name a substring, each carrying the

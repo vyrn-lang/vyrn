@@ -1,0 +1,1 @@
+a_union_takes_no_impl_a_member_lacks.vyrn:12:1: `impl Run for Device` writes no member, so each call would go to the type `Device` holds, and `Slow` has no impl of `Run`; write the members

@@ -16,10 +16,34 @@ type FetchRequest = { method: String, url: String, headers: Array<Header>, body:
 
 An outbound request. `url` is absolute, `http://` or `https://`.
 
+## BadUrl
+
+```vyrn
+type BadUrl = {  }
+```
+
+## Unreachable
+
+```vyrn
+type Unreachable = {  }
+```
+
+## Untrusted
+
+```vyrn
+type Untrusted = {  }
+```
+
+## BadResponse
+
+```vyrn
+type BadResponse = {  }
+```
+
 ## FetchError
 
 ```vyrn
-type FetchError = enum { BadUrl, Unreachable, Untrusted, BadResponse }
+type FetchError = BadUrl | Unreachable | Untrusted | BadResponse
 ```
 
 Why a request has no response.

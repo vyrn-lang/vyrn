@@ -557,12 +557,12 @@ impl Graph<'_> {
     ) -> Vec<Result<Form, Unfit>> {
         let edges = self.edges();
         let mut out: Vec<Result<Form, Unfit>> = vec![Ok(Form::Native); self.frames.len()];
-        for comp in crate::fixpoint::components(&edges) {
-            let cyclic = comp.len() > 1 || edges[comp[0]].contains(&comp[0]);
-            for &i in &comp {
+        for comp in crate::fixpoint::components(&edges).iter() {
+            let cyclic = crate::fixpoint::Components::cyclic(comp, &edges);
+            for &i in comp {
                 let (id, b) = self.frames[i];
                 let own = || match rules {
-                    Rules::Kernel => kernel_form(program, world, id, b),
+                    Rules::Kernel => kernel_form(world, b, result(program, world, id)),
                     Rules::Erased => unfit_param(program, world, id).map_or(Ok(Form::Native), Err),
                 };
                 let called = |c: &Call| match rules {
@@ -577,7 +577,7 @@ impl Graph<'_> {
                         Err(_) => Err(called(c)),
                     })
                 };
-                out[i] = match world.state_use(id).map(|u| u.effects) {
+                out[i] = match world.state_use(id).map(|u| done(u.effects)) {
                     Some(e) if !e.is_pure() => Err(Unfit::Effects(Some(e))),
                     None => Err(Unfit::Effects(None)),
                     Some(_) if causes[i].is_some() => Err(Unfit::Traps),
@@ -587,13 +587,19 @@ impl Graph<'_> {
                             Rules::Kernel => inexact(world, b).map_or(Ok(f), Err),
                             Rules::Erased => Ok(f),
                         })
-                        .and_then(|f| unfit_loop(b).map_or(Ok(f), Err))
+                        .and_then(|f| unbounded_loop(b).map_or(Ok(f), |l| Err(Unfit::Loop(l))))
                         .and_then(callees),
                 };
             }
         }
         out
     }
+}
+
+/// `e` without `unbounded`, which a frame's own loops and cycles answer for after
+/// elision, with their line.
+fn done(e: Effects) -> Effects {
+    e.minus(Effects::of(vyrn_frontend::effects::Effect::Unbounded))
 }
 
 /// The calls the emitter removes: each call row for its effect into a
@@ -659,7 +665,7 @@ pub fn erased(program: &Program, world: &World) -> Erased {
     let mut at = HashMap::new();
     let mut tops = Vec::new();
     for f in called {
-        let local = match world.state_use(f).map(|u| u.effects) {
+        let local = match world.state_use(f).map(|u| done(u.effects)) {
             Some(e) if !e.is_pure() => Some(Unfit::Effects(Some(e))),
             None => Some(Unfit::Effects(None)),
             Some(_) => unfit_param(program, world, f),
@@ -693,7 +699,7 @@ fn unfit_param(program: &Program, world: &World, id: FnId) -> Option<Unfit> {
 }
 
 /// The source line of the row `s` of `b`; `None` for a row without one.
-fn line_of(s: &St, b: &Body) -> Option<usize> {
+pub fn line_of(s: &St, b: &Body) -> Option<usize> {
     let line = match s {
         St::Let(n, _) => b.names[n.index()].line,
         St::Do { line, .. } | St::Store { line, .. } | St::Drop(_, _, line, _) => *line,
@@ -705,7 +711,7 @@ fn line_of(s: &St, b: &Body) -> Option<usize> {
 
 /// The form of the frame `b` of row `id` by its own types, the names in order
 /// and then the result, or the first whose type no kernel holds.
-fn kernel_form(program: &Program, world: &World, id: FnId, b: &Body) -> Result<Form, Unfit> {
+fn kernel_form(world: &World, b: &Body, returns: Option<Type>) -> Result<Form, Unfit> {
     let decls = world.ownership.proto.types();
     let resolve = |t: &Type| vyrn_frontend::types::resolve(t, decls);
     let scalar = |t: &Type| match resolve(t) {
@@ -743,7 +749,7 @@ fn kernel_form(program: &Program, world: &World, id: FnId, b: &Body) -> Result<F
         }
     }
     let said = |t: &Type| b.speech().ty(t).to_string();
-    match result(program, world, id) {
+    match returns {
         Some(t) => match scalar(&t) {
             Ok(f) => Ok(form.join(&f)),
             Err(kind) => Err(Unfit::Type("the result".into(), said(&t), kind)),
@@ -807,15 +813,19 @@ pub fn result(program: &Program, world: &World, id: FnId) -> Option<Type> {
 /// The first loop of `b` that may not end, at its first line: no counter
 /// loop, and no measure. A measure ends its loop: the typed judgment refuses
 /// a program whose measure the demanded walk does not prove.
-fn unfit_loop(b: &Body) -> Option<Unfit> {
+pub(crate) fn unbounded_loop(b: &Body) -> Option<usize> {
+    let open = rows(&b.stmts).find_map(|(s, _)| open_loop(s, b))?;
+    let line = rows(open).find_map(|(s, _)| line_of(s, b));
+    Some(line.unwrap_or(0))
+}
+
+/// The rows of the loop `s` of `b` where it may not end ([`unbounded_loop`]).
+pub(crate) fn open_loop<'b>(s: &'b St, b: &Body) -> Option<&'b [St]> {
     let measured = |i: &Option<Box<Invariant>>| i.as_ref().is_some_and(|i| i.measure.is_some());
-    rows(&b.stmts).find_map(|(s, _)| match s {
+    match s {
         St::Loop {
             body, invariant, ..
-        } if !measured(invariant) && !crate::elide::counter_loop(body, &b.names) => {
-            let line = rows(body).find_map(|(s, _)| line_of(s, b));
-            Some(Unfit::Loop(line.unwrap_or(0)))
-        }
+        } if !measured(invariant) && !crate::elide::counter_loop(body, &b.names) => Some(body),
         _ => None,
-    })
+    }
 }

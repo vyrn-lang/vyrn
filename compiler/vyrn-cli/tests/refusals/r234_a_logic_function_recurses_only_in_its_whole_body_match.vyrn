@@ -1,6 +1,6 @@
 // A logic function recurses only through a `match` on a parameter that is
 // its whole body.
-import { Nat } from "std/logic"
+import { Nat, Zero, Succ } from "std/logic"
 
 fn again(a: Nat) -> Nat {
     let b = a

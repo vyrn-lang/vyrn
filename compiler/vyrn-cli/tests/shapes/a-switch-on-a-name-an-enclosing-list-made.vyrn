@@ -3,4 +3,4 @@
 // the second `tryField` switches on `doc` from a list inside the one that
 // made it. The screen passes the names an enclosing list made down the
 // path.
-import { Json, JsonField } from "std/json"          fn vyrnTestMain() -> Int64 { let doc = JObj([JsonField { key: "a", value: JStr("xy") }]) let mut t = 0 if let Some(v) = doc.tryField("a") { if let JStr(s) = v { t = t + s.byteLength } } if let Some(v) = doc.tryField("b") { t = t + 100 } else { t = t + 10 } return t }
+import { Json, JsonField, JStr, JObj } from "std/json"          fn vyrnTestMain() -> Int64 { let doc: Json = JObj([JsonField { key: "a", value: JStr("xy") }]) let mut t = 0 if let Some(v) = doc.tryField("a") { if let JStr(s) = v { t = t + s.byteLength } } if let Some(v) = doc.tryField("b") { t = t + 100 } else { t = t + 10 } return t }

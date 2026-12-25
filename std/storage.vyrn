@@ -15,8 +15,14 @@ import { randomSeed } from "std/random"
 import { assert, assertEq } from "std/assert"
 import { readFile, writeFile, renameFile, removeFile, exists } from "std/fs"
 
+export type Missing = {}
+
+export type Corrupt = { export value: Array<Issue> }
+
+export type Loaded<T> = { export value: T }
+
 /// What `loadFile` found. A missing file is not a corrupt one.
-export type LoadResult<T> = enum { Missing, Corrupt(Array<Issue>), Loaded(T) }
+export type LoadResult<T> = Missing | Corrupt | Loaded<T>
 
 /// Reads the file at `path` and decodes its text. A file that cannot be read
 /// is `Missing`; `Corrupt` holds every issue `decode` reports.

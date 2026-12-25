@@ -2,9 +2,9 @@
 /// routes/layout.vyx). Labels come from the live i18n instance via its
 /// stateful accessors, and the home page reads the books store directly to
 /// server-render the live list.
-import { el, text, Html, Attr } from "std/html"
+import { el, text, Html, Attr, Cls, Id, A } from "std/html"
 import { i18n } from "std/i18n"
-import { setLocale, locale, Locale, tAppTagline, tNavHomeLabel, tShelfCount, tShelfEmpty, tShelfTags, transKey, t } from i18n("../strings")
+import { setLocale, locale, Locale, En, Uk, tAppTagline, tNavHomeLabel, tShelfCount, tShelfEmpty, tShelfTags, transKey, t } from i18n("../strings")
 import { tw } from "std/tw"
 import * as theme from tw("../theme.json")
 import { Book, BookList, TagCounts } from "../shared/wire"

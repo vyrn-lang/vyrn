@@ -403,7 +403,12 @@ pub fn emitting() -> bool {
 /// Runs `f` as a [`Host::Check`], then restores the host: a std module's own
 /// load writes the rows `vyrn check` would, under any host.
 pub fn emitting_nothing<T>(f: impl FnOnce() -> T) -> T {
-    let host = HOST.with(|h| h.replace(Host::Check));
+    hosted(Host::Check, f)
+}
+
+/// Runs `f` as a `host`, then restores the host.
+pub fn hosted<T>(host: Host, f: impl FnOnce() -> T) -> T {
+    let host = HOST.with(|h| h.replace(host));
     let out = f();
     HOST.with(|h| h.set(host));
     out

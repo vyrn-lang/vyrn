@@ -779,7 +779,7 @@ fn shapes_fixture() -> String {
     let pad = "x".repeat(900);
     format!(
         r#"import {{ Slots, newSlots, insert, count }} from "std/slots"
-import {{ Json, JsonField, emit }} from "std/json"
+import {{ Json, JsonField, emit, JStr, JArr, JObj }} from "std/json"
 import {{ monotonic }} from "std/time"
 import {{ stringFromBytes }} from "std/text"
 
@@ -3568,7 +3568,7 @@ fn an_array_of_a_generic_owned_type_releases_each_element() {
 /// engine and, where clang, wabt and simde are found, on the wasm2c route.
 #[test]
 fn drop_releases_a_value_whose_release_the_compiler_writes() {
-    let src = "import { Json, emit } from \"std/json\"\n\
+    let src = "import { Json, emit, JNum, JStr, JArr } from \"std/json\"\n\
                type Pair = { name: String, tags: Array<String> }\n\
                fn main() -> Int64 {\n\
                let v: Json = JArr([JStr(\"a\" + \"b\"), JNum(\"1\".copy())])\n\

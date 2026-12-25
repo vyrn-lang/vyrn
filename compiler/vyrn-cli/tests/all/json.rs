@@ -37,7 +37,7 @@ fn emit_refuses_a_jnum_that_is_not_a_json_number() {
         std::fs::write(
             &file,
             format!(
-                "import {{ Json, emit }} from \"std/json\"\n\
+                "import {{ emit, JNum }} from \"std/json\"\n\
                  fn main() -> Int64 {{\n    print(emit(JNum(\"{raw}\")))\n    return 0\n}}\nimport {{ print }} from \"std/io\"\n"
             ),
         )
@@ -229,7 +229,7 @@ fn a_declared_impl_in_an_injected_module_is_reached_in_both_link_modes() {
     let cases = [
         (
             "handonly.vyrn",
-            "import { Json, emit } from \"std/json\"\n\
+            "import { Json, emit, JStr } from \"std/json\"\n\
              fn main() -> Int64 {\n\
              let v: Json = JStr(\"a\" + \"b\")\n\
              print(emit(v.copy()))\n\
@@ -239,7 +239,7 @@ fn a_declared_impl_in_an_injected_module_is_reached_in_both_link_modes() {
         ),
         (
             "both.vyrn",
-            "import { Json, emit } from \"std/json\"\n\
+            "import { Json, emit, JStr } from \"std/json\"\n\
              type P = { n: Int64 }\n\
              fn main() -> Int64 {\n\
              let v: Json = JStr(\"a\" + \"b\")\n\

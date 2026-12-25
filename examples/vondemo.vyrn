@@ -5,7 +5,15 @@ import { print } from "std/io"
 
 export type Port = Int64 where value >= 1 && value <= 65535
 
-export type Level = enum { Debug, Info, Warn, Error }
+export type Debug = {}
+
+export type Info = {}
+
+export type Warn = {}
+
+export type Error = {}
+
+export type Level = Debug | Info | Warn | Error
 
 export type AppConfig = {
     name: String,
@@ -19,7 +27,11 @@ export type AppConfig = {
 
 export type TlsFiles = { cert: String, key: String }
 
-export type Tls = enum { Disabled, Enabled(TlsFiles) }
+export type Disabled = {}
+
+export type Enabled = { export value: TlsFiles }
+
+export type Tls = Disabled | Enabled
 
 fn main() -> Int64 {
     print(configTypeName())

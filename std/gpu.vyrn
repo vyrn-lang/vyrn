@@ -1,0 +1,98 @@
+/// The machine's GPU as a device, with the results the CPU gives.
+
+import { panic } from "std/assert"
+import { Cpu, Kernels } from "std/kernels"
+
+// The compiler writes `f` as a SPIR-V kernel, or refuses it: a kernel holds
+// integers, `Float32`, `Bool` and `read` arrays of them. The host runs a lane of
+// it per element (`gpu.c`). A lane that fails a check stops the run, and `rerun`
+// fails it on the CPU, where it prints why.
+
+/// Runs the module of `size` bytes at `code` in `groups` groups over `count`
+/// spans, address and length each: 1, or 0 where no GPU ran it.
+intrinsic fn hostLanes(code: Int32, size: Int32, spans: Int32, count: Int32, groups: Int32) -> Int32
+
+/// `f(0)` to `f(n - 1)`, computed by a GPU, or an empty array where none ran it
+/// or a lane failed a check. `n` is above 0, and `f` computes no `Float32`.
+intrinsic fn runLanes<T>(n: Int64, f: fn(Int64) -> T effects trap) -> Array<T> effects alloc
+
+/// `runLanes` of an `f` that may compute `Float32`, on a GPU that promises the
+/// CPU's results.
+intrinsic fn runFloatLanes<T>(n: Int64, f: fn(Int64) -> T effects trap) -> Array<T> effects alloc
+
+/// A GPU for kernels of integers and `Bool`.
+export type Gpu = { id: Int64 }
+
+/// A GPU that also computes `Float32` as the CPU does: its driver promises to
+/// keep subnormals and signed zeros and to round to nearest even.
+export type FloatGpu = { id: Int64 }
+
+/// A GPU where the machine has one, or the CPU's threads.
+export type Device = Gpu | Cpu
+
+/// A GPU that computes `Float32` exactly, or the CPU's threads.
+export type FloatDevice = FloatGpu | Cpu
+
+impl Gpu {
+    /// The machine's GPU; `None` where it has none.
+    fn open() -> Option<Gpu> {
+        return if runLanes(1, i -> i).length == 1 { Some(Gpu { id: 0 }) } else { None }
+    }
+}
+
+impl FloatGpu {
+    /// The machine's GPU where its driver promises exact `Float32`, or where the
+    /// program was built with `--native-float`.
+    fn open() -> Option<FloatGpu> {
+        return if runFloatLanes(1, i -> Float32(i)).length == 1 { Some(FloatGpu { id: 0 }) } else { None }
+    }
+}
+
+/// The most elements one run computes: what a memory of 4 GiB could hold.
+let MOST = 4294967295
+
+fn sized(n: Int64) -> Bool {
+    if n > MOST {
+        panic("more elements than memory holds")
+    }
+    return n > 0
+}
+
+/// Fails the check a lane of `f` failed. A GPU that did not run is no reason to
+/// compute the array here.
+fn rerun<T>(n: Int64, f: fn(Int64) -> T effects trap) {
+    for i in 0..n {
+        let x = f(i)
+    }
+    panic("the GPU did not run a kernel")
+}
+
+impl Kernels for Gpu {
+    fn fill<T>(self, n: Int64, f: fn(Int64) -> T) -> Array<T> {
+        if !sized(n) {
+            return []
+        }
+        let out = runLanes(n, f)
+        if out.length < n {
+            rerun(n, f)
+        }
+        return out
+    }
+}
+
+impl Kernels for FloatGpu {
+    fn fill<T>(self, n: Int64, f: fn(Int64) -> T) -> Array<T> {
+        if !sized(n) {
+            return []
+        }
+        let out = runFloatLanes(n, f)
+        if out.length < n {
+            rerun(n, f)
+        }
+        return out
+    }
+}
+
+impl Kernels for Device {}
+
+impl Kernels for FloatDevice {}

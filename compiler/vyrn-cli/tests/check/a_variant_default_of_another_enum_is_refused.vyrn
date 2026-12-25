@@ -1,7 +1,15 @@
-// A variant default is of its parameter's enum.
-type Endian = enum { Little, Big }
+type Little = {}
 
-type Other = enum { Up, Down }
+type Big = {}
+
+// A variant default is of its parameter's enum.
+type Endian = Little | Big
+
+type Up = {}
+
+type Down = {}
+
+type Other = Up | Down
 
 type Codec<T, E: Endian = Up> = { n: T }
 

@@ -1,4 +1,4 @@
-import { parseVon, Von } from "std/von"
+import { parseVon, Von, VRecord, VVariant, VArray, VMap, VStr, VInt, VFloat, VBool } from "std/von"
 import { vonFault } from "std/content"
 import { iconsModule } from "std/icons"
 import { branch, lookup } from "./gensrc"

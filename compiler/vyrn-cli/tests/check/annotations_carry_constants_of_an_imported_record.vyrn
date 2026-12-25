@@ -14,5 +14,10 @@ export type Serve = {
 }
 
 @Skip
+export type Red = {}
+
+export type Green = { export value: Int64 }
+
+@Skip
 @a.reads
-export type Color = enum { @Skip Red, Green(Int64) }
+export type Color = Red | Green

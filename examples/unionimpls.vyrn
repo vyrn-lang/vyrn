@@ -1,0 +1,55 @@
+// A union whose impl writes no members has each member's own.
+import { print } from "std/io"
+type Fast = { id: Int64 }
+type Slow = { kind: "slow", steps: Int64, on: Bool }
+type Idle = {}
+type Two = Fast | Slow
+type Any = Two | Idle
+protocol Run {
+    fn run<R>(self, n: Int64, f: fn(Int64) -> R) -> Array<R>
+    fn step(modify self, by: Int64) -> Int64
+    fn reset(modify self)
+    fn done(consume self) -> Self
+}
+impl Run for Fast {
+    fn run<R>(self, n: Int64, f: fn(Int64) -> R) -> Array<R> { return [f(n * 100 + self.id)] }
+    fn step(modify self, by: Int64) -> Int64 { self.id = self.id + by
+        return self.id }
+    fn reset(modify self) { self.id = 0 }
+    fn done(consume self) -> Fast { return Fast { id: -1 } }
+}
+impl Run for Slow {
+    fn run<R>(self, n: Int64, f: fn(Int64) -> R) -> Array<R> { return [f(n + self.steps), f(n)] }
+    fn step(modify self, by: Int64) -> Int64 { self.steps = self.steps - by
+        return self.steps }
+    fn reset(modify self) { self.steps = 7 }
+    fn done(consume self) -> Slow { return self }
+}
+impl Run for Idle {
+    fn run<R>(self, n: Int64, f: fn(Int64) -> R) -> Array<R> { return [] }
+    fn step(modify self, by: Int64) -> Int64 { return by }
+    fn reset(modify self) {}
+    fn done(consume self) -> Idle { return self }
+}
+impl Run for Any {}
+impl Run for Two {}
+fn use<D: Run>(d: consume D, k: Int64) {
+    let mut d = d
+    let got = d.run(10, i -> "\{i * k}")
+    print("\{got.length}")
+    for g in got { print(g) }
+    print("\{d.step(4)}")
+    print("\{d.step(4)}")
+    d.reset()
+    for g in d.done().run(1, i -> i + k) { print("\{g}") }
+}
+fn open(ok: Bool) -> Option<Fast> { return if ok { Some(Fast(3)) } else { None } }
+fn main() -> Int64 {
+    let two: Two = open(true) ?? Slow(5, true)
+    use(two, 2)
+    let other: Two = open(false) ?? Slow(5, true)
+    use(other, 2)
+    let idle: Any = Idle
+    use(idle, 2)
+    return 0
+}

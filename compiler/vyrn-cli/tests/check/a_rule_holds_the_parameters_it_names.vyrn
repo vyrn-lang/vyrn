@@ -1,4 +1,4 @@
-import { Nat } from "std/logic"
+import { Nat, Succ } from "std/logic"
 
 /// A rule that names a parameter holds it fixed, so `a` stays itself where a
 /// proof is split and only `b` is replaced.

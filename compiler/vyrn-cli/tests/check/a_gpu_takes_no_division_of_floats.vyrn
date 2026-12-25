@@ -1,0 +1,16 @@
+import { FloatGpu } from "std/gpu"
+import { Cpu, Kernels } from "std/kernels"
+
+fn half(x: Float32) -> Float32 {
+    return x / 2.0
+}
+
+fn scaled(i: Int64) -> Float32 {
+    let y = Float32(i)
+    return half(y) + y
+}
+
+fn main() -> Int64 {
+    let dev = FloatGpu.open() ?? Cpu.threads()
+    return dev.fill(3, i -> scaled(i)).length
+}

@@ -8,9 +8,13 @@
 /// is a `Bool` function with a theorem that it agrees with the `Prop`.
 export intrinsic type Prop
 
+export type Zero = {}
+
+export type Succ = { export value: Nat }
+
 /// A natural number: zero, or the successor of one. An integer literal
 /// expected as a `Nat` builds one.
-export type Nat = enum { Zero, Succ(Nat) }
+export type Nat = Zero | Succ
 
 impl FromNat for Nat {
     fn fromNat(n: Nat) -> Nat {
@@ -73,12 +77,20 @@ impl Ord for Nat {
     }
 }
 
+export type OfNat = { export value: Nat }
+
+export type NegSucc = { export value: Nat }
+
 /// An integer: a natural number, or the negative successor of one, so
 /// `NegSucc(n)` is `-(n + 1)` and every integer has one form.
-export type Int = enum { OfNat(Nat), NegSucc(Nat) }
+export type Int = OfNat | NegSucc
+
+export type Nil = {}
+
+export type Cons<T> = { export head: T, export tail: List<T> }
 
 /// A list: empty, or a head before a list.
-export type List<T> = enum { Nil, Cons(T, List<T>) }
+export type List<T> = Nil | Cons<T>
 
 /// The elements of `xs`, then those of `ys`.
 export fn append<T>(xs: List<T>, ys: List<T>) -> List<T> {

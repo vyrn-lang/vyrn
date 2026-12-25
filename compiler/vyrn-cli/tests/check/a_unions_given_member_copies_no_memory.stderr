@@ -1,0 +1,1 @@
+a_unions_given_member_copies_no_memory.vyrn:17:1: `impl Run for Device` writes no member, so each call would go to the type `Device` holds, and `Named` owns memory in `name`, which a call of `run` would copy; write the members

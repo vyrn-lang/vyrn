@@ -10,7 +10,7 @@
 /// from an absent one.
 import { StoreFile } from "../shared/wire/paste"
 import { createDir } from "std/fs"
-import { loadFile, writeAtomic } from "std/storage"
+import { loadFile, writeAtomic, Missing, Corrupt, Loaded } from "std/storage"
 
 /// The store file, relative to the process cwd (examples/bin/ under vyrn dev).
 let dir = "data"

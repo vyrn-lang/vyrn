@@ -1,6 +1,6 @@
 // Reading a `Json` in place through projections.
 
-import { Json, JsonField } from "std/json"
+import { Json, JsonField, JNull, JStr, JArr, JObj } from "std/json"
 import { elemAt, fieldAt } from "std/jsondec"
 import { print } from "std/io"
 

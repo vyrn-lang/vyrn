@@ -4,16 +4,20 @@ import { print } from "std/io"
 
 type Histogram = { name: String, counts: SmallArray<Int64, 4> }
 
-type Bucket = enum {
-    Empty,
-    Filled(SmallArray<Int64, 3>) }
+type Empty = {}
+
+type Filled = { value: SmallArray<Int64, 3> }
+
+type Bucket = Empty | Filled
 
 type Point = { x: Int64, y: Int64 }
 type Swapped = { y: Int64, x: Int64 }
 type Named = { name: String, n: Int64 }
-type Slot = enum {
-    Free,
-    Held(String) }
+type Free = {}
+
+type Held = { value: String }
+
+type Slot = Free | Held
 
 fn firstPoint(ps: SmallArray<Swapped, 3>) -> String {
     return "\{ps[0].x} \{ps[0].y}"
@@ -79,7 +83,7 @@ fn main() -> Int64 {
     print(h.counts[1]) // 8
     print(h.counts.length) // 2
 
-    let bucket = Filled([5, 6, 7])
+    let bucket: Bucket = Filled([5, 6, 7])
     let bsum = match bucket {
         Empty => 0,
         Filled(vals) => vals[0] + vals[2],

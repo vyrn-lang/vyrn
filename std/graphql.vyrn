@@ -35,7 +35,7 @@
 /// a `null` propagates.
 
 import { importBlock, procImports } from "std/imports"
-import { Json, JsonField, copyJson, copyJsonArray, emit } from "std/json"
+import { Json, JsonField, copyJson, copyJsonArray, emit, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
 import { parseJson } from "std/jsonread"
 import { syntax } from "std/syntax"
 import { catalogue } from "std/i18n"
@@ -46,7 +46,7 @@ import * as say from catalogue("./graphql.errors")
 // The executor encodes with `toJson`, so it applies `std/rpc`'s serializability rule.
 import { validateContract } from "std/rpc"
 import { Response } from "std/message"
-import { reportHere, Severity } from "std/diag"
+import { reportHere, Severity, Error } from "std/diag"
 import { assert, assertEq } from "std/assert"
 
 /// The bytes `ba[s..e)` as a String.
@@ -1378,7 +1378,7 @@ export gen fn graphqlServer(contract: String) -> Code {
 gen fn gqlServerModule(m: ModuleCode, contract: String) -> Code {
     return importBlock(m.iface, contract, procImports(m.iface, false)) + vyrn"""
 
-        import { Json, JsonField } from "std/json"
+        import { Json, JsonField, JNull, JBool } from "std/json"
         import { parseJson } from "std/jsonread"
         import { Request, Response } from "std/message"
         import { gqlAnswer, gqlRootType, gqlArgOf, gqlNoArgs, gqlArgError } from "std/graphql"

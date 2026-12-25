@@ -1,6 +1,6 @@
 // The sum of the first n odd numbers is n squared, for every n at once.
 // The theorem and the function it speaks of emit no code.
-import { Nat } from "std/logic"
+import { Nat, Zero, Succ } from "std/logic"
 
 fn oddSum(n: Nat) -> Nat {
     return match n {

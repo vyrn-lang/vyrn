@@ -1,0 +1,21 @@
+type Fast = { id: Int64 }
+type Slow = { steps: Int64 }
+type Device = Fast | Slow
+protocol Same {
+    fn same(self, other: Self) -> Bool
+}
+impl Same for Fast {
+    fn same(self, other: Fast) -> Bool {
+        return self.id == other.id
+    }
+}
+impl Same for Slow {
+    fn same(self, other: Slow) -> Bool {
+        return self.steps == other.steps
+    }
+}
+impl Same for Device {}
+
+fn main() -> Int64 {
+    return 0
+}

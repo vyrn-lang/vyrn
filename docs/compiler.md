@@ -391,9 +391,10 @@ The kernel knows no surface syntax. It judges core bodies.
   rules.
 - Effect (`vyrn_lower::effects`). A body's effect set is the join of its own
   atoms and its callees' sets, taken to a fixpoint by `fixpoint::solve`,
-  callees first. The lattice is `vyrn_frontend::effects::Effect`, eighteen
+  callees first. The lattice is `vyrn_frontend::effects::Effect`, nineteen
   effects: `alloc`, the I/O effects, `extern`, `serve`, module state, `trap`,
-  generation-only, `waits` and `net`. An atom of `net` or `serve` also waits
+  generation-only, `waits`, `net` and `unbounded`, which no atom has: a loop
+  that may not end (`verdict::unbounded_loop`) or a cycle of calls gives it. An atom of `net` or `serve` also waits
   (`Effect::set`). The floor asks it what an artifact reaches
   (`effects::reaches`), and the kernel asks it which globals a call may
   write (`effects::writes_state`), because such a call ends every borrow of
@@ -908,13 +909,45 @@ module uses such an integer.
 A module that computes with `Float32` asks for `DenormPreserve`,
 `RoundingModeRTE` and `SignedZeroInfNanPreserve`, and forbids contraction. A
 driver need not offer all three: NVIDIA's 610.88 lacks the first. So a host
-passes the module through `spirv::for_device`, which removes what the device
-lacks, or refuses the device where `--strict-float` marked the module. A
+passes the module through `vyrn_gpu_adapt` (`gpu.c`), which refuses such a
+device, or removes what it lacks where `--native-float` marked the module. A
 program that computes no `Float32` asks for nothing.
+
+### A kernel called from a program
+
+`fill(n, f)` on a `std/gpu` device calls the intrinsic `runLanes(n, f)`, or
+`runFloatLanes` where the device may compute `Float32`, and each `f` gives an
+instance of its own. The emitter writes that function as a module of
+one kernel into the data segment (`spirv::called`). The captures come before the
+lane, as a lambda's lifted function takes them. The program calls the import
+`vyrn_gpu.hostLanes(code, size, spans, count, groups)` with the address and the
+length of each binding. The host answers 1 where a device ran it. On 0 the
+intrinsic answers an empty array. `Gpu.open()` and `FloatGpu.open()` run a kernel
+of one lane and answer `None` on it, so a program knows before its first fill.
+
+A kernel holds the checks no pass proved: an index, a divisor, a shift, a
+`where` clause and a `panic`. A lane that fails one leaves every function it is
+in, writes no result and sets the last slot. The intrinsic then answers an empty
+array too, and `fill` runs the lanes in order on the CPU, so the first that fails
+prints its message there. Where none fails, the device was lost, and `fill`
+panics with that. What is left is refused by `spirv::called`: a value that is no
+integer, `Bool`, `Float32` or `read` array of one, a `Float32` in `runLanes`, and
+an operation a GPU rounds in its own way. Only the emitter knows which function a call hands on, so
+`vyrn check` emits a program with a `main` that uses `std/gpu`. A library with
+none and the editor show no such refusal.
+
+One host runs them, `vyrn-codegen/src/gpu.c`: `vyrn` links it for `vyrn run`,
+and a native build compiles it into a program that calls a kernel
+(`nativec::Uses`). It opens the machine's Vulkan loader at run time, so neither
+needs a Vulkan SDK or a GPU. A device it cannot use, a module it may not run
+there and a failure at any step are each an answer of 0. It keeps up to 64
+kernels ready, by their bytes. A worker of `std/par`, a generator and the
+browser shim answer 0.
 
 `vyrn-cli/tests/spirv.rs` runs each kernel of
 `tests/spirv/kernels.vyrn` on every Vulkan device of the machine and compares
-each result with `vyrn run`; CI runs it on Mesa's `lavapipe`
+each result with `vyrn run`, and runs the programs of `tests/gpu` with a GPU and
+without, under `vyrn run` and as native programs; CI runs it on Mesa's `lavapipe`
 (`scripts/ci/spirv.sh`).
 
 ## Where the module runs

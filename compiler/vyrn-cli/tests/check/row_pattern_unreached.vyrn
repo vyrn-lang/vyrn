@@ -1,4 +1,10 @@
-type Color = enum { Red, Green, Blue }
+type Red = {}
+
+type Green = {}
+
+type Blue = {}
+
+type Color = Red | Green | Blue
 fn f(o: Option<Color>) -> Int64 {
     return match o { Some(Red) => 1, Some(_) => 2, None => 3 }
 }

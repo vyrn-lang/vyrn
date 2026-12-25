@@ -1,6 +1,6 @@
 // Two values of one constructor differ where a field does, at any depth, so
 // `simp` proves them unequal and closes a goal whose hypothesis equates them.
-import { Nat, Int, List } from "std/logic"
+import { Nat, Int, List, OfNat, Cons } from "std/logic"
 import { Ordered } from "std/arith"
 
 fn same(a: Int, b: Int) -> Prop {

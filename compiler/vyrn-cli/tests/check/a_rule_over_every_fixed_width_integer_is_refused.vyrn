@@ -1,4 +1,4 @@
-import { Nat, List } from "std/logic"
+import { Nat, List, Zero, Succ, Nil, Cons } from "std/logic"
 import { Ordered } from "std/arith"
 
 /// No `UInt8` is above 255, and a value of its model is.

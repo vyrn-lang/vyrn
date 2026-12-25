@@ -1,4 +1,10 @@
-type P = enum { A(Int64), B(Int64, Int64), Z }
+type A = { value: Int64 }
+
+type B = { low: Int64, high: Int64 }
+
+type Z = {}
+
+type P = A | B | Z
 fn f(p: P) -> Int64 {
     return match p { A(x) | B(x, y) => x, Z => 0 }
 }

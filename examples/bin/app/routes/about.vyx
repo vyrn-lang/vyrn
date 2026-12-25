@@ -2,7 +2,7 @@
 // GET /about — static prose plus a live CLDR-plural demo (en + uk). The shell
 // (header/nav/stylesheets) now lives in routes/layout.vyx; this is just the body.
 import { i18n } from "std/i18n"
-import { tBinCount, setLocale, locale, Locale } from i18n("../../strings")
+import { tBinCount, setLocale, locale, Locale, En, Uk } from i18n("../../strings")
 
 type PluralRow = { loc: String, n: Int64, msg: String }
 

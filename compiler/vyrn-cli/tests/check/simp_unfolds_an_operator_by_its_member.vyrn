@@ -1,6 +1,6 @@
 // A tactic names the definition an operator reads by its type's member:
 // `simp(Nat.add)` unfolds `+` on `Nat`, as Lean's `simp` unfolds `Nat.add`.
-import { Nat } from "std/logic"
+import { Nat, Zero, Succ } from "std/logic"
 
 theorem zeroAdd(n: Nat) where Zero + n == n {
     induction n {

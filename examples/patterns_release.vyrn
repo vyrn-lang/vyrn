@@ -2,8 +2,20 @@
 // `match` takes, and the boxes around them. The leak check runs over it.
 import { print } from "std/io"
 
-type S = enum { M(String), N(Option<String>), Z }
-type W = enum { Two(S, S), One(S), Zero }
+type M = { value: String }
+
+type N = { value: Option<String> }
+
+type Z = {}
+
+type S = M | N | Z
+type Two = { first: S, second: S }
+
+type One = { value: S }
+
+type Zero = {}
+
+type W = Two | One | Zero
 
 fn made(i: Int64) -> S {
     if i == 0 { return M("m\{i}") }

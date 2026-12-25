@@ -22,8 +22,14 @@ import { urlDecode } from "std/codecs"
 import { Request, Response } from "std/message"
 import { assert, assertEq } from "std/assert"
 
+export type FileText = { export value: String }
+
+export type FileBytes = { export value: Array<UInt8> }
+
+export type FileCopy = { export value: String }
+
 /// What a file holds: the text, the bytes, or the bytes of the file at a path.
-export type FileBody = enum { FileText(String), FileBytes(Array<UInt8>), FileCopy(String) }
+export type FileBody = FileText | FileBytes | FileCopy
 
 /// A file of the site that is no page.
 export type StaticFile = { export name: String, export body: FileBody }

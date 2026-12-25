@@ -1,4 +1,8 @@
-type R = enum { Good(Int64), Bad }
+type Good = { value: Int64 }
+
+type Bad = {}
+
+type R = Good | Bad
 impl Fallible for R {
     fn isSuccess(self) -> Bool { return match self { Good(_) => true, Bad => false } }
     fn success(self) -> Int64 { return match self { Good(v) => v, Bad => 0 } }

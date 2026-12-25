@@ -1,7 +1,7 @@
 // A theorem over `T: Sum` reads the members and the laws `Sum` states, by
 // `T.name`, as it reads its hypotheses. A type that proves the laws gets the
 // theorem: std's `Nat` and the program's own `Flag` alike.
-import { List, Nat } from "std/logic"
+import { List, Nat, Zero, Succ, Nil, Cons } from "std/logic"
 
 protocol Sum: Add {
     fn none(self) -> Self
@@ -78,7 +78,11 @@ impl Sum for Nat {
     }
 }
 
-type Flag = enum { Up, Down }
+type Up = {}
+
+type Down = {}
+
+type Flag = Up | Down
 
 impl Add for Flag {
     fn add(self, other: Flag) -> Flag {
