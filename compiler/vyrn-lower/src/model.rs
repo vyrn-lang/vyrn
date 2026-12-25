@@ -5575,12 +5575,14 @@ impl Arrays<'_> {
     /// What row `s` lets the model assume of the record invariants after it
     /// runs: a record a call answers, or one read from an element, a key or
     /// module state, holds its type's, and so does a record name a call
-    /// modifies, which the callee shows at its return.
+    /// modifies, or the record in its field, which the callee shows at its
+    /// return.
     fn assumed(&mut self, s: &St) -> Vec<Stmt> {
         if self.contract.is_none() {
             return Vec::new();
         }
         let mut names = Vec::new();
+        let mut parts = Vec::new();
         match s {
             St::Let(n, Rhs::Call { .. }) => names.push(*n),
             St::Let(n, Rhs::Read(p) | Rhs::Take(p)) if Self::held_elsewhere(p) => names.push(*n),
@@ -5593,16 +5595,26 @@ impl Arrays<'_> {
         } = s
         {
             for (a, cap) in args {
-                if let (
-                    Arg::Place(Place::Name(m)) | Arg::Val(Val::Name(m)),
-                    vyrn_frontend::ast::Capability::Modify,
-                ) = (a, cap)
-                {
-                    names.push(*m);
+                if *cap != vyrn_frontend::ast::Capability::Modify {
+                    continue;
+                }
+                match a {
+                    Arg::Place(Place::Name(m)) | Arg::Val(Val::Name(m)) => names.push(*m),
+                    Arg::Place(p) => parts.extend(p.root().zip(field_path(p))),
+                    Arg::Val(_) => {}
                 }
             }
         }
         let mut out = self.arrives(&names);
+        let of = self.contract.map(|c| c.contracts);
+        for (n, part) in parts {
+            let ps: Vec<Poly> = (self.invariants(of, n.index(), &part).into_iter())
+                .flatten()
+                .collect();
+            if !ps.is_empty() {
+                out.push(self.given(ps));
+            }
+        }
         out.extend(self.post_assumed(s));
         out
     }

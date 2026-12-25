@@ -1402,6 +1402,63 @@ fn a_write_of_a_record_may_change_each_length_in_it() {
     }
 }
 
+/// A record in a field of another, which a call modifies there.
+const INNER: &str = "type Prog = { op: Array<Int64>, a: Array<Int64>, start: Int64 }
+
+type Scan = { next: Array<Int64>, accepts: Array<Bool>, gen: Int64, at: Int64 }
+
+type Search = { fwd: Scan, rev: Scan }
+
+fn add(re: Prog, list: modify Array<Int64>, sc: modify Scan, pc: Int64) {
+    if pc >= 0 && pc < re.op.length {
+        list.push(re.a[pc])
+        sc.next.push(pc)
+        sc.accepts.push(true)
+    }
+}
+
+fn look(re: Prog, from: Int64, se: modify Search) -> Int64 {
+    let mut list: Array<Int64> = []
+    add(re, list, se.fwd, re.start)
+    CALL
+    return list.length
+}
+
+fn count(sc: Scan) -> Int64 {
+    let mut n = 0
+    let mut i = 0
+    while i < sc.next.length {
+        if sc.accepts[i] {
+            n = n + 1
+        }
+        i = i + 1
+    }
+    return n
+}
+
+fn main() -> Int64 {
+    let mut se = Search { fwd: Scan { next: [], accepts: [], gen: 0, at: 0 }, rev: Scan { next: [], accepts: [], gen: 0, at: 0 } }
+    let re = Prog { op: [1, 2], a: [3, 4], start: 0 }
+    return look(re, 1, se) + count(se.fwd)
+}
+";
+
+/// A call that modifies the record in a field shows that record's facts, and
+/// the caller's own write into it shows them or loses them.
+#[test]
+fn a_call_that_modifies_a_record_in_a_field_leaves_its_facts() {
+    let of = |row: &str| INNER.replace("CALL", row);
+    let whole = |src: &str| {
+        let (program, world) = checked(src, "inner.vyrn");
+        let v = (vyrn_lower::verdict::table(&program, &world).into_iter())
+            .find(|v| program.functions[v.id.index()].name == "count")
+            .expect("the function has a verdict");
+        world.whole(v.id).is_some()
+    };
+    assert!(whole(&of("add(re, list, se.rev, 1)")));
+    assert!(!whole(&of("se.fwd.next = [1]")));
+}
+
 /// A record with a map beside its arrays.
 const KEYED: &str =
     "type Index = { ids: Map<String, Int64>, words: Array<Int64>, marks: Array<Bool> }
