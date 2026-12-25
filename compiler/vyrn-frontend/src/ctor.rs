@@ -401,6 +401,10 @@ pub fn name_unions(program: &mut Program) {
         .filter(|d| d.predicate.is_none())
     {
         let Type::Union(ms) = &d.base else { continue };
+        // A union of records stays one: its members are its cases.
+        if crate::types::cases(&d.base, &types).is_some() {
+            continue;
+        }
         match canonical(ms) {
             Some(Type::Union(ms)) if ms.len() > 1 => {
                 let u = number(union_decl(d.name.clone(), ms, &types));
@@ -413,8 +417,8 @@ pub fn name_unions(program: &mut Program) {
     }
     let mut made: Vec<TypeDecl> = Vec::new();
     each_written_type(program, &mut |t, _| {
-        let Some(u) = (match t {
-            Type::Union(ms) => canonical(ms),
+        let Some(u) = (match &*t {
+            Type::Union(ms) if crate::types::cases(t, &types).is_none() => canonical(ms),
             _ => None,
         }) else {
             return;
@@ -696,10 +700,16 @@ fn derive_members(program: &mut Program) {
         let Some(td) = program.type_decls.iter().find(|d| d.name == *key) else {
             continue;
         };
+        let types = matches!(td.base, Type::Union(_)).then(|| crate::types::decl_map(program));
+        let sum = types.as_ref().and_then(|types| {
+            let ms = crate::types::written_cases(&td.base, types)?;
+            Some(crate::types::sum_of_cases(&ms, types))
+        });
+        let base = sum.as_ref().unwrap_or(&td.base);
         let members: Option<Vec<Function>> = (decl.methods.iter())
             .map(|sig| {
                 let d = derives.iter().find(|d| d.member == sig.name)?;
-                derived_member(imp, &decl.assoc, sig, d, td)
+                derived_member(imp, &decl.assoc, sig, d, &td.name, base)
             })
             .collect();
         let Some(members) = members else { continue };
@@ -737,13 +747,14 @@ fn derive_members(program: &mut Program) {
     }
 }
 
-/// The member `sig` of `imp` that `d` derives over the type `td` declares.
+/// The member `sig` of `imp` that `d` derives over the type `name` of `base`.
 fn derived_member(
     imp: &ImplBlock,
     assoc: &[(String, Option<Type>)],
     sig: &crate::ast::MethodSig,
     d: &crate::ast::Derive,
-    td: &TypeDecl,
+    name: &str,
+    base: &Type,
 ) -> Option<Function> {
     let recv = sig.recv.as_ref()?;
     let line = imp.line;
@@ -873,9 +884,9 @@ fn derived_member(
     };
     let this = || Expr::var("self", line);
     let that = |o: &str| Expr::var(o, line);
-    let body = match &td.base {
+    let body = match base {
         Type::Record(fields) => fold(
-            &td.name,
+            name,
             0,
             (fields.iter())
                 .map(|f| {

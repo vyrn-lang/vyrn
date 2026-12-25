@@ -5541,23 +5541,85 @@ impl<'p> Fn_<'_, 'p> {
                 b.slot(off);
                 Ok(())
             }
-            // Two shapes of one sum. The tag is at offset 0 and the slots follow,
-            // so the shared bytes are a prefix: zero the destination, then copy the prefix.
-            layout::Rung::Reshape => {
+            // The tag, then each stored field's payload words. A field wider than its
+            // words is read where the record holds it: the view frees no box.
+            layout::Rung::Case => {
                 let src = self.scratch(b, ValType::I32, 0);
                 b.ins(&Instruction::LocalSet(src));
-                let Repr::Agg(dl) = self.cx.repr(to, line)? else {
-                    return internal("a sum that is not an aggregate", line);
-                };
+                let (tag, off, dl) = self.zeroed_sum(b, from, to, rung, line)?;
                 let sl = self.cx.layout(from, line)?;
-                let off = b.alloc(dl.size, dl.align);
+                let all = self.cx.fields(from).unwrap_or_default();
                 b.slot(off);
-                b.ins(&Instruction::I32Const(0));
-                b.ins(&Instruction::I32Const(dl.size as i32));
-                b.ins(&Instruction::MemoryFill(0));
+                b.ins(&Instruction::I64Const(tag as i64));
+                b.ins(&Instruction::I64Store(at(0)));
+                let stored = ftypes::case_fields(from, &self.cx.types);
+                let payload: Vec<Type> = stored.iter().map(|f| f.ty.clone()).collect();
+                for (i, f) in stored.iter().enumerate() {
+                    let j = all.iter().position(|g| g.name == f.name);
+                    let held = sl.fields[j.ok_or_else(|| crate::plan_disagrees(from, to, rung))?];
+                    b.slot(off + dl.fields[self.cx.payload_slot(&payload, i)]);
+                    b.ins(&Instruction::LocalGet(src));
+                    let word = self.word2(&f.ty)?;
+                    if matches!(word, Word::Inline2 | Word::Boxed) {
+                        b.ins(&Instruction::I32Const(held as i32));
+                        b.ins(&Instruction::I32Add);
+                    }
+                    match word {
+                        Word::Direct => {
+                            b.ins(&self.cx.load(&f.ty, held));
+                        }
+                        Word::Ext(_) => {
+                            b.ins(&self.cx.load(&f.ty, held));
+                            b.ins(&Instruction::I64ExtendI32U);
+                        }
+                        Word::Float(v) => {
+                            b.ins(&self.cx.load(&f.ty, held));
+                            float_into_word(b, v);
+                        }
+                        Word::Inline2 => {
+                            b.copy(16);
+                            continue;
+                        }
+                        Word::Boxed => {
+                            b.ins(&Instruction::I64ExtendI32U);
+                        }
+                        Word::Void => {
+                            b.ins(&Instruction::Drop);
+                            b.ins(&Instruction::I64Const(0));
+                        }
+                    }
+                    b.ins(&Instruction::I64Store(at(0)));
+                }
+                b.slot(off);
+                Ok(())
+            }
+            // The tag is at offset 0 and the slots follow, so the shared bytes are a
+            // prefix: zero the destination, copy the prefix, then renumber the tag.
+            layout::Rung::Reshape | layout::Rung::Retag => {
+                let src = self.scratch(b, ValType::I32, 0);
+                b.ins(&Instruction::LocalSet(src));
+                let (_, off, dl) = self.zeroed_sum(b, from, to, rung, line)?;
+                let sl = self.cx.layout(from, line)?;
                 b.slot(off);
                 b.ins(&Instruction::LocalGet(src));
                 b.copy(dl.size.min(sl.size));
+                if rung == layout::Rung::Retag {
+                    let (had, has) = (self.cx.sum_vs(from), self.cx.sum_vs(to));
+                    let (had, has) = (had.unwrap_or_default(), has.unwrap_or_default());
+                    b.slot(off);
+                    b.ins(&Instruction::I64Const(0));
+                    for (i, v) in had.iter().enumerate() {
+                        let tag = has.iter().position(|w| w.name == v.name);
+                        let tag = tag.ok_or_else(|| crate::plan_disagrees(from, to, rung))?;
+                        b.ins(&Instruction::I64Const(tag as i64));
+                        b.ins(&Instruction::LocalGet(src));
+                        b.ins(&Instruction::I64Load(at(0)));
+                        b.ins(&Instruction::I64Const(i as i64));
+                        b.ins(&Instruction::I64Ne);
+                        b.ins(&Instruction::Select);
+                    }
+                    b.ins(&Instruction::I64Store(at(0)));
+                }
                 b.slot(off);
                 Ok(())
             }
@@ -5565,6 +5627,31 @@ impl<'p> Fn_<'_, 'p> {
                 unsupported(&format!("a conversion from `{from}` to `{to}`"), line)
             }
         }
+    }
+
+    /// A frame slot of zeros for the sum `to`, its offset and layout, with the
+    /// tag of the case `from` names, 0 where `from` is no record.
+    fn zeroed_sum(
+        &mut self,
+        b: &mut Frame,
+        from: &Type,
+        to: &Type,
+        rung: layout::Rung,
+        line: usize,
+    ) -> Result<(usize, u32, std::sync::Arc<Layout>), String> {
+        let tag = match (rung, ftypes::decl_name(from)) {
+            (layout::Rung::Case, Some(n)) => (self.cx.sum_vs(to))
+                .and_then(|vs| vs.iter().position(|v| v.name == n))
+                .ok_or_else(|| crate::plan_disagrees(from, to, rung))?,
+            _ => 0,
+        };
+        let dl = self.cx.layout(to, line)?;
+        let off = b.alloc(dl.size, dl.align);
+        b.slot(off);
+        b.ins(&Instruction::I32Const(0));
+        b.ins(&Instruction::I32Const(dl.size as i32));
+        b.ins(&Instruction::MemoryFill(0));
+        Ok((tag, off, dl))
     }
 
     /// Checks the value on the stack against `decl`'s `where` predicate by calling the type's

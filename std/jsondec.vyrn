@@ -274,6 +274,40 @@ export fn skipMember(p: modify JsonReader, keys: modify JsonKeySet, key: String)
     }
 }
 
+/// The value of the member `key` of the object at the cursor, a string's text or
+/// the number or keyword as written, and `""` where it has none. The cursor
+/// stays, and a document refused on the way is refused again by the decode.
+export fn tagAt(p: modify JsonReader, key: String) -> String {
+    let at = p.pos
+    let depth = p.depth
+    let mut tag = ""
+    if jr.enterJsonObject(p) {
+        while true {
+            let found = jr.readJsonKey(p) == key
+            jr.readJsonColon(p)
+            if found {
+                let k = jr.jsonKindAt(p)
+                if k == '"' {
+                    tag = jr.readJsonString(p)
+                } else if k == 't' {
+                    tag = jr.readJsonKeyword(p).toString()
+                } else if k == '0' {
+                    tag = jr.readJsonNumber(p)
+                }
+                break
+            }
+            jr.skipJsonValue(p)
+            if jr.nextJsonMember(p) == false {
+                break
+            }
+        }
+    }
+    p.pos = at
+    p.depth = depth
+    p.err = ""
+    return tag
+}
+
 /// Moves `iss[base..]` out, in order: a record puts its members' Issues back
 /// in declaration order with `putIssues`.
 export fn takeIssues(iss: modify Array<Issue>, base: Int64) -> Array<Issue> {
@@ -523,7 +557,7 @@ gen fn jsonDecoderBody(t: TypeArg, i: Int64) -> Code {
     // Decode the base, then run the declaration's predicate, or a union's
     // members' predicates until one holds. The push into `Array<T>` is the
     // construction, and it holds for a record base too.
-    if n.kind == "where" || n.kind == "union" {
+    if n.kind == "where" || n.kind == "union" || n.kind == "literal" {
         let mut holds = vyrn""
         let mut binds = vyrn"b"
         let mut first = true
@@ -532,6 +566,8 @@ gen fn jsonDecoderBody(t: TypeArg, i: Int64) -> Code {
             if n.kind == "union" {
                 let or = if first { vyrn"" } else { vyrn" || " }
                 holds = holds + or + vyrn"VyrnWp_\{name(m.name)}(b)"
+            } else if n.kind == "literal" {
+                // Its member is the value, which the rule reads whole.
             } else if first {
                 binds = vyrn"b.\{name(m.name)}"
             } else {
@@ -539,7 +575,7 @@ gen fn jsonDecoderBody(t: TypeArg, i: Int64) -> Code {
             }
             first = false
         }
-        if n.kind == "where" {
+        if n.kind != "union" {
             holds = vyrn"VyrnWp_\{name(n.name)}(\{binds})"
         }
         return vyrn"""
@@ -644,7 +680,10 @@ gen fn jsonDecoderBody(t: TypeArg, i: Int64) -> Code {
             return out
             """
     }
-    if n.kind == "enum" {
+    if n.kind == "cases" && n.predicate != "" {
+        return jsonTaggedBody(t, i)
+    }
+    if n.kind == "enum" || n.kind == "cases" {
         return vyrn"""
             let mut out: Array<\{ty}> = []
             \{jsonVariantsBody(t, i)}
@@ -795,6 +834,54 @@ gen fn jsonRecordBody(t: TypeArg, n: TypeNode) -> Code {
         """
 }
 
+/// A union of records a field of their own tells apart: the field is read ahead,
+/// and the object decodes as the record it names.
+gen fn jsonTaggedBody(t: TypeArg, i: Int64) -> Code {
+    let n = t.nodes[i].shape
+    let mut expected = ""
+    let mut arms: Array<Code> = []
+    for m in n.members {
+        let value = jsonTagValue(t, m.args[0], n.predicate)
+        expected = expected + (if expected == "" { "one of `" } else { ", `" }) + value + "`"
+        let read = vyrn"""
+            for x in \{jsonDecoder(t, m.args[0])}(p, path, seg, idx, iss) {
+                out.push(x)
+            }
+            """
+        arms.push(arm(vyrn"tag == \{value}", read))
+    }
+    let other = vyrn"""
+        let at = VyrnRd_fieldPath(VyrnRd_pathAt(path, seg, idx), \{n.predicate})
+        if tag == "" {
+            VyrnRd_pushMissing(iss, at, \{n.predicate})
+        } else {
+            VyrnRd_pushType(iss, at, \{expected}, "`" + tag + "`")
+        }
+        VyrnRd_skipValue(p)
+        """
+    return vyrn"""
+        let mut out: Array<\{t.nodes[i].code}> = []
+        \{expectLine(vyrn"'{'", "object")}
+        let tag = VyrnRd_tagAt(p, \{n.predicate})
+        \{ifChainOr(arms, other)}
+        return out
+        """
+}
+
+/// The text of the one value the field `tag` of the record `i` has.
+gen fn jsonTagValue(t: TypeArg, i: Int64, tag: String) -> String {
+    let n = t.nodes[i].shape
+    if n.kind == "where" {
+        return jsonTagValue(t, n.args[0], tag)
+    }
+    for m in n.members {
+        if m.name == tag {
+            return t.nodes[m.args[0]].shape.members[0].name.copy()
+        }
+    }
+    return ""
+}
+
 /// A sum in wire form: a bare string is a nullary variant, and a one-key
 /// object `{"Tag":..}` a payload variant, a tuple payload as an array. Any
 /// other form is a `json.type` issue that names every variant. A payload's
@@ -808,11 +895,12 @@ gen fn jsonVariantsBody(t: TypeArg, i: Int64) -> Code {
     let mut arms: Array<Code> = []
     for m in n.members {
         expected = expected + (if expected == "" { "one of `" } else { ", `" }) + m.name + "`"
-        if m.args.length == 0 {
+        if jsonBare(t, m) {
             nullary = true
+            let bare = if m.args.length == 0 { vyrn"\{name(m.name)}" } else { vyrn"\{name(m.name)} {}" }
             tags = tags + vyrn"""
                 if tag == \{m.name} {
-                    out.push(\{name(m.name)})
+                    out.push(\{bare})
                     return out
                 }
 
@@ -820,7 +908,7 @@ gen fn jsonVariantsBody(t: TypeArg, i: Int64) -> Code {
         } else {
             let payload = vyrn"""
                 hit = true
-                \{jsonPayloadArm(t, m)}
+                \{jsonPayloadArm(t, m, n.kind == "cases")}
                 """
             arms.push(arm(vyrn"key == \{m.name}", payload))
         }
@@ -877,16 +965,28 @@ gen fn jsonVariantsBody(t: TypeArg, i: Int64) -> Code {
         """
 }
 
+/// Whether a sum's member is written as its name alone: it carries nothing, or
+/// a record with no field.
+gen fn jsonBare(t: TypeArg, m: TypeMember) -> Bool {
+    if m.args.length != 1 {
+        return m.args.length == 0
+    }
+    let n = t.nodes[m.args[0]].shape
+    return n.kind == "record" && n.members.length == 0 && m.name == n.spelling
+}
+
 /// One payload variant's arm, decoding at `path.Tag` and a tuple's members at
-/// `path.Tag[i]`, with Issues into `late`. A tuple's arity is checked once the
+/// `path.Tag[i]`, with Issues into `late`. The record a `union` names is the
+/// member itself. A tuple's arity is checked once the
 /// array is read; its members' Issues count only when the arity holds, so they
 /// wait in `el`.
-gen fn jsonPayloadArm(t: TypeArg, m: TypeMember) -> Code {
+gen fn jsonPayloadArm(t: TypeArg, m: TypeMember, union: Bool) -> Code {
     let tag = name(m.name)
     if m.args.length == 1 {
+        let made = if union { vyrn"a0" } else { vyrn"\{tag}(a0)" }
         return vyrn"""
             for a0 in \{jsonDecoder(t, m.args[0])}(p, here, \{m.name}, 0 - 1, late) {
-                got.push(\{tag}(a0))
+                got.push(\{made})
             }
             """
     }

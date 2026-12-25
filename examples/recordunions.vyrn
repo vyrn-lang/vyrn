@@ -1,0 +1,151 @@
+/// Unions of declared records: `A | B` is a value of one of them, told apart
+/// by the record's name.
+import { print } from "std/io"
+
+type Circle = { kind: "circle", r: Int64 }
+
+type Square = { kind: "square", side: Int64, label: String }
+
+type Shape = Circle | Square
+
+impl Eq for Shape {}
+
+impl Hashable for Shape {}
+
+type Nil = {}
+
+type Cons<T> = { head: T, tail: List<T> }
+
+type List<T> = Nil | Cons<T>
+
+type Point3 = { x: Int64, y: Int64, name: String }
+
+type Pin = { at: Point3, weight: Float64, on: Bool }
+
+type Small = Pin | Nil
+
+// `Alpha` sorts first, so every case of `Small` has another tag here.
+type Alpha = { z: Int64 }
+
+type Big = Small | Alpha
+
+fn area(s: Shape) -> Int64 {
+    return match s {
+        Circle(r) => 3 * r * r,
+        Square(side, _) => side * side,
+    }
+}
+
+fn words(xs: List<String>) -> String {
+    return match xs {
+        Nil => ".",
+        Cons(h, t) => h + " " + words(t),
+    }
+}
+
+fn upTo(n: Int64) -> List<String> {
+    let mut out: List<String> = Nil
+    let mut i = n
+    while i > 0 {
+        out = Cons("n\{i}", out)
+        i = i - 1
+    }
+    return out
+}
+
+fn size<T>(xs: List<T>) -> Int64 {
+    return match xs {
+        Nil => 0,
+        Cons(_, t) => 1 + size(t),
+    }
+}
+
+fn show(b: Big) -> String {
+    return match b {
+        Pin(p, w, on) => "pin \{p.name} \{p.x + p.y} \{w} \{on}",
+        Nil => "nil",
+        Alpha(z) => "alpha \{z}",
+    }
+}
+
+fn widen(s: consume Small) -> Big {
+    return s
+}
+
+protocol Named {
+    fn named(self) -> String
+}
+
+impl Named for Shape {
+    fn named(self) -> String {
+        return match self {
+            Circle(_) => "circle",
+            Square(_, l) => "square " + l,
+        }
+    }
+}
+
+fn pins(n: Int64) -> Array<Pin> {
+    let mut out: Array<Pin> = []
+    while out.length < n {
+        let i = out.length
+        out.push(Pin { at: Point3 { x: i, y: 1, name: "p\{i}" }, weight: 0.5, on: true })
+    }
+    return out
+}
+
+fn main() -> Int64 {
+    // A member is a value of the union, read or kept.
+    let c = Circle(2)
+    print("\{area(c)} \{area(Square(3, ""))} \{c.r}")
+    let mut s: Shape = c
+    s = Square(4, "tile")
+    print("\{s.named()} \{s == Square(4, "tile")} \{Circle(2) == s}")
+
+    // Branches and elements join to the declared union.
+    for on in [true, false] {
+        let xs = if on { Cons(1, Nil) } else { Nil }
+        print("\{size(xs)}")
+    }
+    for x in [Circle(1), Square(2, "wide")] {
+        print(x.named())
+    }
+    print(words(upTo(3)))
+
+    // A smaller union, and a record read or moved, is one of the larger.
+    let pin = Pin { at: Point3 { x: 1, y: 2, name: "a\{1}" }, weight: 1.5, on: false }
+    let small: Small = pin.copy()
+    print("\{show(pin)}, \{show(small)}, \{show(widen(small))}, \{show(widen(Nil))}")
+    let mut all: Array<Big> = [Alpha(7)]
+    for p in pins(2) {
+        all.push(p)
+    }
+    for b in all {
+        print(show(b))
+    }
+
+    let mut seen: Map<Shape, Int64> = [:]
+    seen[Circle(1)] = 10
+    seen[Square(1, "")] = 20
+    print("\{seen[Circle(1)] ?? 0} \{seen[Square(1, "")] ?? 0} \{seen[Circle(9)] ?? 0}")
+
+    // A field of its own tells the members apart in JSON; else the name does.
+    print(toJson(s))
+    print(toJson(upTo(1)))
+    for text in ["{\"r\":5,\"kind\":\"circle\"}", "{\"kind\":\"tri\"}", "{\"r\":5}", "{\"kind\":\"square\"}"] {
+        match fromJson<Shape>(text) {
+            Valid(v) => print("\{area(v)}"),
+            Invalid(issues) => {
+                for i in issues {
+                    print("\{i.path}: \{i.message}")
+                }
+            }
+        }
+    }
+    match fromJson<List<String>>("{\"Cons\":{\"head\":\"a\",\"tail\":\"Nil\"}}") {
+        Valid(v) => print(words(v)),
+        Invalid(_) => print("refused"),
+    }
+    print(jsonSchema<Shape>())
+    return 0
+}
