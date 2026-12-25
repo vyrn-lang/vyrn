@@ -2044,6 +2044,9 @@ pub fn written_params(ty: &Type) -> Option<Type> {
 pub trait Decls {
     fn decl(&self, name: &str) -> Option<&TypeDecl>;
 
+    /// Whether `is` holds of a declaration.
+    fn any_decl(&self, is: &dyn Fn(&TypeDecl) -> bool) -> bool;
+
     /// Notes that [`assignable`] or [`interchangeable`] took a record of type
     /// `from` where a record of type `to` is expected, by width or by an equal
     /// field set. The checker records each pair ([`record_node`]).
@@ -2054,6 +2057,10 @@ impl Decls for HashMap<String, TypeDecl> {
     fn decl(&self, name: &str) -> Option<&TypeDecl> {
         self.get(name)
     }
+
+    fn any_decl(&self, is: &dyn Fn(&TypeDecl) -> bool) -> bool {
+        self.values().any(is)
+    }
 }
 
 /// A program's declarations, read in order, for a caller that asks seldom.
@@ -2061,11 +2068,19 @@ impl Decls for Vec<TypeDecl> {
     fn decl(&self, name: &str) -> Option<&TypeDecl> {
         self.iter().find(|d| d.name == name)
     }
+
+    fn any_decl(&self, is: &dyn Fn(&TypeDecl) -> bool) -> bool {
+        self.iter().any(is)
+    }
 }
 
 impl<T: Decls + ?Sized> Decls for &T {
     fn decl(&self, name: &str) -> Option<&TypeDecl> {
         (**self).decl(name)
+    }
+
+    fn any_decl(&self, is: &dyn Fn(&TypeDecl) -> bool) -> bool {
+        (**self).any_decl(is)
     }
 
     fn coerced(&self, from: &Type, to: &Type) {
@@ -2554,6 +2569,22 @@ fn joins_cases(
     Some((width || fs.len() == ts.len()) && fs.iter().all(fits))
 }
 
+/// Whether the records `from` and `to` are two cases of a union the program
+/// declares. Each is told from the other by its name, so neither is read as the
+/// other by the fields it has: `Dot`, with none, would take any case and drop
+/// what it holds.
+fn other_case(from: &Type, to: &Type, types: &dyn Decls) -> bool {
+    let (Some(a), Some(b)) = (decl_name(from), decl_name(to)) else {
+        return false;
+    };
+    let holds = |cs: &[Type], n: &str| cs.iter().any(|c| decl_name(c) == Some(n));
+    a != b
+        && types.any_decl(&|d| {
+            matches!(d.base, Type::Union(_))
+                && cases(&d.base, types).is_some_and(|cs| holds(&cs, a) && holds(&cs, b))
+        })
+}
+
 const MAX_ASSIGNABLE_DEPTH: usize = 64;
 
 /// [`assignable`] with its descent depth, and `width` true at the top of a
@@ -2708,7 +2739,8 @@ fn assignable_d(from: &Type, to: &Type, width: bool, depth: usize, types: &dyn D
                     have.name == need.name
                         && assignable_d(&have.ty, &need.ty, false, depth + 1, types)
                 })
-            });
+            })
+            && !other_case(from, to, types);
         if fits {
             types.coerced(from, to);
         }

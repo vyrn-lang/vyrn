@@ -2404,6 +2404,10 @@ impl Decls for Checker<'_> {
         self.read(name, types.get(name).map(|(d, t)| (*d, *t)))
     }
 
+    fn any_decl(&self, is: &dyn Fn(&TypeDecl) -> bool) -> bool {
+        self.types.values().any(|(_, d)| is(d))
+    }
+
     fn coerced(&self, from: &Type, to: &Type) {
         let nodes = crate::types::record_node(from).zip(crate::types::record_node(to));
         let Some((from, to)) = nodes.filter(|(a, b)| a != b) else {
@@ -5960,12 +5964,8 @@ impl<'a> Checker<'a> {
                     } else {
                         self.expr(e, scope, (!free).then_some(&elem_ty), fn_ret)?
                     };
-                    // With no type written, the elements join as arms do.
-                    if free && !self.coercible(&t, &elem_ty) {
-                        let mut r = Some(elem_ty.clone());
-                        if let Ok(j) = self.unify_arm(&mut r, None, t.clone(), *line, "") {
-                            elem_ty = j;
-                        }
+                    if free {
+                        elem_ty = self.joined_part(elem_ty, &t, *line);
                     }
                     if !self.coercible(&t, &elem_ty) {
                         return Err(cerr!(line, ArrayElementMismatch, elem_ty, t));
@@ -6006,7 +6006,8 @@ impl<'a> Checker<'a> {
                 let key_ty = key_ty.unwrap_or(Type::string());
                 let first_val = self.expr(&entries[0].1, scope, val_expected.as_ref(), fn_ret)?;
                 // An open parameter settles nothing; the first value does.
-                let val_ty = match val_expected {
+                let free = val_expected.is_none();
+                let mut val_ty = match val_expected {
                     Some(t) if self.is_open_param(&t) => first_val.clone(),
                     other => other.unwrap_or_else(|| first_val.clone()),
                 };
@@ -6021,8 +6022,11 @@ impl<'a> Checker<'a> {
                     let vt = if i == 0 {
                         first_val.clone()
                     } else {
-                        self.expr(v, scope, Some(&val_ty), fn_ret)?
+                        self.expr(v, scope, (!free).then_some(&val_ty), fn_ret)?
                     };
+                    if free {
+                        val_ty = self.joined_part(val_ty, &vt, *line);
+                    }
                     if !self.coercible(&vt, &val_ty) {
                         return Err(cerr!(line, MapValueMismatch, val_ty, vt));
                     }
@@ -6606,6 +6610,17 @@ impl<'a> Checker<'a> {
         };
         *result = Some(joined.clone());
         Ok(joined)
+    }
+
+    /// The type of a literal's parts with one of type `t` beside those of
+    /// `parts`, where no type is written: they join as arms do, and `parts`
+    /// stands where they do not, for the caller to refuse `t`.
+    fn joined_part(&self, parts: Type, t: &Type, line: usize) -> Type {
+        if self.coercible(t, &parts) {
+            return parts;
+        }
+        let mut r = Some(parts.clone());
+        (self.unify_arm(&mut r, None, t.clone(), line, "")).unwrap_or(parts)
     }
 
     /// Whether `a` and `b` are unions of records or declared records, and not
