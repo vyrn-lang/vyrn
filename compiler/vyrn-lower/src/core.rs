@@ -6355,7 +6355,8 @@ impl<'a> Builder<'a> {
         }
         let (l, r) = (self.ty_of(lhs).ok()?, self.ty_of(rhs).ok()?);
         let (l, r) = if swap { (r, l) } else { (l, r) };
-        let (imp, f, ret) = impls.operator(role, &l, &r, self.proto.types())?;
+        let (imp, f, ret) =
+            impls.taking(role.name(), role.member(0), &l, &r, self.proto.types())?;
         let callee = imp.member(&f.name)?;
         let solved = self.impl_args(&callee, [Some(l), Some(r)], None, &[])?;
         Some(Operated {
@@ -9030,7 +9031,7 @@ impl<'a> Builder<'a> {
             .map(|(id, _)| self.program.protocol_of(id).name.as_str())
             .or(via);
         let operand = || Some(self.ty_of(args.get(1)?).ok()?.into_owned());
-        let imp = (self.program.impls).answering(&rty, name, bound, operand)?;
+        let imp = (self.program.impls).answering(&rty, name, bound, operand, self.proto.types())?;
         let f = imp.member(name)?;
         let tys = args.iter().map(|a| self.ty_of(a).ok());
         let solved = self.impl_args(&f, tys, ret, checked)?;

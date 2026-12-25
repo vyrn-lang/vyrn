@@ -780,6 +780,10 @@ rules! {
     NoImplTakes { recv, proto, name, operand }
         "no `impl {proto} for {recv}` takes {operand} \
         (needed for `.{name}(..)`)";
+    LiteralAmbiguous { recv, proto, name, first, second }
+        "an `impl {proto} for {recv}` by {first} and one by {second} both take this literal \
+        (needed for `.{name}(..)`): bind it to a name of the type you mean, \
+        `let n: {first} = ..`";
     ProjectionOnBound { name }
         "`{name}` is a projection, and a projection inlines at its \
         access site: a `<T: ..>` receiver has no body to inline, \
