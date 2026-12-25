@@ -3543,10 +3543,16 @@ std/uikit.vyrn	headOf	yes	no, its effect set is alloc
 std/uikit.vyrn	cellsOf	yes	no, its effect set is alloc
 std/uikit.vyrn	countTo	yes	no, its effect set is alloc
 std/uikit.vyrn	reached	yes	no, `value` is Option<Int64>, not an integer, Bool or a read array of one
+std/uikit.vyrn	pagesAround	yes	no, its effect set is alloc
+std/uikit.vyrn	stepsOf	yes	no, its effect set is alloc
+std/uikit.vyrn	currentStep	yes	no, its effect set is alloc
 std/uikit.vyrn	firstOf	yes	no, its effect set is alloc
 std/uikit.vyrn	initials	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
+std/uikit.vyrn	placesLine	yes	no, its effect set is alloc
 std/uikit.vyrn	where$pFieldKind	yes	no, `value` is String, not an integer, Bool or a read array of one
 std/uikit.vyrn	where$cFieldKind	no, it calls `panic`	no, its effect set is trap
+std/uikit.vyrn	where$pStepState	yes	no, `value` is String, not an integer, Bool or a read array of one
+std/uikit.vyrn	where$cStepState	no, it calls `panic`	no, its effect set is trap
 std/von.vyrn	copyVonArray	yes	no, its effect set is alloc
 std/von.vyrn	copyVonFields	yes	no, its effect set is alloc
 std/von.vyrn	copyVonEntries	yes	no, its effect set is alloc
