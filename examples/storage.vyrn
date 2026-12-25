@@ -1,10 +1,14 @@
 // Crash-safe persistence over the JSON codec.
 
-import { writeAtomic } from "std/storage"
+import { LoadResult, loadFile, loadFileOr, writeAtomic } from "std/storage"
 import { print } from "std/io"
 import { readFile, fsyncFile } from "std/fs"
 
 type Config = { version: Int64, name: String }
+
+fn config(text: String) -> Validation<Config> {
+    return fromJson<Config>(text)
+}
 
 fn describe(r: LoadResult<Config>) -> String {
     return match r {
@@ -17,24 +21,24 @@ fn describe(r: LoadResult<Config>) -> String {
 fn main() -> Int64 {
     let cfg = Config { version: 2, name: "vyrn" }
 
-    print(match save("data/config.store.json", cfg) {
+    print(match writeAtomic("data/config.store.json", toJson(cfg)) {
         Ok(done) => "saved: \{done}",
         Err(e) => "error: \{e}",
     })
 
-    print("present: \{describe(load(Config, "data/config.store.json"))}")
-    print("absent:  \{describe(load(Config, "data/missing.store.json"))}")
+    print("present: \{describe(loadFile("data/config.store.json", config))}")
+    print("absent:  \{describe(loadFile("data/missing.store.json", config))}")
 
     let wrote = match writeAtomic("data/broken.store.json", "{ not json ]") {
         Ok(done) => "wrote broken: \{done}",
         Err(e) => "error: \{e}",
     }
     print(wrote)
-    print("broken:  \{describe(load(Config, "data/broken.store.json"))}")
+    print("broken:  \{describe(loadFile<Config>("data/broken.store.json", s -> fromJson<Config>(s)))}")
 
     let fallback = Config { version: 0, name: "default" }
-    let picked = loadOr(Config, "data/missing.store.json", fallback)
-    print("loadOr missing -> v\{picked.version} \{picked.name}")
+    let picked = loadFileOr("data/missing.store.json", config, fallback)
+    print("loadFileOr missing -> v\{picked.version} \{picked.name}")
 
     let raw = match writeAtomic("data/raw.store.json", "hello atomic") {
         Ok(done) => "wrote raw: \{done}",

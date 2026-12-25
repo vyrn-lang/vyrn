@@ -606,6 +606,9 @@ rules! {
     VariantNotImported { vname, ty, module }
         "`{vname}` is a variant of `{ty}`, which this module does not import: \
         add `import {{ {ty} }} from \"{module}\"`";
+    MemberOfAnotherModule { vname, sty, module }
+        "the `{vname}` this module names is not the one {sty} holds, which \"{module}\" \
+        declares: name that one, `import {{ {vname} as .. }} from \"{module}\"`";
     PatternUnbound { name }
         "each side of `|` binds the same names: this one does not bind `{name}`, or the \
         first does not";
@@ -1082,9 +1085,6 @@ rules! {
         fix "take `{param}: String` and store `{param}.copy()`";
     GoneModule { name, module }
         "`{name}` is `{module}`'s: add `import {{ {name} }} from \"{module}\"`";
-    GoneDesugared { name, module, sugar }
-        "`{name}` is `{module}`'s, and `{sugar}` writes through it: add \
-        `import {{ {name} }} from \"{module}\"`";
     NeedsShow { shown, found } "`{shown}` needs a number, Bool, or String, found {found}";
     NeedsShowImpl { shown, found, key }
         "`{shown}` needs a number, Bool, or String, found {found}: say how it \

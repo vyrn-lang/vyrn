@@ -877,6 +877,10 @@ a block arm needs a function body around it
 
 [Example](../compiler/vyrn-cli/tests/refusals/r100_a_variant_of_an_enum_the_module_does_not_import.vyrn)
 
+## MemberOfAnotherModule
+
+the `{vname}` this module names is not the one {sty} holds, which "{module}" declares: name that one, `import {{ {vname} as .. }} from "{module}"`
+
 ## PatternUnbound
 
 each side of `|` binds the same names: this one does not bind `{name}`, or the first does not
@@ -2010,10 +2014,6 @@ extern fn `{func}` parameter `{param}` may not be `consume`: the caller across t
 `{name}` is `{module}`'s: add `import {{ {name} }} from "{module}"`
 
 [Example](../compiler/vyrn-cli/tests/check/a_moved_builtin_names_the_module_it_moved_to_4.vyrn)
-
-## GoneDesugared
-
-`{name}` is `{module}`'s, and `{sugar}` writes through it: add `import {{ {name} }} from "{module}"`
 
 ## NeedsShow
 

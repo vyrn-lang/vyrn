@@ -67,7 +67,7 @@ examples/bin/server/api/pastes.http.vyrn	sockets	no, it calls `ws`, which is not
 examples/bin/server/api/pastes.vyrn	recent	no, it calls `listPastes`, which is not trap-free	no, its effect set is alloc, module-state
 examples/bin/server/api/pastes.vyrn	byId	yes	no, its effect set is alloc, module-state
 examples/bin/server/api/pastes.vyrn	create	no, it calls `createPaste`, which is not trap-free	no, its effect set is alloc, write-output, fs-write, clock, random, module-state, trap
-examples/bin/server/persist.vyrn	loadStore	no, it calls `derive$jsondec$jsonDecoders$t7b41935a1aea7dd7`, which is not trap-free	no, its effect set is alloc, write-output, fs-read, module-state
+examples/bin/server/persist.vyrn	loadStore	no, it calls `loadFile`, which is not trap-free	no, its effect set is alloc, write-output, fs-read, module-state
 examples/bin/server/persist.vyrn	emptyStore	yes	no, its effect set is alloc
 examples/bin/server/persist.vyrn	warnEmpty	yes	no, its effect set is alloc, write-output, module-state
 examples/bin/server/persist.vyrn	saveStore	no, it calls `writeStore`, which is not trap-free	no, its effect set is alloc, write-output, fs-write, random, module-state, trap
@@ -1591,8 +1591,9 @@ examples/statemod/right.vyrn	bumpFromRight	yes	no, its effect set is module-stat
 examples/statemod/store.vyrn	currentCount	yes	no, its effect set is module-state
 examples/statemod/store.vyrn	bump	yes	no, its effect set is module-state
 examples/statemod/trace.vyrn	mark	yes	no, its effect set is write-output
+examples/storage.vyrn	config	no, it calls `derive$jsondec$jsonDecoders$tcfed6fa2bea6a177`, which is not trap-free	no, its effect set is alloc
 examples/storage.vyrn	describe	yes	no, its effect set is alloc
-examples/storage.vyrn	main	no, it calls `derive$json$jsonEncoders$tcfed6fa2bea6a177`, which is not trap-free	no, its effect set is alloc, write-output, fs-read, fs-write, random, trap
+examples/storage.vyrn	main	no, it calls `loadFile`, which is not trap-free	no, its effect set is alloc, write-output, fs-read, fs-write, random, trap
 examples/stream.vyrn	feed	yes	no, its effect set is alloc
 examples/stream.vyrn	relay	yes	no, its effect set is alloc
 examples/stream.vyrn	total	yes	no, `s` is Stream<Int64>, not an integer, Bool or a read array of one

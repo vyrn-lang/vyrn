@@ -838,6 +838,7 @@ import type { User, Port } from "./user.schema.json"
 
 - A relative specifier resolves beside the importing file, with `.vyrn` appended. `std/name` is the standard library. A bare name resolves through the manifest's `dependencies`.
 - `import { a as b }` binds `a` under the local name `b`. `import * as ns` reaches the exports as `ns.name`.
+- Enums of two modules may declare one variant name. A module means by it the enum it declares or imports, else the one of a module it imports as `ns`, else the one enum its imports reach. Where two of those answer, the program is refused, and `ns.Enum.Variant` says whose it is.
 - Importing a name the module does not export is refused. An import cycle is refused.
 - `export to "./editor", "std/ui" fn f()` names the only modules that may import `f`. Each path resolves as an import written in the exporting module would; one that does not resolve is refused. Any other import of `f`, a namespace use of it, or a generator call of it is refused with a sentence naming the permitted importers. An import a generator writes is judged as whoever wrote its `import` keyword: the module that holds the quote for quote text, and the input file for text `codeAt` copied. The declaration is still an export everywhere else: in `moduleInterface`, a contract and the module's own uses. `vyrn doc` leaves it off the module's page, and editor completion offers it only where it may be imported. `to` is a word only after `export`, before a path; an `extern fn` takes none.
 - Every module links into one program. Two modules may export one name; a module that imports both flat, even under an alias, is refused. Import one of them as a namespace instead. A private name stays private to its module.
@@ -1029,7 +1030,7 @@ An extern signature may use `Int64`, the sized integers, `Float64`, `Float32`, `
 | `toJson(x)` | The canonical JSON `String`: fields in declaration order, no whitespace, a `None` field omitted. A union of records writes `{"Circle":{..}}`, and `"Nil"` for a member with no field; where one field holds a literal of its own in each member, as `kind` does, a value is that record alone. |
 | `fromJson<T>(s)` | `Validation<T>`. Runs every `where` clause, ignores unknown fields, and reports every problem with its path. A union decodes its base and holds where one member's rule does; its issue names the union. |
 
-`save(path, value)`, `load(T, path)` and `loadOr` persist a typed value atomically through `std/storage`; `load` answers `Missing`, `Corrupt(issues)` or `Loaded(value)`.
+`std/storage` persists a typed value: `writeAtomic(path, toJson(value))` replaces the file whole, and `loadFile<T>(path, s -> fromJson<T>(s))` answers `Missing`, `Corrupt(issues)` or `Loaded(value)`.
 
 `vyrn serve` runs a program that declares `fn handle(req: Request) -> Response`. `Request` and `Response` are records every program can name; request header names are lowercase.
 

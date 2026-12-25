@@ -149,6 +149,7 @@ fn failure(decl: &TypeDecl, line: usize) -> Stmt {
 fn refinement(name: String, base: Type, predicate: Option<Expr>, members: Vec<Type>) -> TypeDecl {
     TypeDecl {
         proved: false,
+        written: None,
         name,
         exported: false,
         export_to: Vec::new(),

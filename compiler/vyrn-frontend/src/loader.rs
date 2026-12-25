@@ -1116,6 +1116,14 @@ struct Module {
     linked_by: Option<&'static str>,
 }
 
+impl Module {
+    /// Whether a declaration or a body of it, cut ones included, spells `name`
+    /// as a reference.
+    fn spells(&self, name: &str) -> bool {
+        self.refs.contains(name) || (self.cut.iter()).any(|c| c.mentions.contains(name))
+    }
+}
+
 /// The state one load walks: the modules entered, their loading state, the
 /// generated-module identities, the origin maps, the warnings, the cycle stack
 /// and the real paths the runtime fence asked for.
@@ -1272,8 +1280,7 @@ pub fn std_home(name: &str, opts: &LoadOptions, resolver: &dyn ModuleResolver) -
 }
 
 /// Turns each refusal of an unknown function that one std module exports into
-/// the refusal that names its import ([`std_home`]). A name the parser's
-/// `save` sugar writes names the sugar too.
+/// the refusal that names its import ([`std_home`]).
 pub fn name_std_homes(diags: &mut [Diagnostic], opts: &LoadOptions, resolver: &dyn ModuleResolver) {
     for d in diags {
         let Some(crate::rules::Rule::UnknownFunction {
@@ -1285,17 +1292,7 @@ pub fn name_std_homes(diags: &mut [Diagnostic], opts: &LoadOptions, resolver: &d
         let Some(module) = std_home(name, opts, resolver) else {
             continue;
         };
-        let rule = match name.as_str() {
-            crate::parser::SAVE_TARGET => {
-                rule!(
-                    GoneDesugared,
-                    name,
-                    module,
-                    sugar = crate::parser::SAVE_SUGAR
-                )
-            }
-            _ => rule!(GoneModule, name, module),
-        };
+        let rule = rule!(GoneModule, name, module);
         d.message = rule.render();
         d.rule = Some(rule);
     }
@@ -1491,10 +1488,6 @@ pub const REGEX_SPEC: &str = "std/regex";
 /// The reserved prefix of every `std/task` declaration.
 pub const TASK_PREFIX: &str = "task$";
 
-/// The read a `load` or `loadOr` desugars to (`Build::storage_desugar`), in
-/// its reserved spelling, so the helpers need no import.
-pub const FS_READ_FILE: &str = "fs$readFile";
-
 /// Whether this build is audited: `VYRN_LEAK_CHECK` set to anything but `0` in
 /// the compiler's environment, or the profile instrument ([`profile_build`]),
 /// which is the audit plus per-line counters.
@@ -1642,12 +1635,11 @@ pub const RT_MODULES: &[RtModule] = &[
         global: false,
         entries: Entries::Named(&[crate::regex::BACKTRACK_MATCH]),
     },
-    // The file system, in a program that imports it or whose `load` desugars
-    // to its read.
+    // The file system, in a program that imports it.
     RtModule {
         spec: "std/fs",
         prefix: "fs$",
-        desugared: &[FS_READ_FILE],
+        desugared: &[],
         always: false,
         global: true,
         entries: Entries::Named(&[]),
@@ -6394,14 +6386,14 @@ fn resolve_aliases(
         .collect();
     // module key -> (resolved enum spelling -> its variants' renames). Per enum,
     // so pass 2 extends only an importer that imports that enum.
-    let mut injected_variants: HashMap<String, HashMap<String, HashMap<String, String>>> =
+    let mut variant_renames: HashMap<String, HashMap<String, HashMap<String, String>>> =
         HashMap::new();
     for (key, prefix) in &injected {
         let m = modules
             .iter()
             .find(|m| &m.key == key)
             .expect("injected module");
-        let by_enum = injected_variants.entry(key.clone()).or_default();
+        let by_enum = variant_renames.entry(key.clone()).or_default();
         // Parser-injected builtins are in every module and keep their spelling.
         let mut names: Vec<String> = decls(&m.program)
             .filter(|d| !d.injected)
@@ -6658,6 +6650,30 @@ fn resolve_aliases(
         }
     }
 
+    // A module that neither declares nor imports a surface builtin's name means
+    // the builtin by it, and the passes after the link know a callee by its
+    // linked name alone, so a declaration of that name elsewhere is renamed
+    // apart from the builtin. Only a generator may call one, so a module with
+    // no `gen fn` calls none.
+    for name in crate::ast::SURFACE_BUILTINS {
+        if !name_module_count.contains_key(name) {
+            continue;
+        }
+        let means_builtin = |m: &Module| {
+            m.program.functions.iter().any(|f| f.is_gen)
+                && m.spells(name)
+                && !decls(&m.program).any(|d| d.name == name)
+                && !import_locals(&m.program).contains(name)
+        };
+        if modules.iter().any(means_builtin) {
+            for of in modules.iter().filter(|m| m.injected.is_none()) {
+                if decls(&of.program).any(|d| d.name == name && !d.is_extern) {
+                    rename_apart(&mut foreign_renames, &of.key, name);
+                }
+            }
+        }
+    }
+
     // Types and variants share one namespace in the linked program, so a type
     // named like another module's variant is renamed apart while no module sees
     // both flat: the type declared or imported by its name, and the enum
@@ -6695,6 +6711,23 @@ fn resolve_aliases(
         }
     }
 
+    let shared = shared_variants(modules, root_key, &foreign_renames);
+    for (key, name, linked) in &shared.declared {
+        let of = modules.iter().find(|m| m.key == *key);
+        let by_enum = variant_renames.entry(key.clone()).or_default();
+        for t in of.into_iter().flat_map(|m| &m.program.type_decls) {
+            let mut vs = crate::types::declared_variants(t).into_iter().flatten();
+            if vs.any(|v| v.name == *name) {
+                let ty = resolved_name(&foreign_renames, key, &t.name);
+                (by_enum.entry(ty).or_default()).insert(name.clone(), linked.clone());
+            }
+        }
+    }
+    for (key, name, linked) in &shared.declared {
+        let into = foreign_renames.entry(key.clone()).or_default();
+        into.insert(name.clone(), linked.clone());
+    }
+
     // Pass 2: per-module reference-rewrite maps (alias or local -> resolved decl).
     let mut rewrites: HashMap<String, HashMap<String, String>> = HashMap::new();
     for m in modules.iter() {
@@ -6717,7 +6750,7 @@ fn resolve_aliases(
             // consumer's own `JStr` variant is not rewritten to `json$JStr`,
             // and never over a declaration of the importer's own.
             if !imp.names.is_empty() {
-                if let Some(by_enum) = injected_variants.get(target) {
+                if let Some(by_enum) = variant_renames.get(target) {
                     let own = &module_decls[m.key.as_str()];
                     for n in &imp.names {
                         let renamed = foreign_renames.get(target).and_then(|r| r.get(&n.original));
@@ -6730,6 +6763,12 @@ fn resolve_aliases(
                         }
                     }
                 }
+            }
+        }
+        for (name, linked) in shared.meant.get(&m.key).into_iter().flatten() {
+            let own = module_decls[m.key.as_str()].contains(name.as_str());
+            if !own && !mine.contains_key(name) {
+                mine.insert(name.clone(), linked.clone());
             }
         }
         if !mine.is_empty() {
@@ -6771,7 +6810,12 @@ fn resolve_aliases(
         }
     }
 
-    let spellings = spellings(modules, &foreign_renames, &name_module_count, root_key);
+    let mut spellings = spellings(modules, &foreign_renames, &name_module_count, root_key);
+    // Each enum of a shared variant has its row, the one that keeps the name
+    // included, so a sentence can tell which module's variant a pattern missed.
+    for (key, name, linked) in shared.declared.iter().chain(&shared.kept) {
+        (spellings.decls.entry(linked.clone())).or_insert_with(|| (name.clone(), key.clone()));
+    }
 
     // The type heads of each module's `T.f(..)` calls, as written: passes 3 and
     // 4 leave such a call's name to pass 5, as they leave a namespace's.
@@ -6785,12 +6829,7 @@ fn resolve_aliases(
         ns
     };
 
-    // The linked spelling of each renamed variant, the only names a pattern
-    // follows (see [`Renamer::arms`]).
-    let arms: HashSet<&str> = (injected_variants.values())
-        .flat_map(|by_enum| by_enum.values().flat_map(HashMap::values))
-        .map(String::as_str)
-        .collect();
+    let arms = Arms::of(modules, &variant_renames, &rewrites, &foreign_renames);
 
     // Pass 3: apply the foreign-decl renames to the definition and its module's
     // references. The module's own namespace bindings keep its `ns.member(..)`
@@ -6806,13 +6845,10 @@ fn resolve_aliases(
         rename_decls_in_module(&mut tm.program, map, &ns_names, &arms, theorems(&tm.key));
     }
 
-    // Pass 3b: the injected module's enum variant names in the declarations.
+    // Pass 3b: the renamed variants' names in the declarations.
     // Pass 3 rewrote every reference; the variant list in the decl's
     // `Type::Enum` base is not a reference.
-    for (key, _) in &injected {
-        let Some(vars) = injected_variants.get(key) else {
-            continue;
-        };
+    for (key, vars) in &variant_renames {
         if let Some(tm) = modules.iter_mut().find(|m| &m.key == key) {
             for t in &mut tm.program.type_decls {
                 if t.line == 0 || !t.is_enum {
@@ -7068,6 +7104,174 @@ fn spellings(
     out
 }
 
+/// The variants that enums of two or more modules declare while no module
+/// sees both, as [`shared_variants`] links them.
+#[derive(Default)]
+struct SharedVariants {
+    /// Each variant that takes a linked name: its module, its written name and
+    /// its linked name.
+    declared: Vec<(String, String, String)>,
+    /// Each variant that keeps its name, as in [`SharedVariants::declared`].
+    kept: Vec<(String, String, String)>,
+    /// By module key, what each such name it spells means there, as
+    /// `(written, linked)`: a renamed variant of a module it imports.
+    meant: HashMap<String, Vec<(String, String)>>,
+}
+
+/// Whether a body of `m` writes the variant `name` with no qualifier: `Dup(x)`
+/// or a pattern, not `ns.Enum.Dup(x)`, which says whose it is.
+fn spells_bare(m: &Module, name: &str) -> bool {
+    struct Bare<'a> {
+        name: &'a str,
+        ns: HashSet<&'a str>,
+        found: bool,
+    }
+
+    impl BodyVisit<'_> for Bare<'_> {
+        fn expr(&mut self, e: &Expr, _: &HashSet<String>) -> bool {
+            self.found |= match e {
+                Expr::Var { name, .. } => name == self.name,
+                Expr::Call { name, args, .. } => {
+                    let of = |e: &Expr| matches!(e, Expr::Var { name, .. } if self.ns.contains(name.as_str()));
+                    let qualified =
+                        matches!(args.first(), Some(Expr::Field { expr, .. }) if of(expr));
+                    name.as_str() == self.name && !qualified
+                }
+                _ => false,
+            };
+            !self.found
+        }
+
+        fn arm(&mut self, a: &MatchArm, _: usize, _: &HashSet<String>) {
+            self.found |= matches!(&a.pattern, Pattern::Variant(v, ..) if v.as_str() == self.name);
+        }
+    }
+
+    if !m.spells(name) {
+        return false;
+    }
+    let ns = m
+        .program
+        .imports
+        .iter()
+        .filter_map(|i| i.namespace.as_deref());
+    let mut v = Bare {
+        name,
+        ns: ns.collect(),
+        found: (m.cut.iter()).any(|c| c.mentions.contains(name)),
+    };
+    each_body(&m.program, &mut v);
+    v.found
+}
+
+/// Variants share one namespace in the linked program, so where enums of two
+/// modules declare one name, every home but the first links its variant as
+/// `Name$1`, `Name$2` and on, which no source spells
+/// ([`crate::ast::written_variant`]).
+///
+/// A module means by the name the enum it declares or imports by name, else the
+/// one of a module it imports as a namespace, else the one enum its imports
+/// reach. Where two answer at one step the name stays shared, and the checker
+/// refuses it (`EnumVariantDefinedTwice`).
+fn shared_variants(modules: &[Module], root_key: &str, renames: &Renames) -> SharedVariants {
+    let mut rows: Vec<(&str, (bool, &str), &str)> = Vec::new();
+    for m in modules.iter().filter(|m| m.injected.is_none()) {
+        for t in m.program.type_decls.iter().filter(|t| !is_injected(t)) {
+            for v in crate::types::declared_variants(t).into_iter().flatten() {
+                rows.push((&v.name, (home(m) != root_key, home(m)), &m.key));
+            }
+        }
+    }
+    rows.sort_unstable();
+    let mut out = SharedVariants::default();
+    let groups = rows.chunk_by(|a, b| a.0 == b.0);
+    let mut groups = groups.filter(|g| g[0].1 != g[g.len() - 1].1).peekable();
+    if groups.peek().is_none() {
+        return out;
+    }
+    let by_key: HashMap<&str, &Module> = modules.iter().map(|m| (m.key.as_str(), m)).collect();
+    // The modules each module's imports reach, itself included.
+    let mut reached: HashMap<&str, HashSet<&str>> = HashMap::new();
+    for m in modules {
+        let mut seen = HashSet::from([m.key.as_str()]);
+        let mut next = vec![m];
+        while let Some(at) = next.pop() {
+            for target in &at.import_targets {
+                if let Some(t) = by_key.get(target.as_str()) {
+                    if seen.insert(&t.key) {
+                        next.push(t);
+                    }
+                }
+            }
+        }
+        reached.insert(&m.key, seen);
+    }
+    'group: for group in groups {
+        let name = group[0].0;
+        // One module declares it twice, or a rename already took it.
+        let twice = group.windows(2).any(|w| w[0].2 == w[1].2);
+        if twice || (group.iter()).any(|r| renames.get(r.2).is_some_and(|r| r.contains_key(name))) {
+            continue;
+        }
+        // Each home's linked name, by module key.
+        let mut linked: HashMap<&str, (&str, String)> = HashMap::new();
+        for (n, rows) in group.chunk_by(|a, b| a.1 == b.1).enumerate() {
+            let l = match n {
+                0 => name.to_string(),
+                n => format!("{name}${n}"),
+            };
+            linked.extend(rows.iter().map(|r| (r.2, (r.1 .1, l.clone()))));
+        }
+        let mut meant = Vec::new();
+        for m in modules {
+            let imports = || m.program.imports.iter().zip(&m.import_targets);
+            let declares = |key: &str, ty: &str| {
+                let types = by_key
+                    .get(key)
+                    .into_iter()
+                    .flat_map(|m| &m.program.type_decls);
+                let vs = types.filter(|t| t.name == ty);
+                (vs.filter_map(crate::types::declared_variants).flatten()).any(|v| v.name == name)
+            };
+            let own = linked.get(m.key.as_str());
+            let named = imports()
+                .filter(|(i, key)| i.names.iter().any(|n| declares(key, &n.original)))
+                .filter_map(|(_, key)| linked.get(key.as_str()));
+            let spaces = imports()
+                .filter(|(i, _)| i.namespace.is_some())
+                .filter_map(|(_, key)| linked.get(key.as_str()));
+            let reach = reached[m.key.as_str()].iter().filter_map(|k| linked.get(k));
+            let steps: [BTreeSet<&(&str, String)>; 3] = [
+                own.into_iter().chain(named).collect(),
+                spaces.collect(),
+                reach.collect(),
+            ];
+            let spelled = spells_bare(m, name);
+            let Some((step, found)) = steps.iter().enumerate().find(|(_, s)| !s.is_empty()) else {
+                continue;
+            };
+            if found.len() > 1 && (step == 0 || spelled) {
+                continue 'group;
+            }
+            let (_, l) = found.first().expect("a step that answers");
+            if spelled && own.is_none() && l != name {
+                meant.push((m.key.clone(), (name.to_string(), l.clone())));
+            }
+        }
+        for r in group {
+            let row = (r.2.to_string(), name.to_string(), linked[r.2].1.clone());
+            match row.1 == row.2 {
+                true => out.kept.push(row),
+                false => out.declared.push(row),
+            }
+        }
+        for (key, row) in meant {
+            out.meant.entry(key).or_default().push(row);
+        }
+    }
+    out
+}
+
 /// Hands every head name in `ty` to `f`, outermost first. `Named` and `App`
 /// are the two constructors that carry one.
 pub(crate) fn type_heads(ty: &Type, f: &mut impl FnMut(&Name)) {
@@ -7106,27 +7310,29 @@ fn bound_names(p: &Program, out: &mut HashSet<String>) {
         }
     }
 
-    let fns = p
-        .impls
-        .iter()
-        .flat_map(|i| i.methods.iter().chain(&i.places));
-    for f in p.functions.iter().chain(fns) {
+    for f in written_fns(p) {
         let params = f.params.iter().filter(|q| q.name.contains(MINTED));
         out.extend(params.map(|q| q.name.to_string()));
-        if let Some(b) = f.body.written() {
-            body_block(b, &mut HashSet::new(), &mut Binders(out));
-        }
     }
-    for b in p
-        .tests
-        .iter()
-        .map(|t| &t.body)
-        .chain(p.benches.iter().map(|b| &b.body))
-    {
-        body_block(b, &mut HashSet::new(), &mut Binders(out));
+    each_body(p, &mut Binders(out));
+}
+
+/// The functions of `p`, its impls' methods and projections included.
+fn written_fns(p: &Program) -> impl Iterator<Item = &Function> {
+    let impls = (p.impls.iter()).flat_map(|i| i.methods.iter().chain(&i.places));
+    p.functions.iter().chain(impls)
+}
+
+/// Walks every body `p` writes and every global's value with `v`.
+fn each_body<'a>(p: &'a Program, v: &mut impl BodyVisit<'a>) {
+    let blocks = (written_fns(p).filter_map(|f| f.body.written()))
+        .chain(p.tests.iter().map(|t| &t.body))
+        .chain(p.benches.iter().map(|b| &b.body));
+    for b in blocks {
+        body_block(b, &mut HashSet::new(), v);
     }
     for g in &p.globals {
-        body_expr(&g.init, &HashSet::new(), &mut Binders(out));
+        body_expr(&g.init, &HashSet::new(), v);
     }
 }
 
@@ -7187,7 +7393,7 @@ impl NsResolver<'_> {
         (self.ns.get(ns))
             .and_then(|t| self.module_variants.get(t))
             .and_then(|enums| enums.get(enum_name))
-            .is_some_and(|vs| vs.contains(variant))
+            .is_some_and(|vs| vs.contains(crate::ast::written_variant(variant)))
     }
 
     fn resolve_member(
@@ -7424,8 +7630,11 @@ impl BodyVisitMut for NsResolver<'_> {
                         let is_variant_call = self.is_ns(head, locals)
                             && self.declares_variant(head, enum_name, name);
                         if is_variant_call {
-                            // Variants are not renamed; drop the qualifier and
-                            // keep the call name.
+                            // The variant follows its enum's module, whatever
+                            // the bare name means here.
+                            let target = &self.ns[head];
+                            let variant = crate::ast::written_variant(name);
+                            *name = resolved_name(self.foreign_renames, target, variant);
                             args.remove(0);
                             *form = CallForm::Plain;
                         }
@@ -7479,7 +7688,9 @@ impl BodyVisitMut for NsResolver<'_> {
                                 (head.clone(), enum_name.clone(), field.clone());
                             if self.declares_variant(&head, &enum_name, &variant) {
                                 let _ = self.resolve_member(&head, &enum_name, l, col);
-                                *e = Expr::var(variant, l);
+                                let target = &self.ns[&head];
+                                let linked = resolved_name(self.foreign_renames, target, &variant);
+                                *e = Expr::var(linked, l);
                             } else {
                                 self.err(
                                     l,
@@ -7504,8 +7715,8 @@ impl BodyVisitMut for NsResolver<'_> {
     }
 
     fn arm(&mut self, a: &mut MatchArm, line: usize, _locals: &HashSet<String>) {
-        // An `ns.Enum.Variant` pattern becomes the bare variant: variants are
-        // global, and the enum need only be an exported member of the namespace.
+        // An `ns.Enum.Variant` pattern becomes the variant that enum's module
+        // links, and `ns.Record`, a union's member, the record.
         if let Pattern::Variant(v, ..) = &mut a.pattern {
             if let Some(idx) = v.find('.') {
                 let ns = v[..idx].to_string();
@@ -7513,8 +7724,11 @@ impl BodyVisitMut for NsResolver<'_> {
                 let variant = rest.rsplit('.').next().unwrap_or(rest).to_string();
                 let enum_name = rest.split('.').next().unwrap_or(rest).to_string();
                 if self.ns.contains_key(&ns) {
-                    let _ = self.resolve_member(&ns, &enum_name, line, 0);
-                    *v = variant;
+                    let member = self.resolve_member(&ns, &enum_name, line, 0);
+                    *v = match rest.contains('.') {
+                        true => resolved_name(self.foreign_renames, &self.ns[&ns], &variant),
+                        false => member.unwrap_or(variant),
+                    };
                 }
             }
         }
@@ -8538,9 +8752,8 @@ fn own_bound(m: &Module, f: &Function, recv: &Expr) -> bool {
 }
 
 /// Whether a skimmed body's tokens can mention a builtin whose mention links a
-/// runtime module ([`RT_MODULES`]): its name, or a `save`, `load`, `loadOr` or
-/// template, which the parser desugars to `toJson`, `fromJson` and `@str`
-/// (`Build::storage_desugar`, `Build::template`). A code quote `vyrn"..."`
+/// runtime module ([`RT_MODULES`]): its name, or a template, which the
+/// parser desugars to `@str` (`Build::template`). A code quote `vyrn"..."`
 /// desugars to host calls, so it mentions only what its holes mention: a
 /// runtime name, or a template.
 fn mentions_runtime(tokens: &[lexer::Token]) -> bool {
@@ -8553,7 +8766,6 @@ fn mentions_runtime(tokens: &[lexer::Token]) -> bool {
                 .copied()
                 .chain(rt.routes().map(|(b, _)| b))
         }))
-        .chain(["save", "load", "loadOr"])
         .collect()
     });
     let quote = |at: usize| match (at.checked_sub(1)).map(|i| &tokens[i]) {
@@ -9904,6 +10116,80 @@ pub(crate) fn rewrite_names(p: &mut Program, map: &HashMap<String, String>) {
     rewrite_module_refs(p, rn);
 }
 
+/// The names a pattern may mean, which decide whether it follows a rename. A
+/// pattern names an enum's variant or a union's record, and its module may see
+/// a type of that name beside the variant.
+struct Arms<'a> {
+    /// The linked names of the renamed variants.
+    variants: HashSet<&'a str>,
+    /// Every name an enum gives a variant and a module gives a renamed type.
+    shared: HashSet<String>,
+    /// The linked names of the types the declared unions name, where
+    /// [`Arms::shared`] holds one.
+    members: HashSet<String>,
+}
+
+impl<'a> Arms<'a> {
+    fn of(
+        modules: &[Module],
+        variant_renames: &'a HashMap<String, HashMap<String, HashMap<String, String>>>,
+        rewrites: &HashMap<String, HashMap<String, String>>,
+        foreign_renames: &Renames,
+    ) -> Arms<'a> {
+        let variants: HashSet<&str> = (variant_renames.values())
+            .flat_map(|by_enum| by_enum.values().flat_map(HashMap::values))
+            .map(String::as_str)
+            .collect();
+        let mut shared = HashSet::new();
+        for t in modules.iter().flat_map(|m| &m.program.type_decls) {
+            for v in crate::types::declared_variants(t).into_iter().flatten() {
+                let maps = || rewrites.values().chain(foreign_renames.values());
+                let mut linked = maps().filter_map(|r| r.get(&v.name));
+                if linked.any(|l| !variants.contains(l.as_str())) {
+                    shared.insert(v.name.clone());
+                }
+            }
+        }
+        let mut names = (rewrites.values().chain(foreign_renames.values())).flat_map(HashMap::keys);
+        let sum_named = names.any(|n| is_sum_arm(n));
+        let mut members = HashSet::new();
+        let asked = !shared.is_empty() || sum_named;
+        for m in modules.iter().filter(|_| asked) {
+            let renames = [rewrites.get(&m.key), foreign_renames.get(&m.key)];
+            let linked_name = |n: &str| match n.split_once('.') {
+                Some((ns, member)) => {
+                    let mut imports = m.program.imports.iter().zip(&m.import_targets);
+                    let of = imports.find(|(i, _)| i.namespace.as_deref() == Some(ns));
+                    let target = of.map_or("", |(_, target)| target.as_str());
+                    resolved_name(foreign_renames, target, member)
+                }
+                None => linked(renames, n).to_string(),
+            };
+            for t in &m.program.type_decls {
+                crate::types::walk_type(&t.base, &mut |t| {
+                    if let Type::Union(ms) = t {
+                        let names = ms.iter().filter_map(crate::types::decl_name);
+                        members.extend(names.map(linked_name));
+                    }
+                });
+            }
+        }
+        Arms {
+            variants,
+            shared,
+            members,
+        }
+    }
+
+    /// Whether a pattern written `name` follows its rename to `linked`: to a
+    /// variant always, and to a type where a union holds it or no enum
+    /// declares a variant of that name.
+    fn follows(&self, name: &str, linked: &str) -> bool {
+        let variant = || self.shared.contains(name) || is_sum_arm(name);
+        self.variants.contains(linked) || self.members.contains(linked) || !variant()
+    }
+}
+
 /// The reference renamer at each site of [`body_scope_descent`].
 struct Renamer<'a> {
     map: &'a HashMap<String, String>,
@@ -9916,10 +10202,9 @@ struct Renamer<'a> {
     /// `V(..)` with one of these constructs the module's own enum and is not a
     /// reference to a same-spelled global or protocol.
     variants: &'a HashSet<String>,
-    /// The linked spellings that name a variant. A pattern names a variant and
-    /// never the type of its name, so it follows only a rename to one of these;
-    /// `None` where the map holds no type a pattern could spell.
-    arms: Option<&'a HashSet<&'a str>>,
+    /// The renames a pattern follows; `None` where it follows each, because the
+    /// map holds no type a pattern could spell.
+    arms: Option<&'a Arms<'a>>,
     /// The theorems the module's imports bind, which a tactic cites as
     /// written.
     theorems: &'a HashSet<String>,
@@ -10031,7 +10316,7 @@ impl BodyVisitMut for Renamer<'_> {
 impl Renamer<'_> {
     fn rename_variant(&self, v: &mut String) {
         let renamed = self.map.get(v.as_str());
-        let renamed = renamed.filter(|r| self.arms.is_none_or(|a| a.contains(r.as_str())));
+        let renamed = renamed.filter(|r| self.arms.is_none_or(|a| a.follows(v, r)));
         if let Some(r) = renamed.filter(|_| !self.variants.contains(v.as_str())) {
             v.clone_from(r);
         }
@@ -10407,11 +10692,13 @@ fn rename_decls_in_module(
     p: &mut Program,
     map: &HashMap<String, String>,
     ns: &HashSet<String>,
-    arms: &HashSet<&str>,
+    arms: &Arms,
     theorems: &HashSet<String>,
 ) {
     for t in &mut p.type_decls {
-        ren(map, &mut t.name);
+        if let Some(r) = map.get(&t.name) {
+            t.written = Some(std::mem::replace(&mut t.name, r.clone()));
+        }
     }
     for f in &mut p.functions {
         if let Some(r) = map.get(f.name.as_str()) {
