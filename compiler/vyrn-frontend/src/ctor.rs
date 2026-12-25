@@ -821,7 +821,12 @@ fn forwarded_to(
 ) -> Result<Vec<Function>, Hole> {
     let of = |m: &Type, why: String| {
         let quote = || Hole::Text("`".into());
-        Hole::Parts(vec![quote(), Hole::Type(m.clone()), quote(), Hole::Text(why)])
+        Hole::Parts(vec![
+            quote(),
+            Hole::Type(m.clone()),
+            quote(),
+            Hole::Text(why),
+        ])
     };
     use crate::ast::{ArmBody, Binder, Capability, MatchArm, Pattern};
     let protocol = &imp.protocol;
@@ -834,10 +839,14 @@ fn forwarded_to(
         return Err(of(m, format!(" has no impl of `{protocol}`")));
     }
     if let Some((a, _)) = decl.assoc.first() {
-        return Err(Hole::Text(format!("each of its types fixes `{a}` for itself")));
+        return Err(Hole::Text(format!(
+            "each of its types fixes `{a}` for itself"
+        )));
     }
     if let Some((c, _)) = decl.consts.first() {
-        return Err(Hole::Text(format!("each of its types binds `{c}` for itself")));
+        return Err(Hole::Text(format!(
+            "each of its types binds `{c}` for itself"
+        )));
     }
     let line = imp.line;
     let own = |t: &Type| crate::types::with_self(t.clone(), &imp.ty);
@@ -845,7 +854,9 @@ fn forwarded_to(
     let member = |sig: &crate::ast::MethodSig| {
         let name = &sig.name;
         let Some(recv) = &sig.recv else {
-            return Err(Hole::Text(format!("`{name}` takes no `self` to tell them apart")));
+            return Err(Hole::Text(format!(
+                "`{name}` takes no `self` to tell them apart"
+            )));
         };
         if sig.result_cap.is_some() {
             return Err(Hole::Text(format!("`{name}` is a projection")));
@@ -856,7 +867,9 @@ fn forwarded_to(
         let whole = matches!(&sig.ret, Type::Named(n) if n == crate::ast::SELF);
         let names_self = |t: &Type| own(t) != *t;
         if sig.params.iter().any(names_self) || (names_self(&sig.ret) && !whole) {
-            return Err(Hole::Text(format!("`{name}` names `Self` beside its receiver")));
+            return Err(Hole::Text(format!(
+                "`{name}` names `Self` beside its receiver"
+            )));
         }
         let param = |name: String, capability, ty| Param {
             name: name.into(),
@@ -877,7 +890,9 @@ fn forwarded_to(
         for m in cases {
             let fields = crate::types::record_fields(m, types).unwrap_or_default();
             let stored = crate::types::case_fields(m, types);
-            let held = stored.iter().find(|f| crate::declared::owns_heap(&f.ty, types));
+            let held = stored
+                .iter()
+                .find(|f| crate::declared::owns_heap(&f.ty, types));
             if let Some(f) = held.filter(|_| recv.cap != Capability::Consume) {
                 let f = &f.name;
                 let why = format!(" owns memory in `{f}`, which a call of `{name}` would copy");
@@ -907,7 +922,9 @@ fn forwarded_to(
             let args = (params.iter().skip(1)).map(|p| Expr::var(&p.name, line));
             let mut call = Expr::call(
                 name.clone(),
-                std::iter::once(Expr::var("@one", line)).chain(args).collect(),
+                std::iter::once(Expr::var("@one", line))
+                    .chain(args)
+                    .collect(),
                 line,
             );
             if let Expr::Call { form, .. } = &mut call {
