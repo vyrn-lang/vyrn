@@ -292,8 +292,8 @@ export const cases = {
   },
 };
 
-// Runs in the page: every case in turn, then the results back to the server.
-async function drive() {
+// Runs in the page: every case in turn, and answers what each found.
+export async function drive() {
   const { mount } = await import("/vyrn-dom.js");
   const wasm = await (await fetch("/app.wasm")).arrayBuffer();
   const h = (tag, attrs, ...kids) => ({
@@ -332,7 +332,5 @@ async function drive() {
     }
     root.remove();
   }
-  await fetch("/results", { method: "POST", body: JSON.stringify(results) });
+  return results;
 }
-
-if (globalThis.document) await drive();
