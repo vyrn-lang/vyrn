@@ -1,0 +1,16 @@
+import { Nat } from "std/logic"
+
+type P = { x: Nat, y: Nat }
+type Unit0 = {}
+
+fn swap(p: P) -> P {
+    return P(p.y, p.x)
+}
+
+theorem swapped(a: Nat, b: Nat) where swap(P(a, b)) == (P { x: b, y: a }) {
+    simp(swap)
+}
+
+theorem one(u: Unit0) where Unit0 == Unit0 {
+    simp()
+}

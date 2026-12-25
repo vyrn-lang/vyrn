@@ -1,0 +1,1 @@
+a_union_of_two_instances_of_a_record_is_refused.vyrn:2:0: `Some2<Int64>` cannot be a member of this union: the members are declared records with different names, or scalar refinement types, or unions of them

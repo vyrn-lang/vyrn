@@ -258,6 +258,16 @@ fn skipMember(p: modify JsonReader, keys: modify JsonKeySet, key: String) -> Uni
 Reads a member no field claims: an unknown field is ignored, but its key
 may not repeat and its value must be JSON.
 
+## tagAt
+
+```vyrn
+fn tagAt(p: modify JsonReader, key: String) -> String
+```
+
+The value of the member `key` of the object at the cursor, a string's text or
+the number or keyword as written, and `""` where it has none. The cursor
+stays, and a document refused on the way is refused again by the decode.
+
 ## takeIssues
 
 ```vyrn

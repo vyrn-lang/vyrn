@@ -1,0 +1,77 @@
+// A tactic takes a theorem, a law, a hypothesis or a rule applied to its
+// arguments, each a proof or a value, and finds its type arguments and what
+// their bounds give from them.
+import { Nat, List } from "std/logic"
+import { LawfulEq } from "std/lawful"
+import { Semiring } from "std/arith"
+import { lengthOf, snoc } from "std/seqmodel"
+import * as seq from "std/seqmodel"
+
+type Reach(a: Nat, b: Nat) -> Prop = enum {
+    Here(n: Nat) where Reach(n, n),
+    Next(a: Nat, b: Nat) where Reach(a, b) ==> Reach(a, Succ(b)),
+}
+
+theorem comm(a: Nat, b: Nat) where a + b == b + a { ring }
+theorem commAny<T: Semiring>(a: T, b: T) where a + b == b + a {
+    ring
+}
+
+theorem trans<T>(a: T, b: T, c: T) where a == b ==> b == c ==> a == c { intro(h, k) rw(h, k) }
+theorem weaker(a: Nat, b: Nat) where a < b ==> a <= b { intro(h) omega }
+
+theorem aValue(a: Nat) where a + 3 == 3 + a { exact comm(a, 3) }
+
+theorem aProof(a: Nat, b: Nat) where a < b ==> a <= b { intro(h) exact weaker(a, b, h) }
+
+theorem nested(a: Nat, b: Nat, c: Nat) where b + a == c ==> a + b == c {
+    intro(h)
+    exact trans(a + b, b + a, c, comm(a, b), h)
+}
+
+theorem anIntroducedName() where forall x: Nat, x + Succ(x) == Succ(x) + x {
+    intro(x)
+    exact comm(x, Succ(x))
+}
+
+theorem aHypothesis(p: fn(Nat) -> Bool, a: Nat)
+where (forall x: Nat, p(x) == true) ==> p(Succ(a)) == true
+{
+    intro(h)
+    exact h(Succ(a))
+}
+
+theorem anArmsField(n: Nat) where n + 1 == 1 + n {
+    cases n {
+        Zero => exact comm(Zero, 1),
+        Succ(m) => exact comm(Succ(m), 1),
+    }
+}
+
+theorem aRule(n: Nat) where Reach(n, Succ(Succ(n))) {
+    exact Next(n, Succ(n), Next(n, n, Here(n)))
+}
+
+theorem aLaw(a: Nat, b: Nat) where Nat.eq(a, b) == true ==> a == b {
+    intro(h)
+    exact Nat.sound(a, b, h)
+}
+
+theorem aNamespaces<T>(xs: List<T>, x: T)
+where lengthOf(snoc(xs, x)) == lengthOf(xs) + 1
+{
+    exact seq.lengthSnoc(xs, x)
+}
+
+theorem underItsBound<T: Semiring>(a: T, b: T) where a * b + b == b + a * b { rw(commAny(a * b, b)) }
+
+theorem simplified(a: Nat, b: Nat) where a + b == b + a { simp(commAny(a, b)) }
+
+theorem partly(a: Nat, b: Nat, c: Nat) where a == b ==> b == c ==> a == c {
+    intro(h, k)
+    apply trans(a, b)
+    exact h
+    exact k
+}
+
+fn main() -> Int64 { return 0 }

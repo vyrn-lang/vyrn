@@ -345,12 +345,16 @@ export async function runVyrn(wasmBytes, hooks = {}) {
     // No filesystem: every open fails, so `readFile`/`writeFile` return their
     // canonical `Err` payloads in-page (never a crash).
     path_open: () => ERRNO_NOENT,
-    // A module using `renameFile`/`writeAtomic`/`fsyncFile` pulls in
-    // path_rename / fd_sync. With no filesystem in a page, rename fails (NOENT →
+    // A module that renames, creates, removes or inspects a path, or calls
+    // `fsyncFile`, pulls in the path_* calls / fd_sync. With no filesystem in a page, each path_* call fails (NOENT →
     // canonical `Err`); fsync never reaches an open fd (the fopen already
     // failed), so its stub is a harmless success. Provided so the module still
     // instantiates and degrades gracefully rather than failing to link.
     path_rename: () => ERRNO_NOENT,
+    path_create_directory: () => ERRNO_NOENT,
+    path_remove_directory: () => ERRNO_NOENT,
+    path_unlink_file: () => ERRNO_NOENT,
+    path_filestat_get: () => ERRNO_NOENT,
     fd_sync: () => ERRNO_SUCCESS,
     // `listDir` pulls in fd_readdir. Its open already failed
     // (path_open above), so the stub is never reached; it exists so the

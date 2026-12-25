@@ -81,6 +81,20 @@ pub fn check(program: &Program, traced: bool) -> (Vec<Diagnostic>, Vec<TacticGoa
     if program.theorems.is_empty() && ruled.is_empty() {
         return Default::default();
     }
+    // The logic reads a union of records as its sum, and a member's record as
+    // the case. A program that declares none is read as it is.
+    let written = |d: &ast::TypeDecl| matches!(d.base, ast::Type::Union(_));
+    let summed = (program.type_decls.iter().any(written)).then(|| {
+        let map = vyrn_frontend::types::decl_map(program);
+        let union = |d: &&ast::TypeDecl| vyrn_frontend::types::cases(&d.base, &map).is_some();
+        let mut summed = program.clone();
+        for d in summed.type_decls.iter_mut().filter(|d| union(&&**d)) {
+            d.base = vyrn_frontend::types::resolve(&d.base, &map);
+            d.is_enum = true;
+        }
+        summed
+    });
+    let program = summed.as_ref().unwrap_or(program);
     let _p = vyrn_frontend::prof::phase("theorems");
     let memo = traced
         .then(|| movecheck::Judgments::open(program))
@@ -296,6 +310,47 @@ fn preorder<'t>(
     }
 }
 
+/// What a term's locals are called where it is shown.
+#[derive(Clone)]
+struct Shown {
+    locals: Vec<(ExprId, String)>,
+    /// The locals that are types.
+    types: Vec<ExprId>,
+    /// The names of the binders around the term, the innermost last.
+    bound: Vec<String>,
+}
+
+impl Shown {
+    /// A name nothing here has, and these names under a binder of it.
+    fn under(&self) -> (String, Shown) {
+        let taken = |n: &String| self.bound.contains(n) || self.locals.iter().any(|(_, m)| m == n);
+        let letters = || "xyzuvw".chars();
+        let mut names = letters()
+            .map(String::from)
+            .chain((1..).flat_map(|i| letters().map(move |c| format!("{c}{i}"))));
+        let var = names.find(|n| !taken(n)).expect("the names have no end");
+        let mut inner = self.clone();
+        inner.bound.push(var.clone());
+        (var, inner)
+    }
+}
+
+/// Calls `f` with each name `steps` bind: an `intro`'s and an arm's.
+fn binds(steps: &[ast::TacticAt], f: &mut dyn FnMut(&str)) {
+    for s in steps {
+        match &s.tactic {
+            ast::Tactic::Intro(names) => names.iter().for_each(|n| f(n)),
+            ast::Tactic::Induction(_, arms) | ast::Tactic::Cases(_, arms) => {
+                for a in arms {
+                    a.names.iter().for_each(|n| f(n));
+                    binds(&a.tactics, f);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 type Res<T> = Result<T, String>;
 
 /// Why a theorem is not proved: its statement or a function it reads has no
@@ -387,6 +442,9 @@ struct Elab<'a> {
     dicts: vyrn_prove::Dicts,
     /// The type parameters of the theorem being proved.
     bounded: Vec<String>,
+    /// The names it or a tactic of it binds that a theorem or a function
+    /// also has: where one is in scope, a tactic names it.
+    shadows: Vec<String>,
     /// Each impl [`Elab::provide`] read, by its address.
     provided: Vec<*const ast::ImplBlock>,
     /// How many of `types` there were when `dicts` last read [`LAWS`].
@@ -515,6 +573,7 @@ impl<'a> Elab<'a> {
             met: Default::default(),
             dicts: vyrn_prove::Dicts::default(),
             bounded: Vec::new(),
+            shadows: Vec::new(),
             provided: Vec::new(),
             counted: 0,
             me: None,
@@ -944,10 +1003,19 @@ impl<'a> Elab<'a> {
             &mut self.within,
             t.given_by.as_ref().unwrap_or(&t.module).clone(),
         );
+        let mut shadows = Vec::new();
+        let mut bind = |n: &str| {
+            if self.in_scope(n).is_some() || self.function(n).is_some() {
+                shadows.push(n.to_string());
+            }
+        };
+        t.params.iter().for_each(|p| bind(p.name.as_str()));
+        binds(&t.tactics, &mut bind);
+        let shadowed = std::mem::replace(&mut self.shadows, shadows);
         let steps: Res<Vec<_>> = (t.tactics.iter())
             .map(|step| self.tactic(&step.tactic, &scope))
             .collect();
-        (self.bounded, self.within) = (outer, cites);
+        (self.bounded, self.within, self.shadows) = (outer, cites, shadowed);
         script.extend(steps?);
         self.stated.clone_from(&t.type_bounds);
         let value = vyrn_prove::prove(&mut self.env, ty, &script, &self.dicts, trace)
@@ -1343,7 +1411,12 @@ impl<'a> Elab<'a> {
     }
 
     /// `u` in Vyrn: the reason, then its goal.
-    fn unsolved(&self, u: vyrn_prove::Unsolved) -> String {
+    fn unsolved(&self, mut u: vyrn_prove::Unsolved) -> String {
+        if let (Some(g), Some((n, at, got))) = (&u.goal, u.unfit) {
+            let names = self.names(g);
+            let [at, got] = [at, got].map(|t| self.spelled(t, &names));
+            u.reason = format!("argument {n} is `{got}`, and the term takes `{at}`");
+        }
         match u.goal {
             Some(g) => format!("{}, at the goal `{}`", u.reason, self.shown(&g)),
             None => u.reason,
@@ -1354,7 +1427,7 @@ impl<'a> Elab<'a> {
     /// type parameter shows its bounds in place of what they give, which are
     /// the hypotheses with a `.` in their names.
     fn shown(&self, g: &Open) -> ShownGoal {
-        let names: Vec<(ExprId, String)> = g.hyps.iter().map(|(n, x, _)| (*x, n.clone())).collect();
+        let names = self.names(g);
         ShownGoal {
             hyps: (g.hyps.iter())
                 .filter(|(n, ..)| !n.contains('.'))
@@ -1371,18 +1444,46 @@ impl<'a> Elab<'a> {
         }
     }
 
-    fn spelled(&self, e: ExprId, names: &[(ExprId, String)]) -> String {
+    fn spelled(&self, e: ExprId, names: &Shown) -> String {
         vyrn_frontend::core::check::spelled(&self.unelab(e, names))
     }
 
+    /// What a goal's hypotheses name.
+    fn names(&self, g: &Open) -> Shown {
+        let st = &self.env.store;
+        let sort =
+            |ty: ExprId| matches!(st.node(ty), vyrn_logic::Expr::Sort(l) if !st.level_is_zero(l));
+        let types = g.hyps.iter().filter(|(.., ty)| sort(*ty));
+        Shown {
+            locals: g.hyps.iter().map(|(n, x, _)| (*x, n.clone())).collect(),
+            types: types.map(|(_, x, _)| *x).collect(),
+            bound: Vec::new(),
+        }
+    }
+
+    /// Whether `e` is a type of values, and no claim.
+    fn is_type(&self, e: ExprId, names: &Shown) -> bool {
+        let st = &self.env.store;
+        let answer = |mut e: ExprId| {
+            while let vyrn_logic::Expr::Pi(_, b) = st.node(e) {
+                e = b;
+            }
+            e
+        };
+        let e = answer(e);
+        if let vyrn_logic::Expr::Sort(_) = st.node(e) {
+            return true;
+        }
+        let (head, _) = st.spine(e);
+        let of = st.head_const(head).and_then(|(n, _)| self.env.get(n));
+        match of.map(|c| st.node(answer(c.ty))) {
+            Some(vyrn_logic::Expr::Sort(l)) => !st.level_is_zero(l),
+            _ => names.types.contains(&head),
+        }
+    }
+
     /// `x.member(xs)` in Vyrn.
-    fn member_call(
-        &self,
-        x: ExprId,
-        member: &str,
-        xs: &[ExprId],
-        names: &[(ExprId, String)],
-    ) -> Expr {
+    fn member_call(&self, x: ExprId, member: &str, xs: &[ExprId], names: &Shown) -> Expr {
         let mut on = self.spelled(x, names);
         if on.contains(' ') {
             on = format!("({on})");
@@ -1394,14 +1495,24 @@ impl<'a> Elab<'a> {
     /// The Vyrn expression the elaborator maps to `e`, where `names` names
     /// each local: the inverse of [`Elab::expr`]. A term no Vyrn expression
     /// maps to is spelled as the kernel prints it.
-    fn unelab(&self, e: ExprId, names: &[(ExprId, String)]) -> Expr {
+    fn unelab(&self, e: ExprId, names: &Shown) -> Expr {
         let st = &self.env.store;
-        let named = |x: ExprId| names.iter().find(|(l, _)| *l == x).map(|(_, n)| n.clone());
+        let local = |x: ExprId| {
+            names
+                .locals
+                .iter()
+                .find(|(l, _)| *l == x)
+                .map(|(_, n)| n.clone())
+        };
+        let named = |x: ExprId| match st.node(x) {
+            vyrn_logic::Expr::BVar(i) => names.bound.iter().rev().nth(i as usize).cloned(),
+            _ => local(x),
+        };
         if let Some(n) = named(e) {
             return Expr::var(n, 0);
         }
         // The kernel's print, each local by its name.
-        let kernel = |x: ExprId| st.show_named(x, &named);
+        let kernel = |x: ExprId| st.show_named(x, &local);
         match st.node(e) {
             vyrn_logic::Expr::Nat(i) => return Expr::var(st.nat_value(i).to_string(), 0),
             vyrn_logic::Expr::Sort(_) => return Expr::var("Type", 0),
@@ -1430,11 +1541,30 @@ impl<'a> Elab<'a> {
             line: 0,
             id: ast::Id::NEW,
         };
-        if let vyrn_logic::Expr::Pi(d, b) = st.node(e) {
-            if st.bvars(b) == 0 {
-                let (d, b) = (self.unelab(d, names), self.unelab(b, names));
-                return binary(BinOp::Implies, d, b);
+        match st.node(e) {
+            vyrn_logic::Expr::Pi(d, b) => {
+                let (var, inner) = names.under();
+                let (of, body) = (self.unelab(d, names), self.unelab(b, &inner));
+                if st.mentions_bvar(b, 0) {
+                    return Expr::Forall {
+                        var,
+                        ty: Type::Named(vyrn_frontend::core::check::spelled(&of).into()),
+                        body: Box::new(body),
+                        line: 0,
+                        id: ast::Id::NEW,
+                    };
+                }
+                if !self.is_type(b, names) {
+                    return binary(BinOp::Implies, of, body);
+                }
+                let [of, to] = [of, body].map(|e| vyrn_frontend::core::check::spelled(&e));
+                return Expr::var(format!("fn({of}) -> {to}"), 0);
             }
+            vyrn_logic::Expr::Lam(_, b) => {
+                let (var, inner) = names.under();
+                return Expr::var(format!("{var} -> {}", self.spelled(b, &inner)), 0);
+            }
+            _ => {}
         }
         let (head, args) = st.spine(e);
         // A member of a type parameter: its operator, or a method of its
@@ -1472,7 +1602,13 @@ impl<'a> Elab<'a> {
             };
         }
         let Some((n, _)) = st.head_const(head) else {
-            return Expr::var(format!("({})", kernel(e)), 0);
+            return match named(head) {
+                Some(f) => {
+                    let args = args.iter().map(|a| self.unelab(*a, names)).collect();
+                    Expr::call(f, args, 0)
+                }
+                None => Expr::var(format!("({})", kernel(e)), 0),
+            };
         };
         let shown_name = st.show_name(n);
         if let [p] = &args[..] {
@@ -1622,7 +1758,7 @@ impl<'a> Elab<'a> {
 
     /// A call of one of std/logic's functions of a `Bool` in Vyrn: an `if`,
     /// or the connective it is.
-    fn boolean_shown(&self, f: &str, args: &[ExprId], names: &[(ExprId, String)]) -> Option<Expr> {
+    fn boolean_shown(&self, f: &str, args: &[ExprId], names: &Shown) -> Option<Expr> {
         let st = &self.env.store;
         let binary = |op, lhs, rhs| Expr::Binary {
             op,
@@ -1638,7 +1774,7 @@ impl<'a> Elab<'a> {
             let member = format!(".{}", Role::Eq.member(0));
             let own = match st.head_const(h) {
                 Some((n, _)) => st.show_name(n).ends_with(&member),
-                None => (names.iter()).any(|(y, n)| *y == h && n.ends_with(&member)),
+                None => (names.locals.iter()).any(|(y, n)| *y == h && n.ends_with(&member)),
             };
             match (own, &args[..]) {
                 (true, [a, b]) => binary(BinOp::Eq, shown(*a), shown(*b)),
@@ -1683,10 +1819,14 @@ impl<'a> Elab<'a> {
         use vyrn_prove::Tactic as T;
         Ok(match t {
             ast::Tactic::Intro(xs) => T::Intro(xs.clone()),
-            ast::Tactic::Exact(e) => T::Exact(self.term(e)?),
-            ast::Tactic::Apply(e) => T::Apply(self.term(e)?),
-            ast::Tactic::Rw(es) => T::Rw(es.iter().map(|e| self.term(e)).collect::<Res<_>>()?),
-            ast::Tactic::Simp(es) => T::Simp(es.iter().map(|e| self.term(e)).collect::<Res<_>>()?),
+            ast::Tactic::Exact(e) => T::Exact(self.term(e, scope)?),
+            ast::Tactic::Apply(e) => T::Apply(self.term(e, scope)?),
+            ast::Tactic::Rw(es) => {
+                T::Rw(es.iter().map(|e| self.term(e, scope)).collect::<Res<_>>()?)
+            }
+            ast::Tactic::Simp(es) => {
+                T::Simp(es.iter().map(|e| self.term(e, scope)).collect::<Res<_>>()?)
+            }
             ast::Tactic::Ring => {
                 self.arithmetic();
                 T::Ring
@@ -1707,7 +1847,9 @@ impl<'a> Elab<'a> {
                 vyrn_prove::Term::Name(name.clone()),
                 self.split_arms(name, arms, scope)?,
             ),
-            ast::Tactic::Cases(e, arms) => T::Cases(self.open(e, scope)?, self.arms(arms, scope)?),
+            ast::Tactic::Cases(e, arms) => {
+                T::Cases(self.open(e, false, None, scope)?, self.arms(arms, scope)?)
+            }
         })
     }
 
@@ -1720,10 +1862,14 @@ impl<'a> Elab<'a> {
         arms: &[ast::TacticArm],
         scope: &Scope,
     ) -> Res<Vec<vyrn_prove::Case>> {
-        // Only a `cases` proposition reads an arm's names (`Elab::open`).
+        // Only a `cases` proposition and an argument a term states read an
+        // arm's names (`Elab::open`).
         fn splits(ts: &[ast::TacticAt]) -> bool {
+            let states = |e: &Expr| matches!(e, Expr::Call { .. });
             ts.iter().any(|t| match &t.tactic {
                 ast::Tactic::Cases(..) => true,
+                ast::Tactic::Exact(e) | ast::Tactic::Apply(e) => states(e),
+                ast::Tactic::Rw(es) | ast::Tactic::Simp(es) => es.iter().any(states),
                 ast::Tactic::Induction(_, arms) => arms.iter().any(|a| splits(&a.tactics)),
                 _ => false,
             })
@@ -1795,10 +1941,17 @@ impl<'a> Elab<'a> {
             .collect()
     }
 
-    /// The proposition `e` as a closed function of the theorem's parameters
+    /// The proposition `e`, or if `value` its value, of the type `want` where
+    /// that is known, as a closed function of the theorem's parameters
     /// and arm-bound fields it reads, which the prover applies to the
     /// hypotheses of their names. A proof an arm binds has no type here.
-    fn open(&mut self, e: &Expr, scope: &Scope) -> Res<vyrn_prove::Term> {
+    fn open(
+        &mut self,
+        e: &Expr,
+        value: bool,
+        want: Option<ExprId>,
+        scope: &Scope,
+    ) -> Res<vyrn_prove::Term> {
         let mut free = Vec::new();
         walk(e, &mut |e| match e {
             Expr::Var { name, .. } | Expr::Call { name, .. } => free.push(name.clone()),
@@ -1808,10 +1961,13 @@ impl<'a> Elab<'a> {
         let known = |n: &String| params.clone().any(|(p, _)| p == n);
         if let Some(n) = free.iter().find(|n| !known(n) && !self.names_logic(n)) {
             return Err(format!(
-                "`cases` reads the theorem's parameters and the names a constructor's arm binds, and `{n}` is neither"
+                "a tactic's expression reads the theorem's parameters and the names a constructor's arm binds, and `{n}` is neither"
             ));
         }
-        let p = self.prop(e, scope)?;
+        let p = match value {
+            false => self.prop(e, scope)?,
+            true => self.expr(e, want, scope)?,
+        };
         let (mut xs, mut names) = (Vec::new(), Vec::new());
         // What each type parameter's bounds give comes after the types.
         let given = scope.types.iter().flat_map(|(n, x)| {
@@ -1842,15 +1998,97 @@ impl<'a> Elab<'a> {
 
     /// A tactic's argument: a hypothesis by its name, or a logic function,
     /// which the tactic unfolds or applies by its constant.
-    fn term(&mut self, e: &Expr) -> Res<vyrn_prove::Term> {
+    /// Applied to arguments, `f(x, h)`, it is that term at them, each a name,
+    /// such a term or a value.
+    fn term(&mut self, e: &Expr, scope: &Scope) -> Res<vyrn_prove::Term> {
+        if let Expr::Call {
+            name, args, form, ..
+        } = e
+        {
+            let method = *form == ast::CallForm::Method;
+            let (head, args) = match &args[..] {
+                [of, args @ ..] if method => (self.member(of, name)?, args),
+                _ => (self.named_term(name)?, &args[..]),
+            };
+            let wants = self.stated_types(name, scope);
+            let args = (args.iter().enumerate())
+                .map(|(i, a)| self.argument(a, wants.get(i).copied().flatten(), scope))
+                .collect::<Res<_>>()?;
+            return Ok(vyrn_prove::Term::App(Box::new(head), args));
+        }
         if let Expr::Field { expr, field, .. } = e {
             return self.member(expr, field);
         }
         let Expr::Var { name, .. } = e else {
-            return Err("a tactic's argument is a name".into());
+            return Err("a tactic's argument is a name, or one applied to arguments".into());
         };
+        self.named_term(name)
+    }
+
+    /// An argument a tactic's term states: a term of its own where it is a
+    /// name or calls one the prover reads, else the value of `e`.
+    fn argument(&mut self, e: &Expr, want: Option<ExprId>, scope: &Scope) -> Res<vyrn_prove::Term> {
+        let of_type = |e: &Expr| match e {
+            Expr::Var { name, .. } => !scope.locals.iter().any(|(n, _)| n == name),
+            _ => false,
+        };
+        match e {
+            Expr::Var { .. } => self.term(e, scope),
+            Expr::Call { form, .. } if *form != ast::CallForm::Method => self.term(e, scope),
+            Expr::Call { args, name, .. } if args.first().is_some_and(of_type) => {
+                let Some(Expr::Var { name: of, .. }) = args.first() else {
+                    unreachable!("a type is a name")
+                };
+                let of = self.program.spellings.written(of);
+                match self.in_scope(&format!("{of}.{name}")).is_some() {
+                    true => self.term(e, scope),
+                    false => self.value(e, want, scope),
+                }
+            }
+            _ => self.value(e, want, scope),
+        }
+    }
+
+    /// The value `e` a term states. Where no type is known for it, why it has
+    /// no meaning waits: the term may take no such argument.
+    fn value(&mut self, e: &Expr, want: Option<ExprId>, scope: &Scope) -> Res<vyrn_prove::Term> {
+        match self.open(e, true, want, scope) {
+            Err(why) if want.is_none() => {
+                let e = vyrn_frontend::core::check::spelled(e);
+                Ok(vyrn_prove::Term::Hyp(e, why))
+            }
+            v => v,
+        }
+    }
+
+    /// The type of each parameter of the theorem or function `name` that
+    /// names no type parameter, which a number written for it has.
+    fn stated_types(&mut self, name: &str, scope: &Scope) -> Vec<Option<ExprId>> {
+        let of = match (self.in_scope(name), self.function(name)) {
+            (Some(t), _) => (&t.type_params, &t.params),
+            (None, Some(f)) => (&f.type_params, &f.params),
+            (None, None) => return Vec::new(),
+        };
+        if !of.0.is_empty() {
+            return Vec::new();
+        }
+        of.1.iter().map(|p| self.ty(&p.ty, scope).ok()).collect()
+    }
+
+    /// The constant `n`, or the hypothesis `name` where a tactic bound one.
+    fn constant(&self, name: &str, n: Name) -> vyrn_prove::Term {
+        match self.shadows.iter().any(|s| s == name) {
+            true => vyrn_prove::Term::Local(name.into(), n),
+            false => vyrn_prove::Term::Const(n),
+        }
+    }
+
+    fn named_term(&mut self, name: &str) -> Res<vyrn_prove::Term> {
         if let Some(t) = self.cited(name) {
-            return t;
+            return Ok(match t? {
+                vyrn_prove::Term::Const(n) => self.constant(name, n),
+                t => t,
+            });
         }
         match self.function(name) {
             Some(f) => {
@@ -1864,11 +2102,18 @@ impl<'a> Elab<'a> {
                     .store
                     .head_const(c)
                     .expect("a function is a constant");
-                Ok(vyrn_prove::Term::Const(n))
+                Ok(self.constant(name, n))
             }
+            None if self.with_variant(name).is_some() => Ok(match self.ctor(name) {
+                Ok((c, _)) => {
+                    let (n, _) = (self.env.store.head_const(c)).expect("a constructor");
+                    vyrn_prove::Term::Variant(name.into(), n)
+                }
+                Err(_) => vyrn_prove::Term::Name(name.into()),
+            }),
             None => Ok(match self.elsewhere(name) {
-                Some(why) => vyrn_prove::Term::Hyp(name.clone(), why),
-                None => vyrn_prove::Term::Name(name.clone()),
+                Some(why) => vyrn_prove::Term::Hyp(name.into(), why),
+                None => vyrn_prove::Term::Name(name.into()),
             }),
         }
     }
@@ -1989,7 +2234,7 @@ impl<'a> Elab<'a> {
         if self.bounded.iter().any(|b| b == tn) {
             return Ok(vyrn_prove::Term::Name(format!("{tn}.{m}")));
         }
-        if let Some(t) = self.cited(&format!("{tn}.{m}")) {
+        if let Some(t) = self.cited(&format!("{}.{m}", self.program.spellings.written(tn))) {
             return t;
         }
         let key = match (self.named(tn), &self.me) {
@@ -2264,12 +2509,7 @@ impl<'a> Elab<'a> {
     }
 
     fn function(&self, name: &str) -> Option<&'a Function> {
-        let fs = &self.program.functions;
-        // The link renames a root function apart from a std one of its name
-        // (`grow__from0`); a theorem still spells it as written.
-        let written = |f: &&Function| self.program.spellings.written(&f.name) == name;
-        (fs.iter().find(|f| f.name.as_str() == name))
-            .or_else(|| fs.iter().filter(written).find(|f| f.module.is_none()))
+        (self.program.functions.iter()).find(|f| f.name.as_str() == name)
     }
 
     /// The kernel name of std/logic's declaration `linked`: `std.logic.`,
@@ -2680,6 +2920,19 @@ impl<'a> Elab<'a> {
         Ok(ctors.iter().copied().zip(names).collect())
     }
 
+    /// The constructors of an inductive no Vyrn source declares, such as `Bool`,
+    /// each by the last part of its own name.
+    fn own_ctors(&self, ind: Name) -> Vec<(Name, String)> {
+        let Some(Kind::Inductive { ctors, .. }) = self.env.get(ind).map(|c| &c.kind) else {
+            return Vec::new();
+        };
+        let short = |c: &Name| {
+            let name = self.env.store.show_name(*c);
+            (*c, name.rsplit('.').next().unwrap_or(&name).to_string())
+        };
+        ctors.iter().map(short).collect()
+    }
+
     /// The level `u` of the type `ty : Type u`.
     fn universe(&mut self, ty: ExprId) -> Res<LevelId> {
         let l = self.sort_level(ty)?;
@@ -3083,7 +3336,17 @@ impl<'a> Elab<'a> {
         let Some(Kind::Inductive { .. }) = self.env.get(ind).map(|c| &c.kind) else {
             return Err(format!("`{x}`'s type is no inductive"));
         };
-        let ctors = self.variants(ind)?;
+        let ctors = match self.types.contains_key(&ind) {
+            true => self.variants(ind)?,
+            false => self.own_ctors(ind),
+        };
+        // A `Bool`'s literals are its constructors; no other type's are.
+        if let Some(l) = (arms.iter()).find_map(|a| match &a.pattern {
+            ast::Pattern::Literals(ls, _) => ls.iter().find(|l| !l.is_of(&Type::Bool)),
+            _ => None,
+        }) {
+            return Err(format!("the logic matches constructors, and `{l}` is none"));
+        }
         let ils = self.env.store.levels(ils).to_vec();
         let target = self.s().bind(true, &gen, ret);
         let level = self.sort_level(target)?;
@@ -3094,8 +3357,15 @@ impl<'a> Elab<'a> {
         for (k, short) in ctors {
             // The arm of the constructor, else the arm of every other.
             let arm = (arms.iter())
-                .find(|a| matches!(&a.pattern, ast::Pattern::Variant(v, ..) if *v == short))
-                .or_else(|| (arms.iter()).find(|a| a.pattern == ast::Pattern::Other))
+                .find(|a| match &a.pattern {
+                    ast::Pattern::Variant(v, ..) => *v == short,
+                    ast::Pattern::Literals(ls, _) => ls.iter().any(|l| l.to_string() == short),
+                    _ => false,
+                })
+                .or_else(|| {
+                    (arms.iter())
+                        .find(|a| matches!(a.pattern, ast::Pattern::Wild(_) | ast::Pattern::Other))
+                })
                 .ok_or_else(|| format!("no arm matches `{short}`"))?;
             let binders = match &arm.pattern {
                 ast::Pattern::Variant(_, binders, _) => &binders[..],
@@ -3723,24 +3993,20 @@ impl<'a> Elab<'a> {
                 let Type::Record(fs) = &d.base else {
                     return Err(format!("`{name}` is no record"));
                 };
-                let args = (fs.iter())
+                // A union's case stores no field whose type has one value.
+                let case = self.with_variant(name).is_some();
+                let stored = |f: &&ast::Field| {
+                    !(case && vyrn_frontend::types::one_value(&f.ty, &self.program.type_decls))
+                };
+                let args = (fs.iter().filter(stored))
                     .map(|f| {
                         let v = fields.iter().find(|(n, _)| *n == f.name);
                         v.map(|(_, e)| e.clone())
                             .ok_or_else(|| format!("`{name}` needs its field `{}`", f.name))
                     })
                     .collect::<Res<Vec<_>>>()?;
-                let ind = self.declare(d)?;
-                let mk = self.variants(ind)?[0].0;
-                let ls = self
-                    .env
-                    .get(mk)
-                    .map(|c| c.params.to_vec())
-                    .unwrap_or_default();
-                let st = &mut self.env.store;
-                let ls: Vec<LevelId> = ls.iter().map(|u| st.param(*u)).collect();
-                let head = st.cnst(mk, &ls);
-                self.instance(name, head, d.type_params.len(), &args, want, scope)
+                let (head, types) = self.ctor(name)?;
+                self.instance(name, head, types, &args, want, scope)
             }
             Expr::Forall { var, ty, body, .. } => {
                 let t = self.ty(ty, scope)?;
@@ -4041,14 +4307,16 @@ impl<'a> Elab<'a> {
         }
     }
 
-    /// The constructor `name` of a logic-only enum, at its own universe
-    /// parameters, and how many parameters of its type it takes first.
+    /// The constructor `name`: a variant, or the one of the record `name`, at
+    /// its own universe parameters, and how many parameters of its type it takes first.
     fn ctor(&mut self, name: &str) -> Res<(ExprId, usize)> {
+        let record = |d: &&ast::TypeDecl| d.name == name && matches!(d.base, Type::Record(_));
         let d = (self.with_variant(name))
+            .or_else(|| self.decls().find(record))
             .ok_or_else(|| format!("`{name}` names no logic function or constructor"))?;
         let ind = self.declare(d)?;
         let n = (self.variants(ind)?.into_iter())
-            .find(|(_, v)| v == name)
+            .find(|(_, v)| !d.is_enum || v == name)
             .map(|p| p.0)
             .ok_or_else(|| format!("`{name}` is no variant of `{}`", d.name))?;
         let k = self.env.store.show_name(n);

@@ -7,7 +7,6 @@ Each item was checked against main at cbe254f on 2026-12-17, with `vyrn` built f
 ## Language
 
 - `for i in a..b`. Open: `for i in 0..10 { }` is refused with "expected LBrace, found `..`".
-- Literal arms and or-patterns in `match`. Open: an arm `1 | 2 => 10` is refused with "expected identifier, found `1`", and the arms after it with two more refusals.
 - Typed lambda parameters. Open: `ap((x: Int64) -> x + 1)` is refused with "expected RParen, found `:`".
 - A block lambda passed to a generic parameter. Open: `ap(x -> { let y = x * 2 return y })`, with `fn ap<R>(f: fn(Int64) -> R) -> R`, is refused with "cannot infer the return type of a block-bodied lambda passed to a generic `fn` parameter".
 - `==` on records and enums. Open: `p == q` over `type P = { a: Int64, b: String }`, and `x == B` over `type E = enum { A(Int64), B }`, are refused without an `impl Eq`. Blocked by a decision: derive `Eq` by structure, or keep it written.
@@ -42,6 +41,7 @@ Each item was checked against main at cbe254f on 2026-12-17, with `vyrn` built f
 
 - A generic record with a `where` does not build where its rule is checked at run time. Open: with `type Two<T> = { a: T, n: Int64 } where n <= 3`, `let a: Two<Int64> = Two { a: 1, n: k }` passes `vyrn check`, and `vyrn run` prints "no lowering for the body of `main` the core did not state". `ctor::constructors` writes no constructor for a generic declaration.
 - A generic refinement type. Open: `type NonEmpty<T> = Array<T> where value.length > 0` is refused with "`NonEmpty` is a refinement type, so it takes no type parameter `T`", because no value could be given to it. The same constructor `ctor::constructors` does not write opens this and the row above.
+- An operator coerces no variable into a refinement operand. Open: with `type Pos = Int64 where value > 0` and `impl Mul for M { fn mul(self, k: Pos) -> M { .. } }` as `M`'s one impl, `m.mul(n)` for an `n: Int64` checks `n` at run time as any argument, and `m * n` is refused with "no `impl Mul for M` takes Int64". A literal works in both. `Checker::read_literal` is where the operand would be read; the core then has to check it where it lowers the operator.
 - The core binds a copy for each `&&` of a condition. Open: `vyrn emit-lowered` of `if a > 0 && b > 0 && a < b` writes `let @t5 = @t2` and `let @t7 = @t1`.
 
 ## One home

@@ -1,0 +1,54 @@
+import { print } from "std/io"
+import {
+    appendFile, appendFileBytes, copyFile, createDir, exists, fileInfo, listDirKinds, readFile, removeDir,
+    removeFile, writeFile,
+} from "std/fs"
+
+// Creating, appending to, copying, inspecting and removing files and
+// directories. Each answer that can fail names the path it failed on.
+
+fn show(what: String, r: Result<Bool, String>) {
+    print(match r {
+        Ok(b) => "\{what}: \{b}",
+        Err(why) => "\{what}: \{why}",
+    })
+}
+
+fn main() -> Int64 {
+    // A run that stopped half way leaves nothing this one trips over.
+    let _a = removeFile("data/ops/deep/log.txt")
+    let _b = removeFile("data/ops/deep/copy.txt")
+    let _c = removeDir("data/ops/deep")
+    let _d = removeDir("data/ops")
+
+    show("create", createDir("data/ops/deep"))
+    show("create again", createDir("data/ops/deep"))
+    show("append", appendFile("data/ops/deep/log.txt", "one\n"))
+    show("append", appendFileBytes("data/ops/deep/log.txt", "two\n".bytes()))
+    show("copy", copyFile("data/ops/deep/log.txt", "data/ops/deep/copy.txt"))
+    show("append", appendFile("data/ops/deep/log.txt", "three\n"))
+    print(match readFile("data/ops/deep/log.txt") { Ok(s) => s, Err(why) => why })
+    print(match readFile("data/ops/deep/copy.txt") { Ok(s) => s, Err(why) => why })
+    for p in ["data/ops/deep/log.txt", "data/ops", "data/ops/none"] {
+        print(match fileInfo(p) {
+            // A directory's size is the file system's own.
+            Ok(i) => if i.isDir { "\{p}: a directory, \{i.modifiedMs > 0}" } else { "\{p}: \{i.size} bytes, \{i.modifiedMs > 0}" },
+            Err(why) => why,
+        })
+    }
+    show("a directory under a file", createDir("data/ops/deep/log.txt/x"))
+    show("a directory where a file is", createDir("data/ops/deep/log.txt"))
+    show("a file where a directory is", removeFile("data/ops/deep"))
+    show("a directory that is not empty", removeDir("data/ops/deep"))
+    show("append to a directory", appendFile("data/ops/deep", "x"))
+    show("copy nothing", copyFile("data/ops/none", "data/ops/other"))
+    show("outside", createDir("../../../../../../../ops"))
+    show("remove", removeFile("data/ops/deep/log.txt"))
+    show("remove again", removeFile("data/ops/deep/log.txt"))
+    show("remove", removeFile("data/ops/deep/copy.txt"))
+    show("remove", removeDir("data/ops/deep"))
+    show("remove", removeDir("data/ops"))
+    show("remove again", removeDir("data/ops"))
+    print("left: \{exists("data/ops")}")
+    return 0
+}

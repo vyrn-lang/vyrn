@@ -1,0 +1,12 @@
+// What a_theorem_names_a_function_as_its_module_imports_it.vyrn imports.
+import { Nat } from "std/logic"
+
+export type Tree = enum { Leaf, Node(Tree, Nat) }
+
+export fn grow(n: Nat) -> Nat { return Succ(n) }
+
+fn step(n: Nat) -> Nat { return grow(n) }
+
+export fn twice(n: Nat) -> Nat { return step(step(n)) }
+
+export theorem twiceIsTwo(n: Nat) where twice(n) == Succ(Succ(n)) { simp(twice, step, grow) }

@@ -1,0 +1,14 @@
+// A union another module declares, with its members.
+
+export type Dot = {}
+
+export type Ring = { export r: Int64, export name: String }
+
+export type Mark = Dot | Ring
+
+export fn bigger(m: consume Mark) -> Mark {
+    return match consume m {
+        Dot => Ring(1, "dot"),
+        Ring(r, name) => Ring(r + 1, name),
+    }
+}

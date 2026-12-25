@@ -1,0 +1,16 @@
+// A union with a member named as one of `marks` is: each module's patterns
+// name its own.
+
+export type Ring = { export width: Int64 }
+
+export type Gap = {}
+
+export type Band = Ring | Gap
+
+export fn band(width: Int64) -> Band {
+    return if width > 0 { Ring(width) } else { Gap }
+}
+
+export fn across(b: Band) -> Int64 {
+    return match b { Gap => 0, Ring(width) => width * 2 }
+}

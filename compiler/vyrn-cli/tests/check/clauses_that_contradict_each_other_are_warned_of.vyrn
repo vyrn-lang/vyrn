@@ -1,0 +1,45 @@
+// Each declaration below states comparisons no value passes, so a proof under
+// them would show nothing: the program compiles, with a warning for each.
+type Void = Int64 where value > 5 && value < 3
+type Span = { lo: Int64, hi: Int64 } where lo < hi && hi < lo
+type Small = Int64 where value < 5
+
+fn pick(n: Int64 where value > 5 && value < 3) -> Int64 {
+    return n
+}
+
+// The three comparisons are of two parameters, and no two of them conflict.
+fn between(a: Int64 where value > 5, b: Int64 where value > a && value < 7) -> Int64 {
+    return a + b
+}
+
+// One comparison conflicts with what its operand's type holds.
+fn count(xs: Array<Int64> where value.length < 0) -> Int64 {
+    return xs.length
+}
+
+fn wide(b: UInt8 where value > 255) -> UInt8 {
+    return b
+}
+
+fn large(x: Small where value > 10) -> Int64 {
+    return x
+}
+
+// A result clause is read with the parameters' clauses.
+fn same(n: Int64 where value > 5) -> Int64 where value == n && value < 3 {
+    return n
+}
+
+// Each case of `||` conflicts.
+fn either(n: Int64) -> Int64 where value > n && value < n || value > 4 && value < 4 {
+    return n
+}
+
+fn grow(xs: modify Array<Int64>) -> Unit where xs.length > old(xs.length) && xs.length < old(xs.length) {
+    xs.push(1)
+}
+
+fn main() -> Int64 {
+    return 0
+}

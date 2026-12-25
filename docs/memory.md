@@ -522,12 +522,17 @@ another file makes counts at the last site that ran, which is the calling
 line. The host reads the table after `_start`. The profile build does not exit
 135 on residue; it reports the residue.
 
-The profile build also counts each function's calls and operations (`wasm::count`).
-The audit hooks, their operands and the site writes are marked as the instrument's
-and left out, and the calls they make count against a scratch table, so the sum
-equals what the module executes without the instrument. The heap begins at
-`STATICS_LIMIT` with the instrument's statics or without them, so the allocation at
-which `memory.grow` runs is the plain build's.
+The profile build also counts each call path's calls, operations and blocks
+(`paths.rs`). A second memory, `__vyrn_paths`, holds one record per path: the
+function, the path that called it, and its counters. A rewritten body
+(`wasm::count`) enters its record at each call and restores its caller's after
+it; a function already on the path enters the record it has. The audit hooks, their
+operands and the site writes are marked as the instrument's and left out, and
+the calls they make count against a scratch record, so the sum equals what the
+module executes without the instrument. `std/mem`'s `site(size)` counts a block
+at the path that allocates it. The heap begins at `STATICS_LIMIT` with the
+instrument's statics or without them, so the allocation at which `memory.grow`
+runs is the plain build's.
 
 The audit is a test instrument, not a language rule. `tests/residue.rs` runs
 every corpus program under it on both engines against a baseline of `clean`,

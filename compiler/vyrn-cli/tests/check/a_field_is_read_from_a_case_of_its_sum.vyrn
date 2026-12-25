@@ -1,0 +1,20 @@
+type A = { x: Int64 }
+
+type B = {}
+
+type One = A
+
+type Two = A | B
+
+fn one(l: One) -> Int64 {
+    return l.x
+}
+
+fn two(l: Two) -> Int64 {
+    return l.x
+}
+
+fn main() -> Int64 {
+    let o: Option<A> = Some(A(3))
+    return one(A(3)) + two(A(4)) + o.x
+}

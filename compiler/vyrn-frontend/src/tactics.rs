@@ -22,7 +22,9 @@ pub const ROWS: &[Row] = &[
     Row {
         word: "exact",
         form: "exact e",
-        says: "Closes the goal with `e`, a hypothesis or a theorem that states it.",
+        says:
+            "Closes the goal with `e`, a hypothesis or a theorem that states it, or one applied to \
+               its arguments: `exact comm(a, n + 1)`.",
     },
     Row {
         word: "apply",

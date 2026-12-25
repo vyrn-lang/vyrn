@@ -1,0 +1,2 @@
+a_theorem_names_no_private_member_of_a_namespace.vyrn:5:34: namespace `lib` (module `./a_theorem_names_a_function_as_its_module_imports_it_lib`) has no exported member `step`: namespaces reach exported declarations only, one level deep
+a_theorem_names_no_private_member_of_a_namespace.vyrn:5:64: namespace `lib` (module `./a_theorem_names_a_function_as_its_module_imports_it_lib`) has no exported member `missing`: namespaces reach exported declarations only, one level deep

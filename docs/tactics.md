@@ -24,7 +24,7 @@ Used in [isort.vyrn](../examples/isort.vyrn), [linear.vyrn](../examples/linear.v
 exact e
 ```
 
-Closes the goal with `e`, a hypothesis or a theorem that states it.
+Closes the goal with `e`, a hypothesis or a theorem that states it, or one applied to its arguments: `exact comm(a, n + 1)`.
 
 Used in [isort.vyrn](../examples/isort.vyrn).
 
