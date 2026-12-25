@@ -1642,6 +1642,7 @@ compiler/vyrn-cli/tests/waits/trapheld.vyrn	0	cbf29ce484222325	20	16	425f1000643
 compiler/vyrn-cli/tests/waits/trapholder.vyrn	0	cbf29ce484222325	20	16	d26d8266986f9c3e
 compiler/vyrn-cli/tests/waits/trapped.vyrn	0	cbf29ce484222325	20	18	9dec915b62aadfd1
 compiler/vyrn-cli/tests/waits/zerogroup.vyrn	0	cbf29ce484222325	20	18	d5ca76755263043e
+compiler/vyrn-cli/tests/workers/again.vyrn	0	cbf29ce484222325	20	18	bbdc9a1debea5965
 compiler/vyrn-cli/tests/workers/forms.vyrn	0	cbf29ce484222325	20	17	57c57f3314c1d32e
 compiler/vyrn-cli/tests/workers/nested.vyrn	0	cbf29ce484222325	20	18	48ca2ba5c5c7fdb8
 compiler/vyrn-cli/tests/workers/recursive.vyrn	0	cbf29ce484222325	20	17	4f4311097ea7973f

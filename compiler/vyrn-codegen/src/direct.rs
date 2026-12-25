@@ -11630,8 +11630,9 @@ use vyrn_frontend::trap::REGION_MAX;
 const ARENA_ON: u32 = 476;
 
 /// Offset from `heapBase()` of the distance a moved value's blocks lie from the addresses it
-/// names ([`Dup::Moved`]): the head of class 1, which no block has.
-const MOVED_BY: u32 = 4;
+/// names ([`Dup::Moved`]), in a cell `std/runtime` leaves it. The head of class 1, which no block
+/// has either, keeps the environment `envGet` read.
+const MOVED_BY: u32 = 8688;
 
 /// Replace a `String` on the stack with its byte length, an `i64`.
 fn str_len(b: &mut Frame) {

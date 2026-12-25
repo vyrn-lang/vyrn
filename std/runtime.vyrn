@@ -1109,7 +1109,7 @@ export fn strOf(s: Int32, from: Int64, to: Int64) -> Option<Int64> {
 //   8676   stdin length                  what the last `fd_read` returned
 //   8680   stdin position                the next byte
 //   8684   the length a slurp hands back (`readAll`, `slurpGen`, `readdirBlob`)
-//   8688   unused
+//   8688   how far a moved value lies     the emitter's (`MOVED_BY` in `direct.rs`)
 //   8692   one byte: the newline `printStr` writes
 //   8696   32 bytes of scratch for the host imports' out-parameters
 //   8728   the fixed clock's monotonic counter, an `Int64`
