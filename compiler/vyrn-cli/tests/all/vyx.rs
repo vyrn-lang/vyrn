@@ -2152,6 +2152,43 @@ fn a_field_has_a_name_and_points_at_its_notes() {
 }
 
 #[test]
+fn a_checkbox_stands_in_its_label_once() {
+    let (ok, out) = kit_page(
+        "uikitonce",
+        "std/uikit",
+        "",
+        r#"<Checkbox label="News" name="news"/><Slider label="Volume" name="vol" :value="30"/>"#,
+    );
+    assert!(ok, "{out}");
+    assert_eq!(out.matches(r#"id="news""#).count(), 1, "{out}");
+    assert!(out.contains(r#"<label class="label" for="vol""#), "{out}");
+    assert!(!out.contains(r#"for="news""#), "{out}");
+}
+
+#[test]
+fn a_list_of_pages_or_steps_marks_the_current_one() {
+    let (ok, out) = kit_page(
+        "uikitlists",
+        "std/uikit",
+        "",
+        r#"<Pagination :page="5" :count="9" href="/p/"/><Steps label="Buy" :steps='["Cart", "Pay"]' :current="1"/>"#,
+    );
+    assert!(ok, "{out}");
+    for part in [
+        r#"href="/p/5" aria-current="page""#,
+        r#"data-state="done""#,
+        r#"data-state="current" aria-current="step""#,
+    ] {
+        assert!(out.contains(part), "no {part} in {out}");
+    }
+    assert_eq!(
+        out.matches("aria-current").count() - out.matches("[aria-current]").count(),
+        2,
+        "{out}"
+    );
+}
+
+#[test]
 fn a_table_names_itself_its_columns_and_its_rows() {
     let (ok, out) = kit_page(
         "uikittable",
@@ -2278,6 +2315,34 @@ fn a_slot_in_a_loop_or_used_twice_renders_each_time() {
         out.trim(),
         r#"<ul><li data-key="1">1<i>x</i></li><li data-key="2">2<i>x</i></li><li><b>y</b><b>y</b></li></ul>"#
     );
+}
+
+#[test]
+fn a_slot_takes_a_v_if_and_refuses_what_it_would_drop() {
+    let part = |tag: &str, slot: &str| {
+        let dir = button_project(tag, "<Part><i>x</i></Part>");
+        write(
+            &dir.join("c/Part.vyx"),
+            &format!("<script>\nprops {{ on: Bool = false }}\n</script>\n<template>\n<p>{slot}</p>\n</template>"),
+        );
+        run_app(&dir)
+    };
+    let (ok, out) = part(
+        "slotif",
+        r#"<b v-if="on">on</b><slot v-else/><slot v-if="on"/>"#,
+    );
+    assert!(ok && out.trim() == "<p><i>x</i></p>", "{out}");
+    for (tag, attr) in [
+        ("slotfor", r#"v-for="n in [1, 2]""#),
+        ("slotclass", r#"class="a""#),
+    ] {
+        let (ok, out) = part(tag, &format!("<slot {attr}/>"));
+        assert!(!ok, "{attr} compiled:\n{out}");
+        assert!(
+            out.contains("c/Part.vyx:5:") && out.contains("not `"),
+            "{out}"
+        );
+    }
 }
 
 #[test]

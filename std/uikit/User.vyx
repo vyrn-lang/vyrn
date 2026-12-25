@@ -1,0 +1,20 @@
+<script>
+import { Size, defaultSize, vyxCss } from theme("./ui.json")
+import { theme } from "std/theme"
+
+props {
+    name: String,
+    note: String = "",
+    src: String = "",
+    size: Size = defaultSize(),
+}
+</script>
+<template>
+<div class="user"><Avatar :name="name" :src="src" :size="size" aria-hidden="true"/><div><p class="name">{{ name }}</p><p v-if='note != ""' class="note">{{ note }}</p></div></div>
+</template>
+<style>
+.user { display: flex; align-items: center; gap: 0.75rem; color: var(--ui-text); }
+.name, .note { margin: 0; font-size: 0.875rem; }
+.name { font-weight: 500; }
+.note { color: var(--ui-muted); }
+</style>

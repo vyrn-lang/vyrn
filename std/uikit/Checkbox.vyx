@@ -1,5 +1,5 @@
 <script>
-import { errorId, hintId, invalid, noted, switchRole } from "std/uikit"
+import { invalid, noted, switchRole } from "std/uikit"
 import { vyxCss } from theme("./ui.json")
 import { theme } from "std/theme"
 
@@ -16,18 +16,14 @@ props {
 }
 </script>
 <template>
-<div class="field">
-<label class="row"><input type="checkbox" :role="switchRole(switch)" :id="name" :name="name" :value="value" :checked="checked" :required="required" :disabled="disabled" :aria-invalid="invalid(error)" :aria-describedby="noted(name, hint, error)"/>{{ label }}</label>
-<p v-if='hint != ""' class="note" :id="hintId(name)">{{ hint }}</p>
-<p v-if='error != ""' class="fault" :id="errorId(name)">{{ error }}</p>
-</div>
+<Field :label="label" :name="name" :hint="hint" :error="error" inline>
+<input class="tick" type="checkbox" :role="switchRole(switch)" :id="name" :name="name" :value="value" :checked="checked" :required="required" :disabled="disabled" :aria-invalid="invalid(error)" :aria-describedby="noted(name, hint, error)"/>
+</Field>
 </template>
 <style>
-.field { display: grid; gap: 0.25rem; color: var(--ui-text); }
-.row { display: inline-flex; align-items: center; gap: var(--ui-gap); width: fit-content; min-height: 1.5rem; }
-.row input { width: 1.125rem; height: 1.125rem; margin: 0; accent-color: var(--ui-tick); }
-.row input:focus-visible { outline: 2px solid var(--ui-text); outline-offset: 2px; }
-.row input[role="switch"] {
+.tick { width: 1.125rem; height: 1.125rem; margin: 0; accent-color: var(--ui-tick); }
+.tick:focus-visible { outline: 2px solid var(--ui-text); outline-offset: 2px; }
+.tick[role="switch"] {
     appearance: none;
     width: 2.25rem;
     height: 1.25rem;
@@ -35,13 +31,11 @@ props {
     border-radius: 1rem;
     background: radial-gradient(circle at 0.5625rem 50%, var(--ui-control) 0.375rem, transparent 0.4375rem) var(--ui-page);
 }
-.row input[role="switch"]:checked {
+.tick[role="switch"]:checked {
     border-color: var(--ui-tick);
     background: radial-gradient(circle at calc(100% - 0.5625rem) 50%, var(--ui-page) 0.375rem, transparent 0.4375rem) var(--ui-tick);
 }
 @media (forced-colors: active) {
-    .row input[role="switch"] { appearance: auto; }
+    .tick[role="switch"] { appearance: auto; }
 }
-.note { margin: 0; color: var(--ui-muted); font-size: 0.8125rem; }
-.fault { margin: 0; color: var(--ui-fault); font-size: 0.8125rem; }
 </style>

@@ -629,6 +629,9 @@ uikit	headOf
 uikit	cellsOf
 uikit	countTo
 uikit	reached
+uikit	pagesAround
+uikit	stepsOf
+uikit	currentStep
 uikit	initials
 uint32	UInt32.clz
 uint32	UInt32.ctz
