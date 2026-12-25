@@ -1006,13 +1006,16 @@ impl World {
                 let ty = &body.names[p.index()].ty;
                 let p = body.spoken(*p);
                 let what = match k {
-                    Keep::Fields(_, of) => {
+                    Keep::Fields(_, of) | Keep::Longer(_, of) => {
+                        let longer = matches!(k, Keep::Longer(..));
                         let fs =
                             vyrn_frontend::types::record_fields(ty, self.ownership.proto.types());
                         let left = (fs.iter().flat_map(|fs| fs.iter()).zip(0..u64::BITS))
                             .filter(|(_, i)| of >> i & 1 == 1)
                             .map(|(f, _)| format!("{p}.{}", f.name));
                         match &left.collect::<Vec<_>>()[..] {
+                            [one] if longer => format!("{one} never gets shorter"),
+                            all if longer => format!("none of {} gets shorter", all.join(", ")),
                             [one] => format!("the length of {one} stays"),
                             all => format!("the lengths of {} stay", all.join(", ")),
                         }

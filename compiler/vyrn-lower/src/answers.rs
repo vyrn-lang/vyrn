@@ -45,7 +45,7 @@ static RECORDS: AtomicBool = AtomicBool::new(false);
 
 /// The most the searches of a build's proof may read: 97 in 100 of the proofs
 /// that close read less, and one that does not is given up in about a second.
-const BUILD: usize = 1 << 16;
+const BUILD: usize = 1 << 17;
 
 /// The most the searches of a claim's proof may read. std's record is proved
 /// once for every build, so the proof of a whole body there may search as far
@@ -64,8 +64,7 @@ fn known() -> MutexGuard<'static, Option<HashMap<String, Option<Found>>>> {
 /// The answer to `claim`: a stored one, else what `prove` finds within
 /// [`most`], which it stores.
 pub(crate) fn ask(claim: &str, part: bool, prove: impl FnOnce(usize) -> Found) -> Found {
-    let limit: &[u8] = if part { b"part" } else { b"" };
-    let mut key = hash::sha256_hex_of(&[claim.as_bytes(), limit]);
+    let mut key = hash::sha256_hex_of(&[claim.as_bytes(), &[u8::from(part)]]);
     key.truncate(32);
     let mut have = known();
     // Two bodies that claim the same ask once: the second waits for the first.

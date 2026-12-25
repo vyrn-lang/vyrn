@@ -599,7 +599,9 @@ impl Summaries {
         use crate::model::Keep;
         let mut out: HashMap<FnId, Vec<Keep>> = HashMap::new();
         let mut own: Vec<_> = (self.frames.iter())
-            .filter(|(_, fr)| fr.own || fr.result || fr.left() != 0)
+            .filter(|(_, fr)| {
+                fr.own || fr.result || fr.fields(|m| matches!(m, Moves::Keeps | Moves::Grows)) != 0
+            })
             .collect();
         own.sort_by_key(|((f, k), _)| (f.index(), *k));
         for ((f, k), frame) in own {
@@ -607,8 +609,13 @@ impl Summaries {
             if frame.result {
                 of.push(Keep::Result(*k));
             }
-            if frame.left() != 0 {
-                of.push(Keep::Fields(*k, frame.left()));
+            let left = frame.fields(|m| m == Moves::Keeps);
+            if left != 0 {
+                of.push(Keep::Fields(*k, left));
+            }
+            let longer = frame.fields(|m| m == Moves::Grows);
+            if longer != 0 {
+                of.push(Keep::Longer(*k, longer));
             }
             if !frame.own {
                 continue;
@@ -1262,10 +1269,11 @@ struct Frame {
 }
 
 impl Frame {
-    /// The fields of [`Frame::lists`] whose length the body leaves alone.
-    fn left(&self) -> u64 {
+    /// The fields of [`Frame::lists`] whose length the body moves as `how`
+    /// says.
+    fn fields(&self, how: impl Fn(Moves) -> bool) -> u64 {
         (self.moves.iter().zip(0..u64::BITS))
-            .filter(|(m, _)| **m == Moves::Keeps)
+            .filter(|(m, _)| how(**m))
             .fold(0, |of, (_, i)| of | 1 << i)
             & self.lists
     }
@@ -8144,7 +8152,7 @@ fn any_continue(ss: &[St]) -> bool {
 }
 
 /// The leaves of a predicate's top-level `&&` tree.
-fn conjuncts(e: &vyrn_frontend::ast::Expr) -> usize {
+pub(crate) fn conjuncts(e: &vyrn_frontend::ast::Expr) -> usize {
     match e {
         vyrn_frontend::ast::Expr::Binary {
             op: BinOp::And,
