@@ -5553,8 +5553,18 @@ impl<'a> Builder<'a> {
     ) -> Result<(Val, bool), Gap> {
         if !matches!(e, Expr::Var { .. }) && is_place_read(e) {
             // A field or an element: the construct borrows it, and its
-            // binders borrow what they name.
+            // binders borrow what they name. A key's temporary (`m[k()]`) ends
+            // with the read, before an arm can leave the function; a receiver
+            // this frame owns outlives the arms that borrow it.
+            let mark = self.frame.after.len();
             let v = self.read_val(e, out)?;
+            let read = self.frame.after.split_off(mark);
+            for t in read {
+                match self.body.names[t.index()].arg_drop {
+                    Some(_) => self.frame.after.push(t),
+                    None => out.push(St::Drop(t, Site::None, 0, None)),
+                }
+            }
             return Ok((v, false));
         }
         match e {
