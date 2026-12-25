@@ -2185,6 +2185,8 @@ site/app/guide.vyrn	blockHtml	no, it calls `terminalHtml`, which is not trap-fre
 site/app/guide.vyrn	blockCode	yes	no, its effect set is alloc
 site/app/guide.vyrn	programOf	no, it calls `stemOf`, which is not trap-free	no, its effect set is alloc, trap
 site/app/guide.vyrn	comparedIn	no, it calls `stemOf`, which is not trap-free	no, its effect set is alloc, trap
+site/app/guide.vyrn	vyxOf	no, it calls `vyxKey`, which is not trap-free	no, its effect set is alloc, trap
+site/app/guide.vyrn	showsDemo	no, it calls `vyxOf`, which is not trap-free	no, its effect set is alloc, trap
 site/app/guide.vyrn	stemOf	no, it keeps an index check	no, its effect set is alloc, trap
 site/app/guide.vyrn	programsOf	no, it calls `programOf`, which is not trap-free	no, its effect set is alloc, trap
 site/app/guide.vyrn	sectionBody	no, it calls `markdownHtml`, which is not trap-free	no, its effect set is alloc, trap
@@ -2230,6 +2232,26 @@ site/app/hl.vyrn	highlightSrc	no, it calls `String.substring`, which is not trap
 site/app/hl.vyrn	highlightRows	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 site/app/hl.vyrn	vyrnCode	no, it calls `highlightRows`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 site/app/icons.vyrn	Icon	no, it calls `iconProvider`, which is not trap-free	no, its effect set is alloc, trap, gen-only
+site/app/kit.vyrn	componentKeys	yes	no, its effect set is alloc
+site/app/kit.vyrn	demoNames	yes	no, its effect set is alloc
+site/app/kit.vyrn	vyxKey	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
+site/app/kit.vyrn	demoOf	yes	no, its effect set is alloc
+site/app/kit.vyrn	vyxHtml	no, it calls `partHtml`, which is not trap-free	no, its effect set is alloc, trap
+site/app/kit.vyrn	vyxMarkdown	no, it calls `String.trimEnd`, which is not trap-free	no, its effect set is alloc, trap
+site/app/kit.vyrn	kitSheet	yes	no, its effect set is alloc
+site/app/kit.vyrn	demoHtml	no, it calls `toMarkup`, which is not trap-free	no, its effect set is alloc, trap
+site/app/kit.vyrn	partHtml	no, it calls `escapeText`, which is not trap-free	no, its effect set is alloc, trap
+site/app/kit.vyrn	partMarkdown	yes	no, its effect set is alloc
+site/app/kit.vyrn	takes	yes	no, its effect set is alloc
+site/app/kit.vyrn	typeHtml	no, it calls `kitModules`, which is not trap-free	no, its effect set is alloc, trap
+site/app/kit.vyrn	kitModules	no, it keeps an index check	no, its effect set is alloc, trap
+site/app/kit.vyrn	wordsIn	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, trap
+site/app/kitcode.vyrn	vyxStems	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, fs-list, trap
+site/app/kitcode.vyrn	componentParts	no, it calls `componentApi`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
+site/app/kitcode.vyrn	partCode	yes	no, its effect set is alloc, gen-only
+site/app/kitcode.vyrn	demoCode	no, it calls `vyxStems`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
+site/app/kitcode.vyrn	vyxRows	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap, gen-only
+site/app/kitcode.vyrn	markupHtml	no, it keeps an index check	no, its effect set is alloc, trap
 site/app/markdown.vyrn	markdownHtml	no, it keeps an index check	no, its effect set is alloc, trap
 site/app/markdown.vyrn	headingLevel	yes	no, its effect set is alloc
 site/app/markdown.vyrn	listKind	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
@@ -2328,11 +2350,13 @@ site/app/say.vyrn	sayMarkdown	no, it calls `String.replace`, which is not trap-f
 site/app/say.vyrn	filled	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, trap
 site/app/say.vyrn	siteLink	yes	no, its effect set is alloc
 site/app/search.vyrn	rows	no, it calls `oneLine`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, module-state, trap
+site/app/search.vyrn	namedSections	no, it calls `Array.filter`, which is not trap-free	no, its effect set is alloc, trap
+site/app/search.vyrn	showsVyx	no, it calls `vyxOf`, which is not trap-free	no, its effect set is alloc, trap
 site/app/search.vyrn	oneLine	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, trap
 site/app/search.vyrn	boundaryAt	yes	no, `text` is String, not an integer, Float32, Bool or a read array of one
 site/app/search.vyrn	indexJsonOf	no, it calls `emit`, which is not trap-free	no, its effect set is alloc, trap
 site/app/search.vyrn	indexName	yes	no, the result is String, not an integer, Float32, Bool or a read array of one
-site/app/search.vyrn	sectionCount	no, it calls `chapters`, which is not trap-free	no, its effect set is alloc, module-state
+site/app/search.vyrn	sectionCount	no, it calls `namedSections`, which is not trap-free	no, its effect set is alloc, module-state, trap
 site/app/search.vyrn	exportCount	yes	no, its effect set is alloc
 site/app/shape.vyrn	where$pLine	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
 site/app/shape.vyrn	where$cLine	no, it calls `panic`	no, its effect set is trap
@@ -2511,7 +2535,7 @@ site/play/types/main.vyrn	admit	yes	no, the value of line 7 is Option<Age>, not 
 site/play/types/main.vyrn	main	yes	no, its effect set is write-output
 site/play/types/main.vyrn	where$pAge	yes	yes, emulated Int64
 site/play/types/main.vyrn	where$cAge	no, it calls `panic`	no, its effect set is trap
-site/refused/proved/get.vyrn	get	no, it keeps an index check	no, it is not trap-free
+site/refused/proved/get.vyrn		does not check	does not check
 site/refused/unproved.vyrn		does not check	does not check
 std/answer.vyrn	answerAt	yes	no, its effect set is module-state
 std/answer.vyrn	answerBegin	yes	no, its effect set is alloc, module-state
@@ -4403,6 +4427,7 @@ std/vyx.vyrn	vyxFills	yes	no, its effect set is alloc
 std/vyx.vyrn	vyxFill	yes	no, its effect set is alloc
 std/vyx.vyrn	vyxBlocksOf	yes	no, its effect set is alloc, gen-only
 std/vyx.vyrn	vyxBlank	no, it keeps an index check	no, it is not trap-free
+std/vyx.vyrn	vyxBlankDocs	no, it keeps an index check	no, it is not trap-free
 std/vyx.vyrn	vyxImportsFirstViolation	yes	no, `sc` is VyxScript, not an integer, Float32, Bool or a read array of one
 std/vyx.vyrn	vyxParseScript	no, it calls `vyxParseScriptAt`, which is not trap-free	no, its effect set is alloc, gen-only
 std/vyx.vyrn	vyxParseProps	no, it keeps an index check	no, its effect set is alloc, gen-only
@@ -4526,6 +4551,9 @@ std/vyx.vyrn	vyxFinish	no, it calls `checkContract`, which is not trap-free	no, 
 std/vyx.vyrn	vyxCannotRead	yes	no, its effect set is alloc
 std/vyx.vyrn	vyxReadDir	yes	no, its effect set is alloc, fs-list
 std/vyx.vyrn	vyxReadFileOf	yes	no, its effect set is alloc, fs-read
+std/vyx.vyrn	componentApi	no, it keeps an index check	no, its effect set is alloc, fs-read, trap, gen-only
+std/vyx.vyrn	vyxApiOf	no, it calls `String.lines`, which is not trap-free	no, its effect set is alloc, trap, gen-only
+std/vyx.vyrn	vyxDocAbove	no, it keeps an index check	no, its effect set is alloc, trap
 std/vyx.vyrn	components	no, it calls `vyxComponentsIn`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
 std/vyx.vyrn	componentsThemed	no, it calls `vyxComponentsIn`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
 std/vyx.vyrn	componentsWith	no, it calls `vyxComponentsIn`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
@@ -4583,3 +4611,4 @@ std/vyx.vyrn	vyxError	no, it calls `vyxErrorOf`, which is not trap-free	no, its 
 std/vyx.vyrn	vyxErrorWith	no, it calls `vyxErrorOf`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
 std/vyx.vyrn	vyxScriptBodyOf	no, it calls `vyxOutlineOf`, which is not trap-free	no, its effect set is alloc
 std/vyx.vyrn	vyxTemplateBodyOf	no, it calls `vyxOutlineOf`, which is not trap-free	no, its effect set is alloc
+std/vyx.vyrn	sampleApi	no, it calls `vyxApiOf`, which is not trap-free	no, its effect set is alloc, trap, gen-only
