@@ -3932,12 +3932,14 @@ fn reghost(
 }
 
 /// Whether the model reads a check of `guard` as a check, so a proof of the
-/// body shows it holds: an index, and a divisor that is a literal.
+/// body shows it holds.
 pub fn reads(guard: &Guard) -> bool {
     match guard {
-        Guard::Index(..) => true,
+        Guard::Index(..) | Guard::Span(..) | Guard::Shift(..) => true,
+        Guard::Range(s, ..) => matches!(s, Val::Name(_)),
         Guard::NonZero(Val::Lit(Lit::Int(k))) => *k != 0,
         Guard::NoOverflow(_, Val::Lit(Lit::Int(k)), _) => *k != -1,
+        Guard::NonZero(d) | Guard::NoOverflow(_, d, _) => matches!(d, Val::Name(_)),
         _ => false,
     }
 }
@@ -5644,6 +5646,33 @@ impl Arrays<'_> {
         }
     }
 
+    /// `yes` where `test` holds and `no` where it does not.
+    fn by_test(&self, test: Ex, yes: Vec<Stmt>, no: Vec<Stmt>) -> Stmt {
+        let spare = self.spare();
+        let branch = Stmt::Ite(Ex::Var(spare), yes, no);
+        Stmt::Block(vec![Stmt::Set(spare, test), branch])
+    }
+
+    /// The word a check reads.
+    fn word(&self, v: &Val) -> Result<Poly, Unfit> {
+        match self.val(v)? {
+            Ex::Var(x) => Ok(Poly::var(x, 1)),
+            Ex::Lit(v) => Ok(Poly::constant(v)),
+            _ => Err("an index other than a name or a literal"),
+        }
+    }
+
+    /// The length of the array at `p`, which a check reads.
+    fn place_length(&self, p: &Place) -> Result<Poly, Unfit> {
+        match self.inner_len(p) {
+            Some(e) => crate::vcgen::ex_poly(&e).ok_or("an index past the atoms"),
+            None => {
+                let len = len_at(self.of(p)?).ok_or("an array past a clause's atoms")?;
+                Ok(Poly::var(len, 1))
+            }
+        }
+    }
+
     /// `then` where result name `n` is at least zero.
     fn where_natural(&self, n: Name, then: Vec<Stmt>) -> Stmt {
         let spare = self.spare();
@@ -7236,20 +7265,34 @@ impl Arrays<'_> {
                     Stmt::Check(self.view_lengths(polys)?, c.rule, self.sited(c.site))
                 }
                 Guard::Index(p, i) => {
-                    let len = match self.inner_len(p) {
-                        Some(e) => crate::vcgen::ex_poly(&e).ok_or("an index past the atoms")?,
-                        None => Poly::var(
-                            len_at(self.of(p)?).ok_or("an array past a clause's atoms")?,
-                            1,
-                        ),
-                    };
-                    let i = match self.val(i)? {
-                        Ex::Var(x) => Poly::var(x, 1),
-                        Ex::Lit(v) => Poly::constant(v),
-                        _ => return Err("an index other than a name or a literal"),
-                    };
+                    let (i, len) = (self.word(i)?, self.place_length(p)?);
                     Stmt::Check(
                         vec![i.clone(), len.plus(&i, -1).shift(-1)],
+                        c.rule,
+                        self.sited(c.site),
+                    )
+                }
+                Guard::Span(p, i, n) => {
+                    let (i, len) = (self.word(i)?, self.place_length(p)?);
+                    Stmt::Check(
+                        vec![i.clone(), len.plus(&i, -1).shift(-i128::from(*n))],
+                        c.rule,
+                        self.sited(c.site),
+                    )
+                }
+                Guard::Range(Val::Name(s), a, b) => {
+                    let (a, b) = (self.word(a)?, self.word(b)?);
+                    let len = self.place_length(&Place::Name(*s))?;
+                    Stmt::Check(
+                        vec![a.clone(), b.plus(&a, -1), len.plus(&b, -1)],
+                        c.rule,
+                        self.sited(c.site),
+                    )
+                }
+                Guard::Shift(k, bits) => {
+                    let k = self.word(k)?;
+                    Stmt::Check(
+                        vec![k.clone(), k.scale(-1).shift(i128::from(*bits) - 1)],
                         c.rule,
                         self.sited(c.site),
                     )
@@ -7259,6 +7302,21 @@ impl Arrays<'_> {
                 }
                 Guard::NoOverflow(_, Val::Lit(Lit::Int(k)), _) if *k != -1 => {
                     Stmt::Check(vec![], c.rule, self.sited(c.site))
+                }
+                // A value other than zero is below it or above it.
+                Guard::NonZero(d @ Val::Name(_)) => {
+                    let (at, d) = (self.val(d)?, self.word(d)?);
+                    let below = Ex::Op(Calc::Lt, vec![at, Ex::Lit(0)]);
+                    let shown = |p| vec![Stmt::Check(vec![p], c.rule, self.sited(c.site))];
+                    self.by_test(below, shown(d.scale(-1).shift(-1)), shown(d.shift(-1)))
+                }
+                Guard::NoOverflow(a, d @ Val::Name(_), bits) => {
+                    let least = -(1i128 << (bits - 1));
+                    let (at, a) = (self.val(d)?, self.word(a)?);
+                    let turns = Ex::Op(Calc::Eq, vec![at, Ex::Lit(-1)]);
+                    let past = vec![a.shift(-least - 1)];
+                    let shown = Stmt::Check(past, c.rule, self.sited(c.site));
+                    self.by_test(turns, vec![shown], Vec::new())
                 }
                 _ => return Err("a check other than a clause or an index"),
             },

@@ -2226,3 +2226,89 @@ fn main() -> Int64 {
     .replace("TESTS", &tests);
     proves_whole(&src, "calls.vyrn", &[("at", 1)]);
 }
+
+/// Each kind of check the walk removes is a goal the kernel proves: a shift's
+/// amount, a divisor and its overflow, a byte range and a vector's lanes.
+const GUARDED: &str = "fn rotl(x: Int64, k: Int64) -> Int64 {
+    if LOW k > 63 {
+        return x
+    }
+    return (x << k) | (x >> (64 - k))
+}
+
+fn mean(xs: Array<Int64>) -> Int64 {
+    if xs.length == EMPTY {
+        return 0
+    }
+    let mut s = 0
+    for x in xs {
+        s = s ^ x
+    }
+    return s / xs.length
+}
+
+fn head(s: String, n: Int64) -> Array<UInt8> {
+    if n < 0 || n > s.byteLengthMORE {
+        return bytes(s, 0, 0)
+    }
+    return bytes(s, 0, n)
+}
+
+fn lanes(xs: Array<Float32>) -> F32x4 {
+    let mut s = F32x4.splat(0.0)
+    let mut i = 0
+    while i + LANES <= xs.length {
+        s = s + F32x4.load(xs, i)
+        i = i + 4
+    }
+    return s
+}
+
+fn main() -> Int64 {
+    let v = lanes([1.0, 2.0, 3.0, 4.0])
+    return rotl(3, 2) + mean([1, 2]) + head(\"abc\", 2).length
+}
+";
+
+#[test]
+fn a_whole_body_proof_shows_every_kind_of_check() {
+    let src = (GUARDED.replace("LOW", "k < 1 ||").replace("EMPTY", "0"))
+        .replace("MORE", "")
+        .replace("LANES", "4");
+    let rows = [("rotl", 2), ("mean", 3), ("head", 2), ("lanes", 1)];
+    proves_whole(&src, "guarded.vyrn", &rows);
+}
+
+/// With each test one off, a run may fail the check past it: where the walk
+/// removed that check all the same, no proof of the body closes.
+#[test]
+fn a_check_a_run_may_fail_is_not_proved_whole() {
+    use vyrn_frontend::core::{check::Verdict, St};
+    fn remove(ss: &mut [St]) {
+        for s in ss {
+            match s {
+                St::Check(c) => c.verdict = Verdict::Proved,
+                St::If { then, els, .. } => {
+                    remove(then);
+                    remove(els);
+                }
+                St::Loop { body, .. } | St::Block { body, .. } => remove(body),
+                _ => {}
+            }
+        }
+    }
+    let src = (GUARDED.replace("LOW", "k < 0 ||").replace("EMPTY", "1"))
+        .replace("MORE", " + 1")
+        .replace("LANES", "3");
+    let (program, world) = checked(&src, "guarded.vyrn");
+    let types = vyrn_frontend::types::decl_map(&program);
+    for name in ["rotl", "mean", "head", "lanes"] {
+        let mut body = world.body_of(name).expect("a body").clone();
+        remove(&mut body.stmts);
+        let kept = vyrn_frontend::core::rows(&body.stmts)
+            .filter(|(s, _)| matches!(s, St::Check(c) if c.runs()));
+        assert_eq!(kept.count(), 0, "{name}");
+        let none = vyrn_lower::model::Contracts::default();
+        assert!(!vyrn_lower::vcgen::removed(&body, &types, &none), "{name}");
+    }
+}
