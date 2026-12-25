@@ -1,0 +1,1152 @@
+//! SPIR-V for the kernels of a root file ([`compile`], `vyrn build --target spirv`).
+//!
+//! The module holds one compute entry point per kernel ([`vyrn_lower::verdict`]) whose last
+//! parameter is an integer. That parameter is the lane: one dispatch runs the function once per
+//! lane and stores each result at the lane's index, so the kernel fills an array. The host binds
+//! descriptor set 0:
+//!
+//! - binding 0, the slots: 8 bytes per parameter, then 8 for the number of lanes. A slot holds a
+//!   scalar parameter's value, a `read` array's length, or, for the last parameter, the first
+//!   lane, each in its low bytes at the parameter's width, at least 32 bits.
+//! - binding 1, the results, laid out as `Array` of the result type.
+//! - binding 2 and up, each `read` array's elements, in parameter order.
+//!
+//! A group is [`GROUP`] lanes, and a lane past the number of lanes stores nothing.
+//!
+//! The values are the ones `direct` computes, bit for bit: an integer narrower than 32 bits rides
+//! a 32-bit one and is renormalized after each operator that can leave its range. Each type is
+//! declared with its sign, which SPIR-V leaves to the operator: naga takes the sign of a shift
+//! and of a widening from the type. No row here traps, because a kernel is trap-free.
+
+use std::collections::{BTreeSet, HashMap};
+
+use vyrn_frontend::ast::{BinOp, FnId, Function, Program, Type, UnOp};
+use vyrn_frontend::core::{Arg, Body, Callee, Lit, Name, Op, Place, Rhs, St, Val};
+use vyrn_frontend::validate;
+use vyrn_lower::verdict::{self, Erased};
+use vyrn_lower::World;
+
+use crate::direct::Num;
+
+/// The lanes of one group.
+pub const GROUP: u32 = 64;
+
+/// A module and what it holds.
+pub struct Module {
+    pub bytes: Vec<u8>,
+    /// Each entry point, by its function's name.
+    pub entries: Vec<String>,
+    /// Each kernel with no entry point, and why.
+    pub refused: Vec<(String, String)>,
+}
+
+/// Returns the module of `program`'s root kernels.
+pub fn compile(program: &Program, world: &World) -> Result<Module, String> {
+    crate::check_instantiations(world)?;
+    let kernels: Vec<FnId> = (verdict::table(program, world).into_iter())
+        .filter(|v| v.kernel.is_ok())
+        .map(|v| v.id)
+        .collect();
+    let mut m = Emitter {
+        program,
+        world,
+        erased: verdict::erased(program, world),
+        out: Sections::default(),
+    };
+    let (mut entries, mut refused) = (Vec::new(), Vec::new());
+    for (source, body) in vyrn_lower::insight::root_frames(program, world) {
+        if body.name.contains("@lambda") || !kernels.contains(&source) {
+            continue;
+        }
+        let f = &program.functions[source.index()];
+        // The predicate of a type's `where` clause is a function no source declares.
+        if f.line == 0 {
+            continue;
+        }
+        let name = f.name.to_string();
+        // A refused kernel leaves nothing behind.
+        let before = m.out.clone();
+        let entered = match m.precondition(f, body) {
+            Some(why) => Err(why),
+            None => m.entry(&name, body),
+        };
+        match entered {
+            Ok(()) => entries.push(name),
+            Err(why) => {
+                m.out = before;
+                refused.push((name, why));
+            }
+        }
+    }
+    Ok(Module {
+        bytes: m.out.bytes(),
+        entries,
+        refused,
+    })
+}
+
+/// The SPIR-V numbers this module writes, from the specification's tables.
+mod spv {
+    pub const MAGIC: u32 = 0x0723_0203;
+    pub const VERSION_1_3: u32 = 0x0001_0300;
+
+    pub const NAME: u16 = 5;
+    pub const EXTENSION: u16 = 10;
+    pub const MEMORY_MODEL: u16 = 14;
+    pub const ENTRY_POINT: u16 = 15;
+    pub const EXECUTION_MODE: u16 = 16;
+    pub const CAPABILITY: u16 = 17;
+    pub const TYPE_VOID: u16 = 19;
+    pub const TYPE_BOOL: u16 = 20;
+    pub const TYPE_INT: u16 = 21;
+    pub const TYPE_VECTOR: u16 = 23;
+    pub const TYPE_RUNTIME_ARRAY: u16 = 29;
+    pub const TYPE_STRUCT: u16 = 30;
+    pub const TYPE_POINTER: u16 = 32;
+    pub const TYPE_FUNCTION: u16 = 33;
+    pub const CONSTANT_TRUE: u16 = 41;
+    pub const CONSTANT_FALSE: u16 = 42;
+    pub const CONSTANT: u16 = 43;
+    pub const FUNCTION: u16 = 54;
+    pub const FUNCTION_PARAMETER: u16 = 55;
+    pub const FUNCTION_END: u16 = 56;
+    pub const FUNCTION_CALL: u16 = 57;
+    pub const VARIABLE: u16 = 59;
+    pub const LOAD: u16 = 61;
+    pub const STORE: u16 = 62;
+    pub const ACCESS_CHAIN: u16 = 65;
+    pub const DECORATE: u16 = 71;
+    pub const MEMBER_DECORATE: u16 = 72;
+    pub const COMPOSITE_EXTRACT: u16 = 81;
+    pub const U_CONVERT: u16 = 113;
+    pub const S_CONVERT: u16 = 114;
+    pub const BITCAST: u16 = 124;
+    pub const I_ADD: u16 = 128;
+    pub const I_SUB: u16 = 130;
+    pub const I_MUL: u16 = 132;
+    pub const U_DIV: u16 = 134;
+    pub const S_DIV: u16 = 135;
+    pub const U_MOD: u16 = 137;
+    pub const LOGICAL_EQUAL: u16 = 164;
+    pub const LOGICAL_NOT_EQUAL: u16 = 165;
+    pub const LOGICAL_OR: u16 = 166;
+    pub const LOGICAL_AND: u16 = 167;
+    pub const LOGICAL_NOT: u16 = 168;
+    pub const SELECT: u16 = 169;
+    pub const I_EQUAL: u16 = 170;
+    pub const I_NOT_EQUAL: u16 = 171;
+    pub const U_GREATER: u16 = 172;
+    pub const S_GREATER: u16 = 173;
+    pub const U_GREATER_EQUAL: u16 = 174;
+    pub const S_GREATER_EQUAL: u16 = 175;
+    pub const U_LESS: u16 = 176;
+    pub const S_LESS: u16 = 177;
+    pub const U_LESS_EQUAL: u16 = 178;
+    pub const S_LESS_EQUAL: u16 = 179;
+    pub const SHIFT_RIGHT_LOGICAL: u16 = 194;
+    pub const SHIFT_RIGHT_ARITHMETIC: u16 = 195;
+    pub const SHIFT_LEFT: u16 = 196;
+    pub const BIT_OR: u16 = 197;
+    pub const BIT_XOR: u16 = 198;
+    pub const BIT_AND: u16 = 199;
+    pub const BIT_NOT: u16 = 200;
+    pub const LOOP_MERGE: u16 = 246;
+    pub const SELECTION_MERGE: u16 = 247;
+    pub const LABEL: u16 = 248;
+    pub const BRANCH: u16 = 249;
+    pub const BRANCH_CONDITIONAL: u16 = 250;
+    pub const RETURN: u16 = 253;
+    pub const RETURN_VALUE: u16 = 254;
+    pub const UNREACHABLE: u16 = 255;
+
+    pub const LOGICAL: u32 = 0;
+    pub const GLSL450: u32 = 1;
+    pub const GL_COMPUTE: u32 = 5;
+    pub const LOCAL_SIZE: u32 = 17;
+
+    pub const SHADER: u32 = 1;
+    pub const INT64: u32 = 11;
+    pub const STORAGE_16: u32 = 4433;
+    pub const STORAGE_8: u32 = 4448;
+    pub const STORAGE_8_EXTENSION: &str = "SPV_KHR_8bit_storage";
+
+    pub const INPUT: u32 = 1;
+    pub const LOCAL: u32 = 7;
+    pub const STORAGE_BUFFER: u32 = 12;
+
+    pub const BLOCK: u32 = 2;
+    pub const ARRAY_STRIDE: u32 = 6;
+    pub const BUILT_IN: u32 = 11;
+    pub const NON_WRITABLE: u32 = 24;
+    pub const BINDING: u32 = 33;
+    pub const DESCRIPTOR_SET: u32 = 34;
+    pub const OFFSET: u32 = 35;
+    pub const GLOBAL_INVOCATION_ID: u32 = 28;
+}
+
+/// Appends one instruction.
+fn put(out: &mut Vec<u32>, op: u16, operands: &[u32]) {
+    out.push((operands.len() as u32 + 1) << 16 | u32::from(op));
+    out.extend_from_slice(operands);
+}
+
+/// A string operand: UTF-8, ended by a zero byte and padded to a word.
+fn text(s: &str) -> Vec<u32> {
+    let mut bytes = s.as_bytes().to_vec();
+    bytes.resize(bytes.len() / 4 * 4 + 4, 0);
+    (bytes.chunks_exact(4))
+        .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+        .collect()
+}
+
+/// What a kernel holds in a name of its own.
+#[derive(Clone, Copy, PartialEq)]
+enum Scalar {
+    Bool,
+    Int(Num),
+}
+
+/// What counts lanes and elements.
+const INDEX: Num = Num {
+    bits: 32,
+    signed: false,
+};
+
+impl Scalar {
+    fn signed(self) -> bool {
+        matches!(self, Scalar::Int(n) if n.signed)
+    }
+
+    /// The integer that holds the value in a slot or a function.
+    fn carrier_bits(self) -> u32 {
+        match self {
+            Scalar::Int(n) if n.wide() => 64,
+            _ => 32,
+        }
+    }
+
+    /// The bits of the value in an array.
+    fn element_bits(self) -> u32 {
+        match self {
+            Scalar::Bool => 8,
+            Scalar::Int(n) => u32::from(n.bits),
+        }
+    }
+}
+
+/// A `read` array of an entry point.
+#[derive(Clone, Copy)]
+struct Buffer {
+    var: u32,
+    element: Scalar,
+    slots: u32,
+    slot: u32,
+}
+
+/// The sections of a module, in the order the specification lays them out, and what is
+/// already in them.
+#[derive(Clone, Default)]
+struct Sections {
+    ids: u32,
+    capabilities: BTreeSet<u32>,
+    entries: Vec<u32>,
+    modes: Vec<u32>,
+    names: Vec<u32>,
+    decorations: Vec<u32>,
+    globals: Vec<u32>,
+    functions: Vec<u32>,
+    /// Each type and constant by its instruction.
+    interned: HashMap<(u16, Vec<u32>), u32>,
+    /// Each function by its row and the buffers its array parameters read: a buffer is no value
+    /// a SPIR-V function takes.
+    emitted: HashMap<(FnId, Vec<usize>), u32>,
+    buffers: Vec<Buffer>,
+    lane: Option<u32>,
+}
+
+impl Sections {
+    fn id(&mut self) -> u32 {
+        self.ids += 1;
+        self.ids
+    }
+
+    fn bytes(self) -> Vec<u8> {
+        let mut words = vec![spv::MAGIC, spv::VERSION_1_3, 0, self.ids + 1, 0];
+        put(&mut words, spv::CAPABILITY, &[spv::SHADER]);
+        for c in &self.capabilities {
+            put(&mut words, spv::CAPABILITY, &[*c]);
+        }
+        if self.capabilities.contains(&spv::STORAGE_8) {
+            put(&mut words, spv::EXTENSION, &text(spv::STORAGE_8_EXTENSION));
+        }
+        put(&mut words, spv::MEMORY_MODEL, &[spv::LOGICAL, spv::GLSL450]);
+        for section in [
+            self.entries,
+            self.modes,
+            self.names,
+            self.decorations,
+            self.globals,
+            self.functions,
+        ] {
+            words.extend(section);
+        }
+        words.iter().flat_map(|w| w.to_le_bytes()).collect()
+    }
+
+    /// The type `op operands`.
+    fn ty(&mut self, op: u16, operands: &[u32]) -> u32 {
+        if let Some(id) = self.interned.get(&(op, operands.to_vec())) {
+            return *id;
+        }
+        let id = self.id();
+        put(&mut self.globals, op, &[&[id], operands].concat());
+        self.interned.insert((op, operands.to_vec()), id);
+        id
+    }
+
+    /// The constant `op value` of type `ty`.
+    fn constant(&mut self, op: u16, ty: u32, value: &[u32]) -> u32 {
+        let key = (op, [&[ty], value].concat());
+        if let Some(id) = self.interned.get(&key) {
+            return *id;
+        }
+        let id = self.id();
+        put(&mut self.globals, op, &[&[ty, id], value].concat());
+        self.interned.insert(key, id);
+        id
+    }
+
+    fn int(&mut self, bits: u32, signed: bool) -> u32 {
+        match bits {
+            8 => _ = self.capabilities.insert(spv::STORAGE_8),
+            16 => _ = self.capabilities.insert(spv::STORAGE_16),
+            64 => _ = self.capabilities.insert(spv::INT64),
+            _ => {}
+        }
+        self.ty(spv::TYPE_INT, &[bits, u32::from(signed)])
+    }
+
+    /// The type a function holds `s` in.
+    fn held(&mut self, s: Scalar) -> u32 {
+        match s {
+            Scalar::Bool => self.ty(spv::TYPE_BOOL, &[]),
+            Scalar::Int(_) => self.int(s.carrier_bits(), s.signed()),
+        }
+    }
+
+    fn pointer(&mut self, class: u32, to: u32) -> u32 {
+        self.ty(spv::TYPE_POINTER, &[class, to])
+    }
+
+    /// `v` as an integer constant in the carrier of `n`.
+    fn number(&mut self, n: Num, v: i64) -> u32 {
+        let ty = self.held(Scalar::Int(n));
+        let words = [v as u32, (v >> 32) as u32];
+        self.constant(spv::CONSTANT, ty, &words[..1 + usize::from(n.wide())])
+    }
+
+    fn decorate(&mut self, target: u32, with: &[u32]) {
+        put(
+            &mut self.decorations,
+            spv::DECORATE,
+            &[&[target], with].concat(),
+        );
+    }
+
+    /// A storage buffer of `block` at `binding`.
+    fn buffer(&mut self, block: u32, binding: u32, written: bool) -> u32 {
+        let ty = self.pointer(spv::STORAGE_BUFFER, block);
+        let var = self.id();
+        put(
+            &mut self.globals,
+            spv::VARIABLE,
+            &[ty, var, spv::STORAGE_BUFFER],
+        );
+        self.decorate(var, &[spv::DESCRIPTOR_SET, 0]);
+        self.decorate(var, &[spv::BINDING, binding]);
+        if !written {
+            self.decorate(var, &[spv::NON_WRITABLE]);
+        }
+        var
+    }
+
+    /// The block of an array of `element`.
+    fn array(&mut self, element: Scalar) -> u32 {
+        let bits = element.element_bits();
+        let int = self.int(bits, element.signed());
+        let known = self
+            .interned
+            .contains_key(&(spv::TYPE_RUNTIME_ARRAY, vec![int]));
+        let array = self.ty(spv::TYPE_RUNTIME_ARRAY, &[int]);
+        let block = self.ty(spv::TYPE_STRUCT, &[array]);
+        if !known {
+            self.decorate(array, &[spv::ARRAY_STRIDE, bits / 8]);
+            self.decorate(block, &[spv::BLOCK]);
+            put(
+                &mut self.decorations,
+                spv::MEMBER_DECORATE,
+                &[block, 0, spv::OFFSET, 0],
+            );
+        }
+        block
+    }
+
+    /// The block of slots that hold integers.
+    fn slots(&mut self, held: &[Scalar]) -> u32 {
+        let members: Vec<u32> = (held.iter())
+            .map(|s| self.int(s.carrier_bits(), s.signed()))
+            .collect();
+        let known = (self.interned).contains_key(&(spv::TYPE_STRUCT, members.clone()));
+        let block = self.ty(spv::TYPE_STRUCT, &members);
+        if !known {
+            self.decorate(block, &[spv::BLOCK]);
+            for i in 0..members.len() as u32 {
+                put(
+                    &mut self.decorations,
+                    spv::MEMBER_DECORATE,
+                    &[block, i, spv::OFFSET, 8 * i],
+                );
+            }
+        }
+        block
+    }
+
+    /// The invocation's place in the dispatch.
+    fn lane(&mut self) -> u32 {
+        if let Some(v) = self.lane {
+            return v;
+        }
+        let int = self.held(Scalar::Int(INDEX));
+        let vector = self.ty(spv::TYPE_VECTOR, &[int, 3]);
+        let ty = self.pointer(spv::INPUT, vector);
+        let var = self.id();
+        put(&mut self.globals, spv::VARIABLE, &[ty, var, spv::INPUT]);
+        self.decorate(var, &[spv::BUILT_IN, spv::GLOBAL_INVOCATION_ID]);
+        self.lane = Some(var);
+        var
+    }
+}
+
+/// What a kernel's name is.
+#[derive(Clone, Copy)]
+enum Held {
+    /// The variable that holds it.
+    Var(u32, Scalar),
+    /// The array it borrows, in [`Sections::buffers`].
+    Array(usize),
+}
+
+struct Emitter<'p> {
+    program: &'p Program,
+    world: &'p World,
+    erased: Erased,
+    out: Sections,
+}
+
+impl<'p> Emitter<'p> {
+    fn scalar(&self, ty: &Type) -> Result<Scalar, String> {
+        let ty = vyrn_frontend::types::resolve(ty, self.world.ownership.proto.types());
+        match Num::of(&ty) {
+            Some(n) => Ok(Scalar::Int(n)),
+            None if ty == Type::Bool => Ok(Scalar::Bool),
+            None => Err(format!("no kernel holds a `{ty}`")),
+        }
+    }
+
+    /// The element of an array type.
+    fn element(&self, ty: &Type) -> Result<Option<Scalar>, String> {
+        let ty = vyrn_frontend::types::resolve(ty, self.world.ownership.proto.types());
+        (ty.elem().filter(|_| ty.is_seq()))
+            .map(|e| self.scalar(e))
+            .transpose()
+    }
+
+    fn result(&self, body: &Body) -> Result<Scalar, String> {
+        let id = body.id.ok_or("a frame with no row")?;
+        let ty = verdict::result(self.program, self.world, id).ok_or("a result with no type")?;
+        self.scalar(&ty)
+    }
+
+    /// What `body` assumes of its arguments, which a caller proves or a check row at the call
+    /// holds. A host does neither, so an index the assumption proves would leave its buffer.
+    fn precondition(&self, f: &Function, body: &Body) -> Option<String> {
+        for (p, n) in f.params.iter().zip(&body.params) {
+            if p.clause.is_some() {
+                let name = &p.name;
+                return Some(format!(
+                    "a host does not check the `where` clause of `{name}`"
+                ));
+            }
+            if let Some(ty) = self.refined(&body.names[n.index()].ty) {
+                let name = &p.name;
+                return Some(format!(
+                    "a host does not check the `where` clause of `{ty}`, which `{name}` holds"
+                ));
+            }
+        }
+        let inferred = |id| self.world.summaries().requires(id);
+        (!body.assumes.is_empty() || body.id.is_some_and(inferred)).then(|| {
+            "it relies on what each of its callers proves, and a host proves nothing".into()
+        })
+    }
+
+    /// The type with a `where` clause that `ty` or its element is.
+    fn refined<'t>(&'t self, mut ty: &'t Type) -> Option<&'t str> {
+        let types = self.world.ownership.proto.types();
+        while let Type::Named(n) = ty {
+            let d = types.get(n.as_str())?;
+            if d.predicate.is_some() {
+                return Some(n.as_str());
+            }
+            ty = &d.base;
+        }
+        self.refined(ty.elem()?)
+    }
+
+    /// The entry point `name`, which runs `body` once per lane.
+    fn entry(&mut self, name: &str, body: &'p Body) -> Result<(), String> {
+        let types: Vec<&Type> = (body.params.iter())
+            .map(|p| &body.names[p.index()].ty)
+            .collect();
+        let lane = match types.last().map(|t| self.scalar(t)) {
+            Some(Ok(s @ Scalar::Int(_))) => s,
+            _ => return Err("its last parameter, the lane, is not an integer".into()),
+        };
+        let result = self.result(body)?;
+        let count = types.len() as u32;
+        let elements = (types.iter())
+            .map(|t| self.element(t))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut held = Vec::new();
+        for (ty, element) in types.iter().zip(&elements) {
+            held.push(match element {
+                Some(_) => Scalar::Int(INDEX),
+                None => self.scalar(ty)?,
+            });
+        }
+        held.push(Scalar::Int(INDEX));
+        let block = self.out.slots(&held);
+        let slots = self.out.buffer(block, 0, false);
+        let block = self.out.array(result);
+        let results = self.out.buffer(block, 1, true);
+        let mut bound = Vec::new();
+        for (slot, element) in (0..).zip(&elements) {
+            let Some(element) = *element else { continue };
+            let block = self.out.array(element);
+            let var = self.out.buffer(block, 2 + bound.len() as u32, false);
+            bound.push(self.out.buffers.len());
+            self.out.buffers.push(Buffer {
+                var,
+                element,
+                slots,
+                slot,
+            });
+        }
+        let callee = self.function(body, &bound)?;
+
+        let mut f = Frame::new(self, None, Vec::new());
+        let int = f.m.out.held(Scalar::Int(INDEX));
+        let input = f.m.out.lane();
+        let vector = f.m.out.ty(spv::TYPE_VECTOR, &[int, 3]);
+        let at = f.value(spv::LOAD, vector, &[input]);
+        let at = f.value(spv::COMPOSITE_EXTRACT, int, &[at, 0]);
+        let lanes = f.slot(slots, count, Scalar::Int(INDEX));
+        let bool = f.m.out.held(Scalar::Bool);
+        let runs = f.value(spv::U_LESS, bool, &[at, lanes]);
+        let (then, end) = (f.m.out.id(), f.m.out.id());
+        f.ins(spv::SELECTION_MERGE, &[end, 0]);
+        f.ins(spv::BRANCH_CONDITIONAL, &[runs, then, end]);
+        f.ins(spv::LABEL, &[then]);
+        let mut args = Vec::new();
+        for (i, (ty, element)) in (0..).zip(types.iter().zip(&elements)) {
+            if element.is_some() {
+                continue;
+            }
+            let s = f.m.scalar(ty)?;
+            let mut v = f.slot(slots, i, s);
+            if i + 1 == count {
+                let ty = f.m.out.held(lane);
+                let step = f.converted(at, Scalar::Int(INDEX), lane)?;
+                v = f.value(spv::I_ADD, ty, &[v, step]);
+            }
+            args.push(match s {
+                Scalar::Bool => f.truth(v),
+                Scalar::Int(n) => f.renorm(v, n),
+            });
+        }
+        let ty = f.m.out.held(result);
+        let v = f.value(spv::FUNCTION_CALL, ty, &[&[callee], &args[..]].concat());
+        let stored = f.stored(v, result);
+        let to = f.element(results, result, at);
+        f.ins(spv::STORE, &[to, stored]);
+        f.ins(spv::BRANCH, &[end]);
+        f.ins(spv::LABEL, &[end]);
+        f.ins(spv::RETURN, &[]);
+        let void = f.m.out.ty(spv::TYPE_VOID, &[]);
+        let main = f.close(void, &[], &[]);
+
+        let entry = [&[spv::GL_COMPUTE, main], &text(name)[..], &[input]].concat();
+        put(&mut self.out.entries, spv::ENTRY_POINT, &entry);
+        let size = [main, spv::LOCAL_SIZE, GROUP, 1, 1];
+        put(&mut self.out.modes, spv::EXECUTION_MODE, &size);
+        Ok(())
+    }
+
+    /// The function of `body` whose array parameters read `buffers`, in order.
+    fn function(&mut self, body: &'p Body, buffers: &[usize]) -> Result<u32, String> {
+        let key = (body.id.ok_or("a frame with no row")?, buffers.to_vec());
+        if let Some(id) = self.out.emitted.get(&key) {
+            return Ok(*id);
+        }
+        let result = self.result(body)?;
+        let mut f = Frame::new(self, Some((body, result)), vec![None; body.names.len()]);
+        let mut arrays = buffers.iter();
+        let (mut types, mut params) = (Vec::new(), Vec::new());
+        for p in &body.params {
+            if f.m.element(&body.names[p.index()].ty)?.is_some() {
+                let b = arrays.next().ok_or("an array parameter with no buffer")?;
+                f.held[p.index()] = Some(Held::Array(*b));
+                continue;
+            }
+            let (var, s) = f.var(*p)?;
+            let id = f.m.out.id();
+            types.push(f.m.out.held(s));
+            params.push(id);
+            f.ins(spv::STORE, &[var, id]);
+        }
+        if f.stmts(&body.stmts)? {
+            return Err("a path returns nothing".into());
+        }
+        let ty = f.m.out.held(result);
+        let id = f.close(ty, &types, &params);
+        put(
+            &mut self.out.names,
+            spv::NAME,
+            &[&[id], &text(&body.name)[..]].concat(),
+        );
+        self.out.emitted.insert(key, id);
+        Ok(id)
+    }
+}
+
+/// One function while its rows are read.
+struct Frame<'m, 'p> {
+    m: &'m mut Emitter<'p>,
+    /// The body and its result; `None` in an entry point.
+    of: Option<(&'p Body, Scalar)>,
+    /// What each name of the body is, once a row binds it.
+    held: Vec<Option<Held>>,
+    vars: Vec<u32>,
+    code: Vec<u32>,
+    /// Per open loop, the block after it, the block that repeats it, and whether a row leaves it.
+    loops: Vec<(u32, u32, bool)>,
+}
+
+impl<'m, 'p> Frame<'m, 'p> {
+    fn new(
+        m: &'m mut Emitter<'p>,
+        of: Option<(&'p Body, Scalar)>,
+        held: Vec<Option<Held>>,
+    ) -> Self {
+        Frame {
+            m,
+            of,
+            held,
+            vars: Vec::new(),
+            code: Vec::new(),
+            loops: Vec::new(),
+        }
+    }
+
+    /// Writes the function into the module.
+    fn close(self, result: u32, types: &[u32], params: &[u32]) -> u32 {
+        let out = &mut self.m.out;
+        let ty = out.ty(spv::TYPE_FUNCTION, &[&[result], types].concat());
+        let (id, label) = (out.id(), out.id());
+        put(&mut out.functions, spv::FUNCTION, &[result, id, 0, ty]);
+        for (ty, p) in types.iter().zip(params) {
+            put(&mut out.functions, spv::FUNCTION_PARAMETER, &[*ty, *p]);
+        }
+        put(&mut out.functions, spv::LABEL, &[label]);
+        out.functions.extend(self.vars);
+        out.functions.extend(self.code);
+        put(&mut out.functions, spv::FUNCTION_END, &[]);
+        id
+    }
+
+    fn body(&self) -> Result<(&'p Body, Scalar), String> {
+        self.of.ok_or_else(|| "an entry point has no body".into())
+    }
+
+    fn ins(&mut self, op: u16, operands: &[u32]) {
+        put(&mut self.code, op, operands);
+    }
+
+    /// The value of type `ty` that `op` makes.
+    fn value(&mut self, op: u16, ty: u32, operands: &[u32]) -> u32 {
+        let id = self.m.out.id();
+        self.ins(op, &[&[ty, id], operands].concat());
+        id
+    }
+
+    /// The integer that holds a `held` in `slot`.
+    fn slot(&mut self, slots: u32, slot: u32, held: Scalar) -> u32 {
+        let int = self.m.out.int(held.carrier_bits(), held.signed());
+        let ty = self.m.out.pointer(spv::STORAGE_BUFFER, int);
+        let slot = self.m.out.number(INDEX, i64::from(slot));
+        let at = self.value(spv::ACCESS_CHAIN, ty, &[slots, slot]);
+        self.value(spv::LOAD, int, &[at])
+    }
+
+    /// The address of element `at`, an [`INDEX`], of the array block `var`.
+    fn element(&mut self, var: u32, of: Scalar, at: u32) -> u32 {
+        let int = self.m.out.int(of.element_bits(), of.signed());
+        let ty = self.m.out.pointer(spv::STORAGE_BUFFER, int);
+        let first = self.m.out.number(INDEX, 0);
+        self.value(spv::ACCESS_CHAIN, ty, &[var, first, at])
+    }
+
+    /// `v`, an [`INDEX`], as a `Bool`.
+    fn truth(&mut self, v: u32) -> u32 {
+        let (bool, zero) = (self.m.out.held(Scalar::Bool), self.m.out.number(INDEX, 0));
+        self.value(spv::I_NOT_EQUAL, bool, &[v, zero])
+    }
+
+    /// The integer `v` at `bits`, wider or narrower, with the sign `signed` it has.
+    fn resized(&mut self, v: u32, signed: bool, bits: u32) -> u32 {
+        let int = self.m.out.int(bits, signed);
+        let op = match signed {
+            true => spv::S_CONVERT,
+            false => spv::U_CONVERT,
+        };
+        self.value(op, int, &[v])
+    }
+
+    /// `v` as an array of `s` holds it.
+    fn stored(&mut self, v: u32, s: Scalar) -> u32 {
+        let v = match s {
+            Scalar::Bool => {
+                let (one, zero) = (self.m.out.number(INDEX, 1), self.m.out.number(INDEX, 0));
+                let int = self.m.out.held(Scalar::Int(INDEX));
+                self.value(spv::SELECT, int, &[v, one, zero])
+            }
+            Scalar::Int(_) => v,
+        };
+        match s.element_bits() == s.carrier_bits() {
+            true => v,
+            false => self.resized(v, s.signed(), s.element_bits()),
+        }
+    }
+
+    /// The value the element `v` of an array of `s` stands for.
+    fn loaded(&mut self, v: u32, s: Scalar) -> u32 {
+        let v = match s.element_bits() == s.carrier_bits() {
+            true => v,
+            false => self.resized(v, s.signed(), s.carrier_bits()),
+        };
+        match s {
+            Scalar::Bool => self.truth(v),
+            Scalar::Int(_) => v,
+        }
+    }
+
+    /// `v` put back in the range of `n`, as `direct` renormalizes a narrow integer.
+    fn renorm(&mut self, v: u32, n: Num) -> u32 {
+        if n.bits >= 32 {
+            return v;
+        }
+        let int = self.m.out.held(Scalar::Int(n));
+        if !n.signed {
+            let mask = self.m.out.number(INDEX, (1 << n.bits) - 1);
+            return self.value(spv::BIT_AND, int, &[v, mask]);
+        }
+        let by = self.m.out.number(INDEX, 32 - i64::from(n.bits));
+        let up = self.value(spv::SHIFT_LEFT, int, &[v, by]);
+        self.value(spv::SHIFT_RIGHT_ARITHMETIC, int, &[up, by])
+    }
+
+    /// `v` of type `from` as a `to`.
+    fn converted(&mut self, mut v: u32, from: Scalar, to: Scalar) -> Result<u32, String> {
+        let (f, t) = match (from, to) {
+            _ if from == to => return Ok(v),
+            (Scalar::Int(f), Scalar::Int(t)) => (f, t),
+            _ => return Err("a conversion between an integer and a `Bool`".into()),
+        };
+        if f.wide() != t.wide() {
+            v = self.resized(v, f.signed, to.carrier_bits());
+        }
+        if f.signed != t.signed {
+            let ty = self.m.out.held(to);
+            v = self.value(spv::BITCAST, ty, &[v]);
+        }
+        Ok(self.renorm(v, t))
+    }
+
+    /// The variable of the scalar name `n`, made where the first row names it.
+    fn var(&mut self, n: Name) -> Result<(u32, Scalar), String> {
+        match self.held[n.index()] {
+            Some(Held::Var(v, s)) => return Ok((v, s)),
+            Some(Held::Array(_)) => return Err("an array read as a scalar".into()),
+            None => {}
+        }
+        let s = self.m.scalar(&self.body()?.0.names[n.index()].ty)?;
+        let held = self.m.out.held(s);
+        let ty = self.m.out.pointer(spv::LOCAL, held);
+        let id = self.m.out.id();
+        put(&mut self.vars, spv::VARIABLE, &[ty, id, spv::LOCAL]);
+        self.held[n.index()] = Some(Held::Var(id, s));
+        Ok((id, s))
+    }
+
+    /// The type of `v`; a literal integer has none of its own.
+    fn type_of(&self, v: &Val) -> Result<Option<Scalar>, String> {
+        match v {
+            Val::Name(n) => (self.m.scalar(&self.body()?.0.names[n.index()].ty)).map(Some),
+            Val::Lit(Lit::Bool(_)) => Ok(Some(Scalar::Bool)),
+            Val::Lit(Lit::Int(_) | Lit::Byte(_)) => Ok(None),
+            Val::Lit(_) => Err("a literal no kernel holds".into()),
+        }
+    }
+
+    /// `v` as a `want`.
+    fn val(&mut self, v: &Val, want: Scalar) -> Result<u32, String> {
+        let lit = match v {
+            Val::Name(n) => {
+                let (var, s) = self.var(*n)?;
+                let ty = self.m.out.held(s);
+                let v = self.value(spv::LOAD, ty, &[var]);
+                return self.converted(v, s, want);
+            }
+            Val::Lit(Lit::Bool(b)) if want == Scalar::Bool => {
+                let ty = self.m.out.held(want);
+                let op = match b {
+                    true => spv::CONSTANT_TRUE,
+                    false => spv::CONSTANT_FALSE,
+                };
+                return Ok(self.m.out.constant(op, ty, &[]));
+            }
+            Val::Lit(Lit::Int(v)) => *v,
+            Val::Lit(Lit::Byte(v)) => i64::from(*v),
+            Val::Lit(_) => return Err("a literal no kernel holds".into()),
+        };
+        match want {
+            Scalar::Int(n) => {
+                let v = validate::wrap(lit, n.bits, n.signed);
+                Ok(self.m.out.number(n, v))
+            }
+            Scalar::Bool => Err("an integer literal as a `Bool`".into()),
+        }
+    }
+
+    /// The array `place` names, if it names one.
+    fn array(&self, place: &Place) -> Option<usize> {
+        match place {
+            Place::Name(n) => match self.held[n.index()] {
+                Some(Held::Array(b)) => Some(b),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    fn read(&mut self, place: &Place) -> Result<(u32, Scalar), String> {
+        match place {
+            Place::Name(n) => {
+                let (var, s) = self.var(*n)?;
+                let ty = self.m.out.held(s);
+                Ok((self.value(spv::LOAD, ty, &[var]), s))
+            }
+            Place::Elem(base, at) => {
+                let b = self.array(base).ok_or("an element of no `read` array")?;
+                let b = self.m.out.buffers[b];
+                // A buffer holds less than 2^32 elements, and the index is proved inside it.
+                let at = self.val(at, Scalar::Int(INDEX))?;
+                let from = self.element(b.var, b.element, at);
+                let int = (self.m.out).int(b.element.element_bits(), b.element.signed());
+                let v = self.value(spv::LOAD, int, &[from]);
+                Ok((self.loaded(v, b.element), b.element))
+            }
+            // An array's one field is its length.
+            Place::Field(base, _) => {
+                let b = self.array(base).ok_or("a field of no `read` array")?;
+                let b = self.m.out.buffers[b];
+                let (index, plain) = (Scalar::Int(INDEX), Scalar::Int(Num::PLAIN));
+                let v = self.slot(b.slots, b.slot, index);
+                Ok((self.converted(v, index, plain)?, plain))
+            }
+            Place::Global(_) => Err("a read of module state".into()),
+            Place::Key(..) => Err("a read of a map".into()),
+        }
+    }
+
+    fn rhs(&mut self, rhs: &Rhs) -> Result<(u32, Scalar), String> {
+        match rhs {
+            Rhs::Val(v) => {
+                let s = self.type_of(v)?.unwrap_or(Scalar::Int(Num::PLAIN));
+                Ok((self.val(v, s)?, s))
+            }
+            Rhs::Read(p) => self.read(p),
+            Rhs::Prim(Op::Un(op), vs, _) if vs.len() == 1 => self.unary(*op, &vs[0]),
+            Rhs::Prim(Op::Bin(op), vs, _) if vs.len() == 2 => self.binary(*op, &vs[0], &vs[1]),
+            Rhs::Prim(Op::Conv(to), vs, _) if vs.len() == 1 => {
+                let to = self.m.scalar(to)?;
+                Ok((self.val(&vs[0], to)?, to))
+            }
+            Rhs::Call {
+                kind: Callee::Fn(id),
+                args,
+                ..
+            } => {
+                let world = self.m.world;
+                let body = world
+                    .body_at(*id)
+                    .ok_or("a call to a function with no body")?;
+                let (mut buffers, mut values) = (Vec::new(), Vec::new());
+                for ((arg, _), p) in args.iter().zip(&body.params) {
+                    let array = match arg {
+                        Arg::Val(Val::Name(n)) => self.array(&Place::Name(*n)),
+                        Arg::Val(_) => None,
+                        Arg::Place(p) => self.array(p),
+                    };
+                    if let Some(b) = array {
+                        buffers.push(b);
+                        continue;
+                    }
+                    let want = self.m.scalar(&body.names[p.index()].ty)?;
+                    values.push(match arg {
+                        Arg::Val(v) => self.val(v, want)?,
+                        Arg::Place(p) => {
+                            let (v, s) = self.read(p)?;
+                            self.converted(v, s, want)?
+                        }
+                    });
+                }
+                let callee = self.m.function(body, &buffers)?;
+                let s = self.m.result(body)?;
+                let ty = self.m.out.held(s);
+                let v = self.value(spv::FUNCTION_CALL, ty, &[&[callee], &values[..]].concat());
+                Ok((v, s))
+            }
+            Rhs::Call { callee, .. } => Err(format!("a call to `{callee}`")),
+            Rhs::Prim(..) | Rhs::Take(_) | Rhs::Make(..) => Err("a value no kernel makes".into()),
+        }
+    }
+
+    fn unary(&mut self, op: UnOp, v: &Val) -> Result<(u32, Scalar), String> {
+        let s = self.type_of(v)?.unwrap_or(Scalar::Int(Num::PLAIN));
+        let v = self.val(v, s)?;
+        let ty = self.m.out.held(s);
+        let v = match (op, s) {
+            (UnOp::Not, Scalar::Bool) => self.value(spv::LOGICAL_NOT, ty, &[v]),
+            (UnOp::Neg, Scalar::Int(_)) => {
+                let zero = self.val(&Val::Lit(Lit::Int(0)), s)?;
+                self.value(spv::I_SUB, ty, &[zero, v])
+            }
+            (UnOp::BitNot, Scalar::Int(_)) => self.value(spv::BIT_NOT, ty, &[v]),
+            _ => return Err(format!("`{op:?}` on its operand")),
+        };
+        Ok(match s {
+            Scalar::Int(n) => (self.renorm(v, n), s),
+            Scalar::Bool => (v, s),
+        })
+    }
+
+    /// The width `l op r` runs at, as `direct` picks it: a plain `Int` on the left takes the
+    /// width of a sized name on the right.
+    fn width(&self, l: &Val, r: &Val) -> Result<Scalar, String> {
+        let plain = Scalar::Int(Num::PLAIN);
+        let left = self.type_of(l)?.unwrap_or(plain);
+        Ok(match self.type_of(r)? {
+            Some(right) if left == plain => right,
+            _ => left,
+        })
+    }
+
+    fn binary(&mut self, op: BinOp, l: &Val, r: &Val) -> Result<(u32, Scalar), String> {
+        let s = self.width(l, r)?;
+        let (a, b) = (self.val(l, s)?, self.val(r, s)?);
+        let ty = self.m.out.held(s);
+        let bool = self.m.out.held(Scalar::Bool);
+        let n = match s {
+            Scalar::Int(n) => n,
+            Scalar::Bool => {
+                let v = match op {
+                    BinOp::Eq => self.value(spv::LOGICAL_EQUAL, bool, &[a, b]),
+                    BinOp::NotEq => self.value(spv::LOGICAL_NOT_EQUAL, bool, &[a, b]),
+                    BinOp::And => self.value(spv::LOGICAL_AND, bool, &[a, b]),
+                    BinOp::Or => self.value(spv::LOGICAL_OR, bool, &[a, b]),
+                    BinOp::Implies => {
+                        let not = self.value(spv::LOGICAL_NOT, bool, &[a]);
+                        self.value(spv::LOGICAL_OR, bool, &[not, b])
+                    }
+                    _ => return Err(format!("`{op:?}` on `Bool`")),
+                };
+                return Ok((v, s));
+            }
+        };
+        let pick = |signed, unsigned| if n.signed { signed } else { unsigned };
+        let compared = match op {
+            BinOp::Eq => Some(spv::I_EQUAL),
+            BinOp::NotEq => Some(spv::I_NOT_EQUAL),
+            BinOp::Lt => Some(pick(spv::S_LESS, spv::U_LESS)),
+            BinOp::LtEq => Some(pick(spv::S_LESS_EQUAL, spv::U_LESS_EQUAL)),
+            BinOp::Gt => Some(pick(spv::S_GREATER, spv::U_GREATER)),
+            BinOp::GtEq => Some(pick(spv::S_GREATER_EQUAL, spv::U_GREATER_EQUAL)),
+            _ => None,
+        };
+        if let Some(ins) = compared {
+            return Ok((self.value(ins, bool, &[a, b]), Scalar::Bool));
+        }
+        let ins = match op {
+            BinOp::Add => spv::I_ADD,
+            BinOp::Sub => spv::I_SUB,
+            BinOp::Mul => spv::I_MUL,
+            BinOp::Div => pick(spv::S_DIV, spv::U_DIV),
+            BinOp::Rem if n.signed => return Ok((self.signed_rem(a, b, n), s)),
+            BinOp::Rem => spv::U_MOD,
+            BinOp::BitAnd => spv::BIT_AND,
+            BinOp::BitOr => spv::BIT_OR,
+            BinOp::BitXor => spv::BIT_XOR,
+            BinOp::Shl => spv::SHIFT_LEFT,
+            BinOp::Shr => pick(spv::SHIFT_RIGHT_ARITHMETIC, spv::SHIFT_RIGHT_LOGICAL),
+            _ => return Err(format!("`{op:?}` on an integer")),
+        };
+        let v = self.value(ins, ty, &[a, b]);
+        Ok((self.renorm(v, n), s))
+    }
+
+    /// `a % b` with the sign of `a`, over the magnitudes: Vulkan leaves `OpSRem` undefined where
+    /// an operand is negative.
+    fn signed_rem(&mut self, a: u32, b: u32, n: Num) -> u32 {
+        let ty = self.m.out.held(Scalar::Int(n));
+        let magnitudes = Num { signed: false, ..n };
+        let unsigned = self.m.out.held(Scalar::Int(magnitudes));
+        let top = self.m.out.number(INDEX, if n.wide() { 63 } else { 31 });
+        let sign = |f: &mut Self, v| f.value(spv::SHIFT_RIGHT_ARITHMETIC, ty, &[v, top]);
+        // `(v ^ m) - m` negates `v` where the mask `m` is all ones.
+        let flip = |f: &mut Self, v, m| {
+            let v = f.value(spv::BIT_XOR, ty, &[v, m]);
+            f.value(spv::I_SUB, ty, &[v, m])
+        };
+        let (of, by) = (sign(self, a), sign(self, b));
+        let (a, b) = (flip(self, a, of), flip(self, b, by));
+        let a = self.value(spv::BITCAST, unsigned, &[a]);
+        let b = self.value(spv::BITCAST, unsigned, &[b]);
+        let v = self.value(spv::U_MOD, unsigned, &[a, b]);
+        let v = self.value(spv::BITCAST, ty, &[v]);
+        flip(self, v, of)
+    }
+
+    /// Emits `ss` and returns whether control leaves their end.
+    fn stmts(&mut self, ss: &'p [St]) -> Result<bool, String> {
+        for s in ss {
+            if !self.stmt(s)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn stmt(&mut self, s: &'p St) -> Result<bool, String> {
+        match s {
+            St::Let(n, rhs) => {
+                let borrowed = match rhs {
+                    Rhs::Val(Val::Name(from)) => self.array(&Place::Name(*from)),
+                    Rhs::Read(p) => self.array(p),
+                    _ => None,
+                };
+                if let Some(b) = borrowed {
+                    self.held[n.index()] = Some(Held::Array(b));
+                    return Ok(true);
+                }
+                let (v, from) = self.rhs(rhs)?;
+                let (var, to) = self.var(*n)?;
+                let v = self.converted(v, from, to)?;
+                self.ins(spv::STORE, &[var, v]);
+            }
+            St::Store {
+                place: Place::Name(n),
+                value,
+                ..
+            } => {
+                let (var, s) = self.var(*n)?;
+                let v = self.val(value, s)?;
+                self.ins(spv::STORE, &[var, v]);
+            }
+            St::Store { .. } => return Err("a store into a part of a value".into()),
+            // A kernel's names own no heap, and its checks are proved.
+            St::Drop(..) | St::Row { .. } | St::Check(_) => {}
+            St::Do { rhs, .. } => {
+                if !self.m.erased.erases(self.m.world, s) {
+                    self.rhs(rhs)?;
+                }
+            }
+            St::Block { body, .. } => return self.stmts(body),
+            St::If {
+                cond, then, els, ..
+            } => {
+                let cond = self.val(cond, Scalar::Bool)?;
+                let (yes, no, end) = (self.m.out.id(), self.m.out.id(), self.m.out.id());
+                self.ins(spv::SELECTION_MERGE, &[end, 0]);
+                self.ins(spv::BRANCH_CONDITIONAL, &[cond, yes, no]);
+                let mut goes = false;
+                for (label, arm) in [(yes, then), (no, els)] {
+                    self.ins(spv::LABEL, &[label]);
+                    if self.stmts(arm)? {
+                        self.ins(spv::BRANCH, &[end]);
+                        goes = true;
+                    }
+                }
+                return Ok(self.join(end, goes));
+            }
+            St::Loop { body, .. } => {
+                let (head, first) = (self.m.out.id(), self.m.out.id());
+                let (again, end) = (self.m.out.id(), self.m.out.id());
+                self.ins(spv::BRANCH, &[head]);
+                self.ins(spv::LABEL, &[head]);
+                self.ins(spv::LOOP_MERGE, &[end, again, 0]);
+                self.ins(spv::BRANCH, &[first]);
+                self.ins(spv::LABEL, &[first]);
+                self.loops.push((end, again, false));
+                if self.stmts(body)? {
+                    self.ins(spv::BRANCH, &[again]);
+                }
+                let left = self.loops.pop().is_some_and(|l| l.2);
+                self.ins(spv::LABEL, &[again]);
+                self.ins(spv::BRANCH, &[head]);
+                return Ok(self.join(end, left));
+            }
+            St::Break { .. } => {
+                let l = self.loops.last_mut().ok_or("a `break` outside a loop")?;
+                l.2 = true;
+                let to = l.0;
+                self.ins(spv::BRANCH, &[to]);
+                return Ok(false);
+            }
+            St::Continue { .. } => {
+                let to = self.loops.last().ok_or("a `continue` outside a loop")?.1;
+                self.ins(spv::BRANCH, &[to]);
+                return Ok(false);
+            }
+            St::Return { value: Some(v), .. } => {
+                let result = self.body()?.1;
+                let v = self.val(v, result)?;
+                self.ins(spv::RETURN_VALUE, &[v]);
+                return Ok(false);
+            }
+            St::Return { value: None, .. } => return Err("a `return` with no value".into()),
+            St::Switch { .. } => return Err("a `match`".into()),
+            St::Trap => return Err("a trap".into()),
+        }
+        Ok(true)
+    }
+
+    /// Opens the block `end` where a construct's paths meet; `goes` says whether one does.
+    fn join(&mut self, end: u32, goes: bool) -> bool {
+        self.ins(spv::LABEL, &[end]);
+        if !goes {
+            self.ins(spv::UNREACHABLE, &[]);
+        }
+        goes
+    }
+}
