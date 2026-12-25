@@ -19,7 +19,6 @@ impl Hashable for Shape {
 }
 
 impl Eq for Shape {
-    type Other = Shape
     fn eq(self, other: Shape) -> Bool {
         return match self {
             Dot => match other { Dot => true, Line(_) => false, Named(_) => false },
