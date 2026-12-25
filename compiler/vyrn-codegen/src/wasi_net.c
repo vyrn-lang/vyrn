@@ -7,114 +7,18 @@
    HTTP/1.1 with one request per connection (`Connection: close`), no redirect
    followed, no compression asked for, and the reply packed as fields (each its
    byte length in decimal, `:`, its bytes) with the headers sorted by name and
-   combined. Each request runs on a thread of its own; `vyrn_net_wait` hands
-   the replies to the event loop in the order they finished. It knows nothing
-   of the program.
+   combined. Each request is an operation of `wasi_ops.c`. It knows nothing of
+   the program.
 
    `https://` is TLS through rustls-ffi with the `ring` provider, the same
    rustls the embedded engine runs. It trusts the PEM bundle the driver links
    as `vyrn_roots_pem`: the Mozilla roots of `webpki-root-certs`, the embedded
    engine's set. Nothing turns the verification off. */
-#ifdef _WIN32
-#define _CRT_SECURE_NO_WARNINGS
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#include <windows.h>
-typedef SOCKET sock_t;
-#define NO_SOCK INVALID_SOCKET
-#define sock_close closesocket
-#define SHUT_BOTH SD_BOTH
-#else
-#include <netdb.h>
-#include <pthread.h>
-#include <sys/socket.h>
-#include <sys/time.h>
-#include <unistd.h>
-typedef int sock_t;
-#define NO_SOCK (-1)
-#define sock_close close
-#define SHUT_BOTH SHUT_RDWR
-#endif
-/* A write to a peer that left fails instead of raising SIGPIPE. */
-#ifdef MSG_NOSIGNAL
-#define SEND_FLAGS MSG_NOSIGNAL
-#else
-#define SEND_FLAGS 0
-#endif
-#include <errno.h>
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <time.h>
 #include "rustls.h"
 
 /* The roots, PEM: an object the driver compiles from its bundle. */
 extern const unsigned char vyrn_roots_pem[];
 extern const size_t vyrn_roots_pem_len;
-
-/* A growable byte buffer; `oom` ends the process, as the host's other
-   allocations do. */
-struct buf {
-    uint8_t* p;
-    size_t n, cap;
-};
-
-static void oom(void) {
-    fputs("host: out of memory\n", stderr);
-    exit(1);
-}
-
-static void put(struct buf* b, const void* p, size_t n) {
-    if (b->n + n > b->cap) {
-        size_t cap = b->cap ? b->cap : 256;
-        while (cap < b->n + n) cap *= 2;
-        b->p = realloc(b->p, cap);
-        if (!b->p) oom();
-        b->cap = cap;
-    }
-    memcpy(b->p + b->n, p, n);
-    b->n += n;
-}
-
-static void put_s(struct buf* b, const char* s) {
-    put(b, s, strlen(s));
-}
-
-/* One field of the host boundary's encoding. */
-static void field(struct buf* b, const void* p, size_t n) {
-    char len[24];
-    snprintf(len, sizeof len, "%zu:", n);
-    put_s(b, len);
-    put(b, p, n);
-}
-
-/* A slice of the request. */
-struct span {
-    const uint8_t* p;
-    size_t n;
-};
-
-/* Splits `p` into its fields, in `*out`, which the caller frees; 0 when it
-   is not a list of fields. */
-static size_t fields(const uint8_t* p, size_t n, struct span** out) {
-    size_t k = 0, i = 0;
-    *out = NULL;
-    while (i < n) {
-        size_t len = 0, j = i;
-        while (j < n && p[j] >= '0' && p[j] <= '9') {
-            if (len > (SIZE_MAX - 9) / 10) return 0;
-            len = len * 10 + (size_t)(p[j++] - '0');
-        }
-        if (j == i || j == n || p[j] != ':' || len > n - j - 1) return 0;
-        *out = realloc(*out, (k + 1) * sizeof **out);
-        if (!*out) oom();
-        (*out)[k].p = p + j + 1;
-        (*out)[k++].n = len;
-        i = j + 1 + len;
-    }
-    return k;
-}
 
 /* Whether `p` is UTF-8, as Rust's `str::from_utf8` decides it. */
 static int utf8(const uint8_t* p, size_t n) {
@@ -139,35 +43,6 @@ static int utf8(const uint8_t* p, size_t n) {
 #define BAD_RESPONSE 3
 #define UNTRUSTED 4
 static const char* OUTCOME[] = {"ok", "badUrl", "unreachable", "badResponse", "untrusted"};
-
-/* One request: the event loop's id for it, its bytes, the connection a
-   cancellation shuts down, and the reply once it finished. After a
-   cancellation the thread owns it and frees it. */
-struct req {
-    int64_t id;
-    uint8_t* bytes;
-    size_t len;
-    sock_t sock;
-    int cancelled;
-    uint64_t finished; /* 0 while it runs, then its place in finishing order */
-    struct buf reply;
-    struct req* next;
-};
-
-#ifdef _WIN32
-static SRWLOCK g_lock = SRWLOCK_INIT;
-static CONDITION_VARIABLE g_done = CONDITION_VARIABLE_INIT;
-#define LOCK() AcquireSRWLockExclusive(&g_lock)
-#define UNLOCK() ReleaseSRWLockExclusive(&g_lock)
-#else
-static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t g_done = PTHREAD_COND_INITIALIZER;
-#define LOCK() pthread_mutex_lock(&g_lock)
-#define UNLOCK() pthread_mutex_unlock(&g_lock)
-#endif
-/* The requests not yet handed to the event loop, in start order. */
-static struct req* g_flying;
-static uint64_t g_finished;
 
 /* Buffered reads over a connection. */
 struct rd {
@@ -422,10 +297,6 @@ static int read_response(struct rd* r, int head, struct buf* out) {
             goto done;
         }
     }
-    if (!utf8(body.p, body.n)) {
-        rc = BAD_RESPONSE;
-        goto done;
-    }
     /* Sorted by name, stably, then each name's values joined by ", ";
        `set-cookie` is left out. */
     for (size_t i = 1; i < nh; i++)
@@ -527,7 +398,7 @@ static int parse_url(const char* u, size_t n, struct url* out) {
     return OK;
 }
 
-static int send_on(struct req* q, struct span* f, size_t nf);
+static int send_on(struct op* q, struct span* f, size_t nf);
 static int exchange_on(struct rd* r, const struct url* u, struct span* f, int64_t n,
                        struct buf* reply);
 
@@ -563,9 +434,9 @@ static const struct rustls_client_config* tls_config(void) {
    runs it: a certificate that does not verify is UNTRUSTED, a name rustls
    refuses BAD_URL, any other failure UNREACHABLE. */
 static int handshake(struct rd* r, const char* host) {
-    LOCK();
+    vyrn_ops_lock();
     const struct rustls_client_config* config = tls_config();
-    UNLOCK();
+    vyrn_ops_unlock();
     if (!config) return UNTRUSTED;
     rustls_result rr = rustls_client_connection_new(config, host, &r->tls);
     if (rr != RUSTLS_RESULT_OK)
@@ -588,7 +459,7 @@ static int handshake(struct rd* r, const char* host) {
 
 /* One request and its response over a connection of its own; the reply goes
    to `q->reply`. */
-static int exchange(struct req* q) {
+static int exchange(struct op* q) {
     struct span* f;
     size_t nf = fields(q->bytes, q->len, &f);
     int rc = send_on(q, f, nf);
@@ -597,7 +468,7 @@ static int exchange(struct req* q) {
 }
 
 /* [`exchange`] over the request's fields `f`. */
-static int send_on(struct req* q, struct span* f, size_t nf) {
+static int send_on(struct op* q, struct span* f, size_t nf) {
     if (nf < 4) return BAD_URL;
     int64_t n = number((const char*)f[2].p, f[2].n, 10);
     if (n < 0 || (size_t)n > (nf - 4) / 2 || nf != 4 + 2 * (size_t)n) return BAD_URL;
@@ -619,11 +490,7 @@ static int send_on(struct req* q, struct span* f, size_t nf) {
     }
     freeaddrinfo(ai);
     if (s == NO_SOCK) return UNREACHABLE;
-    LOCK();
-    q->sock = s;
-    int cancelled = q->cancelled;
-    UNLOCK();
-    if (cancelled) return UNREACHABLE;
+    if (!vyrn_op_on(q, s, 1)) return UNREACHABLE;
     struct rd* r = calloc(1, sizeof *r);
     if (!r) oom();
     r->s = s;
@@ -668,139 +535,11 @@ static int exchange_on(struct rd* r, const struct url* uu, struct span* f, int64
     return read_response(r, f[0].n == 4 && !memcmp(f[0].p, "HEAD", 4), reply);
 }
 
-#ifdef _WIN32
-static DWORD WINAPI run(LPVOID arg) {
-#else
-static void* run(void* arg) {
-#endif
-    struct req* q = arg;
+/* The operation of `vyrn_wait.fetch`. */
+void vyrn_net_run(struct op* q) {
     int rc = exchange(q);
     if (rc) {
         q->reply.n = 0;
         field(&q->reply, OUTCOME[rc], strlen(OUTCOME[rc]));
     }
-    LOCK();
-    int cancelled = q->cancelled;
-    if (q->sock != NO_SOCK) sock_close(q->sock);
-    q->sock = NO_SOCK;
-    if (!cancelled) {
-        q->finished = ++g_finished;
-#ifdef _WIN32
-        WakeAllConditionVariable(&g_done);
-#else
-        pthread_cond_broadcast(&g_done);
-#endif
-    }
-    UNLOCK();
-    if (cancelled) {
-        free(q->bytes);
-        free(q->reply.p);
-        free(q);
-    }
-    return 0;
-}
-
-/* Sends the packed request `bytes` as operation `id` on a thread of its own. */
-void vyrn_net_start(int64_t id, const uint8_t* bytes, size_t len) {
-#ifdef _WIN32
-    static int started;
-    if (!started) {
-        WSADATA w;
-        WSAStartup(MAKEWORD(2, 2), &w);
-        started = 1;
-    }
-#endif
-    struct req* q = calloc(1, sizeof *q);
-    if (!q || !(q->bytes = malloc(len ? len : 1))) oom();
-    memcpy(q->bytes, bytes, len);
-    q->len = len;
-    q->id = id;
-    q->sock = NO_SOCK;
-    LOCK();
-    struct req** at = &g_flying;
-    while (*at) at = &(*at)->next;
-    *at = q;
-    UNLOCK();
-#ifdef _WIN32
-    HANDLE t = CreateThread(NULL, 0, run, q, 0, NULL);
-    if (!t) oom();
-    CloseHandle(t);
-#else
-    pthread_t t;
-    if (pthread_create(&t, NULL, run, q)) oom();
-    pthread_detach(t);
-#endif
-}
-
-/* Aborts request `id`: its reply is never handed over. Returns whether `id`
-   named a request. */
-int vyrn_net_cancel(int64_t id) {
-    int found = 0;
-    LOCK();
-    for (struct req** at = &g_flying; *at; at = &(*at)->next) {
-        struct req* q = *at;
-        if (q->id != id) continue;
-        *at = q->next;
-        found = 1;
-        if (q->finished) {
-            free(q->bytes);
-            free(q->reply.p);
-            free(q);
-        } else {
-            q->cancelled = 1;
-            if (q->sock != NO_SOCK) shutdown(q->sock, SHUT_BOTH);
-        }
-        break;
-    }
-    UNLOCK();
-    return found;
-}
-
-/* The reply that finished first, waited for at most `ms` milliseconds, or
-   until one finishes when `ms` is negative. Returns 1 with `*id` and `*reply`,
-   which the caller frees; 0 when the time ran out or no request is in
-   flight. */
-int vyrn_net_wait(int64_t ms, int64_t* id, uint8_t** reply, size_t* len) {
-#ifndef _WIN32
-    struct timespec until;
-    clock_gettime(CLOCK_REALTIME, &until);
-    if (ms > 0) {
-        until.tv_sec += (time_t)(ms / 1000);
-        until.tv_nsec += (long)(ms % 1000) * 1000000L;
-        if (until.tv_nsec >= 1000000000L) until.tv_sec++, until.tv_nsec -= 1000000000L;
-    }
-#else
-    ULONGLONG until = GetTickCount64() + (ULONGLONG)(ms > 0 ? ms : 0);
-#endif
-    LOCK();
-    for (;;) {
-        if (!g_flying) break;
-        struct req** best = NULL;
-        for (struct req** at = &g_flying; *at; at = &(*at)->next)
-            if ((*at)->finished && (!best || (*at)->finished < (*best)->finished)) best = at;
-        if (best) {
-            struct req* q = *best;
-            *best = q->next;
-            UNLOCK();
-            *id = q->id;
-            *reply = q->reply.p;
-            *len = q->reply.n;
-            free(q->bytes);
-            free(q);
-            return 1;
-        }
-        if (ms == 0) break;
-#ifdef _WIN32
-        ULONGLONG now = GetTickCount64();
-        if (ms > 0 && now >= until) break;
-        SleepConditionVariableSRW(&g_done, &g_lock, ms < 0 ? INFINITE : (DWORD)(until - now), 0);
-#else
-        if (ms < 0)
-            pthread_cond_wait(&g_done, &g_lock);
-        else if (pthread_cond_timedwait(&g_done, &g_lock, &until))
-            break;
-#endif
-    }
-    UNLOCK();
-    return 0;
 }

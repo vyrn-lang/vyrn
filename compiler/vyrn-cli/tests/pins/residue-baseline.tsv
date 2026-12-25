@@ -50,6 +50,7 @@ consume	other
 consume_handover	clean
 consumeloop	clean
 container	clean
+content_type_line_fail	other
 contractquery	clean
 controlflow	clean
 copy	clean
@@ -80,6 +81,7 @@ generics	clean
 genref	clean
 gentable	clean
 graphql	clean
+header_line_fail	other
 herofield	clean
 htmlrefuse	other
 htmltree	other

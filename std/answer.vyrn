@@ -1,0 +1,84 @@
+/// The stream a handler answers a request with: `serveStream` hands it over, and
+/// `std/serve` writes it to the client.
+
+import { panic } from "std/assert"
+import { Kept, keep, keptEnd, keptNext } from "std/stream"
+import { runningTask } from "std/task"
+
+/// A request that is being answered: the server's number for it, the task that
+/// runs its handler, and the stream the handler gave.
+type Answer = { id: Int64, task: Int64, stream: Option<Kept> }
+
+let mut answers: Array<Answer> = []
+
+/// The position of request `id` in `answers`, or the length when it has ended.
+fn answerAt(id: Int64) -> Int64 {
+    let mut i = 0
+    while i < answers.length && answers[i].id != id {
+        i = i + 1
+    }
+    return i
+}
+
+/// The running task answers request `id`: `std/serve` calls it before the
+/// handler.
+export fn answerBegin(id: Int64) {
+    answers.push(Answer { id: id, task: runningTask(), stream: None })
+}
+
+/// Whether the handler of request `id` gave a stream.
+export fn answerStreams(id: Int64) -> Bool {
+    let i = answerAt(id)
+    return i < answers.length && given(i)
+}
+
+fn given(i: Int64) -> Bool {
+    return match answers[i].stream {
+        Some(_) => true,
+        None => false,
+    }
+}
+
+/// The next frame of request `id`'s stream, or `None` at its end.
+export fn answerNext(id: Int64) -> Option<String> {
+    let i = answerAt(id)
+    if i == answers.length {
+        return None
+    }
+    if let Some(k) = answers[i].stream {
+        return keptNext(k.copy())
+    }
+    return None
+}
+
+/// Request `id` is answered: closes the stream its handler gave.
+export fn answerEnd(id: Int64) {
+    let i = answerAt(id)
+    if i == answers.length {
+        return
+    }
+    let ended = answers.swapRemove(i)
+    if let Some(k) = ended.stream {
+        keptEnd(k.copy())
+    }
+}
+
+/// Answers the request the running handler was called for with `s`: the server
+/// writes the head of the handler's response, then each frame as `s` yields it,
+/// and closes `s` at its end or the first time a write fails, which is how it
+/// learns that the client left. Outside a handler, or for a second stream of
+/// one request, it traps. `std/http`'s `sse` is the one to call.
+export fn serveStream(s: consume Stream<String>) {
+    let task = runningTask()
+    let mut i = 0
+    while i < answers.length && (task == 0 || answers[i].task != task) {
+        i = i + 1
+    }
+    if i == answers.length {
+        panic("serveStream: this task answers no request")
+    }
+    if given(i) {
+        panic("serveStream: this request already opened a stream")
+    }
+    answers[i].stream = Some(keep(s))
+}

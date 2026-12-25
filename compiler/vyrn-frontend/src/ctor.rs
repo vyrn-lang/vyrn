@@ -559,7 +559,7 @@ fn assoc_params(program: &mut Program) {
             let (owner, name) = dotted.split_once('.')?;
             let bounds = type_bounds.get(owner)?;
             let declared = (protocols.iter())
-                .filter(|p| bounds.contains(&p.name))
+                .filter(|p| bounds.iter().any(|b| b.protocol == p.name))
                 .find_map(|p| p.consts.iter().find(|(c, _)| c == name));
             Some(Kind::of_type(&declared?.1)).filter(|k| k.int_type().is_some())
         };
@@ -615,10 +615,11 @@ fn assoc_params(program: &mut Program) {
         };
         sites.function(f);
         for owner in f.type_params.iter().map(|tp| &tp.name) {
-            for p in protocols
-                .iter()
-                .filter(|p| type_bounds.get(owner).is_some_and(|b| b.contains(&p.name)))
-            {
+            for p in protocols.iter().filter(|p| {
+                type_bounds
+                    .get(owner)
+                    .is_some_and(|bs| bs.iter().any(|b| b.protocol == p.name))
+            }) {
                 for (c, _) in &p.consts {
                     add(&format!("{owner}.{c}"));
                 }
@@ -658,8 +659,8 @@ fn bounded(
         let Some([b]) = bounds.get(&tp.name).map(Vec::as_slice) else {
             continue;
         };
-        if let Some(k) = kind_of(decls, b) {
-            (tp.kind, tp.refined) = (k, Some(b.clone()));
+        if let Some(k) = kind_of(decls, &b.protocol) {
+            (tp.kind, tp.refined) = (k, Some(b.protocol.clone()));
             named.insert(tp.name.clone());
         }
     }
@@ -2160,6 +2161,9 @@ impl Sites<'_> {
             }
         }
         self.walk(&mut f.ret, f.line);
+        for t in f.type_bounds.types_mut() {
+            self.walk(t, f.line);
+        }
         if let Some(c) = &mut f.ret_clause {
             sites_expr(c, &mut HashSet::new(), self);
         }

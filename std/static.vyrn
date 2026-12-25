@@ -19,6 +19,7 @@
 ///     }
 import { createDir, readFileBytes, writeFile, writeFileBytes } from "std/fs"
 import { urlDecode } from "std/codecs"
+import { Request, Response } from "std/message"
 import { assert, assertEq } from "std/assert"
 
 /// What a file holds: the text, or the bytes of the file at a path.
@@ -366,6 +367,19 @@ fn put(out: modify StaticOutput, made: modify Map<String, String>, f: consume St
     return true
 }
 
+/// The text `answer` holds; bytes that are none are a problem of the page at `path`.
+fn textOf(answer: Response, out: modify StaticOutput, path: String) -> String {
+    match answer.bodyText() {
+        Ok(text) => {
+            return text
+        }
+        Err(why) => {
+            out.problems.push("\{path}: the answer is no text: \{why}")
+            return ""
+        }
+    }
+}
+
 fn outputOf(site: StaticSite) -> StaticOutput {
     let route = site.route
     let mut out = StaticOutput { files: [], problems: [] }
@@ -377,18 +391,19 @@ fn outputOf(site: StaticSite) -> StaticOutput {
             out.problems.push("\{path}: no file under the site's directory can have that path")
             continue
         }
-        let doc = route(Request { method: "GET", path: path.copy(), headers: ["accept": "text/html"], body: "" })
+        let doc = route(Request { method: "GET", path: path.copy(), headers: ["accept": "text/html"], body: [] })
         if doc.status != 200 {
             out.problems.push("\{path}: the page answers \{doc.status}")
             continue
         }
-        if !put(out, made, StaticFile { name: stem + ".html", body: FileText(relativeTo(doc.body, path, site.paths, "\"")) }, path) {
+        let html = textOf(doc, out, path)
+        if !put(out, made, StaticFile { name: stem + ".html", body: FileText(relativeTo(html, path, site.paths, "\"")) }, path) {
             continue
         }
-        pages.push(factsOf(path, doc.body))
-        let data = route(Request { method: "GET", path: path.copy(), headers: ["accept": "application/json"], body: "" })
+        pages.push(factsOf(path, html))
+        let data = route(Request { method: "GET", path: path.copy(), headers: ["accept": "application/json"], body: [] })
         if data.status == 200 && data.contentType == "application/json" {
-            put(out, made, StaticFile { name: stem + ".data.json", body: FileText(relativeTo(data.body, path, site.paths, "\\\"")) }, path)
+            put(out, made, StaticFile { name: stem + ".data.json", body: FileText(relativeTo(textOf(data, out, path), path, site.paths, "\\\"")) }, path)
         }
     }
     for f in site.files {
@@ -520,12 +535,12 @@ test "an address from the root is written from its page" {
 }
 
 fn demoPage(title: String, body: String) -> Response {
-    return Response { status: 200, contentType: "text/html", body: "<!doctype html><title>\{title}</title><meta name=\"description\" content=\"About \{title}\">\{body}", vary: "", headers: [:] }
+    return Response.text(200, "text/html", "<!doctype html><title>\{title}</title><meta name=\"description\" content=\"About \{title}\">\{body}")
 }
 
 fn demoRoute(req: Request) -> Response {
     if (req.headers["accept"] ?? "") == "application/json" {
-        return Response { status: 200, contentType: "application/json", body: "{}", vary: "", headers: [:] }
+        return Response.text(200, "application/json", "{}")
     }
     if req.path == "/" {
         return demoPage("Home", "<a href=\"/a#one\">a</a><a href=\"/a.css\">s</a><a href=\"/play#c=1\">p</a>")
@@ -542,10 +557,13 @@ fn demoRoute(req: Request) -> Response {
     if req.path == "/play" {
         return demoPage("Play", "<a href=\"/\">home</a>")
     }
+    if req.path == "/bytes" {
+        return Response.bytes(200, "text/html", [255])
+    }
     if req.path == "/bad" {
         return demoPage("A", "<a href=\"/nope\">n</a><a href=\"/a#two\">2</a><a href=\"#three\">3</a>")
     }
-    return Response { status: 404, contentType: "text/html", body: "", vary: "", headers: [:] }
+    return Response.text(404, "text/html", "")
 }
 
 fn demoSite(paths: Array<String>) -> StaticSite {
@@ -582,4 +600,9 @@ test "a site is told what is wrong with it" {
         "/bad: the page has the title of /a",
         "/bad: the page has the description of /a",
     ], "\n"))
+}
+
+test "a page whose bytes are no text is a problem" {
+    let found = outputOf(demoSite(["/bytes"])).problems
+    assert(found[0].startsWith("/bytes: the answer is no text: "))
 }

@@ -287,27 +287,18 @@ fn a_combinator_neither_swallows_the_obligation_nor_launders_it() {
     .is_ok());
 }
 
-/// `boxStream` and `serveStream` hand a stream away for good, and each has one corpus
-/// caller. The type carries the fact: every mention of a stream binding is a disposal,
-/// so a second one is refused whatever the callee. Each program stands in for
-/// `std/stream`, the one module that may call `boxStream`.
+/// `boxStream` hands a stream away for good, and has one corpus caller. The type
+/// carries the fact: every mention of a stream binding is a disposal, so a second one
+/// is refused. Each program stands in for `std/stream`, the one module that may call
+/// `boxStream`.
 #[test]
 fn a_stream_is_handed_away_once_however_it_is_handed_away() {
-    // Each producer feeds the stream type its consumer declares: `serveStream`
-    // takes a `Stream<String>` of encoded frames.
-    const TEXT: &str = "fn lines() -> Stream<String> { let xs: Array<String> = [\"a\" + \"b\"] \
-                        return fromArray(xs) } ";
-    for (call, prelude, ty, feed, bind) in [
-        ("boxStream(s)", FEED, "Int64", "feed()", "let a = "),
-        ("serveStream(s)", TEXT, "String", "lines()", ""),
-    ] {
-        let e = run_as_stream(&format!(
-            "{prelude} fn go(s: consume Stream<{ty}>) -> Int64 {{ {bind}{call} {bind}{call} \
-             return 0 }} fn main() -> Int64 {{ return go({feed}) }}"
-        ))
-        .unwrap_err();
-        assert!(e.contains("disposed more than once"), "{call}: {e}");
-    }
+    let e = run_as_stream(&format!(
+        "{FEED} fn go(s: consume Stream<Int64>) -> Int64 {{ let a = boxStream(s) \
+         let b = boxStream(s) return 0 }} fn main() -> Int64 {{ return go(feed()) }}"
+    ))
+    .unwrap_err();
+    assert!(e.contains("disposed more than once"), "{e}");
     // On a local, where the binding is the frame's own.
     let e = run_as_stream(&format!(
         "{FEED} fn main() -> Int64 {{ let s = feed() let a = boxStream(s) \

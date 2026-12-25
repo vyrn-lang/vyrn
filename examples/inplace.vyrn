@@ -1,0 +1,98 @@
+// A sum of series that builds one new array however many terms it has. `Add`
+// builds a value; `AddAssign` adds into the left operand, and the compiler
+// calls it where nothing reads that operand again: a temporary, and `sum` in
+// `sum = sum + x`.
+
+import { print } from "std/io"
+
+type Series = { data: Array<Int64> }
+
+impl Add for Series {
+    fn add(self, other: Series) -> Series {
+        print("add")
+        let mut data: Array<Int64> = []
+        for i in 0..self.data.length {
+            data.push(self.data[i] + other.data[i])
+        }
+        return Series(data)
+    }
+}
+
+impl AddAssign for Series {
+    fn addAssign(modify self, other: Series) {
+        print("add in place")
+        for i in 0..self.data.length {
+            self.data[i] = self.data[i] + other.data[i]
+        }
+    }
+}
+
+impl Neg for Series {
+    fn neg(self) -> Series {
+        print("neg")
+        let mut data: Array<Int64> = []
+        for v in self.data {
+            data.push(-v)
+        }
+        return Series(data)
+    }
+}
+
+impl NegAssign for Series {
+    fn negAssign(modify self) {
+        print("neg in place")
+        for i in 0..self.data.length {
+            self.data[i] = -self.data[i]
+        }
+    }
+}
+
+// Another operand: a number is added to each entry.
+impl Add for Series {
+    type Other = Int64
+    fn add(self, other: Int64) -> Series {
+        print("shift")
+        let mut data: Array<Int64> = []
+        for v in self.data {
+            data.push(v + other)
+        }
+        return Series(data)
+    }
+}
+
+fn series(from: Int64) -> Series {
+    print("series")
+    return Series([from, from + 1])
+}
+
+// A generic body reads its parameters, and reuses what it built itself.
+fn total<T: Add>(a: T, b: T, c: T) -> T {
+    return a + b + c
+}
+
+fn show(s: Series) -> String {
+    return "\{s.data[0]} \{s.data[1]}"
+}
+
+fn main() -> Int64 {
+    let a = series(1)
+    let b = series(10)
+    let c = series(100)
+    print(show(a + b + c + a))
+    print(show(-(a + b)))
+    // The temporary on the right is read; `a` keeps its value.
+    print(show(a + (b + c)))
+    // No `AddAssign` takes an `Int64`, so this one builds.
+    print(show(a + b + 5))
+    print(show(series(3) + a))
+    print(show(total(a, b, c)))
+    let mut sum = series(0)
+    for i in 0..3 {
+        sum = sum + a
+    }
+    // The right side reads `sum`, so this one builds.
+    sum = sum + sum
+    print(show(sum))
+    print("\{show(a)}, \{show(b)}, \{show(c)}")
+    return 0
+}

@@ -386,6 +386,7 @@ pub const CONTEXTUAL: &[&str] = &[
     "stop",
     "finish",
     "apart",
+    "operator",
     "min",
     "max",
     "Stream",

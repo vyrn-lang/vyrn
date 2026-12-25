@@ -3632,3 +3632,130 @@ import { print } from "std/io"
 "#;
     assert_eq!(audited_run("genpush", src), (Some(16), "bc\n".to_string()));
 }
+
+/// `t = t + a` over a type with `impl Add` builds a new value from reads of
+/// `t`, so the store releases the old one, whichever side `t` is on.
+#[test]
+fn a_store_of_an_operators_answer_releases_the_operand_it_replaces() {
+    let src = r#"type V = { data: Array<Int64> }
+impl Add for V {
+    fn add(self, other: V) -> V {
+        return V([self.data[0] + other.data[0]])
+    }
+}
+fn main() -> Int64 {
+    let a = V([1])
+    let mut t = V([2])
+    for i in 0..3 {
+        t = t + a
+    }
+    t = a + t + a
+    t = t + t
+    return t.data[0]
+}
+"#;
+    assert_eq!(audited_run("opstore", src), (Some(14), String::new()));
+}
+
+/// An operator's in-place member writes into a temporary and into the target of
+/// `t = t + a`, a `modify` parameter included, and never into an operand the
+/// body names or a target the right side reads. Each value is released once.
+#[test]
+fn an_operator_writes_in_place_where_nothing_reads_its_operand_again() {
+    let src = r#"import { print } from "std/io"
+type V = { data: Array<Int64> }
+impl Add for V {
+    fn add(self, other: V) -> V {
+        print("new")
+        return V([self.data[0] + other.data[0]])
+    }
+}
+impl AddAssign for V {
+    fn addAssign(modify self, other: V) {
+        print("in place")
+        self.data[0] = self.data[0] + other.data[0]
+    }
+}
+fn into(t: modify V, a: V) {
+    t = t + a
+}
+fn found(ok: Bool) -> Option<V> {
+    return if ok { Some(V([5])) } else { None }
+}
+fn both(ok: Bool, a: V) -> Option<V> {
+    return Some(a + a + found(ok)?)
+}
+fn main() -> Int64 {
+    let a = V([1])
+    let mut t = V([2])
+    t = t + a
+    into(t, a)
+    print("\{t.data[0]}")
+    t = t + t
+    t = a + t
+    print("\{t.data[0]}")
+    let n = match both(true, a) { Some(v) => v.data[0], None => 0 }
+    let m = match both(false, a) { Some(_) => 1, None => 0 }
+    print("\{(a + a).data[0]} \{n} \{m} \{a.data[0]}")
+    return 0
+}
+"#;
+    let want = "in place\nin place\n4\nnew\nnew\n9\nnew\nin place\nnew\nnew\n2 7 0 1\n";
+    assert_eq!(audited_run("opinplace", src), (Some(0), want.to_string()));
+}
+
+/// `t = t + r` calls `add` where `r` reads out of `t`, through one local or
+/// two, so an `AddAssign` refuses no program `Add` alone accepts. A
+/// local that reads out of another value still lets the store write in place.
+#[test]
+fn an_operator_does_not_write_into_what_its_operand_reads() {
+    let src = r#"import { print } from "std/io"
+type V = { data: Array<Int64> }
+impl Add for V {
+    type Other = Array<Int64>
+    fn add(self, other: Array<Int64>) -> V {
+        print("new")
+        let mut data = self.data.copy()
+        for x in other { data.push(x) }
+        return V(data)
+    }
+}
+impl AddAssign for V {
+    type Other = Array<Int64>
+    fn addAssign(modify self, other: Array<Int64>) {
+        print("in place")
+        for x in other { self.data.push(x) }
+    }
+}
+fn into(t: modify V, a: Array<Int64>) {
+    let r = t.data
+    t = t + r
+    t = t + a
+}
+fn sum(v: V) -> Int64 {
+    let mut n = 0
+    for x in v.data { n = n * 3 + x }
+    return n
+}
+fn main() -> Int64 {
+    let other = V([1])
+    let mut t = V([1, 2])
+    let r = t.data
+    t = t + r
+    print("\{sum(t)}")
+    let first = t.data
+    let second = first
+    t = t + second
+    print("\{t.data.length} \{sum(t)}")
+    let far = other.data
+    t = t + far
+    print("\{t.data.length}")
+    let mut u = V([1, 2])
+    into(u, far)
+    print("\{u.data.length}")
+    return 0
+}
+"#;
+    let want = "new\n50\nnew\n8 4100\nin place\n9\nnew\nin place\n5\n";
+    assert_eq!(audited_run("opview", src), (Some(0), want.to_string()));
+}

@@ -1,0 +1,13 @@
+type Cents = { value: Int64 }
+
+impl Add for Cents {
+    fn add(self, other: Cents) -> Cents {
+        return Cents(self.value + other.value)
+    }
+}
+
+impl Num for Cents {}
+
+fn main() -> Int64 {
+    return 0
+}

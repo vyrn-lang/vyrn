@@ -143,8 +143,8 @@ gen fn rpcHandlerFn(f: FnCode, cap: String, real: Code) -> Code {
             Some(_) => vyrn"""
                 fn \{handler}(body: String) -> Response {
                     return match fromJson<\{req}>(body) {
-                        Valid(input) => Response { status: 200, contentType: "application/json", body: toJson(\{real}(input)), vary: "", headers: [:] },
-                        Invalid(issues) => Response { status: 422, contentType: "application/json", body: toJson(RpcIssues { issues: issues }), vary: "", headers: [:] },
+                        Valid(input) => Response.text(200, "application/json", toJson(\{real}(input))),
+                        Invalid(issues) => Response.text(422, "application/json", toJson(RpcIssues { issues: issues })),
                     }
                 }
 
@@ -153,12 +153,12 @@ gen fn rpcHandlerFn(f: FnCode, cap: String, real: Code) -> Code {
                 fn \{handler}(body: String) -> Response {
                     return match fromJson<\{req}>(body) {
                         Valid(input) => \{run}(input),
-                        Invalid(issues) => Response { status: 422, contentType: "application/json", body: toJson(RpcIssues { issues: issues }), vary: "", headers: [:] },
+                        Invalid(issues) => Response.text(422, "application/json", toJson(RpcIssues { issues: issues })),
                     }
                 }
                 fn \{run}(input: \{req}) -> Response {
                     \{real}(input)
-                    return Response { status: 204, contentType: "application/json", body: "", vary: "", headers: [:] }
+                    return Response.text(204, "application/json", "")
                 }
 
                 """,
@@ -167,14 +167,14 @@ gen fn rpcHandlerFn(f: FnCode, cap: String, real: Code) -> Code {
     return match f.ret {
         Some(_) => vyrn"""
             fn \{handler}(body: String) -> Response {
-                return Response { status: 200, contentType: "application/json", body: toJson(\{real}()), vary: "", headers: [:] }
+                return Response.text(200, "application/json", toJson(\{real}()))
             }
 
             """,
         None => vyrn"""
             fn \{handler}(body: String) -> Response {
                 \{real}()
-                return Response { status: 204, contentType: "application/json", body: "", vary: "", headers: [:] }
+                return Response.text(204, "application/json", "")
             }
 
             """,
@@ -238,7 +238,7 @@ gen fn rpcSchemaFn(entries: Code) -> Code {
 gen fn rpcRouterFn(prefix: String, arms: Code) -> Code {
     let tail = vyrn"""
         if req.path.startsWith(\{prefix + "/"}) {
-            return Some(Response { status: 404, contentType: "text/plain", body: "no such procedure", vary: "", headers: [:] })
+            return Some(Response.text(404, "text/plain", "no such procedure"))
         }
         return None
         """
@@ -246,9 +246,9 @@ gen fn rpcRouterFn(prefix: String, arms: Code) -> Code {
         export fn rpcHandle(req: Request) -> Option<Response> {
             if req.path == \{prefix + "/$schema"} {
                 if req.method == "GET" {
-                    return Some(Response { status: 200, contentType: "application/json", body: rpcSchema(), vary: "", headers: [:] })
+                    return Some(Response.text(200, "application/json", rpcSchema()))
                 }
-                return Some(Response { status: 405, contentType: "text/plain", body: "method not allowed", vary: "", headers: [:] })
+                return Some(Response.text(405, "text/plain", "method not allowed"))
             }
             \{arms + tail}
         }
@@ -261,9 +261,9 @@ gen fn rpcRouterArm(path: String, cap: String) -> Code {
     return vyrn"""
         if req.path == \{path} {
             if req.method != "POST" {
-                return Some(Response { status: 405, contentType: "text/plain", body: "method not allowed", vary: "", headers: [:] })
+                return Some(Response.text(405, "text/plain", "method not allowed"))
             }
-            return Some(\{name("rpcHandle" + cap)}(req.body))
+            return Some(\{name("rpcHandle" + cap)}(req.bodyText() ?? ""))
         }
 
         """
@@ -285,6 +285,7 @@ gen fn rpcServerModule(m: ModuleCode, contract: String) -> Code {
         """
     out = out + importBlock(m.iface, contract, procImports(m.iface, false)) + vyrn"""
 
+        import { Request, Response } from "std/message"
         type RpcIssues = { issues: Array<Issue> }
 
         """
@@ -888,6 +889,8 @@ gen fn rpcDirServer(dir: String, mods: Array<RpcModule>, cfg: RpcConfig) -> Code
 
         """
     out = out + rpcDirImports(mods) + vyrn"""
+        import { Request, Response } from "std/message"
+
         type RpcIssues = { issues: Array<Issue> }
 
         """

@@ -255,17 +255,30 @@ pub fn simde_from(start: &Path) -> Option<(PathBuf, &'static str)> {
 /// doing what the embedded engine does in `vyrn-genwasm/src/wasi.rs`.
 const WASI_HOST_C: &str = include_str!("wasi_host.c");
 
+/// The threads that run the operations of [`WASI_NET_C`] and [`WASI_SERVE_C`]: a module that
+/// links either links this beside the host. `wasi_ops.h` opens each of the three.
+pub const WASI_OPS_C: &str = concat!(include_str!("wasi_ops.h"), include_str!("wasi_ops.c"));
 /// The line of [`WASI_HOST_C`] that the header wasm2c wrote replaces.
 const HEADER_MARKER: &str = "/* @VYRN_W2C_HEADER@ */";
 
 /// The outbound-request client a module that imports `vyrn_wait.fetch` links beside the
-/// host: threads, sockets and HTTP/1.1, the same requests `vyrn-cli/src/fetch.rs` sends.
-pub const WASI_NET_C: &str = include_str!("wasi_net.c");
+/// host: HTTP/1.1 and TLS, the same requests `vyrn-cli/src/fetch.rs` sends.
+pub const WASI_NET_C: &str = concat!(include_str!("wasi_ops.h"), include_str!("wasi_net.c"));
+
+/// The server's sockets, which a module that imports `vyrn_wait.serve` links beside the host:
+/// the operations of `vyrn-cli/src/sockets.rs`.
+pub const WASI_SERVE_C: &str = concat!(include_str!("wasi_ops.h"), include_str!("wasi_serve.c"));
 
 /// Whether the module whose wasm2c header is `w2c_header` sends requests: it imports
 /// `vyrn_wait.fetch`, so its host defines `VYRN_FETCH` and links [`WASI_NET_C`].
 pub fn sends_requests(w2c_header: &str) -> bool {
     w2c_header.contains("w2c_vyrn__wait_fetch(")
+}
+
+/// Whether the module whose wasm2c header is `w2c_header` serves: it imports
+/// `vyrn_wait.serve`, so its host defines `VYRN_SERVE` and links [`WASI_SERVE_C`].
+pub fn serves(w2c_header: &str) -> bool {
+    w2c_header.contains("w2c_vyrn__wait_serve(")
 }
 
 /// Whether the module whose wasm2c header is `w2c_header` starts jobs on worker instances: it
@@ -356,8 +369,15 @@ pub fn wasi_host_c(w2c_header: &str) -> String {
     if wakes {
         block.push_str("#define VYRN_WAKE 1\n");
     }
-    if sends_requests(w2c_header) {
+    let (sends, serves) = (sends_requests(w2c_header), serves(w2c_header));
+    if sends {
         block.push_str("#define VYRN_FETCH 1\n");
+    }
+    if serves {
+        block.push_str("#define VYRN_SERVE 1\n");
+    }
+    if sends || serves {
+        block.push_str("#define VYRN_OPS 1\n");
     }
     if starts_jobs(w2c_header) {
         let stack = vyrn_frontend::trap::RUN_STACK_BYTES;
