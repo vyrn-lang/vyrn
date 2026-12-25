@@ -1,0 +1,33 @@
+import { print } from "std/io"
+import { Gpu } from "std/gpu"
+import { Cpu, Kernels } from "std/kernels"
+
+/// A kernel reads each kind of array its elements lie in: in the frame, in the
+/// value itself or on the heap.
+fn sum(fixed: read Array<Int64, 4>, few: read SmallArray<Int32, 3>, many: read Array<UInt8>, i: Int64) -> Int64 {
+    let mut out = fixed[i] * 1000000 + fixed.length
+    if i < few.length {
+        out = out + Int64(few[i]) * 1000
+    }
+    return out + Int64(many[i])
+}
+
+fn main() -> Int64 {
+    let dev = Gpu.open() ?? Cpu.threads()
+    let fixed = [3, 5, 0, 7]
+    let mut few: SmallArray<Int32, 3> = [11, 12]
+    let many: Array<UInt8> = [21, 22, 23, 24]
+    for x in dev.fill(4, i -> sum(fixed, few, many, i)) {
+        print("\{x}")
+    }
+    // The fourth element moves them all out of the value.
+    few.push(13)
+    few.push(14)
+    for x in dev.fill(4, i -> sum(fixed, few, many, i)) {
+        print("\{x}")
+    }
+    for x in dev.fill(4, i -> fixed[i]) {
+        print("\{x}")
+    }
+    return 0
+}

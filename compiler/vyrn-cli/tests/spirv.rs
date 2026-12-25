@@ -438,6 +438,7 @@ fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
     let programs = [
         ("fills.vyrn", 5, false, ""),
         ("floats.vyrn", 2, true, ""),
+        ("arrays.vyrn", 3, false, ""),
         ("checks.vyrn", 2, false, "error: "),
         (
             "rules.vyrn",

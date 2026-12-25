@@ -13919,17 +13919,23 @@ impl<'a, 'p> Fn_<'a, 'p> {
         for (i, (v, _)) in (0..).zip(captures) {
             let t = self.core_ty(v, &Type::Int);
             let r = self.cx.resolve(&t);
-            if let Some(of) = r.array_of() {
-                let stride = self.stride(of, line)?;
+            // The kernel takes every sequence ([`crate::spirv`]), and each keeps its elements
+            // elsewhere.
+            if r.is_seq() {
                 self.core_val(m, b, v, &t, line)?;
-                let xs = b.local(ValType::I32);
-                b.ins(&Instruction::LocalSet(xs));
-                long(b, slots + 8 * i, &|b| arr_length(b, xs));
-                word(b, spans + 8 * bound, &|b| arr_data(b, xs));
+                let w = self.walk(b, &t, line)?;
+                long(b, slots + 8 * i, &|b| {
+                    _ = b.ins(&Instruction::LocalGet(w.len))
+                });
+                word(b, spans + 8 * bound, &|b| {
+                    b.ins(&Instruction::LocalGet(w.data))
+                        .ins(&Instruction::I32Const(w.skip as i32))
+                        .ins(&Instruction::I32Add);
+                });
                 word(b, spans + 8 * bound + 4, &|b| {
-                    arr_length(b, xs);
-                    b.ins(&Instruction::I32WrapI64)
-                        .ins(&Instruction::I32Const(stride as i32))
+                    b.ins(&Instruction::LocalGet(w.len))
+                        .ins(&Instruction::I32WrapI64)
+                        .ins(&Instruction::I32Const(w.stride as i32))
                         .ins(&Instruction::I32Mul);
                 });
                 bound += 1;
