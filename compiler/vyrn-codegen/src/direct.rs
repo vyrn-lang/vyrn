@@ -14653,10 +14653,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
             Some(Rhs::Take(p)) => p.clone(),
             Some(Rhs::Read(p)) if value => p.clone(),
             // A move [`Fn_::core_renames`] refuses takes the bytes, as a take
-            // does: the kernel refuses a read of `x` before its next store.
-            Some(Rhs::Val(Val::Name(x)))
-                if value || (info.heap && !info.borrow && !body.names[x.index()].borrow) =>
-            {
+            // does: the kernel refuses a read of `x` before its next store. `x` may be a
+            // payload read out of a value that is kept, whose release walks around it.
+            Some(Rhs::Val(Val::Name(x))) if value || (info.heap && !info.borrow) => {
                 vyrn_frontend::core::Place::Name(*x)
             }
             _ => return None,

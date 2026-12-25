@@ -1,0 +1,36 @@
+// A payload consumed out of a `match` on a value that is kept. The value's
+// release walks around the payload that moved.
+import { print } from "std/io"
+
+fn line(n: Int64) -> Option<Result<Option<String>, String>> {
+    if n == 0 { return None }
+    if n == 1 { return Some(Ok(None)) }
+    if n == 2 { return Some(Ok(Some("two".copy()))) }
+    return Some(Err("bad".copy()))
+}
+
+fn take(s: consume String) {
+    print(s)
+}
+
+fn go(n: Int64) {
+    if let Some(got) = line(n) {
+        match got {
+            Ok(whole) => {
+                if let Some(s) = consume whole {
+                    take(s)
+                } else {
+                    print("empty")
+                }
+            },
+            Err(e) => print(e),
+        }
+    }
+}
+
+fn main() -> Int64 {
+    for n in 0..4 {
+        go(n)
+    }
+    return 0
+}
