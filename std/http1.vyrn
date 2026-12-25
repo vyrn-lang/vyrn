@@ -149,14 +149,27 @@ export fn reason(status: Int64) -> String {
     }
 }
 
-/// The status line of `r`, its content type and its headers, each line ended.
+/// Whether the server alone writes the header line `name` of a response with
+/// status `code`: the content type, which has its own field, and the lines that
+/// say where the message ends. Two of those that disagree let a proxy and a
+/// browser split one reply apart (RFC 9112, section 6.3). An upgrade's
+/// `Connection` is its handler's.
+fn serverLine(name: String, code: Int64) -> Bool {
+    let n = name.toAsciiLower()
+    return n == "content-type" || n == "content-length" || n == "transfer-encoding" || n == "connection" && code != 101
+}
+
+/// The status line of `r`, its content type and its headers, each line ended,
+/// without the ones only the server writes.
 fn opening(r: Response) -> String {
     let mut out = "HTTP/1.1 \{r.status} \{reason(r.status)}\r\n"
     if r.contentType != "" {
         out = out + "Content-Type: \{r.contentType}\r\n"
     }
     for h in r.headers {
-        out = out + "\{h.name}: \{h.value}\r\n"
+        if !serverLine(h.name, r.status) {
+            out = out + "\{h.name}: \{h.value}\r\n"
+        }
     }
     return out
 }
@@ -376,6 +389,25 @@ test "a response says its length, and a HEAD has no body" {
     assert(String.fromBytesOr(responseBytes(r, "HEAD"), "").endsWith("Content-Length: 3\r\nConnection: close\r\n\r\n"))
     let none = Response.bytes(204, "", [])
     assertEq(String.fromBytesOr(responseBytes(none, "GET"), ""), "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+}
+
+test "only the server writes the lines that frame a response" {
+    let r = Response.text(200, "text/plain", "hey").with("Content-Length", "999").with("transfer-encoding", "chunked")
+    .with("Connection", "keep-alive").with("Content-Type", "text/html").with("X-A", "1")
+    let framed = "Content-Type: text/plain\r\nX-A: 1\r\n"
+    assertEq(
+        String.fromBytesOr(responseBytes(r, "GET"), ""),
+        "HTTP/1.1 200 OK\r\n\{framed}Content-Length: 3\r\nConnection: close\r\n\r\nhey",
+    )
+    assertEq(
+        String.fromBytesOr(streamBytes(r), ""),
+        "HTTP/1.1 200 OK\r\n\{framed}Cache-Control: no-store\r\nConnection: close\r\n\r\nhey",
+    )
+    let up = Response.text(101, "", "").with("Upgrade", "websocket").with("Connection", "Upgrade").with("Content-Length", "2")
+    assertEq(
+        String.fromBytesOr(streamBytes(up), ""),
+        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n",
+    )
 }
 
 /// The bytes of `b` in decimal, for a test to compare.

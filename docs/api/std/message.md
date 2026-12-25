@@ -70,7 +70,10 @@ type Response = { status: Int64, contentType: HeaderValue, headers: Array<Header
 
 A response. `headers` holds every header line but `Content-Type`, in the
 order the host writes them; a name may repeat, as `Set-Cookie` does. An
-empty `contentType` writes no line.
+empty `contentType` writes no line. A server writes `Content-Length`,
+`Transfer-Encoding` and, outside an upgrade, `Connection` from the body it
+sends: it leaves a line of these names, or a second `Content-Type`, out.
+So a handler may answer with what `fetch` gave it.
 
 ## Request.header
 
