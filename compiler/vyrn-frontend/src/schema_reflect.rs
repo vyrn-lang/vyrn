@@ -1253,12 +1253,9 @@ mod tests {
     }
 
     #[test]
-    fn renders_enum() {
-        let (d, t) = decl("export type Shape = enum { Circle(Int64), Dot }\n", "Shape");
-        assert_eq!(
-            render_type_decl(&d, &t),
-            "export type Shape = enum { Circle(Int64), Dot }"
-        );
+    fn renders_union() {
+        let (d, t) = decl("export type Circle = { export value: Int64 } export type Dot = {} export type Shape = Circle | Dot\n", "Shape");
+        assert_eq!(render_type_decl(&d, &t), "export type Shape = Circle | Dot");
     }
 
     fn field<'a>(e: &'a Expr, name: &str) -> &'a Expr {
@@ -1339,14 +1336,13 @@ mod tests {
                 "String  `String` [] ",
             ]
         );
-        let (d, t) = decl("type Id = Int64\ntype E = enum { X, Y(Id, UInt8) }\n", "E");
+        let (d, t) = decl(
+            "type Id = Int64\ntype X = {} type Y = { first: Id, second: UInt8 } type E = X | Y\n",
+            "E",
+        );
         assert_eq!(
             shape_rows(&shape_lit(&d, &t)),
-            [
-                "enum  `enum { X, Y(Id, UInt8) }` [] X[] Y[1, 2]",
-                "named Id `Id` [] ",
-                "UInt8  `UInt8` [] ",
-            ]
+            ["enum  `X | Y` [] X[] Y[1]", "named Y `Y` [] ",]
         );
     }
 
@@ -1531,7 +1527,7 @@ mod tests {
         let wire = "\
             export type Id = Int64 where value >= 1\n\
             export type Inner = { n: Int64 }\n\
-            export type Shape = enum { Circle(Id), Dot }\n\
+            export type Circle = { export value: Id } export type Dot = {} export type Shape = Circle | Dot\n\
             export type Book = { id: Id, shape: Shape }\n\
             export type Req = { book: Book }\n\
             export type Wrap = Array<Inner>\n\

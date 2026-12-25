@@ -1867,8 +1867,9 @@ fn the_shapes_rule_twos_unit_tests_pinned_are_still_refused() {
 /// the whole first line, since the wording is what is pinned.
 #[test]
 fn the_shapes_rule_threes_unit_tests_pinned_are_still_refused() {
-    const TAG: &str = "type Tag = enum { Word(String), Num(Int64) } \
-                       let mut tag = Word(\"w\") ";
+    const TAG: &str =
+        "type Word = { value: String } type Num = { value: Int64 } type Tag = Word | Num \
+                       let mut tag: Tag = Word(\"w\") ";
     const END: &str = " fn main() -> Int64 { return 0 }";
     let cases: &[(&str, &str, String)] = &[
         (
@@ -2031,7 +2032,7 @@ fn wrapped_lends() -> Vec<Wrapped> {
         Wrapped {
             stem: "attrkey",
             seeds: "lending",
-            source: "type Attr = enum {\n    Key(String),\n    Pair(String, String) }\n\n\
+            source: "type Key = { value: String }\ntype Pair = { first: String, second: String } type Attr = Key | Pair\n\n\
                      fn attrKey(xs: Array<Attr>) -> Option<String> {\n\
                      \x20 let mut found: Option<String> = None\n\
                      \x20 for a in xs {\n\
@@ -2051,7 +2052,7 @@ fn wrapped_lends() -> Vec<Wrapped> {
         Wrapped {
             stem: "firstkey",
             seeds: "lending",
-            source: "type Attr = enum { Key(String), Pair(String, String) }\n\n\
+            source: "type Key = { value: String } type Pair = { first: String, second: String } type Attr = Key | Pair\n\n\
                      fn firstKey(xs: Array<Attr>) -> Option<String> {\n\
                      \x20 for a in xs {\n\
                      \x20   return match a {\n\
@@ -2139,7 +2140,7 @@ fn wrapped_lends() -> Vec<Wrapped> {
         Wrapped {
             stem: "rewrap",
             seeds: "lending",
-            source: "type Bag = enum { One(Array<String>), Nil }\n\n\
+            source: "type One = { value: Array<String> } type Nil = {} type Bag = One | Nil\n\n\
                      fn take(b: Bag) -> Bag {\n\
                      \x20 return match b {\n\
                      \x20   One(xs) => One(xs),\n\
@@ -2799,7 +2800,9 @@ fn an_argument_that_reads_a_global_the_call_writes_is_refused() {
 /// reads every payload; the hand-off would free it twice or leak the node.
 #[test]
 fn a_payload_of_a_type_that_declares_release_is_handed_on_only_at_home() {
-    let src = "type Node = enum {\n  Elem(String, Array<Int64>),\n  Text(String) }\n\
+    let src = "export type Elem = { export tag: String, export kids: Array<Int64> }\n\
+               export type Text = { export value: String }\n\
+               export type Node = Elem | Text\n\
                impl Owned for Node {\n  fn release(consume self) {\n    match consume self {\n      \
                Elem(tag, kids) => {\n        drop tag\n        drop kids\n      }\n      \
                Text(s) => {\n        drop s\n      }\n    }\n  }\n}\n\
@@ -2831,8 +2834,8 @@ fn a_payload_of_a_type_that_declares_release_is_handed_on_only_at_home() {
         ));
     }
     let (decl, user) = src.split_at(src.find("type One").expect("the user half"));
-    std::fs::write(dir.join("node.vyrn"), format!("export {decl}")).expect("write the module");
-    let user = format!("import {{ Node }} from \"./node\"\n{user}");
+    std::fs::write(dir.join("node.vyrn"), decl).expect("write the module");
+    let user = format!("import {{ Node, Elem, Text }} from \"./node\"\n{user}");
     std::fs::write(dir.join("away.vyrn"), user).expect("write the program");
     let (ok, text) = refusal_in(dir.to_path_buf(), "away.vyrn", false);
     if ok || !text.lines().next().is_some_and(|l| l.ends_with(want)) {

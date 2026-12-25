@@ -5100,13 +5100,13 @@ fn main() -> Int64 {
     #[test]
     fn a_member_shows_its_own_doc() {
         let src = "type User = {\n    /// In years.\n    age: Int64,\n}\n\
-                   type Tone = enum {\n    /// Loud.\n    High,\n    Low,\n}\n\
+                   /// Loud.\ntype High = {}\ntype Low = {}\ntype Tone = High | Low\n\
                    fn f(u: User) -> Int64 { return u.age }\n\
                    fn g() -> Tone { return High }\n\
                    fn main() -> Int64 { return 0 }";
         let a = analyze(src);
         assert!(a.diagnostics.is_empty(), "{:?}", a.diagnostics);
-        for (line, at, doc) in [(10, "age }", "In years."), (11, "High", "Loud.")] {
+        for (line, at, doc) in [(9, "age }", "In years."), (10, "High", "Loud.")] {
             let col = src.lines().nth(line - 1).unwrap().find(at).unwrap() + 1;
             let r = resolve(&a, line, col).expect("resolves");
             assert!(r.hover.contains(doc), "{}", r.hover);

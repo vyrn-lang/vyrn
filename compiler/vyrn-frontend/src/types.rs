@@ -3647,28 +3647,32 @@ mod json_schema_tests {
     }
 
     #[test]
-    fn payloadless_enum_emits_enum_schema() {
+    fn a_union_of_empty_records_emits_enum_schema() {
         assert_eq!(
-            schema_of("type Color = enum { Red, Green, Blue }", "Color"),
+            schema_of(
+                "type Red = {} type Green = {} type Blue = {} type Color = Red | Green | Blue",
+                "Color"
+            ),
             "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\
              \"enum\":[\"Red\",\"Green\",\"Blue\"]}"
         );
     }
 
     #[test]
-    fn payload_enum_emits_oneof() {
+    fn a_union_of_records_emits_oneof() {
         let s = schema_of(
-            "type Shape = enum { Circle(Int64), Rect(Int64, Int64), Unit }",
+            "type Circle = { value: Int64 } type Rect = { first: Int64, second: Int64 } type Dot = {} type Shape = Circle | Rect | Dot",
             "Shape",
         );
         assert_eq!(
             s,
             "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\
              \"oneOf\":[\
-             {\"type\":\"object\",\"properties\":{\"Circle\":{\"type\":\"integer\"}},\"required\":[\"Circle\"]},\
-             {\"type\":\"object\",\"properties\":{\"Rect\":{\"type\":\"array\",\
-             \"prefixItems\":[{\"type\":\"integer\"},{\"type\":\"integer\"}],\"items\":false}},\"required\":[\"Rect\"]},\
-             {\"const\":\"Unit\"}]}"
+             {\"type\":\"object\",\"properties\":{\"Circle\":{\"$ref\":\"#/$defs/Circle\"}},\"required\":[\"Circle\"]},\
+             {\"type\":\"object\",\"properties\":{\"Rect\":{\"$ref\":\"#/$defs/Rect\"}},\"required\":[\"Rect\"]},\
+             {\"const\":\"Dot\"}],\
+             \"$defs\":{\"Circle\":{\"type\":\"object\",\"properties\":{\"value\":{\"type\":\"integer\"}},\"required\":[\"value\"]},\
+             \"Rect\":{\"type\":\"object\",\"properties\":{\"first\":{\"type\":\"integer\"},\"second\":{\"type\":\"integer\"}},\"required\":[\"first\",\"second\"]}}}"
         );
     }
 
@@ -3844,30 +3848,5 @@ mod sum_alias_tests {
             assert!(matches!(base, Type::Enum(_)), "{ty} resolves to an enum");
             assert!(is_sum_alias(&base), "{ty}");
         }
-    }
-
-    #[test]
-    fn a_declared_enum_still_declares_its_variants() {
-        let src = "type Shape = enum {\n    Circle(Int64),\n    Rect(Int64, Int64),\n    Nothing }\ntype Lookup = Result<Shape, String>\n";
-        let shape = decl_of(src, "Shape");
-        assert!(!is_sum_alias(&shape.base));
-        let vs = declared_variants(&shape).expect("Shape declares variants");
-        assert_eq!(
-            vs.iter().map(|v| v.name.as_str()).collect::<Vec<_>>(),
-            ["Circle", "Rect", "Nothing"]
-        );
-        let lookup = decl_of(src, "Lookup");
-        assert!(is_sum_alias(&lookup.base));
-        assert!(declared_variants(&lookup).is_none());
-    }
-
-    #[test]
-    fn an_enum_body_spelled_as_a_sum_declares_its_variants() {
-        let maybe = decl_of("type Maybe = enum { None, Some(Int64) }", "Maybe");
-        let vs = declared_variants(&maybe).expect("an enum body declares variants");
-        assert_eq!(
-            vs.iter().map(|v| v.name.as_str()).collect::<Vec<_>>(),
-            ["None", "Some"]
-        );
     }
 }

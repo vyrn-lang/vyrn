@@ -10888,7 +10888,7 @@ mod tests {
 
     #[test]
     fn a_literal_builds_a_type_with_a_from_nat_impl() {
-        let nat = "export type Nat = enum { Zero, Succ(Nat) }\n\n\
+        let nat = "export type Zero = {} export type Succ = { export value: Nat } export type Nat = Zero | Succ\n\n\
                    impl FromNat for Nat {\n    fn fromNat(n: Nat) -> Nat {\n        return Zero\n    }\n}\n\n\
                    impl Add for Nat {\n    fn add(self, other: Nat) -> Nat {\n        return Zero\n    }\n}\n\n";
         let two = format!("{nat}fn two() -> Nat {{\n    return 2\n}}\n");
@@ -11132,13 +11132,13 @@ mod tests {
     }
 
     #[test]
-    fn an_enum_spelled_with_a_sums_variants_is_refused() {
+    fn a_union_spelled_with_a_sums_cases_is_refused() {
         for src in [
-            "type Maybe = enum { None, Some(Int64) }\n",
-            "type Outcome = enum { Err(String), Ok(Int64) }\n",
+            "type None = {} type Some = { value: Int64 } type Maybe = None | Some\n",
+            "type Err = { value: String } type Ok = { value: Int64 } type Outcome = Err | Ok\n",
         ] {
             let err = check_src(src).expect_err(src);
-            assert!(err.contains("is a reserved name"), "{err}");
+            assert!(err.contains("cannot redefine built-in type"), "{err}");
         }
     }
 
@@ -11180,15 +11180,6 @@ mod tests {
         let src = "type Box<T> = { value: T }; \
                    fn open<T>(b: Box<T>) -> T { return b.value; } \
                    fn main() -> Int64 { let n = Box { value: 41 }; return open(n); }";
-        assert!(check_src(src).is_ok());
-    }
-
-    #[test]
-    fn accepts_generic_enum() {
-        let src = "type Opt<T> = enum { Wrap(T), Empty }; \
-                   fn oe<T>(o: Opt<T>, d: T) -> T { return match o { Wrap(x) => x, Empty => d }; } \
-                   fn main() -> Int64 { let a = Wrap(41); let b: Opt<Int64> = Empty; \
-                                      return oe(a, 0) + oe(b, 1); }";
         assert!(check_src(src).is_ok());
     }
 

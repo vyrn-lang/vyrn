@@ -39,9 +39,9 @@ protocol Fallible {
 /// Two successes sharing one `Output`, and one failure whose `Failure` is a sum
 /// of two, one carrying a payload.
 const PRELUDE: &str = "\
-type Why = enum { NotFound, ServerError(String) }
+type NotFound = {} type ServerError = { value: String } type Why = NotFound | ServerError
 
-type Http = enum { Body(String), Created(String), Failed(Why) }
+type Body = { value: String } type Created = { value: String } type Failed = { value: Why } type Http = Body | Created | Failed
 
 impl Fallible for Http {
     type Output = String
@@ -143,7 +143,7 @@ import {{ print }} from \"std/io\"\n"
 fn a_generic_impl_serves_every_payload_type() {
     let src = format!(
         "{PROTOCOL}
-type Slot<T> = enum {{ Full(T), Gone(String) }}
+type Full<T> = {{ value: T }} type Gone = {{ value: String }} type Slot<T> = Full<T> | Gone
 
 impl<T> Fallible for Slot<T> {{
     type Output = T
@@ -222,7 +222,7 @@ fn a_type_with_no_impl_is_refused_and_the_message_names_the_protocol() {
     rejects(
         "no_impl",
         "\
-type Http = enum { Body(String), NotFound }
+type Body = { value: String } type NotFound = {} type Http = Body | NotFound
 
 fn pass(h: Http) -> Http {
     let b = h?

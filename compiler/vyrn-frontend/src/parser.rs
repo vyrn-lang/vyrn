@@ -4785,7 +4785,7 @@ test \"t\" {{ assert(c(1) == 1) }}"
     #[test]
     fn a_refutable_let_desugars_to_a_match_with_a_default_arm() {
         let p = parse_src(
-            "type Shape = enum { Circle(Int64), Dot }\n\
+            "type Circle = { value: Int64 } type Dot = {} type Shape = Circle | Dot\n\
              fn main() -> Int64 { let c = Circle(7)\n let Circle(r) = c\n return r }",
         );
         let f = p.functions.iter().find(|f| f.name == "main").unwrap();
@@ -4813,7 +4813,7 @@ test \"t\" {{ assert(c(1) == 1) }}"
     #[test]
     fn a_multi_payload_refutable_let_binds_each_position() {
         let p = parse_src(
-            "type Pair = enum { Two(Int64, Int64), Zero }\n\
+            "type Two = { first: Int64, second: Int64 } type Zero = {} type Pair = Two | Zero\n\
              fn main() -> Int64 { let q = Two(1, 2)\n let Two(a, b) = q\n return a + b }",
         );
         let f = p.functions.iter().find(|f| f.name == "main").unwrap();
