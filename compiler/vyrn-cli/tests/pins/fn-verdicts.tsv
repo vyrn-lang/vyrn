@@ -769,6 +769,10 @@ examples/linkedlist.vyrn	main	no, it calls `length`, which is not trap-free	no, 
 examples/listdir.vyrn	show	yes	no, its effect set is alloc, write-output
 examples/listdir.vyrn	main	yes	no, its effect set is alloc, write-output, fs-list
 examples/listing/client/boot.vyrn		does not check	does not check
+examples/literal_generic_fail.vyrn	main	no, it calls `dbl`, which is not trap-free	no, it is not trap-free
+examples/literal_generic_fail.vyrn	where$p1	yes	yes, emulated Int64
+examples/literal_generic_fail.vyrn	where$c1	no, it calls `panic`	no, its effect set is trap
+examples/literal_generic_fail.vyrn	dbl	no, it keeps a where rule check	no, it is not trap-free
 examples/literaltypes.vyrn	asks	yes	no, `m` is Method, not an integer, Bool or a read array of one
 examples/literaltypes.vyrn	count	yes	no, `ms` is Array<Method>, not an integer, Bool or a read array of one
 examples/literaltypes.vyrn	main	no, it calls `derive$jsondec$jsonDecoders$t2f77d86f44f9786a`, which is not trap-free	no, its effect set is alloc, write-output
@@ -1091,6 +1095,18 @@ examples/recordorder.vyrn	boxed	yes	no, `b` is Box1<A>, not an integer, Bool or 
 examples/recordorder.vyrn	main	no, it calls `callMake`, which is not trap-free	no, its effect set is alloc, write-output
 examples/recordorder.vyrn	A.hash	yes	no, `self` is A, not an integer, Bool or a read array of one
 examples/recordorder.vyrn	B.hash	yes	no, `self` is B, not an integer, Bool or a read array of one
+examples/refined_generic_fail.vyrn	main	no, it calls `twice`, which is not trap-free	no, its effect set is alloc, write-output
+examples/refined_generic_fail.vyrn	where$pPort	yes	yes, emulated Int64
+examples/refined_generic_fail.vyrn	where$cPort	no, it calls `panic`	no, its effect set is trap
+examples/refined_generic_fail.vyrn	where$pTone	yes	no, `value` is String, not an integer, Bool or a read array of one
+examples/refined_generic_fail.vyrn	where$cTone	no, it calls `panic`	no, its effect set is trap
+examples/refined_generic_fail.vyrn	squares	no, it keeps a where rule check	no, its effect set is alloc
+examples/refined_generic_fail.vyrn	twice	no, it keeps a where rule check	no, it is not trap-free
+examples/refined_generic_index_fail.vyrn	pick	yes	no, `xs` is Array<Int64, 8>, not an integer, Bool or a read array of one
+examples/refined_generic_index_fail.vyrn	main	no, it calls `twice`, which is not trap-free	no, its effect set is write-output
+examples/refined_generic_index_fail.vyrn	where$pIdx	yes	yes, emulated Int64
+examples/refined_generic_index_fail.vyrn	where$cIdx	no, it calls `panic`	no, its effect set is trap
+examples/refined_generic_index_fail.vyrn	twice	no, it keeps a where rule check	no, it is not trap-free
 examples/reflection.vyrn	has	yes	no, `o` is Option<Int64>, not an integer, Bool or a read array of one
 examples/reflection.vyrn	optOr	yes	no, `o` is Option<Int64>, not an integer, Bool or a read array of one
 examples/reflection.vyrn	optStrOr	yes	no, its effect set is alloc

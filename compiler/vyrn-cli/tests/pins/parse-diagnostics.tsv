@@ -1728,6 +1728,7 @@ examples/linear.vyrn	0	cbf29ce484222325	20	19	ca22115af1363028
 examples/linkedlist.vyrn	0	cbf29ce484222325	20	18	938c8031fcc52931
 examples/listdir.vyrn	0	cbf29ce484222325	20	18	a0ee5d9dd39482a4
 examples/listing/client/boot.vyrn	0	cbf29ce484222325	20	19	e020ac622fd9a7da
+examples/literal_generic_fail.vyrn	0	cbf29ce484222325	20	18	887758ed5b841254
 examples/literaltypes.vyrn	0	cbf29ce484222325	20	20	182b164e3d5846b5
 examples/literaltypes_fail.vyrn	0	cbf29ce484222325	20	19	8687e4c57deac2ec
 examples/local_fn_named_like_a_generator.vyrn	0	cbf29ce484222325	20	16	f466be8a73b7d611
@@ -1800,6 +1801,8 @@ examples/record.vyrn	0	cbf29ce484222325	20	16	5764682cf0f4cf8d
 examples/record_literal_parameter_apart_from_the_callers.vyrn	0	cbf29ce484222325	20	16	49de1c2386ef4123
 examples/record_width_slots.vyrn	0	cbf29ce484222325	20	19	716a9135189311c1
 examples/recordorder.vyrn	0	cbf29ce484222325	20	18	ec51e638db5cd923
+examples/refined_generic_fail.vyrn	0	cbf29ce484222325	20	18	7e1816f61e4adbc8
+examples/refined_generic_index_fail.vyrn	0	cbf29ce484222325	20	18	c3480d2ba8fac2be
 examples/reflection.vyrn	0	cbf29ce484222325	20	19	15372dc86348d79f
 examples/refutablelet.vyrn	0	cbf29ce484222325	20	14	b65205e3bc86e2fe
 examples/regex.vyrn	0	cbf29ce484222325	20	18	9866de3676058034
