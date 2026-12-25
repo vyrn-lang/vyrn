@@ -2153,3 +2153,45 @@ fn main() -> Int64 {
         &[("widen", 1)],
     );
 }
+
+/// A loop that fills an array until it is `n` long leaves it so, through the
+/// loops after it that only store into it.
+#[test]
+fn a_filled_array_is_as_long_as_its_loop_asks() {
+    proves_whole(
+        "type P = {
+    op: Array<Int64>,
+    b: Array<Int64>,
+}
+
+fn heads(p: P, xs: Array<Int64>) -> Int64 {
+    let n = p.op.length
+    let mut first: Array<Int64> = []
+    while first.length < n {
+        first.push(0 - 1)
+    }
+    let mut s = 0
+    for x in xs {
+        for y in p.b {
+            if y >= 0 && y < n && x > y {
+                s = first[y]
+                first[y] = x
+            }
+        }
+    }
+    return s
+}
+
+fn main() -> Int64 {
+    let mut p = P { op: [], b: [] }
+    while p.op.length < 2 {
+        p.op.push(0)
+        p.b.push(1)
+    }
+    return heads(p, [1, 2])
+}
+",
+        "heads.vyrn",
+        &[("heads", 4)],
+    );
+}

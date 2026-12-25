@@ -1404,17 +1404,27 @@ fn guards(body: &[Stmt]) -> Vec<Poly> {
 }
 
 /// Where loop body `body` opens with a test that breaks out where it fails,
-/// the comparison that holds once it does.
+/// past the lengths it reads, the comparison that holds once it does.
 fn exit(body: &[Stmt]) -> Option<Poly> {
+    let length = |s: &&Stmt| matches!(s, Stmt::Assume(..) | Stmt::Set(_, Ex::Len(_)));
+    let past = body.iter().take_while(length).count();
+    let (read, rest) = body.split_at(past);
     let [Stmt::Set(t, Ex::Op(op @ (Calc::Lt | Calc::Le), a)), Stmt::Ite(Ex::Var(u), yes, no), ..] =
-        body
+        rest
     else {
         return None;
     };
     if t != u || !yes.is_empty() || !matches!(no[..], [Stmt::Brk]) {
         return None;
     }
-    let (la, lb) = (ex_poly(&a[0])?, ex_poly(&a[1])?);
+    // A name that holds a length is that length past the loop.
+    let side = |e: &Ex| {
+        read.iter().try_fold(ex_poly(e)?, |p, s| match s {
+            Stmt::Set(x, e) => p.subst(*x, &ex_poly(e)?),
+            _ => Some(p),
+        })
+    };
+    let (la, lb) = (side(&a[0])?, side(&a[1])?);
     match *op {
         Calc::Lt => Some(la.plus(&lb, -1)),
         Calc::Le => Some(la.plus(&lb, -1).shift(-1)),
