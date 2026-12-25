@@ -50,10 +50,9 @@ mod inductive;
 mod level;
 mod tc;
 
-pub use expr::{Expr, ExprId, Level, LevelId, LevelsId, Mark, Name, NamePart, Store};
+pub use expr::{Expr, ExprId, FxMap, FxSet, Level, LevelId, LevelsId, Mark, Name, NamePart, Store};
 pub use num_bigint::BigUint;
 
-use expr::FxSet;
 use std::fmt;
 use tc::Tc;
 
