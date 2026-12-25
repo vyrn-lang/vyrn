@@ -1769,6 +1769,16 @@ examples/tryplace.vyrn	ensureSlab	yes	no, its effect set is alloc, module-state
 examples/tryplace.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output, module-state, trap
 examples/twdemo.vyrn	badge	no, it calls `toHtmlString`, which is not trap-free	no, its effect set is alloc, trap
 examples/twdemo.vyrn	main	no, it calls `badge`, which is not trap-free	no, its effect set is alloc, write-output, trap
+examples/twotypes.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
+examples/twotypes.vyrn	Vec2*Float64.mul	yes	no, `self` is Vec2, not an integer, Bool or a read array of one
+examples/twotypes.vyrn	Vec2.mul	yes	no, `self` is Vec2, not an integer, Bool or a read array of one
+examples/twotypes.vyrn	Countdown*Int64.item	yes	no, `self` is Countdown, not an integer, Bool or a read array of one
+examples/twotypes.vyrn	Words*Int64.item	no, it keeps an index check	no, its effect set is alloc
+examples/twotypes.vyrn	dotScaled	yes	no, `v` is Vec2, not an integer, Bool or a read array of one
+examples/twotypes.vyrn	gather	no, it calls a function value	no, its effect set is alloc
+examples/twotypes.vyrn	scale	yes	yes, emulated Int64
+examples/twotypes.vyrn	squared	yes	yes, emulated Int64
+examples/twotypes.vyrn	sum	yes	no, `s` is Countdown, not an integer, Bool or a read array of one
 examples/unionfind.vyrn	forest	yes	no, its effect set is alloc
 examples/unionfind.vyrn	find	no, it keeps an index check	no, it is not trap-free
 examples/unionfind.vyrn	union	no, it keeps an index check	no, it is not trap-free
