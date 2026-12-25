@@ -1,0 +1,1 @@
+a_comparisons_member_takes_its_impls_type.vyrn:5:8: `impl Eq for V` does not match protocol `Eq`: it declares `fn eq(self, V) -> Bool`, this provides `fn eq(self, W) -> Bool`
