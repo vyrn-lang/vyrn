@@ -12,13 +12,20 @@ const PLACES = [
   "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
 ];
 
+const found = () => process.env.CHROME ?? PLACES.find((p) => existsSync(p));
+
+// Why a test may skip its browser here, or false where it may not: GitHub's Linux arm64 image is the one CI host
+// without Chrome. Anywhere else a missing browser is a failure, and so is a wrong CHROME.
+export const mayLackChrome = () =>
+  process.platform === "linux" && process.arch === "arm64" && !found() && "no Chrome on this Linux arm64 host";
+
 // Runs `use` with a page of a new browser, which `flags` start, and closes the browser after it. The page has
 // `send(method, params)` for a protocol call, `on(method, handler)` for its events, `goto(url)`, which waits for the
 // load, and `run(expression)`, which answers the value the page computes.
 export async function withPage(use, flags = []) {
   const profile = await mkdtemp(path.join(tmpdir(), "vyrn-chrome-"));
   const chrome = spawn(
-    process.env.CHROME ?? PLACES.find((p) => existsSync(p)) ?? "google-chrome",
+    found() ?? "google-chrome",
     ["--headless", "--no-sandbox", "--disable-gpu", "--no-first-run", "--hide-scrollbars", `--user-data-dir=${profile}`, "--remote-debugging-pipe", ...flags],
     { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] },
   );

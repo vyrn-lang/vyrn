@@ -9,7 +9,7 @@ import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
 import { readFile, readdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { withPage } from "../../scripts/chrome.mjs";
+import { mayLackChrome, withPage } from "../../scripts/chrome.mjs";
 
 const web = new URL("../", import.meta.url);
 const exe = process.platform === "win32" ? "vyrn.exe" : "vyrn";
@@ -110,7 +110,9 @@ const url = `http://127.0.0.1:${server.address().port}/`;
 const CODES = { Tab: 9, Enter: 13, Escape: 27, " ": 32, End: 35, Home: 36, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 };
 
 try {
-  await withPage(async ({ send, goto, run }) => {
+  const skip = mayLackChrome();
+  if (skip) test("the components in Chrome", { skip });
+  else await withPage(async ({ send, goto, run }) => {
     const press = async (key) => {
       const code = CODES[key] ?? key.toUpperCase().charCodeAt(0);
       const text = key === "Enter" ? "\r" : key.length === 1 ? key : undefined;
