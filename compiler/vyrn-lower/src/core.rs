@@ -176,7 +176,7 @@ fn take_names_a_place(
     }
     if let Some((_, path)) = vyrn_frontend::project::element_path(e, places) {
         let container = vyrn_frontend::project::element_container(&path);
-        let more = vec![rule!(SwapRemove, container).render()];
+        let more = vec![rule!(SwapRemove, container)];
         return refuse(rule!(ElementTaken, path), more, line);
     }
     let rule = match by_loop {
@@ -471,7 +471,7 @@ fn gap_d<T>(what: &'static str, detail: &str, line: usize) -> Result<T, Gap> {
 /// A rule the program breaks. Lowering stops as at a gap, and the placer
 /// reports `rule` at `line`, with the ways out `more`, as it reports the
 /// kernel's refusals.
-fn refuse<T>(rule: Rule, more: Vec<String>, line: usize) -> Result<T, Gap> {
+fn refuse<T>(rule: Rule, more: Vec<Rule>, line: usize) -> Result<T, Gap> {
     refused(crate::rules::refusal(line, rule, more))
 }
 
@@ -839,7 +839,7 @@ fn judged(facts: &NodeTypes<'_>, own: &Ownership, sp: &Speech, islanded: bool) -
     let resolved = |e: &Expr| recorded(e).map(|t| vyrn_frontend::types::resolve(t, decls));
     // Rules over a literal as written, whatever the checker typed it, so that
     // `vyrn check` refuses what the build would.
-    let constant = |e: &Expr| -> Option<String> {
+    let constant = |e: &Expr| -> Option<Rule> {
         use vyrn_frontend::checker::{int_literal_value, literal_value, misfit};
         let sized = |e: &Expr| match resolved(e)? {
             Type::IntN { bits, signed } => Some((bits, signed)),
@@ -870,10 +870,10 @@ fn judged(facts: &NodeTypes<'_>, own: &Ownership, sp: &Speech, islanded: bool) -
                     vyrn_frontend::regex::Refusal::NotRegular => return None,
                     err => {
                         let err = err.to_string();
-                        rule!(InvalidRegex, pat, err).render()
+                        rule!(InvalidRegex, pat, err)
                     }
                 },
-                _ => rule!(MatchNeedsPattern).render(),
+                _ => rule!(MatchNeedsPattern),
             }),
             // A literal operand takes a sized sibling's type
             // (`Checker::expr`'s `adapt_int_literal`), the left one first.
@@ -887,11 +887,11 @@ fn judged(facts: &NodeTypes<'_>, own: &Ownership, sp: &Speech, islanded: bool) -
                 let limit = vyrn_frontend::trap::ARRAY_LIT_LIMIT;
                 let len = elems.len();
                 if len > limit {
-                    return Some(rule!(ArrayLiteralTooLong, len, limit).render());
+                    return Some(rule!(ArrayLiteralTooLong, len, limit));
                 }
                 match resolved(e)?.as_inline() {
                     Some((Intrinsic::SmallArray, _, n)) if len > n => {
-                        Some(rule!(SmallArrayOverflow, len, n).render())
+                        Some(rule!(SmallArrayOverflow, len, n))
                     }
                     _ => None,
                 }
@@ -899,7 +899,7 @@ fn judged(facts: &NodeTypes<'_>, own: &Ownership, sp: &Speech, islanded: bool) -
             _ => None,
         }
     };
-    let refusal = |e: &Expr| -> Option<String> {
+    let refusal = |e: &Expr| -> Option<Rule> {
         if let Expr::Binary {
             op: BinOp::Shl | BinOp::Shr,
             rhs,
@@ -915,7 +915,7 @@ fn judged(facts: &NodeTypes<'_>, own: &Ownership, sp: &Speech, islanded: bool) -
             else {
                 return None;
             };
-            return (amt < 0 || amt >= bits).then(|| rule!(ShiftOutOfRange, amt, bits).render());
+            return (amt < 0 || amt >= bits).then(|| rule!(ShiftOutOfRange, amt, bits));
         }
         if let Some(s) = constant(e) {
             return Some(s);
@@ -931,22 +931,19 @@ fn judged(facts: &NodeTypes<'_>, own: &Ownership, sp: &Speech, islanded: bool) -
                     UnOp::Not => rule!(NotNeedsBool, t),
                     UnOp::BitNot => rule!(BitNotNeedsInteger, t),
                 };
-                Some(r.render())
+                Some(r)
             }
-            Expr::Field { expr, field, .. } => Some(
-                match resolved(expr)? {
-                    Type::Record(_) => {
-                        let ty = sp.ty(recorded(expr)?).to_string();
-                        rule!(NoField, ty, field)
-                    }
-                    ref t if t.is_string() && field == prelude::LENGTH => rule!(StringLength),
-                    other => {
-                        let ([other], []) = sp.say([&other], []);
-                        rule!(FieldOnNonRecord, field, other)
-                    }
+            Expr::Field { expr, field, .. } => Some(match resolved(expr)? {
+                Type::Record(_) => {
+                    let ty = sp.ty(recorded(expr)?).to_string();
+                    rule!(NoField, ty, field)
                 }
-                .render(),
-            ),
+                ref t if t.is_string() && field == prelude::LENGTH => rule!(StringLength),
+                other => {
+                    let ([other], []) = sp.say([&other], []);
+                    rule!(FieldOnNonRecord, field, other)
+                }
+            }),
             Expr::TryConstruct { name, args, .. } | Expr::Call { name, args, .. }
                 if decls.contains_key(name) =>
             {
@@ -955,39 +952,39 @@ fn judged(facts: &NodeTypes<'_>, own: &Ownership, sp: &Speech, islanded: bool) -
                 let union = !decls[name].members.is_empty();
                 let ([], [name]) = sp.say([], [name]);
                 if union {
-                    return Some(rule!(UnionConstruct, name).render());
+                    return Some(rule!(UnionConstruct, name));
                 }
                 if tries && !(matches!(base, Type::Int | Type::Bool) || base.is_string()) {
-                    return Some(rule!(TryConstructNotScalar, name).render());
+                    return Some(rule!(TryConstructNotScalar, name));
                 }
                 let [arg] = &args[..] else {
                     let got = args.len();
                     return Some(match tries {
-                        true => rule!(TryConstructArity, name, got).render(),
-                        false => rule!(ConstructArity, name, got).render(),
+                        true => rule!(TryConstructArity, name, got),
+                        false => rule!(ConstructArity, name, got),
                     });
                 };
                 let ([base, aty], []) = sp.say([base, recorded(arg)?], []);
-                Some(rule!(ConstructFrom, name, base, aty).render())
+                Some(rule!(ConstructFrom, name, base, aty))
             }
             // Fields in written order, so the refusal names the first one the
             // reader sees; a missing field only once every value typed.
             Expr::StructLit { name, fields, .. } => {
                 if !decls.contains_key(name) {
-                    return Some(rule!(UnknownType, n = name).render());
+                    return Some(rule!(UnknownType, n = name));
                 }
                 let named = Type::Named(name.clone().into());
                 let declared = vyrn_frontend::types::record_fields(&named, decls);
                 let ([], [name]) = sp.say([], [name]);
                 let Some(declared) = declared else {
-                    return Some(rule!(NotRecordType, name).render());
+                    return Some(rule!(NotRecordType, name));
                 };
                 for (k, (field, _)) in fields.iter().enumerate() {
                     if !declared.iter().any(|f| &f.name == field) {
-                        return Some(rule!(RecordNoField, name, field).render());
+                        return Some(rule!(RecordNoField, name, field));
                     }
                     if fields[..k].iter().any(|(g, _)| g == field) {
-                        return Some(rule!(FieldSetTwice, field).render());
+                        return Some(rule!(FieldSetTwice, field));
                     }
                 }
                 fields
@@ -996,7 +993,7 @@ fn judged(facts: &NodeTypes<'_>, own: &Ownership, sp: &Speech, islanded: bool) -
                 let f = declared
                     .iter()
                     .find(|f| fields.iter().all(|(g, _)| *g != f.name))?;
-                Some(rule!(MissingField, field = f.name, name).render())
+                Some(rule!(MissingField, field = f.name, name))
             }
             Expr::Var { name, .. } => {
                 let payload = decls
@@ -1006,7 +1003,7 @@ fn judged(facts: &NodeTypes<'_>, own: &Ownership, sp: &Speech, islanded: bool) -
                     .find(|v| &v.name == name)?
                     .payload
                     .len();
-                Some(rule!(VariantNeedsArgs, name, payload).render())
+                Some(rule!(VariantNeedsArgs, name, payload))
             }
             Expr::Call {
                 args,
@@ -1021,16 +1018,16 @@ fn judged(facts: &NodeTypes<'_>, own: &Ownership, sp: &Speech, islanded: bool) -
                 let dot = usize::from(form.has_receiver() && !d.params.is_empty());
                 if d.params.len() != args.len() {
                     let (want, got) = (d.params.len() - dot, args.len() - dot);
-                    return Some(rule!(CallArity, shown, want, got).render());
+                    return Some(rule!(CallArity, shown, want, got));
                 }
                 // A type argument to a callee that declares none would look
                 // honoured if accepted. A method call reads none.
                 if !d.recv && !type_args.is_empty() && d.type_params == 0 {
-                    return Some(rule!(NoTypeParams, shown).render());
+                    return Some(rule!(NoTypeParams, shown));
                 }
                 if !d.recv && type_args.len() > d.type_params {
                     let (want, got) = (d.type_params, type_args.len());
-                    return Some(rule!(TypeArity, name = shown, want, got).render());
+                    return Some(rule!(TypeArity, name = shown, want, got));
                 }
                 // The first argument its parameter does not take. A `fn`
                 // parameter's is the checker's `check_fn_arg`.
@@ -1050,7 +1047,6 @@ fn judged(facts: &NodeTypes<'_>, own: &Ownership, sp: &Speech, islanded: bool) -
                                 }
                                 None => rule!(ReceiverType, shown, pty, aty),
                             }
-                            .render()
                         })
                     })
             }
@@ -1101,9 +1097,9 @@ fn unbound(
                 Err(off) => sp.name(&off),
                 Ok(()) => sp.ty(t).to_string(),
             };
-            rule!(NotCodable, shown, off).render()
+            rule!(NotCodable, shown, off)
         }
-        _ => types::needs_show(shown, t).render_in(sp),
+        _ => types::needs_show(shown, t),
     };
     facts
         .exprs
@@ -1261,7 +1257,7 @@ fn fn_slot(
                 }
                 Misfit::Returns(..) => return None,
             };
-            Some(r.render())
+            Some(r)
         };
         let says = match arg {
             Expr::Lambda {
@@ -1283,7 +1279,7 @@ fn fn_slot(
                     }
                     Misfit::Param(..) => return None,
                 };
-                return Some(Said::at(*at, *col, says.render()));
+                return Some(Said::at(*at, *col, says));
             }
             Expr::Var { name: vn, .. } if bound(vn) => match recorded(arg)
                 .map(|t| resolve(t, decls))
@@ -1294,18 +1290,16 @@ fn fn_slot(
             Expr::Var { name: vn, .. } => {
                 let (_, g) = fns.declared(program, vn)?;
                 if !g.type_params.is_empty() {
-                    return Some(Said::of(line, arg, rule!(GenericFnArg, vn).render()));
+                    return Some(Said::of(line, arg, rule!(GenericFnArg, vn)));
                 }
                 let vptys: Vec<Type> = g.params.iter().map(|p| p.ty.clone()).collect();
                 let ([], [vn]) = sp.say([], [vn]);
                 match misfit(vptys.len(), Some(&vptys), None, &slot, decls)? {
-                    Misfit::Arity(got, _) => {
-                        Some(rule!(FnArity, vn, got, callee, n, want).render())
-                    }
+                    Misfit::Arity(got, _) => Some(rule!(FnArity, vn, got, callee, n, want)),
                     Misfit::Param(a, b) => {
                         let ([a, b], []) = sp.say([&a, &b], []);
                         let owner = format!("`{vn}`");
-                        Some(rule!(ValueParam, owner, a, callee, b).render())
+                        Some(rule!(ValueParam, owner, a, callee, b))
                     }
                     Misfit::Returns(..) => None,
                 }
@@ -1320,11 +1314,7 @@ fn fn_slot(
                             l => l,
                         };
                         let ([aty], []) = sp.say([aty], []);
-                        return Some(Said::of(
-                            at,
-                            other,
-                            rule!(NotFnArg, callee, n, aty).render(),
-                        ));
+                        return Some(Said::of(at, other, rule!(NotFnArg, callee, n, aty)));
                     }
                 }
             }
@@ -1342,7 +1332,7 @@ fn stored_slot(
     exp: &Type,
     decls: &HashMap<String, TypeDecl>,
     sp: &Speech,
-) -> Option<String> {
+) -> Option<Rule> {
     let says = match (lambda, f) {
         (Some(got), _) => {
             let Type::Fn(ptys, _) = vyrn_frontend::types::resolve(exp, decls) else {
@@ -1376,7 +1366,7 @@ fn stored_slot(
         }
         (None, None) => return None,
     };
-    Some(says.render())
+    Some(says)
 }
 
 fn seeded<'a>(
@@ -1616,7 +1606,7 @@ fn seeded<'a>(
             let name = b.body.spelled(&f.name).to_string();
             falls_through(&mut b.body, &f.ret, |owes| {
                 let rule = rule!(FunctionFallsThrough, name, owes);
-                Said::at(f.line, f.col, rule.render())
+                Said::at(f.line, f.col, rule)
             });
         }
         Source::Block(ob) => {
@@ -3779,7 +3769,7 @@ impl<'a> Builder<'a> {
                 rule!(FieldOnNonRecord, field, other)
             }
         };
-        self.body.mistyped.push(Said::line(line, refusal.render()));
+        self.body.mistyped.push(Said::line(line, refusal));
     }
 
     /// The place `name base..` as the reader wrote it, as the checker quotes it
@@ -3820,10 +3810,10 @@ impl<'a> Builder<'a> {
             let refusal = match annotation {
                 Some(t) if !vyrn_frontend::types::coercible(&vty, t, decls) => {
                     let ([declared, vty], []) = self.body.speech().say([t, &vty], []);
-                    Some(rule!(InitMismatch, name, declared, vty).render())
+                    Some(rule!(InitMismatch, name, declared, vty))
                 }
                 _ if *vyrn_frontend::types::resolved(&vty, decls) == Type::Unit => {
-                    Some(rule!(BindUnit, name).render())
+                    Some(rule!(BindUnit, name))
                 }
                 _ => None,
             };
@@ -4013,7 +4003,7 @@ impl<'a> Builder<'a> {
                     if !vyrn_frontend::types::coercible(vty, to, self.proto.types()) {
                         let ([to, vty], []) = self.body.speech().say([to, vty], []);
                         let name = self.written(name);
-                        let refusal = rule!(AssignMismatch, name, to, vty).render();
+                        let refusal = rule!(AssignMismatch, name, to, vty);
                         self.body.mistyped.push(Said::at(*line, id.col(), refusal));
                     }
                 }
@@ -4169,7 +4159,7 @@ impl<'a> Builder<'a> {
                 if let (Some(vty), Some(ret), true) = (vty, &self.frame.ret, self.written) {
                     if !vyrn_frontend::types::coercible(vty, ret, self.proto.types()) {
                         let ([ret, vty], []) = self.body.speech().say([ret, vty], []);
-                        let refusal = rule!(ReturnMismatch, ret, vty).render();
+                        let refusal = rule!(ReturnMismatch, ret, vty);
                         self.body.mistyped.push(match value {
                             Some(e) => Said::of(*line, e, refusal),
                             None => Said::line(*line, refusal),
@@ -4301,7 +4291,7 @@ impl<'a> Builder<'a> {
                     let t = vyrn_frontend::types::resolve(&ity, self.proto.types());
                     if t != Type::Err {
                         let ([t], []) = self.body.speech().say([&t], []);
-                        let refusal = rule!(ForNeedsIterable, t).render();
+                        let refusal = rule!(ForNeedsIterable, t);
                         self.body.mistyped.push(Said::of(*line, iter, refusal));
                     }
                     return gap("a `for` over what no loop walks", *line);
@@ -4957,8 +4947,8 @@ impl<'a> Builder<'a> {
                 .as_ref()
                 .map(|fs| fs.iter().find(|f| f.name == field))
             {
-                None => rule!(NotRecordNoField, name, field).render(),
-                Some(None) => rule!(RecordNoField, name, field).render(),
+                None => rule!(NotRecordNoField, name, field),
+                Some(None) => rule!(RecordNoField, name, field),
                 Some(Some(f)) => {
                     let fty = &f.ty;
                     let Some(vty) = node_ty(self.own, value.id()) else {
@@ -4977,8 +4967,7 @@ impl<'a> Builder<'a> {
                     let refusal = match validated {
                         true => rule!(FieldValidated, field, fty),
                         false => rule!(FieldMismatch, field, fty, vty),
-                    }
-                    .render();
+                    };
                     self.body.mistyped.push(Said::of(line, value, refusal));
                     return Ok(());
                 }
@@ -5038,7 +5027,7 @@ impl<'a> Builder<'a> {
                         ),
                         None => {
                             let ([other], []) = sp.say([&shape], []);
-                            let refusal = rule!(IndexStoreNoContainer, name, other).render();
+                            let refusal = rule!(IndexStoreNoContainer, name, other);
                             self.body.mistyped.push(Said::line(line, refusal));
                             return gap("a store into an element of what has none", line);
                         }
@@ -5066,7 +5055,7 @@ impl<'a> Builder<'a> {
         };
         self.body
             .mistyped
-            .extend(refusal.map(|(r, at)| Said::of(line, at, r.render())));
+            .extend(refusal.map(|(r, at)| Said::of(line, at, r)));
         Ok(())
     }
 
@@ -5133,7 +5122,7 @@ impl<'a> Builder<'a> {
         // where the value changes it, as a scalar index is read first.
         if let (Place::Key(_, Val::Name(k)), Expr::Var { name: key, .. }) = (&place, index) {
             if crate::kernel::modifies(&out[mark..], Root::N(*k), &self.body.names) {
-                let refusal = rule!(MapKeyChanged, name, key).render();
+                let refusal = rule!(MapKeyChanged, name, key);
                 self.body.refused.push(Said::of(line, index, refusal));
             }
         }
@@ -5189,7 +5178,7 @@ impl<'a> Builder<'a> {
         if self.answers(name) {
             return true;
         }
-        let refusal = rule(DeclName(name)).render_in(&self.body.speech());
+        let refusal = rule(DeclName(name));
         self.body.refused.push(Said::line(line, refusal));
         false
     }
@@ -5207,7 +5196,7 @@ impl<'a> Builder<'a> {
         let bool = *vyrn_frontend::types::resolved(&t, self.proto.types()) == Type::Bool;
         if !bool && t != Type::Err {
             let ([t], []) = self.body.speech().say([&t], []);
-            let refusal = rule!(ConditionNotBool, word, t).render();
+            let refusal = rule!(ConditionNotBool, word, t);
             self.body.mistyped.push(Said::of(line, cond, refusal));
         }
         self.read_val(cond, out)
@@ -5241,10 +5230,10 @@ impl<'a> Builder<'a> {
         match e {
             Expr::Var { name, line, id: _ } if !self.answers(name) && !self.is_variant(name) => {
                 let refusal = rule!(UnknownVariable, name = DeclName(name));
-                Some(Said::of(*line, e, refusal.render_in(&self.body.speech())))
+                Some(Said::of(*line, e, refusal))
             }
             Expr::TryConstruct { name, line, .. } if !self.proto.types().contains_key(name) => {
-                Some(Said::of(*line, e, rule!(UnknownType, n = name).render()))
+                Some(Said::of(*line, e, rule!(UnknownType, n = name)))
             }
             _ => None,
         }
@@ -5288,7 +5277,7 @@ impl<'a> Builder<'a> {
             Type::App(Head::Intrinsic(Intrinsic::ArrayN), _) => rule!(ShrinkFixedArray, op, t),
             _ => rule!(ShrinkNeedsArray, op, t),
         };
-        Some(Said::of(line, recv, refusal.render()))
+        Some(Said::of(line, recv, refusal))
     }
 
     fn unknown_at(&mut self, e: &Expr) {
@@ -5872,7 +5861,7 @@ impl<'a> Builder<'a> {
                     let v = self.body.speech().name(&variants[t as usize].name);
                     self.body
                         .refused
-                        .push(Said::of(line, m, rule!(DuplicateArm, v).render()));
+                        .push(Said::of(line, m, rule!(DuplicateArm, v)));
                     return Ok(());
                 }
                 *seen = true;
@@ -5884,7 +5873,7 @@ impl<'a> Builder<'a> {
         };
         if let Some(rest) = arms.iter_mut().find(|a| a.test == Test::Else) {
             if nest.is_some_and(|n| n.leaves) && !ends(&rest.body, true) {
-                (self.body.refused).push(Said::of(line, m, rule!(LetElseFalls).render()));
+                (self.body.refused).push(Said::of(line, m, rule!(LetElseFalls)));
             }
             let mut left = variants.iter().zip(&taken).filter(|(_, t)| !**t);
             match on {
@@ -5903,7 +5892,7 @@ impl<'a> Builder<'a> {
                 Some(around) => around.replacen("{}", &v, 1),
                 None => v.to_string(),
             };
-            let refusal = rule!(MissingVariant, v).render();
+            let refusal = rule!(MissingVariant, v);
             self.body.refused.push(Said::of(line, m, refusal));
         }
         Ok(())
@@ -7044,7 +7033,7 @@ impl<'a> Builder<'a> {
         self.body.stmts = stmts;
         if let (Some(owes), LambdaBody::Block(_)) = (self.frame.ret.clone(), body) {
             falls_through(&mut self.body, &owes, |owes| {
-                Said::of(*line, e, rule!(LambdaFallsThrough, owes).render())
+                Said::of(*line, e, rule!(LambdaFallsThrough, owes))
             });
         }
         let frame = std::mem::replace(&mut self.body, outer);
@@ -7483,19 +7472,19 @@ impl<'a> Builder<'a> {
                 _ => "",
             };
             let refusal = rule!(ForkNoWait, callee = DeclName(callee));
-            (self.body.refused).push(Said::of(*line, e, refusal.render_in(&self.body.speech())));
+            (self.body.refused).push(Said::of(*line, e, refusal));
             return Ok(r);
         };
         if let Some(i) = taken.iter().position(|(_, c)| *c == Capability::Modify) {
             let place = args.get(i).map_or_else(String::new, written);
             let refusal = rule!(ForkModify, arg = i + 1, callee = DeclName(callee), place);
-            (self.body.refused).push(Said::of(*line, e, refusal.render_in(&self.body.speech())));
+            (self.body.refused).push(Said::of(*line, e, refusal));
         }
         // A call specialized over a function value reads the value's captures where the
         // caller holds them, and the task may outlive the caller.
         if !targets.is_empty() {
             let refusal = rule!(ForkTakesValue, callee = DeclName(callee));
-            (self.body.refused).push(Said::of(*line, e, refusal.render_in(&self.body.speech())));
+            (self.body.refused).push(Said::of(*line, e, refusal));
         }
         // The task takes the temporaries a read argument would have released after the row.
         for (a, _) in taken {
@@ -7552,7 +7541,7 @@ impl<'a> Builder<'a> {
         } = e
         {
             let callee = prelude::method_surface(name);
-            (self.body.refused).push(Said::of(*line, e, rule!(AwaitNoWait, callee).render()));
+            (self.body.refused).push(Said::of(*line, e, rule!(AwaitNoWait, callee)));
         }
     }
 
@@ -10650,14 +10639,16 @@ fn typed(
         }
     }
     let unshown: Vec<Diagnostic> = unshown.into_iter().map(|u| u.0).collect();
+    let speech = program.spellings.speech(file.as_deref());
+    let text = |s: &Said| s.rule.render_in(&speech);
     for u in crate::typed::refused(top, as_written)
         .into_iter()
         .chain(groups)
     {
         let said = |d: &Diagnostic| {
-            (d.file.as_deref(), d.line, &d.message) == (file.as_deref(), u.line, &u.text)
+            (d.file.as_deref(), d.line, &d.message) == (file.as_deref(), u.line, &text(&u))
         };
-        let again = |f: &Said| (f.line, &f.text) == (u.line, &u.text);
+        let again = |f: &Said| (f.line, text(f)) == (u.line, text(&u));
         if !out.iter().any(said) && !found.iter().any(again) {
             found.push(u);
         }
@@ -10667,11 +10658,11 @@ fn typed(
     }
     found.sort_by_key(|s| s.line);
     let refused = !found.is_empty() || !unshown.is_empty();
-    out.extend(
-        found
-            .into_iter()
-            .map(|s| Diagnostic::error(s.line, s.col(), "check", s.text).in_file(file.clone())),
-    );
+    out.extend(found.into_iter().map(|s| {
+        let mut d = Diagnostic::refusal(s.line, s.col(), "check", s.rule).in_file(file.clone());
+        d.speak(&program.spellings);
+        d
+    }));
     out.extend(unshown);
     refused
 }

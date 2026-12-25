@@ -49,6 +49,7 @@ pub mod session;
 pub mod sums;
 pub mod symbolmap;
 pub mod symbols;
+pub mod tactics;
 pub mod toolpin;
 pub mod trap;
 pub mod types;

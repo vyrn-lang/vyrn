@@ -12,6 +12,14 @@ const HINT: &str = "generators run at compile time: they may not use `extern`, \
                     module state, `print`, `writeFile`, `readLine`, `args`, \
                     the clock, entropy, or logging sinks";
 
+/// A row as it is written: its sentence and its fixes name each hole as
+/// `{hole}`.
+pub struct Row {
+    pub name: &'static str,
+    pub says: &'static str,
+    pub fixes: &'static [&'static str],
+}
+
 macro_rules! rules {
     ($($rule:ident { $($hole:ident),* } $text:literal $(fix $fix:literal)*;)*) => {
         /// A rule the compiler states, with each hole's value.
@@ -21,8 +29,12 @@ macro_rules! rules {
         }
 
         impl Rule {
-            /// Every row's name, in file order.
-            pub const ROWS: &'static [&'static str] = &[$(stringify!($rule)),*];
+            /// Every row, in file order.
+            pub const ROWS: &'static [Row] = &[$(Row {
+                name: stringify!($rule),
+                says: $text,
+                fixes: &[$($fix),*],
+            }),*];
 
             /// Returns the row's name.
             pub fn name(&self) -> &'static str {
@@ -129,6 +141,7 @@ text_holes!(
     u32,
     u64,
     i64,
+    i128,
     char,
     crate::consteval::ConstVal,
     crate::artifacts::Target,
@@ -1211,10 +1224,6 @@ rules! {
         "`intrinsic type {name}` is declared outside std: only a std module may \
         declare a type the compiler supplies";
     UnknownEffect { name, word } "`{word}` in the `effects` of `{name}` names no effect";
-    IntUnsized {}
-        "`Int` has no size; write `Int64` (or `Int8`/`Int16`/`Int32`, \
-        `UInt8`..`UInt64`)";
-    FloatUnsized {} "`Float` has no size; write `Float64` (or `Float32`)";
     SmallArrayNeedsCapacity {}
         "`SmallArray<T, N>` needs an inline capacity, e.g. \
         `SmallArray<Int64, 16>`";
@@ -1659,6 +1668,8 @@ rules! {
 
     FunctionFallsThrough { name, owes } "function `{name}` must return {owes} on all paths";
     LambdaFallsThrough { owes } "this lambda must return {owes} on all paths";
+    LiteralMisfit { kind, v, ty, range }
+        "{kind} literal {v} does not fit {ty} (its range is {range})";
     ShiftOutOfRange { amt, bits }
         "shift amount {amt} is out of range for a {bits}-bit value (valid range is 0..{bits})";
     InvalidRegex { pat, err } "invalid regex `{pat}`: {err}";

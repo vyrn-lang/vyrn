@@ -15,7 +15,7 @@ use vyrn_frontend::core::Name;
 use vyrn_frontend::core::Spelled;
 use vyrn_frontend::diagnostics::Fix;
 
-use super::{Alias, By, Own, Taker};
+use super::{Alias, By, Own, Sources, Taker};
 
 /// What consumed a name, for a refusal's wording only: the line, the taker,
 /// where the reader spelled the name there, and the edit that copies it
@@ -84,9 +84,8 @@ pub(super) struct State {
     /// For an alias whose place was written. A later read is refused.
     dead: Table<Dead>,
     /// What each alias reads, set by the `let` that reads the place or the
-    /// store that rebinds a borrow's binding: one place, or after a join each
-    /// place an edge reads. Never empty.
-    alias: Table<Vec<Alias>>,
+    /// store that rebinds a borrow's binding.
+    alias: Table<Sources>,
     /// The path returned, broke, continued or trapped: it reaches no join.
     pub(super) ended: bool,
 }
@@ -284,19 +283,17 @@ impl State {
 
     /// The place `n` reads; of several, the first edge's, which a refusal names.
     pub(super) fn alias(&self, n: Name) -> Option<&Alias> {
-        self.reads(n).first()
+        self.reads(n).map(|r| &r.first)
     }
 
     /// Every place `n` may read.
-    pub(super) fn reads(&self, n: Name) -> &[Alias] {
-        self.get(|s| &s.alias, n).map_or(&[], Vec::as_slice)
+    pub(super) fn reads(&self, n: Name) -> Option<&Sources> {
+        self.get(|s| &s.alias, n)
     }
 
-    pub(super) fn set_alias(&mut self, n: Name, reads: Vec<Alias>) {
-        if !reads.is_empty() || self.alias(n).is_some() {
-            let root = self.parent.is_none();
-            self.alias
-                .put(root, n, (!reads.is_empty()).then_some(reads));
+    pub(super) fn set_alias(&mut self, n: Name, reads: Option<Sources>) {
+        if reads.is_some() || self.alias(n).is_some() {
+            self.alias.put(self.parent.is_none(), n, reads);
         }
     }
 
@@ -304,17 +301,22 @@ impl State {
     /// covers. A loop only extends a path, so its walk ends. Returns whether one
     /// was added.
     fn add_reads(&mut self, n: Name, other: &State) -> bool {
-        let new: Vec<Alias> = (other.reads(n).iter())
-            .filter(|a| {
-                !(self.reads(n).iter()).any(|b| b.root == a.root && super::covers(&b.at, &a.at))
-            })
-            .cloned()
-            .collect();
+        let Some(theirs) = other.reads(n) else {
+            return false;
+        };
+        let Some(ours) = self.reads(n) else {
+            self.set_alias(n, Some(theirs.clone()));
+            return true;
+        };
+        let held =
+            |a: &&Alias| (ours.iter()).any(|b| b.root == a.root && super::covers(b.at(), a.at()));
+        let new: Vec<Alias> = theirs.iter().filter(|a| !held(a)).cloned().collect();
         if new.is_empty() {
             return false;
         }
-        let reads = [self.reads(n), &new].concat();
-        self.set_alias(n, reads);
+        let mut reads = ours.clone();
+        reads.more.extend(new);
+        self.set_alias(n, Some(reads));
         true
     }
 
@@ -325,7 +327,7 @@ impl State {
             (s.alias.0.iter()).flat_map(move |(n, reads)| {
                 let shadowed = self.layers().take(i).any(|c| c.alias.get(*n).is_some());
                 let reads = reads.as_ref().filter(|_| !shadowed);
-                (reads.into_iter().flatten()).map(|a| (*n, a))
+                (reads.into_iter().flat_map(Sources::iter)).map(|a| (*n, a))
             })
         })
     }
@@ -380,8 +382,9 @@ impl State {
                 changed = true;
             }
         }
-        for n in self.touched(at, |s, out| out.extend(s.alias.keys())) {
-            changed |= self.alias(n).is_some() && self.add_reads(n, at);
+        let entry = |n: &Name| self.alias(*n).is_some();
+        for n in self.touched(at, |s, out| out.extend(s.alias.keys().filter(entry))) {
+            changed |= self.add_reads(n, at);
         }
         changed
     }
