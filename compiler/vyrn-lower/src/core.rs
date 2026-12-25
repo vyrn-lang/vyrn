@@ -1822,7 +1822,8 @@ struct Unreached {
 fn reads_of(e: &Expr, root: &str) -> bool {
     match e {
         Expr::Var { name, .. } => name == root,
-        _ => vyrn_frontend::ast::place_path(e).is_some_and(|(r, _)| r == root),
+        Expr::Field { expr, .. } => reads_of(expr, root),
+        _ => false,
     }
 }
 
@@ -6761,22 +6762,17 @@ impl<'a> Builder<'a> {
         if !self.ty_of(value).is_ok_and(|t| self.proto.owns_heap(&t)) {
             return false;
         }
-        let mut ms = Vec::new();
-        self.read_only_mentions(value, name, &mut ms)
+        self.read_only_mentions(value, name)
     }
 
     /// Whether every mention of `root` in `e` is a read that cannot hand
     /// `root`'s own storage back.
-    fn read_only_mentions(&self, e: &Expr, root: &str, out: &mut Vec<String>) -> bool {
+    fn read_only_mentions(&self, e: &Expr, root: &str) -> bool {
         use vyrn_frontend::movecheck as mc;
         if !vyrn_frontend::ast::mentions_place(e, root) {
             return true;
         }
-        // A heapless mention hands nothing back (`Frag { start: f.start }`).
-        if self.ty_of(e).is_ok_and(|t| !self.proto.owns_heap(&t)) {
-            return true;
-        }
-        match e {
+        let read = match e {
             // A call that forwards none of its arguments builds its result
             // afresh (`xs[j].copy()`), whatever it reads.
             Expr::Call { name, .. }
@@ -6790,21 +6786,12 @@ impl<'a> Builder<'a> {
             }
             Expr::Call { name, args, .. } => args.iter().all(|a| {
                 if !reads_of(a, root) {
-                    return self.read_only_mentions(a, root, out);
+                    return self.read_only_mentions(a, root);
                 }
-                if self.calls_value(name)
-                    || !mc::call_may_forward(name, &self.own.place_names, self.program.intrinsics())
-                {
-                    true
-                } else if self.declares(name)
-                    && !name.starts_with('@')
-                    && prelude::signature(name).is_none()
-                {
-                    out.push(name.clone());
-                    true
-                } else {
-                    false
-                }
+                self.calls_value(name)
+                    || self.declares(name)
+                        && !name.starts_with('@')
+                        && prelude::signature(name).is_none()
             }),
             // An operator's member reads its operands and answers a value of
             // its own, so an operand that is the place itself is a read.
@@ -6812,20 +6799,51 @@ impl<'a> Builder<'a> {
                 let reads = prelude::operator(Sign::Bin(*op)).is_some();
                 [lhs, rhs]
                     .into_iter()
-                    .all(|x| reads && reads_of(x, root) || self.read_only_mentions(x, root, out))
+                    .all(|x| reads && reads_of(x, root) || self.read_only_mentions(x, root))
             }
             Expr::Unary { op, expr, .. } => {
                 prelude::operator(Sign::Un(*op)).is_some() && reads_of(expr, root)
-                    || self.read_only_mentions(expr, root, out)
+                    || self.read_only_mentions(expr, root)
             }
-            Expr::StructLit { fields, .. } => fields
-                .iter()
-                .all(|(_, v)| self.read_only_mentions(v, root, out)),
-            Expr::ArrayLit { elems, .. } => {
-                elems.iter().all(|v| self.read_only_mentions(v, root, out))
+            Expr::StructLit { fields, .. } => {
+                fields.iter().all(|(_, v)| self.read_only_mentions(v, root))
+            }
+            Expr::ArrayLit { elems, .. } | Expr::TryConstruct { args: elems, .. } => {
+                elems.iter().all(|v| self.read_only_mentions(v, root))
+            }
+            Expr::MapLit { entries, .. } => (entries.iter())
+                .all(|(k, v)| [k, v].into_iter().all(|v| self.read_only_mentions(v, root))),
+            // What a call answers inside its `Ok` or `Some`.
+            Expr::Try { expr, .. } => self.read_only_mentions(expr, root),
+            Expr::IfExpr {
+                cond,
+                then_branch,
+                else_branch,
+                ..
+            } => [Some(cond), Some(then_branch), else_branch.as_ref()]
+                .into_iter()
+                .flatten()
+                .all(|v| self.read_only_mentions(v, root)),
+            // A payload name of a `match` on the place is a part of it.
+            Expr::Match {
+                scrutinee, arms, ..
+            } => {
+                let of_root = reads_of(scrutinee, root);
+                (of_root || self.read_only_mentions(scrutinee, root))
+                    && arms.iter().all(|arm| {
+                        let Some(v) = arm.body.as_expr() else {
+                            return false;
+                        };
+                        let alias = arm.alias.iter().map(|(b, _)| b);
+                        let mut parts = arm.pattern.binders().iter().chain(alias);
+                        self.read_only_mentions(v, root)
+                            && (!of_root || parts.all(|b| self.read_only_mentions(v, &b.name)))
+                    })
             }
             _ => false,
-        }
+        };
+        // A heapless mention hands nothing back (`Frag { start: f.start }`).
+        read || self.ty_of(e).is_ok_and(|t| !self.proto.owns_heap(&t))
     }
 
     /// The fields the case `name` of the union of records `ty` stores, where
