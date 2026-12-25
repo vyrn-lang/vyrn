@@ -56,6 +56,7 @@ compiler/vyrn-cli/tests/check/a_callback_with_more_effects_than_its_bound_is_ref
 compiler/vyrn-cli/tests/check/a_callback_within_its_bound_is_accepted.vyrn	0	cbf29ce484222325	20	18	929799fefd7cb26a
 compiler/vyrn-cli/tests/check/a_caller_without_the_bound_cannot_pass_it_on.vyrn	0	cbf29ce484222325	20	17	c1edfb1d23991395
 compiler/vyrn-cli/tests/check/a_case_is_not_read_as_another_of_its_union.vyrn	0	cbf29ce484222325	20	17	6ac0547d577a81fe
+compiler/vyrn-cli/tests/check/a_case_of_option_is_no_type_of_its_own.vyrn	0	cbf29ce484222325	20	19	253bb8720c149d48
 compiler/vyrn-cli/tests/check/a_check_the_model_cannot_state_is_no_proof_of_it.vyrn	0	cbf29ce484222325	20	16	66ca13129c4fbbee
 compiler/vyrn-cli/tests/check/a_clause_calls_only_a_bool_function.vyrn	0	cbf29ce484222325	20	17	19b19a018a58869f
 compiler/vyrn-cli/tests/check/a_clause_may_call_before.vyrn	0	cbf29ce484222325	20	18	fe357b64f4988ba6
@@ -629,7 +630,7 @@ compiler/vyrn-cli/tests/check/an_empty_field_leaves_the_parameter_for_a_later_on
 compiler/vyrn-cli/tests/check/an_empty_field_leaves_the_parameter_for_a_later_one_2.vyrn	0	cbf29ce484222325	20	18	e4cef73afcc8e592
 compiler/vyrn-cli/tests/check/an_empty_literal_fills_no_longer_inline_array.vyrn	0	cbf29ce484222325	20	17	cb131e22bdc64f5c
 compiler/vyrn-cli/tests/check/an_enum_is_no_member_of_a_union.vyrn	0	cbf29ce484222325	20	17	4b3ff9ff649b1c48
-compiler/vyrn-cli/tests/check/an_enum_schema_needs_a_variant.vyrn	0	cbf29ce484222325	20	18	88e24d257c037c2e
+compiler/vyrn-cli/tests/check/an_enum_schema_needs_a_value.vyrn	0	cbf29ce484222325	20	18	5c2a73073066f6e7
 compiler/vyrn-cli/tests/check/an_enum_type_cannot_have_a_where_clause.vyrn	0	cbf29ce484222325	20	16	faa46b23d8360a1e
 compiler/vyrn-cli/tests/check/an_enum_with_no_variant_is_refused.vyrn	0	cbf29ce484222325	20	16	ecc15ff805be3f15
 compiler/vyrn-cli/tests/check/an_eq_that_skips_a_field_is_not_given_its_laws.vyrn	0	cbf29ce484222325	20	17	0517000ef506d1eb
@@ -1984,7 +1985,7 @@ examples/rpcsplit/server/store.vyrn	0	cbf29ce484222325	20	19	963e788caa5c7e59
 examples/rpcsplit/shared/wire.vyrn	0	cbf29ce484222325	20	17	689fcc7cc612164f
 examples/rpcsplit.vyrn	0	cbf29ce484222325	20	19	a0f7e413a46ae540
 examples/scan.vyrn	0	cbf29ce484222325	20	15	0e35a657b03279b4
-examples/schemaimport.vyrn	0	cbf29ce484222325	20	18	262094c8f2f20cb9
+examples/schemaimport.vyrn	0	cbf29ce484222325	20	19	fe7ab2dd00acf38b
 examples/search.vyrn	0	cbf29ce484222325	20	16	18fb8b05e6340034
 examples/server.vyrn	0	cbf29ce484222325	20	20	9cc668de97a3a514
 examples/sha1.vyrn	0	cbf29ce484222325	20	19	2c3a390bf3340380
@@ -2236,13 +2237,13 @@ std/message.vyrn	0	cbf29ce484222325	20	16	daa412acf9129edc
 std/narrow.vyrn	0	cbf29ce484222325	20	18	660580a436c56b11
 std/num.vyrn	0	cbf29ce484222325	20	17	76c895bee5231638
 std/openapi.vyrn	0	cbf29ce484222325	20	19	34ec0f22d11bba60
-std/option.vyrn	0	cbf29ce484222325	20	16	1d5e585970a99dc2
+std/option.vyrn	0	cbf29ce484222325	20	17	7b5293f9a9a7ae63
 std/order.vyrn	0	cbf29ce484222325	20	13	c9a80a45da0e8fdc
 std/packed.vyrn	0	cbf29ce484222325	20	17	9364fbe7ccead96e
 std/par.vyrn	0	cbf29ce484222325	20	20	d955bf939a2cf125
 std/random.vyrn	0	cbf29ce484222325	20	18	3f706e66329bb964
 std/regex.vyrn	0	cbf29ce484222325	20	18	55f3558adca626a0
-std/result.vyrn	0	cbf29ce484222325	20	17	e4786031b11c5f13
+std/result.vyrn	0	cbf29ce484222325	20	19	94aa01e3c4f6977e
 std/rpc.editor.vyrn	0	cbf29ce484222325	20	15	575d7f57c01048cb
 std/rpc.vyrn	0	cbf29ce484222325	20	18	0440c3143a561364
 std/runtime.vyrn	0	cbf29ce484222325	20	18	d5fadb029cf59856

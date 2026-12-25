@@ -1479,7 +1479,12 @@ examples/rpcsplit/shared/wire.vyrn	where$pId	yes	yes, emulated Int64
 examples/rpcsplit/shared/wire.vyrn	where$cId	no, it calls `panic`	no, its effect set is trap
 examples/scan.vyrn	main	no, it calls `ident`, which is not trap-free	no, its effect set is alloc, write-output, trap
 examples/schemaimport.vyrn	mk	yes	no, its effect set is alloc
-examples/schemaimport.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/schemaimport.vyrn	say	yes	no, its effect set is alloc
+examples/schemaimport.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output, trap
+examples/schemaimport.vyrn	where$p"High"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+examples/schemaimport.vyrn	where$c"High"	no, it calls `panic`	no, its effect set is trap
+examples/schemaimport.vyrn	where$p"Low"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+examples/schemaimport.vyrn	where$c"Low"	no, it calls `panic`	no, its effect set is trap
 examples/search.vyrn	search	yes	no, the value of line 17 is Option<Int64>, not an integer, Float32, Bool or a read array of one
 examples/search.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/server.vyrn	main	yes	no, its effect set is alloc, write-output, module-state

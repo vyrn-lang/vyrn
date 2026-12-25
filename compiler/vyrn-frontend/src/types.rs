@@ -3560,15 +3560,16 @@ mod json_schema_tests {
         let src =
             "/// A \"job\".\ntype Job = {\n/// How many\n/// times.\nn: Int64 where value > 3,\n\
                    tone: Tone,\n/// Its state.\nstate: State }\n\
-                   type Tone = enum {\n/// Loud.\nHigh, Low }\n\
-                   type State = enum {\n/// With a reason.\nFailed(String), Done }";
+                   /// Loud.\ntype High = {}\ntype Low = {}\ntype Tone = High | Low\n\
+                   type Failed = {\n/// With a reason.\nwhy: String }\n\
+                   type Done = {}\ntype State = Failed | Done";
         let s = schema_of(src, "Job");
         for part in [
             "\"description\":\"A \\\"job\\\".\",\"type\":\"object\"",
             "\"n\":{\"description\":\"How many\\ntimes.\",\"type\":\"integer\"",
             "\"state\":{\"description\":\"Its state.\",\"$ref\":",
             "{\"oneOf\":[{\"description\":\"Loud.\",\"const\":\"High\"},{\"const\":\"Low\"}]}",
-            "{\"description\":\"With a reason.\",\"type\":\"object\"",
+            "\"why\":{\"description\":\"With a reason.\",\"type\":\"string\"}",
         ] {
             assert!(s.contains(part), "no `{part}` in {s}");
         }
@@ -3579,8 +3580,8 @@ mod json_schema_tests {
         assert_eq!(of("Job").doc.as_deref(), Some("A \"job\"."));
         assert_eq!(of("Job").member_doc("n"), Some("How many\ntimes."));
         assert_eq!(of("Job").member_doc("tone"), None);
-        assert_eq!(of("Tone").member_doc("High"), Some("Loud."));
-        assert_eq!(of("State").member_doc("Failed"), Some("With a reason."));
+        assert_eq!(of("High").doc.as_deref(), Some("Loud."));
+        assert_eq!(of("Failed").member_doc("why"), Some("With a reason."));
     }
 
     #[test]

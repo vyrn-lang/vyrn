@@ -362,35 +362,60 @@ pub fn synthesize(
             }
         }
         out.push(TypeDecl {
-            proved: false,
-            written: None,
-            sum: None,
-            name,
             exported,
-            export_to: Vec::new(),
             module: Some(module.into()),
             doc: doc_of(schema),
-            type_params: Vec::new(),
-            // `convert` gives a variant list only for an `enum` or a `oneOf`.
-            is_enum: matches!(base, Type::Enum(_)),
-            base,
-            predicate,
-            members: Vec::new(),
-            annotations: Vec::new(),
             member_docs: member_docs_of(schema),
-            private_fields: Default::default(),
-            measure: None,
-            line: 1, // line 0 means "parser-injected" and is deduplicated away
+            ..helper(name, base, predicate)
         });
-        // The `Parent.field` helpers for constrained inline fields and elements.
+        // The cases of a union, and the `Parent.field` helpers for constrained
+        // inline fields and elements.
         for mut d in nested {
+            let named = |n: &str| root_title == Some(n) || defs.and_then(|d| d.get(n)).is_some();
+            if d.exported && named(&d.name) {
+                return Err(format!(
+                    "{module}: a case `{0}` of a union and the schema `{0}` are two types of one \
+                     name",
+                    d.name
+                ));
+            }
             if done.insert(d.name.clone()) {
                 d.module = Some(module.into());
                 out.push(d);
+            } else if out.iter().any(|o| o.name == d.name && o.base != d.base) {
+                return Err(format!(
+                    "{module}: two unions have a case `{}`, and each holds something else",
+                    d.name
+                ));
             }
         }
     }
     Ok(out)
+}
+
+/// The declaration of `name` that a document implies: line 0 would mean
+/// "parser-injected", which is deduplicated away.
+fn helper(name: impl Into<String>, base: Type, predicate: Option<Expr>) -> TypeDecl {
+    TypeDecl {
+        proved: false,
+        written: None,
+        sum: None,
+        name: name.into(),
+        exported: false,
+        export_to: Vec::new(),
+        module: None,
+        doc: None,
+        type_params: Vec::new(),
+        base,
+        is_enum: false,
+        predicate,
+        members: Vec::new(),
+        annotations: Vec::new(),
+        member_docs: Vec::new(),
+        private_fields: Default::default(),
+        measure: None,
+        line: 1,
+    }
 }
 
 fn doc_of(schema: &Json) -> Option<String> {
@@ -400,29 +425,16 @@ fn doc_of(schema: &Json) -> Option<String> {
         .map(|s| s.to_string())
 }
 
-/// The descriptions of an object's properties, and of the members of a
-/// `oneOf` by the variant each names.
+/// The descriptions of an object's properties.
 fn member_docs_of(schema: &Json) -> Vec<MemberDoc> {
-    let properties = |j: &Json| match j.get("properties") {
-        Some(Json::Obj(ps)) => ps.clone(),
-        _ => Vec::new(),
+    let Some(Json::Obj(ps)) = schema.get("properties") else {
+        return Vec::new();
     };
-    let member = |m: &Json| {
-        let name = match m.get("const").and_then(|c| c.as_str()) {
-            Some(name) => name.to_string(),
-            None => properties(m).first()?.0.clone(),
-        };
-        Some((name, m.clone()))
-    };
-    let members: Vec<(String, Json)> = match schema.get("oneOf") {
-        Some(Json::Arr(ms)) => ms.iter().filter_map(member).collect(),
-        _ => properties(schema),
-    };
-    (members.into_iter())
+    (ps.iter())
         .filter_map(|(member, m)| {
             Some(MemberDoc {
-                member,
-                doc: doc_of(&m)?,
+                member: member.clone(),
+                doc: doc_of(m)?,
             })
         })
         .collect()
@@ -500,8 +512,7 @@ fn convert(
         return Ok((Type::Literal(Box::new(l)), None, Vec::new()));
     }
 
-    // An `enum` of names is a payload-less enum, and one of other constants a
-    // union of literal types, the inverse of the emitter.
+    // An `enum` is a union of literal types, the inverse of the emitter.
     if let Some(Json::Arr(items)) = schema.get("enum") {
         for (k, _) in fields {
             if k != "enum" && !INFORMATIONAL.contains(&k.as_str()) {
@@ -511,22 +522,16 @@ fn convert(
                 ));
             }
         }
-        let named = |it: &Json| it.as_str().is_some_and(crate::gen::is_bare_identifier);
-        if items.iter().all(named) {
-            let variant = |s: &str| crate::ast::EnumVariant {
-                name: s.to_string(),
-                payload: Vec::new(),
-            };
-            let variants = items.iter().filter_map(Json::as_str).map(variant);
-            return Ok((Type::Enum(variants.collect()), None, Vec::new()));
-        }
         let ls: Vec<Type> = (items.iter().map(literal))
             .collect::<Option<Vec<_>>>()
-            .filter(|ls| ls.iter().all(|l| l.ty() == ls[0].ty()))
+            .filter(|ls| {
+                ls.first()
+                    .is_some_and(|a| ls.iter().all(|l| l.ty() == a.ty()))
+            })
             .ok_or_else(|| {
                 format!(
-                    "{module}: type `{name}`: `enum` entries must all be strings, all integers \
-                     or all booleans"
+                    "{module}: type `{name}`: `enum` entries must be one or more strings, \
+                     integers or booleans, all of one kind"
                 )
             })?
             .into_iter()
@@ -535,8 +540,7 @@ fn convert(
         return Ok((Type::Union(ls), None, Vec::new()));
     }
 
-    // A `oneOf` of externally tagged members is a payload enum, the
-    // inverse of the emitter.
+    // A `oneOf` is a union of records, the inverse of the emitter.
     if let Some(Json::Arr(members)) = schema.get("oneOf") {
         for (k, _) in fields {
             if k != "oneOf" && !INFORMATIONAL.contains(&k.as_str()) {
@@ -557,14 +561,78 @@ fn convert(
             }
             return Ok((Type::Union(ms), None, refs));
         }
-        let mut variants = Vec::new();
+        let bad = || {
+            format!(
+                "{module}: type `{name}`: unsupported `oneOf` member (only \
+                 `{{\"const\":\"Name\"}}` or a single-property tagged object)"
+            )
+        };
+        let tagged = (members.iter().map(tagged))
+            .collect::<Option<Vec<_>>>()
+            .filter(|ms| !ms.is_empty())
+            .ok_or_else(bad)?;
         let mut refs = Vec::new();
-        for m in members {
-            variants.push(convert_oneof_member(
-                m, name, module, root, nested, &mut refs,
-            )?);
+        // A sum every program names (`Result`) has its own tags, and each holds
+        // a value of any type.
+        for sum in crate::sums::all() {
+            let under = |tag: &str| tagged.iter().find(|(n, _)| *n == tag)?.1;
+            let held: Option<Vec<_>> = (sum.variants.iter())
+                .map(|(tag, _)| Some((*tag, under(tag)?)))
+                .collect();
+            let Some(held) = held.filter(|_| tagged.len() == sum.variants.len()) else {
+                continue;
+            };
+            let mut args = vec![Type::Unit; sum.params.len()];
+            for ((tag, sub), (_, at)) in held.into_iter().zip(&sum.variants) {
+                let sub_name = format!("{name}.{tag}");
+                let (ty, pred, mut r) = convert(sub, &sub_name, module, root, nested)?;
+                refs.append(&mut r);
+                args[at[0]] = match pred.is_some() || matches!(ty, Type::Record(_)) {
+                    true => {
+                        nested.push(helper(&sub_name, ty, pred));
+                        Type::Named(sub_name.into())
+                    }
+                    false => ty,
+                };
+            }
+            return Ok((sum.of(args), None, refs));
         }
-        return Ok((Type::Enum(variants), None, refs));
+        let mut cases = Vec::new();
+        for ((case, sub), m) in tagged.into_iter().zip(members) {
+            cases.push(Type::Named(case.into()));
+            if let Some((_, _, r)) = sub
+                .filter(|s| s.get("$ref").is_some())
+                .map(|s| convert(s, case, module, root, nested))
+                .transpose()?
+                .filter(|(ty, ..)| *ty == Type::Named(case.into()))
+            {
+                refs.extend(r);
+                continue;
+            }
+            if !crate::gen::is_bare_identifier(case) {
+                return Err(format!(
+                    "{module}: type `{name}`: the case `{case}` is no name of a record"
+                ));
+            }
+            let (base, pred, mut r) = match sub {
+                Some(sub) => convert(sub, case, module, root, nested)?,
+                None => (Type::Record(Vec::new()), None, Vec::new()),
+            };
+            refs.append(&mut r);
+            if !matches!(base, Type::Record(_)) || pred.is_some() {
+                return Err(format!(
+                    "{module}: type `{name}`: the case `{case}` must hold its fields or a `$ref` to \
+                     `#/$defs/{case}`, because a case of a union is a record"
+                ));
+            }
+            nested.push(TypeDecl {
+                exported: true,
+                doc: sub.and_then(doc_of).or_else(|| doc_of(m)),
+                member_docs: sub.map(member_docs_of).unwrap_or_default(),
+                ..helper(case, base, None)
+            });
+        }
+        return Ok((Type::Union(cases), None, refs));
     }
 
     let ty = schema
@@ -723,26 +791,7 @@ fn convert(
             let inner = if pred.is_some() {
                 // Constrained elements become a synthetic validated type, so every element
                 // validates at its boundaries.
-                nested.push(TypeDecl {
-                    proved: false,
-                    written: None,
-                    sum: None,
-                    name: format!("{name}.item"),
-                    exported: false,
-                    export_to: Vec::new(),
-                    module: None,
-                    doc: None,
-                    type_params: Vec::new(),
-                    base: inner,
-                    is_enum: false,
-                    predicate: pred,
-                    members: Vec::new(),
-                    annotations: Vec::new(),
-                    member_docs: Vec::new(),
-                    private_fields: Default::default(),
-                    measure: None,
-                    line: 1,
-                });
+                nested.push(helper(format!("{name}.item"), inner, pred));
                 Type::Named(format!("{name}.item").into())
             } else {
                 inner
@@ -764,26 +813,7 @@ fn convert(
                 refs.append(&mut r);
                 let inner = if pred.is_some() {
                     // Constrained values become a synthetic validated type, as array items do.
-                    nested.push(TypeDecl {
-                        proved: false,
-                        written: None,
-                        sum: None,
-                        name: format!("{name}.value"),
-                        exported: false,
-                        export_to: Vec::new(),
-                        module: None,
-                        doc: None,
-                        type_params: Vec::new(),
-                        base: inner,
-                        is_enum: false,
-                        predicate: pred,
-                        members: Vec::new(),
-                        annotations: Vec::new(),
-                        member_docs: Vec::new(),
-                        private_fields: Default::default(),
-                        measure: None,
-                        line: 1,
-                    });
+                    nested.push(helper(format!("{name}.value"), inner, pred));
                     Type::Named(format!("{name}.value").into())
                 } else {
                     inner
@@ -840,24 +870,9 @@ fn convert(
                 }
                 let fty = if fpred.is_some() || matches!(fty, Type::Record(_)) {
                     nested.push(TypeDecl {
-                        proved: false,
-                        written: None,
-                        sum: None,
-                        name: sub_name.clone(),
-                        exported: false,
-                        export_to: Vec::new(),
-                        module: None,
-                        doc: None, // the parent's `member_docs` hold it
-                        type_params: Vec::new(),
-                        base: fty,
-                        is_enum: false,
-                        predicate: fpred,
-                        members: Vec::new(),
-                        annotations: Vec::new(),
+                        // The parent's `member_docs` hold the doc.
                         member_docs: member_docs_of(fschema),
-                        private_fields: Default::default(),
-                        measure: None,
-                        line: 1,
+                        ..helper(&sub_name, fty, fpred)
                     });
                     Type::Named(sub_name.into())
                 } else {
@@ -879,135 +894,31 @@ fn convert(
     }
 }
 
-/// Converts one `oneOf` member to a variant. `{"const":"Name"}` is
-/// nullary; a single-property object `{"Name": <sub>}` with `required: ["Name"]`
-/// carries one payload, or a tuple through
-/// `{"type":"array","prefixItems":[..],"items":false}`.
-fn convert_oneof_member(
-    m: &Json,
-    name: &str,
-    module: &str,
-    root: Option<&str>,
-    nested: &mut Vec<TypeDecl>,
-    refs: &mut Vec<String>,
-) -> Result<crate::ast::EnumVariant, String> {
-    let bad = || {
-        format!(
-            "{module}: type `{name}`: unsupported `oneOf` member (only \
-             `{{\"const\":\"Name\"}}` or a single-property tagged object)"
-        )
+/// The tag of a `oneOf` member and the schema under it: `{"const":"Name"}` has
+/// none, and `{"Name": <sub>}` with `required: ["Name"]` has `sub`.
+fn tagged(m: &Json) -> Option<(&str, Option<&Json>)> {
+    let Json::Obj(fields) = m else {
+        return None;
     };
-    let Json::Obj(mfields) = m else {
-        return Err(bad());
+    let only = |known: &[&str]| {
+        let known = |k: &str| known.contains(&k) || INFORMATIONAL.contains(&k);
+        fields.iter().all(|(k, _)| known(k))
     };
-    if let Some(Json::Str(cname)) = m.get("const") {
-        for (k, _) in mfields {
-            if k != "const" && !INFORMATIONAL.contains(&k.as_str()) {
-                return Err(bad());
-            }
-        }
-        return Ok(crate::ast::EnumVariant {
-            name: cname.clone(),
-            payload: Vec::new(),
-        });
+    if let Some(name) = m.get("const") {
+        return Some((name.as_str().filter(|_| only(&["const"]))?, None));
     }
-    if m.get("type").and_then(|t| t.as_str()) == Some("object") {
-        for (k, _) in mfields {
-            if !["type", "properties", "required"].contains(&k.as_str())
-                && !INFORMATIONAL.contains(&k.as_str())
-            {
-                return Err(bad());
-            }
-        }
-        let props = match m.get("properties") {
-            Some(Json::Obj(p)) if p.len() == 1 => p,
-            _ => return Err(bad()),
-        };
-        let (vname, sub) = &props[0];
-        match m.get("required") {
-            Some(Json::Arr(r)) if r.len() == 1 && r[0].as_str() == Some(vname.as_str()) => {}
-            _ => return Err(bad()),
-        }
-        if sub.get("type").and_then(|t| t.as_str()) == Some("array")
-            && sub.get("prefixItems").is_some()
-        {
-            let Json::Obj(sfields) = sub else {
-                return Err(bad());
-            };
-            for (k, _) in sfields {
-                if !["type", "prefixItems", "items"].contains(&k.as_str())
-                    && !INFORMATIONAL.contains(&k.as_str())
-                {
-                    return Err(bad());
-                }
-            }
-            if sub.get("items") != Some(&Json::Bool(false)) {
-                return Err(format!(
-                    "{module}: type `{name}`: `oneOf` tuple payload needs `\"items\":false`"
-                ));
-            }
-            let Some(Json::Arr(pis)) = sub.get("prefixItems") else {
-                return Err(bad());
-            };
-            let mut payload = Vec::new();
-            for (i, pi) in pis.iter().enumerate() {
-                let sub_name = format!("{name}.{vname}.{i}");
-                payload.push(convert_payload_type(
-                    pi, &sub_name, module, root, nested, refs,
-                )?);
-            }
-            return Ok(crate::ast::EnumVariant {
-                name: vname.clone(),
-                payload,
-            });
-        }
-        let sub_name = format!("{name}.{vname}");
-        let pty = convert_payload_type(sub, &sub_name, module, root, nested, refs)?;
-        return Ok(crate::ast::EnumVariant {
-            name: vname.clone(),
-            payload: vec![pty],
-        });
-    }
-    Err(bad())
-}
-
-/// Converts an enum payload schema, promoting a constrained or nested shape to
-/// a synthetic named type as record fields do.
-fn convert_payload_type(
-    schema: &Json,
-    sub_name: &str,
-    module: &str,
-    root: Option<&str>,
-    nested: &mut Vec<TypeDecl>,
-    refs: &mut Vec<String>,
-) -> Result<Type, String> {
-    let (pty, ppred, mut r) = convert(schema, sub_name, module, root, nested)?;
-    refs.append(&mut r);
-    if ppred.is_some() || matches!(pty, Type::Record(_)) {
-        nested.push(TypeDecl {
-            proved: false,
-            written: None,
-            sum: None,
-            name: sub_name.to_string(),
-            exported: false,
-            export_to: Vec::new(),
-            module: None,
-            doc: None,
-            type_params: Vec::new(),
-            base: pty,
-            is_enum: false,
-            predicate: ppred,
-            members: Vec::new(),
-            annotations: Vec::new(),
-            member_docs: Vec::new(),
-            private_fields: Default::default(),
-            measure: None,
-            line: 1,
-        });
-        Ok(Type::Named(sub_name.into()))
-    } else {
-        Ok(pty)
-    }
+    let [(name, sub)] = (match m.get("properties")? {
+        Json::Obj(ps) => ps.as_slice(),
+        _ => return None,
+    }) else {
+        return None;
+    };
+    let required = match m.get("required")? {
+        Json::Arr(r) => matches!(r.as_slice(), [r] if r.as_str() == Some(name)),
+        _ => false,
+    };
+    let object = m.get("type").and_then(Json::as_str) == Some("object");
+    (object && required && only(&["type", "properties", "required"])).then_some((name, Some(sub)))
 }
 
 fn value_var() -> Expr {
@@ -1376,83 +1287,67 @@ mod tests {
         );
     }
 
-    #[test]
-    fn imports_enum_schemas_and_round_trips() {
-        let decls = synthesize(
-            r#"{"title": "Color", "enum": ["Red", "Green", "Blue"]}"#,
-            Some(&["Color".to_string()]),
-            "t.json",
-        )
-        .unwrap();
-        let color = decls.iter().find(|d| d.name == "Color").unwrap();
-        match &color.base {
-            Type::Enum(vs) => {
-                assert_eq!(
-                    vs.iter().map(|v| v.name.as_str()).collect::<Vec<_>>(),
-                    ["Red", "Green", "Blue"]
-                );
-                assert!(vs.iter().all(|v| v.payload.is_empty()));
-            }
-            other => panic!("expected an enum, got {other:?}"),
-        }
-        // Emit, import, re-emit: byte-equal.
-        let src = "type Color = enum { Red, Green, Blue }\nfn main() -> Int64 { return 0 }";
-        let program = crate::check(src).unwrap();
-        let types: HashMap<String, TypeDecl> = program
-            .type_decls
-            .iter()
-            .map(|t| (t.name.clone(), t.clone()))
-            .collect();
-        let emitted = crate::types::json_schema_string(&types["Color"], &types);
-        let doc = emitted.replacen("{", "{\"title\":\"Color\",", 1);
-        let decls = synthesize(&doc, Some(&["Color".to_string()]), "t.json").unwrap();
-        let reimported: HashMap<String, TypeDecl> =
-            decls.iter().map(|t| (t.name.clone(), t.clone())).collect();
-        assert_eq!(
-            emitted,
-            crate::types::json_schema_string(&reimported["Color"], &reimported),
-            "enum schema round-trip must be exact"
-        );
+    /// The document `src`'s type `name` writes, its import, and what the import
+    /// writes.
+    fn round_trip(src: &str, name: &str) -> (String, Vec<TypeDecl>, String) {
+        let mut program = crate::check(src).unwrap();
+        let mut written = |decls: Option<Vec<TypeDecl>>| {
+            program.type_decls = decls.unwrap_or(std::mem::take(&mut program.type_decls));
+            crate::ctor::name_unions(&mut program);
+            let types = crate::types::decl_map(&program);
+            crate::types::json_schema_string(&types[name], &types)
+        };
+        let emitted = written(None);
+        let doc = emitted.replacen('{', &format!("{{\"title\":\"{name}\","), 1);
+        let decls = synthesize(&doc, Some(&[name.to_string()]), "t.json").unwrap();
+        let again = written(Some(decls.clone()));
+        (emitted, decls, again)
     }
 
-    /// A mixed nullary and payload enum round-trips through `oneOf`.
     #[test]
-    fn payload_enum_schema_round_trips() {
-        let src = "type Shape = enum { Circle(Int64), Rect(Int64, Int64), Unit }\n\
-                   fn main() -> Int64 { return 0 }";
-        let program = crate::check(src).unwrap();
-        let types: HashMap<String, TypeDecl> = program
-            .type_decls
-            .iter()
-            .map(|t| (t.name.clone(), t.clone()))
-            .collect();
-        let emitted = crate::types::json_schema_string(&types["Shape"], &types);
-        assert!(emitted.contains("\"oneOf\""), "{emitted}");
-        assert!(
-            emitted.contains("\"prefixItems\""),
-            "tuple payload: {emitted}"
+    fn an_enum_of_names_imports_as_literal_types_and_round_trips() {
+        let (emitted, decls, again) = round_trip(
+            "type Color = \"Red\" | \"Green\"\nfn main() -> Int64 { return 0 }",
+            "Color",
         );
-        assert!(emitted.contains("\"const\":\"Unit\""), "nullary: {emitted}");
-        let doc = emitted.replacen("{", "{\"title\":\"Shape\",", 1);
-        let decls = synthesize(&doc, Some(&["Shape".to_string()]), "t.json").unwrap();
-        let reimported: HashMap<String, TypeDecl> =
-            decls.iter().map(|t| (t.name.clone(), t.clone())).collect();
-        match &reimported["Shape"].base {
-            Type::Enum(vs) => {
-                assert_eq!(vs[0].name, "Circle");
-                assert_eq!(vs[0].payload.len(), 1);
-                assert_eq!(vs[1].name, "Rect");
-                assert_eq!(vs[1].payload.len(), 2);
-                assert_eq!(vs[2].name, "Unit");
-                assert!(vs[2].payload.is_empty());
-            }
-            other => panic!("expected enum, got {other:?}"),
-        }
-        assert_eq!(
-            emitted,
-            crate::types::json_schema_string(&reimported["Shape"], &reimported),
-            "payload-enum schema round-trip must be exact"
+        assert_eq!(decls[0].base.to_string(), "\"Red\" | \"Green\"");
+        assert_eq!(emitted, again);
+    }
+
+    /// A `oneOf` of tagged members is a union of records, one declared per tag.
+    #[test]
+    fn a_union_of_records_round_trips() {
+        let (emitted, decls, again) = round_trip(
+            "type Circle = { r: Int64 }\n/// Nothing.\ntype Dot = {}\n\
+             type Shape = Circle | Dot\nfn main() -> Int64 { return 0 }",
+            "Shape",
         );
+        assert!(emitted.contains("\"const\":\"Dot\""), "{emitted}");
+        let base = |n: &str| (decls.iter().find(|d| d.name == n)).map(|d| d.base.to_string());
+        assert_eq!(base("Shape").as_deref(), Some("Circle | Dot"));
+        assert_eq!(base("Circle").as_deref(), Some("{ r: Int64 }"));
+        assert_eq!(base("Dot").as_deref(), Some("{  }"));
+        assert_eq!(emitted, again);
+    }
+
+    #[test]
+    fn a_case_that_is_no_record_of_its_name_is_refused() {
+        let refusal = |cases: &str, defs: &str| {
+            let doc = format!(r#"{{"title":"S","oneOf":[{cases}],"$defs":{{{defs}}}}}"#);
+            synthesize(&doc, None, "t.json").unwrap_err()
+        };
+        let case = |sub: &str| {
+            format!(r#"{{"type":"object","properties":{{"C":{sub}}},"required":["C"]}}"#)
+        };
+        let record = r#"{"type":"object","properties":{"n":{"type":"integer"}},"required":["n"]}"#;
+        let holds = "the case `C` must hold its fields or a `$ref` to `#/$defs/C`";
+        assert!(refusal(&case(r#"{"type":"integer"}"#), "").contains(holds));
+        let other = case(r##"{"$ref":"#/$defs/D"}"##);
+        assert!(refusal(&other, &format!(r#""D":{record}"#)).contains(holds));
+        assert!(refusal(&case(record), r#""C":{"type":"integer"}"#).contains("two types of one"));
+        let second = format!(r#""T":{{"oneOf":[{{"const":"C"}}]}}"#);
+        assert!(refusal(&case(record), &second).contains("two unions have a case `C`"));
+        assert!(refusal(r#"{"const":"a b"}"#, "").contains("is no name of a record"));
     }
 
     /// `Result<T, E>` in a record round-trips through the `Ok`/`Err` `oneOf`.
@@ -1533,7 +1428,7 @@ mod tests {
         )
         .unwrap_err();
         assert!(
-            err.contains("`enum` entries must all be strings, all integers"),
+            err.contains("`enum` entries must be one or more strings"),
             "{err}"
         );
         let err = synthesize(

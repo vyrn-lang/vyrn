@@ -1,0 +1,1 @@
+an_enum_schema_needs_a_value.vyrn:0:0: an_enum_schema_needs_a_value.schema.json: type `E`: `enum` entries must be one or more strings, integers or booleans, all of one kind
