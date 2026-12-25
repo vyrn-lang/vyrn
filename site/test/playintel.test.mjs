@@ -39,26 +39,26 @@ test("the active parameter is cut out at depth zero", () => {
 
 test("typing a dot after an array offers the array's members", () => {
   const src = "fn main() -> Int64 {\n    let xs = [1,2]; xs.\n    return 0\n}\n";
-  const got = labels(play.complete(src, 2, 24));
+  const got = labels(play.complete(src, {}, 2, 24));
   for (const m of ["at", "length", "copy"]) assert.ok(got.includes(m), `${m} in ${got}`);
 });
 
 test("a name offers the locals, the imports and the keywords", () => {
-  const got = labels(play.complete(FIELD_PATH, 5, 5));
+  const got = labels(play.complete(FIELD_PATH, {}, 5, 5));
   for (const m of ["parts", "fieldPath", "return"]) assert.ok(got.includes(m), `${m} in ${got}`);
 });
 
 test("hovering a std function shows its signature and its doc", () => {
-  const h = play.hover(FIELD_PATH, 4, 18);
+  const h = play.hover(FIELD_PATH, {}, 4, 18);
   assert.match(h.signature, /fn fieldPath\(parent: String, field: String\) -> String/);
   assert.match(h.doc, /^A dotted path extended by a record field/);
 });
 
 test("inside a call the signature names the argument under the caret", () => {
-  const h = play.signature(FIELD_PATH, 4, 34);
+  const h = play.signature(FIELD_PATH, {}, 4, 34);
   assert.match(h.signature, /fn fieldPath/);
   assert.equal(h.arg, 1);
-  assert.deepEqual(play.signature(FIELD_PATH, 5, 5), {});
+  assert.deepEqual(play.signature(FIELD_PATH, {}, 5, 5), {});
 });
 
 test("a floating box's classes are styled only under .intel, so no shell rule reaches it", () => {
@@ -79,17 +79,17 @@ test("a floating box's classes are styled only under .intel, so no shell rule re
 const PUSHED = 'fn main() -> Int64 {\n    print("hello")\n    let xs = [1, 2]\n    xs.push(3)\n    return 0\n}\nimport { print } from "std/io"\n';
 
 test("the hover box shows each name of the buffer that resolves, a builtin function included", () => {
-  assert.match(hoverHtml(play, PUSHED, 1, 4, []), /<pre class="sig">.*main/);
-  assert.match(hoverHtml(play, PUSHED, 2, 6, []), /<pre class="sig">.*print/);
-  assert.match(hoverHtml(play, PUSHED, 3, 9, []), /<pre class="sig">.*xs/);
-  assert.equal(hoverHtml(play, PUSHED, 1, 21, []), "");
+  assert.match(hoverHtml(play, PUSHED, {}, 1, 4, []), /<pre class="sig">.*main/);
+  assert.match(hoverHtml(play, PUSHED, {}, 2, 6, []), /<pre class="sig">.*print/);
+  assert.match(hoverHtml(play, PUSHED, {}, 3, 9, []), /<pre class="sig">.*xs/);
+  assert.equal(hoverHtml(play, PUSHED, {}, 1, 21, []), "");
 });
 
 test("a refused call marks from its callee's name and hovers there", () => {
   const [d] = play.check(PUSHED, "vyrn").diagnostics;
   assert.deepEqual([d.line, d.col], [4, 8]);
   assert.equal(markOf(d, "    xs.push(3)  ")[0], 8);
-  assert.match(hoverHtml(play, PUSHED, 4, 9, [d]), /^<div class="diag error">.*needs an Array/);
+  assert.match(hoverHtml(play, PUSHED, {}, 4, 9, [d]), /^<div class="diag error">.*needs an Array/);
 });
 
 test("a diagnostic without a column marks its line's text and hovers there", () => {
@@ -97,17 +97,26 @@ test("a diagnostic without a column marks its line's text and hovers there", () 
   const d = { ...at, col: 0, endCol: 0 };
   assert.deepEqual(markOf(d, "    xs.push(3)  "), [5, 15]);
   assert.equal(markOf(d, "   "), null);
-  assert.match(hoverHtml(play, PUSHED, 4, 6, [d]), /^<div class="diag error">.*needs an Array/);
+  assert.match(hoverHtml(play, PUSHED, {}, 4, 6, [d]), /^<div class="diag error">.*needs an Array/);
 });
 
 test("without a Vyrn reader a hover shows the diagnostic and no name", () => {
   const d = { line: 1, col: 1, endCol: 7, severity: "error", message: "a grammar refusal" };
-  assert.equal(hoverHtml(null, "syntax T\n", 1, 2, [d]), '<div class="diag error">a grammar refusal</div>');
-  assert.equal(hoverHtml(null, "fn main\n", 1, 2, []), "");
+  assert.equal(hoverHtml(null, "syntax T\n", {}, 1, 2, [d]), '<div class="diag error">a grammar refusal</div>');
+  assert.equal(hoverHtml(null, "fn main\n", {}, 1, 2, []), "");
 });
 
 test("a fixed-size array is not offered push", () => {
   const src = "fn main() -> Int64 {\n    let xs = [1, 2]; xs.\n    return 0\n}\n";
-  const got = labels(play.complete(src, 2, 25));
+  const got = labels(play.complete(src, {}, 2, 25));
   assert.ok(got.includes("at") && !got.includes("push"), got.join(" "));
+});
+
+test("the editor answers from the project's other tabs", () => {
+  const files = { "app/shape.vyrn": "export type Point = { export x: Int64 }\nexport fn at(x: Int64) -> Point { return Point { x: x } }\n" };
+  const src = 'import { at } from "./shape"\nfn main() -> Int64 {\n    let p = at(1)\n    return p.x\n}\n';
+  const project = { path: "app/main.vyrn", files };
+  assert.deepEqual(labels(play.complete(src, project, 4, 14)).filter((l) => l === "x"), ["x"]);
+  assert.match(play.hover(src, project, 3, 13).signature, /fn at\(x: Int64\) -> Point/);
+  assert.equal(play.signature(src, project, 3, 16).arg, 0);
 });
