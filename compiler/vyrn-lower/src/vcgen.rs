@@ -542,6 +542,11 @@ pub fn removed(body: &Body, types: &Types, contracts: &model::Contracts) -> bool
         return false;
     };
     let _p = vyrn_frontend::prof::phase("vcgen");
+    // A lambda runs its own rows, a frame of its own.
+    let within = |l: &Body| l.checks_removed() == 0 || removed(l, types, contracts);
+    if !body.lambdas.iter().all(within) {
+        return false;
+    }
     // Most bodies show each operation fits; one that does not tries again
     // with each `Int64` one wrapping, as the wasm does, then with every one
     // wrapping and more tests of where it does not.

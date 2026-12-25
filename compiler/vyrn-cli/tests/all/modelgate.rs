@@ -2296,11 +2296,15 @@ fn proves_none(src: &str, file: &str, names: &[&str]) {
             }
         }
     }
+    fn everywhere(body: &mut vyrn_frontend::core::Body) {
+        remove(&mut body.stmts);
+        body.lambdas.iter_mut().for_each(everywhere);
+    }
     let (program, world) = checked(src, file);
     let types = vyrn_frontend::types::decl_map(&program);
     for name in names {
         let mut body = world.body_of(name).expect("a body").clone();
-        remove(&mut body.stmts);
+        everywhere(&mut body);
         let kept = vyrn_frontend::core::rows(&body.stmts)
             .filter(|(s, _)| matches!(s, St::Check(c) if c.runs()));
         assert_eq!(kept.count(), 0, "{name}");
@@ -2532,4 +2536,28 @@ fn main() -> Int64 {
             assert_eq!(v.trap.is_none(), free, "{name}");
         }
     }
+}
+
+/// A lambda is a frame of its own: a body that holds one proves its own rows
+/// and the lambda's, and none where a run of the lambda may fail its check.
+#[test]
+fn a_body_with_a_lambda_shows_the_lambdas_checks_too() {
+    let src = "fn applied(f: fn(Int64) -> Int64, n: Int64) -> Int64 {
+    return f(n)
+}
+
+fn held(xs: Array<Int64>, i: Int64) -> Int64 {
+    if i < 0 || i >= xs.length {
+        return 0
+    }
+    return xs[i] ^ applied(j -> 100 >> (AMOUNT), i)
+}
+
+fn main() -> Int64 {
+    return held([1, 2, 3], 1)
+}
+";
+    let masked = src.replace("AMOUNT", "j & 7");
+    proves_whole(&masked, "lambda.vyrn", &[("held", 2)]);
+    proves_none(&src.replace("AMOUNT", "j"), "lambda.vyrn", &["held"]);
 }

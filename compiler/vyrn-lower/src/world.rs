@@ -566,9 +566,7 @@ impl World {
             return None;
         }
         let body = self.body_at(id)?;
-        let removed = (rows(&body.stmts))
-            .filter(|(st, _)| matches!(st, St::Check(c) if c.verdict == Verdict::Proved))
-            .count();
+        let removed = body.checks_removed();
         let types = self.ownership.proto.types();
         (removed > 0 && crate::vcgen::removed(body, types, self.contracts())).then_some(removed)
     }

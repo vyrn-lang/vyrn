@@ -3341,7 +3341,10 @@ fn model_of(
     mode: Mode,
     contract: Option<Contract>,
 ) -> Result<Vec<Stmt>, Unfit> {
-    if !body.lambdas.is_empty() {
+    // A lambda reads copies of what it captures, so it writes no name of the
+    // body's. Its own rows are another frame's, which a body that shows the
+    // removed ones proves beside its own ([`crate::vcgen::removed`]).
+    if !body.lambdas.is_empty() && contract.is_none_or(|c| c.oblige) {
         return Err("a lambda");
     }
     if slots.bound() + INNER + FRESH >= WIDE {
@@ -4488,6 +4491,20 @@ impl Arrays<'_> {
             Stmt::Set(test, room),
             Stmt::Ite(Ex::Var(test), vec![Stmt::Set(x, e.clone())], vec![wrapped]),
         ]))
+    }
+
+    /// The rule of the validated integer type `t` over name `n`, where its
+    /// comparisons are the whole of it.
+    fn scalar(&self, n: Name, t: &str) -> Option<Vec<Poly>> {
+        let decl = self.contract?.types.get(t)?;
+        let (atoms, true) = vyrn_frontend::core::check::scalar_rule(decl)? else {
+            return None;
+        };
+        let polys = atoms.iter().map(|a| {
+            let a = a.with(&|_| Some(Val::Name(n)))?;
+            atom_polys(&a, self.slots)
+        });
+        Some(polys.collect::<Option<Vec<_>>>()?.concat())
     }
 
     /// What the validated integer type of the name `s` binds states of it,
@@ -6592,9 +6609,11 @@ impl Arrays<'_> {
     /// The type of the elements of array name `n`, a string's bytes.
     fn havoc_elem(&self, n: usize) -> Option<Type> {
         let ty = &self.body.names[n].ty;
-        match ty.is_string() {
-            true => Some(BYTE.clone()),
-            false => ty.array_of().cloned(),
+        match self.slots.kind(n) {
+            _ if ty.is_string() => Some(BYTE.clone()),
+            // A named type's elements are its base's.
+            Kind::Array { elem } if ty.array_of().is_none() => Some(elem.clone()),
+            _ => ty.array_of().cloned(),
         }
     }
 
@@ -7395,6 +7414,10 @@ impl Arrays<'_> {
                         c.rule,
                         self.sited(c.site),
                     )
+                }
+                Guard::Scalar(n, t) => {
+                    let ps = self.scalar(*n, t).ok_or("a rule outside the fragment")?;
+                    Stmt::Check(ps, c.rule, self.sited(c.site))
                 }
                 Guard::NonZero(Val::Lit(Lit::Int(k))) if *k != 0 => {
                     Stmt::Check(vec![], c.rule, self.sited(c.site))

@@ -1517,6 +1517,13 @@ pub enum Cand {
 }
 
 impl Body {
+    /// The check rows of this body and of its lambdas that a pass removed.
+    pub fn checks_removed(&self) -> usize {
+        let own = rows(&self.stmts)
+            .filter(|(s, _)| matches!(s, St::Check(c) if c.verdict == check::Verdict::Proved));
+        own.count() + self.lambdas.iter().map(Body::checks_removed).sum::<usize>()
+    }
+
     /// `n` as a sentence says it: the source spelling, or `the value of line
     /// N` for a temporary the naming pass minted.
     pub fn spoken(&self, n: Name) -> std::borrow::Cow<'_, str> {
