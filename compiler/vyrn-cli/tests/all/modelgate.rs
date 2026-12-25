@@ -786,7 +786,13 @@ fn shows(src: &str, name: &str, srcs: &[&str]) -> Vec<Option<bool>> {
             let (program, world) = checked(src, "edited.vyrn");
             let types = vyrn_frontend::types::decl_map(&program);
             let body = world.body_of(name).expect("the function has a body");
-            vyrn_lower::vcgen::obliged(body, &types, right.contracts(), right.contracts())
+            vyrn_lower::vcgen::obliged(
+                body,
+                &types,
+                right.contracts(),
+                right.contracts(),
+                vyrn_lower::model::Mode::Wraps,
+            )
         })
         .collect()
 }
@@ -1402,6 +1408,51 @@ fn a_write_of_a_record_may_change_each_length_in_it() {
             assert!(!removable_in(&of(&row), "grown"), "{field}: {row}");
         }
     }
+}
+
+/// A width a function answers stays inside the array from where it starts:
+/// the sum that tests it is exact, though either side is a computed word.
+#[test]
+fn a_width_a_callee_answers_ends_inside_the_array() {
+    proves_whole(
+        "fn width(b: Array<Int64>, i: Int64) -> Int64 {
+    if i < 0 || i >= b.length {
+        return 0
+    }
+    let mut w = 1
+    if b[i] > 9 {
+        w = 2
+    }
+    if b[i] > 99 {
+        w = 3
+    }
+    if i + w > b.length {
+        return 0
+    }
+    return w
+}
+
+fn walk(b: Array<Int64>) -> Int64 {
+    let mut i = 0
+    let mut sum = 0
+    while i < b.length {
+        let w = width(b, i)
+        if w == 0 {
+            return sum
+        }
+        sum = b[i]
+        i = i + w
+    }
+    return sum
+}
+
+fn main() -> Int64 {
+    return walk([1, 20, 3])
+}
+",
+        "width.vyrn",
+        &[("width", 2), ("walk", 1)],
+    );
 }
 
 /// A record a callee writes, one row of which `ROW` stands for.

@@ -678,8 +678,15 @@ impl World {
                     let Some(Some(s)) = self.bodies.get(&id) else {
                         continue;
                     };
+                    use crate::model::Mode;
                     let shown = |under: &Contracts, shows: &Contracts| {
-                        crate::vcgen::obliged(&s.body, types, under, shows)
+                        crate::vcgen::obliged(&s.body, types, under, shows, Mode::Wraps)
+                    };
+                    // Exact sums and masks of every width cost each proof
+                    // more, so only a fact nothing else shows reads them.
+                    let exactly = |shows: &Contracts| {
+                        let mode = Mode::WrapsAll;
+                        crate::vcgen::obliged(&s.body, types, &kept, shows, mode) == Some(true)
                     };
                     let whole = shown(&kept, &kept);
                     if whole == Some(true) {
@@ -700,7 +707,10 @@ impl World {
                             continue;
                         }
                         match group {
-                            [item] if shows.len() == 1 || shown(&kept, &these) != Some(true) => {
+                            [item]
+                                if (shows.len() == 1 || shown(&kept, &these) != Some(true))
+                                    && !exactly(&these) =>
+                            {
                                 lost.push(item.clone());
                             }
                             [_] => {}

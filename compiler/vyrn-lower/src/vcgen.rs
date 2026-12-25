@@ -544,7 +544,8 @@ pub fn removed(body: &Body, types: &Types, contracts: &model::Contracts) -> bool
 }
 
 /// Whether the logic kernel proves `body` shows those of `shows` it must
-/// ([`model::obligations`]), under what `contracts` gives it:
+/// ([`model::obligations`]), under what `contracts` gives it, each operation
+/// as `mode` reads it:
 /// `Some(true)` where it proves them or there are none, `None` where the
 /// model cannot read the body or the proof is past a cap.
 pub fn obliged(
@@ -552,9 +553,15 @@ pub fn obliged(
     types: &Types,
     contracts: &model::Contracts,
     shows: &model::Contracts,
+    mode: model::Mode,
 ) -> Option<bool> {
     let slots = Slots::of(body, types).ok()?;
-    let ss = model::obligations(body, &slots, contracts, shows, types).ok()?;
+    let model = |mode| model::obligations(body, &slots, contracts, shows, types, mode).ok();
+    let ss = model(mode)?;
+    // What another reading already failed on fails again.
+    if mode == model::Mode::WrapsAll && model(model::Mode::Wraps)? == ss {
+        return Some(false);
+    }
     let Some(ss) = ss else {
         return Some(true);
     };

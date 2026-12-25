@@ -2053,8 +2053,8 @@ pub fn removed(
 }
 
 /// The model of `body` whose goals are those of `shows` it must show, under
-/// what `contracts` gives it ([`Contract`]), each operation wrapping and
-/// every other check assumed;
+/// what `contracts` gives it ([`Contract`]), each operation wrapping as `mode`
+/// reads it and every other check assumed;
 /// `None` where it shows none.
 pub fn obligations(
     body: &Body,
@@ -2062,6 +2062,7 @@ pub fn obligations(
     contracts: &Contracts,
     shows: &Contracts,
     types: &Types,
+    mode: Mode,
 ) -> Result<Option<Vec<Stmt>>, Unfit> {
     let contract = Contract {
         contracts,
@@ -2073,7 +2074,7 @@ pub fn obligations(
         body,
         slots,
         &std::cell::Cell::new(true),
-        Mode::Wraps,
+        mode,
         Some(contract),
     )?;
     let left = leaves_fields(body, slots, shows, types, &ss);
