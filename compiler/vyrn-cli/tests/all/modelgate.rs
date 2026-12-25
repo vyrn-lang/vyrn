@@ -1520,6 +1520,55 @@ fn main() -> Int64 {
     );
 }
 
+/// The proof of every fact `both` shows is past the cap, as its paths double
+/// with each test. Each of the two records' facts reads half the tests.
+#[test]
+fn a_body_past_the_cap_shows_its_facts_in_parts() {
+    let of = |t: &str| {
+        "type T = { at: Array<Int64>, pos: Int64 }
+
+fn readT(t: T) -> Int64 {
+    if t.pos >= t.at.length {
+        return 0
+    }
+    return t.at[t.pos]
+}
+
+fn turnT(t: modify T, x: Int64) {
+    if x > 0 {
+        t.pos = 0
+        t.at.push(x)
+    }
+}
+
+"
+        .replace('T', t)
+        .replace(&format!("{t}ype"), "type")
+    };
+    let calls: String = (0..14)
+        .map(|j| {
+            let (t, side) = [("Tape", "left"), ("Reel", "right")][j % 2];
+            format!("    if x > {j} {{\n        turn{t}(p.{side}, x)\n    }}\n")
+        })
+        .collect();
+    let src = format!(
+        "{}{}type Pair = {{ left: Tape, right: Reel }}
+
+fn both(p: modify Pair, x: Int64) {{
+{calls}}}
+
+fn main() -> Int64 {{
+    let mut p = Pair {{ left: Tape {{ at: [1], pos: 0 }}, right: Reel {{ at: [1], pos: 0 }} }}
+    both(p, 3)
+    return readTape(p.left) + readReel(p.right)
+}}
+",
+        of("Tape"),
+        of("Reel")
+    );
+    proves_whole(&src, "tapes.vyrn", &[("readTape", 1), ("readReel", 1)]);
+}
+
 /// A record a callee writes, one row of which `ROW` stands for.
 const LEFT: &str =
     "type Log = { at: Array<Int64>, words: Array<Int64>, notes: Array<String>, bad: Int64 }
