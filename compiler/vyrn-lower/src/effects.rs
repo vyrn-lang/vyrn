@@ -688,9 +688,10 @@ pub fn judge<'a>(
         resolved.push(ids);
     }
     let mut cyclic = vec![false; frames.len()];
-    for comp in crate::fixpoint::components(&edges) {
-        if comp.len() > 1 || edges[comp[0]].contains(&comp[0]) {
-            for i in comp {
+    let components = crate::fixpoint::components(&edges);
+    for comp in components.iter() {
+        if crate::fixpoint::Components::cyclic(comp, &edges) {
+            for &i in comp {
                 cyclic[i] = true;
                 own[i].0 = own[i].0.with(Effect::Unbounded);
             }
@@ -699,9 +700,9 @@ pub fn judge<'a>(
     // Effect sets and the program's globals are finite, so the joins end. A task can
     // reach its forker, so the solve repeats until no forker grows.
     let solved = match forks.is_empty() {
-        true => crate::fixpoint::solve(own, &edges),
+        true => crate::fixpoint::solve_over(&components, own, &edges),
         false => loop {
-            let solved = crate::fixpoint::solve(own.clone(), &edges);
+            let solved = crate::fixpoint::solve_over(&components, own.clone(), &edges);
             let mut grew = false;
             for &(i, k) in &forks {
                 let (Callee::Bodies(idx) | Callee::Dispatched(idx)) = &callees[k] else {
@@ -768,9 +769,12 @@ pub fn first_global<'a>(b: &'a Body, decls: &'a HashMap<String, TypeDecl>) -> Op
 fn walk<'a>(b: &'a Body, decls: &'a HashMap<String, TypeDecl>) -> Walk<'a> {
     let mut w = Walk::new(b, decls);
     w.out.bounds = b.bounds.clone();
-    rows(&b.stmts).for_each(|(s, _)| w.stmt(s));
-    if crate::verdict::unbounded_loop(b).is_some() {
-        w.out.own = w.out.own.with(Effect::Unbounded);
+    for (s, _) in rows(&b.stmts) {
+        w.stmt(s);
+        let own = w.out.own;
+        if !own.has(Effect::Unbounded) && crate::verdict::open_loop(s, b).is_some() {
+            w.out.own = own.with(Effect::Unbounded);
+        }
     }
     // A closure owns its captures where it outlives the frame that built it, and then
     // releases them.

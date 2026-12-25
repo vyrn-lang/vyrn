@@ -557,9 +557,9 @@ impl Graph<'_> {
     ) -> Vec<Result<Form, Unfit>> {
         let edges = self.edges();
         let mut out: Vec<Result<Form, Unfit>> = vec![Ok(Form::Native); self.frames.len()];
-        for comp in crate::fixpoint::components(&edges) {
-            let cyclic = comp.len() > 1 || edges[comp[0]].contains(&comp[0]);
-            for &i in &comp {
+        for comp in crate::fixpoint::components(&edges).iter() {
+            let cyclic = crate::fixpoint::Components::cyclic(comp, &edges);
+            for &i in comp {
                 let (id, b) = self.frames[i];
                 let own = || match rules {
                     Rules::Kernel => kernel_form(world, b, result(program, world, id)),
@@ -814,14 +814,18 @@ pub fn result(program: &Program, world: &World, id: FnId) -> Option<Type> {
 /// loop, and no measure. A measure ends its loop: the typed judgment refuses
 /// a program whose measure the demanded walk does not prove.
 pub(crate) fn unbounded_loop(b: &Body) -> Option<usize> {
+    let open = rows(&b.stmts).find_map(|(s, _)| open_loop(s, b))?;
+    let line = rows(open).find_map(|(s, _)| line_of(s, b));
+    Some(line.unwrap_or(0))
+}
+
+/// The rows of the loop `s` of `b` where it may not end ([`unbounded_loop`]).
+pub(crate) fn open_loop<'b>(s: &'b St, b: &Body) -> Option<&'b [St]> {
     let measured = |i: &Option<Box<Invariant>>| i.as_ref().is_some_and(|i| i.measure.is_some());
-    rows(&b.stmts).find_map(|(s, _)| match s {
+    match s {
         St::Loop {
             body, invariant, ..
-        } if !measured(invariant) && !crate::elide::counter_loop(body, &b.names) => {
-            let line = rows(body).find_map(|(s, _)| line_of(s, b));
-            Some(line.unwrap_or(0))
-        }
+        } if !measured(invariant) && !crate::elide::counter_loop(body, &b.names) => Some(body),
         _ => None,
-    })
+    }
 }

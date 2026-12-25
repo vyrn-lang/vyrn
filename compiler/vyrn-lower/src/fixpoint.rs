@@ -13,6 +13,27 @@ pub(crate) trait Lattice {
     fn join(&mut self, other: &Self) -> bool;
 }
 
+/// The strongly connected components of a call graph ([`components`]).
+pub(crate) struct Components {
+    /// The bodies, one component after another.
+    bodies: Vec<usize>,
+    /// Where each component ends in `bodies`.
+    ends: Vec<usize>,
+}
+
+impl Components {
+    /// Each component's bodies, sorted, after every component it reaches.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &[usize]> {
+        let starts = std::iter::once(0).chain(self.ends.iter().copied());
+        (starts.zip(&self.ends)).map(|(from, to)| &self.bodies[from..*to])
+    }
+
+    /// Whether a body of `comp` can call itself.
+    pub(crate) fn cyclic(comp: &[usize], callees: &[Vec<usize>]) -> bool {
+        comp.len() > 1 || callees[comp[0]].contains(&comp[0])
+    }
+}
+
 /// Solves every body's value to the least fixpoint of
 /// `values[i] = values[i] join (join of values[j] for j in callees[i])`.
 /// `values` and `callees` hold one entry per body; `callees[i]` lists by
@@ -28,12 +49,21 @@ pub(crate) trait Lattice {
 ///
 /// If `values` is shorter than `callees` or an index in `callees` is not a
 /// body.
-pub(crate) fn solve<L: Lattice>(mut values: Vec<L>, callees: &[Vec<usize>]) -> Vec<L> {
-    for comp in components(callees) {
-        let cyclic = comp.len() > 1 || callees[comp[0]].contains(&comp[0]);
+pub(crate) fn solve<L: Lattice>(values: Vec<L>, callees: &[Vec<usize>]) -> Vec<L> {
+    solve_over(&components(callees), values, callees)
+}
+
+/// [`solve`] over the components of `callees`, for a caller that holds them.
+pub(crate) fn solve_over<L: Lattice>(
+    components: &Components,
+    mut values: Vec<L>,
+    callees: &[Vec<usize>],
+) -> Vec<L> {
+    for comp in components.iter() {
+        let cyclic = Components::cyclic(comp, callees);
         loop {
             let mut changed = false;
-            for &i in &comp {
+            for &i in comp {
                 for &j in callees[i].iter().filter(|&&j| j != i) {
                     let (this, callee) = if i < j {
                         let (lo, hi) = values.split_at_mut(j);
@@ -93,21 +123,25 @@ pub(crate) fn descend<L: Sync, T: Send>(
 /// Returns the strongly connected components of `callees`, each sorted, a
 /// component after every component it reaches (Tarjan's algorithm, with an
 /// explicit stack so a deep call chain cannot overflow the native one).
-pub(crate) fn components(callees: &[Vec<usize>]) -> Vec<Vec<usize>> {
+pub(crate) fn components(callees: &[Vec<usize>]) -> Components {
     const UNSEEN: usize = usize::MAX;
     let n = callees.len();
     let mut index = vec![UNSEEN; n];
     let mut low = vec![0; n];
     let mut on_stack = vec![false; n];
     let mut stack: Vec<usize> = Vec::new();
-    let mut out: Vec<Vec<usize>> = Vec::new();
+    let mut out = Components {
+        bodies: Vec::with_capacity(n),
+        ends: Vec::with_capacity(n),
+    };
+    // (body, position of its next callee)
+    let mut work: Vec<(usize, usize)> = Vec::new();
     let mut next = 0;
     for root in 0..n {
         if index[root] != UNSEEN {
             continue;
         }
-        // (body, position of its next callee)
-        let mut work = vec![(root, 0)];
+        work.push((root, 0));
         index[root] = next;
         low[root] = next;
         next += 1;
@@ -136,12 +170,12 @@ pub(crate) fn components(callees: &[Vec<usize>]) -> Vec<Vec<usize>> {
             if low[v] == index[v] {
                 let at = (stack.iter().rposition(|&x| x == v))
                     .expect("a component's root stays on the stack until it is closed");
-                let mut comp = stack.split_off(at);
-                for &x in &comp {
+                stack[at..].sort_unstable();
+                for &x in &stack[at..] {
                     on_stack[x] = false;
                 }
-                comp.sort_unstable();
-                out.push(comp);
+                out.bodies.extend(stack.drain(at..));
+                out.ends.push(out.bodies.len());
             }
         }
     }
@@ -168,7 +202,7 @@ mod tests {
         // 0 -> 1 <-> 2 -> 3, and 4 alone
         let callees = vec![vec![1], vec![2], vec![1, 3], vec![], vec![]];
         assert_eq!(
-            components(&callees),
+            components(&callees).iter().collect::<Vec<_>>(),
             vec![vec![3], vec![1, 2], vec![0], vec![4]]
         );
     }
