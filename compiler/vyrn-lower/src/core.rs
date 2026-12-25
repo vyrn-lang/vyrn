@@ -6660,7 +6660,7 @@ impl<'a> Builder<'a> {
     /// call's target names is monomorphized away ([`Builder::targets_of`]).
     /// The body is its own frame ([`Builder::lambda_frame`]).
     fn lambda(&mut self, e: &'a Expr, out: &mut Vec<St>) -> Result<Val, Gap> {
-        let caps = self.captures(e);
+        let caps = self.kept_captures(e, out)?;
         let ty = self.ty_of(e).map_or(Type::Unit, Cow::into_owned);
         let t = self.name("@lambda", ty.clone(), self.owns(&ty), e.line());
         // Taken from the cell, so a nested or sibling lambda asks its own
@@ -6854,6 +6854,51 @@ impl<'a> Builder<'a> {
             .iter()
             .filter_map(|n| self.lookup(n).map(Val::Name))
             .collect()
+    }
+
+    /// The captures of a closure that is a value: [`Builder::captures`], but where
+    /// the body reads nothing of a captured record except fields that own no heap,
+    /// each such field, read here, takes the record's place. A closure keeps what it
+    /// captures, so it then keeps no copy of the rest, and no borrow of the record.
+    fn kept_captures(&mut self, e: &'a Expr, out: &mut Vec<St>) -> Result<Vec<Val>, Gap> {
+        let Expr::Lambda { params, body, .. } = e else {
+            return Ok(Vec::new());
+        };
+        let locals = params.iter().map(|p| p.name.clone()).collect();
+        let fields = field_reads(body, locals, &|root, x| {
+            (self.lookup(root)).is_some_and(|n| self.owns(&self.body.names[n.index()].ty))
+                && !self.forces(x)
+                && !self.calls_length(x)
+                && self.ty_of(x).is_ok_and(|t| !self.owns(&t))
+        });
+        let mut caps = Vec::new();
+        for v in self.captures(e) {
+            let source = match &v {
+                Val::Name(n) => self.body.names[n.index()].source.clone(),
+                Val::Lit(_) => String::new(),
+            };
+            let of: Vec<_> = fields.iter().filter(|(root, ..)| *root == source).collect();
+            if of.is_empty() {
+                caps.push(v);
+            }
+            for (_, path, x) in of {
+                let ty = self.ty_of(x)?.into_owned();
+                let place = self.place(x, out)?;
+                let t = self.temp(ty, x.line());
+                self.body.names[t.index()].source.clone_from(path);
+                out.push(St::Let(t, Rhs::Read(place)));
+                caps.push(Val::Name(t));
+            }
+        }
+        Ok(caps)
+    }
+
+    /// The capture that stands for the field `e` reads ([`Builder::kept_captures`]).
+    fn captured_field(&self, e: &Expr) -> Option<Name> {
+        let (root, path) = vyrn_frontend::ast::place_path(e)?;
+        (self.lookup(&root).is_none())
+            .then(|| self.lookup(&path))
+            .flatten()
     }
 
     /// [`NameInfo::closure_reads`] for one lambda literal.
@@ -7468,6 +7513,9 @@ impl<'a> Builder<'a> {
                 Ok(self.operated(Op::Bin(*op), vec![a, b], self.produced(e), *line, out))
             }
             Expr::Field { expr, field, .. } => {
+                if let Some(n) = self.captured_field(e) {
+                    return Ok(Rhs::Val(Val::Name(n)));
+                }
                 if let Some(inner) = self.deferred_of(e) {
                     return Ok(self.force(e, inner, out)?);
                 }
@@ -7972,7 +8020,7 @@ impl<'a> Builder<'a> {
                 Ok(Rhs::Val(Val::Name(res)))
             }
             Expr::Lambda { .. } => {
-                let caps = self.captures(e);
+                let caps = self.kept_captures(e, out)?;
                 // Waits for the name `bind` gives ([`Builder::pending_closure`]).
                 self.frame.pending_closure = self.closure_reads(e, &caps);
                 let key = self.lambda_frame(e, &caps)?;
@@ -8208,6 +8256,9 @@ impl<'a> Builder<'a> {
     /// A place, for a read or a store. A field chain over a name, an element
     /// of one, or a temporary the expression produced (an unnamed receiver).
     fn place(&mut self, e: &'a Expr, out: &mut Vec<St>) -> Result<Place, Gap> {
+        if let (Expr::Field { .. }, Some(n)) = (e, self.captured_field(e)) {
+            return Ok(Place::Name(n));
+        }
         match e {
             Expr::Var { name, .. } => match self.lookup(name) {
                 Some(n) => Ok(Place::Name(n)),
@@ -9101,6 +9152,62 @@ fn lambda_captures(
         LambdaBody::Block(b) => body_block(b, &mut locals, &mut v),
     }
     v.out
+}
+
+/// The fields a lambda body reads of the enclosing locals it reads in no other way:
+/// the local, the field's path and its first read, in first-seen order. `keeps` answers
+/// for a local and one read of a field of it whether the closure may hold that field.
+fn field_reads<'e>(
+    body: &'e LambdaBody,
+    locals: std::collections::HashSet<String>,
+    keeps: &dyn Fn(&str, &Expr) -> bool,
+) -> Vec<(String, String, &'e Expr)> {
+    struct Reads<'e, 'k> {
+        fields: Vec<(String, String, &'e Expr)>,
+        whole: std::collections::HashSet<String>,
+        keeps: &'k dyn Fn(&str, &Expr) -> bool,
+    }
+
+    impl<'e> BodyVisit<'e> for Reads<'e, '_> {
+        fn expr(&mut self, e: &'e Expr, locals: &std::collections::HashSet<String>) -> bool {
+            match e {
+                Expr::Field { .. } => {
+                    let Some((root, path)) = vyrn_frontend::ast::place_path(e) else {
+                        return true;
+                    };
+                    if locals.contains(&root) || !(self.keeps)(&root, e) {
+                        return true;
+                    }
+                    if !self.fields.iter().any(|(_, p, _)| *p == path) {
+                        self.fields.push((root, path, e));
+                    }
+                    return false;
+                }
+                Expr::Var { name, .. } if !locals.contains(place_base(name)) => {
+                    self.whole.insert(place_base(name).to_string());
+                }
+                Expr::Call { name, .. } if !locals.contains(name) => {
+                    self.whole.insert(name.clone());
+                }
+                _ => {}
+            }
+            true
+        }
+    }
+
+    let mut v = Reads {
+        fields: Vec::new(),
+        whole: std::collections::HashSet::new(),
+        keeps,
+    };
+    let mut locals = locals;
+    match body {
+        LambdaBody::Expr(e) => body_expr(e, &locals, &mut v),
+        LambdaBody::Block(b) => body_block(b, &mut locals, &mut v),
+    }
+    let whole = v.whole;
+    v.fields.retain(|(root, ..)| !whole.contains(root));
+    v.fields
 }
 
 /// Every `Var` node in a lambda's body, nested lambdas included, minus the

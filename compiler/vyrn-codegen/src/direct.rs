@@ -6579,13 +6579,15 @@ impl<'p> Fn_<'_, 'p> {
 
     /// The spellings of the lambda frame `key` names: its captures, which it borrows, and then
     /// its own parameters, each in the frame's order.
-    fn lambda_frame(&self, key: &str) -> Option<(Vec<String>, Vec<String>)> {
+    fn lambda_frame(&self, key: &str) -> Option<(Vec<(String, Type)>, Vec<String>)> {
         let body = self.cx.world.body_of(key)?;
         let (caps, params): (Vec<&NameInfo>, Vec<&NameInfo>) = (body.params.iter())
             .map(|n| &body.names[n.index()])
             .partition(|i| i.borrow_kind == Some(BorrowKind::Capture));
-        let spell = |v: Vec<&NameInfo>| v.iter().map(|i| i.source.clone()).collect();
-        Some((spell(caps), spell(params)))
+        Some((
+            (caps.iter().map(|i| (i.source.clone(), i.ty.clone()))).collect(),
+            params.iter().map(|i| i.source.clone()).collect(),
+        ))
     }
 
     /// Lifts the lambda literal at `line` that `key` names to a top-level function
@@ -6609,18 +6611,12 @@ impl<'p> Fn_<'_, 'p> {
         // The capture list is part of the lifted signature. A call row names its captures with
         // their types, because the frame lifts the literal before its first statement, where no
         // capture is in scope.
-        let (cap_names, mut cap_tys) = match caps {
-            Some(c) => (
-                c.iter().map(|(n, _)| n.clone()).collect(),
-                c.iter().map(|(_, t)| self.cx.sub(t).into_owned()).collect(),
-            ),
-            None => (own_caps, Vec::new()),
-        };
-        for cn in cap_names.iter().skip(cap_tys.len()) {
+        let mut cap_tys = Vec::new();
+        for (cn, t) in caps.unwrap_or(&own_caps) {
             // A captured `fn`-typed parameter lives in `fn_binds`, not a slot. It is captured
             // as a `fn` value, which the site builds with `fnval_binding` and the lifted
             // function calls through the dispatcher.
-            if let Some(bnd) = self.fn_binds.get(cn) {
+            if let (None, Some(bnd)) = (caps, self.fn_binds.get(cn)) {
                 let t = &bnd.target;
                 cap_tys.push(crate::normalize_fn_sig(
                     &Type::Fn(
@@ -6631,15 +6627,14 @@ impl<'p> Fn_<'_, 'p> {
                 ));
                 continue;
             }
-            let (_, t) = self.lookup(cn, line)?;
-            cap_tys.push(self.cx.sub(&t).into_owned());
+            cap_tys.push(self.cx.sub(t).into_owned());
         }
+        let cap_names = caps.unwrap_or(&own_caps).iter().map(|(n, _)| n);
+        let ncaps = cap_tys.len();
         let ret = expected_ret.clone();
         let mut sf = f_shell(line);
         sf.name = format!("{LAMBDA} {}", self.owner).into();
-        sf.params = cap_names
-            .iter()
-            .zip(&cap_tys)
+        sf.params = (cap_names.zip(&cap_tys))
             .chain(params.iter().zip(ptys))
             .map(|(n, t)| Param::synth(n, t.clone()))
             .collect();
@@ -6664,10 +6659,7 @@ impl<'p> Fn_<'_, 'p> {
             HashMap::new(),
             key.to_string(),
         )?;
-        Ok(FnTarget {
-            sig,
-            ncaps: cap_names.len(),
-        })
+        Ok(FnTarget { sig, ncaps })
     }
 
     /// Returns the tag of a stored function value, registering it once per signature and target.
@@ -16864,8 +16856,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
 
     /// The first name the statement `s` reads, which is the only one the
     /// operand stack can be carrying for it. None for an aggregate call, a
-    /// variant and a store into a place, whose destination goes on the stack
-    /// before their parts, for a quote, whose first push is a part's pointer
+    /// variant, a closure and a store into a place, whose destination goes on
+    /// the stack before their parts, for a quote, whose first push is a part's pointer
     /// or a hole's tag, and for a call through a stored value, whose value goes
     /// there first.
     fn core_first_read(&self, s: Option<&St>) -> Option<Name> {
@@ -16881,6 +16873,10 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 if self.core_ctor(rhs)
                     || self.core_agg_call(rhs)
                     || self.core_rebuild(rhs)
+                    || matches!(
+                        rhs,
+                        Rhs::Prim(Op::Closure(_), ..) | Rhs::Make(Ctor::Closure(_), _)
+                    )
                     || matches!(rhs, Rhs::Call { callee, kind, args, .. }
                         if self.core_removes( callee, *kind, args).is_some()
                             || callee == vyrn_frontend::ast::QUOTE) =>
