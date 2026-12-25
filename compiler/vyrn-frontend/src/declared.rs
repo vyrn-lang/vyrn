@@ -381,6 +381,7 @@ impl Owned {
             | Type::Float32
             | Type::Bool
             | Type::Unit
+            | Type::Literal(_)
             | Type::Union(_)
             | Type::Logger
             | Type::Never
@@ -770,6 +771,7 @@ mod tests {
             "Tree".to_string(),
             TypeDecl {
                 proved: false,
+                written: None,
                 name: "Tree".to_string(),
                 base: Type::Enum(vec![
                     EnumVariant {

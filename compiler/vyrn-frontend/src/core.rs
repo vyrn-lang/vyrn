@@ -4,6 +4,7 @@
 
 use crate::ast::{BinOp, Capability, FnId, NodeId, Type, UnOp};
 use crate::own::{DropKind, EdgeRow, Exit, Linear};
+use crate::rules::Rule;
 
 pub mod check;
 
@@ -79,6 +80,9 @@ pub struct NameInfo {
     /// argument's node, the key of the plan's `arg_drops` row. The release is
     /// the `St::Drop` the binding after the call queues.
     pub arg_drop: Option<NodeId>,
+    /// What the value was read out of, where the binding is a read of a place
+    /// or of a name.
+    pub read_from: ReadFrom,
     /// The holes the plan's release walk skips for this binding, spelled
     /// `.f.g`. A `Drop` of the name walks around exactly these; a placed row
     /// may carry its own.
@@ -215,6 +219,18 @@ pub enum NotOwned {
     Borrow(String),
 }
 
+/// What a name's value was read out of ([`NameInfo::read_from`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ReadFrom {
+    /// No binding says: a parameter, a binder, or a value a call or a join
+    /// handed over.
+    #[default]
+    Unstated,
+    /// Module state.
+    Module,
+    Name(Name),
+}
+
 /// A borrow the surface named, rather than one the kernel reads out of a
 /// place (`movecheck::Borrow`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -263,23 +279,23 @@ impl BorrowKind {
     /// The named ways out. `path` is what was read out of the binding, and
     /// `copies` says whether its value has a `.copy()` to offer. A capture
     /// has none: the checker answers that shape at the capture.
-    pub fn fixes(&self, path: &str, copies: bool) -> Vec<String> {
+    pub fn fixes(&self, path: &str, copies: bool) -> Vec<Rule> {
         use crate::rules::rule;
-        let copy = || copies.then(|| rule!(CopyBoth, path).render());
+        let copy = || copies.then(|| rule!(CopyBoth, path));
         let fixes = match self {
             // A `fn` type reads every argument, so the function that takes
             // ownership must be a named one, called directly.
             BorrowKind::Param {
                 of, lambda: true, ..
             } => {
-                vec![copy(), Some(rule!(ConsumeNamedFn, of).render())]
+                vec![copy(), Some(rule!(ConsumeNamedFn, of))]
             }
-            BorrowKind::Param { of, .. } => vec![Some(rule!(ConsumeParam, of).render()), copy()],
+            BorrowKind::Param { of, .. } => vec![Some(rule!(ConsumeParam, of)), copy()],
             BorrowKind::Capture => Vec::new(),
             // `for .. in consume` helps only when the whole element is handed
             // on; a field of one is a partial move, so a path gets the copy.
             BorrowKind::LoopVar { of } if crate::ast::root_of(path) == path => {
-                vec![Some(rule!(ForInConsume, path, of).render()), copy()]
+                vec![Some(rule!(ForInConsume, path, of)), copy()]
             }
             BorrowKind::LoopVar { .. } | BorrowKind::Place => vec![copy()],
         };
@@ -761,7 +777,8 @@ pub enum St {
     },
     Return {
         value: Option<Val>,
-        /// The `return` statement, or the `?` expression when `is_try`.
+        /// The exit its releases are keyed by: the `return` statement, the value of the
+        /// arm the lowering ended with one, or the `?` expression when `is_try`.
         site: NodeId,
         is_try: bool,
         line: usize,
@@ -1234,14 +1251,21 @@ impl<'a> Iterator for Rows<'a> {
     }
 }
 
-/// A sentence a pass refuses a construct with, at the construct's line and the
+/// A rule a pass refuses a construct with, at the construct's line and the
 /// 1-based column of the name it spells, else of where it starts: 0 where
 /// neither is on that line.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct Said {
     pub line: usize,
     col: usize,
-    pub text: String,
+    pub rule: Rule,
+}
+
+/// Equal where they print the same sentence at the same place.
+impl PartialEq for Said {
+    fn eq(&self, o: &Said) -> bool {
+        (self.line, self.col) == (o.line, o.col) && self.rule.render() == o.rule.render()
+    }
 }
 
 impl Said {
@@ -1249,10 +1273,10 @@ impl Said {
         self.col
     }
 
-    /// `text` at `line`, on the name `e` spells when `e` starts on that line,
+    /// `rule` at `line`, on the name `e` spells when `e` starts on that line,
     /// else where `e` starts when that is on `line`. A callee with no spelling
     /// of its own (`@at`, whose column is its `]`) spells none.
-    pub fn of(line: usize, e: &crate::ast::Expr, text: String) -> Said {
+    pub fn of(line: usize, e: &crate::ast::Expr, rule: Rule) -> Said {
         let unspelled =
             matches!(e, crate::ast::Expr::Call { name, .. } if name == crate::project::AT);
         let col = match e.start() {
@@ -1260,18 +1284,18 @@ impl Said {
             (l, col) if l == line => col,
             _ => 0,
         };
-        Said { line, col, text }
+        Said { line, col, rule }
     }
 
-    /// `text` at `line` on the name spelled at 1-based column `col`, as a
+    /// `rule` at `line` on the name spelled at 1-based column `col`, as a
     /// binder or an assignment records it; 0 is the whole line.
-    pub fn at(line: usize, col: usize, text: String) -> Said {
-        Said { line, col, text }
+    pub fn at(line: usize, col: usize, rule: Rule) -> Said {
+        Said { line, col, rule }
     }
 
-    /// `text` about the whole of `line`: a construct that spells no name.
-    pub fn line(line: usize, text: String) -> Said {
-        Said { line, col: 0, text }
+    /// `rule` about the whole of `line`: a construct that spells no name.
+    pub fn line(line: usize, rule: Rule) -> Said {
+        Said { line, col: 0, rule }
     }
 }
 
@@ -1333,7 +1357,8 @@ pub enum Step {
 /// fact is its terms up to and including a [`HeadTerm::Ge`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum HeadTerm {
-    /// The factor times the integer name's value.
+    /// The factor times the integer name's value, or times each element of
+    /// the integer array the name holds.
     Val(i64, Name),
     /// The factor times the array or String name's length.
     Len(i64, Name),
@@ -1388,6 +1413,11 @@ pub struct Body {
     /// body calls that states one, by its id: `vyrn_lower::vcgen` assumes
     /// them over a call's arguments and result.
     pub called: Vec<(crate::ast::FnId, Vec<check::Bounded>)>,
+    /// The result clause of each declared function the body calls, by its id
+    /// and the call's type arguments, but one whose bound they do not meet:
+    /// `vyrn_lower::vcgen` assumes its comparisons and products after the
+    /// call. Empty where nothing asks `vcgen` for a proof of the body.
+    pub ensured: Vec<Ensured>,
     /// The implications of the result's `where` clause, `P ==> Q` of opaque
     /// atoms, and the function each atom's call names, with its type
     /// parameters' names: `vyrn_lower::vcgen` proves them where a body has a
@@ -1461,6 +1491,15 @@ pub struct Body {
     /// like [`Body::ends`], which does not hold it: its copy also deletes the
     /// keyword.
     pub consumed: std::collections::HashMap<(NodeId, Name), Spelled>,
+}
+
+/// The result clause of a declared function at the type arguments of a call
+/// ([`Body::ensured`]).
+#[derive(Debug, Clone)]
+pub struct Ensured {
+    pub id: crate::ast::FnId,
+    pub solved: Vec<(String, crate::ast::Bound)>,
+    pub clause: check::Ensures,
 }
 
 /// The shape of a candidate construct, which `vyrn_lower::core::last_owner` asks.

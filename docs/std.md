@@ -55,15 +55,13 @@ The compiler injects these declarations into every program, so a file names them
 |---|---|
 | `Option<T>`, `Result<T, E>` | Absence and failure. |
 | `Issue = { key, path, message }`, `Validation<T> = Valid(T) \| Invalid(Array<Issue>)` | Every problem at once, each with a translation key and a field path. |
-| `LoadResult<T> = Missing \| Corrupt(Array<Issue>) \| Loaded(T)` | The result of `load`. |
 | `Value`, `Template` | Tagged-template holes and `template"..."`. |
 | `Schema` | What `schemaOf<T>()` answers. |
 | `ModuleInterface`, `FnInfo`, `ParamInfo`, `TypeInfo`, `Origin`, `TypeNode`, `TypeMember` | What `moduleInterface(path)` answers in a generator. `TypeInfo.shape` is the declaration as a tree of nodes. |
 | `VyrnNode` | What `vyrnModule(src)` and `vyrnType(src)` answer in a generator: a grammar rule, its byte range and its kids. Only generation names one, and it has no declaration, as `Token` has none. |
 | `ModuleCode`, `FnCode`, `ParamCode`, `TypeCode` | What `moduleCode(path)` answers in a generator: the `ModuleInterface`, with each parameter type, return type (`None` for `Unit`), type declaration and shape node paired with itself as `Code`; `TypeCode.nodes[i]` is `info.shape[i]` as a `TypeArgNode`. |
-| `TypeArg`, `TypeArgNode` | What `toJson`'s and `fromJson`'s generators receive: the checked types its call sites need, as one graph of nodes, each a `TypeNode` paired with its type as `Code`. |
+| `TypeArg`, `TypeArgNode` | What `toJson`'s and `fromJson`'s generators receive: the checked types its call sites need, as one graph of nodes, each a `TypeNode` paired with its type as `Code`, and an enum's node with the constructor of each variant (`ctors`). |
 | `ContractInfo`, `MemberInfo` | What `contractOf(Name)` answers in a generator. |
-| `Request`, `Response` | The HTTP surface `vyrn serve` and `std/ui` use. Request header names are lowercase; `Response.headers` holds every header but `Vary`, which has its own field. |
 
 ## Modules
 
@@ -119,7 +117,7 @@ The compiler injects these declarations into every program, so a file names them
 | `std/json5` | `parseJson5` into the same tree. There is no JSON5 writer. |
 | `std/jsondec` | The untyped half of `fromJson`, and the tree accessors (`fieldsOf`, `fieldAt`, `itemsOf`) for a parsed `Json`. The compiler generates the typed half per target type; it reads the document once and builds no `Json` tree. |
 | `std/von` | VON, Vyrn's literal grammar as a file format: `parseVon` (a `gen fn`, so a config error is a build error), `toVon`, `emitVon`, `jsonToVon`. |
-| `std/storage` | `writeAtomic(path, content)`: a temp file renamed over the target, so a crash leaves the old file or the new one. The builtins `save`, `load` and `loadOr` expand to it with `toJson` and `fromJson`. |
+| `std/storage` | `writeAtomic(path, content)`: a temp file renamed over the target, so a crash leaves the old file or the new one. `loadFile(path, decode)` answers `LoadResult<T> = Missing \| Corrupt(Array<Issue>) \| Loaded(T)`, and `loadFileOr(path, decode, other)` the value or `other`. |
 
 ### Programs
 
@@ -130,7 +128,12 @@ The compiler injects these declarations into every program, so a file names them
 | `std/bench` | The harness `vyrn bench` links; no program imports it. |
 | `std/assert` | `panic(msg)`, and `assert(c)` and `assertEq(a, b)`, legal only in a `test` block. Each check fails the test with `assertion failed at line N`, the line of its call; `assertEq` adds both sides as `toString` renders them. |
 | `std/io` | `print(x)`: `x` and a newline on standard output. |
-| `std/fs` | `readFile`, `readFileBytes`, `writeFile`, `writeFileBytes`, `renameFile`, `fsyncFile`, `listDir` and `listDirKinds`: a file read or written whole, a rename, a flush and a directory listing, each answering a `Result` whose error says why. A generator reads through the loader's resolver, limited to the paths its caller passed. |
+| `std/env` | `env(name)`, an environment variable's value or `None`. It needs the `env` capability, which a page's artifact lacks. |
+| `std/fs` | `readFile`, `readFileBytes`, `writeFile`, `writeFileBytes`, `appendFile`, `appendFileBytes`, `copyFile`, `renameFile`, `removeFile` and `fsyncFile` for files, `createDir`, `removeDir`, `listDir` and `listDirKinds` for directories, and `fileInfo` and `exists` for either. Each but `exists` answers a `Result` whose error names the path. A generator reads through the loader's resolver, limited to the paths its caller passed. |
+| `std/message` | `Request` and `Response`, what `vyrn serve` hands `handle` and `fetch` answers. `Response.text(code, contentType, body)` and `Response.bytes(..)` make one, `with(name, value)` adds a header line, `set(name, value)` replaces it, `header(name)` reads it and `bodyText()` reads the body as text. A content type and a header's value are a `HeaderValue`, which refuses a line's end, so neither adds a header of its own. The server alone writes the lines that frame a message, `Content-Length`, `Transfer-Encoding` and `Connection`: it leaves a handler's out. |
+| `std/cookies` | `cookies(req)`, the cookies a request sends, and `cookie(name, value)`, a cookie whose `line()` is a `Set-Cookie` value: closed to scripts and to other sites unless a field says otherwise. |
+| `std/answer` | `serveStream(s)` answers the running request with a stream of text; `std/live`'s `sse` and `ws` call it. |
+| `std/serve` | `serve(handler, at)` answers HTTP/1.1 and WebSocket connections with `handler`, a `fn(Request) -> Response`, and returns only when it cannot listen; `serveArgs(handler)` reads `--port` and `--host`. A trap in one request answers 500 and the server runs on. `std/http1` holds the wire format. |
 | `std/fetch` | `fetch(req)` sends a `FetchRequest` and waits for the `Response` or a `FetchError`; `fetchText(url)` is the body of a `GET`. A cancelled fetch is aborted on the host. HTTP/1.1, no redirect followed. |
 | `std/task` | `sleep(ms)` waits `ms` milliseconds while the host runs other tasks. A function that calls it waits, and each call is marked `await` (language.md, Waiting). `join(t)` waits for a task `fork` started and `cancel(t)` ends it; `both`, `race`, `timeout`, `joinAll` and `Group` wait for several tasks at once (language.md, Tasks and Running calls at once). |
 | `std/par` | `parMap`, `parFilter`, `parRuns`, `parReduce` and `par` run functions on CPU threads with the results of a sequential run (language.md, Running on several threads). |
@@ -142,13 +145,16 @@ Each of these is a library of `gen fn`s. The compiler knows none of their domain
 | Module | Provides |
 |---|---|
 | `std/html` | The view tree (`el`, `text`, `cls`, `attr`, `on`, `keyed`, `withAttr`, `empty`), `toHtmlString`, `document`, and `diff`, which yields the `PatchOp` list `web/vyrn-dom.js` applies. Text is escaped; a bad tag or attribute name is refused. |
-| `std/vyx` | `components(dir)` compiles `.vyx` single-file components (a `<script>` of Vyrn, a `<template>` and a scoped `<style>`) into view functions, and `vyxCss()` into their scoped rules. `std/vyx.syntax` states the format and `std/vyx.errors` its sentences. `vyxParseTemplate` gives a generator the parsed `<template>`. |
+| `std/vyx` | `components(dir)` compiles `.vyx` single-file components (a `<script>` of Vyrn, a `<template>` and a scoped `<style>`) into view functions, and `vyxCss()` into their scoped rules. `componentsWith(dir, kit)` lets them call the components of a second folder, whose `theme.json` checks the classes of both. `std/vyx.syntax` states the format and `std/vyx.errors` its sentences. `vyxParseTemplate` gives a generator the parsed `<template>`. |
+| `std/attr` | `AttrText`, what a bound `.vyx` attribute may hold (`None` leaves the attribute out), and `adorn`, which puts a caller's attributes on a component's root. |
+| `std/components` | Headless components for `componentsWith(dir, "std/components")`: `Tabs`, `TabPane`, `Collapsible`, `CodeBlock`, `CopyButton`, `Breadcrumb`, `NavTree`, `NavLabel`, `Pager`, `Toc`, `Menu`, `MenuItem`, `Dialog`, `DialogButton`, `RadioGroup` and `ThemeButton`, with the records they take. They work without a script; `web/vyrn-ui.js` adds arrow keys, copying, the current section and the theme choice. |
 | `std/ui` | `pages(dir)` turns a routes directory into `route(req) -> Response` with a typed URL helper per route, and serves its `.vyx` modules' scoped rules at `/vyx.css`. A page module exports what the `Page` contract allows: `head`, `data` (`Query` or `Lazy`), `Params`. |
 | `std/tw` | `tw("theme.json")` generates the utility stylesheet and the `Tw` class type, so a misspelled class is a compile error. |
 | `std/icons` | `icons(collection, names)` generates one function per glyph from an Iconify collection pinned in the lock. A misspelled glyph fails the build with the nearest name. |
 | `std/i18n` | `i18n(dir)` reads every `<locale>.json`, checks that the locales agree, compiles each message, Unicode MessageFormat 2 read by `std/i18n.syntax`, to a function, and exports `Locale`, `TransKey` (a finite string type) and `t`. |
 | `std/rpc` | Typed RPC from a module of procedures: `rpc(dir)`, `client(dir)`, `clientInProcess(dir)`, and the single-module forms `rpcServer`, `rpcClient`, `rpcInProcess`. A rejection carries its `Issue`s. |
-| `std/http` | Hand-written REST routes over the same procedures: `http(module)`, `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, server-sent events (`sse`) and WebSockets (`ws`). |
+| `std/http` | Hand-written REST routes over the same procedures: `http(module)`, `GET`, `POST`, `PUT`, `PATCH`, `DELETE`. |
+| `std/live` | Streams mounted beside those routes: server-sent events (`sse`) and WebSockets (`ws`). A module of its own, so a program with routes alone loads no run queue. |
 | `std/connect` | `connectServer` and `connectClient`: Connect's unary JSON protocol over HTTP/1. |
 | `std/openapi` | `openapi(contract)`: an OpenAPI 3.1 document of the procedures. |
 | `std/graphql` | `sdl(contract)` writes the SDL; `graphqlServer` executes queries against the procedures. A query is read by `std/graphql.syntax`, at run time, and refused with its sentence from `std/graphql.errors`. |
@@ -163,7 +169,11 @@ Each of these is a library of `gen fn`s. The compiler knows none of their domain
 | `std/grammar` | The language of a `.syntax` file, `std/syntax.syntax`, which the editor reads grammar files through; it exports to its companion how a grammar names its rules, and the companion gives a grammar file its refusals, rule definition, hover and completion. |
 | `std/syntax` | `syntax(path)`: the generator import that writes a parser from a `.syntax` grammar, with its `Row` enum and a typed tree, and `SyntaxError<R>`, what the parser refuses with. `syntaxReport(path)` writes, from the same grammar, a `gen fn report<Start>(path)` per start rule that reports each refusal of a file in the sentences of `<stem>.errors/en.json` beside the grammar. |
 | `std/syntaxreport` | `syntaxSentence(row, catalogue)`: the sentence of a refusal's row in a grammar's catalogue, which the modules `syntaxReport` writes call; `SyntaxRow` and `SyntaxHole`, a row as text. |
+| `std/embed` | `embedFile(path)`: a file's text as a constant, `embedded()`, read while the program compiles. |
+| `std/htmlspec` | `htmlSpec()`: HTML's elements, attributes and content models, typed from the data file `std/htmlspec.json`. |
 | `std/hints` | Per-project rule levels and per-line waivers for checking libraries. |
-| `std/vyx-hints` | Accessibility, security and performance rules for `.vyx` files, reported through `std/hints`. |
+| `std/vyx-hints` | Accessibility, security and performance rules for `.vyx` files, reported through `std/hints`. `vyxHintsWith(dir, kit)` follows calls into a shared folder. |
+| `std/theme` | `theme("./ui.json")`: a type per axis of a design system, such as `Color`, and its stylesheet, from one data file. A colour pair the file calls readable is held to its contrast in both schemes. |
+| `std/uikit` | Styled components for `componentsWith(dir, "std/uikit")`: `Button`, `Badge`, `Alert`, `Card`, `Input`, `Textarea`, `Select`, `Checkbox`, `Avatar`, `Kbd`, `Progress`, `Skeleton`, `Table`, `Empty`, over the theme `std/uikit/ui.json`. A project with its own colours copies the folder and edits that file. |
 | `std/imports` | `importBlock`: the `import` lines of a generated module, one per module that declares a type it uses. |
 | `std/symbolmap` | The symbol map a generated module exports: each symbol's source declaration, as JSON for tools. |

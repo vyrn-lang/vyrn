@@ -335,10 +335,10 @@ pub const CONTEXTUAL: &[&str] = &[
     "logging",
     "extern",
     "intrinsic",
+    "theorem",
     "gen",
     "test",
     "bench",
-    "theorem",
     "contract",
     "to",
     "as",
@@ -386,6 +386,7 @@ pub const CONTEXTUAL: &[&str] = &[
     "stop",
     "finish",
     "apart",
+    "operator",
     "min",
     "max",
     "Stream",
@@ -453,6 +454,12 @@ pub(super) trait Hooks {
         Ok(())
     }
     fn splice(&mut self, start: usize, end: usize) -> Result<(), Box<Diagnostic>> {
+        Ok(())
+    }
+    fn digits(&mut self, start: usize, end: usize) -> Result<(), Box<Diagnostic>> {
+        Ok(())
+    }
+    fn radix(&mut self, start: usize, end: usize) -> Result<(), Box<Diagnostic>> {
         Ok(())
     }
     fn number(&mut self, start: usize, end: usize) -> Result<(), Box<Diagnostic>> {
@@ -708,15 +715,67 @@ impl<'s, H: Hooks> Scanner<'s, H> {
         Ok(true)
     }
 
+    fn digits(&mut self) -> Result<bool, Box<Diagnostic>> {
+        let start = self.pos;
+        let hit = {
+            let p0 = self.pos;
+            ((self.eat_one(|c| c.is_ascii_digit()) && { self.eat_while(|c| c.is_ascii_digit()); true }) && { loop { let p = self.pos; if !{
+                let p0 = self.pos;
+                (self.eat_byte(b'_') && (self.eat_one(|c| c.is_ascii_digit()) && { self.eat_while(|c| c.is_ascii_digit()); true }))
+                || { self.pos = p0; false }
+            } || self.pos == p { break; } } true })
+            || { self.pos = p0; false }
+        };
+        if !hit {
+            return Ok(false);
+        }
+        self.hooks.digits(start, self.pos)?;
+        Ok(true)
+    }
+
+    fn radix(&mut self) -> Result<bool, Box<Diagnostic>> {
+        let start = self.pos;
+        let hit = (matches!(self.peek_byte(), Some(b'0')) && {
+                let p0 = self.pos;
+                (self.eat_lit(b"0x") && (self.eat_one(|c| c.is_ascii_hexdigit()) && { self.eat_while(|c| c.is_ascii_hexdigit()); true }) && { loop { let p = self.pos; if !{
+                    let p0 = self.pos;
+                    (self.eat_byte(b'_') && (self.eat_one(|c| c.is_ascii_hexdigit()) && { self.eat_while(|c| c.is_ascii_hexdigit()); true }))
+                    || { self.pos = p0; false }
+                } || self.pos == p { break; } } true })
+                || { self.pos = p0; false }
+            })
+            || (matches!(self.peek_byte(), Some(b'0')) && {
+                let p0 = self.pos;
+                (self.eat_lit(b"0b") && (self.eat_one(|c| matches!(c, '0' | '1')) && { self.eat_while(|c| matches!(c, '0' | '1')); true }) && { loop { let p = self.pos; if !{
+                    let p0 = self.pos;
+                    (self.eat_byte(b'_') && (self.eat_one(|c| matches!(c, '0' | '1')) && { self.eat_while(|c| matches!(c, '0' | '1')); true }))
+                    || { self.pos = p0; false }
+                } || self.pos == p { break; } } true })
+                || { self.pos = p0; false }
+            });
+        if !hit {
+            return Ok(false);
+        }
+        self.hooks.radix(start, self.pos)?;
+        Ok(true)
+    }
+
     fn number(&mut self) -> Result<bool, Box<Diagnostic>> {
         let start = self.pos;
         let hit = {
             let p0 = self.pos;
-            ((self.eat_one(|c| c.is_ascii_digit()) && { self.eat_while(|c| c.is_ascii_digit()); true }) && { let _ = {
-                let p0 = self.pos;
-                (self.eat_byte(b'.') && (self.eat_one(|c| c.is_ascii_digit()) && { self.eat_while(|c| c.is_ascii_digit()); true }))
-                || { self.pos = p0; false }
-            }; true })
+            ({ let q = self.pos; (
+                (matches!(self.peek_byte(), Some(b'0')) && self.radix()?)
+                || (matches!(self.peek_byte(), Some(b'0'..=b'9')) && {
+                    let p0 = self.pos;
+                    (self.digits()? && { let _ = {
+                        let p0 = self.pos;
+                        (self.eat_byte(b'.') && self.digits()?)
+                        || { self.pos = p0; false }
+                    }; true })
+                    || { self.pos = p0; false }
+                })
+            ) && { if !(!{ let p = self.pos; let m = self.eat_one(|c| c.is_alphanumeric() || c == '_'); self.pos = p; m }) { { let rule = rule!(NumberTail); return Err(self.hooks.refuse(q, rule)); } } true } })
             || { self.pos = p0; false }
         };
         if !hit {

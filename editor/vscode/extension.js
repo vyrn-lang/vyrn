@@ -8,11 +8,31 @@
 // binary and shuttles JSON-RPC over stdio. The server does ALL the work
 // (diagnostics); this file just launches it.
 
+const os = require("os");
 const path = require("path");
 const fs = require("fs");
 
 // The language ids this extension contributes.
 const OWN_LANGUAGES = new Set(["vyrn", "vyx", "von", "syntax", "vyrn-dsl"]);
+
+// The profile commands: the verb that runs the program, the flag that measures it, and the
+// format VS Code's own profile viewer opens as a table and a flame graph.
+const PROFILES = {
+  "vyrn.profile": { title: "◷ Profile", verb: "run", flag: "--profile=time", format: "cpuprofile" },
+  "vyrn.profileMemory": { title: "◷ Memory", verb: "run", flag: "--profile", format: "heapprofile" },
+  "vyrn.profileTests": {
+    title: "◷ Profile tests",
+    verb: "test",
+    flag: "--profile=time",
+    format: "cpuprofile",
+  },
+  "vyrn.profileTestsMemory": {
+    title: "◷ Test memory",
+    verb: "test",
+    flag: "--profile",
+    format: "heapprofile",
+  },
+};
 
 /** @param {import("vscode").ExtensionContext} context */
 function activate(context) {
@@ -209,18 +229,12 @@ function registerRun(context, vsc, lspState) {
             arguments: [document.uri],
           })
         );
-        // Beside it, not instead of it. `vyrn run --profile` runs the program
-        // under the interpreter and prints a flat table of where the time went.
-        // It is one click from the same place Run is
-        // because the question "why is this slow" arrives while you are looking
-        // at the code, and a reader who has to remember a flag asks it less.
-        lenses.push(
-          new vsc.CodeLens(range, {
-            title: "◷ Profile",
-            command: "vyrn.profile",
-            arguments: [document.uri],
-          })
-        );
+        // Beside it: "why is this slow" arrives while the reader looks at the code.
+        for (const [command, p] of Object.entries(PROFILES).filter(([, p]) => p.verb === "run")) {
+          lenses.push(
+            new vsc.CodeLens(range, { title: p.title, command, arguments: [document.uri] })
+          );
+        }
         // A zero-width match can't happen here (the pattern consumes `fn main(`),
         // but guard against an accidental infinite loop regardless.
         if (mainRe.lastIndex === m.index) mainRe.lastIndex++;
@@ -244,15 +258,12 @@ function registerRun(context, vsc, lspState) {
               arguments: [document.uri],
             })
           );
-          // A suite is where a slow test hides, so the profile of a whole run is
-          // more often the useful one than the profile of a single test.
-          lenses.push(
-            new vsc.CodeLens(range, {
-              title: "◷ Profile tests",
-              command: "vyrn.profileTests",
-              arguments: [document.uri],
-            })
-          );
+          // A suite is where a slow test hides, so the lenses profile the whole run.
+          for (const [command, p] of Object.entries(PROFILES).filter(([, p]) => p.verb === "test")) {
+            lenses.push(
+              new vsc.CodeLens(range, { title: p.title, command, arguments: [document.uri] })
+            );
+          }
           first = false;
         }
         lenses.push(
@@ -302,12 +313,15 @@ function registerRun(context, vsc, lspState) {
       // the generator baked in, so the server answers it (`vyrn/routeLenses`,
       // `vyrn/costLenses`).
       //
-      // No command: a POST endpoint is not something a click can usefully open,
+      // How the check left each theorem (`vyrn/theoremLenses`), from the run that made
+      // the diagnostics.
+      //
+      // No command on a route: a POST endpoint is not something a click can usefully open,
       // and the lens exists to make a derived fact visible rather than to do
       // anything. `command: ""` is VS Code's own spelling for a lens that is
       // text.
       if (lspState.client) {
-        for (const method of ["vyrn/routeLenses", "vyrn/costLenses"]) {
+        for (const method of ["vyrn/routeLenses", "vyrn/costLenses", "vyrn/theoremLenses"]) {
           let answered = [];
           try {
             answered = await lspState.client.sendRequest(method, {
@@ -318,9 +332,11 @@ function registerRun(context, vsc, lspState) {
           }
           for (const r of answered || []) {
             const pos = new vsc.Position(r.line, 0);
-            lenses.push(
-              new vsc.CodeLens(new vsc.Range(pos, pos), { title: r.title, command: "" })
-            );
+            // A theorem's lens, the one with a name, prints the axioms it rests on.
+            const command = r.name
+              ? { command: "vyrn.axioms", arguments: [document.uri, r.name] }
+              : { command: "" };
+            lenses.push(new vsc.CodeLens(new vsc.Range(pos, pos), { title: r.title, ...command }));
           }
         }
       }
@@ -381,25 +397,17 @@ function registerRun(context, vsc, lspState) {
     vsc.commands.registerCommand("vyrn.bench", (uri, name) =>
       runVyrn(vsc, uri, (file) => ["bench", file, "--name", unescapeTestName(name)])
     ),
-    // The profiler. `--profile` is a flag on the ordinary verbs rather
-    // than a verb of its own, so these are `run`/`test` with one more argument
-    // and nothing else changes — same terminal, same working directory, same
-    // output plus a table on stderr.
-    //
-    // BEFORE THE FILE, and that is not a style choice. Everything past the file
-    // in `vyrn run` is the PROGRAM's own `args()`, so
-    // `vyrn run app.vyrn --profile` hands the flag to `app.vyrn` and prints no
-    // table — correct, and silent. Written that way here it looked like the
-    // profiler was broken.
-    vsc.commands.registerCommand("vyrn.profile", (uri) =>
-      runVyrn(vsc, uri, (file) => ["run", "--profile", file])
-    ),
-    vsc.commands.registerCommand("vyrn.profileTests", (uri) =>
-      runVyrn(vsc, uri, (file) => ["test", "--profile", file])
+    ...Object.entries(PROFILES).map(([command, p]) =>
+      vsc.commands.registerCommand(command, (uri) => runProfile(vsc, uri, p))
     ),
     vsc.commands.registerCommand("vyrn.whyCost", (uri) =>
       runVyrn(vsc, uri, (file) => ["why", "--cost", file])
     ),
+    // The axioms a theorem rests on. Its lens names it; the palette asks.
+    vsc.commands.registerCommand("vyrn.axioms", async (uri, name) => {
+      const of = name || (await vsc.window.showInputBox({ prompt: "Theorem name" }));
+      if (of) runVyrn(vsc, uri, (file) => ["why", "--axioms", of, file]);
+    }),
     // "▶ Run dev server": `vyrn dev` is manifest-driven (it reads the
     // project's `server`/`client` keys), so this runs it in the manifest
     // directory, in a dedicated restartable terminal.
@@ -571,6 +579,67 @@ function runVyrn(vsc, uri, buildArgs) {
   }
   terminal.show(true);
   terminal.sendText(command);
+}
+
+/**
+ * Run `file` under the profiler in a terminal, then open the run in VS Code's profile viewer.
+ *
+ * @param {typeof import("vscode")} vsc
+ * @param {import("vscode").Uri | undefined} uri
+ * @param {{ title: string, verb: string, flag: string, format: string }} profile
+ */
+async function runProfile(vsc, uri, profile) {
+  const target = uri || (vsc.window.activeTextEditor && vsc.window.activeTextEditor.document.uri);
+  if (!target || target.scheme !== "file") {
+    vsc.window.showWarningMessage("Vyrn: no file to profile.");
+    return;
+  }
+  const file = target.fsPath;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vyrn-profile-"));
+  const out = path.join(dir, `${path.basename(file, path.extname(file))}.${profile.format}`);
+  for (const { args, mayFail } of profileSteps(file, out, profile)) {
+    const code = await runTask(vsc, "vyrn profile", resolveVyrnCommand(vsc, file, args));
+    if (code === undefined || (code !== 0 && !mayFail)) return;
+  }
+  await vsc.commands.executeCommand("vscode.open", vsc.Uri.file(out));
+}
+
+/**
+ * The commands of a profile: check `file`, measure it, write the run to `out`. The check is
+ * there because the measured command's exit code is the program's own, or a failed test's, and
+ * those runs were still measured; without it a compile error would open the run before. The
+ * flag comes before the file: in `vyrn run`, everything after the file is the program's own.
+ */
+function profileSteps(file, out, { verb, flag }) {
+  return [
+    { args: ["check", file] },
+    { args: [verb, flag, file], mayFail: true },
+    { args: ["profile", file, "-o", out] },
+  ];
+}
+
+/** Run a shell command as a task in one shared terminal; its exit code, if it has one. */
+async function runTask(vsc, name, command) {
+  const task = new vsc.Task(
+    { type: "vyrn", task: name },
+    vsc.TaskScope.Workspace,
+    name,
+    "vyrn",
+    new vsc.ShellExecution(command)
+  );
+  task.presentationOptions = { panel: vsc.TaskPanelKind.Shared, showReuseMessage: false };
+  let ended;
+  const code = new Promise((resolve) => {
+    ended = vsc.tasks.onDidEndTaskProcess((e) => {
+      if (e.execution === run) resolve(e.exitCode);
+    });
+  });
+  const run = await vsc.tasks.executeTask(task);
+  try {
+    return await code;
+  } finally {
+    ended.dispose();
+  }
 }
 
 /**
@@ -809,4 +878,6 @@ module.exports = {
   beside,
   languageAssociations,
   goalsHtml,
+  PROFILES,
+  profileSteps,
 };

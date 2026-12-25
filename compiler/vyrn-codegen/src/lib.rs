@@ -4,6 +4,7 @@
 //! a gate reads. Layout is [`vyrn_frontend::layout`]'s.
 
 pub mod direct;
+pub mod paths;
 pub mod spirv;
 pub mod toolchain;
 pub mod wasm;
@@ -229,6 +230,10 @@ pub const WASI_IMPORTS: &[(&str, &[wasm::ValType], &[wasm::ValType])] = {
             &[I32],
         ),
         ("path_rename", &[I32, I32, I32, I32, I32, I32], &[I32]),
+        ("path_create_directory", &[I32, I32, I32], &[I32]),
+        ("path_remove_directory", &[I32, I32, I32], &[I32]),
+        ("path_unlink_file", &[I32, I32, I32], &[I32]),
+        ("path_filestat_get", &[I32, I32, I32, I32, I32], &[I32]),
         ("fd_sync", &[I32], &[I32]),
         ("fd_prestat_get", &[I32, I32], &[I32]),
         ("args_sizes_get", &[I32, I32], &[I32]),

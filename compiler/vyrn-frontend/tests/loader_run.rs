@@ -415,6 +415,231 @@ import { print } from \"std/io\"\nimport { assertEq } from \"std/assert\"\n";
     }
 
     #[test]
+    fn a_function_named_like_a_surface_builtin_leaves_other_modules_the_builtin() {
+        // `m` declares its own `at`, and the generator in `g` calls the builtin.
+        let g = "export gen fn made(path: String) -> Code { \
+                     return at(vyrn\"export fn one() -> Int64 { return 1 }\", path, 1, 1) }";
+        let root = "import { first } from \"./m\" \n\
+                    import { made } from \"./g\" \n\
+                    import { one } from made(\"./m.vyrn\") \n\
+                    fn main() -> Int64 { let xs: Array<Int64> = [4] \n return first(xs) + one() }";
+        for export in ["", "export "] {
+            let m = format!(
+                "{export}fn at(xs: Array<Int64>, i: Int64) -> Int64 {{ return xs[i] }} \
+                 export fn first(xs: Array<Int64>) -> Int64 {{ return at(xs, 0) }}"
+            );
+            assert_eq!(run_multi(root, &[("m.vyrn", &m), ("g.vyrn", g)]), Ok(5));
+        }
+    }
+
+    /// `e` declares a variant `Match`, and `t` a type of that name.
+    const COLL: &str = "export type Coll = enum { Match, Miss } \
+                        export fn coll() -> Coll { return Match }";
+    const MATCH: &str = "export type Match = { export n: Int64 } \
+                         export fn mk(n: Int64) -> Match { return Match { n: n } }";
+
+    #[test]
+    fn a_pattern_names_the_variant_beside_an_imported_type_of_its_name() {
+        // `Coll` reaches each `match` through the result of `coll`, so no module
+        // sees both names, and `Match` in a pattern is the variant.
+        let root = "import { Match } from \"./t\" \n\
+                    import { coll } from \"./e\" \n\
+                    fn main() -> Int64 { let m = Match { n: 4 } \n\
+                        return match coll() { Match => m.n, Miss => 0 } }";
+        let files = [("e.vyrn", COLL), ("t.vyrn", MATCH)];
+        assert_eq!(run_multi(root, &files), Ok(4));
+        // The same in the module that declares the type.
+        let t = "import { coll } from \"./e\" \n\
+                 export type Match = { export n: Int64 } \
+                 export fn mk(n: Int64) -> Match { \
+                     return match coll() { Match => Match { n: n }, Miss => Match { n: 0 } } }";
+        let root = "import { mk } from \"./t\" \n\
+                    fn main() -> Int64 { return mk(5).n }";
+        assert_eq!(run_multi(root, &[("e.vyrn", COLL), ("t.vyrn", t)]), Ok(5));
+    }
+
+    #[test]
+    fn a_type_linked_apart_from_a_variant_reads_as_written() {
+        let root = "import { mk } from \"./t\" \n\
+                    import { Coll, coll } from \"./e\" \n\
+                    fn main() -> Int64 { let x: Int64 = mk(1) \n return x }";
+        let e = run_multi(root, &[("e.vyrn", COLL), ("t.vyrn", MATCH)]).unwrap_err();
+        assert!(e.contains("initializer is Match"), "{e}");
+        assert!(!e.contains("__from"), "{e}");
+    }
+
+    /// `a` and `b` each declare a variant `Dup`, over an integer and a string.
+    const DUPS: [(&str, &str); 2] = [
+        (
+            "a.vyrn",
+            "export type A = enum { Dup(Int64), Ay } \
+             export fn mka() -> A { return Dup(3) } \
+             export fn size(a: A) -> Int64 { return match a { Dup(n) => n, Ay => 0 } }",
+        ),
+        (
+            "b.vyrn",
+            "export type B = enum { Dup(String), Bee } \
+             export fn mkb() -> B { return Dup(\"four\") }",
+        ),
+    ];
+
+    #[test]
+    fn two_modules_may_declare_one_variant_name() {
+        // Each module means its own `Dup`, and the root the one it imports.
+        let root = "import { mka, size } from \"./a\" \n\
+                    import { B, mkb } from \"./b\" \n\
+                    fn len(b: B) -> Int64 { \
+                        return match b { Dup(s) => s.byteLength, Bee => 0 } } \n\
+                    fn main() -> Int64 { \
+                        return size(mka()) * 25 + len(mkb()) * 5 + len(Dup(\"ab\")) }";
+        assert_eq!(run_multi(root, &DUPS), Ok(97));
+        // The root's own enum is its `Dup` too.
+        let root = "import { mka, size } from \"./a\" \n\
+                    type Mine = enum { Dup(Bool), No } \n\
+                    fn main() -> Int64 { let n = match Dup(true) { Dup(b) => 5, No => 0 } \n\
+                        return size(mka()) * 10 + n }";
+        assert_eq!(run_multi(root, &DUPS), Ok(35));
+    }
+
+    #[test]
+    fn a_namespace_says_whose_variant_a_shared_name_is() {
+        let root = "import * as a from \"./a\" \n\
+                    import * as b from \"./b\" \n\
+                    fn main() -> Int64 { let y = b.B.Dup(\"w\") \n\
+                        return a.size(a.A.Dup(4)) * 20 + toJson(y).byteLength }";
+        // `{"Dup":"w"}`: the wire holds the written name.
+        assert_eq!(run_multi(root, &DUPS), Ok(91));
+    }
+
+    #[test]
+    fn a_module_that_sees_two_variants_of_one_name_is_refused() {
+        let named = "import { A } from \"./a\" \n\
+                     import { B } from \"./b\" \n\
+                     fn main() -> Int64 { return 0 }";
+        let reached = "import { size } from \"./a\" \n\
+                       import { mkb } from \"./b\" \n\
+                       fn main() -> Int64 { return size(Dup(1)) }";
+        for root in [named, reached] {
+            let e = run_multi(root, &DUPS).unwrap_err();
+            assert!(e.contains("enum variant `Dup` is defined twice"), "{e}");
+        }
+        // A pattern over the other enum names that enum's import, as written.
+        let other = "import { mka } from \"./a\" \n\
+                     import { B } from \"./b\" \n\
+                     fn main() -> Int64 { return match mka() { Dup(n) => n, Ay => 0 } }";
+        let e = run_multi(other, &DUPS).unwrap_err();
+        assert!(e.contains("`Dup` is a variant of `A`"), "{e}");
+        assert!(!e.contains('$'), "{e}");
+    }
+
+    /// `a` and `b` each declare records `Dup`, `Nil` and `Tag`, and a union of
+    /// the first two.
+    const RECORDS: [(&str, &str); 2] = [
+        (
+            "a.vyrn",
+            "export type Dup = { export n: Int64 } \
+             export type Nil = {} \
+             export type Tag = { export kind: \"a\", export n: Int64 } \
+             export type Own = Dup | Nil \
+             export fn mk() -> Own { return Dup { n: 9 } } \
+             export fn size(o: Own) -> Int64 { return match o { Dup(n) => n, Nil => 0 } }",
+        ),
+        (
+            "b.vyrn",
+            "export type Dup = { export s: String } \
+             export type Nil = {} \
+             export type Tag = { export kind: \"b\", export s: String } \
+             export type Other = Dup | Nil",
+        ),
+    ];
+
+    #[test]
+    fn a_union_of_records_two_modules_name_alike_matches_and_encodes_as_written() {
+        // `Dup` links apart in one of the modules, and each `match` still names it.
+        let root = "import { mk, size } from \"./a\" \n\
+                    import { Dup, Nil } from \"./FROM\" \n\
+                    import { Other } from \"./b\" \n\
+                    type U = Dup | Nil \n\
+                    fn len(u: U) -> Int64 { \
+                        return match u { Dup(x) => toJson(x).byteLength, Nil => 0 } } \n\
+                    fn wire(u: U) -> String { return toJson(u) } \n\
+                    fn back(s: String) -> Int64 { \
+                        return match fromJson<U>(s) { Valid(u) => len(u), Invalid(i) => 90 } } \n\
+                    fn main() -> Int64 { \
+                        let text = wire(Dup { FIELD }) \n\
+                        if text.startsWith(\"{\\\"Dup\\\":{\") == false { return 91 } \n\
+                        let doc = jsonSchema<U>() \n\
+                        if doc.contains(\"$defs/Dup\\\"\") == false { return 92 } \n\
+                        if doc.contains(\"__from\") { return 93 } \n\
+                        return size(mk()) + back(text) + back(\"\\\"Nil\\\"\") }";
+        for (from, field, want) in [("a", "n: 7", 10), ("b", "s: \"seven\"", 16)] {
+            let root = root.replace("FROM", from).replace("FIELD", field);
+            assert_eq!(run_multi(&root, &RECORDS), Ok(want), "{from}");
+        }
+        // The other module's `Dup` is no member, and the sentence says whose is.
+        let root = "import { mk } from \"./a\" \n\
+                    import { Dup, Nil } from \"./b\" \n\
+                    fn main() -> Int64 { return match mk() { Dup(n) => 1, Nil => 0 } }";
+        let e = run_multi(root, &RECORDS).unwrap_err();
+        assert!(e.contains("import { Dup as .. } from \"./a\""), "{e}");
+    }
+
+    #[test]
+    fn a_union_holds_two_records_of_one_name() {
+        let head = "import * as a from \"./a\" \n import * as b from \"./b\" \n";
+        // A field tells the two apart on the wire, and the namespace in a pattern,
+        // nested or not.
+        let root = format!(
+            "{head} type U = a.Tag | b.Tag \n\
+             fn size(u: U) -> Int64 {{ \
+                 return match u {{ a.Tag(n) => n, b.Tag(s) => s.byteLength }} }} \n\
+             fn deep(o: Option<U>) -> Int64 {{ return match o {{ \
+                 Some(a.Tag(n)) => n, Some(b.Tag(s)) => s.byteLength * 10, None => 0 }} }} \n\
+             fn back(s: String) -> Int64 {{ \
+                 return match fromJson<U>(s) {{ Valid(u) => size(u), Invalid(i) => 90 }} }} \n\
+             fn main() -> Int64 {{ let u: U = b.Tag {{ kind: \"b\", s: \"xy\" }} \n\
+                 let doc = jsonSchema<U>() \n\
+                 if doc.contains(\"$defs/Tag_2\") == false {{ return 91 }} \n\
+                 return size(a.Tag {{ kind: \"a\", n: 4 }}) + back(toJson(u)) \
+                     + deep(Some(b.Tag {{ kind: \"b\", s: \"xy\" }})) }}"
+        );
+        assert_eq!(run_multi(&root, &RECORDS), Ok(26));
+        // With no such field both would be `{{\"Dup\":..}}`, so neither has a wire form.
+        let root = format!(
+            "{head} type U = a.Dup | b.Dup \n\
+             fn wire(u: U) -> String {{ return toJson(u) }} \n\
+             fn main() -> Int64 {{ return 0 }}"
+        );
+        let e = run_multi(&root, &RECORDS).unwrap_err();
+        assert!(e.contains("cannot encode"), "{e}");
+    }
+
+    #[test]
+    fn a_protocol_and_an_impl_name_a_type_by_its_alias_or_namespace() {
+        // The root declares its own `Meter` and `Take`, so a name the rename missed
+        // means the wrong declaration or none.
+        let lib = "export type Meter = { export n: Int64 } \n\
+                   export protocol Take { fn take(self) -> Int64 } \n\
+                   impl Take for Meter { fn take(self) -> Int64 { return self.n } }";
+        let root = "import { Meter as M, Take as Grab } from \"./lib\" \n\
+                    import * as lib from \"./lib\" \n\
+                    type Meter = { s: String } \n\
+                    type Take = { s: String } \n\
+                    protocol Q: Grab { type Other = M \n fn q(self, o: Other) -> Int64 \n\
+                        fn r<T: Grab>(self, m: lib.Meter, t: T) -> Int64 } \n\
+                    impl Q for M { fn q(self, o: M) -> Int64 { return self.n + o.n } \n\
+                        fn r<T: Grab>(self, m: lib.Meter, t: T) -> Int64 { return m.n * t.take() } } \n\
+                    protocol Size { fn size(self) -> Int64 } \n\
+                    impl Size for lib.Meter { fn size(self) -> Int64 { return self.n * 100 } } \n\
+                    type V = { x: Int64 } \n\
+                    impl Mul for V { type Other = lib.Meter \n\
+                        fn mul(self, m: lib.Meter) -> V { return V { x: self.x * m.n } } } \n\
+                    fn main() -> Int64 { let m = M { n: 2 } \n\
+                        return m.q(m) + m.r(m, m) + m.size() + (V { x: 3 } * m).x }";
+        assert_eq!(run_multi(root, &[("lib.vyrn", lib)]), Ok(214));
+    }
+
+    #[test]
     fn a_namespace_call_is_not_a_bare_use_of_an_aliased_original() {
         // An aliased import hides the original name. `bt.routes()` is not a use of it: it
         // is a namespace call, which method sugar parses as `routes(bt)`. Counting it as a

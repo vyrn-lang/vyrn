@@ -1,0 +1,7 @@
+// `v * k` on a `V: Mul<Other = K, Output = V>` takes a `K` and gives a `V`, and
+// nothing else: not the operands swapped, not two `V`s, not another result.
+fn scale<V: Mul<Other = K, Output = V>, K>(v: V, k: K) -> V { return v * k }
+fn swapped<V: Mul<Other = K, Output = V>, K>(v: V, k: K) -> V { return k * v }
+fn squared<V: Mul<Other = K, Output = V>, K>(v: V, k: K) -> V { return v * v }
+fn other<V: Mul<Other = K, Output = K>, K>(v: V, k: K) -> V { return v * k }
+fn main() -> Int64 { return scale(2, 3) + swapped(2, 3) + squared(2, 3) + other(2, 3) }

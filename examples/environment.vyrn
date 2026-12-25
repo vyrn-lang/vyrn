@@ -1,0 +1,19 @@
+// Environment variables.
+
+import { print } from "std/io"
+import { env } from "std/env"
+
+fn set(name: String) -> Bool {
+    return match env(name) {
+        Some(_) => true,
+        None => false,
+    }
+}
+
+fn main() -> Int64 {
+    print("PATH is set: \{set("PATH")}")
+    print(env("VYRN_NOT_SET") ?? "not set, so a default")
+    // A name with `=` in it names no variable, and neither does an empty one.
+    print("\{set("PATH=")} \{set("")}")
+    return 0
+}

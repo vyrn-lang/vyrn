@@ -8,7 +8,7 @@
 //! `@`.
 
 use crate::ast::{
-    ArmBody, Block, CallForm, Expr, Function, LambdaBody, MatchArm, Pattern, Spellings, Stmt, UnOp,
+    ArmBody, BinOp, Block, CallForm, Expr, Function, LambdaBody, MatchArm, Pattern, Spellings, Stmt,
 };
 
 /// `f`'s signature, then its body.
@@ -21,6 +21,13 @@ pub fn function(f: &Function, sp: &Spellings) -> String {
         }
         None => out.push_str(" { .. }"),
     }
+    out
+}
+
+/// A proposition, as a declaration's `where` spells it.
+pub(crate) fn claim(e: &Expr, sp: &Spellings) -> String {
+    let mut out = String::new();
+    expr(e, 0, sp, &mut out);
     out
 }
 
@@ -97,7 +104,11 @@ fn stmt(s: &Stmt, depth: usize, sp: &Spellings, out: &mut String) {
 fn operand(e: &Expr, depth: usize, sp: &Spellings, out: &mut String) {
     let grouped = matches!(
         e,
-        Expr::Binary { .. } | Expr::Unary { .. } | Expr::IfExpr { .. } | Expr::Match { .. }
+        Expr::Binary { .. }
+            | Expr::Unary { .. }
+            | Expr::IfExpr { .. }
+            | Expr::Match { .. }
+            | Expr::Forall { .. }
     );
     if grouped {
         out.push('(');
@@ -126,17 +137,22 @@ fn expr(e: &Expr, depth: usize, sp: &Spellings, out: &mut String) {
         Expr::Str(s, _) => out.push_str(&format!("{s:?}")),
         Expr::Var { name: n, .. } => out.push_str(name(n, sp)),
         Expr::Unary { op, expr: x, .. } => {
-            out.push_str(match op {
-                UnOp::Neg => "-",
-                UnOp::Not => "!",
-                UnOp::BitNot => "~",
-            });
+            out.push_str(crate::parser::unop_text(*op));
             operand(x, depth, sp, out);
         }
         Expr::Binary { op, lhs, rhs, .. } => {
             operand(lhs, depth, sp, out);
             out.push_str(&format!(" {} ", crate::parser::binop_text(*op)));
-            operand(rhs, depth, sp, out);
+            match (op, rhs.as_ref()) {
+                // `==>` groups to the right, so a chain of premises reads flat.
+                (
+                    BinOp::Implies,
+                    Expr::Binary {
+                        op: BinOp::Implies, ..
+                    },
+                ) => expr(rhs, depth, sp, out),
+                _ => operand(rhs, depth, sp, out),
+            }
         }
         Expr::Call {
             name: n,
@@ -220,16 +236,23 @@ fn expr(e: &Expr, depth: usize, sp: &Spellings, out: &mut String) {
         }
         Expr::Lambda { params, body, .. } => {
             let names: Vec<&str> = params.iter().map(|p| name(&p.name, sp)).collect();
-            out.push_str(&format!("({}) => ", names.join(", ")));
+            match names[..] {
+                [one] => out.push_str(&format!("{one} -> ")),
+                _ => out.push_str(&format!("({}) -> ", names.join(", "))),
+            }
             match body {
                 LambdaBody::Expr(x) => expr(x, depth, sp, out),
                 LambdaBody::Block(b) => block(b, depth, sp, out),
             }
         }
-        Expr::TryConstruct { .. }
-        | Expr::MapLit { .. }
-        | Expr::Forall { .. }
-        | Expr::Bounded { .. } => out.push_str(".."),
+        Expr::Forall { var, ty, body, .. } => {
+            let ty = crate::symbols::type_to_string(ty, sp);
+            out.push_str(&format!("forall {}: {ty}, ", name(var, sp)));
+            expr(body, depth, sp, out);
+        }
+        Expr::TryConstruct { .. } | Expr::MapLit { .. } | Expr::Bounded { .. } => {
+            out.push_str("..")
+        }
     }
 }
 
@@ -244,7 +267,11 @@ fn arm(a: &MatchArm, depth: usize, sp: &Spellings, out: &mut String) {
         }
         Pattern::Success(b) => out.push_str(&format!("Ok({})", name(&b.name, sp))),
         Pattern::Failure(b) => out.push_str(&format!("Err({})", name(&b.name, sp))),
-        Pattern::Other => out.push('_'),
+        Pattern::Literals(ls, _) => {
+            let ls: Vec<String> = ls.iter().map(|l| l.to_string()).collect();
+            out.push_str(&ls.join(" | "));
+        }
+        Pattern::Wild(_) | Pattern::Other => out.push('_'),
     }
     out.push_str(" => ");
     match &a.body {

@@ -146,7 +146,8 @@ pub fn exit_code(call: wasmtime::Result<()>) -> wasmtime::Result<i32> {
 
 /// Links the WASI calls `policy` serves and the `vyrn_gen` imports, then
 /// `extra`'s, traps every other import, and instantiates `module` on a store
-/// under `policy` with `argv`. The store's memory is set; `_start` has not run.
+/// under `policy` with `argv`, after `ready` saw the store. The store's memory is
+/// set; `_start` has not run.
 pub fn instantiate<X: 'static>(
     module: &Module,
     policy: &Policy,
@@ -154,8 +155,9 @@ pub fn instantiate<X: 'static>(
     gen: GenState,
     x: X,
     extra: impl FnOnce(&mut Linker<Guest<X>>) -> wasmtime::Result<()>,
+    ready: impl FnOnce(&mut Store<Guest<X>>),
 ) -> Result<(Store<Guest<X>>, Instance), String> {
-    start(&linked(module, policy, extra)?, policy, argv, gen, x)
+    start(&linked(module, policy, extra)?, policy, argv, gen, x, ready)
 }
 
 /// `module` linked under `policy` and `extra`, ready for [`start`] in any
@@ -177,13 +179,16 @@ pub fn linked<X: 'static>(
         .map_err(|e| format!("instantiate: {e}"))
 }
 
-/// A fresh store for `pre`'s module under `policy`, and its instance.
+/// A fresh store for `pre`'s module under `policy`, and its instance. `ready` sees
+/// the store first: where the engine cannot map the module's data in place, as on
+/// Windows, compiled code copies it here, under the engine's fuel and epoch.
 pub fn start<X: 'static>(
     pre: &InstancePre<Guest<X>>,
     policy: &Policy,
     argv: &[String],
     gen: GenState,
     x: X,
+    ready: impl FnOnce(&mut Store<Guest<X>>),
 ) -> Result<(Store<Guest<X>>, Instance), String> {
     let guest = Guest {
         wasi: Wasi::new(policy, argv),
@@ -194,6 +199,7 @@ pub fn start<X: 'static>(
     if let Some(fuel) = policy.fuel {
         store.set_fuel(fuel).map_err(|e| e.to_string())?;
     }
+    ready(&mut store);
     let inst = pre
         .instantiate(&mut store)
         .map_err(|e| format!("instantiate: {e}"))?;
@@ -223,6 +229,7 @@ const OFLAGS_TRUNC: i32 = 8;
 const RIGHT_FD_READ: i64 = 1 << 1;
 const RIGHT_FD_WRITE: i64 = 1 << 6;
 const FDFLAGS_APPEND: i32 = 1;
+const LOOKUP_SYMLINK_FOLLOW: i32 = 1;
 
 /// The preopened directory, as fd 3, named `.`.
 const PREOPEN_FD: i32 = 3;
@@ -232,6 +239,18 @@ const FILETYPE_UNKNOWN: u8 = 0;
 const FILETYPE_DIRECTORY: u8 = 3;
 const FILETYPE_REGULAR_FILE: u8 = 4;
 const FILETYPE_SYMBOLIC_LINK: u8 = 7;
+
+fn filetype(t: std::fs::FileType) -> u8 {
+    if t.is_dir() {
+        FILETYPE_DIRECTORY
+    } else if t.is_file() {
+        FILETYPE_REGULAR_FILE
+    } else if t.is_symlink() {
+        FILETYPE_SYMBOLIC_LINK
+    } else {
+        FILETYPE_UNKNOWN
+    }
+}
 
 fn guest<'a, X>(caller: &'a mut Caller<'_, Guest<X>>) -> (&'a mut [u8], &'a mut Wasi) {
     let mem = caller.data().wasi.mem.expect("memory is set before _start");
@@ -337,6 +356,21 @@ fn os_random(buf: &mut [u8]) -> bool {
             .and_then(|mut f| f.read_exact(buf))
             .is_ok()
     }
+}
+
+/// The path of `len` bytes at `path`, under the preopen `fd` that shows `root`,
+/// or the errno that refuses it. An empty path names nothing, as POSIX has it and the
+/// native host's calls answer; joined to the root it would name the root.
+fn at_path(data: &[u8], root: &Path, fd: i32, path: i32, len: i32) -> Result<PathBuf, i32> {
+    if fd != PREOPEN_FD {
+        return Err(BADF);
+    }
+    let raw = (data.get(path as usize..(path + len) as usize)).ok_or(BADF)?;
+    let name = std::str::from_utf8(raw).map_err(|_| NOENT)?;
+    if name.is_empty() {
+        return Err(NOENT);
+    }
+    under_root(root, name).ok_or(NOTCAPABLE)
 }
 
 /// Links the calls `policy` serves: every `WASI_IMPORTS` call with an ambient
@@ -554,17 +588,9 @@ fn link<X: 'static>(linker: &mut Linker<Guest<X>>, policy: &Policy) -> wasmtime:
               out: i32|
               -> i32 {
             let (data, host) = guest(&mut caller);
-            if dirfd != PREOPEN_FD {
-                return BADF;
-            }
-            let Some(raw) = data.get(path as usize..(path + path_len) as usize) else {
-                return BADF;
-            };
-            let Ok(name) = std::str::from_utf8(raw) else {
-                return NOENT;
-            };
-            let Some(full) = under_root(&open_root, name) else {
-                return NOTCAPABLE;
+            let full = match at_path(data, &open_root, dirfd, path, path_len) {
+                Ok(p) => p,
+                Err(e) => return e,
             };
             if oflags & OFLAGS_DIRECTORY != 0 {
                 let entries = match std::fs::read_dir(&full) {
@@ -576,12 +602,7 @@ fn link<X: 'static>(linker: &mut Linker<Guest<X>>, policy: &Policy) -> wasmtime:
                     (b"..".to_vec(), FILETYPE_DIRECTORY),
                 ];
                 for e in entries.flatten() {
-                    let kind = match e.file_type() {
-                        Ok(t) if t.is_dir() => FILETYPE_DIRECTORY,
-                        Ok(t) if t.is_file() => FILETYPE_REGULAR_FILE,
-                        Ok(t) if t.is_symlink() => FILETYPE_SYMBOLIC_LINK,
-                        _ => FILETYPE_UNKNOWN,
-                    };
+                    let kind = e.file_type().map_or(FILETYPE_UNKNOWN, filetype);
                     listed.push((
                         e.file_name().to_string_lossy().into_owned().into_bytes(),
                         kind,
@@ -622,6 +643,7 @@ fn link<X: 'static>(linker: &mut Linker<Guest<X>>, policy: &Policy) -> wasmtime:
         },
     )?;
 
+    let rename_root = root.clone();
     linker.func_wrap(
         wasi,
         "path_rename",
@@ -634,22 +656,90 @@ fn link<X: 'static>(linker: &mut Linker<Guest<X>>, policy: &Policy) -> wasmtime:
               new_len: i32|
               -> i32 {
             let (data, _) = guest(&mut caller);
-            if old_fd != PREOPEN_FD || new_fd != PREOPEN_FD {
-                return BADF;
+            let from = at_path(data, &rename_root, old_fd, old, old_len);
+            let to = at_path(data, &rename_root, new_fd, new, new_len);
+            match (from, to) {
+                (Ok(from), Ok(to)) => match std::fs::rename(from, to) {
+                    Ok(()) => SUCCESS,
+                    Err(e) => errno(&e),
+                },
+                (Err(e), _) | (_, Err(e)) => e,
             }
-            let name = |at: i32, len: i32| -> Option<&str> {
-                std::str::from_utf8(data.get(at as usize..(at + len) as usize)?).ok()
+        },
+    )?;
+
+    // The calls about one path. Each answers what `std::fs` does with the path
+    // under the root.
+    type PathCall = fn(&Path) -> std::io::Result<()>;
+    let calls: [(&str, PathCall); 3] = [
+        ("path_create_directory", |p| std::fs::create_dir(p)),
+        ("path_remove_directory", |p| std::fs::remove_dir(p)),
+        ("path_unlink_file", |p| std::fs::remove_file(p)),
+    ];
+    for (name, call) in calls {
+        let root = root.clone();
+        linker.func_wrap(
+            wasi,
+            name,
+            move |mut caller: Caller<'_, Guest<X>>, fd: i32, path: i32, len: i32| -> i32 {
+                let (data, _) = guest(&mut caller);
+                match at_path(data, &root, fd, path, len).map(|p| call(&p)) {
+                    Ok(Ok(())) => SUCCESS,
+                    Ok(Err(e)) => errno(&e),
+                    Err(e) => e,
+                }
+            },
+        )?;
+    }
+
+    let stat_root = root.clone();
+    linker.func_wrap(
+        wasi,
+        "path_filestat_get",
+        move |mut caller: Caller<'_, Guest<X>>,
+              fd: i32,
+              flags: i32,
+              path: i32,
+              len: i32,
+              out: i32|
+              -> i32 {
+            let (data, _) = guest(&mut caller);
+            let full = match at_path(data, &stat_root, fd, path, len) {
+                Ok(p) => p,
+                Err(e) => return e,
             };
-            let (Some(from), Some(to)) = (name(old, old_len), name(new, new_len)) else {
-                return NOENT;
+            let meta = match flags & LOOKUP_SYMLINK_FOLLOW != 0 {
+                true => std::fs::metadata(full),
+                false => std::fs::symlink_metadata(full),
             };
-            let (Some(from), Some(to)) = (under_root(&root, from), under_root(&root, to)) else {
-                return NOTCAPABLE;
+            let m = match meta {
+                Ok(m) => m,
+                Err(e) => return errno(&e),
             };
-            match std::fs::rename(from, to) {
-                Ok(()) => SUCCESS,
-                Err(e) => errno(&e),
+            let nanos = |t: std::io::Result<std::time::SystemTime>| {
+                t.ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map_or(0, |d| d.as_nanos() as u64)
+            };
+            // filestat { dev: u64, ino: u64, filetype: u8, nlink: u64, size: u64,
+            // atim: u64, mtim: u64, ctim: u64 }. The device, the inode and the
+            // change time are 0: `std::fs` names them on no common platform.
+            let words = [
+                0,
+                0,
+                u64::from(filetype(m.file_type())),
+                1,
+                m.len(),
+                nanos(m.accessed()),
+                nanos(m.modified()),
+                0,
+            ];
+            for (i, w) in words.into_iter().enumerate() {
+                if wr64(data, out + i as i32 * 8, w).is_none() {
+                    return BADF;
+                }
             }
+            SUCCESS
         },
     )?;
 

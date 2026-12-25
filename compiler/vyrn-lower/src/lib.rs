@@ -10,6 +10,7 @@ pub mod append;
 pub mod bodyproof;
 pub mod canon;
 pub mod check;
+mod clash;
 pub mod core;
 pub mod effects;
 pub mod elide;
@@ -20,10 +21,10 @@ pub mod facts;
 mod fixpoint;
 pub mod insight;
 pub mod kernel;
-pub mod lastrun;
 mod laws;
 pub mod model;
 mod pipeline;
+pub mod profile;
 pub mod provenance;
 pub mod rules;
 pub mod stdrows;
@@ -35,7 +36,7 @@ mod world;
 
 pub use pipeline::{
     check_and_synthesize, gen_engine, gen_refusal, load, load_admitting, load_warned, refusals,
-    JUDGE, JUDGE_COST, JUDGE_PROOFS,
+    JUDGE, JUDGE_COST, JUDGE_PROOFS, JUDGE_ROWS,
 };
 
 pub use world::{analyze, FnRow, Fns, World};
@@ -44,8 +45,8 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
 use vyrn_frontend::ast::{
-    Arg, Bound, CallForm, Expr, FnId, Function, Intrinsic, LambdaBody, NodeId, Program, SourceBody,
-    Stmt, Type,
+    Arg, BinOp, Bound, CallForm, Expr, FnId, Function, Intrinsic, LambdaBody, NodeId, Program,
+    Sign, SourceBody, Stmt, Type, UnOp,
 };
 use vyrn_frontend::checker;
 use vyrn_frontend::own::DropKind;
@@ -499,6 +500,7 @@ fn apply_arg(a: &Bound, chain: &Chain) -> Bound {
 struct Walk<'a, 'r> {
     recorded: &'r checker::Recorded,
     impls: &'a vyrn_frontend::types::Impls,
+    decls: &'a Vec<vyrn_frontend::ast::TypeDecl>,
     expansions: &'a vyrn_frontend::project::Expansions,
     functions: &'a [Function],
     facts: NodeTypes<'a>,
@@ -535,6 +537,7 @@ impl<'a, 'r> Walk<'a, 'r> {
         Walk {
             recorded,
             impls: &program.impls,
+            decls: &program.type_decls,
             expansions: &program.expansions,
             functions: &program.functions,
             facts: NodeTypes::default(),
@@ -638,25 +641,81 @@ impl<'a, 'r> Walk<'a, 'r> {
         self.calls.push((f, solved));
     }
 
+    /// Follows the impl member `lhs op rhs` calls, instantiated at the types of
+    /// both operands, where an impl takes them.
+    fn operator_call(&mut self, op: BinOp, lhs: &Expr, rhs: &Expr) {
+        let sign = Sign::Bin(op);
+        self.operator_row(vyrn_frontend::prelude::operator(sign), lhs, rhs);
+        self.operator_row(vyrn_frontend::prelude::in_place(sign), lhs, rhs);
+    }
+
+    fn operator_row(
+        &mut self,
+        o: Option<&'static vyrn_frontend::prelude::Operator>,
+        lhs: &Expr,
+        rhs: &Expr,
+    ) {
+        let Some(o) = o.filter(|o| self.impls.any_of(o.protocol)) else {
+            return;
+        };
+        let (Some(l), Some(r)) = (self.recorded(lhs), self.recorded(rhs)) else {
+            return;
+        };
+        let (l, r) = if o.swap { (r, l) } else { (l, r) };
+        let Some((imp, f, _)) = (self.impls).taking(o.protocol, o.member, &l, &r, self.decls)
+        else {
+            return;
+        };
+        let mut solved = HashMap::new();
+        vyrn_frontend::types::solve_param(&imp.ty, &l, &mut solved);
+        for p in f.operands() {
+            vyrn_frontend::types::solve_param(&p.ty, &r, &mut solved);
+        }
+        if let Some(callee) = imp.member(&f.name) {
+            self.calls.push((callee, solved));
+        }
+    }
+
+    /// Follows the impl member `op x` calls, as [`Reach::operator_call`] does
+    /// for two operands.
+    fn unary_call(&mut self, op: UnOp, x: &Expr) {
+        let sign = Sign::Un(op);
+        self.unary_row(vyrn_frontend::prelude::operator(sign), x);
+        self.unary_row(vyrn_frontend::prelude::in_place(sign), x);
+    }
+
+    fn unary_row(&mut self, o: Option<&'static vyrn_frontend::prelude::Operator>, x: &Expr) {
+        let Some(o) = o.filter(|o| self.impls.any_of(o.protocol)) else {
+            return;
+        };
+        let Some(ty) = self.recorded(x) else { return };
+        let Some((imp, f, _)) = self.impls.unary(o.protocol, o.member, &ty, self.decls) else {
+            return;
+        };
+        let mut solved = HashMap::new();
+        vyrn_frontend::types::solve_param(&imp.ty, &ty, &mut solved);
+        if let Some(callee) = imp.member(&f.name) {
+            self.calls.push((callee, solved));
+        }
+    }
+
     /// Follows the generic impl member the method call `e` runs on its
     /// receiver's type, where a bound dispatched it: the checker recorded
     /// the protocol member, which has no body.
     fn dispatched(&mut self, e: &Expr, name: &str, args: &[Expr], form: &CallForm) {
         let via = match form {
-            CallForm::Method => None,
+            CallForm::Method | CallForm::Plain => None,
             CallForm::Protocol(p) => Some(p.as_str()),
             CallForm::Static(f) => return self.static_call(e, f, name, args),
-            CallForm::Plain => return,
         };
-        // The core build follows a call on a type parameter; only one on
-        // `F<A>` waits for the walk, and only a generic impl member has an
-        // instance to follow.
+        // Only a receiver whose type is a parameter waits for the walk, and
+        // only a generic impl member has an instance to follow.
         let written = args
             .first()
             .and_then(|r| self.recorded.node_types.get(&r.id()));
         if !matches!(
             written,
-            Some(Type::App(vyrn_frontend::ast::Head::Param(_), _))
+            Some(Type::Param(_) | Type::App(vyrn_frontend::ast::Head::Param(_), _))
         ) {
             return;
         }
@@ -664,26 +723,29 @@ impl<'a, 'r> Walk<'a, 'r> {
         if !(self.impls.iter()).any(|i| i.methods.iter().any(generic)) {
             return;
         }
+        let plain = matches!(form, CallForm::Plain);
+        if plain && self.functions.iter().any(|f| f.name == name) {
+            return;
+        }
         let Some(recv) = args.first().and_then(|r| self.recorded(r)) else {
             return;
         };
-        let Some(key) = vyrn_frontend::types::type_key(&recv) else {
+        let Some(on) = self.impls.read_as(&recv, self.decls, name, via) else {
             return;
         };
-        let mut hits = (self.impls.of_key(&key)).filter(|i| {
-            via.is_none_or(|p| i.protocol == p) && i.methods.iter().any(|m| m.name == name)
-        });
-        let (Some(imp), None) = (hits.next(), hits.next()) else {
+        let operand = || self.recorded(args.get(1)?);
+        let Some(imp) = self.impls.answering(&on, name, via, operand, self.decls) else {
             return;
         };
-        let f = vyrn_frontend::types::impl_method_name(&imp.protocol, &key, name);
+        let Some(f) = imp.member(name) else { return };
         let Some(target) = self.functions.iter().find(|g| g.name == f) else {
             return;
         };
         if target.type_params.is_empty() {
             return;
         }
-        let tys = args.iter().map(|a| self.recorded(a).map(Cow::Owned));
+        let rest = args[1..].iter().map(|a| self.recorded(a).map(Cow::Owned));
+        let tys = std::iter::once(Some(on)).chain(rest);
         let checked: Vec<(String, Bound)> = (self.recorded.node_substs.get(&e.id()))
             .map(|(_, s)| {
                 s.iter()
@@ -903,10 +965,13 @@ impl<'a> FactsVisit<'a> for Walk<'a, '_> {
         // An operator on a user type calls its `Eq`, `Ord`, `Add` or `Mul`
         // member, `x.length` its `Length` member, and a string literal of a
         // user type its `FromString` member: no written call records them.
+        if let Expr::Binary { op, lhs, rhs, .. } = e {
+            self.operator_call(*op, lhs, rhs);
+        }
+        if let Expr::Unary { op, expr, .. } = e {
+            self.unary_call(*op, expr);
+        }
         let member = match e {
-            Expr::Binary { op, lhs, .. } => {
-                vyrn_frontend::prelude::operator_role(*op).map(|(role, ..)| (role, &**lhs))
-            }
             Expr::Field { expr, field, .. } if field == vyrn_frontend::prelude::LENGTH => {
                 Some((vyrn_frontend::prelude::Role::Length, &**expr))
             }

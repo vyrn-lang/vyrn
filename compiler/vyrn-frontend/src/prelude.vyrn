@@ -38,14 +38,6 @@ type Issue = { key: String, path: String, message: String }
 
 type Validation<T> = enum { Valid(T), Invalid(Array<Issue>) }
 
-// Persistence outcome: the three honest results of `load`ing a
-// typed value from a file - the file is absent (`Missing`), present but not
-// decodable (`Corrupt` with the accumulated `Issue`s), or decoded (`Loaded`).
-// A missing file is deliberately NOT the same as a corrupt one. Injected like
-// `Validation` so `load(TypeName, path)` (a call-site desugar) can name its
-// variants without an import.
-type LoadResult<T> = enum { Missing, Corrupt(Array<Issue>), Loaded(T) }
-
 // `Schema` (type reflection): the extractable shape of a validated type,
 // produced by `schemaOf(TypeName)` - its name, base spelling, `///` doc,
 // and everything its `where` predicate implies (numeric bounds, multipleOf,
@@ -174,49 +166,6 @@ type ContractInfo = {
     members: Array<MemberInfo>
 }
 
-// The server surface: the `Request` handed to `handle` and the
-// `Response` it returns. Ordinary records (no `where`), injected like
-// `Schema`/`Issue` so every program can name them without a `use` and
-// `vyrn serve` can construct/read them across the FFI-free interpreter
-// boundary. `path` carries the query string as sent; `body` is the raw
-// request body (`""` when absent). Users construct them freely - `main`
-// calling `handle` directly is the parity story.
-//
-// `headers` carries the request's header block. RFC 9110 makes
-// field names case-insensitive, and a `Map<String, String>` lookup is exact,
-// so the NAMES ARE LOWERCASED WHERE THE REQUEST IS BUILT - the host lowercases
-// as it parses the wire, and a hand-written `Request` literal writes lowercase
-// keys. Normalizing at construction rather than at lookup keeps the map itself
-// canonical: iterating it yields one spelling per header, and no reader has to
-// remember a helper to be correct. Duplicate field lines join with `", "` per
-// RFC 9110 section 5.3.
-type Request = {
-    method: String,
-    path: String,
-    headers: Map<String, String>,
-    body: String
-}
-
-type Response = {
-    status: Int64,
-    contentType: String,
-    body: String,
-    // The `Vary` response header. A response whose body
-    // depends on a request header must say which, or a shared cache will
-    // serve one audience's copy to the other - a page's HTML to a client
-    // asking for its JSON payload. `""` emits no header.
-    vary: String,
-    // Every OTHER response header, in insertion order.
-    // `Vary` kept its own field because it shipped first, and
-    // one negotiation channel is better than two; the rest of HTTP's
-    // response vocabulary - `ETag`, `Cache-Control`, `Last-Modified`,
-    // `Location` - is open-ended, so it is a map rather than a field per
-    // header. Names are written as they go on the wire (response header
-    // names are never looked up by the program that just wrote them, so
-    // the `Request` lowercasing rule does not apply here).
-    headers: Map<String, String>
-}
-
 // One node of a reflected type expression. `args` and each member's `args`
 // index the array the node lives in. `kind` is a scalar's spelling (`Int64`,
 // `String`, ...) or one of `record`, `enum`, `array`, `option`, `result`,
@@ -250,8 +199,10 @@ type TypeMember = { name: String, args: Array<Int64> }
 type TypeArg = { roots: Array<Int64>, nodes: Array<TypeArgNode> }
 
 // One node of a `TypeArg`: its shape, and its type as `Code`, which the
-// generator splices. Only generation makes or reads one.
-type TypeArgNode = { shape: TypeNode, code: Code }
+// generator splices. An `enum` node's `ctors[i]` builds and matches the variant
+// `shape.members[i]`, whose `name` is the wire's. Only generation makes or reads
+// one.
+type TypeArgNode = { shape: TypeNode, code: Code, ctors: Array<Code> }
 
 // One coloured run of `codeRuns`: a byte range of its source and the stylesheet
 // class that colours it.
@@ -268,13 +219,15 @@ type CodeRun = {
 // how `?` reads it (`Fallible`), how `x.copy()` copies it (`Copy`), what
 // `x[k]` reads (`Index`) and stores through (`IndexStore`), what `for`
 // visits (`Iterate`), what `x.length` reads (`Length`), what `==`
-// (`Eq`), `<` (`Ord`), `+` (`Add`) and `*` (`Mul`) call on a user type,
-// that the arithmetic operators apply (`Num`), what an integer literal
+// (`Eq`), `<` (`Ord`), `+` (`Add`), `-` (`Sub`) and `*` (`Mul`) call on a
+// user type, what an integer literal
 // builds in the logic (`FromNat`, over std/logic's `Nat`), and which keys a
 // container holds (`Contains`), which a key type `Key<m>` reads. An impl of one
 // is checked as any impl is, against the declaration here or the program's
 // own of that name. The compiler reads each by its place in this section
-// (`prelude::Role`), so the order is fixed.
+// (`prelude::Role`), so the order is fixed. The rest of the operators follow
+// it: an operator is read from the member that states it, `operator a + b =>
+// a.add(b)` (`prelude::OPERATORS`), never by a protocol's name.
 //
 // `MustUse` declares no methods: the release is `Owned`'s. It is an
 // obligation on a type, where `consume` is a calling convention.
@@ -325,8 +278,7 @@ protocol Fallible {
 }
 
 protocol Copy {
-    type Copied
-    fn copy(self) -> Copied where value == self
+    fn copy(self) -> Self where value == self
 }
 
 protocol Index {
@@ -352,8 +304,9 @@ protocol Length {
 }
 
 protocol Eq {
-    type Other
-    fn eq(self, other: Other) -> Bool
+    fn eq(self, other: Self) -> Bool
+    operator a == b => a.eq(b)
+    operator a != b => !a.eq(b)
     // Field by field, stopping at the first that differs.
     derive eq {
         start => true
@@ -364,25 +317,32 @@ protocol Eq {
 }
 
 protocol Ord: Eq {
-    type Other
-    fn less(self, other: Other) -> Bool
+    fn less(self, other: Self) -> Bool
+    operator a < b => a.less(b)
+    operator a > b => b.less(a)
+    operator a <= b => !b.less(a)
+    operator a >= b => !a.less(b)
 }
 
-protocol Num: Ord {}
-
 protocol Add {
-    type Other
-    fn add(self, other: Other) -> Other
+    type Other = Self
+    type Output = Self
+    fn add(self, other: Other) -> Output
+    operator a + b => a.add(b)
 }
 
 protocol Sub {
-    type Other
-    fn sub(self, other: Other) -> Other
+    type Other = Self
+    type Output = Self
+    fn sub(self, other: Other) -> Output
+    operator a - b => a.sub(b)
 }
 
 protocol Mul {
-    type Other
-    fn mul(self, other: Other) -> Other
+    type Other = Self
+    type Output = Self
+    fn mul(self, other: Other) -> Output
+    operator a * b => a.mul(b)
 }
 
 protocol FromString {
@@ -402,6 +362,144 @@ protocol Contains {
     type Key
     fn has(self, k: Key) -> Bool
 }
+
+protocol Div {
+    type Other = Self
+    type Output = Self
+    fn div(self, other: Other) -> Output
+    operator a / b => a.div(b)
+}
+
+protocol Rem {
+    type Other = Self
+    type Output = Self
+    fn rem(self, other: Other) -> Output
+    operator a % b => a.rem(b)
+}
+
+protocol BitAnd {
+    type Other = Self
+    type Output = Self
+    fn bitAnd(self, other: Other) -> Output
+    operator a & b => a.bitAnd(b)
+}
+
+protocol BitOr {
+    type Other = Self
+    type Output = Self
+    fn bitOr(self, other: Other) -> Output
+    operator a | b => a.bitOr(b)
+}
+
+protocol BitXor {
+    type Other = Self
+    type Output = Self
+    fn bitXor(self, other: Other) -> Output
+    operator a ^ b => a.bitXor(b)
+}
+
+protocol Shl {
+    type Other = Self
+    type Output = Self
+    fn shl(self, other: Other) -> Output
+    operator a << b => a.shl(b)
+}
+
+protocol Shr {
+    type Other = Self
+    type Output = Self
+    fn shr(self, other: Other) -> Output
+    operator a >> b => a.shr(b)
+}
+
+protocol Neg {
+    type Output = Self
+    fn neg(self) -> Output
+    operator -a => a.neg()
+}
+
+protocol BitNot {
+    type Output = Self
+    fn bitNot(self) -> Output
+    operator ~a => a.bitNot()
+}
+
+// The operators in place: the left operand becomes the answer. Each is
+// optional. The compiler calls it where the left operand is a temporary, which
+// nothing reads again, so `a + b + c` keeps the storage of `a + b`, and `a + b`
+// alone leaves both as they were.
+protocol AddAssign: Add {
+    type Other = Self
+    fn addAssign(modify self, other: Other)
+    operator a + b => a.addAssign(b)
+}
+
+protocol SubAssign: Sub {
+    type Other = Self
+    fn subAssign(modify self, other: Other)
+    operator a - b => a.subAssign(b)
+}
+
+protocol MulAssign: Mul {
+    type Other = Self
+    fn mulAssign(modify self, other: Other)
+    operator a * b => a.mulAssign(b)
+}
+
+protocol DivAssign: Div {
+    type Other = Self
+    fn divAssign(modify self, other: Other)
+    operator a / b => a.divAssign(b)
+}
+
+protocol RemAssign: Rem {
+    type Other = Self
+    fn remAssign(modify self, other: Other)
+    operator a % b => a.remAssign(b)
+}
+
+protocol BitAndAssign: BitAnd {
+    type Other = Self
+    fn bitAndAssign(modify self, other: Other)
+    operator a & b => a.bitAndAssign(b)
+}
+
+protocol BitOrAssign: BitOr {
+    type Other = Self
+    fn bitOrAssign(modify self, other: Other)
+    operator a | b => a.bitOrAssign(b)
+}
+
+protocol BitXorAssign: BitXor {
+    type Other = Self
+    fn bitXorAssign(modify self, other: Other)
+    operator a ^ b => a.bitXorAssign(b)
+}
+
+protocol ShlAssign: Shl {
+    type Other = Self
+    fn shlAssign(modify self, other: Other)
+    operator a << b => a.shlAssign(b)
+}
+
+protocol ShrAssign: Shr {
+    type Other = Self
+    fn shrAssign(modify self, other: Other)
+    operator a >> b => a.shrAssign(b)
+}
+
+protocol NegAssign: Neg {
+    fn negAssign(modify self)
+    operator -a => a.negAssign()
+}
+
+protocol BitNotAssign: BitNot {
+    fn bitNotAssign(modify self)
+    operator ~a => a.bitNotAssign()
+}
+
+// What every number has, so `T: Num` grants each of them.
+protocol Num: Ord + Add + Sub + Mul + Div + Neg {}
 
 // The constructor protocols: one vocabulary over every container of std, so
 // generic code is written once (`fn double<F<_>: Mappable>`). `Mappable`

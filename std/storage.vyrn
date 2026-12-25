@@ -3,11 +3,9 @@
 ///
 /// `writeAtomic` writes a sibling temp file and renames it over the target, so
 /// a crash leaves the whole old file or the whole new one; `writeFile` truncates
-/// first and can leave a torn file. The global forms `save`, `load` and
-/// `loadOr` expand at the call site, where the type is concrete: `save(path,
-/// value)` is `writeAtomic(path, toJson(value))`, so a module that calls `save`
-/// imports `writeAtomic`. `load` yields the prelude `LoadResult<T> = Missing |
-/// Corrupt(Array<Issue>) | Loaded(T)`.
+/// first and can leave a torn file. `loadFile` and `loadFileOr` read a value back
+/// through the decoder the caller passes: a value saved by `writeAtomic(path,
+/// toJson(config))` loads as `loadFile<Config>(path, s -> fromJson<Config>(s))`.
 ///
 /// `writeAtomic` is crash-consistent but not power-loss-durable: without an
 /// `fsync` the rename may not reach the disk. For durability, call
@@ -15,15 +13,39 @@
 /// latency cost most programs do not want.
 import { randomSeed } from "std/random"
 import { assert, assertEq } from "std/assert"
-import { writeFile, renameFile } from "std/fs"
+import { readFile, writeFile, renameFile, removeFile, exists } from "std/fs"
+
+/// What `loadFile` found. A missing file is not a corrupt one.
+export type LoadResult<T> = enum { Missing, Corrupt(Array<Issue>), Loaded(T) }
+
+/// Reads the file at `path` and decodes its text. A file that cannot be read
+/// is `Missing`; `Corrupt` holds every issue `decode` reports.
+export fn loadFile<T>(path: String, decode: fn(String) -> Validation<T>) -> LoadResult<T> {
+    return match readFile(path) {
+        Ok(text) => match decode(text) {
+            Valid(value) => Loaded(value),
+            Invalid(issues) => Corrupt(issues),
+        },
+        Err(why) => Missing,
+    }
+}
+
+/// The value `loadFile` finds, or `other` where the file is missing or corrupt.
+export fn loadFileOr<T>(path: String, decode: fn(String) -> Validation<T>, other: consume T) -> T {
+    return match loadFile(path, decode) {
+        Loaded(value) => value,
+        Corrupt(issues) => other,
+        Missing => other,
+    }
+}
 
 /// Writes `content` to `path` atomically, through a temp in the same directory.
 /// A failed write leaves `path` untouched. A host effect, so generators and
 /// comptime code cannot call it.
 ///
 /// The temp is `<path>.tmp.<seed>` with a per-call seed, so concurrent writers
-/// never share a temp; the last rename wins. There is no delete primitive, so a
-/// failed rename leaves its temp behind: clean `<path>.tmp.*` out of band.
+/// never share a temp; the last rename wins. A failure removes the temp; a
+/// crash can leave one behind.
 export fn writeAtomic(path: String, content: String) -> Result<Bool, String> {
     let u: UInt64 = UInt64(randomSeed())
     return writeAtomicTemp("\{path}.tmp.\{u.toString()}", path, content)
@@ -32,10 +54,14 @@ export fn writeAtomic(path: String, content: String) -> Result<Bool, String> {
 /// `writeAtomic` with the temp named by the caller, so a test can reach the
 /// rename failure.
 fn writeAtomicTemp(tmp: String, path: String, content: String) -> Result<Bool, String> {
-    return match writeFile(tmp, content) {
-        Ok(done) => renameFile(tmp, path),
+    let done = match writeFile(tmp, content) {
+        Ok(written) => renameFile(tmp, path),
         Err(why) => Err(why),
     }
+    if let Err(why) = done {
+        let _ = removeFile(tmp)
+    }
+    return done
 }
 
 fn tempName(path: String, seed: Int64) -> String {
@@ -52,11 +78,10 @@ test "temp names differ per call, so two writers never share a temp" {
 
 test "a failed save reports why and leaves the target untouched" {
     // A temp in a missing directory fails at the write; a written temp with a
-    // missing destination directory fails at the rename and leaks its temp into
-    // the suite's working directory. The name is fixed so `.gitignore` can list
-    // it.
+    // missing destination directory fails at the rename.
     let w = writeAtomicTemp("no/such/dir/state.json.tmp.9", "no/such/dir/state.json", "{}")
     assert(match w { Ok(b) => false, Err(e) => true })
-    let r = writeAtomicTemp("wa-rename-failure-leak.tmp", "no/such/dir/state.json", "{}")
+    let r = writeAtomicTemp("wa-rename-failure.tmp", "no/such/dir/state.json", "{}")
     assert(match r { Ok(b) => false, Err(e) => true })
+    assert(!exists("wa-rename-failure.tmp"))
 }

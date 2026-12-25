@@ -46,7 +46,7 @@ pub struct Diagnostic {
     /// its rendering, then a fix line for each of `more`.
     pub rule: Option<Rule>,
     /// The ways out a site chose by its own state, under the rule's own.
-    pub more: Vec<String>,
+    pub more: Vec<Rule>,
     /// The edits among the ways out that a program can apply, by position.
     /// A way out whose position is unknown has no entry here, only its line in
     /// the menu.
@@ -94,9 +94,9 @@ impl Diagnostic {
         col: usize,
         stage: &'static str,
         rule: Rule,
-        more: Vec<String>,
+        more: Vec<Rule>,
     ) -> Self {
-        let message = menu(rule.render(), &more);
+        let message = menu(rule.render(), more.iter().map(Rule::render));
         Diagnostic {
             rule: Some(rule),
             more,
@@ -113,14 +113,21 @@ impl Diagnostic {
         }
     }
 
+    /// Builds the warning that states `rule` for `stage` at `(line, col)`.
+    pub fn advice(line: usize, col: usize, stage: &'static str, rule: Rule) -> Self {
+        Diagnostic {
+            severity: Severity::Warning,
+            ..Diagnostic::refusal(line, col, stage, rule)
+        }
+    }
+
     /// Renders the rule's sentence again, as `spellings` spell it in the
     /// diagnostic's module. A diagnostic without a rule keeps its message.
     pub fn speak(&mut self, spellings: &crate::ast::Spellings) {
         if let Some(rule) = &self.rule {
-            self.message = menu(
-                rule.render_in(&spellings.speech(self.file.as_deref())),
-                &self.more,
-            );
+            let speech = spellings.speech(self.file.as_deref());
+            let more = self.more.iter().map(|r| r.render_in(&speech));
+            self.message = menu(rule.render_in(&speech), more);
         }
     }
 

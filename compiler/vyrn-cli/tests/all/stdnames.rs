@@ -231,7 +231,8 @@ fn names_export(lit: &str, exports: &BTreeSet<String>) -> bool {
     exports.contains(s) && !SUM_NAMES.contains(&s)
 }
 
-/// The literals of a crate's sources outside test modules.
+/// The string literals of one crate's sources. A table a test writes from Vyrn
+/// (`// Written by`) is the Vyrn's spelling, so its literals are not the crate's.
 fn crate_literals(krate: &str) -> Vec<String> {
     let mut files = Vec::new();
     files_with(
@@ -239,7 +240,10 @@ fn crate_literals(krate: &str) -> Vec<String> {
         "rs",
         &mut files,
     );
-    files.iter().flat_map(|f| literals(&read(f))).collect()
+    (files.iter().map(|f| read(f)))
+        .filter(|src| !src.starts_with("// Written by"))
+        .flat_map(|src| literals(&src))
+        .collect()
 }
 
 /// Holds `rows` to the pin `name`, which only shrinks: under `VYRN_PIN=write` a
@@ -318,8 +322,7 @@ fn the_sum_name_census_only_shrinks() {
 
 /// Pins the literals per crate that are exactly a prelude protocol's name: the
 /// checker reads a protocol by its role (`prelude::Role`), not its spelling.
-/// A table a test writes from Vyrn (`// Written by`) is the Vyrn's spelling,
-/// and `vyrn-syntax`'s `"Fallible"` names a grammar rule.
+/// `vyrn-syntax`'s `"Fallible"` names a grammar rule.
 #[test]
 fn the_protocol_name_census_only_shrinks() {
     let names: Vec<&str> = (vyrn_frontend::prelude::PROTOCOLS.iter())
@@ -327,16 +330,7 @@ fn the_protocol_name_census_only_shrinks() {
         .collect();
     let rows = (CRATES.iter())
         .map(|krate| {
-            let mut files = Vec::new();
-            files_with(
-                &repo_root().join("compiler").join(krate).join("src"),
-                "rs",
-                &mut files,
-            );
-            let lits: Vec<String> = (files.iter().map(|f| read(f)))
-                .filter(|src| !src.starts_with("// Written by"))
-                .flat_map(|src| literals(&src))
-                .collect();
+            let lits = crate_literals(krate);
             let counts = names.iter().map(|n| lits.iter().filter(|l| l == n).count());
             (krate.to_string(), counts.collect())
         })
@@ -351,12 +345,13 @@ fn the_postulate_census_only_shrinks() {
     let mut files = Vec::new();
     files_with(&repo_root().join("std"), "vyrn", &mut files);
     let (mut externs, mut intrinsics, mut empty, mut stubs) = (Vec::new(), Vec::new(), 0, 0);
-    let mut clauses = 0;
+    let (mut clauses, mut axioms) = (0, 0);
     for f in &files {
         let src = read(f);
         let tokens = vyrn_frontend::lexer::lex(&src)
             .unwrap_or_else(|e| panic!("{} lexes: {}", f.display(), e.render()));
         let (program, _) = vyrn_frontend::parser::parse_accum(tokens);
+        axioms += (program.theorems.iter()).filter(|t| t.is_intrinsic).count();
         // A built-in type's protocol member, as `Map`'s `atSet`, is no
         // function of the module.
         // A clause the logic proves of its model is no postulate
@@ -399,9 +394,10 @@ fn the_postulate_census_only_shrinks() {
                 externs.push(func.name.clone());
             } else if func.is_intrinsic {
                 intrinsics.push(func.name.clone());
-            } else if block.stmts.is_empty() && func.proof.is_empty() {
+            } else if block.stmts.is_empty() && func.proof.is_empty() && func.rules.is_none() {
                 // An empty body with a proof is a theorem of its parameters
-                // as they stand, which the prover checks: no postulate.
+                // as they stand, which the prover checks: no postulate. A
+                // proposition of no rules is `False`.
                 empty += 1;
             } else if matches!(block.stmts.first(),
                 Some(vyrn_frontend::ast::Stmt::Expr(vyrn_frontend::ast::Expr::Call { name, .. }, _))
@@ -426,6 +422,7 @@ fn the_postulate_census_only_shrinks() {
         ("empty std body".to_string(), vec![empty]),
         ("noBody stub".to_string(), vec![stubs]),
         ("postulated clause".to_string(), vec![clauses]),
+        ("intrinsic theorem".to_string(), vec![axioms]),
     ];
     shrinking_pin("postulates", "kind\tcount", rows);
 }

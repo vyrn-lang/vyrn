@@ -1,0 +1,7 @@
+/dot.gif -> 200 image/gif, 26 bytes: not text
+  Cache-Control: max-age=86400
+/upload -> 200 text/plain, 15 bytes: 5 bytes of text
+/upload -> 415 text/plain, 35 bytes: not text: bytes are not valid UTF-8
+/ -> 200 text/plain, 5 bytes: hello
+  Set-Cookie: name=ada; Path=/; Max-Age=3600; HttpOnly; Secure; SameSite=Lax
+/ -> 200 text/plain, 16 bytes: hello again, ada

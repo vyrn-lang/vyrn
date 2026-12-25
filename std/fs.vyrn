@@ -1,10 +1,10 @@
-/// Files and directories: read and write a file whole, rename it, flush it,
-/// and list a directory.
+/// Files and directories: read, write, append to, copy, rename and remove a
+/// file, and create, list and remove a directory.
 ///
-/// Every function is an `intrinsic fn` that `std/runtime` serves over WASI;
-/// a generator reads through the loader's resolver instead, limited to the
-/// paths its caller passed, and records each read as a cache input. Every
-/// result, the error half included, is the caller's.
+/// `std/runtime` serves every call over WASI. A generator may only read and
+/// list, through the loader's resolver and limited to the paths its caller
+/// passed, and each read is recorded as a cache input. Every result, the error
+/// half included, is the caller's.
 
 /// The text of the file at `p`, or why it cannot be read: it is missing or is
 /// not UTF-8. A path that holds a NUL names no file.
@@ -20,11 +20,91 @@ export intrinsic fn writeFile(p: String, s: String) -> Result<Bool, String> effe
 /// Creates or truncates the file at `p` and writes `b`.
 export intrinsic fn writeFileBytes(p: String, b: Array<UInt8>) -> Result<Bool, String> effects fsWrite
 
+/// Writes `s` at the end of the file at `p`, which is created if it is missing.
+export intrinsic fn appendFile(p: String, s: String) -> Result<Bool, String> effects fsWrite
+
+/// Writes `b` at the end of the file at `p`, which is created if it is missing.
+export intrinsic fn appendFileBytes(p: String, b: Array<UInt8>) -> Result<Bool, String> effects fsWrite
+
+/// Creates or truncates the file `to` and writes the bytes of `from` to it.
+/// The whole file is held in memory between the two.
+export fn copyFile(from: String, to: String) -> Result<Bool, String> {
+    return match readFileBytes(from) {
+        Ok(b) => writeFileBytes(to, b),
+        Err(why) => Err(why),
+    }
+}
+
 /// Renames the file `from` to `to`, replacing `to`.
 export intrinsic fn renameFile(from: String, to: String) -> Result<Bool, String> effects fsWrite
 
 /// Flushes the file at `p` to the disk.
 export intrinsic fn fsyncFile(p: String) -> Result<Bool, String> effects fsWrite
+
+/// Removes the file at `p`, or the symbolic link and not what it names.
+/// `Ok(false)` where nothing was there; a directory is an `Err`.
+export intrinsic fn removeFile(p: String) -> Result<Bool, String> effects fsWrite
+
+/// Removes the empty directory at `p`; `Ok(false)` where nothing was there.
+export intrinsic fn removeDir(p: String) -> Result<Bool, String> effects fsWrite
+
+intrinsic fn makeDir(p: String) -> Result<Bool, String> effects fsWrite
+
+/// Creates the directory `p` and every missing one above it; `Ok(false)` where
+/// it was there already.
+export fn createDir(p: String) -> Result<Bool, String> {
+    return match makeDir(p) {
+        Ok(made) => Ok(made),
+        Err(why) => createUnder(p, why),
+    }
+}
+
+/// `createDir` after `p` could not be made for the reason `why`: the directory
+/// above it first, then `p` again. A path with none above it, `/x` included,
+/// keeps `why`.
+fn createUnder(p: String, why: String) -> Result<Bool, String> {
+    let cut = p.lastIndexOf("/") ?? 0
+    if cut > 0 {
+        if let Ok(parent) = p.slice(0, cut) {
+            return match createDir(parent) {
+                Ok(made) => makeDir(p),
+                Err(above) => Err(above),
+            }
+        }
+    }
+    return Err(why.copy())
+}
+
+/// What a path names: a directory or a file, its size in bytes, and when it was
+/// last written, in milliseconds since 1970 (`std/time`'s `fromMillis` takes
+/// them). A symbolic link is read as what it names.
+export type FileInfo = {
+    export isDir: Bool,
+    export size: Int64,
+    export modifiedMs: Int64,
+}
+
+/// The file type, 3 for a directory, the size, and the modification time in
+/// nanoseconds.
+intrinsic fn statFile(p: String) -> Result<Array<UInt64>, String> effects fsInfo
+
+/// What is at `p`, or why it cannot be read: nothing is there, or the path may
+/// not be reached.
+export fn fileInfo(p: String) -> Result<FileInfo, String> {
+    return match statFile(p) {
+        Ok(w) => Ok(FileInfo { isDir: w[0] == 3, size: Int64(w[1]), modifiedMs: Int64(w[2] / 1000000) }),
+        Err(why) => Err(why),
+    }
+}
+
+/// Whether `p` names a file or a directory. The answer may be stale by the time
+/// it is used: to read a file that may be missing, match on `readFile`.
+export fn exists(p: String) -> Bool {
+    return match fileInfo(p) {
+        Ok(_) => true,
+        Err(_) => false,
+    }
+}
 
 /// The entry names directly under the directory `p`, sorted, without `.` and
 /// `..`.

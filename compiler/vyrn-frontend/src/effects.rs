@@ -23,8 +23,12 @@ pub enum Effect {
     FsWrite,
     /// A directory is listed.
     FsList,
+    /// A path's kind, size or modification time is read.
+    FsInfo,
     /// The command line is read.
     Args,
+    /// An environment variable is read.
+    Env,
     /// The clock is read.
     Clock,
     /// Entropy is read.
@@ -49,14 +53,16 @@ pub enum Effect {
 }
 
 impl Effect {
-    pub const ALL: [Effect; 16] = [
+    pub const ALL: [Effect; 18] = [
         Effect::Alloc,
         Effect::ReadInput,
         Effect::WriteOutput,
         Effect::FsRead,
         Effect::FsWrite,
         Effect::FsList,
+        Effect::FsInfo,
         Effect::Args,
+        Effect::Env,
         Effect::Clock,
         Effect::Random,
         Effect::Extern,
@@ -77,7 +83,9 @@ impl Effect {
             Effect::FsRead => "fs-read",
             Effect::FsWrite => "fs-write",
             Effect::FsList => "fs-list",
+            Effect::FsInfo => "fs-info",
             Effect::Args => "args",
+            Effect::Env => "env",
             Effect::Clock => "clock",
             Effect::Random => "random",
             Effect::Extern => "extern",
@@ -109,10 +117,10 @@ impl Effect {
     }
 
     /// The set an atom of this effect contributes: the effect itself, and
-    /// `waits` for `net`, because a request is a host wait.
+    /// `waits` for `net` and `serve`, whose operations are host waits.
     pub fn set(self) -> Effects {
         match self {
-            Effect::Net => Effects::of(Effect::Net).with(Effect::Waits),
+            Effect::Net | Effect::Serve => Effects::of(self).with(Effect::Waits),
             e => Effects::of(e),
         }
     }
@@ -120,13 +128,16 @@ impl Effect {
 
 /// A set of effects. `PURE` is the bottom of the lattice; join is union.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub struct Effects(u16);
+pub struct Effects(u32);
+
+/// Each effect is a bit of [`Effects`].
+const _: () = assert!(Effect::ALL.len() <= u32::BITS as usize);
 
 impl Effects {
     pub const PURE: Effects = Effects(0);
 
     pub fn of(e: Effect) -> Effects {
-        Effects(1 << e as u16)
+        Effects(1 << e as u32)
     }
 
     pub fn with(self, e: Effect) -> Effects {
@@ -233,7 +244,8 @@ impl Effect {
     /// whatever generation order left there. `alloc` and `trap` are yes because
     /// the sandbox allocates and can fail, and `gen-only` exists nowhere else.
     /// `fs-read` and `fs-list` go through the loader's resolver and are recorded
-    /// as cache inputs.
+    /// as cache inputs; `fs-info` is no, because a modification time changes
+    /// where the bytes the key holds do not.
     pub fn gen(self) -> bool {
         match self {
             Effect::Alloc | Effect::FsRead | Effect::FsList | Effect::Trap | Effect::GenOnly => {
@@ -242,7 +254,9 @@ impl Effect {
             Effect::ReadInput
             | Effect::WriteOutput
             | Effect::FsWrite
+            | Effect::FsInfo
             | Effect::Args
+            | Effect::Env
             | Effect::Clock
             | Effect::Random
             | Effect::Extern
@@ -282,6 +296,7 @@ fn refusal(e: Option<Effect>, name: &str) -> String {
         Some(Effect::Random) => "reads entropy".to_string(),
         Some(Effect::Waits) => "waits".to_string(),
         Some(Effect::Net) => "makes an outbound request".to_string(),
+        Some(Effect::Serve) => "listens for connections".to_string(),
         Some(Effect::Extern) => format!("calls the extern `{name}`"),
         // Name the word the source wrote: `@info` is the sugar's internal spelling of
         // `log.info(..)`, and no source can lex it.

@@ -200,7 +200,8 @@ fn walk(
 }
 
 /// Appends the fact `l >= 0` to `out` as [`Body::heads`] holds it, where
-/// each of its terms is a name's value or length.
+/// each of its terms is a name's value or length; the value of an array is
+/// each of its elements.
 fn head_of(l: &Lin, out: &mut Vec<HeadTerm>) {
     let term = |(t, k): &(Term, i64)| match *t {
         Term::Val(n) => Some(HeadTerm::Val(*k, n)),
@@ -356,6 +357,46 @@ enum Part {
 
 /// `sum(k * part) >= 0` over the fields of one record value, parts sorted.
 type RecordFact = Vec<(Part, i64)>;
+
+/// `invs` less each that one or two of the others imply: a proof shows and
+/// assumes each fact at every step, and that four lengths are equal is six
+/// bounds, not the twelve between each two.
+pub(crate) fn strongest(mut invs: Vec<crate::model::Invariant>) -> Vec<crate::model::Invariant> {
+    use crate::model::{Invariant, Part};
+    let elem = |i: &Invariant| i.iter().any(|(p, _)| matches!(p, Part::Elem(_)));
+    // `a - b`, parts sorted, the constant last.
+    let less = |a: &[(Part, i64)], b: &[(Part, i64)]| -> Invariant {
+        let mut d: BTreeMap<Part, i64> = BTreeMap::new();
+        for (p, k) in (a.iter().cloned()).chain(b.iter().map(|(p, k)| (p.clone(), -k))) {
+            *d.entry(p).or_default() += k;
+        }
+        d.into_iter().filter(|(_, k)| *k != 0).collect()
+    };
+    let holds = |d: &Invariant| d.iter().all(|(p, k)| *p == Part::One && *k >= 0);
+    // The element bounds go first, while the bounds between fields all stand.
+    let mut order: Vec<usize> = (0..invs.len()).collect();
+    order.sort_by_key(|&i| !elem(&invs[i]));
+    let mut kept = vec![true; invs.len()];
+    for at in order {
+        let others = || {
+            (0..invs.len())
+                .filter(|&j| j != at && kept[j])
+                // An array with no element holds every element bound, so
+                // those bounds say nothing of the fields alone.
+                .filter(|&j| elem(&invs[at]) || !elem(&invs[j]))
+                .map(|j| &invs[j])
+        };
+        let implied = others().any(|o| {
+            let d = less(&invs[at], o);
+            // Two parts and the constant are the most one more bound settles.
+            holds(&d) || d.len() <= 3 && others().any(|b| holds(&less(&d, b)))
+        });
+        kept[at] = !implied;
+    }
+    let mut kept = kept.into_iter();
+    invs.retain(|_| kept.next().unwrap_or(true));
+    invs
+}
 
 /// Per record node, the facts a walk saw a value of that type not keep.
 type Broken = BTreeMap<String, BTreeSet<RecordFact>>;
@@ -535,28 +576,63 @@ impl Summaries {
             .collect()
     }
 
-    /// The record facts the walk keeps of each declaration, but the facts
-    /// over each element of a field, and the [`Summaries::entries`], as
+    /// What each body keeps of the integer arrays it takes by `modify`
+    /// ([`Frame::own`]) or answers the elements of ([`Frame::result`]), and
+    /// of the records it takes by `modify` ([`Frame::lists`]), by the body,
+    /// where it keeps any.
+    fn keeps(&self) -> HashMap<FnId, Vec<crate::model::Keep>> {
+        use crate::model::Keep;
+        let mut out: HashMap<FnId, Vec<Keep>> = HashMap::new();
+        let mut own: Vec<_> = (self.frames.iter())
+            .filter(|(_, fr)| fr.own || fr.result || fr.left() != 0)
+            .collect();
+        own.sort_by_key(|((f, k), _)| (f.index(), *k));
+        for ((f, k), frame) in own {
+            let of = out.entry(*f).or_default();
+            if frame.result {
+                of.push(Keep::Result(*k));
+            }
+            if frame.left() != 0 {
+                of.push(Keep::Fields(*k, frame.left()));
+            }
+            if !frame.own {
+                continue;
+            }
+            of.push(Keep::Elems(*k));
+            if let [m] = frame.moves[..] {
+                if matches!(m, Moves::Keeps | Moves::Grows) {
+                    of.push(Keep::Grows(*k));
+                }
+                if matches!(m, Moves::Keeps | Moves::Shrinks) {
+                    of.push(Keep::Shrinks(*k));
+                }
+            }
+        }
+        out
+    }
+
+    /// The record facts the walk keeps of each declaration, and the [`Summaries::entries`], as
     /// the model's [`crate::model::Contracts`].
     pub fn contracts(&self) -> crate::model::Contracts {
         use crate::model::Part as P;
         let of = |f: &RecordFact| {
             (f.iter())
                 .map(|(p, k)| match p {
-                    Part::Val(x) => Some((P::Val(x.clone()), *k)),
-                    Part::Len(x) => Some((P::Len(x.clone()), *k)),
-                    Part::One => Some((P::One, *k)),
-                    Part::Elem(_) => None,
+                    Part::Val(x) => (P::Val(x.clone()), *k),
+                    Part::Len(x) => (P::Len(x.clone()), *k),
+                    Part::One => (P::One, *k),
+                    Part::Elem(x) => (P::Elem(x.clone()), *k),
                 })
-                .collect::<Option<Vec<_>>>()
+                .collect::<Vec<_>>()
         };
         let by_decl = (self.facts.by_decl.iter())
-            .map(|(d, fs)| (d.clone(), fs.iter().filter_map(of).collect::<Vec<_>>()))
+            .map(|(d, fs)| (d.clone(), strongest(fs.iter().map(of).collect())))
             .filter(|(_, fs)| !fs.is_empty());
         crate::model::Contracts {
             of: by_decl.collect(),
             pre: self.entries(),
             post: self.posts(),
+            keeps: self.keeps(),
             instances: Arc::clone(&self.instances),
             params: Arc::new(
                 (self.at.iter())
@@ -610,11 +686,11 @@ impl Summaries {
 
 /// Whether the model's contracts read term `t` of a fact a body states: the
 /// value or the length of its result or of a parameter, or of a parameter's
-/// field. A field of the result may be the payload of an `Option`, which no
-/// slot of the model names.
+/// field, or the integer a variant of its result holds ([`payload`]).
 fn part(t: &Term) -> bool {
     match t {
         Term::Val(_) | Term::Len(_) => true,
+        Term::Field(n, i) if n.index() == 0 => payload(*i).is_some(),
         Term::Field(n, _) | Term::Col(n, _) => n.index() >= 1,
         _ => false,
     }
@@ -1160,6 +1236,19 @@ struct Frame {
     /// For a `modify` index array: the same of every element the argument
     /// holds at exit.
     own: bool,
+    /// For a `modify` record: its fields that are strings or arrays, a bit
+    /// each by the field's index, the first 64.
+    lists: u64,
+}
+
+impl Frame {
+    /// The fields of [`Frame::lists`] whose length the body leaves alone.
+    fn left(&self) -> u64 {
+        (self.moves.iter().zip(0..u64::BITS))
+            .filter(|(m, _)| **m == Moves::Keeps)
+            .fold(0, |of, (_, i)| of | 1 << i)
+            & self.lists
+    }
 }
 
 /// Per body's row and parameter, its [`Frame`].
@@ -1186,7 +1275,14 @@ fn frames(
             let moves = vec![Moves::Keeps; slots(b, *p, decls).unwrap_or(0)];
             let row = index_elements(&b.names[p.index()].ty, decls);
             if !moves.is_empty() || row {
+                let fields = (!moves.is_empty())
+                    .then(|| vyrn_frontend::types::record_fields(&b.names[p.index()].ty, decls))
+                    .flatten();
+                let list = |t: &Type| t.is_string() || t.array_of().is_some();
                 let frame = Frame {
+                    lists: (fields.iter().flat_map(|fs| fs.iter()).zip(0..u64::BITS))
+                        .filter(|(f, _)| list(&f.ty))
+                        .fold(0, |of, (_, i)| of | 1 << i),
                     result: row && returns_index_array(b, decls),
                     own: row && !moves.is_empty(),
                     moves,
@@ -3874,10 +3970,17 @@ fn unslot(i: u32) -> (u64, usize, u32) {
     (u64::from(i >> 20), ((i >> 10) & 0x3FF) as usize, i & 0x3FF)
 }
 
+/// The tag of the variant and the position in it of the integer that field
+/// `i` of an enum result names, or `None` for a field of a record there.
+pub fn payload(i: u32) -> Option<(u64, usize)> {
+    let (t, p, f) = unslot(i);
+    (f == WHOLE).then_some((t, p))
+}
+
 /// The variants of the enum `ty` resolves to. An enum or the name of one is
 /// borrowed: copying a long enum at each row cost each program that matches
 /// on one in time quadratic in its variants.
-fn enum_variants<'t>(
+pub(crate) fn enum_variants<'t>(
     ty: &'t Type,
     decls: &'t HashMap<String, TypeDecl>,
 ) -> Option<Cow<'t, [vyrn_frontend::ast::EnumVariant]>> {
@@ -7165,7 +7268,8 @@ impl<'a> Walk<'a> {
         self.record = record;
         if record {
             let mut facts = Vec::new();
-            cands.iter().for_each(|c| head_of(c, &mut facts));
+            let kept = cands.iter().chain(temps.iter().map(|(_, t)| t));
+            kept.for_each(|c| head_of(c, &mut facts));
             if !facts.is_empty() {
                 self.heads.push((site, facts));
             }
@@ -7443,7 +7547,9 @@ impl<'a> Walk<'a> {
                             Effect::ReadInput
                                 | Effect::FsRead
                                 | Effect::FsList
+                                | Effect::FsInfo
                                 | Effect::Args
+                                | Effect::Env
                                 | Effect::Clock
                                 | Effect::Random
                         )
@@ -7860,7 +7966,7 @@ fn writes_of(ss: &[St], n: Name) -> usize {
 }
 
 /// Per name, [`writes_of`] over `ss`, for a pass that asks it of many names.
-fn writes_count(ss: &[St], names: usize) -> Vec<u32> {
+pub(crate) fn writes_count(ss: &[St], names: usize) -> Vec<u32> {
     let mut out = vec![0; names];
     each_write(ss, &mut |m| out[m.index()] += 1);
     out

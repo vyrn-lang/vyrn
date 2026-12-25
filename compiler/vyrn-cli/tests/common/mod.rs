@@ -293,6 +293,26 @@ pub fn roots_in(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// The options and resolver `vyrn` loads `root` with: the std root and the
+/// nearest manifest's keys.
+pub fn cli_load(root: &str) -> vyrn_frontend::loader::LoadOptions {
+    let mut opts = vyrn_frontend::loader::LoadOptions {
+        std_root: Some(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../std")
+                .to_string_lossy()
+                .replace('\\', "/"),
+        ),
+        expansions: vyrn_frontend::project::Expansions::shared(),
+        ..Default::default()
+    };
+    let dir = Path::new(root).parent().expect("a file has a directory");
+    if let Some(m) = vyrn_frontend::manifest::find(dir).expect("the manifest parses") {
+        m.load_options(&mut opts);
+    }
+    opts
+}
+
 pub fn examples_dir() -> PathBuf {
     // vyrn-cli/ -> compiler/ -> repo root -> examples/
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -523,8 +543,7 @@ pub const FIXED_TIME: &str = "1700000000000";
 pub const FIXED_SEED: &str = "424242";
 
 /// Runs `cmd` in `dir` with stdin from `stdin_fixture` when it exists, else closed so a
-/// `readLine()` example cannot hang, and with the fixed clock and seed. The
-/// wasm run forwards those to the guest with `--env`.
+/// `readLine()` example cannot hang, and with the fixed clock and seed.
 pub fn run_io(mut cmd: Command, dir: &Path, stdin_fixture: &Path) -> std::process::Output {
     cmd.current_dir(dir);
     cmd.env("VYRN_FIXED_TIME", FIXED_TIME);

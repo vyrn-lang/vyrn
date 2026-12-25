@@ -1,0 +1,90 @@
+// Generic code over two types: a bound fixes the types its protocol leaves to
+// each impl, so `v * k` scales any vector by its own kind of number.
+
+import { print } from "std/io"
+
+type Vec2 = { x: Float64, y: Float64 }
+
+// `v * 2.0` scales, and `v * v` is the dot product.
+impl Mul for Vec2 {
+    type Other = Float64
+
+    fn mul(self, k: Float64) -> Vec2 {
+        return Vec2(self.x * k, self.y * k)
+    }
+}
+
+impl Mul for Vec2 {
+    type Output = Float64
+
+    fn mul(self, other: Vec2) -> Float64 {
+        return self.x * other.x + self.y * other.y
+    }
+}
+
+fn scale<V: Mul<Other = K, Output = V>, K>(v: V, k: K) -> V {
+    return v * k
+}
+
+// Two bounds of one protocol, told apart by the operand.
+fn dotScaled<V: Mul<Other = K, Output = V> + Mul<Other = V, Output = K>, K>(v: V, k: K) -> K {
+    return v * k * v
+}
+
+// No argument has the type `R`: the impl that multiplies two `V`s gives it.
+fn squared<V: Mul<Other = V, Output = R>, R>(v: V) -> R {
+    return v * v
+}
+
+// The same form fixes a type of any protocol.
+protocol Source {
+    type Item
+
+    fn item(self, i: Int64) -> Item
+}
+
+type Countdown = { from: Int64 }
+
+impl Source for Countdown {
+    fn item(self, i: Int64) -> Int64 {
+        return self.from - i
+    }
+}
+
+type Words = { all: Array<String> }
+
+impl Source for Words {
+    fn item(self, i: Int64) -> String {
+        return self.all[i].copy()
+    }
+}
+
+fn sum<S: Source<Item = Int64>>(s: S, count: Int64) -> Int64 {
+    let mut total = 0
+    for i in 0..count {
+        total = total + s.item(i)
+    }
+    return total
+}
+
+fn gather<S: Source<Item = T>, T, U>(s: S, count: Int64, f: fn(T) -> U) -> Array<U> {
+    let mut out: Array<U> = []
+    for i in 0..count {
+        out.push(f(s.item(i)))
+    }
+    return out
+}
+
+fn main() -> Int64 {
+    let v = Vec2(3.0, 4.0)
+    let twice = scale(v, 2.0)
+    print("\{twice.x} \{twice.y}")
+    print(scale(6, 7))
+    print(dotScaled(v, 2.0))
+    print(squared(v))
+    print(squared(9))
+    print(sum(Countdown(10), 4))
+    let sizes = gather(Words(["a", "bcd", "ef"]), 3, w -> w.byteLength())
+    print("\{sizes[0]} \{sizes[1]} \{sizes[2]}")
+    return 0
+}

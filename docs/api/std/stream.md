@@ -94,6 +94,39 @@ the other. Both inputs are consumed.
 Eager, so an endless side hangs: a wrapper owns one source because a cursor
 holds one box. Wrap an endless side in `take` first.
 
+## Kept
+
+```vyrn
+type Kept = { at: Int64 }
+```
+
+A stream of text that module state may hold, which no must-use value may be:
+the address of its box. `keptEnd` owes it the close.
+
+## keep
+
+```vyrn
+fn keep(s: consume Stream<String>) -> Kept
+```
+
+Keeps `s` until `keptEnd`.
+
+## keptNext
+
+```vyrn
+fn keptNext(k: Kept) -> Option<String>
+```
+
+The next element of the kept stream, or `None` at its end.
+
+## keptEnd
+
+```vyrn
+fn keptEnd(k: consume Kept) -> Unit
+```
+
+Closes the kept stream. No copy of `k` may be read after it.
+
 ## Stream.close
 
 ```vyrn

@@ -51,7 +51,7 @@ pub fn traps(ss: &[Stmt], args: &[(usize, i64)], fuel: u64) -> bool {
             return false;
         };
         let binds = [w.w, honest, q, h];
-        let no = w.lg.k("False", 0);
+        let no = w.lg.k(vyrn_logic::FALSE, 0);
         let (ty, proof) = (w.bind(true, &binds, no), w.bind(false, &binds, p));
         w.lg.check(ty, proof).is_ok()
     });
@@ -82,6 +82,7 @@ fn started<T>(
         tags: &[],
         reach: &|_| Reach::Linear,
         say: &|_| None,
+        length: &|_| false,
     };
     walk(&claim, |w, ds| {
         w.w = w.local(w.n.world);
@@ -343,7 +344,7 @@ impl Walk<'_> {
         let p = self.lg.whnf(&self.locals, p)?;
         let (name, args) = self.ctor(p)?;
         match (&*name, &args[..]) {
-            ("And", &[a, b]) => {
+            (vyrn_logic::AND, &[a, b]) => {
                 let (l, r) = (self.side(0, h), self.side(1, h));
                 let (yes, x) = self.judged(a, l)?;
                 if !yes {
@@ -352,7 +353,7 @@ impl Walk<'_> {
                 let (yes, y) = self.judged(b, r)?;
                 Some((yes, if yes { self.pair(a, b, x, y) } else { y }))
             }
-            ("False", _) => Some((false, h)),
+            (vyrn_logic::FALSE, _) => Some((false, h)),
             (vyrn_logic::EQ, &[ty, a, b]) if ty == self.n.bool_ty => {
                 let [a, b] = [a, b].map(|x| self.lg.whnf(&self.locals, x));
                 let (a, b) = (a?, b?);
@@ -363,7 +364,7 @@ impl Walk<'_> {
                 if a == b {
                     return Some((true, self.lg.refl(ty, a)));
                 }
-                let no = self.lg.k("False", 0);
+                let no = self.lg.k(vyrn_logic::FALSE, 0);
                 let by = if a == self.n.yes { "clash" } else { "clashed" };
                 Some((false, self.model(by, &[no, h])))
             }

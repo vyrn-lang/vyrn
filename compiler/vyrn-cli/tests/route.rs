@@ -6,17 +6,19 @@
 //! binary and wasmtime runs that same file, so the gate holds the host
 //! (`wasi_host.c`) fixed.
 //!
-//! Ignored by default: it needs clang, wasmtime, and a wabt release with simde
-//! under `tools/` (or `$VYRN_WASM2C` and `$VYRN_SIMDE`). A missing tool is a
-//! SKIP; `VYRN_REQUIRE_TOOLS` turns the skip into a failure.
+//! The comparisons are ignored by default. They need clang, wasmtime, and a
+//! wabt release with simde under `tools/` (or `$VYRN_WASM2C` and `$VYRN_SIMDE`).
+//! The tests of the native cache and of the split need no wasmtime and run on
+//! every host. A missing tool is a SKIP; `VYRN_REQUIRE_TOOLS` turns the skip
+//! into a failure.
 
 mod common;
 use common::*;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// The route's tools, or the reason the run is a SKIP.
-fn route_tools() -> Option<PathBuf> {
+/// The tools a native build needs.
+fn native_tools() -> Option<()> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let wasm2c = match vyrn_codegen::toolchain::wasm2c_from(&root) {
         Ok(found) => found.map(|t| t.exe),
@@ -26,6 +28,12 @@ fn route_tools() -> Option<PathBuf> {
     let simde = vyrn_codegen::toolchain::simde_from(&root).map(|(p, _)| p);
     require_tools("simde", "VYRN_SIMDE", simde)?;
     require_tools("clang", "CLANG", vyrn_codegen::toolchain::find_clang())?;
+    Some(())
+}
+
+/// The wasmtime the route is compared against, when a native build has its tools too.
+fn route_tools() -> Option<PathBuf> {
+    native_tools()?;
     wasmtime()
 }
 
@@ -97,13 +105,8 @@ fn every_example_agrees_between_the_wasm2c_route_and_the_wasm_engine() {
 
         let module = exe.with_extension("wasm");
         let mut wasm_cmd = Command::new(&wasmtime);
-        wasm_cmd.arg("run").arg("--dir").arg(".");
-        wasm_cmd
-            .arg("--env")
-            .arg(format!("VYRN_FIXED_TIME={FIXED_TIME}"));
-        wasm_cmd
-            .arg("--env")
-            .arg(format!("VYRN_FIXED_SEED={FIXED_SEED}"));
+        // The guest sees the environment the native binary does, fixed clock and seed included.
+        wasm_cmd.args(["run", "--dir", ".", "-S", "inherit-env"]);
         wasm_cmd.arg(&module);
         wasm_cmd.args(&prog_args);
         let w = run_io(wasm_cmd, &dir, &stdin_fixture);
@@ -229,35 +232,37 @@ fn wasm_opt_rewrites_the_module_and_keeps_the_output() {
     assert_eq!(norm(&opt.stderr), norm(&plain.stderr));
 }
 
-/// A cached object that fails its `.sum` is rebuilt, never linked: a truncated
-/// object and a deleted one both leave the build green and its output the same.
-#[test]
-#[ignore = "needs clang, wasm2c, simde and wasmtime; run explicitly: cargo test -p vyrn-cli --release --test route -- --ignored"]
-fn a_damaged_native_cache_entry_is_rebuilt() {
-    if route_tools().is_none() {
-        eprintln!("SKIP: the wasm2c route's tools are not all present");
-        return;
+/// Native builds under a home of their own, so their cache starts empty.
+struct Fresh {
+    dir: Scratch,
+    wasm2c: PathBuf,
+    simde: PathBuf,
+}
+
+impl Fresh {
+    /// The pinned tools live under the real home, so they are resolved there
+    /// and handed over by override.
+    fn new(name: &str) -> Fresh {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let wasm2c = vyrn_codegen::toolchain::wasm2c_from(&root);
+        Fresh {
+            dir: scratch(name),
+            wasm2c: wasm2c.unwrap().unwrap().exe,
+            simde: vyrn_codegen::toolchain::simde_from(&root).unwrap().0,
+        }
     }
-    let path = examples_dir().join("nbody.vyrn");
-    let out_dir = scratch("route-native-cache");
-    // The cache lives under the home this test replaces, and so do the pinned
-    // tools: resolve them under the real home and hand them over by override.
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let wasm2c = vyrn_codegen::toolchain::wasm2c_from(&root)
-        .unwrap()
-        .unwrap()
-        .exe;
-    let (simde, _) = vyrn_codegen::toolchain::simde_from(&root).unwrap();
-    let home = out_dir.join("home");
-    let built = || {
-        let exe = out_dir.join("nbody.exe");
+
+    /// What the binary built from `path` prints.
+    fn prints(&self, path: &Path) -> String {
+        let home = self.dir.join("home");
+        let exe = self.dir.join("built.exe");
         let build = vyrn()
-            .env("VYRN_WASM2C", &wasm2c)
-            .env("VYRN_SIMDE", &simde)
+            .env("VYRN_WASM2C", &self.wasm2c)
+            .env("VYRN_SIMDE", &self.simde)
             .env("USERPROFILE", &home)
             .env("HOME", &home)
             .arg("build")
-            .arg(&path)
+            .arg(path)
             .arg("-o")
             .arg(&exe)
             .output()
@@ -265,21 +270,91 @@ fn a_damaged_native_cache_entry_is_rebuilt() {
         assert!(build.status.success(), "{}", norm(&build.stderr));
         assert_eq!(norm(&build.stderr), "", "a native build warns");
         norm(&Command::new(&exe).output().expect("run").stdout)
+    }
+
+    /// The one toolchain directory of the cache.
+    fn cache(&self) -> PathBuf {
+        let mut dirs = std::fs::read_dir(self.dir.join("home/.vyrn/cache/native")).unwrap();
+        dirs.next().unwrap().unwrap().path()
+    }
+
+    /// The cached objects of the programs' own code, by name.
+    fn parts(&self) -> std::collections::BTreeSet<String> {
+        std::fs::read_dir(self.cache())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.starts_with("part-") && n.ends_with(".o"))
+            .collect()
+    }
+}
+
+/// A cached object that fails its `.sum` is rebuilt, never linked: a truncated
+/// object and a deleted one both leave the build green and its output the same.
+#[test]
+fn a_damaged_native_cache_entry_is_rebuilt() {
+    if native_tools().is_none() {
+        eprintln!("SKIP: the wasm2c route's tools are not all present");
+        return;
+    }
+    let path = examples_dir().join("nbody.vyrn");
+    let fresh = Fresh::new("route-native-cache");
+    let want = fresh.prints(&path);
+    let part = fresh.parts().pop_first().unwrap();
+    for name in ["wasm-rt-mem-impl.o", part.as_str()] {
+        let entry = fresh.cache().join(name);
+        // A COFF object carries its build time, so a rebuild matches in length only.
+        let whole = std::fs::read(&entry).unwrap();
+        std::fs::write(&entry, &whole[..whole.len() / 2]).unwrap();
+        assert_eq!(fresh.prints(&path), want);
+        assert_eq!(std::fs::read(&entry).unwrap().len(), whole.len(), "{name}");
+        std::fs::remove_file(&entry).unwrap();
+        assert_eq!(fresh.prints(&path), want);
+        assert!(entry.exists(), "{name}");
+    }
+}
+
+/// A module of 128 KiB compiles in several objects, prints what `vyrn run`
+/// prints, and compiles one object again when one constant changes. Each
+/// function returns two values through a small one that other objects call too.
+#[test]
+fn a_large_module_compiles_in_parts() {
+    if native_tools().is_none() {
+        eprintln!("SKIP: the wasm2c route's tools are not all present");
+        return;
+    }
+    let fresh = Fresh::new("route-split");
+    let path = fresh.dir.join("large.vyrn");
+    let write = |constant: u32| {
+        let step = |i: u32| format!("    n = (n * {} + {i}) % 1000003\n", 2 * i + 3);
+        let steps: String = (0..40).map(step).collect();
+        let mut text = String::from(
+            "import { print } from \"std/io\"\n\n\
+             type Pair = { a: Int64, b: Int64 }\n\n\
+             fn pair(a: Int64, b: Int64) -> Pair {\n    return Pair { a: a, b: b % 7 }\n}\n\n",
+        );
+        let mut calls = String::new();
+        for f in 0..250 {
+            let first = if f == 100 { constant } else { 11 };
+            text += &format!(
+                "fn f{f}(x: Int64) -> Pair {{\n    let mut n = x + {first}\n{steps}    return pair(n, x)\n}}\n\n"
+            );
+            calls += &format!("    let p{f} = f{f}(n)\n    n = p{f}.a + p{f}.b\n");
+        }
+        text += &format!(
+            "fn main() -> Int64 {{\n    let mut n = 1\n{calls}    print(n)\n    return 0\n}}\n"
+        );
+        std::fs::write(&path, text).unwrap();
+        let run = vyrn().arg("run").arg(&path).output().expect("vyrn run");
+        assert!(run.status.success(), "{}", norm(&run.stderr));
+        norm(&run.stdout)
     };
-    let want = built();
-    let entry = std::fs::read_dir(home.join(".vyrn/cache/native"))
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .path()
-        .join("wasm-rt-mem-impl.o");
-    // A COFF object carries its build time, so a rebuild matches in length only.
-    let whole = std::fs::read(&entry).unwrap();
-    std::fs::write(&entry, &whole[..whole.len() / 2]).unwrap();
-    assert_eq!(built(), want);
-    assert_eq!(std::fs::read(&entry).unwrap().len(), whole.len());
-    std::fs::remove_file(&entry).unwrap();
-    assert_eq!(built(), want);
-    assert!(entry.exists());
+    let want = write(11);
+    assert_eq!(fresh.prints(&path), want);
+    let before = fresh.parts();
+    assert!(before.len() > 2, "{before:?}");
+    assert_eq!(fresh.prints(&path), want);
+    assert_eq!(fresh.parts(), before, "an unchanged program compiled again");
+    let want = write(12);
+    assert_eq!(fresh.prints(&path), want);
+    assert_eq!(fresh.parts().difference(&before).count(), 1);
 }

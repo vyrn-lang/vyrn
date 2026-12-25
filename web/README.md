@@ -11,10 +11,9 @@ sysroot.
 A compute-only vyrn module imports exactly two preview1 functions — `fd_write`
 and `proc_exit`. A module using input (`args`/`readLine`/`readFile`/`writeFile`/
 `renameFile`) additionally pulls in `args_get`, `args_sizes_get`,
-`fd_read`, `fd_close`, `fd_prestat_get`, `path_open` and `path_rename`; a clock
+`fd_read`, `fd_close`, `fd_prestat_get`, `path_open` and the other `path_*` calls; a clock
 or random one adds `clock_time_get`, `random_get` and the `environ_*` pair
-(the injected fixed values). Thirteen are declared and the module keeps
-only the ones its own code reaches, so the count above is a fact about each
+(the injected fixed values). The module keeps only the ones its own code reaches, so the count above is a fact about each
 module rather than about the backend. The input syscalls get **graceful
 degradation**, not file access: a page has no argv and no filesystem, so
 `args()` returns an empty array and `readFile`/`writeFile` return their
@@ -68,7 +67,7 @@ const r = await runVyrn(bytes, {
 The shim reads each `vyrn.*` signature out of the module's own
 **`vyrn:exports` custom section** and wraps the host function: a `String`
 crosses as a `(ptr, len)` pair decoded from linear memory, `Int64`/`UInt64` are
-JS `BigInt`s, floats and Bool map naturally, and a `UInt32` arrives unsigned. A
+JS `BigInt`s, an `Array<UInt8>` is a `Uint8Array` of its own, floats and Bool map naturally, and a `UInt32` arrives unsigned. A
 missing extern is a clear instantiate error naming provided vs wanted.
 
 String *returns* from JS are not supported: an import cannot allocate inside
@@ -106,7 +105,8 @@ inside the module — it takes the module's exported `__vyrn_malloc`, writes the
 block of an `Array<UInt8>` (`len` and `cap` as two 64-bit words, then the UTF-8),
 and passes its address; `vyrn` force-exports `__vyrn_malloc` whenever an
 `export extern fn` has a String parameter. A returned `String` is such a block,
-which the shim decodes by its `len`.
+which the shim decodes by its `len`. An `Array<UInt8>` crosses the same way,
+undecoded: a `Uint8Array` on the page, and address 0 is the empty array.
 
 `String`, `Bool`, `Int32` and `UInt32` all lower to a wasm `i32`, so BOTH ends of
 a call are resolved from the declaration: a `string` parameter takes a JS string

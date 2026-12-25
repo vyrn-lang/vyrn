@@ -77,9 +77,9 @@ fn statement(env: &mut Env, odd: ExprId, rhs: impl Fn(&mut Env, ExprId) -> ExprI
     let s = &mut env.store;
     let nat = s.name("std.logic.Nat");
     let nat = s.cnst(nat, &[]);
-    let one = s.succ(s.zero());
-    let eq = s.name("Eq");
-    let eq = s.cnst(eq, &[one]);
+    let zero = s.zero();
+    let eq = s.name(vyrn_logic::EQ);
+    let eq = s.cnst(eq, &[zero]);
     let l = s.app(odd, n);
     let body = s.apps(eq, &[nat, l, r]);
     s.pi(nat, body)
@@ -137,6 +137,7 @@ fn a_false_statement_leaves_the_zero_case_open() {
     let Err(Unsolved {
         goal: Some(goal),
         reason,
+        ..
     }) = prove(&mut env, ty, &script(), &laws, None)
     else {
         panic!("a false statement has no proof");

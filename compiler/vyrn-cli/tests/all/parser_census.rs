@@ -81,7 +81,6 @@ fn parser_sections() -> Vec<Section> {
         sec("fn unary", Grammar),
         sec("fn template", Desugar),
         sec("fn match_expr", Grammar),
-        sec("fn storage_desugar", Desugar),
         sec("fn if_expr", Grammar),
         sec("mod tests", Tests),
     ]

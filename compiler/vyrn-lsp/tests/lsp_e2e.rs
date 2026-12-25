@@ -1600,7 +1600,8 @@ fn vyx_lex_error_publishes_into_the_vyx_buffer() {
 
 const ROUTES_APP: &str = "import { pages } from \"std/ui\"\n\
     import { route } from pages(\"./routes\")\n\
-    fn handle(req: Request) -> Response { return route(req) }\n";
+    fn handle(req: Request) -> Response { return route(req) }\n\
+        import { Request, Response } from \"std/message\"\n";
 
 /// Writes `app` as `app.vyrn` and each `(path, text)` of `files` into a fresh
 /// directory, and returns the directory.
@@ -2732,7 +2733,8 @@ fn semantic_tokens_classify_constructor_in_vyx_script() {
 /// A `pagesThemed` app with one themed route, `routes/index.vyx`.
 const PAGES_PAGE_APP: &str = "import { pagesThemed } from \"std/ui\"\n\
     import { route } from pagesThemed(\"./routes\", \"./theme.json\")\n\
-    fn handle(req: Request) -> Response { return route(req) }\n";
+    fn handle(req: Request) -> Response { return route(req) }\n\
+        import { Request, Response } from \"std/message\"\n";
 const PAGES_INDEX: &str = "<script>\n\
     import { format, fromMillis } from \"std/time\"\n\
     import * as clk from \"std/time\"\n\
@@ -3013,7 +3015,8 @@ fn open_only_component_vyx_is_fully_analyzed() {
 
 const FAR_ROOT_APP: &str = "import { pages } from \"std/ui\"\n\
     import { route } from pages(\"./app/routes\")\n\
-    fn handle(req: Request) -> Response { return route(req) }\n";
+    fn handle(req: Request) -> Response { return route(req) }\n\
+        import { Request, Response } from \"std/message\"\n";
 const FAR_ROOT_PAGE: &str = "<script>\n\
     import { format, fromMillis } from \"std/time\"\n\
     fn shown() -> String {\n\
@@ -3923,7 +3926,8 @@ fn is_dev_entry_positive_and_negative() {
 
     let server_src = "import { rpcServer } from \"std/rpc\"\n\
         import { rpcHandle } from rpcServer(\"./contract\")\n\
-        fn handle(req: Request) -> Response { return rpcHandle(req) }\n";
+        fn handle(req: Request) -> Response { return rpcHandle(req) }\n\
+        import { Request, Response } from \"std/message\"\n";
     let server_uri = "file:///n%3A/lang/scratch/server.vyrn";
     did_open(&mut client, server_uri, "vyrn", server_src);
     assert!(
@@ -6484,18 +6488,28 @@ fn save_word_profile(path: &std::path::Path, text: &str) {
     ));
     let hashes =
         vyrn_frontend::analyze_judged(text, linker, None, &vyrn_lower::JUDGE).module_hashes;
-    let site = |verb: &str, blocks, bytes| vyrn_lower::lastrun::SiteCount {
-        function: "word".to_string(),
+    let mut run = vyrn_lower::profile::Profile::new(&["operations", "blocks", "bytes"]);
+    let root = path.to_string_lossy().into_owned();
+    let func = run.func(vyrn_lower::profile::Func {
+        name: "word".to_string(),
+        file: Some(root.clone()),
+        line: 1,
+    });
+    run.nodes.push(vyrn_lower::profile::Node {
+        func,
+        caller: None,
+        own: vec![200, 3, 40],
+    });
+    run.lines.push(vyrn_lower::profile::Line {
+        func,
         line: 2,
-        verb: verb.to_string(),
-        blocks,
-        bytes,
-        freed: blocks,
-        live: 0,
-    };
-    let stamp = vyrn_lower::lastrun::stamp(text, &hashes);
-    let sites = [site("allocates", 3, 40)];
-    vyrn_lower::lastrun::save(profile_dir(), &path.to_string_lossy(), &stamp, &sites);
+        what: "allocates".to_string(),
+        text: String::new(),
+        own: vec![0, 3, 40],
+    });
+    run.stamp = vyrn_lower::profile::stamp(text, &hashes);
+    run.root = root;
+    vyrn_lower::profile::save(profile_dir(), run);
 }
 
 fn word_file(tag: &str) -> std::path::PathBuf {
@@ -6567,7 +6581,10 @@ fn a_fresh_profile_adds_the_runs_blocks() {
         cost_hints(&mut client, &uri),
         ["2 allocates String x2 \u{b7} 3 blocks"]
     );
-    assert_eq!(cost_lenses(&mut client, &uri), ["1 last run: 3 blocks"]);
+    assert_eq!(
+        cost_lenses(&mut client, &uri),
+        ["1 last run: 100.0% of operations, 100.0% its own \u{b7} 3 blocks"]
+    );
 }
 
 /// When the buffer differs from the saved profile's source, no count shows and one lens says so.
@@ -6867,6 +6884,16 @@ fn diagnostics_carry_the_version_of_the_text_they_describe() {
     );
     drop(client);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A diagnostic's code is the name of the rule that states it.
+#[test]
+fn a_diagnostics_code_is_its_rule() {
+    let mut client = spawn_client();
+    let src = "fn main() -> Int64 { return x }\n";
+    did_open(&mut client, "file:///coded.vyrn", "vyrn", src);
+    let d = read_diags_for(&mut client, "coded.vyrn");
+    assert_eq!(d["params"]["diagnostics"][0]["code"], "UnknownVariable");
 }
 
 // Class intelligence from every source: the component's own block, a sheet a
@@ -8073,6 +8100,87 @@ fn a_case_arm_shows_its_goal() {
     assert_eq!(g["before"][0]["target"], "oddSum(Zero) == Zero * Zero");
     let hover = hover_value(&mut client, uri, line, ch).expect("a hover on the arm");
     assert!(hover.contains("|- "), "{hover}");
+}
+
+/// `vyrn/theoremLenses` of `uri`, each as its line, title and name.
+fn theorem_lenses(client: &mut LspClient, uri: &str) -> Vec<(u64, String, String)> {
+    client.send(&serde_json::json!({
+        "jsonrpc": "2.0", "id": 98, "method": "vyrn/theoremLenses",
+        "params": { "textDocument": { "uri": uri } }
+    }));
+    let answer = client.read_response(&serde_json::json!(98))["result"].clone();
+    let text = |v: &serde_json::Value| v.as_str().expect("a string").to_string();
+    (answer.as_array().expect("a list").iter())
+        .map(|l| {
+            (
+                l["line"].as_u64().expect("a line"),
+                text(&l["title"]),
+                text(&l["name"]),
+            )
+        })
+        .collect()
+}
+
+/// Each theorem says how the check left it and what cites it, a law an impl's protocol proves
+/// for it stands at the impl by name, and an edit moves the answer.
+#[test]
+fn a_lens_says_whether_each_theorem_is_proved() {
+    let src = "\
+import { Nat } from \"std/logic\"
+import { LawfulEq } from \"std/lawful\"
+type Point = { x: Int64 }
+impl Eq for Point {}
+impl LawfulEq for Point {}
+theorem same(n: Nat) where n == n {
+    rfl
+}
+theorem again(n: Nat) where n == n {
+    apply same
+}
+fn main() -> Int64 {
+    return 0
+}
+";
+    let mut client = spawn_client();
+    let uri = "file:///lenses/laws.vyrn";
+    did_open(&mut client, uri, "vyrn", src);
+    let _ = read_diags_for(&mut client, "laws");
+    let at = |line, title: &str, name: &str| (line, title.to_string(), name.to_string());
+    let laws = [
+        at(4, "\u{2713} proved: reflexive", "Point.reflexive"),
+        at(4, "\u{2713} proved: sound", "Point.sound"),
+    ];
+    let mut want = laws.to_vec();
+    want.push(at(5, "\u{2713} proved \u{b7} cited by 1", "same"));
+    want.push(at(8, "\u{2713} proved", "again"));
+    assert_eq!(theorem_lenses(&mut client, uri), want);
+
+    let broken = src.replace(
+        "theorem again(n: Nat) where n == n",
+        "theorem again(n: Nat) where n == 0",
+    );
+    let uri = "file:///lenses/broken.vyrn";
+    did_open(&mut client, uri, "vyrn", &broken);
+    let _ = read_diags_for(&mut client, "broken");
+    want[3].1 = "\u{2717} not proved".to_string();
+    assert_eq!(theorem_lenses(&mut client, uri), want);
+}
+
+/// The hover of the word that opens a tactic says what the tactic does, then its goal;
+/// the rest of the tactic shows the goal alone.
+#[test]
+fn a_tactics_word_says_what_it_does() {
+    let mut client = spawn_client();
+    let uri = "file:///goals/word.vyrn";
+    did_open(&mut client, uri, "vyrn", ODD_SUM);
+    let _ = read_diags_for(&mut client, "word");
+    let says = vyrn_frontend::tactics::row("simp").unwrap().says;
+    let (line, ch) = pos_after(ODD_SUM, "Zero => si");
+    let hover = hover_value(&mut client, uri, line, ch).expect("a hover on the word");
+    assert!(hover.contains(says) && hover.contains("|- "), "{hover}");
+    let (line, ch) = pos_after(ODD_SUM, "Zero => simp(");
+    let hover = hover_value(&mut client, uri, line, ch).expect("a hover on the lemma");
+    assert!(!hover.contains(says), "{hover}");
 }
 
 /// Off every tactic there are no goals.

@@ -1,0 +1,11 @@
+type V = { x: Float64 }
+type P<T> = { v: T }
+
+impl Mul for V { fn mul(self, k: Float64) -> V { return V { x: self.x * k } } }
+impl Mul for V { fn mul(self, k: Float64) -> Float64 { return self.x * k } }
+
+// An operand of any type overlaps every other.
+impl<T> Mul for P<T> { fn mul(self, k: Int64) -> Int64 { return k } }
+impl<T> Mul for P<T> { fn mul(self, k: T) -> Int64 { return 0 } }
+
+fn main() -> Int64 { return 0 }

@@ -1,0 +1,5 @@
+fn unknown<V: Mul<Factor = K>, K>(v: V, k: K) -> Int64 { return 0 }
+fn twice<V: Mul<Other = K, Other = V>, K>(v: V, k: K) -> Int64 { return 0 }
+fn missing<V: Mul<Other = Nope>>(v: V) -> Int64 { return 0 }
+fn over<F<_>: Mappable<Item = Int64>>(v: F<Int64>) -> Int64 { return 0 }
+fn main() -> Int64 { return 0 }

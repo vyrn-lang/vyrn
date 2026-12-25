@@ -565,7 +565,7 @@ fn side(lg: &mut crate::model::Logic, row: &[i128], sign: i128) -> vyrn_logic::E
 }
 
 /// The largest length of any array or String (obligation O9).
-const LEN_MAX: i64 = vyrn_frontend::trap::LENGTH_LIMIT as i64 + 1;
+pub const LEN_MAX: i64 = vyrn_frontend::trap::LENGTH_LIMIT as i64 + 1;
 
 /// The bound an exact `Int64` sum must provably stay within: `2^62`, so no
 /// premise or goal of the prover itself leaves `i64`.
@@ -1227,16 +1227,31 @@ impl State {
         let sub = |l: &Lin| l.subst(x, &by);
         let moved = |l: Lin| if l.mentions(x) { sub(&l) } else { Some(l) };
         // A length's axioms outlive the length: they bound the renamed value.
-        if let Some(t) = self.tags.0.as_mut() {
-            let of = std::mem::take(&mut t.of);
-            t.of = (of.into_iter())
-                .filter_map(|(l, tag)| Some((moved(l)?, tag)))
-                .collect();
+        let kept: Vec<Lin> = axioms([x].into_iter())
+            .into_iter()
+            .filter_map(moved)
+            .collect();
+        if self.tags.on() {
+            let stated = |l: &Lin| {
+                let said = || Said::Ge(l.clone());
+                Some((
+                    l.clone(),
+                    self.tags.node(step(Premise::Axiom), said, Vec::new)?,
+                ))
+            };
+            let mut of: BTreeMap<Lin, u32> = kept.iter().filter_map(stated).collect();
+            if let Some(t) = self.tags.0.as_mut() {
+                of.extend(
+                    (std::mem::take(&mut t.of).into_iter())
+                        .filter_map(|(l, tag)| Some((moved(l)?, tag))),
+                );
+                t.of = of;
+            }
         }
         let facts = self.facts.get_mut();
         *facts = (std::mem::take(facts).into_iter())
-            .chain(axioms([x].into_iter()))
             .filter_map(moved)
+            .chain(kept)
             .collect();
         if self.ne.iter().any(|d| d.mentions(x)) {
             let ne = self.ne.get_mut();

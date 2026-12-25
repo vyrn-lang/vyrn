@@ -1,0 +1,16 @@
+// A content type is a header's value too: one that ends its line is refused
+// before a response holds it.
+
+import { Response } from "std/message"
+import { print } from "std/io"
+
+fn typed(kind: String) -> Response {
+    return Response.text(200, kind, "ok")
+}
+
+fn main() -> Int64 {
+    print(typed("text/plain").bodyText() ?? "not text")
+    let r = typed("text/plain\r\nSet-Cookie: admin=1")
+    print("\{r.status}")
+    return 0
+}

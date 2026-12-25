@@ -1,0 +1,24 @@
+// A program's own methods may take the names std gives the methods of a type
+// an import names, such as `Response.bodyText` and `Cookie.line`. A call on
+// another type loads neither module.
+import { print } from "std/io"
+
+type Note = { body: String }
+
+impl Note {
+    fn bodyText(self) -> String {
+        return self.body.copy()
+    }
+
+    fn line(self) -> String {
+        return "- " + self.body
+    }
+}
+
+fn main() -> Int64 {
+    let note = Note { body: "milk" }
+    print(note.bodyText())
+    print(note.line())
+    print("\{"milk".bytes().length}")
+    return 0
+}

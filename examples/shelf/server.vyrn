@@ -7,6 +7,7 @@
 /// shelf's browser bundle is an island (the widgets), not a page bundle, so a
 /// `.vyrn` page here never reaches a browser and may read the store through the
 /// api module beside it.
+import { Request, Response } from "std/message"
 import { rpc } from "std/rpc"
 import { rpcHandle } from rpc("./server/api")
 import { connectServer } from "std/connect"
@@ -34,7 +35,7 @@ let mut middleware: Array<Middleware> = [
         return None
     },
     req -> if req.path =~ "/admin.*" {
-        Some(Response { status: 403, contentType: "text/plain", body: "forbidden", vary: "", headers: [:] })
+        Some(Response.text(403, "text/plain", "forbidden"))
     } else {
         None
     },
@@ -65,13 +66,13 @@ fn handle(req: Request) -> Response {
 fn routed(req: Request) -> Response {
     // Baked constants served with their conventional content types.
     if req.method == "GET" && req.path == "/theme.css" {
-        return Response { status: 200, contentType: "text/css", body: theme.css(), vary: "", headers: [:] }
+        return Response.text(200, "text/css", theme.css())
     }
     if req.method == "GET" && req.path == "/openapi.json" {
-        return Response { status: 200, contentType: "application/json", body: openapiJson(), vary: "", headers: [:] }
+        return Response.text(200, "application/json", openapiJson())
     }
     if req.method == "GET" && req.path == "/schema.graphql" {
-        return Response { status: 200, contentType: "application/graphql", body: sdlText(), vary: "", headers: [:] }
+        return Response.text(200, "application/graphql", sdlText())
     }
     // rpcHandle (the derived /_/* surface), connectHandle (the Connect
     // /<service>.<Proc> surface) and graphqlHandle (POST /graphql) mount side by
@@ -92,27 +93,27 @@ fn routed(req: Request) -> Response {
 fn main() -> Int64 {
     // A smoke over handle. Mutating calls persist for the process, so run order
     // matters.
-    let list = handle(Request { method: "POST", path: "/_/books/browse", headers: [:], body: "" })
+    let list = handle(Request { method: "POST", path: "/_/books/browse", headers: [:], body: [] })
     print("books/browse -> \{list.status}")
-    let tags = handle(Request { method: "POST", path: "/_/books/tags", headers: [:], body: "" })
-    print("books/tags -> \{tags.status}: \{tags.body}")
-    let bad = handle(Request { method: "POST", path: "/_/books/add", headers: [:], body: "{\"title\":\"\",\"url\":\"not-a-url\",\"tags\":[]}" })
-    print("books/add(bad) -> \{bad.status}: \{bad.body}")
-    let home = handle(Request { method: "GET", path: "/", headers: [:], body: "" })
+    let tags = handle(Request { method: "POST", path: "/_/books/tags", headers: [:], body: [] })
+    print("books/tags -> \{tags.status}: \{tags.bodyText() ?? ""}")
+    let bad = handle(Request { method: "POST", path: "/_/books/add", headers: [:], body: bytes("{\"title\":\"\",\"url\":\"not-a-url\",\"tags\":[]}") })
+    print("books/add(bad) -> \{bad.status}: \{bad.bodyText() ?? ""}")
+    let home = handle(Request { method: "GET", path: "/", headers: [:], body: [] })
     print("/ -> \{home.status}")
     // The guard answers /admin before any route runs.
-    let blocked = handle(Request { method: "GET", path: "/admin/secrets", headers: [:], body: "" })
-    print("/admin/secrets -> \{blocked.status}: \{blocked.body}")
-    let conn = handle(Request { method: "POST", path: "/books.browse", headers: [:], body: "{}" })
+    let blocked = handle(Request { method: "GET", path: "/admin/secrets", headers: [:], body: [] })
+    print("/admin/secrets -> \{blocked.status}: \{blocked.bodyText() ?? ""}")
+    let conn = handle(Request { method: "POST", path: "/books.browse", headers: [:], body: bytes("{}") })
     print("connect books/browse -> \{conn.status}")
-    let badConn = handle(Request { method: "POST", path: "/books.add", headers: [:], body: "{\"title\":\"\",\"url\":\"nope\",\"tags\":[]}" })
-    print("connect books/add(bad) -> \{badConn.status}: \{badConn.body}")
-    let oa = handle(Request { method: "GET", path: "/openapi.json", headers: [:], body: "" })
-    print("/openapi.json -> \{oa.status} (\{oa.body.byteLength} bytes)")
-    let gql = handle(Request { method: "GET", path: "/schema.graphql", headers: [:], body: "" })
-    print("/schema.graphql -> \{gql.status} (\{gql.body.byteLength} bytes)")
+    let badConn = handle(Request { method: "POST", path: "/books.add", headers: [:], body: bytes("{\"title\":\"\",\"url\":\"nope\",\"tags\":[]}") })
+    print("connect books/add(bad) -> \{badConn.status}: \{badConn.bodyText() ?? ""}")
+    let oa = handle(Request { method: "GET", path: "/openapi.json", headers: [:], body: [] })
+    print("/openapi.json -> \{oa.status} (\{oa.body.length} bytes)")
+    let gql = handle(Request { method: "GET", path: "/schema.graphql", headers: [:], body: [] })
+    print("/schema.graphql -> \{gql.status} (\{gql.body.length} bytes)")
     // And the schema is answerable: titles, and nothing else on the wire.
-    let q = handle(Request { method: "POST", path: "/graphql", headers: [:], body: "{ browse { books { title } } }" })
-    print("POST /graphql -> \{q.status}: \{q.body}")
+    let q = handle(Request { method: "POST", path: "/graphql", headers: [:], body: bytes("{ browse { books { title } } }") })
+    print("POST /graphql -> \{q.status}: \{q.bodyText() ?? ""}")
     return 0
 }

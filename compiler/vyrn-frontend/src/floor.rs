@@ -17,9 +17,7 @@
 //! which [`carried`] decides alone.
 //!
 //! The vocabulary is the lattice's rows read through [`Capability::of`].
-//! Reaches every target has (stdout, the clock, entropy) are not tracked, and
-//! neither is `serveStream`, which no compiled target has and which keeps its
-//! runtime trap.
+//! Reaches every target has (stdout, the clock, entropy) are not tracked.
 
 use crate::artifacts::{Artifact, ArtifactMap, Target};
 use crate::ast::{LogSink, Program};
@@ -29,24 +27,26 @@ use crate::rules::refuse;
 /// A way out of the program that some target lacks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Capability {
-    /// The filesystem: the file builtins, including `listDir`, `listDirKinds`
-    /// and `fsyncFile`, and the `logging { sink: file(..) }` declaration.
-    /// `fsyncFile` has no direct-backend lowering, but that is the emitter's
-    /// refusal, not a second capability.
+    /// The filesystem: the calls of `std/fs`, and the
+    /// `logging { sink: file(..) }` declaration.
     Fs,
     /// Standard input: `readLine`.
     Stdin,
     /// The command line: `args`.
     Args,
+    /// The environment: `std/env`'s `env`.
+    Env,
     /// A host function imported by name: a call to an `extern fn` import.
     Extern,
     /// An outbound request: `std/fetch`'s host wait.
     Net,
+    /// Connections from outside: `std/serve`'s host waits.
+    Serve,
 }
 
 /// The vocabulary, for a diagnostic that names it back; it must match
 /// [`Capability::parse`].
-pub const CAPABILITIES: &str = "fs, stdin, args, extern, net";
+pub const CAPABILITIES: &str = "fs, stdin, args, env, extern, net, serve";
 
 impl Capability {
     /// The manifest-facing spelling.
@@ -55,8 +55,10 @@ impl Capability {
             Capability::Fs => "fs",
             Capability::Stdin => "stdin",
             Capability::Args => "args",
+            Capability::Env => "env",
             Capability::Extern => "extern",
             Capability::Net => "net",
+            Capability::Serve => "serve",
         }
     }
 
@@ -67,8 +69,10 @@ impl Capability {
             "fs" => Capability::Fs,
             "stdin" => Capability::Stdin,
             "args" => Capability::Args,
+            "env" => Capability::Env,
             "extern" => Capability::Extern,
             "net" => Capability::Net,
+            "serve" => Capability::Serve,
             _ => return None,
         })
     }
@@ -80,8 +84,10 @@ impl Capability {
             Capability::Fs => "it reaches the filesystem",
             Capability::Stdin => "it reads stdin",
             Capability::Args => "it reads the command line",
+            Capability::Env => "it reads the environment",
             Capability::Extern => "it imports a host function",
             Capability::Net => "it makes outbound requests",
+            Capability::Serve => "it listens for connections",
         }
     }
 
@@ -92,8 +98,10 @@ impl Capability {
             Capability::Fs => "no filesystem",
             Capability::Stdin => "no stdin",
             Capability::Args => "no command line",
+            Capability::Env => "no environment",
             Capability::Extern => "no host to import from",
             Capability::Net => "no network",
+            Capability::Serve => "no port to listen on",
         }
     }
 
@@ -101,21 +109,21 @@ impl Capability {
     ///
     /// This is the floor's whole vocabulary, read from the lattice rows. `None`
     /// covers an effect every target has (`alloc`, output, the clock, entropy,
-    /// module state, `trap`, `waits`), one no compiled target has (`serve`),
-    /// and one that exists only in the generator (`gen-only`).
+    /// module state, `trap`, `waits`) and one that exists only in the generator (`gen-only`).
     pub fn of(e: crate::effects::Effect) -> Option<Capability> {
         use crate::effects::Effect;
         Some(match e {
-            Effect::FsRead | Effect::FsWrite | Effect::FsList => Capability::Fs,
+            Effect::FsRead | Effect::FsWrite | Effect::FsList | Effect::FsInfo => Capability::Fs,
             Effect::ReadInput => Capability::Stdin,
             Effect::Args => Capability::Args,
+            Effect::Env => Capability::Env,
             Effect::Extern => Capability::Extern,
             Effect::Net => Capability::Net,
+            Effect::Serve => Capability::Serve,
             Effect::Alloc
             | Effect::WriteOutput
             | Effect::Clock
             | Effect::Random
-            | Effect::Serve
             | Effect::ModuleState
             | Effect::Trap
             | Effect::GenOnly
@@ -135,10 +143,10 @@ impl Capability {
 pub fn capabilities(target: Target) -> &'static [Capability] {
     use Capability::*;
     match target {
-        Target::Native | Target::Wasi => &[Fs, Stdin, Args, Net],
+        Target::Native | Target::Wasi => &[Fs, Stdin, Args, Env, Net, Serve],
         Target::Browser => &[Extern, Net],
         #[cfg(test)]
-        Target::Offline => &[Fs, Stdin, Args],
+        Target::Offline => &[Fs, Stdin, Args, Env],
     }
 }
 
@@ -656,15 +664,23 @@ mod tests {
             (Target::Wasi, vec![Capability::Extern]),
             (
                 Target::Browser,
-                vec![Capability::Fs, Capability::Stdin, Capability::Args],
+                vec![
+                    Capability::Fs,
+                    Capability::Stdin,
+                    Capability::Args,
+                    Capability::Env,
+                    Capability::Serve,
+                ],
             ),
         ] {
             for cap in [
                 Capability::Fs,
                 Capability::Stdin,
                 Capability::Args,
+                Capability::Env,
                 Capability::Extern,
                 Capability::Net,
+                Capability::Serve,
             ] {
                 let g = graph(&[("/p/client/boot.vyrn", &[], &[(cap, "x")])]);
                 let got = objection(&g, "/p/client/boot.vyrn", &map(target)).is_some();

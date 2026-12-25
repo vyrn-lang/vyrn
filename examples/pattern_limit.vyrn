@@ -1,0 +1,18 @@
+// As many cases as the patterns of one `match` may stand for: ten payloads of
+// two variants each, 1024.
+
+import { print } from "std/io"
+
+type Bit = enum { Off, On }
+type Word = enum { Bits(Bit, Bit, Bit, Bit, Bit, Bit, Bit, Bit, Bit, Bit) }
+
+fn known(w: Word) -> Int64 {
+    return match w {
+        Bits(Off | On, Off | On, Off | On, Off | On, Off | On, Off | On, Off | On, Off | On, Off | On, Off | On) => 10,
+    }
+}
+
+fn main() -> Int64 {
+    print(known(Bits(Off, On, Off, On, On, Off, On, Off, On, On)))
+    return 0
+}

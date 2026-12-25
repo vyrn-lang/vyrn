@@ -200,12 +200,12 @@ struct Ext {
 /// The wasm signature one `extern fn` crosses as, read off [`crate::extern_abi`] so the ABI is
 /// stated once.
 ///
-/// A `String` crosses as a `(ptr, len)` pair. An export's `String` parameter is one pointer
+/// A `String` or an `Array<UInt8>` crosses as a `(ptr, len)` pair. An export's such parameter is one pointer
 /// instead, because the JS caller can allocate inside the module (`web/README.md`).
 fn extern_abi_sig(f: &Function) -> (Vec<ValType>, Vec<ValType>) {
     let mut params = Vec::new();
     for p in &f.params {
-        if p.ty.is_string() {
+        if p.ty.is_bytes() {
             params.push(ValType::I32);
             params.push(ValType::I64);
         } else {
@@ -331,6 +331,12 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
             &[ValType::I32, ValType::I64],
             &[ValType::I64],
         ),
+        serve: m.import(
+            WAIT_IMPORTS,
+            "serve",
+            &[ValType::I32, ValType::I64],
+            &[ValType::I64],
+        ),
         cancel: m.import(WAIT_IMPORTS, "cancel", &[ValType::I64], &[]),
         done: m.import(
             WAIT_IMPORTS,
@@ -354,10 +360,16 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
         })
         .collect();
 
-    // A program that sends a request gets its replies as Strings the host writes into it.
-    let net = (program.functions.iter())
-        .filter_map(|f| world.state_use(world.fn_id(&f.name)?))
-        .any(|u| u.effects.has(vyrn_frontend::effects::Effect::Net));
+    // A program that sends a request or serves gets each reply as bytes the host writes into
+    // it. One that serves runs on after a trap in a task, so its host restores what the trapped
+    // call left behind.
+    let reaches = |e: vyrn_frontend::effects::Effect| {
+        (program.functions.iter())
+            .filter_map(|f| world.state_use(world.fn_id(&f.name)?))
+            .any(|u| u.effects.has(e))
+    };
+    let serves = reaches(vyrn_frontend::effects::Effect::Serve);
+    let replied = serves || reaches(vyrn_frontend::effects::Effect::Net);
 
     // The oracle's counter function is reserved with the other functions, after the last import;
     // its body waits for the table's address.
@@ -446,12 +458,13 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
         log_fd: matches!(program.log_sink, LogSink::File(_)).then(|| m.reserve(4, 4)),
         audit,
         profile,
+        named: vyrn_frontend::loader::named_build(),
         waits,
         seed: Caches::default(),
     };
     if profile {
         m.profile();
-        m.count_ops();
+        m.count_paths();
     }
 
     // The first `body_of` of a function decides its checks, about a fifth of this compile. The
@@ -579,12 +592,12 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
     // function, called once from `_start`. Filled even with no module state, because a
     // reservation nobody fills is not a valid module.
     let init = emit_here(&mut m, &cx, |log| lower_globals_init(log, program, &cx))?;
-    m.fill(init_index, init)?;
+    fill_named(&mut m, init_index, init, "module state")?;
     // Before the drain: a global of a declared generic release reaches only the teardown, and its
     // instance must be on a worklist the drain still reads (`vyrn-lower`'s `<teardown>` root).
     if let Some(ti) = teardown_index {
         let t = emit_here(&mut m, &cx, |log| lower_globals_teardown(log, program, &cx))?;
-        m.fill(ti, t)?;
+        fill_named(&mut m, ti, t, "module state teardown")?;
     }
 
     // Drain the instances the bodies discovered, then the shapes, then the dispatchers, until
@@ -624,7 +637,7 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
         if let Some((k, r)) = fr {
             cx.subst = HashMap::new();
             let body = emit_here(&mut m, &cx, |log| lower_fork_root(log, &cx, &r, k))?;
-            m.fill(r.index, body)?;
+            fill_named(&mut m, r.index, body, "fork")?;
             cx.reg.borrow_mut().forks.done += 1;
             continue;
         }
@@ -641,7 +654,7 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
             let body = emit_here(&mut m, &cx, |log| {
                 lower_shape(log, &cx, walk, &ty, &holes, line)
             })?;
-            m.fill(index, body)?;
+            fill_named(&mut m, index, body, format_args!("{} {ty}", walk.word()))?;
             cx.reg.borrow_mut().shapes.done += 1;
             continue;
         }
@@ -655,7 +668,7 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
             let body = emit_here(&mut m, &cx, |log| {
                 lower_dispatcher(log, &cx, &sig_ty, &dsig)
             })?;
-            m.fill(dsig.index, body)?;
+            fill_named(&mut m, dsig.index, body, format_args!("call {sig_ty}"))?;
             cx.reg.borrow_mut().dispatch.done += 1;
             continue;
         }
@@ -666,12 +679,15 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
             break;
         }
         derived = true;
-        for (index, dup) in [(cx.fnval_copy, Dup::Fresh), (cx.fnval_move, Dup::Moved)] {
+        for (index, dup, name) in [
+            (cx.fnval_copy, Dup::Fresh, "copy fn value"),
+            (cx.fnval_move, Dup::Moved, "move fn value"),
+        ] {
             let body = emit_here(&mut m, &cx, |log| lower_fnval_copy(log, &cx, dup))?;
-            m.fill(index, body)?;
+            fill_named(&mut m, index, body, name)?;
         }
         let fnfree = emit_here(&mut m, &cx, |log| lower_fnval_free(log, &cx))?;
-        m.fill(cx.fnval_free, fnfree)?;
+        fill_named(&mut m, cx.fnval_free, fnfree, "release fn value")?;
     }
     drop(dr);
     let _fin = vyrn_frontend::prof::phase("codegen: finish");
@@ -830,6 +846,7 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
                 .ins(&Instruction::I32Const(path as i32))
                 .ins(&Instruction::I32Const(OFLAGS_CREAT_TRUNC))
                 .ins(&Instruction::I64Const(RIGHT_FD_WRITE))
+                .ins(&Instruction::I32Const(0))
                 .ins(&Instruction::Call(open_at))
                 .ins(&Instruction::I32Store(word()));
         }
@@ -872,7 +889,7 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
         }
     });
     m.export("_start", start);
-    if m.counts_ops() {
+    if vyrn_frontend::loader::named_build() {
         m.name(start, "_start");
     }
     // A stack overflow is the engine's trap and unwinds past `trapAt`, so the host calls this
@@ -887,7 +904,7 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
         .ins(&Instruction::Unreachable);
     });
     m.export(crate::wasm::OVERFLOW_EXPORT, overflow);
-    if m.counts_ops() {
+    if vyrn_frontend::loader::named_build() {
         m.name(overflow, crate::wasm::OVERFLOW_EXPORT);
     }
     // An `export extern fn`, under its own name. An export is also a sweep root. One that waits
@@ -1035,7 +1052,7 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
         m.export("__vyrn_wake", export);
         m.export(TRAPPED_EXPORT, run_queue("taskTrapped")?);
     }
-    if user.iter().any(|f| f.is_export_extern) {
+    if serves || user.iter().any(|f| f.is_export_extern) {
         m.export_entry_state(cx.rt.region_sp);
     }
     // A `String` argument to an export is a pointer into this module's memory, so the JS caller
@@ -1046,9 +1063,9 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
     // The caller owns a `String` argument and a `String` result, and
     // across this boundary the caller is JS, so `__vyrn_free` goes out too. The two go out
     // together because the free list belongs to the allocator.
-    if net
+    if replied
         || user.iter().any(|f| {
-            f.is_export_extern && (f.params.iter().any(|p| p.ty.is_string()) || f.ret.is_string())
+            f.is_export_extern && (f.params.iter().any(|p| p.ty.is_bytes()) || f.ret.is_bytes())
         })
     {
         m.export("__vyrn_malloc", cx.rt.malloc);
@@ -1105,6 +1122,7 @@ fn export_done(m: &mut wasm::Module, v: ValType, task_result: u32) -> u32 {
 fn abi_kind(ty: &Type) -> &'static str {
     match ty {
         ref t if t.is_string() => "string",
+        t if t.is_bytes() => "bytes",
         Type::Bool => "bool",
         Type::Unit => "unit",
         Type::Float => "f64",
@@ -1456,6 +1474,18 @@ enum ShapeWalk {
     Move,
     /// Records the running task as the holder of each task handle in it ([`Fn_::hold_body`]).
     Hold,
+}
+
+impl ShapeWalk {
+    /// The verb a profile names the body by, before its type.
+    fn word(self) -> &'static str {
+        match self {
+            ShapeWalk::Rel => "releases",
+            ShapeWalk::Copy => "copies",
+            ShapeWalk::Move => "moves",
+            ShapeWalk::Hold => "holds",
+        }
+    }
 }
 
 /// What the copy walk ([`Fn_::copy_body`]) puts in place of each block a value names.
@@ -1951,6 +1981,8 @@ struct Base<'a> {
     /// Whether this is a profile build: the `SITE` global, the audit's rows and the operation
     /// counters.
     profile: bool,
+    /// Whether each row's line is kept ([`vyrn_frontend::loader::named_build`]).
+    named: bool,
     /// An audited build emits `std/runtime`'s `audit` calls and `_start`
     /// arms the instrument. Otherwise the calls are dropped and [`wasm::Module::sweep`] takes the
     /// bodies.
@@ -1996,6 +2028,9 @@ struct Waits {
     /// `vyrn_wait.fetch(request, length) -> id`: the host copies the packed request, sends it,
     /// and wakes its id with the address of the packed reply, a String it wrote into the module.
     fetch: u32,
+    /// `vyrn_wait.serve(request, length) -> id`: as `fetch`, for one operation on the server's
+    /// sockets.
+    serve: u32,
     /// `vyrn_wait.cancel(id)`: the host drops the operation, which no wait waits for.
     cancel: u32,
     /// `vyrn_wait.done(task, status, result)`: the task the host started as `task` ended.
@@ -2277,6 +2312,15 @@ impl<'a> Cx<'a> {
             core_key,
         });
         Ok(sig)
+    }
+
+    /// A call the run queue makes of one of [`Waits`]. A program that does not wait has no
+    /// task, so nothing there reaches the queue code it links.
+    fn wait_call(&self, of: impl Fn(&Waits) -> u32) -> Instruction<'static> {
+        match &self.waits {
+            Some(w) => Instruction::Call(of(w)),
+            None => Instruction::Unreachable,
+        }
     }
 
     /// The index of `std/task`'s function `name`, which the emitter calls by its spelling.
@@ -2769,8 +2813,8 @@ fn mem_ins(
         "memorySize" => I::MemorySize(0),
         "grow" => I::MemoryGrow(0),
         "heapBase" => I::I32Const(STATICS_LIMIT as i32),
-        "site" if cx.profile => I::GlobalGet(SITE),
-        "site" => I::I32Const(0),
+        "site" if cx.profile => return Some(crate::paths::made(SITE)),
+        "site" => return Some((vec![], vec![I::Drop, I::I32Const(0)])),
         "ioTable" => I::I32Const(rt.io as i32),
         "utf8Table" => I::I32Const(rt.utf8d as i32),
         // The runtime reads WASI's clock and random calls and honours `VYRN_FIXED_TIME` and
@@ -2901,6 +2945,7 @@ fn f_shell(line: usize) -> Function {
         is_intrinsic: false,
         effects: Vec::new(),
         proof: Vec::new(),
+        rules: None,
     }
 }
 
@@ -3151,12 +3196,17 @@ fn lower_fn(m: &mut Log, f: &Function, cx: &Cx<'_>) -> Result<Frame, String> {
     lower_body(m, f, &f.name, sig, cx, HashMap::new())
 }
 
-/// Fills function `index` with `body` and, under `VYRN_WASM_NAMES` or an operation count, names
-/// it for the `name` section.
-fn fill_named(m: &mut Module, index: u32, body: Frame, name: &str) -> Result<(), String> {
+/// Fills function `index` with `body` and, in a named build
+/// ([`vyrn_frontend::loader::named_build`]), names it for the `name` section.
+fn fill_named(
+    m: &mut Module,
+    index: u32,
+    body: Frame,
+    name: impl std::fmt::Display,
+) -> Result<(), String> {
     m.fill(index, body)?;
-    if m.counts_ops() || std::env::var_os("VYRN_WASM_NAMES").is_some() {
-        m.name(index, name);
+    if vyrn_frontend::loader::named_build() {
+        m.name(index, &name.to_string());
     }
     Ok(())
 }
@@ -5541,23 +5591,34 @@ impl<'p> Fn_<'_, 'p> {
                 b.slot(off);
                 Ok(())
             }
-            // Two shapes of one sum. The tag is at offset 0 and the slots follow,
-            // so the shared bytes are a prefix: zero the destination, then copy the prefix.
-            layout::Rung::Reshape => {
+            layout::Rung::Case => self.view_case(b, from, to, line),
+            // The tag is at offset 0 and the slots follow, so the shared bytes are a
+            // prefix: zero the destination, copy the prefix, then renumber the tag.
+            layout::Rung::Reshape | layout::Rung::Retag => {
                 let src = self.scratch(b, ValType::I32, 0);
                 b.ins(&Instruction::LocalSet(src));
-                let Repr::Agg(dl) = self.cx.repr(to, line)? else {
-                    return internal("a sum that is not an aggregate", line);
-                };
+                let (_, off, dl) = self.zeroed_sum(b, from, to, rung, line)?;
                 let sl = self.cx.layout(from, line)?;
-                let off = b.alloc(dl.size, dl.align);
-                b.slot(off);
-                b.ins(&Instruction::I32Const(0));
-                b.ins(&Instruction::I32Const(dl.size as i32));
-                b.ins(&Instruction::MemoryFill(0));
                 b.slot(off);
                 b.ins(&Instruction::LocalGet(src));
                 b.copy(dl.size.min(sl.size));
+                if rung == layout::Rung::Retag {
+                    let (had, has) = (self.cx.sum_vs(from), self.cx.sum_vs(to));
+                    let (had, has) = (had.unwrap_or_default(), has.unwrap_or_default());
+                    b.ins(&Instruction::LocalGet(b.base()));
+                    b.ins(&Instruction::I64Const(0));
+                    for (i, v) in had.iter().enumerate() {
+                        let tag = has.iter().position(|w| w.name == v.name);
+                        let tag = tag.ok_or_else(|| crate::plan_disagrees(from, to, rung))?;
+                        b.ins(&Instruction::I64Const(tag as i64));
+                        b.ins(&Instruction::LocalGet(src));
+                        b.ins(&Instruction::I64Load(at(sl.fields[0])));
+                        b.ins(&Instruction::I64Const(i as i64));
+                        b.ins(&Instruction::I64Ne);
+                        b.ins(&Instruction::Select);
+                    }
+                    b.ins(&Instruction::I64Store(at(off + dl.fields[0])));
+                }
                 b.slot(off);
                 Ok(())
             }
@@ -5565,6 +5626,88 @@ impl<'p> Fn_<'_, 'p> {
                 unsupported(&format!("a conversion from `{from}` to `{to}`"), line)
             }
         }
+    }
+
+    /// The borrowed record on the stack as a case of the union `to`: the tag, then
+    /// each stored field's payload words. A field wider than its words is read where
+    /// the record holds it: the view frees no box.
+    fn view_case(
+        &mut self,
+        b: &mut Frame,
+        from: &Type,
+        to: &Type,
+        line: usize,
+    ) -> Result<(), String> {
+        let src = self.scratch(b, ValType::I32, 0);
+        b.ins(&Instruction::LocalSet(src));
+        let (tag, off, dl) = self.zeroed_sum(b, from, to, layout::Rung::Case, line)?;
+        let sl = self.cx.layout(from, line)?;
+        let all = self.cx.fields(from).unwrap_or_default();
+        b.ins(&Instruction::LocalGet(b.base()));
+        b.ins(&Instruction::I64Const(tag as i64));
+        b.ins(&Instruction::I64Store(at(off + dl.fields[0])));
+        let stored = ftypes::case_fields(from, &self.cx.types);
+        let payload: Vec<Type> = stored.iter().map(|f| f.ty.clone()).collect();
+        for (i, f) in stored.iter().enumerate() {
+            let j = all.iter().position(|g| g.name == f.name);
+            let held =
+                sl.fields[j.ok_or_else(|| crate::plan_disagrees(from, to, layout::Rung::Case))?];
+            let word = off + dl.fields[self.cx.payload_slot(&payload, i)];
+            let addr = |b: &mut Frame| {
+                b.ins(&Instruction::LocalGet(src));
+                b.ins(&Instruction::I32Const(held as i32));
+                b.ins(&Instruction::I32Add);
+            };
+            match self.word2(&f.ty)? {
+                // The slot is zeros already.
+                Word::Void => continue,
+                Word::Inline2 => {
+                    b.slot(word);
+                    addr(b);
+                    b.copy(self.cx.layout(&f.ty, line)?.size);
+                    continue;
+                }
+                Word::Boxed => {
+                    b.ins(&Instruction::LocalGet(b.base()));
+                    addr(b);
+                    b.ins(&Instruction::I64ExtendI32U);
+                }
+                _ => {
+                    b.ins(&Instruction::LocalGet(b.base()));
+                    b.ins(&Instruction::LocalGet(src));
+                    b.ins(&self.cx.load(&f.ty, held));
+                    self.encode_word2(b, &f.ty, line)?;
+                }
+            }
+            b.ins(&Instruction::I64Store(at(word)));
+        }
+        b.slot(off);
+        Ok(())
+    }
+
+    /// A frame slot of zeros for the sum `to`, its offset and layout, with the
+    /// tag of the case `from` names, 0 where `from` is no record.
+    fn zeroed_sum(
+        &mut self,
+        b: &mut Frame,
+        from: &Type,
+        to: &Type,
+        rung: layout::Rung,
+        line: usize,
+    ) -> Result<(usize, u32, std::sync::Arc<Layout>), String> {
+        let tag = match (rung, ftypes::decl_name(from)) {
+            (layout::Rung::Case, Some(n)) => (self.cx.sum_vs(to))
+                .and_then(|vs| vs.iter().position(|v| v.name == n))
+                .ok_or_else(|| crate::plan_disagrees(from, to, rung))?,
+            _ => 0,
+        };
+        let dl = self.cx.layout(to, line)?;
+        let off = b.alloc(dl.size, dl.align);
+        b.slot(off);
+        b.ins(&Instruction::I32Const(0));
+        b.ins(&Instruction::I32Const(dl.size as i32));
+        b.ins(&Instruction::MemoryFill(0));
+        Ok((tag, off, dl))
     }
 
     /// Checks the value on the stack against `decl`'s `where` predicate by calling the type's
@@ -6305,14 +6448,14 @@ impl<'p> Fn_<'_, 'p> {
         };
         let index = ext.index;
         // A call through the `vyrn` import declared from the `extern fn`. A `Bool` and every
-        // narrow int already ride an extended `i32`, which is the ABI; only `String` converts.
+        // narrow int already ride an extended `i32`, which is the ABI; only a byte block converts.
         if ext.params.len() != args.len() {
             return internal(&format!("the call `{name}` at this arity"), line);
         }
         for (i, p) in ext.params.iter().enumerate() {
             self.core_arg(m, b, name, args, i, Some(p), line)?;
-            if self.cx.resolved(p).is_string() {
-                // (ptr, len): the host decodes UTF-8 and needs the length. One scratch per
+            if self.cx.resolved(p).is_bytes() {
+                // (ptr, len): the host copies or decodes the bytes and needs the length. One scratch per
                 // argument, or a later string's length would overwrite an earlier one's.
                 let s = self.scratch(b, ValType::I32, 20 + i as u8);
                 b.ins(&Instruction::LocalTee(s));
@@ -6652,13 +6795,15 @@ impl<'p> Fn_<'_, 'p> {
 
     /// The spellings of the lambda frame `key` names: its captures, which it borrows, and then
     /// its own parameters, each in the frame's order.
-    fn lambda_frame(&self, key: &str) -> Option<(Vec<String>, Vec<String>)> {
+    fn lambda_frame(&self, key: &str) -> Option<(Vec<(String, Type)>, Vec<String>)> {
         let body = self.cx.world.body_of(key)?;
         let (caps, params): (Vec<&NameInfo>, Vec<&NameInfo>) = (body.params.iter())
             .map(|n| &body.names[n.index()])
             .partition(|i| i.borrow_kind == Some(BorrowKind::Capture));
-        let spell = |v: Vec<&NameInfo>| v.iter().map(|i| i.source.clone()).collect();
-        Some((spell(caps), spell(params)))
+        Some((
+            (caps.iter().map(|i| (i.source.clone(), i.ty.clone()))).collect(),
+            params.iter().map(|i| i.source.clone()).collect(),
+        ))
     }
 
     /// Lifts the lambda literal at `line` that `key` names to a top-level function
@@ -6682,18 +6827,12 @@ impl<'p> Fn_<'_, 'p> {
         // The capture list is part of the lifted signature. A call row names its captures with
         // their types, because the frame lifts the literal before its first statement, where no
         // capture is in scope.
-        let (cap_names, mut cap_tys) = match caps {
-            Some(c) => (
-                c.iter().map(|(n, _)| n.clone()).collect(),
-                c.iter().map(|(_, t)| self.cx.sub(t).into_owned()).collect(),
-            ),
-            None => (own_caps, Vec::new()),
-        };
-        for cn in cap_names.iter().skip(cap_tys.len()) {
+        let mut cap_tys = Vec::new();
+        for (cn, t) in caps.unwrap_or(&own_caps) {
             // A captured `fn`-typed parameter lives in `fn_binds`, not a slot. It is captured
             // as a `fn` value, which the site builds with `fnval_binding` and the lifted
             // function calls through the dispatcher.
-            if let Some(bnd) = self.fn_binds.get(cn) {
+            if let (None, Some(bnd)) = (caps, self.fn_binds.get(cn)) {
                 let t = &bnd.target;
                 cap_tys.push(crate::normalize_fn_sig(
                     &Type::Fn(
@@ -6704,15 +6843,14 @@ impl<'p> Fn_<'_, 'p> {
                 ));
                 continue;
             }
-            let (_, t) = self.lookup(cn, line)?;
-            cap_tys.push(self.cx.sub(&t).into_owned());
+            cap_tys.push(self.cx.sub(t).into_owned());
         }
+        let cap_names = caps.unwrap_or(&own_caps).iter().map(|(n, _)| n);
+        let ncaps = cap_tys.len();
         let ret = expected_ret.clone();
         let mut sf = f_shell(line);
         sf.name = format!("{LAMBDA} {}", self.owner).into();
-        sf.params = cap_names
-            .iter()
-            .zip(&cap_tys)
+        sf.params = (cap_names.zip(&cap_tys))
             .chain(params.iter().zip(ptys))
             .map(|(n, t)| Param::synth(n, t.clone()))
             .collect();
@@ -6737,10 +6875,7 @@ impl<'p> Fn_<'_, 'p> {
             HashMap::new(),
             key.to_string(),
         )?;
-        Ok(FnTarget {
-            sig,
-            ncaps: cap_names.len(),
-        })
+        Ok(FnTarget { sig, ncaps })
     }
 
     /// Returns the tag of a stored function value, registering it once per signature and target.
@@ -10614,7 +10749,7 @@ impl<'p> Fn_<'_, 'p> {
         Ok(oty)
     }
 
-    /// `close(s)`, `boxStream(s)` and `serveStream(s)`, the builtins
+    /// `close(s)` and `boxStream(s)`, the builtins
     /// [`Spec::Effect`] names.
     fn effect(
         &mut self,
@@ -10627,28 +10762,14 @@ impl<'p> Fn_<'_, 'p> {
         match name {
             "boxStream" => return self.stream_box(m, b, args, line),
             "task$hostCancel" => {
-                let Some(w) = self.cx.waits else {
-                    return unsupported("`hostCancel` in a program that does not wait", line);
-                };
                 self.core_arg(m, b, name, args, 0, Some(&Type::Int), line)?;
-                b.ins(&Instruction::Call(w.cancel));
+                b.ins(&self.cx.wait_call(|w| w.cancel));
             }
             "task$hostDone" => {
-                let Some(w) = self.cx.waits else {
-                    return unsupported("`hostDone` in a program that does not wait", line);
-                };
                 self.core_arg(m, b, name, args, 0, Some(&Type::Int), line)?;
                 self.core_arg(m, b, name, args, 1, Some(&INT32), line)?;
                 self.core_arg(m, b, name, args, 2, Some(&Type::Int), line)?;
-                b.ins(&Instruction::Call(w.done));
-            }
-            "serveStream" => {
-                let msg = m.intern(vyrn_frontend::trap::SERVE_STREAM);
-                self.panic_line(m, b, None, |_, _, b| {
-                    b.hole(msg.0);
-                    Ok(())
-                })?;
-                b.ins(&Instruction::Unreachable);
+                b.ins(&self.cx.wait_call(|w| w.done));
             }
             // A stepped stream owns a cell from a fixed slab of 65536, which a leak would
             // exhaust; the tag tells a stepped stream from a buffer one.
@@ -11328,8 +11449,8 @@ fn int_op(op: BinOp, n: Num) -> Option<Instruction<'static>> {
             (false, true) => Instruction::I32ShrS,
             (false, false) => Instruction::I32ShrU,
         },
-        // `&&`, `||` and `=~` are not arithmetic; the caller lowers them before this.
-        BinOp::And | BinOp::Or | BinOp::Implies | BinOp::Match => return None,
+        // `&&`, `||`, `=~` and `..` are not arithmetic; the caller lowers them before this.
+        BinOp::And | BinOp::Or | BinOp::Implies | BinOp::Range | BinOp::Match => return None,
     })
 }
 
@@ -12178,6 +12299,27 @@ impl<'a, 'p> Fn_<'a, 'p> {
         self.lookup(&info.source, info.line).ok()
     }
 
+    /// Marks where row `s` begins ([`Frame::line`]). A row this pass made up has no line and
+    /// stays with the row before it.
+    fn core_line(&self, b: &mut Frame, s: &St) {
+        if !self.cx.named {
+            return;
+        }
+        let line = match s {
+            St::Let(n, _) => self.body().names[n.index()].line,
+            St::Store { line, .. }
+            | St::Do { line, .. }
+            | St::Drop(_, _, line, _)
+            | St::Break { line, .. }
+            | St::Continue { line, .. }
+            | St::Return { line, .. } => *line,
+            _ => 0,
+        };
+        if line > 0 {
+            b.line(line);
+        }
+    }
+
     /// Under the profile instrument, makes row `s`'s site the current one before the row runs,
     /// so a block the row makes, or a callee outside the root file makes for it, counts at the
     /// row's line. A row that costs nothing leaves the last site as it was.
@@ -12260,6 +12402,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             let first = firsts.get(i).copied().unwrap_or(0);
             self.awaiting = s.awaits().map(|c| (first + 1, c));
             (last, mark) = (Some(i), b.mark());
+            self.core_line(b, s);
             self.core_site(m, b, s);
             if let St::Store {
                 place: vyrn_frontend::core::Place::Name(n),
@@ -13129,8 +13272,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
 
     /// A host wait, awaited: the start asks the host for the operation and its id, and the
     /// running task waits on the id, so the frame always suspends; a resume asks the run queue
-    /// for the id's delivery. `hostSleep` passes its milliseconds; `hostFetch` passes its
-    /// String as an address and a byte length and answers the String the host wrote into the
+    /// for the id's delivery. `hostSleep` passes its milliseconds; `hostFetch` and
+    /// `hostServe` pass their bytes as an address and a length and answer the bytes the host wrote into the
     /// module, the wake's payload.
     fn host_wait(
         &mut self,
@@ -13157,14 +13300,22 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 self.core_val(m, b, op, &Type::Int, line)?;
                 (None, Type::Unit)
             }
-            ("hostFetch", [(req, _)]) => {
-                self.core_val(m, b, req, &Type::string(), line)?;
+            ("hostFetch" | "hostServe", [(req, _)]) => {
+                let packed = Type::array(Type::IntN {
+                    bits: 8,
+                    signed: false,
+                });
+                self.core_val(m, b, req, &packed, line)?;
                 let at = b.local(ValType::I32);
                 b.ins(&Instruction::LocalTee(at));
                 str_bytes(b);
                 b.ins(&Instruction::LocalGet(at));
                 str_len(b);
-                (Some(w.fetch), Type::string())
+                let import = match callee {
+                    "hostFetch" => w.fetch,
+                    _ => w.serve,
+                };
+                (Some(import), packed)
             }
             _ => return unsupported(&format!("the host wait `{callee}`"), line),
         };
@@ -13173,7 +13324,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             b.ins(&Instruction::Call(import));
         }
         b.ins(&Instruction::LocalSet(id));
-        if ret.is_string() {
+        if ret.is_bytes() {
             b.ins(&Instruction::I32Const(0));
         }
         // A host's operation is never delivered before its start returns; one of the run
@@ -13187,14 +13338,10 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 .ins(&Instruction::LocalGet(id))
                 .ins(&Instruction::Call(self.cx.task("waitFor", line)?)),
         };
-        let results: &[ValType] = if ret.is_string() {
-            &[ValType::I32]
-        } else {
-            &[]
-        };
+        let results: &[ValType] = if ret.is_bytes() { &[ValType::I32] } else { &[] };
         let payload = self.cx.task("payloadOf", line)?;
         self.await_close(m, b, r, k, cancel, results, |b, _| {
-            if ret.is_string() {
+            if ret.is_bytes() {
                 b.ins(&Instruction::LocalGet(id))
                     .ins(&Instruction::Call(payload))
                     .ins(&Instruction::I32WrapI64);
@@ -13967,10 +14114,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 for (v, _) in args {
                     self.core_val(m, b, v, &INT32, line)?;
                 }
-                b.ins(&match self.cx.waits {
-                    Some(w) => Instruction::Call(w.resume),
-                    None => Instruction::Unreachable,
-                });
+                b.ins(&self.cx.wait_call(|w| w.resume));
                 return Ok(INT32);
             }
             // A routed builtin is a declared call, through the signature
@@ -14521,10 +14665,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
             Some(Rhs::Take(p)) => p.clone(),
             Some(Rhs::Read(p)) if value => p.clone(),
             // A move [`Fn_::core_renames`] refuses takes the bytes, as a take
-            // does: the kernel refuses a read of `x` before its next store.
-            Some(Rhs::Val(Val::Name(x)))
-                if value || (info.heap && !info.borrow && !body.names[x.index()].borrow) =>
-            {
+            // does: the kernel refuses a read of `x` before its next store. `x` may be a
+            // payload read out of a value that is kept, whose release walks around it.
+            Some(Rhs::Val(Val::Name(x))) if value || (info.heap && !info.borrow) => {
                 vyrn_frontend::core::Place::Name(*x)
             }
             _ => return None,
@@ -17064,8 +17207,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
 
     /// The first name the statement `s` reads, which is the only one the
     /// operand stack can be carrying for it. None for an aggregate call, a
-    /// variant and a store into a place, whose destination goes on the stack
-    /// before their parts, for a quote, whose first push is a part's pointer
+    /// variant, a closure and a store into a place, whose destination goes on
+    /// the stack before their parts, for a quote, whose first push is a part's pointer
     /// or a hole's tag, and for a call through a stored value, whose value goes
     /// there first.
     fn core_first_read(&self, s: Option<&St>) -> Option<Name> {
@@ -17081,6 +17224,10 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 if self.core_ctor(rhs)
                     || self.core_agg_call(rhs)
                     || self.core_rebuild(rhs)
+                    || matches!(
+                        rhs,
+                        Rhs::Prim(Op::Closure(_), ..) | Rhs::Make(Ctor::Closure(_), _)
+                    )
                     || matches!(rhs, Rhs::Call { callee, kind, args, .. }
                         if self.core_removes( callee, *kind, args).is_some()
                             || callee == vyrn_frontend::ast::QUOTE) =>
@@ -17873,6 +18020,7 @@ mod tests {
             log_fd: None,
             audit: false,
             profile: false,
+            named: false,
             waits: None,
             // Every index 0: a `Cx` for a type-level test never emits a call.
             rt: Rt::default(),
