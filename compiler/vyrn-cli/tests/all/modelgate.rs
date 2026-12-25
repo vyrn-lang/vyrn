@@ -1975,3 +1975,31 @@ fn main() -> Int64 {
         &[("middle", 2), ("total", 1)],
     );
 }
+
+/// A mask is from zero to its literal also in a body whose remainders are too
+/// many to read exactly.
+#[test]
+fn a_mask_by_a_literal_has_its_range_past_the_cap() {
+    let sums: String = (0..12)
+        .map(|k| format!("        t = t + (s[i] + {k}) % {}\n", k + 3))
+        .collect();
+    let src = "fn step(s: Array<Int64>, x: Int64) -> Int64 {
+    let mut t = 0
+    let mut i = 0
+    while i < s.length {
+        let w = x & 7
+SUMS        i = i + w
+        if w == 0 {
+            return t
+        }
+    }
+    return t
+}
+
+fn main() -> Int64 {
+    return step([1, 2, 3], 1)
+}
+"
+    .replace("SUMS", &sums);
+    proves_whole(&src, "mask.vyrn", &[("step", 24)]);
+}

@@ -3084,8 +3084,8 @@ fn widened(body: &Body, n: Name, rhs: &Rhs) -> Option<Name> {
 
 /// Whether each name of `body` is at least zero by its one `let`, and nothing
 /// else writes it, a store or a call that takes it by `modify`: a length, a
-/// literal, a conversion of a narrower word that has no sign, or another such
-/// name.
+/// literal, a mask by a literal, a conversion of a narrower word that has no
+/// sign, or another such name.
 fn naturals(body: &Body) -> Vec<bool> {
     let mut out = vec![false; body.names.len()];
     let writes = crate::elide::writes_count(&body.stmts, body.names.len());
@@ -3096,6 +3096,9 @@ fn naturals(body: &Body) -> Vec<bool> {
                 Rhs::Read(Place::Field(_, f)) => is_length(f),
                 Rhs::Val(Val::Lit(Lit::Int(c))) => *c >= 0,
                 Rhs::Val(Val::Name(m)) => out[m.index()],
+                Rhs::Prim(Op::Bin(BinOp::BitAnd), args, _) => {
+                    (args.iter()).any(|a| matches!(a, Val::Lit(Lit::Int(c)) if *c >= 0))
+                }
                 Rhs::Prim(..) => (widened(body, *n, rhs))
                     .and_then(|m| bounds(&body.names[m.index()].ty))
                     .is_some_and(|(lo, _)| lo >= 0),
@@ -4352,7 +4355,9 @@ impl Arrays<'_> {
         // A literal is read at the operation's width.
         let inside = |c: i64| i128::from(c) < hi;
         match (op, &args[..]) {
-            (BinOp::Rem, [Val::Name(a), Val::Lit(Lit::Int(d))]) if *d >= 1 && inside(*d) => {
+            (BinOp::Rem, [Val::Name(a), Val::Lit(Lit::Int(d))])
+                if self.mode == Mode::WrapsAll && *d >= 1 && inside(*d) =>
+            {
                 let (a, d) = (Ex::Var(a.index()), *d as i128);
                 let whole = Ex::Op(
                     Calc::Mul,
@@ -4373,7 +4378,7 @@ impl Arrays<'_> {
             (
                 BinOp::BitAnd,
                 [Val::Name(_), Val::Lit(Lit::Int(c))] | [Val::Lit(Lit::Int(c)), Val::Name(_)],
-            ) if *c >= 0 && inside(*c) => {
+            ) if self.mode != Mode::Shows && *c >= 0 && inside(*c) => {
                 Some(Stmt::Set(n.index(), any(Some((0, *c as i128 + 1)))))
             }
             _ => None,
@@ -6800,7 +6805,7 @@ impl Arrays<'_> {
                     ..
                 },
             ) if self.slots.call(*g, solved).is_some() => self.call(n.index(), *g, solved, args)?,
-            St::Let(n, rhs) if self.mode == Mode::WrapsAll && self.masked(*n, rhs).is_some() => {
+            St::Let(n, rhs) if self.masked(*n, rhs).is_some() => {
                 self.masked(*n, rhs).ok_or("matched above")?
             }
             St::Let(n, rhs) => {
