@@ -1823,6 +1823,20 @@ the `where` clause on the result of `{name}` reads `{param}`, a `{cap}` paramete
 
 [Example](../compiler/vyrn-cli/tests/check/a_waiting_value_a_std_function_calls_is_refused_at_the_call.vyrn)
 
+## EffectsBeyond
+
+`{callee}` takes a `{param}` whose effects are at most {most}, and the function given here also has {over}
+
+- Fix: do that work before or after the call, or give a parameter passed on here an `effects` clause of its own
+
+[Example](../compiler/vyrn-cli/tests/check/a_job_whose_capture_prints_at_release_is_refused.vyrn)
+
+## EffectsOfNoFn
+
+the `effects` clause of parameter `{param}` of `{name}` bounds a function, and its type is no `fn` type
+
+[Example](../compiler/vyrn-cli/tests/check/an_effects_clause_needs_a_function_type.vyrn)
+
 ## InitializerWaits
 
 a module-state initializer cannot wait, and `{callee}` waits: state is set before `main` runs
@@ -2041,6 +2055,12 @@ unknown escape `\{other}`
 integer literal out of range: {text}
 
 [Example](../compiler/vyrn-cli/tests/check/row_int_out_of_range.vyrn)
+
+## NumberTail
+
+a number is decimal digits, `0x` and hex digits, or `0b` and binary digits, with a single `_` allowed between two digits
+
+[Example](../compiler/vyrn-cli/tests/check/row_number_tail.vyrn)
 
 ## UnexpectedChar
 
@@ -2300,7 +2320,7 @@ an `extern fn` has no body
 
 `{word}` in the `effects` of `{name}` names no effect
 
-[Example](../compiler/vyrn-cli/tests/check/an_effects_word_that_names_no_effect_is_refused.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/an_unknown_effect_word_on_a_parameter_is_refused.vyrn)
 
 ## SmallArrayNeedsCapacity
 
@@ -3105,7 +3125,7 @@ line {here}: ... and {by} takes `{s}`, so `{s}` must be a value of its own
 
 `{s}` may not be captured by a closure that outlives this call: it is {what}
 
-[Example](../compiler/vyrn-cli/tests/refusals/r24_capture_that_outlives_the_call.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_closure_keeps_no_borrow_of_a_text_field.vyrn)
 
 ## ReleasedUnowned
 
