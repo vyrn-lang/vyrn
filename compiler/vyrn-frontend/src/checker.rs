@@ -3987,7 +3987,7 @@ impl<'a> Checker<'a> {
     }
 
     /// Refuses an `extern` signature type outside the host ABI:
-    /// integers, floats, `Bool`, `String`, and `Unit` as a return. The first
+    /// integers, floats, `Bool`, `String`, `Array<UInt8>`, and `Unit` as a return. The first
     /// refusal is the `Err`; the rest stay in `errors`.
     fn check_extern_sig(&self, f: &Function) -> Result<(), Diagnostic> {
         self.errors.borrow_mut().clear();
@@ -4002,9 +4002,9 @@ impl<'a> Checker<'a> {
                     ty = p.ty
                 ));
             }
-            // The JS caller frees a String argument when the call returns
+            // The JS caller frees a byte block argument when the call returns
             // (`wasi-min.js`), so `consume` would deliver a dangling pointer.
-            if matches!(p.capability, Capability::Consume) && p.ty.is_string() {
+            if matches!(p.capability, Capability::Consume) && p.ty.is_bytes() {
                 self.errors.borrow_mut().push(cerr_at!(
                     f.line,
                     f.name_span(self.spellings),
@@ -9320,9 +9320,9 @@ fn intn_range(bits: u8, signed: bool) -> String {
 }
 
 /// Whether a type may cross an `extern` boundary: a scalar by value, a
-/// `String` as `(ptr, len)`. `allow_unit` is for the return position.
+/// `String` or an `Array<UInt8>` as `(ptr, len)`. `allow_unit` is for the return position.
 fn extern_abi_type_ok(ty: &Type, allow_unit: bool) -> bool {
-    ty.is_scalar() || (allow_unit && *ty == Type::Unit)
+    ty.is_scalar() || ty.is_bytes() || (allow_unit && *ty == Type::Unit)
 }
 
 /// Refuses a `gen fn`, or a function a `where` predicate calls, that reaches,

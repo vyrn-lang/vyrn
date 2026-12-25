@@ -200,12 +200,12 @@ struct Ext {
 /// The wasm signature one `extern fn` crosses as, read off [`crate::extern_abi`] so the ABI is
 /// stated once.
 ///
-/// A `String` crosses as a `(ptr, len)` pair. An export's `String` parameter is one pointer
+/// A `String` or an `Array<UInt8>` crosses as a `(ptr, len)` pair. An export's such parameter is one pointer
 /// instead, because the JS caller can allocate inside the module (`web/README.md`).
 fn extern_abi_sig(f: &Function) -> (Vec<ValType>, Vec<ValType>) {
     let mut params = Vec::new();
     for p in &f.params {
-        if p.ty.is_string() {
+        if p.ty.is_bytes() {
             params.push(ValType::I32);
             params.push(ValType::I64);
         } else {
@@ -1031,7 +1031,7 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
     // together because the free list belongs to the allocator.
     if net
         || user.iter().any(|f| {
-            f.is_export_extern && (f.params.iter().any(|p| p.ty.is_string()) || f.ret.is_string())
+            f.is_export_extern && (f.params.iter().any(|p| p.ty.is_bytes()) || f.ret.is_bytes())
         })
     {
         m.export("__vyrn_malloc", cx.rt.malloc);
@@ -1088,6 +1088,7 @@ fn export_done(m: &mut wasm::Module, v: ValType, task_result: u32) -> u32 {
 fn abi_kind(ty: &Type) -> &'static str {
     match ty {
         ref t if t.is_string() => "string",
+        t if t.is_bytes() => "bytes",
         Type::Bool => "bool",
         Type::Unit => "unit",
         Type::Float => "f64",
@@ -6233,14 +6234,14 @@ impl<'p> Fn_<'_, 'p> {
         };
         let index = ext.index;
         // A call through the `vyrn` import declared from the `extern fn`. A `Bool` and every
-        // narrow int already ride an extended `i32`, which is the ABI; only `String` converts.
+        // narrow int already ride an extended `i32`, which is the ABI; only a byte block converts.
         if ext.params.len() != args.len() {
             return internal(&format!("the call `{name}` at this arity"), line);
         }
         for (i, p) in ext.params.iter().enumerate() {
             self.core_arg(m, b, name, args, i, Some(p), line)?;
-            if self.cx.resolved(p).is_string() {
-                // (ptr, len): the host decodes UTF-8 and needs the length. One scratch per
+            if self.cx.resolved(p).is_bytes() {
+                // (ptr, len): the host copies or decodes the bytes and needs the length. One scratch per
                 // argument, or a later string's length would overwrite an earlier one's.
                 let s = self.scratch(b, ValType::I32, 20 + i as u8);
                 b.ins(&Instruction::LocalTee(s));
@@ -13014,7 +13015,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
     /// A host wait, awaited: the start asks the host for the operation and its id, and the
     /// running task waits on the id, so the frame always suspends; a resume asks the run queue
     /// for the id's delivery. `hostSleep` passes its milliseconds; `hostFetch` passes its
-    /// String as an address and a byte length and answers the String the host wrote into the
+    /// bytes as an address and a length and answers the bytes the host wrote into the
     /// module, the wake's payload.
     fn host_wait(
         &mut self,
@@ -13042,13 +13043,17 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 (None, Type::Unit)
             }
             ("hostFetch", [(req, _)]) => {
-                self.core_val(m, b, req, &Type::string(), line)?;
+                let packed = Type::array(Type::IntN {
+                    bits: 8,
+                    signed: false,
+                });
+                self.core_val(m, b, req, &packed, line)?;
                 let at = b.local(ValType::I32);
                 b.ins(&Instruction::LocalTee(at));
                 str_bytes(b);
                 b.ins(&Instruction::LocalGet(at));
                 str_len(b);
-                (Some(w.fetch), Type::string())
+                (Some(w.fetch), packed)
             }
             _ => return unsupported(&format!("the host wait `{callee}`"), line),
         };
@@ -13057,7 +13062,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             b.ins(&Instruction::Call(import));
         }
         b.ins(&Instruction::LocalSet(id));
-        if ret.is_string() {
+        if ret.is_bytes() {
             b.ins(&Instruction::I32Const(0));
         }
         // A host's operation is never delivered before its start returns; one of the run
@@ -13071,14 +13076,10 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 .ins(&Instruction::LocalGet(id))
                 .ins(&Instruction::Call(self.cx.task("waitFor", line)?)),
         };
-        let results: &[ValType] = if ret.is_string() {
-            &[ValType::I32]
-        } else {
-            &[]
-        };
+        let results: &[ValType] = if ret.is_bytes() { &[ValType::I32] } else { &[] };
         let payload = self.cx.task("payloadOf", line)?;
         self.await_close(m, b, r, k, cancel, results, |b, _| {
-            if ret.is_string() {
+            if ret.is_bytes() {
                 b.ins(&Instruction::LocalGet(id))
                     .ins(&Instruction::Call(payload))
                     .ins(&Instruction::I32WrapI64);
