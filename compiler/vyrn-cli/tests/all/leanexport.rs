@@ -46,9 +46,10 @@ fn every_theorem_bearing_root_exports() {
             .expect("vyrn runs");
         let said = norm(&out.stderr);
         if !out.status.success() {
-            // Only the refusal corpus holds a theorem its tactics do not prove.
+            // Only the refusal corpus, and the site's programs that show a refusal, hold a
+            // theorem their tactics do not prove.
             assert!(
-                rel.starts_with("compiler/vyrn-cli/tests/"),
+                rel.starts_with("compiler/vyrn-cli/tests/") || rel.starts_with("site/refused/"),
                 "{rel} is refused: {said}"
             );
             rows.push(format!("{rel}\trefused\t-\t-\t-"));
