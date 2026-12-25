@@ -193,6 +193,16 @@ fn inner_elem(ty: &Type) -> Option<Type> {
     }
 }
 
+/// The window of the slot of a record's field or a variant's payload of type
+/// `ty`: the length of an array of any element or of a string, at most `most`,
+/// or a word; `None` for a type whose slot no row reads.
+fn part_window(ty: &Type, most: i128) -> Option<(i128, i128)> {
+    match ty.is_string() || ty.array_of().is_some() {
+        true => Some((0, most + 1)),
+        false => bounds(ty),
+    }
+}
+
 /// What a name of type `ty` holds, its parts numbered from `next`, which
 /// moves past them; `Err` for a type outside the fragment.
 fn kind_of(ty: &Type, types: &Types, next: &mut usize) -> Result<Kind, Unfit> {
@@ -1004,10 +1014,7 @@ impl Slots {
                 }
                 Kind::Sum { tag, variants } => {
                     t.v.push((*tag, (0, variants.len() as i128)));
-                    let window = |ty: &Type| match inner_elem(ty) {
-                        Some(_) => Some((0, MAX + 1)),
-                        None => bounds(ty),
-                    };
+                    let window = |ty: &Type| part_window(ty, MAX);
                     for (_, first, ps) in variants {
                         let ps = ps.iter().enumerate();
                         t.v.extend(ps.filter_map(|(j, p)| Some((first + j, window(p)?))));
@@ -4110,10 +4117,10 @@ impl Arrays<'_> {
     }
 
     /// The set of local `x` to operation `e`, as it wraps in the `m` values
-    /// from `lo`: a step by a literal, a counter's, or by a name at least zero, a length, is
-    /// exact where a test of its operand against the room the step leaves
-    /// shows it fits, and any value elsewhere; any other operation any
-    /// value. `None` for no such operation.
+    /// from `lo`: a step by a literal, a counter's, or by a name at least zero,
+    /// a length, is exact where a test of its operand against the room the
+    /// step leaves shows it fits, and any value elsewhere; any other operation
+    /// any value. `None` for no such operation.
     fn wrapping(&self, x: usize, e: &Ex, (lo, m): (i128, u128)) -> Option<Stmt> {
         let hi = lo + m as i128 - 1;
         let every = (lo, hi);
@@ -5918,11 +5925,7 @@ impl Arrays<'_> {
                     return None;
                 }
                 let sets = parts.into_iter().filter_map(|(x, ty)| {
-                    let w = match inner_elem(&ty) {
-                        Some(_) => Some((0, MAX + 1)),
-                        None => bounds(&ty),
-                    };
-                    w.map(|w| Stmt::Set(x, any(Some(w))))
+                    part_window(&ty, MAX).map(|w| Stmt::Set(x, any(Some(w))))
                 });
                 Some(Stmt::Block(sets.collect()))
             }
@@ -5963,10 +5966,7 @@ impl Arrays<'_> {
             Kind::Record { first, fields } => Stmt::Block(
                 (fields.iter().enumerate())
                     .filter_map(|(i, f)| {
-                        let w = match inner_elem(&f.ty) {
-                            Some(_) => length,
-                            None => bounds(&f.ty),
-                        };
+                        let w = part_window(&f.ty, most);
                         w.map(|w| Stmt::Set(first + i, any(Some(w))))
                     })
                     .collect(),
@@ -5975,10 +5975,7 @@ impl Arrays<'_> {
                 let mut sets = vec![Stmt::Set(*tag, any(Some((0, variants.len() as i128))))];
                 for (_, first, ps) in variants {
                     for (j, p) in ps.iter().enumerate() {
-                        let w = match inner_elem(p) {
-                            Some(_) => length,
-                            None => bounds(p),
-                        };
+                        let w = part_window(p, most);
                         sets.extend(w.map(|w| Stmt::Set(first + j, any(Some(w)))));
                     }
                 }

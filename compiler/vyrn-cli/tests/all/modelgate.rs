@@ -1297,8 +1297,29 @@ fn a_whole_body_proof_reads_arithmetic_that_may_wrap() {
     );
 }
 
-/// Whether the logic kernel proves the body of `at` in a program whose `at`
-/// holds `rows`, were each index check of it removed.
+/// Whether the logic kernel proves the body of `name` in `src`, were each
+/// check of it removed.
+fn removable_in(src: &str, name: &str) -> bool {
+    let (program, world) = checked(src, "at.vyrn");
+    let types = vyrn_frontend::types::decl_map(&program);
+    let mut body = world
+        .body_of(name)
+        .expect("the function has a body")
+        .clone();
+    fn remove(ss: &mut [vyrn_frontend::core::St]) {
+        use vyrn_frontend::core::{check::Verdict, St};
+        for s in ss {
+            match s {
+                St::Check(c) if c.runs() => c.verdict = Verdict::Proved,
+                _ => s.lists_mut().for_each(|b| remove(b)),
+            }
+        }
+    }
+    remove(&mut body.stmts);
+    vyrn_lower::vcgen::removed(&body, &types, &Default::default())
+}
+
+/// [`removable_in`] of a function `at` that holds `rows`.
 fn removable(rows: &str) -> bool {
     let src = format!(
         "fn at(i: Int64, j: Int64, b: UInt8, u: UInt64, xs: Array<Int64>) -> Int64 {{
@@ -1313,23 +1334,61 @@ fn main() -> Int64 {{
 }}
 "
     );
-    let (program, world) = checked(&src, "at.vyrn");
-    let types = vyrn_frontend::types::decl_map(&program);
-    let mut body = world
-        .body_of("at")
-        .expect("the function has a body")
-        .clone();
-    fn remove(ss: &mut [vyrn_frontend::core::St]) {
-        use vyrn_frontend::core::{check::Verdict, St};
-        for s in ss {
-            match s {
-                St::Check(c) if c.runs() => c.verdict = Verdict::Proved,
-                _ => s.lists_mut().for_each(|b| remove(b)),
-            }
+    removable_in(&src, "at")
+}
+
+/// A record whose arrays hold words, records, strings and arrays.
+const GROWN: &str = "type Item = { x: Int64, y: Int64 }
+
+type Bag = { words: Array<Int64>, items: Array<Item>, texts: Array<String>, rows: Array<Array<Int64>> }
+
+fn emit(b: modify Bag, v: Int64) {
+    b.words.push(v)
+    b.items.push(Item { x: v, y: v })
+    b.texts.push(\"a\")
+    b.rows.push([v])
+}
+
+fn grown(b: modify Bag) -> Int64 {
+    let two: Array<Int64> = [1, 2]
+    let before = b.FIELD.length
+    CALL
+    let after = b.FIELD.length
+    if after == before {
+        return two[1]
+    }
+    return two[5]
+}
+
+fn main() -> Int64 {
+    let mut b = Bag { words: [], items: [], texts: [], rows: [] }
+    return grown(b)
+}
+";
+
+/// A call that may write a record may grow each array of it, whatever the
+/// array holds, as a push or a store does; a row that writes none of it leaves
+/// each length as it was.
+#[test]
+fn a_write_of_a_record_may_change_each_length_in_it() {
+    for (field, elem) in [
+        ("words", "7"),
+        ("items", "Item { x: 7, y: 7 }"),
+        ("texts", "\"b\""),
+        ("rows", "[7]"),
+    ] {
+        let of = |row: &str| GROWN.replace("FIELD", field).replace("CALL", row);
+        assert!(removable_in(&of("let k = 0"), "grown"), "{field}: no write");
+        for row in [
+            "emit(b, 7)".to_string(),
+            format!("b.{field}.push({elem})"),
+            format!("b.{field} = [{elem}, {elem}, {elem}]"),
+            format!("while b.{field}.length < 3 {{ b.{field}.push({elem}) }}"),
+            format!("let o = Some(b.{field}.copy())\n    emit(b, 7)\n    b.{field} = match o {{ Some(xs) => xs, None => [] }}\n    b.{field}.push({elem})"),
+        ] {
+            assert!(!removable_in(&of(&row), "grown"), "{field}: {row}");
         }
     }
-    remove(&mut body.stmts);
-    vyrn_lower::vcgen::removed(&body, &types, &Default::default())
 }
 
 /// Each index is in range where nothing wraps, and one input makes it wrap out
@@ -1448,7 +1507,11 @@ fn a_branch_shows_a_record_for_itself() {
         "    if k > 3 {\n",
         "    if k <= 3 {\n        p.a.push(k)\n    }\n    if k > 3 {\n",
     );
-    let one = edited(&half, "    } else {\n        return Some(p)", "    } else {\n        return None");
+    let one = edited(
+        &half,
+        "    } else {\n        return Some(p)",
+        "    } else {\n        return None",
+    );
     assert_eq!(
         shows(FORKED, "forked", &[FORKED, &one, &half]),
         [Some(true), Some(true), Some(false)]
