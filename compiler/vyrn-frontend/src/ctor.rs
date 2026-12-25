@@ -531,7 +531,7 @@ fn derive_members(program: &mut Program) {
                 .map(|i| crate::prelude::protocol(i).assoc.clone())
         })
         .unwrap_or_default();
-        let bound = decl_assoc.into_iter().map(|a| (a, imp.ty.clone()));
+        let bound = decl_assoc.into_iter().map(|(a, _)| (a, imp.ty.clone()));
         imp.assoc = bound.collect();
         imp.derived = true;
         for n in names {
@@ -546,7 +546,7 @@ fn derive_members(program: &mut Program) {
 /// The member `sig` of `imp` that `d` derives over the type `td` declares.
 fn derived_member(
     imp: &ImplBlock,
-    assoc: &[String],
+    assoc: &[(String, Option<Type>)],
     sig: &crate::ast::MethodSig,
     d: &crate::ast::Derive,
     td: &TypeDecl,
@@ -556,7 +556,7 @@ fn derived_member(
     let own = |t: &Type| {
         let mut t = crate::types::with_self(t.clone(), &imp.ty);
         crate::types::walk_type_mut(&mut t, &mut |x| {
-            if matches!(x, Type::Param(a) if assoc.iter().any(|n| n == a.as_str())) {
+            if matches!(x, Type::Param(a) if assoc.iter().any(|(n, _)| n == a.as_str())) {
                 *x = imp.ty.clone();
             }
         });
@@ -1546,7 +1546,7 @@ impl Kinds {
         let mut solved = HashMap::new();
         crate::types::solve_param(&generic(&imp.ty), ty, &mut solved);
         let mut out = Vec::new();
-        for a in &p.assoc {
+        for (a, _) in &p.assoc {
             let names = |t: &Type| matches!(t, Type::Param(n) | Type::Named(n) if n == a);
             let stated = p.methods.iter().find_map(|sig| {
                 let m = (imp.methods.iter().chain(&imp.places)).find(|f| f.name == sig.name)?;

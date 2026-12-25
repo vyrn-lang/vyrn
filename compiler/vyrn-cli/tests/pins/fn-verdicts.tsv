@@ -21,10 +21,10 @@ examples/arrays.vyrn	weekdayLetters	yes	no, its effect set is alloc
 examples/arrays.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/assoctype.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/assoctype.vyrn	Reading.present	yes	no, `self` is Reading, not an integer, Bool or a read array of one
-examples/assoctype.vyrn	Reading.valueOr	yes	no, `self` is Reading, not an integer, Bool or a read array of one
+examples/assoctype.vyrn	Reading*Int64.valueOr	yes	no, `self` is Reading, not an integer, Bool or a read array of one
 examples/assoctype.vyrn	Line.present	yes	no, `self` is Line, not an integer, Bool or a read array of one
-examples/assoctype.vyrn	Line.valueOr	yes	no, its effect set is alloc
-examples/assoctype.vyrn	Option.valueOr	yes	no, `self` is Option<Int64>, not an integer, Bool or a read array of one
+examples/assoctype.vyrn	Line*String.valueOr	yes	no, its effect set is alloc
+examples/assoctype.vyrn	Option*_.valueOr	yes	no, `self` is Option<Int64>, not an integer, Bool or a read array of one
 examples/assoctype_unbound.vyrn		does not check	does not check
 examples/autorelease.vyrn	main	no, it calls `panic`	no, its effect set is alloc, write-output, module-state, trap
 examples/autovalidate.vyrn	greet	yes	yes, emulated Int64
@@ -117,10 +117,10 @@ examples/blockarms.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/blockvalarm.vyrn		does not check	does not check
 examples/bounded_call_dispatches_through_the_bounds_protocol.vyrn	mk	yes	no, its effect set is alloc
 examples/bounded_call_dispatches_through_the_bounds_protocol.vyrn	main	yes	no, its effect set is alloc, write-output
-examples/bounded_call_dispatches_through_the_bounds_protocol.vyrn	P.eat	yes	no, `self` is P, not an integer, Bool or a read array of one
-examples/bounded_call_dispatches_through_the_bounds_protocol.vyrn	P.eat	yes	no, `self` is P, not an integer, Bool or a read array of one
-examples/bounded_call_dispatches_through_the_bounds_protocol.vyrn	P.keep	yes	no, `self` is P, not an integer, Bool or a read array of one
-examples/bounded_call_dispatches_through_the_bounds_protocol.vyrn	P.keep	yes	no, `self` is P, not an integer, Bool or a read array of one
+examples/bounded_call_dispatches_through_the_bounds_protocol.vyrn	P*String.eat	yes	no, `self` is P, not an integer, Bool or a read array of one
+examples/bounded_call_dispatches_through_the_bounds_protocol.vyrn	P*String.eat	yes	no, `self` is P, not an integer, Bool or a read array of one
+examples/bounded_call_dispatches_through_the_bounds_protocol.vyrn	P*String.keep	yes	no, `self` is P, not an integer, Bool or a read array of one
+examples/bounded_call_dispatches_through_the_bounds_protocol.vyrn	P*String.keep	yes	no, `self` is P, not an integer, Bool or a read array of one
 examples/bounded_call_dispatches_through_the_bounds_protocol.vyrn	eats	yes	no, its effect set is alloc
 examples/bounded_call_dispatches_through_the_bounds_protocol.vyrn	keeps	yes	no, `x` is P, not an integer, Bool or a read array of one
 examples/branch.vyrn	main	yes	yes, emulated Int64
@@ -806,7 +806,7 @@ examples/mapkeyowned.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/mapkeys.vyrn	nameOf	yes	no, `names` is Map<Int64, String>, not an integer, Bool or a read array of one
 examples/mapkeys.vyrn	slotOf	yes	no, `shelf` is Shelf, not an integer, Bool or a read array of one
 examples/mapkeys.vyrn	main	yes	no, its effect set is alloc, write-output
-examples/mapkeys.vyrn	Shelf.has	yes	no, `self` is Shelf, not an integer, Bool or a read array of one
+examples/mapkeys.vyrn	Shelf*Int64.has	yes	no, `self` is Shelf, not an integer, Bool or a read array of one
 examples/matchown.vyrn	emptyInts	yes	no, `xs` is Array<Int64>, not an integer, Bool or a read array of one
 examples/matchown.vyrn	emptyStrs	yes	no, `xs` is Array<String>, not an integer, Bool or a read array of one
 examples/matchown.vyrn	tag	yes	no, its effect set is alloc
@@ -855,6 +855,15 @@ examples/membench.vyrn	streamCycles	yes	no, its effect set is alloc, module-stat
 examples/membench.vyrn	main	no, it calls `concatFresh`, which is not trap-free	no, its effect set is alloc, write-output, module-state, trap
 examples/methodnames.vyrn	push	yes	no, its effect set is write-output
 examples/methodnames.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/mixedoperators.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/mixedoperators.vyrn	Vec2*Float64.mul	yes	no, `self` is Vec2, not an integer, Bool or a read array of one
+examples/mixedoperators.vyrn	Float64*Vec2.mul	yes	no, `self` is Float64, and WGSL has no 64-bit float
+examples/mixedoperators.vyrn	Mat.mul	yes	no, `self` is Mat, not an integer, Bool or a read array of one
+examples/mixedoperators.vyrn	Mat*Vec2.mul	yes	no, `self` is Mat, not an integer, Bool or a read array of one
+examples/mixedoperators.vyrn	Vec2.toString	yes	no, its effect set is alloc
+examples/mixedoperators.vyrn	Day.sub	yes	no, `self` is Day, not an integer, Bool or a read array of one
+examples/mixedoperators.vyrn	Day*Span.add	yes	no, `self` is Day, not an integer, Bool or a read array of one
+examples/mixedoperators.vyrn	square	yes	no, `x` is Float64, and WGSL has no 64-bit float
 examples/modify.vyrn	bump	yes	no, `c` is Counter, not an integer, Bool or a read array of one
 examples/modify.vyrn	reset	yes	no, `c` is Counter, not an integer, Bool or a read array of one
 examples/modify.vyrn	main	yes	no, its effect set is write-output
@@ -867,7 +876,7 @@ examples/modifypaths.vyrn	grow	yes	no, its effect set is alloc
 examples/modifypaths.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output, module-state
 examples/modifypaths.vyrn	Tally.absorb	yes	no, its effect set is alloc
 examples/modifyself.vyrn	main	yes	no, its effect set is alloc, write-output
-examples/modifyself.vyrn	Tally.record	yes	no, its effect set is alloc
+examples/modifyself.vyrn	Tally*Int64.record	yes	no, its effect set is alloc
 examples/modifyself.vyrn	Tally.sum	yes	no, `self` is Tally, not an integer, Bool or a read array of one
 examples/modifyself.vyrn	feed	yes	no, its effect set is alloc
 examples/modules.vyrn	main	yes	no, its effect set is alloc, write-output
@@ -1008,8 +1017,8 @@ examples/protocol_scalar.vyrn	where$cAge	no, it calls `panic`	no, its effect set
 examples/protocolcall.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/protocolcall.vyrn	Square.area	yes	no, `self` is Square, not an integer, Bool or a read array of one
 examples/protocolcall.vyrn	Square.area	yes	no, `self` is Square, not an integer, Bool or a read array of one
-examples/protocolcall.vyrn	Square.label	yes	no, its effect set is alloc
-examples/protocolcall.vyrn	Square.label	yes	no, its effect set is alloc
+examples/protocolcall.vyrn	Square*String.label	yes	no, its effect set is alloc
+examples/protocolcall.vyrn	Square*String.label	yes	no, its effect set is alloc
 examples/protocolcall.vyrn	surplus	yes	no, `x` is Square, not an integer, Bool or a read array of one
 examples/protoplace.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/protoplace.vyrn	Crate.size	yes	no, `self` is Crate, not an integer, Bool or a read array of one
@@ -2449,18 +2458,18 @@ std/http.vyrn	httpProcedure	no, it keeps an index check	no, its effect set is al
 std/http.vyrn	http	no, it calls `validateContract`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 std/http.vyrn	httpModule	no, it calls `httpBasePath`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 std/http.vyrn	mountedRows	yes	no, its effect set is alloc
-std/http.vyrn	Route.cacheFor	yes	no, its effect set is alloc
+std/http.vyrn	Route*Int64.cacheFor	yes	no, its effect set is alloc
 std/http.vyrn	Route.etag	yes	no, its effect set is alloc
-std/http.vyrn	Route.lastModified	yes	no, its effect set is alloc
-std/http.vyrn	Route.vary	yes	no, its effect set is alloc
-std/http.vyrn	Route.status	yes	no, its effect set is alloc
-std/http.vyrn	Route.createdAt	yes	no, its effect set is alloc
-std/http.vyrn	Route.notFoundWhen	yes	no, its effect set is alloc
-std/http.vyrn	Live.retryAfter	yes	no, its effect set is alloc
+std/http.vyrn	Route*String.lastModified	yes	no, its effect set is alloc
+std/http.vyrn	Route*String.vary	yes	no, its effect set is alloc
+std/http.vyrn	Route*Int64.status	yes	no, its effect set is alloc
+std/http.vyrn	Route*String.createdAt	yes	no, its effect set is alloc
+std/http.vyrn	Route*IsMissing.notFoundWhen	yes	no, its effect set is alloc
+std/http.vyrn	Live*Int64.retryAfter	yes	no, its effect set is alloc
 std/http.vyrn	Live.resumable	yes	no, its effect set is alloc
-std/http.vyrn	Socket.closeCode	yes	no, its effect set is alloc
-std/http.vyrn	Socket.subprotocol	yes	no, its effect set is alloc
-std/http.vyrn	Socket.maxFrame	yes	no, its effect set is alloc
+std/http.vyrn	Socket*Int64.closeCode	yes	no, its effect set is alloc
+std/http.vyrn	Socket*String.subprotocol	yes	no, its effect set is alloc
+std/http.vyrn	Socket*Int64.maxFrame	yes	no, its effect set is alloc
 std/i18n.vyrn	keyTypeBase	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
 std/i18n.vyrn	keyFnName	no, it calls `keyTypeBase`, which is not trap-free	no, its effect set is alloc, trap
 std/i18n.vyrn	keyPlainName	no, it calls `keyTypeBase`, which is not trap-free	no, its effect set is alloc, trap
@@ -2795,13 +2804,13 @@ std/narrow.vyrn	Float16.toFloat32	no, it calls `decode`, which is not trap-free	
 std/narrow.vyrn	BFloat16.toFloat32	no, it calls `decode`, which is not trap-free	no, it is not trap-free
 std/narrow.vyrn	Float8E4M3.toFloat32	no, it calls `decode`, which is not trap-free	no, it is not trap-free
 std/narrow.vyrn	Float8E5M2.toFloat32	no, it calls `decode`, which is not trap-free	no, it is not trap-free
-std/narrow.vyrn	MxFp8E4M3Block.valueAt	no, it keeps an index check	no, it is not trap-free
-std/narrow.vyrn	MxFp8E5M2Block.valueAt	no, it keeps an index check	no, it is not trap-free
-std/narrow.vyrn	MxFp6E2M3Block.valueAt	no, it calls `code6`, which is not trap-free	no, it is not trap-free
-std/narrow.vyrn	MxFp6E3M2Block.valueAt	no, it calls `code6`, which is not trap-free	no, it is not trap-free
-std/narrow.vyrn	MxFp4Block.valueAt	no, it keeps an index check	no, it is not trap-free
-std/narrow.vyrn	MxInt8Block.valueAt	no, it keeps an index check	no, it is not trap-free
-std/narrow.vyrn	NvFp4Block.valueAt	no, it keeps an index check	no, it is not trap-free
+std/narrow.vyrn	MxFp8E4M3Block*Int64.valueAt	no, it keeps an index check	no, it is not trap-free
+std/narrow.vyrn	MxFp8E5M2Block*Int64.valueAt	no, it keeps an index check	no, it is not trap-free
+std/narrow.vyrn	MxFp6E2M3Block*Int64.valueAt	no, it calls `code6`, which is not trap-free	no, it is not trap-free
+std/narrow.vyrn	MxFp6E3M2Block*Int64.valueAt	no, it calls `code6`, which is not trap-free	no, it is not trap-free
+std/narrow.vyrn	MxFp4Block*Int64.valueAt	no, it keeps an index check	no, it is not trap-free
+std/narrow.vyrn	MxInt8Block*Int64.valueAt	no, it keeps an index check	no, it is not trap-free
+std/narrow.vyrn	NvFp4Block*Int64.valueAt	no, it keeps an index check	no, it is not trap-free
 std/num.vyrn	maxDigits	yes	yes, emulated Int64
 std/num.vyrn	tidy	yes	no, its effect set is alloc
 std/num.vyrn	halveBy	yes	no, its effect set is alloc

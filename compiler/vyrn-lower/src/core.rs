@@ -1657,6 +1657,17 @@ struct Unreached {
     words: Option<(String, String)>,
 }
 
+/// How an operator calls an impl member ([`Builder::operator_impl`]).
+struct Operated {
+    callee: String,
+    solved: Vec<(String, Bound)>,
+    ret: Type,
+    /// Whether the member takes the right operand first.
+    swap: bool,
+    /// Whether the operator answers the member's negation.
+    negate: bool,
+}
+
 struct Builder<'a> {
     program: &'a Program,
     own: &'a Ownership,
@@ -6281,14 +6292,27 @@ impl<'a> Builder<'a> {
         vyrn_frontend::types::deferred(&f.ty).cloned()
     }
 
-    /// How `op` on `lhs` calls an `Eq`, `Ord`, `Add` or `Mul` member, as
-    /// `prelude::operator_role` says, where the type of `lhs` has the impl.
-    fn operator_impl(&self, op: BinOp, lhs: &Expr) -> Option<(Role, bool, bool)> {
-        let by @ (role, ..) = prelude::operator_role(op)?;
+    /// The impl member `lhs op rhs` calls, by the types of both operands, its
+    /// type arguments and its result, and whether the call swaps the operands
+    /// and negates the answer, as `prelude::operator_role` says.
+    fn operator_impl(&self, op: BinOp, lhs: &Expr, rhs: &Expr) -> Option<Operated> {
+        let (role, swap, negate) = prelude::operator_role(op)?;
         let impls = &self.program.impls;
-        let (name, member) = (role.name(), role.member(0));
-        (impls.any_of(name) && (self.ty_of(lhs)).is_ok_and(|t| impls.has_member(name, &t, member)))
-            .then_some(by)
+        if !impls.any_of(role.name()) {
+            return None;
+        }
+        let (l, r) = (self.ty_of(lhs).ok()?, self.ty_of(rhs).ok()?);
+        let (l, r) = if swap { (r, l) } else { (l, r) };
+        let (imp, f, ret) = impls.operator(role, &l, &r, self.proto.types())?;
+        let callee = imp.member(&f.name)?;
+        let solved = self.impl_args(&callee, [Some(l), Some(r)], None, &[])?;
+        Some(Operated {
+            callee,
+            solved,
+            ret,
+            swap,
+            negate,
+        })
     }
 
     /// The `FromString` member that builds the string literal `e`, where its
@@ -6306,25 +6330,18 @@ impl<'a> Builder<'a> {
         impls.method(name, &ty, member)
     }
 
-    /// The call of the member `name` of protocol `via` that `recv`'s type
-    /// dispatches to, on the operands `args` the caller has read.
+    /// The call of the impl member `f` at the type arguments `solved`, on the
+    /// operands the caller has read.
     fn member_call(
         &self,
-        name: &str,
-        recv: &Expr,
-        via: Option<&str>,
+        f: String,
+        solved: Vec<(String, Bound)>,
+        ret: Type,
         [x, y]: [Val; 2],
+        line: usize,
     ) -> Result<Rhs, Gap> {
-        let Some((f, solved)) = self.dispatched(name, std::slice::from_ref(recv), via, None, &[])
-        else {
-            return gap_d("a comparison no impl member answers", name, recv.line());
-        };
         let Some(id) = self.fn_id(&f) else {
-            return gap_d(
-                "a comparison whose impl member has no body",
-                &f,
-                recv.line(),
-            );
+            return gap_d("an operator whose impl member has no body", &f, line);
         };
         Ok(Rhs::Call {
             callee: f,
@@ -6334,7 +6351,7 @@ impl<'a> Builder<'a> {
             ],
             write_back: false,
             kind: Callee::Fn(id),
-            ret: Some(Type::Bool),
+            ret: Some(ret),
             solved,
             targets: Vec::new(),
             awaits: None,
@@ -7438,7 +7455,7 @@ impl<'a> Builder<'a> {
                         let t = vyrn_frontend::types::resolved(&t, self.proto.types());
                         prelude::built_in(Role::Add.name(), &t) && !t.is_numeric()
                     });
-                let by = self.operator_impl(*op, lhs);
+                let by = self.operator_impl(*op, lhs, rhs);
                 let compares = op.compare().is_some() || by.is_some();
                 let a = if concat || compares || matches!(op, BinOp::Match) {
                     self.read_arg(lhs, out, OPERANDS, 0)?
@@ -7451,9 +7468,10 @@ impl<'a> Builder<'a> {
                     self.read_val(rhs, out)?
                 };
                 self.frame.drain -= 1;
-                if let Some((role, swap, negate)) = by {
-                    let (x, y) = if swap { (b, a) } else { (a, b) };
-                    let call = self.member_call(role.member(0), lhs, Some(role.name()), [x, y])?;
+                if let Some(by) = by {
+                    let negate = by.negate;
+                    let vals = if by.swap { [b, a] } else { [a, b] };
+                    let call = self.member_call(by.callee, by.solved, by.ret, vals, *line)?;
                     if !negate {
                         return Ok(call);
                     }
@@ -8881,10 +8899,20 @@ impl<'a> Builder<'a> {
         let bound = (self.protocol_member(name, recv, via))
             .map(|(id, _)| self.program.protocol_of(id).name.as_str())
             .or(via);
-        let fs: std::collections::BTreeMap<String, Vec<(String, Bound)>> = (self.program.impls)
+        let mut impls: Vec<&vyrn_frontend::ast::ImplBlock> = (self.program.impls)
             .of_key(&key)
             .filter(|i| i.methods.iter().any(|m| m.name == name))
             .filter(|i| bound.is_none_or(|p| i.protocol == p))
+            .collect();
+        // Several impls of one protocol differ by the operand they take.
+        if let ([_, _, ..], Some(operand)) = (&impls[..], args.get(1)) {
+            let operand = self.ty_of(operand).ok()?;
+            impls.retain(|i| {
+                let mut own = i.methods.iter().filter(|m| m.name == name);
+                own.any(|f| i.takes(f, &rty, &operand).is_some())
+            });
+        }
+        let fs: std::collections::BTreeMap<String, Vec<(String, Bound)>> = (impls.into_iter())
             .filter_map(|i| {
                 let f = i.member(name)?;
                 let tys = args.iter().map(|a| self.ty_of(a).ok());

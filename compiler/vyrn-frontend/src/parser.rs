@@ -1432,7 +1432,7 @@ impl<'a> Build<'a> {
         }
         self.eat(&Tok::LBrace);
         let mut methods = Vec::new();
-        let mut assoc: Vec<String> = Vec::new();
+        let mut assoc = Vec::new();
         let mut consts = Vec::new();
         let mut theorems = Vec::new();
         let mut derives = Vec::new();
@@ -1456,7 +1456,9 @@ impl<'a> Build<'a> {
                 continue;
             }
             if self.eat(&Tok::Type) {
-                assoc.push(self.ident());
+                let name = self.ident();
+                let default = self.eat(&Tok::Eq).then(|| self.type_());
+                assoc.push((name, default));
                 self.eat_semi();
                 continue;
             }
@@ -5854,7 +5856,7 @@ impl Unwrap for Int64 { type Output = Int64  fn get(self) -> Output { return sel
             .unwrap(),
         );
         assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!(p.protocols[0].assoc, vec!["Output".to_string()]);
+        assert_eq!(p.protocols[0].assoc, vec![("Output".to_string(), None)]);
         // The protocol keeps `Output` as a type variable; the impl has resolved it.
         assert_eq!(p.protocols[0].methods[0].ret, Type::Param("Output".into()));
         assert_eq!(p.impls[0].methods[0].ret, Type::Int);

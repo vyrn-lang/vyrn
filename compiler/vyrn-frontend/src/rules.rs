@@ -330,9 +330,9 @@ rules! {
         `{ty}`, so this module cannot {verb} it: mark the field `export`, or \
         call a function `{ty}`'s module exports";
     ImplHeadCollides { head, prev, prev_line, key, protocol }
-        "`{head}` collides with `{prev}` (line {prev_line}): Vyrn \
-        dispatches on the type constructor, so `{key}` may have only one \
-        impl of `{protocol}`; write one generic impl (`impl<T> {protocol} for {key}<T>`) to \
+        "`{head}` collides with `{prev}` (line {prev_line}): a call picks an impl of `{protocol}` \
+        by the type constructor, and by the operand where the protocol lets it differ, \
+        and the two answer one call; write one generic impl (`impl<T> {protocol} for {key}<T>`) to \
         cover every instantiation";
     ImplUnsupported { protocol, ty, why } "`impl {protocol} for {ty}` is not supported: {why}";
     NoMain {} "no `main` function found";
@@ -764,6 +764,9 @@ rules! {
     NotImplemented { recv, proto, name }
         "{recv} does not implement protocol `{proto}` \
         (needed for `.{name}(..)`)";
+    NoImplTakes { recv, proto, name, operand }
+        "no `impl {proto} for {recv}` takes {operand} \
+        (needed for `.{name}(..)`)";
     ProjectionOnBound { name }
         "`{name}` is a projection, and a projection inlines at its \
         access site: a `<T: ..>` receiver has no body to inline, \
@@ -1081,10 +1084,6 @@ rules! {
     TopLevelExpected { found }
         "expected `fn`, `type`, `protocol`, `contract`, `impl`, `let`, or \
         `logging` at top level, found {found}";
-    AssocTypeRhs { aname }
-        "`type {aname}` in a protocol declares an associated type and takes no \
-        right-hand side: the implementing type supplies it, so \
-        `type {aname} = ..` belongs in the `impl`";
     AssocTypeAfterMethods { aname, name }
         "`type {aname}` must be declared before the methods of `{name}`: an \
         associated type is resolved where it is named, so a signature above \

@@ -397,9 +397,11 @@ impl Scope<'_> {
     fn of(p: &ast::ProtocolDecl, me: ExprId) -> Self {
         let own = [ast::SELF.to_string()];
         Scope {
-            types: (own.into_iter().chain(p.assoc.iter().cloned()))
-                .map(|n| (n, me))
-                .collect(),
+            types: (own
+                .into_iter()
+                .chain(p.assoc.iter().map(|(a, _)| a.clone())))
+            .map(|n| (n, me))
+            .collect(),
             ..Scope::default()
         }
     }
@@ -1707,11 +1709,7 @@ impl<'a> Elab<'a> {
             vyrn_frontend::types::owner_key(&b.ty).as_deref() == Some(key)
                 && b.methods.iter().any(named)
         })?;
-        Some(vyrn_frontend::types::impl_method_name(
-            &block.protocol,
-            key,
-            m,
-        ))
+        block.member(m)
     }
 
     /// The key of the type of the receiver `recv`, by its own type.
@@ -1757,7 +1755,7 @@ impl<'a> Elab<'a> {
     /// `Int`'s, else a constant of its type the logic knows nothing of.
     fn intrinsic(
         &mut self,
-        assoc: &[String],
+        assoc: &[(String, Option<Type>)],
         sig: &ast::MethodSig,
         key: &str,
         m: &str,
@@ -1779,7 +1777,8 @@ impl<'a> Elab<'a> {
         let own = |t: &Type| {
             let mut t = vyrn_frontend::types::with_self(t.clone(), &me);
             vyrn_frontend::types::walk_type_mut(&mut t, &mut |x| {
-                if matches!(x, Type::Param(n) | Type::Named(n) if assoc.iter().any(|a| *a == **n)) {
+                if matches!(x, Type::Param(n) | Type::Named(n) if assoc.iter().any(|(a, _)| *a == **n))
+                {
                     *x = me.clone();
                 }
             });

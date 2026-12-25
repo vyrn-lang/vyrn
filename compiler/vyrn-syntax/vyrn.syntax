@@ -262,9 +262,9 @@ LogLevel = 'trace' / 'debug' / 'info' / 'warn' / 'error' / n:Ident ^UnknownLogLe
 Sink = 'stderr' / 'stdout' / s:'file' '(' (plainStr / ^FileSinkPath(found=found)@s!) ')' / n:Ident ^UnknownSink(other=n)@n
 
 Protocol = 'protocol' pname:DeclName (':' Ident ('+' Ident)*)? '{' (Alone / many PAssoc until (doc* !'type') many PItem until '}') '}'
-PAssoc = doc* t:'type' n:TName (&'=' ^AssocTypeRhs(aname=n)@t / ';'?)
+PAssoc = doc* 'type' TName ('=' Type)? ';'?
 PItem = doc* ( &'}'
-             / t:'type' n:Ident (&'=' ^AssocTypeRhs(aname=n)@t / ^AssocTypeAfterMethods(aname=n, name=pname)@t)
+             / t:'type' n:Ident ^AssocTypeAfterMethods(aname=n, name=pname)@t
              / PLet
              / PTheorem
              / PDerive

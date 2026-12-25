@@ -1418,17 +1418,15 @@ impl Recognizer<'_> {
         let hit = ({
             let p0 = me.save();
             (({ loop { let p = me.cur; if !me.eat_if(matches!(me.peek(), Tok::Doc(_))) || me.cur == p { break; } } true })
-                && ({ let from = me.cur; (me.eat(&Tok::Type) || (me.committed(p0) && me.expected("Type")?)) && ({ let l_t = Capture { from, to: me.cur };
-                ({ let from = me.cur; (me._t_name()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)) && ({ let l_n = Capture { from, to: me.cur };
-                ((
-                ({
-                    let p0 = me.save();
-                    (matches!(me.peek(), Tok::Eq)
-                        && (me.refuse((me.line_of(l_t), me.col_of(l_t)), |me| rule!(AssocTypeRhs, aname = me.text(l_n)))? || (me.committed(p0) && me.refuse((me.line_of(l_t), me.col_of(l_t)), |me| rule!(AssocTypeRhs, aname = me.text(l_n)))?)))
-                    || { me.back(p0); false }
-                })
-                || ({ let _ = me.eat(&Tok::Semi); true })
-            ) || (me.committed(p0) && me.expected("\"\"")?)) }) }) }) }))
+                && (me.eat(&Tok::Type) || (me.committed(p0) && me.expected("Type")?))
+                && (me._t_name()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
+                && ({ let _ = ({
+                let p0 = me.save();
+                (me.eat(&Tok::Eq)
+                    && (me._type()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
+                || { me.back(p0); false }
+            }); true })
+                && ({ let _ = me.eat(&Tok::Semi); true }))
             || { me.back(p0); false }
         });
         Ok(hit)
@@ -1445,15 +1443,7 @@ impl Recognizer<'_> {
                     let p0 = me.save();
                     (({ let from = me.cur; me.eat(&Tok::Type) && ({ let l_t = Capture { from, to: me.cur };
                         ({ let from = me.cur; (me._ident()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)) && ({ let l_n = Capture { from, to: me.cur };
-                        ((
-                        ({
-                            let p0 = me.save();
-                            (matches!(me.peek(), Tok::Eq)
-                                && (me.refuse((me.line_of(l_t), me.col_of(l_t)), |me| rule!(AssocTypeRhs, aname = me.text(l_n)))? || (me.committed(p0) && me.refuse((me.line_of(l_t), me.col_of(l_t)), |me| rule!(AssocTypeRhs, aname = me.text(l_n)))?)))
-                            || { me.back(p0); false }
-                        })
-                        || me.refuse((me.line_of(l_t), me.col_of(l_t)), |me| rule!(AssocTypeAfterMethods, aname = me.text(l_n), name = me.text(l_pname)))?
-                    ) || (me.committed(p0) && me.refuse((me.line_of(l_t), me.col_of(l_t)), |me| rule!(AssocTypeAfterMethods, aname = me.text(l_n), name = me.text(l_pname)))?)) }) }) }) }))
+                        (me.refuse((me.line_of(l_t), me.col_of(l_t)), |me| rule!(AssocTypeAfterMethods, aname = me.text(l_n), name = me.text(l_pname)))? || (me.committed(p0) && me.refuse((me.line_of(l_t), me.col_of(l_t)), |me| rule!(AssocTypeAfterMethods, aname = me.text(l_n), name = me.text(l_pname)))?)) }) }) }) }))
                     || { me.back(p0); false }
                 })
                 || me._p_let()?

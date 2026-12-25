@@ -1156,8 +1156,10 @@ pub struct ProtocolDecl {
     /// `protocol Ord: Eq` requires `Eq`, so a bound `T: Ord` grants `Eq`.
     pub requires: Vec<String>,
     /// Associated types, in declaration order. A method signature names one as
-    /// a [`Type::Param`] that the implementing type binds.
-    pub assoc: Vec<String>,
+    /// a [`Type::Param`] that the implementing type binds. The type beside it
+    /// is its default, `type Output = Self`: what an impl that neither binds
+    /// nor shows it has, and what a bound on the protocol asks for.
+    pub assoc: Vec<(String, Option<Type>)>,
     /// Associated constants, `let SIZE: Int64`, in declaration order: each
     /// impl binds every one.
     pub consts: Vec<(String, Type)>,
@@ -1499,6 +1501,14 @@ pub struct ImplBlock {
 }
 
 impl Function {
+    /// The parameters after the receiver; none for a static member.
+    pub fn operands(&self) -> &[Param] {
+        match self.params.split_first() {
+            Some((p, rest)) if p.name == "self" => rest,
+            _ => &[],
+        }
+    }
+
     /// Whether the body is `return p` of the one parameter `p`: the function
     /// hands back what it is handed.
     pub fn returns_its_parameter(&self) -> bool {
@@ -1512,6 +1522,13 @@ impl Function {
     }
 }
 
+/// Separates a target's key from its operand's in a flattened member's name,
+/// `Mul$Vec3*Float64$mul` ([`ImplBlock::member`]). No type key holds it.
+pub const BY: char = '*';
+
+/// The [`ImplBlock::selector`] of an operand that is a parameter of the impl.
+pub const ANY: &str = "_";
+
 impl ImplBlock {
     /// The types the impl itself writes: its head's and each binding's.
     pub fn types_mut(&mut self) -> impl Iterator<Item = &mut Type> {
@@ -1524,7 +1541,45 @@ impl ImplBlock {
     /// and never builds the name from the target's type.
     pub fn member(&self, method: &str) -> Option<String> {
         let key = crate::types::type_key(&self.ty)?;
+        let key = match self.selector(method) {
+            Some(by) => std::borrow::Cow::Owned(format!("{key}{BY}{by}")),
+            None => key,
+        };
         Some(crate::types::impl_method_name(&self.protocol, &key, method))
+    }
+
+    /// The key of the first operand of the member `method` whose type is not
+    /// the target's, [`ANY`] for a parameter of the impl: what tells apart two
+    /// impls of one protocol for one type, `impl Mul for Vec3` by a `Float64`
+    /// and by a `Mat3`. `None` for a member with no such operand.
+    pub fn selector(&self, method: &str) -> Option<std::borrow::Cow<'_, str>> {
+        let f = self.methods.iter().find(|m| m.name == method)?;
+        let own = crate::types::type_key(&self.ty);
+        f.operands().iter().find_map(|p| match &p.ty {
+            Type::Param(t) => (self.type_params.iter())
+                .any(|tp| tp.name == *t)
+                .then_some(ANY.into()),
+            t => crate::types::type_key(t).filter(|k| Some(k) != own.as_ref()),
+        })
+    }
+
+    /// The type arguments under which the member `f` takes `recv` and, first
+    /// after it, `operand`; `None` where it takes other types.
+    pub fn takes(
+        &self,
+        f: &Function,
+        recv: &Type,
+        operand: &Type,
+    ) -> Option<std::collections::HashMap<String, Bound>> {
+        let first = f.operands().first()?;
+        let mut solved = std::collections::HashMap::new();
+        if self.type_params.is_empty() {
+            return (self.ty == *recv && first.ty == *operand).then_some(solved);
+        }
+        crate::types::solve_param(&self.ty, recv, &mut solved);
+        crate::types::solve_param(&first.ty, operand, &mut solved);
+        let at = |t: &Type| crate::types::substitute(t, &solved);
+        (at(&self.ty) == *recv && at(&first.ty) == *operand).then_some(solved)
     }
 
     /// Whether the machine supplies the impl: a built-in type's impl in its

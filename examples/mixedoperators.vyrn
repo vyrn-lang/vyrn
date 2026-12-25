@@ -1,0 +1,78 @@
+// An operator's operands and its result may be three types. A type may have an
+// impl of one operator for each operand it takes, and the operand picks it.
+import { print } from "std/io"
+
+type Vec2 = { x: Float64, y: Float64 }
+type Mat = { a: Float64, b: Float64, c: Float64, d: Float64 }
+
+impl Mul for Vec2 {
+    fn mul(self, k: Float64) -> Vec2 {
+        return Vec2 { x: self.x * k, y: self.y * k }
+    }
+}
+
+// `Float64` is std's, and `Vec2`, the operand, is this package's.
+impl Mul for Float64 {
+    fn mul(self, v: Vec2) -> Vec2 {
+        return v * self
+    }
+}
+
+impl Mul for Mat {
+    fn mul(self, m: Mat) -> Mat {
+        return Mat {
+            a: self.a * m.a + self.b * m.c,
+            b: self.a * m.b + self.b * m.d,
+            c: self.c * m.a + self.d * m.c,
+            d: self.c * m.b + self.d * m.d,
+        }
+    }
+}
+
+impl Mul for Mat {
+    fn mul(self, v: Vec2) -> Vec2 {
+        return Vec2 { x: self.a * v.x + self.b * v.y, y: self.c * v.x + self.d * v.y }
+    }
+}
+
+impl Show for Vec2 {
+    fn toString(self) -> String {
+        return "(\{self.x}, \{self.y})"
+    }
+}
+
+type Day = { n: Int64 }
+type Span = { days: Int64 }
+
+impl Sub for Day {
+    fn sub(self, other: Day) -> Span {
+        return Span { days: self.n - other.n }
+    }
+}
+
+impl Add for Day {
+    fn add(self, s: Span) -> Day {
+        return Day { n: self.n + s.days }
+    }
+}
+
+// `T: Mul` alone means `T * T` is a `T`.
+fn square<T: Mul>(x: T) -> T {
+    return x * x
+}
+
+fn main() -> Int64 {
+    let v = Vec2 { x: 1.0, y: 2.0 }
+    let turn = Mat { a: 0.0, b: -1.0, c: 1.0, d: 0.0 }
+    print((v * 2.0).toString())
+    print((2.0 * v).toString())
+    print((turn * v).toString())
+    print((square(turn) * v).toString())
+    print(turn.mul(v).toString())
+    print(square(1.5))
+    let start = Day { n: 10 }
+    let trip = Day { n: 17 } - start
+    print(trip.days)
+    print((start + trip).n)
+    return 0
+}

@@ -89,9 +89,9 @@ pub fn const_lane(idx: &Expr, lanes: i64) -> Option<u8> {
 pub fn type_key(ty: &Type) -> Option<std::borrow::Cow<'_, str>> {
     use std::borrow::Cow::Borrowed;
     match ty {
-        Type::Int => Some(Borrowed("Int64")),
         Type::Bool => Some(Borrowed("Bool")),
         Type::Named(n) | Type::App(Head::Decl(n), _) => Some(Borrowed(n)),
+        t if t.is_numeric() => built_in_key(t).map(Borrowed),
         Type::Enum(vs) => crate::sums::of_variants(vs).map(|s| s.name.into()),
         Type::App(Head::Intrinsic(k), _) if k.keys_impls() => Some(Borrowed(k.name())),
         _ => None,
@@ -111,7 +111,7 @@ pub fn owner_key(ty: &Type) -> Option<Cow<'static, str>> {
 }
 
 /// The key a type's home is found by ([`crate::prelude::TYPE_HOMES`]): its
-/// [`type_key`], or the name of a sized integer, a float, a vector or mask,
+/// [`type_key`], or the name of a vector or mask,
 /// `Logger`, `Stream`, `Array` or `Map`, which no impl keys on.
 pub fn home_key(ty: &Type) -> Option<std::borrow::Cow<'static, str>> {
     match built_in_key(ty) {
@@ -176,8 +176,9 @@ pub fn impl_method_name(protocol: &str, type_key: &str, method: &str) -> String 
     format!("{protocol}${type_key}${method}")
 }
 
-/// The type key of the `protocol` method `method` that `name` flattens, or
-/// `None` for any other name.
+/// The type key of the `protocol` method `method` that `name` flattens, with
+/// its operand's where the name holds one ([`ImplBlock::selector`]), or `None`
+/// for any other name.
 pub fn impl_method_key<'a>(name: &'a str, protocol: &str, method: &str) -> Option<&'a str> {
     let rest = name.strip_prefix(protocol)?.strip_prefix('$')?;
     rest.strip_suffix(method)?.strip_suffix('$')
@@ -222,6 +223,69 @@ impl Impls {
         (imp.methods.iter().any(|m| m.name == method))
             .then(|| imp.member(method))
             .flatten()
+    }
+
+    /// The impls of `protocol` for the type keyed `key`: more than one where
+    /// their members take different operands ([`ImplBlock::selector`]).
+    pub fn all<'s>(&'s self, protocol: &'s str, key: &str) -> impl Iterator<Item = &'s ImplBlock> {
+        self.of_key(key).filter(move |i| i.protocol == protocol)
+    }
+
+    /// The impl of `protocol` whose `method` takes `recv` and `operand`, that
+    /// member, and its result at the two types. It allocates nothing for a
+    /// type that declares no such impl, so a path may ask it of every operator.
+    pub fn taking<'s>(
+        &'s self,
+        protocol: &'s str,
+        method: &str,
+        recv: &Type,
+        operand: &Type,
+    ) -> Option<(&'s ImplBlock, &'s Function, Type)> {
+        if !self.any_of(protocol) {
+            return None;
+        }
+        self.all(protocol, &type_key(recv)?).find_map(|i| {
+            let f = i.methods.iter().find(|m| m.name == method)?;
+            let solved = i.takes(f, recv, operand)?;
+            Some((i, f, substitute(&f.ret, &solved)))
+        })
+    }
+
+    /// The type each impl of the operator protocol `role` for `recv` takes as
+    /// its operand.
+    pub fn operands(&self, role: crate::prelude::Role, recv: &Type) -> Vec<Type> {
+        let key = (self.any_of(role.name())).then(|| type_key(recv)).flatten();
+        let impls = key
+            .into_iter()
+            .flat_map(|k| self.of_key(&k).collect::<Vec<_>>());
+        (impls.filter(|i| i.protocol == role.name()))
+            .filter_map(|i| {
+                let f = i.methods.iter().find(|m| m.name == role.member(0))?;
+                Some(under_head(i, recv, &f.operands().first()?.ty))
+            })
+            .collect()
+    }
+
+    /// [`Impls::taking`] of the operator protocol `role` for `lhs op rhs`,
+    /// where an operand of a scalar refinement type also counts as its base,
+    /// as it does at a parameter.
+    pub fn operator<'s>(
+        &'s self,
+        role: crate::prelude::Role,
+        lhs: &Type,
+        rhs: &Type,
+        decls: &dyn Decls,
+    ) -> Option<(&'s ImplBlock, &'s Function, Type)> {
+        let (protocol, method) = (role.name(), role.member(0));
+        if !self.any_of(protocol) {
+            return None;
+        }
+        self.taking(protocol, method, lhs, rhs).or_else(|| {
+            let (l, r) = (resolved(lhs, decls), resolved(rhs, decls));
+            (self.taking(protocol, method, lhs, &r))
+                .or_else(|| self.taking(protocol, method, &l, rhs))
+                .or_else(|| self.taking(protocol, method, &l, &r))
+        })
     }
 
     /// Whether `ty`'s `impl protocol` member `method` only returns its one
@@ -443,6 +507,44 @@ pub fn iterate_impl<'a>(
         impl_method_name(Iterate.name(), &key, Iterate.member(0)),
         nth,
     ))
+}
+
+/// What `imp` fixes each associated type of its protocol `p` to: the type it
+/// binds, else the type the first position of its members naming one holds,
+/// else the protocol's default.
+pub fn assoc_of(p: &crate::ast::ProtocolDecl, imp: &ImplBlock) -> HashMap<String, Bound> {
+    let declared = |n: &String| p.assoc.iter().any(|(a, _)| a == n);
+    let mut fixed: HashMap<String, Bound> = (imp.assoc.iter())
+        .filter(|(a, _)| declared(a))
+        .map(|(a, t)| (a.clone(), Bound::Type(t.clone())))
+        .collect();
+    for sig in &p.methods {
+        if fixed.len() == p.assoc.len() {
+            break;
+        }
+        let own = match sig.result_cap {
+            Some(_) => &imp.places,
+            None => &imp.methods,
+        };
+        let Some(f) = own.iter().find(|m| m.name == sig.name) else {
+            continue;
+        };
+        let got = match f.params.first() {
+            Some(q) if q.name == "self" => f.operands(),
+            _ => &f.params[..],
+        };
+        let positions = std::iter::zip(&sig.params, got.iter().map(|q| &q.ty));
+        for (w, g) in positions.chain([(&sig.ret, &f.ret)]) {
+            solve_param(w, g, &mut fixed);
+        }
+        fixed.retain(|n, _| declared(n));
+    }
+    for (a, d) in &p.assoc {
+        if let (Some(d), false) = (d, fixed.contains_key(a)) {
+            fixed.insert(a.clone(), Bound::Type(with_self(d.clone(), &imp.ty)));
+        }
+    }
+    fixed
 }
 
 /// Returns `ty`, a member type of `imp`, under the type arguments of the
@@ -1672,6 +1774,13 @@ pub trait Decls {
 impl Decls for HashMap<String, TypeDecl> {
     fn decl(&self, name: &str) -> Option<&TypeDecl> {
         self.get(name)
+    }
+}
+
+/// A program's declarations, read in order, for a caller that asks seldom.
+impl Decls for Vec<TypeDecl> {
+    fn decl(&self, name: &str) -> Option<&TypeDecl> {
+        self.iter().find(|d| d.name == name)
     }
 }
 

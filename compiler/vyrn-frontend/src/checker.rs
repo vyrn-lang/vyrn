@@ -498,8 +498,8 @@ fn growable() -> &'static Type {
 /// none.
 fn dispatches_on(ty: &Type, types: &HashMap<&str, (DeclId, &TypeDecl)>) -> bool {
     match ty {
-        Type::Int | Type::Bool => true,
-        t if t.is_string() => true,
+        Type::Bool => true,
+        t if t.is_string() || t.is_numeric() => true,
         Type::App(Head::Intrinsic(k), _) => k.keys_impls(),
         // The two built-in sums, under either spelling.
         _ if crate::types::is_sum_alias(ty) => true,
@@ -528,6 +528,21 @@ fn param_head(ty: &Type) -> Option<&str> {
         Type::Param(t) | Type::App(Head::Param(t), _) => Some(t.as_str()),
         _ => None,
     }
+}
+
+/// Whether every member of `p` tells its impls `a` and `b` for one type apart
+/// by an operand ([`ImplBlock::selector`]). A member that takes the same types
+/// in both would have two bodies for one call, and a projection is chosen by
+/// its receiver alone. An operand that is a parameter of one impl may be any
+/// type, so it differs only from the target itself.
+fn told_apart(p: &ProtocolDecl, a: &ImplBlock, b: &ImplBlock) -> bool {
+    let any = Some(std::borrow::Cow::Borrowed(crate::ast::ANY));
+    !p.methods.is_empty()
+        && p.methods.iter().all(|m| {
+            let (x, y) = (a.selector(&m.name), b.selector(&m.name));
+            let overlap = (x == any && y.is_some()) || (y == any && x.is_some());
+            m.result_cap.is_none() && x != y && !overlap
+        })
 }
 
 /// An impl head as written (`impl<T> Show for Option<T>`), for the overlap
@@ -818,7 +833,7 @@ fn check_accum_inner(
         // parser has substituted the written ones into the methods already.
         if let Some(p) = decl {
             let declared = &p.assoc;
-            for name in declared.iter() {
+            for (name, _) in declared.iter().filter(|(_, d)| d.is_none()) {
                 let names = |t: &Type| mentions_param(t, |n| n == name.as_str());
                 let by_member =
                     (p.methods.iter()).any(|m| names(&m.ret) || m.params.iter().any(names));
@@ -875,7 +890,7 @@ fn check_accum_inner(
                 }
             }
             for (name, _) in &imp.assoc {
-                if !declared.contains(name) {
+                if !declared.iter().any(|(a, _)| a == name) {
                     out.push(cerr_at!(
                         imp.line,
                         imp.head_span(),
@@ -911,13 +926,9 @@ fn check_accum_inner(
                     }
                 },
             };
-            // What the impl fixes each associated type to: the type it binds,
-            // else the type its first position naming one holds. Every later
-            // position is held to it.
-            let mut fixed: HashMap<String, Bound> = (imp.assoc.iter())
-                .filter(|(a, _)| p.assoc.contains(a))
-                .map(|(a, t)| (a.clone(), Bound::Type(t.clone())))
-                .collect();
+            // Every position naming an associated type is held to what the
+            // impl fixes it to.
+            let fixed = crate::types::assoc_of(p, imp);
             let refused_ctor = p.is_ctor() && ctor.is_none();
             for sig in p.methods.iter().filter(|_| !refused_ctor) {
                 let own = if sig.result_cap.is_some() {
@@ -926,14 +937,6 @@ fn check_accum_inner(
                     &imp.methods
                 };
                 let provided = own.iter().find(|m| m.name == sig.name);
-                if let Some(f) = provided.filter(|_| fixed.len() < p.assoc.len()) {
-                    let got = self_split(f).1.iter().map(|p| &p.ty);
-                    let positions = std::iter::zip(&sig.params, got);
-                    for (w, g) in positions.chain([(&sig.ret, &f.ret)]) {
-                        crate::types::solve_param(w, g, &mut fixed);
-                    }
-                    fixed.retain(|n, _| p.assoc.contains(n));
-                }
                 let want = || {
                     let recv = sig.recv.as_ref().map(|r| (r.cap, r.ty.clone()));
                     render_method_sig(&sig.name, recv, &sig.params, &sig.param_caps, &sig.ret)
@@ -1194,9 +1197,12 @@ fn check_accum_inner(
                 // A second impl for one (protocol, type constructor) key is
                 // refused at its declaration, naming the first. Not "overlaps":
                 // `Option<Int64>` and `Option<String>` are disjoint, but
-                // dispatch keys on the constructor (`types::type_key`).
-                let first = program.impls.get(&imp.protocol, &key);
-                if let Some(first) = first.filter(|f| !std::ptr::eq(*f, imp)) {
+                // dispatch keys on the constructor (`types::type_key`), and
+                // on the operand's where the protocol lets it differ.
+                let first = (program.impls.all(&imp.protocol, &key))
+                    .take_while(|f| !std::ptr::eq(*f, imp))
+                    .find(|f| !decl.is_some_and(|p| told_apart(p, f, imp)));
+                if let Some(first) = first {
                     out.push(cerr_at!(
                         imp.line,
                         imp.head_span(),
@@ -1227,7 +1233,7 @@ fn check_accum_inner(
                         imp.ty, imp.protocol, imp.ty
                     )
                 } else {
-                    "implement protocols for Int64/Bool/String, a record, an enum, `Option` \
+                    "implement protocols for a number, `Bool`, `String`, a record, an enum, `Option` \
                      or `Result`"
                         .to_string()
                 };
@@ -2647,7 +2653,8 @@ impl<'a> Checker<'a> {
         }
         let key = crate::types::type_key(t)?;
         (self.implements(role.name(), &key))
-            .then(|| crate::types::impl_method_name(role.name(), &key, role.member(0)))
+            .then(|| self.impls.method(role.name(), t, role.member(0)))
+            .flatten()
     }
 
     /// Refuses a structural copy of `t`: a type with a release inside (a field
@@ -3981,7 +3988,27 @@ impl<'a> Checker<'a> {
         [crate::types::type_key(ty), crate::types::type_key(base)]
             .into_iter()
             .flatten()
-            .any(|k| self.implements(bound, &k))
+            .any(|k| {
+                let mut impls = self.impls.all(bound, &k);
+                impls.any(|i| dispatches_on(&i.ty, self.types) && self.is_default(bound, i))
+            })
+    }
+
+    /// Whether `imp` fixes each associated type of `protocol` with a default
+    /// to that default: `T: Mul` grants `T * T`, a `T`, which `impl Mul for
+    /// Vec3` by a `Float64` does not give.
+    fn is_default(&self, protocol: &str, imp: &ImplBlock) -> bool {
+        let Some(p) = crate::prelude::declared_or(self.protocols, protocol) else {
+            return true;
+        };
+        if p.assoc.iter().all(|(_, d)| d.is_none()) {
+            return true;
+        }
+        let fixed = crate::types::assoc_of(p, imp);
+        p.assoc.iter().all(|(a, d)| match (d, fixed.get(a)) {
+            (Some(d), Some(Bound::Type(t))) => *t == crate::types::with_self(d.clone(), &imp.ty),
+            _ => true,
+        })
     }
 
     /// Refuses an `extern` signature type outside the host ABI:
@@ -5316,9 +5343,24 @@ impl<'a> Checker<'a> {
                 };
                 // An operator on a user type calls its `Eq`, `Ord`, `Add`,
                 // `Sub` or `Mul` member; the last three answer the operands' type.
-                if let Some((role, ..)) = crate::prelude::operator_role(*op) {
-                    if lt == rt && self.impls.has_member(role.name(), &lt, role.member(0)) {
-                        return Ok(if role.arithmetic() { lt } else { Type::Bool });
+                if let Some((role, swap, _)) = crate::prelude::operator_role(*op) {
+                    let (x, y) = if swap { (&rt, &lt) } else { (&lt, &rt) };
+                    if let Some((_, _, ret)) = self.impls.operator(role, x, y, self) {
+                        return Ok(ret);
+                    }
+                    // A literal takes the type an impl of the left operand
+                    // reads there: `v * 2.0` where `v`'s takes a `Float32`.
+                    if matches!(**rhs, Expr::Int(..) | Expr::Float(..)) {
+                        for want in self.impls.operands(role, &lt) {
+                            if self.expr(rhs, scope, Some(&want), fn_ret)? == want {
+                                if let Some((_, _, ret)) =
+                                    self.impls.operator(role, &lt, &want, self)
+                                {
+                                    return Ok(ret);
+                                }
+                            }
+                        }
+                        self.literal(rhs, &lt, scope, fn_ret)?;
                     }
                 }
                 let mut l = self.base(&lt);
@@ -5356,7 +5398,27 @@ impl<'a> Checker<'a> {
                 if r == Type::Float && l == Type::Float32 && matches!(**rhs, Expr::Float(_, _)) {
                     r = Type::Float32;
                 }
-                self.binop_type(*op, l, r, *line)
+                let ty = self.binop_type(*op, l, r, *line);
+                // A type with an impl of the operator is told which operands
+                // its impls miss; `==` and `<` have refusals that say so.
+                match crate::prelude::operator_role(*op) {
+                    Some((role, ..))
+                        if ty.is_err()
+                            && !matches!(role, Role::Eq | Role::Ord)
+                            && !self.impls.operands(role, &lt).is_empty() =>
+                    {
+                        let (proto, name) = (role.name(), role.member(0));
+                        Err(cerr!(
+                            *line,
+                            NoImplTakes,
+                            recv = lt,
+                            proto,
+                            name,
+                            operand = rt
+                        ))
+                    }
+                    _ => ty,
+                }
             }
             Expr::Call {
                 form,
@@ -6855,16 +6917,21 @@ impl<'a> Checker<'a> {
         };
         if let Some(t) = param_head(&recv) {
             if self.param_has_bound(t, &proto) {
-                // No impl is selected, so an associated type has nothing to
-                // resolve against and Vyrn has no `T::Output` spelling.
+                // No impl is selected, so an associated type is its default,
+                // which the bound asks of an impl. One with none has nothing
+                // to resolve against and Vyrn has no `T::Output` spelling.
                 // Refused by name; typed as the bare parameter it would
                 // reach codegen as `void`.
+                let decl = crate::prelude::declared_or(self.protocols, &proto);
+                let defaults: HashMap<String, Bound> = (decl.iter().flat_map(|p| &p.assoc))
+                    .filter_map(|(a, d)| Some((a.clone(), Bound::Type(d.clone()?))))
+                    .collect();
                 let mut assoc = None;
                 let own = |a: &Name| sig.type_params.iter().any(|tp| tp.name == *a);
                 for ty in sig.params.iter().chain(std::iter::once(&sig.ret)) {
                     walk_type(ty, &mut |t| {
                         if let Type::Param(a) = t {
-                            if !own(a) {
+                            if !own(a) && !defaults.contains_key(a.as_str()) {
                                 assoc.get_or_insert_with(|| a.clone());
                             }
                         }
@@ -6876,8 +6943,8 @@ impl<'a> Checker<'a> {
                 // The protocol member is the declaration (conformance made
                 // the impls agree with it), capabilities included. `Self<..>`
                 // applies the receiver's constructor parameter.
-                let selfed: HashMap<String, Bound> =
-                    HashMap::from([(SELF.to_string(), Bound::Ctor(Ctor::param(t.to_string())))]);
+                let mut selfed = defaults;
+                selfed.insert(SELF.to_string(), Bound::Ctor(Ctor::param(t.to_string())));
                 let sub = |ty: &Type| {
                     crate::types::with_self(crate::types::substitute(ty, &selfed), &recv)
                 };
@@ -6937,7 +7004,21 @@ impl<'a> Checker<'a> {
         }
         match crate::types::type_key(&recv) {
             Some(key) if self.implements(&proto, &key) => {
-                let mangled = crate::types::impl_method_name(&proto, &key, name);
+                let mut impls = self.impls.all(&proto, &key);
+                let imp = match (impls.next(), impls.next(), args.get(1)) {
+                    (one, None, _) => one,
+                    // The operand's type picks among several.
+                    (_, Some(_), Some(arg)) => {
+                        let operand = self.expr(arg, scope, None, fn_ret)?;
+                        let by = self.impls.taking(&proto, name, &recv, &operand);
+                        let (imp, ..) =
+                            by.ok_or_else(|| cerr!(line, NoImplTakes, recv, proto, name, operand))?;
+                        Some(imp)
+                    }
+                    (one, ..) => one,
+                };
+                let mangled = (imp.and_then(|i| i.member(name)))
+                    .ok_or_else(|| cerr!(line, NotImplemented, recv, proto, name))?;
                 self.dispatch([mangled.clone()]);
                 // Dispatch ends here; the impl method is read as any
                 // declaration, its receiver's capability at index 0.

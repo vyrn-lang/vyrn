@@ -6485,8 +6485,17 @@ fn resolve_aliases(
             };
             let (p, k_linked) = (linked(&im.protocol), linked(&k));
             for me in &im.methods {
-                let old = crate::types::impl_method_name(&im.protocol, &k, &me.name);
-                let new = crate::types::impl_method_name(&p, &k_linked, &me.name);
+                // Both keys the name holds follow their types' renames.
+                let by = im.selector(&me.name);
+                let both = by.map(|by| {
+                    (
+                        format!("{k}{BY}{by}"),
+                        format!("{k_linked}{BY}{}", linked(&by)),
+                    )
+                });
+                let (k, k_linked) = both.as_ref().map_or((&*k, &*k_linked), |(k, l)| (k, l));
+                let old = crate::types::impl_method_name(&im.protocol, k, &me.name);
+                let new = crate::types::impl_method_name(&p, k_linked, &me.name);
                 flattened.push((m.key.clone(), old, new));
             }
         }
@@ -7402,7 +7411,17 @@ fn link(
                 let here = package(mi);
                 let (p_known, p_here) = protocol_in(protocol, here);
                 let (t_known, t_here) = type_in(ty, here);
-                (p_known || prelude(protocol)) && t_known && !p_here && !t_here
+                // An operand's type that picks the impl counts as its target
+                // does: `impl Mul for Float64` by a `Vec3` lives with `Vec3`.
+                let operand_here = || {
+                    let picks = |f: &Function| {
+                        let mut on = f.operands().iter();
+                        imp.selector(&f.name).is_some() && on.any(|p| type_in(&p.ty, here).1)
+                    };
+                    !imp.methods.is_empty() && imp.methods.iter().all(picks)
+                };
+                let known = (p_known || prelude(protocol)) && t_known;
+                known && !p_here && !t_here && !operand_here()
             };
             let num = protocol == crate::prelude::Role::Num.name() && prelude(protocol);
             let from_nat = protocol == crate::prelude::Role::FromNat.name() && prelude(protocol);
