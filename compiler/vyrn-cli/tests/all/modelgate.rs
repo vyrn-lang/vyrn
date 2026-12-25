@@ -1375,3 +1375,82 @@ fn an_index_that_may_wrap_keeps_its_check() {
         assert!(!removable(wrong), "{wrong}");
     }
 }
+
+const FORKED: &str = "type Pair = { a: Array<Int64>, b: Array<Int64> }
+
+fn sumOver(p: Pair) -> Int64 {
+    let mut sum = 0
+    let mut i = 0
+    while i < p.a.length {
+        sum = sum + p.b[i]
+        i = i + 1
+    }
+    return sum
+}
+
+fn made(k: Int64) -> Option<Pair> {
+    let mut p = Pair { a: [], b: [] }
+    p.a.push(k)
+    p.b.push(k)
+    if k < 0 {
+        return None
+    }
+    return Some(p)
+}
+
+fn forked(k: Int64) -> Option<Pair> {
+    let mut p = Pair { a: [], b: [] }
+    p.a.push(k)
+    p.b.push(k)
+    if k > 3 {
+        return Some(p)
+    } else {
+        return Some(p)
+    }
+}
+
+fn main() -> Int64 {
+    let first = match made(4) {
+        Some(p) => sumOver(p),
+        None => 0,
+    }
+    let second = match forked(2) {
+        Some(p) => sumOver(p),
+        None => 0,
+    }
+    return first + second
+}
+";
+
+/// A record a call hands on inside an `Option` keeps its type's facts where a
+/// `match` takes it out, as the row that put it there showed them.
+#[test]
+fn a_payload_a_match_takes_out_holds_what_its_maker_showed() {
+    let long = edited(
+        FORKED,
+        "    if k < 0 {\n",
+        "    p.a.push(k)\n    if k < 0 {\n",
+    );
+    assert_eq!(
+        shows(FORKED, "made", &[FORKED, &long]),
+        [Some(true), Some(false)]
+    );
+    assert_eq!(shows(FORKED, "main", &[FORKED]), [Some(true)]);
+    proves_whole(FORKED, "forked.vyrn", &[("sumOver", 1)]);
+}
+
+/// Each branch shows what it hands on: a fact shown in one says nothing of a
+/// run that takes the other.
+#[test]
+fn a_branch_shows_a_record_for_itself() {
+    let half = edited(
+        FORKED,
+        "    if k > 3 {\n",
+        "    if k <= 3 {\n        p.a.push(k)\n    }\n    if k > 3 {\n",
+    );
+    let one = edited(&half, "    } else {\n        return Some(p)", "    } else {\n        return None");
+    assert_eq!(
+        shows(FORKED, "forked", &[FORKED, &one, &half]),
+        [Some(true), Some(true), Some(false)]
+    );
+}

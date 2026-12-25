@@ -2860,8 +2860,8 @@ fn put_back(body: &Body, slots: &Slots, ys: &[usize]) -> Vec<usize> {
 /// Whether a row of `body` may leave each name's record other than as it
 /// arrived, where [`Arrays::assumed`] gave it its invariants: a row writes
 /// into it, takes a part of it, or passes a part of it to a call that
-/// modifies it, or a row binds it other than to a call's result or a
-/// record no name holds. A name no row leaves so holds its invariants from
+/// modifies it, or a row binds it other than to a call's result, a payload
+/// or a record no name holds. A name no row leaves so holds its invariants from
 /// where it arrives on, so it shows them nowhere.
 fn dirty(body: &Body) -> Vec<bool> {
     let mut out = vec![false; body.names.len()];
@@ -2886,9 +2886,6 @@ fn dirty(body: &Body) -> Vec<bool> {
                 Rhs::Read(p) if Arrays::held_elsewhere(p) => {}
                 _ => bound.push(*n),
             },
-            St::Switch { arms, .. } => {
-                bound.extend(arms.iter().flat_map(|a| a.binds.iter().copied()))
-            }
             _ => {}
         }
         if let St::Let(_, Rhs::Call { args, .. })
@@ -4055,6 +4052,7 @@ impl Arrays<'_> {
             }
             self.known = start.clone();
             body.iter().for_each(|s| self.track(s));
+            body.extend(self.arrives(&arm.binds));
             let skip = arm.reads(&Val::Name(on)).len();
             body.extend(self.rows(&arm.body[skip..])?);
             self.arm_sized(from, &mut every);
@@ -4095,6 +4093,7 @@ impl Arrays<'_> {
                 );
             }
             body.iter().for_each(|s| self.track(s));
+            body.extend(self.arrives(&arm.binds));
             let skip = arm.reads(&Val::Name(on)).len();
             body.extend(self.rows(&arm.body[skip..])?);
             self.arm_sized(from, &mut every);
@@ -4111,8 +4110,7 @@ impl Arrays<'_> {
     }
 
     /// The set of local `x` to operation `e`, as it wraps in the `m` values
-    /// from `lo`: a step
-    /// by a literal, a counter's, or by a name at least zero, a length, is
+    /// from `lo`: a step by a literal, a counter's, or by a name at least zero, a length, is
     /// exact where a test of its operand against the room the step leaves
     /// shows it fits, and any value elsewhere; any other operation any
     /// value. `None` for no such operation.
@@ -5597,16 +5595,26 @@ impl Arrays<'_> {
                 }
             }
         }
-        for n in &names {
+        let mut out = self.arrives(&names);
+        out.extend(self.post_assumed(s));
+        out
+    }
+
+    /// That each record of `names` holds its invariants as a row binds it,
+    /// where the row that made it showed them: a call's result, an element, or
+    /// a payload, which no row writes in place.
+    fn arrives(&mut self, names: &[Name]) -> Vec<Stmt> {
+        if self.contract.is_none() {
+            return Vec::new();
+        }
+        for n in names {
             self.shown[n.index()] = true;
         }
-        let mut out: Vec<Stmt> = (names.into_iter())
+        (names.iter())
             .map(|n| self.invariant(n.index()))
             .filter(|ps| !ps.is_empty())
             .map(|ps| self.given(ps))
-            .collect();
-        out.extend(self.post_assumed(s));
-        out
+            .collect()
     }
 
     /// [`Arrays::shown`] after row `s`: a write into a name, a take or a
