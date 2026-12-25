@@ -676,7 +676,7 @@ impl<'a, 'r> Walk<'a, 'r> {
         let (Some(imp), None) = (hits.next(), hits.next()) else {
             return;
         };
-        let f = vyrn_frontend::types::impl_method_name(&imp.protocol, &key, name);
+        let Some(f) = imp.member(name) else { return };
         let Some(target) = self.functions.iter().find(|g| g.name == f) else {
             return;
         };

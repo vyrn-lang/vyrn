@@ -362,15 +362,14 @@ fn finish(
     let mut flat = Vec::new();
     let mut seen: HashSet<String> = Default::default();
     for imp in program.impls.iter().filter(|i| !i.is_built_in()) {
-        if let Some(key) = crate::types::type_key(&imp.ty) {
-            for m in &imp.methods {
-                let mut f = m.clone();
-                f.name = crate::types::impl_method_name(&imp.protocol, &key, &m.name).into();
-                if !seen.insert(f.name.to_string()) {
-                    continue;
-                }
-                flat.push(f);
-            }
+        for m in &imp.methods {
+            let Some(name) = imp.member(&m.name).filter(|n| !seen.contains(n)) else {
+                continue;
+            };
+            seen.insert(name.clone());
+            let mut f = m.clone();
+            f.name = name.into();
+            flat.push(f);
         }
     }
     program.functions.extend(flat);

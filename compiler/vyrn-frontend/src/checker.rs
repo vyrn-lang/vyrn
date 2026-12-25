@@ -1248,13 +1248,11 @@ fn check_accum_inner(
         }
         if out.len() > mark {
             in_bodies += out.len() - mark;
-            if let Some(key) = crate::types::type_key(&imp.ty) {
-                let declared = protocol_decl(&imp.protocol)
-                    .into_iter()
-                    .flat_map(|p| p.methods.iter().map(|m| m.name.as_str()));
-                for m in imp.methods.iter().map(|m| m.name.as_str()).chain(declared) {
-                    refused.insert(crate::types::impl_method_name(&imp.protocol, &key, m));
-                }
+            let declared = protocol_decl(&imp.protocol)
+                .into_iter()
+                .flat_map(|p| p.methods.iter().map(|m| m.name.as_str()));
+            for m in imp.methods.iter().map(|m| m.name.as_str()).chain(declared) {
+                refused.extend(imp.member(m));
             }
         }
     }
@@ -4383,8 +4381,7 @@ impl<'a> Checker<'a> {
             }
             let every = (self.impls.iter())
                 .filter(|i| i.protocol == name)
-                .filter_map(|i| crate::types::type_key(&i.ty))
-                .map(|key| crate::types::impl_method_name(name, &key, member));
+                .filter_map(|i| i.member(member));
             self.dispatch(every);
             return Some(ty.clone());
         }
@@ -4396,12 +4393,7 @@ impl<'a> Checker<'a> {
         if self.impls.builds_nothing(name, ty, member) {
             return Some(ty.clone());
         }
-        let key = crate::types::type_key(ty)?;
-        self.dispatch([crate::types::impl_method_name(
-            role.name(),
-            &key,
-            role.member(0),
-        )]);
+        self.dispatch(self.impls.method(name, ty, member));
         Some(ty.clone())
     }
 
@@ -6683,7 +6675,7 @@ impl<'a> Checker<'a> {
         let key = crate::types::type_key(&named).unwrap_or_default();
         let mut hits = self.impls.statics(&key, name);
         match (hits.next(), hits.next()) {
-            (Some(i), None) => Ok(crate::types::impl_method_name(&i.protocol, &key, name)),
+            (Some(i), None) => Ok(i.member(name).expect("found by its key")),
             (Some(a), Some(b)) => {
                 let (first, second) = (&a.protocol, &b.protocol);
                 Err(cerr!(line, StaticAmbiguous, ty, name, first, second))
@@ -6742,8 +6734,7 @@ impl<'a> Checker<'a> {
         let caps = sig.caps();
         let every = (self.impls.iter())
             .filter(|i| i.protocol == proto)
-            .filter_map(|i| crate::types::type_key(&i.ty))
-            .map(|key| crate::types::impl_method_name(proto, &key, name));
+            .filter_map(|i| i.member(name));
         self.dispatch(every);
         self.check_declared_call(
             &DeclaredCall {
@@ -6898,8 +6889,7 @@ impl<'a> Checker<'a> {
                 let tps = Some(&sig.type_params).filter(|tps| !tps.is_empty());
                 let every = (self.impls.iter())
                     .filter(|i| i.protocol == proto)
-                    .filter_map(|i| crate::types::type_key(&i.ty))
-                    .map(|key| crate::types::impl_method_name(&proto, &key, name));
+                    .filter_map(|i| i.member(name));
                 self.dispatch(every);
                 return self.check_declared_call(
                     &DeclaredCall {

@@ -8886,7 +8886,7 @@ impl<'a> Builder<'a> {
             .filter(|i| i.methods.iter().any(|m| m.name == name))
             .filter(|i| bound.is_none_or(|p| i.protocol == p))
             .filter_map(|i| {
-                let f = vyrn_frontend::types::impl_method_name(&i.protocol, &key, name);
+                let f = i.member(name)?;
                 let tys = args.iter().map(|a| self.ty_of(a).ok());
                 Some((f.clone(), self.impl_args(&f, tys, ret, checked)?))
             })

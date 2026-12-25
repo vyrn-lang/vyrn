@@ -1847,11 +1847,10 @@ fn member_clauses(p: &mut Program) {
         let Some(decl) = p.protocols.iter().rev().find(|d| d.name == imp.protocol) else {
             continue;
         };
-        let Some(key) = crate::types::type_key(&imp.ty) else {
-            continue;
-        };
         for sig in decl.methods.iter().filter(|m| m.clause.is_some()) {
-            let name = crate::types::impl_method_name(&imp.protocol, &key, &sig.name);
+            let Some(name) = imp.member(&sig.name) else {
+                continue;
+            };
             clauses.insert(name, (sig, sig.clause.clone().expect("filtered")));
         }
     }
@@ -3668,9 +3667,6 @@ fn calls_only(body: &Block, names: &mut Vec<&str>, from: usize) {
 fn deferred_blocks(program: &Program, b: &Bodies, text: &str) -> Vec<std::ops::Range<usize>> {
     let mut out = Vec::new();
     for im in &program.impls {
-        let Some(key) = crate::types::type_key(&im.ty) else {
-            continue;
-        };
         let whole = crate::prelude::plays_role(&im.protocol)
             || !(im.assoc.is_empty() && im.consts.is_empty() && im.places.is_empty())
             || im.methods.is_empty();
@@ -3679,7 +3675,7 @@ fn deferred_blocks(program: &Program, b: &Bodies, text: &str) -> Vec<std::ops::R
         }
         let rows: Option<Vec<&Row>> = (im.methods.iter())
             .map(|m| {
-                let name = crate::types::impl_method_name(&im.protocol, &key, &m.name);
+                let name = im.member(&m.name)?;
                 b.rows.iter().find(|r| b.name(r) == name)
             })
             .collect();
@@ -7488,11 +7484,7 @@ fn link(
     // the checker refuses two impls of one protocol for one type.
     let impl_methods: HashSet<String> = (modules.iter())
         .flat_map(|m| &m.program.impls)
-        .filter_map(|im| Some((im, crate::types::type_key(&im.ty)?)))
-        .flat_map(|(im, k)| {
-            (im.methods.iter())
-                .map(move |me| crate::types::impl_method_name(&im.protocol, &k, &me.name))
-        })
+        .flat_map(|im| im.methods.iter().filter_map(|me| im.member(&me.name)))
         .collect();
     for m in &modules {
         for d in decls(&m.program) {

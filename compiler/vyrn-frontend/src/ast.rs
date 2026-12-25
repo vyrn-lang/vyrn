@@ -1518,6 +1518,15 @@ impl ImplBlock {
         std::iter::once(&mut self.ty).chain(self.assoc.iter_mut().map(|(_, t)| t))
     }
 
+    /// The name its member `method` is flattened to
+    /// ([`crate::types::impl_method_name`]); `None` where the target has no
+    /// type key, which the checker refuses. Whoever holds the impl asks this
+    /// and never builds the name from the target's type.
+    pub fn member(&self, method: &str) -> Option<String> {
+        let key = crate::types::type_key(&self.ty)?;
+        Some(crate::types::impl_method_name(&self.protocol, &key, method))
+    }
+
     /// Whether the machine supplies the impl: a built-in type's impl in its
     /// std home, with an intrinsic member or none (`impl Num for Int8 {}`),
     /// which the link drops and `prelude::BUILT_IN` states. The link refuses

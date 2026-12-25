@@ -511,7 +511,7 @@ fn derive_members(program: &mut Program) {
         let Some(members) = members else { continue };
         let names = members.iter().map(|f| f.name.to_string()).collect();
         for mut f in members {
-            f.name = crate::types::impl_method_name(&imp.protocol, &key, &f.name).into();
+            f.name = imp.member(&f.name).expect("its target has a key").into();
             program.functions.push(f);
         }
         made.push((i, names));

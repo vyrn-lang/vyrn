@@ -1019,8 +1019,7 @@ pub(crate) fn judge_built<R>(
     let mut impl_methods: HashMap<&str, Vec<usize>> = HashMap::new();
     for im in &program.impls {
         for m in im.methods.iter().chain(im.places.iter()) {
-            if let Some(key) = vyrn_frontend::types::type_key(&im.ty) {
-                let mangled = vyrn_frontend::types::impl_method_name(&im.protocol, &key, &m.name);
+            if let Some(mangled) = im.member(&m.name) {
                 if let Some(idx) = by_name.get(mangled.as_str()) {
                     impl_methods
                         .entry(m.name.as_str())

@@ -218,10 +218,10 @@ impl Impls {
     /// Returns the flattened name of `method` in `impl protocol for ty`, or
     /// `None` where `ty` has no such impl or the impl no such method.
     pub fn method(&self, protocol: &str, ty: &Type, method: &str) -> Option<String> {
-        let key = type_key(ty)?;
-        let imp = self.get(protocol, &key)?;
+        let imp = self.get(protocol, &type_key(ty)?)?;
         (imp.methods.iter().any(|m| m.name == method))
-            .then(|| impl_method_name(protocol, &key, method))
+            .then(|| imp.member(method))
+            .flatten()
     }
 
     /// Whether `ty`'s `impl protocol` member `method` only returns its one
@@ -283,8 +283,7 @@ impl Impls {
                 .into(),
             _ => return None,
         };
-        let imp = self.statics(&key, name).next()?;
-        Some(impl_method_name(&imp.protocol, &key, name))
+        self.statics(&key, name).next()?.member(name)
     }
 
     /// The impls of the type keyed `key` with a static member `name`, one
