@@ -201,9 +201,9 @@ fn borrow_root(sv: &Val, owns: bool) -> Option<Name> {
 /// A construct takes its value where nothing reads the name after it (a
 /// payload binder is a name of its own) and where the binding and the
 /// construct stand under the same loops, so one value is not taken twice. A
-/// [`Cand::Switch`] takes where the name's last read is the switch's own; a
-/// [`Cand::Loop`] where the last read is deeper than the binding, so inside
-/// the loop.
+/// [`Cand::Switch`] takes where no path from the switch reads the name again,
+/// so a switch in each branch of an `if` takes; a [`Cand::Loop`] where the
+/// last read is deeper than the binding, so inside the loop.
 ///
 /// A release row is not a read. The rows are derived from the take; letting
 /// a row decide the take made the answer depend on rows the placer had just
@@ -216,12 +216,11 @@ fn last_owner(top: &Body) -> std::collections::HashSet<NodeId> {
         }
         let mut w = Reads {
             names: &f.names,
-            last: vec![0; f.names.len()],
             deep: vec![0; f.names.len()],
             bound: vec![usize::MAX; f.names.len()],
             handed: vec![false; f.names.len()],
             switches: Vec::new(),
-            order: 0,
+            open: Vec::new(),
         };
         w.stmts(&f.stmts, 0);
         for p in &f.params {
@@ -230,10 +229,8 @@ fn last_owner(top: &Body) -> std::collections::HashSet<NodeId> {
         for (site, n, kind) in &f.cands {
             let takes = match kind {
                 Cand::Switch => {
-                    let at = w.switches.iter().find(|(s, m, _, _)| s == site && m == n);
-                    at.is_some_and(|(_, _, depth, order)| {
-                        w.last[n.index()] == *order && w.bound[n.index()] == *depth
-                    })
+                    let at = (w.switches.iter()).find(|s| s.site == *site && s.on == *n);
+                    at.is_some_and(|s| !s.read_after && w.bound[n.index()] == s.depth)
                 }
                 Cand::Loop => {
                     w.bound[n.index()] != usize::MAX && w.deep[n.index()] > w.bound[n.index()]
@@ -274,36 +271,48 @@ fn root_name(p: &Place) -> Option<Val> {
     }
 }
 
-/// One frame's last read of each name, the loop depth that read stood at,
-/// the loop depth each name was bound at, and every switch over a bare name
-/// with its depth and the order of its own read. See [`last_owner`].
+/// One frame's reads: the loop depth of each name's last read, the loop depth
+/// it was bound at, and every switch over a bare name. See [`last_owner`].
 struct Reads<'a> {
     names: &'a [NameInfo],
-    last: Vec<usize>,
     deep: Vec<usize>,
     bound: Vec<usize>,
     /// Whether the name was handed on rather than only read ([`Cand::Elem`]).
     handed: Vec<bool>,
-    switches: Vec<(NodeId, Name, usize, usize)>,
-    order: usize,
+    switches: Vec<Switched>,
+    /// The switches on a path to the row being read, by their place in
+    /// `switches`. One in another branch of an `if` or a `match` is not.
+    open: Vec<usize>,
+}
+
+/// A switch over the bare name `on`, under `depth` loops.
+struct Switched {
+    site: NodeId,
+    on: Name,
+    depth: usize,
+    /// Whether a path from the switch reads `on` again.
+    read_after: bool,
 }
 
 impl Reads<'_> {
     fn stmts(&mut self, stmts: &[St], depth: usize) {
         for st in stmts {
-            // A row is the plan's, not the core's: see [`last_owner`].
-            if matches!(st, St::Row { .. }) {
+            // A release the plan placed is not the core's: see [`last_owner`]. The
+            // reader's own `drop` has a line.
+            if matches!(st, St::Row { .. } | St::Drop(_, _, 0, _)) {
                 continue;
             }
             st.operands(&mut |v, u| {
                 let Val::Name(n) = *v else { return };
+                for &i in &self.open {
+                    let s = &mut self.switches[i];
+                    s.read_after |= s.on == n && u != Use::Bind;
+                }
                 let n = n.index();
                 if u == Use::Bind {
                     self.bound[n] = depth;
                     return;
                 }
-                self.order += 1;
-                self.last[n] = self.order;
                 self.deep[n] = depth;
                 self.handed[n] |= matches!(u, Use::Hand | Use::Key);
             });
@@ -329,12 +338,24 @@ impl Reads<'_> {
             }
             let St::Switch { on, arms, .. } = st else {
                 let inner = depth + usize::from(matches!(st, St::Loop { .. }));
-                st.lists().for_each(|l| self.stmts(l, inner));
+                let (before, mut after) = (self.open.len(), Vec::new());
+                for l in st.lists() {
+                    self.stmts(l, inner);
+                    after.extend(self.open.drain(before..));
+                }
+                self.open.append(&mut after);
                 continue;
             };
             if let (Val::Name(n), Some(a)) = (on, arms.first()) {
-                self.switches.push((a.site, *n, depth, self.order));
+                self.open.push(self.switches.len());
+                self.switches.push(Switched {
+                    site: a.site,
+                    on: *n,
+                    depth,
+                    read_after: false,
+                });
             }
+            let (before, mut after) = (self.open.len(), Vec::new());
             for a in arms {
                 for b in &a.binds {
                     self.bound[b.index()] = depth;
@@ -342,7 +363,9 @@ impl Reads<'_> {
                 // The rows that read a binder out of the scrutinee
                 // are the binder's, not a read of the scrutinee.
                 self.stmts(&a.body[a.reads(on).len()..], depth);
+                after.extend(self.open.drain(before..));
             }
+            self.open.append(&mut after);
         }
     }
 }
@@ -3162,7 +3185,8 @@ impl<'a> Builder<'a> {
                         index: i as u32,
                     });
                 }
-                self.covers(&core_arms, &rt, e, *mline, out)?;
+                let taken = consuming.then_some(&sv);
+                self.covers(&mut core_arms, taken, &rt, e, *mline, out)?;
                 out.push(St::Switch {
                     on: sv,
                     arms: core_arms,
@@ -5666,10 +5690,12 @@ impl<'a> Builder<'a> {
     /// a tag twice, or, with no default arm, a variant no arm takes. A
     /// `match` with no arm also gets a `trap` ahead of the switch, so the
     /// kernel never joins a switch no edge leaves. A refusal sits on `m`, the
-    /// `match`.
+    /// `match`. The default arm of a `match` that takes `on` binds no payload,
+    /// so it releases `on` first where a variant left to it owns one.
     fn covers(
         &mut self,
-        arms: &[Arm],
+        arms: &mut [Arm],
+        on: Option<&Val>,
         rt: &Type,
         m: &Expr,
         line: usize,
@@ -5682,7 +5708,7 @@ impl<'a> Builder<'a> {
             out.push(St::Trap);
         }
         let mut taken = vec![false; variants.len()];
-        for a in arms {
+        for a in arms.iter() {
             if let Test::Tag(t) = a.test {
                 let Some(seen) = taken.get_mut(t as usize) else {
                     return gap("a variant the enum does not have", line);
@@ -5697,13 +5723,22 @@ impl<'a> Builder<'a> {
                 *seen = true;
             }
         }
-        let Expr::Match { nest, .. } = m else {
-            return Ok(());
+        let nest = match m {
+            Expr::Match { nest, .. } => nest.as_deref(),
+            _ => None,
         };
-        let nest = nest.as_deref();
-        if let Some(last) = arms.last().filter(|a| a.test == Test::Else) {
-            if nest.is_some_and(|n| n.leaves) && !ends(&last.body, true) {
+        if let Some(rest) = arms.iter_mut().find(|a| a.test == Test::Else) {
+            if nest.is_some_and(|n| n.leaves) && !ends(&rest.body, true) {
                 (self.body.refused).push(Said::of(line, m, rule!(LetElseFalls).render()));
+            }
+            let mut left = variants.iter().zip(&taken).filter(|(_, t)| !**t);
+            match on {
+                Some(Val::Name(n)) if self.body.released != Some(*n) => {
+                    if left.any(|(v, _)| v.payload.iter().any(|p| self.owns(p))) {
+                        rest.body.insert(0, St::Drop(*n, Site::None, 0, None));
+                    }
+                }
+                _ => {}
             }
             return Ok(());
         }
@@ -7874,7 +7909,8 @@ impl<'a> Builder<'a> {
                         index: i as u32,
                     });
                 }
-                self.covers(&core_arms, &rt, e, *line, out)?;
+                let taken = consuming.then_some(&sv);
+                self.covers(&mut core_arms, taken, &rt, e, *line, out)?;
                 self.join_borrows(res, &yields);
                 out.push(St::Switch {
                     on: sv,
