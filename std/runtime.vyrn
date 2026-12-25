@@ -13,7 +13,8 @@ import {
     load8, load32, load64, store8, store32, store64, copy, fill, memorySize, grow, heapBase, trap,
     addr, adopt, load32At, load64At, store32At, store64At, ioTable, utf8Table, site,
     procExit,
-    fdWrite, fdRead, fdClose, pathOpen, pathRename, fdSync, fdPrestatGet, argsSizesGet, argsGet,
+    fdWrite, fdRead, fdClose, pathOpen, pathRename, pathCreateDirectory, pathRemoveDirectory,
+    pathUnlinkFile, pathFilestatGet, fdSync, fdPrestatGet, argsSizesGet, argsGet,
     environSizesGet, environGet, clockTimeGet, randomGet, fdReaddir, genRead, genFetch,
 } from "std/mem"
 import { panic } from "std/assert"
@@ -1222,6 +1223,33 @@ export fn envGet(key: Int32) -> Int32 {
     return 0
 }
 
+/// `env`: a copy of the value of the variable `name`. A name that holds a `=`
+/// names no variable, though `envGet` would match one by its value's start.
+export fn envV(name: String) -> Option<String> {
+    let nm = addr(name)
+    let len = Int32(load64At(nm, "Array.len"))
+    let mut i: Int32 = 0
+    while i < len {
+        if load8(nm + 16 + i) == '=' {
+            return None
+        }
+        i = i + 1
+    }
+    let key = strNew(len + 1, len + 1)
+    copy(key + 16, nm + 16, len)
+    store8(key + 16 + len, '=')
+    let e = envGet(key)
+    free(key)
+    if e == 0 {
+        return None
+    }
+    let n = strLen(e)
+    if !utf8Valid(e, n, utf8Table()) {
+        return None
+    }
+    return Some(adopt(strCopy(e, n)))
+}
+
 /// The injected value `key` names when set and non-empty, else 0; an empty
 /// value falls through to the real host.
 fn injected(key: Int32) -> Int32 {
@@ -1396,12 +1424,12 @@ export fn readLineV() -> Option<String> {
 ///
 /// ponytail: no prefix matching against the preopens' names, so an absolute
 /// guest path opens only under a preopen mounted at `/`.
-export fn openAt(path: Int32, oflags: Int32, rights: Int64) -> Int32 {
+export fn openAt(path: Int32, oflags: Int32, rights: Int64, fdFlags: Int32) -> Int32 {
     let plen = Int32(load64At(path, "Array.len"))
     let sc = heapBase() + 8696
     let mut fd: Int32 = 3
     while fdPrestatGet(fd, sc) == 0 {
-        if pathOpen(fd, 1, path + 16, plen, oflags, rights, 0, 0, sc + 8) == 0 {
+        if pathOpen(fd, 1, path + 16, plen, oflags, rights, 0, fdFlags, sc + 8) == 0 {
             return Int32(load32(sc + 8))
         }
         fd = fd + 1
@@ -1459,7 +1487,7 @@ fn err3(pre: Int32, mid: Int32, post: Int32) -> Int32 {
 /// `trap.rs`'s I/O wording `k` about `path`, as a fresh String. `k` is the
 /// wording's position among the `IO` entries with a `%s`, which is the order
 /// `ioTable` lays them out in: 0 readerr, 1 writeerr, 2 utf8err, 3 listerr,
-/// 4 xdeverr.
+/// 4 xdeverr, 5 mkdirerr, 6 rmerr.
 fn ioErr(k: Int32, path: Int32) -> Int64 {
     let t = ioTable() + (k << 3)
     return Int64(UInt32(err3(Int32(load32(t)), path, Int32(load32(t + 4)))))
@@ -1468,7 +1496,7 @@ fn ioErr(k: Int32, path: Int32) -> Int64 {
 /// Opens and slurps `path`: the block `readAll` answers, or 0 when the open or
 /// the read failed.
 fn slurpFile(path: Int32) -> Int32 {
-    let fd = openAt(path, 0, 2)
+    let fd = openAt(path, 0, 2, 0)
     if fd < 0 {
         return 0
     }
@@ -1544,12 +1572,12 @@ fn readFileBytesGenAt(path: Int32) -> Result<Int64, Int64> {
     return Ok(Int64(UInt32(buf)))
 }
 
-/// `write_file_bytes`: the only file writer. Creates or truncates
-/// and writes every byte; `Ok` carries 1 (`true`). The open, the write and the
+/// `write_file_bytes`: the only file writer. Creates the file, truncates it or
+/// with `append` starts at its end, and writes every byte; `Ok` carries 1 (`true`). The open, the write and the
 /// close share one message. The descriptor is closed on every path, and a
 /// failed close fails the write.
-fn writeBytesAt(path: Int32, p: Int32, n: Int32) -> Result<Int64, Int64> {
-    let fd = openAt(path, 9, 64)
+fn writeBytesAt(path: Int32, p: Int32, n: Int32, append: Bool) -> Result<Int64, Int64> {
+    let fd = if append { openAt(path, 1, 64, 1) } else { openAt(path, 9, 64, 0) }
     if fd < 0 {
         return Err(ioErr(1, path))
     }
@@ -1563,13 +1591,25 @@ fn writeBytesAt(path: Int32, p: Int32, n: Int32) -> Result<Int64, Int64> {
 /// `writeFileBytes`: the array's elements and length.
 export fn writeFileBytesV(path: String, b: Array<UInt8>) -> Result<Bool, String> {
     let h = addr(b)
-    return adopt(writeBytesAt(addr(path), h + 16, Int32(load64At(h, "Array.len"))))
+    return adopt(writeBytesAt(addr(path), h + 16, Int32(load64At(h, "Array.len")), false))
+}
+
+/// `appendFileBytes`.
+export fn appendFileBytesV(path: String, b: Array<UInt8>) -> Result<Bool, String> {
+    let h = addr(b)
+    return adopt(writeBytesAt(addr(path), h + 16, Int32(load64At(h, "Array.len")), true))
 }
 
 /// `write_file`: a String's block is an `Array<UInt8>`'s.
 export fn writeFileV(path: String, s: String) -> Result<Bool, String> {
     let h = addr(s)
-    return adopt(writeBytesAt(addr(path), h + 16, Int32(load64At(h, "Array.len"))))
+    return adopt(writeBytesAt(addr(path), h + 16, Int32(load64At(h, "Array.len")), false))
+}
+
+/// `appendFile`.
+export fn appendFileV(path: String, s: String) -> Result<Bool, String> {
+    let h = addr(s)
+    return adopt(writeBytesAt(addr(path), h + 16, Int32(load64At(h, "Array.len")), true))
 }
 
 /// `writeStdout(bytes)`: `print` for bytes, through the same buffered writer.
@@ -1606,12 +1646,91 @@ fn renameAt(from: Int32, to: Int32) -> Result<Int64, Int64> {
     return Err(ioErr(1, to))
 }
 
+/// One WASI call about `path` under each preopen, as `openAt` tries them, up to
+/// the first that succeeds: 0 creates a directory, 1 removes an empty one, 2
+/// removes a file, 3 writes the filestat at `out`. The answer is 0 or an errno:
+/// `noent` (44) says nothing is there, over a preopen the path leaves, and any
+/// other failure wins over both.
+fn onPath(op: Int32, path: Int32, out: Int32) -> Int32 {
+    let p = path + 16
+    let n = Int32(load64At(path, "Array.len"))
+    let sc = heapBase() + 8696
+    let mut fd: Int32 = 3
+    let mut worst: Int32 = 76
+    while fdPrestatGet(fd, sc) == 0 {
+        let e = if op == 0 {
+            pathCreateDirectory(fd, p, n)
+        } else if op == 1 {
+            pathRemoveDirectory(fd, p, n)
+        } else if op == 2 {
+            pathUnlinkFile(fd, p, n)
+        } else {
+            pathFilestatGet(fd, 1, p, n, out)
+        }
+        if e == 0 {
+            return 0
+        }
+        if worst == 76 || e != 44 && e != 76 {
+            worst = e
+        }
+        fd = fd + 1
+    }
+    return worst
+}
+
+/// `makeDir`: `Ok` carries 0 where `path` is a directory already. The filestat
+/// decides that and not the errno, because a host may refuse for another reason
+/// a directory that exists.
+fn makeDirAt(path: Int32) -> Result<Int64, Int64> {
+    if onPath(0, path, 0) == 0 {
+        return Ok(1)
+    }
+    let st = malloc(64)
+    let there = onPath(3, path, st) == 0 && load8(st + 16) == 3
+    free(st)
+    if there {
+        return Ok(0)
+    }
+    return Err(ioErr(5, path))
+}
+
+/// `removeDir` and `removeFile`, `op` 1 and 2 of `onPath`: `Ok` carries 0 where
+/// nothing was there.
+fn removeAt(op: Int32, path: Int32) -> Result<Int64, Int64> {
+    let e = onPath(op, path, 0)
+    if e == 0 {
+        return Ok(1)
+    }
+    if e == 44 {
+        return Ok(0)
+    }
+    return Err(ioErr(6, path))
+}
+
+/// `statFile`: three words of the filestat, the file type, the size and the
+/// modification time in nanoseconds. The block has the filestat's 64 bytes, and
+/// the words move to its front.
+fn statAt(path: Int32) -> Result<Int64, Int64> {
+    let blk = malloc(80)
+    let st = blk + 16
+    if onPath(3, path, st) != 0 {
+        free(blk)
+        return Err(ioErr(0, path))
+    }
+    store64(st, UInt64(load8(st + 16)))
+    store64(st + 8, load64(st + 32))
+    store64(st + 16, load64(st + 48))
+    store64At(blk, "Array.len", 3)
+    store64At(blk, "Array.cap", 8)
+    return Ok(Int64(UInt32(blk)))
+}
+
 /// `fsync_file`: the durability step: open, sync, close. The open asks
 /// for write and sync rights (without sync a host may refuse `ENOTCAPABLE`)
 /// and no oflags, so it neither creates nor truncates. Every failure is
 /// `@.io.writeerr` about the path.
 fn fsyncAt(path: Int32) -> Result<Int64, Int64> {
-    let fd = openAt(path, 0, 80)
+    let fd = openAt(path, 0, 80, 0)
     if fd < 0 {
         return Err(ioErr(1, path))
     }
@@ -1636,7 +1755,7 @@ fn fsyncAt(path: Int32) -> Result<Int64, Int64> {
 /// forever; NAME_MAX is 255.
 fn readdirBlob(path: Int32, kinds: Bool) -> Int32 {
     let base = heapBase()
-    let fd = openAt(path, 2, 16384)
+    let fd = openAt(path, 2, 16384, 0)
     if fd < 0 {
         return 0
     }
@@ -1824,6 +1943,22 @@ export fn renameFileV(from: String, to: String) -> Result<Bool, String> {
 
 export fn fsyncFileV(path: String) -> Result<Bool, String> {
     return adopt(fsyncAt(addr(path)))
+}
+
+export fn makeDirV(path: String) -> Result<Bool, String> {
+    return adopt(makeDirAt(addr(path)))
+}
+
+export fn removeDirV(path: String) -> Result<Bool, String> {
+    return adopt(removeAt(1, addr(path)))
+}
+
+export fn removeFileV(path: String) -> Result<Bool, String> {
+    return adopt(removeAt(2, addr(path)))
+}
+
+export fn statFileV(path: String) -> Result<Array<UInt64>, String> {
+    return adopt(statAt(addr(path)))
 }
 
 export fn listDirV(path: String) -> Result<Array<String>, String> {

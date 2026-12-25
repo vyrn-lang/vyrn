@@ -109,6 +109,19 @@ export intrinsic fn pathOpen(dirFd: Int32, dirFlags: Int32, path: Int32, pathLen
 /// `path_rename(fd, from, fromLen, toFd, to, toLen) -> errno`.
 export intrinsic fn pathRename(fd: Int32, from: Int32, fromLen: Int32, toFd: Int32, to: Int32, toLen: Int32) -> Int32 effects trap
 
+/// `path_create_directory(fd, path, pathLen) -> errno`.
+export intrinsic fn pathCreateDirectory(fd: Int32, path: Int32, pathLen: Int32) -> Int32 effects trap
+
+/// `path_remove_directory(fd, path, pathLen) -> errno`: only an empty one.
+export intrinsic fn pathRemoveDirectory(fd: Int32, path: Int32, pathLen: Int32) -> Int32 effects trap
+
+/// `path_unlink_file(fd, path, pathLen) -> errno`.
+export intrinsic fn pathUnlinkFile(fd: Int32, path: Int32, pathLen: Int32) -> Int32 effects trap
+
+/// `path_filestat_get(fd, flags, path, pathLen, out) -> errno`: the 64-byte
+/// filestat at `out`. Flag 1 follows a symbolic link.
+export intrinsic fn pathFilestatGet(fd: Int32, flags: Int32, path: Int32, pathLen: Int32, out: Int32) -> Int32 effects trap
+
 /// `fd_sync(fd) -> errno`.
 export intrinsic fn fdSync(fd: Int32) -> Int32 effects trap
 

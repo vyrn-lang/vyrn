@@ -11223,16 +11223,14 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                 .collect();
             let built = (states.iter().filter(|s| s.built().is_some())).zip(top);
             let served = (states.iter().filter(|s| s.answered().is_some())).zip(served_at);
-            let mut reached = Vec::new();
-            for (s, at) in built.chain(served) {
-                match s.job {
+            let reached = (built.chain(served))
+                .filter_map(|(s, at)| match s.job {
                     Job::Inst(inst) if !inst.func.is_gen => {
-                        let e = reach.effects[*at];
-                        crate::effects::join_reach(&mut reached, &inst.func.module, e);
+                        crate::effects::carrying(s.job.id(), &inst.func.module, reach.effects[*at])
                     }
-                    _ => {}
-                }
-            }
+                    _ => None,
+                })
+                .collect();
             // Each function a clause calls whose row does more than allocate
             // and trap.
             let built = (states.iter().filter(|s| s.built().is_some())).zip(top);

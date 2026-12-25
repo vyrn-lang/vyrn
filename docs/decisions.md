@@ -140,7 +140,7 @@ pull request.
 - Every wasm export and `vyrn.*` import declares its signature in the `vyrn:exports` custom section. A host reads types from it and never infers them from the ABI.
 - An artifact is an entry plus a target (`native`, `wasi`, `browser`). The target is a capability set; `wasi` and `browser` are the same bytes.
 - The capability floor: the capabilities an artifact's linked closure uses must be a subset of its target's set. The sets are compiler constants no manifest can edit.
-- The floor tracks five capabilities: `fs`, `stdin`, `args`, `extern` and `net`. Every target has `net`, and a target without a network will lack it (decided 2026-10-26 by the user). Output, clock, entropy and threads are universal, because a row that refuses nothing says nothing.
+- The floor tracks six capabilities: `fs`, `stdin`, `args`, `env`, `extern` and `net`. Every target has `net`, and a target without a network will lack it (decided 2026-10-26 by the user). Output, clock, entropy and threads are universal, because a row that refuses nothing says nothing.
 - A capability is carried by what the source contains, not by which branch runs. For `extern` it is a call to an import, not the declaration.
 - The time and random host imports are provided on every target and are not the `extern` capability.
 - A module's audience (server, client, universal) comes from the nearest directory segment `vyrn.json` names. An import that widens the audience is a checker error.
