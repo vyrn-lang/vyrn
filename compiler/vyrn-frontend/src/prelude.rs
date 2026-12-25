@@ -271,6 +271,7 @@ pub fn protocol(i: usize) -> &'static ProtocolDecl {
                 params: m.params.iter().map(|(t, _)| t.ty()).collect(),
                 names: Vec::new(),
                 param_caps: m.params.iter().map(|&(_, c)| c).collect(),
+                param_effects: vec![None; m.params.len()],
                 ret: m.ret.ty(),
                 result_cap: m.result_cap,
                 clause: None,

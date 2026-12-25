@@ -121,6 +121,14 @@ projection `{name}` does not match protocol `{protocol}`: it declares `{want}`, 
 
 [Example](../compiler/vyrn-cli/tests/check/a_known_protocols_impl_takes_the_declared_capabilities_2.vyrn)
 
+## ImplAdmitsLess
+
+`{head}` takes a `{param}` in `{member}` that may do less than `{protocol}.{member}` promises its caller: its `effects` clause lacks {less}
+
+- Fix: add the missing effects, or leave the clause out to have the protocol's
+
+[Example](../compiler/vyrn-cli/tests/check/an_impl_admits_no_less_than_its_protocol.vyrn)
+
 ## ImplMethodUndeclared
 
 `{head}` provides `{sig}`, which protocol `{protocol}` does not declare: dispatch knows only a protocol's own method names, so this one is reachable from nowhere; {fix}

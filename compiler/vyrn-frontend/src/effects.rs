@@ -192,6 +192,15 @@ impl Effects {
         self.0 == 0
     }
 
+    /// The names as a refusal lists them, each in backquotes.
+    pub fn quoted(self) -> String {
+        if self.is_pure() {
+            return format!("`{self}`");
+        }
+        let names: Vec<String> = self.iter().map(|e| format!("`{}`", e.name())).collect();
+        names.join(", ")
+    }
+
     pub fn iter(self) -> impl Iterator<Item = Effect> {
         Effect::ALL.into_iter().filter(move |e| self.has(*e))
     }

@@ -1100,6 +1100,26 @@ fn check_accum_inner(
                         member = f.name
                     ));
                 }
+                let (_, own) = self_split(f);
+                for (p, most) in own.iter().zip(&sig.param_effects) {
+                    let promised = most.as_deref().map(crate::effects::clause);
+                    let Some(admits) = p.most() else { continue };
+                    let less = promised.map(|m| m.minus(admits));
+                    if less.is_some_and(crate::effects::Effects::is_pure) {
+                        continue;
+                    }
+                    let less = less.map_or_else(|| "every effect".into(), |l| l.quoted());
+                    out.push(cerr_at!(
+                        f.line,
+                        f.name_span(&program.spellings),
+                        ImplAdmitsLess,
+                        head = render_impl_head(imp),
+                        protocol = imp.protocol,
+                        member = sig.name,
+                        param = p.name,
+                        less
+                    ));
+                }
             }
             // A method the protocol does not declare is unreachable: dispatch
             // keys on the protocol's names (`Checker::call`). Often a typo.
@@ -3420,6 +3440,13 @@ impl<'a> Checker<'a> {
                     errs.push(e);
                 }
             }
+            for (k, t) in m.params.iter().enumerate() {
+                let bounded = m.param_effects[k].is_some();
+                if bounded && !matches!(*crate::types::resolved(t, self), Type::Fn(..)) {
+                    let (name, param) = (&m.name, &m.names[k]);
+                    errs.push(cerr!(m.line, EffectsOfNoFn, name, param));
+                }
+            }
             self.frame.borrow_mut().ctors = outer;
         }
         errs
@@ -4489,7 +4516,7 @@ impl<'a> Checker<'a> {
                         f.line,
                         f.name_span(self.spellings),
                         EffectsOfNoFn,
-                        name = f.name,
+                        name = DeclName(&f.name),
                         param = p.name
                     ));
                 }

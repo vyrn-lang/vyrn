@@ -331,6 +331,10 @@ rules! {
     ImplDemandsMore { head, protocol, member }
         "`{head}` demands more of an argument than `{protocol}.{member}` does: \
         an impl may read where the protocol consumes, never the reverse";
+    ImplAdmitsLess { head, protocol, member, param, less }
+        "`{head}` takes a `{param}` in `{member}` that may do less than \
+        `{protocol}.{member}` promises its caller: its `effects` clause lacks {less}"
+        fix "add the missing effects, or leave the clause out to have the protocol's";
     ImplMethodUndeclared { head, sig, protocol, fix }
         "`{head}` provides `{sig}`, which protocol `{protocol}` does not declare: \
         dispatch knows only a protocol's own method names, so this one is \

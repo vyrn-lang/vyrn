@@ -520,6 +520,8 @@ fn makeAdder(n: Int64) -> Transform {
 
 A `fn` parameter may bound what the function given for it does: `f: fn(T) -> R effects alloc + trap`. The words are an `intrinsic fn`'s ([Host interop](#host-interop)), and `effects pure` admits none. Every call is checked against the effect judgment, whatever it gives: a named function, a lambda, a stored value or a parameter of its own. A capture whose release has effects counts, because the function's copies release it. A failed check, such as an index out of bounds or a broken rule, is no effect, so every bound admits it. `unbounded` is the effect of a loop that neither counts to a bound nor states `decreases(m)`, and of a function that can call itself, so a bound without the word takes only functions that end.
 
+A protocol's member may state the bound on a parameter. An impl that writes no clause there has the protocol's, and one that writes its own may admit more, never less: `` `impl Kernels for Narrow` takes a `f` in `fill` that may do less than `Kernels.fill` promises its caller: its `effects` clause lacks `trap` ``. A call on a value of the impl's type is held to the impl's clause, and a call on a union to the protocol's.
+
 ```vyrn
 fn twice(f: fn(Int64) -> Int64 effects alloc + trap, x: Int64) -> Int64 {
     return f(f(x))

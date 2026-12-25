@@ -318,13 +318,6 @@ impl Judged<'_> {
                 Err(most) => *most,
             };
             let over = has.minus(b.most);
-            let quoted = |s: Effects| match s.is_pure() {
-                true => format!("`{s}`"),
-                false => {
-                    let names: Vec<String> = s.iter().map(|e| format!("`{}`", e.name())).collect();
-                    names.join(", ")
-                }
-            };
             (!over.is_pure()).then(|| {
                 let why = (given.iter())
                     .flat_map(|k| over.iter().filter_map(|e| self.why(*k, e, i, src)))
@@ -334,8 +327,8 @@ impl Judged<'_> {
                     EffectsBeyond,
                     callee = DeclName(&b.callee),
                     param = b.param,
-                    most = quoted(b.most),
-                    over = quoted(over),
+                    most = b.most.quoted(),
+                    over = over.quoted(),
                     why,
                 );
                 (b.line, rule)

@@ -883,7 +883,14 @@ fn forwarded_to(
         };
         let mut params = vec![param("self".into(), recv.cap, imp.ty.clone())];
         for (k, (t, cap)) in sig.params.iter().zip(&sig.param_caps).enumerate() {
-            params.push(param(format!("@given{k}"), *cap, t.clone()));
+            // A refusal names the parameter as the protocol does.
+            let once = |n: &&String| sig.names.iter().filter(|m| m == n).count() == 1;
+            let name = sig.names.get(k).filter(once).cloned();
+            let name = name.unwrap_or_else(|| format!("@given{k}"));
+            params.push(Param {
+                effects: sig.param_effects[k].clone(),
+                ..param(name, *cap, t.clone())
+            });
         }
         let this = Expr::var("self", line);
         let mut arms = Vec::new();

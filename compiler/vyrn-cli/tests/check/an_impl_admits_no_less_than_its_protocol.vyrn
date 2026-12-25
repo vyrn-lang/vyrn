@@ -1,0 +1,24 @@
+protocol Kernels {
+    fn fill(self, n: Int64, f: fn(Int64) -> Int64 effects trap) -> Int64
+    fn free(self, f: fn(Int64) -> Int64) -> Int64
+    fn odd(self, n: Int64 effects trap) -> Int64
+}
+type Narrow = { id: Int64 }
+
+impl Kernels for Narrow {
+    fn fill(self, n: Int64, f: fn(Int64) -> Int64 effects pure) -> Int64 {
+        return f(n)
+    }
+
+    fn free(self, f: fn(Int64) -> Int64 effects trap) -> Int64 {
+        return f(1)
+    }
+
+    fn odd(self, n: Int64) -> Int64 {
+        return n
+    }
+}
+
+fn main() -> Int64 {
+    return Narrow { id: 1 }.fill(1, x -> x)
+}

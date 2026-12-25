@@ -59,8 +59,10 @@ a lambda:
 - A bound on a `fn` parameter: `effects trap` admits no allocation, no I/O, no
   module state and no unbounded loop, and its refusal names the chain of calls.
   By its rule a failed check, such as an index out of bounds, is no effect. A
-  protocol's member cannot state such a bound: its signature keeps the
-  parameter's type alone.
+  protocol's member may state one: `fill<T>(self, n: Int64, f: fn(Int64) -> T
+  effects trap)`. An impl has it too, and may admit more for its own callers, so
+  `Cpu.threads()` alone may take a function that allocates, and a `Device` takes
+  what every device can run.
 
 ## Open
 

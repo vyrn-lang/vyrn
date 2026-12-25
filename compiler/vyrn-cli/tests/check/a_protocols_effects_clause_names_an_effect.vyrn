@@ -1,0 +1,7 @@
+protocol P {
+    fn m(self, f: fn(Int64) -> Int64 effects traps) -> Int64
+}
+
+fn main() -> Int64 {
+    return 0
+}
