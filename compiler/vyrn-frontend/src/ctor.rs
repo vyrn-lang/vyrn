@@ -161,6 +161,7 @@ fn refinement(name: String, base: Type, predicate: Option<Expr>, members: Vec<Ty
         predicate,
         members,
         annotations: Vec::new(),
+        member_docs: Vec::new(),
         private_fields: Default::default(),
         measure: None,
         line: 0,

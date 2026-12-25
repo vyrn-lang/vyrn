@@ -280,35 +280,38 @@ impl ModuleResolver for RecordingResolver<'_> {
 
 /// Normalizes a slash-separated path lexically: resolves `.` and `..` and
 /// collapses duplicate separators.
+///
+/// A load asks for many paths, so the answer is the one allocation.
 pub fn normalize(path: &str) -> String {
-    let slashed = path.replace('\\', "/");
+    let sep = |c: char| c == '/' || c == '\\';
     // A verbatim path (`\\?\D:\..`, which `canonicalize` gives on Windows)
     // names the same file as the path after its prefix.
-    let slashed = match slashed.strip_prefix("//?/") {
-        Some(rest) => rest.to_string(),
-        None => slashed,
+    let path = match path.as_bytes() {
+        [b'/' | b'\\', b'/' | b'\\', b'?', b'/' | b'\\', ..] => &path[4..],
+        _ => path,
     };
-    let mut out: Vec<&str> = Vec::new();
-    for seg in slashed.split('/') {
+    let mut out = String::with_capacity(path.len() + 1);
+    // An absolute path stays one ("N:/..", "/..").
+    if path.starts_with(sep) {
+        out.push('/');
+    }
+    let root = out.len();
+    for seg in path.split(sep) {
+        let last = out[root..].rfind('/').map_or(root, |i| root + i + 1);
         match seg {
             "" | "." => {}
-            ".." => {
-                if out.last().is_some_and(|s| *s != "..") {
-                    out.pop();
-                } else {
-                    out.push("..");
-                }
+            ".." if out.len() > root && &out[last..] != ".." => {
+                out.truncate(last.saturating_sub(1).max(root));
             }
-            s => out.push(s),
+            seg => {
+                if out.len() > root {
+                    out.push('/');
+                }
+                out.push_str(seg);
+            }
         }
     }
-    let joined = out.join("/");
-    // Preserve absolute paths / drive letters ("N:/..", "/..").
-    if slashed.starts_with('/') && !joined.starts_with('/') {
-        format!("/{joined}")
-    } else {
-        joined
-    }
+    out
 }
 
 /// Returns the import specifier for the module at resolved key `key`, written
@@ -1098,6 +1101,8 @@ struct Module {
     hash: Option<String>,
     /// [`program_ref_names`] of `program` as loaded, before `link` renames.
     refs: Rc<HashSet<String>>,
+    /// [`Parsed::gen_refs`].
+    gen_refs: Rc<HashSet<String>>,
     /// The parse whose cut bodies ([`Parsed::bodies`]) `program`'s empty and
     /// given ones stand for.
     cut: Option<Rc<Parsed>>,
@@ -1121,6 +1126,20 @@ impl Module {
     /// as a reference.
     fn spells(&self, name: &str) -> bool {
         self.refs.contains(name) || (self.cut.iter()).any(|c| c.mentions.contains(name))
+    }
+
+    /// Whether it exports a `gen fn` and spells a builtin that reflects a
+    /// module.
+    fn reflects(&self) -> bool {
+        use crate::schema_reflect::Reflect;
+        let bodies = self.cut.iter().filter_map(|c| c.bodies.as_ref());
+        let gen = self
+            .program
+            .functions
+            .iter()
+            .any(|f| f.is_gen && f.exported)
+            || bodies.flat_map(|b| &b.rows).any(|r| r.gen && r.exported);
+        gen && (Reflect::ALL.iter()).any(|r| self.spells(r.builtin()))
     }
 }
 
@@ -2195,6 +2214,7 @@ fn load_modules(
                     param_orders: Default::default(),
                     proved: Default::default(),
                     proved_impls: Default::default(),
+                    reflectors: Default::default(),
                     given: Default::default(),
                     session: Default::default(),
                     lazy: None,
@@ -2209,6 +2229,7 @@ fn load_modules(
                 injected: None,
                 hash: None,
                 refs: Rc::default(),
+                gen_refs: Rc::default(),
                 cut: None,
                 unclosed: false,
                 joins: None,
@@ -2446,6 +2467,7 @@ fn load_modules(
             injected: None,
             hash: Some(hash),
             refs: parsed.refs.clone(),
+            gen_refs: parsed.gen_refs.clone(),
             cut: cut.then(|| parsed.clone()),
             unclosed: false,
             joins: None,
@@ -2475,6 +2497,17 @@ fn load_modules(
     // initializers are outside it, and may not call user code anyway. Only the
     // modules loaded before this loop mention; an injected one does not.
     let mentioning = w.modules.len();
+    // A `gen fn`'s mention counts where one may run or be checked: in a
+    // generator's own load, and beside a user's `gen fn`, test or bench.
+    let gens = opts.nest.gen.is_some()
+        || (w.modules.iter())
+            .filter(|m| !skims(&m.key, &root_key, opts))
+            .any(|m| {
+                let p = &m.program;
+                p.functions.iter().any(|f| f.is_gen)
+                    || !(p.tests.is_empty() && p.benches.is_empty())
+            });
+    let mentions = |m: &Module, b: &str| m.refs.contains(b) && (gens || !m.gen_refs.contains(b));
     for rt in RT_MODULES {
         let wanted = rt.always
             || rt
@@ -2482,7 +2515,7 @@ fn load_modules(
                 .iter()
                 .copied()
                 .chain(rt.routes().map(|(b, _)| b))
-                .any(|b| w.modules[..mentioning].iter().any(|m| m.refs.contains(b)));
+                .any(|b| w.modules[..mentioning].iter().any(|m| mentions(m, b)));
         // A missing std root is not an error here: whoever needs the runtime
         // refuses at the call.
         let Ok(target) = resolve_spec(rt.spec, &root_key, opts) else {
@@ -2659,6 +2692,10 @@ struct Parsed {
     /// (attribution, panic sites, the dropped `std/result` import) moves a
     /// reference name.
     refs: Rc<HashSet<String>>,
+    /// The names of `refs` that only the bodies of an imported std module's
+    /// `gen fn`s spell. Such a body runs in its generator's own load, so
+    /// elsewhere its mention of a builtin links no runtime module.
+    gen_refs: Rc<HashSet<String>>,
     /// The top-level functions an imported std module's parse cut: `program`
     /// holds an empty block for each, and an [`interface_parse`]'s leaves them
     /// out.
@@ -3480,7 +3517,8 @@ fn module_parse(
     if !errors.is_empty() {
         return Err(in_key(errors));
     }
-    let (bodies, mentions) = match skimmed {
+    let mut gen_refs = HashSet::new();
+    let (bodies, mentions, refs) = match skimmed {
         Some(s) => {
             // A body that may mention a runtime builtin is parsed here, so
             // `refs` holds every mention the scan in [`load_modules`] reads.
@@ -3489,17 +3527,36 @@ fn module_parse(
                 .collect();
             let mentions = Mentions::of(s.idents());
             let bodies = Bodies::of(&program, s, text).map_err(|d| in_key(vec![d]))?;
-            for (f, _) in (program.functions.iter_mut()).zip(rt).filter(|(_, rt)| *rt) {
-                if let Some(r) = bodies.row(f) {
-                    f.body = Body::Written(bodies.parse(&r.cut, &f.type_params).map_err(in_key)?);
+            let fill = |program: &mut Program, gen: bool| -> Result<bool, Vec<Diagnostic>> {
+                let mut any = false;
+                for (f, _) in (program.functions.iter_mut().zip(&rt))
+                    .filter(|(f, rt)| **rt && f.is_gen == gen)
+                {
+                    if let Some(r) = bodies.row(f) {
+                        let body = bodies.parse(&r.cut, &f.type_params).map_err(in_key)?;
+                        f.body = Body::Written(body);
+                        any = true;
+                    }
                 }
-            }
-            (Some(bodies), mentions)
+                Ok(any)
+            };
+            fill(&mut program, false)?;
+            let run = program_ref_names(&program);
+            let refs = match fill(&mut program, true)? {
+                true => {
+                    let all = program_ref_names(&program);
+                    gen_refs = all.difference(&run).cloned().collect();
+                    all
+                }
+                false => run,
+            };
+            (Some(bodies), mentions, refs)
         }
-        None => (None, Mentions::default()),
+        None => (None, Mentions::default(), program_ref_names(&program)),
     };
     let parsed = Parsed {
-        refs: Rc::new(program_ref_names(&program)),
+        refs: Rc::new(refs),
+        gen_refs: Rc::new(gen_refs),
         bodies,
         mentions,
     };
@@ -3552,7 +3609,7 @@ fn skims(key: &str, root_key: &str, opts: &LoadOptions) -> bool {
 }
 
 /// The format word that opens a std module's interface entry.
-const INTERFACE_TAG: &str = "interface16";
+const INTERFACE_TAG: &str = "interface17";
 
 /// `text` with each top-level `test` and `bench` block, its doc lines
 /// included, cut out and its newlines kept. An imported module's parse skips
@@ -3727,6 +3784,7 @@ fn interface_parse(
     }
     let parsed = Parsed {
         refs: Rc::new(interface.refs),
+        gen_refs: Rc::new(interface.gen_refs),
         bodies: Some(Bodies {
             source: text.into(),
             answers: interface.answers,
@@ -3834,6 +3892,8 @@ fn deferred_blocks(program: &Program, b: &Bodies, text: &str) -> Vec<std::ops::R
 /// bodies would add to [`Parsed::refs`] and [`Parsed::mentions`].
 struct Interface {
     refs: HashSet<String>,
+    /// [`Parsed::gen_refs`].
+    gen_refs: HashSet<String>,
     mentions: Mentions,
     /// The method-form names the module answers to ([`Bodies::answers`]),
     /// which its text, cut of its functions, may not declare.
@@ -3949,6 +4009,7 @@ impl Interface {
         let out = cut_tests(out).map_err(|d| in_key(vec![d]))?;
         Ok(Interface {
             refs: (*full.refs).clone(),
+            gen_refs: (*full.gen_refs).clone(),
             mentions: full.mentions.clone(),
             answers: b.answers.clone(),
             stateful,
@@ -3965,7 +4026,7 @@ impl Interface {
         })
     }
 
-    /// The entry as text: the tag line, the counted refs, mentions, answers
+    /// The entry as text: the tag line, the counted refs, gen refs, mentions, answers
     /// and stateful rows, the given bodies' names, the rows and the kept
     /// imports, each after its length in bytes, then the cut text.
     fn render(&self, key: &str) -> String {
@@ -3980,6 +4041,7 @@ impl Interface {
             }
         };
         set(&mut body, &self.refs);
+        set(&mut body, &self.gen_refs);
         body.push_str(&format!("{}\n", self.mentions.iter().count()));
         body.push_str(&self.mentions.0);
         set(&mut body, &self.answers);
@@ -4030,7 +4092,7 @@ impl Interface {
                 })
                 .collect()
         };
-        let refs = names(&mut rest)?;
+        let (refs, gen_refs) = (names(&mut rest)?, names(&mut rest)?);
         let mentions = mentions(&mut rest)?;
         let (answers, stateful) = (names(&mut rest)?, names(&mut rest)?);
         let mut table = || -> Option<&str> {
@@ -4044,6 +4106,7 @@ impl Interface {
         let (deferred, laws) = (table()?, table()?);
         Some(Interface {
             refs,
+            gen_refs,
             mentions,
             answers,
             stateful,
@@ -4142,6 +4205,13 @@ fn read_closed<'b>(
     let rows = (b.rows.iter().map(|r| b.name(r)))
         .filter(|n| closed.iter().any(|(k, c)| *k == m.key && c == n));
     (fresh && lines.next().is_none()).then(|| rows.collect())
+}
+
+/// Whether a type or a function of `p` holds an annotation.
+fn annotated(p: &Program) -> bool {
+    let types = p.type_decls.iter().map(|t| &t.annotations);
+    let fns = p.functions.iter().map(|f| &f.annotations);
+    types.chain(fns).any(|a| !a.is_empty())
 }
 
 /// The `gen fn` `name` that program `p` exports.
@@ -4445,6 +4515,49 @@ fn run_generator(
     Ok((gen_key, Some(generated)))
 }
 
+/// The import that binds the name annotation `a` calls or names bare, as the
+/// module it reaches and the name that module declares, and the arguments. A
+/// record literal is data and answers `None`.
+fn annotation_import<'a>(
+    a: &'a Annotation,
+    imports: &[ImportDecl],
+    targets: &'a [String],
+) -> Option<(&'a String, String, &'a [Expr])> {
+    let (ns, written, args) = match &a.expr {
+        Expr::Var { name, .. } => (None, name, &[][..]),
+        Expr::Call {
+            name,
+            args,
+            form: CallForm::Plain,
+            ..
+        } => (None, name, &args[..]),
+        Expr::Field { expr, field, .. } => match &**expr {
+            Expr::Var { name: ns, .. } => (Some(ns), field, &[][..]),
+            _ => return None,
+        },
+        Expr::Call {
+            name,
+            args,
+            form: CallForm::Method,
+            ..
+        } => match args.first() {
+            Some(Expr::Var { name: ns, .. }) => (Some(ns), name, &args[1..]),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let (target, name) = (imports.iter().zip(targets)).find_map(|(i, target)| {
+        let bound = match ns {
+            Some(ns) => (i.namespace.as_ref() == Some(ns)).then(|| written.clone()),
+            None => (i.names.iter())
+                .find(|n| n.local() == written)
+                .map(|n| n.original.clone()),
+        };
+        Some((target, bound?))
+    })?;
+    Some((target, name, args))
+}
+
 /// Runs each generator annotation of the module `key`, in source order, on its
 /// declaration as written, and visits what it writes as a module that joins
 /// `key` ([`Module::joins`]). An annotation whose name is no imported `gen fn`
@@ -4461,6 +4574,16 @@ fn annotate(
     root_key: &str,
     visit: Visit,
 ) -> Result<(), Vec<Diagnostic>> {
+    for a in program.functions.iter().flat_map(|f| &f.annotations) {
+        let found = annotation_import(a, &program.imports, targets);
+        if let Some((target, name, _)) = found {
+            if annotation_gen(target, &name, w, root_key, opts, resolver).is_some() {
+                let d =
+                    Diagnostic::refusal(a.line, a.col, "load", rule!(AnnotationGenOnMember, name));
+                return Err(vec![in_module(d, key, root_key)]);
+            }
+        }
+    }
     let mut runs = Vec::new();
     for (ti, t) in program.type_decls.iter_mut().enumerate() {
         for (ai, a) in t.annotations.iter_mut().enumerate() {
@@ -4468,46 +4591,12 @@ fn annotate(
                 let d = Diagnostic::refusal(a.line, a.col, "load", rule);
                 vec![in_module(d, key, root_key)]
             };
-            let (ns, written, args) = match &a.expr {
-                Expr::Var { name, .. } => (None, name, &[][..]),
-                Expr::Call {
-                    name,
-                    args,
-                    form: CallForm::Plain,
-                    ..
-                } => (None, name, &args[..]),
-                Expr::Field { expr, field, .. } => match &**expr {
-                    Expr::Var { name: ns, .. } => (Some(ns), field, &[][..]),
-                    _ => continue,
-                },
-                Expr::Call {
-                    name,
-                    args,
-                    form: CallForm::Method,
-                    ..
-                } => match args.first() {
-                    Some(Expr::Var { name: ns, .. }) => (Some(ns), name, &args[1..]),
-                    _ => continue,
-                },
-                _ => continue,
-            };
-            let imported = (program.imports.iter().zip(targets)).find_map(|(i, target)| {
-                let bound = match ns {
-                    Some(ns) => (i.namespace.as_ref() == Some(ns)).then(|| written.clone()),
-                    None => (i.names.iter())
-                        .find(|n| n.local() == written)
-                        .map(|n| n.original.clone()),
-                };
-                Some((target, bound?))
-            });
-            let Some((target, name)) = imported else {
+            let found = annotation_import(a, &program.imports, targets);
+            let Some((target, name, args)) = found else {
                 continue;
             };
-            let signature = match w.modules.iter().find(|m| m.key == *target) {
-                Some(m) => gen_signature(m, &name),
-                None => unlinked_signature(target, &name, root_key, opts, resolver),
-            };
-            let Some((params, ret)) = signature else {
+            let Some((params, ret)) = annotation_gen(target, &name, w, root_key, opts, resolver)
+            else {
                 continue;
             };
             if a.member.is_some() {
@@ -4549,10 +4638,17 @@ fn annotate(
     // modules declare reads the first; a resolver per import scope if one
     // generator ever reads a second.
     let mut types: HashMap<String, TypeDecl> = HashMap::new();
-    let all =
-        (program.type_decls.iter()).chain(w.modules.iter().flat_map(|m| &m.program.type_decls));
-    for t in all {
-        types.entry(t.name.clone()).or_insert_with(|| t.clone());
+    let loaded = w.modules.iter().map(|m| &m.program);
+    for p in std::iter::once(&*program).chain(loaded) {
+        for t in &p.type_decls {
+            types.entry(t.name.clone()).or_insert_with(|| {
+                let mut t = t.clone();
+                for a in &mut t.annotations {
+                    body_expr_mut(&mut a.expr, &HashSet::new(), &mut Declared(&p.imports));
+                }
+                t
+            });
+        }
     }
     let std_root = opts.std_root.as_deref();
     let mut specifiers: HashMap<Option<Name>, String> = HashMap::new();
@@ -4567,7 +4663,7 @@ fn annotate(
     let mut written: Vec<(String, usize)> =
         (decls(program).map(|d| (d.name.to_string(), d.line))).collect();
     for (ti, ai, name, consts) in runs {
-        let t = &program.type_decls[ti];
+        let t = &types[&program.type_decls[ti].name];
         let a = &t.annotations[ai];
         let g = a.generator.as_ref().expect("the pass above resolved it");
         let (code, iface) = crate::schema_reflect::annotated_lit(t, &types, &specifiers, &origins);
@@ -4616,12 +4712,7 @@ fn annotate(
         if decls(&out.program).any(|d| d.exported) {
             return Err(refuse(rule!(AnnotationWroteExport, name)));
         }
-        if out
-            .program
-            .type_decls
-            .iter()
-            .any(|t| !t.annotations.is_empty())
-        {
+        if annotated(&out.program) {
             return Err(refuse(rule!(AnnotationWroteAnnotation, name)));
         }
         let mut wrote = Vec::new();
@@ -4665,6 +4756,53 @@ fn annotate(
     Ok(())
 }
 
+/// Spells each name an unlinked module's imports bind as its own module
+/// declares it: `O` of `import { Opt as O }`, and `ns.Opt`.
+struct Declared<'a>(&'a [ImportDecl]);
+
+impl Declared<'_> {
+    fn is_ns(&self, e: &Expr) -> bool {
+        matches!(e, Expr::Var { name, .. }
+            if self.0.iter().any(|i| i.namespace.as_deref() == Some(name)))
+    }
+
+    fn own(&self, name: &mut String) {
+        if let Some((ns, n)) = name.split_once('.') {
+            if self.0.iter().any(|i| i.namespace.as_deref() == Some(ns)) {
+                *name = n.to_string();
+                return;
+            }
+        }
+        let bound = self.0.iter().flat_map(|i| &i.names);
+        if let Some(n) = bound.into_iter().find(|n| n.local() == *name) {
+            name.clone_from(&n.original);
+        }
+    }
+}
+
+impl BodyVisitMut for Declared<'_> {
+    fn expr(&mut self, e: &mut Expr, _: &HashSet<String>) -> bool {
+        match e {
+            Expr::Field {
+                expr, field, line, ..
+            } if self.is_ns(expr) => *e = Expr::var(std::mem::take(field), *line),
+            Expr::Call {
+                name, args, form, ..
+            } => {
+                if *form == CallForm::Method && args.first().is_some_and(|a| self.is_ns(a)) {
+                    args.remove(0);
+                    *form = CallForm::Plain;
+                } else {
+                    self.own(name);
+                }
+            }
+            Expr::Var { name, .. } | Expr::StructLit { name, .. } => self.own(name),
+            _ => {}
+        }
+        true
+    }
+}
+
 /// [`load_modules`]'s walk, which enters one module and what it imports.
 type Visit = fn(
     &str,
@@ -4684,6 +4822,21 @@ fn exported_mut(p: &mut Program) -> impl Iterator<Item = &mut bool> {
         .chain(p.protocols.iter_mut().map(|x| &mut x.exported))
         .chain(p.contracts.iter_mut().map(|c| &mut c.exported))
         .chain((p.theorems.iter_mut().chain(&mut p.lemmas)).map(|t| &mut t.exported))
+}
+
+/// [`gen_signature`] of `name` in the module `target`, linked or not.
+fn annotation_gen(
+    target: &str,
+    name: &str,
+    w: &Work,
+    root_key: &str,
+    opts: &LoadOptions,
+    resolver: &dyn ModuleResolver,
+) -> Option<(Vec<Param>, Type)> {
+    match w.modules.iter().find(|m| m.key == target) {
+        Some(m) => gen_signature(m, name),
+        None => unlinked_signature(target, name, root_key, opts, resolver),
+    }
 }
 
 /// The parameters and the result of the `gen fn` `name` that module `m`
@@ -7596,6 +7749,9 @@ impl NsResolver<'_> {
         theorems_mut(p, self.theorems, self);
         self.types = types;
         for f in &mut p.functions {
+            for a in &mut f.annotations {
+                body_expr_mut(&mut a.expr, &HashSet::new(), self);
+            }
             let mut locals: HashSet<String> =
                 f.params.iter().map(|pm| pm.name.to_string()).collect();
             self.walk_type_positions_fn(f, &locals.clone());
@@ -7975,6 +8131,12 @@ fn link(
             .is_some_and(|k| k.ends_with(logic_file))
     };
     let queue = |k: &str| runtime_module(k, opts).is_some_and(|rt| rt.spec == TASK_SPEC);
+    // Only an annotation asks who reflects.
+    let annotated = modules.iter().any(|m| annotated(&m.program));
+    let reflectors = (modules.iter())
+        .filter(|m| annotated && m.reflects())
+        .map(|m| Name::from(m.key.as_str()))
+        .collect();
     let run_queue = (modules.iter())
         .find(|m| m.key != root_key && queue(&m.key))
         .map(|m| Name::from(m.key.as_str()));
@@ -8577,6 +8739,9 @@ fn link(
             for n in type_names(&f.ret) {
                 check_name(&n, f.line, "type", &mut errors);
             }
+            for a in &f.annotations {
+                check_name(a.name(), a.line, "annotation", &mut errors);
+            }
             for bounds in f.type_bounds.values() {
                 for b in bounds {
                     check_name(&b.protocol, f.line, "protocol", &mut errors);
@@ -8632,7 +8797,7 @@ fn link(
         let imports = m.program.imports.iter().flat_map(|imp| &imp.names);
         named.extend(imports.map(|n| n.original.clone()));
     }
-    let generators: HashSet<String> = generator_calls(&modules).map(str::to_string).collect();
+    let generators = generators(&modules);
     // An island type keeps its tag under the name the link gave it.
     let linked = |key: &str, ty: &str| {
         let renamed = spellings
@@ -8705,6 +8870,7 @@ fn link(
         return Err(from_nats.into_iter().map(|(_, d)| d).collect());
     }
     program.run_queue = run_queue;
+    program.reflectors = reflectors;
     islands.extend(opts.std_root.as_deref().map(crate::gen::regex_island));
     program.islands = islands.into();
     // Which modules can see a declaration of a surface builtin. The
@@ -8982,13 +9148,19 @@ fn mentions_runtime(tokens: &[lexer::Token]) -> bool {
     })
 }
 
-/// Every `gen fn` name an import line of `modules` calls (`from g(..)`). A
-/// generator call names the exported `gen fn` it runs by its declared name.
-fn generator_calls(modules: &[Module]) -> impl Iterator<Item = &str> {
-    (modules.iter().flat_map(|m| &m.program.imports)).filter_map(|imp| match &imp.source {
-        ImportSource::Generator { name, .. } => Some(name.as_str()),
-        ImportSource::Path(_) => None,
-    })
+/// Every name of `modules` that only a generator's own load runs, by its
+/// declared name: each `gen fn` an import line calls (`from g(..)`), and each
+/// exported `gen fn`, which an import may name for an annotation (`@cli`).
+fn generators(modules: &[Module]) -> HashSet<String> {
+    let calls =
+        (modules.iter().flat_map(|m| &m.program.imports)).filter_map(|imp| match &imp.source {
+            ImportSource::Generator { name, .. } => Some(name.as_str()),
+            ImportSource::Path(_) => None,
+        });
+    let own = (modules.iter().flat_map(|m| &m.program.functions))
+        .filter(|f| f.is_gen && f.exported)
+        .map(|f| f.name.as_str());
+    calls.chain(own).map(str::to_string).collect()
 }
 
 /// The rows no spelling reached yet: each name's range of the rows, a module
@@ -9316,7 +9488,7 @@ fn parse_reached(
     resolver: &dyn ModuleResolver,
     read: &mut HashMap<String, Option<String>>,
 ) -> Result<(), Vec<Diagnostic>> {
-    let generators: HashSet<String> = generator_calls(modules).map(str::to_string).collect();
+    let generators = generators(modules);
     // Each module's cut functions, held apart from `modules`, which the end
     // writes.
     let cuts: Vec<Option<Rc<Parsed>>> = modules.iter().map(|m| m.cut.clone()).collect();
@@ -9674,7 +9846,7 @@ fn lazy_modules(modules: &[Module], root_key: &str, opts: &LoadOptions) -> HashS
 /// method call `x.f()` arrives as a call named `f`, and the linked namespace is
 /// flat, so a name reaches the one function it can mean.
 ///
-/// `generators` names each `gen fn` an import line calls ([`generator_calls`]).
+/// `generators` names each `gen fn` an import may name ([`generators`]).
 /// Its import is no root, so a `lazy` one is kept only where a kept body spells
 /// it.
 fn drop_unreached(
@@ -10574,6 +10746,9 @@ fn rewrite_function(f: &mut Function, rn: &mut Renamer) {
     for c in clauses.chain(f.ret_clause.as_mut()) {
         body_expr_mut(c, &HashSet::new(), &mut ClauseCalls(rn.map));
     }
+    for a in &mut f.annotations {
+        body_expr_mut(&mut a.expr, &HashSet::new(), rn);
+    }
     let mut locals: HashSet<String> = (f.params.iter())
         .filter(|p| rn.shadows(&p.name))
         .map(|p| p.name.to_string())
@@ -10969,6 +11144,21 @@ fn rename_decls_in_module(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_path_normalizes_lexically() {
+        for (path, want) in [
+            ("a/./b//c", "a/b/c"),
+            ("a/b/../../c", "c"),
+            ("a/../../b", "../b"),
+            ("/a/../..", "/.."),
+            ("N:\\x\\..\\y", "N:/y"),
+            ("//?/D:/x/", "D:/x"),
+            ("", ""),
+        ] {
+            assert_eq!(normalize(path), want, "{path}");
+        }
+    }
 
     // Tests of this module's internals only. A test that runs a linked program
     // needs the driver's engine, and a dev-dependency on `vyrn-cli` would build a

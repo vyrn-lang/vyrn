@@ -1,0 +1,41 @@
+// One `///` on a field or a variant serves the help text of a command line,
+// the descriptions of a JSON Schema and an editor's hover.
+
+import { cli } from "std/cli"
+import { print } from "std/io"
+
+/// A TCP port.
+type Port = Int64 where value >= 1 && value <= 65535
+
+/// Serve a directory.
+@cli
+type Serve = {
+    /// Where to listen.
+    port: Port,
+    // With no doc of its own, a field shows its type's.
+    fallback: Option<Port>,
+    /// Report each request
+    /// on stderr.
+    verbose: Bool,
+}
+
+type Level = enum {
+    /// Every request.
+    All,
+    /// Requests that failed.
+    Failed,
+    Off,
+}
+
+/// What to log.
+type Log = {
+    level: Level,
+    /// At most this many a second.
+    rate: Int64 where value > 0,
+}
+
+fn main() -> Int64 {
+    print(helpServe())
+    print(jsonSchema<Log>())
+    return 0
+}

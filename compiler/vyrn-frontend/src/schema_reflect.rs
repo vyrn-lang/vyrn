@@ -11,7 +11,7 @@
 //! TypeInfo { name: String, source: String, module: String, schema: Schema, origin: Origin, shape: Array<TypeNode>, annotations: Array<AnnotationInfo> }
 //! TypeNode { kind: String, name: String, spelling: String, args: Array<Int64>, members: Array<TypeMember>, predicate: String }
 //! Origin   { file: String, line: Int64, col: Int64, name: String }
-//! AnnotationInfo { name: String, module: String, member: String, fields: Array<AnnotationField>, origin: Origin }
+//! AnnotationInfo { name: String, module: String, member: String, value: String, origin: Origin }
 //! ```
 //! `ret` and `spelling` are type spellings; `TypeInfo.source` is the canonical
 //! `type` declaration text; `uncodable` and `retUncodable` are
@@ -184,16 +184,26 @@ pub fn module_lit(
         .collect();
 
     let decls = reflected_types(program);
+    let annotations = |module: &Option<Name>, anns: &[Annotation]| {
+        let lit = |a: &Annotation| {
+            let name = program.spellings.decls.get(a.name());
+            let name = name.map_or(a.name(), |(written, _)| written);
+            annotation_lit(
+                module,
+                a,
+                types.get(a.name()),
+                name,
+                &types,
+                specifiers,
+                origins,
+            )
+        };
+        anns.iter().map(lit).collect::<Vec<_>>()
+    };
     let type_info = |t: &TypeDecl| {
         let spec = specifiers.get(&t.module).map(|s| s.as_str()).unwrap_or("");
         let shape = shape_nodes(t, &types);
-        let anns = (t.annotations.iter())
-            .map(|a| {
-                let name = program.spellings.decls.get(a.name());
-                let name = name.map_or(a.name(), |(written, _)| written);
-                annotation_lit(t, a, types.get(a.name()), name, specifiers, origins)
-            })
-            .collect();
+        let anns = annotations(&t.module, &t.annotations);
         (type_info_lit(t, spec, &shape, anns, &types, origins), shape)
     };
     let iface = |fns: Vec<Expr>, tys: Vec<Expr>| {
@@ -202,7 +212,10 @@ pub fn module_lit(
             vec![("functions", array_lit(fns)), ("types", array_lit(tys))],
         )
     };
-    let fn_info = |f: &Function, ps: Vec<Expr>| fn_info_lit(f, ps, &types, origins);
+    let fn_info = |f: &Function, ps: Vec<Expr>| {
+        let anns = annotations(&f.module, &f.annotations);
+        fn_info_lit(f, ps, anns, &types, origins)
+    };
     match kind {
         Reflect::Interface => iface(
             roots
@@ -276,6 +289,8 @@ pub enum Reflect {
 }
 
 impl Reflect {
+    pub const ALL: [Reflect; 2] = [Reflect::Interface, Reflect::Code];
+
     /// The builtin's name, as its diagnostics spell it.
     pub fn builtin(self) -> &'static str {
         match self {
@@ -358,10 +373,12 @@ fn param_info_lit(p: &Param, types: &HashMap<String, TypeDecl>) -> Expr {
     )
 }
 
-/// `params` are the function's `ParamInfo` literals, in order.
+/// `params` are the function's `ParamInfo` literals and `annotations` its
+/// `AnnotationInfo` literals, in order.
 fn fn_info_lit(
     f: &Function,
     params: Vec<Expr>,
+    annotations: Vec<Expr>,
     types: &HashMap<String, TypeDecl>,
     origins: &Origins,
 ) -> Expr {
@@ -384,6 +401,7 @@ fn fn_info_lit(
             ),
             ("mutates", Expr::Bool(f.is_mut, Id::NEW)),
             ("origin", origins.lit(&f.module, &f.name, f.line)),
+            ("annotations", array_lit(annotations)),
         ],
     )
 }
@@ -428,15 +446,16 @@ fn type_info_lit(
     )
 }
 
-/// Builds the `AnnotationInfo` literal for annotation `a` on `t`, which
+/// Builds the `AnnotationInfo` literal for annotation `a` in `module`, which
 /// `name` spells: the specifier of the module declaring its record type
 /// `decl` or its `gen fn`, as `TypeInfo.module` spells one, and each field or
 /// argument that is a constant, an argument named by its parameter.
 fn annotation_lit(
-    t: &TypeDecl,
+    module: &Option<Name>,
     a: &Annotation,
     decl: Option<&TypeDecl>,
     name: &str,
+    types: &HashMap<String, TypeDecl>,
     specifiers: &HashMap<Option<Name>, String>,
     origins: &Origins,
 ) -> Expr {
@@ -444,37 +463,35 @@ fn annotation_lit(
         Some(g) => Some(Some(g.module.as_str().into())),
         None => decl.map(|d| d.module.clone()),
     };
-    let module = home.and_then(|m| specifiers.get(&m)).cloned();
-    let written: Vec<(&str, &Expr)> = match (&a.expr, &a.generator) {
-        (Expr::StructLit { fields, .. }, _) => {
-            fields.iter().map(|(f, e)| (f.as_str(), e)).collect()
+    let home = home.and_then(|m| specifiers.get(&m)).cloned();
+    // `None` is no constant, which the checker or the loader refuses.
+    let value = match &a.generator {
+        None => decl.and_then(|d| crate::codec::constant(&a.expr, &d.base, types)),
+        Some(g) => {
+            let args = match &a.expr {
+                Expr::Call { args, form, .. } => &args[usize::from(*form == CallForm::Method)..],
+                _ => &[],
+            };
+            let pairs = g.params.iter().zip(args).map(|(p, e)| {
+                let c = crate::consteval::eval(e, &HashMap::new())?;
+                let (key, value) = (
+                    crate::consteval::ConstVal::Str(p.clone()),
+                    crate::codec::scalar(&c)?,
+                );
+                Some(format!("{}:{value}", crate::codec::scalar(&key)?))
+            });
+            let pairs: Option<Vec<_>> = pairs.collect();
+            pairs.map(|p| format!("{{{}}}", p.join(",")))
         }
-        (Expr::Call { args, form, .. }, Some(g)) => {
-            let args = &args[usize::from(*form == CallForm::Method)..];
-            g.params.iter().map(String::as_str).zip(args).collect()
-        }
-        _ => Vec::new(),
     };
-    let fields = written.into_iter().filter_map(|(field, e)| {
-        let value = match crate::consteval::eval(e, &HashMap::new())? {
-            crate::consteval::ConstVal::Int(n) => Expr::call("IntVal", vec![Expr::int(n)], 0),
-            crate::consteval::ConstVal::Str(s) => Expr::call("StrVal", vec![Expr::str(s)], 0),
-            crate::consteval::ConstVal::Bool(b) => {
-                Expr::call("BoolVal", vec![Expr::Bool(b, Id::NEW)], 0)
-            }
-            crate::consteval::ConstVal::Float(_) => return None,
-        };
-        let pair = vec![("name", Expr::str(field)), ("value", value)];
-        Some(struct_lit("AnnotationField", pair))
-    });
     struct_lit(
         "AnnotationInfo",
         vec![
             ("name", Expr::str(name)),
-            ("module", Expr::str(module.unwrap_or_default())),
+            ("module", Expr::str(home.unwrap_or_default())),
             ("member", Expr::str(a.member.clone().unwrap_or_default())),
-            ("fields", array_lit(fields.collect())),
-            ("origin", origins.at(&t.module, name, a.line, a.col)),
+            ("value", Expr::str(value.unwrap_or_default())),
+            ("origin", origins.at(module, name, a.line, a.col)),
         ],
     )
 }
@@ -496,7 +513,7 @@ pub fn annotated_lit(
             .map(|a| {
                 let decl = types.get(a.name());
                 let name = decl.map_or(a.name(), |d| d.name.as_str());
-                annotation_lit(d, a, decl, name, specifiers, origins)
+                annotation_lit(&d.module, a, decl, name, types, specifiers, origins)
             })
             .collect();
         (type_info_lit(d, spec, &shape, anns, types, origins), shape)
@@ -544,12 +561,13 @@ pub fn annotated_lit(
 fn shape_nodes(t: &TypeDecl, types: &HashMap<String, TypeDecl>) -> Vec<(Expr, String)> {
     let mut nodes = Vec::new();
     let pred = t.predicate.as_ref().map(crate::checker::pred_summary);
-    push_node(&t.base, pred, types, &mut nodes);
+    push_node(&t.base, pred, &t.member_docs, types, &mut nodes);
     nodes
 }
 
 /// Appends the node for `ty` and its descendants to `nodes`, and returns its
-/// index and its spelling. `pred` is the `where` written on `ty`.
+/// index and its spelling. `pred` is the `where` written on `ty`, and `docs` are
+/// its members' `///` docs.
 ///
 /// Recursion follows the written type expression, never a declaration, so it
 /// ends: a declared name is a `named` leaf. The one declaration it enters is
@@ -559,12 +577,13 @@ fn shape_nodes(t: &TypeDecl, types: &HashMap<String, TypeDecl>) -> Vec<(Expr, St
 fn push_node(
     ty: &Type,
     pred: Option<String>,
+    docs: &[MemberDoc],
     types: &HashMap<String, TypeDecl>,
     nodes: &mut Vec<(Expr, String)>,
 ) -> (i64, String) {
     if let Some(d) = synthetic_decl(ty, |n| types.get(n)) {
         let pred = d.predicate.as_ref().map(crate::checker::pred_summary);
-        return push_node(&d.base, pred, types, nodes);
+        return push_node(&d.base, pred, docs, types, nodes);
     }
     let fields = |fs: &[Field]| {
         fs.iter()
@@ -624,7 +643,7 @@ fn push_node(
         let (ix, spelled): (Vec<Expr>, Vec<String>) = ts
             .iter()
             .map(|t| {
-                let (i, s) = push_node(t, None, types, nodes);
+                let (i, s) = push_node(t, None, &[], types, nodes);
                 (Expr::int(i), s)
             })
             .unzip();
@@ -635,9 +654,14 @@ fn push_node(
     let mut spelled = Vec::new();
     for (m, ts) in members {
         let (margs, s) = kids(&ts);
+        let doc = doc_in(docs, &m);
         lits.push(struct_lit(
             "TypeMember",
-            vec![("name", Expr::str(m.clone())), ("args", margs)],
+            vec![
+                ("name", Expr::str(m.clone())),
+                ("args", margs),
+                ("doc", opt_str(doc)),
+            ],
         ));
         spelled.push(match (kind, s.is_empty()) {
             ("record", _) => format!("{m}: {}", s.join("")),
@@ -944,7 +968,11 @@ fn ints(ix: Vec<usize>) -> Expr {
 fn member(name: String, args: Vec<usize>) -> Expr {
     struct_lit(
         "TypeMember",
-        vec![("name", Expr::str(name)), ("args", ints(args))],
+        vec![
+            ("name", Expr::str(name)),
+            ("args", ints(args)),
+            ("doc", none()),
+        ],
     )
 }
 

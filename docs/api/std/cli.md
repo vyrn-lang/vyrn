@@ -28,8 +28,8 @@ the declaration:
 - A value is validated by construction: `--port 99999` reaches
   `Port?(99999)`, and its `None` becomes an `Issue` worded from that type's
   `Schema`, so the parser and the program run one check.
-- An option's help text is the `///` above its named type
-  (`TypeInfo.schema.doc`), so a documented option needs a named type.
+- An option's help text is the `///` on its field, or without one the `///`
+  above its named type.
 - `--help` is a question about argv, not a value in the record: ask it with
   `wantsHelp(argv)` before parsing.
 
