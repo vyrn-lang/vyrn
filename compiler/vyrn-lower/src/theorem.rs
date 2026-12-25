@@ -296,6 +296,22 @@ fn preorder<'t>(
     }
 }
 
+/// Calls `f` with each name `steps` bind: an `intro`'s and an arm's.
+fn binds(steps: &[ast::TacticAt], f: &mut dyn FnMut(&str)) {
+    for s in steps {
+        match &s.tactic {
+            ast::Tactic::Intro(names) => names.iter().for_each(|n| f(n)),
+            ast::Tactic::Induction(_, arms) | ast::Tactic::Cases(_, arms) => {
+                for a in arms {
+                    a.names.iter().for_each(|n| f(n));
+                    binds(&a.tactics, f);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 type Res<T> = Result<T, String>;
 
 /// Why a theorem is not proved: its statement or a function it reads has no
@@ -387,6 +403,9 @@ struct Elab<'a> {
     dicts: vyrn_prove::Dicts,
     /// The type parameters of the theorem being proved.
     bounded: Vec<String>,
+    /// The names it or a tactic of it binds that a theorem or a function
+    /// also has: where one is in scope, a tactic names it.
+    shadows: Vec<String>,
     /// Each impl [`Elab::provide`] read, by its address.
     provided: Vec<*const ast::ImplBlock>,
     /// How many of `types` there were when `dicts` last read [`LAWS`].
@@ -515,6 +534,7 @@ impl<'a> Elab<'a> {
             met: Default::default(),
             dicts: vyrn_prove::Dicts::default(),
             bounded: Vec::new(),
+            shadows: Vec::new(),
             provided: Vec::new(),
             counted: 0,
             me: None,
@@ -944,10 +964,19 @@ impl<'a> Elab<'a> {
             &mut self.within,
             t.given_by.as_ref().unwrap_or(&t.module).clone(),
         );
+        let mut shadows = Vec::new();
+        let mut bind = |n: &str| {
+            if self.in_scope(n).is_some() || self.function(n).is_some() {
+                shadows.push(n.to_string());
+            }
+        };
+        t.params.iter().for_each(|p| bind(p.name.as_str()));
+        binds(&t.tactics, &mut bind);
+        let shadowed = std::mem::replace(&mut self.shadows, shadows);
         let steps: Res<Vec<_>> = (t.tactics.iter())
             .map(|step| self.tactic(&step.tactic, &scope))
             .collect();
-        (self.bounded, self.within) = (outer, cites);
+        (self.bounded, self.within, self.shadows) = (outer, cites, shadowed);
         script.extend(steps?);
         self.stated.clone_from(&t.type_bounds);
         let value = vyrn_prove::prove(&mut self.env, ty, &script, &self.dicts, trace)
@@ -1932,9 +1961,20 @@ impl<'a> Elab<'a> {
         of.1.iter().map(|p| self.ty(&p.ty, scope).ok()).collect()
     }
 
+    /// The constant `n`, or the hypothesis `name` where a tactic bound one.
+    fn constant(&self, name: &str, n: Name) -> vyrn_prove::Term {
+        match self.shadows.iter().any(|s| s == name) {
+            true => vyrn_prove::Term::Local(name.into(), n),
+            false => vyrn_prove::Term::Const(n),
+        }
+    }
+
     fn named_term(&mut self, name: &str) -> Res<vyrn_prove::Term> {
         if let Some(t) = self.cited(name) {
-            return t;
+            return Ok(match t? {
+                vyrn_prove::Term::Const(n) => self.constant(name, n),
+                t => t,
+            });
         }
         match self.function(name) {
             Some(f) => {
@@ -1948,7 +1988,7 @@ impl<'a> Elab<'a> {
                     .store
                     .head_const(c)
                     .expect("a function is a constant");
-                Ok(vyrn_prove::Term::Const(n))
+                Ok(self.constant(name, n))
             }
             None if self.with_variant(name).is_some() => Ok(match self.ctor(name) {
                 Ok((c, _)) => {

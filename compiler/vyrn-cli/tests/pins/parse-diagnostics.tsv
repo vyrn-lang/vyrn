@@ -442,6 +442,7 @@ compiler/vyrn-cli/tests/check/a_struct_literal_after_self_names_a_namespace.vyrn
 compiler/vyrn-cli/tests/check/a_tactic_names_its_own_modules_function_first.vyrn	0	cbf29ce484222325	20	17	540a328751cd8e9d
 compiler/vyrn-cli/tests/check/a_tactic_takes_a_theorem_with_its_arguments.vyrn	0	cbf29ce484222325	20	19	87052a858821232d
 compiler/vyrn-cli/tests/check/a_tactics_argument_of_another_type_is_refused.vyrn	0	cbf29ce484222325	20	19	9a3dd7c864b76d8c
+compiler/vyrn-cli/tests/check/a_tactics_own_name_shadows_a_theorem.vyrn	0	cbf29ce484222325	20	18	91a7f733e71404dc
 compiler/vyrn-cli/tests/check/a_task_in_module_state_is_refused.vyrn	0	cbf29ce484222325	20	19	876557483765d33b
 compiler/vyrn-cli/tests/check/a_test_word_before_no_string_is_no_declaration.vyrn	4	9b61c25026178c52	20	20	00f2e0260c5e82ef
 compiler/vyrn-cli/tests/check/a_theorem_cites_a_theorem_an_imported_impl_proves.vyrn	0	cbf29ce484222325	20	19	af06a1622fe99af3

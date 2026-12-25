@@ -226,6 +226,9 @@ pub enum Term {
     /// A hypothesis by name, else the constructor of that name of the type
     /// wanted, else this one.
     Variant(String, Name),
+    /// A hypothesis by name, else this constant: a tactic's own name shadows a
+    /// theorem or a function of the same one.
+    Local(String, Name),
     /// A term applied to the arguments it states. What comes before them, its
     /// types and what their bounds give, the arguments tell.
     App(Box<Term>, Vec<Term>),
@@ -968,7 +971,7 @@ impl Prover<'_> {
                 let e = self.s.store().apps(*f, &xs);
                 return Ok((self.beta(e), Vec::new()));
             }
-            Term::Name(n) | Term::Hyp(n, _) | Term::Variant(n, _) => n,
+            Term::Name(n) | Term::Hyp(n, _) | Term::Variant(n, _) | Term::Local(n, _) => n,
             Term::Const(n) => return self.constant(g, *n),
             Term::App(..) => {
                 return match self.applied(g, t, None)? {
@@ -982,6 +985,9 @@ impl Prover<'_> {
         }
         if let Term::Hyp(_, why) = t {
             return Err(self.fail(g, why));
+        }
+        if let Term::Local(_, n) = t {
+            return self.constant(g, *n);
         }
         let n = match t {
             Term::Variant(_, n) => *n,

@@ -24,6 +24,7 @@ compiler/vyrn-cli/tests/check/a_strings_eq_and_hash_are_lawful.vyrn	exported	2	3
 compiler/vyrn-cli/tests/check/a_tactic_names_its_own_modules_function_first.vyrn	exported	1	5	13
 compiler/vyrn-cli/tests/check/a_tactic_takes_a_theorem_with_its_arguments.vyrn	exported	16	190	223
 compiler/vyrn-cli/tests/check/a_tactics_argument_of_another_type_is_refused.vyrn	refused	-	-	-
+compiler/vyrn-cli/tests/check/a_tactics_own_name_shadows_a_theorem.vyrn	exported	5	11	18
 compiler/vyrn-cli/tests/check/a_theorem_cites_a_theorem_an_imported_impl_proves.vyrn	exported	2	13	23
 compiler/vyrn-cli/tests/check/a_theorem_is_cited_by_the_name_its_import_binds.vyrn	exported	4	114	138
 compiler/vyrn-cli/tests/check/a_theorem_is_cited_by_the_name_its_import_binds_lib.vyrn	exported	3	107	131
