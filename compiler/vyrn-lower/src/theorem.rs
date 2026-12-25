@@ -370,10 +370,8 @@ impl From<String> for Fail {
 /// `Add`'s `add`, and `<` is `Ord`'s `less`, whose equation a claim reads
 /// ([`order`]). The elaborator and the printer read this one table.
 fn op_member(op: BinOp) -> Option<(&'static str, &'static str)> {
-    match vyrn_frontend::prelude::operator_role(op)? {
-        (r, false, false) if r.arithmetic() || r == Role::Ord => Some((r.name(), r.member(0))),
-        _ => None,
-    }
+    let o = vyrn_frontend::prelude::operator(ast::Sign::Bin(op))?;
+    (!o.swap && !o.negate && o.protocol != Role::Eq.name()).then_some((o.protocol, o.member))
 }
 
 /// The logic's constant for a connective of propositions; `""` for `==>`,
@@ -392,10 +390,8 @@ fn connective(op: BinOp) -> Option<&'static str> {
 /// the operands swapped, and what it answers. `x <= y` is `y.less(x) ==
 /// false`. The elaborator and the printer read this one table.
 fn order(op: BinOp) -> Option<(bool, bool)> {
-    match vyrn_frontend::prelude::operator_role(op)? {
-        (Role::Ord, swap, negated) => Some((swap, !negated)),
-        _ => None,
-    }
+    let o = vyrn_frontend::prelude::operator(ast::Sign::Bin(op))?;
+    (o.protocol == Role::Ord.name()).then_some((o.swap, !o.negate))
 }
 
 /// The connectives [`connective`] answers.
@@ -629,7 +625,8 @@ impl<'a> Elab<'a> {
     }
 
     /// The protocols the type parameter `tp`'s bounds grant, each after the
-    /// ones it requires.
+    /// ones it requires. A bound that fixes an associated type grants none: a
+    /// law reads each one as the type itself ([`Scope::of`]).
     fn granting(&self, bounds: &ast::Bounds, tp: &str) -> Vec<&'a ast::ProtocolDecl> {
         fn go<'a>(e: &Elab<'a>, name: &str, out: &mut Vec<&'a ast::ProtocolDecl>, fuel: usize) {
             let program = e.program;
@@ -646,8 +643,14 @@ impl<'a> Elab<'a> {
             out.push(p);
         }
         let mut out = Vec::new();
-        for b in bounds.get(tp).into_iter().flatten() {
-            go(self, b, &mut out, self.program.protocols.len() + 64);
+        let bounds = bounds.get(tp).into_iter().flatten();
+        for b in bounds.filter(|b| b.fixes.is_empty()) {
+            go(
+                self,
+                &b.protocol,
+                &mut out,
+                self.program.protocols.len() + 64,
+            );
         }
         out
     }
@@ -846,7 +849,7 @@ impl<'a> Elab<'a> {
             let path = self.protocol_path(p);
             if path.strip_prefix(arith).is_some_and(|n| n.starts_with('.')) {
                 let mut bounds = ast::Bounds::default();
-                bounds.insert("T".to_string(), vec![p.name.clone()]);
+                bounds.insert("T".to_string(), vec![ast::Bounded::plain(p.name.as_str())]);
                 let ps = self.granting(&bounds, "T");
                 self.provide(&ps);
             }
@@ -1434,7 +1437,12 @@ impl<'a> Elab<'a> {
                 .map(|(n, _, ty)| match self.stated.get(n).map(|bs| &bs[..]) {
                     None | Some([]) => format!("{n}: {}", self.spelled(*ty, &names)),
                     Some(bs) => {
-                        let written = |b: &String| self.program.spellings.written(b).to_string();
+                        let written = |b: &ast::Bounded| {
+                            let protocol = self.program.spellings.written(&b.protocol);
+                            let fixes = b.fixes.clone();
+                            let protocol = protocol.to_string();
+                            ast::Bounded { protocol, fixes }.to_string()
+                        };
                         let bs: Vec<String> = bs.iter().map(written).collect();
                         format!("{n}: {}", bs.join(" + "))
                     }
@@ -3311,9 +3319,8 @@ impl<'a> Elab<'a> {
                     }
                     // An operator is its member, whose operands it may swap.
                     Expr::Binary { op, .. }
-                        if vyrn_frontend::prelude::operator_role(*op).is_some_and(|(r, ..)| {
-                            f.name.ends_with(&format!("${}", r.member(0)))
-                        }) =>
+                        if vyrn_frontend::prelude::operator(ast::Sign::Bin(*op))
+                            .is_some_and(|o| f.name.ends_with(&format!("${}", o.member))) =>
                     {
                         changed.fill(true);
                     }

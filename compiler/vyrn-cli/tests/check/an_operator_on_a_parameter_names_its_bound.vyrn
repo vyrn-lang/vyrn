@@ -1,0 +1,23 @@
+fn add<T>(a: T, b: T) -> T {
+    return a + b
+}
+
+fn rest<T: Num>(a: T, b: T) -> T {
+    return a % b
+}
+
+fn mask<T: Num>(a: T, b: T) -> T {
+    return a & b
+}
+
+fn less<T: Eq>(a: T, b: T) -> Bool {
+    return a <= b
+}
+
+fn flip<T>(a: T) -> T {
+    return -a
+}
+
+fn main() -> Int64 {
+    return 0
+}

@@ -97,7 +97,7 @@ gen fn connectDispatchFn(f: FnCode) -> Code {
             Some(_) => vyrn"""
                 fn \{handler}(body: String) -> Response {
                     return match fromJson<\{req}>(body) {
-                        Valid(input) => Response { status: 200, contentType: "application/json", body: toJson(\{call}(input)), vary: "", headers: [:] },
+                        Valid(input) => Response.text(200, "application/json", toJson(\{call}(input))),
                         Invalid(issues) => connectFail400(issues),
                     }
                 }
@@ -112,7 +112,7 @@ gen fn connectDispatchFn(f: FnCode) -> Code {
                 }
                 fn \{run}(input: \{req}) -> Response {
                     \{call}(input)
-                    return Response { status: 200, contentType: "application/json", body: "{}", vary: "", headers: [:] }
+                    return Response.text(200, "application/json", "{}")
                 }
 
                 """,
@@ -121,14 +121,14 @@ gen fn connectDispatchFn(f: FnCode) -> Code {
     return match f.ret {
         Some(_) => vyrn"""
             fn \{handler}(body: String) -> Response {
-                return Response { status: 200, contentType: "application/json", body: toJson(\{call}()), vary: "", headers: [:] }
+                return Response.text(200, "application/json", toJson(\{call}()))
             }
 
             """,
         None => vyrn"""
             fn \{handler}(body: String) -> Response {
                 \{call}()
-                return Response { status: 200, contentType: "application/json", body: "{}", vary: "", headers: [:] }
+                return Response.text(200, "application/json", "{}")
             }
 
             """,
@@ -145,9 +145,9 @@ gen fn connectRouterFn(m: ModuleCode, service: String) -> Code {
         body = body + vyrn"""
             if req.path == \{prefix + f.info.name} {
                 if req.method != "POST" {
-                    return Some(Response { status: 405, contentType: "text/plain", body: "method not allowed", vary: "", headers: [:] })
+                    return Some(Response.text(405, "text/plain", "method not allowed"))
                 }
-                return Some(\{dispatch}(req.body))
+                return Some(\{dispatch}(req.bodyText() ?? ""))
             }
 
             """
@@ -183,12 +183,13 @@ gen fn connectServerModule(m: ModuleCode, contract: String) -> Code {
         """
     out = out + importBlock(m.iface, contract, procImports(m.iface, false)) + vyrn"""
 
+        import { Request, Response } from "std/message"
         type ConnectError = { code: String, message: String, details: Array<Issue> }
         fn connectFail400(issues: Array<Issue>) -> Response {
-            return Response { status: 400, contentType: "application/json", body: toJson(ConnectError { code: "invalid_argument", message: "request validation failed", details: issues.copy() }), vary: "", headers: [:] }
+            return Response.text(400, "application/json", toJson(ConnectError { code: "invalid_argument", message: "request validation failed", details: issues.copy() }))
         }
         fn connectCodeErr(status: Int64, code: String) -> Response {
-            return Response { status: status, contentType: "application/json", body: "{\\\"code\\\":\\\"" + code + "\\\"}", vary: "", headers: [:] }
+            return Response.text(status, "application/json", "{\\\"code\\\":\\\"" + code + "\\\"}")
         }
 
         """

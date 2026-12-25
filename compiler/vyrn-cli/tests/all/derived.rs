@@ -123,13 +123,13 @@ import { rpcHandle } from rpc(\"./server/api\")
 
 fn show(r: Option<Response>) {
     match r {
-        Some(res) => print(\"\\{res.status} \\{res.body}\"),
+        Some(res) => print(\"\\{res.status} \\{res.bodyText() ?? \"\"}\"),
         None => print(\"not ours\"),
     }
 }
 
 fn hit(method: String, path: String, body: String) {
-    show(rpcHandle(Request { method: method.copy(), path: path.copy(), headers: [:], body: body.copy() }))
+    show(rpcHandle(Request { method: method.copy(), path: path.copy(), headers: [:], body: bytes(body) }))
 }
 
 fn main() -> Int64 {
@@ -143,7 +143,8 @@ fn main() -> Int64 {
     hit(\"GET\", \"/elsewhere\", \"\")
     return 0
 }
-import { print } from \"std/io\"\n";
+import { print } from \"std/io\"\n\
+        import { Request, Response } from \"std/message\"\n";
 
 #[test]
 fn every_export_is_mounted_at_its_derived_path() {
@@ -263,6 +264,45 @@ fn routes_shows_the_hand_written_projection_beside_the_derived_surface() {
     // The `surface(\"/_\", rpcHandle)` in the same `mount` call is not a thirteenth row:
     // the symbol map already lists that subsystem one row at a time.
     assert!(!text.contains("/_ "), "{text}");
+}
+
+/// `vyrn routes` runs a generator that reads an element through a projection.
+/// The command's own load compiles nothing, and the generator is compiled.
+#[test]
+fn routes_runs_a_generator_that_reads_through_a_projection() {
+    let dir = scratch("projection");
+    write(
+        &dir,
+        "row.vyrn",
+        r#"type Row = { items: Array<Int64>, start: Int64 }
+
+impl Index for Row {
+    fn at(read self, i: Int64) -> read Int64 {
+        return self.items[self.start + i]
+    }
+}
+
+/// One function that answers an element a projection reads.
+export gen fn held() -> Code {
+    let row = Row { items: [3, 5, 7], start: 1 }
+    let n = row[1]
+    return vyrn"export fn seven() -> Int64 { return \{n} }"
+}
+"#,
+    );
+    write(
+        &dir,
+        "main.vyrn",
+        "import { seven } from held()\nimport { held } from \"./row\"\n\n\
+         fn main() -> Int64 {\n    return seven()\n}\n",
+    );
+    let out = vyrn()
+        .args(["routes", "main.vyrn"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "stderr: {err}");
 }
 
 /// A page row and an rpc row, as `--json` prints them. Both come from the symbol

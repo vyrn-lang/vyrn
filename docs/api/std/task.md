@@ -61,6 +61,25 @@ cancel, keep or hand on `t`, and returns. Any other wait the caller reaches
 after that ends it there. If `t` is cancelled, the caller is cancelled
 where it waits.
 
+## settled
+
+```vyrn
+fn settled<T>(t: consume Task<T>) -> Option<T>
+```
+
+Waits for `t` to end: its result, or `None` when it was cancelled or a trap
+ended it. A trap ends one task alone only where the program serves
+(`std/serve`) or a page calls it; elsewhere it ends the program.
+
+## runningTask
+
+```vyrn
+fn runningTask() -> Int64
+```
+
+The number of the running task, from 1 in start order, 0 outside every
+task.
+
 ## cancel
 
 ```vyrn

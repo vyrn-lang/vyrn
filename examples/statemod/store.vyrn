@@ -7,9 +7,12 @@
 /// initializer legally observing an already-initialized imported module.
 import { mark } from "./trace"
 
+/// What the store counts. Its field is private, so this module alone builds one.
+type Count = { n: Int64 }
+
 /// The single shared instance: one per process, shared across every module in
 /// the import diamond (left, right, and the root all reach this one `count`).
-let mut count: Int64 = 0
+let mut count: Count = Count { n: 0 }
 
 /// Init-order marker: runs when `store` initializes (after `trace`, before the
 /// modules that import `store`).
@@ -17,12 +20,12 @@ let storeInit: Int64 = mark("init store")
 
 /// Read the shared count.
 export fn currentCount() -> Int64 {
-    return count
+    return count.n
 }
 
 /// Mutate the shared count. Reaching this from a `handle` is what the
 /// isolation analyses key on — module-agnostic, so it gates the same whether
 /// the state lives in the root or here.
 export fn bump() {
-    count = count + 1
+    count.n = count.n + 1
 }

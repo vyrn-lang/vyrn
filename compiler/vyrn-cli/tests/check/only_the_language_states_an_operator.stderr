@@ -1,0 +1,1 @@
+only_the_language_states_an_operator.vyrn:1:0: `Joined` cannot state an `operator`: the language's protocols state each of them, and a type implements theirs

@@ -117,10 +117,10 @@ impl Effect {
     }
 
     /// The set an atom of this effect contributes: the effect itself, and
-    /// `waits` for `net`, because a request is a host wait.
+    /// `waits` for `net` and `serve`, whose operations are host waits.
     pub fn set(self) -> Effects {
         match self {
-            Effect::Net => Effects::of(Effect::Net).with(Effect::Waits),
+            Effect::Net | Effect::Serve => Effects::of(self).with(Effect::Waits),
             e => Effects::of(e),
         }
     }
@@ -296,6 +296,7 @@ fn refusal(e: Option<Effect>, name: &str) -> String {
         Some(Effect::Random) => "reads entropy".to_string(),
         Some(Effect::Waits) => "waits".to_string(),
         Some(Effect::Net) => "makes an outbound request".to_string(),
+        Some(Effect::Serve) => "listens for connections".to_string(),
         Some(Effect::Extern) => format!("calls the extern `{name}`"),
         // Name the word the source wrote: `@info` is the sugar's internal spelling of
         // `log.info(..)`, and no source can lex it.

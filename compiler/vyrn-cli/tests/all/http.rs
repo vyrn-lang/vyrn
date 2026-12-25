@@ -168,13 +168,13 @@ import * as api from \"./notes.http\"
 import * as stream from \"std/stream\"
 
 fn under(req: Request) -> Option<Response> {
-    return if req.path.startsWith(\"/_/\") { Some(Response { status: 200, contentType: \"text/plain\", body: \"surface\", vary: \"\", headers: [:] }) } else { None }
+    return if req.path.startsWith(\"/_/\") { Some(Response.text(200, \"text/plain\", \"surface\")) } else { None }
 }
 
 fn hit(method: String, path: String) -> String {
     let groups: Array<Array<Route>> = [[surface(\"/_\", under)], api.routes()]
-    return match mount(Request { method: method.copy(), path: path.copy(), headers: [:], body: \"\" }, groups, [], []) {
-        Some(r) => \"\\{r.status} \\{r.body}\",
+    return match mount(Request { method: method.copy(), path: path.copy(), headers: [:], body: [] }, groups, [], []) {
+        Some(r) => \"\\{r.status} \\{r.bodyText() ?? \"\"}\",
         None => \"none\",
     }
 }
@@ -186,7 +186,8 @@ fn main() -> Int64 {
     print(hit(\"GET\", \"/elsewhere\"))
     return 0
 }
-import { print } from \"std/io\"\n";
+import { print } from \"std/io\"\n\
+        import { Request, Response } from \"std/message\"\n";
 
 #[test]
 fn mount_resolves_groups_in_order_and_the_first_match_wins() {
@@ -264,7 +265,7 @@ fn the_base_path_comes_from_the_stem_and_the_codec_is_the_rpc_one() {
     // Decode and encode are the RPC surface's, verbatim: one codec, one 422.
     assert!(src.contains("fromJson<IdReq>(httpInput"), "{src}");
     assert!(
-        src.contains("Invalid(issues) => Some(Response { status: 422, contentType: \"application/json\", body: toJson(HttpIssues { issues: issues })"),
+        src.contains("Invalid(issues) => Some(Response.text(422, \"application/json\", toJson(HttpIssues { issues: issues })))"),
         "{src}"
     );
 }
@@ -359,21 +360,18 @@ import { mount, Route } from \"std/http\"
 import * as api from \"./notes.http\"
 
 fn hit(method: String, path: String, body: String, headers: Map<String, String>) -> Response {
-    return match mount(Request { method: method.copy(), path: path.copy(), headers: headers.copy(), body: body.copy() }, [api.routes()], [], []) {
+    return match mount(Request { method: method.copy(), path: path.copy(), headers: headers.copy(), body: bytes(body) }, [api.routes()], [], []) {
         Some(r) => r,
-        None => Response { status: 0, contentType: \"\", body: \"\", vary: \"\", headers: [:] },
+        None => Response.text(0, \"\", \"\"),
     }
 }
 
 fn hdr(r: Response, name: String) -> String {
-    return match r.headers[name] {
-        Some(v) => v.copy(),
-        None => \"\",
-    }
+    return r.header(name) ?? \"\"
 }
 
 fn show(label: String, r: Response) {
-    print(\"\\{label} | \\{r.status} | \\{r.contentType} | \\{hdr(r, \"ETag\")} | \\{hdr(r, \"Cache-Control\")} | \\{hdr(r, \"Last-Modified\")} | \\{hdr(r, \"Location\")} | \\{r.body}\")
+    print(\"\\{label} | \\{r.status} | \\{r.contentType} | \\{hdr(r, \"ETag\")} | \\{hdr(r, \"Cache-Control\")} | \\{hdr(r, \"Last-Modified\")} | \\{hdr(r, \"Location\")} | \\{r.bodyText() ?? \"\"}\")
 }
 
 fn main() -> Int64 {
@@ -390,7 +388,8 @@ fn main() -> Int64 {
     show(\"created\", hit(\"POST\", \"/notes\", \"{\\\"id\\\":5}\", [:]))
     return 0
 }
-import { print } from \"std/io\"\n";
+import { print } from \"std/io\"\n\
+        import { Request, Response } from \"std/message\"\n";
 
 /// The full cache and validator chain over one fallible, timestamped procedure.
 fn m2_project(tag: &str) -> PathBuf {
@@ -519,8 +518,9 @@ fn the_derived_line_carries_the_policy() {
          fn all(req: Request) -> Option<Response> {\n    return None\n}\n\
          \n\
          fn main() -> Int64 {\n    \
-         let r = mount(Request { method: \"GET\", path: \"/x\", headers: [:], body: \"\" }, [[surface(\"/\", all)], api.routes()], [], [])\n    \
-         return 0\n}\n",
+         let r = mount(Request { method: \"GET\", path: \"/x\", headers: [:], body: [] }, [[surface(\"/\", all)], api.routes()], [], [])\n    \
+         return 0\n}\n\
+        import { Request, Response } from \"std/message\"\n",
     );
     let (ok, out) = run(&dir, "root.vyrn");
     assert!(!ok, "the shadowed route must trap:\n{out}");
@@ -596,16 +596,13 @@ export fn routes() -> Array<Route> {
 import * as api from "./tags.http"
 
 fn hdr(r: Response, k: String) -> String {
-    return match r.headers[k] {
-        Some(v) => v.copy(),
-        None => "",
-    }
+    return r.header(k) ?? ""
 }
 
 fn hit(label: String, method: String, path: String, body: String) {
     let groups: Array<Array<Route>> = [api.routes()]
-    let line = match mount(Request { method: method.copy(), path: path.copy(), headers: [:], body: body.copy() }, groups, [], []) {
-        Some(r) => "\{r.status}|\{r.body}|\{hdr(r, "Location")}",
+    let line = match mount(Request { method: method.copy(), path: path.copy(), headers: [:], body: bytes(body) }, groups, [], []) {
+        Some(r) => "\{r.status}|\{r.bodyText() ?? ""}|\{hdr(r, "Location")}",
         None => "none",
     }
     print("\{label}|\{line}")
@@ -633,6 +630,7 @@ fn main() -> Int64 {
     return 0
 }
 import { print } from "std/io"
+import { Request, Response } from "std/message"
 "#,
     );
     let (ok, out) = run(&dir, "root.vyrn");
@@ -681,10 +679,11 @@ import { print } from "std/io"
 // seed, and `event` writes the frame SSE specifies.
 
 /// A root that mounts one buffered group and one stream, and prints what a request
-/// resolves to. `vyrn run` cannot pull a stream (`serveStream` is a serving-host call),
+/// resolves to. No server runs, so no stream is pulled (`serveStream` needs a request),
 /// but it shows which shape answered and with what prologue.
 const LIVE_ROOT: &str = "\
-import { mount, surface, event, sse, ws, Frames, Live, Route, Socket, Wire } from \"std/http\"
+import { mount, surface, event, Frames, Live, Route, Socket, Wire } from \"std/http\"
+import { sse, ws } from \"std/live\"
 import * as api from \"./notes.http\"
 import * as stream from \"std/stream\"
 
@@ -714,9 +713,9 @@ fn sockets() -> Array<Socket> {
 }
 
 fn hit(path: String, lastId: String) -> String {
-    let req = Request { method: \"GET\", path: path.copy(), headers: [\"last-event-id\": lastId.copy()], body: \"\" }
+    let req = Request { method: \"GET\", path: path.copy(), headers: [\"last-event-id\": lastId.copy()], body: [] }
     return match mount(req, [[surface(\"/_\", under)], api.routes()], feeds(), sockets()) {
-        Some(r) => \"\\{r.status} \\{r.contentType} [\\{r.body}]\",
+        Some(r) => \"\\{r.status} \\{r.contentType} [\\{r.bodyText() ?? \"\"}]\",
         None => \"none\",
     }
 }
@@ -728,7 +727,8 @@ fn main() -> Int64 {
     print(hit(\"/notes\", \"\"))
     return 0
 }
-import { print } from \"std/io\"\n";
+import { print } from \"std/io\"\n\
+        import { Request, Response } from \"std/message\"\n";
 
 #[test]
 fn a_stream_carries_its_own_vocabulary_and_never_policys() {

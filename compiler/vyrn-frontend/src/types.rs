@@ -291,6 +291,26 @@ impl Impls {
         })
     }
 
+    /// The impl of `protocol` whose `method` takes `recv` alone, that member,
+    /// and its result, as [`Impls::taking`] answers them for two operands.
+    pub fn unary<'s>(
+        &'s self,
+        protocol: &'s str,
+        method: &str,
+        recv: &Type,
+        decls: &dyn Decls,
+    ) -> Option<(&'s ImplBlock, &'s Function, Type)> {
+        if !self.any_of(protocol) {
+            return None;
+        }
+        let of = |recv: &Type| {
+            let i = self.get(protocol, &type_key(recv)?)?;
+            let f = i.methods.iter().find(|m| m.name == method)?;
+            Some((i, f, under_head(i, recv, &f.ret)))
+        };
+        of(recv).or_else(|| of(&resolved(recv, decls)))
+    }
+
     /// The one impl whose member `name` a call on `recv` runs, of `protocol`
     /// where the call names one or a bound picks it. Several impls of one
     /// protocol differ by the operand they take, so `operand` is asked only

@@ -1,0 +1,39 @@
+/// A map read by a key made for it (`m[k.toAsciiLower()]`), matched where an
+/// arm leaves the function: the key's text is freed on every path.
+import { print } from "std/io"
+
+type Lines = { lines: Map<String, String> }
+
+fn copied(m: Lines, name: String) -> Option<String> {
+    return match m.lines[name.toAsciiLower()] {
+        Some(v) => Some(v.copy()),
+        None => None,
+    }
+}
+
+fn left(m: Lines, name: String) -> String {
+    match m.lines[name.toAsciiLower()] {
+        Some(v) => {
+            return v.copy()
+        },
+        None => {
+            return "none"
+        },
+    }
+}
+
+fn length(m: Lines, name: String) -> Int64 {
+    if let Some(v) = m.lines[name.toAsciiLower()] {
+        return v.byteLength
+    }
+    return 0
+}
+
+fn main() -> Int64 {
+    let m = Lines { lines: ["accept": "text/html"] }
+    print(copied(m, "Accept") ?? "none")
+    print(left(m, "ACCEPT"))
+    print(left(m, "Host"))
+    print(length(m, "accept"))
+    return 0
+}

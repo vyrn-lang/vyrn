@@ -50,7 +50,8 @@ wrote with the module's `__vyrn_malloc`, which the module owns. A cancelled
 request is aborted. The embedded wasmtime and the native host speak HTTP/1.1
 over sockets, one request per connection, each on a thread of its own; a native
 binary links that client (`wasi_net.c`) only when its module imports
-`vyrn_wait.fetch`. Both speak `https://` through rustls with the `ring`
+`vyrn_wait.fetch`, and the server's sockets (`wasi_serve.c`) only when it
+imports `vyrn_wait.serve`. Both speak `https://` through rustls with the `ring`
 provider and trust the Mozilla roots of `webpki-root-certs` alone: the embedded
 wasmtime through the crate, a native binary through rustls-ffi's static
 library, which `vyrn` carries. On Windows that binary links the static C
@@ -286,10 +287,27 @@ Runs the root file's `bench "name" { ... }` blocks in declaration order.
 
 ### `vyrn serve [file] [--port N] [--workers N]`
 
-An HTTP/1.1 host on `std::net` that calls the file's
-`fn handle(req: Request) -> Response`. The default port is 8080. `Request` and
-`Response` are prelude records, so `handle` is an ordinary function that tests
-and `main` can call.
+Serves the file's `fn handle(req: Request) -> Response` over HTTP/1.1 on
+`127.0.0.1`. The default port is 8080, and `--port 0` takes a free one. The
+line `listening on http://127.0.0.1:8080` on stderr names it. `Request` and
+`Response` are records of `std/message`, so `handle` is an ordinary function that
+tests and `main` can call. A body crosses as bytes both ways.
+
+The server is `std/serve`, which runs in the program: it reads the requests,
+calls `handle` and writes the answers, and the host only moves bytes on
+sockets. So these answer alike:
+
+- `vyrn serve app.vyrn`, and `vyrn dev`.
+- A file with a `handle` and no `main`: `vyrn run app.vyrn --port 8080` serves
+  it, and `vyrn build app.vyrn -o app` makes a native server, run as
+  `./app --port 8080 --host 0.0.0.0`.
+- A `main` that ends with `return await serve(handle, Listen { host, port })`
+  or `return await serveArgs(handle)`, which reads `--port` and `--host`
+  (`std/serve`).
+
+On a loopback address the server refuses a request whose `Host` or `Origin`
+names another site (403), so no page elsewhere reaches a server on this
+machine. On any other address it answers every `Host`.
 
 Without `--workers`, one instance answers every request, so module state
 needs no locking. A `handle` that does not wait runs each request to its end
@@ -298,7 +316,8 @@ that instance: the request parks at its first `await`, the next request,
 due timer or arrived reply to a `fetch` runs, and each response goes to its own
 connection when its task ends. So module state may change at an `await` between requests: a request
 that read a global before it waited may find another request's write after
-it. A stream answer is written to its end before anything else runs.
+it. A stream answer waits for each write, so other requests run between two
+frames.
 
 A trap inside `handle` is logged and answered with a 500 for its own request,
 and the requests its task sent are aborted; the requests parked beside it run
@@ -306,7 +325,7 @@ on, on the same instance. The call stack and
 region nesting return to their state before the call that trapped. Module
 state keeps what the handler wrote, and heap blocks it held leak.
 
-`--workers N` runs `handle` on N threads, each with its own instance, which
+`--workers N`, of `vyrn serve` and `vyrn dev` alone, runs `handle` on N threads, each with its own instance, which
 interleaves its own waiting requests as the one instance does; an idle worker
 takes the next connection. Startup refuses it, naming the call path, if `handle` reaches module
 state transitively, through a call or a function value. Printing and file I/O do not block workers; each output

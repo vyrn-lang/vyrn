@@ -128,9 +128,6 @@ pub const NO_STREAM: &str = "no stream in this box";
 /// A `fn` value whose tag names no lowered body: unreachable, and it says so
 /// rather than run one.
 pub const BAD_FN_VALUE: &str = "internal: invalid function value";
-/// `serveStream` in a compiled build.
-pub const SERVE_STREAM: &str =
-    "serveStream: a compiled build has no accept loop \u{2014} a live route needs `vyrn serve`";
 
 /// `array index {i} out of bounds`, as the two halves around the index. The
 /// pair is the primitive: the direct wasm backend concatenates

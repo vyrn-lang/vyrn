@@ -1,0 +1,149 @@
+/// Cookies: the ones a request sends, and the `Set-Cookie` line of a response.
+///
+/// ```vyrn
+/// import { Request, Response } from "std/message"
+/// import { cookie, cookies } from "std/cookies"
+///
+/// fn handle(req: Request) -> Response {
+///     let sent = cookies(req)
+///     if let Some(session) = sent["session"] {
+///         return Response.text(200, "text/plain", "hello again, \{session}")
+///     }
+///     let fresh = cookie("session", "a1b2").lasting(3600)
+///     return Response.text(200, "text/plain", "hello").with("Set-Cookie", fresh.line())
+/// }
+/// ```
+
+import { HeaderName, HeaderValue, Request } from "std/message"
+import { assertEq } from "std/assert"
+
+/// A cookie's value as RFC 6265 allows it: no control character, space, quote,
+/// comma, semicolon, backslash or byte past ASCII. `std/codecs`' `urlEncode`
+/// makes one of any text.
+export type CookieValue = String where isCookieValue(value)
+
+/// The `Path` or `Domain` of a cookie: text no `;` or line end cuts short.
+export type CookieScope = String where isCookieScope(value)
+
+fn isCookieValue(s: String) -> Bool {
+    for c in bytes(s) {
+        if c <= 32 || c >= 127 || c == 34 || c == 44 || c == 59 || c == 92 {
+            return false
+        }
+    }
+    return true
+}
+
+fn isCookieScope(s: String) -> Bool {
+    for c in bytes(s) {
+        if c < 32 || c == 127 || c == 59 {
+            return false
+        }
+    }
+    return true
+}
+
+/// Which requests from another site send a cookie: none, a followed link
+/// alone, or all of them. A browser takes the last only where the cookie is
+/// `Secure`, so its line always says so.
+export type SameSite = enum { SameSiteOnly, LinksToo, CrossSite }
+
+/// A cookie a response sets. An empty `domain` is the host that sets it alone,
+/// and a `maxAge` of `None` ends it with the browser's session.
+export type Cookie = {
+    export name: HeaderName,
+    export value: CookieValue,
+    export path: CookieScope,
+    export domain: CookieScope,
+    export maxAge: Option<Int64>,
+    export httpOnly: Bool,
+    export secure: Bool,
+    export sameSite: SameSite,
+}
+
+/// The cookie `name` for every path of this host, until the browser's session
+/// ends. No script reads it, only HTTPS and `localhost` carry it, and another
+/// site's request sends it where the user follows a link alone. Set a field
+/// for anything else.
+export fn cookie(name: HeaderName, value: CookieValue) -> Cookie {
+    return Cookie {
+        name: name.copy(),
+        value: value.copy(),
+        path: "/",
+        domain: "",
+        maxAge: None,
+        httpOnly: true,
+        secure: true,
+        sameSite: LinksToo,
+    }
+}
+
+impl Cookie {
+    /// This cookie, kept for `seconds`; 0 removes the one the browser holds.
+    fn lasting(consume self, seconds: Int64) -> Cookie {
+        let mut out = self
+        out.maxAge = Some(seconds)
+        return out
+    }
+
+    /// The value of the `Set-Cookie` header line that sets this cookie.
+    fn line(self) -> HeaderValue {
+        let mut out = "\{self.name}=\{self.value}"
+        if self.path != "" {
+            out = out + "; Path=\{self.path}"
+        }
+        if self.domain != "" {
+            out = out + "; Domain=\{self.domain}"
+        }
+        if let Some(seconds) = self.maxAge {
+            out = out + "; Max-Age=\{seconds}"
+        }
+        if self.httpOnly {
+            out = out + "; HttpOnly"
+        }
+        let site = match self.sameSite {
+            SameSiteOnly => "Strict",
+            LinksToo => "Lax",
+            CrossSite => "None",
+        }
+        if self.secure || site == "None" {
+            out = out + "; Secure"
+        }
+        return out + "; SameSite=" + site
+    }
+}
+
+/// The cookies `req` sends, each value as it was sent. Where a name repeats,
+/// the first one stands: a browser sends the cookie of the longest path first.
+export fn cookies(req: Request) -> Map<String, String> {
+    let mut out: Map<String, String> = [:]
+    let sent = req.header("cookie") ?? ""
+    for pair in sent.split(";") {
+        if let Some(at) = pair.indexOf("=") {
+            let name = pair.substring(0, at).trimAscii()
+            if name != "" && !out.has(name) {
+                out[name] = pair.substring(at + 1, pair.byteLength).trimAscii()
+            }
+        }
+    }
+    return out
+}
+
+test "a cookie is closed to scripts and other sites unless it says so" {
+    assertEq(cookie("sid", "a1").line(), "sid=a1; Path=/; HttpOnly; Secure; SameSite=Lax")
+    let mut open = cookie("theme", "dark").lasting(60)
+    open.httpOnly = false
+    open.secure = false
+    open.domain = CookieScope("example.com")
+    assertEq(open.line(), "theme=dark; Path=/; Domain=example.com; Max-Age=60; SameSite=Lax")
+    open.sameSite = CrossSite
+    assertEq(open.line(), "theme=dark; Path=/; Domain=example.com; Max-Age=60; Secure; SameSite=None")
+}
+
+test "the first cookie of a name stands" {
+    let req = Request { method: "GET", path: "/", headers: ["cookie": "a=1; b=x=y; a=2; c"], body: [] }
+    let sent = cookies(req)
+    assertEq(sent.length, 2)
+    assertEq(sent["a"] ?? "", "1")
+    assertEq(sent["b"] ?? "", "x=y")
+}

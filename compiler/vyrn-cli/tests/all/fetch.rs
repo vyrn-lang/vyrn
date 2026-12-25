@@ -157,11 +157,13 @@ fn program(dir: &std::path::Path, up: &Upstream) -> std::path::PathBuf {
 const PRINTED: &str = "201 text/plain vary=x-echo\n\
 connection: close\n\
 content-length: 40\n\
+vary: x-echo\n\
 x-one: 1\n\
 x-two: b, a\n\
 POST /echo?q=1 x-echo=seven body=payload\n\
 body: abcde\n\
 error: a bad response\n\
+1 bytes, not text\n\
 error: unreachable\n\
 error: a bad URL\n\
 slow: timed out\n";

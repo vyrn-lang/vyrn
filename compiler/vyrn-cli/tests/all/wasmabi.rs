@@ -137,7 +137,9 @@ const BOUNDARY: &str = r#"
 extern fn hostLog(msg: String) -> Unit
 extern fn hostPair(a: Int32, b: Int64) -> Int64
 extern fn hostNow() -> Float64
+extern fn hostSend(b: Array<UInt8>) -> Unit
 
+export extern fn flip(b: Array<UInt8>) -> Array<UInt8> { return b.copy() }
 export extern fn addI64(a: Int64, b: Int64) -> Int64 { return a + b }
 export extern fn greet(name: String) -> String { return "Hello, \{name}!" }
 export extern fn isBig(n: Int32) -> Bool { return n > 100 }
@@ -202,6 +204,14 @@ fn the_section_states_every_declared_signature_on_both_sides() {
         sig(row(&imports, "hostPair")),
         ("i64".into(), vec!["i32".to_string(), "i64".to_string()])
     );
+    assert_eq!(
+        sig(row(&exports, "flip")),
+        ("bytes".into(), vec!["bytes".to_string()])
+    );
+    assert_eq!(
+        sig(row(&imports, "hostSend")),
+        ("unit".into(), vec!["bytes".to_string()])
+    );
     assert_eq!(sig(row(&imports, "hostNow")), ("f64".into(), vec![]));
 
     let bare = tmp("bare");
@@ -225,9 +235,17 @@ extern fn hostPair(a: Int32, b: Int64) -> Int64
 
 export extern fn greet(name: String) -> String { return "Hello, \{name}!" }
 export extern fn wide(n: UInt32) -> UInt32 { return n }
+export extern fn doubled(b: Array<UInt8>) -> Array<UInt8> {
+    let mut out = b.copy()
+    out.append(b.copy())
+    return out
+}
+extern fn hostSend(b: Array<UInt8>) -> Unit
 
 fn main() -> Int64 {
     hostLog("from vyrn")
+    hostSend([0, 255])
+    hostSend([])
     let n = hostPair(7, 900)
     print("pair=\{n}")
     return 0
@@ -245,6 +263,7 @@ const r = await runVyrn(bytes, {
   onStderr: () => {},
   extern: {
     hostLog: (msg) => { seen.push(["hostLog", typeof msg, msg]); },
+    hostSend: (b) => { seen.push(["hostSend", b instanceof Uint8Array, [...b]]); },
     hostPair: (a, b) => { seen.push(["hostPair", typeof a, a, typeof b, String(b)]); return 42n; },
   },
 });
@@ -261,6 +280,9 @@ console.log(JSON.stringify(r.exports.wide(3000000000)));
 let refused = "no";
 try { r.exports.greet(42); } catch (e) { refused = e.message; }
 console.log(JSON.stringify(refused));
+
+// Bytes cross as a Uint8Array of its own, the empty array included.
+console.log(JSON.stringify([[0, 255], []].map((b) => [...r.exports.doubled(new Uint8Array(b))])));
 "#;
 
 #[test]
@@ -290,7 +312,8 @@ fn the_shim_reads_the_declaration_instead_of_the_instruction_shape() {
     // hostPair's (7, 900) as a string at address 7 of length 900.
     let seen = lines.next().unwrap_or_default();
     assert_eq!(
-        seen, r#"[["hostLog","string","from vyrn"],["hostPair","number",7,"bigint","900"]]"#,
+        seen,
+        r#"[["hostLog","string","from vyrn"],["hostSend",true,[0,255]],["hostSend",true,[]],["hostPair","number",7,"bigint","900"]]"#,
         "each import saw its declared arguments: {text}"
     );
 
@@ -308,6 +331,11 @@ fn the_shim_reads_the_declaration_instead_of_the_instruction_shape() {
     assert!(
         refused.contains("declared `String`"),
         "a number for a String parameter is refused: {text}"
+    );
+    assert_eq!(
+        lines.next().unwrap_or_default(),
+        "[[0,255,0,255],[]]",
+        "bytes cross both ways: {text}"
     );
 }
 

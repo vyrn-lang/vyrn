@@ -1,5 +1,6 @@
 /// GET /raw/[id] — the exact paste bytes as text/plain; respond owns the content
 /// type and status outright.
+import { Response } from "std/message"
 import { byId } from "../../api/pastes"
 import { IdReq, Paste } from "../../../shared/wire/paste"
 
@@ -13,9 +14,9 @@ export fn respond(p: Params) -> Response {
 }
 
 fn rawOk(p: Paste) -> Response {
-    return Response { status: 200, contentType: "text/plain; charset=utf-8", body: p.body.copy(), vary: "", headers: [:] }
+    return Response.text(200, "text/plain; charset=utf-8", p.body.copy())
 }
 
 fn rawMissing() -> Response {
-    return Response { status: 404, contentType: "text/plain; charset=utf-8", body: "not found", vary: "", headers: [:] }
+    return Response.text(404, "text/plain; charset=utf-8", "not found")
 }
