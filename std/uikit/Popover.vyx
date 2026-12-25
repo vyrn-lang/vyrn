@@ -8,21 +8,9 @@ props {
 }
 </script>
 <template>
-<div><button class="opener" type="button" :popovertarget="id">{{ label }}</button><div class="popover" popover="auto" role="dialog" :id="id" :aria-label="label"><slot/></div></div>
+<div><Button variant="outline" color="neutral" :popover="id">{{ label }}</Button><div class="popover" popover="auto" role="dialog" :id="id" :aria-label="label"><slot/></div></div>
 </template>
 <style>
-.opener {
-    min-height: 2.25rem;
-    padding: 0 0.875rem;
-    border: 1px solid var(--ui-control);
-    border-radius: var(--ui-radius);
-    background: var(--ui-page);
-    color: var(--ui-text);
-    font: inherit;
-    font-size: 0.875rem;
-    cursor: pointer;
-}
-.opener:focus-visible { outline: 2px solid var(--ui-text); outline-offset: 2px; }
 .popover {
     inset: auto;
     margin: 0.25rem 0;

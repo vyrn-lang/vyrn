@@ -434,9 +434,10 @@ export fn data() -> Query<Validation<Data>> { return query(fetch) }
 import { route } from pages("./pages")
 import * as client from pagesClient("./pages")
 import { print } from "std/io"
+import { Request } from "std/message"
 
 fn main() -> Int64 {
-    print(route(Request { method: "GET", path: "/", headers: [:], body: "" }).body)
+    print(route(Request { method: "GET", path: "/", headers: [:], body: [] }).bodyText() ?? "")
     return 0
 }
 "#,
@@ -2005,6 +2006,88 @@ fn a_tag_no_own_file_answers_calls_the_kit_and_brings_its_styles() {
     );
     assert!(out.contains(&html), "{out}");
     assert_eq!(out.matches("/* kit/Tone.vyx */").count(), 1, "{out}");
+}
+
+/// The script line that imports the folder `kit` of [`kit_project`] as `base`.
+const BASE: &str =
+    "import { components } from \"std/vyx\"\nimport * as base from components(\"../kit\")";
+
+#[test]
+fn a_component_wraps_one_of_its_own_name_from_an_imported_folder() {
+    let dir = kit_project("nswrap", "<Local/><Mark/>");
+    write(
+        &dir.join("c/Local.vyx"),
+        &format!("<script>\n{BASE}\n</script>\n<template><base.Tone tone=\"loud\" class=\"big\"><base.Local/></base.Tone></template>"),
+    );
+    write(
+        &dir.join("kit/Mark.vyx"),
+        "<script>\nstate { n: Int64 = 7 }\nfn up(state: modify State) { state.n = 8 }\n</script>\n<template><i @click=\"up(state)\">{{ state.n }}</i></template>",
+    );
+    let (ok, out) = run_app(&dir);
+    assert!(ok, "{out}");
+    let (_, tone) = out.split_once("<p data-tone=\"loud\"").expect("no call");
+    let (tone, after) = tone.split_once("</p>").expect("no end");
+    assert!(
+        tone.contains("class=\"big\"") && tone.ends_with(">7</i><b>kit</b>"),
+        "{out}"
+    );
+    assert!(after.contains(">7</i>"), "{out}");
+    assert_eq!(out.matches("color: red").count(), 2, "{out}");
+}
+
+#[test]
+fn a_tag_with_a_namespace_is_checked_in_the_file_that_writes_it() {
+    for (tag, call, says) in [
+        (
+            "nsnone",
+            "<base.Nope/>",
+            "`<base.Nope>` names no component \u{2014} `base` is a folder that holds `Nope.vyx`",
+        ),
+        (
+            "nsalias",
+            "<other.Tone/>",
+            "`<other.Tone>` names no component",
+        ),
+        (
+            "nsprop",
+            r#"<base.Tone ton="x"/>"#,
+            "`<base.Tone>` has no prop `ton`",
+        ),
+        (
+            "nslower",
+            "<base.tone/>",
+            "`<base.tone>` names no component",
+        ),
+        ("nsclose", "<base.Tone>a</base.Mark>", "base.Mark"),
+    ] {
+        let dir = kit_project(tag, "");
+        write(
+            &dir.join("c/Page.vyx"),
+            &format!("<script>\n{BASE}\n</script>\n<template>\n<main>{call}</main>\n</template>"),
+        );
+        let (ok, out) = run_app(&dir);
+        assert!(!ok, "{call} compiled:\n{out}");
+        assert!(
+            out.contains(says) && out.contains("c/Page.vyx:6:"),
+            "{call}: {out}"
+        );
+    }
+}
+
+/// The generator's arguments name no folder of std here, and std is readable to any.
+#[test]
+fn a_component_of_the_project_wraps_one_of_std() {
+    let (ok, out) = kit_page(
+        "nsstd",
+        "./kit",
+        "import { components } from \"std/vyx\"\nimport * as base from components(\"std/components\")",
+        r#"<base.Dialog id="d" label="Terms">x</base.Dialog>"#,
+    );
+    assert!(ok, "{out}");
+    assert!(
+        out.contains(r#"<dialog id="d" closedby="any" aria-labelledby="d-label""#),
+        "{out}"
+    );
 }
 
 #[test]

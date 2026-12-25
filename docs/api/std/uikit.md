@@ -19,6 +19,15 @@ type FieldKind = String where value =~ "text|email|password|search|tel|url|numbe
 
 The kinds of `<input>` that take typed text.
 
+## ButtonCommand
+
+```vyrn
+type ButtonCommand = String where value =~ "|show-modal|close|request-close|show-popover|hide-popover|toggle-popover|--[a-z0-9-]+"
+```
+
+What a `<Button>` tells the element its `target` names, "" for nothing: a command the
+browser runs, or `--name` for a script's own.
+
 ## hintId
 
 ```vyrn

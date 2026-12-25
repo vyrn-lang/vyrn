@@ -1153,10 +1153,11 @@ fn a_static_tree_lists_every_path() {
         &dir.join("app.vyrn"),
         "import { pagesStatic } from \"std/ui\"\n\
          import { print } from \"std/io\"\n\
+         import { Request } from \"std/message\"\n\
          import { pagePaths, route } from pagesStatic(\"./pages\")\n\
          fn main() -> Int64 {\n\
          for path in pagePaths() {\n\
-         print(path + \" \" + route(Request { method: \"GET\", path: path, headers: [:], body: \"\" }).status.toString())\n}\n\
+         print(path + \" \" + route(Request { method: \"GET\", path: path, headers: [:], body: [] }).status.toString())\n}\n\
          return 0\n}\n",
     );
     let run = || {
@@ -1257,11 +1258,12 @@ fn a_layout_reads_the_page_it_wraps() {
         &dir.join("app.vyrn"),
         "import { pages } from \"std/ui\"\n\
          import { print } from \"std/io\"\n\
+         import { Request } from \"std/message\"\n\
          import { route } from pages(\"./pages\")\n\
          fn main() -> Int64 {\n\
          for path in [\"/\", \"/p/a%20b\", \"/p/plain\", \"/p/bad\"] {\n\
-         print(route(Request { method: \"GET\", path: path, headers: [:], body: \"\" }).body.replace(\"\\n\", \"\"))\n}\n\
-         print(route(Request { method: \"GET\", path: \"/p/plain\", headers: [\"accept\": \"application/json\"], body: \"\" }).body)\n\
+         print((route(Request { method: \"GET\", path: path, headers: [:], body: [] }).bodyText() ?? \"\").replace(\"\\n\", \"\"))\n}\n\
+         print(route(Request { method: \"GET\", path: \"/p/plain\", headers: [\"accept\": \"application/json\"], body: [] }).bodyText() ?? \"\")\n\
          return 0\n}\n",
     );
     let out = vyrn()

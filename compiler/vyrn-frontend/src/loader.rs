@@ -4325,9 +4325,9 @@ pub(crate) struct Generated {
 
 /// The key of a generator's path argument under `std/`, which names a file beside
 /// std's modules, as an import does.
-fn std_input(arg: &str, opts: &LoadOptions) -> Option<String> {
+pub(crate) fn std_input(arg: &str, std_root: Option<&str>) -> Option<String> {
     let rest = arg.strip_prefix("std/")?;
-    Some(normalize(&format!("{}/{rest}", opts.std_root.as_deref()?)))
+    Some(normalize(&format!("{}/{rest}", std_root?)))
 }
 
 /// The target of the import of `program` that binds `name`, as far as
@@ -4385,7 +4385,7 @@ fn run_generator(
     let mut ident = format!("{name}\u{0}");
     for c in &consts {
         match c {
-            crate::consteval::ConstVal::Str(s) => match std_input(s, opts) {
+            crate::consteval::ConstVal::Str(s) => match std_input(s, opts.std_root.as_deref()) {
                 Some(key) => ident.push_str(&key),
                 None => ident.push_str(&join_importer_dir(importer, s)),
             },
@@ -4972,10 +4972,6 @@ fn gen_call<'a>(
                     aliased.push((s.clone(), key));
                 }
             }
-            if let Some(key) = std_input(s, opts) {
-                allowed.push(key.clone());
-                aliased.push((s.clone(), key));
-            }
         }
     }
     GenCall {
@@ -5474,14 +5470,22 @@ fn generator_cache_key(
     inputs.sort();
     inputs.dedup();
     let count = inputs.len().to_string();
-    let parts = [gen_mod_key, name, &call.arg_repr, &call.project, &count]
-        .into_iter()
-        .chain(inputs.into_iter().map(String::as_str))
-        .chain(
-            aliases
-                .into_iter()
-                .flat_map(|(a, t)| [a.as_str(), t.as_str()]),
-        );
+    let std_root = opts.std_root.as_deref().unwrap_or("");
+    let parts = [
+        gen_mod_key,
+        name,
+        &call.arg_repr,
+        &call.project,
+        std_root,
+        &count,
+    ]
+    .into_iter()
+    .chain(inputs.into_iter().map(String::as_str))
+    .chain(
+        aliases
+            .into_iter()
+            .flat_map(|(a, t)| [a.as_str(), t.as_str()]),
+    );
     for part in parts {
         blob.extend_from_slice(part.as_bytes());
         blob.push(0);

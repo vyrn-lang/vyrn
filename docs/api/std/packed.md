@@ -1,8 +1,9 @@
 # std/packed
 
-Packed fields: how a request to the host and its reply cross the boundary
-(compiler.md, Host waits). A field is its byte length in decimal, a colon
-and its bytes, so a field holds any bytes and needs no escaping.
+Packed fields: how a request to the host and its reply cross the boundary.
+
+A field is its byte length in decimal, a colon and its bytes, so a field
+holds any bytes and needs no escaping (compiler.md, Host waits).
 
 ## field
 

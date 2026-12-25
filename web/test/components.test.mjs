@@ -26,39 +26,47 @@ const READ = new Set([
 const STATES = ["checked", "disabled", "expanded", "invalid", "pressed", "required", "selected"];
 
 const expected = {
-  "Breadcrumb": ["navigation Breadcrumb", "list", "link Docs"],
-  "NavTree NavLabel": ["navigation Site", "list", "list", "link Install", "link Blog"],
-  "Toc": ["navigation On this page", "list", "link First", "link Second"],
-  "Pager": ["navigation Pages", "link Previous Welcome", "link Next Usage"],
-  "Tabs TabPane": ["tablist Package manager", "tab npm selected", "tab Bun", "tab pnpm", "tabpanel npm"],
-  "Menu MenuItem": ["button Page"],
-  "Dialog DialogButton": ["button Read the terms"],
-  "Collapsible": [],
-  "RadioGroup": ["radio Free", "radio Pro checked"],
-  "CodeBlock CopyButton": ["button Copy"],
-  "ThemeButton": ["button Theme: System"],
-  "Alert": ["note Saved"],
-  "Avatar": ["image Ada Lovelace"],
-  "Badge": [],
-  "Button": ["button Save", "link Cancel", "button Delete disabled"],
-  "Card": [],
-  "Checkbox": ["checkbox News checked (Monthly)", "switch Beta"],
-  "Empty": [],
-  "Input Field": ["textbox Email invalid (Not an address Used to sign in)"],
-  "FileInput": ["button Photo"],
-  "Kbd": [],
-  "Pagination": ["navigation Posts", "list", "link 1", "link 4", "link 5", "link 6", "link 10"],
-  "Popover": ["button Share"],
-  "Progress": ["progressbar Upload"],
-  "Select": ["combobox Size", "option Small selected", "option Large"],
-  "Separator": ["separator"],
-  "Skeleton": ["status"],
-  "Slider": ["slider Volume"],
-  "Steps": ["list Checkout"],
-  "Table": ["region Releases", "table Releases", "columnheader Version", "columnheader Date", "rowheader 1.0"],
-  "Textarea": ["textbox Message required"],
-  "Timeline": ["list"],
-  "User": [],
+  components: {
+    "Breadcrumb": ["navigation Breadcrumb", "list", "link Docs"],
+    "NavTree NavLabel": ["navigation Site", "list", "list", "link Install", "link Blog"],
+    "Toc": ["navigation On this page", "list", "link First", "link Second"],
+    "Pager": ["navigation Pages", "link Previous Welcome", "link Next Usage"],
+    "Tabs TabPane": ["tablist Package manager", "tab npm selected", "tab Bun", "tab pnpm", "tabpanel npm"],
+    "Menu MenuItem": ["button Page"],
+    "Dialog DialogButton": ["button Read the terms"],
+    "Collapsible": [],
+    "RadioGroup": ["radio Free", "radio Pro checked"],
+    "CodeBlock CopyButton": ["button Copy"],
+    "ThemeButton": ["button Theme: System"],
+  },
+  uikit: {
+    "Accordion Collapsible": [],
+    "Alert": ["note Saved"],
+    "Avatar": ["image Ada Lovelace"],
+    "Badge": [],
+    "Button": ["button Save", "link Cancel", "button Delete disabled"],
+    "Card": [],
+    "Checkbox": ["checkbox News checked (Monthly)", "switch Beta"],
+    "Dialog DialogButton": ["button Read the terms"],
+    "Empty": [],
+    "Input Field": ["textbox Email invalid (Not an address Used to sign in)"],
+    "FileInput": ["button Photo"],
+    "Kbd": [],
+    "Menu MenuItem": ["button Page"],
+    "Pagination": ["navigation Posts", "list", "link 1", "link 4", "link 5", "link 6", "link 10"],
+    "Popover": ["button Share"],
+    "Progress": ["progressbar Upload"],
+    "Select": ["combobox Size", "option Small selected", "option Large"],
+    "Separator": ["separator"],
+    "Skeleton": ["status"],
+    "Slider": ["slider Volume"],
+    "Steps": ["list Checkout"],
+    "Table": ["region Releases", "table Releases", "columnheader Version", "columnheader Date", "rowheader 1.0"],
+    "Tabs TabPane": ["tablist Package manager", "tab npm selected", "tab Bun", "tab pnpm", "tabpanel npm"],
+    "Textarea": ["textbox Message required"],
+    "Timeline": ["list"],
+    "User": [],
+  },
 };
 
 // The text of `document` whose contrast with what is painted behind it is under WCAG's level AA. A disabled control is
@@ -154,25 +162,21 @@ try {
 
     await goto(url);
 
-    await test("every component is on the page", async () => {
-      const files = [];
-      for (const kit of ["components", "uikit"]) {
-        for (const name of await readdir(new URL(`../std/${kit}`, web))) {
-          if (name.endsWith(".vyx")) files.push(name.slice(0, -4));
-        }
-      }
-      const onPage = await run('[...document.querySelectorAll("[data-of]")].map((s) => s.dataset.of)');
-      assert.deepEqual(onPage.flatMap((of) => of.split(" ")).sort(), files.sort());
-      assert.deepEqual(onPage.sort(), Object.keys(expected).sort());
-    });
-
-    for (const [of, rows] of Object.entries(expected)) {
-      await test(`${of}: what assistive technology reads`, async () => {
-        const nodes = await read(`[data-of="${of}"]`);
-        assert.deepEqual(nodes.filter((n) => READ.has(n.role.value)).map(stated), rows);
-        const nameless = nodes.filter((n) => n.properties?.some((p) => p.name === "focusable" && p.value.value) && !n.name?.value);
-        assert.deepEqual(nameless.map(stated), []);
+    for (const [kit, sections] of Object.entries(expected)) {
+      await test(`every component of std/${kit} is on the page`, async () => {
+        const files = (await readdir(new URL(`../std/${kit}`, web))).filter((f) => f.endsWith(".vyx")).map((f) => f.slice(0, -4));
+        const onPage = await run(`[...document.querySelectorAll("[data-kit=${kit}] [data-of]")].map((s) => s.dataset.of)`);
+        assert.deepEqual(onPage.flatMap((of) => of.split(" ")).sort(), files.sort());
+        assert.deepEqual(onPage.sort(), Object.keys(sections).sort());
       });
+      for (const [of, rows] of Object.entries(sections)) {
+        await test(`std/${kit} ${of}: what assistive technology reads`, async () => {
+          const nodes = await read(`[data-kit=${kit}] [data-of="${of}"]`);
+          assert.deepEqual(nodes.filter((n) => READ.has(n.role.value)).map(stated), rows);
+          const nameless = nodes.filter((n) => n.properties?.some((p) => p.name === "focusable" && p.value.value) && !n.name?.value);
+          assert.deepEqual(nameless.map(stated), []);
+        });
+      }
     }
 
     await test("the current page and the current step are marked", async () => {
@@ -182,7 +186,9 @@ try {
     });
 
     await test("a control of the styled kit is at least 24 pixels wide and high", async () => {
-      assert.deepEqual(await run(`[...document.querySelectorAll("[data-kit=styled] :is(a[href], button, input, select, textarea)")]
+      // What a dialog or a menu holds has no size until it opens.
+      await run('document.head.append(Object.assign(document.createElement("style"), { id: "all", textContent: "dialog, [popover], .pane { display: block !important }" }))');
+      assert.deepEqual(await run(`[...document.querySelectorAll("[data-kit=uikit] :is(a[href], button, input, select, textarea)")]
         .map((el) => (el.closest("label") ?? el))
         .filter((el) => el.getBoundingClientRect().width < 24 || el.getBoundingClientRect().height < 24)
         .map((el) => el.outerHTML.slice(0, 80))`), []);
@@ -208,67 +214,70 @@ try {
       assert.deepEqual(stops.filter((s) => !s.ring), []);
     });
 
-    await test("a menu is worked with the keyboard", async () => {
-      await goto(url);
-      await focus("[aria-haspopup=menu]");
-      await press("ArrowDown");
-      await settled();
-      assert.deepEqual((await read("#page-menu")).filter((n) => READ.has(n.role.value)).map(stated), [
-        "menu Page", "menuitem Copy page", "menuitem Open source", "menuitem Copy link",
-      ]);
-      const met = [await focused()];
-      for (const key of ["ArrowDown", "End", "ArrowDown", "c"]) {
-        await press(key);
-        met.push(await focused());
-      }
-      assert.deepEqual(met, ["Copy page", "Open source", "Copy link", "Copy page", "Copy link"]);
-      await press("Escape");
-      assert.equal(await shown("#page-menu"), false);
-      assert.equal(await focused(), "Page");
-      for (const [key, why] of [["Enter", "a chosen item closes the menu"], ["Tab", "Tab closes the menu"]]) {
-        await press("Enter");
+    for (const kit of Object.keys(expected)) {
+      const root = `[data-kit=${kit}]`;
+      await test(`std/${kit}: a menu is worked with the keyboard`, async () => {
+        await goto(url);
+        await focus(`${root} [aria-haspopup=menu]`);
+        await press("ArrowDown");
         await settled();
-        assert.equal(await focused(), "Copy page");
-        await press(key);
-        assert.equal(await shown("#page-menu"), false, why);
-      }
-    });
+        assert.deepEqual((await read(`${root} [role=menu]`)).filter((n) => READ.has(n.role.value)).map(stated), [
+          "menu Page", "menuitem Copy page", "menuitem Open source", "menuitem Copy link",
+        ]);
+        const met = [await focused()];
+        for (const key of ["ArrowDown", "End", "ArrowDown", "c"]) {
+          await press(key);
+          met.push(await focused());
+        }
+        assert.deepEqual(met, ["Copy page", "Open source", "Copy link", "Copy page", "Copy link"]);
+        await press("Escape");
+        assert.equal(await shown(`${root} [role=menu]`), false);
+        assert.equal(await focused(), "Page");
+        for (const [key, why] of [["Enter", "a chosen item closes the menu"], ["Tab", "Tab closes the menu"]]) {
+          await press("Enter");
+          await settled();
+          assert.equal(await focused(), "Copy page");
+          await press(key);
+          assert.equal(await shown(`${root} [role=menu]`), false, why);
+        }
+      });
 
-    await test("a dialog takes the focus, holds the page still and gives the focus back", async () => {
-      await goto(url);
-      await focus("[command=show-modal]");
-      await press("Enter");
-      assert.deepEqual((await read()).filter((n) => READ.has(n.role.value)).map(stated), ["dialog Terms", "button Close"]);
-      assert.equal(await run('document.querySelector("#terms").contains(document.activeElement)'), true);
-      await press("Escape");
-      assert.equal(await query("#terms[open]"), false);
-      assert.equal(await focused(), "Read the terms");
-      await press("Enter");
-      await click("#terms [command=close]");
-      assert.equal(await query("#terms[open]"), false);
-    });
+      await test(`std/${kit}: a dialog takes the focus, holds the page still and gives the focus back`, async () => {
+        await goto(url);
+        await focus(`${root} [command=show-modal]`);
+        await press("Enter");
+        assert.deepEqual((await read()).filter((n) => READ.has(n.role.value)).map(stated), ["dialog Terms", "button Close"]);
+        assert.equal(await run('document.activeElement.closest("dialog") !== null'), true);
+        await press("Escape");
+        assert.equal(await query(`${root} dialog[open]`), false);
+        assert.equal(await focused(), "Read the terms");
+        await press("Enter");
+        await click(`${root} dialog [command=close]`);
+        assert.equal(await query(`${root} dialog[open]`), false);
+      });
 
-    await test("tabs are worked with the keyboard", async () => {
-      await goto(url);
-      await focus("[role=tab]");
-      const met = [];
-      for (const key of ["ArrowRight", "End", "ArrowRight", "ArrowLeft", "Home"]) {
-        await press(key);
-        met.push(await run(`[document.activeElement.textContent, ...[...document.querySelectorAll("[role=tabpanel]")].filter((p) => p.checkVisibility()).map((p) => p.id)].join()`));
-      }
-      assert.deepEqual(met, ["Bun,bun", "pnpm,pnpm", "npm,npm", "pnpm,pnpm", "npm,npm"]);
-    });
+      await test(`std/${kit}: tabs are worked with the keyboard`, async () => {
+        await goto(url);
+        await focus(`${root} [role=tab]`);
+        const met = [];
+        for (const key of ["ArrowRight", "End", "ArrowRight", "ArrowLeft", "Home"]) {
+          await press(key);
+          met.push(await run(`[document.activeElement.textContent, ...[...document.querySelectorAll("${root} [role=tabpanel]")].filter((p) => p.checkVisibility()).map((p) => p.textContent.trim())].join()`));
+        }
+        assert.deepEqual(met, ["Bun,bun install", "pnpm,pnpm install", "npm,npm install", "pnpm,pnpm install", "npm,npm install"]);
+      });
 
-    await test("one collapsible of a group is open at a time", async () => {
-      await goto(url);
-      const open = () => run(`[...document.querySelectorAll("details[name=faq]")].map((d) => d.open)`);
-      await focus("details[name=faq] summary");
-      await press("Enter");
-      assert.deepEqual(await open(), [true, false]);
-      await press("Tab");
-      await press(" ");
-      assert.deepEqual(await open(), [false, true]);
-    });
+      await test(`std/${kit}: one collapsible of a group is open at a time`, async () => {
+        await goto(url);
+        const open = () => run(`[...document.querySelectorAll("${root} details[name]")].map((d) => d.open)`);
+        await focus(`${root} details[name] summary`);
+        await press("Enter");
+        assert.deepEqual(await open(), [true, false]);
+        await press("Tab");
+        await press(" ");
+        assert.deepEqual(await open(), [false, true]);
+      });
+    }
 
     await test("a popover closes on Escape and gives the focus back", async () => {
       await goto(url);

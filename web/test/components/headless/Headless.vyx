@@ -14,7 +14,7 @@ fn tree() -> Array<NavNode> {
 }
 </script>
 <template>
-<div>
+<div data-kit="components">
 <section data-of="Breadcrumb"><Breadcrumb :trail='[NavLink { label: "Docs", href: "/docs" }]' current="Install"/></section>
 <section data-of="NavTree NavLabel"><nav aria-label="Site"><NavTree :nodes="tree()"/></nav></section>
 <section data-of="Toc"><Toc :links='[NavLink { label: "First", href: "#first" }, NavLink { label: "Second", href: "#second" }]'/></section>

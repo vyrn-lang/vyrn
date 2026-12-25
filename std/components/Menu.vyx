@@ -6,7 +6,7 @@ props {
 </script>
 <template>
 <div>
-    <button type="button" aria-haspopup="menu" :popovertarget="id"><slot name="label">{{ label }}</slot></button>
+    <slot name="button"><button type="button" aria-haspopup="menu" :popovertarget="id"><slot name="label">{{ label }}</slot></button></slot>
     <div class="menu" role="menu" popover="auto" :id="id" :aria-label="label"><slot/></div>
 </div>
 </template>
