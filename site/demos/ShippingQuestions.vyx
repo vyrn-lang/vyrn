@@ -1,0 +1,7 @@
+<template>
+<Accordion>
+    <Collapsible label="How long does it take?" group="shipping" open>Two days.</Collapsible>
+    <Collapsible label="Can I send it back?" group="shipping">For thirty days.</Collapsible>
+    <Collapsible label="Who pays for that?" group="shipping">We do.</Collapsible>
+</Accordion>
+</template>

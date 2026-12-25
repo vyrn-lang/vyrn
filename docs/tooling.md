@@ -1080,7 +1080,10 @@ To add a page, write `site/content/<area>/<page>.md`: its header states the
 title, the description, the group and the place in the group, and its text is
 Markdown. A block that is one link to a program of `site/guide/` shows that
 program and what it prints; one to a file of `site/compare/` shows the same
-program in several languages. `site/site.von` holds the areas and their groups
+program in several languages. One to a `.vyx` file of `std/` shows what that
+component takes, read from the file, and one to a file of `site/demos/` shows the
+example live with its source. A test fails when a component or an example is on no
+page. `site/site.von` holds the areas and their groups
 in order, the icons, the menu, the titles and descriptions of the pages written
 as components, the group of each `std` module, the address of the site, the
 install commands, and the addresses that moved. `site/editors.von`,

@@ -1,0 +1,7 @@
+<template>
+<Card>
+    <strong slot="head">Team</strong>
+    <p>Ten people, and one bill.</p>
+    <Button slot="foot">Choose Team</Button>
+</Card>
+</template>

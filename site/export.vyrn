@@ -6,6 +6,7 @@ import { StaticFile, StaticSite, staticHref, staticName, staticProblems, staticR
 import { Card, cardSheet, cardTags, headHtml, imageUrl, plateOf } from "./app/card"
 import { isIndex, articleSection, absoluteUrl, cardOf, withoutSiteName } from "./app/crawler"
 import { siteSheet } from "./app/theme"
+import { kitSheet } from "./app/kit"
 import { historyIsFixture, historyPath, historyCommand, releaseRows, historyError } from "./app/history"
 import { releaseTag } from "./app/repo"
 import { demoIsFixture, demoPath, demoCommand, demoError } from "./app/demo"
@@ -61,6 +62,7 @@ fn siteFiles() -> Array<StaticFile> {
         copied("vyrn-ui.js", "web/vyrn-ui.js"),
         copied("favicon.svg", "editor/vscode/icons/vyrn.svg"),
         written("style.css", siteSheet() ?? ""),
+        written("kit.css", kitSheet()),
         written(indexName(), indexJsonOf(rows())),
         written(feedName(), feedXml()),
         // `scripts/site-cards.mjs` photographs this page and deletes it.
@@ -116,7 +118,7 @@ test "the export finds nothing wrong with the site" {
 /// `site/test/search.test.mjs` holds the gzipped index to its ceiling; this program
 /// cannot gzip, so it checks the raw size.
 test "the search index is small" {
-    assert(indexJsonOf(rows()).byteLength <= 90000)
+    assert(indexJsonOf(rows()).byteLength <= 98000)
 }
 
 fn missingHistory() -> Bool {
@@ -405,7 +407,7 @@ test "every page says what it is to a crawler, and no two pages say the same" {
         titles.push(title.copy())
     }
     assertEq(blurbs.length, pagePaths().length)
-    assertEq(websites, 11)
+    assertEq(websites, 12)
     assert(renderedBody(rootPath()).contains("\"@type\":\"SoftwareApplication\""))
     let leaf = renderedBody(hrefDocsStdModule("json"))
     assertEq(titleOf(leaf), "std/json \u{2014} Vyrn")

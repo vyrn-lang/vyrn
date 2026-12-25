@@ -1,0 +1,8 @@
+<template>
+<div>
+    <DialogButton dialog="delete-project" color="error" variant="soft">Delete it</DialogButton>
+    <Dialog id="delete-project" label="Delete the project?" close="Keep it">
+        <p>Its pages and its history go too. Nobody can undo this.</p>
+    </Dialog>
+</div>
+</template>
