@@ -2059,7 +2059,7 @@ site/app/code.vyrn	0	cbf29ce484222325	20	18	a5bed5e0214ebb64
 site/app/demo.vyrn	0	cbf29ce484222325	20	18	46596faedf560d47
 site/app/demohl.vyrn	0	cbf29ce484222325	20	18	4cc659aa573068a2
 site/app/deps.vyrn	0	cbf29ce484222325	20	18	e877728d7ac30f29
-site/app/docs.vyrn	0	cbf29ce484222325	20	19	49f8f6729c2862bd
+site/app/docs.vyrn	0	cbf29ce484222325	20	17	ea17b263add22478
 site/app/docshell.vyrn	0	cbf29ce484222325	20	18	32cbab6b799ad18a
 site/app/editors.vyrn	0	cbf29ce484222325	20	19	84469310cb684cc1
 site/app/facts.vyrn	0	cbf29ce484222325	20	17	8cdac04af0a0d830
@@ -2081,7 +2081,7 @@ site/app/repo.vyrn	0	cbf29ce484222325	20	19	cbe53e4e2505b666
 site/app/search.vyrn	0	cbf29ce484222325	20	20	cf601b628c48a97c
 site/app/snippets.vyrn	0	cbf29ce484222325	20	18	00d5eab910025aa4
 site/app/stdgraph.vyrn	0	cbf29ce484222325	20	19	6bbdebb054bcd05c
-site/export.vyrn	0	cbf29ce484222325	20	20	8a75cfe221bf9ff4
+site/export.vyrn	0	cbf29ce484222325	20	19	e81e5384ab91ce95
 site/guide/arrays.vyrn	0	cbf29ce484222325	20	18	c6d1f6ed61ae4f95
 site/guide/benches.vyrn	0	cbf29ce484222325	20	18	f1923995d9433a1a
 site/guide/capabilities.vyrn	0	cbf29ce484222325	20	17	db68787c198874d2
@@ -2159,7 +2159,7 @@ std/imports.vyrn	0	cbf29ce484222325	20	19	95b7a480dc063936
 std/inline.vyrn	0	cbf29ce484222325	20	19	ce4da29b5aed3d89
 std/int32.vyrn	0	cbf29ce484222325	20	16	d9f4da5b7dfeb7d7
 std/int64.vyrn	0	cbf29ce484222325	20	19	51e6c04e6babfc47
-std/io.vyrn	0	cbf29ce484222325	20	13	6fec89a4320bc590
+std/io.vyrn	0	cbf29ce484222325	20	13	b7141bb78c4d2480
 std/json.vyrn	0	cbf29ce484222325	20	19	a4e2604d61b830dc
 std/json5.vyrn	0	cbf29ce484222325	20	18	ac4decb75dfa71c6
 std/jsondec.vyrn	0	cbf29ce484222325	20	17	bdb6a1fc46af606f
@@ -2179,7 +2179,7 @@ std/num.vyrn	0	cbf29ce484222325	20	17	a111f75a59683fa8
 std/openapi.vyrn	0	cbf29ce484222325	20	19	34ec0f22d11bba60
 std/option.vyrn	0	cbf29ce484222325	20	16	b894b6e08365464b
 std/order.vyrn	0	cbf29ce484222325	20	13	ecff3fe1c1596d5d
-std/packed.vyrn	0	cbf29ce484222325	20	18	fbdad3e0c412cf5b
+std/packed.vyrn	0	cbf29ce484222325	20	17	b63a35e79c73093c
 std/par.vyrn	0	cbf29ce484222325	20	18	d378dd7b06a8ec11
 std/random.vyrn	0	cbf29ce484222325	20	18	5ed3c66504d26eb3
 std/regex.vyrn	0	cbf29ce484222325	20	18	06090bece820500d
