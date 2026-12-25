@@ -6014,7 +6014,7 @@ impl<'a> Checker<'a> {
         Some(crate::types::substitute(&f.params.first()?.ty, &solved))
     }
 
-    /// Checks a `match` over a sum type (an `Option`, a `Result` or an enum).
+    /// Checks a `match` over an `Option`, a `Result`, an enum, or a scalar.
     #[allow(clippy::too_many_arguments)]
     fn check_match(
         &self,
@@ -6050,7 +6050,12 @@ impl<'a> Checker<'a> {
             _ => raw_sty.clone(),
         };
         // `base` answers `Enum` for `Option` and `Result` too.
-        let Type::Enum(evs) = self.base(&sty) else {
+        let base = self.base(&sty);
+        if matches!(base, Type::Int | Type::IntN { .. } | Type::Bool) || base.is_string() {
+            let of = |arm: &MatchArm| self.check_literals(&arm.pattern, &sty, &base, line);
+            return self.check_arms(arms, line, scope, expected, fn_ret, stmt_pos, &of);
+        }
+        let Type::Enum(evs) = base else {
             let form = if if_let { "if let" } else { "match" };
             return Err(cerr!(line, MatchScrutinee, form, sty));
         };
@@ -6092,6 +6097,7 @@ impl<'a> Checker<'a> {
             _ => (line, 0),
         };
         let sp = self.spellings;
+        let vname = sp.written(vname);
         let hidden = (evs.iter()).find_map(|v| sp.decls.get(&v.name).filter(|(w, _)| w == vname));
         let enum_name = match sty {
             Type::App(Head::Decl(n), _) | Type::Named(n) => Some(n),
@@ -6101,7 +6107,10 @@ impl<'a> Checker<'a> {
             (Some((_, m)), Some(n)) => {
                 let here = self.frame.borrow().here.clone();
                 let module = sp.import_path(here.as_deref().unwrap_or(&sp.root), m);
-                cerr!(line, VariantNotImported, vname, ty = sp.written(n), module)
+                match crate::types::is_union(sty, self) {
+                    true => cerr!(line, MemberOfAnotherModule, vname, sty, module),
+                    false => cerr!(line, VariantNotImported, vname, ty = sp.written(n), module),
+                }
             }
             _ => cerr!(line, NotAVariant, vname = DeclName(vname), sty),
         };
@@ -6164,23 +6173,7 @@ impl<'a> Checker<'a> {
         fn_ret: Option<&Type>,
         stmt_pos: bool,
     ) -> Result<Type, Diagnostic> {
-        let mut result: Option<Type> = expected.cloned();
-        for arm in arms {
-            // A desugar's last arm: any remaining variant, no bindings. No
-            // source can write it.
-            if matches!(arm.pattern, Pattern::Other) {
-                let mut inner = scope.clone();
-                match &arm.body {
-                    ArmBody::Expr(e) => {
-                        let bty = self.expr(e, &inner, result.as_ref(), fn_ret)?;
-                        self.unify_arm(&mut result, expected, bty, line, "`match` arms")?;
-                    }
-                    ArmBody::Block(b) => {
-                        self.arm_block(b, stmt_pos, line, &mut inner, fn_ret)?;
-                    }
-                }
-                continue;
-            }
+        let of = |arm: &MatchArm| {
             let (vname, bind, at) = match &arm.pattern {
                 Pattern::Variant(n, b, at) => (n.clone(), b.clone(), at.start()),
                 // The `??` desugar's patterns name a tag of an
@@ -6192,20 +6185,20 @@ impl<'a> Checker<'a> {
                 {
                     let at = usize::from(matches!(arm.pattern, Pattern::Success(_)));
                     let v = &evs[at];
-                    (
-                        v.name.clone(),
-                        if v.payload.is_empty() {
-                            Vec::new()
-                        } else {
-                            vec![b.clone()]
-                        },
-                        (0, 0),
-                    )
+                    let bind = match v.payload.is_empty() {
+                        true => Vec::new(),
+                        false => vec![b.clone()],
+                    };
+                    (v.name.clone(), bind, (0, 0))
                 }
                 Pattern::Success(_) | Pattern::Failure(_) => {
                     return Err(cerr!(line, DefaultOperand, sty))
                 }
-                Pattern::Other => unreachable!("the default arm is checked above the match"),
+                Pattern::Literals(ls, _) => {
+                    return Err(cerr!(line, PatternLiteral, l = ls[0].to_string(), sty))
+                }
+                // Whether `_` may stand here is the core's rule too.
+                Pattern::Wild(_) | Pattern::Other => return Ok((Vec::new(), &[][..])),
             };
             let Some(ev) = evs.iter().find(|v| v.name == vname) else {
                 return Err(self.not_a_variant(&vname, sty, evs, line, at));
@@ -6219,11 +6212,66 @@ impl<'a> Checker<'a> {
                     got = bind.len()
                 ));
             }
+            Ok((bind, &ev.payload[..]))
+        };
+        self.check_arms(arms, line, scope, expected, fn_ret, stmt_pos, &of)
+    }
+
+    /// Checks the pattern of an arm over `sty`, whose base is the scalar
+    /// `base`: each literal is a value of `sty`.
+    fn check_literals(
+        &self,
+        p: &Pattern,
+        sty: &Type,
+        base: &Type,
+        line: usize,
+    ) -> Result<(Vec<Binder>, &'static [Type]), Diagnostic> {
+        let decl = match sty {
+            Type::Named(n) => self.decl(n),
+            _ => None,
+        };
+        let refused = |l: &&Literal| {
+            let rule = decl.and_then(|d| crate::validate::constant_verdict(&l.expr(), d));
+            !l.is_of(base) || rule.is_some_and(|(holds, _)| !holds)
+        };
+        match p {
+            Pattern::Literals(ls, at) => match ls.iter().find(refused) {
+                Some(l) => {
+                    let (at, col) = at.start();
+                    let at = if at == 0 { line } else { at };
+                    let d = cerr!(at, PatternLiteral, l = l.to_string(), sty);
+                    Err(d.at(col, col))
+                }
+                None => Ok((Vec::new(), &[])),
+            },
+            Pattern::Variant(v, _, at) => Err(self.not_a_variant(v, sty, &[], line, at.start())),
+            Pattern::Success(_) | Pattern::Failure(_) => Err(cerr!(line, DefaultOperand, sty)),
+            Pattern::Wild(_) | Pattern::Other => Ok((Vec::new(), &[])),
+        }
+    }
+
+    /// Checks the arms of a `match` and joins their types. `of` checks an
+    /// arm's pattern and answers its binders and, in the same order,
+    /// their types.
+    #[allow(clippy::too_many_arguments)]
+    fn check_arms<'t>(
+        &self,
+        arms: &[MatchArm],
+        line: usize,
+        scope: &Scope,
+        expected: Option<&Type>,
+        fn_ret: Option<&Type>,
+        stmt_pos: bool,
+        of: &dyn Fn(&MatchArm) -> Result<(Vec<Binder>, &'t [Type]), Diagnostic>,
+    ) -> Result<Type, Diagnostic> {
+        let mut result: Option<Type> = expected.cloned();
+        for arm in arms {
+            let (bind, types) = of(arm)?;
             let mut inner = scope.clone();
             if !bind.is_empty() {
                 inner.push(HashMap::new());
-                for (b, pty) in bind.iter().zip(&ev.payload) {
-                    self.bind_payload(&mut inner, b, pty.clone())?;
+                for (b, ty) in bind.iter().zip(types) {
+                    self.bind_payload(&mut inner, b, ty.clone())?;
                 }
             }
             if !arm.alias.is_empty() {
@@ -7001,8 +7049,23 @@ impl<'a> Checker<'a> {
         let Some((key, module)) = self.home_of(&ty) else {
             return Ok(None);
         };
-        let Some(callee) = self.owned_fn(&key, module, name) else {
-            return Ok(None);
+        // A record without its own answers with its union's.
+        let taken = |f: &str| {
+            let f = &self.functions[self.resolve_fn(f)?.index()];
+            Some(&f.params.first()?.ty)
+        };
+        let of_union = || {
+            let fns = self.owned.by.get(name)?;
+            let u = crate::types::one_union(&ty, fns.iter().filter_map(|f| taken(f.2)), self)?;
+            let (key, module) = self.home_of(&u)?;
+            Some((self.owned_fn(&key, module, name)?, key.into_owned()))
+        };
+        let (callee, key) = match self.owned_fn(&key, module, name) {
+            Some(f) => (f, key),
+            None => match of_union() {
+                Some((f, key)) => (f, std::borrow::Cow::Owned(key)),
+                None => return Ok(None),
+            },
         };
         self.owned_method(callee, &key, name, line)?;
         let protocol = (self.protocol_methods.get(name).into_iter())
@@ -7195,9 +7258,9 @@ impl<'a> Checker<'a> {
         // receiver is the growable array, as against an `Array<T>` parameter.
         let hint = matches!(args[0], Expr::ArrayLit { .. }).then(growable);
         let recv = self.expr(&args[0], scope, hint, fn_ret)?;
-        // A refinement or an alias with no impl of its own is read as its base, as a
-        // bound reads it.
-        let on = match self.impls.read_as(&recv, self, name, None) {
+        // A type with no impl of its own is read as its base, as a bound reads it, or as
+        // its union.
+        let on = match self.impls.read_as(&recv, self, name, via) {
             Some(on) if *on != recv => Some(on.into_owned()),
             _ => None,
         };
@@ -7382,6 +7445,19 @@ impl<'a> Checker<'a> {
                 let modifies = mcaps.as_ref().is_some_and(|c| c[0] == Capability::Modify);
                 if let Some(given) = given.filter(|_| modifies) {
                     self.check_refined_handoff((&mangled, name), 0, &given, &recv, line)?;
+                    // The write would reach a copy of the case, not the case.
+                    if crate::types::is_union(&recv, self) && !crate::types::is_union(&given, self)
+                    {
+                        let fname = DeclName(name);
+                        return Err(cerr!(
+                            line,
+                            ModifyExactType,
+                            fname,
+                            arg = 1usize,
+                            pty = &recv,
+                            aty = &given
+                        ));
+                    }
                 }
                 let ret = self.check_declared_call(
                     &DeclaredCall {

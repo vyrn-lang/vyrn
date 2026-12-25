@@ -18,13 +18,6 @@ use crate::recognizer::{self, Cx, Event, HoleRun, Kind, Run, View};
 use crate::rules::{rule, Rule};
 use std::collections::HashSet;
 
-/// The function the `save(path, value)` sugar calls, which its module imports
-/// from `std/storage` (`Build::storage_desugar`).
-pub const SAVE_TARGET: &str = "writeAtomic";
-
-/// How a refusal names the sugar that writes [`SAVE_TARGET`].
-pub const SAVE_SUGAR: &str = "save(path, value)";
-
 /// Whether `name` in a contract member's type is an implicit type parameter:
 /// one uppercase ASCII letter, optionally followed by digits (`T`,
 /// `T1`). The narrow rule keeps a typo such as `Haed` a named type the checker
@@ -2298,6 +2291,7 @@ impl<'a> Build<'a> {
                     .expect("collected predicate names an existing field");
                 decls.push(TypeDecl {
                     proved: false,
+                    written: None,
                     exported: false,
                     export_to: Vec::new(),
                     module: None,
@@ -2319,6 +2313,7 @@ impl<'a> Build<'a> {
             0,
             TypeDecl {
                 proved: false,
+                written: None,
                 name,
                 exported: false,
                 export_to: Vec::new(),
@@ -4043,11 +4038,6 @@ impl<'a> Build<'a> {
         if self.eat(&Tok::LParen) {
             let mut args = Vec::new();
             self.exprs_to_paren(&mut args);
-            if !fallible {
-                if let Some(e) = Self::storage_desugar(&name, &args, line) {
-                    return e;
-                }
-            }
             return if fallible {
                 Expr::TryConstruct {
                     id: Id::NEW,
@@ -4275,121 +4265,6 @@ impl<'a> Build<'a> {
         }
     }
 
-    /// Desugars the `std/storage` helpers at the call site, where the
-    /// codec has a concrete type, into `match`/`readFile`/`fromJson`/`toJson`/
-    /// `writeAtomic`. The read is `std/fs`'s in its reserved spelling. Returns `None`, a normal call, unless the name and arity
-    /// match.
-    ///
-    ///   save(path, value)         -> writeAtomic(path, toJson(value))
-    ///   load(TypeName, path)      -> match readFile(path) {
-    ///                                  Ok(t)  => match fromJson(TypeName, t) {
-    ///                                    Valid(v)   => Loaded(v),
-    ///                                    Invalid(i) => Corrupt(i) },
-    ///                                  Err(e) => Missing }
-    ///   loadOr(TypeName, path, d) -> ... Valid(v) => v, Invalid(i) => d, Err => d
-    ///
-    /// A module using `save` must import `writeAtomic` from `std/storage`; the read
-    /// helpers need no import. The loader's `mentions_runtime` lists these names,
-    /// because a skimmed body mentions `toJson` and `fromJson` only through them.
-    fn storage_desugar(name: &str, args: &[Expr], line: usize) -> Option<Expr> {
-        let call = |n: &str, a: Vec<Expr>| Expr::call(n, a, line);
-        // `load(TypeName, path)` takes a type name as an argument; the desugar turns it
-        // into the type argument `fromJson<T>(s)` takes.
-        let decode = |t: &Expr, text: Expr| Expr::Call {
-            id: Id::NEW,
-            form: CallForm::Plain,
-            mark: Mark::Plain,
-            name: "fromJson".to_string(),
-            args: vec![text],
-            type_args: match t {
-                Expr::Var { name, .. } => vec![Arg::Type(Type::Named(name.clone().into()))],
-                _ => Vec::new(),
-            },
-            line,
-        };
-        let var = |n: &str| Expr::var(n, line);
-        match (name, args.len()) {
-            ("save", 2) => Some(call(
-                SAVE_TARGET,
-                vec![args[0].clone(), call("toJson", vec![args[1].clone()])],
-            )),
-            ("load", 2) => {
-                let decoded = Expr::matching(
-                    decode(&args[0], var("@t")),
-                    vec![
-                        MatchArm::new(
-                            Pattern::variant("Valid", vec![Binder::synthetic("@v")]),
-                            ArmBody::Expr(call("Loaded", vec![var("@v")])),
-                        ),
-                        MatchArm::new(
-                            Pattern::variant("Invalid", vec![Binder::synthetic("@i")]),
-                            ArmBody::Expr(call("Corrupt", vec![var("@i")])),
-                        ),
-                    ],
-                    line,
-                );
-                Some(Expr::matching(
-                    call(crate::loader::FS_READ_FILE, vec![args[1].clone()]),
-                    vec![
-                        MatchArm::new(
-                            Pattern::variant(
-                                crate::sums::result().success(),
-                                vec![Binder::synthetic("@t")],
-                            ),
-                            ArmBody::Expr(decoded),
-                        ),
-                        MatchArm::new(
-                            Pattern::variant(
-                                crate::sums::result().failure(),
-                                vec![Binder::synthetic("@e")],
-                            ),
-                            ArmBody::Expr(var("Missing")),
-                        ),
-                    ],
-                    line,
-                ))
-            }
-            ("loadOr", 3) => {
-                let default = args[2].clone();
-                let decoded = Expr::matching(
-                    decode(&args[0], var("@t")),
-                    vec![
-                        MatchArm::new(
-                            Pattern::variant("Valid", vec![Binder::synthetic("@v")]),
-                            ArmBody::Expr(var("@v")),
-                        ),
-                        MatchArm::new(
-                            Pattern::variant("Invalid", vec![Binder::synthetic("@i")]),
-                            ArmBody::Expr(default.clone()),
-                        ),
-                    ],
-                    line,
-                );
-                Some(Expr::matching(
-                    call(crate::loader::FS_READ_FILE, vec![args[1].clone()]),
-                    vec![
-                        MatchArm::new(
-                            Pattern::variant(
-                                crate::sums::result().success(),
-                                vec![Binder::synthetic("@t")],
-                            ),
-                            ArmBody::Expr(decoded),
-                        ),
-                        MatchArm::new(
-                            Pattern::variant(
-                                crate::sums::result().failure(),
-                                vec![Binder::synthetic("@e")],
-                            ),
-                            ArmBody::Expr(default),
-                        ),
-                    ],
-                    line,
-                ))
-            }
-            _ => None,
-        }
-    }
-
     /// `if cond { expr } else { expr }` in expression position; `if` consumed. Each
     /// branch is one expression, and `else if` nests as `else_branch`. A missing
     /// `else` is `None`, which the checker refuses by the totality rule.
@@ -4466,8 +4341,20 @@ impl<'a> Build<'a> {
     }
 
     fn pat_atom(&mut self) -> Written {
-        let at = Id::started(self.binder_pos());
+        let (line, col) = self.binder_pos();
+        let at = Id::started((line, col));
+        if let Some(l) = self.literal() {
+            return Written::Nested(Pat::Literal(l, at));
+        }
         let mut name = self.ident();
+        if name == "_" {
+            return Written::Nested(Pat::Bind(Binder {
+                name,
+                line,
+                col,
+                id: at,
+            }));
+        }
         while self.eat(&Tok::Dot) {
             name = format!("{name}.{}", self.ident());
         }

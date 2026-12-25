@@ -55,13 +55,12 @@ The compiler injects these declarations into every program, so a file names them
 |---|---|
 | `Option<T>`, `Result<T, E>` | Absence and failure. |
 | `Issue = { key, path, message }`, `Validation<T> = Valid(T) \| Invalid(Array<Issue>)` | Every problem at once, each with a translation key and a field path. |
-| `LoadResult<T> = Missing \| Corrupt(Array<Issue>) \| Loaded(T)` | The result of `load`. |
 | `Value`, `Template` | Tagged-template holes and `template"..."`. |
 | `Schema` | What `schemaOf<T>()` answers. |
 | `ModuleInterface`, `FnInfo`, `ParamInfo`, `TypeInfo`, `Origin`, `TypeNode`, `TypeMember` | What `moduleInterface(path)` answers in a generator. `TypeInfo.shape` is the declaration as a tree of nodes. |
 | `VyrnNode` | What `vyrnModule(src)` and `vyrnType(src)` answer in a generator: a grammar rule, its byte range and its kids. Only generation names one, and it has no declaration, as `Token` has none. |
 | `ModuleCode`, `FnCode`, `ParamCode`, `TypeCode` | What `moduleCode(path)` answers in a generator: the `ModuleInterface`, with each parameter type, return type (`None` for `Unit`), type declaration and shape node paired with itself as `Code`; `TypeCode.nodes[i]` is `info.shape[i]` as a `TypeArgNode`. |
-| `TypeArg`, `TypeArgNode` | What `toJson`'s and `fromJson`'s generators receive: the checked types its call sites need, as one graph of nodes, each a `TypeNode` paired with its type as `Code`. |
+| `TypeArg`, `TypeArgNode` | What `toJson`'s and `fromJson`'s generators receive: the checked types its call sites need, as one graph of nodes, each a `TypeNode` paired with its type as `Code`, and an enum's node with the constructor of each variant (`ctors`). |
 | `ContractInfo`, `MemberInfo` | What `contractOf(Name)` answers in a generator. |
 
 ## Modules
@@ -118,7 +117,7 @@ The compiler injects these declarations into every program, so a file names them
 | `std/json5` | `parseJson5` into the same tree. There is no JSON5 writer. |
 | `std/jsondec` | The untyped half of `fromJson`, and the tree accessors (`fieldsOf`, `fieldAt`, `itemsOf`) for a parsed `Json`. The compiler generates the typed half per target type; it reads the document once and builds no `Json` tree. |
 | `std/von` | VON, Vyrn's literal grammar as a file format: `parseVon` (a `gen fn`, so a config error is a build error), `toVon`, `emitVon`, `jsonToVon`. |
-| `std/storage` | `writeAtomic(path, content)`: a temp file renamed over the target, so a crash leaves the old file or the new one. The builtins `save`, `load` and `loadOr` expand to it with `toJson` and `fromJson`. |
+| `std/storage` | `writeAtomic(path, content)`: a temp file renamed over the target, so a crash leaves the old file or the new one. `loadFile(path, decode)` answers `LoadResult<T> = Missing \| Corrupt(Array<Issue>) \| Loaded(T)`, and `loadFileOr(path, decode, other)` the value or `other`. |
 
 ### Programs
 

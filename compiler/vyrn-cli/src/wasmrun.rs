@@ -600,8 +600,14 @@ fn open(
         crew,
     };
     let gen = gen.unwrap_or_default();
-    let (mut store, inst) =
-        wasi::instantiate(&module.module, &policy, &run.argv, gen, extra, |linker| {
+    let mut ticker = None;
+    let (mut store, inst) = wasi::instantiate(
+        &module.module,
+        &policy,
+        &run.argv,
+        gen,
+        extra,
+        |linker| {
             // The host's waits ([`Waits`]).
             linker.func_wrap(
                 vyrn_codegen::direct::WAIT_IMPORTS,
@@ -682,13 +688,16 @@ fn open(
                 },
             )?;
             Ok(())
-        })?;
-    if module.gauge == Gauge::Time {
-        let ticker = sampler::arm(&mut store, |h: &mut Host| {
-            Some(&mut h.x.sampler.as_mut()?.0)
-        });
-        store.data_mut().x.sampler = Some((Sampler::new(), ticker));
-    }
+        },
+        |store| {
+            if module.gauge == Gauge::Time {
+                ticker = Some(sampler::arm(store, |h: &mut Host| {
+                    Some(&mut h.x.sampler.as_mut()?.0)
+                }));
+            }
+        },
+    )?;
+    store.data_mut().x.sampler = ticker.map(|t| (Sampler::new(), t));
     Ok((store, inst))
 }
 

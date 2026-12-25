@@ -48,6 +48,7 @@
 //! place under it, and a call that modifies it. A binding without a promise loses its facts silently.
 //! The sentence names the row that dropped the fact, where one did.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use vyrn_frontend::ast::{BinOp, Bound, Capability, EnumVariant, FnId, Function, Program, Type};
@@ -1662,7 +1663,7 @@ impl<'a> Judge<'a> {
                     };
                     if let (Some(atoms), Val::Name(t)) = (&held, on) {
                         let vs = variants(&self.body.names[t.index()].ty, self.facts.program);
-                        let c = vs.and_then(|vs| arm_variant(arms, i, vs));
+                        let c = vs.as_deref().and_then(|vs| arm_variant(arms, i, vs));
                         if let Some(atoms) = c.and_then(|c| atoms.get(c)) {
                             let bound: Vec<Opaque> =
                                 atoms.iter().map(|o| unpaid(o, *t, &a.binds)).collect();
@@ -2929,7 +2930,8 @@ fn variant_of<'r>(rhs: &'r Rhs, program: &Program) -> Option<(&'r str, &'r [(Arg
     else {
         return None;
     };
-    let v = variants(ty, program)?.iter().find(|v| v.name == *callee)?;
+    let vs = variants(ty, program)?;
+    let v = vs.iter().find(|v| v.name == *callee)?;
     (v.payload.len() == args.len()).then_some((callee.as_str(), args.as_slice()))
 }
 
@@ -3082,23 +3084,31 @@ fn some_tag(rhs: &Rhs, program: &Program) -> Option<u64> {
     let Rhs::Call { ret: Some(ty), .. } = rhs else {
         return None;
     };
-    let mut full = (0..)
-        .zip(variants(ty, program)?)
-        .filter(|(_, v)| !v.payload.is_empty());
+    let vs = variants(ty, program)?;
+    let mut full = (0..).zip(vs.iter()).filter(|(_, v)| !v.payload.is_empty());
     match (full.next(), full.next()) {
         (Some((i, _)), None) => Some(i),
         _ => None,
     }
 }
 
-/// The variants of `ty`, an enum or the name of one the program declares.
-fn variants<'t>(ty: &'t Type, program: &'t Program) -> Option<&'t [EnumVariant]> {
+/// The variants of `ty`, an enum, the name of one the program declares, or a
+/// union of records, whose members are its variants.
+fn variants<'t>(ty: &'t Type, program: &'t Program) -> Option<Cow<'t, [EnumVariant]>> {
+    let union = |t: &Type| match vyrn_frontend::types::resolve(t, &program.type_decls) {
+        Type::Enum(vs) => Some(Cow::Owned(vs)),
+        _ => None,
+    };
     match ty {
-        Type::Enum(vs) => Some(vs),
-        Type::Named(n) => match &program.type_decls.iter().find(|d| d.name == *n)?.base {
-            Type::Enum(vs) => Some(vs),
-            _ => None,
-        },
+        Type::Enum(vs) => Some(Cow::Borrowed(vs)),
+        Type::Union(_) => union(ty),
+        Type::Named(n) | Type::App(vyrn_frontend::ast::Head::Decl(n), _) => {
+            match &program.type_decls.iter().find(|d| d.name == *n)?.base {
+                Type::Enum(vs) if matches!(ty, Type::Named(_)) => Some(Cow::Borrowed(vs)),
+                Type::Union(_) => union(ty),
+                _ => None,
+            }
+        }
         _ => None,
     }
 }

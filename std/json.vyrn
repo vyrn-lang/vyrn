@@ -431,7 +431,7 @@ export gen fn jsonEncoders(t: TypeArg) -> Code {
     for each in t.nodes {
         out = out + vyrn"""
             fn \{jsonEncoder(t, i)}(v: \{each.code}) -> VyrnRt_Json {
-                \{jsonEncoderBody(t, each.shape)}
+                \{jsonEncoderBody(t, i)}
             }
 
             """
@@ -445,10 +445,11 @@ gen fn jsonEncoder(t: TypeArg, i: Int64) -> Name {
     return name("e" + t.nodes[i].shape.name)
 }
 
-gen fn jsonEncoderBody(t: TypeArg, n: TypeNode) -> Code {
+gen fn jsonEncoderBody(t: TypeArg, i: Int64) -> Code {
+    let n = t.nodes[i].shape
     // A `where` type or a union encodes as its base.
     if n.kind == "where" || n.kind == "union" || n.kind == "literal" {
-        return jsonEncoderBody(t, t.nodes[n.args[0]].shape)
+        return jsonEncoderBody(t, n.args[0])
     }
     if n.kind == "record" {
         return vyrn"""
@@ -479,15 +480,19 @@ gen fn jsonEncoderBody(t: TypeArg, n: TypeNode) -> Code {
     }
     if n.kind == "enum" {
         let mut arms = vyrn""
+        let mut k = 0
         for m in n.members {
-            arms = arms + jsonVariant(t, m) + vyrn", "
+            arms = arms + jsonVariant(t, m, t.nodes[i].ctors[k]) + vyrn", "
+            k = k + 1
         }
         return vyrn"return match v { \{arms} }"
     }
     if n.kind == "cases" {
         let mut arms = vyrn""
+        let mut k = 0
         for m in n.members {
-            arms = arms + jsonCase(t, m, n.predicate != "") + vyrn", "
+            arms = arms + jsonCase(t, m, t.nodes[i].ctors[k], n.predicate != "") + vyrn", "
+            k = k + 1
         }
         return vyrn"match v { \{arms} }"
     }
@@ -559,10 +564,9 @@ gen fn jsonLiteral(t: TypeArg, n: TypeNode) -> Code {
 
 /// One match arm for a member of a union of records: its record where a field
 /// tells the members apart (`flat`), else `{"Tag":{..}}`, and `"Tag"` for a
-/// record with no field.
-gen fn jsonCase(t: TypeArg, m: TypeMember, flat: Bool) -> Code {
+/// record with no field. `tag` is the record as generated code names it.
+gen fn jsonCase(t: TypeArg, m: TypeMember, tag: Code, flat: Bool) -> Code {
     let n = t.nodes[jsonRecordOf(t, m.args[0])].shape
-    let tag = name(m.name)
     if n.members.length == 0 {
         return vyrn"\{tag} => { return VyrnRt_JStr(\{m.name}) }"
     }
@@ -586,9 +590,8 @@ gen fn jsonCase(t: TypeArg, m: TypeMember, flat: Bool) -> Code {
 }
 
 /// One match arm in wire form: a nullary variant is a bare string, one payload
-/// `{"Tag":<v>}`, several `{"Tag":[..]}`.
-gen fn jsonVariant(t: TypeArg, m: TypeMember) -> Code {
-    let tag = name(m.name)
+/// `{"Tag":<v>}`, several `{"Tag":[..]}`. `tag` is the variant's constructor.
+gen fn jsonVariant(t: TypeArg, m: TypeMember, tag: Code) -> Code {
     if m.args.length == 0 {
         return vyrn"\{tag} => VyrnRt_JStr(\{m.name})"
     }

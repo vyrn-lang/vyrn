@@ -124,6 +124,13 @@ pub fn wire(ty: &Type, types: &dyn Decls, decode: bool) -> Result<Wire, Type> {
     }
     if let Some(ms) = crate::types::written_cases(ty, types) {
         let tag = crate::types::tag_field(&ms, types);
+        // Two members of one written name, from two modules, would share a tag.
+        let name = |m: &Type| crate::types::written_name(m, types).map(str::to_string);
+        let mut names: Vec<_> = ms.iter().map(name).collect();
+        names.sort_unstable();
+        if tag.is_none() && names.windows(2).any(|w| w[0] == w[1]) {
+            return Err(ty.clone());
+        }
         return Ok(Wire::Cases(ms, tag));
     }
     match r {
@@ -296,7 +303,8 @@ fn enum_codable(
 ) -> Result<(), String> {
     for v in vs {
         for p in &v.payload {
-            codable(p, types, decode, seen).map_err(|_| enum_payload_offender(p, &v.name))?;
+            codable(p, types, decode, seen)
+                .map_err(|_| enum_payload_offender(p, crate::ast::written_variant(&v.name)))?;
         }
     }
     Ok(())
@@ -372,6 +380,7 @@ mod tests {
     fn seed_types() -> HashMap<String, TypeDecl> {
         let d = |name: &str, base: Type, params: Vec<String>| TypeDecl {
             proved: false,
+            written: None,
             name: name.to_string(),
             exported: false,
             export_to: Vec::new(),
@@ -519,6 +528,7 @@ mod tests {
             "MaybeInt".to_string(),
             TypeDecl {
                 proved: false,
+                written: None,
                 name: "MaybeInt".to_string(),
                 exported: false,
                 export_to: Vec::new(),
@@ -555,6 +565,7 @@ mod tests {
             "L".to_string(),
             TypeDecl {
                 proved: false,
+                written: None,
                 name: "L".to_string(),
                 exported: false,
                 export_to: Vec::new(),

@@ -149,6 +149,7 @@ fn failure(decl: &TypeDecl, line: usize) -> Stmt {
 fn refinement(name: String, base: Type, predicate: Option<Expr>, members: Vec<Type>) -> TypeDecl {
     TypeDecl {
         proved: false,
+        written: None,
         name,
         exported: false,
         export_to: Vec::new(),
@@ -355,12 +356,40 @@ fn record_forms(program: &mut Program) {
 /// before the checker runs, so every pass checks it as one: `"GET"` becomes
 /// the name of a declaration [`literal_decl`] writes and `Port | Age` of one
 /// [`union_decl`] writes, and `type Get = "GET"` or `type Open = Port | Age`
-/// becomes that declaration itself. A union of one member is that member, and one
-/// whose base absorbed the rest is the base. A literal no type holds, and a
+/// becomes that declaration itself. A union of one scalar member is that member,
+/// and one whose base absorbed the rest is the base. A declaration that names one
+/// record, `type Locale = En`, is the union with that one member. A literal no type holds, and a
 /// union that forms none ([`crate::types::canonical_union`]), stay for the
 /// checker to refuse.
 /// Running it again names only what the last run did not.
 pub fn name_unions(program: &mut Program) {
+    let decls = &program.type_decls;
+    let named = |d: &TypeDecl| {
+        let mut of = (crate::types::decl_name(&d.base)).filter(|_| d.predicate.is_none());
+        // Past one step for each declaration, an alias cycle is all there is.
+        for _ in decls {
+            let Some(m) = of.and_then(|n| decls.iter().find(|m| m.name == n)) else {
+                return false;
+            };
+            if matches!(m.base, Type::Record(_) | Type::Union(_)) {
+                return true;
+            }
+            of = crate::types::decl_name(&m.base).filter(|_| m.predicate.is_none());
+        }
+        false
+    };
+    let ones: Vec<usize> = (0..decls.len()).filter(|&i| named(&decls[i])).collect();
+    // The table is a clone, built only for a declaration that may be one.
+    if !ones.is_empty() {
+        let types = crate::types::decl_map(program);
+        for i in ones {
+            let d = &mut program.type_decls[i];
+            let one = Type::Union(vec![d.base.clone()]);
+            if crate::types::cases(&one, &types).is_some() {
+                d.base = one;
+            }
+        }
+    }
     // A program that writes neither pays one walk and no allocation.
     let (mut literals, mut unions) = (false, false);
     each_written_type(program, &mut |t, _| {
@@ -502,7 +531,7 @@ fn refine_kinds(program: &mut Program) {
         }
         let mut sites = Sites {
             ty: &mut |t, _| applied(t, &named),
-            args: Some(&mut |args| const_args(args, &named)),
+            args: Some(&mut |_, args| const_args(args, &named)),
             value: None,
             lets: None,
         };
@@ -601,7 +630,7 @@ fn assoc_params(program: &mut Program) {
 }
 
 /// The const kind the bound `name` gives a parameter: `Bool`, a refined
-/// integer type's, or a [`fieldless`] enum's.
+/// integer type's, or a [`fieldless`] sum's.
 fn kind_of(decls: &[TypeDecl], name: &str) -> Option<Kind> {
     if name == "Bool" {
         return Some(Kind::Bool);
@@ -609,7 +638,7 @@ fn kind_of(decls: &[TypeDecl], name: &str) -> Option<Kind> {
     let d = decls
         .iter()
         .find(|d| d.name == name && d.type_params.is_empty())?;
-    match (&d.predicate, fieldless(d)) {
+    match (&d.predicate, fieldless(decls, d)) {
         (_, Some(_)) => Some(Kind::Enum),
         (Some(_), None) => Some(Kind::of_type(&d.base)).filter(|k| *k != Kind::Type),
         (None, None) => None,
@@ -1896,14 +1925,21 @@ fn value_site(
     Ok((erased_base(d, args, &solved), rule))
 }
 
-/// The variants of `d` when it is a non-generic enum whose every variant is
-/// fieldless: the constants of a kind.
-fn fieldless(d: &TypeDecl) -> Option<&[crate::ast::EnumVariant]> {
+/// The names of the cases of `d` when it is a non-generic sum whose every case
+/// is fieldless: the constants of a kind.
+fn fieldless<'d>(decls: &'d [TypeDecl], d: &'d TypeDecl) -> Option<Vec<&'d str>> {
+    let empty = |t: &'d Type| {
+        let Type::Named(n) = t else { return None };
+        let m = decls.iter().find(|m| m.name == n.as_str())?;
+        let bare = m.type_params.is_empty() && m.predicate.is_none();
+        (bare && matches!(&m.base, Type::Record(fs) if fs.is_empty())).then_some(m.name.as_str())
+    };
     match &d.base {
-        Type::Enum(vs) if d.is_enum && d.type_params.is_empty() => vs
-            .iter()
-            .all(|v| v.payload.is_empty())
-            .then_some(vs.as_slice()),
+        _ if !d.type_params.is_empty() => None,
+        Type::Enum(vs) if d.is_enum => (vs.iter())
+            .map(|v| v.payload.is_empty().then_some(v.name.as_str()))
+            .collect(),
+        Type::Union(ms) => ms.iter().map(empty).collect(),
         _ => None,
     }
 }
@@ -1911,9 +1947,10 @@ fn fieldless(d: &TypeDecl) -> Option<&[crate::ast::EnumVariant]> {
 /// Writes each module `let` that consteval folds to an integer, as `SIZE`
 /// in `SmallArray<Int64, SIZE>` with `let SIZE: UInt32 = 8`, as its value,
 /// in every type argument and every constant, and each type argument that
-/// names a variant of a [`fieldless`] enum as that variant. A parameter of
-/// the same name shadows a `let`, and a `let mut` is state, never a
-/// constant.
+/// names a case of a [`fieldless`] sum as that case. A case that is a type of
+/// its own is one only where the parameter it is written for takes a case.
+/// A parameter of the same name shadows a `let`, and a `let mut` is state,
+/// never a constant.
 fn named_consts(program: &mut Program) {
     let mut env = HashMap::new();
     for g in program.globals.iter().filter(|g| !g.mutable) {
@@ -1941,16 +1978,32 @@ fn named_consts(program: &mut Program) {
     let enum_kind = (fns.chain(decls).chain(impls))
         .flatten()
         .any(|tp| tp.kind == Kind::Enum);
-    let types: HashSet<&str> = match enum_kind {
-        true => program.type_decls.iter().map(|d| d.name.as_str()).collect(),
+    let types: HashSet<String> = match enum_kind {
+        true => program.type_decls.iter().map(|d| d.name.clone()).collect(),
         false => HashSet::new(),
     };
     let variants: HashMap<String, String> = (program.type_decls.iter())
         .filter(|_| enum_kind)
-        .filter_map(|d| Some((d, fieldless(d)?)))
-        .flat_map(|(d, vs)| vs.iter().map(|v| (v.name.clone(), d.name.clone())))
-        .filter(|(v, _)| !types.contains(v.as_str()))
+        .filter_map(|d| Some((d, fieldless(&program.type_decls, d)?)))
+        .flat_map(|(d, vs)| vs.into_iter().map(|v| (v.to_string(), d.name.clone())))
         .collect();
+    let variant = |n: &str, takes: bool| {
+        (variants.get(n).filter(|_| takes || !types.contains(n)))
+            .map(|e| (e.clone(), n.to_string()))
+    };
+    // Where each declaration takes a case.
+    let mut kinds: HashMap<String, Vec<bool>> = HashMap::new();
+    let mut takes = |name: &str, tps: &[TypeParam]| {
+        if tps.iter().any(|tp| tp.kind == Kind::Enum) {
+            let at = tps.iter().map(|tp| tp.kind == Kind::Enum).collect();
+            kinds.insert(name.to_string(), at);
+        }
+    };
+    if enum_kind {
+        (program.type_decls.iter()).for_each(|d| takes(&d.name, &d.type_params));
+        let members = program.impls.iter().flat_map(|i| &i.methods);
+        (program.functions.iter().chain(members)).for_each(|f| takes(&f.name, &f.type_params));
+    }
     if lets.is_empty() && variants.is_empty() {
         return;
     }
@@ -1958,24 +2011,32 @@ fn named_consts(program: &mut Program) {
         let v = lets.get(p).filter(|_| own.iter().all(|tp| tp.name != p));
         v.map(|v| Norm::lit(*v))
     };
-    let fold = |args: &mut [Arg], own: &[TypeParam]| {
-        for a in args {
+    let fold = |of: &str, args: &mut [Arg], own: &[TypeParam]| {
+        let takes = kinds.get(of);
+        for (i, a) in args.iter_mut().enumerate() {
             match a {
                 Arg::Type(Type::Named(n)) if lets.contains_key(n.as_str()) => {
                     *a = Arg::Const(Norm::lit(lets[n.as_str()]));
                 }
-                Arg::Type(Type::Named(n)) if variants.contains_key(n.as_str()) => {
-                    *a = Arg::Variant(variants[n.as_str()].clone(), n.to_string());
+                Arg::Type(Type::Named(n)) => {
+                    let takes = takes.is_some_and(|at| at.get(i) == Some(&true));
+                    if let Some((e, v)) = variant(n, takes) {
+                        *a = Arg::Variant(e, v);
+                    }
                 }
                 Arg::Const(n) => *n = n.substitute(&|p| bind(own, p)),
                 _ => {}
             }
         }
     };
+    let declared = |h: &Head| match h {
+        Head::Decl(n) => n.clone(),
+        _ => crate::ast::Name::default(),
+    };
     let in_type = |t: &mut Type, own: &[TypeParam]| {
         crate::types::walk_type_mut(t, &mut |t| {
-            if let Type::App(_, args) = t {
-                fold(args, own);
+            if let Type::App(h, args) = t {
+                fold(&declared(h), args, own);
             }
         })
     };
@@ -2016,11 +2077,11 @@ fn named_consts(program: &mut Program) {
         };
         let mut sites = Sites {
             ty: &mut |t, _| {
-                if let Type::App(_, args) = t {
-                    fold(args, &own);
+                if let Type::App(h, args) = t {
+                    fold(&declared(h), args, &own);
                 }
             },
-            args: Some(&mut |args| fold(args, &own)),
+            args: Some(&mut |of, args| fold(of, args, &own)),
             value: None,
             lets: None,
         };
@@ -2073,12 +2134,12 @@ fn fill_defaults(program: &mut Program) {
 crate::body_scope_descent!(TypeSites, sites_block, sites_stmt, sites_expr, mut);
 
 /// The hooks of a walk over written types: `ty` on each type and each part
-/// of it, with its line; `args`, where set, on a call's type arguments
+/// of it, with its line; `args`, where set, on a call's name and type arguments
 /// before `ty` sees them; and `value`, where set, on each expression before
 /// its parts.
 struct Sites<'f> {
     ty: &'f mut dyn FnMut(&mut Type, usize),
-    args: Option<&'f mut dyn FnMut(&mut [Arg])>,
+    args: Option<&'f mut dyn FnMut(&str, &mut [Arg])>,
     value: Option<&'f mut dyn FnMut(&mut Expr)>,
     /// Each annotated `let`'s type and clause, with its line, before `ty`
     /// walks the type.
@@ -2143,11 +2204,14 @@ impl TypeSites for Sites<'_> {
             value(e);
         }
         if let Expr::Call {
-            type_args, line, ..
+            name,
+            type_args,
+            line,
+            ..
         } = e
         {
             if let Some(args) = &mut self.args {
-                args(type_args);
+                args(name, type_args);
             }
             for t in type_args.iter_mut().filter_map(Arg::ty_mut) {
                 self.walk(t, *line);

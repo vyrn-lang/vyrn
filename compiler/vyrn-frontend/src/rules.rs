@@ -594,7 +594,8 @@ rules! {
         "`?` propagates a failure of `Unit`, which has no value to hand on, but \
         the function returns {ret}, whose failure carries one";
     MatchScrutinee { form, sty }
-        "`{form}` scrutinee must be an Option, Result, or enum, found {sty}";
+        "`{form}` reads an Option, a Result, an enum, an integer, a Bool or a String, found {sty}";
+    PatternLiteral { l, sty } "the literal {l} never matches a value of type {sty}";
     BlockArmAsValue {}
         "a `match` used as a value has single-expression arms; a block arm needs statement position";
     BlockArmOutsideFn {} "a block arm needs a function body around it";
@@ -605,6 +606,9 @@ rules! {
     VariantNotImported { vname, ty, module }
         "`{vname}` is a variant of `{ty}`, which this module does not import: \
         add `import {{ {ty} }} from \"{module}\"`";
+    MemberOfAnotherModule { vname, sty, module }
+        "the `{vname}` this module names is not the one {sty} holds, which \"{module}\" \
+        declares: name that one, `import {{ {vname} as .. }} from \"{module}\"`";
     PatternUnbound { name }
         "each side of `|` binds the same names: this one does not bind `{name}`, or the \
         first does not";
@@ -860,6 +864,12 @@ rules! {
     ClauseChanges { param, name, cap }
         "the `where` clause of parameter `{param}` reads `{name}`, a `{cap}` \
         parameter the body may change";
+    ClausesClash { name, why }
+        "no call of `{name}` passes its `where` clauses: {why}";
+    ResultClash { name, why }
+        "no return of `{name}` passes its result clause: {why}";
+    TypeClash { name, why }
+        "no value passes the `where` clause of `{name}`: {why}";
     ClauseEntry { name, why }
         "`{name}` may not carry a `where` clause on a parameter: {why}";
     OrderField { order, field, elem }
@@ -1081,9 +1091,6 @@ rules! {
         fix "take `{param}: String` and store `{param}.copy()`";
     GoneModule { name, module }
         "`{name}` is `{module}`'s: add `import {{ {name} }} from \"{module}\"`";
-    GoneDesugared { name, module, sugar }
-        "`{name}` is `{module}`'s, and `{sugar}` writes through it: add \
-        `import {{ {name} }} from \"{module}\"`";
     NeedsShow { shown, found } "`{shown}` needs a number, Bool, or String, found {found}";
     NeedsShowImpl { shown, found, key }
         "`{shown}` needs a number, Bool, or String, found {found}: say how it \
@@ -1125,6 +1132,9 @@ rules! {
     TheoremUnproved { name, why } "theorem `{name}` is not proved: {why}";
     PropByRules { name, why } "`{name}` is no proposition by its rules: {why}";
     ProofUnproved { name, why } "the proof of `{name}` does not hold: {why}";
+    ProofEmpty {}
+        "this `proof` block holds no case, so it proves nothing: write \
+        `case result => omega` for the result clause, or delete the block";
     ResultFalse { name, clause, call, value }
         "the result clause of `{name}`, `{clause}`, is false: `{call}` returns {value}";
     TacticExpected { found }
@@ -1703,6 +1713,8 @@ rules! {
         "String has no `length`: use `byteLength` for bytes or `charCount()` for Unicode \
         scalars";
     FieldOnNonRecord { field, other } "cannot access field `{field}` on non-record type {other}";
+    FieldOnSum { field, ty }
+        "cannot access field `{field}` on `{ty}`, whose value is one of its cases: `match` it, and read `{field}` in the arm of the case that holds it";
     TryConstructNotScalar { name } "`{name}?(..)` is only for scalar refinement types and nominal scalar types";
     UnionConstruct { name } "`{name}` is a union, which has no constructor: construct one of its members";
     TryConstructArity { name, got } "`{name}?` takes 1 argument, got {got}";
@@ -1778,4 +1790,8 @@ rules! {
     ShrinkNeedsArray { op, t } "`{op}` needs an `Array<T>`, found {t}";
     DuplicateArm { v } "duplicate `{v}` arm";
     MissingVariant { v } "`match` is missing variant `{v}`";
+    MissingLiteral { v } "`match` is missing `{v}`";
+    WildListed { v } "`_` cannot stand for a value that can be listed: write an arm for `{v}`";
+    MatchOpen { sty, v }
+        "the values of {sty} cannot be listed, so this `match` needs an arm `{v}`";
 }

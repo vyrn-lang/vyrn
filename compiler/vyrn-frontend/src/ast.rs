@@ -1054,6 +1054,9 @@ pub struct TypeDecl {
     /// `predicate` (`ctor::erase_values`): no build checks the rule, so a
     /// value the prover cannot show holds it is refused.
     pub proved: bool,
+    /// The name its module wrote, where the link gave it another
+    /// ([`TypeDecl::written`]).
+    pub written: Option<String>,
     pub line: usize,
 }
 
@@ -1085,6 +1088,11 @@ impl Private {
 }
 
 impl TypeDecl {
+    /// The name its module wrote: what JSON, a schema and a sentence say.
+    pub fn written(&self) -> &str {
+        self.written.as_deref().unwrap_or(&self.name)
+    }
+
     /// Whether field `field` of the declaration's record is private to its
     /// module.
     pub fn private_field(&self, field: &str) -> bool {
@@ -1175,6 +1183,18 @@ pub struct EnumVariant {
     pub name: String,
     /// Empty for a nullary variant.
     pub payload: Vec<Type>,
+}
+
+/// The name a variant's enum wrote for it, from its linked name: `json$JStr`
+/// is a runtime module's `JStr`, and `Dup$1` a `Dup` that the link told apart
+/// from another module's. No source spells a `$`, and no name starts with a
+/// digit, so the two forms never meet.
+pub fn written_variant(linked: &str) -> &str {
+    match linked.rsplit_once('$') {
+        Some((name, n)) if n.starts_with(|c: char| c.is_ascii_digit()) => written_variant(name),
+        Some((_, name)) => name,
+        None => linked,
+    }
 }
 
 /// A protocol: a named set of method signatures. A type provides them with
@@ -2026,6 +2046,23 @@ impl Literal {
                 _ => None,
             },
             _ => None,
+        }
+    }
+
+    /// Whether a value of the scalar type `base` can equal the literal.
+    pub fn is_of(&self, base: &Type) -> bool {
+        match (self, base) {
+            (Literal::Int(n), Type::Int) => i64::try_from(*n).is_ok(),
+            (Literal::Int(n), Type::IntN { bits, signed }) => {
+                let half = 1i128 << (bits - 1);
+                match signed {
+                    true => (-half..half).contains(n),
+                    false => (0..2 * half).contains(n),
+                }
+            }
+            (Literal::Bool(_), Type::Bool) => true,
+            (Literal::Str(_), t) => t.is_string(),
+            _ => false,
         }
     }
 
@@ -3605,13 +3642,19 @@ impl MatchArm {
     }
 }
 
-/// A pattern in a `match` arm. Only [`Pattern::Variant`] can be written; a
-/// desugar builds the others.
+/// A pattern in a `match` arm. A source writes [`Pattern::Variant`],
+/// [`Pattern::Literals`] and [`Pattern::Wild`]; a desugar builds the others.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Pattern {
     /// `Circle(r)`, `Empty`, `Some(x)`, `None`, `Ok(x)`, `Err(e)`. The scrutinee
     /// decides what the name means. The slot starts where the name is spelled.
     Variant(String, Vec<Binder>, Id),
+    /// `"GET"`, or `1 | 2`: the values equal to one of the literals. The slot
+    /// starts where the first is spelled.
+    Literals(Vec<Literal>, Id),
+    /// `_`: every value no arm above takes, of a type whose values cannot be
+    /// listed.
+    Wild(Id),
     /// The tag-1 arm: `Some` or `Ok`. The parser's `??` desugar has no types to
     /// choose with, so it builds this and `??` inherits `match`'s drops,
     /// ownership and validation.
@@ -3646,7 +3689,7 @@ impl Pattern {
         match self {
             Pattern::Success(b) | Pattern::Failure(b) => std::slice::from_ref(b),
             Pattern::Variant(_, binds, _) => binds,
-            Pattern::Other => &[],
+            Pattern::Literals(..) | Pattern::Wild(_) | Pattern::Other => &[],
         }
     }
 
@@ -3654,7 +3697,7 @@ impl Pattern {
         match self {
             Pattern::Success(b) | Pattern::Failure(b) => vec![b],
             Pattern::Variant(_, binds, _) => binds.iter_mut().collect(),
-            Pattern::Other => Vec::new(),
+            Pattern::Literals(..) | Pattern::Wild(_) | Pattern::Other => Vec::new(),
         }
     }
 }
@@ -4279,7 +4322,10 @@ impl Numbering {
             } => {
                 self.expr(scrutinee);
                 for a in arms {
-                    if let Pattern::Variant(_, _, at) = &mut a.pattern {
+                    if let Pattern::Variant(_, _, at)
+                    | Pattern::Literals(_, at)
+                    | Pattern::Wild(at) = &mut a.pattern
+                    {
                         self.leaf(at);
                     }
                     self.binders(a.pattern.binders_mut());

@@ -146,7 +146,8 @@ pub fn exit_code(call: wasmtime::Result<()>) -> wasmtime::Result<i32> {
 
 /// Links the WASI calls `policy` serves and the `vyrn_gen` imports, then
 /// `extra`'s, traps every other import, and instantiates `module` on a store
-/// under `policy` with `argv`. The store's memory is set; `_start` has not run.
+/// under `policy` with `argv`, after `ready` saw the store. The store's memory is
+/// set; `_start` has not run.
 pub fn instantiate<X: 'static>(
     module: &Module,
     policy: &Policy,
@@ -154,8 +155,9 @@ pub fn instantiate<X: 'static>(
     gen: GenState,
     x: X,
     extra: impl FnOnce(&mut Linker<Guest<X>>) -> wasmtime::Result<()>,
+    ready: impl FnOnce(&mut Store<Guest<X>>),
 ) -> Result<(Store<Guest<X>>, Instance), String> {
-    start(&linked(module, policy, extra)?, policy, argv, gen, x)
+    start(&linked(module, policy, extra)?, policy, argv, gen, x, ready)
 }
 
 /// `module` linked under `policy` and `extra`, ready for [`start`] in any
@@ -177,13 +179,16 @@ pub fn linked<X: 'static>(
         .map_err(|e| format!("instantiate: {e}"))
 }
 
-/// A fresh store for `pre`'s module under `policy`, and its instance.
+/// A fresh store for `pre`'s module under `policy`, and its instance. `ready` sees
+/// the store first: where the engine cannot map the module's data in place, as on
+/// Windows, compiled code copies it here, under the engine's fuel and epoch.
 pub fn start<X: 'static>(
     pre: &InstancePre<Guest<X>>,
     policy: &Policy,
     argv: &[String],
     gen: GenState,
     x: X,
+    ready: impl FnOnce(&mut Store<Guest<X>>),
 ) -> Result<(Store<Guest<X>>, Instance), String> {
     let guest = Guest {
         wasi: Wasi::new(policy, argv),
@@ -194,6 +199,7 @@ pub fn start<X: 'static>(
     if let Some(fuel) = policy.fuel {
         store.set_fuel(fuel).map_err(|e| e.to_string())?;
     }
+    ready(&mut store);
     let inst = pre
         .instantiate(&mut store)
         .map_err(|e| format!("instantiate: {e}"))?;

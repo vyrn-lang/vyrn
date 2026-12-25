@@ -1,0 +1,84 @@
+// A value of one record is used as the union that lists it: it answers the
+// union's methods, and a union of empty records gives the constants of a kind.
+
+import { print } from "std/io"
+import { across, band } from "./lib/bands"
+import { Dot, Mark, Ring, bigger } from "./lib/marks"
+import { inside, outline } from "./lib/outlines"
+
+protocol Shown {
+    fn shown(self) -> String
+}
+
+impl Shown for Mark {
+    fn shown(self) -> String {
+        return match self { Dot => "dot", Ring(r, name) => "\{name} \{r}" }
+    }
+}
+
+type Some2<T> = { value: T }
+
+type None2 = {}
+
+type Maybe<T> = Some2<T> | None2
+
+protocol Counted {
+    fn count(self) -> Int64
+}
+
+impl<T> Counted for Maybe<T> {
+    fn count(self) -> Int64 {
+        return match self { Some2(_) => 1, None2 => 0 }
+    }
+}
+
+impl<T> Maybe<T> {
+    fn orElse(consume self, d: consume T) -> T {
+        return match consume self { Some2(v) => v, None2 => d }
+    }
+}
+
+// A union declared with one member, as a list of languages may start.
+type En = { hello: String }
+
+type Locale = En
+
+// Another name for that union.
+type Site = Locale
+
+fn greet(l: Site) -> String {
+    return match l { En(hello) => hello.copy() }
+}
+
+type Little = {}
+
+type Big = {}
+
+type Endian = Little | Big
+
+type Codec<E: Endian> = { bytes: Array<UInt8> }
+
+fn width<E: Endian>(c: Codec<E>) -> Int64 {
+    let each = match E { Little => 1, Big => 2 }
+    return each * c.bytes.length
+}
+
+fn weight<E: Endian>() -> Int64 {
+    return match E { Little => 10, Big => 20 }
+}
+
+fn main() -> Int64 {
+    // The type of `ring` is `Ring`, and `shown` is the union's.
+    let ring = Ring(4, "ring")
+    print("\{ring.shown()}, \{Dot.shown()}, \{ring.r}")
+    print("\{outline(ring)} \{inside(ring)} \{outline(Dot) + inside(Dot)}")
+    print(bigger(ring).shown())
+    print("\{Some2(5).count()} \{Some2("a").orElse("b")}")
+    print(greet(En("hello")))
+    print("\{across(band(3))} \{across(band(0))}")
+    // `Big` is a constant where a parameter takes one, and a type elsewhere.
+    let codec: Codec<Big> = Codec { bytes: [1, 2, 3] }
+    let bigs: Array<Big> = [Big, Big]
+    print("\{width(codec)} \{weight<Little>()} \{weight<Big>()} \{bigs.length}")
+    return 0
+}
