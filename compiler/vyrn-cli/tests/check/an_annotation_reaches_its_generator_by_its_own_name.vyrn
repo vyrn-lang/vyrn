@@ -1,0 +1,10 @@
+import { Tag as T, named } from "./annotation_gens_lib"
+import * as gens from "./annotation_gens_lib"
+
+@T { text: "a" }
+@named
+type P = { @gens.Tag { text: "b" } a: Int64 }
+
+fn all() -> String {
+    return TagOn() + TagOna() + namedOn()
+}

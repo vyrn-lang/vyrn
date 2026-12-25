@@ -1,12 +1,13 @@
 <script>
-import { ApiEntry, apiBlurb, apiEntries, apiIntro, apiKnown, apiSource, apiSourceLine, apiTests, apiHref, exportPhrase } from "../../../docs"
-import { Demo, demoFor, guideUseCount, chapterHref } from "../../../guide"
+import { ApiEntry, apiBlurb, apiEntries, apiIntro, apiKnown, apiModules, apiSource, apiSourceLine, apiTests, apiHref, apiPath, exportPhrase } from "../../../docs"
+import { demosFor } from "../../../guide"
 import { examplesUsing, usesOfModule, usedByModule } from "../../../stdgraph"
 import { blob } from "../../../repo"
 import { Head, PageError, ParamQuery, notFound, paramQuery } from "std/ui"
+import { staticHref } from "std/static"
 import { pageHeadWith } from "../../../nav"
 import { mdUrl, askClaudeUrl } from "../../../pagemd"
-import { TreeGroup, Pager, docsTree, pagerFor } from "../../../docshell"
+import { TreeGroup, Pager, areaTree, pagerFor } from "../../../docshell"
 import { Icon } from "../../../icons"
 import { Markup } from "std/html"
 params { module: String }
@@ -15,6 +16,14 @@ type ModuleDoc = { name: String, intro: Markup, entries: Array<ApiEntry> }
 
 export fn head(d: ModuleDoc) -> Head {
     return pageHeadWith("std/" + d.name + " — Vyrn", apiBlurb(d.name))
+}
+
+export fn paths() -> Array<Params> {
+    let mut out: Array<Params> = []
+    for m in apiModules() {
+        out.push(Params { module: m.name.copy() })
+    }
+    return out
 }
 
 export fn data() -> ParamQuery<Params, Result<ModuleDoc, PageError>> {
@@ -68,17 +77,15 @@ fn samples(m: String) -> Array<Sample> {
     return out
 }
 
-fn demoOf(m: String, e: ApiEntry) -> Demo {
-    return demoFor(m, e.name)
-}
-
 fn usedInLabel(m: String, e: ApiEntry) -> String {
-    let n = guideUseCount(m, e.name)
-    let title = demoOf(m, e).title
-    if n > 1 {
-        return "Used in " + n.toString() + " guide programs, first in: " + title
+    let found = demosFor(m, e.name)
+    if found.length == 0 {
+        return ""
     }
-    return "Used in the guide: " + title
+    if found.length > 1 {
+        return "Used in " + found.length.toString() + " guide programs, first in: " + found[0].title
+    }
+    return "Used in the guide: " + found[0].title
 }
 
 fn sourceLabel(m: String, e: ApiEntry) -> String {
@@ -86,20 +93,24 @@ fn sourceLabel(m: String, e: ApiEntry) -> String {
 }
 
 fn hasDemo(m: String, e: ApiEntry) -> Bool {
-    return demoFor(m, e.name).block.byteLength > 0
+    return demosFor(m, e.name).length > 0
 }
 
 fn demoChapterHref(m: String, e: ApiEntry) -> String {
-    let d = demoFor(m, e.name)
-    return chapterHref(d.chapter) + "#" + d.section
+    let first = demosFor(m, e.name)[0]
+    return staticHref(first.chapter) + "#" + first.section
+}
+
+fn demoPlayHref(m: String, e: ApiEntry) -> String {
+    return demosFor(m, e.name)[0].play
 }
 
 fn tree(m: String) -> Array<TreeGroup> {
-    return docsTree(m)
+    return areaTree("/docs", apiPath(m))
 }
 
 fn pager(m: String) -> Pager {
-    return pagerFor(docsTree(m))
+    return pagerFor(areaTree("/docs", apiPath(m)))
 }
 
 fn claudeHref(m: String) -> String {
@@ -176,7 +187,7 @@ fn claudeHref(m: String) -> String {
                 <span class="entryacts">
                     <a class="iconlink" :href="apiSourceLine(data.name, e.line)" :title="sourceLabel(data.name, e)"><Icon name="bytesize:code"/><span class="sr-only">{{ sourceLabel(data.name, e) }}</span></a>
                     <a class="iconlink" v-if="hasDemo(data.name, e)" :href="demoChapterHref(data.name, e)" :title="usedInLabel(data.name, e)"><Icon name="bytesize:book"/><span class="sr-only">{{ usedInLabel(data.name, e) }}</span></a>
-                    <a class="iconlink" v-if="hasDemo(data.name, e)" :href="demoOf(data.name, e).play" title="Run it in the playground"><Icon name="bytesize:play"/><span class="sr-only">Run it in the playground</span></a>
+                    <a class="iconlink" v-if="hasDemo(data.name, e)" :href="demoPlayHref(data.name, e)" title="Run it in the playground"><Icon name="bytesize:play"/><span class="sr-only">Run it in the playground</span></a>
                 </span>
             </div>
             <pre class="code" v-html="e.sig"></pre>

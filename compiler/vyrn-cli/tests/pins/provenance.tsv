@@ -9,9 +9,6 @@ std/graphql gqlStep	identity+fresh(end) pointwise		identity+fresh(end)	differs
 std/graphql gqlArgsBesides	subsequence field-update(value)		subsequence	differs
 std/html copyHtmlArray	identity pointwise		identity	differs
 std/html withKey	identity+fresh(end)		identity+fresh(end)	agrees
-std/html childPath	identity+fresh(end)		identity+fresh(end)	agrees
-std/html listInsert	identity+fresh(inside)		identity+fresh(inside)	agrees
-std/html listMove	unknown	it returns an array the body did not build	gather	differs
 std/http httpNamesOf	fresh		fresh	agrees
 std/json copyJsonArray	identity pointwise		identity	differs
 std/json copyJsonFields	identity field-update(value)		identity	differs
@@ -21,7 +18,6 @@ std/openapi oaSorted	unknown	two paths hold different arrays	unknown	agrees
 std/regex joinHoles	concat		concat	agrees
 std/ui uiAppendStr	identity+fresh(end)		identity+fresh(end)	agrees
 std/ui uiDynNamesOf	subsequence pointwise		subsequence pointwise	agrees
-std/ui uiHeadJoin2	no core body		concat	differs
 std/ui uiDynArgs	fresh		fresh	agrees
 std/ui uiDispatchOrder	fresh		fresh	agrees
 std/von copyVonArray	identity pointwise		identity	differs

@@ -101,11 +101,11 @@ fn emit_gen_shows_the_synthesized_component_module() {
     );
 
     assert!(
-        src.contains("On(\"click\", \"removeRow\", (item.id).toString())"),
+        src.contains("let kr_2_a1: Attr = On(\"click\", vyxEvent.onMouse(event -> {\n        let item = kr_2_a1_item\n        removeRow(item.id)\n    }))"),
         "event lowering:\n{src}"
     );
     assert!(
-        src.contains("On(\"input\", \"setQty\""),
+        src.contains("setQty(item, event.value)"),
         "input event:\n{src}"
     );
     assert!(src.contains("Cls(\"row\")"), "class -> Cls:\n{src}");
@@ -173,20 +173,278 @@ fn unknown_component_fails_naming_the_tag() {
     assert!(err.contains("Missing"), "diagnostic names the tag:\n{err}");
 }
 
+/// The code of an event is checked where it stands, as an expression of the template is.
 #[test]
-fn non_scalar_event_arg_fails() {
-    let dir = scratch("nonscalar");
+fn a_wrong_event_is_refused_at_its_attribute() {
+    const PICK: &str = "fn pick(id: Int64) {}\n";
+    for (tag, call, says) in [
+        (
+            "evname",
+            "@clik=\"pick(1)\"",
+            "`@clik` is no event a browser sends",
+        ),
+        (
+            "evbare",
+            "@click=\"pick\"",
+            "`@click` names `pick` and does not call it",
+        ),
+        ("evempty", "@click", "`@click` runs nothing"),
+        ("evmissing", "@click=\"pik(1)\"", "pik"),
+        (
+            "evtype",
+            "@click='pick(\"a\")'",
+            "expects Int64, found String",
+        ),
+        ("evfield", "@click=\"pick(event.value)\"", "value"),
+        ("evplain", "@focus=\"pick(event.button)\"", "event"),
+    ] {
+        let dir = scratch(tag);
+        write(
+            &dir.join("comp/Widget.vyx"),
+            &format!(
+                "<script>\n{PICK}</script>\n<template>\n<button {call}>x</button>\n</template>\n"
+            ),
+        );
+        write(&dir.join("app.vyrn"), APP);
+        let (ok, err) = run_app(&dir);
+        assert!(!ok, "{call} must be refused");
+        assert!(err.contains(says), "{call}:\n{err}");
+        assert!(err.contains("Widget.vyx:5:"), "{call}, at its line:\n{err}");
+    }
+}
+
+/// `@pick` on a component is its prop `onPick`, whose type says what `event` is.
+#[test]
+fn a_component_event_fills_a_function_prop() {
+    for (tag, call, says) in [
+        ("cevok", "@pick=\"take(event)\"", ""),
+        (
+            "cevtype",
+            "@pick=\"take(event)\" @done=\"take(event)\"",
+            "event",
+        ),
+        ("cevmissing", "", "`<Item>` is given no `onPick`"),
+        (
+            "cevplain",
+            "@pick=\"take(event)\" @label=\"take(1)\"",
+            "its prop `onLabel`, which holds no function",
+        ),
+        (
+            "cevnone",
+            "@pick=\"take(event)\" @gone=\"take(1)\"",
+            "no prop `onGone` takes it",
+        ),
+        (
+            "cevtwice",
+            "@pick=\"take(event)\" :onPick=\"take\"",
+            "`:onPick` gives it too",
+        ),
+    ] {
+        let dir = scratch(tag);
+        write(
+            &dir.join("comp/Item.vyx"),
+            "<script>\nprops { onPick: fn(Int64), onDone: fn() = () -> {}, onLabel: String = \"x\" }\n</script>\n\
+             <template>\n<button @click=\"onPick(3)\" @blur=\"onDone()\">{{ onLabel }}</button>\n</template>\n",
+        );
+        write(
+            &dir.join("comp/Widget.vyx"),
+            &format!("<script>\nfn take(n: Int64) {{}}\n</script>\n<template>\n<p>\n<Item {call}/>\n</p>\n</template>\n"),
+        );
+        write(&dir.join("app.vyrn"), APP);
+        let (ok, err) = run_app(&dir);
+        assert_eq!(ok, says.is_empty(), "{call}:\n{err}");
+        assert!(err.contains(says), "{call}:\n{err}");
+    }
+}
+
+/// A fault of a `state` block is one of the `.vyx`, at its line.
+#[test]
+fn a_wrong_state_is_refused_in_the_component() {
+    const BLOCK: &str = "state { n: Int64 = 0 }";
+    for (tag, script, call, line, says) in [
+        (
+            "stmut",
+            "let mut n = 0",
+            "state.n = 1",
+            3,
+            "declare it in a `state { name: Type = value }` block",
+        ),
+        (
+            "stbare",
+            "state { n: Int64 }",
+            "state.n = 1",
+            3,
+            "`n` has no starting value",
+        ),
+        (
+            "sttwice",
+            "state { n: Int64 = 0 }\nstate { m: Int64 = 0 }",
+            "state.n = 1",
+            1,
+            "declares `state` more than once",
+        ),
+        (
+            "sttype",
+            "state { n: Int64 = title }",
+            "state.n = 1",
+            3,
+            "declared Int64 but initializer is String",
+        ),
+        (
+            "stfn",
+            "state { n: fn() = () -> {} }",
+            "state.n()",
+            3,
+            "not a codable type",
+        ),
+        ("stfield", BLOCK, "state.m = 1", 6, "has no field `m`"),
+    ] {
+        let dir = scratch(tag);
+        write(
+            &dir.join("comp/Widget.vyx"),
+            &format!("<script>\nprops {{ title: String }}\n{script}\n</script>\n<template>\n<b @click=\"{call}\">x</b>\n</template>\n"),
+        );
+        write(&dir.join("app.vyrn"), APP);
+        let (ok, err) = run_app(&dir);
+        assert!(!ok, "{tag} compiled");
+        assert!(err.contains(says), "{tag}:\n{err}");
+        if line > 1 {
+            assert!(
+                err.contains(&format!("Widget.vyx:{line}:")),
+                "{tag}, at its line:\n{err}"
+            );
+        }
+    }
+}
+
+/// A component without state passes on the place of one inside it, through a shared
+/// folder too. Each calls its state type `State`.
+#[test]
+fn a_component_with_state_is_found_through_those_without() {
+    let dir = kit_project("kitstate", "<Tone/><Own/>");
+    let holder = |start: &str| {
+        format!("<script>\nstate {{ n: Int64 = {start} }}\nfn {start}(state: modify State) {{ state.n = 0 }}\n</script>\n<template><i @click=\"{start}(state)\">{{{{ state.n }}}}</i></template>")
+    };
     write(
-        &dir.join("comp/Widget.vyx"),
-        "<template>\n<button @click=\"go(a, b)\">x</button>\n</template>\n",
+        &dir.join("kit/Mark.vyx"),
+        &holder("seven").replace("= seven", "= 7"),
     );
-    write(&dir.join("app.vyrn"), APP);
-    let (ok, err) = run_app(&dir);
-    assert!(!ok, "a multi-argument event handler must fail to load");
+    write(
+        &dir.join("c/Own.vyx"),
+        &holder("eight").replace("= eight", "= 8"),
+    );
+    let (ok, out) = run_app(&dir);
+    assert!(ok, "{out}");
+    assert!(out.contains(">7</i>") && out.contains(">8</i>"), "{out}");
+    let gen = vyrn()
+        .arg("emit-gen")
+        .arg(dir.join("app.vyrn"))
+        .output()
+        .expect("emit-gen");
+    let gen = String::from_utf8_lossy(&gen.stdout).to_string();
+    assert!(gen.contains("vyxKit.tone_at("), "{gen}");
+    assert!(!gen.contains("local_at("), "{gen}");
+}
+
+/// Components declare the same names, each its own: in a hole of a string, in a type, an
+/// event and an argument, past a field, a label and a loop variable of the name. A prop may
+/// have the name of a `std/html` function the module calls.
+#[test]
+fn components_declare_the_same_names() {
+    let dir = scratch("ownnames");
+    write(
+        &dir.join("c/A.vyx"),
+        r#"<script>
+props { row: Row, on: String, text: String = "t" }
+state { on: Bool = false }
+type Row = { toggle: Int64, label: String }
+fn toggle(state: modify State) { state.on = !state.on }
+fn label(r: Row) -> String {
+  let label = "a"
+  return "\{label} \{mark(r)} \{r.label}"
+}
+fn marks() -> Array<String> { return ["z"] }
+fn mark(r: Row) -> String { return "A" + r.toggle.toString() }
+</script>
+<template><b @click="toggle(state)">{{ label(row) }} {{ "\{mark(row)}" }}<i v-for="mark in marks()" :key="mark">{{ mark }}</i>{{ text }}</b></template>
+"#,
+    );
+    write(
+        &dir.join("c/B.vyx"),
+        r#"<script>
+import { row } from "../r"
+state { on: Bool = false }
+type Row = { toggle: Int64, label: String }
+fn toggle(state: modify State) { state.on = true }
+fn mark(r: Row) -> String { return "B" + r.label }
+fn a() -> String { return "own a" }
+</script>
+<template><p @click="toggle(state)">{{ mark(Row { toggle: 1, label: a() }) }}<A :row="Row { toggle: row(), label: a() }" on="x"/></p></template>
+"#,
+    );
+    write(&dir.join("vyrn.json"), "{}");
+    write(
+        &dir.join("r.vyrn"),
+        "export fn row() -> Int64 { return 7 }\n",
+    );
+    write(
+        &dir.join("app.vyrn"),
+        r#"import { components } from "std/vyx"
+import { print } from "std/io"
+import { toHtmlString } from "std/html"
+import { b } from components("./c")
+fn main() -> Int64 {
+    print(toHtmlString(b()))
+    return 0
+}
+"#,
+    );
+    let (ok, out) = run_app(&dir);
+    assert!(ok, "{out}");
     assert!(
-        err.contains("passes more than one argument"),
-        "non-scalar diagnostic:\n{err}"
+        out.contains("Bown a") && out.contains("a A7 own a A7") && out.contains("z</i>t<"),
+        "{out}"
     );
+}
+
+/// A page's state starts from what the page loaded.
+#[test]
+fn a_page_and_its_layout_have_state() {
+    let dir = scratch("pagestate");
+    write(
+        &dir.join("pages/index.vyx"),
+        r#"<script>
+import { Query, query } from "std/ui"
+type Data = { n: Int64 }
+state { at: Int64 = next(data.n) }
+fn next(n: Int64) -> Int64 { return n + 1 }
+fn fetch() -> Validation<Data> { return Valid(Data { n: 3 }) }
+export fn data() -> Query<Validation<Data>> { return query(fetch) }
+</script>
+<template><b @click="state.at = 0">{{ state.at }}</b></template>
+"#,
+    );
+    write(
+        &dir.join("pages/layout.vyx"),
+        "<script>\nstate { wide: Bool = true }\n</script>\n<template><div @click=\"state.wide = false\"><i v-if=\"state.wide\">wide</i><slot/></div></template>\n",
+    );
+    write(
+        &dir.join("app.vyrn"),
+        r#"import { pages, pagesClient } from "std/ui"
+import { route } from pages("./pages")
+import * as client from pagesClient("./pages")
+import { print } from "std/io"
+import { Request } from "std/message"
+
+fn main() -> Int64 {
+    print(route(Request { method: "GET", path: "/", headers: [:], body: [] }).bodyText() ?? "")
+    return 0
+}
+"#,
+    );
+    let (ok, out) = run_app(&dir);
+    assert!(ok, "{out}");
+    assert!(out.contains("<div><i>wide</i><b>4</b></div>"), "{out}");
 }
 
 #[test]
@@ -727,41 +985,6 @@ fn an_empty_template_is_found_not_missing() {
     );
 }
 
-/// The arity guard counts brackets, and `>` is a comparison: counted as a bracket,
-/// it hides the comma and the generator emits an unparseable call.
-#[test]
-fn a_comparison_in_a_multi_arg_event_still_reports_the_arity() {
-    let dir = scratch("cmpevent");
-    write(
-        &dir.join("comp/Widget.vyx"),
-        "<template>\n<button @click=\"pick(a > b, c)\">x</button>\n</template>\n",
-    );
-    write(&dir.join("app.vyrn"), APP);
-    let (ok, err) = run_app(&dir);
-    assert!(!ok, "a multi-argument event handler must fail to load");
-    assert!(
-        err.contains("passes more than one argument"),
-        "the arity diagnostic, not a parse error:\n{err}"
-    );
-    assert!(
-        !err.contains("expected RParen"),
-        "the generator must not emit unparseable Vyrn:\n{err}"
-    );
-}
-
-#[test]
-fn a_comparison_inside_a_single_event_argument_compiles() {
-    let dir = scratch("cmpone");
-    write(
-        &dir.join("comp/Widget.vyx"),
-        "<script>\nprops { a: Int64, b: Int64 }\n</script>\n\
-         <template>\n<button @click=\"pick(a > b)\">x</button>\n</template>\n",
-    );
-    write(&dir.join("app.vyrn"), APP);
-    let (ok, err) = run_app(&dir);
-    assert!(ok, "one comparison is one argument:\n{err}");
-}
-
 /// `<script>` bodies whose first `</script>` sits in a string or a comment. An import
 /// and a `props` block follow each, so a scanner that reaches them saw past the decoy.
 const DECOY_SCRIPTS: &[(&str, &str)] = &[
@@ -1135,7 +1358,7 @@ fn an_unchanged_rebuild_regenerates_no_provider() {
     assert_eq!(
         after_first.len(),
         9,
-        "one entry for the template, one per tag, std/vyx's grammar and catalogue, the message grammar the catalogue reads, and std/htmlspec's file, its decoder and its flags: {after_first:?}"
+        "one entry for the template, one per tag, std/vyx's grammar and catalogue, the message grammar the catalogue reads, and std/htmlspec's file, its decoder and its names: {after_first:?}"
     );
     let second = build();
     assert_eq!(first, second, "the cached rebuild rendered differently");
@@ -1178,7 +1401,10 @@ const ALLOWED_CAPITALIZED_LITERALS: &[&str] = &[
     "SkimBody",
     "Source",
     "Type",
-    // Type spellings the generated module writes.
+    // Type spellings the generated module writes, and the name a script gives the
+    // type of its `state` block.
+    "State",
+    "Attr",
     "Data",
     "Html",
     "PageError",
@@ -1187,6 +1413,10 @@ const ALLOWED_CAPITALIZED_LITERALS: &[&str] = &[
     "UiErrorBody",
     "UiLayoutBody",
     "UiPageBody",
+    // The kind of an event that carries nothing, from `std/htmlspec.json`.
+    "Plain",
+    // The type of a layout's `path`.
+    "String",
 ];
 
 #[test]
@@ -1493,7 +1723,7 @@ fn a_style_block_warns_of_undefined_classes_and_unused_rules() {
     write(&dir.join("public/app.css"), ".linked { a: b; }\n");
     write(
         &dir.join("routes/layout.vyx"),
-        "<script>\nhead {\n    stylesheet \"/app.css\"\n}\n</script>\n<template>\n<div><slot/></div>\n</template>\n",
+        "<script>\nimport { Head, stylesheet } from \"std/ui\"\nexport fn head() -> Head {\n    return Head { title: None, root: [], nodes: [stylesheet(\"/app.css\")] }\n}\n</script>\n<template>\n<div><slot/></div>\n</template>\n",
     );
     write(
         &dir.join("comp/Widget.vyx"),
@@ -1594,13 +1824,13 @@ fn a_prop_left_out_takes_its_default_and_an_empty_attribute_is_left_out() {
 fn a_tag_passes_its_class_events_and_hyphenated_attributes_to_the_root() {
     let dir = button_project(
         "passthrough",
-        r#"<Btn kind="b" :size="Small" disabled class="wide" aria-pressed="true" :aria-current='if here { Some("page") } else { None }' @click="go(3)"/>"#,
+        r#"<Btn kind="b" :size="Small" disabled class="wide" aria-pressed="true" :aria-current='if here { Some("page") } else { None }' @click="here.toString()"/>"#,
     );
     let (ok, out) = run_app(&dir);
     assert!(ok, "{out}");
     assert_eq!(
         out.trim(),
-        r#"<button class="btn wide" data-size="sm" disabled="" aria-pressed="true" aria-current="page" data-on-click="go" data-arg-click="3">b, = }</button>"#,
+        r#"<button class="btn wide" data-size="sm" disabled="" aria-pressed="true" aria-current="page">b, = }</button>"#,
         "{out}"
     );
 }
@@ -1778,6 +2008,88 @@ fn a_tag_no_own_file_answers_calls_the_kit_and_brings_its_styles() {
     assert_eq!(out.matches("/* kit/Tone.vyx */").count(), 1, "{out}");
 }
 
+/// The script line that imports the folder `kit` of [`kit_project`] as `base`.
+const BASE: &str =
+    "import { components } from \"std/vyx\"\nimport * as base from components(\"../kit\")";
+
+#[test]
+fn a_component_wraps_one_of_its_own_name_from_an_imported_folder() {
+    let dir = kit_project("nswrap", "<Local/><Mark/>");
+    write(
+        &dir.join("c/Local.vyx"),
+        &format!("<script>\n{BASE}\n</script>\n<template><base.Tone tone=\"loud\" class=\"big\"><base.Local/></base.Tone></template>"),
+    );
+    write(
+        &dir.join("kit/Mark.vyx"),
+        "<script>\nstate { n: Int64 = 7 }\nfn up(state: modify State) { state.n = 8 }\n</script>\n<template><i @click=\"up(state)\">{{ state.n }}</i></template>",
+    );
+    let (ok, out) = run_app(&dir);
+    assert!(ok, "{out}");
+    let (_, tone) = out.split_once("<p data-tone=\"loud\"").expect("no call");
+    let (tone, after) = tone.split_once("</p>").expect("no end");
+    assert!(
+        tone.contains("class=\"big\"") && tone.ends_with(">7</i><b>kit</b>"),
+        "{out}"
+    );
+    assert!(after.contains(">7</i>"), "{out}");
+    assert_eq!(out.matches("color: red").count(), 2, "{out}");
+}
+
+#[test]
+fn a_tag_with_a_namespace_is_checked_in_the_file_that_writes_it() {
+    for (tag, call, says) in [
+        (
+            "nsnone",
+            "<base.Nope/>",
+            "`<base.Nope>` names no component \u{2014} `base` is a folder that holds `Nope.vyx`",
+        ),
+        (
+            "nsalias",
+            "<other.Tone/>",
+            "`<other.Tone>` names no component",
+        ),
+        (
+            "nsprop",
+            r#"<base.Tone ton="x"/>"#,
+            "`<base.Tone>` has no prop `ton`",
+        ),
+        (
+            "nslower",
+            "<base.tone/>",
+            "`<base.tone>` names no component",
+        ),
+        ("nsclose", "<base.Tone>a</base.Mark>", "base.Mark"),
+    ] {
+        let dir = kit_project(tag, "");
+        write(
+            &dir.join("c/Page.vyx"),
+            &format!("<script>\n{BASE}\n</script>\n<template>\n<main>{call}</main>\n</template>"),
+        );
+        let (ok, out) = run_app(&dir);
+        assert!(!ok, "{call} compiled:\n{out}");
+        assert!(
+            out.contains(says) && out.contains("c/Page.vyx:6:"),
+            "{call}: {out}"
+        );
+    }
+}
+
+/// The generator's arguments name no folder of std here, and std is readable to any.
+#[test]
+fn a_component_of_the_project_wraps_one_of_std() {
+    let (ok, out) = kit_page(
+        "nsstd",
+        "./kit",
+        "import { components } from \"std/vyx\"\nimport * as base from components(\"std/components\")",
+        r#"<base.Dialog id="d" label="Terms">x</base.Dialog>"#,
+    );
+    assert!(ok, "{out}");
+    assert!(
+        out.contains(r#"<dialog id="d" closedby="any" aria-labelledby="d-label""#),
+        "{out}"
+    );
+}
+
 #[test]
 fn a_generator_of_the_project_brings_a_stylesheet_only_when_asked() {
     let dir = kit_project("owngen", "");
@@ -1925,6 +2237,43 @@ fn a_field_has_a_name_and_points_at_its_notes() {
 }
 
 #[test]
+fn a_checkbox_stands_in_its_label_once() {
+    let (ok, out) = kit_page(
+        "uikitonce",
+        "std/uikit",
+        "",
+        r#"<Checkbox label="News" name="news"/><Slider label="Volume" name="vol" :value="30"/>"#,
+    );
+    assert!(ok, "{out}");
+    assert_eq!(out.matches(r#"id="news""#).count(), 1, "{out}");
+    assert!(out.contains(r#"<label class="label" for="vol""#), "{out}");
+    assert!(!out.contains(r#"for="news""#), "{out}");
+}
+
+#[test]
+fn a_list_of_pages_or_steps_marks_the_current_one() {
+    let (ok, out) = kit_page(
+        "uikitlists",
+        "std/uikit",
+        "",
+        r#"<Pagination :page="5" :count="9" href="/p/"/><Steps label="Buy" :steps='["Cart", "Pay"]' :current="1"/>"#,
+    );
+    assert!(ok, "{out}");
+    for part in [
+        r#"href="/p/5" aria-current="page""#,
+        r#"data-state="done""#,
+        r#"data-state="current" aria-current="step""#,
+    ] {
+        assert!(out.contains(part), "no {part} in {out}");
+    }
+    assert_eq!(
+        out.matches("aria-current").count() - out.matches("[aria-current]").count(),
+        2,
+        "{out}"
+    );
+}
+
+#[test]
 fn a_table_names_itself_its_columns_and_its_rows() {
     let (ok, out) = kit_page(
         "uikittable",
@@ -2051,6 +2400,34 @@ fn a_slot_in_a_loop_or_used_twice_renders_each_time() {
         out.trim(),
         r#"<ul><li data-key="1">1<i>x</i></li><li data-key="2">2<i>x</i></li><li><b>y</b><b>y</b></li></ul>"#
     );
+}
+
+#[test]
+fn a_slot_takes_a_v_if_and_refuses_what_it_would_drop() {
+    let part = |tag: &str, slot: &str| {
+        let dir = button_project(tag, "<Part><i>x</i></Part>");
+        write(
+            &dir.join("c/Part.vyx"),
+            &format!("<script>\nprops {{ on: Bool = false }}\n</script>\n<template>\n<p>{slot}</p>\n</template>"),
+        );
+        run_app(&dir)
+    };
+    let (ok, out) = part(
+        "slotif",
+        r#"<b v-if="on">on</b><slot v-else/><slot v-if="on"/>"#,
+    );
+    assert!(ok && out.trim() == "<p><i>x</i></p>", "{out}");
+    for (tag, attr) in [
+        ("slotfor", r#"v-for="n in [1, 2]""#),
+        ("slotclass", r#"class="a""#),
+    ] {
+        let (ok, out) = part(tag, &format!("<slot {attr}/>"));
+        assert!(!ok, "{attr} compiled:\n{out}");
+        assert!(
+            out.contains("c/Part.vyx:5:") && out.contains("not `"),
+            "{out}"
+        );
+    }
 }
 
 #[test]

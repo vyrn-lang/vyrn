@@ -1,0 +1,63 @@
+import { highlightWith, wordsOf } from "./code"
+import { highlightSrc } from "./hl"
+import { entriesOf, branch, lookup } from "./gensrc"
+import { Markup, markupString } from "std/html"
+import { join } from "std/code"
+import { readFile } from "std/fs"
+import { assertEq } from "std/assert"
+
+/// A program under a heading: the fence's language, the heading, and the source.
+type Side = { lang: String, label: String, src: String }
+
+/// `comparison(name)`: the programs of `<name>.md` under `dir`, coloured, in the file's
+/// order. Each is a `##` heading and a fence under it.
+export gen fn compared(dir: String) -> Code {
+    let mut arms: Array<Code> = []
+    for entry in entriesOf(dir) {
+        if entry.endsWith(".md") {
+            let mut sides: Array<Code> = []
+            for s in sidesOf(readFile(dir + "/" + entry) ?? "") {
+                let html = if s.lang == "vyrn" { highlightSrc(s.src).trimEnd() } else { markupString(highlightWith(s.src, wordsOf(s.lang))) }
+                sides.push(vyrn"Snippet { id: \{s.lang}, label: \{s.label}, html: TrustedMarkup(\{html}) }")
+            }
+            arms.push(branch("name", entry.substring(0, entry.byteLength - 3), vyrn"[\{join(sides, vyrn", ")}]"))
+        }
+    }
+    let pick = lookup("comparison", "name", vyrn"Array<Snippet>", arms, vyrn"[]")
+    return vyrn"""
+        import { Snippet } from "./snippets"
+        import { Markup } from "std/html"
+
+        /// The same program in each language of one comparison.
+        \{pick}
+        """
+}
+
+fn sidesOf(md: String) -> Array<Side> {
+    let mut out: Array<Side> = []
+    let mut label = ""
+    let mut lang = ""
+    let mut held: Array<String> = []
+    for line in md.lines() {
+        if lang == "" && line.startsWith("## ") {
+            label = line.substring(3, line.byteLength)
+        } else if line.startsWith("```") {
+            if lang != "" {
+                out.push(Side { lang: lang.copy(), label: label.copy(), src: String.join(held, "\n") + "\n" })
+            }
+            lang = if lang == "" { line.substring(3, line.byteLength) } else { "" }
+            held = []
+        } else if lang != "" {
+            held.push(line.copy())
+        }
+    }
+    return out
+}
+
+test "a comparison is one program a heading" {
+    let sides = sidesOf("## Vyrn\n\n```vyrn\nlet x = 1\n\n## y\n```\n\n## Go\n\n```go\nx := 1\n```\n")
+    assertEq(sides.length, 2)
+    assertEq(sides[0].src, "let x = 1\n\n## y\n")
+    assertEq(sides[1].label, "Go")
+    assertEq(sides[1].lang, "go")
+}

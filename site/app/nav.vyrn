@@ -1,21 +1,26 @@
-import { Head, noHead, withTitle, withMeta } from "std/ui"
+import { staticHref } from "std/static"
+import { Head, meta } from "std/ui"
 import { metaOf } from "./meta"
+import { menu, siteDescription } from "./site"
 import { Markup } from "std/html"
-import { assert, assertEq } from "std/assert"
+import { panic, assert, assertEq } from "std/assert"
 
 export fn pageHead(title: String) -> Head {
-    return pageHeadWith(title, "Vyrn is a systems language with the expressiveness of TypeScript. Write the rule, and the compiler proves it, checks it, or tells you why not. No garbage collector.")
+    return pageHeadWith(title, siteDescription())
 }
 
 export fn pageHeadWith(title: String, description: String) -> Head {
-    let titled = withTitle(noHead(), title)
-    let sized = withMeta(titled, "viewport", "width=device-width, initial-scale=1")
-    return withMeta(sized, "description", description)
+    return Head { title: Some(title.copy()), root: [], nodes: [meta("viewport", "width=device-width, initial-scale=1"), meta("description", description)] }
 }
 
+/// The head of the page at `path`, a component whose row is in the site's data.
 export fn pageHeadOf(path: String) -> Head {
-    let m = metaOf(path)
-    return pageHeadWith(m.title, m.blurb)
+    let row = metaOf(path) ?? panic("site/site.von has no page `" + path + "`")
+    let mut head = pageHeadWith(row.title, row.description)
+    if row.landing {
+        head.root = [A("data-landing", "")]
+    }
+    return head
 }
 
 export type NavRow = { export href: String, label: String }
@@ -24,47 +29,12 @@ export fn themeControl() -> Markup {
     return TrustedMarkup("<button type=\"button\" class=\"theme\" data-theme-cycle aria-label=\"Theme: System. Press to use Light.\">System</button>")
 }
 
-export fn published(path: String) -> String {
-    if path == "/" {
-        return "index.html"
-    }
-    return path.substring(1, path.byteLength) + ".html"
-}
-
-export fn hrefOf(path: String) -> String {
-    return "/" + published(path)
-}
-
-export fn upTo(path: String) -> String {
-    return "../".repeat(published(path).split("/").length - 1)
-}
-
 export fn navRows() -> Array<NavRow> {
-    return [
-        NavRow { href: hrefOf("/guide"), label: "Docs" },
-        NavRow { href: hrefOf("/explore"), label: "Explore" },
-        NavRow { href: hrefOf("/play"), label: "Play" },
-    ]
-}
-
-/// A string, not template markup: `markCurrent` in `site/export.vyrn` needs `href` then `data-key` first.
-test "the home page keeps the bare index name" {
-    assertEq(published("/"), "index.html")
-    assertEq(hrefOf("/"), "/index.html")
-}
-
-test "a route becomes one file, and a nested route keeps its directory" {
-    assertEq(published("/why-vyrn"), "why-vyrn.html")
-    assertEq(hrefOf("/compare"), "/compare.html")
-    assertEq(published("/docs/std/json"), "docs/std/json.html")
-    assertEq(hrefOf("/docs/std/json"), "/docs/std/json.html")
-}
-
-test "a page's climb back to the root is its own depth and nothing else" {
-    assertEq(upTo("/"), "")
-    assertEq(upTo("/why-vyrn"), "")
-    assertEq(upTo("/guide/values"), "../")
-    assertEq(upTo("/docs/std/json"), "../../")
+    let mut out: Array<NavRow> = []
+    for m in menu() {
+        out.push(NavRow { href: staticHref(m.path), label: m.label.copy() })
+    }
+    return out
 }
 
 test "the navigation is three rows, and the book keeps its label" {
@@ -75,10 +45,10 @@ test "the navigation is three rows, and the book keeps its label" {
     assertEq(rows[1].label, "Explore")
     assertEq(rows[1].href, "/explore.html")
     for row in rows {
-        assert(row.href != hrefOf("/install"))
-        assert(row.href != hrefOf("/compare"))
-        assert(row.href != hrefOf("/why-vyrn"))
-        assert(row.href != hrefOf("/tooling/editors"))
-        assert(row.href != hrefOf("/releases"))
+        assert(row.href != staticHref("/install"))
+        assert(row.href != staticHref("/compare"))
+        assert(row.href != staticHref("/why-vyrn"))
+        assert(row.href != staticHref("/tooling/editors"))
+        assert(row.href != staticHref("/releases"))
     }
 }

@@ -69,6 +69,9 @@ pub struct Run {
     pub meter: bool,
     /// Samples the guest's wall time into [`Outcome::profile`].
     pub sampled: bool,
+    /// Takes what a module that serves measured so far, again and again while it waits
+    /// ([`Record`]).
+    pub record: Option<Keep>,
     /// Delivers each of a waiting module's timers without waiting out its deadline, so
     /// `vyrn test` waits on nothing; otherwise each waits for its deadline in real time.
     /// The order of wakes is the same either way ([`Waits`]).
@@ -84,6 +87,25 @@ pub struct Run {
     /// Leaves every job of `std/par` to the workers, where the program otherwise runs one that
     /// none has taken: a test counts [`Outcome::jobs`] on a machine that schedules them late.
     pub patient: bool,
+}
+
+/// Where a server's profile goes.
+pub type Keep = Arc<dyn Fn(Profile) + Send + Sync>;
+
+/// The profile of a module that serves and so never ends: `keep` gets it before a wait of the
+/// host's, once the module ran since the last time and the next is due.
+struct Record {
+    keep: Keep,
+    /// Whether the module ran since the last time.
+    ran: bool,
+    /// The earliest moment of the next.
+    due: std::time::Instant,
+}
+
+impl Record {
+    /// A turn that took `t` is followed by at least this many `t` without one, so keeping the
+    /// profile takes at most a twentieth of the server's time.
+    const REST: u32 = 19;
 }
 
 impl Run {
@@ -113,6 +135,8 @@ struct Extra {
     waits: Waits,
     /// The samples of a guest under [`Gauge::Time`], and what makes them come.
     sampler: Option<(Sampler, Ticker)>,
+    record: Option<Record>,
+    info: Arc<Info>,
     /// The worker instances `std/par` starts jobs on; none in a worker, and none in a measured
     /// run ([`Compiled::crew`]).
     crew: Option<Crew>,
@@ -233,9 +257,11 @@ impl Waits {
 
     /// The next completion to deliver: the next one to replay, or else the earliest pending
     /// timer, ties by id, its deadline waited out on the wall clock. `now` moves to the
-    /// deadline. `None` too where a bell rang ([`crate::fetch::Bell`]). Past a replay's end the
+    /// deadline. Past a replay's end the
     /// clock delivers, because `main`'s exit waits for every task that runs.
-    fn fire(&mut self) -> Result<Option<Wake>, String> {
+    ///
+    /// It waits at most `limit`, where one is given.
+    fn fire(&mut self, limit: Option<std::time::Duration>) -> Result<Next, String> {
         if let Some(w) = self.replay.as_mut().and_then(|r| r.pop()) {
             if let Some(i) = self.due.iter().position(|d| d.1 == w.id) {
                 self.now = self.due.remove(i).0;
@@ -245,7 +271,7 @@ impl Waits {
                 return Err(format!("a replayed wake names no pending wait: {}", w.id));
             }
             self.delivered.push(w.clone());
-            return Ok(Some(w));
+            return Ok(Next::Wake(w));
         }
         let timer = (0..self.due.len()).min_by_key(|&i| self.due[i]);
         if !self.fetches.is_empty() {
@@ -255,19 +281,20 @@ impl Waits {
                 )),
                 _ => None,
             };
-            if let Some((id, reply)) = self.net.next(left, !self.wall) {
+            let short = limit.filter(|l| left.is_none_or(|t| *l < t));
+            if let Some((id, reply)) = self.net.next(short.or(left), !self.wall) {
                 self.fetches.retain(|&f| f != id);
                 if self.wall {
                     self.now = self.real();
                 }
-                return Ok(Some(self.deliver(id, Some(reply))));
+                return Ok(Next::Wake(self.deliver(id, Some(reply))));
             }
-            if self.net.rang() {
-                return Ok(None);
+            if self.net.rang() || short.is_some() {
+                return Ok(Next::Paused);
             }
         }
         let Some(i) = timer else {
-            return Ok(None);
+            return Ok(Next::Nothing);
         };
         let (at, id) = self.due.remove(i);
         let real = self.real();
@@ -275,7 +302,7 @@ impl Waits {
             std::thread::sleep(std::time::Duration::from_millis(at - real));
         }
         self.now = at;
-        Ok(Some(self.deliver(id, None)))
+        Ok(Next::Wake(self.deliver(id, None)))
     }
 
     /// Records the completion of operation `id`, with a request's reply.
@@ -293,6 +320,48 @@ impl Waits {
     }
 }
 
+/// What a wait of the host's came to.
+enum Next {
+    Wake(Wake),
+    /// A bell rang ([`crate::fetch::Bell`]) or the limit passed first.
+    Paused,
+    /// No operation is pending.
+    Nothing,
+}
+
+/// The next completion ([`Waits::fire`]). A server's profile is kept first where that is due.
+fn next_wake(store: &mut Store<Host>, inst: &wasmtime::Instance) -> Result<Next, String> {
+    let limit = record(store, inst);
+    store.data_mut().x.waits.fire(limit)
+}
+
+/// Keeps the profile of a module that listens, if it is due ([`Record`]). Returns how long until
+/// the next one is, where the module ran since the last.
+fn record(store: &mut Store<Host>, inst: &wasmtime::Instance) -> Option<std::time::Duration> {
+    let x = &mut store.data_mut().x;
+    if !x.waits.net.sockets.listening() {
+        return None;
+    }
+    let r = x.record.as_mut().filter(|r| r.ran)?;
+    let now = std::time::Instant::now();
+    let left = r.due.saturating_duration_since(now);
+    if !left.is_zero() {
+        return Some(left);
+    }
+    r.ran = false;
+    let keep = Arc::clone(&r.keep);
+    let info = Arc::clone(&x.info);
+    let taken = x.waits.net.sockets.taken();
+    if let Some(mut p) = info.so_far(inst, store) {
+        p.run.push(("requests".to_string(), taken));
+        keep(p);
+    }
+    if let Some(r) = &mut store.data_mut().x.record {
+        r.due = std::time::Instant::now() + now.elapsed() * Record::REST;
+    }
+    None
+}
+
 /// The host's event loop around a module that waits: delivers each completion to
 /// `__vyrn_wake` as it comes, until none is pending. A module that exports no
 /// `__vyrn_wake` waits for nothing. The error is the wake's, a `proc_exit` included.
@@ -307,12 +376,12 @@ fn settle_waits(store: &mut Store<Host>, inst: &wasmtime::Instance) -> wasmtime:
     // Whether a trap left tasks ready to run, which a wake of no operation runs.
     let mut ready = false;
     loop {
-        let waits = &mut store.data_mut().x.waits;
         let w = match ready {
             true => Wake::default(),
-            false => match waits.fire().map_err(wasmtime::Error::msg)? {
-                Some(w) => w,
-                None => return Ok(()),
+            false => match next_wake(store, inst).map_err(wasmtime::Error::msg)? {
+                Next::Wake(w) => w,
+                Next::Paused => continue,
+                Next::Nothing => return Ok(()),
             },
         };
         ready = false;
@@ -421,6 +490,9 @@ use vyrn_codegen::direct::TRAPPED_EXPORT as TRAPPED;
 /// Makes the host the caller of the next call into a module that counts its call paths: a call
 /// that returned or trapped leaves its own path current.
 fn from_host(store: &mut Store<Host>, inst: &wasmtime::Instance) {
+    if let Some(r) = &mut store.data_mut().x.record {
+        r.ran = true;
+    }
     if let Some(path) = inst.get_global(&mut *store, paths::PATH_EXPORT) {
         let _ = path.set(&mut *store, paths::ROOT.into());
     }
@@ -597,6 +669,12 @@ fn open(
         checks: module.checks.clone(),
         waits: Waits::new(run),
         sampler: None,
+        record: run.record.clone().map(|keep| Record {
+            keep,
+            ran: false,
+            due: std::time::Instant::now(),
+        }),
+        info: module.info.clone(),
         crew,
     };
     let gen = gen.unwrap_or_default();
@@ -691,14 +769,17 @@ fn open(
         },
         |store| {
             if module.gauge == Gauge::Time {
-                ticker = Some(sampler::arm(store, |h: &mut Host| {
-                    Some(&mut h.x.sampler.as_mut()?.0)
-                }));
+                ticker = Some(sampler::arm(store, sampled));
             }
         },
     )?;
     store.data_mut().x.sampler = ticker.map(|t| (Sampler::new(), t));
     Ok((store, inst))
+}
+
+/// The sampler of a guest under [`Gauge::Time`].
+fn sampled(host: &mut Host) -> Option<&mut Sampler> {
+    Some(&mut host.x.sampler.as_mut()?.0)
 }
 
 /// The host functions of `std/par` over [`Extra::crew`].
@@ -921,7 +1002,7 @@ pub fn instantiate(
 impl Resident {
     /// What the calls so far measured ([`Outcome::profile`]).
     pub fn profile(&mut self) -> Option<Profile> {
-        self.info.profile(&self.inst, &mut self.store)
+        self.info.so_far(&self.inst, &mut self.store)
     }
 
     /// One call of `f` into the instance ([`guarded`]), and each end the module
@@ -991,7 +1072,7 @@ impl Resident {
     /// it is not due; false when none is pending or a bell rang. A trap ends the
     /// task that trapped.
     pub fn wake_next(&mut self) -> Result<bool, String> {
-        let Some(w) = self.store.data_mut().x.waits.fire()? else {
+        let Next::Wake(w) = next_wake(&mut self.store, &self.inst)? else {
             return Ok(false);
         };
         let wake = (self.inst)
@@ -1272,6 +1353,9 @@ fn result_word(kind: &str, word: i64) -> Option<Val> {
     }
 }
 
+/// The fact of a run that only its exit counts.
+const AT_EXIT: &str = "live blocks at exit";
+
 /// What a module says about itself to a profile, empty for a build that carries none of it.
 #[derive(Default)]
 struct Info {
@@ -1341,6 +1425,14 @@ impl Info {
             Some((s, _)) => Some(self.sampled(&s.samples)),
             None => self.counted(self.sites.as_ref()?, inst, store),
         }
+    }
+
+    /// [`Info::profile`] of a module that runs on after `main`, so what `main`'s exit counted is
+    /// left out.
+    fn so_far(&self, inst: &wasmtime::Instance, store: &mut Store<Host>) -> Option<Profile> {
+        let mut out = self.profile(inst, store)?;
+        out.run.retain(|fact| fact.0 != AT_EXIT);
+        Some(out)
     }
 
     fn sampled(&self, samples: &sampler::Samples) -> Profile {
@@ -1443,7 +1535,7 @@ impl Info {
         }
         out.run = vec![
             ("peak live bytes".to_string(), word(table, 4)?),
-            ("live blocks at exit".to_string(), word(table + 4, 4)?),
+            (AT_EXIT.to_string(), word(table + 4, 4)?),
         ];
         Some(out)
     }

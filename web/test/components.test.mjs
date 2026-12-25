@@ -1,0 +1,365 @@
+// The components of `std/components` and `std/uikit` in headless Chrome, on the page that
+// `web/test/components/page.vyrn` prints: what assistive technology reads, what the keyboard reaches, contrast in
+// both colour schemes, and what works without `vyrn-ui.js`.
+//
+// Needs the release `vyrn` (`cargo build --release -p vyrn-cli`) and Chrome, at `$CHROME` or its usual place.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { createServer } from "node:http";
+import { readFile, readdir } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { mayLackChrome, withPage } from "../../scripts/chrome.mjs";
+
+const web = new URL("../", import.meta.url);
+const exe = process.platform === "win32" ? "vyrn.exe" : "vyrn";
+const html = execFileSync(fileURLToPath(new URL(`../compiler/target/release/${exe}`, web)), [
+  "run", fileURLToPath(new URL("test/components/page.vyrn", web)),
+], { encoding: "utf8" });
+
+// What assistive technology reads of each section, one row per node of a role in `READ`.
+const READ = new Set([
+  "alert", "button", "checkbox", "columnheader", "combobox", "dialog", "image", "link", "list", "menu", "menuitem",
+  "navigation", "note", "option", "progressbar", "radio", "region", "rowheader", "separator", "slider", "status",
+  "switch", "tab", "table", "tablist", "tabpanel", "textbox",
+]);
+const STATES = ["checked", "disabled", "expanded", "invalid", "pressed", "required", "selected"];
+
+const expected = {
+  components: {
+    "Breadcrumb": ["navigation Breadcrumb", "list", "link Docs"],
+    "NavTree NavLabel": ["navigation Site", "list", "list", "link Install", "link Blog"],
+    "Toc": ["navigation On this page", "list", "link First", "link Second"],
+    "Pager": ["navigation Pages", "link Previous Welcome", "link Next Usage"],
+    "Tabs TabPane": ["tablist Package manager", "tab npm selected", "tab Bun", "tab pnpm", "tabpanel npm"],
+    "Menu MenuItem": ["button Page"],
+    "Dialog DialogButton": ["button Read the terms"],
+    "Collapsible": [],
+    "RadioGroup": ["radio Free", "radio Pro checked"],
+    "CodeBlock CopyButton": ["button Copy"],
+    "ThemeButton": ["button Theme: System"],
+  },
+  uikit: {
+    "Accordion Collapsible": [],
+    "Alert": ["note Saved"],
+    "Avatar": ["image Ada Lovelace"],
+    "Badge": [],
+    "Button": ["button Save", "link Cancel", "button Delete disabled"],
+    "Card": [],
+    "Checkbox": ["checkbox News checked (Monthly)", "switch Beta"],
+    "Dialog DialogButton": ["button Read the terms"],
+    "Empty": [],
+    "Input Field": ["textbox Email invalid (Not an address Used to sign in)"],
+    "FileInput": ["button Photo"],
+    "Kbd": [],
+    "Menu MenuItem": ["button Page"],
+    "Pagination": ["navigation Posts", "list", "link 1", "link 4", "link 5", "link 6", "link 10"],
+    "Popover": ["button Share"],
+    "Progress": ["progressbar Upload"],
+    "Select": ["combobox Size", "option Small selected", "option Large"],
+    "Separator": ["separator"],
+    "Skeleton": ["status"],
+    "Slider": ["slider Volume"],
+    "Steps": ["list Checkout"],
+    "Table": ["region Releases", "table Releases", "columnheader Version", "columnheader Date", "rowheader 1.0"],
+    "Tabs TabPane": ["tablist Package manager", "tab npm selected", "tab Bun", "tab pnpm", "tabpanel npm"],
+    "Textarea": ["textbox Message required"],
+    "Timeline": ["list"],
+    "User": [],
+  },
+};
+
+// The text of `document` whose contrast with what is painted behind it is under WCAG's level AA. A disabled control is
+// exempt there. The canvas turns any CSS colour into bytes.
+function lowContrast() {
+  const paint = new OffscreenCanvas(1, 1).getContext("2d", { willReadFrequently: true });
+  const over = (...colours) => {
+    paint.clearRect(0, 0, 1, 1);
+    for (const colour of colours) {
+      paint.fillStyle = colour;
+      paint.fillRect(0, 0, 1, 1);
+    }
+    return [...paint.getImageData(0, 0, 1, 1).data.slice(0, 3)];
+  };
+  const light = (rgb) => {
+    const [r, g, b] = rgb.map((c) => (c / 255 <= 0.04045 ? c / 255 / 12.92 : ((c / 255 + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  // A canvas does not know the system colours, so an element says what the browser paints under the page.
+  document.documentElement.style.backgroundColor ||= "Canvas";
+  const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  const low = [];
+  while (texts.nextNode()) {
+    const holder = texts.currentNode.parentElement;
+    if (!texts.currentNode.data.trim() || holder.closest("script, style, :disabled")) continue;
+    const { color, fontSize, fontWeight } = getComputedStyle(holder);
+    const behind = [];
+    for (let at = holder; at; at = at.parentElement) behind.unshift(getComputedStyle(at).backgroundColor);
+    const [a, b] = [light(over(...behind, color)), light(over(...behind))].sort((x, y) => y - x);
+    const size = parseFloat(fontSize);
+    const least = size >= 24 || (size >= 18.66 && Number(fontWeight) >= 700) ? 3 : 4.5;
+    const ratio = (a + 0.05) / (b + 0.05);
+    if (ratio < least) low.push(`${texts.currentNode.data.trim()}: ${ratio.toFixed(2)}`);
+  }
+  return low;
+}
+
+const served = {
+  "/": ["text/html", html],
+  "/vyrn-ui.js": ["text/javascript", await readFile(new URL("vyrn-ui.js", web))],
+};
+const server = createServer((req, res) => {
+  const [type, body] = served[req.url] ?? ["text/plain", ""];
+  res.writeHead(served[req.url] ? 200 : 404, { "content-type": type }).end(body);
+});
+await new Promise((ready) => server.listen(0, "127.0.0.1", ready));
+const url = `http://127.0.0.1:${server.address().port}/`;
+
+const CODES = { Tab: 9, Enter: 13, Escape: 27, " ": 32, End: 35, Home: 36, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 };
+
+try {
+  const skip = mayLackChrome();
+  if (skip) test("the components in Chrome", { skip });
+  else await withPage(async ({ send, goto, run }) => {
+    const press = async (key) => {
+      const code = CODES[key] ?? key.toUpperCase().charCodeAt(0);
+      const text = key === "Enter" ? "\r" : key.length === 1 ? key : undefined;
+      const event = { key, code: key.length === 1 && key !== " " ? `Key${key.toUpperCase()}` : key, windowsVirtualKeyCode: code };
+      await send("Input.dispatchKeyEvent", { type: text ? "keyDown" : "rawKeyDown", text, ...event });
+      await send("Input.dispatchKeyEvent", { type: "keyUp", ...event });
+    };
+    const click = async (selector) => {
+      const at = await run(`(() => {
+        const el = document.querySelector(${JSON.stringify(selector)});
+        el.scrollIntoView({ block: "center" });
+        const { x, y, width, height } = el.getBoundingClientRect();
+        return { x: x + width / 2, y: y + height / 2 };
+      })()`);
+      for (const type of ["mousePressed", "mouseReleased"]) {
+        await send("Input.dispatchMouseEvent", { type, ...at, button: "left", clickCount: 1 });
+      }
+    };
+    const focus = (selector) => run(`document.querySelector(${JSON.stringify(selector)}).focus()`);
+    // A popover tells that it opened in a task of its own, which moves the focus.
+    const settled = () => run("new Promise((done) => requestAnimationFrame(() => setTimeout(done)))");
+    const focused = () => run("document.activeElement.textContent.trim()");
+    const query = (selector) => run(`document.querySelector(${JSON.stringify(selector)}) !== null`);
+    const shown = (selector) => run(`document.querySelector(${JSON.stringify(selector)}).checkVisibility()`);
+    const prefer = (name, value) => send("Emulation.setEmulatedMedia", { features: [{ name, value }] });
+
+    // The nodes a reader meets under `selector`, or on the whole page, in the order of the page.
+    async function read(selector) {
+      if (!selector) return (await send("Accessibility.getFullAXTree")).nodes.filter((n) => !n.ignored);
+      const { result } = await send("Runtime.evaluate", { expression: `document.querySelector(${JSON.stringify(selector)})` });
+      const { nodes } = await send("Accessibility.queryAXTree", { objectId: result.objectId });
+      return nodes.filter((n) => !n.ignored);
+    }
+    const stated = (node) => {
+      const on = (name) => String(node.properties?.find((p) => p.name === name)?.value.value) === "true";
+      const about = node.description?.value;
+      return [node.role.value, node.name?.value, ...STATES.filter(on), about && `(${about})`].filter(Boolean).join(" ");
+    };
+
+    await goto(url);
+
+    for (const [kit, sections] of Object.entries(expected)) {
+      await test(`every component of std/${kit} is on the page`, async () => {
+        const files = (await readdir(new URL(`../std/${kit}`, web))).filter((f) => f.endsWith(".vyx")).map((f) => f.slice(0, -4));
+        const onPage = await run(`[...document.querySelectorAll("[data-kit=${kit}] [data-of]")].map((s) => s.dataset.of)`);
+        assert.deepEqual(onPage.flatMap((of) => of.split(" ")).sort(), files.sort());
+        assert.deepEqual(onPage.sort(), Object.keys(sections).sort());
+      });
+      for (const [of, rows] of Object.entries(sections)) {
+        await test(`std/${kit} ${of}: what assistive technology reads`, async () => {
+          const nodes = await read(`[data-kit=${kit}] [data-of="${of}"]`);
+          assert.deepEqual(nodes.filter((n) => READ.has(n.role.value)).map(stated), rows);
+          const nameless = nodes.filter((n) => n.properties?.some((p) => p.name === "focusable" && p.value.value) && !n.name?.value);
+          assert.deepEqual(nameless.map(stated), []);
+        });
+      }
+    }
+
+    await test("the current page and the current step are marked", async () => {
+      assert.deepEqual(await run(`[...document.querySelectorAll("[data-of] [aria-current]")].map((el) => [el.closest("[data-of]").dataset.of, el.textContent.trim(), el.getAttribute("aria-current")].join())`), [
+        "Breadcrumb,Install,page", "NavTree NavLabel,Install,page", "Toc,First,location", "Pagination,5,page", "Steps,Address,step",
+      ]);
+    });
+
+    await test("a control of the styled kit is at least 24 pixels wide and high", async () => {
+      // What a dialog or a menu holds has no size until it opens.
+      await run('document.head.append(Object.assign(document.createElement("style"), { id: "all", textContent: "dialog, [popover], .pane { display: block !important }" }))');
+      assert.deepEqual(await run(`[...document.querySelectorAll("[data-kit=uikit] :is(a[href], button, input, select, textarea)")]
+        .map((el) => (el.closest("label") ?? el))
+        .filter((el) => el.getBoundingClientRect().width < 24 || el.getBoundingClientRect().height < 24)
+        .map((el) => el.outerHTML.slice(0, 80))`), []);
+    });
+
+    await test("Tab reaches every control in the order of the page and shows where it is", async () => {
+      await goto(url);
+      const controls = await run(`(() => {
+        window.controls = [...document.querySelectorAll("a[href], button, input, select, textarea, summary, [tabindex]")]
+          .filter((el) => !el.disabled && el.tabIndex >= 0 && el.checkVisibility() && !(el.type === "radio" && !el.checked));
+        return controls.length;
+      })()`);
+      const stops = [];
+      for (let i = 0; i < controls; i += 1) {
+        await press("Tab");
+        stops.push(await run(`(() => {
+          const el = document.activeElement;
+          const { outlineStyle, outlineWidth } = getComputedStyle(el);
+          return { at: controls.indexOf(el), ring: outlineStyle !== "none" && parseFloat(outlineWidth) > 0, what: el.outerHTML.slice(0, 80) };
+        })()`));
+      }
+      assert.deepEqual(stops.map((s) => s.at), stops.map((_, i) => i));
+      assert.deepEqual(stops.filter((s) => !s.ring), []);
+    });
+
+    for (const kit of Object.keys(expected)) {
+      const root = `[data-kit=${kit}]`;
+      await test(`std/${kit}: a menu is worked with the keyboard`, async () => {
+        await goto(url);
+        await focus(`${root} [aria-haspopup=menu]`);
+        await press("ArrowDown");
+        await settled();
+        assert.deepEqual((await read(`${root} [role=menu]`)).filter((n) => READ.has(n.role.value)).map(stated), [
+          "menu Page", "menuitem Copy page", "menuitem Open source", "menuitem Copy link",
+        ]);
+        const met = [await focused()];
+        for (const key of ["ArrowDown", "End", "ArrowDown", "c"]) {
+          await press(key);
+          met.push(await focused());
+        }
+        assert.deepEqual(met, ["Copy page", "Open source", "Copy link", "Copy page", "Copy link"]);
+        await press("Escape");
+        assert.equal(await shown(`${root} [role=menu]`), false);
+        assert.equal(await focused(), "Page");
+        for (const [key, why] of [["Enter", "a chosen item closes the menu"], ["Tab", "Tab closes the menu"]]) {
+          await press("Enter");
+          await settled();
+          assert.equal(await focused(), "Copy page");
+          await press(key);
+          assert.equal(await shown(`${root} [role=menu]`), false, why);
+        }
+      });
+
+      await test(`std/${kit}: a dialog takes the focus, holds the page still and gives the focus back`, async () => {
+        await goto(url);
+        await focus(`${root} [command=show-modal]`);
+        await press("Enter");
+        assert.deepEqual((await read()).filter((n) => READ.has(n.role.value)).map(stated), ["dialog Terms", "button Close"]);
+        assert.equal(await run('document.activeElement.closest("dialog") !== null'), true);
+        await press("Escape");
+        assert.equal(await query(`${root} dialog[open]`), false);
+        assert.equal(await focused(), "Read the terms");
+        await press("Enter");
+        await click(`${root} dialog [command=close]`);
+        assert.equal(await query(`${root} dialog[open]`), false);
+      });
+
+      await test(`std/${kit}: tabs are worked with the keyboard`, async () => {
+        await goto(url);
+        await focus(`${root} [role=tab]`);
+        const met = [];
+        for (const key of ["ArrowRight", "End", "ArrowRight", "ArrowLeft", "Home"]) {
+          await press(key);
+          met.push(await run(`[document.activeElement.textContent, ...[...document.querySelectorAll("${root} [role=tabpanel]")].filter((p) => p.checkVisibility()).map((p) => p.textContent.trim())].join()`));
+        }
+        assert.deepEqual(met, ["Bun,bun install", "pnpm,pnpm install", "npm,npm install", "pnpm,pnpm install", "npm,npm install"]);
+      });
+
+      await test(`std/${kit}: one collapsible of a group is open at a time`, async () => {
+        await goto(url);
+        const open = () => run(`[...document.querySelectorAll("${root} details[name]")].map((d) => d.open)`);
+        await focus(`${root} details[name] summary`);
+        await press("Enter");
+        assert.deepEqual(await open(), [true, false]);
+        await press("Tab");
+        await press(" ");
+        assert.deepEqual(await open(), [false, true]);
+      });
+    }
+
+    await test("a popover closes on Escape and gives the focus back", async () => {
+      await goto(url);
+      await focus("[popovertarget=share]");
+      await press("Enter");
+      assert.deepEqual((await read("#share")).filter((n) => READ.has(n.role.value)).map(stated), ["dialog Share"]);
+      await press("Escape");
+      assert.equal(await shown("#share"), false);
+      assert.equal(await focused(), "Share");
+    });
+
+    await test("the theme choice is said, and kept for the next page", async () => {
+      await goto(url);
+      await focus("[data-cycle]");
+      await press("Enter");
+      await press("Enter");
+      assert.equal(await run("document.documentElement.dataset.theme"), "dark");
+      assert.match(await run('document.querySelector("body > [role=status]").textContent'), /^Theme:\s+Dark$/);
+      await goto(url);
+      assert.equal(await run("document.documentElement.dataset.theme"), "dark");
+      await run("localStorage.clear()");
+    });
+
+    await test("a copy button says what came of it", async () => {
+      await goto(url);
+      await click("[data-copy]");
+      const said = await run(`new Promise((done) => {
+        const look = () => {
+          const region = document.querySelector("body > [role=status]");
+          return region ? done(region.textContent === document.querySelector("[data-copy]").textContent) : requestAnimationFrame(look);
+        };
+        look();
+      })`);
+      assert.equal(said, true);
+    });
+
+    await test("the list of sections marks the one being read", async () => {
+      await goto(url);
+      const marked = (id) => run(`new Promise((done) => {
+        document.getElementById("${id}").scrollIntoView();
+        requestAnimationFrame(() => requestAnimationFrame(() => done(document.querySelector("[aria-current=location]")?.textContent)));
+      })`);
+      assert.deepEqual([await marked("second"), await marked("first")], ["Second", "First"]);
+    });
+
+    for (const scheme of ["light", "dark"]) {
+      await test(`text has the contrast of level AA in a ${scheme} scheme`, async () => {
+        await prefer("prefers-color-scheme", scheme);
+        await goto(url);
+        assert.deepEqual(await run(`(${lowContrast})()`), []);
+      });
+    }
+
+    await test("a reader who asks for less motion gets none", async () => {
+      await prefer("prefers-reduced-motion", "no-preference");
+      assert.notEqual(await run("document.getAnimations().length"), 0);
+      await prefer("prefers-reduced-motion", "reduce");
+      assert.equal(await run("document.getAnimations().length"), 0);
+    });
+
+    await test("a window 320 pixels wide needs no sideways scroll", async () => {
+      await send("Emulation.setDeviceMetricsOverride", { width: 320, height: 640, deviceScaleFactor: 1, mobile: false });
+      assert.equal(await run("document.documentElement.scrollWidth"), 320);
+      await send("Emulation.clearDeviceMetricsOverride");
+    });
+
+    await test("without a script the menu, the dialog and the tabs work, and what needs one is not shown", async () => {
+      await send("Emulation.setScriptExecutionDisabled", { value: true });
+      await goto(url);
+      assert.deepEqual([await shown("[data-copy]"), await shown("[data-cycle]")], [false, false]);
+      await click("[aria-haspopup=menu]");
+      assert.equal(await shown("#page-menu"), true);
+      await press("Escape");
+      await click("[command=show-modal]");
+      assert.equal(await query("#terms:modal"), true);
+      await press("Escape");
+      assert.deepEqual([await shown("#npm"), await shown("#bun")], [true, false]);
+      await click("[role=tab][href='#bun']");
+      assert.deepEqual([await shown("#npm"), await shown("#bun")], [false, true]);
+    });
+  });
+} finally {
+  server.close();
+  server.closeAllConnections();
+}

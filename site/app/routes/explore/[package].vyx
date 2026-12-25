@@ -1,11 +1,19 @@
 <script>
-import { Package, Artifact, packageBlurb, packageKnown, packageOf, packageDeps, packageSource, offerOf, addCommand, artifactsOf, packageReadme } from "../../packages"
+import { Package, Artifact, packageBlurb, packageKnown, packages, packageOf, packageDeps, packageSource, offerOf, addCommand, artifactsOf, packageReadme } from "../../packages"
 import { Head, PageError, ParamQuery, notFound, paramQuery } from "std/ui"
 import { pageHeadWith } from "../../nav"
 params { package: String }
 
 export fn head(d: Package) -> Head {
     return pageHeadWith(d.name + " — the Vyrn registry", packageBlurb(d))
+}
+
+export fn paths() -> Array<Params> {
+    let mut out: Array<Params> = []
+    for p in packages() {
+        out.push(Params { package: p.slug.copy() })
+    }
+    return out
 }
 
 export fn data() -> ParamQuery<Params, Result<Package, PageError>> {

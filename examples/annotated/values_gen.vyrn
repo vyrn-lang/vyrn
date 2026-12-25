@@ -1,0 +1,49 @@
+import { join } from "std/code"
+
+export type Circle = { export kind: "circle", export r: Float64 }
+
+export type Dot = { export kind: "dot" }
+
+export type Shape = Circle | Dot
+
+export type Big = { export n: Int64 }
+
+export type Nil = {}
+
+export type Size = Big | Nil
+
+export type Port = Int64 where value > 0 && value < 65536
+
+export type Host = { export name: String, export port: Port }
+
+export type Step = enum { Stop, Wait(Int64), Call(Int64, Host) }
+
+/// A field of each kind an annotation holds.
+export type Every = {
+    export shape: Shape,
+    export size: Size,
+    export byName: Map<String, Int64>,
+    export byId: Map<Int64, Bool>,
+    export host: Host,
+    export steps: Array<Step>,
+    export spare: Option<Host>,
+    export byte: UInt8,
+    export scale: Float64,
+    export most: UInt64,
+}
+
+/// Writes `seen() -> Array<String>`: each `@Every` of the module at `path`,
+/// read back as the record it was written as.
+export gen fn readBack(path: String) -> Code {
+    let mut out: Array<Code> = []
+    for f in moduleInterface(path).functions {
+        for a in f.annotations {
+            let text = match fromJson<Every>(a.value) {
+                Valid(every) => toJson(every),
+                Invalid(issues) => issues[0].path + ": " + issues[0].message,
+            }
+            out.push(vyrn"\{text}")
+        }
+    }
+    return vyrn"export fn seen() -> Array<String> { return [\{join(out, vyrn", ")}] }\n"
+}

@@ -26,11 +26,12 @@ descendants refused at any depth, and the parents allowed. The contents of an
 ## HtmlSpec
 
 ```vyrn
-type HtmlSpec = { elements: Map<String, HtmlElement>, attrs: Array<String>, aria: Array<String>, flags: Array<String>, handlers: Array<String>, urls: Array<String> }
+type HtmlSpec = { elements: Map<String, HtmlElement>, attrs: Array<String>, aria: Array<String>, flags: Array<String>, events: Map<String, String>, urls: Array<String> }
 ```
 
 The whole vocabulary: `attrs` are the global attributes, `aria` the closed ARIA
-set, `flags` the attributes HTML reads by their presence alone, `handlers` the inline script handlers and `urls` the attributes that hold a URL.
+set, `flags` the attributes HTML reads by their presence alone, `events` the events
+with the kind of each, whose handler `std/event` makes, and `urls` the attributes that hold a URL.
 
 ## htmlSpec
 
@@ -41,14 +42,16 @@ fn htmlSpec() -> HtmlSpec
 The facts of `std/htmlspec.json`. It decodes the file on each call, so a caller
 asks once and passes the answer on.
 
-## htmlFlags
+## htmlNames
 
 ```vyrn
-fn htmlFlags() -> Code
+fn htmlNames() -> Code
 ```
 
-Writes `isHtmlFlag(name) -> Bool`, whether HTML reads the attribute `name` by its
-presence alone. A generator asks it without decoding the file again.
+Writes what a generator asks for every attribute it meets, so that it need not decode
+the file again: `isHtmlFlag(name) -> Bool`, whether HTML reads the attribute `name` by
+its presence alone; `htmlEventNames()`, every event; and `htmlEventKind(name) ->
+String`, the kind of one, or `""` for a name that is no event.
 
 ## specHas
 

@@ -1,0 +1,11 @@
+Serve a directory.
+
+Usage: serve [options]
+
+Options:
+  -p, --port <value>      Where to listen. (1 to 65535)
+  -f, --fallback <value>  A TCP port. (1 to 65535)
+  -v, --verbose           Report each request on stderr.
+  -h, --help              Show this help.
+
+{"$schema":"https://json-schema.org/draft/2020-12/schema","description":"What to log.","type":"object","properties":{"level":{"$ref":"#/$defs/Level"},"rate":{"description":"At most this many a second.","type":"integer","exclusiveMinimum":0}},"required":["level","rate"],"$defs":{"Level":{"oneOf":[{"description":"Every request.","const":"All"},{"description":"Requests that failed.","const":"Failed"},{"const":"Off"}]}}}

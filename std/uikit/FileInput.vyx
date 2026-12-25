@@ -1,0 +1,23 @@
+<script>
+import { invalid, noted } from "std/uikit"
+import { given } from "std/components"
+import { Size, defaultSize, vyxCss } from theme("./ui.json")
+import { theme } from "std/theme"
+
+props {
+    label: String,
+    name: String,
+    hint: String = "",
+    error: String = "",
+    size: Size = defaultSize(),
+    accept: String = "",
+    multiple: Bool = false,
+    required: Bool = false,
+    disabled: Bool = false,
+}
+</script>
+<template>
+<Field :label="label" :name="name" :hint="hint" :error="error">
+<input class="control" type="file" :accept="given(accept)" :multiple="multiple" :id="name" :name="name" :required="required" :disabled="disabled" :data-size="size" :aria-invalid="invalid(error)" :aria-describedby="noted(name, hint, error)"/>
+</Field>
+</template>

@@ -103,16 +103,17 @@ flag counts only before the file, so a program can take its own `--profile`.
 ### `vyrn profile [file]`
 
 Answers questions about the last measured run of a file, without running it
-again. Two flags of `run` and `test` make the measurement, print its report to
-stderr and save it:
+again. Two flags of `run`, `test`, `serve` and `dev` make the measurement and
+save it; `run` and `test` also print its report to stderr:
 
 - `--profile` counts, on an audited build with counters (`docs/memory.md`):
   the wasm operations, the calls, and the heap blocks and bytes made, per call
   path. A program that reads the same input gives the same counts on every
   machine, so two runs compare without noise.
 - `--profile=time` samples the wall time of the module a plain run executes,
-  once a millisecond. Time the guest waits in a host call, such as a read or a
-  sleep, is the row `(host)` under the function that made the call. A sample
+  once a millisecond. Time in a host call, such as a read of a file or a write
+  to a socket, is the row `(host)` under the function that made the call. Time
+  in which every task waits, as at an awaited `sleep`, is in no row. A sample
   lands at a function's entry or a loop's head, so its line stands for the
   code that led there.
 
@@ -145,6 +146,28 @@ that fails is still measured. A program that traps is measured up to the trap. A
 run starts no `std/par` workers: each job runs on the calling thread, so its work
 is in the tree.
 
+A server's profile is on disk while it answers, under `vyrn serve`, `vyrn dev`
+and `vyrn run`, so `vyrn profile` in another terminal reports every request so
+far:
+
+```
+$ vyrn serve --profile=time app.vyrn
+serving app.vyrn on http://localhost:8080
+profiling: `vyrn profile app.vyrn` answers while this runs
+```
+
+Its `run` line counts the `requests`: the connections the server took, each of
+which carries one. The server is `std/serve` and runs in the program, so its
+functions and those of `std/http1` are rows beside `handle`. The time in which
+the server waits for a request is in no row. A row under `live` that grows with
+the requests is a leak. The server saves when it next waits, and rests 19 times
+as long as a save took before the next, so a report can miss the last few
+milliseconds. Each `vyrn dev` build starts a new profile, and `vyrn dev`
+measures the server only, not the client in the browser. A profile measures one
+instance, so `--workers` is refused beside it. On a request of 2.2 ms, sampling
+adds 0.1 ms and counting 2.7 ms (medians of 1,000 requests, best of 3 on 4
+cores).
+
 | Question | Command |
 |---|---|
 | The report again | `vyrn profile app.vyrn` |
@@ -173,6 +196,22 @@ times as long as a plain run, and `nbody` at eight million steps 1.4 times.
 Sampling them takes 1.0 and 1.15 times (best of 3 on 4 cores). `VYRN_PROFILE=1`
 builds the counting module for any command that emits wasm, such as
 `vyrn build --target wasm`.
+
+A native binary has no instrument of its own. Its counts are those of
+`--profile`, because it is the same module. Its time is not quite that of
+`--profile=time`: clang optimizes the module again, so of five benchmarks two
+kept their hottest function and `binarytrees` spent 37% in `malloc`, not 11%. To
+sample the binary itself, such as a native server under load, build it with
+Vyrn's names and give it to the system's profiler, such as `perf`, VTune or
+Instruments:
+
+```
+$ VYRN_WASM_NAMES=1 VYRN_DEBUG_SYMBOLS=1 vyrn build app.vyrn
+$ perf record --call-graph dwarf ./app && perf report
+```
+
+A function `f` is `w2c_prog_f` there. Without `VYRN_DEBUG_SYMBOLS`, clang's
+inlining hides most functions in `_start`.
 
 ### `vyrn check [file]`
 
@@ -733,7 +772,7 @@ makes, and its globs are registered relative to its directory. An event that
 creates, changes or deletes a `vyrn.json` withdraws that module's globs and
 registers the manifest then governing its directory. The extension starts the
 server in a workspace that holds a `vyrn.json`, so a `.calc` file opened first is
-served. In a static `class` or a string literal of a `:class`, completion offers the classes `vyrn_frontend::classes` reads, each with its source: the component's own style block (local), the stylesheets the app's layouts link with `stylesheet "..."`, mapped to the files under the manifest's `public` directory, and the files the `stylesheets` globs name (global); the theme's alphabet follows. Hover shows each rule that defines the class with its file and line, local first, and definition jumps to the first. There a name on an
+served. In a static `class` or a string literal of a `:class`, completion offers the classes `vyrn_frontend::classes` reads, each with its source: the component's own style block (local), the stylesheets the app's layouts link with `stylesheet("...")`, mapped to the files under the manifest's `public` directory, and the files the `stylesheets` globs name (global); the theme's alphabet follows. Hover shows each rule that defines the class with its file and line, local first, and definition jumps to the first. There a name on an
 import line the module dropped as a repeat maps to the import that kept it, and
 a component tag to the declaration of the view its file provides, so its hover
 shows the props. The module is analysed as the root's load saw it: its text
@@ -1026,13 +1065,15 @@ cargo test --release
 ## The site
 
 The website is a Vyrn program. `site/app/` holds the pages and helpers,
-`site/app/routes/` the `.vyx` pages, `site/guide/` the guide chapters, and
-`site/export.vyrn` the static export. `pages()` from `std/ui` builds the router;
-the export calls it once per path and writes each page twice: the document as
-`<name>.html` and the soft-navigation payload as `<name>.data.json`.
+`site/app/routes/` the `.vyx` pages, `site/guide/` the programs the chapters
+show, and `site/export.vyrn` the static export. `pagesStatic()` from `std/ui` builds the
+router and lists every path, and `writeStatic()` from `std/static` writes each
+page twice: the document as `<name>.html` and the soft-navigation payload as
+`<name>.data.json`. It writes the site's other files and `sitemap.xml` beside
+them, and refuses a link that leads nowhere and two pages with one title or
+description.
 
 ```
-mkdir -p out/docs/std out/guide out/web out/tooling out/explore
 python3 scripts/site-history.py > site/data/history.json
 python3 scripts/site-demo.py --vyrn compiler/target/release/vyrn > site/data/demo.json
 compiler/target/release/vyrn run site/export.vyrn out
@@ -1040,17 +1081,27 @@ node scripts/site-cards.mjs out
 node --test "site/test/*.test.mjs"
 ```
 
-The export cannot create directories or spawn processes, so the caller makes
-the directories and the scripts record `history.json` and `demo.json`; the
-export refuses to publish without them. `site/release.txt` holds the newest
-published tag. The export checks that every internal link resolves, and the
-node tests serve `out/` under a path prefix and fetch every page and link.
+The export cannot spawn processes, so the scripts record `history.json` and
+`demo.json`; the export refuses to publish without them. `site/release.txt` holds the newest
+published tag. The node tests serve `out/` under a path prefix and fetch every
+page and link.
+
+To add a page, write `site/content/<area>/<page>.md`: its header states the
+title, the description, the group and the place in the group, and its text is
+Markdown. A block that is one link to a program of `site/guide/` shows that
+program and what it prints; one to a file of `site/compare/` shows the same
+program in several languages. `site/site.von` holds the areas and their groups
+in order, the icons, the menu, the titles and descriptions of the pages written
+as components, the group of each `std` module, and the addresses that moved.
+The sidebar, the pager, the search index, the page heads, the sitemap and the
+Markdown copies are read from these files. `site/app/shape.vyrn` declares their
+types, so a missing field fails the build at its line.
 
 A shared link shows a picture of its page. `site/app/card.vyrn` holds one record
 per page, `Card`, and writes the page's social tags and the picture's markup
 from it. The export writes every card to `out/cards.html`, and
 `scripts/site-cards.mjs` turns that page into `out/cards/<page>.jpg` with Chrome
-and deletes it. `CHROME` names the browser when `google-chrome` is not on `PATH`.
+and deletes it. `CHROME` names the browser when it is not at a usual place.
 
 `site.yml` runs this on every pull request, plus `vyrn test` over each site
 module, `vyrn run site/markup.vyrn` (the template hints) and `vyrn fmt --check`.

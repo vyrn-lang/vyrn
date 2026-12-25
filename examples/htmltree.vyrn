@@ -1,12 +1,17 @@
 // The std/html view tree and the SSR renderer.
 import { el, text, cls, attr, on, keyed, empty, toHtmlString, toMarkup, document, Html, Attr } from "std/html"
+import { onInput, onMouse } from "std/event"
 import { print } from "std/io"
 import { assertEq } from "std/assert"
+
+fn removeItem(id: Int64) {
+    print("remove \{id}")
+}
 
 fn itemRow(id: Int64, label: consume String) -> Html {
     return keyed("\{id}", el("li", [cls("row"), attr("data-id", "\{id}")], [
         el("span", [cls("label")], [text(label)]),
-        el("button", [on("click", "removeItem", "\{id}")], [text("remove")]),
+        el("button", [on("click", onMouse(_ -> removeItem(id)))], [text("remove")]),
     ]))
 }
 
@@ -19,7 +24,7 @@ fn cartBody() -> Html {
         el("hr", [], []),
         el("img", [attr("src", "/logo.png"), attr("alt", "logo & mark")], []),
         el("form", [], [
-            el("input", [attr("name", "q"), on("input", "onQuery", "")], []),
+            el("input", [attr("name", "q"), on("input", onInput(e -> print(e.value)))], []),
         ]),
         Raw(TrustedMarkup("<aside class=\"promo\">raw <b>markup</b> passes through</aside>")),
         el("ul", [cls("items")], [
@@ -42,7 +47,7 @@ fn main() -> Int64 {
     declaredCopies()
     print(toHtmlString(cartBody()))
     print("----")
-    print(document("Cart & Checkout", [
+    print(document("Cart & Checkout", [], [
         el("meta", [attr("name", "viewport"), attr("content", "width=device-width")], []),
     ], cartBody()))
     return 0
@@ -84,9 +89,9 @@ test "an attribute value carrying markup stays inside its quotes" {
     assertEq(toHtmlString(node), "<p title=\"&quot; onload=&quot;alert(1)\"></p>")
 }
 
-test "on renders two data attributes" {
-    let node = el("button", [on("click", "removeItem", "42")], [])
-    assertEq(toHtmlString(node), "<button data-on-click=\"removeItem\" data-arg-click=\"42\"></button>")
+test "an event handler shows nothing in the markup" {
+    let node = el("button", [on("click", onMouse(_ -> removeItem(42)))], [])
+    assertEq(toHtmlString(node), "<button></button>")
 }
 
 test "keyed attaches data-key to an element" {

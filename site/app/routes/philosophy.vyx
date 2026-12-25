@@ -1,13 +1,14 @@
 <script>
 import { Head } from "std/ui"
-import { pageHead, hrefOf } from "../nav"
+import { pageHead } from "../nav"
+import { staticHref } from "std/static"
 
 export fn head() -> Head {
     return pageHead("Moved to Why Vyrn — Vyrn")
 }
 
 fn target() -> String {
-    return hrefOf("/why-vyrn")
+    return staticHref("/why-vyrn")
 }
 </script>
 

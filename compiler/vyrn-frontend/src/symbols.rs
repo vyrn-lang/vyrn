@@ -818,7 +818,7 @@ fn analyze_inner(
                                 &|t| spell(&say, t),
                             )
                         },
-                        doc: None,
+                        doc: t.member_doc(&f.name).map(str::to_string),
                     },
                 });
             }
@@ -2463,7 +2463,7 @@ fn decl_symbols(
                     SymbolKind::Variant,
                     t.line,
                     variant_detail(&t.name, v, sp),
-                    None,
+                    t.member_doc(&v.name).map(str::to_string),
                 )
             })
             .collect();
@@ -3435,6 +3435,25 @@ fn type_decl_detail(t: &TypeDecl, all: &[TypeDecl], sp: &Spellings) -> String {
     }
 }
 
+/// Each documented field or variant of `t`, as `vyrn doc` heads it, with its
+/// doc.
+fn member_doc_lines(t: &TypeDecl, all: &[TypeDecl]) -> Vec<(String, String)> {
+    let written = |t: &Type| t.to_string();
+    let find = |n: &str| all.iter().find(|d| d.name == n);
+    let members: Vec<(&str, String)> = match &t.base {
+        Type::Record(fields) => (fields.iter())
+            .map(|f| (f.name.as_str(), field_text(f, find, &written)))
+            .collect(),
+        Type::Enum(vs) => (vs.iter())
+            .map(|v| (v.name.as_str(), variant_arm(v, &written)))
+            .collect(),
+        _ => Vec::new(),
+    };
+    (members.into_iter())
+        .filter_map(|(n, text)| Some((text, t.member_doc(n)?.to_string())))
+        .collect()
+}
+
 fn variant_detail(enum_name: &str, v: &EnumVariant, sp: &Spellings) -> String {
     let types: Vec<&Type> = v.payload.iter().collect();
     let say = signature_speech(sp, &types, &[enum_name]);
@@ -3678,7 +3697,7 @@ pub fn module_doc(source: &str) -> ModuleDoc {
             line: t.line,
             signature: type_decl_detail(t, &program.type_decls, &Spellings::default()),
             doc: t.doc.clone(),
-            members: Vec::new(),
+            members: member_doc_lines(t, &program.type_decls),
         });
     }
     // Declaration order; a tie (synthetic only) falls back to the name.
@@ -5075,6 +5094,23 @@ fn main() -> Int64 {
         let lcol = src.lines().nth(2).unwrap().find("age").unwrap() + 1;
         let r = resolve(&a, 3, lcol).expect("local resolves");
         assert_eq!(r.kind, SymbolKind::Local);
+    }
+
+    /// A field's and a variant's `///` show where each is used.
+    #[test]
+    fn a_member_shows_its_own_doc() {
+        let src = "type User = {\n    /// In years.\n    age: Int64,\n}\n\
+                   type Tone = enum {\n    /// Loud.\n    High,\n    Low,\n}\n\
+                   fn f(u: User) -> Int64 { return u.age }\n\
+                   fn g() -> Tone { return High }\n\
+                   fn main() -> Int64 { return 0 }";
+        let a = analyze(src);
+        assert!(a.diagnostics.is_empty(), "{:?}", a.diagnostics);
+        for (line, at, doc) in [(10, "age }", "In years."), (11, "High", "Loud.")] {
+            let col = src.lines().nth(line - 1).unwrap().find(at).unwrap() + 1;
+            let r = resolve(&a, line, col).expect("resolves");
+            assert!(r.hover.contains(doc), "{}", r.hover);
+        }
     }
 
     /// `u . age` with spaces is the same member access, so it classifies as the
