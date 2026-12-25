@@ -2114,3 +2114,42 @@ fn main() -> Int64 {
     .replace("TESTS", &tests);
     proves_whole(&src, "notes.vyrn", &[("notes", 1)]);
 }
+
+/// Two arrays a loop only pushes to, as long as each other, stay at least as
+/// long as they were before it, so an index of one from there is one of both.
+#[test]
+fn an_array_that_only_grows_keeps_its_old_length_below() {
+    proves_whole(
+        "type T = {
+    next: Array<Int64>,
+    accepts: Array<Bool>,
+}
+
+fn widen(t: modify T, n: Int64) -> Int64 {
+    if t.next.length < 2 {
+        return 0
+    }
+    let off = t.next.length - 2
+    let mut j = 0
+    while j < n {
+        t.next.push(0 - 1)
+        t.accepts.push(false)
+        j = j + 1
+    }
+    t.accepts[off] = true
+    return off
+}
+
+fn main() -> Int64 {
+    let mut t = T { next: [], accepts: [] }
+    while t.next.length < 2 {
+        t.next.push(0)
+        t.accepts.push(false)
+    }
+    return widen(t, 2)
+}
+",
+        "widen.vyrn",
+        &[("widen", 1)],
+    );
+}

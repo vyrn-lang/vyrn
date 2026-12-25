@@ -1111,7 +1111,13 @@ fn candidates(
                     let copy = v.ts.keys().any(|m| m.iter().any(|y| *y < model::ATOMS));
                     !copy || stays(v)
                 };
-                for (x, v) in before.iter().filter(kept) {
+                // Nor may the name a local took its value from, where the loop
+                // writes that one alone: an array only grows past its length.
+                let source = |(x, v): &&(usize, Poly)| {
+                    let one = v.c == 0 && v.ts.len() == 1 && v.linear();
+                    whole && one && !written.contains(x) && !stays(v)
+                };
+                for (x, v) in before.iter().filter(|p| kept(p) || source(p)) {
                     c.push(Poly::var(*x, 1).plus(v, -1));
                     c.push(Poly::var(*x, -1).plus(v, 1));
                 }
