@@ -650,7 +650,8 @@ fn main() -> Int64 {
     for (name, never_wraps) in [("kept", true), ("lent", false), ("copied", false)] {
         let body = world.body_of(name).expect("the function has a body");
         let slots = model::Slots::of(body, &types).expect("the model reads the body");
-        let ss = model::removed(body, &slots, true, None).expect("the model reads the body");
+        let ss = model::removed(body, &slots, model::Mode::Wraps, None)
+            .expect("the model reads the body");
         let d = (body.names.iter().position(|n| n.source == "d")).expect("the body names `d`");
         assert_eq!(exact(&ss, d), never_wraps, "{name}");
     }
@@ -1237,4 +1238,140 @@ fn a_records_element_range_leaves_its_length_bound_standing() {
         shows(TRAY, "settles", &[TRAY, &empty]),
         [Some(true), Some(false)]
     );
+}
+
+const WIDE: &str = "type Cursor = { text: String, at: Int64 }
+
+fn mixed(data: Array<UInt8>) -> UInt64 {
+    let step: UInt64 = 1099511628211
+    let mut h: UInt64 = 14695981039346656037
+    let mut i = 0
+    while i < data.length {
+        h = (h ^ UInt64(data[i])) * step
+        i = i + 1
+    }
+    return h
+}
+
+fn matches(c: Cursor, word: String) -> Bool {
+    if c.at < 0 || c.at + word.byteLength > c.text.byteLength {
+        return false
+    }
+    let mut j = 0
+    while j < word.byteLength {
+        if c.text[c.at + j] != word[j] {
+            return false
+        }
+        j = j + 1
+    }
+    return true
+}
+
+fn wheel(n: Int64) -> Int64 {
+    let spokes: Array<Int64> = [2, 3, 5, 7]
+    let mut sum = 0
+    let mut i = 0
+    while i < n {
+        sum = sum + spokes[i % 4] + spokes[i & 3]
+        i = i + 1
+    }
+    return sum
+}
+
+fn main() -> Int64 {
+    let c = Cursor { text: \"a word\", at: 2 }
+    let hit = if matches(c, \"word\") { 1 } else { 0 }
+    return Int64(mixed([1, 2]) % 7) + wheel(9) + hit
+}
+";
+
+/// An operation of any width wraps, as the wasm does, and is exact where a
+/// test of its operands shows it fits: a hash's product, a cursor's field and
+/// a counter added, and a counter's remainder and mask.
+#[test]
+fn a_whole_body_proof_reads_arithmetic_that_may_wrap() {
+    proves_whole(
+        WIDE,
+        "wide.vyrn",
+        &[("mixed", 1), ("matches", 2), ("wheel", 2)],
+    );
+}
+
+/// Whether the logic kernel proves the body of `at` in a program whose `at`
+/// holds `rows`, were each index check of it removed.
+fn removable(rows: &str) -> bool {
+    let src = format!(
+        "fn at(i: Int64, j: Int64, b: UInt8, u: UInt64, xs: Array<Int64>) -> Int64 {{
+    let four: Array<Int64> = [2, 3, 5, 7]
+{rows}
+    return 0
+}}
+
+fn main() -> Int64 {{
+    let xs: Array<Int64> = [1]
+    return at(1, 2, 3, 4, xs)
+}}
+"
+    );
+    let (program, world) = checked(&src, "at.vyrn");
+    let types = vyrn_frontend::types::decl_map(&program);
+    let mut body = world
+        .body_of("at")
+        .expect("the function has a body")
+        .clone();
+    fn remove(ss: &mut [vyrn_frontend::core::St]) {
+        use vyrn_frontend::core::{check::Verdict, St};
+        for s in ss {
+            match s {
+                St::Check(c) if c.runs() => c.verdict = Verdict::Proved,
+                _ => s.lists_mut().for_each(|b| remove(b)),
+            }
+        }
+    }
+    remove(&mut body.stmts);
+    vyrn_lower::vcgen::removed(&body, &types, &Default::default())
+}
+
+/// Each index is in range where nothing wraps, and one input makes it wrap out
+/// of range where the bound that rules it out is gone.
+#[test]
+fn an_index_that_may_wrap_keeps_its_check() {
+    for (right, wrong) in [
+        (
+            "    if i >= 0 && j >= 0 && i <= 9 && j <= 9 && i + j < xs.length { return xs[i + j] }",
+            "    if i >= 0 && j >= 0 && i + j < xs.length { return xs[i + j] }",
+        ),
+        (
+            "    if i >= 0 && i <= 9 && i * 4 < xs.length { return xs[i * 4] }",
+            "    if i >= 0 && i * 4 < xs.length { return xs[i * 4] }",
+        ),
+        (
+            "    if i >= 0 { return four[i % 4] }",
+            "    return four[i % 4]",
+        ),
+        ("    return four[i & 3]", "    return four[i & 4]"),
+        (
+            "    if b >= 200 && b <= 203 { return four[Int64(b - 200)] }",
+            "    if b <= 203 { return four[Int64(b - 200)] }",
+        ),
+        (
+            "    if b < 3 { return four[Int64(b + 1)] }",
+            "    if b < 3 { return four[Int64(b + 254)] }",
+        ),
+        (
+            "    if u >= 1 && u < 4 { return four[Int64(u - 1)] }",
+            "    if u < 4 { return four[Int64(u - 1)] }",
+        ),
+        (
+            "    if u < 4 { return four[Int64(u)] }",
+            "    if Int64(u) < 4 { return four[Int64(u)] }",
+        ),
+        (
+            "    if i >= 0 && i < 4 { return four[Int64(UInt8(i))] }",
+            "    if i >= 0 && i < 260 { return four[Int64(UInt8(i))] }",
+        ),
+    ] {
+        assert!(removable(right), "{right}");
+        assert!(!removable(wrong), "{wrong}");
+    }
 }

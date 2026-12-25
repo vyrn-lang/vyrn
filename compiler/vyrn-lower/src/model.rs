@@ -2032,15 +2032,14 @@ pub fn prog(body: &Body, slots: &Slots) -> Result<Vec<Stmt>, Unfit> {
 /// [`prog`] with each check a build runs assumed, not shown: past it, a
 /// run of the program holds what it checks. A panic ends the run the same
 /// way. The goals left are the rows a pass removed, and the proof rows.
-/// Where `wraps`, an `Int64` operation wraps as the wasm does
-/// ([`Arrays::wrapping`]), so no goal asks it fits.
+/// Where `mode` lets an operation wrap as the wasm does
+/// ([`Arrays::wrapping`]), no goal asks it fits.
 pub fn removed(
     body: &Body,
     slots: &Slots,
-    wraps: bool,
+    mode: Mode,
     contract: Option<Contract>,
 ) -> Result<Vec<Stmt>, Unfit> {
-    let mode = if wraps { Mode::Wraps } else { Mode::Assumes };
     let contract = contract.map(|c| Contract { oblige: false, ..c });
     let ss = model_of(body, slots, &std::cell::Cell::new(true), mode, contract)?;
     Ok(sliced(ss, slots.test, true))
@@ -3005,16 +3004,19 @@ fn entry(body: &Body, slots: &Slots, types: &Types, given: &[crate::facts::Lin])
     given.iter().filter_map(poly).collect()
 }
 
-/// What the model makes of a check a build runs and of an `Int64`
-/// operation's overflow.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Mode {
+/// What the model makes of a check a build runs and of an operation's
+/// overflow.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Mode {
     /// Every check is a goal, and so is each operation's fit.
     Shows,
     /// A check a build runs is assumed.
     Assumes,
-    /// As `Assumes`, and an operation wraps.
+    /// As `Assumes`, and an `Int64` operation wraps.
     Wraps,
+    /// As `Wraps`, and so do an operation of every other width and a
+    /// conversion, each exact where tests of its operands show it fits.
+    WrapsAll,
 }
 
 /// Whether the model of `body` reads each row, reads no oracle (a call's
@@ -3113,7 +3115,7 @@ fn model_of(
             reassigned: reassigned.clone(),
             whole: true,
             kept: mode != Mode::Shows,
-            wraps: mode == Mode::Wraps,
+            mode,
             contract,
             dirty: dirty.clone(),
             shown: vec![false; dirty.len()],
@@ -3704,8 +3706,8 @@ struct Arrays<'a> {
     /// Whether a check a build runs is assumed, and a panic passed by no
     /// run ([`removed`]).
     kept: bool,
-    /// The `Int64` operations that wrap ([`Arrays::wrapping`]).
-    wraps: bool,
+    /// Which operations wrap ([`Arrays::wrapping`]).
+    mode: Mode,
     /// The record invariants the rows assume and, where it obliges, show.
     contract: Option<Contract<'a>>,
     /// Whether a row may leave each name's record other than as it arrived
@@ -4108,20 +4110,24 @@ impl Arrays<'_> {
         Ok(Stmt::Block(out))
     }
 
-    /// The set of `Int64` local `x` to operation `e`, as it wraps: a step
+    /// The set of local `x` to operation `e`, as it wraps in the `m` values
+    /// from `lo`: a step
     /// by a literal, a counter's, or by a name at least zero, a length, is
     /// exact where a test of its operand against the room the step leaves
     /// shows it fits, and any value elsewhere; any other operation any
     /// value. `None` for no such operation.
-    fn wrapping(&self, x: usize, e: &Ex) -> Option<Stmt> {
-        let (lo, hi) = (INT64.0, INT64.0 + INT64.1 as i128 - 1);
+    fn wrapping(&self, x: usize, e: &Ex, (lo, m): (i128, u128)) -> Option<Stmt> {
+        let hi = lo + m as i128 - 1;
+        let every = (lo, hi);
         let wrapped = Stmt::Set(x, any(Some((lo, hi + 1))));
         let Ex::Op(op, args) = e else { return None };
         // Literals alone make one value, which wraps or does not.
         if let Some(c) = constant(e) {
-            let c = (c - lo).rem_euclid(INT64.1 as i128) + lo;
+            let c = (c - lo).rem_euclid(m as i128) + lo;
             return Some(Stmt::Set(x, Ex::Lit(c)));
         }
+        // The model computes in `Int64`: a `UInt64` past it is any value.
+        let hi = hi.min(MAX);
         let natural = |e: &Ex| matches!(e, Ex::Var(y) if self.natural.get(*y) == Some(&true));
         let le = |a, b| Ex::Op(Calc::Le, vec![a, b]);
         // `a + c` lies in `Int64` where `a <= hi - c` for `c >= 0`, and
@@ -4131,10 +4137,15 @@ impl Arrays<'_> {
             false => le(Ex::Lit(lo - c), a.clone()),
         };
         let room = match (*op, &args[..]) {
+            // A step down from a `UInt64` may still be past `Int64`.
+            (Calc::Sub, [a, Ex::Lit(c)]) if hi < every.1 && *c > 0 => {
+                let within = [(Ex::Lit(lo + c), a.clone()), (a.clone(), Ex::Lit(hi + c))];
+                return Some(Stmt::Block(self.exact_where(x, e, &within, every)));
+            }
             (Calc::Add, [a, Ex::Lit(c)] | [Ex::Lit(c), a]) => by(a, *c),
             (Calc::Sub, [a, Ex::Lit(c)]) => by(a, -*c),
-            // Two values at least zero differ by a value of `Int64`.
-            (Calc::Sub, [a, b]) if natural(a) && natural(b) => {
+            // Two values at least zero differ by a value of a signed type.
+            (Calc::Sub, [a, b]) if lo < 0 && natural(a) && natural(b) => {
                 return Some(Stmt::Set(x, e.clone()))
             }
             (Calc::Sub, [a, b]) if natural(b) => {
@@ -4146,6 +4157,18 @@ impl Arrays<'_> {
                 let most = Ex::Op(Calc::Sub, vec![Ex::Lit(hi), b.clone()]);
                 le(a.clone(), most)
             }
+            (Calc::Add | Calc::Sub, [a, b]) if self.mode == Mode::WrapsAll => {
+                return Some(self.summed(x, e, *op == Calc::Add, a, b, every));
+            }
+            (Calc::Mul, [a, Ex::Lit(c)] | [Ex::Lit(c), a])
+                if self.mode == Mode::WrapsAll && *c > 0 =>
+            {
+                let within = [
+                    (Ex::Lit(-(-lo).div_euclid(*c)), a.clone()),
+                    (a.clone(), Ex::Lit(hi.div_euclid(*c))),
+                ];
+                return Some(Stmt::Block(self.exact_where(x, e, &within, every)));
+            }
             (Calc::Add | Calc::Sub | Calc::Mul | Calc::Neg, _) => return Some(wrapped),
             _ => return None,
         };
@@ -4156,6 +4179,101 @@ impl Arrays<'_> {
             Stmt::Set(test, room),
             Stmt::Ite(Ex::Var(test), vec![Stmt::Set(x, e.clone())], vec![wrapped]),
         ]))
+    }
+
+    /// The set of integer `n` to a remainder by a positive literal, what a
+    /// whole number of them leaves of the dividend, or to a mask by a literal
+    /// at least zero, a value from zero to the mask. `None` for any other
+    /// `rhs`.
+    fn masked(&self, n: Name, rhs: &Rhs) -> Option<Stmt> {
+        let Rhs::Prim(Op::Bin(op), args, _) = rhs else {
+            return None;
+        };
+        let ty = &self.body.names[n.index()].ty;
+        let (lo, hi) = bounds(ty).filter(|_| *ty != Type::Bool)?;
+        // A literal is read at the operation's width.
+        let inside = |c: i64| i128::from(c) < hi;
+        match (op, &args[..]) {
+            (BinOp::Rem, [Val::Name(a), Val::Lit(Lit::Int(d))]) if *d >= 1 && inside(*d) => {
+                let (a, d) = (Ex::Var(a.index()), *d as i128);
+                let whole = Ex::Op(
+                    Calc::Mul,
+                    vec![Ex::Lit(d), Ex::Div(Box::new(a.clone()), d as u64)],
+                );
+                let left = Ex::Op(Calc::Sub, vec![a.clone(), whole]);
+                // The model computes in `Int64`.
+                let within = [(a, Ex::Lit(MAX))];
+                let within = &within[..usize::from(hi - 1 > MAX)];
+                let every = (if lo < 0 { 1 - d } else { 0 }, d - 1);
+                Some(Stmt::Block(self.exact_where(
+                    n.index(),
+                    &left,
+                    within,
+                    every,
+                )))
+            }
+            (
+                BinOp::BitAnd,
+                [Val::Name(_), Val::Lit(Lit::Int(c))] | [Val::Lit(Lit::Int(c)), Val::Name(_)],
+            ) if *c >= 0 && inside(*c) => {
+                Some(Stmt::Set(n.index(), any(Some((0, *c as i128 + 1)))))
+            }
+            _ => None,
+        }
+    }
+
+    /// The set of local `x` to `e` where each `a <= b` of `within` holds, and
+    /// to any value of `lo..=hi` elsewhere.
+    fn exact_where(
+        &self,
+        x: usize,
+        e: &Ex,
+        within: &[(Ex, Ex)],
+        (lo, hi): (i128, i128),
+    ) -> Vec<Stmt> {
+        let Some(((a, b), rest)) = within.split_first() else {
+            return vec![Stmt::Set(x, e.clone())];
+        };
+        let test = self.spare();
+        vec![
+            Stmt::Set(test, Ex::Op(Calc::Le, vec![a.clone(), b.clone()])),
+            Stmt::Ite(
+                Ex::Var(test),
+                self.exact_where(x, e, rest, (lo, hi)),
+                vec![Stmt::Set(x, any(Some((lo, hi + 1))))],
+            ),
+        ]
+    }
+
+    /// The set of local `x` to `e`, the sum of `a` and `b` where `add` and
+    /// their difference elsewhere, by the sign of `b`: each room it is tested
+    /// against lies in `Int64` itself.
+    fn summed(&self, x: usize, e: &Ex, add: bool, a: &Ex, b: &Ex, every: (i128, i128)) -> Stmt {
+        let (lo, hi) = (every.0, every.1.min(MAX));
+        let room = |op, end| match end {
+            0 if op == Calc::Add => b.clone(),
+            _ => Ex::Op(op, vec![Ex::Lit(end), b.clone()]),
+        };
+        // For `b >= 0` a sum may pass `hi` and a difference `lo`.
+        let most = |room| (a.clone(), room);
+        let least = |room| (room, a.clone());
+        let (up, down) = match add {
+            true => (vec![most(room(Calc::Sub, hi))], least(room(Calc::Sub, lo))),
+            false => {
+                let mut up = vec![least(room(Calc::Add, lo))];
+                up.extend((hi < every.1).then(|| most(Ex::Lit(hi))));
+                (up, most(room(Calc::Add, hi)))
+            }
+        };
+        let test = self.spare();
+        Stmt::Block(vec![
+            Stmt::Set(test, Ex::Op(Calc::Le, vec![Ex::Lit(0), b.clone()])),
+            Stmt::Ite(
+                Ex::Var(test),
+                self.exact_where(x, e, &up, every),
+                self.exact_where(x, e, &[down], every),
+            ),
+        ])
     }
 
     /// The slot of the array `p` names.
@@ -6329,13 +6447,17 @@ impl Arrays<'_> {
                     ..
                 },
             ) if self.slots.call(*g, solved).is_some() => self.call(n.index(), *g, solved, args)?,
+            St::Let(n, rhs) if self.mode == Mode::WrapsAll && self.masked(*n, rhs).is_some() => {
+                self.masked(*n, rhs).ok_or("matched above")?
+            }
             St::Let(n, rhs) => {
                 let e = ex(rhs, self.slots, self.slots.window(n.index()))?;
-                // Where the model shows the removed rows alone, an `Int64`
-                // operation wraps as the wasm does: no goal asks that it fits.
-                let wraps = self.wraps;
-                if wraps && self.slots.window(n.index()).is_none() {
-                    if let Some(s) = self.wrapping(n.index(), &e) {
+                // Where the model shows the removed rows alone, an operation
+                // may wrap as the wasm does: no goal asks that it fits.
+                let width = self.slots.window(n.index());
+                if self.mode == Mode::WrapsAll || self.mode == Mode::Wraps && width.is_none() {
+                    let width = width.unwrap_or(INT64);
+                    if let Some(s) = self.wrapping(n.index(), &e, width) {
                         return Ok(Some(s));
                     }
                 }
@@ -6353,6 +6475,13 @@ impl Arrays<'_> {
                         Stmt::Set(n.index(), any(bounds(&self.body.names[m.index()].ty))),
                         Stmt::Assume(vec![x.plus(&y, -1), y.plus(&x, -1)], Vec::new()),
                     ])));
+                }
+                if conv && self.mode == Mode::WrapsAll {
+                    let (lo, m) = width.unwrap_or(INT64);
+                    let hi = lo + m as i128 - 1;
+                    let within = [(Ex::Lit(lo), e.clone()), (e.clone(), Ex::Lit(hi))];
+                    let set = self.exact_where(n.index(), &e, &within, (lo, hi));
+                    return Ok(Some(Stmt::Block(set)));
                 }
                 let wraps =
                     conv || matches!(e, Ex::Op(Calc::Add | Calc::Sub | Calc::Mul | Calc::Neg, _));

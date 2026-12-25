@@ -29,7 +29,7 @@ use vyrn_frontend::core::{rows, Body, St};
 use vyrn_prove::omega::{self, Row};
 
 use crate::bodyproof::{self, Part};
-use crate::model::{self, Atomic, Calc, Ex, Poly, Quant, Slots, Stmt, Types, Typing};
+use crate::model::{self, Atomic, Calc, Ex, Mode, Poly, Quant, Slots, Stmt, Types, Typing};
 
 /// The obligation a goal comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -528,20 +528,27 @@ pub fn removed(body: &Body, types: &Types, contracts: &model::Contracts) -> bool
     };
     let _p = vyrn_frontend::prof::phase("vcgen");
     // Most bodies show each operation fits; one that does not tries again
-    // with each wrapping, as the wasm does.
-    [false, true].into_iter().any(|wraps| {
+    // with each `Int64` one wrapping, as the wasm does, then with every one
+    // wrapping and more tests of where it does not.
+    let mut capped = false;
+    for mode in [Mode::Assumes, Mode::Wraps, Mode::WrapsAll] {
         let contract = model::Contract {
             contracts,
             shows: contracts,
             types,
             oblige: false,
         };
-        let Ok(ss) = model::removed(body, &slots, wraps, Some(contract)) else {
-            return false;
+        if mode == Mode::WrapsAll && capped {
+            break;
+        }
+        let Ok(ss) = model::removed(body, &slots, mode, Some(contract)) else {
+            continue;
         };
         let out = prove(body, &slots, &ss, &|_| Reach::Bounds, true);
-        out.is_ok()
-    })
+        let Err(short) = out else { return true };
+        capped = short.capped;
+    }
+    false
 }
 
 /// Whether the logic kernel proves `body` shows those of `shows` it must
