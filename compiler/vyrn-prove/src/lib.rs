@@ -1066,7 +1066,18 @@ impl Prover<'_> {
             let (more, t) = self.open_pis(t, usize::MAX);
             if more.is_empty() {
                 let (takes, given) = (mv.len() - lead, args.len());
-                let why = format!("a term that takes {takes} arguments is given {given}");
+                let of = match head {
+                    Term::Name(n) | Term::Hyp(n, _) | Term::Variant(n, _) | Term::Local(n, _) => {
+                        format!("`{n}`")
+                    }
+                    Term::Const(n) => {
+                        let n = self.s.store().show_name(*n);
+                        format!("`{}`", n.rsplit('.').next().unwrap_or(&n))
+                    }
+                    _ => "the term".to_string(),
+                };
+                let s = if takes == 1 { "" } else { "s" };
+                let why = format!("{of} takes {takes} argument{s} and is given {given}");
                 return Err(self.fail(g, &why));
             }
             mv.extend(more);
