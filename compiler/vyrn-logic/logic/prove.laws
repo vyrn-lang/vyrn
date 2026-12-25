@@ -1,6 +1,55 @@
 takes 1 0 Add add
 takes 2 0 Mul mul
 takes 3 0 FromNat fromNat
+takes 4 0 Eq eq
+takes 5 0 Ord less
+takes 6 0 std.lawful.LawfulEq reflexive
+takes 7 0 std.lawful.LawfulEq sound
+takes 8 0 std.arith.Semiring sumSwap
+takes 9 0 std.arith.Semiring sumGroup
+takes 10 0 std.arith.Semiring sumZero
+takes 11 0 std.arith.Semiring timesSwap
+takes 12 0 std.arith.Semiring timesGroup
+takes 13 0 std.arith.Semiring timesSum
+takes 14 0 std.arith.Semiring timesZero
+takes 15 0 std.arith.Semiring timesOne
+takes 16 0 std.arith.Semiring numberNext
+takes 17 0 std.arith.Ordered loose
+takes 18 0 std.arith.Ordered reach
+takes 19 0 std.arith.Ordered shift
+takes 20 0 std.arith.Ordered next
+takes 21 0 std.arith.Ordered rise
+takes 22 0 std.arith.Ordered meet
+by std.arith.atLeastOf std.arith.atMostOf std.arith.beforeOf std.arith.meetOf std.arith.nextOf std.arith.orderOf
+takes 1 0 Add add
+takes 2 0 Mul mul
+takes 3 0 FromNat fromNat
+takes 4 0 Sub sub
+takes 5 0 Eq eq
+takes 6 0 Ord less
+takes 7 0 std.lawful.LawfulEq reflexive
+takes 8 0 std.lawful.LawfulEq sound
+takes 9 0 std.arith.Semiring sumSwap
+takes 10 0 std.arith.Semiring sumGroup
+takes 11 0 std.arith.Semiring sumZero
+takes 12 0 std.arith.Semiring timesSwap
+takes 13 0 std.arith.Semiring timesGroup
+takes 14 0 std.arith.Semiring timesSum
+takes 15 0 std.arith.Semiring timesZero
+takes 16 0 std.arith.Semiring timesOne
+takes 17 0 std.arith.Semiring numberNext
+takes 18 0 std.arith.Ring restore
+takes 19 0 std.arith.Ring undo
+takes 20 0 std.arith.Ordered loose
+takes 21 0 std.arith.Ordered reach
+takes 22 0 std.arith.Ordered shift
+takes 23 0 std.arith.Ordered next
+takes 24 0 std.arith.Ordered rise
+takes 25 0 std.arith.Ordered meet
+by std.arith.loweredOf std.arith.raisedOf
+takes 1 0 Add add
+takes 2 0 Mul mul
+takes 3 0 FromNat fromNat
 takes 4 0 Sub sub
 takes 5 0 std.arith.Semiring sumSwap
 takes 6 0 std.arith.Semiring sumGroup
@@ -27,51 +76,9 @@ takes 10 0 std.arith.Semiring timesZero
 takes 11 0 std.arith.Semiring timesOne
 takes 12 0 std.arith.Semiring numberNext
 by std.arith.ringOf
-takes 2 0 Add add
-takes 3 0 Mul mul
-takes 4 0 FromNat fromNat
-takes 5 0 Ord less
-takes 6 0 std.arith.Semiring sumSwap
-takes 7 0 std.arith.Semiring sumGroup
-takes 8 0 std.arith.Semiring sumZero
-takes 9 0 std.arith.Semiring timesSwap
-takes 10 0 std.arith.Semiring timesGroup
-takes 11 0 std.arith.Semiring timesSum
-takes 12 0 std.arith.Semiring timesZero
-takes 13 0 std.arith.Semiring timesOne
-takes 14 0 std.arith.Semiring numberNext
-takes 15 0 std.arith.Ordered loose
-takes 16 0 std.arith.Ordered reach
-takes 17 0 std.arith.Ordered shift
-takes 18 0 std.arith.Ordered next
-takes 19 0 std.arith.Ordered rise
-takes 20 0 std.arith.Ordered meet
-by std.arith.atLeastOf std.arith.atMostOf std.arith.beforeOf std.arith.meetOf std.arith.nextOf std.arith.orderOf
-takes 2 0 Add add
-takes 3 0 Mul mul
-takes 4 0 FromNat fromNat
-takes 5 0 Sub sub
-takes 6 0 Ord less
-takes 7 0 std.arith.Semiring sumSwap
-takes 8 0 std.arith.Semiring sumGroup
-takes 9 0 std.arith.Semiring sumZero
-takes 10 0 std.arith.Semiring timesSwap
-takes 11 0 std.arith.Semiring timesGroup
-takes 12 0 std.arith.Semiring timesSum
-takes 13 0 std.arith.Semiring timesZero
-takes 14 0 std.arith.Semiring timesOne
-takes 15 0 std.arith.Semiring numberNext
-takes 16 0 std.arith.Ring restore
-takes 17 0 std.arith.Ring undo
-takes 18 0 std.arith.Ordered loose
-takes 19 0 std.arith.Ordered reach
-takes 20 0 std.arith.Ordered shift
-takes 21 0 std.arith.Ordered next
-takes 22 0 std.arith.Ordered rise
-takes 23 0 std.arith.Ordered meet
-by std.arith.loweredOf std.arith.raisedOf
 type std.logic.Int
 has Add add std.arith.Add$Int$add
+has Eq eq std.lawful.Eq$Int$eq
 has FromNat fromNat std.arith.FromNat$Int$fromNat
 has Mul mul std.arith.Mul$Int$mul
 has Ord less std.arith.Ord$Int$less
@@ -93,8 +100,15 @@ has std.arith.Semiring timesOne std.arith.Int.timesOne
 has std.arith.Semiring timesSum std.arith.Int.timesSum
 has std.arith.Semiring timesSwap std.arith.Int.timesSwap
 has std.arith.Semiring timesZero std.arith.Int.timesZero
+has std.lawful.LawfulEq reflexive std.lawful.Int.reflexive
+has std.lawful.LawfulEq sound std.lawful.Int.sound
+type std.logic.List
+has Eq eq std.lawful.Eq$List$eq
+has std.lawful.LawfulEq reflexive std.lawful.List.reflexive
+has std.lawful.LawfulEq sound std.lawful.List.sound
 type std.logic.Nat
 has Add add std.logic.Nat.add
+has Eq eq std.logic.Nat.eq
 has FromNat fromNat std.logic.Nat.fromNat
 has Mul mul std.logic.Nat.mul
 has Ord less std.logic.Nat.less
@@ -114,3 +128,5 @@ has std.arith.Semiring timesOne std.arith.Nat.timesOne
 has std.arith.Semiring timesSum std.arith.Nat.timesSum
 has std.arith.Semiring timesSwap std.arith.Nat.timesSwap
 has std.arith.Semiring timesZero std.arith.Nat.timesZero
+has std.lawful.LawfulEq reflexive std.lawful.Nat.reflexive
+has std.lawful.LawfulEq sound std.lawful.Nat.sound

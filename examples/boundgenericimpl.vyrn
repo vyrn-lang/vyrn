@@ -1,0 +1,38 @@
+// A generic impl that only a bound reaches: no call names `Option<String>` where
+// `label` is written, so the instance comes from the type `show` is called with.
+import { print } from "std/io"
+
+protocol Label {
+    fn label(self) -> Option<String>
+}
+
+impl Label for String {
+    fn label(self) -> Option<String> {
+        return Some(self.copy())
+    }
+}
+
+impl<T: Label> Label for Option<T> {
+    fn label(self) -> Option<String> {
+        return match self {
+            Some(v) => v.label(),
+            None => None,
+        }
+    }
+}
+
+fn show<T: Label>(v: T) {
+    print(v.label() ?? "none")
+}
+
+fn called<T: Label>(v: T) {
+    print(label(v) ?? "none")
+}
+
+fn main() -> Int64 {
+    let none: Option<Option<String>> = Some(None)
+    show(Some("method"))
+    show(none)
+    called(Some(Some("call")))
+    return 0
+}

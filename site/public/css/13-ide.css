@@ -140,6 +140,8 @@
 [data-ico="download"] { --ico: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" fill="none" stroke="black" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7 2v7.5M3.8 6.3L7 9.5l3.2-3.2"/><path d="M2 11.5h10"/></svg>'); }
 [data-ico="close"] { --ico: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" fill="none" stroke="black" stroke-width="1.5" stroke-linecap="round"><path d="M3.5 3.5l7 7M10.5 3.5l-7 7"/></svg>'); }
 [data-ico="home"] { --ico: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" fill="none" stroke="black" stroke-width="1.4" stroke-linejoin="round"><path d="M2 7l5-5 5 5"/><path d="M3.5 6v6h7V6"/></svg>'); }
+[data-ico="format"] { --ico: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" fill="none" stroke="black" stroke-width="1.5" stroke-linecap="round"><path d="M2 3h10M4.5 7H12M2 11h7"/></svg>'); }
+[data-ico="tests"] { --ico: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" fill="none" stroke="black" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 1.8h4M5.7 1.8v3.6L2.6 11a.9.9 0 0 0 .8 1.3h7.2a.9.9 0 0 0 .8-1.3L8.3 5.4V1.8M4.2 8.6h5.6"/></svg>'); }
 [data-ico="check"] { --ico: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" fill="none" stroke="black" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 7.5l3 3 6-6"/></svg>'); }
 .btn.ib { width: 28px; height: 26px; padding: 0; display: inline-flex; justify-content: center; }
 .btn.ib[data-state="busy"]::before { animation: idepulse 900ms ease-in-out infinite; }
@@ -183,3 +185,26 @@
 .intel.picks .ik:is(.type, .variant) { color: var(--syn-type); }
 .intel.picks .ik:is(.keyword, .module) { color: var(--syn-kw); }
 .intel.picks .id { margin-left: auto; padding-left: var(--s2); overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+
+/* The Tests and Proof panes (play-why.js), the rename field and the help's keys (play-edit.js). */
+.whyrow { display: grid; grid-template-columns: 3rem 9rem minmax(0, 1fr); gap: 0 var(--s1); width: 100%; margin: 0; padding: 3px var(--s2); border: 0; background: none; text-align: left; font: var(--t-code-s)/1.5 var(--mono); color: var(--ink); }
+button.whyrow { cursor: pointer; }
+button.whyrow:hover { background: color-mix(in oklab, var(--accent) 8%, transparent); }
+.whyrow .at { text-align: right; color: var(--muted); }
+.whyrow .verb { color: var(--muted); }
+.whyrow.head { margin-top: var(--s1); }
+.whyrow.head .what { grid-column: 2 / -1; font-weight: 600; }
+.whyrow:is(.good, .check-proved, .call-erased) .verb { color: var(--accent); }
+.whyrow:is(.bad, .check-refused) .verb { color: var(--danger); }
+.whyrow.check-kept .verb { color: var(--amber); }
+.whyrow .note { grid-column: 3; color: var(--danger); white-space: pre-wrap; }
+.pane .proof { margin: 0 var(--s2) var(--s1) calc(3rem + var(--s1) + var(--s2)); padding-left: var(--s1); border-left: 2px solid var(--hair); font: var(--t-code-s)/1.5 var(--mono); color: var(--muted); white-space: pre-wrap; }
+.goal { margin: var(--s1) var(--s2); }
+.goal .eyebrow { margin: 0 0 4px; }
+.goal pre { margin: 0 0 var(--s1); font: var(--t-code-s)/1.5 var(--mono); white-space: pre-wrap; }
+.goal .hyp { color: var(--muted); }
+.goal b { color: var(--accent); }
+.newname.intel { width: 14rem; margin: 0; }
+.idehelp .keys { display: grid; gap: 2px; margin-top: var(--s1); }
+.idehelp .keys span { display: grid; grid-template-columns: 7.5rem 1fr; gap: var(--s1); align-items: baseline; }
+.idehelp .keys kbd { font: var(--t-key)/1.4 var(--mono); color: var(--ink); }

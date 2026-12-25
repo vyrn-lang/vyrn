@@ -1,0 +1,15 @@
+<script>
+import { NavLink } from "std/components"
+
+props {
+    links: Array<NavLink>,
+    label: String = "On this page",
+}
+</script>
+<template>
+<nav :aria-label="label" data-spy>
+    <ul>
+        <li v-for="l in links" :key="l.href"><a :href="l.href">{{ l.label }}</a></li>
+    </ul>
+</nav>
+</template>

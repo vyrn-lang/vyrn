@@ -142,7 +142,9 @@ Each of these is a library of `gen fn`s. The compiler knows none of their domain
 | Module | Provides |
 |---|---|
 | `std/html` | The view tree (`el`, `text`, `cls`, `attr`, `on`, `keyed`, `withAttr`, `empty`), `toHtmlString`, `document`, and `diff`, which yields the `PatchOp` list `web/vyrn-dom.js` applies. Text is escaped; a bad tag or attribute name is refused. |
-| `std/vyx` | `components(dir)` compiles `.vyx` single-file components (a `<script>` of Vyrn, a `<template>` and a scoped `<style>`) into view functions, and `vyxCss()` into their scoped rules. `std/vyx.syntax` states the format and `std/vyx.errors` its sentences. `vyxParseTemplate` gives a generator the parsed `<template>`. |
+| `std/vyx` | `components(dir)` compiles `.vyx` single-file components (a `<script>` of Vyrn, a `<template>` and a scoped `<style>`) into view functions, and `vyxCss()` into their scoped rules. `componentsWith(dir, kit)` lets them call the components of a second folder, whose `theme.json` checks the classes of both. `std/vyx.syntax` states the format and `std/vyx.errors` its sentences. `vyxParseTemplate` gives a generator the parsed `<template>`. |
+| `std/attr` | `AttrText`, what a bound `.vyx` attribute may hold (`None` leaves the attribute out), and `adorn`, which puts a caller's attributes on a component's root. |
+| `std/components` | Headless components for `componentsWith(dir, "std/components")`: `Tabs`, `TabPane`, `Collapsible`, `CodeBlock`, `CopyButton`, `Breadcrumb`, `NavTree`, `NavLabel`, `Pager`, `Toc`, `Menu`, `MenuItem`, `Dialog`, `DialogButton`, `RadioGroup` and `ThemeButton`, with the records they take. They work without a script; `web/vyrn-ui.js` adds arrow keys, copying, the current section and the theme choice. |
 | `std/ui` | `pages(dir)` turns a routes directory into `route(req) -> Response` with a typed URL helper per route, and serves its `.vyx` modules' scoped rules at `/vyx.css`. A page module exports what the `Page` contract allows: `head`, `data` (`Query` or `Lazy`), `Params`. |
 | `std/tw` | `tw("theme.json")` generates the utility stylesheet and the `Tw` class type, so a misspelled class is a compile error. |
 | `std/icons` | `icons(collection, names)` generates one function per glyph from an Iconify collection pinned in the lock. A misspelled glyph fails the build with the nearest name. |
@@ -163,7 +165,11 @@ Each of these is a library of `gen fn`s. The compiler knows none of their domain
 | `std/grammar` | The language of a `.syntax` file, `std/syntax.syntax`, which the editor reads grammar files through; it exports to its companion how a grammar names its rules, and the companion gives a grammar file its refusals, rule definition, hover and completion. |
 | `std/syntax` | `syntax(path)`: the generator import that writes a parser from a `.syntax` grammar, with its `Row` enum and a typed tree, and `SyntaxError<R>`, what the parser refuses with. `syntaxReport(path)` writes, from the same grammar, a `gen fn report<Start>(path)` per start rule that reports each refusal of a file in the sentences of `<stem>.errors/en.json` beside the grammar. |
 | `std/syntaxreport` | `syntaxSentence(row, catalogue)`: the sentence of a refusal's row in a grammar's catalogue, which the modules `syntaxReport` writes call; `SyntaxRow` and `SyntaxHole`, a row as text. |
+| `std/embed` | `embedFile(path)`: a file's text as a constant, `embedded()`, read while the program compiles. |
+| `std/htmlspec` | `htmlSpec()`: HTML's elements, attributes and content models, typed from the data file `std/htmlspec.json`. |
 | `std/hints` | Per-project rule levels and per-line waivers for checking libraries. |
-| `std/vyx-hints` | Accessibility, security and performance rules for `.vyx` files, reported through `std/hints`. |
+| `std/vyx-hints` | Accessibility, security and performance rules for `.vyx` files, reported through `std/hints`. `vyxHintsWith(dir, kit)` follows calls into a shared folder. |
+| `std/theme` | `theme("./ui.json")`: a type per axis of a design system, such as `Color`, and its stylesheet, from one data file. A colour pair the file calls readable is held to its contrast in both schemes. |
+| `std/uikit` | Styled components for `componentsWith(dir, "std/uikit")`: `Button`, `Badge`, `Alert`, `Card`, `Input`, `Textarea`, `Select`, `Checkbox`, `Avatar`, `Kbd`, `Progress`, `Skeleton`, `Table`, `Empty`, over the theme `std/uikit/ui.json`. A project with its own colours copies the folder and edits that file. |
 | `std/imports` | `importBlock`: the `import` lines of a generated module, one per module that declares a type it uses. |
 | `std/symbolmap` | The symbol map a generated module exports: each symbol's source declaration, as JSON for tools. |
