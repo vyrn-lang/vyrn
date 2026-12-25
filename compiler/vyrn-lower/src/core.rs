@@ -6222,9 +6222,9 @@ impl<'a> Builder<'a> {
                     body.push(stored_in(res, v, line));
                 }
                 (ArmBody::Expr(e), None) => {
-                    let v = self.arm_value(e, &mut body)?;
-                    self.drops_at(Exit::Scrutinee, mid, &mut body)?;
                     let at = ret.expect("no result, so a return");
+                    let v = self.arm_value(e, at, &mut body)?;
+                    self.drops_at(Exit::Scrutinee, mid, &mut body)?;
                     self.return_exit(Some(v), e.id(), at, &mut body)?;
                 }
                 (ArmBody::Block(b), _) => self.block(b, &mut body)?,
