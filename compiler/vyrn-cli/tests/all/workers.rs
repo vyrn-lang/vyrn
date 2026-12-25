@@ -28,32 +28,34 @@ fn audited(name: &str) -> Vec<u8> {
     std::fs::read(&wasm).expect("the built module")
 }
 
-fn on(bytes: &[u8], name: &str, workers: usize) -> Outcome {
+fn on(bytes: &[u8], name: &str, workers: usize, patient: bool) -> Outcome {
     let how = Run {
         argv: vec![name.to_string()],
         capture_stdout: true,
         capture_stderr: true,
         workers: Some(workers),
+        patient,
         ..Default::default()
     };
     run(bytes, how).expect("the module runs")
 }
 
-/// `name` at two and eight workers against one, with the jobs its workers ended.
+/// `name` at two and eight workers against one, with the jobs its workers ended in a run that
+/// leaves them every job. In the other runs the program may take each job back first.
 fn the_same_at_any_count(name: &str) -> (Outcome, usize) {
     let bytes = audited(name);
-    let one = on(&bytes, name, 1);
+    let one = on(&bytes, name, 1, false);
     assert_eq!(one.jobs, 0, "{name}: one worker starts no job");
     let seen = |o: &Outcome| (o.code, norm(&o.stdout), norm(&o.stderr));
-    let mut jobs = 0;
     for workers in [2, 8] {
         for _ in 0..5 {
-            let many = on(&bytes, name, workers);
+            let many = on(&bytes, name, workers, false);
             assert_eq!(seen(&many), seen(&one), "{name} at {workers} workers");
-            jobs += many.jobs;
         }
     }
-    (one, jobs)
+    let left = on(&bytes, name, 2, true);
+    assert_eq!(seen(&left), seen(&one), "{name} by its workers alone");
+    (one, left.jobs)
 }
 
 /// Strings, maps, enums, closures and recursive types cross both ways, a job may itself call
