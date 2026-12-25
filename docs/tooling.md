@@ -184,6 +184,8 @@ Diagnostics print as `file:line:col: message`; `col` is 0 when a stage knows
 only the line. Once a file parses, every type and ownership error across all
 functions is reported. The parser recovers per declaration and per statement,
 and while any parse error exists the later passes are skipped.
+[refusals.md](refusals.md) lists every rule a diagnostic can state.
+In the editor a diagnostic's code is the name of its rule there.
 
 `vyrn check --profile` reports the generation phases alone. It needs a cold
 generator cache to mean anything.
@@ -524,6 +526,12 @@ declaration its symbol map names, or `null` for a page or a hand-written route.
 ### `vyrn new <name>`
 
 Scaffolds `vyrn.json`, `src/main.vyrn` and `.gitignore` under `<name>/`.
+
+### `vyrn help [command]`
+
+Prints the usage screen to stdout and exits 0, as `vyrn --help` and `vyrn -h` do.
+With a command's name it prints that command's part alone, as
+`vyrn <command> --help` does. `vyrn run` hands `--help` to the program.
 
 ## Packages
 

@@ -1,4 +1,4 @@
-//! The `vyrn` command's own flags: `--version`, `-V` and `--profile`.
+//! The `vyrn` command's own flags: `--version`, `-V`, `--help`, `-h` and `--profile`.
 
 use std::process::Command;
 
@@ -22,6 +22,61 @@ fn version_prints_the_crate_version_and_exits_zero() {
             "`vyrn {flag}` prints one line, and it is the crate's version"
         );
     }
+}
+
+/// Asking for help is no mistake: it answers on stdout and exits 0, unlike a
+/// bare `vyrn`, which prints the same screen to stderr and exits 2.
+#[test]
+fn help_prints_the_usage_screen_and_exits_zero() {
+    let bare = vyrn().output().expect("vyrn");
+    assert_eq!(bare.status.code(), Some(2));
+    for ask in ["help", "--help", "-h"] {
+        let out = vyrn().arg(ask).output().expect("vyrn help");
+        assert_eq!(out.status.code(), Some(0), "`vyrn {ask}` exits 0");
+        assert_eq!(
+            out.stdout, bare.stderr,
+            "`vyrn {ask}` prints the usage screen"
+        );
+    }
+}
+
+/// `vyrn help test`, `vyrn test --help` and `vyrn test -h` print one command's
+/// part of the usage screen.
+#[test]
+fn help_for_one_command_prints_its_row() {
+    for ask in [["help", "test"], ["test", "--help"], ["test", "-h"]] {
+        let out = vyrn().args(ask).output().expect("vyrn help test");
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "`vyrn {}` exits 0",
+            ask.join(" ")
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            "  vyrn test [file.vyrn] [--name <substring>]\n      runs the root file's `test` blocks\n",
+        );
+    }
+}
+
+/// `vyrn run` hands its arguments to the program, `--help` among them.
+#[test]
+fn run_hands_help_to_the_program() {
+    let dir = common::scratch("cli-help");
+    let file = dir.join("h.vyrn");
+    std::fs::write(
+        &file,
+        "import { print } from \"std/io\"\n\
+         fn main() -> Int64 {\n    print(args()[0])\n    return 0\n}\n",
+    )
+    .expect("write h.vyrn");
+    let out = vyrn()
+        .arg("run")
+        .arg(&file)
+        .arg("--help")
+        .output()
+        .expect("vyrn run");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "--help\n");
 }
 
 /// A piped stdout carries the same bytes with the flag as without it. The flag is the

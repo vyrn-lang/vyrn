@@ -115,6 +115,11 @@ examples/blockarms.vyrn	toss	yes	no, `s` is Shape, not an integer, Bool or a rea
 examples/blockarms.vyrn	maybe	yes	no, the value of line 21 is Option<Int64>, not an integer, Bool or a read array of one
 examples/blockarms.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/blockvalarm.vyrn		does not check	does not check
+examples/borrow_from_a_join.vyrn	twice	yes	no, its effect set is alloc
+examples/borrow_from_a_join.vyrn	branch	yes	no, its effect set is alloc, write-output
+examples/borrow_from_a_join.vyrn	either	yes	no, its effect set is alloc
+examples/borrow_from_a_join.vyrn	parts	no, it calls `panic`	no, its effect set is alloc, trap
+examples/borrow_from_a_join.vyrn	main	no, it calls `parts`, which is not trap-free	no, its effect set is alloc, write-output, trap
 examples/bounded_call_dispatches_through_the_bounds_protocol.vyrn	mk	yes	no, its effect set is alloc
 examples/bounded_call_dispatches_through_the_bounds_protocol.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/bounded_call_dispatches_through_the_bounds_protocol.vyrn	P.eat	yes	no, `self` is P, not an integer, Bool or a read array of one
