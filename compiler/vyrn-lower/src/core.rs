@@ -3051,22 +3051,25 @@ impl<'a> Builder<'a> {
         Ok(())
     }
 
-    /// A `return`: the streams closed, the exit's releases, and the return.
+    /// The `return` statement `sid`, leaving by the exit `site`: the streams closed, the
+    /// exit's releases, and the return.
     /// The releases skip the binding the returned value reads out of
     /// (`return d.s`), so the kernel refuses such a return as a return, not
     /// as a write around a live alias.
     fn return_exit(
         &mut self,
         v: Option<Val>,
+        site: NodeId,
         sid: NodeId,
         line: usize,
         out: &mut Vec<St>,
     ) -> Result<(), Gap> {
         self.leave_loops(out);
-        self.drops_at_but(Exit::Return, sid, self.reads_out_of(&v), out)?;
+        self.drops_at_but(Exit::Return, site, self.reads_out_of(&v), out)?;
         out.push(St::Return {
             value: v,
-            site: sid,
+            site,
+            stmt: sid,
             is_try: false,
             line,
         });
@@ -3088,6 +3091,9 @@ impl<'a> Builder<'a> {
     /// Lowers a `return` of an `if` or a `match` by ending each arm with the
     /// return, so the kernel judges each arm's value as returned, not as a
     /// store into a minted result no reader wrote.
+    ///
+    /// Each arm's return is an exit of its own, keyed by the arm's value: the arms hold
+    /// different names, and rows under one key would release in each what any owes.
     ///
     /// `Ok(false)` for any other shape. A `match` with a block arm
     /// is left whole: a block arm carries its own exits.
@@ -3156,7 +3162,7 @@ impl<'a> Builder<'a> {
                     // Every arm returns, so the scrutinee's release goes here:
                     // nothing reaches the statement after the switch.
                     self.drops_at(Exit::Scrutinee, mid, &mut body)?;
-                    self.return_exit(Some(v), sid, line, &mut body)?;
+                    self.return_exit(Some(v), ae.id(), sid, line, &mut body)?;
                     self.frame.scope.truncate(mark);
                     core_arms.push(Arm {
                         binds,
@@ -3198,7 +3204,7 @@ impl<'a> Builder<'a> {
         let held = self.frame.held.len();
         let v = self.val(e, out)?;
         self.frame.held.truncate(held);
-        self.return_exit(Some(v), sid, line, out)
+        self.return_exit(Some(v), e.id(), sid, line, out)
     }
 
     fn block(&mut self, blk: &'a Block, out: &mut Vec<St>) -> Result<(), Gap> {
@@ -4078,7 +4084,7 @@ impl<'a> Builder<'a> {
                     (Some(e), None) => Some(self.val(e, out)?),
                     (None, _) => None,
                 };
-                self.return_exit(v, sid, *line, out)?;
+                self.return_exit(v, sid, sid, *line, out)?;
             }
             Stmt::Break { line, id: _ } => {
                 if let Some(Some(u)) = self.frame.walks.last().cloned() {
@@ -6812,6 +6818,7 @@ impl<'a> Builder<'a> {
                 stmts.push(St::Return {
                     value: Some(v),
                     site: NodeId::NONE,
+                    stmt: NodeId::NONE,
                     is_try: false,
                     line: *line,
                 });
@@ -7901,6 +7908,7 @@ impl<'a> Builder<'a> {
                 fail.push(St::Return {
                     value,
                     site: tid,
+                    stmt: tid,
                     is_try: true,
                     line: *line,
                 });
@@ -8133,6 +8141,7 @@ impl<'a> Builder<'a> {
         fail.push(St::Return {
             value,
             site: tid,
+            stmt: tid,
             is_try: true,
             line,
         });
