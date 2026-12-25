@@ -1851,3 +1851,347 @@ fn a_branch_shows_a_record_for_itself() {
         [Some(true), Some(true), Some(false)]
     );
 }
+
+/// Two below a length does not wrap, so an insertion sort of pairs keeps its
+/// index two below it, though its sums may wrap.
+#[test]
+fn a_step_down_from_a_length_is_exact() {
+    proves_whole(
+        "fn sorted(ranges: Array<Int64>) -> Int64 {
+    let mut v: Array<Int64> = []
+    let mut i = 0
+    while i + 1 < ranges.length {
+        let lo = ranges[i]
+        v.push(lo)
+        v.push(ranges[i + 1])
+        let mut j = v.length - 2
+        while j >= 2 && v[j - 2] > lo {
+            v[j] = v[j - 2]
+            v[j + 1] = v[j - 1]
+            j = j - 2
+        }
+        v[j] = lo
+        v[j + 1] = ranges[i + 1]
+        i = i + 2
+    }
+    let mut s = 0
+    for x in v {
+        s = s * 3 + x
+    }
+    return s
+}
+
+fn main() -> Int64 {
+    return sorted([5, 6, 1, 2])
+}
+",
+        "pairs.vyrn",
+        &[("sorted", 11)],
+    );
+}
+
+/// `s` is an entry of `next`, each of which lies more than three below the
+/// length, so the next turn reads a row at `s`.
+#[test]
+fn a_loop_keeps_a_value_it_reads_to_what_each_element_keeps() {
+    proves_whole(
+        "type Table = { next: Array<Int64>, hits: Int64 }
+
+fn row(t: modify Table) -> Int64 {
+    let at = t.next.length - 4
+    let mut j = 0
+    while j < 4 {
+        t.next.push(0 - 4)
+        j = j + 1
+    }
+    return at
+}
+
+fn walk(t: modify Table, hay: Array<Int64>) -> Int64 {
+    let mut s = 0
+    let mut i = 0
+    while i < hay.length {
+        let mut to = t.next[s + (hay[i] & 3)]
+        if to < 0 {
+            to = row(t)
+            if to < 0 || to > t.next.length - 4 {
+                return i
+            }
+        }
+        s = to
+        i = i + 1
+    }
+    return s
+}
+
+fn main() -> Int64 {
+    let mut t = Table { next: [0, 0, 0, 0], hits: 0 }
+    return walk(t, [1, 2, 3])
+}
+",
+        "table.vyrn",
+        &[("walk", 2)],
+    );
+}
+
+/// A caller reads the result clause a callee declares, also of the length of
+/// a field.
+#[test]
+fn a_whole_body_proof_reads_a_declared_result_clause() {
+    proves_whole(
+        "type Window = { data: Array<Int64>, seen: Int64 }
+
+fn half(d: Int64 where value >= 1) -> Int64 where value >= 0 && value < d {
+    return d / 2
+}
+
+fn middle(xs: Array<Int64>) -> Int64 {
+    if xs.length < 1 {
+        return 0
+    }
+    return xs[half(xs.length)]
+}
+
+fn size(w: Window) -> Int64 where value == w.data.length {
+    return w.data.length
+}
+
+fn total(w: Window) -> Int64 {
+    let mut s = 0
+    let mut i = 0
+    while i < size(w) {
+        s = s + w.data[i]
+        i = i + 1
+    }
+    return s
+}
+
+fn main() -> Int64 {
+    let w = Window { data: [3, 4, 5], seen: 0 }
+    return total(w) + middle(w.data)
+}
+",
+        "clause.vyrn",
+        &[("middle", 2), ("total", 1)],
+    );
+}
+
+/// A mask is from zero to its literal also in a body whose remainders are too
+/// many to read exactly.
+#[test]
+fn a_mask_by_a_literal_has_its_range_past_the_cap() {
+    let sums: String = (0..12)
+        .map(|k| format!("        t = t + (s[i] + {k}) % {}\n", k + 3))
+        .collect();
+    let src = "fn step(s: Array<Int64>, x: Int64) -> Int64 {
+    let mut t = 0
+    let mut i = 0
+    while i < s.length {
+        let w = x & 7
+SUMS        i = i + w
+        if w == 0 {
+            return t
+        }
+    }
+    return t
+}
+
+fn main() -> Int64 {
+    return step([1, 2, 3], 1)
+}
+"
+    .replace("SUMS", &sums);
+    proves_whole(&src, "mask.vyrn", &[("step", 24)]);
+}
+
+/// The first entry of a row is at least zero, as `build` pushes a length, which
+/// each of its loops keeps to at least zero.
+#[test]
+fn a_loop_keeps_a_length_in_a_field_to_at_least_zero() {
+    proves_whole(
+        "type Rows = { ends: Array<Int64>, cells: Array<Int64> }
+
+fn build(n: Int64) -> Rows {
+    let mut r = Rows { ends: [0], cells: [] }
+    let mut v = 0
+    while v < n {
+        let mut e = 0
+        while e < v {
+            r.cells.push(e)
+            e = e + 1
+        }
+        r.ends.push(r.cells.length)
+        v = v + 1
+    }
+    return r
+}
+
+fn first(r: Rows, v: Int64) -> Int64 {
+    if v < 0 || v >= r.ends.length {
+        return 0
+    }
+    let at = r.ends[v]
+    if at >= r.cells.length {
+        return 0
+    }
+    return r.cells[at]
+}
+
+fn main() -> Int64 {
+    return first(build(4), 2)
+}
+",
+        "rows.vyrn",
+        &[("first", 2)],
+    );
+}
+
+/// `e` is inside `cells` as it is below an entry of `ends`, whose elements the
+/// model follows because an index is compared with one.
+#[test]
+fn a_whole_body_proof_follows_what_bounds_an_index() {
+    proves_whole(
+        "type Rows = { ends: Array<Int64>, cells: Array<Int64> }
+
+fn build(n: Int64) -> Rows {
+    let mut r = Rows { ends: [0], cells: [] }
+    let mut v = 0
+    while v < n {
+        let mut e = 0
+        while e < v {
+            r.cells.push(e)
+            e = e + 1
+        }
+        r.ends.push(r.cells.length)
+        v = v + 1
+    }
+    return r
+}
+
+fn sum(r: Rows, v: Int64) -> Int64 {
+    if v < 0 || v + 1 >= r.ends.length {
+        return 0
+    }
+    let mut s = 0
+    let mut e = r.ends[v]
+    while e < r.ends[v + 1] {
+        s = s + r.cells[e]
+        e = e + 1
+    }
+    return s
+}
+
+fn main() -> Int64 {
+    return sum(build(4), 2)
+}
+",
+        "row.vyrn",
+        &[("sum", 1)],
+    );
+}
+
+/// Each test doubles the paths to the loop only where its push matters: no
+/// check reads `out`, and that its length lies in its range is no goal.
+#[test]
+fn a_push_no_check_reads_leaves_the_paths_alone() {
+    let tests: String = (0..18)
+        .map(|k| format!("    if flags > {k} {{\n        out.push({k})\n    }}\n"))
+        .collect();
+    let src = "fn notes(flags: Int64, xs: Array<Int64>, out: modify Array<Int64>) {
+TESTS    let mut i = 0
+    while i < xs.length {
+        out.push(xs[i])
+        i = i + 1
+    }
+}
+
+fn main() -> Int64 {
+    let mut out: Array<Int64> = []
+    notes(3, [1, 2], out)
+    return out.length
+}
+"
+    .replace("TESTS", &tests);
+    proves_whole(&src, "notes.vyrn", &[("notes", 1)]);
+}
+
+/// Two arrays a loop only pushes to, as long as each other, stay at least as
+/// long as they were before it, so an index of one from there is one of both.
+#[test]
+fn an_array_that_only_grows_keeps_its_old_length_below() {
+    proves_whole(
+        "type T = {
+    next: Array<Int64>,
+    accepts: Array<Bool>,
+}
+
+fn widen(t: modify T, n: Int64) -> Int64 {
+    if t.next.length < 2 {
+        return 0
+    }
+    let off = t.next.length - 2
+    let mut j = 0
+    while j < n {
+        t.next.push(0 - 1)
+        t.accepts.push(false)
+        j = j + 1
+    }
+    t.accepts[off] = true
+    return off
+}
+
+fn main() -> Int64 {
+    let mut t = T { next: [], accepts: [] }
+    while t.next.length < 2 {
+        t.next.push(0)
+        t.accepts.push(false)
+    }
+    return widen(t, 2)
+}
+",
+        "widen.vyrn",
+        &[("widen", 1)],
+    );
+}
+
+/// A loop that fills an array until it is `n` long leaves it so, through the
+/// loops after it that only store into it.
+#[test]
+fn a_filled_array_is_as_long_as_its_loop_asks() {
+    proves_whole(
+        "type P = {
+    op: Array<Int64>,
+    b: Array<Int64>,
+}
+
+fn heads(p: P, xs: Array<Int64>) -> Int64 {
+    let n = p.op.length
+    let mut first: Array<Int64> = []
+    while first.length < n {
+        first.push(0 - 1)
+    }
+    let mut s = 0
+    for x in xs {
+        for y in p.b {
+            if y >= 0 && y < n && x > y {
+                s = first[y]
+                first[y] = x
+            }
+        }
+    }
+    return s
+}
+
+fn main() -> Int64 {
+    let mut p = P { op: [], b: [] }
+    while p.op.length < 2 {
+        p.op.push(0)
+        p.b.push(1)
+    }
+    return heads(p, [1, 2])
+}
+",
+        "heads.vyrn",
+        &[("heads", 4)],
+    );
+}

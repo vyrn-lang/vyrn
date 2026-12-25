@@ -5,6 +5,7 @@
 
 pub mod direct;
 pub mod paths;
+pub mod spirv;
 pub mod toolchain;
 pub mod wasm;
 

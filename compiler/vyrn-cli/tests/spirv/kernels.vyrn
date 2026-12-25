@@ -1,0 +1,136 @@
+/// 32-bit FNV over a window, which runs past the end for the last lanes.
+fn hashAt(xs: read Array<Int32>, seed: Int64, at: Int64) -> Int64 {
+    let mut h = seed
+    let mut k = 0
+    while k < 32 {
+        let i = at + k
+        if i >= 0 && i < xs.length {
+            h = (h ^ Int64(xs[i])) * 1099511628211
+        }
+        k = k + 1
+    }
+    return h
+}
+
+/// Every wrapping operator at each width.
+fn mix8(a: Int8, i: Int8) -> Int8 {
+    return ((a * i - i) << 1) + ~a
+}
+
+fn mixU8(a: UInt8, i: UInt8) -> UInt8 {
+    return ((a * i - i) << 3) ^ (~a >> 2)
+}
+
+fn mix16(a: Int16, i: Int16) -> Int16 {
+    return -(a * i) >> 3
+}
+
+fn mixU16(a: UInt16, i: UInt16) -> UInt16 {
+    return (a * i - 7) >> 1
+}
+
+fn mix32(a: Int32, i: Int32) -> Int32 {
+    return (a * i) >> 5 ^ -(i << 9)
+}
+
+fn mixU32(a: UInt32, i: UInt32) -> UInt32 {
+    return (a * i) >> 5 | (i & 9)
+}
+
+fn mix64(a: Int64, i: Int64) -> Int64 {
+    return (a * i) >> 21 ^ -(i << 40)
+}
+
+fn mixU64(a: UInt64, i: UInt64) -> UInt64 {
+    return (a * i) >> 21
+}
+
+fn low(a: Int32, by: Int32) -> Int32 {
+    if by == 0 {
+        return a
+    }
+    return a % by
+}
+
+/// A remainder of each pair of signs; the callee guards the divisor.
+fn remainder(xs: read Array<Int32>, i: Int32) -> Int32 {
+    let mut out: Int32 = 0
+    for x in xs {
+        out = out * 31 + low(x, i)
+    }
+    return out
+}
+
+fn quotient(a: Int64, i: Int64) -> Int64 {
+    if i > 0 {
+        return a / i
+    }
+    return a / 7 - i / 3
+}
+
+fn quotientU(a: UInt32, i: UInt32) -> UInt32 {
+    if i > 0 {
+        return a / i + a % i
+    }
+    return a / 10
+}
+
+fn quotient8(a: Int8, i: Int8) -> Int8 {
+    if i > 0 {
+        return a / i
+    }
+    return a % 7 - i % 16
+}
+
+/// Widens and narrows between each pair of kinds.
+fn convert(xs: read Array<Int8>, i: Int64) -> UInt32 {
+    if i < 0 || i >= xs.length {
+        return 0
+    }
+    let x = xs[i]
+    return UInt32(x) ^ UInt32(UInt16(x)) ^ UInt32(Int64(x) >> 9) ^ UInt32(UInt8(x))
+}
+
+/// The first place of `x`, by a loop that leaves early.
+fn find(xs: read Array<UInt16>, x: UInt16) -> Int64 {
+    let mut at = 0
+    for v in xs {
+        at = at + 1
+        if v < 3 {
+            continue
+        }
+        if v == x {
+            return at
+        }
+        if v == 9999 {
+            break
+        }
+    }
+    return -at
+}
+
+fn sumOf(xs: read Array<Int32>, scale: Int32) -> Int32 {
+    let mut s: Int32 = 0
+    for x in xs {
+        s = s + x * scale
+    }
+    return s
+}
+
+/// One callee over two arrays, so it is written once for each.
+fn differs(xs: read Array<Int32>, ys: read Array<Int32>, i: Int32) -> Bool {
+    return sumOf(xs, i) != sumOf(ys, i)
+}
+
+fn holds(flags: read Array<Bool>, want: Bool, i: Int64) -> Bool {
+    return i >= 0 && i < flags.length && flags[i] == want
+}
+
+fn above(a: UInt32, i: Int32) -> UInt8 {
+    return if a > 2147483648 && UInt32(i) > a { 'y' } else { 'n' }
+}
+
+/// No lane: the last parameter is an array.
+fn noLane(xs: read Array<Int32>) -> Int64 {
+    return xs.length
+}
