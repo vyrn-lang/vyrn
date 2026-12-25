@@ -1,6 +1,5 @@
 // A file is read or written whole, and each call answers a `Result`.
-// `writeAtomic` leaves the whole old file or the whole new one.
-import { readFile } from "std/fs"
+import { readFile, appendFile, removeFile } from "std/fs"
 import { writeAtomic } from "std/storage"
 import { print } from "std/io"
 
@@ -10,18 +9,24 @@ fn lineCount(path: String) -> Result<Int64, String> {
     return Ok(text.trimEnd().split("\n").length)
 }
 
-fn report(path: String) {
-    match lineCount(path) {
-        Ok(n) => print("\{n} lines"),
-        Err(why) => print("error: \{why}"),
+/// Writes a list, adds to it, counts it, and removes it.
+fn round(path: String) -> Result<Int64, String> {
+    writeAtomic(path, "milk\nbread\n")?
+    appendFile(path, "eggs\n")?
+    let lines = lineCount(path)?
+    removeFile(path)?
+    return Ok(lines)
+}
+
+fn shown(r: Result<Int64, String>) -> String {
+    return match r {
+        Ok(n) => "\{n} lines",
+        Err(why) => "error: \{why}",
     }
 }
 
 fn main() -> Int64 {
-    match writeAtomic("notes.tmp.txt", "milk\nbread\neggs\n") {
-        Ok(done) => report("notes.tmp.txt"),
-        Err(why) => print("error: \{why}"),
-    }
-    report("missing.txt")
+    print(shown(round("notes.tmp.txt")))
+    print(shown(lineCount("missing.txt")))
     return 0
 }

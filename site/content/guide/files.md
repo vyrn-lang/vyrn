@@ -9,7 +9,7 @@ order: 5
 
 `readFile` returns the whole text, or a message that says why it cannot. A file that is not UTF-8 is an error there. `readFileBytes` reads any file.
 
-`writeFile` empties the file before it writes, so a crash in the middle leaves a part of the text. `writeAtomic` writes a new file beside the old one and renames it over, so a reader sees all of one or all of the other.
+`writeFile` replaces the text of a file, and `appendFile` adds to its end. `writeFile` empties the file before it writes, so a crash in the middle leaves a part of the text. `writeAtomic` writes a new file beside the old one and renames it over, so a reader sees all of one or all of the other.
 
 [files](../../guide/files.vyrn)
 
@@ -23,10 +23,21 @@ error: cannot read `missing.txt`
 
 ## Directories {#directories}
 
-`listDir` returns the names in a directory, sorted. `listDirKinds` does the same and ends each directory's name with `/`. [std/fs](/docs/std/fs.html) lists every function.
+`createDir` makes a directory and every missing one above it. `listDir` returns the names in one, sorted. `listDirKinds` does the same and ends each directory's name with `/`.
+
+`removeFile` and `removeDir` answer `Ok(false)` where nothing was there, so a second call is no error. [std/fs](/docs/std/fs.html) lists every function.
 
 ## A value as a file {#values}
 
-Save a value as JSON: `writeAtomic(path, toJson(config))`. `loadFile` reads it back through the decoder you give it, `s -> fromJson<Config>(s)`.
+`toJson` turns a value into text. `loadFile` reads the file and gives the text to your decoder, which checks it against the type.
 
-The decoder checks the text against the type. The result says apart a missing file, a corrupt one with every problem in it, and a loaded value. `loadFileOr` takes a value to use where nothing was loaded.
+[savedvalue](../../guide/savedvalue.vyrn)
+
+```
+$ vyrn run site/guide/savedvalue.vyrn
+no file yet
+shop on port 8080
+corrupt: port validation failed for `Config.port`
+```
+
+`loadFileOr` takes a value to use where nothing was loaded. It says nothing about why, so use `loadFile` where a corrupt file matters.
