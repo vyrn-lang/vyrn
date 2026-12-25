@@ -3632,3 +3632,27 @@ import { print } from "std/io"
 "#;
     assert_eq!(audited_run("genpush", src), (Some(16), "bc\n".to_string()));
 }
+
+/// `t = t + a` over a type with `impl Add` builds a new value from reads of
+/// `t`, so the store releases the old one, whichever side `t` is on.
+#[test]
+fn a_store_of_an_operators_answer_releases_the_operand_it_replaces() {
+    let src = r#"type V = { data: Array<Int64> }
+impl Add for V {
+    fn add(self, other: V) -> V {
+        return V([self.data[0] + other.data[0]])
+    }
+}
+fn main() -> Int64 {
+    let a = V([1])
+    let mut t = V([2])
+    for i in 0..3 {
+        t = t + a
+    }
+    t = a + t + a
+    t = t + t
+    return t.data[0]
+}
+"#;
+    assert_eq!(audited_run("opstore", src), (Some(14), String::new()));
+}

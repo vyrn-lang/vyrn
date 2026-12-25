@@ -1807,6 +1807,14 @@ struct Unreached {
     words: Option<(String, String)>,
 }
 
+/// Whether `e` reads `root` or a place inside it.
+fn reads_of(e: &Expr, root: &str) -> bool {
+    match e {
+        Expr::Var { name, .. } => name == root,
+        _ => vyrn_frontend::ast::place_path(e).is_some_and(|(r, _)| r == root),
+    }
+}
+
 /// How an operator calls an impl member ([`Builder::operator_impl`]).
 struct Operated {
     callee: String,
@@ -6733,11 +6741,7 @@ impl<'a> Builder<'a> {
                 true
             }
             Expr::Call { name, args, .. } => args.iter().all(|a| {
-                let is_root_read = match a {
-                    Expr::Var { name: v, .. } => v == root,
-                    _ => vyrn_frontend::ast::place_path(a).is_some_and(|(r, _)| r == root),
-                };
-                if !is_root_read {
+                if !reads_of(a, root) {
                     return self.read_only_mentions(a, root, out);
                 }
                 if self.calls_value(name)
@@ -6754,10 +6758,18 @@ impl<'a> Builder<'a> {
                     false
                 }
             }),
-            Expr::Binary { lhs, rhs, .. } => {
-                self.read_only_mentions(lhs, root, out) && self.read_only_mentions(rhs, root, out)
+            // An operator's member reads its operands and answers a value of
+            // its own, so an operand that is the place itself is a read.
+            Expr::Binary { op, lhs, rhs, .. } => {
+                let reads = prelude::operator(Sign::Bin(*op)).is_some();
+                [lhs, rhs].into_iter().all(|x| {
+                    reads && reads_of(x, root) || self.read_only_mentions(x, root, out)
+                })
             }
-            Expr::Unary { expr, .. } => self.read_only_mentions(expr, root, out),
+            Expr::Unary { op, expr, .. } => {
+                prelude::operator(Sign::Un(*op)).is_some() && reads_of(expr, root)
+                    || self.read_only_mentions(expr, root, out)
+            }
             Expr::StructLit { fields, .. } => fields
                 .iter()
                 .all(|(_, v)| self.read_only_mentions(v, root, out)),
