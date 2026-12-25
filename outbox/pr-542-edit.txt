@@ -1,0 +1,47 @@
+kind: pr
+number: 542
+title: feat: eleven more whole-body proofs, and integer kernels as SPIR-V
+
+The logic kernel proves eleven more bodies whole, and `vyrn build --target spirv` writes a file's integer functions for a GPU. The two branches share pins, so they land together. It is built on #541.
+
+## What changed
+
+**Whole-body proofs**
+
+- A call assumes the result clause its callee declares, also of the length of a list field.
+- A mask by a literal has its range, and a step down from a length does not wrap, however long the body is.
+- A loop tries more invariants of its own: the bound of each element it reads, the sign of a length it holds, and the old length of an array it only grows. A turn that breaks one drops it.
+- A path past every check, and a push no check reads, no longer take a proof past its cap.
+
+**Kernels**
+
+- `vyrn build --target spirv` writes one SPIR-V 1.3 module with a compute entry point per kernel whose last parameter is an integer, the lane. No rule names a function or a type.
+- A kernel that assumes a fact of its arguments has no entry point, because a GPU's host proves nothing. The build names each and the reason.
+- `vyrn` dispatches no module itself. A CI step runs the kernels on Mesa's `lavapipe`.
+
+## Numbers
+
+| | before | after |
+|---|---|---|
+| bodies proved whole, of those scanned | 1,014 of 1,025 | 1,025 of 1,026 |
+| removed checks those proofs cover | 2,441 | 2,516 |
+| `vyrn why --cost` of `std/json5` | 17.2 s | 5.2 s |
+| `vyrn why --cost` of `std/num` | 37.8 s | 26.3 s |
+| `vyrn why --cost` of `std/strings` | 7.0 s | 8.6 s |
+
+The times are the best of 3 interleaved runs, on the proofs branch before this join. `std/strings` is slower because `caseMapped` and its 29 checks now prove. Of the bodies scanned, `reverse` in `std/regex` is left.
+
+The scan skips each function the proof model cannot read, so these counts are not shares of all functions. By a later count on a branch built on this one, 1,391 functions in `examples`, `std` and `site` have removed checks, the model reads 1,130 of them, and at least 1,089 prove whole, about 78% of all.
+
+15,600 kernel results on `lavapipe` equal the CPU's here. An earlier head gave the same on an RTX 3060 and an AMD integrated GPU.
+
+As a check of the proofs, a patched build asked the prover for the checks that 28 small functions keep. It refused every one that can fail.
+
+## Gates
+
+- [x] `cargo fmt --all --check`
+- [x] `cargo build --release -p vyrn-cli`, 0 warnings
+- [x] `cargo nextest run --release --workspace`: 2,233 of 2,233
+- [x] ignored suites: 122 pin, verdict and census tests pass; the native route, guard mutation and fuel are left to CI
+- [x] corpus diff against #541: one new root, and nothing else moves
+- [x] allocations against #541: within 0.1%, 327 programs compared
