@@ -207,7 +207,8 @@ fn borrow_root(sv: &Val, owns: bool) -> Option<Name> {
 ///
 /// A read of a borrow reads the names it was bound out of. A borrow of the
 /// switch's own payload does not count against that switch, whose take gives
-/// the payload away.
+/// the payload away, nor against a switch in another branch, which no path
+/// joins to it.
 ///
 /// A release row is not a read. The rows are derived from the take; letting
 /// a row decide the take made the answer depend on rows the placer had just
@@ -304,6 +305,9 @@ struct Switched {
     site: NodeId,
     on: Name,
     depth: usize,
+    /// The switches on `on` that every path to this one passed: a payload one of
+    /// them lent is read out of what this one would take.
+    earlier: Vec<usize>,
     /// Whether a path from the switch reads `on` again.
     read_after: bool,
 }
@@ -326,7 +330,7 @@ impl Reads<'_> {
                     let s = &mut self.switches[i];
                     s.read_after |= s.on == n
                         || (self.lenders[n.index()].iter())
-                            .any(|(m, by)| s.on == *m && *by != Some(i));
+                            .any(|(m, by)| s.on == *m && by.is_none_or(|j| s.earlier.contains(&j)));
                 }
                 let n = n.index();
                 self.deep[n] = depth;
@@ -365,11 +369,14 @@ impl Reads<'_> {
             };
             let at = self.switches.len();
             if let (Val::Name(n), Some(a)) = (on, arms.first()) {
+                let same = |i: &usize| self.switches[*i].on == *n;
+                let earlier = self.open.iter().copied().filter(same).collect();
                 self.open.push(at);
                 self.switches.push(Switched {
                     site: a.site,
                     on: *n,
                     depth,
+                    earlier,
                     read_after: false,
                 });
             }
