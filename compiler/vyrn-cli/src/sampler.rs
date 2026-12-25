@@ -106,15 +106,19 @@ impl Sampler {
     }
 }
 
-/// Arms `store`, whose engine is a sampling one, to fill the sampler `of` finds in its data.
-/// The caller keeps the [`Ticker`] while the guest runs.
+/// Arms `store`, whose engine is a sampling one, to fill the sampler `of` finds in its data;
+/// while it finds none, nothing is counted. An armed store is needed before any guest code runs,
+/// instantiation included: the engine ends a guest at its first look with no deadline set. The
+/// caller keeps the [`Ticker`] while the guest runs.
 pub fn arm<T: 'static>(store: &mut Store<T>, of: fn(&mut T) -> Option<&mut Sampler>) -> Ticker {
     store.set_epoch_deadline(1);
     store.epoch_deadline_callback(move |mut cx| {
         let now = Instant::now();
-        let frames = frames(&WasmBacktrace::force_capture(&cx));
-        if let Some(s) = of(cx.data_mut()) {
-            s.take(&frames, now);
+        if of(cx.data_mut()).is_some() {
+            let frames = frames(&WasmBacktrace::force_capture(&cx));
+            if let Some(s) = of(cx.data_mut()) {
+                s.take(&frames, now);
+            }
         }
         Ok(UpdateDeadline::Continue(1))
     });

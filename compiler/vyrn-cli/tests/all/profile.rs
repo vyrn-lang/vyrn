@@ -150,10 +150,17 @@ fn a_wait_is_the_hosts_time_under_its_caller() {
         .unwrap();
     let mut stdin = child.stdin.take().unwrap();
     std::thread::sleep(std::time::Duration::from_millis(1500));
-    stdin.write_all(b"hello\n").unwrap();
+    // A child that ended early closed the pipe; the assertion below says why.
+    let sent = stdin.write_all(b"hello\n");
     drop(stdin);
     let out = child.wait_with_output().unwrap();
-    assert_eq!(norm(&out.stdout), "610\n690\n5\n");
+    assert_eq!(
+        (norm(&out.stdout).as_str(), sent.is_ok()),
+        ("610\n690\n5\n", true),
+        "{}\n{}",
+        out.status,
+        norm(&out.stderr)
+    );
     has(
         &norm(&out.stderr),
         &["run: ", " ms", "  idle", "  (host)", "call tree"],
@@ -227,7 +234,13 @@ fn a_job_is_measured_where_it_is_started() {
             .args(["run", how])
             .arg(&file)
             .env("VYRN_WORKERS", "4"));
-        assert_eq!(norm(&out.stdout), norm(&plain.stdout), "{how}");
+        let said = norm(&out.stderr);
+        assert_eq!(
+            norm(&out.stdout),
+            norm(&plain.stdout),
+            "{how}: {}\n{said}",
+            out.status
+        );
     }
     // The jobs call `mk` once for each of nine elements.
     let calls = answer(&file, &["--by", "calls", "--rows", "1000"]);
