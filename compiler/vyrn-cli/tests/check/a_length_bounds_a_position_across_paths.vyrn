@@ -1,0 +1,20 @@
+// `i` was a length, so it is not negative, and it still is not where the two
+// paths of the `if` meet and that length has another name.
+fn append(out: modify Array<Int64>, xs: Array<Int64>) {
+    let mut last = -1
+    for n in xs {
+        let i = out.length
+        out.push(0)
+        if last < 0 {
+            last = 0
+        }
+        last = i
+        out[i] = n
+    }
+}
+
+fn main() -> Int64 {
+    let mut out: Array<Int64> = []
+    append(out, [1, 2])
+    return out.length - 2
+}

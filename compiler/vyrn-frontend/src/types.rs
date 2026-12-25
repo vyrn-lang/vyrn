@@ -225,6 +225,30 @@ impl Impls {
         self.of_key(key).find(|i| i.protocol == protocol)
     }
 
+    /// The type a `ty` is read as where the member `name` is called on it, of `via` where
+    /// a bound names the protocol: `ty` if an impl of its own has the member, or else its
+    /// base, which is what a bound accepts a refinement or an alias by.
+    /// [`Impls::answering`] picks among the impls of that type.
+    pub fn read_as<'t>(
+        &self,
+        ty: &'t Type,
+        decls: &'t dyn Decls,
+        name: &str,
+        via: Option<&str>,
+    ) -> Option<Cow<'t, Type>> {
+        let answers = |t: &Type| {
+            type_key(t).is_some_and(|k| {
+                self.of_key(&k).any(|i| {
+                    via.is_none_or(|p| i.protocol == p) && i.methods.iter().any(|m| m.name == name)
+                })
+            })
+        };
+        if answers(ty) {
+            return Some(Cow::Borrowed(ty));
+        }
+        Some(resolved(ty, decls)).filter(|base| answers(base))
+    }
+
     /// Returns the flattened name of `method` in `impl protocol for ty`, or
     /// `None` where `ty` has no such impl or the impl no such method.
     pub fn method(&self, protocol: &str, ty: &Type, method: &str) -> Option<String> {

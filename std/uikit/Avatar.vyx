@@ -1,0 +1,30 @@
+<script>
+import { Size, defaultSize, vyxCss } from theme("./ui.json")
+import { theme } from "std/theme"
+import { initials } from "std/uikit"
+
+props {
+    name: String,
+    src: String = "",
+    size: Size = defaultSize(),
+}
+</script>
+<template>
+<span class="avatar" role="img" :aria-label="name" :data-size="size"><img v-if='src != ""' :src="src" alt="" width="44" height="44" loading="lazy" decoding="async"/><span v-else aria-hidden="true">{{ initials(name) }}</span></span>
+</template>
+<style>
+.avatar {
+    display: inline-grid;
+    place-items: center;
+    vertical-align: middle;
+    overflow: hidden;
+    width: var(--ui-high);
+    height: var(--ui-high);
+    border-radius: 50%;
+    background: var(--ui-tint);
+    color: var(--ui-text);
+    font-size: var(--ui-type);
+    font-weight: 500;
+}
+.avatar img { width: 100%; height: 100%; object-fit: cover; }
+</style>

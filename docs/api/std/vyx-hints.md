@@ -20,16 +20,17 @@ import { vyxHintsConfigured } from "std/vyx-hints"
 import * as _hints from vyxHintsConfigured("./app/widgets", "./vyrn.json")
 ```
 
+`vyxHintsWith(dir, kit)` checks components that call those of a shared folder.
+
 ```json
 { "hints": { "perf/img-size": "off", "a11y/img-alt": "error" } }
 ```
 
-Only rules the template's own text decides are here
-(`docs/research/vyx-hints.md` ranks the rest). A rule that needs a rendered
-page, the author's intent, or a view across component boundaries would
-fire when unsure. Nine rules are errors: `sec/inline-handler`,
-`sec/unsafe-url`, and seven `html-validate` ports that keep its `"error"`
-preset severity. The rest are warnings.
+Only rules the templates' own text decides are here, and what HTML allows is
+data, `std/htmlspec`. Nesting and ids are judged with every component call
+replaced by its template, so a button component inside a link is an error in
+the file that puts it there. A rule that needs a rendered page or the author's
+intent would fire when unsure.
 
 ## vyxHints
 
@@ -39,6 +40,16 @@ fn vyxHints(dir: String) -> Code
 
 Checks every `<Name>.vyx` under `dir` at default severities. Emits the
 reports and one declaration for the import to bind.
+
+## vyxHintsWith
+
+```vyrn
+fn vyxHintsWith(dir: String, kit: String) -> Code
+```
+
+[`vyxHints`](#vyxhints) for components that call those of the directory `kit`, as `std/vyx`'s
+`componentsWith` takes one. A fault that only the two together make is reported
+under `dir`; the kit's own files are not checked.
 
 ## vyxHintsConfigured
 

@@ -1,0 +1,20 @@
+<script>
+props {
+    id: String,
+    label: String,
+}
+</script>
+<template>
+<div>
+    <button type="button" aria-haspopup="menu" :popovertarget="id"><slot name="label">{{ label }}</slot></button>
+    <div class="menu" role="menu" popover="auto" :id="id" :aria-label="label"><slot/></div>
+</div>
+</template>
+<style>
+.menu {
+    inset: auto;
+    margin: 0;
+    position-area: block-end span-inline-end;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+}
+</style>

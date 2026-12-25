@@ -1,0 +1,16 @@
+<script>
+import { Tab, tabSelected } from "std/components"
+
+props {
+    label: String,
+    tabs: Array<Tab>,
+}
+</script>
+<template>
+<div>
+    <div role="tablist" :aria-label="label">
+        <a v-for="t in tabs" :key="t.id" role="tab" :id='"\{t.id}-tab"' :href='"#\{t.id}"' :aria-controls="t.id" :aria-selected="tabSelected(tabs, t.id)">{{ t.label }}</a>
+    </div>
+    <slot/>
+</div>
+</template>

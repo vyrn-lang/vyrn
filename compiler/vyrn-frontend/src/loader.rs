@@ -547,9 +547,9 @@ fn remote_base(key: &str) -> Option<String> {
 }
 
 /// Normalize the path part of a remote key (the scheme/anchor is left alone).
-fn normalize_remote(key: &str) -> String {
+pub(crate) fn normalize_key(key: &str) -> String {
     let Some(base) = remote_base(key) else {
-        return key.to_string();
+        return normalize(key);
     };
     let rest = &key[base.len()..];
     let rest = rest.trim_start_matches('/');
@@ -587,7 +587,7 @@ pub fn resolve_spec(spec: &str, importer: &str, opts: &LoadOptions) -> Result<St
     // A remote specifier is its own key; the CLI's resolver fetches it through
     // the lockfile, the cache or the network.
     if is_remote(spec) {
-        let key = normalize_remote(&with_ext(spec.to_string()));
+        let key = normalize_key(&with_ext(spec.to_string()));
         remote_base(&key).ok_or_else(|| format!("malformed remote specifier `{spec}`"))?;
         return Ok(key);
     }
@@ -596,7 +596,7 @@ pub fn resolve_spec(spec: &str, importer: &str, opts: &LoadOptions) -> Result<St
         // never onto the local disk, never above the anchor.
         if let Some(base) = remote_base(importer) {
             let dir = dir_of(importer);
-            let key = normalize_remote(&with_ext(format!("{dir}/{spec}")));
+            let key = normalize_key(&with_ext(format!("{dir}/{spec}")));
             let escaped = !key.starts_with(&format!("{base}/"))
                 || key[base.len()..].split('/').any(|seg| seg == "..");
             if escaped {

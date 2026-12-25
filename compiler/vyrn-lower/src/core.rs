@@ -9194,10 +9194,12 @@ impl<'a> Builder<'a> {
         let bound = (self.protocol_member(name, recv, via))
             .map(|(id, _)| self.program.protocol_of(id).name.as_str())
             .or(via);
+        let (impls, types) = (&self.program.impls, self.proto.types());
+        let on = impls.read_as(&rty, types, name, bound)?;
         let operand = || Some(self.ty_of(args.get(1)?).ok()?.into_owned());
-        let imp = (self.program.impls).answering(&rty, name, bound, operand, self.proto.types())?;
-        let f = imp.member(name)?;
-        let tys = args.iter().map(|a| self.ty_of(a).ok());
+        let f = (impls.answering(&on, name, bound, operand, types)?).member(name)?;
+        let rest = args[1..].iter().map(|a| self.ty_of(a).ok());
+        let tys = std::iter::once(Some(Cow::Borrowed(&*on))).chain(rest);
         let solved = self.impl_args(&f, tys, ret, checked)?;
         Some((f, solved))
     }
