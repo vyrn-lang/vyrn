@@ -6842,10 +6842,13 @@ impl<'a> Checker<'a> {
         let recv = self.expr(&args[0], scope, hint, fn_ret)?;
         // A refinement or an alias with no impl of its own is read as its base, as a
         // bound reads it.
-        let given = recv;
-        let recv = match self.impls.answering(&given, self, name, None) {
-            Some(on) => on.into_owned(),
-            None => given.clone(),
+        let on = match self.impls.answering(&recv, self, name, None) {
+            Some(on) if *on != recv => Some(on.into_owned()),
+            _ => None,
+        };
+        let (recv, given) = match on {
+            Some(base) => (base, Some(recv)),
+            None => (recv, None),
         };
         // The impl table picks between protocols that declare the same
         // name. With no impl, the first candidate reports below.
@@ -6994,7 +6997,8 @@ impl<'a> Checker<'a> {
                     .sig(&mangled)
                     .ok_or_else(|| cerr!(line, NotImplemented, recv, proto, name))?;
                 let mcaps = self.caps(&mangled);
-                if given != recv && mcaps.as_ref().is_some_and(|c| c[0] == Capability::Modify) {
+                let modifies = mcaps.as_ref().is_some_and(|c| c[0] == Capability::Modify);
+                if let Some(given) = given.filter(|_| modifies) {
                     self.check_refined_handoff((&mangled, name), 0, &given, &recv, line)?;
                 }
                 return self.check_declared_call(
