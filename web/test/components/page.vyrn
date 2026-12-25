@@ -1,0 +1,23 @@
+/// Prints the page that `web/test/components.test.mjs` reads in Chrome, with every
+/// component of `std/components` and `std/uikit` on it.
+import { print } from "std/io"
+import { toHtmlString } from "std/html"
+import { componentsWith } from "std/vyx"
+import { headless, vyxCss as headlessCss } from componentsWith("./headless", "std/components")
+import { styled, vyxCss as styledCss } from componentsWith("./styled", "std/uikit")
+
+fn main() -> Int64 {
+    print("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Components</title>")
+    print("<style>:root { color-scheme: light dark }</style><style>")
+    for css in headlessCss() {
+        print(css)
+    }
+    for css in styledCss() {
+        print(css)
+    }
+    print("</style></head><body><main><h1>Components</h1>")
+    print(toHtmlString(headless()))
+    print(toHtmlString(styled()))
+    print("</main><script type=\"module\" src=\"/vyrn-ui.js\"></script></body></html>")
+    return 0
+}

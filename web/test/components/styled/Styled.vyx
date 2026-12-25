@@ -1,0 +1,30 @@
+<script>
+import { Choice } from "std/components"
+import { Moment, TableRow } from "std/uikit"
+</script>
+<template>
+<div data-kit="styled">
+<section data-of="Alert"><Alert label="Saved">The page is up to date.</Alert></section>
+<section data-of="Avatar"><Avatar name="Ada Lovelace"/></section>
+<section data-of="Badge"><Badge>New</Badge></section>
+<section data-of="Button"><Button>Save</Button><Button variant="outline" href="/cancel">Cancel</Button><Button disabled>Delete</Button></section>
+<section data-of="Card"><Card>A card</Card></section>
+<section data-of="Checkbox"><Checkbox label="News" name="news" checked hint="Monthly"/><Checkbox label="Beta" name="beta" switch/></section>
+<section data-of="Empty"><Empty title="No posts" body="Write the first one."/></section>
+<section data-of="Input Field"><Input label="Email" name="mail" kind="email" hint="Used to sign in" error="Not an address" value="ada"/></section>
+<section data-of="FileInput"><FileInput label="Photo" name="photo" accept="image/*"/></section>
+<section data-of="Kbd"><Kbd>Ctrl</Kbd></section>
+<section data-of="Pagination"><Pagination :page="5" :count="10" href="/posts?page=" label="Posts"/></section>
+<section data-of="Popover"><Popover id="share" label="Share"><p>Copy the address of this page.</p></Popover></section>
+<section data-of="Progress"><Progress label="Upload" :value="Some(40)"/></section>
+<section data-of="Select"><Select label="Size" name="size" :choices='[Choice { value: "s", label: "Small" }, Choice { value: "l", label: "Large" }]'/></section>
+<section data-of="Separator"><Separator/><Separator label="or"/></section>
+<section data-of="Skeleton"><Skeleton label="Loading posts"/></section>
+<section data-of="Slider"><Slider label="Volume" name="volume" :value="30"/></section>
+<section data-of="Steps"><Steps label="Checkout" :steps='["Cart", "Address", "Pay"]' :current="1"/></section>
+<section data-of="Table"><Table caption="Releases" :columns='["Version", "Date"]' :rows='[TableRow { id: "a", cells: ["1.0", "May"] }]'/></section>
+<section data-of="Textarea"><Textarea label="Message" name="message" required/></section>
+<section data-of="Timeline"><Timeline :moments='[Moment { id: "a", date: "2026-12-24", shown: "24 December", title: "Started", body: "First slice" }]'/></section>
+<section data-of="User"><User name="Grace Hopper" note="Admiral"/></section>
+</div>
+</template>
