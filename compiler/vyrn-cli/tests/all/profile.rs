@@ -135,6 +135,31 @@ fn two_runs_compare_and_a_changed_source_is_said() {
     assert!(!text.contains("  fib"), "{text}");
 }
 
+/// Each write takes a fraction of the time between two samples.
+#[test]
+fn many_short_host_calls_are_the_hosts_time() {
+    let source = "import { writeFile } from \"std/fs\"
+fn main() -> Int64 {
+    let s = \"x\".repeat(200000)
+    let mut i = 0
+    while i < 2000 {
+        let _ = writeFile(\"out.txt\", s)
+        i = i + 1
+    }
+    return 0
+}
+";
+    let (dir, file) = program("profile-short", source);
+    let mut run = vyrn();
+    run.args(["run", "--profile=time"]).arg(&file);
+    let out = ran(run.current_dir(&*dir));
+    assert!(out.status.success(), "{}", norm(&out.stderr));
+    let p = vyrn_lower::profile::Profile::parse(&answer(&file, &["--json"])).unwrap();
+    let host = p.funcs.iter().position(|f| f.name == "(host)").unwrap();
+    let (own, whole) = (p.by_func()[host].0[0], p.whole()[0]);
+    assert!(own > whole / 2, "{own} of {whole}");
+}
+
 /// The host waits for the line, so the guest runs nothing and the time is the host's, under the
 /// function that asked.
 #[test]
@@ -245,4 +270,24 @@ fn a_job_is_measured_where_it_is_started() {
     // The jobs call `mk` once for each of nine elements.
     let calls = answer(&file, &["--by", "calls", "--rows", "1000"]);
     assert_eq!(first(&calls, "mk"), 9, "{calls}");
+}
+
+/// A system's profiler names a native binary's functions by its symbols. Windows keeps them in
+/// a file beside it.
+#[test]
+#[cfg(unix)]
+fn a_native_binary_carries_vyrns_names_for_a_system_profiler() {
+    let (dir, file) = program("native-names", PROGRAM);
+    let out = dir.join("app");
+    let built = ran(vyrn()
+        .env("VYRN_WASM_NAMES", "1")
+        .env("VYRN_DEBUG_SYMBOLS", "1")
+        .arg("build")
+        .arg(&file)
+        .arg("-o")
+        .arg(&out));
+    assert!(built.status.success(), "{}", norm(&built.stderr));
+    let binary = std::fs::read(&out).unwrap();
+    let name = b"w2c_prog_fib\0";
+    assert!(binary.windows(name.len()).any(|w| w == name));
 }

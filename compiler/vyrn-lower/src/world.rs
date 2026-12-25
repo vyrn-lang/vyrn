@@ -579,8 +579,8 @@ impl World {
     /// invariants where a record arrives, its own entry facts where it
     /// starts) ([`crate::vcgen::obliged`]). A body that fails
     /// drops each contract it fails to show under all the others, and one
-    /// the model cannot read, or whose proof is past a cap, drops every one
-    /// it shows. Sound by induction on a run's steps: a record a
+    /// the model cannot read, or whose proofs keep ending past a cap, drops
+    /// every one still open. Sound by induction on a run's steps: a record a
     /// step reads was handed on by an earlier step that showed it, and a
     /// body's entry facts were shown by the call that entered it. Empty
     /// where a body that runs may be missing.
@@ -588,6 +588,21 @@ impl World {
         self.contracts.get_or_init(|| {
             let _p = vyrn_frontend::prof::phase("vcgen: contracts");
             let mut kept = self.summaries().contracts();
+            // The lengths a type's own rule states equal hold of each value
+            // the walk reads, so its proofs state them too.
+            for (name, decl) in self.ownership.proto.types() {
+                let rule = decl.predicate.as_ref();
+                let pairs = rule.map(vyrn_frontend::types::predicate_equal_lengths);
+                for (a, b) in pairs.into_iter().flatten() {
+                    kept.of
+                        .entry(name.clone())
+                        .or_default()
+                        .extend(equal_lengths(&a, &b));
+                }
+            }
+            for facts in kept.of.values_mut() {
+                *facts = crate::elide::strongest(std::mem::take(facts));
+            }
             // A body's returns show the facts of the row it names, which for
             // a generic function is an instance's: a row whose body names
             // another shows nothing, so it states nothing.
@@ -666,6 +681,8 @@ impl World {
             // Whether each body's last proof stands: it does until a
             // contract it assumed drops.
             let mut stands: HashMap<FnId, bool> = HashMap::new();
+            // The bodies whose whole was once read with exact arithmetic.
+            let mut inexact = std::collections::HashSet::new();
             loop {
                 let mut changed = false;
                 for &id in &ids {
@@ -680,21 +697,38 @@ impl World {
                     let Some(Some(s)) = self.bodies.get(&id) else {
                         continue;
                     };
+                    use crate::model::Mode;
+                    let unread = std::cell::Cell::new(0);
                     let shown = |under: &Contracts, shows: &Contracts| {
-                        crate::vcgen::obliged(&s.body, types, under, shows)
+                        let mode = Mode::Wraps;
+                        let out = crate::vcgen::obliged(&s.body, types, under, shows, mode);
+                        unread.set(unread.get() + usize::from(out.is_none()));
+                        out
                     };
-                    let whole = shown(&kept, &kept);
-                    if whole == Some(true) {
+                    // Exact sums and masks of every width cost each proof
+                    // more, so only a fact nothing else shows reads them.
+                    let exactly = |shows: &Contracts| {
+                        let mode = Mode::WrapsAll;
+                        crate::vcgen::obliged(&s.body, types, &kept, shows, mode) == Some(true)
+                    };
+                    let first = shown(&kept, &kept);
+                    // Exact arithmetic often shows all of it at once, where
+                    // the parts would each fail first.
+                    if first == Some(true)
+                        || first.is_some() && inexact.insert(id) && exactly(&kept)
+                    {
                         continue;
                     }
                     let mut lost = Vec::new();
                     let mut groups = vec![&shows[..]];
-                    // Past a cap, a proof of each part would cost the search
-                    // the cap exists to end.
-                    if whole.is_none() {
-                        lost = groups.pop().unwrap_or_default().to_vec();
-                    }
                     while let Some(group) = groups.pop() {
+                        // A part reads less of the body, so it may end where
+                        // the whole is past a cap; a body whose parts are past
+                        // it too would cost the search the cap exists to end.
+                        if unread.get() > UNREAD {
+                            lost.extend_from_slice(group);
+                            continue;
+                        }
                         // Most hold under nothing but themselves, which is
                         // the quicker proof.
                         let these = Item::only(group, &kept);
@@ -702,7 +736,10 @@ impl World {
                             continue;
                         }
                         match group {
-                            [item] if shows.len() == 1 || shown(&kept, &these) != Some(true) => {
+                            [item]
+                                if (shows.len() == 1 || shown(&kept, &these) != Some(true))
+                                    && !exactly(&these) =>
+                            {
                                 lost.push(item.clone());
                             }
                             [_] => {}
@@ -888,8 +925,20 @@ impl World {
                 let Some(p) = body.params.get(k.param()) else {
                     continue;
                 };
+                let ty = &body.names[p.index()].ty;
                 let p = body.spoken(*p);
                 let what = match k {
+                    Keep::Fields(_, of) => {
+                        let fs =
+                            vyrn_frontend::types::record_fields(ty, self.ownership.proto.types());
+                        let left = (fs.iter().flat_map(|fs| fs.iter()).zip(0..u64::BITS))
+                            .filter(|(_, i)| of >> i & 1 == 1)
+                            .map(|(f, _)| format!("{p}.{}", f.name));
+                        match &left.collect::<Vec<_>>()[..] {
+                            [one] => format!("the length of {one} stays"),
+                            all => format!("the lengths of {} stay", all.join(", ")),
+                        }
+                    }
                     Keep::Elems(_) => format!("{p} keeps each element between two it held"),
                     Keep::Grows(_) => format!("{p} never gets shorter"),
                     Keep::Shrinks(_) => format!("{p} never gets longer"),
@@ -1502,6 +1551,19 @@ fn strongest(fs: &[crate::facts::Lin]) -> Vec<&crate::facts::Lin> {
     (fs.iter())
         .filter(|l| !fs.iter().any(|m| m.terms == l.terms && m.c < l.c))
         .collect()
+}
+
+/// How many proofs of one body's contracts may end past a cap before every
+/// one still open drops.
+const UNREAD: usize = 4;
+
+/// That fields `a` and `b` of a record are equally long, as two bounds.
+fn equal_lengths(a: &str, b: &str) -> [crate::model::Invariant; 2] {
+    use crate::model::Part;
+    let mut of = [a, b];
+    of.sort();
+    let [a, b] = of.map(|f| Part::Len(f.to_string()));
+    [(1, -1), (-1, 1)].map(|(x, y)| vec![(a.clone(), x), (b.clone(), y)])
 }
 
 /// Of the facts `fs`, those `held` keeps and those it dropped.

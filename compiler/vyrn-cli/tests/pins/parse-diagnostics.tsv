@@ -1681,6 +1681,7 @@ examples/bytecount.vyrn	0	cbf29ce484222325	20	16	3db06fa1b0261cb3
 examples/bytesfit.vyrn	0	cbf29ce484222325	20	16	6bfa839cbda4ebe6
 examples/bytesrange.vyrn	0	cbf29ce484222325	20	15	74c4663b77efda48
 examples/call_parameter_apart_from_the_callers.vyrn	0	cbf29ce484222325	20	18	2e6085155783d4f9
+examples/callback_copies.vyrn	0	cbf29ce484222325	20	16	0bb34ac28f240747
 examples/capture_copy.vyrn	0	cbf29ce484222325	20	19	3f33baaa13423fb7
 examples/capture_field.vyrn	0	cbf29ce484222325	20	17	291183720ee64172
 examples/capturefn.vyrn	0	cbf29ce484222325	20	18	eb009cf05e14aaf5
@@ -2230,4 +2231,4 @@ std/viewstate.vyrn	0	cbf29ce484222325	20	19	3609487e4ba5a629
 std/von.vyrn	0	cbf29ce484222325	20	18	1eda80df1008e45d
 std/vyx-hints.vyrn	0	cbf29ce484222325	20	18	d260a3d3c9a96f80
 std/vyx.editor.vyrn	0	cbf29ce484222325	20	19	df748aaa007bbef1
-std/vyx.vyrn	0	cbf29ce484222325	20	15	33bc92394abea635
+std/vyx.vyrn	0	cbf29ce484222325	20	16	d8a0cc6c60ac47b0

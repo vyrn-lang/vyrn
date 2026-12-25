@@ -491,9 +491,13 @@ fn in_unit(r: &Recorded, unit: u32) -> Recorded {
 
 /// Moves every line `t` holds by `by`: what a check of the same body `by`
 /// lines lower gives. `t` holds no diagnostic, whose sentence may name a
-/// line. Its record rows are keyed by node and its types hold no position.
+/// line. Its record rows are keyed by node and its types hold no position. A
+/// node the parser made up stays on line 0.
 fn moved(t: &mut Typed, by: isize) {
-    let at = |(line, col): (usize, usize)| (line.wrapping_add_signed(by), col);
+    let at = |(line, col): (usize, usize)| match line {
+        0 => (0, col),
+        _ => (line.wrapping_add_signed(by), col),
+    };
     t.binders = t.binders.drain().map(|(k, ty)| (at(k), ty)).collect();
     t.uses = t.uses.drain().map(|(k, to)| (at(k), to.map(at))).collect();
     let stored = (t.record.iter_mut().map(|r| &mut r.stored)).chain([&mut t.stored]);

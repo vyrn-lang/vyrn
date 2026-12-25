@@ -787,7 +787,13 @@ fn shows(src: &str, name: &str, srcs: &[&str]) -> Vec<Option<bool>> {
             let (program, world) = checked(src, "edited.vyrn");
             let types = vyrn_frontend::types::decl_map(&program);
             let body = world.body_of(name).expect("the function has a body");
-            vyrn_lower::vcgen::obliged(body, &types, right.contracts(), right.contracts())
+            vyrn_lower::vcgen::obliged(
+                body,
+                &types,
+                right.contracts(),
+                right.contracts(),
+                vyrn_lower::model::Mode::Wraps,
+            )
         })
         .collect()
 }
@@ -1298,6 +1304,17 @@ fn a_whole_body_proof_reads_arithmetic_that_may_wrap() {
     );
 }
 
+/// Marks each check of `ss` that runs as removed.
+fn removed_all(ss: &mut [vyrn_frontend::core::St]) {
+    use vyrn_frontend::core::{check::Verdict, St};
+    for s in ss {
+        match s {
+            St::Check(c) if c.runs() => c.verdict = Verdict::Proved,
+            _ => s.lists_mut().for_each(|b| removed_all(b)),
+        }
+    }
+}
+
 /// Whether the logic kernel proves the body of `name` in `src`, were each
 /// check of it removed.
 fn removable_in(src: &str, name: &str) -> bool {
@@ -1307,16 +1324,7 @@ fn removable_in(src: &str, name: &str) -> bool {
         .body_of(name)
         .expect("the function has a body")
         .clone();
-    fn remove(ss: &mut [vyrn_frontend::core::St]) {
-        use vyrn_frontend::core::{check::Verdict, St};
-        for s in ss {
-            match s {
-                St::Check(c) if c.runs() => c.verdict = Verdict::Proved,
-                _ => s.lists_mut().for_each(|b| remove(b)),
-            }
-        }
-    }
-    remove(&mut body.stmts);
+    removed_all(&mut body.stmts);
     vyrn_lower::vcgen::removed(&body, &types, &Default::default())
 }
 
@@ -1400,6 +1408,225 @@ fn a_write_of_a_record_may_change_each_length_in_it() {
         ] {
             assert!(!removable_in(&of(&row), "grown"), "{field}: {row}");
         }
+    }
+}
+
+/// A width a function answers stays inside the array from where it starts:
+/// the sum that tests it is exact, though either side is a computed word.
+#[test]
+fn a_width_a_callee_answers_ends_inside_the_array() {
+    proves_whole(
+        "fn width(b: Array<Int64>, i: Int64) -> Int64 {
+    if i < 0 || i >= b.length {
+        return 0
+    }
+    let mut w = 1
+    if b[i] > 9 {
+        w = 2
+    }
+    if b[i] > 99 {
+        w = 3
+    }
+    if i + w > b.length {
+        return 0
+    }
+    return w
+}
+
+fn walk(b: Array<Int64>) -> Int64 {
+    let mut i = 0
+    let mut sum = 0
+    while i < b.length {
+        let w = width(b, i)
+        if w == 0 {
+            return sum
+        }
+        sum = b[i]
+        i = i + w
+    }
+    return sum
+}
+
+fn main() -> Int64 {
+    return walk([1, 20, 3])
+}
+",
+        "width.vyrn",
+        &[("width", 2), ("walk", 1)],
+    );
+}
+
+/// The lengths a type's `where` rule states equal bound a read, though another
+/// function writes a field of the same name in an array.
+#[test]
+fn the_lengths_a_types_rule_states_equal_bound_a_read() {
+    proves_whole(
+        "type Row = { x: Int64, y: Int64 }
+
+type Cols = { x: Array<Int64>, y: Array<Int64> } where x.length == y.length
+
+fn shift(rows: modify Array<Row>) {
+    let mut i = 0
+    while i < rows.length {
+        rows[i].x = 7
+        i = i + 1
+    }
+}
+
+fn dot(c: Cols) -> Int64 {
+    let mut sum = 0
+    let mut i = 0
+    while i < c.x.length {
+        sum = c.y[i]
+        i = i + 1
+    }
+    return sum
+}
+
+fn main() -> Int64 {
+    let mut rows: Array<Row> = [Row { x: 1, y: 2 }]
+    shift(rows)
+    return dot(Cols { x: [1, 2], y: [3, 4] }) + rows[0].x
+}
+",
+        "columns.vyrn",
+        &[("dot", 1)],
+    );
+}
+
+/// A sum of a cursor and a length does not wrap, as the cursor is inside an
+/// array of the record, which no allocation makes longer than 2^31.
+#[test]
+fn an_array_in_a_record_parameter_has_the_ceiling_of_an_allocation() {
+    proves_whole(
+        "type Text = { src: Array<Int64>, pos: Int64, n: Int64 }
+
+fn after(t: modify Text, name: Array<Int64>) -> Int64 {
+    let close = t.pos + name.length + 1
+    if close >= t.n || t.src[t.pos] != 7 {
+        return 0
+    }
+    t.pos = close
+    return 1
+}
+
+fn main() -> Int64 {
+    let mut t = Text { src: [7, 2, 3], pos: 0, n: 3 }
+    return after(t, [1])
+}
+",
+        "cursor.vyrn",
+        &[("after", 1)],
+    );
+}
+
+/// The proof of every fact `both` shows is past the cap, as its paths double
+/// with each test. Each of the two records' facts reads half the tests.
+#[test]
+fn a_body_past_the_cap_shows_its_facts_in_parts() {
+    let of = |t: &str| {
+        "type T = { at: Array<Int64>, pos: Int64 }
+
+fn readT(t: T) -> Int64 {
+    if t.pos >= t.at.length {
+        return 0
+    }
+    return t.at[t.pos]
+}
+
+fn turnT(t: modify T, x: Int64) {
+    if x > 0 {
+        t.pos = 0
+        t.at.push(x)
+    }
+}
+
+"
+        .replace('T', t)
+        .replace(&format!("{t}ype"), "type")
+    };
+    let calls: String = (0..14)
+        .map(|j| {
+            let (t, side) = [("Tape", "left"), ("Reel", "right")][j % 2];
+            format!("    if x > {j} {{\n        turn{t}(p.{side}, x)\n    }}\n")
+        })
+        .collect();
+    let src = format!(
+        "{}{}type Pair = {{ left: Tape, right: Reel }}
+
+fn both(p: modify Pair, x: Int64) {{
+{calls}}}
+
+fn main() -> Int64 {{
+    let mut p = Pair {{ left: Tape {{ at: [1], pos: 0 }}, right: Reel {{ at: [1], pos: 0 }} }}
+    both(p, 3)
+    return readTape(p.left) + readReel(p.right)
+}}
+",
+        of("Tape"),
+        of("Reel")
+    );
+    proves_whole(&src, "tapes.vyrn", &[("readTape", 1), ("readReel", 1)]);
+}
+
+/// A record a callee writes, one row of which `ROW` stands for.
+const LEFT: &str =
+    "type Log = { at: Array<Int64>, words: Array<Int64>, notes: Array<String>, bad: Int64 }
+
+fn refuse(l: modify Log, why: Int64) {
+    if l.bad == 0 {
+        l.bad = why
+        l.notes.push(\"bad\")
+        ROW
+    }
+}
+
+fn clear(l: modify Log) {
+    l.words = []
+}
+
+fn reset(l: modify Log, from: Array<Int64>) {
+    let mut i = 0
+    while i < l.at.length {
+        let pc = l.at[i]
+        if pc >= 0 && pc < l.words.length {
+            if from.length > 3 {
+                refuse(l, pc)
+            }
+            l.words[pc] = i
+        }
+        i = i + 1
+    }
+}
+
+fn main() -> Int64 {
+    let mut l = Log { at: [0, 1, 7], words: [5, 6], notes: [], bad: 0 }
+    reset(l, [1, 2, 3, 4])
+    return l.words[1]
+}
+";
+
+/// A caller keeps the lengths a callee leaves alone, and no length of an array
+/// the callee writes: the index it checked before the call reads after it.
+#[test]
+fn a_call_keeps_the_lengths_its_callee_leaves_alone() {
+    proves_whole(
+        &LEFT.replace("ROW", "l.bad = 2"),
+        "left.vyrn",
+        &[("reset", 2)],
+    );
+    let index = |row: &str| {
+        let src = LEFT.replace("ROW", row);
+        let (program, world) = checked(&src, "left.vyrn");
+        let types = vyrn_frontend::types::decl_map(&program);
+        let mut body = world.body_of("reset").expect("the body reads").clone();
+        removed_all(&mut body.stmts);
+        vyrn_lower::vcgen::removed(&body, &types, world.contracts())
+    };
+    assert!(index("l.words[0] = 2"));
+    assert!(index("l.at.pop()"), "a write of another field");
+    for row in ["l.words.pop()", "l.words = [1]", "clear(l)"] {
+        assert!(!index(row), "{row}");
     }
 }
 

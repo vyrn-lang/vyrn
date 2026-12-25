@@ -1,0 +1,95 @@
+/// A callback read as a value more than once: each read is one closure, which
+/// every copy is made from, whatever branch, loop or early return it stands in.
+import { print } from "std/io"
+
+/// Two handlers that both keep the callback.
+fn pair(label: String, run: fn(String)) -> Array<fn(String)> {
+    let mut out: Array<fn(String)> = []
+    let word = label.copy()
+    let first = run.copy()
+    out.push(e -> {
+        let run = first
+        run(word)
+    })
+    let second = run.copy()
+    out.push(e -> {
+        if e != "" {
+            second(e)
+        }
+    })
+    return out
+}
+
+/// One read in each branch, and one after them.
+fn branches(n: Int64, run: fn(String)) -> fn(String) {
+    if n > 0 {
+        let up = run.copy()
+        up("up")
+    } else {
+        let down = run.copy()
+        down("down")
+    }
+    let last = run.copy()
+    return e -> last(e)
+}
+
+/// Two reads inside a loop that is left early.
+fn looped(n: Int64, run: fn(String)) -> Int64 {
+    let mut i = 0
+    while i < 5 {
+        let one = run.copy()
+        i = i + 1
+        if i == 2 {
+            continue
+        }
+        if i == n {
+            return i
+        }
+        let two = run.copy()
+        one("one \{i}")
+        two("two \{i}")
+    }
+    return 0
+}
+
+/// An alias of the callback that a branch picks, read after it.
+fn picked(n: Int64, run: fn(String), other: fn(String)) {
+    let f = if n > 0 { run.copy() } else { other.copy() }
+    let g = run.copy()
+    f("picked \{n}")
+    g("own \{n}")
+}
+
+/// An early return between two reads.
+fn early(n: Int64, run: fn(String)) -> Array<fn(String)> {
+    let a = run.copy()
+    if n == 0 {
+        return []
+    }
+    let b = run.copy()
+    return [a, b]
+}
+
+fn main() -> Int64 {
+    let tag = "[" + "tag" + "]"
+    for f in pair("label", s -> print(tag + s)) {
+        f("event")
+        f("")
+    }
+    for f in pair("plain", s -> print(s)) {
+        f("event")
+    }
+    let g = branches(1, s -> print(tag + s))
+    g("after")
+    let h = branches(0, s -> print(tag + s))
+    h("after")
+    print("left at \{looped(4, s -> print(tag + s))}")
+    print("left at \{looped(9, s -> print(tag + s))}")
+    picked(1, s -> print(tag + s), s -> print("other " + s))
+    picked(0, s -> print(tag + s), s -> print("other " + s))
+    print("\{early(0, s -> print(tag + s)).length}")
+    for f in early(1, s -> print(tag + s)) {
+        f("early")
+    }
+    return 0
+}

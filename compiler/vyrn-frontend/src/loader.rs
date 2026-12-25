@@ -1515,6 +1515,18 @@ pub fn names_on() {
     NAMES.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Runs `build` with [`profile_on`] and [`names_on`] undone, for a module no profile of this
+/// process measures.
+pub fn unmeasured<R>(build: impl FnOnce() -> R) -> R {
+    use std::sync::atomic::Ordering::Relaxed;
+    let was = [&PROFILE, &NAMES].map(|flag| (flag, flag.swap(false, Relaxed)));
+    let out = build();
+    for (flag, was) in was {
+        flag.store(was, Relaxed);
+    }
+    out
+}
+
 /// Whether a module names its functions and maps its code to source lines, for a sampler
 /// ([`names_on`]), the profile instrument or `VYRN_WASM_NAMES`. Its code is the same either way.
 pub fn named_build() -> bool {

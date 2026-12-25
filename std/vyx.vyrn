@@ -2155,6 +2155,12 @@ export to "./vyx-hints" fn vyxTagOf(tag: String) -> VyxTag {
     return VyxTag { ns: if dot < 0 { "" } else { vyxSlice(ba, 0, dot) }, name: vyxSlice(ba, dot + 1, ba.length) }
 }
 
+/// Whether the folder `dir` has the component `name`. Windows and macOS open a file under
+/// a name in another case, so the listing says it.
+gen fn vyxHolds(dir: String, name: String) -> Bool {
+    return vyxReadDir(dir).entries.includes(name + ".vyx")
+}
+
 /// The components of other folders that a tag in `comps` calls: a tag with a namespace,
 /// and a plain one that no sibling file and no import answers, which the first folder of
 /// [`vyxNearFolders`] that has the file does. Only those files are read. A tag no file
@@ -2177,6 +2183,9 @@ gen fn vyxSharedComps(comps: Array<VyxComp>, kit: VyxKit, errs: modify Array<Vyx
         let t = vyxTagOf(tag)
         let among = if t.ns == "" { near.copy() } else { folders.filter(f -> f.alias == t.ns) }
         for f in among {
+            if !vyxHolds(f.dir, t.name) {
+                continue
+            }
             let read = vyxReadFileOf(f.dir + "/" + t.name + ".vyx")
             if read.err == "" {
                 let comp = vyxCompileComponent(t.name, read.src, f.dir)
@@ -2286,7 +2295,7 @@ gen fn vyxSharedPlaced(shared: Array<VyxShared>, kit: VyxKit) -> Array<String> {
                 vyxTagsOf(comp.root, tags)
                 for tag in tags {
                     let t = vyxTagOf(tag)
-                    let beyond = t.ns == "" && dir == kit.own && vyxReadFileOf(dir + "/" + t.name + ".vyx").err != ""
+                    let beyond = t.ns == "" && dir == kit.own && !vyxHolds(dir, t.name)
                     let there = if beyond { kit.dir.copy() } else if t.ns == "" { dir.copy() } else { vyxFolderOf(folders, t.ns) }
                     calls.push(there + "/" + t.name + ".vyx")
                     dirs.push(there)

@@ -15,7 +15,9 @@ fn main() -> Int64
 summary: allocating rows 9 (0 in loops), growing rows 0 (0 in loops), copies 0 (0 in loops), checks kept 0 (0 in loops), checks proved 1 (0 in loops)
   toks: trap-free: yes; kernel: no, its effect set is alloc
   next: trap-free: yes; kernel: no, its effect set is alloc
+    ensures the length of t.toks stays (inferred); each return shows it
   skipTwo: trap-free: yes; kernel: no, its effect set is alloc
+    ensures the length of t.toks stays (inferred); each return shows it
   line: trap-free: yes, the logic kernel proves its removed check; kernel: no, `t` is Toks, not an integer, Bool or a read array of one
   main: trap-free: yes; kernel: no, its effect set is alloc, write-output
   type Toks: invariant i <= toks.length and i >= 0 and n <= toks.length and n >= 0 (inferred); every body that writes one shows it
