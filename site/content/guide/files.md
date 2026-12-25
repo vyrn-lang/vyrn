@@ -27,4 +27,6 @@ error: cannot read `missing.txt`
 
 ## A value as a file {#values}
 
-`save(path, value)` writes a value as JSON through `writeAtomic`, and `load` reads it back. `load` checks the text against the type, and says apart a missing file from a corrupt one.
+Save a value as JSON: `writeAtomic(path, toJson(config))`. `loadFile` reads it back through the decoder you give it, `s -> fromJson<Config>(s)`.
+
+The decoder checks the text against the type. The result says apart a missing file, a corrupt one with every problem in it, and a loaded value. `loadFileOr` takes a value to use where nothing was loaded.
