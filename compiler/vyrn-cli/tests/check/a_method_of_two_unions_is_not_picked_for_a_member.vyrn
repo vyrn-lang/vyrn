@@ -1,0 +1,32 @@
+// `Full` is a member of both unions and both have the method, so neither is
+// taken; a value of a union says which.
+type Full = { value: Int64 }
+
+type Empty = {}
+
+type Broken = {}
+
+type Slot = Full | Empty
+
+type Part = Full | Broken
+
+protocol Counted {
+    fn count(self) -> Int64
+}
+
+impl Counted for Slot {
+    fn count(self) -> Int64 {
+        return match self { Full(_) => 1, Empty => 0 }
+    }
+}
+
+impl Counted for Part {
+    fn count(self) -> Int64 {
+        return match self { Full(_) => 10, Broken => 0 }
+    }
+}
+
+fn main() -> Int64 {
+    let part: Part = Full(3)
+    return part.count() + Full(3).count()
+}

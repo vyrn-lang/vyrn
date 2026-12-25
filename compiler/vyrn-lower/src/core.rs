@@ -1011,6 +1011,10 @@ fn judged(facts: &NodeTypes<'_>, own: &Ownership, sp: &Speech, islanded: bool) -
                     rule!(NoField, ty, field)
                 }
                 ref t if t.is_string() && field == prelude::LENGTH => rule!(StringLength),
+                Type::Enum(_) => {
+                    let ty = sp.ty(recorded(expr)?).to_string();
+                    rule!(FieldOnSum, field, ty)
+                }
                 other => {
                     let ([other], []) = sp.say([&other], []);
                     rule!(FieldOnNonRecord, field, other)
@@ -3969,6 +3973,10 @@ impl<'a> Builder<'a> {
                 let ty = sp.ty(ty).to_string();
                 rule!(NoField, ty, field)
             }
+            Type::Enum(_) => {
+                let ty = sp.ty(ty).to_string();
+                rule!(FieldOnSum, field, ty)
+            }
             other => {
                 let ([other], []) = sp.say([&other], []);
                 rule!(FieldOnNonRecord, field, other)
@@ -6157,7 +6165,7 @@ impl<'a> Builder<'a> {
             (Some(Some(l)), None) => rule!(MissingLiteral, v = within(m, &l.to_string())),
             (None, None) => {
                 let ([sty], []) = self.body.speech().say([sty], []);
-                rule!(MatchOpen, sty)
+                rule!(MatchOpen, sty, v = within(m, "_"))
             }
             (Some(None), None) | (None, Some(_)) => return,
         };
@@ -7316,7 +7324,10 @@ impl<'a> Builder<'a> {
         line: usize,
         out: &mut Vec<St>,
     ) -> Result<Val, Gap> {
-        let rhs = self.call(name, &[], line, Some(ty.clone()), None, out)?;
+        let rhs = match vyrn_frontend::types::is_union(&ty, self.proto.types()) {
+            true => case_value(name, Vec::new(), &ty),
+            false => self.call(name, &[], line, Some(ty.clone()), None, out)?,
+        };
         let t = self.name("@nullary", ty, false, line);
         self.body.names[t.index()].borrow = false;
         self.body.names[t.index()].not_owned = Some(NotOwned::Static);

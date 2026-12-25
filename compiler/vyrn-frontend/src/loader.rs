@@ -6286,6 +6286,8 @@ fn resolve_aliases(
     // Variant names of each exported enum per module, to tell
     // `ns.Enum.Variant(x)` apart from `someFn(ns.Type, ..)`, which parse the same.
     let mut module_variants: HashMap<String, HashMap<String, HashSet<String>>> = HashMap::new();
+    // The records with no field, whose bare name is a value: `None.map(f)`.
+    let mut bare_records: HashMap<String, HashSet<String>> = HashMap::new();
     let mut name_module_count: HashMap<&str, usize> = HashMap::new();
     for m in modules.iter() {
         let variants = module_variants.entry(m.key.clone()).or_default();
@@ -6295,6 +6297,9 @@ fn resolve_aliases(
                     let names = vs.iter().map(|v| v.name.clone());
                     variants.entry(t.name.clone()).or_default().extend(names);
                 }
+            }
+            if matches!(&t.base, Type::Record(fs) if fs.is_empty()) {
+                (bare_records.entry(m.key.clone()).or_default()).insert(t.name.clone());
             }
         }
         module_exports.entry(m.key.clone()).or_default().extend(
@@ -6934,6 +6939,7 @@ fn resolve_aliases(
             module_exports: &module_exports,
             module_owned: &module_owned,
             module_variants: &module_variants,
+            bare_records: &bare_records,
             statics: &statics,
             types,
             type_calls: HashSet::new(),
@@ -7362,6 +7368,7 @@ struct NsResolver<'a> {
     /// Variant names of each exported enum per module, to tell variant
     /// construction from a type-name argument.
     module_variants: &'a HashMap<String, HashMap<String, HashSet<String>>>,
+    bare_records: &'a HashMap<String, HashSet<String>>,
     /// The names of protocol members with no receiver, which `T.name(..)`
     /// calls through `T`'s impls ([`CallForm::Static`]).
     statics: &'a HashSet<String>,
@@ -7603,6 +7610,10 @@ impl BodyVisitMut for NsResolver<'_> {
                             args.remove(0);
                             return true;
                         }
+                        let bare = self.bare_records.get(home);
+                        if bare.is_some_and(|b| b.contains(written)) {
+                            return true;
+                        }
                         // A variant takes no qualifier, which the checker states.
                         let variants = self.module_variants.get(home).into_iter().flatten();
                         if !variants.into_iter().any(|(_, vs)| vs.contains(member)) {
@@ -7724,6 +7735,7 @@ impl BodyVisitMut for NsResolver<'_> {
                 let variant = rest.rsplit('.').next().unwrap_or(rest).to_string();
                 let enum_name = rest.split('.').next().unwrap_or(rest).to_string();
                 if self.ns.contains_key(&ns) {
+                    // `ns.Ring` names a union's member, by its linked spelling.
                     let member = self.resolve_member(&ns, &enum_name, line, 0);
                     *v = match rest.contains('.') {
                         true => resolved_name(self.foreign_renames, &self.ns[&ns], &variant),

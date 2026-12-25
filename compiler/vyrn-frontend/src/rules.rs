@@ -1704,6 +1704,8 @@ rules! {
         "String has no `length`: use `byteLength` for bytes or `charCount()` for Unicode \
         scalars";
     FieldOnNonRecord { field, other } "cannot access field `{field}` on non-record type {other}";
+    FieldOnSum { field, ty }
+        "cannot access field `{field}` on `{ty}`, whose value is one of its cases: `match` it, and read `{field}` in the arm of the case that holds it";
     TryConstructNotScalar { name } "`{name}?(..)` is only for scalar refinement types and nominal scalar types";
     UnionConstruct { name } "`{name}` is a union, which has no constructor: construct one of its members";
     TryConstructArity { name, got } "`{name}?` takes 1 argument, got {got}";
@@ -1781,6 +1783,6 @@ rules! {
     MissingVariant { v } "`match` is missing variant `{v}`";
     MissingLiteral { v } "`match` is missing `{v}`";
     WildListed { v } "`_` cannot stand for a value that can be listed: write an arm for `{v}`";
-    MatchOpen { sty }
-        "the values of {sty} cannot be listed, so this `match` needs a last arm `_`";
+    MatchOpen { sty, v }
+        "the values of {sty} cannot be listed, so this `match` needs an arm `{v}`";
 }

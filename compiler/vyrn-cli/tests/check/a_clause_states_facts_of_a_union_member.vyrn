@@ -1,0 +1,36 @@
+// The arm that binds `Span(a, b)` holds what the callee's clause states of
+// the fields the member holds, by position, as an enum's variant does.
+type Nothing = {}
+
+type Span = { low: Int64, high: Int64 }
+
+type Seen = Nothing | Span
+
+fn small(x: Int64) -> Bool {
+    return x < 10
+}
+
+fn span(a: Int64 where small(value), b: Int64 where small(value)) -> Seen
+where value == Span(x, y) ==> small(x) && small(y) {
+    return Span(a, b)
+}
+
+fn need(x: Int64 where small(value)) -> Int64 {
+    return x
+}
+
+fn use(a: Int64 where small(value), b: Int64 where small(value)) -> Int64 {
+    match span(a, b) {
+        Span(low, high) => {
+            return need(high)
+        }
+        Nothing => {
+            return 0
+        }
+    }
+    return 0
+}
+
+fn main() -> Int64 {
+    return 0
+}

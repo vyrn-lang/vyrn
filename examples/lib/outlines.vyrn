@@ -1,0 +1,13 @@
+// A union's members under the names an import gives them: an alias and a
+// namespace each reach the member a pattern names.
+
+import { Dot as Point, Mark, Ring as Circle } from "./marks"
+import * as marks from "./marks"
+
+export fn outline(m: Mark) -> Int64 {
+    return match m { Point => 0, Circle(r, _) => r * 6 }
+}
+
+export fn inside(m: Mark) -> Int64 {
+    return match m { marks.Dot => 0, marks.Ring(r, _) => r * r * 3 }
+}
