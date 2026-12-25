@@ -2920,6 +2920,7 @@ fn f_shell(line: usize) -> Function {
         is_intrinsic: false,
         effects: Vec::new(),
         proof: Vec::new(),
+        annotations: Vec::new(),
         rules: None,
     }
 }

@@ -165,9 +165,9 @@ ItemStart = 'fn' / 'type' / 'protocol' / 'impl' / 'import' / 'export' / 'let' / 
 ContractHead = 'contract' ident '{'
 Item = doc* (&'@' Annotated / &eof / Export / ?quote splice / Decl)
 
-// An annotation sits on a type declaration, a field of its outermost record or a
-// variant.
-Annotated = Annotation+ (&('type' / 'export' ExportTo? 'type') (Export / Decl) / ^AnnotationTarget)
+// An annotation sits on a type declaration, a field of its outermost record, a
+// variant, a function or a parameter of one.
+Annotated = Annotation+ (&(('export' ExportTo?)? ('type' / 'fn' / ('mut' / 'gen') 'fn')) (Export / Decl) / ^AnnotationTarget)
 Annotation = '@' Ident ('.' Ident)? (Args / StructBody)?
 
 Export = 'export' ( &(ExportTo 'extern' 'fn') ExportTo ^ExportToExtern / ExportTo? +exported(ExportTarget) )
@@ -196,7 +196,7 @@ Variant = doc* Annotation* Ident ('(' list Type sep ',' until ')' ')')?
 
 Global = 'let' 'mut'? n:DeclName (':' Type)? ('=' / ^GlobalNeedsInit(name=n)) Expr ';'?
 
-FnDecl = 'fn' name:DeclName TypeBinder? Params Ret? ('where' Guard? +nostruct(Expr))? SkimBody Proof?
+FnDecl = 'fn' name:DeclName TypeBinder? +annotated(Params) Ret? ('where' Guard? +nostruct(Expr))? SkimBody Proof?
 // The tactics that close the body's obligations, each named as `vcgen` names it:
 // `loop.keeps`, `loop2.entry`, `result`, `fits`, `pre(f)`, `promise(x)`.
 Proof = &('proof' '{') 'proof' '{' (&'}' ^ProofEmpty / many PCase until '}') '}'
@@ -229,7 +229,7 @@ Params = '(' (Alone / list Param sep ',' until ')') ')'
 Guard = &(Ident ':' Ident) Bound (',' Bound)* '=>'
 Bound = Ident ':' Ident ('+' Ident)*
 // A parameter of a `fn` type may bound the effects of the function it takes.
-Param = Ident ':' Cap? Type Effects? ('where' Expr)?
+Param = (?annotated Annotation* / &'@' ^AnnotationTarget)? Ident ':' Cap? Type Effects? ('where' Expr)?
 CapWord = 'read' / 'modify' / 'consume'
 Cap = &(CapWord (ident / 'fn')) CapWord
 Ret = '->' ( &('consume' (ident / '(' / 'fn')) ^ConsumeResult
@@ -278,6 +278,7 @@ Sink = 'stderr' / 'stdout' / s:'file' '(' (plainStr / ^FileSinkPath(found=found)
 Protocol = 'protocol' pname:DeclName (':' Ident ('+' Ident)*)? '{' (Alone / many PAssoc until (doc* !'type') many PItem until '}') '}'
 PAssoc = doc* 'type' TName ('=' Type)? ';'?
 PItem = doc* ( &'}'
+             / &'@' ^AnnotationTarget
              / t:'type' n:Ident ^AssocTypeAfterMethods(aname=n, name=pname)@t
              / PLet
              / PTheorem
@@ -306,14 +307,14 @@ PName = DeclName
 MName = Ident
 // A member's parameters: `self`, typed or not, first, or none for a static.
 MParams = &(SelfCap? 'self') Recv 'self' (':' Type)? (',' MParam)* / list MParam sep ',' until ')'
-MParam = Ident ':' Cap? Type
+MParam = (&'@' ^AnnotationTarget)? Ident ':' Cap? Type
 Recv = SelfCap?
 SelfCap = &(CapWord 'self') CapWord
 RCap = &('consume' (ident / '(' / 'fn')) ^ConsumeResult / &(('read' / 'modify') (ident / '(' / 'fn')) ('read' / 'modify')
 
 Contract = &ContractHead 'contract' cname:CName '{' (Alone / many CItem until ('}' / eof)) '}'
 CName = Ident
-CItem = doc* (&'}' / CLet / CFn / ^ContractMemberExpected(name=cname, found=found))
+CItem = doc* (&'}' / &'@' ^AnnotationTarget / CLet / CFn / ^ContractMemberExpected(name=cname, found=found))
 CLet = 'let' m:Ident (':' / ^ContractMemberNeedsType(name=m)) Type ('=' Expr)? ';'?
 CFn = 'fn' ( '*' '(' (Alone / '..' / list CParam sep ',' until ')') ')' ('->' Type)? (&'=' ^ContractOpenRuleDefault)? ';'?
            / m:Ident '(' (Alone / &'..' ^ContractMemberParams(name=m) / list CParam sep ',' until ')') ')' ('->' Type)? ('=' Expr)? ';'? )
@@ -328,14 +329,14 @@ IProto = Ident
 OwnBody = '{' (Alone / many OItem until '}') '}'
 IBind = IHead '=' Type
 IHead = 'type' Ident
-IItem = doc* ( &'}' / ?methods t:'type' n:Ident ^ImplAssocTypeOrder(aname=n, protocol=proto, ty=ty)@t / IBind ';'? / ILet / ITheorem / IMethod )
+IItem = doc* ( &'}' / &'@' ^AnnotationTarget / ?methods t:'type' n:Ident ^ImplAssocTypeOrder(aname=n, protocol=proto, ty=ty)@t / IBind ';'? / ILet / ITheorem / IMethod )
 // The proof of a theorem the protocol states, by its name.
 ITheorem = &('theorem' ident) 'theorem' Ident Tactics
 ILet = 'let' Ident ':' Type '=' Expr ';'?
 IMethod = &('intrinsic' 'fn') 'intrinsic' ISig ';'? / ISig SkimBody
 ISig = 'fn' MName TypeBinder? '(' MParams ')' ('->' RCap? Type ('where' Guard? +nostruct(Expr))?)?
 // A type's own function: a method takes `self` first, a static takes none.
-OItem = doc* (&'}' / OIntrinsic / OFn)
+OItem = doc* (&'}' / &'@' ^AnnotationTarget / OIntrinsic / OFn)
 // A builtin's declaration: as an Intrinsic's, its name is no DeclName.
 OIntrinsic = &('intrinsic' 'fn') 'intrinsic' 'fn' name:Ident TypeBinder? '(' (Alone / &(SelfCap? 'self') Recv 'self' (',' Param)* / list Param sep ',' until ')') ')'
              Ret? ('where' Guard? Expr)? ';'?

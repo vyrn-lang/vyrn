@@ -1,0 +1,29 @@
+import { join } from "std/code"
+
+/// The path and the method a function answers.
+export type Route = { export path: String, export method: String }
+
+/// A parameter the caller passes in the query string.
+export type Query = { export name: String }
+
+/// Writes `routes() -> Array<String>`: a line for each function of the module
+/// at `path` that carries `@Route`.
+export gen fn routeTable(path: String) -> Code {
+    let mut lines: Array<Code> = []
+    for f in moduleInterface(path).functions {
+        let mut line = ""
+        for a in f.annotations {
+            for x in a.fields {
+                if let StrVal(text) = x.value {
+                    let on = if a.member == "" { x.name } else { a.member }
+                    line = line + "\{on}=\{text} "
+                }
+            }
+        }
+        if line != "" {
+            let text = line + "-> " + f.name
+            lines.push(vyrn"\{text}")
+        }
+    }
+    return vyrn"export fn routes() -> Array<String> { return [\{join(lines, vyrn", ")}] }\n"
+}

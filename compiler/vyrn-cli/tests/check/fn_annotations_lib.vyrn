@@ -1,0 +1,8 @@
+/// Read off a module's exported functions and types by [`list`].
+export type Mark = { export text: String }
+
+/// Reads `@Mark`, and writes nothing.
+export gen fn list(path: String) -> Code {
+    let iface = moduleInterface(path)
+    return vyrn""
+}

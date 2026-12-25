@@ -1122,6 +1122,20 @@ impl Module {
     fn spells(&self, name: &str) -> bool {
         self.refs.contains(name) || (self.cut.iter()).any(|c| c.mentions.contains(name))
     }
+
+    /// Whether it exports a `gen fn` and spells a builtin that reflects a
+    /// module.
+    fn reflects(&self) -> bool {
+        use crate::schema_reflect::Reflect;
+        let bodies = self.cut.iter().filter_map(|c| c.bodies.as_ref());
+        let gen = self
+            .program
+            .functions
+            .iter()
+            .any(|f| f.is_gen && f.exported)
+            || bodies.flat_map(|b| &b.rows).any(|r| r.gen && r.exported);
+        gen && (Reflect::ALL.iter()).any(|r| self.spells(r.builtin()))
+    }
 }
 
 /// The state one load walks: the modules entered, their loading state, the
@@ -2182,6 +2196,7 @@ fn load_modules(
                     param_orders: Default::default(),
                     proved: Default::default(),
                     proved_impls: Default::default(),
+                    reflectors: Default::default(),
                     given: Default::default(),
                     session: Default::default(),
                     lazy: None,
@@ -4131,6 +4146,13 @@ fn read_closed<'b>(
     (fresh && lines.next().is_none()).then(|| rows.collect())
 }
 
+/// Whether a type or a function of `p` holds an annotation.
+fn annotated(p: &Program) -> bool {
+    let types = p.type_decls.iter().map(|t| &t.annotations);
+    let fns = p.functions.iter().map(|f| &f.annotations);
+    types.chain(fns).any(|a| !a.is_empty())
+}
+
 /// The `gen fn` `name` that program `p` exports.
 fn exported_gen<'a>(p: &'a Program, name: &str) -> Option<&'a Function> {
     (p.functions.iter()).find(|f| f.name == name && f.is_gen && f.exported)
@@ -4432,6 +4454,49 @@ fn run_generator(
     Ok((gen_key, Some(generated)))
 }
 
+/// The import that binds the name annotation `a` calls or names bare, as the
+/// module it reaches and the name that module declares, and the arguments. A
+/// record literal is data and answers `None`.
+fn annotation_import<'a>(
+    a: &'a Annotation,
+    imports: &[ImportDecl],
+    targets: &'a [String],
+) -> Option<(&'a String, String, &'a [Expr])> {
+    let (ns, written, args) = match &a.expr {
+        Expr::Var { name, .. } => (None, name, &[][..]),
+        Expr::Call {
+            name,
+            args,
+            form: CallForm::Plain,
+            ..
+        } => (None, name, &args[..]),
+        Expr::Field { expr, field, .. } => match &**expr {
+            Expr::Var { name: ns, .. } => (Some(ns), field, &[][..]),
+            _ => return None,
+        },
+        Expr::Call {
+            name,
+            args,
+            form: CallForm::Method,
+            ..
+        } => match args.first() {
+            Some(Expr::Var { name: ns, .. }) => (Some(ns), name, &args[1..]),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let (target, name) = (imports.iter().zip(targets)).find_map(|(i, target)| {
+        let bound = match ns {
+            Some(ns) => (i.namespace.as_ref() == Some(ns)).then(|| written.clone()),
+            None => (i.names.iter())
+                .find(|n| n.local() == written)
+                .map(|n| n.original.clone()),
+        };
+        Some((target, bound?))
+    })?;
+    Some((target, name, args))
+}
+
 /// Runs each generator annotation of the module `key`, in source order, on its
 /// declaration as written, and visits what it writes as a module that joins
 /// `key` ([`Module::joins`]). An annotation whose name is no imported `gen fn`
@@ -4448,6 +4513,16 @@ fn annotate(
     root_key: &str,
     visit: Visit,
 ) -> Result<(), Vec<Diagnostic>> {
+    for a in program.functions.iter().flat_map(|f| &f.annotations) {
+        let found = annotation_import(a, &program.imports, targets);
+        if let Some((target, name, _)) = found {
+            if annotation_gen(target, &name, w, root_key, opts, resolver).is_some() {
+                let d =
+                    Diagnostic::refusal(a.line, a.col, "load", rule!(AnnotationGenOnMember, name));
+                return Err(vec![in_module(d, key, root_key)]);
+            }
+        }
+    }
     let mut runs = Vec::new();
     for (ti, t) in program.type_decls.iter_mut().enumerate() {
         for (ai, a) in t.annotations.iter_mut().enumerate() {
@@ -4455,46 +4530,12 @@ fn annotate(
                 let d = Diagnostic::refusal(a.line, a.col, "load", rule);
                 vec![in_module(d, key, root_key)]
             };
-            let (ns, written, args) = match &a.expr {
-                Expr::Var { name, .. } => (None, name, &[][..]),
-                Expr::Call {
-                    name,
-                    args,
-                    form: CallForm::Plain,
-                    ..
-                } => (None, name, &args[..]),
-                Expr::Field { expr, field, .. } => match &**expr {
-                    Expr::Var { name: ns, .. } => (Some(ns), field, &[][..]),
-                    _ => continue,
-                },
-                Expr::Call {
-                    name,
-                    args,
-                    form: CallForm::Method,
-                    ..
-                } => match args.first() {
-                    Some(Expr::Var { name: ns, .. }) => (Some(ns), name, &args[1..]),
-                    _ => continue,
-                },
-                _ => continue,
-            };
-            let imported = (program.imports.iter().zip(targets)).find_map(|(i, target)| {
-                let bound = match ns {
-                    Some(ns) => (i.namespace.as_ref() == Some(ns)).then(|| written.clone()),
-                    None => (i.names.iter())
-                        .find(|n| n.local() == written)
-                        .map(|n| n.original.clone()),
-                };
-                Some((target, bound?))
-            });
-            let Some((target, name)) = imported else {
+            let found = annotation_import(a, &program.imports, targets);
+            let Some((target, name, args)) = found else {
                 continue;
             };
-            let signature = match w.modules.iter().find(|m| m.key == *target) {
-                Some(m) => gen_signature(m, &name),
-                None => unlinked_signature(target, &name, root_key, opts, resolver),
-            };
-            let Some((params, ret)) = signature else {
+            let Some((params, ret)) = annotation_gen(target, &name, w, root_key, opts, resolver)
+            else {
                 continue;
             };
             if a.member.is_some() {
@@ -4603,12 +4644,7 @@ fn annotate(
         if decls(&out.program).any(|d| d.exported) {
             return Err(refuse(rule!(AnnotationWroteExport, name)));
         }
-        if out
-            .program
-            .type_decls
-            .iter()
-            .any(|t| !t.annotations.is_empty())
-        {
+        if annotated(&out.program) {
             return Err(refuse(rule!(AnnotationWroteAnnotation, name)));
         }
         let mut wrote = Vec::new();
@@ -4671,6 +4707,21 @@ fn exported_mut(p: &mut Program) -> impl Iterator<Item = &mut bool> {
         .chain(p.protocols.iter_mut().map(|x| &mut x.exported))
         .chain(p.contracts.iter_mut().map(|c| &mut c.exported))
         .chain((p.theorems.iter_mut().chain(&mut p.lemmas)).map(|t| &mut t.exported))
+}
+
+/// [`gen_signature`] of `name` in the module `target`, linked or not.
+fn annotation_gen(
+    target: &str,
+    name: &str,
+    w: &Work,
+    root_key: &str,
+    opts: &LoadOptions,
+    resolver: &dyn ModuleResolver,
+) -> Option<(Vec<Param>, Type)> {
+    match w.modules.iter().find(|m| m.key == target) {
+        Some(m) => gen_signature(m, name),
+        None => unlinked_signature(target, name, root_key, opts, resolver),
+    }
 }
 
 /// The parameters and the result of the `gen fn` `name` that module `m`
@@ -7435,6 +7486,9 @@ impl NsResolver<'_> {
         theorems_mut(p, self.theorems, self);
         self.types = types;
         for f in &mut p.functions {
+            for a in &mut f.annotations {
+                body_expr_mut(&mut a.expr, &HashSet::new(), self);
+            }
             let mut locals: HashSet<String> =
                 f.params.iter().map(|pm| pm.name.to_string()).collect();
             self.walk_type_positions_fn(f, &locals.clone());
@@ -7814,6 +7868,12 @@ fn link(
             .is_some_and(|k| k.ends_with(logic_file))
     };
     let queue = |k: &str| runtime_module(k, opts).is_some_and(|rt| rt.spec == TASK_SPEC);
+    // Only an annotation asks who reflects.
+    let annotated = modules.iter().any(|m| annotated(&m.program));
+    let reflectors = (modules.iter())
+        .filter(|m| annotated && m.reflects())
+        .map(|m| Name::from(m.key.as_str()))
+        .collect();
     let run_queue = (modules.iter())
         .find(|m| m.key != root_key && queue(&m.key))
         .map(|m| Name::from(m.key.as_str()));
@@ -8416,6 +8476,9 @@ fn link(
             for n in type_names(&f.ret) {
                 check_name(&n, f.line, "type", &mut errors);
             }
+            for a in &f.annotations {
+                check_name(a.name(), a.line, "annotation", &mut errors);
+            }
             for bounds in f.type_bounds.values() {
                 for b in bounds {
                     check_name(&b.protocol, f.line, "protocol", &mut errors);
@@ -8544,6 +8607,7 @@ fn link(
         return Err(from_nats.into_iter().map(|(_, d)| d).collect());
     }
     program.run_queue = run_queue;
+    program.reflectors = reflectors;
     islands.extend(opts.std_root.as_deref().map(crate::gen::regex_island));
     program.islands = islands.into();
     // Which modules can see a declaration of a surface builtin. The
@@ -10410,6 +10474,9 @@ fn rewrite_function(f: &mut Function, rn: &mut Renamer) {
     let clauses = (f.params.iter_mut()).filter_map(|p| p.clause.as_mut());
     for c in clauses.chain(f.ret_clause.as_mut()) {
         body_expr_mut(c, &HashSet::new(), &mut ClauseCalls(rn.map));
+    }
+    for a in &mut f.annotations {
+        body_expr_mut(&mut a.expr, &HashSet::new(), rn);
     }
     let mut locals: HashSet<String> = (f.params.iter())
         .filter(|p| rn.shadows(&p.name))

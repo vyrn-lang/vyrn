@@ -1,0 +1,17 @@
+import { Query, Route } from "./route_gen"
+
+/// Lists the users whose name holds `text`.
+@Route { path: "/users", method: "GET" }
+export fn findUsers(@Query { name: "q" } text: String, @Query { name: "max" } limit: Int64) -> Array<String> {
+    return []
+}
+
+@Route { path: "/users", method: "POST" }
+export mut fn addUser(name: String) -> Int64 {
+    return name.length
+}
+
+/// No route: the table leaves it out.
+export fn helper() -> Int64 {
+    return 1
+}

@@ -1347,12 +1347,23 @@ fn check_accum_inner(
             out.extend(s);
         }
         for a in t.annotations.iter().filter(|a| a.generator.is_none()) {
-            if let Err(s) = checker.unit(|| checker.check_annotation(t, a)) {
+            if let Err(s) = checker
+                .unit(|| checker.check_annotation(Annotated::Type(t), a, &program.reflectors))
+            {
                 out.extend(s.map(|d| d.in_file(t.module.clone())));
             }
         }
     }
     checker.reader.set(None);
+    for f in &program.functions {
+        for a in &f.annotations {
+            if let Err(s) =
+                checker.unit(|| checker.check_annotation(Annotated::Fn(f), a, &program.reflectors))
+            {
+                out.extend(s.map(|d| d.in_file(f.module.clone())));
+            }
+        }
+    }
 
     // 3b. Validate each contract decl: member types exist, defaults match.
     for c in &program.contracts {
@@ -2399,6 +2410,36 @@ impl Decls for Checker<'_> {
                 let tos = r.coercions.entry(from.into_owned()).or_default();
                 tos.insert(to.into_owned());
             }
+        }
+    }
+}
+
+/// The declaration an annotation sits on, or on a member of.
+#[derive(Clone, Copy)]
+enum Annotated<'a> {
+    Type(&'a TypeDecl),
+    Fn(&'a Function),
+}
+
+impl<'a> Annotated<'a> {
+    fn name(self) -> &'a str {
+        match self {
+            Annotated::Type(t) => &t.name,
+            Annotated::Fn(f) => &f.name,
+        }
+    }
+
+    fn module(self) -> &'a Option<Name> {
+        match self {
+            Annotated::Type(t) => &t.module,
+            Annotated::Fn(f) => &f.module,
+        }
+    }
+
+    fn exported(self) -> bool {
+        match self {
+            Annotated::Type(t) => t.exported,
+            Annotated::Fn(f) => f.exported,
         }
     }
 }
@@ -3889,13 +3930,19 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
-    /// Checks annotation `a` on `t`: it sits on a member `t` declares, and it
+    /// Checks annotation `a` on `on`: it sits on a member `on` declares, and it
     /// is a literal of constants of an imported record type whose fields are
-    /// `Int64`, `String` or `Bool`.
-    fn check_annotation(&self, t: &TypeDecl, a: &Annotation) -> Result<(), Diagnostic> {
+    /// `Int64`, `String` or `Bool`, which one of `reflectors` or a generator
+    /// annotation beside it reads.
+    fn check_annotation(
+        &self,
+        on: Annotated,
+        a: &Annotation,
+        reflectors: &std::collections::BTreeSet<Name>,
+    ) -> Result<(), Diagnostic> {
         let refuse = |rule: Rule| Err(cerr!(a.line; rule).at(a.col, a.col));
         let name = DeclName(a.name());
-        if let Some(member) = &a.member {
+        if let (Annotated::Type(t), Some(member)) = (on, &a.member) {
             let field = crate::types::record_fields(&t.base, self)
                 .is_some_and(|fs| fs.iter().any(|f| &f.name == member));
             let variant = crate::types::declared_variants(t)
@@ -3912,7 +3959,7 @@ impl<'a> Checker<'a> {
         let Some((d, Type::Record(fields))) = self.decl(name.0).map(|d| (d, &d.base)) else {
             return refuse(rule!(AnnotationKind, name));
         };
-        if d.module == t.module || d.line == 0 {
+        if d.module == *on.module() || d.line == 0 {
             return refuse(rule!(AnnotationLocal, name));
         }
         if let Some(f) =
@@ -3943,16 +3990,22 @@ impl<'a> Checker<'a> {
             }
             _ => return refuse(rule!(AnnotationArgs, name)),
         }
-        // A reader is a generator annotation of `t` whose `gen fn` the module
-        // declaring the record declares too.
-        let read = (t.annotations.iter()).any(|g| {
-            g.generator
-                .as_ref()
-                .is_some_and(|g| Some(g.module.as_str()) == d.module.as_deref())
-        });
-        match read {
-            true => Ok(()),
-            false => refuse(rule!(AnnotationUnread, name)),
+        // The module declaring the record reads it: by a generator annotation
+        // on the same type, or by a reflection of this module, which lists its
+        // exports.
+        let Some(home) = &d.module else {
+            return refuse(rule!(AnnotationUnread, name));
+        };
+        let beside = match on {
+            Annotated::Type(t) => (t.annotations.iter().filter_map(|g| g.generator.as_ref()))
+                .any(|g| *g.module == **home),
+            Annotated::Fn(_) => false,
+        };
+        let reflected = reflectors.contains(home);
+        match (beside || reflected && on.exported(), reflected) {
+            (true, _) => Ok(()),
+            (false, true) => refuse(rule!(AnnotationUnlisted, name, decl = DeclName(on.name()))),
+            (false, false) => refuse(rule!(AnnotationUnread, name)),
         }
     }
 

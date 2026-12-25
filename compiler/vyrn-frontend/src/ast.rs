@@ -618,6 +618,10 @@ pub struct Program {
     /// key, for the types this program declares: a module the program does
     /// not load still meets a clause's bound by them.
     pub proved_impls: std::collections::BTreeSet<(String, String)>,
+    /// The modules that export a `gen fn` and reflect a module, so a record
+    /// one declares may annotate what a reflection lists. The link names them
+    /// where the program holds an annotation.
+    pub reflectors: std::collections::BTreeSet<Name>,
     /// The session of the host that analyses this program. The loader stamps
     /// the load's; a parsed program has none.
     pub session: crate::session::SessionRef,
@@ -1145,11 +1149,11 @@ pub struct IntrinsicType {
 }
 
 /// `@name`, `@name(args)` or `@Name { field: value }` before a type
-/// declaration, a field of its outermost record or a variant. It never
-/// changes the declaration it sits on.
+/// declaration, a field of its outermost record, a variant, a function or a
+/// parameter of one. It never changes the declaration it sits on.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Annotation {
-    /// The field or variant it sits on; `None` for the declaration.
+    /// The field, variant or parameter it sits on; `None` for the declaration.
     pub member: Option<String>,
     /// What follows the `@`: a name ([`Expr::Var`], or [`Expr::Field`] through a
     /// namespace until the loader resolves it), a record literal
@@ -1788,6 +1792,9 @@ pub struct Function {
     /// The words of an `intrinsic fn`'s `effects` clause, as written; empty without one.
     /// [`crate::effects::declared`] reads them.
     pub effects: Vec<String>,
+    /// The annotations written on the function and on its parameters, in
+    /// source order. No judgment of the body reads them.
+    pub annotations: Vec<Annotation>,
     /// The cases of the `proof` block after the body; empty without one.
     pub proof: Vec<ProofCase>,
     /// The rules of a proposition declared by them, `type P(..) -> Prop =
@@ -1939,6 +1946,7 @@ impl Function {
             is_intrinsic: false,
             effects: Vec::new(),
             proof: Vec::new(),
+            annotations: Vec::new(),
             rules: None,
         }
     }
@@ -4333,6 +4341,9 @@ impl Numbering {
         }
         if let Body::Written(b) = &mut f.body {
             self.block(b);
+        }
+        for a in &mut f.annotations {
+            self.expr(&mut a.expr);
         }
     }
 

@@ -60,7 +60,7 @@ A file holds these top-level forms, in any order:
 
 ### Annotations
 
-An annotation is data a generator reads off a declaration. It is `@Name { field: value }` before a `type` declaration, a field of its outermost record or an enum variant, after the doc comment and before `export`. `@Name` alone is `@Name {}`.
+An annotation is data a generator reads off a declaration. It is `@Name { field: value }` before a `type` declaration, a field of its outermost record, an enum variant, a function or a parameter of a function, after the doc comment and before `export`. `@Name` alone is `@Name {}`.
 
 ```vyrn
 import { Opt } from "./flags"
@@ -73,10 +73,20 @@ export type Serve = {
 }
 ```
 
+```vyrn
+import { Query, Route } from "./routes"
+
+@Route { path: "/users", method: "GET" }
+export fn findUsers(@Query { name: "q" } text: String) -> Array<String> {
+    return []
+}
+```
+
 - `Name` is an imported record type whose fields are `Int64`, `String` or `Bool`, or `ns.Name` through a namespace import. Every field of the literal is a constant.
 - An annotation never changes the declaration it sits on, and no judgment of the program reads it.
-- Reflection carries it: `TypeInfo.annotations` lists each one as an `AnnotationInfo`, with its declaration's written name and the import specifier of that declaration's module, the member it sits on (`""` for the declaration), its fields as `Value`s and the `Origin` of its `@`.
-- An annotation on a function, a parameter, a protocol, an impl, a statement or a field of an anonymous record is refused.
+- Reflection carries it: `TypeInfo.annotations` and `FnInfo.annotations` list each one as an `AnnotationInfo`, with its declaration's written name and the import specifier of that declaration's module, the field, variant or parameter it sits on (`""` for the declaration), its fields as `Value`s and the `Origin` of its `@`.
+- It needs a reader, because a mark nothing reads does nothing. The module that declares `Name` reads it in one of two ways: a generator annotation of that module sits on the same type, or the module exports a `gen fn` and reflects a module with `moduleInterface` or `moduleCode`. A reflection lists a module's exports, so the second way reads no annotation on a private declaration. Any other annotation is refused.
+- An annotation on a protocol, an impl, a method, a theorem, a statement or a field of an anonymous record is refused.
 
 An annotation whose name is an imported `gen fn g(t: TypeCode, iface: ModuleInterface, ..)` is a generator. It sits on a `type` declaration, takes constants for the parameters after the second, and runs once while its module loads:
 
@@ -96,7 +106,7 @@ fn main() -> Int64 {
 - `t` is the declaration as written, its annotations included, and `iface.types` holds every type its shape names, transitively, as the module and its imports declare them. A generator reads its own module as written and each imported module whole.
 - What it writes joins the declaration's module: that module's code and its importers see the names as the module's own, and the output sees the module's names and its imports. Everything it writes takes the declaration's visibility, so `@describe export type Point` exports `describePoint`.
 - The output writes no `export`, no annotation and no name its module or another annotation of it declares; each is refused at the annotation. So a module generates in one round, after its imports.
-- A generator reads data annotations through `t.info.annotations`, by name and module. A data annotation needs a reader: a generator annotation on the same declaration whose `gen fn` the data type's module declares. Without one it is refused, because nothing would read it.
+- A generator reads data annotations through `t.info.annotations`, by name and module.
 
 ## Bindings
 

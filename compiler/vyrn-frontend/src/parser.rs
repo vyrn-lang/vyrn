@@ -798,6 +798,7 @@ fn build(
         param_orders: Default::default(),
         proved: Default::default(),
         proved_impls: Default::default(),
+        reflectors: Default::default(),
         given: Default::default(),
         session: Default::default(),
         lazy: None,
@@ -1283,6 +1284,8 @@ impl<'a> Build<'a> {
                 f.exported = exported;
                 f.export_to = export_to;
                 f.is_mut = is_mut;
+                annotations.append(&mut f.annotations);
+                f.annotations = annotations;
                 program.functions.push(f);
             }
             Tok::Import => program.imports.push(self.import_decl()),
@@ -2052,6 +2055,7 @@ impl<'a> Build<'a> {
                 is_intrinsic: intrinsic,
                 effects: Vec::new(),
                 proof: Vec::new(),
+                annotations: Vec::new(),
                 rules: None,
             },
             result_cap,
@@ -2706,8 +2710,13 @@ impl<'a> Build<'a> {
             }
         }
         self.list_to(&Tok::RParen, |b| {
+            let anns = b.annotations();
             let (line, col) = b.binder_pos();
             let name = b.name();
+            b.member_anns.extend(anns.into_iter().map(|a| Annotation {
+                member: Some(name.to_string()),
+                ..a
+            }));
             b.eat(&Tok::Colon);
             let capability = b.capability();
             let ty = b.type_();
@@ -2781,6 +2790,7 @@ impl<'a> Build<'a> {
         let (type_params, type_bounds) = self.type_param_binder(false);
         let mark = self.scope(&type_params);
         let params = self.params(owner.map(|(ty, _)| ty));
+        let annotations = std::mem::take(&mut self.member_anns);
         // No `-> Type` means Unit.
         let ret = match self.eat(&Tok::Arrow) {
             true => self.type_(),
@@ -2814,6 +2824,7 @@ impl<'a> Build<'a> {
             is_intrinsic: false,
             effects: Vec::new(),
             proof,
+            annotations,
             rules: None,
         }
     }
@@ -2886,6 +2897,7 @@ impl<'a> Build<'a> {
             ret_clause: None,
             clause_bounds: Bounds::default(),
             body: Body::Written(Block { id: Id::NEW, stmts }),
+            annotations: Vec::new(),
             line,
             col,
             is_extern: false,
@@ -3022,6 +3034,7 @@ impl<'a> Build<'a> {
             is_intrinsic: false,
             effects: Vec::new(),
             proof: Vec::new(),
+            annotations: Vec::new(),
             rules: None,
         }
     }

@@ -1,0 +1,1 @@
+a_generator_annotation_does_not_sit_on_a_function.vyrn:3:1: `@reads` runs a generator, so it sits on a `type` declaration alone

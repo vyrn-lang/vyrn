@@ -184,16 +184,18 @@ pub fn module_lit(
         .collect();
 
     let decls = reflected_types(program);
+    let annotations = |module: &Option<Name>, anns: &[Annotation]| {
+        let lit = |a: &Annotation| {
+            let name = program.spellings.decls.get(a.name());
+            let name = name.map_or(a.name(), |(written, _)| written);
+            annotation_lit(module, a, types.get(a.name()), name, specifiers, origins)
+        };
+        anns.iter().map(lit).collect::<Vec<_>>()
+    };
     let type_info = |t: &TypeDecl| {
         let spec = specifiers.get(&t.module).map(|s| s.as_str()).unwrap_or("");
         let shape = shape_nodes(t, &types);
-        let anns = (t.annotations.iter())
-            .map(|a| {
-                let name = program.spellings.decls.get(a.name());
-                let name = name.map_or(a.name(), |(written, _)| written);
-                annotation_lit(t, a, types.get(a.name()), name, specifiers, origins)
-            })
-            .collect();
+        let anns = annotations(&t.module, &t.annotations);
         (type_info_lit(t, spec, &shape, anns, &types, origins), shape)
     };
     let iface = |fns: Vec<Expr>, tys: Vec<Expr>| {
@@ -202,7 +204,10 @@ pub fn module_lit(
             vec![("functions", array_lit(fns)), ("types", array_lit(tys))],
         )
     };
-    let fn_info = |f: &Function, ps: Vec<Expr>| fn_info_lit(f, ps, &types, origins);
+    let fn_info = |f: &Function, ps: Vec<Expr>| {
+        let anns = annotations(&f.module, &f.annotations);
+        fn_info_lit(f, ps, anns, &types, origins)
+    };
     match kind {
         Reflect::Interface => iface(
             roots
@@ -276,6 +281,8 @@ pub enum Reflect {
 }
 
 impl Reflect {
+    pub const ALL: [Reflect; 2] = [Reflect::Interface, Reflect::Code];
+
     /// The builtin's name, as its diagnostics spell it.
     pub fn builtin(self) -> &'static str {
         match self {
@@ -358,10 +365,12 @@ fn param_info_lit(p: &Param, types: &HashMap<String, TypeDecl>) -> Expr {
     )
 }
 
-/// `params` are the function's `ParamInfo` literals, in order.
+/// `params` are the function's `ParamInfo` literals and `annotations` its
+/// `AnnotationInfo` literals, in order.
 fn fn_info_lit(
     f: &Function,
     params: Vec<Expr>,
+    annotations: Vec<Expr>,
     types: &HashMap<String, TypeDecl>,
     origins: &Origins,
 ) -> Expr {
@@ -384,6 +393,7 @@ fn fn_info_lit(
             ),
             ("mutates", Expr::Bool(f.is_mut, Id::NEW)),
             ("origin", origins.lit(&f.module, &f.name, f.line)),
+            ("annotations", array_lit(annotations)),
         ],
     )
 }
@@ -428,12 +438,12 @@ fn type_info_lit(
     )
 }
 
-/// Builds the `AnnotationInfo` literal for annotation `a` on `t`, which
+/// Builds the `AnnotationInfo` literal for annotation `a` in `module`, which
 /// `name` spells: the specifier of the module declaring its record type
 /// `decl` or its `gen fn`, as `TypeInfo.module` spells one, and each field or
 /// argument that is a constant, an argument named by its parameter.
 fn annotation_lit(
-    t: &TypeDecl,
+    module: &Option<Name>,
     a: &Annotation,
     decl: Option<&TypeDecl>,
     name: &str,
@@ -444,7 +454,7 @@ fn annotation_lit(
         Some(g) => Some(Some(g.module.as_str().into())),
         None => decl.map(|d| d.module.clone()),
     };
-    let module = home.and_then(|m| specifiers.get(&m)).cloned();
+    let home = home.and_then(|m| specifiers.get(&m)).cloned();
     let written: Vec<(&str, &Expr)> = match (&a.expr, &a.generator) {
         (Expr::StructLit { fields, .. }, _) => {
             fields.iter().map(|(f, e)| (f.as_str(), e)).collect()
@@ -471,10 +481,10 @@ fn annotation_lit(
         "AnnotationInfo",
         vec![
             ("name", Expr::str(name)),
-            ("module", Expr::str(module.unwrap_or_default())),
+            ("module", Expr::str(home.unwrap_or_default())),
             ("member", Expr::str(a.member.clone().unwrap_or_default())),
             ("fields", array_lit(fields.collect())),
-            ("origin", origins.at(&t.module, name, a.line, a.col)),
+            ("origin", origins.at(module, name, a.line, a.col)),
         ],
     )
 }
@@ -496,7 +506,7 @@ pub fn annotated_lit(
             .map(|a| {
                 let decl = types.get(a.name());
                 let name = decl.map_or(a.name(), |d| d.name.as_str());
-                annotation_lit(d, a, decl, name, specifiers, origins)
+                annotation_lit(&d.module, a, decl, name, specifiers, origins)
             })
             .collect();
         (type_info_lit(d, spec, &shape, anns, types, origins), shape)

@@ -101,7 +101,10 @@ type FnInfo = {
     mutates: Bool,
     // Where the procedure was declared: a generated stub knows which
     // declaration it stands for, and can say so.
-    origin: Origin
+    origin: Origin,
+    // The annotations on the function and its parameters, in source order: a
+    // record only generation reads. `member` names the parameter, or is `""`.
+    annotations: Array<AnnotationInfo>
 }
 
 type TypeInfo = {
