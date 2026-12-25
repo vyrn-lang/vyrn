@@ -1,0 +1,17 @@
+protocol Source {
+    type Item
+    fn next(self) -> Item
+}
+
+type Counter = { n: Int64 }
+
+impl Source for Counter {
+    type Item = String
+    fn next(self) -> Int64 {
+        return self.n
+    }
+}
+
+fn main() -> Int64 {
+    return 0
+}
