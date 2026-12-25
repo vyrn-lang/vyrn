@@ -2705,6 +2705,9 @@ std/fs.vyrn	createDir	yes	no, its effect set is alloc, fs-write
 std/fs.vyrn	createUnder	yes	no, its effect set is alloc, fs-write
 std/fs.vyrn	fileInfo	no, it keeps an index check	no, its effect set is alloc, fs-info
 std/fs.vyrn	exists	no, it calls `fileInfo`, which is not trap-free	no, its effect set is alloc, fs-info
+std/gpu.vyrn	Gpu.open	yes	no, its effect set is alloc
+std/gpu.vyrn	FloatGpu.open	yes	no, its effect set is alloc
+std/gpu.vyrn	sized	no, it calls `panic`	no, its effect set is module-state, trap
 std/grammar.editor.vyrn	grammarLines	no, it calls `String.lines`, which is not trap-free	no, its effect set is alloc, fs-read, trap
 std/grammar.editor.vyrn	grammarItem	yes	no, its effect set is alloc
 std/grammar.editor.vyrn	vyrnCheckGrammar	yes	no, its effect set is gen-only
@@ -3270,6 +3273,7 @@ std/jsonread.vyrn	parseJson	no, it calls `parseValue`, which is not trap-free	no
 std/jsonread.vyrn	parseOr	no, it calls `parseJson`, which is not trap-free	no, its effect set is alloc
 std/jsonread.vyrn	parseErr	no, it calls `parseJson`, which is not trap-free	no, its effect set is alloc
 std/jsonread.vyrn	nest	yes	no, its effect set is alloc
+std/kernels.vyrn	Cpu.threads	yes	no, the value of line 19 is Cpu, not an integer, Float32, Bool or a read array of one
 std/live.vyrn	sse	no, it calls `httpEvents`, which is not trap-free	no, its effect set is alloc, module-state, trap
 std/live.vyrn	ws	no, it calls `httpSocket`, which is not trap-free	no, its effect set is alloc, module-state, trap
 std/math.vyrn	min	yes	yes, emulated Int64

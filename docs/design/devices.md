@@ -43,9 +43,9 @@ zeros and to round to nearest even, and only such a GPU runs a kernel of it.
 `--native-float` gives that up for a build. A GPU may run integers exactly and
 not `Float32`, so there are two to open: `FloatGpu.open()` is `None` where the
 driver does not promise it, and a `Float32` kernel on a `Gpu` is refused by
-`vyrn check` (proposed, open to Max). A reduction has a fixed order, or a
-reduction of floats is refused until it has one. Precision is the element's
-type, `Tensor<Float16>`, and nothing converts down unasked.
+`vyrn check`. A reduction has a fixed order, or a reduction of floats is refused
+until it has one. Precision is the element's type, `Tensor<Float16>`, and
+nothing converts down unasked.
 
 ## What the language has, and lacks
 
