@@ -167,11 +167,14 @@ With `--target wasm` (or `wasm32-wasi`), writes the module (default
 Without it, writes a native executable (default `<stem>`, `<stem>.exe` on
 Windows). The route is the same module through `wasm2c`, compiled by clang
 with the C WASI host (`compiler/vyrn-codegen/src/wasi_host.c`) and wabt's
-`wasm-rt`. The intermediate files stay beside the output for inspection:
-`<out>.wasm`, `<out>.w2c.c`, `<out>.w2c.h`, `<out>.host.c`. Only
-`<out>.w2c.c` compiles on a repeat build: the precompiled header and the
-runtime and host objects come from `~/.vyrn/cache/native`, which the first
-build of a toolchain fills (about as slow as a build was before the cache).
+`wasm-rt`. The module stays beside the output as `<out>.wasm`.
+
+A repeat build compiles only what changed. The precompiled header, the
+runtime objects and each program's objects come from `~/.vyrn/cache/native`.
+A module built before only links. A module of 128 KiB or more compiles in
+parts, in parallel, and an edit compiles only the parts whose C it changes. A
+longer string or an added function moves addresses and function numbers, so
+it changes most parts.
 
 Every native build passes `-O2 -ffp-contract=off`: contraction into FMA would
 change float bits. On macOS it also passes `-mmacosx-version-min` with
@@ -547,7 +550,9 @@ pin.
 - `~/.vyrn/cache/native/<key>/`: the precompiled header and the objects of the
   native route that no program changes, for one clang, wasm2c, simde and flag
   set. A program that sends requests adds rustls-ffi's static library, its
-  header, and the objects of the client and of its roots. Safe to delete; the next `vyrn build` refills it.
+  header, and the objects of the client and of its roots. The programs' objects
+  keep to 256 MB, least recently used first, and a directory no build uses for
+  seven days is removed. Safe to delete; the next `vyrn build` refills it.
 - `~/.vyrn/tools/<sha>/`: downloaded toolchain archives.
 
 Commands:

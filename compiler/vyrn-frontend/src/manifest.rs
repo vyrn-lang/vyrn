@@ -871,15 +871,21 @@ pub fn gen_build_dir() -> &'static Path {
     static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     DIR.get_or_init(|| {
         let root = gen_cache_dir();
-        let id = crate::gen::compiler_identity();
-        let dir = build_dir(&root, &id);
-        if age(&dir.join(BUILD_MARK)).is_none_or(|a| a > DAY) {
-            let _ = std::fs::create_dir_all(&dir);
-            let _ = std::fs::write(dir.join(BUILD_MARK), id);
-            prune_builds(&root, &dir);
-        }
-        dir
+        marked_dir(&root, &crate::gen::compiler_identity())
     })
+}
+
+/// The directory of `id` under the cache `root`, stamped and its stale
+/// siblings removed as [`gen_build_dir`] says. The native cache keeps one per
+/// toolchain, the generator cache one per build.
+pub fn marked_dir(root: &Path, id: &str) -> PathBuf {
+    let dir = build_dir(root, id);
+    if age(&dir.join(BUILD_MARK)).is_none_or(|a| a > DAY) {
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::fs::write(dir.join(BUILD_MARK), id);
+        prune_builds(root, &dir);
+    }
+    dir
 }
 
 /// The directory under the generator cache `root` of the build `id` names.
