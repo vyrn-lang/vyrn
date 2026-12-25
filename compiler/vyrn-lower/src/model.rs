@@ -2111,8 +2111,93 @@ pub fn removed(
     contract: Option<Contract>,
 ) -> Result<Vec<Stmt>, Unfit> {
     let contract = contract.map(|c| Contract { oblige: false, ..c });
+    let whole = contract.is_some();
     let ss = model_of(body, slots, &std::cell::Cell::new(true), mode, contract)?;
+    let ss = match whole && body.post.is_empty() && body.implied.is_empty() {
+        true => ended(ss, true),
+        false => ss,
+    };
     Ok(sliced(ss, slots.test, true))
+}
+
+/// `ss`, of a body whose result nothing asks about, with a bare return for
+/// the rows past its last goal, where every run of them returns (`last` where
+/// falling off the end does too): no goal is on their paths.
+fn ended(mut ss: Vec<Stmt>, last: bool) -> Vec<Stmt> {
+    let at = (ss.iter())
+        .rposition(|s| asks(std::slice::from_ref(s)))
+        .map_or(0, |i| i + 1);
+    if at < ss.len() && (returns(&ss[at..]) || last && !jumps(&ss[at..])) {
+        ss.truncate(at);
+        ss.push(Stmt::Ret(Ex::Lit(0)));
+    }
+    let inner = |s| match s {
+        Stmt::Ite(c, a, b) => Stmt::Ite(c, ended(a, false), ended(b, false)),
+        Stmt::Block(b) => Stmt::Block(ended(b, false)),
+        Stmt::Loop {
+            inv,
+            quants,
+            body,
+            line,
+            heads,
+            elems,
+        } => Stmt::Loop {
+            inv,
+            quants,
+            body: ended(body, false),
+            line,
+            heads,
+            elems,
+        },
+        s => s,
+    };
+    ss.into_iter().map(inner).collect()
+}
+
+/// Whether every run of `ss` that ends returns.
+fn returns(ss: &[Stmt]) -> bool {
+    let last = |s: &Stmt| match s {
+        Stmt::Ret(_) => true,
+        Stmt::Block(b) => returns(b),
+        Stmt::Ite(_, a, b) => returns(a) && returns(b),
+        _ => false,
+    };
+    !jumps(ss) && ss.iter().any(last)
+}
+
+/// Whether `ss` may leave a loop or a block around it by a jump.
+fn jumps(ss: &[Stmt]) -> bool {
+    ss.iter().any(|s| match s {
+        Stmt::Brk | Stmt::Cont => true,
+        Stmt::Ite(_, a, b) => jumps(a) || jumps(b),
+        Stmt::Block(b) => jumps(b),
+        _ => false,
+    })
+}
+
+/// Whether a row of `ss` has a goal: a check that states something, a loop's
+/// clause, or an operation that must fit.
+fn asks(ss: &[Stmt]) -> bool {
+    fn fits(e: &Ex) -> bool {
+        match e {
+            Ex::Fit(_, _, e) => !matches!(**e, Ex::Call(..)),
+            Ex::Get(_, e) | Ex::Div(e, _) => fits(e),
+            Ex::Rel(_, a, b) => fits(a) || fits(b),
+            Ex::Op(_, es) => es.iter().any(fits),
+            Ex::Var(_) | Ex::Lit(_) | Ex::Len(_) | Ex::Call(..) => false,
+        }
+    }
+    ss.iter().any(|s| match s {
+        Stmt::Check(ps, ..) => !ps.is_empty(),
+        Stmt::Loop {
+            inv, quants, body, ..
+        } => !quants.is_empty() || !inv.iter().all(Poly::of_a_length) || asks(body),
+        Stmt::Ite(e, a, b) => fits(e) || asks(a) || asks(b),
+        Stmt::Block(b) => asks(b),
+        Stmt::Set(_, e) | Stmt::Push(_, e) | Stmt::Ret(e) => fits(e),
+        Stmt::Store(_, i, v) => fits(i) || fits(v),
+        _ => false,
+    })
 }
 
 /// The model of `body` whose goals are those of `shows` it must show, under
@@ -7495,5 +7580,33 @@ mod tests {
         assert!(
             matches!(&b[..], [Stmt::Set(t, _), Stmt::Ite(Ex::Var(u), ..)] if *t == test && *u == test)
         );
+    }
+
+    /// Rows past the last goal go only where every run of them returns: one
+    /// that may leave the loop around it still runs what follows that loop.
+    #[test]
+    fn rows_past_every_goal_end_in_a_bare_return() {
+        let ret = |x| Stmt::Ret(Ex::Var(x));
+        let set = |x| Stmt::Set(x, Ex::Lit(1));
+        let done = || Stmt::Ret(Ex::Lit(0));
+        let ite = |a, b| Stmt::Ite(Ex::Var(1), a, b);
+        let check = || {
+            let at = Poly::var(2, 1);
+            Stmt::Check(vec![at], Raises::Where, None)
+        };
+
+        let early = vec![ite(vec![set(3), ret(3)], vec![]), check(), set(4)];
+        let cut = vec![ite(vec![done()], vec![]), check(), done()];
+        assert_eq!(ended(early, true), cut);
+
+        let both = vec![check(), ite(vec![ret(3)], vec![set(3), ret(4)])];
+        assert_eq!(ended(both, false), vec![check(), done()]);
+
+        let jump = vec![ite(vec![set(3), Stmt::Brk], vec![]), ret(3)];
+        assert_eq!(ended(jump.clone(), false)[0], jump[0]);
+
+        let falls = vec![ite(vec![set(3)], vec![ret(3)])];
+        let kept = vec![ite(vec![set(3)], vec![done()])];
+        assert_eq!(ended(falls, false), kept);
     }
 }
