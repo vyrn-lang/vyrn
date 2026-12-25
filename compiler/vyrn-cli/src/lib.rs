@@ -6,3 +6,4 @@ pub mod fetch;
 pub mod sockets;
 pub mod wasmrun;
 pub mod wire;
+pub mod workers;

@@ -176,6 +176,22 @@ impl std::fmt::Display for Effects {
     }
 }
 
+/// The word an `effects` clause spells for no effect at all.
+const PURE_WORD: &str = "pure";
+
+/// The set an `effects` clause's `words` name. A word that names no effect is the
+/// link's refusal ([`unknown_word`]) and adds nothing here.
+pub fn clause(words: &[String]) -> Effects {
+    (words.iter())
+        .filter_map(|w| Effect::of_word(w))
+        .fold(Effects::PURE, |s, e| s.join(e.set()))
+}
+
+/// The first of an `effects` clause's `words` that names no effect.
+pub fn unknown_word(words: &[String]) -> Option<&String> {
+    (words.iter()).find(|w| *w != PURE_WORD && Effect::of_word(w).is_none())
+}
+
 /// The atoms that are no builtin: `(callee name, effect)`. Every builtin's
 /// atom is its row's [`crate::prelude::Builtin::effect`]; [`atoms`] is the
 /// table's second column. A callee that is neither an atom nor a user function
@@ -198,17 +214,12 @@ pub fn atoms() -> impl Iterator<Item = (&'static str, Effect)> {
 
 /// Returns the effects a call to the bodyless declaration `f` has: an
 /// intrinsic's `effects` clause, or `extern` for a host import. `None` for a
-/// function with a body. A word that names no effect is the link's refusal
-/// and adds nothing here.
+/// function with a body.
 pub fn declared(f: &crate::ast::Function) -> Option<Effects> {
     if f.is_extern {
         return Some(Effect::Extern.set());
     }
-    f.is_intrinsic.then(|| {
-        (f.effects.iter())
-            .filter_map(|w| Effect::of_word(w))
-            .fold(Effects::PURE, |s, e| s.join(e.set()))
-    })
+    f.is_intrinsic.then(|| clause(&f.effects))
 }
 
 /// Returns the effect of the atom `name`.
@@ -308,6 +319,32 @@ pub struct Walked {
     /// The frames of the lambdas it builds, as offsets forward in
     /// `Body::frames` order.
     pub lambdas: Vec<usize>,
+    /// The functions it gives parameters with an `effects` clause.
+    pub bounds: Vec<Bound>,
+}
+
+/// One function given to a parameter whose `effects` clause bounds it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Bound {
+    pub callee: crate::ast::Name,
+    pub param: crate::ast::Name,
+    pub line: usize,
+    /// The most the parameter lets the function do.
+    pub most: Effects,
+    pub given: Given,
+}
+
+/// The function a [`Bound`] holds.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Given {
+    /// A declared function, by name.
+    Fn(crate::ast::Name),
+    /// A lambda of the frame, by its own frame's name.
+    Lambda(crate::ast::Name),
+    /// A value of this function type.
+    Value(crate::ast::Type),
+    /// The frame's own parameter with an `effects` clause, which bounds it.
+    Within(Effects),
 }
 
 /// One call a frame makes.
@@ -317,6 +354,8 @@ pub struct Call {
     /// The type of the function value the call runs through; `None` for a
     /// call by name.
     pub through: Option<crate::ast::Type>,
+    /// The bound on a value that an `effects` clause states.
+    pub most: Option<Effects>,
     pub line: usize,
     /// Whether the call binds an owned result, which is the frame's own
     /// allocation when the callee is no user body.

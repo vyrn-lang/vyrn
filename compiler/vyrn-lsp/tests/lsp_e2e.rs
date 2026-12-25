@@ -6873,6 +6873,16 @@ fn diagnostics_carry_the_version_of_the_text_they_describe() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A diagnostic's code is the name of the rule that states it.
+#[test]
+fn a_diagnostics_code_is_its_rule() {
+    let mut client = spawn_client();
+    let src = "fn main() -> Int64 { return x }\n";
+    did_open(&mut client, "file:///coded.vyrn", "vyrn", src);
+    let d = read_diags_for(&mut client, "coded.vyrn");
+    assert_eq!(d["params"]["diagnostics"][0]["code"], "UnknownVariable");
+}
+
 // Class intelligence from every source: the component's own block, a sheet a
 // layout links, a manifest glob, and the theme's alphabet.
 const CLS_APP: &str = "import { components } from \"std/vyx\"\n\
@@ -8077,6 +8087,23 @@ fn a_case_arm_shows_its_goal() {
     assert_eq!(g["before"][0]["target"], "oddSum(Zero) == Zero * Zero");
     let hover = hover_value(&mut client, uri, line, ch).expect("a hover on the arm");
     assert!(hover.contains("|- "), "{hover}");
+}
+
+/// The hover of the word that opens a tactic says what the tactic does, then its goal;
+/// the rest of the tactic shows the goal alone.
+#[test]
+fn a_tactics_word_says_what_it_does() {
+    let mut client = spawn_client();
+    let uri = "file:///goals/word.vyrn";
+    did_open(&mut client, uri, "vyrn", ODD_SUM);
+    let _ = read_diags_for(&mut client, "word");
+    let says = vyrn_frontend::tactics::row("simp").unwrap().says;
+    let (line, ch) = pos_after(ODD_SUM, "Zero => si");
+    let hover = hover_value(&mut client, uri, line, ch).expect("a hover on the word");
+    assert!(hover.contains(says) && hover.contains("|- "), "{hover}");
+    let (line, ch) = pos_after(ODD_SUM, "Zero => simp(");
+    let hover = hover_value(&mut client, uri, line, ch).expect("a hover on the lemma");
+    assert!(!hover.contains(says), "{hover}");
 }
 
 /// Off every tactic there are no goals.
