@@ -1,18 +1,18 @@
 command	lines	sentences
 why	1056	15
-serve, dev	705	6
 bench	500	11
-dev	408	15
+dev	449	16
 (dispatch)	387	4
-build	355	20
+build	363	20
 doc	299	9
+serve, dev	256	6
 routes	226	1
 run	208	2
 deps	198	3
 update	194	5
 fmt	187	5
 fix	143	1
-build, bench	138	0
+build, bench	140	0
 test, bench	128	2
 (global)	94	2
 test	76	0
@@ -20,6 +20,7 @@ vendor	64	6
 add	62	3
 new	54	5
 emit-wat, emit-lean, emit-lowered	48	3
+run, build	37	0
 emit-gen	33	3
 laws	33	2
 serve	15	2
