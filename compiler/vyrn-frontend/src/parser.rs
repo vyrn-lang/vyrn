@@ -4466,8 +4466,20 @@ impl<'a> Build<'a> {
     }
 
     fn pat_atom(&mut self) -> Written {
-        let at = Id::started(self.binder_pos());
+        let (line, col) = self.binder_pos();
+        let at = Id::started((line, col));
+        if let Some(l) = self.literal() {
+            return Written::Nested(Pat::Literal(l, at));
+        }
         let mut name = self.ident();
+        if name == "_" {
+            return Written::Nested(Pat::Bind(Binder {
+                name,
+                line,
+                col,
+                id: at,
+            }));
+        }
         while self.eat(&Tok::Dot) {
             name = format!("{name}.{}", self.ident());
         }

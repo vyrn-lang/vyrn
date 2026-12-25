@@ -1,0 +1,11 @@
+type Named = { name: String }
+type Dot = {}
+type Shape = Named | Dot
+
+fn keep(n: Named) -> Shape {
+    return n
+}
+
+fn main() -> Int64 {
+    return 0
+}

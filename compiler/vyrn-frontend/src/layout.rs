@@ -452,6 +452,12 @@ pub enum Rung {
     /// A borrowed record read as a differently shaped record: its fields copied,
     /// owning nothing. An owned wider record is rebuilt by the core (`vyrn_lower::core::Builder::fit`).
     Rebuild,
+    /// A borrowed record read as a case of a union of records: the tag, then
+    /// its fields, owning nothing. An owned record is moved by the core
+    /// (`vyrn_lower::core::Builder::into_union`), as is an owned [`Rung::Retag`].
+    Case,
+    /// A borrowed sum read as one with more cases: its tag renumbered.
+    Retag,
     /// One sum at another shape of itself: the same variant names, a different
     /// slot count (`Validation<Unit>` and `Validation<Point>`, or a bare `None`
     /// built at the narrowest `Option`). The tag and the shared slots move; the
@@ -518,6 +524,24 @@ pub fn coerce_plan(from: &Type, to: &Type, types: &HashMap<String, TypeDecl>) ->
             return Rung::Inline
         }
         _ => {}
+    }
+    // Before the shapes, which say nothing of which case a tag names.
+    if crate::types::is_union(to, types) {
+        match (sum_variants(&rf), sum_variants(&rt)) {
+            (Some(a), Some(b)) if a != b => {
+                return match a.iter().all(|c| b.contains(c)) {
+                    true => Rung::Retag,
+                    false => Rung::Refuse,
+                }
+            }
+            (None, Some(b)) if matches!(*rf, Type::Record(_)) => {
+                return match crate::types::decl_name(from) {
+                    Some(n) if b.iter().any(|c| c == n) => Rung::Case,
+                    _ => Rung::Refuse,
+                }
+            }
+            _ => {}
+        }
     }
     if shape_of(from, types) == shape_of(to, types) {
         return Rung::Identity;

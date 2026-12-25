@@ -11,10 +11,9 @@ sysroot.
 A compute-only vyrn module imports exactly two preview1 functions — `fd_write`
 and `proc_exit`. A module using input (`args`/`readLine`/`readFile`/`writeFile`/
 `renameFile`) additionally pulls in `args_get`, `args_sizes_get`,
-`fd_read`, `fd_close`, `fd_prestat_get`, `path_open` and `path_rename`; a clock
+`fd_read`, `fd_close`, `fd_prestat_get`, `path_open` and the other `path_*` calls; a clock
 or random one adds `clock_time_get`, `random_get` and the `environ_*` pair
-(the injected fixed values). Thirteen are declared and the module keeps
-only the ones its own code reaches, so the count above is a fact about each
+(the injected fixed values). The module keeps only the ones its own code reaches, so the count above is a fact about each
 module rather than about the backend. The input syscalls get **graceful
 degradation**, not file access: a page has no argv and no filesystem, so
 `args()` returns an empty array and `readFile`/`writeFile` return their

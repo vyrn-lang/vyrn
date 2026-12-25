@@ -1,0 +1,1 @@
+a_logic_function_matches_true_and_false.vyrn:19:9: theorem `wrong` is not proved: the two sides differ, at the goal `|- flip(false) == false`

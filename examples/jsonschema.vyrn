@@ -10,6 +10,10 @@ type Username = String where value.byteLength >= 3 && value.byteLength <= 16
 
 type User = { handle: Username, age: Age, nick: Option<String> }
 
+type Pair<T> = { first: T, second: T }
+
+type Tree<T> = enum { Leaf, Node(T, Tree<T>) }
+
 fn main() -> Int64 {
     print(jsonSchema<Age>())
     print(jsonSchema<Port>())
@@ -17,5 +21,9 @@ fn main() -> Int64 {
     print(jsonSchema<Ratio>())
     print(jsonSchema<Username>())
     print(jsonSchema<User>())
+    // An instance is written at its arguments, and one that holds itself refers
+    // to itself.
+    print(jsonSchema<Pair<Int64>>())
+    print(jsonSchema<Tree<Int64>>())
     return 0
 }

@@ -69,6 +69,7 @@ mod parallel;
 mod parser_census;
 mod places;
 mod plan;
+mod profile;
 mod project;
 mod proved;
 mod provenance;

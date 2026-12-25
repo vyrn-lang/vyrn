@@ -81,6 +81,20 @@ pub fn check(program: &Program, traced: bool) -> (Vec<Diagnostic>, Vec<TacticGoa
     if program.theorems.is_empty() && ruled.is_empty() {
         return Default::default();
     }
+    // The logic reads a union of records as its sum, and a member's record as
+    // the case. A program that declares none is read as it is.
+    let written = |d: &ast::TypeDecl| matches!(d.base, ast::Type::Union(_));
+    let summed = (program.type_decls.iter().any(written)).then(|| {
+        let map = vyrn_frontend::types::decl_map(program);
+        let union = |d: &&ast::TypeDecl| vyrn_frontend::types::cases(&d.base, &map).is_some();
+        let mut summed = program.clone();
+        for d in summed.type_decls.iter_mut().filter(|d| union(&&**d)) {
+            d.base = vyrn_frontend::types::resolve(&d.base, &map);
+            d.is_enum = true;
+        }
+        summed
+    });
+    let program = summed.as_ref().unwrap_or(program);
     let _p = vyrn_frontend::prof::phase("theorems");
     let memo = traced
         .then(|| movecheck::Judgments::open(program))
@@ -2680,6 +2694,19 @@ impl<'a> Elab<'a> {
         Ok(ctors.iter().copied().zip(names).collect())
     }
 
+    /// The constructors of an inductive no Vyrn source declares, such as `Bool`,
+    /// each by the last part of its own name.
+    fn own_ctors(&self, ind: Name) -> Vec<(Name, String)> {
+        let Some(Kind::Inductive { ctors, .. }) = self.env.get(ind).map(|c| &c.kind) else {
+            return Vec::new();
+        };
+        let short = |c: &Name| {
+            let name = self.env.store.show_name(*c);
+            (*c, name.rsplit('.').next().unwrap_or(&name).to_string())
+        };
+        ctors.iter().map(short).collect()
+    }
+
     /// The level `u` of the type `ty : Type u`.
     fn universe(&mut self, ty: ExprId) -> Res<LevelId> {
         let l = self.sort_level(ty)?;
@@ -3083,7 +3110,17 @@ impl<'a> Elab<'a> {
         let Some(Kind::Inductive { .. }) = self.env.get(ind).map(|c| &c.kind) else {
             return Err(format!("`{x}`'s type is no inductive"));
         };
-        let ctors = self.variants(ind)?;
+        let ctors = match self.types.contains_key(&ind) {
+            true => self.variants(ind)?,
+            false => self.own_ctors(ind),
+        };
+        // A `Bool`'s literals are its constructors; no other type's are.
+        if let Some(l) = (arms.iter()).find_map(|a| match &a.pattern {
+            ast::Pattern::Literals(ls, _) => ls.iter().find(|l| !l.is_of(&Type::Bool)),
+            _ => None,
+        }) {
+            return Err(format!("the logic matches constructors, and `{l}` is none"));
+        }
         let ils = self.env.store.levels(ils).to_vec();
         let target = self.s().bind(true, &gen, ret);
         let level = self.sort_level(target)?;
@@ -3094,8 +3131,15 @@ impl<'a> Elab<'a> {
         for (k, short) in ctors {
             // The arm of the constructor, else the arm of every other.
             let arm = (arms.iter())
-                .find(|a| matches!(&a.pattern, ast::Pattern::Variant(v, ..) if *v == short))
-                .or_else(|| (arms.iter()).find(|a| a.pattern == ast::Pattern::Other))
+                .find(|a| match &a.pattern {
+                    ast::Pattern::Variant(v, ..) => *v == short,
+                    ast::Pattern::Literals(ls, _) => ls.iter().any(|l| l.to_string() == short),
+                    _ => false,
+                })
+                .or_else(|| {
+                    (arms.iter())
+                        .find(|a| matches!(a.pattern, ast::Pattern::Wild(_) | ast::Pattern::Other))
+                })
                 .ok_or_else(|| format!("no arm matches `{short}`"))?;
             let binders = match &arm.pattern {
                 ast::Pattern::Variant(_, binders, _) => &binders[..],
@@ -3723,24 +3767,20 @@ impl<'a> Elab<'a> {
                 let Type::Record(fs) = &d.base else {
                     return Err(format!("`{name}` is no record"));
                 };
-                let args = (fs.iter())
+                // A union's case stores no field whose type has one value.
+                let case = self.with_variant(name).is_some();
+                let stored = |f: &&ast::Field| {
+                    !(case && vyrn_frontend::types::one_value(&f.ty, &self.program.type_decls))
+                };
+                let args = (fs.iter().filter(stored))
                     .map(|f| {
                         let v = fields.iter().find(|(n, _)| *n == f.name);
                         v.map(|(_, e)| e.clone())
                             .ok_or_else(|| format!("`{name}` needs its field `{}`", f.name))
                     })
                     .collect::<Res<Vec<_>>>()?;
-                let ind = self.declare(d)?;
-                let mk = self.variants(ind)?[0].0;
-                let ls = self
-                    .env
-                    .get(mk)
-                    .map(|c| c.params.to_vec())
-                    .unwrap_or_default();
-                let st = &mut self.env.store;
-                let ls: Vec<LevelId> = ls.iter().map(|u| st.param(*u)).collect();
-                let head = st.cnst(mk, &ls);
-                self.instance(name, head, d.type_params.len(), &args, want, scope)
+                let (head, types) = self.ctor(name)?;
+                self.instance(name, head, types, &args, want, scope)
             }
             Expr::Forall { var, ty, body, .. } => {
                 let t = self.ty(ty, scope)?;
@@ -4041,14 +4081,16 @@ impl<'a> Elab<'a> {
         }
     }
 
-    /// The constructor `name` of a logic-only enum, at its own universe
-    /// parameters, and how many parameters of its type it takes first.
+    /// The constructor `name`: a variant, or the one of the record `name`, at
+    /// its own universe parameters, and how many parameters of its type it takes first.
     fn ctor(&mut self, name: &str) -> Res<(ExprId, usize)> {
+        let record = |d: &&ast::TypeDecl| d.name == name && matches!(d.base, Type::Record(_));
         let d = (self.with_variant(name))
+            .or_else(|| self.decls().find(record))
             .ok_or_else(|| format!("`{name}` names no logic function or constructor"))?;
         let ind = self.declare(d)?;
         let n = (self.variants(ind)?.into_iter())
-            .find(|(_, v)| v == name)
+            .find(|(_, v)| !d.is_enum || v == name)
             .map(|p| p.0)
             .ok_or_else(|| format!("`{name}` is no variant of `{}`", d.name))?;
         let k = self.env.store.show_name(n);
