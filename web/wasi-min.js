@@ -626,10 +626,13 @@ export async function runVyrn(wasmBytes, hooks = {}) {
   // number 42 as a pointer, and `wantsInt("7")` allocate a string and pass its
   // address as a number, both without a word of complaint. A declared `string`
   // parameter now takes a JS string or refuses.
+  //
+  // `__vyrn_body_<k>` is a door too: the `k`th `test` block of a module built to
+  // run them, which the playground calls as `vyrn test` does.
   const RESERVED = new Set(["memory", "_start", "__vyrn_malloc", "__vyrn_free"]);
   const wrappedExports = {};
   for (const [field, { params, ret, waits }] of abi.exports) {
-    if (RESERVED.has(field) || field.startsWith("__")) continue;
+    if (RESERVED.has(field) || (field.startsWith("__") && !field.startsWith("__vyrn_body_"))) continue;
     const raw = instance.exports[field];
     // Declared but swept, or renamed: the section lists what the source says,
     // and only what the instance actually exports is callable.
@@ -702,7 +705,9 @@ export async function runVyrn(wasmBytes, hooks = {}) {
           out = decode(raw(...call));
         } catch (e) {
           // A trap leaves the module unusable, but a `panic` the page catches
-          // does not, so the release runs on both paths.
+          // does not, so the release runs on both paths. The frames it unwound
+          // left the shadow stack's pointer where they had moved it.
+          if (sp) sp.value = top;
           release();
           throw e;
         }

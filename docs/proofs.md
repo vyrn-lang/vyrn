@@ -34,7 +34,7 @@ An item is checked only with the pull request that did it and the file or comman
 - [x] B2: `reverse(reverse(xs)) == xs`. #444 (`examples/reverse.vyrn`).
 - [x] `Nat`, `Int` and `List` in std/logic, written in Vyrn, and the Lean they replace deleted, 2026-12-24 (`compiler/vyrn-logic/tests/ratchet.rs`, `the_logic_holds_no_lean`).
 - [x] The rule of 2026-11-25 lifted, and the decision that refinements stop short of full dependent types rewritten, 2026-12-24 (`docs/decisions.md`: "This lifts the rule of 2026-11-25"; "Full dependent types exist in the logic alone").
-- [x] The decision that std/logic is Lean source "until stage 3 gives Vyrn theorem syntax" retired, 2026-12-24 (`docs/decisions.md`). Lean's `Init` still gives 95 constants, the connectives and decisions of `base.ndjson`.
+- [x] The decision that std/logic is Lean source "until stage 3 gives Vyrn theorem syntax" retired, 2026-12-24 (`docs/decisions.md`). Nothing of Lean's `Init` is read: std/logic declares equality and the connectives.
 
 ## Stage 4: programs
 

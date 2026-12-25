@@ -1,0 +1,154 @@
+import { Nat, List } from "std/logic"
+import { Ordered } from "std/arith"
+
+/// No `UInt8` is above 255, and a value of its model is.
+type Big() -> Prop = enum { Of(x: UInt8) where x > 255 ==> Big() }
+
+/// Every `UInt8` is at most 255, and not every value of its model.
+type Small() -> Prop = enum { All where (forall x: UInt8, x <= 255) ==> Small() }
+
+/// `y` is no part of the conclusion.
+type Between(x: UInt8, z: UInt8) -> Prop = enum { Of(x: UInt8, y: UInt8, z: UInt8) where x < y ==> y < z ==> Between(x, z) }
+
+type Has<T>(p: fn(T) -> Bool) -> Prop = enum { Here(p: fn(T) -> Bool, x: T) where p(x) ==> Has(p) }
+
+/// Within its own premise, as an argument of its own.
+type Deep(n: Nat) -> Prop = enum { Of(n: Nat, x: UInt8) where Deep(Succ(n)) ==> Deep(n) }
+
+fn named() -> Prop {
+    return Big()
+}
+
+theorem big() where Big() {
+    apply Of
+}
+
+theorem small() where Small() ==> Zero == Succ(Zero) {
+    intro(h)
+}
+
+theorem between(x: UInt8) where Between(x, x) ==> Between(x, x) {
+    intro(h)
+    exact h
+}
+
+theorem has(p: fn(UInt8) -> Bool) where Has(p) ==> Has(p) {
+    intro(h)
+    exact h
+}
+
+theorem deep() where Deep(Zero) ==> Deep(Zero) {
+    intro(h)
+    exact h
+}
+
+theorem throughAName() where named() {
+    simp(named)
+}
+
+// The proposition waits for an argument, so nothing shows its side.
+
+fn inABranch(b: Bool) -> Prop {
+    return if b { Small() } else { Zero == Zero }
+}
+
+theorem branch(b: Bool) where inABranch(b) ==> inABranch(b) {
+    intro(h)
+    exact h
+}
+
+fn inAnArm(n: Nat) -> Prop {
+    return match n {
+        Zero => Zero == Zero,
+        Succ(m) => Small(),
+    }
+}
+
+theorem arm(n: Nat) where inAnArm(n) ==> inAnArm(n) {
+    intro(h)
+    exact h
+}
+
+fn inARecursion(xs: List<Nat>) -> Prop {
+    return match xs {
+        Nil => Small(),
+        Cons(x, rest) => inARecursion(rest),
+    }
+}
+
+theorem recursion(xs: List<Nat>) where inARecursion(xs) ==> inARecursion(xs) {
+    intro(h)
+    exact h
+}
+
+theorem argument(p: fn(Prop) -> Prop) where p(Small()) ==> p(Small()) {
+    intro(h)
+    exact h
+}
+
+theorem twice(p: fn(Prop) -> Prop) where p(p(Small())) ==> p(p(Small())) {
+    intro(h)
+    exact h
+}
+
+theorem thrice(p: fn(Prop) -> Prop, q: fn(Prop) -> Prop) where p(q(p(Small()))) ==> p(q(p(Small()))) {
+    intro(h)
+    exact h
+}
+
+theorem branchInAnArgument(p: fn(Prop) -> Prop, b: Bool) where p(inABranch(b)) ==> p(inABranch(b)) {
+    intro(h)
+    exact h
+}
+
+theorem value(p: fn(Prop) -> Nat) where p(Small()) == p(Small()) {
+    rfl
+}
+
+fn concluded(n: Nat) -> Prop {
+    return match n {
+        Zero => Big(),
+        Succ(m) => Zero == Zero,
+    }
+}
+
+theorem conclusion(n: Nat) where concluded(n) {
+    cases n {
+        Zero => apply Of,
+        Succ(m) => rfl,
+    }
+}
+
+/// A rule with no such quantifier may wait.
+type Upto(n: Nat) -> Prop = enum { Here(n: Nat) where Upto(n) }
+
+fn waits(n: Nat, x: UInt8) -> Prop {
+    return match n {
+        Zero => Low(x),
+        Succ(m) => Upto(m),
+    }
+}
+
+theorem waiting(n: Nat, x: UInt8) where waits(n, x) ==> waits(n, x) {
+    intro(h)
+    exact h
+}
+
+/// The value a rule concludes about is the claim's own.
+type Low(x: UInt8) -> Prop = enum { Of(x: UInt8) where x < 200 ==> Low(x) }
+
+theorem low(x: UInt8) where Low(x) ==> x < 200 {
+    intro(h)
+    cases h {
+        Of(y, l) => exact l,
+    }
+}
+
+theorem hasNat(p: fn(Nat) -> Bool) where Has(p) ==> Has(p) {
+    intro(h)
+    exact h
+}
+
+fn main() -> Int64 {
+    return 0
+}

@@ -1,0 +1,14 @@
+import { Nat } from "std/logic"
+
+theorem doubled(a: Nat) where a + a == 2 * a {
+    ring
+}
+
+/// Cites a theorem of its own module, which no other module may.
+export theorem twice(a: Nat) where a + a == 2 * a {
+    apply doubled
+}
+
+export theorem swap(a: Nat, b: Nat) where a + b == b + a {
+    ring
+}

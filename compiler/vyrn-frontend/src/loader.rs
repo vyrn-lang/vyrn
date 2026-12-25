@@ -2158,6 +2158,7 @@ fn load_modules(
                     benches: Vec::new(),
                     theorems: Vec::new(),
                     lemmas: Vec::new(),
+                    theorem_imports: Default::default(),
                     logic: None,
                     run_queue: None,
                     log_level: DEFAULT_LOG_LEVEL,
@@ -2554,7 +2555,8 @@ fn load_modules(
         }
     }
 
-    if let Err(diags) = parse_reached(&mut w.modules, opts, resolver, &mut w.inputs) {
+    let read = parse_reached(&mut w.modules, opts, resolver, &mut w.inputs);
+    if let Err(diags) = read.and_then(|()| cite(&mut w.modules)) {
         return Err(failed(diags, w.origins));
     }
     let away = away_from_home(&w.modules, &root_key, opts, &mut w.real_paths);
@@ -2697,6 +2699,9 @@ struct Bodies {
     /// The impl blocks the interface cut whole ([`deferred_blocks`]), each as
     /// its protocol and its member rows; empty in a [`module_parse`].
     deferred: Vec<(String, Vec<usize>)>,
+    /// The theorems the interface cut whole ([`Interface::laws`]), which
+    /// [`cite`] parses; empty in a [`module_parse`].
+    laws: Box<str>,
 }
 
 /// One top-level function with a cut body.
@@ -2722,6 +2727,58 @@ struct Row {
     /// Whether its body spells its module's mutable state, so it is given
     /// only where its module's closed entry names it ([`read_closed`]).
     stateful: bool,
+}
+
+/// A theorem an interface cut whole: a line of [`Interface::laws`].
+struct Law<'a> {
+    name: &'a str,
+    /// The line and column its text starts at.
+    at: (usize, usize),
+    /// Its text, `theorem` or `export` to its `}`, as a byte range of the module's.
+    span: std::ops::Range<usize>,
+}
+
+impl<'a> Law<'a> {
+    /// What follows `theorem ` or `export theorem ` at the start of `text`.
+    fn body(text: &str) -> Option<&str> {
+        let own = text.strip_prefix("export ").unwrap_or(text);
+        own.strip_prefix("theorem ")
+    }
+
+    /// The law of `t`, a theorem `text` declares at the top level; `None`
+    /// where its place is not one the formatter gives, and it stays whole.
+    fn of(t: &'a crate::ast::Theorem, text: &str, starts: &[usize]) -> Option<Law<'a>> {
+        let start = *starts.get(t.line.checked_sub(1)?)?;
+        let line = text[start..].lines().next()?;
+        let last = *starts.get(t.end.0.checked_sub(1)?)?;
+        let tail = text[last..].lines().next()?;
+        let (end, close) = (tail.char_indices()).nth(t.end.1.checked_sub(2)?)?;
+        let own = Law::body(line).is_some_and(|l| l.starts_with(t.name.as_str()));
+        (own && close == '}').then(|| Law {
+            name: t.name.as_str(),
+            at: (t.line, 1),
+            span: start..last + end + 1,
+        })
+    }
+
+    fn render(&self) -> String {
+        let (from, to) = (self.span.start, self.span.end);
+        format!("{} {from} {to} {}\n", self.at.0, self.name)
+    }
+
+    /// Reads what [`Law::render`] wrote of `text`.
+    fn read(line: &'a str, text: &str) -> Option<Law<'a>> {
+        let mut words = line.split(' ');
+        let mut num = || words.next()?.parse::<usize>().ok();
+        let (at, from, to) = (num()?, num()?, num()?);
+        let name = words.next()?;
+        let whole = text.get(from..to)?;
+        (Law::body(whole).is_some() && whole.ends_with('}')).then_some(Law {
+            name,
+            at: (at, 1),
+            span: from..to,
+        })
+    }
 }
 
 /// One cut body.
@@ -2823,7 +2880,42 @@ impl Bodies {
             names: "".into(),
             given: Vec::new(),
             deferred: Vec::new(),
+            laws: "".into(),
         })
+    }
+
+    /// Lexes and parses each theorem the interface cut whole that `wants`
+    /// takes by its name, of module `key`, in source order.
+    fn laws(
+        &self,
+        key: &str,
+        wants: &dyn Fn(&str) -> bool,
+    ) -> Result<Vec<crate::ast::Theorem>, Vec<Diagnostic>> {
+        let in_key = |d: Diagnostic| in_module(d, key, "");
+        let mut tokens = Vec::new();
+        for l in self.laws.lines() {
+            let law = Law::read(l, &self.source).ok_or_else(|| {
+                let why = format!("internal error: the theorems of `{key}` do not read back");
+                vec![Diagnostic::error(0, 0, "load", why)]
+            })?;
+            if wants(law.name) {
+                tokens.pop();
+                let text = &self.source[law.span.clone()];
+                lexer::lex_at(text, law.at, true, &mut tokens).map_err(|d| vec![in_key(d)])?;
+            }
+        }
+        if tokens.is_empty() {
+            return Ok(Vec::new());
+        }
+        let (mut program, errors) = parser::parse_answered(tokens, &self.answers, false);
+        if !errors.is_empty() {
+            return Err(errors.into_iter().map(in_key).collect());
+        }
+        let module = Name::from(key);
+        for t in &mut program.lemmas {
+            t.module = Some(module.clone());
+        }
+        Ok(program.lemmas)
     }
 
     /// The row of `f`, a function of the parse with a cut body.
@@ -3051,6 +3143,7 @@ impl Bodies {
                 program.impls.push(self.impl_block(at, &key)?);
             }
             program.impls.sort_by_key(|i| (i.line, i.col));
+            program.lemmas.extend(self.laws(&key, &|_| true)?);
             return Ok(false);
         }
         if std_given(opts) && !logic_module(key, &program.imports, opts) {
@@ -3437,7 +3530,7 @@ fn skims(key: &str, root_key: &str, opts: &LoadOptions) -> bool {
 }
 
 /// The format word that opens a std module's interface entry.
-const INTERFACE_TAG: &str = "interface15";
+const INTERFACE_TAG: &str = "interface16";
 
 /// `text` with each top-level `test` and `bench` block, its doc lines
 /// included, cut out and its newlines kept. An imported module's parse skips
@@ -3620,6 +3713,7 @@ fn interface_parse(
             names: spells.clone(),
             given,
             deferred,
+            laws: interface.laws.into(),
         }),
         mentions: interface.mentions,
     };
@@ -3736,6 +3830,8 @@ struct Interface {
     /// A `start end` line per impl block cut whole, as a byte range of the
     /// module text from its `impl` through its `}` ([`Bodies::deferred`]).
     deferred: String,
+    /// A line per top-level theorem ([`Law`]), each cut whole.
+    laws: String,
     text: String,
 }
 
@@ -3805,10 +3901,17 @@ impl Interface {
         }
         // A top-level function's row and each deferred impl block, in source
         // order, are cut; each keeps its newlines.
+        let starts: Vec<usize> = std::iter::once(0)
+            .chain(text.match_indices('\n').map(|(i, _)| i + 1))
+            .collect();
+        let laws: Vec<Law> = (program.lemmas.iter())
+            .filter_map(|t| Law::of(t, text, &starts))
+            .collect();
         let mut cuts: Vec<std::ops::Range<usize>> = (b.rows.iter())
             .filter(|r| !b.name(r).contains('$'))
             .map(|r| r.from..r.cut.span.end)
             .chain(deferred.iter().cloned())
+            .chain(laws.iter().map(|l| l.span.clone()))
             .collect();
         cuts.sort_unstable_by_key(|c| c.start);
         let mut out = String::with_capacity(text.len() / 4);
@@ -3835,6 +3938,7 @@ impl Interface {
             deferred: (deferred.iter())
                 .map(|c| format!("{} {}\n", c.start, c.end))
                 .collect(),
+            laws: laws.iter().map(Law::render).collect(),
             text: out,
         })
     }
@@ -3858,7 +3962,14 @@ impl Interface {
         body.push_str(&self.mentions.0);
         set(&mut body, &self.answers);
         set(&mut body, &self.stateful);
-        for table in [&*self.spells, &self.rows, &self.imports, &self.deferred] {
+        let tables = [
+            &*self.spells,
+            &self.rows,
+            &self.imports,
+            &self.deferred,
+            &self.laws,
+        ];
+        for table in tables {
             body.push_str(&format!("{}\n", table.len()));
             body.push_str(table);
         }
@@ -3907,7 +4018,8 @@ impl Interface {
             rest = tail.get(n..)?;
             Some(table)
         };
-        let (spells, rows, imports, deferred) = (table()?, table()?, table()?, table()?);
+        let (spells, rows, imports) = (table()?, table()?, table()?);
+        let (deferred, laws) = (table()?, table()?);
         Some(Interface {
             refs,
             mentions,
@@ -3917,6 +4029,7 @@ impl Interface {
             spells: spells.into(),
             rows: rows.to_string(),
             deferred: deferred.to_string(),
+            laws: laws.to_string(),
             text: rest.to_string(),
         })
     }
@@ -4548,6 +4661,7 @@ fn exported_mut(p: &mut Program) -> impl Iterator<Item = &mut bool> {
         .chain(p.type_decls.iter_mut().map(|t| &mut t.exported))
         .chain(p.protocols.iter_mut().map(|x| &mut x.exported))
         .chain(p.contracts.iter_mut().map(|c| &mut c.exported))
+        .chain((p.theorems.iter_mut().chain(&mut p.lemmas)).map(|t| &mut t.exported))
 }
 
 /// The parameters and the result of the `gen fn` `name` that module `m`
@@ -6033,6 +6147,92 @@ fn decl_modules_mut(p: &mut Program) -> impl Iterator<Item = &mut Option<Name>> 
         .chain(p.globals.iter_mut().map(|g| &mut g.module))
 }
 
+/// Takes each theorem an import names out of `modules`' imports, and answers
+/// what each binds. A theorem is no declaration of the flat namespace: only a
+/// tactic names one, by its module's own names and these, so the link renames
+/// none. An import of any other name stays, for [`resolve_aliases`].
+fn theorem_imports(
+    modules: &mut [Module],
+    errors: &mut Vec<Diagnostic>,
+    root_key: &str,
+    opts: &LoadOptions,
+) -> Vec<crate::ast::TheoremImport> {
+    fn stated(m: &Module) -> impl Iterator<Item = &crate::ast::Theorem> {
+        m.program.theorems.iter().chain(&m.program.lemmas)
+    }
+    let module = |key: &str| (key != root_key).then(|| Name::from(key));
+    let mut real_paths = HashMap::new();
+    let mut out = Vec::new();
+    // Each name that is a theorem's, by its module, import and place there.
+    // Most imports name none, so nothing is built for them.
+    let mut taken = Vec::new();
+    for (mi, m) in modules.iter().enumerate() {
+        let edges = m.program.imports.iter().zip(&m.import_targets);
+        for (at, (imp, target)) in edges.enumerate() {
+            let Some(from) =
+                (modules.iter()).find(|t| t.key == *target && stated(t).next().is_some())
+            else {
+                continue;
+            };
+            let bind = |local: String, name: &str| crate::ast::TheoremImport {
+                into: module(&m.key),
+                local,
+                from: module(target),
+                name: name.to_string(),
+            };
+            let mut admitted = |to: &[String]| {
+                let author = author_of(m, imp.line, imp.col);
+                admits(to, target, author, opts, &mut real_paths)
+            };
+            if let Some(ns) = &imp.namespace {
+                for t in stated(from).filter(|t| t.exported) {
+                    if admitted(&t.export_to) {
+                        out.push(bind(format!("{ns}.{}", t.name), &t.name));
+                    }
+                }
+            }
+            for (i, n) in imp.names.iter().enumerate() {
+                let Some(t) = stated(from).find(|t| t.name.as_str() == n.original) else {
+                    continue;
+                };
+                taken.push((mi, at, i));
+                let (name, local) = (t.name.as_str(), n.local());
+                let names = m.program.imports.iter().flat_map(|i| &i.names);
+                let own = || {
+                    decls(&m.program).any(|d| d.name == local)
+                        || stated(m).any(|t| t.name.as_str() == local)
+                };
+                let of = |key: &str| spoken(&m.key, key, opts);
+                let refused = if !t.exported {
+                    rule!(NotExported, name, target = of(target))
+                } else if !admitted(&t.export_to) {
+                    exported_only_to(name, &t.export_to, target, &m.key, opts)
+                } else if names.filter(|n| n.local() == local).count() > 1 {
+                    rule!(ImportedTwice, local)
+                } else if !own() {
+                    out.push(bind(local.to_string(), name));
+                    continue;
+                } else if n.alias.is_some() {
+                    rule!(AliasClashes, local)
+                } else {
+                    rule!(
+                        DeclaredByBoth,
+                        name,
+                        first = of(target),
+                        second = of(&m.key)
+                    )
+                };
+                let d = Diagnostic::refusal(imp.line, n.col, "load", refused);
+                errors.push(in_module(d, &m.key, root_key));
+            }
+        }
+    }
+    for (mi, at, i) in taken.into_iter().rev() {
+        modules[mi].program.imports[at].names.remove(i);
+    }
+    out
+}
+
 /// Resolves import aliases into the flat namespace, before the
 /// alias-unaware registration, visibility and merge steps.
 ///
@@ -7324,6 +7524,7 @@ fn link(
     // Fold import aliases into the flat namespace first.
     let alias_span = crate::prof::phase("link: resolve_aliases");
     let homes = linked_homes(&modules, root_key, opts);
+    let theorem_imports = theorem_imports(&mut modules, &mut errors, root_key, opts);
     let spellings = resolve_aliases(&mut modules, &mut errors, root_key, opts, &homes);
     drop(alias_span);
     let index_span = crate::prof::phase("link: index");
@@ -7489,6 +7690,12 @@ fn link(
         for t in &m.program.intrinsic_types {
             if homes.get(t.name.as_str()) != Some(&m.key) && outside_std() {
                 let rule = rule!(IntrinsicTypeOutsideStd, name = t.name);
+                errors.push(load_error(&m.key, root_key, t.line, rule));
+            }
+        }
+        for t in (m.program.theorems.iter().chain(&m.program.lemmas)).filter(|t| t.is_intrinsic) {
+            if outside_std() {
+                let rule = rule!(IntrinsicTheoremOutsideStd, name = t.name);
                 errors.push(load_error(&m.key, root_key, t.line, rule));
             }
         }
@@ -8058,6 +8265,7 @@ fn link(
     program.impls.retain(|i| !i.is_built_in());
     program.impls.extend(extra_impls);
     program.lemmas = extra_lemmas;
+    program.theorem_imports = theorem_imports.into();
     // Init order: `modules` pushes each module after its imports and
     // the root last, so `extra_globals` is already post-order over the import
     // graph, and the root's globals go last.
@@ -8554,6 +8762,62 @@ fn binds(f: &Function, v: &str) -> bool {
     bound
 }
 
+/// Parses each theorem of a std module's interface that an import names or a
+/// proof cites: one the root or an imported module writes, an impl's or a
+/// protocol's, and in turn one a theorem read here holds. An imported theorem
+/// serves only the proofs that spell it, so any other is never lexed.
+fn cite(modules: &mut [Module]) -> Result<(), Vec<Diagnostic>> {
+    let cuts: Vec<Option<Rc<Parsed>>> = modules.iter().map(|m| m.cut.clone()).collect();
+    let laws = |mi: usize| {
+        cuts[mi]
+            .as_deref()?
+            .bodies
+            .as_ref()
+            .filter(|b| !b.laws.is_empty())
+    };
+    if (0..modules.len()).all(|mi| laws(mi).is_none()) {
+        return Ok(());
+    }
+    let mut cited: HashSet<String> = HashSet::new();
+    for m in modules.iter() {
+        let p = &m.program;
+        let stated = p.protocols.iter().flat_map(|p| &p.theorems);
+        for t in p.theorems.iter().chain(&p.lemmas).chain(stated) {
+            cited.extend(crate::movecheck::theorem_names(t));
+        }
+        for q in p.impls.iter().flat_map(|i| &i.proofs) {
+            cited.extend(crate::movecheck::proof_names(None, &q.tactics));
+        }
+        // An alias hides the name its proofs cite.
+        for (imp, target) in p.imports.iter().zip(&m.import_targets) {
+            let at = modules.iter().position(|t| t.key == *target);
+            let Some(b) = at.and_then(&laws) else {
+                continue;
+            };
+            let stated = |n: &str| b.laws.lines().any(|l| l.split(' ').nth(3) == Some(n));
+            let names = imp.names.iter().map(|n| &n.original);
+            cited.extend(names.filter(|n| stated(n)).cloned());
+        }
+    }
+    let mut read: HashSet<(usize, String)> = HashSet::new();
+    while !cited.is_empty() {
+        let mut next = HashSet::new();
+        for (mi, m) in modules.iter_mut().enumerate() {
+            let Some(b) = laws(mi) else { continue };
+            let wants = |n: &str| cited.contains(n) && !read.contains(&(mi, n.to_string()));
+            let found = b.laws(&m.key, &wants)?;
+            for t in &found {
+                next.extend(crate::movecheck::theorem_names(t));
+                read.insert((mi, t.name.to_string()));
+            }
+            m.program.lemmas.extend(found);
+            m.program.lemmas.sort_by_key(|t| t.line);
+        }
+        cited = next;
+    }
+    Ok(())
+}
+
 /// Parses the declaration and the cut body ([`Parsed::bodies`]) of each
 /// function a root can reach by its spelling, in its module's source order. A
 /// function no spelling reaches is never lexed, so the link spends no work on
@@ -8744,11 +9008,12 @@ fn parse_reached(
             let listed = (closed.get(mi).and_then(|c| c.as_ref()?.as_ref()))
                 .is_some_and(|c| c.contains(b.name(r)));
             let spelled = b.names_of(r).filter(|_| !r.stateful || listed);
+            // A logic module's load stores no row for a function to be given by.
+            let spelled = spelled.filter(|_| !logic_module(&m.key, &m.program.imports, opts));
             // The emitter calls a runtime module's functions by name.
             let gift = (spelled.clone().filter(|_| giving))
                 .filter(|_| runtime_module(&m.key, opts).is_none());
-            let kept = spelled
-                .filter(|_| std_given(opts) && !logic_module(&m.key, &m.program.imports, opts));
+            let kept = spelled.filter(|_| std_given(opts));
             if let Some(g) = gift.or(kept) {
                 for n in g.iter() {
                     reach(n, &mut waiting, &mut work);
@@ -8865,7 +9130,6 @@ fn parse_reached(
     Ok(())
 }
 
-/// The runtime module ([`RT_MODULES`]) `key` is, if it is one.
 /// Whether the module keyed `key`, whose imports are `imports`, holds
 /// bodies only the logic reads: std/logic, or a std module built on it,
 /// such as std/lawful. A load parses each such body, never gives it, so a
@@ -8881,6 +9145,7 @@ fn logic_module(key: &str, imports: &[ImportDecl], opts: &LoadOptions) -> bool {
     }
 }
 
+/// The runtime module ([`RT_MODULES`]) `key` is, if it is one.
 fn runtime_module(key: &str, opts: &LoadOptions) -> Option<&'static RtModule> {
     let spec = import_specifier("", key, opts.std_root.as_deref());
     RT_MODULES.iter().find(|rt| rt.spec == spec)

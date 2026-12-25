@@ -3,9 +3,8 @@
 # with vyrn-logic: nanoda_bin from Lean's toolchain, pinned by version and
 # sha256 in compiler/vyrn-logic/logic/vyrn.json and vyrn.lock. The roots are
 # the exported rows of tests/pins/lean-export.tsv, which the leanexport test
-# holds; each export must check whole, every constant the pin counts. Then
-# the std/logic exports the compiler is built from. Run from the repository
-# root.
+# holds; each export must check whole, every constant the pin counts. Run from
+# the repository root.
 set -eu
 command -v zstd > /dev/null || { sudo apt-get update -qq && sudo apt-get install -yqq zstd; }
 repo=$PWD
@@ -20,12 +19,12 @@ out=${RUNNER_TEMP:-/tmp}/lean-export
 mkdir -p "$out"
 cd "$repo"
 
-# check <export> <constants or empty>: nanoda_bin accepts the export, under
-# the three axioms the logic kernel admits, and checked that many constants.
+# check <export> <constants>: nanoda_bin accepts the export, under
+# std/logic's one axiom, and checked that many constants.
 check() {
   cat > "$out/config.json" <<JSON
 {"export_file_path":"$1","use_stdin":false,
- "permitted_axioms":["propext","Classical.choice","Quot.sound"],
+ "permitted_axioms":["std.logic.extensional"],
  "unpermitted_axiom_hard_error":true,"nat_extension":true,
  "string_extension":true,"print_success_message":true}
 JSON
@@ -34,8 +33,8 @@ JSON
     return 1
   }
   got=$(printf '%s\n' "$said" | sed -n 's/^Checked \([0-9]*\) declarations with no typechecker errors.*/\1/p')
-  if [ -z "$got" ] || { [ -n "$2" ] && [ "$got" != "$2" ]; }; then
-    printf '%s: want %s constants checked\n%s\n' "$1" "${2:-every}" "$said" >&2
+  if [ "$got" != "$2" ]; then
+    printf '%s: want %s constants checked\n%s\n' "$1" "$2" "$said" >&2
     return 1
   fi
   echo "$1: $got constants checked"
@@ -56,7 +55,4 @@ while IFS=$tab read -r root constants; do
 done <<ROWS
 $rows
 ROWS
-for file in compiler/vyrn-logic/logic/*.ndjson; do
-  check "$repo/$file" "" || failed=1
-done
 exit $failed
