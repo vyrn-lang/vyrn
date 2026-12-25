@@ -1,0 +1,71 @@
+// An arm's binder may hide an outer name that another arm moves: each arm
+// releases the one it still holds.
+
+import { print } from "std/io"
+
+type Nil = {}
+
+type Cons = { head: String, tail: List }
+
+type List = Cons | Nil
+
+fn build(n: Int64) -> List {
+    let mut l: List = Nil
+    for i in 0..n {
+        l = Cons("h".repeat(i + 1), l)
+    }
+    return l
+}
+
+fn size(l: List) -> Int64 {
+    return match l { Cons(h, t) => h.byteLength + size(t), Nil => 0 }
+}
+
+fn after(l: consume List, tail: consume List) -> List {
+    return match l { Cons(head, tail) => tail, Nil => tail }
+}
+
+// The arm reads its own binder, and the outer value is still held there.
+fn read(n: Int64) -> Int64 {
+    let l = build(n)
+    let tail = build(2)
+    match l {
+        Cons(head, tail) => {
+            return size(tail)
+        },
+        Nil => {
+            let taken = tail
+            return 100 + size(taken)
+        },
+    }
+}
+
+fn stored(n: Int64) -> Int64 {
+    let found = if n > 2 { Some(build(n)) } else { None }
+    let list = build(1)
+    let mut kept = build(0)
+    if let Some(list) = found {
+        kept = list
+    } else {
+        kept = list
+    }
+    return size(kept)
+}
+
+fn twice(n: Int64) -> Int64 {
+    let l = build(n)
+    let tail = build(2)
+    let other = build(1)
+    let r = match l {
+        Cons(head, tail) => match tail { Cons(head, tail) => tail, Nil => other },
+        Nil => tail,
+    }
+    return size(r)
+}
+
+fn main() -> Int64 {
+    for n in 0..5 {
+        print("\{size(after(build(n), build(2)))} \{read(n)} \{stored(n)} \{twice(n)}")
+    }
+    return 0
+}
