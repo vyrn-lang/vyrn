@@ -14,7 +14,8 @@ case with one value names it `value`; the names of any other come from
 enum-fields.tsv, a line for each case: its file, its name, and the field names.
 A `let` that starts as a case gets its union written, because the case alone is a
 type of its own.
-A run changes only what is still an enum, so it can be repeated after a merge.
+A run changes only what is still an enum, so it can be repeated after a merge. It
+leaves the files of enum-kept.tsv, and a proposition defined by its rules.
 
     scripts/enums-to-unions.py [--list] [FILE..]     default: every tracked .vyrn
 
@@ -25,8 +26,7 @@ import os, re, subprocess, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FIELDS = os.path.join(ROOT, "scripts", "enum-fields.tsv")
-# The compiler reads these as enums until the form goes (`crate::sums`).
-KEPT = {"std/option.vyrn", "std/result.vyrn", "compiler/vyrn-frontend/src/prelude.vyrn"}
+KEPT = {l.split("\t")[0] for l in open(os.path.join(ROOT, "scripts", "enum-kept.tsv"), encoding="utf-8")}
 
 TOKEN = re.compile(r"""//[^\n]*|\"{3}(?:\\.|[^\\])*?\"{3}|"(?:\\.|[^"\\])*"|'(?:\\[^']+|\\'|[^'\\])'|\w+|->|=>|\s+|.""", re.S)
 DECL = re.compile(r"(^[ \t]*|(?<=[ \t]))((?:export )?)type (\w+)((?:<[^=\n]*>)?) *= *enum\s*\{", re.M)
@@ -159,8 +159,10 @@ def add_imports(path, text, exports, specs):
     does not start its line stands in a generator's quote: it takes a case
     where it names the union, or one whose payload holds it, and a quote of the
     file names the case."""
-    body = re.sub(r"^[ \t]*import .*$", "", text, flags=re.M)
+    body = re.sub(r'^[ \t]*import [^"\n]*"[^"\n]*"', "", text, flags=re.M)
     words, quoted = names_in(body), names_quoted(body)
+    # A function of the file's own with a case's name is the one a call reaches.
+    words -= set(re.findall(r"^\s*(?:export )?(?:gen )?fn (\w+)", text, re.M))
 
     def one(m):
         home = exports.get(specs(path, m[5]))

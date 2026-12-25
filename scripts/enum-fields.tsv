@@ -46,7 +46,7 @@ examples/recordorder.vyrn	Two	first, second
 examples/refutablelet.vyrn	Tagged	tag, size
 examples/regionescape.vyrn	Wrapped	text, size
 examples/waiting.vyrn	Rect	at, name
-site/guide/enums.vyrn	Rect	width, height
+site/guide/unions.vyrn	Rect	width, height
 std/arith.vyrn	Plus	left, right
 std/arith.vyrn	Times	left, right
 std/arith.vyrn	More	times, atoms, rest
