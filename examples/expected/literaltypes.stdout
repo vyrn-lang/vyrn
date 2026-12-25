@@ -1,0 +1,9 @@
+circle 2
+false
+2
+2
+0
+{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"kind":{"const":"circle"},"r":{"type":"integer"}},"required":["kind","r"]}
+{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"status":{"enum":[200,404,-1]},"cached":{"const":true}},"required":["status"]}
+3
+kind: validation failed for `"circle"`

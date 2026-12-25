@@ -518,7 +518,9 @@ fn walk(path: &std::path::Path) -> Seen {
         // so a shell that shows up here is a real difference.
         match by_name.get(f) {
             Some(f) if f.is_gen => *s.inst_rules.entry(InstRule::GenFn).or_insert(0) += 1,
-            Some(_) if idle.contains(k.as_str()) => *s.inst_rules.entry(InstRule::Unreached).or_insert(0) += 1,
+            Some(_) if idle.contains(k.as_str()) => {
+                *s.inst_rules.entry(InstRule::Unreached).or_insert(0) += 1
+            }
             _ => {
                 s.extra.entry(k.clone()).or_insert(name.clone());
             }

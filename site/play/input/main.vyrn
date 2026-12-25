@@ -1,0 +1,13 @@
+import { print } from "std/io"
+
+// The lines in the standard input box below arrive here, one per call.
+// At the end of them `readLine()` answers None, exactly as a pipe does.
+fn main() -> Int64 {
+    let mut n = 0
+    while let Some(line) = readLine() {
+        print("\{n}: \{line}")
+        n = n + 1
+    }
+    print("\{n} line(s)")
+    return 0
+}

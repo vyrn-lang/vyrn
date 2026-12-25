@@ -33,7 +33,7 @@ enum variant `{name}` is defined twice
 
 enum variant `{name}` clashes with the type `{name}`{from}; rename the variant
 
-[Example](../compiler/vyrn-cli/tests/check/variant_named_like_a_std_type.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_variant_named_like_an_imported_type_is_refused.vyrn)
 
 ## FunctionIsVariant
 
@@ -171,7 +171,7 @@ protocol `{protocol}` states no theorem `{theorem}`: an impl proves only the the
 
 ## ImplHeadCollides
 
-`{head}` collides with `{prev}` (line {prev_line}): Vyrn dispatches on the type constructor, so `{key}` may have only one impl of `{protocol}`; write one generic impl (`impl<T> {protocol} for {key}<T>`) to cover every instantiation
+`{head}` collides with `{prev}` (line {prev_line}): a call picks an impl of `{protocol}` by the type constructor, and by the operand where the protocol lets it differ, and the two answer one call; write one generic impl (`impl<T> {protocol} for {key}<T>`) to cover every instantiation
 
 [Example](../compiler/vyrn-cli/tests/check/two_modules_cannot_implement_one_protocol_for_one_type.vyrn)
 
@@ -515,12 +515,6 @@ field `{k}` is not in the transformer's base record
 
 `Partial` requires a record type
 
-## IntegerNotType
-
-an integer is not a type; it is the argument of a const parameter, as `N` is in `SmallArray<T, N>`
-
-[Example](../compiler/vyrn-cli/tests/check/row_integer_not_type.vyrn)
-
 ## MapKeyNeedsHashable
 
 `{key}` can be a `Map` key once it declares the obligation: `impl Hashable for {key}`; equal values must return equal hashes
@@ -557,6 +551,12 @@ duplicate field `{field}` in record `{record}`
 
 [Example](../compiler/vyrn-cli/tests/check/a_record_field_is_declared_once.vyrn)
 
+## GenericRefinement
+
+`{name}` is a refinement type, so it takes no type parameter `{param}`: declare one refinement type for each base
+
+[Example](../compiler/vyrn-cli/tests/check/a_refinement_type_takes_no_type_parameter.vyrn)
+
 ## EnumWhere
 
 an enum type cannot have a `where` clause
@@ -579,7 +579,7 @@ enum `{name}` has no variants
 
 a union's members share one base, but `{a}` is over `{ab}` and `{b}` over `{bb}`
 
-[Example](../compiler/vyrn-cli/tests/check/union_members_over_different_bases_are_refused.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/literal_types_over_two_bases_are_refused.vyrn)
 
 ## RecordWhere
 
@@ -869,6 +869,36 @@ a block arm needs a function body around it
 
 [Example](../compiler/vyrn-cli/tests/refusals/r100_a_variant_of_an_enum_the_module_does_not_import.vyrn)
 
+## PatternUnbound
+
+each side of `|` binds the same names: this one does not bind `{name}`, or the first does not
+
+[Example](../compiler/vyrn-cli/tests/check/row_pattern_unbound.vyrn)
+
+## BinderIsVariant
+
+`{name}` is a variant of {ty}, and a lone name here binds the payload: write `{name}()` for the variant, or rename the binder
+
+[Example](../compiler/vyrn-cli/tests/check/row_binder_is_variant.vyrn)
+
+## AlternativeTypes
+
+`{name}` is {a} in one alternative and {b} in another, and the arm has one body: write an arm for each
+
+[Example](../compiler/vyrn-cli/tests/check/row_alternative_types.vyrn)
+
+## PatternUnreached
+
+this pattern never runs: the patterns above it take every value it matches, and `_` or a name does not stand for the variants a `match` leaves out
+
+[Example](../compiler/vyrn-cli/tests/check/row_pattern_unreached.vyrn)
+
+## PatternCases
+
+these patterns stand for {count} cases, and the limit is {limit}: write an arm for each variant and tell its payloads apart in a function of their own
+
+[Example](../compiler/vyrn-cli/tests/check/row_pattern_cases.vyrn)
+
 ## PatternArity
 
 variant `{vname}` has {want} payload(s), but the pattern binds {got}
@@ -933,6 +963,12 @@ arithmetic needs matching numeric operands, found {l} and {r}
 
 [Example](../compiler/vyrn-cli/tests/check/a_vector_does_not_mix_with_a_scalar_2.vyrn)
 
+## RangeEnds
+
+`a..b` counts between two integers of one type, found {l} and {r}
+
+[Example](../compiler/vyrn-cli/tests/check/row_range_ends.vyrn)
+
 ## FloatRemainder
 
 no `%` on {f}; integer remainder only
@@ -954,6 +990,12 @@ comparison needs matching numeric or String operands, or a type with `impl Ord`,
 `==`/`!=` needs matching scalar operands, or a type with `impl Eq`, found {l} and {r}
 
 [Example](../compiler/vyrn-cli/tests/check/fn_types_still_rejected_where_illegal_3.vyrn)
+
+## NeverEqual
+
+a `{name}` is never {cv} (predicate `where {pred}` is false), so this comparison is always `{verdict}`
+
+[Example](../compiler/vyrn-cli/tests/check/a_comparison_that_never_holds_is_refused.vyrn)
 
 ## LogicOperands
 
@@ -1370,6 +1412,18 @@ protocol `{protocol}` declares no method `{name}`
 {recv} does not implement protocol `{proto}` (needed for `.{name}(..)`)
 
 [Example](../compiler/vyrn-cli/tests/check/a_derived_member_needs_each_fields_impl.vyrn)
+
+## NoImplTakes
+
+no `impl {proto} for {recv}` takes {operand} (needed for `.{name}(..)`)
+
+[Example](../compiler/vyrn-cli/tests/check/an_operator_names_the_operand_no_impl_takes.vyrn)
+
+## LiteralAmbiguous
+
+an `impl {proto} for {recv}` by {first} and one by {second} both take this literal (needed for `.{name}(..)`): bind it to a name of the type you mean, `let n: {first} = ..`
+
+[Example](../compiler/vyrn-cli/tests/check/a_literal_operand_two_impls_take_is_refused.vyrn)
 
 ## ProjectionOnBound
 
@@ -2110,12 +2164,6 @@ expected `fn`, `type`, `protocol`, `contract`, `impl`, `let`, or `logging` at to
 
 [Example](../compiler/vyrn-cli/tests/check/a_test_word_before_no_string_is_no_declaration.vyrn)
 
-## AssocTypeRhs
-
-`type {aname}` in a protocol declares an associated type and takes no right-hand side: the implementing type supplies it, so `type {aname} = ..` belongs in the `impl`
-
-[Example](../compiler/vyrn-cli/tests/check/row_assoc_type_rhs.vyrn)
-
 ## AssocTypeAfterMethods
 
 `type {aname}` must be declared before the methods of `{name}`: an associated type is resolved where it is named, so a signature above it cannot see it
@@ -2364,11 +2412,17 @@ module state `{name}` needs an initializer: write `let {name} = <value>` (top-le
 
 [Example](../compiler/vyrn-cli/tests/check/a_refutable_let_refuses_mut.vyrn)
 
-## LetPatternScrutinee
+## LetAlternatives
 
-the scrutinee of `let {variant}(..)` must be a name: a multi-payload pattern reads it once per binder, so bind the value with an ordinary `let` first
+a `let` pattern takes no `|`: the rest of the block is its one body, so ask with `if let` or `match`
 
-[Example](../compiler/vyrn-cli/tests/check/a_refutable_let_needs_a_named_scrutinee.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/row_let_alternatives.vyrn)
+
+## LetElseFalls
+
+the `else` of a `let` must leave the block: end it with `return`, `break`, `continue` or a call that never returns
+
+[Example](../compiler/vyrn-cli/tests/check/row_let_else_falls.vyrn)
 
 ## LetEmptyVariant
 
@@ -2471,6 +2525,8 @@ only `{home}` may call `{name}`
 ## ImplAwayFromPackages
 
 `impl {protocol} for {ty}` is refused: an impl lives in the package that declares `{protocol}` or the one that declares `{ty}`; wrap `{ty}` in a record of this package
+
+[Example](../compiler/vyrn-cli/tests/check/an_operator_over_two_foreign_types_is_refused.vyrn)
 
 ## ImplOfNum
 

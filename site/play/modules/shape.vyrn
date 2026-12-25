@@ -1,0 +1,6 @@
+// A type and a field are private to their file unless marked `export`.
+export type Shape = { export width: Int64, export height: Int64 }
+
+export fn area(s: read Shape) -> Int64 {
+    return s.width * s.height
+}

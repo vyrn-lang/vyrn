@@ -1,0 +1,10 @@
+type S = enum { N(Array<String>, Option<String>), M(String), Z }
+fn a(s: read Option<S>) -> String {
+    return match s { Some(M(t)) => t, Some(N(_, _)) | Some(Z) | None => "z" }
+}
+fn b(s: read Option<S>) -> String {
+    if let Some(N(xs, Some(t))) = s { return t } else { return "no" }
+}
+fn c(s: read S) -> String {
+    return match s { M(t) => t, N(_, _) => "", Z => "z" }
+}

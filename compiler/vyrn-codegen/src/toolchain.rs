@@ -252,13 +252,14 @@ pub fn simde_from(start: &Path) -> Option<(PathBuf, &'static str)> {
 }
 
 /// The WASI host the wasm2c route links: the imports [`crate::WASI_IMPORTS`] lists, each
-/// doing what the embedded engine does in `vyrn-genwasm/src/wasi.rs`. The driver defines
-/// `VYRN_W2C_HEADER` to the header wasm2c wrote.
+/// doing what the embedded engine does in `vyrn-genwasm/src/wasi.rs`.
 const WASI_HOST_C: &str = include_str!("wasi_host.c");
 
 /// The threads that run the operations of [`WASI_NET_C`] and [`WASI_SERVE_C`]: a module that
 /// links either links this beside the host. `wasi_ops.h` opens each of the three.
 pub const WASI_OPS_C: &str = concat!(include_str!("wasi_ops.h"), include_str!("wasi_ops.c"));
+/// The line of [`WASI_HOST_C`] that the header wasm2c wrote replaces.
+const HEADER_MARKER: &str = "/* @VYRN_W2C_HEADER@ */";
 
 /// The outbound-request client a module that imports `vyrn_wait.fetch` links beside the
 /// host: HTTP/1.1 and TLS, the same requests `vyrn-cli/src/fetch.rs` sends.
@@ -386,7 +387,9 @@ pub fn wasi_host_c(w2c_header: &str) -> String {
         block.push_str("struct w2c_vyrn {\n    int unused;\n};\nstatic struct w2c_vyrn g_vyrn;\n");
         block.push_str(&stubs);
     }
-    WASI_HOST_C.replace(EXTERN_STUBS_MARKER, &block)
+    WASI_HOST_C
+        .replace(EXTERN_STUBS_MARKER, &block)
+        .replacen(HEADER_MARKER, w2c_header, 1)
 }
 
 /// Returns `w2c_c`, the C wasm2c wrote, with every function that returns

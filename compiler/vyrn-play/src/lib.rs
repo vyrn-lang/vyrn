@@ -11,7 +11,7 @@
 //!
 //! Calling convention: `input_ptr(n)` reserves `n` bytes to write; an entry
 //! point takes the length and returns the result length, and [`play_tokens`] and
-//! [`play_check`] take the tab's kind, `vyrn` or `syntax`, before the text, and
+//! [`play_check`] take the tab's kind, which [`play_files`] gives, before the text, and
 //! [`play_check`], [`play_compile`] and the three cursor questions take the
 //! [`Project`] after it;
 //! `result_ptr()` says where the result is. The result is UTF-8 JSON, or from [`play_compile`] a
@@ -24,8 +24,10 @@ use std::cell::RefCell;
 use vyrn_frontend::classify::code_runs;
 use vyrn_frontend::diagnostics::{Diagnostic, Severity};
 use vyrn_frontend::lexer::{self, Tok};
-use vyrn_frontend::loader::{LoadOptions, MapResolver};
+use vyrn_frontend::loader::{normalize, LoadOptions, MapResolver};
+use vyrn_frontend::manifest::{language_entry, language_of, languages_of, Language};
 use vyrn_frontend::rules::{IntoHole, Rule};
+use vyrn_frontend::schema::Json;
 use vyrn_frontend::{
     analyze_linked, member_completions, member_context, resolve, scope_completions, string_context,
     string_literal_completions, Analysis, Completion, Resolution, SymbolKind,
@@ -89,7 +91,6 @@ struct Project {
 
 impl Project {
     fn of(json: &str) -> Project {
-        use vyrn_frontend::schema::Json;
         let Ok(doc) = vyrn_frontend::schema::parse_json(json) else {
             return Project::default();
         };
@@ -138,9 +139,126 @@ impl Kind {
     fn of(name: &str) -> Option<Kind> {
         match name {
             "vyrn" => Some(Kind::Vyrn),
-            "syntax" => Some(Kind::Syntax),
+            SYNTAX => Some(Kind::Syntax),
             _ => None,
         }
+    }
+}
+
+/// The languages the VS Code extension registers: each one's id, display name
+/// and extensions.
+const EDITOR: &str = include_str!("../../../editor/vscode/package.json");
+
+/// What the page shows and asks for each tab of the project, by path:
+/// `{"kind","name","icon"}`. `kind` is what [`play_tokens`] and [`play_check`]
+/// read it as, empty for neither; `icon` is the path of the tab holding its
+/// svg, or null.
+#[no_mangle]
+pub extern "C" fn play_files(project_len: usize) -> usize {
+    with_project(0, project_len, |_, project| {
+        files_json(project).into_bytes()
+    })
+}
+
+fn files_json(project: &Project) -> String {
+    let editor = vyrn_frontend::schema::parse_json(EDITOR).unwrap_or(Json::Null);
+    let rows = project.files.iter().map(|(path, _)| {
+        let own = own_language(project, path);
+        let id = match &own {
+            Some((_, l)) if l.module.is_none() => None,
+            Some((_, l)) if !is_default(path, l) => Some(CUSTOM.to_string()),
+            _ => language_id(&editor, path),
+        };
+        let kind = match id.as_deref() {
+            Some("vyrn" | "vyx" | "von") => "vyrn",
+            Some(SYNTAX) => SYNTAX,
+            _ => "",
+        };
+        let name = id.and_then(|id| language_name(&editor, &id));
+        let icon = own.and_then(|(dir, l)| {
+            let icon = normalize(&format!("{dir}/{}", l.icon?))
+                .trim_start_matches('/')
+                .to_string();
+            project
+                .files
+                .iter()
+                .any(|(p, _)| *p == icon)
+                .then_some(icon)
+        });
+        format!(
+            "{}:{{\"kind\":\"{kind}\",\"name\":{},\"icon\":{}}}",
+            json_str(path),
+            json_str(name.as_deref().unwrap_or("Plain text")),
+            icon.map_or("null".to_string(), |i| json_str(&i)),
+        )
+    });
+    format!("{{\"files\":{{{}}}}}", rows.collect::<Vec<_>>().join(","))
+}
+
+/// The kind of a `.syntax` tab, and the editor's id for its language.
+const SYNTAX: &str = "syntax";
+
+/// The editor's id for a file a project's own language module reads.
+const CUSTOM: &str = "vyrn-dsl";
+
+/// The `languages` entry of the nearest `vyrn.json` above `path` that names
+/// it, with that manifest's directory. A manifest that cannot be read has none.
+fn own_language(project: &Project, path: &str) -> Option<(String, Language)> {
+    let text = |file: &str| project.files.iter().find(|(p, _)| p == file);
+    let mut dir = path;
+    loop {
+        dir = dir.rfind('/').map_or("", |i| &dir[..i]);
+        let manifest = normalize(&format!("{dir}/vyrn.json"));
+        if let Some((_, json)) = text(manifest.trim_start_matches('/')) {
+            let exists = |f: &str| text(normalize(f).trim_start_matches('/')).is_some();
+            let languages = languages_of(json, dir, &exists).ok()?;
+            let rel = path[dir.len()..].trim_start_matches('/');
+            let entry = language_entry(&languages, rel)?.clone();
+            return Some((dir.to_string(), entry));
+        }
+        if dir.is_empty() {
+            return None;
+        }
+    }
+}
+
+/// Whether `entry` reads `path` with the module the toolchain itself would.
+fn is_default(path: &str, entry: &Language) -> bool {
+    language_of(None, path).is_some_and(|(_, module)| module == entry.module)
+}
+
+/// The languages of `editor`, the extension's manifest, as `(id, entry)`.
+fn editor_languages(editor: &Json) -> impl Iterator<Item = (&str, &Json)> {
+    let list = match editor.get("contributes").and_then(|c| c.get("languages")) {
+        Some(Json::Arr(items)) => items.as_slice(),
+        _ => &[],
+    };
+    list.iter().filter_map(|l| match l.get("id") {
+        Some(Json::Str(id)) => Some((id.as_str(), l)),
+        _ => None,
+    })
+}
+
+/// The id of the language that registers the extension of `path`.
+fn language_id(editor: &Json, path: &str) -> Option<String> {
+    let named = |l: &Json| match l.get("extensions") {
+        Some(Json::Arr(xs)) => {
+            (xs.iter()).any(|x| matches!(x, Json::Str(x) if path.ends_with(x.as_str())))
+        }
+        _ => false,
+    };
+    (editor_languages(editor).find(|(_, l)| named(l))).map(|(id, _)| id.to_string())
+}
+
+/// The first alias of language `id`, which an editor shows as its name.
+fn language_name(editor: &Json, id: &str) -> Option<String> {
+    let (_, l) = editor_languages(editor).find(|(i, _)| *i == id)?;
+    match l.get("aliases") {
+        Some(Json::Arr(names)) => names.iter().find_map(|n| match n {
+            Json::Str(n) => Some(n.clone()),
+            _ => None,
+        }),
+        _ => None,
     }
 }
 
@@ -561,7 +679,7 @@ fn grammar_check_json(src: &str) -> String {
         Err(e) => vec![Diagnostic::error(
             e.line,
             e.col,
-            "syntax",
+            SYNTAX,
             e.sentence.replace('\n', " "),
         )],
     };
@@ -1247,5 +1365,64 @@ mod tests {
         assert!(hover.contains("fn at(x: Int64) -> Point"), "{hover}");
         let call = signature_json(src, &project, 3, 16);
         assert!(call.contains("\"arg\":0"), "{call}");
+    }
+
+    /// The `(kind, name, icon)` [`files_json`] gives `path` in a project of
+    /// `files`.
+    fn file_row(files: &[(&str, &str)], path: &str) -> String {
+        let owned = |(p, t): &(&str, &str)| (p.to_string(), t.to_string());
+        let project = Project {
+            path: String::new(),
+            files: files.iter().map(owned).collect(),
+        };
+        let json = files_json(&project);
+        let at = json.find(&json_str(path)).expect("the file has a row");
+        let row = &json[at + json_str(path).len() + 1..];
+        row[..=row.find('}').expect("a row ends")].to_string()
+    }
+
+    #[test]
+    fn a_file_is_what_the_editor_registers_its_extension_as() {
+        let row = |path| file_row(&[(path, "")], path);
+        assert_eq!(
+            row("a/m.vyrn"),
+            r#"{"kind":"vyrn","name":"Vyrn","icon":null}"#
+        );
+        assert_eq!(row("m.von"), r#"{"kind":"vyrn","name":"VON","icon":null}"#);
+        assert_eq!(
+            row("g.syntax"),
+            r#"{"kind":"syntax","name":"Vyrn Syntax","icon":null}"#
+        );
+        assert_eq!(
+            row("notes.md"),
+            r#"{"kind":"","name":"Plain text","icon":null}"#
+        );
+    }
+
+    /// The nearest manifest's last matching entry decides, as the compiler
+    /// reads it, and an unreadable manifest decides nothing.
+    #[test]
+    fn a_projects_languages_entry_decides_its_files() {
+        let calc = r#"{"languages":[{"files":"*.calc","module":null},{"files":"**/*.calc","module":"./calc","icon":"icons/c.svg"},{"files":"*.syntax","module":null}]}"#;
+        let files = [
+            ("p/vyrn.json", calc),
+            ("p/calc.vyrn", ""),
+            ("p/icons/c.svg", "<svg/>"),
+            ("p/a.calc", ""),
+            ("p/deep/b.calc", ""),
+            ("p/g.syntax", ""),
+            ("p/q/vyrn.json", "{}"),
+            ("p/q/c.calc", ""),
+            ("c.calc", ""),
+        ];
+        let own = r#"{"kind":"","name":"Vyrn language file","icon":"p/icons/c.svg"}"#;
+        let plain = r#"{"kind":"","name":"Plain text","icon":null}"#;
+        assert_eq!(file_row(&files, "p/a.calc"), own);
+        assert_eq!(file_row(&files, "p/deep/b.calc"), own);
+        for path in ["p/g.syntax", "p/q/c.calc", "c.calc"] {
+            assert_eq!(file_row(&files, path), plain, "{path}");
+        }
+        let broken = [("vyrn.json", "{"), ("m.vyrn", "")];
+        assert!(file_row(&broken, "m.vyrn").contains("\"kind\":\"vyrn\""));
     }
 }

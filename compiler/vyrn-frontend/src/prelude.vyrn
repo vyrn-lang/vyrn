@@ -325,15 +325,21 @@ protocol Ord: Eq {
 protocol Num: Ord {}
 
 protocol Add {
-    fn add(self, other: Self) -> Self
+    type Other = Self
+    type Output = Self
+    fn add(self, other: Other) -> Output
 }
 
 protocol Sub {
-    fn sub(self, other: Self) -> Self
+    type Other = Self
+    type Output = Self
+    fn sub(self, other: Other) -> Output
 }
 
 protocol Mul {
-    fn mul(self, other: Self) -> Self
+    type Other = Self
+    type Output = Self
+    fn mul(self, other: Other) -> Output
 }
 
 protocol FromString {

@@ -653,7 +653,7 @@ fn a_match_consume_binder_owns_its_must_use_payload() {
 fn a_loop_that_takes_its_container_owns_each_must_use_element() {
     let left = "`t` does not reach every element of `xs`: a `break` or a `return` leaves the \
                 rest undisposed";
-    let cases: [(&str, String, Result<&str, &str>); 6] = [
+    let cases: [(&str, String, Result<&str, &str>); 7] = [
         (
             "read",
             format!(
@@ -703,6 +703,15 @@ fn a_loop_that_takes_its_container_owns_each_must_use_element() {
                  drop xs return 0 }}"
             ),
             Ok("end b\nend a"),
+        ),
+        (
+            "else",
+            format!(
+                "{TXN} fn main() -> Int64 {{ let mut xs = pool() \
+                 if let None = xs.pop() {{ print(\"none\") }} else {{ print(\"lost\") }} \
+                 drop xs return 0 }}"
+            ),
+            Err("`xs.pop(..)` is an `Option<Txn>` and is never disposed"),
         ),
     ];
     judged("mustuse-loop", cases);
