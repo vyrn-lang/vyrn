@@ -1847,6 +1847,31 @@ examples/unionfindtested.vyrn	forest	yes	no, its effect set is alloc
 examples/unionfindtested.vyrn	find	yes	no, `f` is Forest, not an integer, Float32, Bool or a read array of one
 examples/unionfindtested.vyrn	union	yes	no, `f` is Forest, not an integer, Float32, Bool or a read array of one
 examples/unionfindtested.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/unionimpls.vyrn	open	yes	no, its effect set is alloc
+examples/unionimpls.vyrn	main	no, it calls `use`, which is not trap-free	no, its effect set is alloc, write-output
+examples/unionimpls.vyrn	Fast*Int64.step	yes	no, `self` is Fast, not an integer, Float32, Bool or a read array of one
+examples/unionimpls.vyrn	Fast.reset	yes	no, `self` is Fast, not an integer, Float32, Bool or a read array of one
+examples/unionimpls.vyrn	Fast.done	yes	no, `self` is Fast, not an integer, Float32, Bool or a read array of one
+examples/unionimpls.vyrn	Slow*Int64.step	yes	no, `self` is Slow, not an integer, Float32, Bool or a read array of one
+examples/unionimpls.vyrn	Slow.reset	yes	no, `self` is Slow, not an integer, Float32, Bool or a read array of one
+examples/unionimpls.vyrn	Slow.done	yes	no, `self` is Slow, not an integer, Float32, Bool or a read array of one
+examples/unionimpls.vyrn	Idle*Int64.step	yes	no, `self` is Idle, not an integer, Float32, Bool or a read array of one
+examples/unionimpls.vyrn	Idle.reset	yes	no, `self` is Idle, not an integer, Float32, Bool or a read array of one
+examples/unionimpls.vyrn	Idle.done	yes	no, `self` is Idle, not an integer, Float32, Bool or a read array of one
+examples/unionimpls.vyrn	Any*Int64.step	yes	no, its effect set is alloc
+examples/unionimpls.vyrn	Any.reset	yes	no, its effect set is alloc
+examples/unionimpls.vyrn	Any.done	yes	no, its effect set is alloc
+examples/unionimpls.vyrn	Two*Int64.step	yes	no, its effect set is alloc
+examples/unionimpls.vyrn	Two.reset	yes	no, its effect set is alloc
+examples/unionimpls.vyrn	Two.done	yes	no, its effect set is alloc
+examples/unionimpls.vyrn	where$p"slow"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+examples/unionimpls.vyrn	where$c"slow"	no, it calls `panic`	no, its effect set is trap
+examples/unionimpls.vyrn	Any*Int64.run	no, it calls `Fast*Int64.run`, which is not trap-free	no, its effect set is alloc
+examples/unionimpls.vyrn	Fast*Int64.run	no, it calls a function value	no, its effect set is alloc
+examples/unionimpls.vyrn	Idle*Int64.run	yes	no, `self` is Idle, not an integer, Float32, Bool or a read array of one
+examples/unionimpls.vyrn	Slow*Int64.run	no, it calls a function value	no, its effect set is alloc
+examples/unionimpls.vyrn	Two*Int64.run	no, it calls `Fast*Int64.run`, which is not trap-free	no, its effect set is alloc
+examples/unionimpls.vyrn	use	no, it calls `Any*Int64.run`, which is not trap-free	no, its effect set is alloc, write-output
 examples/unionmembers.vyrn	greet	yes	no, its effect set is alloc
 examples/unionmembers.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/unionmembers.vyrn	Mark.shown	yes	no, its effect set is alloc

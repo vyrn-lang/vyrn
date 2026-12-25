@@ -1062,6 +1062,13 @@ fn check_accum_inner(
                     continue;
                 }
                 let Some(f) = provided else {
+                    let decls = crate::types::decl_map(program);
+                    if let Some(Err(why)) = crate::ctor::forwarded(program, imp, p, &decls) {
+                        let (protocol, ty) = (&imp.protocol, &imp.ty);
+                        let at = imp.head_span();
+                        out.push(cerr_at!(imp.line, at, UnionNotForwarded, protocol, ty, why));
+                        break;
+                    }
                     out.push(cerr_at!(
                         imp.line,
                         imp.head_span(),

@@ -103,6 +103,12 @@ projection `{name}` does not match protocol `{protocol}`: it declares `{want}`, 
 
 [Example](../compiler/vyrn-cli/tests/check/a_prelude_protocol_impl_provides_every_method.vyrn)
 
+## UnionNotForwarded
+
+`impl {protocol} for {ty}` writes no member, so each call would go to the type `{ty}` holds, and {why}; write the members
+
+[Example](../compiler/vyrn-cli/tests/check/a_union_takes_no_impl_a_member_lacks.vyrn)
+
 ## MethodMismatchesProtocol
 
 `{head}` does not match protocol `{protocol}`: it declares `{want}`, this provides `{got}`

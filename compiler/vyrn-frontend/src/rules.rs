@@ -322,6 +322,9 @@ rules! {
         "`impl {protocol} for {ty}` does not provide `{want}`, which protocol `{protocol}` \
         declares: a protocol's methods are all required, so anything \
         holding a `T: {protocol}` may call it";
+    UnionNotForwarded { protocol, ty, why }
+        "`impl {protocol} for {ty}` writes no member, so each call would go to the \
+        type `{ty}` holds, and {why}; write the members";
     MethodMismatchesProtocol { head, protocol, want, got }
         "`{head}` does not match protocol `{protocol}`: it declares `{want}`, this \
         provides `{got}`";

@@ -502,8 +502,11 @@ compiler/vyrn-cli/tests/check/a_union_has_no_constructor.vyrn	0	cbf29ce484222325
 compiler/vyrn-cli/tests/check/a_union_keeps_no_record_it_only_reads.vyrn	0	cbf29ce484222325	20	18	cda19deada71a6a3
 compiler/vyrn-cli/tests/check/a_union_of_a_runtime_modules_records_encodes_as_written.vyrn	0	cbf29ce484222325	20	20	90416db593fd149e
 compiler/vyrn-cli/tests/check/a_union_of_two_instances_of_a_record_is_refused.vyrn	0	cbf29ce484222325	20	19	5bbd7384153b9f49
+compiler/vyrn-cli/tests/check/a_union_takes_no_impl_a_member_lacks.vyrn	0	cbf29ce484222325	20	16	224ed8c9b4d4f1f1
 compiler/vyrn-cli/tests/check/a_union_that_names_itself_is_refused.vyrn	0	cbf29ce484222325	20	17	6b23f3ba9b3934af
 compiler/vyrn-cli/tests/check/a_union_written_in_every_type_position_checks.vyrn	0	cbf29ce484222325	20	18	f86beefb7f8ae529
+compiler/vyrn-cli/tests/check/a_unions_given_member_copies_no_memory.vyrn	0	cbf29ce484222325	20	20	a9af4b600b980c77
+compiler/vyrn-cli/tests/check/a_unions_given_member_takes_no_second_self.vyrn	0	cbf29ce484222325	20	16	ca3ec5eef80daabd
 compiler/vyrn-cli/tests/check/a_use_of_unsized_int_is_an_unknown_type.vyrn	0	cbf29ce484222325	20	16	066e968c7486723a
 compiler/vyrn-cli/tests/check/a_user_container_states_a_clause_under_a_bound.vyrn	0	cbf29ce484222325	20	18	c73ce9deb722b93f
 compiler/vyrn-cli/tests/check/a_user_function_states_a_clause_under_a_bound.vyrn	0	cbf29ce484222325	20	18	9b44922877733bc3
@@ -2058,6 +2061,7 @@ examples/twdemo.vyrn	0	cbf29ce484222325	20	18	b04845242a7f38a8
 examples/twotypes.vyrn	0	cbf29ce484222325	20	18	151e9db4670816a3
 examples/unionfind.vyrn	0	cbf29ce484222325	20	18	9ab2a0ac451290f9
 examples/unionfindtested.vyrn	0	cbf29ce484222325	20	15	4d0cdb6b038dab19
+examples/unionimpls.vyrn	0	cbf29ce484222325	20	18	3531ee586d8a4500
 examples/unionmembers.vyrn	0	cbf29ce484222325	20	19	fb500df9aea3fed9
 examples/unions.vyrn	0	cbf29ce484222325	20	20	6654fa4335d5edcc
 examples/unions_fail.vyrn	0	cbf29ce484222325	20	19	013c4b556e882c53

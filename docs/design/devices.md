@@ -54,12 +54,12 @@ a lambda:
 - `Gpu.open() ?? Cpu.threads()`: with `type Device = Gpu | Cpu` declared, the two
   join to `Device`. With no such declaration they are refused as differing
   types.
-- `Device` as a `Kernels`: refused, "Device does not satisfy `Kernels`". An impl
-  written by hand, which matches and calls each member's `fill`, works. So one
-  rule is missing: a union has a protocol where each member has it.
+- `Device` as a `Kernels`: `impl Kernels for Device {}` gives it each member's own
+  `fill` (`examples/unionimpls.vyrn`). Written that day for this.
 - A bound on a `fn` parameter exists, `effects alloc + trap`. It has no word for
   an unbounded loop, and by its rule a failed check, such as an index out of
-  bounds, is no effect.
+  bounds, is no effect. A protocol's member cannot state such a bound: its
+  signature keeps the parameter's type alone.
 
 ## Open
 
