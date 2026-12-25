@@ -1,0 +1,23 @@
+// A type and another module's variant may share a name where no module sees both:
+// `m.get` links `Key` of std/keys, and std/html has a variant `Key`.
+
+import { print } from "std/io"
+import { el, toHtmlString, text } from "std/html"
+
+type Msg = enum { Header, Handle }
+
+fn name(m: Msg) -> String {
+    return match m {
+        Header => "header",
+        Handle => "handle",
+    }
+}
+
+fn main() -> Int64 {
+    let m: Map<String, Int64> = ["a": 1]
+    if m.has("a") {
+        print(m.get("a"))
+    }
+    print(toHtmlString(el("p", [], [text(name(Header))])))
+    return 0
+}

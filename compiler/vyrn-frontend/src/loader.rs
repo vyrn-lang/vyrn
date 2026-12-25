@@ -6433,6 +6433,36 @@ fn resolve_aliases(
         }
     }
 
+    // A type and another module's variant may share a name while no module
+    // sees both: the type is renamed apart. A module sees a variant where it
+    // imports from the module of its enum.
+    let mut variant_homes: HashMap<&str, Vec<&str>> = HashMap::new();
+    for m in modules.iter().filter(|m| m.injected.is_none()) {
+        for t in &m.program.type_decls {
+            for v in crate::types::declared_variants(t).into_iter().flatten() {
+                (variant_homes.entry(&v.name).or_default()).push(&m.key);
+            }
+        }
+    }
+    for m in modules.iter().filter(|m| m.injected.is_none()) {
+        for t in m.program.type_decls.iter().filter(|t| t.line != 0) {
+            let Some(homes) = variant_homes.get(t.name.as_str()) else {
+                continue;
+            };
+            let sees_both = modules.iter().any(|x| {
+                let from = |key: &str| x.key == key || x.import_targets.iter().any(|t| t == key);
+                let flat = (x.program.imports.iter().zip(&x.import_targets)).any(|(i, target)| {
+                    *target == m.key
+                        && (i.names.iter()).any(|n| n.alias.is_none() && n.original == t.name)
+                });
+                (x.key == m.key || flat) && homes.iter().any(|h| from(h))
+            });
+            if !sees_both {
+                rename_apart(&mut foreign_renames, &m.key, &t.name);
+            }
+        }
+    }
+
     // Pass 2: per-module reference-rewrite maps (alias or local -> resolved decl).
     let mut rewrites: HashMap<String, HashMap<String, String>> = HashMap::new();
     for m in modules.iter() {
