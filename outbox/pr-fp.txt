@@ -1,0 +1,52 @@
+kind: pr
+head: faster-proofs-and-par-memory
+base: main
+title: perf(proofs): whole-body proofs in half the time, and std/par reuses its results' memory
+
+`vyrn why --cost` answers the same in less time, and two faults of `std/par` are fixed. It is built on #545.
+
+## What changed
+
+**Proof search**
+
+- Only products of facts with a term that matters are multiplied out. The kept products and their order are the same, so every certificate is.
+- A goal that fails is solved once, where it was solved twice over the same rows.
+- What a caller shows ends the proof at its last call, as the removed checks already did.
+
+**std/par**
+
+- After a `parMap`, `env` could read a wrong variable or none, and a clock read could stop with an out-of-bounds access: a job's result wrote over the word that keeps the environment. It has a cell of its own now.
+- Each call kept the memory of its result. The result is now copied through the allocator, and the span it landed in is dropped.
+
+## Numbers
+
+| `vyrn why --cost`, best of 3 interleaved | before | after |
+|---|---|---|
+| `std/regex` | 73.8 s | 37.0 s |
+| `std/num` | 27.0 s | 12.7 s |
+| `std/vyx-hints` | 24.9 s | 4.6 s |
+| `std/rpc` | 14.9 s | 2.8 s |
+| `std/vyx` | 10.9 s | 3.3 s |
+| `std/strings` | 7.8 s | 6.7 s |
+| `std/json5` | 3.6 s | 2.2 s |
+
+| `parMap` over 4,000,000 `Int64`, native, 4 workers | before | after |
+|---|---|---|
+| memory held after 80 calls | 2,720 MB | 222 MB |
+| one call over 1,000,000 integers | 12.6 to 12.9 ms | 11.3 to 11.7 ms |
+| one call over 1,000,000 strings | 32.0 to 33.2 ms | 34.0 to 35.0 ms |
+
+Strings are slower by one more copy of each.
+
+1,089 of the 1,091 bodies scanned prove whole; 261 more functions with removed checks are outside the model. Open among those scanned are `reverse` in `std/regex` and `vyxCopyImport` in `std/vyx`; the second keeps an index check since #542, not because of this change.
+
+As a check of the last change, ten small callers, eight of them unsafe, get the same verdict before and after, and each unsafe one keeps its check.
+
+## Gates
+
+- [x] `cargo fmt --all --check`
+- [x] `cargo build --release -p vyrn-cli`, 0 warnings
+- [x] `cargo nextest run --release --workspace`: 2,242 of 2,242 on top of #545
+- [x] ignored suites: the pin, verdict, census, wasm and residue tests pass; the native route, guard mutation and fuel are left to CI
+- [x] corpus diff against #545: one new root, and nothing else moves
+- [x] allocations against #545: from -14.1% (`maxof`) to +0.065% (`quotient`), 328 programs compared
