@@ -1,6 +1,6 @@
 import { assert, assertEq } from "std/assert"
 
-export type Example = { id: String, title: String, src: String, stdin: String }
+export type Example = { id: String, export title: String, src: String, stdin: String }
 
 export fn playExamples() -> Array<Example> {
     return [
