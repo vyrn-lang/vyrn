@@ -171,8 +171,18 @@
         "category": "Vyrn"
       },
       {
+        "command": "vyrn.profileMemory",
+        "title": "Vyrn: Profile Memory",
+        "category": "Vyrn"
+      },
+      {
         "command": "vyrn.profileTests",
         "title": "Vyrn: Profile Tests",
+        "category": "Vyrn"
+      },
+      {
+        "command": "vyrn.profileTestsMemory",
+        "title": "Vyrn: Profile Test Memory",
         "category": "Vyrn"
       },
       {

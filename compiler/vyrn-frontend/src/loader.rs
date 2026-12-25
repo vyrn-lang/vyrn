@@ -1515,6 +1515,20 @@ fn flag(name: &str) -> bool {
 }
 
 static PROFILE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static NAMES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Asks for function names and source lines in each module ([`named_build`]).
+pub fn names_on() {
+    NAMES.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether a module names its functions and maps its code to source lines, for a sampler
+/// ([`names_on`]), the profile instrument or `VYRN_WASM_NAMES`. Its code is the same either way.
+pub fn named_build() -> bool {
+    NAMES.load(std::sync::atomic::Ordering::Relaxed)
+        || profile_build(false)
+        || flag("VYRN_WASM_NAMES")
+}
 
 /// Asks for the profile instrument: an audited build whose allocator also
 /// counts blocks per source line. `vyrn run --profile` calls it before the

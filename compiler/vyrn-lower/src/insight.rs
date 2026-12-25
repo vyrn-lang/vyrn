@@ -104,7 +104,7 @@ pub enum Verb {
 }
 
 impl Verb {
-    /// The verb's key: a profile's sites ([`crate::lastrun`]) name a row by it.
+    /// The verb's key: a profile's sites ([`crate::profile`]) name a row by it.
     pub fn word(self) -> &'static str {
         match self {
             Verb::Copies => "copies",
