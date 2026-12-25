@@ -1087,3 +1087,100 @@ fn count_up_is_proved_and_its_wrong_body_is_refuted() {
     );
     assert!(!run::traps(&ss, &[(n, 9)], 3), "nor is one out of turns");
 }
+
+const DECK: &str = "fn order(n: Int64 where value >= 1) -> Array<Int64> {
+    let mut out: Array<Int64> = []
+    let mut i = 0
+    while i < n {
+        out.push(i)
+        i = i + 1
+    }
+    return out
+}
+
+fn turned(p: consume Array<Int64>, k: Int64) -> Array<Int64> {
+    let mut a = p
+    let t = a[0]
+    a[0] = a[k]
+    a[k] = t
+    return a
+}
+
+fn climbs(p: consume Array<Int64>) -> Int64 {
+    let mut a = p
+    let mut n = 0
+    let mut k = a[0]
+    while k != 0 && n < 9 {
+        a = turned(a, k)
+        n = n + 1
+        k = a[0]
+    }
+    return n
+}
+
+fn joined(n: Int64) -> Int64 {
+    let mut a: Array<Int64> = [1, 2]
+    let b: Array<Int64> = [3]
+    a.append(b)
+    return a[2] + n
+}
+
+fn main() -> Int64 {
+    let p = order(4)
+    let mut q: Array<Int64> = []
+    q.copyFrom(p)
+    return p[0] + joined(1) + climbs(consume q)
+}
+";
+
+/// A copy, a refill and an append are as long as what they copy, and hold the
+/// elements of what they copy. A function that takes an array and answers it
+/// says how long the answer is and where its elements lie, so a loop that
+/// gives its array away each turn keeps both.
+#[test]
+fn an_array_given_away_and_answered_keeps_its_length_and_its_range() {
+    proves_whole(
+        DECK,
+        "deck.vyrn",
+        &[("turned", 4), ("climbs", 2), ("joined", 1)],
+    );
+}
+
+/// An answer that is longer than what was given, or holds an element the
+/// array given does not bound, is not shown; nor is a call that gives an
+/// index outside the array, or an array not refilled first.
+#[test]
+fn an_answer_that_breaks_the_length_or_the_range_is_not_shown() {
+    let grown = edited(DECK, "    a[k] = t\n", "    a[k] = t\n    a.push(t)\n");
+    let past = edited(DECK, "    a[k] = t\n", "    a[k] = t + 1\n");
+    assert_eq!(
+        shows(DECK, "turned", &[DECK, &grown, &past]),
+        [Some(true), Some(false), Some(false)]
+    );
+    let late = edited(DECK, "turned(a, k)", "turned(a, k + 1)");
+    assert_eq!(
+        shows(DECK, "climbs", &[DECK, &late]),
+        [Some(true), Some(false)]
+    );
+    let empty = edited(DECK, "    q.copyFrom(p)\n", "");
+    let added = edited(
+        DECK,
+        "    q.copyFrom(p)\n",
+        "    q.copyFrom(p)\n    q.push(9)\n",
+    );
+    assert_eq!(
+        shows(DECK, "main", &[DECK, &empty, &added]),
+        [Some(true), Some(false), Some(false)]
+    );
+}
+
+/// An append adds as many elements as the array it reads has, and no more.
+#[test]
+fn an_append_of_nothing_adds_no_element() {
+    let none = edited(DECK, "= [3]", "= []");
+    let (program, world) = checked(&none, "none.vyrn");
+    let v = (vyrn_lower::verdict::table(&program, &world).into_iter())
+        .find(|v| program.functions[v.id.index()].name == "joined")
+        .expect("the function has a verdict");
+    assert_eq!(world.whole(v.id), None);
+}

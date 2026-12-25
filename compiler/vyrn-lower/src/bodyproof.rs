@@ -272,6 +272,9 @@ struct Walk<'a> {
     typing: HashSet<ExprId>,
     /// The candidates among them, each by its loop.
     lost: std::collections::BTreeSet<(usize, usize)>,
+    /// Whether the goal is a guessed bound of each element of an array. Most
+    /// are wrong, and one that holds is linear: no product of facts shows it.
+    guess: bool,
     /// How many facts its searches have read.
     work: usize,
     /// The splits left to the leaf's search.
@@ -1512,7 +1515,12 @@ impl<'a> Walk<'a> {
             let p = self.quant(q, s, None)?;
             let shown = match cand.is_some_and(|j| self.lost.contains(&(n, j))) {
                 true => self.n.refl,
-                false => self.shows_quant(q, s, &[])?,
+                false => {
+                    self.guess = cand.is_some();
+                    let shown = self.shows_quant(q, s, &[]);
+                    self.guess = false;
+                    shown?
+                }
             };
             ps.push((p, shown));
         }
@@ -2244,7 +2252,7 @@ impl<'a> Walk<'a> {
 
     /// `a <= b` from the facts and the products of two of them.
     fn products(&mut self, a: &Val, b: &Val) -> Res<ExprId> {
-        if (self.reach)(self.ob) < Reach::Bounds {
+        if self.guess || (self.reach)(self.ob) < Reach::Bounds {
             return None;
         }
         let goal = b.poly.plus(&a.poly, -1);
@@ -3309,6 +3317,7 @@ impl<'a> Walk<'a> {
             tags: c.tags,
             reach: c.reach,
             lost: Default::default(),
+            guess: false,
             work: 0,
             slots,
             arrays,
