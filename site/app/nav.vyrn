@@ -25,10 +25,6 @@ export fn pageHeadOf(path: String) -> Head {
 
 export type NavRow = { export href: String, label: String }
 
-export fn themeControl() -> Markup {
-    return TrustedMarkup("<button type=\"button\" class=\"theme\" data-theme-cycle aria-label=\"Theme: System. Press to use Light.\">System</button>")
-}
-
 export fn navRows() -> Array<NavRow> {
     let mut out: Array<NavRow> = []
     for m in menu() {

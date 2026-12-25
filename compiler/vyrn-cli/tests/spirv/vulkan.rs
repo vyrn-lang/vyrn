@@ -2,6 +2,7 @@
 
 use ash::{vk, Device, Entry, Instance};
 use std::ffi::CString;
+use vyrn_codegen::spirv::FloatControls;
 
 /// The Vulkan loader and its devices.
 pub struct Vulkan {
@@ -12,6 +13,7 @@ pub struct Vulkan {
 /// A device that runs every kernel, open for dispatches.
 pub struct Gpu {
     pub name: String,
+    pub floats: FloatControls,
     device: Device,
     memory: vk::PhysicalDeviceMemoryProperties,
     queue: vk::Queue,
@@ -57,6 +59,14 @@ impl Vulkan {
                 .push_next(&mut v12);
             i.get_physical_device_features2(physical, &mut all);
             let int64 = all.features.shader_int64;
+            let mut p12 = vk::PhysicalDeviceVulkan12Properties::default();
+            let mut offers = vk::PhysicalDeviceProperties2::default().push_next(&mut p12);
+            i.get_physical_device_properties2(physical, &mut offers);
+            let floats = FloatControls {
+                subnormals: p12.shader_denorm_preserve_float32 == vk::TRUE,
+                round_to_even: p12.shader_rounding_mode_rte_float32 == vk::TRUE,
+                signed_zero_inf_nan: p12.shader_signed_zero_inf_nan_preserve_float32 == vk::TRUE,
+            };
             for (has, what) in [
                 (int64, "shaderInt64"),
                 (v11.storage_buffer16_bit_access, "storageBuffer16BitAccess"),
@@ -88,6 +98,7 @@ impl Vulkan {
                 (i.create_device(physical, &info, None)).map_err(|e| format!("{name}: {e}"))?;
             Ok(Gpu {
                 name: name.into(),
+                floats,
                 memory: i.get_physical_device_memory_properties(physical),
                 queue: device.get_device_queue(family, 0),
                 family,

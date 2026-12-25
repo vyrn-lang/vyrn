@@ -85,7 +85,12 @@ examples/linear.vyrn	exported	7	182	212
 examples/oddsum.vyrn	exported	1	106	130
 examples/reverse.vyrn	exported	4	10	15
 examples/structural.vyrn	exported	2	175	205
+site/guide/cases.vyrn	exported	2	177	211
+site/guide/firsttheorem.vyrn	exported	1	106	130
+site/guide/induction.vyrn	exported	4	10	15
+site/guide/laws.vyrn	exported	5	119	148
 site/play/proof/main.vyrn	exported	1	6	11
+site/refused/unproved.vyrn	refused	-	-	-
 std/arith.vyrn	exported	197	272	316
 std/bodymodel.vyrn	exported	189	529	628
 std/lawful.vyrn	exported	27	69	87

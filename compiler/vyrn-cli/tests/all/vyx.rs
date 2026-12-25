@@ -213,6 +213,61 @@ fn a_wrong_event_is_refused_at_its_attribute() {
     }
 }
 
+/// What is wrong with the code of a template is one error at its place, wherever the
+/// code breaks and whichever step refuses it.
+#[test]
+fn wrong_template_code_is_one_error_at_its_place() {
+    // `stopEvent` is not imported here, and the program links its module.
+    const LINKED: &str = "import { mountedView } from \"std/dom\"\n";
+    for (tag, node, says) in [
+        (
+            "oneclose",
+            "<b @click=\"pick(1) }\">x</b>",
+            "Widget.vyx:5:20: `}` closes no bracket",
+        ),
+        (
+            "oneopen",
+            "<b :title=\"f([1)\">x</b>",
+            "Widget.vyx:5:16: `)` closes no bracket",
+        ),
+        (
+            "onelast",
+            "<b>{{ f(\")\" }}</b>",
+            "Widget.vyx:5:8: `(` is never closed",
+        ),
+        (
+            "oneentity",
+            "<b @click=\"pick(&quot;x&quot;)\">x</b>",
+            "Widget.vyx:5:12: unexpected token in expression: `&`",
+        ),
+        (
+            "oneblock",
+            "<b @click=\"{ pick(1) }\">x</b>",
+            "Widget.vyx:5:12: unexpected token in expression: `{`",
+        ),
+        (
+            "oneimport",
+            "<b @click=\"stopEvent()\">x</b>",
+            "Widget.vyx:5:12: function `stopEvent` is defined in `std/dom`",
+        ),
+    ] {
+        let dir = scratch(tag);
+        write(
+            &dir.join("comp/Widget.vyx"),
+            &format!(
+                "<script>\nfn pick(id: Int64) {{}}\n</script>\n<template>\n{node}\n</template>\n"
+            ),
+        );
+        write(&dir.join("app.vyrn"), &format!("{LINKED}{APP}"));
+        let (ok, text) = check_app(&dir);
+        assert!(!ok && text.contains(says), "{node}:\n{text}");
+        let errors = text
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("note:"));
+        assert_eq!(errors.count(), 1, "{node}:\n{text}");
+    }
+}
+
 /// `@pick` on a component is its prop `onPick`, whose type says what `event` is.
 #[test]
 fn a_component_event_fills_a_function_prop() {
@@ -344,6 +399,59 @@ fn a_component_with_state_is_found_through_those_without() {
     let gen = String::from_utf8_lossy(&gen.stdout).to_string();
     assert!(gen.contains("vyxKit.tone_at("), "{gen}");
     assert!(!gen.contains("local_at("), "{gen}");
+}
+
+/// A page passes a place to a component of its own folder that has state, or that holds
+/// one of the kit's that does, in a loop too.
+#[test]
+fn a_page_finds_state_in_its_own_folder_and_past_it() {
+    let dir = scratch("ownstate");
+    let holder = |n: i32| {
+        format!("<script>\nstate {{ n: Int64 = {n} }}\n</script>\n<template><i @click=\"state.n = 0\">{{{{ state.n }}}}</i></template>")
+    };
+    write(&dir.join("kit/Mark.vyx"), &holder(7));
+    write(&dir.join("parts/Held.vyx"), &holder(8));
+    write(
+        &dir.join("parts/Through.vyx"),
+        "<template><b><Mark/></b></template>",
+    );
+    write(
+        &dir.join("parts/Plain.vyx"),
+        "<template><u>plain</u></template>",
+    );
+    write(
+        &dir.join("pages/index.vyx"),
+        "<template><main><Held/><Through/><Plain/><Held v-for=\"k in [1, 2]\" :key=\"k\"/></main></template>",
+    );
+    write(
+        &dir.join("app.vyrn"),
+        r#"import { pagesWith } from "std/ui"
+import { route } from pagesWith("./pages", "./parts", "./kit")
+import { print } from "std/io"
+import { Request } from "std/message"
+
+fn main() -> Int64 {
+    print(route(Request { method: "GET", path: "/", headers: [:], body: [] }).bodyText() ?? "")
+    return 0
+}
+"#,
+    );
+    let (ok, out) = run_app(&dir);
+    assert!(ok, "{out}");
+    assert!(
+        out.contains("<main><i>8</i><b><i>7</i></b><u>plain</u><i data-key=\"1\">8</i>"),
+        "{out}"
+    );
+    let gen = vyrn()
+        .arg("emit-gen")
+        .arg(dir.join("app.vyrn"))
+        .output()
+        .expect("emit-gen");
+    let gen = String::from_utf8_lossy(&gen.stdout).to_string();
+    for call in ["vyxOwn.held_at(", "vyxOwn.through_at(", "vyxKit.mark_at("] {
+        assert!(gen.contains(call), "{call}: {gen}");
+    }
+    assert!(!gen.contains("plain_at("), "{gen}");
 }
 
 /// Components declare the same names, each its own: in a hole of a string, in a type, an

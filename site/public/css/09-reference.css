@@ -83,7 +83,7 @@ pre.doccode::-webkit-scrollbar { display: none; }
 }
 .pager a:hover { border-color: var(--accent); color: var(--accent); }
 .pager a .eyebrow { display: block; margin-bottom: 4px; }
-.pager a.next { text-align: right; grid-column: -2; }
+.pager a[rel="next"] { text-align: right; grid-column: -2; }
 
 .finder { margin-top: var(--s4); }
 .finder label { display: block; margin-bottom: var(--s1); }

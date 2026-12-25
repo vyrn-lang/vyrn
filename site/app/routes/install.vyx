@@ -1,8 +1,10 @@
 <script>
 import { Head } from "std/ui"
+import { InstallTarget } from "../shape"
 import { pageHeadOf } from "../nav"
 import { shellHtml } from "../code"
-import { hasRelease, releaseTag, InstallTarget, installTargets, installScript } from "../repo"
+import { hasRelease, releaseTag } from "../repo"
+import { installTargets, installScript } from "../site"
 
 export fn head() -> Head {
     return pageHeadOf("/install")
@@ -43,19 +45,12 @@ fn osId(p: InstallTarget) -> String {
 
 /// The `.txt` twin: GitHub Pages serves `.sh` and `.ps1` as downloads.
 fn scriptHref(p: InstallTarget) -> String {
-    if p.id == "windows" {
-        return "/install.ps1.txt"
-    }
-    return "/install.sh.txt"
+    return "/" + p.script + ".txt"
 }
 
 fn scriptDownload(p: InstallTarget) -> String {
-    if p.id == "windows" {
-        return "/install.ps1"
-    }
-    return "/install.sh"
+    return "/" + p.script
 }
-
 </script>
 
 <template>
@@ -77,10 +72,7 @@ fn scriptDownload(p: InstallTarget) -> String {
                 </div>
                 <div class="ospanes">
                     <div class="ospane" v-for="p in installTargets()" :key="p.id">
-                        <div class="cmd" data-copy>
-                            <code v-html="shellHtml(p.cmd)"></code>
-                            <button type="button" data-copy-btn aria-label="Copy the install command">Copy</button>
-                        </div>
+                        <CopyBox :code="shellHtml(p.cmd)" what="the install command"/>
                         <p class="ctarow"><a class="cta" :href="scriptHref(p)">View the install script</a> <a class="cta" :href="scriptDownload(p)" download>Download</a></p>
                     </div>
                 </div>
@@ -107,34 +99,19 @@ fn scriptDownload(p: InstallTarget) -> String {
                 <summary>Pin a version, check by hand, uninstall, build from source</summary>
                 <p>It unpacks one archive into <code>~/.vyrn</code>, or <code>%USERPROFILE%\.vyrn</code> on Windows, with the binaries in its <code>bin</code>. On Windows it also adds that <code>bin</code> to the user <code>PATH</code>; elsewhere it writes nothing outside the directory.</p>
                 <p>Pin a tag instead of taking the newest release:</p>
-                <div class="cmd" data-copy>
-                    <code v-html="shellHtml(pinnedInstall())"></code>
-                    <button type="button" data-copy-btn aria-label="Copy the pinned install command">Copy</button>
-                </div>
+                <CopyBox :code="shellHtml(pinnedInstall())" what="the pinned install command"/>
                 <p>Check a manual download yourself:</p>
-                <div class="cmd" data-copy>
-                    <code v-html="shellHtml(manualCheck())"></code>
-                    <button type="button" data-copy-btn aria-label="Copy the checksum command">Copy</button>
-                </div>
+                <CopyBox :code="shellHtml(manualCheck())" what="the checksum command"/>
                 <p>Uninstall:</p>
-                <div class="cmd" data-copy>
-                    <code v-html="shellHtml(uninstall())"></code>
-                    <button type="button" data-copy-btn aria-label="Copy the uninstall command">Copy</button>
-                </div>
+                <CopyBox :code="shellHtml(uninstall())" what="the uninstall command"/>
                 <p>Build from source, for the newest commit or a machine with no archive. It needs a recent Rust toolchain. A native binary also needs <code>clang</code>, and wabt's <code>wasm2c</code> and simde, which <code>vyrn update --locked</code> fetches.</p>
-                <div class="cmd" data-copy>
-                    <code v-html="shellHtml(sourceBuild())"></code>
-                    <button type="button" data-copy-btn aria-label="Copy the build commands">Copy</button>
-                </div>
+                <CopyBox :code="shellHtml(sourceBuild())" what="the build commands"/>
             </details>
         </section>
 
         <section class="band" id="after">
             <h2>Next steps</h2>
-            <div class="cmd" data-copy>
-                <code v-html="shellHtml(firstRun())"></code>
-                <button type="button" data-copy-btn aria-label="Copy the run command">Copy</button>
-            </div>
+            <CopyBox :code="shellHtml(firstRun())" what="the run command"/>
             <p class="ctarow"><a class="cta" href="/guide/getting-started.html">Quickstart</a> <a class="cta" href="/docs.html">Reference</a> <a class="cta" href="/play.html">Play</a> <a class="cta" href="/tooling/editors.html">Editor</a></p>
         </section>
 </main>

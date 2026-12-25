@@ -1,0 +1,30 @@
+// One task per element, then a group that runs at most two at once.
+import { sleep, joinAll, group, room, add, joinGroup, Group } from "std/task"
+import { print } from "std/io"
+
+fn size(page: Int64) -> Int64 {
+    await sleep(page)
+    return page * 100
+}
+
+fn main() -> Int64 {
+    let mut all: Array<Task<Int64>> = []
+    for page in [3, 1, 2] {
+        all.push(fork size(page))
+    }
+    for bytes in await joinAll(all) {
+        print("\{bytes} bytes")
+    }
+
+    let mut g: Group<Int64> = group(2)
+    for page in [5, 3, 4, 1] {
+        await room(g)
+        add(g, fork size(page))
+    }
+    let mut total = 0
+    for bytes in await joinGroup(g) {
+        total = total + bytes
+    }
+    print("\{total} bytes in all")
+    return 0
+}

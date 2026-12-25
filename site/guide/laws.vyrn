@@ -1,0 +1,36 @@
+// A protocol may state a theorem. Each impl proves it for its own type, and a
+// proof over any type with the protocol may cite it.
+import { Nat } from "std/logic"
+import { LawfulEq } from "std/lawful"
+
+protocol Combine {
+    fn combine(self, other: Self) -> Self
+    theorem assoc(a: Self, b: Self, c: Self)
+    where a.combine(b).combine(c) == a.combine(b.combine(c))
+}
+
+impl Combine for Nat {
+    fn combine(self, other: Nat) -> Nat {
+        return self + other
+    }
+    theorem assoc {
+        simp(Nat.combine) ring
+    }
+}
+
+/// Holds for every type with `Combine`, because each proved `assoc`.
+theorem regroup<T: Combine>(a: T, b: T, c: T, d: T)
+where a.combine(b).combine(c).combine(d) == a.combine(b.combine(c.combine(d))) {
+    simp(T.assoc)
+}
+
+/// The key of a map. Its `==` is derived, so its laws are given.
+type Seat = { row: Int64, number: Int64 }
+
+impl Eq for Seat {}
+
+impl LawfulEq for Seat {}
+
+theorem sameSeat(a: Seat, b: Seat) where a.eq(b) == true ==> a == b {
+    apply Seat.sound
+}

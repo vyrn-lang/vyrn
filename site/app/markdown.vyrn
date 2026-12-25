@@ -91,6 +91,11 @@ fn blockHtml(kind: String, rows: Array<String>, address: fn(String, Bool) -> Str
 /// A run of a line of text: a code span's content, or the text between two.
 type Run = { code: Bool, text: String }
 
+/// One paragraph's `text` as HTML, without its `<p>`.
+export fn markdownInline(text: String, address: fn(String, Bool) -> String) -> String {
+    return inlineHtml(text, address)
+}
+
 fn inlineHtml(s: String, address: fn(String, Bool) -> String) -> String {
     let runs = runsOf(s)
     let mut stars = 0

@@ -1,23 +1,20 @@
 <script>
 import { Head } from "std/ui"
 import { pageHeadOf } from "../nav"
-import { Markup, toMarkup } from "std/html"
-import { components } from "std/vyx"
-import { laneChart, spark } from components("../charts")
-import { Panel, axisPanels, nativeVsRust, benchMachine, benchRuns, envRows, run1File, run1Href } from "../bench"
+import { Tab } from "std/components"
+import { axisPanels, nativeVsRust, benchMachine, benchRuns, envRows, run1File, run1Href } from "../bench"
 
 export fn head() -> Head {
     return pageHeadOf("/benchmarks")
 }
 
-fn chartOf(p: Panel) -> Markup {
-    return toMarkup(laneChart(p.lanes, "Time to an answer for " + p.name + ", fastest first", true))
+fn programTabs() -> Array<Tab> {
+    let mut out: Array<Tab> = []
+    for p in axisPanels() {
+        out.push(Tab { id: p.key.copy(), label: p.name.copy() })
+    }
+    return out
 }
-
-fn sparkOf(p: Panel) -> Markup {
-    return toMarkup(spark(p.spark))
-}
-
 </script>
 
 <template>
@@ -28,23 +25,22 @@ fn sparkOf(p: Panel) -> Markup {
         <p class="pkgmeta">{{ benchMachine() }} · p50 and p99 of {{ benchRuns() }} runs</p>
     </section>
 
-    <section class="band" id="programs" data-tabs>
+    <section class="band" id="programs">
         <h2>Results by program</h2>
         <p>A lane is one engine's build, then its run at p50, with the hatch reaching p99; light grey is startup. A row is a deviation when Vyrn native is more than ten per cent off Rust, the noise of this machine.</p>
-        <div class="tabs axes" aria-label="Choose a program">
-            <button type="button" v-for="p in axisPanels()" :key="p.key" :data-tab="p.key">{{ p.name }}</button>
-        </div>
-        <article class="progrow lanebox" v-for="p in axisPanels()" :key="p.key" :id="p.key" :data-pane="p.key">
+        <Tabs class="tabset axes" label="Choose a program" :tabs="programTabs()">
+        <TabPane class="progrow lanebox" v-for="p in axisPanels()" :key="p.key" :id="p.key">
             <header>
                 <h3><a :href="p.game" rel="noreferrer">{{ p.name }}</a></h3>
                 <span class="size">N = {{ p.n }}</span>
-                <span v-if="p.spark.pts.length > 0" v-html="sparkOf(p)"></span>
+                <span v-if="p.spark.pts.length > 0"><Spark :spark="p.spark"/></span>
                 <span class="spacer"></span>
                 <span class="bverdict">{{ nativeVsRust(p.key) }} Rust · {{ p.verdict }}</span>
             </header>
-            <div v-html="chartOf(p)"></div>
+            <div><LaneChart :lanes="p.lanes" :label='"Time to an answer for " + p.name + ", fastest first"' :tail="true"/></div>
             <p class="bcause" v-if="p.cause.byteLength > 0"><b>{{ p.label }}</b> — {{ p.cause }}</p>
-        </article>
+        </TabPane>
+        </Tabs>
     </section>
 
     <section class="band" id="method">

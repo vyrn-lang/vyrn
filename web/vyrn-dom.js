@@ -226,6 +226,17 @@ function patchStatic(oldV, newV) {
   // empty: nothing to do
 }
 
+/// Put `node`, a child of `parent` or a new node, before `next`. A child keeps the focus
+/// inside it: `moveBefore` never takes it, and `insertBefore` does, so it is given back.
+function place(parent, node, next) {
+  const moves = node.parentNode === parent;
+  if (moves && parent.moveBefore) return parent.moveBefore(node, next);
+  const focused = moves && document.activeElement;
+  const held = focused && node.contains(focused);
+  parent.insertBefore(node, next);
+  if (held) focused.focus({ preventScroll: true });
+}
+
 /// Pair children by key, the nth child without one with the nth without one.
 function patchStaticChildren(parent, oldK, newK) {
   const left = new Map();
@@ -240,7 +251,7 @@ function patchStaticChildren(parent, oldK, newK) {
   }
   for (const rest of left.values()) for (const v of rest) v.dom.remove();
   newK.forEach((v, i) => {
-    if (parent.childNodes[i] !== v.dom) parent.insertBefore(v.dom, parent.childNodes[i] ?? null);
+    if (parent.childNodes[i] !== v.dom) place(parent, v.dom, parent.childNodes[i] ?? null);
   });
 }
 
@@ -438,7 +449,7 @@ export async function mount(wasmBytes, mountEl, opts = {}) {
     } else if (kind === "OpMove") {
       // `to` is the final index, so a move rightward goes past what it leaves.
       const [from, to] = args;
-      n.insertBefore(n.childNodes[from], n.childNodes[from < to ? to + 1 : to] || null);
+      place(n, n.childNodes[from], n.childNodes[from < to ? to + 1 : to] || null);
     }
   }
 

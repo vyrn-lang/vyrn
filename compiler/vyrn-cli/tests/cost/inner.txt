@@ -3,5 +3,5 @@ fn main() -> Int64
    22           allocates `Array<Int64>` x2, `Array<Array<Int64>>`
 summary: allocating rows 3 (0 in loops), growing rows 0 (0 in loops), copies 0 (0 in loops), checks kept 0 (0 in loops), checks proved 3 (2 in loops)
   first: trap-free: yes, the logic kernel proves its removed check; kernel: yes, emulated Int64
-  firsts: trap-free: yes, the logic kernel proves its 2 removed checks; kernel: no, `rows` is Array<Array<Int64>>, not an integer, Bool or a read array of one
+  firsts: trap-free: yes, the logic kernel proves its 2 removed checks; kernel: no, `rows` is Array<Array<Int64>>, not an integer, Float32, Bool or a read array of one
   main: trap-free: yes; kernel: no, its effect set is alloc, write-output

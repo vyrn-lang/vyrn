@@ -6,8 +6,8 @@ import path from "node:path";
 const ROOT = path.resolve(import.meta.dirname, "../..");
 const OUT = path.join(ROOT, "out");
 
-const repo = await readFile(path.join(ROOT, "site/app/repo.vyrn"), "utf8");
-const ORIGIN = (/export fn siteOrigin\(\) -> String \{\s*return "([^"]+)"/.exec(repo) || [])[1];
+const data = await readFile(path.join(ROOT, "site/site.von"), "utf8");
+const ORIGIN = (/^    origin: "([^"]+)"/m.exec(data) || [])[1];
 
 async function tree(dir, base = "") {
   const out = [];
@@ -36,7 +36,7 @@ const canonical = (doc) => (/<link rel="canonical" href="([^"]*)"/.exec(head(doc
 const routeOf = (file) => (file === "index.html" ? "/" : "/" + file.replace(/\.html$/, ""));
 
 test("the export is there to check", () => {
-  assert.ok(ORIGIN, "site/app/repo.vyrn no longer declares siteOrigin as a literal");
+  assert.ok(ORIGIN, "site/site.von has no origin");
   assert.ok(routes.length > 60, `only ${routes.length} routes in out/ — run \`vyrn run site/export.vyrn out\` first`);
 });
 

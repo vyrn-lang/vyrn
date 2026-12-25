@@ -58,31 +58,6 @@ export fn isPrerelease(tag: String) -> Bool {
     return tag.contains("-")
 }
 
-export fn siteOrigin() -> String {
-    return "https://vyrn-lang.github.io/"
-}
-
-export fn installScript(name: String) -> String {
-    return siteOrigin() + name
-}
-
-export type InstallTarget = { id: String, export name: String, export cmd: String }
-
-export fn installTargets() -> Array<InstallTarget> {
-    return [
-        InstallTarget {
-            id: "unix",
-            name: "macOS & Linux",
-            cmd: "curl -fsSL " + installScript("install.sh") + " | sh",
-        },
-        InstallTarget {
-            id: "windows",
-            name: "Windows",
-            cmd: "powershell -c \"irm " + installScript("install.ps1") + "|iex\"",
-        },
-    ]
-}
-
 export fn releaseUrl() -> String {
     return ghRelease(releaseTag())
 }
@@ -94,16 +69,6 @@ export fn releaseUrlOf(tag: String) -> String {
 test "the repository counts are all positive" {
     assert(exampleCount() > 0)
     assert(stdCount() > 0)
-}
-
-test "two install commands, and both of them name this site" {
-    let rows = installTargets()
-    assertEq(rows.length, 2)
-    assertEq(rows[0].id, "unix")
-    assertEq(rows[0].cmd, "curl -fsSL https://vyrn-lang.github.io/install.sh | sh")
-    assertEq(rows[1].id, "windows")
-    assertEq(rows[1].cmd, "powershell -c \"irm https://vyrn-lang.github.io/install.ps1|iex\"")
-    assertEq(installScript("install.sh"), siteOrigin() + "install.sh")
 }
 
 test "the module list is as long as the module count" {

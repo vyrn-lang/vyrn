@@ -130,6 +130,66 @@ fn above(a: UInt32, i: Int32) -> UInt8 {
     return if a > 2147483648 && UInt32(i) > a { 'y' } else { 'n' }
 }
 
+/// Sums that round, one operation at a time: a device that contracts `a * x + s` differs.
+fn weigh(xs: read Array<Float32>, a: Float32, i: Int32) -> Float32 {
+    let mut s = Float32(i)
+    for x in xs {
+        s = s + a * x
+    }
+    return s
+}
+
+fn around(a: Float32, b: Float32, i: Int64) -> Float32 {
+    if i % 3 == 0 {
+        return a * b - 0.1
+    }
+    if i % 3 == 1 {
+        return -(a - b)
+    }
+    return Float32(i) + a
+}
+
+fn pick(xs: read Array<Float32>, i: Int64) -> Float32 {
+    if i < 0 || i >= xs.length {
+        return 0.5
+    }
+    return xs[i] * 0.75
+}
+
+fn unsigned(a: Float32, i: UInt64) -> Float32 {
+    return Float32(i) * a
+}
+
+/// Each comparison, a bit each; every one but `!=` is false on a NaN.
+fn ordered(xs: read Array<Float32>, a: Float32, i: Int64) -> UInt8 {
+    let mut bits: UInt8 = 0
+    if i >= 0 && i < xs.length {
+        let x = xs[i]
+        if x < a { bits = bits | 1 }
+        if x <= a { bits = bits | 2 }
+        if x > a { bits = bits | 4 }
+        if x >= a { bits = bits | 8 }
+        if x == a { bits = bits | 16 }
+        if x != a { bits = bits | 32 }
+    }
+    return bits
+}
+
+/// A literal that is a local's first value, and one under a sign.
+fn largest(xs: read Array<Float32>, i: Int32) -> Float32 {
+    let mut m: Float32 = 0.0
+    for x in xs {
+        if x > m { m = x }
+    }
+    if m == 0.0 { return -0.5 }
+    return m
+}
+
+/// No kernel: Vulkan allows a quotient an error.
+fn ratio(a: Float32, i: Int64) -> Float32 {
+    return a / Float32(i)
+}
+
 /// No lane: the last parameter is an array.
 fn noLane(xs: read Array<Int32>) -> Int64 {
     return xs.length

@@ -23,38 +23,22 @@ export async function writeClipboard(text) {
   }
 }
 
-export function copyButtons() {
-  for (const box of $$("[data-copy]")) {
-    const btn = $("[data-copy-btn]", box);
-    const code = $("code", box);
-    if (!btn || !code) continue;
-    btn.addEventListener("click", async () => {
-      pinWidth(btn);
-      if (await writeClipboard(code.textContent.trim())) {
-        btn.textContent = "Copied";
-      } else {
-        btn.textContent = "Press Ctrl+C";
-        getSelection().selectAllChildren(code);
-      }
-      setTimeout(() => (btn.textContent = "Copy"), 1600);
-    });
-  }
-}
-
 export function copyPageButtons() {
   for (const link of $$("a[data-copy-md]")) {
     let fetchFailed = false;
+    // The menu closes on a click, so the button beside it says what happened.
+    const said = $("a.btn[data-copy-md]") ?? link;
     // Read once: a second click inside the 1.6 s would read "Copied" back as the label.
-    const was = link.textContent;
+    const was = said.textContent;
     link.addEventListener("click", async (e) => {
       if (fetchFailed || !navigator.clipboard) return;
       e.preventDefault();
-      pinWidth(link);
+      pinWidth(said);
       const res = await fetch(link.href).catch(() => null);
       const md = res && res.ok ? await res.text() : "";
       fetchFailed = !md;
-      link.textContent = md && (await writeClipboard(md)) ? "Copied" : "Open it instead";
-      setTimeout(() => (link.textContent = was), 1600);
+      said.textContent = md && (await writeClipboard(md)) ? "Copied" : "Open it instead";
+      setTimeout(() => (said.textContent = was), 1600);
     });
   }
 }

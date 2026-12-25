@@ -1,0 +1,36 @@
+// A clause on a parameter is the caller's debt, and a clause on the result is
+// the body's. Each is proved while the file compiles, or it stays as a check.
+
+/// The caller shows that `i` is in range, so the read runs no check.
+fn get(xs: Array<Int64>, i: Int64 where value >= 0 && value < xs.length) -> Int64 {
+    return xs[i]
+}
+
+/// Any module may call this with any `i`, so the read keeps its check.
+export fn peek(xs: Array<Int64>, i: Int64) -> Int64 {
+    return xs[i]
+}
+
+/// The body proves this clause, and every caller may use it.
+fn clamp(n: Int64, top: Int64 where value >= 0) -> Int64 where value >= 0 && value <= top {
+    if n < 0 {
+        return 0
+    }
+    if n > top {
+        return top
+    }
+    return n
+}
+
+/// The test supplies the length, `clamp` the range of the index.
+fn nearest(xs: Array<Int64>, n: Int64) -> Int64 {
+    if xs.length == 0 {
+        return 0
+    }
+    return get(xs, clamp(n, xs.length - 1))
+}
+
+export fn demo() -> String {
+    let xs: Array<Int64> = [10, 20, 30]
+    return "\{nearest(xs, 99)} \{nearest(xs, -4)} \{peek(xs, 1)}"
+}

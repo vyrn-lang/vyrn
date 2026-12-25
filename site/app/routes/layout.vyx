@@ -1,6 +1,6 @@
 <script>
 import { Head, PageAt, stylesheet, moduleScript } from "std/ui"
-import { navRows, themeControl } from "../nav"
+import { navRows } from "../nav"
 import { areaRows, inDocs, navHere } from "../docshell"
 import { cardNodes } from "../crawler"
 import { feedName } from "../feed"
@@ -11,7 +11,7 @@ import { hasRelease, releaseTag, releasePre } from "../repo"
 export fn head(at: PageAt) -> Head {
     let mut nodes = themeNodes()
     nodes.push(stylesheet("/style.css"))
-    nodes.push(moduleScript("/theme.js"))
+    nodes.push(moduleScript("/vyrn-ui.js"))
     nodes.push(moduleScript("/widgets.js"))
     nodes.push(iconLink())
     nodes.push(feedLink())
@@ -47,7 +47,7 @@ fn standing() -> String {
 <a class="skip" href="#main">Skip to content</a>
 <header class="masthead">
         <a href="/" class="wordmark">vyrn</a>
-        <details class="menu">
+        <details class="sitemenu">
             <summary>Menu</summary>
             <nav class="nav" aria-label="Site">
                 <a v-for="r in navRows()" :key="r.href" :href="r.href" :aria-current="navHere(r.href, path)">{{ r.label }}</a>
@@ -57,7 +57,7 @@ fn standing() -> String {
             <!-- `[data-js]`-gated: without script it would take focus and do nothing. -->
             <button type="button" class="find" data-find-open aria-label="Search this site. Press slash."><Icon name="bytesize:search"/> <span class="word">Search<span class="hint"> docs, reference…</span></span> <kbd class="key">/</kbd></button>
             <a class="gh" href="https://github.com/vyrn-lang/vyrn"><Icon name="bytesize:github" label="Vyrn on GitHub"/></a>
-            <span class="slot" v-html="themeControl()"></span>
+            <ThemeButton class="theme" store="vyrn.theme"/>
         </div>
     </header>
     <nav v-if="inDocs(path)" class="subnav" data-nav-swap="subnav" aria-label="Documentation sections">

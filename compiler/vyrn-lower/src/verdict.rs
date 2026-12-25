@@ -20,9 +20,9 @@
 
 use std::collections::HashMap;
 
-use vyrn_frontend::ast::{FnId, Program, Type, TypeDecl};
+use vyrn_frontend::ast::{BinOp, FnId, Program, Type, TypeDecl, UnOp};
 use vyrn_frontend::core::check::Invariant;
-use vyrn_frontend::core::{rows, Body, BorrowKind, Callee, Rhs, St};
+use vyrn_frontend::core::{rows, Body, BorrowKind, Callee, Op, Rhs, St, Val};
 use vyrn_frontend::effects::{atom, Effect, Effects};
 
 use crate::World;
@@ -97,9 +97,12 @@ pub enum Unfit {
     Traps,
     /// It is in a cycle of the call graph.
     Recursive,
-    /// A parameter, local or result is not an integer or `Bool`, or a `read`
-    /// array of one: who, its type as spelled, and the type's kind.
+    /// A parameter, local or result is not an integer, `Float32` or `Bool`,
+    /// or a `read` array of one: who, its type as spelled, and the type's kind.
     Type(String, String, Scalar),
+    /// An operation on `Float32` that Vulkan does not round as the CPU does
+    /// ([`exact`]), as spelled, and its line.
+    Inexact(String, usize),
     /// A loop that is no counter loop ([`crate::elide::counter_loop`]) and
     /// states no measure, at its first line.
     Loop(usize),
@@ -111,19 +114,17 @@ pub enum Unfit {
     Stays(String, usize),
 }
 
-/// The kind of a type no kernel holds. WGSL has no 64-bit float, and it
-/// leaves `f32` rounding to the device, so a float waits for its step of the
-/// number plan (decisions.md).
+/// The kind of a type no kernel holds. WGSL has no 64-bit float.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scalar {
-    Float32,
     Float64,
     Other,
 }
 
 /// How a GPU holds a kernel's integers, by the number plan: 32-bit integers
 /// and `Bool` natively, 8- and 16-bit integers packed into `u32` words, and
-/// 64-bit integers emulated as two `u32` words. `Packed` and `Emulated` name
+/// 64-bit integers and `Float32` emulated with `u32` words, because WGSL has
+/// no such integer and leaves `f32` rounding to the device. `Packed` and `Emulated` name
 /// the first type, in the order [`table`] reads them, that needs the form.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Form {
@@ -173,10 +174,12 @@ impl Unfit {
                 "{who} is {ty}, {}",
                 match kind {
                     Scalar::Float64 => "and WGSL has no 64-bit float",
-                    Scalar::Float32 => "and a kernel computes only integers and Bool",
-                    Scalar::Other => "not an integer, Bool or a read array of one",
+                    Scalar::Other => "not an integer, Float32, Bool or a read array of one",
                 }
             ),
+            Unfit::Inexact(what, l) => {
+                format!("a GPU rounds {what}{} in its own way", line(l))
+            }
             Unfit::Loop(l) => format!("the loop{} is no counter loop", line(l)),
             Unfit::Callee(f, l) => format!("it calls `{f}`{}, which is not a kernel", line(l)),
             Unfit::Param(p, cap) => format!("it takes `{p}` by `{cap}`"),
@@ -406,7 +409,7 @@ pub fn backtracks(rhs: &Rhs) -> bool {
 /// no check row states, and at an argument that is a borrow, which no
 /// constructor takes.
 fn unstated(world: &World, types: &HashMap<String, TypeDecl>, b: &Body, rhs: &Rhs) -> bool {
-    use vyrn_frontend::core::{check::integer_rule, Arg, Val};
+    use vyrn_frontend::core::{check::integer_rule, Arg};
     let Rhs::Call {
         callee, kind, args, ..
     } = rhs
@@ -580,6 +583,10 @@ impl Graph<'_> {
                     Some(_) if causes[i].is_some() => Err(Unfit::Traps),
                     Some(_) if cyclic => Err(Unfit::Recursive),
                     Some(_) => own()
+                        .and_then(|f| match rules {
+                            Rules::Kernel => inexact(world, b).map_or(Ok(f), Err),
+                            Rules::Erased => Ok(f),
+                        })
                         .and_then(|f| unfit_loop(b).map_or(Ok(f), Err))
                         .and_then(callees),
                 };
@@ -707,7 +714,7 @@ fn kernel_form(program: &Program, world: &World, id: FnId, b: &Body) -> Result<F
         t @ (Type::Int | Type::IntN { bits: 64, .. }) => {
             Ok(Form::Emulated(b.speech().ty(&t).to_string()))
         }
-        Type::Float32 => Err(Scalar::Float32),
+        t @ Type::Float32 => Ok(Form::Emulated(b.speech().ty(&t).to_string())),
         Type::Float => Err(Scalar::Float64),
         _ => Err(Scalar::Other),
     };
@@ -747,6 +754,44 @@ fn kernel_form(program: &Program, world: &World, id: FnId, b: &Body) -> Result<F
             Scalar::Other,
         )),
     }
+}
+
+/// Whether Vulkan gives `op` on a `Float32` operand, or into one, the result
+/// the CPU gives: it rounds `+`, `-`, `*` and a conversion from an integer
+/// correctly, and a comparison and a negation round nothing. It allows a
+/// quotient an error, and leaves a conversion out of an integer's range open.
+fn exact(op: &Op, to_float: bool) -> bool {
+    match op {
+        Op::Un(o) => *o == UnOp::Neg,
+        Op::Bin(o) => o.compare().is_some() || matches!(o, BinOp::Add | BinOp::Sub | BinOp::Mul),
+        Op::Conv(_) => to_float,
+        Op::Closure(_) => false,
+    }
+}
+
+/// The first operation of `b` on `Float32` that is not [`exact`].
+fn inexact(world: &World, b: &Body) -> Option<Unfit> {
+    let float =
+        |t: &Type| vyrn_frontend::types::resolve(t, world.ownership.proto.types()) == Type::Float32;
+    let named = |v: &Val| matches!(v, Val::Name(n) if float(&b.names[n.index()].ty));
+    rows(&b.stmts).find_map(|(s, _)| {
+        let (St::Let(_, rhs) | St::Do { rhs, .. }) = s else {
+            return None;
+        };
+        let Rhs::Prim(op, vs, _) = rhs else {
+            return None;
+        };
+        let to_float = matches!(op, Op::Conv(t) if float(t));
+        if exact(op, to_float) || !(to_float || vs.iter().any(named)) {
+            return None;
+        }
+        let what = match op {
+            Op::Bin(BinOp::Div) => "a division".into(),
+            Op::Conv(t) => format!("the conversion to {}", b.speech().ty(t)),
+            _ => "an operation".into(),
+        };
+        Some(Unfit::Inexact(what, line_of(s, b).unwrap_or(0)))
+    })
 }
 
 /// The result type of row `id`, with an instance's type arguments in place.

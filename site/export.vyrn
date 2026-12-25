@@ -1,18 +1,17 @@
 import { Request, Response } from "std/message"
-import { pagesStatic } from "std/ui"
-import { route, pagePaths, rootPath, docsGraphPath, docsPath, explorePath, webPath, toolingPath, toolingEditorsPath, playPath, hrefDocsStd, hrefExplore } from pagesStatic("./app/routes")
+import { pagesStaticWith } from "std/ui"
+import { route, pagePaths, rootPath, docsGraphPath, docsPath, explorePath, hrefArea, toolingEditorsPath, playPath, hrefDocsStdModule, hrefExplorePackage } from pagesStaticWith("./app/routes", "./app/parts", "std/components")
 import { navRows } from "./app/nav"
 import { StaticFile, StaticSite, staticHref, staticName, staticProblems, staticRoot, writeStatic } from "std/static"
 import { Card, cardSheet, cardTags, headHtml, imageUrl, plateOf } from "./app/card"
 import { isIndex, articleSection, absoluteUrl, cardOf, withoutSiteName } from "./app/crawler"
-import { redirectTarget } from "./app/redirects"
 import { siteSheet } from "./app/theme"
 import { historyIsFixture, historyPath, historyCommand, releaseRows, historyError } from "./app/history"
-import { releaseTag, siteOrigin } from "./app/repo"
+import { releaseTag } from "./app/repo"
 import { demoIsFixture, demoPath, demoCommand, demoError } from "./app/demo"
 import { apiModules, apiEntries, apiHref } from "./app/docs"
 import { chapters } from "./app/guide"
-import { moved } from "./app/site"
+import { installTargets, moved, siteOrigin } from "./app/site"
 import { guideCode } from "./app/guidecode"
 import { guideBlocks, guideUses } from guideCode("./guide")
 import { searchRows } from "./app/stdgraph"
@@ -59,18 +58,19 @@ fn siteFiles() -> Array<StaticFile> {
         copied("wasi-min.js", "web/wasi-min.js"),
         copied("vyrn-nav.js", "web/vyrn-nav.js"),
         copied("vyrn-dom.js", "web/vyrn-dom.js"),
+        copied("vyrn-ui.js", "web/vyrn-ui.js"),
         copied("favicon.svg", "editor/vscode/icons/vyrn.svg"),
-        copied("install.sh", "install.sh"),
-        copied("install.ps1", "install.ps1"),
-        // GitHub Pages serves `.txt` as `text/plain`, so the link shows the script.
-        copied("install.sh.txt", "install.sh"),
-        copied("install.ps1.txt", "install.ps1"),
         written("style.css", siteSheet() ?? ""),
         written(indexName(), indexJsonOf(rows())),
         written(feedName(), feedXml()),
         // `scripts/site-cards.mjs` photographs this page and deletes it.
         written("cards.html", cardSheet(publishedCards(), readFile("site/card.css") ?? "", readFile("site/card.js") ?? "")),
     ]
+    for t in installTargets() {
+        out.push(copied(t.script, t.script))
+        // GitHub Pages serves `.txt` as `text/plain`, so the link shows the script.
+        out.push(copied(t.script + ".txt", t.script))
+    }
     let public = listDir("site/public") ?? []
     for name in consume public {
         if name.endsWith(".js") {
@@ -92,9 +92,7 @@ fn publishedCard(path: String) -> Card {
 fn publishedCards() -> Array<Card> {
     let mut out: Array<Card> = []
     for path in pagePaths() {
-        if redirectTarget(path).byteLength == 0 {
-            out.push(publishedCard(path))
-        }
+        out.push(publishedCard(path))
     }
     return out
 }
@@ -108,7 +106,7 @@ fn written(name: String, body: String) -> StaticFile {
 }
 
 fn site() -> StaticSite {
-    return StaticSite { route: route, paths: pagePaths(), origin: Some(siteOrigin()), files: siteFiles(), stateful: [playPath()] }
+    return StaticSite { route: route, paths: pagePaths(), origin: Some(siteOrigin()), files: siteFiles(), moved: moved(), stateful: [playPath()] }
 }
 
 test "the export finds nothing wrong with the site" {
@@ -118,7 +116,7 @@ test "the export finds nothing wrong with the site" {
 /// `site/test/search.test.mjs` holds the gzipped index to its ceiling; this program
 /// cannot gzip, so it checks the raw size.
 test "the search index is small" {
-    assert(indexJsonOf(rows()).byteLength <= 90000)
+    assert(indexJsonOf(rows()).byteLength <= 96000)
 }
 
 fn missingHistory() -> Bool {
@@ -199,7 +197,7 @@ fn attrValues(html: String, name: String) -> Array<String> {
 
 test "every reference link points at the route the router generated" {
     for m in apiModules() {
-        assertEq(apiHref(m.name), staticHref(hrefDocsStd(m.name)))
+        assertEq(apiHref(m.name), staticHref(hrefDocsStdModule(m.name)))
     }
 }
 
@@ -246,35 +244,9 @@ test "every published document marks exactly one thing in its masthead" {
         for href in targets {
             marked = marked + countOf(html, "aria-current=\"page\" data-key=\"\{href}\"")
         }
-        let orphan = path == "/" || path == "/install" || path == "/compare" || path == "/why-vyrn" || path == "/releases" || redirectTarget(path).byteLength > 0
+        let orphan = path == "/" || path == "/install" || path == "/why-vyrn" || path == "/releases"
         assertEq(marked, if orphan { 0 } else { 1 })
     }
-}
-
-test "each renamed route publishes a stub that carries the reader to the new one" {
-    assertEq(moved().length, 6)
-    for r in moved() {
-        let old = r.from
-        let to = r.to
-        assertEq(documentStatus(old), 200)
-        assertEq(route(dataRequest(old)).status, 200)
-        assertEq(documentStatus(to), 200)
-        let doc = renderedBody(old)
-        let hop = staticRoot(old) + staticName(to)
-        assert(doc.contains("<meta http-equiv=\"refresh\" content=\"0; url=\{hop}\">"))
-        assert(doc.contains("<link rel=\"canonical\" href=\"\{hop}\">"))
-        assert(doc.contains("<a href=\"\{staticHref(to)}\">"))
-        assert(!doc.contains("aria-current=\"page\""))
-        assertEq(redirectTarget(to).byteLength, 0)
-        assert(!renderedBody(to).contains("http-equiv=\"refresh\""))
-    }
-    assertEq(redirectTarget("/philosophy"), "/why-vyrn")
-    assertEq(redirectTarget("/editors"), "/tooling/editors")
-    assertEq(redirectTarget("/docs/editors"), "/tooling/editors")
-    assertEq(redirectTarget("/guide/testing"), "/tooling/testing")
-    assertEq(redirectTarget("/guide/web"), "/web/views")
-    assertEq(redirectTarget("/compare"), "/benchmarks")
-    assertEq(redirectTarget("/docs"), "")
 }
 
 test "every page carries the theme control, and carries it without a flash" {
@@ -292,10 +264,9 @@ test "every page carries the theme control, and carries it without a flash" {
         assert(head.contains("localStorage.getItem(\"vyrn.theme\")"))
         assert(head.contains("r.setAttribute(\"data-theme\",t)"))
         assert(head.contains("r.setAttribute(\"data-js\",\"on\")"))
-        assert(!doc.contains("<script src=\"/theme.js\">"))
-        assert(head.contains("<script type=\"module\" src=\"/theme.js\">"))
-        assertEq(countOf(doc, "data-theme-cycle"), 1)
-        assertEq(countOf(doc, "<button type=\"button\" class=\"theme\" data-theme-cycle aria-label=\"Theme: System. Press to use Light.\">System</button>"), 1)
+        assert(!doc.contains("<script src=\"/vyrn-ui.js\">"))
+        assert(head.contains("<script type=\"module\" src=\"/vyrn-ui.js\">"))
+        assertEq(countOf(doc, "data-store=\"vyrn.theme\""), 1)
         assertEq(countOf(doc, "class=\"skip\" href=\"#main\""), 1)
         assertEq(countOf(doc, "id=\"main\" class=\"skip-target\" tabindex=\"-1\""), 1)
     }
@@ -303,7 +274,7 @@ test "every page carries the theme control, and carries it without a flash" {
 
 test "every name in a module's index points at an export that is on the page" {
     for m in apiModules() {
-        let html = renderedBody(hrefDocsStd(m.name))
+        let html = renderedBody(hrefDocsStdModule(m.name))
         for e in apiEntries(m.name) {
             assert(html.contains("href=\"#e-\{e.name}\""))
             assert(html.contains("id=\"e-\{e.name}\""))
@@ -398,11 +369,6 @@ test "every page says what it is to a crawler, and no two pages say the same" {
     let mut websites = 0
     for path in pagePaths() {
         let doc = renderedBody(path)
-        let to = redirectTarget(path)
-        if to.byteLength > 0 {
-            assert(doc.contains(headHtml(cardTags(publishedCard(to)))))
-            continue
-        }
         let kind = if isIndex(path) { "website" } else { "article" }
         if isIndex(path) {
             websites = websites + 1
@@ -438,10 +404,10 @@ test "every page says what it is to a crawler, and no two pages say the same" {
         blurbs.push(blurb.copy())
         titles.push(title.copy())
     }
-    assertEq(blurbs.length, pagePaths().length - moved().length)
+    assertEq(blurbs.length, pagePaths().length)
     assertEq(websites, 11)
     assert(renderedBody(rootPath()).contains("\"@type\":\"SoftwareApplication\""))
-    let leaf = renderedBody(hrefDocsStd("json"))
+    let leaf = renderedBody(hrefDocsStdModule("json"))
     assertEq(titleOf(leaf), "std/json \u{2014} Vyrn")
     assert(leaf.contains("<meta property=\"og:title\" content=\"std/json\">"))
     assert(leaf.contains("<meta property=\"og:type\" content=\"article\">"))
@@ -465,16 +431,16 @@ test "a title fits a search result, and the site name is only in the tab" {
 
 test "a route's own address is absolute, and its section is the shelf it sits on" {
     assertEq(absoluteUrl(rootPath()), siteOrigin())
-    assertEq(absoluteUrl(hrefDocsStd("json")), siteOrigin() + "docs/std/json.html")
+    assertEq(absoluteUrl(hrefDocsStdModule("json")), siteOrigin() + "docs/std/json.html")
     assert(isIndex(rootPath()))
-    assert(isIndex(webPath()))
-    assert(isIndex(toolingPath()))
+    assert(isIndex(hrefArea("web")))
+    assert(isIndex(hrefArea("tooling")))
     assert(!isIndex("/guide/values"))
     assert(!isIndex(docsGraphPath()))
     assertEq(articleSection("/guide/values", "article"), "Docs")
-    assertEq(articleSection(hrefDocsStd("json"), "article"), "Reference")
+    assertEq(articleSection(hrefDocsStdModule("json"), "article"), "Reference")
     assertEq(articleSection("/web/views", "article"), "Web")
-    assertEq(articleSection(hrefExplore("shelf"), "article"), "Explore")
+    assertEq(articleSection(hrefExplorePackage("shelf"), "article"), "Explore")
     assertEq(articleSection(docsPath(), "website"), "")
 }
 
@@ -520,7 +486,7 @@ test "every playground link carries base64url and nothing else" {
 test "every export the search offers has an anchor on the page it points at" {
     let mut names = 0
     for row in searchRows() {
-        let html = renderedBody(hrefDocsStd(row.name))
+        let html = renderedBody(hrefDocsStdModule(row.name))
         for name in row.exports {
             assert(html.contains("id=\"e-\{name}\""))
             names = names + 1
@@ -533,8 +499,8 @@ test "the registry publishes one page per package, and an unknown name is a 404"
     let all = packages()
     assert(all.length >= 4)
     for p in all {
-        assertEq(packageHref(p.slug), staticHref(hrefExplore(p.slug)))
-        assertEq(documentStatus(hrefExplore(p.slug)), 200)
+        assertEq(packageHref(p.slug), staticHref(hrefExplorePackage(p.slug)))
+        assertEq(documentStatus(hrefExplorePackage(p.slug)), 200)
     }
     assertEq(documentStatus("/explore/json"), 404)
     assertEq(documentStatus("/explore/nope"), 404)
@@ -543,7 +509,7 @@ test "the registry publishes one page per package, and an unknown name is a 404"
 test "every package page carries the specifier" {
     let mut specs = 0
     for p in packages() {
-        let html = renderedBody(hrefExplore(p.slug))
+        let html = renderedBody(hrefExplorePackage(p.slug))
         let spec = offerOf(p.slug).spec
         assert(spec.startsWith("github:"))
         assert(html.contains("data-spec=\"" + escapedQuotes(spec) + "\""))

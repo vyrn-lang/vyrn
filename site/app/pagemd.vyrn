@@ -3,11 +3,12 @@ import { PageHeader } from "./shape"
 import { chapters, chapterAt, programOf, blockOf, blockSource } from "./guide"
 import { apiModules, apiEntries, apiIntro, apiHref, apiPath } from "./docs"
 import { staticHref, staticName } from "std/static"
-import { siteOrigin } from "./repo"
+import { siteOrigin } from "./site"
 import { decodeEntities } from "./meta"
 import { urlEncode } from "std/codecs"
 import { markupString } from "std/html"
-import { pageTitle, lede, notice, features, featuresHeading, featuresIntro, featuresCap, featuresNotice, installHeading, installIntro, installNotice, installCap, otherHeading, otherIntro, otherClose, steps } from "./editors"
+import { editors } from "./editors"
+import { filled, sayMarkdown } from "./say"
 import { edgeCount, searchRows, graphLede, graphIntro, graphCaption } from "./stdgraph"
 import { assert, assertEq } from "std/assert"
 
@@ -56,21 +57,19 @@ export fn markdownOf(path: String) -> String {
 }
 
 fn editorsMd() -> String {
-    let mut out = "# \{pageTitle()}\n\n\{asMarkdown(markupString(lede()))}\n\n\{asMarkdown(markupString(notice()))}\n"
-    out = out + "\n## \{features().length} \{featuresHeading()}\n\n"
-    out = out + asMarkdown(featuresIntro()) + "\n\n"
-    for f in features() {
-        out = out + "- **\{f.name}** — \{asMarkdown(markupString(f.what))} Implemented by `\{f.path}` (`\{f.symbol}`).\n"
+    let page = editors()
+    let mut out = "# \{page.title}\n\n\{sayMarkdown(page.lede)}\n\n\{sayMarkdown(page.notice)}\n"
+    out = out + "\n## \{page.features.length} \{page.featuresHeading}\n\n\{sayMarkdown(page.featuresIntro)}\n\n"
+    for f in page.features {
+        out = out + "- **\{f.name}** — \{sayMarkdown(f.what)} Implemented by `\{f.path}` (`\{f.symbol}`).\n"
     }
-    out = out + "\n" + asMarkdown(featuresCap()) + "\n\n" + asMarkdown(markupString(featuresNotice())) + "\n"
-    out = out + "\n## \{installHeading()}\n\n" + asMarkdown(markupString(installIntro())) + "\n"
-    for s in steps() {
-        out = out + "\n### \{s.title}\n\n"
-        out = out + fenced("sh", s.command)
-        out = out + asMarkdown(markupString(s.what)) + "\n\n"
+    out = out + "\n\{sayMarkdown(page.featuresCap)}\n\n\{sayMarkdown(page.featuresNotice)}\n"
+    out = out + "\n## \{page.installHeading}\n\n\{sayMarkdown(page.installIntro)}\n"
+    for s in page.steps {
+        out = out + "\n### \{s.title}\n\n" + fenced("sh", filled(s.command)) + sayMarkdown(s.what) + "\n\n"
     }
-    out = out + asMarkdown(markupString(installNotice())) + "\n\n" + asMarkdown(markupString(installCap())) + "\n"
-    out = out + "\n## \{otherHeading()}\n\n" + asMarkdown(markupString(otherIntro())) + "\n\n" + asMarkdown(otherClose()) + "\n"
+    out = out + "\{sayMarkdown(page.installNotice)}\n\n\{sayMarkdown(page.installCap)}\n"
+    out = out + "\n## \{page.otherHeading}\n\n\{sayMarkdown(page.otherIntro)}\n\n\{sayMarkdown(page.otherClose)}\n"
     return collapse(out + "\n") + trailer(absolute("/tooling/editors.html"))
 }
 
