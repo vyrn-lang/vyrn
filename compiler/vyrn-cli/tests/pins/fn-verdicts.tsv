@@ -640,6 +640,15 @@ examples/inlinewhere.vyrn	where$pUser.age	yes	yes, emulated Int64
 examples/inlinewhere.vyrn	where$cUser.age	no, it calls `panic`	no, its effect set is trap
 examples/inlinewhere.vyrn	where$pUser.name	yes	no, `value` is String, not an integer, Bool or a read array of one
 examples/inlinewhere.vyrn	where$cUser.name	no, it calls `panic`	no, its effect set is trap
+examples/inplace.vyrn	series	yes	no, its effect set is alloc, write-output
+examples/inplace.vyrn	show	no, it keeps an index check	no, its effect set is alloc
+examples/inplace.vyrn	main	no, it calls `Series.add`, which is not trap-free	no, its effect set is alloc, write-output
+examples/inplace.vyrn	Series.add	no, it keeps an index check	no, its effect set is alloc, write-output
+examples/inplace.vyrn	Series.addAssign	no, it keeps an index check	no, its effect set is write-output
+examples/inplace.vyrn	Series.neg	yes	no, its effect set is alloc, write-output
+examples/inplace.vyrn	Series.negAssign	yes	no, its effect set is write-output
+examples/inplace.vyrn	Series*Int64.add	yes	no, its effect set is alloc, write-output
+examples/inplace.vyrn	total	no, it calls `Series.add`, which is not trap-free	no, its effect set is alloc, write-output
 examples/input.vyrn	nextLine	yes	no, its effect set is alloc, read-input
 examples/input.vyrn	numericValue	yes	no, `line` is String, not an integer, Bool or a read array of one
 examples/input.vyrn	isWord	yes	no, `line` is String, not an integer, Bool or a read array of one

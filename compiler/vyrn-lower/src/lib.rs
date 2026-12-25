@@ -643,12 +643,20 @@ impl<'a, 'r> Walk<'a, 'r> {
     /// Follows the impl member `lhs op rhs` calls, instantiated at the types of
     /// both operands, where an impl takes them.
     fn operator_call(&mut self, op: BinOp, lhs: &Expr, rhs: &Expr) {
-        let Some(o) = vyrn_frontend::prelude::operator(Sign::Bin(op)) else {
+        let sign = Sign::Bin(op);
+        self.operator_row(vyrn_frontend::prelude::operator(sign), lhs, rhs);
+        self.operator_row(vyrn_frontend::prelude::in_place(sign), lhs, rhs);
+    }
+
+    fn operator_row(
+        &mut self,
+        o: Option<&'static vyrn_frontend::prelude::Operator>,
+        lhs: &Expr,
+        rhs: &Expr,
+    ) {
+        let Some(o) = o.filter(|o| self.impls.any_of(o.protocol)) else {
             return;
         };
-        if !self.impls.any_of(o.protocol) {
-            return;
-        }
         let (Some(l), Some(r)) = (self.recorded(lhs), self.recorded(rhs)) else {
             return;
         };
@@ -670,7 +678,12 @@ impl<'a, 'r> Walk<'a, 'r> {
     /// Follows the impl member `op x` calls, as [`Reach::operator_call`] does
     /// for two operands.
     fn unary_call(&mut self, op: UnOp, x: &Expr) {
-        let o = vyrn_frontend::prelude::operator(Sign::Un(op));
+        let sign = Sign::Un(op);
+        self.unary_row(vyrn_frontend::prelude::operator(sign), x);
+        self.unary_row(vyrn_frontend::prelude::in_place(sign), x);
+    }
+
+    fn unary_row(&mut self, o: Option<&'static vyrn_frontend::prelude::Operator>, x: &Expr) {
         let Some(o) = o.filter(|o| self.impls.any_of(o.protocol)) else {
             return;
         };

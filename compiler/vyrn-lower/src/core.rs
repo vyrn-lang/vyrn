@@ -29,8 +29,8 @@ use vyrn_frontend::layout;
 use vyrn_frontend::movecheck::{Judgment, JudgmentKey, Refusal};
 use vyrn_frontend::own::{Bucket, DropKind, Exit, Linear, MemoryRow, Ownership, Release};
 use vyrn_frontend::prelude;
-use vyrn_frontend::prelude::Role;
 pub use vyrn_frontend::prelude::Spec;
+use vyrn_frontend::prelude::{Operator, Role};
 use vyrn_frontend::project::is_place_read;
 
 use crate::fact_flow::Built;
@@ -4278,6 +4278,11 @@ impl<'a> Builder<'a> {
                     }
                     _ => None,
                 };
+                if let (Some(n), None, None) = (n, &check, &grown) {
+                    if self.accumulates(n, name, value, sid, out)? {
+                        return Ok(());
+                    }
+                }
                 self.frame.rebinding = grown.is_none();
                 let v = match (check, grown) {
                     (_, Some((n, parts))) => self.str_append(n, &parts, *line, out),
@@ -6446,9 +6451,6 @@ impl<'a> Builder<'a> {
         self.read_at(e, out, None)
     }
 
-    /// A read in an argument position, with the position it fills. An
-    /// operator is a call (`a + b` is `@concat(a, b)`), so its operands come
-    /// through here too.
     /// The operator a call of `name` on `args` is, where its receiver is a
     /// built-in type the language gives the member `name` of a protocol
     /// whose form is an operator.
@@ -6675,6 +6677,9 @@ impl<'a> Builder<'a> {
         ops.find(|o| of(o).is_some()).and_then(|o| o.route(false))
     }
 
+    /// A read in an argument position, with the position it fills. An
+    /// operator is a call (`a + b` is `@concat(a, b)`), so its operands come
+    /// through here too.
     fn read_arg(
         &mut self,
         e: &'a Expr,
@@ -6762,9 +6767,9 @@ impl<'a> Builder<'a> {
             // its own, so an operand that is the place itself is a read.
             Expr::Binary { op, lhs, rhs, .. } => {
                 let reads = prelude::operator(Sign::Bin(*op)).is_some();
-                [lhs, rhs].into_iter().all(|x| {
-                    reads && reads_of(x, root) || self.read_only_mentions(x, root, out)
-                })
+                [lhs, rhs]
+                    .into_iter()
+                    .all(|x| reads && reads_of(x, root) || self.read_only_mentions(x, root, out))
             }
             Expr::Unary { op, expr, .. } => {
                 prelude::operator(Sign::Un(*op)).is_some() && reads_of(expr, root)
@@ -6949,8 +6954,8 @@ impl<'a> Builder<'a> {
     /// The impl member `lhs op rhs` calls, by the types of both operands, its
     /// type arguments and its result, and whether the call swaps the operands
     /// and negates the answer, as its row of `prelude::OPERATORS` says.
-    fn operator_impl(&self, op: BinOp, lhs: &Expr, rhs: &Expr) -> Option<Operated> {
-        let o = prelude::operator(Sign::Bin(op))?;
+    fn operator_impl(&self, o: Option<&Operator>, lhs: &Expr, rhs: &Expr) -> Option<Operated> {
+        let o = o?;
         let impls = &self.program.impls;
         if !impls.any_of(o.protocol) {
             return None;
@@ -6971,8 +6976,8 @@ impl<'a> Builder<'a> {
 
     /// The impl member `op x` calls, its type arguments and its result, as
     /// [`Builder::operator_impl`] answers them for two operands.
-    fn unary_impl(&self, op: UnOp, x: &Expr) -> Option<(String, Vec<(String, Bound)>, Type)> {
-        let o = prelude::operator(Sign::Un(op))?;
+    fn unary_impl(&self, o: Option<&Operator>, x: &Expr) -> Option<Operated> {
+        let o = o?;
         let impls = &self.program.impls;
         if !impls.any_of(o.protocol) {
             return None;
@@ -6981,7 +6986,101 @@ impl<'a> Builder<'a> {
         let (imp, f, ret) = impls.unary(o.protocol, o.member, &ty, self.proto.types())?;
         let callee = imp.member(&f.name)?;
         let solved = self.impl_args(&callee, [Some(ty)], None, &[])?;
-        Some((callee, solved, ret))
+        Some(Operated {
+            callee,
+            solved,
+            ret,
+            swap: o.swap,
+            negate: o.negate,
+        })
+    }
+
+    /// The call of the in-place member `by` on `to`, which it writes the
+    /// operator's answer into, and `rest`, its other operands.
+    fn write_into(
+        &self,
+        by: Operated,
+        to: Name,
+        rest: &[Val],
+        e: &Expr,
+        site: NodeId,
+    ) -> Result<St, Gap> {
+        let vals = std::iter::once(Val::Name(to)).chain(rest.iter().cloned());
+        let mut rhs = self.member_call(by.callee, by.solved, Type::Unit, vals, e.line())?;
+        if let Rhs::Call { args, .. } = &mut rhs {
+            args[0].1 = Capability::Modify;
+        }
+        Ok(St::Do {
+            rhs,
+            line: e.line(),
+            col: start_col(e),
+            end: e.end(),
+            site,
+        })
+    }
+
+    /// States `total = total + x` as the operator's in-place member on `total`,
+    /// where its type has one: the store ends the old value, so nothing reads
+    /// it again. `x` may not read `total`, which the member is writing. False,
+    /// with nothing stated, where the store is an ordinary one.
+    fn accumulates(
+        &mut self,
+        n: Name,
+        name: &str,
+        value: &'a Expr,
+        sid: NodeId,
+        out: &mut Vec<St>,
+    ) -> Result<bool, Gap> {
+        let Expr::Binary { op, lhs, rhs, .. } = value else {
+            return Ok(false);
+        };
+        let own = matches!(&**lhs, Expr::Var { name: l, .. } if l == name)
+            && !vyrn_frontend::ast::mentions_place(rhs, name);
+        if !own || self.frame.region > 0 || !self.slot_owns(n) {
+            return Ok(false);
+        }
+        let Some(by) = self.operator_impl(prelude::in_place(Sign::Bin(*op)), lhs, rhs) else {
+            return Ok(false);
+        };
+        let new = self.operator_impl(prelude::operator(Sign::Bin(*op)), lhs, rhs);
+        if new.is_none_or(|new| new.ret != self.body.names[n.index()].ty) {
+            return Ok(false);
+        }
+        let mark = self.frame.after.len();
+        self.frame.drain += 1;
+        let x = self.read_arg(rhs, out, OPERANDS, 1)?;
+        self.frame.drain -= 1;
+        out.push(self.write_into(by, n, &[x], value, sid)?);
+        self.drop_since(mark, out);
+        Ok(true)
+    }
+
+    /// The value of an operator that has an in-place member, `by`, where its
+    /// first operand `e` is a temporary this frame would release: the member
+    /// writes the answer there, and the temporary is the answer. `ret` is the
+    /// operator's own result, which the temporary must be a value of. A
+    /// region's temporaries are the arena's, so nothing grows one there.
+    fn in_place(
+        &mut self,
+        by: Operated,
+        ret: &Type,
+        e: &Expr,
+        operands: &[Val],
+        out: &mut Vec<St>,
+    ) -> Result<Option<Val>, Gap> {
+        let Some(&Val::Name(t)) = operands.first() else {
+            return Ok(None);
+        };
+        let info = &mut self.body.names[t.index()];
+        let named = matches!(e, Expr::Var { .. } | Expr::Consume { .. });
+        let ours = !named && info.releases && self.frame.after.contains(&t);
+        if !ours || info.ty != *ret || self.frame.region > 0 {
+            return Ok(None);
+        }
+        (info.arg_drop, info.mutable) = (None, true);
+        self.frame.after.retain(|n| *n != t);
+        out.push(self.write_into(by, t, &operands[1..], e, NodeId::NONE)?);
+        Ok(Some(Val::Name(t)))
     }
 
     /// The `FromString` member that builds the string literal `e`, where its
@@ -8179,11 +8278,17 @@ impl<'a> Builder<'a> {
                 gap("a quantifier, which the checker refuses in a body", *line)
             }
             Expr::Unary { op, expr, line, .. } => {
-                if let Some((callee, solved, ret)) = self.unary_impl(*op, expr) {
+                let sign = Sign::Un(*op);
+                if let Some(by) = self.unary_impl(prelude::operator(sign), expr) {
                     self.frame.drain += 1;
-                    let v = self.read_arg(expr, out, OPERANDS, 0)?;
+                    let v = [self.read_arg(expr, out, OPERANDS, 0)?];
                     self.frame.drain -= 1;
-                    return self.member_call(callee, solved, ret, [v], *line);
+                    if let Some(at) = self.unary_impl(prelude::in_place(sign), expr) {
+                        if let Some(v) = self.in_place(at, &by.ret, expr, &v, out)? {
+                            return Ok(Rhs::Val(v));
+                        }
+                    }
+                    return self.member_call(by.callee, by.solved, by.ret, v, *line);
                 }
                 let v = self.read_val(expr, out)?;
                 Ok(self.operated(Op::Un(*op), vec![v], self.produced(e), *line, out))
@@ -8211,7 +8316,8 @@ impl<'a> Builder<'a> {
                         let t = vyrn_frontend::types::resolved(&t, self.proto.types());
                         prelude::built_in(Role::Add.name(), &t) && !t.is_numeric()
                     });
-                let by = self.operator_impl(*op, lhs, rhs);
+                let sign = Sign::Bin(*op);
+                let by = self.operator_impl(prelude::operator(sign), lhs, rhs);
                 let compares = op.compare().is_some() || by.is_some();
                 let a = if concat || compares || matches!(op, BinOp::Match) {
                     self.read_arg(lhs, out, OPERANDS, 0)?
@@ -8225,6 +8331,12 @@ impl<'a> Builder<'a> {
                 };
                 self.frame.drain -= 1;
                 if let Some(by) = by {
+                    if let Some(at) = self.operator_impl(prelude::in_place(sign), lhs, rhs) {
+                        let vals = [a.clone(), b.clone()];
+                        if let Some(v) = self.in_place(at, &by.ret, lhs, &vals, out)? {
+                            return Ok(Rhs::Val(v));
+                        }
+                    }
                     let negate = by.negate;
                     let vals = if by.swap { [b, a] } else { [a, b] };
                     let call = self.member_call(by.callee, by.solved, by.ret, vals, *line)?;

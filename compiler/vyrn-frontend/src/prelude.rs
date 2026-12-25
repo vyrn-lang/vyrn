@@ -460,7 +460,8 @@ pub fn grants(declared: &[ProtocolDecl], held: &str, wanted: &str) -> bool {
 
 /// An operator and the protocol member it calls on a type that implements the
 /// protocol, as the prelude's `operator a > b => b.less(a)` states it: whether
-/// the call takes the operands swapped, and whether its answer is negated.
+/// the call takes the operands swapped, whether its answer is negated, and
+/// whether the member writes its answer into its receiver (`modify self`).
 #[derive(Debug, PartialEq, Eq)]
 pub struct Operator {
     pub sign: crate::ast::Sign,
@@ -468,6 +469,7 @@ pub struct Operator {
     pub member: &'static str,
     pub swap: bool,
     pub negate: bool,
+    pub in_place: bool,
 }
 
 impl Operator {
@@ -481,10 +483,15 @@ impl Operator {
 /// The prelude's operators, which [`PROTOCOLS`]'s test writes beside them.
 pub use protocols::OPERATORS;
 
-/// The row of [`OPERATORS`] for `sign`; `None` for an operator no protocol
+/// The row of [`OPERATORS`] that answers `sign` with a new value; `None` for an operator no protocol
 /// states, as `&&` is.
 pub fn operator(sign: crate::ast::Sign) -> Option<&'static Operator> {
-    OPERATORS.iter().find(|o| o.sign == sign)
+    OPERATORS.iter().find(|o| o.sign == sign && !o.in_place)
+}
+
+/// The row of [`OPERATORS`] that answers `sign` in its first operand's place.
+pub fn in_place(sign: crate::ast::Sign) -> Option<&'static Operator> {
+    OPERATORS.iter().find(|o| o.sign == sign && o.in_place)
 }
 
 /// The operator that is `protocol`'s member `member` as written: `Add`'s `add`
@@ -2854,6 +2861,18 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                 "Shr",
                 "Neg",
                 "BitNot",
+                "AddAssign",
+                "SubAssign",
+                "MulAssign",
+                "DivAssign",
+                "RemAssign",
+                "BitAndAssign",
+                "BitOrAssign",
+                "BitXorAssign",
+                "ShlAssign",
+                "ShrAssign",
+                "NegAssign",
+                "BitNotAssign",
                 "Num",
                 "Mappable",
                 "Filterable",
@@ -2992,12 +3011,14 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
             let Expr::Call { name, args, .. } = call else {
                 panic!("an operator calls a member, not {call:?}");
             };
-            assert!(p.methods.iter().any(|m| m.name == *name), "{name}");
+            let member = p.methods.iter().find(|m| m.name == *name);
+            let recv = member.and_then(|m| m.recv.as_ref()).expect("a receiver");
+            let in_place = recv.cap == Capability::Modify;
             let args: Vec<String> = args.iter().map(named).collect();
             let swap = args != own;
             assert!(!swap || args.iter().rev().eq(&own), "{name} takes {own:?}");
             signs += &format!(
-                "    Operator {{ sign: Sign::{sign}, protocol: {:?}, member: {:?}, swap: {swap}, negate: {negate} }},\n",
+                "    Operator {{ sign: Sign::{sign}, protocol: {:?}, member: {:?}, swap: {swap}, negate: {negate}, in_place: {in_place} }},\n",
                 p.name,
                 name.to_string()
             );

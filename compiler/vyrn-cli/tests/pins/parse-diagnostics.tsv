@@ -1764,6 +1764,7 @@ examples/impl_protocols_spelled_alike.vyrn	0	cbf29ce484222325	20	18	343494c6df8d
 examples/indexbuffer.vyrn	0	cbf29ce484222325	20	18	5058286da6f4d488
 examples/inlineconcat.vyrn	0	cbf29ce484222325	20	19	91b096c0259856d7
 examples/inlinewhere.vyrn	0	cbf29ce484222325	20	17	70a3fa269c13c0c5
+examples/inplace.vyrn	0	cbf29ce484222325	20	16	7c68fee73f24691e
 examples/input.vyrn	0	cbf29ce484222325	20	18	ad613875fbe73473
 examples/intkeys.vyrn	0	cbf29ce484222325	20	17	3f038d7967dc34af
 examples/isort.vyrn	0	cbf29ce484222325	20	19	adc720a0495bdd7f

@@ -473,6 +473,80 @@ protocol BitNot {
     operator ~a => a.bitNot()
 }
 
+// The operators in place: the left operand becomes the answer. Each is
+// optional. The compiler calls it where the left operand is a temporary, which
+// nothing reads again, so `a + b + c` keeps the storage of `a + b`, and `a + b`
+// alone leaves both as they were.
+protocol AddAssign: Add {
+    type Other = Self
+    fn addAssign(modify self, other: Other)
+    operator a + b => a.addAssign(b)
+}
+
+protocol SubAssign: Sub {
+    type Other = Self
+    fn subAssign(modify self, other: Other)
+    operator a - b => a.subAssign(b)
+}
+
+protocol MulAssign: Mul {
+    type Other = Self
+    fn mulAssign(modify self, other: Other)
+    operator a * b => a.mulAssign(b)
+}
+
+protocol DivAssign: Div {
+    type Other = Self
+    fn divAssign(modify self, other: Other)
+    operator a / b => a.divAssign(b)
+}
+
+protocol RemAssign: Rem {
+    type Other = Self
+    fn remAssign(modify self, other: Other)
+    operator a % b => a.remAssign(b)
+}
+
+protocol BitAndAssign: BitAnd {
+    type Other = Self
+    fn bitAndAssign(modify self, other: Other)
+    operator a & b => a.bitAndAssign(b)
+}
+
+protocol BitOrAssign: BitOr {
+    type Other = Self
+    fn bitOrAssign(modify self, other: Other)
+    operator a | b => a.bitOrAssign(b)
+}
+
+protocol BitXorAssign: BitXor {
+    type Other = Self
+    fn bitXorAssign(modify self, other: Other)
+    operator a ^ b => a.bitXorAssign(b)
+}
+
+protocol ShlAssign: Shl {
+    type Other = Self
+    fn shlAssign(modify self, other: Other)
+    operator a << b => a.shlAssign(b)
+}
+
+protocol ShrAssign: Shr {
+    type Other = Self
+    fn shrAssign(modify self, other: Other)
+    operator a >> b => a.shrAssign(b)
+}
+
+protocol NegAssign: Neg {
+    fn negAssign(modify self)
+    operator -a => a.negAssign()
+}
+
+protocol BitNotAssign: BitNot {
+    fn bitNotAssign(modify self)
+    operator ~a => a.bitNotAssign()
+}
+
 // What every number has, so `T: Num` grants each of them.
 protocol Num: Ord + Add + Sub + Mul + Div + Neg {}
 

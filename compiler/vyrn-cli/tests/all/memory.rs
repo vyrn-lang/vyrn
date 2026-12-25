@@ -3656,3 +3656,50 @@ fn main() -> Int64 {
 "#;
     assert_eq!(audited_run("opstore", src), (Some(14), String::new()));
 }
+
+/// An operator's in-place member writes into a temporary and into the target of
+/// `t = t + a`, a `modify` parameter included, and never into an operand the
+/// body names or a target the right side reads. Each value is released once.
+#[test]
+fn an_operator_writes_in_place_where_nothing_reads_its_operand_again() {
+    let src = r#"import { print } from "std/io"
+type V = { data: Array<Int64> }
+impl Add for V {
+    fn add(self, other: V) -> V {
+        print("new")
+        return V([self.data[0] + other.data[0]])
+    }
+}
+impl AddAssign for V {
+    fn addAssign(modify self, other: V) {
+        print("in place")
+        self.data[0] = self.data[0] + other.data[0]
+    }
+}
+fn into(t: modify V, a: V) {
+    t = t + a
+}
+fn found(ok: Bool) -> Option<V> {
+    return if ok { Some(V([5])) } else { None }
+}
+fn both(ok: Bool, a: V) -> Option<V> {
+    return Some(a + a + found(ok)?)
+}
+fn main() -> Int64 {
+    let a = V([1])
+    let mut t = V([2])
+    t = t + a
+    into(t, a)
+    print("\{t.data[0]}")
+    t = t + t
+    t = a + t
+    print("\{t.data[0]}")
+    let n = match both(true, a) { Some(v) => v.data[0], None => 0 }
+    let m = match both(false, a) { Some(_) => 1, None => 0 }
+    print("\{(a + a).data[0]} \{n} \{m} \{a.data[0]}")
+    return 0
+}
+"#;
+    let want = "in place\nin place\n4\nnew\nnew\n9\nnew\nin place\nnew\nnew\n2 7 0 1\n";
+    assert_eq!(audited_run("opinplace", src), (Some(0), want.to_string()));
+}
