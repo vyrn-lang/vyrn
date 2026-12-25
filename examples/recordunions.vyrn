@@ -102,6 +102,22 @@ fn pins(n: Int64) -> Array<Pin> {
     return out
 }
 
+/// Each returned branch is a member, or the union itself.
+fn either(on: Bool, p: consume Pin, s: consume Small) -> Small {
+    return if on { p } else { s }
+}
+
+fn pinElse(p: consume Option<Pin>, a: consume Alpha) -> Big {
+    return match consume p {
+        Some(q) => q,
+        None => a,
+    }
+}
+
+fn pinOr(p: consume Option<Pin>, a: consume Alpha) -> Big {
+    return p ?? a
+}
+
 fn main() -> Int64 {
     print("\{width(Some(Circle(2)))} \{width(Some(Square(5, "s")))} \{width(None)}")
     // A member is a value of the union, read or kept.
@@ -132,6 +148,10 @@ fn main() -> Int64 {
     for b in all {
         print(show(b))
     }
+
+    print("\{show(either(true, pin.copy(), Nil))}, \{show(either(false, pin.copy(), Nil))}")
+    print("\{show(pinElse(Some(pin.copy()), Alpha(3)))}, \{show(pinElse(None, Alpha(3)))}")
+    print("\{show(pinOr(Some(pin.copy()), Alpha(4)))}, \{show(pinOr(None, Alpha(4)))}")
 
     let mut seen: Map<Shape, Int64> = [:]
     seen[Circle(1)] = 10

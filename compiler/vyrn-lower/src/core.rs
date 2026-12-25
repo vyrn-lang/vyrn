@@ -3399,7 +3399,7 @@ impl<'a> Builder<'a> {
                     let ArmBody::Expr(ae) = &arm.body else {
                         return gap("a block arm under a returned match", *mline);
                     };
-                    let v = self.arm_value(ae, &mut body)?;
+                    let v = self.arm_value(ae, line, &mut body)?;
                     let frees = self.arm_frees(mid, i as u32, &binds, &mut body);
                     self.edge_drops(mid, i as u32, &mut body)?;
                     // Every arm returns, so the scrutinee's release goes here:
@@ -3440,16 +3440,19 @@ impl<'a> Builder<'a> {
             return Ok(());
         }
         let held = self.frame.held.len();
-        let v = self.arm_value(e, out)?;
+        let v = self.arm_value(e, line, out)?;
         self.frame.held.truncate(held);
         self.return_exit(Some(v), e.id(), line, out)
     }
 
-    /// The value of an arm of a returned `if` or `match`, read as a statement of
-    /// its own, so a refusal finds the arm's spelling of a name and not another's.
-    fn arm_value(&mut self, e: &'a Expr, out: &mut Vec<St>) -> Result<Val, Gap> {
+    /// The value of an arm of a returned `if` or `match`, as the type the frame
+    /// returns. It is read as a statement of its own, so a refusal finds the arm's
+    /// spelling of a name and not another's.
+    fn arm_value(&mut self, e: &'a Expr, line: usize, out: &mut Vec<St>) -> Result<Val, Gap> {
         let outer = std::mem::replace(&mut self.frame.stmt, e.id());
         let v = self.val(e, out);
+        let ret = self.frame.ret.clone();
+        let v = v.and_then(|v| self.fit(v, ret.as_ref(), line, out));
         self.frame.stmt = outer;
         v
     }
