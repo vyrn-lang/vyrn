@@ -9239,8 +9239,10 @@ pub fn literal_value(n: i64) -> i128 {
 /// sized integer type, or `None` when it fits. The one statement of the fit
 /// rule.
 pub fn misfit(kind: &str, v: i128, bits: u8, signed: bool) -> Option<Rule> {
-    let (ty, range) = (intn_name(bits, signed), intn_range(bits, signed));
-    (!int_value_fits(v, bits, signed)).then(|| rule!(LiteralMisfit, kind, v, ty, range))
+    (!int_value_fits(v, bits, signed)).then(|| {
+        let (ty, range) = (intn_name(bits, signed), intn_range(bits, signed));
+        rule!(LiteralMisfit, kind, v, ty, range)
+    })
 }
 
 /// Returns the value an integer literal or its negation denotes (`-5` parses
