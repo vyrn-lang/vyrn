@@ -17,6 +17,12 @@
 //! a 32-bit one and is renormalized after each operator that can leave its range. Each type is
 //! declared with its sign, which SPIR-V leaves to the operator: naga takes the sign of a shift
 //! and of a widening from the type. No row here traps, because a kernel is trap-free.
+//!
+//! `Float32` is the device's own. A module that computes with it asks for each [`FloatControls`]
+//! and no contraction, under which the operations a kernel may run round as the CPU's do; only
+//! the payload of a NaN is open. A driver need not offer the controls, so a host passes the
+//! module through [`for_device`], which drops the ones the device lacks, or refuses the device
+//! where the module was built strict.
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -40,8 +46,74 @@ pub struct Module {
     pub refused: Vec<(String, String)>,
 }
 
-/// Returns the module of `program`'s root kernels.
-pub fn compile(program: &Program, world: &World) -> Result<Module, String> {
+/// What a device promises of `Float32`: `VkPhysicalDeviceVulkan12Properties`'
+/// `shaderDenormPreserveFloat32`, `shaderRoundingModeRTEFloat32` and
+/// `shaderSignedZeroInfNanPreserveFloat32`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FloatControls {
+    pub subnormals: bool,
+    pub round_to_even: bool,
+    pub signed_zero_inf_nan: bool,
+}
+
+impl FloatControls {
+    /// Each control's capability and execution mode, and whether the device offers it.
+    fn rows(self) -> [(u32, u32, bool); 3] {
+        [
+            (
+                spv::DENORM_PRESERVE,
+                spv::MODE_DENORM_PRESERVE,
+                self.subnormals,
+            ),
+            (
+                spv::ROUND_TO_EVEN,
+                spv::MODE_ROUND_TO_EVEN,
+                self.round_to_even,
+            ),
+            (
+                spv::SIGNED_ZERO_INF_NAN,
+                spv::MODE_SIGNED_ZERO_INF_NAN,
+                self.signed_zero_inf_nan,
+            ),
+        ]
+    }
+}
+
+/// What a strict module names in its `OpModuleProcessed`.
+const STRICT: &str = "strict-float";
+
+/// The words of a module of [`compile`] as a device that offers `offers` takes them: without the
+/// float controls it lacks. `None` where the module is strict and the device lacks one it asks
+/// for, or where `module` is not SPIR-V.
+pub fn for_device(module: &[u32], offers: FloatControls) -> Option<Vec<u32>> {
+    let lacks = |at: usize, v: u32| offers.rows().iter().any(|r| !r.2 && [r.0, r.1][at] == v);
+    let head = module.get(..5).filter(|h| h[0] == spv::MAGIC)?;
+    let (mut out, mut rest) = (head.to_vec(), &module[5..]);
+    let (mut strict, mut dropped) = (false, false);
+    while let Some(&first) = rest.first() {
+        let ins = rest.get(..(first >> 16).max(1) as usize)?;
+        rest = &rest[ins.len()..];
+        let drop = match (first as u16, ins) {
+            (spv::CAPABILITY, [_, c]) => lacks(0, *c),
+            (spv::EXECUTION_MODE, [_, _, mode, ..]) => lacks(1, *mode),
+            // Without a control, the extension adds nothing.
+            (spv::EXTENSION, [_, name @ ..]) => {
+                offers == FloatControls::default() && name == text(spv::FLOAT_CONTROLS_EXTENSION)
+            }
+            _ => false,
+        };
+        strict |= first as u16 == spv::MODULE_PROCESSED && ins[1..] == text(STRICT);
+        dropped |= drop;
+        if !drop {
+            out.extend_from_slice(ins);
+        }
+    }
+    (!(strict && dropped)).then_some(out)
+}
+
+/// Returns the module of `program`'s root kernels. A `strict` one runs only on a device that
+/// promises the CPU's `Float32` results ([`for_device`]).
+pub fn compile(program: &Program, world: &World, strict: bool) -> Result<Module, String> {
     crate::check_instantiations(world)?;
     let kernels: Vec<FnId> = (verdict::table(program, world).into_iter())
         .filter(|v| v.kernel.is_ok())
@@ -79,7 +151,7 @@ pub fn compile(program: &Program, world: &World) -> Result<Module, String> {
         }
     }
     Ok(Module {
-        bytes: m.out.bytes(),
+        bytes: m.out.bytes(strict),
         entries,
         refused,
     })
@@ -99,6 +171,7 @@ mod spv {
     pub const TYPE_VOID: u16 = 19;
     pub const TYPE_BOOL: u16 = 20;
     pub const TYPE_INT: u16 = 21;
+    pub const TYPE_FLOAT: u16 = 22;
     pub const TYPE_VECTOR: u16 = 23;
     pub const TYPE_RUNTIME_ARRAY: u16 = 29;
     pub const TYPE_STRUCT: u16 = 30;
@@ -118,12 +191,18 @@ mod spv {
     pub const DECORATE: u16 = 71;
     pub const MEMBER_DECORATE: u16 = 72;
     pub const COMPOSITE_EXTRACT: u16 = 81;
+    pub const S_TO_F: u16 = 111;
+    pub const U_TO_F: u16 = 112;
     pub const U_CONVERT: u16 = 113;
     pub const S_CONVERT: u16 = 114;
     pub const BITCAST: u16 = 124;
+    pub const F_NEGATE: u16 = 127;
     pub const I_ADD: u16 = 128;
+    pub const F_ADD: u16 = 129;
     pub const I_SUB: u16 = 130;
+    pub const F_SUB: u16 = 131;
     pub const I_MUL: u16 = 132;
+    pub const F_MUL: u16 = 133;
     pub const U_DIV: u16 = 134;
     pub const S_DIV: u16 = 135;
     pub const U_MOD: u16 = 137;
@@ -143,6 +222,12 @@ mod spv {
     pub const S_LESS: u16 = 177;
     pub const U_LESS_EQUAL: u16 = 178;
     pub const S_LESS_EQUAL: u16 = 179;
+    pub const F_EQUAL: u16 = 180;
+    pub const F_UNORDERED_NOT_EQUAL: u16 = 183;
+    pub const F_LESS: u16 = 184;
+    pub const F_GREATER: u16 = 186;
+    pub const F_LESS_EQUAL: u16 = 188;
+    pub const F_GREATER_EQUAL: u16 = 190;
     pub const SHIFT_RIGHT_LOGICAL: u16 = 194;
     pub const SHIFT_RIGHT_ARITHMETIC: u16 = 195;
     pub const SHIFT_LEFT: u16 = 196;
@@ -158,6 +243,7 @@ mod spv {
     pub const RETURN: u16 = 253;
     pub const RETURN_VALUE: u16 = 254;
     pub const UNREACHABLE: u16 = 255;
+    pub const MODULE_PROCESSED: u16 = 330;
 
     pub const LOGICAL: u32 = 0;
     pub const GLSL450: u32 = 1;
@@ -170,6 +256,14 @@ mod spv {
     pub const STORAGE_8: u32 = 4448;
     pub const STORAGE_8_EXTENSION: &str = "SPV_KHR_8bit_storage";
 
+    pub const DENORM_PRESERVE: u32 = 4464;
+    pub const SIGNED_ZERO_INF_NAN: u32 = 4466;
+    pub const ROUND_TO_EVEN: u32 = 4467;
+    pub const MODE_DENORM_PRESERVE: u32 = 4459;
+    pub const MODE_SIGNED_ZERO_INF_NAN: u32 = 4461;
+    pub const MODE_ROUND_TO_EVEN: u32 = 4462;
+    pub const FLOAT_CONTROLS_EXTENSION: &str = "SPV_KHR_float_controls";
+
     pub const INPUT: u32 = 1;
     pub const LOCAL: u32 = 7;
     pub const STORAGE_BUFFER: u32 = 12;
@@ -181,6 +275,7 @@ mod spv {
     pub const BINDING: u32 = 33;
     pub const DESCRIPTOR_SET: u32 = 34;
     pub const OFFSET: u32 = 35;
+    pub const NO_CONTRACTION: u32 = 42;
     pub const GLOBAL_INVOCATION_ID: u32 = 28;
 }
 
@@ -204,6 +299,7 @@ fn text(s: &str) -> Vec<u32> {
 enum Scalar {
     Bool,
     Int(Num),
+    Float32,
 }
 
 /// What counts lanes and elements.
@@ -217,7 +313,7 @@ impl Scalar {
         matches!(self, Scalar::Int(n) if n.signed)
     }
 
-    /// The integer that holds the value in a slot or a function.
+    /// The bits of what holds the value in a slot or a function.
     fn carrier_bits(self) -> u32 {
         match self {
             Scalar::Int(n) if n.wide() => 64,
@@ -230,6 +326,7 @@ impl Scalar {
         match self {
             Scalar::Bool => 8,
             Scalar::Int(n) => u32::from(n.bits),
+            Scalar::Float32 => 32,
         }
     }
 }
@@ -250,6 +347,8 @@ struct Sections {
     ids: u32,
     capabilities: BTreeSet<u32>,
     entries: Vec<u32>,
+    /// Each entry point's function.
+    mains: Vec<u32>,
     modes: Vec<u32>,
     names: Vec<u32>,
     decorations: Vec<u32>,
@@ -262,6 +361,7 @@ struct Sections {
     emitted: HashMap<(FnId, Vec<usize>), u32>,
     buffers: Vec<Buffer>,
     lane: Option<u32>,
+    floats: bool,
 }
 
 impl Sections {
@@ -270,7 +370,18 @@ impl Sections {
         self.ids
     }
 
-    fn bytes(self) -> Vec<u8> {
+    fn bytes(mut self, strict: bool) -> Vec<u8> {
+        if self.floats {
+            for (capability, mode, _) in FloatControls::default().rows() {
+                self.capabilities.insert(capability);
+                for main in &self.mains {
+                    put(&mut self.modes, spv::EXECUTION_MODE, &[*main, mode, 32]);
+                }
+            }
+            if strict {
+                put(&mut self.names, spv::MODULE_PROCESSED, &text(STRICT));
+            }
+        }
         let mut words = vec![spv::MAGIC, spv::VERSION_1_3, 0, self.ids + 1, 0];
         put(&mut words, spv::CAPABILITY, &[spv::SHADER]);
         for c in &self.capabilities {
@@ -278,6 +389,13 @@ impl Sections {
         }
         if self.capabilities.contains(&spv::STORAGE_8) {
             put(&mut words, spv::EXTENSION, &text(spv::STORAGE_8_EXTENSION));
+        }
+        if self.floats {
+            put(
+                &mut words,
+                spv::EXTENSION,
+                &text(spv::FLOAT_CONTROLS_EXTENSION),
+            );
         }
         put(&mut words, spv::MEMORY_MODEL, &[spv::LOGICAL, spv::GLSL450]);
         for section in [
@@ -330,7 +448,18 @@ impl Sections {
     fn held(&mut self, s: Scalar) -> u32 {
         match s {
             Scalar::Bool => self.ty(spv::TYPE_BOOL, &[]),
-            Scalar::Int(_) => self.int(s.carrier_bits(), s.signed()),
+            Scalar::Int(_) | Scalar::Float32 => self.memory(s, s.carrier_bits()),
+        }
+    }
+
+    /// The type of `bits` a buffer holds `s` in: no buffer holds a `Bool`.
+    fn memory(&mut self, s: Scalar, bits: u32) -> u32 {
+        match s {
+            Scalar::Bool | Scalar::Int(_) => self.int(bits, s.signed()),
+            Scalar::Float32 => {
+                self.floats = true;
+                self.ty(spv::TYPE_FLOAT, &[bits])
+            }
         }
     }
 
@@ -343,6 +472,11 @@ impl Sections {
         let ty = self.held(Scalar::Int(n));
         let words = [v as u32, (v >> 32) as u32];
         self.constant(spv::CONSTANT, ty, &words[..1 + usize::from(n.wide())])
+    }
+
+    fn float(&mut self, v: f32) -> u32 {
+        let ty = self.held(Scalar::Float32);
+        self.constant(spv::CONSTANT, ty, &[v.to_bits()])
     }
 
     fn decorate(&mut self, target: u32, with: &[u32]) {
@@ -373,11 +507,11 @@ impl Sections {
     /// The block of an array of `element`.
     fn array(&mut self, element: Scalar) -> u32 {
         let bits = element.element_bits();
-        let int = self.int(bits, element.signed());
+        let held = self.memory(element, bits);
         let known = self
             .interned
-            .contains_key(&(spv::TYPE_RUNTIME_ARRAY, vec![int]));
-        let array = self.ty(spv::TYPE_RUNTIME_ARRAY, &[int]);
+            .contains_key(&(spv::TYPE_RUNTIME_ARRAY, vec![held]));
+        let array = self.ty(spv::TYPE_RUNTIME_ARRAY, &[held]);
         let block = self.ty(spv::TYPE_STRUCT, &[array]);
         if !known {
             self.decorate(array, &[spv::ARRAY_STRIDE, bits / 8]);
@@ -391,10 +525,10 @@ impl Sections {
         block
     }
 
-    /// The block of slots that hold integers.
+    /// The block of slots that hold each of `held`.
     fn slots(&mut self, held: &[Scalar]) -> u32 {
         let members: Vec<u32> = (held.iter())
-            .map(|s| self.int(s.carrier_bits(), s.signed()))
+            .map(|s| self.memory(*s, s.carrier_bits()))
             .collect();
         let known = (self.interned).contains_key(&(spv::TYPE_STRUCT, members.clone()));
         let block = self.ty(spv::TYPE_STRUCT, &members);
@@ -449,6 +583,7 @@ impl<'p> Emitter<'p> {
         match Num::of(&ty) {
             Some(n) => Ok(Scalar::Int(n)),
             None if ty == Type::Bool => Ok(Scalar::Bool),
+            None if ty == Type::Float32 => Ok(Scalar::Float32),
             None => Err(format!("no kernel holds a `{ty}`")),
         }
     }
@@ -572,6 +707,7 @@ impl<'p> Emitter<'p> {
             args.push(match s {
                 Scalar::Bool => f.truth(v),
                 Scalar::Int(n) => f.renorm(v, n),
+                Scalar::Float32 => v,
             });
         }
         let ty = f.m.out.held(result);
@@ -587,6 +723,7 @@ impl<'p> Emitter<'p> {
 
         let entry = [&[spv::GL_COMPUTE, main], &text(name)[..], &[input]].concat();
         put(&mut self.out.entries, spv::ENTRY_POINT, &entry);
+        self.out.mains.push(main);
         let size = [main, spv::LOCAL_SIZE, GROUP, 1, 1];
         put(&mut self.out.modes, spv::EXECUTION_MODE, &size);
         Ok(())
@@ -689,19 +826,19 @@ impl<'m, 'p> Frame<'m, 'p> {
         id
     }
 
-    /// The integer that holds a `held` in `slot`.
+    /// What holds a `held` in `slot`.
     fn slot(&mut self, slots: u32, slot: u32, held: Scalar) -> u32 {
-        let int = self.m.out.int(held.carrier_bits(), held.signed());
-        let ty = self.m.out.pointer(spv::STORAGE_BUFFER, int);
+        let of = self.m.out.memory(held, held.carrier_bits());
+        let ty = self.m.out.pointer(spv::STORAGE_BUFFER, of);
         let slot = self.m.out.number(INDEX, i64::from(slot));
         let at = self.value(spv::ACCESS_CHAIN, ty, &[slots, slot]);
-        self.value(spv::LOAD, int, &[at])
+        self.value(spv::LOAD, of, &[at])
     }
 
     /// The address of element `at`, an [`INDEX`], of the array block `var`.
     fn element(&mut self, var: u32, of: Scalar, at: u32) -> u32 {
-        let int = self.m.out.int(of.element_bits(), of.signed());
-        let ty = self.m.out.pointer(spv::STORAGE_BUFFER, int);
+        let held = self.m.out.memory(of, of.element_bits());
+        let ty = self.m.out.pointer(spv::STORAGE_BUFFER, held);
         let first = self.m.out.number(INDEX, 0);
         self.value(spv::ACCESS_CHAIN, ty, &[var, first, at])
     }
@@ -730,7 +867,7 @@ impl<'m, 'p> Frame<'m, 'p> {
                 let int = self.m.out.held(Scalar::Int(INDEX));
                 self.value(spv::SELECT, int, &[v, one, zero])
             }
-            Scalar::Int(_) => v,
+            Scalar::Int(_) | Scalar::Float32 => v,
         };
         match s.element_bits() == s.carrier_bits() {
             true => v,
@@ -746,7 +883,7 @@ impl<'m, 'p> Frame<'m, 'p> {
         };
         match s {
             Scalar::Bool => self.truth(v),
-            Scalar::Int(_) => v,
+            Scalar::Int(_) | Scalar::Float32 => v,
         }
     }
 
@@ -770,7 +907,12 @@ impl<'m, 'p> Frame<'m, 'p> {
         let (f, t) = match (from, to) {
             _ if from == to => return Ok(v),
             (Scalar::Int(f), Scalar::Int(t)) => (f, t),
-            _ => return Err("a conversion between an integer and a `Bool`".into()),
+            (Scalar::Int(f), Scalar::Float32) => {
+                let float = self.m.out.held(to);
+                let op = if f.signed { spv::S_TO_F } else { spv::U_TO_F };
+                return Ok(self.value(op, float, &[v]));
+            }
+            _ => return Err("a conversion no kernel makes".into()),
         };
         if f.wide() != t.wide() {
             v = self.resized(v, f.signed, to.carrier_bits());
@@ -798,12 +940,12 @@ impl<'m, 'p> Frame<'m, 'p> {
         Ok((id, s))
     }
 
-    /// The type of `v`; a literal integer has none of its own.
+    /// The type of `v`; a literal number has none of its own.
     fn type_of(&self, v: &Val) -> Result<Option<Scalar>, String> {
         match v {
             Val::Name(n) => (self.m.scalar(&self.body()?.0.names[n.index()].ty)).map(Some),
             Val::Lit(Lit::Bool(_)) => Ok(Some(Scalar::Bool)),
-            Val::Lit(Lit::Int(_) | Lit::Byte(_)) => Ok(None),
+            Val::Lit(Lit::Int(_) | Lit::Byte(_) | Lit::Float(_)) => Ok(None),
             Val::Lit(_) => Err("a literal no kernel holds".into()),
         }
     }
@@ -825,6 +967,9 @@ impl<'m, 'p> Frame<'m, 'p> {
                 };
                 return Ok(self.m.out.constant(op, ty, &[]));
             }
+            Val::Lit(Lit::Float(v)) if want == Scalar::Float32 => {
+                return Ok(self.m.out.float(*v as f32));
+            }
             Val::Lit(Lit::Int(v)) => *v,
             Val::Lit(Lit::Byte(v)) => i64::from(*v),
             Val::Lit(_) => return Err("a literal no kernel holds".into()),
@@ -834,6 +979,7 @@ impl<'m, 'p> Frame<'m, 'p> {
                 let v = validate::wrap(lit, n.bits, n.signed);
                 Ok(self.m.out.number(n, v))
             }
+            Scalar::Float32 => Ok(self.m.out.float(lit as f32)),
             Scalar::Bool => Err("an integer literal as a `Bool`".into()),
         }
     }
@@ -862,8 +1008,8 @@ impl<'m, 'p> Frame<'m, 'p> {
                 // A buffer holds less than 2^32 elements, and the index is proved inside it.
                 let at = self.val(at, Scalar::Int(INDEX))?;
                 let from = self.element(b.var, b.element, at);
-                let int = (self.m.out).int(b.element.element_bits(), b.element.signed());
-                let v = self.value(spv::LOAD, int, &[from]);
+                let of = (self.m.out).memory(b.element, b.element.element_bits());
+                let v = self.value(spv::LOAD, of, &[from]);
                 Ok((self.loaded(v, b.element), b.element))
             }
             // An array's one field is its length.
@@ -943,11 +1089,12 @@ impl<'m, 'p> Frame<'m, 'p> {
                 self.value(spv::I_SUB, ty, &[zero, v])
             }
             (UnOp::BitNot, Scalar::Int(_)) => self.value(spv::BIT_NOT, ty, &[v]),
+            (UnOp::Neg, Scalar::Float32) => self.value(spv::F_NEGATE, ty, &[v]),
             _ => return Err(format!("`{op:?}` on its operand")),
         };
         Ok(match s {
             Scalar::Int(n) => (self.renorm(v, n), s),
-            Scalar::Bool => (v, s),
+            Scalar::Bool | Scalar::Float32 => (v, s),
         })
     }
 
@@ -969,6 +1116,7 @@ impl<'m, 'p> Frame<'m, 'p> {
         let bool = self.m.out.held(Scalar::Bool);
         let n = match s {
             Scalar::Int(n) => n,
+            Scalar::Float32 => return self.float_binary(op, a, b),
             Scalar::Bool => {
                 let v = match op {
                     BinOp::Eq => self.value(spv::LOGICAL_EQUAL, bool, &[a, b]),
@@ -1013,6 +1161,28 @@ impl<'m, 'p> Frame<'m, 'p> {
         };
         let v = self.value(ins, ty, &[a, b]);
         Ok((self.renorm(v, n), s))
+    }
+
+    /// `a op b` on `Float32`: the operations `vyrn_lower::verdict` admits, each rounded alone.
+    fn float_binary(&mut self, op: BinOp, a: u32, b: u32) -> Result<(u32, Scalar), String> {
+        let (ins, s) = match op {
+            BinOp::Add => (spv::F_ADD, Scalar::Float32),
+            BinOp::Sub => (spv::F_SUB, Scalar::Float32),
+            BinOp::Mul => (spv::F_MUL, Scalar::Float32),
+            BinOp::Eq => (spv::F_EQUAL, Scalar::Bool),
+            BinOp::NotEq => (spv::F_UNORDERED_NOT_EQUAL, Scalar::Bool),
+            BinOp::Lt => (spv::F_LESS, Scalar::Bool),
+            BinOp::LtEq => (spv::F_LESS_EQUAL, Scalar::Bool),
+            BinOp::Gt => (spv::F_GREATER, Scalar::Bool),
+            BinOp::GtEq => (spv::F_GREATER_EQUAL, Scalar::Bool),
+            _ => return Err(format!("`{op:?}` on a `Float32`")),
+        };
+        let ty = self.m.out.held(s);
+        let v = self.value(ins, ty, &[a, b]);
+        if s == Scalar::Float32 {
+            self.m.out.decorate(v, &[spv::NO_CONTRACTION]);
+        }
+        Ok((v, s))
     }
 
     /// `a % b` with the sign of `a`, over the magnitudes: Vulkan leaves `OpSRem` undefined where

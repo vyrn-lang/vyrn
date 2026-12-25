@@ -2,7 +2,8 @@
 //! `tests/spirv/kernels.vyrn` gives on every Vulkan device of this machine what `vyrn run` gives.
 //!
 //! The inputs come from each kernel's signature: arrays of 0, 1 and 100 elements, and scalars and
-//! first lanes at the edges of their type, so the lanes also wrap. A new kernel in the file is
+//! first lanes at the edges of their type, so the lanes also wrap. A `Float32` is compared by its
+//! bits, a NaN as a NaN. A new kernel in the file is
 //! tested with no line here. Ignored, because it needs `spirv-val` and a Vulkan driver: run it with
 //! `cargo test --release -p vyrn-cli --test spirv -- --ignored --nocapture`. Mesa's `lavapipe`
 //! is a driver that needs no GPU (`scripts/ci/spirv.sh`).
@@ -14,8 +15,15 @@ mod vulkan;
 use common::*;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use vyrn_codegen::spirv::{for_device, FloatControls, GROUP};
 
 const KERNELS: &str = include_str!("spirv/kernels.vyrn");
+
+const IMPORTS: &str = "import { print } from \"std/io\"\n\
+    import { float32Bits, float32FromBits } from \"std/num\"\n";
+
+/// The functions of the file that are no kernel with a lane.
+const LANELESS: &[&str] = &["ratio", "noLane"];
 
 /// Not a multiple of the group size, so the last group has lanes that store nothing.
 const LANES: usize = 130;
@@ -23,7 +31,8 @@ const LANES: usize = 130;
 /// What a lane that stores nothing leaves.
 const UNWRITTEN: u8 = 0xAA;
 
-/// A scalar type: its name, its bits in an array and its sign.
+/// A scalar type: its name, its bits in an array and its sign. A value of it is an integer, for
+/// `Float32` its bits.
 #[derive(Clone, Copy)]
 struct Scalar {
     name: &'static str,
@@ -33,6 +42,7 @@ struct Scalar {
 
 const SCALARS: &[Scalar] = &[
     scalar("Bool", 8, false),
+    scalar("Float32", 32, false),
     scalar("Int8", 8, true),
     scalar("Int16", 16, true),
     scalar("Int32", 32, true),
@@ -56,6 +66,16 @@ impl Scalar {
         self.name == "Bool"
     }
 
+    fn is_float(self) -> bool {
+        self.name == "Float32"
+    }
+
+    /// Whether a device's `got` is the CPU's `want`: a NaN's payload is open.
+    fn same(self, got: i128, want: i128) -> bool {
+        let nan = |v: i128| self.is_float() && f32::from_bits(v as u32).is_nan();
+        got == want || nan(got) && nan(want)
+    }
+
     /// The value the low bits of `v` spell.
     fn wrap(self, v: i128) -> i128 {
         if self.is_bool() {
@@ -70,6 +90,25 @@ impl Scalar {
 
     /// The `i`th input: the edges of the type, then values spread over it.
     fn input(self, i: usize) -> i128 {
+        if self.is_float() {
+            let edges = [
+                0.1f32.to_bits(),
+                0x3F7F_FFFF,
+                1,
+                0x7F_FFFF,
+                0x80_0000,
+                0x8000_0000,
+                0x7F80_0000,
+                0x7FC0_0000,
+                0x7F7F_FFFF,
+                0xBF80_0001,
+                0x80_0001,
+                0x4B7F_FFFF,
+            ];
+            // Exponents about 1.0, where a sum rounds.
+            let near = (i as u32).wrapping_mul(0x9E37_79B9) & 0x81FF_FFFF | 0x3E00_0000;
+            return edges.get(i).copied().unwrap_or(near).into();
+        }
         let min = if self.signed {
             -(1i128 << (self.bits - 1))
         } else {
@@ -85,6 +124,9 @@ impl Scalar {
     fn spelled(self, v: i128) -> String {
         if self.is_bool() {
             return (v == 1).to_string();
+        }
+        if self.is_float() {
+            return format!("float32FromBits({v})");
         }
         let v = v as i64;
         match v == i64::MIN {
@@ -171,17 +213,20 @@ impl Case {
                 args.push(v[0].clone());
             }
         }
+        let call = format!("{}({})", self.of.name, args.join(", "));
+        let call = match self.of.result.is_float() {
+            true => format!("float32Bits({call})"),
+            false => call,
+        };
         format!(
             "fn case{at}() {{\n{lets}    let mut i = 0\n    while i < {LANES} {{\n        \
-             print(\"\\{{{}({})}}\")\n        i = i + 1\n    }}\n}}\n",
-            self.of.name,
-            args.join(", ")
+             print(\"\\{{{call}}}\")\n        i = i + 1\n    }}\n}}\n"
         )
     }
 
     /// The buffers the module's host contract asks for.
     fn buffers(&self) -> Vec<Vec<u8>> {
-        let size = LANES.next_multiple_of(vyrn_codegen::spirv::GROUP as usize);
+        let size = LANES.next_multiple_of(GROUP as usize);
         let results = vec![UNWRITTEN; size * self.of.result.bits as usize / 8];
         let (mut slots, mut out) = (Vec::new(), vec![Vec::new(), results]);
         for ((s, array), v) in self.of.params.iter().zip(&self.args) {
@@ -201,14 +246,37 @@ impl Case {
 }
 
 /// Builds `src` as SPIR-V and returns the file and what the build printed.
-fn build(dir: &Path, src: &str) -> (PathBuf, std::process::Output) {
+fn build(dir: &Path, src: &str, flags: &[&str]) -> (PathBuf, std::process::Output) {
     let (file, spv) = (dir.join("kernels.vyrn"), dir.join("kernels.spv"));
     std::fs::write(&file, src).unwrap();
-    let out = (vyrn().args(["build", "--target", "spirv", "-o"]))
+    let out = (vyrn().args(["build", "--target", "spirv"]))
+        .args(flags)
+        .arg("-o")
         .args([&spv, &file])
         .output()
         .expect("vyrn build");
     (spv, out)
+}
+
+fn module(spv: &Path) -> Vec<u32> {
+    (std::fs::read(spv).unwrap().chunks_exact(4))
+        .map(|w| u32::from_le_bytes(w.try_into().unwrap()))
+        .collect()
+}
+
+/// Asserts that `spirv-val` accepts `words`, where it is installed.
+fn validate(dir: &Path, words: &[u32]) {
+    let file = dir.join("validated.spv");
+    let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+    std::fs::write(&file, bytes).unwrap();
+    let val = Command::new("spirv-val")
+        .args(["--target-env", "vulkan1.2"])
+        .arg(&file)
+        .output();
+    match val {
+        Ok(v) => assert!(v.status.success(), "{}", String::from_utf8_lossy(&v.stderr)),
+        Err(_) => _ = require_tools("spirv-val", "PATH", None),
+    }
 }
 
 #[test]
@@ -216,12 +284,12 @@ fn build(dir: &Path, src: &str) -> (PathBuf, std::process::Output) {
 fn each_kernel_gives_on_every_device_what_the_cpu_gives() {
     let dir = scratch("spirv-kernels");
     let signatures = || KERNELS.lines().filter_map(signature);
-    let laned = |s: &Signature| !s.params.last().unwrap().1;
+    let laned = |s: &Signature| !LANELESS.contains(&s.name.as_str());
     let mut cases = Vec::new();
     for turn in 0..6 {
         cases.extend(signatures().filter(laned).map(|s| Case::new(s, turn)));
     }
-    let mut src = format!("import {{ print }} from \"std/io\"\n{KERNELS}");
+    let mut src = format!("{IMPORTS}{KERNELS}");
     for (at, c) in cases.iter().enumerate() {
         src += &c.source(at);
     }
@@ -230,7 +298,7 @@ fn each_kernel_gives_on_every_device_what_the_cpu_gives() {
         .collect();
     src += &format!("fn main() -> Int64 {{\n{calls}    return 0\n}}\n");
 
-    let (spv, out) = build(&dir, &src);
+    let (spv, out) = build(&dir, &src, &[]);
     let said = String::from_utf8_lossy(&out.stdout).trim().to_string();
     assert!(
         out.status.success(),
@@ -240,14 +308,9 @@ fn each_kernel_gives_on_every_device_what_the_cpu_gives() {
     let names: Vec<String> = signatures().filter(laned).map(|s| s.name).collect();
     assert_eq!(said.split_once(".spv: ").unwrap().1, names.join(", "));
 
-    let val = Command::new("spirv-val")
-        .args(["--target-env", "vulkan1.2"])
-        .arg(&spv)
-        .output();
-    match val {
-        Ok(v) => assert!(v.status.success(), "{}", String::from_utf8_lossy(&v.stdout)),
-        Err(_) => _ = require_tools("spirv-val", "PATH", None),
-    }
+    let words = module(&spv);
+    validate(&dir, &words);
+    validate(&dir, &for_device(&words, FloatControls::default()).unwrap());
 
     let run = vyrn()
         .arg("run")
@@ -263,9 +326,6 @@ fn each_kernel_gives_on_every_device_what_the_cpu_gives() {
     let cpu: Vec<&str> = printed.lines().collect();
     assert_eq!(cpu.len(), cases.len() * LANES);
 
-    let words: Vec<u32> = (std::fs::read(&spv).unwrap().chunks_exact(4))
-        .map(|w| u32::from_le_bytes(w.try_into().unwrap()))
-        .collect();
     let vulkan = vulkan::Vulkan::load().expect("a Vulkan loader");
     let mut ran = 0;
     for gpu in vulkan.devices() {
@@ -276,9 +336,10 @@ fn each_kernel_gives_on_every_device_what_the_cpu_gives() {
                 continue;
             }
         };
+        let words = for_device(&words, gpu.floats).expect("no module here is strict");
         for (c, cpu) in cases.iter().zip(cpu.chunks(LANES)) {
             let mut buffers = c.buffers();
-            let groups = (LANES as u32).div_ceil(vyrn_codegen::spirv::GROUP);
+            let groups = (LANES as u32).div_ceil(GROUP);
             gpu.dispatch(&words, &c.of.name, &mut buffers, groups);
             let s = c.of.result;
             let size = s.bits as usize / 8;
@@ -286,10 +347,10 @@ fn each_kernel_gives_on_every_device_what_the_cpu_gives() {
             for (lane, (got, want)) in stored.chunks(size).zip(cpu).enumerate() {
                 let mut bytes = [0; 16];
                 bytes[..size].copy_from_slice(got);
-                assert_eq!(
-                    s.wrap(i128::from_le_bytes(bytes)),
-                    s.parse(want),
-                    "{}: `{}` at lane {lane} of {:?}",
+                let (got, want) = (s.wrap(i128::from_le_bytes(bytes)), s.parse(want));
+                assert!(
+                    s.same(got, want),
+                    "{}: `{}` at lane {lane} of {:?}: {got}, not {want}",
                     gpu.name,
                     c.of.name,
                     c.args,
@@ -301,7 +362,12 @@ fn each_kernel_gives_on_every_device_what_the_cpu_gives() {
                 c.of.name
             );
         }
-        println!("{}: {} results equal the CPU's", gpu.name, cpu.len());
+        println!(
+            "{}: {} results equal the CPU's; {:?}",
+            gpu.name,
+            cpu.len(),
+            gpu.floats
+        );
         ran += 1;
     }
     assert!(ran > 0, "no Vulkan device ran the kernels");
@@ -336,7 +402,7 @@ fn main() -> Int64 {
     return caller([1], 0) + typed([1], 0) + held([1], 0)
 }
 ";
-    let (_, out) = build(&scratch("spirv-precondition"), src);
+    let (_, out) = build(&scratch("spirv-precondition"), src, &[]);
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{err}");
     let small = "a host does not check the `where` clause of `Small`, which";
@@ -359,7 +425,7 @@ fn main() -> Int64 {
 fn a_kernel_with_no_lane_is_named_and_a_file_with_none_is_refused() {
     let dir = scratch("spirv-refused");
     let main = "fn main() -> Int64 {\n    return 0\n}\n";
-    let (spv, out) = build(&dir, &format!("{KERNELS}{main}"));
+    let (spv, out) = build(&dir, &format!("{KERNELS}{main}"), &[]);
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success() && spv.exists(), "{err}");
     let why = "has no entry point: its last parameter, the lane, is not an integer";
@@ -369,8 +435,67 @@ fn a_kernel_with_no_lane_is_named_and_a_file_with_none_is_refused() {
     );
 
     std::fs::remove_file(&spv).unwrap();
-    let (spv, out) = build(&dir, main);
+    let (spv, out) = build(&dir, main, &[]);
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success() && !spv.exists(), "{err}");
     assert!(err.contains("has no kernel to write"), "{err}");
+}
+
+#[test]
+fn a_strict_module_takes_no_device_that_lacks_a_float_control() {
+    let dir = scratch("spirv-strict");
+    let all = FloatControls {
+        subnormals: true,
+        round_to_even: true,
+        signed_zero_inf_nan: true,
+    };
+    let lacks = [
+        FloatControls {
+            subnormals: false,
+            ..all
+        },
+        FloatControls {
+            round_to_even: false,
+            ..all
+        },
+        FloatControls {
+            signed_zero_inf_nan: false,
+            ..all
+        },
+    ];
+    let main = "fn main() -> Int64 {\n    return 0\n}\n";
+    let floats = "fn twice(a: Float32, i: Int64) -> Float32 {\n    return a + a\n}\n";
+    let ints = "fn twice(a: Int32, i: Int64) -> Int32 {\n    return a + a\n}\n";
+    for (src, flags, runs) in [
+        (floats, &["--strict-float"][..], false),
+        (floats, &[], true),
+        // A module with no `Float32` asks for no control.
+        (ints, &["--strict-float"], true),
+    ] {
+        let (spv, out) = build(&dir, &format!("{src}{main}"), flags);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let words = module(&spv);
+        assert_eq!(for_device(&words, all).as_ref(), Some(&words));
+        for offers in lacks {
+            let fitted = for_device(&words, offers);
+            assert_eq!(fitted.is_some(), runs, "{offers:?}");
+            assert_eq!(
+                fitted.is_some_and(|f| f.len() < words.len()),
+                runs && src == floats
+            );
+        }
+    }
+    let wasm = (vyrn().args(["build", "--strict-float"]))
+        .arg(dir.join("kernels.vyrn"))
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&wasm.stderr);
+    assert!(
+        err.contains("`--strict-float` needs `--target spirv`"),
+        "{err}"
+    );
 }
