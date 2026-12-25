@@ -73,6 +73,7 @@ examples/linear.vyrn	exported	7	182	212
 examples/oddsum.vyrn	exported	1	106	130
 examples/reverse.vyrn	exported	4	10	15
 examples/structural.vyrn	exported	2	175	205
+site/play/proof/main.vyrn	exported	1	6	11
 std/arith.vyrn	exported	197	272	316
 std/bodymodel.vyrn	exported	189	529	628
 std/lawful.vyrn	exported	27	69	87

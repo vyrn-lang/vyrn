@@ -2256,6 +2256,11 @@ site/play/ownership/main.vyrn	seatCount	yes	no, `t` is Ticket, not an integer, B
 site/play/ownership/main.vyrn	addSeat	yes	no, `t` is Ticket, not an integer, Bool or a read array of one
 site/play/ownership/main.vyrn	redeem	yes	no, `t` is Ticket, not an integer, Bool or a read array of one
 site/play/ownership/main.vyrn	main	yes	no, its effect set is write-output
+site/play/proof/main.vyrn	total	yes	yes, emulated Int64
+site/play/proof/main.vyrn	pick	no, it keeps an index check	no, it is not trap-free
+site/play/proof/main.vyrn	main	yes	no, its effect set is alloc
+site/play/tests/main.vyrn	clamp	yes	yes, emulated Int64
+site/play/tests/main.vyrn	main	yes	no, its effect set is alloc, write-output
 site/play/trap/main.vyrn	main	no, it calls `panic`	no, its effect set is write-output, trap
 site/play/types/main.vyrn	admit	yes	no, the value of line 7 is Option<Age>, not an integer, Bool or a read array of one
 site/play/types/main.vyrn	main	yes	no, its effect set is write-output
