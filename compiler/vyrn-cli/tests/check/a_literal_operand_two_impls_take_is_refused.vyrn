@@ -1,0 +1,31 @@
+type X = { n: Int64 }
+
+impl Mul for X {
+    fn mul(self, k: UInt8) -> X {
+        return self
+    }
+}
+
+impl Mul for X {
+    fn mul(self, k: Int32) -> X {
+        return self
+    }
+}
+
+type Times = Int64 where value > 0
+type Y = { n: Int64 }
+
+impl Mul for Y {
+    fn mul(self, k: Times) -> Y {
+        return self
+    }
+}
+
+fn main() -> Int64 {
+    let x = X { n: 1 }
+    let a = x * 2
+    let b = x.mul(2)
+    let c = x * 300
+    let d = Y { n: 1 } * 0
+    return 0
+}

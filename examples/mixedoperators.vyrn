@@ -56,6 +56,42 @@ impl Add for Day {
     }
 }
 
+// A literal takes the one operand type that holds it, in either order of the
+// impls, and `a.mul(300)` picks as `a * 300` does.
+type Near = { n: Int64 }
+type Far = { n: Int64 }
+type Times = Int64 where value > 0
+
+impl Mul for Near {
+    fn mul(self, k: UInt8) -> Near {
+        return self
+    }
+}
+
+impl Mul for Near {
+    fn mul(self, k: Int32) -> Near {
+        return Near { n: self.n * 1000 }
+    }
+}
+
+impl Mul for Far {
+    fn mul(self, k: Int32) -> Far {
+        return Far { n: self.n * 1000 }
+    }
+}
+
+impl Mul for Far {
+    fn mul(self, k: UInt8) -> Far {
+        return self
+    }
+}
+
+impl Mul for Span {
+    fn mul(self, k: Times) -> Span {
+        return Span { days: self.days * k }
+    }
+}
+
 // `T: Mul` alone means `T * T` is a `T`.
 fn square<T: Mul>(x: T) -> T {
     return x * x
@@ -74,5 +110,8 @@ fn main() -> Int64 {
     let trip = Day { n: 17 } - start
     print(trip.days)
     print((start + trip).n)
+    print((Near { n: 2 } * 300).n + (Far { n: 2 } * -300).n)
+    print(Near { n: 2 }.mul(300).n + Far { n: 2 }.mul(-300).n)
+    print((trip * 4).days + trip.mul(4).days)
     return 0
 }

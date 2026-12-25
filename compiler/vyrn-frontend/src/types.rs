@@ -241,22 +241,26 @@ impl Impls {
     }
 
     /// The impl of `protocol` whose `method` takes `recv` and `operand`, that
-    /// member, and its result at the two types. It allocates nothing for a
-    /// type that declares no such impl, so a path may ask it of every operator.
+    /// member, and its result at the two types ([`first_reading`]). It
+    /// allocates nothing for a type that declares no such impl, so a path may
+    /// ask it of every operator.
     pub fn taking<'s>(
         &'s self,
         protocol: &'s str,
         method: &str,
         recv: &Type,
         operand: &Type,
+        decls: &dyn Decls,
     ) -> Option<(&'s ImplBlock, &'s Function, Type)> {
         if !self.any_of(protocol) {
             return None;
         }
-        self.all(protocol, &type_key(recv)?).find_map(|i| {
-            let f = i.methods.iter().find(|m| m.name == method)?;
-            let solved = i.takes(f, recv, operand)?;
-            Some((i, f, substitute(&f.ret, &solved)))
+        first_reading(recv, operand, decls, |recv, operand| {
+            self.all(protocol, &type_key(recv)?).find_map(|i| {
+                let f = i.methods.iter().find(|m| m.name == method)?;
+                let solved = i.takes(f, recv, operand)?;
+                Some((i, f, substitute(&f.ret, &solved)))
+            })
         })
     }
 
@@ -270,6 +274,7 @@ impl Impls {
         name: &str,
         protocol: Option<&str>,
         operand: impl FnOnce() -> Option<Type>,
+        decls: &dyn Decls,
     ) -> Option<&ImplBlock> {
         let key = type_key(recv)?;
         let member = |i: &'_ ImplBlock| i.methods.iter().position(|m| m.name == name);
@@ -279,51 +284,31 @@ impl Impls {
         let Some(second) = second else {
             return Some(first);
         };
-        let operand = operand()?;
-        let mut takes = [first, second].into_iter().chain(held).filter(|i| {
-            member(i).is_some_and(|m| i.takes(&i.methods[m], recv, &operand).is_some())
-        });
-        match (takes.next(), takes.next()) {
-            (one, None) => one,
-            _ => None,
-        }
+        let held: Vec<_> = [first, second].into_iter().chain(held).collect();
+        first_reading(recv, &operand()?, decls, |recv, operand| {
+            let mut takes = (held.iter().copied()).filter(|i| {
+                member(i).is_some_and(|m| i.takes(&i.methods[m], recv, operand).is_some())
+            });
+            match (takes.next(), takes.next()) {
+                (one, None) => one,
+                _ => None,
+            }
+        })
     }
 
-    /// The type each impl of the operator protocol `role` for `recv` takes as
-    /// its operand.
-    pub fn operands(&self, role: crate::prelude::Role, recv: &Type) -> Vec<Type> {
-        let key = (self.any_of(role.name())).then(|| type_key(recv)).flatten();
+    /// The type each impl of `protocol` for `recv` takes as the operand of
+    /// `method`.
+    pub fn operands(&self, protocol: &str, method: &str, recv: &Type) -> Vec<Type> {
+        let key = (self.any_of(protocol)).then(|| type_key(recv)).flatten();
         let impls = key
             .into_iter()
             .flat_map(|k| self.of_key(&k).collect::<Vec<_>>());
-        (impls.filter(|i| i.protocol == role.name()))
+        (impls.filter(|i| i.protocol == protocol))
             .filter_map(|i| {
-                let f = i.methods.iter().find(|m| m.name == role.member(0))?;
+                let f = i.methods.iter().find(|m| m.name == method)?;
                 Some(under_head(i, recv, &f.operands().first()?.ty))
             })
             .collect()
-    }
-
-    /// [`Impls::taking`] of the operator protocol `role` for `lhs op rhs`,
-    /// where an operand of a scalar refinement type also counts as its base,
-    /// as it does at a parameter.
-    pub fn operator<'s>(
-        &'s self,
-        role: crate::prelude::Role,
-        lhs: &Type,
-        rhs: &Type,
-        decls: &dyn Decls,
-    ) -> Option<(&'s ImplBlock, &'s Function, Type)> {
-        let (protocol, method) = (role.name(), role.member(0));
-        if !self.any_of(protocol) {
-            return None;
-        }
-        self.taking(protocol, method, lhs, rhs).or_else(|| {
-            let (l, r) = (resolved(lhs, decls), resolved(rhs, decls));
-            (self.taking(protocol, method, lhs, &r))
-                .or_else(|| self.taking(protocol, method, &l, rhs))
-                .or_else(|| self.taking(protocol, method, &l, &r))
-        })
     }
 
     /// Whether `ty`'s `impl protocol` member `method` only returns its one
@@ -546,6 +531,23 @@ pub fn iterate_impl<'a>(
         impl_method_name(Iterate.name(), &key, Iterate.member(0)),
         nth,
     ))
+}
+
+/// The first answer of `f` to a receiver and an operand as written, else with
+/// either read as its base: a value of a refinement type counts as one of its
+/// base, as it does at a parameter.
+fn first_reading<T>(
+    recv: &Type,
+    operand: &Type,
+    decls: &dyn Decls,
+    f: impl Fn(&Type, &Type) -> Option<T>,
+) -> Option<T> {
+    f(recv, operand).or_else(|| {
+        let (r, o) = (resolved(recv, decls), resolved(operand, decls));
+        (f(recv, &o))
+            .or_else(|| f(&r, operand))
+            .or_else(|| f(&r, &o))
+    })
 }
 
 /// What `imp` fixes each associated type of its protocol `p` to: the type it

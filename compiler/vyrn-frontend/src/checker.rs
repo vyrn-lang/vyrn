@@ -5389,22 +5389,19 @@ impl<'a> Checker<'a> {
                 // `Sub` or `Mul` member; the last three answer the operands' type.
                 if let Some((role, swap, _)) = crate::prelude::operator_role(*op) {
                     let (x, y) = if swap { (&rt, &lt) } else { (&lt, &rt) };
-                    if let Some((_, _, ret)) = self.impls.operator(role, x, y, self) {
+                    let (proto, member) = (role.name(), role.member(0));
+                    if let Some((_, _, ret)) = self.impls.taking(proto, member, x, y, self) {
                         return Ok(ret);
                     }
-                    // A literal takes the type an impl of the left operand
-                    // reads there: `v * 2.0` where `v`'s takes a `Float32`.
-                    if matches!(**rhs, Expr::Int(..) | Expr::Float(..)) {
-                        for want in self.impls.operands(role, &lt) {
-                            if self.expr(rhs, scope, Some(&want), fn_ret)? == want {
-                                if let Some((_, _, ret)) =
-                                    self.impls.operator(role, &lt, &want, self)
-                                {
-                                    return Ok(ret);
-                                }
-                            }
+                    if role.arithmetic() {
+                        let at = (&**rhs, scope, fn_ret);
+                        if let Some(want) = self.read_literal(proto, member, &lt, at, *line)? {
+                            self.record_type(rhs, &want);
+                            let (_, _, ret) = (self.impls)
+                                .taking(proto, member, &lt, &want, self)
+                                .expect("an impl takes its own operand type");
+                            return Ok(ret);
                         }
-                        self.literal(rhs, &lt, scope, fn_ret)?;
                     }
                 }
                 let mut l = self.base(&lt);
@@ -5449,7 +5446,9 @@ impl<'a> Checker<'a> {
                     Some((role, ..))
                         if ty.is_err()
                             && !matches!(role, Role::Eq | Role::Ord)
-                            && !self.impls.operands(role, &lt).is_empty() =>
+                            && !(self.impls)
+                                .operands(role.name(), role.member(0), &lt)
+                                .is_empty() =>
                     {
                         let (proto, name) = (role.name(), role.member(0));
                         Err(cerr!(
@@ -6194,6 +6193,70 @@ impl<'a> Checker<'a> {
         let sized = || matches!(self.base(other), Type::IntN { .. }) || self.from_nat(other);
         let expected = (matches!(e, Expr::Int(..)) && sized()).then_some(other);
         self.expr(e, scope, expected, fn_ret)
+    }
+
+    /// The operand type the constant `e` takes in a call of `method` on
+    /// `recv`, where no impl of `protocol` takes the type it has alone: the
+    /// one type among the impls' whose values hold it, so `v * 2.0` runs the
+    /// impl by `Float32`. `None` where no impl's operand is of its kind, and a
+    /// refusal where two hold it, or where the only one of its kind does not.
+    fn read_literal(
+        &self,
+        protocol: &str,
+        method: &str,
+        recv: &Type,
+        (e, scope, fn_ret): (&Expr, &Scope, Option<&Type>),
+        line: usize,
+    ) -> Result<Option<Type>, Diagnostic> {
+        let constant = |e: &Expr| matches!(e, Expr::Int(..) | Expr::Float(..) | Expr::Byte(..));
+        let negated =
+            |e: &Expr| matches!(e, Expr::Unary { op: UnOp::Neg, expr, .. } if constant(expr));
+        if !constant(e) && !negated(e) {
+            return Ok(None);
+        }
+        let (mut hold, mut miss) = (Vec::new(), Vec::new());
+        for want in self.impls.operands(protocol, method, recv) {
+            let base = self.base(&want);
+            if self.expr(e, scope, Some(&want), fn_ret)? != base {
+                continue;
+            }
+            let outside = match (int_literal_value(e), &base) {
+                (Some(v), Type::IntN { bits, signed }) => misfit("integer", v, *bits, *signed),
+                _ => None,
+            };
+            let held = match outside {
+                Some(rule) => Err(cerr!(line; rule)),
+                None => self.prove_coercion(e, &want, line),
+            };
+            match held {
+                Ok(()) => hold.push(want),
+                Err(d) => miss.push(d),
+            }
+        }
+        if let [first, second, ..] = &hold[..] {
+            let (proto, name) = (protocol, method);
+            return Err(cerr!(
+                line,
+                LiteralAmbiguous,
+                recv,
+                proto,
+                name,
+                first,
+                second
+            ));
+        }
+        match (hold.pop(), miss.pop()) {
+            (None, Some(d)) if miss.is_empty() => Err(d),
+            (one, _) => Ok(one),
+        }
+    }
+
+    /// Records `ty` as the type of `e`, for a constant whose place reads it at
+    /// another type than its own.
+    fn record_type(&self, e: &Expr, ty: &Type) {
+        if let Some(r) = &mut self.acc.borrow_mut().record {
+            r.node_types.insert(e.id(), ty.clone());
+        }
     }
 
     fn binop_type(&self, op: BinOp, l: Type, r: Type, line: usize) -> Result<Type, Diagnostic> {
@@ -7049,12 +7112,21 @@ impl<'a> Checker<'a> {
         match crate::types::type_key(&recv) {
             Some(key) if self.implements(&proto, &key) => {
                 let mut impls = self.impls.all(&proto, &key);
+                let mut literal = None;
                 let imp = match (impls.next(), impls.next(), args.get(1)) {
                     (one, None, _) => one,
-                    // The operand's type picks among several.
+                    // The operand's type picks among several, as in `a * b`.
                     (_, Some(_), Some(arg)) => {
-                        let operand = self.expr(arg, scope, None, fn_ret)?;
-                        let by = self.impls.taking(&proto, name, &recv, &operand);
+                        let operand = self.literal(arg, &recv, scope, fn_ret)?;
+                        let taking = |t| self.impls.taking(&proto, name, &recv, t, self);
+                        let by = match taking(&operand) {
+                            None => {
+                                let at = (arg, scope, fn_ret);
+                                literal = self.read_literal(&proto, name, &recv, at, line)?;
+                                literal.as_ref().and_then(taking)
+                            }
+                            by => by,
+                        };
                         let (imp, ..) =
                             by.ok_or_else(|| cerr!(line, NoImplTakes, recv, proto, name, operand))?;
                         Some(imp)
@@ -7070,7 +7142,7 @@ impl<'a> Checker<'a> {
                     .sig(&mangled)
                     .ok_or_else(|| cerr!(line, NotImplemented, recv, proto, name))?;
                 let mcaps = self.caps(&mangled);
-                return self.check_declared_call(
+                let ret = self.check_declared_call(
                     &DeclaredCall {
                         key: mangled.as_str(),
                         shown: name,
@@ -7088,6 +7160,10 @@ impl<'a> Checker<'a> {
                     fn_ret,
                     line,
                 );
+                if let Some(want) = &literal {
+                    self.record_type(&args[1], want);
+                }
+                return ret;
             }
             // A member the language gives a built-in type is called by name
             // as its declaration in std/builtins types it; the core lowers
@@ -9353,13 +9429,10 @@ pub fn literal_value(n: i64) -> i128 {
 /// Returns the refusal of a `kind` literal whose value `v` falls outside a
 /// sized integer type, or `None` when it fits. The one statement of the fit
 /// rule.
-pub fn misfit(kind: &str, v: i128, bits: u8, signed: bool) -> Option<String> {
+pub fn misfit(kind: &str, v: i128, bits: u8, signed: bool) -> Option<Rule> {
     (!int_value_fits(v, bits, signed)).then(|| {
-        format!(
-            "{kind} literal {v} does not fit {} (its range is {})",
-            intn_name(bits, signed),
-            intn_range(bits, signed),
-        )
+        let (ty, range) = (intn_name(bits, signed), intn_range(bits, signed));
+        rule!(LiteralMisfit, kind, v, ty, range)
     })
 }
 

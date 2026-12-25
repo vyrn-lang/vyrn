@@ -653,7 +653,9 @@ impl<'a, 'r> Walk<'a, 'r> {
             return;
         };
         let (l, r) = if swap { (r, l) } else { (l, r) };
-        let Some((imp, f, _)) = self.impls.operator(role, &l, &r, self.decls) else {
+        let Some((imp, f, _)) =
+            (self.impls).taking(role.name(), role.member(0), &l, &r, self.decls)
+        else {
             return;
         };
         let mut solved = HashMap::new();
@@ -696,7 +698,7 @@ impl<'a, 'r> Walk<'a, 'r> {
             return;
         };
         let operand = || self.recorded(args.get(1)?);
-        let Some(imp) = self.impls.answering(&recv, name, via, operand) else {
+        let Some(imp) = self.impls.answering(&recv, name, via, operand, self.decls) else {
             return;
         };
         let Some(f) = imp.member(name) else { return };
