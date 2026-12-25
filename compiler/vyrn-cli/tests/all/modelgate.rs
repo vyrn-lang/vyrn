@@ -2003,3 +2003,45 @@ fn main() -> Int64 {
     .replace("SUMS", &sums);
     proves_whole(&src, "mask.vyrn", &[("step", 24)]);
 }
+
+/// The first entry of a row is at least zero, as `build` pushes a length, which
+/// each of its loops keeps to at least zero.
+#[test]
+fn a_loop_keeps_a_length_in_a_field_to_at_least_zero() {
+    proves_whole(
+        "type Rows = { ends: Array<Int64>, cells: Array<Int64> }
+
+fn build(n: Int64) -> Rows {
+    let mut r = Rows { ends: [0], cells: [] }
+    let mut v = 0
+    while v < n {
+        let mut e = 0
+        while e < v {
+            r.cells.push(e)
+            e = e + 1
+        }
+        r.ends.push(r.cells.length)
+        v = v + 1
+    }
+    return r
+}
+
+fn first(r: Rows, v: Int64) -> Int64 {
+    if v < 0 || v >= r.ends.length {
+        return 0
+    }
+    let at = r.ends[v]
+    if at >= r.cells.length {
+        return 0
+    }
+    return r.cells[at]
+}
+
+fn main() -> Int64 {
+    return first(build(4), 2)
+}
+",
+        "rows.vyrn",
+        &[("first", 2)],
+    );
+}

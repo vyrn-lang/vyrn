@@ -1057,6 +1057,14 @@ fn candidates(
                     c.extend(
                         given.map(|w| Poly::var(*w, -1).shift(i128::from(crate::facts::EXACT))),
                     );
+                    // A local that held a length keeps to at least zero, also
+                    // in a loop inside.
+                    c.extend(
+                        before
+                            .iter()
+                            .filter(|(x, v)| written.contains(x) && a_length(v))
+                            .map(|(x, _)| Poly::var(*x, 1)),
+                    );
                     // A turn that a test let in moves what the test compares
                     // by one, so the test's bound holds past it by one less.
                     let moved = |l: &Poly| !l.ts.is_empty() && !stays(l);
@@ -1086,7 +1094,14 @@ fn candidates(
                         // write is tried here, also where the enclosing
                         // body wrote its names first, as a `for` steps its
                         // index before its body.
-                        Some(outer) => c.extend(outer.iter().filter(|l| stays(l)).cloned()),
+                        Some(outer) => {
+                            let sign = |l: &Poly| {
+                                l.c == 0
+                                    && l.ts.len() == 1
+                                    && l.ts.iter().all(|(m, k)| m.len() == 1 && *k == 1)
+                            };
+                            c.extend(outer.iter().filter(|l| stays(l) || sign(l)).cloned())
+                        }
                     }
                 }
                 // A value read from locals is a candidate only where the loop
@@ -1189,6 +1204,16 @@ fn candidates(
             _ => {}
         }
     }
+}
+
+/// Whether `p` is the length of an array.
+fn a_length(p: &Poly) -> bool {
+    let len = |c: &usize| matches!(model::atomic(*c), Atomic::Read { a, .. } if model::len_at(a) == Some(*c));
+    p.c == 0
+        && p.ts
+            .iter()
+            .all(|(m, k)| *k == 1 && m.len() == 1 && m.iter().all(len))
+        && p.ts.len() == 1
 }
 
 /// Appends what `ss` assumes of each element of an array, without a premise.
