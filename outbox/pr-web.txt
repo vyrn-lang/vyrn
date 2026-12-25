@@ -1,0 +1,65 @@
+kind: pr
+head: web-and-server-profiles
+base: main
+title: feat(web): a site generator, typed events in Vyx, styled overlays and profiles of a running server
+
+Any project can publish a Vyx site as files, an event in a template runs Vyrn code the compiler checks, and a running server can be profiled. It holds four branches that touch the same pins, and closes #514, #517, #524, #530 and #538. It is built on #539.
+
+## What changed
+
+**Site generator** (#514, #517, #524)
+
+- `std/static` writes a router's pages, page data, other files and a sitemap, and reports dead links, missing fragments and repeated titles. A dynamic page exports `paths()`.
+- `std/content` loads Markdown files with a typed header, and `from von("./site.von")` loads a document as a value of a record type. A wrong field is an error at its line of that file.
+- A generator may read `std` beside its own arguments.
+- The site's chapters are Markdown files and its lists are one data file. `site/export.vyrn` no longer edits its own HTML.
+
+**Events and state in Vyx** (#530)
+
+- `@click="remove(book.id)"` is code, checked where it stands. `event` has the type of its kind. `@select` on a component fills its prop `onSelect: fn(T)`.
+- A `state { open: Bool = false }` block declares what each copy of a component keeps.
+- The browser diff runs in wasm alone. It keeps focus, typed text and open dialogs, and the second differ in `web/vyrn-dom.js` is deleted.
+- Styled overlays are added to `std/uikit`, and a tag may name the folder its component comes from.
+
+**Profiles** (#538)
+
+- `vyrn serve` and `vyrn dev` are profiled while they run.
+
+**Editor**
+
+- A body that uses `??` was checked again after every edit above it. It is replayed now, as other bodies are.
+
+**BREAKING CHANGE**
+
+- `@click="save"` is `@click="save()"`. A client exports `vyrnEvent` and `vyrnPatch`, `On` takes an `EventHandler`, and `OpSetAttrs` has a third field.
+- A subscription is `every(ms, run)` or `keydown(key, run)`.
+- `diff` and `patchJson` are in `std/htmldiff`, and `htmlJson` is in `std/htmljson`. A script that calls `el`, `text`, `keyed` or `empty` imports it.
+- `let mut` in a `.vyx` script is refused: use `state { }`.
+- `checked="false"` is on, as in HTML.
+- `Head` is a title, the root element's attributes and a list of nodes. A layout exports `head()` in place of its `head { }` block.
+- `Block` is `ContentBlock` and `Entry` is `ContentPage`.
+- A slot with another attribute than `name` and a `v-if` chain no longer compiles.
+- `writeStatic` refuses a site whose outputs collide.
+
+Limit: a page that shows a component with state reads module state, so `vyrn serve --workers` refuses it.
+
+## Numbers
+
+| | before | after |
+|---|---|---|
+| select one row of 1,000, in Chrome | 6.0 ms | 0.9 ms |
+| select one row of 10,000, in Chrome | 222 ms | 12.6 ms |
+| fullstack client, gzipped | 24.7 KB | 29.5 KB |
+| shelf client, gzipped | 51.4 KB | 55.0 KB |
+| allocations of the `pagesdemo` check | 58,235 | 58,776 (+0.93%) |
+| bodies with `??` checked again after an edit above them, in `site/export.vyrn` | 2 | 0 |
+
+The times and client sizes were measured on the event and diff branches before this join: medians of 5 interleaved runs. The clients grow because they hold their handlers. Allocations are against #539. `pagesdemo` is the only compared program over the 0.1% gate, and a commit declares `Allocs-Budget: 2%`. The site's own export is not in that comparison, because #539's compiler rejects its new source.
+
+## Gates
+
+- [x] `cargo fmt --all --check`
+- [x] `cargo build --release -p vyrn-cli`, 0 warnings
+- [x] `cargo nextest run --release --workspace`: 2,218 of 2,218; language server 190; browser and editor tests 123; site tests 98
+- [x] ignored suites: the pins that move are rewritten; guard mutation and the Lean check pass; the native route is left to CI
+- [x] corpus diff against #539: one root moves, the refusal of a generator that reads outside its arguments, which now names `std`; its commit names it
