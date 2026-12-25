@@ -1940,10 +1940,22 @@ impl<'a> Elab<'a> {
                 let of = self.program.spellings.written(of);
                 match self.in_scope(&format!("{of}.{name}")).is_some() {
                     true => self.term(e, scope),
-                    false => self.open(e, true, want, scope),
+                    false => self.value(e, want, scope),
                 }
             }
-            _ => self.open(e, true, want, scope),
+            _ => self.value(e, want, scope),
+        }
+    }
+
+    /// The value `e` a term states. Where no type is known for it, why it has
+    /// no meaning waits: the term may take no such argument.
+    fn value(&mut self, e: &Expr, want: Option<ExprId>, scope: &Scope) -> Res<vyrn_prove::Term> {
+        match self.open(e, true, want, scope) {
+            Err(why) if want.is_none() => {
+                let e = vyrn_frontend::core::check::spelled(e);
+                Ok(vyrn_prove::Term::Hyp(e, why))
+            }
+            v => v,
         }
     }
 
