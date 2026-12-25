@@ -1,0 +1,3 @@
+an_operator_refusal_names_a_record_and_a_union.vyrn:11:16: `==`/`!=` needs matching scalar operands, or a type with `impl Eq`, found Shape and Shape
+an_operator_refusal_names_a_record_and_a_union.vyrn:12:16: comparison needs matching numeric or String operands, or a type with `impl Ord`, found Ring and Ring
+an_operator_refusal_names_a_record_and_a_union.vyrn:13:15: arithmetic needs matching numeric operands, found Ring and Ring

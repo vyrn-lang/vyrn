@@ -3284,6 +3284,14 @@ pub struct Speech<'a> {
 }
 
 impl<'a> Speech<'a> {
+    /// `types` as the sentence's module reads them.
+    pub fn reads(&self, types: &'a dyn crate::types::Decls) -> crate::types::Read<'a> {
+        crate::types::Read {
+            types,
+            module: self.from,
+        }
+    }
+
     /// The speech for one sentence that shows `types` and the declarations
     /// `names`.
     pub fn sentence(&self, types: &[&Type], names: &[&str]) -> Speech<'a> {

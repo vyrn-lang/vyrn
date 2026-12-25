@@ -4272,7 +4272,7 @@ fn equality_of_two_instances_of_a_generic_impl_eq_is_refused() {
                fn main() -> Int64 {\n    let a = Box { v: 1 }\n    let b = Box { v: \"x\" }\n    if a == b {\n        return 1\n    }\n    return 0\n}\n";
     assert_eq!(
         refused_src("generic-eq-instances", src),
-        "main.vyrn:12:8: `==`/`!=` needs matching scalar operands, or a type with `impl Eq`, found { v: Int64 } and { v: String }\n"
+        "main.vyrn:12:8: `==`/`!=` needs matching scalar operands, or a type with `impl Eq`, found Box<Int64> and Box<String>\n"
     );
 }
 

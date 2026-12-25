@@ -2017,6 +2017,12 @@ pub trait Decls {
     /// A declaration `is` holds of.
     fn find_decl(&self, is: &dyn Fn(&TypeDecl) -> bool) -> Option<&TypeDecl>;
 
+    /// Whether the code being read is in `module`: a union it declares there
+    /// tells its cases apart ([`other_case`]). A table reads for no module.
+    fn within(&self, _module: Option<&str>) -> bool {
+        false
+    }
+
     /// Notes that [`assignable`] or [`interchangeable`] took a record of type
     /// `from` where a record of type `to` is expected, by width or by an equal
     /// field set. The checker records each pair ([`record_node`]).
@@ -2071,8 +2077,40 @@ impl<T: Decls + ?Sized> Decls for &T {
         (**self).find_decl(is)
     }
 
+    fn within(&self, module: Option<&str>) -> bool {
+        (**self).within(module)
+    }
+
     fn coerced(&self, from: &Type, to: &Type) {
         (**self).coerced(from, to)
+    }
+}
+
+/// `types` as code in `module` reads them.
+pub struct Read<'a> {
+    pub types: &'a dyn Decls,
+    pub module: Option<&'a str>,
+}
+
+impl Decls for Read<'_> {
+    fn decl(&self, name: &str) -> Option<&TypeDecl> {
+        self.types.decl(name)
+    }
+
+    fn joined<'a>(&'a self, d: &'a TypeDecl) -> Option<&'a Cases> {
+        self.types.joined(d)
+    }
+
+    fn find_decl(&self, is: &dyn Fn(&TypeDecl) -> bool) -> Option<&TypeDecl> {
+        self.types.find_decl(is)
+    }
+
+    fn within(&self, module: Option<&str>) -> bool {
+        self.module == module
+    }
+
+    fn coerced(&self, from: &Type, to: &Type) {
+        self.types.coerced(from, to)
     }
 }
 
@@ -2616,8 +2654,8 @@ fn joins_cases(
     Some((width || fs.len() == ts.len()) && fs.iter().all(fits))
 }
 
-/// The union that the module of `a` or of `b` declares with both of these
-/// records as cases. Each is told from the other by its name, so neither is
+/// The union that the module of `a` or of `b`, or the one being read
+/// ([`Decls::within`]), declares with both of these records as cases. Each is told from the other by its name, so neither is
 /// read as the other by the fields it has: `Dot`, with none, would take any
 /// case and drop what it holds.
 ///
@@ -2632,7 +2670,7 @@ pub fn other_case<'d>(a: &Type, b: &Type, types: &'d dyn Decls) -> Option<&'d Ty
     let holds = |cs: &[Type], n: &str| cs.iter().any(|c| decl_name(c) == Some(n));
     types.find_decl(&|d| {
         matches!(d.base, Type::Union(_))
-            && homes.contains(&&d.module)
+            && (homes.contains(&&d.module) || types.within(d.module.as_deref()))
             && cases(&d.base, types).is_some_and(|cs| holds(&cs, a) && holds(&cs, b))
     })
 }

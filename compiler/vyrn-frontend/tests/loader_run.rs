@@ -587,6 +587,21 @@ import { print } from \"std/io\"\nimport { assertEq } from \"std/assert\"\n";
     }
 
     #[test]
+    fn a_union_joins_the_cases_it_imports() {
+        let lib = "export type Idle = {} \n export type Loading = { export n: Int64 }";
+        // An array, a map and an `if` hold the union, so no payload is dropped.
+        let root = "import { Idle, Loading } from \"./lib\" \n\
+                    type St = Idle | Loading \n\
+                    fn n(s: St) -> Int64 { return match s { Idle => 1, Loading(n) => n } } \n\
+                    fn main() -> Int64 { let mut t = 0 \n\
+                        for x in [Idle, Loading(4)] { t = t + n(x) } \n\
+                        let m = [\"a\": Idle, \"b\": Loading(50)] \n\
+                        let l = if t > 0 { Loading(200) } else { Idle } \n\
+                        return t + n(m[\"b\"] ?? Idle) + n(l) }";
+        assert_eq!(run_multi(root, &[("lib.vyrn", lib)]), Ok(255));
+    }
+
+    #[test]
     fn a_protocol_and_an_impl_name_a_type_by_its_alias_or_namespace() {
         // The root declares its own `Meter` and `Take`, so a name the rename missed
         // means the wrong declaration or none.

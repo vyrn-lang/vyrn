@@ -1113,7 +1113,7 @@ fn judged(facts: &NodeTypes<'_>, own: &Ownership, sp: &Speech, islanded: bool) -
                     .find_map(|(i, (a, pty))| {
                         let aty = recorded(a)?;
                         let fits = matches!(pty, Type::Fn(..))
-                            || vyrn_frontend::types::coercible(aty, pty, decls);
+                            || vyrn_frontend::types::coercible(aty, pty, &sp.reads(decls));
                         (!fits).then(|| {
                             let shown = DeclName(&d.shown);
                             match i.checked_sub(dot) {
@@ -1270,7 +1270,7 @@ fn misfit(
     params: Option<&[Type]>,
     ret: Option<&Type>,
     slot: &Type,
-    decls: &HashMap<String, TypeDecl>,
+    decls: &dyn vyrn_frontend::types::Decls,
 ) -> Option<Misfit> {
     use vyrn_frontend::types::{coercible, interchangeable, resolve};
     let Type::Fn(ptys, sret) = resolve(slot, decls) else {
@@ -1330,7 +1330,7 @@ fn fn_slot(
         // A value of `fn` type, named `subject` in the arity sentence and
         // `owner` in the parameter one.
         let value = |subject: &str, owner: &str, vptys: &[Type]| {
-            let r = match misfit(vptys.len(), Some(vptys), None, &slot, decls)? {
+            let r = match misfit(vptys.len(), Some(vptys), None, &slot, &sp.reads(decls))? {
                 Misfit::Arity(got, _) => rule!(ValueArity, subject, got, callee, n, want),
                 Misfit::Param(a, b) => {
                     let ([a, b], []) = sp.say([&a, &b], []);
@@ -1352,7 +1352,7 @@ fn fn_slot(
                     LambdaBody::Expr(e) => recorded(e),
                     LambdaBody::Block(_) => None,
                 };
-                let says = match misfit(params.len(), None, got, &slot, decls)? {
+                let says = match misfit(params.len(), None, got, &slot, &sp.reads(decls))? {
                     Misfit::Arity(got, _) => rule!(LambdaArgArity, got, callee, n, want),
                     Misfit::Returns(t, r) => {
                         let ([t, r], []) = sp.say([&t, &r], []);
@@ -1375,7 +1375,7 @@ fn fn_slot(
                 }
                 let vptys: Vec<Type> = g.params.iter().map(|p| p.ty.clone()).collect();
                 let ([], [vn]) = sp.say([], [vn]);
-                match misfit(vptys.len(), Some(&vptys), None, &slot, decls)? {
+                match misfit(vptys.len(), Some(&vptys), None, &slot, &sp.reads(decls))? {
                     Misfit::Arity(got, _) => Some(rule!(FnArity, vn, got, callee, n, want)),
                     Misfit::Param(a, b) => {
                         let ([a, b], []) = sp.say([&a, &b], []);
@@ -1419,7 +1419,7 @@ fn stored_slot(
             let Type::Fn(ptys, _) = vyrn_frontend::types::resolve(exp, decls) else {
                 return None;
             };
-            match misfit(ptys.len(), None, Some(got), exp, decls)? {
+            match misfit(ptys.len(), None, Some(got), exp, &sp.reads(decls))? {
                 Misfit::Returns(t, r) => {
                     let ([t, exp, r], []) = sp.say([&t, exp, &r], []);
                     rule!(LambdaReturnsSlot, t, exp, r)
@@ -1429,7 +1429,13 @@ fn stored_slot(
         }
         (None, Some(f)) => {
             let vptys: Vec<Type> = f.params.iter().map(|p| p.ty.clone()).collect();
-            match misfit(vptys.len(), Some(&vptys), Some(&f.ret), exp, decls)? {
+            match misfit(
+                vptys.len(),
+                Some(&vptys),
+                Some(&f.ret),
+                exp,
+                &sp.reads(decls),
+            )? {
                 Misfit::Arity(got, want) => {
                     let ([exp], [name]) = sp.say([exp], [&f.name]);
                     rule!(FnAritySlot, name, got, exp, want)
@@ -4100,7 +4106,7 @@ impl<'a> Builder<'a> {
         if let Some(vty) = node_ty(self.own, value.id()) {
             let decls = self.proto.types();
             let refusal = match annotation {
-                Some(t) if !vyrn_frontend::types::coercible(&vty, t, decls) => {
+                Some(t) if !vyrn_frontend::types::coercible(&vty, t, &self.reads()) => {
                     Some(rule!(InitMismatch, name, declared = t, vty))
                 }
                 _ if *vyrn_frontend::types::resolved(&vty, decls) == Type::Unit => {
@@ -4302,7 +4308,7 @@ impl<'a> Builder<'a> {
                 };
                 let vty = node_ty(self.own, value.id()).filter(|_| self.written);
                 if let (Some(to), Some(vty)) = (&to, vty) {
-                    if !vyrn_frontend::types::coercible(vty, to, self.proto.types()) {
+                    if !vyrn_frontend::types::coercible(vty, to, &self.reads()) {
                         let name = self.written(name);
                         let refusal = rule!(AssignMismatch, name, to, vty);
                         self.body.mistyped.push(Said::at(*line, id.col(), refusal));
@@ -4463,7 +4469,7 @@ impl<'a> Builder<'a> {
                     None => Some(&Type::Unit),
                 };
                 if let (Some(vty), Some(ret), true) = (vty, &self.frame.ret, self.written) {
-                    if !vyrn_frontend::types::coercible(vty, ret, self.proto.types()) {
+                    if !vyrn_frontend::types::coercible(vty, ret, &self.reads()) {
                         let refusal = rule!(ReturnMismatch, ret, vty);
                         self.body.mistyped.push(match value {
                             Some(e) => Said::of(*line, e, refusal),
@@ -5233,6 +5239,11 @@ impl<'a> Builder<'a> {
         Ok(())
     }
 
+    /// The program's types as the body's module reads them.
+    fn reads(&self) -> vyrn_frontend::types::Read<'_> {
+        self.body.speech().reads(self.proto.types())
+    }
+
     /// The rules of a store into `name.field`, as the reader wrote `name`, whose
     /// place has type `bty`: the place has the field, and the field takes the
     /// value. A root without the
@@ -5263,8 +5274,8 @@ impl<'a> Builder<'a> {
                     let validated = matches!(fty, Type::Named(n)
                         if decls.get(n.as_str()).is_some_and(|d| d.predicate.is_some()));
                     let fits = match validated {
-                        true => vyrn_frontend::types::assignable(&vty, fty, decls),
-                        false => vyrn_frontend::types::coercible(&vty, fty, decls),
+                        true => vyrn_frontend::types::assignable(&vty, fty, &self.reads()),
+                        false => vyrn_frontend::types::coercible(&vty, fty, &self.reads()),
                     };
                     if fits {
                         return Ok(());
@@ -5294,7 +5305,8 @@ impl<'a> Builder<'a> {
         line: usize,
     ) -> Result<(), Gap> {
         let decls = self.proto.types();
-        let coercible = |a: &Type, b: &Type| vyrn_frontend::types::coercible(a, b, decls);
+        let reads = self.reads();
+        let coercible = |a: &Type, b: &Type| vyrn_frontend::types::coercible(a, b, &reads);
         let (ity, vty) = (node_ty(self.own, index.id()), node_ty(self.own, value.id()));
         let sp = self.body.speech();
         let mut shape = vyrn_frontend::types::resolve(bty, decls);

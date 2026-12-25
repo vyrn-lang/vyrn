@@ -129,7 +129,14 @@ impl Diagnostic {
         let [a, b] = types[..] else {
             return;
         };
-        if let Some(u) = crate::types::other_case(a, b, decls) {
+        if let Some(u) = crate::types::other_case(
+            a,
+            b,
+            &crate::types::Read {
+                types: decls,
+                module: self.file.as_deref(),
+            },
+        ) {
             let union = crate::rules::DeclName(&u.name);
             (self.more).push(crate::rules::rule!(OtherCase, union, a, b));
         }

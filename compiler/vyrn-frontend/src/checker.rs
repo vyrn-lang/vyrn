@@ -2402,6 +2402,10 @@ impl Decls for Checker<'_> {
         self.types.values().map(|(_, d)| *d).find(|d| is(d))
     }
 
+    fn within(&self, module: Option<&str>) -> bool {
+        self.frame.borrow().here.as_deref() == module
+    }
+
     fn coerced(&self, from: &Type, to: &Type) {
         let nodes = crate::types::record_node(from).zip(crate::types::record_node(to));
         let Some((from, to)) = nodes.filter(|(a, b)| a != b) else {
@@ -2501,6 +2505,16 @@ impl<'a> Checker<'a> {
     /// The representation type: a named type decays to its base.
     fn base(&self, ty: &Type) -> Type {
         crate::types::resolve(ty, self)
+    }
+
+    /// What a built-in operator reads `ty` as: its base, or `ty` as written
+    /// where that is a record or a union, which no built-in operator takes and
+    /// a refusal names.
+    fn operand(&self, ty: &Type) -> Type {
+        match self.base(ty) {
+            Type::Record(_) | Type::Enum(_) => ty.clone(),
+            base => base,
+        }
     }
 
     /// Refuses a projection whose receiver is a projection call the engines
@@ -5651,8 +5665,8 @@ impl<'a> Checker<'a> {
                         }
                     }
                 }
-                let mut l = self.base(&lt);
-                let mut r = self.base(&rt);
+                let mut l = self.operand(&lt);
+                let mut r = self.operand(&rt);
                 if l == Type::Int {
                     if let Some(t) = adapt_int_literal(lhs, &r) {
                         l = t;
@@ -7991,8 +8005,8 @@ impl<'a> Checker<'a> {
                 .resolve_fn(name)
                 .filter(|d| self.functions[d.index()].caller_line)
             {
-                let a = self.base(&self.expr(&args[0], scope, None, fn_ret)?);
-                let b = self.base(&self.expr(&args[1], scope, Some(&a), fn_ret)?);
+                let a = self.operand(&self.expr(&args[0], scope, None, fn_ret)?);
+                let b = self.operand(&self.expr(&args[1], scope, Some(&a), fn_ret)?);
                 if matches!(a, Type::Err) || matches!(b, Type::Err) {
                     return Ok(Type::Unit);
                 }
