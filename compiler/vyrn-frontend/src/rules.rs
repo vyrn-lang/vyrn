@@ -183,6 +183,22 @@ impl IntoHole for crate::ast::Arg {
     }
 }
 
+impl IntoHole for crate::ast::Bounded {
+    fn hole(&self) -> Hole {
+        if self.fixes.is_empty() {
+            return Hole::Text(self.protocol.clone());
+        }
+        let mut parts = vec![Hole::Text(self.protocol.clone())];
+        for (i, (a, t)) in self.fixes.iter().enumerate() {
+            let open = if i == 0 { "<" } else { ", " };
+            parts.push(Hole::Text(format!("{open}{a} = ")));
+            parts.push(Hole::Type(t.clone()));
+        }
+        parts.push(Hole::Text(">".to_string()));
+        Hole::Parts(parts)
+    }
+}
+
 impl IntoHole for crate::ast::Bound {
     fn hole(&self) -> Hole {
         match self {
@@ -631,6 +647,8 @@ rules! {
         must yield a value)";
     ArmMismatch { form, rt, bty } "{form} have differing types: {rt} vs {bty}";
     ParamOperand { t, r } "cannot combine type parameter `{t}` with {r}";
+    ParamTakes { t, sign, r, bound, assoc }
+        "`{sign}` on a `{t}` and {r} needs the bound `{t}: {bound}<{assoc} = {r}>`";
     ParamNeedsBound { t, sign, bound } "`{sign}` on a `{t}` needs the bound `{t}: {bound}`";
     ParamLogic {} "`&&`/`||` need Bool operands";
     ParamMatch { t } "`=~` needs a String operand, not `{t}`";
@@ -792,9 +810,14 @@ rules! {
         "`{protocol}` is not a protocol, so `{recv}::{protocol}.{name}(..)` calls nothing";
     ProtocolLacksMethod { protocol, name } "protocol `{protocol}` declares no method `{name}`";
     BoundAssociatedType { name, proto, a, t }
-        "`{name}` mentions `{proto}`'s associated type `{a}`, and \
-        a `<{t}: {proto}>` bound cannot name it: call `.{name}(..)` on a \
-        concrete type, where the impl (and so `{a}`) is known";
+        "`{name}` mentions `{proto}`'s associated type `{a}`, which \
+        the bound `{t}: {proto}` leaves open: fix it, as in \
+        `{t}: {proto}<{a} = Int64>`";
+    BoundFixesUnknown { tp, proto, assoc }
+        "the bound `{tp}: {proto}` fixes `{assoc}`, but `{proto}` declares no such associated type";
+    BoundFixesTwice { tp, proto, assoc } "the bound `{tp}: {proto}` fixes `{assoc}` twice";
+    CtorBoundFixes { tp, proto, assoc }
+        "`{tp}` is a constructor parameter, so its bound `{proto}` cannot fix `{assoc}`";
     NotImplemented { recv, proto, name }
         "{recv} does not implement protocol `{proto}` \
         (needed for `.{name}(..)`)";

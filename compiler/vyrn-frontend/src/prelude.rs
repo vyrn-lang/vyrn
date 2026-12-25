@@ -11,7 +11,7 @@
 //! result type is one no signature spells.
 
 use crate::ast::{
-    Capability, Expr, Function, Head, Intrinsic, Param, Program, ProtocolDecl, Stmt, Type,
+    Bounded, Capability, Expr, Function, Head, Intrinsic, Param, Program, ProtocolDecl, Stmt, Type,
     TypeDecl, TypeParam,
 };
 use crate::core::check::Flow;
@@ -201,6 +201,14 @@ impl Ty {
             Ty::Array(e) => Type::array(e.clone()),
         }
     }
+
+    /// The type where `me` is the implementer.
+    pub fn of<'a>(&self, me: &'a Type) -> std::borrow::Cow<'a, Type> {
+        match self {
+            Ty::Implementer => std::borrow::Cow::Borrowed(me),
+            t => std::borrow::Cow::Owned(crate::types::with_self(t.ty(), me)),
+        }
+    }
 }
 
 /// The prelude's protocols; `tests::the_protocol_table_is_fresh` writes it.
@@ -253,7 +261,12 @@ pub fn protocol(i: usize) -> &'static ProtocolDecl {
                     .collect(),
                 type_bounds: (m.binder.iter())
                     .filter(|(_, _, bs)| !bs.is_empty())
-                    .map(|(n, _, bs)| (n.to_string(), bs.iter().map(|b| b.to_string()).collect()))
+                    .map(|(n, _, bs)| {
+                        (
+                            n.to_string(),
+                            bs.iter().map(|b| Bounded::plain(*b)).collect(),
+                        )
+                    })
                     .collect(),
                 params: m.params.iter().map(|(t, _)| t.ty()).collect(),
                 names: Vec::new(),
@@ -457,13 +470,36 @@ pub fn grants(declared: &[ProtocolDecl], held: &str, wanted: &str) -> bool {
         let Some(fuel) = fuel.checked_sub(1) else {
             return false;
         };
-        match declared.iter().find(|d| d.name == held) {
-            Some(d) => (d.requires.iter()).any(|r| go(declared, r, wanted, fuel)),
-            None => (PROTOCOLS.iter().find(|p| p.name == held))
-                .is_some_and(|p| p.requires.iter().any(|r| go(declared, r, wanted, fuel))),
-        }
+        required(declared, held).any(|r| go(declared, r, wanted, fuel))
     }
     go(declared, held, wanted, declared.len() + PROTOCOLS.len())
+}
+
+/// The protocols the protocol `name` requires in its own header, in order.
+pub fn required<'a>(declared: &'a [ProtocolDecl], name: &str) -> impl Iterator<Item = &'a str> {
+    let own = declared.iter().find(|d| d.name == name);
+    let row = (PROTOCOLS.iter().find(|p| p.name == name)).filter(|_| own.is_none());
+    (own.into_iter()
+        .flat_map(|d| d.requires.iter().map(String::as_str)))
+    .chain(row.into_iter().flat_map(|p| p.requires.iter().copied()))
+}
+
+/// Whether the protocol `name`, or one it requires, declares an associated
+/// type, so an impl of it may fix one apart from its default.
+pub fn fixes_any(declared: &[ProtocolDecl], name: &str) -> bool {
+    fn go(declared: &[ProtocolDecl], name: &str, fuel: usize) -> bool {
+        let Some(fuel) = fuel.checked_sub(1) else {
+            return false;
+        };
+        let own = match declared.iter().find(|d| d.name == name) {
+            Some(d) => !d.assoc.is_empty(),
+            None => {
+                (PROTOCOLS.iter().find(|p| p.name == name)).is_some_and(|p| !p.assoc.is_empty())
+            }
+        };
+        own || required(declared, name).any(|r| go(declared, r, fuel))
+    }
+    go(declared, name, declared.len() + PROTOCOLS.len())
 }
 
 /// An operator and the protocol member it calls on a type that implements the
@@ -486,6 +522,26 @@ impl Operator {
     pub fn compares(&self) -> bool {
         matches!(self.sign, crate::ast::Sign::Bin(op) if op.compare().is_some())
     }
+}
+
+/// The second operand and the answer of the member `o` calls where each
+/// associated type is its default. `None` where `declared` replaces the
+/// protocol, or the member names a type with no default.
+pub fn at_defaults(
+    declared: &[ProtocolDecl],
+    o: &Operator,
+) -> Option<(Option<&'static Ty>, &'static Ty)> {
+    let p = &PROTOCOLS[protocol_named(declared, o.protocol)?];
+    let m = p.members.iter().find(|m| m.name == o.member)?;
+    let read = |t: &'static Ty| match t {
+        Ty::Param(a) => (p.assoc.iter().find(|(n, _)| n == a))?.1.as_ref(),
+        t => Some(t),
+    };
+    let operand = match m.params.first() {
+        Some((t, _)) => Some(read(t)?),
+        None => None,
+    };
+    Some((operand, read(&m.ret)?))
 }
 
 /// The prelude's operators, which [`PROTOCOLS`]'s test writes beside them.
@@ -620,7 +676,7 @@ pub static TYPE_HOME_BUILT_FNS: &[(&str, &str)] =
 
 fn bounded(mut f: Function, tp: &str, bound: &str) -> Function {
     f.type_bounds
-        .insert(tp.to_string(), vec![bound.to_string()]);
+        .insert(tp.to_string(), vec![Bounded::plain(bound)]);
     f
 }
 
@@ -2967,7 +3023,12 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                 let binder: Vec<String> = (m.type_params.iter())
                     .map(|tp| {
                         let bounds = m.type_bounds.get(&tp.name).into_iter().flatten();
-                        let bounds: Vec<String> = bounds.map(|b| format!("{b:?}")).collect();
+                        let bounds: Vec<String> = bounds
+                            .inspect(|b| {
+                                assert!(b.fixes.is_empty(), "the table holds no fixed type")
+                            })
+                            .map(|b| format!("{:?}", b.protocol))
+                            .collect();
                         let ctor = tp.kind == crate::ast::Kind::Ctor;
                         format!("({:?}, {ctor}, &[{}])", tp.name, bounds.join(", "))
                     })

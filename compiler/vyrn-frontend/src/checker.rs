@@ -546,6 +546,21 @@ fn told_apart(p: &ProtocolDecl, a: &ImplBlock, b: &ImplBlock) -> bool {
         })
 }
 
+/// What a bound of `me` that writes `fixes` and grants `p` fixes each of `p`'s
+/// associated types to: the type it writes for one of that name, else the
+/// protocol's default. A type neither states is left out. A protocol the bound
+/// names and one it requires share an associated type of one name, so
+/// `V: AddAssign<Other = K>` grants `Add<Other = K>`.
+fn fixed_by(fixes: &[(String, Type)], p: &ProtocolDecl, me: &Type) -> HashMap<String, Bound> {
+    (p.assoc.iter())
+        .filter_map(|(a, d)| {
+            let written = fixes.iter().find(|(f, _)| f == a).map(|(_, t)| t.clone());
+            let own = || Some(crate::types::with_self(d.clone()?, me));
+            Some((a.clone(), Bound::Type(written.or_else(own)?)))
+        })
+        .collect()
+}
+
 /// An impl head as written (`impl<T> Show for Option<T>`), for the overlap
 /// diagnostic.
 fn render_impl_head(imp: &crate::ast::ImplBlock) -> Hole {
@@ -556,7 +571,10 @@ fn render_impl_head(imp: &crate::ast::ImplBlock) -> Hole {
             .type_params
             .iter()
             .map(|p| match imp.type_bounds.get(&p.name) {
-                Some(bs) => format!("{}: {}", p.name, bs.join(" + ")),
+                Some(bs) => {
+                    let bs: Vec<String> = bs.iter().map(|b| b.to_string()).collect();
+                    format!("{}: {}", p.name, bs.join(" + "))
+                }
                 None => p.to_string(),
             })
             .collect();
@@ -3332,7 +3350,7 @@ impl<'a> Checker<'a> {
                 let (protocol, name) = (&p.name, &m.name);
                 errs.push(cerr!(m.line, CtorMixedProtocol, protocol, name));
             }
-            if let Err(e) = self.check_ctor_bounds(&m.type_params, &m.type_bounds, m.line) {
+            if let Err(e) = self.check_bounds(&m.type_params, &m.type_bounds, m.line) {
                 errs.push(e);
             }
             for t in m.types() {
@@ -3434,8 +3452,8 @@ impl<'a> Checker<'a> {
                     tp
                 ));
             }
-            let known = |b: &String| self.is_protocol(b) || crate::proved::std_protocol(b);
-            if let Some(b) = bs.iter().find(|b| !known(b)) {
+            let known = |b: &str| self.is_protocol(b) || crate::proved::std_protocol(b);
+            if let Some(b) = bs.iter().map(|b| &b.protocol).find(|b| !known(b)) {
                 return Err(cerr_at!(
                     f.line,
                     f.name_span(self.spellings),
@@ -3448,12 +3466,35 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
-    fn check_ctor_bounds(
+    /// Refuses a constructor parameter with no bound, and a bound that fixes
+    /// what its protocol does not declare, fixes it twice, or fixes a type
+    /// that does not exist.
+    fn check_bounds(
         &self,
         tps: &[TypeParam],
         bounds: &crate::ast::Bounds,
         line: usize,
     ) -> Result<(), Diagnostic> {
+        for (tp, b) in (bounds.iter()).flat_map(|(tp, bs)| bs.iter().map(move |b| (tp, b))) {
+            let Some((assoc, _)) = b.fixes.first() else {
+                continue;
+            };
+            let proto = &b.protocol;
+            if tps.iter().any(|p| p.name == *tp && p.kind == Kind::Ctor) {
+                return Err(cerr!(line, CtorBoundFixes, tp, proto, assoc));
+            }
+            let p = crate::prelude::declared_or(self.protocols, proto);
+            for (i, (assoc, t)) in b.fixes.iter().enumerate() {
+                if !p.is_some_and(|p| p.assoc.iter().any(|(a, _)| a == assoc)) {
+                    return Err(cerr!(line, BoundFixesUnknown, tp, proto, assoc));
+                }
+                if b.fixes[..i].iter().any(|(a, _)| a == assoc) {
+                    return Err(cerr!(line, BoundFixesTwice, tp, proto, assoc));
+                }
+                let t = crate::types::with_self(t.clone(), &Type::Int);
+                self.ensure_type_exists(&t, line)?;
+            }
+        }
         let bare = |tp: &&TypeParam| !bounds.contains_key(&tp.name);
         match tps.iter().filter(|tp| tp.kind == Kind::Ctor).find(bare) {
             Some(tp) => Err(cerr!(line, CtorUnbounded, tp = tp.name)),
@@ -3719,7 +3760,7 @@ impl<'a> Checker<'a> {
             // value of a type parameter it bounds.
             let protocol = |tp: &TypeParam| match &tp.kind {
                 Kind::Value(Type::Named(p)) if self.is_protocol(p) => {
-                    Some((tp.name.clone(), vec![p.to_string()]))
+                    Some((tp.name.clone(), vec![Bounded::plain(p.as_str())]))
                 }
                 _ => None,
             };
@@ -3969,14 +4010,86 @@ impl<'a> Checker<'a> {
     // ---- functions / statements ----------------------------------------
 
     /// Whether the current function's parameter `t` carries a bound that
-    /// grants `bound` ([`crate::prelude::grants`]).
+    /// grants `bound` ([`crate::prelude::grants`]), whatever it fixes.
     fn param_has_bound(&self, t: &str, bound: &str) -> bool {
         let frame = self.frame.borrow();
         let declared = self.protocol_methods.declared;
         (frame.bounds.get(t)).is_some_and(|bs| {
             bs.iter()
-                .any(|b| crate::prelude::grants(declared, b, bound))
+                .any(|b| crate::prelude::grants(declared, &b.protocol, bound))
         })
+    }
+
+    /// Whether no bound of the current function's parameter `t` that grants
+    /// `protocol` fixes a type.
+    fn grants_plainly(&self, t: &str, protocol: &str) -> bool {
+        let grants = |b: &Bounded| crate::prelude::grants(self.protocols, &b.protocol, protocol);
+        let frame = self.frame.borrow();
+        let mut bounds = frame.bounds.get(t).into_iter().flatten();
+        bounds.all(|b| b.fixes.is_empty() || !grants(b))
+    }
+
+    /// What each bound of the current function's parameter `t` that grants
+    /// `protocol` fixes its associated types to ([`fixed_by`]), without
+    /// repeats: `V: Mul + Mul<Other = K>` holds two.
+    fn param_fixes(&self, t: &str, protocol: &str) -> Vec<HashMap<String, Bound>> {
+        let Some(p) = crate::prelude::declared_or(self.protocols, protocol) else {
+            return Vec::new();
+        };
+        let me = Type::Param(t.into());
+        let frame = self.frame.borrow();
+        let mut out: Vec<HashMap<String, Bound>> = Vec::new();
+        for b in frame.bounds.get(t).into_iter().flatten() {
+            if crate::prelude::grants(self.protocols, &b.protocol, protocol) {
+                let fixes = fixed_by(&b.fixes, p, &me);
+                if !out.contains(&fixes) {
+                    out.push(fixes);
+                }
+            }
+        }
+        out
+    }
+
+    /// What each impl of `protocol` for `ty` fixes its associated types to:
+    /// the program's impls, and std/builtins' for a built-in type.
+    fn impl_fixes(&self, ty: &Type, protocol: &str) -> Vec<HashMap<String, Bound>> {
+        let Some(p) = crate::prelude::declared_or(self.protocols, protocol) else {
+            return Vec::new();
+        };
+        let base = self.base(ty);
+        let read = |imp: &ImplBlock, ty: &Type| {
+            (crate::types::assoc_of(p, imp).into_iter())
+                .filter_map(|(a, t)| match t {
+                    Bound::Type(t) => Some((a, Bound::Type(crate::types::under_head(imp, ty, &t)))),
+                    _ => None,
+                })
+                .collect()
+        };
+        let mut out: Vec<HashMap<String, Bound>> = Vec::new();
+        let on = match *ty == base {
+            true => vec![ty],
+            false => vec![ty, &base],
+        };
+        for t in on {
+            let Some(k) = crate::types::type_key(t) else {
+                continue;
+            };
+            let impls = self.impls.all(protocol, &k);
+            out.extend(
+                impls
+                    .filter(|i| dispatches_on(&i.ty, self.types))
+                    .map(|i| read(i, t)),
+            );
+        }
+        let of = |i: &&ImplBlock| {
+            i.protocol == protocol
+                && crate::types::built_in_key(&i.ty) == crate::types::built_in_key(&base)
+        };
+        if crate::prelude::built_in(protocol, &base) {
+            let impls = crate::prelude::built_in_impls_of(protocol).iter();
+            out.extend(impls.filter(of).map(|i| read(i, &base)));
+        }
+        out
     }
 
     /// Whether the constructor `c` implements the constructor protocol
@@ -3990,11 +4103,68 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// Whether a type satisfies a bound.
-    fn type_satisfies(&self, ty: &Type, bound: &str) -> bool {
+    /// Whether a type satisfies the bound `b`: it implements the protocol and
+    /// each one that requires, with every associated type fixed as `b` fixes
+    /// it.
+    fn satisfies(&self, ty: &Type, b: &Bounded) -> bool {
         let base = self.base(ty);
+        self.type_satisfies(ty, &base, &b.protocol, &b.fixes, self.protocols.len() + 64)
+    }
+
+    fn type_satisfies(
+        &self,
+        ty: &Type,
+        base: &Type,
+        bound: &str,
+        fixes: &[(String, Type)],
+        fuel: usize,
+    ) -> bool {
+        let requires = || {
+            fuel > 0
+                && (crate::prelude::required(self.protocols, bound))
+                    .all(|r| self.type_satisfies(ty, base, r, fixes, fuel - 1))
+        };
+        let param = matches!(base, Type::Param(_));
+        let plain = match base {
+            // Bounds that fix nothing grant each protocol at its defaults.
+            Type::Param(p) => (self.frame.borrow().bounds.get(p))
+                .is_some_and(|bs| bs.iter().all(|b| b.fixes.is_empty())),
+            _ => crate::prelude::built_in(bound, base),
+        };
+        if fixes.is_empty() && (plain || !crate::prelude::fixes_any(self.protocols, bound)) {
+            return self.implements_bound(ty, base, bound);
+        }
+        if fixes.is_empty() && !param {
+            return self.implements_bound(ty, base, bound) && requires();
+        }
+        let Some(p) = crate::prelude::declared_or(self.protocols, bound) else {
+            return self.implements_bound(ty, base, bound);
+        };
+        let wanted = fixed_by(fixes, p, ty);
+        // `V: Mul<Other = V>` asks what `V: Mul` does.
+        let defaults = wanted == fixed_by(&[], p, ty);
+        let own = match base {
+            Type::Param(t) => self.param_fixes(t, bound),
+            _ if defaults => Vec::new(),
+            _ => self.impl_fixes(ty, bound),
+        };
+        let agrees = |has: &HashMap<String, Bound>| {
+            wanted
+                .iter()
+                .all(|(a, t)| has.get(a).is_some_and(|h| h == t))
+        };
+        let met = match param || !defaults {
+            true => own.iter().any(agrees),
+            false => self.implements_bound(ty, base, bound),
+        };
+        met && requires()
+    }
+
+    /// Whether `ty`, of base `base`, implements `bound` at the defaults of
+    /// its associated types.
+    fn implements_bound(&self, ty: &Type, base: &Type, bound: &str) -> bool {
         let order = self.orders.known(bound) == Some(crate::order::Known::Order);
-        match &base {
+        match base {
             // A parameter satisfies the bounds it carries: the impl is
             // selected per specialization.
             Type::Param(p) => self.param_has_bound(p, bound),
@@ -4007,10 +4177,10 @@ impl<'a> Checker<'a> {
             // through `Eq`, so such a user type needs both impls.
             _ => {
                 let compares = bound == Role::Hashable.name()
-                    && crate::types::key_packs(&base, self) != Some(true);
-                crate::prelude::built_in(bound, &base)
-                    || (self.declares_an_impl(ty, &base, bound)
-                        && (!compares || self.declares_an_impl(ty, &base, Role::Eq.name())))
+                    && crate::types::key_packs(base, self) != Some(true);
+                crate::prelude::built_in(bound, base)
+                    || (self.declares_an_impl(ty, base, bound)
+                        && (!compares || self.declares_an_impl(ty, base, Role::Eq.name())))
             }
         }
     }
@@ -4235,7 +4405,7 @@ impl<'a> Checker<'a> {
         self.enter(Frame::of(f, self.host));
         let r = (|| -> Result<(), Diagnostic> {
             self.check_type_params(&f.name, &f.type_params, f.line)?;
-            self.check_ctor_bounds(&f.type_params, &f.type_bounds, f.line)?;
+            self.check_bounds(&f.type_params, &f.type_bounds, f.line)?;
             self.check_clause_bounds(f)?;
             self.check_clause_fields(f)?;
             for p in &f.params {
@@ -5431,6 +5601,9 @@ impl<'a> Checker<'a> {
                     if let Some((_, _, ret)) = self.impls.taking(proto, member, x, y, self) {
                         return Ok(ret);
                     }
+                    if let Some(ret) = self.bound_operator(o, x, Some(y)) {
+                        return Ok(ret);
+                    }
                     if !o.compares() {
                         let at = (&**rhs, scope, fn_ret);
                         if let Some(want) = self.read_literal(proto, member, &lt, at, *line)? {
@@ -6540,7 +6713,7 @@ impl<'a> Checker<'a> {
             return Ok(None);
         };
         match ty {
-            Type::Param(t) if self.param_has_bound(t, o.protocol) => Ok(Some(ty.clone())),
+            Type::Param(_) if let Some(ret) = self.bound_operator(o, ty, None) => Ok(Some(ret)),
             Type::Param(t) => {
                 let t = crate::ast::written_param(t);
                 let (sign, bound) = (crate::parser::unop_text(op), o.protocol);
@@ -6550,22 +6723,80 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// The result of `o` on `recv`, a type parameter, and `operand`, by a
+    /// bound of the parameter that grants the operator's protocol and takes
+    /// the operand. `None` where none does.
+    fn bound_operator(
+        &self,
+        o: &crate::prelude::Operator,
+        recv: &Type,
+        operand: Option<&Type>,
+    ) -> Option<Type> {
+        let Type::Param(t) = recv else {
+            return None;
+        };
+        if !self.param_has_bound(t, o.protocol) {
+            return None;
+        }
+        let takes = |want: &Type, y: &Type| *want == *y || *want == self.base(y);
+        // Bounds that fix nothing read the prelude's table, which builds no
+        // declaration.
+        if let Some((want, ret)) = (self.grants_plainly(t, o.protocol).then_some(self.protocols))
+            .and_then(|declared| crate::prelude::at_defaults(declared, o))
+        {
+            let fits = match (operand, want) {
+                (Some(y), Some(want)) => takes(&want.of(recv), y),
+                (None, None) => true,
+                _ => false,
+            };
+            return fits.then(|| ret.of(recv).into_owned());
+        }
+        let p = crate::prelude::declared_or(self.protocols, o.protocol)?;
+        let sig = p.methods.iter().find(|m| m.name == o.member)?;
+        self.param_fixes(t, o.protocol).iter().find_map(|fixes| {
+            let read = |ty| crate::types::with_self(crate::types::substitute(ty, fixes), recv);
+            let fits = match (operand, sig.params.first()) {
+                (Some(y), Some(p)) => takes(&read(p), y),
+                (None, None) => true,
+                _ => false,
+            };
+            fits.then(|| read(&sig.ret))
+        })
+    }
+
+    /// The associated type the second operand of `o` is, by name; `None`
+    /// where it is `Self`.
+    fn operand_assoc(&self, o: &crate::prelude::Operator) -> Option<String> {
+        let p = crate::prelude::declared_or(self.protocols, o.protocol)?;
+        let sig = p.methods.iter().find(|m| m.name == o.member)?;
+        match sig.params.first() {
+            Some(Type::Param(a)) => Some(a.to_string()),
+            _ => None,
+        }
+    }
+
     fn binop_type(&self, op: BinOp, l: Type, r: Type, line: usize) -> Result<Type, Diagnostic> {
         use BinOp::*;
         if matches!(l, Type::Err) || matches!(r, Type::Err) {
             return Ok(Type::Err);
         }
-        // On a type parameter: both operands the same, and the bound present.
+        // On a type parameter, no bound took the operands
+        // ([`Checker::bound_operator`]).
         if let Type::Param(t) = &l {
-            if &r != &l {
+            let operator = crate::prelude::operator(Sign::Bin(op));
+            if &r != &l || operator.is_some_and(|o| self.param_has_bound(t, o.protocol)) {
                 let t = crate::ast::written_param(t);
-                return Err(cerr!(line, ParamOperand, t, r));
+                return Err(
+                    match operator.and_then(|o| Some((o, self.operand_assoc(o)?))) {
+                        Some((o, assoc)) => {
+                            let (sign, bound) = (crate::parser::binop_text(op), o.protocol);
+                            cerr!(line, ParamTakes, t, sign, r, bound, assoc)
+                        }
+                        None => cerr!(line, ParamOperand, t, r),
+                    },
+                );
             }
-            return match (op, crate::prelude::operator(Sign::Bin(op))) {
-                (_, Some(o)) if self.param_has_bound(t, o.protocol) => Ok(match o.compares() {
-                    true => Type::Bool,
-                    false => Type::Param(t.clone()),
-                }),
+            return match (op, operator) {
                 (_, Some(o)) => {
                     let (sign, bound) = (crate::parser::binop_text(op), o.protocol);
                     Err(cerr!(line, ParamNeedsBound, t, sign, bound))
@@ -7179,7 +7410,7 @@ impl<'a> Checker<'a> {
             .filter(|(p, sig)| sig.recv.is_none() && self.param_has_bound(f, p));
         let Some((proto, sig)) = found.next() else {
             let bound = (self.frame.borrow().bounds.get(f))
-                .and_then(|bs| bs.first().cloned())
+                .and_then(|bs| Some(bs.first()?.protocol.clone()))
                 .unwrap_or_default();
             return Err(cerr!(line, ProtocolLacksMethod, protocol = bound, name));
         };
@@ -7202,6 +7433,7 @@ impl<'a> Checker<'a> {
         let sub = |ty: &Type| crate::types::with_self(crate::types::substitute(ty, &selfed), &own);
         let params: Vec<Type> = sig.params.iter().map(sub).collect();
         let ret = sub(&sig.ret);
+        let bounds = sig.type_bounds.map_types(sub);
         let caps = sig.caps();
         let every = (self.impls.iter())
             .filter(|i| i.protocol == proto)
@@ -7215,7 +7447,7 @@ impl<'a> Checker<'a> {
                 ret: &ret,
                 type_params: Some(&sig.type_params).filter(|tps| !tps.is_empty()),
                 caps: Some(&caps),
-                bounds: Some(&sig.type_bounds),
+                bounds: Some(&bounds),
                 recv: None,
                 written: &[],
             },
@@ -7336,15 +7568,31 @@ impl<'a> Checker<'a> {
         };
         if let Some(t) = param_head(&recv) {
             if self.param_has_bound(t, &proto) {
-                // No impl is selected, so an associated type is its default,
-                // which the bound asks of an impl. One with none has nothing
-                // to resolve against and Vyrn has no `T::Output` spelling.
-                // Refused by name; typed as the bare parameter it would
-                // reach codegen as `void`.
-                let decl = crate::prelude::declared_or(self.protocols, &proto);
-                let defaults: HashMap<String, Bound> = (decl.iter().flat_map(|p| &p.assoc))
-                    .filter_map(|(a, d)| Some((a.clone(), Bound::Type(d.clone()?))))
-                    .collect();
+                // No impl is selected, so an associated type is what the bound
+                // fixes it to, which the bound asks of an impl. One it leaves
+                // open is refused by name; typed as the bare parameter it
+                // would reach codegen as `void`.
+                let mut held = match self.grants_plainly(t, &proto) {
+                    true => Vec::new(),
+                    false => self.param_fixes(t, &proto),
+                };
+                // Two bounds that fix the operand apart are told apart by it.
+                if let (true, Some(p), Some(e)) = (held.len() > 1, sig.params.first(), args.get(1))
+                {
+                    let given = self.expr(e, scope, None, fn_ret)?;
+                    let takes = |fixes: &HashMap<String, Bound>| {
+                        let sub = crate::types::substitute(p, fixes);
+                        let want = crate::types::with_self(sub, &recv);
+                        want == given || want == self.base(&given)
+                    };
+                    if let Some(i) = held.iter().position(takes) {
+                        held.swap(0, i);
+                    }
+                }
+                let defaults = held.into_iter().next().unwrap_or_else(|| {
+                    let decl = crate::prelude::declared_or(self.protocols, &proto);
+                    decl.map_or_else(HashMap::new, |p| fixed_by(&[], p, &recv))
+                });
                 let mut assoc = None;
                 let own = |a: &Name| sig.type_params.iter().any(|tp| tp.name == *a);
                 for ty in sig.params.iter().chain(std::iter::once(&sig.ret)) {
@@ -7371,6 +7619,7 @@ impl<'a> Checker<'a> {
                 let mut params = vec![recv_ty.map_or_else(|| recv.clone(), sub)];
                 params.extend(sig.params.iter().map(sub));
                 let ret = sub(&sig.ret);
+                let bounds = sig.type_bounds.map_types(sub);
                 let caps = sig.caps();
                 let tps = Some(&sig.type_params).filter(|tps| !tps.is_empty());
                 let every = (self.impls.iter())
@@ -7385,7 +7634,7 @@ impl<'a> Checker<'a> {
                         ret: &ret,
                         type_params: tps,
                         caps: Some(&caps),
-                        bounds: Some(&sig.type_bounds),
+                        bounds: Some(&bounds),
                         recv: Some(&recv),
                         written: &[],
                     },
@@ -8365,7 +8614,8 @@ impl<'a> Checker<'a> {
             for (tp, (_, f)) in type_params.iter().zip(&pairs) {
                 let bs = d.bounds.and_then(|b| b.get(&tp.name));
                 if let (Kind::Ctor, Some(bs)) = (&tp.kind, bs) {
-                    self.ctor_bounds.borrow_mut().insert(f.clone(), bs.clone());
+                    let names = bs.iter().map(|b| b.protocol.clone()).collect();
+                    self.ctor_bounds.borrow_mut().insert(f.clone(), names);
                 }
             }
             let params: &[Type] = &(params.iter())
@@ -8425,6 +8675,7 @@ impl<'a> Checker<'a> {
                 self.prove_string_interpolation(arg, &want, scope, fn_ret, line)?;
                 atys[i] = aty;
             }
+            self.solve_bounds(d.bounds, &pairs, &mut subst, line);
             // Pass 2: each `fn`-typed argument, against its parameter type with
             // pass 1's solution substituted; its return type binds `U`.
             for (i, (arg, pty)) in args.iter().zip(params).enumerate() {
@@ -8474,7 +8725,8 @@ impl<'a> Checker<'a> {
                     }
                 }
             }
-            // A type parameter no parameter or result names is fixed by no
+            self.solve_bounds(d.bounds, &pairs, &mut subst, line);
+            // A type parameter no parameter, result or bound names is fixed by no
             // call: only a clause names it, where it ranges over the facts
             // at the call (`core::check::Implied`). The instance takes it at
             // `Never`, which no body may name (`Function::unfixed`).
@@ -8483,6 +8735,12 @@ impl<'a> Checker<'a> {
                 for t in params.iter().chain(std::iter::once(ret)) {
                     walk_type(t, &mut |x| {
                         found |= matches!(x, Type::Param(n) | Type::Named(n) if n == tp);
+                    });
+                }
+                for t in d.bounds.into_iter().flat_map(|b| b.types()) {
+                    walk_type(t, &mut |x| {
+                        let own = |n: &str| pairs.iter().any(|(p, f)| p.name == n && f == tp);
+                        found |= matches!(x, Type::Param(n) if n == tp || own(n));
                     });
                 }
                 found
@@ -8576,7 +8834,7 @@ impl<'a> Checker<'a> {
             if let Some(bounds) = d.bounds {
                 for (tp, bs) in bounds {
                     if let Some(Bound::Ctor(c)) = solved(tp) {
-                        if let Some(b) = bs.iter().find(|b| !self.ctor_satisfies(c, b)) {
+                        if let Some(b) = bs.iter().find(|b| !self.ctor_satisfies(c, &b.protocol)) {
                             let (shown, concrete) = (DeclName(shown), c.to_string());
                             return Err(cerr!(line, BoundUnsatisfied, shown, tp, b, concrete));
                         }
@@ -8594,10 +8852,17 @@ impl<'a> Checker<'a> {
                         continue;
                     }
                     for b in bs {
-                        if !self.type_satisfies(concrete, b) {
+                        let solved = (!b.fixes.is_empty()).then(|| {
+                            b.map_types(&|t| {
+                                let t = crate::types::substitute(t, &pairs[..]);
+                                crate::types::substitute(&t, &subst)
+                            })
+                        });
+                        let b = solved.as_ref().unwrap_or(b);
+                        if !self.satisfies(concrete, b) {
                             // A user `T: Show` bound is the union `print` and
                             // `toString` take, in their words.
-                            if b == Role::Show.name() {
+                            if b.protocol == Role::Show.name() {
                                 return Err(cerr!(line; crate::types::needs_show(shown, concrete)));
                             }
                             let shown = DeclName(shown);
@@ -9239,6 +9504,57 @@ impl<'a> Checker<'a> {
         }
         let fname = DeclName(fname);
         Err(cerr!(line, RefinedHandoff, fname, arg = i + 1, aty, pty))
+    }
+
+    /// Solves the parameters in `pairs` that only a bound's fixed type names,
+    /// `T` in `C: Iterate<Item = T>`, from what the solution of the bounded
+    /// parameter fixes: its one impl, or its one bound, that fits what is
+    /// solved so far.
+    fn solve_bounds(
+        &self,
+        bounds: Option<&crate::ast::Bounds>,
+        pairs: &[(&TypeParam, String)],
+        subst: &mut HashMap<String, Bound>,
+        line: usize,
+    ) {
+        let Some(bounds) = bounds.filter(|b| b.types().next().is_some()) else {
+            return;
+        };
+        let fixing = || {
+            (bounds.iter())
+                .flat_map(|(tp, bs)| bs.iter().map(move |b| (tp, b)))
+                .filter(|(_, b)| !b.fixes.is_empty())
+        };
+        // One solution may bind the parameter another bound is on.
+        for _ in fixing() {
+            if pairs.iter().all(|(_, f)| subst.contains_key(f)) {
+                return;
+            }
+            for (tp, b) in fixing() {
+                let owner = pairs.iter().find(|(p, _)| p.name == *tp);
+                let Some(Bound::Type(t)) = owner.and_then(|(_, f)| subst.get(f)) else {
+                    continue;
+                };
+                let held = match t {
+                    Type::Param(p) => self.param_fixes(p, &b.protocol),
+                    t => self.impl_fixes(t, &b.protocol),
+                };
+                let mut fits = held.iter().filter_map(|has| {
+                    let mut solved = subst.clone();
+                    for (a, want) in &b.fixes {
+                        let Some(Bound::Type(t)) = has.get(a) else {
+                            return None;
+                        };
+                        let want = crate::types::substitute(want, pairs);
+                        self.unify(&want, t, &mut solved, line).ok()?;
+                    }
+                    Some(solved)
+                });
+                if let (Some(solved), None) = (fits.next(), fits.next()) {
+                    *subst = solved;
+                }
+            }
+        }
     }
 
     /// Matches a parameter type against an argument type, binding type

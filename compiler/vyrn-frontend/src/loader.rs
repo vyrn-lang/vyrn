@@ -7496,9 +7496,12 @@ impl NsResolver<'_> {
         }
         self.rewrite_type(&mut f.ret);
         for bounds in f.type_bounds.values_mut() {
-            bounds
-                .iter_mut()
-                .for_each(|b| self.resolve_bound(b, f.line));
+            for b in bounds.iter_mut() {
+                self.resolve_bound(&mut b.protocol, f.line);
+                for (_, t) in &mut b.fixes {
+                    self.rewrite_type(t);
+                }
+            }
         }
     }
 
@@ -8405,7 +8408,10 @@ fn link(
             }
             for bounds in f.type_bounds.values() {
                 for b in bounds {
-                    check_name(b, f.line, "protocol", &mut errors);
+                    check_name(&b.protocol, f.line, "protocol", &mut errors);
+                    for n in b.fixes.iter().flat_map(|(_, t)| type_names(t)) {
+                        check_name(&n, f.line, "type", &mut errors);
+                    }
                 }
             }
         }
@@ -8762,7 +8768,7 @@ fn own_bound(m: &Module, f: &Function, recv: &Expr) -> bool {
     if let Some(b) = f.body.written() {
         crate::ast::each_binding_of(b, v, &mut |_, _| rebound = true);
     }
-    let declared = |b: &String| m.program.protocols.iter().any(|d| d.name == *b);
+    let declared = |b: &Bounded| m.program.protocols.iter().any(|d| d.name == b.protocol);
     let bounds = f.type_bounds.get(tp).filter(|bs| !bs.is_empty());
     m.cut.is_none() && !rebound && bounds.is_some_and(|bs| bs.iter().all(declared))
 }
@@ -9407,7 +9413,7 @@ fn parse_reached(
         let impls = modules.iter().flat_map(|m| m.program.impls.iter());
         let named: HashSet<&str> = (fns.map(|f| &f.type_bounds))
             .chain(impls.map(|i| &i.type_bounds))
-            .flat_map(|b| b.values().flatten().map(String::as_str))
+            .flat_map(|b| b.values().flatten().map(|b| b.protocol.as_str()))
             .collect();
         let (now, rest): (Vec<_>, Vec<_>) = blocks.into_iter().partition(|(mi, p, at)| {
             named.contains(p) || at.iter().any(|&ri| reached.contains(&(*mi, ri)))
@@ -10350,8 +10356,11 @@ fn rewrite_function(f: &mut Function, rn: &mut Renamer) {
     // A `<T: P>` bound naming an aliased protocol resolves through `map` too.
     for bounds in f.type_bounds.values_mut() {
         for b in bounds.iter_mut() {
-            ren(rn.map, b);
+            ren(rn.map, &mut b.protocol);
         }
+    }
+    for t in f.type_bounds.types_mut() {
+        rewrite_type(t, rn.map);
     }
     let clauses = (f.params.iter_mut()).filter_map(|p| p.clause.as_mut());
     for c in clauses.chain(f.ret_clause.as_mut()) {
@@ -10445,7 +10454,10 @@ fn theorems_mut<V: TheoremRefs>(p: &mut Program, imported: &HashSet<String>, v: 
             v.ty(&mut pm.ty);
         }
         for bounds in t.type_bounds.values_mut() {
-            bounds.iter_mut().for_each(|b| v.bound(b, t.line));
+            for b in bounds.iter_mut() {
+                v.bound(&mut b.protocol, t.line);
+                b.fixes.iter_mut().for_each(|(_, t)| v.ty(t));
+            }
         }
         let params: HashSet<String> = t.params.iter().map(|p| p.name.to_string()).collect();
         body_expr_mut(&mut t.claim, &params, v);
@@ -10624,6 +10636,9 @@ fn program_ref_kinds(p: &Program, split_ambiguous: bool) -> (HashSet<String>, Ha
             add_type(&pm.ty, &mut out, &mut totals);
         }
         add_type(&f.ret, &mut out, &mut totals);
+        for t in f.type_bounds.types() {
+            add_type(t, &mut out, &mut totals);
+        }
         if let Some(b) = f.body.written() {
             add_scoped_block(
                 b,
