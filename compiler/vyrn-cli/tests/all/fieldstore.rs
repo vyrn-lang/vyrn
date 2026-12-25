@@ -1023,3 +1023,46 @@ fn an_out_pointer_apart_from_a_consumed_argument_prints_what_a_copy_prints() {
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+/// A call through a function value builds a value of its own, so `out = f(out)`
+/// frees the one it replaces: `f` a parameter, module state, and in a loop.
+#[test]
+fn a_store_through_a_function_value_frees_what_it_replaces() {
+    let dir = scratch("fnvalue-store");
+    let file = dir.join("s.vyrn");
+    std::fs::write(
+        &file,
+        r#"import { print } from "std/io"
+
+let mut mark: fn(String) -> String = s -> s + "!"
+
+fn joined(xs: Array<String>, f: fn(String, String) -> String) -> String {
+    let mut out = "start \{xs.length}"
+    for x in xs {
+        out = f(out, x)
+    }
+    out = mark(out)
+    return out
+}
+
+fn main() -> Int64 {
+    print(joined(["a\{1}", "b\{2}", "c\{3}"], (a, b) -> a + b))
+    return 0
+}
+"#,
+    )
+    .unwrap();
+    let out = vyrn()
+        .arg("run")
+        .arg(&file)
+        .env("VYRN_LEAK_CHECK", "1")
+        .output()
+        .expect("vyrn run");
+    let err = String::from_utf8_lossy(&out.stderr);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(
+        (out.status.code(), text.trim()),
+        (Some(0), "start 3a1b2c3!"),
+        "{err}"
+    );
+}

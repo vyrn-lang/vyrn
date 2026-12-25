@@ -1,0 +1,19 @@
+import { print } from "std/io"
+
+type Age = Int64 where value >= 18
+
+fn admit(n: Int64) -> Int64 {
+    // `Age?(n)` is None when the rule fails, so untrusted input never traps.
+    return match Age?(n) {
+        Some(a) => a,
+        None => 0 - 1,
+    }
+}
+
+fn main() -> Int64 {
+    print(admit(30))
+    print(admit(5))
+    // Uncomment the next line. The compiler refuses it, and says why.
+    // let bad = Age(5)
+    return 0
+}

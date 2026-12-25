@@ -138,7 +138,8 @@ pub struct Protocol {
     pub name: &'static str,
     /// [`ProtocolDecl::requires`].
     pub requires: &'static [&'static str],
-    pub assoc: &'static [&'static str],
+    /// [`ProtocolDecl::assoc`]: each name and its default.
+    pub assoc: &'static [(&'static str, Option<Ty>)],
     /// [`ProtocolDecl::is_ctor`] of the parsed protocol.
     pub ctor: bool,
     pub members: &'static [Member],
@@ -165,7 +166,7 @@ pub struct Member {
 /// type by its name, a type parameter or an associated type, a constructor
 /// parameter applied (`Self<A>`), a function type, the implementer or an
 /// array.
-enum Ty {
+pub enum Ty {
     Of(Type),
     Named(&'static str),
     Param(&'static str),
@@ -262,7 +263,9 @@ pub fn protocol(i: usize) -> &'static ProtocolDecl {
             module: None,
             doc: None,
             requires: p.requires.iter().map(|r| r.to_string()).collect(),
-            assoc: p.assoc.iter().map(|a| a.to_string()).collect(),
+            assoc: (p.assoc.iter())
+                .map(|(a, d)| (a.to_string(), d.as_ref().map(Ty::ty)))
+                .collect(),
             consts: Vec::new(),
             methods,
             theorems: Vec::new(),
@@ -277,6 +280,12 @@ pub fn protocol(i: usize) -> &'static ProtocolDecl {
 pub fn protocol_named(declared: &[ProtocolDecl], name: &str) -> Option<usize> {
     (PROTOCOLS.iter().position(|p| p.name == name))
         .filter(|_| !declared.iter().any(|d| d.name == name))
+}
+
+/// The declaration `name` answers to: the program's own, else the prelude's.
+pub fn declared_or<'a>(declared: &'a [ProtocolDecl], name: &str) -> Option<&'a ProtocolDecl> {
+    (declared.iter().find(|d| d.name == name))
+        .or_else(|| protocol_named(declared, name).map(|i| -> &'a ProtocolDecl { protocol(i) }))
 }
 
 /// Whether a prelude protocol `declared` does not replace declares the method
@@ -301,6 +310,13 @@ pub enum LayoutPart {
     Ptr,
     I64,
     Inline,
+}
+
+/// Whether the language gives `ty` a method `name`: a protocol that declares
+/// one has a built-in impl for it.
+pub fn gives(ty: &Type, name: &str) -> bool {
+    let method = |m: &Member| m.name == name && m.result_cap.is_none();
+    (PROTOCOLS.iter()).any(|p| p.members.iter().any(method) && built_in(p.name, ty))
 }
 
 /// Whether std/builtins implements `protocol` for the built-in type `ty`, as
@@ -1891,6 +1907,9 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             op("task$taskLeave", Spec::Tasks),
             op("task$taskWait", Spec::HostWait(Unit)),
             op("task$hostResume", Spec::Resumes),
+            op("blockFor", Spec::Blocks),
+            op("blockPut", Spec::Blocks),
+            op("blockMoved", Spec::Blocks),
             routed(
                 "fs$readFile",
                 "runtime$readFileV",
@@ -2140,6 +2159,9 @@ pub enum Spec {
     /// `taskId`, `taskTake`, `taskFree` and `taskLeave`: the block of a task
     /// `fork` started.
     Tasks,
+    /// `std/par`'s blocks: `blockFor` and `blockPut` move a value of any type into
+    /// one, and `blockMoved` reads one another instance made.
+    Blocks,
     /// An interpolation's join: two or more operands at `String`, read and
     /// copied in order into one fresh `String`, allocated once.
     Joins,
@@ -2881,7 +2903,12 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
         }
         let mut rows = String::new();
         for p in &parsed {
-            let assoc: Vec<String> = p.assoc.iter().map(|a| format!("{a:?}")).collect();
+            let assoc: Vec<String> = (p.assoc.iter())
+                .map(|(a, d)| match d {
+                    Some(d) => format!("({a:?}, Some({}))", ty(d)),
+                    None => format!("({a:?}, None)"),
+                })
+                .collect();
             let requires: Vec<String> = p.requires.iter().map(|r| format!("{r:?}")).collect();
             rows += &format!(
                 "    Protocol {{ name: {:?}, requires: &[{}], assoc: &[{}], ctor: {}, line: {}, members: &[\n",

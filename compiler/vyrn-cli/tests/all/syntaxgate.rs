@@ -209,7 +209,7 @@ fn rows_named_in(file: &str) -> BTreeSet<&'static str> {
         .collect();
     Rule::ROWS
         .iter()
-        .copied()
+        .map(|r| r.name)
         .filter(|r| words.contains(r))
         .collect()
 }

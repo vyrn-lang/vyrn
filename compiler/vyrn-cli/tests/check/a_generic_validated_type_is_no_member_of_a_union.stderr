@@ -1,1 +1,2 @@
+a_generic_validated_type_is_no_member_of_a_union.vyrn:3:0: `Positive` is a refinement type, so it takes no type parameter `T`: declare one refinement type for each base
 a_generic_validated_type_is_no_member_of_a_union.vyrn:6:0: `Positive<Int64>` cannot be a member of a union: each member is a scalar refinement type, or a union of them

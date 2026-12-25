@@ -1,0 +1,20 @@
+<script>
+import { vyxCss } from theme("./ui.json")
+import { theme } from "std/theme"
+</script>
+<template>
+<kbd class="kbd"><slot/></kbd>
+</template>
+<style>
+.kbd {
+    display: inline-block;
+    padding: 0.0625rem 0.375rem;
+    border: 1px solid var(--ui-line);
+    border-bottom-width: 2px;
+    border-radius: 0.25rem;
+    background: var(--ui-tint);
+    color: var(--ui-text);
+    font-family: ui-monospace, monospace;
+    font-size: 0.8125em;
+}
+</style>

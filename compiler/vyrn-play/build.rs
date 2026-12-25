@@ -18,14 +18,8 @@ fn main() {
     let std_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
     println!("cargo:rerun-if-changed={}", std_dir.display());
 
-    let mut names: Vec<String> = std::fs::read_dir(&std_dir)
-        .unwrap_or_else(|e| panic!("cannot read {}: {e}", std_dir.display()))
-        .filter_map(|e| e.ok())
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| n.ends_with(".vyrn") || n.ends_with(".syntax"))
-        .collect();
-    // What `std/vyx` reads at generation: the sentences of its grammar.
-    names.push("vyx.errors/en.json".to_string());
+    let mut names: Vec<String> = Vec::new();
+    walk(&std_dir, "", &mut names);
     // Sorted so the generated file is byte-identical between builds; a directory
     // listing is not ordered.
     names.sort();
@@ -48,4 +42,20 @@ fn main() {
 
     let dest = Path::new(&std::env::var("OUT_DIR").unwrap()).join("std_modules.rs");
     std::fs::write(&dest, out).unwrap();
+}
+
+/// Adds every file under `dir` but the locks, which hold checked results and no
+/// source, as `prefix` and its path below `std/`.
+fn walk(dir: &Path, prefix: &str, names: &mut Vec<String>) {
+    for entry in std::fs::read_dir(dir)
+        .unwrap_or_else(|e| panic!("cannot read {}: {e}", dir.display()))
+        .filter_map(|e| e.ok())
+    {
+        let name = format!("{prefix}{}", entry.file_name().to_string_lossy());
+        if entry.path().is_dir() {
+            walk(&entry.path(), &format!("{name}/"), names);
+        } else if !name.ends_with(".lock") {
+            names.push(name);
+        }
+    }
 }

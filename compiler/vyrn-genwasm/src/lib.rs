@@ -202,7 +202,7 @@ fn serve(
         path,
     )?;
     if mode == MODE_APP_PATH {
-        let rel = vyrn_frontend::gen::app_path(&inputs.project, &resolved)?;
+        let rel = vyrn_frontend::gen::app_path(&inputs.project, &inputs.aliased, path, &resolved)?;
         return Ok(Served::Bytes(0, rel.into_bytes()));
     }
     if mode == MODE_LIST || mode == MODE_LIST_KINDS {
@@ -575,26 +575,20 @@ fn at_type(e: Expr, ty: &Type, parse: Option<&str>) -> Option<Expr> {
         return Some(e);
     }
     let option = vyrn_frontend::sums::option();
-    Some(Expr::Match {
-        id: Id::NEW,
-        stmt_pos: false,
-        scrutinee: Box::new(Expr::call(parse?, vec![e], 0)),
-        arms: vec![
-            MatchArm {
-                pattern: Pattern::Variant(
-                    option.success().into(),
-                    vec![Binder::synthetic("v")],
-                    Id::NEW,
-                ),
-                body: ArmBody::Expr(Expr::var("v", 0)),
-            },
-            MatchArm {
-                pattern: Pattern::Variant(option.failure().into(), Vec::new(), Id::NEW),
-                body: ArmBody::Expr(Expr::int(0)),
-            },
+    Some(Expr::matching(
+        Expr::call(parse?, vec![e], 0),
+        vec![
+            MatchArm::new(
+                Pattern::variant(option.success(), vec![Binder::synthetic("v")]),
+                ArmBody::Expr(Expr::var("v", 0)),
+            ),
+            MatchArm::new(
+                Pattern::variant(option.failure(), Vec::new()),
+                ArmBody::Expr(Expr::int(0)),
+            ),
         ],
-        line: 0,
-    })
+        0,
+    ))
 }
 
 /// Appends an entry point per reachable structured builtin, plus its decoders.
@@ -1970,6 +1964,15 @@ struct Prepared {
     contracts: std::sync::Arc<Vec<vyrn_frontend::ast::ContractDecl>>,
 }
 
+/// Links `std/par`'s host for a generator, which has one worker: the module then runs every
+/// job itself and calls no other function of the host.
+#[cfg(feature = "host")]
+fn no_workers(linker: &mut wasmtime::Linker<wasi::Guest<()>>) -> wasmtime::Result<()> {
+    let [workers, ..] = vyrn_codegen::direct::PAR_HOST;
+    linker.func_wrap(vyrn_codegen::direct::PAR_IMPORTS, workers, || 1i32)?;
+    Ok(())
+}
+
 /// The [`Prepared`] of the artifact `key`, made once per process. The key names
 /// the program, so `program` only fills a miss.
 #[cfg(feature = "host")]
@@ -1986,7 +1989,7 @@ fn prepared(
     }
     let policy = wasi::Policy::generator(0);
     let p = std::sync::Arc::new(Prepared {
-        pre: wasi::linked(module, &policy, |_| Ok(())).map_err(EngineError::Failed)?,
+        pre: wasi::linked(module, &policy, no_workers).map_err(EngineError::Failed)?,
         types: std::sync::Arc::new(type_map(program)),
         contracts: std::sync::Arc::new(program.contracts.clone()),
     });

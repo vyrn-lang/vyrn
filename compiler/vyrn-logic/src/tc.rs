@@ -198,7 +198,10 @@ impl<'a> Tc<'a> {
                 self.infer(b, only)?
             }
             Expr::Nat(_) => self.env.store.cnst(self.env.k.nat, &[]),
-            Expr::Str(_) => self.env.store.cnst(self.env.k.string, &[]),
+            Expr::Str(_) => match self.env.k.lean.as_ref().map(|l| l.string) {
+                Some(string) => self.env.store.cnst(string, &[]),
+                None => return Err(KernelError::Unknown("String".into())),
+            },
             Expr::Proj(s, i, x) => self.infer_proj(e, s, i, x, only)?,
         };
         self.infer_cache.insert((e, only), t);
@@ -403,8 +406,7 @@ impl<'a> Tc<'a> {
         } else {
             self.whnf(x)?
         };
-        if let Expr::Str(_) = self.node(c) {
-            let expanded = self.str_to_ctor(c);
+        if let Some(expanded) = self.str_to_ctor(c) {
             c = self.whnf(expanded)?;
         }
         let (h, args) = self.env.store.spine(c);
@@ -451,11 +453,10 @@ impl<'a> Tc<'a> {
         let mut major = self.whnf(major)?;
         match self.node(major) {
             Expr::Nat(i) => major = self.nat_to_ctor(i),
-            Expr::Str(_) => {
-                let x = self.str_to_ctor(major);
-                major = self.whnf(x)?;
-            }
-            _ => major = self.ctor_when_structure(major_ind, major)?,
+            _ => match self.str_to_ctor(major) {
+                Some(x) => major = self.whnf(x)?,
+                None => major = self.ctor_when_structure(major_ind, major)?,
+            },
         }
         let (mh, margs) = self.env.store.spine(major);
         let Expr::Const(ctor, _) = self.node(mh) else {
@@ -489,7 +490,10 @@ impl<'a> Tc<'a> {
         let mk = self.whnf(mk)?;
         let (h, margs) = self.env.store.spine(mk);
         match self.node(h) {
-            Expr::Const(n, _) if n == self.env.k.quot[1] && margs.len() == 3 => {
+            Expr::Const(n, _)
+                if margs.len() == 3
+                    && (self.env.k.lean.as_ref()).is_some_and(|l| l.quot[1] == n) =>
+            {
                 let r = self.env.store.app(args[3], margs[2]);
                 Ok(Some(self.env.store.apps(r, &args[mk_pos + 1..])))
             }
@@ -573,12 +577,12 @@ impl<'a> Tc<'a> {
     }
 
     /// `String.ofList [Char.ofNat c0, ...]` for a string literal.
-    fn str_to_ctor(&mut self, e: ExprId) -> ExprId {
+    fn str_to_ctor(&mut self, e: ExprId) -> Option<ExprId> {
         let Expr::Str(i) = self.node(e) else {
-            unreachable!()
+            return None;
         };
         let chars: Vec<char> = self.env.store.str_value(i).chars().collect();
-        let k = &self.env.k;
+        let k = self.env.k.lean.as_ref()?;
         let (ch, of_nat, nil, cons, of_list) = (
             k.char,
             k.char_of_nat,
@@ -600,7 +604,7 @@ impl<'a> Tc<'a> {
             list = s.apps(cons, &[c, list]);
         }
         let of_list = s.cnst(of_list, &[]);
-        s.app(of_list, list)
+        Some(s.app(of_list, list))
     }
 
     /// Weak head normal form.
@@ -642,6 +646,10 @@ impl<'a> Tc<'a> {
 
     /// `e`, of constant `n`, with `n`'s universe parameters replaced by `ls`.
     fn inst_const(&mut self, n: Name, e: ExprId, ls: LevelsId) -> ExprId {
+        // Most constants have none, and stay as they are.
+        if self.env.store.levels(ls).is_empty() {
+            return e;
+        }
         if let Some(&r) = self.inst_cache.get(&(n, e, ls)) {
             return r;
         }
@@ -768,12 +776,13 @@ impl<'a> Tc<'a> {
             return Ok(None);
         }
         let k = &self.env.k;
+        let lean = k.lean.as_ref();
         // Vyrn's `+`, `*` and `==` are Lean's operations 0, 2 and 6, and Lean
         // has no name for its `<` and its difference.
         let own = |o: usize| [0, 2, 6, LESS, APART][o];
-        let op = (k.nat_ops.iter().position(|&o| o == n))
+        let op = (lean.and_then(|l| l.nat_ops.iter().position(|&o| o == n)))
             .or_else(|| k.own_ops.iter().position(|&o| o == n).map(own));
-        let unary = n == k.nat_succ || n == k.nat_log2;
+        let unary = n == k.nat_succ || lean.is_some_and(|l| l.nat_log2 == n);
         if op.is_none() && !unary {
             return Ok(None);
         }
@@ -959,15 +968,14 @@ impl<'a> Tc<'a> {
         }
         match (self.node(tn), self.node(sn)) {
             (Expr::Str(_), Expr::Str(_)) => return Ok(false),
-            (Expr::Str(_), _) => {
-                let x = self.str_to_ctor(tn);
-                return self.is_def_eq(x, sn);
+            _ => {
+                if let Some(x) = self.str_to_ctor(tn) {
+                    return self.is_def_eq(x, sn);
+                }
+                if let Some(x) = self.str_to_ctor(sn) {
+                    return self.is_def_eq(tn, x);
+                }
             }
-            (_, Expr::Str(_)) => {
-                let x = self.str_to_ctor(sn);
-                return self.is_def_eq(tn, x);
-            }
-            _ => {}
         }
         self.unit_like(tn, sn)
     }

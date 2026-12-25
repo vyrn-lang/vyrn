@@ -28,7 +28,7 @@ use vyrn_frontend::core::{rows, Body, St};
 use vyrn_prove::omega::{self, Row};
 
 use crate::bodyproof::{self, Miss, Part};
-use crate::model::{self, Calc, Ex, Poly, Slots, Stmt, Types, Typing};
+use crate::model::{self, Atomic, Calc, Ex, Poly, Quant, Slots, Stmt, Types, Typing};
 
 /// The obligation a goal comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -190,6 +190,13 @@ fn typing(ss: &[Stmt], body: &Body, slots: &Slots) -> Typing {
     let names: Vec<_> = body.names.iter().map(|n| n.ty.clone()).collect();
     let set = changes(ss);
     let mut t = slots.typing(&names, |x| set.contains(&x));
+    let mut any = Vec::new();
+    forgotten(ss, &mut any);
+    for a in any {
+        if t.a.iter().all(|(b, _)| *b != a) {
+            t.a.extend(slots.elems(a).map(|w| (a, w)));
+        }
+    }
     while let Some(w) = untyped(ss, &t) {
         match w {
             Ok(x) => t.v.retain(|(y, _)| *y != x),
@@ -197,6 +204,21 @@ fn typing(ss: &[Stmt], body: &Body, slots: &Slots) -> Typing {
         }
     }
     t
+}
+
+/// The arrays `ss` leaves with any elements.
+fn forgotten(ss: &[Stmt], out: &mut Vec<usize>) {
+    for s in ss {
+        match s {
+            Stmt::Forget(a) => out.push(*a),
+            Stmt::Loop { body, .. } | Stmt::Block(body) => forgotten(body, out),
+            Stmt::Ite(_, a, b) => {
+                forgotten(a, out);
+                forgotten(b, out);
+            }
+            _ => {}
+        }
+    }
 }
 
 fn loops(s: &Stmt) -> usize {
@@ -235,14 +257,6 @@ impl Reach {
             ast::Tactic::Ring => Some(Reach::Ring),
             ast::Tactic::Bounds => Some(Reach::Bounds),
             _ => None,
-        }
-    }
-
-    fn word(self) -> &'static str {
-        match self {
-            Reach::Linear => "omega",
-            Reach::Ring => "ring",
-            Reach::Bounds => "bounds",
         }
     }
 
@@ -563,18 +577,28 @@ fn prove(
     whole: bool,
 ) -> Result<(), Short> {
     let capped = |goal| Short { goal, capped: true };
-    let pre = precondition(body, slots).ok_or(capped(None))?;
+    let pre = precondition(body, slots, whole).ok_or(capped(None))?;
     let mut cands: Vec<Vec<Poly>> = Vec::new();
     let (before, known) = (&mut Vec::new(), &mut Vec::new());
     candidates(ss, &pre, whole, before, known, None, &mut cands);
     // Most invariants a body needs are its own: guesses are tried only where
     // it does not close without them, as each is a goal on every path.
     let none = vec![Vec::new(); cands.len()];
-    let mut guessing = cands.iter().all(|c| c.is_empty());
+    let mut every = Vec::new();
+    if whole {
+        element_heads(ss, &mut every);
+    }
+    every.resize(cands.len(), Vec::new());
+    let no_every = vec![Vec::new(); cands.len()];
+    let mut guessing =
+        cands.iter().all(|c| c.is_empty()) && every.iter().all(|c: &Vec<Quant>| c.is_empty());
     // What stays open with no guess, which a round past a cap does not name.
     let mut first = None;
     loop {
-        let tried = if guessing { &cands } else { &none };
+        let tried = match guessing {
+            true => (&cands[..], &every[..]),
+            false => (&none[..], &no_every[..]),
+        };
         let answer = claimed(body, slots, ss, &pre, tried, reach, bodyproof::prove);
         let open = match answer.unwrap_or(bodyproof::Answer::Unread(None)) {
             bodyproof::Answer::Proved => return Ok(()),
@@ -592,7 +616,10 @@ fn prove(
             match miss.ob {
                 Ob::Inv {
                     n, cand: Some(j), ..
-                } => cands[n][j] = Poly::constant(0),
+                } => match j.checked_sub(cands[n].len()) {
+                    None => cands[n][j] = Poly::constant(0),
+                    Some(i) => every[n][i].body.clear(),
+                },
                 _ => {
                     return Err(Short {
                         goal: Some(miss),
@@ -604,14 +631,14 @@ fn prove(
     }
 }
 
-/// `f` of the claim that `ss`, each loop's invariant grown by `cands`, ends
-/// as `body`'s result clause asks.
+/// `f` of the claim that `ss`, each loop's invariant grown by `cands`, facts
+/// and quantifiers, ends as `body`'s result clause asks.
 fn claimed<T>(
     body: &Body,
     slots: &Slots,
     ss: &[Stmt],
     pre: &[Poly],
-    cands: &[Vec<Poly>],
+    cands: Guesses,
     reach: &dyn Fn(Ob) -> Reach,
     f: impl FnOnce(&bodyproof::Claim) -> T,
 ) -> Option<T> {
@@ -683,8 +710,8 @@ pub fn cases(body: &Body, types: &Types, cases: &[ProofCase]) -> Result<(), Unpr
     let unfit = |why| format!("`vcgen` reads no body with {why}");
     let slots = Slots::of(body, types).map_err(unfit)?;
     let ss = model::prog(body, &slots).map_err(unfit)?;
-    let pre =
-        precondition(body, &slots).ok_or("`vcgen` reads no clause outside what the model holds")?;
+    let pre = precondition(body, &slots, false)
+        .ok_or("`vcgen` reads no clause outside what the model holds")?;
     model::post(body, &slots).map_err(|why| format!("`vcgen` reads no clause with {why}"))?;
     let loops = lines(&ss);
     let tactics = |name: &str| {
@@ -694,13 +721,14 @@ pub fn cases(body: &Body, types: &Types, cases: &[ProofCase]) -> Result<(), Unpr
             .unwrap_or(DEFAULT)
     };
     let none = vec![Vec::new(); count(&ss)];
+    let no_every = vec![Vec::new(); none.len()];
     let least = |_| Reach::Linear;
     let met = claimed(
         body,
         &slots,
         &ss,
         &pre,
-        &none,
+        (&none, &no_every),
         &least,
         bodyproof::obligations,
     )
@@ -739,9 +767,7 @@ pub fn cases(body: &Body, types: &Types, cases: &[ProofCase]) -> Result<(), Unpr
             goal: Some(miss), ..
         }) => {
             let name = miss.ob.name(&loops);
-            let words: Vec<&str> = (tactics(&name).iter().filter_map(Reach::of))
-                .map(|r| r.word())
-                .collect();
+            let words: Vec<&str> = tactics(&name).iter().map(ast::Tactic::word).collect();
             let (line, says) = failed_at(body, &slots, &miss, &loops);
             let at: Vec<String> = (miss.breaks.iter())
                 .map(|(x, v)| format!("`{x}` is {v}"))
@@ -875,6 +901,8 @@ fn said(part: Part, body: &Body, slots: &Slots) -> Option<String> {
             format!("{}.length", local(x)?)
         }
         Part::Word(x) => local(x)?,
+        // The elements beside a field's slot, which holds the length.
+        Part::Count(a) if slots.length_part(a).is_some() => local(a)?,
         Part::Count(a) => match slots.list_owner(a) {
             Some((n, f)) if n != a => format!("{}.{f}.length", spoken(n)),
             _ if string(a) => format!("{}.byteLength", local(a)?),
@@ -889,6 +917,10 @@ fn said(part: Part, body: &Body, slots: &Slots) -> Option<String> {
             };
             format!("{}[{at}].{part}", local(a)?)
         }
+        Part::At(a, at) if slots.length_part(a).is_some() => {
+            let (n, f) = slots.owner(a)?;
+            format!("{}.{f}[{at}]", spoken(n))
+        }
         // Of a field's array, the field of the record there.
         Part::At(a, at) => match slots.list_owner(a) {
             Some((n, f)) => format!("{}[{at}].{f}", spoken(n)),
@@ -898,20 +930,23 @@ fn said(part: Part, body: &Body, slots: &Slots) -> Option<String> {
 }
 
 /// What every entry of `body` holds: its parameters' clauses.
-fn precondition(body: &Body, slots: &Slots) -> Option<Vec<Poly>> {
+fn precondition(body: &Body, slots: &Slots, whole: bool) -> Option<Vec<Poly>> {
     let promised = (body.promises.iter())
         .filter(|(n, _)| body.params.contains(n))
         .flat_map(|(_, p)| &p.atoms);
     let lins = (body.assumes.iter().chain(promised))
         .map(|a| model::atom_polys(a, slots))
         .collect::<Option<Vec<_>>>()?;
-    // A model array is a list, which may be longer than `Int64` counts; a
-    // Vyrn array is not, so every entry holds each length in `0..=MAX`.
+    // A model array is a list, which may be of any length; a Vyrn array is
+    // not, so every entry holds each length in `0..=MAX`. A whole body's
+    // proof knows the ceiling an allocation has; a user's proof does not
+    // rest on it, and its refusal lists what it does rest on.
+    let most = if whole { model::LENGTHS } else { MAX };
     let lengths = (body.params.iter())
         .filter(|p| slots.list(p.index()))
         .map(|p| {
             let len = Poly::var(model::len_at(p.index())?, 1);
-            Some([len.clone(), len.scale(-1).shift(MAX)])
+            Some([len.clone(), len.scale(-1).shift(most)])
         });
     let lengths = lengths.collect::<Option<Vec<_>>>()?;
     let tags = body.params.iter().flat_map(|p| slots.facts(p.index()));
@@ -960,7 +995,7 @@ fn candidates(
                 };
                 before.extend(p.map(|p| (*x, p)));
             }
-            Stmt::Push(a, _) | Stmt::Pop(a) => {
+            Stmt::Push(a, _) | Stmt::Pop(a) | Stmt::Forget(a) => {
                 let len: Vec<usize> = model::len_at(*a).into_iter().collect();
                 forget(before, &len);
                 known.retain(|l| !len.iter().any(|w| l.reads(*w)));
@@ -1000,6 +1035,13 @@ fn candidates(
                     // by one, so the test's bound holds past it by one less.
                     let moved = |l: &Poly| !l.ts.is_empty() && !stays(l);
                     c.extend(guards(body).into_iter().map(|l| l.shift(1)).filter(moved));
+                    // What a call in the turn asks of a value the turn before
+                    // left, or one short of it, where the test makes up the
+                    // difference.
+                    let mut asks = Vec::new();
+                    asked(body, &mut asks);
+                    let asks = asks.into_iter().filter(moved);
+                    c.extend(asks.flat_map(|l| [l.clone(), l.shift(1)]));
                     // A fact an earlier loop left over what this loop never
                     // writes holds at every turn of it.
                     c.extend(known.iter().filter(|l| stays(l)).cloned());
@@ -1174,6 +1216,24 @@ fn tested(
     out
 }
 
+/// The linear goals the calls of a loop's turn `ss` state, outside its inner
+/// loops.
+fn asked(ss: &[Stmt], out: &mut Vec<Poly>) {
+    for s in ss {
+        match s {
+            Stmt::Check(ps, Raises::Where, _) => {
+                out.extend(ps.iter().filter(|p| p.linear()).cloned());
+            }
+            Stmt::Block(b) => asked(b, out),
+            Stmt::Ite(_, a, b) => {
+                asked(a, out);
+                asked(b, out);
+            }
+            _ => {}
+        }
+    }
+}
+
 /// The comparisons a turn of loop body `body` passes before its first way
 /// out, each where it holds.
 fn guards(body: &[Stmt]) -> Vec<Poly> {
@@ -1222,7 +1282,7 @@ fn changes(ss: &[Stmt]) -> Vec<usize> {
     for s in ss {
         match s {
             Stmt::Set(x, _) => out.push(*x),
-            Stmt::Push(a, _) | Stmt::Pop(a) => out.extend(model::len_at(*a)),
+            Stmt::Push(a, _) | Stmt::Pop(a) | Stmt::Forget(a) => out.extend(model::len_at(*a)),
             Stmt::Loop { body, .. } | Stmt::Block(body) => out.extend(changes(body)),
             Stmt::Ite(_, a, b) => {
                 out.extend(changes(a));
@@ -1234,12 +1294,56 @@ fn changes(ss: &[Stmt]) -> Vec<usize> {
     out
 }
 
-/// Appends each loop's live candidates to its invariant.
-fn annotate(ss: &mut [Stmt], cands: &[Vec<Poly>], n: &mut usize) {
+/// Each loop's candidate facts and quantifiers, in source order. A dropped
+/// one is empty.
+type Guesses<'a> = (&'a [Vec<Poly>], &'a [Vec<Quant>]);
+
+/// What the walk holds at each loop's head, in source order, of each element
+/// of an array the loop writes or states over what it writes: any other
+/// holds past the head with no invariant.
+fn element_heads(ss: &[Stmt], out: &mut Vec<Vec<Quant>>) {
+    fn stores(ss: &[Stmt], a: usize) -> bool {
+        ss.iter().any(|s| match s {
+            Stmt::Store(b, ..) => *b == a,
+            Stmt::Loop { body, .. } | Stmt::Block(body) => stores(body, a),
+            Stmt::Ite(_, x, y) => stores(x, a) || stores(y, a),
+            _ => false,
+        })
+    }
     for s in ss {
         match s {
-            Stmt::Loop { inv, body, .. } => {
-                inv.extend(cands[*n].iter().filter(|l| !l.ts.is_empty()).cloned());
+            Stmt::Loop { body, elems, .. } => {
+                let written = changes(body);
+                let moves = |q: &&Quant| {
+                    let reads = |p: &Poly| written.iter().any(|w| p.reads(*w));
+                    let stored = |c: &usize| match model::atomic(*c) {
+                        Atomic::Read { a, .. } => stores(body, a),
+                        Atomic::Local(_) => false,
+                    };
+                    reads(&q.hi) || q.body.iter().any(reads) || q.hi.ts.keys().flatten().any(stored)
+                };
+                out.push(elems.iter().filter(moves).cloned().collect());
+                element_heads(body, out);
+            }
+            Stmt::Ite(_, a, b) => {
+                element_heads(a, out);
+                element_heads(b, out);
+            }
+            Stmt::Block(b) => element_heads(b, out),
+            _ => {}
+        }
+    }
+}
+
+/// Appends each loop's live candidates to its invariant.
+fn annotate(ss: &mut [Stmt], cands: Guesses, n: &mut usize) {
+    for s in ss {
+        match s {
+            Stmt::Loop {
+                inv, quants, body, ..
+            } => {
+                quants.extend(cands.1[*n].iter().filter(|q| !q.body.is_empty()).cloned());
+                inv.extend(cands.0[*n].iter().filter(|l| !l.ts.is_empty()).cloned());
                 *n += 1;
                 annotate(body, cands, n);
             }
@@ -1254,14 +1358,17 @@ fn annotate(ss: &mut [Stmt], cands: &[Vec<Poly>], n: &mut usize) {
 }
 
 /// For each loop of the unannotated `ss`, the origin of each entry of its
-/// annotated invariant.
-fn tags_of(ss: &[Stmt], cands: &[Vec<Poly>]) -> Vec<Vec<Option<usize>>> {
+/// annotated invariant, its quantifiers past its facts: a candidate by its
+/// place in the loop's facts, then in its quantifiers.
+fn tags_of(ss: &[Stmt], cands: Guesses) -> Vec<Vec<Option<usize>>> {
     let mut own = Vec::new();
-    fn walk(ss: &[Stmt], own: &mut Vec<usize>) {
+    fn walk(ss: &[Stmt], own: &mut Vec<(usize, usize)>) {
         for s in ss {
             match s {
-                Stmt::Loop { inv, body, .. } => {
-                    own.push(inv.len());
+                Stmt::Loop {
+                    inv, quants, body, ..
+                } => {
+                    own.push((inv.len(), quants.len()));
                     walk(body, own);
                 }
                 Stmt::Ite(_, a, b) => {
@@ -1274,11 +1381,14 @@ fn tags_of(ss: &[Stmt], cands: &[Vec<Poly>]) -> Vec<Vec<Option<usize>>> {
         }
     }
     walk(ss, &mut own);
-    (own.iter().zip(cands))
-        .map(|(k, c)| {
-            let live = (c.iter().enumerate()).filter(|(_, l)| !l.ts.is_empty());
+    (own.iter().zip(cands.0).zip(cands.1))
+        .map(|(((k, m), c), q)| {
+            let facts = (c.iter().enumerate()).filter(|(_, l)| !l.ts.is_empty());
+            let every = (q.iter().enumerate()).filter(|(_, q)| !q.body.is_empty());
             std::iter::repeat_n(None, *k)
-                .chain(live.map(|(j, _)| Some(j)))
+                .chain(facts.map(|(j, _)| Some(j)))
+                .chain(std::iter::repeat_n(None, *m))
+                .chain(every.map(|(j, _)| Some(c.len() + j)))
                 .collect()
         })
         .collect()
@@ -1371,7 +1481,7 @@ fn run(ss: &[Stmt], env: &mut Vec<i128>, fuel: u64, skip: Option<Raises>) -> End
             Stmt::Store(..) | Stmt::Push(..) => End::Out,
             Stmt::Pop(_) => End::Next,
             // A sampled run reads no callee's value.
-            Stmt::Assume(..) => End::Out,
+            Stmt::Assume(..) | Stmt::Forget(_) => End::Out,
         };
         if end != End::Next {
             return end;
@@ -1402,7 +1512,7 @@ pub struct Refuted {
 pub fn refute(body: &Body, types: &Types) -> Option<Refuted> {
     let slots = Slots::of(body, types).ok()?;
     let ss = model::prog(body, &slots).ok()?;
-    let pre = precondition(body, &slots)?;
+    let pre = precondition(body, &slots, false)?;
     let (params, choices): (Vec<usize>, Vec<Vec<i64>>) = (body.params.iter())
         .flat_map(|p| slots.choices(p.index(), &body.names[p.index()].ty, &|y| values(y, &pre)))
         .unzip();

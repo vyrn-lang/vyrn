@@ -89,9 +89,9 @@ pub fn const_lane(idx: &Expr, lanes: i64) -> Option<u8> {
 pub fn type_key(ty: &Type) -> Option<std::borrow::Cow<'_, str>> {
     use std::borrow::Cow::Borrowed;
     match ty {
-        Type::Int => Some(Borrowed("Int64")),
         Type::Bool => Some(Borrowed("Bool")),
         Type::Named(n) | Type::App(Head::Decl(n), _) => Some(Borrowed(n)),
+        t if t.is_numeric() => built_in_key(t).map(Borrowed),
         Type::Enum(vs) => crate::sums::of_variants(vs).map(|s| s.name.into()),
         Type::App(Head::Intrinsic(k), _) if k.keys_impls() => Some(Borrowed(k.name())),
         _ => None,
@@ -111,7 +111,7 @@ pub fn owner_key(ty: &Type) -> Option<Cow<'static, str>> {
 }
 
 /// The key a type's home is found by ([`crate::prelude::TYPE_HOMES`]): its
-/// [`type_key`], or the name of a sized integer, a float, a vector or mask,
+/// [`type_key`], or the name of a vector or mask,
 /// `Logger`, `Stream`, `Array` or `Map`, which no impl keys on.
 pub fn home_key(ty: &Type) -> Option<std::borrow::Cow<'static, str>> {
     match built_in_key(ty) {
@@ -176,8 +176,18 @@ pub fn impl_method_name(protocol: &str, type_key: &str, method: &str) -> String 
     format!("{protocol}${type_key}${method}")
 }
 
-/// The type key of the `protocol` method `method` that `name` flattens, or
-/// `None` for any other name.
+/// [`impl_method_name`] of a member that also takes an operand keyed `by`
+/// ([`ImplBlock::selector`]), in one allocation.
+pub fn member_name(protocol: &str, type_key: &str, by: Option<&str>, method: &str) -> String {
+    match by {
+        Some(by) => format!("{protocol}${type_key}{}{by}${method}", crate::ast::BY),
+        None => impl_method_name(protocol, type_key, method),
+    }
+}
+
+/// The type key of the `protocol` method `method` that `name` flattens, with
+/// its operand's where the name holds one ([`ImplBlock::selector`]), or `None`
+/// for any other name.
 pub fn impl_method_key<'a>(name: &'a str, protocol: &str, method: &str) -> Option<&'a str> {
     let rest = name.strip_prefix(protocol)?.strip_prefix('$')?;
     rest.strip_suffix(method)?.strip_suffix('$')
@@ -215,13 +225,114 @@ impl Impls {
         self.of_key(key).find(|i| i.protocol == protocol)
     }
 
+    /// The type a `ty` is read as where the member `name` is called on it, of `via` where
+    /// a bound names the protocol: `ty` if an impl of its own has the member, or else its
+    /// base, which is what a bound accepts a refinement or an alias by.
+    /// [`Impls::answering`] picks among the impls of that type.
+    pub fn read_as<'t>(
+        &self,
+        ty: &'t Type,
+        decls: &'t dyn Decls,
+        name: &str,
+        via: Option<&str>,
+    ) -> Option<Cow<'t, Type>> {
+        let answers = |t: &Type| {
+            type_key(t).is_some_and(|k| {
+                self.of_key(&k).any(|i| {
+                    via.is_none_or(|p| i.protocol == p) && i.methods.iter().any(|m| m.name == name)
+                })
+            })
+        };
+        if answers(ty) {
+            return Some(Cow::Borrowed(ty));
+        }
+        Some(resolved(ty, decls)).filter(|base| answers(base))
+    }
+
     /// Returns the flattened name of `method` in `impl protocol for ty`, or
     /// `None` where `ty` has no such impl or the impl no such method.
     pub fn method(&self, protocol: &str, ty: &Type, method: &str) -> Option<String> {
-        let key = type_key(ty)?;
-        let imp = self.get(protocol, &key)?;
+        let imp = self.get(protocol, &type_key(ty)?)?;
         (imp.methods.iter().any(|m| m.name == method))
-            .then(|| impl_method_name(protocol, &key, method))
+            .then(|| imp.member(method))
+            .flatten()
+    }
+
+    /// The impls of `protocol` for the type keyed `key`: more than one where
+    /// their members take different operands ([`ImplBlock::selector`]).
+    pub fn all<'s>(&'s self, protocol: &'s str, key: &str) -> impl Iterator<Item = &'s ImplBlock> {
+        self.of_key(key).filter(move |i| i.protocol == protocol)
+    }
+
+    /// The impl of `protocol` whose `method` takes `recv` and `operand`, that
+    /// member, and its result at the two types ([`first_reading`]). It
+    /// allocates nothing for a type that declares no such impl, so a path may
+    /// ask it of every operator.
+    pub fn taking<'s>(
+        &'s self,
+        protocol: &'s str,
+        method: &str,
+        recv: &Type,
+        operand: &Type,
+        decls: &dyn Decls,
+    ) -> Option<(&'s ImplBlock, &'s Function, Type)> {
+        if !self.any_of(protocol) {
+            return None;
+        }
+        first_reading(recv, operand, decls, |recv, operand| {
+            self.all(protocol, &type_key(recv)?).find_map(|i| {
+                let f = i.methods.iter().find(|m| m.name == method)?;
+                let solved = i.takes(f, recv, operand)?;
+                Some((i, f, substitute(&f.ret, &solved)))
+            })
+        })
+    }
+
+    /// The one impl whose member `name` a call on `recv` runs, of `protocol`
+    /// where the call names one or a bound picks it. Several impls of one
+    /// protocol differ by the operand they take, so `operand` is asked only
+    /// then. `None` where none or more than one answers.
+    pub fn answering(
+        &self,
+        recv: &Type,
+        name: &str,
+        protocol: Option<&str>,
+        operand: impl FnOnce() -> Option<Type>,
+        decls: &dyn Decls,
+    ) -> Option<&ImplBlock> {
+        let key = type_key(recv)?;
+        let member = |i: &'_ ImplBlock| i.methods.iter().position(|m| m.name == name);
+        let mut held = (self.of_key(&key))
+            .filter(|i| protocol.is_none_or(|p| i.protocol == p) && member(i).is_some());
+        let (first, second) = (held.next()?, held.next());
+        let Some(second) = second else {
+            return Some(first);
+        };
+        let held: Vec<_> = [first, second].into_iter().chain(held).collect();
+        first_reading(recv, &operand()?, decls, |recv, operand| {
+            let mut takes = (held.iter().copied()).filter(|i| {
+                member(i).is_some_and(|m| i.takes(&i.methods[m], recv, operand).is_some())
+            });
+            match (takes.next(), takes.next()) {
+                (one, None) => one,
+                _ => None,
+            }
+        })
+    }
+
+    /// The type each impl of `protocol` for `recv` takes as the operand of
+    /// `method`.
+    pub fn operands(&self, protocol: &str, method: &str, recv: &Type) -> Vec<Type> {
+        let key = (self.any_of(protocol)).then(|| type_key(recv)).flatten();
+        let impls = key
+            .into_iter()
+            .flat_map(|k| self.of_key(&k).collect::<Vec<_>>());
+        (impls.filter(|i| i.protocol == protocol))
+            .filter_map(|i| {
+                let f = i.methods.iter().find(|m| m.name == method)?;
+                Some(under_head(i, recv, &f.operands().first()?.ty))
+            })
+            .collect()
     }
 
     /// Whether `ty`'s `impl protocol` member `method` only returns its one
@@ -283,8 +394,7 @@ impl Impls {
                 .into(),
             _ => return None,
         };
-        let imp = self.statics(&key, name).next()?;
-        Some(impl_method_name(&imp.protocol, &key, name))
+        self.statics(&key, name).next()?.member(name)
     }
 
     /// The impls of the type keyed `key` with a static member `name`, one
@@ -295,16 +405,17 @@ impl Impls {
     }
 
     /// Whether `x.name(..)` on a `ty` may dispatch to a protocol member rather
-    /// than to a function of that name: an impl of `ty` has the method, or `ty`
-    /// is a type or constructor parameter, whose bound answers, or an error.
-    pub fn answers_dot(&self, ty: &Type, name: &str) -> bool {
+    /// than to a function of that name: an impl of `ty` has the method, the
+    /// language gives it to `ty` or to its base, or `ty` is a type or
+    /// constructor parameter, whose bound answers, or an error.
+    pub fn answers_dot(&self, ty: &Type, name: &str, decls: &dyn Decls) -> bool {
         matches!(
             ty,
             Type::Param(_) | Type::App(Head::Param(_), _) | Type::Err
         ) || type_key(ty).is_some_and(|k| {
             self.of_key(&k)
                 .any(|i| i.methods.iter().any(|m| m.name == name))
-        })
+        }) || crate::prelude::gives(&resolved(ty, decls), name)
     }
 
     pub fn place(&self, ty: &Type, name: &str) -> Option<(&ImplBlock, &Function)> {
@@ -446,6 +557,61 @@ pub fn iterate_impl<'a>(
     ))
 }
 
+/// The first answer of `f` to a receiver and an operand as written, else with
+/// either read as its base: a value of a refinement type counts as one of its
+/// base, as it does at a parameter.
+fn first_reading<T>(
+    recv: &Type,
+    operand: &Type,
+    decls: &dyn Decls,
+    f: impl Fn(&Type, &Type) -> Option<T>,
+) -> Option<T> {
+    f(recv, operand).or_else(|| {
+        let (r, o) = (resolved(recv, decls), resolved(operand, decls));
+        (f(recv, &o))
+            .or_else(|| f(&r, operand))
+            .or_else(|| f(&r, &o))
+    })
+}
+
+/// What `imp` fixes each associated type of its protocol `p` to: the type it
+/// binds, else the type the first position of its members naming one holds,
+/// else the protocol's default.
+pub fn assoc_of(p: &crate::ast::ProtocolDecl, imp: &ImplBlock) -> HashMap<String, Bound> {
+    let declared = |n: &String| p.assoc.iter().any(|(a, _)| a == n);
+    let mut fixed: HashMap<String, Bound> = (imp.assoc.iter())
+        .filter(|(a, _)| declared(a))
+        .map(|(a, t)| (a.clone(), Bound::Type(t.clone())))
+        .collect();
+    for sig in &p.methods {
+        if fixed.len() == p.assoc.len() {
+            break;
+        }
+        let own = match sig.result_cap {
+            Some(_) => &imp.places,
+            None => &imp.methods,
+        };
+        let Some(f) = own.iter().find(|m| m.name == sig.name) else {
+            continue;
+        };
+        let got = match f.params.first() {
+            Some(q) if q.name == "self" => f.operands(),
+            _ => &f.params[..],
+        };
+        let positions = std::iter::zip(&sig.params, got.iter().map(|q| &q.ty));
+        for (w, g) in positions.chain([(&sig.ret, &f.ret)]) {
+            solve_param(w, g, &mut fixed);
+        }
+        fixed.retain(|n, _| declared(n));
+    }
+    for (a, d) in &p.assoc {
+        if let (Some(d), false) = (d, fixed.contains_key(a)) {
+            fixed.insert(a.clone(), Bound::Type(with_self(d.clone(), &imp.ty)));
+        }
+    }
+    fixed
+}
+
 /// Returns `ty`, a member type of `imp`, under the type arguments of the
 /// receiver `recv`: `impl<T> .. for Slots<T>` against `Slots<Person>` makes
 /// `T` `Person`. A parameter the receiver does not bind stays a parameter.
@@ -471,6 +637,35 @@ pub fn predicate_bounds(pred: &Expr) -> (Option<i64>, Option<i64>) {
         };
     }
     (None, None)
+}
+
+/// The values a `where` predicate over `base` allows, where it is `value == L`, or an `||`
+/// of such comparisons: the finite set a literal type or a union of them holds.
+pub fn predicate_literals(pred: &Expr, base: &Type) -> Option<Vec<Literal>> {
+    let Expr::Binary { op, lhs, rhs, .. } = pred else {
+        return None;
+    };
+    match op {
+        BinOp::Or => {
+            let mut ls = predicate_literals(lhs, base)?;
+            for l in predicate_literals(rhs, base)? {
+                if !ls.contains(&l) {
+                    ls.push(l);
+                }
+            }
+            Some(ls)
+        }
+        BinOp::Eq if is_value(lhs) => Some(vec![Literal::of(rhs, base)?]),
+        BinOp::Eq if is_value(rhs) => Some(vec![Literal::of(lhs, base)?]),
+        _ => None,
+    }
+}
+
+fn literal_json(l: &Literal) -> String {
+    match l {
+        Literal::Str(s) => format!("\"{}\"", json_escape(s)),
+        Literal::Int(_) | Literal::Bool(_) => l.to_string(),
+    }
 }
 
 /// The comparison `lhs OP rhs` read as `v OP' n`, where `is_v` picks the
@@ -703,8 +898,8 @@ struct SchemaCx<'a> {
 
 /// The JSON Schema object for a type. A named type renders as a `$ref` into
 /// [`SchemaCx::defs`], except a synthetic refinement helper (`User.age`) and
-/// a union `ctor::name_unions` declared, which stay inline. [`crate::codec::wire`] decides the shape; this only
-/// spells it.
+/// a union or a literal `ctor::name_unions` declared, which stay inline.
+/// [`crate::codec::wire`] decides the shape; this only spells it.
 fn type_schema(ty: &Type, cx: &mut SchemaCx) -> String {
     match ty {
         // A `String` is the wire's string, whatever its bytes' declaration says.
@@ -713,7 +908,7 @@ fn type_schema(ty: &Type, cx: &mut SchemaCx) -> String {
                 return "{\"$ref\":\"#\"}".to_string();
             }
             let types = cx.types;
-            let unnamed = |d: &TypeDecl| d.line == 0 && !d.members.is_empty();
+            let unnamed = |d: &TypeDecl| d.line == 0 && d.predicate.is_some();
             if is_synthetic(n) || types.decl(n).is_some_and(unnamed) {
                 return match types.decl(n) {
                     Some(d) => named_schema(d, cx),
@@ -852,6 +1047,15 @@ fn intn_schema(bits: u8, signed: bool, extra: &[(String, String)]) -> String {
 /// The schema for a named declaration: a validated scalar carries its `where`
 /// constraints; anything else defers to its base.
 fn named_schema(decl: &TypeDecl, cx: &mut SchemaCx) -> String {
+    if let Some(ls) = (decl.predicate.as_ref())
+        .and_then(|p| predicate_literals(p, &resolve(&decl.base, cx.types)))
+    {
+        let ls: Vec<String> = ls.iter().map(literal_json).collect();
+        return match &ls[..] {
+            [l] => format!("{{\"const\":{l}}}"),
+            ls => format!("{{\"enum\":[{}]}}", ls.join(",")),
+        };
+    }
     if !decl.members.is_empty() {
         let ms: Vec<String> = decl.members.iter().map(|m| type_schema(m, cx)).collect();
         return format!("{{\"anyOf\":[{}]}}", ms.join(","));
@@ -1676,6 +1880,13 @@ impl Decls for HashMap<String, TypeDecl> {
     }
 }
 
+/// A program's declarations, read in order, for a caller that asks seldom.
+impl Decls for Vec<TypeDecl> {
+    fn decl(&self, name: &str) -> Option<&TypeDecl> {
+        self.iter().find(|d| d.name == name)
+    }
+}
+
 impl<T: Decls + ?Sized> Decls for &T {
     fn decl(&self, name: &str) -> Option<&TypeDecl> {
         (**self).decl(name)
@@ -1876,7 +2087,11 @@ pub fn canonical_union(ms: &[Type], types: &dyn Decls) -> Result<Type, UnionFaul
             _ => None,
         };
         let base = resolve(&m, types);
-        if !base.is_scalar() || rule.is_some_and(|d| !d.type_params.is_empty()) {
+        // A literal still here is one no type holds.
+        if matches!(m, Type::Literal(_))
+            || !base.is_scalar()
+            || rule.is_some_and(|d| !d.type_params.is_empty())
+        {
             return Err(UnionFault::Member(m));
         }
         match &first {
@@ -2104,12 +2319,29 @@ pub fn coercible(from: &Type, to: &Type, types: &dyn Decls) -> bool {
 /// spellings (an alias, a validated scalar, transformer sugar) register and
 /// dispatch as one synthesized enum. It decides which constructions a dispatcher
 /// covers; a second grouping would leave a dispatcher missing a variant.
+///
+/// A type that refers to itself is written out once, and its name stands where it
+/// comes again.
 pub fn normalize_fn_sig(t: &Type, types: &HashMap<String, TypeDecl>) -> Type {
-    let norm = |x: &Type| normalize_fn_sig(x, types);
-    match resolve(t, types) {
-        Type::Fn(ps, r) => Type::Fn(ps.iter().map(norm).collect(), Box::new(norm(&r))),
-        ref arr_ty if let Some(i) = arr_ty.array_of() => Type::array(norm(&i)),
-        ref map_ty if let Some((k, v)) = map_ty.map_of() => Type::map(norm(&k), norm(&v)),
+    normalize_in(t, types, None)
+}
+
+/// The declared types [`normalize_in`] is inside, as they resolve, innermost first.
+struct Inside<'a>(&'a Type, Option<&'a Inside<'a>>);
+
+fn normalize_in(t: &Type, types: &HashMap<String, TypeDecl>, inside: Option<&Inside<'_>>) -> Type {
+    let resolved = resolve(t, types);
+    let here = Inside(&resolved, inside);
+    let named = matches!(t, Type::Named(_) | Type::App(Head::Decl(_), _));
+    if named && std::iter::successors(inside, |i| i.1).any(|i| *i.0 == resolved) {
+        return t.clone();
+    }
+    let inside = if named { Some(&here) } else { inside };
+    let norm = |x: &Type| normalize_in(x, types, inside);
+    match &resolved {
+        Type::Fn(ps, r) => Type::Fn(ps.iter().map(norm).collect(), Box::new(norm(r))),
+        arr_ty if let Some(i) = arr_ty.array_of() => Type::array(norm(i)),
+        map_ty if let Some((k, v)) = map_ty.map_of() => Type::map(norm(k), norm(v)),
         // Every sum, `Option` and `Result` included. Payloads normalize too, or
         // a sum registers under a spelling the dispatcher does not look up.
         Type::Enum(vs) => Type::Enum(
@@ -2130,7 +2362,7 @@ pub fn normalize_fn_sig(t: &Type, types: &HashMap<String, TypeDecl>) -> Type {
         ),
         t => match t.as_inline() {
             Some((Intrinsic::ArrayN, i, n)) => Type::inline(Intrinsic::ArrayN, norm(i), n),
-            _ => t,
+            _ => t.clone(),
         },
     }
 }
@@ -2271,6 +2503,7 @@ fn resolve_d<'a>(ty: &'a Type, types: &'a dyn Decls, depth: usize) -> Cow<'a, Ty
             Some(d) => resolve_d(&d.base, types, depth + 1),
             None => Owned(Type::Unit),
         },
+        Type::Literal(l) => Owned(l.ty()),
         // A union's members share one base.
         Type::Union(ms) => match ms.first() {
             Some(m) => resolve_d(m, types, depth + 1),
@@ -3002,6 +3235,7 @@ pub fn solve_param(pty: &Type, aty: &Type, subst: &mut HashMap<String, Bound>) {
         | Type::Bool
         | Type::Unit
         | Type::Named(_)
+        | Type::Literal(_)
         | Type::Union(_)
         | Type::Logger
         | Type::Never

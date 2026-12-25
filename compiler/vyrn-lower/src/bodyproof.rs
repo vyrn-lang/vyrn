@@ -198,6 +198,7 @@ struct Names {
     truth: ExprId,
     refl: ExprId,
     less: ExprId,
+    same: ExprId,
     add: ExprId,
     sub: ExprId,
     mul: ExprId,
@@ -275,6 +276,9 @@ struct Walk<'a> {
     typing: HashSet<ExprId>,
     /// The candidates among them, each by its loop.
     lost: std::collections::BTreeSet<(usize, usize)>,
+    /// Whether the goal is a guessed bound of each element of an array. Most
+    /// are wrong, and one that holds is linear: no product of facts shows it.
+    guess: bool,
     /// How many facts its searches have read.
     work: usize,
     /// The splits left to the leaf's search.
@@ -666,21 +670,13 @@ impl<'a> Walk<'a> {
     }
 
     fn same(&mut self, a: &Val, b: &Val) -> Val {
-        let same = self.apps(self.n.eq, &[self.n.int, a.e, b.e]);
-        let dec = self
-            .lg
-            .app(&format!("{}.decEq", vyrn_logic::INT[0]), 0, &[a.e, b.e]);
-        let p = self.lg.app("Decidable.decide", 0, &[same, dec]);
+        let p = self.apps(self.n.same, &[a.e, b.e]);
         self.flag(p, Cond::Same(a.clone(), b.clone()))
     }
 
     fn not(&mut self, a: &Val) -> Val {
         let truth = self.model("truth", &[a.e]);
-        let is = self.apps(self.n.eq, &[self.n.bool_ty, truth, self.n.yes]);
-        let dec = self.lg.app("Bool.decEq", 0, &[truth, self.n.yes]);
-        let not = self.lg.app("Not", 0, &[is]);
-        let dec = self.lg.app("instDecidableNot", 0, &[is, dec]);
-        let p = self.lg.app("Decidable.decide", 0, &[not, dec]);
+        let p = self.lg.app(vyrn_prove::FLIP, 0, &[truth]);
         self.flag(p, Cond::Not(a.clone()))
     }
 
@@ -1515,12 +1511,22 @@ impl<'a> Walk<'a> {
             }
             ps.push(self.shows_poly(p, s, &[])?);
         }
-        self.ob = Ob::Inv {
-            n,
-            entry,
-            cand: None,
-        };
-        let rest = self.shows(&[], qs, s, None)?;
+        for (i, q) in qs.iter().enumerate() {
+            let cand = tags[n].get(ls.len() + i).copied().flatten();
+            self.ob = Ob::Inv { n, entry, cand };
+            let p = self.quant(q, s, None)?;
+            let shown = match cand.is_some_and(|j| self.lost.contains(&(n, j))) {
+                true => self.n.refl,
+                false => {
+                    self.guess = cand.is_some();
+                    let shown = self.shows_quant(q, s, &[]);
+                    self.guess = false;
+                    shown?
+                }
+            };
+            ps.push((p, shown));
+        }
+        let rest = (self.n.truth, self.n.refl);
         Some((ps.into_iter().rev()).fold(rest, |r, p| {
             (self.both(p.0, r.0), self.pair(p.0, r.0, p.1, r.1))
         }))
@@ -2358,6 +2364,11 @@ impl<'a> Walk<'a> {
         if splits == 0 {
             return None;
         }
+        // Which write an element the goal reads comes from is a case of its
+        // own, and settling one ends: it counts for no split.
+        if let Some((x, y)) = self.unsettled(a, b) {
+            return self.split(&x, &y, goal, |w| w.search(a, b, splits));
+        }
         for (x, y) in open {
             let p = self.split(&x, &y, goal, |w| w.search(a, b, splits - 1));
             if p.is_some() {
@@ -2367,9 +2378,40 @@ impl<'a> Walk<'a> {
         None
     }
 
+    /// The order that settles which of the stores into its array wrote an
+    /// element `a` or `b` reads, the last one first; `None` where the facts
+    /// settle each, or no array has two.
+    fn unsettled(&mut self, a: &Val, b: &Val) -> Option<(Val, Val)> {
+        let atoms: Vec<usize> = (a.poly.ts.keys().chain(b.poly.ts.keys()).flatten())
+            .copied()
+            .collect();
+        for i in atoms {
+            let What::At(mut of, at) = self.atoms[i].1.clone() else {
+                continue;
+            };
+            // One store is a split like any other.
+            match &self.seqs[of].1 {
+                Write::Put(old, ..) if matches!(self.seqs[*old].1, Write::Put(..)) => {}
+                _ => continue,
+            }
+            while let Write::Put(old, j, _) = self.seqs[of].1.clone() {
+                let (after, past) = (self.next(&at), self.next(&j));
+                if self.plain(&after, &j).is_none() && self.plain(&past, &at).is_none() {
+                    match (self.plain(&j, &at), self.plain(&at, &j)) {
+                        (None, _) => return Some((j, at)),
+                        (_, None) => return Some((at, j)),
+                        _ => break,
+                    }
+                }
+                of = old;
+            }
+        }
+        None
+    }
+
     /// `a <= b` from the facts and the products of two of them.
     fn products(&mut self, a: &Val, b: &Val) -> Res<ExprId> {
-        if (self.reach)(self.ob) < Reach::Bounds {
+        if self.guess || (self.reach)(self.ob) < Reach::Bounds {
             return None;
         }
         let goal = b.poly.plus(&a.poly, -1);
@@ -3220,6 +3262,11 @@ impl Lower<'_> {
                 self.arrays.insert(*a);
                 out.push(Do::DropLast(*a));
             }
+            Stmt::Forget(a) => {
+                self.arrays.insert(*a);
+                out.push(Do::Forget(Vec::new(), vec![*a]));
+                out.push(self.typed(&[], &[*a]));
+            }
             Stmt::Trap => out.push(Do::Check(vec![Poly::constant(-1)], Ob::Never, None)),
             Stmt::Assume(ls, qs) => {
                 self.claim(ls, qs, &[]);
@@ -3390,26 +3437,22 @@ fn walk<T>(c: &Claim, f: impl FnOnce(&mut Walk, &[Do]) -> T) -> Option<T> {
     }))
 }
 
-/// `Int`'s operation of the protocol of `role`, std/arith's.
-fn on_int(lg: &mut Logic, role: Role) -> ExprId {
+/// `Int`'s operation of the protocol of `role`, which `module` gives it.
+fn on_int(lg: &mut Logic, module: &str, role: Role) -> ExprId {
     let (_, int) = (vyrn_logic::INT[0].rsplit_once('.')).expect("a path in a module");
     let member = impl_method_name(role.name(), int, role.member(0));
-    lg.k(&format!("std.arith.{member}"), 0)
+    lg.k(&format!("{module}.{member}"), 0)
 }
 
 impl<'a> Walk<'a> {
     fn new(lg: &'a mut Logic, c: &Claim<'a>, slots: &'a [usize], arrays: &'a [usize]) -> Walk<'a> {
-        let one = {
-            let st = lg.store();
-            let zero = st.zero();
-            st.succ(zero)
-        };
         let int = lg.k(vyrn_logic::INT[0], 0);
         let (yes, no) = (lg.bool(true), lg.bool(false));
-        let bool_ty = lg.k("Bool", 0);
+        let bool_ty = lg.k(vyrn_logic::BOOL, 0);
         let st = lg.store();
         let eq = st.name(vyrn_logic::EQ);
-        let eq = st.cnst(eq, &[one]);
+        let zero = st.zero();
+        let eq = st.cnst(eq, &[zero]);
         let truth = st.apps(eq, &[bool_ty, yes, yes]);
         let n = Names {
             int,
@@ -3418,15 +3461,16 @@ impl<'a> Walk<'a> {
             yes,
             no,
             eq,
-            and: lg.k("And", 0),
-            and_name: lg.store().name("And"),
-            and_intro: lg.k("And.intro", 0),
+            and: lg.k(vyrn_logic::AND, 0),
+            and_name: lg.store().name(vyrn_logic::AND),
+            and_intro: lg.k(vyrn_logic::AND_INTRO, 0),
             truth,
             refl: lg.refl_true(),
-            less: on_int(lg, Role::Ord),
-            add: on_int(lg, Role::Add),
-            sub: on_int(lg, Role::Sub),
-            mul: on_int(lg, Role::Mul),
+            less: on_int(lg, vyrn_logic::ARITH, Role::Ord),
+            same: on_int(lg, vyrn_logic::LAWFUL, Role::Eq),
+            add: on_int(lg, vyrn_logic::ARITH, Role::Add),
+            sub: on_int(lg, vyrn_logic::ARITH, Role::Sub),
+            mul: on_int(lg, vyrn_logic::ARITH, Role::Mul),
             at: lg.k(&format!("{MODEL}.at"), 0),
             count: lg.k(&format!("{MODEL}.count"), 0),
             flag: lg.k(&format!("{MODEL}.flag"), 0),
@@ -3447,6 +3491,7 @@ impl<'a> Walk<'a> {
             tags: c.tags,
             reach: c.reach,
             lost: Default::default(),
+            guess: false,
             work: 0,
             slots,
             arrays,
@@ -3534,5 +3579,46 @@ impl<'a> Walk<'a> {
             self.bind(true, &binds, ends),
             self.bind(false, &binds, proof),
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `let x = 7`, `return x`, which ends with no more than 8: the kernel
+    /// takes the proof for that statement alone. With 9 for the 7 in the
+    /// statement, in the proof or in both, it refuses.
+    #[test]
+    fn a_tampered_proof_of_a_body_is_refused() {
+        let ss = [Stmt::Set(0, Ex::Lit(7)), Stmt::Ret(Ex::Var(0))];
+        let post = [Quant::plain(vec![Poly::var(1, -1).shift(8)], Vec::new())];
+        let claim = Claim {
+            ss: &ss,
+            pre: &[],
+            post: &post,
+            r: 1,
+            typing: &Typing::default(),
+            tags: &[],
+            reach: &|_| Reach::Linear,
+            say: &|_| None,
+        };
+        let checks = walk(&claim, |w, ds| {
+            let (ty, proof) = w.whole(ds).expect("a proof");
+            let mut nine = |e: ExprId| {
+                let st = w.lg.store();
+                st.replace(e, &mut |st, x, _| match st.node(x) {
+                    Expr::Nat(i) if *st.nat_value(i) == 7u32.into() => {
+                        Some(st.nat_lit(9u32.into()))
+                    }
+                    _ => None,
+                })
+            };
+            let (ty9, proof9) = (nine(ty), nine(proof));
+            assert!(ty9 != ty && proof9 != proof);
+            [(ty, proof), (ty9, proof), (ty, proof9), (ty9, proof9)]
+                .map(|(ty, proof)| w.lg.check(ty, proof).is_ok())
+        });
+        assert_eq!(checks, Some([true, false, false, false]));
     }
 }

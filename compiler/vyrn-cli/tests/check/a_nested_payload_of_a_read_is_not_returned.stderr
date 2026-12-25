@@ -1,0 +1,9 @@
+a_nested_payload_of_a_read_is_not_returned.vyrn:3:0: `t` may not be returned: it is a second name for the `read` parameter `s`, and a return is owned
+  fix: declare the parameter `s: consume ..` if this function should own it
+  fix: `t.copy()` if both sides need a value
+a_nested_payload_of_a_read_is_not_returned.vyrn:6:46: `t` may not be returned: it is a second name for the `read` parameter `s`, and a return is owned
+  fix: declare the parameter `s: consume ..` if this function should own it
+  fix: `t.copy()` if both sides need a value
+a_nested_payload_of_a_read_is_not_returned.vyrn:9:30: `t` may not be returned: it is a second name for the `read` parameter `s`, and a return is owned
+  fix: declare the parameter `s: consume ..` if this function should own it
+  fix: `t.copy()` if both sides need a value

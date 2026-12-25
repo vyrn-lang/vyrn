@@ -192,26 +192,6 @@ fn a_check_in_one_process_prints_what_a_fresh_process_prints() {
     assert_eq!(runs[2], runs[0]);
 }
 
-/// The options and resolver `vyrn` loads `root` with: the std root and the
-/// nearest manifest's keys.
-fn cli_load(root: &str) -> vyrn_frontend::loader::LoadOptions {
-    let mut opts = vyrn_frontend::loader::LoadOptions {
-        std_root: Some(
-            check_dir()
-                .join("../../../../std")
-                .to_string_lossy()
-                .replace('\\', "/"),
-        ),
-        expansions: vyrn_frontend::project::Expansions::shared(),
-        ..Default::default()
-    };
-    let dir = Path::new(root).parent().expect("a file has a directory");
-    if let Some(m) = vyrn_frontend::manifest::find(dir).expect("the manifest parses") {
-        m.load_options(&mut opts);
-    }
-    opts
-}
-
 /// A file's absolute path, slash-separated, as `vyrn` keys a root.
 fn root_of(path: &Path) -> String {
     let p = path.canonicalize().expect("the program exists");

@@ -1,0 +1,1 @@
+literal_types_over_two_bases_are_refused.vyrn:1:0: a union's members share one base, but `"GET"` is over `String` and `404` over `Int64`

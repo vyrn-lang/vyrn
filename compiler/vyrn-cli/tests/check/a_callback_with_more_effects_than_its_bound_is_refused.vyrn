@@ -1,0 +1,35 @@
+import { print } from "std/io"
+
+let mut calls: Int64 = 0
+
+fn twice(f: fn(Int64) -> Int64 effects alloc + trap, x: Int64) -> Int64 {
+    return f(f(x))
+}
+
+fn loose(f: fn(Int64) -> Int64, x: Int64) -> Int64 {
+    return twice(f, x)
+}
+
+fn wide(f: fn(Int64) -> Int64 effects writeOutput, x: Int64) -> Int64 {
+    return twice(f, x)
+}
+
+fn once(f: fn(Int64) -> Int64 effects pure) -> Int64 {
+    return f(1)
+}
+
+fn say(x: Int64) -> Int64 {
+    print("x")
+    return x
+}
+
+fn count(x: Int64) -> Int64 {
+    calls = calls + x
+    return calls
+}
+
+fn main() -> Int64 {
+    let kept: fn(Int64) -> Int64 = x -> say(x)
+    let a = twice(say, 1) + twice(x -> count(x), 1) + twice(kept, 1)
+    return a + once(x -> 7 / x) + loose(x -> x + 1, 2) + wide(say, 1)
+}

@@ -1,0 +1,14 @@
+import { print } from "std/io"
+import { Attr, attr } from "std/html"
+type Item = { name: String }
+fn items() -> Array<Item> { return [Item { name: "a" }, Item { name: "bc" }] }
+fn shown(a: Attr) -> String {
+    if let Key(k) = a { return k.copy() }
+    return "other"
+}
+fn main() -> Int64 {
+    print(items().map(i -> i.name.byteLength)[1])
+    print(shown(Key("k")))
+    print(shown(attr("a", "b")))
+    return 0
+}

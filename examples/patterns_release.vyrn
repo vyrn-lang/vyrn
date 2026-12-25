@@ -1,0 +1,85 @@
+// Nested patterns free every payload they do not bind: the parts of each pair a
+// `match` takes, and the boxes around them. The leak check runs over it.
+import { print } from "std/io"
+
+type S = enum { M(String), N(Option<String>), Z }
+type W = enum { Two(S, S), One(S), Zero }
+
+fn made(i: Int64) -> S {
+    if i == 0 { return M("m\{i}") }
+    if i == 1 { return N(Some("n\{i}")) }
+    if i == 2 { return N(None) }
+    return Z
+}
+
+fn owned(w: consume W) -> String {
+    return match consume w {
+        Two(M(_), N(_)) => "mn",
+        Two(M(x), M(_) | Z) => x,
+        Two(N(_) | Z, N(Some(y))) => y,
+        Two(N(_) | Z, N(None) | M(_) | Z) => "two",
+        One(M(x)) => x,
+        One(N(_) | Z) => "one",
+        Zero => "zero",
+    }
+}
+
+fn asked(w: consume W, ask: Bool) -> String {
+    let r = if ask {
+        match w {
+            Two(M(_), N(_)) | One(N(_)) => "p",
+            Two(N(_) | Z, rest) => shown(rest),
+            Two(M(_), M(_) | Z) => "q",
+            One(M(_) | Z) => "r",
+            Zero => "zero",
+        }
+    } else { "skip" }
+    return r
+}
+
+fn shown(s: S) -> String {
+    return match s { M(t) => "m:\{t}", N(Some(t)) => "n:\{t}", N(None) => "none", Z => "z" }
+}
+
+fn keep(s: consume S) -> S { return s }
+
+fn part(w: consume W) -> S {
+    return match consume w {
+        Two(M(_), rest) => rest,
+        Two(N(_) | Z, rest) => rest,
+        One(rest) => keep(rest),
+        Zero => Z,
+    }
+}
+
+fn both(w: consume W) -> String {
+    let Two(M(x), N(Some(y))) = w else { return "else" }
+    return x + y
+}
+
+fn one(w: consume W) -> String {
+    if let One(M(x)) = w { return x } else { return "no" }
+}
+
+fn lent(w: read W) -> String {
+    return match w { Two(M(x), N(Some(y))) => x + y, One(M(x)) => x.copy(), Two(M(_), N(None) | M(_) | Z) | Two(N(_) | Z, _) | One(N(_) | Z) | Zero => "read" }
+}
+
+fn all(w: W) {
+    print(owned(w.copy()))
+    print(asked(w.copy(), true))
+    print(asked(w.copy(), false))
+    print(shown(part(w.copy())))
+    print(both(w.copy()))
+    print(one(w.copy()))
+    print(lent(w))
+}
+
+fn main() -> Int64 {
+    for i in [0, 1, 2, 3] {
+        for j in [0, 1, 2, 3] { all(Two(made(i), made(j))) }
+        all(One(made(i)))
+    }
+    all(Zero)
+    return 0
+}

@@ -18,7 +18,6 @@ theorem dropped<T: Sum>(a: T, b: T) where a + b == a {
 type Flag = enum { Up, Down }
 
 impl Add for Flag {
-    type Other = Flag
     fn add(self, other: Flag) -> Flag {
         return self
     }
@@ -31,7 +30,6 @@ theorem flags(a: Flag, b: Flag) where a + b == b + a {
 type Left = { x: Nat }
 
 impl Add for Left {
-    type Other = Left
     fn add(self, other: Left) -> Left {
         return self
     }

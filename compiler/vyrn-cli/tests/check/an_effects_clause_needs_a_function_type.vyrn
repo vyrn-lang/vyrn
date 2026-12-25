@@ -1,0 +1,2 @@
+fn f(x: Int64 effects trap) -> Int64 { return x }
+fn main() -> Int64 { return f(1) }

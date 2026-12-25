@@ -1,3 +1,6 @@
+// One level, as `vyrn fmt` writes it.
+export const INDENT = "    ";
+
 function lineBounds(t, at) {
   const s0 = t.value.lastIndexOf("\n", at - 1) + 1;
   let e0 = t.value.indexOf("\n", at);
@@ -15,7 +18,7 @@ export function editorKeys(t, e, indentsOnTab) {
   const ctrl = e.ctrlKey || e.metaKey;
   if (e.key === "Tab" && indentsOnTab) {
     e.preventDefault();
-    t.setRangeText("  ", t.selectionStart, t.selectionEnd, "end");
+    t.setRangeText(INDENT, t.selectionStart, t.selectionEnd, "end");
     t.dispatchEvent(new Event("input", { bubbles: true }));
     return;
   }
@@ -27,9 +30,9 @@ export function editorKeys(t, e, indentsOnTab) {
     const indent = (line.match(/^ */) || [""])[0];
     const opened = /\{\s*$/.test(line);
     const closingNext = t.value.slice(t.selectionEnd).startsWith("}");
-    let insert = "\n" + indent + (opened ? "  " : "");
+    let insert = "\n" + indent + (opened ? INDENT : "");
     if (opened && closingNext) insert += "\n" + indent;
-    const caret = at + 1 + indent.length + (opened ? 2 : 0);
+    const caret = at + 1 + indent.length + (opened ? INDENT.length : 0);
     t.setRangeText(insert, at, t.selectionEnd, "end");
     t.selectionStart = t.selectionEnd = caret;
     t.dispatchEvent(new Event("input", { bubbles: true }));

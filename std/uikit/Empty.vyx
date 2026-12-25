@@ -1,0 +1,26 @@
+<script>
+import { vyxCss } from theme("./ui.json")
+import { theme } from "std/theme"
+
+props {
+    title: String,
+    body: String = "",
+}
+</script>
+<template>
+<div class="empty"><p class="title">{{ title }}</p><p v-if='body != ""' class="text">{{ body }}</p><slot/></div>
+</template>
+<style>
+.empty {
+    display: grid;
+    justify-items: center;
+    gap: 0.5rem;
+    padding: 2rem 1rem;
+    border: 1px dashed var(--ui-line);
+    border-radius: var(--ui-radius);
+    color: var(--ui-text);
+    text-align: center;
+}
+.title { margin: 0; font-weight: 600; }
+.text { margin: 0; color: var(--ui-muted); }
+</style>
