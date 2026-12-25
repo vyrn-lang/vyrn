@@ -6161,7 +6161,7 @@ impl<'a> Checker<'a> {
                     return Err(cerr!(line, PatternLiteral, l = ls[0].to_string(), sty))
                 }
                 // Whether `_` may stand here is the core's rule too.
-                Pattern::Wild(_) | Pattern::Other => return Ok(Vec::new()),
+                Pattern::Wild(_) | Pattern::Other => return Ok((Vec::new(), &[][..])),
             };
             let Some(ev) = evs.iter().find(|v| v.name == vname) else {
                 return Err(self.not_a_variant(&vname, sty, evs, line, at));
@@ -6175,7 +6175,7 @@ impl<'a> Checker<'a> {
                     got = bind.len()
                 ));
             }
-            Ok(bind.into_iter().zip(ev.payload.iter().cloned()).collect())
+            Ok((bind, &ev.payload[..]))
         };
         self.check_arms(arms, line, scope, expected, fn_ret, stmt_pos, &of)
     }
@@ -6188,7 +6188,7 @@ impl<'a> Checker<'a> {
         sty: &Type,
         base: &Type,
         line: usize,
-    ) -> Result<Vec<(Binder, Type)>, Diagnostic> {
+    ) -> Result<(Vec<Binder>, &'static [Type]), Diagnostic> {
         let decl = match sty {
             Type::Named(n) => self.decl(n),
             _ => None,
@@ -6205,18 +6205,19 @@ impl<'a> Checker<'a> {
                     let d = cerr!(at, PatternLiteral, l = l.to_string(), sty);
                     Err(d.at(col, col))
                 }
-                None => Ok(Vec::new()),
+                None => Ok((Vec::new(), &[])),
             },
             Pattern::Variant(v, _, at) => Err(self.not_a_variant(v, sty, &[], line, at.start())),
             Pattern::Success(_) | Pattern::Failure(_) => Err(cerr!(line, DefaultOperand, sty)),
-            Pattern::Wild(_) | Pattern::Other => Ok(Vec::new()),
+            Pattern::Wild(_) | Pattern::Other => Ok((Vec::new(), &[])),
         }
     }
 
     /// Checks the arms of a `match` and joins their types. `of` checks an
-    /// arm's pattern and answers its binders, each with its type.
+    /// arm's pattern and answers its binders and, in the same order,
+    /// their types.
     #[allow(clippy::too_many_arguments)]
-    fn check_arms(
+    fn check_arms<'t>(
         &self,
         arms: &[MatchArm],
         line: usize,
@@ -6224,16 +6225,16 @@ impl<'a> Checker<'a> {
         expected: Option<&Type>,
         fn_ret: Option<&Type>,
         stmt_pos: bool,
-        of: &dyn Fn(&MatchArm) -> Result<Vec<(Binder, Type)>, Diagnostic>,
+        of: &dyn Fn(&MatchArm) -> Result<(Vec<Binder>, &'t [Type]), Diagnostic>,
     ) -> Result<Type, Diagnostic> {
         let mut result: Option<Type> = expected.cloned();
         for arm in arms {
-            let bind = of(arm)?;
+            let (bind, types) = of(arm)?;
             let mut inner = scope.clone();
             if !bind.is_empty() {
                 inner.push(HashMap::new());
-                for (b, ty) in bind {
-                    self.bind_payload(&mut inner, &b, ty)?;
+                for (b, ty) in bind.iter().zip(types) {
+                    self.bind_payload(&mut inner, b, ty.clone())?;
                 }
             }
             if !arm.alias.is_empty() {
