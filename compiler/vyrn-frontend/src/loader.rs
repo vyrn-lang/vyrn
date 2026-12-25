@@ -1827,12 +1827,7 @@ pub fn load_with_origins(
         Ok((modules, root_key, origins, warnings, pending, seen)) => {
             let _p = crate::prof::phase("load: link");
             let graph = graph_of(&modules);
-            // The floor's judgment reads the effects of every instance, so a
-            // load it still has to judge drops nothing.
-            let lazy = match pending.is_some() {
-                true => HashSet::new(),
-                false => lazy_modules(&modules, &root_key, opts),
-            };
+            let lazy = lazy_modules(&modules, &root_key, opts);
             let linked = link(modules, &root_key, &lazy, opts).map(|mut p| {
                 member_clauses(&mut p);
                 p.expansions = opts.expansions.clone();
@@ -8841,7 +8836,7 @@ fn runtime_module(key: &str, opts: &LoadOptions) -> Option<&'static RtModule> {
 /// spells it: an entry of the runtime module whose prefix it carries
 /// ([`RtModule::entries`]), or a flattened impl method (`Copy$json$Json$copy`),
 /// which dispatch reaches by type.
-fn called_by_name(name: &str) -> bool {
+pub fn called_by_name(name: &str) -> bool {
     let own = |rt: &&RtModule| (name.strip_prefix(rt.prefix)).is_some_and(|n| !n.contains('$'));
     match RT_MODULES.iter().find(own).map(|rt| &rt.entries) {
         Some(Entries::Every) => true,
