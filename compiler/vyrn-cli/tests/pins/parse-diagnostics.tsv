@@ -447,12 +447,19 @@ compiler/vyrn-cli/tests/check/a_string_proves_what_a_loop_reads_of_its_bytes.vyr
 compiler/vyrn-cli/tests/check/a_strings_eq_and_hash_are_lawful.vyrn	0	cbf29ce484222325	20	17	213c4c4263ccf6c4
 compiler/vyrn-cli/tests/check/a_struct_literal_after_self_names_a_namespace.vyrn	1	d1a6b67dacc0ef58	20	20	f67a9a8d1c35aac4
 compiler/vyrn-cli/tests/check/a_tactic_names_its_own_modules_function_first.vyrn	0	cbf29ce484222325	20	17	540a328751cd8e9d
+compiler/vyrn-cli/tests/check/a_tactic_takes_a_theorem_with_its_arguments.vyrn	0	cbf29ce484222325	20	19	87052a858821232d
+compiler/vyrn-cli/tests/check/a_tactics_argument_of_another_type_is_refused.vyrn	0	cbf29ce484222325	20	19	9a3dd7c864b76d8c
+compiler/vyrn-cli/tests/check/a_tactics_own_name_shadows_a_theorem.vyrn	0	cbf29ce484222325	20	18	91a7f733e71404dc
 compiler/vyrn-cli/tests/check/a_task_in_module_state_is_refused.vyrn	0	cbf29ce484222325	20	19	876557483765d33b
 compiler/vyrn-cli/tests/check/a_test_word_before_no_string_is_no_declaration.vyrn	4	9b61c25026178c52	20	20	00f2e0260c5e82ef
 compiler/vyrn-cli/tests/check/a_theorem_builds_a_record_by_position.vyrn	0	cbf29ce484222325	20	19	f6e663e7752cef77
 compiler/vyrn-cli/tests/check/a_theorem_cites_a_theorem_an_imported_impl_proves.vyrn	0	cbf29ce484222325	20	19	af06a1622fe99af3
 compiler/vyrn-cli/tests/check/a_theorem_is_cited_by_the_name_its_import_binds.vyrn	0	cbf29ce484222325	20	18	a5752556ad068ad8
 compiler/vyrn-cli/tests/check/a_theorem_is_cited_by_the_name_its_import_binds_lib.vyrn	0	cbf29ce484222325	20	19	e075603a2f5c1b87
+compiler/vyrn-cli/tests/check/a_theorem_names_a_function_as_its_module_imports_it.vyrn	0	cbf29ce484222325	20	20	eeeadca1239e2f46
+compiler/vyrn-cli/tests/check/a_theorem_names_a_function_as_its_module_imports_it_lib.vyrn	0	cbf29ce484222325	20	17	918e5197773e5208
+compiler/vyrn-cli/tests/check/a_theorem_names_no_function_its_imports_hide.vyrn	0	cbf29ce484222325	20	19	6d8aa722df557390
+compiler/vyrn-cli/tests/check/a_theorem_names_no_private_member_of_a_namespace.vyrn	0	cbf29ce484222325	20	19	22ec47120b847661
 compiler/vyrn-cli/tests/check/a_theorem_no_import_names_is_refused.vyrn	0	cbf29ce484222325	20	18	2a658682ac1a9cca
 compiler/vyrn-cli/tests/check/a_theorem_over_a_decided_type_applies_at_a_type_of_its_own_equality.vyrn	0	cbf29ce484222325	20	19	07566ebdc882739e
 compiler/vyrn-cli/tests/check/a_theorem_quantifies_over_a_fixed_width_integer.vyrn	0	cbf29ce484222325	20	20	ef1eabc27a2a4fee
@@ -1112,6 +1119,7 @@ compiler/vyrn-cli/tests/check/shrink_pop.vyrn	0	cbf29ce484222325	20	18	b2886fbbe
 compiler/vyrn-cli/tests/check/shrink_pop_match.vyrn	0	cbf29ce484222325	20	17	d68a793060f03e0c
 compiler/vyrn-cli/tests/check/shrink_swapremove.vyrn	0	cbf29ce484222325	20	13	a87b07daf6af55bb
 compiler/vyrn-cli/tests/check/simp_decides_a_comparison_a_bool_holds.vyrn	0	cbf29ce484222325	20	19	8cc29a9475737073
+compiler/vyrn-cli/tests/check/simp_rewrites_inside_a_condition.vyrn	0	cbf29ce484222325	20	19	b92a9c032a035045
 compiler/vyrn-cli/tests/check/simp_unfolds_an_operator_by_its_member.vyrn	0	cbf29ce484222325	20	18	082db17557f4ec45
 compiler/vyrn-cli/tests/check/sized_int_minimums_are_writable_negated.vyrn	0	cbf29ce484222325	20	17	fd5a40d36000c545
 compiler/vyrn-cli/tests/check/smallarray_at_a_contract_boundary_is_a_named_error.vyrn	0	cbf29ce484222325	20	17	7dcf7532901d2d4c
