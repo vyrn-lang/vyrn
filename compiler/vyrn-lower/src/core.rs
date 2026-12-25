@@ -2823,6 +2823,9 @@ impl<'a> Builder<'a> {
     /// `to`: `from` is a record, or a union of fewer cases.
     fn crosses(&self, from: &Type, to: &Type) -> bool {
         let decls = self.proto.types();
+        if from == to || !vyrn_frontend::types::is_union(to, decls) {
+            return false;
+        }
         let Type::Enum(cases) = &*vyrn_frontend::types::resolved(to, decls) else {
             return false;
         };
@@ -2846,10 +2849,10 @@ impl<'a> Builder<'a> {
         out: &mut Vec<St>,
     ) -> Result<Option<Name>, Gap> {
         use vyrn_frontend::types::{case_fields, decl_name, resolved};
-        let from = self.body.names[n.index()].ty.clone();
-        if !self.crosses(&from, to) {
+        if !self.crosses(&self.body.names[n.index()].ty, to) {
             return Ok(None);
         }
+        let from = self.body.names[n.index()].ty.clone();
         let decls = self.proto.types();
         let had = resolved(&from, decls);
         let owns = self.owns(&from);
@@ -6363,7 +6366,8 @@ impl<'a> Builder<'a> {
     /// the checker typed a literal of the record as the union.
     fn case_in(&self, ty: &Type, name: &str) -> Option<Vec<vyrn_frontend::ast::Field>> {
         let decls = self.proto.types();
-        if vyrn_frontend::types::decl_name(ty) == Some(name) {
+        let own = vyrn_frontend::types::decl_name(ty) == Some(name);
+        if own || !vyrn_frontend::types::is_union(ty, decls) {
             return None;
         }
         let Type::Enum(vs) = &*vyrn_frontend::types::resolved(ty, decls) else {
@@ -6848,9 +6852,10 @@ impl<'a> Builder<'a> {
             Expr::Lambda { .. } => self.lambda(e, out),
             // A case with no stored field is a nullary constructor.
             Expr::StructLit { name, line, .. }
-                if let Ok(ty) = self.ty_of(e).map(Cow::into_owned)
+                if let Ok(ty) = self.ty_of(e)
                     && self.case_in(&ty, name).is_some_and(|fs| fs.is_empty()) =>
             {
+                let ty = ty.into_owned();
                 let t = self.name("@nullary", ty.clone(), false, *line);
                 self.body.names[t.index()].borrow = false;
                 self.body.names[t.index()].not_owned = Some(NotOwned::Static);

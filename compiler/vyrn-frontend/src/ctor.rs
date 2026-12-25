@@ -201,21 +201,39 @@ fn union_decl(name: String, members: Vec<Type>, types: &dyn Decls) -> TypeDecl {
 
 crate::body_scope_descent!(RecordVisit, record_block, record_stmt, record_expr, mut);
 
-/// One declared record's fields in order, each with the literal its type is,
-/// where it is one: such a field has one value, so a construction leaves it out.
-type Shape = Vec<(String, Option<Literal>)>;
-
 /// Rewrites each construction of a declared record to its [`Expr::StructLit`]
 /// at each site the visitor reaches.
-struct RecordForms {
-    shapes: HashMap<String, Shape>,
+struct RecordForms<'a> {
+    /// Each declared record and each declared literal type, by name.
+    decls: HashMap<&'a str, &'a Type>,
     fresh: Numbering,
 }
 
-impl RecordForms {
+impl<'a> RecordForms<'a> {
+    /// The fields of the declared record `name`, in order.
+    fn fields(&self, name: &str) -> Option<&'a [crate::ast::Field]> {
+        match self.decls.get(name)? {
+            Type::Record(fs) => Some(fs),
+            _ => None,
+        }
+    }
+
+    /// The literal the field `f`'s type is: such a field has one value, so a
+    /// construction leaves it out.
+    fn literal(&self, f: &'a crate::ast::Field) -> Option<&'a Literal> {
+        match &f.ty {
+            Type::Literal(l) => Some(&**l),
+            Type::Named(n) => match self.decls.get(n.as_str())? {
+                Type::Literal(l) => Some(&**l),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     fn function(&mut self, f: &mut Function) {
         let mut locals = (f.params.iter())
-            .filter(|p| self.shapes.contains_key(p.name.as_str()))
+            .filter(|p| self.shadows(p.name.as_str()))
             .map(|p| p.name.to_string())
             .collect();
         if let Some(b) = f.body.written_mut() {
@@ -224,9 +242,9 @@ impl RecordForms {
     }
 }
 
-impl RecordVisit for RecordForms {
+impl RecordVisit for RecordForms<'_> {
     fn shadows(&self, name: &str) -> bool {
-        self.shapes.contains_key(name)
+        self.fields(name).is_some()
     }
 
     fn expr(&mut self, e: &mut Expr, locals: &HashSet<String>) -> bool {
@@ -241,10 +259,10 @@ impl RecordVisit for RecordForms {
             Expr::Var { name, .. } | Expr::StructLit { name, .. } => name,
             _ => return true,
         };
-        let Some(shape) = self.shapes.get(name).filter(|_| !locals.contains(name)) else {
+        let Some(shape) = self.fields(name).filter(|_| !locals.contains(name)) else {
             return true;
         };
-        let open = || shape.iter().filter(|(_, l)| l.is_none());
+        let open = || shape.iter().filter(|f| self.literal(f).is_none());
         let fits = match e {
             Expr::Call { args, .. } => args.len() == open().count(),
             Expr::Var { .. } => open().next().is_none(),
@@ -261,7 +279,7 @@ impl RecordVisit for RecordForms {
                 line,
                 ..
             } => {
-                let names = open().map(|(f, _)| f.clone());
+                let names = open().map(|f| f.name.clone());
                 (id, name, line, names.zip(args).collect())
             }
             Expr::Var { id, name, line } => (id, name, line, Vec::new()),
@@ -273,11 +291,12 @@ impl RecordVisit for RecordForms {
             } => (id, name, line, fields),
             _ => unreachable!("matched above"),
         };
-        for (f, l) in shape {
-            if let Some(l) = l.as_ref().filter(|_| !fields.iter().any(|(g, _)| g == f)) {
+        for f in shape {
+            let given = fields.iter().any(|(g, _)| *g == f.name);
+            if let Some(l) = self.literal(f).filter(|_| !given) {
                 let mut value = l.expr();
                 self.fresh.expr(&mut value);
-                fields.push((f.clone(), value));
+                fields.push((f.name.clone(), value));
             }
         }
         *e = Expr::StructLit {
@@ -296,28 +315,20 @@ impl RecordVisit for RecordForms {
 /// literal. A call whose count of values is another stays for the checker to
 /// refuse.
 fn record_forms(program: &mut Program) {
-    let literal = |t: &Type| match t {
-        Type::Literal(l) => Some((**l).clone()),
-        Type::Named(n) => (program.type_decls.iter().rev())
-            .find(|d| d.name == n.as_str())
-            .and_then(|d| match &d.base {
-                Type::Literal(l) if d.predicate.is_none() => Some((**l).clone()),
-                _ => None,
-            }),
-        _ => None,
-    };
-    let shapes: HashMap<String, Shape> = (program.type_decls.iter())
-        .filter_map(|d| match &d.base {
-            Type::Record(fs) => Some((d, fs)),
-            _ => None,
-        })
-        .map(|(d, fs)| {
-            let shape = fs.iter().map(|f| (f.name.clone(), literal(&f.ty)));
-            (d.name.clone(), shape.collect())
-        })
-        .collect();
+    // The rules are taken out, so the pass rewrites them and reads the types.
+    let mut decls = std::mem::take(&mut program.type_decls);
+    let mut rules: Vec<_> = decls.iter_mut().map(|d| d.predicate.take()).collect();
+    let mut named = HashMap::with_capacity(decls.len());
+    for (d, rule) in decls.iter().zip(&rules) {
+        if matches!(
+            (&d.base, rule),
+            (Type::Record(_), _) | (Type::Literal(_), None)
+        ) {
+            named.insert(d.name.as_str(), &d.base);
+        }
+    }
     let mut forms = RecordForms {
-        shapes,
+        decls: named,
         fresh: Numbering::unit(program.units),
     };
     program.functions.iter_mut().for_each(|f| forms.function(f));
@@ -330,9 +341,13 @@ fn record_forms(program: &mut Program) {
         record_block(b, &mut HashSet::new(), &mut forms);
     }
     let bare = program.globals.iter_mut().map(|g| &mut g.init);
-    for e in bare.chain((program.type_decls.iter_mut()).filter_map(|d| d.predicate.as_mut())) {
+    for e in bare.chain(rules.iter_mut().flatten()) {
         record_expr(e, &HashSet::new(), &mut forms);
     }
+    for (d, rule) in decls.iter_mut().zip(rules) {
+        d.predicate = rule;
+    }
+    program.type_decls = decls;
     program.units += 1;
 }
 

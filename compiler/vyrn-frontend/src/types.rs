@@ -2087,6 +2087,16 @@ pub fn union_of<'a>(ty: &'a Type, types: &'a dyn Decls) -> Option<&'a [Type]> {
     }
 }
 
+/// Whether `ty` is a union, or an instance of a declaration of one.
+pub fn is_union(ty: &Type, types: &dyn Decls) -> bool {
+    match ty {
+        Type::App(Head::Decl(n), _) => types
+            .decl(n)
+            .is_some_and(|d| matches!(d.base, Type::Union(_))),
+        _ => union_of(ty, types).is_some(),
+    }
+}
+
 /// The name of the declaration `ty` is an instance of.
 pub fn decl_name(ty: &Type) -> Option<&str> {
     match ty {
@@ -2350,7 +2360,7 @@ fn joins_cases(
     types: &dyn Decls,
 ) -> Option<bool> {
     let (fs, ts) = (cases(from, types), cases(to, types));
-    if fs.is_none() && ts.is_none() || matches!(from, Type::Err | Type::Never) || *to == Type::Err {
+    if fs.is_none() && ts.is_none() {
         return None;
     }
     let Some(ts) = ts else { return Some(false) };
@@ -2379,9 +2389,6 @@ fn assignable_d(from: &Type, to: &Type, width: bool, depth: usize, types: &dyn D
     if from == to {
         return true;
     }
-    if let Some(fits) = joins_cases(from, to, width, depth, types) {
-        return fits;
-    }
     // A `Bool` is a claim: that it is `true`.
     if width && *from == Type::Bool && *to == Type::PROP {
         return true;
@@ -2394,6 +2401,11 @@ fn assignable_d(from: &Type, to: &Type, width: bool, depth: usize, types: &dyn D
     // `Never` is the bottom type, in one direction only.
     if matches!(from, Type::Never) {
         return true;
+    }
+    if is_union(from, types) || is_union(to, types) {
+        if let Some(fits) = joins_cases(from, to, width, depth, types) {
+            return fits;
+        }
     }
     // A union fits where each member fits, and a type fits a union where it
     // fits one member.

@@ -5544,9 +5544,10 @@ impl<'a> Checker<'a> {
             } => {
                 // Where a union with a case of this name is wanted, the record
                 // is that case. One with a rule is checked as a record first.
-                let ruled = self.decl(name).is_some_and(|d| d.predicate.is_some());
-                let case = (expected.filter(|_| !ruled))
-                    .and_then(|u| Some((u, crate::types::case_named(u, name, self)?)));
+                let ruled = || self.decl(name).is_some_and(|d| d.predicate.is_some());
+                let case = (expected.filter(|u| crate::types::decl_name(u) != Some(name)))
+                    .and_then(|u| Some((u, crate::types::case_named(u, name, self)?)))
+                    .filter(|_| !ruled());
                 let want = case.as_ref().map(|(_, m)| m).or(expected);
                 let got = self.check_struct_lit(expr, name, fields, *line, scope, want, fn_ret)?;
                 Ok(match case {
@@ -6217,6 +6218,11 @@ impl<'a> Checker<'a> {
     /// Whether `a` and `b` are unions of records or declared records, and not
     /// two of one declaration.
     fn by_name(&self, a: &Type, b: &Type) -> bool {
+        use crate::types::decl_name;
+        let written = |t: &Type| matches!(t, Type::Union(_)) || decl_name(t).is_some();
+        if a == b || !written(a) || !written(b) {
+            return false;
+        }
         let name = |t: &Type| match crate::types::cases(t, self) {
             Some(_) => Some(None),
             None => (crate::types::record_fields(t, self))
@@ -9070,9 +9076,9 @@ impl<'a> Checker<'a> {
             },
             // A record or a smaller union binds a union's parameters by the
             // cases it has.
-            _ if type_mentions_param(pty)
-                && self.by_name(pty, aty)
-                && crate::types::decl_name(pty) != crate::types::decl_name(aty) =>
+            _ if crate::types::decl_name(pty) != crate::types::decl_name(aty)
+                && type_mentions_param(pty)
+                && self.by_name(pty, aty) =>
             {
                 use crate::types::{cases, decl_name};
                 let given = cases(aty, self).unwrap_or_else(|| vec![aty.clone()]);
