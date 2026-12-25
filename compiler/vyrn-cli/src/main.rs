@@ -65,7 +65,7 @@ struct GlobalFlags {
     /// `--native-target` or `VYRN_NATIVE_TARGET`; `None` defers to the
     /// manifest's `nativeTarget`.
     native_target: Option<NativeTarget>,
-    /// `--profile` or `--profile=time` before the file.
+    /// `--profile` or `--profile=time`; of `run`, before the file.
     profile: Option<Instrument>,
     /// `--wasm-opt`: [`wasm_opt`] rewrites each module a build emits.
     wasm_opt: bool,
@@ -118,10 +118,13 @@ impl GlobalFlags {
             };
             flags.native_target = Some(t);
         }
+        // After the file, a flag of `run` is the program's own.
+        let passes = (COMMANDS.iter())
+            .any(|c| matches!(c.pos, Pos::Program) && args.get(1).is_some_and(|a| a == c.name));
         let head = args
             .iter()
             .skip(2)
-            .position(|a| !a.starts_with('-'))
+            .position(|a| passes && !a.starts_with('-'))
             .map_or(args.len(), |i| i + 2)
             .max(2.min(args.len()));
         let at = args.get(2.min(args.len())..head).and_then(|h| {
@@ -130,7 +133,6 @@ impl GlobalFlags {
                 .enumerate()
                 .find_map(|(i, a)| Some((i, spelled(a)?.1)))
         });
-        // Removed once, so a program's own `--profile` further along survives.
         if let Some((i, how)) = at {
             args.remove(i + 2);
             flags.profile = Some(how);
@@ -312,8 +314,12 @@ fn dispatch(args: &mut Vec<String>) -> Outcome {
     // Where a program runs, `--profile` measures it; elsewhere it reports the build phases, and
     // `main` prints that table.
     match (flags.profile, args.get(1).map(String::as_str)) {
-        (Some(Instrument::Counts), Some("run" | "test")) => vyrn_frontend::loader::profile_on(),
-        (Some(Instrument::Time), Some("run" | "test")) => vyrn_frontend::loader::names_on(),
+        (Some(Instrument::Counts), Some("run" | "test" | "serve" | "dev")) => {
+            vyrn_frontend::loader::profile_on()
+        }
+        (Some(Instrument::Time), Some("run" | "test" | "serve" | "dev")) => {
+            vyrn_frontend::loader::names_on()
+        }
         (Some(_), _) => vyrn_frontend::prof::arm(),
         (None, _) => {}
     }
@@ -401,7 +407,7 @@ const GLOBAL_FLAGS: &[Flag] = &[
     Flag("--offline", None, "never touch the network; a lock or cache miss is an error (also VYRN_OFFLINE=1)"),
     Flag("--deny-warnings", None, "a load warning fails the command (also VYRN_DENY_WARNINGS=1)"),
     Flag("--native-target", Some("target"), "the native build's microarchitecture, over vyrn.json's `nativeTarget` (also VYRN_NATIVE_TARGET)"),
-    Flag("--profile", None, "what `run` or `test` executed and allocated, per function, line and call path, to stderr; elsewhere, the time of each compile phase. It counts only before the file, so a program can take its own"),
+    Flag("--profile", None, "what `run`, `test`, `serve` or `dev` executed and allocated, per function, line and call path, for `vyrn profile`; elsewhere, the time of each compile phase. Under `run` it counts only before the file, so a program can take its own"),
     Flag("--profile=time", None, "the same report of wall time, sampled on the module a plain run executes"),
     Flag("--wasm-opt", None, "runs Binaryen's `wasm-opt -O3` over the module `build`, `bench` and `dev` emit (the `binaryen` pin, tools/, or $VYRN_WASM_OPT)"),
 ];
@@ -4703,7 +4709,8 @@ fn serve_cmd(call: &Call) -> Outcome {
     let what = call.cmd.name;
     let build = |workers| {
         let source = read_source(&path)?;
-        serve_build(&p, &path, &source, workers, what).map_err(|_| ExitCode::FAILURE)
+        let how = (workers, call.flags.profile);
+        serve_build(&p, &path, &source, how, what).map_err(|_| ExitCode::FAILURE)
     };
     serve_loop(call, None, build, |port, n| match n {
         Some(n) => eprintln!("serving {path} on http://localhost:{port} with {n} workers"),
@@ -4729,17 +4736,68 @@ fn served_handle(program: &vyrn_frontend::ast::Program) -> Option<String> {
 
 /// A served root, built: its `main` has run once.
 enum Served {
-    /// The sequential loop's one resident instance.
-    One(wasmrun::Resident),
+    /// The sequential loop's one resident instance, and what records it under `--profile`.
+    One(wasmrun::Resident, Option<Recorder>),
     /// The `--workers` module, whose `main` returns 0 at once, and the run
     /// each worker starts its own instance of it with.
     Pool(std::sync::Arc<(wasmrun::Compiled, wasmrun::Run)>),
 }
 
+/// Keeps the profile of a served root on disk while it answers, so `vyrn profile` in another
+/// terminal reads what every request so far measured.
+struct Recorder {
+    program: vyrn_frontend::ast::Program,
+    table: Vec<CostFn>,
+    path: String,
+    args: [String; 1],
+    stamp: String,
+    requests: u64,
+    /// [`wasmrun::Resident::calls`] at the last save.
+    saved: u64,
+    /// The earliest moment of the next save.
+    due: std::time::Instant,
+}
+
+impl Recorder {
+    /// A save that took `t` is followed by at least this many `t` without one, so saving takes
+    /// at most a twentieth of the server's time.
+    const REST: u32 = 19;
+
+    /// Saves what `res` measured if it was called since the last save and the next one is due.
+    /// Returns how long the server may wait for its next event, `left` being the limit without
+    /// this one.
+    fn turn(
+        &mut self,
+        res: &mut wasmrun::Resident,
+        left: Option<std::time::Duration>,
+    ) -> Option<std::time::Duration> {
+        if res.calls == self.saved {
+            return left;
+        }
+        let clock = std::time::Instant::now();
+        let wait = self.due.saturating_duration_since(clock);
+        if !wait.is_zero() {
+            return Some(left.map_or(wait, |l| l.min(wait)));
+        }
+        if let Some(mut p) = res.profile() {
+            p.run.push(("requests".to_string(), self.requests));
+            p.root = self.path.clone();
+            place_profile(&mut p, &self.program, &self.table, &|_| None);
+            p.stamp = self.stamp.clone();
+            p.args = self.args.to_vec();
+            measured::save(&vyrn_frontend::manifest::profile_dir(), p);
+        }
+        self.saved = res.calls;
+        self.due = std::time::Instant::now() + clock.elapsed() * Self::REST;
+        left
+    }
+}
+
 /// The run every instance of a served `root` starts with.
-fn serve_run(root: &str) -> wasmrun::Run {
+fn serve_run(root: &str, how: Option<Instrument>) -> wasmrun::Run {
     wasmrun::Run {
         argv: vec![root.to_string()],
+        sampled: how == Some(Instrument::Time),
         // Read per call, so a trap logs its wording, not a wasm backtrace.
         capture_stderr: true,
         ..Default::default()
@@ -4747,7 +4805,8 @@ fn serve_run(root: &str) -> wasmrun::Run {
 }
 
 /// Loads `root`'s `source` with the [`SERVE_SHIM`], compiles it and runs its
-/// `main` once. `what` names the command.
+/// `main` once. `how` is whether `--workers` was given and the instrument of
+/// `--profile`, and `what` names the command.
 ///
 /// Without `workers`, `main` runs on the instance that answers every request,
 /// so each request sees what `main` wrote. With it, `main` runs on a setup
@@ -4763,7 +4822,7 @@ fn serve_build(
     p: &Project,
     root: &str,
     source: &str,
-    workers: bool,
+    (workers, how): (bool, Option<Instrument>),
     what: &str,
 ) -> Result<Served, String> {
     use vyrn_frontend::ast::{Block, Expr, Id, Stmt};
@@ -4782,14 +4841,36 @@ fn serve_build(
             return Err(said(refusal));
         }
     }
+    let table = how.map(|_| cost_table(&program, &world, root, false).0);
     let bytes = vyrn_codegen::direct::compile(&program, world).map_err(said)?;
-    let (mut res, code) = wasmrun::start(&bytes, &serve_run(root), None).map_err(said)?;
+    let (mut res, code) = wasmrun::start(&bytes, &serve_run(root, how), None).map_err(said)?;
     eprint!("{}", res.drain_err());
     if code != 0 {
         return Err(said(format!("main returned {code}, aborting {what}")));
     }
     if !workers {
-        return Ok(Served::One(res));
+        let Some(table) = table else {
+            return Ok(Served::One(res, None));
+        };
+        // The file as `vyrn profile` loads it: without the shim and what the shim imports.
+        let plain = p.checked_said(root, source, &[])?.0;
+        let lines = source.lines().count();
+        for f in &mut program.functions {
+            if f.module.is_none() && f.line > lines {
+                f.line = 0;
+            }
+        }
+        let record = Recorder {
+            program,
+            table,
+            path: root.to_string(),
+            args: [format!("vyrn {what}")],
+            stamp: measured::stamp(source, &plain.module_hashes),
+            requests: 0,
+            saved: u64::MAX,
+            due: std::time::Instant::now(),
+        };
+        return Ok(Served::One(res, Some(record)));
     }
     let mut quiet = program;
     if let Some(main) = quiet
@@ -4806,7 +4887,8 @@ fn serve_build(
     let quiet_world = vyrn_lower::analyze(&quiet);
     let bytes = vyrn_codegen::direct::compile(&quiet, quiet_world).map_err(said)?;
     let module = wasmrun::compile(&bytes, wasmrun::Gauge::None).map_err(said)?;
-    Ok(Served::Pool(std::sync::Arc::new((module, serve_run(root)))))
+    let run = serve_run(root, None);
+    Ok(Served::Pool(std::sync::Arc::new((module, run))))
 }
 
 /// The one serving path of `vyrn serve` and `vyrn dev`: binds `--port`, builds
@@ -4829,6 +4911,9 @@ fn serve_loop(
         .parsed("--port", "a number in 0..=65535")?
         .unwrap_or(8080);
     let workers = call.parsed::<std::num::NonZeroUsize>("--workers", "a positive number")?;
+    if workers.is_some() && call.flags.profile.is_some() {
+        return Err(call.refuse("a profile measures one instance; run without --workers"));
+    }
     // Bound before `main` runs, so a port clash fails first.
     let listener = std::net::TcpListener::bind(("127.0.0.1", port)).map_err(|e| {
         eprintln!("error: cannot bind port {port}: {e}");
@@ -4843,8 +4928,8 @@ fn serve_loop(
     };
     // The build that answers; a page it serves names it.
     let gen = dev.map_or(0, |d| d.live.first);
-    let res = match served {
-        Served::One(res) => res,
+    let (res, record) = match served {
+        Served::One(res, record) => (res, record),
         Served::Pool(pool) => {
             // `build` made a pool, so `--workers` was given.
             let n = workers.map_or(1, usize::from);
@@ -4853,14 +4938,20 @@ fn serve_loop(
         }
     };
     banner(None);
+    if let Some(r) = &record {
+        eprintln!(
+            "profiling: `vyrn profile {}` answers while this runs",
+            r.path
+        );
+    }
     let accepted = std::sync::Arc::new(Accepted::default());
     let fill = std::sync::Arc::clone(&accepted);
     std::thread::spawn(move || fill.fill(listener));
     let newer = |gen: &mut u64| match dev.and_then(|d| d.live.newer(gen)) {
-        Some(Served::One(next)) => Some(next),
+        Some(Served::One(next, record)) => Some((next, record)),
         _ => None,
     };
-    serve_instance(res, &accepted, dev, gen, newer)
+    serve_instance((res, record), &accepted, dev, gen, newer)
 }
 
 /// The connections the accept loop took and no instance has yet. An instance
@@ -4949,11 +5040,11 @@ struct Parked {
 /// old instance answers 503, because its task's state does not carry into the
 /// new build.
 fn serve_instance(
-    mut res: wasmrun::Resident,
+    (mut res, mut record): (wasmrun::Resident, Option<Recorder>),
     accepted: &std::sync::Arc<Accepted>,
     dev: Option<&DevAssets>,
     mut gen: u64,
-    mut newer: impl FnMut(&mut u64) -> Option<wasmrun::Resident>,
+    mut newer: impl FnMut(&mut u64) -> Option<(wasmrun::Resident, Option<Recorder>)>,
 ) -> ! {
     let bell = std::sync::Arc::clone(accepted);
     let bell: std::sync::Arc<dyn Fn() + Send + Sync> = std::sync::Arc::new(move || bell.reply());
@@ -4966,14 +5057,15 @@ fn serve_instance(
             None
         });
         serve_ended(&mut res, &mut parked, dev.map(|d| (d, gen)));
+        let left = (record.as_mut()).map_or(left, |r| r.turn(&mut res, left));
         let next = accepted.next(left, seen);
-        if let Some(mut build) = newer(&mut gen) {
+        if let Some((mut build, recorder)) = newer(&mut gen) {
             for (_, mut p) in parked.drain() {
                 eprintln!("{} {} -> 503 (rebuilt)", p.method, p.path);
                 write_response(&mut p.stream, 503, "text/plain", b"the server was rebuilt");
             }
             build.on_reply(std::sync::Arc::clone(&bell));
-            res = build;
+            (res, record) = (build, recorder);
         }
         let Some(mut stream) = next else { continue };
         let dev = dev.map(|d| (d, gen));
@@ -4981,6 +5073,9 @@ fn serve_instance(
             continue;
         };
         let (method, path) = (req.method.clone(), req.path.clone());
+        if let Some(r) = &mut record {
+            r.requests += 1;
+        }
         match serve_begin(&mut res, &req) {
             Ok(id) => {
                 parked.insert(
@@ -5043,7 +5138,7 @@ fn serve_pool(
         for i in 0..n {
             let accepted = &accepted;
             let start = move |(m, run): &(_, _)| match wasmrun::start_on(m, run, None) {
-                Ok((res, 0)) => Some(res),
+                Ok((res, 0)) => Some((res, None)),
                 Ok((_, code)) => {
                     eprintln!("error: worker {i}: main returned {code}");
                     None
@@ -5241,10 +5336,17 @@ impl Watch {
             std::fs::read_to_string(root).map_err(|e| said(format!("cannot read {root}: {e}")))
         };
         let built = read(&self.server)
-            .and_then(|source| serve_build(&p, &self.server, &source, self.workers, "dev"))
+            .and_then(|source| {
+                let how = (self.workers, self.flags.profile);
+                serve_build(&p, &self.server, &source, how, "dev")
+            })
             .and_then(|served| {
-                let (program, world) = p.checked_said(&self.client, &read(&self.client)?, &[])?;
-                let bytes = vyrn_codegen::direct::compile(&program, world).map_err(said)?;
+                let client = read(&self.client)?;
+                // The client runs in the browser, which reads no counter.
+                let bytes = loader::unmeasured(|| {
+                    let (program, world) = p.checked_said(&self.client, &client, &[])?;
+                    vyrn_codegen::direct::compile(&program, world).map_err(said)
+                })?;
                 place_wasm(&p, &self.client, bytes, &self.out)
                     .map_err(|()| SEE_TERMINAL.to_string())?;
                 Ok(served)
@@ -6253,10 +6355,8 @@ fn run_wasm(
     }
 }
 
-/// Adds to `measured` what only the program knows, saves it as the last run of `path` and prints
-/// its report to stderr: where each function is declared, what each allocating row does
-/// ([`insight::table`]) and the source text of each sampled line. `spelled` renames a function
-/// the driver made.
+/// Saves `measured`, once [`place_profile`] filled it, as the last run of `path` and prints its
+/// report to stderr.
 fn keep_profile(
     mut measured: Profile,
     program: &vyrn_frontend::ast::Program,
@@ -6266,6 +6366,27 @@ fn keep_profile(
     args: &[String],
     stamp: String,
 ) {
+    measured.root = path.to_string();
+    place_profile(&mut measured, program, table, spelled);
+    measured.stamp = stamp;
+    measured.args = args.to_vec();
+    if let Some(by) = measured.leading(&measured.whole()) {
+        eprint!("{}", profile::report(&measured, by, profile::ROWS));
+        eprintln!("\nmore: vyrn profile {path} [--function name] [--by metric] [--json]");
+    }
+    measured::save(&vyrn_frontend::manifest::profile_dir(), measured);
+}
+
+/// Adds to `measured`, whose root is set, what only the program knows: where each function is
+/// declared, what each allocating row does ([`insight::table`]) and the source text of each
+/// sampled line. `spelled` renames a function the driver made.
+fn place_profile(
+    measured: &mut Profile,
+    program: &vyrn_frontend::ast::Program,
+    table: &[CostFn],
+    spelled: &dyn Fn(&str) -> Option<String>,
+) {
+    let path = measured.root.clone();
     let declared: HashMap<&str, &vyrn_frontend::ast::Function> =
         (program.functions.iter()).map(|f| (&*f.name, f)).collect();
     for f in &mut measured.funcs {
@@ -6306,14 +6427,6 @@ fn keep_profile(
     for f in &mut measured.funcs {
         f.name = spelled(&f.name).unwrap_or(std::mem::take(&mut f.name));
     }
-    measured.stamp = stamp;
-    measured.root = path.to_string();
-    measured.args = args.to_vec();
-    if let Some(by) = measured.leading(&measured.whole()) {
-        eprint!("{}", profile::report(&measured, by, profile::ROWS));
-        eprintln!("\nmore: vyrn profile {path} [--function name] [--by metric] [--json]");
-    }
-    measured::save(&vyrn_frontend::manifest::profile_dir(), measured);
 }
 
 /// `file` as an absolute path with `/`, or as given when it is no file.

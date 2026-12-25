@@ -102,8 +102,8 @@ flag counts only before the file, so a program can take its own `--profile`.
 ### `vyrn profile [file]`
 
 Answers questions about the last measured run of a file, without running it
-again. Two flags of `run` and `test` make the measurement, print its report to
-stderr and save it:
+again. Two flags of `run`, `test`, `serve` and `dev` make the measurement and
+save it; `run` and `test` also print its report to stderr:
 
 - `--profile` counts, on an audited build with counters (`docs/memory.md`):
   the wasm operations, the calls, and the heap blocks and bytes made, per call
@@ -143,6 +143,26 @@ Under `vyrn test`, each test is a root of the tree under its name, and a test
 that fails is still measured. A program that traps is measured up to the trap. A measured
 run starts no `std/par` workers: each job runs on the calling thread, so its work
 is in the tree.
+
+Under `vyrn serve` and `vyrn dev` the profile is on disk while the server
+answers, so `vyrn profile` in another terminal reports every request so far:
+
+```
+$ vyrn serve --profile=time app.vyrn
+serving app.vyrn on http://localhost:8080
+profiling: `vyrn profile app.vyrn` answers while this runs
+```
+
+Its `run` line counts the `requests`, and its tree starts at `vyrnServeHandle`,
+the host's call of `handle`. The time between two calls into the program is in
+no row, whether the server waited for a request or wrote an answer. A row under
+`live` that grows with the requests is a leak. The server saves after an answer,
+and rests 19 times as long as a save took before the next, so a report can miss
+the last few milliseconds. Each `vyrn dev` build starts a new profile, and
+`vyrn dev` measures the server only, not the client in the browser. A profile
+measures one instance, so `--workers` is refused beside it. On a `handle` of
+2 ms, sampling adds 0.07 ms per request and counting 2.7 ms (medians of 1,000
+requests, best of 3 on 4 cores).
 
 | Question | Command |
 |---|---|

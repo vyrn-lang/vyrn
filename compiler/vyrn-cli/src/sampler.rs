@@ -98,6 +98,14 @@ impl Sampler {
         }
     }
 
+    /// The host calls the guest again. The time since the guest last left was the host's own, so
+    /// it counts nowhere.
+    fn resume(&mut self) {
+        let now = Instant::now();
+        self.counted = (self.counted + now.duration_since(self.left)).min(now);
+        self.left = now;
+    }
+
     /// Counts the time since the last sample at `frames`.
     fn take(&mut self, frames: &[(u32, usize)], now: Instant) {
         let nanos = now.duration_since(self.counted).as_nanos() as u64;
@@ -148,6 +156,15 @@ pub fn arm<T: 'static>(store: &mut Store<T>, of: fn(&mut T) -> Option<&mut Sampl
         Ok(())
     });
     Ticker::start(store.engine().clone())
+}
+
+/// Leaves the time since the guest of `store` last ran out of its samples. The next tick starts
+/// over too: one that came meanwhile would put every call's first function in a sample.
+pub fn resume<T: 'static>(store: &mut Store<T>, of: fn(&mut T) -> Option<&mut Sampler>) {
+    if let Some(s) = of(store.data_mut()) {
+        s.resume();
+        store.set_epoch_deadline(1);
+    }
 }
 
 /// The stack of `trace`, outermost first.
@@ -202,6 +219,17 @@ mod tests {
             .collect();
         assert_eq!(paths, [(0, None, 0), (1, Some(0), 11), (2, Some(1), 0)]);
         assert_eq!(s.at[&(1, 5)], 11);
+    }
+
+    #[test]
+    fn time_between_two_calls_counts_nowhere() {
+        let mut s = Sampler::new();
+        let ago = |ms| Instant::now() - Duration::from_millis(ms);
+        // The guest ran 10 ms no sample took, then left for 80 ms.
+        (s.counted, s.left) = (ago(90), ago(80));
+        s.resume();
+        let pending = s.counted.elapsed();
+        assert!(pending >= Duration::from_millis(10) && pending < Duration::from_millis(60));
     }
 
     #[test]

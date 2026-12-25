@@ -602,14 +602,17 @@ fn open(
         },
         |store| {
             if module.gauge == Gauge::Time {
-                ticker = Some(sampler::arm(store, |h: &mut Host| {
-                    Some(&mut h.x.sampler.as_mut()?.0)
-                }));
+                ticker = Some(sampler::arm(store, sampled));
             }
         },
     )?;
     store.data_mut().x.sampler = ticker.map(|t| (Sampler::new(), t));
     Ok((store, inst))
+}
+
+/// The sampler of a guest under [`Gauge::Time`].
+fn sampled(host: &mut Host) -> Option<&mut Sampler> {
+    Some(&mut host.x.sampler.as_mut()?.0)
 }
 
 /// The host functions of `std/par` over [`Extra::crew`].
@@ -775,9 +778,14 @@ pub struct Resident {
     next: i64,
     /// Each task begun and not ended, by its id, with its export's declared result kind.
     open: std::collections::HashMap<i64, String>,
+    /// How many times the host called in.
+    pub calls: u64,
     /// Each end not yet taken, in the order it came ([`Resident::ended`]).
     ends: Vec<(i64, wasmtime::Result<Option<Val>>)>,
 }
+
+/// The fact of a run that only its exit counts.
+const AT_EXIT: &str = "live blocks at exit";
 
 /// The `{ len, cap }` header of a String's block, `Array<UInt8>`'s, before its bytes.
 const STR_HDR: i32 = 16;
@@ -831,17 +839,22 @@ pub fn instantiate(
         waiting: module.waiting.clone(),
         next: 1,
         open: std::collections::HashMap::new(),
+        calls: 0,
         ends: Vec::new(),
     })
 }
 
 impl Resident {
-    /// What the calls so far measured ([`Outcome::profile`]).
+    /// What the calls so far measured ([`Outcome::profile`]). The instance goes on after `main`'s
+    /// exit, so what that exit counted is left out.
     pub fn profile(&mut self) -> Option<Profile> {
-        self.info.profile(&self.inst, &mut self.store)
+        let mut out = self.info.profile(&self.inst, &mut self.store)?;
+        out.run.retain(|fact| fact.0 != AT_EXIT);
+        Some(out)
     }
 
-    /// One call of `f` into the instance. A trap abandons the frames and
+    /// One call of `f` into the instance. The time since the call before is the
+    /// host's own, so a sampled instance leaves it out. A trap abandons the frames and
     /// regions the call took, so after one this restores the stack pointer and
     /// the nesting word it read before, and in a module that waits hands the
     /// task that trapped to `__vyrn_trapped`, which forgets it and its waits.
@@ -862,6 +875,8 @@ impl Resident {
         });
         let top = stack_top(&mut self.store, &self.inst);
         from_host(&mut self.store, &self.inst);
+        sampler::resume(&mut self.store, sampled);
+        self.calls += 1;
         let ran = f.call(&mut self.store, args, out);
         let ran = ran.map_err(|e| settle(e, &mut self.store, &self.inst, top));
         let ran = ran.map_err(|e| {
@@ -1373,7 +1388,7 @@ impl Info {
         }
         out.run = vec![
             ("peak live bytes".to_string(), word(table, 4)?),
-            ("live blocks at exit".to_string(), word(table + 4, 4)?),
+            (AT_EXIT.to_string(), word(table + 4, 4)?),
         ];
         Some(out)
     }
