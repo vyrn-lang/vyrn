@@ -1,0 +1,48 @@
+kind: pr
+number: 532
+title: Refuse a read of a `match` result after the value it came from has ended, with four accepted PRs
+
+What a `match`, a `??` or a destructuring `let` yields is a borrow of the value it reads, and the compiler lost track of that where the arms join.
+
+```vyrn
+fn a(s: consume S) -> String {
+    let r = match s { M(t) => t, Z => "z" }
+    let n = eat(s)
+    return r + n.toString()
+}
+```
+
+On main this program compiles, `eat` frees `s`, and `r` reads the freed text: it prints `1` where the text and `1` were meant.
+
+The branch also lands #531 (with #510 and #511), #520, #526 and #528, each reviewed on its own. They move the same pins, so together they need one CI run and one queue slot.
+
+## What changed
+
+- A borrowed name keeps every place it may read, at a join of arms and around a loop. Before, a join of a borrow with a literal, or of two borrows, kept one or none.
+- The release of a value waits for the last read of anything borrowed out of it.
+- Two refusals name the place to copy (`xs[..].copy()`) where they named the binder.
+- The `std/par` test that dropped #531 from the merge queue counts jobs in a run that leaves every job to the workers, so a busy machine can't fail it.
+- #531: social previews, playground template imports, number literals, closure field captures and `std/par`. #520: `vyrn help`, and docs that match the language. #526: a pinned download is tried again after a busy answer. #528: a refusal reference and a tactic reference, written from the compiler's tables.
+- BREAKING CHANGE: a program that reads such a result after its owner was moved, replaced or released is refused, at the write.
+- BREAKING CHANGE (#531): the words of an `effects` clause are joined by `+`, not a comma.
+
+## Numbers
+
+| | before | after |
+|---|---|---|
+| shapes that read freed memory, of the five in the tests | 5 | 0 |
+| allocations of `vyrn check site/export.vyrn` | 1,105,389 | +0.3% |
+| the most any example's check grows, `jchain.vyrn` | 11,918 | +1.8% |
+| rows of wasm-sha256.tsv moved / added by the fix | | 1 / 1 |
+| the `std/par` test on one core under load, runs passed | 0 of 29 | 10 of 10 |
+
+`Allocs-Budget: 1.9%` is for two programs that chain projections: each one joins the places its arms read, which main dropped.
+
+## Gates
+
+- [x] `cargo fmt --all --check`
+- [x] `cargo build --release -p vyrn-cli`, 0 warnings
+- [x] `cargo nextest run --release --workspace`: 2,090 of 2,097 pass, and the other 7 need `wasm2c`, which the machine lacks
+- [x] the census, verdict, kernel, given, recheck, residue and wasm hash suites
+- [x] allocations against main, every example
+- [ ] corpus diff against main: every moved root is named in the commit that moves it
