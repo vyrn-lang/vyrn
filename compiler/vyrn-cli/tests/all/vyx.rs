@@ -1414,6 +1414,8 @@ const ALLOWED_CAPITALIZED_LITERALS: &[&str] = &[
     "UiPageBody",
     // The kind of an event that carries nothing, from `std/htmlspec.json`.
     "Plain",
+    // The type of a layout's `path`.
+    "String",
 ];
 
 #[test]
