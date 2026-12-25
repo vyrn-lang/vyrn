@@ -67,8 +67,8 @@ export function splitParams(sig, arg) {
   return null;
 }
 
-const escapeHtml = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-const proseHtml = (s) => escapeHtml(s).replace(/`([^`\n]+)`/g, "<code>$1</code>");
+export const escapeHtml = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+export const proseHtml = (s) => escapeHtml(s).replace(/`([^`\n]+)`/g, "<code>$1</code>");
 
 function metrics(t) {
   const cs = getComputedStyle(t);
@@ -85,13 +85,13 @@ function metrics(t) {
 }
 
 // The viewport point of the top-left corner of 1-based (line, col).
-function pointOf(t, line, col) {
+export function pointOf(t, line, col) {
   const m = metrics(t);
   const r = t.getBoundingClientRect();
   return { x: r.left + m.left + (col - 1) * m.cw - t.scrollLeft, y: r.top + m.top + (line - 1) * m.lh - t.scrollTop, lh: m.lh };
 }
 
-function cellAt(t, x, y) {
+export function cellAt(t, x, y) {
   const m = metrics(t);
   const r = t.getBoundingClientRect();
   return {
@@ -271,7 +271,7 @@ export function bindIntel(t, editorEl, api, kind, project) {
 
   async function openMenu() {
     const play = vyrn();
-    if (!play) return;
+    if (!play || t.readOnly) return;
     const mine = ++menuAsk;
     menuPending = true;
     start = prefixAt(t.value, t.selectionStart).start;
@@ -355,8 +355,6 @@ export function bindIntel(t, editorEl, api, kind, project) {
         if (menu.hidden && sigTip.hidden) return;
         closeMenu();
         closeSignature();
-      } else if (e.key === " " && e.ctrlKey) {
-        openMenu();
       } else if (menu.hidden) {
         return;
       } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -418,4 +416,5 @@ export function bindIntel(t, editorEl, api, kind, project) {
   });
 
   new ResizeObserver(draw).observe(t);
+  return { complete: openMenu };
 }

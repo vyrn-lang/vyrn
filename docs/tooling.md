@@ -880,7 +880,7 @@ editors: one answers the colours and the cursor, one checks and compiles, so a
 slow check delays neither. A call has 15 seconds; past them its worker is ended
 and the next call starts another. `play-runner.js`, a worker per run, runs the
 compiled program with `web/wasi-min.js` and is ended after 5 seconds.
-Every entry point but `play_tokens` also takes the project: the path of the
+Every entry point but `play_tokens` and `play_tests` also takes the project: the path of the
 tab being read and every tab's text by path, so a relative import or a
 generator's read resolves to a tab, and a missing one reports
 `module not found`. `std/` is embedded at build time.
@@ -904,6 +904,26 @@ one's folder holds its files, `main.vyrn` among them, and the lines of its
 standard input in `stdin.txt`. A template of one file opens as a file, a larger
 one as a folder. Every one is a corpus root, and
 `site/test/playtemplates.test.mjs` compiles each with `play.wasm`.
+
+The editor's commands are rows of `COMMANDS` in `site/public/play-edit.js`,
+which the keys, the toolbar buttons and the help panel read:
+
+| Command | Keys | What answers |
+| --- | --- | --- |
+| Run | Shift+F10 | `play_compile` |
+| Run the file's tests | Shift+F9 | `play_tests` lists the `test` blocks, `play_test` compiles them to one module with an export for each. The Tests pane shows each with its state |
+| Format | Shift+Alt+F | `play_format`, the text `vyrn fmt` writes. It is one step of the editor's undo |
+| Go to definition | F12, Ctrl+click | `play_definition`. A declaration of `std/` opens in a read-only tab, which the project does not hold |
+| Rename | F2 | `play_rename`, the edits `vyrn-lsp` makes, in every `.vyrn` tab |
+| Complete | Ctrl+Space | `play_complete` |
+
+The Proof and cost pane shows `play_why`: the rows of `vyrn why --cost` for each
+function, the proof of each check the compiler removed, and at the cursor the
+goal of the proof step it is on. It leaves out the inferred contracts and the
+`trap-free` summary, which are proved over every body the program links and take
+13 seconds in a browser.
+A test that calls a generator runs under `vyrn test` only, and a rename does not
+edit a `.vyx` tab.
 
 It is outside the workspace, and the build must run from its own directory,
 because `.cargo/config.toml` there sets the linker's stack size:

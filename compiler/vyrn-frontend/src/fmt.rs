@@ -16,6 +16,12 @@ use crate::lexer::{self, Tok, Token, Triv, TrivKind};
 use crate::parser;
 use crate::rules::refuse;
 
+/// Whether [`fmt`] formats the file `path`. It lexes Vyrn: another grammar, such as
+/// a generator input's, would gain spaces inside every tag and sentence.
+pub fn formats(path: &str) -> bool {
+    path.ends_with(".vyrn") || path.ends_with(".von")
+}
+
 /// Formats `source` into its canonical form. The input must lex but need not
 /// parse, so format-on-save works on a broken file. Returns a lex error verbatim.
 pub fn fmt(source: &str) -> Result<String, Diagnostic> {
