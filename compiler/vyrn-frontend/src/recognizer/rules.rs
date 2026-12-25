@@ -75,6 +75,7 @@ pub(super) struct Flags {
     pub(super) exported: bool,
     pub(super) collect: bool,
     pub(super) nostruct: bool,
+    pub(super) annotated: bool,
     pub(super) methods: bool,
     pub(super) scoped: bool,
     pub(super) named: bool,
@@ -244,16 +245,29 @@ impl Recognizer<'_> {
                 && ((
                 ({
                     let p0 = me.save();
-                    (me.look(|me| Ok((
-                        me.eat(&Tok::Type)
-                        || ({
+                    (me.look(|me| Ok(({
+                        let p0 = me.save();
+                        (({ let _ = ({
                             let p0 = me.save();
                             (me.eat(&Tok::Export)
-                                && ({ let _ = me._export_to()?; true })
-                                && (me.eat(&Tok::Type) || (me.committed(p0) && me.expected("Type")?)))
+                                && ({ let _ = me._export_to()?; true }))
                             || { me.back(p0); false }
-                        })
-                    )))
+                        }); true })
+                            && ((
+                            me.eat(&Tok::Type)
+                            || me.eat(&Tok::Fn)
+                            || ({
+                                let p0 = me.save();
+                                ((
+                                    me.eat(&Tok::Mut)
+                                    || me.word("gen")
+                                )
+                                    && (me.eat(&Tok::Fn) || (me.committed(p0) && me.expected("Fn")?)))
+                                || { me.back(p0); false }
+                            })
+                        ) || (me.committed(p0) && me.expected("\"gen\"")?)))
+                        || { me.back(p0); false }
+                    })))
                         && ((
                         me._export()?
                         || me._decl()?
@@ -623,7 +637,8 @@ impl Recognizer<'_> {
         let me = self;
         let hit = ({
             let p0 = me.save();
-            (({ loop { let p = me.cur; if !me._annotation()? || me.cur == p { break; } } true })
+            (({ loop { let p = me.cur; if !me.eat_if(matches!(me.peek(), Tok::Doc(_))) || me.cur == p { break; } } true })
+                && ({ loop { let p = me.cur; if !me._annotation()? || me.cur == p { break; } } true })
                 && (me._ident()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
                 && ({ let _ = ({
                 let p0 = me.save();
@@ -670,7 +685,7 @@ impl Recognizer<'_> {
             (me.eat(&Tok::Fn)
                 && ({ let from = me.cur; (me._decl_name()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)) && ({ let l_name = Capture { from, to: me.cur };
                 ({ let _ = me._type_binder()?; true })
-                && (me._params()? || (me.committed(p0) && me.expected("LParen")?))
+                && (({ let old = std::mem::replace(&mut me.flags.annotated, true); let hit = me._params()?; me.flags.annotated = old; hit }) || (me.committed(p0) && me.expected("LParen")?))
                 && ({ let _ = me._ret(l_name)?; true })
                 && ({ let _ = ({
                 let p0 = me.save();
@@ -1022,7 +1037,21 @@ impl Recognizer<'_> {
         let start = me.cur;
         let hit = ({
             let p0 = me.save();
-            (me._ident()?
+            (({ let _ = (
+                ({
+                    let p0 = me.save();
+                    (me.flags.annotated
+                        && ({ loop { let p = me.cur; if !me._annotation()? || me.cur == p { break; } } true }))
+                    || { me.back(p0); false }
+                })
+                || ({
+                    let p0 = me.save();
+                    (matches!(me.peek(), Tok::At)
+                        && (me.refuse((me.here().0, me.here().1), |me| rule!(AnnotationTarget))? || (me.committed(p0) && me.refuse((me.here().0, me.here().1), |me| rule!(AnnotationTarget))?)))
+                    || { me.back(p0); false }
+                })
+            ); true })
+                && (me._ident()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
                 && (me.eat(&Tok::Colon) || (me.committed(p0) && me.expected("Colon")?))
                 && ({ let _ = me._cap()?; true })
                 && (me._type()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
@@ -1543,6 +1572,12 @@ impl Recognizer<'_> {
                 matches!(me.peek(), Tok::RBrace)
                 || ({
                     let p0 = me.save();
+                    (matches!(me.peek(), Tok::At)
+                        && (me.refuse((me.here().0, me.here().1), |me| rule!(AnnotationTarget))? || (me.committed(p0) && me.refuse((me.here().0, me.here().1), |me| rule!(AnnotationTarget))?)))
+                    || { me.back(p0); false }
+                })
+                || ({
+                    let p0 = me.save();
                     (({ let from = me.cur; me.eat(&Tok::Type) && ({ let l_t = Capture { from, to: me.cur };
                         ({ let from = me.cur; (me._ident()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)) && ({ let l_n = Capture { from, to: me.cur };
                         (me.refuse((me.line_of(l_t), me.col_of(l_t)), |me| rule!(AssocTypeAfterMethods, aname = me.text(l_n), name = me.text(l_pname)))? || (me.committed(p0) && me.refuse((me.line_of(l_t), me.col_of(l_t)), |me| rule!(AssocTypeAfterMethods, aname = me.text(l_n), name = me.text(l_pname)))?)) }) }) }) }))
@@ -1760,7 +1795,13 @@ impl Recognizer<'_> {
         let me = self;
         let hit = ({
             let p0 = me.save();
-            (me._ident()?
+            (({ let _ = ({
+                let p0 = me.save();
+                (matches!(me.peek(), Tok::At)
+                    && (me.refuse((me.here().0, me.here().1), |me| rule!(AnnotationTarget))? || (me.committed(p0) && me.refuse((me.here().0, me.here().1), |me| rule!(AnnotationTarget))?)))
+                || { me.back(p0); false }
+            }); true })
+                && (me._ident()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
                 && (me.eat(&Tok::Colon) || (me.committed(p0) && me.expected("Colon")?))
                 && ({ let _ = me._cap()?; true })
                 && (me._type()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
@@ -1857,6 +1898,12 @@ impl Recognizer<'_> {
             (({ loop { let p = me.cur; if !me.eat_if(matches!(me.peek(), Tok::Doc(_))) || me.cur == p { break; } } true })
                 && ((
                 matches!(me.peek(), Tok::RBrace)
+                || ({
+                    let p0 = me.save();
+                    (matches!(me.peek(), Tok::At)
+                        && (me.refuse((me.here().0, me.here().1), |me| rule!(AnnotationTarget))? || (me.committed(p0) && me.refuse((me.here().0, me.here().1), |me| rule!(AnnotationTarget))?)))
+                    || { me.back(p0); false }
+                })
                 || me._c_let()?
                 || me._c_fn()?
                 || me.refuse((me.here().0, me.here().1), |me| rule!(ContractMemberExpected, name = me.text(l_cname), found = me.found()))?
@@ -2087,6 +2134,12 @@ impl Recognizer<'_> {
                 matches!(me.peek(), Tok::RBrace)
                 || ({
                     let p0 = me.save();
+                    (matches!(me.peek(), Tok::At)
+                        && (me.refuse((me.here().0, me.here().1), |me| rule!(AnnotationTarget))? || (me.committed(p0) && me.refuse((me.here().0, me.here().1), |me| rule!(AnnotationTarget))?)))
+                    || { me.back(p0); false }
+                })
+                || ({
+                    let p0 = me.save();
                     (me.flags.methods
                         && ({ let from = me.cur; (me.eat(&Tok::Type) || (me.committed(p0) && me.expected("Type")?)) && ({ let l_t = Capture { from, to: me.cur };
                         ({ let from = me.cur; (me._ident()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)) && ({ let l_n = Capture { from, to: me.cur };
@@ -2197,6 +2250,12 @@ impl Recognizer<'_> {
             (({ loop { let p = me.cur; if !me.eat_if(matches!(me.peek(), Tok::Doc(_))) || me.cur == p { break; } } true })
                 && ((
                 matches!(me.peek(), Tok::RBrace)
+                || ({
+                    let p0 = me.save();
+                    (matches!(me.peek(), Tok::At)
+                        && (me.refuse((me.here().0, me.here().1), |me| rule!(AnnotationTarget))? || (me.committed(p0) && me.refuse((me.here().0, me.here().1), |me| rule!(AnnotationTarget))?)))
+                    || { me.back(p0); false }
+                })
                 || me._o_intrinsic()?
                 || me._o_fn()?
             ) || (me.committed(p0) && me.expected("Fn")?)))
@@ -2765,6 +2824,7 @@ impl Recognizer<'_> {
                 ({
                     let p0 = me.save();
                     (me.flags.named
+                        && ({ loop { let p = me.cur; if !me.eat_if(matches!(me.peek(), Tok::Doc(_))) || me.cur == p { break; } } true })
                         && ({ loop { let p = me.cur; if !me._annotation()? || me.cur == p { break; } } true }))
                     || { me.back(p0); false }
                 })
@@ -2772,6 +2832,12 @@ impl Recognizer<'_> {
                     let p0 = me.save();
                     (matches!(me.peek(), Tok::At)
                         && (me.refuse((me.here().0, me.here().1), |me| rule!(AnnotationAnonymous))? || (me.committed(p0) && me.refuse((me.here().0, me.here().1), |me| rule!(AnnotationAnonymous))?)))
+                    || { me.back(p0); false }
+                })
+                || ({
+                    let p0 = me.save();
+                    (matches!(me.peek(), Tok::Doc(_))
+                        && (me.refuse((me.here().0, me.here().1), |me| rule!(DocAnonymous))? || (me.committed(p0) && me.refuse((me.here().0, me.here().1), |me| rule!(DocAnonymous))?)))
                     || { me.back(p0); false }
                 })
             ); true })

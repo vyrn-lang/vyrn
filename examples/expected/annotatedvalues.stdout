@@ -1,0 +1,2 @@
+{"shape":{"kind":"circle","r":1.500000},"size":{"Big":{"n":1}},"byName":{"a\"b":2},"byId":{"7":true},"host":{"name":"a","port":80},"steps":["Stop",{"Wait":-1},{"Call":[2,{"name":"b","port":81}]}],"byte":97,"scale":2.000000,"most":18446744073709551615}
+{"shape":{"kind":"dot"},"size":"Nil","byName":{},"byId":{},"host":{"name":"","port":1},"steps":[],"spare":{"name":"c","port":82},"byte":0,"scale":0.100000,"most":0}

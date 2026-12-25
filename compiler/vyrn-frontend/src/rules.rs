@@ -508,20 +508,26 @@ rules! {
         "a union's members share one base, but `{a}` is over `{ab}` and `{b}` over `{bb}`";
     RecordWhere {} "a record type cannot have a `where` clause";
     NotRecord { name } "`{name}` does not resolve to a record";
+    FailureUnread { ty, failure }
+        "this `{ty}` may hold a failure of type `{failure}` that nothing reads"
+        fix "`?` after the call, to hand the failure to the caller"
+        fix "`match` or `if let`, to handle it here"
+        fix "`let _ = ..`, to ignore it";
     AnnotationKind { name }
         "`@{name}` names no record type and no `gen fn`: an annotation names an imported one";
     AnnotationLocal { name }
         "`@{name}` is declared here or by the language: an annotation names an imported record type";
     AnnotationArgs { name } "`@{name}` is a record type: write its fields as `@{name} {{ .. }}`";
     AnnotationFieldType { name, field, ty }
-        "`{name}` cannot be an annotation: its field `{field}` is `{ty}`, and an \
-        annotation's fields are `Int64`, `String` or `Bool`";
+        "`{name}` cannot be an annotation: its field `{field}` holds `{ty}`, which has no JSON form, \
+        and a generator reads an annotation by `fromJson`";
     AnnotationNotConstant { name, field }
-        "field `{field}` of `@{name}` is no constant: an annotation holds literals";
+        "field `{field}` of `@{name}` is no constant: an annotation holds literals, and options, \
+        variants, arrays, maps and records of them";
     AnnotationMember { name, member, decl }
         "`@{name}` sits on `{member}`, which is no field or variant of `{decl}`";
     AnnotationGenOnMember { name }
-        "`@{name}` runs a generator, so it sits on a `type` declaration, not on a field or a variant";
+        "`@{name}` runs a generator, so it sits on a `type` declaration alone";
     AnnotationGenSignature { name }
         "`gen fn {name}` annotates nothing: an annotation's generator takes a `TypeCode` and a \
         `ModuleInterface` first";
@@ -532,7 +538,10 @@ rules! {
     AnnotationWroteAnnotation { name }
         "`@{name}` wrote an annotation: generated code holds none, so a module generates in one round";
     AnnotationUnread { name }
-        "no generator reads `@{name}`: annotate the declaration with a generator of the module that declares `{name}`";
+        "no generator reads `@{name}`: the module that declares it exports none that reflects a \
+        module, and none of its generators annotates this declaration";
+    AnnotationUnlisted { name, decl }
+        "no generator reads `@{name}`: a reflection lists a module's exports, and `{decl}` is private";
     AnnotationWroteTwice { name, other, line }
         "`@{name}` writes `{other}`, which line {line} declares already";
     ValidatedBaseNotScalar { name }
@@ -1384,7 +1393,12 @@ rules! {
         `extern fn`, `gen fn`, `mut fn`, or `theorem`";
     ExportToExtern {}
         "an `extern fn` takes no `export to`: the JS host imports it, not a module";
-    AnnotationTarget {} "an annotation sits on a `type` declaration, a field or a variant";
+    AnnotationTarget {}
+        "an annotation sits on a `type` declaration, a field, a variant, a function \
+        or a parameter of one";
+    DocAnonymous {}
+        "a `///` doc on a field needs the outermost record of a `type` declaration; \
+        name this record type and document it there, or write `//`";
     AnnotationAnonymous {}
         "an annotation on a field needs the outermost record of a `type` declaration; \
         an anonymous record has no declaration to carry it";

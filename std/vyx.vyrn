@@ -3528,7 +3528,7 @@ gen fn vyxEmittedInterface(comps: Array<VyxComp>) -> ModuleInterface {
         for slot in c.slots {
             ps.push(ParamInfo { name: vyxSlotParam(slot), spelling: "consume Array<Html>", schema: vyxNoSchema(), uncodable: "" })
         }
-        fns.push(FnInfo { name: c.fnName.copy(), params: ps, ret: "Html", retSchema: vyxNoSchema(), retUncodable: "", mutates: false, origin: vyxNoOrigin() })
+        fns.push(FnInfo { name: c.fnName.copy(), params: ps, ret: "Html", retSchema: vyxNoSchema(), retUncodable: "", mutates: false, origin: vyxNoOrigin(), annotations: [] })
     }
     return ModuleInterface { functions: fns, types: [] }
 }
@@ -3814,7 +3814,7 @@ export to "./ui" gen fn vyxPageInterface(source: String) -> ModuleInterface {
             for spelling in f.paramTypes {
                 ps.push(ParamInfo { name: "", spelling: spelling.copy(), schema: vyxNoSchema(), uncodable: "" })
             }
-            fns.push(FnInfo { name: f.name.copy(), params: ps, ret: f.ret.copy(), retSchema: vyxNoSchema(), retUncodable: "", mutates: false, origin: vyxNoOrigin() })
+            fns.push(FnInfo { name: f.name.copy(), params: ps, ret: f.ret.copy(), retSchema: vyxNoSchema(), retUncodable: "", mutates: false, origin: vyxNoOrigin(), annotations: [] })
         }
     }
     return ModuleInterface { functions: fns, types: [] }

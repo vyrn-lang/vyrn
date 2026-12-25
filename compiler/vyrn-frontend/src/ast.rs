@@ -621,6 +621,10 @@ pub struct Program {
     /// key, for the types this program declares: a module the program does
     /// not load still meets a clause's bound by them.
     pub proved_impls: std::collections::BTreeSet<(String, String)>,
+    /// The modules that export a `gen fn` and reflect a module, so a record
+    /// one declares may annotate what a reflection lists. The link names them
+    /// where the program holds an annotation.
+    pub reflectors: std::collections::BTreeSet<Name>,
     /// The session of the host that analyses this program. The loader stamps
     /// the load's; a parsed program has none.
     pub session: crate::session::SessionRef,
@@ -798,10 +802,7 @@ pub const DEFAULT_LOG_LEVEL: usize = 2;
 /// `vyrnModule` and `vyrnType` answer. A program pays nothing for one it does not name;
 /// `types::record_fields` states the fields.
 pub fn is_gen_record(n: &str) -> bool {
-    matches!(
-        n,
-        "Token" | "VyrnNode" | "AnnotationInfo" | "AnnotationField"
-    )
+    matches!(n, "Token" | "VyrnNode" | "AnnotationInfo")
 }
 
 /// The builtins spelled as ordinary identifiers rather than with an `@` prefix.
@@ -1042,6 +1043,9 @@ pub struct TypeDecl {
     /// `ctor::name_unions` fills it, before the checker, with `base` the
     /// members' base and `predicate` the `||` of their rules.
     pub members: Vec<Type>,
+    /// The `///` docs on the fields of its outermost record and on its
+    /// variants ([`TypeDecl::member_doc`]).
+    pub member_docs: Vec<MemberDoc>,
     /// The annotations written on the declaration and on its members, in
     /// source order. A synthetic `Decl.field` holds none: its field's stay here.
     pub annotations: Vec<Annotation>,
@@ -1062,6 +1066,19 @@ pub struct TypeDecl {
     /// ([`TypeDecl::written`]).
     pub written: Option<String>,
     pub line: usize,
+}
+
+/// The `///` doc of the field or variant `member` of a declaration.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MemberDoc {
+    pub member: String,
+    pub doc: String,
+}
+
+/// The doc in `docs` of `member`, a linked variant by the name its module wrote.
+pub fn doc_in<'a>(docs: &'a [MemberDoc], member: &str) -> Option<&'a str> {
+    let member = written_variant(member);
+    Some(&docs.iter().find(|d| d.member == member)?.doc)
 }
 
 /// The positions of a record's fields not marked `export`: the first 64 as
@@ -1132,11 +1149,11 @@ pub struct IntrinsicType {
 }
 
 /// `@name`, `@name(args)` or `@Name { field: value }` before a type
-/// declaration, a field of its outermost record or a variant. It never
-/// changes the declaration it sits on.
+/// declaration, a field of its outermost record, a variant, a function or a
+/// parameter of one. It never changes the declaration it sits on.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Annotation {
-    /// The field or variant it sits on; `None` for the declaration.
+    /// The field, variant or parameter it sits on; `None` for the declaration.
     pub member: Option<String>,
     /// What follows the `@`: a name ([`Expr::Var`], or [`Expr::Field`] through a
     /// namespace until the loader resolves it), a record literal
@@ -1169,6 +1186,11 @@ impl Annotation {
 }
 
 impl TypeDecl {
+    /// The `///` doc of the field or variant `member`.
+    pub fn member_doc(&self, member: &str) -> Option<&str> {
+        doc_in(&self.member_docs, member)
+    }
+
     /// The type `value` holds in the predicate: the base of a refinement of a
     /// scalar. `None` for a declaration without a predicate or over a record.
     pub fn refined(&self) -> Option<&Type> {
@@ -1770,6 +1792,9 @@ pub struct Function {
     /// The words of an `intrinsic fn`'s `effects` clause, as written; empty without one.
     /// [`crate::effects::declared`] reads them.
     pub effects: Vec<String>,
+    /// The annotations written on the function and on its parameters, in
+    /// source order. No judgment of the body reads them.
+    pub annotations: Vec<Annotation>,
     /// The cases of the `proof` block after the body; empty without one.
     pub proof: Vec<ProofCase>,
     /// The rules of a proposition declared by them, `type P(..) -> Prop =
@@ -1921,6 +1946,7 @@ impl Function {
             is_intrinsic: false,
             effects: Vec::new(),
             proof: Vec::new(),
+            annotations: Vec::new(),
             rules: None,
         }
     }
@@ -4326,6 +4352,9 @@ impl Numbering {
         }
         if let Body::Written(b) = &mut f.body {
             self.block(b);
+        }
+        for a in &mut f.annotations {
+            self.expr(&mut a.expr);
         }
     }
 

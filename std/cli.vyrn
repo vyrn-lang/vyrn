@@ -26,8 +26,8 @@
 /// - A value is validated by construction: `--port 99999` reaches
 ///   `Port?(99999)`, and its `None` becomes an `Issue` worded from that type's
 ///   `Schema`, so the parser and the program run one check.
-/// - An option's help text is the `///` above its named type
-///   (`TypeInfo.schema.doc`), so a documented option needs a named type.
+/// - An option's help text is the `///` on its field, or without one the `///`
+///   above its named type.
 /// - `--help` is a question about argv, not a value in the record: ask it with
 ///   `wantsHelp(argv)` before parsing.
 ///
@@ -323,10 +323,8 @@ fn cliWant(named: String, base: String, bounds: String) -> String {
 gen fn cliOptShort(t: TypeInfo, field: String) -> Option<String> {
     for a in t.annotations {
         if a.member == field && a.name == "Opt" && a.module == "std/cli" {
-            for f in a.fields {
-                if let StrVal(s) = f.value {
-                    return Some(s.copy())
-                }
+            if let Valid(opt) = fromJson<Opt>(a.value) {
+                return Some(opt.short.copy())
             }
         }
     }
@@ -407,6 +405,11 @@ gen fn cliPlansOf(t: TypeInfo, iface: ModuleInterface) -> Array<CliPlan> {
                     }
                 }
             }
+            if let Some(d) = f.doc {
+                doc = d.copy()
+            }
+            // One row a line of help.
+            doc = doc.replace("\n", " ")
             let mut short = ""
             if let Some(s) = cliOptShort(t, f.name) {
                 if s != "" {
@@ -461,7 +464,7 @@ fn cliHelpLeft(p: CliPlan) -> String {
     return head + p.long
 }
 
-/// The right column: the option type's own `///`, plus its rule.
+/// The right column: the option's `///`, plus its type's rule.
 fn cliHelpRight(p: CliPlan) -> String {
     if p.bounds == "" {
         return p.doc.copy()

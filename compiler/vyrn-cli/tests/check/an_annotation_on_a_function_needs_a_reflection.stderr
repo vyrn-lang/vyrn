@@ -1,0 +1,2 @@
+an_annotation_on_a_function_needs_a_reflection.vyrn:3:1: no generator reads `@Skip`: the module that declares it exports none that reflects a module, and none of its generators annotates this declaration
+an_annotation_on_a_function_needs_a_reflection.vyrn:4:13: no generator reads `@Opt`: the module that declares it exports none that reflects a module, and none of its generators annotates this declaration

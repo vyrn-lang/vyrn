@@ -1,0 +1,12 @@
+// A route sits on the function it describes, and a query name on its parameter.
+// `routeTable` reads both from the module's reflection.
+import { routeTable } from "./annotated/route_gen"
+import { routes } from routeTable("./annotated/users")
+import { print } from "std/io"
+
+fn main() -> Int64 {
+    for line in routes() {
+        print(line)
+    }
+    return 0
+}

@@ -20,7 +20,7 @@ fn main() -> Int64 {
 ## Lexical rules
 
 - A statement ends at the end of its line. `;` is an optional separator, so `let x = 1; let y = 2` is two statements.
-- `//` starts a comment. `///` is a documentation comment on the declaration that follows; `vyrn doc` and editor hover read it. There are no block comments.
+- `//` starts a comment. `///` is a documentation comment on the declaration that follows, or on a field of its outermost record or a variant; `vyrn doc`, editor hover, `jsonSchema` and `@cli` help read it. There are no block comments.
 - Names are lowerCamelCase for values and functions, UpperCamelCase for types and variants.
 - Keywords: `fn let mut if else while for in drop protocol import export impl self return true false type enum where match region break continue`. The words `gen`, `extern`, `test`, `bench`, `contract`, `logging`, `read`, `modify`, `consume`, `await`, `fork`, `lazy` and `as` are keywords only where the grammar expects them.
 
@@ -60,7 +60,7 @@ A file holds these top-level forms, in any order:
 
 ### Annotations
 
-An annotation is data a generator reads off a declaration. It is `@Name { field: value }` before a `type` declaration, a field of its outermost record or an enum variant, after the doc comment and before `export`. `@Name` alone is `@Name {}`.
+An annotation is data a generator reads off a declaration. It is `@Name { field: value }` before a `type` declaration, a field of its outermost record, an enum variant, a function or a parameter of a function, after the doc comment and before `export`. `@Name` alone is `@Name {}`.
 
 ```vyrn
 import { Opt } from "./flags"
@@ -73,10 +73,20 @@ export type Serve = {
 }
 ```
 
-- `Name` is an imported record type whose fields are `Int64`, `String` or `Bool`, or `ns.Name` through a namespace import. Every field of the literal is a constant.
+```vyrn
+import { Query, Route } from "./routes"
+
+@Route { path: "/users", method: "GET" }
+export fn findUsers(@Query { name: "q" } text: String) -> Array<String> {
+    return []
+}
+```
+
+- `Name` is an imported record type whose fields have a JSON form ([Input and output](#input-and-output)), or `ns.Name` through a namespace import. Every field of the literal is a constant: a literal, or an option, a variant, an array, a map or a record of constants. A constant a refinement type rejects is refused where it is written.
 - An annotation never changes the declaration it sits on, and no judgment of the program reads it.
-- Reflection carries it: `TypeInfo.annotations` lists each one as an `AnnotationInfo`, with its declaration's written name and the import specifier of that declaration's module, the member it sits on (`""` for the declaration), its fields as `Value`s and the `Origin` of its `@`.
-- An annotation on a function, a parameter, a protocol, an impl, a statement or a field of an anonymous record is refused.
+- Reflection carries it: `TypeInfo.annotations` and `FnInfo.annotations` list each one as an `AnnotationInfo`, with its declaration's written name and the import specifier of that declaration's module, the field, variant or parameter it sits on (`""` for the declaration), its value as JSON and the `Origin` of its `@`. A generator gets the record back typed: `fromJson<Route>(a.value)`.
+- It needs a reader, because a mark nothing reads does nothing. The module that declares `Name` reads it in one of two ways: a generator annotation of that module sits on the same type, or the module exports a `gen fn` and reflects a module with `moduleInterface` or `moduleCode`. A reflection lists a module's exports, so the second way reads no annotation on a private declaration. Any other annotation is refused.
+- An annotation on a protocol, an impl, a method, a theorem, a statement or a field of an anonymous record is refused.
 
 An annotation whose name is an imported `gen fn g(t: TypeCode, iface: ModuleInterface, ..)` is a generator. It sits on a `type` declaration, takes constants for the parameters after the second, and runs once while its module loads:
 
@@ -96,7 +106,21 @@ fn main() -> Int64 {
 - `t` is the declaration as written, its annotations included, and `iface.types` holds every type its shape names, transitively, as the module and its imports declare them. A generator reads its own module as written and each imported module whole.
 - What it writes joins the declaration's module: that module's code and its importers see the names as the module's own, and the output sees the module's names and its imports. Everything it writes takes the declaration's visibility, so `@describe export type Point` exports `describePoint`.
 - The output writes no `export`, no annotation and no name its module or another annotation of it declares; each is refused at the annotation. So a module generates in one round, after its imports.
-- A generator reads data annotations through `t.info.annotations`, by name and module. A data annotation needs a reader: a generator annotation on the same declaration whose `gen fn` the data type's module declares. Without one it is refused, because nothing would read it.
+- A generator reads data annotations through `t.info.annotations`, by name and module.
+
+What Rust writes as an attribute, Vyrn writes as the construct that does the work, and an annotation is only data:
+
+| Rust | Vyrn |
+|---|---|
+| `#[derive(PartialEq, Hash)]` | `impl Eq for T` and `impl Hashable for T` with no body ([Generics and protocols](#generics-and-protocols)) |
+| `#[derive(Serialize, Deserialize)]` | Nothing: `toJson(x)` and `fromJson<T>(s)` read the type |
+| `#[derive(Parser)]` of clap, any derive macro | A generator annotation, such as `@cli` |
+| `#[get("/users")]`, any helper attribute | A data annotation, such as `@Route { .. }` |
+| `#[test]`, `#[bench]` | `test "name" { .. }`, `bench "name" { .. }` |
+| `#[must_use]` | `impl MustUse for T {}`; an unread failure is refused without it |
+| `#[no_mangle] pub extern "C" fn` | `export extern fn` |
+| `#[doc = ".."]` | `///` |
+| `#[inline]`, `#[allow(..)]`, `#[cfg(..)]`, `#[deprecated]` | None |
 
 ## Bindings
 
@@ -335,7 +359,7 @@ fn step(x: Int64) -> Int64 where small(x) ==> small(value) {
 - A `String` type whose patterns no string matches, such as `"a^b"`, is refused at its declaration: no value of it exists.
 - A `String` type whose regular expression denotes a finite language is a finite string type. A pattern with an assertion is a regular language like any other, so it takes part in the proofs below. An interpolation whose holes are all finite types has a finite type too, and assigning it to a refinement type over `String` is proven by automaton containment at compile time, or refused with the key that escapes.
 
-`schemaOf<T>()` reads a refinement type's declaration at compile time and answers a `Schema` record: name, base type, `///` doc, bounds, `multipleOf`, length bounds and pattern. `jsonSchema<T>()` writes the JSON Schema document for any type, a union's as the `anyOf` of its members' schemas, a union of records as their `oneOf`, a literal type's as its `const`, and a union's of literals as their `enum`. `schemaOf` of a union is refused, because one `Schema` describes one declaration. Either is refused over a type whose rule calls a function, because no schema keyword states a call. Either is refused over a type parameter, because the answer is computed where the call is checked. Neither is runtime reflection: the compiler computes the answer, and types are erased before the program runs.
+`schemaOf<T>()` reads a refinement type's declaration at compile time and answers a `Schema` record: name, base type, `///` doc, bounds, `multipleOf`, length bounds and pattern. `jsonSchema<T>()` writes the JSON Schema document for any type, a union's as the `anyOf` of its members' schemas, a union of records as their `oneOf`, a literal type's as its `const`, and a union's of literals as their `enum`. The `///` of a type, a field and a variant is its `description`, and an import of the document gives it back; `///` on a variant turns an `enum` of names into a `oneOf`, because a name in an `enum` holds no description. `schemaOf` of a union is refused, because one `Schema` describes one declaration. Either is refused over a type whose rule calls a function, because no schema keyword states a call. Either is refused over a type parameter, because the answer is computed where the call is checked. Neither is runtime reflection: the compiler computes the answer, and types are erased before the program runs.
 
 ### Proofs
 
@@ -684,6 +708,7 @@ With no `else` the `let` traps: `let Tagged(tag, n) = entry` stops with ``let `T
 
 - `expr?` resolves through `Fallible`: it yields the operand's success payload, or returns its failure from the enclosing function. The function's result type implements `Fallible` too, with a `Failure` the operand's is assignable to, and its `fail` builds the returned value. The failure itself is never converted.
 - `Option` and `Result` implement `Fallible` in `std/option` and `std/result`: `Some` and `Ok` succeed, `None` fails with `Unit` and `Err(e)` with `e`. So `?` on a `Result<T, E>` in a function that returns `Result<U, E>` returns its `Err`, and `?` on an `Option` in a function that returns `Result` is refused. A `Unit` failure has no value to hand on, so it goes only into a result whose failing variant carries nothing.
+- A call whose failure nothing reads is refused. A statement or a `match` arm used as one that yields a `Result`, or a value of any type whose `Fallible` failure is not `Unit`, is written with `?`, matched, or bound to `_` to say it is ignored: `let _ = removeFile(tmp)`. An `Option` carries no failure, so `m.remove(k)` stands alone.
 - `a ?? b` yields `a`'s success payload, or `b`. It works on `Option` and `Result`, and `b` may be `panic(..)`.
 - `panic(msg)`, imported from `std/assert`, ends the program with `error: msg (file:line)` on standard error and exit code 1. It is for a case that cannot happen. Nothing unwinds and nothing catches a panic.
 - A trap (an index out of range, a division by zero, a failed validation) ends the program with `error: <reason>` on standard error and exit code 1. Every engine prints the same bytes.
