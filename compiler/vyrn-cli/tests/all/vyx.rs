@@ -2039,6 +2039,34 @@ fn a_slot_in_a_loop_or_used_twice_renders_each_time() {
 }
 
 #[test]
+fn a_slot_takes_a_v_if_and_refuses_what_it_would_drop() {
+    let part = |tag: &str, slot: &str| {
+        let dir = button_project(tag, "<Part><i>x</i></Part>");
+        write(
+            &dir.join("c/Part.vyx"),
+            &format!("<script>\nprops {{ on: Bool = false }}\n</script>\n<template>\n<p>{slot}</p>\n</template>"),
+        );
+        run_app(&dir)
+    };
+    let (ok, out) = part(
+        "slotif",
+        r#"<b v-if="on">on</b><slot v-else/><slot v-if="on"/>"#,
+    );
+    assert!(ok && out.trim() == "<p><i>x</i></p>", "{out}");
+    for (tag, attr) in [
+        ("slotfor", r#"v-for="n in [1, 2]""#),
+        ("slotclass", r#"class="a""#),
+    ] {
+        let (ok, out) = part(tag, &format!("<slot {attr}/>"));
+        assert!(!ok, "{attr} compiled:\n{out}");
+        assert!(
+            out.contains("c/Part.vyx:5:") && out.contains("not `"),
+            "{out}"
+        );
+    }
+}
+
+#[test]
 fn a_root_with_an_else_is_the_branch_itself_and_takes_the_tags_attributes() {
     let dir = button_project(
         "rootif",
