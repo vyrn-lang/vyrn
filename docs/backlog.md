@@ -40,6 +40,7 @@ Each item was checked against main at cbe254f on 2026-12-17, with `vyrn` built f
 
 ## Lowering
 
+- A generic record with a `where` does not build where its rule is checked at run time. Open: with `type Two<T> = { a: T, n: Int64 } where n <= 3`, `let a: Two<Int64> = Two { a: 1, n: k }` passes `vyrn check`, and `vyrn run` prints "no lowering for the body of `main` the core did not state". `ctor::constructors` writes no constructor for a generic declaration.
 - The core binds a copy for each `&&` of a condition. Open: `vyrn emit-lowered` of `if a > 0 && b > 0 && a < b` writes `let @t5 = @t2` and `let @t7 = @t1`.
 
 ## One home

@@ -467,6 +467,9 @@ rules! {
     DefaultMismatch { where_, vty, ty } "{where_} defaults to {vty}, but is declared `{ty}`";
     FnTypeWhere {} "a function type cannot carry a `where` predicate";
     DuplicateField { field, record } "duplicate field `{field}` in record `{record}`";
+    GenericRefinement { name, param }
+        "`{name}` is a refinement type, so it takes no type parameter `{param}`: declare \
+        one refinement type for each base";
     EnumWhere {} "an enum type cannot have a `where` clause";
     EnumEmpty { name } "enum `{name}` has no variants";
     UnionMember { m }

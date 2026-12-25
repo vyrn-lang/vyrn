@@ -3774,6 +3774,12 @@ impl<'a> Checker<'a> {
             }
             return Ok(());
         }
+        // A refinement type is one type with one rule and one constructor; a
+        // type parameter would make one for each instance.
+        if let (Some(tp), true) = (t.type_params.first(), t.predicate.is_some()) {
+            let name = DeclName(&t.name);
+            return Err(cerr!(t.line, GenericRefinement, name, param = tp.name));
+        }
         // A transparent alias to `Option`, `Result`, `Map` or `Array`, so a
         // codable one can be named for `fromJson`. No `where` clause: the
         // elements carry their own.
