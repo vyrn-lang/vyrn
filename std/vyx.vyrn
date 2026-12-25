@@ -1724,8 +1724,12 @@ fn vyxScopeOne(sel: String, scope: String) -> String {
     let ba = bytes(sel)
     let g = vyxGlobalAt(ba, 0)
     let headEnd = if g >= 0 { g } else { ba.length }
-    let head = vyxSlice(ba, 0, headEnd)
-    let core = head.trim()
+    // A combinator before a `:global` joins it to the compound that takes the attribute.
+    let mut coreEnd = headEnd
+    while coreEnd > 0 && vyxCssJoins(ba[coreEnd - 1]) {
+        coreEnd = coreEnd - 1
+    }
+    let core = vyxSlice(ba, 0, coreEnd)
     let tail = vyxUnwrapGlobals(vyxSlice(ba, headEnd, ba.length))
     if core.byteLength == 0 {
         return tail
@@ -1735,8 +1739,7 @@ fn vyxScopeOne(sel: String, scope: String) -> String {
     let mut start = 0
     let mut k = 0
     while k < cb.length {
-        let c = cb[k]
-        if (c == ' ' || c == '>' || c == '+' || c == '~' || c == '\t' || c == '\n') && vyxCssDepth(cb, k) == 0 {
+        if vyxCssJoins(cb[k]) && vyxCssDepth(cb, k) == 0 {
             start = k + 1
         }
         k = k + 1
@@ -1749,9 +1752,13 @@ fn vyxScopeOne(sel: String, scope: String) -> String {
         }
         j = j - 1
     }
-    // `sel` starts with no whitespace, so the gap before a `:global` follows `core`.
-    let gap = vyxSlice(ba, core.byteLength, headEnd)
+    let gap = vyxSlice(ba, coreEnd, headEnd)
     return vyxSlice(cb, 0, at) + "[" + scope + "]" + vyxSlice(cb, at, cb.length) + gap + tail
+}
+
+/// Whether `c` stands between two compounds of a selector: a combinator or whitespace.
+fn vyxCssJoins(c: UInt8) -> Bool {
+    return c == ' ' || c == '>' || c == '+' || c == '~' || c == '\t' || c == '\r' || c == '\n'
 }
 
 /// How many brackets, parentheses and quotes enclose byte `at` of `ba`.
@@ -4811,6 +4818,12 @@ test "a literal close-script tag inside a helper string does not truncate the se
 
 // The template section is markup. Each case asserts the exact extent; read as
 // code, each runs past the real close tag or stops before it.
+
+test "a combinator before a global part stays between it and the scoped one" {
+    assert(vyxScopeSelector(".a > :global(.b > .c:hover)", "s") == ".a[s] > .b > .c:hover")
+    assert(vyxScopeSelector(".a:hover :global(b)", "s") == ".a[s]:hover b")
+    assert(vyxScopeSelector(".a + .b", "s") == ".a + .b[s]")
+}
 
 test "an odd double quote in text content is a character, not a string" {
     let src = "<template><p>a 6\" nail</p></template>\n"
