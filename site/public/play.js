@@ -1,7 +1,7 @@
 import { $, $$ } from "./dom.js";
 import { writeClipboard } from "./copy.js";
-import { loadPlay } from "./play-wasm.js";
-import { highlight, scrollLayer, showDiagnostics } from "./play-paint.js";
+import { openCompiler } from "./play-compiler.js";
+import { painter, scrollLayer, showDiagnostics } from "./play-paint.js";
 import { runInWorker, say, showRun, stopWorker } from "./play-run.js";
 import { encodeSource, sourceFromHash } from "./play-share.js";
 import { mountIde } from "./play-ide.js";
@@ -51,24 +51,14 @@ export function mountPlay(root, opts = {}) {
   let ide = null;
   const kindOf = (textarea) => (ide ? ide.kindOf(textarea) : "vyrn");
 
-  function spansOf(src, kind) {
-    if (!play || !kind) return [];
-    try {
-      return play.tokens(src, kind).spans || [];
-    } catch (err) {
-      return [];
-    }
-  }
-
-  function paint() {
-    const src = input.value;
-    layer.innerHTML = highlight(src, spansOf(src, kindOf(input)));
-    syncScroll();
-  }
-
-  function syncScroll() {
-    scrollLayer(input, layer);
-  }
+  // The painter of a textarea and its layer. A text that does not lex has no spans, and keeps the ones it carries.
+  const painterOf = (t, code) =>
+    painter(t, code, async (src) => {
+      const kind = kindOf(t);
+      if (!play || !kind) return null;
+      return play.tokens(src, kind).then((answer) => answer.spans || null, () => null);
+    });
+  const paint = painterOf(input, layer);
 
   function showDiags(diags) {
     // A diagnostic in another tab is listed with its place, unanchored here.
@@ -87,24 +77,39 @@ export function mountPlay(root, opts = {}) {
     host.setSelectionRange(at, at);
   }
 
-  function recheck() {
+  let checking = false;
+  let checkAgain = false;
+
+  // One check at a time: an edit made during one asks for another when it ends, and its own answer is dropped.
+  async function recheck() {
     if (!play) return;
-    const kind = kindOf(srcHost());
-    if (!srcHost().value.trim() || !kind) {
+    if (checking) {
+      checkAgain = true;
+      return;
+    }
+    const host = srcHost();
+    const src = host.value;
+    const kind = kindOf(host);
+    if (!src.trim() || !kind) {
       showDiags(null);
       return;
     }
+    checking = true;
+    let diags;
     try {
-      showDiags(play.check(srcHost().value, kind, project()).diagnostics);
+      diags = (await play.check(src, kind, project())).diagnostics;
     } catch (err) {
-      showDiags([
-        {
-          line: 0,
-          col: 0,
-          severity: "error",
-          message: "this program is nested too deep for the browser to check",
-        },
-      ]);
+      const message = err.deep ? "this program is nested too deep for the browser to check" : err.message;
+      diags = [{ line: 0, col: 0, severity: "error", message }];
+    }
+    checking = false;
+    if (checkAgain) {
+      checkAgain = false;
+      recheck();
+    } else if (srcHost() === host && host.value === src) {
+      showDiags(diags);
+    } else {
+      scheduleCheck();
     }
   }
 
@@ -132,7 +137,7 @@ export function mountPlay(root, opts = {}) {
     status.textContent = "Running…";
     say(outPane, "…", "dim");
     const src = srcHost().value;
-    runInWorker(src, stdin ? stdin.value : "", project(), {
+    runInWorker(src, stdin ? stdin.value : "", project(), play, {
       done: (r) => {
         if (r.exitCode === undefined) {
           say(outPane, "This program did not compile.", "dim");
@@ -162,11 +167,12 @@ export function mountPlay(root, opts = {}) {
     original = e.src;
     if (stdin) stdin.value = e.stdin;
     if (stdinBox) stdinBox.open = e.stdin.length > 0;
-    edited();
+    paint(true);
+    scheduleCheck();
   }
 
   input.addEventListener("input", edited);
-  input.addEventListener("scroll", syncScroll);
+  input.addEventListener("scroll", () => scrollLayer(input, layer));
 
   input.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
@@ -209,7 +215,7 @@ export function mountPlay(root, opts = {}) {
     });
   }
 
-  ide = mountIde(root, { input, layer, editor, runBtn, stdin, examples, diagPane, paint, scheduleCheck, spansOf, ready: () => play !== null, startCompiler, api: () => play });
+  ide = mountIde(root, { input, layer, editor, runBtn, stdin, examples, diagPane, paint, painterOf, scheduleCheck, ready: () => play !== null, startCompiler, api: () => play });
   const srcHost = ide ? ide.srcHost : () => input;
   // The tab being read and every tab's text: a relative import or a generator's
   // read resolves to a tab.
@@ -232,19 +238,20 @@ export function mountPlay(root, opts = {}) {
   } else if (picker && picker.value) {
     load(picker.value);
   }
-  paint();
+  paint(true);
 
   let starting = false;
   function startCompiler() {
     if (play || starting) return;
     starting = true;
-    loadPlay(new URL("play.wasm", import.meta.url)).then(
+    openCompiler().then(
       (api) => {
         starting = false;
         play = api;
         runBtn.disabled = false;
         status.textContent = "Ready";
-        edited();
+        paint(true);
+        scheduleCheck();
         if (ide) ide.onPlayReady();
         if (opts.onReady) opts.onReady();
       },
