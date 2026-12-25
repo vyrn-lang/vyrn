@@ -2457,9 +2457,9 @@ impl<'b> Kernel<'b> {
                     },
                 };
             }
-            St::Return { line, stmt, .. } => {
+            St::Return { line, site, .. } => {
                 self.here = *line;
-                self.stmt = *stmt;
+                self.stmt = *site;
                 self.by = By::Return;
                 self.takes.set(Taker::Stores);
             }

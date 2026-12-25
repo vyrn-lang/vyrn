@@ -1,0 +1,6 @@
+fn take(s: consume String) -> String { return s }
+fn or(s: read String, c: Bool) -> String { return if c { take(s) } else { s } }
+
+fn main() -> Int64 {
+    return 0
+}

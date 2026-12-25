@@ -3117,8 +3117,8 @@ impl<'a> Builder<'a> {
         Ok(())
     }
 
-    /// The `return` statement `sid`, leaving by the exit `site`: the streams closed, the
-    /// exit's releases, and the return.
+    /// The `return` that leaves by the exit `site`: the streams closed, the exit's
+    /// releases, and the return.
     /// The releases skip the binding the returned value reads out of
     /// (`return d.s`), so the kernel refuses such a return as a return, not
     /// as a write around a live alias.
@@ -3126,7 +3126,6 @@ impl<'a> Builder<'a> {
         &mut self,
         v: Option<Val>,
         site: NodeId,
-        sid: NodeId,
         line: usize,
         out: &mut Vec<St>,
     ) -> Result<(), Gap> {
@@ -3135,7 +3134,6 @@ impl<'a> Builder<'a> {
         out.push(St::Return {
             value: v,
             site,
-            stmt: sid,
             is_try: false,
             line,
         });
@@ -3163,13 +3161,7 @@ impl<'a> Builder<'a> {
     ///
     /// `Ok(false)` for any other shape. A `match` with a block arm
     /// is left whole: a block arm carries its own exits.
-    fn return_through(
-        &mut self,
-        e: &'a Expr,
-        sid: NodeId,
-        line: usize,
-        out: &mut Vec<St>,
-    ) -> Result<bool, Gap> {
+    fn return_through(&mut self, e: &'a Expr, line: usize, out: &mut Vec<St>) -> Result<bool, Gap> {
         match e {
             Expr::IfExpr {
                 cond,
@@ -3181,9 +3173,9 @@ impl<'a> Builder<'a> {
                 let site = e.id();
                 let c = self.condition(cond, "if", *at, out)?;
                 let mut t = Vec::new();
-                self.arm_returns(then_branch, sid, line, &mut t)?;
+                self.arm_returns(then_branch, line, &mut t)?;
                 let mut f = Vec::new();
-                self.arm_returns(else_branch, sid, line, &mut f)?;
+                self.arm_returns(else_branch, line, &mut f)?;
                 out.push(St::If {
                     cond: c,
                     then: t,
@@ -3222,13 +3214,13 @@ impl<'a> Builder<'a> {
                     let ArmBody::Expr(ae) = &arm.body else {
                         return gap("a block arm under a returned match", *mline);
                     };
-                    let v = self.val(ae, &mut body)?;
+                    let v = self.arm_value(ae, &mut body)?;
                     let frees = self.arm_frees(mid, i as u32, &binds, &mut body);
                     self.edge_drops(mid, i as u32, &mut body)?;
                     // Every arm returns, so the scrutinee's release goes here:
                     // nothing reaches the statement after the switch.
                     self.drops_at(Exit::Scrutinee, mid, &mut body)?;
-                    self.return_exit(Some(v), ae.id(), sid, line, &mut body)?;
+                    self.return_exit(Some(v), ae.id(), line, &mut body)?;
                     self.frame.scope.truncate(mark);
                     core_arms.push(Arm {
                         binds,
@@ -3257,20 +3249,23 @@ impl<'a> Builder<'a> {
 
     /// One arm of a returned `if` or `match`: its value, and the return that
     /// carries it out. A nested `if`/`match` carries the exit on down.
-    fn arm_returns(
-        &mut self,
-        e: &'a Expr,
-        sid: NodeId,
-        line: usize,
-        out: &mut Vec<St>,
-    ) -> Result<(), Gap> {
-        if self.return_through(e, sid, line, out)? {
+    fn arm_returns(&mut self, e: &'a Expr, line: usize, out: &mut Vec<St>) -> Result<(), Gap> {
+        if self.return_through(e, line, out)? {
             return Ok(());
         }
         let held = self.frame.held.len();
-        let v = self.val(e, out)?;
+        let v = self.arm_value(e, out)?;
         self.frame.held.truncate(held);
-        self.return_exit(Some(v), e.id(), sid, line, out)
+        self.return_exit(Some(v), e.id(), line, out)
+    }
+
+    /// The value of an arm of a returned `if` or `match`, read as a statement of
+    /// its own, so a refusal finds the arm's spelling of a name and not another's.
+    fn arm_value(&mut self, e: &'a Expr, out: &mut Vec<St>) -> Result<Val, Gap> {
+        let outer = std::mem::replace(&mut self.frame.stmt, e.id());
+        let v = self.val(e, out);
+        self.frame.stmt = outer;
+        v
     }
 
     fn block(&mut self, blk: &'a Block, out: &mut Vec<St>) -> Result<(), Gap> {
@@ -4141,7 +4136,7 @@ impl<'a> Builder<'a> {
                     }
                 }
                 if let Some(e) = value {
-                    if self.return_through(e, sid, *line, out)? {
+                    if self.return_through(e, *line, out)? {
                         return Ok(());
                     }
                 }
@@ -4150,7 +4145,7 @@ impl<'a> Builder<'a> {
                     (Some(e), None) => Some(self.val(e, out)?),
                     (None, _) => None,
                 };
-                self.return_exit(v, sid, sid, *line, out)?;
+                self.return_exit(v, sid, *line, out)?;
             }
             Stmt::Break { line, id: _ } => {
                 if let Some(Some(u)) = self.frame.walks.last().cloned() {
@@ -6900,7 +6895,6 @@ impl<'a> Builder<'a> {
                 stmts.push(St::Return {
                     value: Some(v),
                     site: NodeId::NONE,
-                    stmt: NodeId::NONE,
                     is_try: false,
                     line: *line,
                 });
@@ -8053,7 +8047,6 @@ impl<'a> Builder<'a> {
                 fail.push(St::Return {
                     value,
                     site: tid,
-                    stmt: tid,
                     is_try: true,
                     line: *line,
                 });
@@ -8286,7 +8279,6 @@ impl<'a> Builder<'a> {
         fail.push(St::Return {
             value,
             site: tid,
-            stmt: tid,
             is_try: true,
             line,
         });
