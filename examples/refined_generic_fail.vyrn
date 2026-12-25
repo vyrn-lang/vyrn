@@ -1,0 +1,25 @@
+// An operator in a generic body answers its type parameter, so each instance over a
+// refinement type checks the rule there: for a `let` with no type, an element and a
+// String as for a result.
+
+import { print } from "std/io"
+
+type Port = Int64 where value < 10
+type Tone = String where value =~ "[a-z]{1,4}"
+
+fn twice<T: Add>(v: T) -> T {
+    return v + v
+}
+
+fn squares<T: Num>(v: T) -> Array<T> {
+    let s = v * v
+    return [s, s - v]
+}
+
+fn main() -> Int64 {
+    print(twice(Port(4)))
+    print(squares(Port(3))[1])
+    print(twice(Tone("ab")))
+    print(twice(Port(8)))
+    return 0
+}

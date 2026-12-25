@@ -6946,7 +6946,7 @@ impl NsResolver<'_> {
             }
         }
         for im in &mut p.impls {
-            self.rewrite_type(&mut im.ty);
+            im.types_mut().for_each(|t| self.rewrite_type(t));
             for m in &mut im.methods {
                 let mut locals: HashSet<String> =
                     m.params.iter().map(|pm| pm.name.to_string()).collect();
@@ -9677,7 +9677,7 @@ fn rewrite_module_refs(
     }
     for im in &mut p.impls {
         ren(map, &mut im.protocol);
-        rewrite_type(&mut im.ty, map);
+        im.types_mut().for_each(|t| rewrite_type(t, map));
         for m in &mut im.methods {
             rewrite_function(m, rn);
         }

@@ -1,0 +1,29 @@
+// `?` hands what `failure` answers to `fail`, so both name one type.
+type Lost = { code: Int64 }
+type Late = { at: String }
+type Got = enum { Good(Int64), Bad(Lost) }
+
+impl Fallible for Got {
+    fn isSuccess(self) -> Bool {
+        return match self {
+            Good(_) => true,
+            Bad(_) => false,
+        }
+    }
+    fn success(self) -> Int64 {
+        return match self {
+            Good(n) => n,
+            Bad(_) => 0,
+        }
+    }
+    fn failure(self) -> Lost {
+        return Lost { code: 1 }
+    }
+    fn fail(f: consume Late) -> Got {
+        return Good(f.at.byteLength)
+    }
+}
+
+fn main() -> Int64 {
+    return 0
+}

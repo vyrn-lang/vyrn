@@ -1781,7 +1781,7 @@ impl<'a> Build<'a> {
         self.eat(&Tok::LBrace);
         let mut methods = Vec::new();
         let mut places = Vec::new();
-        let mut assoc: Vec<String> = Vec::new();
+        let mut assoc = Vec::new();
         let mut consts = Vec::new();
         let mut proofs = Vec::new();
         loop {
@@ -1818,8 +1818,8 @@ impl<'a> Build<'a> {
                 let aname = self.ident();
                 self.eat(&Tok::Eq);
                 let bound = self.type_();
-                assoc.push(aname.clone());
-                self.aliases.insert(aname, bound);
+                self.aliases.insert(aname.clone(), bound.clone());
+                assoc.push((aname, bound));
                 self.eat_semi();
                 continue;
             }
@@ -5859,7 +5859,7 @@ impl Unwrap for Int64 { type Output = Int64  fn get(self) -> Output { return sel
         // The protocol keeps `Output` as a type variable; the impl has resolved it.
         assert_eq!(p.protocols[0].methods[0].ret, Type::Param("Output".into()));
         assert_eq!(p.impls[0].methods[0].ret, Type::Int);
-        assert_eq!(p.impls[0].assoc, vec!["Output".to_string()]);
+        assert_eq!(p.impls[0].assoc, vec![("Output".to_string(), Type::Int)]);
 
         let (_, late) = parse_accum(
             lex("protocol Unwrap { type Output  fn get(self) -> Output }

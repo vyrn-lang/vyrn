@@ -1,9 +1,14 @@
 const RUN_LIMIT_MS = 5000;
 
+const TOO_DEEP =
+  "This program nests deeper than the browser's own stack allows while the compiler reads it. The ceiling is the engine's, not the language's: `vyrn run` compiles this program.";
+
 let worker = null;
 let runTimer = null;
+let runs = 0;
 
 export function stopWorker() {
+  runs++;
   clearTimeout(runTimer);
   runTimer = null;
   if (worker) {
@@ -12,13 +17,27 @@ export function stopWorker() {
   }
 }
 
-export function runInWorker(src, stdin, project, { done, fail }) {
+// Compiles `src` with `compiler`, then runs the module in a worker of its own, which the limit can end.
+export async function runInWorker(src, stdin, project, compiler, { done, fail }) {
   stopWorker();
-  worker = new Worker(new URL("play-worker.js", import.meta.url), { type: "module" });
-  worker.onmessage = (e) => {
+  const mine = runs;
+  let answer;
+  try {
+    answer = await compiler.compile(src, project);
+  } catch (err) {
+    if (mine === runs) fail(err.deep ? TOO_DEEP : err.message, "Stopped");
+    return;
+  }
+  if (mine !== runs) return;
+  if (!answer.module) {
+    done(answer);
+    return;
+  }
+  worker = new Worker(new URL("play-runner.js", import.meta.url), { type: "module" });
+  worker.onmessage = ({ data }) => {
     stopWorker();
-    if (e.data.ok) done(e.data.result);
-    else fail(e.data.error, "Stopped");
+    if (data.error === undefined) done(data.result);
+    else fail(data.error, "Stopped");
   };
   worker.onerror = () => {
     stopWorker();
@@ -28,7 +47,7 @@ export function runInWorker(src, stdin, project, { done, fail }) {
     stopWorker();
     fail(`Stopped after ${RUN_LIMIT_MS / 1000} seconds. The program was still running.`, "Stopped");
   }, RUN_LIMIT_MS);
-  worker.postMessage({ src, stdin, project });
+  worker.postMessage({ module: answer.module, stdin });
 }
 
 export function say(pane, text, cls) {
