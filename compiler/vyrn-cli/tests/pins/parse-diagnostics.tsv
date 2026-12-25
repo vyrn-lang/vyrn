@@ -200,6 +200,7 @@ compiler/vyrn-cli/tests/check/a_linked_type_called_as_a_function_is_named_as_wri
 compiler/vyrn-cli/tests/check/a_linked_type_read_as_a_variable_is_named_as_written.vyrn	0	cbf29ce484222325	20	19	0b39c00fc8fec9aa
 compiler/vyrn-cli/tests/check/a_literal_absorbed_by_its_base_leaves_the_base.vyrn	0	cbf29ce484222325	20	17	d415fcceb5070909
 compiler/vyrn-cli/tests/check/a_literal_key_after_its_insert_is_a_map_key.vyrn	0	cbf29ce484222325	20	19	1dce11f993aede19
+compiler/vyrn-cli/tests/check/a_literal_operand_two_impls_take_is_refused.vyrn	0	cbf29ce484222325	20	20	80926b8db96fce96
 compiler/vyrn-cli/tests/check/a_literal_outside_an_email_pattern_is_refused.vyrn	0	cbf29ce484222325	20	15	37fed75aece79224
 compiler/vyrn-cli/tests/check/a_literal_past_its_type_is_refused_in_a_theorem.vyrn	0	cbf29ce484222325	20	18	1094bb05d3ca0307
 compiler/vyrn-cli/tests/check/a_literal_some_carries_its_payload_facts.vyrn	0	cbf29ce484222325	20	18	26c3ea751349f833
@@ -1772,7 +1773,7 @@ examples/matchown.vyrn	0	cbf29ce484222325	20	18	9bdf1f2e6452b477
 examples/maxof.vyrn	0	cbf29ce484222325	20	19	0937c55b2c8b432b
 examples/membench.vyrn	0	cbf29ce484222325	20	17	221bf736745f8e17
 examples/methodnames.vyrn	0	cbf29ce484222325	20	19	46bf7b49f50557b1
-examples/mixedoperators.vyrn	0	cbf29ce484222325	20	16	f967e7a30814d4fd
+examples/mixedoperators.vyrn	0	cbf29ce484222325	20	17	31a9326678199236
 examples/modify.vyrn	0	cbf29ce484222325	20	17	43e3a2765c3e14e5
 examples/modifycopy.vyrn	0	cbf29ce484222325	20	18	3a71f7c07c26a1a3
 examples/modifypaths.vyrn	0	cbf29ce484222325	20	19	6c824a6ac1b23a84

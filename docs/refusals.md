@@ -171,7 +171,7 @@ protocol `{protocol}` states no theorem `{theorem}`: an impl proves only the the
 
 ## ImplHeadCollides
 
-`{head}` collides with `{prev}` (line {prev_line}): Vyrn dispatches on the type constructor, so `{key}` may have only one impl of `{protocol}`; write one generic impl (`impl<T> {protocol} for {key}<T>`) to cover every instantiation
+`{head}` collides with `{prev}` (line {prev_line}): a call picks an impl of `{protocol}` by the type constructor, and by the operand where the protocol lets it differ, and the two answer one call; write one generic impl (`impl<T> {protocol} for {key}<T>`) to cover every instantiation
 
 [Example](../compiler/vyrn-cli/tests/check/two_modules_cannot_implement_one_protocol_for_one_type.vyrn)
 
@@ -1371,6 +1371,18 @@ protocol `{protocol}` declares no method `{name}`
 
 [Example](../compiler/vyrn-cli/tests/check/a_derived_member_needs_each_fields_impl.vyrn)
 
+## NoImplTakes
+
+no `impl {proto} for {recv}` takes {operand} (needed for `.{name}(..)`)
+
+[Example](../compiler/vyrn-cli/tests/check/an_operator_names_the_operand_no_impl_takes.vyrn)
+
+## LiteralAmbiguous
+
+an `impl {proto} for {recv}` by {first} and one by {second} both take this literal (needed for `.{name}(..)`): bind it to a name of the type you mean, `let n: {first} = ..`
+
+[Example](../compiler/vyrn-cli/tests/check/a_literal_operand_two_impls_take_is_refused.vyrn)
+
 ## ProjectionOnBound
 
 `{name}` is a projection, and a projection inlines at its access site: a `<T: ..>` receiver has no body to inline, so call `.{name}(..)` on a concrete type
@@ -2110,12 +2122,6 @@ expected `fn`, `type`, `protocol`, `contract`, `impl`, `let`, or `logging` at to
 
 [Example](../compiler/vyrn-cli/tests/check/a_test_word_before_no_string_is_no_declaration.vyrn)
 
-## AssocTypeRhs
-
-`type {aname}` in a protocol declares an associated type and takes no right-hand side: the implementing type supplies it, so `type {aname} = ..` belongs in the `impl`
-
-[Example](../compiler/vyrn-cli/tests/check/row_assoc_type_rhs.vyrn)
-
 ## AssocTypeAfterMethods
 
 `type {aname}` must be declared before the methods of `{name}`: an associated type is resolved where it is named, so a signature above it cannot see it
@@ -2471,6 +2477,8 @@ only `{home}` may call `{name}`
 ## ImplAwayFromPackages
 
 `impl {protocol} for {ty}` is refused: an impl lives in the package that declares `{protocol}` or the one that declares `{ty}`; wrap `{ty}` in a record of this package
+
+[Example](../compiler/vyrn-cli/tests/check/an_operator_over_two_foreign_types_is_refused.vyrn)
 
 ## ImplOfNum
 

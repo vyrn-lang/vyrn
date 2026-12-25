@@ -906,6 +906,13 @@ examples/mixedoperators.vyrn	Mat*Vec2.mul	yes	no, `self` is Mat, not an integer,
 examples/mixedoperators.vyrn	Vec2.toString	yes	no, its effect set is alloc
 examples/mixedoperators.vyrn	Day.sub	yes	no, `self` is Day, not an integer, Bool or a read array of one
 examples/mixedoperators.vyrn	Day*Span.add	yes	no, `self` is Day, not an integer, Bool or a read array of one
+examples/mixedoperators.vyrn	Near*UInt8.mul	yes	no, `self` is Near, not an integer, Bool or a read array of one
+examples/mixedoperators.vyrn	Near*Int32.mul	yes	no, `self` is Near, not an integer, Bool or a read array of one
+examples/mixedoperators.vyrn	Far*Int32.mul	yes	no, `self` is Far, not an integer, Bool or a read array of one
+examples/mixedoperators.vyrn	Far*UInt8.mul	yes	no, `self` is Far, not an integer, Bool or a read array of one
+examples/mixedoperators.vyrn	Span*Times.mul	yes	no, `self` is Span, not an integer, Bool or a read array of one
+examples/mixedoperators.vyrn	where$pTimes	yes	yes, emulated Int64
+examples/mixedoperators.vyrn	where$cTimes	no, it calls `panic`	no, its effect set is trap
 examples/mixedoperators.vyrn	square	yes	no, `x` is Float64, and WGSL has no 64-bit float
 examples/modify.vyrn	bump	yes	no, `c` is Counter, not an integer, Bool or a read array of one
 examples/modify.vyrn	reset	yes	no, `c` is Counter, not an integer, Bool or a read array of one
