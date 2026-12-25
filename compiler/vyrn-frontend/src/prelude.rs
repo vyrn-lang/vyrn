@@ -207,15 +207,23 @@ impl Ty {
 pub use protocols::PROTOCOLS;
 
 /// The derivations the prelude protocol `name` states ([`crate::ast::Derive`]),
-/// from a parse of the prelude on the first ask: only a program with an impl
-/// that writes no members asks.
+/// from a parse of its declaration alone on the first ask: only a program with
+/// an impl that writes no members asks.
 pub fn derives(name: &str) -> &'static [crate::ast::Derive] {
-    static PARSED: OnceLock<Vec<ProtocolDecl>> = OnceLock::new();
-    let parsed = PARSED.get_or_init(|| {
-        let tokens = crate::lexer::lex(PRELUDE_SRC).expect("the prelude lexes");
+    static PARSED: [OnceLock<Vec<ProtocolDecl>>; protocols::COUNT] =
+        [const { OnceLock::new() }; protocols::COUNT];
+    let Some(i) = PROTOCOLS.iter().position(|p| p.name == name) else {
+        return &[];
+    };
+    let parsed = PARSED[i].get_or_init(|| {
+        let line = PROTOCOLS[i].line - 1;
+        let start = (PRELUDE_SRC.split_inclusive('\n').take(line)).map(str::len);
+        let text = &PRELUDE_SRC[start.sum()..];
+        let text = text.split("\n}\n").next().unwrap_or_default();
+        let tokens = crate::lexer::lex(&format!("{text}\n}}\n")).expect("the prelude lexes");
         crate::parser::parse_bare(tokens).0.protocols
     });
-    (parsed.iter().find(|p| p.name == name)).map_or(&[], |p| &p.derives[..])
+    parsed.first().map_or(&[], |p| &p.derives[..])
 }
 
 /// Returns `PROTOCOLS[i]`'s declaration, built from the table on its first
