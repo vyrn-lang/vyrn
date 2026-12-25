@@ -2,7 +2,9 @@
 import { NavLink } from "std/components"
 
 props {
+    /// The sections, each by its text and its fragment.
     links: Array<NavLink>,
+    /// The accessible name of the list.
     label: String = "On this page",
 }
 </script>

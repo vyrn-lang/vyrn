@@ -1,7 +1,10 @@
 <script>
 props {
+    /// The id a `<DialogButton>` names.
     id: String,
+    /// The heading, which names the dialog.
     label: String,
+    /// The text of the button that closes the dialog.
     close: String = "Close",
 }
 </script>

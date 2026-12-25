@@ -3,9 +3,13 @@ import { Size, defaultSize, vyxCss } from theme("./ui.json")
 import { theme } from "std/theme"
 
 props {
+    /// The name shown.
     name: String,
+    /// A second line, such as a role.
     note: String = "",
+    /// The address of the picture. Without one, the initials are shown.
     src: String = "",
+    /// The height, the padding and the text size.
     size: Size = defaultSize(),
 }
 </script>

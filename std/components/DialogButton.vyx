@@ -1,5 +1,8 @@
 <script>
-props { dialog: String }
+props {
+    /// The id of the dialog to open.
+    dialog: String,
+}
 </script>
 <template>
 <button type="button" command="show-modal" aria-haspopup="dialog" :commandfor="dialog"><slot/></button>
