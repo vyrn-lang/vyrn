@@ -92,7 +92,7 @@ site/guide/laws.vyrn	exported	5	119	148
 site/play/proof/main.vyrn	exported	1	6	11
 site/refused/unproved.vyrn	refused	-	-	-
 std/arith.vyrn	exported	197	272	316
-std/bodymodel.vyrn	exported	189	529	628
+std/bodymodel.vyrn	exported	191	532	631
 std/lawful.vyrn	exported	27	69	87
 std/logic.vyrn	exported	25	38	51
 std/mapmodel.vyrn	exported	8	33	49

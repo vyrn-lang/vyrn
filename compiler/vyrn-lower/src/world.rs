@@ -10,7 +10,6 @@ use std::sync::{Arc, OnceLock};
 
 use vyrn_frontend::ast::{FnId, Function, Key, Name, Program, Type};
 use vyrn_frontend::checker;
-use vyrn_frontend::core::check::Verdict;
 use vyrn_frontend::core::{rows, Body, Callee, Facts, Rhs, St};
 use vyrn_frontend::diagnostics::{Diagnostic, Severity};
 use vyrn_frontend::loader::{RUNTIME_PREFIX, TASK_PREFIX};
@@ -566,9 +565,7 @@ impl World {
             return None;
         }
         let body = self.body_at(id)?;
-        let removed = (rows(&body.stmts))
-            .filter(|(st, _)| matches!(st, St::Check(c) if c.verdict == Verdict::Proved))
-            .count();
+        let removed = body.checks_removed();
         let types = self.ownership.proto.types();
         (removed > 0 && crate::vcgen::removed(body, types, self.contracts())).then_some(removed)
     }

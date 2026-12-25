@@ -3584,8 +3584,17 @@ impl<'a> Walk<'a> {
         let wp = self.walk(ds, &s, &q)?;
         let at = self.state(&s);
         let run = self.model("outcomeOf", &[self.w, step, at, fuel]);
-        let ends = self.model("ends", &[run, q.e]);
-        let proof = self.model("runs", &[self.w, step, honest, q.e, at, fuel, wp]);
+        // A body that owes nothing of its result shows it never traps.
+        let (ends, proof) = match self.post.is_empty() {
+            true => (
+                self.model("untrapped", &[run]),
+                self.model("trapFree", &[self.w, step, q.e, at, fuel, honest, wp]),
+            ),
+            false => (
+                self.model("ends", &[run, q.e]),
+                self.model("runs", &[self.w, step, honest, q.e, at, fuel, wp]),
+            ),
+        };
         let laws: Vec<ExprId> = self.laws.iter().map(|(_, h)| *h).collect();
         let binds = [&[self.w, honest], &laws[..], &locals[..], &[fuel]].concat();
         Some((
@@ -3599,17 +3608,31 @@ impl<'a> Walk<'a> {
 mod tests {
     use super::*;
 
-    /// `let x = 7`, `return x`, which ends with no more than 8: the kernel
-    /// takes the proof for that statement alone. With 9 for the 7 in the
-    /// statement, in the proof or in both, it refuses.
+    /// `let x = 7`, `return x`, which ends with no more than 8, and one that
+    /// checks it is no more and so never traps: the kernel takes the proof for
+    /// that statement alone. With 9 for the 7 in the statement, in the proof
+    /// or in both, it refuses.
     #[test]
     fn a_tampered_proof_of_a_body_is_refused() {
-        let ss = [Stmt::Set(0, Ex::Lit(7)), Stmt::Ret(Ex::Var(0))];
-        let post = [Quant::plain(vec![Poly::var(1, -1).shift(8)], Vec::new())];
+        let most = || vec![Poly::var(1, -1).shift(8)];
+        let row = Raises::Row(Rule::ArrayIndex);
+        let set = Stmt::Set(0, Ex::Lit(7));
+        let ret = Stmt::Ret(Ex::Var(0));
+        let ends = [set.clone(), ret.clone()];
+        let checks = [
+            set,
+            Stmt::Check(vec![Poly::var(0, -1).shift(8)], row, None),
+            ret,
+        ];
+        refuses_tampering(&ends, &[Quant::plain(most(), Vec::new())]);
+        refuses_tampering(&checks, &[]);
+    }
+
+    fn refuses_tampering(ss: &[Stmt], post: &[Quant]) {
         let claim = Claim {
-            ss: &ss,
+            ss,
             pre: &[],
-            post: &post,
+            post,
             r: 1,
             typing: &Typing::default(),
             tags: &[],
