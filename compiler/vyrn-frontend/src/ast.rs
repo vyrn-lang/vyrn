@@ -4517,8 +4517,8 @@ macro_rules! body_scope_descent {
                             );
                         }
                         if V::SCOPED {
-                            for b in arm.pattern.bindings().into_iter().filter(|b| v.shadows(b)) {
-                                inner.insert(b.to_string());
+                            for b in arm.pattern.binders().iter().filter(|b| v.shadows(&b.name)) {
+                                inner.insert(b.name.to_string());
                             }
                         }
                         match &$($mut_)? arm.body {

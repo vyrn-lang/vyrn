@@ -77,9 +77,10 @@ pub fn check(program: &Program, traced: bool) -> (Vec<Diagnostic>, Vec<TacticGoa
     }
     // The logic reads a union of records as its sum, and a member's record as
     // the case. A program that declares none is read as it is.
-    let map = vyrn_frontend::types::decl_map(program);
-    let union = |d: &&ast::TypeDecl| vyrn_frontend::types::cases(&d.base, &map).is_some();
-    let summed = (program.type_decls.iter().any(|d| union(&d))).then(|| {
+    let written = |d: &ast::TypeDecl| matches!(d.base, ast::Type::Union(_));
+    let summed = (program.type_decls.iter().any(written)).then(|| {
+        let map = vyrn_frontend::types::decl_map(program);
+        let union = |d: &&ast::TypeDecl| vyrn_frontend::types::cases(&d.base, &map).is_some();
         let mut summed = program.clone();
         for d in summed.type_decls.iter_mut().filter(|d| union(&&**d)) {
             d.base = vyrn_frontend::types::resolve(&d.base, &map);
