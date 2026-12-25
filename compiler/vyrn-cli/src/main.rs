@@ -1566,7 +1566,7 @@ fn mounted_routes_wasm(
         })
         .collect();
     stmts.push(Stmt::ret(Expr::int(0), 0));
-    prog.functions.push(synth_fn(
+    prog.functions.push(vyrn_frontend::bodies::synth_fn(
         "main".to_string(),
         Block { id: Id::NEW, stmts },
         Type::Int,
@@ -2717,9 +2717,7 @@ fn fmt_cmd(call: &Call) -> Outcome {
     let mut would_change: Vec<String> = Vec::new();
     let mut written = 0usize;
     for path in &targets {
-        // The formatter lexes Vyrn: another grammar, such as a generator input's,
-        // would gain spaces inside every tag and sentence.
-        if !path.ends_with(".vyrn") && !path.ends_with(".von") {
+        if !vyrn_frontend::fmt::formats(path) {
             eprintln!("note: skipping {path}: `vyrn fmt` formats only .vyrn and .von files");
             continue;
         }
@@ -3070,7 +3068,7 @@ fn render_doc_page(name: &str, doc: &vyrn_frontend::ModuleDoc) -> String {
         }
         for (sig, d) in &e.members {
             parts.push(format!("### `{sig}`"));
-            parts.push(links(d));
+            parts.extend((!d.is_empty()).then(|| links(d)));
         }
         blocks.push(parts.join("\n\n"));
     }
@@ -3296,24 +3294,6 @@ fn apply_edits(text: &str, at: &[Fix]) -> Result<String, String> {
         out.replace_range(start + from..start + to, with);
     }
     Ok(out)
-}
-
-/// A function this driver synthesizes: no parameters, no type parameters, no
-/// doc, in the root module, at column 0. `door` makes it an export, which the
-/// host calls and which makes the body a sweep root.
-fn synth_fn(
-    name: String,
-    body: vyrn_frontend::ast::Block,
-    ret: vyrn_frontend::ast::Type,
-    line: usize,
-    door: bool,
-) -> vyrn_frontend::ast::Function {
-    vyrn_frontend::ast::Function {
-        body: vyrn_frontend::ast::Body::Written(body),
-        line,
-        is_export_extern: door,
-        ..vyrn_frontend::ast::Function::synth(name, Vec::new(), ret, Vec::new())
-    }
 }
 
 /// A checked program and the World its check judged.
@@ -3804,15 +3784,11 @@ fn test_project(call: &Call, p: &Project, dir: &str) -> Outcome {
 fn test_root(call: &Call, p: &Project, path: &str) -> Outcome {
     let filter = call.value("--name");
     let (program, _) = p.checked(path, &read_source(path)?)?;
-    let bodies: Vec<Body> = program
+    let bodies: Vec<_> = program
         .tests
         .iter()
         .filter(|t| filter.is_none_or(|s| t.name.contains(s)))
-        .map(|t| Body {
-            name: t.name.clone(),
-            body: t.body.clone(),
-            line: t.line,
-        })
+        .cloned()
         .collect();
     if bodies.is_empty() {
         println!("no tests");
@@ -3857,15 +3833,11 @@ fn bench_cmd(call: &Call) -> Outcome {
     }
 
     if check {
-        let bodies: Vec<Body> = program
+        let bodies: Vec<_> = program
             .benches
             .iter()
             .filter(|b| matches(&b.name))
-            .map(|b| Body {
-                name: b.name.clone(),
-                body: b.body.clone(),
-                line: b.line,
-            })
+            .cloned()
             .collect();
         return Ok(bodies_wasm(&path, &program, "bench", &bodies));
     }
@@ -3922,7 +3894,7 @@ import {{ benchOne }} from \"std/bench\"
     }
     let mut measure_calls: Vec<Expr> = Vec::new();
     for (slot, b) in selected.iter().enumerate() {
-        program.functions.push(synth_fn(
+        program.functions.push(vyrn_frontend::bodies::synth_fn(
             format!("__vyrn_bench_body_{slot}"),
             b.body.clone(),
             Type::Unit,
@@ -3974,7 +3946,7 @@ import {{ benchOne }} from \"std/bench\"
     harness_stmts.push(Stmt::ret(Expr::int(0), 0));
 
     program.functions.retain(|f| f.name != "main");
-    program.functions.push(synth_fn(
+    program.functions.push(vyrn_frontend::bodies::synth_fn(
         "main".to_string(),
         Block {
             id: Id::NEW,
@@ -6388,13 +6360,6 @@ fn profile_report(
     out
 }
 
-/// One `test` or `bench` body, as [`bodies_wasm`] runs it.
-struct Body {
-    name: String,
-    body: vyrn_frontend::ast::Block,
-    line: usize,
-}
-
 /// `vyrn test` and `vyrn bench --check`: runs each body once as compiled wasm.
 ///
 /// One module and one instance, with each body an exported
@@ -6406,40 +6371,15 @@ fn bodies_wasm(
     path: &str,
     program: &vyrn_frontend::ast::Program,
     kind: &str,
-    bodies: &[Body],
+    bodies: &[vyrn_frontend::ast::NamedBlock],
 ) -> ExitCode {
-    use vyrn_frontend::ast::{Block, Expr, Id, Stmt, Type};
-    let mut prog = program.clone();
-    prog.functions
-        .retain(|f| !(f.name == "main" && f.module.is_none()));
-    prog.tests.clear();
-    prog.benches.clear();
-    for (k, b) in bodies.iter().enumerate() {
-        prog.functions.push(synth_fn(
-            format!("__vyrn_body_{k}"),
-            b.body.clone(),
-            Type::Unit,
-            b.line,
-            true,
-        ));
-    }
-    // `_start` initializes module state and needs a `main`; this one does
-    // nothing else.
-    let main = Block {
-        id: Id::NEW,
-        stmts: vec![Stmt::ret(Expr::int(0), 0)],
-    };
-    prog.functions
-        .push(synth_fn("main".to_string(), main, Type::Int, 0, false));
-    prog.number();
-
+    use vyrn_frontend::bodies::{door, lift};
+    let mut prog = lift(program, bodies);
     // A body that reaches a `gen fn` compiles the module as a generator host;
-    // otherwise it pays for no `vyrn_gen` import. As a test host, the checker
-    // accepts `assert`, `assertEq` and `blackBox` in the lifted bodies.
-    prog.host.test = true;
+    // otherwise it pays for no `vyrn_gen` import.
     let world = vyrn_lower::analyze(&prog);
     let reach = vyrn_codegen::direct::gen_reach(&prog, &world);
-    let generation = (0..bodies.len()).any(|k| reach.contains(&format!("__vyrn_body_{k}")));
+    let generation = (0..bodies.len()).any(|k| reach.contains(&door(k)));
     let compiled = if generation {
         vyrn_genwasm::prepare(&mut prog)
             .ok_or_else(|| "a `test` block calls a generator this route cannot compile".to_string())
@@ -6490,7 +6430,7 @@ fn bodies_wasm(
         let _ = stderr.flush();
     }
     for (k, b) in bodies.iter().enumerate() {
-        let (rest, message) = res.call_body(&format!("__vyrn_body_{k}"));
+        let (rest, message) = res.call_body(&door(k));
         let mut stderr = std::io::stderr().lock();
         let _ = stderr.write_all(rest.as_bytes());
         let _ = stderr.flush();

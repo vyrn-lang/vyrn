@@ -1,0 +1,12 @@
+<script>
+import { given } from "std/components"
+
+props {
+    label: String = "",
+    open: Bool = false,
+    group: String = "",
+}
+</script>
+<template>
+<details :open="open" :name="given(group)"><summary><slot name="label">{{ label }}</slot></summary><slot/></details>
+</template>

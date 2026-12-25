@@ -302,12 +302,15 @@ function registerRun(context, vsc, lspState) {
       // the generator baked in, so the server answers it (`vyrn/routeLenses`,
       // `vyrn/costLenses`).
       //
-      // No command: a POST endpoint is not something a click can usefully open,
+      // How the check left each theorem (`vyrn/theoremLenses`), from the run that made
+      // the diagnostics.
+      //
+      // No command on a route: a POST endpoint is not something a click can usefully open,
       // and the lens exists to make a derived fact visible rather than to do
       // anything. `command: ""` is VS Code's own spelling for a lens that is
       // text.
       if (lspState.client) {
-        for (const method of ["vyrn/routeLenses", "vyrn/costLenses"]) {
+        for (const method of ["vyrn/routeLenses", "vyrn/costLenses", "vyrn/theoremLenses"]) {
           let answered = [];
           try {
             answered = await lspState.client.sendRequest(method, {
@@ -318,9 +321,11 @@ function registerRun(context, vsc, lspState) {
           }
           for (const r of answered || []) {
             const pos = new vsc.Position(r.line, 0);
-            lenses.push(
-              new vsc.CodeLens(new vsc.Range(pos, pos), { title: r.title, command: "" })
-            );
+            // A theorem's lens, the one with a name, prints the axioms it rests on.
+            const command = r.name
+              ? { command: "vyrn.axioms", arguments: [document.uri, r.name] }
+              : { command: "" };
+            lenses.push(new vsc.CodeLens(new vsc.Range(pos, pos), { title: r.title, ...command }));
           }
         }
       }
@@ -400,6 +405,11 @@ function registerRun(context, vsc, lspState) {
     vsc.commands.registerCommand("vyrn.whyCost", (uri) =>
       runVyrn(vsc, uri, (file) => ["why", "--cost", file])
     ),
+    // The axioms a theorem rests on. Its lens names it; the palette asks.
+    vsc.commands.registerCommand("vyrn.axioms", async (uri, name) => {
+      const of = name || (await vsc.window.showInputBox({ prompt: "Theorem name" }));
+      if (of) runVyrn(vsc, uri, (file) => ["why", "--axioms", of, file]);
+    }),
     // "▶ Run dev server": `vyrn dev` is manifest-driven (it reads the
     // project's `server`/`client` keys), so this runs it in the manifest
     // directory, in a dedicated restartable terminal.

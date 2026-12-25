@@ -8083,6 +8083,70 @@ fn a_case_arm_shows_its_goal() {
     assert!(hover.contains("|- "), "{hover}");
 }
 
+/// `vyrn/theoremLenses` of `uri`, each as its line, title and name.
+fn theorem_lenses(client: &mut LspClient, uri: &str) -> Vec<(u64, String, String)> {
+    client.send(&serde_json::json!({
+        "jsonrpc": "2.0", "id": 98, "method": "vyrn/theoremLenses",
+        "params": { "textDocument": { "uri": uri } }
+    }));
+    let answer = client.read_response(&serde_json::json!(98))["result"].clone();
+    let text = |v: &serde_json::Value| v.as_str().expect("a string").to_string();
+    (answer.as_array().expect("a list").iter())
+        .map(|l| {
+            (
+                l["line"].as_u64().expect("a line"),
+                text(&l["title"]),
+                text(&l["name"]),
+            )
+        })
+        .collect()
+}
+
+/// Each theorem says how the check left it and what cites it, a law an impl's protocol proves
+/// for it stands at the impl by name, and an edit moves the answer.
+#[test]
+fn a_lens_says_whether_each_theorem_is_proved() {
+    let src = "\
+import { Nat } from \"std/logic\"
+import { LawfulEq } from \"std/lawful\"
+type Point = { x: Int64 }
+impl Eq for Point {}
+impl LawfulEq for Point {}
+theorem same(n: Nat) where n == n {
+    rfl
+}
+theorem again(n: Nat) where n == n {
+    apply same
+}
+fn main() -> Int64 {
+    return 0
+}
+";
+    let mut client = spawn_client();
+    let uri = "file:///lenses/laws.vyrn";
+    did_open(&mut client, uri, "vyrn", src);
+    let _ = read_diags_for(&mut client, "laws");
+    let at = |line, title: &str, name: &str| (line, title.to_string(), name.to_string());
+    let laws = [
+        at(4, "\u{2713} proved: reflexive", "Point.reflexive"),
+        at(4, "\u{2713} proved: sound", "Point.sound"),
+    ];
+    let mut want = laws.to_vec();
+    want.push(at(5, "\u{2713} proved \u{b7} cited by 1", "same"));
+    want.push(at(8, "\u{2713} proved", "again"));
+    assert_eq!(theorem_lenses(&mut client, uri), want);
+
+    let broken = src.replace(
+        "theorem again(n: Nat) where n == n",
+        "theorem again(n: Nat) where n == 0",
+    );
+    let uri = "file:///lenses/broken.vyrn";
+    did_open(&mut client, uri, "vyrn", &broken);
+    let _ = read_diags_for(&mut client, "broken");
+    want[3].1 = "\u{2717} not proved".to_string();
+    assert_eq!(theorem_lenses(&mut client, uri), want);
+}
+
 /// The hover of the word that opens a tactic says what the tactic does, then its goal;
 /// the rest of the tactic shows the goal alone.
 #[test]

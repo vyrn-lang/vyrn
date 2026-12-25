@@ -1,0 +1,15 @@
+<script>
+import { NavLink, optionRows } from "std/components"
+
+props {
+    prev: Option<NavLink> = None,
+    next: Option<NavLink> = None,
+    label: String = "Pages",
+}
+</script>
+<template>
+<nav :aria-label="label">
+    <a v-for="l in optionRows(prev.copy())" :key='"prev"' rel="prev" :href="l.href"><slot name="prev">Previous</slot> {{ l.label }}</a>
+    <a v-for="l in optionRows(next.copy())" :key='"next"' rel="next" :href="l.href"><slot name="next">Next</slot> {{ l.label }}</a>
+</nav>
+</template>

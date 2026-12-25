@@ -4016,15 +4016,38 @@ impl<'a> Checker<'a> {
 
     /// Whether `ty` or its base declares an `impl <bound>`. The type's own key
     /// comes first: a record type resolves to a `Type::Record`, which has no
-    /// key. The base serves a plain alias (`type Meters = Int64`).
+    /// key. The base serves a plain alias (`type Meters = Int64`), and a
+    /// refinement where no member can make a value its rule does not hold for.
     fn declares_an_impl(&self, ty: &Type, base: &Type, bound: &str) -> bool {
-        [crate::types::type_key(ty), crate::types::type_key(base)]
-            .into_iter()
-            .flatten()
-            .any(|k| {
+        let declares = |t| {
+            crate::types::type_key(t).is_some_and(|k| {
                 let mut impls = self.impls.all(bound, &k);
                 impls.any(|i| dispatches_on(&i.ty, self.types) && self.is_default(bound, i))
             })
+        };
+        let ruled =
+            || matches!(ty, Type::Named(n) if self.decl(n).is_some_and(|d| d.predicate.is_some()));
+        declares(ty) || (declares(base) && (!ruled() || self.only_reads_self(bound)))
+    }
+
+    /// Whether each member of `protocol` takes `Self` to read or consume and
+    /// answers it, if at all, as its whole result, which the call's boundary
+    /// checks. A `modify` or a `Self` inside another type has no such check.
+    fn only_reads_self(&self, protocol: &str) -> bool {
+        let Some(p) = self.protocols.iter().find(|p| p.name == protocol) else {
+            return true;
+        };
+        let own = |t: &Type| matches!(t, Type::Named(n) if n == SELF);
+        let within = |t: &Type| mentions_named(t, SELF);
+        p.methods.iter().all(|m| {
+            let writes = |(t, c): (&Type, &Capability)| *c == Capability::Modify && within(t);
+            m.recv_cap() != Capability::Modify
+                && !m.params.iter().zip(&m.param_caps).any(writes)
+                && m.params
+                    .iter()
+                    .chain([&m.ret])
+                    .all(|t| own(t) || !within(t))
+        })
     }
 
     /// Whether `imp` fixes each associated type of `protocol` with a default
@@ -4418,6 +4441,9 @@ impl<'a> Checker<'a> {
     /// Checks `f` with `body` as its body. A `test` or `bench` has a synthetic
     /// head and its real body node, because the record is keyed by address.
     fn function_body(&self, f: &Function, body: &Block) -> Result<(), Diagnostic> {
+        if let Some(rules) = &f.rules {
+            by_rules(f, rules, body)?;
+        }
         self.enter(Frame::of(f, self.host));
         self.errors.borrow_mut().clear();
         // A local shadows a global of the same name.
@@ -7043,6 +7069,16 @@ impl<'a> Checker<'a> {
         // receiver is the growable array, as against an `Array<T>` parameter.
         let hint = matches!(args[0], Expr::ArrayLit { .. }).then(growable);
         let recv = self.expr(&args[0], scope, hint, fn_ret)?;
+        // A refinement or an alias with no impl of its own is read as its base, as a
+        // bound reads it.
+        let on = match self.impls.read_as(&recv, self, name, None) {
+            Some(on) if *on != recv => Some(on.into_owned()),
+            _ => None,
+        };
+        let (recv, given) = match on {
+            Some(base) => (base, Some(recv)),
+            None => (recv, None),
+        };
         // The impl table picks between protocols that declare the same
         // name. With no impl, the first candidate reports below.
         let (proto, sig) = {
@@ -7217,6 +7253,10 @@ impl<'a> Checker<'a> {
                     .sig(&mangled)
                     .ok_or_else(|| cerr!(line, NotImplemented, recv, proto, name))?;
                 let mcaps = self.caps(&mangled);
+                let modifies = mcaps.as_ref().is_some_and(|c| c[0] == Capability::Modify);
+                if let Some(given) = given.filter(|_| modifies) {
+                    self.check_refined_handoff((&mangled, name), 0, &given, &recv, line)?;
+                }
                 let ret = self.check_declared_call(
                     &DeclaredCall {
                         key: mangled.as_str(),
@@ -10113,6 +10153,42 @@ pub fn expr_refs(e: &Expr) -> HashSet<String> {
     let mut out = HashSet::new();
     body_expr(e, &HashSet::new(), &mut Refs(&mut out));
     out
+}
+
+/// Whether the rules of the proposition `f`, whose claims `body` holds, are
+/// rules of it: it answers `Prop`, no two share a name, and each concludes it.
+fn by_rules(f: &Function, rules: &[crate::ast::PropRule], body: &Block) -> Result<(), Diagnostic> {
+    let name = DeclName(&f.name);
+    if f.ret != Type::PROP {
+        let why = format!("it answers `{}`, and only a `Prop` has rules", f.ret);
+        return Err(cerr!(f.line; rule!(PropByRules, name, why)));
+    }
+    for (i, (rule, claim)) in rules.iter().zip(&body.stmts).enumerate() {
+        if rules[..i].iter().any(|r| r.name == rule.name) {
+            let why = format!("two of its rules are named `{}`", rule.name);
+            return Err(cerr!(rule.line; rule!(PropByRules, name, why)));
+        }
+        let mut end = match claim {
+            Stmt::Return { value, .. } => value.as_ref(),
+            _ => None,
+        };
+        while let Some(
+            Expr::Forall { body: next, .. }
+            | Expr::Binary {
+                op: BinOp::Implies,
+                rhs: next,
+                ..
+            },
+        ) = end
+        {
+            end = Some(next);
+        }
+        if !matches!(end, Some(Expr::Call { name, .. }) if *name == *f.name) {
+            let why = format!("its rule `{}` concludes another claim", rule.name);
+            return Err(cerr!(rule.line; rule!(PropByRules, name, why)));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

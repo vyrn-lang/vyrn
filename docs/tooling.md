@@ -323,7 +323,8 @@ JSON file as VON (Vyrn Object Notation) with a typed header.
 ### `vyrn doc [file|dir] [-o <dir>] [--std] [--verify]`
 
 Writes Markdown API docs: one `.md` per module plus `index.md`, with each `///`
-block verbatim (fenced Mermaid blocks pass through). It documents exports only
+block verbatim (fenced Mermaid blocks pass through). It documents exports only,
+an exported theorem by its statement and a protocol with the laws it states,
 and reads a parse, not a checked program. Output is byte-stable: every list is
 sorted, newlines are LF. The default output is `docs/api/`; `--std` documents
 the standard library.
@@ -467,7 +468,7 @@ declaration its symbol map names, or `null` for a page or a hand-written route.
 
 - `vyrn emit-wat [file]`: the module `build --target wasm` writes, as WAT.
 - `vyrn emit-lean [file]`: each theorem of the root module and every declaration
-  it reaches, std/logic's and Lean's `Init`'s included, in Lean's NDJSON export
+  it reaches, std/logic's included, in Lean's NDJSON export
   format (`lean4export` 3.1.0), so a checker that shares no code with the logic
   kernel re-checks them. Binder names are anonymous. Stderr counts what it wrote;
   a refused theorem exits 1.
@@ -740,6 +741,14 @@ for a tactic that fails. Off every tactic the answer is `null`. The goals
 come from the proof run that decides the theorem's diagnostic, so the two
 cannot disagree. The hover on a tactic or an arm shows its first goal.
 
+The request `vyrn/theoremLenses` takes `{ textDocument }` and answers how that
+run left each theorem of the document: `{ line, title, name }`, `line` 0-based,
+`title` one of `✓ proved`, `✗ not proved` and `axiom, taken with no proof`,
+then how many later theorems of the file cite it. A law that an impl's protocol
+proves for it (`impl LawfulEq for Point {}`) stands at the impl and names the
+law. `name` is what `vyrn why --axioms` takes. The answer is empty while another
+error refuses the document, because no theorem is then read.
+
 A namespace that names a generated module, such as
 `import * as reported from syntaxReport("./calc.syntax")`, has no file to
 jump to. The definition of the namespace's name, or of a member such as
@@ -808,7 +817,8 @@ CodeLenses: Run and Profile over `fn main`; Run test over each `test` block
 and Run all tests over the first; the same pair for `bench` blocks; Run dev
 server over a root module that imports `rpcServer`. Each runs `vyrn` in a shared
 terminal named `vyrn`. The server adds a lens above each function that the
-last profile counted (see above).
+last profile counted, and one above each theorem that says whether it is proved;
+a click on it runs `vyrn why --axioms`, which prints the axioms it rests on.
 
 Settings:
 
@@ -839,6 +849,9 @@ a dependency.
   promise of the result, settled when its task ends.
 - `vyrn-dom.js`: applies the patch stream `std/html` computes in wasm.
 - `vyrn-nav.js`: soft navigation between server-rendered pages.
+- `vyrn-ui.js`: keys for `role="tablist"` and `role="menu"`, copy buttons (`data-copy`),
+  the current section (`data-spy`) and a choice kept on `<html>` (`data-cycle`), for
+  `std/components` and any markup that states the same.
 - `vyrn-rpc.js`, `vyrn-query.js`: the client halves of `std/rpc` and page data.
 
 `web/build.ps1` builds the demo modules.
@@ -875,7 +888,7 @@ editors: one answers the colours and the cursor, one checks and compiles, so a
 slow check delays neither. A call has 15 seconds; past them its worker is ended
 and the next call starts another. `play-runner.js`, a worker per run, runs the
 compiled program with `web/wasi-min.js` and is ended after 5 seconds.
-Every entry point but `play_tokens` also takes the project: the path of the
+Every entry point but `play_tokens` and `play_tests` also takes the project: the path of the
 tab being read and every tab's text by path, so a relative import or a
 generator's read resolves to a tab, and a missing one reports
 `module not found`. `std/` is embedded at build time.
@@ -899,6 +912,26 @@ one's folder holds its files, `main.vyrn` among them, and the lines of its
 standard input in `stdin.txt`. A template of one file opens as a file, a larger
 one as a folder. Every one is a corpus root, and
 `site/test/playtemplates.test.mjs` compiles each with `play.wasm`.
+
+The editor's commands are rows of `COMMANDS` in `site/public/play-edit.js`,
+which the keys, the toolbar buttons and the help panel read:
+
+| Command | Keys | What answers |
+| --- | --- | --- |
+| Run | Shift+F10 | `play_compile` |
+| Run the file's tests | Shift+F9 | `play_tests` lists the `test` blocks, `play_test` compiles them to one module with an export for each. The Tests pane shows each with its state |
+| Format | Shift+Alt+F | `play_format`, the text `vyrn fmt` writes. It is one step of the editor's undo |
+| Go to definition | F12, Ctrl+click | `play_definition`. A declaration of `std/` opens in a read-only tab, which the project does not hold |
+| Rename | F2 | `play_rename`, the edits `vyrn-lsp` makes, in every `.vyrn` tab |
+| Complete | Ctrl+Space | `play_complete` |
+
+The Proof and cost pane shows `play_why`: the rows of `vyrn why --cost` for each
+function, the proof of each check the compiler removed, and at the cursor the
+goal of the proof step it is on. It leaves out the inferred contracts and the
+`trap-free` summary, which are proved over every body the program links and take
+13 seconds in a browser.
+A test that calls a generator runs under `vyrn test` only, and a rename does not
+edit a `.vyx` tab.
 
 It is outside the workspace, and the build must run from its own directory,
 because `.cargo/config.toml` there sets the linker's stack size:
