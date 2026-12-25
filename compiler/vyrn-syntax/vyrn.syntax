@@ -279,6 +279,7 @@ PItem = doc* ( &'}'
              / PLet
              / PTheorem
              / PDerive
+             / POperator
              / PMethod )
 // A theorem each impl proves: its statement, and the proof an impl that
 // writes none is given.
@@ -292,6 +293,8 @@ PTheorem = &('theorem' ident) 'theorem' DeclName TypeBinder? Params 'where' +nos
 // their indexes.
 PDerive = &('derive' ident) 'derive' Ident '{' 'start' DBinders? '=>' Expr 'field' DBinders '=>' Expr ('stop' 'if' Expr)? ('finish' DBinders? '=>' Expr)? ('apart' DBinders? '=>' Expr)? '}' ';'?
 DBinders = '(' Ident (',' Ident)* ')'
+// An operator the language writes and the call of the protocol's member it is.
+POperator = &('operator' (ident / '-' / '~')) 'operator' Expr '=>' Expr ';'?
 // An associated constant: each impl binds it with a value.
 PLet = 'let' Ident ':' Type ';'?
 PMethod = 'fn' PName TypeBinder? '(' MParams ')' ('->' RCap? Type)? ('where' Expr)? ';'?

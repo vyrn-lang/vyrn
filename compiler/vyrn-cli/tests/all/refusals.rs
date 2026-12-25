@@ -4256,7 +4256,7 @@ fn a_generic_impl_eq_comparing_an_unbounded_parameter_is_refused() {
                fn main() -> Int64 {\n    return 0\n}\n";
     assert_eq!(
         refused_src("generic-eq-unbounded", src),
-        "main.vyrn:5:16: `T` needs an `Eq` bound\n"
+        "main.vyrn:5:16: `==` on a `T` needs the bound `T: Eq`\n"
     );
 }
 
@@ -4278,16 +4278,6 @@ fn a_map_keyed_by_a_parameter_without_a_hashable_bound_is_refused() {
     assert_eq!(
         refused_src("map-key-unbounded", src),
         "main.vyrn:1:0: a `Map` key is `String`, `Int64`, a parameter bounded by `Hashable`, or a record or enum with `impl Hashable`, found `K`\n"
-    );
-}
-
-#[test]
-fn a_program_impl_of_num_is_refused() {
-    let src = "type P = { x: Int64 }\n\nimpl Num for P {}\n\n\
-               fn main() -> Int64 {\n    return 0\n}\n";
-    assert_eq!(
-        refused_src("impl-num", src),
-        "main.vyrn:3:1: `impl Num for P` is refused: `Num` grants every arithmetic operator a number has, and only std implements it; implement `Add` or `Mul` to give `P` `+` or `*`\n"
     );
 }
 

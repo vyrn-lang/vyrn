@@ -131,7 +131,7 @@ projection `{name}` does not match protocol `{protocol}`: it declares `{want}`, 
 
 `{head}` needs `impl {required} for {ty}`: protocol `{protocol}` requires `{required}`, so a `T: {protocol}` bound grants its members
 
-[Example](../compiler/vyrn-cli/tests/refusals/r373_an_impl_of_a_protocol_without_what_it_requires.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_number_type_has_every_operator_num_grants.vyrn)
 
 ## ImplLacksTheorem
 
@@ -929,19 +929,11 @@ variant `{vname}` has {want} payload(s), but the pattern binds {got}
 
 cannot combine type parameter `{t}` with {r}
 
-## ParamNeedsNum
+## ParamNeedsBound
 
-`{t}` needs a `Num` bound for arithmetic
+`{sign}` on a `{t}` needs the bound `{t}: {bound}`
 
 [Example](../compiler/vyrn-cli/tests/check/rejects_operation_on_unbounded_type_param.vyrn)
-
-## ParamNeedsOrd
-
-`{t}` needs an `Ord` bound to compare
-
-## ParamNeedsEq
-
-`{t}` needs an `Eq` bound
 
 ## ParamLogic
 
@@ -950,10 +942,6 @@ cannot combine type parameter `{t}` with {r}
 ## ParamMatch
 
 `=~` needs a String operand, not `{t}`
-
-## ParamBitwise
-
-bitwise operators need a concrete integer type, not `{t}`
 
 ## SimdIntDivide
 
@@ -2552,9 +2540,11 @@ only `{home}` may call `{name}`
 
 [Example](../compiler/vyrn-cli/tests/check/an_operator_over_two_foreign_types_is_refused.vyrn)
 
-## ImplOfNum
+## OperatorStated
 
-`impl Num for {ty}` is refused: `Num` grants every arithmetic operator a number has, and only std implements it; implement `Add` or `Mul` to give `{ty}` `+` or `*`
+`{protocol}` cannot state an `operator`: the language's protocols state each of them, and a type implements theirs
+
+[Example](../compiler/vyrn-cli/tests/check/only_the_language_states_an_operator.vyrn)
 
 ## LogicValue
 

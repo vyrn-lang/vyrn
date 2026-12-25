@@ -45,7 +45,7 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 
 use vyrn_frontend::ast::{
     Arg, BinOp, Bound, CallForm, Expr, FnId, Function, Intrinsic, LambdaBody, NodeId, Program,
-    SourceBody, Stmt, Type,
+    Sign, SourceBody, Stmt, Type, UnOp,
 };
 use vyrn_frontend::checker;
 use vyrn_frontend::own::DropKind;
@@ -643,18 +643,17 @@ impl<'a, 'r> Walk<'a, 'r> {
     /// Follows the impl member `lhs op rhs` calls, instantiated at the types of
     /// both operands, where an impl takes them.
     fn operator_call(&mut self, op: BinOp, lhs: &Expr, rhs: &Expr) {
-        let Some((role, swap, _)) = vyrn_frontend::prelude::operator_role(op) else {
+        let Some(o) = vyrn_frontend::prelude::operator(Sign::Bin(op)) else {
             return;
         };
-        if !self.impls.any_of(role.name()) {
+        if !self.impls.any_of(o.protocol) {
             return;
         }
         let (Some(l), Some(r)) = (self.recorded(lhs), self.recorded(rhs)) else {
             return;
         };
-        let (l, r) = if swap { (r, l) } else { (l, r) };
-        let Some((imp, f, _)) =
-            (self.impls).taking(role.name(), role.member(0), &l, &r, self.decls)
+        let (l, r) = if o.swap { (r, l) } else { (l, r) };
+        let Some((imp, f, _)) = (self.impls).taking(o.protocol, o.member, &l, &r, self.decls)
         else {
             return;
         };
@@ -663,6 +662,24 @@ impl<'a, 'r> Walk<'a, 'r> {
         for p in f.operands() {
             vyrn_frontend::types::solve_param(&p.ty, &r, &mut solved);
         }
+        if let Some(callee) = imp.member(&f.name) {
+            self.calls.push((callee, solved));
+        }
+    }
+
+    /// Follows the impl member `op x` calls, as [`Reach::operator_call`] does
+    /// for two operands.
+    fn unary_call(&mut self, op: UnOp, x: &Expr) {
+        let o = vyrn_frontend::prelude::operator(Sign::Un(op));
+        let Some(o) = o.filter(|o| self.impls.any_of(o.protocol)) else {
+            return;
+        };
+        let Some(ty) = self.recorded(x) else { return };
+        let Some((imp, f, _)) = self.impls.unary(o.protocol, o.member, &ty, self.decls) else {
+            return;
+        };
+        let mut solved = HashMap::new();
+        vyrn_frontend::types::solve_param(&imp.ty, &ty, &mut solved);
         if let Some(callee) = imp.member(&f.name) {
             self.calls.push((callee, solved));
         }
@@ -936,6 +953,9 @@ impl<'a> FactsVisit<'a> for Walk<'a, '_> {
         // user type its `FromString` member: no written call records them.
         if let Expr::Binary { op, lhs, rhs, .. } = e {
             self.operator_call(*op, lhs, rhs);
+        }
+        if let Expr::Unary { op, expr, .. } = e {
+            self.unary_call(*op, expr);
         }
         let member = match e {
             Expr::Field { expr, field, .. } if field == vyrn_frontend::prelude::LENGTH => {

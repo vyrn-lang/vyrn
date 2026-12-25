@@ -20,7 +20,7 @@ use vyrn_frontend::ast::Bound;
 use vyrn_frontend::ast::{
     ArmBody, At, BinOp, Binder, Block, CallForm, Capability, Expr, FnId, Function, Head, Id,
     Intrinsic, Kind, LambdaBody, Literal, Mark, MethodId, MethodSig, NodeId, Pattern, Program,
-    SourceBody, Speech, Step, Stmt, Type, TypeDecl, UnOp,
+    Sign, SourceBody, Speech, Step, Stmt, Type, TypeDecl, UnOp,
 };
 use vyrn_frontend::declared::{CapsOf, NameMemo, Owned};
 use vyrn_frontend::diagnostics::{Diagnostic, Fix};
@@ -6436,7 +6436,7 @@ impl<'a> Builder<'a> {
     /// The operator a call of `name` on `args` is, where its receiver is a
     /// built-in type the language gives the member `name` of a protocol
     /// whose form is an operator.
-    fn member_operator(&self, name: &str, args: &[Expr]) -> Option<BinOp> {
+    fn member_operator(&self, name: &str, args: &[Expr]) -> Option<Sign> {
         if !prelude::operates(name) {
             return None;
         }
@@ -6928,26 +6928,40 @@ impl<'a> Builder<'a> {
 
     /// The impl member `lhs op rhs` calls, by the types of both operands, its
     /// type arguments and its result, and whether the call swaps the operands
-    /// and negates the answer, as `prelude::operator_role` says.
+    /// and negates the answer, as its row of `prelude::OPERATORS` says.
     fn operator_impl(&self, op: BinOp, lhs: &Expr, rhs: &Expr) -> Option<Operated> {
-        let (role, swap, negate) = prelude::operator_role(op)?;
+        let o = prelude::operator(Sign::Bin(op))?;
         let impls = &self.program.impls;
-        if !impls.any_of(role.name()) {
+        if !impls.any_of(o.protocol) {
             return None;
         }
         let (l, r) = (self.ty_of(lhs).ok()?, self.ty_of(rhs).ok()?);
-        let (l, r) = if swap { (r, l) } else { (l, r) };
-        let (imp, f, ret) =
-            impls.taking(role.name(), role.member(0), &l, &r, self.proto.types())?;
+        let (l, r) = if o.swap { (r, l) } else { (l, r) };
+        let (imp, f, ret) = impls.taking(o.protocol, o.member, &l, &r, self.proto.types())?;
         let callee = imp.member(&f.name)?;
         let solved = self.impl_args(&callee, [Some(l), Some(r)], None, &[])?;
         Some(Operated {
             callee,
             solved,
             ret,
-            swap,
-            negate,
+            swap: o.swap,
+            negate: o.negate,
         })
+    }
+
+    /// The impl member `op x` calls, its type arguments and its result, as
+    /// [`Builder::operator_impl`] answers them for two operands.
+    fn unary_impl(&self, op: UnOp, x: &Expr) -> Option<(String, Vec<(String, Bound)>, Type)> {
+        let o = prelude::operator(Sign::Un(op))?;
+        let impls = &self.program.impls;
+        if !impls.any_of(o.protocol) {
+            return None;
+        }
+        let ty = self.ty_of(x).ok()?;
+        let (imp, f, ret) = impls.unary(o.protocol, o.member, &ty, self.proto.types())?;
+        let callee = imp.member(&f.name)?;
+        let solved = self.impl_args(&callee, [Some(ty)], None, &[])?;
+        Some((callee, solved, ret))
     }
 
     /// The `FromString` member that builds the string literal `e`, where its
@@ -6972,7 +6986,7 @@ impl<'a> Builder<'a> {
         f: String,
         solved: Vec<(String, Bound)>,
         ret: Type,
-        [x, y]: [Val; 2],
+        operands: impl IntoIterator<Item = Val>,
         line: usize,
     ) -> Result<Rhs, Gap> {
         let Some(id) = self.fn_id(&f) else {
@@ -6980,10 +6994,9 @@ impl<'a> Builder<'a> {
         };
         Ok(Rhs::Call {
             callee: f,
-            args: vec![
-                (Arg::Val(x), Capability::Read),
-                (Arg::Val(y), Capability::Read),
-            ],
+            args: (operands.into_iter())
+                .map(|v| (Arg::Val(v), Capability::Read))
+                .collect(),
             write_back: false,
             kind: Callee::Fn(id),
             ret: Some(ret),
@@ -8146,6 +8159,12 @@ impl<'a> Builder<'a> {
                 gap("a quantifier, which the checker refuses in a body", *line)
             }
             Expr::Unary { op, expr, line, .. } => {
+                if let Some((callee, solved, ret)) = self.unary_impl(*op, expr) {
+                    self.frame.drain += 1;
+                    let v = self.read_arg(expr, out, OPERANDS, 0)?;
+                    self.frame.drain -= 1;
+                    return self.member_call(callee, solved, ret, [v], *line);
+                }
                 let v = self.read_val(expr, out)?;
                 Ok(self.operated(Op::Un(*op), vec![v], self.produced(e), *line, out))
             }
@@ -9237,14 +9256,16 @@ impl<'a> Builder<'a> {
         } else if let Some(op) = self.member_operator(name, args) {
             // A member the language gives a built-in type, called by name,
             // is its operator: `x.add(y)` on an `Int64` is `x + y`.
-            let [l, r] = args else {
-                return gap("an operator member with no two operands", line);
+            let op = match op {
+                Sign::Un(op) => Op::Un(op),
+                Sign::Bin(op) => Op::Bin(op),
             };
             self.frame.drain += 1;
-            let a = self.read_arg(l, out, OPERANDS, 0)?;
-            let b = self.read_arg(r, out, OPERANDS, 1)?;
+            let vals = (args.iter().enumerate())
+                .map(|(i, a)| self.read_arg(a, out, OPERANDS, i))
+                .collect::<Result<Vec<_>, _>>()?;
             self.frame.drain -= 1;
-            return Ok(self.operated(Op::Bin(op), vec![a, b], ret, line, out));
+            return Ok(self.operated(op, vals, ret, line, out));
         } else if let Some(recv) = self.measured(name, args) {
             // A length member called by name reads the length, as its field
             // form does: `s.byteLength()` is `s.byteLength`.

@@ -5347,7 +5347,7 @@ impl<'a> Checker<'a> {
                 }
                 self.judged()
             }
-            Expr::Unary { op, expr, .. } => {
+            Expr::Unary { op, expr, line, .. } => {
                 // A negated integer literal is one literal: `-128` fits `Int8`
                 // although `128` does not, and `-1` fits no unsigned type. It
                 // takes the expected sized type, and the typed judgment checks
@@ -5360,7 +5360,11 @@ impl<'a> Checker<'a> {
                 }
                 // Every unary operator preserves its type, so the expectation
                 // flows through: `let a: Float32 = -0.5`.
-                let t = self.base(&self.expr(expr, scope, expected, fn_ret)?);
+                let written = self.expr(expr, scope, expected, fn_ret)?;
+                if let Some(ret) = self.unary_member(*op, &written, *line)? {
+                    return Ok(ret);
+                }
+                let t = self.base(&written);
                 match op {
                     // `-v` on a float vector flips each lane's sign bit, unlike
                     // `0.0 - v`, which loses the sign of a zero. On
@@ -5419,15 +5423,15 @@ impl<'a> Checker<'a> {
                     self.can_equal(lhs, &rt, *op, *line)?;
                     self.can_equal(rhs, &lt, *op, *line)?;
                 }
-                // An operator on a user type calls its `Eq`, `Ord`, `Add`,
-                // `Sub` or `Mul` member; the last three answer the operands' type.
-                if let Some((role, swap, _)) = crate::prelude::operator_role(*op) {
-                    let (x, y) = if swap { (&rt, &lt) } else { (&lt, &rt) };
-                    let (proto, member) = (role.name(), role.member(0));
+                // An operator on a user type calls the member that states it.
+                let operator = crate::prelude::operator(Sign::Bin(*op));
+                if let Some(o) = operator {
+                    let (x, y) = if o.swap { (&rt, &lt) } else { (&lt, &rt) };
+                    let (proto, member) = (o.protocol, o.member);
                     if let Some((_, _, ret)) = self.impls.taking(proto, member, x, y, self) {
                         return Ok(ret);
                     }
-                    if role.arithmetic() {
+                    if !o.compares() {
                         let at = (&**rhs, scope, fn_ret);
                         if let Some(want) = self.read_literal(proto, member, &lt, at, *line)? {
                             self.record_type(rhs, &want);
@@ -5476,15 +5480,13 @@ impl<'a> Checker<'a> {
                 let ty = self.binop_type(*op, l, r, *line);
                 // A type with an impl of the operator is told which operands
                 // its impls miss; `==` and `<` have refusals that say so.
-                match crate::prelude::operator_role(*op) {
-                    Some((role, ..))
+                match operator {
+                    Some(o)
                         if ty.is_err()
-                            && !matches!(role, Role::Eq | Role::Ord)
-                            && !(self.impls)
-                                .operands(role.name(), role.member(0), &lt)
-                                .is_empty() =>
+                            && !o.compares()
+                            && !(self.impls).operands(o.protocol, o.member, &lt).is_empty() =>
                     {
-                        let (proto, name) = (role.name(), role.member(0));
+                        let (proto, name) = (o.protocol, o.member);
                         Err(cerr!(
                             *line,
                             NoImplTakes,
@@ -6520,6 +6522,23 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// The type of `op` on a `ty` whose own impl states it, or on a parameter
+    /// whose bound does.
+    fn unary_member(&self, op: UnOp, ty: &Type, line: usize) -> Result<Option<Type>, Diagnostic> {
+        let Some(o) = crate::prelude::operator(Sign::Un(op)) else {
+            return Ok(None);
+        };
+        match ty {
+            Type::Param(t) if self.param_has_bound(t, o.protocol) => Ok(Some(ty.clone())),
+            Type::Param(t) => {
+                let t = crate::ast::written_param(t);
+                let (sign, bound) = (crate::parser::unop_text(op), o.protocol);
+                Err(cerr!(line, ParamNeedsBound, t, sign, bound))
+            }
+            _ => Ok((self.impls.unary(o.protocol, o.member, ty, self)).map(|(_, _, ret)| ret)),
+        }
+    }
+
     fn binop_type(&self, op: BinOp, l: Type, r: Type, line: usize) -> Result<Type, Diagnostic> {
         use BinOp::*;
         if matches!(l, Type::Err) || matches!(r, Type::Err) {
@@ -6531,26 +6550,19 @@ impl<'a> Checker<'a> {
                 let t = crate::ast::written_param(t);
                 return Err(cerr!(line, ParamOperand, t, r));
             }
-            return match op {
-                Add | Sub | Mul | Div | Rem if self.param_has_bound(t, Role::Num.name()) => {
-                    Ok(Type::Param(t.clone()))
+            return match (op, crate::prelude::operator(Sign::Bin(op))) {
+                (_, Some(o)) if self.param_has_bound(t, o.protocol) => Ok(match o.compares() {
+                    true => Type::Bool,
+                    false => Type::Param(t.clone()),
+                }),
+                (_, Some(o)) => {
+                    let (sign, bound) = (crate::parser::binop_text(op), o.protocol);
+                    Err(cerr!(line, ParamNeedsBound, t, sign, bound))
                 }
-                Add if self.param_has_bound(t, Role::Add.name()) => Ok(Type::Param(t.clone())),
-                Sub if self.param_has_bound(t, Role::Sub.name()) => Ok(Type::Param(t.clone())),
-                Mul if self.param_has_bound(t, Role::Mul.name()) => Ok(Type::Param(t.clone())),
-                Lt | LtEq | Gt | GtEq if self.param_has_bound(t, Role::Ord.name()) => {
-                    Ok(Type::Bool)
-                }
-                Eq | NotEq if self.param_has_bound(t, Role::Eq.name()) => Ok(Type::Bool),
-                Add | Sub | Mul | Div | Rem => Err(cerr!(line, ParamNeedsNum, t)),
-                Lt | LtEq | Gt | GtEq => Err(cerr!(line, ParamNeedsOrd, t)),
-                Eq | NotEq => Err(cerr!(line, ParamNeedsEq, t)),
-                And | Or => Err(cerr!(line, ParamLogic)),
-                Implies => Err(cerr!(line, ImpliesOutside)),
-                Range => Err(cerr!(line, RangeEnds, l, r)),
-                Match => Err(cerr!(line, ParamMatch, t)),
-                // No bound grants the bitwise operators.
-                BitAnd | BitOr | BitXor | Shl | Shr => Err(cerr!(line, ParamBitwise, t)),
+                (And | Or, _) => Err(cerr!(line, ParamLogic)),
+                (Implies, _) => Err(cerr!(line, ImpliesOutside)),
+                (Match, _) => Err(cerr!(line, ParamMatch, t)),
+                _ => Err(cerr!(line, RangeEnds, l, r)),
             };
         }
         let code = Type::Named("Code".into());

@@ -1018,6 +1018,26 @@ examples/nohashkey.vyrn		does not check	does not check
 examples/numberliterals.vyrn	flagsOf	yes	no, the value of line 8 is Flags, not an integer, Bool or a read array of one
 examples/numberliterals.vyrn	red	yes	yes, packed UInt8
 examples/numberliterals.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/numbertypes.vyrn	divisor	yes	no, it is recursive
+examples/numbertypes.vyrn	ratio	no, it keeps a division check	no, it is not trap-free
+examples/numbertypes.vyrn	main	no, it calls `ratio`, which is not trap-free	no, its effect set is alloc, write-output
+examples/numbertypes.vyrn	Ratio.toString	yes	no, its effect set is alloc
+examples/numbertypes.vyrn	Ratio.less	yes	no, `self` is Ratio, not an integer, Bool or a read array of one
+examples/numbertypes.vyrn	Ratio.add	no, it calls `ratio`, which is not trap-free	no, it is not trap-free
+examples/numbertypes.vyrn	Ratio.sub	no, it calls `Ratio.add`, which is not trap-free	no, it is not trap-free
+examples/numbertypes.vyrn	Ratio.mul	no, it calls `ratio`, which is not trap-free	no, it is not trap-free
+examples/numbertypes.vyrn	Ratio.div	no, it calls `ratio`, which is not trap-free	no, it is not trap-free
+examples/numbertypes.vyrn	Ratio.neg	yes	no, `self` is Ratio, not an integer, Bool or a read array of one
+examples/numbertypes.vyrn	Flags.bitOr	yes	no, `self` is Flags, not an integer, Bool or a read array of one
+examples/numbertypes.vyrn	Flags.bitAnd	yes	no, `self` is Flags, not an integer, Bool or a read array of one
+examples/numbertypes.vyrn	Flags.bitXor	yes	no, `self` is Flags, not an integer, Bool or a read array of one
+examples/numbertypes.vyrn	Flags.bitNot	yes	no, `self` is Flags, not an integer, Bool or a read array of one
+examples/numbertypes.vyrn	Flags*UInt32.shl	no, it keeps a shift check	no, it is not trap-free
+examples/numbertypes.vyrn	Flags*UInt32.shr	no, it keeps a shift check	no, it is not trap-free
+examples/numbertypes.vyrn	Ratio.eq	yes	no, `self` is Ratio, not an integer, Bool or a read array of one
+examples/numbertypes.vyrn	slope	yes	no, `x` is Float64, and WGSL has no 64-bit float
+examples/numbertypes.vyrn	without	yes	no, `all` is Flags, not an integer, Bool or a read array of one
+examples/numbertypes.vyrn	wrap	no, it keeps a division check	no, it is not trap-free
 examples/numbytes.vyrn	opaque	yes	no, `x` is Float64, and WGSL has no 64-bit float
 examples/numbytes.vyrn	pow10	yes	no, `x` is Float64, and WGSL has no 64-bit float
 examples/numbytes.vyrn	halved	yes	no, `x` is Float64, and WGSL has no 64-bit float

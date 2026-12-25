@@ -7687,6 +7687,12 @@ fn link(
         let mut outside_std = || {
             !*in_std_tree.get_or_insert_with(|| std_tree.holds(&m.key) || is_std_file(&m.key, opts))
         };
+        for p in (m.program.protocols.iter()).filter(|p| !p.operators.is_empty()) {
+            let rule = rule!(OperatorStated, protocol = p.name);
+            let mut d = load_error(&m.key, root_key, p.line, rule);
+            d.speak(&spellings);
+            errors.push(d);
+        }
         for imp in &m.program.impls {
             let (protocol, ty) = (&imp.protocol, &imp.ty);
             // A module that declares the protocol or the type is in its package.
@@ -7713,11 +7719,9 @@ fn link(
                 let known = (p_known || prelude(protocol)) && t_known;
                 known && !p_here && !t_here && !operand_here()
             };
-            let num = protocol == crate::prelude::Role::Num.name() && prelude(protocol);
             let from_nat = protocol == crate::prelude::Role::FromNat.name() && prelude(protocol);
             let rule = match away {
                 true => rule!(ImplAwayFromPackages, protocol, ty),
-                false if num && outside_std() => rule!(ImplOfNum, ty),
                 false if from_nat && outside_std() => rule!(ImplOfFromNat, ty),
                 false => continue,
             };

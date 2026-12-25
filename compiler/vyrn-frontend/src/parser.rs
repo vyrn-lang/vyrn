@@ -390,6 +390,15 @@ pub fn binop_text(op: BinOp) -> &'static str {
         .unwrap_or_else(|| unreachable!("every `BinOp` is spelled by one token"))
 }
 
+/// Returns how a unary operator is written.
+pub fn unop_text(op: UnOp) -> &'static str {
+    match op {
+        UnOp::Neg => "-",
+        UnOp::Not => "!",
+        UnOp::BitNot => "~",
+    }
+}
+
 /// The operator a token spells. The grammar's `climb` table orders them.
 pub(crate) fn binop(tok: &Tok) -> Option<BinOp> {
     Some(match tok {
@@ -1476,6 +1485,7 @@ impl<'a> Build<'a> {
         let mut consts = Vec::new();
         let mut theorems = Vec::new();
         let mut derives = Vec::new();
+        let mut operators = Vec::new();
         loop {
             let doc = self.take_docs();
             if self.eat(&Tok::RBrace) {
@@ -1492,6 +1502,14 @@ impl<'a> Build<'a> {
             }
             if self.at_word("derive") {
                 derives.push(self.derive());
+                self.eat_semi();
+                continue;
+            }
+            if self.at_word("operator") {
+                self.at += 1;
+                let written = self.expr();
+                self.eat(&Tok::FatArrow);
+                operators.push((written, self.expr()));
                 self.eat_semi();
                 continue;
             }
@@ -1584,6 +1602,7 @@ impl<'a> Build<'a> {
             methods,
             theorems,
             derives,
+            operators,
             line,
         }
     }

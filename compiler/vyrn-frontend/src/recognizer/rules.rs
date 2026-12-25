@@ -1514,6 +1514,7 @@ impl Recognizer<'_> {
                 || me._p_let()?
                 || me._p_theorem()?
                 || me._p_derive()?
+                || me._p_operator()?
                 || me._p_method()?
             ) || (me.committed(p0) && me.expected("Fn")?)))
             || { me.back(p0); false }
@@ -1598,6 +1599,21 @@ impl Recognizer<'_> {
                 || { me.back(p0); false }
             }) || me.cur == p { break; } } true })
                 && (me.eat(&Tok::RParen) || (me.committed(p0) && me.expected("RParen")?)))
+            || { me.back(p0); false }
+        });
+        Ok(hit)
+    }
+
+    fn _p_operator(&mut self) -> R {
+        let me = self;
+        let hit = ({
+            let p0 = me.save();
+            ((matches!(me.peek(), Tok::Ident(w) if w == "operator") && (matches!(me.ahead(1), Tok::Ident(_)) || matches!(me.ahead(1), Tok::Minus) || matches!(me.ahead(1), Tok::Tilde)))
+                && (me.word("operator") || (me.committed(p0) && me.expected("\"operator\"")?))
+                && (me._expr()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?))
+                && (me.eat(&Tok::FatArrow) || (me.committed(p0) && me.expected("FatArrow")?))
+                && (me._expr()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?))
+                && ({ let _ = me.eat(&Tok::Semi); true }))
             || { me.back(p0); false }
         });
         Ok(hit)
