@@ -6132,7 +6132,6 @@ impl<'a> Builder<'a> {
                 true
             }
             Expr::Call { name, args, .. } => args.iter().all(|a| {
-                let by_value = self.calls_value(name);
                 let is_root_read = match a {
                     Expr::Var { name: v, .. } => v == root,
                     _ => vyrn_frontend::ast::place_path(a).is_some_and(|(r, _)| r == root),
@@ -6140,7 +6139,7 @@ impl<'a> Builder<'a> {
                 if !is_root_read {
                     return self.read_only_mentions(a, root, out);
                 }
-                if by_value
+                if self.calls_value(name)
                     || !mc::call_may_forward(name, &self.own.place_names, self.program.intrinsics())
                 {
                     true
@@ -6878,15 +6877,23 @@ impl<'a> Builder<'a> {
         let Expr::Lambda { params, body, .. } = e else {
             return Ok(Vec::new());
         };
+        let captured = self.captures(e);
+        let owner = |v: &Val| match v {
+            Val::Name(n) => self.owns(&self.body.names[n.index()].ty),
+            Val::Lit(_) => false,
+        };
+        if !captured.iter().any(owner) {
+            return Ok(captured);
+        }
         let locals = params.iter().map(|p| p.name.clone()).collect();
         let fields = field_reads(body, locals, &|root, x| {
-            (self.lookup(root)).is_some_and(|n| self.owns(&self.body.names[n.index()].ty))
+            (self.lookup(root)).is_some_and(|n| owner(&Val::Name(n)))
                 && !self.forces(x)
                 && !self.calls_length(x)
                 && self.ty_of(x).is_ok_and(|t| !self.owns(&t))
         });
         let mut caps = Vec::new();
-        for v in self.captures(e) {
+        for v in captured {
             let source = match &v {
                 Val::Name(n) => self.body.names[n.index()].source.clone(),
                 Val::Lit(_) => String::new(),
@@ -6909,10 +6916,16 @@ impl<'a> Builder<'a> {
 
     /// The capture that stands for the field `e` reads ([`Builder::kept_captures`]).
     fn captured_field(&self, e: &Expr) -> Option<Name> {
-        let (root, path) = vyrn_frontend::ast::place_path(e)?;
-        (self.lookup(&root).is_none())
-            .then(|| self.lookup(&path))
+        let mut root = e;
+        while let Expr::Field { expr, .. } = root {
+            root = expr;
+        }
+        // Every field read asks this, so it compares the path in place and spells none.
+        let in_scope = matches!(root, Expr::Var { name, .. } if self.lookup(name).is_some());
+        (!in_scope)
+            .then(|| self.frame.scope.iter().rev().find(|(n, _)| spells(n, e)))
             .flatten()
+            .map(|(_, n)| *n)
     }
 
     /// [`NameInfo::closure_reads`] for one lambda literal.
@@ -9125,6 +9138,17 @@ vyrn_frontend::body_scope_descent!(BodyVisit, body_block, body_stmt, body_expr);
 /// The binding a place expression names: `s.id[0]` names `s`.
 fn place_base(name: &str) -> &str {
     &name[..name.find(['.', '[']).unwrap_or(name.len())]
+}
+
+/// Whether `path` is the spelling [`vyrn_frontend::ast::place_path`] gives `e`.
+fn spells(path: &str, e: &Expr) -> bool {
+    match e {
+        Expr::Var { name, .. } => name == path,
+        Expr::Field { expr, field, .. } => (path.strip_suffix(field.as_str()))
+            .and_then(|rest| rest.strip_suffix('.'))
+            .is_some_and(|rest| spells(rest, expr)),
+        _ => false,
+    }
 }
 
 /// Whether a lambda body's mentions read `base` or a place under it.
