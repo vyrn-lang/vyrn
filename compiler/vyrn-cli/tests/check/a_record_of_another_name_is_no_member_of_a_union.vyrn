@@ -1,0 +1,12 @@
+type Circle = { r: Int64 }
+type Disc = { r: Int64 }
+type Dot = {}
+type Shape = Circle | Dot
+
+fn area(s: Shape) -> Int64 {
+    return match s { Circle(r) => r, Dot => 0 }
+}
+
+fn main() -> Int64 {
+    return area(Disc(1))
+}

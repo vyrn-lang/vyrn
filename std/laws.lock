@@ -200,6 +200,7 @@ jsondec	keySet
 jsondec	member
 jsondec	mapMember
 jsondec	skipMember
+jsondec	tagAt
 jsondec	takeIssues
 jsondec	putIssues
 jsondec	dStr

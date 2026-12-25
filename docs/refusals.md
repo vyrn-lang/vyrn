@@ -571,9 +571,9 @@ enum `{name}` has no variants
 
 ## UnionMember
 
-`{m}` cannot be a member of a union: each member is a scalar refinement type, or a union of them
+`{m}` cannot be a member of this union: the members are declared records with different names, or scalar refinement types, or unions of them
 
-[Example](../compiler/vyrn-cli/tests/check/an_enum_is_no_member_of_a_union.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_union_of_two_instances_of_a_record_is_refused.vyrn)
 
 ## UnionBases
 
@@ -1946,6 +1946,8 @@ expected {pty}, found {aty}
 ## ArgExpected
 
 argument expects {pty}, found {aty}
+
+[Example](../compiler/vyrn-cli/tests/check/a_record_by_position_takes_each_open_field.vyrn)
 
 ## ArrayOpReceiver
 
@@ -3643,7 +3645,7 @@ cannot bind `{name}` to a Unit value
 
 return type mismatch: expected {ret}, found {vty}
 
-[Example](../compiler/vyrn-cli/tests/check/a_generator_annotations_output_is_checked.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_larger_union_is_no_smaller_one.vyrn)
 
 ## ForNeedsIterable
 

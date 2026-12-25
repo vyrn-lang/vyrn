@@ -206,7 +206,11 @@ pub fn prove_string_flow(
     resolve: &dyn Fn(&Expr) -> Option<Type>,
 ) -> Proof {
     if let Some(ms) = crate::types::union_of(to, types) {
-        let one = |m: &Type| matches!(prove_string_flow(expr, m, types, resolve), Proof::Proven);
+        // A checked union holds no union, so a refused one that names itself ends here.
+        let one = |m: &Type| {
+            crate::types::union_of(m, types).is_none()
+                && matches!(prove_string_flow(expr, m, types, resolve), Proof::Proven)
+        };
         return match ms.iter().any(one) {
             true => Proof::Proven,
             false => Proof::NotApplicable,

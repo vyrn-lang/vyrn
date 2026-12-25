@@ -4654,10 +4654,9 @@ macro_rules! body_scope_descent {
                             );
                         }
                         if V::SCOPED {
-                            let named = named.map(|b| b.name.as_str());
-                            for b in arm.pattern.bindings().into_iter().chain(named) {
-                                if v.shadows(b) {
-                                    inner.insert(b.to_string());
+                            for b in arm.pattern.binders().iter().chain(named) {
+                                if v.shadows(&b.name) {
+                                    inner.insert(b.name.to_string());
                                 }
                             }
                         }

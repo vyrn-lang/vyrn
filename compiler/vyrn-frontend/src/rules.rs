@@ -486,7 +486,8 @@ rules! {
     EnumWhere {} "an enum type cannot have a `where` clause";
     EnumEmpty { name } "enum `{name}` has no variants";
     UnionMember { m }
-        "`{m}` cannot be a member of a union: each member is a scalar refinement type, or a union of them";
+        "`{m}` cannot be a member of this union: the members are declared records with different names, \
+        or scalar refinement types, or unions of them";
     UnionBases { a, ab, b, bb }
         "a union's members share one base, but `{a}` is over `{ab}` and `{b}` over `{bb}`";
     RecordWhere {} "a record type cannot have a `where` clause";
