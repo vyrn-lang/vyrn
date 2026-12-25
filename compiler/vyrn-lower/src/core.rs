@@ -1011,6 +1011,10 @@ fn judged(facts: &NodeTypes<'_>, own: &Ownership, sp: &Speech, islanded: bool) -
                     rule!(NoField, ty, field)
                 }
                 ref t if t.is_string() && field == prelude::LENGTH => rule!(StringLength),
+                Type::Enum(_) => {
+                    let ty = sp.ty(recorded(expr)?).to_string();
+                    rule!(FieldOnSum, field, ty)
+                }
                 other => {
                     let ([other], []) = sp.say([&other], []);
                     rule!(FieldOnNonRecord, field, other)
@@ -3968,6 +3972,10 @@ impl<'a> Builder<'a> {
             Type::Record(_) => {
                 let ty = sp.ty(ty).to_string();
                 rule!(NoField, ty, field)
+            }
+            Type::Enum(_) => {
+                let ty = sp.ty(ty).to_string();
+                rule!(FieldOnSum, field, ty)
             }
             other => {
                 let ([other], []) = sp.say([&other], []);
