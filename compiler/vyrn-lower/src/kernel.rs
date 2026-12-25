@@ -164,9 +164,46 @@ struct Alias {
     root: Root,
     /// The path a refusal spells, less the payloads on the way.
     path: String,
-    /// The path with them, as a hole is spelled ([`Payload::Hole`]).
-    at: String,
+    /// The path with them, as a hole is spelled ([`Payload::Hole`]), where there
+    /// are any.
+    hole: Option<String>,
     via: Option<Name>,
+}
+
+impl Alias {
+    /// The place's path as a hole is spelled.
+    fn at(&self) -> &str {
+        self.hole.as_deref().unwrap_or(&self.path)
+    }
+
+    /// The place `path` under this one, read through `via`.
+    fn under(&self, path: &str, via: Name) -> Alias {
+        let longer = |p: &String| [p, path].concat();
+        Alias {
+            root: self.root.clone(),
+            path: longer(&self.path),
+            hole: self.hole.as_ref().map(longer),
+            via: Some(via),
+        }
+    }
+}
+
+/// The places an alias may read: one, or after a join each place an edge reads.
+#[derive(Clone, Debug)]
+struct Sources {
+    first: Alias,
+    more: Vec<Alias>,
+}
+
+impl Sources {
+    fn one(first: Alias) -> Sources {
+        let more = Vec::new();
+        Sources { first, more }
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &Alias> {
+        std::iter::once(&self.first).chain(&self.more)
+    }
 }
 
 /// The root name of a place and the path under it; `None` for module state.
@@ -981,14 +1018,13 @@ impl<'b> Kernel<'b> {
             .filter(|(k, x)| {
                 *k != n
                     && x.root == Root::N(r)
-                    && overlaps(&x.at, &hole)
+                    && overlaps(x.at(), &hole)
                     && !self.copied(*k)
                     && !chained(st, Some(n), *k)
             })
             .map(|(k, x)| (k, self.alias_text(x)))
             .collect();
-        let what = self.src(r).to_string();
-        self.bury(st, dead, what);
+        self.bury(st, dead, || self.src(r).to_string());
         if !st.holes(r).contains(&hole) {
             st.hole_taken((r, hole.clone(), self.here, Vec::new()));
             st.add_hole(r, hole);
@@ -1051,33 +1087,31 @@ impl<'b> Kernel<'b> {
     /// The alias a binding of `p` would be, resolved through every alias on
     /// its root: after `let mt = h.meta`, `mt[0]` reads `h.meta.[]`.
     fn src_of(&self, st: &State, p: &Place) -> Alias {
-        self.srcs_of(st, p).swap_remove(0)
+        self.srcs_of(st, p).first
     }
 
     /// Every alias a binding of `p` would be: one a place its root may read.
-    fn srcs_of(&self, st: &State, p: &Place) -> Vec<Alias> {
+    fn srcs_of(&self, st: &State, p: &Place) -> Sources {
         let (root, path) = root(p);
-        let of = |root, via| Alias {
-            root,
-            path: path.clone(),
-            at: path.clone(),
-            via,
+        let of = |root, path, via| {
+            Sources::one(Alias {
+                root,
+                path,
+                hole: None,
+                via,
+            })
         };
         let n = match root {
             Root::N(n) => n,
-            Root::G(_) => return vec![of(root, None)],
+            Root::G(_) => return of(root, path, None),
         };
-        if st.alias(n).is_none() {
-            return vec![of(root, Some(n))];
+        let Some(reads) = st.reads(n) else {
+            return of(root, path, Some(n));
+        };
+        Sources {
+            first: reads.first.under(&path, n),
+            more: reads.more.iter().map(|a| a.under(&path, n)).collect(),
         }
-        (st.reads(n).iter())
-            .map(|a| Alias {
-                root: a.root.clone(),
-                path: format!("{}{path}", a.path),
-                at: format!("{}{path}", a.at),
-                via: Some(n),
-            })
-            .collect()
     }
 
     /// The source of an alias, spelled for a refusal: `h.meta`, `xs[..]`.
@@ -1157,10 +1191,10 @@ impl<'b> Kernel<'b> {
                 let a = Alias {
                     root: Root::N(*n),
                     path: String::new(),
-                    at: String::new(),
+                    hole: None,
                     via: None,
                 };
-                (vec![a], Some(*n))
+                (Sources::one(a), Some(*n))
             }
             _ => (self.srcs_of(st, p), None),
         };
@@ -1181,11 +1215,10 @@ impl<'b> Kernel<'b> {
             .map(|(k, x)| (k, self.alias_text(x)))
             .collect();
         // Spelled as the reader wrote it: `t.xs[..]`, not `t.xs[][..]`.
-        let what = match whole {
+        self.bury(st, dead, || match whole {
             Some(n) => self.src(n).to_string(),
-            None => self.alias_text(&targets[0]),
-        };
-        self.bury(st, dead, what);
+            None => self.alias_text(&targets.first),
+        });
     }
 
     /// Whether `n` holds a copy: an owned name aliases nothing, but a payload
@@ -1196,7 +1229,11 @@ impl<'b> Kernel<'b> {
 
     /// Ends the aliases `dead`, each beside the place it reads, at a write here of
     /// the place spelled `what`. One ended before stays ended there.
-    fn bury(&self, st: &mut State, dead: Vec<(Name, String)>, what: String) {
+    fn bury(&self, st: &mut State, dead: Vec<(Name, String)>, what: impl FnOnce() -> String) {
+        if dead.is_empty() {
+            return;
+        }
+        let what = what();
         for (k, src) in dead {
             if st.dead(k).is_none() {
                 st.set_dead(k, Some((self.here, what.clone(), src)));
@@ -1232,9 +1269,9 @@ impl<'b> Kernel<'b> {
         write_back: bool,
     ) -> Result<(), Refusal> {
         let place = |a: &Arg| match a {
-            Arg::Place(p) => self.srcs_of(st, p),
-            Arg::Val(Val::Name(n)) => self.srcs_of(st, &Place::Name(*n)),
-            Arg::Val(_) => Vec::new(),
+            Arg::Place(p) => Some(self.srcs_of(st, p)),
+            Arg::Val(Val::Name(n)) => Some(self.srcs_of(st, &Place::Name(*n))),
+            Arg::Val(_) => None,
         };
         let exclusive = (args.iter().enumerate()).filter(|(i, (_, c))| match c {
             Capability::Modify => true,
@@ -1242,7 +1279,9 @@ impl<'b> Kernel<'b> {
             Capability::Read => false,
         });
         for (i, (a, cap)) in exclusive {
-            let at = place(a);
+            let Some(at) = place(a) else {
+                continue;
+            };
             let meets =
                 |o: &Alias| (at.iter()).any(|a| o.root == a.root && overlaps(&o.path, &a.path));
             let overlap = (args.iter().enumerate()).find(|(j, (b, c))| {
@@ -1250,7 +1289,7 @@ impl<'b> Kernel<'b> {
                     ConsumedAndPassed,
                     *j != i
                         && (*cap == Capability::Modify || *c != Capability::Consume)
-                        && place(b).iter().any(meets)
+                        && place(b).is_some_and(|b| b.iter().any(meets))
                 )
             });
             let Some((_, (b, _))) = overlap else {
@@ -1451,7 +1490,7 @@ impl<'b> Kernel<'b> {
         // hands back, so the copy is the one way out.
         // [`Kernel::param_take`] says the same for a parameter.
         if ret && self.body.export {
-            let more = vec![rule!(CopyForJs, s).render()];
+            let more = vec![rule!(CopyForJs, s)];
             let r = self.refuse_on(n, rule!(ReturnedToJs, s, what), more);
             return self.copying(n, r);
         }
@@ -1475,7 +1514,7 @@ impl<'b> Kernel<'b> {
     /// words: first the take, which allocates nothing, where this
     /// frame owns the root; then the copy. Empty for a temporary with neither
     /// a path nor a readable place, whose refusal quotes the place.
-    fn place_fixes(&self, st: &State, n: Name) -> Vec<String> {
+    fn place_fixes(&self, st: &State, n: Name) -> Vec<Rule> {
         let own_name = self.src(n).to_string();
         let read = self.src_text(st, n);
         let path = match &self.body.names[n.index()].path {
@@ -1507,17 +1546,14 @@ impl<'b> Kernel<'b> {
         };
         if self.takes.get() == Taker::Declared && path.contains('[') {
             let container = vyrn_frontend::project::element_container(path);
-            return vec![
-                rule!(CopyForCallee, path).render(),
-                rule!(SwapRemove, container).render(),
-            ];
+            return vec![rule!(CopyForCallee, path), rule!(SwapRemove, container)];
         }
         let takeable = root != path && !element && self.root_owns(st, n);
         let mut fixes = Vec::new();
         if takeable {
-            fixes.push(rule!(ConsumePrefix, path, root).render());
+            fixes.push(rule!(ConsumePrefix, path, root));
         }
-        fixes.push(format!("`{path}.copy()` if both sides need a value"));
+        fixes.push(rule!(CopyBoth, path));
         fixes
     }
 
@@ -1575,7 +1611,7 @@ impl<'b> Kernel<'b> {
 
     /// The refusal of `rule` at `line`, with the ways out `more` under the
     /// row's own ([`crate::rules::refusal`]).
-    fn refuse_with(&self, line: usize, rule: Rule, more: Vec<String>) -> Refusal {
+    fn refuse_with(&self, line: usize, rule: Rule, more: Vec<Rule>) -> Refusal {
         Refusal {
             diagnostic: crate::rules::refusal(line, rule, more).in_file(self.body.file.clone()),
             body: self.body.name.clone(),
@@ -1600,7 +1636,7 @@ impl<'b> Kernel<'b> {
 
     /// The refusal of `rule` at the current statement's use of `n`, with
     /// the ways out `more`.
-    fn refuse_on(&self, n: Name, rule: Rule, more: Vec<String>) -> Refusal {
+    fn refuse_on(&self, n: Name, rule: Rule, more: Vec<Rule>) -> Refusal {
         self.on(self.stmt, n, self.refuse_with(self.here, rule, more))
     }
 
@@ -1981,12 +2017,12 @@ impl<'b> Kernel<'b> {
         // copy is left.
         let more = match () {
             _ if self.takes.get() == Taker::Constructs && !capture => {
-                vec![rule!(CopyToOwn, s).render()]
+                vec![rule!(CopyToOwn, s)]
             }
-            _ if ret && capture => vec![rule!(CopyForCaller, s).render()],
+            _ if ret && capture => vec![rule!(CopyForCaller, s)],
             _ if capture => vec![],
-            _ if export && ret => vec![rule!(CopyForJs, s).render()],
-            _ if export => vec![rule!(CopyFromJs, s).render()],
+            _ if export && ret => vec![rule!(CopyForJs, s)],
+            _ if export => vec![rule!(CopyFromJs, s)],
             _ => b.fixes(s, info.copies()),
         };
         let refusal = self.refuse_on(n, r, more);
@@ -2532,25 +2568,27 @@ impl<'b> Kernel<'b> {
                 // An alias: a borrow read out of a place, or a second name for
                 // a borrow, which is not a take of it.
                 st.set_dead(*n, None);
-                st.set_alias(*n, Vec::new());
+                st.set_alias(*n, None);
                 match rhs {
                     Rhs::Read(p) if self.borrowed(*n) || self.read_out[n.index()] => {
                         let mut reads = self.srcs_of(st, p);
                         if let Some(Payload::Hole(h)) = &self.body.names[n.index()].payload {
-                            reads.iter_mut().for_each(|a| a.at.push_str(h));
+                            for a in std::iter::once(&mut reads.first).chain(&mut reads.more) {
+                                a.hole = Some([a.at(), h].concat());
+                            }
                         }
-                        st.set_alias(*n, reads);
+                        st.set_alias(*n, Some(reads));
                     }
                     // A read of module state is an alias whatever it holds:
                     // the rule is about a global's lifetime, not heap.
                     Rhs::Read(p @ Place::Global(_)) if self.owned(*n) => {
-                        st.set_alias(*n, self.srcs_of(st, p));
+                        st.set_alias(*n, Some(self.srcs_of(st, p)));
                     }
                     Rhs::Val(Val::Name(m))
                         if self.borrowed(*n) && self.borrowed(*m) && !self.gives(st, *m) =>
                     {
                         self.read(st, &Val::Name(*m))?;
-                        st.set_alias(*n, self.srcs_of(st, &Place::Name(*m)));
+                        st.set_alias(*n, Some(self.srcs_of(st, &Place::Name(*m))));
                         return Ok(());
                     }
                     _ => {}
@@ -2580,7 +2618,7 @@ impl<'b> Kernel<'b> {
                 if let (Place::Name(n), Val::Name(m)) = (place, value) {
                     if self.borrowed(*n) && st.alias(*m).is_some() {
                         self.read(st, value)?;
-                        st.set_alias(*n, st.reads(*m).to_vec());
+                        st.set_alias(*n, st.reads(*m).cloned());
                         st.set_dead(*n, None);
                         return Ok(());
                     }
@@ -2630,7 +2668,7 @@ impl<'b> Kernel<'b> {
                 if let Place::Name(n) = place {
                     // A borrow's binding given a fresh value is no alias.
                     if self.borrowed(*n) {
-                        st.set_alias(*n, Vec::new());
+                        st.set_alias(*n, None);
                         st.set_dead(*n, None);
                     }
                 }

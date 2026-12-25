@@ -9320,13 +9320,10 @@ pub fn literal_value(n: i64) -> i128 {
 /// Returns the refusal of a `kind` literal whose value `v` falls outside a
 /// sized integer type, or `None` when it fits. The one statement of the fit
 /// rule.
-pub fn misfit(kind: &str, v: i128, bits: u8, signed: bool) -> Option<String> {
+pub fn misfit(kind: &str, v: i128, bits: u8, signed: bool) -> Option<Rule> {
     (!int_value_fits(v, bits, signed)).then(|| {
-        format!(
-            "{kind} literal {v} does not fit {} (its range is {})",
-            intn_name(bits, signed),
-            intn_range(bits, signed),
-        )
+        let (ty, range) = (intn_name(bits, signed), intn_range(bits, signed));
+        rule!(LiteralMisfit, kind, v, ty, range)
     })
 }
 

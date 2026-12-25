@@ -3013,7 +3013,7 @@ impl<'a> Elab<'a> {
                 if let Some((bits, signed)) = fits {
                     let v = vyrn_frontend::checker::literal_value(*n);
                     if let Some(no) = vyrn_frontend::checker::misfit("integer", v, bits, signed) {
-                        return Err(no);
+                        return Err(no.render());
                     }
                 }
                 let int = self.env.store.name(vyrn_logic::INT[0]);
