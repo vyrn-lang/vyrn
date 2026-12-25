@@ -103,13 +103,13 @@ impl Request {
 
 impl Response {
     /// A response whose body is the UTF-8 bytes of `body`.
-    fn text(status: Int64, contentType: String, body: String) -> Response {
-        return Response { status: status, contentType: contentType.copy(), headers: [], body: bytes(body) }
+    fn text(code: Int64, contentType: String, body: String) -> Response {
+        return Response { status: code, contentType: contentType.copy(), headers: [], body: bytes(body) }
     }
 
     /// A response whose body is `body`, such as a file's bytes.
-    fn bytes(status: Int64, contentType: String, body: consume Array<UInt8>) -> Response {
-        return Response { status: status, contentType: contentType.copy(), headers: [], body: body }
+    fn bytes(code: Int64, contentType: String, body: consume Array<UInt8>) -> Response {
+        return Response { status: code, contentType: contentType.copy(), headers: [], body: body }
     }
 
     /// This response with one more header line after the ones it has.

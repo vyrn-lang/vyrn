@@ -849,8 +849,16 @@ fn documentAnswer(path: String) -> Response {
     return answer
 }
 
+/// The text of a page's body, or "" where its bytes are no text.
+fn bodyTextOf(answer: Response) -> String {
+    return match answer.bodyText() {
+        Ok(text) => text,
+        Err(why) => "",
+    }
+}
+
 fn renderedBody(path: String) -> String {
-    return documentAnswer(path).bodyText() ?? ""
+    return bodyTextOf(documentAnswer(path))
 }
 
 fn documentStatus(path: String) -> Int64 {
@@ -863,7 +871,7 @@ fn renderedData(path: String) -> String {
     if let Some(hit) = dataPages[path] {
         return hit.copy()
     }
-    let body = route(dataRequest(path)).bodyText() ?? ""
+    let body = bodyTextOf(route(dataRequest(path)))
     dataPages[path.copy()] = body.copy()
     return body
 }
