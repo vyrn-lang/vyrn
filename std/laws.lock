@@ -73,6 +73,7 @@ dom	stopEvent
 dom	preventDefault
 dom	fireEvent
 embed	embedFile
+env	env
 event	onPlain
 event	onMouse
 event	onWheel
@@ -85,7 +86,6 @@ event	reportText
 event	isSet
 event	runHandler
 event	fieldOf
-env	env
 fetch	hostFetch
 fetch	fetch
 fetch	fetchText
