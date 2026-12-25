@@ -58,6 +58,7 @@
 ///                                 the fallback when that is nothing. A child fills a
 ///                                 named slot with `slot="x"`; the view holds it as
 ///                                 `slot_x: Array<Html>`, the unnamed one as `children`
+///                                 (a slot takes a `name` and a `v-if` chain only)
 ///   v-if="c" / v-else-if="c" / v-else   -> nested Empty-elided conditionals; a
 ///                                 v-else-if/v-else must be the next element
 ///                                 sibling (whitespace and comments between are
@@ -711,6 +712,12 @@ gen fn vyxProcessElem(e: vx.VyxElem, src: VyxSource, inComp: Bool) -> VyxOne {
         if named.found && (named.dyn || vyxIsIdentifier(named.value) == false) {
             errs.push(vyxErrAt(src.path, named.line, named.col, "a slot's name is one identifier, written as `name=\"title\"`"))
         }
+        for a in e.attrs {
+            let n = a.name.text
+            if n != "slot" && n != "name" && ["v-if", "v-else-if", "v-else"].includes(n) == false {
+                errs.push(vyxErr(src.path, vyxAttrValue(src.bytes, a).line, "`<slot/>` is replaced by what fills it, so it takes a `name` and a `v-if` chain, not `\{n}`"))
+            }
+        }
         return VyxOne { node: VNSlot(consume named.value, consume fallback.nodes), errs: errs }
     }
     let isComp = bytes(tag)[0] >= 'A' && bytes(tag)[0] <= 'Z'
@@ -746,7 +753,7 @@ fn vyxEndsChain(n: vx.VyxNode, ba: Array<UInt8>) -> Bool {
     return match n {
         VyxNodeVyxText(t) => t.value.text.trimAscii().byteLength > 0,
         VyxNodeVyxInterp(x) => true,
-        VyxNodeVyxElem(e) => e.tag.text == "slot" || vyxDir(ba, e.attrs, "v-if").found || (vyxDir(ba, e.attrs, "v-else-if").found == false && vyxDir(ba, e.attrs, "v-else").found == false),
+        VyxNodeVyxElem(e) => vyxDir(ba, e.attrs, "v-if").found || (vyxDir(ba, e.attrs, "v-else-if").found == false && vyxDir(ba, e.attrs, "v-else").found == false),
     }
 }
 
@@ -793,13 +800,13 @@ gen fn vyxGroupNodes(nodes: Array<vx.VyxNode>, src: VyxSource, inComp: Bool) -> 
                 if conds.length > 0 && into != slot {
                     errs.push(vyxErr(src.path, line, "this branch fills another slot than its `v-if` \u{2014} give every branch the same `slot`, or write two `v-if`s"))
                 }
-                if e.tag.text != "slot" && head.found {
+                if head.found {
                     conds.push(VyxSpan { text: consume head.value, line: head.line, col: head.col })
                     slot = into
                     let p = vyxProcessElem(e, src, inComp)
                     errs = vyxCat(errs, p.errs)
                     bodies.push(VyxBody { nodes: [consume p.node] })
-                } else if e.tag.text != "slot" && chained.found {
+                } else if chained.found {
                     if conds.length == 0 {
                         errs.push(vyxRow(src.path, line, ElseIfOrphan))
                     } else {
@@ -808,7 +815,7 @@ gen fn vyxGroupNodes(nodes: Array<vx.VyxNode>, src: VyxSource, inComp: Bool) -> 
                         errs = vyxCat(errs, p.errs)
                         bodies.push(VyxBody { nodes: [consume p.node] })
                     }
-                } else if e.tag.text != "slot" && last.found {
+                } else if last.found {
                     if conds.length == 0 {
                         errs.push(vyxRow(src.path, line, ElseOrphan))
                     } else {

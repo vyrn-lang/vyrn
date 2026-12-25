@@ -60,6 +60,7 @@ Template grammar (Vue-flavored):
                                 the fallback when that is nothing. A child fills a
                                 named slot with `slot="x"`; the view holds it as
                                 `slot_x: Array<Html>`, the unnamed one as `children`
+                                (a slot takes a `name` and a `v-if` chain only)
   v-if="c" / v-else-if="c" / v-else   -> nested Empty-elided conditionals; a
                                 v-else-if/v-else must be the next element
                                 sibling (whitespace and comments between are
