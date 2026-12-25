@@ -25,7 +25,7 @@ mod remote;
 mod w2csplit;
 // In the library target because `vyrn-frontend`'s tests run their programs
 // through it too.
-use vyrn_cli::wasmrun;
+use vyrn_cli::{fetch, sockets, wasmrun};
 
 /// Whether `--version` / `-V` names this program: only among the leading
 /// options. After the subcommand or file it belongs to the program being run.
@@ -238,8 +238,9 @@ fn native_compile_flags(cmd: &mut Command, target: NativeTarget) {
 }
 
 /// The flags only the link step takes; clang warns about them on a compile.
-/// A module that sends requests adds [`TLS_SYSTEM_LIBS`]. A flag both lists
-/// name is passed once, at its first place: ld64 warns on a repeated library.
+/// A module that sends requests adds [`TLS_SYSTEM_LIBS`], and one that serves the
+/// sockets of Windows. A flag two lists name is passed once, at its first place:
+/// ld64 warns on a repeated library.
 ///
 /// - `-lm`: below SSE4.1 the vector roundings scalarize to `ceilf`/`floorf`/
 ///   `truncf`/`rintf`, in libm on Unix. Windows links them from the UCRT by
@@ -247,7 +248,7 @@ fn native_compile_flags(cmd: &mut Command, target: NativeTarget) {
 /// - `/STACK`: the run stack; see `trap::RUN_STACK_BYTES`.
 /// - `-lbcrypt`: `random_get` is `BCryptGenRandom`, as in
 ///   `vyrn-genwasm/src/wasi.rs`.
-fn native_link_flags(cmd: &mut Command, sends: bool) {
+fn native_link_flags(cmd: &mut Command, uses: nativec::Uses) {
     let own = if cfg!(windows) {
         vec![
             format!("-Wl,/STACK:{}", vyrn_frontend::trap::RUN_STACK_BYTES),
@@ -258,10 +259,11 @@ fn native_link_flags(cmd: &mut Command, sends: bool) {
     };
     let tls = TLS_SYSTEM_LIBS
         .iter()
-        .filter(|_| sends)
+        .filter(|_| uses.sends)
         .map(|f| f.to_string());
+    let sockets = (uses.serves && cfg!(windows)).then(|| "-lws2_32".to_string());
     let mut flags: Vec<String> = Vec::new();
-    for f in own.into_iter().chain(tls) {
+    for f in own.into_iter().chain(tls).chain(sockets) {
         if !flags.contains(&f) {
             flags.push(f);
         }
@@ -313,15 +315,14 @@ fn dispatch(args: &mut Vec<String>) -> Outcome {
     let flags = GlobalFlags::take(args)?;
     // Where a program runs, `--profile` measures it; elsewhere it reports the build phases, and
     // `main` prints that table.
-    match (flags.profile, args.get(1).map(String::as_str)) {
-        (Some(Instrument::Counts), Some("run" | "test" | "serve" | "dev")) => {
-            vyrn_frontend::loader::profile_on()
-        }
-        (Some(Instrument::Time), Some("run" | "test" | "serve" | "dev")) => {
-            vyrn_frontend::loader::names_on()
-        }
-        (Some(_), _) => vyrn_frontend::prof::arm(),
-        (None, _) => {}
+    let runs = args
+        .get(1)
+        .is_some_and(|name| COMMANDS.iter().any(|c| c.profiled && c.name == name));
+    match flags.profile {
+        Some(Instrument::Counts) if runs => vyrn_frontend::loader::profile_on(),
+        Some(Instrument::Time) if runs => vyrn_frontend::loader::names_on(),
+        Some(_) => vyrn_frontend::prof::arm(),
+        None => {}
     }
     // Before the usage screen, which exits 2: a package manager reads that as
     // a broken install. The release workflow checks the tag against this line.
@@ -380,6 +381,8 @@ struct Cmd {
     /// The usage screen's gloss of the command.
     about: &'static str,
     run: fn(&Call) -> Outcome,
+    /// Whether `--profile` measures the program it runs.
+    profiled: bool,
 }
 
 /// The positional arguments a command takes.
@@ -435,20 +438,28 @@ const fn cmd(
         flags,
         about,
         run,
+        profiled: false,
+    }
+}
+
+impl Cmd {
+    const fn profiled(mut self) -> Cmd {
+        self.profiled = true;
+        self
     }
 }
 
 /// Every command, in the order of the usage screen and `docs/tooling.md`.
 #[rustfmt::skip]
 const COMMANDS: &[Cmd] = &[
-    cmd("run", Host::Emit, Pos::Program, run_cmd, "compiles and runs; trailing args reach the program's args()", &[]),
+    cmd("run", Host::Emit, Pos::Program, run_cmd, "compiles and runs; trailing args reach the program's args()", &[]).profiled(),
     cmd("check", Host::Check, Pos::File, check_cmd, "loads, checks and judges the program, runs every generator, and prints ok", &[]),
     cmd("fix", Host::Report, Pos::File, fix_cmd, "braces each leading-bar enum and applies the `.copy()` a move diagnostic names, in the file given; every other fix on the menu is a decision and is refused", &[]),
     cmd("build", Host::Emit, Pos::File, build, "a native executable: the module through wasm2c and clang (needs wabt and simde under tools/, or $VYRN_WASM2C and $VYRN_SIMDE)", &[
         Flag("-o", Some("out"), ""),
         Flag("--target", Some("wasm"), "writes the module itself, with no LLVM, clang or sysroot"),
     ]),
-    cmd("test", Host::Emit, Pos::File, test_cmd, "runs the root file's `test` blocks", &[Flag("--name", Some("substring"), "")]),
+    cmd("test", Host::Emit, Pos::File, test_cmd, "runs the root file's `test` blocks", &[Flag("--name", Some("substring"), "")]).profiled(),
     cmd("bench", Host::Emit, Pos::File, bench_cmd, "times the root file's `bench` blocks natively", &[
         Flag("--name", Some("substring"), ""),
         Flag("--check", None, "runs each once, compiled, with no timing; excludes --json and --compare"),
@@ -457,8 +468,8 @@ const COMMANDS: &[Cmd] = &[
         Flag("--threshold", Some("factor"), "the regression factor for --compare (default 1.5)"),
         Flag("--ungate", Some("file"), "bench names, one per line, whose regressions --compare reports and does not fail"),
     ]),
-    cmd("serve", Host::Emit, Pos::File, serve_cmd, "an HTTP host for `fn handle(req: Request) -> Response`", &[PORT, WORKERS]),
-    cmd("dev", Host::Emit, Pos::None, dev_cmd, "fullstack: builds vyrn.json's `client` to wasm, then serves its `server`, static files and the runtimes", &[PORT, WORKERS]),
+    cmd("serve", Host::Emit, Pos::File, serve_cmd, "an HTTP host for `fn handle(req: Request) -> Response`", &[PORT, WORKERS]).profiled(),
+    cmd("dev", Host::Emit, Pos::None, dev_cmd, "fullstack: builds vyrn.json's `client` to wasm, then serves its `server`, static files and the runtimes", &[PORT, WORKERS]).profiled(),
     cmd("profile", Host::Report, Pos::File, profile_cmd, "reports the last `--profile` run of the file without running it", &[
         Flag("--by", Some("metric"), "the metric to rank by: time, operations, calls, blocks or bytes"),
         Flag("--function", Some("name"), "one function: its callers, its callees and its lines"),
@@ -4332,375 +4343,27 @@ fn bench_verdicts(
     (out, regressed)
 }
 
-/// One HTTP request for a served `handle`, as read off the wire.
-pub struct ServeRequest {
-    pub method: String,
-    pub path: String,
-    /// In wire order, names lowercased here so the program's `Map` has one
-    /// spelling per header.
-    pub headers: Vec<(String, String)>,
-    pub body: String,
-}
-
-/// The fields a served `handle`'s `Response` returned, for the wire.
-struct ServeResponse {
-    pub status: i64,
-    pub content_type: String,
-    pub body: String,
-    /// The `Vary` header, or `""` for none.
-    pub vary: String,
-    /// Every other header, in insertion order, written verbatim.
-    pub headers: Vec<(String, String)>,
-}
-
-/// What the host asks the engine for while it writes a stream, which is pulled
-/// after the call that opened it ended.
-enum ServeCall {
-    /// The next frame of the stream the last [`ServeAnswer::Live`] opened.
-    Next,
-    /// Release that stream: sent when it ends and the first time a write to the
-    /// client fails.
-    Close,
-}
-
-/// What the engine answers.
-enum ServeAnswer {
-    /// A complete response, with the `Vary` and conditional-request handling
-    /// only a complete response has.
-    Buffered(ServeResponse),
-    /// A stream's header block: status, content type and headers, plus a `body`
-    /// the host writes once as the stream's prologue (SSE's `retry:` line).
-    /// Frames follow, one `Next` at a time.
-    Live(ServeResponse),
-    /// The answer to `Next`: one frame, or `None` when the producer ended.
-    Frame(Option<String>),
-    /// The answer to `Close`.
-    Released,
-}
-
-/// The exports `vyrn serve` calls, appended to the served root before the load
-/// so every check judges them with the program.
-///
-/// - The direct backend exports only `_start` and `export extern fn`s, so
-///   `handle` gets an exported wrapper, `vyrnServeHandle`. It calls a stand-in
-///   the check judges as not waiting; [`serve_rewrite`] makes it `handle`, and
-///   [`serve_world`] marks the call `await` when `handle` waits.
-/// - `Request` crosses field by field, one call each, under the extern String
-///   ABI. The `Response` is the wrapper's one String result, each field packed
-///   by `vyrnServeField` ([`unpack_response`]), so a waiting `handle`'s answer
-///   reaches the host when its task ends.
-/// - `serveStream` traps in a compiled build, which has no accept loop;
-///   [`serve_rewrite`] turns it into `vyrnServePark`, which boxes the producer
-///   into module state for the host to pull a frame at a time.
-const SERVE_SHIM: &str = r#"
-import { panic as vyrnServePanic } from "std/assert"
-// ---- `vyrn serve`, appended by the CLI -------
-
-let mut vyrnServeMethod: String = ""
-let mut vyrnServePath: String = ""
-let mut vyrnServeInKeys: Array<String> = []
-let mut vyrnServeInVals: Array<String> = []
-let mut vyrnServeInBody: String = ""
-let mut vyrnServeLive: Int64 = 0
-let mut vyrnServeFrame: String = ""
-
-/// `boxStream`, `pullAt` and `unboxStream` at `String`, which only `std/stream`
-/// may call. The CLI's rewrite turns each call of these in `vyrnServePark`,
-/// `vyrnServeNext` and `vyrnServeClose` into the builtin after the check, so a
-/// body below runs only for a call the program writes itself.
-fn vyrnServeBox(s: consume Stream<String>) -> Int64 {
-    close(s)
-    return 0
-}
-
-fn vyrnServePull(a: Int64) -> Option<String> {
-    return None
-}
-
-fn vyrnServeUnbox(a: Int64) -> Stream<String> {
-    let none: Array<String> = []
-    return fromArray(none)
-}
-
-/// What `serveStream` becomes on the served route. The producer goes into one
-/// box and its address into module state, which is the only place a `Stream<T>`
-/// may rest: linearity forbids a field, and `boxStream` exists for exactly
-/// this.
-fn vyrnServePark(s: consume Stream<String>) {
-    if vyrnServeLive != 0 {
-        vyrnServePanic("serveStream: this request already opened a stream")
-    }
-    vyrnServeLive = vyrnServeBox(s)
-}
-
-/// One request's fields, one call each.
-export extern fn vyrnServeBegin() {
-    vyrnServeMethod = ""
-    vyrnServePath = ""
-    vyrnServeInKeys = []
-    vyrnServeInVals = []
-    vyrnServeInBody = ""
-}
-
-export extern fn vyrnServeMethodIs(s: String) {
-    vyrnServeMethod = s.copy()
-}
-
-export extern fn vyrnServePathIs(s: String) {
-    vyrnServePath = s.copy()
-}
-
-export extern fn vyrnServeHeaderIs(k: String, v: String) {
-    vyrnServeInKeys.push(k.copy())
-    vyrnServeInVals.push(v.copy())
-}
-
-export extern fn vyrnServeBodyIs(s: String) {
-    vyrnServeInBody = s.copy()
-}
-
-/// What the check sees `vyrnServeHandle` call: `handle`'s signature, waiting
-/// for nothing.
-fn vyrnServeCall(req: Request) -> Response {
-    return Response { status: 500, contentType: "", body: "", vary: "", headers: [:] }
-}
-
-/// One field of a packed response (compiler.md, Host waits).
-fn vyrnServeField(s: String) -> String {
-    return "\{s.byteLength}:\{s}"
-}
-
-/// Call `handle` on the fields collected above and pack what it answered: the
-/// status, the content type, `vary`, whether a producer is parked behind the
-/// response (a live answer rather than a buffered one), the header count, each
-/// header's name and value, then the body.
-export extern fn vyrnServeHandle() -> String {
-    let mut hs: Map<String, String> = [:]
-    let mut i = 0
-    while i < vyrnServeInKeys.length {
-        let k = vyrnServeInKeys[i].copy()
-        let v = vyrnServeInVals[i].copy()
-        hs[k] = v
-        i = i + 1
-    }
-    let req = Request {
-        method: vyrnServeMethod.copy(),
-        path: vyrnServePath.copy(),
-        headers: hs,
-        body: vyrnServeInBody.copy(),
-    }
-    let r = vyrnServeCall(req)
-    let live = if vyrnServeLive != 0 { "1" } else { "0" }
-    let head = vyrnServeField(r.status.toString()) + vyrnServeField(r.contentType) + vyrnServeField(r.vary) + vyrnServeField(live)
-    let mut fields = ""
-    let mut n = 0
-    for k in r.headers.keys() {
-        if let Some(v) = r.headers[k] {
-            fields = fields + vyrnServeField(k) + vyrnServeField(v)
-            n = n + 1
-        }
-    }
-    return head + vyrnServeField(n.toString()) + fields + vyrnServeField(r.body)
-}
-
-/// One frame off the parked producer. `false` is the end of the stream, and the
-/// host answers it by closing. The box comes out of module state for the pull
-/// and goes back after it, because the step is ordinary Vyrn and may reach
-/// `serveStream` itself - the newest producer wins.
-export extern fn vyrnServeNext() -> Bool {
-    vyrnServeFrame = ""
-    if vyrnServeLive == 0 {
-        return false
-    }
-    let at = vyrnServeLive
-    vyrnServeLive = 0
-    let got: Option<String> = vyrnServePull(at)
-    if vyrnServeLive == 0 {
-        vyrnServeLive = at
-    } else {
-        let old: Stream<String> = vyrnServeUnbox(at)
-        close(old)
-    }
-    if let Some(f) = got {
-        vyrnServeFrame = f.copy()
-        return true
-    }
-    return false
-}
-
-export extern fn vyrnServeFrameOf() -> String {
-    return vyrnServeFrame.copy()
-}
-
-/// Release the producer. The host sends this when the stream ends and the first
-/// time a write to the client fails, which is how it learns the client is gone.
-export extern fn vyrnServeClose() {
-    if vyrnServeLive != 0 {
-        let at = vyrnServeLive
-        vyrnServeLive = 0
-        let s: Stream<String> = vyrnServeUnbox(at)
-        close(s)
-    }
-}
-
-/// The entry point a served file need not have. The CLI renames this
-/// to `main` when the program declares none, because the direct backend has no
-/// `_start` without one - and `_start` is what initializes module state.
-fn vyrnServeMain() -> Int64 {
-    return 0
+/// The door `vyrn serve` begins once `main` ran: `std/serve` on the root's
+/// `handle`. The command names the port, so the module's is not read.
+const SERVE_DOOR: &str = r#"
+import { Listen as VyrnServeListen, serve as vyrnServeOn } from "std/serve"
+export extern fn vyrnServe() -> Int64 {
+    return await vyrnServeOn(handle, VyrnServeListen { host: "127.0.0.1", port: 0 })
 }
 "#;
 
-/// Turns a loaded program into the one the serving host runs: every
-/// `serveStream` call becomes `vyrnServePark`, each stand-in call in the
-/// [`SERVE_SHIM`]'s park, next and close becomes its builtin, `vyrnServeCall`
-/// in `vyrnServeHandle` becomes `handle`, and `vyrnServeMain` becomes `main`
-/// when the program has none.
-///
-/// All are renames after the check, sound because each callee has the other's
-/// signature (`vyrnServePark` and `serveStream`: `consume Stream<String>` to
-/// `Unit`). The stand-ins are renamed in the shim's own functions only, which
-/// no program can declare again, so no call the program writes reaches a box.
-fn serve_rewrite(program: &mut vyrn_frontend::ast::Program, handle: &str) {
-    use vyrn_frontend::ast::Expr;
-    const BOXES: [(&str, &str); 3] = [
-        ("vyrnServeBox", "boxStream"),
-        ("vyrnServePull", "pullAt"),
-        ("vyrnServeUnbox", "unboxStream"),
-    ];
-    let has_main = program
-        .functions
-        .iter()
-        .any(|f| f.name == "main" && f.module.is_none());
-    for f in &mut program.functions {
-        if !has_main && f.name == "vyrnServeMain" {
-            f.name = "main".into();
-        }
-        let shim = f.module.is_none()
-            && ["vyrnServePark", "vyrnServeNext", "vyrnServeClose"].contains(&f.name.as_str());
-        let door = f.module.is_none() && f.name == "vyrnServeHandle";
-        vyrn_frontend::project::walk_block(f.block_mut(), &mut |e| {
-            if let Expr::Call { name, args, .. } = e {
-                if name == "serveStream" && args.len() == 1 {
-                    *name = "vyrnServePark".to_string();
-                }
-                if door && name == "vyrnServeCall" {
-                    *name = handle.to_string();
-                }
-                if let Some((_, b)) = BOXES.iter().find(|(s, _)| shim && *s == name.as_str()) {
-                    *name = b.to_string();
-                }
-            }
-        });
-    }
-}
+/// The `main` of a served root that has none: `_start` initializes the module's
+/// state.
+const SERVE_MAIN: &str = "fn main() -> Int64 {\n    return 0\n}\n";
 
-/// The World of a served program after [`serve_rewrite`]: when `handle`
-/// waits, the door's call of it is marked `await` first, and the program is
-/// analysed again with the mark.
-fn serve_world(
-    program: &mut vyrn_frontend::ast::Program,
-    handle: &str,
-) -> std::sync::Arc<vyrn_lower::World> {
-    use vyrn_frontend::ast::Expr;
-    let world = vyrn_lower::analyze(program);
-    let waits = (world.fn_id(handle))
-        .and_then(|f| world.state_use(f))
-        .is_some_and(|u| u.effects.has(vyrn_frontend::effects::Effect::Waits));
-    if !waits {
-        return world;
-    }
-    for f in
-        (program.functions.iter_mut()).filter(|f| f.module.is_none() && f.name == "vyrnServeHandle")
-    {
-        vyrn_frontend::project::walk_block(f.block_mut(), &mut |e| {
-            if let Expr::Call { name, mark, .. } = e {
-                if name == handle {
-                    *mark = vyrn_frontend::ast::Mark::Await;
-                }
-            }
-        });
-    }
-    vyrn_lower::analyze(program)
+/// The `main` of a root that has a `handle` and none, in every command but
+/// `vyrn serve` and `vyrn dev`: the program is the server.
+const SERVER_MAIN: &str = r#"
+import { serveArgs as vyrnServeArgs } from "std/serve"
+fn main() -> Int64 {
+    return await vyrnServeArgs(handle)
 }
-
-/// Hands `req` to the [`SERVE_SHIM`] and begins `handle` on it. Returns the
-/// call's id, under which [`wasmrun::Resident::ended`] names its end.
-fn serve_begin(res: &mut wasmrun::Resident, req: &ServeRequest) -> Result<i64, String> {
-    res.tell("vyrnServeBegin", &[])?;
-    res.tell("vyrnServeMethodIs", &[&req.method])?;
-    res.tell("vyrnServePathIs", &[&req.path])?;
-    for (k, v) in &req.headers {
-        res.tell("vyrnServeHeaderIs", &[k, v])?;
-    }
-    res.tell("vyrnServeBodyIs", &[&req.body])?;
-    res.begin("vyrnServeHandle", &[])
-}
-
-/// What an ended `vyrnServeHandle` call answered, or the trap that ended it.
-fn serve_end(
-    res: &mut wasmrun::Resident,
-    end: wasmtime::Result<Option<wasmtime::Val>>,
-) -> Result<ServeAnswer, String> {
-    let ptr = match end {
-        Ok(v) => v.and_then(|v| v.i32()),
-        Err(e) => return Err(res.trapped("vyrnServeHandle", e)),
-    };
-    let packed = res.text(ptr.ok_or("vyrnServeHandle: no response")?)?;
-    unpack_response(&packed)
-        .ok_or_else(|| "vyrnServeHandle: a response the host cannot read".into())
-}
-
-/// The response `vyrnServeHandle` packed ([`SERVE_SHIM`]) as fields
-/// ([`vyrn_cli::wire`]). `None` for anything else.
-fn unpack_response(packed: &str) -> Option<ServeAnswer> {
-    let fields = vyrn_cli::wire::fields(packed.as_bytes())?;
-    let mut fields = fields
-        .iter()
-        .map(|f| String::from_utf8_lossy(f).into_owned());
-    let mut field = || fields.next();
-    let status = field()?.parse().ok()?;
-    let content_type = field()?;
-    let vary = field()?;
-    let live = field()? == "1";
-    let n: usize = field()?.parse().ok()?;
-    let mut headers = Vec::new();
-    for _ in 0..n {
-        headers.push((field()?, field()?));
-    }
-    let resp = ServeResponse {
-        status,
-        content_type,
-        body: field()?,
-        vary,
-        headers,
-    };
-    Some(if live {
-        ServeAnswer::Live(resp)
-    } else {
-        ServeAnswer::Buffered(resp)
-    })
-}
-
-/// Answers one [`ServeCall`] on a resident instance through the
-/// [`SERVE_SHIM`] exports.
-fn serve_wasm_call(res: &mut wasmrun::Resident, call: ServeCall) -> Result<ServeAnswer, String> {
-    match call {
-        ServeCall::Next => {
-            if res.ask_bool("vyrnServeNext")? {
-                Ok(ServeAnswer::Frame(Some(
-                    res.ask_text("vyrnServeFrameOf", &[])?,
-                )))
-            } else {
-                Ok(ServeAnswer::Frame(None))
-            }
-        }
-        ServeCall::Close => {
-            res.tell("vyrnServeClose", &[])?;
-            Ok(ServeAnswer::Released)
-        }
-    }
-}
+"#;
 
 /// `vyrn serve [file] [--port N] [--workers N]`: an HTTP/1.1 host on `std::net`
 /// running the file's `handle`, by default on port 8080. See [`serve_loop`].
@@ -4718,93 +4381,52 @@ fn serve_cmd(call: &Call) -> Outcome {
     })
 }
 
-/// The linked name of the root's `fn handle(req: Request) -> Response`,
-/// exactly. The loader renames it apart when an import also declares `handle`.
-/// The checker states the rule again over its own signature table.
-fn served_handle(program: &vyrn_frontend::ast::Program) -> Option<String> {
+/// What a root's `source` declares of a server: whether it has
+/// `fn handle(req: Request) -> Response`, spelled exactly, and whether it has a
+/// `main`.
+fn serves(source: &str) -> (bool, bool) {
     use vyrn_frontend::ast::Type;
-    let f = program.functions.iter().find(|f| {
-        f.module.is_none()
-            && program.spellings.written(&f.name) == "handle"
+    let Ok(tokens) = vyrn_frontend::lexer::lex(source) else {
+        return (false, false);
+    };
+    let (program, _) = vyrn_frontend::parser::parse_accum(tokens);
+    let handle = |f: &vyrn_frontend::ast::Function| {
+        f.name == "handle"
             && !f.is_extern
             && f.params.len() == 1
             && f.params[0].ty == Type::Named("Request".into())
             && f.ret == Type::Named("Response".into())
-    })?;
-    Some(f.name.to_string())
+    };
+    let fns = &program.functions;
+    (fns.iter().any(handle), fns.iter().any(|f| f.name == "main"))
+}
+
+/// `source`, with [`SERVER_MAIN`] where it has a `handle` and no `main`.
+fn with_server_main(source: String) -> String {
+    match serves(&source) {
+        (true, false) => source + SERVER_MAIN,
+        _ => source,
+    }
 }
 
 /// A served root, built: its `main` has run once.
 enum Served {
-    /// The sequential loop's one resident instance, and what records it under `--profile`.
-    One(wasmrun::Resident, Option<Recorder>),
+    /// The sequential loop's one resident instance.
+    One(wasmrun::Resident),
     /// The `--workers` module, whose `main` returns 0 at once, and the run
     /// each worker starts its own instance of it with.
     Pool(std::sync::Arc<(wasmrun::Compiled, wasmrun::Run)>),
 }
 
-/// Keeps the profile of a served root on disk while it answers, so `vyrn profile` in another
-/// terminal reads what every request so far measured.
-struct Recorder {
-    program: vyrn_frontend::ast::Program,
-    table: Vec<CostFn>,
-    path: String,
-    args: [String; 1],
-    stamp: String,
-    requests: u64,
-    /// [`wasmrun::Resident::calls`] at the last save.
-    saved: u64,
-    /// The earliest moment of the next save.
-    due: std::time::Instant,
-}
-
-impl Recorder {
-    /// A save that took `t` is followed by at least this many `t` without one, so saving takes
-    /// at most a twentieth of the server's time.
-    const REST: u32 = 19;
-
-    /// Saves what `res` measured if it was called since the last save and the next one is due.
-    /// Returns how long the server may wait for its next event, `left` being the limit without
-    /// this one.
-    fn turn(
-        &mut self,
-        res: &mut wasmrun::Resident,
-        left: Option<std::time::Duration>,
-    ) -> Option<std::time::Duration> {
-        if res.calls == self.saved {
-            return left;
-        }
-        let clock = std::time::Instant::now();
-        let wait = self.due.saturating_duration_since(clock);
-        if !wait.is_zero() {
-            return Some(left.map_or(wait, |l| l.min(wait)));
-        }
-        if let Some(mut p) = res.profile() {
-            p.run.push(("requests".to_string(), self.requests));
-            p.root = self.path.clone();
-            place_profile(&mut p, &self.program, &self.table, &|_| None);
-            p.stamp = self.stamp.clone();
-            p.args = self.args.to_vec();
-            measured::save(&vyrn_frontend::manifest::profile_dir(), p);
-        }
-        self.saved = res.calls;
-        self.due = std::time::Instant::now() + clock.elapsed() * Self::REST;
-        left
-    }
-}
-
 /// The run every instance of a served `root` starts with.
-fn serve_run(root: &str, how: Option<Instrument>) -> wasmrun::Run {
+fn serve_run(root: &str) -> wasmrun::Run {
     wasmrun::Run {
         argv: vec![root.to_string()],
-        sampled: how == Some(Instrument::Time),
-        // Read per call, so a trap logs its wording, not a wasm backtrace.
-        capture_stderr: true,
         ..Default::default()
     }
 }
 
-/// Loads `root`'s `source` with the [`SERVE_SHIM`], compiles it and runs its
+/// Loads `root`'s `source` with the [`SERVE_DOOR`], compiles it and runs its
 /// `main` once. `how` is whether `--workers` was given and the instrument of
 /// `--profile`, and `what` names the command.
 ///
@@ -4826,51 +4448,43 @@ fn serve_build(
     what: &str,
 ) -> Result<Served, String> {
     use vyrn_frontend::ast::{Block, Expr, Id, Stmt};
-    // Appended before the load, so it is checked and every program line keeps
-    // its number.
-    let (mut program, _) = p.checked_said(root, &format!("{source}\n{SERVE_SHIM}"), &[])?;
-    let Some(handle) = served_handle(&program) else {
+    let (handle, main) = serves(source);
+    if !handle {
+        // The load's own errors come first: they may be why.
+        p.checked_said(root, source, &[])?;
         return Err(said(format!(
             "`vyrn {what}` needs `fn handle(req: Request) -> Response` in {root}"
         )));
-    };
-    serve_rewrite(&mut program, &handle);
-    let world = serve_world(&mut program, &handle);
+    }
+    // Appended before the load, so it is checked and every program line keeps
+    // its number.
+    let main = if main { "" } else { SERVE_MAIN };
+    let (program, world) = p.checked_said(root, &format!("{source}\n{SERVE_DOOR}{main}"), &[])?;
     if workers {
-        if let Some(refusal) = refuse_workers_if_stateful(&program, &world, &handle) {
+        if let Some(refusal) = refuse_workers_if_stateful(&program, &world) {
             return Err(said(refusal));
         }
     }
-    let table = how.map(|_| cost_table(&program, &world, root, false).0);
+    let mut run = serve_run(root);
+    if let Some(how) = how {
+        let table = cost_table(&program, &world, root, false).0;
+        let stamp = stamp_of(p, root, source)?;
+        run.sampled = how == Instrument::Time;
+        run.record = Some(keep_live(
+            &program,
+            table,
+            root,
+            &[format!("vyrn {what}")],
+            stamp,
+        ));
+    }
     let bytes = vyrn_codegen::direct::compile(&program, world).map_err(said)?;
-    let (mut res, code) = wasmrun::start(&bytes, &serve_run(root, how), None).map_err(said)?;
-    eprint!("{}", res.drain_err());
+    let (res, code) = wasmrun::start(&bytes, &run, None).map_err(said)?;
     if code != 0 {
         return Err(said(format!("main returned {code}, aborting {what}")));
     }
     if !workers {
-        let Some(table) = table else {
-            return Ok(Served::One(res, None));
-        };
-        // The file as `vyrn profile` loads it: without the shim and what the shim imports.
-        let plain = p.checked_said(root, source, &[])?.0;
-        let lines = source.lines().count();
-        for f in &mut program.functions {
-            if f.module.is_none() && f.line > lines {
-                f.line = 0;
-            }
-        }
-        let record = Recorder {
-            program,
-            table,
-            path: root.to_string(),
-            args: [format!("vyrn {what}")],
-            stamp: measured::stamp(source, &plain.module_hashes),
-            requests: 0,
-            saved: u64::MAX,
-            due: std::time::Instant::now(),
-        };
-        return Ok(Served::One(res, Some(record)));
+        return Ok(Served::One(res));
     }
     let mut quiet = program;
     if let Some(main) = quiet
@@ -4887,23 +4501,21 @@ fn serve_build(
     let quiet_world = vyrn_lower::analyze(&quiet);
     let bytes = vyrn_codegen::direct::compile(&quiet, quiet_world).map_err(said)?;
     let module = wasmrun::compile(&bytes, wasmrun::Gauge::None).map_err(said)?;
-    let run = serve_run(root, None);
-    Ok(Served::Pool(std::sync::Arc::new((module, run))))
+    Ok(Served::Pool(std::sync::Arc::new((module, serve_run(root)))))
 }
 
 /// The one serving path of `vyrn serve` and `vyrn dev`: binds `--port`, builds
 /// with `build`, then answers on the port until the process ends.
 ///
 /// `build` gets whether `--workers` was given. A [`Served::One`] answers every
-/// request on one instance through [`serve_instance`], so module state needs
-/// no locking; a [`Served::Pool`] answers through [`serve_pool`]. `banner`
-/// prints once the build is up, given the bound port and the worker count.
+/// request on one instance, so module state needs no locking; a
+/// [`Served::Pool`] has one per worker, on one door. `banner` prints once the
+/// build is up, given the bound port and the worker count.
 ///
-/// `dev` is `vyrn dev`'s static tree and watcher: before each request, the
-/// loop starts a newer build if the watcher published one.
+/// `dev` is `vyrn dev`'s static tree and watcher.
 fn serve_loop(
     call: &Call,
-    dev: Option<&DevAssets>,
+    dev: Option<std::sync::Arc<DevAssets>>,
     build: impl FnOnce(bool) -> Result<Served, ExitCode>,
     banner: impl Fn(u16, Option<usize>),
 ) -> Outcome {
@@ -4915,230 +4527,49 @@ fn serve_loop(
         return Err(call.refuse("a profile measures one instance; run without --workers"));
     }
     // Bound before `main` runs, so a port clash fails first.
-    let listener = std::net::TcpListener::bind(("127.0.0.1", port)).map_err(|e| {
-        eprintln!("error: cannot bind port {port}: {e}");
-        ExitCode::FAILURE
-    })?;
-    let port = listener.local_addr().map_or(port, |a| a.port());
+    let door = std::net::TcpListener::bind(("127.0.0.1", port))
+        .and_then(sockets::Door::open)
+        .map_err(|e| {
+            eprintln!("error: cannot bind port {port}: {e}");
+            ExitCode::FAILURE
+        })?;
     let served = build(workers.is_some())?;
-    let banner = move |n| {
+    // The build that answers; a page it serves names it.
+    let gen = dev.as_ref().map_or(0, |d| d.live.first);
+    let up = |n| {
         use std::io::Write;
         let _ = std::io::stdout().flush();
-        banner(port, n);
+        banner(door.port(), n);
     };
-    // The build that answers; a page it serves names it.
-    let gen = dev.map_or(0, |d| d.live.first);
-    let (res, record) = match served {
-        Served::One(res, record) => (res, record),
-        Served::Pool(pool) => {
-            // `build` made a pool, so `--workers` was given.
-            let n = workers.map_or(1, usize::from);
-            serve_pool(&pool, n, listener, dev, gen, || banner(Some(n)));
-            return Ok(ExitCode::SUCCESS);
-        }
+    let hosted = |gen: u64| sockets::Hosted {
+        door: std::sync::Arc::clone(&door),
+        dev: dev.clone().map(|d| {
+            let front: std::sync::Arc<sockets::Fronts> =
+                std::sync::Arc::new(move |s, method, path| dev_front(&d, s, method, path));
+            (reload_script(gen), front)
+        }),
     };
-    banner(None);
-    if let Some(r) = &record {
-        eprintln!(
-            "profiling: `vyrn profile {}` answers while this runs",
-            r.path
-        );
-    }
-    let accepted = std::sync::Arc::new(Accepted::default());
-    let fill = std::sync::Arc::clone(&accepted);
-    std::thread::spawn(move || fill.fill(listener));
-    let newer = |gen: &mut u64| match dev.and_then(|d| d.live.newer(gen)) {
-        Some(Served::One(next, record)) => Some((next, record)),
-        _ => None,
-    };
-    serve_instance((res, record), &accepted, dev, gen, newer)
-}
-
-/// The connections the accept loop took and no instance has yet. An instance
-/// waits on `ready` with the lock released, so instances that wait at once
-/// each wake at their own next completion, and any idle one takes the next
-/// connection. A reply to a request an instance sent wakes every instance
-/// ([`Accepted::reply`]); each one with nothing due waits again.
-#[derive(Default)]
-struct Accepted {
-    queue: std::sync::Mutex<std::collections::VecDeque<std::net::TcpStream>>,
-    ready: std::sync::Condvar,
-    /// How many replies came: an instance reads it before it delivers what is
-    /// due, and stops waiting once it moved.
-    replies: std::sync::atomic::AtomicU64,
-}
-
-impl Accepted {
-    /// Queues every connection `listener` accepts; it never returns.
-    fn fill(&self, listener: std::net::TcpListener) -> ! {
-        loop {
-            if let Ok((s, _)) = listener.accept() {
-                vyrn_frontend::session::locked(&self.queue).push_back(s);
-                self.ready.notify_one();
-            }
-        }
-    }
-
-    /// A reply came on a request's thread. The count moves before the lock is
-    /// taken, so an instance that read the count under it either sees the move
-    /// or already waits and is woken.
-    fn reply(&self) {
-        self.replies
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let _queue = vyrn_frontend::session::locked(&self.queue);
-        self.ready.notify_all();
-    }
-
-    /// How many replies came so far, for [`Accepted::next`].
-    fn replies(&self) -> u64 {
-        self.replies.load(std::sync::atomic::Ordering::SeqCst)
-    }
-
-    /// The next connection, waited for at most `left`, or until one comes when
-    /// `left` is `None`. `None` when the time ran out or a reply came after
-    /// [`Accepted::replies`] read `seen`: a completion is due.
-    fn next(&self, left: Option<std::time::Duration>, seen: u64) -> Option<std::net::TcpStream> {
-        use std::sync::PoisonError;
-        let until = left.map(|d| std::time::Instant::now() + d);
-        let mut queue = vyrn_frontend::session::locked(&self.queue);
-        loop {
-            if let Some(s) = queue.pop_front() {
-                return Some(s);
-            }
-            if self.replies() != seen {
-                return None;
-            }
-            queue = match until {
-                None => (self.ready.wait(queue)).unwrap_or_else(PoisonError::into_inner),
-                Some(t) => {
-                    let left = t.saturating_duration_since(std::time::Instant::now());
-                    if left.is_zero() {
-                        return None;
-                    }
-                    let waited = self.ready.wait_timeout(queue, left);
-                    waited.unwrap_or_else(PoisonError::into_inner).0
+    let live = dev.as_deref();
+    let pool = match served {
+        Served::One(res) => {
+            up(None);
+            serve_instance(res, live, hosted, gen, |gen| {
+                match live.and_then(|d| d.live.newer(gen)) {
+                    Some(Served::One(next)) => Some(next),
+                    _ => None,
                 }
-            };
+            });
+            return Err(ExitCode::FAILURE);
         }
-    }
-}
-
-/// A request whose `handle` has not ended: the connection its answer goes to.
-struct Parked {
-    stream: std::net::TcpStream,
-    method: String,
-    path: String,
-}
-
-/// Answers on `res` each connection `accepted` hands it, for ever. A request
-/// whose `handle` waits parks at its first wait under its call's id; the next
-/// connection or due completion runs, and each answer goes to its own
-/// connection when its call ends.
-///
-/// Under `dev`, `newer` hands the instance of a newer build, which replaces
-/// `res` before the next request or completion; each request parked on the
-/// old instance answers 503, because its task's state does not carry into the
-/// new build.
-fn serve_instance(
-    (mut res, mut record): (wasmrun::Resident, Option<Recorder>),
-    accepted: &std::sync::Arc<Accepted>,
-    dev: Option<&DevAssets>,
-    mut gen: u64,
-    mut newer: impl FnMut(&mut u64) -> Option<(wasmrun::Resident, Option<Recorder>)>,
-) -> ! {
-    let bell = std::sync::Arc::clone(accepted);
-    let bell: std::sync::Arc<dyn Fn() + Send + Sync> = std::sync::Arc::new(move || bell.reply());
-    res.on_reply(std::sync::Arc::clone(&bell));
-    let mut parked: std::collections::HashMap<i64, Parked> = std::collections::HashMap::new();
-    loop {
-        let seen = accepted.replies();
-        let left = res.advance().unwrap_or_else(|e| {
-            eprintln!("error: {e}");
-            None
-        });
-        serve_ended(&mut res, &mut parked, dev.map(|d| (d, gen)));
-        let left = (record.as_mut()).map_or(left, |r| r.turn(&mut res, left));
-        let next = accepted.next(left, seen);
-        if let Some((mut build, recorder)) = newer(&mut gen) {
-            for (_, mut p) in parked.drain() {
-                eprintln!("{} {} -> 503 (rebuilt)", p.method, p.path);
-                write_response(&mut p.stream, 503, "text/plain", b"the server was rebuilt");
-            }
-            build.on_reply(std::sync::Arc::clone(&bell));
-            (res, record) = (build, recorder);
-        }
-        let Some(mut stream) = next else { continue };
-        let dev = dev.map(|d| (d, gen));
-        let Some(req) = serve_request(&mut stream, dev) else {
-            continue;
-        };
-        let (method, path) = (req.method.clone(), req.path.clone());
-        if let Some(r) = &mut record {
-            r.requests += 1;
-        }
-        match serve_begin(&mut res, &req) {
-            Ok(id) => {
-                parked.insert(
-                    id,
-                    Parked {
-                        stream,
-                        method,
-                        path,
-                    },
-                );
-            }
-            Err(msg) => serve_answer(&mut stream, dev, &method, &path, Err(msg), &mut |call| {
-                serve_wasm_call(&mut res, call)
-            }),
-        }
-        serve_ended(&mut res, &mut parked, dev);
-    }
-}
-
-/// Answers each parked request whose call ended on `res`. An end no parked
-/// request owns, a trap outside every request, is logged.
-fn serve_ended(
-    res: &mut wasmrun::Resident,
-    parked: &mut std::collections::HashMap<i64, Parked>,
-    dev: Option<(&DevAssets, u64)>,
-) {
-    for (id, end) in res.ended() {
-        let answer = serve_end(res, end);
-        let Some(mut p) = parked.remove(&id) else {
-            if let Err(msg) = answer {
-                eprintln!("error: {msg}");
-            }
-            continue;
-        };
-        serve_answer(
-            &mut p.stream,
-            dev,
-            &p.method,
-            &p.path,
-            answer,
-            &mut |call| serve_wasm_call(res, call),
-        );
-    }
-}
-
-/// The `--workers` loop: `n` threads, each with its own instance of `pool`,
-/// answer through [`serve_instance`], and an idle one takes the next
-/// connection. Under `dev`, a worker starts an instance of a newer build
-/// before its next request; `gen` names the build `pool` is.
-fn serve_pool(
-    pool: &(wasmrun::Compiled, wasmrun::Run),
-    n: usize,
-    listener: std::net::TcpListener,
-    dev: Option<&DevAssets>,
-    gen: u64,
-    banner: impl FnOnce(),
-) {
-    let accepted = std::sync::Arc::new(Accepted::default());
+        Served::Pool(pool) => pool,
+    };
+    // `build` made a pool, so `--workers` was given.
+    let n = workers.map_or(1, usize::from);
     std::thread::scope(|s| {
         for i in 0..n {
-            let accepted = &accepted;
+            let (pool, hosted) = (&pool, &hosted);
             let start = move |(m, run): &(_, _)| match wasmrun::start_on(m, run, None) {
-                Ok((res, 0)) => Some((res, None)),
+                Ok((res, 0)) => Some(res),
                 Ok((_, code)) => {
                     eprintln!("error: worker {i}: main returned {code}");
                     None
@@ -5152,17 +4583,64 @@ fn serve_pool(
                 .stack_size(vyrn_frontend::trap::RUN_STACK_BYTES)
                 .spawn_scoped(s, move || {
                     let Some(res) = start(pool) else { return };
-                    let newer = |gen: &mut u64| match dev.and_then(|d| d.live.newer(gen)) {
-                        Some(Served::Pool(next)) => start(&*next),
-                        _ => None,
-                    };
-                    serve_instance(res, accepted, dev, gen, newer)
+                    serve_instance(res, live, hosted, gen, |gen| {
+                        match live.and_then(|d| d.live.newer(gen)) {
+                            Some(Served::Pool(next)) => start(&*next),
+                            _ => None,
+                        }
+                    })
                 })
                 .expect("failed to spawn a worker thread");
         }
-        banner();
-        accepted.fill(listener);
+        up(Some(n));
     });
+    Err(ExitCode::FAILURE)
+}
+
+/// Runs [`SERVE_DOOR`] on `res`, which `hosted` answers for, until the server
+/// ends: only where it cannot listen.
+///
+/// Under `vyrn dev`, `newer` hands the instance of a newer build, which replaces
+/// `res` before its next completion; each request `res` has not answered gets a
+/// 503, because its task's state does not carry into the new build.
+fn serve_instance(
+    mut res: wasmrun::Resident,
+    dev: Option<&DevAssets>,
+    hosted: impl Fn(u64) -> sockets::Hosted,
+    mut gen: u64,
+    mut newer: impl FnMut(&mut u64) -> Option<wasmrun::Resident>,
+) {
+    loop {
+        res.host(hosted(gen));
+        if let Some(d) = dev {
+            d.live.ring(res.bell());
+        }
+        let door = match res.begin("vyrnServe", &[]) {
+            Ok(id) => id,
+            Err(e) => return eprintln!("error: {e}"),
+        };
+        let next = loop {
+            if let Some(next) = newer(&mut gen) {
+                break next;
+            }
+            if let Err(e) = res.wake_next() {
+                eprintln!("error: {e}");
+            }
+            for (id, end) in res.ended() {
+                if let Err(e) = end {
+                    // The module said why, unless the engine ended it.
+                    if let Some(said) = wasmrun::engine_trap(&e) {
+                        eprintln!("error: {said}");
+                    }
+                }
+                if id == door {
+                    return;
+                }
+            }
+        };
+        res.replaced();
+        res = next;
+    }
 }
 
 /// The `--workers` gate: `handle` must reach no module state, transitively,
@@ -5172,9 +4650,11 @@ fn serve_pool(
 fn refuse_workers_if_stateful(
     program: &vyrn_frontend::ast::Program,
     world: &vyrn_lower::World,
-    handle: &str,
 ) -> Option<String> {
-    let (path, global) = world.state_path(world.fn_id(handle)?)?;
+    // The loader renames the root's `handle` apart when an import declares one.
+    let handle = (program.functions.iter())
+        .find(|f| f.module.is_none() && program.spellings.written(&f.name) == "handle")?;
+    let (path, global) = world.state_path(world.fn_id(&handle.name)?)?;
     let rows = world.fn_rows();
     let written = |n: &str| program.spellings.written(n).to_string();
     let path = (path.iter())
@@ -5247,12 +4727,12 @@ fn dev_cmd(call: &Call) -> Outcome {
     let wasm_out = dev_dir.join("client.wasm");
     let _ = std::fs::remove_file(&wasm_out); // a stale wasm must not mask a failed build
 
-    let assets = DevAssets {
+    let assets = std::sync::Arc::new(DevAssets {
         public_dir,
         web_dir,
         wasm: wasm_out,
         live: std::sync::Arc::new(DevLive::new()),
-    };
+    });
     let watch = Watch {
         dir: project.to_path_buf(),
         flags: call.flags,
@@ -5276,7 +4756,7 @@ fn dev_cmd(call: &Call) -> Outcome {
         Ok(first)
     };
     let public_shown = assets.public_dir.display().to_string();
-    serve_loop(call, Some(&assets), build, |port, n| {
+    serve_loop(call, Some(assets.clone()), build, |port, n| {
         let _ = vyrn_frontend::manifest::write_whole(&port_file, port.to_string().as_bytes());
         eprintln!("dev: serving {server_rel} on http://localhost:{port}");
         eprintln!("dev:   /rpc/*         -> server `handle` (rpcHandle + your pages)");
@@ -5420,6 +4900,8 @@ struct DevState {
     failure: Option<String>,
     /// The pages' open event streams.
     pages: Vec<std::net::TcpStream>,
+    /// Wakes each instance that serves, to take a newer build.
+    bells: Vec<fetch::Bell>,
 }
 
 impl DevLive {
@@ -5435,8 +4917,17 @@ impl DevLive {
                 served: None,
                 failure: None,
                 pages: Vec::new(),
+                bells: Vec::new(),
             }),
         }
+    }
+
+    /// Rings `bell` once at the next good build, and now for one that came
+    /// already.
+    fn ring(&self, bell: fetch::Bell) {
+        let mut s = vyrn_frontend::session::locked(&self.state);
+        bell.ring();
+        s.bells.push(bell);
     }
 
     /// Publishes a good build and tells every page its number.
@@ -5445,6 +4936,9 @@ impl DevLive {
         s.gen += 1;
         s.served = Some(served);
         s.failure = None;
+        for bell in s.bells.drain(..) {
+            bell.ring();
+        }
         let event = format!("data: {}\n\n", s.gen);
         tell(&mut s.pages, &event);
     }
@@ -5539,6 +5033,33 @@ struct DevAssets {
     live: std::sync::Arc<DevLive>,
 }
 
+/// What `vyrn dev` answers itself, ahead of `handle`: a `GET` of
+/// [`RELOAD_PATH`], which becomes a page's event stream, and a `GET` or `HEAD`
+/// that names a static asset. A `POST` is always `handle`'s.
+fn dev_front(
+    assets: &DevAssets,
+    stream: &std::net::TcpStream,
+    method: &str,
+    path: &str,
+) -> sockets::Front {
+    use sockets::Front;
+    if method == "GET" && path == RELOAD_PATH {
+        eprintln!("GET {RELOAD_PATH} -> 200 (events)");
+        assets.live.listen(stream);
+        return Front::Taken;
+    }
+    if method != "GET" && method != "HEAD" {
+        return Front::Pass;
+    }
+    let Some(file) = dev_static_path(path, assets) else {
+        return Front::Pass;
+    };
+    match std::fs::read(&file) {
+        Ok(bytes) => Front::Answer(200, dev_content_type(&file), bytes),
+        Err(_) => Front::Answer(500, "text/plain", b"cannot read asset".to_vec()),
+    }
+}
+
 /// Resolves a GET path to a static file, or `None` so the request goes to
 /// `handle`. In order: `/client.wasm`, `/vyrn-runtime/<name>`, then the public
 /// dir (`/` is `index.html`). [`safe_rel`] and [`file_under`] keep the result
@@ -5604,701 +5125,25 @@ fn dev_content_type(path: &Path) -> &'static str {
     }
 }
 
-/// The value of a lowercased request-header name.
-fn request_header<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
-    headers
-        .iter()
-        .find(|(n, _)| n == name)
-        .map(|(_, v)| v.as_str())
-}
-
-/// Whether `host` names the loopback interface this server bound. Anything else
-/// is a DNS-rebinding page; the peer address is local either way.
-fn loopback_host(host: &str) -> bool {
-    // An IPv6 literal keeps its brackets: `[::1]:8080`.
-    let bare = if let Some(rest) = host.strip_prefix('[') {
-        match rest.split_once(']') {
-            Some((h, _)) => h,
-            None => return false,
-        }
-    } else {
-        host.split(':').next().unwrap_or(host)
-    };
-    // A host name is case-insensitive (RFC 9110 section 4.2.3).
-    bare.eq_ignore_ascii_case("localhost") || matches!(bare, "127.0.0.1" | "::1")
-}
-
-/// Whether `origin`'s authority is `host`. A browser writes the same port in
-/// both, so they compare directly.
-fn origin_is_host(origin: &str, host: &str) -> bool {
-    let rest = origin.split_once("://").map(|(_, r)| r).unwrap_or(origin);
-    rest.split(['/', '?', '#'])
-        .next()
-        .is_some_and(|a| a.eq_ignore_ascii_case(host))
-}
-
-/// The browser-origin gate every served request passes first. Returns the
-/// refusal body, or `None`.
-///
-/// Any web page can make the visitor's browser write to `localhost` (a form
-/// POST, a no-cors `fetch`, a WebSocket handshake). So `Host` must name the
-/// loopback host, and `Origin`, when sent, must name the same authority. A
-/// client that sends no `Origin` (`curl`, scripts) is not a page and passes.
-fn cross_origin_body(req: &ServeRequest) -> Option<String> {
-    let Some(host) = request_header(&req.headers, "host") else {
-        return Some("request without a Host header".to_string());
-    };
-    if !loopback_host(host) {
-        return Some(format!(
-            "host `{host}` is not this server's loopback address"
-        ));
-    }
-    match request_header(&req.headers, "origin") {
-        Some(o) if !origin_is_host(o, host) => {
-            Some(format!("cross-origin request from `{o}` refused"))
-        }
-        _ => None,
-    }
-}
-
-/// Logs a gate refusal and answers a plain-text 403.
-fn write_cross_origin_refusal(
-    stream: &mut std::net::TcpStream,
-    method: &str,
-    path: &str,
-    body: &str,
-) {
-    eprintln!("{method} {path} -> 403 ({body})");
-    write_response(stream, 403, "text/plain", b"cross-origin request refused");
-}
-
-/// Why a request never reached Vyrn.
-enum ParseError {
-    /// A malformed request line or header: 400.
-    Bad,
-    /// A `Transfer-Encoding: chunked` body, unsupported: 501. The method and
-    /// path are for the access line.
-    Chunked { method: String, path: String },
-    /// A body larger than [`MAX_BODY`]: 413.
-    TooLarge { method: String, path: String },
-}
-
-/// The largest request body this server holds, in bytes. Without it one
-/// connection could make the process hold unbounded memory; a script with no
-/// `Origin` passes the gate.
-const MAX_BODY: usize = 8 * 1024 * 1024;
-
-/// Reads one request off `stream` and answers it unless it is `handle`'s:
-/// the parse, the gate, and under `dev` a static asset or the reload stream.
-/// Returns the request `handle` answers.
-///
-/// `dev` is `vyrn dev`'s, with the number of the build that answers: a GET or
-/// HEAD that names a static asset is answered off the disk, a GET of
-/// [`RELOAD_PATH`] becomes a page's event stream, and each HTML answer carries
-/// the [`reload_script`] ([`serve_answer`]). `None` is `vyrn serve`.
-fn serve_request(
-    stream: &mut std::net::TcpStream,
-    dev: Option<(&DevAssets, u64)>,
-) -> Option<ServeRequest> {
-    let req = match parse_request(stream) {
-        Ok(r) => r,
-        Err(ParseError::Chunked { method, path }) => {
-            eprintln!("{method} {path} -> 501");
-            write_response(
-                stream,
-                501,
-                "text/plain",
-                b"chunked transfer-encoding not supported",
-            );
-            return None;
-        }
-        Err(ParseError::TooLarge { method, path }) => {
-            eprintln!("{method} {path} -> 413");
-            write_response(stream, 413, "text/plain", b"request body too large");
-            return None;
-        }
-        Err(ParseError::Bad) => {
-            eprintln!("- - -> 400");
-            write_response(stream, 400, "text/plain", b"bad request");
-            return None;
-        }
-    };
-    // Ahead of static assets and of the 101 upgrade path.
-    if let Some(body) = cross_origin_body(&req) {
-        write_cross_origin_refusal(stream, &req.method, &req.path, &body);
-        return None;
-    }
-    // GET and HEAD only, so nothing shadows a POST.
-    if let Some((assets, gen)) = dev {
-        if req.method == "GET" && req.path == RELOAD_PATH {
-            eprintln!("GET {RELOAD_PATH} -> 200 (events)");
-            assets.live.listen(stream);
-            return None;
-        }
-        if req.method == "GET" || req.method == "HEAD" {
-            if let Some(file) = dev_static_path(&req.path, assets) {
-                match std::fs::read(&file) {
-                    Ok(mut bytes) => {
-                        eprintln!("{} {} -> 200 (static)", req.method, req.path);
-                        if dev_content_type(&file).starts_with("text/html") {
-                            bytes.extend_from_slice(reload_script(gen).as_bytes());
-                        }
-                        if req.method == "HEAD" {
-                            // RFC 9110 section 9.3.2: GET's headers, true
-                            // Content-Length included, and no body.
-                            write_head_response(stream, 200, dev_content_type(&file), bytes.len());
-                        } else {
-                            write_response(stream, 200, dev_content_type(&file), &bytes);
-                        }
-                    }
-                    Err(_) => {
-                        eprintln!("{} {} -> 500", req.method, req.path);
-                        write_response(stream, 500, "text/plain", b"cannot read asset");
-                    }
-                }
-                return None;
-            }
-        }
-    }
-    Some(req)
-}
-
-/// Writes `answer`, what `handle` answered to `method` `path` or the trap
-/// that ended it, to `stream`, then closes it. A trap is logged and answered
-/// 500, and the server keeps running. A stream answer pulls its frames
-/// through `call_handle` ([`pump_stream`]).
-fn serve_answer(
-    stream: &mut std::net::TcpStream,
-    dev: Option<(&DevAssets, u64)>,
-    method: &str,
-    path: &str,
-    answer: Result<ServeAnswer, String>,
-    call_handle: &mut dyn FnMut(ServeCall) -> Result<ServeAnswer, String>,
-) {
-    match answer {
-        Ok(ServeAnswer::Live(head)) => {
-            eprintln!("{method} {path} -> {} (stream)", head.status);
-            pump_stream(stream, &head, call_handle);
-        }
-        Ok(ServeAnswer::Buffered(mut resp)) => {
-            eprintln!("{method} {path} -> {}", resp.status);
-            if let Some((_, gen)) = dev.filter(|_| resp.content_type.starts_with("text/html")) {
-                resp.body.push_str(&reload_script(gen));
-                // A validator of the page without the script would let the
-                // browser show a kept copy that names an older build, which
-                // reloads forever.
-                let validator = |n: &str| {
-                    n.eq_ignore_ascii_case("etag") || n.eq_ignore_ascii_case("last-modified")
-                };
-                resp.headers.retain(|(n, _)| !validator(n));
-            }
-            write_response_vary(
-                stream,
-                resp.status,
-                &resp.content_type,
-                &resp.vary,
-                &resp.headers,
-                resp.body.as_bytes(),
-            );
-        }
-        Ok(_) => {
-            eprintln!("{method} {path} -> 500");
-            write_response(stream, 500, "text/plain", b"internal error");
-        }
-        Err(msg) => {
-            eprintln!("error: {msg}");
-            eprintln!("{method} {path} -> 500");
-            write_response(stream, 500, "text/plain", b"internal error");
-        }
-    }
-}
-
-/// The first occurrence of `needle` in `hay`; `None` for an empty needle.
-fn find_subslice(hay: &[u8], needle: &[u8]) -> Option<usize> {
-    if needle.is_empty() || hay.len() < needle.len() {
-        return None;
-    }
-    hay.windows(needle.len()).position(|w| w == needle)
-}
-
-/// Parses one HTTP/1.1 request: the request line, headers up to CRLF CRLF
-/// (at most 64 KiB), then exactly `Content-Length` body bytes.
-fn parse_request(stream: &mut std::net::TcpStream) -> Result<ServeRequest, ParseError> {
-    use std::io::Read;
-    let mut buf: Vec<u8> = Vec::new();
-    let mut tmp = [0u8; 8192];
-    let header_end = loop {
-        if let Some(p) = find_subslice(&buf, b"\r\n\r\n") {
-            break p;
-        }
-        if buf.len() > 64 * 1024 {
-            return Err(ParseError::Bad);
-        }
-        match stream.read(&mut tmp) {
-            Ok(0) => return Err(ParseError::Bad), // closed before headers done
-            Ok(n) => buf.extend_from_slice(&tmp[..n]),
-            Err(_) => return Err(ParseError::Bad),
-        }
-    };
-    let head = std::str::from_utf8(&buf[..header_end]).map_err(|_| ParseError::Bad)?;
-    let mut lines = head.split("\r\n");
-
-    // METHOD SP TARGET SP HTTP/x.y
-    let request_line = lines.next().ok_or(ParseError::Bad)?;
-    let mut parts = request_line.split(' ');
-    let method = parts
-        .next()
-        .filter(|s| !s.is_empty())
-        .ok_or(ParseError::Bad)?
-        .to_string();
-    let target = parts
-        .next()
-        .filter(|s| !s.is_empty())
-        .ok_or(ParseError::Bad)?
-        .to_string();
-    let version = parts.next().unwrap_or("");
-    if !version.starts_with("HTTP/") || parts.next().is_some() {
-        return Err(ParseError::Bad);
-    }
-
-    // Names are lowercased here, where they cross into a Vyrn `Map`. Repeated
-    // fields join with ", " (RFC 9110 section 5.3).
-    let mut content_length: usize = 0;
-    let mut chunked = false;
-    let mut headers: Vec<(String, String)> = Vec::new();
-    for line in lines {
-        if line.is_empty() {
-            continue;
-        }
-        let (name, value) = line.split_once(':').ok_or(ParseError::Bad)?;
-        let lname = name.trim().to_ascii_lowercase();
-        let value = value.trim();
-        if lname == "content-length" {
-            content_length = value.parse::<usize>().map_err(|_| ParseError::Bad)?;
-        } else if lname == "transfer-encoding" && value.to_ascii_lowercase().contains("chunked") {
-            chunked = true;
-        }
-        match headers.iter_mut().find(|(n, _)| *n == lname) {
-            Some((_, prev)) => {
-                prev.push_str(", ");
-                prev.push_str(value);
-            }
-            None => headers.push((lname, value.to_string())),
-        }
-    }
-    if chunked {
-        return Err(ParseError::Chunked {
-            method,
-            path: target,
-        });
-    }
-    // Refused on the announced length, before a byte of the body is read.
-    if content_length > MAX_BODY {
-        return Err(ParseError::TooLarge {
-            method,
-            path: target,
-        });
-    }
-
-    // Some body bytes may already be buffered. No Content-Length means no body.
-    let body_start = header_end + 4;
-    let mut body = buf[body_start..].to_vec();
-    while body.len() < content_length {
-        let need = content_length - body.len();
-        let mut chunk = vec![0u8; need.min(8192)];
-        match stream.read(&mut chunk) {
-            Ok(0) => break,
-            Ok(n) => body.extend_from_slice(&chunk[..n]),
-            Err(_) => return Err(ParseError::Bad),
-        }
-    }
-    body.truncate(content_length);
-    // A Vyrn `String` is UTF-8; lossy decoding would corrupt the body.
-    let body = String::from_utf8(body).map_err(|_| ParseError::Bad)?;
-
-    Ok(ServeRequest {
-        method,
-        path: target,
-        headers,
-        body,
-    })
-}
-
-/// The reason phrase for a status code; `""` for an unknown one.
-fn reason_phrase(status: i64) -> &'static str {
-    match status {
-        101 => "Switching Protocols",
-        200 => "OK",
-        201 => "Created",
-        202 => "Accepted",
-        204 => "No Content",
-        301 => "Moved Permanently",
-        302 => "Found",
-        303 => "See Other",
-        304 => "Not Modified",
-        307 => "Temporary Redirect",
-        308 => "Permanent Redirect",
-        400 => "Bad Request",
-        401 => "Unauthorized",
-        403 => "Forbidden",
-        404 => "Not Found",
-        405 => "Method Not Allowed",
-        409 => "Conflict",
-        410 => "Gone",
-        413 => "Content Too Large",
-        418 => "I'm a teapot",
-        422 => "Unprocessable Entity",
-        429 => "Too Many Requests",
-        500 => "Internal Server Error",
-        501 => "Not Implemented",
-        502 => "Bad Gateway",
-        503 => "Service Unavailable",
-        _ => "",
-    }
-}
-
-/// Writes one open stream to the wire: no `Content-Length` (the body ends with
-/// the connection) and no `Vary`/`ETag`/304.
-///
-/// The disconnect signal is the write: the first failed write or flush sends
-/// `Close`, which releases the producer before it yields another frame.
-///
-/// The first frame is pulled before the header block, so a producer with
-/// nothing to say answers 204, which stops an `EventSource` from reconnecting
-/// (WHATWG HTML section 9.2.5).
-fn pump_stream(
-    stream: &mut std::net::TcpStream,
-    head: &ServeResponse,
-    call_handle: &mut dyn FnMut(ServeCall) -> Result<ServeAnswer, String>,
-) {
-    use std::io::Write;
-    use ServeCall;
-
-    // A WebSocket handshake is a 101.
-    if head.status == 101 {
-        pump_socket(stream, head, call_handle);
-        return;
-    }
-
-    let first = pull_frame(call_handle);
-    let Some(first) = first else {
-        let _ = call_handle(ServeCall::Close);
-        write_response(stream, 204, "", b"");
-        return;
-    };
-
-    let mut extra = String::new();
-    for (name, value) in &head.headers {
-        extra.push_str(&format!("{name}: {value}\r\n"));
-    }
-    let reason = reason_phrase(head.status);
-    let header = format!(
-        "HTTP/1.1 {} {reason}\r\nContent-Type: {}\r\nCache-Control: no-store\r\n{extra}Connection: close\r\n\r\n",
-        head.status, head.content_type
-    );
-    // `body` is the stream's prologue (SSE's `retry:`), before the first frame.
-    let opened = stream
-        .write_all(header.as_bytes())
-        .and_then(|_| stream.write_all(head.body.as_bytes()))
-        .and_then(|_| stream.write_all(first.as_bytes()))
-        .and_then(|_| stream.flush());
-    if opened.is_err() {
-        let _ = call_handle(ServeCall::Close);
-        return;
-    }
-    loop {
-        let Some(frame) = pull_frame(call_handle) else {
-            break;
-        };
-        if stream
-            .write_all(frame.as_bytes())
-            .and_then(|_| stream.flush())
-            .is_err()
-        {
-            break;
-        }
-    }
-    let _ = call_handle(ServeCall::Close);
-}
-
-/// Asks the open stream for one frame; `None` at its end. A trapping producer
-/// is logged and ends the connection.
-fn pull_frame(
-    call_handle: &mut dyn FnMut(ServeCall) -> Result<ServeAnswer, String>,
-) -> Option<String> {
-    match call_handle(ServeCall::Next) {
-        Ok(ServeAnswer::Frame(f)) => f,
-        Ok(_) => None,
-        Err(msg) => {
-            eprintln!("error: {msg}");
-            None
-        }
-    }
-}
-
-/// Writes one open stream to a WebSocket: [`pump_stream`]'s loop, with each
-/// payload framed by the host.
-///
-/// The head's `body` carries the close code and the fragment limit, since a 101
-/// has no prologue. Server-push only: inbound frames are parsed because RFC
-/// 6455 requires answering a close, but no handler receives a client message.
-fn pump_socket(
-    stream: &mut std::net::TcpStream,
-    head: &ServeResponse,
-    call_handle: &mut dyn FnMut(ServeCall) -> Result<ServeAnswer, String>,
-) {
-    use std::io::Write;
-    use ServeCall;
-
-    // `closeCode` and `maxFrame`, in the slot SSE uses for its prologue.
-    let mut nums = head.body.split_whitespace();
-    let mut close_code: u16 = nums.next().and_then(|s| s.parse().ok()).unwrap_or(1000);
-    let max_frame: usize = nums.next().and_then(|s| s.parse().ok()).unwrap_or(0);
-
-    let mut extra = String::new();
-    for (name, value) in &head.headers {
-        extra.push_str(&format!("{name}: {value}\r\n"));
-    }
-    // No `Connection: close` and no `Content-Length`: frames follow.
-    let handshake = format!("HTTP/1.1 101 Switching Protocols\r\n{extra}\r\n");
-    if stream
-        .write_all(handshake.as_bytes())
-        .and_then(|_| stream.flush())
-        .is_err()
-    {
-        let _ = call_handle(ServeCall::Close);
-        return;
-    }
-
-    let mut inbox: Vec<u8> = Vec::new();
-    loop {
-        let Some(payload) = pull_frame(call_handle) else {
-            break;
-        };
-        if ws_write_message(stream, payload.as_bytes(), max_frame).is_err() {
-            // The disconnect signal, as in `pump_stream`.
-            let _ = call_handle(ServeCall::Close);
-            return;
-        }
-        match ws_drain(stream, &mut inbox) {
-            WsIn::Open => {}
-            // RFC 6455 section 5.5.1: a close frame is answered with one.
-            WsIn::Closed => break,
-            WsIn::Protocol => {
-                close_code = 1002;
-                break;
-            }
-        }
-    }
-    let _ = ws_write_frame(stream, 8, true, &close_code.to_be_bytes());
-    let _ = stream.flush();
-    let _ = call_handle(ServeCall::Close);
-}
-
-/// What the inbound half of a socket reports between two outbound messages.
-/// It never reports the peer gone: the failed write is the one disconnect
-/// signal.
-enum WsIn {
-    /// Nothing that ends the connection, EOF and read errors included.
-    Open,
-    /// A close frame from the client.
-    Closed,
-    /// A frame that breaks RFC 6455: close with 1002.
-    Protocol,
-}
-
-/// Reads whatever inbound bytes are waiting, without waiting for any.
-///
-/// The socket is non-blocking for the read alone: a non-blocking write can
-/// answer `WouldBlock`, which would read as a disconnect.
-fn ws_drain(stream: &mut std::net::TcpStream, buf: &mut Vec<u8>) -> WsIn {
-    use std::io::Read;
-    let mut tmp = [0u8; 2048];
-    let _ = stream.set_nonblocking(true);
-    let got = stream.read(&mut tmp);
-    let _ = stream.set_nonblocking(false);
-    match got {
-        Ok(n) => buf.extend_from_slice(&tmp[..n]),
-        Err(_) => {}
-    }
-    // Parse every complete frame; leave a partial one for the next call.
-    loop {
-        if buf.len() < 2 {
-            return WsIn::Open;
-        }
-        let opcode = buf[0] & 0x0f;
-        let masked = buf[1] & 0x80 != 0;
-        let short = (buf[1] & 0x7f) as usize;
-        let (len, head) = match short {
-            126 => {
-                if buf.len() < 4 {
-                    return WsIn::Open;
-                }
-                (u16::from_be_bytes([buf[2], buf[3]]) as usize, 4)
-            }
-            127 => {
-                if buf.len() < 10 {
-                    return WsIn::Open;
-                }
-                let mut n = [0u8; 8];
-                n.copy_from_slice(&buf[2..10]);
-                (u64::from_be_bytes(n) as usize, 10)
-            }
-            n => (n, 2),
-        };
-        if !masked {
-            return WsIn::Protocol;
-        }
-        // ponytail: a 16 MiB ceiling on one inbound frame; an unbounded length
-        // would let a peer name a buffer this loop waits forever to fill.
-        if len > 16 * 1024 * 1024 {
-            return WsIn::Protocol;
-        }
-        if buf.len() < head + 4 + len {
-            return WsIn::Open;
-        }
-        let key = [buf[head], buf[head + 1], buf[head + 2], buf[head + 3]];
-        let body: Vec<u8> = buf[head + 4..head + 4 + len]
-            .iter()
-            .enumerate()
-            .map(|(i, b)| b ^ key[i % 4])
-            .collect();
-        buf.drain(..head + 4 + len);
-        match opcode {
-            8 => return WsIn::Closed,
-            // Section 5.5.2: a ping is answered with a pong carrying its
-            // payload. A failed pong is left to the next write to report.
-            9 => {
-                let _ = ws_write_frame(stream, 10, true, &body);
-            }
-            // Data and pongs are dropped: nothing receives them.
-            _ => {}
-        }
-    }
-}
-
-/// One text message as one frame, or as fragments of at most `max_frame` bytes
-/// (`0` means no limit). A fragment may split a UTF-8 sequence: RFC 6455
-/// validates the reassembled message.
-fn ws_write_message(
-    stream: &mut std::net::TcpStream,
-    payload: &[u8],
-    max_frame: usize,
-) -> std::io::Result<()> {
-    if max_frame == 0 || payload.len() <= max_frame {
-        return ws_write_frame(stream, 1, true, payload);
-    }
-    let mut sent = 0;
-    while sent < payload.len() {
-        let end = (sent + max_frame).min(payload.len());
-        let opcode = if sent == 0 { 1 } else { 0 };
-        ws_write_frame(stream, opcode, end == payload.len(), &payload[sent..end])?;
-        sent = end;
-    }
-    Ok(())
-}
-
-/// One frame on the wire, never masked: RFC 6455 section 5.1 forbids a server
-/// to mask.
-fn ws_write_frame(
-    stream: &mut std::net::TcpStream,
-    opcode: u8,
-    fin: bool,
-    payload: &[u8],
-) -> std::io::Result<()> {
-    use std::io::Write;
-    let mut f = Vec::with_capacity(payload.len() + 10);
-    f.push(if fin { 0x80 | opcode } else { opcode });
-    let n = payload.len();
-    if n < 126 {
-        f.push(n as u8);
-    } else if n <= u16::MAX as usize {
-        f.push(126);
-        f.extend_from_slice(&(n as u16).to_be_bytes());
-    } else {
-        f.push(127);
-        f.extend_from_slice(&(n as u64).to_be_bytes());
-    }
-    f.extend_from_slice(payload);
-    stream.write_all(&f)?;
-    stream.flush()
-}
-
-/// Writes one HTTP/1.1 response with `Connection: close`. Write errors are
-/// ignored: a peer that hung up must not fault the server.
-fn write_response(stream: &mut std::net::TcpStream, status: i64, content_type: &str, body: &[u8]) {
-    write_response_vary(stream, status, content_type, "", &[], body)
-}
-
-/// [`write_response`] for HEAD: GET's headers and length, and no body. A
-/// strict client reads body bytes after a HEAD as the next response.
-fn write_head_response(
-    stream: &mut std::net::TcpStream,
-    status: i64,
-    content_type: &str,
-    len: usize,
-) {
-    use std::io::Write;
-    let header = format!(
-        "HTTP/1.1 {status} {}\r\nContent-Type: {content_type}\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n",
-        reason_phrase(status)
-    );
-    let _ = stream.write_all(header.as_bytes());
-    let _ = stream.flush();
-}
-
-/// [`write_response`] plus a `Vary` field and the response's own headers. An
-/// empty `vary` or `content_type` writes no line: a 304 has no media type.
-fn write_response_vary(
-    stream: &mut std::net::TcpStream,
-    status: i64,
-    content_type: &str,
-    vary: &str,
-    headers: &[(String, String)],
-    body: &[u8],
-) {
-    use std::io::Write;
-    let reason = reason_phrase(status);
-    let type_line = if content_type.is_empty() {
-        String::new()
-    } else {
-        format!("Content-Type: {content_type}\r\n")
-    };
-    let vary_line = if vary.is_empty() {
-        String::new()
-    } else {
-        format!("Vary: {vary}\r\n")
-    };
-    let mut extra = String::new();
-    for (name, value) in headers {
-        extra.push_str(&format!("{name}: {value}\r\n"));
-    }
-    // RFC 9110 section 8.6: no Content-Length in a 204.
-    let length_line = if status == 204 {
-        String::new()
-    } else {
-        format!("Content-Length: {}\r\n", body.len())
-    };
-    let header = format!(
-        "HTTP/1.1 {status} {reason}\r\n{type_line}{vary_line}{extra}{length_line}Connection: close\r\n\r\n"
-    );
-    let _ = stream.write_all(header.as_bytes());
-    let _ = stream.write_all(body);
-    let _ = stream.flush();
-}
-
 /// `vyrn run [file] [args...]`. Generators run in the load, so its time is the
 /// first row of the table `run_wasm` prints.
 fn run_cmd(call: &Call) -> Outcome {
     let (p, path) = call.root()?;
     let clock = std::time::Instant::now();
-    let source = read_source(&path)?;
+    let own = read_source(&path)?;
+    let source = with_server_main(own.clone());
     let (program, world) = p.checked(&path, &source)?;
     let load = clock.elapsed();
-    let profile = call
-        .flags
-        .profile
-        .map(|how| (load, how, measured::stamp(&source, &program.module_hashes)));
+    let profile = match call.flags.profile {
+        None => None,
+        Some(how) => {
+            let stamp = match own == source {
+                true => measured::stamp(&own, &program.module_hashes),
+                false => stamp_of(&p, &path, &own).map_err(|_| ExitCode::FAILURE)?,
+            };
+            Some((load, how, stamp))
+        }
+    };
     Ok(run_wasm(&path, &program, world, &call.pos, profile))
 }
 
@@ -6316,6 +5161,10 @@ fn run_wasm(
     let table = profile
         .as_ref()
         .map(|_| cost_table(program, &world, path, false).0);
+    let record = profile
+        .as_ref()
+        .zip(table.as_ref())
+        .map(|((.., stamp), t)| keep_live(program, t.clone(), path, prog_args, stamp.clone()));
     let bytes = match vyrn_codegen::direct::compile(program, world) {
         Ok(b) => b,
         Err(e) => {
@@ -6330,6 +5179,7 @@ fn run_wasm(
         argv,
         meter: profile.is_some(),
         sampled: matches!(profile, Some((_, Instrument::Time, _))),
+        record,
         ..Default::default()
     };
     match wasmrun::run(&bytes, run) {
@@ -6353,6 +5203,33 @@ fn run_wasm(
             ExitCode::FAILURE
         }
     }
+}
+
+/// The stamp `vyrn profile` compares with, of a root whose `source` a command runs with more
+/// after it.
+fn stamp_of(p: &Project, path: &str, source: &str) -> Result<String, String> {
+    let program = p.checked_said(path, source, &[])?.0;
+    Ok(measured::stamp(source, &program.module_hashes))
+}
+
+/// Saves what a server measured so far as the last run of `path`, so `vyrn profile` in another
+/// terminal reports it while the server runs. The first time, it says so.
+fn keep_live(
+    program: &vyrn_frontend::ast::Program,
+    table: Vec<CostFn>,
+    path: &str,
+    args: &[String],
+    stamp: String,
+) -> wasmrun::Keep {
+    let (program, path, args) = (program.clone(), path.to_string(), args.to_vec());
+    let said = std::sync::Once::new();
+    std::sync::Arc::new(move |mut measured: Profile| {
+        measured.root = path.clone();
+        place_profile(&mut measured, &program, &table, &|_| None);
+        (measured.stamp, measured.args) = (stamp.clone(), args.clone());
+        measured::save(&vyrn_frontend::manifest::profile_dir(), measured);
+        said.call_once(|| eprintln!("profiling: `vyrn profile {path}` answers while this runs"));
+    })
 }
 
 /// Saves `measured`, once [`place_profile`] filled it, as the last run of `path` and prints its
@@ -6387,10 +5264,15 @@ fn place_profile(
     spelled: &dyn Fn(&str) -> Option<String>,
 ) {
     let path = measured.root.clone();
+    // A command may run a root with more after it, which is in no file.
+    let end = std::fs::read_to_string(&path).map_or(usize::MAX, |s| s.lines().count());
     let declared: HashMap<&str, &vyrn_frontend::ast::Function> =
         (program.functions.iter()).map(|f| (&*f.name, f)).collect();
     for f in &mut measured.funcs {
-        let Some(d) = declared.get(f.name.as_str()).filter(|d| d.line > 0) else {
+        let Some(d) = declared
+            .get(f.name.as_str())
+            .filter(|d| d.line > 0 && (d.module.is_some() || d.line <= end))
+        else {
             continue;
         };
         f.file = Some(
@@ -6607,7 +5489,8 @@ fn build_to(p: &Project, path: &str, out: Option<&str>, wasm: bool) -> Outcome {
     // Before the compile, so a misspelled `nativeTarget` fails first. A wasm
     // build ignores it.
     let native_target = if wasm { None } else { Some(p.native_target()?) };
-    let (program, world) = p.checked(path, &read_source(path)?)?;
+    let source = with_server_main(read_source(path)?);
+    let (program, world) = p.checked(path, &source)?;
     let stem = Path::new(path)
         .file_stem()
         .and_then(|s| s.to_str())
@@ -6777,20 +5660,26 @@ fn build_wasm2c(
             .map_err(|e| eprintln!("error: cannot read {}: {e}", wasm_path.display()))?;
     }
     let native = nativec::Native::open(&clang, &w2c, &simde, native_target)?;
-    let nativec::Objects { paths, sends } = native.program(&bytes)?;
+    let nativec::Objects { paths, uses } = native.program(&bytes)?;
     let stage = vyrn_frontend::manifest::stage_beside(&out);
     // The link order fixes where the program's functions land.
     let mut cmd = native.cc();
     cmd.args(&paths)
         .arg(native.runtime("wasm-rt-impl")?)
         .arg(native.runtime("wasm-rt-mem-impl")?);
-    // Only a module that sends requests links the client, so every other program links what
-    // it linked before `std/fetch` existed.
-    if sends {
+    // Only a module that sends requests links the client, and only one that serves the
+    // server's sockets.
+    if uses.sends || uses.serves {
+        cmd.arg(native.host_part("ops", vyrn_codegen::toolchain::WASI_OPS_C)?);
+    }
+    if uses.sends {
         cmd.args(native.net(trusted_test_root()?.as_deref())?);
     }
+    if uses.serves {
+        cmd.arg(native.host_part("sockets", vyrn_codegen::toolchain::WASI_SERVE_C)?);
+    }
     cmd.arg("-o").arg(&stage);
-    native_link_flags(&mut cmd, sends);
+    native_link_flags(&mut cmd, uses);
     let linked = match cmd.status() {
         Ok(s) if s.success() => Ok(()),
         Ok(s) => {
@@ -7246,202 +6135,5 @@ another bench   # trailing reason
             assert_eq!(go(bad), None, "{bad}");
         }
         std::fs::remove_dir_all(&dir).ok();
-    }
-
-    #[test]
-    fn cross_origin_gate_refuses_foreign_pages_and_rebound_hosts() {
-        let req = |headers: &[(&str, &str)]| ServeRequest {
-            method: "GET".to_string(),
-            path: "/rpc/x".to_string(),
-            headers: headers
-                .iter()
-                .map(|(n, v)| (n.to_string(), v.to_string()))
-                .collect(),
-            body: String::new(),
-        };
-        let ok = req(&[("host", "localhost:8080")]);
-        assert_eq!(cross_origin_body(&ok), None);
-        let same = req(&[
-            ("host", "localhost:8080"),
-            ("origin", "http://localhost:8080"),
-        ]);
-        assert_eq!(cross_origin_body(&same), None);
-        let csrf = req(&[
-            ("host", "127.0.0.1:8080"),
-            ("origin", "https://evil.example"),
-        ]);
-        assert!(cross_origin_body(&csrf).is_some());
-        // A rebound domain resolves to 127.0.0.1; only Host names it apart.
-        let rebound = req(&[("host", "evil.example:8080")]);
-        assert!(cross_origin_body(&rebound).is_some());
-        // A client that sends no Origin is not a page.
-        let ws = req(&[
-            ("host", "localhost:8080"),
-            ("upgrade", "websocket"),
-            ("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ=="),
-        ]);
-        assert_eq!(cross_origin_body(&ws), None);
-        let ws_same = req(&[
-            ("host", "localhost:8080"),
-            ("upgrade", "websocket"),
-            ("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ=="),
-            ("origin", "http://localhost:8080"),
-        ]);
-        assert_eq!(cross_origin_body(&ws_same), None);
-    }
-
-    #[test]
-    fn an_oversized_body_is_refused_before_it_is_read() {
-        use std::io::{Read, Write};
-        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("bind");
-        let port = listener.local_addr().expect("addr").port();
-        let server = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().expect("accept");
-            let req = serve_request(&mut stream, None);
-            assert!(
-                req.is_none(),
-                "the request reached `handle`: the cap did not hold"
-            );
-        });
-        let mut client = std::net::TcpStream::connect(("127.0.0.1", port)).expect("connect");
-        // A regression fails here instead of hanging the suite.
-        client
-            .set_read_timeout(Some(std::time::Duration::from_secs(10)))
-            .expect("read timeout");
-        let announced = MAX_BODY + 1;
-        let request = format!(
-            "POST /x HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Length: {announced}\r\n\r\n"
-        );
-        client.write_all(request.as_bytes()).expect("write headers");
-        // No body byte is sent: the refusal must not wait for one.
-        let mut answer = String::new();
-        client.read_to_string(&mut answer).expect("read");
-        server.join().expect("server thread");
-        assert!(
-            answer.starts_with("HTTP/1.1 413 Content Too Large"),
-            "got: {answer}"
-        );
-    }
-
-    #[test]
-    fn loopback_host_strips_ports_and_ipv6_brackets() {
-        assert!(loopback_host("localhost"));
-        assert!(loopback_host("LOCALHOST"));
-        assert!(loopback_host("LocalHost:8080"));
-        assert!(loopback_host("localhost:8080"));
-        assert!(loopback_host("127.0.0.1:1"));
-        assert!(loopback_host("[::1]:8080"));
-        for foreign in ["", ":8080", "evil.example", "evil.example:8080", "[::1"] {
-            assert!(!loopback_host(foreign), "{foreign}");
-        }
-    }
-
-    /// The [`SERVE_SHIM`] exports in process, without a socket, so a failure
-    /// names the export. With `--nocapture` it prints what one answer costs.
-    #[test]
-    fn the_serve_doors_answer_on_one_resident_instance() {
-        const SRC: &str = r#"
-let mut hits: Int64 = 0
-
-fn main() -> Int64 {
-    hits = 100
-    return 0
-}
-
-fn handle(req: Request) -> Response {
-    hits = hits + 1
-    if req.path == "/live" {
-        let xs: Array<String> = ["a", "b"]
-        serveStream(fromArray(xs))
-        return Response { status: 200, contentType: "text/event-stream", body: "p", vary: "", headers: [:] }
-    }
-    return Response { status: 200, contentType: "text/plain", body: "\{hits}", vary: "v", headers: ["X-Echo": req.method.copy()] }
-}
-"#;
-        let dir = std::env::temp_dir().join(format!("vyrn-serve-doors-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let file = dir.join(format!("doors-{}.vyrn", std::process::id()));
-        let source = format!("{SRC}\n{SERVE_SHIM}");
-        std::fs::write(&file, &source).unwrap();
-        let key = file.to_string_lossy().replace('\\', "/");
-        let (mut program, _) = Project::of(Some(&key), GlobalFlags::default())
-            .and_then(|p| p.checked(&key, &source))
-            .expect("the doors load and check");
-        serve_rewrite(&mut program, "handle");
-        let world = serve_world(&mut program, "handle");
-        let bytes = vyrn_codegen::direct::compile(&program, world).expect("the doors compile");
-        let run = wasmrun::Run {
-            argv: vec![key.clone()],
-            capture_stdout: true,
-            capture_stderr: true,
-            ..Default::default()
-        };
-        let (mut res, code) = wasmrun::start(&bytes, &run, None).expect("start");
-        assert_eq!(code, 0, "main exits 0");
-
-        let ask = |path: &str| ServeRequest {
-            method: "GET".to_string(),
-            path: path.to_string(),
-            headers: vec![("host".to_string(), "localhost".to_string())],
-            body: String::new(),
-        };
-        // `handle` waits for nothing, so its call ends where it begins.
-        let answer = |res: &mut wasmrun::Resident, path: &str| {
-            let id = serve_begin(res, &ask(path)).expect("begin");
-            let mut ends = res.ended();
-            assert_eq!(ends.len(), 1);
-            let (got, end) = ends.remove(0);
-            assert_eq!(got, id);
-            serve_end(res, end)
-        };
-
-        // `main` wrote 100 and the store outlived its exit.
-        for want in ["101", "102"] {
-            match answer(&mut res, "/x") {
-                Ok(ServeAnswer::Buffered(r)) => {
-                    assert_eq!(r.status, 200);
-                    assert_eq!(r.content_type, "text/plain");
-                    assert_eq!(r.body, want);
-                    assert_eq!(r.vary, "v");
-                    assert_eq!(r.headers, vec![("X-Echo".to_string(), "GET".to_string())]);
-                }
-                other => panic!("expected a buffered answer, got {:?}", other.map(|_| ())),
-            }
-        }
-
-        match answer(&mut res, "/live") {
-            Ok(ServeAnswer::Live(r)) => {
-                assert_eq!(r.status, 200);
-                assert_eq!(r.body, "p", "the prologue crosses with the header block");
-            }
-            other => panic!("expected a live answer, got {:?}", other.map(|_| ())),
-        }
-        for want in [Some("a"), Some("b"), None] {
-            match serve_wasm_call(&mut res, ServeCall::Next) {
-                Ok(ServeAnswer::Frame(got)) => assert_eq!(got.as_deref(), want),
-                other => panic!("expected a frame, got {:?}", other.map(|_| ())),
-            }
-        }
-        match serve_wasm_call(&mut res, ServeCall::Close) {
-            Ok(ServeAnswer::Released) => {}
-            other => panic!("expected a release, got {:?}", other.map(|_| ())),
-        }
-        match answer(&mut res, "/x") {
-            Ok(ServeAnswer::Buffered(r)) => assert_eq!(r.body, "104"),
-            other => panic!("expected a buffered answer, got {:?}", other.map(|_| ())),
-        }
-
-        // Printed, not asserted: the machine carries other gates.
-        let n = 200;
-        let mut wasm = std::time::Duration::ZERO;
-        for _ in 0..3 {
-            let clock = std::time::Instant::now();
-            for _ in 0..n {
-                answer(&mut res, "/x").expect("answer");
-            }
-            wasm += clock.elapsed();
-        }
-        eprintln!("one answer: {:?} through the doors", wasm / (3 * n));
-        let _ = std::fs::remove_file(&file);
     }
 }

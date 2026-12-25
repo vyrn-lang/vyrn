@@ -1,5 +1,6 @@
 // A served module with state.
 
+import { Request, Response } from "std/message"
 import { print } from "std/io"
 import { assertEq } from "std/assert"
 
@@ -7,31 +8,27 @@ let mut hits: Int64 = 0
 
 fn main() -> Int64 {
     print("server starting")
-    let health = handle(Request { method: "GET", path: "/health", headers: [:], body: "" })
-    print("\{health.status} \{health.body}")
+    let health = handle(Request { method: "GET", path: "/health", headers: [:], body: [] })
+    print("\{health.status} \{health.bodyText() ?? ""}")
 
-    let first = handle(Request { method: "GET", path: "/", headers: [:], body: "" })
-    print("\{first.status} \{first.body}")
+    let first = handle(Request { method: "GET", path: "/", headers: [:], body: [] })
+    print("\{first.status} \{first.bodyText() ?? ""}")
 
-    let second = handle(Request { method: "POST", path: "/", headers: [:], body: "hi" })
-    print("\{second.status} \{second.body}")
+    let second = handle(Request { method: "POST", path: "/", headers: [:], body: bytes("hi") })
+    print("\{second.status} \{second.bodyText() ?? ""}")
     return 0
 }
 
 fn handle(req: Request) -> Response {
     hits = hits + 1
     if req.path == "/health" {
-        return Response { status: 200, contentType: "text/plain", body: "ok", vary: "", headers: [:] }
+        return Response.text(200, "text/plain", "ok")
     }
-    return Response {
-        status: 200,
-        contentType: "text/html",
-        body: "<h1>hello #\{hits.toString()} via \{req.method}</h1>", vary: "", headers: [:],
-    }
+    return Response.text(200, "text/html", "<h1>hello #\{hits.toString()} via \{req.method}</h1>")
 }
 
 test "health returns 200 ok" {
-    let r = handle(Request { method: "GET", path: "/health", headers: [:], body: "" })
+    let r = handle(Request { method: "GET", path: "/health", headers: [:], body: [] })
     assertEq(r.status, 200)
-    assertEq(r.body, "ok")
+    assertEq(r.bodyText() ?? "", "ok")
 }

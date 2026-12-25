@@ -1,0 +1,19 @@
+// A term's argument that does not fit is named with both types, and so is one
+// too many.
+import { Nat, List } from "std/logic"
+
+theorem comm(a: Nat, b: Nat) where a + b == b + a { ring }
+theorem weaker(a: Nat, b: Nat) where a < b ==> a <= b { intro(h) omega }
+
+theorem aList(a: Nat, xs: List<Nat>) where a + a == a + a { exact comm(a, xs) }
+theorem anotherProof(a: Nat, b: Nat) where a < b ==> b <= a { intro(h) exact weaker(b, a, h) }
+theorem oneTooMany(a: Nat) where a + a == a + a { exact comm(a, a, a) }
+theorem anotherClaim(a: Nat) where a + a == a { exact comm(a, a) }
+theorem noName(a: Nat) where a + a == a + a { exact comm(a, missing) }
+theorem aNumber(a: Nat) where a + a == a + a { exact 3 }
+theorem overAnIntroducedName() where forall x: Nat, x + 1 == 1 + x {
+    intro(x)
+    exact comm(x + 0, 1)
+}
+
+fn main() -> Int64 { return 0 }

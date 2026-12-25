@@ -1,0 +1,128 @@
+/* What the objects of the native host's operations share: the sockets of each
+   system, the packed fields that cross the host boundary, and the operations of
+   `wasi_ops.c`. The driver writes this text before each of `wasi_ops.c`,
+   `wasi_net.c` and `wasi_serve.c`. */
+#ifdef _WIN32
+#define _CRT_SECURE_NO_WARNINGS
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+typedef SOCKET sock_t;
+#define NO_SOCK INVALID_SOCKET
+#define sock_close closesocket
+#define SHUT_BOTH SD_BOTH
+#define SHUT_SEND SD_SEND
+#else
+#include <netdb.h>
+#include <pthread.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <unistd.h>
+typedef int sock_t;
+#define NO_SOCK (-1)
+#define sock_close close
+#define SHUT_BOTH SHUT_RDWR
+#define SHUT_SEND SHUT_WR
+#endif
+/* A write to a peer that left fails instead of raising SIGPIPE. */
+#ifdef MSG_NOSIGNAL
+#define SEND_FLAGS MSG_NOSIGNAL
+#else
+#define SEND_FLAGS 0
+#endif
+#include <errno.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+/* Each object has its own copy; an unused one is no warning. */
+#define SHARED __attribute__((unused)) static
+
+/* A growable byte buffer; `oom` ends the process, as the host's other
+   allocations do. */
+struct buf {
+    uint8_t* p;
+    size_t n, cap;
+};
+
+SHARED void oom(void) {
+    fputs("host: out of memory\n", stderr);
+    exit(1);
+}
+
+SHARED void put(struct buf* b, const void* p, size_t n) {
+    if (b->n + n > b->cap) {
+        size_t cap = b->cap ? b->cap : 256;
+        while (cap < b->n + n) cap *= 2;
+        b->p = realloc(b->p, cap);
+        if (!b->p) oom();
+        b->cap = cap;
+    }
+    memcpy(b->p + b->n, p, n);
+    b->n += n;
+}
+
+SHARED void put_s(struct buf* b, const char* s) {
+    put(b, s, strlen(s));
+}
+
+/* One field of the host boundary's encoding. */
+SHARED void field(struct buf* b, const void* p, size_t n) {
+    char len[24];
+    snprintf(len, sizeof len, "%zu:", n);
+    put_s(b, len);
+    put(b, p, n);
+}
+
+/* A slice of the request. */
+struct span {
+    const uint8_t* p;
+    size_t n;
+};
+
+/* Splits `p` into its fields, in `*out`, which the caller frees; 0 when it
+   is not a list of fields. */
+SHARED size_t fields(const uint8_t* p, size_t n, struct span** out) {
+    size_t k = 0, i = 0;
+    *out = NULL;
+    while (i < n) {
+        size_t len = 0, j = i;
+        while (j < n && p[j] >= '0' && p[j] <= '9') {
+            if (len > (SIZE_MAX - 9) / 10) return 0;
+            len = len * 10 + (size_t)(p[j++] - '0');
+        }
+        if (j == i || j == n || p[j] != ':' || len > n - j - 1) return 0;
+        *out = realloc(*out, (k + 1) * sizeof **out);
+        if (!*out) oom();
+        (*out)[k].p = p + j + 1;
+        (*out)[k++].n = len;
+        i = j + 1 + len;
+    }
+    return k;
+}
+
+/* One operation: the event loop's id for it, its packed bytes, the connection a
+   cancellation shuts down, and the reply once it finished. `run` answers it on a
+   thread and fills `reply`. */
+struct op {
+    int64_t id;
+    uint8_t* bytes;
+    size_t len;
+    void (*run)(struct op*);
+    size_t sent; /* how much of a write went out before it had to wait */
+    sock_t sock;
+    int close; /* whether the thread closes `sock` when `run` returns */
+    int cancelled;
+    uint64_t finished; /* 0 while it runs, then its place in finishing order */
+    struct buf reply;
+    struct op *next, *todo;
+};
+
+/* Guards the operations and whatever an operation shares. */
+void vyrn_ops_lock(void);
+void vyrn_ops_unlock(void);
+
+/* Operation `q` blocks on `s` from here, which it closes at its end where
+   `close` says so. Returns 0 when it was cancelled already. */
+int vyrn_op_on(struct op* q, sock_t s, int close);

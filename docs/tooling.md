@@ -50,7 +50,8 @@ wrote with the module's `__vyrn_malloc`, which the module owns. A cancelled
 request is aborted. The embedded wasmtime and the native host speak HTTP/1.1
 over sockets, one request per connection, each on a thread of its own; a native
 binary links that client (`wasi_net.c`) only when its module imports
-`vyrn_wait.fetch`. Both speak `https://` through rustls with the `ring`
+`vyrn_wait.fetch`, and the server's sockets (`wasi_serve.c`) only when it
+imports `vyrn_wait.serve`. Both speak `https://` through rustls with the `ring`
 provider and trust the Mozilla roots of `webpki-root-certs` alone: the embedded
 wasmtime through the crate, a native binary through rustls-ffi's static
 library, which `vyrn` carries. On Windows that binary links the static C
@@ -110,8 +111,9 @@ save it; `run` and `test` also print its report to stderr:
   path. A program that reads the same input gives the same counts on every
   machine, so two runs compare without noise.
 - `--profile=time` samples the wall time of the module a plain run executes,
-  once a millisecond. Time the guest waits in a host call, such as a read or a
-  sleep, is the row `(host)` under the function that made the call. A sample
+  once a millisecond. Time the guest waits in a host call, such as a read, is
+  the row `(host)` under the function that made the call. Time
+  in which every task waits, as at an awaited `sleep`, is in no row. A sample
   lands at a function's entry or a loop's head, so its line stands for the
   code that led there.
 
@@ -144,8 +146,9 @@ that fails is still measured. A program that traps is measured up to the trap. A
 run starts no `std/par` workers: each job runs on the calling thread, so its work
 is in the tree.
 
-Under `vyrn serve` and `vyrn dev` the profile is on disk while the server
-answers, so `vyrn profile` in another terminal reports every request so far:
+A server's profile is on disk while it answers, under `vyrn serve`, `vyrn dev`
+and `vyrn run`, so `vyrn profile` in another terminal reports every request so
+far:
 
 ```
 $ vyrn serve --profile=time app.vyrn
@@ -153,16 +156,17 @@ serving app.vyrn on http://localhost:8080
 profiling: `vyrn profile app.vyrn` answers while this runs
 ```
 
-Its `run` line counts the `requests`, and its tree starts at `vyrnServeHandle`,
-the host's call of `handle`. The time between two calls into the program is in
-no row, whether the server waited for a request or wrote an answer. A row under
-`live` that grows with the requests is a leak. The server saves after an answer,
-and rests 19 times as long as a save took before the next, so a report can miss
-the last few milliseconds. Each `vyrn dev` build starts a new profile, and
-`vyrn dev` measures the server only, not the client in the browser. A profile
-measures one instance, so `--workers` is refused beside it. On a `handle` of
-2 ms, sampling adds 0.07 ms per request and counting 2.7 ms (medians of 1,000
-requests, best of 3 on 4 cores).
+Its `run` line counts the `requests`: the connections the server took, each of
+which carries one. The server is `std/serve` and runs in the program, so its
+functions and those of `std/http1` are rows beside `handle`. The time in which
+the server waits for a request is in no row. A row under `live` that grows with
+the requests is a leak. The server saves when it next waits, and rests 19 times
+as long as a save took before the next, so a report can miss the last few
+milliseconds. Each `vyrn dev` build starts a new profile, and `vyrn dev`
+measures the server only, not the client in the browser. A profile measures one
+instance, so `--workers` is refused beside it. On a request of 2.2 ms, sampling
+adds 0.1 ms and counting 2.7 ms (medians of 1,000 requests, best of 3 on 4
+cores).
 
 | Question | Command |
 |---|---|
@@ -197,8 +201,9 @@ A native binary has no instrument of its own. Its counts are those of
 `--profile`, because it is the same module. Its time is not quite that of
 `--profile=time`: clang optimizes the module again, so of five benchmarks two
 kept their hottest function and `binarytrees` spent 37% in `malloc`, not 11%. To
-sample the binary itself, build it with Vyrn's names and give it to the system's
-profiler, such as `perf`, VTune or Instruments:
+sample the binary itself, such as a native server under load, build it with
+Vyrn's names and give it to the system's profiler, such as `perf`, VTune or
+Instruments:
 
 ```
 $ VYRN_WASM_NAMES=1 VYRN_DEBUG_SYMBOLS=1 vyrn build app.vyrn
@@ -321,10 +326,27 @@ Runs the root file's `bench "name" { ... }` blocks in declaration order.
 
 ### `vyrn serve [file] [--port N] [--workers N]`
 
-An HTTP/1.1 host on `std::net` that calls the file's
-`fn handle(req: Request) -> Response`. The default port is 8080. `Request` and
-`Response` are prelude records, so `handle` is an ordinary function that tests
-and `main` can call.
+Serves the file's `fn handle(req: Request) -> Response` over HTTP/1.1 on
+`127.0.0.1`. The default port is 8080, and `--port 0` takes a free one. The
+line `listening on http://127.0.0.1:8080` on stderr names it. `Request` and
+`Response` are records of `std/message`, so `handle` is an ordinary function that
+tests and `main` can call. A body crosses as bytes both ways.
+
+The server is `std/serve`, which runs in the program: it reads the requests,
+calls `handle` and writes the answers, and the host only moves bytes on
+sockets. So these answer alike:
+
+- `vyrn serve app.vyrn`, and `vyrn dev`.
+- A file with a `handle` and no `main`: `vyrn run app.vyrn --port 8080` serves
+  it, and `vyrn build app.vyrn -o app` makes a native server, run as
+  `./app --port 8080 --host 0.0.0.0`.
+- A `main` that ends with `return await serve(handle, Listen { host, port })`
+  or `return await serveArgs(handle)`, which reads `--port` and `--host`
+  (`std/serve`).
+
+On a loopback address the server refuses a request whose `Host` or `Origin`
+names another site (403), so no page elsewhere reaches a server on this
+machine. On any other address it answers every `Host`.
 
 Without `--workers`, one instance answers every request, so module state
 needs no locking. A `handle` that does not wait runs each request to its end
@@ -333,7 +355,8 @@ that instance: the request parks at its first `await`, the next request,
 due timer or arrived reply to a `fetch` runs, and each response goes to its own
 connection when its task ends. So module state may change at an `await` between requests: a request
 that read a global before it waited may find another request's write after
-it. A stream answer is written to its end before anything else runs.
+it. A stream answer waits for each write, so other requests run between two
+frames.
 
 A trap inside `handle` is logged and answered with a 500 for its own request,
 and the requests its task sent are aborted; the requests parked beside it run
@@ -341,7 +364,7 @@ on, on the same instance. The call stack and
 region nesting return to their state before the call that trapped. Module
 state keeps what the handler wrote, and heap blocks it held leak.
 
-`--workers N` runs `handle` on N threads, each with its own instance, which
+`--workers N`, of `vyrn serve` and `vyrn dev` alone, runs `handle` on N threads, each with its own instance, which
 interleaves its own waiting requests as the one instance does; an idle worker
 takes the next connection. Startup refuses it, naming the call path, if `handle` reaches module
 state transitively, through a call or a function value. Printing and file I/O do not block workers; each output

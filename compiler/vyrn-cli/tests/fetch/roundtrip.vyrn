@@ -3,6 +3,7 @@
 // placeholders it replaces.
 import { fetch, fetchText, FetchRequest, FetchError } from "std/fetch"
 import { timeout } from "std/task"
+import { Header } from "std/message"
 
 let upstream = "http://127.0.0.1:1"
 let closed = "http://127.0.0.1:2"
@@ -28,23 +29,23 @@ fn slow() -> Result<String, FetchError> {
 }
 
 fn main() -> Int64 {
-    let mut hs: Map<String, String> = [:]
-    hs["x-echo"] = "seven"
-    let req = FetchRequest { method: "POST", url: upstream + "/echo?q=1", headers: hs, body: "payload" }
+    let req = FetchRequest { method: "POST", url: upstream + "/echo?q=1", headers: [Header { name: "x-echo", value: "seven" }], body: bytes("payload") }
     match await fetch(req) {
         Ok(r) => {
-            print("\{r.status} \{r.contentType} vary=\{r.vary}")
-            for k in r.headers.keys() {
-                if let Some(v) = r.headers[k] {
-                    print("\{k}: \{v}")
-                }
+            print("\{r.status} \{r.contentType} vary=\{r.header("vary") ?? ""}")
+            for h in r.headers {
+                print("\{h.name}: \{h.value}")
             }
-            print(r.body)
+            print(r.bodyText() ?? "")
         },
         Err(e) => print("error: \{why(e)}"),
     }
     show(await fetchText(upstream + "/chunked"))
     show(await fetchText(upstream + "/latin"))
+    match await fetch(FetchRequest { method: "GET", url: upstream + "/latin", headers: [], body: [] }) {
+        Ok(r) => print("\{r.body.length} bytes, \{r.bodyText() ?? "not text"}"),
+        Err(e) => print("error: \{why(e)}"),
+    }
     show(await fetchText(closed + "/"))
     show(await fetchText("ftp://127.0.0.1/"))
     match await timeout(200, fork slow()) {

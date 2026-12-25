@@ -1,0 +1,16 @@
+// `v + [3]` builds the growable array the impl takes, as `v.add([3])` does.
+// Elements of another type are refused.
+type Bag = { data: Array<Int64> }
+impl Add for Bag {
+    type Other = Array<Int64>
+    fn add(self, other: Array<Int64>) -> Bag {
+        let mut data = self.data.copy()
+        for x in other { data.push(x) }
+        return Bag { data: data }
+    }
+}
+fn main() -> Int64 {
+    let b = Bag { data: [1] } + [3, 4]
+    let c = b + ["five"]
+    return b.data.length
+}

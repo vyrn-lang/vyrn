@@ -396,6 +396,319 @@ impl Mul for Float64 {
     intrinsic fn mul(self, other: Float64) -> Float64
 }
 
+/// `a / b` on a number is the machine's division, which traps on an integer zero.
+impl Div for Int8 {
+    intrinsic fn div(self, other: Int8) -> Int8
+}
+
+impl Div for Int16 {
+    intrinsic fn div(self, other: Int16) -> Int16
+}
+
+impl Div for Int32 {
+    intrinsic fn div(self, other: Int32) -> Int32
+}
+
+impl Div for Int64 {
+    intrinsic fn div(self, other: Int64) -> Int64
+}
+
+impl Div for UInt8 {
+    intrinsic fn div(self, other: UInt8) -> UInt8
+}
+
+impl Div for UInt16 {
+    intrinsic fn div(self, other: UInt16) -> UInt16
+}
+
+impl Div for UInt32 {
+    intrinsic fn div(self, other: UInt32) -> UInt32
+}
+
+impl Div for UInt64 {
+    intrinsic fn div(self, other: UInt64) -> UInt64
+}
+
+impl Div for Float32 {
+    intrinsic fn div(self, other: Float32) -> Float32
+}
+
+impl Div for Float64 {
+    intrinsic fn div(self, other: Float64) -> Float64
+}
+
+/// `-a` on a number is the machine's negation, which wraps.
+impl Neg for Int8 {
+    intrinsic fn neg(self) -> Int8
+}
+
+impl Neg for Int16 {
+    intrinsic fn neg(self) -> Int16
+}
+
+impl Neg for Int32 {
+    intrinsic fn neg(self) -> Int32
+}
+
+impl Neg for Int64 {
+    intrinsic fn neg(self) -> Int64
+}
+
+impl Neg for UInt8 {
+    intrinsic fn neg(self) -> UInt8
+}
+
+impl Neg for UInt16 {
+    intrinsic fn neg(self) -> UInt16
+}
+
+impl Neg for UInt32 {
+    intrinsic fn neg(self) -> UInt32
+}
+
+impl Neg for UInt64 {
+    intrinsic fn neg(self) -> UInt64
+}
+
+impl Neg for Float32 {
+    intrinsic fn neg(self) -> Float32
+}
+
+impl Neg for Float64 {
+    intrinsic fn neg(self) -> Float64
+}
+
+/// `a % b` on an integer is the machine's remainder, which traps on zero.
+impl Rem for Int8 {
+    intrinsic fn rem(self, other: Int8) -> Int8
+}
+
+impl Rem for Int16 {
+    intrinsic fn rem(self, other: Int16) -> Int16
+}
+
+impl Rem for Int32 {
+    intrinsic fn rem(self, other: Int32) -> Int32
+}
+
+impl Rem for Int64 {
+    intrinsic fn rem(self, other: Int64) -> Int64
+}
+
+impl Rem for UInt8 {
+    intrinsic fn rem(self, other: UInt8) -> UInt8
+}
+
+impl Rem for UInt16 {
+    intrinsic fn rem(self, other: UInt16) -> UInt16
+}
+
+impl Rem for UInt32 {
+    intrinsic fn rem(self, other: UInt32) -> UInt32
+}
+
+impl Rem for UInt64 {
+    intrinsic fn rem(self, other: UInt64) -> UInt64
+}
+
+/// `a & b` on an integer keeps the bits both have.
+impl BitAnd for Int8 {
+    intrinsic fn bitAnd(self, other: Int8) -> Int8
+}
+
+impl BitAnd for Int16 {
+    intrinsic fn bitAnd(self, other: Int16) -> Int16
+}
+
+impl BitAnd for Int32 {
+    intrinsic fn bitAnd(self, other: Int32) -> Int32
+}
+
+impl BitAnd for Int64 {
+    intrinsic fn bitAnd(self, other: Int64) -> Int64
+}
+
+impl BitAnd for UInt8 {
+    intrinsic fn bitAnd(self, other: UInt8) -> UInt8
+}
+
+impl BitAnd for UInt16 {
+    intrinsic fn bitAnd(self, other: UInt16) -> UInt16
+}
+
+impl BitAnd for UInt32 {
+    intrinsic fn bitAnd(self, other: UInt32) -> UInt32
+}
+
+impl BitAnd for UInt64 {
+    intrinsic fn bitAnd(self, other: UInt64) -> UInt64
+}
+
+/// `a | b` on an integer keeps the bits either has.
+impl BitOr for Int8 {
+    intrinsic fn bitOr(self, other: Int8) -> Int8
+}
+
+impl BitOr for Int16 {
+    intrinsic fn bitOr(self, other: Int16) -> Int16
+}
+
+impl BitOr for Int32 {
+    intrinsic fn bitOr(self, other: Int32) -> Int32
+}
+
+impl BitOr for Int64 {
+    intrinsic fn bitOr(self, other: Int64) -> Int64
+}
+
+impl BitOr for UInt8 {
+    intrinsic fn bitOr(self, other: UInt8) -> UInt8
+}
+
+impl BitOr for UInt16 {
+    intrinsic fn bitOr(self, other: UInt16) -> UInt16
+}
+
+impl BitOr for UInt32 {
+    intrinsic fn bitOr(self, other: UInt32) -> UInt32
+}
+
+impl BitOr for UInt64 {
+    intrinsic fn bitOr(self, other: UInt64) -> UInt64
+}
+
+/// `a ^ b` on an integer keeps the bits one of them has.
+impl BitXor for Int8 {
+    intrinsic fn bitXor(self, other: Int8) -> Int8
+}
+
+impl BitXor for Int16 {
+    intrinsic fn bitXor(self, other: Int16) -> Int16
+}
+
+impl BitXor for Int32 {
+    intrinsic fn bitXor(self, other: Int32) -> Int32
+}
+
+impl BitXor for Int64 {
+    intrinsic fn bitXor(self, other: Int64) -> Int64
+}
+
+impl BitXor for UInt8 {
+    intrinsic fn bitXor(self, other: UInt8) -> UInt8
+}
+
+impl BitXor for UInt16 {
+    intrinsic fn bitXor(self, other: UInt16) -> UInt16
+}
+
+impl BitXor for UInt32 {
+    intrinsic fn bitXor(self, other: UInt32) -> UInt32
+}
+
+impl BitXor for UInt64 {
+    intrinsic fn bitXor(self, other: UInt64) -> UInt64
+}
+
+/// `~a` on an integer flips each bit of its width.
+impl BitNot for Int8 {
+    intrinsic fn bitNot(self) -> Int8
+}
+
+impl BitNot for Int16 {
+    intrinsic fn bitNot(self) -> Int16
+}
+
+impl BitNot for Int32 {
+    intrinsic fn bitNot(self) -> Int32
+}
+
+impl BitNot for Int64 {
+    intrinsic fn bitNot(self) -> Int64
+}
+
+impl BitNot for UInt8 {
+    intrinsic fn bitNot(self) -> UInt8
+}
+
+impl BitNot for UInt16 {
+    intrinsic fn bitNot(self) -> UInt16
+}
+
+impl BitNot for UInt32 {
+    intrinsic fn bitNot(self) -> UInt32
+}
+
+impl BitNot for UInt64 {
+    intrinsic fn bitNot(self) -> UInt64
+}
+
+/// `a << b` on an integer shifts left, and traps where `b` is not under the width.
+impl Shl for Int8 {
+    intrinsic fn shl(self, other: Int8) -> Int8
+}
+
+impl Shl for Int16 {
+    intrinsic fn shl(self, other: Int16) -> Int16
+}
+
+impl Shl for Int32 {
+    intrinsic fn shl(self, other: Int32) -> Int32
+}
+
+impl Shl for Int64 {
+    intrinsic fn shl(self, other: Int64) -> Int64
+}
+
+impl Shl for UInt8 {
+    intrinsic fn shl(self, other: UInt8) -> UInt8
+}
+
+impl Shl for UInt16 {
+    intrinsic fn shl(self, other: UInt16) -> UInt16
+}
+
+impl Shl for UInt32 {
+    intrinsic fn shl(self, other: UInt32) -> UInt32
+}
+
+impl Shl for UInt64 {
+    intrinsic fn shl(self, other: UInt64) -> UInt64
+}
+
+/// `a >> b` on an integer shifts right, and traps where `b` is not under the width.
+impl Shr for Int8 {
+    intrinsic fn shr(self, other: Int8) -> Int8
+}
+
+impl Shr for Int16 {
+    intrinsic fn shr(self, other: Int16) -> Int16
+}
+
+impl Shr for Int32 {
+    intrinsic fn shr(self, other: Int32) -> Int32
+}
+
+impl Shr for Int64 {
+    intrinsic fn shr(self, other: Int64) -> Int64
+}
+
+impl Shr for UInt8 {
+    intrinsic fn shr(self, other: UInt8) -> UInt8
+}
+
+impl Shr for UInt16 {
+    intrinsic fn shr(self, other: UInt16) -> UInt16
+}
+
+impl Shr for UInt32 {
+    intrinsic fn shr(self, other: UInt32) -> UInt32
+}
+
+impl Shr for UInt64 {
+    intrinsic fn shr(self, other: UInt64) -> UInt64
+}
+
 /// `o?` reads the value `Some` holds, or returns `None` from a function whose
 /// result fails with nothing. Called by name, `o.success()` reads a copy of
 /// the value and traps on `None`.

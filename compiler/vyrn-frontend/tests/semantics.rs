@@ -317,7 +317,7 @@ fn write_atomic_failed_temp_leaves_target_unchanged() {
     let _ = std::fs::remove_file(path.as_str());
 }
 
-/// `loadOr(TypeName, path, default)` returns the default for a missing OR a
+/// `loadFileOr(path, decode, default)` returns the default for a missing OR a
 /// corrupt file, and the decoded value for a good one.
 #[test]
 fn load_or_defaults() {
@@ -328,12 +328,13 @@ fn load_or_defaults() {
     std::fs::write(&bad, "nonsense").unwrap();
     let _ = std::fs::remove_file(&missing);
     let src = format!(
-        "type Rec = {{ n: Int64 }} \
+        "import {{ loadFileOr }} from \"std/storage\" \
+             type Rec = {{ n: Int64 }} \
+             fn rec(s: String) -> Validation<Rec> {{ return fromJson<Rec>(s) }} \
              fn main() -> Int64 {{ \
-                 let d = Rec {{ n: 9 }} \
-                 let g = loadOr(Rec, \"{good}\", d).n \
-                 let m = loadOr(Rec, \"{missing}\", d).n \
-                 let c = loadOr(Rec, \"{bad}\", d).n \
+                 let g = loadFileOr(\"{good}\", rec, Rec {{ n: 9 }}).n \
+                 let m = loadFileOr(\"{missing}\", rec, Rec {{ n: 9 }}).n \
+                 let c = loadFileOr(\"{bad}\", rec, Rec {{ n: 9 }}).n \
                  return g * 100 + m * 10 + c }}"
     );
     // good=7, missing=9(default), corrupt=9(default) -> 799.
@@ -570,19 +571,6 @@ fn byte_literal_is_its_byte_value() {
 fn a_moved_builtin_without_a_std_root_names_its_module() {
     let e = run("fn main() -> Int64 { return hexEncode(\"hi\").byteLength }").unwrap_err();
     assert!(e.contains("`hexEncode` is `std/codecs`'s"), "{e}");
-}
-
-/// `save` desugars to `writeAtomic`. A module that never imported it is told
-/// about the spelling it wrote, `save`, and the import that fixes it.
-#[test]
-fn the_save_sugar_names_itself_when_its_primitive_is_missing() {
-    let e = run("type C = { n: Int64 }\nfn main() -> Int64 { save(\"c\", C { n: 1 }) return 0 }")
-        .unwrap_err();
-    assert!(e.contains("`save(path, value)` writes through it"), "{e}");
-    assert!(
-        e.contains("add `import { writeAtomic } from \"std/storage\"`"),
-        "{e}"
-    );
 }
 
 #[test]

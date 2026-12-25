@@ -47,8 +47,16 @@ const IN_USE: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 /// The objects of one program, in link order.
 pub struct Objects {
     pub paths: Vec<PathBuf>,
-    /// Whether the module sends requests, so the link needs [`Native::net`].
+    pub uses: Uses,
+}
+
+/// What a program's link needs beside its objects.
+#[derive(Clone, Copy)]
+pub struct Uses {
+    /// The module sends requests ([`Native::net`]).
     pub sends: bool,
+    /// The module serves ([`vyrn_codegen::toolchain::WASI_SERVE_C`]).
+    pub serves: bool,
 }
 
 /// One cache directory and the flags its entries were built with.
@@ -186,7 +194,7 @@ impl Native {
         if let Some(hit) = self.listed(&list) {
             return Ok(hit);
         }
-        let (texts, host, sends) = self.translated(module)?;
+        let (texts, host, uses) = self.translated(module)?;
         let pch = show_path(&pch);
         let built = vyrn_frontend::par::in_parallel(
             &texts,
@@ -200,7 +208,7 @@ impl Native {
         let mut paths = built.into_iter().collect::<Result<Vec<_>, ()>>()?;
         let stem = named("host", &[headers, host.as_bytes()]);
         paths.push(self.compiled(&stem, &host, &[])?);
-        let mut text = format!("{sends}\n");
+        let mut text = format!("{} {}\n", uses.sends, uses.serves);
         for p in &paths {
             text.push_str(&p.file_name().unwrap_or_default().to_string_lossy());
             text.push('\n');
@@ -208,7 +216,7 @@ impl Native {
         // A list that does not land costs the next build its compile.
         let _ = vyrn_frontend::manifest::write_whole(&self.dir.join(list), text.as_bytes());
         prune(&self.dir, PROGRAMS_CAP, IN_USE);
-        Ok(Objects { paths, sends })
+        Ok(Objects { paths, uses })
     }
 
     /// The objects the list `name` holds, while every one of them is whole.
@@ -216,17 +224,21 @@ impl Native {
         let path = self.dir.join(name);
         let text = std::fs::read_to_string(&path).ok()?;
         let mut lines = text.lines();
-        let sends = lines.next()?.parse().ok()?;
+        let (sends, serves) = lines.next()?.split_once(' ')?;
+        let uses = Uses {
+            sends: sends.parse().ok()?,
+            serves: serves.parse().ok()?,
+        };
         let paths = lines
             .map(|n| self.hit(n, &Sum::Hash))
             .collect::<Option<Vec<_>>>()?;
         touch(&path);
-        (!paths.is_empty()).then_some(Objects { paths, sends })
+        (!paths.is_empty()).then_some(Objects { paths, uses })
     }
 
     /// Runs wasm2c on `module` and returns the program's C, one text per
-    /// object, the host's C, and whether the module sends requests.
-    fn translated(&self, module: &[u8]) -> Result<(Vec<String>, String, bool), ()> {
+    /// object, the host's C, and what the module's link needs.
+    fn translated(&self, module: &[u8]) -> Result<(Vec<String>, String, Uses), ()> {
         let tmp = std::env::temp_dir().join(format!("vyrn-w2c-{}", tmp_suffix()));
         std::fs::create_dir_all(&tmp)
             .map_err(|e| eprintln!("error: cannot create {}: {e}", tmp.display()))?;
@@ -234,8 +246,11 @@ impl Native {
         let _ = std::fs::remove_dir_all(&tmp);
         let c = c?;
         let host = vyrn_codegen::toolchain::wasi_host_c(&c.header);
-        let sends = vyrn_codegen::toolchain::sends_requests(&c.header);
-        Ok((c.texts(), host, sends))
+        let uses = Uses {
+            sends: vyrn_codegen::toolchain::sends_requests(&c.header),
+            serves: vyrn_codegen::toolchain::serves(&c.header),
+        };
+        Ok((c.texts(), host, uses))
     }
 
     fn wasm2c(&self, module: &[u8], tmp: &Path) -> Result<W2c, ()> {
@@ -284,6 +299,12 @@ impl Native {
                 true => text("prog_0.c")? + &text("prog_1.c")?,
             },
         })
+    }
+
+    /// Returns the object of `text`, one of the host's own C sources, named by its hash.
+    pub fn host_part(&self, name: &str, text: &str) -> Result<PathBuf, ()> {
+        let stem = format!("{name}-{}", &sha256_hex(text.as_bytes())[..32]);
+        self.compiled(&stem, text, &[])
     }
 
     /// Returns what a module that sends requests links beside its host: the client

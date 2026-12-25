@@ -1,0 +1,339 @@
+/// An HTTP/1.1 server: `serve` listens and answers every request with a
+/// function, in a native binary and under `vyrn run`, `vyrn serve` and
+/// `vyrn dev` alike.
+///
+/// ```vyrn
+/// import { Request, Response } from "std/message"
+/// import { Listen, serve } from "std/serve"
+///
+/// fn handle(req: Request) -> Response {
+///     return Response.text(200, "text/plain", "hello from \{req.path}")
+/// }
+///
+/// fn main() -> Int64 {
+///     return await serve(handle, Listen { host: "127.0.0.1", port: 8080 })
+/// }
+/// ```
+///
+/// Each connection is a task, so a handler that waits holds up no other
+/// request. A trap in a handler answers 500 and ends that request alone; what
+/// it held stays allocated. A program that calls `serve` needs the `serve`
+/// capability, which a page's artifact lacks.
+
+import { Request, Response } from "std/message"
+import { RequestHead, Refused, closeFrame, foreign, headEnd, headLimit, inbound, malformed, messageFrames, parseHead, part, pongFrame, responseBytes, streamBytes } from "std/http1"
+import { Fields, field, fieldBytes, fieldText, noFields, packed, unpacked } from "std/packed"
+import { answerBegin, answerEnd, answerNext, answerStreams } from "std/answer"
+import { settled, sleep, timeout } from "std/task"
+import { printError } from "std/io"
+import { stringFromBytes } from "std/text"
+import { cli, opt, positionals } from "std/args"
+
+/// Sends the host one packed operation of the server's sockets and waits for
+/// its packed reply while the host runs other tasks.
+intrinsic fn hostServe(request: Array<UInt8>) -> Array<UInt8> effects serve
+
+/// Where to listen. `host` is an address of this machine: `127.0.0.1` reaches
+/// it from this machine alone, `0.0.0.0` from the network. Port 0 takes a free
+/// one, which the line on standard error names.
+export type Listen = { export host: String, export port: Int64 where value >= 0 && value <= 65535 }
+
+/// What the server knows for every connection: the handler, whether only this machine
+/// reaches it, whether the host answers some requests itself, and what the
+/// host appends to each HTML page, "" for nothing. Only `vyrn dev` does either.
+type Server = { run: fn(Request) -> Response, local: Bool, front: Bool, tail: String }
+
+/// The server of this program. It is module state because a task that `fork`
+/// starts takes no function value.
+let mut server: Server = Server { run: req -> Response.bytes(503, "", []), local: true, front: false, tail: "" }
+
+/// How long a client may take to send a request, in milliseconds.
+fn requestLimit() -> Int64 {
+    return 30000
+}
+
+/// The number the last request took.
+let mut requests: Int64 = 0
+
+/// The host's reply to the operation `head`, whose fields are packed, on `body`.
+fn ask(head: String, body: consume Array<UInt8>) -> Fields {
+    let reply = await hostServe(packed(head, body))
+    return match unpacked(reply) {
+        Some(f) => f,
+        None => noFields(),
+    }
+}
+
+/// The bytes that came on connection `c`: none once the client sends no more.
+fn receive(c: String) -> Array<UInt8> {
+    return fieldBytes(await ask(field("read") + field(c), []), 1)
+}
+
+/// Writes `b` to connection `c`: whether the client still takes it.
+fn send(c: String, b: consume Array<UInt8>) -> Bool {
+    return fieldText(await ask(field("write") + field(c), b), 0) == "ok"
+}
+
+/// Listens at `at` and answers each request with `handler`, for ever. Where it
+/// cannot listen, it says why on standard error and returns 1, an exit code.
+export fn serve(handler: consume fn(Request) -> Response, at: Listen) -> Int64 {
+    let on = await ask(field("listen") + field(at.host), bytes(at.port.toString()))
+    if fieldText(on, 0) != "ok" {
+        printError("error: cannot listen on \{at.host}:\{at.port}: \{fieldText(on, 1)}")
+        return 1
+    }
+    let local = at.host.startsWith("127.") || at.host == "::1" || at.host == "localhost"
+    server = Server { run: handler, local: local, front: fieldText(on, 2) == "front", tail: fieldText(on, 3) }
+    if fieldText(on, 2) == "" {
+        printError("listening on http://\{at.host}:\{fieldText(on, 1)}")
+    }
+    while true {
+        let c = await ask(field("accept"), [])
+        if fieldText(c, 0) == "ok" {
+            let t = fork connection(fieldText(c, 1))
+            drop t
+        }
+    }
+    return 0
+}
+
+/// `serve` where the command line says: `--port N`, 8080 without it, and
+/// `--host ADDRESS`, `127.0.0.1` without it. A program with a `handle` and no
+/// `main` starts here.
+export fn serveArgs(handler: consume fn(Request) -> Response) -> Int64 {
+    let a = cli()
+    let port = Int64.parse(opt(a, "--port") ?? "8080") ?? -1
+    if port < 0 || port > 65535 {
+        printError("error: --port takes a number from 0 to 65535")
+        return 2
+    }
+    return await serve(handler, Listen { host: opt(a, "--host") ?? "127.0.0.1", port: port })
+}
+
+/// One connection, closed whatever ends its request.
+fn connection(c: consume String) {
+    requests = requests + 1
+    let id = requests
+    let t = fork converse(c.copy(), id)
+    await settled(t)
+    answerEnd(id)
+    await ask(field("close") + field(c), [])
+}
+
+/// Reads the one request of connection `c` and answers it.
+fn converse(c: consume String, id: Int64) {
+    if let Some(got) = await timeout(requestLimit(), fork readRequest(c.copy())) {
+        match consume got {
+            Ok(whole) => {
+                if let Some(req) = consume whole {
+                    await respond(c, id, req)
+                }
+            },
+            Err(r) => {
+                printError("\{r.method} \{r.path} -> \{r.status}")
+                await send(c, responseBytes(Response.text(r.status, "text/plain", r.why), "GET"))
+            },
+        }
+    }
+}
+
+/// Reads one request off connection `c`: its head, then the bytes of body the
+/// head announces. `None` is a client that sent nothing; one that stops before
+/// the end sent no request, which is refused.
+fn readRequest(c: consume String) -> Result<Option<Request>, Refused> {
+    let mut b: Array<UInt8> = []
+    let mut from = 0
+    while true {
+        if let Some(end) = headEnd(b, from) {
+            if end > headLimit() {
+                return Err(malformed())
+            }
+            return match stringFromBytes(part(b, 0, end)) {
+                Ok(text) => await readBody(c, text, b, end + 4),
+                Err(_) => Err(malformed()),
+            }
+        }
+        if b.length > headLimit() {
+            return Err(malformed())
+        }
+        from = if b.length > 3 { b.length - 3 } else { 0 }
+        let more = await receive(c)
+        if more.length == 0 {
+            return if b.length == 0 { Ok(None) } else { Err(malformed()) }
+        }
+        b.append(more)
+    }
+    return Ok(None)
+}
+
+/// The request whose head is `text` and whose body starts at byte `at` of `b`.
+fn readBody(c: String, text: String, b: Array<UInt8>, at: Int64) -> Result<Option<Request>, Refused> {
+    return match parseHead(text) {
+        Ok(head) => await readRest(c, head, b, at),
+        Err(r) => Err(r),
+    }
+}
+
+/// The request of `head`, whose body starts at byte `at` of `b`.
+fn readRest(c: String, head: consume RequestHead, b: Array<UInt8>, at: Int64) -> Result<Option<Request>, Refused> {
+    let have = if b.length - at < head.length { b.length } else { at + head.length }
+    let mut body = part(b, at, have)
+    while body.length < head.length {
+        let more = await receive(c)
+        if more.length == 0 {
+            return Err(malformed())
+        }
+        body.append(more)
+    }
+    if body.length > head.length {
+        body = part(body, 0, head.length)
+    }
+    return Ok(Some(Request { method: consume head.method, path: consume head.path, headers: consume head.headers, body: body }))
+}
+
+/// Calls the handler for request `id`, in a task of its own. The wait makes the
+/// call a step of its own too: a trap ends the whole step it comes in, and the
+/// task that starts this one answers for it.
+fn answer(req: consume Request, id: Int64) -> Response {
+    await sleep(0)
+    answerBegin(id)
+    let run = server.run.copy()
+    return await call(run, req)
+}
+
+fn call(run: fn(Request) -> Response, req: Request) -> Response {
+    return await run(req)
+}
+
+/// Answers `req` on connection `c`, and says so in a line on standard error.
+fn respond(c: String, id: Int64, req: consume Request) {
+    let method = req.method.copy()
+    let line = "\{req.method} \{req.path} ->"
+    if server.local {
+        if let Some(why) = foreign(req.headers) {
+            printError("\{line} 403 (\{why})")
+            await send(c, responseBytes(Response.text(403, "text/plain", "cross-origin request refused"), method))
+            return
+        }
+    }
+    if server.front {
+        let f = await ask(field("front") + field(c) + field(method) + field(req.path), [])
+        if fieldText(f, 0) == "taken" {
+            return
+        }
+        if fieldText(f, 0) == "ok" {
+            let r = Response.bytes(Int64.parse(fieldText(f, 1)) ?? 500, fieldText(f, 2), fieldBytes(f, 3))
+            printError("\{line} \{r.status} (static)")
+            await send(c, responseBytes(tailed(r, server.tail), method))
+            return
+        }
+    }
+    let t = fork answer(req, id)
+    if let Some(r) = await settled(t) {
+        if answerStreams(id) {
+            printError("\{line} \{r.status} (stream)")
+            if r.status == 101 {
+                await converseFrames(c, id, r)
+            } else {
+                await stream(c, id, r)
+            }
+            return
+        }
+        printError("\{line} \{r.status}")
+        await send(c, responseBytes(tailed(r, server.tail), method))
+        return
+    }
+    printError("\{line} 500")
+    await send(c, responseBytes(Response.text(500, "text/plain", "internal error"), method))
+}
+
+/// Whether the content type `kind` is HTML's, with or without a charset.
+fn isHtml(kind: String) -> Bool {
+    return kind.startsWith("text/html")
+}
+
+/// `r` with `tail` after its body where it is an HTML page. It loses its
+/// validators then: they name the page without the tail.
+fn tailed(r: consume Response, tail: String) -> Response {
+    if tail == "" || !isHtml(r.contentType) {
+        return r
+    }
+    let mut out = r
+    out.body.append(bytes(tail))
+    out.headers = out.headers.filter(h -> !validates(h.name))
+    return out
+}
+
+/// Whether the header `name` names a version of its response.
+fn validates(name: String) -> Bool {
+    let n = name.toAsciiLower()
+    return n == "etag" || n == "last-modified"
+}
+
+/// Writes the head `r` and each frame of request `id`'s stream. One with no
+/// frame answers 204, which tells an `EventSource` not to connect again (HTML
+/// standard, section 9.2.5).
+fn stream(c: String, id: Int64, r: Response) {
+    if let Some(first) = answerNext(id) {
+        let mut b = streamBytes(r)
+        b.append(bytes(first))
+        while await send(c, b) {
+            if let Some(next) = answerNext(id) {
+                b = bytes(next)
+            } else {
+                return
+            }
+        }
+    } else {
+        await send(c, responseBytes(Response.bytes(204, "", []), "GET"))
+    }
+}
+
+/// Writes the handshake `r`, then each frame of request `id`'s stream as a
+/// WebSocket message. The body of `r` holds the code that closes the socket at
+/// the stream's end and the most bytes a frame may take, 0 for any. Nothing
+/// receives a client's messages; its pings are answered, and its close.
+fn converseFrames(c: String, id: Int64, r: Response) {
+    let limits = String.fromBytesOr(r.body, "").split(" ")
+    let mut code = Int64.parse(limits[0]) ?? 1000
+    let most = if limits.length > 1 { Int64.parse(limits[1]) ?? 0 } else { 0 }
+    if !await send(c, streamBytes(r)) {
+        return
+    }
+    let mut inbox: Array<UInt8> = []
+    let mut open = true
+    while open {
+        if let Some(message) = answerNext(id) {
+            if !await send(c, messageFrames(message, most)) {
+                return
+            }
+            inbox.append(fieldBytes(await ask(field("poll") + field(c), []), 1))
+            let mut reading = true
+            while reading {
+                match inbound(inbox) {
+                    Ok(whole) => {
+                        if let Some(f) = whole {
+                            inbox = part(inbox, f.end, inbox.length)
+                            if f.opcode == 8 {
+                                reading = false
+                                open = false
+                            } else if f.opcode == 9 {
+                                await send(c, pongFrame(f.payload))
+                            }
+                        } else {
+                            reading = false
+                        }
+                    },
+                    Err(refused) => {
+                        code = refused
+                        reading = false
+                        open = false
+                    },
+                }
+            }
+        } else {
+            open = false
+        }
+    }
+    await send(c, closeFrame(code))
+}

@@ -80,6 +80,9 @@ pub struct NameInfo {
     /// argument's node, the key of the plan's `arg_drops` row. The release is
     /// the `St::Drop` the binding after the call queues.
     pub arg_drop: Option<NodeId>,
+    /// What the value was read out of, where the binding is a read of a place
+    /// or of a name.
+    pub read_from: ReadFrom,
     /// The holes the plan's release walk skips for this binding, spelled
     /// `.f.g`. A `Drop` of the name walks around exactly these; a placed row
     /// may carry its own.
@@ -214,6 +217,18 @@ pub enum NotOwned {
     /// Somebody else owns the storage; the words are
     /// `movecheck::Borrow::what`'s.
     Borrow(String),
+}
+
+/// What a name's value was read out of ([`NameInfo::read_from`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ReadFrom {
+    /// No binding says: a parameter, a binder, or a value a call or a join
+    /// handed over.
+    #[default]
+    Unstated,
+    /// Module state.
+    Module,
+    Name(Name),
 }
 
 /// A borrow the surface named, rather than one the kernel reads out of a
@@ -1398,6 +1413,11 @@ pub struct Body {
     /// body calls that states one, by its id: `vyrn_lower::vcgen` assumes
     /// them over a call's arguments and result.
     pub called: Vec<(crate::ast::FnId, Vec<check::Bounded>)>,
+    /// The result clause of each declared function the body calls, by its id
+    /// and the call's type arguments, but one whose bound they do not meet:
+    /// `vyrn_lower::vcgen` assumes its comparisons and products after the
+    /// call. Empty where nothing asks `vcgen` for a proof of the body.
+    pub ensured: Vec<Ensured>,
     /// The implications of the result's `where` clause, `P ==> Q` of opaque
     /// atoms, and the function each atom's call names, with its type
     /// parameters' names: `vyrn_lower::vcgen` proves them where a body has a
@@ -1471,6 +1491,15 @@ pub struct Body {
     /// like [`Body::ends`], which does not hold it: its copy also deletes the
     /// keyword.
     pub consumed: std::collections::HashMap<(NodeId, Name), Spelled>,
+}
+
+/// The result clause of a declared function at the type arguments of a call
+/// ([`Body::ensured`]).
+#[derive(Debug, Clone)]
+pub struct Ensured {
+    pub id: crate::ast::FnId,
+    pub solved: Vec<(String, crate::ast::Bound)>,
+    pub clause: check::Ensures,
 }
 
 /// The shape of a candidate construct, which `vyrn_lower::core::last_owner` asks.

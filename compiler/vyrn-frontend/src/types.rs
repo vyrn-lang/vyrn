@@ -227,7 +227,8 @@ impl Impls {
 
     /// The type a `ty` is read as where the member `name` is called on it, of `via` where
     /// a bound names the protocol: `ty` if an impl of its own has the member, or else its
-    /// base, which is what a bound accepts a refinement or an alias by.
+    /// base, which is what a bound accepts a refinement or an alias by, or else the one
+    /// union that lists the record `ty` and has the member ([`one_union`]).
     /// [`Impls::answering`] picks among the impls of that type.
     pub fn read_as<'t>(
         &self,
@@ -236,17 +237,19 @@ impl Impls {
         name: &str,
         via: Option<&str>,
     ) -> Option<Cow<'t, Type>> {
-        let answers = |t: &Type| {
-            type_key(t).is_some_and(|k| {
-                self.of_key(&k).any(|i| {
-                    via.is_none_or(|p| i.protocol == p) && i.methods.iter().any(|m| m.name == name)
-                })
-            })
+        let has = |i: &&ImplBlock| {
+            via.is_none_or(|p| i.protocol == p) && i.methods.iter().any(|m| m.name == name)
         };
+        let answers = |t: &Type| type_key(t).is_some_and(|k| self.of_key(&k).any(|i| has(&i)));
         if answers(ty) {
             return Some(Cow::Borrowed(ty));
         }
-        Some(resolved(ty, decls)).filter(|base| answers(base))
+        let base = resolved(ty, decls);
+        if answers(&base) {
+            return Some(base);
+        }
+        let unions = self.blocks.iter().filter(has).map(|i| &i.ty);
+        one_union(ty, unions, decls).map(Cow::Owned)
     }
 
     /// Returns the flattened name of `method` in `impl protocol for ty`, or
@@ -286,6 +289,26 @@ impl Impls {
                 Some((i, f, substitute(&f.ret, &solved)))
             })
         })
+    }
+
+    /// The impl of `protocol` whose `method` takes `recv` alone, that member,
+    /// and its result, as [`Impls::taking`] answers them for two operands.
+    pub fn unary<'s>(
+        &'s self,
+        protocol: &'s str,
+        method: &str,
+        recv: &Type,
+        decls: &dyn Decls,
+    ) -> Option<(&'s ImplBlock, &'s Function, Type)> {
+        if !self.any_of(protocol) {
+            return None;
+        }
+        let of = |recv: &Type| {
+            let i = self.get(protocol, &type_key(recv)?)?;
+            let f = i.methods.iter().find(|m| m.name == method)?;
+            Some((i, f, under_head(i, recv, &f.ret)))
+        };
+        of(recv).or_else(|| of(&resolved(recv, decls)))
     }
 
     /// The one impl whose member `name` a call on `recv` runs, of `protocol`
@@ -834,7 +857,7 @@ pub fn schema_struct_lit(decl: &TypeDecl) -> Expr {
         id: Id::NEW,
         name: "Schema".to_string(),
         fields: vec![
-            ("name".to_string(), Expr::str(decl.name.clone())),
+            ("name".to_string(), Expr::str(decl.written())),
             (
                 "base".to_string(),
                 Expr::str(base_spelling(&decl.base).to_string()),
@@ -870,7 +893,13 @@ pub fn json_schema_string(decl: &TypeDecl, types: &dyn Decls) -> String {
         let defs: Vec<String> = cx
             .defs
             .iter()
-            .map(|(n, s)| format!("\"{}\":{}", json_escape(n), s.as_deref().unwrap_or("{}")))
+            .map(|d| {
+                format!(
+                    "\"{}\":{}",
+                    json_escape(&d.key),
+                    d.body.as_deref().unwrap_or("{}")
+                )
+            })
             .collect();
         format!(
             "{},\"$defs\":{{{}}}}}",
@@ -893,7 +922,50 @@ struct SchemaCx<'a> {
     /// Every non-root named type in first-encounter order, with its schema.
     /// `None` means it is being rendered, so a cycle takes the `$ref` and
     /// terminates.
-    defs: Vec<(String, Option<String>)>,
+    defs: Vec<Def>,
+}
+
+/// One entry of [`SchemaCx::defs`].
+struct Def {
+    /// The type as the program links it.
+    linked: String,
+    /// The key the document gives it: the name its module wrote, numbered
+    /// where another type of the document has that name.
+    key: String,
+    body: Option<String>,
+}
+
+impl SchemaCx<'_> {
+    /// The `$ref` to the type `linked`, whose schema `render` writes the first
+    /// time the document names it.
+    fn def(
+        &mut self,
+        linked: &str,
+        name: &str,
+        render: impl FnOnce(&mut Self) -> String,
+    ) -> String {
+        let at = match self.defs.iter().position(|d| d.linked == linked) {
+            Some(at) => at,
+            None => {
+                let at = self.defs.len();
+                let taken = |k: &str| self.defs.iter().any(|d| d.key == k);
+                let numbered = (2..).map(|n| format!("{name}_{n}"));
+                let key = std::iter::once(name.to_string()).chain(numbered);
+                let key = key.into_iter().find(|k| !taken(k)).expect("a free name");
+                self.defs.push(Def {
+                    linked: linked.to_string(),
+                    key,
+                    body: None,
+                });
+                self.defs[at].body = Some(render(self));
+                at
+            }
+        };
+        format!(
+            "{{\"$ref\":\"#/$defs/{}\"}}",
+            json_escape(&self.defs[at].key)
+        )
+    }
 }
 
 /// The JSON Schema object for a type. A named type renders as a `$ref` into
@@ -916,15 +988,7 @@ fn type_schema(ty: &Type, cx: &mut SchemaCx) -> String {
                 };
             }
             match types.decl(n) {
-                Some(d) => {
-                    if !cx.defs.iter().any(|(dn, _)| dn == n) {
-                        let i = cx.defs.len();
-                        cx.defs.push((n.to_string(), None));
-                        let body = named_schema(d, cx);
-                        cx.defs[i].1 = Some(body);
-                    }
-                    format!("{{\"$ref\":\"#/$defs/{}\"}}", json_escape(n))
-                }
+                Some(d) => cx.def(n, d.written(), |cx| named_schema(d, cx)),
                 None => "{}".to_string(),
             }
         }
@@ -935,18 +999,18 @@ fn type_schema(ty: &Type, cx: &mut SchemaCx) -> String {
             if spelled == cx.root {
                 return "{\"$ref\":\"#\"}".to_string();
             }
-            let words = spelled.split(|c: char| !c.is_ascii_alphanumeric());
-            let name = words
-                .filter(|w| !w.is_empty())
-                .collect::<Vec<_>>()
-                .join("_");
-            if !cx.defs.iter().any(|(dn, _)| *dn == name) {
-                let i = cx.defs.len();
-                cx.defs.push((name.clone(), None));
-                let body = wire_schema(ty, cx);
-                cx.defs[i].1 = Some(body);
-            }
-            format!("{{\"$ref\":\"#/$defs/{name}\"}}")
+            let mut written = ty.clone();
+            walk_type_mut(&mut written, &mut |t| {
+                if let Type::Named(n) | Type::App(Head::Decl(n), _) = t {
+                    if let Some(d) = cx.types.decl(n) {
+                        *n = d.written().into();
+                    }
+                }
+            });
+            let written = written.to_string();
+            let words = written.split(|c: char| !c.is_ascii_alphanumeric());
+            let words: Vec<&str> = words.filter(|w| !w.is_empty()).collect();
+            cx.def(&spelled, &words.join("_"), |cx| wire_schema(ty, cx))
         }
         _ => wire_schema(ty, cx),
     }
@@ -1008,7 +1072,7 @@ fn wire_schema(ty: &Type, cx: &mut SchemaCx) -> String {
             if variants.iter().all(|v| v.payload.is_empty()) {
                 let names: Vec<String> = variants
                     .iter()
-                    .map(|v| format!("\"{}\"", json_escape(&v.name)))
+                    .map(|v| format!("\"{}\"", json_escape(crate::ast::written_variant(&v.name))))
                     .collect();
                 format!("{{\"enum\":[{}]}}", names.join(","))
             } else {
@@ -1028,7 +1092,7 @@ fn enum_oneof_schema(variants: &[EnumVariant], cx: &mut SchemaCx) -> String {
     let branches: Vec<String> = variants
         .iter()
         .map(|v| {
-            let name = json_escape(&v.name);
+            let name = json_escape(crate::ast::written_variant(&v.name));
             match v.payload.len() {
                 0 => format!("{{\"const\":\"{name}\"}}"),
                 1 => {
@@ -1060,7 +1124,7 @@ fn enum_oneof_schema(variants: &[EnumVariant], cx: &mut SchemaCx) -> String {
 /// record with no field a `const` of it.
 fn cases_schema(ms: &[Type], flat: bool, cx: &mut SchemaCx) -> String {
     let types = cx.types;
-    let name = |m: &Type| json_escape(decl_name(m).unwrap_or_default());
+    let name = |m: &Type| json_escape(written_name(m, types).unwrap_or_default());
     let unit = |m: &Type| record_fields(m, types).is_none_or(|fs| fs.is_empty());
     if ms.iter().all(unit) {
         let names: Vec<String> = ms.iter().map(|m| format!("\"{}\"", name(m))).collect();
@@ -2101,6 +2165,7 @@ pub fn union_of<'a>(ty: &'a Type, types: &'a dyn Decls) -> Option<&'a [Type]> {
             d if !d.members.is_empty() => Some(&d.members),
             TypeDecl {
                 proved: false,
+                written: None,
                 base: Type::Union(ms),
                 predicate: None,
                 ..
@@ -2127,6 +2192,12 @@ pub fn decl_name(ty: &Type) -> Option<&str> {
         Type::Named(n) | Type::App(Head::Decl(n), _) => Some(n),
         _ => None,
     }
+}
+
+/// The name [`decl_name`]'s declaration has in its own module.
+pub fn written_name<'a>(ty: &'a Type, types: &'a dyn Decls) -> Option<&'a str> {
+    let n = decl_name(ty)?;
+    Some(types.decl(n).map_or(n, TypeDecl::written))
 }
 
 /// The base of the declaration `ty` names, under its type arguments, where
@@ -2218,6 +2289,46 @@ pub fn sum_of_cases(ms: &[Type], types: &dyn Decls) -> Type {
         payload: (case_fields(m, types).into_iter()).map(|f| f.ty).collect(),
     };
     Type::Enum(ms.iter().map(variant).collect())
+}
+
+/// The one type among `unions` that lists the record `recv`, at the arguments
+/// that make it the member. `None` where two do.
+pub fn one_union<'t>(
+    recv: &Type,
+    unions: impl Iterator<Item = &'t Type>,
+    decls: &dyn Decls,
+) -> Option<Type> {
+    let name = decl_name(recv)?;
+    let mut found = None;
+    for u in unions.filter(|u| is_union(u, decls)) {
+        // An impl of a constructor, `Mappable for Option<_>`, is of every
+        // instance, so the parameters stand for its arguments.
+        let whole = decl_name(u).and_then(|n| decls.decl(n)).map(|d| {
+            let args: Vec<Arg> = d
+                .type_params
+                .iter()
+                .filter_map(|p| p.bound().arg())
+                .collect();
+            match args.is_empty() {
+                true => Type::Named(d.name.as_str().into()),
+                false => Type::App(Head::Decl(d.name.as_str().into()), args),
+            }
+        });
+        let u = whole.as_ref().unwrap_or(u);
+        let Some(member) = case_named(u, name, decls) else {
+            continue;
+        };
+        let mut subst = HashMap::new();
+        solve_param(&member, recv, &mut subst);
+        let u = substitute(u, &subst);
+        if case_named(&u, name, decls).as_ref() != Some(recv) || mentions_param(&u) {
+            continue;
+        }
+        if found.replace(u.clone()).is_some_and(|f| f != u) {
+            return None;
+        }
+    }
+    found
 }
 
 /// The member of the union `ty` that the declaration `name` is.

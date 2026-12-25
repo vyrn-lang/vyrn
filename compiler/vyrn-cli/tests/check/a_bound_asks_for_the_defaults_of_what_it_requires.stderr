@@ -1,0 +1,1 @@
+a_bound_asks_for_the_defaults_of_what_it_requires.vyrn:13:13: `doubled` requires `T: AddAssign`, but Gauge does not satisfy `AddAssign`

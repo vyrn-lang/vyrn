@@ -1,0 +1,15 @@
+// `T: AddAssign` grants `a + a`, a `T`, so a type whose `Add` takes another
+// operand does not meet it, though it has an `AddAssign` by itself.
+type Gauge = { x: Float64 }
+impl Add for Gauge {
+    type Other = Float64
+    fn add(self, o: Float64) -> Gauge { return Gauge { x: self.x + o } }
+}
+impl AddAssign for Gauge {
+    fn addAssign(modify self, o: Gauge) { self.x = self.x + o.x }
+}
+fn doubled<T: AddAssign>(a: T) -> T { return a + a }
+fn main() -> Int64 {
+    let g = doubled(Gauge { x: 1.0 })
+    return 0
+}
