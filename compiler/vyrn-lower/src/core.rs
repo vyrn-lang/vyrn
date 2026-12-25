@@ -7316,7 +7316,10 @@ impl<'a> Builder<'a> {
         line: usize,
         out: &mut Vec<St>,
     ) -> Result<Val, Gap> {
-        let rhs = self.call(name, &[], line, Some(ty.clone()), None, out)?;
+        let rhs = match vyrn_frontend::types::is_union(&ty, self.proto.types()) {
+            true => case_value(name, Vec::new(), &ty),
+            false => self.call(name, &[], line, Some(ty.clone()), None, out)?,
+        };
         let t = self.name("@nullary", ty, false, line);
         self.body.names[t.index()].borrow = false;
         self.body.names[t.index()].not_owned = Some(NotOwned::Static);
