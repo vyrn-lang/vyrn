@@ -1,0 +1,2 @@
+an_annotation_on_a_private_function_is_unread.vyrn:3:1: no generator reads `@Mark`: a reflection lists a module's exports, and `f` is private
+an_annotation_on_a_private_function_is_unread.vyrn:4:6: no generator reads `@Mark`: a reflection lists a module's exports, and `f` is private

@@ -1,4 +1,5 @@
 <script>
+import { askDelete, cancelDelete, confirmDelete, cycleRate } from "../../client/store"
 props {
     id: Int64,
     title: String,
@@ -23,7 +24,7 @@ props {
     </div>
     <div class="row">
         <button class="rate" @click="cycleRate(id)"><span v-if="rating > 0">★ {{ rating }}</span><span v-else>{{ unratedLabel }}</span></button>
-        <span v-if="confirming"><button class="danger" @click="confirmDelete(id)">{{ confirmLabel }}</button><button @click="cancelDelete(id)">{{ cancelLabel }}</button></span>
+        <span v-if="confirming"><button class="danger" @click="confirmDelete(id)">{{ confirmLabel }}</button><button @click="cancelDelete()">{{ cancelLabel }}</button></span>
         <button v-else @click="askDelete(id)">{{ delLabel }}</button>
     </div>
 </li>

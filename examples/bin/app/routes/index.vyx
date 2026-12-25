@@ -15,13 +15,13 @@
 import { recent } from "../../server/api/pastes"
 import { Paste } from "../../shared/wire/paste"
 import { format, fromMillis } from "std/time"
-import { Head, Lazy, noHead, withModule, query, lazy } from "std/ui"
+import { Head, Lazy, moduleScript, query, lazy } from "std/ui"
 import { i18n } from "std/i18n"
 import * as t from i18n("../../strings")
 
 /// The /app.js include that boots the browser create-island.
 export fn head() -> Head {
-    return withModule(noHead(), "/app.js")
+    return Head { title: None, root: [], nodes: [moduleScript("/app.js")] }
 }
 
 /// The recent pastes, filled in after the shell paints. The `Lazy` return TYPE

@@ -1,24 +1,21 @@
 <script>
 import { Head } from "std/ui"
 import { pageHeadOf } from "../../nav"
-import { Chapter, areaGroups, groupChapters, chapterHref, chapterCount, blockCount } from "../../guide"
+import { staticHref } from "std/static"
+import { areaChapters, blockCount } from "../../guide"
 import { inlineCode } from "../../code"
-import { TreeGroup, areaTree } from "../../docshell"
+import { GroupPage, TreeGroup, areaTree, groupPages } from "../../docshell"
 
 export fn head() -> Head {
     return pageHeadOf("/guide")
 }
 
-fn groups() -> Array<String> {
-    return areaGroups("guide")
-}
-
-fn of(g: String) -> Array<Chapter> {
-    return groupChapters("guide", g)
-}
-
 fn tree() -> Array<TreeGroup> {
-    return areaTree("guide", "index")
+    return areaTree("/guide", "/guide")
+}
+
+fn pagesOf(group: String) -> Array<GroupPage> {
+    return groupPages("/guide", group)
 }
 </script>
 
@@ -36,16 +33,16 @@ fn tree() -> Array<TreeGroup> {
 
     <section class="hero">
         <h1 class="display">Guide</h1>
-        <p class="lede">{{ chapterCount("guide") }} chapters, from the first program to a command-line tool, for a developer who knows one other language. Each chapter builds on the ones before it. The web stack and the toolchain have their own sections: <a href="/web.html">Web</a> and <a href="/tooling.html">Tooling</a>.</p>
+        <p class="lede">{{ areaChapters("/guide").length }} chapters, from the first program to a command-line tool, for a developer who knows one other language. Each chapter builds on the ones before it. The web stack and the toolchain have their own sections: <a href="/web.html">Web</a> and <a href="/tooling.html">Tooling</a>.</p>
     </section>
 
     <section class="band" id="chapters">
-        <div class="chapgroup" v-for="g in groups()" :key="g">
-            <p class="eyebrow">{{ g }}</p>
+        <div class="chapgroup" v-for="g in tree()" :key="g.name">
+            <p class="eyebrow">{{ g.name }}</p>
             <ul class="modgrid chapters">
-                <li v-for="c in of(g)" :key="c.slug">
-                    <a :href="chapterHref(c.slug)">{{ c.title }}</a>
-                    <span class="d" v-html="inlineCode(c.lede)"></span>
+                <li v-for="p in pagesOf(g.name)" :key="p.path">
+                    <a :href="staticHref(p.path)">{{ p.label }}</a>
+                    <span class="d" v-html="inlineCode(p.description)"></span>
                 </li>
             </ul>
         </div>

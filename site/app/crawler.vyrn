@@ -1,0 +1,158 @@
+import { Head, PageAt } from "std/ui"
+import { Html, Attr, el } from "std/html"
+import { emit as jsonText, Json, JsonField } from "std/json"
+import { staticName } from "std/static"
+import { siteOrigin } from "./repo"
+import { metaOf } from "./meta"
+import { Card, cardImage, cardTags, imageUrl, plateOf } from "./card"
+import { chapterAt, chapterBlurb } from "./guide"
+import { redirectNodes, redirectTarget } from "./redirects"
+
+/// What the page `at` says of itself to a crawler: its canonical address, the tags of
+/// its card and its linked data. A moved page carries the tags of its target, because a
+/// crawler reads the address it was given.
+export fn cardNodes(at: PageAt) -> Array<Html> {
+    let to = redirectTarget(at.path)
+    if to != "" {
+        let mut moved = redirectNodes(at.path)
+        for tag in cardTags(statedCard(to)) {
+            moved.push(tag.copy())
+        }
+        return moved
+    }
+    let card = cardOf(at.path, at.head.title ?? "", metaContent(at.head, "description"))
+    let mut out: Array<Html> = [el("link", [A("rel", "canonical"), A("href", card.url.copy())], [])]
+    for tag in cardTags(card) {
+        out.push(tag.copy())
+    }
+    if let Some(record) = linkedData(at.path, card) {
+        // A `<` could close the script element early.
+        let body = jsonText(record).replace("<", "\\u003C")
+        out.push(el("script", [A("type", "application/ld+json")], [Raw(TrustedMarkup(body))]))
+    }
+    return out
+}
+
+/// The one record a page's tags, its linked data and its picture are written from.
+export fn cardOf(path: String, title: String, blurb: String) -> Card {
+    let kind = if isIndex(path) { "website" } else { "article" }
+    return Card {
+        image: cardImage(path),
+        kind: kind,
+        section: articleSection(path, kind),
+        title: withoutSiteName(title),
+        blurb: blurb.copy(),
+        url: absoluteUrl(path),
+        plate: plateOf(path),
+    }
+}
+
+/// The card of the page at `path` from the data the page states its title from.
+fn statedCard(path: String) -> Card {
+    if let Some(row) = metaOf(path) {
+        return cardOf(path, row.title, row.description)
+    }
+    if let Some(p) = chapterAt(path) {
+        return cardOf(path, p.header.title, chapterBlurb(p))
+    }
+    return cardOf(path, "", "")
+}
+
+/// The content of the `<meta name=..>` named `name` in `head`, `""` without one.
+fn metaContent(head: Head, name: String) -> String {
+    for node in head.nodes {
+        if let El(tag, attrs, kids) = node {
+            if tag == "meta" && attrOf(attrs, "name") == name {
+                return attrOf(attrs, "content")
+            }
+        }
+    }
+    return ""
+}
+
+fn attrOf(attrs: Array<Attr>, name: String) -> String {
+    for a in attrs {
+        if let A(n, v) = a {
+            if n == name {
+                return v.copy()
+            }
+        }
+    }
+    return ""
+}
+
+fn field(key: String, value: String) -> JsonField {
+    return JsonField { key: key.copy(), value: JStr(value.copy()) }
+}
+
+/// The schema.org record of a page: the language itself on the home page, an article
+/// on a leaf page, none on the other index pages.
+fn linkedData(path: String, card: Card) -> Option<Json> {
+    if path == "/" {
+        return Some(JObj([
+            field("@context", "https://schema.org"),
+            field("@type", "SoftwareApplication"),
+            field("name", card.title),
+            field("description", card.blurb),
+            field("url", card.url),
+            field("image", imageUrl(card)),
+            field("applicationCategory", "DeveloperApplication"),
+        ]))
+    }
+    if card.kind != "article" {
+        return None
+    }
+    return Some(JObj([
+        field("@context", "https://schema.org"),
+        field("@type", "TechArticle"),
+        field("headline", card.title),
+        field("description", card.blurb),
+        field("url", card.url),
+        field("image", imageUrl(card)),
+        field("inLanguage", "en"),
+    ]))
+}
+
+export fn isIndex(path: String) -> Bool {
+    return sectionPath(path) == path
+}
+
+export fn sectionPath(path: String) -> String {
+    let rest = path.substring(1, path.byteLength)
+    return match rest.indexOf("/") {
+        Some(at) => path.substring(0, at + 1),
+        None => path.copy(),
+    }
+}
+
+export fn articleSection(path: String, kind: String) -> String {
+    if kind != "article" {
+        return ""
+    }
+    return match metaOf(sectionPath(path)) {
+        Some(row) => withoutSiteName(row.title),
+        None => "",
+    }
+}
+
+export fn absoluteUrl(path: String) -> String {
+    if path == "/" {
+        return siteOrigin()
+    }
+    return siteOrigin() + staticName(path)
+}
+
+export fn withoutSiteName(title: String) -> String {
+    let mark = " \u{2014} "
+    let at = match title.lastIndexOf(mark) {
+        Some(i) => i,
+        None => 0 - 1,
+    }
+    if at < 0 {
+        return title.copy()
+    }
+    if !title.substring(at + mark.byteLength, title.byteLength).contains("Vyrn") {
+        return title.copy()
+    }
+    return title.substring(0, at)
+}

@@ -1,0 +1,36 @@
+<script>
+import * as base from components("std/components")
+import { components } from "std/vyx"
+import { vyxCss } from theme("./ui.json")
+import { theme } from "std/theme"
+
+props { href: String = "" }
+</script>
+<template>
+<base.MenuItem class="item" :href="href"><slot/></base.MenuItem>
+</template>
+<style>
+.item {
+    display: flex;
+    align-items: center;
+    gap: var(--ui-gap);
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 2rem;
+    padding: 0 0.625rem;
+    border: 0;
+    border-radius: calc(var(--ui-radius) / 2);
+    background: transparent;
+    color: var(--ui-text);
+    font: inherit;
+    font-size: 0.875rem;
+    text-align: start;
+    text-decoration: none;
+    cursor: pointer;
+}
+.item:focus { background: var(--ui-tint); outline: 2px solid transparent; }
+.item:focus-visible { outline: 2px solid var(--ui-text); outline-offset: -2px; }
+@media (hover: hover) {
+    .item:hover { background: var(--ui-tint); }
+}
+</style>

@@ -20,7 +20,7 @@ fn claudeHref() -> String {
 }
 
 fn tree() -> Array<TreeGroup> {
-    return areaTree("tooling", "editors")
+    return areaTree("/tooling", "/tooling/editors")
 }
 
 fn pager() -> Pager {

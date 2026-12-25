@@ -1,4 +1,5 @@
 <script>
+import { setFilter } from "../../client/store"
 props { name: String, label: String, count: Int64, cls: String }
 </script>
 

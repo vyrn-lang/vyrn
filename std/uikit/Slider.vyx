@@ -1,0 +1,27 @@
+<script>
+import { invalid, noted } from "std/uikit"
+import { vyxCss } from theme("./ui.json")
+import { theme } from "std/theme"
+
+props {
+    label: String,
+    name: String,
+    hint: String = "",
+    error: String = "",
+    min: Int64 = 0,
+    max: Int64 = 100,
+    step: Int64 = 1,
+    value: Int64 = 0,
+    disabled: Bool = false,
+}
+</script>
+<template>
+<Field :label="label" :name="name" :hint="hint" :error="error">
+<input class="slider" type="range" :min="min" :max="max" :step="step" :value="value" :id="name" :name="name" :disabled="disabled" :aria-invalid="invalid(error)" :aria-describedby="noted(name, hint, error)"/>
+</Field>
+</template>
+<style>
+.slider { width: 100%; min-height: 1.5rem; margin: 0; accent-color: var(--ui-tick); }
+.slider:focus-visible { outline: 2px solid var(--ui-text); outline-offset: 2px; }
+.slider:disabled { opacity: 0.5; cursor: not-allowed; }
+</style>

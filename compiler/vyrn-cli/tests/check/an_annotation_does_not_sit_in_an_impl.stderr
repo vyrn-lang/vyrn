@@ -1,0 +1,2 @@
+an_annotation_does_not_sit_in_an_impl.vyrn:6:5: an annotation sits on a `type` declaration, a field, a variant, a function or a parameter of one
+an_annotation_does_not_sit_in_an_impl.vyrn:7:10: expected identifier, found `self`

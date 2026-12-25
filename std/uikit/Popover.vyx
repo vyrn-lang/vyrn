@@ -1,0 +1,26 @@
+<script>
+import { vyxCss } from theme("./ui.json")
+import { theme } from "std/theme"
+
+props {
+    id: String,
+    label: String,
+}
+</script>
+<template>
+<div><Button variant="outline" color="neutral" :popover="id">{{ label }}</Button><div class="popover" popover="auto" role="dialog" :id="id" :aria-label="label"><slot/></div></div>
+</template>
+<style>
+.popover {
+    inset: auto;
+    margin: 0.25rem 0;
+    max-width: min(20rem, 100vw);
+    position-area: block-end span-inline-end;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+    padding: 0.75rem 1rem;
+    border: 1px solid var(--ui-line);
+    border-radius: var(--ui-radius);
+    background: var(--ui-page);
+    color: var(--ui-text);
+}
+</style>

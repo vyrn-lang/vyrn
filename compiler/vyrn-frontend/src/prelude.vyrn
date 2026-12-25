@@ -101,7 +101,10 @@ type FnInfo = {
     mutates: Bool,
     // Where the procedure was declared: a generated stub knows which
     // declaration it stands for, and can say so.
-    origin: Origin
+    origin: Origin,
+    // The annotations on the function and its parameters, in source order: a
+    // record only generation reads. `member` names the parameter, or is `""`.
+    annotations: Array<AnnotationInfo>
 }
 
 type TypeInfo = {
@@ -172,7 +175,8 @@ type ContractInfo = {
 // `map`, `named`, `param`, `other`. `name` is a `named` node's declaration,
 // which `ModuleInterface.types` holds, or a `param` node's type parameter.
 // `members` are a record's fields (`args` = its type) or an enum's variants
-// (`args` = the payloads). `predicate` is the `where` written on the node.
+// (`args` = the payloads), with its `///` on the declaration node 0 is; a
+// `TypeArg` holds no doc. `predicate` is the `where` written on the node.
 type TypeNode = {
     kind: String,
     name: String,
@@ -182,7 +186,7 @@ type TypeNode = {
     predicate: String
 }
 
-type TypeMember = { name: String, args: Array<Int64> }
+type TypeMember = { name: String, args: Array<Int64>, doc: Option<String> }
 
 // What a derived-code generator receives: every type its call sites need, as
 // one graph of `TypeNode`s. `roots` holds one node per distinct type at a call

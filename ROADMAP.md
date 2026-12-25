@@ -38,7 +38,7 @@ Open work, one line each, with what blocks it. [docs/decisions.md](docs/decision
 
 ## Standard library and web
 
-- VON as the manifest format, VON imports with `where` checks, and a run-time `fromVon`. The last is blocked by `lex()`, which exists only during generation.
+- VON as the manifest format, and a run-time `fromVon`. The last is blocked by `lex()`, which exists only during generation.
 - `std/cli` subcommands and shell completions. Blocked by variant docs in reflection.
 - `std/term` colour and environment options. Blocked by an environment-variable builtin and a decision on ambient authority.
 - `std/cli` raw mode and a TUI. Blocked by a trap hook, because Vyrn does not unwind.
@@ -46,7 +46,6 @@ Open work, one line each, with what blocks it. [docs/decisions.md](docs/decision
 - GraphQL: select before encoding so `lazy` fields pay off. Designed, not built. Introspection and variables are not designed.
 - `std/openapi` should send read-only procedures as GET. Blocked by a wire design for the query string.
 - Bidirectional WebSocket. Blocked by a per-message handler design.
-- A `Layout` contract, so `vyxParseHead` can go. Blocked by a design.
 - Compiled reactivity (dirty bits instead of render and diff). Blocked by a profile that shows the diff is the cost.
 - Shared components inside `.vyx` pages; `.vyx` pages in the `pages()` router. Blocked by a components-directory convention and a page call convention.
 - Column numbers in `.vyx` diagnostics. Blocked by `VNElem`, which carries no column.

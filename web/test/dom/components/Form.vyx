@@ -1,0 +1,9 @@
+<script>
+props { refused: Bool }
+</script>
+<template>
+<form>
+  <p v-if="refused">refused</p>
+  <input/>
+</form>
+</template>

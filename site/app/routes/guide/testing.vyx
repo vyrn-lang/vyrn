@@ -1,14 +1,15 @@
 <script>
 import { Head } from "std/ui"
 import { pageHead } from "../../nav"
-import { movedTarget } from "../../guide"
+import { redirectTarget } from "../../redirects"
+import { staticHref } from "std/static"
 
 export fn head() -> Head {
     return pageHead("Moved — Vyrn")
 }
 
 fn target() -> String {
-    return movedTarget("/guide/testing") + ".html"
+    return staticHref(redirectTarget("/guide/testing"))
 }
 </script>
 

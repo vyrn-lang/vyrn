@@ -1,0 +1,14 @@
+// A `///` documents a field of a declaration: an anonymous record has nowhere
+// to show one.
+
+type Order = {
+    /// Where it goes.
+    to: {
+        /// The town.
+        town: String,
+    },
+}
+
+fn main() -> Int64 {
+    return 0
+}

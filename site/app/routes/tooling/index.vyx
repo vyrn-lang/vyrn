@@ -1,28 +1,20 @@
 <script>
 import { Head } from "std/ui"
 import { pageHeadOf } from "../../nav"
-import { Chapter, areaGroups, groupChapters, chapterHref } from "../../guide"
+import { staticHref } from "std/static"
 import { inlineCode } from "../../code"
-import { TreeGroup, areaTree } from "../../docshell"
+import { GroupPage, TreeGroup, areaTree, groupPages } from "../../docshell"
 
 export fn head() -> Head {
     return pageHeadOf("/tooling")
 }
 
-fn groups() -> Array<String> {
-    return areaGroups("tooling")
-}
-
-fn of(g: String) -> Array<Chapter> {
-    return groupChapters("tooling", g)
-}
-
-fn holdsEditors(g: String) -> Bool {
-    return g == "Workspace"
-}
-
 fn tree() -> Array<TreeGroup> {
-    return areaTree("tooling", "index")
+    return areaTree("/tooling", "/tooling")
+}
+
+fn pagesOf(group: String) -> Array<GroupPage> {
+    return groupPages("/tooling", group)
 }
 </script>
 
@@ -44,16 +36,12 @@ fn tree() -> Array<TreeGroup> {
     </section>
 
     <section class="band" id="pages">
-        <div class="chapgroup" v-for="g in groups()" :key="g">
-            <p class="eyebrow">{{ g }}</p>
+        <div class="chapgroup" v-for="g in tree()" :key="g.name">
+            <p class="eyebrow">{{ g.name }}</p>
             <ul class="modgrid chapters">
-                <li v-for="c in of(g)" :key="c.slug">
-                    <a :href="chapterHref(c.slug)">{{ c.title }}</a>
-                    <span class="d" v-html="inlineCode(c.lede)"></span>
-                </li>
-                <li v-if="holdsEditors(g)">
-                    <a href="/tooling/editors.html">Editors</a>
-                    <span class="d">One VS Code extension and one language server, both answering from the compiler front end itself.</span>
+                <li v-for="p in pagesOf(g.name)" :key="p.path">
+                    <a :href="staticHref(p.path)">{{ p.label }}</a>
+                    <span class="d" v-html="inlineCode(p.description)"></span>
                 </li>
             </ul>
         </div>

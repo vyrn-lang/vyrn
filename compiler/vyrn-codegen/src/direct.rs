@@ -889,9 +889,6 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
         }
     });
     m.export("_start", start);
-    if vyrn_frontend::loader::named_build() {
-        m.name(start, "_start");
-    }
     // A stack overflow is the engine's trap and unwinds past `trapAt`, so the host calls this
     // after one: the stack row's trap flushes what `print` buffered, as any check's does.
     let overflow = m.func(&[], &[], &[], 0, |b| {
@@ -904,9 +901,6 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
         .ins(&Instruction::Unreachable);
     });
     m.export(crate::wasm::OVERFLOW_EXPORT, overflow);
-    if vyrn_frontend::loader::named_build() {
-        m.name(overflow, crate::wasm::OVERFLOW_EXPORT);
-    }
     // An `export extern fn`, under its own name. An export is also a sweep root. One that waits
     // is exported as a step that starts its task, the root after `main`'s: it takes the host's id
     // for the task before the declared parameters and returns nothing, and its root's end hands
@@ -1029,7 +1023,7 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
                 .ins(&Instruction::End);
         }
         b.ins(&Instruction::Unreachable).ins(&Instruction::End);
-        m.fill(w.resume, b)?;
+        fill_named(&mut m, w.resume, b, "resume task")?;
         // `std/task`'s `wake`, then the exit `main` left once no task runs.
         let (wake, due) = (run_queue("wake")?, run_queue("exitDue")?);
         let params = [ValType::I64, ValType::I32, ValType::I64];
@@ -1070,6 +1064,12 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
     {
         m.export("__vyrn_malloc", cx.rt.malloc);
         m.export("__vyrn_free", cx.rt.free);
+    }
+    if vyrn_frontend::loader::named_build() {
+        for index in roots.iter().filter_map(|r| r.1) {
+            m.name(index, "end task");
+        }
+        m.name_exports();
     }
     // Keep only what the exports reach. Everything above emits eagerly, because nothing knows
     // what a program reaches until its bodies are walked. `Module::sweep_pool` does the same for
@@ -2945,6 +2945,7 @@ fn f_shell(line: usize) -> Function {
         is_intrinsic: false,
         effects: Vec::new(),
         proof: Vec::new(),
+        annotations: Vec::new(),
         rules: None,
     }
 }
@@ -11312,27 +11313,27 @@ fn arr_length(b: &mut Frame, h: u32) {
 /// not. So [`renorm`] is the only place a width is enforced, and signedness picks an opcode
 /// rather than a fixup.
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct Num {
-    bits: u8,
-    signed: bool,
+pub(crate) struct Num {
+    pub bits: u8,
+    pub signed: bool,
 }
 
 impl Num {
     /// `Int` and `Int64` are one type, and it is the default.
-    const PLAIN: Num = Num {
+    pub const PLAIN: Num = Num {
         bits: 64,
         signed: true,
     };
 
     /// The integer type `ty` is, or `None`. Takes a resolved type, so a validated name has
     /// already become its base. `vyrn_frontend::validate::width` owns the answer.
-    fn of(ty: &Type) -> Option<Num> {
+    pub fn of(ty: &Type) -> Option<Num> {
         vyrn_frontend::validate::width(ty).map(|(bits, signed)| Num { bits, signed })
     }
 
     /// Whether the carrier is an `i64`. Everything 32 bits and under rides an `i32`, per
     /// `wasm::abi`.
-    fn wide(self) -> bool {
+    pub fn wide(self) -> bool {
         self.bits == 64
     }
 }

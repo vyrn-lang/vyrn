@@ -3,7 +3,7 @@ export type Opt = { export short: String, export hidden: Bool, export rank: Int6
 
 export type Skip = {}
 
-export type Wide = { xs: Array<Int64> }
+export type Wide = { export run: Option<fn() -> Int64> }
 
 export fn notAType() -> Int64 {
     return 1

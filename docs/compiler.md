@@ -43,7 +43,7 @@ sysroot. A crate is judged on what it costs, not on a rule against crates.
 |---|---|---|
 | `vyrn-frontend` | lexer, parser, AST, loader, checker, the ownership vocabulary, the core's data types (`core`), the editor queries, the formatter, the manifest and lock reader | nothing |
 | `vyrn-lower` | the lowered form, the builder of the named core, the placer, the three judgments, the model of the toy fragment | `vyrn-frontend`, `vyrn-logic` |
-| `vyrn-codegen` | the wasm emitter, layout, the module encoder, the toolchain finder, the WASI host in C for the native route | `vyrn-frontend`, `vyrn-lower`, `wasm-encoder`, `wasmprinter` |
+| `vyrn-codegen` | the wasm emitter, the SPIR-V emitter, layout, the module encoder, the toolchain finder, the WASI host in C for the native route | `vyrn-frontend`, `vyrn-lower`, `wasm-encoder`, `wasmprinter` |
 | `vyrn-cli` | the `vyrn` driver and the in-process WASI host | all of the above, `vyrn-genwasm`, `wasmtime` |
 | `vyrn-genwasm` | runs a `gen fn` as compiled wasm inside a load; without its `host` feature, builds the module a host runs (`run_pure`) | `vyrn-frontend`, `vyrn-codegen`, `wasmtime` (feature `host`) |
 | `vyrn-lsp` | the language server, an adapter over `vyrn-frontend` | `vyrn-frontend`, `vyrn-lower`, `vyrn-genwasm` |
@@ -853,6 +853,37 @@ the emitter lowers each call to one wasm instruction or one host import
 stay emitted in `direct.rs`: under wasmtime one extra call level costs 14%
 on k-nucleotide, and their per-type value steps have no Vyrn home. They move
 when the wasm route inlines runtime leaf calls.
+
+## Kernels as SPIR-V
+
+`vyrn build --target spirv` writes the root file's kernels
+(`vyrn_lower::verdict`) from the same core bodies the wasm emitter reads
+(`vyrn_codegen::spirv`), so both compute the same integers. The module has one
+compute entry point per kernel whose last parameter is an integer, named as
+the function. That parameter is the lane: one dispatch runs the function once
+per lane and stores each result at the lane's index. The host binds
+descriptor set 0:
+
+| Binding | Holds |
+|---|---|
+| 0 | 8 bytes per parameter, then 8 for the number of lanes: a scalar's value, a `read` array's length, or for the last parameter the first lane |
+| 1 | the results, laid out as an `Array` of the result type |
+| 2 and up | each `read` array's elements, in parameter order |
+
+A host proves nothing of what it passes, so a kernel that assumes a fact of its
+arguments has no entry point and runs only as a callee: one with a `where`
+clause on a parameter or on a parameter's type, and a private one whose
+callers all prove a fact its body rests on. The build names each and the
+reason. A `where` clause's own predicate is no entry point either.
+
+A group is 64 lanes, and a lane past the number of lanes stores nothing. A
+callee is one SPIR-V function per set of arrays it reads, because a buffer is
+no value a function takes. The device needs `shaderInt64`,
+`storageBuffer8BitAccess` and `storageBuffer16BitAccess` where a kernel of the
+module uses such an integer. `vyrn-cli/tests/spirv.rs` runs each kernel of
+`tests/spirv/kernels.vyrn` on every Vulkan device of the machine and compares
+each result with `vyrn run`; CI runs it on Mesa's `lavapipe`
+(`scripts/ci/spirv.sh`).
 
 ## Where the module runs
 

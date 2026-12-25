@@ -1,6 +1,7 @@
 <script>
 // The shell widget: distributes the label bundle and book rows to its children.
 import { BookView, TagCount, Labels } from "../../shared/types"
+import { clearFilter, toggleLang } from "../../client/store"
 props {
     labels: Labels,
     books: Array<BookView>,
@@ -18,7 +19,7 @@ props {
 <div class="shelf">
     <div class="bar">
         <span class="count">{{ count }}</span>
-        <button class="lang" @click="toggleLang">{{ langLabel }}</button>
+        <button class="lang" @click="toggleLang()">{{ langLabel }}</button>
     </div>
     <p v-if="issues.byteLength > 0" class="issues">{{ issues }}</p>
     <span v-else class="noissues"></span>
@@ -31,7 +32,7 @@ props {
         <aside class="sidebar">
             <h2>{{ labels.tagsHdr }}</h2>
             <ul class="taglist">
-                <li><button class="tag" @click="clearFilter">{{ labels.filterAll }}</button></li>
+                <li><button class="tag" @click="clearFilter()">{{ labels.filterAll }}</button></li>
                 <TagItem v-for="t in tags" :key="t.name" :name="t.name" :label="t.label" :count="t.count" :cls="t.cls"/>
             </ul>
         </aside>

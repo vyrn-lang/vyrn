@@ -1,0 +1,69 @@
+import { parseVon, Von } from "std/von"
+import { vonFault } from "std/content"
+import { iconsModule } from "std/icons"
+import { branch, lookup } from "./gensrc"
+import { readFile } from "std/fs"
+
+/// `drawing(icon)`: the drawing of each name a field `icon` of the VON document at `path`
+/// states, from the icon collection `collection`. A name the collection lacks fails the
+/// build.
+export gen fn drawings(path: String, collection: String) -> Code {
+    return match parseVon(readFile(path) ?? "") {
+        Ok(doc) => drawingModule(iconNames(doc.value), collection),
+        Err(why) => vonFault(path, why),
+    }
+}
+
+gen fn drawingModule(icons: Array<String>, collection: String) -> Code {
+    let drawn = iconsModule(readFile(collection) ?? "", collection, String.join(icons, " "), "", 0, 0)
+    let mut arms: Array<Code> = []
+    for icon in icons {
+        arms.push(branch("icon", icon, vyrn"toMarkup(iconAttrs(\{name(icon)}(), \"\", \"\", \"\"))"))
+    }
+    let pick = lookup("drawing", "icon", vyrn"Markup", arms, vyrn"TrustedMarkup(\"\")")
+    return drawn + vyrn"""
+
+        import { Markup, toMarkup } from "std/html"
+        import { iconAttrs } from "std/icons"
+
+        /// The drawing of the icon named `icon`.
+        \{pick}
+        """
+}
+
+/// The text of each field named `icon` under `v`, once each.
+fn iconNames(v: Von) -> Array<String> {
+    let mut out: Array<String> = []
+    addIcons(v, out)
+    return out
+}
+
+fn addIcons(v: Von, out: modify Array<String>) {
+    match v {
+        VRecord(name, fields) => {
+            for f in fields {
+                if f.name == "icon" {
+                    if let VStr(icon) = f.value {
+                        if !out.includes(icon) {
+                            out.push(icon.copy())
+                        }
+                    }
+                }
+                addIcons(f.value, out)
+            }
+        },
+        VVariant(name, parts) => addAll(parts, out),
+        VArray(parts) => addAll(parts, out),
+        VMap(entries) => {},
+        VStr(text) => {},
+        VInt(text) => {},
+        VFloat(text) => {},
+        VBool(on) => {},
+    }
+}
+
+fn addAll(parts: Array<Von>, out: modify Array<String>) {
+    for part in parts {
+        addIcons(part, out)
+    }
+}

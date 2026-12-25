@@ -4,3 +4,18 @@
 /// (only `.vyx` files are) and not a top-level example (so the parity harness
 /// never runs it directly).
 export type Item = { export id: Int64, export name: String, export qty: Int64, export tag: String }
+
+/// What the last event asked for.
+let mut asked: String = ""
+
+export fn lastAsked() -> String {
+    return asked.copy()
+}
+
+export fn removeRow(id: Int64) {
+    asked = "remove \{id}"
+}
+
+export fn setQty(item: Item, qty: String) {
+    asked = "\{item.name}: \{qty}"
+}

@@ -351,3 +351,131 @@ fn emit_von_refuses_a_name_or_a_number_it_cannot_spell() {
         assert!(text.contains(wanted), "{name}: unexpected failure:\n{text}");
     }
 }
+
+/// `von(path)` hands the document's own text to the checker, so a wrong field and a
+/// refused value are errors in the `.von` file, as a text that does not lex is.
+#[test]
+fn a_document_loads_as_a_checked_value() {
+    let dir = scratch("loaded");
+    std::fs::write(
+        dir.join("shape.vyrn"),
+        "export type Port = Int64 where value >= 1\n\
+         export type Host = { export name: String }\n\
+         export type Config = { export port: Port, export hosts: Array<Host> }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("app.vyrn"),
+        "import { von } from \"std/content\"\n\
+         import { document } from von(\"./c.von\")\n\
+         import { print } from \"std/io\"\n\
+         fn main() -> Int64 {\n    print(document().hosts[0].name)\n    return document().port\n}\n",
+    )
+    .unwrap();
+    let run = |port: &str| {
+        let text = format!(
+            "import type {{ Config, Host }} from \"./shape\"\n\n\
+             // The one host.\nConfig {{\n    {port},\n    hosts: [Host {{ name: \"a\" }}],\n}}\n"
+        );
+        std::fs::write(dir.join("c.von"), text).unwrap();
+        let out = vyrn()
+            .arg("run")
+            .arg(dir.join("app.vyrn"))
+            .output()
+            .expect("vyrn run");
+        (out.status.code(), combined(&out).replace('\\', "/"))
+    };
+    let (code, text) = run("port: 7");
+    assert_eq!(code, Some(7), "{text}");
+    assert_eq!(text.trim(), "a");
+    for (port, at, why) in [
+        ("port: 0", "c.von:4:1", "0 does not satisfy `Port`"),
+        ("prt: 7", "c.von:4:1", "record `Config` has no field `prt`"),
+        ("port: 07", "c.von:5:11", "`07` has a leading zero"),
+        ("port: \"7", "c.von:6:28", "unterminated string literal"),
+    ] {
+        let (code, text) = run(port);
+        assert_ne!(code, Some(7), "`{port}` built");
+        assert!(text.contains(at) && text.contains(why), "`{port}`:\n{text}");
+    }
+}
+
+/// `content(..)` reads a directory of Markdown files whose headers the checker reads
+/// at their own lines.
+#[test]
+fn a_markdown_page_loads_with_a_typed_header() {
+    let dir = scratch("content");
+    std::fs::create_dir_all(dir.join("pages/a")).unwrap();
+    std::fs::write(
+        dir.join("shape.vyrn"),
+        "export type Order = Int64 where value >= 1\n\
+         export type Header = { export title: String, export order: Order }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("app.vyrn"),
+        "import { content, ContentBlock } from \"std/content\"\n\
+         import { pages } from content(\"./pages\", \"./shape\", \"Header\")\n\
+         import { print } from \"std/io\"\n\
+         fn show(b: ContentBlock) -> String {\n    return match b {\n\
+         Prose(text) => \"text \" + text,\n\
+         Embed(label, target) => \"file \" + label + \" \" + target,\n}\n}\n\
+         fn main() -> Int64 {\n    for p in pages() {\n\
+         print(p.path + \" \" + p.header.title)\n\
+         for s in p.sections {\n\
+         print(\"#\" + s.anchor + \" \" + s.heading)\n\
+         for b in s.blocks {\nprint(show(b))\n}\n}\n}\n    return 0\n}\n",
+    )
+    .unwrap();
+    let run = |page: &str| {
+        std::fs::write(dir.join("pages/a/one.md"), page).unwrap();
+        let out = vyrn()
+            .arg("run")
+            .arg(dir.join("app.vyrn"))
+            .output()
+            .expect("vyrn run");
+        combined(&out).replace("\r\n", "\n").replace('\\', "/")
+    };
+    let good = "---\ntitle: \"One\"\norder: 1\n---\n\nIntro.\n\n## Text and bytes\n\n\
+                ```\n## code\n\nmore\n```\n\n## Next {#n}\n[p](../p.vyrn)\n\n[q](/q.html)\n";
+    assert_eq!(
+        run(good),
+        "/a/one One\n# \ntext Intro.\n#text-and-bytes Text and bytes\n\
+         text ```\n## code\n\nmore\n```\n#n Next\nfile p ../p.vyrn\ntext [q](/q.html)\n"
+    );
+    for (from, to, at, why) in [
+        (
+            "order: 1",
+            "order: 0",
+            "one.md:3:1",
+            "0 does not satisfy `Order`",
+        ),
+        (
+            "order: 1",
+            "ordr: 1",
+            "one.md:3:1",
+            "record `Header` has no field `ordr`",
+        ),
+        (
+            "\"One\"",
+            "\"One",
+            "one.md:2:8",
+            "unterminated string literal",
+        ),
+        (
+            "{#n}",
+            "{#text-and-bytes}",
+            "one.md:16:1",
+            "two sections named `#text-and-bytes`",
+        ),
+        (
+            "---\n\nIntro",
+            "\n\nIntro",
+            "one.md:1:1",
+            "no `---` line ends",
+        ),
+    ] {
+        let text = run(&good.replacen(from, to, 1));
+        assert!(text.contains(at) && text.contains(why), "`{to}`:\n{text}");
+    }
+}

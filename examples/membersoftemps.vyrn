@@ -1,0 +1,25 @@
+// A built-in member called by name on a value no name holds: the value is
+// released once the member has read it.
+import { print } from "std/io"
+
+fn word(n: Int64) -> String {
+    return "w\{n}"
+}
+
+fn words(n: Int64) -> Array<String> {
+    return [word(n), word(n + 1)]
+}
+
+fn main() -> Int64 {
+    print(word(10).byteLength())
+    print(words(1).length() + words(2).size())
+    let last = words(3).nth(1)
+    print(last)
+    print(words(5).nth(0).byteLength())
+    let ages = [word(1): 40]
+    print(ages.nth(0))
+    print([word(7): word(8)].nth(0))
+    print([word(7): word(8)].size())
+    word(1).byteLength()
+    return 0
+}

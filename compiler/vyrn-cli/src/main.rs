@@ -65,7 +65,7 @@ struct GlobalFlags {
     /// `--native-target` or `VYRN_NATIVE_TARGET`; `None` defers to the
     /// manifest's `nativeTarget`.
     native_target: Option<NativeTarget>,
-    /// `--profile` or `--profile=time` before the file.
+    /// `--profile` or `--profile=time`; of `run`, before the file.
     profile: Option<Instrument>,
     /// `--wasm-opt`: [`wasm_opt`] rewrites each module a build emits.
     wasm_opt: bool,
@@ -118,10 +118,13 @@ impl GlobalFlags {
             };
             flags.native_target = Some(t);
         }
+        // After the file, a flag of `run` is the program's own.
+        let passes = (COMMANDS.iter())
+            .any(|c| matches!(c.pos, Pos::Program) && args.get(1).is_some_and(|a| a == c.name));
         let head = args
             .iter()
             .skip(2)
-            .position(|a| !a.starts_with('-'))
+            .position(|a| passes && !a.starts_with('-'))
             .map_or(args.len(), |i| i + 2)
             .max(2.min(args.len()));
         let at = args.get(2.min(args.len())..head).and_then(|h| {
@@ -130,7 +133,6 @@ impl GlobalFlags {
                 .enumerate()
                 .find_map(|(i, a)| Some((i, spelled(a)?.1)))
         });
-        // Removed once, so a program's own `--profile` further along survives.
         if let Some((i, how)) = at {
             args.remove(i + 2);
             flags.profile = Some(how);
@@ -313,11 +315,14 @@ fn dispatch(args: &mut Vec<String>) -> Outcome {
     let flags = GlobalFlags::take(args)?;
     // Where a program runs, `--profile` measures it; elsewhere it reports the build phases, and
     // `main` prints that table.
-    match (flags.profile, args.get(1).map(String::as_str)) {
-        (Some(Instrument::Counts), Some("run" | "test")) => vyrn_frontend::loader::profile_on(),
-        (Some(Instrument::Time), Some("run" | "test")) => vyrn_frontend::loader::names_on(),
-        (Some(_), _) => vyrn_frontend::prof::arm(),
-        (None, _) => {}
+    let runs = args
+        .get(1)
+        .is_some_and(|name| COMMANDS.iter().any(|c| c.profiled && c.name == name));
+    match flags.profile {
+        Some(Instrument::Counts) if runs => vyrn_frontend::loader::profile_on(),
+        Some(Instrument::Time) if runs => vyrn_frontend::loader::names_on(),
+        Some(_) => vyrn_frontend::prof::arm(),
+        None => {}
     }
     // Before the usage screen, which exits 2: a package manager reads that as
     // a broken install. The release workflow checks the tag against this line.
@@ -376,6 +381,8 @@ struct Cmd {
     /// The usage screen's gloss of the command.
     about: &'static str,
     run: fn(&Call) -> Outcome,
+    /// Whether `--profile` measures the program it runs.
+    profiled: bool,
 }
 
 /// The positional arguments a command takes.
@@ -403,7 +410,7 @@ const GLOBAL_FLAGS: &[Flag] = &[
     Flag("--offline", None, "never touch the network; a lock or cache miss is an error (also VYRN_OFFLINE=1)"),
     Flag("--deny-warnings", None, "a load warning fails the command (also VYRN_DENY_WARNINGS=1)"),
     Flag("--native-target", Some("target"), "the native build's microarchitecture, over vyrn.json's `nativeTarget` (also VYRN_NATIVE_TARGET)"),
-    Flag("--profile", None, "what `run` or `test` executed and allocated, per function, line and call path, to stderr; elsewhere, the time of each compile phase. It counts only before the file, so a program can take its own"),
+    Flag("--profile", None, "what `run`, `test`, `serve` or `dev` executed and allocated, per function, line and call path, for `vyrn profile`; elsewhere, the time of each compile phase. Under `run` it counts only before the file, so a program can take its own"),
     Flag("--profile=time", None, "the same report of wall time, sampled on the module a plain run executes"),
     Flag("--wasm-opt", None, "runs Binaryen's `wasm-opt -O3` over the module `build`, `bench` and `dev` emit (the `binaryen` pin, tools/, or $VYRN_WASM_OPT)"),
 ];
@@ -431,20 +438,28 @@ const fn cmd(
         flags,
         about,
         run,
+        profiled: false,
+    }
+}
+
+impl Cmd {
+    const fn profiled(mut self) -> Cmd {
+        self.profiled = true;
+        self
     }
 }
 
 /// Every command, in the order of the usage screen and `docs/tooling.md`.
 #[rustfmt::skip]
 const COMMANDS: &[Cmd] = &[
-    cmd("run", Host::Emit, Pos::Program, run_cmd, "compiles and runs; trailing args reach the program's args()", &[]),
+    cmd("run", Host::Emit, Pos::Program, run_cmd, "compiles and runs; trailing args reach the program's args()", &[]).profiled(),
     cmd("check", Host::Check, Pos::File, check_cmd, "loads, checks and judges the program, runs every generator, and prints ok", &[]),
     cmd("fix", Host::Report, Pos::File, fix_cmd, "braces each leading-bar enum and applies the `.copy()` a move diagnostic names, in the file given; every other fix on the menu is a decision and is refused", &[]),
     cmd("build", Host::Emit, Pos::File, build, "a native executable: the module through wasm2c and clang (needs wabt and simde under tools/, or $VYRN_WASM2C and $VYRN_SIMDE)", &[
         Flag("-o", Some("out"), ""),
-        Flag("--target", Some("wasm"), "writes the module itself, with no LLVM, clang or sysroot"),
+        Flag("--target", Some("wasm|spirv"), "wasm writes the module itself, with no LLVM, clang or sysroot; spirv writes the root file's kernels for a GPU"),
     ]),
-    cmd("test", Host::Emit, Pos::File, test_cmd, "runs the root file's `test` blocks", &[Flag("--name", Some("substring"), "")]),
+    cmd("test", Host::Emit, Pos::File, test_cmd, "runs the root file's `test` blocks", &[Flag("--name", Some("substring"), "")]).profiled(),
     cmd("bench", Host::Emit, Pos::File, bench_cmd, "times the root file's `bench` blocks natively", &[
         Flag("--name", Some("substring"), ""),
         Flag("--check", None, "runs each once, compiled, with no timing; excludes --json and --compare"),
@@ -453,8 +468,8 @@ const COMMANDS: &[Cmd] = &[
         Flag("--threshold", Some("factor"), "the regression factor for --compare (default 1.5)"),
         Flag("--ungate", Some("file"), "bench names, one per line, whose regressions --compare reports and does not fail"),
     ]),
-    cmd("serve", Host::Emit, Pos::File, serve_cmd, "an HTTP host for `fn handle(req: Request) -> Response`", &[PORT, WORKERS]),
-    cmd("dev", Host::Emit, Pos::None, dev_cmd, "fullstack: builds vyrn.json's `client` to wasm, then serves its `server`, static files and the runtimes", &[PORT, WORKERS]),
+    cmd("serve", Host::Emit, Pos::File, serve_cmd, "an HTTP host for `fn handle(req: Request) -> Response`", &[PORT, WORKERS]).profiled(),
+    cmd("dev", Host::Emit, Pos::None, dev_cmd, "fullstack: builds vyrn.json's `client` to wasm, then serves its `server`, static files and the runtimes", &[PORT, WORKERS]).profiled(),
     cmd("profile", Host::Report, Pos::File, profile_cmd, "reports the last `--profile` run of the file without running it", &[
         Flag("--by", Some("metric"), "the metric to rank by: time, operations, calls, blocks or bytes"),
         Flag("--function", Some("name"), "one function: its callers, its callees and its lines"),
@@ -4357,7 +4372,8 @@ fn serve_cmd(call: &Call) -> Outcome {
     let what = call.cmd.name;
     let build = |workers| {
         let source = read_source(&path)?;
-        serve_build(&p, &path, &source, workers, what).map_err(|_| ExitCode::FAILURE)
+        let how = (workers, call.flags.profile);
+        serve_build(&p, &path, &source, how, what).map_err(|_| ExitCode::FAILURE)
     };
     serve_loop(call, None, build, |port, n| match n {
         Some(n) => eprintln!("serving {path} on http://localhost:{port} with {n} workers"),
@@ -4411,7 +4427,8 @@ fn serve_run(root: &str) -> wasmrun::Run {
 }
 
 /// Loads `root`'s `source` with the [`SERVE_DOOR`], compiles it and runs its
-/// `main` once. `what` names the command.
+/// `main` once. `how` is whether `--workers` was given and the instrument of
+/// `--profile`, and `what` names the command.
 ///
 /// Without `workers`, `main` runs on the instance that answers every request,
 /// so each request sees what `main` wrote. With it, `main` runs on a setup
@@ -4427,7 +4444,7 @@ fn serve_build(
     p: &Project,
     root: &str,
     source: &str,
-    workers: bool,
+    (workers, how): (bool, Option<Instrument>),
     what: &str,
 ) -> Result<Served, String> {
     use vyrn_frontend::ast::{Block, Expr, Id, Stmt};
@@ -4448,8 +4465,21 @@ fn serve_build(
             return Err(said(refusal));
         }
     }
+    let mut run = serve_run(root);
+    if let Some(how) = how {
+        let table = cost_table(&program, &world, root, false).0;
+        let stamp = stamp_of(p, root, source)?;
+        run.sampled = how == Instrument::Time;
+        run.record = Some(keep_live(
+            &program,
+            table,
+            root,
+            &[format!("vyrn {what}")],
+            stamp,
+        ));
+    }
     let bytes = vyrn_codegen::direct::compile(&program, world).map_err(said)?;
-    let (res, code) = wasmrun::start(&bytes, &serve_run(root), None).map_err(said)?;
+    let (res, code) = wasmrun::start(&bytes, &run, None).map_err(said)?;
     if code != 0 {
         return Err(said(format!("main returned {code}, aborting {what}")));
     }
@@ -4493,6 +4523,9 @@ fn serve_loop(
         .parsed("--port", "a number in 0..=65535")?
         .unwrap_or(8080);
     let workers = call.parsed::<std::num::NonZeroUsize>("--workers", "a positive number")?;
+    if workers.is_some() && call.flags.profile.is_some() {
+        return Err(call.refuse("a profile measures one instance; run without --workers"));
+    }
     // Bound before `main` runs, so a port clash fails first.
     let door = std::net::TcpListener::bind(("127.0.0.1", port))
         .and_then(sockets::Door::open)
@@ -4783,10 +4816,17 @@ impl Watch {
             std::fs::read_to_string(root).map_err(|e| said(format!("cannot read {root}: {e}")))
         };
         let built = read(&self.server)
-            .and_then(|source| serve_build(&p, &self.server, &source, self.workers, "dev"))
+            .and_then(|source| {
+                let how = (self.workers, self.flags.profile);
+                serve_build(&p, &self.server, &source, how, "dev")
+            })
             .and_then(|served| {
-                let (program, world) = p.checked_said(&self.client, &read(&self.client)?, &[])?;
-                let bytes = vyrn_codegen::direct::compile(&program, world).map_err(said)?;
+                let client = read(&self.client)?;
+                // The client runs in the browser, which reads no counter.
+                let bytes = loader::unmeasured(|| {
+                    let (program, world) = p.checked_said(&self.client, &client, &[])?;
+                    vyrn_codegen::direct::compile(&program, world).map_err(said)
+                })?;
                 place_wasm(&p, &self.client, bytes, &self.out)
                     .map_err(|()| SEE_TERMINAL.to_string())?;
                 Ok(served)
@@ -5090,13 +5130,20 @@ fn dev_content_type(path: &Path) -> &'static str {
 fn run_cmd(call: &Call) -> Outcome {
     let (p, path) = call.root()?;
     let clock = std::time::Instant::now();
-    let source = with_server_main(read_source(&path)?);
+    let own = read_source(&path)?;
+    let source = with_server_main(own.clone());
     let (program, world) = p.checked(&path, &source)?;
     let load = clock.elapsed();
-    let profile = call
-        .flags
-        .profile
-        .map(|how| (load, how, measured::stamp(&source, &program.module_hashes)));
+    let profile = match call.flags.profile {
+        None => None,
+        Some(how) => {
+            let stamp = match own == source {
+                true => measured::stamp(&own, &program.module_hashes),
+                false => stamp_of(&p, &path, &own).map_err(|_| ExitCode::FAILURE)?,
+            };
+            Some((load, how, stamp))
+        }
+    };
     Ok(run_wasm(&path, &program, world, &call.pos, profile))
 }
 
@@ -5114,6 +5161,10 @@ fn run_wasm(
     let table = profile
         .as_ref()
         .map(|_| cost_table(program, &world, path, false).0);
+    let record = profile
+        .as_ref()
+        .zip(table.as_ref())
+        .map(|((.., stamp), t)| keep_live(program, t.clone(), path, prog_args, stamp.clone()));
     let bytes = match vyrn_codegen::direct::compile(program, world) {
         Ok(b) => b,
         Err(e) => {
@@ -5128,6 +5179,7 @@ fn run_wasm(
         argv,
         meter: profile.is_some(),
         sampled: matches!(profile, Some((_, Instrument::Time, _))),
+        record,
         ..Default::default()
     };
     match wasmrun::run(&bytes, run) {
@@ -5153,10 +5205,35 @@ fn run_wasm(
     }
 }
 
-/// Adds to `measured` what only the program knows, saves it as the last run of `path` and prints
-/// its report to stderr: where each function is declared, what each allocating row does
-/// ([`insight::table`]) and the source text of each sampled line. `spelled` renames a function
-/// the driver made.
+/// The stamp `vyrn profile` compares with, of a root whose `source` a command runs with more
+/// after it.
+fn stamp_of(p: &Project, path: &str, source: &str) -> Result<String, String> {
+    let program = p.checked_said(path, source, &[])?.0;
+    Ok(measured::stamp(source, &program.module_hashes))
+}
+
+/// Saves what a server measured so far as the last run of `path`, so `vyrn profile` in another
+/// terminal reports it while the server runs. The first time, it says so.
+fn keep_live(
+    program: &vyrn_frontend::ast::Program,
+    table: Vec<CostFn>,
+    path: &str,
+    args: &[String],
+    stamp: String,
+) -> wasmrun::Keep {
+    let (program, path, args) = (program.clone(), path.to_string(), args.to_vec());
+    let said = std::sync::Once::new();
+    std::sync::Arc::new(move |mut measured: Profile| {
+        measured.root = path.clone();
+        place_profile(&mut measured, &program, &table, &|_| None);
+        (measured.stamp, measured.args) = (stamp.clone(), args.clone());
+        measured::save(&vyrn_frontend::manifest::profile_dir(), measured);
+        said.call_once(|| eprintln!("profiling: `vyrn profile {path}` answers while this runs"));
+    })
+}
+
+/// Saves `measured`, once [`place_profile`] filled it, as the last run of `path` and prints its
+/// report to stderr.
 fn keep_profile(
     mut measured: Profile,
     program: &vyrn_frontend::ast::Program,
@@ -5166,10 +5243,36 @@ fn keep_profile(
     args: &[String],
     stamp: String,
 ) {
+    measured.root = path.to_string();
+    place_profile(&mut measured, program, table, spelled);
+    measured.stamp = stamp;
+    measured.args = args.to_vec();
+    if let Some(by) = measured.leading(&measured.whole()) {
+        eprint!("{}", profile::report(&measured, by, profile::ROWS));
+        eprintln!("\nmore: vyrn profile {path} [--function name] [--by metric] [--json]");
+    }
+    measured::save(&vyrn_frontend::manifest::profile_dir(), measured);
+}
+
+/// Adds to `measured`, whose root is set, what only the program knows: where each function is
+/// declared, what each allocating row does ([`insight::table`]) and the source text of each
+/// sampled line. `spelled` renames a function the driver made.
+fn place_profile(
+    measured: &mut Profile,
+    program: &vyrn_frontend::ast::Program,
+    table: &[CostFn],
+    spelled: &dyn Fn(&str) -> Option<String>,
+) {
+    let path = measured.root.clone();
+    // A command may run a root with more after it, which is in no file.
+    let end = std::fs::read_to_string(&path).map_or(usize::MAX, |s| s.lines().count());
     let declared: HashMap<&str, &vyrn_frontend::ast::Function> =
         (program.functions.iter()).map(|f| (&*f.name, f)).collect();
     for f in &mut measured.funcs {
-        let Some(d) = declared.get(f.name.as_str()).filter(|d| d.line > 0) else {
+        let Some(d) = declared
+            .get(f.name.as_str())
+            .filter(|d| d.line > 0 && (d.module.is_some() || d.line <= end))
+        else {
             continue;
         };
         f.file = Some(
@@ -5206,14 +5309,6 @@ fn keep_profile(
     for f in &mut measured.funcs {
         f.name = spelled(&f.name).unwrap_or(std::mem::take(&mut f.name));
     }
-    measured.stamp = stamp;
-    measured.root = path.to_string();
-    measured.args = args.to_vec();
-    if let Some(by) = measured.leading(&measured.whole()) {
-        eprint!("{}", profile::report(&measured, by, profile::ROWS));
-        eprintln!("\nmore: vyrn profile {path} [--function name] [--by metric] [--json]");
-    }
-    measured::save(&vyrn_frontend::manifest::profile_dir(), measured);
 }
 
 /// `file` as an absolute path with `/`, or as given when it is no file.
@@ -5380,12 +5475,45 @@ fn build(call: &Call) -> Outcome {
     let wasm = match call.value("--target") {
         None => false,
         Some("wasm" | "wasm32-wasi") => true,
+        Some("spirv") => {
+            let (p, path) = call.root()?;
+            return build_spirv(&p, &path, call.value("-o"));
+        }
         Some(other) => {
-            return Err(call.refuse(&format!("unknown target `{other}` (expected `wasm`)")))
+            return Err(call.refuse(&format!(
+                "unknown target `{other}` (expected `wasm` or `spirv`)"
+            )))
         }
     };
     let (p, path) = call.root()?;
     build_to(&p, &path, call.value("-o"), wasm)
+}
+
+/// The file name of `path` without its extension, which names a build.
+fn stem(path: &str) -> &str {
+    let stem = Path::new(path).file_stem().and_then(|s| s.to_str());
+    stem.unwrap_or("a")
+}
+
+/// Writes the kernels of `path` as one SPIR-V module, and says which have no
+/// entry point.
+fn build_spirv(p: &Project, path: &str, out: Option<&str>) -> Outcome {
+    let (program, world) = p.checked(path, &read_source(path)?)?;
+    let module = failed(vyrn_codegen::spirv::compile(&program, &world))?;
+    for (name, why) in &module.refused {
+        eprintln!("note: kernel `{name}` has no entry point: {why}");
+    }
+    if module.entries.is_empty() {
+        eprintln!("error: {path} has no kernel to write (`vyrn why --cost` says why)");
+        return Err(ExitCode::FAILURE);
+    }
+    let out = out.map_or_else(|| format!("{}.spv", stem(path)), str::to_string);
+    let stage = vyrn_frontend::manifest::stage_beside(Path::new(&out));
+    let written = std::fs::write(&stage, module.bytes)
+        .map_err(|e| eprintln!("error: cannot write {out}: {e}"));
+    place_built(&stage, Path::new(&out), written).map_err(|()| ExitCode::FAILURE)?;
+    println!("wrote {out}: {}", module.entries.join(", "));
+    Ok(ExitCode::SUCCESS)
 }
 
 /// Builds `path` to `out`, by default its stem in the working directory: the
@@ -5396,10 +5524,7 @@ fn build_to(p: &Project, path: &str, out: Option<&str>, wasm: bool) -> Outcome {
     let native_target = if wasm { None } else { Some(p.native_target()?) };
     let source = with_server_main(read_source(path)?);
     let (program, world) = p.checked(path, &source)?;
-    let stem = Path::new(path)
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("a");
+    let stem = stem(path);
     let out_path = out.map(str::to_string).unwrap_or_else(|| {
         if wasm {
             format!("{stem}.wasm")

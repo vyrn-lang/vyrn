@@ -1,0 +1,6 @@
+<script>
+props { word: String, onPick: fn(String), onLeave: fn() = () -> {} }
+</script>
+<template>
+<p><button @click='onPick("picked ")' @blur="onLeave()">{{ word }}</button></p>
+</template>
