@@ -6768,7 +6768,7 @@ impl<'a> Checker<'a> {
             self.sig(name).is_some() || self.cx.intrinsics.iter().any(|f| f.name == name);
         self.protocol_methods.contains(name)
             && (!declared
-                || dot && recv.is_none_or(|t| self.impls.answers_dot(t, name)) && {
+                || dot && recv.is_none_or(|t| self.impls.answers_dot(t, name, self)) && {
                     let here = self.frame.borrow();
                     (self.spellings).reaches_method(self.protocols, here.here.as_deref(), name)
                 })

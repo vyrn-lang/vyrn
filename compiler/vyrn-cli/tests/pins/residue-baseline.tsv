@@ -139,6 +139,7 @@ recdepth	other
 record	clean
 refined_generic_fail	other
 refined_generic_index_fail	other
+refined_member_fail	other
 reflection	clean
 refutablelet	clean
 regex	clean

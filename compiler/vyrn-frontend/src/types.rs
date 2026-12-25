@@ -396,16 +396,17 @@ impl Impls {
     }
 
     /// Whether `x.name(..)` on a `ty` may dispatch to a protocol member rather
-    /// than to a function of that name: an impl of `ty` has the method, or `ty`
-    /// is a type or constructor parameter, whose bound answers, or an error.
-    pub fn answers_dot(&self, ty: &Type, name: &str) -> bool {
+    /// than to a function of that name: an impl of `ty` has the method, the
+    /// language gives it to `ty` or to its base, or `ty` is a type or
+    /// constructor parameter, whose bound answers, or an error.
+    pub fn answers_dot(&self, ty: &Type, name: &str, decls: &dyn Decls) -> bool {
         matches!(
             ty,
             Type::Param(_) | Type::App(Head::Param(_), _) | Type::Err
         ) || type_key(ty).is_some_and(|k| {
             self.of_key(&k)
                 .any(|i| i.methods.iter().any(|m| m.name == name))
-        })
+        }) || crate::prelude::gives(&resolved(ty, decls), name)
     }
 
     pub fn place(&self, ty: &Type, name: &str) -> Option<(&ImplBlock, &Function)> {

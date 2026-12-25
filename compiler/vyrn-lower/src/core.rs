@@ -8548,13 +8548,21 @@ impl<'a> Builder<'a> {
                     form: CallForm::Method | CallForm::Protocol(_),
                     ..
                 })
-            ) && (args.first().and_then(|r| self.ty_of(r).ok()))
-                .is_none_or(|t| self.program.impls.answers_dot(&t, name))
-                && (self.program.spellings).reaches_method(
-                    &self.program.protocols,
-                    self.body.file.as_deref(),
-                    name,
-                )
+            ) && (args.first()).is_none_or(|r| {
+                // The checker picked by the type the body writes: a parameter's
+                // bound answers in every instance.
+                let impls = &self.program.impls;
+                match node_ty(self.own, r.id()) {
+                    Some(t @ (Type::Param(_) | Type::App(Head::Param(_), _))) => {
+                        impls.answers_dot(t, name, decls)
+                    }
+                    _ => (self.ty_of(r).ok()).is_none_or(|t| impls.answers_dot(&t, name, decls)),
+                }
+            }) && (self.program.spellings).reaches_method(
+                &self.program.protocols,
+                self.body.file.as_deref(),
+                name,
+            )
         };
         // Who the callee is decides each argument position's capability.
         let mut kind = Callee::Reserved;
@@ -8613,68 +8621,6 @@ impl<'a> Builder<'a> {
             // A built-in impl's member whose body `std/runtime` writes:
             // `x.hash()` on an `Int64` calls that body.
             return self.call(f, args, line, ret, dest, out);
-        } else if let Some((id, sig)) = match stat {
-            Some(f) => self.bounded_member(name, f, None),
-            None => (args.first()).and_then(|r| self.protocol_member(name, r, via)),
-        } {
-            // A protocol member no impl answers, called on a bounded type
-            // parameter in a generic read as written: its signature is what
-            // a caller reads (`MethodSig::recv`).
-            kind = Callee::Method;
-            member = Some(id);
-            sig.caps()
-        } else if vyrn_frontend::sums::of_variant(name).is_some() || self.is_variant(name) {
-            kind = Callee::Ctor;
-            vec![Capability::Consume; args.len()]
-        } else if vyrn_frontend::checker::reserved(name)
-            || vyrn_frontend::ast::is_surface_builtin(name)
-        {
-            // A reserved name with no prelude row (`fromJson`, `value`, a
-            // generation-time surface builtin, `ast::SURFACE_BUILTINS`): the
-            // prelude's capability where it has one, `read` elsewhere.
-            (0..args.len())
-                .map(|i| prelude::capability(name, i).unwrap_or(Capability::Read))
-                .collect()
-        } else if decls.contains_key(name) {
-            kind = match args {
-                [v] if decls[name].predicate.is_some()
-                    && self.proven(v, &Type::Named(name.into())) =>
-                {
-                    Callee::Proven
-                }
-                _ => Callee::Named,
-            };
-            vec![Capability::Consume; args.len()]
-        } else if name.starts_with('@') {
-            vec![Capability::Read; args.len()]
-        } else if matches!(name, "print") {
-            vec![Capability::Read; args.len()]
-        } else if matches!(
-            name,
-            vyrn_frontend::checker::GEN_REFLECT
-                | vyrn_frontend::checker::GEN_NEXT_INT
-                | vyrn_frontend::checker::GEN_NEXT_STR
-                | vyrn_frontend::checker::GEN_CODE
-                | vyrn_frontend::checker::GEN_RESULT
-        ) {
-            // The generation host's primitives, which exist only
-            // in a generator host (`Host::gen`). The host reads what it is
-            // handed, so the guest keeps every argument it owns.
-            vec![Capability::Read; args.len()]
-        } else if let Some(g) = self.program.globals.iter().find(|g| {
-            g.name == name
-                && matches!(
-                    &*vyrn_frontend::types::resolved(&g.ty.clone().unwrap_or(Type::Unit), decls),
-                    Type::Fn(..)
-                )
-        }) {
-            // Module state of function type: borrowed out of the
-            // global and called through, as a forced `lazy` field is.
-            let ty = g.ty.clone().unwrap_or(Type::Unit);
-            let n = self.name(name, ty, false, line);
-            out.push(St::Let(n, Rhs::Read(Place::Global(name.to_string()))));
-            kind = Callee::Value(n);
-            vec![Capability::Read; args.len()]
         } else if let Some(op) = self.member_operator(name, args) {
             // A member the language gives a built-in type, called by name,
             // is its operator: `x.add(y)` on an `Int64` is `x + y`.
@@ -8758,6 +8704,68 @@ impl<'a> Builder<'a> {
                 }
             };
             return self.length_of(it, &ty, line);
+        } else if let Some((id, sig)) = match stat {
+            Some(f) => self.bounded_member(name, f, None),
+            None => (args.first()).and_then(|r| self.protocol_member(name, r, via)),
+        } {
+            // A protocol member no impl answers, called on a bounded type
+            // parameter in a generic read as written: its signature is what
+            // a caller reads (`MethodSig::recv`).
+            kind = Callee::Method;
+            member = Some(id);
+            sig.caps()
+        } else if vyrn_frontend::sums::of_variant(name).is_some() || self.is_variant(name) {
+            kind = Callee::Ctor;
+            vec![Capability::Consume; args.len()]
+        } else if vyrn_frontend::checker::reserved(name)
+            || vyrn_frontend::ast::is_surface_builtin(name)
+        {
+            // A reserved name with no prelude row (`fromJson`, `value`, a
+            // generation-time surface builtin, `ast::SURFACE_BUILTINS`): the
+            // prelude's capability where it has one, `read` elsewhere.
+            (0..args.len())
+                .map(|i| prelude::capability(name, i).unwrap_or(Capability::Read))
+                .collect()
+        } else if decls.contains_key(name) {
+            kind = match args {
+                [v] if decls[name].predicate.is_some()
+                    && self.proven(v, &Type::Named(name.into())) =>
+                {
+                    Callee::Proven
+                }
+                _ => Callee::Named,
+            };
+            vec![Capability::Consume; args.len()]
+        } else if name.starts_with('@') {
+            vec![Capability::Read; args.len()]
+        } else if matches!(name, "print") {
+            vec![Capability::Read; args.len()]
+        } else if matches!(
+            name,
+            vyrn_frontend::checker::GEN_REFLECT
+                | vyrn_frontend::checker::GEN_NEXT_INT
+                | vyrn_frontend::checker::GEN_NEXT_STR
+                | vyrn_frontend::checker::GEN_CODE
+                | vyrn_frontend::checker::GEN_RESULT
+        ) {
+            // The generation host's primitives, which exist only
+            // in a generator host (`Host::gen`). The host reads what it is
+            // handed, so the guest keeps every argument it owns.
+            vec![Capability::Read; args.len()]
+        } else if let Some(g) = self.program.globals.iter().find(|g| {
+            g.name == name
+                && matches!(
+                    &*vyrn_frontend::types::resolved(&g.ty.clone().unwrap_or(Type::Unit), decls),
+                    Type::Fn(..)
+                )
+        }) {
+            // Module state of function type: borrowed out of the
+            // global and called through, as a forced `lazy` field is.
+            let ty = g.ty.clone().unwrap_or(Type::Unit);
+            let n = self.name(name, ty, false, line);
+            out.push(St::Let(n, Rhs::Read(Place::Global(name.to_string()))));
+            kind = Callee::Value(n);
+            vec![Capability::Read; args.len()]
         } else if name == Role::Show.member(0) && self.renders(args) {
             // `x.toString()` where the language renders `x` and no impl does
             // is `@str`.

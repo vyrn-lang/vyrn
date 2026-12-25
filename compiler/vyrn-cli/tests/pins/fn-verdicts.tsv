@@ -976,6 +976,24 @@ examples/numparse.vyrn	bitsOf	yes	no, its effect set is alloc
 examples/numparse.vyrn	shown	yes	no, its effect set is alloc
 examples/numparse.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/oddsum.vyrn	main	yes	yes, emulated Int64
+examples/operatornames.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/operatornames.vyrn	V.mul	yes	no, `self` is V, not an integer, Bool or a read array of one
+examples/operatornames.vyrn	V.add	yes	no, `self` is V, not an integer, Bool or a read array of one
+examples/operatornames.vyrn	V.sub	yes	no, `self` is V, not an integer, Bool or a read array of one
+examples/operatornames.vyrn	V.eq	yes	no, `self` is V, not an integer, Bool or a read array of one
+examples/operatornames.vyrn	V.less	yes	no, `self` is V, not an integer, Bool or a read array of one
+examples/operatornames.vyrn	V.length	yes	no, `self` is V, not an integer, Bool or a read array of one
+examples/operatornames.vyrn	before	yes	no, `a` is Float64, and WGSL has no 64-bit float
+examples/operatornames.vyrn	extent	yes	no, `v` is Array<Int64, 2>, not an integer, Bool or a read array of one
+examples/operatornames.vyrn	gap	yes	no, `a` is Float64, and WGSL has no 64-bit float
+examples/operatornames.vyrn	good	yes	no, `v` is Option<Int64>, not an integer, Bool or a read array of one
+examples/operatornames.vyrn	product	yes	no, `a` is Float64, and WGSL has no 64-bit float
+examples/operatornames.vyrn	same	yes	no, `a` is Float64, and WGSL has no 64-bit float
+examples/operatornames.vyrn	steps	yes	no, `v` is Array<Int64, 3>, not an integer, Bool or a read array of one
+examples/operatornames.vyrn	text	yes	no, its effect set is alloc
+examples/operatornames.vyrn	total	yes	no, `a` is Float64, and WGSL has no 64-bit float
+examples/operatornames.vyrn	twin	yes	no, its effect set is alloc
+examples/operatornames.vyrn	width	yes	no, `v` is String, not an integer, Bool or a read array of one
 examples/option.vyrn	safeDiv	yes	no, the value of line 9 is Option<Int64>, not an integer, Bool or a read array of one
 examples/option.vyrn	unwrapOr	yes	no, `o` is Option<Int64>, not an integer, Bool or a read array of one
 examples/option.vyrn	parseAge	yes	no, the value of line 23 is Result<Age, Int64>, not an integer, Bool or a read array of one
@@ -1127,6 +1145,10 @@ examples/refined_generic_index_fail.vyrn	main	no, it calls `twice`, which is not
 examples/refined_generic_index_fail.vyrn	where$pIdx	yes	yes, emulated Int64
 examples/refined_generic_index_fail.vyrn	where$cIdx	no, it calls `panic`	no, its effect set is trap
 examples/refined_generic_index_fail.vyrn	twice	no, it keeps a where rule check	no, it is not trap-free
+examples/refined_member_fail.vyrn	main	no, it calls `twice`, which is not trap-free	no, it is not trap-free
+examples/refined_member_fail.vyrn	where$pPort	yes	yes, emulated Int64
+examples/refined_member_fail.vyrn	where$cPort	no, it calls `panic`	no, its effect set is trap
+examples/refined_member_fail.vyrn	twice	no, it keeps a where rule check	no, it is not trap-free
 examples/reflection.vyrn	has	yes	no, `o` is Option<Int64>, not an integer, Bool or a read array of one
 examples/reflection.vyrn	optOr	yes	no, `o` is Option<Int64>, not an integer, Bool or a read array of one
 examples/reflection.vyrn	optStrOr	yes	no, its effect set is alloc

@@ -1,0 +1,54 @@
+// A member the language gives a built-in type is called by its name in a
+// generic as it is outside one: `a.mul(b)` is `a * b` at `Int64`, and the call
+// of the impl at a type that declares one.
+
+import { print } from "std/io"
+
+type V = { x: Int64 }
+
+impl Mul for V {
+    fn mul(self, o: V) -> V { return V { x: self.x * o.x } }
+}
+
+impl Add for V {
+    fn add(self, o: V) -> V { return V { x: self.x + o.x } }
+}
+
+impl Sub for V {
+    fn sub(self, o: V) -> V { return V { x: self.x - o.x } }
+}
+
+impl Eq for V {
+    fn eq(self, o: V) -> Bool { return self.x == o.x }
+}
+
+impl Ord for V {
+    fn less(self, o: V) -> Bool { return self.x < o.x }
+}
+
+impl Length for V {
+    fn length(self) -> Int64 { return self.x }
+}
+
+fn product<T: Mul>(a: T, b: T) -> T { return a.mul(b) }
+fn total<T: Add>(a: T, b: T) -> T { return a.add(b) }
+fn gap<T: Sub>(a: T, b: T) -> T { return a.sub(b) }
+fn same<T: Eq>(a: T, b: T) -> Bool { return a.eq(b) }
+fn before<T: Ord>(a: T, b: T) -> Bool { return a.less(b) }
+fn extent<T: Length>(v: T) -> Int64 { return v.length() }
+fn text<T: Show>(v: T) -> String { return v.toString() }
+fn twin<T: Copy>(v: T) -> T { return v.copy() }
+fn steps<T: Iterate>(v: T) -> Int64 { return v.size() }
+fn good<T: Fallible>(v: T) -> Bool { return v.isSuccess() }
+fn width<T: Bytes>(v: T) -> Int64 { return v.byteLength() }
+
+fn main() -> Int64 {
+    print("\{product(3, 4)} \{total(3, 4)} \{gap(3, 4)} \{same(3, 4)} \{before(3, 4)}")
+    print("\{product(1.5, 4.0)} \{total(1.5, 4.0)} \{gap(1.5, 4.0)} \{same(1.5, 4.0)} \{before(1.5, 4.0)}")
+    let a = V { x: 3 }
+    let b = V { x: 4 }
+    print("\{product(a, b).x} \{total(a, b).x} \{gap(a, b).x} \{same(a, b)} \{before(a, b)} \{extent(a)}")
+    print("\{total("ab", "cd")} \{same("ab", "cd")} \{before("ab", "cd")} \{twin("ab")} \{width("abc")}")
+    print("\{text(3)} \{text("s")} \{text(true)} \{extent([1, 2])} \{steps([1, 2, 3])} \{good(Some(3))}")
+    return 0
+}

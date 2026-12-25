@@ -312,6 +312,13 @@ pub enum LayoutPart {
     Inline,
 }
 
+/// Whether the language gives `ty` a method `name`: a protocol that declares
+/// one has a built-in impl for it.
+pub fn gives(ty: &Type, name: &str) -> bool {
+    let method = |m: &Member| m.name == name && m.result_cap.is_none();
+    (PROTOCOLS.iter()).any(|p| p.members.iter().any(method) && built_in(p.name, ty))
+}
+
 /// Whether std/builtins implements `protocol` for the built-in type `ty`, as
 /// [`BUILT_IN`] states. It allocates nothing, so a checker arm may ask it.
 pub fn built_in(protocol: &str, ty: &Type) -> bool {

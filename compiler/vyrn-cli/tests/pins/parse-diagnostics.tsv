@@ -360,6 +360,8 @@ compiler/vyrn-cli/tests/check/a_refinement_no_string_satisfies_is_refused.vyrn	0
 compiler/vyrn-cli/tests/check/a_refinement_over_a_backreference_is_checked_at_run_time.vyrn	0	cbf29ce484222325	20	20	44a8aa9ebe0d180b
 compiler/vyrn-cli/tests/check/a_refinement_predicate_must_be_bool.vyrn	0	cbf29ce484222325	20	18	cd594c3a6504bdfa
 compiler/vyrn-cli/tests/check/a_refinement_type_over_an_array_implements_a_protocol.vyrn	0	cbf29ce484222325	20	17	2e5250c94af1e4d3
+compiler/vyrn-cli/tests/check/a_refinement_type_takes_no_type_parameter.vyrn	0	cbf29ce484222325	20	13	5696b6f8ad519812
+compiler/vyrn-cli/tests/check/a_refusal_in_a_returned_arm_points_at_the_arm.vyrn	0	cbf29ce484222325	20	17	76708995aa0ed378
 compiler/vyrn-cli/tests/check/a_refusal_in_a_tagged_hole_points_at_the_tag.vyrn	1	d9a5d621f99564b3	20	20	e2ef2e184d78fc17
 compiler/vyrn-cli/tests/check/a_refutable_let_needs_a_named_scrutinee.vyrn	1	90a9de8fd91dad58	20	20	f905190aa7e06262
 compiler/vyrn-cli/tests/check/a_refutable_let_refuses_mut.vyrn	1	9b6ddd8367340f92	20	20	aea6190ca251ede1
@@ -1791,6 +1793,7 @@ examples/numberliterals.vyrn	0	cbf29ce484222325	20	15	a9000eb877109047
 examples/numbytes.vyrn	0	cbf29ce484222325	20	16	4ba728b926f53764
 examples/numparse.vyrn	0	cbf29ce484222325	20	17	67ec55824aa690e3
 examples/oddsum.vyrn	0	cbf29ce484222325	20	19	31990342a556ac6a
+examples/operatornames.vyrn	0	cbf29ce484222325	20	19	b80ac310e64cb58e
 examples/option.vyrn	0	cbf29ce484222325	20	18	a5c2c3e980b982be
 examples/options.vyrn	0	cbf29ce484222325	20	19	a99024090ed2eeac
 examples/own_fn_beside_imported_variant.vyrn	0	cbf29ce484222325	20	19	5c9af217f93a828a
@@ -1829,6 +1832,7 @@ examples/record_width_slots.vyrn	0	cbf29ce484222325	20	19	716a9135189311c1
 examples/recordorder.vyrn	0	cbf29ce484222325	20	18	ec51e638db5cd923
 examples/refined_generic_fail.vyrn	0	cbf29ce484222325	20	18	7e1816f61e4adbc8
 examples/refined_generic_index_fail.vyrn	0	cbf29ce484222325	20	18	c3480d2ba8fac2be
+examples/refined_member_fail.vyrn	0	cbf29ce484222325	20	16	2806b14d31358065
 examples/reflection.vyrn	0	cbf29ce484222325	20	19	15372dc86348d79f
 examples/refutablelet.vyrn	0	cbf29ce484222325	20	14	b65205e3bc86e2fe
 examples/regex.vyrn	0	cbf29ce484222325	20	18	9866de3676058034
