@@ -1781,7 +1781,7 @@ fn a_style_block_warns_of_undefined_classes_and_unused_rules() {
     write(
         &dir.join("comp/Widget.vyx"),
         "<template>\n<p class=\"used linked globbed missing\"><b :class='\"lit\"'>x</b></p>\n</template>\n\
-         <style>\n.used { a: b; }\n.lit { a: b; }\n.spare { a: b; }\n</style>\n",
+         <style>\n.used { a: b; }\n.lit { a: b; }\n.spare { a: b; }\n.used :global(.child) { a: b; }\n</style>\n",
     );
     write(
         &dir.join("comp/Bare.vyx"),
