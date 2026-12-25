@@ -933,6 +933,12 @@ variant `{vname}` has {want} payload(s), but the pattern binds {got}
 
 cannot combine type parameter `{t}` with {r}
 
+## ParamTakes
+
+`{sign}` on a `{t}` and {r} needs the bound `{t}: {bound}<{assoc} = {r}>`
+
+[Example](../compiler/vyrn-cli/tests/check/a_bounds_fixed_types_type_the_operator.vyrn)
+
 ## ParamNeedsBound
 
 `{sign}` on a `{t}` needs the bound `{t}: {bound}`
@@ -1403,9 +1409,27 @@ protocol `{protocol}` declares no method `{name}`
 
 ## BoundAssociatedType
 
-`{name}` mentions `{proto}`'s associated type `{a}`, and a `<{t}: {proto}>` bound cannot name it: call `.{name}(..)` on a concrete type, where the impl (and so `{a}`) is known
+`{name}` mentions `{proto}`'s associated type `{a}`, which the bound `{t}: {proto}` leaves open: fix it, as in `{t}: {proto}<{a} = Int64>`
 
 [Example](../compiler/vyrn-cli/tests/check/an_associated_type_resolves_at_the_impl_and_not_through_a_bound_2.vyrn)
+
+## BoundFixesUnknown
+
+the bound `{tp}: {proto}` fixes `{assoc}`, but `{proto}` declares no such associated type
+
+[Example](../compiler/vyrn-cli/tests/check/a_bound_fixes_what_its_protocol_declares.vyrn)
+
+## BoundFixesTwice
+
+the bound `{tp}: {proto}` fixes `{assoc}` twice
+
+[Example](../compiler/vyrn-cli/tests/check/a_bound_fixes_what_its_protocol_declares.vyrn)
+
+## CtorBoundFixes
+
+`{tp}` is a constructor parameter, so its bound `{proto}` cannot fix `{assoc}`
+
+[Example](../compiler/vyrn-cli/tests/check/a_bound_fixes_what_its_protocol_declares.vyrn)
 
 ## NotImplemented
 

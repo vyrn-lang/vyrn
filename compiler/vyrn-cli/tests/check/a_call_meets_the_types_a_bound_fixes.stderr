@@ -1,0 +1,3 @@
+a_call_meets_the_types_a_bound_fixes.vyrn:11:73: `square` requires `V: Mul`, but V does not satisfy `Mul`
+a_call_meets_the_types_a_bound_fixes.vyrn:15:13: `scale` requires `V: Mul<Other = String, Output = Vec2>`, but Vec2 does not satisfy `Mul<Other = String, Output = Vec2>`
+a_call_meets_the_types_a_bound_fixes.vyrn:16:13: `square` requires `V: Mul`, but Vec2 does not satisfy `Mul`

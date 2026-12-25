@@ -1159,7 +1159,9 @@ fn unbound(
             DECODABLE => vyrn_frontend::codec::decodable(&base, decls).is_err(),
             _ if bound == show => match &*base {
                 Type::Param(p) => !(outer.get(p)).is_some_and(|bs| {
-                    (bs.iter()).any(|b| vyrn_frontend::prelude::grants(&program.protocols, b, show))
+                    (bs.iter()).any(|b| {
+                        vyrn_frontend::prelude::grants(&program.protocols, &b.protocol, show)
+                    })
                 }),
                 _ => types::show_dispatch(impls, t, &base).is_none() && !types::renders(&base),
             },
@@ -1211,7 +1213,7 @@ fn unbound(
                 {
                     return None;
                 }
-                bounds.get(tp)?.iter().find_map(|b| {
+                bounds.get(tp)?.iter().map(|b| &b.protocol).find_map(|b| {
                     let named = [w, t].into_iter().find(|t| fails(t, b))?;
                     Some(Said::of(e.line(), subject, sentence(shown, named, b)))
                 })
@@ -2573,7 +2575,7 @@ impl<'a> Builder<'a> {
         via: Option<&str>,
     ) -> Option<(MethodId, &'a MethodSig)> {
         let bound = self.bounds?.get(t)?;
-        let named = |p: &str| bound.iter().any(|b| b == p) && via.is_none_or(|v| v == p);
+        let named = |p: &str| bound.iter().any(|b| b.protocol == p) && via.is_none_or(|v| v == p);
         self.program.every_protocol(named).find_map(|(i, p)| {
             let j = (named(&p.name)).then(|| p.methods.iter().position(|m| m.name == name))??;
             let id = MethodId {
@@ -9915,7 +9917,9 @@ impl<'a> Builder<'a> {
         if let Some(Type::Param(t)) = node_ty(self.own, recv.id()) {
             let bounds = self.bounds.and_then(|b| b.get(t));
             let protocols = &self.program.protocols;
-            let grants = |b: &String| vyrn_frontend::prelude::grants(protocols, b, show);
+            let grants = |b: &vyrn_frontend::ast::Bounded| {
+                vyrn_frontend::prelude::grants(protocols, &b.protocol, show)
+            };
             return bounds.is_some_and(|bs| bs.iter().any(grants));
         }
         let decls = self.proto.types();

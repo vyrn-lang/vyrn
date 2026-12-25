@@ -209,7 +209,10 @@ MutFn = &('mut' 'fn') 'mut' FnDecl
 TypeBinder = '<' list TParam sep ',' until '>' Close
 // A parameter bounded by an integer type alone is a const parameter, and
 // may have a default.
-TParam = TName CtorHole? (':' (IntType ('=' Const)? / Ident ('+' Ident)*))?
+TParam = TName CtorHole? (':' (IntType ('=' Const)? / TBound ('+' TBound)*))?
+// A bound may fix the protocol's associated types: `Mul<Other = K, Output = V>`.
+TBound = Ident ('<' list AssocFix sep ',' until '>' Close)?
+AssocFix = Ident '=' Type
 // The host marks the name before it a constructor parameter.
 CtorHole = '<' '_' Close
 IntType = 'Int64' / 'Int8' / 'Int16' / 'Int32' / 'UInt8' / 'UInt16' / 'UInt32' / 'UInt64'

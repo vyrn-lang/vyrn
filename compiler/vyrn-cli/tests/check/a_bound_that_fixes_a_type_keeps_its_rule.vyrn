@@ -1,0 +1,12 @@
+// `Port`'s rule holds for each `Port`, so a bound that takes any `Int64` is not
+// met by an impl that takes a `Port`, and a body cannot pass one for the other.
+type Port = Int64 where value < 10
+type Wire = { n: Int64 }
+impl Mul for Wire {
+    type Other = Port
+    type Output = Port
+    fn mul(self, p: Port) -> Port { return p }
+}
+fn any<W: Mul<Other = Int64, Output = Int64>>(w: W, k: Int64) -> Int64 { return w * k }
+fn port<W: Mul<Other = Port, Output = Port>>(w: W, k: Int64) -> Port { return w * k }
+fn main() -> Int64 { return any(Wire { n: 1 }, 50) + port(Wire { n: 1 }, 50) }

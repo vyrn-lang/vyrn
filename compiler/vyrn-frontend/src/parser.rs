@@ -1031,9 +1031,9 @@ impl<'a> Build<'a> {
             loop {
                 let tp = self.ident();
                 self.eat(&Tok::Colon);
-                let mut bs = vec![self.ident()];
+                let mut bs = vec![Bounded::plain(self.ident())];
                 while self.eat(&Tok::Plus) {
-                    bs.push(self.ident());
+                    bs.push(Bounded::plain(self.ident()));
                 }
                 bounds.extend(&tp, bs);
                 if !self.eat(&Tok::Comma) {
@@ -2360,7 +2360,9 @@ impl<'a> Build<'a> {
         // that refined integer type ([`crate::ctor::refine_kinds`]).
         let (mut type_params, bounds) = self.type_param_binder(true);
         for tp in &mut type_params {
-            tp.refined = bounds.get(&tp.name).and_then(|b| b.last().cloned());
+            tp.refined = bounds
+                .get(&tp.name)
+                .and_then(|b| Some(b.last()?.protocol.clone()));
         }
         let mark = self.scope(&type_params);
         self.eat(&Tok::Eq);
@@ -2473,15 +2475,15 @@ impl<'a> Build<'a> {
                         true if name.starts_with(|c: char| c.is_ascii_lowercase()) => {
                             kind = crate::ast::Kind::Value(self.type_());
                         }
-                        true => bounds.push(self.type_().to_string()),
-                        false => bounds.push(self.ident()),
+                        true => bounds.push(Bounded::plain(self.type_().to_string())),
+                        false => bounds.push(self.type_bound()),
                     }
                     while self.eat(&Tok::Plus) {
-                        bounds.push(self.ident());
+                        bounds.push(self.type_bound());
                     }
                     if let Some(b) = bounds.first() {
                         if kind == crate::ast::Kind::Type {
-                            kind = crate::ast::Kind::of_bound(b);
+                            kind = crate::ast::Kind::of_bound(&b.protocol);
                         }
                         if matches!(kind, crate::ast::Kind::Type | crate::ast::Kind::Ctor) {
                             type_bounds.insert(name.clone(), bounds);
@@ -2507,7 +2509,31 @@ impl<'a> Build<'a> {
                 self.eat(&Tok::Comma);
             }
         }
+        // A bound may name a parameter the binder declares after it.
+        for t in type_bounds.types_mut() {
+            crate::types::walk_type_mut(t, &mut |t| {
+                if let Type::Named(n) = t {
+                    if type_params.iter().any(|tp| tp.name == *n) {
+                        *t = Type::Param(std::mem::take(n));
+                    }
+                }
+            });
+        }
         (type_params, type_bounds)
+    }
+
+    /// A bound of a type parameter: `Mul`, or `Mul<Other = K, Output = V>`.
+    fn type_bound(&mut self) -> Bounded {
+        let mut b = Bounded::plain(self.ident());
+        if self.eat(&Tok::Lt) {
+            while !self.eat_close() {
+                let assoc = self.ident();
+                self.eat(&Tok::Eq);
+                b.fixes.push((assoc, self.type_()));
+                self.eat(&Tok::Comma);
+            }
+        }
+        b
     }
 
     /// Puts the const, type and constructor parameters of `type_params` in scope, and returns

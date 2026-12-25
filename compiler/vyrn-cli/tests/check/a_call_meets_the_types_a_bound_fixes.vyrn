@@ -1,0 +1,19 @@
+// The argument's impl fixes each type as the bound does, and so does a
+// caller's own bound: `V: Mul<Other = K>` is not `V: Mul`.
+type Vec2 = { x: Float64 }
+impl Mul for Vec2 {
+    type Other = Float64
+    fn mul(self, k: Float64) -> Vec2 { return Vec2 { x: self.x * k } }
+}
+fn scale<V: Mul<Other = K, Output = V>, K>(v: V, k: K) -> V { return v * k }
+fn square<V: Mul>(v: V) -> V { return v * v }
+fn passed<V: Mul<Other = K, Output = V>, K>(v: V, k: K) -> V { return scale(v, k) }
+fn narrowed<V: Mul<Other = K, Output = V>, K>(v: V, k: K) -> V { return square(v) }
+fn main() -> Int64 {
+    let v = Vec2 { x: 1.0 }
+    let a = passed(v, 2.0)
+    let b = scale(v, "x")
+    let c = square(v)
+    let d = narrowed(v, 2.0)
+    return 0
+}
