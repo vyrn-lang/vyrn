@@ -780,6 +780,8 @@ examples/lib/mathutil.vyrn	where$pPercent	yes	yes, emulated Int64
 examples/lib/mathutil.vyrn	where$cPercent	no, it calls `panic`	no, its effect set is trap
 examples/lib/metrics.vyrn	origin	yes	yes, emulated Int64
 examples/lib/metrics.vyrn	describe	yes	no, the result is String, not an integer, Bool or a read array of one
+examples/lib/outlines.vyrn	outline	yes	no, `m` is Mark, not an integer, Bool or a read array of one
+examples/lib/outlines.vyrn	inside	yes	no, `m` is Mark, not an integer, Bool or a read array of one
 examples/lib/remover.vyrn	remove	yes	yes, emulated Int64
 examples/lib/renamed_helper_a.vyrn	helper	yes	yes, emulated Int64
 examples/lib/renamed_helper_a.vyrn	fromA	yes	no, its effect set is alloc
@@ -1745,7 +1747,7 @@ examples/unionmembers.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/unionmembers.vyrn	Mark.shown	yes	no, its effect set is alloc
 examples/unionmembers.vyrn	Maybe.count	yes	no, `self` is Maybe<Int64>, not an integer, Bool or a read array of one
 examples/unionmembers.vyrn	Maybe.orElse	yes	no, `self` is Maybe<String>, not an integer, Bool or a read array of one
-examples/unionmembers.vyrn	weight	yes	no, the value of line 63 is Endian, not an integer, Bool or a read array of one
+examples/unionmembers.vyrn	weight	yes	no, the value of line 67 is Endian, not an integer, Bool or a read array of one
 examples/unionmembers.vyrn	width	yes	no, `c` is Codec<Big>, not an integer, Bool or a read array of one
 examples/unions.vyrn	pick	yes	yes, emulated Int64
 examples/unions.vyrn	widen	yes	yes, emulated Int64
