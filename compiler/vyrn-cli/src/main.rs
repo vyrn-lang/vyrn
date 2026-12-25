@@ -4292,17 +4292,16 @@ pub struct ServeRequest {
     /// In wire order, names lowercased here so the program's `Map` has one
     /// spelling per header.
     pub headers: Vec<(String, String)>,
-    pub body: String,
+    pub body: Vec<u8>,
 }
 
 /// The fields a served `handle`'s `Response` returned, for the wire.
 struct ServeResponse {
     pub status: i64,
     pub content_type: String,
-    pub body: String,
-    /// The `Vary` header, or `""` for none.
-    pub vary: String,
-    /// Every other header, in insertion order, written verbatim.
+    pub body: Vec<u8>,
+    /// Every other header line, in order. `HeaderName` and `HeaderValue` keep
+    /// a line's end out of each.
     pub headers: Vec<(String, String)>,
 }
 
@@ -4347,13 +4346,14 @@ enum ServeAnswer {
 ///   into module state for the host to pull a frame at a time.
 const SERVE_SHIM: &str = r#"
 import { panic as vyrnServePanic } from "std/assert"
+import { Request as VyrnServeRequest, Response as VyrnServeResponse } from "std/message"
 // ---- `vyrn serve`, appended by the CLI -------
 
 let mut vyrnServeMethod: String = ""
 let mut vyrnServePath: String = ""
 let mut vyrnServeInKeys: Array<String> = []
 let mut vyrnServeInVals: Array<String> = []
-let mut vyrnServeInBody: String = ""
+let mut vyrnServeInBody: Array<UInt8> = []
 let mut vyrnServeLive: Int64 = 0
 let mut vyrnServeFrame: String = ""
 
@@ -4392,7 +4392,7 @@ export extern fn vyrnServeBegin() {
     vyrnServePath = ""
     vyrnServeInKeys = []
     vyrnServeInVals = []
-    vyrnServeInBody = ""
+    vyrnServeInBody = []
 }
 
 export extern fn vyrnServeMethodIs(s: String) {
@@ -4408,14 +4408,14 @@ export extern fn vyrnServeHeaderIs(k: String, v: String) {
     vyrnServeInVals.push(v.copy())
 }
 
-export extern fn vyrnServeBodyIs(s: String) {
+export extern fn vyrnServeBodyIs(s: Array<UInt8>) {
     vyrnServeInBody = s.copy()
 }
 
 /// What the check sees `vyrnServeHandle` call: `handle`'s signature, waiting
 /// for nothing.
-fn vyrnServeCall(req: Request) -> Response {
-    return Response { status: 500, contentType: "", body: "", vary: "", headers: [:] }
+fn vyrnServeCall(req: VyrnServeRequest) -> VyrnServeResponse {
+    return VyrnServeResponse { status: 500, contentType: "", headers: [], body: [] }
 }
 
 /// One field of a packed response (compiler.md, Host waits).
@@ -4424,10 +4424,10 @@ fn vyrnServeField(s: String) -> String {
 }
 
 /// Call `handle` on the fields collected above and pack what it answered: the
-/// status, the content type, `vary`, whether a producer is parked behind the
+/// status, the content type, whether a producer is parked behind the
 /// response (a live answer rather than a buffered one), the header count, each
 /// header's name and value, then the body.
-export extern fn vyrnServeHandle() -> String {
+export extern fn vyrnServeHandle() -> Array<UInt8> {
     let mut hs: Map<String, String> = [:]
     let mut i = 0
     while i < vyrnServeInKeys.length {
@@ -4436,7 +4436,7 @@ export extern fn vyrnServeHandle() -> String {
         hs[k] = v
         i = i + 1
     }
-    let req = Request {
+    let req = VyrnServeRequest {
         method: vyrnServeMethod.copy(),
         path: vyrnServePath.copy(),
         headers: hs,
@@ -4444,16 +4444,14 @@ export extern fn vyrnServeHandle() -> String {
     }
     let r = vyrnServeCall(req)
     let live = if vyrnServeLive != 0 { "1" } else { "0" }
-    let head = vyrnServeField(r.status.toString()) + vyrnServeField(r.contentType) + vyrnServeField(r.vary) + vyrnServeField(live)
+    let head = vyrnServeField(r.status.toString()) + vyrnServeField(r.contentType) + vyrnServeField(live)
     let mut fields = ""
-    let mut n = 0
-    for k in r.headers.keys() {
-        if let Some(v) = r.headers[k] {
-            fields = fields + vyrnServeField(k) + vyrnServeField(v)
-            n = n + 1
-        }
+    for h in r.headers {
+        fields = fields + vyrnServeField(h.name) + vyrnServeField(h.value)
     }
-    return head + vyrnServeField(n.toString()) + fields + vyrnServeField(r.body)
+    let mut out = bytes(head + vyrnServeField(r.headers.length.toString()) + fields + "\{r.body.length}:")
+    out.append(r.body.copy())
+    return out
 }
 
 /// One frame off the parked producer. `false` is the end of the stream, and the
@@ -4581,10 +4579,10 @@ fn serve_world(
 /// call's id, under which [`wasmrun::Resident::ended`] names its end.
 fn serve_begin(res: &mut wasmrun::Resident, req: &ServeRequest) -> Result<i64, String> {
     res.tell("vyrnServeBegin", &[])?;
-    res.tell("vyrnServeMethodIs", &[&req.method])?;
-    res.tell("vyrnServePathIs", &[&req.path])?;
+    res.tell("vyrnServeMethodIs", &[req.method.as_bytes()])?;
+    res.tell("vyrnServePathIs", &[req.path.as_bytes()])?;
     for (k, v) in &req.headers {
-        res.tell("vyrnServeHeaderIs", &[k, v])?;
+        res.tell("vyrnServeHeaderIs", &[k.as_bytes(), v.as_bytes()])?;
     }
     res.tell("vyrnServeBodyIs", &[&req.body])?;
     res.begin("vyrnServeHandle", &[])
@@ -4599,22 +4597,22 @@ fn serve_end(
         Ok(v) => v.and_then(|v| v.i32()),
         Err(e) => return Err(res.trapped("vyrnServeHandle", e)),
     };
-    let packed = res.text(ptr.ok_or("vyrnServeHandle: no response")?)?;
+    let packed = res.bytes(ptr.ok_or("vyrnServeHandle: no response")?)?;
     unpack_response(&packed)
         .ok_or_else(|| "vyrnServeHandle: a response the host cannot read".into())
 }
 
 /// The response `vyrnServeHandle` packed ([`SERVE_SHIM`]) as fields
 /// ([`vyrn_cli::wire`]). `None` for anything else.
-fn unpack_response(packed: &str) -> Option<ServeAnswer> {
-    let fields = vyrn_cli::wire::fields(packed.as_bytes())?;
+fn unpack_response(packed: &[u8]) -> Option<ServeAnswer> {
+    let fields = vyrn_cli::wire::fields(packed)?;
+    let (body, fields) = fields.split_last()?;
     let mut fields = fields
         .iter()
         .map(|f| String::from_utf8_lossy(f).into_owned());
     let mut field = || fields.next();
     let status = field()?.parse().ok()?;
     let content_type = field()?;
-    let vary = field()?;
     let live = field()? == "1";
     let n: usize = field()?.parse().ok()?;
     let mut headers = Vec::new();
@@ -4624,8 +4622,7 @@ fn unpack_response(packed: &str) -> Option<ServeAnswer> {
     let resp = ServeResponse {
         status,
         content_type,
-        body: field()?,
-        vary,
+        body: body.to_vec(),
         headers,
     };
     Some(if live {
@@ -5640,7 +5637,7 @@ fn serve_answer(
         Ok(ServeAnswer::Buffered(mut resp)) => {
             eprintln!("{method} {path} -> {}", resp.status);
             if let Some((_, gen)) = dev.filter(|_| resp.content_type.starts_with("text/html")) {
-                resp.body.push_str(&reload_script(gen));
+                (resp.body).extend_from_slice(reload_script(gen).as_bytes());
                 // A validator of the page without the script would let the
                 // browser show a kept copy that names an older build, which
                 // reloads forever.
@@ -5649,13 +5646,12 @@ fn serve_answer(
                 };
                 resp.headers.retain(|(n, _)| !validator(n));
             }
-            write_response_vary(
+            write_response_with(
                 stream,
                 resp.status,
                 &resp.content_type,
-                &resp.vary,
                 &resp.headers,
-                resp.body.as_bytes(),
+                &resp.body,
             );
         }
         Ok(_) => {
@@ -5770,8 +5766,6 @@ fn parse_request(stream: &mut std::net::TcpStream) -> Result<ServeRequest, Parse
         }
     }
     body.truncate(content_length);
-    // A Vyrn `String` is UTF-8; lossy decoding would corrupt the body.
-    let body = String::from_utf8(body).map_err(|_| ParseError::Bad)?;
 
     Ok(ServeRequest {
         method,
@@ -5856,7 +5850,7 @@ fn pump_stream(
     // `body` is the stream's prologue (SSE's `retry:`), before the first frame.
     let opened = stream
         .write_all(header.as_bytes())
-        .and_then(|_| stream.write_all(head.body.as_bytes()))
+        .and_then(|_| stream.write_all(&head.body))
         .and_then(|_| stream.write_all(first.as_bytes()))
         .and_then(|_| stream.flush());
     if opened.is_err() {
@@ -5908,7 +5902,8 @@ fn pump_socket(
     use ServeCall;
 
     // `closeCode` and `maxFrame`, in the slot SSE uses for its prologue.
-    let mut nums = head.body.split_whitespace();
+    let limits = String::from_utf8_lossy(&head.body);
+    let mut nums = limits.split_whitespace();
     let mut close_code: u16 = nums.next().and_then(|s| s.parse().ok()).unwrap_or(1000);
     let max_frame: usize = nums.next().and_then(|s| s.parse().ok()).unwrap_or(0);
 
@@ -6084,7 +6079,7 @@ fn ws_write_frame(
 /// Writes one HTTP/1.1 response with `Connection: close`. Write errors are
 /// ignored: a peer that hung up must not fault the server.
 fn write_response(stream: &mut std::net::TcpStream, status: i64, content_type: &str, body: &[u8]) {
-    write_response_vary(stream, status, content_type, "", &[], body)
+    write_response_with(stream, status, content_type, &[], body)
 }
 
 /// [`write_response`] for HEAD: GET's headers and length, and no body. A
@@ -6104,13 +6099,12 @@ fn write_head_response(
     let _ = stream.flush();
 }
 
-/// [`write_response`] plus a `Vary` field and the response's own headers. An
-/// empty `vary` or `content_type` writes no line: a 304 has no media type.
-fn write_response_vary(
+/// [`write_response`] plus the response's own headers. An empty
+/// `content_type` writes no line: a 304 has no media type.
+fn write_response_with(
     stream: &mut std::net::TcpStream,
     status: i64,
     content_type: &str,
-    vary: &str,
     headers: &[(String, String)],
     body: &[u8],
 ) {
@@ -6120,11 +6114,6 @@ fn write_response_vary(
         String::new()
     } else {
         format!("Content-Type: {content_type}\r\n")
-    };
-    let vary_line = if vary.is_empty() {
-        String::new()
-    } else {
-        format!("Vary: {vary}\r\n")
     };
     let mut extra = String::new();
     for (name, value) in headers {
@@ -6137,7 +6126,7 @@ fn write_response_vary(
         format!("Content-Length: {}\r\n", body.len())
     };
     let header = format!(
-        "HTTP/1.1 {status} {reason}\r\n{type_line}{vary_line}{extra}{length_line}Connection: close\r\n\r\n"
+        "HTTP/1.1 {status} {reason}\r\n{type_line}{extra}{length_line}Connection: close\r\n\r\n"
     );
     let _ = stream.write_all(header.as_bytes());
     let _ = stream.write_all(body);
@@ -7227,7 +7216,7 @@ another bench   # trailing reason
                 .iter()
                 .map(|(n, v)| (n.to_string(), v.to_string()))
                 .collect(),
-            body: String::new(),
+            body: Vec::new(),
         };
         let ok = req(&[("host", "localhost:8080")]);
         assert_eq!(cross_origin_body(&ok), None);
@@ -7323,10 +7312,11 @@ fn handle(req: Request) -> Response {
     if req.path == "/live" {
         let xs: Array<String> = ["a", "b"]
         serveStream(fromArray(xs))
-        return Response { status: 200, contentType: "text/event-stream", body: "p", vary: "", headers: [:] }
+        return Response { status: 200, contentType: "text/event-stream", headers: [], body: bytes("p") }
     }
-    return Response { status: 200, contentType: "text/plain", body: "\{hits}", vary: "v", headers: ["X-Echo": req.method.copy()] }
+    return Response { status: 200, contentType: "text/plain", headers: [], body: bytes("\{hits}") }.with("X-Echo", req.method)
 }
+import { Request, Response } from "std/message"
 "#;
         let dir = std::env::temp_dir().join(format!("vyrn-serve-doors-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -7353,7 +7343,7 @@ fn handle(req: Request) -> Response {
             method: "GET".to_string(),
             path: path.to_string(),
             headers: vec![("host".to_string(), "localhost".to_string())],
-            body: String::new(),
+            body: Vec::new(),
         };
         // `handle` waits for nothing, so its call ends where it begins.
         let answer = |res: &mut wasmrun::Resident, path: &str| {
@@ -7371,8 +7361,7 @@ fn handle(req: Request) -> Response {
                 Ok(ServeAnswer::Buffered(r)) => {
                     assert_eq!(r.status, 200);
                     assert_eq!(r.content_type, "text/plain");
-                    assert_eq!(r.body, want);
-                    assert_eq!(r.vary, "v");
+                    assert_eq!(r.body, want.as_bytes());
                     assert_eq!(r.headers, vec![("X-Echo".to_string(), "GET".to_string())]);
                 }
                 other => panic!("expected a buffered answer, got {:?}", other.map(|_| ())),
@@ -7382,7 +7371,7 @@ fn handle(req: Request) -> Response {
         match answer(&mut res, "/live") {
             Ok(ServeAnswer::Live(r)) => {
                 assert_eq!(r.status, 200);
-                assert_eq!(r.body, "p", "the prologue crosses with the header block");
+                assert_eq!(r.body, b"p", "the prologue crosses with the header block");
             }
             other => panic!("expected a live answer, got {:?}", other.map(|_| ())),
         }
@@ -7397,7 +7386,7 @@ fn handle(req: Request) -> Response {
             other => panic!("expected a release, got {:?}", other.map(|_| ())),
         }
         match answer(&mut res, "/x") {
-            Ok(ServeAnswer::Buffered(r)) => assert_eq!(r.body, "104"),
+            Ok(ServeAnswer::Buffered(r)) => assert_eq!(r.body, b"104"),
             other => panic!("expected a buffered answer, got {:?}", other.map(|_| ())),
         }
 

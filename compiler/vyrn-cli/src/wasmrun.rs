@@ -876,9 +876,18 @@ impl Resident {
             .map_err(|e| format!("__vyrn_free: {e}"))
     }
 
-    /// Reads a returned String, its length from its header, then frees it: the
-    /// result is the caller's.
+    /// [`Resident::bytes`] as text.
     pub fn text(&mut self, ptr: i32) -> Result<String, String> {
+        Ok(String::from_utf8_lossy(&self.bytes(ptr)?).into_owned())
+    }
+
+    /// Reads a returned `String` or `Array<UInt8>`, its length from its
+    /// header, then frees it: the result is the caller's. Address 0 is the
+    /// empty array.
+    pub fn bytes(&mut self, ptr: i32) -> Result<Vec<u8>, String> {
+        if ptr == 0 {
+            return Ok(Vec::new());
+        }
         let mem = self
             .store
             .data()
@@ -891,7 +900,7 @@ impl Resident {
             .and_then(|n| usize::try_from(u64::from_le_bytes(n.try_into().ok()?)).ok())
             .and_then(|n| data.get(at + STR_HDR as usize..at + STR_HDR as usize + n))
             .ok_or_else(|| "a returned String lies outside memory".to_string())?;
-        let out = String::from_utf8_lossy(bytes).into_owned();
+        let out = bytes.to_vec();
         self.release(ptr)?;
         Ok(out)
     }
@@ -905,11 +914,12 @@ impl Resident {
         }
     }
 
-    /// Passes a door its String arguments and calls it for its effect.
-    pub fn tell(&mut self, door: &str, args: &[&str]) -> Result<(), String> {
+    /// Passes a door its `String` or `Array<UInt8>` arguments and calls it for
+    /// its effect.
+    pub fn tell(&mut self, door: &str, args: &[&[u8]]) -> Result<(), String> {
         let mut ptrs = Vec::with_capacity(args.len());
         for a in args {
-            ptrs.push(self.alloc(a.as_bytes())?);
+            ptrs.push(self.alloc(a)?);
         }
         let vals: Vec<Val> = ptrs.iter().map(|p| Val::I32(*p)).collect();
         let out = self.call(door, &vals)?;

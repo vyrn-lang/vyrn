@@ -892,7 +892,7 @@ an import of `vyrn_wait`. Its call starts the operation, takes the host's id
 and waits on it; the wake's payload is its result. `hostFetch` declares `net`,
 so it is the floor's `net` carrier (`floor::declared_carriers`).
 
-A value that crosses the boundary as a String is a list of fields: each its
+A request or a reply crosses the boundary as an `Array<UInt8>`, a list of fields: each its
 byte length in decimal ASCII, `:`, then its bytes (`vyrn_cli::wire`). `vyrn
 serve`'s packed response is one. `std/fetch` packs a request as the method,
 the URL, the header count, each header's name and value, and the body. A reply
@@ -900,8 +900,8 @@ is `ok`, the status, the header count, each header's name and value and the
 body, or one of `badUrl`, `unreachable`, `untrusted` and `badResponse` alone.
 Its headers are the Fetch standard's sort and combine, which a page's `fetch`
 applies itself: names lower-case and sorted by bytes, the values of one name
-joined by `, `, and `set-cookie` left out. A body or a value that is not UTF-8
-makes the reply `badResponse`. The embedded host (`vyrn-cli/src/fetch.rs`),
+joined by `, `, and `set-cookie` left out. A header that is not UTF-8
+makes the reply `badResponse`; a body is any bytes. The embedded host (`vyrn-cli/src/fetch.rs`),
 the native host (`wasi_net.c`) and `web/wasi-min.js` each produce these bytes,
 and `tests/all/fetch.rs` holds the three to one output.
 

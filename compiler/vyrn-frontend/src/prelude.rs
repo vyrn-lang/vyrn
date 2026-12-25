@@ -1855,7 +1855,6 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
     static OPS: OnceLock<Vec<IntrinsicOp>> = OnceLock::new();
     OPS.get_or_init(|| {
         use Type::{Float, Float32, Unit};
-        let str_ = Type::string;
         let uint = |bits| Type::IntN {
             bits,
             signed: false,
@@ -1882,7 +1881,13 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             op("concat", Spec::Builds),
             op("panic", Spec::Traps),
             op("task$hostSleep", Spec::HostWait(Unit)),
-            op("hostFetch", Spec::HostWait(str_())),
+            op(
+                "hostFetch",
+                Spec::HostWait(Type::array(Type::IntN {
+                    bits: 8,
+                    signed: false,
+                })),
+            ),
             op("task$hostCancel", Spec::Effect(Unit)),
             op("task$hostDone", Spec::Effect(Unit)),
             op("task$taskId", Spec::Tasks),
@@ -2792,8 +2797,6 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                 "ModuleCode",
                 "MemberInfo",
                 "ContractInfo",
-                "Request",
-                "Response",
                 "TypeNode",
                 "TypeMember",
                 "TypeArg",

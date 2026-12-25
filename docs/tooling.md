@@ -223,8 +223,8 @@ Runs the root file's `bench "name" { ... }` blocks in declaration order.
 
 An HTTP/1.1 host on `std::net` that calls the file's
 `fn handle(req: Request) -> Response`. The default port is 8080. `Request` and
-`Response` are prelude records, so `handle` is an ordinary function that tests
-and `main` can call.
+`Response` are records of `std/message`, so `handle` is an ordinary function that
+tests and `main` can call. A body crosses as bytes both ways.
 
 Without `--workers`, one instance answers every request, so module state
 needs no locking. A `handle` that does not wait runs each request to its end

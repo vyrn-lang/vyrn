@@ -375,11 +375,12 @@ fn a_pages_ssr_half_may_load_from_the_server_that_mounts_it() {
         r#"import { pages } from "std/ui"
 import { route } from pages("./app/routes")
 fn main() -> Int64 {
-    let r = route(Request { method: "GET", path: "/", headers: [:], body: "" })
-    print("\{r.status} \{r.body}")
+    let r = route(Request { method: "GET", path: "/", headers: [:], body: [] })
+    print("\{r.status} \{r.bodyText() ?? ""}")
     return 0
 }
 import { print } from "std/io"
+import { Request } from "std/message"
 "#,
     );
     write(
@@ -441,8 +442,9 @@ fn a_server_page_mounted_by_the_client_root_is_refused() {
         "import { pages } from \"std/ui\"\n\
          import { route } from pages(\"../server/pages\")\n\
          fn main() -> Int64 {\n    \
-         let r = route(Request { method: \"GET\", path: \"/leak\", headers: [:], body: \"\" })\n    \
-         print(r.body)\n    return 0\n}\nimport { print } from \"std/io\"\n",
+         let r = route(Request { method: \"GET\", path: \"/leak\", headers: [:], body: [] })\n    \
+         print(r.bodyText() ?? \"\")\n    return 0\n}\nimport { print } from \"std/io\"\n\
+        import { Request } from \"std/message\"\n",
     );
     let out = vyrn()
         .arg("run")

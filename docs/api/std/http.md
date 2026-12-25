@@ -139,7 +139,7 @@ answered with 304. A missing field writes no header rather than trapping.
 
 ### `fn vary(self, String) -> Route`
 
-The `Vary` header, written to `Response.vary`.
+The `Vary` header, in place of the handler's.
 
 ### `fn status(self, Int64) -> Route`
 

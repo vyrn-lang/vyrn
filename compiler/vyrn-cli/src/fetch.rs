@@ -392,9 +392,6 @@ fn read_response(r: &mut impl BufRead, head: bool) -> Result<Vec<u8>, Fail> {
         r.read_to_end(&mut body)?;
         body
     };
-    if std::str::from_utf8(&body).is_err() {
-        return Err(Fail::BadResponse);
-    }
     Ok(pack_reply(status, headers, &body))
 }
 
@@ -548,6 +545,9 @@ mod tests {
             Err(Fail::Unreachable)
         );
         assert_eq!(read(b"SMTP 220\r\n\r\n"), Err(Fail::BadResponse));
-        assert_eq!(read(b"HTTP/1.1 200 OK\r\n\r\n\xff"), Err(Fail::BadResponse));
+        // A body is bytes, text or not.
+        let bytes = read(b"HTTP/1.1 200 OK\r\n\r\n\xff").expect("a response");
+        let f = crate::wire::fields(&bytes).expect("fields");
+        assert_eq!(f, [&b"ok"[..], b"200", b"0", b"\xff"]);
     }
 }

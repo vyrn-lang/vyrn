@@ -80,6 +80,7 @@ generics	clean
 genref	clean
 gentable	clean
 graphql	clean
+header_line_fail	other
 herofield	clean
 htmlrefuse	other
 htmltree	other

@@ -422,10 +422,6 @@ static int read_response(struct rd* r, int head, struct buf* out) {
             goto done;
         }
     }
-    if (!utf8(body.p, body.n)) {
-        rc = BAD_RESPONSE;
-        goto done;
-    }
     /* Sorted by name, stably, then each name's values joined by ", ";
        `set-cookie` is left out. */
     for (size_t i = 1; i < nh; i++)

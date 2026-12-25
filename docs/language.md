@@ -381,7 +381,7 @@ fn twice(ms: Int64) -> Result<Int64, String> {
 Waiting code runs the same on every engine. A `main` that waits is the first task, and each call of an `export extern fn` that waits starts one more, whose result the host reads once the task ends; a call from Vyrn code is an ordinary awaited call. The host delivers each completion through the module's `__vyrn_wake`, and the module resumes the task that waited on it, in the order the completions arrive. So the same deliveries print the same bytes everywhere.
 
 - A cancelled wait ends its task where it waited. Each function on the task's path releases what a `return` there would release, its callers do the same, and a cancelled `main` exits 1 once every task that still runs has ended.
-- `fetch(req)` from `std/fetch` sends an HTTP request and waits for the whole response: `Ok` of the prelude `Response`, or `Err` of a `FetchError` (`BadUrl`, `Unreachable`, `Untrusted`, `BadResponse`). A fetch that a `race` or `timeout` cancels is aborted on the host and, as any cancelled wait, yields no value. `fetchText(url)` is the body of a `GET`.
+- `fetch(req)` from `std/fetch` sends an HTTP request and waits for the whole response: `Ok` of a `std/message` `Response`, or `Err` of a `FetchError` (`BadUrl`, `Unreachable`, `Untrusted`, `BadResponse`). A fetch that a `race` or `timeout` cancels is aborted on the host and, as any cancelled wait, yields no value. `fetchText(url)` is the body of a `GET`.
 
 #### Tasks
 
@@ -913,7 +913,7 @@ export contract Page {
 
 `export extern fn name(..) { .. }` is an ordinary function that is also exported to the host, so a browser timer or button can call it.
 
-An extern signature may use `Int64`, the sized integers, `Float64`, `Float32`, `Bool` and `String`. Any other type is refused at the declaration.
+An extern signature may use `Int64`, the sized integers, `Float64`, `Float32`, `Bool`, `String` and `Array<UInt8>`, which is a `Uint8Array` in JavaScript. Any other type is refused at the declaration.
 
 `intrinsic fn name<T>(..) -> R effects a, b` declares a function the machine supplies: a signature, a doc and the effects of a call, and no body. Only a std module may declare one; any other is refused at the declaration. A module calls it after it imports it, as any std function: `print` is `std/io`'s and `panic` is `std/assert`'s. Each word after `effects` names an effect in camel case (`writeOutput`, `trap`), and a word that names none is refused. A result spelled `Never` is a call that does not return. A result clause after the result type, in the grammar of a function's, is a postulate: no body proves it, and every call assumes it. An `intrinsic fn` member of an `impl T { .. }` in the home of `T`, named by a builtin's method (`Array.push`, `Array.pop`, `Array.swapRemove`) or by a builtin with no method spelling (`String.bytes`), states what each call of that builtin assumes, over the call as the compiler writes it (`xs.push(v)` is `xs = push(xs, v)`); the compiler reads it, and no program calls it by name.
 
@@ -942,7 +942,7 @@ An extern signature may use `Int64`, the sized integers, `Float64`, `Float32`, `
 
 `save(path, value)`, `load(T, path)` and `loadOr` persist a typed value atomically through `std/storage`; `load` answers `Missing`, `Corrupt(issues)` or `Loaded(value)`.
 
-`vyrn serve` runs a program that declares `fn handle(req: Request) -> Response`. `Request` and `Response` are records every program can name; request header names are lowercase.
+`vyrn serve` runs a program that declares `fn handle(req: Request) -> Response`. `Request` and `Response` are records of `std/message`; a body is an `Array<UInt8>`, request header names are lowercase, and a response's headers are a list, so a name may repeat.
 
 ### Logging
 

@@ -25,16 +25,17 @@ fn main() -> Int64 {
 fn handle(req: Request) -> Response {
     hits = hits + 1
     if req.path == "/health" {
-        return Response { status: 200, contentType: "text/plain", body: "ok", vary: "", headers: [:] }
+        return Response.text(200, "text/plain", "ok")
     }
     if req.path == "/boom" {
         let z = hits - hits
         let bad = hits / z
-        return Response { status: 200, contentType: "text/plain", body: bad.toString(), vary: "", headers: [:] }
+        return Response.text(200, "text/plain", bad.toString())
     }
-    return Response { status: 200, contentType: "text/plain", body: "hits=\{hits.toString()}", vary: "", headers: [:] }
+    return Response.text(200, "text/plain", "hits=\{hits.toString()}")
 }
 import { print } from "std/io"
+import { Request, Response } from "std/message"
 "#;
 
 /// A running `vyrn serve` child plus drained stdout/stderr buffers. Dropping
@@ -140,6 +141,42 @@ fn get(port: u16, path: &str) -> (String, String) {
     )
 }
 
+/// A server that answers a request's bytes reversed, and its cookies apart.
+const BYTES_SRC: &str = r#"
+fn handle(req: Request) -> Response {
+    let mut back: Array<UInt8> = []
+    let mut i = req.body.length
+    while i > 0 {
+        i = i - 1
+        back.push(req.body[i])
+    }
+    return Response.bytes(200, "application/octet-stream", back)
+        .with("Set-Cookie", "a=1")
+        .with("Set-Cookie", "b=2")
+}
+import { Request, Response } from "std/message"
+"#;
+
+/// A body crosses both ways as bytes, NUL and invalid UTF-8 included, and a
+/// repeated header name keeps its lines.
+#[test]
+fn a_body_is_bytes_and_a_header_repeats() {
+    let s = start_server_on(BYTES_SRC, &[]);
+    let mut stream = TcpStream::connect(("127.0.0.1", s.server.port)).expect("connect");
+    stream
+        .write_all(b"POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 4\r\n\r\n\x00\x89P\xff")
+        .expect("write request");
+    let mut got = Vec::new();
+    stream.read_to_end(&mut got).expect("read response");
+    let text = String::from_utf8_lossy(&got).to_string();
+    assert!(got.ends_with(b"\r\n\r\n\xffP\x89\x00"), "{text}");
+    assert!(text.contains("\r\nContent-Length: 4\r\n"), "{text}");
+    assert!(
+        text.contains("\r\nSet-Cookie: a=1\r\nSet-Cookie: b=2\r\n"),
+        "{text}"
+    );
+}
+
 #[test]
 fn module_state_persists_across_requests() {
     let s = start_server();
@@ -167,8 +204,9 @@ export fn handle<T>(x: consume T) -> T { return x }
     let src = r#"
 import { twice } from "./LIB"
 fn handle(req: Request) -> Response {
-    return Response { status: 200, contentType: "text/plain", body: "\{twice(2)}", vary: "", headers: [:] }
+    return Response.text(200, "text/plain", "\{twice(2)}")
 }
+import { Request, Response } from "std/message"
 "#;
     let s = start_server_on(&src.replace("LIB", &lib), &[]);
     assert_eq!(get(s.server.port, "/").1, "4");
@@ -219,9 +257,10 @@ fn deeper(n: Int64) -> Int64 {
 fn handle(req: Request) -> Response {
     let n = if req.path == "/overflow" { deeper(0) } else { 300 }
     let got = down(n, req.path == "/trap")
-    return Response { status: 200, contentType: "text/plain", body: got.toString(), vary: "", headers: [:] }
+    return Response.text(200, "text/plain", got.toString())
 }
 import { panic } from "std/assert"
+import { Request, Response } from "std/message"
 "#,
         &[],
     );
@@ -300,11 +339,12 @@ fn main() -> Int64 {
 
 fn handle(req: Request) -> Response {
     if req.path == "/fib" {
-        return Response { status: 200, contentType: "text/plain", body: fib(20).toString(), vary: "", headers: [:] }
+        return Response.text(200, "text/plain", fib(20).toString())
     }
-    return Response { status: 200, contentType: "text/plain", body: "echo:\{req.path}", vary: "", headers: [:] }
+    return Response.text(200, "text/plain", "echo:\{req.path}")
 }
 import { print } from "std/io"
+import { Request, Response } from "std/message"
 "#;
 
 #[test]
@@ -349,12 +389,13 @@ fn workers_survive_a_trap_and_keep_serving() {
         r#"
 fn handle(req: Request) -> Response {
     if req.path == "/boom" {
-        let n = req.body.byteLength
+        let n = req.body.length
         let z = n - n
-        return Response { status: 200, contentType: "text/plain", body: (n / z).toString(), vary: "", headers: [:] }
+        return Response.text(200, "text/plain", (n / z).toString())
     }
-    return Response { status: 200, contentType: "text/plain", body: "ok", vary: "", headers: [:] }
+    return Response.text(200, "text/plain", "ok")
 }
+import { Request, Response } from "std/message"
 "#,
         &["--workers", "2"],
     );
@@ -382,8 +423,9 @@ fn bump() -> Int64 {
 }
 
 fn handle(req: Request) -> Response {
-    return Response { status: 200, contentType: "text/plain", body: bump().toString(), vary: "", headers: [:] }
+    return Response.text(200, "text/plain", bump().toString())
 }
+import { Request, Response } from "std/message"
 "#;
     let err = workers_refusal(src);
     assert!(
@@ -411,8 +453,9 @@ fn apply(f: fn(Int64) -> Int64, x: Int64) -> Int64 {
 }
 
 fn handle(req: Request) -> Response {
-    return Response { status: 200, contentType: "text/plain", body: apply(bump, 1).toString(), vary: "", headers: [:] }
+    return Response.text(200, "text/plain", apply(bump, 1).toString())
 }
+import { Request, Response } from "std/message"
 "#;
     let err = workers_refusal(src);
     assert!(
@@ -451,8 +494,9 @@ export fn base() -> Int64 { return hits }
 let mut hits: Int64 = 0
 fn handle(req: Request) -> Response {
     hits = hits + base()
-    return Response { status: 200, contentType: "text/plain", body: hits.toString(), vary: "", headers: [:] }
+    return Response.text(200, "text/plain", hits.toString())
 }
+import { Request, Response } from "std/message"
 "#;
     std::fs::write(dir.join("srv.vyrn"), src).expect("write the server");
     let out = Command::new(env!("CARGO_BIN_EXE_vyrn"))
@@ -488,10 +532,11 @@ fn handle(req: Request) -> Response {
     if req.path == "/cond" {
         // What `mount` hands back for a matched `If-None-Match`: the validators
         // stay, the body and the media type go.
-        return Response { status: 304, contentType: "", body: "", vary: "Accept", headers: ["ETag": "\"abc\"", "Cache-Control": "max-age=60"] }
+        return Response.text(304, "", "").with("Vary", "Accept").with("ETag", "\"abc\"").with("Cache-Control", "max-age=60")
     }
-    return Response { status: 200, contentType: "text/plain", body: "ok", vary: "", headers: ["ETag": "\"abc\"", "Cache-Control": "max-age=60"] }
+    return Response.text(200, "text/plain", "ok").with("ETag", "\"abc\"").with("Cache-Control", "max-age=60")
 }
+import { Request, Response } from "std/message"
 "#;
 
 #[test]
@@ -589,24 +634,25 @@ fn silent(c: Cursor) -> Option<String> {
 fn handle(req: Request) -> Response {
     if req.path == "/live" {
         serveStream(unfold(0, tick))
-        return Response { status: 200, contentType: "text/event-stream", body: "retry: 500\n\n", vary: "", headers: [:] }
+        return Response.text(200, "text/event-stream", "retry: 500\n\n")
     }
     if req.path == "/mapped" {
         serveStream(unfold(0, nums).map(frame))
-        return Response { status: 200, contentType: "text/event-stream", body: "retry: 500\n\n", vary: "", headers: [:] }
+        return Response.text(200, "text/event-stream", "retry: 500\n\n")
     }
     if req.path == "/empty" {
         serveStream(unfold(0, silent))
-        return Response { status: 200, contentType: "text/event-stream", body: "retry: 500\n\n", vary: "", headers: [:] }
+        return Response.text(200, "text/event-stream", "retry: 500\n\n")
     }
     if req.path == "/steps" {
-        return Response { status: 200, contentType: "text/plain", body: "\{steps}", vary: "", headers: [:] }
+        return Response.text(200, "text/plain", "\{steps}")
     }
     if req.path == "/probe" {
-        return Response { status: 200, contentType: "text/plain", body: "\{cursorGet(saved)}", vary: "", headers: [:] }
+        return Response.text(200, "text/plain", "\{cursorGet(saved)}")
     }
-    return Response { status: 404, contentType: "text/plain", body: "no", vary: "", headers: [:] }
+    return Response.text(404, "text/plain", "no")
 }
+import { Request, Response } from "std/message"
 "#;
 
 /// Opens `path`, reads until `want` bytes have arrived or the read deadline
@@ -830,13 +876,7 @@ fn accept(req: Request) -> String {
 /// the handshake and the first frame — so it carries the two numbers the host
 /// frames with: the close code and the fragment limit.
 fn upgrade(req: Request, params: String) -> Response {
-    return Response {
-        status: 101,
-        contentType: "",
-        body: params.copy(),
-        vary: "",
-        headers: ["Upgrade": "websocket", "Connection": "Upgrade", "Sec-WebSocket-Accept": accept(req)],
-    }
+    return Response.text(101, "", params.copy()).with("Upgrade", "websocket").with("Connection", "Upgrade").with("Sec-WebSocket-Accept", accept(req))
 }
 
 fn handle(req: Request) -> Response {
@@ -849,13 +889,14 @@ fn handle(req: Request) -> Response {
         return upgrade(req, "1001 40")
     }
     if req.path == "/steps" {
-        return Response { status: 200, contentType: "text/plain", body: "\{steps}", vary: "", headers: [:] }
+        return Response.text(200, "text/plain", "\{steps}")
     }
     if req.path == "/probe" {
-        return Response { status: 200, contentType: "text/plain", body: "\{cursorGet(saved)}", vary: "", headers: [:] }
+        return Response.text(200, "text/plain", "\{cursorGet(saved)}")
     }
-    return Response { status: 404, contentType: "text/plain", body: "no", vary: "", headers: [:] }
+    return Response.text(404, "text/plain", "no")
 }
+import { Request, Response } from "std/message"
 "#;
 
 /// RFC 6455 1.3's worked example: this key must produce this accept value, which
@@ -1116,9 +1157,10 @@ fn handle(req: Request) -> Response {
     let live: Array<Live> = []
     return match mount(req, groups, live, sockets()) {
         Some(r) => r,
-        None => Response { status: 404, contentType: "text/plain", body: "no route", vary: "", headers: [:] },
+        None => Response.text(404, "text/plain", "no route"),
     }
 }
+import { Request, Response } from "std/message"
 "#;
 
 #[test]
@@ -1235,8 +1277,9 @@ fn main() -> Int64 {
 }
 
 fn handle(req: Request) -> Response {
-    return Response { status: 200, contentType: "text/html", body: "<p>\{msg()}</p>", vary: "", headers: [:] }
+    return Response.text(200, "text/html", "<p>\{msg()}</p>")
 }
+import { Request, Response } from "std/message"
 "#;
 
 fn start_dev() -> Dev {
@@ -1355,7 +1398,7 @@ let mut ended: Int64 = 0
 let mut parked: Int64 = 0
 
 fn reply(status: Int64, body: consume String) -> Response {
-    return Response { status: status, contentType: "text/plain", body: body, vary: "", headers: [:] }
+    return Response.text(status, "text/plain", body)
 }
 
 fn handle(req: Request) -> Response {
@@ -1380,6 +1423,7 @@ fn handle(req: Request) -> Response {
     ended = ended + 1
     return reply(200, "\{req.path} before=\{before} after=\{count} ended=\{ended}")
 }
+import { Request, Response } from "std/message"
 "#;
 
 /// Returns once `/parked` answers `n`: that many requests reached their wait.
@@ -1474,14 +1518,15 @@ let mut parked: Int64 = 0
 
 fn handle(req: Request) -> Response {
     if req.path == "/parked" {
-        return Response { status: 200, contentType: "text/plain", body: "\{parked}", vary: "", headers: [:] }
+        return Response.text(200, "text/plain", "\{parked}")
     }
     if req.path == "/slow" {
         parked = parked + 1
         await sleep(60000)
     }
-    return Response { status: 200, contentType: "text/plain", body: msg(), vary: "", headers: [:] }
+    return Response.text(200, "text/plain", msg())
 }
+import { Request, Response } from "std/message"
 "#,
     );
     let slow = get_later(d.server.port, "/slow", Duration::ZERO);
@@ -1510,8 +1555,9 @@ fn handle(req: Request) -> Response {
         ms = 1500
     }
     await sleep(ms)
-    return Response { status: 200, contentType: "text/plain", body: req.path.copy(), vary: "", headers: [:] }
+    return Response.text(200, "text/plain", req.path.copy())
 }
+import { Request, Response } from "std/message"
 "#;
 
 /// Each worker's instance interleaves its own requests: with one worker, the
@@ -1643,7 +1689,7 @@ fn upstream() -> String {
 }
 
 fn reply(body: consume String) -> Response {
-    return Response { status: 200, contentType: "text/plain", body: body, vary: "", headers: [:] }
+    return Response.text(200, "text/plain", body)
 }
 
 fn hang() -> Result<String, FetchError> {
@@ -1675,6 +1721,7 @@ fn handle(req: Request) -> Response {
         Err(_) => reply("failed"),
     }
 }
+import { Request, Response } from "std/message"
 "#
     .replace("PORT", &port.to_string())
 }
@@ -1806,8 +1853,9 @@ fn handle(req: Request) -> Response {
         Ok(b) => b,
         Err(_) => "failed",
     }
-    return Response { status: 200, contentType: "text/plain", body: "\{msg()} \{body}", vary: "", headers: [:] }
+    return Response.text(200, "text/plain", "\{msg()} \{body}")
 }
+import { Request, Response } from "std/message"
 "#;
     let d = start_dev_on(&src.replace("PORT", &up.port.to_string()));
     assert_eq!(get(d.server.port, "/now").1, "one now");

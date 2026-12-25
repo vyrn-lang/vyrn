@@ -123,13 +123,13 @@ import { rpcHandle } from rpc(\"./server/api\")
 
 fn show(r: Option<Response>) {
     match r {
-        Some(res) => print(\"\\{res.status} \\{res.body}\"),
+        Some(res) => print(\"\\{res.status} \\{res.bodyText() ?? \"\"}\"),
         None => print(\"not ours\"),
     }
 }
 
 fn hit(method: String, path: String, body: String) {
-    show(rpcHandle(Request { method: method.copy(), path: path.copy(), headers: [:], body: body.copy() }))
+    show(rpcHandle(Request { method: method.copy(), path: path.copy(), headers: [:], body: bytes(body) }))
 }
 
 fn main() -> Int64 {
@@ -143,7 +143,8 @@ fn main() -> Int64 {
     hit(\"GET\", \"/elsewhere\", \"\")
     return 0
 }
-import { print } from \"std/io\"\n";
+import { print } from \"std/io\"\n\
+        import { Request, Response } from \"std/message\"\n";
 
 #[test]
 fn every_export_is_mounted_at_its_derived_path() {

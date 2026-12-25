@@ -63,7 +63,6 @@ The compiler injects these declarations into every program, so a file names them
 | `ModuleCode`, `FnCode`, `ParamCode`, `TypeCode` | What `moduleCode(path)` answers in a generator: the `ModuleInterface`, with each parameter type, return type (`None` for `Unit`), type declaration and shape node paired with itself as `Code`; `TypeCode.nodes[i]` is `info.shape[i]` as a `TypeArgNode`. |
 | `TypeArg`, `TypeArgNode` | What `toJson`'s and `fromJson`'s generators receive: the checked types its call sites need, as one graph of nodes, each a `TypeNode` paired with its type as `Code`. |
 | `ContractInfo`, `MemberInfo` | What `contractOf(Name)` answers in a generator. |
-| `Request`, `Response` | The HTTP surface `vyrn serve` and `std/ui` use. Request header names are lowercase; `Response.headers` holds every header but `Vary`, which has its own field. |
 
 ## Modules
 
@@ -132,6 +131,8 @@ The compiler injects these declarations into every program, so a file names them
 | `std/io` | `print(x)`: `x` and a newline on standard output. |
 | `std/env` | `env(name)`, an environment variable's value or `None`. It needs the `env` capability, which a page's artifact lacks. |
 | `std/fs` | `readFile`, `readFileBytes`, `writeFile`, `writeFileBytes`, `appendFile`, `appendFileBytes`, `copyFile`, `renameFile`, `removeFile` and `fsyncFile` for files, `createDir`, `removeDir`, `listDir` and `listDirKinds` for directories, and `fileInfo` and `exists` for either. Each but `exists` answers a `Result` whose error names the path. A generator reads through the loader's resolver, limited to the paths its caller passed. |
+| `std/message` | `Request` and `Response`, what `vyrn serve` hands `handle` and `fetch` answers. `Response.text(status, contentType, body)` and `Response.bytes(..)` make one, `with(name, value)` adds a header line, `set(name, value)` replaces it, `header(name)` reads it and `bodyText()` reads the body as text. `HeaderName` and `HeaderValue` refuse a line's end, so no value adds a header of its own. |
+| `std/cookies` | `cookies(req)`, the cookies a request sends, and `cookie(name, value)`, a cookie whose `line()` is a `Set-Cookie` value: closed to scripts and to other sites unless a field says otherwise. |
 | `std/fetch` | `fetch(req)` sends a `FetchRequest` and waits for the `Response` or a `FetchError`; `fetchText(url)` is the body of a `GET`. A cancelled fetch is aborted on the host. HTTP/1.1, no redirect followed. |
 | `std/task` | `sleep(ms)` waits `ms` milliseconds while the host runs other tasks. A function that calls it waits, and each call is marked `await` (language.md, Waiting). `join(t)` waits for a task `fork` started and `cancel(t)` ends it; `both`, `race`, `timeout`, `joinAll` and `Group` wait for several tasks at once (language.md, Tasks and Running calls at once). |
 
