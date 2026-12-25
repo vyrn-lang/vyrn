@@ -263,6 +263,14 @@ pub fn proof_keys(program: &Program) -> Vec<u64> {
         program.module_hashes.hash(&mut h);
         cited(program, i).iter().for_each(|j| keys[*j].hash(&mut h));
         let mut names = theorem_names(t);
+        // Which theorem an imported name is: `ns.name` is spelled as `ns`.
+        let bound = |local: &str| {
+            let head = local.split('.').next();
+            names.iter().any(|n| Some(n.as_str()) == head)
+        };
+        (program.theorem_imports.iter())
+            .filter(|i| i.into.is_none() && bound(&i.local))
+            .for_each(|i| i.hash(&mut h));
         let mut seen = HashSet::new();
         while let Some(name) = names.pop() {
             let read =
@@ -296,7 +304,12 @@ pub fn cited(program: &Program, i: usize) -> Vec<usize> {
 }
 
 /// Every name `t`'s statement and tactics spell.
-fn theorem_names(t: &crate::ast::Theorem) -> Vec<String> {
+pub(crate) fn theorem_names(t: &crate::ast::Theorem) -> Vec<String> {
+    proof_names(Some(&t.claim), &t.tactics)
+}
+
+/// Every name `claim` and `steps` spell.
+pub(crate) fn proof_names(claim: Option<&Expr>, steps: &[crate::ast::TacticAt]) -> Vec<String> {
     fn tactics<'t>(steps: &'t [crate::ast::TacticAt], out: &mut Vec<&'t Expr>) {
         use crate::ast::Tactic;
         for s in steps {
@@ -317,8 +330,8 @@ fn theorem_names(t: &crate::ast::Theorem) -> Vec<String> {
             }
         }
     }
-    let mut exprs = vec![&t.claim];
-    tactics(&t.tactics, &mut exprs);
+    let mut exprs: Vec<&Expr> = claim.into_iter().collect();
+    tactics(steps, &mut exprs);
     let mut out = Vec::new();
     for e in exprs {
         crate::ast::each_expr_in(e, &mut |x| {
@@ -329,10 +342,12 @@ fn theorem_names(t: &crate::ast::Theorem) -> Vec<String> {
     out
 }
 
-/// The name a variable or a call spells.
+/// The name a variable, a call or a member spells: `ns.name` under a namespace
+/// cites `name`.
 fn named(e: &Expr) -> Option<String> {
     match e {
         Expr::Var { name, .. } | Expr::Call { name, .. } => Some(name.clone()),
+        Expr::Field { field, .. } => Some(field.clone()),
         _ => None,
     }
 }

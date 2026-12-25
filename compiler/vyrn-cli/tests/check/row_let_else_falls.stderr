@@ -1,0 +1,1 @@
+row_let_else_falls.vyrn:5:9: the `else` of a `let` must leave the block: end it with `return`, `break`, `continue` or a call that never returns

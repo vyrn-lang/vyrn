@@ -17,7 +17,9 @@ fn repo_root() -> PathBuf {
 
 /// Whether a line of `src` opens a theorem.
 fn declares_theorem(src: &str) -> bool {
-    src.lines().any(|l| l.trim_start().starts_with("theorem "))
+    let theorem =
+        |l: &str| l.starts_with("theorem ") || l.starts_with("export ") && l.contains(" theorem ");
+    src.lines().any(|l| theorem(l.trim_start()))
 }
 
 #[test]

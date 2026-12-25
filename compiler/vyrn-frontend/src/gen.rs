@@ -476,7 +476,7 @@ pub(crate) fn escape_string_literal(s: &str) -> String {
 
 /// Returns whether `s` is one non-keyword Vyrn identifier, decided by the
 /// lexer.
-fn is_bare_identifier(s: &str) -> bool {
+pub(crate) fn is_bare_identifier(s: &str) -> bool {
     match crate::lexer::lex(s) {
         Ok(toks) => {
             matches!(toks.first().map(|t| &t.tok), Some(crate::lexer::Tok::Ident(n)) if n == s)
@@ -577,10 +577,16 @@ pub fn gen_vyrn_nodes_lit(source: &str, start: crate::recognizer::Start) -> Expr
 }
 
 /// Runs the lexer over `source` as `(kind, text, line, col, byte start)` rows: the one
-/// place the `lex` builtin's token list is decided.
+/// place the `lex` builtin's token list is decided. A source that does not lex is one
+/// `error` row: the refusal's sentence, where it sits.
 pub(crate) fn lexed(source: &str) -> Vec<(String, String, i64, i64, i64)> {
-    let Ok(scan) = crate::lexer::scan(source) else {
-        return Vec::new();
+    let scan = match crate::lexer::scan(source) {
+        Ok(scan) => scan,
+        Err(d) => {
+            let start = crate::lexer::offset_of(source, d.line, d.col);
+            let row = (d.line as i64, d.col as i64, start as i64);
+            return vec![("error".to_string(), d.message, row.0, row.1, row.2)];
+        }
     };
     let starts: Vec<usize> = (scan.items.iter())
         .filter(|i| !matches!(i.kind, crate::lexer::TrivKind::Comment))
@@ -1029,15 +1035,16 @@ pub fn generate(
     args: &[crate::consteval::ConstVal],
     inputs: GenInputs<'_>,
 ) -> Result<GenOutput, GenError> {
+    let named = program.spellings.written(fn_name);
     // Without an engine no `gen fn` can run, and the error says so.
     let Some(engine) = inputs.engine else {
         return Err(GenError::Failed(format!(
-            "cannot run the generator `{fn_name}`: no generation engine is installed"
+            "cannot run the generator `{named}`: no generation engine is installed"
         )));
     };
     engine(program, fn_name, args, &inputs).unwrap_or_else(|| {
         Err(GenError::Failed(format!(
-            "cannot run the generator `{fn_name}`: the installed generation engine declined it"
+            "cannot run the generator `{named}`: the installed generation engine declined it"
         )))
     })
 }
@@ -1095,25 +1102,25 @@ pub fn island_verdicts(
 ) -> Vec<Diagnostic> {
     use crate::consteval::ConstVal;
     let mut out = Vec::new();
-    let Some((root, opts, resolver)) = linker else {
+    let Some((root, opts, resolver)) = linker.filter(|_| !sites.is_empty()) else {
         return out;
     };
+    // Beside the program's root, not the grammar, and beside std where that
+    // root is a std module: a root in the std tree skims the bodies of the
+    // report it writes. The key names the grammar, because a process keeps a
+    // generator module by its key.
+    let root = crate::loader::normalize(root);
+    let std_root = opts.std_root.as_deref();
+    let std_dir =
+        (std_root.filter(|_| crate::loader::in_std(&root, opts))).map(crate::loader::normalize);
+    let beside = std_dir.as_deref().unwrap_or(&root);
+    let dir = beside.rsplit_once('/').map_or("", |(d, _)| d);
     let mut seen = std::collections::HashSet::new();
     let mut maps: HashMap<Option<String>, Vec<crate::lexer::LiteralMap>> = HashMap::new();
     for site in sites {
         if !seen.insert((&site.module, site.line, site.col)) {
             continue;
         }
-        // Beside the program's root, not the grammar, and beside std where that
-        // root is a std module: a root in the std tree skims the bodies of the
-        // report it writes. The key names the grammar, because a process keeps a
-        // generator module by its key.
-        let root = crate::loader::normalize(root);
-        let std_root = opts.std_root.as_deref();
-        let std_dir =
-            (std_root.filter(|_| crate::loader::in_std(&root, opts))).map(crate::loader::normalize);
-        let beside = std_dir.as_deref().unwrap_or(&root);
-        let dir = beside.rsplit_once('/').map_or("", |(d, _)| d);
         let spec = crate::loader::import_specifier(dir, &site.island.grammar, std_root);
         let at = format!("{dir}/{ISLAND_ROOT}.{}.vyrn", spec.replace(['/', '.'], "_"));
         let source = format!(
@@ -1217,24 +1224,24 @@ pub fn derive(
         }
     }
     for g in gens {
+        let (key, name) = declared(program, g);
         let roots: Vec<crate::ast::Type> = sites
             .iter()
             .filter(|s| s.g == g)
             .map(|s| s.ty.clone())
             .collect();
-        let (arg, placed) = crate::schema_reflect::type_arg_lit(&roots, &types);
+        let (arg, placed, ruled) = crate::schema_reflect::type_arg_lit(&roots, &types);
         if let Some(i) = placed.iter().position(Option::is_none) {
             return Err(unplaced(format!(
-                "generator `{g}` cannot reflect `{}`: it has no wire form or no source spelling",
+                "generator `{name}` cannot reflect `{}`: it has no wire form or no source spelling",
                 roots[i]
             )));
         }
         let Some((_, opts, resolver)) = linker else {
             return Err(unplaced(format!(
-                "cannot run the generator `{g}`: no load links its module"
+                "cannot run the generator `{name}`: no load links its module"
             )));
         };
-        let (key, name) = declared(program, g);
         let inner = crate::loader::generator_opts(opts, key).map_err(|r| unplaced(r.render()))?;
         let root = program.spellings.root.as_str();
         let refused = |ds: Vec<Diagnostic>| -> String {
@@ -1244,7 +1251,7 @@ pub fn derive(
                     Some(_) => d,
                     None => crate::loader::in_module(d, key, root),
                 })
-                .map(|d| format!("generator `{g}` does not check: {}", d.render()))
+                .map(|d| format!("generator `{name}` does not check: {}", d.render()))
                 .collect()
         };
         // The cache key holds the `TypeArg` literal, so a change to a reflected
@@ -1285,11 +1292,11 @@ pub fn derive(
                 unplaced("the engine asked to check a checked program".to_string())
             }
         })?;
-        let (fns, decls) = adopt(&written.written.source, g).map_err(unplaced)?;
+        let (fns, decls) = adopt(&written.written.source, (g, name), &ruled).map_err(unplaced)?;
         for s in sites.iter().filter(|s| s.g == g) {
             if !fns.iter().any(|f| f.name == derived_name(g, &s.ty)) {
                 return Err(unplaced(format!(
-                    "generator `{g}` wrote no entry for `{}`: each root node's `name` must be a function",
+                    "generator `{name}` wrote no entry for `{}`: each root node's `name` must be a function",
                     s.ty
                 )));
             }
@@ -1314,19 +1321,24 @@ fn declared<'a>(program: &'a Program, g: &'a str) -> (&'a str, &'a str) {
     (module.unwrap_or(&program.spellings.root), g)
 }
 
-/// Parses what generator `g` wrote, `src`, and renames each function and type
-/// it defines to `derive$g$<name>`.
-fn adopt(src: &str, g: &str) -> Result<Derived, String> {
+/// Parses what generator `g`, declared as `name`, wrote, `src`, and renames
+/// each function and type it defines to `derive$g$<name>`. `ruled` names the
+/// `where` types whose predicates `src` may call.
+fn adopt(
+    src: &str,
+    (g, name): (&str, &str),
+    ruled: &HashMap<String, String>,
+) -> Result<Derived, String> {
     let tokens = crate::lexer::lex(src).map_err(|d| {
         format!(
-            "generator `{g}` wrote text that does not lex: {}\n{src}",
+            "generator `{name}` wrote text that does not lex: {}\n{src}",
             d.message
         )
     })?;
     let (mut written, errors) = crate::parser::parse_bare(tokens);
     if let Some(d) = errors.first() {
         return Err(format!(
-            "generator `{g}` wrote text that does not parse: {}\n{src}",
+            "generator `{name}` wrote text that does not parse: {}\n{src}",
             d.message
         ));
     }
@@ -1345,6 +1357,8 @@ fn adopt(src: &str, g: &str) -> Result<Derived, String> {
             map.insert(name, real);
         }
     }
+    let rule = crate::schema_reflect::RULE;
+    map.extend((ruled.iter()).map(|(n, ty)| (format!("{rule}{n}"), crate::ctor::pred_name(ty))));
     // The banner a diagnostic in the written code names as its file.
     let banner = Name::from(format!("generated by {g}"));
     for f in &mut written.functions {

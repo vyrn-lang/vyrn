@@ -50,6 +50,22 @@ impl Store {
     pub fn level_never_zero(&self, l: LevelId) -> bool {
         never_zero(&simp(&self.tree(l)))
     }
+    /// The level `u` with `l = u + 1`: a type in `Sort l` is in `Type u`.
+    /// `None` where `l` may be `0`, the level of a proposition's proofs.
+    pub fn level_below(&mut self, l: LevelId) -> Option<LevelId> {
+        match self.level_node(l) {
+            Level::Succ(u) => Some(u),
+            Level::Max(a, b) => {
+                let (a, b) = (self.level_below(a)?, self.level_below(b)?);
+                Some(self.level(Level::Max(a, b)))
+            }
+            Level::IMax(a, b) if self.level_never_zero(b) => {
+                let (a, b) = (self.level_below(a)?, self.level_below(b)?);
+                Some(self.level(Level::Max(a, b)))
+            }
+            _ => None,
+        }
+    }
 }
 
 fn simp(l: &L) -> L {

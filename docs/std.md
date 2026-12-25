@@ -133,6 +133,7 @@ The compiler injects these declarations into every program, so a file names them
 | `std/fs` | `readFile`, `readFileBytes`, `writeFile`, `writeFileBytes`, `renameFile`, `fsyncFile`, `listDir` and `listDirKinds`: a file read or written whole, a rename, a flush and a directory listing, each answering a `Result` whose error says why. A generator reads through the loader's resolver, limited to the paths its caller passed. |
 | `std/fetch` | `fetch(req)` sends a `FetchRequest` and waits for the `Response` or a `FetchError`; `fetchText(url)` is the body of a `GET`. A cancelled fetch is aborted on the host. HTTP/1.1, no redirect followed. |
 | `std/task` | `sleep(ms)` waits `ms` milliseconds while the host runs other tasks. A function that calls it waits, and each call is marked `await` (language.md, Waiting). `join(t)` waits for a task `fork` started and `cancel(t)` ends it; `both`, `race`, `timeout`, `joinAll` and `Group` wait for several tasks at once (language.md, Tasks and Running calls at once). |
+| `std/par` | `parMap`, `parFilter`, `parRuns`, `parReduce` and `par` run functions on CPU threads with the results of a sequential run (language.md, Running on several threads). |
 
 ### Generators for the web and for services
 

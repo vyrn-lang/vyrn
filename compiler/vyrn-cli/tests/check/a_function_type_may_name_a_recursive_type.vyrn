@@ -1,0 +1,10 @@
+type Tree = { below: Array<Tree>, value: Int64 }
+
+fn leaf(value: Int64) -> Tree {
+    return Tree { below: [], value: value }
+}
+
+fn main() -> Int64 {
+    let make: fn(Int64) -> Tree = leaf
+    return make(0).value
+}

@@ -1,0 +1,17 @@
+// `v + v` is the type its impl's member answers. Read as a `V`, a `D` would
+// have its integers read as `b` for `n` and `a` for the `String` `s`.
+type V = { s: String, n: Int64 }
+type D = { a: Int64, b: Int64 }
+
+impl Add for V {
+    fn add(self, other: V) -> D {
+        return D { a: 64, b: 9 }
+    }
+}
+
+fn main() -> Int64 {
+    let v = V { s: "x", n: 1 }
+    let d: D = v + v
+    let w: V = v + v
+    return d.a
+}

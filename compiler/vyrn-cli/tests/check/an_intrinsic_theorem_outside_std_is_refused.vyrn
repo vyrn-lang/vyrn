@@ -1,0 +1,5 @@
+import { Nat } from "std/logic"
+
+intrinsic theorem all(a: Nat, b: Nat) where a == b
+
+fn main() -> Int64 { return 0 }

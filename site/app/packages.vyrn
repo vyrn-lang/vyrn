@@ -1,7 +1,7 @@
 import { Json, JsonField } from "std/json"
 import { parseJson } from "std/jsonread"
 import { fieldsOf, fieldAt, tagOf } from "std/jsondec"
-import { apiHref, apiKnown, apiModules } from "./docs"
+import { apiHref, apiKnown, apiModules, exportPhrase } from "./docs"
 import { examplesUsing } from "./stdgraph"
 import { blob } from "./repo"
 import { ghSpec } from "./github"
@@ -19,7 +19,7 @@ export type Artifact = { name: String, entry: String, target: String }
 
 export type PkgLink = { name: String, href: String }
 
-export type Offer = { path: String, export spec: String, alias: String, exports: Array<String> }
+export type Offer = { path: String, export spec: String, alias: String, export exports: Array<String> }
 
 fn examplesDir() -> String {
     return "examples"
@@ -97,7 +97,7 @@ export fn packageOf(slug: String) -> Package {
 }
 
 export fn packageBlurb(p: Package) -> String {
-    return blurbFrom(p.name + " — " + p.summary, "")
+    return blurbFrom(p.summary, " " + exportPhrase(p.exports) + ".")
 }
 
 export fn packageHref(slug: String) -> String {

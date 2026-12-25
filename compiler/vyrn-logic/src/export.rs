@@ -278,20 +278,6 @@ pub fn check(env: &mut Env, input: impl BufRead) -> Result<Report, String> {
     Ok(r.report)
 }
 
-/// Reads an export that [`check`] accepted in a test, adding each
-/// declaration without re-checking its type or value, as Lean trusts a
-/// compiled `.olean`. Inductive declarations still derive their recursors.
-///
-/// # Errors
-///
-/// As [`check`].
-pub fn admit(env: &mut Env, input: impl BufRead) -> Result<Report, String> {
-    env.trusted = true;
-    let report = check(env, input);
-    env.trusted = false;
-    report
-}
-
 impl Reader<'_> {
     fn name(&self, j: &J) -> Result<Name, String> {
         let i = j.num()? as usize;
@@ -708,20 +694,17 @@ pub struct Written {
 /// std/logic's `+`, `*` and `==` on `Nat` are written under Lean's names
 /// for them, with their own definitions, so a checker computes them on
 /// literals at once, as this kernel does: unary, a literal such as 2^40
-/// is past any checker. An export that reaches Lean's own keeps both apart.
+/// is past any checker.
 ///
 /// # Errors
 ///
 /// A root that names no constant, or the writer's error.
 pub fn write(env: &Env, roots: &[Name], out: &mut impl std::io::Write) -> std::io::Result<Written> {
     let reached = Closure::of(env, roots)?;
-    let k = &env.k;
-    let lean_ops = [(0, 0), (1, 2), (2, 6)].map(|(own, lean)| (k.own_ops[own], k.nat_ops[lean]));
+    let [add, mul, eq, ..] = env.k.own_ops;
     let mut w = Writer {
         env,
-        ops: (lean_ops.into_iter())
-            .filter(|(_, lean)| !reached.has(*lean))
-            .collect(),
+        ops: [(add, "Nat.add"), (mul, "Nat.mul"), (eq, "Nat.beq")],
         names: vec![Some(0)],
         levels: vec![None; env.store.levels.items.len()],
         exprs: vec![None; env.store.exprs.items.len()],
@@ -787,7 +770,10 @@ impl Closure {
                 Kind::Def { value, .. } | Kind::Theorem { value } | Kind::Opaque { value } => {
                     terms.push(*value)
                 }
-                Kind::Quot(_) => todo.extend(k.quot.iter().chain([&k.eq])),
+                Kind::Quot(_) => {
+                    let l = k.lean.as_ref().expect("a `Quot` is Lean's");
+                    todo.extend(l.quot.iter().chain([&l.eq]))
+                }
                 Kind::Inductive { all, ctors, .. } => todo.extend(all.iter().chain(ctors.iter())),
                 Kind::Ctor { induct, .. } => todo.push(*induct),
                 Kind::Rec(r) => todo.extend(r.all.iter()),
@@ -805,13 +791,16 @@ impl Closure {
                         terms.push(a);
                     }
                     Expr::Nat(_) => todo.push(k.nat),
-                    Expr::Str(_) => todo.extend([
-                        k.string,
-                        k.string_of_list,
-                        k.char_of_nat,
-                        k.list_nil,
-                        k.list_cons,
-                    ]),
+                    Expr::Str(_) => {
+                        let l = k.lean.as_ref().expect("a string literal is Lean's");
+                        todo.extend([
+                            l.string,
+                            l.string_of_list,
+                            l.char_of_nat,
+                            l.list_nil,
+                            l.list_cons,
+                        ])
+                    }
                     Expr::BVar(_) | Expr::FVar(_) | Expr::Sort(_) => {}
                 }
             }
@@ -824,7 +813,7 @@ impl Closure {
 struct Writer<'e> {
     env: &'e Env,
     /// Each operation of std/logic written under Lean's name for it.
-    ops: Vec<(Name, Name)>,
+    ops: [(Name, &'static str); 3],
     names: Vec<Option<u64>>,
     levels: Vec<Option<u64>>,
     exprs: Vec<Option<u64>>,
@@ -860,7 +849,7 @@ impl Writer<'_> {
     /// `n`'s index, a linked std/logic name spelled as Lean spells it.
     fn name(&mut self, n: Name) -> u64 {
         if let Some(&(_, lean)) = self.ops.iter().find(|o| o.0 == n) {
-            return self.spelled(&self.env.store.show_name(lean));
+            return self.spelled(lean);
         }
         let last = match self.env.store.name_part(n) {
             NamePart::Str(_, s) => &**s,

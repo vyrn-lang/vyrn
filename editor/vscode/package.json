@@ -181,6 +181,11 @@
         "category": "Vyrn"
       },
       {
+        "command": "vyrn.axioms",
+        "title": "Vyrn: Show a Theorem's Axioms",
+        "category": "Vyrn"
+      },
+      {
         "command": "vyrn.goals",
         "title": "Vyrn: Show Goals",
         "category": "Vyrn"

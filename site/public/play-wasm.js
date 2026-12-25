@@ -1,17 +1,12 @@
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
-export async function loadPlay(url) {
-  const source = await fetch(url);
-  if (!source.ok) throw new Error(`play.wasm: ${source.status} ${source.statusText}`);
-  // Not instantiateStreaming: it needs a content type a static host may not send.
-  return instantiatePlay(await source.arrayBuffer());
-}
-
-export async function instantiatePlay(bytes) {
+// `source` is play.wasm's bytes or its compiled module.
+export async function instantiatePlay(source) {
   let wasm = null;
   const imports = { vyrn_play: { run_generator: (ptr, len) => answerGenerator(wasm, ptr, len) } };
-  const { instance } = await WebAssembly.instantiate(bytes, imports);
+  const module = source instanceof WebAssembly.Module ? source : await WebAssembly.compile(source);
+  const instance = await WebAssembly.instantiate(module, imports);
   wasm = instance.exports;
   return api(instance);
 }
@@ -226,32 +221,66 @@ function api(instance) {
     return new Uint8Array(wasm.memory.buffer, wasm.result_ptr(), len).slice();
   }
 
+  // A module, or the diagnostics of a program that did not compile.
+  function takeModule(len) {
+    const first = new Uint8Array(wasm.memory.buffer, wasm.result_ptr(), 1)[0];
+    return first === 0x00 ? { module: takeBytes(len) } : take(len);
+  }
+
   return {
     tokens(src, kind) {
       const [k, n] = put([kind, src]);
       return take(wasm.play_tokens(k, n));
     },
+    files(project) {
+      const [n] = put([JSON.stringify(project || {})]);
+      return take(wasm.play_files(n));
+    },
     check(src, kind, project) {
       const [k, n, p] = put([kind, src, JSON.stringify(project || {})]);
       return take(wasm.play_check(k, n, p));
     },
-    complete(src, line, col) {
-      const [n] = put([src]);
-      return take(wasm.play_complete(n, line, col));
+    complete(src, project, line, col) {
+      const [n, p] = put([src, JSON.stringify(project || {})]);
+      return take(wasm.play_complete(n, p, line, col));
     },
-    hover(src, line, col) {
-      const [n] = put([src]);
-      return take(wasm.play_hover(n, line, col));
+    hover(src, project, line, col) {
+      const [n, p] = put([src, JSON.stringify(project || {})]);
+      return take(wasm.play_hover(n, p, line, col));
     },
-    signature(src, line, col) {
+    signature(src, project, line, col) {
+      const [n, p] = put([src, JSON.stringify(project || {})]);
+      return take(wasm.play_signature(n, p, line, col));
+    },
+    definition(src, project, line, col) {
+      const [n, p] = put([src, JSON.stringify(project || {})]);
+      return take(wasm.play_definition(n, p, line, col));
+    },
+    // An empty `name` asks what the cursor would rename.
+    rename(src, project, line, col, name) {
+      const [n, p, m] = put([src, JSON.stringify(project || {}), name]);
+      return take(wasm.play_rename(n, p, m, line, col));
+    },
+    format(src, project) {
+      const [n, p] = put([src, JSON.stringify(project || {})]);
+      return take(wasm.play_format(n, p));
+    },
+    why(src, project) {
+      const [n, p] = put([src, JSON.stringify(project || {})]);
+      return take(wasm.play_why(n, p));
+    },
+    tests(src) {
       const [n] = put([src]);
-      return take(wasm.play_signature(n, line, col));
+      return take(wasm.play_tests(n));
     },
     compile(src, project) {
       const [n, p] = put([src, JSON.stringify(project || {})]);
-      const len = wasm.play_compile(n, p);
-      const first = new Uint8Array(wasm.memory.buffer, wasm.result_ptr(), 1)[0];
-      return first === 0x00 ? { module: takeBytes(len) } : take(len);
+      return takeModule(wasm.play_compile(n, p));
+    },
+    // The file's `test` blocks as one module, an export for each.
+    compileTests(src, project) {
+      const [n, p] = put([src, JSON.stringify(project || {})]);
+      return takeModule(wasm.play_test(n, p));
     },
   };
 }
