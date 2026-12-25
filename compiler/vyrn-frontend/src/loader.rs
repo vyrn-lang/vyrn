@@ -8831,8 +8831,8 @@ fn reach(n: &str, (waiting, rows): &mut Waiting, work: &mut Vec<(usize, usize)>)
 }
 
 /// Moves to `work` each function `n` names, as [`reach`] does, but an impl
-/// member whose impl key is another nominal type than `key` ([`Keys`]). The
-/// rows stay waiting, because a later spelling may reach the others.
+/// member whose impl key is a nominal type that shares no value with `key`
+/// ([`Keys::meet`]). The rows stay waiting, because a later spelling may reach the others.
 fn reach_keyed(
     key: &str,
     n: &str,
@@ -8844,7 +8844,7 @@ fn reach_keyed(
         let at = waiting.get(n).map_or(&[][..], |r| &rows[r.clone()]);
         work.extend(
             at.iter()
-                .filter(|at| keys.rows.get(at).is_none_or(|k| *k == key)),
+                .filter(|at| keys.rows.get(at).is_none_or(|k| keys.meet(k, key))),
         );
     };
     take(n);
@@ -8855,8 +8855,9 @@ fn reach_keyed(
 
 /// What reaching an impl member by its receiver's type needs. A key is
 /// nominal where it names one type under every spelling: a built-in type, or a
-/// name every module declares only as a record or a sum. An alias, an import's
-/// new name and a type parameter are not, so a call on one reaches by name.
+/// name every module declares only as a record, or only as one union of such
+/// records. An alias, an import's new name and a type parameter are not,
+/// so a call on one reaches by name.
 #[derive(Default)]
 struct Keys<'a> {
     /// The member names that impls of two nominal keys declare. A call of
@@ -8865,9 +8866,10 @@ struct Keys<'a> {
     /// Each member row of a contested name, by module and row, and its
     /// nominal impl key.
     rows: HashMap<(usize, usize), &'a str>,
-    /// Each declared type name, and whether every declaration of it is a
-    /// record or a sum.
+    /// Each declared type name, and whether it is nominal.
     nominal: HashMap<&'a str, bool>,
+    /// The cases of each nominal union.
+    unions: HashMap<&'a str, Vec<&'a str>>,
 }
 
 impl<'a> Keys<'a> {
@@ -8882,9 +8884,38 @@ impl<'a> Keys<'a> {
     fn declare(&mut self, modules: &'a [Module]) {
         let decls = modules.iter().flat_map(|m| &m.program.type_decls);
         for d in decls.chain(crate::prelude::type_decls()) {
-            let record = matches!(d.base, Type::Record(_));
-            *self.nominal.entry(&d.name).or_insert(true) &= record;
+            let n = d.name.as_str();
+            let seen = self.nominal.contains_key(n);
+            *self.nominal.entry(n).or_insert(true) &= matches!(d.base, Type::Record(_));
+            // A member that is no declared type stands as `n`, no record.
+            let case = |m| crate::types::decl_name(m).unwrap_or(n);
+            match (&d.base, self.unions.get(n)) {
+                (Type::Union(ms), Some(cs)) if ms.iter().map(case).eq(cs.iter().copied()) => {}
+                (Type::Union(ms), None) if !seen => {
+                    self.unions.insert(n, ms.iter().map(case).collect());
+                }
+                _ if seen => drop(self.unions.remove(n)),
+                _ => {}
+            }
         }
+        let record = |n: &&str| self.nominal.get(n) == Some(&true);
+        self.unions.retain(|_, cases| cases.iter().all(record));
+        for n in self.unions.keys() {
+            self.nominal.insert(n, true);
+        }
+    }
+
+    /// Whether a value may be of both nominal keys: they are one, or have a
+    /// case in common, a record being its own. An impl of a union serves its
+    /// cases and any union of some of them, and each case's impl the union's
+    /// own that has no body.
+    fn meet(&self, a: &str, b: &str) -> bool {
+        let has = |n: &str, c: &str| (self.unions.get(n)).map_or(n == c, |cs| cs.contains(&c));
+        a == b
+            || match self.unions.get(a) {
+                Some(cs) => cs.iter().any(|c| has(b, c)),
+                None => has(b, a),
+            }
     }
 
     fn of(modules: &'a [Module], bodies: &[Option<&'a Bodies>]) -> Keys<'a> {

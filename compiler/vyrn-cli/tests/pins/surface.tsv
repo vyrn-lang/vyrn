@@ -7,7 +7,7 @@ Type::Bool	22	2	29	8	0	1	62
 Type::Unit	22	2	18	8	1	0	51
 Type::Named	51	4	12	36	12	5	120
 Type::Literal	2	2	0	3	0	0	7
-Type::Union	7	2	0	22	0	0	31
+Type::Union	7	2	0	23	0	0	32
 Type::Record	14	4	6	22	1	5	52
 Type::Omit	2	2	0	4	0	0	8
 Type::Pick	2	2	0	4	0	0	8
@@ -23,4 +23,4 @@ Type::Fn	25	4	21	10	2	0	62
 Type::Lazy	5	2	2	6	0	0	15
 Type::Never	3	3	2	1	1	0	10
 Type::Err	86	1	0	4	2	0	93
-all	398	64	257	252	46	21	1038
+all	398	64	257	253	46	21	1039

@@ -2671,8 +2671,22 @@ pub fn other_case<'d>(a: &Type, b: &Type, types: &'d dyn Decls) -> Option<&'d Ty
     types.find_decl(&|d| {
         matches!(d.base, Type::Union(_))
             && (homes.contains(&&d.module) || types.within(d.module.as_deref()))
+            && lists(&d.base, a, types, 0)
+            && lists(&d.base, b, types, 0)
             && cases(&d.base, types).is_some_and(|cs| holds(&cs, a) && holds(&cs, b))
     })
+}
+
+/// Whether the union `ty`, or a union or an alias inside it, names `n`: what
+/// asks before [`cases`] builds the members.
+fn lists(ty: &Type, n: &str, types: &dyn Decls, depth: usize) -> bool {
+    match ty {
+        Type::Union(ms) => ms.iter().any(|m| lists(m, n, types, depth)),
+        _ => decl_name(ty).is_some_and(|d| {
+            let base = || types.decl(d).filter(|_| depth < MAX_DEPTH);
+            d == n || base().is_some_and(|d| lists(&d.base, n, types, depth + 1))
+        }),
+    }
 }
 
 const MAX_ASSIGNABLE_DEPTH: usize = 64;

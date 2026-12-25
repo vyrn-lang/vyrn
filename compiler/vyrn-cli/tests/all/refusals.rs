@@ -3692,43 +3692,24 @@ fn a_std_rows_constructor_parameter_scopes_its_body() {
     assert!(ok, "refused:\n{err}");
 }
 
-/// A build reaches an impl member by the receiver's type where the syntax
-/// names it, and by the member's name where it does not. A check reports the
-/// module's every body once a root reaches one, so it witnesses nothing here.
-#[test]
-fn a_typed_receiver_reaches_only_its_impls_member() {
-    let dir = common::scratch("std-keyed-reach");
+/// Builds each root beside a std module `sized` of source `module`: its name,
+/// its function over an import of `names`, and whether it is accepted. A
+/// refused one reports `wrong`, which only the body it reaches states. A check
+/// reports the module's every body once a root reaches one, so it witnesses
+/// nothing here.
+fn builds_beside_sized(
+    scratch: &str,
+    module: &str,
+    names: &str,
+    roots: &[(&str, &str, bool)],
+    wrong: &str,
+) {
+    let dir = common::scratch(scratch);
     let std_dir = std_copy(&dir);
-    let module = "export protocol Sized {\n    fn heft(read self) -> Int64\n}\n\n\
-        export type Box = { export n: Int64 }\n\nexport type Bag = { export n: Int64 }\n\n\
-        impl Sized for Box {\n    fn heft(read self) -> Int64 {\n        return self.n\n    }\n}\n\n\
-        impl Sized for Bag {\n    fn heft(read self) -> Int64 {\n        let wrong: Bool = 5\n        return self.n\n    }\n}\n";
     std::fs::write(std_dir.join("sized.vyrn"), module).expect("write std/sized.vyrn");
     let std = EditedStd(dir, std_dir);
-    let import = "import { Box, Bag, Sized } from \"std/sized\"\n\n";
-    let main = "fn main() -> Int64 {\n    return 0\n}\n";
-    let roots = [
-        (
-            "param",
-            "fn of(b: Box) -> Int64 {\n    return b.heft()\n}\n\n",
-            true,
-        ),
-        (
-            "lit",
-            "fn of() -> Int64 {\n    let b = Box { n: 3 }\n    return b.heft()\n}\n\n",
-            true,
-        ),
-        (
-            "bag",
-            "fn of() -> Int64 {\n    let b: Bag = Bag { n: 3 }\n    return b.heft()\n}\n\n",
-            false,
-        ),
-        (
-            "index",
-            "fn of(xs: Array<Box>) -> Int64 {\n    return xs[0].heft()\n}\n\n",
-            false,
-        ),
-    ];
+    let import = format!("import {{ {names} }} from \"std/sized\"\n\n");
+    let main = "\n\nfn main() -> Int64 {\n    return 0\n}\n";
     for (name, call, accepted) in roots {
         let file = format!("{name}.vyrn");
         std::fs::write(std.0.join(&file), format!("{import}{call}{main}")).expect("write a root");
@@ -3736,12 +3717,74 @@ fn a_typed_receiver_reaches_only_its_impls_member() {
         let (ok, err) = std.run(&["build", &file, "-o", &wasm]);
         match accepted {
             true => assert!(ok, "{name} refused:\n{err}"),
-            false => assert_eq!(
-                err, "std/sized.vyrn:17:13: `wrong` declared Bool but initializer is Int64\n",
-                "{name}"
-            ),
+            false => assert_eq!(err, wrong, "{name}"),
         }
     }
+}
+
+/// A build reaches an impl member by the receiver's type where the syntax
+/// names it, and by the member's name where it does not.
+#[test]
+fn a_typed_receiver_reaches_only_its_impls_member() {
+    let module = "export protocol Sized {\n    fn heft(read self) -> Int64\n}\n\n\
+        export type Box = { export n: Int64 }\n\nexport type Bag = { export n: Int64 }\n\n\
+        impl Sized for Box {\n    fn heft(read self) -> Int64 {\n        return self.n\n    }\n}\n\n\
+        impl Sized for Bag {\n    fn heft(read self) -> Int64 {\n        let wrong: Bool = 5\n        return self.n\n    }\n}\n";
+    let roots = [
+        (
+            "param",
+            "fn of(b: Box) -> Int64 {\n    return b.heft()\n}",
+            true,
+        ),
+        (
+            "lit",
+            "fn of() -> Int64 {\n    let b = Box { n: 3 }\n    return b.heft()\n}",
+            true,
+        ),
+        (
+            "bag",
+            "fn of() -> Int64 {\n    let b: Bag = Bag { n: 3 }\n    return b.heft()\n}",
+            false,
+        ),
+        (
+            "index",
+            "fn of(xs: Array<Box>) -> Int64 {\n    return xs[0].heft()\n}",
+            false,
+        ),
+    ];
+    let wrong = "std/sized.vyrn:17:13: `wrong` declared Bool but initializer is Int64\n";
+    builds_beside_sized("std-keyed-reach", module, "Box, Bag, Sized", &roots, wrong);
+}
+
+/// A union's impl member is reached by the union and by each of its cases, and
+/// by no other type.
+#[test]
+fn a_unions_impl_member_is_reached_by_it_and_its_cases() {
+    let module = "export protocol Sized {\n    fn heft(read self) -> Int64\n}\n\n\
+        export type Box = { export n: Int64 }\n\nexport type Dot = {}\n\n\
+        export type Ring = { export r: Int64 }\n\nexport type Shape = Dot | Ring\n\n\
+        impl Sized for Box {\n    fn heft(read self) -> Int64 {\n        return self.n\n    }\n}\n\n\
+        impl Sized for Shape {\n    fn heft(read self) -> Int64 {\n        let wrong: Bool = 5\n        return 1\n    }\n}\n";
+    let roots = [
+        (
+            "other",
+            "fn of(b: Box) -> Int64 {\n    return b.heft()\n}",
+            true,
+        ),
+        (
+            "whole",
+            "fn of(s: Shape) -> Int64 {\n    return s.heft()\n}",
+            false,
+        ),
+        (
+            "case",
+            "fn of(r: Ring) -> Int64 {\n    return r.heft()\n}",
+            false,
+        ),
+    ];
+    let wrong = "std/sized.vyrn:21:13: `wrong` declared Bool but initializer is Int64\n";
+    let names = "Box, Dot, Ring, Shape, Sized";
+    builds_beside_sized("std-union-reach", module, names, &roots, wrong);
 }
 
 /// A std impl of a protocol the language calls unspelled is read whole: a root
