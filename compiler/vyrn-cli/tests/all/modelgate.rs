@@ -1933,3 +1933,45 @@ fn main() -> Int64 {
         &[("walk", 2)],
     );
 }
+
+/// A caller reads the result clause a callee declares, also of the length of
+/// a field.
+#[test]
+fn a_whole_body_proof_reads_a_declared_result_clause() {
+    proves_whole(
+        "type Window = { data: Array<Int64>, seen: Int64 }
+
+fn half(d: Int64 where value >= 1) -> Int64 where value >= 0 && value < d {
+    return d / 2
+}
+
+fn middle(xs: Array<Int64>) -> Int64 {
+    if xs.length < 1 {
+        return 0
+    }
+    return xs[half(xs.length)]
+}
+
+fn size(w: Window) -> Int64 where value == w.data.length {
+    return w.data.length
+}
+
+fn total(w: Window) -> Int64 {
+    let mut s = 0
+    let mut i = 0
+    while i < size(w) {
+        s = s + w.data[i]
+        i = i + 1
+    }
+    return s
+}
+
+fn main() -> Int64 {
+    let w = Window { data: [3, 4, 5], seen: 0 }
+    return total(w) + middle(w.data)
+}
+",
+        "clause.vyrn",
+        &[("middle", 2), ("total", 1)],
+    );
+}

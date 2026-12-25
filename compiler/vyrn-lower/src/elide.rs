@@ -634,6 +634,11 @@ impl Summaries {
             post: self.posts(),
             keeps: self.keeps(),
             instances: Arc::clone(&self.instances),
+            states: Arc::new(
+                (self.at.iter())
+                    .filter_map(|(f, i)| Some((*f, self.values[*i].ensures.clone()?)))
+                    .collect(),
+            ),
             params: Arc::new(
                 (self.at.iter())
                     .map(|(f, i)| (*f, self.values[*i].types.clone()))

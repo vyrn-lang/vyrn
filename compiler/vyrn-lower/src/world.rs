@@ -614,13 +614,19 @@ impl World {
                 let body = self.bodies.get(f).and_then(Option::as_ref);
                 body.is_some_and(|s| s.body.id == Some(*f))
             });
-            if (kept.is_empty()
+            if self.bodies.values().any(Option::is_none) {
+                return Contracts::default();
+            }
+            if kept.is_empty()
                 && kept.pre.is_empty()
                 && kept.post.is_empty()
-                && kept.keeps.is_empty())
-                || self.bodies.values().any(Option::is_none)
+                && kept.keeps.is_empty()
             {
-                return Contracts::default();
+                return Contracts {
+                    states: kept.states,
+                    instances: kept.instances,
+                    ..Default::default()
+                };
             }
             kept.steady = (kept.post.iter())
                 .filter_map(|(f, (post, _))| Some((*f, post, self.bodies.get(f)?.as_ref()?)))
@@ -1636,6 +1642,7 @@ impl Item {
             group: kept.group.clone(),
             instances: Arc::clone(&kept.instances),
             params: Arc::clone(&kept.params),
+            states: Arc::clone(&kept.states),
             ..Contracts::default()
         };
         kept_with(&none, items)

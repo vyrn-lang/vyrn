@@ -1214,6 +1214,16 @@ impl Slots {
         self.fields(x).find(|(_, g)| g.name == f).map(|(y, _)| y)
     }
 
+    /// The slot a clause's `x.f` reads: field `f` of record name `x`, or for
+    /// `g.length` that of its list field `g`, which holds the length.
+    fn part(&self, x: usize, f: &str) -> Option<usize> {
+        self.field(x, f).or_else(|| {
+            let (g, _) = f.rsplit_once('.').filter(|(_, l)| is_length(l))?;
+            let y = self.field(x, g)?;
+            self.lengths(x).find(|z| *z == y)
+        })
+    }
+
     /// The array of records name and the field whose values array `a`
     /// holds, where it holds one's.
     pub fn list_owner(&self, a: usize) -> Option<(usize, String)> {
@@ -1695,7 +1705,7 @@ fn operand_poly(k: i64, o: &Operand, slots: &Slots, w: Option<(i128, u128)>) -> 
         (Val::Name(n), Some(f)) if is_length(f) && slots.list(n.index()) => {
             Some(Poly::var(len_at(n.index())?, k))
         }
-        (Val::Name(n), Some(f)) => Some(Poly::var(slots.field(n.index(), f)?, k)),
+        (Val::Name(n), Some(f)) => Some(Poly::var(slots.part(n.index(), f)?, k)),
         (Val::Lit(Lit::Int(v)), None) => Some(Poly::constant(k * lit_in(*v, w))),
         _ => None,
     }
@@ -1707,7 +1717,7 @@ fn side_ex(s: &Side, slots: &Slots) -> Option<Ex> {
         let e = match (&o.of, o.part.as_deref()) {
             (Val::Name(n), None) if !slots.whole(n.index()) => Ex::Var(n.index()),
             (Val::Name(n), Some(f)) if is_length(f) && slots.list(n.index()) => Ex::Len(n.index()),
-            (Val::Name(n), Some(f)) => Ex::Var(slots.field(n.index(), f)?),
+            (Val::Name(n), Some(f)) => Ex::Var(slots.part(n.index(), f)?),
             (Val::Lit(Lit::Int(v)), None) => return Some(Ex::Lit(i128::from(*k) * i128::from(*v))),
             _ => return None,
         };
@@ -2668,7 +2678,7 @@ struct Marks {
 const MARKED: usize = 7;
 
 /// What whole-body proofs assume of a program and every body shows.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Contracts {
     /// The invariants each record declaration keeps, a generic one's at any
     /// type arguments, by its name: every value of it a run meets holds
@@ -2702,6 +2712,9 @@ pub struct Contracts {
     /// field: a field's place means the same field only in an argument of
     /// the same type.
     pub params: std::sync::Arc<HashMap<FnId, Vec<Type>>>,
+    /// The declared result clause of each body that has one: it checks or
+    /// proves the clause before each return, so every call assumes it.
+    pub states: std::sync::Arc<HashMap<FnId, Ensures>>,
     /// Each declaration whose invariants a body failed to show, by the
     /// first such body: what `vyrn why` names.
     pub broken: BTreeMap<String, FnId>,
@@ -5902,8 +5915,10 @@ impl Arrays<'_> {
     }
 
     /// The declared result clause of the callee of row `s`, a direct call
-    /// ([`Body::ensured`]), with the name the call binds and its arguments.
-    fn stated<'s>(&'s self, s: &'s St) -> Option<(Option<Name>, &'s [Passed], &'s Ensures)> {
+    /// ([`Body::ensured`], or [`Contracts::states`] in a whole-body proof),
+    /// with the name the call binds, its arguments and whether the model
+    /// keeps what the clause reads as `old(..)`.
+    fn stated<'s>(&'s self, s: &'s St) -> Option<(Option<Name>, &'s [Passed], &'s Ensures, bool)> {
         let (n, rhs) = match s {
             St::Let(n, rhs) => (Some(*n), rhs),
             St::Do { rhs, .. } => (None, rhs),
@@ -5918,8 +5933,13 @@ impl Arrays<'_> {
         else {
             return None;
         };
-        let e = (self.body.ensured.iter()).find(|e| e.id == *g && e.solved == *solved)?;
-        Some((n, args, &e.clause))
+        let own = (self.body.ensured.iter()).find(|e| e.id == *g && e.solved == *solved);
+        if let Some(e) = own {
+            return Some((n, args, &e.clause, true));
+        }
+        let contracts = self.contract.as_ref()?.contracts;
+        let e = contracts.states.get(&contracts.runs(rhs)?)?;
+        Some((n, args, e, false))
     }
 
     /// The value of argument `k` of `args` as the model reads it.
@@ -5934,7 +5954,7 @@ impl Arrays<'_> {
     /// The sets that keep, before the call of row `s`, what its callee's
     /// result clause reads as `old(..)`.
     fn olds_kept(&self, s: &St) -> Vec<Stmt> {
-        let Some((_, args, e)) = self.stated(s) else {
+        let Some((_, args, e, true)) = self.stated(s) else {
             return Vec::new();
         };
         let kept = e.olds().into_iter().enumerate().map(|(j, (k, part, _))| {
@@ -5958,13 +5978,14 @@ impl Arrays<'_> {
     /// the clause. A comparison the model does not read is left out, which
     /// assumes less.
     fn ensured(&self, s: &St) -> Vec<Stmt> {
-        let Some((n, args, e)) = self.stated(s) else {
+        let Some((n, args, e, olds_kept)) = self.stated(s) else {
             return Vec::new();
         };
         let param = |k: usize| self.passed(args, k);
         let olds = e.olds();
         let old = |k: usize, part: Option<&str>| {
-            let j = (olds.iter()).position(|(m, p, _)| *m == k && p.as_deref() == part)?;
+            let at = || (olds.iter()).position(|(m, p, _)| *m == k && p.as_deref() == part);
+            let j = olds_kept.then(at)??;
             Some(Val::Name(Name((self.slots.old + j) as u32)))
         };
         let result = n.map(|n| self.rooted(n));
