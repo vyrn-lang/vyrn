@@ -951,6 +951,12 @@ variant `{vname}` has {want} payload(s), but the pattern binds {got}
 
 [Example](../compiler/vyrn-cli/tests/check/if_expression_needs_an_else.vyrn)
 
+## OtherCase
+
+write `{union}` as the type, which holds both {a} and {b}
+
+[Example](../compiler/vyrn-cli/tests/check/a_case_is_not_read_as_another_of_its_union.vyrn)
+
 ## ArmMismatch
 
 {form} have differing types: {rt} vs {bty}
