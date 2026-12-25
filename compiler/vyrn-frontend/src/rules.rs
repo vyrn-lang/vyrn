@@ -1067,9 +1067,9 @@ rules! {
     AwaitInside { callee, param }
         "`{callee}` waits only because it calls `{param}` with no `await`"
         fix "pass a function that does not wait";
-    EffectsBeyond { callee, param, most, over }
+    EffectsBeyond { callee, param, most, over, why }
         "`{callee}` takes a `{param}` whose effects are at most {most}, and the function \
-        given here also has {over}"
+        given here also has {over}{why}"
         fix "do that work before or after the call, or give a parameter passed on here an \
         `effects` clause of its own";
     EffectsOfNoFn { name, param }

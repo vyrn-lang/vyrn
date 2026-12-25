@@ -18,7 +18,7 @@ use vyrn_frontend::own::StateCallees;
 use vyrn_frontend::core::{
     rows, Arg, Body, BorrowKind, Made, Name, NameInfo, Place, Rhs, St, Target, Val,
 };
-use vyrn_frontend::rules::{rule, DeclName, Rule};
+use vyrn_frontend::rules::{rule, DeclName, Hole, IntoHole, Rule};
 
 /// The lattice's table lives in `vyrn_frontend::effects` because the
 /// generation fence reads it mid-check and cannot see this crate.
@@ -112,6 +112,38 @@ pub struct Judged<'a> {
     solved: Vec<Fact>,
     /// Every global, which a wait may store into.
     globals: &'a [&'a str],
+}
+
+/// Where a judged frame comes from, for a refusal that names its lines.
+pub struct Sources<'a> {
+    /// The bodies of the first frames, in their order.
+    pub bodies: &'a [&'a Body],
+    /// Per frame, whether it is outside the program's own modules.
+    pub foreign: &'a [bool],
+    pub decls: &'a HashMap<String, TypeDecl>,
+}
+
+impl Sources<'_> {
+    /// The line of the first of frame `j`'s own statements with the effect `e`.
+    fn own_line(&self, j: usize, e: Effect) -> Option<usize> {
+        let b = self.bodies.get(j)?;
+        let mut w = Walk::new(b, self.decls);
+        let mut last = None;
+        for (s, _) in rows(&b.stmts) {
+            last = crate::verdict::line_of(s, b).or(last);
+            w.stmt(s);
+            if w.out.own.has(e) {
+                return last;
+            }
+        }
+        None
+    }
+}
+
+/// The line a lambda frame's name keys it by; `None` for any other frame.
+fn lambda_line(name: &str) -> Option<usize> {
+    let (_, at) = name.rsplit_once("@lambda:")?;
+    at.split(':').next()?.parse().ok()
 }
 
 /// Where a frame runs, for [`Judged::wait_rules`].
@@ -270,8 +302,12 @@ impl Judged<'_> {
 
     /// Each function frame `i` gives a parameter that does more than the parameter's
     /// `effects` clause allows, with the line of the call.
-    pub fn bound_rules(&self, i: usize) -> impl Iterator<Item = (usize, Rule)> + '_ {
-        (self.frames[i].bounds.iter().zip(&self.bounds[i])).filter_map(|(b, given)| {
+    pub fn bound_rules<'s>(
+        &'s self,
+        i: usize,
+        src: &'s Sources<'s>,
+    ) -> impl Iterator<Item = (usize, Rule)> + 's {
+        (self.frames[i].bounds.iter().zip(&self.bounds[i])).filter_map(move |(b, given)| {
             let has = match given {
                 Ok(k) => self.effects_of(*k),
                 Err(most) => *most,
@@ -285,16 +321,118 @@ impl Judged<'_> {
                 }
             };
             (!over.is_pure()).then(|| {
+                let why = (given.iter())
+                    .flat_map(|k| over.iter().filter_map(|e| self.why(*k, e, i, src)))
+                    .flat_map(|h| [Hole::Text("; ".into()), h]);
+                let why = Hole::Parts(why.collect());
                 let rule = rule!(
                     EffectsBeyond,
                     callee = DeclName(&b.callee),
                     param = b.param,
                     most = quoted(b.most),
                     over = quoted(over),
+                    why,
                 );
                 (b.line, rule)
             })
         })
+    }
+
+    /// Why a call to the callee `k` has the effect `e`: the shortest chain of
+    /// calls to a frame of the program's own that has it, each with its line, as
+    /// a reader of frame `from` finds it. `None` where no such frame does.
+    fn why(&self, k: usize, e: Effect, from: usize, src: &Sources) -> Option<Hole> {
+        let own = |k: usize| -> Vec<usize> {
+            let (Callee::Bodies(idx) | Callee::Dispatched(idx)) = &self.callees[k] else {
+                return Vec::new();
+            };
+            let of = |j: &&usize| !src.foreign[**j] && self.effects[**j].has(e);
+            idx.iter().filter(of).copied().collect()
+        };
+        // Each frame reached, with the step that reached it: the place in `met` it
+        // came from, the line there, and the call there or `None` for a lambda built.
+        type Step<'c> = (usize, usize, Option<&'c Call>);
+        let mut met: Vec<(usize, Option<Step>)> = own(k).into_iter().map(|j| (j, None)).collect();
+        let mut at = 0;
+        let (line, via) = loop {
+            let &(j, _) = met.get(at)?;
+            let f = self.frames[j];
+            if f.own.has(e) {
+                break (src.own_line(j, e), None);
+            }
+            let calls = || f.calls.iter().zip(&self.resolved[j]);
+            let ends = calls().find(|(c, k)| {
+                let bodies = matches!(self.callees[**k], Callee::Bodies(_) | Callee::Dispatched(_));
+                let here = self.effects_of(**k).has(e) || (e == Effect::Alloc && c.born && !bodies);
+                here && own(**k).is_empty()
+            });
+            if let Some((c, _)) = ends {
+                break (Some(c.line), Some(&c.callee));
+            }
+            let called =
+                calls().flat_map(|(c, k)| own(*k).into_iter().map(move |j| (j, c.line, Some(c))));
+            let built = (f.lambdas.iter().map(|d| j + d))
+                .filter(|l| self.effects[*l].has(e))
+                .map(|l| (l, lambda_line(&self.frames[l].name).unwrap_or(0), None));
+            for (to, line, call) in called.chain(built) {
+                if met.iter().all(|m| m.0 != to) {
+                    met.push((to, Some((at, line, call))));
+                }
+            }
+            at += 1;
+        };
+        let mut steps = Vec::new();
+        let mut first = at;
+        while let Some((prev, line, call)) = met[first].1 {
+            steps.push((prev, line, call, met[first].0));
+            first = prev;
+        }
+        let text = |s: &str| Hole::Text(s.to_string());
+        let named = |n: &str| -> [Hole; 3] {
+            let n = match n.starts_with('@') {
+                true => text(vyrn_frontend::prelude::method_surface(n)),
+                false => DeclName(n).hole(),
+            };
+            [text("`"), n, text("`")]
+        };
+        let place = |frame: usize, line: usize| {
+            let file = |j: usize| src.bodies.get(j).and_then(|b| b.file.as_deref());
+            match file(frame) {
+                Some(f) if file(from) != Some(f) => {
+                    let shown = vyrn_frontend::loader::shown_key(f, None);
+                    text(&format!(" at line {line} of `{shown}`"))
+                }
+                _ => text(&format!(" at line {line}")),
+            }
+        };
+        let start = &self.frames[met[first].0].name;
+        let mut out: Vec<Hole> = match lambda_line(start) {
+            Some(_) => vec![text("the lambda")],
+            None => named(start).into(),
+        };
+        for (prev, line, call, to) in steps.into_iter().rev() {
+            let callee = &self.frames[to].name;
+            match (call, lambda_line(callee)) {
+                (None, _) => out.push(text(" builds a lambda")),
+                (Some(_), Some(l)) => out.push(text(&format!(" calls the lambda of line {l}"))),
+                (Some(_), None) => {
+                    out.push(text(" calls "));
+                    out.extend(named(callee));
+                }
+            }
+            if let Some(c) = call.filter(|c| c.through.is_some()) {
+                out.push(text(" through "));
+                out.extend(named(&c.callee));
+            }
+            out.extend([place(met[prev].0, line), text(", which")]);
+        }
+        out.push(text(&format!(" {}", e.does())));
+        out.extend(line.map(|l| place(met[at].0, l)));
+        if let Some(callee) = via {
+            out.push(text(" via "));
+            out.extend(named(callee));
+        }
+        Some(Hole::Parts(out))
     }
 
     /// [`Judged::state_callees`] of every frame of `refs`, by frame id. A
@@ -617,19 +755,8 @@ pub fn first_global<'a>(b: &'a Body, decls: &'a HashMap<String, TypeDecl>) -> Op
 
 /// Walks the frame `b`: its own statements and its names' releases.
 fn walk<'a>(b: &'a Body, decls: &'a HashMap<String, TypeDecl>) -> Walk<'a> {
-    let mut w = Walk {
-        body: b,
-        decls,
-        global: None,
-        out: Walked {
-            name: b.name.as_str().into(),
-            own: Effects::PURE,
-            writes: Default::default(),
-            calls: Vec::new(),
-            lambdas: Vec::new(),
-            bounds: b.bounds.clone(),
-        },
-    };
+    let mut w = Walk::new(b, decls);
+    w.out.bounds = b.bounds.clone();
     rows(&b.stmts).for_each(|(s, _)| w.stmt(s));
     // A closure owns its captures where it outlives the frame that built it, and then
     // releases them.
@@ -653,6 +780,22 @@ struct Walk<'a> {
 }
 
 impl<'a> Walk<'a> {
+    fn new(body: &'a Body, decls: &'a HashMap<String, TypeDecl>) -> Walk<'a> {
+        Walk {
+            body,
+            decls,
+            global: None,
+            out: Walked {
+                name: body.name.as_str().into(),
+                own: Effects::PURE,
+                writes: Default::default(),
+                calls: Vec::new(),
+                lambdas: Vec::new(),
+                bounds: Vec::new(),
+            },
+        }
+    }
+
     fn stmt(&mut self, s: &'a St) {
         match s {
             St::Let(n, rhs) => {

@@ -678,7 +678,7 @@ fn unfit_param(program: &Program, world: &World, id: FnId) -> Option<Unfit> {
 }
 
 /// The source line of the row `s` of `b`; `None` for a row without one.
-fn line_of(s: &St, b: &Body) -> Option<usize> {
+pub(crate) fn line_of(s: &St, b: &Body) -> Option<usize> {
     let line = match s {
         St::Let(n, _) => b.names[n.index()].line,
         St::Do { line, .. } | St::Store { line, .. } | St::Drop(_, _, line, _) => *line,

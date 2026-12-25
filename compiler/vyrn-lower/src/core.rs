@@ -11866,6 +11866,11 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
             for ((job, at), (_, frames)) in served_jobs.clone().zip(served_at).zip(&late) {
                 foreign[*at..*at + frames.len()].fill(lazy(job.module()));
             }
+            let sources = crate::effects::Sources {
+                bodies: refs,
+                foreign: &foreign,
+                decls: own.proto.types(),
+            };
             // The waiting rules and the bounds of `effects` clauses over every frame, built,
             // served or alone. The memo keeps none of their refusals, because they read the
             // judgment.
@@ -11892,7 +11897,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                     for (line, rule) in judged.wait_rules(i, at, &foreign) {
                         say(&mut waiting, line, rule);
                     }
-                    for (line, rule) in judged.bound_rules(i) {
+                    for (line, rule) in judged.bound_rules(i, &sources) {
                         say(&mut bounds, line, rule);
                     }
                 };

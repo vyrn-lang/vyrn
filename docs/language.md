@@ -526,7 +526,7 @@ fn twice(f: fn(Int64) -> Int64 effects alloc + trap, x: Int64) -> Int64 {
 }
 ```
 
-`twice(x -> say(x), 1)`, where `say` prints, is refused: `` `twice` takes a `f` whose effects are at most `alloc`, `trap`, and the function given here also has `write-output` ``.
+`twice(x -> say(x), 1)`, where `say` prints, is refused: `` `twice` takes a `f` whose effects are at most `alloc`, `trap`, and the function given here also has `write-output`; the lambda calls `say` at line 9, which writes output at line 6 via `print` ``. The chain is the shortest one, and it ends in the program's own code.
 
 ### Running on several threads
 

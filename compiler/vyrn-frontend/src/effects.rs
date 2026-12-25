@@ -98,6 +98,30 @@ impl Effect {
         }
     }
 
+    /// The words that say a function has the effect: "`say` writes output".
+    pub fn does(self) -> &'static str {
+        match self {
+            Effect::Alloc => "allocates",
+            Effect::ReadInput => "reads standard input",
+            Effect::WriteOutput => "writes output",
+            Effect::FsRead => "reads a file",
+            Effect::FsWrite => "writes a file",
+            Effect::FsList => "lists a directory",
+            Effect::FsInfo => "reads a path's kind or size",
+            Effect::Args => "reads the command line",
+            Effect::Env => "reads an environment variable",
+            Effect::Clock => "reads the clock",
+            Effect::Random => "reads entropy",
+            Effect::Extern => "calls a host function",
+            Effect::Serve => "listens for connections",
+            Effect::ModuleState => "uses module state",
+            Effect::Trap => "may trap",
+            Effect::GenOnly => "reads the compiler's state",
+            Effect::Waits => "waits",
+            Effect::Net => "makes an outbound request",
+        }
+    }
+
     /// The inverse of [`Effect::name`].
     pub fn parse(s: &str) -> Option<Effect> {
         Effect::ALL.into_iter().find(|e| e.name() == s)
