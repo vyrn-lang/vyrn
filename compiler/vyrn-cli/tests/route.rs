@@ -6,17 +6,19 @@
 //! binary and wasmtime runs that same file, so the gate holds the host
 //! (`wasi_host.c`) fixed.
 //!
-//! Ignored by default: it needs clang, wasmtime, and a wabt release with simde
-//! under `tools/` (or `$VYRN_WASM2C` and `$VYRN_SIMDE`). A missing tool is a
-//! SKIP; `VYRN_REQUIRE_TOOLS` turns the skip into a failure.
+//! The comparisons are ignored by default. They need clang, wasmtime, and a
+//! wabt release with simde under `tools/` (or `$VYRN_WASM2C` and `$VYRN_SIMDE`).
+//! The tests of the native cache and of the split need no wasmtime and run on
+//! every host. A missing tool is a SKIP; `VYRN_REQUIRE_TOOLS` turns the skip
+//! into a failure.
 
 mod common;
 use common::*;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// The route's tools, or the reason the run is a SKIP.
-fn route_tools() -> Option<PathBuf> {
+/// The tools a native build needs.
+fn native_tools() -> Option<()> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let wasm2c = match vyrn_codegen::toolchain::wasm2c_from(&root) {
         Ok(found) => found.map(|t| t.exe),
@@ -26,6 +28,12 @@ fn route_tools() -> Option<PathBuf> {
     let simde = vyrn_codegen::toolchain::simde_from(&root).map(|(p, _)| p);
     require_tools("simde", "VYRN_SIMDE", simde)?;
     require_tools("clang", "CLANG", vyrn_codegen::toolchain::find_clang())?;
+    Some(())
+}
+
+/// The wasmtime the route is compared against, when a native build has its tools too.
+fn route_tools() -> Option<PathBuf> {
+    native_tools()?;
     wasmtime()
 }
 
@@ -288,9 +296,8 @@ impl Fresh {
 /// A cached object that fails its `.sum` is rebuilt, never linked: a truncated
 /// object and a deleted one both leave the build green and its output the same.
 #[test]
-#[ignore = "needs clang, wasm2c, simde and wasmtime; run explicitly: cargo test -p vyrn-cli --release --test route -- --ignored"]
 fn a_damaged_native_cache_entry_is_rebuilt() {
-    if route_tools().is_none() {
+    if native_tools().is_none() {
         eprintln!("SKIP: the wasm2c route's tools are not all present");
         return;
     }
@@ -312,11 +319,11 @@ fn a_damaged_native_cache_entry_is_rebuilt() {
 }
 
 /// A module of 128 KiB compiles in several objects, prints what `vyrn run`
-/// prints, and compiles one object again when one constant changes.
+/// prints, and compiles one object again when one constant changes. Each
+/// function returns two values through a small one that other objects call too.
 #[test]
-#[ignore = "needs clang, wasm2c, simde and wasmtime; run explicitly: cargo test -p vyrn-cli --release --test route -- --ignored"]
 fn a_large_module_compiles_in_parts() {
-    if route_tools().is_none() {
+    if native_tools().is_none() {
         eprintln!("SKIP: the wasm2c route's tools are not all present");
         return;
     }
@@ -325,14 +332,18 @@ fn a_large_module_compiles_in_parts() {
     let write = |constant: u32| {
         let step = |i: u32| format!("    n = (n * {} + {i}) % 1000003\n", 2 * i + 3);
         let steps: String = (0..40).map(step).collect();
-        let mut text = String::from("import { print } from \"std/io\"\n\n");
+        let mut text = String::from(
+            "import { print } from \"std/io\"\n\n\
+             type Pair = { a: Int64, b: Int64 }\n\n\
+             fn pair(a: Int64, b: Int64) -> Pair {\n    return Pair { a: a, b: b % 7 }\n}\n\n",
+        );
         let mut calls = String::new();
         for f in 0..250 {
             let first = if f == 100 { constant } else { 11 };
             text += &format!(
-                "fn f{f}(x: Int64) -> Int64 {{\n    let mut n = x + {first}\n{steps}    return n\n}}\n\n"
+                "fn f{f}(x: Int64) -> Pair {{\n    let mut n = x + {first}\n{steps}    return pair(n, x)\n}}\n\n"
             );
-            calls += &format!("    n = f{f}(n)\n");
+            calls += &format!("    let p{f} = f{f}(n)\n    n = p{f}.a + p{f}.b\n");
         }
         text += &format!(
             "fn main() -> Int64 {{\n    let mut n = 1\n{calls}    print(n)\n    return 0\n}}\n"
