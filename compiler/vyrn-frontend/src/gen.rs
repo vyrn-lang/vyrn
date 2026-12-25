@@ -577,10 +577,16 @@ pub fn gen_vyrn_nodes_lit(source: &str, start: crate::recognizer::Start) -> Expr
 }
 
 /// Runs the lexer over `source` as `(kind, text, line, col, byte start)` rows: the one
-/// place the `lex` builtin's token list is decided.
+/// place the `lex` builtin's token list is decided. A source that does not lex is one
+/// `error` row: the refusal's sentence, where it sits.
 pub(crate) fn lexed(source: &str) -> Vec<(String, String, i64, i64, i64)> {
-    let Ok(scan) = crate::lexer::scan(source) else {
-        return Vec::new();
+    let scan = match crate::lexer::scan(source) {
+        Ok(scan) => scan,
+        Err(d) => {
+            let start = crate::lexer::offset_of(source, d.line, d.col);
+            let row = (d.line as i64, d.col as i64, start as i64);
+            return vec![("error".to_string(), d.message, row.0, row.1, row.2)];
+        }
     };
     let starts: Vec<usize> = (scan.items.iter())
         .filter(|i| !matches!(i.kind, crate::lexer::TrivKind::Comment))

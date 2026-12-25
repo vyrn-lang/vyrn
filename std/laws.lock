@@ -342,6 +342,21 @@ order	insertSorted	xs: sorted<O>(value)	-> sorted<O>(value)
 order	mergeSorted	a: sorted<O>(value)	b: sorted<O>(value)	-> sorted<O>(value)
 order	dedupSorted	xs: sorted<O>(value)	-> strict<O>(value)
 order	lowerBound	xs: sorted<O>(value)	-> value >= 0	-> value <= xs.length
+par	hostWorkers
+par	hostStart
+par	hostJoin
+par	hostTake
+par	blockFor
+par	blockPut
+par	blockMoved
+par	parRoom
+par	parRun
+par	workers
+par	parRuns
+par	parMap
+par	parFilter
+par	parReduce
+par	par
 random	hostRandomSeed
 random	randomSeed
 random	seededRng

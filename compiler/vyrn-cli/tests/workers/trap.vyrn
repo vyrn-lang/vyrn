@@ -1,0 +1,29 @@
+import { print } from "std/io"
+import { panic } from "std/assert"
+import { parMap } from "std/par"
+
+fn upTo(n: Int64) -> Array<Int64> {
+    let mut xs: Array<Int64> = []
+    let mut i: Int64 = 0
+    while i < n {
+        xs.push(i)
+        i = i + 1
+    }
+    return xs
+}
+
+// Every element from the seventh on traps, each with its own message.
+fn half(x: Int64) -> Int64 {
+    if x > 6 {
+        panic("no half of \{x}")
+    }
+    return x / 2
+}
+
+fn main() -> Int64 {
+    print("before")
+    for y in parMap(upTo(200), half) {
+        print("\{y}")
+    }
+    return 0
+}

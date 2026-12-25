@@ -293,6 +293,26 @@ pub fn roots_in(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// The options and resolver `vyrn` loads `root` with: the std root and the
+/// nearest manifest's keys.
+pub fn cli_load(root: &str) -> vyrn_frontend::loader::LoadOptions {
+    let mut opts = vyrn_frontend::loader::LoadOptions {
+        std_root: Some(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../std")
+                .to_string_lossy()
+                .replace('\\', "/"),
+        ),
+        expansions: vyrn_frontend::project::Expansions::shared(),
+        ..Default::default()
+    };
+    let dir = Path::new(root).parent().expect("a file has a directory");
+    if let Some(m) = vyrn_frontend::manifest::find(dir).expect("the manifest parses") {
+        m.load_options(&mut opts);
+    }
+    opts
+}
+
 pub fn examples_dir() -> PathBuf {
     // vyrn-cli/ -> compiler/ -> repo root -> examples/
     Path::new(env!("CARGO_MANIFEST_DIR"))

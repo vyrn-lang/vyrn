@@ -1970,6 +1970,15 @@ struct Prepared {
     contracts: std::sync::Arc<Vec<vyrn_frontend::ast::ContractDecl>>,
 }
 
+/// Links `std/par`'s host for a generator, which has one worker: the module then runs every
+/// job itself and calls no other function of the host.
+#[cfg(feature = "host")]
+fn no_workers(linker: &mut wasmtime::Linker<wasi::Guest<()>>) -> wasmtime::Result<()> {
+    let [workers, ..] = vyrn_codegen::direct::PAR_HOST;
+    linker.func_wrap(vyrn_codegen::direct::PAR_IMPORTS, workers, || 1i32)?;
+    Ok(())
+}
+
 /// The [`Prepared`] of the artifact `key`, made once per process. The key names
 /// the program, so `program` only fills a miss.
 #[cfg(feature = "host")]
@@ -1986,7 +1995,7 @@ fn prepared(
     }
     let policy = wasi::Policy::generator(0);
     let p = std::sync::Arc::new(Prepared {
-        pre: wasi::linked(module, &policy, |_| Ok(())).map_err(EngineError::Failed)?,
+        pre: wasi::linked(module, &policy, no_workers).map_err(EngineError::Failed)?,
         types: std::sync::Arc::new(type_map(program)),
         contracts: std::sync::Arc::new(program.contracts.clone()),
     });
