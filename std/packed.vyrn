@@ -1,0 +1,100 @@
+/// Packed fields: how a request to the host and its reply cross the boundary
+/// (compiler.md, Host waits). A field is its byte length in decimal, a colon
+/// and its bytes, so a field holds any bytes and needs no escaping.
+
+import { assert, assertEq } from "std/assert"
+
+/// `s` as one packed field.
+export fn field(s: String) -> String {
+    return "\{s.byteLength}:\{s}"
+}
+
+/// The fields `head`, each packed already, and `body` as the last one.
+export fn packed(head: String, body: consume Array<UInt8>) -> Array<UInt8> {
+    let mut out = bytes(head + "\{body.length}:")
+    out.append(body)
+    return out
+}
+
+/// Where a field lies: its bytes are `start..end`.
+type Span = { start: Int64, end: Int64 }
+
+/// The fields of a packed reply.
+export type Fields = { data: Array<UInt8>, spans: Array<Span> }
+
+/// The field that starts at byte `at` of `b`, or `None` when none does.
+fn spanAt(b: Array<UInt8>, at: Int64) -> Option<Span> {
+    let mut i = at
+    let mut n = 0
+    while i < b.length && b[i] != 58 {
+        if b[i] < 48 || b[i] > 57 || n > b.length {
+            return None
+        }
+        n = n * 10 + Int64(b[i]) - 48
+        i = i + 1
+    }
+    if i == at || i + 1 + n > b.length {
+        return None
+    }
+    return Some(Span { start: i + 1, end: i + 1 + n })
+}
+
+/// The fields `data` packs, or `None` where it is no list of fields.
+export fn unpacked(data: consume Array<UInt8>) -> Option<Fields> {
+    let mut spans: Array<Span> = []
+    let mut end = 0
+    while end < data.length {
+        if let Some(f) = spanAt(data, end) {
+            end = f.end
+            spans.push(f)
+        } else {
+            return None
+        }
+    }
+    return Some(Fields { data: data, spans: spans })
+}
+
+/// No fields.
+export fn noFields() -> Fields {
+    return Fields { data: [], spans: [] }
+}
+
+/// How many fields `f` has.
+export fn fieldCount(f: Fields) -> Int64 {
+    return f.spans.length
+}
+
+/// The bytes of field `k`, none where there is no such field.
+export fn fieldBytes(f: Fields, k: Int64) -> Array<UInt8> {
+    let mut out: Array<UInt8> = []
+    if k >= 0 && k < f.spans.length {
+        let mut i = f.spans[k].start
+        let end = f.spans[k].end
+        out.reserve(end - i)
+        while i < end {
+            out.push(f.data[i])
+            i = i + 1
+        }
+    }
+    return out
+}
+
+/// Field `k` as text, "" where there is no such field or it is not UTF-8.
+export fn fieldText(f: Fields, k: Int64) -> String {
+    return String.fromBytesOr(fieldBytes(f, k), "")
+}
+
+test "fields pack and unpack" {
+    if let Some(f) = unpacked(packed(field("a:b") + field(""), [0, 255])) {
+        assertEq(fieldCount(f), 3)
+        assertEq(fieldText(f, 0), "a:b")
+        assertEq(fieldText(f, 1), "")
+        assertEq(fieldBytes(f, 2).length, 2)
+        assertEq(fieldText(f, 2), "")
+        assertEq(fieldText(f, 3), "")
+    } else {
+        assert(false)
+    }
+    assert(match unpacked(bytes("5:abc")) { None => true, Some(_) => false })
+    assert(match unpacked(bytes("x")) { None => true, Some(_) => false })
+}

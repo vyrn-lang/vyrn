@@ -8,6 +8,7 @@
 
 import { Header, Response, headerOf } from "std/message"
 import { parseInt64 } from "std/num"
+import { Fields, field, fieldBytes, fieldCount, fieldText, packed, unpacked } from "std/packed"
 
 /// Sends a packed request and waits for the packed reply while the host runs
 /// other tasks; `fetch` is the one to call.
@@ -37,12 +38,10 @@ export type FetchError = enum { BadUrl, Unreachable, Untrusted, BadResponse }
 export fn fetch(req: FetchRequest) -> Result<Response, FetchError> {
     let mut hs = ""
     for h in req.headers {
-        hs = hs + fetchField(h.name) + fetchField(h.value)
+        hs = hs + field(h.name) + field(h.value)
     }
-    let head = fetchField(req.method) + fetchField(req.url) + fetchField(req.headers.length.toString()) + hs
-    let mut packed = bytes(head + "\{req.body.length}:")
-    packed.append(req.body.copy())
-    let reply = await hostFetch(packed)
+    let head = field(req.method) + field(req.url) + field(req.headers.length.toString()) + hs
+    let reply = await hostFetch(packed(head, req.body.copy()))
     return fetchUnpack(reply)
 }
 
@@ -56,94 +55,40 @@ export fn fetchText(url: String) -> Result<String, FetchError> {
     }
 }
 
-/// One packed field: its byte length, a colon, its bytes.
-fn fetchField(s: String) -> String {
-    return "\{s.byteLength}:\{s}"
-}
-
-/// Where a field of a packed reply lies: its bytes are `start..end`.
-type FetchSpan = { start: Int64, end: Int64 }
-
-/// The field that starts at byte `at` of `b`, or `None` when none does.
-fn fetchSpanAt(b: Array<UInt8>, at: Int64) -> Option<FetchSpan> {
-    let mut i = at
-    let mut n = 0
-    while i < b.length && b[i] != 58 {
-        if b[i] < 48 || b[i] > 57 || n > b.length {
-            return None
-        }
-        n = n * 10 + Int64(b[i]) - 48
-        i = i + 1
-    }
-    if i == at || i + 1 + n > b.length {
-        return None
-    }
-    return Some(FetchSpan { start: i + 1, end: i + 1 + n })
-}
-
-/// The bytes of field `f` of `b`.
-fn fetchBytes(b: Array<UInt8>, f: FetchSpan) -> Array<UInt8> {
-    let mut out: Array<UInt8> = []
-    out.reserve(f.end - f.start)
-    let mut i = f.start
-    while i < f.end {
-        out.push(b[i])
-        i = i + 1
-    }
-    return out
-}
-
-/// Field `k` of `b` as text, `""` where it is not UTF-8.
-fn fetchText1(b: Array<UInt8>, spans: Array<FetchSpan>, k: Int64) -> String {
-    return String.fromBytesOr(fetchBytes(b, spans[k]), "")
-}
-
 /// The response or the error a packed reply holds; a reply that does not
 /// unpack is `BadResponse`.
-fn fetchUnpack(reply: Array<UInt8>) -> Result<Response, FetchError> {
-    let mut spans: Array<FetchSpan> = []
-    let mut end = 0
-    while end < reply.length {
-        if let Some(f) = fetchSpanAt(reply, end) {
-            end = f.end
-            spans.push(f)
-        } else {
-            return Err(BadResponse)
-        }
-    }
-    let outcome = if spans.length == 0 { "" } else { fetchText1(reply, spans, 0) }
-    if spans.length == 1 && outcome == "badUrl" {
-        return Err(BadUrl)
-    }
-    if spans.length == 1 && outcome == "unreachable" {
-        return Err(Unreachable)
-    }
-    if spans.length == 1 && outcome == "untrusted" {
-        return Err(Untrusted)
-    }
-    if spans.length < 4 || outcome != "ok" {
-        return Err(BadResponse)
-    }
-    if let Some(status) = parseInt64(fetchText1(reply, spans, 1)) {
-        if let Some(n) = parseInt64(fetchText1(reply, spans, 2)) {
-            return fetchResponse(reply, spans, status, n)
+fn fetchUnpack(reply: consume Array<UInt8>) -> Result<Response, FetchError> {
+    if let Some(f) = unpacked(reply) {
+        let outcome = fieldText(f, 0)
+        if outcome == "ok" {
+            if let Some(status) = parseInt64(fieldText(f, 1)) {
+                if let Some(n) = parseInt64(fieldText(f, 2)) {
+                    return fetchResponse(f, status, n)
+                }
+            }
+        } else if outcome == "badUrl" {
+            return Err(BadUrl)
+        } else if outcome == "unreachable" {
+            return Err(Unreachable)
+        } else if outcome == "untrusted" {
+            return Err(Untrusted)
         }
     }
     return Err(BadResponse)
 }
 
-/// The response in `spans`: `ok`, the status, the header count `n`, each
+/// The response in `f`: `ok`, the status, the header count `n`, each
 /// header's name and value, the body.
-fn fetchResponse(reply: Array<UInt8>, spans: Array<FetchSpan>, status: Int64, n: Int64) -> Result<Response, FetchError> {
-    if n < 0 || spans.length != 4 + 2 * n {
+fn fetchResponse(f: Fields, status: Int64, n: Int64) -> Result<Response, FetchError> {
+    if n < 0 || fieldCount(f) != 4 + 2 * n {
         return Err(BadResponse)
     }
     let mut contentType = ""
     let mut headers: Array<Header> = []
     let mut i = 0
     while i < n {
-        let name = fetchText1(reply, spans, 3 + 2 * i)
-        let value = fetchText1(reply, spans, 4 + 2 * i)
+        let name = fieldText(f, 3 + 2 * i)
+        let value = fieldText(f, 4 + 2 * i)
         i = i + 1
         if name == "content-type" {
             contentType = value
@@ -153,6 +98,5 @@ fn fetchResponse(reply: Array<UInt8>, spans: Array<FetchSpan>, status: Int64, n:
             return Err(BadResponse)
         }
     }
-    let body = fetchBytes(reply, spans[3 + 2 * n])
-    return Ok(Response { status: status, contentType: contentType, headers: headers, body: body })
+    return Ok(Response { status: status, contentType: contentType, headers: headers, body: fieldBytes(f, 3 + 2 * n) })
 }
