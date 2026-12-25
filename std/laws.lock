@@ -699,8 +699,11 @@ vyx	vyxDyn
 vyx	vyxAttrText
 vyx	vyxAttrValue
 vyx	vyxOutlineOf
+vyx	vyxIsComponent
 vyx	vyxParseScriptAt
 vyx	vyxParseTemplate
+vyx	vyxFolders
+vyx	vyxTagOf
 vyx	vyxIsIdentifier
 vyx	components
 vyx	componentsThemed
