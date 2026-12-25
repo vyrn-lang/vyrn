@@ -1,0 +1,46 @@
+kind: pr
+head: gpu-kernel-calls
+base: main
+title: feat(std)!: a GPU and the CPU's threads are devices that fill an array
+
+`std/gpu` runs a Vyrn function on the machine's GPU, and `std/kernels` runs the same function on the CPU's threads: `let dev = Gpu.open() ?? Cpu.threads()`, then `dev.fill(n, f)`.
+
+Built on #549, which lands first.
+
+## What changed
+
+- **Devices.** `std/kernels` declares the protocol `Kernels` and the device `Cpu`; `std/gpu` declares `Gpu` for integers and `FloatGpu` also for `Float32`. `open` answers `None` where no GPU can run the work, and the program states its fallback. A `Float32` kernel on a `Gpu` is refused by `vyrn check`.
+- **The host.** The emitter writes a kernel as a SPIR-V module into the program's data, and one C file runs it through Vulkan, under `vyrn run` and in a native program. It opens the Vulkan loader at run time, so a program needs no GPU to build or start.
+- **Checks stay.** A kernel keeps the index, divisor, shift, `where` and `panic` checks the prover could not remove. When a lane fails one, the CPU runs the lanes in order and prints the message the first failure prints there. What no GPU can run is refused, with the chain of calls and the line.
+- **`unbounded` is an effect.** A loop that neither counts to a bound nor states `decreases(m)`, and a function that can call itself, have it.
+- **Protocol members take an `effects` clause** on a function parameter, and an impl may not admit less than its protocol.
+- **A union's empty impl** gives each member type's own methods, which makes `Gpu.open() ?? Cpu.threads()` one type with one protocol.
+- **A refused function names its calls:** the shortest chain from it to the statement that has the effect.
+- **Fewer allocations in the effect judgment.** The call graph's cycles are found once and shared.
+
+Three breaking changes: `--strict-float` is gone, because what it asked for is the default, and `--native-float` turns it off; a `fn` parameter whose `effects` clause lacks `unbounded` refuses a function that may not end; `gpuFill` is gone, replaced by a device's `fill`.
+
+Known limit: a kernel refuses a function whose result crosses into a type with a `where` rule. The compiler states that check since #549 and the SPIR-V emitter does not write it yet.
+
+## Numbers
+
+Against the head of #549:
+
+| | before | after |
+|---|---|---|
+| lines, compiler sources | | +3,041 -328 |
+| lines, std | | +165 -10 |
+| results on lavapipe equal to the CPU's | none run through std | 21,060 of 21,060 |
+| existing roots whose output moved | | 2, both refusals that now name the chain of calls |
+| compiler allocations, worst root | | under 0.1% more |
+| compiler allocations, best root | | 1.6% less (`regexredux`) |
+
+On 4 cores, `Cpu.threads().fill` takes 195.6 ms for 4,000,000 collatz elements and one thread 676.2 ms, the best of 11 interleaved runs. The GPU results come from lavapipe, a Vulkan driver that runs on the CPU, so no speed on a real GPU is claimed.
+
+## Gates
+
+- [x] `cargo fmt --all --check`
+- [x] `cargo build --release -p vyrn-cli`, 0 warnings
+- [x] `cargo nextest run --release --workspace`: 2,253 of 2,253
+- [x] ignored suites with `VYRN_WASM_MANIFEST=check`: the wasm, canon, verdict, layout, recheck, proof and residue suites pass; `tests/spirv` passes 5 of 5
+- [x] corpus diff against #549: two refusals' text, named in `Corpus-Moves` trailers, and the new roots
