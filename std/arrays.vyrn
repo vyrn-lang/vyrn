@@ -265,6 +265,93 @@ fn positionsBy(n: Int64, after: fn(Int64, Int64) -> Bool) -> Array<Int64> {
     return from
 }
 
+impl<T> Array<T> {
+    /// Copies of the elements from `start` up to `end`, which is not included.
+    fn slice(
+        self,
+        start: Int64 where value >= 0 && value <= self.length,
+        end: Int64 where value >= start && value <= self.length
+    ) -> Array<T> where value.length == end - start {
+        let mut out: Array<T> = []
+        out.reserve(end - start)
+        let mut i = start
+        while i < end where start <= i && i <= end && out.length == i - start {
+            out.push(self[i].copy())
+            i = i + 1
+        }
+        return out
+    }
+
+    /// Inserts `v` before the element at `at`, or at the end where `at` is the
+    /// length. The elements after it move up one place and keep their order.
+    fn insertAt(modify self, at: Int64 where value >= 0 && value <= self.length, v: consume T) where self.length == old(self.length) + 1 {
+        let mut carried = v
+        for i in at..self.length {
+            carried = self.replace(i, carried)
+        }
+        self.push(carried)
+    }
+
+    /// Removes the element at `at` and returns it. The elements after it move
+    /// down one place and keep their order; `swapRemove` is one step, and
+    /// moves the last element into the gap.
+    fn removeAt(modify self, at: Int64 where value >= 0 && value < self.length) -> T {
+        let gap: Int64 = at
+        let mut i = self.length - 1
+        let mut carried = self.swapRemove(i)
+        while i > gap {
+            i = i - 1
+            carried = self.replace(i, carried)
+        }
+        return carried
+    }
+
+    /// A copy with the elements in the opposite order.
+    fn reversed(self) -> Array<T> where value.length == self.length {
+        let mut out: Array<T> = []
+        out.reserve(self.length)
+        let mut i = self.length
+        while i > 0 where i >= 0 && i <= self.length && out.length == self.length - i {
+            i = i - 1
+            out.push(self[i].copy())
+        }
+        return out
+    }
+
+    /// The position of the first element for which `pred` holds, or `None`.
+    fn findIndex(self, pred: fn(T) -> Bool) -> Option<Int64> {
+        for i in 0..self.length {
+            if pred(self[i]) {
+                return Some(i)
+            }
+        }
+        return None
+    }
+
+    /// The elements in groups by `key`. The groups keep the order in which
+    /// their keys come, and each group the order of its elements.
+    fn groupBy<K: Hashable>(self, key: fn(T) -> K) -> Map<K, Array<T>> {
+        let mut place: Map<K, Int64> = [:]
+        let mut groups: Array<Array<T>> = []
+        for x in self {
+            let k = key(x)
+            if let Some(at) = place[k] {
+                groups[at].push(x.copy())
+            } else {
+                place[k] = groups.length
+                groups.push([x.copy()])
+            }
+        }
+        let mut out: Map<K, Array<T>> = [:]
+        let mut at = 0
+        for group in consume groups {
+            out[place.nth(at).copy()] = group
+            at = at + 1
+        }
+        return out
+    }
+}
+
 impl<T: Eq> Array<T> {
     /// Whether an element equals `x`.
     fn includes(self, x: T) -> Bool {
@@ -274,6 +361,16 @@ impl<T: Eq> Array<T> {
             }
         }
         return false
+    }
+
+    /// The position of the first element that equals `x`, or `None`.
+    fn indexOf(self, x: T) -> Option<Int64> {
+        for i in 0..self.length {
+            if self[i] == x {
+                return Some(i)
+            }
+        }
+        return None
     }
 }
 
@@ -294,6 +391,31 @@ test "sortBy takes a key of any ordered type and keeps ties in order" {
     assertEq(String.join(words.sortBy(w -> w.copy()), " "), "apple date fig kiwi pear")
     assertEq(String.join(words.sortBy(w -> w.byteLength), " "), "fig pear kiwi date apple")
     assertEq(String.join(words.sortBy(w -> 0.5 - Float64(w.byteLength)), " "), "apple pear kiwi date fig")
+}
+
+test "slice, insertAt and removeAt keep the order" {
+    let mut xs: Array<String> = ["a", "b", "c", "d"]
+    assertEq(String.join(xs.slice(1, 3), ""), "bc")
+    assertEq(xs.slice(4, 4).length, 0)
+    xs.insertAt(1, "x")
+    xs.insertAt(5, "z")
+    assertEq(String.join(xs, ""), "axbcdz")
+    assertEq(xs.removeAt(0), "a")
+    assertEq(xs.removeAt(4), "z")
+    assertEq(String.join(xs, ""), "xbcd")
+    assertEq(String.join(xs.reversed(), ""), "dcbx")
+    assertEq(xs.indexOf("c") ?? -1, 2)
+    assertEq(xs.indexOf("q") ?? -1, -1)
+    assertEq(xs.findIndex(x -> x == "d") ?? -1, 3)
+}
+
+test "groupBy keeps the order of the keys and of each group" {
+    let words: Array<String> = ["pear", "fig", "kiwi", "plum", "nut"]
+    let mut said = ""
+    for e in words.groupBy(w -> w.byteLength).entries() {
+        said = "\{said}\{e.key}:\{String.join(e.value, ",")} "
+    }
+    assertEq(said, "4:pear,kiwi,plum 3:fig,nut ")
 }
 
 test "a sort agrees with itself at every length" {
