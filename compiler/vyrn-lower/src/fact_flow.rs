@@ -53,8 +53,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use vyrn_frontend::ast::{BinOp, Bound, Capability, EnumVariant, FnId, Function, Program, Type};
 use vyrn_frontend::core::check::{
-    frames, guarantees, implications, opaques, requirements, Fact, Flow, Frame, Guarantee, Head,
-    Implied, Opaque, Operand, Requirement, Side, Stated, Term as Element, Word,
+    frames, guarantees, implications, opaques, requirements, Ensures, Fact, Flow, Frame, Guarantee,
+    Head, Implied, Opaque, Operand, Requirement, Side, Stated, Term as Element, Word,
 };
 use vyrn_frontend::core::{Arg, Body, Callee, Ctor, Lit, Name, Place, Rhs, St, Test, Val};
 use vyrn_frontend::diagnostics::Diagnostic;
@@ -132,6 +132,9 @@ struct Clauses {
     own: Vec<(Option<usize>, Stated)>,
     implied: Vec<Implied>,
     frames: Vec<Frame>,
+    /// What the result clause states of every element of the result
+    /// ([`Bounded::each`](vyrn_frontend::core::check::Bounded::each)).
+    each: Vec<(Opaque, usize)>,
 }
 
 /// `opaque`, the atoms `f`'s clauses state, with each result atom that calls
@@ -251,8 +254,17 @@ impl<'a> Facts<'a> {
                     false => Vec::new(),
                 },
                 frames: frames(f, decls, orders).unwrap_or_default(),
+                each: match says {
+                    true => (Ensures::bounded(f, decls, orders).iter())
+                        .filter_map(|q| q.each())
+                        .collect(),
+                    false => Vec::new(),
+                },
             };
-            let states = !c.opaque.is_empty() || !c.implied.is_empty() || !c.frames.is_empty();
+            let states = !c.opaque.is_empty()
+                || !c.implied.is_empty()
+                || !c.frames.is_empty()
+                || !c.each.is_empty();
             (!c.requires.is_empty() || !c.guarantees.is_empty() || states).then_some(c)
         };
         let clauses: HashMap<usize, Clauses> = (program.functions.iter().enumerate())
@@ -277,6 +289,7 @@ impl<'a> Facts<'a> {
             c.opaque.iter().for_each(|(_, s)| called(s, &mut named));
             let implied = c.implied.iter().flat_map(|i| i.when.iter().chain(&i.then));
             implied.for_each(|s| called(s, &mut named));
+            c.each.iter().for_each(|(o, _)| head(o, &mut named));
         }
         built.iter().for_each(|b| heads(b.body, &mut named));
         let promised = |b: &Body| b.promises.iter().any(|(_, p)| !p.opaque.is_empty());
@@ -293,7 +306,8 @@ impl<'a> Facts<'a> {
                 }
             });
         }
-        let states = |c: &Clauses| !c.opaque.is_empty() || !c.implied.is_empty();
+        let states =
+            |c: &Clauses| !c.opaque.is_empty() || !c.implied.is_empty() || !c.each.is_empty();
         let opaque = (clauses.iter()).any(|(i, c)| reached.contains(i) && states(c))
             || intrinsic.values().any(states)
             || built.iter().any(|b| promised(b.body));
@@ -730,7 +744,12 @@ pub(crate) fn pure(e: Effects) -> bool {
 
 /// Adds the function the atom `s` calls to `out`, once.
 fn called(s: &Stated, out: &mut Vec<String>) {
-    if let Head::Call(n, _) = &s.atom.head {
+    head(&s.atom, out);
+}
+
+/// [`called`] of the atom itself.
+fn head(o: &Opaque, out: &mut Vec<String>) {
+    if let Head::Call(n, _) = &o.head {
         if !out.contains(n) {
             out.push(n.clone());
         }
@@ -962,6 +981,13 @@ pub(crate) struct State {
     /// (`forall j: K, f(s, j) == f(old(s), j)`) and still holds here: its
     /// atom over the body's names, and the position of the key.
     same: Vec<(Opaque, usize)>,
+    /// What holds of every element of an array: the atom with the array where
+    /// an element goes, and that argument's position. A read of an element
+    /// states the atom of the element.
+    each: Vec<(Opaque, usize)>,
+    /// The name each name is another name of (`let n = m`, as a `for` over
+    /// `m` binds), while neither is written.
+    alias: BTreeMap<Name, Name>,
     /// Each opaque atom a write dropped and nothing stated again, with the
     /// row and its line: a use that needs it is refused there.
     broken: Vec<(Opaque, Write, usize)>,
@@ -1004,6 +1030,8 @@ impl State {
     fn forget(&mut self, n: Name) {
         self.opaque.retain(|o| !o.reads(n));
         self.same.retain(|(o, _)| !o.reads(n));
+        self.each.retain(|(o, _)| !o.reads(n));
+        self.alias.retain(|a, b| *a != n && *b != n);
         let about = |c: &[Opaque]| c.iter().any(|o| o.reads(n));
         self.said.retain(|_, [yes, no]| !about(yes) && !about(no));
         self.variants
@@ -1097,6 +1125,11 @@ impl State {
             .filter_map(|o| o.with(&by))
             .collect();
         more.into_iter().for_each(|o| self.state(o));
+        let more: Vec<(Opaque, usize)> = (self.each.iter())
+            .filter(|(o, _)| o.reads(from))
+            .filter_map(|(o, key)| Some((o.with(&by)?, *key)))
+            .collect();
+        self.each.extend(more);
         if let Some(c) = self.said.get(&from).cloned() {
             self.said.insert(to, c);
         }
@@ -1437,6 +1470,14 @@ impl<'a> Judge<'a> {
             same: (a.same.iter())
                 .filter(|o| b.same.contains(o))
                 .cloned()
+                .collect(),
+            each: (a.each.iter())
+                .filter(|o| b.each.contains(o))
+                .cloned()
+                .collect(),
+            alias: (a.alias.iter())
+                .filter(|(n, m)| b.alias.get(n) == Some(m))
+                .map(|(n, m)| (*n, *m))
                 .collect(),
             broken: (a.broken.iter())
                 .chain(
@@ -1881,8 +1922,26 @@ impl<'a> Judge<'a> {
             Rhs::Val(Val::Name(m)) | Rhs::Read(Place::Name(m)) | Rhs::Take(Place::Name(m)) => {
                 if let Some(n) = n {
                     st.copy(*m, n);
+                    let source = st.alias.get(m).copied().unwrap_or(*m);
+                    st.alias.insert(n, source);
                     self.give(Given::Copy { to: n, from: *m });
                 }
+            }
+            // `k = xs[i]`: what holds of every element of `xs` holds of `k`.
+            Rhs::Read(Place::Elem(xs, _)) => {
+                let (Some(n), Place::Name(xs)) = (n, &**xs) else {
+                    return;
+                };
+                let all = one(Val::Name(*xs));
+                let more: Vec<Opaque> = (st.each.iter())
+                    .filter(|(o, key)| o.args.get(*key) == Some(&Element::Side(all.clone())))
+                    .map(|(o, key)| {
+                        let mut o = o.clone();
+                        o.args[*key] = Element::Side(one(Val::Name(n)));
+                        o
+                    })
+                    .collect();
+                more.into_iter().for_each(|o| st.state(o));
             }
             // `n = 3` after `m[3] = v`: what an atom says of the literal it
             // says of `n`.
@@ -2288,10 +2347,15 @@ impl<'a> Judge<'a> {
             .filter(|(_, cap)| *cap != Capability::Read)
             .filter_map(|(a, _)| a.root())
             .collect();
-        let kept = self.framed(st, c, &result, solved, &taken);
+        let (kept, each) = self.framed(st, c, &result, solved, &taken);
         let same = self.same_kept(st, c, &result, solved);
         let written = self.wrote(st, args, line);
         kept.into_iter().for_each(|o| st.state(o));
+        for e in each {
+            if !st.each.contains(&e) {
+                st.each.push(e);
+            }
+        }
         for s in same {
             if !st.same.contains(&s) {
                 st.same.push(s);
@@ -2309,6 +2373,22 @@ impl<'a> Judge<'a> {
                     self.give(Given::Copy { to: n, from: x });
                 }
                 st.state(o);
+            }
+        }
+        for (o, key) in &c.each {
+            // Of an argument that is another name of `m`, it holds of `m` too.
+            let source = |j: usize| match (j, arg(j.wrapping_sub(1))) {
+                (1.., Some(Val::Name(n))) => {
+                    let m = st.alias.get(&n).copied().unwrap_or(n);
+                    Some(Operand::of(Val::Name(m)))
+                }
+                _ => result_at(j),
+            };
+            for o in [o.at(&result_at), o.at(&source)].into_iter().flatten() {
+                let each = (self.typed(&o, solved), *key);
+                if !st.each.contains(&each) {
+                    st.each.push(each);
+                }
             }
         }
         // The instance takes an unfixed parameter at `Never`; the clause
@@ -2360,7 +2440,9 @@ impl<'a> Judge<'a> {
     /// but the key, where its key is a literal other than the call's, or the
     /// callee's result clause states it at the call's key. Both cases of
     /// `j == k` then give it after the call. The call writes the names `taken`,
-    /// so nothing holds at a key one of them names.
+    /// so nothing holds at a key one of them names. The second list is of
+    /// the atoms that hold of every element of an array ([`State::each`]),
+    /// each element a key.
     fn framed(
         &self,
         st: &State,
@@ -2368,36 +2450,41 @@ impl<'a> Judge<'a> {
         result: &dyn Fn(usize) -> Option<Val>,
         solved: &[(String, Bound)],
         taken: &[Name],
-    ) -> Vec<Opaque> {
+    ) -> (Vec<Opaque>, Vec<(Opaque, usize)>) {
         let stated: Vec<Opaque> = (c.opaque.iter().filter(|(k, _)| k.is_none()))
             .filter_map(|(_, s)| Some(self.typed(&s.atom.with(result)?, solved)))
             .collect();
-        let mut kept = Vec::new();
+        let (mut kept, mut each) = (Vec::new(), Vec::new());
         for fr in &c.frames {
             let Some(t) = fr.atom.with(result).map(|t| self.typed(&t, solved)) else {
                 continue;
             };
-            for o in st
-                .opaque
-                .iter()
-                .filter(|o| o.head == t.head && o.args.len() == t.args.len())
-            {
+            // Whether the frame keeps `o` at its key, whatever the key is but
+            // where `apart`.
+            let keeps = |o: &Opaque, apart: &dyn Fn() -> bool| {
+                if o.head != t.head
+                    || o.args.len() != t.args.len()
+                    || taken.iter().any(|n| o.args[fr.key].reads(*n))
+                {
+                    return false;
+                }
                 let mut at_k = o.clone();
                 at_k.args[fr.key] = t.args[fr.key].clone();
-                let moved = taken.iter().any(|n| o.args[fr.key].reads(*n));
-                if at_k.args != t.args || moved {
-                    continue;
-                }
                 // std/seqmodel's `everyKeep`, `frameKeep`, or the callee's clause.
-                if fr.every
-                    || distinct(self.body, &o.args[fr.key], &t.args[fr.key])
-                    || stated.contains(&at_k)
-                {
+                at_k.args == t.args && (fr.every || apart() || stated.contains(&at_k))
+            };
+            for o in &st.opaque {
+                if keeps(o, &|| distinct(self.body, &o.args[fr.key], &t.args[fr.key])) {
                     kept.push(o.clone());
                 }
             }
+            for (o, key) in &st.each {
+                if *key == fr.key && keeps(o, &|| false) {
+                    each.push((o.clone(), *key));
+                }
+            }
         }
-        kept
+        (kept, each)
     }
 
     /// The every-key frames of `st` a call keeps over the argument it
@@ -2937,12 +3024,15 @@ fn copied_from(body: &Body, n: Name) -> Option<Name> {
     let (true, Some(Val::Name(m))) = (callee == crate::core::COPY, arg_val(a)) else {
         return None;
     };
-    let written = |x: Name| {
-        let stored = vyrn_frontend::core::rows(&body.stmts)
-            .any(|(s, _)| matches!(s, St::Store { place, .. } if place.root() == Some(x)));
-        stored || crate::kernel::modifies(&body.stmts, crate::kernel::Root::N(x), &body.names)
-    };
-    (!written(n) && !written(m)).then_some(m)
+    (!written(body, n) && !written(body, m)).then_some(m)
+}
+
+/// Whether a row of `body` stores into `n` or a part of it, or a call may
+/// change it.
+fn written(body: &Body, n: Name) -> bool {
+    let stored = vyrn_frontend::core::rows(&body.stmts)
+        .any(|(s, _)| matches!(s, St::Store { place, .. } if place.root() == Some(n)));
+    stored || crate::kernel::modifies(&body.stmts, crate::kernel::Root::N(n), &body.names)
 }
 
 /// What the `let` of `r` in `body` binds, where no row stores into `r`.

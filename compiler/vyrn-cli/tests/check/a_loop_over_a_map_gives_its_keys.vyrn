@@ -1,0 +1,35 @@
+// Each key `keys` returns, and each a loop over a map gives, is in the map.
+import { print } from "std/io"
+fn total(m: Map<Int64, Int64>) -> Int64 {
+    let mut t = 0
+    for k in m {
+        t = t + m.get(k)
+    }
+    for k in m.keys() {
+        t = t + m.get(k)
+    }
+    return t
+}
+fn main() -> Int64 {
+    let m: Map<Int64, Int64> = [1: 10, 2: 20]
+    print("\{total(m)}")
+    let done = grown()
+    let s = ["a": 1, "b": 2]
+    let ks = s.keys()
+    let mut n = 0
+    for k in ks { n = n + s.get(k) }
+    print("\{n}")
+    return 0
+}
+
+fn grown() -> Int64 {
+    let mut m: Map<Int64, Int64> = [1: 10, 2: 20]
+    for k in m {
+        m[k] = m.get(k) + 1
+        m[k + 100] = 5
+    }
+    let mut t = 0
+    for k in m { t = t + m.get(k) }
+    print("\{t}")
+    return 0
+}

@@ -570,6 +570,44 @@ impl Bounded {
     }
 }
 
+impl Bounded {
+    /// The atom the quantifier states of every element of the result,
+    /// `all(k in 0..value.length, f(value[k], ..))`, and the position of the
+    /// element in it, where the atom holds the result itself, a placeholder
+    /// no reader takes. `None` for any other quantifier.
+    pub fn each(&self) -> Option<(Opaque, usize)> {
+        let result = Operand::of(Val::Name(Name(0)));
+        let whole = !self.any
+            && self.when.is_none()
+            && self.pre.is_empty()
+            && self.lo.alone() == Some(&Operand::of(Val::Lit(Lit::Int(0))))
+            && self.hi == length(0);
+        let [(call, op, _)] = &self.atoms[..] else {
+            return None;
+        };
+        // A call's truth compares with a literal ([`holds`]).
+        let [(1, Arm::Call(name, types, args))] = &call[..] else {
+            return None;
+        };
+        let element = |a: &Arm| matches!(a, Arm::At(xs, i) if *xs == result && matches!(i[..], [(1, Arm::Bound)]));
+        let mut at = args.iter().enumerate().filter(|(_, a)| element(a));
+        let (key, _) = at.next().filter(|_| whole)?;
+        let args = (args.iter().enumerate())
+            .map(|(i, a)| match a {
+                _ if i == key => Some(Term::Side(Side::one(result.clone()))),
+                Arm::Of(o) => Some(Term::Side(Side::one(o.clone()))),
+                _ => None,
+            })
+            .collect::<Option<_>>()?;
+        let atom = Opaque {
+            neg: *op == BinOp::LtEq,
+            head: Head::Call(name.clone(), types.clone()),
+            args,
+        };
+        Some((atom, key))
+    }
+}
+
 /// `e` as a bounded quantifier of the clause `of`; `None` where it is none.
 fn bounded(of: Of, e: &Expr, decls: &dyn Decls) -> Result<Option<Bounded>, crate::rules::Rule> {
     let Expr::Bounded {

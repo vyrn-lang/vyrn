@@ -19,8 +19,8 @@ impl<K, V> Map<K, V> {
     /// every other key exactly where it held it before.
     intrinsic fn remove(modify self, k: K) -> Bool where K: LawfulHash => !self.has(k) && forall j: K, j != k ==> self.has(j) == old(self).has(j)
 
-    /// Copies the keys, in insertion order.
-    intrinsic fn keys(self) -> Array<K>
+    /// Copies the keys, in insertion order. The map holds each of them.
+    intrinsic fn keys(self) -> Array<K> where K: LawfulHash => all(i in 0..value.length, self.has(value[i]))
 
 }
 
