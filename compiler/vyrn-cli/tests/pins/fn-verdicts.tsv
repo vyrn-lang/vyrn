@@ -1337,6 +1337,9 @@ examples/protorec.vyrn	Crate.bump	yes	no, `self` is Crate, not an integer, Float
 examples/protorec.vyrn	Crate.label	yes	no, its effect set is alloc
 examples/protorec.vyrn	Box.grow	yes	no, `self` is Box, not an integer, Float32, Bool or a read array of one
 examples/protorec.vyrn	describe	yes	no, its effect set is alloc
+examples/pushorder.vyrn	key	yes	no, its effect set is alloc
+examples/pushorder.vyrn	latest	no, it keeps an index check	no, its effect set is alloc, module-state
+examples/pushorder.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output, module-state
 examples/quotient.vyrn	seventh	yes	yes, emulated Int64
 examples/quotient.vyrn	rest	yes	yes, emulated Int64
 examples/quotient.vyrn	half	no, it keeps a where clause check	no, it is not trap-free

@@ -397,6 +397,7 @@ compiler/vyrn-cli/tests/check/a_push_keeps_a_field_value_type.vyrn	0	cbf29ce4842
 compiler/vyrn-cli/tests/check/a_push_keeps_a_value_type_over_a_modify_parameter.vyrn	0	cbf29ce484222325	20	20	1880fc8c460a2d0c
 compiler/vyrn-cli/tests/check/a_push_may_break_a_let_promise.vyrn	0	cbf29ce484222325	20	18	fe0f36a3b57aeb8c
 compiler/vyrn-cli/tests/check/a_push_may_break_a_modify_parameter_fact.vyrn	0	cbf29ce484222325	20	16	3314878f996c7551
+compiler/vyrn-cli/tests/check/a_push_onto_a_row_refuses_a_borrow_of_the_row.vyrn	0	cbf29ce484222325	20	16	8fa67e9706f7aec9
 compiler/vyrn-cli/tests/check/a_push_reaches_any_depth_of_a_place.vyrn	0	cbf29ce484222325	20	18	e0ffd10eb8fa216e
 compiler/vyrn-cli/tests/check/a_push_that_breaks_a_needed_order_is_named.vyrn	0	cbf29ce484222325	20	16	2c6d6df3c59bd2cc
 compiler/vyrn-cli/tests/check/a_read_after_a_pop_breaks_a_parameter_index.vyrn	0	cbf29ce484222325	20	18	af9265a10c2e7103
@@ -1996,6 +1997,7 @@ examples/protocol_scalar.vyrn	0	cbf29ce484222325	20	18	3d7b019f05a9a083
 examples/protocolcall.vyrn	0	cbf29ce484222325	20	17	c0ada2553d07c2fc
 examples/protoplace.vyrn	0	cbf29ce484222325	20	16	c1724f8d7888ead4
 examples/protorec.vyrn	0	cbf29ce484222325	20	18	51d0f4e65ecba148
+examples/pushorder.vyrn	0	cbf29ce484222325	20	17	f59d6f3c7d71a407
 examples/quotient.vyrn	0	cbf29ce484222325	20	15	2ee08ee762f1e180
 examples/range_refined_fail.vyrn	0	cbf29ce484222325	20	16	bbc23d34b72f8b9f
 examples/ranges.vyrn	0	cbf29ce484222325	20	15	71c210c5889f751c

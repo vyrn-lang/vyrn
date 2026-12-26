@@ -2987,7 +2987,7 @@ line {here}: ... and `{s}` is {what} again here
 
 - Fix: `{src}.copy()` on line {at}, so `{s}` is a value of its own
 
-[Example](../compiler/vyrn-cli/tests/check/a_renamed_global_reads_as_written_in_an_import.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_push_onto_a_row_refuses_a_borrow_of_the_row.vyrn)
 
 ## ConsumedAndPassed
 

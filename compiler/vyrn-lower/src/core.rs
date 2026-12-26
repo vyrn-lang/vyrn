@@ -7992,7 +7992,7 @@ impl<'a> Builder<'a> {
         if self.in_module_state(e) {
             return self.read_val(e, out);
         }
-        self.take_place_at(e, out, Some((line, kw)))
+        self.take_place(e, out, (line, kw))
     }
 
     /// Whether `e` is module state or a place inside it. Nothing may take module
@@ -8007,8 +8007,8 @@ impl<'a> Builder<'a> {
 
     /// Refuses a prefix `consume` of a borrow (a `read` or `modify` parameter,
     /// a capture), which would hand somebody else's buffer away. Stated at
-    /// the keyword: the write-back of `s.dense.push(i)` reaches
-    /// [`Builder::take_place`] with no `consume` and changes no owner. The
+    /// the keyword: the write-back of `s.dense.push(i)` has none and changes
+    /// no owner. The
     /// refusal names the root, as `movecheck::check_take` does; a heapless
     /// root is no borrow. Where the keyword sits at column `kw`, the edits
     /// copy the place instead ([`Builder::uncopy`]).
@@ -8060,54 +8060,61 @@ impl<'a> Builder<'a> {
         .then(|| (self.body.names[m].source.clone(), self.spelled(e)))
     }
 
-    /// A move out of a sub-place: `consume x.f`, or the receiver a rebuilding
-    /// builtin hands back (`s.dense.push(i)` is `s.dense = @push(s.dense, i)`).
-    /// The value leaves into an owned name and the base keeps a hole.
-    fn take_place(&mut self, e: &'a Expr, out: &mut Vec<St>) -> Result<Val, Gap> {
-        self.take_place_at(e, out, None)
+    /// Pins the indices of `place`, which the statements before `at` read: a
+    /// name that a later one changes is read into a temporary there.
+    fn pin(&mut self, place: &mut Place, at: usize, line: usize, out: &mut Vec<St>) {
+        let (Place::Field(b, _) | Place::Elem(b, _) | Place::Key(b, _)) = &mut *place else {
+            return;
+        };
+        self.pin(b, at, line, out);
+        let Place::Elem(_, i) = place else { return };
+        if let Val::Name(n) = *i {
+            if crate::kernel::modifies(&out[at..], Root::N(n), &self.body.names) {
+                let t = self.temp(self.body.names[n.index()].ty.clone(), line);
+                out.insert(at, St::Let(t, Rhs::Val(Val::Name(n))));
+                *i = Val::Name(t);
+            }
+        }
     }
 
-    /// [`Builder::take_place`], given the line and column of the `consume`
-    /// keyword where there is one: a `consume x.f` leaves a hole the base's
-    /// release walks around; the write-back form's store fills it. This is
-    /// where a binding's holes are stated.
-    fn take_place_at(
+    /// `consume x.f`, a move out of a sub-place, with the line and column of
+    /// the keyword. The value leaves into an owned name, and the base keeps a
+    /// hole its release walks around. This is where a binding's holes are
+    /// stated.
+    fn take_place(
         &mut self,
         e: &'a Expr,
         out: &mut Vec<St>,
-        keyword: Option<(usize, usize)>,
+        kw: (usize, usize),
     ) -> Result<Val, Gap> {
         let ty = self.ty_of(e)?.into_owned();
         let place = self.place(e, out)?;
         self.frame.pending_receiver = None;
-        if let Some(kw) = keyword {
-            if let Some((n, path)) = crate::kernel::root_of(&place) {
-                let fixes = self.uncopy(e, kw);
-                let key = (self.frame.stmt, n, path.clone());
-                self.body.consumes.entry(key).or_insert(fixes);
-                // A release's receiver is taken apart by its own release, which
-                // releases no `self` afterwards, so it needs no hole.
-                let bty = &self.body.names[n.index()].ty;
-                let module = self.body.file.as_deref();
-                let walk = match self.body.released == Some(n) {
-                    true => Err(None),
-                    false => vyrn_frontend::declared::hole_walk(self.proto, bty, &path, module),
-                };
-                match walk {
-                    Err(Some(t)) => {
-                        let p =
-                            vyrn_frontend::ast::place_path(e).map_or_else(String::new, |(_, p)| p);
-                        return self.taken_apart(&format!("consume {p}"), &t, kw);
-                    }
-                    Ok(()) if path.len() > 1 => {
-                        let hs = &mut self.body.names[n.index()].holes;
-                        if !hs.contains(&path) {
-                            hs.push(path);
-                            hs.sort();
-                        }
-                    }
-                    _ => {}
+        if let Some((n, path)) = crate::kernel::root_of(&place) {
+            let fixes = self.uncopy(e, kw);
+            let key = (self.frame.stmt, n, path.clone());
+            self.body.consumes.entry(key).or_insert(fixes);
+            // A release's receiver is taken apart by its own release, which
+            // releases no `self` afterwards, so it needs no hole.
+            let bty = &self.body.names[n.index()].ty;
+            let module = self.body.file.as_deref();
+            let walk = match self.body.released == Some(n) {
+                true => Err(None),
+                false => vyrn_frontend::declared::hole_walk(self.proto, bty, &path, module),
+            };
+            match walk {
+                Err(Some(t)) => {
+                    let p = vyrn_frontend::ast::place_path(e).map_or_else(String::new, |(_, p)| p);
+                    return self.taken_apart(&format!("consume {p}"), &t, kw);
                 }
+                Ok(()) if path.len() > 1 => {
+                    let hs = &mut self.body.names[n.index()].holes;
+                    if !hs.contains(&path) {
+                        hs.push(path);
+                        hs.sort();
+                    }
+                }
+                _ => {}
             }
         }
         let t = self.temp(ty, e.line());
@@ -9804,6 +9811,9 @@ impl<'a> Builder<'a> {
         }
         let mut vs = Vec::new();
         let mut temps_to_drop = Vec::new();
+        // The place the write-back form's receiver leaves, with the end of the
+        // statements that state it.
+        let mut left = None;
         // [`Rhs::Call`]'s `write_back`.
         let write_back = rebuilds
             && caps.first() == Some(&Capability::Consume)
@@ -9942,14 +9952,18 @@ impl<'a> Builder<'a> {
                 Val::Name(t)
             } else if *cap == Capability::Consume {
                 // The write-back form on module state (`books.push(b)`), a
-                // field or an element: the receiver leaves the place and the
-                // store after the call fills it.
+                // field or an element: the receiver leaves the place after
+                // the other arguments, which may read it, and the store after
+                // the call fills it.
                 if k == 0
                     && rebuilds
                     && (global || !matches!(a, Expr::Var { .. } | Expr::Consume { .. }))
                     && is_place_read(a)
                 {
-                    self.take_place(a, out)?
+                    let place = self.place(a, out)?;
+                    self.frame.pending_receiver = None;
+                    left = Some((place, out.len()));
+                    continue;
                 } else {
                     let v = self.val(a, out)?;
                     let union = union_ty(self, &v, k);
@@ -9990,6 +10004,15 @@ impl<'a> Builder<'a> {
                 true => forwarded.push((Arg::Val(v), *cap)),
                 false => vs.push((Arg::Val(v), *cap)),
             }
+        }
+        if let (Some((mut place, at)), Some(a)) = (left, args.first()) {
+            if at < out.len() {
+                self.pin(&mut place, at, a.line(), out);
+            }
+            let t = self.temp(self.ty_of(a)?.into_owned(), a.line());
+            out.push(St::Let(t, Rhs::Take(place)));
+            self.hold(t);
+            vs.insert(0, (Arg::Val(Val::Name(t)), Capability::Consume));
         }
         // The caller's line, which the call does not write
         // ([`vyrn_frontend::ast::Function::caller_line`]).
