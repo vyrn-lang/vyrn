@@ -62,6 +62,25 @@ fn usualLimits() -> Limits
 The limits of `serve`: 8 MiB of body, 30 seconds to send a request, and 10
 seconds for an idle connection and for the stop.
 
+## ServerStats
+
+```vyrn
+type ServerStats = { connections: Int64, active: Int64, answered: Map<Int64, Int64>, handled: Int64, nanos: Int64 }
+```
+
+What the server did so far: the connections open now, the requests whose
+handler runs now, how many requests each status answered, and how many
+handlers ended and the nanoseconds they took together. The time a handler
+waits counts, and the time a stream runs does not.
+
+## serverStats
+
+```vyrn
+fn serverStats() -> ServerStats
+```
+
+The numbers of this program's server. `std/metrics` writes them out.
+
 ## serve
 
 ```vyrn

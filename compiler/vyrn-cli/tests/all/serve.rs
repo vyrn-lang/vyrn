@@ -335,6 +335,37 @@ import { Request, Response } from "std/message"
     assert!(refused.starts_with("HTTP/1.1 413 "), "{refused}");
 }
 
+/// A page of metrics counts what the server answered, with the program's own.
+#[test]
+fn a_server_counts_its_answers() {
+    let src = r#"
+fn handle(req: Request) -> Response {
+    if req.path == "/metrics" {
+        return metricsPage()
+    }
+    count("views_total", [:])
+    return Response.text(if req.path == "/" { 200 } else { 404 }, "text/plain", "")
+}
+import { count, metricsPage } from "std/metrics"
+import { Request, Response } from "std/message"
+"#;
+    let s = start_server_on(src, &[]);
+    for path in ["/", "/a", "/b"] {
+        get(s.server.port, path);
+    }
+    let (_, page) = get(s.server.port, "/metrics");
+    for line in [
+        "http_connections 1",
+        "http_requests_active 1",
+        "http_requests_total{code=\"200\"} 1",
+        "http_requests_total{code=\"404\"} 2",
+        "http_handler_seconds_count 3",
+        "# TYPE views_total counter",
+    ] {
+        assert!(page.lines().any(|l| l == line), "{line} in {page}");
+    }
+}
+
 /// SIGTERM ends a connection that waits for a request, waits for the handler of
 /// one that has one, cancels a handler that outlasts the limit, and exits with 0.
 #[cfg(unix)]

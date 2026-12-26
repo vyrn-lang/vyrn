@@ -36,6 +36,7 @@ import { race, runningTask, settled, sleep, stopTask, timeout } from "std/task"
 import { printError } from "std/io"
 import { stringFromBytes } from "std/text"
 import { cli, opt, positionals } from "std/args"
+import { monotonic } from "std/time"
 
 /// Sends the host one packed operation of the server's sockets and waits for
 /// its packed reply while the host runs other tasks.
@@ -88,6 +89,37 @@ let mut stopping = false
 
 /// The number the last request took.
 let mut requests: Int64 = 0
+
+/// How many requests each status answered.
+let mut answered: Map<Int64, Int64> = [:]
+
+/// How many requests a handler answered, and the nanoseconds that took.
+let mut handled: Int64 = 0
+
+let mut spent: Int64 = 0
+
+/// What the server did so far: the connections open now, the requests whose
+/// handler runs now, how many requests each status answered, and how many
+/// handlers ended and the nanoseconds they took together. The time a handler
+/// waits counts, and the time a stream runs does not.
+export type ServerStats = {
+    export connections: Int64,
+    export active: Int64,
+    export answered: Map<Int64, Int64>,
+    export handled: Int64,
+    export nanos: Int64,
+}
+
+/// The numbers of this program's server. `std/metrics` writes them out.
+export fn serverStats() -> ServerStats {
+    let mut active = 0
+    for c in held.keys() {
+        if let Some(h) = held[c] {
+            active = if h.handler != 0 { active + 1 } else { active }
+        }
+    }
+    return ServerStats { connections: held.length, active: active, answered: answered.copy(), handled: handled, nanos: spent }
+}
 
 /// The host's reply to the operation `head`, whose fields are packed, on `body`.
 fn ask(head: String, body: consume Array<UInt8>) -> Fields {
@@ -261,7 +293,7 @@ fn converse(c: consume String, id: Int64, sent: consume Array<UInt8>, limit: Int
                 }
             },
             Err(r) => {
-                printError("\{r.method} \{r.path} -> \{r.status}")
+                answers("\{r.method} \{r.path} ->", r.status, "")
                 await send(c, responseBytes(Response.text(r.status, "text/plain", r.why), "GET", false))
             },
         }
@@ -356,6 +388,13 @@ fn call(run: fn(Request) -> Response, req: Request) -> Response {
     return await run(req)
 }
 
+/// Says that a request, named by `line`, is answered with `status`, and counts
+/// it.
+fn answers(line: String, status: Int64, note: String) {
+    printError("\{line} \{status}\{note}")
+    answered[status] = (answered[status] ?? 0) + 1
+}
+
 /// Answers `req` on connection `c`, and says so in a line on standard error.
 /// Answers whether the connection stays open, which it does where `keeps` says
 /// so, the response's length is known and the client took it.
@@ -364,7 +403,7 @@ fn respond(c: String, id: Int64, req: consume Request, keeps: Bool) -> Bool {
     let line = "\{req.method} \{req.path} ->"
     if server.local {
         if let Some(why) = foreign(req.headers) {
-            printError("\{line} 403 (\{why})")
+            answers(line, 403, " (\{why})")
             return await send(c, responseBytes(Response.text(403, "text/plain", "cross-origin request refused"), method, keeps)) && keeps
         }
     }
@@ -375,17 +414,20 @@ fn respond(c: String, id: Int64, req: consume Request, keeps: Bool) -> Bool {
         }
         if fieldText(f, 0) == "ok" {
             let r = Response.bytes(Int64.parse(fieldText(f, 1)) ?? 500, fieldText(f, 2), fieldBytes(f, 3))
-            printError("\{line} \{r.status} (static)")
+            answers(line, r.status, " (static)")
             return await send(c, responseBytes(tailed(r, server.tail), method, keeps)) && keeps
         }
     }
+    let from = monotonic()
     let t = fork answer(req, id, c.copy())
-    let answered = await settled(t)
+    let got = await settled(t)
+    handled = handled + 1
+    spent = spent + monotonic() - from
     talks(c, false)
     let stays = keeps && !stopping
-    if let Some(r) = answered {
+    if let Some(r) = got {
         if answerStreams(id) {
-            printError("\{line} \{r.status} (stream)")
+            answers(line, r.status, " (stream)")
             if r.status == 101 {
                 await converseFrames(c, id, r)
             } else {
@@ -393,11 +435,11 @@ fn respond(c: String, id: Int64, req: consume Request, keeps: Bool) -> Bool {
             }
             return false
         }
-        printError("\{line} \{r.status}")
+        answers(line, r.status, "")
         return await send(c, responseBytes(tailed(r, server.tail), method, stays)) && stays
     }
     let failed = if stopping { Response.text(503, "text/plain", "the server stopped") } else { Response.text(500, "text/plain", "internal error") }
-    printError("\{line} \{failed.status}")
+    answers(line, failed.status, "")
     return await send(c, responseBytes(failed, method, stays)) && stays
 }
 
