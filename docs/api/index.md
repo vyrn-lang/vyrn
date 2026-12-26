@@ -67,6 +67,7 @@
 - [std/math](std/math.md) — Integer helpers (min, max, abs, clamp) and `Float64` functions (pi,
 - [std/message](std/message.md) — An HTTP request and response: what `vyrn serve` hands `handle`, what
 - [std/metrics](std/metrics.md) — Numbers a running program keeps about itself, in the text form Prometheus
+- [std/mysql](std/mysql.md) — MySQL and MariaDB databases, over TCP, TLS or a Unix socket.
 - [std/narrow](std/narrow.md) — Narrow number formats for storage: `Float16`, `BFloat16`, the two FP8
 - [std/net](std/net.md) — Sockets: TCP connections, listeners, Unix sockets, UDP datagrams and name
 - [std/num](std/num.md) — Text to number, correctly rounded, and a float to the shortest text that
@@ -76,17 +77,24 @@
 - [std/packed](std/packed.md) — Packed fields: how a request to the host and its reply cross the boundary.
 - [std/par](std/par.md) — Runs pure functions on several CPU threads, with the results a sequential run gives.
 - [std/password](std/password.md) — Password storage: a slow, salted hash that a stolen database does not give
+- [std/permit](std/permit.md) — Permits: a limit on how many tasks do one thing at the same time, such as
+- [std/postgres](std/postgres.md) — PostgreSQL databases, over TCP, TLS or a Unix socket.
 - [std/process](std/process.md) — Other programs, and the end of this one: `runCommand` starts a program and
 - [std/random](std/random.md) — Deterministic pseudo-randomness with a host-seeded escape.
+- [std/redis](std/redis.md) — Redis and Valkey, over TCP, TLS or a Unix socket.
 - [std/regex](std/regex.md) — A regular expression that searches, counts and replaces.
 - [std/result](std/result.md) — Failure as a value: `Result<T, E>` is `Ok(T)` or `Err(E)`, and nothing
 - [std/rpc](std/rpc.md) — Typed RPC as a library, built on generator imports.
 - [std/rpc.editor](std/rpc.editor.md) — Editor support for the generators `std/rpc` exports.
+- [std/s3](std/s3.md) — Files in S3 and in every store that speaks its protocol, such as R2, MinIO
 - [std/scan](std/scan.md) — One comment- and string-aware cursor over foreign text (CSS, ICU
 - [std/seqmodel](std/seqmodel.md) — The logic's model of an array: a list of its elements, and the
 - [std/serve](std/serve.md) — An HTTP/1.1 server: `serve` listens and answers every request with a
 - [std/simd](std/simd.md) — The home of the SIMD vector types and the comparison masks: their builtin
 - [std/slots](std/slots.md) — A generational slab over `Array`, in Vyrn.
+- [std/sql](std/sql.md) — SQL queries whose values never become SQL text, and typed rows from what
+- [std/sqlite](std/sqlite.md) — SQLite databases: a file, or memory, that the program reads and writes with
+- [std/sqlpool](std/sqlpool.md) — Queries and transactions over the pool of a database server. `std/postgres`
 - [std/static](std/static.md)
 - [std/storage](std/storage.md)
 - [std/stream](std/stream.md) — The linear `Stream<T>` combinators, written in Vyrn.
@@ -115,4 +123,5 @@
 - [std/vyx-hints](std/vyx-hints.md) — Accessibility, security and performance rules for `.vyx` components.
 - [std/vyx.editor](std/vyx.editor.md) — Editor support for the `.vyx` files `std/vyx` claims.
 - [std/websocket](std/websocket.md) — Two-way WebSockets: a function that talks with one client, and topics that
+- [std/wire](std/wire.md) — What the drivers of network databases share: an address, a connection that
 - [std/zstd](std/zstd.md) — Zstandard compression (RFC 8878), which browsers, servers and the `zstd`

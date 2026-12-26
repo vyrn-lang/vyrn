@@ -1,0 +1,311 @@
+# std/sql
+
+SQL queries whose values never become SQL text, and typed rows from what
+a database answers. `std/sqlite`, `std/postgres` and `std/mysql` run them.
+
+## SqlNull
+
+```vyrn
+type SqlNull = {  }
+```
+
+SQL's `NULL`.
+
+## SqlBool
+
+```vyrn
+type SqlBool = { value: Bool }
+```
+
+A truth value.
+
+## SqlInt
+
+```vyrn
+type SqlInt = { value: Int64 }
+```
+
+An integer.
+
+## SqlFloat
+
+```vyrn
+type SqlFloat = { value: Float64 }
+```
+
+A floating-point number.
+
+## SqlText
+
+```vyrn
+type SqlText = { value: String }
+```
+
+Text, and every value with no form of its own here, such as a date or a
+`numeric`, as the database writes it.
+
+## SqlBytes
+
+```vyrn
+type SqlBytes = { value: Array<UInt8> }
+```
+
+Bytes.
+
+## SqlValue
+
+```vyrn
+type SqlValue = SqlNull | SqlBool | SqlInt | SqlFloat | SqlText | SqlBytes
+```
+
+One value a query sends or a database answers.
+
+## SqlOffline
+
+```vyrn
+type SqlOffline = { why: String }
+```
+
+The database cannot be reached, or the connection to it ended.
+
+## SqlConstraint
+
+```vyrn
+type SqlConstraint = { code: String, why: String }
+```
+
+The query breaks a rule of a table: a unique, foreign key, not null or check
+constraint. `code` is the database's own.
+
+## SqlRefused
+
+```vyrn
+type SqlRefused = { code: String, why: String }
+```
+
+The database refuses the query. `code` is its own.
+
+## SqlMismatch
+
+```vyrn
+type SqlMismatch = { why: String }
+```
+
+The answer does not fit the type it is read as.
+
+## SqlError
+
+```vyrn
+type SqlError = SqlOffline | SqlConstraint | SqlRefused | SqlMismatch
+```
+
+Why a query gave no answer.
+
+## Query
+
+```vyrn
+type Query = { text: String, places: Array<Int64>, values: Array<SqlValue> }
+```
+
+A query or a part of one: its SQL, the byte where each value goes, and the
+values. `sql` makes one.
+
+## ToSql
+
+```vyrn
+protocol ToSql { fn toSql(self) -> Query }
+```
+
+A type that a hole of a `sql` literal takes. A type of your own writes the
+SQL that stands for it: `return sql"\{self.id}"`.
+
+## FromSql
+
+```vyrn
+protocol FromSql { fn fromSql(consume SqlValue) -> Result<Self, String> }
+```
+
+A type that a column is read as, or why the value is none.
+
+## FromRow
+
+```vyrn
+protocol FromRow { fn columns() -> Array<String>; fn fromRow(modify RowReader) -> Result<Self, SqlError> }
+```
+
+A type that a row is read as. `@row` before a record writes its impl.
+
+### `fn columns() -> Array<String>`
+
+The columns it reads, in the order it takes them.
+
+### `fn fromRow(modify RowReader) -> Result<Self, SqlError>`
+
+The value of the row that `r` stands at.
+
+## sql
+
+```vyrn
+fn sql(parts: Array<String>, holes: consume Array<Query>) -> Query
+```
+
+The query of a `sql` literal. A hole is data: the database gets it beside
+the SQL, so no input changes what the query does. A hole that holds a
+`Query` puts that query there with its values.
+
+```vyrn
+import { Query, sql } from "std/sql"
+
+fn adults(city: Option<String>) -> Query {
+    let place = match city { Some(c) => sql"city = \{c}", None => sql"true" }
+    return sql"SELECT name FROM users WHERE age >= \{18} AND \{place}"
+}
+```
+
+## Query.hole
+
+```vyrn
+fn Query.hole<T>(x: T) -> Query
+```
+
+What the hole of a `sql` literal makes of `x`.
+
+## Query.add
+
+```vyrn
+fn Query.add(modify self: Query, more: consume Query) -> Unit
+```
+
+Adds `more` at the end.
+
+## Query.marked
+
+```vyrn
+fn Query.marked(self: Query, mark: String, numbered: Bool) -> String
+```
+
+The SQL as a database reads it: `mark` stands for each value, with its
+number from 1 where `numbered`.
+
+## listed
+
+```vyrn
+fn listed<T>(items: Array<T>) -> Query
+```
+
+`items` with a comma between each two, for `IN (\{listed(ids)})` or a list
+of columns. An empty list is `NULL`, which `IN` finds nothing in.
+
+## sqlName
+
+```vyrn
+fn sqlName(name: String) -> Query
+```
+
+`name` as the name of a table or a column, quoted, for a name the program
+chooses as it runs.
+
+## Rows
+
+```vyrn
+type Rows = { columns: Array<String>, cells: Array<SqlValue>, changed: Int64 }
+```
+
+What a query answered. `changed` is how many rows it wrote.
+
+## Rows.all
+
+```vyrn
+fn Rows.all<T>(consume self: Rows) -> Result<Array<T>, SqlError>
+```
+
+Each row as a `T`. The query names the columns that `T` reads, in any
+order, and may answer more.
+
+## Rows.first
+
+```vyrn
+fn Rows.first<T>(consume self: Rows) -> Result<Option<T>, SqlError>
+```
+
+The first row as a `T`, or `None` where the query found none.
+
+## Rows.values
+
+```vyrn
+fn Rows.values<T>(consume self: Rows) -> Result<Array<T>, SqlError>
+```
+
+The values of the only column.
+
+## Rows.value
+
+```vyrn
+fn Rows.value<T>(consume self: Rows) -> Result<T, SqlError>
+```
+
+The only value of the only row, as `SELECT count(*)` answers.
+
+## RowReader
+
+```vyrn
+type RowReader = { rows: Rows, order: Array<Int64>, at: Int64, next: Int64 }
+```
+
+A row being read, for a `FromRow` impl: it hands out the columns in the
+order `FromRow.columns` lists them.
+
+## RowReader.take
+
+```vyrn
+fn RowReader.take<T>(modify self: RowReader) -> Result<T, SqlError>
+```
+
+The next column's value.
+
+## RowReader.kept
+
+```vyrn
+fn RowReader.kept<T>(self: RowReader, x: consume Option<T>) -> Result<T, SqlError>
+```
+
+The value `x` of the column taken last, or that it breaks the rule of
+its type.
+
+## RowReader.refused
+
+```vyrn
+fn RowReader.refused(self: RowReader, why: String) -> SqlError
+```
+
+## Column
+
+```vyrn
+type Column = { name: String }
+```
+
+The name of the column that a field is read from, where it is not the
+field's own.
+
+## row
+
+```vyrn
+fn row(t: TypeCode, iface: ModuleInterface) -> Code
+```
+
+Reads a row into the record it stands before: each field from the column of
+its name, or of the name that a `@Column` before the field gives. A field of
+a refinement type takes the values its rule accepts, and `Option` takes
+`NULL`.
+
+```vyrn
+import { Column, row } from "std/sql"
+
+@row
+type User = {
+    id: Int64,
+    email: Option<String>,
+    @Column { name: "created_at" }
+    created: String,
+}
+```

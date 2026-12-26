@@ -155,9 +155,25 @@ The compiler injects these declarations into every program, so a file names them
 | `std/tls` | `TlsConnection.open(host, port)` speaks TLS to a server, and `TlsConnection.over(connection, host, roots)` starts it on a `Connection` that is open, for protocols that begin in the clear. It reads and writes as a `Connection` does. A certificate that does not verify is `NotTrusted`; `roots`, PEM certificates, stand in for the web's. |
 | `std/fetch` | `fetch(req)` sends a `FetchRequest` and waits for the `Response` or a `FetchError`; `fetchText(url)` is the body of a `GET`. A cancelled fetch is aborted on the host. HTTP/1.1, no redirect followed. |
 | `std/task` | `sleep(ms)` waits `ms` milliseconds while the host runs other tasks. A function that calls it waits, and each call is marked `await` (language.md, Waiting). `join(t)` waits for a task `fork` started and `cancel(t)` ends it; `both`, `race`, `timeout`, `joinAll` and `Group` wait for several tasks at once (language.md, Tasks and Running calls at once). `awaitBell(b)` waits until another task calls `ringBell(b)`. |
+| `std/permit` | `permits(n)` limits how many tasks do one thing at once: `await p.take()` waits its turn for a `Permit`, in the order the tasks asked, and the permit's release lets the next one in. |
 | `std/par` | `parMap`, `parFilter`, `parRuns`, `parReduce` and `par` run functions on CPU threads with the results of a sequential run (language.md, Running on several threads). |
 | `std/kernels` | The protocol `Kernels`, a device that computes arrays: `dev.fill(n, f)` is the array of `f(0)` to `f(n - 1)`, `dev.map(xs, f)` that of `f` of each element, and `dev.reduce(xs, zero, f)` folds `xs`, each the same on every device. `reduce` folds each run of 256 elements, then `zero` and the runs' answers in order, so a rounding `f` has one answer, which is not the fold from left to right. `Cpu.threads()` is the CPU as one. |
 | `std/gpu` | `Gpu.open()` is the machine's GPU for kernels of integers, or `None`; `FloatGpu.open()` one that also computes `Float32` as the CPU does. `Gpu.open() ?? Cpu.threads()` picks at run time. `f` is a kernel or is refused: it holds integers, `Bool` and `read` arrays of them, allocates nothing and ends. |
+
+### Databases and stores
+
+A program makes one value of a database, such as `Postgres.at(address)`, and shares it: it holds a pool of connections, connects at the first query, and lets other tasks run while a query waits.
+
+| Module | What it holds |
+| --- | --- |
+| `std/sql` | `sql"SELECT .. WHERE id = \{id}"` is a `Query` whose holes reach the database as values, never as SQL. `rows.all<User>()`, `first`, `values` and `value` read the answer as types, `@row` before a record says how a row becomes one, and `listed` and `sqlName` write a list and a name. |
+| `std/sqlite` | `Sqlite.open(path)`, a database in a file, through the C library `sqlite3`. A query holds the thread while it runs. |
+| `std/postgres` | `Postgres.at("postgres://user:password@host/name")`: `query(q)` and `transaction(work)`, where a transaction inside another can fail alone. It prepares each statement once per connection. |
+| `std/mysql` | `MySql.at("mysql://user:password@host/name")` for MySQL and MariaDB, with the same two calls. |
+| `std/redis` | `Redis.at("redis://host")` for Redis and Valkey: `get`, `set`, `increment` and others, `command(parts)` for any command, `all(commands)` to send many and wait once, `together(commands)` to run them as one step, and `subscribe(channels)`. |
+| `std/s3` | `S3.at(bucket, keys, zone, endpoint)` for S3 and stores that speak its protocol: `get`, `put`, `info`, `delete` and `list`, and `link(key, seconds)`, an address that anyone reads the file at for a while. |
+
+A connection to another machine is encrypted and its certificate verified, unless the address says otherwise. One to this machine is not.
 
 ### Generators for the web and for services
 
