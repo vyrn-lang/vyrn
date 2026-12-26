@@ -302,20 +302,16 @@ fn last_owner(top: &Body) -> std::collections::HashSet<NodeId> {
 }
 
 /// Whether `value` is the parser's write-back form over a part of `root`: a
-/// rebuilding call whose receiver is `root.f` or `root[i]`.
+/// rebuilding call whose receiver is a place under `root`, at any depth.
 fn writes_back(value: &Expr, root: &str) -> bool {
     let Expr::Call { name, args, .. } = value else {
         return false;
     };
-    let rooted = |e: &Expr| matches!(e, Expr::Var { name, .. } if name == root);
+    let part = |e: &&Expr| !matches!(e, Expr::Var { .. });
     vyrn_frontend::prelude::rebuilds(name)
-        && match args.first() {
-            Some(Expr::Field { expr, .. }) => rooted(expr),
-            Some(Expr::Call { name, args, .. }) => {
-                name == "@at" && args.first().is_some_and(rooted)
-            }
-            _ => false,
-        }
+        && (args.first().filter(part))
+            .and_then(vyrn_frontend::project::place_root)
+            .is_some_and(|r| r == root)
 }
 
 /// The name a place is rooted at, as a value. `None` for module state.
@@ -3921,7 +3917,9 @@ impl<'a> Builder<'a> {
         };
         let nested = !base.is_empty();
         match leaf {
-            Step::Field(field) => self.set_field(at, &quoted, field, value, sid, line, col, out),
+            Step::Field(field) => {
+                self.set_field(at, (name, &quoted), field, value, sid, line, col, out)
+            }
             Step::Index(index) => self.index_set(
                 at, name, &quoted, index, value, sid, nested, whole, line, col, out,
             ),
@@ -5228,13 +5226,13 @@ impl<'a> Builder<'a> {
         Ok(())
     }
 
-    /// A store into `field` of the place `base`, a part of a root that the
+    /// A store into `field` of the place `base`, a part of `root` that the
     /// reader wrote as `quoted`.
     #[allow(clippy::too_many_arguments)]
     fn set_field(
         &mut self,
         base: (Place, Type),
-        quoted: &str,
+        (root, quoted): (&str, &str),
         field: &str,
         value: &'a Expr,
         sid: NodeId,
@@ -5250,7 +5248,7 @@ impl<'a> Builder<'a> {
         out.push(St::Store {
             place: Place::Field(Box::new(base), field.to_string()),
             value: v,
-            old: self.old_for(&fty, value, quoted, releases),
+            old: self.old_for(&fty, value, root, releases),
             line,
             col,
             site: Site::Node(sid),
