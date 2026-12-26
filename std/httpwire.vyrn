@@ -1,0 +1,298 @@
+/// The connection an HTTP/1.1 client sends its request over: what
+/// `std/httpclient` and `std/wsclient` share. A URL names it, over `std/net` or
+/// `std/tls`, and what comes back is read by lines and by counts.
+
+import { assertEq } from "std/assert"
+import { NoReply, lengthOf, part } from "std/http1"
+import { Header, headerOf } from "std/message"
+import { Connection, NetError, NotTrusted } from "std/net"
+import { stringFromBytes } from "std/text"
+import { TlsConnection } from "std/tls"
+
+type Port = Int64 where value >= 0 && value <= 65535
+
+/// Where a request goes. `authority` is the `Host` header: the host as the URL
+/// spells it, and the port where it is not the scheme's own.
+export to "./httpclient", "./wsclient" type Address = { export tls: Bool, export host: String, export port: Port, export authority: String, export path: String }
+
+export to "./httpclient", "./wsclient" type Plain = { export socket: Connection }
+
+export to "./httpclient", "./wsclient" type Secure = { export tls: TlsConnection }
+
+/// The connection a request is sent over.
+export to "./httpclient", "./wsclient" type Wire = Plain | Secure
+
+/// The most bytes the head of a response may take.
+export to "./httpclient", "./wsclient" fn answerHeadLimit() -> Int64 {
+    return 262144
+}
+
+/// What a connection said: the bytes of `held` from `at` on are not read yet.
+export to "./httpclient", "./wsclient" type Reader = { export wire: Wire, export held: Array<UInt8>, export at: Int64, export heard: Bool }
+
+/// The address `url` names, or `None` where it is not `http://` or `https://`
+/// with a host. The fragment is dropped, and a byte that no URL holds, such as a
+/// space or one of a character past ASCII, is sent as `%` and its two digits.
+export to "./httpclient", "./wsclient" fn addressOf(url: String) -> Option<Address> {
+    let lower = url.substring(0, if url.byteLength < 8 { url.byteLength } else { 8 }).toAsciiLower()
+    let tls = lower == "https://"
+    if !tls && !lower.startsWith("http://") {
+        return None
+    }
+    let rest = url.substring(if tls { 8 } else { 7 }, url.indexOf("#") ?? url.byteLength)
+    let mut end = 0
+    while end < rest.byteLength && rest[end] != '/' && rest[end] != '?' {
+        end = end + 1
+    }
+    let at = rest.substring(0, end)
+    for b in bytes(at) {
+        if b <= 32 || b >= 127 || b == '@' || b == '\\' {
+            return None
+        }
+    }
+    // The colon of an IPv6 address stands in brackets.
+    let colon = match at.lastIndexOf(":") {
+        Some(c) => if c > (at.lastIndexOf("]") ?? -1) { c } else { at.byteLength },
+        None => at.byteLength,
+    }
+    let usual = if tls { 443 } else { 80 }
+    let number = if colon + 1 < at.byteLength { lengthOf(at.substring(colon + 1, at.byteLength)) ?? -1 } else { usual }
+    let Some(port) = Port?(number) else { return None }
+    let spelled = at.substring(0, colon)
+    let bracketed = spelled.startsWith("[") && spelled.endsWith("]")
+    let host = if bracketed { spelled.substring(1, spelled.byteLength - 1) } else { spelled.copy() }
+    if host == "" || host.contains("[") || host.contains("]") {
+        return None
+    }
+    let path = rest.substring(end, rest.byteLength)
+    return Some(Address {
+        tls: tls,
+        host: host,
+        port: port,
+        authority: if number == usual { spelled } else { "\{spelled}:\{number}" },
+        path: escaped(if path.startsWith("/") { path } else { "/" + path }),
+    })
+}
+
+/// `path` with each byte that no URL holds as `%` and its two digits.
+fn escaped(path: String) -> String {
+    let marks = "\"<>`"
+    let digits = "0123456789ABCDEF"
+    let mut out: Array<UInt8> = []
+    for b in bytes(path) {
+        if b <= 32 || b >= 127 || bytes(marks).any(m -> m == b) {
+            out.push('%')
+            out.push(digits[Int64(b) / 16])
+            out.push(digits[Int64(b) % 16])
+        } else {
+            out.push(b)
+        }
+    }
+    return String.fromBytesOr(out, "/")
+}
+
+/// Whether the client alone writes the request header `name`: the lines that
+/// say where the request goes and where it ends. A page's browser writes them
+/// alone too.
+fn isFraming(name: String) -> Bool {
+    let n = name.toAsciiLower()
+    return n == "host" || n == "connection" || n == "content-length" || n == "transfer-encoding" || n == "keep-alive" || n == "upgrade" || n == "te" || n == "trailer" || n == "expect"
+}
+
+/// The bytes of a whole request. `own` holds the lines the caller frames it with.
+export to "./httpclient", "./wsclient" fn requestBytes(method: String, to: Address, own: String, headers: Array<Header>, body: Array<UInt8>) -> Array<UInt8> {
+    let mut head = "\{method} \{to.path} HTTP/1.1\r\nHost: \{to.authority}\r\n\{own}"
+    for h in headers {
+        if !isFraming(h.name) {
+            head = "\{head}\{h.name}: \{h.value}\r\n"
+        }
+    }
+    // A request that could have a body says where it has none (RFC 9110,
+    // section 8.6).
+    if body.length > 0 || method == "POST" || method == "PUT" || method == "PATCH" {
+        head = "\{head}Content-Length: \{body.length}\r\n"
+    }
+    let mut out = bytes(head + "\r\n")
+    out.append(body.copy())
+    return out
+}
+
+/// Why `std/net` failed, as the reply of a request says it.
+export to "./httpclient", "./wsclient" fn whyOf(e: NetError) -> NoReply {
+    if let NotTrusted(_) = e {
+        return "untrusted"
+    }
+    return "unreachable"
+}
+
+export to "./httpclient", "./wsclient" fn openWire(to: Address) -> Result<Wire, NoReply> {
+    if to.tls {
+        return match await TlsConnection.open(to.host, to.port) {
+            Ok(c) => Ok(Secure { tls: c }),
+            Err(e) => Err(whyOf(e)),
+        }
+    }
+    return match await Connection.open(to.host, to.port) {
+        Ok(c) => Ok(Plain { socket: c }),
+        Err(e) => Err(whyOf(e)),
+    }
+}
+
+/// The next bytes of `w`, none at its end.
+export to "./httpclient", "./wsclient" fn hear(w: Wire) -> Result<Array<UInt8>, NoReply> {
+    let got = match w {
+        Plain(c) => await c.read(65536),
+        Secure(c) => await c.read(65536),
+    }
+    return match got {
+        Ok(b) => Ok(b),
+        Err(e) => Err(whyOf(e)),
+    }
+}
+
+export to "./httpclient", "./wsclient" fn say(w: Wire, b: Array<UInt8>) -> Result<Bool, NoReply> {
+    let got = match w {
+        Plain(c) => await c.write(b),
+        Secure(c) => await c.write(b),
+    }
+    return match got {
+        Ok(_) => Ok(true),
+        Err(e) => Err(whyOf(e)),
+    }
+}
+
+/// Reads on. False at the end of what the server sends.
+export to "./httpclient", "./wsclient" fn readOn(r: modify Reader) -> Result<Bool, NoReply> {
+    let b = await hear(r.wire)?
+    if b.length == 0 {
+        return Ok(false)
+    }
+    r.heard = true
+    if r.at == r.held.length {
+        r.held = b
+    } else {
+        let mut rest = part(r.held, r.at, r.held.length)
+        rest.append(b)
+        r.held = rest
+    }
+    r.at = 0
+    return Ok(true)
+}
+
+/// The next line, of at most `most` bytes, without its end.
+export to "./httpclient", "./wsclient" fn nextLine(r: modify Reader, most: Int64) -> Result<String, NoReply> {
+    let mut seen = 0
+    while true {
+        while r.at + seen < r.held.length {
+            if r.held[r.at + seen] == 10 {
+                let from = r.at
+                let cut = seen > 0 && r.held[from + seen - 1] == 13
+                r.at = from + seen + 1
+                return match stringFromBytes(part(r.held, from, if cut { from + seen - 1 } else { from + seen })) {
+                    Ok(s) => Ok(s),
+                    Err(_) => Err("badResponse"),
+                }
+            }
+            seen = seen + 1
+        }
+        if seen > most {
+            return Err("badResponse")
+        }
+        if !await readOn(r)? {
+            return Err("unreachable")
+        }
+    }
+    return Err("unreachable")
+}
+
+/// Appends the next `n` bytes to `out`, which grows as they come rather than by
+/// what the server says will.
+export to "./httpclient", "./wsclient" fn takeBytes(r: modify Reader, n: Int64, out: modify Array<UInt8>) -> Result<Bool, NoReply> {
+    let ready = r.held.length - r.at
+    let first = if ready < n { ready } else { n }
+    out.append(part(r.held, r.at, r.at + first))
+    r.at = r.at + first
+    let mut left = n - first
+    while left > 0 {
+        let b = await hear(r.wire)?
+        if b.length == 0 {
+            return Err("unreachable")
+        }
+        if b.length <= left {
+            left = left - b.length
+            out.append(b)
+        } else {
+            out.append(part(b, 0, left))
+            r.held = b
+            r.at = left
+            left = 0
+        }
+    }
+    return Ok(true)
+}
+
+/// The header lines up to the blank one, their names in lower case.
+export to "./httpclient", "./wsclient" fn headerLines(r: modify Reader) -> Result<Array<Header>, NoReply> {
+    let mut out: Array<Header> = []
+    let mut left = answerHeadLimit()
+    while true {
+        let line = await nextLine(r, left)?
+        left = left - line.byteLength - 2
+        if line == "" {
+            return Ok(out)
+        }
+        let cut = line.indexOf(":") ?? 0
+        let Some(h) = headerOf(line.substring(0, cut).toAsciiLower(), line.substring(cut + 1, line.byteLength).trimAscii()) else { return Err("badResponse") }
+        if left < 0 {
+            return Err("badResponse")
+        }
+        out.push(h)
+    }
+    return Ok(out)
+}
+
+export to "./httpclient", "./wsclient" fn valueOf(lines: Array<Header>, name: String) -> Option<String> {
+    for h in lines {
+        if h.name == name {
+            return Some(h.value.copy())
+        }
+    }
+    return None
+}
+
+test "a URL names its host, port and target" {
+    let rows: Array<Array<String>> = [
+        ["http://a.example", "false a.example 80 a.example /"],
+        ["HTTPS://A.example/x?y#z", "true A.example 443 A.example /x?y"],
+        ["https://a.example:443/", "true a.example 443 a.example /"],
+        ["http://a.example:8080?q", "false a.example 8080 a.example:8080 /?q"],
+        ["http://[::1]:81/", "false ::1 81 [::1]:81 /"],
+        ["http://[::1]/", "false ::1 80 [::1] /"],
+        ["http://a.example/a b\r\nc", "false a.example 80 a.example /a%20b%0D%0Ac"],
+        ["http://a.example/%20", "false a.example 80 a.example /%20"],
+        ["ftp://a.example/", "none"],
+        ["a.example", "none"],
+        ["http:///x", "none"],
+        ["http://a.example:/", "false a.example 80 a.example /"],
+        ["http://a.example:x/", "none"],
+        ["http://a.example:65536/", "none"],
+        ["http://user@a.example/", "none"],
+        ["http://a b/", "none"],
+        ["http://a\r\nb/", "none"],
+        ["http://[::1/", "none"],
+    ]
+    for row in rows {
+        let got = match addressOf(row[0]) {
+            Some(a) => "\{a.tls} \{a.host} \{a.port} \{a.authority} \{a.path}",
+            None => "none",
+        }
+        assertEq(got, row[1])
+    }
+}
+
+test "the client alone frames a request" {
+    let Some(to) = addressOf("http://a.example/x") else { return }
+    let headers: Array<Header> = [Header { name: "Host", value: "b" }, Header { name: "x", value: "1" }, Header { name: "Content-Length", value: "9" }]
+    assertEq(String.fromBytesOr(requestBytes("GET", to, "", headers, []), "?"), "GET /x HTTP/1.1\r\nHost: a.example\r\nx: 1\r\n\r\n")
+    assertEq(String.fromBytesOr(requestBytes("POST", to, "", [], bytes("hi")), "?"), "POST /x HTTP/1.1\r\nHost: a.example\r\nContent-Length: 2\r\n\r\nhi")
+}

@@ -785,7 +785,7 @@ fn build(
         lemmas: Vec::new(),
         theorem_imports: Default::default(),
         logic: None,
-        run_queue: None,
+        instance_state: Vec::new(),
         log_level: DEFAULT_LOG_LEVEL,
         log_sink: LogSink::Stderr,
         // The loader fills this once every module is linked.

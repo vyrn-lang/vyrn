@@ -1536,6 +1536,10 @@ pub const ASSERT_SPEC: &str = "std/assert";
 /// The module of the host's waits and the run queue.
 pub const TASK_SPEC: &str = "std/task";
 
+/// The modules whose state serves one instance and that no result shows: the run queue, and
+/// the open connections of the HTTP client.
+pub const INSTANCE_STATE: &[&str] = &[TASK_SPEC, "std/httpclient"];
+
 /// The worker instances, whose copies between memories need the primitives.
 pub const PAR_SPEC: &str = "std/par";
 
@@ -2285,7 +2289,7 @@ fn load_modules(
                     lemmas: Vec::new(),
                     theorem_imports: Default::default(),
                     logic: None,
-                    run_queue: None,
+                    instance_state: Vec::new(),
                     log_level: DEFAULT_LOG_LEVEL,
                     surface_shadows: std::collections::HashSet::new(),
                     log_sink: LogSink::Stderr,
@@ -7859,16 +7863,16 @@ fn link(
         k.strip_suffix(".vyrn")
             .is_some_and(|k| k.ends_with(logic_file))
     };
-    let queue = |k: &str| runtime_module(k, opts).is_some_and(|rt| rt.spec == TASK_SPEC);
     // Only an annotation asks who reflects.
     let annotated = modules.iter().any(|m| annotated(&m.program));
     let reflectors = (modules.iter())
         .filter(|m| annotated && m.reflects())
         .map(|m| Name::from(m.key.as_str()))
         .collect();
-    let run_queue = (modules.iter())
-        .find(|m| m.key != root_key && queue(&m.key))
-        .map(|m| Name::from(m.key.as_str()));
+    let instance_state = (INSTANCE_STATE.iter().filter_map(|s| std_key(s)))
+        .filter(|k| k != root_key && modules.iter().any(|m| m.key == *k))
+        .map(|k| Name::from(k.as_str()))
+        .collect();
     let logic_key = (modules.iter().any(|m| logic_stem(&m.key)))
         .then(|| std_key(LOGIC_SPEC))
         .flatten();
@@ -8602,7 +8606,7 @@ fn link(
     if !from_nats.is_empty() {
         return Err(from_nats.into_iter().map(|(_, d)| d).collect());
     }
-    program.run_queue = run_queue;
+    program.instance_state = instance_state;
     program.reflectors = reflectors;
     islands.extend(opts.std_root.as_deref().map(crate::gen::regex_island));
     program.islands = islands.into();

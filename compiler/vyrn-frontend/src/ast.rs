@@ -581,10 +581,10 @@ pub struct Program {
     /// `module` spells it: `Some(None)` where it is the root. A type it
     /// declares exists only in proofs ([`Program::logic_only`]).
     pub logic: Option<Option<Name>>,
-    /// The module of the run queue, `std/task`, where the link holds it, as a
-    /// declaration's `module` spells it. Its module state is each instance's
-    /// scheduler, which no `--workers` handler shares.
-    pub run_queue: Option<Name>,
+    /// The linked modules of [`crate::loader::INSTANCE_STATE`], as a
+    /// declaration's `module` spells them. Each instance keeps their module
+    /// state for itself, so a `--workers` handler may use it.
+    pub instance_state: Vec<Name>,
     /// The number of units [`Program::number`] and
     /// [`Program::number_appended`] gave.
     pub units: u32,

@@ -10,6 +10,11 @@ import { Request, Response, Header, headerOf } from "std/message"
 import { isNone } from "std/option"
 import { assert, assertEq } from "std/assert"
 
+/// Why a request has no response, for `std/fetch` to say: its URL is none,
+/// nothing answered or the answer broke off, the server is not who its
+/// certificate has to name, or what came is no HTTP response.
+export type NoReply = "badUrl" | "unreachable" | "untrusted" | "badResponse"
+
 /// The most bytes a request's line and headers may take.
 export fn headLimit() -> Int64 {
     return 65536
@@ -99,7 +104,7 @@ export fn parseHead(text: String) -> Result<RequestHead, Refused> {
 
 /// Whether the `Connection` value `s` holds the option `close` (RFC 9112, section
 /// 9.6).
-fn closes(s: String) -> Bool {
+export to "./httpclient" fn closes(s: String) -> Bool {
     for option in s.split(",") {
         if option.trimAscii().toAsciiLower() == "close" {
             return true
@@ -119,7 +124,7 @@ fn addHeader(headers: modify Map<String, String>, name: consume String, value: c
 
 /// The number a `Content-Length` spells: digits alone, so `+5`, ` 5` and two
 /// lengths joined with a comma are none.
-fn lengthOf(s: String) -> Option<Int64> {
+export to "./httpclient", "./httpwire", "./wsclient" fn lengthOf(s: String) -> Option<Int64> {
     if s == "" || s.byteLength > 18 || !bytes(s).all(c -> c >= 48 && c <= 57) {
         return None
     }

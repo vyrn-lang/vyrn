@@ -10,7 +10,7 @@
 //!
 //! No socket blocks. An operation runs as far as it can ([`Sockets::go`]); where
 //! it has to wait it says for what ([`Wait`]), and the event loop
-//! ([`crate::fetch::Net`]) runs it again when that came. So a read may wait while
+//! ([`crate::ops::Net`]) runs it again when that came. So a read may wait while
 //! a write on the same connection does.
 
 use std::collections::{HashMap, VecDeque};
@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 use socket2::{Domain, SockAddr, Socket, Type};
 use vyrn_frontend::session::locked;
 
-use crate::fetch::{Job, Post};
+use crate::ops::{Job, Post};
 use crate::poll::{fd, Fd, For};
 
 /// A port that a command listens on, and the connections an instance gave back.
@@ -906,7 +906,7 @@ mod tests {
             clients.push(c);
         }
         let on = |door: &Arc<Door>| {
-            let mut net = crate::fetch::Net::new(Vec::new());
+            let mut net = crate::ops::Net::new(Vec::new());
             net.sockets.hosted = Some(Hosted {
                 door: Arc::clone(door),
                 dev: None,

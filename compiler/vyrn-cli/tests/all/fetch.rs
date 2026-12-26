@@ -1,5 +1,6 @@
 //! Outbound HTTP (`std/fetch`): `tests/fetch/roundtrip.vyrn` against a server this test
-//! starts on a port the system picks. Every host prints the same bytes; the free audit finds
+//! starts on a port the system picks, over the client `std/httpclient` is and over a page's.
+//! Every host prints the same bytes; the free audit finds
 //! nothing left after a fetch that completes, one that fails and one a `timeout` cancels;
 //! the cancelled request is aborted on the host; a replay of the recorded deliveries sends no
 //! request and prints the same bytes.
@@ -26,8 +27,8 @@ struct Upstream {
     aborted: mpsc::Receiver<()>,
 }
 
-/// The server, answering `/slow` after `slow`.
-fn upstream(slow: Duration) -> Upstream {
+/// The server.
+fn upstream() -> Upstream {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind a port");
     let port = listener.local_addr().expect("the bound port").port();
     let hits = Arc::new(AtomicUsize::new(0));
@@ -38,7 +39,7 @@ fn upstream(slow: Duration) -> Upstream {
         for s in listener.incoming().flatten() {
             counted.fetch_add(1, Ordering::SeqCst);
             let tx = Arc::clone(&tx);
-            std::thread::spawn(move || answer(s, slow, &tx));
+            std::thread::spawn(move || answer(s, &tx));
         }
     });
     Upstream {
@@ -48,9 +49,9 @@ fn upstream(slow: Duration) -> Upstream {
     }
 }
 
-/// Answers one request by its target. `/slow` answers after `slow`, unless its client
+/// Answers one request by its target. `/slow` answers after [`LEAVES`], unless its client
 /// leaves first, which it reports on `aborted`.
-fn answer(s: TcpStream, slow: Duration, aborted: &Mutex<mpsc::Sender<()>>) {
+fn answer(s: TcpStream, aborted: &Mutex<mpsc::Sender<()>>) {
     let mut r = BufReader::new(s.try_clone().expect("clone the stream"));
     let mut line = String::new();
     if r.read_line(&mut line).is_err() {
@@ -104,7 +105,7 @@ fn answer(s: TcpStream, slow: Duration, aborted: &Mutex<mpsc::Sender<()>>) {
             b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\nConnection: close\r\n\r\n\xff".to_vec()
         }
         "/slow" => {
-            let _ = r.get_ref().set_read_timeout(Some(slow));
+            let _ = r.get_ref().set_read_timeout(Some(LEAVES));
             let mut b = [0u8; 1];
             match r.read(&mut b) {
                 Ok(0) => {
@@ -190,7 +191,7 @@ fn aborted(up: &Upstream, host: &str) {
 #[test]
 fn a_round_trip_prints_the_same_bytes_on_every_host() {
     let _deadline = deadline("a_round_trip_prints_the_same_bytes_on_every_host", 240);
-    let up = upstream(LEAVES);
+    let up = upstream();
     let dir = scratch("fetch");
     let src = program(&dir, &up);
     let engine = vyrn()
@@ -249,9 +250,17 @@ process.stderr.write(r.stderr);
 process.exitCode = r.exitCode;
 "#;
 
+/// Says that `entry` in `dir` runs outside a page, so its wasm module opens its own sockets.
+fn outside_a_page(dir: &std::path::Path, entry: &str) {
+    let manifest =
+        format!(r#"{{"artifacts": {{"app": {{"entry": "{entry}", "target": "wasi"}}}}}}"#);
+    std::fs::write(dir.join("vyrn.json"), manifest).expect("write the manifest");
+}
+
 /// The audited module of the program, built against `up`.
 fn audited(dir: &std::path::Path, up: &Upstream) -> Vec<u8> {
     let src = program(dir, up);
+    outside_a_page(dir, "roundtrip.vyrn");
     let wasm = dir.join("audited.wasm");
     let out = vyrn()
         .args(["build", "--target", "wasm"])
@@ -265,12 +274,12 @@ fn audited(dir: &std::path::Path, up: &Upstream) -> Vec<u8> {
     std::fs::read(&wasm).expect("the built module")
 }
 
-fn quiet(virtual_clock: bool, replay: Option<Vec<Wake>>) -> Run {
+fn quiet(replay: Option<Vec<Wake>>) -> Run {
     Run {
         argv: vec!["roundtrip.vyrn".to_string()],
         capture_stdout: true,
         capture_stderr: true,
-        virtual_clock,
+        virtual_clock: replay.is_some(),
         replay,
         ..Default::default()
     }
@@ -289,14 +298,14 @@ fn a_replay_of_the_recorded_replies_prints_the_same_bytes() {
         "a_replay_of_the_recorded_replies_prints_the_same_bytes",
         120,
     );
-    let up = upstream(LEAVES);
+    let up = upstream();
     let dir = scratch("fetch-replay");
     let bytes = audited(&dir, &up);
-    let first = run(&bytes, quiet(false, None)).expect("the module runs");
+    let first = run(&bytes, quiet(None)).expect("the module runs");
     assert_eq!(seen(&first), (0, PRINTED.to_string(), String::new()));
     aborted(&up, "the recorded run");
     let sent = up.hits.load(Ordering::SeqCst);
-    let again = run(&bytes, quiet(true, Some(first.wakes.clone()))).expect("the module runs");
+    let again = run(&bytes, quiet(Some(first.wakes.clone()))).expect("the module runs");
     assert_eq!(seen(&again), seen(&first));
     assert_eq!(again.wakes, first.wakes);
     assert_eq!(
@@ -308,28 +317,124 @@ fn a_replay_of_the_recorded_replies_prints_the_same_bytes() {
         let mut wakes = first.wakes[..=k].to_vec();
         wakes[k].status = 1;
         wakes[k].reply = None;
-        let out = run(&bytes, quiet(true, Some(wakes))).expect("the module runs");
+        let out = run(&bytes, quiet(Some(wakes))).expect("the module runs");
         let printed = norm(&out.stdout);
         assert!(PRINTED.starts_with(&printed), "wake {k}: {printed}");
+        // A wake of a task that closes a connection ends that task alone.
+        let code = i32::from(printed != PRINTED);
         assert_eq!(
             (out.code, norm(&out.stderr)),
-            (1, String::new()),
-            "wake {k}"
+            (code, String::new()),
+            "wake {k}: {printed}"
         );
     }
 }
 
-/// On the virtual clock a request takes no time: the slow reply comes before the `timeout`'s
-/// timer, whatever its delay.
+/// A server that keeps its connections: each answer says which connection it came on and
+/// which request it is there. Its port.
+fn keeping_upstream() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind a port");
+    let port = listener.local_addr().expect("the bound port").port();
+    std::thread::spawn(move || {
+        for (k, s) in listener.incoming().flatten().enumerate() {
+            std::thread::spawn(move || keep_answering(s, k + 1));
+        }
+    });
+    port
+}
+
+fn keep_answering(s: TcpStream, conn: usize) {
+    let mut r = BufReader::new(s.try_clone().expect("clone the stream"));
+    let mut w = &s;
+    for nth in 1.. {
+        let (mut head, mut len) = (Vec::new(), 0);
+        loop {
+            let mut h = String::new();
+            if r.read_line(&mut h).unwrap_or(0) == 0 {
+                return;
+            }
+            let h = h.trim_end().to_ascii_lowercase();
+            if let Some(n) = h.strip_prefix("content-length: ") {
+                len = n.parse().expect("a length");
+            }
+            if h.is_empty() {
+                break;
+            }
+            head.push(h);
+        }
+        if r.read_exact(&mut vec![0; len]).is_err() {
+            return;
+        }
+        let target = head[0].split(' ').nth(1).expect("a target").to_string();
+        let body = format!("{conn}.{nth} {target}");
+        let n = body.len();
+        let said = match target.as_str() {
+            "/drop" if nth > 1 => return,
+            "/head" => "HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n".to_string(),
+            "/chunks" => format!(
+                "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n\
+                 2;a=b\r\n{}\r\n{:X}\r\n{}\r\n0\r\nx-after: 1\r\n\r\n",
+                &body[..2],
+                n - 2,
+                &body[2..]
+            ),
+            "/lines" => format!("HTTP/1.1 200 OK\ncontent-length: {n}\n\n{body}"),
+            "/early" => format!(
+                "HTTP/1.1 103 Early Hints\r\nlink: </a>\r\n\r\n\
+                 HTTP/1.1 200 OK\r\nContent-Length: {n}\r\n\r\n{body}"
+            ),
+            "/close" => format!("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{body}"),
+            _ => format!("HTTP/1.1 200 OK\r\nContent-Length: {n}\r\n\r\n{body}"),
+        };
+        if w.write_all(said.as_bytes()).is_err() || target == "/shut" || target == "/close" {
+            return;
+        }
+    }
+}
+
+/// A connection carries the next request to its origin; one the server closed is found out
+/// before a request goes on it, or the request goes again where that is allowed.
 #[test]
-fn a_request_takes_no_time_on_the_virtual_clock() {
-    let _deadline = deadline("a_request_takes_no_time_on_the_virtual_clock", 60);
-    let up = upstream(Duration::from_secs(3));
-    let dir = scratch("fetch-virtual");
-    let bytes = audited(&dir, &up);
-    let out = run(&bytes, quiet(true, None)).expect("the module runs");
-    let want = PRINTED.replace("slow: timed out", "body: late");
-    assert_eq!(seen(&out), (0, want, String::new()));
+fn a_connection_carries_the_next_request() {
+    let _deadline = deadline("a_connection_carries_the_next_request", 240);
+    let src = include_str!("../fetch/reuse.vyrn");
+    let want = "exit Some(0)\n\
+        GET /a: 200 1.1 /a\n\
+        GET /b c?d#e: 200 1.2 /b%20c?d\n\
+        HEAD /head: 200 \n\
+        GET /chunks: 200 1.4 /chunks\n\
+        GET /lines: 200 1.5 /lines\n\
+        GET /early: 200 1.6 /early\n\
+        GET /shut: 200 1.7 /shut\n\
+        GET /after: 200 2.1 /after\n\
+        GET /drop: 200 3.1 /drop\n\
+        POST /post: 200 3.2 /post\n\
+        POST /drop: no answer\n\
+        GET /close: 200 4.1 /close\n\
+        GET /more: 200 5.1 /more\n\
+        GET /again: 200 5.2 /again\n";
+    let dir = scratch("fetch-reuse");
+    let path = dir.join("reuse.vyrn");
+    let place = || {
+        let to = format!("\"http://127.0.0.1:{}\"", keeping_upstream());
+        std::fs::write(&path, src.replace("\"http://127.0.0.1:1\"", &to)).expect("write");
+    };
+    place();
+    let engine = vyrn()
+        .arg("run")
+        .arg(&path)
+        .env("VYRN_LEAK_CHECK", "1")
+        .output()
+        .expect("run vyrn run");
+    assert_eq!(say(&engine), want, "vyrn run");
+    place();
+    let exe = dir.join("reuse.exe");
+    let mut build = vyrn();
+    let built = build.arg("build").arg(&path).arg("-o").arg(&exe).output();
+    let built = built.expect("run vyrn build");
+    assert!(built.status.success(), "{}", norm(&built.stderr));
+    let native = std::process::Command::new(&exe).output();
+    assert_eq!(say(&native.expect("run the binary")), want, "native");
 }
 
 /// The fetch tests' TLS root and the certificate and key it signs for `127.0.0.1`, as DER.
@@ -394,6 +499,7 @@ fn tls_module(dir: &std::path::Path, port: u16) -> Vec<u8> {
     );
     let path = dir.join("tls.vyrn");
     std::fs::write(&path, src).expect("write the program");
+    outside_a_page(dir, "tls.vyrn");
     let wasm = dir.join("tls.wasm");
     let out = vyrn()
         .args(["build", "--target", "wasm"])
@@ -420,14 +526,14 @@ fn an_https_request_answers_only_when_its_certificate_verifies() {
     let bytes = tls_module(&dir, port);
     let trusted = Run {
         test_roots: vec![ROOT.to_vec()],
-        ..quiet(false, None)
+        ..quiet(None)
     };
     let out = run(&bytes, trusted).expect("the module runs");
     assert_eq!(
         seen(&out),
         (0, "body: secure hello\n".into(), String::new())
     );
-    let out = run(&bytes, quiet(false, None)).expect("the module runs");
+    let out = run(&bytes, quiet(None)).expect("the module runs");
     assert_eq!(seen(&out), (0, "error: untrusted\n".into(), String::new()));
 }
 

@@ -1,7 +1,7 @@
 /* What the objects of the native host's operations share: the sockets of each
    system, the packed fields that cross the host boundary, and the operations of
-   `wasi_ops.c`. The driver writes this text before each of `wasi_ops.c`,
-   `wasi_net.c` and `wasi_socket.c`. */
+   `wasi_ops.c`. The driver writes this text before `wasi_ops.c` and before the
+   source of each operation. */
 #ifdef _WIN32
 #define _CRT_SECURE_NO_WARNINGS
 #include <winsock2.h>
@@ -146,10 +146,6 @@ struct op {
     struct op *before, *next; /* in flight, in start order */
     struct op* then;          /* the next that waits for a thread, or that finished */
 };
-
-/* Guards the operations and whatever an operation shares. */
-void vyrn_ops_lock(void);
-void vyrn_ops_unlock(void);
 
 /* Operation `q` blocks on `on` from here: a cancellation calls `stop(on)`,
    which unblocks it, and `end(on)`, where there is one, runs once `run`

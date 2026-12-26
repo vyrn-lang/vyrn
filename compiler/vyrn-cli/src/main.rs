@@ -25,7 +25,7 @@ mod remote;
 mod w2csplit;
 // In the library target because `vyrn-frontend`'s tests run their programs
 // through it too.
-use vyrn_cli::{fetch, sockets, wasmrun};
+use vyrn_cli::{ops, sockets, wasmrun};
 
 /// Whether `--version` / `-V` names this program: only among the leading
 /// options. After the subcommand or file it belongs to the program being run.
@@ -259,7 +259,7 @@ fn native_link_flags(cmd: &mut Command, uses: &nativec::Uses) {
     };
     let tls = TLS_SYSTEM_LIBS
         .iter()
-        .filter(|_| uses.op("fetch") || uses.op("tls"))
+        .filter(|_| uses.op("tls"))
         .map(|f| f.to_string());
     let sockets = (!uses.ops.is_empty() && cfg!(windows)).then(|| "-lws2_32".to_string());
     let loads = (uses.kernels && cfg!(target_os = "linux")).then(|| "-ldl".to_string());
@@ -4919,7 +4919,7 @@ struct DevState {
     /// The pages' open event streams.
     pages: Vec<std::net::TcpStream>,
     /// Wakes each instance that serves, to take a newer build.
-    bells: Vec<fetch::Bell>,
+    bells: Vec<ops::Bell>,
 }
 
 impl DevLive {
@@ -4942,7 +4942,7 @@ impl DevLive {
 
     /// Rings `bell` once at the next good build, and now for one that came
     /// already.
-    fn ring(&self, bell: fetch::Bell) {
+    fn ring(&self, bell: ops::Bell) {
         let mut s = vyrn_frontend::session::locked(&self.state);
         bell.ring();
         s.bells.push(bell);
@@ -5744,15 +5744,15 @@ fn build_wasm2c(
     }
     for x in &uses.ops {
         match x.as_str() {
-            // Linked once for the two.
+            // `fetch` is answered beside the event loop, and `tls` links more than a source.
             "fetch" | "tls" => continue,
             "socket" => cmd.arg(native.host_part(x, vyrn_codegen::toolchain::WASI_SOCKET_C)?),
             "process" => cmd.arg(native.host_part(x, vyrn_codegen::toolchain::WASI_PROCESS_C)?),
             _ => unreachable!("the host operation `{x}` has no native source"),
         };
     }
-    if uses.op("fetch") || uses.op("tls") {
-        cmd.args(native.tls(trusted_test_root()?.as_deref(), uses.op("fetch"))?);
+    if uses.op("tls") {
+        cmd.args(native.tls(trusted_test_root()?.as_deref())?);
     }
     if uses.kernels {
         cmd.arg(native.host_part("gpu", vyrn_codegen::toolchain::GPU_C)?);
@@ -5775,7 +5775,7 @@ fn build_wasm2c(
 }
 
 /// The system libraries rustls-ffi's static library needs, as rustls-ffi's
-/// `tests/static_libs.rs` lists them per platform, and the sockets of `wasi_net.c`.
+/// `tests/static_libs.rs` lists them per platform, and the sockets of `wasi_socket.c`.
 /// Each entry is one argument, so [`native_link_flags`] can drop a repeat.
 /// On Windows the library asks for the DLL C runtime; a native binary links the static
 /// one, so it runs without the Visual C++ redistributable, fetching or not. On macOS
