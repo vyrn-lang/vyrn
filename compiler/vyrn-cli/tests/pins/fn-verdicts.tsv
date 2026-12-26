@@ -2649,13 +2649,13 @@ site/guide/schema.vyrn	bound	yes	no, its effect set is alloc
 site/guide/schema.vyrn	demo	yes	no, its effect set is alloc
 site/guide/schema.vyrn	where$pPort	yes	yes, emulated Int64
 site/guide/schema.vyrn	where$cPort	no, it calls `panic`	no, its effect set is trap
-site/guide/sizes.vyrn	demo	no, it calls `remember`, which is not trap-free	no, its effect set is alloc
+site/guide/sizes.vyrn	demo	no, it keeps an index check	no, its effect set is alloc
 site/guide/sizes.vyrn	recent	yes	no, its effect set is alloc
 site/guide/sizes.vyrn	remember	no, it keeps an index check	no, its effect set is alloc
 site/guide/sortedfacts.vyrn	below	no, it calls `lowerBound`, which is not trap-free	no, it is not trap-free
 site/guide/sortedfacts.vyrn	demo	no, it calls `below`, which is not trap-free	no, its effect set is alloc
 site/guide/streams.vyrn	naturals	no, it calls `cursorGet`, which is not trap-free	no, its effect set is module-state, trap
-site/guide/streams.vyrn	demo	yes	no, its effect set is alloc, module-state, trap
+site/guide/streams.vyrn	demo	no, it calls `unfold`, which is not trap-free	no, its effect set is alloc, module-state, trap
 site/guide/tasks.vyrn	fetchPart	yes	no, its effect set is alloc, write-output, waits
 site/guide/tasks.vyrn	main	no, it calls `fetchPart`, which has no body to judge	no, its effect set is alloc, write-output, module-state, trap, waits
 site/guide/temperature.vyrn	fahrenheit	yes	yes, emulated Int64
