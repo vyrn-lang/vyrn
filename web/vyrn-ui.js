@@ -8,6 +8,7 @@
 //                       and End move along aria-orientation and the text direction
 //   role="menu"         a popover menu takes focus when it opens; arrow keys, Home, End
 //                       and letters move, Tab and a chosen item close it
+//   role="tooltip"      Escape closes a shown tip until the pointer or the focus leaves it
 //   data-cycle          a button steps the attribute it names on <html> through the
 //                       data-value of its children, and keeps the choice in data-store
 //   data-copy           a button copies the nearest data-copy-source, says data-done or
@@ -137,6 +138,21 @@ function openMenu(e, btn) {
   if (modified(e) || !["ArrowDown", "ArrowUp"].includes(e.key) || !menu || menu.matches(":popover-open")) return;
   e.preventDefault();
   btn.click();
+}
+
+// --- tooltip -----------------------------------------------------------------
+
+function closeTips() {
+  for (const tip of document.querySelectorAll('[role="tooltip"]')) {
+    if (getComputedStyle(tip).visibility === "visible") tip.setAttribute("data-state", "closed");
+  }
+}
+
+// A tip closed by Escape may show again once neither the pointer nor the focus is on its holder.
+function reopenTips() {
+  for (const tip of document.querySelectorAll('[role="tooltip"][data-state="closed"]')) {
+    if (!tip.parentElement.matches(":hover, :focus-within")) tip.removeAttribute("data-state");
+  }
 }
 
 // --- a choice kept on the document -------------------------------------------
@@ -283,6 +299,7 @@ if (typeof document !== "undefined") {
     true
   );
   document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeTips();
     const tab = e.target.closest?.('[role="tab"][aria-controls]');
     if (tab) return tabKey(e, tab);
     const item = e.target.closest?.('[role="menuitem"]');
@@ -290,6 +307,8 @@ if (typeof document !== "undefined") {
     const opener = e.target.closest?.('[aria-haspopup="menu"][popovertarget]');
     if (opener) openMenu(e, opener);
   });
+  document.addEventListener("pointerover", reopenTips);
+  document.addEventListener("focusin", reopenTips);
   let asked = false;
   const soon = () => {
     if (asked) return;

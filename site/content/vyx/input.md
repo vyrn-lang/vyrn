@@ -13,7 +13,7 @@ The label, the hint and the error belong to the field: a screen reader reads all
 
 ## Props {#props}
 
-`kind` takes the kinds of `<input>` that hold typed text. Any other does not compile.
+`kind` takes the kinds of `<input>` that hold typed text. Any other does not compile. A [number](/vyx/number-input.html), a [date or a time](/vyx/date-and-time.html) has a field of its own, which takes its bounds.
 
 [Input](../../../std/uikit/Input.vyx)
 

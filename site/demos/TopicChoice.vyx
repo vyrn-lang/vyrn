@@ -1,0 +1,15 @@
+<script>
+import { Choice } from "std/components"
+
+fn topics() -> Array<Choice> {
+    return [
+        Choice { value: "releases", label: "Releases" },
+        Choice { value: "security", label: "Security fixes" },
+        Choice { value: "events", label: "Events" },
+    ]
+}
+</script>
+
+<template>
+<CheckboxGroup label="Send me news about" name="topics" :choices="topics()" :values='["security"]'/>
+</template>

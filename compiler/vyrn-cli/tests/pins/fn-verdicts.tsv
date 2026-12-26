@@ -2228,7 +2228,7 @@ site/app/guide.vyrn	vyxOf	no, it calls `vyxKey`, which is not trap-free	no, its 
 site/app/guide.vyrn	showsDemo	no, it calls `vyxOf`, which is not trap-free	no, its effect set is alloc, trap
 site/app/guide.vyrn	stemOf	no, it keeps an index check	no, its effect set is alloc, trap
 site/app/guide.vyrn	programsOf	no, it calls `programOf`, which is not trap-free	no, its effect set is alloc, trap
-site/app/guide.vyrn	sectionBody	no, it calls `markdownHtml`, which is not trap-free	no, its effect set is alloc, trap
+site/app/guide.vyrn	sectionBody	no, it calls `markdownHtml`, which is not trap-free	no, its effect set is alloc, module-state, trap
 site/app/guide.vyrn	sectionSpecs	no, it calls `comparedIn`, which is not trap-free	no, its effect set is alloc, trap
 site/app/guide.vyrn	sectionLead	no, it calls `markdownHtml`, which is not trap-free	no, its effect set is alloc, trap
 site/app/guide.vyrn	chapters	no, it calls `areaChapters`, which is not trap-free	no, its effect set is alloc, module-state
@@ -2275,10 +2275,10 @@ site/app/kit.vyrn	componentKeys	yes	no, its effect set is alloc
 site/app/kit.vyrn	demoNames	yes	no, its effect set is alloc
 site/app/kit.vyrn	vyxKey	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
 site/app/kit.vyrn	demoOf	yes	no, its effect set is alloc
-site/app/kit.vyrn	vyxHtml	no, it calls `partHtml`, which is not trap-free	no, its effect set is alloc, trap
+site/app/kit.vyrn	vyxHtml	no, it calls `partHtml`, which is not trap-free	no, its effect set is alloc, module-state, trap
 site/app/kit.vyrn	vyxMarkdown	no, it calls `String.trimEnd`, which is not trap-free	no, its effect set is alloc, trap
 site/app/kit.vyrn	kitSheet	yes	no, its effect set is alloc
-site/app/kit.vyrn	demoHtml	no, it calls `toMarkup`, which is not trap-free	no, its effect set is alloc, trap
+site/app/kit.vyrn	demoHtml	no, it calls `toMarkup`, which is not trap-free	no, its effect set is alloc, module-state, trap
 site/app/kit.vyrn	partHtml	no, it calls `escapeText`, which is not trap-free	no, its effect set is alloc, trap
 site/app/kit.vyrn	partMarkdown	yes	no, its effect set is alloc
 site/app/kit.vyrn	takes	yes	no, its effect set is alloc
@@ -2288,7 +2288,7 @@ site/app/kit.vyrn	wordsIn	no, it calls `String.replace`, which is not trap-free	
 site/app/kitcode.vyrn	vyxStems	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, fs-list, trap
 site/app/kitcode.vyrn	componentParts	no, it calls `componentApi`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
 site/app/kitcode.vyrn	partCode	yes	no, its effect set is alloc, gen-only
-site/app/kitcode.vyrn	demoCode	no, it calls `vyxStems`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
+site/app/kitcode.vyrn	demoCode	no, it calls `componentApi`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
 site/app/kitcode.vyrn	vyxRows	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 site/app/kitcode.vyrn	markupHtml	no, it keeps an index check	no, its effect set is alloc, trap
 site/app/markdown.vyrn	markdownHtml	no, it keeps an index check	no, its effect set is alloc, trap
@@ -2319,7 +2319,10 @@ site/app/meta.vyrn	wordEnd	yes	no, `text` is String, not an integer, Float32, Bo
 site/app/nav.vyrn	pageHead	yes	no, its effect set is alloc
 site/app/nav.vyrn	pageHeadWith	yes	no, its effect set is alloc
 site/app/nav.vyrn	pageHeadOf	no, it calls `panic`	no, its effect set is alloc, trap
-site/app/nav.vyrn	navRows	no, it calls `staticHref`, which is not trap-free	no, its effect set is alloc, trap
+site/app/nav.vyrn	navRows	no, it calls `rowPaths`, which is not trap-free	no, its effect set is alloc, trap
+site/app/nav.vyrn	rowPaths	no, it keeps an index check	no, its effect set is alloc
+site/app/nav.vyrn	navOwns	yes	no, its effect set is alloc
+site/app/nav.vyrn	navHere	no, it calls `Array.any`, which is not trap-free	no, its effect set is alloc
 site/app/packages.vyrn	examplesDir	yes	no, the result is String, not an integer, Float32, Bool or a read array of one
 site/app/packages.vyrn	projectSlugs	yes	no, its effect set is alloc, fs-read, fs-list, module-state
 site/app/packages.vyrn	fileText	yes	no, its effect set is alloc, fs-read, module-state
@@ -4257,6 +4260,7 @@ std/ui.vyrn	uiTryFnText	no, it calls `uiEmitTryFn`, which is not trap-free	no, i
 std/ui.vyrn	query	yes	no, its effect set is alloc
 std/uikit.vyrn	hintId	yes	no, its effect set is alloc
 std/uikit.vyrn	errorId	yes	no, its effect set is alloc
+std/uikit.vyrn	listId	yes	no, its effect set is alloc
 std/uikit.vyrn	noted	yes	no, its effect set is alloc
 std/uikit.vyrn	invalid	yes	no, its effect set is alloc
 std/uikit.vyrn	switchRole	yes	no, its effect set is alloc
@@ -4272,10 +4276,20 @@ std/uikit.vyrn	initials	no, it calls `String.split`, which is not trap-free	no, 
 std/uikit.vyrn	placesLine	yes	no, its effect set is alloc
 std/uikit.vyrn	where$pButtonCommand	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
 std/uikit.vyrn	where$cButtonCommand	no, it calls `panic`	no, its effect set is trap
+std/uikit.vyrn	where$pColorText	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/uikit.vyrn	where$cColorText	no, it calls `panic`	no, its effect set is trap
+std/uikit.vyrn	where$pDateText	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/uikit.vyrn	where$cDateText	no, it calls `panic`	no, its effect set is trap
 std/uikit.vyrn	where$pFieldKind	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
 std/uikit.vyrn	where$cFieldKind	no, it calls `panic`	no, its effect set is trap
+std/uikit.vyrn	where$pGroupLook	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/uikit.vyrn	where$cGroupLook	no, it calls `panic`	no, its effect set is trap
+std/uikit.vyrn	where$pSide	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/uikit.vyrn	where$cSide	no, it calls `panic`	no, its effect set is trap
 std/uikit.vyrn	where$pStepState	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
 std/uikit.vyrn	where$cStepState	no, it calls `panic`	no, its effect set is trap
+std/uikit.vyrn	where$pTimeText	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/uikit.vyrn	where$cTimeText	no, it calls `panic`	no, its effect set is trap
 std/viewstate.vyrn	stateOf	yes	no, its effect set is alloc, module-state
 std/viewstate.vyrn	shownState	yes	no, its effect set is alloc, module-state
 std/viewstate.vyrn	keepState	yes	no, its effect set is alloc, module-state

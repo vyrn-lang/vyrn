@@ -1,7 +1,7 @@
 ---
 title: "Theming"
 description: "The colours, sizes and radii of the styled components are one JSON file. A new colour is one line, and its contrast is checked when you build."
-group: "Start"
+group: "The component kit"
 order: 2
 ---
 
@@ -25,4 +25,4 @@ The file lists the pairs of colours that must stay readable, each with the lowes
 
 ## Light and dark {#dark}
 
-A colour written with `light-dark()` follows the system of the reader. `data-theme="light"` or `data-theme="dark"` on `<html>` overrides it, which is what the [theme button](/components/theme-button.html) sets.
+A colour written with `light-dark()` follows the system of the reader. `data-theme="light"` or `data-theme="dark"` on `<html>` overrides it, which is what the [theme button](/vyx/theme-button.html) sets.

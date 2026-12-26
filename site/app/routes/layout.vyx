@@ -1,7 +1,7 @@
 <script>
 import { Head, PageAt, stylesheet, moduleScript } from "std/ui"
-import { navRows } from "../nav"
-import { areaRows, inDocs, navHere } from "../docshell"
+import { navHere, navOwns, navRows } from "../nav"
+import { areaRows, inDocs } from "../docshell"
 import { cardNodes } from "../crawler"
 import { feedName } from "../feed"
 import { themeNodes } from "../theme"
@@ -50,7 +50,7 @@ fn standing() -> String {
         <details class="sitemenu">
             <summary>Menu</summary>
             <nav class="nav" aria-label="Site">
-                <a v-for="r in navRows()" :key="r.href" :href="r.href" :aria-current="navHere(r.href, path)">{{ r.label }}</a>
+                <a v-for="r in navRows()" :key="r.href" :href="r.href" :data-owns="navOwns(r)" :aria-current="navHere(r, path)">{{ r.label }}</a>
             </nav>
         </details>
         <div class="tools">
