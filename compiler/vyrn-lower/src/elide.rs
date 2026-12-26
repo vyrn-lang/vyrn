@@ -2323,9 +2323,8 @@ fn element_scan<'b>(b: &'b Body, decls: &HashMap<String, TypeDecl>) -> ElementSc
         else {
             continue;
         };
-        // The checker passes a field or an element `modify` only to a
-        // builtin (`@pop`, `@swapRemove`); a row it may admit later that
-        // moves elements in place loses the field's facts.
+        // A function handed a field or an element `modify` may move its
+        // elements, so the field loses its facts.
         let builtin = matches!(kind, Callee::Builtin | Callee::Reserved);
         let map = match builtin {
             true => prelude::shape_map(callee, args),

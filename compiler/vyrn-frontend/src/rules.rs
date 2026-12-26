@@ -1096,6 +1096,10 @@ rules! {
     ModifyTemporary { fname, arg }
         "`{fname}` argument {arg} is `modify`; pass a mutable \
         variable, not a temporary";
+    ModifyEntry { root }
+        "a call cannot change an entry of the map in `{root}` where it lies, because the \
+        key may be missing"
+        fix "change a copy of the value, and store it with `[key] = ..`";
     RefinedHandoff { fname, arg, aty, pty }
         "`{fname}` argument {arg} takes {pty} to write, and a write could break the rule of \
         `{aty}`"

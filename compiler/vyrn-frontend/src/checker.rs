@@ -5505,7 +5505,7 @@ impl<'a> Checker<'a> {
         });
     }
 
-    /// Records the `atSet` expansion a removal's receiver lowers through, and
+    /// Records the `atSet` expansion a `modify` argument lowers through, and
     /// in turn the one the place it yields lowers through
     /// ([`crate::project::Expansions::modify_site`]).
     fn record_modify_place(&self, recv: &Expr, scope: &Scope, fn_ret: Option<&Type>, line: usize) {
@@ -9072,6 +9072,7 @@ impl<'a> Checker<'a> {
                         let concrete_pty = crate::types::substitute(pty, &subst);
                         let names = (d.key, shown);
                         self.check_modify_arg(names, i, arg, &atys[i], &concrete_pty, scope, line)?;
+                        self.record_modify_place(arg, scope, fn_ret, line);
                     }
                     Some(&Capability::Consume) => {
                         self.region_consume_guard(shown, i, &atys[i], line)?
@@ -9336,7 +9337,8 @@ impl<'a> Checker<'a> {
             };
             match caps.and_then(|c| c.get(i)) {
                 Some(&Capability::Modify) => {
-                    self.check_modify_arg((d.key, shown), i, arg, &aty, pty, scope, line)?
+                    self.check_modify_arg((d.key, shown), i, arg, &aty, pty, scope, line)?;
+                    self.record_modify_place(arg, scope, fn_ret, line);
                 }
                 Some(&Capability::Consume) => self.region_consume_guard(shown, i, &aty, line)?,
                 _ => {}
@@ -9891,8 +9893,8 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// Checks a `modify` argument: a mutable variable or a field of one, of
-    /// exactly the parameter type. Width subtyping is unsound here: a whole
+    /// Checks a `modify` argument: a mutable variable, or a field or an element
+    /// of one, of exactly the parameter type. Width subtyping is unsound here: a whole
     /// reassignment written back through a wider record drops its extra
     /// fields. The kernel states exclusivity, by path (`Kernel::exclusive`).
     fn check_modify_arg(
@@ -9906,9 +9908,9 @@ impl<'a> Checker<'a> {
         line: usize,
     ) -> Result<(), Diagnostic> {
         let fname = DeclName(fname);
-        match crate::ast::place_path(arg) {
-            Some((vn, _)) => {
-                if self.lookup(scope, &vn).is_some_and(|b| !b.mutable) {
+        match crate::parser::place_steps(arg) {
+            Some((_, vn, _)) => {
+                if self.lookup(scope, vn).is_some_and(|b| !b.mutable) {
                     return Err(cerr!(line, ModifyNotMut, fname, arg = i + 1, vn));
                 }
             }

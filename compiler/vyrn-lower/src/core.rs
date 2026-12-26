@@ -4020,7 +4020,41 @@ impl<'a> Builder<'a> {
             }
             Err(e) => return gap_d("a projection this site cannot inline", &e, line),
         };
+        self.elements(&ty, steps, root, line)?;
         self.walk(place, ty, steps, true, &mut root.to_string(), line, out)
+    }
+
+    /// Refuses a `modify` argument whose `steps` from `root`, of type `ty`, pass
+    /// an index that names no element a store may change: a map's entry, which may
+    /// be missing, or a byte of a `String`.
+    fn elements(
+        &mut self,
+        ty: &Type,
+        steps: &[At<'_>],
+        root: &str,
+        line: usize,
+    ) -> Result<(), Gap> {
+        let mut ty = ty.clone();
+        for step in steps {
+            let decls = self.proto.types();
+            if matches!(step, At::Index(_)) && self.program.impls.place(&ty, "atSet").is_none() {
+                let shape = vyrn_frontend::types::resolve(&ty, decls);
+                let refusal = match prelude::keyed(Role::IndexStore, &shape) {
+                    _ if shape == Type::Err => None,
+                    Some((key, _)) => (key.names_entry()).then(|| rule!(ModifyEntry, root)),
+                    None => {
+                        let ([other], []) = self.body.speech().say([&ty], []);
+                        Some(rule!(IndexStoreNoContainer, name = root, other))
+                    }
+                };
+                if let Some(r) = refusal {
+                    self.body.mistyped.push(Said::line(line, r));
+                    return gap("a `modify` argument that is no element", line);
+                }
+            }
+            ty = self.step_ty(&ty, step, line)?;
+        }
+        Ok(())
     }
 
     /// The type of the place `step` names inside a place of type `ty`.

@@ -87,8 +87,9 @@ A `modify` or `consume` argument is exclusive: no other argument of the same
 call may name it or a place overlapping it, because the callee could write or
 free the one and then read the other. Places compare by path. `f(p.a, p.b)`
 passes two fields apart; `f(p, p.a)`, `f(p.a, p.a)` and `f(p.a, p.a.b)` overlap.
-A `modify` argument is a `mut` binding or a field of one; an element is not a
-place it reaches. A `.copy()` is a fresh value, not a read: `f(x, x.copy())` is
+A `modify` argument is a `mut` binding, or a field or an element of one. Every
+element of an array is one path, so `f(xs[0], xs[1])` and `f(xs[0], xs)` overlap,
+whatever the indices are. A `.copy()` is a fresh value, not a read: `f(x, x.copy())` is
 accepted. So is a part that owns no heap, which the caller reads before the
 call: `f(xs, xs.length)`. The caller sees the callee's writes after the call
 returns. The receiver of a rebuilding builtin (`xs.copyFrom(xs)`) is put back,
