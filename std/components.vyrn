@@ -72,7 +72,7 @@ export fn chosenLabels(groups: Array<ChoiceGroup>, values: Array<String>, none: 
     let mut out: Array<String> = []
     for g in groups {
         for c in g.choices {
-            if picked(values, c.value) {
+            if values.includes(c.value) {
                 out.push(c.label.copy())
             }
         }
@@ -134,7 +134,7 @@ export fn tagsOf(text: String) -> Array<Tag> {
     let mut out: Array<Tag> = []
     for part in text.split(",") {
         let tag = part.trim()
-        if tag =~ "[^,]+" && !out.any(t -> t == tag) {
+        if tag =~ "[^,]+" && !out.includes(tag) {
             out.push(tag)
         }
     }
@@ -181,16 +181,6 @@ export fn tabSelected(tabs: Array<Tab>, id: String) -> String {
     return if tabs.length > 0 && tabs[0].id == id { "true" } else { "false" }
 }
 
-/// Whether `value` is one of `values`.
-export fn picked(values: Array<String>, value: String) -> Bool {
-    for v in values {
-        if v == value {
-            return true
-        }
-    }
-    return false
-}
-
 test "a share is the percentage the styles give it" {
     assert(percentOf("1/3") == 33)
     assert(percentOf("1/2") == 50)
@@ -212,11 +202,6 @@ test "a group without a heading holds loose choices" {
     let groups: Array<ChoiceGroup> = [ChoiceGroup { label: "", choices: [Choice { value: "a", label: "Art" }] }, ChoiceGroup { label: "Print", choices: [] }]
     assert(looseChoices(groups).length == 1)
     assert(headedGroups(groups).length == 1)
-}
-
-test "a value is picked when the list holds it" {
-    assert(picked(["a", "b"], "b"))
-    assert(!picked(["a"], "b"))
 }
 
 test "only the first tab is selected from the start" {

@@ -286,7 +286,8 @@ fn shrinking_pin(name: &str, header: &str, rows: Vec<(String, Vec<usize>)>) {
     );
 }
 
-/// Pins the literals per crate that name a std export or a std path.
+/// Pins the literals per crate that name a std export or a std path. A `.lock`
+/// file under `std/` is a record a test writes, no module.
 #[test]
 fn the_std_name_census_only_shrinks() {
     let exports = std_exports();
@@ -295,7 +296,7 @@ fn the_std_name_census_only_shrinks() {
     for krate in CRATES {
         let (mut named, mut paths) = (0, 0);
         for lit in crate_literals(krate) {
-            if lit.contains("std/") {
+            if lit.contains("std/") && !lit.ends_with(".lock") {
                 paths += 1;
             } else if names_export(&lit, &exports) {
                 named += 1;

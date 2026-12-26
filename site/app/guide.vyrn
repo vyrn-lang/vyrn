@@ -402,7 +402,7 @@ test "a playground link is base64url of the source, with no padding" {
 test "a block that needs a second file carries no run link" {
     assertEq(blockOf("gentiny").play, "")
     assertEq(blockOf("genuse").play, "")
-    assert(blockOf("hello").play.byteLength > 0)
+    assert(blockOf("firstfn").play.byteLength > 0)
 }
 
 test "the block on the page is the program that ran" {

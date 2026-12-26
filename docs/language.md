@@ -29,7 +29,7 @@ Literals:
 | Form | Type | Notes |
 |---|---|---|
 | `42`, `0x2a`, `0b10_1010` | `Int64` | Adapts to a sized integer sibling: `x + 5` with `x: Int32`. |
-| `2.5` | `Float64` | Adapts to a `Float32` sibling. Decimal only, with no exponent form. |
+| `2.5` | `Float64` | Adapts to a `Float32` sibling. Decimal only; `1.5e-9` and `1e9` are floats too. |
 | `'a'`, `'\n'`, `'\x7f'` | `UInt8` | A byte. Escapes: `\n \t \r \' \\ \0 \xNN`. |
 | `true`, `false` | `Bool` | |
 | `"text \{expr}"` | `String` | Escapes: `\n \t \r \\ \" \u{HEX}`. A raw newline is text. |
@@ -159,7 +159,7 @@ Every number type states its width. There is no unsized `Int`.
 - `x.clz()`, `x.ctz()` and `x.popcount()` count leading zeros, trailing zeros and set bits of an `Int32`, `UInt32`, `Int64` or `UInt64`, at the operand's type. Each is one wasm instruction. On zero, `clz` and `ctz` answer the width.
 - `x.sqrt()` is the correctly rounded square root of a `Float64` or `Float32`, one wasm instruction. [std/math](std.md#numbers) holds the other float functions.
 - `std/num`'s `float32Bits(x)` and `float64Bits(x)` give a float's IEEE-754 bits as the `UInt32` or `UInt64` of its width, and `float32FromBits(b)` and `float64FromBits(b)` read them back. Each is one wasm instruction and keeps every bit: a NaN's sign and payload, `-0.0` and the subnormals. `Float64(x)` of a `Float32` NaN gives a NaN whose payload is the engine's.
-- `print` and interpolation render a float with six decimals: `0.1 + 0.2` prints `0.300000`.
+- `print` and interpolation write the shortest text that reads back as the same float of its width: `0.1 + 0.2` prints `0.30000000000000004`, `1.0` prints `1.0`. From 10^16 up and below 10^-4 the text has an exponent, `1.0e-9`. `std/num`'s `toFixed(x, 2)` writes a chosen number of decimals.
 
 Operator precedence, loosest first: `||`, `&&`, `== != =~`, `< <= > >=`, `??`, `|`, `^`, `&`, `<< >>`, `+ -`, `* / %`, then unary `- ! ~`. Bitwise binds tighter than comparison, so `flags & mask == mask` is `(flags & mask) == mask`. `??` is right-associative.
 
@@ -632,7 +632,7 @@ A lambda is `x -> expr`, `(a, b) -> expr`, `() -> expr`, or `x -> { statements }
 - A lambda that reads an outer local captures a copy of it, taken where the lambda is evaluated. A later assignment to the local does not change the capture.
 - Where the body reads nothing of a record but fields that own no heap (`book.id`, `book.name.byteLength`), it captures those fields and not the record. So a closure that outlives the call may read `book.id` of a parameter or a loop variable, which only lend the record ([capture_field.vyrn](../examples/capture_field.vyrn)). A `String` field owns heap: copy it into a binding first.
 - Module state is not captured: a lambda reads it live.
-- A `fn`-typed parameter is resolved per call site at compile time. A stored function value becomes one enum per signature with one variant per lambda, so every call is a direct call and no function pointer exists at run time.
+- A `fn`-typed parameter is resolved per call site at compile time. A stored function value becomes one tagged value per signature, with one case per lambda, so every call is a direct call and no function pointer exists at run time.
 
 ```vyrn
 let evens = nums.filter(x -> x % 2 == 0)
@@ -869,7 +869,7 @@ import type { User, Port } from "./user.schema.json"
 - `import { a as b }` binds `a` under the local name `b`. `import * as ns` reaches the exports as `ns.name`.
 - Importing a name the module does not export is refused. An import cycle is refused.
 - `export to "./editor", "std/ui" fn f()` names the only modules that may import `f`. Each path resolves as an import written in the exporting module would; one that does not resolve is refused. Any other import of `f`, a namespace use of it, or a generator call of it is refused with a sentence naming the permitted importers. An import a generator writes is judged as whoever wrote its `import` keyword: the module that holds the quote for quote text, and the input file for text `codeAt` copied. The declaration is still an export everywhere else: in `moduleInterface`, a contract and the module's own uses. `vyrn doc` leaves it off the module's page, and editor completion offers it only where it may be imported. `to` is a word only after `export`, before a path; an `extern fn` takes none.
-- Every module links into one program. Two modules may export one name; a module that imports both flat, even under an alias, is refused. Import one of them as a namespace instead. A private name stays private to its module.
+- Every module links into one program. Two modules may export one name; a module that imports both under the same name is refused. Rename one with `as`, or import it as a namespace. A private name stays private to its module.
 - An `impl` applies program-wide, wherever it is written.
 - `print` comes from `std/io`, and `panic`, `assert` and `assertEq` from `std/assert`. A module that calls one without the import is refused with the import line to add.
 - `main` and `logging` are root-module only. Module state exists in every module and is private to it; `export let` is refused, so export accessor functions.

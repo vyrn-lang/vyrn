@@ -1,0 +1,41 @@
+// The record is the command line: its fields are the options, their types check
+// the values, and their doc comments are the help.
+import { cli, Opt, wantsHelp } from "std/cli"
+import { print } from "std/io"
+
+type Times = Int64 where value >= 1 && value <= 5
+
+/// Greets someone.
+@cli
+type Greet = {
+    /// Who to greet.
+    name: String,
+    /// How often.
+    @Opt { short: "n" }
+    times: Option<Times>,
+    /// Use capital letters.
+    loud: Bool,
+}
+
+fn main() -> Int64 {
+    let argv = args()
+    if wantsHelp(argv) {
+        print(helpGreet())
+        return 0
+    }
+    match parseGreet(argv) {
+        Valid(g) => {
+            let line = if g.loud { "HELLO, \{g.name.toUpper()}" } else { "hello, \{g.name}" }
+            for _ in 0..g.times ?? 1 {
+                print(line)
+            }
+            return 0
+        }
+        Invalid(issues) => {
+            for i in issues {
+                print("\{i.path}: \{i.message}")
+            }
+            return 2
+        }
+    }
+}

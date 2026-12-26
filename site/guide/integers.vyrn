@@ -1,0 +1,17 @@
+// Each integer type wraps at its own width. A literal takes the type of the
+// value beside it.
+export fn demo() -> String {
+    let top: Int8 = 127
+    let byte = UInt8(300)
+    let mask = 0b1111_0000 & 0xff
+    let cut = Int64(2.9)
+
+    return String.join([
+        "127 + 1 as Int8      \{top + 1}",
+        "300 as UInt8         \{byte}",
+        "7 / 2 and 7 % 2      \{7 / 2} and \{7 % 2}",
+        "-7 % 2               \{-7 % 2}",
+        "0b1111_0000 & 0xff   \{mask}",
+        "2.9 as Int64         \{cut}",
+    ], "\n")
+}

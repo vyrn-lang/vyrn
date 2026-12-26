@@ -72,7 +72,6 @@ components	optionRows
 components	given
 components	currentPage
 components	tabSelected
-components	picked
 connect	connectServer
 connect	connectClient
 content	von
@@ -410,6 +409,8 @@ num	parseInt64Range	start: value >= 0	end: value >= start	end: value <= s.byteLe
 num	parseUInt64
 num	parseUInt64Range	start: value >= 0	end: value >= start	end: value <= s.byteLength
 num	f64Str
+num	f32Str
+num	toFixed	places: value >= 0
 num	float64Bits
 num	float64FromBits
 num	float32Bits

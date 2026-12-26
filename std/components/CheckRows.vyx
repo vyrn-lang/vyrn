@@ -13,7 +13,7 @@ props {
 <template>
 <ul role="list">
     <li v-for="n in nodes" :key="n.value">
-        <label v-if="n.children.length == 0"><input type="checkbox" :name="name" :value="n.value" :checked="values.any(v -> v == n.value)"/>{{ n.label }}</label>
+        <label v-if="n.children.length == 0"><input type="checkbox" :name="name" :value="n.value" :checked="values.includes(n.value)"/>{{ n.label }}</label>
         <div v-else class="group"><label class="all"><input type="checkbox" data-all :aria-label="n.label"/></label><details :open="n.open"><summary>{{ n.label }}</summary><CheckRows :name="name" :nodes="n.children" :values="values"/></details></div>
     </li>
 </ul>

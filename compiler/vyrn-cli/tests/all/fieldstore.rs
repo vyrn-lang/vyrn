@@ -483,7 +483,7 @@ fn a_parameter_handed_back_prints_what_a_copy_prints() {
         ),
         (
             Some(0),
-            "22962964.000000\n11.000000\nt+\nt+\nnew\n3.000000\n8.000000\n3456789\n".to_string()
+            "22962964.0\n11.0\nt+\nt+\nnew\n3.0\n8.0\n3456789\n".to_string()
         ),
         "{}",
         String::from_utf8_lossy(&out.stderr)
@@ -566,10 +566,7 @@ fn a_part_read_beside_its_consumed_record_is_the_value_before_the_call() {
             out.status.code(),
             String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n")
         ),
-        (
-            Some(0),
-            "2.000000\n8.000000\n14.000000\n16.000000\n".to_string()
-        ),
+        (Some(0), "2.0\n8.0\n14.0\n16.0\n".to_string()),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
@@ -675,7 +672,7 @@ fn a_handed_over_slot_keeps_what_the_call_reads_and_the_result() {
             out.status.code(),
             String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n")
         ),
-        (Some(0), "2.500000\n11.000000\n22.000000\n".to_string()),
+        (Some(0), "2.5\n11.0\n22.0\n".to_string()),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );

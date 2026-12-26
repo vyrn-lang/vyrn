@@ -1,6 +1,6 @@
 <script>
 import { invalid, noted } from "std/uikit"
-import { ChoiceGroup, headedGroups, looseChoices, picked } from "std/components"
+import { ChoiceGroup, headedGroups, looseChoices } from "std/components"
 import { Size, defaultSize, vyxCss } from theme("./ui.json")
 import { theme } from "std/theme"
 
@@ -31,6 +31,6 @@ props {
 </script>
 <template>
 <Field :label="label" :name="name" :hint="hint" :error="error">
-<select class="control" :size="rows" :multiple="several" :id="name" :name="name" :required="required" :disabled="disabled" :data-size="size" :aria-invalid="invalid(error)" :aria-describedby="noted(name, hint, error)"><option v-for="c in looseChoices(groups)" :key="c.value" :value="c.value" :selected="picked(values, c.value)">{{ c.label }}</option><optgroup v-for="g in headedGroups(groups)" :key="g.label" :label="g.label"><option v-for="c in g.choices" :key="c.value" :value="c.value" :selected="picked(values, c.value)">{{ c.label }}</option></optgroup></select>
+<select class="control" :size="rows" :multiple="several" :id="name" :name="name" :required="required" :disabled="disabled" :data-size="size" :aria-invalid="invalid(error)" :aria-describedby="noted(name, hint, error)"><option v-for="c in looseChoices(groups)" :key="c.value" :value="c.value" :selected="values.includes(c.value)">{{ c.label }}</option><optgroup v-for="g in headedGroups(groups)" :key="g.label" :label="g.label"><option v-for="c in g.choices" :key="c.value" :value="c.value" :selected="values.includes(c.value)">{{ c.label }}</option></optgroup></select>
 </Field>
 </template>

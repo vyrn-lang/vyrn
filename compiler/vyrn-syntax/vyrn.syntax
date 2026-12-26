@@ -119,10 +119,11 @@ ident = !reserved word
 // A `_` separates two digits.
 digits = digit+ ('_' digit+)*
 radix = '0x' hex+ ('_' hex+)* / '0b' [01]+ ('_' [01]+)*
-int = radix / digits !('.' digit)
+int = radix / digits !('.' digit / [eE])
 // An `int` past `Int64`'s maximum too, which a `UInt64` holds.
 whole = int
-number = q:(radix / digits ('.' digits)?) (!(alnum / '_') / ^NumberTail@q)
+exponent = [eE] [+\-]? digits
+number = q:(radix / digits ('.' digits)? exponent?) (!(alnum / '_') / ^NumberTail@q)
 
 string = q:'"""' (!'"""' strItem)* ('"""' / ^UnterminatedString@q)
        / q:'"' (!'"' strItem)* ('"' / ^UnterminatedString@q)

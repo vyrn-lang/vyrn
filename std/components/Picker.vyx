@@ -1,5 +1,5 @@
 <script>
-import { ChoiceGroup, choiceInput, chosenLabels, given, picked } from "std/components"
+import { ChoiceGroup, choiceInput, chosenLabels, given } from "std/components"
 
 props {
     /// What is picked, which names the field.
@@ -29,7 +29,7 @@ props {
     <div class="panel" popover="auto" role="dialog" :id='"\{name}-panel"' :aria-labelledby='"\{name}-label"'>
         <input class="search" type="search" autocomplete="off" autofocus :aria-label="search" :data-filter='"\{name}-list"' :data-count="count"/>
         <div class="list" role="group" :id='"\{name}-list"' :aria-labelledby='"\{name}-label"'>
-            <fieldset v-for="g in groups" :key="g.label"><legend v-if='g.label != ""'>{{ g.label }}</legend><label v-for="c in g.choices" :key="c.value"><input :type="choiceInput(several)" :name="name" :value="c.value" :checked="picked(values, c.value)"/>{{ c.label }}</label></fieldset>
+            <fieldset v-for="g in groups" :key="g.label"><legend v-if='g.label != ""'>{{ g.label }}</legend><label v-for="c in g.choices" :key="c.value"><input :type="choiceInput(several)" :name="name" :value="c.value" :checked="values.includes(c.value)"/>{{ c.label }}</label></fieldset>
         </div>
         <p :data-empty='"\{name}-list"' hidden>{{ empty }}</p>
     </div>
