@@ -1,5 +1,4 @@
 // Every kind of socket of std/net against this program's own other end.
-import { exists } from "std/fs"
 import { print } from "std/io"
 import { Connection, Datagrams, Input, Listener, NetError, Output, lookupHost } from "std/net"
 import { join, sleep } from "std/task"
@@ -99,12 +98,16 @@ fn unix(path: String) -> Result<Bool, NetError> {
     let t = fork echo(l, 1)
     let c = await Connection.openPath(path)?
     await c.write(bytes("by path"))?
-    print("\{String.fromBytesOr(await c.readExactly(7)?, "?")} \{exists(path)}")
+    print(String.fromBytesOr(await c.readExactly(7)?, "?"))
     await c.finish()?
     print("end \{(await c.read(10)?).length}")
     await join(t)?
     await sleep(20)
-    print("file left: \{exists(path)}")
+    // The file went with the listener, or this one would find the path taken.
+    match await Listener.openPath(path) {
+        Ok(_) => print("the path is free"),
+        Err(e) => print("after: \{e}"),
+    }
     return Ok(true)
 }
 
