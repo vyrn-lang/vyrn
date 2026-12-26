@@ -634,8 +634,8 @@ pub(crate) fn push_has_place(view: View<'_>, open: usize, answers: &HashSet<Stri
 /// The place a rebuild call such as `x.push(v)` writes back to when its value
 /// is discarded, or the push lands on a copy: its root's name and id, and the
 /// step below the root. `sq.push(v)` is `sq = @push(sq, v)`, `r.f.push(v)` is
-/// `r.f = @push(r.f, v)`, `a[i].push(v)` is `a[i] = @push(a[i], v)`; the index
-/// is evaluated on both the read and the store. `pop`, `swapRemove` and
+/// `r.f = @push(r.f, v)`, `a[i].push(v)` is `a[i] = @push(a[i], v)`; an
+/// index that calls runs once ([`hoist_operands`]). `pop`, `swapRemove` and
 /// `remove` return a value and mutate, so they stay calls over their place.
 /// `None` where `e` is no rebuild call over one of these places.
 fn write_back(e: &Expr) -> Option<(&str, Id, Option<At<'_>>)> {
@@ -669,12 +669,12 @@ fn write_back(e: &Expr) -> Option<(&str, Id, Option<At<'_>>)> {
     }
 }
 
-/// The statement of `e` in statement position, whose value is discarded. A
+/// The statements of `e` in statement position, whose value is discarded. A
 /// [`write_back`] call stores at the receiver's root, as `r = ..` does. A
 /// `match` there may have block arms, and the checker reads the mark. An arm
 /// that is a write-back call is the block arm of its store, so
 /// `Some(x) => b.push(x)` and `Some(x) => { b.push(x) }` are one statement.
-fn discarded(mut e: Expr, line: usize) -> Stmt {
+fn discarded(mut e: Expr, line: usize) -> Vec<Stmt> {
     if let Some(s) = stored(&mut e, line) {
         return s;
     }
@@ -692,13 +692,12 @@ fn discarded(mut e: Expr, line: usize) -> Stmt {
                 )),
                 _ => stored(x, line),
             };
-            if let Some(s) = made {
-                let stmts = vec![s];
+            if let Some(stmts) = made {
                 arm.body = ArmBody::Block(Block { id: Id::NEW, stmts });
             }
         }
     }
-    Stmt::expr(e)
+    vec![Stmt::expr(e)]
 }
 
 /// `place op value`, what `place op= value` stores.
@@ -744,13 +743,19 @@ fn hoist_operands(e: &mut Expr, line: usize, once: &mut Vec<Stmt>) {
     }
 }
 
-/// The store of the [`write_back`] call `e`, which it moves out of `e`; `None`,
-/// with `e` untouched, where `e` is no such call.
-fn stored(e: &mut Expr, line: usize) -> Option<Stmt> {
+/// The store of the [`write_back`] call `e`, which it moves out of `e`, after
+/// the `let`s of [`hoist_operands`]; `None`, with `e` untouched, where `e` is
+/// no such call.
+fn stored(e: &mut Expr, line: usize) -> Option<Vec<Stmt>> {
+    write_back(e)?;
+    let mut once = Vec::new();
+    if let Expr::Call { args, .. } = e {
+        hoist_operands(&mut args[0], line, &mut once);
+    }
     let (recv, id, step) = write_back(e)?;
     let (recv, at, step) = (recv.to_string(), id.col(), step.map(At::to_step));
     let e = std::mem::replace(e, Expr::Bool(false, Id::NEW));
-    Some(match step {
+    once.push(match step {
         None => Stmt::Assign {
             id: Id::at(at),
             name: recv,
@@ -758,7 +763,8 @@ fn stored(e: &mut Expr, line: usize) -> Option<Stmt> {
             line,
         },
         Some(step) => Stmt::store(recv, step, e, (line, at)),
-    })
+    });
+    Some(once)
 }
 
 /// Whether `await` and the postfix chain at event `open` mark a call, under any
@@ -3706,12 +3712,17 @@ impl<'a> Build<'a> {
                 value,
                 line,
             });
-            let rest = once.split_off(1);
-            self.extra_stmts.extend(rest);
-            return once.pop().expect("a store is one statement");
+            return self.first_of(once);
         }
         self.eat_semi();
-        discarded(e, line)
+        self.first_of(discarded(e, line))
+    }
+
+    /// The first of the statements one source statement reads as; the block
+    /// takes the rest after it.
+    fn first_of(&mut self, mut stmts: Vec<Stmt>) -> Stmt {
+        self.extra_stmts.extend(stmts.drain(1..));
+        stmts.pop().expect("a source statement is one or more")
     }
 
     /// A store's token: `None` for `=`, or the operator of `a += b`.
