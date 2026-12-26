@@ -799,14 +799,8 @@ impl<'t> Recognizer<'t> {
                     self.refuse((first.line, first.col), |_| Rule::DuplicateLogging {})?;
                 }
             }
-            Hook::DeclName => self.answers_to(name(start.at)),
-            Hook::ImportName => {
-                let local = match self.cur.at - start.at {
-                    1 => start.at,
-                    _ => start.at + 2,
-                };
-                self.answers_to(name(local));
-            }
+            Hook::MemberName => self.answers_to(name(start.at)),
+            Hook::DeclName | Hook::ImportName => {}
             Hook::SkimBody | Hook::TestBody | Hook::OwnBody => {}
             Hook::Module
             | Hook::Item
@@ -841,15 +835,13 @@ impl<'t> Recognizer<'t> {
         }
     }
 
-    /// Records that the closed declaration's `name` answers to a method-form builtin
-    /// spelling, if it spells one ([`crate::prelude::Builtin::method`]): a written
-    /// `recv.m(..)` with `m` among these calls the module's `m`, not the builtin.
+    /// Records that a type or a protocol of the module declares the member `name`,
+    /// if it spells a method-form builtin ([`crate::prelude::Builtin::method`]): a
+    /// written `recv.m(..)` with `m` among these is the module's `m`, not the builtin.
     ///
-    /// The test is scope, not type: the flat namespace is program-wide unique, so
-    /// one lookup answers it. A module that declares `remove` and calls `.remove(k)`
-    /// on a `Map` gets a type error at the call. Impl methods are absent: `impl Copy
-    /// for T { fn copy(..) }` overrides `@copy` for receivers of type `T` only, and
-    /// counting it would take the builtin from every other receiver in the module.
+    /// A function, an import or a value of that name takes nothing: a dot call never
+    /// reaches it. Members of an `impl P for T` are absent too: `impl Copy for T`
+    /// overrides `@copy` for receivers of type `T` only.
     fn answers_to(&mut self, name: &str) {
         if crate::prelude::method_builtin(name).is_some() {
             self.answered.push(name.to_string());

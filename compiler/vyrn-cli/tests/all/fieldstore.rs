@@ -1334,3 +1334,117 @@ fn main() -> Int64 {
         )
     );
 }
+
+/// The other forms that end a function with a value a binding holds: an
+/// `Option`, a `return` of what a `match` borrowed, a `?` in a block lambda and
+/// in an argument, and a failure that owns an array of records and a map.
+#[test]
+fn each_form_that_hands_on_a_held_failure_keeps_it() {
+    let dir = scratch("try-forms");
+    let file = dir.join("s.vyrn");
+    std::fs::write(
+        &file,
+        r#"import { print } from "std/io"
+
+type Row = { name: String, n: Int64 }
+type Many = { rows: Array<Row>, by: Map<String, String> }
+type Why = { text: String }
+
+fn many(n: Int64) -> Result<String, Many> {
+    if n > 2 {
+        return Err(Many { rows: [Row { name: "r\{n}", n: n }, Row { name: "s\{n}", n: 1 }], by: ["k\{n}": "v\{n}"] })
+    }
+    return Ok("ok \{n}")
+}
+
+fn why(n: Int64) -> Result<String, Why> {
+    return if n > 2 { Err(Why("why \{n}")) } else { Ok("fine \{n}") }
+}
+
+fn row(n: Int64) -> Option<Row> {
+    return if n > 2 { None } else { Some(Row { name: "o\{n}", n: n }) }
+}
+
+fn held(n: Int64) -> Result<String, Many> {
+    let came = many(n)
+    let s = came?
+    return Ok(s + "!")
+}
+
+fn option(n: Int64) -> Option<Row> {
+    let came = row(n)
+    let r = came?
+    return Some(Row { name: r.name + "+", n: r.n + 1 })
+}
+
+fn matched(n: Int64) -> Result<String, Why> {
+    let came = why(n)
+    match came {
+        Ok(s) => print("saw \{s}"),
+        Err(e) => print("saw \{e.text}"),
+    }
+    return came
+}
+
+fn with(n: Int64, f: fn(Int64) -> Result<String, Why>) -> Result<String, Why> {
+    return f(n)
+}
+
+fn lambda(n: Int64) -> Result<String, Why> {
+    return with(n, k -> {
+        let came = why(k)
+        let s = came?
+        return Ok("in \{s}")
+    })
+}
+
+fn joined(a: String, b: String) -> String {
+    return a + "," + b
+}
+
+fn argument(n: Int64) -> Result<String, Why> {
+    let a = why(1)
+    let b = why(n)
+    return Ok(joined(a?, b?))
+}
+
+fn said(r: Result<String, Why>) -> String {
+    return match r { Ok(s) => s.copy(), Err(e) => "no: " + e.text }
+}
+
+fn main() -> Int64 {
+    for n in [1, 3] {
+        let m = held(n)
+        match m {
+            Ok(s) => print(s),
+            Err(e) => print("\{e.rows.length} \{e.rows[0].name} \{e.rows[1].name} \{e.by["k3"] ?? "none"}"),
+        }
+        let o = option(n)
+        print(match o { Some(r) => "\{r.name} \{r.n}", None => "none" })
+        print(said(matched(n)))
+        print(said(lambda(n)))
+        print(said(argument(n)))
+    }
+    return 0
+}
+"#,
+    )
+    .unwrap();
+    let out = vyrn()
+        .arg("run")
+        .arg(&file)
+        .env("VYRN_LEAK_CHECK", "1")
+        .output()
+        .expect("vyrn run");
+    let err = String::from_utf8_lossy(&out.stderr);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(
+        (out.status.code(), text.as_ref(), err.as_ref()),
+        (
+            Some(0),
+            "ok 1!\no1+ 2\nsaw fine 1\nfine 1\nin fine 1\nfine 1,fine 1\n\
+             2 r3 s3 v3\nnone\nsaw why 3\nno: why 3\nno: why 3\nno: why 3\n",
+            ""
+        )
+    );
+}

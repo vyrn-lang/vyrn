@@ -781,3 +781,101 @@ fn main() -> Int64 {
         );
     }
 }
+
+/// `x.m()` is the member the type of `x` has, whatever function of that name the
+/// program declares or imports: a member of an impl, of a user protocol, of a
+/// generic type, read through a place, and one the language gives a type.
+/// `m(x)` is the function.
+#[test]
+fn a_member_wins_over_a_function_of_its_name() {
+    let dir = scratch("member-wins");
+    let file = dir.join("s.vyrn");
+    let source = r##"import { print } from "std/io"
+import { newSlots, insert, remove, Slots } from "std/slots"
+
+type Money = { cents: Int64 }
+
+impl Eq for Money { fn eq(self, o: Money) -> Bool { return self.cents == o.cents } }
+impl Ord for Money { fn less(self, o: Money) -> Bool { return self.cents < o.cents } }
+impl Add for Money { fn add(self, o: Money) -> Money { return Money { cents: self.cents + o.cents } } }
+impl Sub for Money { fn sub(self, o: Money) -> Money { return Money { cents: self.cents - o.cents } } }
+impl Mul for Money { fn mul(self, o: Money) -> Money { return Money { cents: self.cents * o.cents } } }
+impl Show for Money { fn toString(self) -> String { return "m\{self.cents}" } }
+impl Length for Money { fn length(self) -> Int64 { return self.cents } }
+impl Copy for Money { fn copy(self) -> Money { return Money { cents: self.cents } } }
+
+protocol Named {
+    fn title(self) -> String
+    fn rank(self) -> Int64
+}
+impl Named for Money {
+    fn title(self) -> String { return "money" }
+    fn rank(self) -> Int64 { return self.cents }
+}
+impl Money { fn half(self) -> Int64 { return self.cents / 2 } }
+
+type Box<T> = { item: T, more: Array<T> }
+impl<T> Length for Box<T> { fn length(self) -> Int64 { return self.more.length + 1 } }
+impl<T: Named> Named for Box<T> {
+    fn title(self) -> String { return "box of " + self.item.title() }
+    fn rank(self) -> Int64 { return self.item.rank() }
+}
+type Shelf = { boxes: Array<Box<Money>>, top: Money }
+
+fn eq(a: Money, b: Money) -> Bool { return false }
+fn less(a: Money, b: Money) -> Bool { return false }
+fn add(a: Money, b: Money) -> Money { return Money { cents: -1 } }
+fn sub(a: Money, b: Money) -> Money { return Money { cents: -1 } }
+fn mul(a: Money, b: Money) -> Money { return Money { cents: -1 } }
+fn toString(a: Money) -> String { return "wrong" }
+fn length(a: Money) -> Int64 { return -1 }
+fn copy(a: Money) -> Money { return Money { cents: -1 } }
+fn title(a: Money) -> String { return "wrong" }
+fn rank(a: Money) -> Int64 { return -1 }
+fn half(a: Money) -> Int64 { return -1 }
+fn push(n: Int64) -> Int64 { return n }
+
+fn named<T: Named>(x: T) -> String { return "\{x.title()} \{x.rank()}" }
+
+fn main() -> Int64 {
+    let a = Money { cents: 6 }
+    let b = Money { cents: 2 }
+    print("eq \{a == a} \{a != b}")
+    print("cmp \{a > b} \{b < a}")
+    print("arith \{(a + b).cents} \{(a - b).cents} \{(a * b).cents}")
+    print("show \{a} \{a.toString()}")
+    print("length \{a.length}")
+    print("copy \{a.copy().cents}")
+    print("user \{a.title()} \{a.rank()} \{a.half()} \{named(a)}")
+    let s = Shelf { boxes: [Box { item: Money { cents: 8 }, more: [Money { cents: 1 }] }], top: Money { cents: 4 } }
+    print("place \{s.top.length} \{s.boxes[0].length} \{s.boxes[0].item.length} \{s.boxes[0].title()} \{s.boxes[0].item.rank()} \{named(s.boxes[0])}")
+    print("free \{length(a)} \{title(a)} \{rank(a)} \{half(a)}")
+    let mut xs = [1, 2]
+    xs.push(3)
+    let mut ages = ["ann": 30, "bo": 40]
+    ages.remove("ann")
+    let mut slots: Slots<Int64> = newSlots()
+    let at = insert(slots, 7)
+    let gone = remove(slots, at) ?? 0
+    print("given \{xs.copy().length} \{ages.length} \{push(9)} \{gone} \{7.toString()}")
+    return 0
+}
+"##;
+    std::fs::write(&file, source).unwrap();
+    let out = vyrn().arg("run").arg(&file).output().expect("vyrn run");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "eq true true\n\
+         cmp true true\n\
+         arith 8 4 12\n\
+         show m6 m6\n\
+         length 6\n\
+         copy 6\n\
+         user money 6 3 money 6\n\
+         place 4 2 8 box of money 8 box of money 8\n\
+         free -1 wrong -1 -1\n\
+         given 3 1 9 7 7\n",
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}

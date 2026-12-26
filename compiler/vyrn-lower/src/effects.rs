@@ -11,7 +11,7 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
-use vyrn_frontend::ast::{self, Capability, Expr, FnId, Type, TypeDecl};
+use vyrn_frontend::ast::{self, Capability, FnId, Type, TypeDecl};
 use vyrn_frontend::floor;
 use vyrn_frontend::own::StateCallees;
 
