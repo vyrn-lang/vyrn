@@ -48,6 +48,7 @@ const expected = {
     "CheckboxGroup": ["checkbox Art", "checkbox Books checked"],
     "TipButton": ["button Store (Keeps a draft)"],
     "CodeBlock CopyButton": ["button Copy"],
+    "TagsInput": ["list Labels", "button Remove art", "button Remove books", "textbox Labels"],
     "ThemeButton": ["button Theme: System"],
   },
   uikit: {
@@ -78,6 +79,9 @@ const expected = {
     "Pagination": ["navigation Posts", "list", "link 1", "link 4", "link 5", "link 6", "link 10"],
     "NumberInput": ["spinbutton Seats"],
     "Picker": ["button Countries Norway"],
+    "PinInput": ["textbox Code (From the message.)"],
+    "Rating": ["radio 1 star", "radio 2 stars", "radio 3 stars checked", "radio 4 stars", "radio 5 stars"],
+    "TagsInput": ["list Labels", "button Remove art", "button Remove books", "textbox Labels (A comma ends one.)"],
     "Popover": ["button Share"],
     "Progress": ["progressbar Upload"],
     "RadioGroup": ["radio Art", "radio Books checked"],
@@ -229,6 +233,7 @@ try {
       // What a dialog or a menu holds has no size until it opens.
       await run('document.head.append(Object.assign(document.createElement("style"), { id: "all", textContent: "dialog, [popover], [data-lasts], .pane { display: block !important }" }))');
       assert.deepEqual(await run(`[...document.querySelectorAll("[data-kit=uikit] :is(a[href], button, input, select, textarea)")]
+        .filter((el) => el.type !== "text" || el.checkVisibility())
         .map((el) => (el.closest("label") ?? el))
         .filter((el) => el.getBoundingClientRect().width < 24 || el.getBoundingClientRect().height < 24)
         .map((el) => el.outerHTML.slice(0, 80))`), []);
@@ -372,6 +377,38 @@ try {
         await press("Enter");
         assert.deepEqual([await query(`${palette}[open]`), await query(`${terms}:modal`)], [false, true]);
         await run('history.replaceState(null, "", "/")');
+      });
+
+      await test(`std/${kit}: tags are added and removed with the keyboard`, async () => {
+        await goto(url);
+        const name = kit === "uikit" ? "labels-2" : "labels";
+        const held = () => run(`new FormData(document.getElementById("${name}").form).get("${name}")`);
+        const tags = () => run(`[...document.querySelectorAll("${root} [data-tag]")].map((b) => b.dataset.tag).join()`);
+        const said = () => run(`new Promise((done) => setTimeout(() => done(document.querySelector("body > [role=status]")?.textContent), 200))`);
+        assert.deepEqual([await held(), await tags()], ["art, books", "art,books"]);
+        await run(`document.getElementById("${name}").form.addEventListener("submit", (e) => { e.preventDefault(); window.sent = true; })`);
+        await focus(`#${name}-entry`);
+        await send("Input.insertText", { text: "music" });
+        await press("Enter");
+        assert.deepEqual([await held(), await run("window.sent === true"), await said()], ["art, books, music", false, "Added: music"]);
+        await send("Input.insertText", { text: "film, art," });
+        assert.equal(await held(), "art, books, music, film");
+        await press("Backspace");
+        assert.equal(await run("document.activeElement.dataset.tag"), "film");
+        await press("Backspace");
+        assert.deepEqual([await held(), await said(), await run("document.activeElement.id")], ["art, books, music", "Removed: film", `${name}-entry`]);
+        await press("ArrowLeft");
+        await press("Home");
+        await press("Delete");
+        assert.deepEqual([await tags(), await run("document.activeElement.dataset.tag")], ["books,music", "books"]);
+        await click(`${root} [data-tag=music]`);
+        assert.equal(await held(), "books");
+        await send("Input.insertText", { text: "late" });
+        await focus("[data-cycle]");
+        assert.equal(await held(), "books, late", "what is typed is not lost");
+        await run(`document.getElementById("${name}").form.reset()`);
+        await settled();
+        assert.equal(await tags(), "art,books");
       });
 
       await test(`std/${kit}: a dialog takes the focus, holds the page still and gives the focus back`, async () => {
@@ -626,6 +663,24 @@ try {
       assert.equal(await run('document.querySelector("[name=view]:checked").value'), "a");
     });
 
+    await test("a code is one field, held to its length and its digits", async () => {
+      await goto(url);
+      await focus("#code");
+      await send("Input.insertText", { text: "1234567" });
+      assert.deepEqual(await run('(() => { const c = document.querySelector("#code"); return [c.value, c.validity.valid, c.scrollLeft]; })()'), ["123456", true, 0]);
+      await run('document.querySelector("#code").value = "12a"');
+      assert.equal(await run('document.querySelector("#code").validity.patternMismatch'), true);
+    });
+
+    await test("a rating is a group of radio buttons", async () => {
+      await goto(url);
+      await focus("[name=stay-rating]:checked");
+      await press("ArrowRight");
+      assert.equal(await run('new FormData(document.querySelector("[name=stay-rating]").form).get("stay-rating")'), "4");
+      const filled = await run(`[...document.querySelectorAll("[data-of=Rating] label")].map((l) => getComputedStyle(l, "::before").content.includes("\u2605"))`);
+      assert.deepEqual(filled, [true, true, true, true, false]);
+    });
+
     await test("a popover closes on Escape and gives the focus back", async () => {
       await goto(url);
       await focus("[popovertarget=share]");
@@ -697,6 +752,7 @@ try {
       assert.deepEqual([await shown("[data-copy]"), await shown("[data-cycle]")], [false, false]);
       await click("[aria-haspopup=menu]", false);
       assert.equal(await shown("#page-menu"), true);
+      assert.deepEqual([await shown("#labels"), await shown("#labels-entry")], [true, false]);
       assert.deepEqual([await shown("#country"), await rowsIn("#country-list")], [false, ["Estonia", "Latvia", "Norway", "Åland"]]);
       await press("Escape");
       await click("[command=show-modal]", false);

@@ -88,6 +88,30 @@ export fn choiceInput(several: Bool) -> String {
 /// A date as `YYYY-MM-DD`, or "" for none.
 export type DateText = String where value =~ "|[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
 
+/// One text of a `<TagsInput>`. A comma stands between two, so none holds one.
+export type Tag = String where value =~ "[^,]+"
+
+/// `tags` as the text a `<TagsInput>` holds and a form sends.
+export fn tagText(tags: Array<Tag>) -> String {
+    let mut out: Array<String> = []
+    for tag in tags {
+        out.push(tag.copy())
+    }
+    return String.join(out, ", ")
+}
+
+/// The tags in `text`, which a form sent for a `<TagsInput>`, each once and in order.
+export fn tagsOf(text: String) -> Array<Tag> {
+    let mut out: Array<Tag> = []
+    for part in text.split(",") {
+        let tag = part.trim()
+        if tag =~ "[^,]+" && !out.any(t -> t == tag) {
+            out.push(tag)
+        }
+    }
+    return out
+}
+
 /// Keys that press a button from anywhere on the page, or "" for none, with a space between
 /// two choices. One of `Control`, `Alt` and `Meta` is part of each, since a letter alone is
 /// what a reader types and what speech input sends.
@@ -136,6 +160,12 @@ export fn picked(values: Array<String>, value: String) -> Bool {
         }
     }
     return false
+}
+
+test "a form's text is read as the tags it was written from" {
+    let tags = tagsOf(" art,, books ,art")
+    assert(tagText(tags) == "art, books")
+    assert(tagsOf(" , ").length == 0)
 }
 
 test "the chosen labels keep the order of the list" {

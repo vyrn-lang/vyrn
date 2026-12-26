@@ -36,6 +36,7 @@ fn tree() -> Array<NavNode> {
 <section data-of="TipButton"><TipButton id="save-tip" tip="Keeps a draft">Store</TipButton></section>
 <section data-of="Picker"><form><Picker label="Country" name="country" :groups='[ChoiceGroup { label: "Baltic", choices: [Choice { value: "ee", label: "Estonia" }, Choice { value: "lv", label: "Latvia" }] }, ChoiceGroup { label: "Nordic", choices: [Choice { value: "no", label: "Norway" }, Choice { value: "ax", label: "\u{c5}land" }] }]'/></form></section>
 <section data-of="RadioGroup"><RadioGroup label="Plan" name="plan" value="pro" :choices='[Choice { value: "free", label: "Free" }, Choice { value: "pro", label: "Pro" }]'/></section>
+<section data-of="TagsInput"><form><TagsInput label="Labels" name="labels" :values='["art", "books"]'/></form></section>
 <section data-of="CodeBlock CopyButton"><CodeBlock name="main.vyrn">let answer = 42</CodeBlock></section>
 <section data-of="ThemeButton"><ThemeButton/></section>
 <h2 id="first">First</h2><p class="tall">Text</p><h2 id="second">Second</h2><p class="tall">Text</p>

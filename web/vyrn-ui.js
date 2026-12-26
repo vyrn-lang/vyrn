@@ -19,6 +19,9 @@
 //                       the panel around the list closes once one of a set of radios is picked,
 //                       and the dialog around it once a link or a button is
 //   data-chosen         an element shows the labels of what is checked in the list it names
+//   data-tags           what is typed into a field becomes tags in the list beside it, on Enter,
+//                       a comma or when the focus leaves, and the field it names holds them with
+//                       a comma between two. Backspace goes back to a tag and removes it
 //   command             the commands --show and --hide of a button show and hide the element
 //                       its commandfor names
 //   data-toasts         a box shows its messages over the page and has them read out; one with
@@ -347,6 +350,72 @@ function pressShortcut(e) {
   e.preventDefault();
   button.click();
   return true;
+}
+
+// --- a list of tags ----------------------------------------------------------
+
+// The tags in `text`, each once, with a comma between two.
+export function tagsIn(text) {
+  return [...new Set(text.split(",").map((tag) => tag.trim()).filter(Boolean))];
+}
+
+const heldBy = (entry) => document.getElementById(entry.dataset.tags);
+const listAt = (entry) => entry.parentElement.querySelector("ul");
+
+function drawTags(entry) {
+  const row = (tag) => element("li", {}, element("span", {}, tag), element("button", { type: "button", "aria-label": entry.dataset.remove.replace("#", () => tag), "data-tag": tag }, "\u00d7"));
+  listAt(entry).replaceChildren(...tagsIn(heldBy(entry).value).map(row));
+}
+
+function syncTags() {
+  for (const entry of document.querySelectorAll("[data-tags]")) drawTags(entry);
+}
+
+function setTags(entry, tags, said, which) {
+  fill(heldBy(entry), tags.join(", "));
+  drawTags(entry);
+  announce(said.replace("#", () => which.join(", ")));
+}
+
+function addTags(entry) {
+  const had = tagsIn(heldBy(entry).value);
+  const fresh = tagsIn(entry.value).filter((tag) => !had.includes(tag));
+  entry.value = "";
+  if (fresh.length > 0) setTags(entry, [...had, ...fresh], entry.dataset.added, fresh);
+}
+
+function removeTag(button) {
+  const entry = button.closest("ul").parentElement.querySelector("[data-tags]");
+  const tags = tagsIn(heldBy(entry).value);
+  const at = tags.indexOf(button.dataset.tag);
+  setTags(entry, tags.toSpliced(at, 1), entry.dataset.removed, [button.dataset.tag]);
+  (listAt(entry).querySelectorAll("button")[at] ?? entry).focus();
+}
+
+function tagKey(e, at) {
+  if (e.isComposing || modified(e)) return;
+  const box = at.closest("ul")?.parentElement ?? at.parentElement;
+  const stops = [...box.querySelectorAll("[data-tag], [data-tags]")];
+  const entry = stops.at(-1);
+  if (at === entry) {
+    if (e.key === "Enter" && entry.value.trim()) {
+      e.preventDefault();
+      return addTags(entry);
+    }
+    const back = getComputedStyle(box).direction === "rtl" ? "ArrowRight" : "ArrowLeft";
+    if (entry.value || stops.length < 2 || (e.key !== "Backspace" && e.key !== back)) return;
+    e.preventDefault();
+    return stops.at(-2).focus();
+  }
+  if (e.key === "Backspace" || e.key === "Delete") {
+    e.preventDefault();
+    return removeTag(at);
+  }
+  if (e.key.length === 1 && e.key !== " ") return entry.focus();
+  const to = moveBy(e.key, stops.indexOf(at), stops.length, { rtl: getComputedStyle(box).direction === "rtl" });
+  if (to < 0) return;
+  e.preventDefault();
+  stops[to].focus();
 }
 
 // --- a choice kept on the document -------------------------------------------
@@ -744,6 +813,7 @@ function refresh() {
   syncChosen();
   syncToasts();
   syncDates();
+  syncTags();
   spy();
 }
 
@@ -756,6 +826,7 @@ if (typeof document !== "undefined") {
       checkDates(box);
       drawDates(box);
     }
+    if (e.target.matches("[data-tags]") && e.target.value.includes(",")) addTags(e.target);
     if (!e.target.matches("[data-filter]")) return;
     const shown = filter(e.target);
     if (e.target.dataset.count) announce(e.target.dataset.count.replace("#", shown));
@@ -764,7 +835,7 @@ if (typeof document !== "undefined") {
     if (e.target.matches("input") && filteredBy(e.target)) syncChosen();
   });
   // The controls hold their first values only after the event.
-  document.addEventListener("reset", () => setTimeout(() => (syncChosen(), syncDates())));
+  document.addEventListener("reset", () => setTimeout(() => (syncChosen(), syncDates(), syncTags())));
   document.addEventListener("click", (e) => {
     // A radio that is picked already sends no change event, and closes its panel all the same.
     if (e.target.matches('[type="radio"]') && filteredBy(e.target)) e.target.closest(":popover-open")?.hidePopover();
@@ -777,6 +848,8 @@ if (typeof document !== "undefined") {
       drawDates(box);
       return announce(box.querySelector("h2").textContent);
     }
+    const tag = e.target.closest("[data-tag]");
+    if (tag) return removeTag(tag);
     const tab = e.target.closest('[role="tab"][aria-controls]');
     if (tab) return tabClick(e, tab);
     const btn = e.target.closest("[data-copy]");
@@ -820,6 +893,7 @@ if (typeof document !== "undefined") {
     if (pressShortcut(e)) return;
     const day = e.target.closest?.("[data-dates] [data-day]");
     if (day) return dayKey(e, day);
+    if (e.target.matches?.("[data-tag], [data-tags]")) return tagKey(e, e.target);
     if (e.target.matches?.("[data-filter]")) return filterKey(e, e.target);
     const field = e.target.matches?.(CONTROL) && filteredBy(e.target);
     if (field) return rowKey(e, e.target, field);
@@ -843,6 +917,10 @@ if (typeof document !== "undefined") {
   document.addEventListener("focusin", reopenTips);
   document.addEventListener("focusin", (e) => {
     if (e.target.closest("[data-toasts]") && !e.relatedTarget?.closest("[data-toasts]")) before = e.relatedTarget;
+  });
+  // What is typed and not yet a tag would be lost with the form.
+  document.addEventListener("focusout", (e) => {
+    if (e.target.matches("[data-tags]")) addTags(e.target);
   });
   // A command event does not bubble either.
   document.addEventListener(

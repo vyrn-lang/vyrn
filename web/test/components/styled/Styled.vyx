@@ -17,6 +17,9 @@ import { Moment, TableRow } from "std/uikit"
 <section data-of="DateInput"><DateInput label="Start" name="start" value="2026-12-26" min="2026-01-01"/></section>
 <section data-of="NumberInput"><NumberInput label="Seats" name="seats" :value="Some(2)" :min="Some(1)" :max="Some(9)"/></section>
 <section data-of="RadioGroup"><RadioGroup label="View" name="view" look="segments" value="b" :choices='[Choice { value: "a", label: "Art" }, Choice { value: "b", label: "Books" }]'/></section>
+<section data-of="TagsInput"><form><TagsInput label="Labels" name="labels-2" :values='["art", "books"]' hint="A comma ends one."/></form></section>
+<section data-of="PinInput"><PinInput label="Code" name="code" hint="From the message."/></section>
+<section data-of="Rating"><form><Rating label="Stay" name="stay-rating" :value="3"/></form></section>
 <section data-of="TimeInput"><TimeInput label="At" name="at" value="09:30"/></section>
 <section data-of="Toasts Toast"><Button command="--show" target="saved">Save it</Button><Toasts><Toast id="saved" label="Saved" color="success"><p>The page is public.</p></Toast><Toast id="failed" label="Not sent" color="error" :seconds="0"/></Toasts></section>
 <section data-of="TipButton"><TipButton id="save-tip-2" tip="Keeps a draft">Store</TipButton></section>
