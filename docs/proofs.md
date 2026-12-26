@@ -83,7 +83,7 @@ An item is checked only with the pull request that did it and the file or comman
 ## Erasure
 
 - [x] Theorems, `proof` blocks and logic-only values emit no wasm. #438 (`VYRN_WASM_MANIFEST=check`, the logic function rule in `docs/decisions.md`).
-- [x] Each example with a theorem or a `proof` block emits the module it emits with them blank (`compiler/vyrn-cli/tests/all/wasmhash.rs`, `theorems_and_proofs_emit_no_wasm`). 13 of the 16 do. The other 3 rest on their proof: without it `search.vyrn` keeps a check, and a clause of `snocsorted.vyrn` and of `sumoddloop.vyrn` is refused.
+- [x] Each example with a theorem or a `proof` block emits the module it emits with them blank (`compiler/vyrn-cli/tests/all/wasmhash.rs`, `theorems_and_proofs_emit_no_wasm`). 13 of the 16 do. A clause of the other 3, `search.vyrn`, `snocsorted.vyrn` and `sumoddloop.vyrn`, rests on the proof, so they are refused without it.
 
 ## End state
 

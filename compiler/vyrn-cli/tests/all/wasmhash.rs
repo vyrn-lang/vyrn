@@ -170,26 +170,12 @@ fn erased(src: &str) -> (String, usize) {
     (out, cuts.len())
 }
 
-/// What a program compiles to with its theorems and `proof` blocks blank.
-#[derive(Debug, PartialEq)]
-enum Erased {
-    Same,
-    /// The proof is why a check is gone, so without it there is more code.
-    Longer,
-    /// The proof is why a clause holds, so without it the program is refused.
-    Refused,
-}
-
 /// A proof is no code: each example with a theorem or a `proof` block emits
-/// the module it emits without them, but where a check or a clause rests on
-/// one.
+/// the module it emits without them, but where a clause rests on one: without
+/// it the program is refused.
 #[test]
 fn theorems_and_proofs_emit_no_wasm() {
-    let rests = [
-        ("search.vyrn", Erased::Longer),
-        ("snocsorted.vyrn", Erased::Refused),
-        ("sumoddloop.vyrn", Erased::Refused),
-    ];
+    let rests = ["search.vyrn", "snocsorted.vyrn", "sumoddloop.vyrn"];
     let out = scratch("erasure");
     let build = |src: &str, name: &str| {
         let (root, module) = (out.join(name), out.join(format!("{name}.wasm")));
@@ -218,17 +204,9 @@ fn theorems_and_proofs_emit_no_wasm() {
         }
         roots += 1;
         let whole = build(&src, &name).unwrap_or_else(|| panic!("{name} builds"));
-        let got = match build(&bare, &name) {
-            None => Erased::Refused,
-            Some(bare) if bare == whole => Erased::Same,
-            Some(bare) => {
-                assert!(bare.len() > whole.len(), "{name} is longer with its proof");
-                Erased::Longer
-            }
-        };
-        let want = rests.iter().find(|(n, _)| *n == name).map(|(_, e)| e);
-        if got != *want.unwrap_or(&Erased::Same) {
-            wrong.push(format!("{name}: {got:?}"));
+        let bare = build(&bare, &name);
+        if bare.is_none() != rests.contains(&&*name) || bare.is_some_and(|b| b != whole) {
+            wrong.push(name);
         }
     }
     assert!(roots > rests.len(), "no example has a proof");
