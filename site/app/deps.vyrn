@@ -1,5 +1,5 @@
 import { importsOf } from "./guidecode"
-import { quotedList, branch, lookup, entriesOf, vyrnStems, fenced } from "./gensrc"
+import { quotedList, branch, lookup, entriesOf, vyrnStems, listed } from "./gensrc"
 import { readFile, listDirKinds } from "std/fs"
 
 /// `uses` are the modules a file's code imports; `tests` the ones only its
@@ -97,7 +97,7 @@ export gen fn moduleDeps(stdDir: String, examplesDir: String) -> Code {
     // The graph draws what the reference lists, and `std/task` imports the fenced runtime.
     let mut all: Array<String> = []
     for m in vyrnStems(stdDir) {
-        if !fenced(m) {
+        if listed(stdDir, m) {
             all.push(m.copy())
         }
     }
