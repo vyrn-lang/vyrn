@@ -368,7 +368,8 @@ pub(crate) fn add_callees(top: &Body, fns: &HashMap<&str, (FnId, &Function)>, ou
 /// function a `fn` value may be ([`checker::StoredFnEffects::every_source`]),
 /// and every row that is no function: a projection, a test, a bench, a
 /// module-state initializer, a type's check, an instance, a lambda frame. A gen fn is none: it runs only
-/// in its own load. Empty where `program.lazy` is `None`.
+/// in its own load. Nor is a short function ([`vyrn_frontend::ast::short_name`]), which no
+/// source declares. Where `program.lazy` is `None` every other function is an entry.
 pub(crate) fn unreached(program: &Program, w: &World) -> HashSet<FnId> {
     unreached_from(program, w, |_| true)
 }
@@ -380,18 +381,22 @@ fn unreached_from(
     w: &World,
     enters: impl Fn(&Function) -> bool,
 ) -> HashSet<FnId> {
-    let Some(lazy) = &program.lazy else {
+    if program.lazy.is_none() && !program.functions.iter().any(Function::is_short) {
         return HashSet::new();
+    }
+    let lazy = |m: &Option<Name>| {
+        let of = |k: &Name| (program.lazy.as_ref()).is_some_and(|l| l.contains(k.as_str()));
+        m.as_ref().is_some_and(of)
     };
-    let lazy = |m: &Option<Name>| m.as_ref().is_some_and(|k| lazy.contains(k.as_str()));
     let fns = program.functions.len();
     let queued = w.waits(program);
     let reserved = |n: &str| {
         (n.starts_with(RUNTIME_PREFIX) || vyrn_frontend::loader::called_by_name(n))
             && (queued || !n.starts_with(TASK_PREFIX))
     };
+    let gen = |f: &Function| f.is_gen && program.lazy.is_some();
     let entry = |f: &Function| {
-        (!f.is_gen && ((!lazy(&f.module) && enters(f)) || reserved(&f.name)))
+        (!gen(f) && !f.is_short() && ((!lazy(&f.module) && enters(f)) || reserved(&f.name)))
             || f.is_extern
             || f.is_export_extern
     };

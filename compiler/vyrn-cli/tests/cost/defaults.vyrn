@@ -42,6 +42,14 @@ fn clauses() -> Int64 {
     return xs[next(1)] + xs[capped(0)]
 }
 
+/// A default no call uses is no caller: the one call passes 2, so no check stays.
+fn nth(xs: Array<Int64>, i: Int64 = -1) -> Int64 {
+    if i < xs.length {
+        return xs[i]
+    }
+    return 0
+}
+
 fn main() -> Int64 {
-    return scaled(1) + total(2) + at([3, 4]) + at([], 5) + deep(1) + clauses()
+    return scaled(1) + total(2) + at([3, 4]) + at([], 5) + deep(1) + clauses() + nth([1], 2)
 }
