@@ -493,6 +493,34 @@ fn growable() -> &'static Type {
     &GROWABLE
 }
 
+/// Whether `e` is an array literal.
+fn is_literal(e: &Expr) -> bool {
+    matches!(e, Expr::ArrayLit { .. })
+}
+
+/// Whether a `let` in `b` binds an array literal and states no type.
+fn binds_literal(b: &Block) -> bool {
+    b.stmts.iter().any(|s| match s {
+        Stmt::Let {
+            ty: None,
+            clause: None,
+            value,
+            ..
+        } => is_literal(value),
+        Stmt::If {
+            then_block,
+            else_block,
+            ..
+        } => binds_literal(then_block) || else_block.as_ref().is_some_and(binds_literal),
+        Stmt::While { body, .. } | Stmt::ForIn { body, .. } | Stmt::Region { body, .. } => {
+            binds_literal(body)
+        }
+        Stmt::Expr(Expr::Match { arms, .. }, _) => (arms.iter())
+            .any(|a| matches!(&a.body, crate::ast::ArmBody::Block(b) if binds_literal(b))),
+        _ => false,
+    })
+}
+
 /// Whether an impl for `ty` can dispatch: a value of `ty` carries the name
 /// the impl is keyed by. A validated scalar erases to its base, so it carries
 /// none.
@@ -2138,6 +2166,9 @@ struct Checker<'a> {
     /// A body's statement errors, cleared per function. A failed `let` or
     /// `for` binds its name to [`Type::Err`] so later uses do not cascade.
     errors: RefCell<Vec<Diagnostic>>,
+    /// The body's `let`s that bind an array literal and state no type
+    /// ([`Checker::grow`]).
+    array_lets: RefCell<Vec<ArrayLet>>,
     /// Module state, filled in declaration order before any body is checked.
     /// [`Scope`] reads it when its frames run out
     /// ([`Checker::resolve_global`]).
@@ -2323,6 +2354,17 @@ struct Binding {
     at: (usize, usize),
 }
 
+/// A `let` that binds an array literal and states no type: `let xs = [1, 2]`.
+struct ArrayLet {
+    /// The binder's `(line, col)`.
+    at: (usize, usize),
+    /// The growable type a use of the name needs. `None` where each use takes
+    /// the inline array.
+    grown: Option<Type>,
+    /// Whether it is a `[]` whose element a use may still fix.
+    open: bool,
+}
+
 /// A stack of lexical frames, innermost last, and whether a name the frames do
 /// not answer falls through to module state. Do not copy module state into a
 /// frame: that made the check quadratic in the number of globals.
@@ -2459,6 +2501,7 @@ impl<'a> Checker<'a> {
             region_floor: Default::default(),
             acc: RefCell::new(Typed::empty(recording)),
             errors: Default::default(),
+            array_lets: Default::default(),
             globals: Default::default(),
             in_test: Default::default(),
             in_bench: Default::default(),
@@ -4676,6 +4719,86 @@ impl<'a> Checker<'a> {
         if let Some(rules) = &f.rules {
             by_rules(f, rules, body)?;
         }
+        self.array_lets.borrow_mut().clear();
+        if !binds_literal(body) {
+            return self.typed_body(f, body);
+        }
+        // A use that needs a growable array types its `let` as one, and what
+        // was typed before that use read the name as an inline array.
+        let made = self.acc.replace(Typed::empty(self.recording()));
+        let result = loop {
+            let grown = self.grown();
+            let result = self.typed_body(f, body);
+            if self.grown() == grown {
+                // No use fixes the element of a `[]` left open, so its `let`
+                // is refused.
+                let mut open = false;
+                for l in self.array_lets.borrow_mut().iter_mut() {
+                    open |= std::mem::take(&mut l.open) && l.grown.is_none();
+                }
+                if !open {
+                    break result;
+                }
+            }
+            self.acc.replace(Typed::empty(made.record.is_some()));
+        };
+        let typed = self.acc.replace(made);
+        self.acc.borrow_mut().extend(typed);
+        result
+    }
+
+    /// How many of the body's array array_lets are growable.
+    fn grown(&self) -> usize {
+        (self.array_lets.borrow().iter())
+            .filter(|l| l.grown.is_some())
+            .count()
+    }
+
+    /// Makes the `let` that binds an array literal to `name` growable where
+    /// `found` is the inline array it holds, or an open one for a `[]`, and
+    /// `want` a growable one of its elements.
+    fn grow(&self, name: &str, found: &Type, want: &Type, scope: &Scope) {
+        let want = self.base(want);
+        let Some(w) = want.array_of() else { return };
+        // `let xs = []` fixes no element, so the use must.
+        let settled = |t: &Type| {
+            let mut err = false;
+            walk_type(t, &mut |t| err |= *t == Type::Err);
+            !err && self.open_params(t).is_empty()
+        };
+        let elem = match (found.as_intrinsic(), found.array_of()) {
+            (Some((Intrinsic::ArrayN, e, _)), _) if e == w || self.is_open_param(w) => e,
+            (_, Some(e)) if self.is_open_param(e) && settled(w) => w,
+            _ => return,
+        };
+        let Some(b) = self.lookup(scope, name) else {
+            return;
+        };
+        let mut lets = self.array_lets.borrow_mut();
+        if let Some(l) = lets.iter_mut().find(|l| l.at == b.at) {
+            l.grown.get_or_insert_with(|| Type::array(elem.clone()));
+        }
+    }
+
+    /// The type a use gave the `let` at `at` that binds the literal `value`:
+    /// none for one that stays inline, and an open array for a `[]` whose
+    /// element no use has fixed yet.
+    fn array_let(&self, at: (usize, usize), value: &Expr) -> Option<Type> {
+        let mut lets = self.array_lets.borrow_mut();
+        let i = match lets.iter().position(|l| l.at == at) {
+            Some(i) => i,
+            None => {
+                let open = matches!(value, Expr::ArrayLit { elems, .. } if elems.is_empty());
+                let grown = None;
+                lets.push(ArrayLet { at, grown, open });
+                lets.len() - 1
+            }
+        };
+        let open = lets[i].open.then(|| growable().clone());
+        lets[i].grown.clone().or(open)
+    }
+
+    fn typed_body(&self, f: &Function, body: &Block) -> Result<(), Diagnostic> {
         self.enter(Frame::of(f, self.host));
         self.errors.borrow_mut().clear();
         // A local shadows a global of the same name.
@@ -4896,9 +5019,12 @@ impl<'a> Checker<'a> {
                     self.value_calls(c, scope, t, *line)
                         .map_err(|d| on_name(d, *col))?;
                 }
+                let at = (*line, *col);
+                let literal = ty.is_none() && clause.is_none() && is_literal(value);
+                let grown = literal.then(|| self.array_let(at, value)).flatten();
                 let vty = match typed {
                     Some(t) => t,
-                    None => self.expr(value, scope, ty.as_ref(), Some(ret))?,
+                    None => self.expr(value, scope, ty.as_ref().or(grown.as_ref()), Some(ret))?,
                 };
                 // The typed judgment refuses a value its slot does not take,
                 // and a Unit bound to a name.
@@ -4927,6 +5053,9 @@ impl<'a> Checker<'a> {
                     return Ok(());
                 };
                 let vty = self.expr(value, scope, Some(&b.ty), Some(ret))?;
+                if let (false, Some(e)) = (self.coercible(&vty, &b.ty), self.base(&vty).elem()) {
+                    self.grow(name, &b.ty, &Type::array(e.clone()), scope);
+                }
                 if self.coercible(&vty, &b.ty) {
                     self.prove_coercion(value, &b.ty, *line)?;
                     self.prove_string_interpolation(value, &b.ty, scope, Some(ret), *line)?;
@@ -5408,6 +5537,9 @@ impl<'a> Checker<'a> {
             self.note_use(scope, name, *line, *id);
         }
         let typed = self.expr_inner(expr, scope, expected, fn_ret);
+        if let (Expr::Var { name, .. }, Ok(found), Some(want)) = (expr, &typed, expected) {
+            self.grow(name, found, want, scope);
+        }
         let typed = typed.map_err(|d| on_start(d, expr.start()));
         if !self.recording() {
             return typed;
@@ -5922,21 +6054,38 @@ impl<'a> Checker<'a> {
                 }
                 // Against `Array<T>` the literal is that growable array;
                 // otherwise it is a fixed-size `Array<T, N>`.
-                let (elem_expected, growable) = match expected {
+                let (elem_expected, grows) = match expected {
                     Some(t) if t.array_of().is_some() => (t.array_of().cloned(), true),
                     Some(t) => (t.as_intrinsic().map(|(_, e, _)| e.clone()), false),
                     None => (None, false),
                 };
-                let first = self.expr(&elems[0], scope, elem_expected.as_ref(), fn_ret)?;
-                // An open parameter settles nothing; the first element does.
+                // Rows of several lengths share a type as growable arrays, whose
+                // element the first row that has one fixes.
+                let row = |e: &Expr| match e {
+                    Expr::ArrayLit { elems, .. } => Some(elems.len()),
+                    _ => None,
+                };
                 let free = elem_expected.is_none();
+                let ragged = free
+                    && elems.iter().all(is_literal)
+                    && elems.iter().any(|e| row(e) != row(&elems[0]));
+                let lead = match ragged {
+                    true => elems.iter().position(|e| row(e) != Some(0)).unwrap_or(0),
+                    false => 0,
+                };
+                let hint = match ragged {
+                    true => Some(growable()),
+                    false => elem_expected.as_ref(),
+                };
+                let first = self.expr(&elems[lead], scope, hint, fn_ret)?;
+                // An open parameter settles nothing; the first element does.
                 let mut elem_ty = match elem_expected {
                     Some(t) if self.is_open_param(&t) => first.clone(),
                     other => other.unwrap_or(first.clone()),
                 };
-                // Element 0 is not typed twice: that doubles what it records.
+                // The lead is not typed twice: that doubles what it records.
                 for (i, e) in elems.iter().enumerate() {
-                    let t = if i == 0 {
+                    let t = if i == lead {
                         first.clone()
                     } else {
                         self.expr(e, scope, Some(&elem_ty), fn_ret)?
@@ -5952,7 +6101,7 @@ impl<'a> Checker<'a> {
                 }
                 if let Some((Intrinsic::SmallArray, _, n)) = expected.and_then(Type::as_inline) {
                     Ok(Type::inline(Intrinsic::SmallArray, elem_ty, n))
-                } else if growable {
+                } else if grows {
                     Ok(Type::array(elem_ty))
                 } else {
                     Ok(Type::inline(Intrinsic::ArrayN, elem_ty, elems.len()))
@@ -8031,6 +8180,14 @@ impl<'a> Checker<'a> {
 
         if name == "@push" {
             let at = self.expr(&args[0], scope, None, fn_ret)?;
+            if let Expr::Var { name, .. } = &args[0] {
+                let open = at.array_of().is_some_and(|e| self.is_open_param(e));
+                let elem = match open {
+                    true => self.expr(&args[1], scope, None, fn_ret)?,
+                    false => Type::Param("_".into()),
+                };
+                self.grow(name, &at, &Type::array(elem), scope);
+            }
             // The result keeps the receiver's kind, so `xs = xs.push(v)` keeps
             // a `SmallArray<T, N>` binding.
             let base = self.base(&at);
