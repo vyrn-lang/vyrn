@@ -1,0 +1,11 @@
+// The result compares the last element, not the first.
+fn first(xs: Array<Int64>, key: Int64) -> Bool where value ==> all(k in 0..1, xs[k] < key) {
+    if xs.length == 0 {
+        return false
+    }
+    return xs[xs.length - 1] < key
+}
+
+fn main() -> Int64 {
+    return 0
+}

@@ -2311,6 +2311,7 @@ impl<'a> Walk<'a> {
         if let Shape::Atom(i) = *v.shape {
             if let What::Flag(p, c) = &self.atoms[i].1 {
                 if !matches!(c, Cond::Rel(..)) {
+                    self.said.push((ATOM - 1 - i, i));
                     let (p, one) = (*p, self.num(1));
                     let zero = self.num(0);
                     match yes {
@@ -2910,7 +2911,23 @@ impl<'a> Walk<'a> {
                     self.lawful(k, &a, &b, &v);
                 }
             }
-            What::Flag(..) => {}
+            // A comparison says what it compares once its value is known.
+            What::Flag(_, Cond::Rel(..)) => {}
+            What::Flag(p, _) => {
+                let known = (ATOM - 1 - i, i);
+                if self.said.contains(&known) {
+                    return;
+                }
+                let (zero, one) = (self.num(0), self.num(1));
+                let (yes, h) = if let Some(h) = self.linear(&one, &v) {
+                    (true, self.model("flagOn", &[p, h]))
+                } else if let Some(h) = self.linear(&v, &zero) {
+                    (false, self.model("flagOff", &[p, h]))
+                } else {
+                    return;
+                };
+                self.reads_cond(h, &v, yes);
+            }
             What::Quotient(n, d) if !told => {
                 let (zero, by) = (self.num(0), self.num(u128::from(d)));
                 let less = self.lg.nat(d - 1);

@@ -1977,6 +1977,20 @@ theorem flagNo(p: Bool) where holding(flag(p), false) ==> flag(p) <= 0 {
     }
 }
 
+theorem flagOn(p: Bool) where 1 <= flag(p) ==> holding(flag(p), true) {
+    cases p {
+        true => simp(flag, holding),
+        false => intro(h) apply never exact h simp(flag),
+    }
+}
+
+theorem flagOff(p: Bool) where flag(p) <= 0 ==> holding(flag(p), false) {
+    cases p {
+        true => intro(h) apply never exact h simp(flag),
+        false => simp(flag, holding),
+    }
+}
+
 /// A condition holds or it does not.
 theorem either(v: Int, q: Prop) where (holding(v, true) ==> q) ==> (holding(v, false) ==> q) ==> q {
     cases v == 0 {
