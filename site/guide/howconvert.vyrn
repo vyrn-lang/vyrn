@@ -1,23 +1,20 @@
-// Text to a number, a number to text, and the encodings of the web.
-import { base64Decode, base64Encode, hexEncode, urlDecode, urlEncode } from "std/codecs"
+import { print } from "std/io"
+import { base64Encode, hexEncode, urlDecode, urlEncode } from "std/codecs"
 import { sha1Hex } from "std/hash"
 import { stringFromBytes } from "std/text"
 
-fn parsed(s: String) -> String {
-    return match Int64.parse(s) {
-        Some(n) => "\{n}",
-        None => "not a whole number",
-    }
-}
+fn main() -> Int64 {
+    print(Int64.parse("42") ?? 0)
+    print(Int64.parse("4x") ?? 0)
 
-export fn demo() -> String {
     let raw = bytes("Привіт")
-    return String.join([
-        "\{parsed("42")}, \{parsed("4x")}",
-        "\{raw.length} bytes, \{stringFromBytes(raw) ?? "not UTF-8"}",
-        "hex \{hexEncode("hi")}",
-        "base64 \{base64Encode("hi")} and back \{base64Decode("aGk=") ?? "?"}",
-        "url \{urlEncode("a b&c")} and back \{urlDecode("a%20b%26c") ?? "?"}",
-        "sha1 \{sha1Hex("hi")}",
-    ], "\n")
+    print("\{raw.length} bytes")
+    print(stringFromBytes(raw) ?? "not UTF-8")
+
+    print(hexEncode("hi"))
+    print(base64Encode("hi"))
+    print(urlEncode("a b&c"))
+    print(urlDecode("a%20b%26c") ?? "not valid")
+    print(sha1Hex("hi"))
+    return 0
 }

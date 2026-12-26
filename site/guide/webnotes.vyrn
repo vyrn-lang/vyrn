@@ -1,5 +1,3 @@
-// A small JSON API. The body's type carries its rules, so a bad body is
-// answered with every problem in it.
 import { Request, Response } from "std/message"
 
 type NewNote = { text: String where value.byteLength > 0 && value.byteLength <= 80 }
@@ -30,13 +28,4 @@ fn handle(req: Request) -> Response {
         return add(req.bodyText() ?? "")
     }
     return Response.text(200, "application/json", toJson(notes))
-}
-
-fn send(method: String, body: String) -> String {
-    let r = handle(Request { method: method.copy(), path: "/notes", headers: [:], body: bytes(body) })
-    return "\{method} \{r.status} \{r.bodyText() ?? ""}"
-}
-
-export fn demo() -> String {
-    return String.join([send("POST", "{\"text\":\"buy milk\"}"), send("POST", "{\"text\":\"\"}"), send("GET", "")], "\n")
 }

@@ -1,83 +1,61 @@
-// `?` works on your own type too: implement `Fallible`, say which side of the
-// sum a value is on, how to read the success and the failure, and how to build
-// a failed value. The operator resolves through it, and the failure reaches
-// the caller with its payload intact.
 import { panic } from "std/assert"
+import { print } from "std/io"
 
-type NotFound = {}
+type Body = { text: String }
 
-type ServerError = { value: String }
+type Failed = { status: Int64 }
 
-type HttpError = NotFound | ServerError
+type Reply = Body | Failed
 
-type Body = { value: String }
-
-type Failed = { value: HttpError }
-
-type Http = Body | Failed
-
-impl Fallible for Http {
+impl Fallible for Reply {
     type Output = String
-    type Failure = HttpError
+    type Failure = Int64
 
     fn isSuccess(self) -> Bool {
         return match self {
-            Body(b) => true,
-            Failed(e) => false,
+            Body(_) => true,
+            Failed(_) => false,
         }
     }
 
-    // `?` calls `success` only after `isSuccess` answered true, and `failure`
-    // only after it answered false, so the `panic` arms are unreachable.
-    // `panic` is how an arm says it has no value.
+    // `?` calls `success` only after `isSuccess` was true, and `failure` only after it was
+    // false.
     fn success(self) -> Output {
         return match self {
-            Body(b) => b.copy(),
-            Failed(e) => panic("success on Failed"),
+            Body(text) => text.copy(),
+            Failed(_) => panic("not a success"),
         }
     }
 
     fn failure(self) -> Failure {
         return match self {
-            Body(b) => panic("failure on Body"),
-            Failed(e) => e.copy(),
+            Body(_) => panic("not a failure"),
+            Failed(status) => status,
         }
     }
 
-    fn fail(f: consume Failure) -> Http {
-        return Failed(f)
+    fn fail(status: consume Failure) -> Reply {
+        return Failed(status)
     }
 }
 
-fn fetch(code: Int64) -> Http {
-    if code == 200 {
+fn load(path: String) -> Reply {
+    if path == "/hello" {
         return Body("hello")
     }
-    if code == 404 {
-        return Failed(NotFound)
+    return Failed(404)
+}
+
+fn shout(path: String) -> Reply {
+    return Body(load(path)? + "!")
+}
+
+fn main() -> Int64 {
+    for path in ["/hello", "/other"] {
+        match shout(path) {
+            Body(text) => print(text),
+            Failed(status) => print("failed with \{status}"),
+        }
     }
-    return Failed(ServerError("upstream timed out"))
-}
-
-fn shout(code: Int64) -> Http {
-    let body = fetch(code)?
-    return Body(body + "!")
-}
-
-fn describeHttp(h: Http) -> String {
-    return match h {
-        Body(b) => "body " + b,
-        Failed(e) => describeError(e),
-    }
-}
-
-fn describeError(e: HttpError) -> String {
-    return match e {
-        NotFound => "not found",
-        ServerError(m) => "server error: " + m,
-    }
-}
-
-export fn demo() -> String {
-    return String.join([describeHttp(shout(200)), describeHttp(shout(404)), describeHttp(shout(500))], "\n")
+    return 0
 }

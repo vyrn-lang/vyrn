@@ -1,5 +1,4 @@
-// A clause on a parameter is the caller's debt, and a clause on the result is
-// the body's. Each is proved while the file compiles, or it stays as a check.
+import { print } from "std/io"
 
 /// The caller shows that `i` is in range, so the read runs no check.
 fn get(xs: Array<Int64>, i: Int64 where value >= 0 && value < xs.length) -> Int64 {
@@ -30,7 +29,10 @@ fn nearest(xs: Array<Int64>, n: Int64) -> Int64 {
     return get(xs, clamp(n, xs.length - 1))
 }
 
-export fn demo() -> String {
+fn main() -> Int64 {
     let xs: Array<Int64> = [10, 20, 30]
-    return "\{nearest(xs, 99)} \{nearest(xs, -4)} \{peek(xs, 1)}"
+    print(nearest(xs, 99))
+    print(nearest(xs, -4))
+    print(peek(xs, 1))
+    return 0
 }

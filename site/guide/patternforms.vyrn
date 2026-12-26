@@ -1,4 +1,5 @@
-// A pattern may hold a literal, a choice between patterns, or another case.
+import { print } from "std/io"
+
 type Method = "GET" | "POST" | "DELETE"
 
 type Found = { path: String }
@@ -33,10 +34,10 @@ fn plural(n: Int64) -> String {
     }
 }
 
-export fn demo() -> String {
-    return String.join([
-        "POST writes: \{writes("POST")}",
-        "\{status(Some(Found("/a")))} \{status(Some(Moved("/b", true)))} \{status(None)}",
-        "\{plural(0)}, \{plural(1)}, \{plural(7)}",
-    ], "\n")
+fn main() -> Int64 {
+    print(writes("POST"))
+    print(status(Some(Moved("/b", true))))
+    print(status(None))
+    print(plural(7))
+    return 0
 }

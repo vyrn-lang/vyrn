@@ -1,5 +1,5 @@
-// `if` is a statement, and in the place of a value it is an expression whose
-// `else` is required.
+import { print } from "std/io"
+
 fn sign(n: Int64) -> String {
     if n < 0 {
         return "negative"
@@ -9,9 +9,12 @@ fn sign(n: Int64) -> String {
     return "positive"
 }
 
-export fn demo() -> String {
+fn main() -> Int64 {
+    print(sign(-4))
+    print(sign(0))
+
     let stock = 3
     let label = if stock > 0 { "\{stock} left" } else { "sold out" }
-    let cheap = stock > 0 && stock < 10
-    return String.join([sign(-4), sign(0), label, "cheap \{cheap}"], "\n")
+    print(label)
+    return 0
 }

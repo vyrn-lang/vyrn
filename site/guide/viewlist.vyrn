@@ -1,5 +1,4 @@
-// A list with keys, an event and a condition. The same function draws the page
-// on the server and again in the browser.
+import { print } from "std/io"
 import { el, text, cls, toHtmlString, A, Attr, Html, Key } from "std/html"
 
 type Todo = { id: Int64, title: String, done: Bool }
@@ -16,10 +15,12 @@ fn view(tasks: Array<Todo>) -> Html {
     return el("ul", [A("aria-label", "Tasks")], tasks.map(row))
 }
 
-export fn demo() -> String {
+fn main() -> Int64 {
     let tasks: Array<Todo> = [
         Todo { id: 1, title: "Buy milk", done: true },
         Todo { id: 2, title: "Read <the> book", done: false },
     ]
-    return toHtmlString(view(tasks)) + "\n" + toHtmlString(view([]))
+    print(toHtmlString(view(tasks)))
+    print(toHtmlString(view([])))
+    return 0
 }

@@ -1,4 +1,5 @@
-// A union may hold itself, and may take a type parameter.
+import { print } from "std/io"
+
 type Leaf = {}
 
 type Node<T> = { left: Tree<T>, value: T, right: Tree<T> }
@@ -12,20 +13,19 @@ fn insert(t: consume Tree<Int64>, x: Int64) -> Tree<Int64> {
     }
 }
 
-fn walk(t: Tree<Int64>, out: modify Array<String>) {
+fn show(t: Tree<Int64>) {
     if let Node(l, v, r) = t {
-        walk(l, out)
-        out.push(v.toString())
-        walk(r, out)
+        show(l)
+        print(v)
+        show(r)
     }
 }
 
-export fn demo() -> String {
-    let mut t: Tree<Int64> = Leaf
+fn main() -> Int64 {
+    let mut tree: Tree<Int64> = Leaf
     for x in [5, 2, 8, 1, 9] {
-        t = insert(t, x)
+        tree = insert(tree, x)
     }
-    let mut out: Array<String> = []
-    walk(t, out)
-    return String.join(out, " ")
+    show(tree)
+    return 0
 }

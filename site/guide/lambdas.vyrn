@@ -1,19 +1,13 @@
-// A `fn`-typed parameter takes a lambda or a named function. Every use is
-// monomorphized, so no function value survives to run time.
+import { print } from "std/io"
 
 fn double(n: Int64) -> Int64 {
     return n * 2
 }
 
-export fn demo() -> String {
+fn main() -> Int64 {
     let nums: Array<Int64> = [1, 2, 3, 4, 5]
-    let doubled = nums.map(double)
-    let evens = nums.filter(x -> x % 2 == 0)
-    let total = nums.fold(0, (acc, x) -> acc + x)
-
-    return String.join([
-        "doubled last \{doubled[4]}",
-        "evens        \{evens.length}",
-        "total        \{total}",
-    ], "\n")
+    print(nums.map(double)[4])
+    print(nums.filter(x -> x % 2 == 0).length)
+    print(nums.fold(0, (sum, x) -> sum + x))
+    return 0
 }

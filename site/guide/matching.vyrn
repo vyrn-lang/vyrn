@@ -1,24 +1,21 @@
-// `match` is an expression: it answers with a value, so a binding can take it
-// directly. `if let` reads one variant when the others need no arm of their own.
+import { print } from "std/io"
 
 type Info = {}
 
-type Warn = { value: String }
+type Warn = { text: String }
 
 type Level = Info | Warn
 
-fn found(haystack: String, needle: String) -> String {
-    if let Some(at) = haystack.indexOf(needle) {
-        return "\{needle} at byte \{at}"
-    }
-    return "\{needle} is not there"
-}
-
-export fn demo() -> String {
-    let l: Level = Warn("disk is filling")
-    let line = match l {
+fn main() -> Int64 {
+    let level: Level = Warn("disk is filling")
+    let line = match level {
         Info => "nothing to say",
-        Warn(what) => "warning: \{what}",
+        Warn(text) => "warning: \{text}",
     }
-    return String.join([line, found("hello, world", "world"), found("hello, world", "zebra")], "\n")
+    print(line)
+
+    if let Some(at) = "hello, world".indexOf("world") {
+        print("found at byte \{at}")
+    }
+    return 0
 }

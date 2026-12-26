@@ -1,5 +1,5 @@
-// A top-level `let mut` is state of the module. Other modules reach it only
-// through the functions this one exports.
+import { print } from "std/io"
+
 let mut next = 100
 
 export fn freshId() -> Int64 {
@@ -7,8 +7,8 @@ export fn freshId() -> Int64 {
     return next
 }
 
-export fn demo() -> String {
-    let a = freshId()
-    let b = freshId()
-    return "\{b - a} apart"
+fn main() -> Int64 {
+    print(freshId())
+    print(freshId())
+    return 0
 }

@@ -1,10 +1,10 @@
-// `@csv` runs once while this module loads, and `csvOfSale` is a function of
-// this module from then on.
+import { print } from "std/io"
 import { csv } from "./csvgen"
 
 @csv
 type Sale = { item: String, cents: Int64, paid: Bool }
 
-export fn demo() -> String {
-    return csvOfSale([Sale("tea", 250, true), Sale("cake", 420, false)])
+fn main() -> Int64 {
+    print(csvOfSale([Sale("tea", 250, true), Sale("cake", 420, false)]))
+    return 0
 }

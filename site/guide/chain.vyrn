@@ -1,23 +1,12 @@
-// `??` gives a default, `?` hands a failure on, and `map` changes a success
-// without opening it.
-import { parseInt64 } from "std/num"
+import { print } from "std/io"
 
 fn number(text: String) -> Result<Int64, String> {
-    let Some(n) = parseInt64(text.trim()) else { return Err("`\{text}` is not a number") }
+    let Some(n) = Int64.parse(text) else { return Err("`\{text}` is not a number") }
     return Ok(n)
 }
 
-fn ratio(line: String) -> Result<Int64, String> {
-    let parts = line.split("/")
-    if parts.length != 2 {
-        return Err("write one `/`")
-    }
-    let top = number(parts[0])?
-    let bottom = number(parts[1])?
-    if bottom == 0 {
-        return Err("the bottom is 0")
-    }
-    return Ok(top / bottom)
+fn add(a: String, b: String) -> Result<Int64, String> {
+    return Ok(number(a)? + number(b)?)
 }
 
 fn show(r: Result<Int64, String>) -> String {
@@ -27,12 +16,10 @@ fn show(r: Result<Int64, String>) -> String {
     }
 }
 
-export fn demo() -> String {
-    let retries = parseInt64("many") ?? 3
-    return String.join([
-        show(ratio("84 / 2")),
-        show(ratio("84 / x")),
-        show(ratio("84 / 0").map(n -> n + 1)),
-        "retries \{retries}",
-    ], "\n")
+fn main() -> Int64 {
+    print(show(add("40", "2")))
+    print(show(add("40", "two")))
+    print(show(add("40", "2").map(n -> n * 10)))
+    print(Int64.parse("many") ?? 3)
+    return 0
 }

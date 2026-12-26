@@ -1,31 +1,15 @@
-// `Map<String, V>` keeps insertion order. A lookup answers `Option<V>`, so a
-// missing key is a value you handle and never a null you forget.
+import { print } from "std/io"
 
-fn score(m: Map<String, Int64>, k: String) -> String {
-    return match m[k] {
-        Some(v) => v.toString(),
-        None => "none",
-    }
-}
-
-export fn demo() -> String {
+fn main() -> Int64 {
     let mut scores: Map<String, Int64> = [:]
     scores["ada"] = 5
     scores["grace"] = 8
-    scores["ada"] = 6 // an update keeps the original slot
+    scores["ada"] = 6
 
-    let mut order: Array<String> = []
-    for k in scores.keys() {
-        order.push(k)
+    if let Some(score) = scores["ada"] {
+        print("ada has \{score}")
     }
-    let keys = String.join(order, ", ")
-    let ada = score(scores, "ada")
-    let hopper = score(scores, "hopper")
-
-    return String.join([
-        "keys    \{keys}",
-        "ada     \{ada}",
-        "hopper  \{hopper}",
-        "length  \{scores.length}",
-    ], "\n")
+    print("hopper has \{scores["hopper"] ?? 0}")
+    print("names: \{String.join(scores.keys(), ", ")}")
+    return 0
 }
