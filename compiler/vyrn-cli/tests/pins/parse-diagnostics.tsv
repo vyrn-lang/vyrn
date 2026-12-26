@@ -181,7 +181,9 @@ compiler/vyrn-cli/tests/check/a_generic_result_fact_is_judged_per_instance.vyrn	
 compiler/vyrn-cli/tests/check/a_generic_validated_type_is_no_member_of_a_union.vyrn	0	cbf29ce484222325	20	18	dbf702b5738906b8
 compiler/vyrn-cli/tests/check/a_global_read_in_a_sibling_arm_is_still_impure.vyrn	0	cbf29ce484222325	20	17	3bd94e7490aa08ca
 compiler/vyrn-cli/tests/check/a_gpu_for_integers_takes_no_float32.vyrn	0	cbf29ce484222325	20	18	53c5c08932a20773
+compiler/vyrn-cli/tests/check/a_gpu_names_the_function_a_map_cannot_run.vyrn	0	cbf29ce484222325	20	15	07007c61661f6959
 compiler/vyrn-cli/tests/check/a_gpu_takes_no_division_of_floats.vyrn	0	cbf29ce484222325	20	15	153de0e29fcefdad
+compiler/vyrn-cli/tests/check/a_gpu_takes_no_function_that_wraps_itself.vyrn	0	cbf29ce484222325	20	18	e6aa15f04e6270a5
 compiler/vyrn-cli/tests/check/a_gpu_takes_no_record.vyrn	0	cbf29ce484222325	20	19	61fc3a7a7d3e1235
 compiler/vyrn-cli/tests/check/a_grammar_path_the_caller_did_not_pass_is_refused.vyrn	0	cbf29ce484222325	20	18	1c9f209de385458d
 compiler/vyrn-cli/tests/check/a_grammar_that_cannot_be_read_is_a_report.vyrn	0	cbf29ce484222325	20	18	73aee12badce7c2f
@@ -1263,8 +1265,10 @@ compiler/vyrn-cli/tests/gpu/arrays.vyrn	0	cbf29ce484222325	20	17	fbcd6ee1f3fd657
 compiler/vyrn-cli/tests/gpu/checks.vyrn	0	cbf29ce484222325	20	18	ac6954240ed78e90
 compiler/vyrn-cli/tests/gpu/fills.vyrn	0	cbf29ce484222325	20	19	2ff52beefcb063ed
 compiler/vyrn-cli/tests/gpu/floats.vyrn	0	cbf29ce484222325	20	18	a890ba444fca27b7
+compiler/vyrn-cli/tests/gpu/maps.vyrn	0	cbf29ce484222325	20	18	2d5e69822e5e7df2
 compiler/vyrn-cli/tests/gpu/rules.vyrn	0	cbf29ce484222325	20	17	098244e54988a3d0
-compiler/vyrn-cli/tests/gpu/speed.vyrn	0	cbf29ce484222325	20	18	e44e72280ac3279c
+compiler/vyrn-cli/tests/gpu/speed.vyrn	0	cbf29ce484222325	20	15	58e1a1450d871738
+compiler/vyrn-cli/tests/gpu/sums.vyrn	0	cbf29ce484222325	20	18	43896ed49da1568d
 compiler/vyrn-cli/tests/proved/core/bad.vyrn	0	cbf29ce484222325	20	16	e608e9693e3a17ce
 compiler/vyrn-cli/tests/proved/core/belowbad.vyrn	0	cbf29ce484222325	20	20	e1a54e560984f734
 compiler/vyrn-cli/tests/proved/core/bytebad.vyrn	0	cbf29ce484222325	20	19	26f3e26388b643ee
@@ -1740,6 +1744,8 @@ examples/callback_copies.vyrn	0	cbf29ce484222325	20	16	0bb34ac28f240747
 examples/capture_copy.vyrn	0	cbf29ce484222325	20	19	3f33baaa13423fb7
 examples/capture_field.vyrn	0	cbf29ce484222325	20	17	132a618b9d4b211e
 examples/capturefn.vyrn	0	cbf29ce484222325	20	18	eb009cf05e14aaf5
+examples/capturefn_nested.vyrn	0	cbf29ce484222325	20	19	35f9d6ae01f14874
+examples/capturefn_recursive.vyrn	0	cbf29ce484222325	20	19	006df5c11a0afc86
 examples/clearkeep.vyrn	0	cbf29ce484222325	20	18	afdc88d8d7561e00
 examples/clidemo.vyrn	0	cbf29ce484222325	20	17	74c7a6242697f299
 examples/clifail.vyrn	0	cbf29ce484222325	20	17	a82579441c06dd82
@@ -2305,7 +2311,7 @@ std/fetch.vyrn	0	cbf29ce484222325	20	20	a7f027fd159860c2
 std/float32.vyrn	0	cbf29ce484222325	20	15	41acdaf63955738c
 std/float64.vyrn	0	cbf29ce484222325	20	15	8dd91d2ac335f46d
 std/fs.vyrn	0	cbf29ce484222325	20	18	b2404b315229c2d0
-std/gpu.vyrn	0	cbf29ce484222325	20	19	a5e6c166197643f2
+std/gpu.vyrn	0	cbf29ce484222325	20	19	679dbbc35b7cbc0f
 std/grammar.editor.vyrn	0	cbf29ce484222325	20	15	52dccf4e0b3c30d5
 std/grammar.vyrn	0	cbf29ce484222325	20	17	16c0aac849403116
 std/graphql.vyrn	0	cbf29ce484222325	20	14	edaa809dd1e1700f
@@ -2329,7 +2335,7 @@ std/json.vyrn	0	cbf29ce484222325	20	15	70204cbbbc8174e9
 std/json5.vyrn	0	cbf29ce484222325	20	16	d35c8d9a5d5b0a54
 std/jsondec.vyrn	0	cbf29ce484222325	20	14	112c8ded5cc09a3a
 std/jsonread.vyrn	0	cbf29ce484222325	20	18	84a1dc58dc02e4b8
-std/kernels.vyrn	0	cbf29ce484222325	20	18	667754ad0d12047a
+std/kernels.vyrn	0	cbf29ce484222325	20	19	ec5aa351f4f90cbe
 std/keys.vyrn	0	cbf29ce484222325	20	17	fbff8d467bcd9bd3
 std/lawful.vyrn	0	cbf29ce484222325	20	20	1090b0d4d2f8cf9b
 std/live.vyrn	0	cbf29ce484222325	20	18	45ec6363f44b4b55

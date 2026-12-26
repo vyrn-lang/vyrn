@@ -307,6 +307,9 @@ jsonread	admitJsonKey
 jsonread	refuseJsonDuplicate
 jsonread	skipJsonValue
 jsonread	parseJson
+kernels	reduceSize
+kernels	reduceRuns
+kernels	reduceEnd
 live	sse
 live	ws
 log	Logger.trace

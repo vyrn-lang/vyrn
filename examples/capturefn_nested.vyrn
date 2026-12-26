@@ -1,0 +1,46 @@
+// A lambda that captures a `fn`-typed parameter, passed on to a function that takes one: the
+// captured function is known at each step, and each keeps its own captures.
+
+import { print } from "std/io"
+
+fn each(n: Int64, f: fn(Int64) -> Int64) -> Int64 {
+    let mut s = 0
+    for i in 0..n { s = s * 7 + f(i) }
+    return s
+}
+fn two(n: Int64, f: fn(Int64) -> Int64, g: fn(Int64) -> Int64) -> Int64 {
+    return each(n, f) * 1000 - each(n, g)
+}
+fn twice(n: Int64, f: fn(Int64) -> Int64) -> Int64 {
+    return each(n, i -> f(f(i)))
+}
+fn mixed(n: Int64, f: fn(Int64) -> Int64, k: Int64) -> Int64 {
+    return two(n, f, i -> f(i) * k)
+}
+fn deep(n: Int64, f: fn(Int64) -> Int64, g: fn(Int64) -> Int64) -> Int64 {
+    return each(n, i -> twice(i, f) + g(i))
+}
+fn passed(n: Int64, f: fn(Int64) -> Int64) -> Int64 {
+    return each(n, i -> each(3, f) + i)
+}
+fn kept(f: fn(Int64) -> Int64) -> fn(Int64) -> Int64 {
+    return x -> f(x) + 1
+}
+fn both(n: Int64, f: fn(Int64) -> Int64) -> Int64 {
+    let g = kept(f)
+    return each(n, i -> f(i) + g(i)) + g(1)
+}
+fn inc(x: Int64) -> Int64 { return x + 1 }
+type Pick = { f: fn(Int64) -> Int64 }
+
+fn main() -> Int64 {
+    let a = 5
+    let b = 11
+    let s = "word"
+    let p = Pick { f: x -> x * a - b }
+    print("\{two(4, x -> x + a, x -> x * b)} \{twice(4, x -> x * a + b)} \{twice(4, inc)}")
+    print("\{mixed(4, x -> x * a + b, 3)} \{mixed(4, inc, 3)} \{mixed(3, p.f, 3)}")
+    print("\{deep(4, x -> x * a, x -> x - b)} \{deep(4, inc, x -> x * b)} \{deep(4, p.f, inc)}")
+    print("\{passed(4, x -> x + s.byteLength)} \{passed(4, inc)} \{both(3, x -> x * a + s.byteLength)} \{both(3, inc)}")
+    return 0
+}

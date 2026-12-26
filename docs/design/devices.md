@@ -1,8 +1,8 @@
 # Devices: a GPU, an NPU or CPU threads as a value
 
 Decided by Max on 2026-12-25. Built so far: one Vulkan host, and `Kernels` with
-`fill` on `Gpu`, `FloatGpu` and `Cpu.threads()` (`std/kernels`, `std/gpu`). `map`
-and `reduce` wait for a measurement of `fill`. Everything under "Not built" waits
+`fill`, `map` and `reduce` on `Gpu`, `FloatGpu` and `Cpu.threads()`
+(`std/kernels`, `std/gpu`). Everything under "Not built" waits
 for a program that needs it and a measurement.
 
 ## A device is a value, and a protocol is what it can do
@@ -43,9 +43,31 @@ zeros and to round to nearest even, and only such a GPU runs a kernel of it.
 `--native-float` gives that up for a build. A GPU may run integers exactly and
 not `Float32`, so there are two to open: `FloatGpu.open()` is `None` where the
 driver does not promise it, and a `Float32` kernel on a `Gpu` is refused by
-`vyrn check`. A reduction has a fixed order, or a reduction of floats is refused
-until it has one. Precision is the element's type, `Tensor<Float16>`, and
+`vyrn check`. `reduce` has one fixed order on every device: each run of 256
+elements from its first, then `zero` and the runs' answers in order. So a sum of
+`Float32` is one value, though not the one of a fold from left to right. Precision is the element's type, `Tensor<Float16>`, and
 nothing converts down unasked.
+
+## What it costs
+
+`fill` on 2026-12-26 at e5895108, on a Tesla T4 (driver 580, Vulkan) against 4
+threads of a 2.0 GHz Xeon, best of 11 interleaved runs, in microseconds:
+
+| Kernel | Elements | GPU | 4 threads | 1 thread |
+|---|---|---|---|---|
+| collatz | 4,000 | 1,035 | 545 | 681 |
+| collatz | 16,000 | 1,163 | 1,683 | 2,940 |
+| collatz | 4,000,000 | 44,367 | 407,634 | 902,386 |
+| mandelbrot, `--native-float` | 16,000 | 1,995 | 1,357 | 1,861 |
+| mandelbrot, `--native-float` | 64,000 | 2,424 | 5,014 | 7,385 |
+| mandelbrot, `--native-float` | 4,000,000 | 17,168 | 363,089 | 1,000,376 |
+| `i * k + 1` | 256,000 | 1,918 | 2,615 | 1,176 |
+| `i * k + 1` | 4,000,000 | 29,587 | 42,756 | 20,062 |
+
+A call costs a GPU 1 to 2 ms, so it wins above about 1.5 ms of threads' work. A
+kernel of a few operations is fastest on one thread at every size, because the
+array has to cross to the GPU or to a thread. A program chooses its device by
+that: no `open` measures it.
 
 ## What the language has, and lacks
 

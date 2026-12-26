@@ -8739,7 +8739,7 @@ impl<'a> Builder<'a> {
                     }
                     let subst: HashMap<String, Bound> = solved.iter().cloned().collect();
                     for t in targets.iter_mut() {
-                        if let Target::Lambda(_, _, slot) = t {
+                        if let Target::Lambda(_, _, slot, _) = t {
                             *slot = vyrn_frontend::types::substitute(slot, &subst);
                         }
                     }
@@ -10165,7 +10165,7 @@ impl<'a> Builder<'a> {
                         })
                         .collect();
                     let key = lambda_spelling(&self.body.name, *line, *col);
-                    Target::Lambda(key, caps, p.ty.clone())
+                    Target::Lambda(key, caps, p.ty.clone(), Vec::new())
                 }
                 Expr::Var { name: v, .. } => match self.lookup(v) {
                     // A lambda frame's capture is a parameter no call binds.
@@ -10441,7 +10441,8 @@ pub fn lambda_at(name: &str) -> Option<(usize, usize)> {
 /// [`Callee::Bound`] to its target, and a call that passes it on names that
 /// target. A lambda target's captures take the parameter's place; a call
 /// through it passes them first, and a call passing it on takes them after
-/// its own arguments (`direct::ho_args`). A bound parameter read as a value is
+/// its own arguments ([`in_order`]). A lambda that captures it is specialized
+/// over its target in the same way. A bound parameter read as a value is
 /// made once, before its first read: its target's closure variant. `None`
 /// where a pass-through names no target.
 pub fn specialize(body: &Body, bound: &[(Name, Target)]) -> Option<Body> {
@@ -10460,7 +10461,7 @@ pub fn specialize(body: &Body, bound: &[(Name, Target)]) -> Option<Body> {
         .collect();
     let mut caps: Vec<(Name, Vec<Name>)> = Vec::new();
     for (n, t) in bound {
-        let Target::Lambda(_, cs, _) = t else {
+        let Target::Lambda(_, cs, ..) = t else {
             continue;
         };
         let names = (cs.iter())
@@ -10516,6 +10517,59 @@ pub fn specialize(body: &Body, bound: &[(Name, Target)]) -> Option<Body> {
         })
         .collect();
     Some(out)
+}
+
+/// A higher-order call row's arguments in its instance's order. The row omits each
+/// `fn` argument and [`specialize`] appends the forwarded captures after its own;
+/// the instance takes them where the `fn` parameter stood in `types`, the callee's
+/// parameters. `None` where the counts disagree.
+pub fn in_order<'t>(
+    types: impl Iterator<Item = &'t Type>,
+    targets: &[Target],
+    args: &[(Arg, Capability)],
+) -> Option<Vec<(Arg, Capability)>> {
+    let own = args.len().checked_sub(targets.iter().map(forwards).sum())?;
+    let (own, forwarded) = args.split_at(own);
+    let (mut own, mut forwarded, mut ts) = (own.iter(), forwarded.iter(), targets.iter());
+    let mut out = Vec::new();
+    for ty in types {
+        if matches!(ty, Type::Fn(..)) {
+            out.extend(forwarded.by_ref().take(forwards(ts.next()?)).cloned());
+        } else {
+            out.push(own.next()?.clone());
+        }
+    }
+    (own.next().is_none() && forwarded.next().is_none()).then_some(out)
+}
+
+/// The most lambdas one [`Target`] holds, itself included. Two functions that each
+/// capture both of the last level's would double the target at every level.
+const HELD: usize = 16;
+
+/// Whether the frame of the lambda `key`, specialized over `fns` so far, may be
+/// specialized over `to` too. A lambda that `to` already holds may not: a function
+/// that calls itself with a lambda over its own parameter would have an instance
+/// per turn, without end. A captured function that is not held stays a value.
+fn held_in(key: &str, to: &Target, fns: &[(String, Target)]) -> bool {
+    /// Counts the lambdas `t` holds into `n`, and answers whether `key` is none.
+    fn free(key: &str, t: &Target, n: &mut usize) -> bool {
+        let Target::Lambda(k, _, _, fns) = t else {
+            return true;
+        };
+        *n += 1;
+        k != key && fns.iter().all(|(_, t)| free(key, t, n))
+    }
+    let mut n = 1;
+    (fns.iter().map(|(_, t)| t).chain([to])).all(|t| free(key, t, &mut n)) && n <= HELD
+}
+
+/// How many arguments a call row lists for a `fn` argument bound to `t`.
+fn forwards(t: &Target) -> usize {
+    match t {
+        Target::Lambda(_, captures, ..) => captures.len(),
+        Target::Value(_) => 1,
+        Target::Fn(_) | Target::Param(..) => 0,
+    }
 }
 
 /// Puts `made`, the row that binds `n`, before the first of the `all` rows
@@ -10646,44 +10700,87 @@ fn bind_targets(ss: &mut [St], bound: &[(Name, Target)], caps: &[(Name, Vec<Name
 fn bind_call(
     callee: &mut String,
     kind: &mut Callee,
-    targets: &mut [Target],
+    targets: &mut Vec<Target>,
     args: &mut Vec<(Arg, Capability)>,
     bound: &[(Name, Target)],
     caps: &[(Name, Vec<Name>)],
 ) {
+    let read = |n: Name| (Arg::Val(Val::Name(n)), Capability::Read);
+    let held = |p: Name| {
+        let names = caps.iter().find(|(n, _)| *n == p).map(|(_, ns)| ns);
+        names.into_iter().flatten().copied()
+    };
+    let target = |p: Name| bound.iter().find(|(n, _)| *n == p).map(|(_, t)| t);
+    let known = |arg: &(Arg, Capability)| match &arg.0 {
+        Arg::Val(Val::Name(p)) => target(*p)
+            .filter(|t| matches!(t, Target::Fn(_) | Target::Lambda(..)))
+            .map(|t| (*p, t)),
+        _ => None,
+    };
+    let own = (args.len()).saturating_sub(targets.iter().map(forwards).sum());
+    let mut forwarded = args.split_off(own).into_iter();
+    for t in targets.iter_mut() {
+        match t {
+            Target::Fn(_) => {}
+            Target::Value(_) => {
+                let Some(arg) = forwarded.next() else {
+                    continue;
+                };
+                // A lambda passes on the function it captures as a value.
+                match known(&arg) {
+                    Some((p, to)) if arg.1 == Capability::Read => {
+                        *t = to.clone();
+                        args.extend(held(p).map(read));
+                    }
+                    _ => args.push(arg),
+                }
+            }
+            Target::Param(p, _) => {
+                let p = *p;
+                let Some(to) = target(p) else { continue };
+                *t = to.clone();
+                // A stored value forwards itself, the parameter that
+                // stays under its name.
+                if matches!(to, Target::Value(_)) {
+                    args.push(read(p));
+                }
+                args.extend(held(p).map(read));
+            }
+            Target::Lambda(key, cs, _, fns) => {
+                for (source, ty) in std::mem::take(cs) {
+                    let Some(arg) = forwarded.next() else { break };
+                    match known(&arg) {
+                        Some((p, to)) if held_in(key, to, fns) => {
+                            if let Target::Lambda(_, inner, ..) = to {
+                                cs.extend(inner.iter().cloned());
+                            }
+                            args.extend(held(p).map(read));
+                            fns.push((source, to.clone()));
+                        }
+                        _ => {
+                            cs.push((source, ty));
+                            args.push(arg);
+                        }
+                    }
+                }
+            }
+        }
+    }
     if let Some(v) = kind.value() {
-        match bound.iter().find(|(n, _)| *n == v) {
-            Some((_, Target::Fn(f))) => {
+        match target(v) {
+            Some(Target::Fn(f)) => {
                 *kind = Callee::Bound;
                 *callee = f.clone();
             }
-            Some((_, Target::Lambda(key, ..))) => {
+            Some(to @ Target::Lambda(key, ..)) => {
                 *kind = Callee::Bound;
                 *callee = key.clone();
-                let names = caps.iter().find(|(n, _)| *n == v).map(|(_, ns)| ns);
-                let lead = names.into_iter().flatten();
-                let lead = lead.map(|c| (Arg::Val(Val::Name(*c)), Capability::Read));
-                args.splice(0..0, lead.collect::<Vec<_>>());
+                *targets = vec![to.clone()];
+                args.splice(0..0, held(v).map(read));
             }
-            Some((_, Target::Value(source))) => *callee = source.clone(),
+            Some(Target::Value(source)) => *callee = source.clone(),
             _ => {}
         }
-    }
-    for t in targets.iter_mut() {
-        let Target::Param(p, _) = t else { continue };
-        let p = *p;
-        let Some((_, to)) = bound.iter().find(|(n, _)| *n == p) else {
-            continue;
-        };
-        *t = to.clone();
-        // A stored value forwards itself, the parameter that
-        // stays under its name.
-        if matches!(to, Target::Value(_)) {
-            args.push((Arg::Val(Val::Name(p)), Capability::Read));
-        }
-        let forwarded = caps.iter().find(|(n, _)| *n == p).map(|(_, ns)| ns);
-        let forwarded = forwarded.into_iter().flatten();
-        args.extend(forwarded.map(|c| (Arg::Val(Val::Name(*c)), Capability::Read)));
     }
 }
 
