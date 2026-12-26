@@ -716,3 +716,68 @@ fn a_loop_of_element_stores_reads_each_column_header_once() {
     let run = vyrn().arg("run").arg(&file).output().unwrap();
     assert_eq!(norm(&run.stdout), "63\n");
 }
+
+/// `x.length` is the member of `x`'s `impl Length`, whatever function of that
+/// name the program declares: one that would answer another number, and one
+/// that takes other arguments.
+#[test]
+fn a_function_named_length_is_not_the_member() {
+    let dir = scratch("length-member");
+    let file = dir.join("s.vyrn");
+    let source = r##"import { print } from "std/io"
+
+type Table = { columns: Array<String>, cells: Array<Int64> }
+type Reader<T> = { of: T, at: Int64 }
+
+impl Length for Table {
+    fn length(self) -> Int64 {
+        return self.cells.length / self.columns.length
+    }
+}
+
+type Pair<T> = { a: T, b: T }
+
+impl<T> Length for Pair<T> {
+    fn length(self) -> Int64 {
+        return 2
+    }
+}
+
+fn length(b: Array<Int64>, r: modify Reader<Table>) -> Int64 {
+    r.at = r.at + 100
+    return b.length
+}
+
+fn read(t: consume Table) -> Int64 {
+    let mut r = Reader { of: t, at: 0 }
+    r.at = r.at + r.of.length
+    return r.at
+}
+
+fn main() -> Int64 {
+    let mut r = Reader { of: Table { columns: ["a"], cells: [1, 2] }, at: 0 }
+    print("\{length([1, 2, 3], r)} \{r.at} \{r.of.length}")
+    print("\{read(Table { columns: ["a", "b"], cells: [1, 2, 3, 4, 5, 6] })} \{Pair { a: "x", b: "y" }.length}")
+    return 0
+}
+"##;
+    let answers = source
+        .replace(
+            "fn length(b",
+            "fn length(t: Table) -> Int64 {\n    return 99\n}\n\nfn other(b",
+        )
+        .replace("length([1", "other([1");
+    for source in [source, &answers] {
+        std::fs::write(&file, source).unwrap();
+        let out = vyrn().arg("run").arg(&file).output().expect("vyrn run");
+        assert_eq!(
+            (
+                out.status.code(),
+                String::from_utf8_lossy(&out.stdout).as_ref()
+            ),
+            (Some(0), "3 100 2\n3 2\n"),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
