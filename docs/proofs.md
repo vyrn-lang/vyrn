@@ -16,7 +16,7 @@ An item is checked only with the pull request that did it and the file or comman
 
 - [x] Crate `vyrn-logic`: `Env::add`, inductive families, `Quot`, `Nat` literals, a reader of Lean's export format. #433 (`compiler/vyrn-logic/src/`).
 - [x] Lean's `Init`, exported by `leanexport`, is accepted whole. #433 (`compiler/vyrn-logic/tests/export.rs`, `init_rechecks`, ignored suite).
-- [ ] A refusal corpus with one ill-typed term per `KernelError` row. Open: 9 of the 16 variants are named in no test (`AlreadyDeclared`, `BadProj`, `DuplicateLevel`, `LevelCount`, `NotAFunction`, `NotAType`, `NotClosed`; checked with `git grep` over `compiler/vyrn-logic/tests`).
+- [x] A refusal corpus with an ill-typed term or declaration for each of the 18 `KernelError` variants (`compiler/vyrn-logic/tests/kernel.rs`).
 
 ## Stage 2: the model
 
