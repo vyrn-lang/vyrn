@@ -5590,7 +5590,7 @@ impl<'a> Walk<'a> {
             }
             St::Drop(n, ..) => {
                 self.keeps(&st, *n);
-                st.kill(*n);
+                st.eliminate(*n);
                 st
             }
             St::Row { name, .. } => {
