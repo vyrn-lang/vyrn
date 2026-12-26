@@ -1,6 +1,6 @@
 /// Renders Markdown: a page of the documentation, or a package's README. It reads ATX headings,
-/// paragraphs, `-` and `1.` lists, fenced code, code spans, links, images and
-/// `**` bold; any other line is paragraph text. All text is escaped first, so
+/// paragraphs, `-` and `1.` lists, tables of `|` rows, fenced code, code spans, links,
+/// images and `**` bold; any other line is paragraph text. All text is escaped first, so
 /// no markup in the source survives. Headings drop one level below the page's
 /// own `h1`.
 import { ghBlob, ghRaw } from "./github"
@@ -22,7 +22,8 @@ export fn markdownHtml(md: String, address: fn(String, Bool) -> String) -> Strin
         }
         let list = listKind(flat)
         let level = headingLevel(flat)
-        if fence || flat.byteLength == 0 || level > 0 || (list.byteLength > 0 && list != kind) {
+        let row = flat.startsWith("|")
+        if fence || flat.byteLength == 0 || level > 0 || row != (kind == "table") || (list.byteLength > 0 && list != kind) {
             out = out + blockHtml(kind, rows, address)
             rows = []
             kind = if fence && kind != "code" { "code" } else { "" }
@@ -33,6 +34,9 @@ export fn markdownHtml(md: String, address: fn(String, Bool) -> String) -> Strin
         } else if list.byteLength > 0 {
             kind = list
             rows.push(flat.substring(markerEnd(flat), flat.byteLength))
+        } else if row {
+            kind = "table"
+            rows.push(flat.copy())
         } else if (kind == "ul" || kind == "ol") && flat.byteLength > 0 {
             rows[rows.length - 1] = rows[rows.length - 1] + " " + flat
         } else if !fence && flat.byteLength > 0 {
@@ -81,11 +85,33 @@ fn blockHtml(kind: String, rows: Array<String>, address: fn(String, Bool) -> Str
     if kind == "p" {
         return "<p>" + inlineHtml(String.join(rows, " "), address) + "</p>"
     }
+    if kind == "table" {
+        return tableHtml(rows, address)
+    }
     let mut out = "<" + kind + ">"
     for row in rows {
         out = out + "<li>" + inlineHtml(row, address) + "</li>"
     }
     return out + "</" + kind + ">"
+}
+
+/// A table whose first row is its heading and whose second is the line of dashes. A cell
+/// cannot contain a `|`. It scrolls on its own, so a narrow screen keeps the page's width.
+fn tableHtml(rows: Array<String>, address: fn(String, Bool) -> String) -> String {
+    let mut out = "<div class=\"scroller\" role=\"region\" tabindex=\"0\" aria-label=\"Table\"><table><thead>" + rowHtml("th", rows[0], address) + "</thead><tbody>"
+    for i in 2..rows.length {
+        out = out + rowHtml("td", rows[i], address)
+    }
+    return out + "</tbody></table></div>"
+}
+
+fn rowHtml(tag: String, row: String, address: fn(String, Bool) -> String) -> String {
+    let cells = row.split("|")
+    let mut out = "<tr>"
+    for i in 1..cells.length - 1 {
+        out = out + "<" + tag + ">" + inlineHtml(cells[i].trim(), address) + "</" + tag + ">"
+    }
+    return out + "</tr>"
 }
 
 /// A run of a line of text: a code span's content, or the text between two.
@@ -225,6 +251,11 @@ fn readmeUrl(dir: String, target: String, raw: Bool) -> String {
 test "a README's blocks render in source order" {
     let md = "# shelf\n\nA **book** list.\nSecond line.\n\n- one\n  wrapped\n- `two`\n\n1. first\n\n```vyrn\nfn main() {}\n```\n"
     assertEq(readmeHtml(md, "x"), "<h2>shelf</h2><p>A <strong>book</strong> list. Second line.</p><ul><li>one wrapped</li><li><code>two</code></li></ul><ol><li>first</li></ol><pre class=\"code\">fn main() {}</pre>")
+}
+
+test "a table has a heading row, its other rows, and ends at the next text" {
+    let html = readmeHtml("| A | B |\n|---|---|\n| `x` | 2 |\nafter", "o/r")
+    assertEq(html, "<div class=\"scroller\" role=\"region\" tabindex=\"0\" aria-label=\"Table\"><table><thead><tr><th>A</th><th>B</th></tr></thead><tbody><tr><td><code>x</code></td><td>2</td></tr></tbody></table></div><p>after</p>")
 }
 
 test "a span and bold text hold what stands between their marks" {
