@@ -2,7 +2,7 @@
 title: "Checkbox group"
 description: "A question with a few answers, of which the reader picks any number."
 group: "Forms"
-order: 10
+order: 12
 ---
 
 ## Example {#example}

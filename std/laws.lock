@@ -63,6 +63,7 @@ components	looseChoices
 components	headedGroups
 components	chosenLabels
 components	choiceInput
+components	dayList
 components	optionRows
 components	given
 components	currentPage

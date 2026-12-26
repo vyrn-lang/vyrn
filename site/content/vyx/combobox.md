@@ -2,7 +2,7 @@
 title: "Combobox"
 description: "A text field that offers texts to pick from while the reader types, and takes any other text too."
 group: "Forms"
-order: 6
+order: 8
 ---
 
 ## Example {#example}

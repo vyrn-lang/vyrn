@@ -2,7 +2,7 @@
 title: "Colour input"
 description: "A field for a colour, which opens the colour picker of the browser."
 group: "Forms"
-order: 13
+order: 15
 ---
 
 ## Example {#example}

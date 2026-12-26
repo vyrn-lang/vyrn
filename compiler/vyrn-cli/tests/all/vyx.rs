@@ -663,6 +663,25 @@ fn type_error_in_template_expression_remaps_to_the_vyx() {
 }
 
 #[test]
+fn an_at_rule_of_declarations_is_copied_as_written() {
+    const FACE: &str = "@font-face { font-family: x; src: y }";
+    let dir = scratch("fontface");
+    write(
+        &dir.join("comp/Widget.vyx"),
+        &format!(
+            "<template>\n<p class=\"a\">x</p>\n</template>\n<style>\n{FACE}\n@media print {{ .a {{ b: c }} @page {{ margin: 0 }} }}\n</style>\n"
+        ),
+    );
+    write(
+        &dir.join("app.vyrn"),
+        "import { vyxCss } from components(\"./comp\")\nimport { components } from \"std/vyx\"\nimport { print } from \"std/io\"\nfn main() -> Int64 {\nfor css in vyxCss() { print(css) }\nreturn 0\n}\n",
+    );
+    let (ok, out) = run_app(&dir);
+    assert!(ok && out.contains(FACE), "{out}");
+    assert!(out.contains("@page { margin: 0 }"), "{out}");
+}
+
+#[test]
 fn a_directive_on_a_template_element_is_refused() {
     let dir = scratch("tmplfor");
     write(

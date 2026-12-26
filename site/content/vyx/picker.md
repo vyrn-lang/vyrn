@@ -2,7 +2,7 @@
 title: "Picker"
 description: "A field with a search, for one or several of a long list of choices, in groups or not."
 group: "Forms"
-order: 7
+order: 9
 ---
 
 ## Example {#example}

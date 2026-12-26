@@ -1,0 +1,28 @@
+<script>
+import { DateText, dayList, given } from "std/components"
+
+props {
+    /// The accessible name of the calendar.
+    label: String,
+    /// The id of the date field it fills, or of the first day of a range.
+    start: String,
+    /// The id of the date field that takes the last day of a range, or "" for one date.
+    end: String = "",
+    /// The days that cannot be picked, and that no range may hold.
+    taken: Array<DateText> = [],
+    /// What the browser says of a typed date that is taken.
+    refused: String = "This day is taken.",
+    /// The accessible name of the button to the month before.
+    previous: String = "Previous month",
+    /// The accessible name of the button to the month after.
+    next: String = "Next month",
+}
+</script>
+<template>
+<div class="dates" role="group" :aria-label="label" :data-dates="start" :data-until="given(end)" :data-taken="dayList(taken)" :data-refused="refused" :data-previous="previous" :data-next="next"></div>
+</template>
+<style>
+@media (scripting: none) {
+    .dates { display: none; }
+}
+</style>
