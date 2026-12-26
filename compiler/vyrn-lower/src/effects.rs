@@ -241,14 +241,21 @@ impl Judged<'_> {
         param
     }
 
-    /// Whether call `c`, resolved to callee `k`, waits or not by a function
-    /// value the caller gives: it runs through one, or passes one into a body
-    /// that opens ([`StateUse::opens`]).
+    /// Whether call `c`, resolved to callee `k`, waits or not by a value: it
+    /// runs through a function value, passes one into a body that opens
+    /// ([`StateUse::opens`]), or runs a body that awaits such a call or is a
+    /// member of an `any P`.
     fn waits_by_value(&self, c: &Call, k: usize) -> bool {
+        let (Callee::Bodies(idx) | Callee::Dispatched(idx)) = &self.callees[k] else {
+            return c.through.is_some();
+        };
         c.through.is_some()
-            || c.passes
-                && matches!(&self.callees[k], Callee::Bodies(idx) | Callee::Dispatched(idx)
-                    if idx.iter().any(|j| self.solved[*j].2))
+            || idx.iter().any(|j| {
+                let f = self.frames[*j];
+                c.passes && self.solved[*j].2
+                    || vyrn_frontend::any::is_member(&f.name)
+                    || f.calls.iter().any(|c| c.mark == Mark::Await)
+            })
     }
 
     /// Each call of frame `i`, run where `at` says, that breaks a waiting

@@ -5605,19 +5605,47 @@ impl<'p> Fn_<'_, 'p> {
         line: usize,
     ) -> Result<(), String> {
         let src = self.scratch(b, ValType::I32, 0);
+        let any = vyrn_frontend::any::case(from, to, &self.cx.types).is_some();
+        match self.cx.repr(from, line)? {
+            // Only an `any P` holds a value that is no record: it is read in a slot.
+            Repr::Scalar(v) => {
+                let value = self.scratch(b, v, 0);
+                b.ins(&Instruction::LocalSet(value));
+                let l = self.cx.layout(from, line)?;
+                let at = b.alloc(l.size, l.align);
+                b.ins(&Instruction::LocalGet(b.base()));
+                b.ins(&Instruction::LocalGet(value));
+                b.ins(&self.cx.store(from, at));
+                b.slot(at);
+            }
+            Repr::Agg(_) | Repr::Unit => {}
+        }
         b.ins(&Instruction::LocalSet(src));
         let (tag, off, dl) = self.zeroed_sum(b, from, to, layout::Rung::Case, line)?;
-        let sl = self.cx.layout(from, line)?;
-        let all = self.cx.fields(from).unwrap_or_default();
+        // The case of an `any P` holds the value whole, at its start.
+        let value = Field {
+            name: vyrn_frontend::any::VALUE.into(),
+            ty: from.clone(),
+        };
+        let (offsets, all) = match any {
+            true => (vec![0], Arc::from([value.clone()])),
+            false => {
+                let offsets = self.cx.layout(from, line)?.fields.to_vec();
+                (offsets, self.cx.fields(from).unwrap_or_default())
+            }
+        };
         b.ins(&Instruction::LocalGet(b.base()));
         b.ins(&Instruction::I64Const(tag as i64));
         b.ins(&Instruction::I64Store(at(off + dl.fields[0])));
-        let stored = ftypes::case_fields(from, &self.cx.types);
+        let stored = match any {
+            true => vec![value],
+            false => ftypes::case_fields(from, &self.cx.types),
+        };
         let payload: Vec<Type> = stored.iter().map(|f| f.ty.clone()).collect();
         for (i, f) in stored.iter().enumerate() {
             let j = all.iter().position(|g| g.name == f.name);
             let held =
-                sl.fields[j.ok_or_else(|| crate::plan_disagrees(from, to, layout::Rung::Case))?];
+                offsets[j.ok_or_else(|| crate::plan_disagrees(from, to, layout::Rung::Case))?];
             let word = off + dl.fields[self.cx.payload_slot(&payload, i)];
             let addr = |b: &mut Frame| {
                 b.ins(&Instruction::LocalGet(src));
@@ -5661,7 +5689,8 @@ impl<'p> Fn_<'_, 'p> {
         rung: layout::Rung,
         line: usize,
     ) -> Result<(usize, u32, std::sync::Arc<Layout>), String> {
-        let tag = match (rung, ftypes::decl_name(from)) {
+        let any = vyrn_frontend::any::case(from, to, &self.cx.types);
+        let tag = match (rung, any.as_deref().or(ftypes::decl_name(from))) {
             (layout::Rung::Case, Some(n)) => (self.cx.sum_vs(to))
                 .and_then(|vs| vs.iter().position(|v| v.name == n))
                 .ok_or_else(|| crate::plan_disagrees(from, to, rung))?,

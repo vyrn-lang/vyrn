@@ -1,0 +1,154 @@
+// A function may take its `modify` parameter, whole or in part, and store a
+// value back before it ends. Nothing is copied, and each value is released
+// once.
+import { print } from "std/io"
+
+type Bag = { s: String, t: String }
+type Leaf = { s: String }
+type Node = { a: Leaf, xs: Array<String> }
+type Circle = { r: Int64, tag: String }
+type Boxes = { items: Array<Int64> }
+type Round = { value: Circle }
+type Piled = { value: Boxes }
+type Shape = Round | Piled
+
+fn dress(s: String) -> String { return "<\{s}>" }
+fn whole(b: modify Bag) {
+    let mut o = consume b
+    o.s = o.s + dress("w")
+    b = o
+}
+fn part(b: modify Bag) -> Int64 {
+    let mut o = consume b.s
+    o = o + dress("p")
+    let n = o.byteLength
+    b.s = o
+    return n
+}
+fn maybe(b: modify Bag, c: Bool) {
+    if c {
+        let o = consume b
+        b = Bag { s: o.s + dress("m"), t: o.t.copy() }
+    } else {
+        b = Bag { s: dress("e"), t: dress("e") }
+    }
+    b.t = b.t + dress("t")
+}
+fn some(b: modify Bag, c: Bool) {
+    if c { print("gone \{(consume b).s}") }
+    b = Bag { s: dress("s"), t: dress("s") }
+}
+fn turns(b: modify Bag, n: Int64) {
+    for i in 0..n {
+        let o = consume b.s
+        b.s = o + dress("\{i}")
+    }
+}
+fn text(s: modify String) {
+    let o = consume s
+    s = o + dress("x")
+    s = s + dress("y")
+    s = ""
+    s = dress("z") + s
+}
+fn swapped(b: modify Bag) {
+    let s = consume b.s
+    b.s = consume b.t
+    b.t = s
+}
+fn deep(n: modify Node) {
+    let s = consume n.a.s
+    n.a = Leaf { s: s + dress("1") }
+    let mut xs = consume n.xs
+    xs.push(dress("2"))
+    n.xs = xs
+    n.a.s = n.a.s + dress("3")
+}
+fn arm(n: modify Node, k: Int64) {
+    let xs = consume n.xs
+    match k {
+        0 => { n.xs = xs },
+        1 => { n.xs = [dress("one")] },
+        _ => { let mut ys = xs
+            ys.push(dress("many"))
+            n.xs = ys }
+    }
+}
+fn early(n: modify Node, k: Int64) -> Int64 {
+    let xs = consume n.xs
+    if k == 0 {
+        n.xs = []
+        return 0
+    }
+    for x in consume xs { print(x) }
+    n.xs = [dress("late")]
+    return 1
+}
+fn over(n: modify Option<String>) {
+    let o = consume n
+    n = match o { Some(s) => Some(s + dress("o")), None => Some(dress("n")) }
+}
+fn twice(n: modify Node, m: modify Node) {
+    let a = consume n.a
+    n.a = consume m.a
+    m.a = a
+}
+fn grow(c: modify Circle, by: Int64) {
+    c.r = c.r + by
+    c.tag = c.tag + dress("+")
+}
+fn growShape(s: modify Shape, by: Int64) {
+    match consume s {
+        Round(c) => {
+            let mut o = c
+            grow(o, by)
+            s = Round { value: o }
+        },
+        Piled(b) => {
+            let mut o = b
+            o.items.push(by)
+            s = Piled { value: o }
+        }
+    }
+}
+fn main() -> Int64 {
+    let mut b = Bag { s: dress("a"), t: dress("b") }
+    whole(b)
+    print("\{part(b)} \{b.s} \{b.t}")
+    maybe(b, true)
+    print("\{b.s} \{b.t}")
+    maybe(b, false)
+    print("\{b.s} \{b.t}")
+    some(b, true)
+    some(b, false)
+    turns(b, 3)
+    swapped(b)
+    print("\{b.s} \{b.t}")
+    text(b.s)
+    print("\{b.s} \{b.t}")
+    let mut all = [Bag { s: dress("1"), t: dress("2") }]
+    whole(all[0])
+    text(all[0].t)
+    print("\{all[0].s} \{all[0].t}")
+    let mut n = Node { a: Leaf { s: dress("s") }, xs: [dress("x")] }
+    deep(n)
+    arm(n, 0)
+    arm(n, 1)
+    arm(n, 2)
+    print("\{n.a.s} \{n.xs.length} \{n.xs[0]}")
+    print("\{early(n, 1)}")
+    print("\{early(n, 0)} \{n.xs.length}")
+    let mut o: Option<String> = None
+    over(o)
+    over(o)
+    print(o ?? "none")
+    let mut m = Node { a: Leaf { s: dress("m") }, xs: [] }
+    twice(n, m)
+    print("\{n.a.s} \{m.a.s}")
+    let mut shapes: Array<Shape> = [Round { value: Circle { r: 1, tag: dress("c") } }, Piled { value: Boxes { items: [1] } }]
+    for i in 0..shapes.length { growShape(shapes[i], 2) }
+    for s in shapes {
+        print(match s { Round(c) => "\{c.r} \{c.tag}", Piled(b) => "\{b.items.length}" })
+    }
+    return 0
+}

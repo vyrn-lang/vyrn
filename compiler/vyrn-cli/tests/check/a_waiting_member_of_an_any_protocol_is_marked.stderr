@@ -1,0 +1,4 @@
+a_waiting_member_of_an_any_protocol_is_marked.vyrn:20:0: `any Handler.handle` waits, and its call has no `await` or `fork`
+  fix: write `await` to wait for it here, or `fork` to run it in a task of its own
+a_waiting_member_of_an_any_protocol_is_marked.vyrn:28:0: `unmarked` waits, and its call has no `await` or `fork`
+  fix: write `await` to wait for it here, or `fork` to run it in a task of its own
