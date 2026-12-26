@@ -183,7 +183,12 @@ impl Native {
 
     /// Returns the objects of `module`, the program's wasm: its own code and
     /// the WASI host written for it.
-    pub fn program(&self, module: &[u8]) -> Result<Objects, ()> {
+    /// `foreign` are the C functions it calls.
+    pub fn program(
+        &self,
+        module: &[u8],
+        foreign: &[vyrn_codegen::cglue::Row],
+    ) -> Result<Objects, ()> {
         let pch = self.pch()?;
         // Headers that cannot be listed get a key no other build has.
         let deps = self.dir.join("pre.h.d");
@@ -196,7 +201,7 @@ impl Native {
         if let Some(hit) = self.listed(&list) {
             return Ok(hit);
         }
-        let (texts, host, uses) = self.translated(module)?;
+        let (texts, host, uses) = self.translated(module, foreign)?;
         let pch = show_path(&pch);
         let built = vyrn_frontend::par::in_parallel(
             &texts,
@@ -246,14 +251,18 @@ impl Native {
 
     /// Runs wasm2c on `module` and returns the program's C, one text per
     /// object, the host's C, and what the module's link needs.
-    fn translated(&self, module: &[u8]) -> Result<(Vec<String>, String, Uses), ()> {
+    fn translated(
+        &self,
+        module: &[u8],
+        foreign: &[vyrn_codegen::cglue::Row],
+    ) -> Result<(Vec<String>, String, Uses), ()> {
         let tmp = std::env::temp_dir().join(format!("vyrn-w2c-{}", tmp_suffix()));
         std::fs::create_dir_all(&tmp)
             .map_err(|e| eprintln!("error: cannot create {}: {e}", tmp.display()))?;
         let c = self.wasm2c(module, &tmp);
         let _ = std::fs::remove_dir_all(&tmp);
         let c = c?;
-        let host = vyrn_codegen::toolchain::wasi_host_c(&c.header);
+        let host = vyrn_codegen::toolchain::wasi_host_c(&c.header, foreign);
         let uses = Uses {
             sends: vyrn_codegen::toolchain::sends_requests(&c.header),
             kernels: vyrn_codegen::toolchain::runs_kernels(&c.header),

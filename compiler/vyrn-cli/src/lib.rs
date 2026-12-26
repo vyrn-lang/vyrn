@@ -2,6 +2,7 @@
 //! second crate (`vyrn-frontend`'s tests, as a dev-dependency) run compiled
 //! programs through one host.
 
+pub mod clib;
 pub mod fetch;
 pub mod gpu;
 mod sampler;

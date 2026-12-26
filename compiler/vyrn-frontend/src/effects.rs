@@ -36,6 +36,8 @@ pub enum Effect {
     /// A host function imported by name is called. No atom: the
     /// caller resolves an `extern fn` declaration to it.
     Extern,
+    /// A C function is called. No atom, as [`Effect::Extern`].
+    Foreign,
     /// A stream is handed to the serving host.
     Serve,
     /// A module-state binding is read or written. No atom: the core
@@ -57,7 +59,7 @@ pub enum Effect {
 }
 
 impl Effect {
-    pub const ALL: [Effect; 19] = [
+    pub const ALL: [Effect; 20] = [
         Effect::Alloc,
         Effect::ReadInput,
         Effect::WriteOutput,
@@ -70,6 +72,7 @@ impl Effect {
         Effect::Clock,
         Effect::Random,
         Effect::Extern,
+        Effect::Foreign,
         Effect::Serve,
         Effect::ModuleState,
         Effect::Trap,
@@ -94,6 +97,7 @@ impl Effect {
             Effect::Clock => "clock",
             Effect::Random => "random",
             Effect::Extern => "extern",
+            Effect::Foreign => "foreign",
             Effect::Serve => "serve",
             Effect::ModuleState => "module-state",
             Effect::Trap => "trap",
@@ -119,6 +123,7 @@ impl Effect {
             Effect::Clock => "reads the clock",
             Effect::Random => "reads entropy",
             Effect::Extern => "calls a host function",
+            Effect::Foreign => "calls a C function",
             Effect::Serve => "listens for connections",
             Effect::ModuleState => "uses module state",
             Effect::Trap => "may trap",
@@ -257,7 +262,10 @@ pub fn atoms() -> impl Iterator<Item = (&'static str, Effect)> {
 /// function with a body.
 pub fn declared(f: &crate::ast::Function) -> Option<Effects> {
     if f.is_extern {
-        return Some(Effect::Extern.set());
+        return Some(match f.foreign {
+            Some(_) => Effect::Foreign.set(),
+            None => Effect::Extern.set(),
+        });
     }
     f.is_intrinsic.then(|| clause(&f.effects))
 }
@@ -303,6 +311,7 @@ impl Effect {
             | Effect::Clock
             | Effect::Random
             | Effect::Extern
+            | Effect::Foreign
             | Effect::Serve
             | Effect::ModuleState
             | Effect::Waits
@@ -340,6 +349,9 @@ fn refusal(e: Option<Effect>, name: &str) -> String {
         Some(Effect::Waits) => "waits".to_string(),
         Some(Effect::Net) => "makes an outbound request".to_string(),
         Some(Effect::Serve) => "listens for connections".to_string(),
+        Some(Effect::Foreign) => {
+            format!("calls the C function `{}`", crate::foreign::spoken(name))
+        }
         Some(Effect::Extern) => format!("calls the extern `{name}`"),
         // Name the word the source wrote: `@info` is the sugar's internal spelling of
         // `log.info(..)`, and no source can lex it.

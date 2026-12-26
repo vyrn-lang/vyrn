@@ -132,6 +132,8 @@ struct desc {
 static struct desc* g_desc;
 static uint32_t g_ndesc;
 static w2c_prog g_inst;
+/* The module's C libraries, `vyrn_c`: a call per function it imports. */
+/*@VYRN_FOREIGN_CALLS@*/
 static int g_argc;
 static char** g_argv;
 static uint64_t g_started;

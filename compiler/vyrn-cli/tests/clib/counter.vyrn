@@ -1,0 +1,42 @@
+/// A counter of the C library `shapes`, behind a type that frees it.
+
+extern "shapes" type counter
+extern "shapes" fn counter_open(start: Int64, out: modify Option<counter>) -> Int32
+extern "shapes" fn counter_add(c: counter, n: Int64)
+extern "shapes" fn counter_value(c: counter) -> Int64
+extern "shapes" fn counter_name(c: counter) -> Option<String>
+extern "shapes" fn counter_free(c: counter)
+
+export type Counter = { at: counter }
+
+impl Owned for Counter {
+    fn release(consume self) {
+        print("free \{counter_value(self.at)}")
+        counter_free(self.at)
+    }
+}
+
+export fn counterFrom(start: Int64) -> Option<Counter> {
+    let mut at: Option<counter> = None
+    if counter_open(start, at) != 0 {
+        return None
+    }
+    return match at {
+        Some(p) => Some(Counter { at: p }),
+        None => None,
+    }
+}
+
+export fn advance(c: modify Counter, n: Int64) {
+    counter_add(c.at, n)
+}
+
+export fn valueOf(c: Counter) -> Int64 {
+    return counter_value(c.at)
+}
+
+export fn nameOf(c: Counter) -> String {
+    return counter_name(c.at) ?? "unnamed"
+}
+
+import { print } from "std/io"

@@ -289,7 +289,7 @@ fn the_stack_row_survives_a_wider_exception_frame() {
     assert!(translated.status.success(), "{}", norm(&translated.stderr));
     let header = std::fs::read_to_string(c.with_extension("h")).expect("wasm2c's header");
     let host = scratch.join("stack.host.c");
-    std::fs::write(&host, vyrn_codegen::toolchain::wasi_host_c(&header)).unwrap();
+    std::fs::write(&host, vyrn_codegen::toolchain::wasi_host_c(&header, &[])).unwrap();
     let wide = scratch.join("wide.exe");
     let link = std::process::Command::new(clang)
         .arg(&c)

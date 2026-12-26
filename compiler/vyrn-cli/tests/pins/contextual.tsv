@@ -8,10 +8,10 @@ bench	0	2	1	0	3
 panic	0	0	1	0	1
 from	0	0	0	0	0
 as	0	2	0	0	2
-extern	0	1	0	0	1
+extern	0	2	0	0	2
 lazy	0	1	0	0	1
 logging	0	1	0	0	1
 contract	0	1	0	0	1
 to	0	1	0	0	1
 await	0	1	0	0	1
-all	0	16	9	0	25
+all	0	17	9	0	26

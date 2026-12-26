@@ -38,6 +38,8 @@ pub enum Capability {
     Env,
     /// A host function imported by name: a call to an `extern fn` import.
     Extern,
+    /// A C library: a call to an `extern "library" fn`.
+    Foreign,
     /// An outbound request: `std/fetch`'s host wait.
     Net,
     /// Connections from outside: `std/serve`'s host waits.
@@ -46,7 +48,7 @@ pub enum Capability {
 
 /// The vocabulary, for a diagnostic that names it back; it must match
 /// [`Capability::parse`].
-pub const CAPABILITIES: &str = "fs, stdin, args, env, extern, net, serve";
+pub const CAPABILITIES: &str = "fs, stdin, args, env, extern, foreign, net, serve";
 
 impl Capability {
     /// The manifest-facing spelling.
@@ -57,6 +59,7 @@ impl Capability {
             Capability::Args => "args",
             Capability::Env => "env",
             Capability::Extern => "extern",
+            Capability::Foreign => "foreign",
             Capability::Net => "net",
             Capability::Serve => "serve",
         }
@@ -71,6 +74,7 @@ impl Capability {
             "args" => Capability::Args,
             "env" => Capability::Env,
             "extern" => Capability::Extern,
+            "foreign" => Capability::Foreign,
             "net" => Capability::Net,
             "serve" => Capability::Serve,
             _ => return None,
@@ -86,6 +90,7 @@ impl Capability {
             Capability::Args => "it reads the command line",
             Capability::Env => "it reads the environment",
             Capability::Extern => "it imports a host function",
+            Capability::Foreign => "it calls a C library",
             Capability::Net => "it makes outbound requests",
             Capability::Serve => "it listens for connections",
         }
@@ -100,6 +105,7 @@ impl Capability {
             Capability::Args => "no command line",
             Capability::Env => "no environment",
             Capability::Extern => "no host to import from",
+            Capability::Foreign => "no C libraries",
             Capability::Net => "no network",
             Capability::Serve => "no port to listen on",
         }
@@ -118,6 +124,7 @@ impl Capability {
             Effect::Args => Capability::Args,
             Effect::Env => Capability::Env,
             Effect::Extern => Capability::Extern,
+            Effect::Foreign => Capability::Foreign,
             Effect::Net => Capability::Net,
             Effect::Serve => Capability::Serve,
             Effect::Alloc
@@ -144,7 +151,8 @@ impl Capability {
 pub fn capabilities(target: Target) -> &'static [Capability] {
     use Capability::*;
     match target {
-        Target::Native | Target::Wasi => &[Fs, Stdin, Args, Env, Net, Serve],
+        Target::Native => &[Fs, Stdin, Args, Env, Foreign, Net, Serve],
+        Target::Wasi => &[Fs, Stdin, Args, Env, Net, Serve],
         Target::Browser => &[Extern, Net],
         #[cfg(test)]
         Target::Offline => &[Fs, Stdin, Args, Env],
@@ -176,7 +184,7 @@ pub fn declared_carriers(program: &Program) -> std::collections::HashMap<String,
     (program.functions.iter().chain(program.intrinsics()))
         .filter_map(|f| {
             let cap = match f.is_extern {
-                true => Some(Capability::Extern),
+                true => crate::effects::declared(f).and_then(|e| e.iter().find_map(Capability::of)),
                 false => (f.effects.iter())
                     .filter_map(|w| crate::effects::Effect::of_word(w))
                     .find_map(Capability::of),
@@ -220,7 +228,7 @@ pub fn carried(
         if let Some(cap) = call_carrier(name, declared) {
             out.push(Carried {
                 cap,
-                carrier: name.clone(),
+                carrier: crate::foreign::spoken(name).into(),
                 line: *line,
                 col,
                 judged: true,

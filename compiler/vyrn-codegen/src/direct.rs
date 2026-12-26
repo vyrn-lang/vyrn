@@ -205,7 +205,7 @@ struct Ext {
 fn extern_abi_sig(f: &Function) -> (Vec<ValType>, Vec<ValType>) {
     let mut params = Vec::new();
     for p in &f.params {
-        if p.ty.is_bytes() {
+        if p.ty.is_bytes() || f.foreign.is_some() && p.ty.array_of().is_some() {
             params.push(ValType::I32);
             params.push(ValType::I64);
         } else {
@@ -310,7 +310,14 @@ fn compile_inner(program: &Program, world: Arc<vyrn_lower::World>) -> Result<Vec
     let mut externs: HashMap<String, Ext> = HashMap::new();
     for f in program.functions.iter().filter(|f| f.is_extern) {
         let (params, results) = extern_abi_sig(f);
-        let index = m.import("vyrn", &f.name, &params, &results);
+        let from = match f.foreign {
+            Some(_) => crate::cglue::IMPORTS,
+            None => "vyrn",
+        };
+        let index = m.import(from, &f.name, &params, &results);
+        if let Some(c) = &f.foreign {
+            m.describe(index, crate::cglue::SECTION, crate::cglue::row(f, c));
+        }
         externs.insert(
             f.name.to_string(),
             Ext {
@@ -1194,7 +1201,9 @@ fn abi_section(
         }
     }
     let exports: Vec<&&Function> = user.iter().filter(|f| f.is_export_extern).collect();
-    let imports: Vec<&Function> = (program.functions.iter()).filter(|f| f.is_extern).collect();
+    let imports: Vec<&Function> = (program.functions.iter())
+        .filter(|f| f.is_host_import())
+        .collect();
     if exports.is_empty() && imports.is_empty() {
         return;
     }
@@ -2947,6 +2956,7 @@ fn f_shell(line: usize) -> Function {
         line,
         col: 0,
         is_extern: false,
+        foreign: None,
         is_export_extern: false,
         is_gen: false,
         is_mut: false,
@@ -6464,7 +6474,9 @@ impl<'p> Fn_<'_, 'p> {
         }
         for (i, p) in ext.params.iter().enumerate() {
             self.core_arg(m, b, name, args, i, Some(p), line)?;
-            if self.cx.resolved(p).is_bytes() {
+            // The checker lets no other array cross to the `vyrn` namespace.
+            let t = self.cx.resolved(p);
+            if t.is_bytes() || t.array_of().is_some() {
                 // (ptr, len): the host copies or decodes the bytes and needs the length. One scratch per
                 // argument, or a later string's length would overwrite an earlier one's.
                 let s = self.scratch(b, ValType::I32, 20 + i as u8);

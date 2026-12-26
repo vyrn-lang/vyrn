@@ -20,6 +20,7 @@ mod check;
 mod checker_census;
 mod cli;
 mod cli_census;
+mod clib;
 mod codecs;
 mod codequotes;
 mod columns;

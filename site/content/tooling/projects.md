@@ -13,6 +13,10 @@ order: 1
 
 `vyrn add` takes a `github:` or `https:` specifier and writes it to the manifest. The lock file records the content hash, and every later fetch is verified against it. `vyrn vendor` copies the sources into the repository, `--offline` refuses the network, and `vyrn update` is the only command that moves a pin. A dependency that vanishes upstream still builds.
 
+## C libraries {#c}
+
+The manifest's `c` key names each C library a program may call: its headers, your own C files and what to link. A module then declares a function as `extern "sqlite3" fn`, and clang checks the declaration against the header. Only the root project's key counts, so a dependency cannot start to call C on its own.
+
 ## Toolchain pinning {#toolchain}
 
 The manifest's `toolchain` key and the lock's `tool:` lines pin the compiler's own tools into `~/.vyrn/tools`. `vyrn update --locked` fetches exactly what the lock names. CI runs that, so a build on a new machine is the build you tested.

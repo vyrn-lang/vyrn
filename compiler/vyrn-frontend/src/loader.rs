@@ -662,6 +662,8 @@ pub struct LoadOptions {
     pub artifacts: Option<crate::artifacts::ArtifactMap>,
     /// The modules the manifest's `proved` key names ([`Program::proved`]).
     pub proved: crate::manifest::Proved,
+    /// The C libraries the manifest names.
+    pub libraries: Vec<String>,
     /// The projection expansions of this compile, stamped on the program the
     /// load links. A compile passes [`crate::project::Expansions::shared`].
     pub expansions: std::sync::Arc<crate::project::Expansions>,
@@ -931,15 +933,27 @@ pub(crate) fn spoken(importer: &str, key: &str, opts: &LoadOptions) -> String {
 }
 
 /// The modules the compiler keeps from a program, each with the modules that may
-/// import it: the raw-memory primitives, and the runtime, whose exports
-/// `std/task` and `std/par` build on.
-pub const FENCES: [(&str, &[&str]); 2] = [
-    (MEM_SPEC, &[RUNTIME_SPEC, PAR_SPEC]),
-    (RUNTIME_SPEC, &[TASK_SPEC, PAR_SPEC]),
+/// import it and what a program uses instead: the raw-memory primitives, the
+/// runtime, whose exports `std/task` and `std/par` build on, and what the
+/// compiler writes around a C declaration.
+pub const FENCES: [(&str, &[&str], &str); 3] = [
+    (MEM_SPEC, &[RUNTIME_SPEC, PAR_SPEC], SURFACE),
+    (RUNTIME_SPEC, &[TASK_SPEC, PAR_SPEC], SURFACE),
+    (
+        crate::foreign::SPEC,
+        &[],
+        "a C function whose signature says String, Array<UInt8> or a C type goes through it",
+    ),
 ];
+
+const SURFACE: &str = "the safe surface over `std/mem` is what `std/runtime` exports, and the \
+                       compiler links that into every program";
 
 /// The modules of a [`FENCES`] row, as a message names them.
 pub fn fence_audience(readers: &[&str]) -> String {
+    if readers.is_empty() {
+        return "no module".to_string();
+    }
     let named: Vec<String> = readers.iter().map(|r| format!("`{r}`")).collect();
     named.join(" and ")
 }
@@ -960,7 +974,11 @@ fn runtime_fence(
     let mut is = |key: &str, spec: &str| {
         resolve_spec(spec, importer, opts).is_ok_and(|k| same_file(key, &k, opts, real_paths))
     };
-    let (fenced, readers) = *FENCES.iter().find(|(spec, _)| is(imported, spec))?;
+    // `foreign::expand` writes the import of `std/c`, at no line.
+    if line == 0 && is(imported, crate::foreign::SPEC) {
+        return None;
+    }
+    let (fenced, readers, instead) = *FENCES.iter().find(|(spec, ..)| is(imported, spec))?;
     if readers.iter().any(|r| is(importer, r)) {
         return None;
     }
@@ -970,9 +988,7 @@ fn runtime_fence(
     };
     let d = refuse!("audience", line, 0, AudienceRuntime, shown, fenced);
     Some(d.with_note(format!(
-        "audience `{RUNTIME_SPEC}` is declared by the compiler, not by \
-         vyrn.json; the safe surface over `std/mem` is what `{RUNTIME_SPEC}` exports, \
-         and the compiler links that into every program"
+        "audience `{RUNTIME_SPEC}` is declared by the compiler, not by vyrn.json; {instead}"
     )))
 }
 
@@ -6316,7 +6332,7 @@ fn decls(p: &Program) -> impl Iterator<Item = Decl<'_>> {
             ..d(&t.name, DeclKind::Type, t.exported, &t.export_to, t.line)
         })
         .chain(p.functions.iter().map(|f| Decl {
-            is_extern: f.is_extern,
+            is_extern: f.is_host_import(),
             ..d(&f.name, DeclKind::Fn, f.exported, &f.export_to, f.line)
         }))
         .chain(p.protocols.iter().map(|pr| {
@@ -7853,7 +7869,7 @@ fn link(
     let mut two_sigs: HashSet<String> = HashSet::new();
     let extern_names: HashSet<&str> = (modules.iter())
         .flat_map(|m| &m.program.functions)
-        .filter(|f| f.is_extern && !f.exported)
+        .filter(|f| f.is_host_import() && !f.exported)
         .map(|f| f.name.as_str())
         .collect();
     for m in &modules {
@@ -7861,7 +7877,7 @@ fn link(
             if !f.exported && extern_names.contains(f.name.as_str()) {
                 let e = extern_totals.entry(f.name.to_string()).or_default();
                 e.0 += 1;
-                if f.is_extern {
+                if f.is_host_import() {
                     e.1 += 1;
                     let sig = (f.params.iter().map(|p| &p.ty).collect(), &f.ret);
                     if *extern_sigs
@@ -8023,6 +8039,17 @@ fn link(
                     let rule = rule!(UnknownEffect, name = sig.name, word);
                     errors.push(load_error(&m.key, root_key, sig.line, rule));
                 }
+            }
+        }
+        for f in &m.program.functions {
+            let Some(c) = &f.foreign else { continue };
+            let named = match c.library == crate::foreign::HOST {
+                true => !outside_std(),
+                false => opts.libraries.contains(&c.library),
+            };
+            if crate::guard!(ForeignLibrary, !named) {
+                let rule = rule!(ForeignLibrary, library = c.library);
+                errors.push(load_error(&m.key, root_key, f.line, rule));
             }
         }
         for f in (m.program.functions.iter()).filter(|f| f.is_intrinsic) {
@@ -8258,7 +8285,7 @@ fn link(
             .program
             .functions
             .iter()
-            .filter(|f| f.is_extern && !f.exported)
+            .filter(|f| f.is_host_import() && !f.exported)
             .map(|f| f.name.as_str())
             .collect();
         // A module shadows a surface builtin when it sees a
@@ -8540,8 +8567,9 @@ fn link(
     // second wasm import is waste. One per impl method name too, as in one
     // module: the checker refuses the second impl. The root's copy, or the
     // first imported, wins.
-    let once =
-        |f: &Function| (f.is_extern && !f.exported) || impl_methods.contains(f.name.as_str());
+    let once = |f: &Function| {
+        (f.is_host_import() && !f.exported) || impl_methods.contains(f.name.as_str())
+    };
     let mut seen: HashSet<String> = (program.functions.iter())
         .filter(|f| once(f))
         .map(|f| f.name.to_string())

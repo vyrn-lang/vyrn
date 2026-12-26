@@ -658,6 +658,7 @@ fn open(
     gen: Option<vyrn_genwasm::GenState>,
     crew: Option<Crew>,
 ) -> Result<(Store<Host>, wasmtime::Instance), String> {
+    let foreign = module.foreign(run)?;
     let policy = wasi::Policy {
         ambient: Some(std::env::current_dir().map_err(|e| format!("cwd: {e}"))?),
         capture_stdout: run.capture_stdout,
@@ -732,6 +733,7 @@ fn open(
             )?;
             link_workers(linker)?;
             link_gpu(linker)?;
+            link_foreign(linker, module, foreign.as_ref())?;
             // After `sweep`, a `vyrn` import is an `extern fn` the program reaches.
             // Only a browser page supplies that namespace. A terminal answers each
             // name with `trap::extern_unavailable`'s sentence on fd 2, then exit 1,
@@ -776,6 +778,57 @@ fn open(
     )?;
     store.data_mut().x.sampler = ticker.map(|t| (Sampler::new(), t));
     Ok((store, inst))
+}
+
+/// The imports of the C functions `module` calls, over `loaded`.
+fn link_foreign(
+    linker: &mut wasmtime::Linker<Host>,
+    module: &Compiled,
+    loaded: Option<&Arc<crate::clib::Loaded>>,
+) -> wasmtime::Result<()> {
+    let Some(loaded) = loaded else { return Ok(()) };
+    for imp in module.module.imports() {
+        if imp.module() != vyrn_codegen::cglue::IMPORTS {
+            continue;
+        }
+        let (Some(k), Some(ty)) = (
+            (module.foreign.0.iter()).position(|r| r.import == imp.name()),
+            imp.ty().func().cloned(),
+        ) else {
+            continue;
+        };
+        let loaded = loaded.clone();
+        let ret = ty.results().next();
+        linker.func_new(imp.module(), imp.name(), ty, move |mut c, args, out| {
+            use wasmtime::{Val, ValType};
+            // One slot at least, for the result.
+            let mut slots: Vec<u64> = (args.iter())
+                .map(|v| match *v {
+                    Val::I32(n) => u64::from(n as u32),
+                    Val::I64(n) => n as u64,
+                    Val::F32(n) => u64::from(n),
+                    Val::F64(n) => n,
+                    _ => 0,
+                })
+                .chain([0])
+                .collect();
+            let mem = (c.data().wasi.mem).ok_or_else(|| wasmtime::Error::msg("no memory"))?;
+            if let Err(why) = loaded.call(k, mem.data_mut(&mut c), &mut slots) {
+                c.data_mut().wasi.write_err(trap::line(&why).as_bytes());
+                return Err(wasi::Exit(1).into());
+            }
+            if let Some(o) = out.first_mut() {
+                *o = match ret {
+                    Some(ValType::I32) => Val::I32(slots[0] as i32),
+                    Some(ValType::F32) => Val::F32(slots[0] as u32),
+                    Some(ValType::F64) => Val::F64(slots[0]),
+                    _ => Val::I64(slots[0] as i64),
+                };
+            }
+            Ok(())
+        })?;
+    }
+    Ok(())
 }
 
 /// The sampler of a guest under [`Gauge::Time`].
@@ -894,11 +947,30 @@ pub struct Compiled {
     translate: std::time::Duration,
     checks: Arc<Vec<String>>,
     info: Arc<Info>,
+    /// The C functions it calls, and their libraries once an instance opened them.
+    foreign: Arc<(
+        Vec<vyrn_codegen::cglue::Row>,
+        std::sync::OnceLock<Arc<crate::clib::Loaded>>,
+    )>,
     /// Each export that waits, by name, with its declared result kind ([`waiting_exports`]).
     waiting: Arc<std::collections::HashMap<String, String>>,
 }
 
 impl Compiled {
+    /// The C libraries it calls, compiled and loaded by the first instance.
+    fn foreign(&self, run: &Run) -> Result<Option<Arc<crate::clib::Loaded>>, String> {
+        let (rows, loaded) = &*self.foreign;
+        if rows.is_empty() {
+            return Ok(None);
+        }
+        if let Some(l) = loaded.get() {
+            return Ok(Some(l.clone()));
+        }
+        let root = run.argv.first().map_or("", |a| a.as_str());
+        let l = Arc::new(crate::clib::Loaded::open(rows, root)?);
+        Ok(Some(loaded.get_or_init(|| l).clone()))
+    }
+
     /// The crew for one instance of a module that starts jobs. A measured run has none, because
     /// it looks at one instance: `std/par` then runs each job where it is started.
     fn crew(&self, run: &Run) -> Option<Crew> {
@@ -935,6 +1007,7 @@ pub fn compile(bytes: &[u8], gauge: Gauge) -> Result<Compiled, String> {
             Err(_) => format!("wasm: {e:?}"),
         }
     })?;
+    let foreign = Arc::new((crate::clib::rows(bytes)?, Default::default()));
     let info = Arc::new(Info::read(bytes, sites.clone(), &module));
     Ok(Compiled {
         module,
@@ -946,6 +1019,7 @@ pub fn compile(bytes: &[u8], gauge: Gauge) -> Result<Compiled, String> {
                 .map_or_else(Vec::new, |c| c.split('\n').map(str::to_string).collect()),
         ),
         info,
+        foreign,
         waiting: Arc::new(waiting_exports(bytes)),
     })
 }

@@ -191,7 +191,8 @@ the playground serves an embedded `std/`. The loader:
   imports it, and `std/json` and similar modules when a builtin that lives in
   one is mentioned;
 - enforces the fences: only `std/runtime` may import `std/mem`, and nothing
-  may import `std/runtime` (`runtime_fence`). The audience (`audience.rs`)
+  may import `std/runtime` (`runtime_fence`), or `std/c`, whose import
+  `foreign::expand` writes. The audience (`audience.rs`)
   and the floor (`floor.rs`) fence the rest.
 
 A thread's later loads reuse what one text alone decides: a module's parse and
@@ -978,6 +979,24 @@ the three files. The client's object name hashes that key and its text; the
 roots' object name hashes the PEM, so a `VYRN_TEST_TLS_ROOT` build gets an
 entry of its own. `wasi_net.c` loads the PEM through rustls-ffi's
 `rustls_root_cert_store_builder_add_pem`.
+
+### C libraries
+
+`foreign.rs` holds what an `extern "library"` declaration means. A C type is a
+record of one private field no source can spell. `foreign::expand` runs at the
+end of a module's parse and keeps a bodiless function that takes only scalars,
+byte blocks and arrays; a signature that says more gets a Vyrn function around
+it, parsed from text, which the module's calls reach. So the checker, the
+memory judgment and the emitter see an extern and an ordinary function.
+
+The emitter imports the bodiless one from `vyrn_c`, and `cglue.rs` writes its
+C into the custom section `vyrn:c`, for each import the sweep keeps. Every C
+function has one shape: the module's memory and an array of 64-bit slots in,
+the result in slot 0, and an error text or `NULL` out. `clib.rs` compiles the
+text beside the library's headers with the flags that hold a declaration to
+them (`cglue::FLAGS`). A native build links the objects, and `wasi_host_c`
+writes each import's call; `vyrn run` links them into a shared library and
+calls it through `dlopen`, one call at a time.
 
 ### Host waits
 

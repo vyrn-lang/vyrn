@@ -2612,6 +2612,14 @@ std/bench.vyrn	benchOne	no, it calls `benchMeasure`, which is not trap-free	no, 
 std/bench.vyrn	benchJson	no, it calls `emit`, which is not trap-free	no, its effect set is alloc, trap
 std/bodymodel.vyrn	opposite	yes	yes, native
 std/bodymodel.vyrn	marked	yes	no, it is recursive
+std/c.vyrn	textForC	no, it calls `panic`	no, its effect set is alloc, trap
+std/c.vyrn	bytesForC	no, it calls `textForC`, which is not trap-free	no, its effect set is alloc, trap
+std/c.vyrn	bytesFromC	no, it calls the extern `vyrn_text_length`	no, its effect set is alloc, foreign
+std/c.vyrn	zeros	no, it keeps a shift check	no, its effect set is alloc
+std/c.vyrn	textFromC	no, it calls `panic`	no, its effect set is alloc, foreign, trap
+std/c.vyrn	needPointer	no, it calls `panic`	no, its effect set is alloc, trap
+std/c.vyrn	needBytesFromC	no, it calls `needPointer`, which is not trap-free	no, its effect set is alloc, foreign, trap
+std/c.vyrn	needTextFromC	no, it calls `needPointer`, which is not trap-free	no, its effect set is alloc, foreign, trap
 std/cli.vyrn	cliIssueOf	yes	no, its effect set is alloc
 std/cli.vyrn	cliOptAt	yes	no, `opts` is Array<CliOpt>, not an integer, Float32, Bool or a read array of one
 std/cli.vyrn	readArgv	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap

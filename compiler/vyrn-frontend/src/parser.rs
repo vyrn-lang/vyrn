@@ -332,7 +332,8 @@ fn finish(
     imported: bool,
 ) -> (Program, Vec<Diagnostic>, Vec<SkimmedBody>) {
     let (mut program, bodies) = build(tokens, &mut run, answers, imported);
-    let errors = run.errors;
+    let mut errors = run.errors;
+    errors.extend(crate::foreign::expand(&mut program));
     // The prelude: the declarations every program gets, stated in `prelude.vyrn`.
     // Only the root's parse carries them, so a linked program holds one copy.
     if !imported {
@@ -1324,6 +1325,25 @@ impl<'a> Build<'a> {
                 c.export_to = export_to;
                 program.contracts.push(c);
             }
+            _ if self.at_word("extern") && matches!(self.peek_next(), Tok::Str(_)) => {
+                self.at += 1;
+                let library = self.plain_str();
+                if matches!(self.peek(), Tok::Type) {
+                    let line = self.line();
+                    self.at += 1;
+                    let mut t = crate::foreign::type_decl(self.ident(), line);
+                    t.doc = doc;
+                    self.eat_semi();
+                    program.type_decls.push(t);
+                    return;
+                }
+                // `extern_function` steps over two words, and one stands here.
+                self.at -= 1;
+                let mut f = self.extern_function(false);
+                f.doc = doc;
+                f.foreign = Some(Box::new(crate::foreign::Foreign::new(library, &f.name)));
+                program.functions.push(f);
+            }
             _ if self.at_word("extern") => {
                 let mut f = self.extern_function(exported);
                 f.doc = doc;
@@ -2051,6 +2071,7 @@ impl<'a> Build<'a> {
                 line,
                 col,
                 is_extern: false,
+                foreign: None,
                 is_export_extern: false,
                 is_gen: false,
                 is_mut: false,
@@ -2791,6 +2812,7 @@ impl<'a> Build<'a> {
             line,
             col,
             is_extern: false,
+            foreign: None,
             is_export_extern: false,
             // The caller sets these when `gen` or `mut` preceded `fn`.
             is_gen: false,
@@ -2875,6 +2897,7 @@ impl<'a> Build<'a> {
             line,
             col,
             is_extern: false,
+            foreign: None,
             is_export_extern: false,
             is_gen: false,
             is_mut: false,
@@ -3001,6 +3024,7 @@ impl<'a> Build<'a> {
             line,
             col,
             is_extern: !exported,
+            foreign: None,
             is_export_extern: exported,
             is_gen: false,
             is_mut: false,

@@ -1,0 +1,26 @@
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+/* A counter behind a pointer. */
+typedef struct counter counter;
+int counter_open(int64_t start, counter** out);
+counter* counter_new(int64_t start);
+void counter_add(counter* c, int64_t n);
+int64_t counter_value(const counter* c);
+const char* counter_name(const counter* c);
+void counter_free(counter* c);
+
+/* Each scalar, each way. */
+int8_t narrow(int8_t a, uint8_t b, int16_t c, uint16_t d, int32_t e, uint32_t f, uint64_t g);
+bool flip(bool on);
+float half(float x);
+void both(int32_t* n, bool* on, double* x);
+
+/* Arrays, and text that may be missing or is not UTF-8. */
+double total(const double* xs, size_t n);
+void scale(int32_t* xs, size_t n);
+int64_t sum(const int64_t* xs, int n);
+int length(const char* text);
+const char* latin(void);
+const char* missing(void);

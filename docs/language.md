@@ -1037,6 +1037,47 @@ An extern signature may use `Int64`, the sized integers, `Float64`, `Float32`, `
 
 `intrinsic type Name<T>` declares a type the compiler supplies: its spelling, layout and operations are the compiler's, and the declaring module is its home. Only a std module may declare one; any other is refused at the declaration. `std/int64`, `std/strings` and `std/arrays` declare `Int64`, `String` and `Array<T>`.
 
+### C libraries
+
+`extern "name" fn f(..) -> R` declares the C function `f` of the library `name`, and `extern "name" type T` a C type the program holds by pointer. `vyrn.json` says what `name` is under its `c` key ([tooling.md](tooling.md), Packages): the headers, the project's own C files and what to link. Only the root project's manifest counts, so a dependency calls no library the project does not name.
+
+```vyrn
+extern "sqlite3" type sqlite3
+extern "sqlite3" fn sqlite3_open(path: String, db: modify Option<sqlite3>) -> Int32
+extern "sqlite3" fn sqlite3_errmsg(db: sqlite3) -> String
+extern "sqlite3" fn sqlite3_close(db: sqlite3) -> Int32
+
+export type Database = { at: sqlite3 }
+
+impl Owned for Database {
+    fn release(consume self) {
+        sqlite3_close(self.at)
+    }
+}
+```
+
+The declaration is what the program trusts, so it is never exported: one module holds it and exports functions that call it. `Database` above is such a surface, whose field no other module reads and whose `release` closes it once.
+
+| In the declaration | In C |
+|---|---|
+| `Int8` to `UInt64`, `Int64`, `Bool`, `Float32`, `Float64` | the type of that size |
+| `String` | `const char*`, a copy that ends in a NUL. A text that holds a NUL ends the program |
+| `Option<String>` | the same, and `None` is `NULL` |
+| `Array<T>` of a number | two arguments, `const T*` and the number of elements |
+| `modify Array<T>` | two arguments, `T*` and the number of elements. C writes in place and cannot change the length |
+| `modify` of a scalar | `T*`, read and written |
+| `T`, a C type | `T*`, never `NULL` |
+| `Option<T>` | `T*`, and `None` is `NULL` |
+| `modify T`, `modify Option<T>` | `T**` |
+| a result `String`, `Array<UInt8>` or an `Option` of one | `const char*`, copied up to its NUL. A `String` must be UTF-8, and `NULL` needs the `Option` |
+
+- clang compiles each call against the library's own header and refuses, at the declaration's line, a wrong number of arguments, another pointer type, an integer the parameter or the result cannot hold, and a missing or invented result. It does not tell the elements of an `Array<Int64>` or an `Array<UInt64>`, or what a `modify Int64` points at, from another pointer: C has two 64-bit integers and the declaration does not say which.
+- A program cannot read through a C type, make one, compare two or write one as text or JSON.
+- What stays trusted: C keeps inside the memory it is lent, does not keep it after the call, and a pointer is still open when it is passed.
+- A signature takes no function and no struct by value. A few lines of the project's own C, under `sources`, stand between.
+- A C call holds its thread, so other tasks wait. Its effect is `foreign`: `std/par` and a generator refuse it.
+- `vyrn build` links the library, and `vyrn run`, `test`, `bench` and `serve` load it; both need clang. A `wasi` or `browser` artifact and `vyrn build --target wasm` refuse a program that reaches one.
+
 ## Input and output
 
 `print(x)`, imported from `std/io`, writes `x` and a newline to standard output. The file calls are `std/fs`'s and a module imports them; the other calls below are builtins and need no import. Paths are relative to the working directory.
@@ -1131,4 +1172,5 @@ Each line is a program the compiler refuses, and the reason.
 - `T.f(..)` where no `impl T` declares `f`, and `x.f()` where `f` is static.
 - `x.f()` where only a plain function `f` exists: write `f(x)`.
 - `x.f()` where an `impl T` function and a visible protocol member both declare `f`: name one, `x::T.f()` or `x::P.f()`.
-- An extern signature with a type the host boundary cannot carry.
+- An extern signature with a type the host boundary or C cannot carry.
+- An exported C declaration, and one of a library the root project's `vyrn.json` does not name.

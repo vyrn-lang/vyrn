@@ -1,0 +1,3 @@
+extern "z" type z_stream
+export extern "z" fn zlibVersion() -> String
+fn main() -> Int64 { return 0 }

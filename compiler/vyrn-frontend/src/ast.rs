@@ -1766,6 +1766,9 @@ pub struct Function {
     /// namespace. The checker skips the body analyses and enforces the extern
     /// ABI type domain.
     pub is_extern: bool,
+    /// What an `extern "library" fn` calls. Set with `is_extern`, because its
+    /// body is outside the program too.
+    pub foreign: Option<Box<crate::foreign::Foreign>>,
     /// `export extern fn`: an ordinary function with a checked body, also
     /// exported to JS on the wasm target. Exclusive with `is_extern`; the
     /// checker enforces the extern ABI type domain on its signature.
@@ -1938,6 +1941,7 @@ impl Function {
             line: 0,
             col: 0,
             is_extern: false,
+            foreign: None,
             is_export_extern: false,
             is_gen: false,
             is_mut: false,
@@ -1948,6 +1952,12 @@ impl Function {
             annotations: Vec::new(),
             rules: None,
         }
+    }
+
+    /// Whether the wasm host supplies the function under the name it is spelled
+    /// by, so the link may not rename it: an `extern fn`, not a C one.
+    pub fn is_host_import(&self) -> bool {
+        self.is_extern && self.foreign.is_none()
     }
 
     /// Returns the column span of the name the source wrote, or `(0, 0)` (the
