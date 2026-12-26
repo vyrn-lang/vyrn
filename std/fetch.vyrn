@@ -152,19 +152,20 @@ fn originOf(url: String) -> String {
 /// without the fragment, which no request sends.
 fn resolved(base: String, to: String) -> String {
     let ref = to.substring(0, to.indexOf("#") ?? to.byteLength)
-    let start = pathStart(base)
-    let end = base.indexOf("?") ?? base.indexOf("#") ?? base.byteLength
+    let whole = base.substring(0, base.indexOf("#") ?? base.byteLength)
+    let start = pathStart(whole)
+    let end = whole.indexOf("?") ?? whole.byteLength
     if hasScheme(ref) {
         return ref
     }
     if ref.startsWith("//") {
-        return base.substring(0, (base.indexOf("://") ?? 0) + 1) + ref
+        return whole.substring(0, (whole.indexOf("://") ?? 0) + 1) + ref
     }
-    let origin = base.substring(0, start)
+    let origin = whole.substring(0, start)
     if ref == "" {
-        return base.substring(0, base.indexOf("#") ?? base.byteLength)
+        return whole
     }
-    let path = if start < end { base.substring(start, end) } else { "/" }
+    let path = if start < end { whole.substring(start, end) } else { "/" }
     if ref.startsWith("?") {
         return origin + path + ref
     }
@@ -238,6 +239,7 @@ test "a redirect's reference is read from the URL that gave it" {
         assertEq(resolved(base, row[0]), row[1])
     }
     assertEq(resolved("http://a.example", "g"), "http://a.example/g")
+    assertEq(resolved("http://a.example/b/c#d/e?f", "g"), "http://a.example/b/g")
     assertEq(originOf("HTTPS://A.example:443/x"), "https://a.example")
     assertEq(originOf("http://a.example:443?x"), "http://a.example:443")
 }
