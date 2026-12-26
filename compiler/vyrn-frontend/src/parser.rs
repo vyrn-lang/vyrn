@@ -1280,12 +1280,6 @@ impl<'a> Build<'a> {
         }
     }
 
-    fn binders_to_paren(&mut self) -> Vec<Binder> {
-        let mut out = Vec::new();
-        self.list_to(&Tok::RParen, |b| out.push(b.binder()));
-        out
-    }
-
     fn exprs_to_paren(&mut self, out: &mut Vec<Expr>) {
         self.list_to(&Tok::RParen, |b| out.push(b.expr()));
     }
