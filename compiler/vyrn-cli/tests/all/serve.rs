@@ -191,7 +191,7 @@ fn a_body_is_bytes_and_a_header_repeats() {
         let mut stream = TcpStream::connect(("127.0.0.1", s.server.port)).expect("connect");
         stream
             .write_all(
-                b"POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 4\r\n\r\n\x00\x89P\xff",
+                b"POST / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Length: 4\r\n\r\n\x00\x89P\xff",
             )
             .expect("write request");
         let mut got = Vec::new();
@@ -204,6 +204,219 @@ fn a_body_is_bytes_and_a_header_repeats() {
             "{text}"
         );
     }
+}
+
+/// The next whole response on `s`, which keeps its connection.
+fn next_response(s: &mut TcpStream) -> String {
+    let mut got = Vec::new();
+    let mut b = [0u8; 1];
+    while !got.ends_with(b"\r\n\r\n") {
+        assert_eq!(s.read(&mut b).expect("read a head"), 1, "the end");
+        got.push(b[0]);
+    }
+    let head = String::from_utf8(got).expect("a head");
+    let length = head
+        .lines()
+        .find_map(|l| l.strip_prefix("Content-Length: "))
+        .map_or(0, |n| n.parse().expect("a length"));
+    let mut body = vec![0; length];
+    s.read_exact(&mut body).expect("read a body");
+    head + &String::from_utf8(body).expect("a text")
+}
+
+/// A connection carries one request after another, those sent before the
+/// answer to the last one included, until the client says it is the last.
+#[test]
+fn a_connection_carries_many_requests() {
+    let src = r#"
+fn handle(req: Request) -> Response {
+    if req.path == "/trap" {
+        panic("no")
+    }
+    return Response.text(200, "text/plain", req.path + String.fromBytesOr(req.body, "?"))
+}
+import { panic } from "std/assert"
+import { Request, Response } from "std/message"
+"#;
+    for s in servers(src) {
+        let mut c = TcpStream::connect(("127.0.0.1", s.server.port)).expect("connect");
+        c.set_read_timeout(Some(Duration::from_secs(20)))
+            .expect("a limit");
+        let post = |path: &str, body: &str, more: &str| {
+            format!(
+                "POST {path} HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n{more}\r\n{body}",
+                body.len()
+            )
+        };
+        c.write_all(post("/a", "1", "").as_bytes()).expect("write");
+        let first = next_response(&mut c);
+        assert!(first.ends_with("\r\n\r\n/a1"), "{first}");
+        assert!(!first.contains("Connection:"), "{first}");
+        // A client may ask before it sends a body.
+        let asks = "POST /ask HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1\r\n\
+                    Expect: 100-continue\r\n\r\n";
+        c.write_all(asks.as_bytes()).expect("write");
+        assert_eq!(next_response(&mut c), "HTTP/1.1 100 Continue\r\n\r\n");
+        c.write_all(b"!").expect("write");
+        assert!(next_response(&mut c).ends_with("\r\n\r\n/ask!"));
+        // Two whole requests and the start of a third in one write.
+        let last = post("/d", "4", "Connection: close\r\n");
+        let (start, rest) = last.split_at(20);
+        let sent = post("/b", "22", "") + &post("/trap", "", "") + start;
+        c.write_all(sent.as_bytes()).expect("write");
+        assert!(next_response(&mut c).ends_with("\r\n\r\n/b22"));
+        let trapped = next_response(&mut c);
+        assert!(trapped.starts_with("HTTP/1.1 500 "), "{trapped}");
+        c.write_all(rest.as_bytes()).expect("write");
+        let mut end = String::new();
+        c.read_to_string(&mut end).expect("read to the end");
+        assert!(end.contains("\r\nConnection: close\r\n"), "{end}");
+        assert!(end.ends_with("\r\n\r\n/d4"), "{end}");
+    }
+}
+
+/// A form's file reaches the handler whole, up to the limit the command line
+/// sets on a body.
+#[test]
+fn a_native_server_takes_an_upload_up_to_its_limit() {
+    let src = r#"
+fn handle(req: Request) -> Response {
+    match formOf(req) {
+        Ok(form) => {
+            if let Some(f) = form.file("photo") {
+                let last = f.content[f.content.length - 1]
+                return Response.text(200, "text/plain", "\{f.fileName} \{f.content.length} \{last}")
+            }
+            return Response.text(200, "text/plain", "no file")
+        },
+        Err(e) => {
+            return Response.text(e.status, "text/plain", e.why)
+        },
+    }
+}
+import { formOf } from "std/forms"
+import { Request, Response } from "std/message"
+"#;
+    let file = write_temp_source(src);
+    let exe = TempFile {
+        path: file.path.with_extension(std::env::consts::EXE_EXTENSION),
+    };
+    let built = (common::vyrn().arg("build").arg(&file.path))
+        .arg("-o")
+        .arg(&exe.path)
+        .output()
+        .expect("run vyrn build");
+    let said = String::from_utf8_lossy(&built.stderr);
+    assert!(built.status.success(), "{said}");
+    let mut native = Command::new(&exe.path);
+    native.args(["--max-body", "10000000"]);
+    let s = listening(&mut native, vec![file, exe]);
+    let upload = |size: usize| {
+        let mut body = b"--x\r\nContent-Disposition: form-data; name=\"photo\"; \
+            filename=\"a.png\"\r\n\r\n"
+            .to_vec();
+        body.resize(body.len() + size - 1, 0);
+        body.extend(b"\xff\r\n--x--\r\n");
+        let mut c = TcpStream::connect(("127.0.0.1", s.server.port)).expect("connect");
+        write!(
+            c,
+            "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Type: multipart/form-data; \
+             boundary=x\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        )
+        .expect("write");
+        // A refused body may be cut short.
+        let _ = c.write_all(&body);
+        next_response(&mut c)
+    };
+    let took = upload(9_000_000);
+    assert!(took.ends_with("\r\n\r\na.png 9000000 255"), "{took}");
+    let refused = upload(10_000_000);
+    assert!(refused.starts_with("HTTP/1.1 413 "), "{refused}");
+}
+
+/// A page of metrics counts what the server answered, with the program's own.
+#[test]
+fn a_server_counts_its_answers() {
+    let src = r#"
+fn handle(req: Request) -> Response {
+    if req.path == "/metrics" {
+        return metricsPage()
+    }
+    countOne("views_total", [:])
+    return Response.text(if req.path == "/" { 200 } else { 404 }, "text/plain", "")
+}
+import { countOne, metricsPage } from "std/metrics"
+import { Request, Response } from "std/message"
+"#;
+    let s = start_server_on(src, &[]);
+    for path in ["/", "/a", "/b"] {
+        get(s.server.port, path);
+    }
+    let (_, page) = get(s.server.port, "/metrics");
+    for line in [
+        "http_connections 1",
+        "http_requests_active 1",
+        "http_requests_total{code=\"200\"} 1",
+        "http_requests_total{code=\"404\"} 2",
+        "http_handler_seconds_count 3",
+        "# TYPE views_total counter",
+    ] {
+        assert!(page.lines().any(|l| l == line), "{line} in {page}");
+    }
+}
+
+/// SIGTERM ends a connection that waits for a request, waits for the handler of
+/// one that has one, cancels a handler that outlasts the limit, and exits with 0.
+#[cfg(unix)]
+#[test]
+fn a_server_that_is_asked_to_stop_answers_what_it_has() {
+    let src = r#"
+fn handle(req: Request) -> Response {
+    if req.path == "/slow" {
+        await sleep(1000)
+    }
+    if req.path == "/never" {
+        await sleep(600000)
+    }
+    return Response.text(200, "text/plain", "done")
+}
+import { sleep } from "std/task"
+import { Request, Response } from "std/message"
+"#;
+    let stops = |mut s: Serve| {
+        let ask = |path: &str| {
+            let mut c = TcpStream::connect(("127.0.0.1", s.server.port)).expect("connect");
+            let limit = Some(Duration::from_secs(60));
+            c.set_read_timeout(limit).expect("a limit");
+            write!(c, "GET {path} HTTP/1.1\r\nHost: localhost\r\n\r\n").expect("write");
+            c
+        };
+        let mut idle = ask("/");
+        assert!(next_response(&mut idle).ends_with("\r\n\r\ndone"));
+        let (mut slow, mut never) = (ask("/slow"), ask("/never"));
+        std::thread::sleep(Duration::from_millis(300));
+        let id = s.server.child.id().to_string();
+        let sent = Command::new("kill").args(["-TERM", &id]).status();
+        assert!(sent.expect("run kill").success());
+        let rest = |c: &mut TcpStream| {
+            let mut got = String::new();
+            c.read_to_string(&mut got).expect("read to the end");
+            got
+        };
+        assert_eq!(rest(&mut idle), "");
+        let slow = rest(&mut slow);
+        assert!(slow.starts_with("HTTP/1.1 200 "), "{slow}");
+        assert!(slow.contains("\r\nConnection: close\r\n"), "{slow}");
+        let never = rest(&mut never);
+        assert!(never.starts_with("HTTP/1.1 503 "), "{never}");
+        assert_eq!(s.server.child.wait().expect("its end").code(), Some(0));
+    };
+    let [served, native] = servers(src);
+    std::thread::scope(|t| {
+        t.spawn(|| stops(served));
+        t.spawn(|| stops(native));
+    });
 }
 
 #[test]
@@ -300,13 +513,14 @@ import { Request, Response } from "std/message"
             assert_eq!(status, "HTTP/1.1 500 Internal Server Error");
         }
         let (status, body) = get(s.server.port, "/deep");
-        let err = s.stderr.lock().unwrap().clone();
+        // The server's lines may reach this side after its answers do.
+        let err = wait_for(
+            &s.stderr,
+            vyrn_frontend::trap::STACK_EXHAUSTED,
+            Duration::from_secs(5),
+        );
         assert_eq!(status, "HTTP/1.1 200 OK", "stderr:\n{err}");
         assert_eq!(body, "300");
-        assert!(
-            err.contains(vyrn_frontend::trap::STACK_EXHAUSTED),
-            "stderr:\n{err}"
-        );
     }
 }
 
@@ -316,6 +530,12 @@ fn garbage_request_yields_400_without_reaching_vyrn() {
     let (status, body) = request(s.server.port, "this is not http\r\n\r\n");
     assert_eq!(status, "HTTP/1.1 400 Bad Request", "garbage -> 400");
     assert_eq!(body, "bad request");
+    // The preface of HTTP/2 is no request of HTTP/1.1, and a head has a limit.
+    let (status, _) = request(s.server.port, "PRI * HTTP/2.0\r\nHost: x\r\n\r\n");
+    assert_eq!(status, "HTTP/1.1 505 HTTP Version Not Supported");
+    let long = format!("GET / HTTP/1.1\r\nHost: x\r\na: {}", "b".repeat(66_000));
+    let (status, _) = request(s.server.port, &long);
+    assert_eq!(status, "HTTP/1.1 431 Request Header Fields Too Large");
     let (status, _) = get(s.server.port, "/health");
     assert_eq!(
         status, "HTTP/1.1 200 OK",
@@ -897,82 +1117,88 @@ fn a_mapped_feed_streams_and_its_release_walks_the_chain() {
     assert!(err.contains("error: slots: handle is not alive"), "{err}");
 }
 
-// The same mechanism through WebSocket framing, with `SSE_SRC`'s two witnesses
-// (`/steps`, `/probe`), also below `std/http`.
+// WebSockets as a program mounts them (`std/live`, `std/websocket`).
 const WS_SRC: &str = r#"
-import { Cursor, cursorGet, cursorSet, unfold } from "std/stream"
-import { serveStream } from "std/answer"
-import { sha1 } from "std/hash"
-import { base64EncodeBytes } from "std/codecs"
+import { Request, Response } from "std/message"
+import { Frames, Live, Route, Socket, mount } from "std/http"
+import { ws } from "std/live"
+import { WebSocket, publishTo } from "std/websocket"
+import { panic } from "std/assert"
+import { clientAddress } from "std/serve"
+import { sleep } from "std/task"
 
 let mut steps: Int64 = 0
-let mut saved: Cursor = Cursor { slot: 0 - 1, gen: 0 }
 
-/// An endless feed of PAYLOADS, not frames: the rule is that Vyrn owns
-/// what the user chooses and the host owns what the protocol fixes, and there is
-/// no choice in an opcode, a length or a mask.
-fn tick(c: Cursor) -> Option<String> {
-    steps = steps + 1
-    saved = c
-    let n = cursorGet(c)
-    cursorSet(c, n + 1)
-    return Some("e\{n}")
-}
-
-/// One 100-byte message, then the end — the fragmentation and close-code case.
-fn once(c: Cursor) -> Option<String> {
-    let n = cursorGet(c)
-    if n > 0 {
-        return None
-    }
-    cursorSet(c, n + 1)
-    let mut s = ""
-    let mut i = 0
-    while i < 10 {
-        s = s + "0123456789"
-        i = i + 1
-    }
-    return Some(s)
-}
-
-fn headerOf(req: Request, name: String) -> String {
-    return match req.headers[name] {
-        Some(v) => v.copy(),
-        None => "",
+/// Talks without end and never listens.
+fn tick(client: WebSocket, req: Request, ps: Map<String, String>) {
+    let mut n = 0
+    while await client.sendText("e\{n}") {
+        n = n + 1
+        steps = steps + 1
+        await sleep(1)
     }
 }
 
-/// RFC 6455 4.2.2's nonce transform, in ordinary Vyrn: base64(SHA-1(key + GUID)).
-fn accept(req: Request) -> String {
-    let key = headerOf(req, "sec-websocket-key")
-    return base64EncodeBytes(sha1(bytes(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")))
+fn echo(client: WebSocket, req: Request, ps: Map<String, String>) {
+    while let Some(m) = await client.receive() {
+        await client.send(m)
+    }
 }
 
-/// The handshake head. `body` is not a prologue — a socket has nothing between
-/// the handshake and the first frame — so it carries the two numbers the host
-/// frames with: the close code and the fragment limit.
-fn upgrade(req: Request, params: String) -> Response {
-    return Response.text(101, "", params.copy()).with("Upgrade", "websocket").with("Connection", "Upgrade").with("Sec-WebSocket-Accept", accept(req))
+/// Every client of a room hears what one says.
+fn chat(client: WebSocket, req: Request, ps: Map<String, String>) {
+    let room = ps["room"] ?? ""
+    client.subscribe(room)
+    await client.sendText("in")
+    while let Some(m) = await client.receive() {
+        publishTo(room, m)
+    }
+}
+
+fn once(client: WebSocket, req: Request, ps: Map<String, String>) {
+    await client.sendText("0123456789".repeat(10))
+}
+
+fn who() -> String {
+    return match clientAddress() {
+        Some(a) => "\{a.host}:\{a.port}",
+        None => "nobody",
+    }
+}
+
+fn greets(client: WebSocket, req: Request, ps: Map<String, String>) {
+    await client.sendText(who())
+}
+
+fn broken(client: WebSocket, req: Request, ps: Map<String, String>) {
+    panic("no more")
+}
+
+fn sockets() -> Array<Socket> {
+    return [
+        ws("/socket", tick),
+        ws("/echo", echo),
+        ws("/chat/{room}", chat).subprotocol("vyrn.v1"),
+        ws("/split", once).closeCode(1001).maxFrame(40),
+        ws("/broken", broken),
+        ws("/greets", greets),
+    ]
 }
 
 fn handle(req: Request) -> Response {
-    if req.path == "/socket" {
-        serveStream(unfold(0, tick))
-        return upgrade(req, "1000 0")
-    }
-    if req.path == "/split" {
-        serveStream(unfold(0, once))
-        return upgrade(req, "1001 40")
-    }
     if req.path == "/steps" {
         return Response.text(200, "text/plain", "\{steps}")
     }
-    if req.path == "/probe" {
-        return Response.text(200, "text/plain", "\{cursorGet(saved)}")
+    if req.path == "/who" {
+        return Response.text(200, "text/plain", who())
     }
-    return Response.text(404, "text/plain", "no")
+    let groups: Array<Array<Route>> = []
+    let live: Array<Live> = []
+    return match mount(req, groups, live, sockets()) {
+        Some(r) => r,
+        None => Response.text(404, "text/plain", "no route"),
+    }
 }
-import { Request, Response } from "std/message"
 "#;
 
 /// RFC 6455 1.3's worked example: this key must produce this accept value, which
@@ -1046,9 +1272,7 @@ fn read_frame(s: &mut TcpStream) -> Option<Frame> {
 }
 
 /// Reads frames until a close arrives and returns its code. Bounded, so a server
-/// that never closes fails rather than hangs. The bound is large because the pump
-/// sees a client's close only at a frame boundary, and a fast runner pushes
-/// hundreds of frames of the endless producer first.
+/// that never closes fails rather than hangs.
 fn read_until_close(s: &mut TcpStream) -> Option<u16> {
     for _ in 0..8192 {
         let f = read_frame(s)?;
@@ -1091,15 +1315,8 @@ fn a_socket_handshake_answers_101_and_the_frames_carry_the_payload() {
             head.contains(&format!("\r\nSec-WebSocket-Accept: {WS_ACCEPT}\r\n")),
             "{head}"
         );
-        // The head's `body` is the host's framing parameters and is written nowhere.
-        assert!(
-            head.ends_with("\r\n\r\n"),
-            "nothing after the header block:\n{head}"
-        );
-        assert!(
-            !head.contains("1000 0"),
-            "the framing parameters are not written:\n{head}"
-        );
+        // The response's body tells the server how to close and is written nowhere.
+        assert!(head.ends_with("\r\n\r\n"), "{head}");
 
         for i in 0..3 {
             let f = read_frame(&mut sock).expect("a frame");
@@ -1112,59 +1329,121 @@ fn a_socket_handshake_answers_101_and_the_frames_carry_the_payload() {
 }
 
 #[test]
-fn a_socket_client_that_vanishes_runs_the_producers_release_before_the_next_event() {
-    let s = start_server_on(WS_SRC, &[]);
-    let (mut sock, head) = open_socket(s.server.port, "/socket");
-    assert!(head.starts_with("HTTP/1.1 101"), "{head}");
-    assert_eq!(
-        read_frame(&mut sock).expect("a frame").payload,
-        b"e0",
-        "frames were flowing"
-    );
-    read_frame(&mut sock).expect("a second frame");
-
-    drop(sock);
-
-    production_stops(s.server.port);
-
-    let (status, body) = get(s.server.port, "/probe");
-    assert_eq!(
-        status, "HTTP/1.1 500 Internal Server Error",
-        "cursor still live: {body}"
-    );
-    let err = wait_for(
-        &s.stderr,
-        "slots: handle is not alive",
-        Duration::from_secs(5),
-    );
-    assert!(err.contains("error: slots: handle is not alive"), "{err}");
+fn a_talk_ends_when_its_client_vanishes() {
+    for s in servers(WS_SRC) {
+        let (mut sock, _) = open_socket(s.server.port, "/socket");
+        read_frame(&mut sock).expect("a frame");
+        drop(sock);
+        production_stops(s.server.port);
+    }
 }
 
 #[test]
-fn a_client_close_is_answered_with_a_close_frame() {
-    // RFC 6455 5.5.1. The pump sees the close only at the next frame boundary,
-    // because it blocks in the producer between frames.
+fn a_client_close_is_answered_with_its_code() {
+    // RFC 6455 5.5.1.
     for s in servers(WS_SRC) {
         let (mut sock, _) = open_socket(s.server.port, "/socket");
         read_frame(&mut sock).expect("a frame");
         write_client_frame(&mut sock, 8, &1000u16.to_be_bytes(), true);
+        assert_eq!(read_until_close(&mut sock), Some(1000));
+        production_stops(s.server.port);
+        // A code no frame may carry is an error of the protocol (section 7.4).
+        for code in [0u16, 1005, 5000] {
+            let (mut sock, _) = open_socket(s.server.port, "/socket");
+            read_frame(&mut sock).expect("a frame");
+            write_client_frame(&mut sock, 8, &code.to_be_bytes(), true);
+            assert_eq!(read_until_close(&mut sock), Some(1002), "{code}");
+            production_stops(s.server.port);
+        }
+    }
+}
+
+#[test]
+fn a_talk_hears_text_and_bytes_and_a_ping_is_answered() {
+    for s in servers(WS_SRC) {
+        let (mut sock, _) = open_socket(s.server.port, "/echo");
+        for (opcode, payload) in [(1, "h\u{e9}".as_bytes()), (2, &[0, 255][..]), (1, &b""[..])] {
+            write_client_frame(&mut sock, opcode, payload, true);
+            let f = read_frame(&mut sock).expect("an echo");
+            assert_eq!((f.opcode, f.fin, &f.payload[..]), (opcode, true, payload));
+        }
+        write_client_frame(&mut sock, 9, b"there?", true);
+        let f = read_frame(&mut sock).expect("a pong");
+        assert_eq!((f.opcode, &f.payload[..]), (10, &b"there?"[..]));
+        // Text that is no UTF-8 (section 8.1).
+        write_client_frame(&mut sock, 1, &[255], true);
+        assert_eq!(read_until_close(&mut sock), Some(1007));
+    }
+}
+
+#[test]
+fn a_topic_carries_a_message_to_every_client_that_hears_it() {
+    for s in servers(WS_SRC) {
+        let join = |room: &str| {
+            let (mut sock, _) = open_socket(s.server.port, &format!("/chat/{room}"));
+            assert_eq!(read_frame(&mut sock).expect("a welcome").payload, b"in");
+            sock
+        };
+        let mut red: Vec<_> = (0..20).map(|_| join("red")).collect();
+        let mut blue = join("blue");
+        // One that left is not written to, and holds up nobody.
+        drop(red.pop());
+        write_client_frame(&mut blue, 1, b"quiet", true);
+        write_client_frame(&mut red[3], 1, b"hello", true);
+        for sock in &mut red {
+            assert_eq!(read_frame(sock).expect("the message").payload, b"hello");
+        }
+        assert_eq!(read_frame(&mut blue).expect("its own").payload, b"quiet");
+    }
+}
+
+/// A handler and a talk both read the address the client connected from.
+#[test]
+fn a_program_reads_its_clients_address() {
+    for s in servers(WS_SRC) {
+        let (mut sock, _) = open_socket(s.server.port, "/greets");
+        let at = sock.local_addr().expect("an address").to_string();
         assert_eq!(
-            read_until_close(&mut sock),
-            Some(1000),
-            "the close is answered"
+            read_frame(&mut sock).expect("a greeting").payload,
+            at.as_bytes()
         );
-        let (status, _) = get(s.server.port, "/probe");
-        assert_eq!(
-            status, "HTTP/1.1 500 Internal Server Error",
-            "the cursor was released"
-        );
+        let mut c = TcpStream::connect(("127.0.0.1", s.server.port)).expect("connect");
+        write!(c, "GET /who HTTP/1.1\r\nHost: localhost\r\n\r\n").expect("write");
+        let at = c.local_addr().expect("an address").to_string();
+        let got = next_response(&mut c);
+        assert!(got.ends_with(&format!("\r\n\r\n{at}")), "{got}");
+    }
+}
+
+#[test]
+fn a_talk_that_traps_closes_its_socket_alone() {
+    for s in servers(WS_SRC) {
+        let (mut other, _) = open_socket(s.server.port, "/echo");
+        let (mut sock, _) = open_socket(s.server.port, "/broken");
+        assert_eq!(read_until_close(&mut sock), Some(1011));
+        write_client_frame(&mut other, 1, b"still", true);
+        assert_eq!(read_frame(&mut other).expect("an echo").payload, b"still");
+    }
+}
+
+/// SIGTERM closes a socket at once with 1001, and the server ends.
+#[cfg(unix)]
+#[test]
+fn a_server_that_is_asked_to_stop_closes_its_sockets() {
+    for mut s in servers(WS_SRC) {
+        let (mut sock, _) = open_socket(s.server.port, "/chat/red");
+        read_frame(&mut sock).expect("a welcome");
+        let id = s.server.child.id().to_string();
+        let sent = Command::new("kill").args(["-TERM", &id]).status();
+        assert!(sent.expect("run kill").success());
+        assert_eq!(read_until_close(&mut sock), Some(1001));
+        assert_eq!(s.server.child.wait().expect("its end").code(), Some(0));
     }
 }
 
 #[test]
 fn an_unmasked_client_frame_closes_with_1002() {
-    // RFC 6455 5.1: every client frame is masked. Server-push ignores client
-    // messages, but a frame that breaks the framing rules is still an error.
+    // RFC 6455 5.1: every client frame is masked.
     let s = start_server_on(WS_SRC, &[]);
     let (mut sock, _) = open_socket(s.server.port, "/socket");
     read_frame(&mut sock).expect("a frame");
@@ -1173,8 +1452,8 @@ fn an_unmasked_client_frame_closes_with_1002() {
 }
 
 #[test]
-fn max_frame_splits_a_message_and_the_feeds_end_carries_the_programs_close_code() {
-    // `/split` yields one 100-byte message under a 40-byte limit, then ends.
+fn max_frame_splits_a_message_and_the_talks_end_carries_the_programs_close_code() {
+    // `/split` sends one 100-byte message under a 40-byte limit, then ends.
     // RFC 6455 5.4: the first fragment carries the data opcode, the rest carry
     // the continuation opcode, and only the last sets FIN.
     let s = start_server_on(WS_SRC, &[]);
@@ -1195,50 +1474,14 @@ fn max_frame_splits_a_message_and_the_feeds_end_carries_the_programs_close_code(
     );
 }
 
-/// `std/http`'s `ws`, mounted, writing its own handshake: the projection over the
-/// mechanism `WS_SRC` pins. It lives here because `tests/all/http.rs` has no
-/// `vyrn serve` harness.
-const WS_MOUNTED_SRC: &str = r#"
-import { Frames, Live, Route, Socket, mount } from "std/http"
-import { ws } from "std/live"
-import * as stream from "std/stream"
-
-fn step(c: stream.Cursor) -> Option<String> {
-    let n = stream.cursorGet(c)
-    if n > 1 {
-        return None
-    }
-    stream.cursorSet(c, n + 1)
-    return Some("m\{n}")
-}
-
-fn feed(req: Request, ps: Map<String, String>, since: Int64) -> Stream<String> {
-    return stream.unfold(since, step)
-}
-
-fn sockets() -> Array<Socket> {
-    return [ws("/chat", feed).closeCode(1001).subprotocol("vyrn.v1")]
-}
-
-fn handle(req: Request) -> Response {
-    let groups: Array<Array<Route>> = []
-    let live: Array<Live> = []
-    return match mount(req, groups, live, sockets()) {
-        Some(r) => r,
-        None => Response.text(404, "text/plain", "no route"),
-    }
-}
-import { Request, Response } from "std/message"
-"#;
-
 #[test]
-fn the_ws_projection_writes_its_own_handshake() {
-    let s = start_server_on(WS_MOUNTED_SRC, &[]);
+fn a_subprotocol_the_client_offers_is_echoed() {
+    let s = start_server_on(WS_SRC, &[]);
     let mut sock = TcpStream::connect(("127.0.0.1", s.server.port)).expect("connect");
     sock.set_read_timeout(Some(Duration::from_secs(5))).ok();
     sock.write_all(
         format!(
-            "GET /chat HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\n\
+            "GET /chat/red HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\n\
              Connection: keep-alive, Upgrade\r\nSec-WebSocket-Key: {WS_KEY}\r\n\
              Sec-WebSocket-Protocol: chat, vyrn.v1\r\nSec-WebSocket-Version: 13\r\n\r\n"
         )
@@ -1267,15 +1510,13 @@ fn the_ws_projection_writes_its_own_handshake() {
         head.contains("\r\nSec-WebSocket-Protocol: vyrn.v1\r\n"),
         "{head}"
     );
-    assert_eq!(read_frame(&mut sock).expect("m0").payload, b"m0");
-    assert_eq!(read_frame(&mut sock).expect("m1").payload, b"m1");
-    assert_eq!(read_until_close(&mut sock), Some(1001), "closeCode");
+    assert_eq!(read_frame(&mut sock).expect("a frame").payload, b"in");
 }
 
 #[test]
 fn a_subprotocol_the_client_did_not_offer_is_not_echoed() {
-    let s = start_server_on(WS_MOUNTED_SRC, &[]);
-    let (_sock, head) = open_socket(s.server.port, "/chat");
+    let s = start_server_on(WS_SRC, &[]);
+    let (_sock, head) = open_socket(s.server.port, "/chat/red");
     assert!(head.starts_with("HTTP/1.1 101"), "{head}");
     // RFC 6455 4.2.2: the server must not select a subprotocol the client did
     // not send.
@@ -1283,13 +1524,13 @@ fn a_subprotocol_the_client_did_not_offer_is_not_echoed() {
 }
 
 #[test]
-fn an_upgrade_the_projection_refuses_never_opens_a_stream() {
-    let s = start_server_on(WS_MOUNTED_SRC, &[]);
+fn an_upgrade_that_is_refused_opens_no_socket() {
+    let s = start_server_on(WS_SRC, &[]);
     // RFC 6455 4.4: an unknown version is answered 426, naming the one spoken.
     let (status, raw) = request_raw(
         s.server.port,
         &format!(
-            "GET /chat HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\n\
+            "GET /chat/red HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\n\
              Connection: Upgrade\r\nSec-WebSocket-Key: {WS_KEY}\r\n\
              Sec-WebSocket-Version: 8\r\nConnection: close\r\n\r\n"
         ),
@@ -1298,10 +1539,16 @@ fn an_upgrade_the_projection_refuses_never_opens_a_stream() {
     assert!(raw.contains("\r\nSec-WebSocket-Version: 13\r\n"), "{raw}");
     let (status, body) = request(
         s.server.port,
-        "GET /chat HTTP/1.1\r\nHost: localhost\r\nSec-WebSocket-Version: 13\r\nConnection: close\r\n\r\n",
+        "GET /chat/red HTTP/1.1\r\nHost: localhost\r\nSec-WebSocket-Version: 13\r\nConnection: close\r\n\r\n",
     );
     assert_eq!(status, "HTTP/1.1 400 Bad Request", "{body}");
     assert_eq!(body, "not a WebSocket upgrade");
+    // A key is 16 bytes in base64 (section 4.2.1).
+    let (status, _) = request(
+        s.server.port,
+        "GET /chat/red HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nSec-WebSocket-Key: short\r\nSec-WebSocket-Version: 13\r\nConnection: Upgrade, close\r\n\r\n",
+    );
+    assert_eq!(status, "HTTP/1.1 400 Bad Request");
     let (status, _) = get(s.server.port, "/elsewhere");
     assert_eq!(status, "HTTP/1.1 404 Not Found");
 }

@@ -31,13 +31,13 @@ fn both(n: Int64, f: fn(Int64) -> Int64) -> Int64 {
     return each(n, i -> f(i) + g(i)) + g(1)
 }
 fn inc(x: Int64) -> Int64 { return x + 1 }
-type Pick = { f: fn(Int64) -> Int64 }
+type Chosen = { f: fn(Int64) -> Int64 }
 
 fn main() -> Int64 {
     let a = 5
     let b = 11
     let s = "word"
-    let p = Pick { f: x -> x * a - b }
+    let p = Chosen { f: x -> x * a - b }
     print("\{two(4, x -> x + a, x -> x * b)} \{twice(4, x -> x * a + b)} \{twice(4, inc)}")
     print("\{mixed(4, x -> x * a + b, 3)} \{mixed(4, inc, 3)} \{mixed(3, p.f, 3)}")
     print("\{deep(4, x -> x * a, x -> x - b)} \{deep(4, inc, x -> x * b)} \{deep(4, p.f, inc)}")

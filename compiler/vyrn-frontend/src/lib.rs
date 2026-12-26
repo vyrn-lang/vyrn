@@ -19,6 +19,7 @@ pub mod effects;
 pub mod finite;
 pub mod floor;
 pub mod fmt;
+pub mod foreign;
 pub mod gen;
 pub mod hash;
 pub mod laws;

@@ -1431,6 +1431,26 @@ rules! {
         `extern fn`, `gen fn`, `mut fn`, or `theorem`";
     ExportToExtern {}
         "an `extern fn` takes no `export to`: the JS host imports it, not a module";
+    ForeignExport {}
+        "a C declaration cannot be exported: the module that declares it holds what the \
+        program trusts about the library. Export a function that calls it";
+    ForeignParamType { func, param, ty }
+        "C function `{func}` parameter `{param}` has type {ty}, which has no C form (allowed: \
+        integers, Float64, Float32, Bool, String, Option<String>, an Array of integers or \
+        floats, a C type of this module and an Option of one)";
+    ForeignReturnType { func, ty }
+        "C function `{func}` returns {ty}, which has no C form (allowed: integers, Float64, \
+        Float32, Bool, String, Array<UInt8>, a C type of this module, an Option of the last \
+        three, and nothing)";
+    ForeignModify { func, param, ty }
+        "C function `{func}` parameter `{param}` may not be `modify` of {ty}: C has no way to \
+        replace a String. Take `modify Array<UInt8>`, a buffer C fills";
+    ForeignConsume { func, param }
+        "C function `{func}` parameter `{param}` may not be `consume`: C borrows the bytes for \
+        the call and does not free them";
+    ForeignLibrary { library }
+        "no C library `{library}`: name it under `c` in vyrn.json, with the headers that \
+        declare it";
     AnnotationTarget {}
         "an annotation sits on a `type` declaration, a field, a variant, a function \
         or a parameter of one";

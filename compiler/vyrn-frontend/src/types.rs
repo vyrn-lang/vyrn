@@ -2246,6 +2246,14 @@ pub fn decl_map(p: &crate::ast::Program) -> HashMap<String, TypeDecl> {
             d.sum = joined_cases(d, &of);
         }
     }
+    for i in &p.impls {
+        if i.protocol != crate::prelude::Role::Owned.name() {
+            continue;
+        }
+        if let Some(d) = type_key(&i.ty).and_then(|k| table.get_mut(&*k)) {
+            d.released = true;
+        }
+    }
     table
 }
 
@@ -2338,6 +2346,7 @@ pub fn instance<'a>(ty: &Type, types: &'a dyn Decls) -> Option<Cow<'a, TypeDecl>
             type_params: Vec::new(),
             base: based(ty, types, |_| true)?,
             sum: None,
+            released: false,
             ..d.clone()
         }),
         _ => Cow::Borrowed(d),

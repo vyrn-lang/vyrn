@@ -152,6 +152,7 @@ fn refinement(name: String, base: Type, predicate: Option<Expr>, members: Vec<Ty
         proved: false,
         written: None,
         sum: None,
+        released: false,
         name,
         exported: false,
         export_to: Vec::new(),
@@ -678,7 +679,7 @@ fn assoc_params(program: &mut Program) {
 
 /// The const kind the bound `name` gives a parameter: `Bool`, a refined
 /// integer type's, or a [`fieldless`] sum's.
-fn kind_of(decls: &[TypeDecl], name: &str) -> Option<Kind> {
+pub(crate) fn kind_of(decls: &[TypeDecl], name: &str) -> Option<Kind> {
     if name == "Bool" {
         return Some(Kind::Bool);
     }

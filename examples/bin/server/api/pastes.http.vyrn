@@ -11,6 +11,7 @@ import { Request } from "std/message"
 import { event, http, Frames, Live, Policy, Route, Socket, Wire, GET, POST } from "std/http"
 import { sse, ws } from "std/live"
 import { recent, byId, create } from http("./pastes")
+import { WebSocket } from "std/websocket"
 import * as store from "../store"
 import * as stream from "std/stream"
 
@@ -64,22 +65,16 @@ export fn feeds() -> Array<Live> {
     return [sse("/pastes/live", tail).retryAfter(2000).resumable()]
 }
 
-/// The same tail as a WebSocket, and the ownership rule made
-/// concrete rather than argued: `tailStep` above hands `sse` an ENCODED frame,
-/// because `id:` and `event:` are choices this file makes, while this one hands
-/// `ws` the JSON payload and nothing else, because a frame's opcode, length and
-/// mask are not choices anybody makes. Same store, same cursor, same `unfold`.
-fn socketStep(c: stream.Cursor) -> Option<String> {
-    let i = stream.cursorGet(c)
-    if i < 0 || i >= store.pasteCount() {
-        return None
+/// The same tail as a WebSocket. `tailStep` above hands `sse` an ENCODED frame,
+/// because `id:` and `event:` are choices this file makes, while this hands the
+/// socket the JSON payload and nothing else, because a frame's opcode, length
+/// and mask are not choices anybody makes.
+fn socketTail(client: WebSocket, req: Request, ps: Map<String, String>) {
+    for i in 0..store.pasteCount() {
+        if !await client.sendText(toJson(store.pasteAt(i))) {
+            return
+        }
     }
-    stream.cursorSet(c, i + 1)
-    return Some(toJson(store.pasteAt(i)))
-}
-
-fn socketTail(req: Request, ps: Map<String, String>, since: Int64) -> Stream<String> {
-    return stream.unfold(since, socketStep)
 }
 
 /// 1001 ("going away") rather than 1000, because this feed ends by catching up

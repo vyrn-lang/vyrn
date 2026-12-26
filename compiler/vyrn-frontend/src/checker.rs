@@ -431,7 +431,9 @@ pub const RESERVED: &[&str] = &[
     "unboxStream",
     "pullAt",
     "hostFetch",
-    "hostServe",
+    "hostSocket",
+    "hostProcess",
+    "hostTls",
     "orderBefore",
     "Int64",
     "Int32",
@@ -736,11 +738,13 @@ fn check_accum_inner(
     for (i, t) in program.type_decls.iter().enumerate() {
         let name = DeclName(&t.name);
         // A declared type keys its impls by its name (`types::type_key`), and
-        // these are the keys of built-in types. The link drops what the home of
-        // an ambient type (`prelude::ambient_type`) or sum declares of it.
-        let sum = crate::sums::homing(&t.name).is_some();
-        let ambient = crate::prelude::ambient_type(&t.name).is_some();
-        if matches!(t.name.as_str(), "Int64" | "Bool" | "Unit") || sum || ambient {
+        // the grammar's type words are the keys of built-in types: the parser
+        // reads one as the built-in type wherever a type stands. The link drops
+        // what the home of an ambient type (`prelude::ambient_type`) or sum
+        // declares of it.
+        let word = t.name.starts_with(|c: char| c.is_ascii_uppercase())
+            && crate::lexer::CONTEXTUAL.contains(&t.name.as_str());
+        if word || crate::sums::homing(&t.name).is_some() {
             out.push(cerr!(t.line, RedefinesBuiltinType, name).in_file(t.module.clone()));
             continue;
         }
@@ -4658,7 +4662,10 @@ impl<'a> Checker<'a> {
             // An `extern` import has no body; an `export extern` has one. Both
             // signatures must fit the host ABI.
             if f.is_extern {
-                self.check_extern_sig(f)?;
+                // `foreign::expand` judged a C signature as written.
+                if f.foreign.is_none() {
+                    self.check_extern_sig(f)?;
+                }
             } else {
                 if f.is_export_extern {
                     self.check_extern_sig(f)?;

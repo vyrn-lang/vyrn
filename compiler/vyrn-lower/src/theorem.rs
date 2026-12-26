@@ -953,7 +953,7 @@ impl<'a> Elab<'a> {
                 Seen::Step { at, before, after } => {
                     let (step, case) = &steps[at - 1];
                     Some(TacticGoals {
-                        case: case.clone(),
+                        case: self.program.spellings.unlinked(case.clone()),
                         from: step.from,
                         to: step.to,
                         before: shown(before),
@@ -971,7 +971,10 @@ impl<'a> Elab<'a> {
                     };
                     let a = &arms[*arm];
                     Some(TacticGoals {
-                        case: format!("{case}.{}", a.ctor),
+                        case: self
+                            .program
+                            .spellings
+                            .unlinked(format!("{case}.{}", a.ctor)),
                         from: a.from,
                         to: a.to,
                         before: vec![self.shown(goal)],
@@ -1963,7 +1966,7 @@ impl<'a> Elab<'a> {
         (arms.iter())
             .map(|a| {
                 Ok(vyrn_prove::Case {
-                    ctor: a.ctor.clone(),
+                    ctor: self.case_name(&a.ctor),
                     names: a.names.clone(),
                     tactics: a
                         .tactics
@@ -2761,6 +2764,25 @@ impl<'a> Elab<'a> {
             })
     }
 
+    /// The kernel's name for the case `linked`: as its module wrote it, unless
+    /// another case of a union that holds it is written alike.
+    fn case_name(&self, linked: &str) -> String {
+        let written = self.program.spellings.written(linked);
+        let alike = |d: &ast::TypeDecl| match &d.base {
+            Type::Enum(vs) => {
+                vs.iter().any(|v| v.name == linked)
+                    && (vs.iter()).any(|v| {
+                        v.name != linked && self.program.spellings.written(&v.name) == written
+                    })
+            }
+            _ => false,
+        };
+        match written != linked && self.decls().any(alike) {
+            true => linked.to_string(),
+            false => written.to_string(),
+        }
+    }
+
     /// The declaration a resolved enum or record `t` instantiates, and its
     /// type arguments: the checker writes `Option<Nat>` as its variants. A
     /// shape two declarations instantiate names neither.
@@ -2886,6 +2908,7 @@ impl<'a> Elab<'a> {
         scope.declaring.push((d.name.clone(), me));
         let mut ctors = Vec::new();
         for (ctor, fields) in variants {
+            let ctor = self.case_name(ctor);
             let mut xs = Vec::new();
             for t in fields {
                 let t = self.ty(t, &scope)?;
@@ -2894,7 +2917,7 @@ impl<'a> Elab<'a> {
             let mut s = self.s();
             let ty = s.bind(true, &xs, me);
             let ty = s.bind(true, &ps, ty);
-            ctors.push((self.env.store.name_str(n, ctor), ty));
+            ctors.push((self.env.store.name_str(n, &ctor), ty));
         }
         let held = match self.env.get(n).map(|c| &c.kind) {
             Some(Kind::Inductive { ctors, .. }) => Some(ctors.to_vec()),

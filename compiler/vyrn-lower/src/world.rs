@@ -586,6 +586,7 @@ impl World {
                     lost.extend(part.into_iter().flatten());
                     continue;
                 }
+                let size = part.as_ref().map_or(usize::MAX, Vec::len);
                 let alone = part.map(|part: Vec<_>| {
                     let mut alone = frame.clone();
                     alone.keep_checks(|c| !part.contains(&c.site));
@@ -596,11 +597,15 @@ impl World {
                 caps += usize::from(left.capped);
                 lost.extend(left.failed.iter().copied());
                 let mut open = left.open;
+                // What failed may be a row outside the part: asking the same
+                // part again would answer the same.
+                let same = open.len() >= size;
                 // With what failed run, the rest may show all of it.
                 match open.len() {
                     0 => {}
                     1 if left.failed.is_empty() => lost.append(&mut open),
-                    _ if !left.failed.is_empty() => parts.push(Some(open)),
+                    1 if same => lost.append(&mut open),
+                    _ if !left.failed.is_empty() && !same => parts.push(Some(open)),
                     n => {
                         parts.push(Some(open.split_off(n / 2)));
                         parts.push(Some(open));

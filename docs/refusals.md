@@ -13,7 +13,7 @@ change the table, not the page.
 
 cannot redefine built-in type `{name}`
 
-[Example](../compiler/vyrn-cli/tests/check/a_type_cannot_take_the_name_of_option.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_type_cannot_take_the_name_of_a_built_in_type.vyrn)
 
 ## TypeDefinedTwice
 
@@ -513,6 +513,12 @@ field `{k}` is not in the transformer's base record
 
 [Example](../compiler/vyrn-cli/tests/check/rejects_unknown_transformer_key.vyrn)
 
+## MergeTuple
+
+`Merge` joins two records by the names of their fields, and a tuple's parts have none
+
+[Example](../compiler/vyrn-cli/tests/check/a_tuple_has_no_rule_and_no_wire_form.vyrn)
+
 ## MergeNeedsRecords
 
 `Merge` requires two record types
@@ -901,6 +907,18 @@ each side of `|` binds the same names: this one does not bind `{name}`, or the f
 
 [Example](../compiler/vyrn-cli/tests/check/row_pattern_unbound.vyrn)
 
+## TupleRule
+
+the parts of a tuple have no names for a rule to read: make `{name}` a record, `type {name} = {{ low: Int64, high: Int64 }} where low <= high`
+
+[Example](../compiler/vyrn-cli/tests/check/a_tuple_has_no_rule_and_no_wire_form.vyrn)
+
+## PatternNameTwice
+
+the pattern binds `{name}` twice, and a name holds one value
+
+[Example](../compiler/vyrn-cli/tests/check/a_tuple_pattern_names_each_part.vyrn)
+
 ## BinderIsVariant
 
 `{name}` is a variant of {ty}, and a lone name here binds the payload: write `{name}()` for the variant, or rename the binder
@@ -948,6 +966,18 @@ the pattern names the field `{field}` twice
 variant `{vname}` has {want} payload(s), but the pattern binds {got}
 
 [Example](../compiler/vyrn-cli/tests/check/rejects_payload_variant_without_binding.vyrn)
+
+## TupleArity
+
+{ty} has {want} parts, and the pattern names {got}
+
+[Example](../compiler/vyrn-cli/tests/check/a_tuple_pattern_names_each_part.vyrn)
+
+## NotTuple
+
+a pattern `(a, b)` takes a tuple apart, and this value is {ty}
+
+[Example](../compiler/vyrn-cli/tests/check/a_tuple_pattern_names_each_part.vyrn)
 
 ## IfNeedsElse
 
@@ -1496,6 +1526,12 @@ call to unknown function `{name}`
 ## ArgNotFn
 
 `{callee}` argument {arg} expects a function; `{vn}` is neither a lambda nor a known function
+
+## LambdaTuple
+
+this lambda takes {got} parameters, and it is passed one tuple, {ty}: write `(({names})) -> ..` to name the parts
+
+[Example](../compiler/vyrn-cli/tests/check/a_lambda_names_a_tuples_parts_in_its_own_parentheses.vyrn)
 
 ## LambdaArity
 
@@ -2083,7 +2119,7 @@ extern fn `{func}` parameter `{param}` may not be `consume`: the caller across t
 
 `{shown}` needs a number, Bool, or String, found {found}: say how it renders with `impl Show for {key}`
 
-[Example](../compiler/vyrn-cli/tests/check/a_renamed_function_and_type_read_as_written_in_the_checker.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/foreign_pointer_is_no_value.vyrn)
 
 ## LambdaAssignsCapture
 
@@ -2500,6 +2536,10 @@ module state `{name}` needs an initializer: write `let {name} = <value>` (top-le
 
 [Example](../compiler/vyrn-cli/tests/check/a_refutable_let_refuses_mut.vyrn)
 
+## LetMutTuple
+
+a pattern binds names that do not change: write `let (a, b) = ..`, then `let mut` for the one you change
+
 ## LetAlternatives
 
 a `let` pattern takes no `|`: the rest of the block is its one body, so ask with `if let` or `match`
@@ -2597,6 +2637,8 @@ a `toJson` or `fromJson` generator wrote a `toJson` or `fromJson` call
 ## AudienceRuntime
 
 `{shown}` cannot import `{fenced}`, whose audience is the runtime
+
+[Example](../compiler/vyrn-cli/tests/check/foreign_c_helpers_are_fenced.vyrn)
 
 ## AwayFromHome
 
@@ -2775,6 +2817,42 @@ module state is not exportable: export accessor functions (a top-level `let` is 
 an `extern fn` takes no `export to`: the JS host imports it, not a module
 
 [Example](../compiler/vyrn-cli/tests/check/row_export_to_extern.vyrn)
+
+## ForeignExport
+
+a C declaration cannot be exported: the module that declares it holds what the program trusts about the library. Export a function that calls it
+
+[Example](../compiler/vyrn-cli/tests/check/row_foreign_export.vyrn)
+
+## ForeignParamType
+
+C function `{func}` parameter `{param}` has type {ty}, which has no C form (allowed: integers, Float64, Float32, Bool, String, Option<String>, an Array of integers or floats, a C type of this module and an Option of one)
+
+[Example](../compiler/vyrn-cli/tests/check/row_foreign_signature.vyrn)
+
+## ForeignReturnType
+
+C function `{func}` returns {ty}, which has no C form (allowed: integers, Float64, Float32, Bool, String, Array<UInt8>, a C type of this module, an Option of the last three, and nothing)
+
+[Example](../compiler/vyrn-cli/tests/check/row_foreign_signature.vyrn)
+
+## ForeignModify
+
+C function `{func}` parameter `{param}` may not be `modify` of {ty}: C has no way to replace a String. Take `modify Array<UInt8>`, a buffer C fills
+
+[Example](../compiler/vyrn-cli/tests/check/row_foreign_signature.vyrn)
+
+## ForeignConsume
+
+C function `{func}` parameter `{param}` may not be `consume`: C borrows the bytes for the call and does not free them
+
+[Example](../compiler/vyrn-cli/tests/check/row_foreign_signature.vyrn)
+
+## ForeignLibrary
+
+no C library `{library}`: name it under `c` in vyrn.json, with the headers that declare it
+
+[Example](../compiler/vyrn-cli/tests/check/row_foreign_library.vyrn)
 
 ## AnnotationTarget
 

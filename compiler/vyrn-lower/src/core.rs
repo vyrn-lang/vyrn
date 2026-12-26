@@ -605,7 +605,11 @@ pub fn builtin_row(name: &str, gen_host: bool) -> Option<&'static Spec> {
     let routed = vyrn_frontend::loader::routed_builtin(name, gen_host);
     builtin_rows()
         .iter()
-        .find(|(n, s)| *n == name && routed.is_none_or(|f| matches!(s, Spec::Routes(g) if *g == f)))
+        .find(|(n, s)| {
+            *n == name
+                && routed
+                    .is_none_or(|f| matches!(s, Spec::Routes(g) | Spec::Traps(Some(g)) if *g == f))
+        })
         .map(|(_, s)| s)
 }
 
@@ -4160,6 +4164,15 @@ impl<'a> Builder<'a> {
                 .map(|d| d.name.clone()),
             false => self.checked(&ty, t, value),
         });
+        // A `let mut left: Int64 = port` holds an `Int64`: a store into it
+        // owes `Port`'s rule nothing.
+        let base = |t: &&Type| {
+            let decls = self.proto.types();
+            let same = vyrn_frontend::types::resolved(&ty, decls)
+                == vyrn_frontend::types::resolved(t, decls);
+            mutable && check.is_none() && same
+        };
+        let ty = annotation.filter(base).cloned().unwrap_or(ty);
         let copied = check.is_none() && s.is_some_and(|s| self.copies(s, &ty));
         // Nothing may take module state: `let t = g`, `let t = consume g`
         // and `let t = consume g.f` bind a read of the place.
@@ -4990,12 +5003,18 @@ impl<'a> Builder<'a> {
         Ok(())
     }
 
+    /// Whether a call of `name` never returns: a stamped `panic`, or an intrinsic that
+    /// answers `Never`.
+    fn never_returns(&self, name: &str) -> bool {
+        name == vyrn_frontend::ast::PANIC_AT
+            || (self.program.intrinsics().iter()).any(|f| f.ret == Type::Never && f.name == name)
+    }
+
     /// Whether a statement's unbound value is this frame's to release right
     /// after the statement. The caller has checked that the type owns heap.
-    /// Excluded: a lending call, and a `panic`, which never returns.
+    /// Excluded: a lending call, and one that never returns.
     fn discards(&self, e: &Expr) -> bool {
-        !matches!(e, Expr::Call { name, .. } if vyrn_frontend::ast::is_panic(name))
-            && !self.lends(e)
+        !matches!(e, Expr::Call { name, .. } if self.never_returns(name)) && !self.lends(e)
     }
 
     /// Marks `n`, bound by a `let` of `name`, as a String accumulator where
@@ -8835,7 +8854,7 @@ impl<'a> Builder<'a> {
                 line,
                 type_args: _,
                 id: _,
-            } if builtin_row(name, false) == Some(&Spec::Traps) => {
+            } if self.never_returns(name) => {
                 let mut r = self.call(name, args, *line, self.produced(e), None, out)?;
                 // The loader stamps the file alone, so a body's recheck key
                 // holds no absolute line; the site's line is the call's.
