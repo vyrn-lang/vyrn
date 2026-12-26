@@ -697,6 +697,7 @@ compiler/vyrn-cli/tests/check/an_import_of_a_theorem_is_held_to_its_export.vyrn	
 compiler/vyrn-cli/tests/check/an_imported_type_name_is_not_a_value.vyrn	0	cbf29ce484222325	20	15	1373e5e12998c691
 compiler/vyrn-cli/tests/check/an_index_past_an_aliased_array_is_refused.vyrn	0	cbf29ce484222325	20	17	0182002bb5a4b51f
 compiler/vyrn-cli/tests/check/an_index_store_takes_the_key_type_a_lookup_takes.vyrn	0	cbf29ce484222325	20	19	857bf2140f7b3d20
+compiler/vyrn-cli/tests/check/an_initializer_may_not_call_a_function_of_its_modules_type.vyrn	0	cbf29ce484222325	20	17	9cf196c2174a301d
 compiler/vyrn-cli/tests/check/an_inline_refinement_on_a_merged_record_is_a_diagnostic_not_a_panic.vyrn	1	0310d9e72405f137	20	20	16a7ddc98f90a540
 compiler/vyrn-cli/tests/check/an_insert_proves_a_map_key_and_keeps_the_others.vyrn	0	cbf29ce484222325	20	14	d36f177ef8b44d11
 compiler/vyrn-cli/tests/check/an_insertion_sort_that_drops_a_value_is_no_permutation.vyrn	0	cbf29ce484222325	20	16	4652ce7c9151c782
@@ -2105,10 +2106,11 @@ examples/sparseset.vyrn	0	cbf29ce484222325	20	18	45752651072d9e6d
 examples/spectralnorm.vyrn	0	cbf29ce484222325	20	17	f97364708fe9d4e0
 examples/squarefits.vyrn	0	cbf29ce484222325	20	15	2427ba73a14a8af8
 examples/statemod/left.vyrn	0	cbf29ce484222325	20	19	e063866b0bc2f488
+examples/statemod/limit.vyrn	0	cbf29ce484222325	20	17	0337474e850023ca
 examples/statemod/right.vyrn	0	cbf29ce484222325	20	15	6cbd21ba62b35065
 examples/statemod/store.vyrn	0	cbf29ce484222325	20	13	b149b01c42b80738
 examples/statemod/trace.vyrn	0	cbf29ce484222325	20	16	5d98737cf3e7363f
-examples/statemod.vyrn	0	cbf29ce484222325	20	19	37e1a358ad20dabd
+examples/statemod.vyrn	0	cbf29ce484222325	20	19	5bdda2aae896798e
 examples/storage.vyrn	0	cbf29ce484222325	20	15	2d6c2e659f34fbc2
 examples/storefromarms.vyrn	0	cbf29ce484222325	20	16	334c52b6dcd00a2b
 examples/storekeepspart.vyrn	0	cbf29ce484222325	20	18	80c75e52ea639e88

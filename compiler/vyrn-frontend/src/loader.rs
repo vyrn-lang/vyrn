@@ -7298,7 +7298,8 @@ fn type_heads_of(
         true
     };
     bodies.for_each(|b| crate::ast::each_expr(b, &mut head));
-    for e in crate::movecheck::proof_exprs(p) {
+    let state = p.globals.iter().map(|g| &g.init);
+    for e in crate::movecheck::proof_exprs(p).into_iter().chain(state) {
         crate::ast::each_expr_in(e, &mut head);
     }
     out
@@ -9825,13 +9826,7 @@ pub(crate) fn resolve_owned_calls(p: &mut Program, record: &crate::checker::Reco
             }
         }
     };
-    let impls = (p.impls.iter_mut()).flat_map(|i| i.methods.iter_mut().chain(&mut i.places));
-    for b in (p.functions.iter_mut().chain(impls)).filter_map(|f| f.body.written_mut()) {
-        crate::project::walk_block(b, &mut write);
-    }
-    for t in p.tests.iter_mut().chain(&mut p.benches) {
-        crate::project::walk_block(&mut t.body, &mut write);
-    }
+    crate::project::walk_program(p, &mut write);
 }
 
 /// Keeps what the gen fn `gen` reaches ([`reached`]) in every module and drops
