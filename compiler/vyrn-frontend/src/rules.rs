@@ -1415,6 +1415,9 @@ rules! {
     AnnotationTarget {}
         "an annotation sits on a `type` declaration, a field, a variant, a function \
         or a parameter of one";
+    ParamDefault {}
+        "only a function with a body gives a parameter a default: an `extern fn`, an \
+        `intrinsic fn`, a protocol's member and an impl of one take every argument";
     DocAnonymous {}
         "a `///` doc on a field needs the outermost record of a `type` declaration; \
         name this record type and document it there, or write `//`";
@@ -1777,6 +1780,12 @@ rules! {
     FieldSetTwice { field } "field `{field}` set twice";
     MissingField { field, name } "missing field `{field}` for `{name}`";
     CallArity { shown, want, got } "`{shown}` expects {want} argument(s), got {got}";
+    DefaultBeforeRequired { name, later }
+        "`{name}` has a default and `{later}` after it has none: a call leaves out its last \
+        arguments, so a parameter after one with a default has a default too";
+    DefaultModify { name }
+        "`{name}` is a `modify` parameter, so it takes no default: the function writes \
+        through it to a place the caller names";
     NoTypeParams { shown }
         "`{shown}` declares no type parameters, so it takes no type arguments";
     ReceiverType { shown, pty, aty } "the receiver of `{shown}` expects {pty}, found {aty}";

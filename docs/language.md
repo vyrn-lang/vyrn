@@ -600,6 +600,7 @@ fn area(width: Int64, height: Int64) -> Int64 {
 - `x.f(a)` reaches only a function of `x`'s type's blocks or a member of a protocol the calling module sees, never a plain function: write `f(x, a)`. A generic receiver reaches only its bounds' members.
 - Two functions of one name in the blocks of one type, an `impl T` outside the module that declares `T`, and a method named like a field of `T` are refused.
 - `f<T>(..)` passes type arguments explicitly. A partial list is legal; the rest are inferred.
+- A parameter may have a default, `fn connect(host: String, port: Int64 = 80)`, and a call may leave out its last arguments: `connect("a")`. The default is an expression of the function's own module. It runs at each call that leaves the argument out, after the arguments before it, and may read them: `path: String = "/\{port}"`. A `where` clause comes before it, `n: Int64 where value > 0 = 4`, and checks it. Every parameter after one with a default has a default, and a `modify` parameter has none. A type's own functions take defaults too; an `extern fn`, an `intrinsic fn`, a protocol's member and an impl of one do not. A call that leaves an argument out has the clauses of the call that writes it, except that an implication or an `all(..)` in the result's clause is a fact of the caller only where each default left out is a number or a `Bool`. As a value the function takes every argument (`examples/defaults.vyrn`).
 - `mut fn` declares that a function changes state. Nothing checks it; `std/graphql` reads it to tell a mutation from a query.
 
 ### Capabilities
@@ -1113,6 +1114,7 @@ Each line is a program the compiler refuses, and the reason.
 - A `fork` of a call that does not wait, with a `modify` argument, through a function value, or inside a `region`: a task may outlive its forker, so it owns everything it holds.
 - A `Scoped` value kept in module state, such as a `Task<T>` or a `Stream<T>`: it stays in the scope that made it.
 - A constant that breaks a `where` clause: the type cannot hold it.
+- A parameter with a default before one without: a call leaves out its last arguments only.
 - A parameter's `where` clause that names a later or a `modify` parameter: it would not hold for the whole call.
 - A value type such as `Index<xs>` inside another type than a result's `Option`, or on a field, or at a parameter over a name that is no `read` parameter written before it: only a parameter's, a result's or a `let`'s clause carries its rule.
 - A write of a name a live `let` promise reads, where the compiler cannot prove the promise after it: nothing checks a value the write did not touch.

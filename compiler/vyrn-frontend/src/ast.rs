@@ -1012,6 +1012,20 @@ pub fn owner_of(name: &str) -> Option<(&str, &str)> {
     }
 }
 
+/// The function that a call of `f` with `n` arguments calls where `f` takes
+/// more: it takes those `n`, and its body passes the next parameter's default.
+/// The parser declares one for each parameter with a default, beside `f`. No
+/// source spells an `@` in a name.
+pub fn short_name(f: &str, n: usize) -> String {
+    format!("{f}@{n}")
+}
+
+/// The function whose defaults `name` passes, where [`short_name`] made it.
+pub fn full_name(name: &str) -> Option<&str> {
+    let (f, n) = name.rsplit_once('@')?;
+    (!f.is_empty() && n.bytes().all(|b| b.is_ascii_digit())).then_some(f)
+}
+
 /// Reports whether `name` is a synthetic inline-refinement type, `Decl.field`.
 /// The parser names it that way and the loader renames only the parent, so a `.`
 /// marks it and a user type never holds one.
@@ -1918,6 +1932,11 @@ impl Function {
         (self.body.written_mut()).unwrap_or_else(|| panic!("`{name}` is given and emitted"))
     }
 
+    /// Whether [`short_name`] names the function, which no source declares.
+    pub fn is_short(&self) -> bool {
+        full_name(&self.name).is_some()
+    }
+
     /// Returns a function no source spells: line 0, column 0, in the root
     /// module, with no doc, type parameters or flags. A caller sets the rest
     /// with struct update.
@@ -2077,6 +2096,9 @@ pub struct Param {
     /// The words of an `effects` clause after a `fn` type, as written: the most a
     /// function given here may do ([`crate::effects::Bound`]).
     pub effects: Option<Vec<String>>,
+    /// The text of the default, which a signature shows. The value is in the
+    /// body of a [`short_name`].
+    pub default: Option<String>,
 }
 
 /// A constant a type or a `match` arm spells: `"GET"`, `-1`, `true`.
@@ -3272,6 +3294,7 @@ impl Spellings {
 
     /// The name the declaration `linked` was written as.
     pub fn written<'a>(&'a self, linked: &'a str) -> &'a str {
+        let linked = full_name(linked).unwrap_or(linked);
         self.decls.get(linked).map_or(linked, |(w, _)| w)
     }
 
@@ -3324,8 +3347,10 @@ impl<'a> Speech<'a> {
     }
 
     /// The declaration `linked` as this sentence spells it: an impl method
-    /// `Filterable$Array$filter` as `Array.filter`.
+    /// `Filterable$Array$filter` as `Array.filter`, and a short function
+    /// ([`short_name`]) as its full one.
     pub fn name(&self, linked: &str) -> String {
+        let linked = full_name(linked).unwrap_or(linked);
         let written = self.table.written(linked);
         // A derived name (`derive$json$jsonEncoders$t..`) has more parts.
         let mut parts = written.split('$');
@@ -4113,6 +4138,7 @@ impl Param {
             col: 0,
             clause: None,
             effects: None,
+            default: None,
         }
     }
 

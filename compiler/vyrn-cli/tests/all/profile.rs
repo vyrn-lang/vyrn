@@ -76,6 +76,31 @@ fn first(text: &str, name: &str) -> u64 {
     number.parse().unwrap()
 }
 
+/// A default runs in the function it belongs to, so a call that leaves an argument out is one
+/// call of that function, a recursive one included.
+#[test]
+fn a_default_is_measured_in_its_function() {
+    let source = "\
+fn down(n: Int64, seen: Array<Int64> = [n]) -> Int64 {
+    if n == 0 {
+        return seen.length
+    }
+    return down(n - 1)
+}
+
+fn main() -> Int64 {
+    return down(3) - 1
+}
+";
+    let (_dir, file) = program("profile-default", source);
+    let run = ran(vyrn().args(["run", "--profile"]).arg(&file));
+    assert!(run.status.success(), "{}", norm(&run.stderr));
+    let calls = answer(&file, &["--by", "calls"]);
+    assert_eq!(first(&calls, "down"), 4, "{calls}");
+    has(&calls, &[":1  down  allocates `Array<Int64>`"]);
+    assert!(!calls.contains('@'), "{calls}");
+}
+
 /// `fib(15)` makes 1,973 calls. A call `fib` makes of itself folds into its first record, and
 /// every one is counted.
 #[test]

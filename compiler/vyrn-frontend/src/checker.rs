@@ -309,7 +309,8 @@ pub(crate) fn local_index(
             fn_line: f.line,
             out: &mut out,
         };
-        for p in &f.params {
+        // A short function's parameters are its full one's.
+        for p in f.params.iter().filter(|_| !f.is_short()) {
             v.row(&p.name, LocalKind::Param, p.line, p.col, Some(&p.ty));
         }
         if let Some(b) = f.body.written() {
@@ -790,7 +791,7 @@ fn check_accum_inner(
     for f in &program.functions {
         // The constructor of a field's own rule, `where$pListen.port`, in a
         // program checked before: no type owns it.
-        if f.name.starts_with(crate::ctor::PREFIX) {
+        if f.name.starts_with(crate::ctor::PREFIX) || f.is_short() {
             continue;
         }
         let Some((ty, name)) = crate::ast::owner_of(program.spellings.written(&f.name)) else {
@@ -1949,6 +1950,8 @@ pub struct CallDecl {
     pub shown: String,
     /// The parameter types, the receiver's first where `recv`.
     pub params: Vec<Type>,
+    /// How many of the last parameters have a default.
+    pub defaults: usize,
     /// How many type parameters the callee declares.
     pub type_params: usize,
     /// A method call: the receiver is argument 1 and no type argument is read.
@@ -2194,7 +2197,7 @@ struct Owned<'a> {
 impl<'a> Owned<'a> {
     fn of(functions: &'a [Function], spellings: &'a crate::ast::Spellings) -> Owned<'a> {
         let mut out = Owned::default();
-        for f in functions {
+        for f in functions.iter().filter(|f| !f.is_short()) {
             let written = spellings.written(&f.name);
             if let Some((ty, short)) = crate::ast::owner_of(written) {
                 let at = (f.module.as_deref(), ty, f.name.as_str());
@@ -4392,6 +4395,25 @@ impl<'a> Checker<'a> {
         })
     }
 
+    /// Refuses a default before a parameter without one, and one of a `modify`
+    /// parameter. Each default's type is its short function's to check.
+    fn check_defaults(&self, f: &Function) -> Result<(), Diagnostic> {
+        for (i, p) in f.params.iter().enumerate() {
+            if p.default.is_none() {
+                continue;
+            }
+            let (name, at) = (&p.name, (p.col, p.col + p.name.chars().count()));
+            if p.capability == Capability::Modify {
+                return Err(cerr_at!(p.line, at, DefaultModify, name));
+            }
+            if let Some(later) = f.params[i..].iter().find(|q| q.default.is_none()) {
+                let later = &later.name;
+                return Err(cerr_at!(p.line, at, DefaultBeforeRequired, name, later));
+            }
+        }
+        Ok(())
+    }
+
     /// Refuses an `extern` signature type outside the host ABI:
     /// integers, floats, `Bool`, `String`, `Array<UInt8>`, and `Unit` as a return. The first
     /// refusal is the `Err`; the rest stay in `errors`.
@@ -4564,6 +4586,7 @@ impl<'a> Checker<'a> {
             self.check_bounds(&f.type_params, &f.type_bounds, f.line)?;
             self.check_clause_bounds(f)?;
             self.check_clause_fields(f)?;
+            self.check_defaults(f)?;
             for p in &f.params {
                 // A function value cannot cross the host boundary, nor a
                 // generation-time signature.
@@ -7493,6 +7516,18 @@ impl<'a> Checker<'a> {
         expected: Option<&Type>,
         fn_ret: Option<&Type>,
     ) -> Result<Type, Diagnostic> {
+        // A short function names the next one, or the full one: no binding
+        // answers for it ([`crate::ast::short_name`]).
+        if let Some(full) = crate::ast::full_name(name) {
+            let callee = if self.fn_decls.contains_key(name) {
+                name
+            } else {
+                full
+            };
+            self.note_callee(node, callee);
+            let call = (args, false);
+            return self.call_declared(callee, call, written, line, scope, expected, fn_ret);
+        }
         // `recv::P.name(..)` names its callee: no binding, builtin or
         // function answers for it.
         if let CallForm::Protocol(p) = form {
@@ -7503,9 +7538,9 @@ impl<'a> Checker<'a> {
                 return self.method_call(name, Some(p), args, scope, expected, fn_ret, line);
             };
             self.owned_method(callee, &key, name, line)?;
-            if let Some(r) = &mut self.acc.borrow_mut().record {
-                r.owned.insert(node, callee.to_string());
-            }
+            let short = self.shorter(callee, args.len());
+            let callee = short.as_deref().unwrap_or(callee);
+            self.note_callee(node, callee);
             return self.call_declared(
                 callee,
                 (args, true),
@@ -7583,13 +7618,31 @@ impl<'a> Checker<'a> {
             }
             _ => None,
         };
-        if let Some(callee) = owned {
-            if let Some(r) = &mut self.acc.borrow_mut().record {
-                r.owned.insert(node, callee.to_string());
-            }
+        let called = owned.unwrap_or(name);
+        let short = match owned.is_some() || !dot {
+            true => self.shorter(called, args.len()),
+            false => None,
+        };
+        if let Some(callee) = short.as_deref().or(owned) {
+            self.note_callee(node, callee);
             return self.call_declared(callee, (args, dot), written, line, scope, expected, fn_ret);
         }
         self.call_declared(name, (args, dot), written, line, scope, expected, fn_ret)
+    }
+
+    /// Records that the call `node` calls `callee`, which its name does not say.
+    fn note_callee(&self, node: NodeId, callee: &str) {
+        if let Some(r) = &mut self.acc.borrow_mut().record {
+            r.owned.insert(node, callee.to_string());
+        }
+    }
+
+    /// The short function that a call of `name` with `got` arguments calls,
+    /// where `name` takes more and gives the rest a default.
+    fn shorter(&self, name: &str, got: usize) -> Option<String> {
+        let f = &self.functions[self.fn_decls.get(name)?.index()];
+        f.params.get(got)?.default.as_ref()?;
+        Some(crate::ast::short_name(name, got)).filter(|s| self.fn_decls.contains_key(s.as_str()))
     }
 
     /// The type key of `ty` and the module that declares it: its declaration's,
@@ -8889,6 +8942,10 @@ impl<'a> Checker<'a> {
                 let decl = CallDecl {
                     shown: shown.to_string(),
                     params: params.to_vec(),
+                    defaults: (self.fn_decls.get(d.key)).map_or(0, |f| {
+                        let ps = &self.functions[f.index()].params;
+                        ps.iter().filter(|p| p.default.is_some()).count()
+                    }),
                     type_params: d.type_params.map_or(0, |tps| TypeParam::written(tps)),
                     recv: recv.is_some(),
                 };
@@ -9107,6 +9164,10 @@ impl<'a> Checker<'a> {
             for (tp, f) in pairs.iter().filter(|(tp, _)| tp.kind == Kind::Type) {
                 let tp = tp.name.as_str();
                 if !subst.contains_key(f) && !named(f) && !named(tp) {
+                    // The default a short function passes may name it.
+                    if crate::ast::full_name(d.key).is_some() {
+                        return Err(cerr!(line, InferParam, tp, name = DeclName(shown)));
+                    }
                     subst.insert(f.clone(), Bound::Type(Type::Never));
                     unfixed.push(tp);
                 }

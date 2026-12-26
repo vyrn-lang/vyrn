@@ -2764,6 +2764,12 @@ an annotation sits on a `type` declaration, a field, a variant, a function or a 
 
 [Example](../compiler/vyrn-cli/tests/check/row_annotation_target.vyrn)
 
+## ParamDefault
+
+only a function with a body gives a parameter a default: an `extern fn`, an `intrinsic fn`, a protocol's member and an impl of one take every argument
+
+[Example](../compiler/vyrn-cli/tests/check/a_default_needs_a_function_with_a_body.vyrn)
+
 ## DocAnonymous
 
 a `///` doc on a field needs the outermost record of a `type` declaration; name this record type and document it there, or write `//`
@@ -3611,6 +3617,18 @@ missing field `{field}` for `{name}`
 
 [Example](../compiler/vyrn-cli/tests/check/call_args.vyrn)
 
+## DefaultBeforeRequired
+
+`{name}` has a default and `{later}` after it has none: a call leaves out its last arguments, so a parameter after one with a default has a default too
+
+[Example](../compiler/vyrn-cli/tests/check/a_default_stands_for_the_last_arguments.vyrn)
+
+## DefaultModify
+
+`{name}` is a `modify` parameter, so it takes no default: the function writes through it to a place the caller names
+
+[Example](../compiler/vyrn-cli/tests/check/a_default_stands_for_the_last_arguments.vyrn)
+
 ## NoTypeParams
 
 `{shown}` declares no type parameters, so it takes no type arguments
@@ -3667,7 +3685,7 @@ this lambda returns {t}, but `{callee}` expects it to return {r}
 
 `{vn}` takes {got} argument(s), but `{callee}` argument {n} expects a {want}-argument function
 
-[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_default_stands_for_the_last_arguments.vyrn)
 
 ## NotFnArg
 

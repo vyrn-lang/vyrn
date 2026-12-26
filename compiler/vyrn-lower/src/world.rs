@@ -1042,7 +1042,7 @@ impl World {
                 .collect::<Vec<_>>()
                 .join(" and ")
         };
-        let name = |f: FnId| format!("`{}`", self.spoken(f));
+        let name = |f| self.spoken(f);
         let mut out = Vec::new();
         if let Some(pre) = first.pre.get(&id) {
             let mut callers: Vec<FnId> = (self.bodies.iter())
@@ -1196,7 +1196,7 @@ impl World {
         if !unshown.is_empty() {
             out.push(match kept.broken.get(decl) {
                 Some(f) => format!(
-                    "invariant {} (inferred), unproved: `{}` does not show it",
+                    "invariant {} (inferred), unproved: {} does not show it",
                     join(&unshown),
                     self.spoken(*f)
                 ),
@@ -1206,9 +1206,9 @@ impl World {
         out
     }
 
-    /// The name function `id` was written under, without its module's.
+    /// The name function `id` was written under, without its module's, as code.
     fn spoken(&self, id: FnId) -> String {
-        match self.bodies.get(&id) {
+        let said = match self.bodies.get(&id) {
             Some(Some(s)) => s
                 .body
                 .name
@@ -1216,7 +1216,11 @@ impl World {
                 .next()
                 .unwrap_or(&s.body.name)
                 .to_string(),
-            _ => "a body".into(),
+            _ => return "a body".into(),
+        };
+        match vyrn_frontend::ast::full_name(&said) {
+            Some(full) => format!("`{full}` with its default"),
+            None => format!("`{said}`"),
         }
     }
 

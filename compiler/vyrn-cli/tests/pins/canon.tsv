@@ -1,10 +1,10 @@
 census	count
-roots	703
+roots	704
 roots that do not check	37
 members BoolLambda	21
-members Condition	4943
+members Condition	4945
 members KeyBlockLambda	7
-members KeyLambda	156
+members KeyLambda	157
 members MoreStatements	27
 members OneReturn	96
 unfit Bool functions Effect	15
@@ -64,26 +64,26 @@ every predicate, within one file: L2 complement pairs	0
 every predicate, within one file: most atoms at L2	10
 every predicate, within one file: most diagram nodes at L2	53
 every predicate, within one file: decided at L2 by step Whole	144
-key and other lambdas, across the corpus: members	163
+key and other lambdas, across the corpus: members	164
 key and other lambdas, across the corpus: L0 identities	122
-key and other lambdas, across the corpus: L0 pairs	106
+key and other lambdas, across the corpus: L0 pairs	107
 key and other lambdas, across the corpus: L1 identities	122
-key and other lambdas, across the corpus: L1 pairs	106
+key and other lambdas, across the corpus: L1 pairs	107
 key and other lambdas, across the corpus: L2 identities	121
-key and other lambdas, across the corpus: L2 pairs	107
+key and other lambdas, across the corpus: L2 pairs	108
 key and other lambdas, across the corpus: most atoms at L2	0
 key and other lambdas, across the corpus: most diagram nodes at L2	0
-key and other lambdas, across the corpus: decided at L2 by step Whole	163
-conditions, within one function: members	4943
-conditions, within one function: L0 identities	4765
+key and other lambdas, across the corpus: decided at L2 by step Whole	164
+conditions, within one function: members	4945
+conditions, within one function: L0 identities	4767
 conditions, within one function: L0 pairs	233
 conditions, within one function: L0 complement pairs	3
-conditions, within one function: L1 identities	4765
+conditions, within one function: L1 identities	4767
 conditions, within one function: L1 pairs	233
 conditions, within one function: L1 complement pairs	28
-conditions, within one function: L2 identities	4764
+conditions, within one function: L2 identities	4766
 conditions, within one function: L2 pairs	234
 conditions, within one function: L2 complement pairs	44
 conditions, within one function: most atoms at L2	14
 conditions, within one function: most diagram nodes at L2	30
-conditions, within one function: decided at L2 by step Whole	4943
+conditions, within one function: decided at L2 by step Whole	4945

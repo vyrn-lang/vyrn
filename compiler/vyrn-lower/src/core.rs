@@ -1092,7 +1092,11 @@ fn judged(facts: &NodeTypes<'_>, own: &Ownership, sp: &Speech, islanded: bool) -
                 // callee with no parameters has no receiver slot.
                 let dot = usize::from(form.has_receiver() && !d.params.is_empty());
                 if d.params.len() != args.len() {
-                    let (want, got) = (d.params.len() - dot, args.len() - dot);
+                    let (most, got) = (d.params.len() - dot, args.len() - dot);
+                    let want = match d.defaults {
+                        0 => most.to_string(),
+                        n => format!("{} to {most}", most - n),
+                    };
                     return Some(rule!(CallArity, shown, want, got));
                 }
                 // A type argument to a callee that declares none would look

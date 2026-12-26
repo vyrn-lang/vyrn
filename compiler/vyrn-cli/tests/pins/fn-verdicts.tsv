@@ -389,6 +389,17 @@ examples/ctorstd.vyrn	field	yes	no, its effect set is alloc
 examples/ctorstd.vyrn	big	yes	no, its effect set is alloc
 examples/ctorstd.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
 examples/ctorstd.vyrn	double	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc
+examples/defaults.vyrn	port	yes	no, its effect set is module-state
+examples/defaults.vyrn	connect	yes	no, its effect set is alloc
+examples/defaults.vyrn	fill	yes	no, its effect set is alloc
+examples/defaults.vyrn	shout	yes	no, its effect set is alloc
+examples/defaults.vyrn	half	yes	yes, emulated Int64
+examples/defaults.vyrn	countdown	yes	no, it is recursive
+examples/defaults.vyrn	Counter.of	yes	no, the value of line 54 is Counter, not an integer, Float32, Bool or a read array of one
+examples/defaults.vyrn	Counter.add	yes	no, `self` is Counter, not an integer, Float32, Bool or a read array of one
+examples/defaults.vyrn	Counter.scaled	yes	no, `self` is Counter, not an integer, Float32, Bool or a read array of one
+examples/defaults.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output, module-state
+examples/defaults.vyrn	total	no, it calls a function value	no, it is not trap-free
 examples/derive.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/derived.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/derived.vyrn	Int64.pretty	yes	no, its effect set is alloc

@@ -6319,10 +6319,16 @@ fn decls(p: &Program) -> impl Iterator<Item = Decl<'_>> {
             injected: is_injected(t),
             ..d(&t.name, DeclKind::Type, t.exported, &t.export_to, t.line)
         })
-        .chain(p.functions.iter().map(|f| Decl {
-            is_extern: f.is_extern,
-            ..d(&f.name, DeclKind::Fn, f.exported, &f.export_to, f.line)
-        }))
+        // A short function follows the function whose defaults it passes.
+        .chain(
+            (p.functions
+                .iter()
+                .filter(|f| crate::ast::full_name(&f.name).is_none()))
+            .map(|f| Decl {
+                is_extern: f.is_extern,
+                ..d(&f.name, DeclKind::Fn, f.exported, &f.export_to, f.line)
+            }),
+        )
         .chain(p.protocols.iter().map(|pr| {
             d(
                 &pr.name,
@@ -9594,19 +9600,58 @@ fn drop_unreached(
     program.functions = functions.filter_map(|(f, k)| k.then_some(f)).collect();
 }
 
-/// Writes the callee of each dot call the checker resolved to a type's own
-/// function, by call node, into the call: `x.f()` calls `T.f` or `x::T.f()`
-/// does, which a `Method` call then names.
-pub(crate) fn resolve_owned_calls(p: &mut Program, callees: &HashMap<NodeId, String>) {
+/// Writes the callee of each call the checker resolved to another name, by
+/// call node, into the call: `x.f()` calls `T.f` or `x::T.f()` does, which a
+/// `Method` call then names, and `f(a)` calls `f`'s short function. Where each
+/// default the call leaves to it is a scalar literal, the call passes them to
+/// `f` itself, so it is the call that writes them.
+pub(crate) fn resolve_owned_calls(p: &mut Program, record: &crate::checker::Recorded) {
+    let callees = &record.owned;
     if callees.is_empty() {
         return;
     }
+    let short = p.functions.iter().filter(|f| f.is_short());
+    let defaults: HashMap<Name, Expr> = short
+        .filter_map(|f| match f.body.written()?.stmts.first()? {
+            Stmt::Return {
+                value: Some(Expr::Call { args, .. }),
+                ..
+            } => Some((f.name.clone(), args.last()?.clone())),
+            _ => None,
+        })
+        .collect();
+    // The full function of `callee` and the literals its call passes after
+    // the first `n` arguments. A literal keeps its node, whose type the check
+    // recorded.
+    let filled = |callee: &str, mut n: usize| {
+        let full = crate::ast::full_name(callee)?;
+        let mut out: Vec<Expr> = Vec::new();
+        while let Some(d) = defaults.get(crate::ast::short_name(full, n).as_str()) {
+            let scalar = matches!(d, Expr::Int(..) | Expr::Float(..) | Expr::Bool(..));
+            out.push(scalar.then(|| d.clone())?);
+            n += 1;
+        }
+        Some((full.to_string(), out))
+    };
     let mut write = |e: &mut Expr| {
-        if let Expr::Call { form, name, id, .. } = e {
+        if let Expr::Call {
+            form,
+            name,
+            id,
+            args,
+            ..
+        } = e
+        {
             if let Some(callee) = callees.get(&id.0) {
                 name.clone_from(callee);
+                // A refused call keeps the declaration it was checked against.
+                let taken = !record.calls.contains_key(&id.0);
+                if let Some((full, rest)) = taken.then(|| filled(callee, args.len())).flatten() {
+                    *name = full;
+                    args.extend(rest);
+                }
                 *form = match form {
-                    CallForm::Static(_) => CallForm::Plain,
+                    CallForm::Static(_) | CallForm::Plain => CallForm::Plain,
                     _ => CallForm::Method,
                 };
             }
@@ -9697,11 +9742,14 @@ fn reached<'a>(program: &'a Program, mut work: Vec<&'a str>) -> HashSet<&'a str>
         .map(|f| (f.name.as_str(), f))
         .collect();
     // A type's own functions by the name `x.f()` spells, which the checker
-    // resolves by the receiver's type.
+    // resolves by the receiver's type, and the short functions of each name.
     let mut owned: HashMap<&str, Vec<&str>> = HashMap::new();
     for f in &program.functions {
         if let Some((_, short)) = crate::ast::owner_of(program.spellings.written(&f.name)) {
             owned.entry(short).or_default().push(&f.name);
+        }
+        if let Some(full) = crate::ast::full_name(&f.name) {
+            owned.entry(full).or_default().push(&f.name);
         }
     }
     let state: HashMap<&str, &Expr> = (program.globals.iter())
@@ -10279,6 +10327,16 @@ struct Renamer<'a> {
     theorems: &'a HashSet<String>,
 }
 
+/// The name `map` gives the function `name`; a short function's
+/// ([`crate::ast::short_name`]) is made of its full one's.
+fn renamed<'a>(map: &'a HashMap<String, String>, name: &str) -> Option<Cow<'a, str>> {
+    if let Some(m) = map.get(name) {
+        return Some(Cow::Borrowed(m));
+    }
+    let full = crate::ast::full_name(name)?;
+    Some(Cow::Owned(map.get(full)?.clone() + &name[full.len()..]))
+}
+
 /// Renames the calls of a clause and their type arguments through the map,
 /// as [`Renamer`] renames a body's: a clause calls a predicate by the name
 /// its module wrote. Its names are parameters, `value` and locals, which no
@@ -10350,7 +10408,9 @@ impl BodyVisitMut for Renamer<'_> {
                 let ns_receiver =
                     matches!(args.first(), Some(Expr::Var { name: h, .. }) if self.ns.contains(h));
                 if !ns_receiver && !locals.contains(name) {
-                    ren(self.map, name);
+                    if let Some(r) = renamed(self.map, name) {
+                        r.as_ref().clone_into(name);
+                    }
                 }
             }
             Expr::TryConstruct { name, .. }
@@ -10775,8 +10835,8 @@ fn rename_decls_in_module(
         }
     }
     for f in &mut p.functions {
-        if let Some(r) = map.get(f.name.as_str()) {
-            f.name = r.as_str().into();
+        if let Some(r) = renamed(map, &f.name) {
+            f.name = r.as_ref().into();
         }
     }
     for pr in &mut p.protocols {

@@ -929,6 +929,7 @@ fn forwarded_to(
             id: Id::NEW,
             clause: None,
             effects: None,
+            default: None,
         };
         let mut params = vec![param("self".into(), recv.cap, imp.ty.clone())];
         for (k, (t, cap)) in sig.params.iter().zip(&sig.param_caps).enumerate() {
@@ -1074,6 +1075,7 @@ fn derived_member(
         id: Id::NEW,
         clause: None,
         effects: None,
+        default: None,
     }];
     for (j, t) in sig.params.iter().enumerate() {
         let name = (sig.names.get(j).cloned()).unwrap_or_else(|| match sig.params.len() {
@@ -1093,6 +1095,7 @@ fn derived_member(
             id: Id::NEW,
             clause: None,
             effects: None,
+            default: None,
         });
     }
     // A member of two values pairs the other operand's fields with the

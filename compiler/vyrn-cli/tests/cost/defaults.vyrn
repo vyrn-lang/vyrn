@@ -1,0 +1,47 @@
+//! What a call that leaves an argument out costs, per kind of default.
+
+/// A literal: the call passes it, so it costs nothing in `scaled`.
+fn scaled(n: Int64, by: Int64 = 2) -> Int64 {
+    return n * by
+}
+
+/// An allocation: a row at the default's own line.
+fn total(
+    n: Int64,
+    seen: Array<Int64> = [n, n + 1],
+) -> Int64 {
+    let mut sum = 0
+    for x in seen {
+        sum += x
+    }
+    return sum
+}
+
+/// A check in a default, kept at its line: `at` traps for a call that leaves `i` out.
+fn at(xs: Array<Int64>, i: Int64 = xs[1]) -> Int64 {
+    return i
+}
+
+/// A function that itself keeps a check, whatever its default does.
+fn deep(n: Int64, xs: Array<Int64> = [n]) -> Int64 {
+    return xs[n - 1]
+}
+
+/// Clauses, which a call that leaves out `by` or `to` shows and relies on as one that writes
+/// them: `clauses` keeps no check.
+fn next(n: Int64 where value >= 0, by: Int64 = 1) -> Int64 where value == n + by {
+    return n + by
+}
+
+fn capped(n: Int64 where value >= 0, to: Int64 where value >= n = n + 2) -> Int64 where n <= value && value <= to {
+    return n
+}
+
+fn clauses() -> Int64 {
+    let xs = [1, 2, 3]
+    return xs[next(1)] + xs[capped(0)]
+}
+
+fn main() -> Int64 {
+    return scaled(1) + total(2) + at([3, 4]) + at([], 5) + deep(1) + clauses()
+}

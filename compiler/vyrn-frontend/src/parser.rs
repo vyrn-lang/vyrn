@@ -918,6 +918,9 @@ struct Build<'a> {
     /// The annotations on a `type` declaration's fields and variants, in source
     /// order, drained into its [`TypeDecl::annotations`].
     member_anns: Vec<Annotation>,
+    /// The defaults of the parameters just read, in order, which
+    /// [`Build::shorter`] takes.
+    defaults: Vec<Expr>,
     /// Their `///` docs, drained into its [`TypeDecl::member_docs`].
     member_docs: Vec<MemberDoc>,
     /// The fields of a `type` declaration's outermost record not marked
@@ -1003,6 +1006,46 @@ struct TypeParts {
     preds: Vec<(String, Expr)>,
 }
 
+/// The conjuncts of the result clause `rule` that hold of a call which passes
+/// `value` for the parameter `name`, with `value` in its place. A conjunct over
+/// a parameter whose default a clause cannot say, such as a call, is left out,
+/// and so is an implication or a quantifier, which a function that only hands
+/// on a call's result cannot prove of it.
+fn put_in(rule: &Expr, name: &str, value: &Expr) -> Option<Expr> {
+    fn sayable(e: &Expr) -> bool {
+        match e {
+            Expr::Int(..) | Expr::Bool(..) | Expr::Str(..) | Expr::Var { .. } => true,
+            Expr::Field { expr, .. } | Expr::Unary { expr, .. } => sayable(expr),
+            Expr::Binary { lhs, rhs, .. } => sayable(lhs) && sayable(rhs),
+            _ => false,
+        }
+    }
+    let mut parts = Vec::new();
+    crate::core::check::split(rule, &mut parts);
+    let sayable = sayable(value);
+    let kept = parts.into_iter().filter_map(|p| {
+        let mut p = p.clone();
+        let (mut named, mut proved) = (false, false);
+        crate::project::walk_bare(&mut p, &mut |e| {
+            if matches!(e, Expr::Var { name: n, .. } if n == name) {
+                named = true;
+                *e = value.clone();
+            }
+            let implies = |op: &BinOp| *op == BinOp::Implies;
+            proved |= matches!(e, Expr::Bounded { .. } | Expr::Forall { .. })
+                || matches!(e, Expr::Binary { op, .. } if implies(op));
+        });
+        ((sayable || !named) && !proved).then_some(p)
+    });
+    kept.reduce(|lhs, rhs| Expr::Binary {
+        op: BinOp::And,
+        lhs: Box::new(lhs),
+        rhs: Box::new(rhs),
+        line: value.line(),
+        id: Id::NEW,
+    })
+}
+
 impl<'a> Build<'a> {
     /// The read after the run, which takes each token's payload.
     fn take(
@@ -1019,6 +1062,7 @@ impl<'a> Build<'a> {
             aliases: Default::default(),
             field_preds: None,
             member_anns: Vec::new(),
+            defaults: Vec::new(),
             member_docs: Vec::new(),
             member_private: Default::default(),
             extra_stmts: Vec::new(),
@@ -1037,6 +1081,7 @@ impl<'a> Build<'a> {
             aliases: Default::default(),
             field_preds: None,
             member_anns: Vec::new(),
+            defaults: Vec::new(),
             member_docs: Vec::new(),
             member_private: Default::default(),
             extra_stmts: Vec::new(),
@@ -1350,7 +1395,9 @@ impl<'a> Build<'a> {
                 f.is_mut = is_mut;
                 annotations.append(&mut f.annotations);
                 f.annotations = annotations;
+                let shorter = self.shorter(&f);
                 program.functions.push(f);
+                program.functions.extend(shorter);
             }
             Tok::Import => program.imports.push(self.import_decl()),
             Tok::Type if self.at_prop() => {
@@ -1897,7 +1944,9 @@ impl<'a> Build<'a> {
                 for (p, bs) in &type_bounds {
                     f.type_bounds.extend(p, bs.iter().cloned());
                 }
+                let shorter = self.shorter(&f);
                 program.functions.push(f);
+                program.functions.extend(shorter);
             }
             return;
         }
@@ -2058,6 +2107,7 @@ impl<'a> Build<'a> {
                 col: self_col,
                 clause: None,
                 effects: None,
+                default: None,
             });
             more = self.eat(&Tok::Comma);
         }
@@ -2077,6 +2127,7 @@ impl<'a> Build<'a> {
                 col,
                 clause: None,
                 effects,
+                default: None,
             });
             more = self.eat(&Tok::Comma);
         }
@@ -2726,7 +2777,7 @@ impl<'a> Build<'a> {
         }
     }
 
-    /// `(name: [capability] Type [where clause], ..)`: a function's
+    /// `(name: [capability] Type [where clause] [= default], ..)`: a function's
     /// parameter list, parentheses included. In `impl T { .. }`, `owner` is
     /// `T`, and a first `[capability] self` is a parameter of type `T`.
     fn params(&mut self, owner: Option<&Type>) -> Vec<Param> {
@@ -2745,6 +2796,7 @@ impl<'a> Build<'a> {
                     col,
                     clause: None,
                     effects: None,
+                    default: None,
                 });
                 self.eat(&Tok::Comma);
             }
@@ -2762,6 +2814,9 @@ impl<'a> Build<'a> {
             let ty = b.type_();
             let effects = b.effects();
             let clause = b.eat(&Tok::Where).then(|| b.expr());
+            let value = b.eat(&Tok::Eq).then(|| b.expr());
+            let default = value.as_ref().map(crate::checker::pred_summary);
+            b.defaults.extend(value);
             params.push(Param {
                 id: Id::started((line, col)),
                 name,
@@ -2771,6 +2826,7 @@ impl<'a> Build<'a> {
                 col,
                 clause,
                 effects,
+                default,
             });
         });
         params
@@ -2867,6 +2923,77 @@ impl<'a> Build<'a> {
             annotations,
             rules: None,
         }
+    }
+
+    /// The function each call of `f` that leaves arguments out calls
+    /// ([`crate::ast::short_name`]), in the order of the parameters whose
+    /// default it passes: `f@1(a) { return f@2(a, X) }`. A default is thus
+    /// written once, reads the parameters before its own, and runs at the call.
+    /// Its result holds what `f`'s does, with the default in the place of the
+    /// parameter ([`put_in`]).
+    fn shorter(&mut self, f: &Function) -> Vec<Function> {
+        let defaults = std::mem::take(&mut self.defaults);
+        if defaults.is_empty() {
+            return Vec::new();
+        }
+        let first = f.params.len() - defaults.len();
+        // The checker refuses any other list.
+        let taken = |p: &Param| p.default.is_some() && p.capability != Capability::Modify;
+        if !f.params[first..].iter().all(taken) {
+            return Vec::new();
+        }
+        let mut rule = f.ret_clause.clone();
+        let mut shorter: Vec<Function> = Vec::with_capacity(defaults.len());
+        for (k, value) in defaults.into_iter().enumerate().rev() {
+            let n = first + k;
+            rule = rule.and_then(|r| put_in(&r, &f.params[n].name, &value));
+            let params: Vec<Param> = (f.params[..n].iter())
+                .map(|p| Param {
+                    id: Id::NEW,
+                    ..p.clone()
+                })
+                .collect();
+            let line = f.params[n].line;
+            let read = params.iter().map(|p| Expr::Var {
+                name: p.name.to_string(),
+                line,
+                id: Id::NEW,
+            });
+            let call = Expr::Call {
+                id: Id::NEW,
+                name: crate::ast::short_name(&f.name, n + 1),
+                args: read.chain([value]).collect(),
+                mark: Mark::Plain,
+                type_args: Vec::new(),
+                form: CallForm::Plain,
+                line,
+            };
+            let ret = Stmt::Return {
+                value: Some(call),
+                line,
+                id: Id::NEW,
+            };
+            shorter.push(Function {
+                type_params: f.type_params.clone(),
+                type_bounds: f.type_bounds.clone(),
+                clause_bounds: match rule {
+                    Some(_) => f.clause_bounds.clone(),
+                    None => Default::default(),
+                },
+                ret_clause: rule.clone(),
+                line: f.line,
+                is_gen: f.is_gen,
+                is_mut: f.is_mut,
+                ..Function::synth(
+                    crate::ast::short_name(&f.name, n),
+                    params,
+                    f.ret.clone(),
+                    vec![ret],
+                )
+            });
+        }
+        shorter.reverse();
+        shorter
     }
 
     /// Whether the `type` here declares a proposition by its rules, whose
@@ -4266,6 +4393,7 @@ impl<'a> Build<'a> {
             aliases: std::mem::take(&mut self.aliases),
             field_preds: None,
             member_anns: Vec::new(),
+            defaults: Vec::new(),
             member_docs: Vec::new(),
             member_private: Default::default(),
             extra_stmts: Vec::new(),
