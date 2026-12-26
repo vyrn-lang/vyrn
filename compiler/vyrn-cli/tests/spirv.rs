@@ -434,11 +434,13 @@ fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
     };
     let devices = gpu::devices();
     assert!(!devices.is_empty(), "no Vulkan device");
-    // Each with its fills. `checks` and `rules` end at the check their last kernel fails.
+    // Each with its fills. `checks`, `maps` and `rules` end at the check their last kernel fails.
     let programs = [
         ("fills.vyrn", 5, false, ""),
         ("floats.vyrn", 2, true, ""),
         ("arrays.vyrn", 3, false, ""),
+        ("sums.vyrn", 4, true, ""),
+        ("maps.vyrn", 16, false, "error: division by zero"),
         ("checks.vyrn", 2, false, "error: "),
         (
             "rules.vyrn",

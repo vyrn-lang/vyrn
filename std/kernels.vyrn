@@ -1,12 +1,52 @@
 /// A device that runs one function over many indexes, and the CPU's threads as one.
 
-import { parRuns, workers } from "std/par"
+import { parMap, parRuns, workers } from "std/par"
 
-/// A device that computes an array by one function of the index. Each device
-/// gives the same array.
+/// A device that computes arrays by one function of an index or an element. Each
+/// device gives the same results.
 export protocol Kernels {
     /// `f` of each index from 0 up to `n`, in order.
     fn fill<T>(self, n: Int64, f: fn(Int64) -> T effects trap) -> Array<T>
+
+    /// `f` of each element of `xs`, in order.
+    fn map<T, R>(self, xs: Array<T>, f: fn(T) -> R effects trap) -> Array<R>
+
+    /// `xs` folded by `f` from `zero`: each run of 256 elements from its first,
+    /// then `zero` and those answers in order. So a rounding `f` gives one answer
+    /// on every device, and an associative `f` the fold of `xs`.
+    fn reduce<T>(self, xs: Array<T>, zero: T, f: fn(T, T) -> T effects trap) -> T
+}
+
+/// How many elements a device folds in one run of `reduce`. The answer depends on
+/// it where `f` rounds.
+export fn reduceSize() -> Int64 {
+    return 256
+}
+
+/// Each run of `xs` from element `from` on folded by `f` from its first, after `out`.
+export fn reduceRuns<T>(xs: Array<T>, from: Int64, out: consume Array<T>, f: fn(T, T) -> T effects alloc + trap + unbounded) -> Array<T> {
+    let mut runs = out
+    let mut at = from
+    while at < xs.length {
+        let mut run = xs[at].copy()
+        for i in 1..reduceSize() {
+            if at + i < xs.length {
+                run = f(run, xs[at + i])
+            }
+        }
+        runs.push(run)
+        at = at + reduceSize()
+    }
+    return runs
+}
+
+/// The answers of the runs folded by `f` from `zero`: what `reduce` answers.
+export fn reduceEnd<T>(runs: Array<T>, zero: T, f: fn(T, T) -> T effects alloc + trap + unbounded) -> T {
+    let mut out = zero.copy()
+    for x in runs {
+        out = f(out, x)
+    }
+    return out
 }
 
 /// The CPU as a device.
@@ -32,8 +72,23 @@ fn each<T>(from: Int64, to: Int64, f: fn(Int64) -> T effects alloc + trap + unbo
     return out
 }
 
+/// The elements of `runs`, in order; there are `n`.
+fn joined<T>(runs: consume Array<Array<T>>, n: Int64) -> Array<T> {
+    let mut out: Array<T> = []
+    if n > 0 {
+        out.reserve(n)
+    }
+    for run in consume runs {
+        for x in consume run {
+            out.push(x)
+        }
+    }
+    return out
+}
+
 // A thread takes a run of indexes at a time, four for each thread, so one that
-// ends early takes another.
+// ends early takes another. Only the elements a job reads are copied to it, so
+// `map` and `reduce` are no `fill` that captures `xs`.
 impl Kernels for Cpu {
     fn fill<T>(self, n: Int64, f: fn(Int64) -> T effects alloc + trap + unbounded) -> Array<T> {
         if self.count < 2 || n < 2 {
@@ -41,14 +96,16 @@ impl Kernels for Cpu {
         }
         let size = n / (self.count * 4) + 1
         let starts = each(0, (n - 1) / size + 1, k -> k * size)
-        let runs = parRuns(starts, 1, at -> each(at[0], if at[0] + size < n { at[0] + size } else { n }, f))
-        let mut out: Array<T> = []
-        out.reserve(n)
-        for run in consume runs {
-            for x in consume run {
-                out.push(x)
-            }
-        }
-        return out
+        return joined(parRuns(starts, 1, at -> each(at[0], if at[0] + size < n { at[0] + size } else { n }, f)), n)
+    }
+
+    fn map<T, R>(self, xs: Array<T>, f: fn(T) -> R effects alloc + trap + unbounded) -> Array<R> {
+        return parMap(xs, f)
+    }
+
+    fn reduce<T>(self, xs: Array<T>, zero: T, f: fn(T, T) -> T effects alloc + trap + unbounded) -> T {
+        let size = (xs.length / (self.count * 4 * reduceSize()) + 1) * reduceSize()
+        let parts = parRuns(xs, size, some -> reduceRuns(some, 0, [], f))
+        return reduceEnd(joined(parts, xs.length / reduceSize() + 1), zero, f)
     }
 }

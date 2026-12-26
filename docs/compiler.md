@@ -915,6 +915,12 @@ program that computes no `Float32` asks for nothing.
 
 ### A kernel called from a program
 
+`Kernels.map` and `Kernels.reduce` are `fill` of a lambda that calls the function
+they take (`std/gpu`). So a kernel calls a function that takes one, a function
+passed on and a function a lambda captured, each known at the call
+(`core::Target`): `spirv::function` writes one function per target. `reduce`
+gives a lane to each full run and folds the last run and the answers on the CPU.
+
 `fill(n, f)` on a `std/gpu` device calls the intrinsic `runLanes(n, f)`, or
 `runFloatLanes` where the device may compute `Float32`, and each `f` gives an
 instance of its own. The emitter writes that function as a module of
