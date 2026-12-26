@@ -73,7 +73,7 @@ pub const ROW: u32 = 65535;
 /// Returns the module of `program`'s root kernels. It runs only on a device that promises
 /// the CPU's `Float32` results, a `native` one on any.
 pub fn compile(program: &Program, world: &World, native: bool) -> Result<Module, String> {
-    crate::check_instantiations(world)?;
+    crate::check_instantiations(program, world)?;
     let kernels: Vec<FnId> = (verdict::table(program, world).into_iter())
         .filter(|v| v.kernel.is_ok())
         .map(|v| v.id)

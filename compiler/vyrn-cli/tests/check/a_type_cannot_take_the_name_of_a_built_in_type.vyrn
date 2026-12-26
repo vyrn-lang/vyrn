@@ -1,0 +1,8 @@
+// The grammar reads `Logger` as the built-in type wherever a type stands, so a
+// record of the name could be built and never named; the name is refused.
+type Logger = { prefix: String }
+
+fn main() -> Int64 {
+    let l = Logger { prefix: "app" }
+    return l.prefix.byteLength
+}

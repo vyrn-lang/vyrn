@@ -111,8 +111,8 @@ static struct w2c_vyrn__gpu g_vyrn__gpu;
    driver writes this block from the header wasm2c just produced, so the
    signatures cannot disagree with the module's imports. It defines
    `VYRN_INSTANTIATE`, whose arguments are the namespaces the module imports,
-   `VYRN_WAKE` when the module waits, `VYRN_FETCH` when it sends requests,
-   `VYRN_SERVE` when it serves, `VYRN_OPS` with either, `VYRN_PAR` when it
+   `VYRN_WAKE` when the module waits, `VYRN_OPS` when it starts operations of
+   the host, each an `OP(name)`, `VYRN_SOCKET` when it opens sockets, `VYRN_PAR` when it
    starts jobs on workers, and `VYRN_GPU` when it runs kernels. */
 /*@VYRN_EXTERN_STUBS@*/
 
@@ -132,7 +132,8 @@ struct desc {
 static struct desc* g_desc;
 static uint32_t g_ndesc;
 static w2c_prog g_inst;
-static int g_argc;
+/* The module's C libraries, `vyrn_c`: a call per function it imports. */
+/*@VYRN_FOREIGN_CALLS@*/
 static char** g_argv;
 static uint64_t g_started;
 /* Whether this thread is a worker. Its instance prints nothing and ends no
@@ -184,8 +185,7 @@ u64 w2c_vyrn__wait_sleep(struct w2c_vyrn__wait* w, u64 ms) {
 }
 
 #ifdef VYRN_OPS
-/* `wasi_ops.c`, linked beside this host when the module sends requests or
-   serves, and what runs each operation. */
+/* `wasi_ops.c`, linked beside this host when the module starts an operation. */
 struct op;
 void vyrn_op_start(int64_t id, const uint8_t* bytes, size_t len, int (*now)(struct op*), void (*run)(struct op*));
 int vyrn_op_cancel(int64_t id);
@@ -205,24 +205,22 @@ static u64 start_op(u32 at, u64 len, int (*now)(struct op*), void (*run)(struct 
     vyrn_op_start(id, p, (size_t)len, now, run);
     return (u64)id;
 }
+
+/* The import `vyrn_wait.x` of each operation `x`, whose own object defines
+   `vyrn_x_now`, what it can do at once, and `vyrn_x_run`, the rest. */
+#define OP(x)                                                             \
+    int vyrn_##x##_now(struct op*);                                       \
+    void vyrn_##x##_run(struct op*);                                      \
+    u64 w2c_vyrn__wait_##x(struct w2c_vyrn__wait* w, u32 at, u64 len) {   \
+        (void)w;                                                          \
+        return start_op(at, len, vyrn_##x##_now, vyrn_##x##_run);         \
+    }
+VYRN_OPS(OP)
+#undef OP
 #endif
 
-#ifdef VYRN_FETCH
-void vyrn_net_run(struct op*); /* wasi_net.c */
-u64 w2c_vyrn__wait_fetch(struct w2c_vyrn__wait* w, u32 at, u64 len) {
-    (void)w;
-    return start_op(at, len, NULL, vyrn_net_run);
-}
-#endif
-
-#ifdef VYRN_SERVE
-int vyrn_serve_now(struct op*); /* wasi_serve.c */
-void vyrn_serve_run(struct op*);
-int vyrn_serving(void);
-u64 w2c_vyrn__wait_serve(struct w2c_vyrn__wait* w, u32 at, u64 len) {
-    (void)w;
-    return start_op(at, len, vyrn_serve_now, vyrn_serve_run);
-}
+#ifdef VYRN_SOCKET
+int vyrn_serving(void); /* wasi_socket.c */
 
 /* Whether a wake runs that a trap or an exit gives up instead of the process
    (`guarded_wake`), and the exit's code. */
@@ -547,7 +545,7 @@ void w2c_wasi__snapshot__preview1_proc_exit(struct w2c_wasi__snapshot__preview1*
                                             uint32_t code) {
     (void)w;
     if (t_worker) wasm_rt_trap(WASM_RT_TRAP_UNREACHABLE);
-#ifdef VYRN_SERVE
+#ifdef VYRN_SOCKET
     if (g_guarded) {
         g_exit = (int)code;
         WASM_RT_LONGJMP(g_wasm_rt_jmp_buf, EXITED);
@@ -754,7 +752,13 @@ static uint32_t fill(char** strings, uint32_t ptrs, uint32_t buf) {
     return E_SUCCESS;
 }
 
+#ifdef _WIN32
+/* This program's variables as UTF-8, which `wmain` fills. */
+static char** g_environ;
+#else
 extern char** environ;
+#define g_environ environ
+#endif
 
 uint32_t w2c_wasi__snapshot__preview1_args_sizes_get(struct w2c_wasi__snapshot__preview1* w,
                                                      uint32_t count, uint32_t size) {
@@ -769,12 +773,12 @@ uint32_t w2c_wasi__snapshot__preview1_args_get(struct w2c_wasi__snapshot__previe
 uint32_t w2c_wasi__snapshot__preview1_environ_sizes_get(struct w2c_wasi__snapshot__preview1* w,
                                                         uint32_t count, uint32_t size) {
     (void)w;
-    return sizes(environ, count, size);
+    return sizes(g_environ, count, size);
 }
 uint32_t w2c_wasi__snapshot__preview1_environ_get(struct w2c_wasi__snapshot__preview1* w,
                                                   uint32_t ptrs, uint32_t buf) {
     (void)w;
-    return fill(environ, ptrs, buf);
+    return fill(g_environ, ptrs, buf);
 }
 
 uint32_t w2c_wasi__snapshot__preview1_clock_time_get(struct w2c_wasi__snapshot__preview1* w,
@@ -830,7 +834,7 @@ static int overflowed(int trap) {
 }
 
 #ifdef VYRN_WAKE
-#ifdef VYRN_SERVE
+#ifdef VYRN_SOCKET
 /* A wake once the module listens: a trap ends the task it came in, and the rest
    run on, as `settle_waits` and `guarded` in `wasmrun.rs` do. One in `main`'s
    task, or in the last, ends the process. */
@@ -871,7 +875,7 @@ static void guarded_wake(int64_t id, u64 payload) {
 #endif
 
 static void wake(int64_t id, u64 payload) {
-#ifdef VYRN_SERVE
+#ifdef VYRN_SOCKET
     if (vyrn_serving()) {
         guarded_wake(id, payload);
         return;
@@ -1142,16 +1146,51 @@ uint32_t w2c_vyrn__gpu_hostLanes(struct w2c_vyrn__gpu* w, uint32_t code, uint32_
 }
 #endif
 
+#ifdef _WIN32
+/* `s` as UTF-8, which every string of the module is. */
+static char* utf8(const WCHAR* s) {
+    int n = WideCharToMultiByte(CP_UTF8, 0, s, -1, NULL, 0, NULL, NULL);
+    char* out = malloc((size_t)n);
+    if (!out) {
+        fputs("host: out of memory\n", stderr);
+        exit(1);
+    }
+    WideCharToMultiByte(CP_UTF8, 0, s, -1, out, n, NULL, NULL);
+    return out;
+}
+
+/* The strings of `from` as UTF-8, with a NULL after them. */
+static char** utf8_all(WCHAR** from) {
+    size_t n = 0;
+    while (from[n]) n++;
+    char** out = calloc(n + 1, sizeof *out);
+    if (!out) {
+        fputs("host: out of memory\n", stderr);
+        exit(1);
+    }
+    for (size_t i = 0; i < n; i++) out[i] = utf8(from[i]);
+    return out;
+}
+
+/* The C runtime's narrow `argv` and `environ` are in the machine's code page. */
+int wmain(int argc, WCHAR** argv, WCHAR** variables) {
+#else
 int main(int argc, char** argv) {
+#endif
     /* Bytes pass through unchanged: no CRLF, no ^Z, as under the wasm engine. */
 #ifdef _WIN32
     _setmode(0, _O_BINARY);
     _setmode(1, _O_BINARY);
     _setmode(2, _O_BINARY);
 #endif
-    g_argc = argc;
-    g_argv = argv;
+    (void)argc;
     g_started = mono_ns();
+#ifdef _WIN32
+    g_argv = utf8_all(argv);
+    g_environ = utf8_all(variables);
+#else
+    g_argv = argv;
+#endif
 #ifdef _WIN32
     /* The overflow trap runs on the overflowed stack. Windows writes the
        exception frame there, and the frame holds the thread's XSAVE context,

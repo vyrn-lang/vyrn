@@ -1,0 +1,25 @@
+# std/compress
+
+Compressed answers: `compressed` gives a response the coding its client
+takes, zstd or gzip.
+
+```vyrn
+import { compressed } from "std/compress"
+import { Request, Response } from "std/message"
+
+fn handle(req: Request) -> Response {
+    return compressed(req, Response.text(200, "text/plain", "hello".repeat(1000)))
+}
+```
+
+## compressed
+
+```vyrn
+fn compressed(req: Request, r: consume Response) -> Response
+```
+
+`r` with its body compressed where that helps: the client of `req` takes
+zstd or gzip, the body is text of at least 1 KiB, and no coding is stated yet.
+
+Leave a page alone that repeats what the request sent beside a secret, such
+as a token: its size then tells an attacker about the secret (BREACH).

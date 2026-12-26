@@ -894,7 +894,7 @@ impl Quote {
 
 /// The builtin generation-only types a compiled generator holds as an `i64`
 /// handle into the host's code arena: `Code`, and `Name`, which only `name(s)`
-/// makes. A user declaration of the name wins.
+/// makes. The link renames a user's own type of the name apart.
 pub fn is_gen_handle(name: &str) -> bool {
     matches!(name, "Code" | "Name")
 }
@@ -1088,6 +1088,9 @@ pub struct TypeDecl {
     /// [`crate::types::decl_map`] sets it, so a program's own declarations hold
     /// `None` and none goes stale when a pass rewrites a member.
     pub sum: Option<Cases>,
+    /// Whether an `impl Owned` states the release of this type. Only
+    /// [`crate::types::decl_map`] sets it, as it does `sum`.
+    pub released: bool,
     pub line: usize,
 }
 
@@ -1780,6 +1783,9 @@ pub struct Function {
     /// namespace. The checker skips the body analyses and enforces the extern
     /// ABI type domain.
     pub is_extern: bool,
+    /// What an `extern "library" fn` calls. Set with `is_extern`, because its
+    /// body is outside the program too.
+    pub foreign: Option<Box<crate::foreign::Foreign>>,
     /// `export extern fn`: an ordinary function with a checked body, also
     /// exported to JS on the wasm target. Exclusive with `is_extern`; the
     /// checker enforces the extern ABI type domain on its signature.
@@ -1957,6 +1963,7 @@ impl Function {
             line: 0,
             col: 0,
             is_extern: false,
+            foreign: None,
             is_export_extern: false,
             is_gen: false,
             is_mut: false,
@@ -1967,6 +1974,12 @@ impl Function {
             annotations: Vec::new(),
             rules: None,
         }
+    }
+
+    /// Whether the wasm host supplies the function under the name it is spelled
+    /// by, so the link may not rename it: an `extern fn`, not a C one.
+    pub fn is_host_import(&self) -> bool {
+        self.is_extern && self.foreign.is_none()
     }
 
     /// Returns the column span of the name the source wrote, or `(0, 0)` (the
@@ -3298,15 +3311,29 @@ impl Spellings {
         self.decls.get(linked).map_or(linked, |(w, _)| w)
     }
 
-    /// The linked name of a renamed declaration that `text` shows as a word:
-    /// a sentence that names one bypassed its [`Speech`].
-    pub fn linked_in(&self, text: &str) -> Option<&str> {
-        let word = |c: char| c.is_alphanumeric() || c == '_';
-        let renamed = self.decls.iter().filter(|(l, (w, _))| *l != w);
-        renamed.map(|(l, _)| l.as_str()).find(|l| {
-            (text.match_indices(l))
-                .any(|(i, _)| !text[..i].ends_with(word) && !text[i + l.len()..].starts_with(word))
-        })
+    /// [`Spellings::unlink`] of a refusal that is one sentence.
+    pub fn unlinked(&self, mut text: String) -> String {
+        self.unlink(&mut text);
+        text
+    }
+
+    /// Writes each linked name `text` shows as a word as its declaration was
+    /// written: what a sentence built without a [`Speech`] is due.
+    pub fn unlink(&self, text: &mut String) {
+        let word = |c: char| c.is_alphanumeric() || matches!(c, '_' | '$');
+        let mut at = 0;
+        while let Some(start) = text[at..].find(word).map(|i| at + i) {
+            let end = text[start..]
+                .find(|c| !word(c))
+                .map_or(text.len(), |i| start + i);
+            let linked = &text[start..end];
+            at = end;
+            if self.decls.get(linked).is_some_and(|(w, _)| w != linked) {
+                let written = self.speech(None).name(linked);
+                text.replace_range(start..end, &written);
+                at = start + written.len();
+            }
+        }
     }
 }
 

@@ -336,7 +336,7 @@ fn step(x: Int64) -> Int64 where small(x) ==> small(value) {
 - Between a group's first store and its check, nothing reads the record whole. When the record is a `modify` parameter, the group also calls no function the program declares and no function value, and has no `?`, because the caller would see the record with the rule unchecked. A `?` or a trap inside the group leaves a record the function owns unobserved, so both are allowed there. A `return` statement ends the group, so the check runs before it.
 - An element of an array field the rule reads only as `.length` is assigned in place with no check: `c.xs[i] = v` keeps every length. A store into a field of module state, or into a field of a nested record with its own rule, is refused; rebuild the record.
 - A refinement type takes no type parameter: `type Small<T> = Array<T> where value.length <= 3` is refused. A record with a `where` over its fields may take one.
-- A value of a refinement type decays to its base type, so a `Port` is usable as an `Int64`. A refinement type over any base is a type of its own: `type Small = Array<Int64> where value.length <= 3` too.
+- A value of a refinement type decays to its base type, so a `Port` is usable as an `Int64`. `let mut n: Int64 = port` holds an `Int64`, and with no type written `n` is a `Port`, whose rule each store checks. A refinement type over any base is a type of its own: `type Small = Array<Int64> where value.length <= 3` too.
 - A value of a refinement type is read through its base, never written through it. Handing it to a `modify` parameter of its base is refused unless the callee's result clause states each conjunct of the rule over that parameter, so each return proves it again: `` `grow` argument 1 takes Array<Int64> to write, and a write could break the rule of `Small` ``. A store into its elements and a removal such as `pop` are refused; an assignment of a whole value, which `s.push(v)` is, proves the rule. A `consume` parameter of the base takes it: the caller holds no value of the refinement type after the call.
 - In a generic body `v + v` over `v: T` is a `T`. An instance whose `T` is a refinement type checks the rule at the operator and traps where it fails: with `type Port = Int64 where value < 10`, `twice(Port(8))` traps in `fn twice<T: Num>(v: T) -> T { return v + v }`.
 - Branches of an `if` or arms of a `match` of different scalar refinement types over one base join to their union. `if fast { Port(8080) } else { Age(30) }` is a `Port | Age`: an `Int64` where `Port`'s rule or `Age`'s holds. Each branch proved its own side, so the join adds no check.
@@ -436,6 +436,10 @@ Waiting code runs the same on every engine. A `main` that waits is the first tas
 
 - A cancelled wait ends its task where it waited. Each function on the task's path releases what a `return` there would release, its callers do the same, and a cancelled `main` exits 1 once every task that still runs has ended.
 - `fetch(req)` from `std/fetch` sends an HTTP request and waits for the whole response: `Ok` of a `std/message` `Response`, or `Err` of a `FetchError` (`BadUrl`, `Unreachable`, `Untrusted`, `BadResponse`). A fetch that a `race` or `timeout` cancels is aborted on the host and, as any cancelled wait, yields no value. `fetchText(url)` is the body of a `GET`.
+- `std/net` waits for sockets: `Connection.open(host, port)`, `c.read(most)`, `c.write(bytes)`, `Listener.open(host, port)` and `l.accept()` for TCP, `openPath(path)` for a Unix socket, `Datagrams` for UDP and `lookupHost(name)`. Each answers a `Result` whose error is a `NetError`. A read that a `timeout` cancels, or `c.readWithin(ms, most)`, leaves the connection and its bytes as they were. `c.directions()` gives the two directions to two tasks. The release of a connection, a listener or a `Datagrams` closes it.
+- `runCommand(c)` from `std/process` starts a program and waits until it ends: `Ok` of a `CommandOutput` with its exit code and what it wrote, or `Err` of a `CommandError` (`CommandMissing`, `CommandDenied`, `CommandFailed`) where it did not start. No shell reads the arguments. A cancelled wait kills the program.
+- `stopSignal()` from `std/process` waits until the program is asked to stop, by Ctrl+C or SIGTERM. While a task waits there, the request does not end the program; the next one does, unless a task waits again.
+- What `print` wrote shows before the program waits, and after each wake.
 
 #### Tasks
 
@@ -462,7 +466,7 @@ fn main() -> Int64 {
 - A task holds nothing it could outlive, so `fork` is refused through a function value, over a call specialized on one, inside a `region`, and of a call whose result holds a `Scoped` value: ``fork` cannot start a task inside a `region`: the task may outlive the region's arena``.
 - The task owns every argument, as a `consume` parameter does: a named heap argument moves into it, and a `modify` argument is refused, because the task may outlive the place.
 - A call that does not wait is refused: ``fork` starts a call that waits, and `square` does not wait``.
-- Forking does not wait, so a function that only forks does not wait. A forker that joins waits, by `join`.
+- Forking does not wait, so a function that only forks does not wait. The task runs to its first wait and no other one runs meanwhile, so a `fork` ends only the borrows of what its task may store. A forker that joins waits, by `join`.
 - A `Task<T>` is an owned value, not a must-use one. `drop t`, a store over it, `clear` and the end of its scope release it, and the task runs to its end: only `cancel(t)` ends a task early, so a task with no handle cannot be cancelled. A copy is refused, because two handles would release one task twice. Module state cannot hold a task, and a lambda cannot consume one it captures.
 - `main`'s exit waits for every task that still runs, as Node's does, and the exit code is `main`'s.
 - `joinOr(t)` from `std/task` is the cancel-aware wait: `fn joinOr<T>(t: consume Task<T>) -> Joined<T>`, where `Joined<T>` is `Done<T> | Cancelled<T>`. It waits for `t` as `join` does and answers `Done` of its result. If the caller is cancelled while it waits there, it answers `Cancelled(t)` instead of ending the caller: the code decides to cancel, keep or hand on `t`, and returns, and any other wait it reaches after that ends it there. If `t` was cancelled, the caller is cancelled where it waits, as by `join`.
@@ -712,7 +716,7 @@ With no `else` the `let` traps: `let Tagged(tag, n) = entry` stops with ``let `T
 - A trap (an index out of range, a division by zero, a failed validation) ends the program with `error: <reason>` on standard error and exit code 1. Every engine prints the same bytes.
 - Recursion has no fixed limit. A recursion that outgrows the stack traps `call stack exhausted`; the depth at which that happens depends on the engine and on the frames.
 - `Validation<T> = Valid<T> | Invalid` reports every problem at once: `Valid` holds the `value` and `Invalid` its `issues`. An `Issue` is `{ key, path, message }`, where `key` is a translation key. `fromJson` and `std/cli` answer in this form.
-- Every module names the prelude's types, such as `Valid`, `Issue` and `Value`, without an import. A module that declares or imports a type of one of those names means that type by it, and every other module still means the prelude's. A `match` arm `Valid(x)` still reads a `Validation`, unless some union has the module's own `Valid` as a case: then the arm means that case, and a `Validation` is matched in another module.
+- Every module names the prelude's types, such as `Valid`, `Issue` and `Value`, without an import. A module that declares or imports a type of one of those names means that type by it, and every other module still means the prelude's. The generation types `Code`, `Name`, `Token`, `VyrnNode` and `AnnotationInfo` follow the same rule. A type may also share a prelude protocol's name: a bound `<T: Num>` still means the protocol, unless the type is a constant's kind, as `type Num = UInt32 where value >= 1` is. A name the type grammar spells, such as `Float64` or `Task`, is no name to declare. A `match` arm `Valid(x)` still reads a `Validation`, unless some union has the module's own `Valid` as a case: then the arm means that case, and a `Validation` is matched in another module.
 
 ```vyrn
 fn quadrupled(text: String) -> Result<Int64, String> {
@@ -1043,6 +1047,47 @@ An extern signature may use `Int64`, the sized integers, `Float64`, `Float32`, `
 
 `intrinsic type Name<T>` declares a type the compiler supplies: its spelling, layout and operations are the compiler's, and the declaring module is its home. Only a std module may declare one; any other is refused at the declaration. `std/int64`, `std/strings` and `std/arrays` declare `Int64`, `String` and `Array<T>`.
 
+### C libraries
+
+`extern "name" fn f(..) -> R` declares the C function `f` of the library `name`, and `extern "name" type T` a C type the program holds by pointer. `vyrn.json` says what `name` is under its `c` key ([tooling.md](tooling.md), Packages): the headers, the project's own C files and what to link. Only the root project's manifest counts, so a dependency calls no library the project does not name.
+
+```vyrn
+extern "sqlite3" type sqlite3
+extern "sqlite3" fn sqlite3_open(path: String, db: modify Option<sqlite3>) -> Int32
+extern "sqlite3" fn sqlite3_errmsg(db: sqlite3) -> String
+extern "sqlite3" fn sqlite3_close(db: sqlite3) -> Int32
+
+export type Database = { at: sqlite3 }
+
+impl Owned for Database {
+    fn release(consume self) {
+        sqlite3_close(self.at)
+    }
+}
+```
+
+The declaration is what the program trusts, so it is never exported: one module holds it and exports functions that call it. `Database` above is such a surface, whose field no other module reads and whose `release` closes it once.
+
+| In the declaration | In C |
+|---|---|
+| `Int8` to `UInt64`, `Int64`, `Bool`, `Float32`, `Float64` | the type of that size |
+| `String` | `const char*`, a copy that ends in a NUL. A text that holds a NUL ends the program |
+| `Option<String>` | the same, and `None` is `NULL` |
+| `Array<T>` of a number | two arguments, `const T*` and the number of elements |
+| `modify Array<T>` | two arguments, `T*` and the number of elements. C writes in place and cannot change the length |
+| `modify` of a scalar | `T*`, read and written |
+| `T`, a C type | `T*`, never `NULL` |
+| `Option<T>` | `T*`, and `None` is `NULL` |
+| `modify T`, `modify Option<T>` | `T**` |
+| a result `String`, `Array<UInt8>` or an `Option` of one | `const char*`, copied up to its NUL. A `String` must be UTF-8, and `NULL` needs the `Option` |
+
+- clang compiles each call against the library's own header and refuses, at the declaration's line, a wrong number of arguments, another pointer type, an integer the parameter or the result cannot hold, and a missing or invented result. It does not tell the elements of an `Array<Int64>` or an `Array<UInt64>`, or what a `modify Int64` points at, from another pointer: C has two 64-bit integers and the declaration does not say which.
+- A program cannot read through a C type, make one, compare two or write one as text or JSON.
+- What stays trusted: C keeps inside the memory it is lent, does not keep it after the call, and a pointer is still open when it is passed.
+- A signature takes no function and no struct by value. A few lines of the project's own C, under `sources`, stand between.
+- A C call holds its thread, so other tasks wait. Its effect is `foreign`: `std/par` and a generator refuse it.
+- `vyrn build` links the library, and `vyrn run`, `test`, `bench` and `serve` load it; both need clang. A `wasi` or `browser` artifact and `vyrn build --target wasm` refuse a program that reaches one.
+
 ## Input and output
 
 `print(x)`, imported from `std/io`, writes `x` and a newline to standard output. The file calls are `std/fs`'s and a module imports them; the other calls below are builtins and need no import. Paths are relative to the working directory.
@@ -1052,6 +1097,7 @@ An extern signature may use `Int64`, the sized integers, `Float64`, `Float32`, `
 | `writeStdout(bytes)` | Writes raw bytes. |
 | `args()` | `Array<String>`: the arguments after the program name. |
 | `env(name)`, from `std/env` | `Option<String>`: an environment variable, `None` where it is not set. An artifact for a page may not read one. |
+| `exit(code)`, from `std/process` | `Never`: ends the program with `code` modulo 256. No later code runs, and what was printed is written first. |
 | `readLine()` | `Option<String>`: the next line of standard input, `None` at the end. |
 | `readFile(p)`, `readFileBytes(p)` | `Result<String, String>`, `Result<Array<UInt8>, String>`. |
 | `writeFile(p, s)`, `writeFileBytes(p, b)` | `Result<Bool, String>`. `writeFile` truncates first. |
@@ -1138,4 +1184,5 @@ Each line is a program the compiler refuses, and the reason.
 - `T.f(..)` where no `impl T` declares `f`, and `x.f()` where `f` is static.
 - `x.f()` where only a plain function `f` exists: write `f(x)`.
 - `x.f()` where an `impl T` function and a visible protocol member both declare `f`: name one, `x::T.f()` or `x::P.f()`.
-- An extern signature with a type the host boundary cannot carry.
+- An extern signature with a type the host boundary or C cannot carry.
+- An exported C declaration, and one of a library the root project's `vyrn.json` does not name.

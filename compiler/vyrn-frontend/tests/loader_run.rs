@@ -34,6 +34,7 @@ const RT_FILES: &[(&str, &str)] = &[
         include_str!("../../../std/strings.vyrn"),
     ),
     ("std/hash.vyrn", include_str!("../../../std/hash.vyrn")),
+    ("std/crypto.vyrn", include_str!("../../../std/crypto.vyrn")),
     (
         "std/runtime.vyrn",
         include_str!("../../../std/runtime.vyrn"),
@@ -599,14 +600,92 @@ import { print } from \"std/io\"\nimport { assertEq } from \"std/assert\"\n";
         assert_eq!(run_multi(root, &[("lib.vyrn", lib)]), Ok(255));
     }
 
+    /// A member's flattened name starts with its protocol's and ends that at its first `$`, so a
+    /// protocol the link renames holds none, in a module with a reserved prefix (`crypto$`) too.
+    #[test]
+    fn one_type_implements_two_modules_protocols_of_one_name() {
+        let std_and_own = r#"
+import { Hasher as StdHasher, Hmac, hmac } from "std/crypto"
+protocol Hasher {
+    fn finish(self) -> Int64 where value >= 0
+}
+type Sum = { n: Int64 }
+impl Hasher for Sum {
+    fn finish(self) -> Int64 where value >= 0 { return if self.n > 0 { self.n } else { 0 } }
+}
+impl StdHasher for Sum {
+    let BLOCK: Int64 = 4
+    fn start() -> Sum { return Sum { n: 0 } }
+    fn update(modify self, data: Array<UInt8>) {
+        for b in data {
+            self.n = self.n + Int64(b)
+        }
+    }
+    fn finish(consume self) -> Array<UInt8> { return [UInt8(self.n & 255)] }
+}
+fn total<H: Hasher>(h: H) -> Int64 where value >= 0 {
+    return h.finish()
+}
+fn main() -> Int64 {
+    let mut m: Hmac<Sum> = hmac([1])
+    m.update([2])
+    return Int64(m.finish()[0]) + total(Sum { n: 7 })
+}"#;
+        assert_eq!(run_multi(std_and_own, &[]), Ok(83));
+
+        let decl = "fn size(self) -> Int64";
+        let a = format!(
+            "export protocol Weighs {{ {decl} where value >= 0 }}\n\
+             export fn sizeA<T: Weighs>(x: T) -> Int64 where value >= 0 {{ return x.size() }}"
+        );
+        let b = format!(
+            "export protocol Weighs {{ {decl} }}\n\
+             export fn sizeB<T: Weighs>(x: T) -> Int64 {{ return x.size() + 100 }}"
+        );
+        let c = "import { Weighs } from \"./a\"\nexport type Box = { export n: Int64 }\n\
+                 impl Weighs for Box { fn size(self) -> Int64 where value >= 0 { return 1 } }";
+        let d = "import { Weighs } from \"./b\"\nimport { Box } from \"./c\"\n\
+                 impl Weighs for Box { fn size(self) -> Int64 { return 2 } }\n\
+                 export fn boxed(b: Box) -> Int64 { return b.n }";
+        let root = "import { Box } from \"./c\"\nimport { boxed } from \"./d\"\n\
+                    import { sizeA } from \"./a\"\nimport { sizeB } from \"./b\"\n\
+                    fn main() -> Int64 { let b = Box { n: 100 }\n\
+                    return sizeA(b) + sizeB(b) + boxed(b) }";
+        let files = [
+            ("a.vyrn", a.as_str()),
+            ("b.vyrn", b.as_str()),
+            ("c.vyrn", c),
+            ("d.vyrn", d),
+        ];
+        assert_eq!(run_multi(root, &files), Ok(203));
+    }
+
     #[test]
     fn a_modules_own_type_hides_the_preludes_of_its_name() {
-        // Each prelude type in turn, as the root's own and as an import's.
-        for t in vyrn_frontend::prelude::type_decls() {
-            let n = &t.name;
+        // Each type the prelude declares or a builtin's signature names, in turn,
+        // as the root's own and as an import's, and each generation type, which
+        // has no declaration and which the generator behind `toJson` names.
+        use vyrn_frontend::{ast::Type, loader::type_heads, prelude};
+        let mut names = std::collections::BTreeSet::new();
+        let mut add = |t: &Type| {
+            type_heads(t, &mut |n| {
+                names.insert(n.to_string());
+            })
+        };
+        for t in prelude::type_decls() {
+            add(&Type::Named(t.name.as_str().into()));
+            add(&t.base);
+        }
+        for f in prelude::all() {
+            f.params.iter().for_each(|p| add(&p.ty));
+            add(&f.ret);
+        }
+        names.extend(["Code", "Name", "Token", "VyrnNode", "AnnotationInfo"].map(String::from));
+        for n in names.iter().filter(|n| prelude::ambient_type(n).is_none()) {
             let own = format!(
                 "type {n} = {{ q: Int64 }} \n\
-                 fn main() -> Int64 {{ let v = {n} {{ q: 7 }} \n return v.q }}"
+                 fn main() -> Int64 {{ let v = {n} {{ q: 7 }} \n\
+                     if toJson(v) != \"{{\\\"q\\\":7}}\" {{ return 1 }} \n return v.q }}"
             );
             assert_eq!(run_multi(&own, &[]), Ok(7), "{n}");
             let lib = format!("export type {n} = {{ export q: Int64 }}");
@@ -627,6 +706,74 @@ import { print } from \"std/io\"\nimport { assertEq } from \"std/assert\"\n";
                         if read(\"{}\") == 0 { return 2 } \n\
                         return Valid(30).n + read(\"{\\\"p\\\":4}\") }";
         assert_eq!(run_multi(root, &[]), Ok(34));
+    }
+
+    #[test]
+    fn a_type_takes_no_prelude_protocols_name_from_a_bound() {
+        // `use` imports neither `Num`, and its bounds and its impl mean the
+        // prelude's protocols. So do the root's, which declares both names.
+        let lib = "export type Num = { export v: Int64 }";
+        let use_ = "export fn twice<T: Num>(a: T) -> T { return a + a } \n\
+                    export type P = { export x: Int64 } \n\
+                    impl Show for P { fn toString(self) -> String { return \"P\" } }";
+        let root = "import { twice, P } from \"./use\" \n import { Num as N } from \"./lib\" \n\
+                    type Num = { q: Int64 } \n type Show = { q: Int64 } \n type R = { a: Int64 } \n\
+                    impl Show for R { fn toString(self) -> String { return \"RR\" } } \n\
+                    fn thrice<T: Num>(a: T) -> T { return a + a + a } \n\
+                    fn main() -> Int64 { \n\
+                        let s = \"\\{P { x: 1 }}\\{R { a: Show { q: 1 }.q }}\" \n\
+                        return twice(N { v: 10 }.v) + thrice(Num { q: 5 }.q) + s.byteLength }";
+        let files = [("lib.vyrn", lib), ("use.vyrn", use_)];
+        assert_eq!(run_multi(root, &files), Ok(38));
+        // Here only a bound of `use` names a protocol, and the root none.
+        let root = "import { twice } from \"./use\" \n type Num = { q: Int64 } \n\
+                    fn main() -> Int64 { return twice(Num { q: 5 }.q) }";
+        let use_ = "export fn twice<T: Num>(a: T) -> T { return a + a }";
+        assert_eq!(run_multi(root, &[("use.vyrn", use_)]), Ok(10));
+    }
+
+    #[test]
+    fn a_renamed_type_is_a_constants_kind_and_an_annotations_subject() {
+        // Two modules' private `Point` and the compiler's `Token` and `Num` each
+        // rename the root's type apart.
+        let lib = "type Point = { z: Int64 } \n export fn z() -> Int64 { return Point { z: 0 }.z }";
+        let gen = "export gen fn sum(t: TypeCode, iface: ModuleInterface) -> Code { \n\
+                       let f = name(\"sum\" + t.info.name) \n\
+                       return vyrn\"fn \\{f}(v: \\{name(t.info.name)}) -> Int64 { return v.x + v.y }\" }";
+        for n in ["Point", "Token", "Num"] {
+            let root = format!(
+                "import {{ z }} from \"./lib\" \n import {{ sum }} from \"./gen\" \n\
+                 @sum \n type {n} = {{ x: Int64, y: Int64 }} \n\
+                 fn main() -> Int64 {{ return sum{n}({n} {{ x: 3, y: 4 }}) + z() }}"
+            );
+            let files = [("lib.vyrn", lib), ("gen.vyrn", gen)];
+            assert_eq!(run_multi(&root, &files), Ok(7), "{n}");
+            let root = format!(
+                "import {{ z }} from \"./lib\" \n type {n} = UInt32 where value >= 1 \n\
+                 type Ring<T, N: {n}> = {{ items: SmallArray<T, N>, head: Int64 }} \n\
+                 fn size<N: {n}>(r: Ring<Int64, N>) -> Int64 {{ return N + z() }} \n\
+                 fn main() -> Int64 {{ let r: Ring<Int64, 4> = Ring {{ items: [], head: 0 }} \n\
+                     return size(r) }}"
+            );
+            assert_eq!(run_multi(&root, &[("lib.vyrn", lib)]), Ok(4), "{n}");
+        }
+    }
+
+    #[test]
+    fn a_sentence_names_a_renamed_type_as_written() {
+        let refused = |root: &str| run_multi(root, &[]).unwrap_err();
+        let e = refused(
+            "type Name = String where value.byteLength >= 3 \n\
+             fn main() -> Int64 { let n: Name = \"ab\" \n return n.byteLength }",
+        );
+        assert!(e.contains("does not satisfy `Name` ("), "{e}");
+        // The trap of a value no constant decides.
+        let e = refused(
+            "type Name = String where value.byteLength >= 3 \n\
+             fn of(s: consume String) -> Name { return s } \n\
+             fn main() -> Int64 { return of(\"ab\").byteLength }",
+        );
+        assert!(e.contains("validation failed for `Name`"), "{e}");
     }
 
     #[test]

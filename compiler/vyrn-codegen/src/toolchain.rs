@@ -7,6 +7,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use vyrn_frontend::prelude::{host_op_import, HOST_OPS};
 
 /// Step 1 of every tool's order: a variable naming a path, honoured only when
 /// the path exists.
@@ -255,7 +256,7 @@ pub fn simde_from(start: &Path) -> Option<(PathBuf, &'static str)> {
 /// doing what the embedded engine does in `vyrn-genwasm/src/wasi.rs`.
 const WASI_HOST_C: &str = include_str!("wasi_host.c");
 
-/// The threads that run the operations of [`WASI_NET_C`] and [`WASI_SERVE_C`]: a module that
+/// The threads that run the operations of [`WASI_NET_C`] and [`WASI_SOCKET_C`]: a module that
 /// links either links this beside the host. `wasi_ops.h` opens each of the three.
 pub const WASI_OPS_C: &str = concat!(include_str!("wasi_ops.h"), include_str!("wasi_ops.c"));
 /// The line of [`WASI_HOST_C`] that the header wasm2c wrote replaces.
@@ -263,7 +264,19 @@ const HEADER_MARKER: &str = "/* @VYRN_W2C_HEADER@ */";
 
 /// The outbound-request client a module that imports `vyrn_wait.fetch` links beside the
 /// host: HTTP/1.1 and TLS, the same requests `vyrn-cli/src/fetch.rs` sends.
-pub const WASI_NET_C: &str = concat!(include_str!("wasi_ops.h"), include_str!("wasi_net.c"));
+pub const WASI_NET_C: &str = concat!(
+    include_str!("wasi_ops.h"),
+    include_str!("wasi_tls.h"),
+    include_str!("wasi_net.c")
+);
+
+/// The TLS client, which a module that imports `vyrn_wait.tls` or `vyrn_wait.fetch` links
+/// beside the host: the operations of `vyrn-cli/src/tls.rs`.
+pub const WASI_TLS_C: &str = concat!(
+    include_str!("wasi_ops.h"),
+    include_str!("wasi_tls.h"),
+    include_str!("wasi_tls.c")
+);
 
 /// The GPU host, which a module that imports `vyrn_gpu` links beside the host, and which
 /// `vyrn` links for `vyrn run`: a Vulkan dispatch over the contract of [`crate::spirv`].
@@ -279,20 +292,26 @@ pub fn runs_kernels(w2c_header: &str) -> bool {
     w2c_header.contains("w2c_vyrn__gpu_hostLanes(")
 }
 
-/// The server's sockets, which a module that imports `vyrn_wait.serve` links beside the host:
+/// The sockets, which a module that imports `vyrn_wait.socket` links beside the host:
 /// the operations of `vyrn-cli/src/sockets.rs`.
-pub const WASI_SERVE_C: &str = concat!(include_str!("wasi_ops.h"), include_str!("wasi_serve.c"));
+pub const WASI_SOCKET_C: &str = concat!(include_str!("wasi_ops.h"), include_str!("wasi_socket.c"));
 
-/// Whether the module whose wasm2c header is `w2c_header` sends requests: it imports
-/// `vyrn_wait.fetch`, so its host defines `VYRN_FETCH` and links [`WASI_NET_C`].
-pub fn sends_requests(w2c_header: &str) -> bool {
-    w2c_header.contains("w2c_vyrn__wait_fetch(")
-}
+/// Child processes and stop signals, which a module that imports `vyrn_wait.process` links
+/// beside the host. `vyrn run` links `process.c` too (`vyrn-cli/build.rs`).
+pub const WASI_PROCESS_C: &str = concat!(
+    include_str!("wasi_ops.h"),
+    include_str!("process.h"),
+    include_str!("process.c"),
+    include_str!("wasi_process.c")
+);
 
-/// Whether the module whose wasm2c header is `w2c_header` serves: it imports
-/// `vyrn_wait.serve`, so its host defines `VYRN_SERVE` and links [`WASI_SERVE_C`].
-pub fn serves(w2c_header: &str) -> bool {
-    w2c_header.contains("w2c_vyrn__wait_serve(")
+/// The operations of [`HOST_OPS`] the module whose wasm2c header is `w2c_header` imports, by
+/// the field of `vyrn_wait`. Its host defines `VYRN_OPS`, which lists them, and links
+/// [`WASI_OPS_C`] and each one's own source.
+pub fn host_ops(w2c_header: &str) -> Vec<String> {
+    let mut ops: Vec<String> = HOST_OPS.iter().map(|n| host_op_import(n)).collect();
+    ops.retain(|x| w2c_header.contains(&format!("w2c_vyrn__wait_{x}(")));
+    ops
 }
 
 /// Whether the module whose wasm2c header is `w2c_header` starts jobs on worker instances: it
@@ -303,6 +322,9 @@ fn starts_jobs(w2c_header: &str) -> bool {
 
 /// The marker [`wasi_host_c`] fills with the `vyrn` namespace's stubs.
 const EXTERN_STUBS_MARKER: &str = "/*@VYRN_EXTERN_STUBS@*/";
+
+/// The marker [`wasi_host_c`] fills with the calls of the module's C functions.
+const FOREIGN_CALLS_MARKER: &str = "/*@VYRN_FOREIGN_CALLS@*/";
 
 /// Returns [`WASI_HOST_C`] with a stub for each `vyrn` import in
 /// `w2c_header`, the header wasm2c wrote.
@@ -316,10 +338,15 @@ const EXTERN_STUBS_MARKER: &str = "/*@VYRN_EXTERN_STUBS@*/";
 /// header's instantiate takes, in its order. A program with no reachable
 /// `extern` has no `vyrn` import (`Module::sweep`). `VYRN_WAKE` is defined when
 /// the module exports `__vyrn_wake`, a program that waits.
-pub fn wasi_host_c(w2c_header: &str) -> String {
+///
+/// `foreign` are the module's C functions ([`crate::cglue`]), in order: each of
+/// their imports calls its function on the instance's memory, and a call that
+/// cannot be made ends the program as a trap does.
+pub fn wasi_host_c(w2c_header: &str, foreign: &[crate::cglue::Row]) -> String {
     let mut stubs = String::new();
     let mut instantiate = String::from("(inst)");
     let mut wakes = false;
+    let mut calls = String::new();
     for line in w2c_header.lines() {
         let line = line.trim();
         if !line.ends_with(");") {
@@ -338,6 +365,13 @@ pub fn wasi_host_c(w2c_header: &str) -> String {
             continue;
         }
         wakes |= sym == "w2c_prog_0x5F_vyrn_wake";
+        if let Some(mangled) = sym.strip_prefix("w2c_vyrn__c_") {
+            let name = demangle_w2c(mangled);
+            if let Some(k) = foreign.iter().position(|r| r.import == name) {
+                calls.push_str(&foreign_call(ret, sym, inner, k));
+            }
+            continue;
+        }
         // The `vyrn` namespace's own: `vyrn_wait`'s are `w2c_vyrn__wait_`.
         let Some(mangled) = sym.strip_prefix("w2c_vyrn_") else {
             continue;
@@ -383,15 +417,13 @@ pub fn wasi_host_c(w2c_header: &str) -> String {
     if wakes {
         block.push_str("#define VYRN_WAKE 1\n");
     }
-    let (sends, serves) = (sends_requests(w2c_header), serves(w2c_header));
-    if sends {
-        block.push_str("#define VYRN_FETCH 1\n");
+    let ops = host_ops(w2c_header);
+    if !ops.is_empty() {
+        let each: String = ops.iter().map(|x| format!(" OP({x})")).collect();
+        block.push_str(&format!("#define VYRN_OPS(OP){each}\n"));
     }
-    if serves {
-        block.push_str("#define VYRN_SERVE 1\n");
-    }
-    if sends || serves {
-        block.push_str("#define VYRN_OPS 1\n");
+    if ops.iter().any(|x| x == "socket") {
+        block.push_str("#define VYRN_SOCKET 1\n");
     }
     if starts_jobs(w2c_header) {
         let stack = vyrn_frontend::trap::RUN_STACK_BYTES;
@@ -405,9 +437,47 @@ pub fn wasi_host_c(w2c_header: &str) -> String {
         block.push_str("struct w2c_vyrn {\n    int unused;\n};\nstatic struct w2c_vyrn g_vyrn;\n");
         block.push_str(&stubs);
     }
+    if !calls.is_empty() {
+        block.push_str(
+            "struct w2c_vyrn__c {\n    int unused;\n};\nstatic struct w2c_vyrn__c g_vyrn__c;\n",
+        );
+    }
     WASI_HOST_C
+        .replace(FOREIGN_CALLS_MARKER, &calls)
         .replace(EXTERN_STUBS_MARKER, &block)
         .replacen(HEADER_MARKER, w2c_header, 1)
+}
+
+/// The import `sym` of the C function at `k` of the module's rows. Only the main
+/// instance calls one: `std/par` takes no function that does.
+fn foreign_call(ret: &str, sym: &str, params: &str, k: usize) -> String {
+    use std::fmt::Write;
+    let f = crate::cglue::symbol(k);
+    let mut c = format!("const char* {f}(unsigned char*, uint64_t*);\n{ret} {sym}(");
+    let types: Vec<&str> = params.split(',').map(str::trim).collect();
+    for (i, t) in types.iter().enumerate() {
+        let _ = write!(c, "{}{t} a{i}", if i == 0 { "" } else { ", " });
+    }
+    let _ = write!(c, ") {{\n    (void)a0;\n    uint64_t s[{}];\n", types.len());
+    for (i, t) in types.iter().enumerate().skip(1) {
+        let _ = match *t {
+            "f32" | "f64" => writeln!(c, "    memcpy(&s[{}], &a{i}, sizeof a{i});", i - 1),
+            _ => writeln!(c, "    s[{}] = a{i};", i - 1),
+        };
+    }
+    let _ = writeln!(
+        c,
+        "    const char* e = {f}(g_inst.w2c_memory.data, s);\n    if (e) {{\n        \
+         fprintf(stderr, \"error: %s\\n\", e);\n        exit(1);\n    }}"
+    );
+    let _ = match ret {
+        "void" => Ok(()),
+        _ => writeln!(
+            c,
+            "    {ret} r;\n    memcpy(&r, s, sizeof r);\n    return r;"
+        ),
+    };
+    c + "}\n"
 }
 
 /// Returns `w2c_c`, the C wasm2c wrote, with every function that returns
@@ -558,6 +628,7 @@ mod tests {
     fn the_host_takes_its_extern_stubs_from_the_header() {
         let none = wasi_host_c(
             "void wasm2c_prog_instantiate(w2c_prog*, struct w2c_wasi__snapshot__preview1*);\n",
+            &[],
         );
         assert!(none.contains("wasm2c_prog_instantiate((inst), &g_wasi__snapshot__preview1)"));
         assert!(!none.contains("struct w2c_vyrn {"));
@@ -571,6 +642,7 @@ mod tests {
              f64 w2c_vyrn_jsNow(struct w2c_vyrn*);\n\
              u64 w2c_vyrn__wait_sleep(struct w2c_vyrn__wait*, u64);\n\
              u32 w2c_prog_0x5F_vyrn_wake(w2c_prog*, u64, u32, u64);\n",
+            &[],
         );
         assert!(some.contains("wasm2c_prog_instantiate((inst), &g_vyrn, &g_vyrn__wait)"));
         assert!(some.contains("#define VYRN_WAKE 1"));

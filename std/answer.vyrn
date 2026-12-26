@@ -5,9 +5,12 @@ import { panic } from "std/assert"
 import { Kept, keep, keptEnd, keptNext } from "std/stream"
 import { runningTask } from "std/task"
 
+/// Where a client connected from. A Unix socket's has "" and 0.
+export type ClientAddress = { export host: String, export port: Int64 }
+
 /// A request that is being answered: the server's number for it, the task that
-/// runs its handler, and the stream the handler gave.
-type Answer = { id: Int64, task: Int64, stream: Option<Kept> }
+/// runs its handler, its client, and the stream the handler gave.
+type Answer = { id: Int64, task: Int64, client: ClientAddress, stream: Option<Kept> }
 
 let mut answers: Array<Answer> = []
 
@@ -20,10 +23,21 @@ fn answerAt(id: Int64) -> Int64 {
     return i
 }
 
-/// The running task answers request `id`: `std/serve` calls it before the
-/// handler.
-export fn answerBegin(id: Int64) {
-    answers.push(Answer { id: id, task: runningTask(), stream: None })
+/// The running task answers request `id` of `client`: `std/serve` calls it
+/// before the handler.
+export fn answerBegin(id: Int64, client: ClientAddress) {
+    answers.push(Answer { id: id, task: runningTask(), client: client.copy(), stream: None })
+}
+
+/// The client of the request the running task answers.
+export fn answerClient() -> Option<ClientAddress> {
+    let task = runningTask()
+    for a in answers {
+        if a.task == task && task != 0 {
+            return Some(a.client.copy())
+        }
+    }
+    return None
 }
 
 /// Whether the handler of request `id` gave a stream.

@@ -1,0 +1,2 @@
+foreign_c_helpers_are_fenced.vyrn:1:0: `foreign_c_helpers_are_fenced.vyrn` cannot import `std/c`, whose audience is the runtime
+  note: audience `std/runtime` is declared by the compiler, not by vyrn.json; a C function whose signature says String, Array<UInt8> or a C type goes through it

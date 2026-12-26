@@ -13,7 +13,7 @@ change the table, not the page.
 
 cannot redefine built-in type `{name}`
 
-[Example](../compiler/vyrn-cli/tests/check/a_type_cannot_take_the_name_of_option.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_type_cannot_take_the_name_of_a_built_in_type.vyrn)
 
 ## TypeDefinedTwice
 
@@ -2065,7 +2065,7 @@ extern fn `{func}` parameter `{param}` may not be `consume`: the caller across t
 
 `{shown}` needs a number, Bool, or String, found {found}: say how it renders with `impl Show for {key}`
 
-[Example](../compiler/vyrn-cli/tests/check/a_renamed_function_and_type_read_as_written_in_the_checker.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/foreign_pointer_is_no_value.vyrn)
 
 ## LambdaAssignsCapture
 
@@ -2580,6 +2580,8 @@ a `toJson` or `fromJson` generator wrote a `toJson` or `fromJson` call
 
 `{shown}` cannot import `{fenced}`, whose audience is the runtime
 
+[Example](../compiler/vyrn-cli/tests/check/foreign_c_helpers_are_fenced.vyrn)
+
 ## AwayFromHome
 
 only `{home}` may call `{name}`
@@ -2757,6 +2759,42 @@ module state is not exportable: export accessor functions (a top-level `let` is 
 an `extern fn` takes no `export to`: the JS host imports it, not a module
 
 [Example](../compiler/vyrn-cli/tests/check/row_export_to_extern.vyrn)
+
+## ForeignExport
+
+a C declaration cannot be exported: the module that declares it holds what the program trusts about the library. Export a function that calls it
+
+[Example](../compiler/vyrn-cli/tests/check/row_foreign_export.vyrn)
+
+## ForeignParamType
+
+C function `{func}` parameter `{param}` has type {ty}, which has no C form (allowed: integers, Float64, Float32, Bool, String, Option<String>, an Array of integers or floats, a C type of this module and an Option of one)
+
+[Example](../compiler/vyrn-cli/tests/check/row_foreign_signature.vyrn)
+
+## ForeignReturnType
+
+C function `{func}` returns {ty}, which has no C form (allowed: integers, Float64, Float32, Bool, String, Array<UInt8>, a C type of this module, an Option of the last three, and nothing)
+
+[Example](../compiler/vyrn-cli/tests/check/row_foreign_signature.vyrn)
+
+## ForeignModify
+
+C function `{func}` parameter `{param}` may not be `modify` of {ty}: C has no way to replace a String. Take `modify Array<UInt8>`, a buffer C fills
+
+[Example](../compiler/vyrn-cli/tests/check/row_foreign_signature.vyrn)
+
+## ForeignConsume
+
+C function `{func}` parameter `{param}` may not be `consume`: C borrows the bytes for the call and does not free them
+
+[Example](../compiler/vyrn-cli/tests/check/row_foreign_signature.vyrn)
+
+## ForeignLibrary
+
+no C library `{library}`: name it under `c` in vyrn.json, with the headers that declare it
+
+[Example](../compiler/vyrn-cli/tests/check/row_foreign_library.vyrn)
 
 ## AnnotationTarget
 
