@@ -39,10 +39,11 @@ use vyrn_frontend::effects::{self, Call, Effect, Effects, Mark, Walked};
 use vyrn_frontend::gen::GenEngine;
 use vyrn_frontend::loader::{self, Inputs, LoadOptions, ModuleResolver};
 use vyrn_frontend::movecheck::{Judgment, JudgmentKey};
+use vyrn_frontend::own::StateCallee;
 use vyrn_frontend::session::Session;
 
 /// The format word that opens an entry.
-const TAG: &str = "stdrows8";
+const TAG: &str = "stdrows9";
 
 /// The stored rows of a program's given functions, each decoded once from
 /// its module's entry and named as the program names it.
@@ -330,13 +331,14 @@ fn each_name(s: &mut Stored, f: &mut impl FnMut(&mut dyn Spelt)) {
     let j = &mut s.judgment;
     for w in &mut j.frames {
         frame_name(&mut w.name, f);
-        let writes = std::mem::take(&mut w.writes);
-        w.writes = (writes.into_iter())
-            .map(|mut n| {
-                f(&mut n);
-                n
-            })
-            .collect();
+        for globals in [&mut w.writes, &mut w.reads] {
+            *globals = (std::mem::take(globals).into_iter())
+                .map(|mut n| {
+                    f(&mut n);
+                    n
+                })
+                .collect();
+        }
         for c in &mut w.calls {
             f(&mut c.callee);
             if let Some(t) = &mut c.through {
@@ -353,9 +355,9 @@ fn each_name(s: &mut Stored, f: &mut impl FnMut(&mut dyn Spelt)) {
             }
         }
     }
-    for (c, gs) in j.state.iter_mut().flatten() {
-        f(c);
-        for g in gs {
+    for c in j.state.iter_mut().flatten() {
+        f(&mut c.callee);
+        for g in c.writes.iter_mut().chain(&mut c.reads) {
             f(g);
         }
     }
@@ -740,18 +742,18 @@ fn mark_code(c: &Call) -> usize {
         Mark::Await => 1,
         Mark::Fork => 2,
     };
-    mark * 4 + usize::from(c.passes) * 2 + usize::from(c.born)
+    mark * 8 + usize::from(c.lends) * 4 + usize::from(c.passes) * 2 + usize::from(c.born)
 }
 
-/// The mark, the passed value and the owned result [`mark_code`] coded as
-/// `code`.
-fn mark_of(code: usize) -> (Mark, bool, bool) {
-    let mark = match code / 4 {
+/// The mark, then whether the call lends, passes a value and binds an owned
+/// result, as [`mark_code`] coded them.
+fn mark_of(code: usize) -> (Mark, [bool; 3]) {
+    let mark = match code / 8 {
         0 => Mark::None,
         1 => Mark::Await,
         _ => Mark::Fork,
     };
-    (mark, code & 2 != 0, code & 1 != 0)
+    (mark, [4, 2, 1].map(|bit| code & bit != 0))
 }
 
 impl Written {
@@ -993,6 +995,7 @@ impl<'a> Enc<'a> {
             e.s(&f.name);
             e.u(mask_of(f.own));
             e.list(f.writes.iter(), |e, w| e.s(w));
+            e.list(f.reads.iter(), |e, r| e.s(r));
             e.list(f.lambdas.iter(), |e, l| e.u(*l));
             e.list(f.calls.iter(), |e, c| {
                 e.s(&c.callee);
@@ -1025,9 +1028,10 @@ impl<'a> Enc<'a> {
                     }
                 }
             });
-            e.list(state.iter(), |e, (c, gs)| {
-                e.s(c);
-                e.list(gs.iter(), |e, g| e.s(g));
+            e.list(state.iter(), |e, c| {
+                e.s(&c.callee);
+                e.list(c.writes.iter(), |e, g| e.s(g));
+                e.list(c.reads.iter(), |e, g| e.s(g));
             });
         });
         self.list(j.summary.iter(), |e, fact| {
@@ -1209,7 +1213,7 @@ impl<'t> Dec<'t> {
     fn call(&mut self) -> Option<Call> {
         let callee = self.name()?;
         let line = self.u()?;
-        let (mark, passes, born) = mark_of(self.u()?);
+        let (mark, [lends, passes, born]) = mark_of(self.u()?);
         Some(Call {
             callee,
             through: self.opt(Dec::ty)?,
@@ -1217,6 +1221,7 @@ impl<'t> Dec<'t> {
             line,
             born,
             passes,
+            lends,
             mark,
         })
     }
@@ -1244,11 +1249,18 @@ impl<'t> Dec<'t> {
             name,
             own,
             writes: self.list(Dec::s)?,
+            reads: self.list(Dec::s)?,
             lambdas: self.list(Dec::u)?,
             calls: self.list(Dec::call)?,
             bounds: self.list(Dec::bound_fn)?,
         };
-        let answer = self.list(|d| Some((d.name()?, d.list(Dec::s)?)))?;
+        let answer = self.list(|d| {
+            Some(StateCallee {
+                callee: d.name()?,
+                writes: d.list(Dec::s)?,
+                reads: d.list(Dec::s)?,
+            })
+        })?;
         Some((walked, answer))
     }
 

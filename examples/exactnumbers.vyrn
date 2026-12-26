@@ -1,0 +1,35 @@
+// Integers of any size and exact decimals, beside the `Float64` answers.
+import { print } from "std/io"
+import { BigInt } from "std/bigint"
+import { Decimal, HalfEven, HalfUp } from "std/decimal"
+import { gcd, max } from "std/math"
+
+fn total<T: Num>(xs: Array<T>, zero: T) -> T {
+    let mut out = zero.copy()
+    for x in xs {
+        out = out + x
+    }
+    return out
+}
+
+fn main() -> Int64 {
+    let mut fact = BigInt.of(1)
+    for n in 1..31 {
+        fact = fact * BigInt.of(n)
+    }
+    print("30! = \{fact}")
+    print("30! / 7^20 = \{fact / BigInt.of(7).pow(20)} rest \{fact % BigInt.of(7).pow(20)}")
+    let sums: Array<BigInt> = [fact.copy(), -fact, BigInt.of(5)]
+    print(total(sums, BigInt.of(0)))
+
+    let Some(price) = Decimal.parse("19.99") else { return 1 }
+    let Some(rate) = Decimal.parse("0.0825") else { return 2 }
+    let tax = price * rate
+    print("tax \{tax}, to pay \{(price + tax).toFixed(2)}")
+    print("a third: \{price.divide(Decimal.of(3), 4, HalfUp)}")
+    print("half a cent: \{Decimal.scaled(BigInt.of(125), 3).round(2, HalfEven)}")
+    let tenth = Decimal.scaled(BigInt.of(1), 1)
+    print("0.1 + 0.2: \{tenth + tenth + tenth} and \{0.1 + 0.2}")
+    print("\{max(price, tax)} \{gcd(1071, 462)}")
+    return 0
+}

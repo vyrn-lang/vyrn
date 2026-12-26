@@ -1,0 +1,10 @@
+// `let` names a value once. `let mut` names a place you can assign again.
+export fn demo() -> String {
+    let name = "Ada"
+    let mut visits = 1
+    visits = visits + 1
+
+    // The same name again is a new binding, here with another type.
+    let visits = "\{visits} visits"
+    return "\{name}: \{visits}"
+}

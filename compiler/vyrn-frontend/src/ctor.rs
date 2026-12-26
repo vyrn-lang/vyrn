@@ -149,6 +149,7 @@ fn failure(decl: &TypeDecl, line: usize) -> Stmt {
 fn refinement(name: String, base: Type, predicate: Option<Expr>, members: Vec<Type>) -> TypeDecl {
     TypeDecl {
         proved: false,
+        type_bounds: Default::default(),
         written: None,
         sum: None,
         released: false,
@@ -509,19 +510,21 @@ pub fn declared_unions(ty: &mut Type, types: &dyn Decls) {
 
 /// Gives a parameter bounded by a refined integer type, as `N: Positive`
 /// with `type Positive = UInt32 where value >= 1`, the kind of that type.
-/// A function's or an impl's parser read each `N` as a type argument, so
-/// this writes it as the constant `N`; a declaration's parser read it as a
-/// constant. A function's or an impl's parameter with another bound keeps
-/// it as a protocol; a type declaration's keeps `Kind::Type`, for the
-/// check's `KindNotInteger`.
+/// The parser read each `N` as a type argument, so this writes it as the
+/// constant `N`. A parameter with another bound keeps it as a protocol.
 fn refine_kinds(program: &mut Program) {
     for i in 0..program.type_decls.len() {
-        for j in 0..program.type_decls[i].type_params.len() {
-            let tp = &program.type_decls[i].type_params[j];
-            let k = (tp.refined.as_deref()).and_then(|b| kind_of(&program.type_decls, b));
-            if let (Kind::Type, Some(k)) = (&tp.kind, k) {
-                program.type_decls[i].type_params[j].kind = k;
-            }
+        let t = &mut program.type_decls[i];
+        if t.type_bounds.is_empty() {
+            continue;
+        }
+        let mut tps = std::mem::take(&mut t.type_params);
+        let mut bounds = std::mem::take(&mut t.type_bounds);
+        let named = bounded(&mut tps, &mut bounds, &program.type_decls);
+        let t = &mut program.type_decls[i];
+        (t.type_params, t.type_bounds) = (tps, bounds);
+        if !named.is_empty() {
+            crate::types::walk_type_mut(&mut t.base, &mut |t| applied(t, &named));
         }
     }
     let decls = &program.type_decls;
@@ -656,7 +659,7 @@ fn kind_of(decls: &[TypeDecl], name: &str) -> Option<Kind> {
     }
 }
 
-/// Gives each parameter of a function or an impl whose one bound in
+/// Gives each parameter of a declaration whose one bound in
 /// `bounds` gives a const kind ([`kind_of`]) that kind, takes the bound out
 /// of `bounds`, and returns their names.
 fn bounded(
@@ -697,13 +700,14 @@ fn applied(t: &mut Type, named: &HashSet<String>) {
 }
 
 /// Runs the rewrites the checker reads the written program through, in
-/// order: kinds, module constants, defaults, value types, records by position,
-/// then unions.
+/// order: kinds, the positions projections return, module constants, defaults,
+/// value types, records by position, then unions.
 /// Returns the value types it refuses, by line, which the check reports
 /// before its own.
 pub fn before_check(program: &mut Program) -> Vec<crate::diagnostics::Diagnostic> {
     refine_kinds(program);
     assoc_params(program);
+    crate::project::positions(program);
     named_consts(program);
     fill_defaults(program);
     value_ctors(program);
@@ -796,6 +800,10 @@ fn derive_members(program: &mut Program) {
         imp.assoc = bound.collect();
         imp.derived = true;
         let members = &mut program.functions[next..next + count];
+        // Its module wrote the impl, so its private fields are theirs to read.
+        for f in members.iter_mut() {
+            f.module = imp.module.clone();
+        }
         imp.methods.extend(members.iter().cloned());
         // Its members may name an impl's operand, so each is flattened after.
         for f in members {
@@ -1241,6 +1249,7 @@ fn derived_member(
         type_params: imp.type_params.clone(),
         type_bounds: imp.type_bounds.clone(),
         line,
+        module: imp.module.clone(),
         ..Function::synth(sig.name.clone(), params, ret, body)
     })
 }

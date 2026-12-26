@@ -21,7 +21,7 @@ fn main() -> Int64 {
 
     let sum: Int32 = wrap32(big, big)
     print(Int64(sum)) // -294967296  (Int32 -> Int64, sign-extended)
-    print(Float64(n)) // 40.000000   (Int32 -> Float64)
+    print(Float64(n)) // 40.0   (Int32 -> Float64)
     print(Int64(2.9)) // 2           (Float64 -> Int64, truncates)
 
     let u: UInt8 = 200

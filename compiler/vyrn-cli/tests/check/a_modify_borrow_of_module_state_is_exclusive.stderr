@@ -1,0 +1,14 @@
+a_modify_borrow_of_module_state_is_exclusive.vyrn:61:0: `count` is passed to `addCount` as `modify`, and `addCount` reads `count`: a `modify` borrow is exclusive
+  fix: read what `addCount` needs of `count` before the call, and pass it
+a_modify_borrow_of_module_state_is_exclusive.vyrn:62:0: `list` is passed to `addList` as `modify`, and `addList` reads `list`: a `modify` borrow is exclusive
+  fix: read what `addList` needs of `list` before the call, and pass it
+a_modify_borrow_of_module_state_is_exclusive.vyrn:63:0: `hall` is passed to `addHall` as `modify`, and `addHall` reads `hall`: a `modify` borrow is exclusive
+  fix: read what `addHall` needs of `hall` before the call, and pass it
+a_modify_borrow_of_module_state_is_exclusive.vyrn:64:0: `byId` is passed to `addMap` as `modify`, and `addMap` reads `byId`: a `modify` borrow is exclusive
+  fix: read what `addMap` needs of `byId` before the call, and pass it
+a_modify_borrow_of_module_state_is_exclusive.vyrn:65:0: `way` is passed to `setWay` as `modify`, and `setWay` reads `way`: a `modify` borrow is exclusive
+  fix: read what `setWay` needs of `way` before the call, and pass it
+a_modify_borrow_of_module_state_is_exclusive.vyrn:66:0: `rows` is passed to `addRow` as `modify`, and `addRow` reads `rows`: a `modify` borrow is exclusive
+  fix: read what `addRow` needs of `rows` before the call, and pass it
+a_modify_borrow_of_module_state_is_exclusive.vyrn:67:0: `plain` is passed to `addPlain` as `modify`, and `addPlain` reads `plain`: a `modify` borrow is exclusive
+  fix: read what `addPlain` needs of `plain` before the call, and pass it

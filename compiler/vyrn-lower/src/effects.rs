@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 
 use vyrn_frontend::ast::{Capability, FnId, Type, TypeDecl};
 use vyrn_frontend::floor;
-use vyrn_frontend::own::StateCallees;
+use vyrn_frontend::own::{StateCallee, StateCallees, StateRow};
 
 use vyrn_frontend::core::{
     rows, Arg, Body, BorrowKind, Made, Name, NameInfo, Place, Rhs, St, Target, Val,
@@ -111,7 +111,7 @@ pub struct Judged<'a> {
     stores: Vec<bool>,
     /// Per body, its solved [`Fact`]: the globals it or a callee stores into
     /// and whether it opens, joined in the fixpoint `effects` comes from.
-    solved: Vec<Fact>,
+    solved: Vec<Fact<'a>>,
     /// Every global, which a wait may store into.
     globals: &'a [&'a str],
 }
@@ -162,23 +162,49 @@ pub enum Waiting {
 }
 
 impl Judged<'_> {
-    /// Each callee name of body `i` with the globals a call to it may store
-    /// into; a callee that stores into none is left out.
-    pub fn state_callees(&self, i: usize) -> vyrn_frontend::own::StateRow {
-        let mut out = vyrn_frontend::own::StateRow::new();
+    /// What each callee name of body `i` may do with module state; a callee
+    /// the kernel has nothing to ask about is left out.
+    pub fn state_callees(&self, i: usize) -> StateRow {
+        let mut out = StateRow::new();
         for (c, k) in self.frames[i].calls.iter().zip(&self.resolved[i]) {
-            if !self.stores[*k] {
+            let stores = self.stores[*k];
+            if !stores && !c.lends {
                 continue;
             }
-            let gs: std::collections::BTreeSet<&str> = match &self.callees[*k] {
-                Callee::Bodies(idx) | Callee::Dispatched(idx) => (idx.iter())
-                    .flat_map(|j| &self.solved[*j].1)
-                    .map(String::as_str)
-                    .collect(),
-                _ => self.globals.iter().copied().collect(),
+            let bodies: &[usize] = match &self.callees[*k] {
+                Callee::Bodies(idx) | Callee::Dispatched(idx) => idx,
+                _ => &[],
             };
-            if !gs.is_empty() && !out.iter().any(|(m, _)| *m == c.callee) {
-                out.push((c.callee.clone(), gs.into_iter().map(String::from).collect()));
+            let any = stores && matches!(&self.callees[*k], Callee::Atom(_));
+            let named = |gs: std::collections::BTreeSet<&str>| -> Vec<String> {
+                let every = self.globals.iter().copied().filter(|_| any);
+                gs.into_iter().chain(every).map(String::from).collect()
+            };
+            let known = out.iter().position(|o| o.callee == c.callee);
+            let writes = match stores && known.is_none() {
+                true => named(
+                    (bodies.iter().flat_map(|j| &self.solved[*j].1))
+                        .map(String::as_str)
+                        .collect(),
+                ),
+                false => Vec::new(),
+            };
+            let reads = match c.lends && known.is_none_or(|o| out[o].reads.is_empty()) {
+                true => named(
+                    (bodies.iter().flat_map(|j| &self.solved[*j].3))
+                        .copied()
+                        .collect(),
+                ),
+                false => Vec::new(),
+            };
+            match known {
+                Some(o) if !reads.is_empty() => out[o].reads = reads,
+                None if !writes.is_empty() || !reads.is_empty() => out.push(StateCallee {
+                    callee: c.callee.clone(),
+                    writes,
+                    reads,
+                }),
+                _ => {}
             }
         }
         out
@@ -451,7 +477,7 @@ impl Judged<'_> {
     fn into_state_uses(self, refs: &[&Body], queue: Option<&str>) -> HashMap<FnId, StateUse> {
         let steps = self.state_steps(refs, queue);
         let mut out: HashMap<FnId, StateUse> = HashMap::with_capacity(refs.len());
-        for ((((b, e), Fact(_, mut writes, opens)), step), f) in (refs.iter().zip(&self.effects))
+        for ((((b, e), Fact(_, mut writes, opens, _)), step), f) in (refs.iter().zip(&self.effects))
             .zip(self.solved)
             .zip(steps)
             .zip(self.frames)
@@ -532,10 +558,16 @@ pub struct StateUse {
 /// `state`, the effect judgment of the program being placed. A frame without
 /// a row has none. The kernel ends every borrow of one of them at the call.
 pub fn writes_state(state: &StateCallees, frame: Option<FnId>, callee: &str) -> Vec<String> {
-    (frame.and_then(|f| state.get(&f)))
-        .and_then(|cs| cs.iter().find(|(c, _)| c == callee))
-        .map(|(_, gs)| gs.clone())
-        .unwrap_or_default()
+    state_callee(state, frame, callee).map_or(Vec::new(), |c| c.writes.clone())
+}
+
+/// What `state` says of a call to `callee` in the frame `frame`.
+pub fn state_callee<'s>(
+    state: &'s StateCallees,
+    frame: Option<FnId>,
+    callee: &str,
+) -> Option<&'s StateCallee> {
+    state.get(&frame?)?.iter().find(|c| c.callee == callee)
 }
 
 /// Walks every frame of `bodies`, on every thread. A body's lambdas are
@@ -566,18 +598,21 @@ pub fn walk_frames(bodies: &[&Body], decls: &HashMap<String, TypeDecl>) -> Vec<W
     out
 }
 
-/// A frame's effect set, the globals it may store to, and whether it opens
-/// ([`StateUse::opens`]).
-#[derive(Debug, Clone)]
-struct Fact(Effects, std::collections::BTreeSet<String>, bool);
+type Globals = std::collections::BTreeSet<String>;
 
-impl crate::fixpoint::Lattice for Fact {
-    fn join(&mut self, o: &Fact) -> bool {
-        let before = (self.0, self.1.len(), self.2);
+/// A frame's effect set, the globals it may store to, whether it opens
+/// ([`StateUse::opens`]), and the globals it may read.
+#[derive(Debug, Clone)]
+struct Fact<'a>(Effects, Globals, bool, std::collections::BTreeSet<&'a str>);
+
+impl<'a> crate::fixpoint::Lattice for Fact<'a> {
+    fn join(&mut self, o: &Fact<'a>) -> bool {
+        let before = (self.0, self.1.len(), self.2, self.3.len());
         self.0 = self.0.join(o.0);
         self.1.extend(o.1.iter().cloned());
         self.2 |= o.2;
-        (self.0, self.1.len(), self.2) != before
+        self.3.extend(o.3.iter().copied());
+        (self.0, self.1.len(), self.2, self.3.len()) != before
     }
 }
 
@@ -591,7 +626,7 @@ pub fn judge<'a>(
     resolve: &mut dyn FnMut(&str) -> Callee<'a>,
     through: &mut dyn FnMut(&Type) -> Callee<'a>,
 ) -> Judged<'a> {
-    let mut own: Vec<Fact> = Vec::with_capacity(frames.len());
+    let mut own: Vec<Fact<'a>> = Vec::with_capacity(frames.len());
     let mut edges: Vec<Vec<usize>> = Vec::with_capacity(frames.len());
     let mut unknown = Vec::new();
     let mut empty = Vec::new();
@@ -608,6 +643,8 @@ pub fn judge<'a>(
     let mut forks: Vec<(usize, usize)> = Vec::new();
     let waits = Effects::of(Effect::Waits);
     let mut bounds = Vec::with_capacity(frames.len());
+    // Only a call that lends asks which globals its callee reads.
+    let lends = (frames.iter()).any(|f| f.calls.iter().any(|c| c.lends));
     for (i, f) in frames.iter().enumerate() {
         let given = (f.bounds.iter()).map(|b| {
             callees.push(match &b.given {
@@ -684,7 +721,11 @@ pub fn judge<'a>(
         if f.calls.iter().any(|c| stores_any(c.most)) {
             writes.extend(globals.iter().map(|g| g.to_string()));
         }
-        own.push(Fact(e, writes, opens));
+        let reads = match lends {
+            true => f.reads.iter().map(String::as_str).collect(),
+            false => Default::default(),
+        };
+        own.push(Fact(e, writes, opens, reads));
         edges.push(to);
         resolved.push(ids);
     }
@@ -710,8 +751,8 @@ pub fn judge<'a>(
                     continue;
                 };
                 for &j in idx.iter() {
-                    let Fact(e, writes, opens) = &solved[j];
-                    let task = Fact(e.minus(waits), writes.clone(), *opens);
+                    let Fact(e, writes, opens, reads) = &solved[j];
+                    let task = Fact(e.minus(waits), writes.clone(), *opens, reads.clone());
                     grew |= crate::fixpoint::Lattice::join(&mut own[i], &task);
                 }
             }
@@ -721,7 +762,7 @@ pub fn judge<'a>(
         },
     };
     let mut solved = solved;
-    for Fact(e, writes, _) in &mut solved {
+    for Fact(e, writes, ..) in &mut solved {
         if e.has(Effect::Waits) {
             writes.extend(globals.iter().map(|g| g.to_string()));
         }
@@ -791,7 +832,7 @@ fn walk<'a>(b: &'a Body, decls: &'a HashMap<String, TypeDecl>) -> Walk<'a> {
     let owned = |i: &&NameInfo| !i.borrow || i.borrow_kind == Some(BorrowKind::Capture);
     for info in b.names.iter().filter(owned) {
         for r in &info.runs {
-            w.call(r, None, info.line, (false, false), Mark::None);
+            w.call(r, None, info.line, [false; 3], Mark::None);
         }
     }
     w
@@ -817,6 +858,7 @@ impl<'a> Walk<'a> {
                 name: body.name.as_str().into(),
                 own: Effects::PURE,
                 writes: Default::default(),
+                reads: Default::default(),
                 calls: Vec::new(),
                 lambdas: Vec::new(),
                 bounds: Vec::new(),
@@ -831,6 +873,9 @@ impl<'a> Walk<'a> {
                 let made = rhs.allocates(&self.body.names, Some(*n));
                 self.rhs(rhs, line, made.is_some());
                 if let Rhs::Read(p) | Rhs::Take(p) = rhs {
+                    if let Some(g) = global_root(p) {
+                        self.out.reads.insert(g.clone());
+                    }
                     self.place(p);
                 }
                 // An owned name born of a primitive or a literal is an
@@ -901,7 +946,25 @@ impl<'a> Walk<'a> {
         };
         // Only a mark reads whether a call passes a value (Judged::wait_rules).
         let passes = mark != Mark::None && self.passes(args, targets);
-        self.call(callee, kind.value(), line, (born, passes), mark);
+        let lends = args
+            .iter()
+            .any(|(a, c)| *c == Capability::Modify && self.shares(a));
+        self.call(callee, kind.value(), line, [born, passes, lends], mark);
+    }
+
+    /// Whether module state may hold the argument `a`: a place of it, or a
+    /// place read through a name the frame does not own. A parameter's caller
+    /// answers for what the parameter names.
+    fn shares(&self, a: &Arg) -> bool {
+        let root = match a {
+            Arg::Place(p) => p.root(),
+            Arg::Val(Val::Name(n)) => Some(*n),
+            Arg::Val(_) => return false,
+        };
+        root.is_none_or(|n| {
+            let info = &self.body.names[n.index()];
+            info.borrow && !matches!(info.borrow_kind, Some(BorrowKind::Param { .. }))
+        })
     }
 
     /// Whether a call with `args` and `targets` passes a function value: a
@@ -921,13 +984,14 @@ impl<'a> Walk<'a> {
     }
 
     /// Records a call to `callee`, through `value` when it is a function value,
-    /// with whether it binds an owned result and whether it passes a value.
+    /// with whether it binds an owned result, passes a value and lends module
+    /// state.
     fn call(
         &mut self,
         callee: &str,
         value: Option<Name>,
         line: usize,
-        (born, passes): (bool, bool),
+        [born, passes, lends]: [bool; 3],
         mark: Mark,
     ) {
         self.out.calls.push(Call {
@@ -937,6 +1001,7 @@ impl<'a> Walk<'a> {
             line,
             born,
             passes,
+            lends,
             mark,
         });
     }

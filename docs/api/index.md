@@ -7,6 +7,7 @@
 - [std/assert](std/assert.md) — `panic`, which ends the program, and the checks a `test` block runs.
 - [std/attr](std/attr.md) — What a bound `.vyx` attribute may hold, and how it lands on an element.
 - [std/bench](std/bench.md) — The runtime the `vyrn bench` transform links against.
+- [std/bigint](std/bigint.md) — `BigInt`, an integer of any size: its arithmetic never wraps, traps on
 - [std/bodymodel](std/bodymodel.md) — The model of a function body: what a run of its statements does, what must
 - [std/c](std/c.md) — Text and pointers a C library hands back, for the code the compiler writes.
 - [std/cli](std/cli.md) — The command line is a record type, and `@cli` writes its parser and help.
@@ -19,6 +20,7 @@
 - [std/content](std/content.md) — Data files and Markdown pages as typed values, read while a program compiles.
 - [std/contract](std/contract.md) — Check a module against a module contract.
 - [std/cookies](std/cookies.md) — Cookies: the ones a request sends, and the `Set-Cookie` line of a response.
+- [std/decimal](std/decimal.md) — `Decimal`, a decimal number held exactly: `0.1 + 0.2 == 0.3`, for prices
 - [std/deflate](std/deflate.md) — Compression: DEFLATE (RFC 1951) and its gzip form (RFC 1952), which
 - [std/diag](std/diag.md) — A generator reports a diagnostic, anchored in a file it read.
 - [std/dom](std/dom.md) — The program's side of a mounted view: what `web/vyrn-dom.js` calls after each
@@ -61,13 +63,14 @@
 - [std/live](std/live.md) — Streams at a URL: `sse` mounts a feed as server-sent events, `ws` a function
 - [std/log](std/log.md) — The home of `Logger`, the handle `logger(name)` gives: its levels, which the
 - [std/logic](std/logic.md) — The logic's own types and the definitions theorems read: a value of a
+- [std/map](std/map.md) — The home of `Map<K, V>`, the hash map that keeps insertion order: its keys,
 - [std/mapmodel](std/mapmodel.md) — The logic's model of a `Map<K, V>`: its entries in insertion order, each
-- [std/math](std/math.md) — Integer helpers (min, max, abs, clamp) and `Float64` functions (pi,
+- [std/math](std/math.md) — Numbers: `min`, `max` and `clamp` of any ordered type, whole-number helpers
 - [std/message](std/message.md) — An HTTP request and response: what `vyrn serve` hands `handle`, what
 - [std/metrics](std/metrics.md) — Numbers a running program keeps about itself, in the text form Prometheus
 - [std/narrow](std/narrow.md) — Narrow number formats for storage: `Float16`, `BFloat16`, the two FP8
 - [std/net](std/net.md) — Sockets: TCP connections, listeners, Unix sockets, UDP datagrams and name
-- [std/num](std/num.md) — Text -> number, correctly rounded, and `Float64` -> `%f` text.
+- [std/num](std/num.md) — Text to number, correctly rounded, and a float to the shortest text that
 - [std/openapi](std/openapi.md) — The contract as an OpenAPI 3.1 document, built from
 - [std/option](std/option.md) — Absence as a value: `Option<T>` is `Some(T)` or `None`, and no type has
 - [std/order](std/order.md) — Orders, the comparison under one, and the functions that sort by one.
@@ -82,6 +85,7 @@
 - [std/scan](std/scan.md) — One comment- and string-aware cursor over foreign text (CSS, ICU
 - [std/seqmodel](std/seqmodel.md) — The logic's model of an array: a list of its elements, and the
 - [std/serve](std/serve.md) — An HTTP/1.1 server: `serve` listens and answers every request with a
+- [std/set](std/set.md) — `Set<K>`, a collection that holds each value once and keeps the order in
 - [std/simd](std/simd.md) — The home of the SIMD vector types and the comparison masks: their builtin
 - [std/slots](std/slots.md) — A generational slab over `Array`, in Vyrn.
 - [std/static](std/static.md)
@@ -96,7 +100,7 @@
 - [std/text](std/text.md) — UTF-8 decoding and byte-offset line and column, in Vyrn.
 - [std/theme](std/theme.md) — A design system as data: tokens, and the values each variant may take.
 - [std/tile](std/tile.md) — Integer matrix tiles: `mmaInt8` and `mmaUInt8`, the CPU oracle a GPU tile
-- [std/time](std/time.md) — Wall-clock time at the host boundary, and a pure calendar breakdown.
+- [std/time](std/time.md) — Wall-clock time at the host boundary, the calendar, and dates as text.
 - [std/tls](std/tls.md) — TLS on a connection of `std/net`: what a client says and hears is encrypted,
 - [std/tw](std/tw.md) — Theme-derived utility classes as a checked type. `tw(theme)` reads
 - [std/tw.editor](std/tw.editor.md) — Editor support for the theme modules `std/tw` writes.
@@ -111,4 +115,5 @@
 - [std/vyx-hints](std/vyx-hints.md) — Accessibility, security and performance rules for `.vyx` components.
 - [std/vyx.editor](std/vyx.editor.md) — Editor support for the `.vyx` files `std/vyx` claims.
 - [std/websocket](std/websocket.md) — Two-way WebSockets: a function that talks with one client, and topics that
+- [std/zone](std/zone.md) — Time zones: the clock a place shows at an instant, and the instant a clock
 - [std/zstd](std/zstd.md) — Zstandard compression (RFC 8878), which browsers, servers and the `zstd`

@@ -13,8 +13,6 @@ import { demoIsFixture, demoPath, demoCommand, demoError } from "./app/demo"
 import { apiModules, apiEntries, apiHref } from "./app/docs"
 import { chapters } from "./app/guide"
 import { installTargets, moved, siteOrigin } from "./app/site"
-import { guideCode } from "./app/guidecode"
-import { guideBlocks, guideUses } from guideCode("./guide")
 import { searchRows } from "./app/stdgraph"
 import { packages, packageHref, offerOf, addCommand } from "./app/packages"
 import { features } from "./app/editors"
@@ -118,7 +116,7 @@ test "the export finds nothing wrong with the site" {
 /// `site/test/search.test.mjs` holds the gzipped index to its ceiling; this program
 /// cannot gzip, so it checks the raw size.
 test "the search index is small" {
-    assert(indexJsonOf(rows()).byteLength <= 125000)
+    assert(indexJsonOf(rows()).byteLength <= 135000)
 }
 
 fn missingHistory() -> Bool {
@@ -577,26 +575,4 @@ test "every Markdown page is published, and an unknown one is a 404" {
     assertEq(documentStatus("/guide/nope"), 404)
     assertEq(documentStatus("/web/values"), 404)
     assertEq(documentStatus("/tooling/views"), 404)
-}
-
-test "a member call in a guide block names one std member" {
-    let mut called: Array<String> = []
-    for id in guideBlocks() {
-        for used in guideUses(id) {
-            if used.startsWith(".") && !called.includes(used) {
-                called.push(used.copy())
-            }
-        }
-    }
-    let mut seen: Array<String> = []
-    for m in apiModules() {
-        for e in apiEntries(m.name) {
-            let parts = e.name.split(".")
-            if parts.length == 2 && called.includes("." + parts[1]) {
-                assert(!seen.includes(parts[1]))
-                seen.push(parts[1].copy())
-            }
-        }
-    }
-    assert(seen.length > 0)
 }

@@ -3198,6 +3198,12 @@ fn lower_globals_init(m: &mut Log, program: &Program, cx: &Cx<'_>) -> Result<Fra
     Ok(b)
 }
 
+/// Whether the release of a `ty` runs a declared body, so a value of it has no second copy.
+fn runs_release(cx: &Cx<'_>, ty: &Type) -> bool {
+    let ty = cx.sub(ty);
+    !cx.world.ownership.proto.declared_releases(&ty).is_empty()
+}
+
 /// The module-state teardown, emitted only in an audited build: every global released in
 /// reverse declaration order. Module state outlives `main`, so without it every global that
 /// owns heap would count as residue.
@@ -3300,37 +3306,39 @@ fn lower_body(
         cx_fn.core_enter(core);
     }
 
-    // An aggregate parameter arrives as the caller's address. The one [`Sig::in_place`] names is
-    // used there. A `read` one is used there unless the callee may store into [`Cx::aliasing`]
-    // state, which could hold the argument and change under it. A `modify` one is used there
-    // unless the callee may read or store module state at all, which would then see the write
-    // before the return. A host import may call an export back, so it counts as both. A
+    // An aggregate parameter arrives as the caller's address and is used there. A `modify` one
+    // is exclusive: the kernel refuses a call that lends module state its callee reads or
+    // stores into (`Kernel::exclusive_state`, `Kernel::state_args`). A `read` one is used there
+    // unless the callee may store into [`Cx::aliasing`] state, which could hold the argument and
+    // change under it; a host import may call an export back, so it counts as a store. A
     // `consume` one is used there: during the call only the callee reads or writes that storage
     // (no module state holds it, no other argument overlaps it, and every call this module
     // emits passes an out-pointer apart from it, [`Fn_::dest_apart`]), and the caller never
     // reads it after. The callee may write it: `let mut a = p` can take `p`'s storage over. The
     // host and a generator's driver pass their own out-pointer, so an `export` or `gen` function
-    // with an aggregate result copies it. Otherwise
-    // the prologue copies the parameter into a slot of its own, and a `modify` parameter is
-    // copy-in/copy-out: copied in here and back out at the epilogue.
-    let (stores, touches) = match core.as_ref().and_then(|c| cx.world.state_use(c.id?)) {
+    // with an aggregate result copies it. Otherwise the prologue copies the parameter into a
+    // slot of its own. A `modify` word is loaded here and stored back at the epilogue.
+    let (stores, calls_back) = match core.as_ref().and_then(|c| cx.world.state_use(c.id?)) {
         _ if cx.aliasing.is_empty() => (false, false),
         // A frame the effect judgment did not answer for may do anything.
         None => (true, true),
         Some(u) => {
+            let host = u.effects.has(vyrn_lower::effects::Effect::Extern);
             let stores = u.writes.iter().any(|g| cx.aliasing.contains(g));
-            let has = |e| u.effects.has(e);
-            use vyrn_lower::effects::Effect::{Extern, ModuleState};
-            (has(Extern) || stores, has(Extern) || has(ModuleState))
+            (host || stores, host)
         }
     };
-    // The fourth part: the caller's value is released before the copy-out stores over it.
+    // An export that a host import calls back reads the caller's word, which names a block a
+    // growth frees: the callee gets a copy, and the caller's value is released before the
+    // copy-out stores over it. A value whose release runs a body, such as one that closes a
+    // socket, has no copy, because each would run it.
     let deep_in = |t: &Type| {
-        touches
+        calls_back
             && !cx.resolve(t).is_string()
             && vyrn_frontend::declared::owns_heap(&cx.sub(t), &cx.types)
+            && !runs_release(cx, t)
     };
-    let mut copy_out: Vec<(u32, Place, Repr, Type, bool)> = Vec::new();
+    let mut copy_out: Vec<(u32, u32, Type, bool)> = Vec::new();
     // A waiting frame takes its parameters in on its first call only; a later one restores them.
     if resume.is_some() {
         let frame = params.len() as u32 - 1;
@@ -3346,38 +3354,25 @@ fn lower_body(
         let in_place = matches!(r, Repr::Agg(_))
             && match p.capability {
                 Capability::Read => !stores,
-                Capability::Modify => !touches,
+                Capability::Modify => true,
                 Capability::Consume => sig.ret.out().is_none() || !f.is_export_extern && !f.is_gen,
             };
         let place = if sig.in_place == Some(i) || in_place {
             Place::Local(local)
         } else if p.capability == Capability::Modify {
-            let place = match &r {
-                Repr::Agg(l) => {
-                    let off = b.alloc(l.size, l.align);
-                    b.slot(off);
-                    b.ins(&Instruction::LocalGet(local));
-                    b.copy(l.size);
-                    Place::Slot(off)
-                }
-                Repr::Scalar(v) => {
-                    let own = b.local(*v);
-                    b.ins(&Instruction::LocalGet(local));
-                    b.ins(&cx.load(&p.ty, 0));
-                    // A word that owns heap names the caller's block, which a growth
-                    // frees; a callee that reads module state reads the caller's value
-                    // whole, so it gets a copy of its own.
-                    if deep_in(&p.ty) {
-                        cx_fn.copy_stack(m, &mut b, &p.ty, f.line)?;
-                    }
-                    b.ins(&Instruction::LocalSet(own));
-                    Place::Local(own)
-                }
-                Repr::Unit => return unsupported("a `modify` parameter of Unit", f.line),
+            let Repr::Scalar(v) = &r else {
+                return unsupported("a `modify` parameter of Unit", f.line);
             };
-            let deep = matches!(r, Repr::Scalar(_)) && deep_in(&p.ty);
-            copy_out.push((local, place, r.clone(), p.ty.clone(), deep));
-            place
+            let own = b.local(*v);
+            let deep = deep_in(&p.ty);
+            b.ins(&Instruction::LocalGet(local));
+            b.ins(&cx.load(&p.ty, 0));
+            if deep {
+                cx_fn.copy_stack(m, &mut b, &p.ty, f.line)?;
+            }
+            b.ins(&Instruction::LocalSet(own));
+            copy_out.push((local, own, p.ty.clone(), deep));
+            Place::Local(own)
         } else {
             match &r {
                 Repr::Agg(l) => {
@@ -3477,7 +3472,7 @@ fn lower_body(
 
     // The `modify` copy-out, once, at the one exit. Stack-neutral, so a scalar result on the
     // stack survives it.
-    for (arg, place, r, ty, deep) in &copy_out {
+    for (arg, own, ty, deep) in &copy_out {
         let rel = if *deep {
             cx_fn.rel_for(ty, f.line)?
         } else {
@@ -3490,19 +3485,9 @@ fn lower_body(
             b.ins(&Instruction::LocalSet(old));
             cx_fn.emit_rel(m, &mut b, Place::Local(old), &rel, f.line)?;
         }
-        match (place, r) {
-            (Place::Local(own), _) => {
-                b.ins(&Instruction::LocalGet(*arg));
-                b.ins(&Instruction::LocalGet(*own));
-                b.ins(&cx.store(ty, 0));
-            }
-            (Place::Slot(off), Repr::Agg(l)) => {
-                b.ins(&Instruction::LocalGet(*arg));
-                b.slot(*off);
-                b.copy(l.size);
-            }
-            _ => return unsupported("a `modify` parameter of this shape", f.line),
-        }
+        b.ins(&Instruction::LocalGet(*arg));
+        b.ins(&Instruction::LocalGet(*own));
+        b.ins(&cx.store(ty, 0));
     }
     // A waiting frame's done exit frees it and returns its status; a suspension keeps every
     // local in it and returns its address.
@@ -6434,14 +6419,13 @@ impl<'p> Fn_<'_, 'p> {
             .ins(&Instruction::LocalGet(buf));
     }
 
-    /// Formats the float on the stack with `std/num`'s `f64Str`, leaving a String. `print` and
-    /// `@str` both use it. A `Float32` promotes first, because the interpreter formats it as
-    /// `f64`.
+    /// Formats the float on the stack with `std/num`'s formatter for its width, leaving a
+    /// String. `print` and `@str` both use it.
     fn f64_str(&mut self, b: &mut Frame, ty: &Type, line: usize) -> Result<(), String> {
-        if *ty == Type::Float32 {
-            b.ins(&Instruction::F64PromoteF32);
-        }
-        let f = vyrn_frontend::loader::F64_STR;
+        let f = match ty {
+            Type::Float32 => vyrn_frontend::loader::F32_STR,
+            _ => vyrn_frontend::loader::F64_STR,
+        };
         let Some(sig) = self.cx.sigs.get(f) else {
             // `std/num` is injected wherever `print` or `@str` appears; this is a build with no
             // std root.
@@ -7753,6 +7737,26 @@ impl<'p> Fn_<'_, 'p> {
                     len: sl,
                     stride,
                     elem: inner.clone(),
+                    byte: false,
+                }
+            }
+            // A map's keys stand in one column, in insertion order.
+            ref t if let Some((key, _)) = t.map_of() => {
+                let l = self.cx.layout(t, line)?;
+                let mk = self.map_key(key, line)?;
+                let data = b.local(ValType::I32);
+                b.ins(&Instruction::LocalGet(addr));
+                b.ins(&Instruction::I32Load(word_at(l.fields[map::KEYS])));
+                b.ins(&Instruction::LocalSet(data));
+                b.ins(&Instruction::LocalGet(addr));
+                b.ins(&Instruction::I64Load(at(l.fields[map::LEN])));
+                b.ins(&Instruction::LocalSet(len));
+                Walk {
+                    data,
+                    skip: mk.at() as u32,
+                    len,
+                    stride: mk.stride() as u32,
+                    elem: key.clone(),
                     byte: false,
                 }
             }
@@ -12748,7 +12752,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                             self.core_w.slot.set(*n, s);
                         }
                         (Some(d), Some(p))
-                    } else if body.names[n.index()].source.starts_with('@') {
+                    } else if body.names[n.index()].source.starts_with('@') && !core_copy(rhs) {
                         (None, None)
                     } else {
                         let off = self.core_slot(b, *n, &r, line)?;
@@ -14690,7 +14694,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             At::Elem(base, _) => self
                 .cx
                 .represented(&self.core_place_ty(base)?)
-                .elem()
+                .nth()
                 .cloned(),
             At::Key(..) => None,
         }
@@ -17720,6 +17724,13 @@ fn core_lets<'r>(s: &'r St, out: &mut Vec<(Name, &'r Rhs)>) {
         St::Let(n, rhs) => Some((*n, rhs)),
         _ => None,
     }));
+}
+
+/// Whether `rhs` is `x.copy()`. A copy of a layout that owns no heap answers with the
+/// address of `x`, whose slot ends with `x` and whose bytes a later row may write, so
+/// the copy's name takes a slot of its own.
+fn core_copy(rhs: &Rhs) -> bool {
+    matches!(rhs, Rhs::Call { callee, .. } if callee == vyrn_lower::core::COPY)
 }
 
 /// `ss` and every list of rows inside it, each before the lists inside it.

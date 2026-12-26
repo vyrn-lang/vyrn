@@ -1,0 +1,64 @@
+own: 0 closed, 2 left
+close own0
+home: 1 closed, 2 left
+close home0
+close id0
+id: 3 closed, 2 left
+close gate3
+close nested19
+close nested18
+close nested17
+close nested16
+close nested15
+close nested14
+close nested13
+close nested12
+close nested11
+close nested10
+close nested9
+close nested8
+close nested7
+close nested6
+close nested5
+close nested4
+close nested3
+close nested2
+close nested1
+nested: 23 closed, 1 left
+2 2 2 2 gate3 1
+door: 23 closed, 2 left
+close door0
+hall: 24 closed, 2 left
+close hall0
+close byId0
+byId: 26 closed, 2 left
+close way26
+close row19
+close row18
+close row17
+close row16
+close row15
+close row14
+close row13
+close row12
+close row11
+close row10
+close row9
+close row8
+close row7
+close row6
+close row5
+close row4
+close row3
+close row2
+close row1
+row: 46 closed, 1 left
+2 2 27 2 way26 1
+close nested0
+close gate3
+close id2
+close id1
+close home2
+close home1
+close own2
+close own1

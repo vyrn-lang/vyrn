@@ -17,7 +17,7 @@ fn main() -> Int64 {
     let nan = (-1.0).sqrt()
     print(nan != nan) // true: a NaN's sign bit is the engine's
     let two: Float32 = 2.0
-    print(two.sqrt()) // 1.414214
+    print(two.sqrt()) // 1.4142135
     show(exp(1.0))
     show(exp(-745.0))
     show(log(10.0))

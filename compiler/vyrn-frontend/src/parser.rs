@@ -933,6 +933,7 @@ struct TypeParts {
     line: usize,
     name: String,
     type_params: Vec<TypeParam>,
+    type_bounds: crate::ast::Bounds,
     base: Type,
     predicate: Option<Expr>,
     preds: Vec<(String, Expr)>,
@@ -2351,6 +2352,7 @@ impl<'a> Build<'a> {
                     name: synthetic.clone(),
                     doc: None,
                     type_params: Vec::new(),
+                    type_bounds: Default::default(),
                     base: std::mem::replace(&mut field.ty, Type::Named(synthetic.into())),
                     predicate: Some(pred),
                     members: Vec::new(),
@@ -2375,6 +2377,7 @@ impl<'a> Build<'a> {
                 module: None,
                 doc: None,
                 type_params: t.type_params,
+                type_bounds: t.type_bounds,
                 base,
                 predicate: t.predicate,
                 members: Vec::new(),
@@ -2392,14 +2395,7 @@ impl<'a> Build<'a> {
         let line = self.line();
         self.at += 1;
         let name = self.ident();
-        // A declaration's parameter bound by a name is a const parameter of
-        // that refined integer type ([`crate::ctor::refine_kinds`]).
-        let (mut type_params, bounds) = self.type_param_binder(true);
-        for tp in &mut type_params {
-            tp.refined = bounds
-                .get(&tp.name)
-                .and_then(|b| Some(b.last()?.protocol.clone()));
-        }
+        let (type_params, type_bounds) = self.type_param_binder(true);
         let mark = self.scope(&type_params);
         self.eat(&Tok::Eq);
         // The collector is what makes `where` legal in field position.
@@ -2413,6 +2409,7 @@ impl<'a> Build<'a> {
             line,
             name,
             type_params,
+            type_bounds,
             base,
             predicate,
             preds,
@@ -2561,15 +2558,8 @@ impl<'a> Build<'a> {
     fn scope(&mut self, type_params: &[TypeParam]) -> (usize, usize) {
         use crate::ast::Kind;
         let mark = self.consts.mark();
-        // A refined parameter's kind is `Type` until `ctor::refine_kinds` reads its
-        // refinement, and it is a constant.
-        let typed = |tp: &TypeParam| match tp.kind {
-            Kind::Ctor => true,
-            Kind::Type => tp.refined.is_none(),
-            _ => false,
-        };
-        let consts = (type_params.iter())
-            .filter(|tp| tp.kind.int_type().is_some() || tp.refined.is_some() || typed(tp));
+        let typed = |tp: &TypeParam| matches!(tp.kind, Kind::Ctor | Kind::Type);
+        let consts = (type_params.iter()).filter(|tp| tp.kind.int_type().is_some() || typed(tp));
         for tp in consts {
             self.consts.push(&tp.name, typed(tp));
         }

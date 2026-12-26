@@ -1,0 +1,156 @@
+/// `Set<K>`, a collection that holds each value once and keeps the order in
+/// which they were added.
+
+import { assert, assertEq } from "std/assert"
+import { LawfulHash } from "std/lawful"
+
+/// A set of values of any type a `Map` takes as a key. `Key<s>` of std/keys
+/// is a value the set `s` is known to hold, as for a `Map`.
+export type Set<K: Hashable> = { items: Map<K, Bool> }
+
+/// `s.has(k)` answers whether the set holds `k`.
+impl<K: Hashable> Contains for Set<K> {
+    type Key = K
+    fn has(self, k: K) -> Bool {
+        return self.items.has(k)
+    }
+}
+
+/// `s.length` is the number of values.
+impl<K: Hashable> Length for Set<K> {
+    fn length(self) -> Int64 {
+        return self.items.length
+    }
+}
+
+/// `for k in s` walks the values in the order they were added.
+impl<K: Hashable> Iterate for Set<K> {
+    fn size(self) -> Int64 {
+        return self.items.length
+    }
+    fn nth(self, i: Int64) -> read K {
+        return self.items.nth(i)
+    }
+}
+
+/// Two sets are equal where each holds what the other does, in any order.
+impl<K: Hashable> Eq for Set<K> {
+    fn eq(self, other: Set<K>) -> Bool {
+        return self.length == other.length && self.isSubsetOf(other)
+    }
+}
+
+impl<K: Hashable> Set<K> {
+    /// The values of `xs`, in the order each first occurs.
+    fn of(xs: Array<K>) -> Set<K> {
+        let mut out: Set<K> = Set { items: [:] }
+        for x in xs {
+            out.items[x.copy()] = true
+        }
+        return out
+    }
+
+    /// Adds `k` and returns whether it was absent.
+    fn add(modify self, k: K) -> Bool where K: LawfulHash => self.has(k) {
+        let absent = !self.items.has(k)
+        self.items[k.copy()] = true
+        return absent
+    }
+
+    /// Removes `k`, keeping the order of the rest, and returns whether the
+    /// set held it.
+    fn remove(modify self, k: K) -> Bool where K: LawfulHash => !self.has(k) {
+        return self.items.remove(k)
+    }
+
+    /// Copies the values into an array, in order.
+    fn toArray(self) -> Array<K> {
+        return self.items.keys()
+    }
+
+    /// The values of either set: this one's, then the others of `other`.
+    fn union(self, other: Set<K>) -> Set<K> {
+        let mut out = self.copy()
+        for k in other {
+            out.items[k.copy()] = true
+        }
+        return out
+    }
+
+    /// The values both sets hold, in this one's order.
+    fn intersection(self, other: Set<K>) -> Set<K> {
+        let mut out: Set<K> = Set { items: [:] }
+        for k in self {
+            if other.has(k) {
+                out.items[k.copy()] = true
+            }
+        }
+        return out
+    }
+
+    /// The values of this set that `other` does not hold.
+    fn difference(self, other: Set<K>) -> Set<K> {
+        let mut out: Set<K> = Set { items: [:] }
+        for k in self {
+            if !other.has(k) {
+                out.items[k.copy()] = true
+            }
+        }
+        return out
+    }
+
+    /// Whether `other` holds every value of this set.
+    fn isSubsetOf(self, other: Set<K>) -> Bool {
+        for k in self {
+            if !other.has(k) {
+                return false
+            }
+        }
+        return true
+    }
+}
+
+test "a set holds each value once, in the order added" {
+    let mut s: Set<String> = Set.of([])
+    assert(s.add("b"))
+    assert(s.add("a"))
+    assert(!s.add("b"))
+    assert(s.has("a"))
+    assertEq(s.length, 2)
+    assertEq(String.join(s.toArray(), " "), "b a")
+    assert(s.remove("b"))
+    assert(!s.remove("b"))
+    assert(!s.has("b"))
+    assertEq(s.length, 1)
+}
+
+test "sets combine" {
+    let a = Set.of([1, 2, 3])
+    let b = Set.of([3, 4])
+    let mut sum = 0
+    for k in a.union(b) {
+        sum = sum * 10 + k
+    }
+    assertEq(sum, 1234)
+    assert(a.intersection(b) == Set.of([3]))
+    assert(a.difference(b) == Set.of([2, 1]))
+    assert(!(a == b))
+    assert(a.intersection(b).isSubsetOf(b))
+    assert(!a.isSubsetOf(b))
+}
+
+type Cell = { row: Int64, col: Int64 }
+
+impl Eq for Cell {}
+
+impl Hashable for Cell {}
+
+test "a set of records" {
+    let cells = Set.of([Cell { row: 1, col: 2 }, Cell { row: 2, col: 1 }, Cell { row: 1, col: 2 }])
+    assertEq(cells.length, 2)
+    let mut rows = 0
+    for c in cells {
+        rows = rows * 10 + c.row
+    }
+    assertEq(rows, 12)
+}

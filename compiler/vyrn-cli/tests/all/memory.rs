@@ -2901,7 +2901,7 @@ import { print } from "std/io"
 "#;
     assert_eq!(
         audited_run("mapbox", src),
-        (Some(0), "2\n2\n3\n1.000000\n".to_string())
+        (Some(0), "2\n2\n3\n1.0\n".to_string())
     );
 }
 

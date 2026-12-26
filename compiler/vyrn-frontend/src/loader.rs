@@ -1279,15 +1279,14 @@ pub const LOGIC_SPEC: &str = "std/logic";
 
 /// Whether `spec` has no reader outside the compiler: a module behind the
 /// runtime fence, `std/builtins`, which only the table `prelude::BUILT_IN`
-/// and `prelude::built_in_member` read, `std/arrayprotocols`, which only the
-/// tables `prelude::methods` writes read, and `std/map`, a home that exports
-/// nothing. Listings for readers (`vyrn doc --std`, the site's
+/// and `prelude::built_in_member` read, and `std/arrayprotocols`, which only
+/// the tables `prelude::methods` writes read. Listings for readers (`vyrn doc --std`, the site's
 /// reference) leave these modules out; one predicate keeps the fence and the
 /// listings in agreement.
 pub fn is_fenced(spec: &str) -> bool {
     matches!(
         spec,
-        MEM_SPEC | RUNTIME_SPEC | "std/builtins" | "std/arrayprotocols" | "std/map"
+        MEM_SPEC | RUNTIME_SPEC | "std/builtins" | "std/arrayprotocols"
     )
 }
 
@@ -1647,7 +1646,7 @@ pub const RT_MODULES: &[RtModule] = &[
         desugared: &["@str", "print"],
         always: false,
         global: true,
-        entries: Entries::Named(&[F64_STR]),
+        entries: Entries::Named(&[F64_STR, F32_STR]),
     },
     // The run queue, in every program that waits: such a program imports
     // `std/task`, whose `sleep` waits for a timer, or mentions a host operation
@@ -1744,12 +1743,13 @@ impl RtModule {
     }
 }
 
-/// The reserved spelling of `std/num`'s float formatter, reached from `@str` and
-/// `print`. `the_float_formatter_is_std_nums` checks it against the table.
+/// The reserved spellings of `std/num`'s float formatters, one a width, reached from
+/// `@str` and `print`. `the_float_formatter_is_std_nums` checks them against the table.
 ///
 /// Not a route: a route renames a whole builtin, and only the float case of
 /// `@str` is a call.
 pub const F64_STR: &str = "num$f64Str";
+pub const F32_STR: &str = "num$f32Str";
 
 /// The reserved spelling of `std/text`'s byte check, the one statement of what a
 /// `String` may hold, reached from `stringFromBytes`. It answers 0 for bytes that
@@ -7533,6 +7533,9 @@ impl NsResolver<'_> {
                 continue;
             }
             self.rewrite_type(&mut t.base);
+            for b in t.type_bounds.values_mut().flatten() {
+                self.resolve_bound(&mut b.protocol, t.line);
+            }
             if let Some(pred) = &mut t.predicate {
                 let locals: HashSet<String> = std::iter::once("value".to_string()).collect();
                 body_expr_mut(pred, &locals, self);
@@ -8459,6 +8462,9 @@ fn link(
             }
             for n in type_names(&t.base) {
                 check_name(&n, t.line, "type", &mut errors);
+            }
+            for b in t.type_bounds.values().flatten() {
+                check_name(&b.protocol, t.line, "protocol", &mut errors);
             }
             for a in &t.annotations {
                 check_name(a.name(), a.line, "annotation", &mut errors);
@@ -9481,6 +9487,7 @@ fn parse_reached(
         let impls = modules.iter().flat_map(|m| m.program.impls.iter());
         let named: HashSet<&str> = (fns.map(|f| &f.type_bounds))
             .chain(impls.map(|i| &i.type_bounds))
+            .chain((modules.iter().flat_map(|m| &m.program.type_decls)).map(|t| &t.type_bounds))
             .flat_map(|b| b.values().flatten().map(|b| b.protocol.as_str()))
             .collect();
         let (now, rest): (Vec<_>, Vec<_>) = blocks.into_iter().partition(|(mi, p, at)| {
@@ -9630,28 +9637,43 @@ fn drop_unreached(
 
 /// Writes the callee of each dot call the checker resolved to a type's own
 /// function, by call node, into the call: `x.f()` calls `T.f` or `x::T.f()`
-/// does, which a `Method` call then names.
+/// does, which a `Method` call then names. A statement the parser made a store
+/// of the call ([`Stmt::stored_call`]) is the call.
 pub(crate) fn resolve_owned_calls(p: &mut Program, callees: &HashMap<NodeId, String>) {
     if callees.is_empty() {
         return;
     }
-    let mut write = |e: &mut Expr| {
-        if let Expr::Call { form, name, id, .. } = e {
-            if let Some(callee) = callees.get(&id.0) {
-                name.clone_from(callee);
-                *form = match form {
-                    CallForm::Static(_) => CallForm::Plain,
-                    _ => CallForm::Method,
-                };
+    crate::body_scope_descent!(OwnedVisit, owned_block, owned_stmt, owned_expr, mut);
+    struct Write<'a>(&'a HashMap<NodeId, String>);
+    impl OwnedVisit for Write<'_> {
+        const SCOPED: bool = false;
+        fn stmt(&mut self, s: &mut Stmt, _: &HashSet<String>) {
+            if (s.stored_call()).is_some_and(|e| self.0.contains_key(&e.id())) {
+                if let Stmt::Assign { value, id, .. } | Stmt::Store { value, id, .. } = s {
+                    let e = std::mem::replace(value, Expr::Bool(false, Id::NEW));
+                    *s = Stmt::Expr(e, *id);
+                }
             }
         }
-    };
+        fn after_expr(&mut self, e: &mut Expr, _: &HashSet<String>) {
+            if let Expr::Call { form, name, id, .. } = e {
+                if let Some(callee) = self.0.get(&id.0) {
+                    name.clone_from(callee);
+                    *form = match form {
+                        CallForm::Static(_) => CallForm::Plain,
+                        _ => CallForm::Method,
+                    };
+                }
+            }
+        }
+    }
+    let write = |b: &mut Block| owned_block(b, &mut HashSet::new(), &mut Write(callees));
     let impls = (p.impls.iter_mut()).flat_map(|i| i.methods.iter_mut().chain(&mut i.places));
     for b in (p.functions.iter_mut().chain(impls)).filter_map(|f| f.body.written_mut()) {
-        crate::project::walk_block(b, &mut write);
+        write(b);
     }
     for t in p.tests.iter_mut().chain(&mut p.benches) {
-        crate::project::walk_block(&mut t.body, &mut write);
+        write(&mut t.body);
     }
 }
 
@@ -10611,6 +10633,9 @@ fn rewrite_module_refs(p: &mut Program, rn: &mut Renamer) {
     // The prelude's types name each other, whatever the module calls its own.
     for t in p.type_decls.iter_mut().filter(|t| !is_injected(t)) {
         rewrite_type(&mut t.base, map);
+        for b in t.type_bounds.values_mut().flatten() {
+            ren(map, &mut b.protocol);
+        }
         // A refinement predicate and an annotation have no locals of their own.
         let anns = t.annotations.iter_mut().map(|a| &mut a.expr);
         for e in t.predicate.iter_mut().chain(anns) {

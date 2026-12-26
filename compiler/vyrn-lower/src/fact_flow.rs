@@ -51,12 +51,14 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use vyrn_frontend::ast::{BinOp, Bound, Capability, EnumVariant, FnId, Function, Program, Type};
+use vyrn_frontend::ast::{
+    BinOp, Bound, Capability, EnumVariant, FnId, Function, Program, Type, UnOp,
+};
 use vyrn_frontend::core::check::{
     frames, guarantees, implications, opaques, requirements, Fact, Flow, Frame, Guarantee, Head,
     Implied, Opaque, Operand, Requirement, Side, Stated, Term as Element, Word,
 };
-use vyrn_frontend::core::{Arg, Body, Callee, Ctor, Lit, Name, Place, Rhs, St, Test, Val};
+use vyrn_frontend::core::{Arg, Body, Callee, Ctor, Lit, Name, Op, Place, Rhs, St, Test, Val};
 use vyrn_frontend::diagnostics::Diagnostic;
 use vyrn_frontend::rules::DeclName;
 
@@ -72,6 +74,7 @@ use vyrn_frontend::rule;
 use vyrn_frontend::rules::Rule;
 use vyrn_frontend::types::Decls;
 
+use crate::answers::{self, Found};
 use crate::effects::Ran;
 use crate::factcert::{Given, Step};
 use crate::Fns;
@@ -107,14 +110,11 @@ pub(crate) struct Facts<'a> {
     /// no row reads one, so a builtin's flow and a `Some` state none: in
     /// `examples/knucleotide.vyrn` they cost 5% of its placer's allocations.
     opaque: bool,
-    /// The logic that checks the walk's steps and the program's type
-    /// declarations, made at the first body with a step.
-    cert: std::sync::Mutex<
-        Option<(
-            crate::factcert::Certifier,
-            HashMap<String, vyrn_frontend::ast::TypeDecl>,
-        )>,
-    >,
+    /// The logic that checks the walk's steps, made at the first body whose
+    /// answer nothing stored.
+    cert: std::sync::Mutex<Option<crate::factcert::Certifier>>,
+    /// The program's type declarations, made at the first body with a step.
+    decls: std::sync::OnceLock<HashMap<String, vyrn_frontend::ast::TypeDecl>>,
     /// The laws the walk reads by shape.
     laws: Laws,
 }
@@ -156,8 +156,20 @@ fn unfolded(
         let Head::Call(h, _) = &s.atom.head else {
             return None;
         };
+        let arg = |j: usize| match s.atom.args.get(j.checked_sub(1)?)? {
+            Element::Side(side) => side.alone().cloned(),
+            _ => None,
+        };
+        // A role's member, `self.has(k)`, is the one the receiver's impl declares.
+        let member = prelude::row_role(h).and_then(|role| {
+            let recv = arg(1).filter(|a| a.part.is_none())?;
+            let Val::Name(n) = recv.of else { return None };
+            let ty = &f.params.get(n.index().checked_sub(1)?)?.ty;
+            program.impls.method(role.name(), ty, role.member(0))
+        });
+        let h = member.as_ref().unwrap_or(h);
         let g = (program.functions.iter()).find(|g| g.name.as_str() == h.as_str())?;
-        if s.atom.neg || g.module != f.module || g.ret != Type::Bool {
+        if g.module != f.module || g.ret != Type::Bool {
             return None;
         }
         let params = (g.params.iter())
@@ -173,16 +185,19 @@ fn unfolded(
             ..g.clone()
         };
         let atoms = opaques(&synth, decls, orders).ok()?;
-        let arg = |j: usize| match s.atom.args.get(j.checked_sub(1)?)? {
-            Element::Side(side) => side.alone().cloned(),
-            _ => None,
-        };
+        // The body's falsehood is one atom's.
+        if s.atom.neg && atoms.len() != 1 {
+            return None;
+        }
         (atoms.into_iter())
             .map(|(k, a)| match k {
-                None => Some(Stated {
-                    atom: a.atom.at(&arg)?,
-                    says: s.says.clone(),
-                }),
+                None => {
+                    let atom = a.atom.at(&arg)?;
+                    Some(Stated {
+                        atom: if s.atom.neg { atom.negated() } else { atom },
+                        says: s.says.clone(),
+                    })
+                }
                 Some(_) => None,
             })
             .collect()
@@ -331,6 +346,7 @@ impl<'a> Facts<'a> {
             summaries: Vec::new(),
             opaque,
             cert: Default::default(),
+            decls: Default::default(),
         };
         facts.summarize(built, served, decls);
         Some(facts)
@@ -584,14 +600,8 @@ impl<'a> Facts<'a> {
                 let line = decl.map_or(0, |d| self.program.functions[d.index()].line);
                 j.ends(&end, None, line);
             }
-            // The logic loads only for a step that derives a fact.
-            if j.refused.is_empty() && !j.steps.iter().all(crate::factcert::settled) {
-                let mut cert = self.cert.lock().unwrap_or_else(|e| e.into_inner());
-                let (c, decls) = cert.get_or_insert_with(|| {
-                    let decls = vyrn_frontend::types::decl_map(self.program);
-                    (crate::factcert::Certifier::new(), decls)
-                });
-                for (line, why) in c.check(&j.steps, &j.orders, &self.laws, &*decls) {
+            if j.refused.is_empty() {
+                for (line, why) in self.uncertified(&j.steps, &j.orders, body) {
                     j.refused.push((line, rule!(FactUnproved, why)));
                 }
             }
@@ -608,6 +618,40 @@ impl<'a> Facts<'a> {
                     });
                 }
             }
+        }
+    }
+
+    /// The steps of `body` over `orders` the logic does not accept, each as
+    /// its line and why. A claim is proved once ([`answers::ask`]), so the
+    /// logic loads only for one that no stored answer proves.
+    fn uncertified(
+        &self,
+        steps: &[Step],
+        orders: &[vyrn_frontend::order::Order],
+        body: &Body,
+    ) -> Vec<(usize, String)> {
+        if steps.iter().all(crate::factcert::settled) {
+            return Vec::new();
+        }
+        let decls = (self.decls).get_or_init(|| vyrn_frontend::types::decl_map(self.program));
+        let check = || {
+            let mut cert = self.cert.lock().unwrap_or_else(|e| e.into_inner());
+            let cert = cert.get_or_insert_with(crate::factcert::Certifier::new);
+            cert.check(steps, orders, &self.laws, decls)
+        };
+        let mut failed = None;
+        let claim = crate::factcert::claim(steps, orders, &self.laws, decls);
+        let found = answers::ask(&claim, false, body.file.as_deref(), |_| {
+            match failed.insert(check()).is_empty() {
+                true => Found::Proved,
+                false => Found::Open(None),
+            }
+        });
+        match (found, failed) {
+            (Found::Proved, _) => Vec::new(),
+            (_, Some(failed)) => failed,
+            // A stored refusal does not say which step.
+            (_, None) => check(),
         }
     }
 
@@ -950,6 +994,12 @@ pub(crate) struct State {
     pub(crate) atoms: BTreeSet<Atom>,
     /// Per Bool name, the atoms its truth and its falsehood give.
     pub(crate) conds: BTreeMap<Name, [Vec<Atom>; 2]>,
+    /// Per Bool name a call of an order predicate bound, the array it read
+    /// and the fact of it that the Bool's truth gives.
+    pub(crate) tells: BTreeMap<Name, (Name, Held)>,
+    /// Per Bool name bound to `!c`, the name `c`: a branch on one is a branch
+    /// on the other with its sides exchanged.
+    nots: BTreeMap<Name, Name>,
     /// Per `Option` name a [`Flow::Truncate`] bound, the array it shortened,
     /// the tag of `Some`, and whether the array was known empty, so `Some`
     /// is dead.
@@ -992,6 +1042,8 @@ impl State {
         self.conds.remove(&n);
         let about = |c: &[Atom]| c.iter().any(|a| a.lo.names(n) || a.hi.names(n));
         self.conds.retain(|_, [yes, no]| !about(yes) && !about(no));
+        self.tells.retain(|c, (xs, _)| *c != n && *xs != n);
+        self.nots.retain(|c, of| *c != n && *of != n);
         self.taken.retain(|t, (xs, _, _)| *t != n && *xs != n);
         self.lost.remove(&n);
         self.forget(n);
@@ -1040,6 +1092,7 @@ impl State {
     fn lose(&mut self, n: Name, write: Write, line: usize) {
         self.empty.remove(&n);
         self.full.remove(&n);
+        self.tells.retain(|_, (xs, _)| *xs != n);
         if self.held.remove(&n).is_some_and(|h| !h.is_empty()) | self.single.remove(&n) {
             self.lost.insert(n, (write, line));
         }
@@ -1070,6 +1123,12 @@ impl State {
         }
         if let Some(c) = self.conds.get(&from).cloned() {
             self.conds.insert(to, c);
+        }
+        if let Some(t) = self.tells.get(&from).copied() {
+            self.tells.insert(to, t);
+        }
+        if let Some(c) = self.nots.get(&from).copied() {
+            self.nots.insert(to, c);
         }
         let swap = |t: Term| match t {
             Term::Val(m) if m == from => Term::Val(to),
@@ -1425,6 +1484,14 @@ impl<'a> Judge<'a> {
                 .filter(|(n, c)| b.conds.get(n) == Some(c))
                 .map(|(n, c)| (*n, c.clone()))
                 .collect(),
+            nots: (a.nots.iter())
+                .filter(|(n, c)| b.nots.get(n) == Some(c))
+                .map(|(n, c)| (*n, *c))
+                .collect(),
+            tells: (a.tells.iter())
+                .filter(|(n, x)| b.tells.get(n) == Some(x))
+                .map(|(n, x)| (*n, *x))
+                .collect(),
             taken: (a.taken.iter())
                 .filter(|(n, x)| b.taken.get(n) == Some(x))
                 .map(|(n, x)| (*n, *x))
@@ -1541,28 +1608,12 @@ impl<'a> Judge<'a> {
                     }
                     p => {
                         if let Some(r) = p.root() {
-                            // A store into a map, or into a map a field of a
-                            // name holds, calls the map's `atSet`.
+                            // A store into a map, or into a map a field holds,
+                            // calls the map's `atSet`.
                             let stored = match p {
-                                Place::Key(m, k) => match &**m {
-                                    Place::Name(x) => self
-                                        .facts
-                                        .store(&self.body.names[x.index()].ty)
-                                        .map(|(d, solved)| (d, solved, Arg::Val(Val::Name(*x)), k)),
-                                    Place::Field(r, f) => match &**r {
-                                        Place::Name(x) => {
-                                            let ty = &self.body.names[x.index()].ty;
-                                            let ty = self.field_ty(ty, f);
-                                            (ty.and_then(|t| self.facts.store(&t))).map(
-                                                |(d, solved)| {
-                                                    (d, solved, Arg::Place((**m).clone()), k)
-                                                },
-                                            )
-                                        }
-                                        _ => None,
-                                    },
-                                    _ => None,
-                                },
+                                Place::Key(m, k) => (self.place_ty(m))
+                                    .and_then(|t| self.facts.store(&t))
+                                    .map(|(d, solved)| (d, solved, Arg::Place((**m).clone()), k)),
                                 _ => None,
                             };
                             if let Some((d, solved, m, k)) = stored {
@@ -1594,32 +1645,47 @@ impl<'a> Judge<'a> {
             St::If {
                 cond, then, els, ..
             } => {
-                let [yes, no] = match cond {
-                    Val::Name(c) => st.conds.get(c).cloned().unwrap_or_default(),
-                    Val::Lit(_) => Default::default(),
+                // The name whose answer the branch reads, and the answer on
+                // its `then` side.
+                let on = match cond {
+                    Val::Name(c) => {
+                        let (mut c, mut b) = (*c, true);
+                        while let Some(of) = st.nots.get(&c) {
+                            (c, b) = (*of, !b);
+                        }
+                        Some((c, b))
+                    }
+                    Val::Lit(_) => None,
                 };
-                let [said_yes, said_no] = match cond {
-                    Val::Name(c) => st.said.get(c).cloned().unwrap_or_default(),
-                    Val::Lit(_) => Default::default(),
-                };
-                let mut t = st.clone();
-                t.atoms.extend(yes);
-                said_yes.into_iter().for_each(|o| t.state(o));
-                let pre = self.certify.then(|| st.clone());
-                let mut f = st;
-                f.atoms.extend(no);
-                said_no.into_iter().for_each(|o| f.state(o));
-                if let (Some(pre), Val::Name(c)) = (&pre, cond) {
-                    for (b, post) in [(true, &t), (false, &f)] {
-                        self.steps.push(Step::Row {
-                            line: 0,
-                            pre: pre.clone(),
-                            writes: Vec::new(),
-                            given: vec![Given::Branch { c: *c, b }],
-                            post: post.clone(),
-                        });
+                let mut sides = [st.clone(), st];
+                if let Some((c, then_is)) = on {
+                    let pre = self.certify.then(|| sides[0].clone());
+                    let conds = sides[0].conds.get(&c).cloned().unwrap_or_default();
+                    let said = sides[0].said.get(&c).cloned().unwrap_or_default();
+                    let told = sides[0].tells.get(&c).copied();
+                    let answers = [then_is, !then_is];
+                    for (post, b) in sides.iter_mut().zip(answers) {
+                        post.atoms.extend(&conds[usize::from(!b)]);
+                        for o in &said[usize::from(!b)] {
+                            post.state(o.clone());
+                        }
+                        if let (true, Some((xs, h))) = (b, told) {
+                            post.held.entry(xs).or_default().insert(h);
+                        }
+                    }
+                    if let Some(pre) = pre {
+                        for (post, b) in sides.iter().zip(answers) {
+                            self.steps.push(Step::Row {
+                                line: 0,
+                                pre: pre.clone(),
+                                writes: Vec::new(),
+                                given: vec![Given::Branch { c, b }],
+                                post: post.clone(),
+                            });
+                        }
                     }
                 }
+                let [t, f] = sides;
                 let t = self.list(t, then);
                 let f = self.list(f, els);
                 let ends = self.certify.then(|| vec![t.clone(), f.clone()]);
@@ -1834,6 +1900,11 @@ impl<'a> Judge<'a> {
                     self.give(Given::Copy { to: n, from: *m });
                 }
             }
+            Rhs::Prim(Op::Un(UnOp::Not), vs, _) => {
+                if let (Some(n), [Val::Name(c)]) = (n, vs.as_slice()) {
+                    st.nots.insert(n, *c);
+                }
+            }
             // `n = 3` after `m[3] = v`: what an atom says of the literal it
             // says of `n`.
             Rhs::Val(lit @ Val::Lit(_)) => {
@@ -1933,22 +2004,24 @@ impl<'a> Judge<'a> {
                     Some(xs) => self.truncate(st, xs, t, some),
                     None => self.writes(st, args, line),
                 },
-                (Flow::Same { from }, _) => match &args[from].0 {
+                // Element for element, a sequence is the one it copies.
+                (Flow::Same { from } | Flow::Copy { from }, _) => match &args[from].0 {
                     Arg::Val(Val::Name(x)) => {
                         st.copy(*x, t);
                         self.give(Given::Copy { to: t, from: *x });
                     }
                     _ => self.writes(st, args, line),
                 },
+                (Flow::Empty, _) => {
+                    self.writes(st, args, line);
+                    st.empty.insert(t);
+                    st.single.insert(t);
+                    self.give(Given::Nil(t));
+                }
                 (Flow::Truncate { .. }, None)
-                | (
-                    Flow::Copy { .. }
-                    | Flow::Empty
-                    | Flow::Append { .. }
-                    | Flow::Write { .. }
-                    | Flow::SwapOut { .. },
-                    _,
-                ) => self.writes(st, args, line),
+                | (Flow::Append { .. } | Flow::Write { .. } | Flow::SwapOut { .. }, _) => {
+                    self.writes(st, args, line)
+                }
             }
         }
         // The atoms each flow states of `t` and the arguments; one that
@@ -2059,6 +2132,7 @@ impl<'a> Judge<'a> {
         };
         let none = st.empty.contains(&xs);
         st.full.remove(&xs);
+        st.tells.retain(|_, (ys, _)| *ys != xs);
         if st.single.contains(&xs) {
             st.empty.insert(xs);
         }
@@ -2142,6 +2216,16 @@ impl<'a> Judge<'a> {
                 }
             }
             return;
+        }
+        // An order predicate's call answers its own fact of the array.
+        let word = self.facts.laws.words.iter().position(|w| w == d.name);
+        if let (Some(word), Some(c), [(a, _)], [(_, o)]) = (word, n, args, solved) {
+            let order = o.ty().and_then(|t| self.order_of(t, &[]));
+            if let (Some(order), Some(Val::Name(xs))) = (order, arg_val(a)) {
+                let held = Held { word, order };
+                st.tells.insert(c, (xs, held));
+                self.give(Given::Answers { c, xs, held });
+            }
         }
         let none = Clauses::default();
         let c = self.facts.stated(d).unwrap_or(&none);
@@ -2638,18 +2722,23 @@ impl<'a> Judge<'a> {
         self.refused.push((at, rule));
     }
 
-    /// The type arguments of a call of `f`: `solved`, and where it binds no
-    /// parameter of the impl a member comes from, the receiver's type
-    /// arguments, which bind the impl's parameters, the last of `f`'s.
-    /// The type of the field `f` of a value of type `ty`, where `ty` is a
-    /// record that has one.
-    fn field_ty(&self, ty: &Type, f: &str) -> Option<Type> {
+    /// The type of the place `p`, a name or a field below one.
+    fn place_ty(&self, p: &Place) -> Option<Type> {
+        let (at, f) = match p {
+            Place::Name(n) => return Some(self.body.names[n.index()].ty.clone()),
+            Place::Field(at, f) => (at, f),
+            _ => return None,
+        };
         let decls = vyrn_frontend::types::decl_map(self.facts.program);
-        let fields = vyrn_frontend::types::record_fields(ty, &decls)?;
-        let t = &fields.iter().find(|x| x.name == f)?.ty;
+        let of = self.place_ty(at)?;
+        let fields = vyrn_frontend::types::record_fields(&of, &decls)?;
+        let t = &fields.iter().find(|x| x.name == *f)?.ty;
         Some(vyrn_frontend::types::resolve(t, &decls))
     }
 
+    /// The type arguments of a call of `f`: `solved`, and where it binds no
+    /// parameter of the impl a member comes from, the receiver's type
+    /// arguments, which bind the impl's parameters, the last of `f`'s.
     fn receiver_args(
         &self,
         f: &Function,
@@ -2657,11 +2746,12 @@ impl<'a> Judge<'a> {
         args: &[(Arg, Capability)],
     ) -> Vec<(String, Bound)> {
         let mut out = solved.to_vec();
-        let recv = match args.first().and_then(|(a, _)| arg_val(a)) {
-            Some(Val::Name(n)) => Some(&self.body.names[n.index()].ty),
+        let recv = match args.first() {
+            Some((Arg::Val(Val::Name(n)), _)) => self.place_ty(&Place::Name(*n)),
+            Some((Arg::Place(p), _)) => self.place_ty(p),
             _ => None,
         };
-        if let Some(Type::App(_, targs)) = recv {
+        if let Some(Type::App(_, targs)) = &recv {
             let at = f.type_params.len().saturating_sub(targs.len());
             for (p, a) in f.type_params[at..].iter().zip(targs) {
                 if let (false, Some(t)) = (out.iter().any(|(q, _)| *q == p.name), a.ty()) {

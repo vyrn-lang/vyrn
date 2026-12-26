@@ -433,7 +433,7 @@ argument {i} of `{name}` is {got}, and the parameter is {want}
 
 ## KindNotInteger
 
-`{tp}` is bounded by `{kind}`, which is no integer type with a `where` clause
+`{tp}` is bounded by `{kind}`, which is no protocol and no integer type with a `where` clause
 
 [Example](../compiler/vyrn-cli/tests/check/row_kind_not_integer.vyrn)
 
@@ -2104,6 +2104,14 @@ a lambda body may not contain another lambda literal in v1 (line {line})
 
 [Example](../compiler/vyrn-cli/tests/check/a_modify_of_module_state_beside_its_element_is_refused.vyrn)
 
+## ModifyState
+
+`{path}` is passed to `{fname}` as `modify`, and `{fname}` reads `{state}`: a `modify` borrow is exclusive
+
+- Fix: read what `{fname}` needs of `{state}` before the call, and pass it
+
+[Example](../compiler/vyrn-cli/tests/check/a_modify_borrow_of_module_state_is_exclusive.vyrn)
+
 ## UnterminatedString
 
 unterminated string literal
@@ -2154,7 +2162,7 @@ integer literal out of range: {text}
 
 ## NumberTail
 
-a number is decimal digits, `0x` and hex digits, or `0b` and binary digits, with a single `_` allowed between two digits
+a number is decimal digits with an optional fraction and exponent (`1.5e-9`), `0x` and hex digits, or `0b` and binary digits, with a single `_` allowed between two digits
 
 [Example](../compiler/vyrn-cli/tests/check/row_number_tail.vyrn)
 
