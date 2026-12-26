@@ -64,6 +64,49 @@ killed
     }
 }
 
+/// A cancelled command lets go of its pipes though a program it started holds the other ends:
+/// that one's next write fails, so it never writes the file. A name of no variable starts
+/// nothing.
+#[cfg(unix)]
+#[test]
+fn a_cancelled_command_lets_go_of_what_its_children_hold() {
+    let _end = deadline("a_cancelled_command_lets_go", 120);
+    let dir = scratch("letsgo");
+    let src = r#"import { print } from "std/io"
+import { Command, runCommand } from "std/process"
+import { sleep, timeout } from "std/task"
+
+fn main() -> Int64 {
+    let script = "(sleep 1; echo x && echo held > held) & sleep 8"
+    match await timeout(300, fork runCommand(Command.of("sh", ["-c", script]))) {
+        Some(_) => print("ended"),
+        None => print("gave up"),
+    }
+    await sleep(1500)
+    for name in ["A=B", ""] {
+        let mut c = Command.of("sh", ["-c", "echo started"])
+        c.variables[name.copy()] = "x"
+        match await runCommand(c) {
+            Ok(done) => print(done.text()),
+            Err(e) => print(e.reason()),
+        }
+    }
+    return 0
+}
+"#;
+    std::fs::write(dir.join("gives.vyrn"), src).expect("write the program");
+    for mut c in hosts(&dir, "gives.vyrn", &dir.join("gives.exe")) {
+        let out = c.current_dir(&dir).output().expect("run the program");
+        assert_eq!(
+            norm(&out.stdout),
+            "gave up\n`A=B` is no name of a variable\n`` is no name of a variable\n",
+            "{}",
+            norm(&out.stderr)
+        );
+        assert!(!dir.join("held").exists(), "a pipe was still open");
+    }
+}
+
 /// `exit` in a request ends the server with its code, though a trap there ends the request
 /// alone; what was printed before it is written.
 #[test]

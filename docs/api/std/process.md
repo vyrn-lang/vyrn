@@ -58,7 +58,7 @@ A program to start.
 starts from this program's folder. No shell reads `args`: each is one
 argument, whatever it holds. `folder` is where the program starts, this
 program's folder where it is `None`. It gets this program's environment with
-`variables` over it.
+`variables` over it, whose names hold no `=`.
 
 ## Command.of
 
@@ -139,7 +139,8 @@ fn runCommand(c: Command) -> Result<CommandOutput, CommandError>
 
 Starts `c` and waits until it ends. An exit code other than 0 is an `Ok`
 too: only a program that did not start is an `Err`. A `race` or `timeout`
-that cancels the wait kills the program.
+that cancels the wait kills the program. It kills that one alone: a program
+it started runs on, and nobody reads what that one writes.
 
 ## exit
 

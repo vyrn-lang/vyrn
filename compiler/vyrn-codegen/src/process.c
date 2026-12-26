@@ -49,9 +49,11 @@ struct job {
 #ifdef _WIN32
     HANDLE child;
     HANDLE in, out, err;
+    HANDLE asked; /* set once the job is stopped */
 #else
     pid_t child;
     int in, out, err; /* this program's ends of the pipes, -1 for none */
+    int wake[2];      /* a pipe that holds a byte once the job is stopped */
 #endif
 };
 
@@ -92,6 +94,16 @@ static int read_ask(struct span* f, size_t n, struct ask* a) {
     for (size_t i = 1; i + 1 < n; i++)
         if (memchr(f[i].p, 0, f[i].n)) return 0;
     return 1;
+}
+
+/* The first variable name that is empty or holds a `=`, where a child would read
+   another name, or NULL. */
+static const struct span* no_name(const struct ask* a) {
+    for (size_t i = 0; i < a->nvars; i++) {
+        const struct span* name = &a->vars[2 * i];
+        if (!name->n || memchr(name->p, '=', name->n)) return name;
+    }
+    return NULL;
 }
 
 /* ---- stop signals ---- */
@@ -356,6 +368,8 @@ static struct job* start_child(const struct ask* a, struct buf* reply) {
     environment(a, &block);
     struct job* j = new_job();
     j->input = a->input;
+    j->asked = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (!j->asked) oom();
     HANDLE theirs[3] = {NULL, NULL, NULL};
     lock_take(&g_starts);
     if (a->shares) {
@@ -424,17 +438,23 @@ static struct job* start_child(const struct ask* a, struct buf* reply) {
     return NULL;
 }
 
-static void drain(HANDLE h, struct buf* b) {
-    uint8_t part[65536];
-    DWORD n;
-    while (h && ReadFile(h, part, sizeof part, &n, NULL) && n) put(b, part, n);
+/* A thread that moves the bytes of one pipe. It ends once the job is stopped,
+   whoever still holds the pipe's other end. */
+struct moves {
+    struct job* job;
+    HANDLE from;
+    struct buf to;
+};
+
+static int stopped(struct job* j) {
+    return WaitForSingleObject(j->asked, 0) == WAIT_OBJECT_0;
 }
 
 static DWORD WINAPI feed(LPVOID arg) {
-    struct job* j = arg;
+    struct job* j = ((struct moves*)arg)->job;
     size_t at = 0;
     DWORD n;
-    while (at < j->input.n) {
+    while (at < j->input.n && !stopped(j)) {
         size_t left = j->input.n - at;
         if (!WriteFile(j->in, j->input.p + at, left > 65536 ? 65536 : (DWORD)left, &n, NULL)) break;
         at += n;
@@ -443,28 +463,29 @@ static DWORD WINAPI feed(LPVOID arg) {
     return 0;
 }
 
-struct reads {
-    HANDLE from;
-    struct buf to;
-};
-
 static DWORD WINAPI reads(LPVOID arg) {
-    struct reads* r = arg;
-    drain(r->from, &r->to);
+    struct moves* m = arg;
+    uint8_t part[65536];
+    DWORD n;
+    while (!stopped(m->job) && ReadFile(m->from, part, sizeof part, &n, NULL) && n) put(&m->to, part, n);
     return 0;
 }
 
 static void wait_child(struct job* j, struct buf* reply) {
-    struct buf out = {0};
-    struct reads err = {j->err, {0}};
-    HANDLE t[2] = {NULL, NULL};
+    struct moves in = {j, NULL, {0}}, out = {j, j->out, {0}}, err = {j, j->err, {0}};
     if (j->out) {
-        t[0] = CreateThread(NULL, 0, feed, j, 0, NULL);
-        t[1] = CreateThread(NULL, 0, reads, &err, 0, NULL);
-        if (!t[0] || !t[1]) oom();
-        drain(j->out, &out);
-        for (int i = 0; i < 2; i++) {
-            WaitForSingleObject(t[i], INFINITE);
+        HANDLE t[3];
+        t[0] = CreateThread(NULL, 0, feed, &in, 0, NULL);
+        t[1] = CreateThread(NULL, 0, reads, &out, 0, NULL);
+        t[2] = CreateThread(NULL, 0, reads, &err, 0, NULL);
+        if (!t[0] || !t[1] || !t[2]) oom();
+        for (int i = 0; i < 3; i++) {
+            HANDLE either[2] = {j->asked, t[i]};
+            /* A cancellation that comes before the thread's call finds nothing
+               to cancel, so it is asked for until the thread ended. */
+            while (WaitForMultipleObjects(2, either, FALSE, INFINITE) == WAIT_OBJECT_0 &&
+                   WaitForSingleObject(t[i], 10) == WAIT_TIMEOUT)
+                CancelSynchronousIo(t[i]);
             CloseHandle(t[i]);
         }
     }
@@ -475,14 +496,15 @@ static void wait_child(struct job* j, struct buf* reply) {
     snprintf(digits, sizeof digits, "%lu", (unsigned long)code);
     says(reply, "ok");
     says(reply, digits);
-    field(reply, out.p, out.n);
+    field(reply, out.to.p, out.to.n);
     field(reply, err.to.p, err.to.n);
-    free(out.p);
+    free(out.to.p);
     free(err.to.p);
 }
 
 static void stop_child(struct job* j) {
     TerminateProcess(j->child, 137);
+    SetEvent(j->asked);
 }
 
 static void end_child(struct job* j) {
@@ -490,6 +512,7 @@ static void end_child(struct job* j) {
     shut_handle(&j->out);
     shut_handle(&j->err);
     shut_handle(&j->child);
+    shut_handle(&j->asked);
 }
 #else
 /* `s` as a C string the caller frees. */
@@ -644,11 +667,13 @@ static struct job* start_child(const struct ask* a, struct buf* reply) {
         int theirs[3] = {-1, -1, -1};
         j = new_job();
         j->input = a->input;
-        j->in = j->out = j->err = -1;
+        j->in = j->out = j->err = j->wake[0] = j->wake[1] = -1;
         lock_take(&g_starts);
         int e = 0;
-        if (!a->shares && (!piped(&theirs[0], &j->in) || !piped(&j->out, &theirs[1]) ||
-                           !piped(&j->err, &theirs[2])))
+        if (!piped(&j->wake[0], &j->wake[1]))
+            e = errno;
+        else if (!a->shares && (!piped(&theirs[0], &j->in) || !piped(&j->out, &theirs[1]) ||
+                                !piped(&j->err, &theirs[2])))
             e = errno;
         if (!e) e = spawn(j, path, argv, env, folder, theirs);
         for (int i = 0; i < 3; i++) shut_fd(&theirs[i]);
@@ -695,8 +720,11 @@ static void wait_child(struct job* j, struct buf* reply) {
     for (;;) {
         if (fed == j->input.n) shut_fd(&j->in);
         if (j->in < 0 && j->out < 0 && j->err < 0) break;
-        struct pollfd p[3] = {{j->in, POLLOUT, 0}, {j->out, POLLIN, 0}, {j->err, POLLIN, 0}};
-        if (poll(p, 3, -1) < 0) continue;
+        struct pollfd p[4] = {
+            {j->in, POLLOUT, 0}, {j->out, POLLIN, 0}, {j->err, POLLIN, 0}, {j->wake[0], POLLIN, 0}};
+        if (poll(p, 4, -1) < 0) continue;
+        /* Stopped: a program the child started may hold the pipes for longer. */
+        if (p[3].revents) break;
         if (p[1].revents) take(&j->out, &out);
         if (p[2].revents) take(&j->err, &err);
         if (p[0].revents) {
@@ -730,12 +758,16 @@ static void wait_child(struct job* j, struct buf* reply) {
 
 static void stop_child(struct job* j) {
     kill(j->child, SIGKILL);
+    ssize_t n = write(j->wake[1], "", 1);
+    (void)n;
 }
 
 static void end_child(struct job* j) {
     shut_fd(&j->in);
     shut_fd(&j->out);
     shut_fd(&j->err);
+    shut_fd(&j->wake[0]);
+    shut_fd(&j->wake[1]);
     if (j->child)
         while (waitpid(j->child, NULL, 0) < 0 && errno == EINTR) {
         }
@@ -747,12 +779,24 @@ struct job* vyrn_job_start(const uint8_t* bytes, size_t len, struct buf* reply) 
     size_t n = fields(bytes, len, &f);
     struct job* j = NULL;
     struct ask a;
-    if (n == 1 && f[0].n == 6 && !memcmp(f[0].p, "signal", 6))
+    if (n == 1 && f[0].n == 6 && !memcmp(f[0].p, "signal", 6)) {
         j = start_signal(reply);
-    else if (read_ask(f, n, &a))
-        j = start_child(&a, reply);
-    else
+    } else if (!read_ask(f, n, &a)) {
         fails(reply, "a name, an argument or a variable holds a NUL byte");
+    } else {
+        const struct span* bad = no_name(&a);
+        if (bad) {
+            struct buf why = {0};
+            put_s(&why, "`");
+            put(&why, bad->p, bad->n);
+            put_s(&why, "` is no name of a variable");
+            says(reply, "failed");
+            field(reply, why.p, why.n);
+            free(why.p);
+        } else {
+            j = start_child(&a, reply);
+        }
+    }
     free(f);
     return j;
 }
