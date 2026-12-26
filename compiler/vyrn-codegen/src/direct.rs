@@ -17912,7 +17912,7 @@ fn ho_shell(
         }
         let Some(target) = bound.next() else { break };
         // A stored value's one capture is the value itself, so a `consume` parameter consumes
-        // it and the prologue releases it ([`Cx::declared_param`]). A lambda's captures are read.
+        // it and the prologue releases it. A lambda's captures are read.
         let value = cx.is_dispatcher(target.sig.index);
         let mut cap_srcs = Vec::new();
         for t in &target.sig.params[..target.ncaps] {
