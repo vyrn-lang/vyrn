@@ -907,8 +907,8 @@ mod tests {
     fn a_write_that_is_not_the_first_watches_no_socket() {
         let far = TcpListener::bind(("127.0.0.1", 0)).expect("listen");
         let port = far.local_addr().expect("its port").port().to_string();
-        let mut net = crate::fetch::Net::new(Vec::new());
-        net.socket(1, &reply(&[b"connect", b"127.0.0.1", port.as_bytes()]));
+        let mut net = crate::ops::Net::new(Vec::new());
+        net.socket(1, reply(&[b"connect", b"127.0.0.1", port.as_bytes()]));
         let (_, r) = net.next(None, false).expect("a connection");
         let c = opened(&r).to_string();
         let more = vec![0; 64 << 20];
