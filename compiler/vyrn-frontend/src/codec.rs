@@ -106,6 +106,11 @@ pub fn wire(ty: &Type, types: &dyn Decls, decode: bool) -> Result<Wire, Type> {
         }
     }
     let r = crate::types::resolve(ty, types);
+    // A pointer means nothing outside the process, and one read from text would
+    // be an address the program made.
+    if crate::foreign::is_pointer(&r) {
+        return Err(ty.clone());
+    }
     // `resolve` answers `Enum` for both built-in sums, which keep their own wire
     // forms: an `Option` is `null` or the value, and a `Result` names its case.
     if let Some(inner) = crate::types::option_payload(&r) {
@@ -485,6 +490,7 @@ mod tests {
             type_bounds: Default::default(),
             written: None,
             sum: None,
+            released: false,
             name: name.to_string(),
             exported: false,
             export_to: Vec::new(),
@@ -635,6 +641,7 @@ mod tests {
                 type_bounds: Default::default(),
                 written: None,
                 sum: None,
+                released: false,
                 name: "MaybeInt".to_string(),
                 exported: false,
                 export_to: Vec::new(),
@@ -674,6 +681,7 @@ mod tests {
                 type_bounds: Default::default(),
                 written: None,
                 sum: None,
+                released: false,
                 name: "L".to_string(),
                 exported: false,
                 export_to: Vec::new(),

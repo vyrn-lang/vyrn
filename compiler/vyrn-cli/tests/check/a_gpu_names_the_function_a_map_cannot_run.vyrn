@@ -1,0 +1,8 @@
+import { FloatGpu } from "std/gpu"
+import { Cpu, Kernels } from "std/kernels"
+
+fn main() -> Int64 {
+    let dev = FloatGpu.open() ?? Cpu.threads()
+    let xs: Array<Float32> = [1.0, 2.0]
+    return dev.map(xs, x -> x / 3.0).length
+}

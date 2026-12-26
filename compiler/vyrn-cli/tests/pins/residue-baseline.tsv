@@ -112,6 +112,7 @@ mandelbrot	clean
 map	clean
 mapdemo	clean
 mapkey	clean
+mapkeycopies	other
 mapkeyowned	clean
 matchown	clean
 membench	clean
@@ -134,6 +135,7 @@ patchdemo	clean
 patterns	other
 pidigits	clean
 placeorder	clean
+processes	other
 projection	clean
 protocol	clean
 protoplace	clean

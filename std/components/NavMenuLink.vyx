@@ -1,0 +1,13 @@
+<script>
+import { currentPage } from "std/components"
+
+props {
+    /// The address to go to.
+    href: String,
+    /// Marks the page being read.
+    current: Bool = false,
+}
+</script>
+<template>
+<li><a :href="href" :aria-current="currentPage(current)"><slot/></a></li>
+</template>

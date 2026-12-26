@@ -309,7 +309,8 @@ pub(crate) fn local_index(
             fn_line: f.line,
             out: &mut out,
         };
-        for p in &f.params {
+        // A short function's parameters are its full one's.
+        for p in f.params.iter().filter(|_| !f.is_short()) {
             v.row(&p.name, LocalKind::Param, p.line, p.col, Some(&p.ty));
         }
         if let Some(b) = f.body.written() {
@@ -430,7 +431,9 @@ pub const RESERVED: &[&str] = &[
     "unboxStream",
     "pullAt",
     "hostFetch",
-    "hostServe",
+    "hostSocket",
+    "hostProcess",
+    "hostTls",
     "orderBefore",
     "Int64",
     "Int32",
@@ -491,6 +494,86 @@ fn growable() -> &'static Type {
     static GROWABLE: std::sync::LazyLock<Type> =
         std::sync::LazyLock::new(|| Type::array(Type::Param("_".into())));
     &GROWABLE
+}
+
+/// Whether `e` is an array literal.
+fn is_literal(e: &Expr) -> bool {
+    matches!(e, Expr::ArrayLit { .. })
+}
+
+/// Whether a `let` in `b` binds an array literal and states no type.
+fn binds_literal(b: &Block) -> bool {
+    b.stmts.iter().any(|s| match s {
+        Stmt::Let {
+            ty: None,
+            clause: None,
+            value,
+            ..
+        } => is_literal(value),
+        Stmt::If {
+            then_block,
+            else_block,
+            ..
+        } => binds_literal(then_block) || else_block.as_ref().is_some_and(binds_literal),
+        Stmt::While { body, .. } | Stmt::ForIn { body, .. } | Stmt::Region { body, .. } => {
+            binds_literal(body)
+        }
+        Stmt::Expr(Expr::Match { arms, .. }, _) => (arms.iter())
+            .any(|a| matches!(&a.body, crate::ast::ArmBody::Block(b) if binds_literal(b))),
+        _ => false,
+    })
+}
+
+/// Whether a use in `body` may grow a `let` that binds an array literal and
+/// states no type ([`Checker::grow`]): one that is no index of the name, no
+/// `.length` and no `for` over it, or a `[]`, which a use must fix. A body that
+/// only reads its tables is typed once.
+fn may_grow(body: &Block) -> bool {
+    crate::body_scope_descent!(Uses, uses_block, uses_stmt, uses_expr);
+    /// Each such `let`, and how many of its uses are none of the three.
+    struct Lets<'a>(Vec<(&'a str, i32)>);
+    impl<'a> Lets<'a> {
+        fn count(&mut self, name: &str, by: i32) {
+            if let Some((_, n)) = self.0.iter_mut().find(|(l, _)| *l == name) {
+                *n += by;
+            }
+        }
+        /// `e` is read for an element or its length.
+        fn read(&mut self, e: &Expr) {
+            if let Expr::Var { name, .. } = e {
+                self.count(name, -1);
+            }
+        }
+    }
+    impl<'a> Uses<'a> for Lets<'a> {
+        const SCOPED: bool = false;
+        fn stmt(&mut self, s: &'a Stmt, _: &HashSet<String>) {
+            match s {
+                Stmt::Let {
+                    name,
+                    ty: None,
+                    clause: None,
+                    value: Expr::ArrayLit { elems, .. },
+                    ..
+                } => self.0.push((name, elems.is_empty().into())),
+                Stmt::Assign { name, .. } => self.count(name, 1),
+                Stmt::ForIn { iter, .. } => self.read(iter),
+                _ => {}
+            }
+        }
+        fn expr(&mut self, e: &'a Expr, _: &HashSet<String>) -> bool {
+            match e {
+                Expr::Var { name, .. } => self.count(name, 1),
+                Expr::Field { expr, field, .. } if field == "length" => self.read(expr),
+                Expr::Call { name, args, .. } if name == crate::project::AT => self.read(&args[0]),
+                _ => {}
+            }
+            true
+        }
+    }
+    let mut lets = Lets(Vec::new());
+    uses_block(body, &mut HashSet::new(), &mut lets);
+    lets.0.iter().any(|(_, n)| *n > 0)
 }
 
 /// Whether an impl for `ty` can dispatch: a value of `ty` carries the name
@@ -655,11 +738,13 @@ fn check_accum_inner(
     for (i, t) in program.type_decls.iter().enumerate() {
         let name = DeclName(&t.name);
         // A declared type keys its impls by its name (`types::type_key`), and
-        // these are the keys of built-in types. The link drops what the home of
-        // an ambient type (`prelude::ambient_type`) or sum declares of it.
-        let sum = crate::sums::homing(&t.name).is_some();
-        let ambient = crate::prelude::ambient_type(&t.name).is_some();
-        if matches!(t.name.as_str(), "Int64" | "Bool" | "Unit") || sum || ambient {
+        // the grammar's type words are the keys of built-in types: the parser
+        // reads one as the built-in type wherever a type stands. The link drops
+        // what the home of an ambient type (`prelude::ambient_type`) or sum
+        // declares of it.
+        let word = t.name.starts_with(|c: char| c.is_ascii_uppercase())
+            && crate::lexer::CONTEXTUAL.contains(&t.name.as_str());
+        if word || crate::sums::homing(&t.name).is_some() {
             out.push(cerr!(t.line, RedefinesBuiltinType, name).in_file(t.module.clone()));
             continue;
         }
@@ -710,7 +795,7 @@ fn check_accum_inner(
     for f in &program.functions {
         // The constructor of a field's own rule, `where$pListen.port`, in a
         // program checked before: no type owns it.
-        if f.name.starts_with(crate::ctor::PREFIX) {
+        if f.name.starts_with(crate::ctor::PREFIX) || f.is_short() {
             continue;
         }
         let Some((ty, name)) = crate::ast::owner_of(program.spellings.written(&f.name)) else {
@@ -1869,6 +1954,8 @@ pub struct CallDecl {
     pub shown: String,
     /// The parameter types, the receiver's first where `recv`.
     pub params: Vec<Type>,
+    /// How many of the last parameters have a default.
+    pub defaults: usize,
     /// How many type parameters the callee declares.
     pub type_params: usize,
     /// A method call: the receiver is argument 1 and no type argument is read.
@@ -2114,7 +2201,7 @@ struct Owned<'a> {
 impl<'a> Owned<'a> {
     fn of(functions: &'a [Function], spellings: &'a crate::ast::Spellings) -> Owned<'a> {
         let mut out = Owned::default();
-        for f in functions {
+        for f in functions.iter().filter(|f| !f.is_short()) {
             let written = spellings.written(&f.name);
             if let Some((ty, short)) = crate::ast::owner_of(written) {
                 let at = (f.module.as_deref(), ty, f.name.as_str());
@@ -2138,6 +2225,9 @@ struct Checker<'a> {
     /// A body's statement errors, cleared per function. A failed `let` or
     /// `for` binds its name to [`Type::Err`] so later uses do not cascade.
     errors: RefCell<Vec<Diagnostic>>,
+    /// The body's `let`s that bind an array literal and state no type
+    /// ([`Checker::grow`]).
+    array_lets: RefCell<Vec<ArrayLet>>,
     /// Module state, filled in declaration order before any body is checked.
     /// [`Scope`] reads it when its frames run out
     /// ([`Checker::resolve_global`]).
@@ -2323,6 +2413,17 @@ struct Binding {
     at: (usize, usize),
 }
 
+/// A `let` that binds an array literal and states no type: `let xs = [1, 2]`.
+struct ArrayLet {
+    /// The binder's `(line, col)`.
+    at: (usize, usize),
+    /// The growable type a use of the name needs. `None` where each use takes
+    /// the inline array.
+    grown: Option<Type>,
+    /// Whether it is a `[]` whose element a use may still fix.
+    open: bool,
+}
+
 /// A stack of lexical frames, innermost last, and whether a name the frames do
 /// not answer falls through to module state. Do not copy module state into a
 /// frame: that made the check quadratic in the number of globals.
@@ -2459,6 +2560,7 @@ impl<'a> Checker<'a> {
             region_floor: Default::default(),
             acc: RefCell::new(Typed::empty(recording)),
             errors: Default::default(),
+            array_lets: Default::default(),
             globals: Default::default(),
             in_test: Default::default(),
             in_bench: Default::default(),
@@ -4318,6 +4420,25 @@ impl<'a> Checker<'a> {
         })
     }
 
+    /// Refuses a default before a parameter without one, and one of a `modify`
+    /// parameter. Each default's type is its short function's to check.
+    fn check_defaults(&self, f: &Function) -> Result<(), Diagnostic> {
+        for (i, p) in f.params.iter().enumerate() {
+            if p.default.is_none() {
+                continue;
+            }
+            let (name, at) = (&p.name, (p.col, p.col + p.name.chars().count()));
+            if p.capability == Capability::Modify {
+                return Err(cerr_at!(p.line, at, DefaultModify, name));
+            }
+            if let Some(later) = f.params[i..].iter().find(|q| q.default.is_none()) {
+                let later = &later.name;
+                return Err(cerr_at!(p.line, at, DefaultBeforeRequired, name, later));
+            }
+        }
+        Ok(())
+    }
+
     /// Refuses an `extern` signature type outside the host ABI:
     /// integers, floats, `Bool`, `String`, `Array<UInt8>`, and `Unit` as a return. The first
     /// refusal is the `Err`; the rest stay in `errors`.
@@ -4490,6 +4611,7 @@ impl<'a> Checker<'a> {
             self.check_bounds(&f.type_params, &f.type_bounds, f.line)?;
             self.check_clause_bounds(f)?;
             self.check_clause_fields(f)?;
+            self.check_defaults(f)?;
             for p in &f.params {
                 // A function value cannot cross the host boundary, nor a
                 // generation-time signature.
@@ -4555,7 +4677,10 @@ impl<'a> Checker<'a> {
             // An `extern` import has no body; an `export extern` has one. Both
             // signatures must fit the host ABI.
             if f.is_extern {
-                self.check_extern_sig(f)?;
+                // `foreign::expand` judged a C signature as written.
+                if f.foreign.is_none() {
+                    self.check_extern_sig(f)?;
+                }
             } else {
                 if f.is_export_extern {
                     self.check_extern_sig(f)?;
@@ -4697,6 +4822,102 @@ impl<'a> Checker<'a> {
         if let Some(rules) = &f.rules {
             by_rules(f, rules, body)?;
         }
+        self.array_lets.borrow_mut().clear();
+        if !binds_literal(body) || !may_grow(body) {
+            return self.typed_body(f, body);
+        }
+        // A use that needs a growable array types its `let` as one, and what
+        // was typed before that use read the name as an inline array.
+        let made = self.acc.replace(Typed::empty(self.recording()));
+        let result = loop {
+            let grown = self.grown();
+            let result = self.typed_body(f, body);
+            if self.grown() == grown {
+                // No use fixes the element of a `[]` left open, so its `let`
+                // is refused.
+                let mut open = false;
+                for l in self.array_lets.borrow_mut().iter_mut() {
+                    open |= std::mem::take(&mut l.open) && l.grown.is_none();
+                }
+                if !open {
+                    break result;
+                }
+            }
+            self.acc.replace(Typed::empty(made.record.is_some()));
+        };
+        let typed = self.acc.replace(made);
+        self.acc.borrow_mut().extend(typed);
+        result
+    }
+
+    /// How many of the body's array array_lets are growable.
+    fn grown(&self) -> usize {
+        (self.array_lets.borrow().iter())
+            .filter(|l| l.grown.is_some())
+            .count()
+    }
+
+    /// Makes the `let` that binds an array literal to `name` growable where
+    /// `found` is the inline array it holds, or an open one for a `[]`, and
+    /// `want` a growable one of its elements.
+    ///
+    /// Module state keeps the type its initializer gives, because every body
+    /// reads it, so there the use is refused with the type to write.
+    fn grow(&self, name: &str, found: &Type, want: &Type, scope: &Scope) -> Result<(), Diagnostic> {
+        // Asked of every name with an expectation, so it answers most from here.
+        let inline = matches!(found.as_intrinsic(), Some((Intrinsic::ArrayN, ..)));
+        let state = || inline && scope.globals && self.globals.borrow().contains_key(name);
+        if found.elem().is_none() || (self.array_lets.borrow().is_empty() && !state()) {
+            return Ok(());
+        }
+        let want = self.base(want);
+        let Some(w) = want.array_of() else {
+            return Ok(());
+        };
+        // `let xs = []` fixes no element, so the use must.
+        let settled = |t: &Type| {
+            let mut err = false;
+            walk_type(t, &mut |t| err |= *t == Type::Err);
+            !err && self.open_params(t).is_empty()
+        };
+        let elem = match (found.as_intrinsic(), found.array_of()) {
+            (Some((Intrinsic::ArrayN, e, _)), _) if e == w || self.is_open_param(w) => e,
+            (_, Some(e)) if self.is_open_param(e) && settled(w) => w,
+            _ => return Ok(()),
+        };
+        let Some(b) = self.lookup(scope, name) else {
+            return Ok(());
+        };
+        if state() && !scope.iter().any(|f| f.contains_key(name)) {
+            let (line, want) = (*self.stmt_line.borrow(), Type::array(elem.clone()));
+            return Err(cerr!(line, StateLiteralInline, name, found, want));
+        }
+        let mut lets = self.array_lets.borrow_mut();
+        if let Some(l) = lets.iter_mut().find(|l| l.at == b.at) {
+            l.grown.get_or_insert_with(|| Type::array(elem.clone()));
+        }
+        Ok(())
+    }
+
+    /// The type a use gave the `let` at `at` that binds the literal `value`:
+    /// none for one that stays inline, and an open array for a `[]` whose
+    /// element no use has fixed yet.
+    fn array_let(&self, at: (usize, usize), value: &Expr) -> Option<Type> {
+        let mut lets = self.array_lets.borrow_mut();
+        let i = match lets.iter().position(|l| l.at == at) {
+            Some(i) => i,
+            None => {
+                let open = matches!(value, Expr::ArrayLit { elems, .. } if elems.is_empty());
+                let grown = None;
+                lets.push(ArrayLet { at, grown, open });
+                lets.len() - 1
+            }
+        };
+        let open = lets[i].open.then(|| growable().clone());
+        lets[i].grown.clone().or(open)
+    }
+
+    fn typed_body(&self, f: &Function, body: &Block) -> Result<(), Diagnostic> {
         self.enter(Frame::of(f, self.host));
         self.errors.borrow_mut().clear();
         // A local shadows a global of the same name.
@@ -4930,9 +5151,12 @@ impl<'a> Checker<'a> {
                     self.value_calls(c, scope, t, *line)
                         .map_err(|d| on_name(d, *col))?;
                 }
+                let at = (*line, *col);
+                let literal = ty.is_none() && clause.is_none() && is_literal(value);
+                let grown = literal.then(|| self.array_let(at, value)).flatten();
                 let vty = match typed {
                     Some(t) => t,
-                    None => self.expr(value, scope, ty.as_ref(), Some(ret))?,
+                    None => self.expr(value, scope, ty.as_ref().or(grown.as_ref()), Some(ret))?,
                 };
                 // The typed judgment refuses a value its slot does not take,
                 // and a Unit bound to a name.
@@ -4961,6 +5185,9 @@ impl<'a> Checker<'a> {
                     return Ok(());
                 };
                 let vty = self.expr(value, scope, Some(&b.ty), Some(ret))?;
+                if let (false, Some(e)) = (self.coercible(&vty, &b.ty), self.base(&vty).elem()) {
+                    self.grow(name, &b.ty, &Type::array(e.clone()), scope)?;
+                }
                 if self.coercible(&vty, &b.ty) {
                     self.prove_coercion(value, &b.ty, *line)?;
                     self.prove_string_interpolation(value, &b.ty, scope, Some(ret), *line)?;
@@ -5445,12 +5672,22 @@ impl<'a> Checker<'a> {
         {
             self.note_use(scope, name, *line, *id);
         }
-        let typed = self.expr_inner(expr, scope, expected, fn_ret);
+        let mut typed = self.expr_inner(expr, scope, expected, fn_ret);
+        if let (Expr::Var { name, .. }, Ok(found), Some(want)) = (expr, &typed, expected) {
+            if let Err(d) = self.grow(name, found, want, scope) {
+                typed = Err(d);
+            }
+        }
         let typed = typed.map_err(|d| on_start(d, expr.start()));
         if !self.recording() {
             return typed;
         }
-        let t = typed?;
+        let t = match typed {
+            // What a call says of a receiver the typed judgment refuses
+            // follows from that refusal.
+            Err(_) if self.refused_receiver(expr) => self.judged()?,
+            typed => typed?,
+        };
         let key = expr.id();
         assert_ne!(
             key,
@@ -5479,6 +5716,19 @@ impl<'a> Checker<'a> {
         Ok(t)
     }
 
+    /// Whether `e` is a dot call on a receiver recorded as [`Type::Err`].
+    fn refused_receiver(&self, e: &Expr) -> bool {
+        let Expr::Call { args, form, .. } = e else {
+            return false;
+        };
+        if !form.has_receiver() {
+            return false;
+        }
+        let acc = self.acc.borrow();
+        let types = acc.record.as_ref().map(|r| &r.node_types);
+        (types.zip(args.first())).is_some_and(|(t, a)| t.get(&a.id()) == Some(&Type::Err))
+    }
+
     /// Types an expression. `expected` is the type the context wants; `fn_ret`
     /// is the enclosing function's return type, for `?`.
     fn expr_inner(
@@ -5488,6 +5738,8 @@ impl<'a> Checker<'a> {
         expected: Option<&Type>,
         fn_ret: Option<&Type>,
     ) -> Result<Type, Diagnostic> {
+        // A slot whose own type is refused asks for nothing.
+        let expected = expected.filter(|t| **t != Type::Err);
         // An expected function type is a stored function value position.
         // A lambda or bare function name there is a
         // defunctionalization source; a binding (`let g = h`) falls through.
@@ -5960,21 +6212,38 @@ impl<'a> Checker<'a> {
                 }
                 // Against `Array<T>` the literal is that growable array;
                 // otherwise it is a fixed-size `Array<T, N>`.
-                let (elem_expected, growable) = match expected {
+                let (elem_expected, grows) = match expected {
                     Some(t) if t.array_of().is_some() => (t.array_of().cloned(), true),
                     Some(t) => (t.as_intrinsic().map(|(_, e, _)| e.clone()), false),
                     None => (None, false),
                 };
-                let first = self.expr(&elems[0], scope, elem_expected.as_ref(), fn_ret)?;
-                // An open parameter settles nothing; the first element does.
+                // Rows of several lengths share a type as growable arrays, whose
+                // element the first row that has one fixes.
+                let row = |e: &Expr| match e {
+                    Expr::ArrayLit { elems, .. } => Some(elems.len()),
+                    _ => None,
+                };
                 let free = elem_expected.is_none();
+                let ragged = free
+                    && elems.iter().all(is_literal)
+                    && elems.iter().any(|e| row(e) != row(&elems[0]));
+                let lead = match ragged {
+                    true => elems.iter().position(|e| row(e) != Some(0)).unwrap_or(0),
+                    false => 0,
+                };
+                let hint = match ragged {
+                    true => Some(growable()),
+                    false => elem_expected.as_ref(),
+                };
+                let first = self.expr(&elems[lead], scope, hint, fn_ret)?;
+                // An open parameter settles nothing; the first element does.
                 let mut elem_ty = match elem_expected {
                     Some(t) if self.is_open_param(&t) => first.clone(),
                     other => other.unwrap_or(first.clone()),
                 };
-                // Element 0 is not typed twice: that doubles what it records.
+                // The lead is not typed twice: that doubles what it records.
                 for (i, e) in elems.iter().enumerate() {
-                    let t = if i == 0 {
+                    let t = if i == lead {
                         first.clone()
                     } else {
                         self.expr(e, scope, Some(&elem_ty), fn_ret)?
@@ -5990,7 +6259,7 @@ impl<'a> Checker<'a> {
                 }
                 if let Some((Intrinsic::SmallArray, _, n)) = expected.and_then(Type::as_inline) {
                     Ok(Type::inline(Intrinsic::SmallArray, elem_ty, n))
-                } else if growable {
+                } else if grows {
                     Ok(Type::array(elem_ty))
                 } else {
                     Ok(Type::inline(Intrinsic::ArrayN, elem_ty, elems.len()))
@@ -6052,7 +6321,20 @@ impl<'a> Checker<'a> {
             }
             // A lambda here has no function type from context: a legal one is
             // taken above or by `call`'s `fn`-typed parameter.
-            Expr::Lambda { line, .. } => Err(cerr!(line, LambdaNeedsFnType)),
+            Expr::Lambda { params, line, .. } => {
+                // With each parameter's type written, the body fixes the rest.
+                let written = params.iter().map(|p| p.ty.clone());
+                let Some(ptys) = written.collect::<Option<Vec<_>>>() else {
+                    return Err(cerr!(line, LambdaNeedsFnType));
+                };
+                let sig = Type::Fn(ptys, Box::new(Type::Unit));
+                let ret = self.lambda_return(expr, &sig, scope)?;
+                let Type::Fn(ptys, _) = sig else {
+                    unreachable!()
+                };
+                let sig = Type::Fn(ptys, Box::new(ret));
+                self.stored_fn_lambda(expr, &sig, scope, fn_ret)
+            }
         }
     }
 
@@ -6235,9 +6517,13 @@ impl<'a> Checker<'a> {
         let failure = self
             .failure_of(&ety)
             .ok_or_else(|| cerr!(line, TryOperand, other = ety))?;
-        let rf = self
-            .failure_of(ret)
-            .ok_or_else(|| cerr!(line, TryReturn, ret))?;
+        // A lambda whose return type its body gives has none yet
+        // ([`Checker::returned`]).
+        let open = *ret == Type::Err;
+        let rf = match open {
+            true => failure.clone(),
+            false => (self.failure_of(ret)).ok_or_else(|| cerr!(line, TryReturn, ret))?,
+        };
         if !self.assignable(&failure, &rf) {
             return Err(cerr!(line, TryFailureMismatch, failure, ret, rf));
         }
@@ -6246,7 +6532,7 @@ impl<'a> Checker<'a> {
         // failing variant carries nothing takes it.
         let fails_bare = matches!(ret, Type::Enum(vs)
             if crate::prelude::built_in(fallible.name(), ret) && vs[0].payload.is_empty());
-        if failure == Type::Unit && !fails_bare {
+        if failure == Type::Unit && !fails_bare && !open {
             return Err(cerr!(line, TryUnitFailure, ret));
         }
         if let Type::Enum(vs) = &ety {
@@ -7275,6 +7561,18 @@ impl<'a> Checker<'a> {
         expected: Option<&Type>,
         fn_ret: Option<&Type>,
     ) -> Result<Type, Diagnostic> {
+        // A short function names the next one, or the full one: no binding
+        // answers for it ([`crate::ast::short_name`]).
+        if let Some(full) = crate::ast::full_name(name) {
+            let callee = if self.fn_decls.contains_key(name) {
+                name
+            } else {
+                full
+            };
+            self.note_callee(node, callee);
+            let call = (args, false);
+            return self.call_declared(callee, call, written, line, scope, expected, fn_ret);
+        }
         // `recv::P.name(..)` names its callee: no binding, builtin or
         // function answers for it.
         if let CallForm::Protocol(p) = form {
@@ -7285,9 +7583,9 @@ impl<'a> Checker<'a> {
                 return self.method_call(name, Some(p), args, scope, expected, fn_ret, line);
             };
             self.owned_method(callee, &key, name, line)?;
-            if let Some(r) = &mut self.acc.borrow_mut().record {
-                r.owned.insert(node, callee.to_string());
-            }
+            let short = self.shorter(callee, args.len());
+            let callee = short.as_deref().unwrap_or(callee);
+            self.note_callee(node, callee);
             return self.call_declared(
                 callee,
                 (args, true),
@@ -7365,13 +7663,31 @@ impl<'a> Checker<'a> {
             }
             _ => None,
         };
-        if let Some(callee) = owned {
-            if let Some(r) = &mut self.acc.borrow_mut().record {
-                r.owned.insert(node, callee.to_string());
-            }
+        let called = owned.unwrap_or(name);
+        let short = match owned.is_some() || !dot {
+            true => self.shorter(called, args.len()),
+            false => None,
+        };
+        if let Some(callee) = short.as_deref().or(owned) {
+            self.note_callee(node, callee);
             return self.call_declared(callee, (args, dot), written, line, scope, expected, fn_ret);
         }
         self.call_declared(name, (args, dot), written, line, scope, expected, fn_ret)
+    }
+
+    /// Records that the call `node` calls `callee`, which its name does not say.
+    fn note_callee(&self, node: NodeId, callee: &str) {
+        if let Some(r) = &mut self.acc.borrow_mut().record {
+            r.owned.insert(node, callee.to_string());
+        }
+    }
+
+    /// The short function that a call of `name` with `got` arguments calls,
+    /// where `name` takes more and gives the rest a default.
+    fn shorter(&self, name: &str, got: usize) -> Option<String> {
+        let f = &self.functions[self.fn_decls.get(name)?.index()];
+        f.params.get(got)?.default.as_ref()?;
+        Some(crate::ast::short_name(name, got)).filter(|s| self.fn_decls.contains_key(s.as_str()))
     }
 
     /// The type key of `ty` and the module that declares it: its declaration's,
@@ -7623,6 +7939,15 @@ impl<'a> Checker<'a> {
         // receiver is the growable array, as against an `Array<T>` parameter.
         let hint = matches!(args[0], Expr::ArrayLit { .. }).then(growable);
         let recv = self.expr(&args[0], scope, hint, fn_ret)?;
+        // A member the growable array has and the inline one lacks grows it.
+        if let (Expr::Var { name: held, .. }, Some(e)) = (&args[0], recv.elem()) {
+            let grown = Type::array(e.clone());
+            if !self.impls.answers_dot(&recv, name, self)
+                && self.impls.answers_dot(&grown, name, self)
+            {
+                self.grow(held, &recv, &grown, scope)?;
+            }
+        }
         // A type with no impl of its own is read as its base, as a bound reads it, or as
         // its union.
         let on = match self.impls.read_as(&recv, self, name, via) {
@@ -8069,6 +8394,14 @@ impl<'a> Checker<'a> {
 
         if name == "@push" {
             let at = self.expr(&args[0], scope, None, fn_ret)?;
+            if let Expr::Var { name, .. } = &args[0] {
+                let open = at.array_of().is_some_and(|e| self.is_open_param(e));
+                let elem = match open {
+                    true => self.expr(&args[1], scope, None, fn_ret)?,
+                    false => Type::Param("_".into()),
+                };
+                self.grow(name, &at, &Type::array(elem), scope)?;
+            }
             // The result keeps the receiver's kind, so `xs = xs.push(v)` keeps
             // a `SmallArray<T, N>` binding.
             let base = self.base(&at);
@@ -8667,6 +9000,10 @@ impl<'a> Checker<'a> {
                 let decl = CallDecl {
                     shown: shown.to_string(),
                     params: params.to_vec(),
+                    defaults: (self.fn_decls.get(d.key)).map_or(0, |f| {
+                        let ps = &self.functions[f.index()].params;
+                        ps.iter().filter(|p| p.default.is_some()).count()
+                    }),
                     type_params: d.type_params.map_or(0, |tps| TypeParam::written(tps)),
                     recv: recv.is_some(),
                 };
@@ -8739,12 +9076,23 @@ impl<'a> Checker<'a> {
                     ref w => Some(w),
                 };
                 let aty = self.expr(arg, scope, want_hint, fn_ret)?;
+                // A `[]` no use has fixed solves nothing; what the other
+                // arguments solve fixes it below.
+                if aty.array_of() == growable().array_of() {
+                    atys[i] = aty;
+                    continue;
+                }
                 (self.unify(pty, &aty, &mut subst, line)).map_err(|d| argued(d, shown, i))?;
                 // Proved against the solved type, so `f(0)` against a
                 // parameter already pinned to a validated type is refused here.
                 self.prove_coercion(arg, &want, line)?;
                 self.prove_string_interpolation(arg, &want, scope, fn_ret, line)?;
                 atys[i] = aty;
+            }
+            for ((arg, pty), aty) in args.iter().zip(params).zip(&atys) {
+                if let (Expr::Var { name, .. }, Some(_)) = (arg, aty.array_of()) {
+                    self.grow(name, aty, &crate::types::substitute(pty, &subst), scope)?;
+                }
             }
             self.solve_bounds(d.bounds, &pairs, &mut subst, line);
             // Pass 2: each `fn`-typed argument, against its parameter type with
@@ -8874,6 +9222,10 @@ impl<'a> Checker<'a> {
             for (tp, f) in pairs.iter().filter(|(tp, _)| tp.kind == Kind::Type) {
                 let tp = tp.name.as_str();
                 if !subst.contains_key(f) && !named(f) && !named(tp) {
+                    // The default a short function passes may name it.
+                    if crate::ast::full_name(d.key).is_some() {
+                        return Err(cerr!(line, InferParam, tp, name = DeclName(shown)));
+                    }
                     subst.insert(f.clone(), Bound::Type(Type::Never));
                     unfixed.push(tp);
                 }
@@ -9119,17 +9471,23 @@ impl<'a> Checker<'a> {
                 if params.len() != ptys.len() {
                     return Ok(false);
                 }
-                let mut inner = scope.clone();
-                inner.push(HashMap::new());
-                for (pn, pty) in params.iter().zip(&ptys) {
-                    self.bind(&mut inner, &pn.name, pty.clone(), false, (pn.line, pn.col));
+                // A written type solves the callee's parameter it stands for.
+                for (p, pty) in params.iter().zip(&ptys) {
+                    if let Some(t) = &p.ty {
+                        self.solve_fn_param(pty, t, subst, line);
+                    }
                 }
+                let ptys: Vec<Type> = (ptys.iter())
+                    .map(|t| crate::types::substitute(t, subst))
+                    .collect();
+                let mut inner = self.lambda_scope(params, &ptys, scope)?;
                 let mut locals: HashSet<String> = params.iter().map(|p| p.name.clone()).collect();
                 self.check_lambda_body_captures(body, scope, &mut locals, *lline)?;
-                let ret_known = !matches!(ret, Type::Param(_) | Type::App(Head::Param(_), _));
+                let ret_known = self.open_params(&ret).is_empty();
                 let body_ty = match body {
                     LambdaBody::Expr(e) => {
-                        let exp = if ret_known { Some(&ret) } else { None };
+                        let bare = matches!(ret, Type::Param(_) | Type::App(Head::Param(_), _));
+                        let exp = (ret_known || !bare).then_some(&ret);
                         let t = self.expr(e, &inner, exp, fn_ret)?;
                         if ret == Type::Unit {
                             Type::Unit
@@ -9138,11 +9496,12 @@ impl<'a> Checker<'a> {
                         }
                     }
                     LambdaBody::Block(b) => {
-                        if !ret_known {
-                            return Err(cerr!(lline, InferLambdaReturn));
-                        }
+                        let ret = match ret_known {
+                            true => ret.clone(),
+                            false => self.returned(b, &inner),
+                        };
                         self.block(b, &ret, &mut inner);
-                        ret.clone()
+                        ret
                     }
                 };
                 if ret_known && ret != Type::Unit {
@@ -9209,6 +9568,87 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// The scope of a lambda's body, its parameters typed by `ptys`. A type the
+    /// lambda writes must be the one the slot passes.
+    fn lambda_scope(
+        &self,
+        params: &[crate::ast::LambdaParam],
+        ptys: &[Type],
+        scope: &Scope,
+    ) -> Result<Scope, Diagnostic> {
+        let mut inner = scope.clone();
+        inner.push(HashMap::new());
+        for (p, pty) in params.iter().zip(ptys) {
+            let mut ty = pty;
+            if let Some(t) = &p.ty {
+                self.ensure_type_exists(t, p.line)?;
+                if !crate::types::interchangeable(pty, t, self) {
+                    let name = &p.name;
+                    return Err(on_name(cerr!(p.line, LambdaParamType, name, t, pty), p.col));
+                }
+                ty = t;
+            }
+            self.bind(&mut inner, &p.name, ty.clone(), false, (p.line, p.col));
+        }
+        Ok(inner)
+    }
+
+    /// The type the body of `lambda` gives where no slot asks for one, with
+    /// its parameters typed by `sig`.
+    fn lambda_return(&self, lambda: &Expr, sig: &Type, scope: &Scope) -> Result<Type, Diagnostic> {
+        let (Expr::Lambda { params, body, .. }, Type::Fn(ptys, _)) = (lambda, sig) else {
+            unreachable!()
+        };
+        let inner = self.lambda_scope(params, ptys, scope)?;
+        match body {
+            LambdaBody::Block(b) => Ok(self.returned(b, &inner)),
+            LambdaBody::Expr(e) => self.unrecorded(|| self.expr(e, &inner, None, None)),
+        }
+    }
+
+    /// The type the `return`s of `b` join to, as the arms of a `match` do. The
+    /// caller types `b` again against it, so nothing of this pass is kept.
+    fn returned(&self, b: &Block, scope: &Scope) -> Type {
+        let grown = self.grown();
+        let mut joined: Option<Type> = None;
+        self.unrecorded(|| {
+            self.block(b, &Type::Err, &mut scope.clone());
+            // Joining two members reads declarations, which writes `acc`.
+            let pass = self.acc.borrow_mut().record.take();
+            let types = pass.expect("a recorded pass").node_types;
+            crate::ast::each_return(b, &mut |value, line| {
+                let t = match value {
+                    Some(e) => types.get(&e.id()).unwrap_or(&Type::Err),
+                    None => &Type::Unit,
+                };
+                joined = Some(match joined.take() {
+                    None | Some(Type::Err) => t.clone(),
+                    Some(j) if *t == Type::Err => j,
+                    Some(j) => self.joined_part(j, t, line),
+                });
+            });
+        });
+        // A use in `b` gave a literal its type after a line that read it.
+        if self.grown() != grown {
+            return self.returned(b, scope);
+        }
+        joined.unwrap_or(Type::Unit)
+    }
+
+    /// Runs `f` with a record of its own, and drops what it records and refuses.
+    /// The declarations it reads stay, since its answer rests on them.
+    fn unrecorded<T>(&self, f: impl FnOnce() -> T) -> T {
+        let made = self.acc.replace(Typed::empty(true));
+        let said = self.errors.borrow().len();
+        let unknown = self.unknown.get();
+        let out = f();
+        self.unknown.set(unknown);
+        self.errors.borrow_mut().truncate(said);
+        let read = self.acc.replace(made).reads;
+        self.acc.borrow_mut().reads.extend(read);
+        out
+    }
+
     /// Checks a lambda literal stored as a function value of concrete type
     /// `exp`. Captures are a read-only snapshot. Records the source for
     /// defunctionalization (one variant per source) with its effect summary.
@@ -9243,11 +9683,7 @@ impl<'a> Checker<'a> {
                 want = ptys.len()
             ));
         }
-        let mut inner = scope.clone();
-        inner.push(HashMap::new());
-        for (pn, pty) in params.iter().zip(ptys) {
-            self.bind(&mut inner, &pn.name, pty.clone(), false, (pn.line, pn.col));
-        }
+        let mut inner = self.lambda_scope(params, ptys, scope)?;
         let mut locals: HashSet<String> = params.iter().map(|p| p.name.clone()).collect();
         self.check_lambda_body_captures(body, scope, &mut locals, *line)?;
         match body {
@@ -9650,6 +10086,15 @@ impl<'a> Checker<'a> {
         subst: &mut HashMap<String, Bound>,
         line: usize,
     ) -> Result<(), Diagnostic> {
+        // The sentence names what the arguments before this one solved.
+        let expected = |subst: &HashMap<String, Bound>| {
+            cerr!(
+                line,
+                Expected,
+                pty = crate::types::substitute(pty, subst),
+                aty
+            )
+        };
         let fits = |from: &Type, to: &Type| match top {
             true => self.assignable(from, to),
             false => crate::types::interchangeable(from, to, self),
@@ -9687,7 +10132,7 @@ impl<'a> Checker<'a> {
                 for g in given {
                     match wanted.iter().find(|w| decl_name(w) == decl_name(g)) {
                         Some(w) if top => self.unify_at(w, g, false, subst, line)?,
-                        _ => return Err(cerr!(line, Expected, pty, aty)),
+                        _ => return Err(expected(subst)),
                     }
                 }
                 Ok(())
@@ -9804,12 +10249,12 @@ impl<'a> Checker<'a> {
                                     }
                                 }
                                 (p, a) if p == a => {}
-                                _ => return Err(cerr!(line, Expected, pty, aty)),
+                                _ => return Err(expected(subst)),
                             }
                         }
                         Ok(())
                     }
-                    _ => Err(cerr!(line, Expected, pty, aty)),
+                    _ => Err(expected(subst)),
                 }
             }
             // A generic function type binds through the value's signature. Two
@@ -9822,7 +10267,7 @@ impl<'a> Checker<'a> {
                         }
                         self.unify_at(pr, &ar, false, subst, line)
                     }
-                    _ => Err(cerr!(line, Expected, pty, aty)),
+                    _ => Err(expected(subst)),
                 }
             }
             // `lazy T` takes what `fn() -> T` takes (`types::assignable`), so a

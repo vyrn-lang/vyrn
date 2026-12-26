@@ -267,10 +267,11 @@ fn positionsBy(n: Int64, after: fn(Int64, Int64) -> Bool) -> Array<Int64> {
 
 impl<T> Array<T> {
     /// Copies of the elements from `start` up to `end`, which is not included.
+    /// Without `end`, the rest of `self`.
     fn slice(
         self,
         start: Int64 where value >= 0 && value <= self.length,
-        end: Int64 where value >= start && value <= self.length
+        end: Int64 where value >= start && value <= self.length = self.length
     ) -> Array<T> where value.length == end - start {
         let mut out: Array<T> = []
         out.reserve(end - start)
@@ -353,7 +354,7 @@ impl<T> Array<T> {
 }
 
 impl<T: Eq> Array<T> {
-    /// Whether an element equals `x`.
+    /// Whether an element of `self` equals `x`.
     fn includes(self, x: T) -> Bool {
         for e in self {
             if e == x {
@@ -397,6 +398,7 @@ test "slice, insertAt and removeAt keep the order" {
     let mut xs: Array<String> = ["a", "b", "c", "d"]
     assertEq(String.join(xs.slice(1, 3), ""), "bc")
     assertEq(xs.slice(4, 4).length, 0)
+    assertEq(String.join(xs.slice(2)), String.join(xs.slice(2, xs.length)))
     xs.insertAt(1, "x")
     xs.insertAt(5, "z")
     assertEq(String.join(xs, ""), "axbcdz")

@@ -1,0 +1,19 @@
+<script>
+props {
+    /// The id of the panel, which the button names.
+    id: String,
+    /// The text of the button, which names the list in the panel too.
+    label: String,
+}
+</script>
+<template>
+<li><button type="button" :popovertarget="id">{{ label }}</button><div class="panel" popover="auto" :id="id"><ul role="list" :aria-label="label"><slot/></ul></div></li>
+</template>
+<style>
+.panel {
+    inset: auto;
+    margin: 0;
+    position-area: block-end span-inline-end;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+}
+</style>

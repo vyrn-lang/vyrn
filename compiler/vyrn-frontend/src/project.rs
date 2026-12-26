@@ -762,7 +762,7 @@ fn rename_bindings(b: &mut Block, map: &HashMap<String, String>) {
         fn expr(&mut self, e: &mut Expr, _: &std::collections::HashSet<String>) -> bool {
             if let Expr::Lambda { params, .. } = e {
                 for p in params.iter_mut() {
-                    self.put(&mut p.name);
+                    self.put(&mut p.binder.name);
                 }
             }
             true
@@ -1218,7 +1218,11 @@ mod tests {
                 Expr::Lambda { params, body, .. } => {
                     seen_lambda = true;
                     assert_eq!(params.len(), 1);
-                    assert!(params[0].starts_with("@b"), "binder renamed: {}", params[0]);
+                    assert!(
+                        params[0].name.starts_with("@b"),
+                        "binder renamed: {}",
+                        params[0].name
+                    );
                     if let crate::ast::LambdaBody::Expr(inner) = body {
                         assert!(
                             matches!(inner.as_ref(), Expr::Binary { .. }),

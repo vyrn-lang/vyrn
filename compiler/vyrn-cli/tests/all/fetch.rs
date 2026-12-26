@@ -337,8 +337,8 @@ const ROOT: &[u8] = include_bytes!("../fetch/root.der");
 const SERVER_CERT: &[u8] = include_bytes!("../fetch/server.der");
 const SERVER_KEY: &[u8] = include_bytes!("../fetch/server.key.der");
 
-/// A TLS server that answers every request with `secure hello`; its port.
-fn tls_upstream() -> u16 {
+/// A TLS server's side of that certificate.
+pub fn tls_server_config() -> std::sync::Arc<rustls::ServerConfig> {
     use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
     let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
     let config = rustls::ServerConfig::builder_with_provider(provider)
@@ -350,7 +350,12 @@ fn tls_upstream() -> u16 {
             PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(SERVER_KEY.to_vec())),
         )
         .expect("the test certificate");
-    let config = std::sync::Arc::new(config);
+    std::sync::Arc::new(config)
+}
+
+/// A TLS server that answers every request with `secure hello`; its port.
+fn tls_upstream() -> u16 {
+    let config = tls_server_config();
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind a port");
     let port = listener.local_addr().expect("the bound port").port();
     std::thread::spawn(move || {

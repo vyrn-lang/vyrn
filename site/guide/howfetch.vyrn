@@ -1,0 +1,39 @@
+// Requests to another server: read JSON, send JSON, and give up in time.
+import { fetch, fetchText, FetchRequest } from "std/fetch"
+import { timeout } from "std/task"
+import { print } from "std/io"
+
+type Note = { id: Int64, text: String }
+
+type NewNote = { text: String }
+
+fn notes(server: String) -> Array<Note> {
+    let Ok(body) = await fetchText(server + "/notes") else { return [] }
+    return match fromJson<Array<Note>>(body) {
+        Valid(list) => list,
+        Invalid(_) => [],
+    }
+}
+
+fn add(server: String, text: String) -> Int64 {
+    let req = FetchRequest {
+        method: "POST",
+        url: server + "/notes",
+        headers: [],
+        body: bytes(toJson(NewNote { text: text.copy() })),
+    }
+    return match await fetch(req) {
+        Ok(res) => res.status,
+        Err(_) => 0,
+    }
+}
+
+fn main() -> Int64 {
+    let server = "http://localhost:8080"
+    print("added: \{await add(server, "buy milk")}")
+    let list = await timeout(2000, fork notes(server.copy())) ?? []
+    for n in list {
+        print("\{n.id} \{n.text}")
+    }
+    return 0
+}

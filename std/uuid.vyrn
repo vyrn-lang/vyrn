@@ -1,0 +1,104 @@
+/// UUIDs (RFC 9562): random ids, ids that sort by the time they were made, and
+/// the ones a program is sent.
+///
+/// ```vyrn
+/// import { print } from "std/io"
+/// import { Uuid } from "std/uuid"
+///
+/// fn main() -> Int64 {
+///     print(Uuid.ordered())
+///     return match Uuid.parse("not an id") {
+///         Some(_) => 1,
+///         None => 0,
+///     }
+/// }
+/// ```
+
+import { assert, assertEq } from "std/assert"
+import { hexEncodeBytes } from "std/codecs"
+import { randomBytes } from "std/crypto"
+import { now } from "std/time"
+
+/// A UUID as text: 32 lower-case hex digits in groups of 8, 4, 4, 4 and 12. Two
+/// are one id exactly where the texts are equal, and the text goes wherever a
+/// `String` does.
+export type Uuid = String where isUuid(value)
+
+fn isUuid(s: String) -> Bool {
+    let b = bytes(s)
+    if b.length != 36 {
+        return false
+    }
+    for i in 0..36 {
+        let c = b[i]
+        if i == 8 || i == 13 || i == 18 || i == 23 {
+            if c != '-' {
+                return false
+            }
+        } else if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+            return false
+        }
+    }
+    return true
+}
+
+impl Uuid {
+    /// A version 4 id: 122 random bits.
+    fn random() -> Uuid {
+        return stamped(randomBytes(16), 4)
+    }
+
+    /// A version 7 id: the time in milliseconds, then 74 random bits. Ids sort
+    /// as text by that time, so a database index grows at its end; the ids of
+    /// one millisecond are in no order. An id shows when it was made, so give
+    /// `random` where that is a secret.
+    fn ordered() -> Uuid {
+        return stamped(timed(randomBytes(16), now()), 7)
+    }
+
+    /// The id `text` writes, in either case; `None` where it is none.
+    fn parse(text: String) -> Option<Uuid> {
+        return Uuid?(text.toAsciiLower())
+    }
+}
+
+/// `b` with `millis` as its first 48 bits, most significant byte first.
+fn timed(b: consume Array<UInt8>, millis: Int64) -> Array<UInt8> {
+    let mut out = b
+    for i in 0..6 {
+        out[i] = UInt8((millis >> (40 - 8 * i)) & 255)
+    }
+    return out
+}
+
+/// The 16 bytes `b` as the id of `version`, which takes 4 bits of byte 6; the
+/// variant takes 2 of byte 8.
+fn stamped(b: consume Array<UInt8>, version: UInt8) -> Uuid {
+    let mut out = b
+    out[6] = (out[6] & 15) | (version << 4)
+    out[8] = (out[8] & 63) | 128
+    let hex = hexEncodeBytes(out)
+    let front = "\{hex.substring(0, 8)}-\{hex.substring(8, 12)}-\{hex.substring(12, 16)}"
+    return "\{front}-\{hex.substring(16, 20)}-\{hex.substring(20, 32)}"
+}
+
+test "a version 7 id is RFC 9562's example" {
+    // Appendix A.6.
+    let random: Array<UInt8> = [0, 0, 0, 0, 0, 0, 12, 195, 24, 196, 220, 12, 12, 7, 57, 143]
+    assertEq(stamped(timed(random, 1645557742000), 7), "017f22e2-79b0-7cc3-98c4-dc0c0c07398f")
+}
+
+test "each id is new and says its version" {
+    let a: String = Uuid.random()
+    assert(a != Uuid.random())
+    assertEq(a.substring(14, 15), "4")
+    let t: String = Uuid.ordered()
+    assertEq(t.substring(14, 15), "7")
+}
+
+test "an id is read in either case, and nothing else is" {
+    assertEq(Uuid.parse("017F22E2-79B0-7CC3-98C4-DC0C0C07398F") ?? "", "017f22e2-79b0-7cc3-98c4-dc0c0c07398f")
+    for bad in ["", "017f22e279b07cc398c4dc0c0c07398f", "017f22e2-79b0-7cc3-98c4-dc0c0c07398g", "{017f22e2-79b0-7cc3-98c4-dc0c0c07398}", "017f22e2-79b0-7cc3-98c4-dc0c0c07398f "] {
+        assert(match Uuid.parse(bad) { Some(_) => false, None => true })
+    }
+}

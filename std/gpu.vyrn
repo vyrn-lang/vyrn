@@ -1,7 +1,7 @@
 /// The machine's GPU as a device, with the results the CPU gives.
 
 import { panic } from "std/assert"
-import { Cpu, Kernels } from "std/kernels"
+import { Cpu, Kernels, reduceEnd, reduceRuns, reduceSize } from "std/kernels"
 
 // The compiler writes `f` as a SPIR-V kernel, or refuses it: a kernel holds
 // integers, `Float32`, `Bool` and `read` arrays of them. The host runs a lane of
@@ -67,6 +67,16 @@ fn rerun<T>(n: Int64, f: fn(Int64) -> T effects trap) {
     panic("the GPU did not run a kernel")
 }
 
+/// The run of `xs` from element `at` on folded by `f`, as `reduceRuns` folds it. A
+/// copy of a `T` may allocate, so the last run, which may hold one element, is the CPU's.
+fn fullRun<T>(xs: Array<T>, at: Int64, f: fn(T, T) -> T effects trap) -> T {
+    let mut run = f(xs[at], xs[at + 1])
+    for i in 2..reduceSize() {
+        run = f(run, xs[at + i])
+    }
+    return run
+}
+
 impl Kernels for Gpu {
     fn fill<T>(self, n: Int64, f: fn(Int64) -> T) -> Array<T> {
         if !sized(n) {
@@ -77,6 +87,16 @@ impl Kernels for Gpu {
             rerun(n, f)
         }
         return out
+    }
+
+    fn map<T, R>(self, xs: Array<T>, f: fn(T) -> R) -> Array<R> {
+        return self.fill(xs.length, i -> f(xs[i]))
+    }
+
+    fn reduce<T>(self, xs: Array<T>, zero: T, f: fn(T, T) -> T) -> T {
+        let full = xs.length / reduceSize()
+        let runs = self.fill(full, k -> fullRun(xs, k * reduceSize(), f))
+        return reduceEnd(reduceRuns(xs, full * reduceSize(), runs, f), zero, f)
     }
 }
 
@@ -90,6 +110,16 @@ impl Kernels for FloatGpu {
             rerun(n, f)
         }
         return out
+    }
+
+    fn map<T, R>(self, xs: Array<T>, f: fn(T) -> R) -> Array<R> {
+        return self.fill(xs.length, i -> f(xs[i]))
+    }
+
+    fn reduce<T>(self, xs: Array<T>, zero: T, f: fn(T, T) -> T) -> T {
+        let full = xs.length / reduceSize()
+        let runs = self.fill(full, k -> fullRun(xs, k * reduceSize(), f))
+        return reduceEnd(reduceRuns(xs, full * reduceSize(), runs, f), zero, f)
     }
 }
 

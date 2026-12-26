@@ -1111,6 +1111,7 @@ export fn strOf(s: Int32, from: Int64, to: Int64) -> Option<Int64> {
 //   8684   the length a slurp hands back (`readAll`, `slurpGen`, `readdirBlob`)
 //   8688   how far a moved value lies     the emitter's (`MOVED_BY` in `direct.rs`)
 //   8692   one byte: the newline `printStr` writes
+//   8693   one byte: whether `exitV` ends the program
 //   8696   32 bytes of scratch for the host imports' out-parameters
 //   8728   the fixed clock's monotonic counter, an `Int64`
 //   8736   32 bytes of digits, written backwards (`digitsAt`)
@@ -1235,6 +1236,21 @@ export fn envGet(key: Int32) -> Int32 {
     return 0
 }
 
+/// `exit`: writes what `print` buffered and ends the program with `code`, taken
+/// modulo 256 as `main`'s is. A host that gives up one task for a trap asks
+/// `exited` first.
+export fn exitV(code: Int64) {
+    let base = heapBase()
+    writeAll(2, base, 0)
+    store8(base + 8693, 1)
+    procExit(Int32(code & 255))
+}
+
+/// Whether `exitV` ends the program.
+export fn exited() -> Bool {
+    return load8(heapBase() + 8693) != 0
+}
+
 /// `env`: a copy of the value of the variable `name`. A name that holds a `=`
 /// names no variable, though `envGet` would match one by its value's start.
 export fn envV(name: String) -> Option<String> {
@@ -1300,16 +1316,41 @@ export fn monoNanos(fixedTime: Int32) -> Int64 {
     return Int64(load64(out))
 }
 
+/// `n` bytes at `at` from the host's CSPRNG, in runs of the 65,536 a page's
+/// `getRandomValues` fills at most. A host that has none stops the program: a
+/// secret made of what the memory held is worse than no answer.
+fn entropy(at: Int32, n: Int32) {
+    let mut done: Int32 = 0
+    while UInt32(done) < UInt32(n) {
+        let left = UInt32(n - done)
+        let run: Int32 = if left > 65536 { 65536 } else { Int32(left) }
+        if randomGet(at + done, run) != 0 {
+            panic("the host gave no random bytes")
+        }
+        done = done + run
+    }
+}
+
+/// `randomBytes`. No variable fixes these, `VYRN_FIXED_SEED` included: a
+/// deployment must not be able to make its secrets known by its environment.
+export fn randomBytesV(n: Int64) -> Array<UInt8> {
+    if n < 0 {
+        panic("`randomBytes` takes a length of 0 or more")
+    }
+    let h = arrBlock(n, 1)
+    entropy(h + 16, Int32(n))
+    store64At(h, "Array.len", UInt64(n))
+    return adopt(h)
+}
+
 /// `random_seed`: eight CSPRNG bytes as an `Int64`, or `VYRN_FIXED_SEED`.
-/// Zeroed first, so a failed `random_get` reads 0.
 export fn randomSeedV(fixedSeed: Int32) -> Int64 {
     let e = injected(fixedSeed)
     if e != 0 {
         return strI64(e)
     }
     let out = heapBase() + 8696
-    store64(out, 0)
-    randomGet(out, 8)
+    entropy(out, 8)
     return Int64(load64(out))
 }
 

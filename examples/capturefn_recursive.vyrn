@@ -1,0 +1,30 @@
+// A function that calls itself, or another that calls it back, with a lambda over the function
+// it takes. Each turn wraps the last, so the wrapped function is a value past the first.
+
+import { print } from "std/io"
+
+fn go(n: Int64, f: fn(Int64) -> Int64) -> Int64 {
+    if n <= 0 { return f(0) }
+    return go(n - 1, i -> f(i + 1))
+}
+
+fn even(n: Int64, f: fn(Int64) -> Int64) -> Int64 {
+    if n <= 0 { return f(0) }
+    return odd(n - 1, i -> f(i) + 1)
+}
+
+fn odd(n: Int64, g: fn(Int64) -> Int64) -> Int64 {
+    if n <= 0 { return g(0) }
+    return even(n - 1, i -> g(i) * 2)
+}
+
+fn swap(n: Int64, f: fn(Int64) -> Int64, g: fn(Int64) -> Int64) -> Int64 {
+    if n <= 0 { return f(1) * 1000 + g(1) }
+    return swap(n - 1, i -> g(i) + n, i -> f(i) * 2)
+}
+
+fn main() -> Int64 {
+    let k = 10
+    print("\{go(5, x -> x * k)} \{even(5, x -> x + 3)} \{swap(5, x -> x + k, x -> x * k)}")
+    return 0
+}

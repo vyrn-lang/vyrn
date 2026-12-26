@@ -1,0 +1,69 @@
+// An array literal is growable where its place takes an `Array<T>`, and where
+// a use of the name it is bound to needs one. Elsewhere it is an inline
+// `Array<T, N>`, with no allocation.
+
+import { print } from "std/io"
+
+type Bag = { name: String, items: Array<Int64> }
+
+fn sum(xs: Array<Int64>) -> Int64 {
+    let mut total = 0
+    for x in xs {
+        total += x
+    }
+    return total
+}
+
+fn add(xs: modify Array<Int64>, x: Int64) {
+    xs.push(x)
+}
+
+fn bag(items: consume Array<Int64>) -> Bag {
+    return Bag { name: "bag", items: items }
+}
+
+fn upTo(n: Int64) -> Array<Int64> {
+    let mut out = []
+    while out.length < n {
+        out.push(out.length + 1)
+    }
+    return out
+}
+
+fn main() -> Int64 {
+    // No use of `sides` grows it: an `Array<Int64, 2>`.
+    let sides = [3, 4]
+    print(sides[0] * sides[1])
+
+    // Each of these has a use that takes an `Array<Int64>`.
+    let read = [1, 2]
+    print(sum(read))
+    let mut pushed = [1, 2]
+    pushed.push(3)
+    print(sum(pushed))
+    let mut handed = [1]
+    add(handed, 9)
+    print(handed.length)
+    let moved = [5, 6]
+    print(bag(moved).items[1])
+    let mut replaced = [1, 2]
+    replaced = [1, 2, 3]
+    print(replaced.length)
+
+    let mapped = [1, 2]
+    print(mapped.map(x -> x * 10)[1])
+
+    // The first use of an empty one fixes its element too.
+    print(sum(upTo(4)))
+    let mut words = []
+    if sides.length > 1 {
+        words.push("a")
+    }
+    words.append(["b", "c"])
+    print(words.length)
+
+    // Rows of several lengths are growable.
+    let rows = [[], [1, 2], [3]]
+    print("\{rows.length} \{sum(rows[1])} \{rows[0].length}")
+    return 0
+}

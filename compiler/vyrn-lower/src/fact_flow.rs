@@ -641,14 +641,18 @@ impl<'a> Facts<'a> {
         };
         let mut failed = None;
         let claim = crate::factcert::claim(steps, orders, &self.laws, decls);
-        let found = answers::ask(&claim, false, body.file.as_deref(), |_| {
-            match failed.insert(check()).is_empty() {
-                true => Found::Proved,
-                false => Found::Open(None),
-            }
-        });
+        let found =
+            answers::ask(
+                &claim,
+                answers::Share::Whole,
+                body.file.as_deref(),
+                |_| match failed.insert(check()).is_empty() {
+                    true => Found::Proved(Vec::new()),
+                    false => Found::Open,
+                },
+            );
         match (found, failed) {
-            (Found::Proved, _) => Vec::new(),
+            (Found::Proved(_), _) => Vec::new(),
             (_, Some(failed)) => failed,
             // A stored refusal does not say which step.
             (_, None) => check(),

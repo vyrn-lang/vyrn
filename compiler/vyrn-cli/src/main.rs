@@ -238,7 +238,7 @@ fn native_compile_flags(cmd: &mut Command, target: NativeTarget) {
 }
 
 /// The flags only the link step takes; clang warns about them on a compile.
-/// A module that sends requests adds [`TLS_SYSTEM_LIBS`], and one that serves the
+/// A module that speaks TLS adds [`TLS_SYSTEM_LIBS`], and one that serves the
 /// sockets of Windows. A flag two lists name is passed once, at its first place:
 /// ld64 warns on a repeated library.
 ///
@@ -248,7 +248,7 @@ fn native_compile_flags(cmd: &mut Command, target: NativeTarget) {
 /// - `/STACK`: the run stack; see `trap::RUN_STACK_BYTES`.
 /// - `-lbcrypt`: `random_get` is `BCryptGenRandom`, as in
 ///   `vyrn-genwasm/src/wasi.rs`.
-fn native_link_flags(cmd: &mut Command, uses: nativec::Uses) {
+fn native_link_flags(cmd: &mut Command, uses: &nativec::Uses) {
     let own = if cfg!(windows) {
         vec![
             format!("-Wl,/STACK:{}", vyrn_frontend::trap::RUN_STACK_BYTES),
@@ -259,9 +259,9 @@ fn native_link_flags(cmd: &mut Command, uses: nativec::Uses) {
     };
     let tls = TLS_SYSTEM_LIBS
         .iter()
-        .filter(|_| uses.sends)
+        .filter(|_| uses.op("fetch") || uses.op("tls"))
         .map(|f| f.to_string());
-    let sockets = (uses.serves && cfg!(windows)).then(|| "-lws2_32".to_string());
+    let sockets = (!uses.ops.is_empty() && cfg!(windows)).then(|| "-lws2_32".to_string());
     let loads = (uses.kernels && cfg!(target_os = "linux")).then(|| "-ldl".to_string());
     let mut flags: Vec<String> = Vec::new();
     for f in own.into_iter().chain(tls).chain(sockets).chain(loads) {
@@ -723,7 +723,7 @@ fn check_cmd(call: &Call) -> Outcome {
     let (p, path) = call.root()?;
     let source = read_source(&path)?;
     let (program, world) = p.checked(&path, &source)?;
-    failed(vyrn_codegen::check_instantiations(&world))?;
+    failed(vyrn_codegen::check_instantiations(&program, &world))?;
     if vyrn_codegen::spirv::calls(&program) {
         vyrn_frontend::movecheck::hosted(Host::Emit, || {
             let (program, world) = p.checked(&path, &source)?;
@@ -1835,6 +1835,7 @@ fn why_proofs(flags: GlobalFlags, file: &str, uses: Option<&str>) -> Outcome {
     let (mut removed, mut inferred) = (0, 0);
     let mut head = None;
     for (id, body) in insight::root_frames(&program, &world) {
+        let id = insight::declared(&program, id);
         let proofs = body.id.map(|f| world.proofs(f)).unwrap_or_default();
         if proofs.is_empty() {
             continue;
@@ -2145,7 +2146,7 @@ fn why_audience(flags: GlobalFlags, file: &str) -> Outcome {
         let is = |spec: &str| {
             real_path(&format!("{root}/{}.vyrn", &spec["std/".len()..])).as_deref() == Some(&*path)
         };
-        let (_, readers) = FENCES.iter().find(|(spec, _)| is(spec))?;
+        let (_, readers, _) = FENCES.iter().find(|(spec, ..)| is(spec))?;
         let who = fence_audience(readers);
         Some(format!("{who}, declared by the compiler"))
     });
@@ -4558,19 +4559,22 @@ fn serve_loop(
     let pool = match served {
         Served::One(res) => {
             up(None);
-            serve_instance(res, live, hosted, gen, |gen| {
+            let stopped = serve_instance(res, live, hosted, gen, |gen| {
                 match live.and_then(|d| d.live.newer(gen)) {
                     Some(Served::One(next)) => Some(next),
                     _ => None,
                 }
             });
-            return Err(ExitCode::FAILURE);
+            return stopped
+                .then_some(ExitCode::SUCCESS)
+                .ok_or(ExitCode::FAILURE);
         }
         Served::Pool(pool) => pool,
     };
     // `build` made a pool, so `--workers` was given.
     let n = workers.map_or(1, usize::from);
-    std::thread::scope(|s| {
+    let stopped = std::thread::scope(|s| {
+        let mut all = Vec::new();
         for i in 0..n {
             let (pool, hosted) = (&pool, &hosted);
             let start = move |(m, run): &(_, _)| match wasmrun::start_on(m, run, None) {
@@ -4584,10 +4588,10 @@ fn serve_loop(
                     None
                 }
             };
-            std::thread::Builder::new()
+            let worker = std::thread::Builder::new()
                 .stack_size(vyrn_frontend::trap::RUN_STACK_BYTES)
                 .spawn_scoped(s, move || {
-                    let Some(res) = start(pool) else { return };
+                    let Some(res) = start(pool) else { return false };
                     serve_instance(res, live, hosted, gen, |gen| {
                         match live.and_then(|d| d.live.newer(gen)) {
                             Some(Served::Pool(next)) => start(&*next),
@@ -4596,14 +4600,20 @@ fn serve_loop(
                     })
                 })
                 .expect("failed to spawn a worker thread");
+            all.push(worker);
         }
         up(Some(n));
+        // Every one is waited for: each answers the requests it has.
+        all.into_iter()
+            .fold(true, |ok, w| w.join().unwrap_or(false) && ok)
     });
-    Err(ExitCode::FAILURE)
+    stopped
+        .then_some(ExitCode::SUCCESS)
+        .ok_or(ExitCode::FAILURE)
 }
 
 /// Runs [`SERVE_DOOR`] on `res`, which `hosted` answers for, until the server
-/// ends: only where it cannot listen.
+/// ends. Returns whether it was asked to stop: else it could not listen.
 ///
 /// Under `vyrn dev`, `newer` hands the instance of a newer build, which replaces
 /// `res` before its next completion; each request `res` has not answered gets a
@@ -4614,7 +4624,7 @@ fn serve_instance(
     hosted: impl Fn(u64) -> sockets::Hosted,
     mut gen: u64,
     mut newer: impl FnMut(&mut u64) -> Option<wasmrun::Resident>,
-) {
+) -> bool {
     loop {
         res.host(hosted(gen));
         if let Some(d) = dev {
@@ -4622,7 +4632,10 @@ fn serve_instance(
         }
         let door = match res.begin("vyrnServe", &[]) {
             Ok(id) => id,
-            Err(e) => return eprintln!("error: {e}"),
+            Err(e) => {
+                eprintln!("error: {e}");
+                return false;
+            }
         };
         let next = loop {
             if let Some(next) = newer(&mut gen) {
@@ -4632,6 +4645,7 @@ fn serve_instance(
                 eprintln!("error: {e}");
             }
             for (id, end) in res.ended() {
+                let stopped = matches!(end, Ok(Some(wasmtime::Val::I64(0))));
                 if let Err(e) = end {
                     // The module said why, unless the engine ended it.
                     if let Some(said) = wasmrun::engine_trap(&e) {
@@ -4639,7 +4653,7 @@ fn serve_instance(
                     }
                 }
                 if id == door {
-                    return;
+                    return stopped;
                 }
             }
         };
@@ -5268,6 +5282,9 @@ fn place_profile(
     table: &[CostFn],
     spelled: &dyn Fn(&str) -> Option<String>,
 ) {
+    // A default counts in the function it belongs to. A lambda is no part of its own.
+    let full = |f: &str| vyrn_frontend::ast::full_name(f).map(str::to_string);
+    measured.fold(&|f| full(f).filter(|_| !f.starts_with('@')));
     let path = measured.root.clone();
     // A command may run a root with more after it, which is in no file.
     let end = std::fs::read_to_string(&path).map_or(usize::MAX, |s| s.lines().count());
@@ -5312,7 +5329,8 @@ fn place_profile(
         }
     }
     for f in &mut measured.funcs {
-        f.name = spelled(&f.name).unwrap_or(std::mem::take(&mut f.name));
+        let shown = spelled(&f.name).or_else(|| full(&f.name));
+        f.name = shown.unwrap_or(std::mem::take(&mut f.name));
     }
 }
 
@@ -5551,6 +5569,15 @@ fn build_to(p: &Project, path: &str, out: Option<&str>, wasm: bool, native: bool
     // same bytes.
     if wasm {
         let bytes = failed(vyrn_codegen::direct::compile(&program, world))?;
+        let c = failed(vyrn_cli::clib::rows(&bytes))?;
+        if let Some(r) = (c.iter()).find(|r| r.library != vyrn_frontend::foreign::HOST) {
+            return failed(Err(format!(
+                "`{}` calls the C library `{}`, and a wasm module has none: build it without \
+                 `--target`, or run it with `vyrn run`",
+                vyrn_frontend::foreign::spoken(&r.import),
+                r.library
+            )));
+        }
         place_wasm(p, path, bytes, Path::new(&out_path)).map_err(|()| ExitCode::FAILURE)?;
     } else {
         let target = native_target.unwrap_or(DEFAULT_NATIVE_TARGET);
@@ -5702,29 +5729,38 @@ fn build_wasm2c(
             .map_err(|e| eprintln!("error: cannot read {}: {e}", wasm_path.display()))?;
     }
     let native = nativec::Native::open(&clang, &w2c, &simde, native_target)?;
-    let nativec::Objects { paths, uses } = native.program(&bytes)?;
+    let said = |e: String| eprintln!("error: {e}");
+    let foreign = vyrn_cli::clib::rows(&bytes).map_err(said)?;
+    let c = vyrn_cli::clib::build(&foreign, path).map_err(said)?;
+    let nativec::Objects { paths, uses } = native.program(&bytes, &foreign)?;
     let stage = vyrn_frontend::manifest::stage_beside(&out);
     // The link order fixes where the program's functions land.
     let mut cmd = native.cc();
     cmd.args(&paths)
         .arg(native.runtime("wasm-rt-impl")?)
         .arg(native.runtime("wasm-rt-mem-impl")?);
-    // Only a module that sends requests links the client, and only one that serves the
-    // server's sockets.
-    if uses.sends || uses.serves {
+    // Only a module that starts a host operation links its source.
+    if !uses.ops.is_empty() {
         cmd.arg(native.host_part("ops", vyrn_codegen::toolchain::WASI_OPS_C)?);
     }
-    if uses.sends {
-        cmd.args(native.net(trusted_test_root()?.as_deref())?);
+    for x in &uses.ops {
+        match x.as_str() {
+            // Linked once for the two.
+            "fetch" | "tls" => continue,
+            "socket" => cmd.arg(native.host_part(x, vyrn_codegen::toolchain::WASI_SOCKET_C)?),
+            "process" => cmd.arg(native.host_part(x, vyrn_codegen::toolchain::WASI_PROCESS_C)?),
+            _ => unreachable!("the host operation `{x}` has no native source"),
+        };
     }
-    if uses.serves {
-        cmd.arg(native.host_part("sockets", vyrn_codegen::toolchain::WASI_SERVE_C)?);
+    if uses.op("fetch") || uses.op("tls") {
+        cmd.args(native.tls(trusted_test_root()?.as_deref(), uses.op("fetch"))?);
     }
     if uses.kernels {
         cmd.arg(native.host_part("gpu", vyrn_codegen::toolchain::GPU_C)?);
     }
+    cmd.args(&c.objects).args(&c.link);
     cmd.arg("-o").arg(&stage);
-    native_link_flags(&mut cmd, uses);
+    native_link_flags(&mut cmd, &uses);
     let linked = match cmd.status() {
         Ok(s) if s.success() => Ok(()),
         Ok(s) => {

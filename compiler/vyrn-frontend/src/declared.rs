@@ -451,8 +451,8 @@ pub fn self_referring(ty: &Type, types: &dyn Decls) -> Option<String> {
     go(ty, types, &mut Vec::new())
 }
 
-/// Whether a value of `ty` transitively owns heap, so it
-/// moves rather than copies.
+/// Whether a value of `ty` transitively owns heap or a value whose type says
+/// how it is released, so it moves rather than copies and its end releases it.
 pub fn owns_heap(ty: &Type, types: &dyn Decls) -> bool {
     owns_heap_as(ty, types, false)
 }
@@ -471,8 +471,13 @@ fn owns_heap_as(ty: &Type, types: &dyn Decls, params_own: bool) -> bool {
             }
             // An undeclared name owns nothing. `Code` is such a name: a handle
             // into the generator's piece arena, with nothing guest-side to free.
-            if types.decl(n).is_none() {
+            let Some(d) = types.decl(n) else {
                 return false;
+            };
+            // What its `release` ends counts as heap: a file, a socket or a C
+            // handle in a number.
+            if d.released {
+                return true;
             }
             seen.push(n.to_string());
             let r = go(&crate::types::resolved(ty, types), types, seen, params_own);
@@ -774,6 +779,7 @@ mod tests {
                 type_bounds: Default::default(),
                 written: None,
                 sum: None,
+                released: false,
                 name: "Tree".to_string(),
                 base: Type::Enum(vec![
                     EnumVariant {

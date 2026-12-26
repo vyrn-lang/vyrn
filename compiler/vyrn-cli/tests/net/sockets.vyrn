@@ -1,0 +1,188 @@
+// Every kind of socket of std/net against this program's own other end.
+import { print } from "std/io"
+import { Connection, Datagrams, Input, Listener, NetError, Output, lookupHost } from "std/net"
+import { join, sleep } from "std/task"
+
+/// Sends back what comes on each connection, one after another, `times` times.
+fn echo(l: consume Listener, times: Int64) -> Result<Bool, NetError> {
+    let mut n = 0
+    while n < times {
+        n = n + 1
+        let c = await l.accept()?
+        let mut open = true
+        while open {
+            let b = await c.read(65536)?
+            open = b.length > 0
+            await c.write(b)?
+        }
+    }
+    return Ok(true)
+}
+
+fn pattern(n: Int64) -> Array<UInt8> {
+    let mut b: Array<UInt8> = []
+    let mut i = 0
+    while i < n {
+        b.push(UInt8(i * 7 % 251))
+        i = i + 1
+    }
+    return b
+}
+
+fn same(a: Array<UInt8>, b: Array<UInt8>) -> Bool {
+    let mut i = 0
+    while i < a.length && i < b.length && a[i] == b[i] {
+        i = i + 1
+    }
+    return i == a.length && i == b.length
+}
+
+/// Writes `n` bytes, which no socket holds at once, and says that no more come.
+fn pour(o: consume Output, n: Int64) -> Result<Bool, NetError> {
+    return await o.write(pattern(n))
+}
+
+/// A read and a write that wait at the same time on one connection.
+fn both(port: Int64) -> Result<Bool, NetError> {
+    let n = 8000000
+    let c = await Connection.open("127.0.0.1", port)?
+    let d = c.directions()
+    let t = fork pour(consume d.output, n)
+    let back = await d.input.readExactly(n)?
+    let sent = await join(t)?
+    let end = await d.input.read(10)?
+    print("both ways: \{sent} \{same(back, pattern(n))} \{end.length}")
+    return Ok(true)
+}
+
+/// A read that gives up keeps the connection.
+fn patient(port: Int64) -> Result<Bool, NetError> {
+    let c = await Connection.open("localhost", port)?
+    match await c.readWithin(20, 10)? {
+        Some(_) => print("something came"),
+        None => print("nothing came"),
+    }
+    await c.write(bytes("still here"))?
+    print(String.fromBytesOr(await c.readExactly(10)?, "?"))
+    return Ok(true)
+}
+
+fn tcp() -> Result<Bool, NetError> {
+    let l = await Listener.open("127.0.0.1", 0)?
+    let port = l.port
+    match await Listener.open("127.0.0.1", port) {
+        Ok(_) => print("two listeners on one port"),
+        Err(e) => print("again: \{e}"),
+    }
+    let t = fork echo(l, 2)
+    await both(port)?
+    await patient(port)?
+    await join(t)?
+    match await Connection.open("127.0.0.1", port) {
+        Ok(_) => print("a closed listener answers"),
+        Err(e) => print("closed: \{e}"),
+    }
+    return Ok(true)
+}
+
+fn unix(path: String) -> Result<Bool, NetError> {
+    match await Connection.openPath(path) {
+        Ok(_) => print("no listener answers"),
+        Err(e) => print("before: \{e}"),
+    }
+    let l = await Listener.openPath(path)?
+    match await Listener.openPath(path) {
+        Ok(_) => print("two listeners at one path"),
+        Err(e) => print("again: \{e}"),
+    }
+    let t = fork echo(l, 1)
+    let c = await Connection.openPath(path)?
+    await c.write(bytes("by path"))?
+    print(String.fromBytesOr(await c.readExactly(7)?, "?"))
+    await c.finish()?
+    print("end \{(await c.read(10)?).length}")
+    await join(t)?
+    await sleep(20)
+    // The file went with the listener, or this one would find the path taken.
+    match await Listener.openPath(path) {
+        Ok(_) => print("the path is free"),
+        Err(e) => print("after: \{e}"),
+    }
+    return Ok(true)
+}
+
+fn udp() -> Result<Bool, NetError> {
+    let a = await Datagrams.open("127.0.0.1", 0)?
+    let b = await Datagrams.open("127.0.0.1", 0)?
+    match await a.receiveWithin(20)? {
+        Some(_) => print("a datagram nobody sent"),
+        None => print("no datagram"),
+    }
+    await b.send("127.0.0.1", a.port, bytes("ping"))?
+    await b.send("127.0.0.1", a.port, [])?
+    let got = await a.receive()?
+    print("\{String.fromBytesOr(got.data, "?")} from \{got.host} \{got.port == b.port}")
+    print("empty \{(await a.receive()?).data.length}")
+    await a.send(got.host, got.port, bytes("pong"))?
+    print(String.fromBytesOr((await b.receive()?).data, "?"))
+    return Ok(true)
+}
+
+/// Holds `n` connections that say nothing, each with a read that waits.
+fn many(n: Int64) -> Result<Bool, NetError> {
+    let l = await Listener.open("127.0.0.1", 0)?
+    let mut near: Array<Connection> = []
+    let mut far: Array<Connection> = []
+    while near.length < n {
+        near.push(await Connection.open("127.0.0.1", l.port)?)
+        far.push(await l.accept()?)
+        let last = far.length - 1
+        if far[last].peerHost != "127.0.0.1" || far[last].peerPort == 0 {
+            print("came from \{far[last].peerHost}")
+        }
+    }
+    let mut ends: Array<Task<Result<Int64, NetError>>> = []
+    for c in consume far {
+        ends.push(fork ended(c))
+    }
+    await sleep(10)
+    near.clear()
+    let mut quiet = 0
+    for t in consume ends {
+        quiet = quiet + await join(t)?
+    }
+    print("quiet: \{quiet}")
+    return Ok(true)
+}
+
+fn ended(c: consume Connection) -> Result<Int64, NetError> {
+    let b = await c.read(1)?
+    return Ok(1 - b.length)
+}
+
+fn names() -> Result<Bool, NetError> {
+    let own = await lookupHost("127.0.0.1")?
+    let here = await lookupHost("localhost")?
+    print("\{own[0]} \{here.length > 0}")
+    match await lookupHost("no.such.host.invalid") {
+        Ok(_) => print("a name that nobody has"),
+        Err(e) => print("\{e}"),
+    }
+    return Ok(true)
+}
+
+fn all() -> Result<Bool, NetError> {
+    await names()?
+    await tcp()?
+    await unix("vyrn-net.sock")?
+    await udp()?
+    return await many(200)
+}
+
+fn main() -> Int64 {
+    match await all() {
+        Ok(_) => print("done"),
+        Err(e) => print("failed: \{e}"),
+    }
+    return 0
+}

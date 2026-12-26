@@ -40,3 +40,11 @@ The fields of a type are private to its file unless you write `export` before th
 ## Compare records {#equality}
 
 `==` works on numbers, `Bool` and `String`. For a record, write `impl Eq for User {}` and the compiler compares field by field. [Protocols](/guide/protocols.html#derive) shows it.
+
+## A field worked out on demand {#lazy}
+
+A `lazy` field holds a function, and reading the field runs it. Use it for a part that is slow to make and that few readers want.
+
+[lazyfield](../../guide/lazyfield.vyrn)
+
+The answer is not kept, so two reads run the function twice. Read it into a `let` when you need it more than once.

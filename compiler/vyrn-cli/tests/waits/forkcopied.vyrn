@@ -1,0 +1,32 @@
+// A fork takes each argument that a row before it computes: a copied String, a copied Array
+// and a number. The function that forks does not wait.
+import { print } from "std/io"
+import { join, sleep } from "std/task"
+
+fn later(name: consume String, xs: consume Array<Int64>, n: Int64) {
+    await sleep(1)
+    print("\{name} \{xs.length} \{n}")
+}
+
+fn start(name: String, xs: Array<Int64>, n: Int64) -> Task<Unit> {
+    return fork later(name.copy(), xs.copy(), n * 2 + 1)
+}
+
+fn one(name: String) -> Task<Unit> {
+    return fork shown(name.copy())
+}
+
+fn shown(name: consume String) {
+    await sleep(2)
+    print("shown \{name}")
+}
+
+fn main() -> Int64 {
+    let name = "a" + "b"
+    let t = start(name, [1, 2, 3], 3)
+    let u = one(name)
+    print("main ends")
+    await join(t)
+    await join(u)
+    return 0
+}

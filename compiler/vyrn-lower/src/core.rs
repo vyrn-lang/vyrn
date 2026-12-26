@@ -605,7 +605,11 @@ pub fn builtin_row(name: &str, gen_host: bool) -> Option<&'static Spec> {
     let routed = vyrn_frontend::loader::routed_builtin(name, gen_host);
     builtin_rows()
         .iter()
-        .find(|(n, s)| *n == name && routed.is_none_or(|f| matches!(s, Spec::Routes(g) if *g == f)))
+        .find(|(n, s)| {
+            *n == name
+                && routed
+                    .is_none_or(|f| matches!(s, Spec::Routes(g) | Spec::Traps(Some(g)) if *g == f))
+        })
         .map(|(_, s)| s)
 }
 
@@ -1092,7 +1096,11 @@ fn judged(facts: &NodeTypes<'_>, own: &Ownership, sp: &Speech, islanded: bool) -
                 // callee with no parameters has no receiver slot.
                 let dot = usize::from(form.has_receiver() && !d.params.is_empty());
                 if d.params.len() != args.len() {
-                    let (want, got) = (d.params.len() - dot, args.len() - dot);
+                    let (most, got) = (d.params.len() - dot, args.len() - dot);
+                    let want = match d.defaults {
+                        0 => most.to_string(),
+                        n => format!("{} to {most}", most - n),
+                    };
                     return Some(rule!(CallArity, shown, want, got));
                 }
                 // A type argument to a callee that declares none would look
@@ -1297,7 +1305,8 @@ fn misfit(
 }
 
 /// The refusal of a call to `name` whose `fn` argument does not fit its
-/// parameter. `solved` is the instance as far as the checker solved it; for
+/// parameter. `impl_member` is the function the checker chose for a call
+/// through an impl, `xs.map(f)`. `solved` is the instance as far as the checker solved it; for
 /// a body as written it names its own type parameters. `bound` answers
 /// whether a name is a binding, which a function of that name does not
 /// shadow.
@@ -1305,7 +1314,7 @@ fn misfit(
 fn fn_slot(
     program: &Program,
     fns: &Fns,
-    name: &str,
+    (name, impl_member): (&str, Option<&str>),
     args: &[Expr],
     line: usize,
     solved: &[(String, Bound)],
@@ -1316,7 +1325,7 @@ fn fn_slot(
 ) -> Option<Said> {
     use vyrn_frontend::types::{resolve, substitute};
     let recorded = |e: &Expr| types.get(&e.id()).filter(|t| **t != Type::Err);
-    let (_, f) = fns.declared(program, name)?;
+    let (_, f) = (fns.declared(program, name)).or_else(|| fns.declared(program, impl_member?))?;
     let ([], [callee]) = sp.say([], [prelude::method_surface(name).trim_start_matches('@')]);
     let subst: HashMap<String, Bound> = solved.iter().cloned().collect();
     let mut slots = f.params.iter().zip(args).enumerate();
@@ -3519,6 +3528,7 @@ impl<'a> Builder<'a> {
                         borrow_root(&sv, owns),
                         &mut body,
                     )?;
+                    self.name_success(&arm.pattern, &binds, scrutinee);
                     self.alias(&arm.alias);
                     let ArmBody::Expr(ae) = &arm.body else {
                         return gap("a block arm under a returned match", *mline);
@@ -4112,6 +4122,15 @@ impl<'a> Builder<'a> {
         }
         let ty = self.ty_of(value)?.into_owned();
         let check = annotation.and_then(|t| self.checked(&ty, t, value));
+        // A `let mut left: Int64 = port` holds an `Int64`: a store into it
+        // owes `Port`'s rule nothing.
+        let base = |t: &&Type| {
+            let decls = self.proto.types();
+            let same = vyrn_frontend::types::resolved(&ty, decls)
+                == vyrn_frontend::types::resolved(t, decls);
+            mutable && check.is_none() && same
+        };
+        let ty = annotation.filter(base).cloned().unwrap_or(ty);
         let copied = check.is_none() && s.is_some_and(|s| self.copies(s, &ty));
         // Nothing may take module state: `let t = g`, `let t = consume g`
         // and `let t = consume g.f` bind a read of the place.
@@ -4942,12 +4961,18 @@ impl<'a> Builder<'a> {
         Ok(())
     }
 
+    /// Whether a call of `name` never returns: a stamped `panic`, or an intrinsic that
+    /// answers `Never`.
+    fn never_returns(&self, name: &str) -> bool {
+        name == vyrn_frontend::ast::PANIC_AT
+            || (self.program.intrinsics().iter()).any(|f| f.ret == Type::Never && f.name == name)
+    }
+
     /// Whether a statement's unbound value is this frame's to release right
     /// after the statement. The caller has checked that the type owns heap.
-    /// Excluded: a lending call, and a `panic`, which never returns.
+    /// Excluded: a lending call, and one that never returns.
     fn discards(&self, e: &Expr) -> bool {
-        !matches!(e, Expr::Call { name, .. } if vyrn_frontend::ast::is_panic(name))
-            && !self.lends(e)
+        !matches!(e, Expr::Call { name, .. } if self.never_returns(name)) && !self.lends(e)
     }
 
     /// Marks `n`, bound by a `let` of `name`, as a String accumulator where
@@ -6402,6 +6427,19 @@ impl<'a> Builder<'a> {
         Val::Name(res)
     }
 
+    /// Makes a refusal about the value `a ?? b` hands on quote it as `a`, the
+    /// scrutinee the reader wrote.
+    fn name_success(&mut self, p: &Pattern, binds: &[Name], scrutinee: &Expr) {
+        let (Pattern::Success(_), [n]) = (p, binds) else {
+            return;
+        };
+        // Only a borrow of heap is ever refused.
+        let info = &self.body.names[n.index()];
+        if info.borrow && self.owns(&info.ty) {
+            self.body.names[n.index()].path = self.reader_path(scrutinee);
+        }
+    }
+
     /// Binds a pattern's names: owned binders when the match consumed its
     /// scrutinee, borrowed places otherwise. `from` is the scrutinee's name
     /// where the construct did not consume it: a binder over a borrow carries
@@ -7031,9 +7069,14 @@ impl<'a> Builder<'a> {
         if let Some(n) = self.lookup(callee) {
             return is_fn(&self.body.names[n.index()].ty);
         }
-        self.declared(callee).is_none()
-            && (self.program.globals.iter())
-                .any(|g| g.name == callee && g.ty.as_ref().is_some_and(is_fn))
+        self.declared(callee).is_none() && self.state_fn(callee).is_some()
+    }
+
+    /// The type of the module state `name` where it holds a function value.
+    fn state_fn(&self, name: &str) -> Option<Type> {
+        let ty = global_ty(self.program, self.own, name)?;
+        let of = vyrn_frontend::types::resolved(&ty, self.proto.types());
+        matches!(&*of, Type::Fn(..)).then(|| ty.clone())
     }
 
     /// The type a forced `lazy` field read yields, where it owns heap.
@@ -7960,7 +8003,7 @@ impl<'a> Builder<'a> {
         if self.in_module_state(e) {
             return self.read_val(e, out);
         }
-        self.take_place_at(e, out, Some((line, kw)))
+        self.take_place(e, out, (line, kw))
     }
 
     /// Whether `e` is module state or a place inside it. Nothing may take module
@@ -7975,8 +8018,8 @@ impl<'a> Builder<'a> {
 
     /// Refuses a prefix `consume` of a borrow (a `read` or `modify` parameter,
     /// a capture), which would hand somebody else's buffer away. Stated at
-    /// the keyword: the write-back of `s.dense.push(i)` reaches
-    /// [`Builder::take_place`] with no `consume` and changes no owner. The
+    /// the keyword: the write-back of `s.dense.push(i)` has none and changes
+    /// no owner. The
     /// refusal names the root, as `movecheck::check_take` does; a heapless
     /// root is no borrow. Where the keyword sits at column `kw`, the edits
     /// copy the place instead ([`Builder::uncopy`]).
@@ -8028,54 +8071,61 @@ impl<'a> Builder<'a> {
         .then(|| (self.body.names[m].source.clone(), self.spelled(e)))
     }
 
-    /// A move out of a sub-place: `consume x.f`, or the receiver a rebuilding
-    /// builtin hands back (`s.dense.push(i)` is `s.dense = @push(s.dense, i)`).
-    /// The value leaves into an owned name and the base keeps a hole.
-    fn take_place(&mut self, e: &'a Expr, out: &mut Vec<St>) -> Result<Val, Gap> {
-        self.take_place_at(e, out, None)
+    /// Pins the indices of `place`, which the statements before `at` read: a
+    /// name that a later one changes is read into a temporary there.
+    fn pin(&mut self, place: &mut Place, at: usize, line: usize, out: &mut Vec<St>) {
+        let (Place::Field(b, _) | Place::Elem(b, _) | Place::Key(b, _)) = &mut *place else {
+            return;
+        };
+        self.pin(b, at, line, out);
+        let Place::Elem(_, i) = place else { return };
+        if let Val::Name(n) = *i {
+            if crate::kernel::modifies(&out[at..], Root::N(n), &self.body.names) {
+                let t = self.temp(self.body.names[n.index()].ty.clone(), line);
+                out.insert(at, St::Let(t, Rhs::Val(Val::Name(n))));
+                *i = Val::Name(t);
+            }
+        }
     }
 
-    /// [`Builder::take_place`], given the line and column of the `consume`
-    /// keyword where there is one: a `consume x.f` leaves a hole the base's
-    /// release walks around; the write-back form's store fills it. This is
-    /// where a binding's holes are stated.
-    fn take_place_at(
+    /// `consume x.f`, a move out of a sub-place, with the line and column of
+    /// the keyword. The value leaves into an owned name, and the base keeps a
+    /// hole its release walks around. This is where a binding's holes are
+    /// stated.
+    fn take_place(
         &mut self,
         e: &'a Expr,
         out: &mut Vec<St>,
-        keyword: Option<(usize, usize)>,
+        kw: (usize, usize),
     ) -> Result<Val, Gap> {
         let ty = self.ty_of(e)?.into_owned();
         let place = self.place(e, out)?;
         self.frame.pending_receiver = None;
-        if let Some(kw) = keyword {
-            if let Some((n, path)) = crate::kernel::root_of(&place) {
-                let fixes = self.uncopy(e, kw);
-                let key = (self.frame.stmt, n, path.clone());
-                self.body.consumes.entry(key).or_insert(fixes);
-                // A release's receiver is taken apart by its own release, which
-                // releases no `self` afterwards, so it needs no hole.
-                let bty = &self.body.names[n.index()].ty;
-                let module = self.body.file.as_deref();
-                let walk = match self.body.released == Some(n) {
-                    true => Err(None),
-                    false => vyrn_frontend::declared::hole_walk(self.proto, bty, &path, module),
-                };
-                match walk {
-                    Err(Some(t)) => {
-                        let p =
-                            vyrn_frontend::ast::place_path(e).map_or_else(String::new, |(_, p)| p);
-                        return self.taken_apart(&format!("consume {p}"), &t, kw);
-                    }
-                    Ok(()) if path.len() > 1 => {
-                        let hs = &mut self.body.names[n.index()].holes;
-                        if !hs.contains(&path) {
-                            hs.push(path);
-                            hs.sort();
-                        }
-                    }
-                    _ => {}
+        if let Some((n, path)) = crate::kernel::root_of(&place) {
+            let fixes = self.uncopy(e, kw);
+            let key = (self.frame.stmt, n, path.clone());
+            self.body.consumes.entry(key).or_insert(fixes);
+            // A release's receiver is taken apart by its own release, which
+            // releases no `self` afterwards, so it needs no hole.
+            let bty = &self.body.names[n.index()].ty;
+            let module = self.body.file.as_deref();
+            let walk = match self.body.released == Some(n) {
+                true => Err(None),
+                false => vyrn_frontend::declared::hole_walk(self.proto, bty, &path, module),
+            };
+            match walk {
+                Err(Some(t)) => {
+                    let p = vyrn_frontend::ast::place_path(e).map_or_else(String::new, |(_, p)| p);
+                    return self.taken_apart(&format!("consume {p}"), &t, kw);
                 }
+                Ok(()) if path.len() > 1 => {
+                    let hs = &mut self.body.names[n.index()].holes;
+                    if !hs.contains(&path) {
+                        hs.push(path);
+                        hs.sort();
+                    }
+                }
+                _ => {}
             }
         }
         let t = self.temp(ty, e.line());
@@ -8571,7 +8621,7 @@ impl<'a> Builder<'a> {
                 line,
                 type_args: _,
                 id: _,
-            } if builtin_row(name, false) == Some(&Spec::Traps) => {
+            } if self.never_returns(name) => {
                 let mut r = self.call(name, args, *line, self.produced(e), None, out)?;
                 // The loader stamps the file alone, so a body's recheck key
                 // holds no absolute line; the site's line is the call's.
@@ -8602,6 +8652,16 @@ impl<'a> Builder<'a> {
                 type_args,
                 id: _,
             } => {
+                // A refused call types no call over it: its own rows hold the
+                // refusal, and no finished program holds this value. A refused
+                // name ends its statement instead ([`Builder::stmt_list`]).
+                let refused = |e: &Expr| {
+                    matches!(e, Expr::Call { .. }) && self.types.get(&e.id()) == Some(&Type::Err)
+                };
+                if let Some(recv) = args.first().filter(|r| refused(e) && refused(r)) {
+                    self.val(recv, out)?;
+                    return Ok(Rhs::Val(Val::Lit(Lit::Opaque(Opaque::Unbound))));
+                }
                 if self.reads_an_element(name, args, e) {
                     return Ok(Rhs::Read(self.place(e, out)?));
                 }
@@ -8661,10 +8721,11 @@ impl<'a> Builder<'a> {
                     self.lookup(v).is_some() || self.program.globals.iter().any(|g| g.name == v)
                 };
                 let decls = self.proto.types();
+                let member = self.own.record.node_substs.get(&id);
                 let at = fn_slot(
                     self.program,
                     self.fns,
-                    name,
+                    (name, member.map(|(f, _)| f.as_str())),
                     args,
                     *line,
                     solved,
@@ -8725,7 +8786,7 @@ impl<'a> Builder<'a> {
                     }
                     let subst: HashMap<String, Bound> = solved.iter().cloned().collect();
                     for t in targets.iter_mut() {
-                        if let Target::Lambda(_, _, slot) = t {
+                        if let Target::Lambda(_, _, slot, _) = t {
                             *slot = vyrn_frontend::types::substitute(slot, &subst);
                         }
                     }
@@ -8906,6 +8967,7 @@ impl<'a> Builder<'a> {
                         borrow_root(&sv, owns),
                         &mut body,
                     )?;
+                    self.name_success(&arm.pattern, &binds, scrutinee);
                     self.alias(&arm.alias);
                     match &arm.body {
                         ArmBody::Expr(ae) => {
@@ -9695,16 +9757,9 @@ impl<'a> Builder<'a> {
             // in a generator host (`Host::gen`). The host reads what it is
             // handed, so the guest keeps every argument it owns.
             vec![Capability::Read; args.len()]
-        } else if let Some(g) = self.program.globals.iter().find(|g| {
-            g.name == name
-                && matches!(
-                    &*vyrn_frontend::types::resolved(&g.ty.clone().unwrap_or(Type::Unit), decls),
-                    Type::Fn(..)
-                )
-        }) {
+        } else if let Some(ty) = self.state_fn(name) {
             // Module state of function type: borrowed out of the
             // global and called through, as a forced `lazy` field is.
-            let ty = g.ty.clone().unwrap_or(Type::Unit);
             let n = self.name(name, ty, false, line);
             out.push(St::Let(n, Rhs::Read(Place::Global(name.to_string()))));
             kind = Callee::Value(n);
@@ -9736,6 +9791,9 @@ impl<'a> Builder<'a> {
         }
         let mut vs = Vec::new();
         let mut temps_to_drop = Vec::new();
+        // The place the write-back form's receiver leaves, with the end of the
+        // statements that state it.
+        let mut left = None;
         // [`Rhs::Call`]'s `write_back`.
         let write_back = rebuilds
             && caps.first() == Some(&Capability::Consume)
@@ -9874,14 +9932,18 @@ impl<'a> Builder<'a> {
                 Val::Name(t)
             } else if *cap == Capability::Consume {
                 // The write-back form on module state (`books.push(b)`), a
-                // field or an element: the receiver leaves the place and the
-                // store after the call fills it.
+                // field or an element: the receiver leaves the place after
+                // the other arguments, which may read it, and the store after
+                // the call fills it.
                 if k == 0
                     && rebuilds
                     && (global || !matches!(a, Expr::Var { .. } | Expr::Consume { .. }))
                     && is_place_read(a)
                 {
-                    self.take_place(a, out)?
+                    let place = self.place(a, out)?;
+                    self.frame.pending_receiver = None;
+                    left = Some((place, out.len()));
+                    continue;
                 } else {
                     let v = self.val(a, out)?;
                     let union = union_ty(self, &v, k);
@@ -9922,6 +9984,15 @@ impl<'a> Builder<'a> {
                 true => forwarded.push((Arg::Val(v), *cap)),
                 false => vs.push((Arg::Val(v), *cap)),
             }
+        }
+        if let (Some((mut place, at)), Some(a)) = (left, args.first()) {
+            if at < out.len() {
+                self.pin(&mut place, at, a.line(), out);
+            }
+            let t = self.temp(self.ty_of(a)?.into_owned(), a.line());
+            out.push(St::Let(t, Rhs::Take(place)));
+            self.hold(t);
+            vs.insert(0, (Arg::Val(Val::Name(t)), Capability::Consume));
         }
         // The caller's line, which the call does not write
         // ([`vyrn_frontend::ast::Function::caller_line`]).
@@ -10120,7 +10191,7 @@ impl<'a> Builder<'a> {
                         })
                         .collect();
                     let key = lambda_spelling(&self.body.name, *line, *col);
-                    Target::Lambda(key, caps, p.ty.clone())
+                    Target::Lambda(key, caps, p.ty.clone(), Vec::new())
                 }
                 Expr::Var { name: v, .. } => match self.lookup(v) {
                     // A lambda frame's capture is a parameter no call binds.
@@ -10396,7 +10467,8 @@ pub fn lambda_at(name: &str) -> Option<(usize, usize)> {
 /// [`Callee::Bound`] to its target, and a call that passes it on names that
 /// target. A lambda target's captures take the parameter's place; a call
 /// through it passes them first, and a call passing it on takes them after
-/// its own arguments (`direct::ho_args`). A bound parameter read as a value is
+/// its own arguments ([`in_order`]). A lambda that captures it is specialized
+/// over its target in the same way. A bound parameter read as a value is
 /// made once, before its first read: its target's closure variant. `None`
 /// where a pass-through names no target.
 pub fn specialize(body: &Body, bound: &[(Name, Target)]) -> Option<Body> {
@@ -10415,7 +10487,7 @@ pub fn specialize(body: &Body, bound: &[(Name, Target)]) -> Option<Body> {
         .collect();
     let mut caps: Vec<(Name, Vec<Name>)> = Vec::new();
     for (n, t) in bound {
-        let Target::Lambda(_, cs, _) = t else {
+        let Target::Lambda(_, cs, ..) = t else {
             continue;
         };
         let names = (cs.iter())
@@ -10471,6 +10543,59 @@ pub fn specialize(body: &Body, bound: &[(Name, Target)]) -> Option<Body> {
         })
         .collect();
     Some(out)
+}
+
+/// A higher-order call row's arguments in its instance's order. The row omits each
+/// `fn` argument and [`specialize`] appends the forwarded captures after its own;
+/// the instance takes them where the `fn` parameter stood in `types`, the callee's
+/// parameters. `None` where the counts disagree.
+pub fn in_order<'t>(
+    types: impl Iterator<Item = &'t Type>,
+    targets: &[Target],
+    args: &[(Arg, Capability)],
+) -> Option<Vec<(Arg, Capability)>> {
+    let own = args.len().checked_sub(targets.iter().map(forwards).sum())?;
+    let (own, forwarded) = args.split_at(own);
+    let (mut own, mut forwarded, mut ts) = (own.iter(), forwarded.iter(), targets.iter());
+    let mut out = Vec::new();
+    for ty in types {
+        if matches!(ty, Type::Fn(..)) {
+            out.extend(forwarded.by_ref().take(forwards(ts.next()?)).cloned());
+        } else {
+            out.push(own.next()?.clone());
+        }
+    }
+    (own.next().is_none() && forwarded.next().is_none()).then_some(out)
+}
+
+/// The most lambdas one [`Target`] holds, itself included. Two functions that each
+/// capture both of the last level's would double the target at every level.
+const HELD: usize = 16;
+
+/// Whether the frame of the lambda `key`, specialized over `fns` so far, may be
+/// specialized over `to` too. A lambda that `to` already holds may not: a function
+/// that calls itself with a lambda over its own parameter would have an instance
+/// per turn, without end. A captured function that is not held stays a value.
+fn held_in(key: &str, to: &Target, fns: &[(String, Target)]) -> bool {
+    /// Counts the lambdas `t` holds into `n`, and answers whether `key` is none.
+    fn free(key: &str, t: &Target, n: &mut usize) -> bool {
+        let Target::Lambda(k, _, _, fns) = t else {
+            return true;
+        };
+        *n += 1;
+        k != key && fns.iter().all(|(_, t)| free(key, t, n))
+    }
+    let mut n = 1;
+    (fns.iter().map(|(_, t)| t).chain([to])).all(|t| free(key, t, &mut n)) && n <= HELD
+}
+
+/// How many arguments a call row lists for a `fn` argument bound to `t`.
+fn forwards(t: &Target) -> usize {
+    match t {
+        Target::Lambda(_, captures, ..) => captures.len(),
+        Target::Value(_) => 1,
+        Target::Fn(_) | Target::Param(..) => 0,
+    }
 }
 
 /// Puts `made`, the row that binds `n`, before the first of the `all` rows
@@ -10601,44 +10726,87 @@ fn bind_targets(ss: &mut [St], bound: &[(Name, Target)], caps: &[(Name, Vec<Name
 fn bind_call(
     callee: &mut String,
     kind: &mut Callee,
-    targets: &mut [Target],
+    targets: &mut Vec<Target>,
     args: &mut Vec<(Arg, Capability)>,
     bound: &[(Name, Target)],
     caps: &[(Name, Vec<Name>)],
 ) {
+    let read = |n: Name| (Arg::Val(Val::Name(n)), Capability::Read);
+    let held = |p: Name| {
+        let names = caps.iter().find(|(n, _)| *n == p).map(|(_, ns)| ns);
+        names.into_iter().flatten().copied()
+    };
+    let target = |p: Name| bound.iter().find(|(n, _)| *n == p).map(|(_, t)| t);
+    let known = |arg: &(Arg, Capability)| match &arg.0 {
+        Arg::Val(Val::Name(p)) => target(*p)
+            .filter(|t| matches!(t, Target::Fn(_) | Target::Lambda(..)))
+            .map(|t| (*p, t)),
+        _ => None,
+    };
+    let own = (args.len()).saturating_sub(targets.iter().map(forwards).sum());
+    let mut forwarded = args.split_off(own).into_iter();
+    for t in targets.iter_mut() {
+        match t {
+            Target::Fn(_) => {}
+            Target::Value(_) => {
+                let Some(arg) = forwarded.next() else {
+                    continue;
+                };
+                // A lambda passes on the function it captures as a value.
+                match known(&arg) {
+                    Some((p, to)) if arg.1 == Capability::Read => {
+                        *t = to.clone();
+                        args.extend(held(p).map(read));
+                    }
+                    _ => args.push(arg),
+                }
+            }
+            Target::Param(p, _) => {
+                let p = *p;
+                let Some(to) = target(p) else { continue };
+                *t = to.clone();
+                // A stored value forwards itself, the parameter that
+                // stays under its name.
+                if matches!(to, Target::Value(_)) {
+                    args.push(read(p));
+                }
+                args.extend(held(p).map(read));
+            }
+            Target::Lambda(key, cs, _, fns) => {
+                for (source, ty) in std::mem::take(cs) {
+                    let Some(arg) = forwarded.next() else { break };
+                    match known(&arg) {
+                        Some((p, to)) if held_in(key, to, fns) => {
+                            if let Target::Lambda(_, inner, ..) = to {
+                                cs.extend(inner.iter().cloned());
+                            }
+                            args.extend(held(p).map(read));
+                            fns.push((source, to.clone()));
+                        }
+                        _ => {
+                            cs.push((source, ty));
+                            args.push(arg);
+                        }
+                    }
+                }
+            }
+        }
+    }
     if let Some(v) = kind.value() {
-        match bound.iter().find(|(n, _)| *n == v) {
-            Some((_, Target::Fn(f))) => {
+        match target(v) {
+            Some(Target::Fn(f)) => {
                 *kind = Callee::Bound;
                 *callee = f.clone();
             }
-            Some((_, Target::Lambda(key, ..))) => {
+            Some(to @ Target::Lambda(key, ..)) => {
                 *kind = Callee::Bound;
                 *callee = key.clone();
-                let names = caps.iter().find(|(n, _)| *n == v).map(|(_, ns)| ns);
-                let lead = names.into_iter().flatten();
-                let lead = lead.map(|c| (Arg::Val(Val::Name(*c)), Capability::Read));
-                args.splice(0..0, lead.collect::<Vec<_>>());
+                *targets = vec![to.clone()];
+                args.splice(0..0, held(v).map(read));
             }
-            Some((_, Target::Value(source))) => *callee = source.clone(),
+            Some(Target::Value(source)) => *callee = source.clone(),
             _ => {}
         }
-    }
-    for t in targets.iter_mut() {
-        let Target::Param(p, _) = t else { continue };
-        let p = *p;
-        let Some((_, to)) = bound.iter().find(|(n, _)| *n == p) else {
-            continue;
-        };
-        *t = to.clone();
-        // A stored value forwards itself, the parameter that
-        // stays under its name.
-        if matches!(to, Target::Value(_)) {
-            args.push((Arg::Val(Val::Name(p)), Capability::Read));
-        }
-        let forwarded = caps.iter().find(|(n, _)| *n == p).map(|(_, ns)| ns);
-        let forwarded = forwarded.into_iter().flatten();
-        args.extend(forwarded.map(|c| (Arg::Val(Val::Name(*c)), Capability::Read)));
     }
 }
 

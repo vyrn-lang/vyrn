@@ -1,0 +1,11 @@
+<template>
+<Menu id="file-menu" label="File">
+    <MenuItem href="/vyx.html">All components</MenuItem>
+    <Submenu id="forms-menu" label="Forms">
+        <MenuItem href="/vyx/input.html">Input</MenuItem>
+        <MenuItem href="/vyx/select.html">Select</MenuItem>
+        <MenuItem href="/vyx/date-picker.html">Date picker</MenuItem>
+    </Submenu>
+    <MenuItem href="/web/views.html">The view tree</MenuItem>
+</Menu>
+</template>

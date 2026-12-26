@@ -161,7 +161,7 @@ checker-rules.vyrn:285:27: `[:]` is a map literal, but Array<Int64> is not a map
 checker-rules.vyrn:289:13: cannot infer the type of `[:]`; annotate it, e.g. `let m: Map<String, Int64> = [:];`
 checker-rules.vyrn:293:33: the map is keyed by String, but this key is Int64
 checker-rules.vyrn:297:13: map values must share a type: expected Int64, found String
-checker-rules.vyrn:301:13: a lambda `x -> ..` needs a function type from context: pass it to a `fn`-typed parameter, or give the binding a function type (e.g. `let f: fn(Int64) -> Int64 = x -> x * 2`)
+checker-rules.vyrn:301:13: a lambda `x -> ..` needs a function type from context: pass it to a `fn`-typed parameter, or write its parameter types (e.g. `let f = (x: Int64) -> x * 2`)
 checker-rules.vyrn:320:13: cannot infer the element type of `[]`; annotate it, e.g. `let a: Array<Int64> = [];`
 checker-rules.vyrn:444:13: cannot infer the type of `None`; add an annotation (e.g. `let x: Option<Int64> = None;`)
 checker-rules.vyrn:574:13: call to unknown function `Label`

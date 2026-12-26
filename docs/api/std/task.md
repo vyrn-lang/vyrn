@@ -113,6 +113,54 @@ fn cancel<T>(t: consume Task<T>) -> Unit
 Ends `t` where it waits, releasing what it holds, or releases its result
 when it returned. Does not wait.
 
+## stopTask
+
+```vyrn
+fn stopTask(task: Int64) -> Unit
+```
+
+Cancels task `task`, whose number `runningTask` answered there, where it
+waits. One that ended is left as it is. Does not wait.
+
+## Bell
+
+```vyrn
+type Bell = { id: Int64 }
+```
+
+A bell that tasks wait at until another task rings it. It is a plain value,
+so module state and a forked task may hold it; what the bell is about, the
+program keeps beside it:
+
+    while inbox.length == 0 {
+        await awaitBell(news)
+    }
+
+No other task runs between the test and the wait, so no ring is lost there.
+
+## newBell
+
+```vyrn
+fn newBell() -> Bell
+```
+
+## awaitBell
+
+```vyrn
+fn awaitBell(b: Bell) -> Unit
+```
+
+Waits until the next `ringBell` of `b`.
+
+## ringBell
+
+```vyrn
+fn ringBell(b: Bell) -> Unit
+```
+
+Wakes every task that waits at `b`, in the order they came. Does not wait:
+they run once the running task waits or ends.
+
 ## both
 
 ```vyrn

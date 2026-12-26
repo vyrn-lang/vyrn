@@ -1,0 +1,9 @@
+extern fn host(a: Int64 = 1) -> Int64
+
+protocol Draw {
+    fn draw(self, depth: Int64 = 0) -> Int64
+}
+
+fn main() -> Int64 {
+    return 0
+}
