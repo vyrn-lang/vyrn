@@ -702,6 +702,7 @@ fn open(
                     "hostFetch" => |w, request| w.start(Net::start, request),
                     "hostSocket" => |w, request| w.socket(&request),
                     "hostProcess" => |w, request| w.start(Net::process, request),
+                    "hostTls" => |w, request| w.start(Net::tls, request),
                     _ => unreachable!("this host has no operation `{name}`"),
                 };
                 linker.func_wrap(

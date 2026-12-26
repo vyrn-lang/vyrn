@@ -21,7 +21,8 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::poll::{poll, For, Waker, Watch};
-use crate::sockets::{Act, Sockets, Step, Wait};
+use crate::sockets::{Act, Sockets, Step, Undo, Wait};
+use crate::tls::{Clients, Sessions};
 
 /// The operations in flight and the channel their threads' replies come back on.
 pub struct Net {
@@ -35,14 +36,16 @@ pub struct Net {
     parked: Vec<Parked>,
     watched: Vec<Watch>,
     /// The replies not yet delivered, in arrival order.
-    held: VecDeque<(i64, Vec<u8>)>,
+    held: VecDeque<(i64, Vec<u8>, Undo)>,
     /// The replies delivered since the sockets were last looked at.
     since: u32,
     /// Whether a [`Bell`] rang since [`Net::rang`] was last asked.
     rung: bool,
     /// The sockets the module holds.
     pub sockets: Sockets,
-    tls: Arc<Tls>,
+    tls: Arc<Clients>,
+    /// The TLS sessions the module holds.
+    sessions: Sessions,
 }
 
 /// An operation that waits for its socket, or until a time.
@@ -75,39 +78,6 @@ impl Post {
     /// loop tries the operations that wait for one again.
     pub fn back(&self) {
         self.send(Post::BACK, Vec::new());
-    }
-}
-
-/// The TLS client every `https://` request of one run shares, built by the
-/// first that needs it.
-struct Tls {
-    /// DER certificates trusted beside `webpki-root-certs`: only a test harness
-    /// adds one ([`crate::wasmrun::Run::test_roots`]).
-    extra: Vec<Vec<u8>>,
-    config: std::sync::OnceLock<Result<Arc<rustls::ClientConfig>, String>>,
-}
-
-impl Tls {
-    fn config(&self) -> Result<Arc<rustls::ClientConfig>, Fail> {
-        let built = self.config.get_or_init(|| {
-            let mut roots = rustls::RootCertStore::empty();
-            roots.add_parsable_certificates(
-                webpki_root_certs::TLS_SERVER_ROOT_CERTS.iter().cloned(),
-            );
-            for der in &self.extra {
-                roots
-                    .add(rustls::pki_types::CertificateDer::from(der.clone()))
-                    .map_err(|e| e.to_string())?;
-            }
-            let provider = Arc::new(rustls::crypto::ring::default_provider());
-            let config = rustls::ClientConfig::builder_with_provider(provider)
-                .with_safe_default_protocol_versions()
-                .map_err(|e| e.to_string())?
-                .with_root_certificates(roots)
-                .with_no_client_auth();
-            Ok(Arc::new(config))
-        });
-        built.clone().map_err(|_| Fail::Untrusted)
     }
 }
 
@@ -191,10 +161,8 @@ impl Net {
             held: VecDeque::new(),
             since: 0,
             rung: false,
-            tls: Arc::new(Tls {
-                extra: test_roots,
-                config: std::sync::OnceLock::new(),
-            }),
+            tls: Arc::new(Clients::new(test_roots)),
+            sessions: Sessions::default(),
         }
     }
 
@@ -218,6 +186,12 @@ impl Net {
         }
     }
 
+    /// Answers the packed `request` on the module's TLS sessions as operation `id`.
+    pub fn tls(&mut self, id: i64, request: Vec<u8>) {
+        let (reply, session) = self.sessions.call(&self.tls, &request);
+        self.begin(id, Step::Done(reply, Undo::Tls(session)));
+    }
+
     /// Operation `id` began and came to `step`.
     fn begin(&mut self, id: i64, step: Step) {
         match step {
@@ -232,7 +206,7 @@ impl Net {
     /// What operation `id`, which has no thread, came to.
     fn step(&mut self, id: i64, step: Step) {
         match step {
-            Step::Done(reply) => self.held.push_back((id, reply)),
+            Step::Done(reply, undo) => self.held.push_back((id, reply, undo)),
             Step::Waits(Wait { on, until, act }) => {
                 if self.watched.is_empty() {
                     self.watched
@@ -297,8 +271,8 @@ impl Net {
         std::mem::take(&mut self.rung)
     }
 
-    /// Aborts operation `id`: its reply is never posted. One that waits for a
-    /// connection's bytes leaves the connection as it was.
+    /// Aborts operation `id`: its reply is never posted. What came for it already
+    /// goes to the next operation that asks for it.
     pub fn cancel(&mut self, id: i64) {
         match self.flying.remove(&id) {
             None => {}
@@ -310,11 +284,19 @@ impl Net {
             }
             Some(None) => {
                 if let Some(k) = self.parked.iter().rposition(|p| p.id == id) {
-                    self.unpark(k);
+                    let p = self.unpark(k);
+                    self.sockets.cancelled(&p.act);
                 }
             }
         }
-        self.held.retain(|h| h.0 != id);
+        let done = self.held.iter().position(|h| h.0 == id);
+        if let Some((_, reply, undo)) = done.and_then(|k| self.held.remove(k)) {
+            if let Undo::Tls(n) = undo {
+                self.sessions.undo(&reply, n);
+            } else if let Some(n) = self.sockets.undo(reply, undo) {
+                self.again(|p| p.act.of() == Some(n));
+            }
+        }
     }
 
     /// Takes in what came on the channel.
@@ -329,7 +311,7 @@ impl Net {
             Post::RING => self.rung = true,
             Post::BACK => self.again(|p| matches!(p.act, Act::Accept(_))),
             // A cancellation may have come after the thread looked.
-            _ if self.flying.contains_key(&id) => self.held.push_back((id, reply)),
+            _ if self.flying.contains_key(&id) => self.held.push_back((id, reply, Undo::Nothing)),
             _ => {}
         }
     }
@@ -396,7 +378,7 @@ impl Net {
             if let Some(got) = at.and_then(|at| self.held.remove(at)) {
                 self.flying.remove(&got.0);
                 self.since += 1;
-                return Some(got);
+                return Some((got.0, got.1));
             }
             if self.flying.is_empty() || last {
                 return None;
@@ -452,7 +434,7 @@ impl From<std::io::Error> for Fail {
 }
 
 /// Sends the packed `request` and returns the packed reply.
-fn send(request: &[u8], abort: &Abort, tls: &Tls) -> Vec<u8> {
+fn send(request: &[u8], abort: &Abort, tls: &Clients) -> Vec<u8> {
     match exchange(request, abort, tls) {
         Ok(reply) => reply,
         Err(f) => failed(f.outcome()),
@@ -523,18 +505,17 @@ impl<T: Read + Write + Send> Conn for T {}
 
 /// TLS over `tcp` to `host`, its handshake done: a certificate that does not
 /// verify is `Untrusted`, any other failure `Unreachable`.
-fn secure(tcp: std::net::TcpStream, host: &str, tls: &Tls) -> Result<Box<dyn Conn>, Fail> {
+fn secure(tcp: std::net::TcpStream, host: &str, tls: &Clients) -> Result<Box<dyn Conn>, Fail> {
     let name =
         rustls::pki_types::ServerName::try_from(host.to_string()).map_err(|_| Fail::BadUrl)?;
-    let conn = rustls::ClientConnection::new(tls.config()?, name).map_err(|_| Fail::Unreachable)?;
+    let config = tls.trusting("").map_err(|_| Fail::Untrusted)?;
+    let conn = rustls::ClientConnection::new(config, name).map_err(|_| Fail::Unreachable)?;
     let mut s = rustls::StreamOwned::new(conn, tcp);
     while s.conn.is_handshaking() {
         if let Err(e) = s.conn.complete_io(&mut s.sock) {
             let cert = e.get_ref().and_then(|i| i.downcast_ref::<rustls::Error>());
             return Err(match cert {
-                Some(
-                    rustls::Error::InvalidCertificate(_) | rustls::Error::NoCertificatesPresented,
-                ) => Fail::Untrusted,
+                Some(e) if crate::tls::untrusted(e) => Fail::Untrusted,
                 _ => Fail::Unreachable,
             });
         }
@@ -543,7 +524,7 @@ fn secure(tcp: std::net::TcpStream, host: &str, tls: &Tls) -> Result<Box<dyn Con
 }
 
 /// One request and its response over a connection of its own.
-fn exchange(request: &[u8], abort: &Abort, tls: &Tls) -> Result<Vec<u8>, Fail> {
+fn exchange(request: &[u8], abort: &Abort, tls: &Clients) -> Result<Vec<u8>, Fail> {
     let f = crate::wire::fields(request).ok_or(Fail::BadUrl)?;
     let text = |b: &[u8]| {
         std::str::from_utf8(b)

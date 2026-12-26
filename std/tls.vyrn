@@ -1,0 +1,270 @@
+/// TLS on a connection of `std/net`: what a client says and hears is encrypted,
+/// and the server is who its certificate names.
+///
+/// ```vyrn
+/// import { print } from "std/io"
+/// import { NetError } from "std/net"
+/// import { TlsConnection } from "std/tls"
+///
+/// fn greet() -> Result<String, NetError> {
+///     let c = await TlsConnection.open("example.com", 443)?
+///     await c.write(bytes("HEAD / HTTP/1.0\r\nHost: example.com\r\n\r\n"))?
+///     return Ok(String.fromBytesOr(await c.read(1024)?, ""))
+/// }
+///
+/// fn main() -> Int64 {
+///     match await greet() {
+///         Ok(said) => print(said),
+///         Err(e) => print("no answer: \{e}"),
+///     }
+///     return 0
+/// }
+/// ```
+///
+/// A protocol that starts in the clear, as PostgreSQL's does, asks for TLS on a
+/// `Connection` and then hands it to `TlsConnection.over`. Nothing turns the
+/// check of the certificate off; a server whose certificate no public authority
+/// signed is trusted by its own roots, which `over` takes.
+///
+/// The versions are TLS 1.2 and 1.3. A program that opens one needs the `socket`
+/// capability, which a page's artifact lacks.
+
+import { Connection, ConnectionClosed, NetError, askSocket, netReply, takeSocket } from "std/net"
+import { Fields, field, fieldBytes, fieldText, noFields, packed, unpacked } from "std/packed"
+import { timeout } from "std/task"
+
+/// Answers one packed operation of the program's TLS sessions. A session turns
+/// bytes into bytes, and this module moves them over the socket.
+intrinsic fn hostTls(request: Array<UInt8>) -> Array<UInt8> effects socket
+
+/// Which directions of a session a value holds: 0 both, 1 the input and 2 the
+/// output of a connection that was split.
+type TlsSide = Int64 where value >= 0 && value <= 2
+
+/// A TLS session and the socket it runs on, by their numbers. Its release says
+/// that no more bytes follow, and closes the two.
+type Channel = { session: Int64, socket: Int64, side: TlsSide }
+
+/// The split sessions one of whose directions ended.
+let mut tlsHalfEnded: Map<Int64, Bool> = [:]
+
+impl Owned for Channel {
+    fn release(consume self) {
+        let whole = self.side == 0 || tlsHalfEnded.has(self.session)
+        if whole {
+            tlsHalfEnded.remove(self.session)
+        } else {
+            tlsHalfEnded[self.session] = true
+        }
+        if whole || self.side == 2 {
+            let t = fork ending(self.session, self.socket, whole)
+            drop t
+        }
+    }
+}
+
+/// Ends the output of the session, or all of it where `whole`. Nobody waits for
+/// a failure: a release forks this, because a release does not wait. A client
+/// that takes no byte any more holds up the end for half a second.
+fn ending(session: Int64, socket: Int64, whole: Bool) {
+    let _ = await timeout(500, fork ended(session, socket))
+    if whole {
+        let _ = await askTls(field("close"), bytes(session.toString()))
+        let _ = await askSocket(field("close"), bytes(socket.toString()))
+    }
+}
+
+/// Says that this side sends no more.
+fn ended(session: Int64, socket: Int64) -> Result<Bool, NetError> {
+    let f = await askTls(field("end"), bytes(session.toString()))
+    await sent(socket, f)?
+    netReply(await askSocket(field("finish"), bytes(socket.toString())))?
+    return Ok(true)
+}
+
+fn askTls(head: String, body: consume Array<UInt8>) -> Fields {
+    return match unpacked(await hostTls(packed(head, body))) {
+        Some(f) => f,
+        None => noFields(),
+    }
+}
+
+/// Puts on the wire what the session's reply `f` has for it.
+fn sent(socket: Int64, f: Fields) -> Result<Bool, NetError> {
+    let out = fieldBytes(f, 3)
+    if out.length > 0 {
+        netReply(await askSocket(field("write") + field(socket.toString()), out))?
+    }
+    return Ok(true)
+}
+
+/// Gives the session the bytes that `came` and the ones to `say`, sends what
+/// follows from them, and answers how the session stands and at most `most` of
+/// the bytes the other side said.
+fn stepped(session: Int64, socket: Int64, most: Int64, came: consume Array<UInt8>, say: consume Array<UInt8>) -> Result<Fields, NetError> {
+    let mut head = bytes(field("step") + field(session.toString()) + field(most.toString()) + "\{came.length}:")
+    head.append(came)
+    head.append(bytes("\{say.length}:"))
+    head.append(say)
+    let f = match unpacked(await hostTls(head)) {
+        Some(f) => f,
+        None => noFields(),
+    }
+    // A failure has bytes too: they tell the other side why this one leaves.
+    let went = await sent(socket, f)
+    let whole = netReply(f)?
+    went?
+    return Ok(whole)
+}
+
+/// The next bytes off the wire. An end here is not the other side's word: anybody
+/// between the two can cut a connection.
+fn arrived(socket: Int64) -> Result<Array<UInt8>, NetError> {
+    let f = netReply(await askSocket(field("read") + field(socket.toString()), bytes("65536")))?
+    let b = fieldBytes(f, 1)
+    if b.length == 0 {
+        return Err(ConnectionClosed)
+    }
+    return Ok(b)
+}
+
+fn readTls(session: Int64, socket: Int64, most: Int64) -> Result<Array<UInt8>, NetError> {
+    let mut came: Array<UInt8> = []
+    while true {
+        let f = await stepped(session, socket, most, came, [])?
+        let said = fieldBytes(f, 2)
+        if said.length > 0 || fieldText(f, 1) == "ended" {
+            return Ok(said)
+        }
+        came = await arrived(socket)?
+    }
+    return Ok([])
+}
+
+fn readTlsAll(session: Int64, socket: Int64, n: Int64) -> Result<Array<UInt8>, NetError> {
+    let mut out: Array<UInt8> = []
+    while out.length < n {
+        let more = await readTls(session, socket, n - out.length)?
+        if more.length == 0 {
+            return Err(ConnectionClosed)
+        }
+        out.append(more)
+    }
+    return Ok(out)
+}
+
+fn readTlsWithin(c: Channel, ms: Int64, most: Int64) -> Result<Option<Array<UInt8>>, NetError> {
+    return match await timeout(ms, fork readTls(c.session, c.socket, most)) {
+        None => Ok(None),
+        Some(r) => match r {
+            Ok(b) => Ok(Some(b)),
+            Err(e) => Err(e),
+        },
+    }
+}
+
+fn writeTls(c: Channel, b: Array<UInt8>) -> Result<Bool, NetError> {
+    await stepped(c.session, c.socket, 0, [], b.copy())?
+    return Ok(true)
+}
+
+/// A connection to a server that TLS encrypts. `peerHost` and `peerPort` are the
+/// address of the `Connection` under it.
+export type TlsConnection = { channel: Channel, export peerHost: String, export peerPort: Int64 }
+
+impl TlsConnection {
+    /// Connects to `port` of `host` and speaks TLS from the first byte. The
+    /// certificate has to name `host` and lead to a public authority's root.
+    fn open(host: String, port: Int64 where value >= 0 && value <= 65535) -> Result<TlsConnection, NetError> {
+        return await TlsConnection.over(await Connection.open(host, port)?, host, "")
+    }
+
+    /// Speaks TLS on `c` from here. The certificate has to name `host` and lead
+    /// to one of the PEM certificates `roots`, or to a public authority's root
+    /// where `roots` is "". `NotTrusted` where it does not.
+    fn over(c: consume Connection, host: String, roots: String) -> Result<TlsConnection, NetError> {
+        let at = c.peerHost.copy()
+        let port = c.peerPort
+        let made = netReply(await askTls(field("client") + field(host), bytes(roots)))?
+        let session = Int64.parse(fieldText(made, 1)) ?? 0
+        let t = TlsConnection { channel: Channel { session: session, socket: takeSocket(c), side: 0 }, peerHost: at, peerPort: port }
+        let mut came: Array<UInt8> = []
+        while true {
+            let f = await stepped(t.channel.session, t.channel.socket, 0, came, [])?
+            if fieldText(f, 1) != "shakes" {
+                return Ok(t)
+            }
+            came = await arrived(t.channel.socket)?
+        }
+        return Ok(t)
+    }
+
+    /// The next bytes that came, at most `most` of them: none once the other side
+    /// said that it sends no more. One that is cut off is `ConnectionClosed`.
+    fn read(self, most: Int64 where value > 0) -> Result<Array<UInt8>, NetError> {
+        return await readTls(self.channel.session, self.channel.socket, most)
+    }
+
+    /// `read`, or `None` where nothing came within `ms` milliseconds.
+    fn readWithin(self, ms: Int64, most: Int64 where value > 0) -> Result<Option<Array<UInt8>>, NetError> {
+        return await readTlsWithin(self.channel, ms, most)
+    }
+
+    /// Exactly `n` bytes; `ConnectionClosed` where the other side ends before.
+    fn readExactly(self, n: Int64) -> Result<Array<UInt8>, NetError> {
+        return await readTlsAll(self.channel.session, self.channel.socket, n)
+    }
+
+    /// Sends `b` whole.
+    fn write(self, b: Array<UInt8>) -> Result<Bool, NetError> {
+        return await writeTls(self.channel, b)
+    }
+
+    /// Says that no more bytes follow. The other side's still come.
+    fn finish(self) -> Result<Bool, NetError> {
+        return await ended(self.channel.session, self.channel.socket)
+    }
+
+    /// The two directions as values of their own, so a task may read while
+    /// another writes.
+    fn split(consume self) -> TlsDirections {
+        let mut c = self
+        let output = Channel { session: c.channel.session, socket: c.channel.socket, side: 2 }
+        c.channel.side = TlsSide(1)
+        return TlsDirections { input: TlsInput { channel: consume c.channel }, output: TlsOutput { channel: output } }
+    }
+}
+
+/// The two directions of a TLS connection that was split. It closes when both
+/// are released.
+export type TlsDirections = { export input: TlsInput, export output: TlsOutput }
+
+/// What the other side sends.
+export type TlsInput = { channel: Channel }
+
+/// What the other side gets. Its release says that no more bytes follow.
+export type TlsOutput = { channel: Channel }
+
+impl TlsInput {
+    /// `TlsConnection.read`.
+    fn read(self, most: Int64 where value > 0) -> Result<Array<UInt8>, NetError> {
+        return await readTls(self.channel.session, self.channel.socket, most)
+    }
+
+    /// `read`, or `None` where nothing came within `ms` milliseconds.
+    fn readWithin(self, ms: Int64, most: Int64 where value > 0) -> Result<Option<Array<UInt8>>, NetError> {
+        return await readTlsWithin(self.channel, ms, most)
+    }
+
+    /// `TlsConnection.readExactly`.
+    fn readExactly(self, n: Int64) -> Result<Array<UInt8>, NetError> {
+        return await readTlsAll(self.channel.session, self.channel.socket, n)
+    }
+}
+
+impl TlsOutput {
+    /// `TlsConnection.write`.
+    fn write(self, b: Array<UInt8>) -> Result<Bool, NetError> {
+        return await writeTls(self.channel, b)
+    }
+}

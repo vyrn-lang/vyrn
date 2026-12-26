@@ -36,6 +36,12 @@ struct held {
     enum kind kind;
     sock_t s;
     char* file; /* what a Unix listener leaves behind */
+    /* A connection's writes that wait, in start order, by `then`: the first goes
+       on, so the bytes of two never mix. */
+    struct op* writes;
+    /* What came for a cancelled operation: a connection's bytes, or a listener's
+       connections, each its number. */
+    struct buf back;
 };
 #define ROWS 24
 static struct held* g_held;
@@ -143,7 +149,7 @@ static size_t hold(enum kind kind, sock_t s) {
         size_t n = g_nheld ? g_nheld * 2 : 16;
         g_held = realloc(g_held, n * sizeof *g_held);
         if (!g_held) oom();
-        for (size_t k = g_nheld; k < n; k++) g_held[k] = (struct held){k + 1 < n ? k + 2 : 0, FREE, NO_SOCK, NULL};
+        for (size_t k = g_nheld; k < n; k++) g_held[k] = (struct held){k + 1 < n ? k + 2 : 0, FREE, NO_SOCK, NULL, NULL, {0}};
         g_spare = g_nheld + 1;
         g_nheld = n;
     }
@@ -153,6 +159,7 @@ static size_t hold(enum kind kind, sock_t s) {
     h->id = ++g_serial << ROWS | row;
     h->kind = kind;
     h->s = s;
+    h->writes = NULL;
     return h->id;
 }
 
@@ -164,6 +171,8 @@ static struct held* find(size_t id, enum kind kind) {
 
 static void let_go(struct held* h) {
     size_t row = (size_t)(h - g_held);
+    free(h->back.p);
+    h->back = (struct buf){0};
     h->kind = FREE;
     h->id = g_spare;
     g_spare = row + 1;
@@ -217,6 +226,53 @@ static void named(struct op* q, union address* a, socklen_t n) {
     answer(q, p);
 }
 
+/* The number in field 1 of `q`'s reply. */
+static size_t opened(struct op* q) {
+    struct span* f;
+    size_t id = fields(q->reply.p, q->reply.n, &f) > 1 ? number(f[1]) : 0;
+    free(f);
+    return id;
+}
+
+/* Nobody knows the number of a socket that a cancelled operation opened. */
+static void close_number(size_t id) {
+    struct held* h = find(id, FREE);
+    if (!h) return;
+    sock_close(h->s);
+    if (h->file) {
+        remove(h->file);
+        free(h->file);
+        h->file = NULL;
+    }
+    let_go(h);
+}
+
+static void undo_open(struct op* q) {
+    close_number(opened(q));
+}
+
+/* The next accept takes the connection. */
+static void undo_accept(struct op* q) {
+    struct held* l = find(q->of, LISTENER);
+    size_t id = opened(q);
+    if (!l) close_number(id);
+    else if (find(id, STREAM)) put(&l->back, &id, sizeof id);
+}
+
+/* The bytes go back to their connection. */
+static void undo_read(struct op* q) {
+    struct held* h = find(q->of, STREAM);
+    struct span* f;
+    if (fields(q->reply.p, q->reply.n, &f) > 1 && h) {
+        struct buf all = {0};
+        put(&all, f[1].p, f[1].n);
+        put(&all, h->back.p, h->back.n);
+        free(h->back.p);
+        h->back = all;
+    }
+    free(f);
+}
+
 static void close_held(intptr_t s) {
     sock_close((sock_t)s);
 }
@@ -264,6 +320,7 @@ static int op_connect(struct op* q, struct span* f) {
         if (!done) return failed_as(q, e);
     }
     q->end = NULL;
+    q->undo = undo_open;
     if (a.any.sa_family != AF_UNIX) no_delay(s);
     ok(q);
     answer_number(q, hold(STREAM, s));
@@ -290,6 +347,7 @@ static int op_open(struct op* q, struct span* f, enum kind kind) {
         sock_close(s);
         return OP_DONE;
     }
+    q->undo = undo_open;
     size_t port = 0, id = hold(kind, s);
     if (a.any.sa_family == AF_UNIX) {
         char* file = malloc(f[1].n + 1);
@@ -306,6 +364,14 @@ static int op_open(struct op* q, struct span* f, enum kind kind) {
     return OP_DONE;
 }
 
+static int accepted(struct op* q, size_t id, union address* a, socklen_t n) {
+    q->undo = undo_accept;
+    ok(q);
+    answer_number(q, id);
+    named(q, a, n);
+    return OP_DONE;
+}
+
 static int op_accept(struct op* q) {
     if (q->sent) return failed_as(q, (int)q->sent);
     struct held* h = find(q->of, LISTENER);
@@ -313,6 +379,14 @@ static int op_accept(struct op* q) {
     union address a;
     memset(&a, 0, sizeof a);
     socklen_t n = sizeof a;
+    if (h->back.n) {
+        size_t id;
+        memcpy(&id, h->back.p, sizeof id);
+        h->back.n -= sizeof id;
+        memmove(h->back.p, h->back.p + sizeof id, h->back.n);
+        getpeername(find(id, STREAM)->s, &a.any, &n);
+        return accepted(q, id, &a, n);
+    }
     sock_t s = accept(h->s, &a.any, &n);
     if (s == NO_SOCK) {
         int e = sock_error();
@@ -330,10 +404,7 @@ static int op_accept(struct op* q) {
     }
     vyrn_sock_open(s);
     if (a.any.sa_family == AF_INET || a.any.sa_family == AF_INET6) no_delay(s);
-    ok(q);
-    answer_number(q, hold(STREAM, s));
-    named(q, &a, n);
-    return OP_DONE;
+    return accepted(q, hold(STREAM, s), &a, n);
 }
 
 /* `g_buffer`, for a read of at most `most` bytes. */
@@ -350,24 +421,66 @@ static int op_read(struct op* q, size_t most) {
     struct held* h = find(q->of, STREAM);
     if (!h) return gone(q);
     if (!most || most > MOST) most = MOST;
+    q->undo = undo_read;
+    if (h->back.n) {
+        size_t k = h->back.n < most ? h->back.n : most;
+        ok(q);
+        field(&q->reply, h->back.p, k);
+        h->back.n -= k;
+        memmove(h->back.p, h->back.p + k, h->back.n);
+        return OP_DONE;
+    }
     char* b = room(most);
     int n = (int)recv(h->s, b, (int)most, 0);
-    if (n < 0) return vyrn_sock_waits() ? wait_for(q, h->s, POLLIN) : failed(q);
+    if (n < 0) {
+        if (vyrn_sock_waits()) return wait_for(q, h->s, POLLIN);
+        q->undo = NULL;
+        return failed(q);
+    }
     ok(q);
     field(&q->reply, b, (size_t)n);
     return OP_DONE;
 }
 
+/* The write `op` waits no more: it is done or cancelled. */
+static void leave_writes(intptr_t op) {
+    struct op* q = (struct op*)op;
+    struct held* h = find(q->of, STREAM);
+    for (struct op** at = h ? &h->writes : NULL; at && *at; at = &(*at)->then)
+        if (*at == q) {
+            *at = q->then;
+            break;
+        }
+    q->end = NULL;
+}
+
 static int op_write(struct op* q, struct span b) {
     struct held* h = find(q->of, STREAM);
     if (!h) return gone(q);
-    while (q->sent < b.n) {
+    int turn = !h->writes || h->writes == q, bad = 0;
+    while (turn && !bad && q->sent < b.n) {
         size_t left = b.n - q->sent;
         int n = (int)send(h->s, (const char*)b.p + q->sent, (int)(left > 1u << 30 ? 1u << 30 : left), SEND_FLAGS);
-        if (n < 0) return vyrn_sock_waits() ? wait_for(q, h->s, POLLOUT) : failed(q);
-        q->sent += (size_t)n;
+        if (n >= 0)
+            q->sent += (size_t)n;
+        else if (vyrn_sock_waits())
+            turn = 0;
+        else
+            bad = sock_error();
     }
-    return ok(q);
+    if (turn) {
+        if (q->end) leave_writes((intptr_t)q);
+        return bad ? failed_as(q, bad) : ok(q);
+    }
+    if (!q->end) {
+        struct op** at = &h->writes;
+        while (*at) at = &(*at)->then;
+        q->then = NULL;
+        *at = q;
+        q->on = (intptr_t)q;
+        q->end = leave_writes;
+    }
+    return wait_for(q, h->s, POLLOUT);
 }
 
 static int op_receive(struct op* q) {
@@ -421,8 +534,16 @@ static int op_close(struct op* q) {
     struct held* h = find(q->of, FREE);
     if (!h) return gone(q);
     struct held was = *h;
+    h->back = (struct buf){0};
     let_go(h);
-    vyrn_ops_closed(q->of);
+    if (was.kind == LISTENER)
+        for (size_t k = 0; k < was.back.n; k += sizeof(size_t)) {
+            size_t id;
+            memcpy(&id, was.back.p + k, sizeof id);
+            close_number(id);
+        }
+    free(was.back.p);
+    vyrn_ops_again(q->of);
     if (was.kind == STREAM) {
         shutdown(was.s, SHUT_SEND);
         q->on = (intptr_t)was.s;

@@ -137,6 +137,9 @@ struct op {
     void (*stop)(intptr_t);
     void (*end)(intptr_t);
     intptr_t on;
+    /* What keeps the reply of an operation that is cancelled when it is done, so
+       that no byte and no connection is lost. */
+    void (*undo)(struct op*);
     int cancelled;
     int finished;
     struct buf reply;
@@ -158,8 +161,9 @@ int vyrn_op_blocks(struct op* q, void (*stop)(intptr_t), void (*end)(intptr_t), 
    which is closed at the end where `close` says so. */
 int vyrn_op_on(struct op* q, sock_t s, int close);
 
-/* Asks each operation that waits on the number `of` again: it was closed. */
-void vyrn_ops_closed(size_t of);
+/* Asks each operation that waits on the number `of` again: it was closed, or got
+   back what a cancelled operation took. */
+void vyrn_ops_again(size_t of);
 
 /* Milliseconds that only grow. */
 uint64_t vyrn_ms(void);

@@ -188,7 +188,7 @@ static void again(struct op* q) {
     UNLOCK();
 }
 
-void vyrn_ops_closed(size_t of) {
+void vyrn_ops_again(size_t of) {
     for (size_t k = g_nparked; k; k--)
         if (g_parked[k]->of == of) again(g_parked[k]);
 }
@@ -300,10 +300,11 @@ void vyrn_op_start(int64_t id, const uint8_t* bytes, size_t len, int (*now)(stru
 #endif
 }
 
-/* Aborts operation `id`: its reply is never handed over. One that waits for a
-   connection's bytes leaves the connection as it was. Returns whether `id` named
+/* Aborts operation `id`: its reply is never handed over. What came for it already
+   goes to the next operation that asks for it. Returns whether `id` named
    one. */
 int vyrn_op_cancel(int64_t id) {
+    size_t of = 0;
     LOCK();
     struct op* q = g_last;
     while (q && q->id > id) q = q->before;
@@ -318,6 +319,10 @@ int vyrn_op_cancel(int64_t id) {
             while (*at != q) at = &(*at)->then;
             *at = q->then;
             if (!*at) g_done_end = at;
+            if (q->undo) {
+                q->undo(q);
+                of = q->of;
+            }
             drop_op(q);
         } else {
             q->cancelled = 1;
@@ -325,6 +330,7 @@ int vyrn_op_cancel(int64_t id) {
         }
     }
     UNLOCK();
+    if (of) vyrn_ops_again(of);
     return found;
 }
 

@@ -2029,7 +2029,7 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
 /// The host's operations: each intrinsic passes packed fields (`std/packed`), waits, and
 /// answers packed fields. `hostX` is the import `vyrn_wait.x` ([`host_op_import`]), and each
 /// host has code for `x`.
-pub const HOST_OPS: [&str; 3] = ["hostFetch", "hostSocket", "hostProcess"];
+pub const HOST_OPS: [&str; 4] = ["hostFetch", "hostSocket", "hostProcess", "hostTls"];
 
 /// The field of the import module `vyrn_wait` that the host operation `name` calls.
 pub fn host_op_import(name: &str) -> String {

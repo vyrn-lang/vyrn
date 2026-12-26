@@ -264,7 +264,19 @@ const HEADER_MARKER: &str = "/* @VYRN_W2C_HEADER@ */";
 
 /// The outbound-request client a module that imports `vyrn_wait.fetch` links beside the
 /// host: HTTP/1.1 and TLS, the same requests `vyrn-cli/src/fetch.rs` sends.
-pub const WASI_NET_C: &str = concat!(include_str!("wasi_ops.h"), include_str!("wasi_net.c"));
+pub const WASI_NET_C: &str = concat!(
+    include_str!("wasi_ops.h"),
+    include_str!("wasi_tls.h"),
+    include_str!("wasi_net.c")
+);
+
+/// The TLS client, which a module that imports `vyrn_wait.tls` or `vyrn_wait.fetch` links
+/// beside the host: the operations of `vyrn-cli/src/tls.rs`.
+pub const WASI_TLS_C: &str = concat!(
+    include_str!("wasi_ops.h"),
+    include_str!("wasi_tls.h"),
+    include_str!("wasi_tls.c")
+);
 
 /// The GPU host, which a module that imports `vyrn_gpu` links beside the host, and which
 /// `vyrn` links for `vyrn run`: a Vulkan dispatch over the contract of [`crate::spirv`].

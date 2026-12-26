@@ -992,7 +992,9 @@ calls, and only the declarations it names.
 
 A module that imports a host wait but `sleep` also links `wasi_ops.c`, which
 polls the operations that wait for a socket and runs the ones that block on
-threads, and one that imports `vyrn_wait.socket` links `wasi_socket.c`. One that imports `vyrn_wait.fetch` links the client `wasi_net.c`,
+threads, and one that imports `vyrn_wait.socket` links `wasi_socket.c`. One that
+imports `vyrn_wait.fetch` links the client `wasi_net.c`,
+and one that imports it or `vyrn_wait.tls` links the TLS client `wasi_tls.c`,
 rustls-ffi's static library and an object of the roots. `vyrn-cli/build.rs`
 builds the library with fat LTO through a cargo of its own, takes `rustls.h`
 from rustls-ffi's include directory and writes the roots of
@@ -1027,7 +1029,7 @@ calls it through `dlopen`, one call at a time.
 
 A host wait is an `intrinsic fn` whose `prelude::intrinsic_ops` row is
 `Spec::HostWait`: `hostSleep` (`std/task`), `hostFetch` (`std/fetch`),
-`hostSocket` (`std/net`) and `hostProcess` (`std/process`), each an import of `vyrn_wait`. Its call starts the operation, takes the host's id
+`hostSocket` (`std/net`), `hostTls` (`std/tls`) and `hostProcess` (`std/process`), each an import of `vyrn_wait`. Its call starts the operation, takes the host's id
 and waits on it; the wake's payload is its result. `hostFetch` declares `net`,
 so it is the floor's `net` carrier (`floor::declared_carriers`), as `hostSocket`
 is the `socket` one and `hostProcess` the `process` one. `print`'s buffer is
@@ -1071,6 +1073,17 @@ to wait says for what, and the event loop polls all of those at once
 or its time came. So a connection that waits costs no thread, a read waits beside
 a write, and a cancelled read leaves its bytes for the next. A name lookup alone
 takes a thread, whose reply wakes the poll through a socket of the loop's own.
+
+`hostTls` turns bytes into bytes and touches no socket, so each of its operations
+is done when it starts: a `step` takes what came off the wire and what the
+program says, and answers what the other side said and what goes on the wire.
+`std/tls` moves the bytes over `std/net`, so a wait is a socket's, and only a
+program that reaches `std/tls` or `std/fetch` links rustls. `vyrn-cli/src/tls.rs`
+and `wasi_tls.c` say which operations there are.
+
+An operation that is cancelled when its reply is ready gives back what came: the
+bytes to their connection or session and the connection to its listener
+(`sockets::Undo`, `op.undo`).
 
 `vyrn serve` and `vyrn dev` open the port before the program starts, for their
 workers and rebuilds to share, and answer the operation `door` with it. A `read`

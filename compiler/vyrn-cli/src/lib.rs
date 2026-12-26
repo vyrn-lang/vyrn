@@ -9,6 +9,7 @@ mod poll;
 pub mod process;
 mod sampler;
 pub mod sockets;
+mod tls;
 pub mod wasmrun;
 pub mod wire;
 pub mod workers;
