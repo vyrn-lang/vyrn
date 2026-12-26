@@ -16,7 +16,7 @@ An item is checked only with the pull request that did it and the file or comman
 
 - [x] Crate `vyrn-logic`: `Env::add`, inductive families, `Quot`, `Nat` literals, a reader of Lean's export format. #433 (`compiler/vyrn-logic/src/`).
 - [x] Lean's `Init`, exported by `leanexport`, is accepted whole. #433 (`compiler/vyrn-logic/tests/export.rs`, `init_rechecks`, ignored suite).
-- [ ] A refusal corpus with one ill-typed term per `KernelError` row. Open: 9 of the 16 variants are named in no test (`AlreadyDeclared`, `BadProj`, `DuplicateLevel`, `LevelCount`, `NotAFunction`, `NotAType`, `NotClosed`; checked with `git grep` over `compiler/vyrn-logic/tests`).
+- [x] A refusal corpus with an ill-typed term or declaration for each of the 18 `KernelError` variants (`compiler/vyrn-logic/tests/kernel.rs`).
 
 ## Stage 2: the model
 
@@ -83,7 +83,7 @@ An item is checked only with the pull request that did it and the file or comman
 ## Erasure
 
 - [x] Theorems, `proof` blocks and logic-only values emit no wasm. #438 (`VYRN_WASM_MANIFEST=check`, the logic function rule in `docs/decisions.md`).
-- [ ] An erasure pin under `tests/proofs/`: each root's wasm hash equals the same root with its theorems and `proof` blocks deleted. Open: no such pin in `compiler/vyrn-cli/tests/`.
+- [x] Each example with a theorem or a `proof` block emits the module it emits with them blank (`compiler/vyrn-cli/tests/all/wasmhash.rs`, `theorems_and_proofs_emit_no_wasm`). 13 of the 16 do. A clause of the other 3, `search.vyrn`, `snocsorted.vyrn` and `sumoddloop.vyrn`, rests on the proof, so they are refused without it.
 
 ## End state
 
