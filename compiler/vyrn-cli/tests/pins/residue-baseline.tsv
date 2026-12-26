@@ -112,6 +112,7 @@ mandelbrot	clean
 map	clean
 mapdemo	clean
 mapkey	clean
+mapkeycopies	other
 mapkeyowned	clean
 matchown	clean
 membench	clean
