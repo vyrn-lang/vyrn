@@ -812,12 +812,13 @@ impl<'a, 'r> Walk<'a, 'r> {
         self.calls.push((callee, solved));
     }
 
-    /// The `atSet` expansions a removal's receiver lowers through, outermost first.
-    fn modify_place(&mut self, recv: &Expr, line: usize) {
+    /// The `atSet` expansions a `modify` argument lowers through, outermost
+    /// first: the check made one for no other argument.
+    fn modify_place(&mut self, arg: &Expr) {
         let ty = |e: &Expr| self.recorded(e);
-        if let Ok(Some((_, p))) = self.expansions.modify_site(self.impls, recv, ty, line) {
+        if let Some(p) = self.expansions.modified(self.impls, arg, ty) {
             self.projection(p);
-            self.modify_place(&p.place, line);
+            self.modify_place(&p.place);
         }
     }
 
@@ -1037,8 +1038,8 @@ impl<'a> FactsVisit<'a> for Walk<'a, '_> {
             {
                 self.site(e, name, args);
             }
-            if vyrn_frontend::prelude::removes(name) && !args.is_empty() {
-                self.modify_place(&args[0], e.line());
+            if !self.impls.is_empty() {
+                args.iter().for_each(|a| self.modify_place(a));
             }
         }
         self.close(e);

@@ -311,6 +311,58 @@ fn area(s: Shape) -> Int64 {
 - A union takes impls, derived ones too, and may be recursive and generic. `Array<Circle>` is no `Array<Shape>`, because the elements are stored differently.
 - Crossing into a union moves the record's fields beside a tag, so a value that is only read is refused where it would be kept, as in any other move: write `.copy()`. A `read` parameter takes it as it is.
 
+### Values of any type behind a protocol
+
+`any P` is a value of any type with an `impl P`. No declaration lists the types, so a list holds values of types from several modules, and a library takes a type its users write later.
+
+```vyrn
+protocol Area {
+    fn area(self) -> Int64
+}
+
+type Circle = { r: Int64 }
+type Square = { side: Int64 }
+
+impl Area for Circle {
+    fn area(self) -> Int64 { return 3 * self.r * self.r }
+}
+
+impl Area for Square {
+    fn area(self) -> Int64 { return self.side * self.side }
+}
+
+fn total(shapes: Array<any Area>) -> Int64 {
+    let mut sum = 0
+    for s in shapes {
+        sum += s.area()
+    }
+    return sum
+}
+
+fn main() -> Int64 {
+    return total([Circle { r: 1 }, Square { side: 2 }])
+}
+```
+
+- A value enters `any P` where that type is expected, with nothing written: an argument, a `let` with the type, a field, an element, a return. It moves in, as into a union.
+- It has the members of `P` and of each protocol `P` requires, and it satisfies the bound: `fn f<T: P>(x: T)` takes one. An `any P` enters `any Q` where `P` requires `Q`.
+- A call runs the member of the type the value holds. It reads, modifies or consumes `self` as `P` says.
+- The compiler builds it as a union of the types that enter it in the program (`vyrn-frontend/src/any.rs`), so there is no pointer to a function, and a program that writes no `any` pays nothing. A call costs one `match`. An `Int64` or a `String` lies in place, and a record is put in a heap block of its own when it enters (unless it is two `Int64`s), which a union of records does not need.
+- `any P` or a union: write a union where you know every type, because `match`, a derived `==` and JSON need the whole list. Write `any P` where you do not.
+
+Limits:
+
+- `==` and `!=` are refused, because two values may hold different types. Compare what `P` answers, `a.area() == b.area()`, or write `impl Eq for any Area`. The same holds for `print` and `impl Show for any Area`, unless `P` requires `Show`.
+- `match` cannot ask which type a value holds, and nothing turns it back into that type. Add a member to `P` that answers what the arms would do.
+- It has no JSON form: `toJson` and `fromJson` refuse it and each type that holds one.
+- A value enters by itself and not inside another: an `Array<Circle>` is no `Array<any Area>`. Build the array with a loop that pushes each.
+- A value whose type is a type parameter does not enter: `fn f<T: Area>(x: T)` cannot store `x` as an `any Area`. Take `any Area` there.
+- `any P` is no case of a union.
+- A protocol cannot be used where a call would need to know the type: one with an associated type or constant, a projection, a `where` clause, a member with no `self`, or `Self` other than as the receiver or the whole result. So there is no `any Eq`. The refusal names the member.
+- A member that takes `modify self` and waits is refused for a type that enters, because a cancelled wait would leave the value empty. Take `self` or `consume self` and answer what changes.
+- A call may wait where a member of one entering type does, so it is marked `await` as a call through a function value is ([Tasks](#waiting)), and the mark is never refused.
+- `.copy()` of a value that may hold another `any P` is refused as a recursive union's is, until its type has an `impl Copy`.
+
 ### Option and Result
 
 There is no null and no exception. `Option<T>` is `Some(T)` or `None`. `Result<T, E>` is `Ok(T)` or `Err(E)`. Both are ordinary unions of records, `None | Some<T>` and `Err<E> | Ok<T>`, declared in `std/option` and `std/result`, that every program can name without an import. See [Failure](#failure) for `?`, `??` and `panic`.
@@ -448,7 +500,7 @@ fn twice(ms: Int64) -> Result<Int64, String> {
 - `sleep(ms)` is due `ms` milliseconds after the deadline of the wake its task runs in, or after the start of the program or of the request: the time the task computes before it counts against the sleep. So a loop of work and `sleep` keeps its rate, and the order of wakes is the same on every host and machine.
 - `await` marks the call after it, as `consume` marks a place. `await f(x)?` is `(await f(x))?`. It takes no name from programs: `let await = 1` is a binding, and `await(x)` is a call of it.
 - A waiting call without `await` or `fork` is refused, and its fix says to write `await` to wait for it there or `fork` to run it in a task of its own. `await` before a call that does not wait is refused too, so the mark stands exactly where other code may run.
-- A call through a function value, or one that passes a function value into a body that calls through one, waits or not by the value. Its `await` is never refused: where the value does not wait, the call finishes at its start. So `twice(x, f)` with `await f(x)` takes a waiting function and a lambda alike.
+- A call through a function value, one that passes a function value into a body that calls through one, a call of a member on an `any P` and a call of a function that awaits any of these wait or not by the value. Its `await` is never refused: where the value does not wait, the call finishes at its start. So `twice(x, f)` with `await f(x)` takes a waiting function and a lambda alike.
 - A `gen fn`, a module-state initializer and a `where` predicate cannot wait: a build is deterministic, state is set before `main` runs, and a predicate calls only comptime-pure functions.
 - Other tasks may run while one waits, so an `await` may write every global. It ends every borrow of module state and every fact about it, as a call that writes the global does: a borrow of a module-state field held across an `await` and read after it is refused.
 - `vyrn why --cost` shows `waits` in a function's effect set, and the editor's hover of a function that waits says so.
@@ -635,7 +687,7 @@ A parameter states what the function does with its argument.
 | Word | Meaning |
 |---|---|
 | `read` (the default) | Observes the value. The caller keeps it. |
-| `modify` | Changes it in place. The argument must be a `mut` binding or a field of one, and the change is visible to the caller. |
+| `modify` | Changes it in place. The argument must be a `mut` binding, or a field or an element of one (`up(p.pos)`, `up(xs[i])`, `xs[i].grow(2)`), and the change is visible to the caller. |
 | `consume` | Takes ownership. The caller may not name the value again. |
 
 ```vyrn
@@ -649,7 +701,8 @@ fn redeem(t: consume Ticket) -> Int64 {
 
 - A method receiver takes the same words: `read self` (a bare `self`), `modify self`, `consume self`.
 - Using a consumed value is refused, naming the line that took it.
-- A `modify` or `consume` argument is exclusive: another argument of the same call that names it or an overlapping path is refused, because the callee could write or free it before it reads the other argument. Paths compare field by field: `f(p.a, p.b)` is accepted; `f(p, p.a)` and `f(p.a, p.a.b)` are refused. Module state given as `modify` is exclusive for the whole call: with `let mut g`, `f(g)` is refused where `f`, or anything it runs, reads or stores into `g` by its name.
+- A `modify` or `consume` argument is exclusive: another argument of the same call that names it or an overlapping path is refused, because the callee could write or free it before it reads the other argument. Paths compare field by field: `f(p.a, p.b)` is accepted; `f(p, p.a)` and `f(p.a, p.a.b)` are refused. All elements of an array are one path, so `f(xs[0], xs[1])` is refused too. Module state given as `modify`, whole or a part of it, is exclusive for the whole call: with `let mut g`, `f(g)` is refused where `f`, or anything it runs, reads or stores into `g` by its name.
+- An index in a `modify` argument runs once, before the call, and is checked as in `xs[i] = v`. An element of a user type is the place its `atSet` gives. An entry of a map is no place, because the key may be missing: change a copy and store it with `m[k] = v`. Neither is a byte of a `String`.
 - The words are erased before the program runs.
 
 `consume place` in an expression moves a value out of a binding or a field chain; the place is dead afterwards. `drop x` releases a value and ends the binding. `region { .. }` frees every allocation made inside it at its closing brace; storing a heap value made inside into a binding that outlives the region is refused. [memory.md](memory.md) states when the compiler releases each value.
@@ -1224,6 +1277,7 @@ Each line is a program the compiler refuses, and the reason.
 - A heap value stored out of a `region`: it would dangle.
 - A float `Map` key, a user key type without `impl Hashable`, or one that owns heap or a payload without `impl Eq`.
 - `==` on records or unions: equality is defined for scalars and `String`.
+- `==`, `match` and JSON on an `any P`: which type it holds is for its members alone ([Values of any type behind a protocol](#values-of-any-type-behind-a-protocol)).
 - A `gen fn` that reaches an effect: a build must be deterministic.
 - A waiting call without `await`, and `await` before a call that does not wait: the mark shows where other code may run.
 - A module-state initializer that waits: state is set before `main` runs.

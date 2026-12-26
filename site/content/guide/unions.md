@@ -51,3 +51,19 @@ A `match` on a plain number or `String` ends in `_`, because nobody can list eve
 `match consume t` moves the parts out of `t`, so `insert` builds the new tree from the old one and copies nothing.
 
 `Option` and `Result` are unions too, declared in the standard library in the same way. [Errors](/guide/errors.html) uses them.
+
+## Types you do not know yet {#any}
+
+A union lists its types. When you cannot, because users of your library will add their own, write `any` before a protocol. An `Array<any Widget>` holds values of every type with an `impl Widget`.
+
+[anyprotocol](../../guide/anyprotocol.vyrn)
+
+You can call what the protocol declares, and nothing else:
+
+- `==` is refused, because the two values may have different types. Compare what the protocol answers, or write `impl Eq for any Widget`.
+- `match` cannot ask which type is inside.
+- `toJson` and `fromJson` refuse it.
+- An `Array<Button>` is not an `Array<any Widget>`. Put the values in one at a time.
+- A protocol works only when each member takes `self` and names no other `Self` but its result.
+
+When you need one of these and know all the types, use a union. The [reference](https://github.com/vyrn-lang/vyrn/blob/main/docs/language.md#values-of-any-type-behind-a-protocol) lists every limit.

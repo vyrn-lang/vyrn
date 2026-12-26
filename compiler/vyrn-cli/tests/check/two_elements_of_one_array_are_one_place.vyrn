@@ -1,0 +1,15 @@
+// No index is proved apart from another, so `xs[0]` and `xs[1]` overlap.
+fn swap(x: modify Int64, y: modify Int64) {
+    x = y
+}
+
+fn put(x: modify Int64, from: Array<Int64>) {
+    x = from.length
+}
+
+fn main() -> Int64 {
+    let mut xs: Array<Int64> = [1, 2]
+    swap(xs[0], xs[1])
+    put(xs[0], xs)
+    return 0
+}

@@ -7376,11 +7376,14 @@ fn spellings(
 }
 
 /// Hands every head name in `ty` to `f`, outermost first. `Named` and `App`
-/// are the two constructors that carry one.
+/// are the two constructors that carry one, and `any P` names `P`.
 pub fn type_heads(ty: &Type, f: &mut impl FnMut(&Name)) {
     crate::types::walk_type(ty, &mut |t| {
         if let Type::Named(n) | Type::App(Head::Decl(n), _) = t {
-            f(n)
+            match crate::any::protocol(n) {
+                Some(p) => f(&p.into()),
+                None => f(n),
+            }
         }
     });
 }
@@ -7388,7 +7391,14 @@ pub fn type_heads(ty: &Type, f: &mut impl FnMut(&Name)) {
 fn type_heads_mut(ty: &mut Type, f: &mut impl FnMut(&mut Name)) {
     crate::types::walk_type_mut(ty, &mut |t| {
         if let Type::Named(n) | Type::App(Head::Decl(n), _) = t {
-            f(n)
+            match crate::any::protocol(n) {
+                Some(p) => {
+                    let mut p = p.into();
+                    f(&mut p);
+                    *n = crate::any::name(&p).into();
+                }
+                None => f(n),
+            }
         }
     });
 }
@@ -8857,63 +8867,66 @@ fn home_mentions(modules: &[Module]) -> Vec<&'static str> {
             )
             .filter_map(|f| Some((Some(f), f.body.written()?)));
         let tests = (p.tests.iter().chain(&p.benches)).map(|t| (None, &t.body));
-        for (f, b) in fns.chain(tests) {
-            crate::ast::each_expr(b, &mut |e| {
-                if let Expr::Call {
-                    form: CallForm::Plain,
-                    name,
-                    ..
-                } = e
-                {
-                    note(name, false);
-                }
-                let Expr::Call {
-                    form: CallForm::Method | CallForm::Protocol(_),
-                    name,
-                    args,
-                    ..
-                } = e
-                else {
-                    return true;
-                };
-                let name = crate::prelude::method_surface(name);
-                note(name, true);
-                let head = match args.first() {
-                    Some(Expr::Var { name, .. }) => Some(name.as_str()),
-                    _ => None,
-                };
-                // `ns.f(..)` calls a namespace's `f`, which no home answers.
-                let namespace =
-                    |h: &str| p.imports.iter().any(|i| i.namespace.as_deref() == Some(h));
-                if head.is_some_and(namespace) {
-                    return true;
-                }
-                // `Some(None)` where no home answers the receiver, `Some(k)`
-                // where its syntax fixes home `k`.
-                let key = std::cell::OnceCell::new();
-                let other = |t: &str| {
-                    let k = key.get_or_init(|| {
-                        let (f, recv) = (f?, args.first()?);
-                        match own_bound(m, f, recv) {
-                            true => Some(None),
-                            false => keys.receiver(f, recv).filter(|k| homed(k)).map(Some),
-                        }
-                    });
-                    k.as_ref().map(|k| k.as_deref() != Some(t))
-                };
-                for (t, _) in crate::prelude::TYPE_HOMES {
-                    let owns = || {
-                        crate::prelude::TYPE_HOME_FNS
-                            .binary_search(&(t, name))
-                            .is_ok()
-                            && other(t) != Some(true)
-                    };
-                    if !heads.contains(t) && (head == Some(*t) || owns()) {
-                        heads.push(*t);
+        let mut visit = |f: Option<&Function>, e: &Expr| {
+            if let Expr::Call {
+                form: CallForm::Plain,
+                name,
+                ..
+            } = e
+            {
+                note(name, false);
+            }
+            let Expr::Call {
+                form: CallForm::Method | CallForm::Protocol(_),
+                name,
+                args,
+                ..
+            } = e
+            else {
+                return true;
+            };
+            let name = crate::prelude::method_surface(name);
+            note(name, true);
+            let head = match args.first() {
+                Some(Expr::Var { name, .. }) => Some(name.as_str()),
+                _ => None,
+            };
+            // `ns.f(..)` calls a namespace's `f`, which no home answers.
+            let namespace = |h: &str| p.imports.iter().any(|i| i.namespace.as_deref() == Some(h));
+            if head.is_some_and(namespace) {
+                return true;
+            }
+            // `Some(None)` where no home answers the receiver, `Some(k)`
+            // where its syntax fixes home `k`.
+            let key = std::cell::OnceCell::new();
+            let other = |t: &str| {
+                let k = key.get_or_init(|| {
+                    let (f, recv) = (f?, args.first()?);
+                    match own_bound(m, f, recv) {
+                        true => Some(None),
+                        false => keys.receiver(f, recv).filter(|k| homed(k)).map(Some),
                     }
+                });
+                k.as_ref().map(|k| k.as_deref() != Some(t))
+            };
+            for (t, _) in crate::prelude::TYPE_HOMES {
+                let owns = || {
+                    crate::prelude::TYPE_HOME_FNS
+                        .binary_search(&(t, name))
+                        .is_ok()
+                        && other(t) != Some(true)
+                };
+                if !heads.contains(t) && (head == Some(*t) || owns()) {
+                    heads.push(*t);
                 }
-                true
-            });
+            }
+            true
+        };
+        for (f, b) in fns.chain(tests) {
+            crate::ast::each_expr(b, &mut |e| visit(f, e));
+        }
+        for g in &p.globals {
+            crate::ast::each_expr_in(&g.init, &mut |e| visit(None, e));
         }
         // A cut body is not parsed yet: a home's function it spells after a
         // `.` may be a dot call of it.

@@ -365,9 +365,11 @@ OFn = 'fn' name:MemberName TypeBinder? '(' (Alone / &(SelfCap? 'self') Recv 'sel
 
 Type = Inter ('|' Inter)*
 Inter = TypeAtom ('&' TypeAtom)*
-nest TypeAtom = RecordType / FnType / Literal / TupleType / DottedType / NamedType
+nest TypeAtom = RecordType / FnType / Literal / TupleType / AnyType / DottedType / NamedType
 // `(A, B)` is the record of two fields known by position; `(A)` groups.
 TupleType = '(' Type (',' Type)* ')'
+// A value of any type with an impl of the protocol.
+AnyType = &('any' ident) 'any' (&(ident '.') ident ('.' Ident)+ / TypeName)
 // The one value a literal type holds, and what a literal arm compares with.
 Literal = plainStr / '-'? whole / 'true' / 'false'
 // A declaration's type argument: a type, a constant, `true` or `false`, which the checker

@@ -417,7 +417,8 @@ struct Written {
     /// The function values the module's bodies store and pass, each once.
     sources: Vec<StoredSource>,
     /// Each given function whose calls open nothing, by module key and
-    /// written name ([`crate::effects::StateUse::opens`]).
+    /// written name ([`crate::effects::StateUse::opens`]); none where the
+    /// module reaches an `any P`.
     closed: Vec<(String, String)>,
 }
 
@@ -503,12 +504,16 @@ impl Entry {
         let fenced = vyrn_frontend::checker::fenced(&program, &world.ownership.record);
         let mut rows = BTreeMap::new();
         let mut closed = Vec::new();
+        // A program adds cases to an `any P`, whose members and releases the
+        // module's bodies then run, so where the module reaches one none is closed.
+        let held =
+            (program.type_decls.iter()).any(|d| vyrn_frontend::any::protocol(&d.name).is_some());
         for (i, f) in (0..).zip(&program.functions) {
             let Some(k) = home(f, root).filter(|_| loader::is_given(f)) else {
                 continue;
             };
             let at = program.source_id(vyrn_frontend::ast::SourceBody::Fn(i));
-            if world.state_use(at).is_some_and(|u| !u.opens) {
+            if !held && world.state_use(at).is_some_and(|u| !u.opens) {
                 closed.push((
                     k.to_string(),
                     program.spellings.written(&f.name).to_string(),

@@ -1,0 +1,15 @@
+a_modify_parameter_holds_a_value_where_the_function_ends.vyrn:14:0: `b` holds no value where the function ends: `consume` took it, and the caller reads the place of a `modify` parameter after the call
+  fix: store a value into `b` first
+a_modify_parameter_holds_a_value_where_the_function_ends.vyrn:20:0: `b.s` holds no value where the function ends: `consume` took it, and the caller reads the place of a `modify` parameter after the call
+  fix: store a value into `b.s` first
+a_modify_parameter_holds_a_value_where_the_function_ends.vyrn:27:0: `b.s` holds no value where the function ends: `consume` took it, and the caller reads the place of a `modify` parameter after the call
+  fix: store a value into `b.s` first
+a_modify_parameter_holds_a_value_where_the_function_ends.vyrn:34:0: `b` holds no value where the function ends: `consume` took it, and the caller reads the place of a `modify` parameter after the call
+  fix: store a value into `b` first
+a_modify_parameter_holds_a_value_where_the_function_ends.vyrn:41:0: `b` holds no value where the function ends: `consume` took it, and the caller reads the place of a `modify` parameter after the call
+  fix: store a value into `b` first
+a_modify_parameter_holds_a_value_where_the_function_ends.vyrn:46:0: `b.s` holds no value where a cancelled wait ends the function: `consume` took it, and the caller reads the place of a `modify` parameter after the call
+  fix: store a value into `b.s` first
+a_modify_parameter_holds_a_value_where_the_function_ends.vyrn:51:21: `b` was moved here into the binding `o`
+line 52: ... and `b` is used again here
+  fix: `b.copy()` if both sides need a value

@@ -95,6 +95,37 @@ projection `{name}` does not match protocol `{protocol}`: it declares `{want}`, 
 
 [Example](../compiler/vyrn-cli/tests/check/a_union_takes_no_impl_a_member_lacks.vyrn)
 
+## AnyNoProtocol
+
+`any {p}` names no protocol: `any` stands before a protocol, and there is no protocol `{p}`
+
+[Example](../compiler/vyrn-cli/tests/check/an_any_protocol_needs_members_that_tell_no_type.vyrn)
+
+## AnyInUnion
+
+`any {p}` is no case of a union: a value of a type with an impl of `{p}` could be either
+
+- Fix: write `any {p}` alone, and `impl {p}` for the other types
+
+[Example](../compiler/vyrn-cli/tests/check/an_any_protocol_needs_members_that_tell_no_type.vyrn)
+
+## AnyUnfit
+
+`any {p}` cannot be a type: {through}{why}, and a call on an `any {p}` does not know which type it holds
+
+- Fix: take a type parameter, `<T: {p}>`, where one type at a time is enough
+- Fix: declare a union of the types, `type U = A | B`, and match on it
+
+[Example](../compiler/vyrn-cli/tests/check/an_any_protocol_needs_members_that_tell_no_type.vyrn)
+
+## AnyHolds
+
+`any {p}` cannot hold every value given to it: {why}
+
+- Fix: return what changes from a member that takes `self` or `consume self`
+
+[Example](../compiler/vyrn-cli/tests/check/an_any_protocol_holds_no_member_that_changes_it_and_waits.vyrn)
+
 ## MethodMismatchesProtocol
 
 `{head}` does not match protocol `{protocol}`: it declares `{want}`, this provides `{got}`
@@ -887,6 +918,15 @@ a block arm needs a function body around it
 
 [Example](../compiler/vyrn-cli/tests/check/rejects_wrong_pattern_for_scrutinee.vyrn)
 
+## AnyMatched
+
+a pattern cannot ask which type a value of {ty} holds: any type with an impl of `{p}` may be in it
+
+- Fix: add a member to `{p}` that answers what the arms do
+- Fix: declare a union of the types, `type U = A | B`, and match on it
+
+[Example](../compiler/vyrn-cli/tests/check/a_match_asks_no_type_of_an_any_protocol.vyrn)
+
 ## VariantNotImported
 
 `{vname}` is a variant of `{ty}`, which this module does not import: add `import {{ {name} }} from "{module}"`
@@ -987,6 +1027,30 @@ write `{union}` as the type, which holds both {a} and {b}
 
 [Example](../compiler/vyrn-cli/tests/check/a_case_is_not_read_as_another_of_its_union.vyrn)
 
+## AnyOfParam
+
+take `any {p}` here in place of `{t}`: only each call knows the type `{t}` stands for
+
+[Example](../compiler/vyrn-cli/tests/check/a_value_enters_an_any_protocol_by_its_impl.vyrn)
+
+## AnyByImpl
+
+write `impl {p} for {ty}`: a type enters `any {p}` by its impl of `{p}`
+
+[Example](../compiler/vyrn-cli/tests/check/a_value_enters_an_any_protocol_by_its_impl.vyrn)
+
+## AnyInside
+
+build the {to} from its values: a value enters `any {p}` by itself, never inside another
+
+[Example](../compiler/vyrn-cli/tests/check/a_value_enters_an_any_protocol_by_its_impl.vyrn)
+
+## AnyStays
+
+ask it through a member of `{p}`: an `any {p}` does not turn back into its type
+
+[Example](../compiler/vyrn-cli/tests/check/a_value_enters_an_any_protocol_by_its_impl.vyrn)
+
 ## ArmMismatch
 
 {form} have differing types: {rt} vs {bty}
@@ -1066,6 +1130,16 @@ comparison needs matching numeric or String operands, or a type with `impl Ord`,
 a `{name}` is never {cv} (predicate `where {pred}` is false), so this comparison is always `{verdict}`
 
 [Example](../compiler/vyrn-cli/tests/check/a_comparison_that_never_holds_is_refused.vyrn)
+
+## AnyCompared
+
+`{op}` has no meaning for two values of {ty}: each may hold a value of another type, and `{p}` does not say how they compare
+
+- Fix: compare what `{p}` declares, `{member}`
+- Fix: write `impl {role} for {ty}`, whose member reads both values through `{p}`
+- Fix: declare a union of the types, `type U = A | B`, with an `impl {role}`, where you know them all
+
+[Example](../compiler/vyrn-cli/tests/check/two_values_of_an_any_protocol_have_no_equality.vyrn)
 
 ## LogicOperands
 
@@ -2002,6 +2076,14 @@ a module-state initializer cannot wait, and `{callee}` waits: state is set befor
 `{fname}` argument {arg} is `modify`; pass a mutable variable, not a temporary
 
 [Example](../compiler/vyrn-cli/tests/check/rejects_modify_with_temporary_argument.vyrn)
+
+## ModifyEntry
+
+a call cannot change an entry of the map in `{root}` where it lies, because the key may be missing
+
+- Fix: change a copy of the value, and store it with `[key] = ..`
+
+[Example](../compiler/vyrn-cli/tests/check/a_modify_argument_is_an_element_a_store_reaches.vyrn)
 
 ## RefinedHandoff
 
@@ -3414,6 +3496,14 @@ line {here}: ... and {by} takes `{s}`, so `{s}` must be a value of its own
 
 [Example](../compiler/vyrn-cli/tests/refusals/r87_a_for_over_a_read_stream_parameter.vyrn)
 
+## ModifyLeftEmpty
+
+`{s}` holds no value where {at}: `consume` took it, and the caller reads the place of a `modify` parameter after the call
+
+- Fix: store a value into `{s}` first
+
+[Example](../compiler/vyrn-cli/tests/check/a_modify_parameter_holds_a_value_where_the_function_ends.vyrn)
+
 ## TakenApart
 
 {what} takes apart a `{t}`, and another module declares the release of `{t}`
@@ -3560,6 +3650,8 @@ internal error: the core cannot state {what}, so `{body}` is not judged
 ## CoreGapAt
 
 internal error: the core cannot state {what} `{detail}`, so `{body}` is not judged
+
+[Example](../compiler/vyrn-cli/tests/check/an_any_protocol_needs_members_that_tell_no_type.vyrn)
 
 ## FunctionFallsThrough
 
@@ -3748,6 +3840,15 @@ the receiver of `{shown}` expects {pty}, found {aty}
 
 [Example](../compiler/vyrn-cli/tests/check/json_schema_of_a_type_parameter_is_refused.vyrn)
 
+## AnyUncoded
+
+`{shown}` has no JSON for {ty}: an `any {p}` may hold a value of any type with an `impl {p}`, and JSON cannot say which
+
+- Fix: write a record of what `{p}` answers
+- Fix: declare a union of the types, `type U = A | B`, whose JSON names each
+
+[Example](../compiler/vyrn-cli/tests/check/an_any_protocol_has_no_json.vyrn)
+
 ## NotCodable
 
 `{shown}` cannot decode into `{off}` (not a codable type)
@@ -3880,7 +3981,7 @@ field `{field}` is {fty} but assigned {vty}
 
 `{name}[i] = ..` needs an Array, a Map, or a type whose impl declares the `atSet` projection (`fn atSet(modify self, ..) -> modify T`), found {other}
 
-[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_modify_argument_is_an_element_a_store_reaches.vyrn)
 
 ## ArrayIndexType
 
