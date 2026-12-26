@@ -453,7 +453,7 @@ static int op_read(struct op* q, size_t most) {
     return OP_DONE;
 }
 
-/* The write `op` waits no more: it is done or cancelled. */
+/* The write `op` waits no more: it is done or cancelled. The next one is due. */
 static void leave_writes(intptr_t op) {
     struct op* q = (struct op*)op;
     struct held* h = find(q->of, STREAM);
@@ -462,13 +462,14 @@ static void leave_writes(intptr_t op) {
             *at = q->then;
             break;
         }
+    if (h && h->writes) h->writes->until = 1;
     q->end = NULL;
 }
 
 static int op_write(struct op* q, struct span b) {
     struct held* h = find(q->of, STREAM);
     if (!h) return gone(q);
-    int turn = !h->writes || h->writes == q, bad = 0;
+    int turn = !h->writes || h->writes == q, first = turn, bad = 0;
     while (turn && !bad && q->sent < b.n) {
         size_t left = b.n - q->sent;
         int n = (int)send(h->s, (const char*)b.p + q->sent, (int)(left > 1u << 30 ? 1u << 30 : left), SEND_FLAGS);
@@ -491,7 +492,9 @@ static int op_write(struct op* q, struct span b) {
         q->on = (intptr_t)q;
         q->end = leave_writes;
     }
-    return wait_for(q, h->s, POLLOUT);
+    /* Only the first watches the socket: another would be woken for room it may
+       not use, and the poll of macOS tells one of two that watch for the same. */
+    return first ? wait_for(q, h->s, POLLOUT) : OP_WAITS;
 }
 
 static int op_receive(struct op* q) {

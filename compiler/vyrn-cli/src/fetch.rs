@@ -330,6 +330,14 @@ impl Net {
         }
         self.since = 0;
         let now = Instant::now();
+        // A write that ended made the next one on its connection due.
+        for conn in std::mem::take(&mut self.sockets.turns) {
+            for p in &mut self.parked {
+                if matches!(p.act, Act::Write { conn: c, .. } if c == conn) {
+                    p.until = Some(now);
+                }
+            }
+        }
         let until = self.parked.iter().filter_map(|p| p.until).min();
         let due = until.map(|t| t.saturating_duration_since(now));
         let left = left.into_iter().chain(due).min();
