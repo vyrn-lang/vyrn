@@ -88,11 +88,13 @@
 - [std/rpc](std/rpc.md) — Typed RPC as a library, built on generator imports.
 - [std/rpc.editor](std/rpc.editor.md) — Editor support for the generators `std/rpc` exports.
 - [std/scan](std/scan.md) — One comment- and string-aware cursor over foreign text (CSS, ICU
+- [std/screen](std/screen.md) — Tests of a view without a browser: show it, find its elements, click and type, and
 - [std/seqmodel](std/seqmodel.md) — The logic's model of an array: a list of its elements, and the
 - [std/serve](std/serve.md) — An HTTP/1.1 server: `serve` listens and answers every request with a
 - [std/set](std/set.md) — `Set<K>`, a collection that holds each value once and keeps the order in
 - [std/simd](std/simd.md) — The home of the SIMD vector types and the comparison masks: their builtin
 - [std/slots](std/slots.md) — A generational slab over `Array`, in Vyrn.
+- [std/snapshot](std/snapshot.md) — Compares a test's text with the one a file keeps, and shows what changed.
 - [std/static](std/static.md)
 - [std/storage](std/storage.md)
 - [std/stream](std/stream.md) — The linear `Stream<T>` combinators, written in Vyrn.
@@ -102,6 +104,7 @@
 - [std/syntax](std/syntax.md) — A parser written from a `.syntax` grammar, as ordinary Vyrn code.
 - [std/syntaxreport](std/syntaxreport.md) — A refusal's sentence, for the modules `syntaxReport` (`std/syntax`) writes.
 - [std/task](std/task.md) — Waiting for the host: `sleep`, the host's timer, and the run queue.
+- [std/test](std/test.md) — How `vyrn test` runs a test: marks that skip, retry or time one, and hooks around each.
 - [std/text](std/text.md) — UTF-8 decoding and byte-offset line and column, in Vyrn.
 - [std/theme](std/theme.md) — A design system as data: tokens, and the values each variant may take.
 - [std/tile](std/tile.md) — Integer matrix tiles: `mmaInt8` and `mmaUInt8`, the CPU oracle a GPU tile
