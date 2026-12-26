@@ -239,6 +239,10 @@ fn chained(st: &State, n: Option<Name>, k: Name) -> bool {
     std::iter::successors(n, |n| st.alias(*n).and_then(|x| x.via)).any(|n| n == k)
 }
 
+/// Where a function hands its `modify` parameters back
+/// ([`Kernel::params_filled`]).
+const RETURNS: &str = "the function ends";
+
 /// A path as a sentence spells it: `.[]` reads `[..]`, any index.
 fn spell(path: &str) -> String {
     path.replace(".[]", "[..]")
@@ -808,6 +812,8 @@ fn run(
             Some(St::Block { site, .. }) => *site,
             _ => NodeId::NONE,
         };
+        let filled = k.params_filled(&st, RETURNS);
+        k.also(filled);
         let live = st.live();
         let ended = k.scope_end(&mut st, &live, End::Exit(Exit::Block, site));
         k.also(ended);
@@ -1761,8 +1767,28 @@ impl<'b> Kernel<'b> {
         out
     }
 
+    /// Refuses an exit with a `modify` parameter, or a part of one, still
+    /// taken: the caller goes on to read and release its place.
+    fn params_filled(&self, st: &State, at: &str) -> Result<(), Refusal> {
+        for n in &self.body.params {
+            if !self.owned(*n) || !self.body.names[n.index()].is_modify_param() {
+                continue;
+            }
+            let hole = match st.own(*n) {
+                Own::Gone => Some(""),
+                _ => st.holes(*n).first().map(String::as_str),
+            };
+            if let Some(h) = hole.filter(|_| guard!(ModifyLeftEmpty, true)) {
+                let s = format!("{}{}", self.src(*n), spell(h));
+                return Err(self.refuse(self.here, rule!(ModifyLeftEmpty, s, at)));
+            }
+        }
+        Ok(())
+    }
+
     fn name_end(&mut self, st: &mut State, n: Name, end: End) -> Result<(), Refusal> {
-        if !self.owned(n) {
+        // The caller releases a `modify` parameter ([`Kernel::params_filled`]).
+        if !self.owned(n) || self.body.names[n.index()].is_modify_param() {
             return Ok(());
         }
         if st.own(n) == Own::Static {
@@ -2341,6 +2367,7 @@ impl<'b> Kernel<'b> {
         let mut edge = st.clone();
         self.stmts(&c.rows, &mut edge)?;
         self.here = c.line;
+        self.params_filled(&edge, "a cancelled wait ends the function")?;
         let live = edge.live();
         self.scope_end(&mut edge, &live, End::Exit(Exit::Cancel, c.site))?;
         (self.here, self.stmt, self.by) = (row.0, row.1, row.2);
@@ -2959,6 +2986,8 @@ impl<'b> Kernel<'b> {
                     self.ends(st, s);
                 }
                 let exit = if *is_try { Exit::Try } else { Exit::Return };
+                let filled = self.params_filled(st, RETURNS);
+                self.also(filled);
                 let live = st.live();
                 self.scope_end(st, &live, End::Exit(exit, *site))?;
                 st.ended = true;

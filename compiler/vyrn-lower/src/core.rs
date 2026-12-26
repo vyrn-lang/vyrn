@@ -74,6 +74,21 @@ fn param_borrow(cap: Capability, name: &str, lambda: bool) -> Option<BorrowKind>
     })
 }
 
+/// Whether `f` writes a `consume` of `name` or of a part of it.
+fn empties(f: &Function, name: &str) -> bool {
+    let Some(body) = f.body.written() else {
+        return false;
+    };
+    let mut found = false;
+    vyrn_frontend::ast::each_expr(body, &mut |e| {
+        if let Expr::Consume { place, .. } = e {
+            found |= vyrn_frontend::ast::place_path(place).is_some_and(|(root, _)| root == name);
+        }
+        !found
+    });
+    found
+}
+
 /// A `std/mem` header load `load32At(base, "T.f")` or store
 /// `store64At(base, "T.f", v)` whose part [`layout::header_part`] states with
 /// the width the name gives: the load or store, its width, the base, the
@@ -1492,7 +1507,12 @@ fn seeded<'a>(
             let is_release = b.proto.is_release_fn(&f.name);
             for p in &f.params {
                 let pty = vyrn_frontend::types::substitute(&p.ty, &subst);
-                let owned = p.capability == Capability::Consume && b.owns(&pty) && !is_release;
+                // A `modify` parameter the body empties with a `consume` is the
+                // body's own until the exit, where the kernel asks for a value
+                // in it ([`crate::kernel`]).
+                let kept = p.capability == Capability::Consume && !is_release;
+                let emptied = p.capability == Capability::Modify && empties(f, &p.name);
+                let owned = (kept || emptied) && b.owns(&pty);
                 let n = b.name(&p.name, pty, owned, f.line);
                 if is_release {
                     b.body.released = Some(n);
@@ -6172,7 +6192,8 @@ impl<'a> Builder<'a> {
         let info = &self.body.names[n.index()];
         let owned = match takes {
             Takes::Never => false,
-            Takes::Last => info.releases && !info.borrow,
+            // A `modify` parameter leaves only by a written `consume`.
+            Takes::Last => info.releases && !info.borrow && !info.is_modify_param(),
             Takes::Part => self.owns(&info.ty),
         };
         owned && info.heap && !self.frame.reading.contains(&n)

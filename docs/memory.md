@@ -114,6 +114,13 @@ is refused while the hole is open. A store into `p.name` fills the hole. An elem
 refused. A part read as a statement, `p.name` or `xs[0].s`, takes nothing and
 leaves no hole.
 
+A `modify` parameter may be taken too, whole or in part, where a store gives
+its place a value again before the function ends: `let o = consume self`, then
+`self = grown(o)`. So a function can match on a value it changes and hand its
+parts on without a copy. Each way out needs the store: a `return`, a `?`, the
+end of the body, and an `await`, where a cancelled wait ends the function. A
+trap ends the program, and nothing reads the place after it.
+
 ## A result is owned, unless the signature lends it
 
 `fn f(..) -> T` gives the caller its own `T`. A function may not return a
@@ -337,6 +344,7 @@ one owner is not enough:
 | A `modify` argument read again in the same call | `` `a` is passed to `bump` as `modify` and read again in the same call `` |
 | A `consume` argument passed again in the same call | `` `x` is consumed by `g(..)`, and `x` is passed to the same call `` |
 | A whole use of a value with a hole | `` `p.name` was taken out of `p` here `` |
+| A `modify` parameter with no value where the function ends | `` `b.s` holds no value where the function ends `` |
 | A must-use value never disposed, or disposed twice | `` `s` is a `Stream<Int64>` and is never disposed `` |
 | A `break` out of a loop that owns must-use elements | `` `t` does not reach every element of `xs`: a `break` or a `return` leaves the rest undisposed `` |
 | A store over a held must-use value | `` `t` holds a must-use value, and a store over it would release it undisposed `` |

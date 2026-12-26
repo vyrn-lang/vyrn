@@ -1698,6 +1698,10 @@ rules! {
         place to leave a hole in"
         fix "drop the `consume`: the value is already owned";
     ConsumedBorrow { root, what } "`{root}` may not be consumed: it is {what}";
+    ModifyLeftEmpty { s, at }
+        "`{s}` holds no value where {at}: `consume` took it, and the caller reads the place \
+        of a `modify` parameter after the call"
+        fix "store a value into `{s}` first";
     // A declared release takes its value whole, so only the module that
     // declares the type takes one apart.
     TakenApart { what, t }
