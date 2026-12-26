@@ -330,14 +330,13 @@ fn each_name(s: &mut Stored, f: &mut impl FnMut(&mut dyn Spelt)) {
     let j = &mut s.judgment;
     for w in &mut j.frames {
         frame_name(&mut w.name, f);
-        let writes = std::mem::take(&mut w.writes);
-        w.writes = (writes.into_iter())
-            .map(|mut n| {
-                f(&mut n);
-                n
-            })
-            .collect();
+        for (g, _) in &mut w.state {
+            f(g);
+        }
         for c in &mut w.calls {
+            for g in &mut c.lends {
+                f(g);
+            }
             f(&mut c.callee);
             if let Some(t) = &mut c.through {
                 type_names(t, f);
@@ -992,7 +991,10 @@ impl<'a> Enc<'a> {
         self.list(j.frames.iter().zip(&j.state), |e, (f, state)| {
             e.s(&f.name);
             e.u(mask_of(f.own));
-            e.list(f.writes.iter(), |e, w| e.s(w));
+            e.list(f.state.iter(), |e, (g, stored)| {
+                e.s(g);
+                e.u(usize::from(*stored));
+            });
             e.list(f.lambdas.iter(), |e, l| e.u(*l));
             e.list(f.calls.iter(), |e, c| {
                 e.s(&c.callee);
@@ -1000,6 +1002,7 @@ impl<'a> Enc<'a> {
                 e.u(mark_code(c));
                 e.list(c.through.iter(), Enc::ty);
                 e.list(c.most.iter(), |e, m| e.u(mask_of(*m)));
+                e.list(c.lends.iter(), |e, g| e.s(g));
             });
             e.list(f.bounds.iter(), |e, b| {
                 e.s(&b.callee);
@@ -1174,9 +1177,9 @@ impl<'t> Dec<'t> {
                     signed: v % 2 == 1,
                 }
             }
-            NAMED => Type::Named(self.s()?.into()),
-            PARAM => Type::Param(self.s()?.into()),
-            APP => Type::App(Head::Decl(self.s()?.into()), self.list(Dec::arg)?),
+            NAMED => Type::Named(self.name()?),
+            PARAM => Type::Param(self.name()?),
+            APP => Type::App(Head::Decl(self.name()?), self.list(Dec::arg)?),
             UNION => Type::Union(self.tys()?),
             FN => Type::Fn(self.tys()?, self.boxed()?),
             RECORD => Type::Record(self.list(|d| {
@@ -1218,6 +1221,7 @@ impl<'t> Dec<'t> {
             born,
             passes,
             mark,
+            lends: self.list(Dec::name)?,
         })
     }
 
@@ -1243,12 +1247,12 @@ impl<'t> Dec<'t> {
         let walked = Walked {
             name,
             own,
-            writes: self.list(Dec::s)?,
+            state: self.list(|d| Some((d.name()?, d.u()? != 0)))?,
             lambdas: self.list(Dec::u)?,
             calls: self.list(Dec::call)?,
             bounds: self.list(Dec::bound_fn)?,
         };
-        let answer = self.list(|d| Some((d.name()?, d.list(Dec::s)?)))?;
+        let answer = self.list(|d| Some((d.name()?, d.list(Dec::name)?)))?;
         Some((walked, answer))
     }
 

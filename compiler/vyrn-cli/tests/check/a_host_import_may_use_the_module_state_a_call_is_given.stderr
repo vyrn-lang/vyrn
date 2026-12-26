@@ -1,0 +1,3 @@
+a_host_import_may_use_the_module_state_a_call_is_given.vyrn:17:0: `grow` is given `xs` as `modify`, and `size` uses `xs` during the call: a `modify` borrow is exclusive
+  fix: use the parameter of `grow` in place of `xs`
+  fix: or take the parameter away and write `xs` by its name

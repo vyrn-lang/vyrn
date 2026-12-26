@@ -1178,6 +1178,11 @@ rules! {
         same call: a `modify` borrow is exclusive"
         fix "`{root}.copy()` for the second argument"
         fix "or split the call so the two accesses do not overlap";
+    StateLent { state, callee, user }
+        "`{callee}` is given `{state}` as `modify`, and {user} uses `{state}` during the \
+        call: a `modify` borrow is exclusive"
+        fix "use the parameter of `{callee}` in place of `{state}`"
+        fix "or take the parameter away and write `{state}` by its name";
     UnterminatedString {} "unterminated string literal";
     UnterminatedEscape {} "unterminated escape in string";
     UnterminatedInterpString {} "unterminated string in interpolation";
