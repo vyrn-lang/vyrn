@@ -8,6 +8,16 @@ other body is refused with 501. Every response but a stream's announces its
 length, so the next request may follow on its connection. A stream's end is
 its connection's.
 
+## NoReply
+
+```vyrn
+type NoReply = "badUrl" | "unreachable" | "untrusted" | "badResponse"
+```
+
+Why a request has no response, for `std/fetch` to say: its URL is none,
+nothing answered or the answer broke off, the server is not who its
+certificate has to name, or what came is no HTTP response.
+
 ## headLimit
 
 ```vyrn
@@ -156,7 +166,7 @@ The bytes of `b` from `start` to the one before `end`.
 type Frame = { opcode: UInt8, last: Bool, payload: Array<UInt8>, end: Int64 }
 ```
 
-A frame a client sent on a WebSocket: its opcode, whether it ends its
+A frame that came on a WebSocket: its opcode, whether it ends its
 message, its payload unmasked, and the byte it ends before.
 
 ## messageLimit
@@ -165,17 +175,17 @@ message, its payload unmasked, and the byte it ends before.
 fn messageLimit() -> Int64
 ```
 
-The most bytes one message from a client may have.
+The most bytes one message that comes may have.
 
 ## inbound
 
 ```vyrn
-fn inbound(b: Array<UInt8>, from: Int64) -> Result<Option<Frame>, Int64>
+fn inbound(b: Array<UInt8>, from: Int64, masked: Bool) -> Result<Option<Frame>, Int64>
 ```
 
 The frame of `b` that starts at `from`, `None` while not all of it came, or
 the code that closes the socket after a frame RFC 6455 forbids: 1002, and
-1009 for one above `messageLimit`.
+1009 for one above `messageLimit`. `masked` says that a client sent it.
 
 ## foreign
 

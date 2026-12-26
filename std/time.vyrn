@@ -1,16 +1,28 @@
-/// Wall-clock time at the host boundary, and a pure calendar breakdown.
+/// Wall-clock time at the host boundary, the calendar, and dates as text.
 ///
 /// `now()` and `monotonic()` are host effects, so generators and comptime code
 /// cannot call them; the parity harness fixes the clock with `VYRN_FIXED_TIME`.
-/// The calendar breakdown and the formatters are pure. UTC only: no timezone
-/// database, no DST, no locale.
+/// Everything else is pure. The calendar is the Gregorian one, before 1582
+/// too, and it reads UTC: `std/zone` gives the clocks of a time zone. No locale.
 
-/// Milliseconds since the Unix epoch, UTC. A distinct type, so a timestamp does
-/// not mix with a plain count.
-export type Instant = Int64 where value >= 0
+import { floorDiv, floorMod } from "std/math"
 
-/// A UTC calendar date, the pure breakdown of an `Instant`'s day component.
+/// Milliseconds since the Unix epoch, UTC, negative before 1970: a hundred
+/// million days either way, as in JavaScript. A distinct type, so a timestamp
+/// does not mix with a plain count.
+export type Instant = Int64 where value >= -8640000000000000 && value <= 8640000000000000
+
+/// A calendar date.
 export type Civil = { export year: Int64, export month: Int64, export day: Int64 }
+
+/// A date and a time of day, with no time zone: what a wall clock shows.
+export type DateTime = {
+    export date: Civil,
+    export hour: Int64,
+    export minute: Int64,
+    export second: Int64,
+    export millis: Int64,
+}
 
 /// The host clock, implemented by the runtime shim; honours `VYRN_FIXED_TIME`.
 intrinsic fn hostNowMillis() -> Int64 effects clock
@@ -34,16 +46,16 @@ export fn toMillis(i: Instant) -> Int64 {
     return i
 }
 
-/// An instant from raw epoch milliseconds, validated non-negative.
+/// An instant from epoch milliseconds; traps outside the range of `Instant`.
 export fn fromMillis(n: Int64) -> Instant {
     return n
 }
 
-/// The UTC date `days` whole days after the Unix epoch, by Howard Hinnant's
-/// `civil_from_days`; exact for `days >= 0`.
-fn civilFromDays(days: Int64) -> Civil {
-    let z = days + 719468
-    let era = z / 146097
+/// The date `n` days after 1970-01-01, or before it where `n` is negative, by
+/// Howard Hinnant's `civil_from_days`.
+export fn civilOfDay(n: Int64) -> Civil {
+    let z = n + 719468
+    let era = floorDiv(z, 146097)
     let doe = z - era * 146097
     let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
     let y = yoe + era * 400
@@ -55,9 +67,77 @@ fn civilFromDays(days: Int64) -> Civil {
     return Civil { year: year, month: m, day: d }
 }
 
+/// The days from 1970-01-01 to `c`, the inverse of `civilOfDay`. The difference
+/// of two dates' numbers is the days between them.
+export fn dayNumber(c: Civil) -> Int64 {
+    let y = if c.month <= 2 { c.year - 1 } else { c.year }
+    let era = floorDiv(y, 400)
+    let yoe = y - era * 400
+    let mp = if c.month > 2 { c.month - 3 } else { c.month + 9 }
+    let doy = (153 * mp + 2) / 5 + c.day - 1
+    return era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468
+}
+
+/// The day of the week of `c`, 0 for Sunday to 6 for Saturday.
+export fn weekday(c: Civil) -> Int64 {
+    return floorMod(dayNumber(c) + 4, 7)
+}
+
+export fn isLeapYear(year: Int64) -> Bool {
+    return year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+}
+
+/// The number of days in a month (1..12) of a year.
+export fn daysInMonth(year: Int64, month: Int64) -> Int64 {
+    if month == 2 {
+        return if isLeapYear(year) { 29 } else { 28 }
+    }
+    return if month == 4 || month == 6 || month == 9 || month == 11 { 30 } else { 31 }
+}
+
+/// The date `n` days after `c`, or before it where `n` is negative.
+export fn addDays(c: Civil, n: Int64) -> Civil {
+    return civilOfDay(dayNumber(c) + n)
+}
+
+/// The date `n` months after `c`, or before it where `n` is negative. A day the
+/// month does not have is its last: a month after January 31 is February 28.
+export fn addMonths(c: Civil, n: Int64) -> Civil {
+    let months = c.year * 12 + c.month - 1 + n
+    let year = floorDiv(months, 12)
+    let month = months - year * 12 + 1
+    let last = daysInMonth(year, month)
+    return Civil { year: year, month: month, day: if c.day < last { c.day } else { last } }
+}
+
+/// The UTC date and time of an instant.
+export fn dateTime(i: Instant) -> DateTime {
+    let day = floorDiv(i, 86400000)
+    let ms = i - day * 86400000
+    return DateTime {
+        date: civilOfDay(day),
+        hour: ms / 3600000,
+        minute: ms / 60000 % 60,
+        second: ms / 1000 % 60,
+        millis: ms % 1000,
+    }
+}
+
+/// The instant at which a UTC clock shows `t`, the inverse of `dateTime`. A
+/// field past its range carries into the next: hour 24 is the next day's 0.
+export fn instantOf(t: DateTime) -> Instant {
+    return utcMillis(t)
+}
+
+/// `instantOf` before the range check of `Instant`.
+fn utcMillis(t: DateTime) -> Int64 {
+    let seconds = (t.hour * 60 + t.minute) * 60 + t.second
+    return dayNumber(t.date) * 86400000 + seconds * 1000 + t.millis
+}
+
 /// The UTC calendar date (year/month/day) of an instant.
 export fn civil(i: Instant) -> Civil {
-    return civilFromDays(i / 86400000)
+    return civilOfDay(floorDiv(i, 86400000))
 }
 
 /// The UTC year of an instant.
@@ -77,55 +157,255 @@ export fn day(i: Instant) -> Int64 {
 
 /// The UTC hour of an instant (0..23).
 export fn hour(i: Instant) -> Int64 {
-    let secOfDay = (i / 1000) % 86400
-    return secOfDay / 3600
+    return dateTime(i).hour
 }
 
 /// The UTC minute of an instant (0..59).
 export fn minute(i: Instant) -> Int64 {
-    let secOfDay = (i / 1000) % 86400
-    return (secOfDay % 3600) / 60
+    return dateTime(i).minute
 }
 
 /// The UTC second of an instant (0..59).
 export fn second(i: Instant) -> Int64 {
-    return (i / 1000) % 60
+    return dateTime(i).second
 }
 
-/// Two-digit zero-padded decimal, for calendar fields 0..99.
-fn pad2(n: Int64) -> String {
-    if n < 10 {
-        return "0\{n}"
-    }
-    return "\{n}"
+/// `n` in decimal with zeros before it to `width` digits.
+fn padded(n: Int64, width: Int64) -> String {
+    return n.toString().padStart(width, "0")
 }
 
-/// Four-digit zero-padded year; a year past 9999 prints all its digits.
-fn pad4(n: Int64) -> String {
-    if n < 10 {
-        return "000\{n}"
+/// A year as ISO-8601 writes it: four digits, or a sign and six outside 0..9999.
+fn yearText(y: Int64) -> String {
+    if y < 0 {
+        return "-" + padded(-y, 6)
     }
-    if n < 100 {
-        return "00\{n}"
-    }
-    if n < 1000 {
-        return "0\{n}"
-    }
-    return "\{n}"
+    return if y > 9999 { "+" + padded(y, 6) } else { padded(y, 4) }
+}
+
+fn clockText(t: DateTime) -> String {
+    return "\{padded(t.hour, 2)}:\{padded(t.minute, 2)}:\{padded(t.second, 2)}"
+}
+
+/// `YYYY-MM-DD`.
+export fn formatDate(c: Civil) -> String {
+    return "\{yearText(c.year)}-\{padded(c.month, 2)}-\{padded(c.day, 2)}"
+}
+
+/// `YYYY-MM-DDTHH:MM:SS`, with `.mmm` where the milliseconds are not zero.
+export fn formatDateTime(t: DateTime) -> String {
+    let fraction = if t.millis == 0 { "" } else { ".\{padded(t.millis, 3)}" }
+    return "\{formatDate(t.date)}T\{clockText(t)}\{fraction}"
 }
 
 /// UTC timestamp `YYYY-MM-DD HH:MM:SS`.
 export fn format(i: Instant) -> String {
-    let c = civil(i)
-    let date = "\{pad4(c.year)}-\{pad2(c.month)}-\{pad2(c.day)}"
-    let time = "\{pad2(hour(i))}:\{pad2(minute(i))}:\{pad2(second(i))}"
-    return "\{date} \{time}"
+    let t = dateTime(i)
+    return "\{formatDate(t.date)} \{clockText(t)}"
 }
 
-/// ISO-8601 UTC timestamp `YYYY-MM-DDTHH:MM:SSZ`.
+/// The ISO-8601 UTC timestamp `parseIso` reads back: `YYYY-MM-DDTHH:MM:SSZ`,
+/// with `.mmm` before the `Z` where the milliseconds are not zero.
 export fn formatIso(i: Instant) -> String {
-    let c = civil(i)
-    let date = "\{pad4(c.year)}-\{pad2(c.month)}-\{pad2(c.day)}"
-    let time = "\{pad2(hour(i))}:\{pad2(minute(i))}:\{pad2(second(i))}"
-    return "\{date}T\{time}Z"
+    return formatDateTime(dateTime(i)) + "Z"
+}
+
+fn monthNames() -> String {
+    return "JanFebMarAprMayJunJulAugSepOctNovDec"
+}
+
+/// The date of an HTTP header, as RFC 9110 writes it:
+/// `Thu, 01 Jan 1970 00:00:00 GMT`.
+export fn formatHttp(i: Instant) -> String {
+    let t = dateTime(i)
+    let week = weekday(t.date) * 3
+    let at = t.date.month * 3 - 3
+    let name = "SunMonTueWedThuFriSat".substring(week, week + 3)
+    let month = monthNames().substring(at, at + 3)
+    let date = "\{padded(t.date.day, 2)} \{month} \{padded(t.date.year, 4)}"
+    return "\{name}, \{date} \{clockText(t)} GMT"
+}
+
+/// A text and how much of it is read. A step that does not fit leaves `ok`
+/// false, and the steps after it read nothing that counts.
+type Cursor = { text: String, at: Int64, ok: Bool }
+
+/// The byte at the cursor, or 0 at the end.
+fn peek(c: Cursor) -> UInt8 {
+    return if c.at < c.text.byteLength { c.text[c.at] } else { 0 }
+}
+
+/// Reads `b` where it is next and answers whether it was.
+fn accept(c: modify Cursor, b: UInt8) -> Bool {
+    if peek(c) != b {
+        return false
+    }
+    c.at = c.at + 1
+    return true
+}
+
+fn expect(c: modify Cursor, b: UInt8) {
+    if !accept(c, b) {
+        c.ok = false
+    }
+}
+
+/// Reads exactly `width` digits as a number from `lo` to `hi`.
+fn digits(c: modify Cursor, width: Int64, lo: Int64, hi: Int64) -> Int64 {
+    let mut n = 0
+    for _ in 0..width {
+        let b = peek(c)
+        if b < '0' || b > '9' {
+            c.ok = false
+            return lo
+        }
+        n = n * 10 + Int64(b - '0')
+        c.at = c.at + 1
+    }
+    if n < lo || n > hi {
+        c.ok = false
+        return lo
+    }
+    return n
+}
+
+/// Reads `YYYY-MM-DD`, a date the calendar has.
+fn dateAt(c: modify Cursor) -> Civil {
+    let mut year = 0
+    if accept(c, '-') {
+        year = 0 - digits(c, 6, 1, 271821)
+    } else if accept(c, '+') {
+        year = digits(c, 6, 0, 275760)
+    } else {
+        year = digits(c, 4, 0, 9999)
+    }
+    expect(c, '-')
+    let month = digits(c, 2, 1, 12)
+    expect(c, '-')
+    return Civil { year: year, month: month, day: digits(c, 2, 1, daysInMonth(year, month)) }
+}
+
+/// Reads `HH:MM`, then `:SS` and a fraction of a second where they are there.
+/// Digits past the millisecond are dropped.
+fn clockAt(c: modify Cursor, date: Civil) -> DateTime {
+    let hour = digits(c, 2, 0, 23)
+    expect(c, ':')
+    let minute = digits(c, 2, 0, 59)
+    let mut second = 0
+    let mut millis = 0
+    if accept(c, ':') {
+        second = digits(c, 2, 0, 59)
+        if accept(c, '.') {
+            let mut unit = 100
+            millis = digits(c, 1, 0, 9) * unit
+            while peek(c) >= '0' && peek(c) <= '9' {
+                unit = unit / 10
+                millis = millis + digits(c, 1, 0, 9) * unit
+            }
+        }
+    }
+    return DateTime { date: date, hour: hour, minute: minute, second: second, millis: millis }
+}
+
+/// Reads `+HH:MM`, `-HH:MM` or either without the colon, as milliseconds
+/// ahead of UTC.
+fn offsetAt(c: modify Cursor) -> Int64 {
+    let behind = accept(c, '-')
+    if !behind {
+        expect(c, '+')
+    }
+    let hours = digits(c, 2, 0, 23)
+    let _ = accept(c, ':')
+    let ms = (hours * 60 + digits(c, 2, 0, 59)) * 60000
+    return if behind { -ms } else { ms }
+}
+
+/// The instant `offset` milliseconds behind the UTC time `t`, where the cursor
+/// read all of its text and `Instant` holds it.
+fn finished(c: Cursor, t: DateTime, offset: Int64) -> Option<Instant> {
+    if !c.ok || c.at != c.text.byteLength {
+        return None
+    }
+    let ms = utcMillis(t) - offset
+    if ms < -8640000000000000 || ms > 8640000000000000 {
+        return None
+    }
+    return Some(fromMillis(ms))
+}
+
+/// The date `YYYY-MM-DD` that `s` writes; `None` for any other text and for a
+/// date the calendar does not have.
+export fn parseDate(s: String) -> Option<Civil> {
+    let mut c = Cursor { text: s.copy(), at: 0, ok: true }
+    let date = dateAt(c)
+    return if c.ok && c.at == s.byteLength { Some(date) } else { None }
+}
+
+/// The wall-clock time `YYYY-MM-DDTHH:MM` that `s` writes, with `:SS` and
+/// `.mmm` where it has them, and no zone: what `<input type="datetime-local">`
+/// sends. A `Zone` of `std/zone` gives its instant.
+export fn parseDateTime(s: String) -> Option<DateTime> {
+    let mut c = Cursor { text: s.copy(), at: 0, ok: true }
+    let date = dateAt(c)
+    if !accept(c, 't') && !accept(c, ' ') {
+        expect(c, 'T')
+    }
+    let t = clockAt(c, date)
+    return if c.ok && c.at == s.byteLength { Some(t) } else { None }
+}
+
+/// The instant that an ISO-8601 or RFC 3339 timestamp names:
+/// `2024-02-29T12:30:00Z`, `2024-02-29 12:30:00.250+02:00`, or a date alone,
+/// which is its UTC midnight. A time with no `Z` or offset names no instant, so
+/// it is `None`: `parseDateTime` reads it.
+export fn parseIso(s: String) -> Option<Instant> {
+    let mut c = Cursor { text: s.copy(), at: 0, ok: true }
+    let date = dateAt(c)
+    if c.at == s.byteLength {
+        let midnight = DateTime { date: date, hour: 0, minute: 0, second: 0, millis: 0 }
+        return finished(c, midnight, 0)
+    }
+    if !accept(c, 't') && !accept(c, ' ') {
+        expect(c, 'T')
+    }
+    let t = clockAt(c, date)
+    let offset = if accept(c, 'Z') || accept(c, 'z') { 0 } else { offsetAt(c) }
+    return finished(c, t, offset)
+}
+
+/// The instant that the date of an HTTP or mail header names:
+/// `Thu, 01 Jan 1970 00:00:00 GMT`, the weekday optional and not compared, or
+/// an offset such as `+0200` for `GMT`. The two date forms RFC 9110 calls
+/// obsolete are `None`.
+export fn parseHttp(s: String) -> Option<Instant> {
+    let mut c = Cursor { text: s.copy(), at: 0, ok: true }
+    if s.byteLength > 4 && s[3] == ',' {
+        c.at = 4
+        expect(c, ' ')
+    }
+    // The month's length needs the year, which comes after the day.
+    let day = digits(c, 2, 1, 31)
+    expect(c, ' ')
+    let names = monthNames()
+    let name = s.substring(c.at, c.at + 3)
+    let mut month = 0
+    for m in 0..12 {
+        if name == names.substring(m * 3, m * 3 + 3) {
+            month = m + 1
+        }
+    }
+    c.at = c.at + 3
+    expect(c, ' ')
+    let year = digits(c, 4, 0, 9999)
+    expect(c, ' ')
+    if month == 0 || day > daysInMonth(year, month) {
+        return None
+    }
+    let t = clockAt(c, Civil { year: year, month: month, day: day })
+    expect(c, ' ')
+    if s.endsWith(" GMT") {
+        c.at = c.at + 3
+        return finished(c, t, 0)
+    }
+    return finished(c, t, offsetAt(c))
 }

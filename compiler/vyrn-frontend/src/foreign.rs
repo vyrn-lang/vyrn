@@ -94,6 +94,7 @@ pub fn type_decl(name: String, line: usize) -> TypeDecl {
         module: None,
         doc: None,
         type_params: Vec::new(),
+        type_bounds: Default::default(),
         base: Type::Record(vec![Field {
             name: ADDRESS.to_string(),
             ty: Type::Int,

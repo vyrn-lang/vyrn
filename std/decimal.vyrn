@@ -1,0 +1,279 @@
+/// `Decimal`, a decimal number held exactly: `0.1 + 0.2 == 0.3`, for prices
+/// and other amounts a `Float64` only comes near.
+///
+/// It has as many digits as it needs, so `+`, `-` and `*` never round and
+/// never overflow. A quotient may have no end, so `divide` says how many
+/// places to keep and how to round, and there is no `/`.
+
+import { panic, assert, assertEq } from "std/assert"
+import { BigInt } from "std/bigint"
+import { parseFloat64 } from "std/num"
+
+/// A decimal number. `1.5` and `1.50` are one number, so `toString` writes the
+/// first and `toFixed(2)` the second.
+export type Decimal = {
+    // The number is `units / 10^scale`, for the least `scale` from 0 up that
+    // holds it, so equal numbers are equal field by field.
+    units: BigInt,
+    scale: Int64,
+}
+
+/// Rounds to the nearest, a half away from zero: 0.125 to 0.13.
+export type HalfUp = {}
+
+/// Rounds to the nearest, a half to the even digit, as banks do: 0.125 to 0.12.
+export type HalfEven = {}
+
+/// Drops the digits past the last place: 0.129 to 0.12.
+export type Truncate = {}
+
+/// What happens to the digits past the last place kept.
+export type Rounding = HalfUp | HalfEven | Truncate
+
+impl Eq for Decimal {}
+
+impl Hashable for Decimal {}
+
+impl Ord for Decimal {
+    fn less(self, other: Decimal) -> Bool {
+        let scale = common(self, other)
+        return self.unitsAt(scale) < other.unitsAt(scale)
+    }
+}
+
+impl Add for Decimal {
+    type Other = Decimal
+    type Output = Decimal
+    fn add(self, other: Decimal) -> Decimal {
+        let scale = common(self, other)
+        return Decimal.scaled(self.unitsAt(scale) + other.unitsAt(scale), scale)
+    }
+}
+
+impl Sub for Decimal {
+    type Other = Decimal
+    type Output = Decimal
+    fn sub(self, other: Decimal) -> Decimal {
+        return self + -other
+    }
+}
+
+impl Mul for Decimal {
+    type Other = Decimal
+    type Output = Decimal
+    fn mul(self, other: Decimal) -> Decimal {
+        return Decimal.scaled(self.units * other.units, self.scale + other.scale)
+    }
+}
+
+impl Neg for Decimal {
+    type Output = Decimal
+    fn neg(self) -> Decimal {
+        return Decimal { units: -self.units, scale: self.scale }
+    }
+}
+
+/// The digits with no zero at the end of a fraction, and no exponent.
+impl Show for Decimal {
+    fn toString(self) -> String {
+        return pointed(self.units, self.scale)
+    }
+}
+
+impl Decimal {
+    /// The whole number `n`.
+    fn of(n: Int64) -> Decimal {
+        return Decimal { units: BigInt.of(n), scale: 0 }
+    }
+
+    /// `units / 10^scale`: `Decimal.scaled(BigInt.of(1999), 2)` is 19.99, from
+    /// an amount kept in cents.
+    fn scaled(units: BigInt, scale: Int64 where value >= 0) -> Decimal {
+        let ten = BigInt.of(10)
+        let zero = BigInt.of(0)
+        let mut u = units.copy()
+        let mut s = scale
+        while s > 0 {
+            let d = u.divide(ten)
+            if d.remainder != zero {
+                return Decimal { units: u, scale: s }
+            }
+            u = d.quotient.copy()
+            s = s - 1
+        }
+        return Decimal { units: u, scale: 0 }
+    }
+
+    /// The number `s` writes: digits with an optional sign, fraction and
+    /// exponent, `-12.50` or `1.2e-3`; `None` for any other text. An exponent
+    /// past 9999 either way is `None` too, because its digits would fill memory.
+    fn parse(s: String) -> Option<Decimal> {
+        let mut digits = ""
+        let mut places = 0
+        let mut i = 0
+        if s.startsWith("-") || s.startsWith("+") {
+            digits = s.substring(0, 1)
+            i = 1
+        }
+        let whole = digitsEnd(s, i)
+        digits = digits + s.substring(i, whole)
+        let mut count = whole - i
+        i = whole
+        if i < s.byteLength && s[i] == '.' {
+            let end = digitsEnd(s, i + 1)
+            places = end - i - 1
+            digits = digits + s.substring(i + 1, end)
+            count = count + places
+            // A point needs a digit on each side.
+            if places == 0 || count == places {
+                return None
+            }
+            i = end
+        }
+        if count == 0 {
+            return None
+        }
+        if i < s.byteLength && (s[i] == 'e' || s[i] == 'E') {
+            let Some(e) = BigInt.parse(s.substring(i + 1, s.byteLength)) else { return None }
+            let Some(n) = e.toInt64() else { return None }
+            if n < -9999 || n > 9999 {
+                return None
+            }
+            places = places - n
+            i = s.byteLength
+        }
+        let Some(units) = BigInt.parse(digits) else { return None }
+        if i != s.byteLength {
+            return None
+        }
+        if places < 0 {
+            return Some(Decimal { units: units * BigInt.of(10).pow(-places), scale: 0 })
+        }
+        return Some(Decimal.scaled(units, places))
+    }
+
+    /// The number with at most `places` digits after the point.
+    fn round(self, places: Int64 where value >= 0, how: Rounding) -> Decimal {
+        if self.scale <= places {
+            return self.copy()
+        }
+        let by = BigInt.of(10).pow(self.scale - places)
+        return Decimal.scaled(rounded(self.units, by, how), places)
+    }
+
+    /// `self / other` to `places` digits after the point. Traps where `other`
+    /// is zero.
+    fn divide(self, other: Decimal, places: Int64 where value >= 0, how: Rounding) -> Decimal {
+        // The quotient of the units is off by 10^(other.scale - self.scale).
+        let shift = places + other.scale - self.scale
+        let ten = BigInt.of(10)
+        let top = if shift > 0 { self.units * ten.pow(shift) } else { self.units.copy() }
+        let bottom = if shift < 0 { other.units * ten.pow(-shift) } else { other.units.copy() }
+        return Decimal.scaled(rounded(top, bottom, how), places)
+    }
+
+    /// The number with exactly `places` digits after the point, a half rounded
+    /// away from zero: `19.9` to 2 places is `19.90`.
+    fn toFixed(self, places: Int64 where value >= 0) -> String {
+        return pointed(self.round(places, HalfUp).unitsAt(places), places)
+    }
+
+    /// The nearest `Float64`.
+    fn toFloat64(self) -> Float64 {
+        return parseFloat64(self.toString()) ?? 0.0
+    }
+
+    /// The number without its sign.
+    fn abs(self) -> Decimal {
+        return Decimal { units: self.units.abs(), scale: self.scale }
+    }
+
+    /// The units at a scale no less than the number's own.
+    fn unitsAt(self, scale: Int64) -> BigInt {
+        let more = scale - self.scale
+        return if more > 0 { self.units * BigInt.of(10).pow(more) } else { self.units.copy() }
+    }
+}
+
+fn common(a: Decimal, b: Decimal) -> Int64 {
+    return if a.scale > b.scale { a.scale } else { b.scale }
+}
+
+/// `top / bottom` as a whole number.
+fn rounded(top: BigInt, bottom: BigInt, how: Rounding) -> BigInt {
+    let d = top.divide(bottom)
+    let twice = d.remainder.abs() + d.remainder.abs()
+    let half = bottom.abs()
+    let away = match how {
+        HalfUp => !(twice < half),
+        HalfEven => half < twice || twice == half && d.quotient % BigInt.of(2) != BigInt.of(0),
+        Truncate => false,
+    }
+    if !away {
+        return d.quotient.copy()
+    }
+    return d.quotient + BigInt.of(if top.isNegative() != bottom.isNegative() { -1 } else { 1 })
+}
+
+/// `units / 10^scale` as text with `scale` digits after the point.
+fn pointed(units: BigInt, scale: Int64) -> String {
+    if scale <= 0 {
+        return units.toString()
+    }
+    let digits = units.abs().toString().padStart(scale + 1, "0")
+    let at = digits.byteLength - scale
+    let sign = if units.isNegative() { "-" } else { "" }
+    return "\{sign}\{digits.substring(0, at)}.\{digits.substring(at, digits.byteLength)}"
+}
+
+/// The offset of the first byte from `at` that is no digit.
+fn digitsEnd(s: String, at: Int64) -> Int64 {
+    let mut i = at
+    while i < s.byteLength && s[i] >= '0' && s[i] <= '9' {
+        i = i + 1
+    }
+    return i
+}
+
+fn dec(s: String) -> Decimal {
+    return match Decimal.parse(s) {
+        Some(d) => d,
+        None => panic("not a decimal: \{s}"),
+    }
+}
+
+test "text goes both ways" {
+    for s in ["0", "0.1", "-12.5", "1000", "0.000001", "123456789012345678901234567890.123456789"] {
+        assertEq(dec(s).toString(), s)
+    }
+    assertEq(dec("1.50").toString(), "1.5")
+    assertEq(dec("-0.00").toString(), "0")
+    assertEq(dec("1.2e-3").toString(), "0.0012")
+    assertEq(dec("1.25E1").toString(), "12.5")
+    assertEq(dec("12e2").toString(), "1200")
+    for s in ["", ".", "1.", ".5", "-", "1e", "1.2.3", "1,5", " 1", "0x1", "1e99999", "NaN"] {
+        assert(match Decimal.parse(s) { Some(_) => false, None => true })
+    }
+}
+
+test "arithmetic is exact" {
+    assert(dec("0.1") + dec("0.2") == dec("0.3"))
+    assertEq((dec("19.99") * Decimal.of(3)).toString(), "59.97")
+    assertEq((dec("1") - dec("0.999")).toString(), "0.001")
+    assert(dec("-1.5") < dec("-1.49") && dec("2") > dec("1.999") && dec("1.5") == dec("1.50"))
+}
+
+test "rounding" {
+    assertEq(dec("0.125").round(2, HalfUp).toString(), "0.13")
+    assertEq(dec("-0.125").round(2, HalfUp).toString(), "-0.13")
+    assertEq(dec("0.125").round(2, HalfEven).toString(), "0.12")
+    assertEq(dec("0.135").round(2, HalfEven).toString(), "0.14")
+    assertEq(dec("0.129").round(2, Truncate).toString(), "0.12")
+    assertEq(dec("10").divide(dec("3"), 4, HalfUp).toString(), "3.3333")
+    assertEq(dec("-2").divide(dec("0.3"), 2, HalfUp).toString(), "-6.67")
+    assertEq(dec("0.005").divide(dec("1000"), 2, HalfUp).toString(), "0")
+    assertEq(dec("19.9").toFixed(2), "19.90")
+    assertEq(dec("-0.004").toFixed(2), "0.00")
+    assertEq(dec("1234.5").toFixed(0), "1235")
+    assertEq(Decimal.scaled(BigInt.of(1999), 2).toFixed(2), "19.99")
+}

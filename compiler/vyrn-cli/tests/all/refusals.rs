@@ -3902,7 +3902,7 @@ fn a_std_result_clause_may_not_weaken() {
     assert!(!ok, "accepted");
     assert_eq!(
         err,
-        "std/order.vyrn:171:0: `lowerBound` no longer promises `value <= xs.length`, which \
+        "std/order.vyrn:217:0: `lowerBound` no longer promises `value <= xs.length`, which \
          `laws.lock` records and a caller outside the build may rest on\n  \
          fix: `vyrn laws accept` records the weaker law\n"
     );
@@ -3988,7 +3988,7 @@ fn a_std_module_named_from_inside_std_keeps_its_laws() {
     let err = String::from_utf8_lossy(&out.stderr).replace("\r\n", "\n");
     assert!(!out.status.success(), "accepted");
     assert!(
-        err.starts_with("order.vyrn:171:0: `lowerBound` no longer promises"),
+        err.starts_with("order.vyrn:217:0: `lowerBound` no longer promises"),
         "{err}"
     );
 }
