@@ -354,6 +354,13 @@ fn word_of<'t>(ty: &'t Type, types: &'t Types) -> &'t Type {
     }
 }
 
+/// Whether one word stands for each value of type `ty` and for no other: an
+/// integer or a `Bool`, or a value of a type parameter, which a body only
+/// moves and hands to calls.
+fn decides(ty: &Type, types: &Types) -> bool {
+    bounds(word_of(ty, types)).is_some() || matches!(ty, Type::Param(_) | Type::Elem(_))
+}
+
 /// Whether a name of type `ty` has parts or arrays a row reads: a record,
 /// a sum or an array, which [`kind_of`] reads part by part.
 fn composite(ty: &Type, types: &Types) -> bool {
@@ -446,6 +453,11 @@ pub(crate) fn lit_in(v: i64, w: Option<(i128, u128)>) -> i128 {
 /// has no slot of its own, so a row that reads one whole names each part.
 /// A returned sum's tag is the result itself.
 pub struct Slots {
+    /// Whether the word of each name decides its value ([`Slots::word`]), and
+    /// whether each element's of each array does.
+    words: Vec<bool>,
+    elem_words: Vec<bool>,
+    result_word: bool,
     kinds: Vec<Kind>,
     /// Each name's [`window`].
     windows: Vec<Option<(i128, u128)>>,
@@ -837,7 +849,13 @@ impl Slots {
             }
         }
         let (orders, thens) = laws(body.before.as_deref(), &mut rels);
+        let words = body.names.iter().map(|n| decides(&n.ty, types)).collect();
+        let elem = |k: &Kind| matches!(k, Kind::Array { elem } if decides(elem, types));
+        let elem_words = kinds.iter().map(elem).collect();
         let mut slots = Slots {
+            words,
+            elem_words,
+            result_word: returned.is_some_and(|ty| decides(ty, types)),
             kinds,
             windows,
             bounds: named,
@@ -943,6 +961,22 @@ impl Slots {
             _ => (0, &[]),
         };
         (fields.iter().enumerate()).map(move |(i, f)| (first + i, f))
+    }
+
+    /// Whether the word slot `x` holds decides the value it stands for, so a
+    /// relation may read it: two values of one word are one value. A string or
+    /// an array holds its length there and a record its parts, which two
+    /// values may share.
+    fn word(&self, x: usize) -> bool {
+        self.words
+            .get(x)
+            .copied()
+            .unwrap_or(x == self.r && self.result_word)
+    }
+
+    /// The same of the word of each element of array `a`.
+    fn elem_word(&self, a: usize) -> bool {
+        self.elem_words.get(a).copied().unwrap_or(false)
     }
 
     /// Whether name `x` is a record or a sum, which a row reads part by part.
@@ -1984,13 +2018,16 @@ fn quant(
                 Operand {
                     of: Val::Name(n),
                     part: None,
-                } if !slots.whole(n.index()) => Some(n.index()),
+                } if slots.word(n.index()) => Some(n.index()),
                 _ => None,
             },
             Arm::At(xs, i) => {
                 let Val::Name(xs) = name(xs)?.of else {
                     return None;
                 };
+                if !slots.elem_word(xs.index()) {
+                    return None;
+                }
                 match index(i)? {
                     Ok(j) => get_at(xs.index(), j),
                     Err(j) => lit_at(xs.index(), j),
@@ -4132,13 +4169,16 @@ fn clause_atom(
                         part: None,
                     },
                     i,
-                ) if slots.array(a.index()) => {
+                ) if slots.elem_word(a.index()) => {
                     let x = take();
                     let i = side_ex(i, slots).ok_or("an index outside the fragment")?;
                     out.push(Stmt::Set(x, i));
                     Ok(Ex::Get(a.index(), Box::new(Ex::Var(x))))
                 }
-                t => Ok(Ex::Var(name(t)?)),
+                t => match name(t)? {
+                    n if slots.word(n) => Ok(Ex::Var(n)),
+                    _ => Err("a relation on other than two words"),
+                },
             };
             let [x, y] = &o.args[..] else {
                 return Err("a relation on other than two words");
@@ -8026,7 +8066,7 @@ fn ex(rhs: &Rhs, slots: &Slots, w: Option<(i128, u128)>) -> Result<Ex, Unfit> {
                 .rel(callee, solved.iter().map(|(_, b)| b))
                 .ok_or("a call")?;
             let word = |a: &Arg| match a {
-                Arg::Val(Val::Name(n)) | Arg::Place(Place::Name(n)) if !slots.whole(n.index()) => {
+                Arg::Val(Val::Name(n)) | Arg::Place(Place::Name(n)) if slots.word(n.index()) => {
                     Ok(Ex::Var(n.index()))
                 }
                 _ => Err("a relation on other than two words"),
