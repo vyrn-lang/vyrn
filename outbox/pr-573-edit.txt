@@ -1,0 +1,43 @@
+kind: pr
+number: 573
+title: feat!: C libraries, processes, sockets, TLS and a server that keeps connections
+
+A program can call a C library, run other programs, open sockets with or without TLS, and serve HTTP and WebSocket clients on kept connections.
+
+## What changed
+
+- `extern "sqlite3" fn ..` calls a C library. Each declaration is checked against the library's own header.
+- `std/net` has TCP, UDP, Unix sockets and DNS, and `std/tls` runs TLS over one. Waiting on a socket does not block other tasks.
+- `std/process` runs a program, talks to it and stops it; `exit` and signals work.
+- The server keeps connections, stops cleanly, compresses answers, takes uploads, and receives WebSocket messages. A request takes 23 us, from 56.
+- A named array type states its length to the prover: an index into `type Row = Array<Int64, 4>` loses the check that one into the written type did not have.
+
+BREAKING CHANGE, each in its commit:
+
+- The effect and the capability `serve` are named `socket`. A program that calls `serve` needs the process capability too, and `serve` returns once the server stops.
+- `ws` takes a `Talk`. `WebSocket.close` and `closeCode` refuse 1004 to 1006 and 1015 to 2999.
+- `compressed` is in `std/compress`, no longer in `std/deflate`.
+
+It holds #572, which lands first.
+
+## Numbers
+
+| | before | after |
+|---|---|---|
+| one request | 56 us | 23 us |
+| one request beside 1,000 idle clients | 261 us | 121 us |
+| allocations, check of `examples/waiting.vyrn` (worst root) | | +26.93%, 1.9 ms |
+| roots that allocate over 0.1% more | | 16 of 331, those with tasks; most others shrink by 0.3% |
+| std's claims | | 1,505 proved, 60 capped, 106 open |
+
+`Allocs-Budget: 27%`: std/task keeps its tasks by id, which is what makes a request faster beside idle clients.
+
+## Gates
+
+- [x] `cargo fmt --all --check`
+- [x] `cargo build --release -p vyrn-cli`, 0 warnings
+- [x] `cargo nextest run --release --workspace`, and 2,182 tests with debug assertions
+- [x] ignored suites, with the wasm manifest and std's proofs
+- [x] site, components, editor server and API pages
+- [x] `spirv` and `guardmut`
+- [ ] Windows and arm: the merge queue runs them; macOS runs on main after the merge
