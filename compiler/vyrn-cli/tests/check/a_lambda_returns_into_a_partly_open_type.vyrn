@@ -1,0 +1,30 @@
+// What a lambda returns solves the open part of the type its place expects, and
+// each `return` takes the part the place already gives.
+import { print } from "std/io"
+
+fn run<T>(f: fn(Int64) -> Result<T, String>) -> Result<T, String> {
+    return f(4)
+}
+
+fn half(n: Int64) -> Result<Int64, String> {
+    if n % 2 == 1 {
+        return Err("odd")
+    }
+    return Ok(n / 2)
+}
+
+fn main() -> Int64 {
+    let a = run(n -> {
+        let h = half(n)?
+        if h > 5 {
+            return Err("big")
+        }
+        return Ok("half \{h}")
+    })
+    print(a ?? "none")
+    // `Err` alone says nothing of `T`: the binding or the call does.
+    let b: Result<Int64, String> = run(n -> { return Err("no") })
+    let c = run<Bool>(n -> Err("no"))
+    print("\{b ?? 1} \{c ?? true}")
+    return 0
+}

@@ -1,0 +1,2 @@
+a_lambda_leaves_a_type_open.vyrn:8:13: cannot infer type parameter `T` of `run`
+a_lambda_leaves_a_type_open.vyrn:9:13: cannot infer type parameter `T` of `run`

@@ -8063,7 +8063,7 @@ impl<'a> Checker<'a> {
                         bounds: Some(&bounds),
                         recv: Some(&recv),
                         written: &[],
-                dot: false,
+                        dot: false,
                     },
                     args,
                     scope,
@@ -8089,7 +8089,7 @@ impl<'a> Checker<'a> {
                     bounds: None,
                     recv: Some(&recv),
                     written: &[],
-                dot: false,
+                    dot: false,
                 },
                 args,
                 scope,
@@ -8159,7 +8159,7 @@ impl<'a> Checker<'a> {
                         bounds: self.all_bounds.get(mangled.as_str()).copied(),
                         recv: Some(&recv),
                         written: &[],
-                dot: false,
+                        dot: false,
                     },
                     args,
                     scope,
@@ -9118,9 +9118,22 @@ impl<'a> Checker<'a> {
                 if let Some(want) = expected {
                     let mut from_ctx: HashMap<String, Bound> = HashMap::new();
                     if self.unify(ret, want, &mut from_ctx, line).is_ok() {
+                        let mut late: Vec<&String> = Vec::new();
                         for (_, f) in &pairs {
                             if let (false, Some(t)) = (subst.contains_key(f), from_ctx.get(f)) {
                                 subst.insert(f.clone(), t.clone());
+                                late.push(f);
+                            }
+                        }
+                        // A lambda that left one open, as `n -> Err("no")` does,
+                        // is typed again with it solved.
+                        for (i, (arg, pty)) in args.iter().zip(params).enumerate() {
+                            let left = |n: &str| late.iter().any(|f| *f == n);
+                            if matches!(pty, Type::Fn(..)) && mentions_param(pty, left) {
+                                let want = crate::types::substitute(pty, &subst);
+                                self.check_fn_arg(
+                                    shown, i, arg, &want, scope, fn_ret, &mut subst, line,
+                                )?;
                             }
                         }
                     }
@@ -9218,7 +9231,12 @@ impl<'a> Checker<'a> {
                     // An argument already refused leaves its parameter open;
                     // answer `Err` rather than a second sentence. `B.SIZE` is
                     // open where `B`'s solution has no impl: the bound says so.
-                    if atys.iter().any(|t| matches!(t, Type::Err)) {
+                    // A function's type is not among `atys`: its refused body
+                    // solved the parameter to `Err`.
+                    let refused = |(t, p): (&Type, &Type)| {
+                        matches!(t, Type::Err) && !matches!(p, Type::Fn(..))
+                    };
+                    if atys.iter().zip(params).any(refused) {
                         return Ok(Type::Err);
                     }
                     if tp.name.contains('.') {
@@ -9466,9 +9484,9 @@ impl<'a> Checker<'a> {
                 let mut locals: HashSet<String> = params.iter().map(|p| p.name.clone()).collect();
                 self.check_lambda_body_captures(body, scope, &mut locals, *lline)?;
                 let ret_known = self.open_params(&ret).is_empty();
+                let bare = matches!(ret, Type::Param(_) | Type::App(Head::Param(_), _));
                 let body_ty = match body {
                     LambdaBody::Expr(e) => {
-                        let bare = matches!(ret, Type::Param(_) | Type::App(Head::Param(_), _));
                         let exp = (ret_known || !bare).then_some(&ret);
                         let t = self.expr(e, &inner, exp, fn_ret)?;
                         if ret == Type::Unit {
@@ -9480,12 +9498,16 @@ impl<'a> Checker<'a> {
                     LambdaBody::Block(b) => {
                         let ret = match ret_known {
                             true => ret.clone(),
-                            false => self.returned(b, &inner),
+                            false if bare => self.returned(b, &inner, &Type::Err),
+                            false => self.returned(b, &inner, &ret),
                         };
                         self.block(b, &ret, &mut inner);
                         ret
                     }
                 };
+                // `Ok(x)` of a refused `x` is a `Result<Err, E>`.
+                let mut refused = false;
+                walk_type(&body_ty, &mut |t| refused |= *t == Type::Err);
                 if ret_known && ret != Type::Unit {
                     if !self.coercible(&body_ty, &ret) {
                         return Ok(false);
@@ -9493,7 +9515,14 @@ impl<'a> Checker<'a> {
                     if let LambdaBody::Expr(e) = body {
                         self.prove_coercion(e, &ret, *lline)?;
                     }
-                } else if !ret_known {
+                } else if refused {
+                    walk_type(&ret, &mut |t| match t {
+                        Type::Param(n) if self.is_open_param(t) => {
+                            subst.insert(n.to_string(), Bound::Type(Type::Err));
+                        }
+                        _ => {}
+                    });
+                } else if !ret_known && self.open_params(&body_ty).is_empty() {
                     self.unify(&ret, &body_ty, subst, *lline)?;
                 }
                 let mut sig = crate::types::substitute(expected_fn, subst);
@@ -9583,18 +9612,22 @@ impl<'a> Checker<'a> {
         };
         let inner = self.lambda_scope(params, ptys, scope)?;
         match body {
-            LambdaBody::Block(b) => Ok(self.returned(b, &inner)),
+            LambdaBody::Block(b) => Ok(self.returned(b, &inner, &Type::Err)),
             LambdaBody::Expr(e) => self.unrecorded(|| self.expr(e, &inner, None, None)),
         }
     }
 
-    /// The type the `return`s of `b` join to, as the arms of a `match` do. The
-    /// caller types `b` again against it, so nothing of this pass is kept.
-    fn returned(&self, b: &Block, scope: &Scope) -> Type {
+    /// The type the `return`s of `b` join to, as the arms of a `match` do. `want`
+    /// is what the place says of it, `Type::Err` for nothing: against
+    /// `Result<T, E>` with `T` open, `Ok(x)` takes its `E`, and an `Err(e)` says
+    /// nothing of `T`. The caller types `b` again against the answer, so nothing
+    /// of this pass is kept.
+    fn returned(&self, b: &Block, scope: &Scope, want: &Type) -> Type {
         let grown = self.grown();
         let mut joined: Option<Type> = None;
+        let says = |t: &Type| *t != Type::Err && self.open_params(t).is_empty();
         self.unrecorded(|| {
-            self.block(b, &Type::Err, &mut scope.clone());
+            self.block(b, want, &mut scope.clone());
             // Joining two members reads declarations, which writes `acc`.
             let pass = self.acc.borrow_mut().record.take();
             let types = pass.expect("a recorded pass").node_types;
@@ -9604,15 +9637,16 @@ impl<'a> Checker<'a> {
                     None => &Type::Unit,
                 };
                 joined = Some(match joined.take() {
-                    None | Some(Type::Err) => t.clone(),
-                    Some(j) if *t == Type::Err => j,
+                    None => t.clone(),
+                    Some(j) if !says(&j) => t.clone(),
+                    Some(j) if !says(t) => j,
                     Some(j) => self.joined_part(j, t, line),
                 });
             });
         });
         // A use in `b` gave a literal its type after a line that read it.
         if self.grown() != grown {
-            return self.returned(b, scope);
+            return self.returned(b, scope, want);
         }
         joined.unwrap_or(Type::Unit)
     }
