@@ -126,6 +126,21 @@ fn lit_of(e: &Expr) -> Option<Lit> {
     })
 }
 
+/// The type of the literal `l`; `None` where a literal alone does not say it.
+fn lit_ty(l: &Lit) -> Option<Type> {
+    Some(match l {
+        Lit::Int(_) => Type::Int,
+        Lit::Byte(_) => Type::IntN {
+            bits: 8,
+            signed: false,
+        },
+        Lit::Float(_) => Type::Float,
+        Lit::Bool(_) => Type::Bool,
+        Lit::Str(_) => Type::string(),
+        Lit::Opaque(_) => return None,
+    })
+}
+
 fn lit_of_literal(l: &Literal) -> Lit {
     match l {
         // An `Int` row holds a `UInt64`'s bits.
@@ -1192,6 +1207,9 @@ fn unbound(
     };
     let sentence = |shown: &str, t: &Type, bound: &str| match bound {
         DECODABLE => {
+            if let Some(p) = vyrn_frontend::any::inside(t, decls) {
+                return rule!(AnyUncoded, shown, p, ty = t.clone());
+            }
             // The codec names the offender by its declaration where it has one.
             let off = match vyrn_frontend::codec::decodable(t, decls) {
                 Err(off) => sp.name(&off),
@@ -1738,15 +1756,7 @@ fn seeded<'a>(
         }
         Source::Globals(_) => {
             for g in &program.globals {
-                // A crossing into a validated declared type is its constructor.
-                let check = match &g.ty {
-                    Some(to) => b.checked(&*b.ty_of(&g.init)?, to, &g.init),
-                    None => None,
-                };
-                let v = match check {
-                    Some(to) => Val::Name(b.checked_temp(&to, &g.init, g.line, &mut out)?),
-                    None => b.val(&g.init, &mut out)?,
-                };
+                let v = b.val_at(&g.init, g.ty.as_ref(), g.line, &mut out)?;
                 out.push(St::Store {
                     place: Place::Global(g.name.clone()),
                     value: v,
@@ -2929,10 +2939,22 @@ impl<'a> Builder<'a> {
         line: usize,
         out: &mut Vec<St>,
     ) -> Result<Val, Gap> {
-        let (Val::Name(n), Some(to)) = (&v, to) else {
-            return Ok(v);
+        let Some(to) = to else { return Ok(v) };
+        let n = match &v {
+            Val::Name(n) => *n,
+            // The case of an `any P` holds a literal under its type.
+            Val::Lit(l) => match lit_ty(l).filter(|_| vyrn_frontend::any::of(to).is_some()) {
+                Some(ty) => {
+                    let t = self.name("@literal", ty, false, line);
+                    self.body.names[t.index()].borrow = false;
+                    self.body.names[t.index()].not_owned = Some(NotOwned::Static);
+                    out.push(St::Let(t, Rhs::Val(v)));
+                    t
+                }
+                None => return Ok(v),
+            },
         };
-        let n = *n;
+        let v = Val::Name(n);
         let decls = self.proto.types();
         if let Some(r) = self.into_union(n, to, line, out)? {
             return Ok(Val::Name(r));
@@ -3017,6 +3039,9 @@ impl<'a> Builder<'a> {
         if from == to || !vyrn_frontend::types::is_union(to, decls) {
             return false;
         }
+        if vyrn_frontend::any::case(from, to, decls).is_some() {
+            return true;
+        }
         let Type::Enum(cases) = &*vyrn_frontend::types::resolved(to, decls) else {
             return false;
         };
@@ -3025,6 +3050,13 @@ impl<'a> Builder<'a> {
             Type::Record(_) => true,
             _ => false,
         }
+    }
+
+    /// The case of `to`, an `any P`, that holds `n`'s value; `None` where `to`
+    /// is none, or `n` is one already.
+    fn any_case(&self, n: Name, to: &Type) -> Option<String> {
+        let from = &self.body.names[n.index()].ty;
+        vyrn_frontend::any::case(from, to, self.proto.types())
     }
 
     /// The value `n` as one of the union of records `to`, where its type is a
@@ -3040,6 +3072,20 @@ impl<'a> Builder<'a> {
         out: &mut Vec<St>,
     ) -> Result<Option<Name>, Gap> {
         use vyrn_frontend::types::{case_fields, decl_name, resolved};
+        if let Some(case) = self.any_case(n, to) {
+            let ty = &self.body.names[n.index()].ty;
+            // A borrow is viewed as the union, as a borrowed record is below.
+            let rhs = match self.owns(ty) && self.body.names[n.index()].borrow {
+                true => Rhs::Val(Val::Name(n)),
+                false => case_value(&case, vec![held(Val::Name(n))], to),
+            };
+            let r = self.temp(to.clone(), line);
+            out.push(St::Let(r, rhs));
+            if let Some(h) = self.frame.held.iter_mut().find(|h| **h == n) {
+                *h = r;
+            }
+            return Ok(Some(r));
+        }
         if !self.crosses(&self.body.names[n.index()].ty, to) {
             return Ok(None);
         }

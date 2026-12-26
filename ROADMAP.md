@@ -31,7 +31,7 @@ Open work, one line each, with what blocks it. [docs/decisions.md](docs/decision
 - A `Codable` protocol in place of the codec's hand-written verdicts. Designed, not started.
 - Payload enums as `Map` keys, and a wire form for record-keyed maps. Blocked by a program that needs them.
 - Call on an expression (`r.f()` on a field value). Blocked by `Expr::Call`, which carries a name.
-- `any P` protocol values, mutable captures, capture by move. Blocked by a consumer.
+- Mutable captures, capture by move. Blocked by a consumer.
 - A call-shaped assignment target (`x.f(i) = v`). Blocked by a program that uses the `setF` form often enough to hurt.
 - A dedicated `Range` type for stored views. Blocked by a program that holds (source, start, length) triples often enough to hurt.
 - Ordered `insert`, `remove` and `truncate` on `Array`; `values()`, `entries()` and `for (k, v)` on `Map`. The last needs tuples.

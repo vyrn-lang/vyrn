@@ -3299,6 +3299,13 @@ impl<'a> Build<'a> {
         }
         if let Event::Word(_) = self.event() {
             let name = self.spelling();
+            if name == "any" {
+                let mut of = self.ident();
+                while self.eat(&Tok::Dot) {
+                    of = format!("{of}.{}", self.ident());
+                }
+                return Type::Named(crate::any::name(&of).into());
+            }
             return self.named_type(&name);
         }
         let name = self.ident();

@@ -7356,11 +7356,14 @@ fn spellings(
 }
 
 /// Hands every head name in `ty` to `f`, outermost first. `Named` and `App`
-/// are the two constructors that carry one.
+/// are the two constructors that carry one, and `any P` names `P`.
 pub fn type_heads(ty: &Type, f: &mut impl FnMut(&Name)) {
     crate::types::walk_type(ty, &mut |t| {
         if let Type::Named(n) | Type::App(Head::Decl(n), _) = t {
-            f(n)
+            match crate::any::protocol(n) {
+                Some(p) => f(&p.into()),
+                None => f(n),
+            }
         }
     });
 }
@@ -7368,7 +7371,14 @@ pub fn type_heads(ty: &Type, f: &mut impl FnMut(&Name)) {
 fn type_heads_mut(ty: &mut Type, f: &mut impl FnMut(&mut Name)) {
     crate::types::walk_type_mut(ty, &mut |t| {
         if let Type::Named(n) | Type::App(Head::Decl(n), _) = t {
-            f(n)
+            match crate::any::protocol(n) {
+                Some(p) => {
+                    let mut p = p.into();
+                    f(&mut p);
+                    *n = crate::any::name(&p).into();
+                }
+                None => f(n),
+            }
         }
     });
 }

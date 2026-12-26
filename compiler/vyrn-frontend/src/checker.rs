@@ -461,9 +461,25 @@ use crate::types::INT32;
 /// state the diagnostics all belong to, except a body whose refusals its
 /// trapped statements state ([`Recorded::trapped`]), so every other body is
 /// typed; it is `None` when a refusal stands anywhere else.
-pub fn check_accum_with_sites(program: &Program) -> (Appended, Binders, Recorded) {
-    let (out, binders, _, derived, refused, made) = check_accum_inner(program, true, 0, &[]);
-    ((out, derived, refused), binders, made.unwrap_or_default())
+///
+/// Only a check says which types enter an `any P`, so a program that holds one
+/// is checked again with those cases added ([`crate::any`]).
+pub fn check_accum_with_sites(program: &mut Program) -> (Appended, Binders, Recorded) {
+    loop {
+        let (mut out, binders, _, derived, mut refused, made) =
+            check_accum_inner(program, true, 0, &[]);
+        let made = made.unwrap_or_default();
+        match crate::any::close(program, &made.entered) {
+            Ok(true) => continue,
+            Ok(false) => {}
+            Err(why) => {
+                let said = |(line, r)| Diagnostic::refusal(line, 0, "check", r);
+                out.extend(why.into_iter().map(said));
+                refused = None;
+            }
+        }
+        return ((out, derived, refused), binders, made);
+    }
 }
 
 /// Checks `program`, whose functions before `at` passed a check alone, typing
@@ -2010,6 +2026,8 @@ pub struct Recorded {
     /// type nowhere else, so check elision closes a record's facts over these
     /// edges.
     pub coercions: std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
+    /// Each type a value of which enters an `any P`, for [`crate::any::close`].
+    pub entered: Vec<crate::any::Entry>,
 }
 
 impl Recorded {
@@ -2033,6 +2051,11 @@ impl Recorded {
         self.owned.extend(tail.owned);
         for (from, tos) in tail.coercions {
             self.coercions.entry(from).or_default().extend(tos);
+        }
+        for e in tail.entered {
+            if !self.entered.contains(&e) {
+                self.entered.push(e);
+            }
         }
     }
 
@@ -2518,6 +2541,21 @@ impl Decls for Checker<'_> {
                 tos.insert(to.into_owned());
             }
         }
+    }
+
+    fn enters(&self, from: &Type, protocol: &str) -> bool {
+        // The type a parameter stands for is known at no one place.
+        let open = crate::types::mentions_param(from);
+        if open || !self.satisfies(from, &Bounded::plain(protocol)) {
+            return false;
+        }
+        if let Some(r) = self.acc.borrow_mut().record.as_mut() {
+            let entry = (protocol.to_string(), from.clone());
+            if !r.entered.contains(&entry) {
+                r.entered.push(entry);
+            }
+        }
+        true
     }
 }
 
@@ -6600,6 +6638,20 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
+    /// The refusal of `op`, which asks `role`, on two values of the `any P`
+    /// that `ty` is; `None` where it is none.
+    fn any_compared(&self, op: BinOp, role: Role, ty: &Type, line: usize) -> Option<Diagnostic> {
+        let p = crate::any::of(ty)?;
+        let op = crate::parser::binop_text(op);
+        let reads = crate::prelude::declared_or(self.protocols, p);
+        let member = match reads.and_then(|d| d.reads()) {
+            Some(m) => format!("a.{}() {op} b.{}()", m.name, m.name),
+            None => "one member of each".to_string(),
+        };
+        let role = role.name();
+        Some(cerr!(line, AnyCompared, op, ty, p, role, member))
+    }
+
     /// The refusal of a pattern naming `vname`, which is no variant of `sty`,
     /// at `at` where the pattern is spelled. A variant of `sty` written
     /// `vname` in a module that does not import `sty` needs that import.
@@ -6615,6 +6667,12 @@ impl<'a> Checker<'a> {
             (l, c) if c > 0 => (l, c),
             _ => (line, 0),
         };
+        if let Some(p) = crate::any::of(sty) {
+            return Diagnostic {
+                col,
+                ..cerr!(line, AnyMatched, ty = sty, p)
+            };
+        }
         let sp = self.spellings;
         let named = self.decl(vname).is_some();
         let vname = sp.written(vname);
@@ -7247,14 +7305,16 @@ impl<'a> Checker<'a> {
                 if l == r && has(Role::Ord, &l) {
                     Ok(Type::Bool)
                 } else {
-                    Err(cerr!(line, CompareOperands, l, r))
+                    let any = self.any_compared(op, Role::Ord, &l, line);
+                    Err(any.unwrap_or_else(|| cerr!(line, CompareOperands, l, r)))
                 }
             }
             Eq | NotEq => {
                 if l == r && has(Role::Eq, &l) {
                     Ok(Type::Bool)
                 } else {
-                    Err(cerr!(line, EqualityOperands, l, r))
+                    let any = self.any_compared(op, Role::Eq, &l, line);
+                    Err(any.unwrap_or_else(|| cerr!(line, EqualityOperands, l, r)))
                 }
             }
             And | Or => {
@@ -8680,6 +8740,9 @@ impl<'a> Checker<'a> {
                 return Ok(Type::string());
             }
             if let Err(off) = crate::codec::encodable(&at, self) {
+                if let Some(p) = crate::any::inside(&at, self) {
+                    return Err(cerr!(line, AnyUncoded, shown = "toJson", p, ty = at));
+                }
                 return Err(cerr!(line, ToJsonUncodable, off));
             }
             self.acc.borrow_mut().derive.push(crate::gen::Site {

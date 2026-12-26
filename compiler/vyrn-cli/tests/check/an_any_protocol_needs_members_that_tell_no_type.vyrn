@@ -1,0 +1,25 @@
+// `any` stands before a protocol whose members can be called on a value of no known type.
+protocol Area {
+    fn area(self) -> Int64
+}
+type A = { s: String, n: Int64 }
+type B = { n: Int64 }
+impl Area for A { fn area(self) -> Int64 { return self.n } }
+impl Area for B { fn area(self) -> Int64 { return self.n } }
+protocol Made {
+    fn made() -> Int64
+}
+protocol Ranked: Eq {
+    fn rank(self) -> Int64
+}
+type U = A | any Area
+
+fn a(x: any Areas) -> Int64 { return 1 }
+fn b(x: any B) -> Int64 { return 1 }
+fn c(x: any Eq) -> Int64 { return 1 }
+fn d(x: any Made) -> Int64 { return 1 }
+fn e(x: any Ranked) -> Int64 { return 1 }
+
+fn main() -> Int64 {
+    return 0
+}

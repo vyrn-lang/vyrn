@@ -1423,6 +1423,15 @@ impl ProtocolDecl {
         self.methods.iter().any(MethodSig::of_ctor)
     }
 
+    /// The first member that takes the value alone and answers something, by
+    /// which two values of an `any P` may be compared.
+    pub fn reads(&self) -> Option<&MethodSig> {
+        let alone = |r: &Receiver| r.cap == Capability::Read;
+        (self.methods.iter()).find(|m| {
+            m.recv.as_ref().is_some_and(alone) && m.params.is_empty() && m.ret != Type::Unit
+        })
+    }
+
     /// Every type the declaration writes: its members' signatures, the types
     /// their bounds fix, and its associated types' defaults.
     pub fn types_mut(&mut self) -> impl Iterator<Item = &mut Type> {

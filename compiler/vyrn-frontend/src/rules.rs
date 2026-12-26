@@ -335,6 +335,19 @@ rules! {
     UnionNotForwarded { protocol, ty, why }
         "`impl {protocol} for {ty}` writes no member, so each call would go to the \
         type `{ty}` holds, and {why}; write the members";
+    AnyNoProtocol { p } "`any {p}` names no protocol: `any` stands before a protocol, and there is no \
+        protocol `{p}`";
+    AnyInUnion { p }
+        "`any {p}` is no case of a union: a value of a type with an impl of `{p}` could be either"
+        fix "write `any {p}` alone, and `impl {p}` for the other types";
+    AnyUnfit { p, through, why }
+        "`any {p}` cannot be a type: {through}{why}, and a call on an `any {p}` does not \
+        know which type it holds"
+        fix "take a type parameter, `<T: {p}>`, where one type at a time is enough"
+        fix "declare a union of the types, `type U = A | B`, and match on it";
+    AnyHolds { p, why }
+        "`any {p}` cannot hold every value given to it: {why}"
+        fix "return what changes from a member that takes `self` or `consume self`";
     MethodMismatchesProtocol { head, protocol, want, got }
         "`{head}` does not match protocol `{protocol}`: it declares `{want}`, this \
         provides `{got}`";
@@ -647,6 +660,11 @@ rules! {
         "`??` works on an Option or a Result, not on {sty}: \
         `match` names the variant to fall back on";
     NotAVariant { vname, sty } "`{vname}` is not a variant of {sty}";
+    AnyMatched { ty, p }
+        "a pattern cannot ask which type a value of {ty} holds: any type with an impl of `{p}` \
+        may be in it"
+        fix "add a member to `{p}` that answers what the arms do"
+        fix "declare a union of the types, `type U = A | B`, and match on it";
     VariantNotImported { vname, ty, name, module }
         "`{vname}` is a variant of `{ty}`, which this module does not import: \
         add `import {{ {name} }} from \"{module}\"`";
@@ -675,6 +693,12 @@ rules! {
         must yield a value)";
     OtherCase { union, a, b }
         "write `{union}` as the type, which holds both {a} and {b}";
+    AnyOfParam { p, t }
+        "take `any {p}` here in place of `{t}`: only each call knows the type `{t}` stands for";
+    AnyByImpl { p, ty } "write `impl {p} for {ty}`: a type enters `any {p}` by its impl of `{p}`";
+    AnyInside { p, to }
+        "build the {to} from its values: a value enters `any {p}` by itself, never inside another";
+    AnyStays { p } "ask it through a member of `{p}`: an `any {p}` does not turn back into its type";
     ArmMismatch { form, rt, bty } "{form} have differing types: {rt} vs {bty}";
     ParamOperand { t, r } "cannot combine type parameter `{t}` with {r}";
     ParamTakes { t, sign, r, bound, assoc }
@@ -701,6 +725,13 @@ rules! {
     NeverEqual { cv, name, pred, verdict }
         "a `{name}` is never {cv} (predicate `where {pred}` is false), so this comparison is \
         always `{verdict}`";
+    AnyCompared { op, ty, p, role, member }
+        "`{op}` has no meaning for two values of {ty}: each may hold a value of another type, \
+        and `{p}` does not say how they compare"
+        fix "compare what `{p}` declares, `{member}`"
+        fix "write `impl {role} for {ty}`, whose member reads both values through `{p}`"
+        fix "declare a union of the types, `type U = A | B`, with an `impl {role}`, where you know \
+        them all";
     LogicOperands { l, r } "`&&`/`||` needs Bool operands, found {l} and {r}";
     BitwiseMismatch { l, r }
         "bitwise operators need matching integer operands, \
@@ -1820,6 +1851,11 @@ rules! {
     SchemaOfParam { name, t }
         "`{name}` reads the declaration of its type, and `{t}` is a type parameter; write the type \
         itself";
+    AnyUncoded { shown, p, ty }
+        "`{shown}` has no JSON for {ty}: an `any {p}` may hold a value of any type with an `impl \
+        {p}`, and JSON cannot say which"
+        fix "write a record of what `{p}` answers"
+        fix "declare a union of the types, `type U = A | B`, whose JSON names each";
     NotCodable { shown, off } "`{shown}` cannot decode into `{off}` (not a codable type)";
     LambdaArgArity { got, callee, n, want }
         "this lambda takes {got} parameter(s), but `{callee}` argument {n} expects {want}";

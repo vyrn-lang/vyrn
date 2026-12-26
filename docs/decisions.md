@@ -87,10 +87,11 @@ pull request.
 - Interpolation is `\{expr}` inside an ordinary string, so `{` and `}` stay literal for LaTeX, SQL and JSON.
 - An interpolation with two or more pieces allocates its result once (decided on 2026-11-27): one `@concat` row reads every piece, sums the lengths and copies each piece in. A `String` hole is read, not copied; any other hole still renders into a String of its own.
 - A tagged template `tag"..."` calls `tag(parts, values)`. The parts are compile-time literals and `Value` is the closed union `IntVal | StrVal | BoolVal`, so a value can never become structure.
-- A user type in a template hole renders through its `impl Show` and is boxed as `StrVal`. `Value` stays closed, because without existentials there is nowhere to put a wider element.
+- A user type in a template hole renders through its `impl Show` and is boxed as `StrVal`. `Value` stays closed, so a tag's `match` covers every kind of value.
 
 ### Functions and protocols
 
+- `any P` is a union the compiler writes, one case per type that enters it in the program, and not a pointer to a table of functions: layout, moves, release and proofs then have no case for it (decided 2026-12-26 by the user, beside unions and not in place of them). It keeps the types to itself: no `match`, no derived `==`, no JSON. The cases wrap their value, so a number, an array and a generic type enter as a record does.
 - Protocol conformance is explicit (`impl P for T`) and checked where it is written: a missing method or an extra method is refused.
 - A type's own functions live in an `impl T { .. }` block in the module that declares `T` (its `intrinsic type` declaration for a type the compiler supplies) (decided 2026-12-04 by the user, replacing the home module of 2026-11-27). `T.f` and `x.f()` reach only those functions and members of protocols `T` implements, never a plain module function, so `x.f(a)` never calls a plain `f(x, a)`. A function whose first parameter is `self` is a method; any other is static and only `T.f` calls it.
 - A dot call reaches a protocol member only where the protocol is visible: declared or imported in the calling module, in the prelude, or a bound of the receiver. No precedence: where an `impl T` function and a visible protocol member both answer `x.f()`, the call is refused and the sentence names `x::T.f()` and `x::P.f()` (decided 2026-12-04 by the user). Adding or upgrading a dependency must never silently change which function a call runs. At worst it is a compile error that names the fix.

@@ -363,7 +363,9 @@ OFn = 'fn' name:DeclName TypeBinder? '(' (Alone / &(SelfCap? 'self') Recv 'self'
 
 Type = Inter ('|' Inter)*
 Inter = TypeAtom ('&' TypeAtom)*
-nest TypeAtom = RecordType / FnType / Literal / DottedType / NamedType
+nest TypeAtom = RecordType / FnType / Literal / AnyType / DottedType / NamedType
+// A value of any type with an impl of the protocol.
+AnyType = &('any' ident) 'any' (&(ident '.') ident ('.' Ident)+ / TypeName)
 // The one value a literal type holds, and what a literal arm compares with.
 Literal = plainStr / '-'? whole / 'true' / 'false'
 // A declaration's type argument: a type, a constant, `true` or `false`, which the checker
