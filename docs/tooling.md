@@ -325,6 +325,10 @@ order of the paths. The last line is `N modules, F failed`. It skips a directory
 holds its own `vyrn.json` or `Cargo.toml`, a hidden directory, and `target`, `vendor` and
 `node_modules`. It exits 1 if any module fails to check or any test fails.
 
+Files share no module state, but they share the machine. Two files that open the same port
+or write the same path meet when they run at once: ask for port 0, write under a name of
+the file's own, or pass `--jobs 1`.
+
 - `--name <substring>`: runs the tests whose name holds it. Hooks always run.
 - `--bail <N>`: starts no test after N failures.
 - `--timeout <ms>`: fails a run that takes longer in real time, where the test's
