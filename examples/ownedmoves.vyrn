@@ -16,7 +16,7 @@ impl Owned for Door {
 }
 
 fn leave(xs: modify Array<Door>, at: Int64 where value >= 0 && value < xs.length) -> Door {
-    print("\{closed} closed, \{doors.length} in the hall")
+    print("\{closed} closed, \{xs.length} in the hall")
     return xs.swapRemove(at)
 }
 
