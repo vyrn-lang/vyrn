@@ -135,9 +135,9 @@ event	reportText
 event	isSet
 event	runHandler
 event	fieldOf
-fetch	hostFetch
 fetch	fetch
 fetch	fetchOnce
+fetch	errorOf
 fetch	fetchText
 float32	Float32.sqrt
 float64	Float64.sqrt
@@ -240,6 +240,8 @@ http1	malformed
 http1	headEnd	from: value >= 0
 http1	headTooLarge
 http1	parseHead
+http1	lists
+http1	lengthOf
 http1	reason
 http1	responseBytes
 http1	streamBytes
@@ -251,6 +253,22 @@ http1	part
 http1	messageLimit
 http1	inbound
 http1	foreign
+httpclient.page	hostFetch
+httpclient.page	exchange
+httpclient	exchange
+httpwire	answerHeadLimit
+httpwire	addressOf
+httpwire	requestBytes
+httpwire	whyOf
+httpwire	openWire
+httpwire	hear
+httpwire	say
+httpwire	readOn
+httpwire	nextLine
+httpwire	takeBytes
+httpwire	answerHead
+httpwire	headerLines
+httpwire	valueOf
 i18n	i18n
 i18n	catalogue
 icons	icons
@@ -909,11 +927,14 @@ websocket	dropOpening
 websocket	runTalk
 websocket	socketBegin
 websocket	socketEnd
+websocket	socketOver
 websocket	socketGone
 websocket	socketSays
 websocket	socketHears
 websocket	socketsBeat
 websocket	closeSockets
+wsaccept	acceptOf
+wsclient	connectWebSocket
 zone	zone
 zone	zoneNames
 zstd	zstd

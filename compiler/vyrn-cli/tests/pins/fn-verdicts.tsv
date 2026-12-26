@@ -99,12 +99,28 @@ examples/bin/server.vyrn	runMiddleware	no, it calls a function value	no, its eff
 examples/bin/server.vyrn	handle	no, it calls `runMiddleware`, which is not trap-free	no, its effect set is alloc, write-output, fs-write, clock, random, module-state, trap
 examples/bin/server.vyrn	routed	no, it keeps a where rule check	no, its effect set is alloc, write-output, fs-write, clock, random, module-state, trap
 examples/bin/server.vyrn	main	no, it calls `handle`, which is not trap-free	no, its effect set is alloc, write-output, fs-write, clock, random, module-state, trap
+examples/bin/server.vyrn	where$p"badResponse"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+examples/bin/server.vyrn	where$c"badResponse"	no, it calls `panic`	no, its effect set is trap
+examples/bin/server.vyrn	where$p"badUrl"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+examples/bin/server.vyrn	where$c"badUrl"	no, it calls `panic`	no, its effect set is trap
+examples/bin/server.vyrn	where$p"unreachable"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+examples/bin/server.vyrn	where$c"unreachable"	no, it calls `panic`	no, its effect set is trap
+examples/bin/server.vyrn	where$p"untrusted"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+examples/bin/server.vyrn	where$c"untrusted"	no, it calls `panic`	no, its effect set is trap
 examples/bin/server/api/pastes.http.vyrn	routes	no, it calls `recent`, which is not trap-free	no, its effect set is alloc, module-state, trap
 examples/bin/server/api/pastes.http.vyrn	tailStep	no, it calls `cursorGet`, which is not trap-free	no, its effect set is alloc, module-state, trap
 examples/bin/server/api/pastes.http.vyrn	tail	no, it calls `unfold`, which is not trap-free	no, its effect set is alloc, module-state, trap
 examples/bin/server/api/pastes.http.vyrn	feeds	no, it calls `sse`, which is not trap-free	no, its effect set is alloc, module-state, trap
 examples/bin/server/api/pastes.http.vyrn	socketTail	no, it calls `pasteAt`, which is not trap-free	no, its effect set is alloc, module-state, trap, waits
 examples/bin/server/api/pastes.http.vyrn	sockets	no, it calls `ws`, which is not trap-free	no, its effect set is alloc, module-state, trap
+examples/bin/server/api/pastes.http.vyrn	where$p"badResponse"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+examples/bin/server/api/pastes.http.vyrn	where$c"badResponse"	no, it calls `panic`	no, its effect set is trap
+examples/bin/server/api/pastes.http.vyrn	where$p"badUrl"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+examples/bin/server/api/pastes.http.vyrn	where$c"badUrl"	no, it calls `panic`	no, its effect set is trap
+examples/bin/server/api/pastes.http.vyrn	where$p"unreachable"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+examples/bin/server/api/pastes.http.vyrn	where$c"unreachable"	no, it calls `panic`	no, its effect set is trap
+examples/bin/server/api/pastes.http.vyrn	where$p"untrusted"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+examples/bin/server/api/pastes.http.vyrn	where$c"untrusted"	no, it calls `panic`	no, its effect set is trap
 examples/bin/server/api/pastes.vyrn	recent	no, it calls `listPastes`, which is not trap-free	no, its effect set is alloc, module-state
 examples/bin/server/api/pastes.vyrn	byId	yes	no, its effect set is alloc, module-state
 examples/bin/server/api/pastes.vyrn	create	no, it calls `createPaste`, which is not trap-free	no, its effect set is alloc, write-output, fs-write, clock, random, module-state, trap
@@ -638,7 +654,23 @@ examples/fullstack/client/boot.vyrn	vyrnEvent	no, it calls `fireEvent`, which is
 examples/fullstack/client/boot.vyrn	main	yes	yes, emulated Int64
 examples/fullstack/server.vyrn	handle	no, it calls `rpcHandle`, which is not trap-free	no, its effect set is alloc, module-state, trap
 examples/fullstack/server.vyrn	main	no, it calls `handle`, which is not trap-free	no, its effect set is alloc, write-output, module-state, trap
+examples/fullstack/server.vyrn	where$p"badResponse"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+examples/fullstack/server.vyrn	where$c"badResponse"	no, it calls `panic`	no, its effect set is trap
+examples/fullstack/server.vyrn	where$p"badUrl"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+examples/fullstack/server.vyrn	where$c"badUrl"	no, it calls `panic`	no, its effect set is trap
+examples/fullstack/server.vyrn	where$p"unreachable"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+examples/fullstack/server.vyrn	where$c"unreachable"	no, it calls `panic`	no, its effect set is trap
+examples/fullstack/server.vyrn	where$p"untrusted"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+examples/fullstack/server.vyrn	where$c"untrusted"	no, it calls `panic`	no, its effect set is trap
 examples/fullstack/server/api/users.http.vyrn	routes	no, it calls `byId`, which is not trap-free	no, its effect set is alloc, trap
+examples/fullstack/server/api/users.http.vyrn	where$p"badResponse"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+examples/fullstack/server/api/users.http.vyrn	where$c"badResponse"	no, it calls `panic`	no, its effect set is trap
+examples/fullstack/server/api/users.http.vyrn	where$p"badUrl"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+examples/fullstack/server/api/users.http.vyrn	where$c"badUrl"	no, it calls `panic`	no, its effect set is trap
+examples/fullstack/server/api/users.http.vyrn	where$p"unreachable"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+examples/fullstack/server/api/users.http.vyrn	where$c"unreachable"	no, it calls `panic`	no, its effect set is trap
+examples/fullstack/server/api/users.http.vyrn	where$p"untrusted"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+examples/fullstack/server/api/users.http.vyrn	where$c"untrusted"	no, it calls `panic`	no, its effect set is trap
 examples/fullstack/server/api/users.vyrn	byId	no, it keeps a where rule check	no, its effect set is alloc
 examples/fullstack/server/api/users.vyrn	create	yes	no, its effect set is alloc
 examples/fullstack/server/api/users.vyrn	del	yes	no, its effect set is alloc
@@ -1262,6 +1294,14 @@ examples/pages/users/[id].vyrn	fetchUser	yes	no, its effect set is alloc
 examples/pages/users/[id].vyrn	page	yes	no, its effect set is alloc
 examples/pagesdemo.vyrn	show	no, it calls `route`, which is not trap-free	no, its effect set is alloc, write-output, trap
 examples/pagesdemo.vyrn	main	no, it calls `hrefItemsId`, which is not trap-free	no, its effect set is alloc, write-output, trap
+examples/pagesdemo.vyrn	where$p"badResponse"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+examples/pagesdemo.vyrn	where$c"badResponse"	no, it calls `panic`	no, its effect set is trap
+examples/pagesdemo.vyrn	where$p"badUrl"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+examples/pagesdemo.vyrn	where$c"badUrl"	no, it calls `panic`	no, its effect set is trap
+examples/pagesdemo.vyrn	where$p"unreachable"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+examples/pagesdemo.vyrn	where$c"unreachable"	no, it calls `panic`	no, its effect set is trap
+examples/pagesdemo.vyrn	where$p"untrusted"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+examples/pagesdemo.vyrn	where$c"untrusted"	no, it calls `panic`	no, its effect set is trap
 examples/part_of_a_temporary.vyrn	pair	yes	no, its effect set is alloc
 examples/part_of_a_temporary.vyrn	other	yes	no, its effect set is alloc
 examples/part_of_a_temporary.vyrn	line	yes	no, its effect set is alloc
@@ -1545,6 +1585,14 @@ examples/rest.vyrn	hitIfNoneMatch	no, it calls `handle`, which is not trap-free	
 examples/rest.vyrn	show	yes	no, its effect set is alloc, write-output
 examples/rest.vyrn	header	yes	no, its effect set is alloc
 examples/rest.vyrn	main	no, it calls `hit`, which is not trap-free	no, its effect set is alloc, write-output, module-state, trap
+examples/rest.vyrn	where$p"badResponse"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+examples/rest.vyrn	where$c"badResponse"	no, it calls `panic`	no, its effect set is trap
+examples/rest.vyrn	where$p"badUrl"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+examples/rest.vyrn	where$c"badUrl"	no, it calls `panic`	no, its effect set is trap
+examples/rest.vyrn	where$p"unreachable"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+examples/rest.vyrn	where$c"unreachable"	no, it calls `panic`	no, its effect set is trap
+examples/rest.vyrn	where$p"untrusted"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+examples/rest.vyrn	where$c"untrusted"	no, it calls `panic`	no, its effect set is trap
 examples/results.vyrn	measure	yes	no, its effect set is alloc, waits
 examples/results.vyrn	report	no, it calls `measure`, which has no body to judge	no, its effect set is alloc, module-state, trap, waits
 examples/results.vyrn	total	yes	no, its effect set is alloc, waits
@@ -1657,6 +1705,14 @@ examples/shelf/server.vyrn	runMiddleware	no, it calls a function value	no, its e
 examples/shelf/server.vyrn	handle	no, it calls `runMiddleware`, which is not trap-free	no, its effect set is alloc, write-output, module-state, trap
 examples/shelf/server.vyrn	routed	no, it keeps a where rule check	no, its effect set is alloc, module-state, trap
 examples/shelf/server.vyrn	main	no, it calls `handle`, which is not trap-free	no, its effect set is alloc, write-output, module-state, trap
+examples/shelf/server.vyrn	where$p"badResponse"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+examples/shelf/server.vyrn	where$c"badResponse"	no, it calls `panic`	no, its effect set is trap
+examples/shelf/server.vyrn	where$p"badUrl"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+examples/shelf/server.vyrn	where$c"badUrl"	no, it calls `panic`	no, its effect set is trap
+examples/shelf/server.vyrn	where$p"unreachable"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+examples/shelf/server.vyrn	where$c"unreachable"	no, it calls `panic`	no, its effect set is trap
+examples/shelf/server.vyrn	where$p"untrusted"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+examples/shelf/server.vyrn	where$c"untrusted"	no, it calls `panic`	no, its effect set is trap
 examples/shelf/server/api/books.vyrn	browse	yes	no, its effect set is alloc, module-state
 examples/shelf/server/api/books.vyrn	byId	yes	no, its effect set is alloc, module-state
 examples/shelf/server/api/books.vyrn	add	no, it calls `addBook`, which is not trap-free	no, its effect set is alloc, module-state
@@ -2116,6 +2172,7 @@ site/app/apidoc.vyrn	trimTail	no, it calls `String.split`, which is not trap-fre
 site/app/apidoc.vyrn	declAt	no, it keeps an index check	no, its effect set is alloc, trap
 site/app/apidoc.vyrn	implOwner	no, it keeps an index check	no, its effect set is alloc
 site/app/apidoc.vyrn	exportsOf	no, it keeps an index check	no, its effect set is alloc, trap
+site/app/apidoc.vyrn	isInternal	yes	no, `toks` is Array<Token>, not an integer, Float32, Bool or a read array of one
 site/app/apidoc.vyrn	statesLanguage	yes	no, `toks` is Array<Token>, not an integer, Float32, Bool or a read array of one
 site/app/apidoc.vyrn	testNames	yes	no, its effect set is alloc
 site/app/apidoc.vyrn	headerDoc	yes	no, its effect set is alloc
@@ -2602,6 +2659,14 @@ site/guide/booksrest.vyrn	routes	no, it calls `list`, which is not trap-free	no,
 site/guide/booksrest.vyrn	handle	no, it keeps a where rule check	no, its effect set is alloc, module-state, trap
 site/guide/booksrest.vyrn	send	no, it calls `handle`, which is not trap-free	no, its effect set is alloc, write-output, module-state, trap
 site/guide/booksrest.vyrn	main	no, it calls `send`, which is not trap-free	no, its effect set is alloc, write-output, module-state, trap
+site/guide/booksrest.vyrn	where$p"badResponse"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+site/guide/booksrest.vyrn	where$c"badResponse"	no, it calls `panic`	no, its effect set is trap
+site/guide/booksrest.vyrn	where$p"badUrl"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+site/guide/booksrest.vyrn	where$c"badUrl"	no, it calls `panic`	no, its effect set is trap
+site/guide/booksrest.vyrn	where$p"unreachable"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+site/guide/booksrest.vyrn	where$c"unreachable"	no, it calls `panic`	no, its effect set is trap
+site/guide/booksrest.vyrn	where$p"untrusted"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+site/guide/booksrest.vyrn	where$c"untrusted"	no, it calls `panic`	no, its effect set is trap
 site/guide/booksrpc.vyrn	show	no, it calls `derive$json$jsonEncoders$tef4d8941ca6a464d`, which is not trap-free	no, its effect set is alloc, write-output, trap
 site/guide/booksrpc.vyrn	main	no, it calls `byId`, which is not trap-free	no, its effect set is alloc, write-output, module-state, trap
 site/guide/branches.vyrn	sign	yes	no, the result is String, not an integer, Float32, Bool or a read array of one
@@ -2684,9 +2749,17 @@ site/guide/guestpage.vyrn	shown	yes	no, its effect set is alloc
 site/guide/guestpage.vyrn	page	no, it calls `document`, which is not trap-free	no, its effect set is alloc, trap
 site/guide/howconvert.vyrn	parsed	yes	no, its effect set is alloc
 site/guide/howconvert.vyrn	demo	no, it calls `base64Decode`, which is not trap-free	no, its effect set is alloc
-site/guide/howfetch.vyrn	notes	no, it calls `derive$jsondec$jsonDecoders$t5864f86110246a2b`, which is not trap-free	no, its effect set is alloc, trap, waits, net
-site/guide/howfetch.vyrn	add	no, it calls `derive$json$jsonEncoders$t7103e11dbaa859de`, which is not trap-free	no, its effect set is alloc, trap, waits, net
-site/guide/howfetch.vyrn	main	no, it calls `notes`, which has no body to judge	no, its effect set is alloc, write-output, module-state, trap, waits, net
+site/guide/howfetch.vyrn	notes	no, it calls `derive$jsondec$jsonDecoders$t5864f86110246a2b`, which is not trap-free	no, its effect set is alloc, clock, socket, module-state, trap, waits
+site/guide/howfetch.vyrn	add	no, it calls `derive$json$jsonEncoders$t7103e11dbaa859de`, which is not trap-free	no, its effect set is alloc, clock, socket, module-state, trap, waits
+site/guide/howfetch.vyrn	main	no, it calls `notes`, which has no body to judge	no, its effect set is alloc, write-output, clock, socket, module-state, trap, waits
+site/guide/howfetch.vyrn	where$p"badResponse"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+site/guide/howfetch.vyrn	where$c"badResponse"	no, it calls `panic`	no, its effect set is trap
+site/guide/howfetch.vyrn	where$p"badUrl"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+site/guide/howfetch.vyrn	where$c"badUrl"	no, it calls `panic`	no, its effect set is trap
+site/guide/howfetch.vyrn	where$p"unreachable"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+site/guide/howfetch.vyrn	where$c"unreachable"	no, it calls `panic`	no, its effect set is trap
+site/guide/howfetch.vyrn	where$p"untrusted"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+site/guide/howfetch.vyrn	where$c"untrusted"	no, it calls `panic`	no, its effect set is trap
 site/guide/howgraph.vyrn	shortest	yes	no, its effect set is alloc
 site/guide/howgraph.vyrn	path	yes	no, its effect set is alloc
 site/guide/howgraph.vyrn	shown	yes	no, its effect set is alloc
@@ -2834,6 +2907,14 @@ site/guide/ticker.vyrn	tick	no, it calls `cursorGet`, which is not trap-free	no,
 site/guide/ticker.vyrn	feed	no, it calls `unfold`, which is not trap-free	no, its effect set is alloc, module-state, trap
 site/guide/ticker.vyrn	feeds	no, it calls `sse`, which is not trap-free	no, its effect set is alloc, module-state, trap
 site/guide/ticker.vyrn	handle	no, it keeps a where rule check	no, its effect set is alloc, module-state, trap
+site/guide/ticker.vyrn	where$p"badResponse"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+site/guide/ticker.vyrn	where$c"badResponse"	no, it calls `panic`	no, its effect set is trap
+site/guide/ticker.vyrn	where$p"badUrl"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+site/guide/ticker.vyrn	where$c"badUrl"	no, it calls `panic`	no, its effect set is trap
+site/guide/ticker.vyrn	where$p"unreachable"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+site/guide/ticker.vyrn	where$c"unreachable"	no, it calls `panic`	no, its effect set is trap
+site/guide/ticker.vyrn	where$p"untrusted"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+site/guide/ticker.vyrn	where$c"untrusted"	no, it calls `panic`	no, its effect set is trap
 site/guide/todo.vyrn	load	no, it keeps an index check	no, its effect set is alloc, fs-read
 site/guide/todo.vyrn	run	no, it calls `load`, which is not trap-free	no, its effect set is alloc, fs-read, fs-write, random, trap
 site/guide/todo.vyrn	report	yes	no, its effect set is write-output
@@ -3254,8 +3335,9 @@ std/event.vyrn	wholeOf	no, it calls `reportText`, which is not trap-free	no, its
 std/event.vyrn	sentBy	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
 std/event.vyrn	runHandler	no, it calls a function value	no, its effect set is alloc, trap
 std/event.vyrn	fieldOf	yes	no, its effect set is alloc
-std/fetch.vyrn	fetch	no, it calls `fetchOnce`, which is not trap-free	no, its effect set is alloc, trap, waits, net
-std/fetch.vyrn	fetchOnce	no, it calls `fetchUnpack`, which is not trap-free	no, its effect set is alloc, waits, net
+std/fetch.vyrn	fetch	no, it calls `fetchOnce`, which is not trap-free	no, its effect set is alloc, clock, socket, module-state, trap, waits
+std/fetch.vyrn	fetchOnce	no, it calls `exchange`, which is not trap-free	no, its effect set is alloc, clock, socket, module-state, trap, waits
+std/fetch.vyrn	errorOf	yes	no, `why` is NoReply, not an integer, Float32, Bool or a read array of one
 std/fetch.vyrn	redirected	no, it calls `resolved`, which is not trap-free	no, its effect set is alloc, trap
 std/fetch.vyrn	isSecret	yes	no, its effect set is alloc
 std/fetch.vyrn	describesBody	yes	no, its effect set is alloc
@@ -3264,10 +3346,15 @@ std/fetch.vyrn	originOf	no, it calls `pathStart`, which is not trap-free	no, its
 std/fetch.vyrn	resolved	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
 std/fetch.vyrn	hasScheme	yes	no, `ref` is String, not an integer, Float32, Bool or a read array of one
 std/fetch.vyrn	undotted	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
-std/fetch.vyrn	fetchText	no, it calls `fetch`, which is not trap-free	no, its effect set is alloc, trap, waits, net
-std/fetch.vyrn	fetchUnpack	no, it calls `fetchResponse`, which is not trap-free	no, its effect set is alloc
-std/fetch.vyrn	fetchResponse	no, it keeps a where rule check	no, its effect set is alloc
-std/fetch.vyrn	typeOf	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc
+std/fetch.vyrn	fetchText	no, it calls `fetch`, which is not trap-free	no, its effect set is alloc, clock, socket, module-state, trap, waits
+std/fetch.vyrn	where$p"badResponse"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/fetch.vyrn	where$c"badResponse"	no, it calls `panic`	no, its effect set is trap
+std/fetch.vyrn	where$p"badUrl"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/fetch.vyrn	where$c"badUrl"	no, it calls `panic`	no, its effect set is trap
+std/fetch.vyrn	where$p"unreachable"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/fetch.vyrn	where$c"unreachable"	no, it calls `panic`	no, its effect set is trap
+std/fetch.vyrn	where$p"untrusted"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/fetch.vyrn	where$c"untrusted"	no, it calls `panic`	no, its effect set is trap
 std/forms.vyrn	Form.field	yes	no, its effect set is alloc
 std/forms.vyrn	Form.file	yes	no, its effect set is alloc
 std/forms.vyrn	formOf	no, it calls `formWithin`, which is not trap-free	no, its effect set is alloc, trap
@@ -3492,7 +3579,6 @@ std/http.vyrn	httpEvents	no, it calls `httpTidy`, which is not trap-free	no, its
 std/http.vyrn	event	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, trap
 std/http.vyrn	sseOneLine	yes	no, its effect set is alloc
 std/http.vyrn	httpSocket	no, it calls `httpTidy`, which is not trap-free	no, its effect set is alloc, trap
-std/http.vyrn	httpWsGuid	yes	no, the result is String, not an integer, Float32, Bool or a read array of one
 std/http.vyrn	httpOpenSocket	no, it keeps a where rule check	no, its effect set is alloc, trap
 std/http.vyrn	httpTokenAsOffered	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
 std/http.vyrn	httpHasToken	no, it calls `httpTokenAsOffered`, which is not trap-free	no, its effect set is alloc, trap
@@ -3562,12 +3648,20 @@ std/http.vyrn	Live.resumable	yes	no, its effect set is alloc
 std/http.vyrn	Socket*CloseCode.closeCode	yes	no, its effect set is alloc
 std/http.vyrn	Socket*String.subprotocol	yes	no, its effect set is alloc
 std/http.vyrn	Socket*Int64.maxFrame	yes	no, its effect set is alloc
+std/http.vyrn	where$p"badResponse"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/http.vyrn	where$c"badResponse"	no, it calls `panic`	no, its effect set is trap
+std/http.vyrn	where$p"badUrl"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/http.vyrn	where$c"badUrl"	no, it calls `panic`	no, its effect set is trap
+std/http.vyrn	where$p"unreachable"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/http.vyrn	where$c"unreachable"	no, it calls `panic`	no, its effect set is trap
+std/http.vyrn	where$p"untrusted"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/http.vyrn	where$c"untrusted"	no, it calls `panic`	no, its effect set is trap
 std/http1.vyrn	headLimit	yes	yes, emulated Int64
 std/http1.vyrn	malformed	yes	no, its effect set is alloc
 std/http1.vyrn	headEnd	no, it keeps an index check	no, it is not trap-free
 std/http1.vyrn	headTooLarge	yes	no, its effect set is alloc
 std/http1.vyrn	parseHead	no, it keeps an index check	no, its effect set is alloc, trap
-std/http1.vyrn	closes	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
+std/http1.vyrn	lists	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
 std/http1.vyrn	addHeader	yes	no, its effect set is alloc
 std/http1.vyrn	lengthOf	no, it calls `Array.all`, which is not trap-free	no, its effect set is alloc
 std/http1.vyrn	reason	yes	no, its effect set is alloc
@@ -3591,8 +3685,76 @@ std/http1.vyrn	refusal	no, it calls `parseHead`, which is not trap-free	no, its 
 std/http1.vyrn	spelled	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc
 std/http1.vyrn	framed	no, it calls `inbound`, which is not trap-free	no, its effect set is alloc
 std/http1.vyrn	refused	no, it calls `inbound`, which is not trap-free	no, its effect set is alloc
+std/http1.vyrn	where$p"badResponse"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/http1.vyrn	where$c"badResponse"	no, it calls `panic`	no, its effect set is trap
+std/http1.vyrn	where$p"badUrl"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/http1.vyrn	where$c"badUrl"	no, it calls `panic`	no, its effect set is trap
+std/http1.vyrn	where$p"unreachable"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/http1.vyrn	where$c"unreachable"	no, it calls `panic`	no, its effect set is trap
+std/http1.vyrn	where$p"untrusted"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/http1.vyrn	where$c"untrusted"	no, it calls `panic`	no, its effect set is trap
 std/http1.vyrn	where$pCloseCode	yes	yes, emulated Int64
 std/http1.vyrn	where$cCloseCode	no, it calls `panic`	no, its effect set is trap
+std/http1.vyrn	where$pNoReply	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/http1.vyrn	where$cNoReply	no, it calls `panic`	no, its effect set is trap
+std/httpclient.page.vyrn	exchange	no, it calls `replyOf`, which is not trap-free	no, its effect set is alloc, waits, net
+std/httpclient.page.vyrn	replyOf	no, it keeps a where rule check	no, its effect set is alloc
+std/httpclient.page.vyrn	responseOf	no, it keeps a where rule check	no, its effect set is alloc
+std/httpclient.page.vyrn	where$p"badResponse"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/httpclient.page.vyrn	where$c"badResponse"	no, it calls `panic`	no, its effect set is trap
+std/httpclient.page.vyrn	where$p"badUrl"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/httpclient.page.vyrn	where$c"badUrl"	no, it calls `panic`	no, its effect set is trap
+std/httpclient.page.vyrn	where$p"unreachable"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/httpclient.page.vyrn	where$c"unreachable"	no, it calls `panic`	no, its effect set is trap
+std/httpclient.page.vyrn	where$p"untrusted"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/httpclient.page.vyrn	where$c"untrusted"	no, it calls `panic`	no, its effect set is trap
+std/httpclient.vyrn	idleLimit	yes	yes, emulated Int64
+std/httpclient.vyrn	idleMost	yes	yes, emulated Int64
+std/httpclient.vyrn	exchange	no, it calls `headerOf`, which is not trap-free	no, its effect set is alloc, clock, socket, module-state, trap, waits
+std/httpclient.vyrn	isRepeatable	yes	no, `method` is String, not an integer, Float32, Bool or a read array of one
+std/httpclient.vyrn	isQuiet	no, it calls `Connection.readWithin`, which is not trap-free	no, its effect set is alloc, socket, module-state, trap, waits
+std/httpclient.vyrn	takeIdle	no, it keeps an index check	no, its effect set is alloc, clock, socket, module-state, trap
+std/httpclient.vyrn	kept	no, it keeps a where clause check	no, its effect set is alloc, clock, socket, module-state, trap
+std/httpclient.vyrn	answered	no, it keeps a where rule check	no, its effect set is alloc, socket, trap, waits
+std/httpclient.vyrn	takeChunks	no, it calls `nextLine`, which is not trap-free	no, its effect set is alloc, socket, trap, waits
+std/httpclient.vyrn	takeAll	no, it calls `part`, which is not trap-free	no, its effect set is alloc, socket, waits
+std/httpclient.vyrn	hexOf	yes	no, its effect set is alloc
+std/httpclient.vyrn	combined	no, it calls `headerOf`, which is not trap-free	no, its effect set is alloc
+std/httpclient.vyrn	where$p"badResponse"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/httpclient.vyrn	where$c"badResponse"	no, it calls `panic`	no, its effect set is trap
+std/httpclient.vyrn	where$p"badUrl"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/httpclient.vyrn	where$c"badUrl"	no, it calls `panic`	no, its effect set is trap
+std/httpclient.vyrn	where$p"unreachable"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/httpclient.vyrn	where$c"unreachable"	no, it calls `panic`	no, its effect set is trap
+std/httpclient.vyrn	where$p"untrusted"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/httpclient.vyrn	where$c"untrusted"	no, it calls `panic`	no, its effect set is trap
+std/httpwire.vyrn	answerHeadLimit	yes	yes, emulated Int64
+std/httpwire.vyrn	addressOf	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
+std/httpwire.vyrn	escaped	no, it calls `Array.any`, which is not trap-free	no, its effect set is alloc
+std/httpwire.vyrn	isFraming	yes	no, its effect set is alloc
+std/httpwire.vyrn	requestBytes	yes	no, its effect set is alloc
+std/httpwire.vyrn	whyOf	yes	no, `e` is NetError, not an integer, Float32, Bool or a read array of one
+std/httpwire.vyrn	openWire	no, it calls `Connection.open`, which is not trap-free	no, its effect set is alloc, socket, module-state, trap, waits
+std/httpwire.vyrn	hear	no, it calls `Connection.read`, which is not trap-free	no, its effect set is alloc, socket, waits
+std/httpwire.vyrn	say	no, it calls `TlsConnection.write`, which is not trap-free	no, its effect set is alloc, socket, waits
+std/httpwire.vyrn	readOn	no, it calls `part`, which is not trap-free	no, its effect set is alloc, socket, waits
+std/httpwire.vyrn	nextLine	no, it keeps an index check	no, its effect set is alloc, socket, waits
+std/httpwire.vyrn	takeBytes	no, it calls `part`, which is not trap-free	no, its effect set is alloc, socket, waits
+std/httpwire.vyrn	answerHead	no, it calls `headLine`, which is not trap-free	no, its effect set is alloc, socket, trap, waits
+std/httpwire.vyrn	statusOf	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
+std/httpwire.vyrn	headLine	no, it calls `nextLine`, which is not trap-free	no, its effect set is alloc, socket, waits
+std/httpwire.vyrn	headerLines	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, socket, trap, waits
+std/httpwire.vyrn	valueOf	yes	no, its effect set is alloc
+std/httpwire.vyrn	where$p"badResponse"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/httpwire.vyrn	where$c"badResponse"	no, it calls `panic`	no, its effect set is trap
+std/httpwire.vyrn	where$p"badUrl"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/httpwire.vyrn	where$c"badUrl"	no, it calls `panic`	no, its effect set is trap
+std/httpwire.vyrn	where$p"unreachable"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/httpwire.vyrn	where$c"unreachable"	no, it calls `panic`	no, its effect set is trap
+std/httpwire.vyrn	where$p"untrusted"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/httpwire.vyrn	where$c"untrusted"	no, it calls `panic`	no, its effect set is trap
+std/httpwire.vyrn	where$pPort	yes	yes, emulated Int64
+std/httpwire.vyrn	where$cPort	no, it calls `panic`	no, its effect set is trap
 std/i18n.vyrn	keyTypeBase	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
 std/i18n.vyrn	keyFnName	no, it calls `keyTypeBase`, which is not trap-free	no, its effect set is alloc, trap
 std/i18n.vyrn	keyPlainName	no, it calls `keyTypeBase`, which is not trap-free	no, its effect set is alloc, trap
@@ -3866,6 +4028,14 @@ std/kernels.vyrn	reduceSize	yes	yes, emulated Int64
 std/kernels.vyrn	Cpu.threads	yes	no, the value of line 59 is Cpu, not an integer, Float32, Bool or a read array of one
 std/live.vyrn	sse	no, it calls `httpEvents`, which is not trap-free	no, its effect set is alloc, module-state, trap
 std/live.vyrn	ws	no, it calls `httpSocket`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/live.vyrn	where$p"badResponse"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/live.vyrn	where$c"badResponse"	no, it calls `panic`	no, its effect set is trap
+std/live.vyrn	where$p"badUrl"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/live.vyrn	where$c"badUrl"	no, it calls `panic`	no, its effect set is trap
+std/live.vyrn	where$p"unreachable"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/live.vyrn	where$c"unreachable"	no, it calls `panic`	no, its effect set is trap
+std/live.vyrn	where$p"untrusted"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/live.vyrn	where$c"untrusted"	no, it calls `panic`	no, its effect set is trap
 std/log.vyrn	FieldLogger.trace	yes	no, its effect set is alloc, write-output
 std/log.vyrn	FieldLogger.debug	yes	no, its effect set is alloc, write-output
 std/log.vyrn	FieldLogger.info	yes	no, its effect set is alloc, write-output
@@ -3951,6 +4121,14 @@ std/metrics.vyrn	metricsText	no, it calls `heading`, which is not trap-free	no, 
 std/metrics.vyrn	heading	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, trap
 std/metrics.vyrn	serverText	no, it calls `heading`, which is not trap-free	no, its effect set is alloc, module-state, trap
 std/metrics.vyrn	metricsPage	no, it keeps a where rule check	no, its effect set is alloc, module-state, trap
+std/metrics.vyrn	where$p"badResponse"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/metrics.vyrn	where$c"badResponse"	no, it calls `panic`	no, its effect set is trap
+std/metrics.vyrn	where$p"badUrl"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/metrics.vyrn	where$c"badUrl"	no, it calls `panic`	no, its effect set is trap
+std/metrics.vyrn	where$p"unreachable"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/metrics.vyrn	where$c"unreachable"	no, it calls `panic`	no, its effect set is trap
+std/metrics.vyrn	where$p"untrusted"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/metrics.vyrn	where$c"untrusted"	no, it calls `panic`	no, its effect set is trap
 std/metrics.vyrn	where$pMetricName	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
 std/metrics.vyrn	where$cMetricName	no, it calls `panic`	no, its effect set is trap
 std/narrow.vyrn	f16	yes	no, the value of line 24 is Format, not an integer, Float32, Bool or a read array of one
@@ -4494,6 +4672,14 @@ std/serve.vyrn	hears	no, it calls `socketHears`, which is not trap-free	no, its 
 std/serve.vyrn	says	no, it calls `socketSays`, which is not trap-free	no, its effect set is alloc, socket, module-state, trap, waits
 std/serve.vyrn	speaks	no, it calls `answerEnd`, which is not trap-free	no, its effect set is alloc, socket, module-state, trap, waits
 std/serve.vyrn	beat	no, it calls `socketsBeat`, which is not trap-free	no, its effect set is alloc, socket, module-state, trap, waits
+std/serve.vyrn	where$p"badResponse"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/serve.vyrn	where$c"badResponse"	no, it calls `panic`	no, its effect set is trap
+std/serve.vyrn	where$p"badUrl"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/serve.vyrn	where$c"badUrl"	no, it calls `panic`	no, its effect set is trap
+std/serve.vyrn	where$p"unreachable"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/serve.vyrn	where$c"unreachable"	no, it calls `panic`	no, its effect set is trap
+std/serve.vyrn	where$p"untrusted"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/serve.vyrn	where$c"untrusted"	no, it calls `panic`	no, its effect set is trap
 std/serve.vyrn	where$pLimits.body	yes	yes, emulated Int64
 std/serve.vyrn	where$cLimits.body	no, it calls `panic`	no, its effect set is trap
 std/serve.vyrn	where$pLimits.idle	yes	yes, emulated Int64
@@ -5435,6 +5621,7 @@ std/websocket.vyrn	runTalk	no, it calls `panic`	no, its effect set is alloc, mod
 std/websocket.vyrn	callTalk	no, it calls a function value	no, it is not trap-free
 std/websocket.vyrn	socketBegin	no, it calls `insert`, which is not trap-free	no, its effect set is alloc, module-state
 std/websocket.vyrn	socketEnd	no, it keeps an index check	no, its effect set is alloc, module-state, trap
+std/websocket.vyrn	socketOver	no, it keeps an index check	no, its effect set is alloc, module-state, trap
 std/websocket.vyrn	socketGone	no, it calls `panic`	no, its effect set is alloc, module-state, trap
 std/websocket.vyrn	socketSays	no, it calls `panic`	no, its effect set is alloc, module-state, trap, waits
 std/websocket.vyrn	holds	yes	no, `xs` is Array<String>, not an integer, Float32, Bool or a read array of one
@@ -5446,6 +5633,34 @@ std/websocket.vyrn	closeSockets	no, it calls `handles`, which is not trap-free	n
 std/websocket.vyrn	sent	yes	no, its effect set is alloc
 std/websocket.vyrn	codeOf	no, it calls `panic`	no, its effect set is module-state, trap
 std/websocket.vyrn	heardText	no, it calls `WebSocket.receive`, which is not trap-free	no, its effect set is alloc, module-state, trap, waits
+std/websocket.vyrn	where$p"badResponse"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/websocket.vyrn	where$c"badResponse"	no, it calls `panic`	no, its effect set is trap
+std/websocket.vyrn	where$p"badUrl"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/websocket.vyrn	where$c"badUrl"	no, it calls `panic`	no, its effect set is trap
+std/websocket.vyrn	where$p"unreachable"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/websocket.vyrn	where$c"unreachable"	no, it calls `panic`	no, its effect set is trap
+std/websocket.vyrn	where$p"untrusted"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/websocket.vyrn	where$c"untrusted"	no, it calls `panic`	no, its effect set is trap
+std/wsaccept.vyrn	acceptOf	yes	no, its effect set is alloc
+std/wsclient.vyrn	connectWebSocket	no, it calls `opened`, which is not trap-free	no, its effect set is alloc, random, socket, module-state, trap, waits
+std/wsclient.vyrn	opened	no, it keeps a where rule check	no, its effect set is alloc, random, socket, module-state, trap, waits
+std/wsclient.vyrn	agrees	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
+std/wsclient.vyrn	httpUrl	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
+std/wsclient.vyrn	keyOf	no, it keeps a shift check	no, its effect set is alloc
+std/wsclient.vyrn	carries	no, it calls `runs`, which is not trap-free	no, its effect set is alloc, random, socket, module-state, trap, waits
+std/wsclient.vyrn	runs	no, it calls `hears`, which has no body to judge	no, its effect set is alloc, random, socket, module-state, trap, waits
+std/wsclient.vyrn	hears	no, it calls `socketHears`, which is not trap-free	no, its effect set is alloc, socket, module-state, trap, waits
+std/wsclient.vyrn	heardOn	no, it calls `Input.read`, which is not trap-free	no, its effect set is alloc, socket, waits
+std/wsclient.vyrn	says	no, it calls `socketSays`, which is not trap-free	no, its effect set is alloc, random, socket, module-state, trap, waits
+std/wsclient.vyrn	maskedFrames	no, it keeps an index check	no, its effect set is alloc, random
+std/wsclient.vyrn	where$p"badResponse"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/wsclient.vyrn	where$c"badResponse"	no, it calls `panic`	no, its effect set is trap
+std/wsclient.vyrn	where$p"badUrl"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/wsclient.vyrn	where$c"badUrl"	no, it calls `panic`	no, its effect set is trap
+std/wsclient.vyrn	where$p"unreachable"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/wsclient.vyrn	where$c"unreachable"	no, it calls `panic`	no, its effect set is trap
+std/wsclient.vyrn	where$p"untrusted"	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
+std/wsclient.vyrn	where$c"untrusted"	no, it calls `panic`	no, its effect set is trap
 std/zone.vyrn	Zone.offsetAt	no, it keeps an index check	no, its effect set is alloc
 std/zone.vyrn	Zone.dateTime	no, it keeps a where rule check	no, it is not trap-free
 std/zone.vyrn	Zone.instantOf	no, it keeps a where rule check	no, it is not trap-free
