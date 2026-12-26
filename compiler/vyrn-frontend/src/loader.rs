@@ -755,11 +755,12 @@ fn same_file(
     opts: &LoadOptions,
     real_paths: &mut HashMap<String, Option<String>>,
 ) -> bool {
-    a == b
-        || matches!(
-            (real_path(a, opts, real_paths), real_path(b, opts, real_paths)),
-            (Some(x), Some(y)) if x == y
-        )
+    if a == b {
+        return true;
+    }
+    learn_real_path(a, opts, real_paths);
+    learn_real_path(b, opts, real_paths);
+    matches!((&real_paths[a], &real_paths[b]), (Some(x), Some(y)) if x == y)
 }
 
 /// What the filesystem calls `p`, from the host's session or the disk, asked
@@ -771,15 +772,19 @@ fn real_path(
     opts: &LoadOptions,
     real_paths: &mut HashMap<String, Option<String>>,
 ) -> Option<String> {
-    if let Some(real) = real_paths.get(p) {
-        return real.clone();
+    learn_real_path(p, opts, real_paths);
+    real_paths[p].clone()
+}
+
+fn learn_real_path(p: &str, opts: &LoadOptions, real_paths: &mut HashMap<String, Option<String>>) {
+    if real_paths.contains_key(p) {
+        return;
     }
     let real = match &opts.session {
         Some(s) => s.real_path(p),
         None => crate::manifest::real_path(p),
     };
-    real_paths.insert(p.to_string(), real.clone());
-    real
+    real_paths.insert(p.to_string(), real);
 }
 
 /// The module an `export to` judgment reads an importer as. Only [`author_of`]
@@ -963,23 +968,26 @@ pub fn fence_audience(readers: &[&str]) -> String {
 /// The compiler states this audience, not `vyrn.json`, so no manifest widens it
 /// and it runs whether or not the project opts into audiences. The diagnostic
 /// keeps the audience wording. Identity is by resolved path, so a
-/// project file named `std/runtime.vyrn` gets no primitives.
+/// project file named `std/runtime.vyrn` gets no primitives. `fences` holds the file of each
+/// row, which one load resolves once.
 fn runtime_fence(
     importer: &str,
     imported: &str,
     line: usize,
     opts: &LoadOptions,
+    fences: &[Option<String>],
     real_paths: &mut HashMap<String, Option<String>>,
 ) -> Option<Diagnostic> {
-    let mut is = |key: &str, spec: &str| {
-        resolve_spec(spec, importer, opts).is_ok_and(|k| same_file(key, &k, opts, real_paths))
-    };
+    let mut is =
+        |key: &str, file: Option<&str>| file.is_some_and(|k| same_file(key, k, opts, real_paths));
+    let at = fences.iter().position(|k| is(imported, k.as_deref()))?;
+    let (fenced, readers, instead) = FENCES[at];
     // `foreign::expand` writes the import of `std/c`, at no line.
-    if line == 0 && is(imported, crate::foreign::SPEC) {
+    if line == 0 && fenced == crate::foreign::SPEC {
         return None;
     }
-    let (fenced, readers, instead) = *FENCES.iter().find(|(spec, ..)| is(imported, spec))?;
-    if readers.iter().any(|r| is(importer, r)) {
+    let mut reads = |r: &&str| is(importer, resolve_spec(r, importer, opts).ok().as_deref());
+    if readers.iter().any(&mut reads) {
         return None;
     }
     let shown = match &opts.audience {
@@ -1179,6 +1187,8 @@ struct Work {
     /// `key -> manifest::real_path(key)`. A file's identity does not change
     /// during a load, and [`runtime_fence`] asks for the same keys on every edge.
     real_paths: HashMap<String, Option<String>>,
+    /// The file of each [`FENCES`] row.
+    fences: Vec<Option<String>>,
     /// Each generation input's hash as this load read it ([`current_input_hash`]),
     /// which the linked program carries on ([`Seen`]).
     inputs: HashMap<String, Option<String>>,
@@ -2121,6 +2131,9 @@ fn load_modules(
         warnings: Vec::new(),
         stack: Vec::new(),
         real_paths: HashMap::new(),
+        fences: (FENCES.iter())
+            .map(|(spec, ..)| resolve_spec(spec, "", opts).ok())
+            .collect(),
         inputs: HashMap::new(),
         checked: Vec::new(),
         unlinked: BTreeMap::new(),
@@ -2386,7 +2399,9 @@ fn load_modules(
                 // An import may not widen audience. Checked before the
                 // target is visited, so the first illegal edge is the one reported.
                 if let Some(d) = audience_objection(key, &target, imp.line, opts, &mut w.real_paths)
-                    .or_else(|| runtime_fence(key, &target, imp.line, opts, &mut w.real_paths))
+                    .or_else(|| {
+                        runtime_fence(key, &target, imp.line, opts, &w.fences, &mut w.real_paths)
+                    })
                 {
                     return Err(vec![in_module(d, key, root_key)]);
                 }
