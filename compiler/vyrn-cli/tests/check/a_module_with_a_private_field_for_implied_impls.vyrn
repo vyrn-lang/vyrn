@@ -5,6 +5,9 @@ export fn shut() -> Shut {
     return Shut { a: 1, b: 2 }
 }
 
+/// Every field of it is public; not every field under it is.
+export type Holder = { export shut: Shut }
+
 export fn alike(x: Shut, y: Shut) -> Bool {
     return x == y
 }

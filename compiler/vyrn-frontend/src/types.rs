@@ -525,10 +525,10 @@ pub fn renders(t: &Type) -> bool {
 }
 
 /// The refusal of `shown` at `t`, a type that does not render.
-pub fn needs_show(shown: &str, t: &Type) -> crate::rules::Rule {
+pub fn needs_show(shown: &str, t: &Type, lacks: &Type) -> crate::rules::Rule {
     use crate::rules::{rule, DeclName};
     let (shown, found) = (DeclName(shown), t);
-    match show_key(t) {
+    match show_key(lacks) {
         Some(key) => rule!(NeedsShowImpl, shown, found, key = DeclName(&key)),
         None => rule!(NeedsShow, shown, found),
     }

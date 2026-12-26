@@ -7315,6 +7315,33 @@ impl<'a> Checker<'a> {
         crate::types::show_dispatch(self.impls, t, &self.base(t))
     }
 
+    /// The type inside `t`, which nothing renders, that lacks its own `impl
+    /// Show`: an array of `F` renders once `F` does.
+    fn unshown(&self, t: &Type) -> Type {
+        let mut t = t.clone();
+        while crate::types::decl_name(&t).is_none() {
+            let base = self.base(&t);
+            let parts: Vec<Type> = match (&base, base.map_of()) {
+                (_, Some((k, v))) => vec![k.clone(), v.clone()],
+                (Type::Enum(vs), _) => match crate::sums::of_variants(vs) {
+                    Some(sum) => sum.args(vs).cloned().collect(),
+                    None => break,
+                },
+                _ => base.elem().cloned().into_iter().collect(),
+            };
+            let lacks = |t: &Type| {
+                !self.base(t).is_scalar()
+                    && !self.base(t).is_string()
+                    && !self.has_impl(Role::Show.name(), t)
+            };
+            match parts.into_iter().find(lacks) {
+                Some(part) => t = part,
+                None => break,
+            }
+        }
+        t
+    }
+
     /// Whether an `impl Show` renders `args[0]`, of written type `t`. A
     /// concrete type's `toString` call is typed here. A type parameter only needs
     /// the `Show` bound: the impl is selected per specialization.
@@ -7857,24 +7884,7 @@ impl<'a> Checker<'a> {
         if proto == Role::Show.name()
             && crate::types::renders_written(self.impls, &recv, &self.base(&recv))
         {
-            return self.check_declared_call(
-                &DeclaredCall {
-                    key: name,
-                    shown: name,
-                    params: std::slice::from_ref(&recv),
-                    ret: &sig.ret,
-                    type_params: None,
-                    caps: Some(&vec![sig.recv_cap()]),
-                    bounds: None,
-                    recv: Some(&recv),
-                    written: &[],
-                },
-                args,
-                scope,
-                expected,
-                fn_ret,
-                line,
-            );
+            return self.check_signature_call(&sig, &recv, args, scope, (expected, fn_ret), line);
         }
         match crate::types::type_key(&recv) {
             Some(key) if self.implements(&proto, &key) => {
@@ -7959,8 +7969,47 @@ impl<'a> Checker<'a> {
                 let (imp, f) = f.ok_or_else(|| cerr!(line, NotImplemented, recv, proto, name))?;
                 self.check_built_in_member((imp, f), &recv, args, scope, (expected, fn_ret), line)
             }
+            // An implied impl's member is typed by the protocol's
+            // declaration: its body is written once this check has asked.
+            _ if self.has_impl(&proto, &recv) => {
+                self.check_signature_call(&sig, &recv, args, scope, (expected, fn_ret), line)
+            }
             _ => Err(cerr!(line, NotImplemented, recv, proto, name)),
         }
+    }
+
+    /// The call of the protocol member `sig` on `recv`, typed by its
+    /// declaration, with no impl selected.
+    fn check_signature_call(
+        &self,
+        sig: &crate::ast::MethodSig,
+        recv: &Type,
+        args: &[Expr],
+        scope: &Scope,
+        (expected, fn_ret): (Option<&Type>, Option<&Type>),
+        line: usize,
+    ) -> Result<Type, Diagnostic> {
+        let selfed = |t: &Type| crate::types::with_self(t.clone(), recv);
+        let mut params = vec![recv.clone()];
+        params.extend(sig.params.iter().map(selfed));
+        self.check_declared_call(
+            &DeclaredCall {
+                key: &sig.name,
+                shown: &sig.name,
+                params: &params,
+                ret: &selfed(&sig.ret),
+                type_params: Some(&sig.type_params).filter(|tps| !tps.is_empty()),
+                caps: Some(&sig.caps()),
+                bounds: Some(&sig.type_bounds.map_types(selfed)),
+                recv: Some(recv),
+                written: &[],
+            },
+            args,
+            scope,
+            expected,
+            fn_ret,
+            line,
+        )
     }
 
     /// Types `recv.f(..)`, `args[0]` the receiver, where `f` is the member
@@ -8498,7 +8547,7 @@ impl<'a> Checker<'a> {
                 if self.renders_by_declaration(&written, args, line, scope, fn_ret)? {
                     return Ok(Type::Named("Value".into()));
                 }
-                return Err(match crate::types::show_key(&written) {
+                return Err(match crate::types::show_key(&self.unshown(&written)) {
                     Some(key) => cerr!(line, ValueTypeNoShow, t, key = DeclName(&key)),
                     None => cerr!(line, ValueType, t),
                 });
@@ -9013,7 +9062,7 @@ impl<'a> Checker<'a> {
                             // A user `T: Show` bound is the union `print` and
                             // `toString` take, in their words.
                             if b.protocol == Role::Show.name() {
-                                let d = cerr!(line; crate::types::needs_show(shown, concrete));
+                                let d = cerr!(line; crate::types::needs_show(shown, concrete, &self.unshown(concrete)));
                                 // No source spells the call of a template's hole.
                                 return Err(match args {
                                     [hole] if unspelled => on_start(d, hole.start()),

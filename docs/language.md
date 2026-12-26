@@ -857,7 +857,7 @@ This prints `Point { x: 1, name: a }` and `true`. `examples/implied.vyrn` shows 
 - A union compares and prints the case it is. An array, a map, an `Option` and a `Result` have the impls when their elements do; a map is equal to one with the same entries in any order.
 - An impl the program writes wins. A union with a case that writes its own impl has none implied, because the derived members would pass the case's own over: write the union's.
 - `Hashable` requires `Eq`, because equal values hash alike. A type that writes its own `Eq` has no implied `Hashable`: it writes the `hash` that agrees with it.
-- An implied impl reads every field, so a module asks for one only where it may read each: a record with a private field is compared and printed by its own module, and by others once that module writes the impl.
+- An implied impl reads every field, so a module asks for one only where it may read each, down through the fields of its fields: a record with a private field is compared and printed by its own module, and by others once that module writes the impl.
 - A protocol that states theorems is never implied: `impl LawfulEq for Point {}` asks for its proof.
 - A field that is a function has no `Eq` and no `Show`, so a record that holds one is refused.
 

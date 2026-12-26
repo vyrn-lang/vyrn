@@ -5,3 +5,8 @@ an_implied_impl_needs_every_field_and_reads_it.vyrn:31:17: `print` needs a numbe
 an_implied_impl_needs_every_field_and_reads_it.vyrn:33:43: `==`/`!=` needs matching scalar operands, or a type with `impl Eq`, found Voice and Voice
 an_implied_impl_needs_every_field_and_reads_it.vyrn:35:0: `Reading` holds a float, and a `Map` key must hash and compare by equality: `NaN != NaN`, and `+0.0 == -0.0` would hash apart
 an_implied_impl_needs_every_field_and_reads_it.vyrn:37:52: `==`/`!=` needs matching scalar operands, or a type with `impl Eq`, found Array<T> and Array<T>
+an_implied_impl_needs_every_field_and_reads_it.vyrn:39:19: `print` needs a number, Bool, or String, found Holder: say how it renders with `impl Show for Holder`
+an_implied_impl_needs_every_field_and_reads_it.vyrn:41:45: `==`/`!=` needs matching scalar operands, or a type with `impl Eq`, found Holder and Holder
+an_implied_impl_needs_every_field_and_reads_it.vyrn:45:5: `print` needs a number, Bool, or String, found Array<Job>: say how it renders with `impl Show for Job`
+an_implied_impl_needs_every_field_and_reads_it.vyrn:46:5: `print` needs a number, Bool, or String, found Option<Array<Job>>: say how it renders with `impl Show for Job`
+an_implied_impl_needs_every_field_and_reads_it.vyrn:47:5: `print` needs a number, Bool, or String, found Map<String, Job>: say how it renders with `impl Show for Job`

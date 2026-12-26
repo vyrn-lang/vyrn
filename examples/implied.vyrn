@@ -6,7 +6,26 @@
 /// here `Celsius`'s `Show`, wherever the type stands.
 import { print } from "std/io"
 
+/// A program's own protocol, implied as the prelude's are.
+protocol Weigh {
+    fn weight(self) -> Int64
+    derive weight {
+        start => 0
+        field(n, x) => n + x.weight()
+    }
+}
+
+impl Weigh for Int64 {
+    fn weight(self) -> Int64 {
+        return self
+    }
+}
+
 type Point = { x: Int64, name: String }
+
+type Box = { width: Int64, load: Load }
+
+type Load = { boxes: Int64 }
 
 type Dot = {}
 
@@ -85,5 +104,9 @@ fn main() -> Int64 {
     print(none == [:])
     print(counts([Pair { first: 1, second: "k" }, Pair { first: 1, second: "k" }]))
     print(counts([Some(1), None, Some(1)]))
+    // A member is called by name, too.
+    print(Box(3, Load(4)).weight())
+    let q = Point { x: 2, name: "b" }
+    print("\{q.eq(q)} \{q.toString()} \{q.hash() == q.copy().hash()}")
     return 0
 }

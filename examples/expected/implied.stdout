@@ -16,3 +16,5 @@ false
 true
 [Pair { first: 1, second: k }: 2]
 [Some { value: 1 }: 2, None: 1]
+7
+true Point { x: 2, name: b } true

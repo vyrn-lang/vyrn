@@ -2,7 +2,7 @@
 // answers it, where the code that asks may read each field, and where no case
 // of a union writes its own.
 import { print } from "std/io"
-import { shut, Shut } from "./a_module_with_a_private_field_for_implied_impls.vyrn"
+import { shut, Holder, Shut } from "./a_module_with_a_private_field_for_implied_impls.vyrn"
 
 type Job = { id: Int64, run: fn(Int64) -> Int64 }
 
@@ -35,6 +35,17 @@ fn e(x: Voice, y: Voice) -> Bool { return x == y }
 fn f(m: Map<Reading, Int64>) -> Int64 { return m.length }
 
 fn g<T>(x: Array<T>, y: Array<T>) -> Bool { return x == y }
+
+fn h(x: Holder) { print(x) }
+
+fn i(x: Holder, y: Holder) -> Bool { return x == y }
+
+// The refusal names the type inside that lacks the impl.
+fn j(x: Array<Job>, y: Option<Array<Job>>, z: Map<String, Job>) {
+    print(x)
+    print(y)
+    print(z)
+}
 
 fn main() -> Int64 {
     return 0

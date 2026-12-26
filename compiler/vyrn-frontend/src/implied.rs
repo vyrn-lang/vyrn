@@ -199,8 +199,8 @@ impl Implied<'_> {
         let Some(needs) = needs(self.protocols, protocol) else {
             return false;
         };
-        let parts = |fields: &[&Type], home: &Option<Name>, asks: &mut Vec<Ask>| {
-            (fields.iter()).all(|t| (needs.iter()).all(|n| self.at(n, t, home, asks, depth)))
+        let parts = |fields: &[&Type], asks: &mut Vec<Ask>| {
+            (fields.iter()).all(|t| (needs.iter()).all(|n| self.at(n, t, here, asks, depth)))
         };
         // An ambient sum's cases are public records of its parameters.
         if let Some(sum) = sum_of(&base) {
@@ -208,11 +208,11 @@ impl Implied<'_> {
                 unreachable!("a sum is an enum")
             };
             asks.push((protocol.to_string(), base.clone().into_owned()));
-            return parts(&sum.args(vs).collect::<Vec<_>>(), here, asks);
+            return parts(&sum.args(vs).collect::<Vec<_>>(), asks);
         }
-        let Some(td) = crate::types::decl_name(ty).and_then(|n| self.decls.decl(n)) else {
+        if (crate::types::decl_name(ty).and_then(|n| self.decls.decl(n))).is_none() {
             return false;
-        };
+        }
         let cases = match &*base {
             Type::Record(_) => vec![ty.clone()],
             _ => crate::types::written_cases(ty, self.decls).unwrap_or_default(),
@@ -246,13 +246,13 @@ impl Implied<'_> {
             return true;
         }
         asks.push((protocol.to_string(), ty.clone()));
-        // The impl stands in the module that declares `ty`, so its fields'
-        // own are asked for from there.
+        // The code that asks reads every field under `ty` through it, so it
+        // must be one that may.
         let fields: Vec<Field> = (cases.iter())
             .flat_map(|c| crate::types::case_fields(c, self.decls))
             .collect();
         let fields: Vec<&Type> = fields.iter().map(|f| &f.ty).collect();
-        parts(&fields, &td.module, asks)
+        parts(&fields, asks)
             && crate::prelude::required(self.protocols, protocol)
                 .all(|r| self.at(r, ty, here, asks, depth))
     }
