@@ -381,6 +381,8 @@ mapmodel	get
 mapmodel	has
 mapmodel	set
 mapmodel	remove
+mapmodel	keyList
+mapmodel	inList
 math	min
 math	max
 math	clamp
