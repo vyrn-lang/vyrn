@@ -1,13 +1,13 @@
 /* Links before a native host built from `stack-exhausted.vyrn`, compiled with
-   `-Dmain=vyrn_host_main`. Its first exception handler takes 12 KiB of the
+   `-Dwmain=vyrn_host_main`. Its first exception handler takes 12 KiB of the
    overflowed stack before wasm-rt's trap runs, as an exception frame that
    holds an AMX context does. */
-#undef main
+#undef wmain
 #include "wasm-rt-impl.h"
 #include <malloc.h>
 #include <windows.h>
 
-int vyrn_host_main(int argc, char** argv);
+int vyrn_host_main(int argc, WCHAR** argv, WCHAR** variables);
 
 static LONG wide_frame(PEXCEPTION_POINTERS info) {
     if (info->ExceptionRecord->ExceptionCode != EXCEPTION_STACK_OVERFLOW) {
@@ -22,8 +22,8 @@ static LONG wide_frame(PEXCEPTION_POINTERS info) {
 
 /* wasm-rt installs its handler once, so the host's own `wasm_rt_init` keeps
    this handler first. */
-int main(int argc, char** argv) {
+int wmain(int argc, WCHAR** argv, WCHAR** variables) {
     wasm_rt_init();
     AddVectoredExceptionHandler(1, wide_frame);
-    return vyrn_host_main(argc, argv);
+    return vyrn_host_main(argc, argv, variables);
 }
