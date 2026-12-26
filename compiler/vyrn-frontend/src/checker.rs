@@ -9647,6 +9647,9 @@ impl<'a> Checker<'a> {
             return Ok(());
         }
         match pty {
+            // `[]` typed against `Array<T>` says nothing of `T`: another argument
+            // or the expected type solves it.
+            Type::Param(_) if aty == pty => Ok(()),
             Type::Param(t) => match subst.get(t.as_str()) {
                 Some(Bound::Type(bound)) if fits(aty, bound) => Ok(()),
                 Some(bound) => {
