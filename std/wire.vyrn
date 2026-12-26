@@ -1,0 +1,318 @@
+/// What the drivers of network databases share: an address, a connection that
+/// TLS may encrypt, a buffer that messages are cut out of, and a pool.
+
+import { assert, assertEq } from "std/assert"
+import { urlDecode } from "std/codecs"
+import { Connection, NetError, NetworkFault } from "std/net"
+import { Permit, Permits, permits } from "std/permit"
+import { timeout } from "std/task"
+import { monotonic } from "std/time"
+import { TlsConnection } from "std/tls"
+
+/// A connection that is not encrypted.
+type Plain = { c: Connection }
+
+/// A connection that TLS encrypts.
+type Secure = { c: TlsConnection }
+
+/// A connection to a server.
+export to "./postgres", "./mysql", "./sqlpool", "./redis" type Wire = Plain | Secure
+
+impl Wire {
+    /// Connects to `port` of `host`, or to the Unix socket at `host` where that
+    /// is a path.
+    fn open(host: String, port: Int64) -> Result<Wire, NetError> {
+        let c = if host.startsWith("/") { await Connection.openPath(host) } else { await Connection.open(host, port) }
+        return Ok(Plain { c: c? })
+    }
+
+    /// Speaks TLS from here, as `TlsConnection.over` does.
+    fn encrypted(consume self, host: String, roots: String) -> Result<Wire, NetError> {
+        return match consume self {
+            Plain(c) => match await TlsConnection.over(c, host, roots) {
+                Ok(t) => Ok(Secure { c: t }),
+                Err(e) => Err(e),
+            },
+            Secure(c) => Ok(Secure { c: c }),
+        }
+    }
+
+    fn isEncrypted(self) -> Bool {
+        return match self { Plain(_) => false, Secure(_) => true }
+    }
+
+    fn write(self, b: Array<UInt8>) -> Result<Bool, NetError> {
+        return match self {
+            Plain(c) => await c.write(b),
+            Secure(c) => await c.write(b),
+        }
+    }
+
+    fn read(self) -> Result<Array<UInt8>, NetError> {
+        return match self {
+            Plain(c) => await c.read(65536),
+            Secure(c) => await c.read(65536),
+        }
+    }
+}
+
+/// What a server sent: `bytes` holds it, read up to `at`.
+export to "./postgres", "./mysql", "./sqlpool", "./redis" type Inbox = { export bytes: Array<UInt8>, export at: Int64 }
+
+impl Inbox {
+    fn empty() -> Inbox {
+        return Inbox { bytes: [], at: 0 }
+    }
+
+    /// Waits until `n` bytes past `at` are there. What was read leaves the
+    /// buffer first, so no message moves while it is read.
+    fn need(modify self, wire: Wire, n: Int64) -> Result<Bool, NetError> {
+        while self.bytes.length - self.at < n {
+            if self.at > 0 {
+                self.bytes = part(self.bytes, self.at, self.bytes.length)
+                self.at = 0
+            }
+            let more = await wire.read()?
+            if more.length == 0 {
+                return Err(NetworkFault("the server closed the connection"))
+            }
+            self.bytes.append(more)
+        }
+        return Ok(true)
+    }
+}
+
+/// The bytes of `b` from `from` to `to`.
+export to "./postgres", "./mysql", "./sqlpool", "./redis" fn part(b: Array<UInt8>, from: Int64, to: Int64) -> Array<UInt8> {
+    let mut out: Array<UInt8> = []
+    out.reserve(to - from)
+    for i in from..to {
+        out.push(b[i])
+    }
+    return out
+}
+
+/// `part` as text, or "" where the bytes are not UTF-8.
+export to "./postgres", "./mysql", "./sqlpool", "./redis" fn textOf(b: Array<UInt8>, from: Int64, to: Int64) -> String {
+    return String.fromBytesOr(part(b, from, to), "")
+}
+
+/// Whether `host` is this machine, or the path of a Unix socket.
+export to "./postgres", "./mysql", "./sqlpool", "./redis" fn isLocal(host: String) -> Bool {
+    return host == "localhost" || host == "::1" || host.startsWith("127.") || host.startsWith("/")
+}
+
+/// The parts of `scheme://user:password@host:port/path?name=value`. `port` is 0
+/// where the address names none, and `host` "".
+export to "./postgres", "./mysql", "./sqlpool", "./redis" type Address = {
+    export scheme: String,
+    export user: String,
+    export password: String,
+    export host: String,
+    export port: Int64,
+    export path: String,
+    export asks: Map<String, String>,
+}
+
+/// How a connection to `host` is encrypted where the address says `mode`, in the
+/// words of PostgreSQL or of MySQL, or `None` where it says something else. With
+/// no mode, only a connection to this machine is not.
+export to "./postgres", "./mysql", "./sqlpool", "./redis" fn encryptedBy(mode: String, host: String) -> Option<Encrypted> {
+    if host.startsWith("/") {
+        return Some("never")
+    }
+    return match mode.toLower().replace("_", "-") {
+        "" => Some(if isLocal(host) { "never" } else { "always" }),
+        "disable" | "disabled" => Some("never"),
+        "allow" | "prefer" | "preferred" => Some("possible"),
+        "require" | "required" | "verify-ca" | "verify-full" | "verify-identity" => Some("always"),
+        _ => None,
+    }
+}
+
+/// Reads `address`, whose scheme is one of `schemes`, or says what is wrong.
+export to "./postgres", "./mysql", "./sqlpool", "./redis" fn parseAddress(address: String, schemes: Array<String>) -> Result<Address, String> {
+    let sep = address.indexOf("://") ?? 0
+    let scheme = address.substring(0, sep)
+    if !schemes.includes(scheme) {
+        return Err("the address does not start with `\{schemes[0]}://`")
+    }
+    let whole = address.substring(sep + 3)
+    let mark = whole.indexOf("?") ?? whole.byteLength
+    let main = whole.substring(0, mark)
+    let slash = main.indexOf("/") ?? main.byteLength
+    let who = main.substring(0, slash)
+    let at = who.lastIndexOf("@") ?? -1
+    let login = if at < 0 { "" } else { who.substring(0, at) }
+    let site = who.substring(at + 1)
+    let colon = login.indexOf(":") ?? login.byteLength
+    // An IPv6 address stands in brackets, so its colons are none of a port's.
+    let closing = site.lastIndexOf("]") ?? -1
+    let last = site.lastIndexOf(":") ?? -1
+    let cut = if last > closing { last } else { site.byteLength }
+    let port = if cut < site.byteLength { Int64.parse(site.substring(cut + 1)) ?? -1 } else { 0 }
+    if port < 0 || port > 65535 || port == 0 && cut < site.byteLength {
+        return Err("the address has no port number after its `:`")
+    }
+    let host = site.substring(0, cut)
+    let bracketed = host.startsWith("[") && host.endsWith("]")
+    let mut asks: Map<String, String> = [:]
+    for f in whole.substring(if mark < whole.byteLength { mark + 1 } else { mark }).split("&") {
+        let eq = f.indexOf("=") ?? f.byteLength
+        if eq < f.byteLength {
+            asks[unescaped(f.substring(0, eq))?] = unescaped(f.substring(eq + 1))?
+        }
+    }
+    return Ok(Address {
+        scheme: scheme,
+        user: unescaped(login.substring(0, colon))?,
+        password: if colon < login.byteLength { unescaped(login.substring(colon + 1))? } else { "" },
+        host: if bracketed { host.substring(1, host.byteLength - 1) } else { unescaped(host)? },
+        port: port,
+        path: if slash < main.byteLength { unescaped(main.substring(slash + 1))? } else { "" },
+        asks: asks,
+    })
+}
+
+fn unescaped(s: String) -> Result<String, String> {
+    let Some(t) = urlDecode(s) else {
+        return Err("the address has a `%` that no two hexadecimal digits follow")
+    }
+    if bytes(t).includes(0) {
+        return Err("the address holds a zero byte")
+    }
+    return Ok(t)
+}
+
+/// Whether a connection is encrypted: never, where the server can, or always.
+export to "./postgres", "./mysql", "./sqlpool", "./redis" type Encrypted = "never" | "possible" | "always"
+
+/// Where a database is and who asks.
+export to "./postgres", "./mysql", "./sqlpool", "./redis" type Place = {
+    export host: String,
+    export port: Int64,
+    export user: String,
+    export password: String,
+    export database: String,
+    export encrypted: Encrypted,
+    export roots: String,
+}
+
+/// A connection to a server. `known` is the number of the prepared statement of
+/// each query it has seen. `state` is where the connection stands: `I` outside
+/// a transaction, `T` in one, `E` in one that failed, and 0 while an answer is
+/// under way, so a connection whose answer was cut off is never used again.
+export to "./postgres", "./mysql", "./sqlpool", "./redis" type Line = {
+    export wire: Wire,
+    export came: Inbox,
+    export known: Map<String, Int64>,
+    export state: UInt8,
+    export used: Int64,
+}
+
+/// Why no connection was made: the server's code, or "" where no server
+/// answered.
+export to "./postgres", "./mysql", "./sqlpool", "./redis" type Fault = { export code: String, export why: String }
+
+/// A database whose connections a pool keeps.
+export to "./postgres", "./mysql", "./sqlpool", "./redis" protocol Speaks {
+    /// Its number in `pools`.
+    fn pool(self) -> Int64
+    /// Connects to `place` and logs in.
+    fn enter(consume self, place: consume Place) -> Result<Line, Fault>
+    /// Asks the server whether `line` still works.
+    fn works(self, line: modify Line) -> Bool
+}
+
+/// A database's connections that no query uses, and the permits for all.
+type Pool = { place: Result<Place, String>, seats: Permits, idle: Array<Line>, closed: Bool }
+
+let mut pools: Array<Pool> = []
+
+/// A pool of at most `most` connections to `place`, by its number.
+export to "./postgres", "./mysql", "./sqlpool", "./redis" fn newPool(place: consume Result<Place, String>, most: Int64 where value >= 1) -> Int64 {
+    pools.push(Pool { place: place, seats: permits(most), idle: [], closed: false })
+    return pools.length - 1
+}
+
+/// Waits until `pool` may open one more connection.
+export to "./postgres", "./mysql", "./sqlpool", "./redis" fn seatIn(pool: Int64) -> Result<Permit, Fault> {
+    if pools[pool].closed {
+        return Err(Fault { code: "", why: "the database was closed" })
+    }
+    return Ok(await pools[pool].seats.copy().take())
+}
+
+/// How long a connection may stay unused, in nanoseconds, before it is tried
+/// again ahead of a query: the server may have closed it.
+fn restLimit() -> Int64 {
+    return 1000000000
+}
+
+/// Takes a connection of `db` that works, or makes one. The caller holds a
+/// permit. `me` is `db`, for the task that connects.
+export to "./postgres", "./mysql", "./sqlpool", "./redis" fn lineOf<S: Speaks>(db: S, me: consume S) -> Result<Line, Fault> {
+    let pool = db.pool()
+    while pools[pool].idle.length > 0 {
+        let Some(l) = pools[pool].idle.pop() else {
+            break
+        }
+        let mut line = l
+        if monotonic() - line.used < restLimit() {
+            return Ok(line)
+        }
+        if await db.works(line) {
+            return Ok(line)
+        }
+    }
+    return await enterApart(db, me)
+}
+
+/// A new connection to `db`, which its pool does not know.
+export to "./postgres", "./mysql", "./sqlpool", "./redis" fn enterApart<S: Speaks>(db: S, me: consume S) -> Result<Line, Fault> {
+    let place = placeOf(db.pool())?
+    let site = "\{place.host}:\{place.port}"
+    return match await timeout(10000, fork me.enter(place)) {
+        Some(r) => r,
+        None => Err(Fault { code: "", why: "no answer from \{site} in 10 seconds" }),
+    }
+}
+
+fn placeOf(pool: Int64) -> Result<Place, Fault> {
+    return match pools[pool].place { Ok(p) => Ok(p.copy()), Err(why) => Err(Fault { code: "", why: why.copy() }) }
+}
+
+/// Keeps `line` for the next query, unless its last answer was cut off or it is
+/// in the middle of something.
+export to "./postgres", "./mysql", "./sqlpool", "./redis" fn keep(pool: Int64, line: consume Line) {
+    if line.state == 'I' && !pools[pool].closed {
+        let mut l = line
+        l.used = monotonic()
+        pools[pool].idle.push(l)
+    }
+}
+
+/// Closes the connections that no query uses, and each other one when its query
+/// ends. A query after it is refused.
+export to "./postgres", "./mysql", "./sqlpool", "./redis" fn closePool(pool: Int64) {
+    pools[pool].closed = true
+    pools[pool].idle.clear()
+}
+
+fn shown(address: String) -> String {
+    return match parseAddress(address, ["db", "dbs"]) {
+        Ok(a) => "\{a.scheme}|\{a.user}|\{a.password}|\{a.host}|\{a.port}|\{a.path}|\{a.asks["x"] ?? ""}",
+        Err(why) => why.copy(),
+    }
+}
+
+test "an address is read part by part" {
+    assertEq(shown("db://ada:p%40ss:w@db.example:6000/app?y&x=1%2F2"), "db|ada|p@ss:w|db.example|6000|app|1/2")
+    assertEq(shown("dbs://[::1]"), "dbs|||::1|0||")
+    assertEq(shown("db://:secret@[::1]:7/3"), "db||secret|::1|7|3|")
+    assertEq(shown("db://h:x/app"), "the address has no port number after its `:`")
+    assertEq(shown("db://h:/app"), "the address has no port number after its `:`")
+    assertEq(shown("db://h%zz"), "the address has a `%` that no two hexadecimal digits follow")
+    assertEq(shown("http://h"), "the address does not start with `db://`")
+    assert(isLocal("127.0.0.1") && isLocal("/run/x") && !isLocal("db.example"))
+}

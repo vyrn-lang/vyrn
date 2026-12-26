@@ -1,0 +1,804 @@
+/// PostgreSQL databases, over TCP, TLS or a Unix socket.
+///
+/// ```vyrn
+/// import { env } from "std/env"
+/// import { Postgres } from "std/postgres"
+/// import { Query, SqlError, row, sql } from "std/sql"
+///
+/// let db: Postgres = Postgres.at(env("DATABASE_URL") ?? "postgres://app@localhost/app")
+///
+/// @row
+/// type User = { id: Int64, name: String }
+///
+/// fn adults() -> Result<Array<User>, SqlError> {
+///     return (await db.query(sql"SELECT id, name FROM users WHERE age >= \{18}"))?.all<User>()
+/// }
+/// ```
+///
+/// A `Postgres` keeps its connections open and hands each query a free one, so
+/// a program makes one and shares it. A query that waits lets other tasks run.
+///
+/// A column of type `boolean`, an integer, `real`, `double precision` or
+/// `bytea` answers the value of that kind. Any other type, such as `numeric`,
+/// `timestamptz`, `uuid` or `jsonb`, answers its text. The database reads a
+/// value as the type its place in the SQL needs; where the SQL names none, as
+/// in `SELECT \{5}`, write it: `SELECT \{5}::int8`.
+
+import { assert, assertEq } from "std/assert"
+import { base64DecodeBytes, base64EncodeBytes } from "std/codecs"
+import { Sha256, hmac, randomBytes, sha256, timingSafeEqual } from "std/crypto"
+import { Listener, NetError } from "std/net"
+import { parseFloat64 } from "std/num"
+import {
+    Query, Rows, SqlBool, SqlBytes, SqlConstraint, SqlError, SqlFloat, SqlInt, SqlNull, SqlOffline,
+    SqlRefused, SqlText, SqlValue, answered, sql,
+} from "std/sql"
+import { Seat, SpeaksSql, changed, faultOf, queried, seatOf } from "std/sqlpool"
+import { join, timeout } from "std/task"
+import { monotonic } from "std/time"
+import {
+    Fault, Inbox, Line, Place, Speaks, Wire, closePool, encryptedBy, isLocal, newPool, parseAddress, part, textOf,
+} from "std/wire"
+
+/// One message of the server: its kind and where its body stands in `came`.
+type Message = { kind: UInt8, from: Int64, to: Int64 }
+
+/// `r`, whose failure is one of the database.
+fn online<T>(r: consume Result<T, NetError>) -> Result<T, SqlError> {
+    return match r { Ok(x) => Ok(x), Err(e) => Err(SqlOffline(e.toString())) }
+}
+
+fn putInt32(out: modify Array<UInt8>, n: Int64) {
+    out.push(UInt8(n >> 24 & 255))
+    out.push(UInt8(n >> 16 & 255))
+    out.push(UInt8(n >> 8 & 255))
+    out.push(UInt8(n & 255))
+}
+
+fn putInt16(out: modify Array<UInt8>, n: Int64) {
+    out.push(UInt8(n >> 8 & 255))
+    out.push(UInt8(n & 255))
+}
+
+/// Writes `s` and the zero that ends a string in the protocol.
+fn putText(out: modify Array<UInt8>, s: String) {
+    out.append(bytes(s))
+    out.push(0)
+}
+
+/// Starts a message of `kind`, and returns where `ended` writes its length.
+fn started(out: modify Array<UInt8>, kind: UInt8) -> Int64 {
+    out.push(kind)
+    putInt32(out, 0)
+    return out.length - 4
+}
+
+fn ended(out: modify Array<UInt8>, at: Int64) {
+    let n = out.length - at
+    out[at] = UInt8(n >> 24 & 255)
+    out[at + 1] = UInt8(n >> 16 & 255)
+    out[at + 2] = UInt8(n >> 8 & 255)
+    out[at + 3] = UInt8(n & 255)
+}
+
+/// The four bytes at `i` as an integer, or 0 past the end, which no server
+/// sends.
+fn int32At(b: Array<UInt8>, i: Int64) -> Int64 {
+    if i < 0 || i + 4 > b.length {
+        return 0
+    }
+    let n = Int64(b[i]) << 24 | Int64(b[i + 1]) << 16 | Int64(b[i + 2]) << 8 | Int64(b[i + 3])
+    return if n >= 2147483648 { n - 4294967296 } else { n }
+}
+
+fn int16At(b: Array<UInt8>, i: Int64) -> Int64 {
+    if i < 0 || i + 2 > b.length {
+        return 0
+    }
+    return Int64(b[i]) << 8 | Int64(b[i + 1])
+}
+
+/// The text of `b` from `from` up to the next zero.
+fn textAt(b: Array<UInt8>, from: Int64) -> String {
+    let mut to = from
+    while to < b.length && b[to] != 0 {
+        to = to + 1
+    }
+    return String.fromBytesOr(part(b, from, to), "")
+}
+
+/// Takes the next message, once the whole of it came.
+fn next(line: modify Line) -> Result<Message, SqlError> {
+    let head = await line.came.need(line.wire, 5)
+    online(head)?
+    let size = int32At(line.came.bytes, line.came.at + 1)
+    if size < 4 {
+        return Err(SqlOffline("the server does not speak the PostgreSQL protocol"))
+    }
+    let whole = await line.came.need(line.wire, size + 1)
+    online(whole)?
+    let at = line.came.at
+    line.came.at = at + 1 + size
+    return Ok(Message { kind: line.came.bytes[at], from: at + 5, to: at + 1 + size })
+}
+
+/// What an error message of the server says.
+fn refusal(b: Array<UInt8>, m: Message) -> SqlError {
+    let mut code = ""
+    let mut why = ""
+    let mut detail = ""
+    let mut i = m.from
+    while i < m.to && b[i] != 0 {
+        let kind = b[i]
+        let s = textAt(b, i + 1)
+        i = i + 2 + s.byteLength
+        if kind == 'C' {
+            code = s
+        } else if kind == 'M' {
+            why = s
+        } else if kind == 'D' {
+            detail = s
+        }
+    }
+    if detail != "" {
+        why = why + ": " + detail
+    }
+    // Class 23 is a broken constraint, 08 a lost connection, and 57P the
+    // server's own end.
+    if code.startsWith("23") {
+        return SqlConstraint { code: code, why: why }
+    }
+    if code.startsWith("08") || code.startsWith("57P") {
+        return SqlOffline(why)
+    }
+    return SqlRefused { code: code, why: why }
+}
+
+/// The integer that the digits of `b` from `from` to `to` write.
+fn integer(b: Array<UInt8>, from: Int64, to: Int64) -> Int64 {
+    let negative = from < to && b[from] == '-'
+    let mut n = 0
+    let mut i = if negative { from + 1 } else { from }
+    // Down from zero, because the least Int64 has no positive.
+    while i < to {
+        n = n * 10 - Int64(b[i] - '0')
+        i = i + 1
+    }
+    return if negative { n } else { 0 - n }
+}
+
+fn hexDigit(c: UInt8) -> UInt8 {
+    return if c <= '9' { c - '0' } else { c - 'a' + 10 }
+}
+
+/// The value of a column of type `kind`, whose text is `b` from `from` to `to`.
+fn valueAt(b: Array<UInt8>, from: Int64, to: Int64, kind: Int64) -> SqlValue {
+    // The numbers are the types' in the server's catalogue: 16 boolean, 20, 21
+    // and 23 the integers, 26 oid, 700 and 701 the floats, 17 bytea.
+    if kind == 23 || kind == 20 || kind == 21 || kind == 26 {
+        return SqlInt(integer(b, from, to))
+    }
+    if kind == 16 {
+        return SqlBool(from < to && b[from] == 't')
+    }
+    if kind == 17 && to - from >= 2 && b[from] == '\\' && b[from + 1] == 'x' {
+        let mut out: Array<UInt8> = []
+        out.reserve((to - from) / 2)
+        let mut i = from + 2
+        while i + 1 < to {
+            out.push(hexDigit(b[i]) * 16 + hexDigit(b[i + 1]))
+            i = i + 2
+        }
+        return SqlBytes(out)
+    }
+    let s = String.fromBytesOr(part(b, from, to), "")
+    if kind == 700 || kind == 701 {
+        if let Some(x) = parseFloat64(s) {
+            return SqlFloat(x)
+        }
+        let huge = 1.0e308 * 10.0
+        return SqlFloat(if s == "Infinity" { huge } else if s == "-Infinity" { 0.0 - huge } else { huge - huge })
+    }
+    return SqlText(s)
+}
+
+/// How many statements a connection keeps prepared.
+fn mostKnown() -> Int64 {
+    return 256
+}
+
+/// What `known` holds the statement of `q` under: its SQL, and which of its
+/// values are bytes, because those state their type.
+fn keyOf(q: Query, text: String) -> String {
+    let mut key = text.copy()
+    for k in 0..q.values.length {
+        if isBytes(q.values[k]) {
+            key = key + "\u{0}\{k}"
+        }
+    }
+    return key
+}
+
+/// Writes that the server forgets statement `number`, which it may not have.
+fn putClose(out: modify Array<UInt8>, number: Int64) {
+    let at = started(out, 'C')
+    out.push('S')
+    putText(out, "s\{number}")
+    ended(out, at)
+}
+
+/// The messages that run `q`, known as `key`, once. A query that the connection
+/// has not seen is prepared first.
+fn asked(line: modify Line, q: Query, text: String, key: String) -> Array<UInt8> {
+    let mut out: Array<UInt8> = []
+    let mut number = line.known[key] ?? 0
+    if number == 0 {
+        if line.known.length == mostKnown() {
+            for n in 1..mostKnown() + 1 {
+                putClose(out, n)
+            }
+            line.known = [:]
+        }
+        number = line.known.length + 1
+        line.known[key.copy()] = number
+        // One refused before may have left its number taken.
+        putClose(out, number)
+        let at = started(out, 'P')
+        putText(out, "s\{number}")
+        putText(out, text)
+        putInt16(out, q.values.length)
+        for v in q.values {
+            putInt32(out, if isBytes(v) { 17 } else { 0 })
+        }
+        ended(out, at)
+    }
+    let at = started(out, 'B')
+    putText(out, "")
+    putText(out, "s\{number}")
+    putInt16(out, q.values.length)
+    for v in q.values {
+        putInt16(out, if isBytes(v) { 1 } else { 0 })
+    }
+    putInt16(out, q.values.length)
+    for v in q.values {
+        match v {
+            SqlNull => putInt32(out, -1),
+            SqlBool(b) => putValue(out, bytes(if b { "t" } else { "f" })),
+            SqlInt(n) => putValue(out, bytes(n.toString())),
+            SqlFloat(x) => putValue(out, bytes(floatText(x))),
+            SqlText(s) => putValue(out, bytes(s)),
+            SqlBytes(b) => putValue(out, b.copy()),
+        }
+    }
+    putInt16(out, 0)
+    ended(out, at)
+    let shape = started(out, 'D')
+    out.push('P')
+    putText(out, "")
+    ended(out, shape)
+    let run = started(out, 'E')
+    putText(out, "")
+    putInt32(out, 0)
+    ended(out, run)
+    ended(out, started(out, 'S'))
+    return out
+}
+
+fn isBytes(v: SqlValue) -> Bool {
+    if let SqlBytes(_) = v {
+        return true
+    }
+    return false
+}
+
+fn putValue(out: modify Array<UInt8>, b: consume Array<UInt8>) {
+    putInt32(out, b.length)
+    out.append(b)
+}
+
+/// `x` as the server reads a float.
+fn floatText(x: Float64) -> String {
+    if x != x {
+        return "NaN"
+    }
+    if x - x != 0.0 {
+        return if x > 0.0 { "Infinity" } else { "-Infinity" }
+    }
+    return x.toString()
+}
+
+/// How many rows the command that ended with `tag`, such as `INSERT 0 5`, wrote.
+fn changedBy(tag: String) -> Int64 {
+    if tag.startsWith("SELECT") || tag.startsWith("FETCH") {
+        return 0
+    }
+    return match tag.lastIndexOf(" ") {
+        Some(i) => Int64.parse(tag.substring(i + 1)) ?? 0,
+        None => 0,
+    }
+}
+
+/// Sends `out` and reads what the server answers, up to the word that it is
+/// ready for the next query.
+fn answer(line: modify Line, out: Array<UInt8>) -> Result<Rows, SqlError> {
+    line.state = 0
+    online(await line.wire.write(out))?
+    let mut columns: Array<String> = []
+    let mut kinds: Array<Int64> = []
+    let mut cells: Array<SqlValue> = []
+    let mut changed = 0
+    let mut fault: Option<SqlError> = None
+    while true {
+        let came = await next(line)
+        // The server says why it closes a connection before it does.
+        if !came.isSuccess() && fault.isSuccess() {
+            break
+        }
+        let m = came?
+        if m.kind == 'D' {
+            let mut i = m.from + 2
+            for kind in kinds {
+                let size = int32At(line.came.bytes, i)
+                i = i + 4
+                if size < 0 {
+                    cells.push(SqlNull)
+                } else if i + size > m.to {
+                    return Err(SqlOffline("the server sent a row that ends early"))
+                } else {
+                    cells.push(valueAt(line.came.bytes, i, i + size, kind))
+                    i = i + size
+                }
+            }
+        } else if m.kind == 'T' {
+            let mut i = m.from + 2
+            for _ in 0..int16At(line.came.bytes, m.from) {
+                let name = textAt(line.came.bytes, i)
+                i = i + name.byteLength + 1
+                columns.push(name)
+                kinds.push(int32At(line.came.bytes, i + 6))
+                i = i + 18
+            }
+        } else if m.kind == 'C' {
+            changed = changedBy(textAt(line.came.bytes, m.from))
+        } else if m.kind == 'E' {
+            fault = Some(refusal(line.came.bytes, m))
+        } else if m.kind == 'G' {
+            // `COPY .. FROM STDIN` waits for rows that nothing sends. The
+            // server skipped the `Sync` it had, so it gets another.
+            let mut no: Array<UInt8> = []
+            let at = started(no, 'f')
+            putText(no, "a query sends no COPY data")
+            ended(no, at)
+            ended(no, started(no, 'S'))
+            online(await line.wire.write(no))?
+        } else if m.kind == 'Z' && m.to > m.from {
+            line.state = line.came.bytes[m.from]
+            break
+        }
+    }
+    if let Some(e) = fault {
+        return Err(e)
+    }
+    return Ok(answered(columns, cells, changed))
+}
+
+/// Runs `q` on `line`.
+fn ran(line: modify Line, q: Query) -> Result<Rows, SqlError> {
+    let text = q.marked("$", true)
+    if bytes(text).includes(0) {
+        return Err(SqlRefused { code: "22021", why: "the SQL holds a zero byte" })
+    }
+    if q.values.length > 65535 {
+        return Err(SqlRefused { code: "54000", why: "the query sends \{q.values.length} values, and 65535 is the most" })
+    }
+    let outside = line.state == 'I'
+    let key = keyOf(q, text)
+    let fresh = !line.known.has(key)
+    let first = await answer(line, asked(line, q, text, key))
+    let mut stale = false
+    if let Err(e) = first {
+        // The table of a statement prepared before may have changed since.
+        if let SqlRefused(code, _) = e {
+            stale = !fresh && (code == "0A000" || code == "26000")
+        }
+        if fresh {
+            line.known.remove(key)
+        }
+    }
+    if !stale || line.state == 0 {
+        return first
+    }
+    let mut out: Array<UInt8> = []
+    for n in 1..mostKnown() + 1 {
+        putClose(out, n)
+    }
+    ended(out, started(out, 'S'))
+    line.known = [:]
+    await answer(line, out)?
+    // The refusal ended nothing where no transaction was open.
+    return if outside { await answer(line, asked(line, q, text, key)) } else { first }
+}
+
+/// The messages of a login with SCRAM-SHA-256 (RFC 5802, RFC 7677): what the
+/// client says first, and once the server answered, its proof and the
+/// signature that the server has to know.
+type Proof = { says: String, server: Array<UInt8> }
+
+fn proof(user: String, password: String, nonce: String, challenge: String) -> Result<Proof, SqlError> {
+    let mut joint = ""
+    let mut salt: Array<UInt8> = []
+    let mut turns = 0
+    for f in challenge.split(",") {
+        if f.startsWith("r=") {
+            joint = f.substring(2)
+        } else if f.startsWith("s=") {
+            salt = base64DecodeBytes(f.substring(2)) ?? []
+        } else if f.startsWith("i=") {
+            turns = Int64.parse(f.substring(2)) ?? 0
+        }
+    }
+    // A server that asks for more turns than any sets only holds the client up.
+    if !joint.startsWith(nonce) || joint.byteLength == nonce.byteLength || salt.length == 0 || turns < 1 || turns > 1000000 {
+        return Err(SqlOffline("the server's login message is not SCRAM-SHA-256"))
+    }
+    let keyed = hmac<Sha256>(bytes(password))
+    let mut first = keyed.copy()
+    first.update(salt)
+    first.update([0, 0, 0, 1])
+    let mut turn = first.finish()
+    let mut salted = turn.copy()
+    for _ in 1..turns {
+        let mut h = keyed.copy()
+        h.update(turn)
+        turn = h.finish()
+        for k in 0..salted.length {
+            salted[k] = salted[k] ^ turn[k]
+        }
+    }
+    let bare = "c=biws,r=" + joint
+    let whole = bytes("n=\{user},r=\{nonce},\{challenge},\{bare}")
+    let key = signed(salted, bytes("Client Key"))
+    let mut shown = signed(sha256(key), whole)
+    for k in 0..shown.length {
+        shown[k] = shown[k] ^ key[k]
+    }
+    return Ok(Proof {
+        says: bare + ",p=" + base64EncodeBytes(shown),
+        server: signed(signed(salted, bytes("Server Key")), whole),
+    })
+}
+
+fn signed(key: Array<UInt8>, data: Array<UInt8>) -> Array<UInt8> {
+    let mut h = hmac<Sha256>(key)
+    h.update(data)
+    return h.finish()
+}
+
+/// Answers the server's questions about who asks, up to the word that it is
+/// ready for a query.
+fn admitted(line: modify Line, p: Place) -> Result<Bool, SqlError> {
+    let nonce = base64EncodeBytes(randomBytes(18))
+    let mut server: Array<UInt8> = []
+    let mut proved = false
+    while true {
+        let m = await next(line)?
+        if m.kind == 'E' {
+            return Err(refusal(line.came.bytes, m))
+        }
+        if m.kind == 'Z' && m.to > m.from {
+            line.state = line.came.bytes[m.from]
+            return Ok(true)
+        }
+        if m.kind != 'R' {
+            continue
+        }
+        let kind = int32At(line.came.bytes, m.from)
+        let mut out: Array<UInt8> = []
+        let at = started(out, 'p')
+        if kind == 0 {
+            // A server that knows the password proves it before it lets in.
+            if server.length > 0 && !proved {
+                return Err(SqlOffline("the server did not prove that it knows the password"))
+            }
+            continue
+        } else if kind == 3 {
+            let open = !isLocal(p.host) && !line.wire.isEncrypted()
+            if open {
+                return Err(SqlOffline("the server asks for the password itself, and the connection is not encrypted"))
+            }
+            putText(out, p.password)
+        } else if kind == 10 {
+            let mut i = m.from + 4
+            let mut offered = false
+            while i < m.to && line.came.bytes[i] != 0 {
+                let name = textAt(line.came.bytes, i)
+                i = i + name.byteLength + 1
+                offered = offered || name == "SCRAM-SHA-256"
+            }
+            if !offered {
+                return Err(SqlOffline("the server offers no login with SCRAM-SHA-256"))
+            }
+            putText(out, "SCRAM-SHA-256")
+            // The server takes the name from the first message of the connection.
+            putValue(out, bytes("n,,n=,r=" + nonce))
+        } else if kind == 11 {
+            let made = proof("", p.password, nonce, textOf(line.came.bytes, m.from + 4, m.to))?
+            server = made.server.copy()
+            out.append(bytes(made.says))
+        } else if kind == 12 {
+            let said = textOf(line.came.bytes, m.from + 4, m.to)
+            let shown = if said.startsWith("v=") { base64DecodeBytes(said.substring(2)) ?? [] } else { [] }
+            if server.length == 0 || !timingSafeEqual(shown, server) {
+                return Err(SqlOffline("the server did not prove that it knows the password"))
+            }
+            proved = true
+            continue
+        } else {
+            let way = if kind == 5 { "MD5" } else { "way number \{kind}" }
+            return Err(SqlOffline("the server asks for a login by \{way}, and this driver knows SCRAM-SHA-256 and a password"))
+        }
+        ended(out, at)
+        online(await line.wire.write(out))?
+    }
+    return Ok(false)
+}
+
+/// Connects to `p` and logs in.
+fn entered(p: consume Place) -> Result<Line, SqlError> {
+    let at = if p.host.startsWith("/") { "\{p.host}/.s.PGSQL.\{p.port}" } else { p.host.copy() }
+    let wire = await secured(online(await Wire.open(at, p.port))?, p)?
+    let mut line = Line { wire: wire, came: Inbox.empty(), known: [:], state: 0, used: 0 }
+    let mut out: Array<UInt8> = []
+    putInt32(out, 0)
+    putInt32(out, 196608)
+    for s in ["user", p.user.copy(), "database", p.database.copy(), "client_encoding", "UTF8"] {
+        putText(out, s)
+    }
+    out.push(0)
+    ended(out, 0)
+    online(await line.wire.write(out))?
+    await admitted(line, p)?
+    return Ok(line)
+}
+
+/// `wire`, encrypted as `p` wants it.
+fn secured(wire: consume Wire, p: Place) -> Result<Wire, SqlError> {
+    if p.encrypted == "never" {
+        return Ok(wire)
+    }
+    let mut ask: Array<UInt8> = []
+    putInt32(ask, 8)
+    putInt32(ask, 80877103)
+    online(await wire.write(ask))?
+    // The server says one byte and waits. More than that came from somebody
+    // else, who hopes to have it read as if it were encrypted.
+    let said = online(await wire.read())?
+    if said.length != 1 {
+        return Err(SqlOffline("the server does not speak the PostgreSQL protocol"))
+    }
+    if said[0] == 'S' {
+        return online(await wire.encrypted(p.host, p.roots))
+    }
+    if p.encrypted == "always" {
+        return Err(SqlOffline("the server at \{p.host} does not encrypt; add `?sslmode=disable` to the address to send everything in the open"))
+    }
+    return Ok(wire)
+}
+
+/// The `Place` that an address such as `postgres://user:password@host:5432/db`
+/// names, or what is wrong with it.
+fn placed(address: String, roots: String) -> Result<Place, String> {
+    let a = parseAddress(address, ["postgres", "postgresql"])?
+    if a.user == "" {
+        return Err("the address names no user before its `@`")
+    }
+    let site = match a.asks["host"] { Some(h) => h.copy(), None => a.host.copy() }
+    let host = if site == "" { "localhost" } else { site }
+    let mode = match a.asks["sslmode"] { Some(m) => m.copy(), None => "" }
+    let Some(encrypted) = encryptedBy(mode, host) else {
+        return Err("the address has the unknown sslmode `\{mode}`")
+    }
+    return Ok(Place {
+        host: host,
+        port: if a.port == 0 { 5432 } else { a.port },
+        user: a.user.copy(),
+        password: a.password.copy(),
+        database: if a.path == "" { a.user.copy() } else { a.path.copy() },
+        encrypted: encrypted,
+        roots: roots.copy(),
+    })
+}
+
+/// A database. It is a plain value, so module state, a record and a forked task
+/// may hold it, and each copy means the same connections. `transaction` hands
+/// its function one whose queries belong to the transaction.
+export type Postgres = { seat: Seat }
+
+impl Speaks for Postgres {
+    fn pool(self) -> Int64 {
+        return self.seat.pool
+    }
+
+    fn enter(consume self, place: consume Place) -> Result<Line, Fault> {
+        return match await entered(place) { Ok(l) => Ok(l), Err(e) => Err(faultOf(e)) }
+    }
+
+    fn works(self, line: modify Line) -> Bool {
+        let mut out: Array<UInt8> = []
+        ended(out, started(out, 'S'))
+        let r = await answer(line, out)
+        return r.isSuccess()
+    }
+}
+
+impl SpeaksSql for Postgres {
+    fn seat(self) -> Seat {
+        return self.seat.copy()
+    }
+
+    fn seated(self, s: consume Seat) -> Postgres {
+        return Postgres { seat: s }
+    }
+
+    fn ask(self, line: modify Line, q: Query) -> Result<Rows, SqlError> {
+        return await ran(line, q)
+    }
+}
+
+impl Postgres {
+    /// The database at `address`, such as
+    /// `postgres://user:password@host:5432/name`, with at most `most`
+    /// connections. It connects when a query needs it, so a wrong address is
+    /// the first query's error.
+    ///
+    /// A connection to another machine is encrypted, and the server's
+    /// certificate has to name the host and lead to a public authority or to
+    /// one of the PEM certificates `roots`. `?sslmode=disable` sends everything
+    /// in the open, and `?sslmode=prefer` does so where the server cannot
+    /// encrypt. For a Unix socket, write `?host=` and its directory.
+    fn at(address: String, most: Int64 where value >= 1 = 10, roots: String = "") -> Postgres {
+        return Postgres { seat: seatOf(newPool(placed(address, roots), most)) }
+    }
+
+    /// Runs one statement.
+    fn query(self, q: Query) -> Result<Rows, SqlError> {
+        return await queried(self, q)
+    }
+
+    /// Runs `work` as one change: every query it runs on the database it is
+    /// given holds, or none does where it answers `Err`. A transaction in a
+    /// transaction is a part of it that can fail alone.
+    ///
+    /// ```vyrn
+    /// import { Postgres } from "std/postgres"
+    /// import { SqlError, sql } from "std/sql"
+    ///
+    /// fn move(db: Postgres, from: Int64, to: Int64, n: Int64) -> Result<Int64, SqlError> {
+    ///     return await db.transaction(tx -> {
+    ///         await tx.query(sql"UPDATE accounts SET held = held - \{n} WHERE id = \{from}")?
+    ///         return Ok((await tx.query(sql"UPDATE accounts SET held = held + \{n} WHERE id = \{to}"))?.changed)
+    ///     })
+    /// }
+    /// ```
+    fn transaction<T>(self, work: fn(Postgres) -> Result<T, SqlError>) -> Result<T, SqlError> {
+        return await changed(self, work)
+    }
+
+    /// Closes the connections that no query uses, and each other one when its
+    /// query ends. A query after it is refused.
+    fn close(self) {
+        closePool(self.seat.pool)
+    }
+}
+
+test "a login proves the password as RFC 7677 shows" {
+    let nonce = "rOprNGfwEbeRWgbNEkqO"
+    let joint = nonce + "%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0"
+    let p = proof("user", "pencil", nonce, "r=\{joint},s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096") ?? Proof { says: "", server: [] }
+    assertEq(p.says, "c=biws,r=\{joint},p=dHzbZapWIk4jUhN+Ute9ytag9zjfMHgsqmmiz7AndVQ=")
+    assertEq(base64EncodeBytes(p.server), "6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=")
+    // A server that answers another client's number, or adds nothing to it.
+    assert(!proof("user", "pencil", nonce, "r=x\{joint},s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096").isSuccess())
+    assert(!proof("user", "pencil", nonce, "r=\{nonce},s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096").isSuccess())
+}
+
+fn shown(address: String) -> String {
+    return match placed(address, "") {
+        Ok(p) => "\{p.user}|\{p.password}|\{p.host}|\{p.port}|\{p.database}|\{p.encrypted}",
+        Err(why) => why.copy(),
+    }
+}
+
+test "an address names the place" {
+    assertEq(shown("postgres://ada:p%40ss:w@db.example:6000/app"), "ada|p@ss:w|db.example|6000|app|always")
+    assertEq(shown("postgresql://ada@localhost"), "ada||localhost|5432|ada|never")
+    assertEq(shown("postgres://ada@[::1]:6000/app?x=1&sslmode=prefer"), "ada||::1|6000|app|possible")
+    assertEq(shown("postgres://ada@/app?host=/run/postgresql"), "ada||/run/postgresql|5432|app|never")
+    assertEq(shown("postgres://ada@h/app?sslmode=disable"), "ada||h|5432|app|never")
+    assertEq(shown("postgres://h/app"), "the address names no user before its `@`")
+}
+
+fn read(text: String, kind: Int64) -> String {
+    let b = bytes(text)
+    return said(valueAt(b, 0, b.length, kind))
+}
+
+fn said(v: SqlValue) -> String {
+    return match v {
+        SqlNull => "null",
+        SqlBool(b) => "bool \{b}",
+        SqlInt(n) => "int \{n}",
+        SqlFloat(x) => "float \{floatText(x)}",
+        SqlText(s) => "text \{s}",
+        SqlBytes(b) => "\{b.length} bytes, the last \{b[b.length - 1]}",
+    }
+}
+
+test "a column's text is read as its type" {
+    assertEq(read("-9223372036854775808", 20), "int -9223372036854775808")
+    assertEq(read("-Infinity", 701), "float -Infinity")
+    assertEq(read("NaN", 700), "float NaN")
+    assertEq(read("\\x00ff", 17), "2 bytes, the last 255")
+    assertEq(read("f", 16), "bool false")
+    assertEq(read("1.50", 1700), "text 1.50")
+    assertEq(changedBy("INSERT 0 5"), 5)
+    assertEq(changedBy("SELECT 5") + changedBy("CREATE TABLE"), 0)
+}
+
+/// Writes the message `kind` with `body`.
+fn put(out: modify Array<UInt8>, kind: UInt8, body: consume Array<UInt8>) {
+    let at = started(out, kind)
+    out.append(body)
+    ended(out, at)
+}
+
+/// A server for one connection. It lets the client in, answers the first query
+/// one byte at a time and refuses the second, and ends in the middle of the
+/// answer to the third.
+fn served(l: consume Listener) -> Result<Bool, NetError> {
+    let c = await l.accept()?
+    await c.read(4096)?
+    let mut hello: Array<UInt8> = []
+    put(hello, 'R', [0, 0, 0, 0])
+    put(hello, 'Z', ['I'])
+    await c.write(hello)?
+    await c.read(4096)?
+    let mut rows: Array<UInt8> = []
+    put(rows, '1', [])
+    put(rows, 'T', [0, 1, 'n', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 23, 0, 4, 0, 0, 0, 0, 0, 0])
+    put(rows, 'D', [0, 1, 0, 0, 0, 2, '4', '2'])
+    put(rows, 'D', [0, 1, 255, 255, 255, 255])
+    put(rows, 'C', bytes("SELECT 2\u{0}"))
+    put(rows, 'Z', ['I'])
+    for b in rows {
+        await c.write([b])?
+    }
+    await c.read(4096)?
+    let mut no: Array<UInt8> = []
+    put(no, 'E', bytes("SERROR\u{0}C23505\u{0}Mtaken\u{0}DKey 1\u{0}\u{0}"))
+    put(no, 'Z', ['I'])
+    await c.write(no)?
+    await c.read(4096)?
+    await c.write(['T', 0, 0])?
+    return Ok(true)
+}
+
+test "an answer in pieces, a refusal and a lost connection" {
+    let Ok(l) = await Listener.open("127.0.0.1", 0) else {
+        assert(false)
+        return
+    }
+    let db = Postgres.at("postgres://ada@127.0.0.1:\{l.port}/app", 1)
+    let server = fork served(l)
+    let mut told: Array<String> = []
+    for _ in 0..3 {
+        told.push(match await db.query(sql"SELECT n FROM t WHERE k = \{1}") {
+            Ok(r) => "\{r.length} rows of \{r.columns[0]}",
+            Err(e) => e.toString(),
+        })
+    }
+    assertEq(told[0], "2 rows of n")
+    assertEq(told[1], "taken: Key 1 (23505)")
+    assertEq(told[2], "the server closed the connection")
+    assert((await join(server)).isSuccess())
+}
