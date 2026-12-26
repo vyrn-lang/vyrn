@@ -96,11 +96,19 @@ export function mountPlay(root, opts = {}) {
       recheck();
     } else if (srcHost() === host && host.value === src) {
       showDiags(diags);
+      nameColours(host, src);
       refreshTests();
       refreshWhy();
     } else {
       scheduleCheck();
     }
+  }
+
+  // What each name resolves to. A text the compiler cannot read keeps the names it carries.
+  async function nameColours(host, src) {
+    if ((await kindOf(host)) !== "vyrn" || host.readOnly) return;
+    const { spans } = await play.names(src, project()).catch(() => ({}));
+    if (spans) (ide ? ide.painterAt(host) : paint)?.names(src, spans);
   }
 
   const testPane = $('[data-play-pane="tests"]', root);
