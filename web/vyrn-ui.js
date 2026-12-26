@@ -548,12 +548,18 @@ function syncAlls() {
   }
 }
 
+let telling = false;
+
+// Every box is set before any change is told, so a listener meets the group as it ends up,
+// and the boxes of the groups are drawn once and not once for each row.
 function checkAll(all) {
-  for (const part of partsOf(all)) {
-    if (part.checked === all.checked) continue;
-    part.checked = all.checked;
-    part.dispatchEvent(new Event("change", { bubbles: true }));
-  }
+  const { checked } = all;
+  const moved = partsOf(all).filter((part) => part.checked !== checked);
+  for (const part of moved) part.checked = checked;
+  syncAlls();
+  telling = true;
+  for (const part of moved) part.dispatchEvent(new Event("change", { bubbles: true }));
+  telling = false;
 }
 
 // --- a choice kept on the document -------------------------------------------
@@ -975,7 +981,7 @@ if (typeof document !== "undefined") {
   document.addEventListener("change", (e) => {
     if (e.target.matches("input") && filteredBy(e.target)) syncChosen();
     if (e.target.matches("[data-all]")) checkAll(e.target);
-    if (e.target.matches('[type="checkbox"]')) syncAlls();
+    else if (e.target.matches('[type="checkbox"]') && !telling) syncAlls();
   });
   // The controls hold their first values only after the event.
   document.addEventListener("reset", () => setTimeout(() => (syncChosen(), syncDates(), syncTags(), syncAlls())));

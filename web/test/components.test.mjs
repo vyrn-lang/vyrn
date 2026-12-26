@@ -41,7 +41,8 @@ const expected = {
     "HoverCard": ["link Ada"],
     "Carousel": ["button Previous slide disabled", "button Next slide"],
     "Splitter": ["separator Files"],
-    "CheckTree CheckRows": ["list", "checkbox Europe", "list", "checkbox Estonia checked", "checkbox Latvia", "checkbox At sea"],
+    "CheckTree CheckRows": ["list", "checkbox Europe", "list", "checkbox Estonia checked", "checkbox Latvia", "checkbox At sea",
+      "checkbox Americas", "list", "checkbox Canada", "checkbox United States", "checkbox Mexico", "checkbox South", "list", "checkbox Brazil", "checkbox Peru"],
     "Submenu": ["button File"],
     "ContextMenu": ["link Invoice 12"],
     "CommandPalette CommandGroup CommandItem": ["button Find"],
@@ -84,7 +85,8 @@ const expected = {
     "HoverCard": ["link Ada"],
     "Carousel": ["button Previous slide disabled", "button Next slide"],
     "Splitter": ["separator Files"],
-    "CheckTree": ["list", "checkbox Europe", "list", "checkbox Estonia checked", "checkbox Latvia", "checkbox At sea"],
+    "CheckTree": ["list", "checkbox Europe", "list", "checkbox Estonia checked", "checkbox Latvia", "checkbox At sea",
+      "checkbox Americas", "list", "checkbox Canada", "checkbox United States", "checkbox Mexico", "checkbox South", "list", "checkbox Brazil", "checkbox Peru"],
     "Submenu": ["button File"],
     "ContextMenu": ["link Invoice 12"],
     "CommandPalette CommandGroup CommandItem": ["button Find"],
@@ -529,6 +531,20 @@ try {
         await run(`document.querySelector("${all}").form.reset()`);
         await settled();
         assert.deepEqual([await sent(), await state()], ["ee", [false, true]]);
+        const groups = () => run(`[...document.querySelectorAll("${root} [data-all]")].map((a) => (a.indeterminate ? "some" : a.checked ? "all" : "none")).join()`);
+        await run(`window.changes = []; document.querySelector("[name=${name}]").form.addEventListener("change", (e) => window.changes.push([e.target.value, e.target.form.querySelectorAll("[name=${name}]:checked").length].join(":")))`);
+        await focus(`${root} [data-all][aria-label=Americas]`);
+        await press(" ");
+        assert.deepEqual([await sent(), await groups()], ["ee,ca,us,mx,br,pe", "some,all,all"]);
+        assert.deepEqual(await run("window.changes"), ["on:1", "ca:6", "us:6", "mx:6", "br:6", "pe:6"], "each change is told once all are made");
+        await focus(`${root} [data-all][aria-label=South]`);
+        await press(" ");
+        assert.deepEqual([await sent(), await groups()], ["ee,ca,us,mx", "some,some,none"]);
+        await focus(`${root} [data-all][aria-label=Americas]`);
+        await press(" ");
+        assert.deepEqual([await sent(), await groups()], ["ee,ca,us,mx,br,pe", "some,all,all"]);
+        await press(" ");
+        assert.deepEqual([await sent(), await groups()], ["ee", "some,none,none"]);
       });
 
       await test(`std/${kit}: tags are added and removed with the keyboard`, async () => {
