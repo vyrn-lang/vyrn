@@ -1,0 +1,133 @@
+/// Permits: a limit on how many tasks do one thing at the same time, such as
+/// calls to a slow service or connections to a database.
+///
+/// ```vyrn
+/// import { Permits, permits } from "std/permit"
+/// import { sleep } from "std/task"
+///
+/// let calls: Permits = permits(4)
+///
+/// fn ask(n: Int64) -> Int64 {
+///     let held = await calls.take()
+///     await sleep(10)
+///     return n * 2
+/// }
+///
+/// fn main() -> Int64 {
+///     return if await ask(1) == 2 { 0 } else { 1 }
+/// }
+/// ```
+
+import { assertEq } from "std/assert"
+import { Bell, awaitBell, cancel, join, newBell, ringBell, sleep } from "std/task"
+
+/// A task that waits for a permit.
+type Turn = { number: Int64, bell: Bell }
+
+/// The permits nobody holds, and who waits, the first one first.
+type Gate = { free: Int64, turns: Array<Turn> }
+
+let mut gates: Array<Gate> = []
+let mut turnsGiven: Int64 = 0
+
+/// A number of permits that tasks share. It is a plain value, so module state
+/// and a forked task may hold it.
+export type Permits = { gate: Int64 }
+
+/// One permit. Its release gives it back.
+export type Permit = { gate: Int64 }
+
+/// `n` permits.
+export fn permits(n: Int64 where value >= 1) -> Permits {
+    gates.push(Gate { free: n, turns: [] })
+    return Permits { gate: gates.length - 1 }
+}
+
+/// Hands a permit of `gate` to the task that waits longest, or keeps it.
+fn giveBack(gate: Int64) {
+    if gates[gate].turns.length == 0 {
+        gates[gate].free = gates[gate].free + 1
+        return
+    }
+    let left = gates[gate].turns.copy()
+    ringBell(left[0].bell)
+    gates[gate].turns = left.filter(t -> t.number != left[0].number)
+}
+
+impl Owned for Permit {
+    fn release(consume self) {
+        giveBack(self.gate)
+    }
+}
+
+/// A place in the queue. Where the wait is cancelled, its release leaves the
+/// queue, or gives back the permit that came in the same moment.
+type Waiting = { gate: Int64, number: Int64, over: Bool }
+
+impl Owned for Waiting {
+    fn release(consume self) {
+        if self.over {
+            return
+        }
+        let turns = gates[self.gate].turns.copy()
+        let rest = turns.filter(t -> t.number != self.number)
+        let handed = rest.length == turns.length
+        gates[self.gate].turns = rest
+        if handed {
+            giveBack(self.gate)
+        }
+    }
+}
+
+impl Permits {
+    /// Waits for a permit. The tasks that wait get one in the order they asked.
+    fn take(self) -> Permit {
+        let gate = self.gate
+        if gates[gate].free > 0 {
+            gates[gate].free = gates[gate].free - 1
+            return Permit { gate: gate }
+        }
+        let bell = newBell()
+        turnsGiven = turnsGiven + 1
+        let mut turn = Waiting { gate: gate, number: turnsGiven, over: false }
+        gates[gate].turns.push(Turn { number: turn.number, bell: bell })
+        await awaitBell(bell)
+        turn.over = true
+        return Permit { gate: gate }
+    }
+}
+
+let mut busy: Int64 = 0
+let mut most: Int64 = 0
+let mut order: String = ""
+
+fn worked(p: Permits, n: Int64) -> Int64 {
+    let held = await p.take()
+    busy = busy + 1
+    most = if busy > most { busy } else { most }
+    order = order + n.toString()
+    await sleep(1)
+    busy = busy - 1
+    return n
+}
+
+test "no more tasks run than there are permits, in the order they came" {
+    busy = 0
+    most = 0
+    order = ""
+    let p = permits(2)
+    let mut ts: Array<Task<Int64>> = []
+    for n in 0..6 {
+        ts.push(fork worked(p, n))
+    }
+    await sleep(2)
+    cancel(ts.swapRemove(5))
+    let mut sum = 0
+    for t in consume ts {
+        sum = sum + await join(t)
+    }
+    assertEq(sum, 10)
+    assertEq(most, 2)
+    assertEq(order, "01234")
+    assertEq(gates[p.gate].free, 2)
+}

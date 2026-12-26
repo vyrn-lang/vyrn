@@ -207,7 +207,8 @@ fn unhang(id: Int64, op: Int64) {
     if i < 0 {
         return
     }
-    bells[i].ops = bells[i].ops.filter(o -> o != op)
+    let rest = bells[i].ops.copy().filter(o -> o != op)
+    bells[i].ops = rest
     if bells[i].ops.length == 0 {
         let h = takeHung(i)
         drop h
