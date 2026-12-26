@@ -301,7 +301,7 @@ fn the_stack_row_survives_a_wider_exception_frame() {
         .arg(format!("-I{}", w2c.runtime.display()))
         .arg(format!("-I{}", simde.display()))
         .arg("-DWASM_RT_NONCONFORMING_UNCHECKED_STACK_EXHAUSTION=1")
-        .arg("-Dmain=vyrn_host_main")
+        .arg("-Dwmain=vyrn_host_main")
         .arg("-O2")
         .arg("-lbcrypt")
         .arg("-o")
