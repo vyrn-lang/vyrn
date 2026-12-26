@@ -1,0 +1,20 @@
+// A lazy field runs its function at each read, and never when nobody reads it.
+let mut loads: Int64 = 0
+
+type Article = { title: String, body: lazy String }
+
+fn load(id: Int64) -> String {
+    loads = loads + 1
+    return "text of article \{id}"
+}
+
+export fn demo() -> String {
+    let list: Array<Article> = [
+        Article { title: "One", body: () -> load(1) },
+        Article { title: "Two", body: () -> load(2) },
+    ]
+    let titles = String.join(list.map(a -> a.title.copy()), ", ")
+    let before = loads
+    let body = list[1].body
+    return "\{titles}\nloads before a read: \{before}\n\{body}\nloads after it: \{loads}"
+}

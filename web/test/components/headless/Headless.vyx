@@ -1,5 +1,5 @@
 <script>
-import { Choice, NavLink, NavNode, Tab } from "std/components"
+import { CheckNode, Choice, ChoiceGroup, NavLink, NavNode, Tab } from "std/components"
 
 fn node(label: String, href: String, current: Bool, children: consume Array<NavNode>) -> NavNode {
     return NavNode { label: label.copy(), icon: None, href: href.copy(), current: current, open: current, children: children }
@@ -25,11 +25,24 @@ fn tree() -> Array<NavNode> {
 </Tabs>
 </section>
 <section data-of="Menu MenuItem"><Menu id="page-menu" label="Page"><MenuItem>Copy page</MenuItem><MenuItem href="#first">Open source</MenuItem><MenuItem>Copy link</MenuItem></Menu></section>
+<section data-of="Submenu"><Menu id="file-menu" label="File"><MenuItem>New</MenuItem><Submenu id="share-menu" label="Share"><MenuItem>By mail</MenuItem><MenuItem>As a link</MenuItem></Submenu><MenuItem>Print</MenuItem></Menu></section>
+<section data-of="ContextMenu"><ContextMenu id="row-menu" label="Row"><p slot="area"><a href="#first">Invoice 12</a></p><MenuItem>Copy</MenuItem><MenuItem>Delete</MenuItem></ContextMenu></section>
+<section data-of="Menubar"><Menubar label="Editor"><Submenu id="bar-file" label="Files"><MenuItem>New file</MenuItem><Submenu id="bar-recent" label="Recent"><MenuItem>One</MenuItem></Submenu></Submenu><Submenu id="bar-edit" label="Edit"><MenuItem>Undo</MenuItem></Submenu><MenuItem href="#first">Help</MenuItem></Menubar></section>
+<section data-of="NavMenu NavMenuLink NavMenuPanel"><NavMenu label="Main"><NavMenuPanel id="nav-docs" label="Docs"><NavMenuLink href="#first">Guide</NavMenuLink><NavMenuLink href="/std">Library</NavMenuLink></NavMenuPanel><NavMenuLink href="/blog" :current="true">News</NavMenuLink></NavMenu></section>
+<section data-of="HoverCard"><HoverCard id="ada-card" href="/ada" label="Ada"><strong>Ada Lovelace</strong> <a href="/posts">Her posts</a></HoverCard></section>
 <section data-of="Dialog DialogButton"><DialogButton dialog="terms">Read the terms</DialogButton><Dialog id="terms" label="Terms"><p>Be kind.</p></Dialog></section>
+<section data-of="CommandPalette CommandGroup CommandItem"><DialogButton dialog="palette" shortcut="Control+K">Find</DialogButton><CommandPalette id="palette" label="Commands"><CommandGroup label="Pages"><CommandItem href="#first">First part</CommandItem><CommandItem href="#second">Second part</CommandItem></CommandGroup><CommandGroup label="Actions"><CommandItem command="show-modal" target="terms">Read the terms</CommandItem></CommandGroup></CommandPalette></section>
 <section data-of="Collapsible"><Collapsible label="Details" group="faq">Hidden text</Collapsible><Collapsible label="More" group="faq">Other text</Collapsible></section>
+<section data-of="Calendar"><input type="date" id="day" aria-label="Day" value="2026-12-24" min="2026-12-05"/><Calendar label="Day" start="day" :taken='["2026-12-26"]'/></section>
 <section data-of="CheckboxGroup"><CheckboxGroup label="Topics" name="topics" :values='["b"]' :choices='[Choice { value: "a", label: "Art" }, Choice { value: "b", label: "Books" }]'/></section>
+<section data-of="Toasts Toast"><button type="button" command="--show" commandfor="sent">Send</button><Toasts label="Messages" hotkey="F9"><Toast id="sent" label="Sent"/></Toasts></section>
 <section data-of="TipButton"><TipButton id="save-tip" tip="Keeps a draft">Store</TipButton></section>
+<section data-of="Picker"><form><Picker label="Country" name="country" :groups='[ChoiceGroup { label: "Baltic", choices: [Choice { value: "ee", label: "Estonia" }, Choice { value: "lv", label: "Latvia" }] }, ChoiceGroup { label: "Nordic", choices: [Choice { value: "no", label: "Norway" }, Choice { value: "ax", label: "\u{c5}land" }] }]'/></form></section>
 <section data-of="RadioGroup"><RadioGroup label="Plan" name="plan" value="pro" :choices='[Choice { value: "free", label: "Free" }, Choice { value: "pro", label: "Pro" }]'/></section>
+<section data-of="Carousel"><Carousel id="tour" label="Tour"><p>One</p><p>Two</p><p>Three</p></Carousel></section>
+<section data-of="Splitter"><Splitter id="files-pane" label="Files" share="1/4" :min="20"><p slot="start">Left</p><p>Right</p></Splitter></section>
+<section data-of="CheckTree CheckRows"><form><CheckTree label="Where" name="where" :values='["ee"]' :nodes='[CheckNode { value: "eu", label: "Europe", open: true, children: [CheckNode { value: "ee", label: "Estonia", open: false, children: [] }, CheckNode { value: "lv", label: "Latvia", open: false, children: [] }] }, CheckNode { value: "sea", label: "At sea", open: false, children: [] }, CheckNode { value: "am", label: "Americas", open: true, children: [CheckNode { value: "ca", label: "Canada", open: false, children: [] }, CheckNode { value: "us", label: "United States", open: false, children: [] }, CheckNode { value: "mx", label: "Mexico", open: false, children: [] }, CheckNode { value: "south", label: "South", open: true, children: [CheckNode { value: "br", label: "Brazil", open: false, children: [] }, CheckNode { value: "pe", label: "Peru", open: false, children: [] }] }] }]'/></form></section>
+<section data-of="TagsInput"><form><TagsInput label="Labels" name="labels" :values='["art", "books"]'/></form></section>
 <section data-of="CodeBlock CopyButton"><CodeBlock name="main.vyrn">let answer = 42</CodeBlock></section>
 <section data-of="ThemeButton"><ThemeButton/></section>
 <h2 id="first">First</h2><p class="tall">Text</p><h2 id="second">Second</h2><p class="tall">Text</p>

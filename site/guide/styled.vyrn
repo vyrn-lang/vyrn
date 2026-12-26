@@ -1,0 +1,14 @@
+// The classes come from theme.json, so a misspelled one is a compile error.
+import { print } from "std/io"
+import { el, text, toHtmlString, Html } from "std/html"
+import { tw } from "std/tw"
+import { cls } from tw("./theme.json")
+
+fn card(title: String) -> Html {
+    return el("div", [cls("p-4 bg-paper text-ink rounded md:p-2")], [text(title.copy())])
+}
+
+fn main() -> Int64 {
+    print(toHtmlString(card("Order 12")))
+    return 0
+}

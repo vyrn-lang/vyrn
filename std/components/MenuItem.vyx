@@ -1,12 +1,13 @@
 <script>
-import { given } from "std/components"
-
 props {
     /// The address to go to. With one, the item is a link, and without one a button.
     href: String = "",
+    /// The id of the menu the item opens, which `<Submenu>` sets.
+    menu: String = "",
 }
 </script>
 <template>
 <a v-if='href != ""' role="menuitem" :href="href"><slot/></a>
+<button v-else-if='menu != ""' type="button" role="menuitem" aria-haspopup="menu" :popovertarget="menu"><slot/></button>
 <button v-else type="button" role="menuitem"><slot/></button>
 </template>

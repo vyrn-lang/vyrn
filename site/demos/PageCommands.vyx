@@ -1,0 +1,16 @@
+<template>
+<div>
+<DialogButton dialog="commands" variant="outline" color="neutral" shortcut="Control+K Meta+K">Commands <Kbd>Ctrl K</Kbd></DialogButton>
+<CommandPalette id="commands" label="Commands">
+    <CommandGroup label="Forms">
+        <CommandItem href="/vyx/input.html">Input</CommandItem>
+        <CommandItem href="/vyx/select.html">Select</CommandItem>
+        <CommandItem href="/vyx/picker.html">Picker</CommandItem>
+    </CommandGroup>
+    <CommandGroup label="Actions">
+        <CommandItem command="show-modal" target="about-commands">About these commands</CommandItem>
+    </CommandGroup>
+</CommandPalette>
+<Dialog id="about-commands" label="About these commands"><p>They are links and buttons that you write.</p></Dialog>
+</div>
+</template>

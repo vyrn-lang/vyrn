@@ -34,6 +34,130 @@ export type NavNode = {
 /// One of a set of values a reader picks from.
 export type Choice = { export value: String, export label: String }
 
+/// Choices under a heading, or under none when `label` is "".
+export type ChoiceGroup = { export label: String, export choices: Array<Choice> }
+
+/// `choices` as one group without a heading.
+export fn oneGroup(choices: consume Array<Choice>) -> Array<ChoiceGroup> {
+    return [ChoiceGroup { label: "", choices: choices }]
+}
+
+/// The choices of the groups in `groups` that have no heading.
+export fn looseChoices(groups: Array<ChoiceGroup>) -> Array<Choice> {
+    let mut out: Array<Choice> = []
+    for g in groups {
+        if g.label == "" {
+            for c in g.choices {
+                out.push(c.copy())
+            }
+        }
+    }
+    return out
+}
+
+/// The groups in `groups` that have a heading.
+export fn headedGroups(groups: Array<ChoiceGroup>) -> Array<ChoiceGroup> {
+    let mut out: Array<ChoiceGroup> = []
+    for g in groups {
+        if g.label != "" {
+            out.push(g.copy())
+        }
+    }
+    return out
+}
+
+/// The labels of the choices whose value is in `values`, in the order they are listed, or
+/// `none` when there is no such choice.
+export fn chosenLabels(groups: Array<ChoiceGroup>, values: Array<String>, none: String) -> String {
+    let mut out: Array<String> = []
+    for g in groups {
+        for c in g.choices {
+            if values.includes(c.value) {
+                out.push(c.label.copy())
+            }
+        }
+    }
+    return if out.length == 0 { none.copy() } else { String.join(out, ", ") }
+}
+
+/// The type of the input of a choice, of which a reader picks one, or any number when `several`.
+export fn choiceInput(several: Bool) -> String {
+    return if several { "checkbox" } else { "radio" }
+}
+
+/// A date as `YYYY-MM-DD`, or "" for none.
+export type DateText = String where value =~ "|[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
+
+/// A row of a `<CheckTree>`. One with `children` is a group, `open` from the start or not,
+/// whose own `value` tells it from the other rows and is not sent.
+export type CheckNode = {
+    export value: String,
+    export label: String,
+    export open: Bool,
+    export children: Array<CheckNode>,
+}
+
+/// The share of a `<Splitter>` that its first pane has at the start.
+export type Share = String where value =~ "1/4|1/3|1/2|2/3|3/4"
+
+/// `share` in percent, rounded.
+export fn percentOf(share: Share) -> Int64 {
+    return match share {
+        "1/4" => 25,
+        "1/3" => 33,
+        "2/3" => 67,
+        "3/4" => 75,
+        _ => 50,
+    }
+}
+
+/// The `aria-orientation` of the bar between two panes: that of the bar, which crosses the
+/// direction the panes stand in.
+export fn barOrientation(stacked: Bool) -> String {
+    return if stacked { "horizontal" } else { "vertical" }
+}
+
+/// One text of a `<TagsInput>`. A comma stands between two, so none holds one.
+export type Tag = String where value =~ "[^,]+"
+
+/// `tags` as the text a `<TagsInput>` holds and a form sends.
+export fn tagText(tags: Array<Tag>) -> String {
+    let mut out: Array<String> = []
+    for tag in tags {
+        out.push(tag.copy())
+    }
+    return String.join(out, ", ")
+}
+
+/// The tags in `text`, which a form sent for a `<TagsInput>`, each once and in order.
+export fn tagsOf(text: String) -> Array<Tag> {
+    let mut out: Array<Tag> = []
+    for part in text.split(",") {
+        let tag = part.trim()
+        if tag =~ "[^,]+" && !out.includes(tag) {
+            out.push(tag)
+        }
+    }
+    return out
+}
+
+/// Keys that press a button from anywhere on the page, or "" for none, with a space between
+/// two choices. One of `Control`, `Alt` and `Meta` is part of each, since a letter alone is
+/// what a reader types and what speech input sends.
+export type Shortcut = String where value =~ "|(Control|Alt|Meta)\\+(Shift\\+)?[A-Z0-9]( (Control|Alt|Meta)\\+(Shift\\+)?[A-Z0-9])*"
+
+/// How long a `<Toast>` stays, in seconds: long enough to read, or 0 for until it is closed.
+export type ToastSeconds = Int64 where value == 0 || value >= 5
+
+/// `days` as one text, a space between two.
+export fn dayList(days: Array<DateText>) -> String {
+    let mut out: Array<String> = []
+    for day in days {
+        out.push(day.copy())
+    }
+    return String.join(out, " ")
+}
+
 /// `value` as a list of at most one row, which a template loops over.
 export fn optionRows<T>(value: consume Option<T>) -> Array<T> {
     return match value {
@@ -55,6 +179,29 @@ export fn currentPage(here: Bool) -> Option<String> {
 /// The value of `aria-selected` on the tab `id` of `tabs`, whose first is shown first.
 export fn tabSelected(tabs: Array<Tab>, id: String) -> String {
     return if tabs.length > 0 && tabs[0].id == id { "true" } else { "false" }
+}
+
+test "a share is the percentage the styles give it" {
+    assert(percentOf("1/3") == 33)
+    assert(percentOf("1/2") == 50)
+}
+
+test "a form's text is read as the tags it was written from" {
+    let tags = tagsOf(" art,, books ,art")
+    assert(tagText(tags) == "art, books")
+    assert(tagsOf(" , ").length == 0)
+}
+
+test "the chosen labels keep the order of the list" {
+    let groups = oneGroup([Choice { value: "a", label: "Art" }, Choice { value: "b", label: "Books" }])
+    assert(chosenLabels(groups, ["b", "a"], "None") == "Art, Books")
+    assert(chosenLabels(groups, ["x"], "None") == "None")
+}
+
+test "a group without a heading holds loose choices" {
+    let groups: Array<ChoiceGroup> = [ChoiceGroup { label: "", choices: [Choice { value: "a", label: "Art" }] }, ChoiceGroup { label: "Print", choices: [] }]
+    assert(looseChoices(groups).length == 1)
+    assert(headedGroups(groups).length == 1)
 }
 
 test "only the first tab is selected from the start" {

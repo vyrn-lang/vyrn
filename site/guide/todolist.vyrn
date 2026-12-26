@@ -1,0 +1,35 @@
+// The list itself: no files and no arguments, so a test needs neither.
+export type Title = String where value.byteLength > 0 && value.byteLength <= 80
+
+export type Item = { export title: Title, export done: Bool }
+
+export fn add(items: modify Array<Item>, title: consume Title) {
+    items.push(Item { title: title, done: false })
+}
+
+/// Ticks off item `n`, counted from 1.
+export fn finish(items: modify Array<Item>, n: Int64) -> Result<Int64, String> {
+    if n < 1 || n > items.length {
+        return Err("there is no item \{n}")
+    }
+    items[n - 1].done = true
+    return Ok(n)
+}
+
+export fn shown(items: Array<Item>) -> String {
+    let mut lines: Array<String> = []
+    for i in 0..items.length {
+        let mark = if items[i].done { "x" } else { " " }
+        lines.push("\{i + 1}. [\{mark}] \{items[i].title}")
+    }
+    return if lines.length == 0 { "nothing to do" } else { String.join(lines, "\n") }
+}
+
+test "an item is added and ticked off" {
+    let mut items: Array<Item> = []
+    add(items, "milk")
+    assertEq(shown(items), "1. [ ] milk")
+    assertEq(finish(items, 2) ?? 0, 0)
+    assertEq(finish(items, 1) ?? 0, 1)
+    assertEq(shown(items), "1. [x] milk")
+}

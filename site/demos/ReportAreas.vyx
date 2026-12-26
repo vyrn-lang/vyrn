@@ -1,0 +1,17 @@
+<script>
+import { CheckNode } from "std/components"
+
+fn area(value: String, label: String, children: consume Array<CheckNode>) -> CheckNode {
+    return CheckNode { value: value.copy(), label: label.copy(), open: true, children: children }
+}
+
+fn areas() -> Array<CheckNode> {
+    return [
+        area("web", "Website", [area("pages", "Pages", []), area("search", "Search", [])]),
+        area("mail", "Mail", []),
+    ]
+}
+</script>
+<template>
+<CheckTree label="What should the report cover?" name="areas" :nodes="areas()" :values='["pages"]'/>
+</template>

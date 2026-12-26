@@ -1,0 +1,20 @@
+<script>
+import { vyxCss } from theme("./ui.json")
+import { theme } from "std/theme"
+</script>
+<template>
+<div class="menus"><slot/></div>
+</template>
+<style>
+.menus :global([role="menu"]) {
+    min-width: 10rem;
+    max-width: min(20rem, 100vw);
+    padding: 0.25rem;
+    border: 1px solid var(--ui-line);
+    border-radius: var(--ui-radius);
+    background: var(--ui-page);
+    color: var(--ui-text);
+}
+.menus :global([aria-haspopup="menu"] + [role="menu"]) { margin: 0.25rem 0; }
+.menus :global([role="menu"] [role="menu"]) { margin: -0.25rem 0; }
+</style>

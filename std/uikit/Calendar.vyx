@@ -1,0 +1,58 @@
+<script>
+import * as base from components("std/components")
+import { components } from "std/vyx"
+import { DateText } from "std/components"
+import { vyxCss } from theme("./ui.json")
+import { theme } from "std/theme"
+
+props {
+    /// The accessible name of the calendar.
+    label: String,
+    /// The id of the date field it fills, or of the first day of a range.
+    start: String,
+    /// The id of the date field that takes the last day of a range, or "" for one date.
+    end: String = "",
+    /// The days that cannot be picked, and that no range may hold.
+    taken: Array<DateText> = [],
+    /// What the browser says of a typed date that is taken.
+    refused: String = "This day is taken.",
+    /// The accessible name of the button to the month before.
+    previous: String = "Previous month",
+    /// The accessible name of the button to the month after.
+    next: String = "Next month",
+}
+</script>
+<template>
+<base.Calendar class="calendar" :label="label" :start="start" :end="end" :taken="taken" :refused="refused" :previous="previous" :next="next"/>
+</template>
+<style>
+.calendar { width: fit-content; color: var(--ui-text); font-size: 0.875rem; }
+.calendar :global(header) { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.25rem; }
+.calendar :global(h2) { margin: 0; font-size: 0.875rem; font-weight: 600; }
+.calendar :global(table) { border-collapse: collapse; }
+.calendar :global(:is(th, td)) { padding: 1px 0; border: 0; text-align: center; }
+.calendar :global(th) { height: 2rem; color: var(--ui-muted); font-size: 0.75rem; font-weight: 400; }
+.calendar :global(button) {
+    width: 2.25rem;
+    height: 2.25rem;
+    margin: 0;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: var(--ui-radius);
+    background: none;
+    color: inherit;
+    font: inherit;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+}
+.calendar :global(button:hover) { background: var(--ui-tint); }
+.calendar :global(button:focus-visible) { outline: 2px solid var(--ui-text); outline-offset: 1px; }
+.calendar :global([aria-current]) { border-color: var(--ui-control); }
+.calendar :global([aria-selected="true"]) { background: var(--ui-tint); }
+.calendar :global([data-edge] > button) { background: var(--ui-text); color: var(--ui-page); }
+.calendar :global(button:is([aria-disabled="true"], :disabled)) { color: var(--ui-muted); text-decoration: line-through; cursor: not-allowed; }
+.calendar :global(header button:disabled) { opacity: 0.4; text-decoration: none; }
+@media (forced-colors: active) {
+    .calendar :global([data-edge] > button) { background: Highlight; color: HighlightText; forced-color-adjust: none; }
+}
+</style>

@@ -1,0 +1,19 @@
+<script>
+import * as base from components("std/components")
+import { components } from "std/vyx"
+import { vyxCss } from theme("./ui.json")
+import { theme } from "std/theme"
+
+props {
+    /// The accessible name of the bar.
+    label: String,
+}
+</script>
+<template>
+<MenuLook><base.Menubar class="bar" :label="label"><slot/></base.Menubar></MenuLook>
+</template>
+<style>
+.bar { gap: 0.25rem; width: fit-content; padding: 0.25rem; border: 1px solid var(--ui-line); border-radius: var(--ui-radius); background: var(--ui-page); }
+.bar > :global(:is([role="menuitem"], div > [role="menuitem"])) { width: auto; }
+.bar > :global(div > [role="menuitem"]::after) { rotate: 135deg; margin-block-end: 0.25rem; }
+</style>

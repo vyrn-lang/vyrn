@@ -1,9 +1,13 @@
 <script>
+import { Shortcut, given } from "std/components"
+
 props {
     /// The id of the dialog to open.
     dialog: String,
+    /// The keys that press the button from anywhere on the page, such as `Control+K Meta+K`.
+    shortcut: Shortcut = "",
 }
 </script>
 <template>
-<button type="button" command="show-modal" aria-haspopup="dialog" :commandfor="dialog"><slot/></button>
+<button type="button" command="show-modal" aria-haspopup="dialog" :commandfor="dialog" :aria-keyshortcuts="given(shortcut)"><slot/></button>
 </template>
