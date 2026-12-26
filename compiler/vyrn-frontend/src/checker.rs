@@ -6796,7 +6796,6 @@ impl<'a> Checker<'a> {
         fn_ret: Option<&Type>,
         stmt_pos: bool,
     ) -> Result<Type, Diagnostic> {
-        let derived = self.in_derived(scope);
         let of = |arm: &MatchArm| {
             let (vname, bind, at) = match &arm.pattern {
                 Pattern::Variant(n, b, at) => (n.clone(), b.clone(), at.start()),
@@ -6835,7 +6834,11 @@ impl<'a> Checker<'a> {
             let Some(ev) = evs.iter().find(|v| v.name == vname || tuple) else {
                 return Err(self.not_a_variant(&vname, sty, evs, line, at));
             };
-            if let Some(m) = self.case_of(sty, &vname).filter(|_| !derived) {
+            // Only a case of another module has a field this body may not bind.
+            let hides = (self.decl(&vname))
+                .is_some_and(|d| d.module.is_some() && d.first_private_field().is_some());
+            let hiding = hides && !self.in_derived(scope);
+            if let Some(m) = hiding.then(|| self.case_of(sty, &vname)).flatten() {
                 let fields = crate::types::case_fields(&m, self);
                 for (b, f) in bind.iter().zip(&fields).filter(|(b, _)| b.name != "_") {
                     let at = if b.line == 0 { line } else { b.line };
