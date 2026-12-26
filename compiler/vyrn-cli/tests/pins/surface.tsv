@@ -19,8 +19,8 @@ Type::App	34	9	39	48	8	5	143
 Type::Order	9	1	0	2	0	0	12
 Type::Elem	2	1	0	2	1	0	6
 Type::Logger	0	1	3	1	2	0	7
-Type::Fn	25	4	21	10	2	0	62
+Type::Fn	25	4	20	10	2	0	61
 Type::Lazy	5	2	2	6	0	0	15
 Type::Never	3	3	2	1	1	0	10
 Type::Err	86	1	0	4	2	0	93
-all	398	64	257	253	46	21	1039
+all	398	64	256	253	46	21	1038

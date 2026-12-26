@@ -10,7 +10,6 @@ use std::sync::{Arc, OnceLock};
 
 use vyrn_frontend::ast::{FnId, Function, Key, Name, Program, Type};
 use vyrn_frontend::checker;
-use vyrn_frontend::core::check::Verdict;
 use vyrn_frontend::core::{rows, Body, Callee, Facts, Rhs, St};
 use vyrn_frontend::diagnostics::{Diagnostic, Severity};
 use vyrn_frontend::loader::{RUNTIME_PREFIX, TASK_PREFIX};
@@ -572,41 +571,36 @@ impl World {
     pub fn keep_unproved(&self, body: &mut Body) {
         let types = self.ownership.proto.types();
         let contracts = self.contracts();
-        let shown = |body: &Body, part| crate::vcgen::removed(body, types, contracts, part);
-        if body.checks_removed() == 0 || shown(body, false).is_ok() {
-            return;
-        }
-        let mut sites = Vec::new();
-        for (s, _) in frames(body).iter().flat_map(|b| rows(&b.stmts)) {
-            if let St::Check(c) = s {
-                if c.verdict == Verdict::Proved && !sites.contains(&c.site) {
-                    sites.push(c.site);
-                }
-            }
-        }
         let mut lost = Vec::new();
-        let mut caps = 0;
-        let mut parts = vec![sites];
-        while let Some(mut part) = parts.pop() {
-            if caps > CAPS {
-                lost.append(&mut part);
-                continue;
-            }
-            let mut alone = body.clone();
-            alone.keep_checks(|c| !part.contains(&c.site));
-            let Err((capped, open)) = shown(&alone, true) else {
-                continue;
-            };
-            caps += usize::from(capped);
-            let open = open.and_then(|row| part.iter().position(|s| *s == row));
-            match open {
-                // The rest is asked again with this one run.
-                Some(at) => lost.push(part.remove(at)),
-                None if part.len() == 1 => lost.append(&mut part),
-                None => parts.push(part.split_off(part.len() / 2)),
-            }
-            if !part.is_empty() {
-                parts.push(part);
+        for frame in frames(body) {
+            let mut caps = 0;
+            // The rows of the first are every one the walk removed.
+            let mut parts = vec![None];
+            while let Some(part) = parts.pop() {
+                if caps > CAPS {
+                    lost.extend(part.into_iter().flatten());
+                    continue;
+                }
+                let alone = part.map(|part: Vec<_>| {
+                    let mut alone = frame.clone();
+                    alone.keep_checks(|c| !part.contains(&c.site));
+                    alone
+                });
+                let asked = alone.as_ref().unwrap_or(frame);
+                let left = crate::vcgen::removed(asked, types, contracts, alone.is_some());
+                caps += usize::from(left.capped);
+                lost.extend(left.failed.iter().copied());
+                let mut open = left.open;
+                // With what failed run, the rest may show all of it.
+                match open.len() {
+                    0 => {}
+                    1 if left.failed.is_empty() => lost.append(&mut open),
+                    _ if !left.failed.is_empty() => parts.push(Some(open)),
+                    n => {
+                        parts.push(Some(open.split_off(n / 2)));
+                        parts.push(Some(open));
+                    }
+                }
             }
         }
         body.keep_checks(|c| lost.contains(&c.site));
@@ -752,7 +746,7 @@ impl World {
                     if let Some(Some(s)) = self.bodies.get(id) {
                         if !shown_by(*id, &kept).is_empty() {
                             let mode = crate::model::Mode::Wraps;
-                            crate::vcgen::obliged(&s.body, types, &kept, &kept, mode);
+                            crate::vcgen::obliged(&s.body, types, &kept, &kept, mode, false);
                         }
                     }
                 },
@@ -760,8 +754,6 @@ impl World {
             // Whether each body's last proof stands: it does until a
             // contract it assumed drops.
             let mut stands: HashMap<FnId, bool> = HashMap::new();
-            // The bodies whose whole was once read with exact arithmetic.
-            let mut inexact = std::collections::HashSet::new();
             loop {
                 let mut changed = false;
                 for &id in &ids {
@@ -776,55 +768,162 @@ impl World {
                     let Some(Some(s)) = self.bodies.get(&id) else {
                         continue;
                     };
-                    use crate::model::Mode;
-                    let unread = std::cell::Cell::new(0);
-                    let shown = |under: &Contracts, shows: &Contracts| {
-                        let mode = Mode::Wraps;
-                        let out = crate::vcgen::obliged(&s.body, types, under, shows, mode);
-                        unread.set(unread.get() + usize::from(out.is_none()));
-                        out
+                    use crate::model::{Mode, Poly};
+                    use crate::vcgen::Owed;
+                    let owed = |under: &Contracts, shows: &Contracts, mode| {
+                        let part = !std::ptr::eq(shows, &kept);
+                        crate::vcgen::obliged(&s.body, types, under, shows, mode, part)
+                    };
+                    // Those of `items`, which `shows` holds, that state one of
+                    // the goals `open` of the proof that `under` shows them.
+                    // None where the goals of each alone are not together the
+                    // proof's own: one it cannot place may be any item's.
+                    let stating = |items: &[Item],
+                                   open: &[Poly],
+                                   under: &Contracts,
+                                   shows: &Contracts,
+                                   mode| {
+                        let owes = |shows: &Contracts| {
+                            crate::vcgen::owes(&s.body, types, under, shows, mode)
+                        };
+                        let each: Vec<Vec<Poly>> = (items.iter())
+                            .map(|i| owes(&Item::only(std::slice::from_ref(i), &kept)))
+                            .collect();
+                        if !crate::vcgen::same_goals(&owes(shows), &each) {
+                            return Vec::new();
+                        }
+                        let of = items.iter().zip(&each);
+                        of.filter(|(_, goals)| goals.iter().any(|g| open.contains(g)))
+                            .map(|(i, _)| i.clone())
+                            .collect::<Vec<Item>>()
                     };
                     // Exact sums and masks of every width cost each proof
                     // more, so only a fact nothing else shows reads them.
-                    let exactly = |shows: &Contracts| {
+                    let exactly = |items: Vec<Item>| -> Vec<Item> {
                         let mode = Mode::WrapsAll;
-                        crate::vcgen::obliged(&s.body, types, &kept, shows, mode) == Some(true)
+                        let exact = |shows: &Contracts| owed(&kept, shows, mode);
+                        let these = Item::only(&items, &kept);
+                        match exact(&these) {
+                            Owed::Shown => return Vec::new(),
+                            Owed::But(open) => {
+                                let open = stating(&items, &open, &kept, &these, mode);
+                                if !open.is_empty() {
+                                    return open;
+                                }
+                            }
+                            Owed::Open | Owed::Capped(_) => {}
+                        }
+                        match items.len() {
+                            1 => items,
+                            _ => (items.into_iter())
+                                .filter(|i| {
+                                    let one = Item::only(std::slice::from_ref(i), &kept);
+                                    exact(&one) != Owed::Shown
+                                })
+                                .collect(),
+                        }
                     };
-                    let first = shown(&kept, &kept);
-                    // Exact arithmetic often shows all of it at once, where
-                    // the parts would each fail first.
-                    if first == Some(true)
-                        || first.is_some() && inexact.insert(id) && exactly(&kept)
-                    {
-                        continue;
-                    }
+                    let mut unread = 0;
                     let mut lost = Vec::new();
-                    let mut groups = vec![&shows[..]];
-                    while let Some(group) = groups.pop() {
+                    let mut groups = Vec::new();
+                    // Takes those of `group` that state one of `open` out of it
+                    // where all else a body owes fails to show them.
+                    let without = |group: &mut Vec<Item>,
+                                   open: &[Poly],
+                                   under: &Contracts,
+                                   shows: &Contracts| {
+                        let open = match open.is_empty() {
+                            true => Vec::new(),
+                            false => stating(group, open, under, shows, Mode::Wraps),
+                        };
+                        group.retain(|i| !open.contains(i));
+                        open
+                    };
+                    let mut group = shows;
+                    match owed(&kept, &kept, Mode::Wraps) {
+                        Owed::Shown => continue,
+                        Owed::But(open) => {
+                            let open = without(&mut group, &open, &kept, &kept);
+                            if !open.is_empty() {
+                                group.clear();
+                                lost.extend(exactly(open));
+                            }
+                        }
+                        Owed::Open => {}
+                        Owed::Capped(open) => {
+                            unread += 1;
+                            lost.extend(without(&mut group, &open, &kept, &kept));
+                        }
+                    }
+                    groups.push((group, false));
+                    while let Some((mut group, mut failed)) = groups.pop() {
+                        if group.is_empty() {
+                            continue;
+                        }
                         // A part reads less of the body, so it may end where
                         // the whole is past a cap; a body whose parts are past
                         // it too would cost the search the cap exists to end.
-                        if unread.get() > UNREAD {
-                            lost.extend_from_slice(group);
+                        if unread > UNREAD {
+                            lost.append(&mut group);
                             continue;
                         }
                         // Most hold under nothing but themselves, which is
-                        // the quicker proof.
-                        let these = Item::only(group, &kept);
-                        if group.len() < shows.len() && shown(&these, &these) == Some(true) {
-                            continue;
-                        }
-                        match group {
-                            [item]
-                                if (shows.len() == 1 || shown(&kept, &these) != Some(true))
-                                    && !exactly(&these) =>
-                            {
-                                lost.push(item.clone());
+                        // the quicker proof, and only the rest need more. One
+                        // that failed so among others fails so without them.
+                        if !failed {
+                            let these = Item::only(&group, &kept);
+                            match owed(&these, &these, Mode::Wraps) {
+                                Owed::Shown => continue,
+                                Owed::But(open) => {
+                                    let open = without(&mut group, &open, &these, &these);
+                                    failed = !open.is_empty();
+                                    if failed {
+                                        group = open;
+                                    }
+                                }
+                                Owed::Open => {}
+                                Owed::Capped(_) => {
+                                    unread += 1;
+                                    // One alone reads far less than half of
+                                    // them.
+                                    if group.len() > 1 {
+                                        groups.extend(group.into_iter().map(|i| (vec![i], false)));
+                                        continue;
+                                    }
+                                }
                             }
-                            [_] => {}
-                            _ => {
-                                let (a, b) = group.split_at(group.len() / 2);
-                                groups.extend([a, b]);
+                        }
+                        let these = Item::only(&group, &kept);
+                        let mut past = false;
+                        match owed(&kept, &these, Mode::Wraps) {
+                            Owed::Shown => continue,
+                            Owed::But(open) => {
+                                let open = without(&mut group, &open, &kept, &these);
+                                if !open.is_empty() {
+                                    lost.extend(exactly(open));
+                                    continue;
+                                }
+                            }
+                            Owed::Open => {}
+                            Owed::Capped(open) => {
+                                unread += 1;
+                                past = true;
+                                lost.extend(without(&mut group, &open, &kept, &these));
+                            }
+                        }
+                        match group.len() {
+                            0 => {}
+                            // An exact reading is a longer proof of the same.
+                            1 if past => lost.append(&mut group),
+                            1 => lost.extend(exactly(group)),
+                            // Past a cap, half of those that fail alone seldom
+                            // read less than all, and one reads the least.
+                            _ if failed && past => {
+                                groups.extend(group.into_iter().map(|i| (vec![i], failed)));
+                            }
+                            n => {
+                                let rest = group.split_off(n / 2);
+                                groups.extend([(group, failed), (rest, failed)]);
                             }
                         }
                     }
@@ -1636,7 +1735,7 @@ fn strongest(fs: &[crate::facts::Lin]) -> Vec<&crate::facts::Lin> {
 
 /// How many proofs of one body's contracts may end past a cap before every
 /// one still open drops.
-const UNREAD: usize = 4;
+const UNREAD: usize = 3;
 
 /// How many proofs past a cap [`World::keep_unproved`] asks of one body.
 const CAPS: usize = 8;

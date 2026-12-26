@@ -31,6 +31,17 @@ keyword Continue 'continue'
 // Punctuation, longest first. A literal yields to a longer spelling.
 // `==>` is an implication, which only a `where` clause on a result reads.
 token Implies '==>'
+// `a += b` and the rest: a statement's operator, never an expression's.
+token ShlEq '<<='
+token ShrEq '>>='
+token PlusEq '+='
+token MinusEq '-='
+token StarEq '*='
+token SlashEq '/='
+token PercentEq '%='
+token AmpEq '&='
+token PipeEq '|='
+token CaretEq '^='
 token Arrow '->'
 token ColonColon '::'
 token FatArrow '=>'
@@ -119,10 +130,11 @@ ident = !reserved word
 // A `_` separates two digits.
 digits = digit+ ('_' digit+)*
 radix = '0x' hex+ ('_' hex+)* / '0b' [01]+ ('_' [01]+)*
-int = radix / digits !('.' digit)
+int = radix / digits !('.' digit / [eE])
 // An `int` past `Int64`'s maximum too, which a `UInt64` holds.
 whole = int
-number = q:(radix / digits ('.' digits)?) (!(alnum / '_') / ^NumberTail@q)
+exponent = [eE] [+\-]? digits
+number = q:(radix / digits ('.' digits)? exponent?) (!(alnum / '_') / ^NumberTail@q)
 
 string = q:'"""' (!'"""' strItem)* ('"""' / ^UnterminatedString@q)
        / q:'"' (!'"' strItem)* ('"' / ^UnterminatedString@q)
@@ -404,8 +416,9 @@ While = 'while' ('let' Pattern '=' +nostruct(Expr) Block / +nostruct(Expr) ('whe
 For = 'for' Ident 'in' (&('consume' ident) 'consume' +nostruct(Expr) / +nostruct(Expr ('..' Expr)?)) Block
 Region = 'region' Block
 Drop = 'drop' Ident ';'?
-Assign = &((ident / 'self') '=') (Ident / 'self') '=' Expr ';'?
-ExprStmt = StmtExpr (?place '=' Expr ';'? / PlainStmt)
+Assign = &((ident / 'self') Store) (Ident / 'self') Store Expr ';'?
+Store = '=' / '+=' / '-=' / '*=' / '/=' / '%=' / '&=' / '|=' / '^=' / '<<=' / '>>='
+ExprStmt = StmtExpr (?place Store Expr ';'? / PlainStmt)
 // The host checks a call's write-back as this closes.
 PlainStmt = ';'?
 // The host sets `place` as this closes, when a store could follow: whether the

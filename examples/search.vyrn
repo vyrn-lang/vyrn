@@ -1,10 +1,12 @@
 import { print } from "std/io"
 
 /// The index of `key` in the sorted `xs`, by halving the run that may hold
-/// it. The proof shows each read in range and that the run shrinks on each
-/// turn: `/ 2` rounds toward zero, which the model states of the quotient,
-/// and the measure kept where a turn starts falls where it ends.
-fn search(xs: Array<Int64>, key: Int64) -> Option<Int64> {
+/// it. The result clause states that the index holds `key`. The proof shows
+/// that, each read in range, and that the run shrinks on each turn: `/ 2`
+/// rounds toward zero, which the model states of the quotient, and the
+/// measure kept where a turn starts falls where it ends.
+fn search(xs: Array<Int64>, key: Int64) -> Option<Int64>
+where value == Some(i) ==> 0 <= i && i < xs.length && xs[i] == key {
     let mut lo = 0
     let mut hi = xs.length
     while lo < hi where 0 <= lo && lo <= hi && hi <= xs.length && decreases(hi - lo) {
@@ -20,6 +22,7 @@ fn search(xs: Array<Int64>, key: Int64) -> Option<Int64> {
     return None
 } proof {
     case index => omega
+    case result => omega
 }
 
 fn main() -> Int64 {

@@ -1,0 +1,28 @@
+<script>
+import { Choice, ChoiceGroup } from "std/components"
+
+fn cities() -> Array<ChoiceGroup> {
+    return [
+        ChoiceGroup {
+            label: "Nordic",
+            choices: [
+                Choice { value: "rey", label: "Reykjavík" },
+                Choice { value: "osl", label: "Oslo" },
+                Choice { value: "mal", label: "Malmö" },
+            ],
+        },
+        ChoiceGroup {
+            label: "Baltic",
+            choices: [
+                Choice { value: "tll", label: "Tallinn" },
+                Choice { value: "rix", label: "Riga" },
+                Choice { value: "vno", label: "Vilnius" },
+            ],
+        },
+    ]
+}
+</script>
+
+<template>
+<Picker label="Cities" name="cities" :groups="cities()" several :values='["osl"]' hint="As many as you like."/>
+</template>

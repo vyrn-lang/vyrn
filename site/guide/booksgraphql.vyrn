@@ -1,0 +1,16 @@
+// The same procedures as GraphQL: one query, then the schema.
+import { print } from "std/io"
+import { graphqlServer, sdl } from "std/graphql"
+import { graphqlHandle } from graphqlServer("./booksapi")
+import { sdlText } from sdl("./booksapi")
+import { Request } from "std/message"
+
+fn main() -> Int64 {
+    let query = "{ list { books { title } } }"
+    let r = graphqlHandle(Request { method: "POST", path: "/graphql", headers: [:], body: bytes(query) })
+    if let Some(answer) = r {
+        print(answer.bodyText() ?? "")
+    }
+    print(sdlText())
+    return 0
+}

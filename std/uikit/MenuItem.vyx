@@ -7,10 +7,12 @@ import { theme } from "std/theme"
 props {
     /// The address to go to. With one, the item is a link, and without one a button.
     href: String = "",
+    /// The id of the menu the item opens, which `<Submenu>` sets.
+    menu: String = "",
 }
 </script>
 <template>
-<base.MenuItem class="item" :href="href"><slot/></base.MenuItem>
+<base.MenuItem class="item" :href="href" :menu="menu"><slot/></base.MenuItem>
 </template>
 <style>
 .item {
@@ -33,6 +35,16 @@ props {
 }
 .item:focus { background: var(--ui-tint); outline: 2px solid transparent; }
 .item:focus-visible { outline: 2px solid var(--ui-text); outline-offset: -2px; }
+.item[aria-haspopup]::after {
+    content: "";
+    width: 0.375rem;
+    height: 0.375rem;
+    margin-inline-start: auto;
+    border: solid;
+    border-width: 1.5px 1.5px 0 0;
+    rotate: 45deg;
+}
+.item[aria-haspopup]:dir(rtl)::after { rotate: -135deg; }
 @media (hover: hover) {
     .item:hover { background: var(--ui-tint); }
 }

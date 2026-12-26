@@ -1,0 +1,25 @@
+// The dot product of two arrays, four numbers at a time.
+fn dot(a: Array<Float32>, b: Array<Float32>) -> Float32 {
+    let mut sum = F32x4.splat(0.0)
+    let mut i = 0
+    while i + 4 <= a.length && i + 4 <= b.length {
+        let x = F32x4(a[i], a[i + 1], a[i + 2], a[i + 3])
+        let y = F32x4(b[i], b[i + 1], b[i + 2], b[i + 3])
+        sum = sum + x * y
+        i = i + 4
+    }
+    let mut total = sum.lane(0) + sum.lane(1) + sum.lane(2) + sum.lane(3)
+    while i < a.length && i < b.length {
+        total = total + a[i] * b[i]
+        i = i + 1
+    }
+    return total
+}
+
+export fn demo() -> String {
+    let a: Array<Float32> = [1.0, 2.0, 3.0, 4.0, 5.0]
+    let b: Array<Float32> = [2.0, 2.0, 2.0, 2.0, 10.0]
+    let v = F32x4(1.0, 5.0, 2.0, 8.0)
+    let big = v > F32x4.splat(4.0)
+    return "dot \{dot(a, b)}, any above 4: \{big.anyTrue()}, all: \{big.allTrue()}"
+}

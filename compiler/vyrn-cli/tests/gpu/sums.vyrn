@@ -1,0 +1,14 @@
+import { print } from "std/io"
+import { FloatGpu } from "std/gpu"
+import { Cpu, Kernels } from "std/kernels"
+import { float32Bits } from "std/num"
+
+fn main() -> Int64 {
+    let dev = FloatGpu.open() ?? Cpu.threads()
+    let tenth: Float32 = 0.1
+    let xs = dev.fill(1000, i -> Float32(i) * tenth)
+    // Each addition rounds, so another order gives another sum.
+    print("\{float32Bits(dev.reduce(xs, 0.0, (a, b) -> a + b))}")
+    print("\{float32Bits(dev.reduce(dev.map(xs, x -> x * x), tenth, (a, b) -> a + b))}")
+    return 0
+}

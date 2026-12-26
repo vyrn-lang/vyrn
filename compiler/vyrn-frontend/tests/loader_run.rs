@@ -110,15 +110,13 @@ mod tests {
             .iter()
             .find(|rt| rt.spec == "std/num")
             .expect("std/num is linked");
-        assert!(
-            F64_STR.starts_with(num.prefix),
-            "`{F64_STR}` vs `{}`",
-            num.prefix
-        );
+        for f in [F64_STR, F32_STR] {
+            assert!(f.starts_with(num.prefix), "`{f}` vs `{}`", num.prefix);
+            assert!(routed_builtin(f, false).is_none());
+        }
         // Both spellings that reach it, and neither is a route: the float case is
         // one case of a type-directed builtin.
         assert!(num.desugared.contains(&"@str") && num.desugared.contains(&"print"));
-        assert!(routed_builtin(F64_STR, false).is_none());
     }
 
     /// [`STRING_FAULT`] needs the same guard: three engines call it, and a prefix

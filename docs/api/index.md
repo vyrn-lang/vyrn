@@ -62,7 +62,7 @@
 - [std/math](std/math.md) — Integer helpers (min, max, abs, clamp) and `Float64` functions (pi,
 - [std/message](std/message.md) — An HTTP request and response: what `vyrn serve` hands `handle`, what
 - [std/narrow](std/narrow.md) — Narrow number formats for storage: `Float16`, `BFloat16`, the two FP8
-- [std/num](std/num.md) — Text -> number, correctly rounded, and `Float64` -> `%f` text.
+- [std/num](std/num.md) — Text to number, correctly rounded, and a float to the shortest text that
 - [std/openapi](std/openapi.md) — The contract as an OpenAPI 3.1 document, built from
 - [std/option](std/option.md) — Absence as a value: `Option<T>` is `Some(T)` or `None`, and no type has
 - [std/order](std/order.md) — Orders, the comparison under one, and the functions that sort by one.

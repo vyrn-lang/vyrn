@@ -20,14 +20,17 @@ use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use vyrn_frontend::{hash, loader, manifest};
 
 /// How a whole-body claim came out.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Found {
-    Proved,
-    /// A goal stays open: which check row of the statements states it, in
-    /// source order, `None` where no row does.
-    Open(Option<u32>),
-    /// The proof is past a cap, or the model cannot read it.
-    Capped,
+    /// Every goal holds where a run makes each of these checks, by their place
+    /// among the statements in source order, that no search showed. Where these
+    /// are all the checks there are, the other goals were not asked.
+    Proved(Vec<u32>),
+    /// A goal no check row states stays open.
+    Open,
+    /// The proof is past a cap, or the model cannot read it. No search showed
+    /// these checks until then.
+    Capped(Vec<u32>),
 }
 
 /// std's record, as the compiler was built with it: a key and an answer a
@@ -73,14 +76,25 @@ fn recorded(key: &str, file: Option<&str>) -> bool {
 /// that close read less, and one that does not is given up in about a second.
 const BUILD: usize = 1 << 17;
 
+/// How much of what a body owes a claim asks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Share {
+    Whole,
+    /// Some of the checks a pass removed.
+    Checks,
+    /// Some of the contracts it shows.
+    Contracts,
+}
+
 /// The most the searches of a claim's proof may read. std's record is proved
 /// once for every build, so the proof of a whole body there may search as far
-/// as any. One of a `part` of the checks may search less, as a body has many.
-fn most(part: bool, recorded: bool) -> usize {
-    match (recorded, part) {
-        (true, false) => crate::bodyproof::WORK,
-        (true, true) | (false, false) => BUILD,
-        (false, true) => BUILD / 2,
+/// as any, and so may one of a contract, which every caller reads. One of a
+/// part may search less in a build, as a body has many.
+fn most(share: Share, recorded: bool) -> usize {
+    match (recorded, share) {
+        (true, Share::Whole | Share::Contracts) => crate::bodyproof::WORK,
+        (true, Share::Checks) | (false, Share::Whole) => BUILD,
+        (false, Share::Checks | Share::Contracts) => BUILD / 2,
     }
 }
 
@@ -94,18 +108,18 @@ fn known() -> MutexGuard<'static, Option<HashMap<String, Option<Found>>>> {
 /// `from` is the file of the function the claim is of, `None` for the root's.
 pub(crate) fn ask(
     claim: &str,
-    part: bool,
+    share: Share,
     from: Option<&str>,
     prove: impl FnOnce(usize) -> Found,
 ) -> Found {
-    let mut key = hash::sha256_hex_of(&[claim.as_bytes(), &[u8::from(part)]]);
+    let mut key = hash::sha256_hex_of(&[claim.as_bytes(), &[share as u8]]);
     key.truncate(32);
     let recorded = recorded(&key, from);
     let mut have = known();
     // Two bodies that claim the same ask once: the second waits for the first.
     while let Some(found) = have.as_ref().and_then(|k| k.get(&key)) {
         match found {
-            Some(found) => return *found,
+            Some(found) => return found.clone(),
             None => have = FOUND.wait(have).unwrap_or_else(PoisonError::into_inner),
         }
     }
@@ -119,16 +133,16 @@ pub(crate) fn ask(
     let found = match (!records).then(stored).flatten() {
         Some(found) => found,
         None => {
-            let found = prove(most(part, recorded));
+            let found = prove(most(share, recorded));
             if disk {
-                let (file, body) = (file(&key), written(found));
+                let (file, body) = (file(&key), written(&found));
                 let tag = loader::gen_cache_tag(&file, body.as_bytes());
                 manifest::gen_cache_put(&file, &format!("{tag} {body}"));
             }
             found
         }
     };
-    asking.1 = Some(found);
+    asking.1 = Some(found.clone());
     found
 }
 
@@ -139,7 +153,7 @@ struct Asking<'k>(&'k str, Option<Found>);
 impl Drop for Asking<'_> {
     fn drop(&mut self) {
         if let Some(have) = known().as_mut() {
-            match self.1 {
+            match self.1.take() {
                 Some(found) => _ = have.insert(self.0.to_string(), Some(found)),
                 None => _ = have.remove(self.0),
             }
@@ -173,7 +187,7 @@ pub fn record(modules: impl FnOnce(), std: &str, uses: impl FnOnce()) -> String 
         .filter(|(key, _)| keys.contains(key))
         .filter_map(|(key, found)| Some((key, found?)))
         .collect();
-    let row = |(key, found): (String, Found)| format!("{key} {}\n", written(found));
+    let row = |(key, found): (String, Found)| format!("{key} {}\n", written(&found));
     all.into_iter().map(row).collect()
 }
 
@@ -206,23 +220,26 @@ fn cached(key: &str) -> Option<Found> {
     (tag == loader::gen_cache_tag(&file, body.as_bytes())).then(|| read(body))?
 }
 
-/// `found` as a record writes it: `proved`, `capped`, `open`, or `open N`.
-fn written(found: Found) -> String {
-    match found {
-        Found::Proved => "proved".into(),
-        Found::Capped => "capped".into(),
-        Found::Open(None) => "open".into(),
-        Found::Open(Some(n)) => format!("open {n}"),
-    }
+/// `found` as a record writes it: `proved`, `open` or `capped`, and the place
+/// of each check it leaves out.
+fn written(found: &Found) -> String {
+    let (word, but) = match found {
+        Found::Proved(but) => ("proved", &but[..]),
+        Found::Open => ("open", &[][..]),
+        Found::Capped(but) => ("capped", &but[..]),
+    };
+    but.iter().fold(word.into(), |s, n| format!("{s} {n}"))
 }
 
 /// Reads what [`written`] wrote.
 fn read(s: &str) -> Option<Found> {
-    match s.split_once(' ') {
-        Some(("open", n)) => Some(Found::Open(Some(n.parse().ok()?))),
-        None if s == "proved" => Some(Found::Proved),
-        None if s == "capped" => Some(Found::Capped),
-        None if s == "open" => Some(Found::Open(None)),
+    let mut words = s.split(' ');
+    let word = words.next()?;
+    let but: Option<Vec<u32>> = words.map(|n| n.parse().ok()).collect();
+    match (word, but?) {
+        ("proved", but) => Some(Found::Proved(but)),
+        ("open", but) if but.is_empty() => Some(Found::Open),
+        ("capped", but) => Some(Found::Capped(but)),
         _ => None,
     }
 }
@@ -238,7 +255,7 @@ mod tests {
         for l in STD.lines() {
             let (key, answer) = l.split_once(' ').unwrap();
             assert_eq!(std_answer(key), read(answer), "{l}");
-            assert_eq!(read(answer).map(written).as_deref(), Some(answer));
+            assert_eq!(read(answer).as_ref().map(written).as_deref(), Some(answer));
         }
         assert_eq!(std_answer("no such key"), None);
     }

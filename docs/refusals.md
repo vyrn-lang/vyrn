@@ -2154,7 +2154,7 @@ integer literal out of range: {text}
 
 ## NumberTail
 
-a number is decimal digits, `0x` and hex digits, or `0b` and binary digits, with a single `_` allowed between two digits
+a number is decimal digits with an optional fraction and exponent (`1.5e-9`), `0x` and hex digits, or `0b` and binary digits, with a single `_` allowed between two digits
 
 [Example](../compiler/vyrn-cli/tests/check/row_number_tail.vyrn)
 
@@ -2192,7 +2192,7 @@ theorem `{name}` is not proved: {why}
 
 the proof of `{name}` does not hold: {why}
 
-[Example](../compiler/vyrn-cli/tests/refusals/r301_bounds_needs_a_bound_on_each_factor.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_proof_of_a_clause_over_a_returned_word_is_refused.vyrn)
 
 ## ProofEmpty
 

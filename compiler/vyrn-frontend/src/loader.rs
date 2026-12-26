@@ -1531,6 +1531,9 @@ pub const PAR_SPEC: &str = "std/par";
 /// [`crate::gen::REGEX_ISLAND`] ([`backtracking_refs`]).
 pub const REGEX_SPEC: &str = "std/regex";
 
+/// The function a program starts at, where the root module declares it.
+const ENTRY: &str = "main";
+
 /// The reserved prefix of every `std/task` declaration.
 pub const TASK_PREFIX: &str = "task$";
 
@@ -1648,7 +1651,7 @@ pub const RT_MODULES: &[RtModule] = &[
         desugared: &["@str", "print"],
         always: false,
         global: true,
-        entries: Entries::Named(&[F64_STR]),
+        entries: Entries::Named(&[F64_STR, F32_STR]),
     },
     // The run queue, in every program that waits: such a program imports
     // `std/task`, whose `sleep` waits for a timer, or mentions `hostFetch`
@@ -1753,12 +1756,13 @@ impl RtModule {
     }
 }
 
-/// The reserved spelling of `std/num`'s float formatter, reached from `@str` and
-/// `print`. `the_float_formatter_is_std_nums` checks it against the table.
+/// The reserved spellings of `std/num`'s float formatters, one a width, reached from
+/// `@str` and `print`. `the_float_formatter_is_std_nums` checks them against the table.
 ///
 /// Not a route: a route renames a whole builtin, and only the float case of
 /// `@str` is a call.
 pub const F64_STR: &str = "num$f64Str";
+pub const F32_STR: &str = "num$f32Str";
 
 /// The reserved spelling of `std/text`'s byte check, the one statement of what a
 /// `String` may hold, reached from `stringFromBytes`. It answers 0 for bytes that
@@ -6766,6 +6770,17 @@ fn resolve_aliases(
         }
     }
 
+    // The root's `main` is the entry point, which every backend reaches by that
+    // spelling. An imported module's is an ordinary function, so it is renamed
+    // even where the root declares none: a `test` host adds its own, and a root
+    // without a `main` is no program.
+    for m in modules.iter().filter(|m| m.key != root_key) {
+        let declares = |f: &Function| f.name == ENTRY && !f.is_extern;
+        if m.program.functions.iter().any(declares) && !import_locals(&m.program).contains(ENTRY) {
+            rename_apart(&mut foreign_renames, &m.key, ENTRY);
+        }
+    }
+
     // Name privacy: a non-exported decl is invisible outside its
     // module, so it never forces a consumer to rename. If its name also appears
     // in another module, it is renamed to a fresh symbol; nothing can import it
@@ -6796,10 +6811,8 @@ fn resolve_aliases(
             if imported.contains(name) {
                 continue;
             }
-            // The root's `main` is the entry point every backend reaches by
-            // that spelling, so it never renames, even when an imported module
-            // declares a `main` too. A non-root `main` renames.
-            if m.key == root_key && name == "main" {
+            // The root's never renames, and any other already has.
+            if name == ENTRY {
                 continue;
             }
             // A protocol method name is not a free-function name: `x.m(..)`
@@ -8705,30 +8718,26 @@ fn home_mentions(modules: &[Module]) -> Vec<&'static str> {
     // protocol member a dot call spells.
     let (mut built, mut dotted_impl) = (Vec::new(), Vec::new());
     let mut note = |name: &str, dot: bool| {
-        let (set, t) = match dot {
-            true => {
-                let rows = crate::prelude::TYPE_HOME_BUILT_FNS.iter();
-                let Some((t, _)) = rows.into_iter().find(|(_, f)| *f == name) else {
-                    return;
-                };
-                (&mut dotted_impl, *t)
-            }
-            false => {
-                // Only a container a builtin builds has a home of this kind.
-                let Some(Type::App(Head::Intrinsic(k), _)) =
-                    crate::prelude::signature(name).map(|f| &f.ret)
-                else {
-                    return;
-                };
-                let k = k.name();
-                let Some((t, _)) = crate::prelude::TYPE_HOMES.iter().find(|(t, _)| *t == k) else {
-                    return;
-                };
-                (&mut built, *t)
+        let add = |set: &mut Vec<&'static str>, t| {
+            if !set.contains(&t) {
+                set.push(t);
             }
         };
-        if !set.contains(&t) {
-            set.push(t);
+        if dot {
+            for (t, _) in (crate::prelude::TYPE_HOME_BUILT_FNS.iter()).filter(|(_, f)| *f == name) {
+                add(&mut dotted_impl, *t);
+            }
+            return;
+        }
+        // Only a container a builtin builds has a home of this kind.
+        let Some(Type::App(Head::Intrinsic(k), _)) =
+            crate::prelude::signature(name).map(|f| &f.ret)
+        else {
+            return;
+        };
+        let k = k.name();
+        if let Some((t, _)) = crate::prelude::TYPE_HOMES.iter().find(|(t, _)| *t == k) {
+            add(&mut built, *t);
         }
     };
     for m in modules {

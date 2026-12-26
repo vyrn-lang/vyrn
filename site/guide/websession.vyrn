@@ -1,0 +1,16 @@
+// A cookie counts one visitor's visits.
+import { cookie, cookies } from "std/cookies"
+import { Request, Response } from "std/message"
+
+fn handle(req: Request) -> Response {
+    let sent = cookies(req)
+    let seen = Int64.parse(sent["visits"] ?? "0") ?? 0
+    let next = cookie("visits", "\{seen + 1}").lasting(3600)
+    return Response.text(200, "text/plain", "visit \{seen + 1}").with("Set-Cookie", next.line())
+}
+
+export fn demo() -> String {
+    let first = handle(Request { method: "GET", path: "/", headers: [:], body: [] })
+    let again = handle(Request { method: "GET", path: "/", headers: ["cookie": "visits=1"], body: [] })
+    return String.join([first.bodyText() ?? "", first.header("Set-Cookie") ?? "", again.bodyText() ?? ""], "\n")
+}

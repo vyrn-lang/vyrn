@@ -420,6 +420,23 @@ pub(crate) fn binop(tok: &Tok) -> Option<BinOp> {
     })
 }
 
+/// The operator a store's token applies: `+` of `a += b`.
+pub(crate) fn stored_op(tok: &Tok) -> Option<BinOp> {
+    Some(match tok {
+        Tok::PlusEq => BinOp::Add,
+        Tok::MinusEq => BinOp::Sub,
+        Tok::StarEq => BinOp::Mul,
+        Tok::SlashEq => BinOp::Div,
+        Tok::PercentEq => BinOp::Rem,
+        Tok::AmpEq => BinOp::BitAnd,
+        Tok::PipeEq => BinOp::BitOr,
+        Tok::CaretEq => BinOp::BitXor,
+        Tok::ShlEq => BinOp::Shl,
+        Tok::ShrEq => BinOp::Shr,
+        _ => return None,
+    })
+}
+
 /// `if let P = e { A } else { B }` as the statement `match e { P => { A },
 /// _ => { B } }`, which [`Expr::as_if_let`] reads back.
 /// `then` and `els` come with the cases each holds, and `cases` is
@@ -684,6 +701,49 @@ fn discarded(mut e: Expr, line: usize) -> Stmt {
     Stmt::expr(e)
 }
 
+/// `place op value`, what `place op= value` stores.
+fn applied(op: BinOp, place: Expr, value: Expr, line: usize) -> Expr {
+    let (start, end) = (place.start(), value.end());
+    let mut e = Expr::Binary {
+        id: Id::NEW,
+        op,
+        lhs: Box::new(place),
+        rhs: Box::new(value),
+        line,
+    };
+    e.starts(start);
+    e.ends(end);
+    e
+}
+
+/// Binds each operand of an index in the place `e` that a second reading would
+/// evaluate again, root first, so `xs[next()] += 1` calls `next` once: `e`
+/// reads the name, which `once` binds. A name, a field of one and a constant
+/// stay as written.
+fn hoist_operands(e: &mut Expr, line: usize, once: &mut Vec<Stmt>) {
+    fn still(e: &Expr) -> bool {
+        match e {
+            Expr::Var { .. } | Expr::Int(..) | Expr::Str(..) | Expr::Byte(..) => true,
+            Expr::Field { expr, .. } => still(expr),
+            _ => false,
+        }
+    }
+    match e {
+        Expr::Field { expr, .. } => hoist_operands(expr, line, once),
+        Expr::Call { args, .. } => {
+            let [root, index] = &mut args[..] else { return };
+            hoist_operands(root, line, once);
+            if !still(index) {
+                // No name a source spells, and one per place, line and operand.
+                let name = format!("@at{line}_{}", once.len());
+                let read = Expr::var(&name, line);
+                once.push(Stmt::let_(name, std::mem::replace(index, read), line));
+            }
+        }
+        _ => {}
+    }
+}
+
 /// The store of the [`write_back`] call `e`, which it moves out of `e`; `None`,
 /// with `e` untouched, where `e` is no such call.
 fn stored(e: &mut Expr, line: usize) -> Option<Stmt> {
@@ -924,6 +984,7 @@ impl Params {
 static NO_TOKEN: Tok = Tok::Eof;
 /// What a split leaves of a `>=`.
 static REST_EQ: Tok = Tok::Eq;
+static REST_GE: Tok = Tok::GtEq;
 /// What a split leaves of a `>>`.
 static REST_GT: Tok = Tok::Gt;
 
@@ -1001,6 +1062,7 @@ impl<'a> Build<'a> {
         match self.event() {
             Event::Token(i)
             | Event::Rest(i)
+            | Event::Tail(i)
             | Event::Word(i)
             | Event::Bound(i)
             | Event::Open(_, i) => &self.toks()[i as usize],
@@ -1015,8 +1077,10 @@ impl<'a> Build<'a> {
             Event::Token(i) | Event::Word(i) | Event::Bound(i) => &self.toks()[i as usize].tok,
             Event::Rest(i) => match self.toks()[i as usize].tok {
                 Tok::GtEq => &REST_EQ,
+                Tok::ShrEq => &REST_GE,
                 _ => &REST_GT,
             },
+            Event::Tail(_) => &REST_EQ,
             _ => &NO_TOKEN,
         }
     }
@@ -1088,9 +1152,9 @@ impl<'a> Build<'a> {
         self.eat(&Tok::Semi);
     }
 
-    /// Takes the `>` that closes a generic list, which may be half a `>>` or `>=`.
+    /// Takes the `>` that closes a generic list, which may be part of a `>>`, `>=` or `>>=`.
     fn eat_close(&mut self) -> bool {
-        let hit = matches!(self.peek(), Tok::Gt | Tok::Shr | Tok::GtEq);
+        let hit = matches!(self.peek(), Tok::Gt | Tok::Shr | Tok::GtEq | Tok::ShrEq);
         self.at += hit as usize;
         hit
     }
@@ -1155,9 +1219,11 @@ impl<'a> Build<'a> {
     fn last_token(&self) -> Option<&Token> {
         let events = &self.events[..self.at.min(self.events.len())];
         (events.iter().rev()).find_map(|e| match *e {
-            Event::Token(i) | Event::Word(i) | Event::Bound(i) | Event::Rest(i) => {
-                Some(&self.toks()[i as usize])
-            }
+            Event::Token(i)
+            | Event::Word(i)
+            | Event::Bound(i)
+            | Event::Rest(i)
+            | Event::Tail(i) => Some(&self.toks()[i as usize]),
             _ => None,
         })
     }
@@ -3586,8 +3652,19 @@ impl<'a> Build<'a> {
                     Tok::Ident(name) => name.into(),
                     _ => "self".to_string(),
                 };
-                self.eat(&Tok::Eq);
+                let op = self.store_op();
                 let value = self.expr();
+                let value = match op {
+                    Some(op) => {
+                        let read = Expr::Var {
+                            name: name.clone(),
+                            line,
+                            id,
+                        };
+                        applied(op, read, value, line)
+                    }
+                    None => value,
+                };
                 self.eat_semi();
                 Stmt::Assign {
                     id,
@@ -3604,24 +3681,44 @@ impl<'a> Build<'a> {
     /// `=` the grammar let through makes the place a store target. Otherwise the
     /// expression's value is [`discarded`].
     fn expr_stmt(&mut self, line: usize) -> Stmt {
-        let e = self.expr();
-        if self.eat(&Tok::Eq) {
+        let mut e = self.expr();
+        let stores = matches!(self.peek(), Tok::Eq) || stored_op(self.peek()).is_some();
+        if stores {
+            let op = self.store_op();
+            let mut once = Vec::new();
+            if op.is_some() {
+                hoist_operands(&mut e, line, &mut once);
+            }
             let Some((id, name, base, leaf)) = store_target(&e) else {
-                unreachable!("the recognizer lets `=` through after a place")
+                unreachable!("the recognizer lets a store through after a place")
             };
             let value = self.expr();
             self.eat_semi();
-            return Stmt::Store {
+            let value = match op {
+                Some(op) => applied(op, e, value, line),
+                None => value,
+            };
+            once.push(Stmt::Store {
                 id,
                 name,
                 base,
                 leaf,
                 value,
                 line,
-            };
+            });
+            let rest = once.split_off(1);
+            self.extra_stmts.extend(rest);
+            return once.pop().expect("a store is one statement");
         }
         self.eat_semi();
         discarded(e, line)
+    }
+
+    /// A store's token: `None` for `=`, or the operator of `a += b`.
+    fn store_op(&mut self) -> Option<BinOp> {
+        let op = stored_op(self.peek());
+        self.at += 1;
+        op
     }
 
     // Expressions.
@@ -5705,6 +5802,39 @@ test \"t\" {{ assert(c(1) == 1) }}"
         assert!(matches!(leaf, Step::Field(f) if f == "c"));
         assert!(place("a").is_none(), "a name is no store target");
         assert!(place("f()[0]").is_none(), "a call result has no address");
+    }
+
+    /// `t op= x` builds the tree of `t = t op x`, with each call in the place's
+    /// indexes bound once before it.
+    #[test]
+    fn a_compound_assignment_is_the_assignment_it_abbreviates() {
+        let body = |src: &str| {
+            let p = parse_src(&format!("fn main() -> Int64 {{ {src} return 0 }}"));
+            format!("{:?}", p.functions[0].block().stmts)
+        };
+        for op in ["+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>"] {
+            for place in ["n", "p.x", "xs[i]", "p.xs[2].y"] {
+                let short = body(&format!("{place} {op}= a - 1"));
+                let long = body(&format!("{place} = {place} {op} (a - 1)"));
+                assert_eq!(short, long, "{place} {op}=");
+            }
+        }
+        let once = body("rows[f()][i + 1].x += g()");
+        for (name, times) in [("f", 1), ("g", 1), ("@at1_0", 3), ("@at1_1", 3)] {
+            let found = once.matches(&format!("{name:?}")).count();
+            assert_eq!(found, times, "{name}: {once}");
+        }
+        assert!(once.find("\"f\"") < once.find("\"g\""), "{once}");
+    }
+
+    /// `>>=` gives a type its two `>` and leaves the `=`.
+    #[test]
+    fn a_nested_generic_may_touch_the_equals() {
+        let body = |src: &str| parse_src(src).functions[0].block().stmts.clone();
+        assert_eq!(
+            body("fn f() { let x: Array<Array<Int64>>=[] }"),
+            body("fn f() { let x: Array<Array<Int64>> = [] }"),
+        );
     }
 
     /// A target no store reaches is refused by its shape, before the value parses.

@@ -63,6 +63,16 @@ codecs	base64UrlDecode
 codecs	urlEncode
 codecs	urlDecode
 columns	columns
+components	oneGroup
+components	looseChoices
+components	headedGroups
+components	chosenLabels
+components	choiceInput
+components	percentOf
+components	barOrientation
+components	tagText
+components	tagsOf
+components	dayList
 components	optionRows
 components	given
 components	currentPage
@@ -310,6 +320,9 @@ jsonread	admitJsonKey
 jsonread	refuseJsonDuplicate
 jsonread	skipJsonValue
 jsonread	parseJson
+kernels	reduceSize
+kernels	reduceRuns
+kernels	reduceEnd
 live	sse
 live	ws
 log	Logger.trace
@@ -412,6 +425,8 @@ num	parseInt64Range	start: value >= 0	end: value >= start	end: value <= s.byteLe
 num	parseUInt64
 num	parseUInt64Range	start: value >= 0	end: value >= start	end: value <= s.byteLength
 num	f64Str
+num	f32Str
+num	toFixed	places: value >= 0
 num	float64Bits
 num	float64FromBits
 num	float32Bits
@@ -723,6 +738,9 @@ ui	pages
 ui	pagesWith
 ui	pagesClient
 ui	pagesClientWith
+uikit	pinPattern
+uikit	pinKeys
+uikit	ratingChoices
 uikit	hintId
 uikit	errorId
 uikit	listId
