@@ -79,7 +79,9 @@ The compiler injects these declarations into every program, so a file names them
 
 | Module | Provides |
 |---|---|
-| `std/math` | `min`, `max`, `abs`, `clamp` on `Int64`; `pi`, `trunc`, `floor`, `ceil`, `round`, `sin`, `cos`, `tan`, `atan2`, `exp`, `log` and `pow` on `Float64`. `abs` of `Int64` min saturates. The rounding functions are exact; `exp`, `log`, `pow` and `tan` are within 1 ulp, and `atan2` within 2. The square root is the builtin `x.sqrt()`. |
+| `std/math` | `min`, `max` and `clamp` of any type with `Ord`; `abs` of an `Int64` or a `Float64` (`Int64` min saturates); `gcd`, `lcm`, `floorDiv` and `floorMod` on `Int64`. On `Float64`: `pi`, `trunc`, `floor`, `ceil`, `round`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `sinh`, `cosh`, `tanh`, `exp`, `expm1`, `log`, `log1p`, `log2`, `log10`, `pow`, `cbrt`, `hypot`, `isNaN` and `isFinite`. The rounding functions are exact and every other one is within 3 ulps at any finite argument; each states its own bound. |
+| `std/bigint` | `BigInt`, an integer of any size with the operators of `Int64`: `BigInt.of(n)`, `BigInt.parse(s)`, `toInt64`, `toString`, `divide` (quotient and remainder at once), `pow` and `abs`. |
+| `std/decimal` | `Decimal`, an exact decimal number for money: `Decimal.parse("19.99")`, `Decimal.scaled(cents, 2)`, `+`, `-`, `*` and comparisons that never round, `round(places, how)` and `divide(other, places, how)` with `HalfUp`, `HalfEven` or `Truncate`, and `toFixed(2)`. |
 | `std/int64` | The static `Int64.parse(s) -> Option<Int64>`: an optional `-`, then decimal digits, all consumed. It needs no import. |
 | `std/int32`, `std/uint32`, `std/uint64`, `std/float32`, `std/float64` | The homes of those types: their builtin methods. |
 | `std/simd` | The home of `F32x4`, `I32x4`, `F64x2`, `Mask32x4` and `Mask64x2`: `lane`, `replaceLane`, `anyTrue` and `allTrue`. |

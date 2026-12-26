@@ -5,6 +5,8 @@
 /// Everything else is pure. The calendar is the Gregorian one, before 1582
 /// too, and it reads UTC: `std/zone` gives the clocks of a time zone. No locale.
 
+import { floorDiv, floorMod } from "std/math"
+
 /// Milliseconds since the Unix epoch, UTC, negative before 1970: a hundred
 /// million days either way, as in JavaScript. A distinct type, so a timestamp
 /// does not mix with a plain count.
@@ -49,12 +51,6 @@ export fn fromMillis(n: Int64) -> Instant {
     return n
 }
 
-/// `a / b` rounded down, for `b > 0`.
-fn floorDiv(a: Int64, b: Int64 where value > 0) -> Int64 {
-    let q = a / b
-    return if a % b < 0 { q - 1 } else { q }
-}
-
 /// The date `n` days after 1970-01-01, or before it where `n` is negative, by
 /// Howard Hinnant's `civil_from_days`.
 export fn civilOfDay(n: Int64) -> Civil {
@@ -84,8 +80,7 @@ export fn dayNumber(c: Civil) -> Int64 {
 
 /// The day of the week of `c`, 0 for Sunday to 6 for Saturday.
 export fn weekday(c: Civil) -> Int64 {
-    let n = dayNumber(c) + 4
-    return n - floorDiv(n, 7) * 7
+    return floorMod(dayNumber(c) + 4, 7)
 }
 
 export fn isLeapYear(year: Int64) -> Bool {

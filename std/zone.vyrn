@@ -5,6 +5,7 @@
 /// every machine, in the browser too. A program that imports the module carries
 /// the table, about 120 KB.
 
+import { floorDiv } from "std/math"
 import {
     civil,
     Civil,
@@ -128,12 +129,6 @@ impl Zone {
         }
         return kind
     }
-}
-
-/// `a / b` rounded down, for `b > 0`.
-fn floorDiv(a: Int64, b: Int64 where value > 0) -> Int64 {
-    let q = a / b
-    return if a % b < 0 { q - 1 } else { q }
 }
 
 fn flooredSeconds(i: Instant) -> Int64 {
