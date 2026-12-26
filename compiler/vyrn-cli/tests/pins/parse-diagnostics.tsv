@@ -2235,7 +2235,7 @@ std/cookies.vyrn	0	cbf29ce484222325	20	17	25c30578f791ef65
 std/deflate.vyrn	0	cbf29ce484222325	20	18	9e310ca9ff9ece23
 std/diag.vyrn	0	cbf29ce484222325	20	18	bd3d4d2b148bbaaa
 std/dom.vyrn	0	cbf29ce484222325	20	18	161d0614e6a7c5a4
-std/dotenv.vyrn	0	cbf29ce484222325	20	15	39c73c83786319f8
+std/dotenv.vyrn	0	cbf29ce484222325	20	16	ee240253291e438a
 std/embed.vyrn	0	cbf29ce484222325	20	15	f91a3426863a90ba
 std/env.vyrn	0	cbf29ce484222325	20	17	0b0fd8758f03a3c6
 std/event.vyrn	0	cbf29ce484222325	20	17	ada98eb41f41c62f
@@ -2288,7 +2288,7 @@ std/option.vyrn	0	cbf29ce484222325	20	17	7b5293f9a9a7ae63
 std/order.vyrn	0	cbf29ce484222325	20	13	c9a80a45da0e8fdc
 std/packed.vyrn	0	cbf29ce484222325	20	17	9364fbe7ccead96e
 std/par.vyrn	0	cbf29ce484222325	20	18	70659e0ddab66cd3
-std/process.vyrn	0	cbf29ce484222325	20	14	c93262552cf750cc
+std/process.vyrn	0	cbf29ce484222325	20	18	4c89ba4ab2093722
 std/random.vyrn	0	cbf29ce484222325	20	18	3f706e66329bb964
 std/regex.vyrn	0	cbf29ce484222325	20	19	e86ca214bda98ba2
 std/result.vyrn	0	cbf29ce484222325	20	19	94aa01e3c4f6977e
