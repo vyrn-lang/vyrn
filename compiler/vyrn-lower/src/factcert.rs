@@ -328,6 +328,38 @@ impl Certifier {
     }
 }
 
+/// What [`Certifier::check`] shows of `steps`, as [`crate::answers::ask`]
+/// keys it: all it reads but the lines, so a body that moves claims what it
+/// did.
+pub(crate) fn claim(steps: &[Step], orders: &[Order], laws: &Laws, decls: &dyn Decls) -> String {
+    use std::fmt::Write;
+    let mut out = String::from("facts");
+    for s in steps.iter().filter(|s| !settled(s)) {
+        let _ = match s {
+            Step::Row {
+                line: _,
+                pre,
+                writes,
+                given,
+                post,
+            } => write!(out, "\nrow {pre:?} {writes:?} {given:?} {post:?}"),
+            Step::Join {
+                line: _,
+                ins,
+                out: to,
+            } => write!(out, "\njoin {ins:?} {to:?}"),
+            Step::Need {
+                line: _,
+                st,
+                n,
+                want,
+            } => write!(out, "\nneed {st:?} {n:?} {want:?}"),
+        };
+    }
+    let _ = write!(out, "\n{orders:?}\n{:?}\n{laws:?}", shapes(orders, decls).1);
+    out
+}
+
 /// Whether `s` derives no fact: each fact after it held before it, over
 /// names it does not write, so the fact's hypothesis is its proof.
 pub(crate) fn settled(s: &Step) -> bool {
@@ -391,6 +423,7 @@ fn within(a: &State, b: &State, touched: &dyn Fn(Name) -> bool) -> bool {
 /// the orders, whether it is that order flipped, and each canonical key as
 /// its getter's index, its kind and whether it descends, or `None` where a
 /// key's type is none of the kinds.
+#[derive(Debug)]
 struct Shape {
     canon: usize,
     flipped: bool,

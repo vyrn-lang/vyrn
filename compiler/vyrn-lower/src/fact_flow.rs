@@ -74,6 +74,7 @@ use vyrn_frontend::rule;
 use vyrn_frontend::rules::Rule;
 use vyrn_frontend::types::Decls;
 
+use crate::answers::{self, Found};
 use crate::effects::Ran;
 use crate::factcert::{Given, Step};
 use crate::Fns;
@@ -109,14 +110,11 @@ pub(crate) struct Facts<'a> {
     /// no row reads one, so a builtin's flow and a `Some` state none: in
     /// `examples/knucleotide.vyrn` they cost 5% of its placer's allocations.
     opaque: bool,
-    /// The logic that checks the walk's steps and the program's type
-    /// declarations, made at the first body with a step.
-    cert: std::sync::Mutex<
-        Option<(
-            crate::factcert::Certifier,
-            HashMap<String, vyrn_frontend::ast::TypeDecl>,
-        )>,
-    >,
+    /// The logic that checks the walk's steps, made at the first body whose
+    /// answer nothing stored.
+    cert: std::sync::Mutex<Option<crate::factcert::Certifier>>,
+    /// The program's type declarations, made at the first body with a step.
+    decls: std::sync::OnceLock<HashMap<String, vyrn_frontend::ast::TypeDecl>>,
     /// The laws the walk reads by shape.
     laws: Laws,
 }
@@ -348,6 +346,7 @@ impl<'a> Facts<'a> {
             summaries: Vec::new(),
             opaque,
             cert: Default::default(),
+            decls: Default::default(),
         };
         facts.summarize(built, served, decls);
         Some(facts)
@@ -601,14 +600,8 @@ impl<'a> Facts<'a> {
                 let line = decl.map_or(0, |d| self.program.functions[d.index()].line);
                 j.ends(&end, None, line);
             }
-            // The logic loads only for a step that derives a fact.
-            if j.refused.is_empty() && !j.steps.iter().all(crate::factcert::settled) {
-                let mut cert = self.cert.lock().unwrap_or_else(|e| e.into_inner());
-                let (c, decls) = cert.get_or_insert_with(|| {
-                    let decls = vyrn_frontend::types::decl_map(self.program);
-                    (crate::factcert::Certifier::new(), decls)
-                });
-                for (line, why) in c.check(&j.steps, &j.orders, &self.laws, &*decls) {
+            if j.refused.is_empty() {
+                for (line, why) in self.uncertified(&j.steps, &j.orders, body) {
                     j.refused.push((line, rule!(FactUnproved, why)));
                 }
             }
@@ -625,6 +618,40 @@ impl<'a> Facts<'a> {
                     });
                 }
             }
+        }
+    }
+
+    /// The steps of `body` over `orders` the logic does not accept, each as
+    /// its line and why. A claim is proved once ([`answers::ask`]), so the
+    /// logic loads only for one that no stored answer proves.
+    fn uncertified(
+        &self,
+        steps: &[Step],
+        orders: &[vyrn_frontend::order::Order],
+        body: &Body,
+    ) -> Vec<(usize, String)> {
+        if steps.iter().all(crate::factcert::settled) {
+            return Vec::new();
+        }
+        let decls = (self.decls).get_or_init(|| vyrn_frontend::types::decl_map(self.program));
+        let check = || {
+            let mut cert = self.cert.lock().unwrap_or_else(|e| e.into_inner());
+            let cert = cert.get_or_insert_with(crate::factcert::Certifier::new);
+            cert.check(steps, orders, &self.laws, decls)
+        };
+        let mut failed = None;
+        let claim = crate::factcert::claim(steps, orders, &self.laws, decls);
+        let found = answers::ask(&claim, false, body.file.as_deref(), |_| {
+            match failed.insert(check()).is_empty() {
+                true => Found::Proved,
+                false => Found::Open(None),
+            }
+        });
+        match (found, failed) {
+            (Found::Proved, _) => Vec::new(),
+            (_, Some(failed)) => failed,
+            // A stored refusal does not say which step.
+            (_, None) => check(),
         }
     }
 

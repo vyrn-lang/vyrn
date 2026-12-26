@@ -697,7 +697,10 @@ measure is no smaller. `emit-lowered` marks each `unproven`, and the tests in
 
 `answers::ask` proves a claim once. Its key is a hash of the claim itself: the
 model's statements, what holds at the start, what holds of the result and the
-types' windows, with no name, line or file. Std's answers are in
+types' windows, with no name, line or file. The steps of a fact walk are one
+claim too, with the orders and the laws they rest on (`factcert::claim`): each
+instance of a generic sort is one, and a program proves it on its first check
+only. Std's answers are in
 `std/proofs.lock`, which the compiler embeds and the ignored test `stdproofs`
 proves again; the rest lie in the generator cache as `proof-<key>`, under its
 per-user secret. `VYRN_NO_GEN_CACHE` reads and writes only the first.
