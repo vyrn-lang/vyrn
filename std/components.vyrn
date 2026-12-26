@@ -134,7 +134,7 @@ export fn tagsOf(text: String) -> Array<Tag> {
     let mut out: Array<Tag> = []
     for part in text.split(",") {
         let tag = part.trim()
-        if tag =~ "[^,]+" && !out.includes(tag) {
+        if tag =~ "[^,]+" && !out.any(t -> t == tag) {
             out.push(tag)
         }
     }
