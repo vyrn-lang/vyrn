@@ -1,0 +1,36 @@
+kind: pr
+head: device-map-and-reduce
+base: main
+title: feat(std): `map` and `reduce` on a GPU and on CPU threads
+
+A device maps and folds an array, `dev.map(xs, f)` and `dev.reduce(xs, zero, f)`, and gives the same answer on a GPU, on CPU threads and on one thread.
+
+## What changed
+
+- `Kernels` has `map` and `reduce` beside `fill`, on `Gpu`, `FloatGpu`, `Cpu.threads()` and their unions. `reduce` folds each run of 256 elements, then the runs in order, so a sum of `Float32` is one value on every device.
+- A kernel calls a function passed on, a function a lambda captured and an instance of a generic function. A refusal names the file of the function that cannot run.
+- A lambda is specialized over the functions it captures, so `each(n, i -> f(f(i)))` makes no dispatch for each call. A function that passes itself a lambda over its parameter still compiles.
+- A union implements a protocol whose members a program leaves out.
+- BREAKING CHANGE: a program's own `impl Kernels` owes `map` and `reduce` too.
+
+It holds #568 and #569, which land first.
+
+## Numbers
+
+| | before | after |
+|---|---|---|
+| `twice(200000000, x -> x * a + b)`, native build | 1,483 ms | 124 ms |
+| the same, `vyrn run` | 1,962 ms | 1,191 ms |
+| wasm of `capturefn.vyrn` | 5,291 bytes | 4,938 bytes |
+| allocations, build of `site/export.vyrn`, against #568 | 8,301,438 | 8,301,645 (+0.002%) |
+
+The times are 5 interleaved runs each, spread under 1%. The GPU programs run on lavapipe, a GPU in software; no time on a real GPU is claimed.
+
+## Gates
+
+- [x] `cargo fmt --all --check`
+- [x] `cargo build --release -p vyrn-cli`, 0 warnings
+- [x] `cargo nextest run --release --workspace`: 2,271 of 2,271
+- [x] ignored suites, with the wasm manifest: `capturefn` moves, `capturefn_nested` and `capturefn_recursive` are new
+- [x] `tests/spirv` on lavapipe, `guardmut` and `compiler_scaling`
+- [x] corpus diff: no recorded output of an existing example moves
