@@ -1,3 +1,0 @@
-kind: queue
-number: 573
-sha: 58a477eae0fa9471b1ce27f691da41742468086e
