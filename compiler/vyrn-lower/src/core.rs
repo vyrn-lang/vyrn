@@ -301,17 +301,91 @@ fn last_owner(top: &Body) -> std::collections::HashSet<NodeId> {
     out
 }
 
-/// Whether `value` is the parser's write-back form over a part of `root`: a
-/// rebuilding call whose receiver is a place under `root`, at any depth.
-fn writes_back(value: &Expr, root: &str) -> bool {
-    let Expr::Call { name, args, .. } = value else {
-        return false;
+/// The receiver, inside `value`, of the rebuilding call whose result a store
+/// into `name` and its `steps` puts back where it came from: `p.xs` in
+/// `p.xs = p.xs.push(v)`. The call hands its receiver's buffer to its result,
+/// so any other store would leave the buffer in two places. In a chain of such
+/// calls the receiver is gone before a later argument runs, so that argument
+/// may not read `name`, nor call what could.
+fn put_back<'s>(
+    value: &Expr,
+    name: &str,
+    steps: impl DoubleEndedIterator<Item = &'s Step>,
+) -> Option<NodeId> {
+    let rebuilds =
+        |e: &Expr| matches!(e, Expr::Call { name: f, .. } if vyrn_frontend::prelude::rebuilds(f));
+    let Expr::Call { args, .. } = value else {
+        return None;
     };
-    let part = |e: &&Expr| !matches!(e, Expr::Var { .. });
-    vyrn_frontend::prelude::rebuilds(name)
-        && (args.first().filter(part))
-            .and_then(vyrn_frontend::project::place_root)
-            .is_some_and(|r| r == root)
+    let (recv, more) = args.split_first().filter(|_| rebuilds(value))?;
+    if !rebuilds(recv) {
+        return is_place(recv, name, steps).then(|| recv.id());
+    }
+    let mut reads = false;
+    for a in more {
+        vyrn_frontend::ast::each_expr_in(a, &mut |e| {
+            reads |= match e {
+                Expr::Var { name: n, .. } => n == name,
+                Expr::Call { name: f, .. } => f != vyrn_frontend::project::AT,
+                _ => false,
+            };
+            !reads
+        });
+    }
+    put_back(recv, name, steps).filter(|_| !reads)
+}
+
+/// Whether `e` is the place `steps` reach from `name`.
+fn is_place<'s>(
+    mut e: &Expr,
+    name: &str,
+    steps: impl DoubleEndedIterator<Item = &'s Step>,
+) -> bool {
+    use vyrn_frontend::project::{AT, ELEM};
+    for step in steps.rev() {
+        e = match (e, step) {
+            (Expr::Field { expr, field, .. }, Step::Field(f)) if field == f => expr,
+            (Expr::Call { name: at, args, .. }, Step::Index(i))
+                if (at == AT || at == ELEM) && args.len() == 2 && same_index(&args[1], i) =>
+            {
+                &args[0]
+            }
+            _ => return false,
+        };
+    }
+    matches!(e, Expr::Var { name: n, .. } if n == name)
+}
+
+/// Whether two indices of one statement name one element: they read alike and
+/// call nothing, because a second call may answer another index.
+fn same_index(a: &Expr, b: &Expr) -> bool {
+    match (a, b) {
+        (Expr::Var { name: a, .. }, Expr::Var { name: b, .. }) => a == b,
+        (
+            Expr::Field {
+                expr: a, field: f, ..
+            },
+            Expr::Field {
+                expr: b, field: g, ..
+            },
+        ) => f == g && same_index(a, b),
+        (
+            Expr::Binary {
+                op: o,
+                lhs: a,
+                rhs: x,
+                ..
+            },
+            Expr::Binary {
+                op: p,
+                lhs: b,
+                rhs: y,
+                ..
+            },
+        ) => o == p && same_index(a, b) && same_index(x, y),
+        (Expr::Int(..) | Expr::Str(..) | Expr::Byte(..), _) => a == b,
+        _ => false,
+    }
 }
 
 /// The name a place is rooted at, as a value. `None` for module state.
@@ -1902,6 +1976,8 @@ struct Frame {
     /// that produced it, so the read can release it when the plan says the
     /// frame owns it.
     pending_receiver: Option<(Name, NodeId, bool)>,
+    /// The receiver the statement being built puts back ([`put_back`]).
+    puts_back: Option<NodeId>,
     /// How many non-lending calls and operators enclose the expression being
     /// built. The compiled backends drain argument temporaries at each, so a
     /// receiver borrowed under one can be freed there.
@@ -3838,10 +3914,8 @@ impl<'a> Builder<'a> {
     /// the value are the source's.
     ///
     /// The path's own indices below the root are bound to temps, root to leaf.
-    /// Only a store to a whole name hands the old value back. A value built
-    /// from the place's own value (`s.xs = s.xs.push(v)`) is moved out first,
-    /// which leaves a hole the store fills, so a field or an element needs no
-    /// hand-back at any depth.
+    /// A value built from the place's own value (`s.xs = s.xs.push(v)`) is
+    /// moved out first, which leaves a hole the store fills ([`put_back`]).
     #[allow(clippy::too_many_arguments)]
     fn store(
         &mut self,
@@ -3917,9 +3991,7 @@ impl<'a> Builder<'a> {
         };
         let nested = !base.is_empty();
         match leaf {
-            Step::Field(field) => {
-                self.set_field(at, (name, &quoted), field, value, sid, line, col, out)
-            }
+            Step::Field(field) => self.set_field(at, &quoted, field, value, sid, line, col, out),
             Step::Index(index) => self.index_set(
                 at, name, &quoted, index, value, sid, nested, whole, line, col, out,
             ),
@@ -4377,6 +4449,8 @@ impl<'a> Builder<'a> {
                     }
                 }
                 self.frame.rebinding = grown.is_none();
+                let outer =
+                    std::mem::replace(&mut self.frame.puts_back, put_back(value, name, [].iter()));
                 let v = match (check, grown) {
                     (_, Some((n, parts))) => self.str_append(n, &parts, *line, out),
                     (Some(to), None) => self.checked_temp(&to, value, *line, out).map(Val::Name),
@@ -4385,6 +4459,7 @@ impl<'a> Builder<'a> {
                         .and_then(|v| self.fit(v, to.as_ref(), *line, out)),
                 };
                 self.frame.rebinding = false;
+                self.frame.puts_back = outer;
                 let mut v = v?;
                 // `to` is the type of `n`'s slot, where `n` is a name.
                 let ty = match (n, to) {
@@ -4478,7 +4553,11 @@ impl<'a> Builder<'a> {
                 if !known {
                     return Ok(());
                 }
+                let steps = base.iter().chain([leaf]);
+                let outer =
+                    std::mem::replace(&mut self.frame.puts_back, put_back(value, name, steps));
                 self.store(sid, name, base, leaf, value, *line, id.col(), out)?;
+                self.frame.puts_back = outer;
             }
             Stmt::Return { value, line, id: _ } => {
                 let vty = match value {
@@ -5086,13 +5165,13 @@ impl<'a> Builder<'a> {
             )
     }
 
-    /// What a store of `value` into a part of `root` displaces. The
+    /// What the store being built into a part of a place displaces. The
     /// write-back form (`p.xs.push(v)` is `p.xs = @push(p.xs, v)`) hands the
     /// part's own value back, as `xs = xs.push(v)` does for a name.
-    fn old_for(&self, ty: &Type, value: &Expr, root: &str, releases: bool) -> Old {
+    fn old_for(&self, ty: &Type, releases: bool) -> Old {
         if !self.owns(ty) {
             Old::Nothing
-        } else if writes_back(value, root) {
+        } else if self.frame.puts_back.is_some() {
             Old::Transferred
         } else if releases {
             Old::Released
@@ -5226,13 +5305,13 @@ impl<'a> Builder<'a> {
         Ok(())
     }
 
-    /// A store into `field` of the place `base`, a part of `root` that the
-    /// reader wrote as `quoted`.
+    /// A store into `field` of the place `base`, which the reader wrote as
+    /// `quoted`.
     #[allow(clippy::too_many_arguments)]
     fn set_field(
         &mut self,
         base: (Place, Type),
-        (root, quoted): (&str, &str),
+        quoted: &str,
         field: &str,
         value: &'a Expr,
         sid: NodeId,
@@ -5248,7 +5327,7 @@ impl<'a> Builder<'a> {
         out.push(St::Store {
             place: Place::Field(Box::new(base), field.to_string()),
             value: v,
-            old: self.old_for(&fty, value, root, releases),
+            old: self.old_for(&fty, releases),
             line,
             col,
             site: Site::Node(sid),
@@ -5470,7 +5549,7 @@ impl<'a> Builder<'a> {
         out.push(St::Store {
             place,
             value: v,
-            old: self.old_for(&ety, value, name, releases),
+            old: self.old_for(&ety, releases),
             line,
             col,
             site,
@@ -9836,7 +9915,11 @@ impl<'a> Builder<'a> {
         // statements that state it.
         let mut left = None;
         // [`Rhs::Call`]'s `write_back`.
+        let back = args
+            .first()
+            .is_some_and(|a| self.frame.puts_back == Some(a.id()));
         let write_back = rebuilds
+            && back
             && caps.first() == Some(&Capability::Consume)
             && matches!(args.first(), Some(Expr::Var { .. }));
         // A call drains its arguments' temporaries after it runs, unless its
@@ -9975,11 +10058,14 @@ impl<'a> Builder<'a> {
                 // The write-back form on module state (`books.push(b)`), a
                 // field or an element: the receiver leaves the place after
                 // the other arguments, which may read it, and the store after
-                // the call fills it.
+                // the call fills it. A field of a value the body owns leaves
+                // with no store too, and the kernel keeps the hole. Any other
+                // place keeps its value, so a take of it is refused.
                 if k == 0
                     && rebuilds
                     && (global || !matches!(a, Expr::Var { .. } | Expr::Consume { .. }))
                     && is_place_read(a)
+                    && (back || self.leaves_a_hole(a))
                 {
                     let place = self.place(a, out)?;
                     self.frame.pending_receiver = None;
@@ -10086,6 +10172,17 @@ impl<'a> Builder<'a> {
             targets,
             awaits: None,
         })
+    }
+
+    /// Whether the place `e` is a field, at any depth, of a name that is no
+    /// parameter, capture or loop variable. The kernel tracks the hole a take
+    /// leaves there; it tracks none in module state or in an element.
+    fn leaves_a_hole(&self, mut e: &Expr) -> bool {
+        while let Expr::Field { expr, .. } = e {
+            e = expr;
+        }
+        matches!(e, Expr::Var { name, .. } if (self.lookup(name))
+            .is_some_and(|n| self.body.names[n.index()].borrow_kind.is_none()))
     }
 
     /// The type of the slot argument `k` of the builtin `name` fills, under

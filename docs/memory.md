@@ -95,6 +95,15 @@ returns. The receiver of a rebuilding builtin (`xs.copyFrom(xs)`) is put back,
 not consumed, and `xs.append(xs)` is refused, because `append` consumes its
 argument.
 
+A rebuilding builtin (`push`, `append`, `reserve`) hands its receiver's buffer
+to its result. `p.xs = p.xs.push(v)`, which `p.xs.push(v)` abbreviates, puts
+the result back into the place it came from, so the receiver may be any place,
+module state and a `modify` parameter included. Any other use of the result
+takes the receiver, as `consume` does: `let ys = xs.push(v)` and
+`p.a = p.b.push(v)` are refused where the body does not own the receiver or it
+is an element. Two index expressions name one element where they read alike and
+call nothing.
+
 Module state given to a `modify` parameter is exclusive for the whole call.
 With `let mut g`, `f(g)` and `f(g.xs)` are refused where `f`, or anything the
 call runs, reads or stores into `g` by its name. A host import may run any

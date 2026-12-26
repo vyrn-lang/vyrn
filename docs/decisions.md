@@ -193,6 +193,7 @@ pull request.
 - A std function that waits only by calls through a `fn` parameter with no `await` is refused at each call into it, marked or not, and its own calls are not (`effects::Judged::wait_rules`): no `await` the user can write helps, and the std line is not theirs. A user function keeps the refusal on its own call through the parameter. A std module is one some module imports by a `std/` path.
 - A `fn` type carries no capabilities: a function value reads every argument, a function with a `consume` or `modify` parameter is no function value, and a lambda takes each parameter by `read`.
 - A `modify` or `consume` argument is exclusive in its call: no other argument names it or a place overlapping it, compared by path, so `f(p.a, p.b)` is accepted. The kernel states it once (`Kernel::exclusive`); a rebuilding builtin's receiver is put back, not consumed.
+- A rebuilding call changes no owner only where the store it stands in puts the result back into the receiver's own place, indices included (`put_back` in `vyrn-lower/src/core.rs`). Every other result takes the receiver, under the rules of a `consume`. Comparing the roots alone gave one buffer two owners in `one.a = one.b.push(v)`.
 - A function returns an owned value. No borrowed return; projections cover in-place access.
 - A place owns its contents. A store releases what the place held, and releasing an aggregate releases its places.
 - Copying is explicit, spelled `x.copy()`. A hidden copy is an unbounded cost that nothing at the call site shows.
