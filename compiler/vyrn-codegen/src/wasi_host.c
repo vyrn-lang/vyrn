@@ -134,7 +134,6 @@ static uint32_t g_ndesc;
 static w2c_prog g_inst;
 /* The module's C libraries, `vyrn_c`: a call per function it imports. */
 /*@VYRN_FOREIGN_CALLS@*/
-static int g_argc;
 static char** g_argv;
 static uint64_t g_started;
 /* Whether this thread is a worker. Its instance prints nothing and ends no
@@ -753,7 +752,13 @@ static uint32_t fill(char** strings, uint32_t ptrs, uint32_t buf) {
     return E_SUCCESS;
 }
 
+#ifdef _WIN32
+/* This program's variables as UTF-8, which `wmain` fills. */
+static char** g_environ;
+#else
 extern char** environ;
+#define g_environ environ
+#endif
 
 uint32_t w2c_wasi__snapshot__preview1_args_sizes_get(struct w2c_wasi__snapshot__preview1* w,
                                                      uint32_t count, uint32_t size) {
@@ -768,12 +773,12 @@ uint32_t w2c_wasi__snapshot__preview1_args_get(struct w2c_wasi__snapshot__previe
 uint32_t w2c_wasi__snapshot__preview1_environ_sizes_get(struct w2c_wasi__snapshot__preview1* w,
                                                         uint32_t count, uint32_t size) {
     (void)w;
-    return sizes(environ, count, size);
+    return sizes(g_environ, count, size);
 }
 uint32_t w2c_wasi__snapshot__preview1_environ_get(struct w2c_wasi__snapshot__preview1* w,
                                                   uint32_t ptrs, uint32_t buf) {
     (void)w;
-    return fill(environ, ptrs, buf);
+    return fill(g_environ, ptrs, buf);
 }
 
 uint32_t w2c_wasi__snapshot__preview1_clock_time_get(struct w2c_wasi__snapshot__preview1* w,
@@ -1141,16 +1146,51 @@ uint32_t w2c_vyrn__gpu_hostLanes(struct w2c_vyrn__gpu* w, uint32_t code, uint32_
 }
 #endif
 
+#ifdef _WIN32
+/* `s` as UTF-8, which every string of the module is. */
+static char* utf8(const WCHAR* s) {
+    int n = WideCharToMultiByte(CP_UTF8, 0, s, -1, NULL, 0, NULL, NULL);
+    char* out = malloc((size_t)n);
+    if (!out) {
+        fputs("host: out of memory\n", stderr);
+        exit(1);
+    }
+    WideCharToMultiByte(CP_UTF8, 0, s, -1, out, n, NULL, NULL);
+    return out;
+}
+
+/* The strings of `from` as UTF-8, with a NULL after them. */
+static char** utf8_all(WCHAR** from) {
+    size_t n = 0;
+    while (from[n]) n++;
+    char** out = calloc(n + 1, sizeof *out);
+    if (!out) {
+        fputs("host: out of memory\n", stderr);
+        exit(1);
+    }
+    for (size_t i = 0; i < n; i++) out[i] = utf8(from[i]);
+    return out;
+}
+
+/* The C runtime's narrow `argv` and `environ` are in the machine's code page. */
+int wmain(int argc, WCHAR** argv, WCHAR** variables) {
+#else
 int main(int argc, char** argv) {
+#endif
     /* Bytes pass through unchanged: no CRLF, no ^Z, as under the wasm engine. */
 #ifdef _WIN32
     _setmode(0, _O_BINARY);
     _setmode(1, _O_BINARY);
     _setmode(2, _O_BINARY);
 #endif
-    g_argc = argc;
-    g_argv = argv;
+    (void)argc;
     g_started = mono_ns();
+#ifdef _WIN32
+    g_argv = utf8_all(argv);
+    g_environ = utf8_all(variables);
+#else
+    g_argv = argv;
+#endif
 #ifdef _WIN32
     /* The overflow trap runs on the overflowed stack. Windows writes the
        exception frame there, and the frame holds the thread's XSAVE context,

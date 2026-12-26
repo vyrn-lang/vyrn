@@ -234,13 +234,24 @@ static size_t opened(struct op* q) {
     return id;
 }
 
+/* Deletes the file a Unix listener made. */
+static void unlisten(const char* file) {
+#ifdef _WIN32
+    /* The path is UTF-8, and `remove` reads the machine's code page. */
+    WCHAR wide[sizeof ((struct sockaddr_un*)0)->sun_path];
+    if (MultiByteToWideChar(CP_UTF8, 0, file, -1, wide, sizeof wide / sizeof *wide)) DeleteFileW(wide);
+#else
+    remove(file);
+#endif
+}
+
 /* Nobody knows the number of a socket that a cancelled operation opened. */
 static void close_number(size_t id) {
     struct held* h = find(id, FREE);
     if (!h) return;
     sock_close(h->s);
     if (h->file) {
-        remove(h->file);
+        unlisten(h->file);
         free(h->file);
         h->file = NULL;
     }
@@ -553,7 +564,7 @@ static int op_close(struct op* q) {
     }
     sock_close(was.s);
     if (was.file) {
-        remove(was.file);
+        unlisten(was.file);
         free(was.file);
         h->file = NULL;
     }
