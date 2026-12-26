@@ -7,6 +7,7 @@ import { print } from "std/io"
 type Table = { rows: Array<String>, n: Int64 }
 
 let mut log: Array<Array<String>> = [["start"]]
+let mut tables: Array<Table> = [Table { rows: [], n: 0 }]
 
 fn key(n: modify Int64) -> String {
     n += 1
@@ -43,5 +44,11 @@ fn main() -> Int64 {
     let mut c = 0
     ys[c].push(key(c))
     print("\{c}: \{ys[0][1]}, \{ys[1].length} beside it")
+
+    // A field of an element of module state keeps its array over many pushes.
+    for k in 0..5 {
+        tables[0].rows.push("row \{k}")
+    }
+    print("\{tables[0].rows.length}: \{tables[0].rows[0]} to \{tables[0].rows[4]}")
     return 0
 }
