@@ -584,7 +584,7 @@ pub struct Program {
     /// The linked modules of [`crate::loader::INSTANCE_STATE`], as a
     /// declaration's `module` spells them. Each instance keeps their module
     /// state for itself, so a `--workers` handler may use it.
-    pub instance_state: Vec<Name>,
+    pub instance_state: std::sync::Arc<[Name]>,
     /// The number of units [`Program::number`] and
     /// [`Program::number_appended`] gave.
     pub units: u32,

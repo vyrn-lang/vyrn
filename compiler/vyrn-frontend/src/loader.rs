@@ -2327,7 +2327,7 @@ fn load_modules(
                     lemmas: Vec::new(),
                     theorem_imports: Default::default(),
                     logic: None,
-                    instance_state: Vec::new(),
+                    instance_state: std::sync::Arc::default(),
                     log_level: DEFAULT_LOG_LEVEL,
                     surface_shadows: std::collections::HashSet::new(),
                     log_sink: LogSink::Stderr,
