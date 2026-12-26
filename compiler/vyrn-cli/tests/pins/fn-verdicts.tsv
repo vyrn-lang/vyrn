@@ -1526,6 +1526,8 @@ examples/schemaimport.vyrn	where$p"Low"	yes	no, `value` is String, not an intege
 examples/schemaimport.vyrn	where$c"Low"	no, it calls `panic`	no, its effect set is trap
 examples/search.vyrn	search	yes	no, the value of line 19 is Option<Int64>, not an integer, Float32, Bool or a read array of one
 examples/search.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/secrets.vyrn	signed	no, it calls `Hmac.finish`, which is not trap-free	no, its effect set is alloc, module-state
+examples/secrets.vyrn	main	no, it keeps a where rule check	no, its effect set is alloc, write-output, clock, random, module-state, trap
 examples/server.vyrn	main	no, it calls `handle`, which is not trap-free	no, its effect set is alloc, write-output, module-state
 examples/server.vyrn	handle	no, it keeps a where rule check	no, its effect set is alloc, module-state
 examples/sha1.vyrn	check	no, it calls `panic`	no, its effect set is alloc, write-output, trap
@@ -2918,12 +2920,17 @@ std/codecs.vyrn	hexVal	yes	yes, emulated Int64
 std/codecs.vyrn	decoded	yes	no, its effect set is alloc
 std/codecs.vyrn	ascii	yes	no, its effect set is alloc
 std/codecs.vyrn	hexEncode	yes	no, its effect set is alloc
-std/codecs.vyrn	hexDecode	no, it keeps an index check	no, its effect set is alloc
+std/codecs.vyrn	hexEncodeBytes	yes	no, its effect set is alloc
+std/codecs.vyrn	hexDecode	no, it calls `hexDecodeBytes`, which is not trap-free	no, its effect set is alloc
+std/codecs.vyrn	hexDecodeBytes	no, it keeps an index check	no, its effect set is alloc
 std/codecs.vyrn	b64Alphabet	yes	no, its effect set is alloc
 std/codecs.vyrn	b64Val	yes	yes, emulated Int64
 std/codecs.vyrn	base64Encode	yes	no, its effect set is alloc
 std/codecs.vyrn	base64EncodeBytes	yes	no, its effect set is alloc
-std/codecs.vyrn	base64Decode	no, it keeps an index check	no, its effect set is alloc
+std/codecs.vyrn	base64Decode	no, it calls `base64DecodeBytes`, which is not trap-free	no, its effect set is alloc
+std/codecs.vyrn	base64DecodeBytes	no, it keeps an index check	no, its effect set is alloc
+std/codecs.vyrn	base64UrlEncode	yes	no, its effect set is alloc
+std/codecs.vyrn	base64UrlDecode	no, it calls `base64DecodeBytes`, which is not trap-free	no, its effect set is alloc
 std/codecs.vyrn	urlUnreserved	yes	yes, packed UInt8
 std/codecs.vyrn	urlEncode	yes	no, its effect set is alloc
 std/codecs.vyrn	urlDecode	yes	no, its effect set is alloc
@@ -3014,6 +3021,31 @@ std/cookies.vyrn	where$pCookieScope	yes	no, its effect set is alloc
 std/cookies.vyrn	where$cCookieScope	no, it calls `panic`	no, its effect set is alloc, trap
 std/cookies.vyrn	where$pCookieValue	yes	no, its effect set is alloc
 std/cookies.vyrn	where$cCookieValue	no, it calls `panic`	no, its effect set is alloc, trap
+std/crypto.vyrn	padded	yes	no, its effect set is alloc
+std/crypto.vyrn	timingSafeEqual	yes	yes, emulated Int64
+std/crypto.vyrn	loaded	yes	no, `w` is Array<UInt32, 16>, not an integer, Float32, Bool or a read array of one
+std/crypto.vyrn	mix	no, it keeps an index check	no, its effect set is module-state
+std/crypto.vyrn	sha256	no, it calls `hashed`, which is not trap-free	no, its effect set is alloc, module-state
+std/crypto.vyrn	repeated	yes	no, its effect set is alloc
+std/crypto.vyrn	macHex	no, it calls `Hmac.finish`, which is not trap-free	no, its effect set is alloc, module-state
+std/crypto.vyrn	Sha256.start	yes	no, its effect set is alloc
+std/crypto.vyrn	Sha256*Array.update	no, it calls `mix`, which is not trap-free	no, its effect set is alloc, module-state
+std/crypto.vyrn	Sha256.finish	no, it keeps an index check	no, its effect set is alloc, module-state
+std/crypto.vyrn	Sha1.start	yes	no, its effect set is alloc
+std/crypto.vyrn	Sha1*Array.update	yes	no, its effect set is alloc
+std/crypto.vyrn	Sha1.finish	yes	no, its effect set is alloc
+std/crypto.vyrn	Hmac.finish	no, it calls `Sha256.finish`, which is not trap-free	no, its effect set is alloc, module-state
+std/crypto.vyrn	Hmac.update	no, it calls `Sha256*Array.update`, which is not trap-free	no, its effect set is alloc, module-state
+std/crypto.vyrn	hashed	no, it calls `Sha256.finish`, which is not trap-free	no, its effect set is alloc, module-state
+std/crypto.vyrn	hmac	no, it calls `hashed`, which is not trap-free	no, its effect set is alloc, module-state
+std/csrf.vyrn	csrfToken	no, it calls `now`, which is not trap-free	no, its effect set is alloc, clock, random, module-state
+std/csrf.vyrn	csrfValid	no, it calls `now`, which is not trap-free	no, its effect set is alloc, clock, module-state
+std/csrf.vyrn	tokenUntil	no, it calls `signature`, which is not trap-free	no, its effect set is alloc, module-state
+std/csrf.vyrn	validAt	no, it calls `base64UrlDecode`, which is not trap-free	no, its effect set is alloc, module-state
+std/csrf.vyrn	signature	no, it calls `Hmac.finish`, which is not trap-free	no, its effect set is alloc, module-state
+std/csrf.vyrn	keyOf	no, it keeps a where rule check	no, its effect set is alloc
+std/csrf.vyrn	where$pCsrfKey	yes	yes, emulated Int64
+std/csrf.vyrn	where$cCsrfKey	no, it calls `panic`	no, its effect set is trap
 std/diag.vyrn	report	no, it calls `oneLine`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 std/diag.vyrn	reportHere	no, it calls `oneLine`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 std/diag.vyrn	word	yes	no, `severity` is Severity, not an integer, Float32, Bool or a read array of one
@@ -3163,6 +3195,8 @@ std/graphql.vyrn	gqlEmptyRootSchema	yes	no, its effect set is alloc
 std/graphql.vyrn	gqlNullResolve	yes	no, its effect set is alloc
 std/hash.vyrn	fnv1a	yes	yes, emulated UInt64
 std/hash.vyrn	fnv1aStr	yes	no, its effect set is alloc
+std/hash.vyrn	shaPadding	yes	no, its effect set is alloc
+std/hash.vyrn	bigEndian	yes	no, its effect set is alloc
 std/hash.vyrn	sha1	yes	no, its effect set is alloc
 std/hash.vyrn	sha1Hex	yes	no, its effect set is alloc
 std/hash.vyrn	sha1Rotl1	yes	yes, native
@@ -3781,6 +3815,29 @@ std/par.vyrn	send	no, it calls `heapEnd`, which is not trap-free	no, its effect 
 std/par.vyrn	workers	yes	yes, emulated Int64
 std/par.vyrn	share	no, it keeps a division check	no, it is not trap-free
 std/par.vyrn	min	yes	yes, emulated Int64
+std/password.vyrn	hashCost	yes	no, the value of line 32 is HashCost, not an integer, Float32, Bool or a read array of one
+std/password.vyrn	hashPassword	no, it calls `hashPasswordAt`, which is not trap-free	no, its effect set is alloc, random, module-state, trap
+std/password.vyrn	hashPasswordAt	no, it calls `argon2id`, which is not trap-free	no, its effect set is alloc, random, module-state, trap
+std/password.vyrn	verifyPassword	no, it keeps a where clause check	no, its effect set is alloc, module-state, trap
+std/password.vyrn	needsRehash	no, it calls `parsed`, which is not trap-free	no, its effect set is alloc, trap
+std/password.vyrn	unpadded	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
+std/password.vyrn	fromUnpadded	no, it calls `base64DecodeBytes`, which is not trap-free	no, its effect set is alloc
+std/password.vyrn	written	no, it calls `unpadded`, which is not trap-free	no, its effect set is alloc, trap
+std/password.vyrn	setting	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
+std/password.vyrn	parsed	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
+std/password.vyrn	wordFrom	no, it keeps an index check	no, it is not trap-free
+std/password.vyrn	blake2b	no, it keeps a where clause check	no, its effect set is alloc, module-state
+std/password.vyrn	push32	yes	no, its effect set is alloc
+std/password.vyrn	pushSized	yes	no, its effect set is alloc
+std/password.vyrn	longHash	no, it keeps an index check	no, its effect set is alloc, module-state
+std/password.vyrn	permute	no, it keeps an index check	no, it is not trap-free
+std/password.vyrn	compress	no, it keeps an index check	no, it is not trap-free
+std/password.vyrn	argon2id	no, it keeps a division check	no, its effect set is alloc, module-state
+std/password.vyrn	filled	yes	no, its effect set is alloc
+std/password.vyrn	where$pHashMemory	yes	yes, emulated Int64
+std/password.vyrn	where$cHashMemory	no, it calls `panic`	no, its effect set is trap
+std/password.vyrn	where$pHashPasses	yes	yes, emulated Int64
+std/password.vyrn	where$cHashPasses	no, it calls `panic`	no, its effect set is trap
 std/random.vyrn	randomSeed	yes	no, its effect set is random
 std/random.vyrn	seededRng	yes	no, the value of line 29 is Rng, not an integer, Float32, Bool or a read array of one
 std/random.vyrn	nextInt	yes	no, `rng` is Rng, not an integer, Float32, Bool or a read array of one
@@ -4034,7 +4091,9 @@ std/runtime.vyrn	envV	no, it calls `load64`	no, its effect set is alloc, trap
 std/runtime.vyrn	injected	no, it calls `load8`	no, its effect set is alloc, trap
 std/runtime.vyrn	nowMillis	no, it calls `clockTimeGet`	no, its effect set is alloc, trap
 std/runtime.vyrn	monoNanos	no, it calls `load64`	no, its effect set is alloc, trap
-std/runtime.vyrn	randomSeedV	no, it calls `store64`	no, its effect set is alloc, trap
+std/runtime.vyrn	entropy	no, it calls `randomGet`	no, its effect set is trap
+std/runtime.vyrn	randomBytesV	no, it calls `panic`	no, its effect set is alloc, trap
+std/runtime.vyrn	randomSeedV	no, it calls `load64`	no, its effect set is alloc, trap
 std/runtime.vyrn	argsAt	no, it calls `store32`	no, its effect set is alloc, trap
 std/runtime.vyrn	argsV	no, it calls `argsAt`, which is not trap-free	no, its effect set is alloc, trap
 std/runtime.vyrn	readLineV	no, it calls `load32`	no, its effect set is alloc, trap
@@ -4561,6 +4620,14 @@ std/uikit.vyrn	where$pStepState	yes	no, `value` is String, not an integer, Float
 std/uikit.vyrn	where$cStepState	no, it calls `panic`	no, its effect set is trap
 std/uikit.vyrn	where$pTimeText	yes	no, `value` is String, not an integer, Float32, Bool or a read array of one
 std/uikit.vyrn	where$cTimeText	no, it calls `panic`	no, its effect set is trap
+std/uuid.vyrn	isUuid	yes	no, its effect set is alloc
+std/uuid.vyrn	Uuid.random	no, it calls `stamped`, which is not trap-free	no, its effect set is alloc, random, trap
+std/uuid.vyrn	Uuid.ordered	no, it calls `timed`, which is not trap-free	no, its effect set is alloc, clock, random, trap
+std/uuid.vyrn	Uuid.parse	yes	no, its effect set is alloc
+std/uuid.vyrn	timed	no, it keeps an index check	no, it is not trap-free
+std/uuid.vyrn	stamped	no, it keeps an index check	no, its effect set is alloc, trap
+std/uuid.vyrn	where$pUuid	yes	no, its effect set is alloc
+std/uuid.vyrn	where$cUuid	no, it calls `panic`	no, its effect set is alloc, trap
 std/viewstate.vyrn	stateOf	yes	no, its effect set is alloc, module-state
 std/viewstate.vyrn	shownState	yes	no, its effect set is alloc, module-state
 std/viewstate.vyrn	keepState	yes	no, its effect set is alloc, module-state
