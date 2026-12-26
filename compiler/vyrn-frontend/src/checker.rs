@@ -8892,9 +8892,9 @@ impl<'a> Checker<'a> {
                 }
             }
             // Each order the callee writes over its `Order` parameters
-            // compares one type in this instance; one that still names the
-            // caller's parameters is the caller's to answer for, so it must
-            // write it too.
+            // compares one type in this instance; one that joins a caller's
+            // parameter to another key is the caller's to answer for, so it
+            // must write it too.
             for o in self.cx.param_orders.get(d.key).into_iter().flatten() {
                 let order = Type::Order(Box::new(o.clone()));
                 let fresh = crate::types::substitute(&order, &pairs[..]);
@@ -8910,7 +8910,7 @@ impl<'a> Checker<'a> {
                         let call = DeclName(shown);
                         return Err(cerr!(line, OrderInstance, call, order));
                     }
-                    Type::Order(i) if i.is_generic() => {
+                    Type::Order(i) if i.joins() => {
                         let caller = self.frame.borrow().name.to_string();
                         let own = self.cx.param_orders.get(&caller);
                         if !own.is_some_and(|os| os.contains(&i)) {
