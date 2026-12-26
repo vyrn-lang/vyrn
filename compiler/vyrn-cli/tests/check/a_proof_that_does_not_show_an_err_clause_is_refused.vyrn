@@ -1,0 +1,12 @@
+fn first(xs: Array<Int64>) -> Result<Int64, Int64> where value == Err(e) ==> xs[e] == 99 {
+    if xs.length > 0 {
+        return Err(0)
+    }
+    return Ok(1)
+} proof {
+    case result => omega
+}
+
+fn main() -> Int64 {
+    return 0
+}
