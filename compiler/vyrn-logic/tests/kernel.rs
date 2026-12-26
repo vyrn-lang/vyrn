@@ -97,6 +97,36 @@ impl T {
         self.env.add(Decl::Inductive(d)).unwrap();
     }
 
+    /// Defines `d` as `value` of type `ty`, over the universes `params`.
+    fn def(&mut self, params: Vec<Name>, ty: ExprId, value: ExprId) -> Result<(), KernelError> {
+        let name = self.n("d");
+        let hint = Hint::Abbrev;
+        self.env.add(Decl::Def {
+            name,
+            params,
+            ty,
+            value,
+            hint,
+        })
+    }
+
+    /// Declares the type `name` in `Sort u` of one constructor `mk`, whose
+    /// type `ctor` makes from the type's.
+    fn one_ctor(&mut self, name: &str, u: u32, ctor: impl FnOnce(&mut T, ExprId) -> ExprId) {
+        let (ty, own) = (self.sort(u), self.c(name, &[]));
+        let mk = ctor(self, own);
+        let d = Inductive {
+            params: vec![],
+            num_params: 0,
+            types: vec![IndType {
+                name: self.n(name),
+                ty,
+                ctors: vec![(self.n(&format!("{name}.mk")), mk)],
+            }],
+        };
+        self.env.add(Decl::Inductive(d)).unwrap();
+    }
+
     /// `add m n` by recursion on `n`, through `Nat.rec`.
     fn add(&mut self, name: &str) -> Result<(), KernelError> {
         let nat = self.c("std.logic.Nat", &[]);
@@ -301,6 +331,121 @@ fn an_undeclared_universe_parameter_is_refused() {
         hint: Hint::Abbrev,
     });
     assert_eq!(r, Err(KernelError::UnknownLevel("u".into())));
+}
+
+#[test]
+fn an_unknown_constant_is_refused() {
+    let mut t = T::new();
+    let (prop, gone) = (t.sort(0), t.c("gone", &[]));
+    assert_eq!(
+        t.def(vec![], prop, gone),
+        Err(KernelError::Unknown("gone".into()))
+    );
+}
+
+#[test]
+fn a_name_is_declared_once() {
+    let mut t = T::new();
+    let (prop, ty) = (t.sort(0), t.sort(1));
+    assert_eq!(t.def(vec![], ty, prop), Ok(()));
+    let again = t.def(vec![], ty, prop);
+    assert_eq!(again, Err(KernelError::AlreadyDeclared("d".into())));
+}
+
+#[test]
+fn a_universe_parameter_is_declared_once() {
+    let mut t = T::new();
+    let ((u, _), prop, ty) = (t.u(), t.sort(0), t.sort(1));
+    assert_eq!(
+        t.def(vec![u, u], ty, prop),
+        Err(KernelError::DuplicateLevel("u".into()))
+    );
+}
+
+#[test]
+fn a_constant_takes_as_many_universes_as_it_declares() {
+    let mut t = T::new();
+    t.nat_eq();
+    let zero = t.env.store.zero();
+    let (nat, eq) = (t.c("std.logic.Nat", &[zero]), t.c("Eq", &[]));
+    let (prop, ty) = (t.sort(0), t.sort(1));
+    let few = |n: &str| Err(KernelError::LevelCount(n.into()));
+    assert_eq!(t.def(vec![], ty, nat), few("std.logic.Nat"));
+    assert_eq!(t.def(vec![], prop, eq), few("Eq"));
+}
+
+#[test]
+fn a_declared_term_has_no_loose_or_free_variable() {
+    let mut t = T::new();
+    let (prop, loose) = (t.sort(0), t.b(0));
+    let free = t.env.session().local(prop);
+    for e in [loose, free] {
+        let open = Err(KernelError::NotClosed("d".into()));
+        assert_eq!(t.def(vec![], prop, e), open);
+        assert_eq!(t.def(vec![], e, prop), open);
+    }
+}
+
+#[test]
+fn the_type_of_a_declaration_and_of_a_binder_is_a_type() {
+    let mut t = T::new();
+    t.nat_eq();
+    let (nat, zero) = (t.c("std.logic.Nat", &[]), t.c("std.logic.Nat.Zero", &[]));
+    let not = |t: &T| Err(KernelError::NotAType(t.env.store.show(zero)));
+    let refused = not(&t);
+    assert_eq!(t.def(vec![], zero, zero), refused);
+    let (pi, lam) = (t.pi(zero, nat), t.lam(zero, nat));
+    let ty = t.sort(1);
+    assert_eq!(t.def(vec![], ty, pi), refused);
+    assert_eq!(t.def(vec![], ty, lam), refused);
+}
+
+#[test]
+fn only_a_function_is_applied() {
+    let mut t = T::new();
+    t.nat_eq();
+    let (nat, zero) = (t.c("std.logic.Nat", &[]), t.c("std.logic.Nat.Zero", &[]));
+    let applied = t.app(zero, &[zero]);
+    let r = t.def(vec![], nat, applied);
+    assert!(matches!(r, Err(KernelError::NotAFunction(_))), "{r:?}");
+}
+
+/// A projection reads a field a structure has, by the structure's own name,
+/// and of a proof only what is itself a proof: a witness read back out of a
+/// proposition would tell equal proofs apart.
+#[test]
+fn a_projection_reads_a_field_of_its_structure() {
+    let mut t = T::new();
+    t.nat_eq();
+    let (nat, zero) = (t.c("std.logic.Nat", &[]), t.c("std.logic.Nat.Zero", &[]));
+    t.one_ctor("Box", 1, |t, own| t.pi(nat, own));
+    t.one_ctor("Other", 1, |t, own| t.pi(nat, own));
+    // `Some.mk : (n : Nat) -> n = n -> Some`, a proposition.
+    t.one_ctor("Some", 0, |t, own| {
+        let one = t.env.store.succ(t.env.store.zero());
+        let eq = t.c("Eq", &[one]);
+        let same = t.app(eq, &[nat, t.b(0), t.b(0)]);
+        let held = t.pi(same, own);
+        t.pi(nat, held)
+    });
+    let mk = t.c("Box.mk", &[]);
+    let boxed = t.app(mk, &[zero]);
+    let mut read = |of: &str, i: u32, x: ExprId| {
+        let of = t.n(of);
+        let e = t.env.store.mk(Expr::Proj(of, i, x));
+        let r = t.env.session().infer(e);
+        r.map(|ty| ty == nat)
+    };
+    assert_eq!(read("Box", 0, boxed), Ok(true));
+    let bad = |r| assert!(matches!(r, Err(KernelError::BadProj(_))), "{r:?}");
+    bad(read("Box", 1, boxed));
+    bad(read("Other", 0, boxed));
+    bad(read("std.logic.Nat", 0, zero));
+    let some = t.c("Some", &[]);
+    let name = t.n("Some");
+    let field = t.env.store.mk(Expr::Proj(name, 0, t.bvars[0]));
+    let (ty, value) = (t.pi(some, nat), t.lam(some, field));
+    bad(t.def(vec![], ty, value).map(|()| true));
 }
 
 #[test]

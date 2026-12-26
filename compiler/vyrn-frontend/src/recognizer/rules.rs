@@ -3244,16 +3244,40 @@ impl Recognizer<'_> {
         let me = self;
         let hit = ({
             let p0 = me.save();
-            (((matches!(me.peek(), Tok::Ident(_)) || matches!(me.peek(), Tok::Vself)) && matches!(me.ahead(1), Tok::Eq))
+            (me.look(|me| Ok(({
+                let p0 = me.save();
+                ((
+                    me.eat_if(matches!(me.peek(), Tok::Ident(_)))
+                    || me.eat(&Tok::Vself)
+                )
+                    && (me._store()? || (me.committed(p0) && me.expected("ShrEq")?)))
+                || { me.back(p0); false }
+            })))
                 && ((
                 me._ident()?
                 || me.eat(&Tok::Vself)
             ) || (me.committed(p0) && me.expected("Vself")?))
-                && (me.eat(&Tok::Eq) || (me.committed(p0) && me.expected("Eq")?))
+                && (me._store()? || (me.committed(p0) && me.expected("ShrEq")?))
                 && (me._expr()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?))
                 && ({ let _ = me.eat(&Tok::Semi); true }))
             || { me.back(p0); false }
         });
+        Ok(hit)
+    }
+
+    fn _store(&mut self) -> R {
+        let me = self;
+        let hit = me.eat(&Tok::Eq)
+            || me.eat(&Tok::PlusEq)
+            || me.eat(&Tok::MinusEq)
+            || me.eat(&Tok::StarEq)
+            || me.eat(&Tok::SlashEq)
+            || me.eat(&Tok::PercentEq)
+            || me.eat(&Tok::AmpEq)
+            || me.eat(&Tok::PipeEq)
+            || me.eat(&Tok::CaretEq)
+            || me.eat(&Tok::ShlEq)
+            || me.eat(&Tok::ShrEq);
         Ok(hit)
     }
 
@@ -3266,7 +3290,7 @@ impl Recognizer<'_> {
                 ({
                     let p0 = me.save();
                     (me.flags.place
-                        && (me.eat(&Tok::Eq) || (me.committed(p0) && me.expected("Eq")?))
+                        && (me._store()? || (me.committed(p0) && me.expected("ShrEq")?))
                         && (me._expr()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?))
                         && ({ let _ = me.eat(&Tok::Semi); true }))
                     || { me.back(p0); false }

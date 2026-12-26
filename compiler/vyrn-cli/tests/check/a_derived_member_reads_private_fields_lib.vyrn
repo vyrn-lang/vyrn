@@ -1,0 +1,12 @@
+// The module of a_derived_member_reads_private_fields.vyrn.
+type Seat = { row: Int64, letter: String }
+
+impl Eq for Seat {}
+
+impl Hashable for Seat {}
+
+export fn same() -> Bool {
+    let mut taken: Map<Seat, Bool> = [:]
+    taken[Seat(1, "a")] = true
+    return taken.has(Seat(1, "a")) && Seat(1, "a") == Seat(1, "a")
+}

@@ -1,0 +1,6 @@
+<template>
+<Splitter id="mail-list" label="List of messages" share="1/3" :min="20" :max="70">
+    <p slot="start">Two new messages</p>
+    <p>The build of today has passed.</p>
+</Splitter>
+</template>

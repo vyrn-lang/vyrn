@@ -1,0 +1,5 @@
+an_array_literal_grows_only_to_its_own_elements.vyrn:13:13: `raw` argument 1 expects Array<UInt8>, found Array<Int64, 2>
+an_array_literal_grows_only_to_its_own_elements.vyrn:15:13: `sum` argument 1 expects Array<Int64>, found Array<Int64, 2>
+an_array_literal_grows_only_to_its_own_elements.vyrn:16:21: cannot infer the element type of `[]`; annotate it, e.g. `let a: Array<Int64> = [];`
+an_array_literal_grows_only_to_its_own_elements.vyrn:19:11: `push` value is String but the array holds Int64
+an_array_literal_grows_only_to_its_own_elements.vyrn:24:16: cannot infer the element type of `[]`; annotate it, e.g. `let a: Array<Int64> = [];`

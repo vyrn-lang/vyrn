@@ -29,7 +29,7 @@ Literals:
 | Form | Type | Notes |
 |---|---|---|
 | `42`, `0x2a`, `0b10_1010` | `Int64` | Adapts to a sized integer sibling: `x + 5` with `x: Int32`. |
-| `2.5` | `Float64` | Adapts to a `Float32` sibling. Decimal only, with no exponent form. |
+| `2.5` | `Float64` | Adapts to a `Float32` sibling. Decimal only; `1.5e-9` and `1e9` are floats too. |
 | `'a'`, `'\n'`, `'\x7f'` | `UInt8` | A byte. Escapes: `\n \t \r \' \\ \0 \xNN`. |
 | `true`, `false` | `Bool` | |
 | `"text \{expr}"` | `String` | Escapes: `\n \t \r \\ \" \u{HEX}`. A raw newline is text. |
@@ -159,9 +159,11 @@ Every number type states its width. There is no unsized `Int`.
 - `x.clz()`, `x.ctz()` and `x.popcount()` count leading zeros, trailing zeros and set bits of an `Int32`, `UInt32`, `Int64` or `UInt64`, at the operand's type. Each is one wasm instruction. On zero, `clz` and `ctz` answer the width.
 - `x.sqrt()` is the correctly rounded square root of a `Float64` or `Float32`, one wasm instruction. [std/math](std.md#numbers) holds the other float functions.
 - `std/num`'s `float32Bits(x)` and `float64Bits(x)` give a float's IEEE-754 bits as the `UInt32` or `UInt64` of its width, and `float32FromBits(b)` and `float64FromBits(b)` read them back. Each is one wasm instruction and keeps every bit: a NaN's sign and payload, `-0.0` and the subnormals. `Float64(x)` of a `Float32` NaN gives a NaN whose payload is the engine's.
-- `print` and interpolation render a float with six decimals: `0.1 + 0.2` prints `0.300000`.
+- `print` and interpolation write the shortest text that reads back as the same float of its width: `0.1 + 0.2` prints `0.30000000000000004`, `1.0` prints `1.0`. From 10^16 up and below 10^-4 the text has an exponent, `1.0e-9`. `std/num`'s `toFixed(x, 2)` writes a chosen number of decimals.
 
 Operator precedence, loosest first: `||`, `&&`, `== != =~`, `< <= > >=`, `??`, `|`, `^`, `&`, `<< >>`, `+ -`, `* / %`, then unary `- ! ~`. Bitwise binds tighter than comparison, so `flags & mask == mask` is `(flags & mask) == mask`. `??` is right-associative.
+
+`total += x` is `total = total + x`, and so are `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=` and `>>=`. The left side is any place an assignment takes: a name, a field or an element, and the calls in its indexes run once, before the right side, so `xs[next()] += 1` calls `next` once. The right side is one operand: `n *= a + b` is `n = n * (a + b)`. A type with `impl Add` has `+=`, and [`AddAssign`](#generics-and-protocols) runs it in place on a name. It is a statement with no value, so `let y = x += 1` is refused (`examples/compound.vyrn`).
 
 ### Strings
 
@@ -196,9 +198,10 @@ A name before a string literal is a tagged template. `tag"a \{x} b"` calls `tag(
 | Type | Storage |
 |---|---|
 | `Array<T>` | Growable, on the heap. |
-| `Array<T, N>` | Fixed length `N`, inline. The type of an array literal; `[]` is an `Array<T, 0>`. |
+| `Array<T, N>` | Fixed length `N`, inline. `[]` is an `Array<T, 0>` where one is expected. |
 | `SmallArray<T, N>` | The `Array<T>` interface, with the first `N` elements inline. Spills to the heap past `N` and stays spilled; with `N` of 0 the first `push` spills. A local whose inline elements pass the frame limit, `trap::FRAME_LIMIT`, is refused (`InlineTooLarge`). |
 
+- An array literal is the array its place expects. `let xs = [1, 2]` states no type, so the uses of `xs` in the body decide: it is an `Array<Int64>` where one needs a growable array, as `xs.push(3)`, `sum(xs)` for a parameter `Array<Int64>`, `return xs` and `xs = [1, 2, 3]` and `xs.map(f)` do, and an inline `Array<Int64, 2>`, with no allocation, where none does. `let mut out = []` takes its element from the first such use, `out.push(1)`, and is refused where none fixes one. The elements keep their own type: a use that needs an `Array<UInt8>` is refused, so annotate the `let`. Rows of several lengths, `[[1, 2], [3]]`, are growable (`examples/growable.vyrn`).
 - `xs[i]` reads and `xs[i] = v` writes in place on a `mut` binding. The index is checked, and an out-of-range index traps.
 - `xs.length` is the element count.
 - `xs.push(v)` appends. `xs.pop()` answers `Option<T>`. `xs.swapRemove(i)` removes element `i` and moves the last one into its place. `xs.replace(i, v)` stores `v` at element `i` and answers the element it displaced, which the caller owns; an out-of-range `i` traps as `xs[i]` does.
@@ -206,7 +209,7 @@ A name before a string literal is a tagged template. `tag"a \{x} b"` calls `tag(
 - `for x in xs { .. }` visits each element. `for x in consume xs` takes each element as an owned value and leaves `xs` dead after the loop.
 - `push` on a fixed `Array<T, N>` is refused, because its length is part of its type. `std/inline`'s `concat(a, b)` consumes two and answers an `Array<T, N + M>`, and `append(a, x)` an `Array<T, N + 1>`.
 
-A nested store writes through a field or an element: `r.a.b = v`, `xs[i] = v`, `xs[i].f = v` and `t.xs[k] = v` are legal, to any depth: `xs[i].f.g = v` too. A user container's `atSet` answers its step wherever the step sits: `h.bag[0] = v`, `bs[0][0].f = v`.
+A nested store writes through a field or an element: `r.a.b = v`, `xs[i] = v`, `xs[i].f = v` and `t.xs[k] = v` are legal, to any depth: `xs[i].f.g = v` too. An index runs once, also where the statement reads the place it stores to: `xs[next()].push(v)` and `xs[next()] += 1` call `next` once. A user container's `atSet` answers its step wherever the step sits: `h.bag[0] = v`, `bs[0][0].f = v`.
 
 ### Map
 
@@ -636,7 +639,7 @@ A lambda is `x -> expr`, `(a, b) -> expr`, `() -> expr`, or `x -> { statements }
 - A lambda that reads an outer local captures a copy of it, taken where the lambda is evaluated. A later assignment to the local does not change the capture.
 - Where the body reads nothing of a record but fields that own no heap (`book.id`, `book.name.byteLength`), it captures those fields and not the record. So a closure that outlives the call may read `book.id` of a parameter or a loop variable, which only lend the record ([capture_field.vyrn](../examples/capture_field.vyrn)). A `String` field owns heap: copy it into a binding first.
 - Module state is not captured: a lambda reads it live.
-- A `fn`-typed parameter is resolved per call site at compile time. A stored function value becomes one enum per signature with one variant per lambda, so every call is a direct call and no function pointer exists at run time.
+- A `fn`-typed parameter is resolved per call site at compile time, and so is one that a lambda captures where the lambda is passed on: `each(n, i -> f(f(i)))` in a function that takes `f` calls `f` directly and makes no function value. A function that passes itself a lambda over its own parameter makes a value of it after the first turn. A stored function value becomes one tagged value per signature, with one case per lambda, so every call is a direct call and no function pointer exists at run time.
 
 ```vyrn
 let evens = nums.filter(x -> x % 2 == 0)
@@ -710,7 +713,7 @@ With no `else` the `let` traps: `let Tagged(tag, n) = entry` stops with ``let `T
 - A trap (an index out of range, a division by zero, a failed validation) ends the program with `error: <reason>` on standard error and exit code 1. Every engine prints the same bytes.
 - Recursion has no fixed limit. A recursion that outgrows the stack traps `call stack exhausted`; the depth at which that happens depends on the engine and on the frames.
 - `Validation<T> = Valid<T> | Invalid` reports every problem at once: `Valid` holds the `value` and `Invalid` its `issues`. An `Issue` is `{ key, path, message }`, where `key` is a translation key. `fromJson` and `std/cli` answer in this form.
-- Every module names the prelude's types, such as `Valid`, `Issue` and `Value`, without an import. A module that declares or imports a type of one of those names means that type by it, and every other module still means the prelude's. A `match` arm `Valid(x)` still reads a `Validation`, unless some union has the module's own `Valid` as a case: then the arm means that case, and a `Validation` is matched in another module.
+- Every module names the prelude's types, such as `Valid`, `Issue` and `Value`, without an import. A module that declares or imports a type of one of those names means that type by it, and every other module still means the prelude's. The generation types `Code`, `Name`, `Token`, `VyrnNode` and `AnnotationInfo` follow the same rule. A type may also share a prelude protocol's name: a bound `<T: Num>` still means the protocol, unless the type is a constant's kind, as `type Num = UInt32 where value >= 1` is. A name the type grammar spells, such as `Float64` or `Task`, is no name to declare. A `match` arm `Valid(x)` still reads a `Validation`, unless some union has the module's own `Valid` as a case: then the arm means that case, and a `Validation` is matched in another module.
 
 ```vyrn
 fn quadrupled(text: String) -> Result<Int64, String> {
@@ -873,7 +876,7 @@ import type { User, Port } from "./user.schema.json"
 - `import { a as b }` binds `a` under the local name `b`. `import * as ns` reaches the exports as `ns.name`.
 - Importing a name the module does not export is refused. An import cycle is refused.
 - `export to "./editor", "std/ui" fn f()` names the only modules that may import `f`. Each path resolves as an import written in the exporting module would; one that does not resolve is refused. Any other import of `f`, a namespace use of it, or a generator call of it is refused with a sentence naming the permitted importers. An import a generator writes is judged as whoever wrote its `import` keyword: the module that holds the quote for quote text, and the input file for text `codeAt` copied. The declaration is still an export everywhere else: in `moduleInterface`, a contract and the module's own uses. `vyrn doc` leaves it off the module's page, and editor completion offers it only where it may be imported. `to` is a word only after `export`, before a path; an `extern fn` takes none.
-- Every module links into one program. Two modules may export one name; a module that imports both flat, even under an alias, is refused. Import one of them as a namespace instead. A private name stays private to its module.
+- Every module links into one program. Two modules may export one name; a module that imports both under the same name is refused. Rename one with `as`, or import it as a namespace. A private name stays private to its module.
 - An `impl` applies program-wide, wherever it is written.
 - `print` comes from `std/io`, and `panic`, `assert` and `assertEq` from `std/assert`. A module that calls one without the import is refused with the import line to add.
 - `main` and `logging` are root-module only. Module state exists in every module and is private to it; `export let` is refused, so export accessor functions.

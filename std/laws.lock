@@ -58,13 +58,28 @@ code	arm
 code	ifChain
 code	ifChainOr
 codecs	hexEncode
+codecs	hexEncodeBytes
 codecs	hexDecode
+codecs	hexDecodeBytes
 codecs	base64Encode
 codecs	base64EncodeBytes
 codecs	base64Decode
+codecs	base64DecodeBytes
+codecs	base64UrlEncode
+codecs	base64UrlDecode
 codecs	urlEncode
 codecs	urlDecode
 columns	columns
+components	oneGroup
+components	looseChoices
+components	headedGroups
+components	chosenLabels
+components	choiceInput
+components	percentOf
+components	barOrientation
+components	tagText
+components	tagsOf
+components	dayList
 components	optionRows
 components	given
 components	currentPage
@@ -85,6 +100,12 @@ deflate	crc32
 deflate	gzip
 deflate	gunzip
 deflate	compressed
+crypto	randomBytes
+crypto	hmac
+crypto	timingSafeEqual
+crypto	sha256
+csrf	csrfToken
+csrf	csrfValid
 diag	report
 diag	reportHere
 dom	every
@@ -158,6 +179,8 @@ graphql	gqlAnswer
 graphql	graphqlServer
 hash	fnv1a
 hash	fnv1aStr
+hash	shaPadding
+hash	bigEndian
 hash	sha1
 hash	sha1Hex
 hints	noPolicy
@@ -312,6 +335,9 @@ jsonread	admitJsonKey
 jsonread	refuseJsonDuplicate
 jsonread	skipJsonValue
 jsonread	parseJson
+kernels	reduceSize
+kernels	reduceRuns
+kernels	reduceEnd
 live	sse
 live	ws
 log	Logger.trace
@@ -426,6 +452,8 @@ num	parseInt64Range	start: value >= 0	end: value >= start	end: value <= s.byteLe
 num	parseUInt64
 num	parseUInt64Range	start: value >= 0	end: value >= start	end: value <= s.byteLength
 num	f64Str
+num	f32Str
+num	toFixed	places: value >= 0
 num	float64Bits
 num	float64FromBits
 num	float32Bits
@@ -467,6 +495,11 @@ process	hostProcess
 process	runCommand
 process	exit
 process	stopSignal
+password	hashCost
+password	hashPassword
+password	hashPasswordAt
+password	verifyPassword
+password	needsRehash
 random	hostRandomSeed
 random	randomSeed
 random	seededRng
@@ -533,6 +566,7 @@ runtime	exited
 runtime	envV
 runtime	nowMillis
 runtime	monoNanos
+runtime	randomBytesV
 runtime	randomSeedV
 runtime	argsV
 runtime	readLineV
@@ -741,6 +775,9 @@ ui	pages
 ui	pagesWith
 ui	pagesClient
 ui	pagesClientWith
+uikit	pinPattern
+uikit	pinKeys
+uikit	ratingChoices
 uikit	hintId
 uikit	errorId
 uikit	listId

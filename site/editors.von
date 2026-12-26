@@ -25,7 +25,7 @@ EditorsPage {
         },
         Feature {
             name: "Hover",
-            what: "The type of a binding, the signature of a function, the arms of an enum, and the doc comment above any of them. For a CSS class, the rule out of your own stylesheet.",
+            what: "The type of a binding, the signature of a function, the cases of a union, and the doc comment above any of them. For a CSS class, the rule out of your own stylesheet.",
             path: "compiler/vyrn-lsp/src/main.rs",
             symbol: "handle_hover",
         },
@@ -97,7 +97,7 @@ EditorsPage {
         },
         Feature {
             name: "Snippets",
-            what: "Eleven, for the shapes with a body to fill in: `fn`, `main`, record and enum `type`, `protocol`, `impl`, `match`, `import`, the `logging` block, `test` and `bench`.",
+            what: "Eleven, for the shapes with a body to fill in: `fn`, `main`, record and union `type`, `protocol`, `impl`, `match`, `import`, the `logging` block, `test` and `bench`.",
             path: "editor/vscode/snippets/vyrn.code-snippets",
             symbol: "vyrn.code-snippets",
         },

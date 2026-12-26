@@ -1,0 +1,38 @@
+// The type is the schema. `toJson` writes it, and `fromJson` reads it and runs
+// every rule, so what comes out needs no second check.
+type Email = String where value =~ "[^@ ]+@[^@ ]+"
+
+type Free = {}
+
+type Paid = { seats: Int64 }
+
+type Plan = Free | Paid
+
+type Signup = {
+    name: String where value.byteLength > 0,
+    email: Email,
+    plan: Plan,
+    referrer: Option<String>,
+}
+
+fn read(text: String) -> String {
+    match fromJson<Signup>(text) {
+        Valid(s) => { return "\{s.name} signed up" }
+        Invalid(issues) => {
+            let mut out: Array<String> = []
+            for i in issues {
+                out.push("\{i.path}: \{i.message}")
+            }
+            return String.join(out, "\n")
+        }
+    }
+}
+
+export fn demo() -> String {
+    let s = Signup { name: "Ada", email: "ada@example.com", plan: Paid(3), referrer: None }
+    return String.join([
+        toJson(s),
+        read(toJson(s)),
+        read("{\"name\": \"\", \"email\": \"nobody\", \"plan\": \"Free\"}"),
+    ], "\n")
+}

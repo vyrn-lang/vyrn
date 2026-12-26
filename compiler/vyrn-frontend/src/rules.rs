@@ -1170,8 +1170,9 @@ rules! {
     UnknownEscape { other } "unknown escape `\\{other}`";
     IntOutOfRange { text } "integer literal out of range: {text}";
     NumberTail {}
-        "a number is decimal digits, `0x` and hex digits, or `0b` and binary digits, \
-        with a single `_` allowed between two digits";
+        "a number is decimal digits with an optional fraction and exponent (`1.5e-9`), \
+        `0x` and hex digits, or `0b` and binary digits, with a single `_` allowed between \
+        two digits";
     UnexpectedChar { c } "unexpected character {c}";
     ExpectedIdent { found } "expected identifier, found {found}";
     DuplicateLogging {} "duplicate `logging` config block";

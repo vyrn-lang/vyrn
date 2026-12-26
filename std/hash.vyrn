@@ -1,5 +1,6 @@
 /// Non-cryptographic byte hashing, and SHA-1 for the
 /// WebSocket handshake.
+/// For a digest or a secret, use `std/crypto`.
 ///
 /// FNV-1a-64 mixes in `UInt64` with wrapping multiply and xor, so every engine
 /// agrees bit for bit. It is not collision-resistant against an adversary: use
@@ -23,6 +24,30 @@ export fn fnv1aStr(s: String) -> UInt64 {
     return fnv1a(bytes(s))
 }
 
+/// What SHA-1 and SHA-256 hash after a message of `length` bytes, so that the
+/// whole fills blocks of 64: one set bit, zeros, and the length in bits.
+export fn shaPadding(length: Int64) -> Array<UInt8> {
+    let mut out: Array<UInt8> = [128]
+    while (length + out.length) % 64 != 56 {
+        out.push(0)
+    }
+    let bits: UInt64 = UInt64(length) * 8
+    out.append(bigEndian([UInt32(bits >> 32), UInt32(bits & 0xffff_ffff)]))
+    return out
+}
+
+/// The bytes of `words`, each word's most significant first.
+export fn bigEndian(words: Array<UInt32>) -> Array<UInt8> {
+    let mut out: Array<UInt8> = []
+    for w in words {
+        out.push(UInt8((w >> 24) & 255))
+        out.push(UInt8((w >> 16) & 255))
+        out.push(UInt8((w >> 8) & 255))
+        out.push(UInt8(w & 255))
+    }
+    return out
+}
+
 /// SHA-1 (RFC 3174), for the WebSocket handshake only: RFC 6455 section 4.2.2
 /// has the server echo `base64(SHA-1(key + GUID))`, and nothing in that step is
 /// secret. SHA-1 is collision-broken: never use it to sign, hash a password,
@@ -38,26 +63,11 @@ export fn sha1(data: Array<UInt8>) -> Array<UInt8> {
     let mut h3: UInt32 = 0x1032_5476
     let mut h4: UInt32 = 0xc3d2_e1f0
 
-    // The padding of section 4: one `1` bit, zeros up to 56 mod 64, then the
-    // message length in bits as a 64-bit big-endian integer.
     let mut msg: Array<UInt8> = []
     for b in data {
         msg.push(b)
     }
-    msg.push(128)
-    while msg.length % 64 != 56 {
-        msg.push(0)
-    }
-    let bits: UInt64 = UInt64(data.length) * 8
-    msg.push(UInt8((bits >> 56) & 255))
-    msg.push(UInt8((bits >> 48) & 255))
-    msg.push(UInt8((bits >> 40) & 255))
-    msg.push(UInt8((bits >> 32) & 255))
-    msg.push(UInt8((bits >> 24) & 255))
-    msg.push(UInt8((bits >> 16) & 255))
-    msg.push(UInt8((bits >> 8) & 255))
-    msg.push(UInt8(bits & 255))
-
+    msg.append(shaPadding(data.length))
     // One schedule buffer for every block: each word is written before it is
     // read.
     let mut w: Array<UInt32> = []
@@ -115,15 +125,7 @@ export fn sha1(data: Array<UInt8>) -> Array<UInt8> {
         off = off + 64
     }
 
-    let words: Array<UInt32> = [h0, h1, h2, h3, h4]
-    let mut out: Array<UInt8> = []
-    for w in words {
-        out.push(UInt8((w >> 24) & 255))
-        out.push(UInt8((w >> 16) & 255))
-        out.push(UInt8((w >> 8) & 255))
-        out.push(UInt8(w & 255))
-    }
-    return out
+    return bigEndian([h0, h1, h2, h3, h4])
 }
 
 /// The SHA-1 digest of a String's UTF-8 bytes as lowercase hex. Read `sha1`'s

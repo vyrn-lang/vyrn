@@ -1,0 +1,13 @@
+// A function handed to a member of an impl is judged against the parameter's
+// type, as one handed to a plain function is.
+fn half(x: Float32) -> Float32 {
+    return x / 2.0
+}
+
+fn main() -> Int64 {
+    let a = [1.0, 2.0].map(half)
+    let b = [1, 2].filter((x, y) -> true)
+    let c: Option<Int64> = Some(1)
+    let d = c.map(half)
+    return 0
+}

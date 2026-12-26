@@ -1999,6 +1999,7 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             routed("Hashable$Int64$hash", "runtime$hashInt64V", None),
             routed("Hashable$String$hash", "runtime$hashStringV", None),
             routed("env$env", "runtime$envV", None),
+            routed("crypto$randomBytes", "runtime$randomBytesV", None),
             routed("printError", "runtime$printErrorV", None),
             routed("fs$writeFile", "runtime$writeFileV", None),
             routed("fs$writeFileBytes", "runtime$writeFileBytesV", None),

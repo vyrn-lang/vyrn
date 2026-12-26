@@ -2901,7 +2901,7 @@ import { print } from "std/io"
 "#;
     assert_eq!(
         audited_run("mapbox", src),
-        (Some(0), "2\n2\n3\n1.000000\n".to_string())
+        (Some(0), "2\n2\n3\n1.0\n".to_string())
     );
 }
 
@@ -3356,6 +3356,24 @@ Option<String>|Some("abcde".copy())|match consume v { Some(s) => s.byteLength, N
     }
     src += &format!("fn main() -> Int64 {{\n{main}return 0\n}}\n");
     assert_eq!(audited_run("fieldmove", &src), (Some(0), want));
+}
+
+/// `T?(v)` consumes `v`, so where the rule fails the value ends there: `None` holds nothing.
+#[test]
+fn a_refused_construction_releases_its_operand() {
+    clean_on_both_routes(
+        &common::scratch("refused-construction"),
+        "refused",
+        "type Short = String where value.byteLength < 4\n\
+         fn main() -> Int64 {\n\
+         for t in [\"ABCDE\", \"AB\"] {\n\
+         print(Short?(t.toAsciiLower()) ?? \"none\")\n\
+         }\n\
+         print(Short?(\"a literal\") ?? \"none\")\n\
+         return 0\n\
+         }\n",
+        "none\nab\nnone",
+    );
 }
 
 /// `clear`, `append` and `copyFrom` work for every element type: each releases what it drops and

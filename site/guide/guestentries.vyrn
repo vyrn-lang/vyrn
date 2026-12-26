@@ -1,0 +1,20 @@
+// The entries, and the file that keeps them.
+import { loadFileOr, writeAtomic } from "std/storage"
+
+export type Author = String where value.byteLength > 0 && value.byteLength <= 40
+
+export type Words = String where value.byteLength > 0 && value.byteLength <= 400
+
+export type Entry = { export name: Author, export words: Words }
+
+let file = "guestbook.json"
+
+export fn entries() -> Array<Entry> {
+    return loadFileOr<Array<Entry>>(file, s -> fromJson<Array<Entry>>(s), [])
+}
+
+export fn keep(e: consume Entry) -> Result<Bool, String> {
+    let mut all = entries()
+    all.push(e)
+    return writeAtomic(file, toJson(all))
+}

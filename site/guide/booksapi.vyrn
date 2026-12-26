@@ -1,0 +1,40 @@
+// The procedures of a small library. Nothing here knows about HTTP.
+
+/// A book's number.
+export type BookId = Int64 where value > 0
+
+export type Title = String where value.byteLength > 0 && value.byteLength <= 60
+
+export type Book = { export id: BookId, export title: Title }
+
+export type Shelf = { export books: Array<Book> }
+
+export type ByIdReq = { export id: BookId }
+
+export type AddReq = { export title: Title }
+
+export type Found = Result<Book, String>
+
+let mut shelf: Array<Book> = [Book { id: 1, title: "Dune" }, Book { id: 2, title: "Emma" }]
+
+/// Every book.
+export fn list() -> Shelf {
+    return Shelf { books: shelf.copy() }
+}
+
+/// One book.
+export fn byId(req: ByIdReq) -> Found {
+    for b in shelf {
+        if b.id == req.id {
+            return Ok(b.copy())
+        }
+    }
+    return Err("no such book")
+}
+
+/// Puts a book on the shelf. `mut` says that it changes something.
+export mut fn add(req: AddReq) -> Book {
+    let book = Book { id: shelf.length + 1, title: req.title.copy() }
+    shelf.push(book.copy())
+    return book
+}

@@ -287,7 +287,7 @@ fn shows(id: String, module: String, name: String) -> Bool {
     let wanted = module + ":" + name
     let dot = name.indexOf(".")
     for used in guideUses(id) {
-        // An x.f( call counts for every std member named f; a test in export.vyrn keeps to one the members a block calls.
+        // An x.f( call counts for every std member named f; a test in export.vyrn keeps those a block calls in one module.
         let called = match dot {
             Some(at) => used == name || used == name.substring(at, name.byteLength),
             None => false,
@@ -402,7 +402,7 @@ test "a playground link is base64url of the source, with no padding" {
 test "a block that needs a second file carries no run link" {
     assertEq(blockOf("gentiny").play, "")
     assertEq(blockOf("genuse").play, "")
-    assert(blockOf("hello").play.byteLength > 0)
+    assert(blockOf("firstfn").play.byteLength > 0)
 }
 
 test "the block on the page is the program that ran" {

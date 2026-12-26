@@ -57,6 +57,16 @@ pub enum Tok {
     Break,
     Continue,
     Implies,
+    ShlEq,
+    ShrEq,
+    PlusEq,
+    MinusEq,
+    StarEq,
+    SlashEq,
+    PercentEq,
+    AmpEq,
+    PipeEq,
+    CaretEq,
     Arrow,
     ColonColon,
     FatArrow,
@@ -133,6 +143,16 @@ impl Tok {
     pub(super) fn punct_text(&self) -> Option<&'static str> {
         Some(match self {
             Self::Implies => "==>",
+            Self::ShlEq => "<<=",
+            Self::ShrEq => ">>=",
+            Self::PlusEq => "+=",
+            Self::MinusEq => "-=",
+            Self::StarEq => "*=",
+            Self::SlashEq => "/=",
+            Self::PercentEq => "%=",
+            Self::AmpEq => "&=",
+            Self::PipeEq => "|=",
+            Self::CaretEq => "^=",
             Self::Arrow => "->",
             Self::ColonColon => "::",
             Self::FatArrow => "=>",
@@ -211,6 +231,16 @@ pub(super) fn keyword(word: &str) -> Option<Tok> {
 pub(crate) fn punct_tok(text: &str) -> Option<Tok> {
     Some(match text {
         "==>" => Tok::Implies,
+        "<<=" => Tok::ShlEq,
+        ">>=" => Tok::ShrEq,
+        "+=" => Tok::PlusEq,
+        "-=" => Tok::MinusEq,
+        "*=" => Tok::StarEq,
+        "/=" => Tok::SlashEq,
+        "%=" => Tok::PercentEq,
+        "&=" => Tok::AmpEq,
+        "|=" => Tok::PipeEq,
+        "^=" => Tok::CaretEq,
         "->" => Tok::Arrow,
         "::" => Tok::ColonColon,
         "=>" => Tok::FatArrow,
@@ -284,6 +314,16 @@ pub const KEYWORDS: &[&str] = &[
 /// Every punctuation spelling, longest first.
 pub const PUNCT_SPELLINGS: &[&str] = &[
     "==>",
+    "<<=",
+    ">>=",
+    "+=",
+    "-=",
+    "*=",
+    "/=",
+    "%=",
+    "&=",
+    "|=",
+    "^=",
     "->",
     "::",
     "=>",
@@ -458,6 +498,9 @@ pub(super) trait Hooks {
     fn radix(&mut self, start: usize, end: usize) -> Result<(), Box<Diagnostic>> {
         Ok(())
     }
+    fn exponent(&mut self, start: usize, end: usize) -> Result<(), Box<Diagnostic>> {
+        Ok(())
+    }
     fn number(&mut self, start: usize, end: usize) -> Result<(), Box<Diagnostic>> {
         Ok(())
     }
@@ -569,6 +612,16 @@ impl<'s, H: Hooks> Scanner<'s, H> {
     fn punct(&mut self) -> Result<bool, Box<Diagnostic>> {
         let (tok, n) = match &self.src.as_bytes()[self.pos..] {
             [b'=', b'=', b'>', ..] => (Tok::Implies, 3),
+            [b'<', b'<', b'=', ..] => (Tok::ShlEq, 3),
+            [b'>', b'>', b'=', ..] => (Tok::ShrEq, 3),
+            [b'+', b'=', ..] => (Tok::PlusEq, 2),
+            [b'-', b'=', ..] => (Tok::MinusEq, 2),
+            [b'*', b'=', ..] => (Tok::StarEq, 2),
+            [b'/', b'=', ..] => (Tok::SlashEq, 2),
+            [b'%', b'=', ..] => (Tok::PercentEq, 2),
+            [b'&', b'=', ..] => (Tok::AmpEq, 2),
+            [b'|', b'=', ..] => (Tok::PipeEq, 2),
+            [b'^', b'=', ..] => (Tok::CaretEq, 2),
             [b'-', b'>', ..] => (Tok::Arrow, 2),
             [b':', b':', ..] => (Tok::ColonColon, 2),
             [b'=', b'>', ..] => (Tok::FatArrow, 2),
@@ -756,6 +809,20 @@ impl<'s, H: Hooks> Scanner<'s, H> {
         Ok(true)
     }
 
+    fn exponent(&mut self) -> Result<bool, Box<Diagnostic>> {
+        let start = self.pos;
+        let hit = {
+            let p0 = self.pos;
+            (self.eat_one(|c| matches!(c, 'e' | 'E')) && { let _ = self.eat_one(|c| matches!(c, '+' | '-')); true } && self.digits()?)
+            || { self.pos = p0; false }
+        };
+        if !hit {
+            return Ok(false);
+        }
+        self.hooks.exponent(start, self.pos)?;
+        Ok(true)
+    }
+
     fn number(&mut self) -> Result<bool, Box<Diagnostic>> {
         let start = self.pos;
         let hit = {
@@ -768,7 +835,7 @@ impl<'s, H: Hooks> Scanner<'s, H> {
                         let p0 = self.pos;
                         (self.eat_byte(b'.') && self.digits()?)
                         || { self.pos = p0; false }
-                    }; true })
+                    }; true } && { let _ = self.exponent()?; true })
                     || { self.pos = p0; false }
                 })
             ) && { if !(!{ let p = self.pos; let m = self.eat_one(|c| c.is_alphanumeric() || c == '_'); self.pos = p; m }) { { let rule = rule!(NumberTail); return Err(self.hooks.refuse(q, rule)); } } true } })

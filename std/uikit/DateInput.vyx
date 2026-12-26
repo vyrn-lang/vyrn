@@ -1,6 +1,6 @@
 <script>
-import { DateText, invalid, noted } from "std/uikit"
-import { given } from "std/components"
+import { invalid, noted } from "std/uikit"
+import { DateText, given } from "std/components"
 import { Size, defaultSize, vyxCss } from theme("./ui.json")
 import { theme } from "std/theme"
 

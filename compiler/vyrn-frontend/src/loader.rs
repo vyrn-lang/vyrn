@@ -868,6 +868,33 @@ fn author_of(m: &Module, line: usize, col: usize) -> Judged<'_> {
     }
 }
 
+/// The text of each span of the call site's in module `m`, none in a
+/// hand-written module.
+fn call_site_spans(m: &Module) -> impl Iterator<Item = &str> {
+    let text = m.generated.as_ref().map_or("", |g| &*g.source);
+    let rows = m.spans.as_deref().filter(|_| !text.is_empty());
+    let rows = rows.unwrap_or_default();
+    (rows.iter().enumerate())
+        .filter(|(_, r)| r.author == Author::CallSite)
+        .map(move |(i, r)| &text[r.offset..rows.get(i + 1).map_or(text.len(), |n| n.offset)])
+}
+
+/// Whether module `m` names `name` where only a protocol, or a constant's kind,
+/// may stand.
+fn bounds_by(m: &Module, name: &str) -> bool {
+    let p = &m.program;
+    let bound = |bs: &crate::ast::Bounds| bs.values().flatten().any(|b| b.protocol == name);
+    let methods = p.impls.iter().flat_map(|i| &i.methods);
+    let laws = p.protocols.iter().flat_map(|p| &p.theorems);
+    let mut theorems = p.theorems.iter().chain(&p.lemmas).chain(laws);
+    (p.functions.iter().chain(methods)).any(|f| bound(&f.type_bounds))
+        || p.impls.iter().any(|i| i.protocol == name)
+        || (p.protocols.iter()).any(|p| {
+            p.requires.iter().any(|r| r == name) || p.methods.iter().any(|s| bound(&s.type_bounds))
+        })
+        || theorems.any(|t| bound(&t.type_bounds))
+}
+
 /// Whether the call site wrote `name` on generated line `line` of module `m`:
 /// a span of the call site's whose text is `name`. False for a hand-written
 /// module.
@@ -1530,6 +1557,9 @@ pub const PAR_SPEC: &str = "std/par";
 /// [`crate::gen::REGEX_ISLAND`] ([`backtracking_refs`]).
 pub const REGEX_SPEC: &str = "std/regex";
 
+/// The function a program starts at, where the root module declares it.
+const ENTRY: &str = "main";
+
 /// The reserved prefix of every `std/task` declaration.
 pub const TASK_PREFIX: &str = "task$";
 
@@ -1647,7 +1677,7 @@ pub const RT_MODULES: &[RtModule] = &[
         desugared: &["@str", "print"],
         always: false,
         global: true,
-        entries: Entries::Named(&[F64_STR]),
+        entries: Entries::Named(&[F64_STR, F32_STR]),
     },
     // The run queue, in every program that waits: such a program imports
     // `std/task`, whose `sleep` waits for a timer, or mentions a host operation
@@ -1710,6 +1740,14 @@ pub const RT_MODULES: &[RtModule] = &[
         global: true,
         entries: Entries::Named(&[]),
     },
+    RtModule {
+        spec: "std/crypto",
+        prefix: "crypto$",
+        desugared: &[],
+        always: false,
+        global: true,
+        entries: Entries::Named(&[]),
+    },
     // The runtime, in every program. `std/mem` enters as `std/runtime`'s import;
     // its row only names its prefix. The emitter's calls are [`RUNTIME_CALLS`],
     // whose rows carry their signatures.
@@ -1744,12 +1782,13 @@ impl RtModule {
     }
 }
 
-/// The reserved spelling of `std/num`'s float formatter, reached from `@str` and
-/// `print`. `the_float_formatter_is_std_nums` checks it against the table.
+/// The reserved spellings of `std/num`'s float formatters, one a width, reached from
+/// `@str` and `print`. `the_float_formatter_is_std_nums` checks them against the table.
 ///
 /// Not a route: a route renames a whole builtin, and only the float case of
 /// `@str` is a call.
 pub const F64_STR: &str = "num$f64Str";
+pub const F32_STR: &str = "num$f32Str";
 
 /// The reserved spelling of `std/text`'s byte check, the one statement of what a
 /// `String` may hold, reached from `stringFromBytes`. It answers 0 for bytes that
@@ -6762,6 +6801,17 @@ fn resolve_aliases(
         }
     }
 
+    // The root's `main` is the entry point, which every backend reaches by that
+    // spelling. An imported module's is an ordinary function, so it is renamed
+    // even where the root declares none: a `test` host adds its own, and a root
+    // without a `main` is no program.
+    for m in modules.iter().filter(|m| m.key != root_key) {
+        let declares = |f: &Function| f.name == ENTRY && !f.is_extern;
+        if m.program.functions.iter().any(declares) && !import_locals(&m.program).contains(ENTRY) {
+            rename_apart(&mut foreign_renames, &m.key, ENTRY);
+        }
+    }
+
     // Name privacy: a non-exported decl is invisible outside its
     // module, so it never forces a consumer to rename. If its name also appears
     // in another module, it is renamed to a fresh symbol; nothing can import it
@@ -6792,10 +6842,8 @@ fn resolve_aliases(
             if imported.contains(name) {
                 continue;
             }
-            // The root's `main` is the entry point every backend reaches by
-            // that spelling, so it never renames, even when an imported module
-            // declares a `main` too. A non-root `main` renames.
-            if m.key == root_key && name == "main" {
+            // The root's never renames, and any other already has.
+            if name == ENTRY {
                 continue;
             }
             // A protocol method name is not a free-function name: `x.m(..)`
@@ -6901,14 +6949,35 @@ fn resolve_aliases(
 
     // Every module names a prelude type without an import, and only the root's
     // parse holds the declarations. A module that declares the name means its
-    // own by it, as for two modules' types.
+    // own by it, as for two modules' types. A generation type has no
+    // declaration, and a protocol is no type, so a type of such a name is
+    // renamed apart only where another module means the compiler's by it.
+    // Its own module does so where a bound or an impl names it.
+    // `no_protocols` holds the linked names of those no bound may name: a bound
+    // means the protocol in any module.
+    let mut no_protocols: HashSet<String> = HashSet::new();
     for m in modules.iter().filter(|m| m.injected.is_none()) {
-        for d in decls(&m.program).filter(|d| !d.injected) {
-            if crate::prelude::type_decls()
-                .iter()
-                .any(|t| t.name == d.name)
+        for d in decls(&m.program).filter(|d| !d.injected && !d.is_extern) {
+            let means_compilers = |o: &&Module| {
+                o.key != m.key
+                    && (o.spells(d.name) || bounds_by(o, d.name))
+                    && !decls(&o.program).any(|x| x.name == d.name)
+                    && !import_locals(&o.program).contains(d.name)
+            };
+            let asked = || bounds_by(m, d.name) || modules.iter().any(|o| means_compilers(&o));
+            let bound = d.kind != DeclKind::Protocol
+                && crate::prelude::PROTOCOLS.iter().any(|p| p.name == d.name)
+                && asked();
+            let generation =
+                || crate::ast::is_gen_handle(d.name) || crate::ast::is_gen_record(d.name);
+            if bound
+                || (crate::prelude::type_decls().iter()).any(|t| t.name == d.name)
+                || (generation() && asked())
             {
                 rename_apart(&mut foreign_renames, &m.key, d.name);
+            }
+            if bound && crate::ctor::kind_of(&m.program.type_decls, d.name).is_none() {
+                no_protocols.insert(resolved_name(&foreign_renames, &m.key, d.name));
             }
         }
     }
@@ -6927,6 +6996,17 @@ fn resolve_aliases(
                 } else if let Some(resolved) = renamed.filter(|r| **r != n.original) {
                     // A bare importer of a co-named decl follows the rename.
                     mine.insert(n.original.clone(), resolved.clone());
+                }
+            }
+        }
+        // A name of its importer's that the call site wrote into a generated
+        // module needs no import there (`the_importers`), and follows its rename.
+        let importer = generated_importer(&m.key).map(normalize);
+        if let Some(renamed) = importer.and_then(|k| foreign_renames.get(&k)) {
+            let own = module_decls.get(m.key.as_str()).unwrap_or(&no_names);
+            for n in call_site_spans(m).filter(|n| !own.contains(n)) {
+                if let Some(linked) = renamed.get(n) {
+                    mine.entry(n.to_string()).or_insert_with(|| linked.clone());
                 }
             }
         }
@@ -6952,7 +7032,13 @@ fn resolve_aliases(
             let Some(k) = crate::types::type_key(&im.ty) else {
                 continue;
             };
-            let (p, k_linked) = (links.name(&im.protocol), links.name(&k));
+            let p = links.name(&im.protocol);
+            let p = if no_protocols.contains(p) {
+                &im.protocol
+            } else {
+                p
+            };
+            let k_linked = links.name(&k);
             for me in &im.methods {
                 // Both keys the name holds follow their types' renames.
                 let by = im.selector(&me.name);
@@ -6987,7 +7073,7 @@ fn resolve_aliases(
         ns
     };
 
-    let arms = Arms::of(modules, &rewrites, &foreign_renames);
+    let arms = Arms::of(modules, &rewrites, &foreign_renames, no_protocols);
 
     // Pass 3: apply the foreign-decl renames to the definition and its module's
     // references. The module's own namespace bindings keep its `ns.member(..)`
@@ -7228,7 +7314,7 @@ fn spellings(
 
 /// Hands every head name in `ty` to `f`, outermost first. `Named` and `App`
 /// are the two constructors that carry one.
-pub(crate) fn type_heads(ty: &Type, f: &mut impl FnMut(&Name)) {
+pub fn type_heads(ty: &Type, f: &mut impl FnMut(&Name)) {
     crate::types::walk_type(ty, &mut |t| {
         if let Type::Named(n) | Type::App(Head::Decl(n), _) = t {
             f(n)
@@ -8675,30 +8761,26 @@ fn home_mentions(modules: &[Module]) -> Vec<&'static str> {
     // protocol member a dot call spells.
     let (mut built, mut dotted_impl) = (Vec::new(), Vec::new());
     let mut note = |name: &str, dot: bool| {
-        let (set, t) = match dot {
-            true => {
-                let rows = crate::prelude::TYPE_HOME_BUILT_FNS.iter();
-                let Some((t, _)) = rows.into_iter().find(|(_, f)| *f == name) else {
-                    return;
-                };
-                (&mut dotted_impl, *t)
-            }
-            false => {
-                // Only a container a builtin builds has a home of this kind.
-                let Some(Type::App(Head::Intrinsic(k), _)) =
-                    crate::prelude::signature(name).map(|f| &f.ret)
-                else {
-                    return;
-                };
-                let k = k.name();
-                let Some((t, _)) = crate::prelude::TYPE_HOMES.iter().find(|(t, _)| *t == k) else {
-                    return;
-                };
-                (&mut built, *t)
+        let add = |set: &mut Vec<&'static str>, t| {
+            if !set.contains(&t) {
+                set.push(t);
             }
         };
-        if !set.contains(&t) {
-            set.push(t);
+        if dot {
+            for (t, _) in (crate::prelude::TYPE_HOME_BUILT_FNS.iter()).filter(|(_, f)| *f == name) {
+                add(&mut dotted_impl, *t);
+            }
+            return;
+        }
+        // Only a container a builtin builds has a home of this kind.
+        let Some(Type::App(Head::Intrinsic(k), _)) =
+            crate::prelude::signature(name).map(|f| &f.ret)
+        else {
+            return;
+        };
+        let k = k.name();
+        if let Some((t, _)) = crate::prelude::TYPE_HOMES.iter().find(|(t, _)| *t == k) {
+            add(&mut built, *t);
         }
     };
     for m in modules {
@@ -10241,7 +10323,7 @@ pub(crate) fn rewrite_names(p: &mut Program, map: &HashMap<String, String>) {
     rewrite_module_refs(p, rn);
 }
 
-/// The types a pattern may name, which decide whether it follows a rename. A
+/// What decides whether a pattern or a bound follows a rename. A
 /// pattern names a union's record or a case of a union every module sees
 /// ([`is_ambient_arm`]), and its module may see a type of a case's name that no
 /// union holds.
@@ -10249,6 +10331,10 @@ struct Arms {
     /// The linked names of the types the declared unions name, where a map
     /// renames a type named like a case every module sees.
     members: HashSet<String>,
+    /// The linked names of the declarations that share a prelude protocol's name
+    /// and are neither a protocol nor a constant's kind: a bound of that name
+    /// means the prelude's.
+    no_protocols: HashSet<String>,
 }
 
 impl Arms {
@@ -10256,6 +10342,7 @@ impl Arms {
         modules: &[Module],
         rewrites: &HashMap<String, HashMap<String, String>>,
         foreign_renames: &Renames,
+        no_protocols: HashSet<String>,
     ) -> Arms {
         let mut names = (rewrites.values().chain(foreign_renames.values())).flat_map(HashMap::keys);
         let asked = names.any(|n| is_ambient_arm(n));
@@ -10280,7 +10367,10 @@ impl Arms {
                 });
             }
         }
-        Arms { members }
+        Arms {
+            members,
+            no_protocols,
+        }
     }
 
     /// Whether a pattern written `name` follows its rename to `linked`.
@@ -10374,7 +10464,7 @@ impl BodyVisitMut for Renamer<'_> {
                 ..
             } => {
                 if let CallForm::Protocol(p) = form {
-                    ren(self.map, p);
+                    self.protocol(p);
                 }
                 // A type argument is renamed too: `fromJson<Pt>(s)` names a type
                 // this module may have renamed for privacy.
@@ -10408,6 +10498,15 @@ impl BodyVisitMut for Renamer<'_> {
 }
 
 impl Renamer<'_> {
+    /// Renames a name that stands where only a protocol may.
+    fn protocol(&self, p: &mut String) {
+        let linked = self.map.get(p.as_str());
+        let hidden = |r: &&String| self.arms.is_some_and(|a| a.no_protocols.contains(*r));
+        if let Some(r) = linked.filter(|r| !hidden(r)) {
+            p.clone_from(r);
+        }
+    }
+
     fn rename_variant(&self, v: &mut String) {
         let renamed = self.map.get(v.as_str());
         let renamed = renamed.filter(|r| self.arms.is_none_or(|a| a.follows(v, r)));
@@ -10428,7 +10527,7 @@ fn rewrite_function(f: &mut Function, rn: &mut Renamer) {
     // A `<T: P>` bound naming an aliased protocol resolves through `map` too.
     for bounds in f.type_bounds.values_mut() {
         for b in bounds.iter_mut() {
-            ren(rn.map, &mut b.protocol);
+            rn.protocol(&mut b.protocol);
         }
     }
     for t in f.type_bounds.types_mut() {
@@ -10488,7 +10587,7 @@ impl TheoremRefs for Renamer<'_> {
     }
 
     fn bound(&mut self, b: &mut String, _line: usize) {
-        ren(self.map, b);
+        self.protocol(b);
     }
 
     fn ctor(&mut self, c: &mut String) {
@@ -10597,7 +10696,7 @@ fn rewrite_module_refs(p: &mut Program, rn: &mut Renamer) {
         rewrite_function(f, rn);
     }
     for im in &mut p.impls {
-        ren(map, &mut im.protocol);
+        rn.protocol(&mut im.protocol);
         im.types_mut().for_each(|t| rewrite_type(t, map));
         for m in &mut im.methods {
             rewrite_function(m, rn);
@@ -10611,6 +10710,14 @@ fn rewrite_module_refs(p: &mut Program, rn: &mut Renamer) {
     // The prelude's types name each other, whatever the module calls its own.
     for t in p.type_decls.iter_mut().filter(|t| !is_injected(t)) {
         rewrite_type(&mut t.base, map);
+        for tp in &mut t.type_params {
+            if let Some(kind) = &mut tp.refined {
+                rn.protocol(kind);
+            }
+            if let Kind::Value(ty) = &mut tp.kind {
+                rewrite_type(ty, map);
+            }
+        }
         // A refinement predicate and an annotation have no locals of their own.
         let anns = t.annotations.iter_mut().map(|a| &mut a.expr);
         for e in t.predicate.iter_mut().chain(anns) {
@@ -10626,7 +10733,7 @@ fn rewrite_module_refs(p: &mut Program, rn: &mut Renamer) {
     }
     for pr in &mut p.protocols {
         pr.bounds_mut().for_each(|b| {
-            ren(map, b);
+            rn.protocol(b);
         });
         pr.types_mut().for_each(|t| rewrite_type(t, map));
     }

@@ -1,22 +1,68 @@
 ---
 title: "Projects and dependencies"
-description: "A single file needs no project. `vyrn.json` names an entry point and the imports; `vyrn.lock` pins what a build may fetch, down to the compiler's own tools."
+description: "Start a project, add a package, pin what a build may fetch, and build with no network."
 group: "Workspace"
 order: 1
 ---
 
-## vyrn.json {#manifest}
+## Start one {#manifest}
 
-`vyrn new <name>` writes a project: a manifest with a `main`, and a first file. A program that is one file needs none of this — `vyrn run file.vyrn` is complete — and a manifest earns its place when imports need names.
+A single file needs no project. For more, `vyrn new shop` makes a directory with three files: `src/main.vyrn`, a `.gitignore` and this `vyrn.json`:
 
-## Dependencies {#deps}
+```
+{
+    "name": "shop",
+    "main": "src/main.vyrn",
+    "dependencies": {}
+}
+```
 
-`vyrn add` takes a `github:` or `https:` specifier and writes it to the manifest. The lock file records the content hash, and every later fetch is verified against it. `vyrn vendor` copies the sources into the repository, `--offline` refuses the network, and `vyrn update` is the only command that moves a pin. A dependency that vanishes upstream still builds.
+`main` is the file that `vyrn run`, `check` and `build` use when you name none.
 
 ## C libraries {#c}
 
 The manifest's `c` key names each C library a program may call: its headers, your own C files and what to link. A module then declares a function as `extern "sqlite3" fn`, and clang checks the declaration against the header. Only the root project's key counts, so a dependency cannot start to call C on its own.
 
-## Toolchain pinning {#toolchain}
+## Add a dependency {#deps}
 
-The manifest's `toolchain` key and the lock's `tool:` lines pin the compiler's own tools into `~/.vyrn/tools`. `vyrn update --locked` fetches exactly what the lock names. CI runs that, so a build on a new machine is the build you tested.
+There is no package server. A dependency is an address on GitHub or any `https:` address:
+
+```
+vyrn add github:owner/repo@v1.2.0/src/parse.vyrn
+```
+
+This fetches the file, adds it to `vyrn.json` under a short name and records its hash in `vyrn.lock`. Import it by that name: `import { parse } from "parse"`. `--name` chooses another.
+
+Commit `vyrn.lock`. Every later build compares the file with its hash and stops if it differs. [Explore](/explore.html) lists packages.
+
+## Update {#update}
+
+Only `vyrn update` changes a pin. `vyrn update parse` does it for one dependency.
+
+## Build with no network {#vendor}
+
+`vyrn vendor` copies every dependency into `vyrn_vendor/`. Commit it, and the project builds even if the original is deleted. `--offline` refuses the network, which is useful in CI.
+
+## Pin the tools {#toolchain}
+
+The `toolchain` key sets the versions of the tools the compiler uses, such as `wabt` for native builds:
+
+```
+"toolchain": { "wabt": "1.0.41", "simde": "0.8.2" }
+```
+
+`vyrn update --locked` downloads exactly those. `vyrn deps` lists each tool, its version and where it was found. It also shows which modules a program loads.
+
+## Server and browser code {#audience}
+
+`audience` says which directories belong to which side:
+
+```
+"audience": { "server": ["server"], "client": ["client"], "universal": ["shared"] }
+```
+
+A browser file that imports a server file is then an error, so a secret or a database call cannot reach the page. `vyrn why file.vyrn` says which side a file is on.
+
+## Prove every check {#proved}
+
+`proved` lists files in which every run-time check must be [proved away](/guide/proved.html). `vyrn laws` records what their functions promise, and a later version that promises less is refused.

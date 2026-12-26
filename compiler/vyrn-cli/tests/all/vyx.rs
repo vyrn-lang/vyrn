@@ -663,6 +663,41 @@ fn type_error_in_template_expression_remaps_to_the_vyx() {
 }
 
 #[test]
+fn an_at_rule_of_declarations_is_copied_as_written() {
+    const FACE: &str = "@font-face { font-family: x; src: y }";
+    let dir = scratch("fontface");
+    write(
+        &dir.join("comp/Widget.vyx"),
+        &format!(
+            "<template>\n<p class=\"a\">x</p>\n</template>\n<style>\n{FACE}\n@media print {{ .a {{ b: c }} @page {{ margin: 0 }} }}\n</style>\n"
+        ),
+    );
+    write(
+        &dir.join("app.vyrn"),
+        "import { vyxCss } from components(\"./comp\")\nimport { components } from \"std/vyx\"\nimport { print } from \"std/io\"\nfn main() -> Int64 {\nfor css in vyxCss() { print(css) }\nreturn 0\n}\n",
+    );
+    let (ok, out) = run_app(&dir);
+    assert!(ok && out.contains(FACE), "{out}");
+    assert!(out.contains("@page { margin: 0 }"), "{out}");
+}
+
+#[test]
+fn a_directive_on_a_template_element_is_refused() {
+    let dir = scratch("tmplfor");
+    write(
+        &dir.join("comp/Widget.vyx"),
+        "<template>\n<ul>\n<template v-for=\"n in [1, 2]\" :key=\"n\"><li>{{ n }}</li></template>\n</ul>\n</template>\n",
+    );
+    write(&dir.join("app.vyrn"), APP);
+    let (ok, err) = run_app(&dir);
+    assert!(!ok, "a browser shows no <template>:\n{err}");
+    assert!(
+        err.contains("Widget.vyx:3:") && err.contains("put `v-for` on each element inside it"),
+        "{err}"
+    );
+}
+
+#[test]
 fn a_string_given_to_v_html_is_refused_at_the_attribute() {
     let dir = scratch("vhtml");
     write(
@@ -2340,6 +2375,11 @@ fn a_field_has_a_name_and_points_at_its_notes() {
             "uikitdate",
             r#"<DateInput label="a" name="b" value="31.12.2026"/>"#,
             "does not satisfy `DateText`",
+        ),
+        (
+            "uikitseconds",
+            r#"<Toast id="a" label="b" :seconds="2"/>"#,
+            "does not satisfy `ToastSeconds`",
         ),
         (
             "uikitcolor",
