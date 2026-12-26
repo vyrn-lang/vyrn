@@ -2,7 +2,7 @@
 title: "Drawer"
 description: "A dialog that stands at an edge of the window, for a menu, a cart or settings."
 group: "Actions"
-order: 4
+order: 5
 ---
 
 ## Example {#example}

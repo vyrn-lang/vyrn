@@ -2,7 +2,7 @@
 title: "Popover"
 description: "A small panel beside its button, for text or a few controls that need no dialog."
 group: "Actions"
-order: 5
+order: 6
 ---
 
 ## Example {#example}
