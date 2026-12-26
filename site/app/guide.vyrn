@@ -3,6 +3,7 @@ import { guideBlocks, guideSrc, guideLines, guideUses, guidePlayable, guideOutpu
 import { content, ContentPage, Section, ContentBlock, Prose, Embed } from "std/content"
 import { pages } from content("../content", "./shape", "PageHeader")
 import { areas } from "./site"
+import { sharedMembers } from "./docs"
 import { PageHeader } from "./shape"
 import { markdownHtml } from "./markdown"
 import { say, siteLink } from "./say"
@@ -281,15 +282,17 @@ export fn demosFor(module: String, name: String) -> Array<Demo> {
     return out
 }
 
-/// A program shows `name` if it imports it or, for a member `T.f`, calls `T.f(` or
-/// `x.f(`.
+/// The members whose name does not say whose they are.
+let shared: Array<String> = sharedMembers()
+
+/// A program shows `name` if it imports it or, for a member `T.f`, calls `T.f(`, or
+/// `x.f(` where no other std type has an `f`.
 fn shows(id: String, module: String, name: String) -> Bool {
     let wanted = module + ":" + name
     let dot = name.indexOf(".")
     for used in guideUses(id) {
-        // An x.f( call counts for every std member named f; a test in export.vyrn keeps to one the members a block calls.
         let called = match dot {
-            Some(at) => used == name || used == name.substring(at, name.byteLength),
+            Some(at) => used == name || used.startsWith(".") && used == name.substring(at, name.byteLength) && !shared.includes(used),
             None => false,
         }
         if used == wanted || called {
@@ -417,6 +420,9 @@ test "an export a program in the book imports or calls carries that program" {
     assert(d.section.byteLength > 0)
     assert(d.play.startsWith("/play.html#c="))
     assert(demosFor("strings", "String.join").length > 0)
+    assert(demosFor("strings", "String.padStart").length > 0)
+    // An array has a `slice` too, and a call does not say whose it is.
+    assertEq(demosFor("arrays", "Array.slice").length, 0)
     assertEq(demosFor("strings", "String.editDistance").length, 0)
     assertEq(demosFor("graphql", "graphqlSdl").length, 0)
 }

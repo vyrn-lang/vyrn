@@ -1,5 +1,5 @@
-/// The home of `Map<K, V>`, the hash map that keeps insertion order. What a
-/// map can do is in `std/builtins`.
+/// The home of `Map<K, V>`, the hash map that keeps insertion order: its keys,
+/// values and entries, and `tally`, which counts.
 
 // Two parallel columns sharing one length and capacity; `idx` is `cap * 2`
 // `Int64` hash buckets.

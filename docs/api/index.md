@@ -58,6 +58,7 @@
 - [std/live](std/live.md) — Streams at a URL: `sse` mounts a feed as server-sent events, `ws` as a
 - [std/log](std/log.md) — The home of `Logger`, the handle `logger(name)` gives: its levels, which the
 - [std/logic](std/logic.md) — The logic's own types and the definitions theorems read: a value of a
+- [std/map](std/map.md) — The home of `Map<K, V>`, the hash map that keeps insertion order: its keys,
 - [std/mapmodel](std/mapmodel.md) — The logic's model of a `Map<K, V>`: its entries in insertion order, each
 - [std/math](std/math.md) — Numbers: `min`, `max` and `clamp` of any ordered type, whole-number helpers
 - [std/message](std/message.md) — An HTTP request and response: what `vyrn serve` hands `handle`, what
