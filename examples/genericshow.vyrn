@@ -1,0 +1,44 @@
+// One `impl<T>` renders every instance of a generic type, at each place that
+// renders a value: `print`, an interpolation, `toString`, a `Show` bound and
+// another instance's own `toString`.
+import { print } from "std/io"
+
+type Tagged<T> = { tag: String, item: T }
+
+impl<T: Show> Show for Tagged<T> {
+    fn toString(self) -> String {
+        return "\{self.tag}=\{self.item}"
+    }
+}
+
+type Pair<A, B> = { first: A, second: B }
+
+impl<A: Show, B: Show> Show for Pair<A, B> {
+    fn toString(self) -> String {
+        return "(\{self.first}, \{self.second})"
+    }
+}
+
+impl<T> Copy for Tagged<T> {
+    fn copy(self) -> Tagged<T> {
+        return Tagged("copy of " + self.tag, self.item.copy())
+    }
+}
+
+fn line<T: Show>(x: T) -> String {
+    return "<" + x.toString() + ">"
+}
+
+fn main() -> Int64 {
+    let n = Tagged("n", 3)
+    print(n)
+    print("\{n}")
+    print(n.toString())
+    print(line(n))
+    print(line(Tagged("s", "text")))
+    print(Tagged("outer", Tagged("inner", true)))
+    print(Pair(Tagged("a", 1.5), "b"))
+    let names = Tagged("name", "Ada")
+    print(names.copy())
+    return 0
+}

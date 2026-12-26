@@ -802,6 +802,10 @@ fn derive_members(program: &mut Program) {
         imp.assoc = bound.collect();
         imp.derived = true;
         let members = &mut program.functions[next..next + count];
+        // Its module wrote the impl, so its private fields are theirs to read.
+        for f in members.iter_mut() {
+            f.module = imp.module.clone();
+        }
         imp.methods.extend(members.iter().cloned().chain(unread));
         // Its members may name an impl's operand, so each is flattened after.
         for f in members {

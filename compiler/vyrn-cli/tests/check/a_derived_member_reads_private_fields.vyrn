@@ -1,0 +1,7 @@
+// An impl with no body in an imported module reads that module's private
+// fields, because its module wrote the impl.
+import { same } from "./a_derived_member_reads_private_fields_lib"
+
+fn main() -> Int64 {
+    return if same() { 0 } else { 1 }
+}

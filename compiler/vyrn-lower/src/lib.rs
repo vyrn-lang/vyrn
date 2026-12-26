@@ -626,6 +626,27 @@ impl<'a, 'r> Walk<'a, 'r> {
         self.member_instance(owned, 0, &ty);
     }
 
+    /// Follows the member of its role a builtin's call runs on its argument
+    /// `a`, where the impl is generic: only that member has an instance.
+    fn argument_member(&mut self, role: vyrn_frontend::prelude::Role, a: &Expr) {
+        let generic = |t: &Type| {
+            vyrn_frontend::types::type_key(t)
+                .and_then(|k| self.impls.get(role.name(), &k))
+                .is_some_and(|i| !i.type_params.is_empty())
+        };
+        // The written type answers without a copy unless a parameter heads it.
+        let ty = match self.recorded.node_types.get(&a.id()) {
+            Some(Type::Param(_) | Type::App(vyrn_frontend::ast::Head::Param(_), _)) => {
+                self.recorded(a).filter(generic)
+            }
+            Some(t) if generic(t) => self.recorded(a),
+            _ => None,
+        };
+        if let Some(ty) = ty {
+            self.member_instance(role, 0, &ty);
+        }
+    }
+
     /// Follows member `m` of `role`'s impl for `ty`, instantiated at `ty`,
     /// where the impl exists.
     fn member_instance(&mut self, role: vyrn_frontend::prelude::Role, m: usize, ty: &Type) {
@@ -1002,6 +1023,9 @@ impl<'a> FactsVisit<'a> for Walk<'a, '_> {
         } = e
         {
             self.dispatched(e, name, args, form);
+            if let Some((role, a)) = argument_role(name).zip(args.first()) {
+                self.argument_member(role, a);
+            }
             // A named projection is the same site as `x[i]` under
             // its own method name.
             if name == vyrn_frontend::project::AT {
@@ -1641,6 +1665,14 @@ fn fallible_twins(callee: &str) -> impl Iterator<Item = String> + '_ {
             vyrn_frontend::types::impl_method_name(fallible.name(), key, fallible.member(m))
         })
     })
+}
+
+/// The role whose member a call of the builtin `internal` runs on its first
+/// argument where that argument's type has an impl: a row's own role, and
+/// `Show` for the builtins that render their argument.
+pub(crate) fn argument_role(internal: &str) -> Option<vyrn_frontend::prelude::Role> {
+    use vyrn_frontend::prelude::{row_role, Role};
+    row_role(internal).or_else(|| matches!(internal, "print" | "value").then_some(Role::Show))
 }
 
 /// The type arguments of `target`, an impl member, at a call whose

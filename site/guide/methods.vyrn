@@ -1,0 +1,24 @@
+// Functions of a type live in its `impl` block. One with `self` is a method,
+// and one without is called on the type.
+type Account = { owner: String, cents: Int64 }
+
+impl Account {
+    fn forOwner(owner: String) -> Account {
+        return Account { owner: owner.copy(), cents: 0 }
+    }
+
+    fn deposit(modify self, cents: Int64) {
+        self.cents = self.cents + cents
+    }
+
+    fn line(self) -> String {
+        return "\{self.owner} has \{self.cents} cents"
+    }
+}
+
+export fn demo() -> String {
+    let mut a = Account.forOwner("Ada")
+    a.deposit(250)
+    a.deposit(50)
+    return a.line()
+}
