@@ -3537,8 +3537,13 @@ pub fn module_doc(source: &str) -> ModuleDoc {
     let (program, _errs) = parser::parse_accum(tokens);
     let mut exports: Vec<DocExport> = Vec::new();
     // A type's own function (`String.join`) is public with its type.
+    let public = |f: &Function| match ast::owner_of(&f.name) {
+        Some((owner, _)) => (program.type_decls.iter())
+            .all(|t| t.name != owner || (t.exported && t.export_to.is_empty())),
+        None => f.exported && f.export_to.is_empty(),
+    };
     for f in program.functions.iter().filter(|f| !f.is_short()) {
-        if (f.exported || ast::owner_of(&f.name).is_some()) && f.export_to.is_empty() {
+        if public(f) {
             exports.push(DocExport {
                 name: f.name.to_string(),
                 kind: SymbolKind::Function,
@@ -4655,6 +4660,16 @@ mod tests {
         assert_eq!(names, ["b", "A"]);
         assert_eq!(d.exports[0].signature, "fn b() -> Int64");
         assert_eq!(d.exports[1].signature, "type A = { x: Int64 }");
+    }
+
+    #[test]
+    fn module_doc_leaves_out_what_only_named_modules_import() {
+        let src = "export to \"./a\" type W = { x: Int64 }\n\
+                   impl W { fn open(self) -> Int64 { return self.x } }\n";
+        let d = module_doc(src);
+        assert!(d.exports.is_empty());
+        let d = module_doc(&src.replace("export to \"./a\"", "export"));
+        assert_eq!(d.exports.len(), 2);
     }
 
     #[test]
