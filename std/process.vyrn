@@ -43,7 +43,7 @@ export type Streams = Piped | Shared
 /// starts from this program's folder. No shell reads `args`: each is one
 /// argument, whatever it holds. `folder` is where the program starts, this
 /// program's folder where it is `None`. It gets this program's environment with
-/// `variables` over it.
+/// `variables` over it, whose names hold no `=`.
 export type Command = {
     export program: String,
     export args: Array<String>,
@@ -113,7 +113,8 @@ impl CommandError {
 
 /// Starts `c` and waits until it ends. An exit code other than 0 is an `Ok`
 /// too: only a program that did not start is an `Err`. A `race` or `timeout`
-/// that cancels the wait kills the program.
+/// that cancels the wait kills the program. It kills that one alone: a program
+/// it started runs on, and nobody reads what that one writes.
 export fn runCommand(c: Command) -> Result<CommandOutput, CommandError> {
     let mut head = field("run") + field(c.program) + field(c.folder ?? "")
     let mut input: Array<UInt8> = []
