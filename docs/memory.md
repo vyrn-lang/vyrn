@@ -96,6 +96,21 @@ returns. The receiver of a rebuilding builtin (`xs.copyFrom(xs)`) is put back,
 not consumed, and `xs.append(xs)` is refused, because `append` consumes its
 argument.
 
+A rebuilding builtin (`push`, `append`, `reserve`) hands its receiver's buffer
+to its result. `p.xs = p.xs.push(v)`, which `p.xs.push(v)` abbreviates, puts
+the result back into the place it came from, so the receiver may be any place,
+module state and a `modify` parameter included. Any other use of the result
+takes the receiver, as `consume` does: `let ys = xs.push(v)` and
+`p.a = p.b.push(v)` are refused where the body does not own the receiver or it
+is an element. Two index expressions name one element where they read alike and
+call nothing.
+
+Module state given to a `modify` parameter is exclusive for the whole call.
+With `let mut g`, `f(g)` and `f(g.xs)` are refused where `f`, or anything the
+call runs, reads or stores into `g` by its name. A host import may run any
+`export extern` function, so it counts as what those use. `g` counts whole:
+`f(g.a)` is refused where `f` reads `g.b`.
+
 A `consume` record parameter that the function returns on every path, changed
 only field by field, is the result. The function works in the caller's
 storage and writes no separate result, so `b = advance(b, dt)` copies no
@@ -380,11 +395,11 @@ The target is wasm32. A pointer is 4 bytes.
 - A record's fields sit in descending alignment, then by name, whatever order
   its type declares (`in_layout_order` in `vyrn-codegen`). No field pads
   before another.
-- A `read` or `modify` aggregate argument is passed as its address. Only
-  module state that is an aggregate or owns heap can hold it during the call,
-  so the callee uses that address unless it may store into such state (`read`)
-  or read or store any module state (`modify`); then it copies the argument
-  in, and a `modify` one back out at return. A `consume` aggregate argument is
+- A `read` or `modify` aggregate argument is passed as its address, and the
+  callee uses it there. A `read` one is copied in where the callee may store
+  into module state that can hold it: an aggregate, or state that owns heap.
+  A `modify` argument of one word is loaded at entry and stored back at
+  return. A `consume` aggregate argument is
   used at its address: during the call only the callee touches it, because
   every call passes an out-pointer apart from it, and the caller never reads
   it after. An `export` or `gen` function with an aggregate result copies it.
@@ -420,6 +435,8 @@ Each rule has one home. The names below are the entry points.
   body; `kernel::placement` reports the releases it is missing.
   `Kernel::exclusive` states the exclusivity of a `modify` or `consume`
   argument, by path.
+- `vyrn-lower/src/effects.rs`: what a call may do. `Judged::lend_rules`
+  refuses a call that uses the module state it is given as `modify`.
 - `vyrn-lower/src/kernel/state.rs`: the linear judgment's `State` at one
   point of the walk, as layers over the state a branch forked from.
 - `vyrn-lower/src/typed.rs`: the typed judgment.

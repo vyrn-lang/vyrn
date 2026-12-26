@@ -6027,7 +6027,7 @@ impl<'a> Walk<'a> {
                 match (kind, frame) {
                     (Callee::Ctor, _) => {}
                     (Callee::Fn(_), Some(u)) if !u.effects.has(Effect::Extern) => {
-                        gs.extend(u.writes.iter().map(String::as_str))
+                        gs.extend(u.writes.iter().map(|g| g.as_str()))
                     }
                     _ => return every(),
                 }

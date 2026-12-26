@@ -1,0 +1,30 @@
+type Two = { a: Array<String>, b: Array<String>, m: Array<Array<String>> }
+
+let mut xs: Array<String> = ["x"]
+let mut ys: Array<String> = ["y"]
+let mut one: Two = Two { a: ["a"], b: ["b"], m: [["c"], ["d"]] }
+
+fn reads(b: Array<String>) -> Int64 {
+    let z = b.push("k")
+    return z.length
+}
+
+fn writes(b: modify Two) -> Int64 {
+    let z = b.a.push("k")
+    return z.length
+}
+
+fn elements(i: Int64) {
+    let mut l = Two { a: ["a"], b: ["b"], m: [["c"], ["d"]] }
+    l.m[0] = l.m[1].push("k")
+    one.m[i] = one.m[0].push("k")
+}
+
+fn main() -> Int64 {
+    let z = xs.push("k")
+    xs = ys.push("k")
+    one.a = one.b.push("k")
+    one.a = one.b.reserve(100)
+    xs = xs.push("k").push("\{xs.length}")
+    return z.length
+}

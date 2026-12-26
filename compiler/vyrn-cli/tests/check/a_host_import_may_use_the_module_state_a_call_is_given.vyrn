@@ -1,0 +1,21 @@
+let mut xs: Array<Int64> = []
+let mut turns: Int64 = 0
+
+extern fn poke() -> Unit
+
+export extern fn size() -> Int64 {
+    turns = turns + 1
+    return xs.length
+}
+
+fn grow(to: modify Array<Int64>) {
+    to.push(1)
+    poke()
+}
+
+fn main() -> Int64 {
+    grow(xs)
+    let mut own: Array<Int64> = []
+    grow(own)
+    return 0
+}
