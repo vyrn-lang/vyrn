@@ -179,6 +179,7 @@ pull request.
 - `assert` and `assertEq` are legal only in a `test` body; tests and benches are checked and then stripped from `run` and `build`.
 - `blackBox` is legal only in a `bench` or `test` body.
 - A mark on a `test` block is an expression of a type that implements `std/test`'s `TestMark`, not constant data: the parser writes the marks into the body, behind `planning()`, so the checker's rule for an argument is the only rule, and a mark may read the machine. The compiler and the runner name no mark. A hook is a marked block, so hooks need no syntax.
+- A snapshot is a file of its own holding the text as it is, not an entry in one file of escaped strings: a diff shows the change, an editor opens it in its own language, and two branches that add snapshots do not conflict. `std/snapshot` reads and writes it as any program would; the runner says where the files are and records which ones a run opened, so it knows the ones nobody reads.
 - Files run in processes of their own, not threads: a process start costs 3 ms against 70 ms or more to check a small file, and no state, output or crash crosses from one file to another.
 - Logging is `logger(name)` with five levels, and the level and sink are set in one static `logging { level, sink }` block. Logs go to stderr.
 

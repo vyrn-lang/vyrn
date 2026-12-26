@@ -30,6 +30,10 @@ pub struct Policy {
     /// The store's fuel. `Some` needs a module compiled by an engine with fuel
     /// on.
     pub fuel: Option<u64>,
+    /// Variables the environment holds before this process's own.
+    pub env: Vec<(String, String)>,
+    /// Keeps each file the guest opens in [`Wasi::opened`].
+    pub log_opens: bool,
 }
 
 impl Policy {
@@ -43,6 +47,8 @@ impl Policy {
             capture_stdout: true,
             capture_stderr: true,
             fuel: Some(fuel),
+            env: Vec::new(),
+            log_opens: false,
         }
     }
 }
@@ -65,6 +71,8 @@ pub struct Wasi {
     pub stdout: Option<Vec<u8>>,
     /// Standard error if captured; `None` writes it through.
     pub stderr: Option<Vec<u8>>,
+    /// Each file opened under [`Policy::log_opens`], and whether to write.
+    pub opened: Option<Vec<(PathBuf, bool)>>,
     files: HashMap<i32, std::fs::File>,
     /// A directory opened for `fd_readdir`: its entries as `(name, filetype)`,
     /// read once at the open, `.` and `..` first as the `wasmtime` CLI reports
@@ -79,8 +87,10 @@ pub struct Wasi {
 impl Wasi {
     fn new(policy: &Policy, argv: &[String]) -> Wasi {
         let environ = match policy.ambient {
-            Some(_) => std::env::vars_os()
-                .map(|(k, v)| {
+            Some(_) => (policy.env.iter())
+                .map(|(k, v)| (k.into(), v.into()))
+                .chain(std::env::vars_os())
+                .map(|(k, v): (std::ffi::OsString, std::ffi::OsString)| {
                     let mut e = k.into_encoded_bytes();
                     e.push(b'=');
                     e.extend(v.into_encoded_bytes());
@@ -98,6 +108,7 @@ impl Wasi {
             environ,
             stdout: policy.capture_stdout.then(Vec::new),
             stderr: policy.capture_stderr.then(Vec::new),
+            opened: policy.log_opens.then(Vec::new),
             files: HashMap::new(),
             dirs: HashMap::new(),
             next_fd: PREOPEN_FD + 1,
@@ -629,6 +640,9 @@ fn link<X: 'static>(linker: &mut Linker<Guest<X>>, policy: &Policy) -> wasmtime:
                     // CLI refuses it with EISDIR.
                     if f.metadata().map(|m| m.is_dir()).unwrap_or(false) {
                         return ISDIR;
+                    }
+                    if let Some(opened) = &mut host.opened {
+                        opened.push((full, rights & RIGHT_FD_WRITE != 0));
                     }
                     let fd = host.next_fd;
                     host.next_fd += 1;

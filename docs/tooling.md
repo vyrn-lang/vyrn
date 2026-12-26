@@ -337,12 +337,20 @@ holds its own `vyrn.json` or `Cargo.toml`, a hidden directory, and `target`, `ve
   `junit` and `github` (annotations on a pull request) write one document over every
   file, to the file or to standard output. Give it again for a second document:
   `--reporter dots --reporter junit=out.xml`.
+- `--update`: keeps the text of each snapshot that differs and removes the snapshots
+  no test reads.
 
 A mark on a test, such as `@Skip`, `@Retry` or a hook, comes from
 [`std/test`](api/std/test.md). A marked block states its plan in an instance of its own
 before the tests run. A hook that fails fails the test it ran for, and its message names
 the hook; after a failed `@BeforeAll` no test runs. `@AfterEach` and `@AfterAll` run
 whatever failed before them.
+
+[`assertSnapshot`](api/std/snapshot.md) compares a text with the file
+`snapshots/<test file>/<name>` beside the test file. A run writes a file that is missing,
+fails on one that differs and shows the lines that changed. Where the variable `CI` is
+set, a missing file fails too. A snapshot no test read is named only after a run in which
+every test of the file ran and passed. The files must be under the working directory.
 
 ### `vyrn bench [file] [--name <substring>] [...]`
 

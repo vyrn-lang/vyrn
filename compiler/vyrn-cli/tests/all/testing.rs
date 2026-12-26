@@ -531,3 +531,60 @@ fn a_directory_runs_each_file_and_a_document_covers_them_all() {
         assert!(shards[k].starts_with(file), "{}", shards[k]);
     }
 }
+
+#[test]
+fn a_snapshot_is_written_once_compared_and_updated() {
+    let dir = scratch("snapshots");
+    let kept = dir.join("snapshots/t/menu/open.txt");
+    let run = |text: &str, ci: &str, more: &[&str]| {
+        let source = format!(
+            "import {{ assertSnapshot }} from \"std/snapshot\"\ntest \"menu\" {{\n    \
+             assertSnapshot(\"menu/open.txt\", {text:?})\n}}\n"
+        );
+        std::fs::write(dir.join("t.vyrn"), source).unwrap();
+        let mut c = vyrn();
+        c.current_dir(&*dir).env("CI", ci).args(["test", "t.vyrn"]);
+        let out = c.args(more).output().unwrap();
+        (out.status.code(), norm(&out.stdout) + &norm(&out.stderr))
+    };
+    let (code, said) = run("a\nb\n", "true", &[]);
+    assert_eq!(code, Some(1));
+    assert!(
+        said.contains("line 3: there is no snapshot snapshots/t/menu/open.txt."),
+        "{said}"
+    );
+    assert!(!kept.exists());
+    let (code, said) = run("a\nb\n", "", &[]);
+    assert_eq!(code, Some(0), "{said}");
+    assert!(
+        said.ends_with("1 snapshot written in snapshots/t\n"),
+        "{said}"
+    );
+    std::fs::write(&kept, "a\r\nb\r\n").unwrap();
+    let (code, said) = run("a\nb\n", "true", &[]);
+    assert_eq!(code, Some(0), "{said}");
+    let (code, said) = run("a\nB\n", "", &[]);
+    assert_eq!(code, Some(1));
+    assert!(
+        said.contains("differs:\n  line 2:\n  - b\n  + B\n"),
+        "{said}"
+    );
+    let old = dir.join("snapshots/t/old.txt");
+    std::fs::write(&old, "x").unwrap();
+    let (code, said) = run("a\nb\n", "", &[]);
+    assert_eq!(code, Some(0));
+    assert!(
+        said.contains("no test reads, which --update removes: snapshots/t/old.txt"),
+        "{said}"
+    );
+    let (code, said) = run("a\nB\n", "", &["--name", "menu", "--update"]);
+    assert_eq!(code, Some(0), "{said}");
+    assert!(old.exists(), "a filtered run removes nothing");
+    assert_eq!(std::fs::read_to_string(&kept).unwrap(), "a\nB\n");
+    let (_, said) = run("a\nB\n", "", &["--update"]);
+    assert!(
+        said.contains("1 snapshot removed: snapshots/t/old.txt"),
+        "{said}"
+    );
+    assert!(!old.exists());
+}

@@ -1,0 +1,138 @@
+/// Compares a test's text with the one a file keeps, and shows what changed.
+///
+/// ```vyrn
+/// import { assertSnapshot } from "std/snapshot"
+///
+/// test "the cart page" {
+///     assertSnapshot("cart.html", toHtmlString(cartPage([])))
+/// }
+/// ```
+///
+/// Each snapshot is a file of its own: the one above, in `shop.vyrn`, is
+/// `snapshots/shop/cart.html` beside it. The first run writes it. Commit it, and a
+/// later run fails when the text differs. `vyrn test --update` keeps the new texts and
+/// removes the files no test reads any more. Where the variable `CI` is set, a missing
+/// file fails instead of being written, because nobody would commit it.
+
+import { createDir, readFile, writeFile } from "std/fs"
+import { env } from "std/env"
+import { assert, assertEq, panic } from "std/assert"
+
+/// The directory of this file's snapshots, and what to do with a text that has none
+/// or another one: `vyrn test` sets both.
+let dirVar = "VYRN_SNAPSHOTS"
+
+let modeVar = "VYRN_SNAPSHOT_MODE"
+
+/// How many lines of a change a failure shows on each side.
+let shownLines = 12
+
+/// Fails unless `text` is what the snapshot `name` holds. `name` is a file name, such as
+/// `"menu.txt"`, or a path under the snapshots, such as `"menu/open.txt"`.
+export fn assertSnapshot(name: String, text: String, callerLine: Int64) {
+    if let Some(why) = refused(name, text) {
+        panic("assertion failed at line \{callerLine}: \{why}")
+    }
+}
+
+/// Keeps or compares `text`, and says why the assertion fails, if it does.
+fn refused(name: String, text: String) -> Option<String> {
+    if !plainPath(name) {
+        return Some("`\{name}` is no snapshot name: it takes letters, digits, `.`, `-`, `_` and `/`")
+    }
+    let Some(dir) = env(dirVar) else {
+        return Some("only `vyrn test` keeps snapshots")
+    }
+    let mode = env(modeVar) ?? "check"
+    let path = "\{dir}/\{name}"
+    match readFile(path) {
+        Ok(kept) => {
+            // Git may have written the file with CRLF line ends.
+            if kept == text || !text.contains("\r") && kept.replace("\r\n", "\n") == text {
+                return None
+            }
+            if mode != "update" {
+                return Some("the snapshot \{path} differs:\n\{changes(kept, text)}")
+            }
+        }
+        Err(_) => {
+            if mode == "check" {
+                return Some("there is no snapshot \{path}. Run `vyrn test` here and commit the file")
+            }
+        }
+    }
+    let parent = path.slice(0, path.lastIndexOf("/") ?? 0) ?? "."
+    if let Err(why) = createDir(parent) {
+        return Some("\{why}. Snapshots go under the directory `vyrn test` runs in")
+    }
+    if let Err(why) = writeFile(path, text) {
+        return Some(why)
+    }
+    return None
+}
+
+/// Whether `name` is a path that stays under its directory on every system.
+fn plainPath(name: String) -> Bool {
+    for part in name.split("/") {
+        if part == "" || part.startsWith(".") {
+            return false
+        }
+        for c in bytes(part) {
+            let word = c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
+            if !word && c != '.' && c != '-' && c != '_' {
+                return false
+            }
+        }
+    }
+    return true
+}
+
+/// The lines from the first that differs to the last, `- ` before one of `old` and `+ `
+/// before one of `new`, under the line number the change starts at.
+fn changes(old: String, new: String) -> String {
+    let was = old.lines()
+    let is = new.lines()
+    let mut head = 0
+    while head < was.length && head < is.length && was[head] == is[head] {
+        head = head + 1
+    }
+    let mut wasEnd = was.length
+    let mut isEnd = is.length
+    while wasEnd > head && isEnd > head && was[wasEnd - 1] == is[isEnd - 1] {
+        wasEnd = wasEnd - 1
+        isEnd = isEnd - 1
+    }
+    if head == wasEnd && head == isEnd {
+        return "  only the line ends differ"
+    }
+    let mut out = ["  line \{head + 1}:"]
+    side(out, was, "  - ", head, wasEnd)
+    side(out, is, "  + ", head, isEnd)
+    return String.join(out, "\n")
+}
+
+fn side(out: modify Array<String>, lines: Array<String>, mark: String, from: Int64, to: Int64) {
+    let mut i = from
+    while i < to && i < lines.length && i < from + shownLines {
+        out.push("\{mark}\{lines[i]}")
+        i = i + 1
+    }
+    if i < to {
+        out.push("\{mark}.. \{to - i} more")
+    }
+}
+
+test "a change shows its first line and both sides" {
+    assertEq(changes("a\nb\nc", "a\nB\nc"), "  line 2:\n  - b\n  + B")
+    assertEq(changes("a\n", "a\nb\n"), "  line 2:\n  + b")
+    assertEq(changes("a", "a\n"), "  only the line ends differ")
+}
+
+test "a name stays under its directory" {
+    assert(plainPath("menu/open.txt"))
+    assert(!plainPath("../x"))
+    assert(!plainPath("/x"))
+    assert(!plainPath("a//b"))
+    assert(!plainPath("c:x"))
+    assert(!plainPath(""))
+}

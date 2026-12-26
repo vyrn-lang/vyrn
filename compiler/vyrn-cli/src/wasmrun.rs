@@ -72,6 +72,10 @@ pub struct Run {
     pub meter: bool,
     /// Samples the guest's wall time into [`Outcome::profile`].
     pub sampled: bool,
+    /// Variables the environment holds before this process's own.
+    pub env: Vec<(String, String)>,
+    /// Keeps each file the guest opens, for [`Resident::opened`].
+    pub log_opens: bool,
     /// Lets [`Resident::limit`] end a call that runs too long.
     pub limited: bool,
     /// Takes what a module that serves measured so far, again and again while it waits
@@ -707,6 +711,8 @@ fn open(
         capture_stderr: run.capture_stderr,
         // A budget nothing exhausts: the counter is read, never a stop.
         fuel: (module.gauge == Gauge::Fuel).then_some(u64::MAX),
+        env: run.env.clone(),
+        log_opens: run.log_opens,
     };
     let extra = Extra {
         checks: module.checks.clone(),
@@ -1375,6 +1381,11 @@ impl Resident {
             let _ = self.release(p);
         }
         out.map(|_| ()).map_err(|e| self.trapped(door, e))
+    }
+
+    /// Each file the guest opened under [`Run::log_opens`], and whether to write.
+    pub fn opened(&mut self) -> Vec<(std::path::PathBuf, bool)> {
+        (self.store.data_mut().wasi.opened.as_mut()).map_or_else(Vec::new, std::mem::take)
     }
 
     /// Ends each later call that takes longer than `most` in real time, a wait for a reply

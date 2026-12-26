@@ -58,6 +58,8 @@ struct FileRun {
     cases: Vec<Case>,
     /// The tests an `@Only` beside them left out.
     left_out: usize,
+    /// What became of its snapshots, a line each.
+    notes: Vec<String>,
 }
 
 impl FileRun {
@@ -225,6 +227,8 @@ fn read_json(text: &str) -> Option<FileRun> {
         broken: text(f, "error"),
         cases: cases.collect::<Option<_>>()?,
         left_out: num(f, "leftOut")? as usize,
+        // The child printed them.
+        notes: Vec::new(),
     })
 }
 
@@ -398,6 +402,8 @@ struct Asked {
     seed: Option<u64>,
     /// The limit of a run with no `@Timeout`.
     timeout: Option<u64>,
+    /// Keeps each snapshot that differs, and removes those no test reads.
+    update: bool,
     told: Told,
 }
 
@@ -419,6 +425,7 @@ impl Asked {
             bail: positive("--bail")?.map_or(usize::MAX, |n| n as usize),
             seed,
             timeout: positive("--timeout")?,
+            update: call.has("--update"),
             told: Told::of(call)?,
         })
     }
@@ -495,6 +502,7 @@ fn one_file(call: &Call, asked: &Asked, path: &str) -> Outcome {
 fn ended(live: &Reporter, run: &FileRun, passed: &str, seed: Option<u64>) {
     let end = live.end.map_or(String::new(), |end| end(run));
     println!("{end}{}", run.footer(passed));
+    run.notes.iter().for_each(|n| println!("{n}"));
     if let Some(seed) = seed {
         println!("shuffled: --seed {seed} repeats this order");
     }
@@ -512,6 +520,7 @@ pub(super) fn check_benches(
         bail: usize::MAX,
         seed: None,
         timeout: None,
+        update: false,
         told: Told {
             live,
             documents: Vec::new(),
@@ -525,6 +534,87 @@ pub(super) fn check_benches(
         true => ExitCode::SUCCESS,
         false => ExitCode::FAILURE,
     })
+}
+
+/// The snapshots of one test file (`std/snapshot`), which a run reads through its
+/// environment.
+struct Snapshots {
+    /// `snapshots/<file's stem>` beside the file, from the working directory: a guest
+    /// reaches no file above that.
+    dir: String,
+    update: bool,
+}
+
+impl Snapshots {
+    fn of(path: &str, update: bool) -> Snapshots {
+        let real = std::fs::canonicalize(path).ok();
+        let cwd = std::env::current_dir().and_then(std::fs::canonicalize).ok();
+        let under = (real.as_ref().zip(cwd.as_ref())).and_then(|(p, d)| p.strip_prefix(d).ok());
+        let path = under.unwrap_or(Path::new(path));
+        let dir = path.with_extension("");
+        let stem = dir.file_name().unwrap_or_default();
+        let dir = dir.with_file_name("snapshots").join(stem);
+        Snapshots {
+            dir: dos_to_slash(&dir.to_string_lossy()),
+            update,
+        }
+    }
+
+    /// The variables `std/snapshot` reads.
+    fn env(&self) -> Vec<(String, String)> {
+        let mode = match (self.update, std::env::var_os("CI")) {
+            (true, _) => "update",
+            (false, Some(ci)) if !ci.is_empty() && ci != "false" => "check",
+            (false, _) => "new",
+        };
+        vec![
+            ("VYRN_SNAPSHOTS".to_string(), self.dir.clone()),
+            ("VYRN_SNAPSHOT_MODE".to_string(), mode.to_string()),
+        ]
+    }
+
+    /// What to say of the snapshots after a run that opened `opened`. `whole` is
+    /// whether every test of the file ran and passed, so a snapshot no test read has
+    /// no reader; an update removes it.
+    fn notes(&self, opened: Vec<(PathBuf, bool)>, whole: bool) -> Vec<String> {
+        let count = |n: usize, what: &str| match n {
+            1 => format!("1 snapshot {what}"),
+            n => format!("{n} snapshots {what}"),
+        };
+        let root = std::env::current_dir().unwrap_or_default();
+        let mut used = std::collections::BTreeMap::new();
+        for (file, wrote) in opened {
+            let rel = file.strip_prefix(&root).unwrap_or(&file);
+            let rel = dos_to_slash(&rel.to_string_lossy());
+            if rel.starts_with(&format!("{}/", self.dir)) {
+                *used.entry(rel).or_insert(false) |= wrote;
+            }
+        }
+        let mut notes = Vec::new();
+        match used.values().filter(|w| **w).count() {
+            0 => {}
+            n => notes.push(format!("{} in {}", count(n, "written"), self.dir)),
+        }
+        let kept = match whole {
+            true => files_under(Path::new(&self.dir), &[]),
+            false => Vec::new(),
+        };
+        let unread: Vec<String> = kept.into_iter().filter(|f| !used.contains_key(f)).collect();
+        if unread.is_empty() {
+            return notes;
+        }
+        let names = unread.join(", ");
+        if self.update {
+            unread.iter().for_each(|f| {
+                let _ = std::fs::remove_file(f);
+            });
+            notes.push(format!("{}: {names}", count(unread.len(), "removed")));
+        } else {
+            let unread = count(unread.len(), "that no test reads");
+            notes.push(format!("{unread}, which --update removes: {names}"));
+        }
+        notes
+    }
 }
 
 /// How to run one block: `std/test`'s `TestPlan`.
@@ -634,7 +724,10 @@ fn run_bodies(
         vyrn_codegen::direct::compile(&prog, world)
     };
     let bytes = failed(compiled)?;
+    let snapshots = Snapshots::of(path, asked.update);
     let mut how = wasmrun::Run {
+        env: snapshots.env(),
+        log_opens: true,
         argv: vec![path.to_string()],
         // Read per body: a trap's wording is the failure's message.
         capture_stderr: true,
@@ -796,6 +889,12 @@ fn run_bodies(
             ends(&mut run, k, Status::Failed, m, 1, millis(from));
         }
     }
+
+    let whole = asked.name.is_none()
+        && run.left_out == 0
+        && run.cases.len() == tests.len()
+        && run.cases.iter().all(|c| c.status == Status::Passed);
+    run.notes = snapshots.notes(res.opened(), whole);
 
     if let Some(((_, stamp), measured)) = profile.zip(res.profile()) {
         let spelled = |name: &str| {

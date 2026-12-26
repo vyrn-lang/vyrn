@@ -409,15 +409,22 @@ fn panic_locals(program: &Program) -> HashSet<String> {
 ///   `@panicAt(msg)`. The lowering appends the call's line, which a body's
 ///   recheck key counts from the body's first. None in the runtime module:
 ///   its `panic` is a fixed `trap.rs` wording (`malloc`'s `out of memory`),
-///   printed without a site. None in [`ASSERT_SPEC`] either: its message names the caller's line. An
-///   unimported `panic` stays, an unknown name to the checker.
+///   printed without a site. None in std where the message spells
+///   [`crate::ast::CALLER_LINE`]: it names the caller's line. An unimported
+///   `panic` stays, an unknown name to the checker.
 /// - a quote ([`crate::ast::QUOTE`]) gains the module key, its parts' author.
 fn site_stamp<'a>(
     file: &'a str,
     key: &'a str,
     locals: &'a HashSet<String>,
 ) -> impl FnMut(&mut Expr) + 'a {
-    let unsited = matches!(file.strip_suffix(".vyrn"), Some(RUNTIME_SPEC | ASSERT_SPEC));
+    let unsited = file.strip_suffix(".vyrn") == Some(RUNTIME_SPEC);
+    let std = file.starts_with("std/");
+    let names_caller = move |message: &Expr| {
+        let mut names = Vec::new();
+        crate::ast::expr_spelled(message, &mut names);
+        std && names.contains(&crate::ast::CALLER_LINE)
+    };
     move |e: &mut Expr| {
         if let Expr::Call {
             form: _,
@@ -430,7 +437,7 @@ fn site_stamp<'a>(
         } = e
         {
             let panic = locals.contains(name.as_str()) || name == PANIC_AT;
-            if panic && args.len() == 1 && !unsited {
+            if panic && args.len() == 1 && !unsited && !names_caller(&args[0]) {
                 *name = PANIC_AT.to_string();
                 args.push(Expr::str(file));
             } else if name == crate::ast::QUOTE
@@ -1542,9 +1549,6 @@ runtime_calls! {
     // The instrument's count of a block another instance made.
     audit_arrive = "auditArrive" (I32) -> ();
 }
-
-/// The module of `panic`, `assert` and `assertEq`.
-pub const ASSERT_SPEC: &str = "std/assert";
 
 /// The module of the host's waits and the run queue.
 pub const TASK_SPEC: &str = "std/task";

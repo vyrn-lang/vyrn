@@ -464,6 +464,7 @@ const COMMANDS: &[Cmd] = &[
     ]),
     cmd("test", Host::Emit, Pos::Many("file|dir"), testrun::test_cmd, "runs the `test` blocks of a file, or of every file of a directory or the project, several files at a time", &[
         Flag("--name", Some("substring"), "runs the tests whose name holds it"),
+        Flag("--update", None, "keeps the snapshots that differ (std/snapshot), and removes those no test reads"),
         Flag("--bail", Some("N"), "stops after N failures"),
         Flag("--timeout", Some("ms"), "fails a test that runs longer, where its `@Timeout` sets no other limit"),
         Flag("--shuffle", None, "runs each file's tests in another order every time, and prints the seed"),
