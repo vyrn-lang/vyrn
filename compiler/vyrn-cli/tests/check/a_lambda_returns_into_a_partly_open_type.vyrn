@@ -26,5 +26,8 @@ fn main() -> Int64 {
     let b: Result<Int64, String> = run(n -> { return Err("no") })
     let c = run<Bool>(n -> Err("no"))
     print("\{b ?? 1} \{c ?? true}")
+    // The branches of an `if` in an `Ok` say what `T` is.
+    let d = run(n -> { return Ok(if n > 2 { 0 } else { 7 }) })
+    print("\{d ?? 1}")
     return 0
 }

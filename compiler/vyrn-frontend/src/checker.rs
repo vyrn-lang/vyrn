@@ -8794,6 +8794,8 @@ impl<'a> Checker<'a> {
             let want = res_pair
                 .as_ref()
                 .map(|(t, e)| if ok { t.clone() } else { e.clone() });
+            // An open half says nothing: an `if` would join its branches to it.
+            let want = want.filter(|w| !self.is_open_param(w));
             let aty = self.expr(&args[0], scope, want.as_ref(), fn_ret)?;
             let (mut t, mut e) = match res_pair {
                 Some(pair) => pair,
