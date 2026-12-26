@@ -2861,9 +2861,8 @@ fn literal<'b>(body: &'b Body, r: Name, program: &Program) -> Option<&'b str> {
     variant_of(let_of(body, r)?, program).map(|(c, _)| c)
 }
 
-/// What the `let` of `r` in `body` binds, where no row stores into `r`.
 /// The name `n` is a structural copy of (`let n = @copy(read m)`), where the
-/// body never writes `m` and binds `n` once: the two hold one value.
+/// body writes neither: the two hold one value.
 fn copied_from(body: &Body, n: Name) -> Option<Name> {
     let Rhs::Call {
         kind: Callee::Reserved,
@@ -2880,11 +2879,15 @@ fn copied_from(body: &Body, n: Name) -> Option<Name> {
     let (true, Some(Val::Name(m))) = (callee == crate::core::COPY, arg_val(a)) else {
         return None;
     };
-    let state = vyrn_frontend::own::StateCallees::new();
-    let on = crate::kernel::Root::N(m);
-    (!crate::kernel::writes(&body.stmts, on, "", &body.names, None, &state)).then_some(m)
+    let written = |x: Name| {
+        let stored = vyrn_frontend::core::rows(&body.stmts)
+            .any(|(s, _)| matches!(s, St::Store { place, .. } if place.root() == Some(x)));
+        stored || crate::kernel::modifies(&body.stmts, crate::kernel::Root::N(x), &body.names)
+    };
+    (!written(n) && !written(m)).then_some(m)
 }
 
+/// What the `let` of `r` in `body` binds, where no row stores into `r`.
 fn let_of(body: &Body, r: Name) -> Option<&Rhs> {
     let mut made = None;
     for (s, _) in vyrn_frontend::core::rows(&body.stmts) {
