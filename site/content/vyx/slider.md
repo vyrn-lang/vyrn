@@ -7,7 +7,7 @@ order: 14
 
 ## Example {#example}
 
-Use it where the exact number matters little. An [input](/vyx/input.html) of the kind `number` is better for an exact one.
+Use it if the exact number does not matter much, otherwise use a [number input](/vyx/number-input.html).
 
 [Volume](../../demos/Volume.vyx)
 

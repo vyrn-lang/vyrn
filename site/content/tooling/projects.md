@@ -17,7 +17,7 @@ A single file needs no project. For more, `vyrn new shop` makes a directory with
 }
 ```
 
-`main` is the file that `vyrn run`, `check` and `build` use when you name none.
+`main` is the file for `vyrn run`, `check` and `build` if you do not name one.
 
 ## C libraries {#c}
 

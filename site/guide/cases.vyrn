@@ -1,5 +1,5 @@
-// `cases` splits a proof where the function splits: by a constructor, or by
-// whether a claim holds.
+// `cases` splits a proof in the same way as the function: by a constructor, or by whether
+// a claim holds.
 import { Nat } from "std/logic"
 
 type Red = {}

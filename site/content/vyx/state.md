@@ -15,7 +15,7 @@ The template reads `state.count`. Only the code of an event may change it, by it
 
 ## Which copy is which {#copies}
 
-A copy is known by its place in the template and by the `:key` of each `v-for` around it. A row that moves in a list keeps its state, and a row that goes loses it. A start value follows the prop until an event changes that copy.
+A copy is known by its place in the template and by the `:key` of each `v-for` around it. A row that moves in a list keeps its state, and loses it if the row is removed. A start value follows the prop until an event changes that copy.
 
 ## Where it runs {#where}
 

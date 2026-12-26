@@ -7,7 +7,7 @@ order: 6
 
 ## Example {#example}
 
-The steps show a place and are no links.
+The steps show how far the reader is. They are not links.
 
 [CheckoutSteps](../../demos/CheckoutSteps.vyx)
 

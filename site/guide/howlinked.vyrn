@@ -1,4 +1,4 @@
-// A list where an element is removed from the middle in one step. `std/slots`
+// A list that can remove an element from the middle in one step. `std/slots`
 // holds the elements, and a handle names one without borrowing it.
 import { Slots, Handle, newSlots, insert, get, remove, alive } from "std/slots"
 

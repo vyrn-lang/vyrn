@@ -63,7 +63,7 @@ impl Owned for Channel {
     }
 }
 
-/// Ends the output of the session, or all of it where `whole`. Nobody waits for
+/// Ends the output of the session, or all of it if `whole`. Nobody waits for
 /// a failure: a release forks this, because a release does not wait. A client
 /// that takes no byte any more holds up the end for half a second.
 fn ending(session: Int64, socket: Int64, whole: Bool) {
@@ -181,7 +181,7 @@ impl TlsConnection {
 
     /// Speaks TLS on `c` from here. The certificate has to name `host` and lead
     /// to one of the PEM certificates `roots`, or to a public authority's root
-    /// where `roots` is "". `NotTrusted` where it does not.
+    /// if `roots` is "". `NotTrusted` if it does not.
     fn over(c: consume Connection, host: String, roots: String) -> Result<TlsConnection, NetError> {
         let at = c.peerHost.copy()
         let port = c.peerPort
@@ -199,18 +199,18 @@ impl TlsConnection {
         return Ok(t)
     }
 
-    /// The next bytes that came, at most `most` of them: none once the other side
-    /// said that it sends no more. One that is cut off is `ConnectionClosed`.
+    /// The next bytes that came, at most `most` of them. The array is empty when the
+    /// other side said that it sends no more. One that is cut off is `ConnectionClosed`.
     fn read(self, most: Int64 where value > 0) -> Result<Array<UInt8>, NetError> {
         return await readTls(self.channel.session, self.channel.socket, most)
     }
 
-    /// `read`, or `None` where nothing came within `ms` milliseconds.
+    /// `read`, or `None` if nothing came within `ms` milliseconds.
     fn readWithin(self, ms: Int64, most: Int64 where value > 0) -> Result<Option<Array<UInt8>>, NetError> {
         return await readTlsWithin(self.channel, ms, most)
     }
 
-    /// Exactly `n` bytes; `ConnectionClosed` where the other side ends before.
+    /// Exactly `n` bytes; `ConnectionClosed` if the other side ends before.
     fn readExactly(self, n: Int64) -> Result<Array<UInt8>, NetError> {
         return await readTlsAll(self.channel.session, self.channel.socket, n)
     }
@@ -251,7 +251,7 @@ impl TlsInput {
         return await readTls(self.channel.session, self.channel.socket, most)
     }
 
-    /// `read`, or `None` where nothing came within `ms` milliseconds.
+    /// `read`, or `None` if nothing came within `ms` milliseconds.
     fn readWithin(self, ms: Int64, most: Int64 where value > 0) -> Result<Option<Array<UInt8>>, NetError> {
         return await readTlsWithin(self.channel, ms, most)
     }

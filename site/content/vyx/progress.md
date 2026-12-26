@@ -13,6 +13,6 @@ Without a `value`, the bar moves and claims no amount.
 
 ## Props {#props}
 
-A value outside the range is shown as the nearest end.
+If the value is outside the range, the bar shows the nearest end.
 
 [Progress](../../../std/uikit/Progress.vyx)

@@ -20,7 +20,7 @@ vyrn run site/guide/howfetch.vyrn
 
 It prints `added: 201` and `1 buy milk`.
 
-- `fromJson` checks the answer against the type, so a server that changed its format gives `Invalid` and not a wrong value.
-- `timeout` ends the request where it waits, and gives `None`.
+- `fromJson` checks the answer against the type, and returns `Invalid` if the server changed its format.
+- If the answer takes too long, `timeout` cancels the request and returns `None`.
 - `fetch` does not treat a 404 as an error. Read `res.status`.
 - To send many requests at once, see [Many tasks](/guide/tasks.html#many).

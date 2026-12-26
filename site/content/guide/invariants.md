@@ -7,17 +7,17 @@ order: 2
 
 ## Loop invariants {#invariants}
 
-The compiler finds simple facts about a loop, such as the range of its counter. State the others in a `where` after the loop's condition: what holds at the start of every turn. The compiler proves it twice: where the loop starts, and where a turn ends.
+The compiler finds simple facts about a loop, such as the range of its counter. State the others in a `where` after the loop's condition: what holds at the start of every turn. The compiler proves it for the start of the loop and for the end of each turn.
 
 `all(k in a..b, P)` says that `P` holds for every `k` in the range. `any` says that it holds for one.
 
 [invariants](../../guide/invariants.vyrn)
 
-An invariant never runs, so one that the compiler cannot prove is an error. The message names the line where it may fail.
+If the compiler cannot prove an invariant, that is an error, and the message names the line. Invariants are not checked at run time.
 
 ## Loops that end {#measure}
 
-`decreases(m)` names a number that is never negative and falls on every turn. A loop with one ends.
+`decreases(m)` names a number that is never negative and gets smaller on every turn. This proves that the loop ends.
 
 ## A proof block {#proof}
 
@@ -25,7 +25,7 @@ An invariant never runs, so one that the compiler cannot prove is an error. The 
 
 ## Facts about order {#sorted}
 
-`sorted` is a fact about a whole array. `sort` proves it of its result, and `lowerBound` asks for it. A search of an array that nobody sorted is a compile error.
+`sorted` is a fact about a whole array. `sort` proves it of its result, and `lowerBound` asks for it. Searching an array that is not known to be sorted is a compile error.
 
 [sortedfacts](../../guide/sortedfacts.vyrn)
 

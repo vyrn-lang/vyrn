@@ -23,7 +23,7 @@ Do not use it for passwords or tokens: a reader who sees a few numbers can work 
 
 ## Environment variables {#env}
 
-`env(name)` from [std/env](/docs/std/env.html) is `None` where the variable is not set:
+`env(name)` from [std/env](/docs/std/env.html) returns `None` if the variable is not set:
 
 ```vyrn
 import { env } from "std/env"

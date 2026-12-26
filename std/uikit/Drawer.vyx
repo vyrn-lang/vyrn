@@ -10,7 +10,8 @@ props {
     id: String,
     /// The heading, which names the drawer.
     label: String,
-    /// The edge of the window it stands at. `start` is the left one where text runs to the right.
+    /// The edge of the window. `start` is the left edge in languages written from left to
+    /// right.
     side: Side = "end",
     /// The text of the button that closes the drawer.
     close: String = "Close",

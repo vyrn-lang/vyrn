@@ -8,9 +8,9 @@ order: 1
 ## Every day {#build}
 
 - `vyrn run app.vyrn` compiles and runs. Words after the file go to the program.
-- `vyrn check app.vyrn` looks for mistakes and runs nothing.
+- `vyrn check app.vyrn` reports errors without running the program.
 - `vyrn test app.vyrn` runs its [tests](/tooling/testing.html).
-- `vyrn fmt` writes the one standard layout. It has no options. `--check` changes nothing and fails if a file would change, for CI.
+- `vyrn fmt` writes the one standard layout. It has no options. In CI, `--check` fails if a file is not formatted.
 - `vyrn dev` serves a web project and reloads it when you save.
 
 Inside a [project](/tooling/projects.html) you can leave the file name out.

@@ -18,7 +18,7 @@ export protocol Kernels {
 }
 
 /// How many elements a device folds in one run of `reduce`. The answer depends on
-/// it where `f` rounds.
+/// it if `f` rounds.
 export fn reduceSize() -> Int64 {
     return 256
 }
@@ -53,7 +53,8 @@ export fn reduceEnd<T>(runs: Array<T>, zero: T, f: fn(T, T) -> T effects alloc +
 export type Cpu = { count: Int64 }
 
 impl Cpu {
-    /// The CPU's threads: as many as the host runs jobs on, and one where it runs none.
+    /// The CPU's threads: as many as the host runs jobs on, or one if the host runs no
+    /// jobs.
     fn threads() -> Cpu {
         let n = workers()
         return Cpu { count: if n > 1 { n } else { 1 } }

@@ -9,7 +9,7 @@ order: 2
 
 This is the part most likely to be new. In most languages a rule is code that somebody has to call: a constructor, a schema, a validating function. In Vyrn the rule is part of the type, so an `Age` is a number that already passed it.
 
-The compiler proves the rule where it can. `Age(30)` costs nothing at run time, and `Age(5)` does not compile. For input, `Age?(n)` gives an `Option<Age>`.
+If the number is in the source, the rule is checked at compile time: `Age(30)` has no check at run time, and `Age(5)` does not compile. For input, `Age?(n)` returns an `Option<Age>`.
 
 [Validation](../../compare/types.md)
 
@@ -39,9 +39,9 @@ Read [Ownership](/guide/ownership.html) first. It is where the two languages dif
 
 ## From TypeScript {#typescript}
 
-- Types are checked at run time too, where a value enters the program. `fromJson<User>(text)` checks the shape and every rule, so you need no schema library.
+- `fromJson<User>(text)` checks the shape and every rule of the type at run time. This replaces a schema library.
 - `number` is a type with a width: `Int64`, `Float64`, `UInt8`. Nothing converts by itself.
-- Record types compare by shape, as in TypeScript: a value with more fields fits where fewer are wanted.
+- Record types compare by shape, as in TypeScript: a value with extra fields is accepted.
 - A union is told apart by the name of its record, so it needs no `kind` field. Add one when the JSON should have it.
 - `undefined` and `null` are `Option<T>`, and `a ?? b` works on it.
 - `await` marks a call that waits, but no function is declared `async`. Assigning an object moves it, so write `copy()` to keep both.
@@ -64,4 +64,4 @@ Read [Unions and match](/guide/unions.html), then [Errors](/guide/errors.html).
 - **Exceptions.** A `panic` ends the program, and nothing catches it.
 - **Inheritance.** Use a union, a protocol, or a record inside a record.
 - **Macros.** A generator writes ordinary code, and `vyrn emit-gen` prints it.
-- **Null.** There is no value that a type did not promise.
+- **Null.** A value that can be absent has the type `Option<T>`.

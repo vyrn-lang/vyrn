@@ -3,10 +3,10 @@
 /// A component of the folder is headless: it writes the elements, the names and the
 /// states assistive technology reads, and only the styles its behaviour needs. A class
 /// on its tag styles its root. Each one works from the server's HTML alone;
-/// `web/vyrn-ui.js` adds arrow keys, copying and the current section where a page loads
+/// `web/vyrn-ui.js` adds arrow keys, copying and the current section if a page loads
 /// it.
 ///
-/// ```text
+/// ```vyrn
 /// import { componentsWith } from "std/vyx"
 /// import { home } from componentsWith("./components", "std/components")
 /// ```
@@ -34,7 +34,7 @@ export type NavNode = {
 /// One of a set of values a reader picks from.
 export type Choice = { export value: String, export label: String }
 
-/// Choices under a heading, or under none when `label` is "".
+/// Choices under a heading. If `label` is "", there is no heading.
 export type ChoiceGroup = { export label: String, export choices: Array<Choice> }
 
 /// `choices` as one group without a heading.
@@ -67,7 +67,7 @@ export fn headedGroups(groups: Array<ChoiceGroup>) -> Array<ChoiceGroup> {
 }
 
 /// The labels of the choices whose value is in `values`, in the order they are listed, or
-/// `none` when there is no such choice.
+/// `none` if there is no such choice.
 export fn chosenLabels(groups: Array<ChoiceGroup>, values: Array<String>, none: String) -> String {
     let mut out: Array<String> = []
     for g in groups {
@@ -80,7 +80,8 @@ export fn chosenLabels(groups: Array<ChoiceGroup>, values: Array<String>, none: 
     return if out.length == 0 { none.copy() } else { String.join(out, ", ") }
 }
 
-/// The type of the input of a choice, of which a reader picks one, or any number when `several`.
+/// The input type of a choice: a checkbox if the reader may pick `several`, otherwise a
+/// radio button.
 export fn choiceInput(several: Bool) -> String {
     return if several { "checkbox" } else { "radio" }
 }
@@ -117,7 +118,7 @@ export fn barOrientation(stacked: Bool) -> String {
     return if stacked { "horizontal" } else { "vertical" }
 }
 
-/// One text of a `<TagsInput>`. A comma stands between two, so none holds one.
+/// One text of a `<TagsInput>`. A comma separates them, so a tag cannot contain one.
 export type Tag = String where value =~ "[^,]+"
 
 /// `tags` as the text a `<TagsInput>` holds and a form sends.

@@ -40,9 +40,9 @@ export type Streams = Piped | Shared
 /// A program to start.
 ///
 /// `program` is a name to look up on `PATH`, or a path, which holds a `/` and
-/// starts from this program's folder. No shell reads `args`: each is one
-/// argument, whatever it holds. `folder` is where the program starts, this
-/// program's folder where it is `None`. It gets this program's environment with
+/// starts from this program's folder. No shell reads `args`, so each is one argument,
+/// even with spaces or quotes in it. The program starts in `folder`, or in this program's
+/// folder if `folder` is `None`. It gets this program's environment with
 /// `variables` over it, whose names hold no `=`.
 export type Command = {
     export program: String,
@@ -60,12 +60,12 @@ impl Command {
     }
 }
 
-/// How a program ended: its exit code, 128 plus the signal's number where a
+/// How a program ended: its exit code, 128 plus the signal's number if a
 /// signal ended it, and what it wrote.
 export type CommandOutput = { export code: Int64, export stdout: Array<UInt8>, export stderr: Array<UInt8> }
 
 impl CommandOutput {
-    /// Standard output as text without the newline at its end, "" where it is
+    /// Standard output as text without the newline at its end, "" if it is
     /// not UTF-8.
     fn text(self) -> String {
         return line(self.stdout)
@@ -95,7 +95,7 @@ export type CommandDenied = {}
 
 export type CommandFailed = { export why: String }
 
-/// Why a program did not start. `CommandMissing`: there is none of that name.
+/// Why a program did not start. `CommandMissing`: there is no program of that name.
 /// `CommandDenied`: this program may not run it. `CommandFailed`: any other
 /// reason, in words.
 export type CommandError = CommandMissing | CommandDenied | CommandFailed
@@ -149,7 +149,7 @@ export fn runCommand(c: Command) -> Result<CommandOutput, CommandError> {
     return Err(CommandFailed { why: fieldText(f, 1) })
 }
 
-/// The fields of a reply, none where it holds none.
+/// The fields of a reply, or an empty list if it has no fields.
 fn replied(reply: consume Array<UInt8>) -> Fields {
     return unpacked(reply) ?? noFields()
 }

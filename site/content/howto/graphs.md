@@ -17,4 +17,4 @@ A value has one owner, so two records cannot hold each other. Put them in a `Slo
 
 [howlinked](../../guide/howlinked.vyrn)
 
-A handle to a removed value answers `None`, even after another value took its place. The programs [linkedlist](https://github.com/vyrn-lang/vyrn/blob/main/examples/linkedlist.vyrn) and [tree](https://github.com/vyrn-lang/vyrn/blob/main/examples/tree.vyrn) build a list and a tree this way.
+If the value was removed, its handle returns `None`, even after another value took its place. The programs [linkedlist](https://github.com/vyrn-lang/vyrn/blob/main/examples/linkedlist.vyrn) and [tree](https://github.com/vyrn-lang/vyrn/blob/main/examples/tree.vyrn) build a list and a tree this way.

@@ -34,7 +34,7 @@ export fn demo() -> String {
     let all = purchases()
     let mut lines: Array<String> = []
 
-    // Most first, and by name where the amounts are equal.
+    // Most first, and by name if the amounts are equal.
     let ordered = sort<Then<Desc<Asc<Purchase, amount>>, Asc<Purchase, item>>>(all.copy())
     lines.push(String.join(ordered.map(s -> "\{s.item} \{s.amount}"), ", "))
 

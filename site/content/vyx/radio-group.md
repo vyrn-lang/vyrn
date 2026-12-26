@@ -1,6 +1,6 @@
 ---
 title: "Radio group"
-description: "A question with a few answers, of which the reader picks one: a list, a row or one bar."
+description: "A question with a few answers. The reader picks one. The answers are a list, a row or one bar."
 group: "Forms"
 order: 13
 ---

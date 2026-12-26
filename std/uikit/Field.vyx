@@ -11,7 +11,7 @@ props {
     hint: String = "",
     /// What is wrong with the value. It marks the field invalid and is read with it.
     error: String = "",
-    /// Puts the field on the line of its label, as a checkbox has it.
+    /// Puts the field on the same line as its label, like a checkbox.
     inline: Bool = false,
 }
 </script>

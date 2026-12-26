@@ -20,7 +20,7 @@ $ vyrn check site/refused/proved/get.vyrn
 site/refused/proved/get.vyrn:2:0: the index check stays at run time, and this module is in `proved` (vyrn.json): it needs `i >= 0`, and `i` is a parameter, so the function cannot know what its callers pass; add `where value >= 0` to `i`, and each call checks it where the caller cannot show it
 ```
 
-A parameter's rule is the border of the module. A caller inside must prove it. A caller outside may prove it too, and otherwise its call keeps the check.
+A caller inside the module must prove the rule of a parameter. If a caller outside does not prove it, the check runs at that call.
 
 Callers rely on the rules you export, so `vyrn.lock` records them. A change that promises less is refused until you run `vyrn laws accept`.
 
@@ -46,6 +46,6 @@ A proof covers what you stated, and nothing else. A wrong claim can have a corre
 
 No proof covers these:
 
-- Memory that runs out, or a stack that does.
+- Running out of memory or stack.
 - What the host does: files, the network, the clock.
 - How long the program takes.

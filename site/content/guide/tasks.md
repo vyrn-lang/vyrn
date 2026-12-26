@@ -30,9 +30,9 @@ start report
 gave up on the report
 ```
 
-`end report` is missing from the output. `timeout` cancelled that task where it waited, and the task released what it held.
+`end report` is missing from the output. `timeout` cancelled that task while it waited, and its values were released.
 
-A call that waits is refused without `await` or `fork`. So is `await` on a call that does not wait. Every place where other code can run is marked.
+A call that waits needs `await` or `fork`, and `await` on a call that does not wait is an error. Other code can therefore run only at one of these two words.
 
 ## Who owns a task {#ownership}
 

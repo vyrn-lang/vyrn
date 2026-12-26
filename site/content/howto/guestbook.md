@@ -11,7 +11,7 @@ order: 3
 
 The rules stand on the types. A file edited by hand is checked by them too, when `fromJson` reads it.
 
-`loadFileOr` gives an empty book when the file is missing or damaged, and the next entry then replaces it. Where that matters, use `loadFile`, as the [to-do list](/howto/todo.html) does.
+If the file is missing or damaged, `loadFileOr` returns an empty book, and the next entry overwrites the file. To keep a damaged file, use `loadFile` as the [to-do list](/howto/todo.html) does.
 
 ## The page {#page}
 
